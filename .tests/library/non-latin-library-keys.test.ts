@@ -469,3 +469,134 @@ test("a scan that stops partway still gives the rows it split off their favorite
     monitoredAlbums: ["初恋", "無罪モラトリアム"],
   });
 });
+
+test("romanized release tracks match native-titled files by nativeTitle or release-track MBID", async () => {
+  const rgMbid = "a0ef81c6-8404-4096-81c9-d4f133686528";
+  const releaseMbid = "2e4c313b-a3de-4d0f-953f-ac08d5d61358";
+  const releaseTrackMbid = "35ba54ab-ef00-436e-af97-4532c024ee76";
+  const staleRecordingMbid1 = "f79595d2-09eb-4caf-9b0f-a169e35ca842";
+  const currentRecordingMbid1 = "bd711d28-2b42-41c5-8ec4-53fe613d3856";
+  const staleRecordingMbid2 = "11111111-1111-4111-8111-111111111111";
+  const currentRecordingMbid2 = "9f693bbb-520b-48e4-9731-5ab704c5362a";
+
+  const { scan } = await writeLibrary({
+    "Various Artists/ReStart/2-03 千本桜.flac": {
+      artist: "黒うさP feat. 初音ミク",
+      albumArtist: "Various Artists",
+      album: "HATSUNE MIKU 10th Anniversary Album 「Re:Start」",
+      title: "千本桜",
+      discNumber: 2,
+      trackNumber: 3,
+      mbReleaseGroupId: rgMbid,
+      mbReleaseId: releaseMbid,
+      mbRecordingId: staleRecordingMbid1,
+      mbReleaseTrackId: releaseTrackMbid,
+    },
+    "Various Artists/ReStart/2-12 ハジメテノオト.flac": {
+      artist: "malo feat. 初音ミク",
+      albumArtist: "Various Artists",
+      album: "HATSUNE MIKU 10th Anniversary Album 「Re:Start」",
+      title: "ハジメテノオト",
+      discNumber: 2,
+      trackNumber: 12,
+      mbReleaseGroupId: rgMbid,
+      mbReleaseId: releaseMbid,
+      mbRecordingId: staleRecordingMbid2,
+    },
+    "Various Artists/ReStart/1-01 アンノウン・マザーグース.flac": {
+      artist: "wowaka feat. 初音ミク",
+      albumArtist: "Various Artists",
+      album: "HATSUNE MIKU 10th Anniversary Album 「Re:Start」",
+      title: "アンノウン・マザーグース",
+      discNumber: 1,
+      trackNumber: 1,
+      mbReleaseGroupId: rgMbid,
+      mbReleaseId: releaseMbid,
+    },
+  });
+
+  await scan();
+
+  const [pending] = store.getLibraryAlbumsToList();
+  assert.ok(pending);
+
+  const release = {
+    id: releaseMbid,
+    title: "HATSUNE MIKU 10th Anniversary Album 「Re:Start」",
+    status: "Official",
+    country: ["JP"],
+    label: [],
+    labels: [],
+    media: [],
+    trackCount: 3,
+    releaseDate: "2017-08-30",
+    disambiguation: "",
+    tracks: [
+      {
+        id: "735f34fb-f806-4e2e-88b6-4bf9f8e90699",
+        recordingId: "1971c040-3887-46a2-8b74-b0ffb9558534",
+        oldRecordingIds: [],
+        title: "Unknown Mother-Goose",
+        nativeTitle: "アンノウン・マザーグース",
+        mediumNumber: 1,
+        trackNumber: 1,
+        trackPosition: 1,
+        durationMs: 280000,
+        artistId: null,
+      },
+      {
+        id: releaseTrackMbid,
+        recordingId: currentRecordingMbid1,
+        oldRecordingIds: [],
+        title: "Senbonzakura",
+        mediumNumber: 2,
+        trackNumber: 3,
+        trackPosition: 3,
+        durationMs: 248000,
+        artistId: null,
+      },
+      {
+        id: "026c17a0-1e81-4e99-9b4d-906e14cc805b",
+        recordingId: currentRecordingMbid2,
+        oldRecordingIds: [],
+        title: "The First Sound",
+        nativeTitle: "ハジメテノオト",
+        mediumNumber: 2,
+        trackNumber: 12,
+        trackPosition: 12,
+        durationMs: 240000,
+        artistId: null,
+      },
+    ],
+  };
+
+  assert.equal(
+    store.isLibraryAlbumReleaseGroup(pending, {
+      artistId: "89ad4ac3-39f7-470e-963a-56509c546377",
+      releases: [release],
+    }),
+    true,
+  );
+  assert.equal(store.chooseLibraryAlbumRelease(pending, [release], release)?.id, releaseMbid);
+
+  store.storeLibraryAlbumTrackList(pending.id, { release, basis: pending.basis });
+  store.reconcileLibraryAlbums();
+
+  const albumTracks = db
+    .prepare<[number], { title: string; hasFile: number }>(
+      `SELECT track.title,
+         EXISTS(SELECT 1 FROM library_media_files AS media WHERE media.track_id = track.id) AS hasFile
+       FROM library_album_tracks AS link
+       JOIN library_tracks AS track ON track.id = link.track_id
+       WHERE link.album_id = ?
+       ORDER BY link.disc_number, link.track_number, track.id`,
+    )
+    .all(pending.id)
+    .map((row) => ({ ...row }));
+
+  assert.deepEqual(albumTracks, [
+    { title: "Unknown Mother-Goose", hasFile: 1 },
+    { title: "千本桜", hasFile: 1 },
+    { title: "ハジメテノオト", hasFile: 1 },
+  ]);
+});
