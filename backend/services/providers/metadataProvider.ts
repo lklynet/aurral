@@ -1075,6 +1075,7 @@ async function getMusicbrainzAlbumFallback(
           images: [],
           cover: null,
           links: toMusicbrainzLinks(raw.relations),
+          labels: [],
           releases: [],
           rating: toMusicbrainzRating(raw.rating),
           listeners: 0,
