@@ -26,6 +26,7 @@ type MembershipSummary = {
   trackEntries: ReturnType<typeof collectPlaylistTrackEntries>;
 };
 const membershipCache = new Map<string, MembershipSummary>();
+const staticPlaylistStatsCache = new Map<string, ReturnType<typeof aggregateStats>>();
 const MEMBERSHIP_CACHE_LIMIT = 128;
 let cachedPlaylistRevision: number | null = null;
 let cachedJobRevision: ReturnType<typeof downloadTracker.getRevision> | null = null;
@@ -36,6 +37,7 @@ export function clearPlaylistStatusCache() {
   if (cacheCleanupTimer) clearTimeout(cacheCleanupTimer);
   cacheCleanupTimer = null;
   membershipCache.clear();
+  staticPlaylistStatsCache.clear();
   cachedPlaylistRevision = null;
   cachedJobRevision = null;
   cachedDatabaseRevision = null;
@@ -51,6 +53,7 @@ function refreshMembershipCache() {
   }
   if (playlistRevision !== cachedPlaylistRevision || revision !== cachedJobRevision) {
     membershipCache.clear();
+    staticPlaylistStatsCache.clear();
   }
   cachedPlaylistRevision = playlistRevision;
   cachedJobRevision = revision;
@@ -166,10 +169,15 @@ function aggregateStats(
 }
 
 function staticPlaylistStats(playlist: StaticPlaylist) {
+  const cached = staticPlaylistStatsCache.get(playlist.id);
+  if (cached) return cached;
   const counts: Record<string, number> = {};
   for (const job of staticPlaylistJobs(playlist))
     counts[job.status] = (counts[job.status] ?? 0) + 1;
-  return aggregateStats({ [playlist.id]: counts }, [playlist.id]);
+  const stats = aggregateStats({ [playlist.id]: counts }, [playlist.id]);
+  if (staticPlaylistStatsCache.size >= MEMBERSHIP_CACHE_LIMIT) staticPlaylistStatsCache.clear();
+  staticPlaylistStatsCache.set(playlist.id, stats);
+  return stats;
 }
 
 function collectPlaylistTrackIdentities(playlist: StaticPlaylist, jobs: DownloadJob[]) {

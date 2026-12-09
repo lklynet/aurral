@@ -12,7 +12,7 @@
       "cold": 27,
       "warm": 23
     },
-    "bytes": 71027,
+    "bytes": 74132,
     "scans": []
   },
   "library albums": {
@@ -288,7 +288,7 @@
   "playlists": {
     "queries": {
       "cold": 23,
-      "warm": 18
+      "warm": 10
     },
     "bytes": 4752,
     "scans": []
@@ -438,7 +438,7 @@
       "cold": 15,
       "warm": 15
     },
-    "bytes": 44144,
+    "bytes": 44187,
     "scans": []
   },
   "subsonic getGenres": {
@@ -459,8 +459,8 @@
   },
   "subsonic playlists": {
     "queries": {
-      "cold": 49,
-      "warm": 49
+      "cold": 34,
+      "warm": 34
     },
     "bytes": 417278,
     "scans": []
@@ -532,7 +532,7 @@
       "cold": 29,
       "warm": 27
     },
-    "bytes": 44118,
+    "bytes": 44222,
     "scans": []
   }
 }

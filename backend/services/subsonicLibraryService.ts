@@ -2405,21 +2405,46 @@ export function getTopSongs(
   return library.tracks.map((track) => toSong(library, track));
 }
 
+function ownerUsernameLookup(ownerIds: (number | null | undefined)[]) {
+  const names = new Map<number, string>();
+  for (const rawId of ownerIds) {
+    const id = Number(rawId);
+    if (!Number.isSafeInteger(id) || id <= 0 || names.has(id)) continue;
+    names.set(id, userOps.getUserById(id)?.username || "");
+  }
+  return (rawId: number | null | undefined) => names.get(Number(rawId)) || "";
+}
+
 export function getSubsonicPlaylists(user: SubsonicUser) {
   const artworkRevision = getCustomArtworkRevision("playlist-track");
   const coverRevisions = getPlaylistArtworkRevisions();
-  const flows = visibleFlows(user).map((flow) => {
-    const jobs = visiblePlaylistJobs(flow);
-    const artworkChangedAt = latestArtworkChange(
-      getCustomArtworkMap(
-        "playlist-track",
-        jobs.map((job) => job.id),
-      ),
-    );
+  const userFlows = visibleFlows(user);
+  const userStatic = flowPlaylistConfig.getStaticPlaylistsForUser(user);
+  const ownerOf = ownerUsernameLookup([
+    ...userFlows.map((flow) => flow.ownerUserId),
+    ...userStatic.map((playlist) => playlist.ownerUserId),
+  ]);
+  const flowJobs = userFlows.map((flow) => visiblePlaylistJobs(flow));
+  const staticJobs = userStatic.map((playlist) =>
+    visiblePlaylistJobs(playlist, { includePending: true }),
+  );
+  const allJobIds = [...flowJobs, ...staticJobs].flatMap((jobs) => jobs.map((job) => job.id));
+  const customArtwork = getCustomArtworkMap("playlist-track", allJobIds);
+  const latestChangedFor = (jobs: DownloadJob[]) => {
+    let latest = 0;
+    for (const job of jobs) {
+      const changed = customArtwork.get(String(job.id)) || 0;
+      if (changed > latest) latest = changed;
+    }
+    return latest;
+  };
+  const flows = userFlows.map((flow, index) => {
+    const jobs = flowJobs[index] ?? [];
+    const artworkChangedAt = latestChangedFor(jobs);
     const playlist: SubsonicPlaylist = {
       id: idFor("flow", flow.id),
       name: flow.name,
-      owner: userOps.getUserById(flow.ownerUserId)?.username || "",
+      owner: ownerOf(flow.ownerUserId),
       coverArt: playlistCoverArt("flow", flow.id, coverRevisions.get(flow.id)),
       songCount: jobs.length,
       duration: jobs.reduce((total, job) => total + seconds(job.durationMs), 0),
@@ -2437,18 +2462,13 @@ export function getSubsonicPlaylists(user: SubsonicUser) {
     if (flow.description) playlist.comment = flow.description;
     return playlist;
   });
-  const staticPlaylists = flowPlaylistConfig.getStaticPlaylistsForUser(user).map((playlist) => {
-    const jobs = visiblePlaylistJobs(playlist, { includePending: true });
-    const artworkChangedAt = latestArtworkChange(
-      getCustomArtworkMap(
-        "playlist-track",
-        jobs.map((job) => job.id),
-      ),
-    );
+  const staticPlaylists = userStatic.map((playlist, index) => {
+    const jobs = staticJobs[index] ?? [];
+    const artworkChangedAt = latestChangedFor(jobs);
     const value: SubsonicPlaylist = {
       id: idFor("shared", playlist.id),
       name: playlist.name,
-      owner: userOps.getUserById(playlist.ownerUserId)?.username || "",
+      owner: ownerOf(playlist.ownerUserId),
       ...(playlist.memberUserIds && { allowedUser: allowedUsers(playlist) }),
       coverArt: playlistCoverArt("shared", playlist.id, coverRevisions.get(playlist.id)),
       songCount: jobs.length,
