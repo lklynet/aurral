@@ -1,4 +1,4 @@
-import { db } from "../config/db-sqlite.ts";
+import { db, getLibraryRevision } from "../config/db-sqlite.ts";
 import type { LibraryArtistsRow } from "../db/rows.ts";
 import * as musicData from "./musicDataSource/index.ts";
 import { isSameArtist, matchesArtistKeys } from "../../lib/artistMatch.ts";
@@ -313,9 +313,27 @@ function mainGenres(artistIds: number[]) {
   return main;
 }
 
+const genreArtistScoresCache = new Map<string, Map<number, number>>();
+let genreArtistScoresVersion: number | undefined;
+
+function genreScoreCacheKey(genres: string[]) {
+  if (db.inTransaction) return null;
+  const version = getLibraryRevision();
+  if (version !== genreArtistScoresVersion) {
+    genreArtistScoresCache.clear();
+    genreArtistScoresVersion = version;
+  }
+  return [...genres].sort().join("\u0000");
+}
+
 function genreArtistScores(genres: string[]) {
   const scores = new Map<number, number>();
   if (!genres.length) return scores;
+  const cacheKey = genreScoreCacheKey(genres);
+  if (cacheKey) {
+    const cached = genreArtistScoresCache.get(cacheKey);
+    if (cached) return new Map(cached);
+  }
   const rows = db
     .prepare<unknown[], { artistId: number; overlap: number }>(
       `SELECT artistId, COUNT(*) AS overlap FROM (
@@ -354,6 +372,10 @@ function genreArtistScores(genres: string[]) {
       if (![...(main.get(row.artistId) ?? [])].some((genre) => genres.includes(genre))) continue;
       scores.set(row.artistId, 0.15 + 0.45 * Math.min(1, row.overlap / genres.length));
     }
+  }
+  if (cacheKey) {
+    if (genreArtistScoresCache.size >= 16) genreArtistScoresCache.clear();
+    genreArtistScoresCache.set(cacheKey, new Map(scores));
   }
   return scores;
 }
@@ -413,19 +435,28 @@ const CANDIDATE_FROM = `
 
 function candidateTracks(artistIds: number[], wholeCatalogIds: number[], genres: string[]) {
   if (!artistIds.length) return [];
+  const wholeClause = wholeCatalogIds.length
+    ? `album.artist_id IN (${placeholders(wholeCatalogIds)})`
+    : "0";
+  const genreClause = genres.length
+    ? `track.id IN (${taggedWith("tracks", genres)})
+       OR (${untagged("tracks", "track.id")}
+         AND (album.id IN (${taggedWith("albums", genres)})
+           OR (${untagged("albums", "album.id")}
+             AND album.artist_id IN (${taggedWith("artists", genres)}))))`
+    : "0";
   return db
     .prepare<unknown[], Candidate>(
       `SELECT ${CANDIDATE_COLUMNS} ${CANDIDATE_FROM}
          AND album.artist_id IN (${placeholders(artistIds)})
-         AND (album.artist_id IN (${placeholders(wholeCatalogIds)})
-           OR track.id IN (${taggedWith("tracks", genres)})
-           OR (${untagged("tracks", "track.id")}
-             AND (album.id IN (${taggedWith("albums", genres)})
-               OR (${untagged("albums", "album.id")}
-                 AND album.artist_id IN (${taggedWith("artists", genres)})))))
+         AND (${wholeClause} OR ${genreClause})
        GROUP BY track.id`,
     )
-    .all(...artistIds, ...wholeCatalogIds, ...genres, ...genres, ...genres);
+    .all(
+      ...artistIds,
+      ...wholeCatalogIds,
+      ...(genres.length ? [...genres, ...genres, ...genres] : []),
+    );
 }
 
 function fallbackTracks(limit: number, skipArtistIds: Set<number>) {
@@ -799,6 +830,18 @@ function appendFallbackRadioTracks(params: {
   withoutBlockedArtists(scores, seedArtistIds, userId ?? null);
 }
 
+function sampleArtistIds(artistIds: number[], maxCount: number, random: () => number) {
+  if (artistIds.length <= maxCount) return artistIds;
+  const copy = [...artistIds];
+  for (let i = 0; i < maxCount; i += 1) {
+    const j = i + Math.floor(random() * (copy.length - i));
+    const tmp = copy[i];
+    copy[i] = copy[j] ?? copy[i] ?? 0;
+    if (tmp !== undefined) copy[j] = tmp;
+  }
+  return copy.slice(0, maxCount);
+}
+
 function buildRadioCandidatePool(params: {
   scores: Map<number, number>;
   similar: Map<number, number>;
@@ -809,17 +852,28 @@ function buildRadioCandidatePool(params: {
   fill: NonNullable<RadioOptions["fill"]>;
   userId: number | null | undefined;
   size: number;
+  random: () => number;
 }) {
-  const { scores, similar, seedArtistIds, seedGenres, excluded, blocked, fill, userId, size } =
-    params;
-  const wholeCatalog = (artistId: number) => seedArtistIds.has(artistId) || similar.has(artistId);
-  const genreOnly = [...scores.keys()].filter((artistId) => !wholeCatalog(artistId));
-  let pool = candidateTracks(
-    [...scores.keys()],
-    [...scores.keys()].filter(wholeCatalog),
+  const {
+    scores,
+    similar,
+    seedArtistIds,
     seedGenres,
-  ).filter((candidate) => !excluded.has(candidate.trackId));
-  const fromSimilar = pool.filter((candidate) => wholeCatalog(candidate.artistId));
+    excluded,
+    blocked,
+    fill,
+    userId,
+    size,
+    random,
+  } = params;
+  const wholeCatalog = (artistId: number) => seedArtistIds.has(artistId) || similar.has(artistId);
+  const wholeCatalogIds = [...scores.keys()].filter(wholeCatalog);
+  const genreOnly = [...scores.keys()].filter((artistId) => !wholeCatalog(artistId));
+  const fromSimilar = wholeCatalogIds.length
+    ? candidateTracks(wholeCatalogIds, wholeCatalogIds, seedGenres).filter(
+        (candidate) => !excluded.has(candidate.trackId),
+      )
+    : [];
   const playableSimilar = new Set(
     fromSimilar
       .map((candidate) => candidate.artistId)
@@ -827,10 +881,17 @@ function buildRadioCandidatePool(params: {
   );
   const connected = playableSimilar.size >= MIN_SIMILAR_ARTISTS && fromSimilar.length >= size;
   if (connected) {
-    pool = fromSimilar;
     for (const artistId of genreOnly) scores.delete(artistId);
+    return fromSimilar.filter((candidate) => scores.has(candidate.artistId));
   }
-  if (!connected && fill === "fallback" && pool.length < size * 2) {
+  const sampledGenreIds = sampleArtistIds(genreOnly, Math.max(size * 2, 60), random);
+  const fromGenre = sampledGenreIds.length
+    ? candidateTracks(sampledGenreIds, [], seedGenres).filter(
+        (candidate) => !excluded.has(candidate.trackId),
+      )
+    : [];
+  const pool = [...fromSimilar, ...fromGenre];
+  if (fill === "fallback" && pool.length < size * 2) {
     appendFallbackRadioTracks({
       pool,
       scores,
@@ -951,6 +1012,7 @@ export async function radioPicks(options: RadioOptions) {
     fill,
     userId,
     size,
+    random,
   });
 
   return selectTracks({
