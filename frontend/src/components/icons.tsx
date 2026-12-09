@@ -125,6 +125,7 @@ export const SquareCheck = createIcon(icons.CheckSquare);
 export const Star = createIcon(icons.Star01);
 export const Stop = createIcon(icons.Stop);
 export const Sun = createIcon(icons.Sun);
+export const Tag = createIcon(icons.Tag01);
 export const ThumbsDown = createIcon(icons.ThumbsDown);
 export const ThumbsUp = createIcon(icons.ThumbsUp);
 export const Ticket = createIcon(icons.Ticket01);

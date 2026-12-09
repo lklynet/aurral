@@ -19,6 +19,7 @@ import {
   Search,
   Share,
   Shuffle,
+  Tag,
   Trash2,
 } from "../../components/icons";
 import { useAlbumListMonitoring } from "../../components/AlbumMonitoring";
@@ -57,6 +58,8 @@ import {
   downloadTrackToLibrary,
   getLibraryTrackReplacementJob,
   invalidateLibraryViews,
+  refreshLibraryAlbumTags,
+  refreshLibraryArtistTags,
   reSearchLibraryTrack,
   reSearchLibraryAlbum,
   updateLibraryArtist,
@@ -503,7 +506,7 @@ export function useLibraryActions({
   const pluginActions = usePluginActions();
   const pluginMenuItems: typeof pluginActions = (target, input) =>
     isPreviewLibrary ? [] : pluginActions(target, input);
-  const { showError, showSuccess } = toast;
+  const { showError, showInfo, showSuccess } = toast;
   const {
     staticPlaylists,
     setStaticPlaylists,
@@ -540,6 +543,8 @@ export function useLibraryActions({
     Record<string, TrackDownloadState>
   >({});
   const [albumResearchStates, setAlbumResearchStates] = useState<Record<string, boolean>>({});
+  const [albumTagRefreshStates, setAlbumTagRefreshStates] = useState<Record<string, boolean>>({});
+  const [artistTagRefreshStates, setArtistTagRefreshStates] = useState<Record<string, boolean>>({});
   const [trackResearchStates, setTrackResearchStates] = useState<Record<string, boolean>>({});
   const [manualReplacement, setManualReplacement] = useState<ManualSearchJob | null>(null);
   const [libraryRemoval, setLibraryRemoval] = useState<LibraryRemoval | null>(null);
@@ -983,6 +988,76 @@ export function useLibraryActions({
       setAlbumResearchStates(({ [album.id]: _, ...rest }) => rest);
     }
   };
+
+  const reportTagRefresh = (
+    retag: { updated: number; unchanged: string[]; failed: string[] },
+    albums = 1,
+  ) => {
+    if (retag.updated > 0) {
+      const tracks = `${retag.updated} track${retag.updated === 1 ? "" : "s"}`;
+      const scope = albums > 1 ? ` across ${albums} albums` : "";
+      const failures = retag.failed.length ? ` (${retag.failed.length} failed)` : "";
+      showSuccess(`Updated tags on ${tracks}${scope}${failures}`);
+      return;
+    }
+    if (retag.failed.length > 0) {
+      showError(
+        `Could not update tags on ${retag.failed.length} track${retag.failed.length === 1 ? "" : "s"}`,
+      );
+      return;
+    }
+    showInfo("No writable matched tracks needed tag updates");
+  };
+
+  const invalidateAfterTagRefresh = () => {
+    clearLibraryPageCache();
+    void invalidateLibraryViews();
+    void queryClient.invalidateQueries({ queryKey: queryKeys.libraryAlbumTracksPrefix });
+  };
+
+  const handleRefreshAlbumTags = async (album: LibraryAlbum) => {
+    if (isPreviewLibrary || !canAddTracks || !album.releaseGroupMbid) return;
+    setAlbumTagRefreshStates((current) => ({ ...current, [album.id]: true }));
+    try {
+      const result = await refreshLibraryAlbumTags(album.id);
+      invalidateAfterTagRefresh();
+      reportTagRefresh(result.retag);
+    } catch (requestError) {
+      showError(getApiErrorMessage(requestError, "Failed to refresh album tags"));
+    } finally {
+      setAlbumTagRefreshStates(({ [album.id]: _, ...rest }) => rest);
+    }
+  };
+
+  const handleRefreshArtistTags = async (artist: LibraryArtist) => {
+    if (isPreviewLibrary || !canEditArtistMbid) return;
+    setArtistTagRefreshStates((current) => ({ ...current, [artist.id]: true }));
+    try {
+      const result = await refreshLibraryArtistTags(artist.id);
+      invalidateAfterTagRefresh();
+      reportTagRefresh(result.retag, result.albums);
+    } catch (requestError) {
+      showError(getApiErrorMessage(requestError, "Failed to refresh artist tags"));
+    } finally {
+      setArtistTagRefreshStates(({ [artist.id]: _, ...rest }) => rest);
+    }
+  };
+
+  const refreshArtistTagsMenuItem = (artist: LibraryArtist): LibraryMenuItem[] =>
+    canEditArtistMbid &&
+    !isPreviewLibrary &&
+    artist.sources.includes("aurral") &&
+    !isFriendOnlySources(artist.sources)
+      ? [
+          {
+            id: "refresh-tags",
+            label: "Refresh tags",
+            icon: Tag,
+            disabled: artistTagRefreshStates[artist.id] === true,
+            onSelect: () => void handleRefreshArtistTags(artist),
+          },
+        ]
+      : [];
 
   const albumAvailability = useCallback(
     (album: LibraryAlbum | null | undefined) => {
@@ -1446,6 +1521,20 @@ export function useLibraryActions({
               label: "Match album",
               icon: Fingerprint,
               onSelect: () => setMatchAlbum({ album, artist: artist ?? null }),
+            },
+          ]
+        : []),
+      ...(canAddTracks &&
+      !isPreviewLibrary &&
+      album.sources.includes("aurral") &&
+      Boolean(album.releaseGroupMbid)
+        ? [
+            {
+              id: "refresh-tags",
+              label: "Refresh tags",
+              icon: Tag,
+              disabled: albumTagRefreshStates[album.id] === true,
+              onSelect: () => void handleRefreshAlbumTags(album),
             },
           ]
         : []),
@@ -2325,6 +2414,7 @@ export function useLibraryActions({
     shareMenuItem,
     pluginMenuItems,
     rescanMenuItem,
+    refreshArtistTagsMenuItem,
     albumMenuItems,
     albumMonitoringMenuItem,
     artistMonitoringMenuItem,

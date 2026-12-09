@@ -1982,6 +1982,7 @@ function LibraryArtistDetailView({
           menuItems={[
             discoverArtistMenuItem(libraryArtist),
             ...artistMbidMenuItems(libraryArtist),
+            ...actions.refreshArtistTagsMenuItem(libraryArtist),
             ...libraryArtistMonitoringItems,
             ...actions.rescanMenuItem({ artistId: libraryArtist.id }, libraryArtist),
             ...actions.pluginMenuItems("artist", { artistId: libraryArtist.id }),
@@ -2260,6 +2261,7 @@ function LibraryPage() {
               },
               discoverArtistMenuItem(artist),
               ...artistMbidMenuItems(artist),
+              ...actions.refreshArtistTagsMenuItem(artist),
               ...(artistMonitoringItem ? [artistMonitoringItem] : []),
               ...actions.pluginMenuItems("artist", { artistId: artist.id }),
               ...(actions.canDeleteArtist && canRemoveLibraryArtist(artist)
