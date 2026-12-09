@@ -152,6 +152,11 @@ export const SOURCES = new Set(["aurral", "readonly", "flow", "friend", "local"]
 const FRIEND_SOURCE_PATTERN = /^friend:[a-z0-9-]+$/i;
 export const libraryCache = new Map<string, LibraryCollection>();
 export const pageCountCache = new Map<string, number>();
+const queryCaches = new Set<{ clear: () => void }>();
+export const registerLibraryQueryCache = <K, V>(cache: Map<K, V>) => {
+  queryCaches.add(cache);
+  return cache;
+};
 let pageCountVersion: number | undefined;
 
 export function getPageTotal(sql: string, parameters: unknown[]) {
@@ -177,6 +182,7 @@ export function getPageTotal(sql: string, parameters: unknown[]) {
 
 onLibraryManagementChange(() => {
   libraryCache.clear();
+  for (const cache of queryCaches) cache.clear();
 });
 
 export const PAGE_KINDS = ["artists", "albums", "tracks", "genres"] as const;
@@ -734,6 +740,7 @@ export function invalidateLibraryQueryCache({
 }: { persistedGenres?: boolean } = {}) {
   libraryCache.clear();
   pageCountCache.clear();
+  for (const cache of queryCaches) cache.clear();
   genreStatsCache.clear();
   subsonicGenresCache.clear();
   invalidateLibraryManagementCache();

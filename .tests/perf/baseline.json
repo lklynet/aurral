@@ -12,7 +12,7 @@
       "cold": 27,
       "warm": 23
     },
-    "bytes": 74316,
+    "bytes": 71027,
     "scans": []
   },
   "library albums": {
@@ -49,8 +49,8 @@
   },
   "library artist list": {
     "queries": {
-      "cold": 5,
-      "warm": 5
+      "cold": 6,
+      "warm": 4
     },
     "bytes": 47466,
     "scans": []
@@ -387,8 +387,8 @@
   },
   "subsonic getArtists": {
     "queries": {
-      "cold": 9,
-      "warm": 9
+      "cold": 10,
+      "warm": 7
     },
     "bytes": 43902,
     "scans": []
@@ -438,7 +438,7 @@
       "cold": 15,
       "warm": 15
     },
-    "bytes": 44332,
+    "bytes": 44144,
     "scans": []
   },
   "subsonic getGenres": {
@@ -532,7 +532,7 @@
       "cold": 29,
       "warm": 27
     },
-    "bytes": 44116,
+    "bytes": 44118,
     "scans": []
   }
 }
