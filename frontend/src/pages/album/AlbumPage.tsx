@@ -618,13 +618,13 @@ function AlbumHeaderMeta({
   albumFriend,
   meta,
   editionSelect,
-  unmonitoredIcon,
+  unmonitored,
 }: {
   headerPending: boolean;
   albumFriend: FriendInfo;
   meta: AlbumMetaSegment[];
   editionSelect: ReactNode;
-  unmonitoredIcon: ReactNode;
+  unmonitored: boolean;
 }) {
   if (headerPending) return <SkeletonText width="11em" />;
   return (
@@ -640,16 +640,16 @@ function AlbumHeaderMeta({
           {index || albumFriend ? " · " : null}
           <span className="native-library-detail__meta-item">
             <AlbumMetaSegmentContent segment={segment} editionSelect={editionSelect} />
-            {unmonitoredIcon && index === meta.length - 1 ? (
+            {unmonitored && index === meta.length - 1 ? (
               <>
                 {" · "}
-                {unmonitoredIcon}
+                <AlbumUnmonitoredIcon />
               </>
             ) : null}
           </span>
         </Fragment>
       ))}
-      {meta.length ? null : unmonitoredIcon}
+      {meta.length === 0 && unmonitored ? <AlbumUnmonitoredIcon /> : null}
     </>
   );
 }
@@ -1327,8 +1327,7 @@ function collectOwnedTrackMbids(
   return [...(libraryInfo?.ownedTrackMbids || []), ...fromEntries];
 }
 
-function AlbumUnmonitoredIcon({ show }: { show: boolean }) {
-  if (!show) return null;
+function AlbumUnmonitoredIcon() {
   return (
     <Tooltip content="Not monitored">
       <span
@@ -1670,11 +1669,7 @@ function AlbumPage() {
             albumFriend={view.friendCtx.albumFriend}
             meta={view.meta}
             editionSelect={rel.editions.select}
-            unmonitoredIcon={
-              <AlbumUnmonitoredIcon
-                show={Boolean(lib.libraryAlbum && lib.albumState.albumMonitored === false)}
-              />
-            }
+            unmonitored={Boolean(lib.libraryAlbum && lib.albumState.albumMonitored === false)}
           />
         }
         status={
