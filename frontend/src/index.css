@@ -16355,3 +16355,36 @@ button.section-show-all {
 .friend-settings-select.select {
   min-width: 11rem;
 }
+
+/* Mouse or trackpad: keep a thin native scrollbar on the vertical scrollers. The
+   overlay track above only appears while scrolling, so long lists looked unscrollable.
+   Touch screens keep the overlay. Horizontal rails stay as they are: they have their
+   own Previous and Next buttons. */
+@media (hover: hover) and (pointer: fine) {
+  .app-main-scrollbar {
+    display: none;
+  }
+
+  .app-main,
+  .sidebar-playlists__list,
+  .app-inbox-menu__list {
+    scrollbar-width: thin;
+    scrollbar-color: var(--aurral-text-subtle) transparent;
+    scrollbar-gutter: stable;
+  }
+
+  .app-main::-webkit-scrollbar,
+  .sidebar-playlists__list::-webkit-scrollbar,
+  .app-inbox-menu__list::-webkit-scrollbar {
+    display: block;
+    width: 8px;
+    height: 8px;
+  }
+
+  .app-main::-webkit-scrollbar-thumb,
+  .sidebar-playlists__list::-webkit-scrollbar-thumb,
+  .app-inbox-menu__list::-webkit-scrollbar-thumb {
+    border-radius: var(--aurral-radius-round);
+    background-color: var(--aurral-text-subtle);
+  }
+}
