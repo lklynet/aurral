@@ -40,5 +40,5 @@ test("running the fork migrations again changes nothing", () => {
   migrateFork(db);
   migrateFork(db);
   const applied = db.prepare("SELECT COUNT(*) AS n FROM fork_migrations").get();
-  assert.deepEqual(applied, { n: 5 });
+  assert.deepEqual(applied, { n: 6 });
 });

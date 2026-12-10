@@ -160,12 +160,26 @@ const addPodcastChapters: Migration = (db) => {
 const addPodcastNotify: Migration = (db) =>
   addColumn(db, "podcast_follows", "notify", "INTEGER NOT NULL DEFAULT 0");
 
+const createSonosLinks: Migration = (db) =>
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sonos_links (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE,
+      nickname TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      last_used_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sonos_links_user ON sonos_links(user_id);
+  `);
+
 const forkMigrations: [string, Migration][] = [
   ["createPodcasts", createPodcasts],
   ["trackPodcastDownloadProgress", trackPodcastDownloadProgress],
   ["createPodcastImports", createPodcastImports],
   ["addPodcastChapters", addPodcastChapters],
   ["addPodcastNotify", addPodcastNotify],
+  ["createSonosLinks", createSonosLinks],
 ];
 
 export function migrateFork(db: Database.Database) {

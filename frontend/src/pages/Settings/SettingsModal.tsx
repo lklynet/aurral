@@ -18,6 +18,7 @@ import { ProfileSection } from "./sections/ProfileSection";
 import { ListeningSection } from "./sections/ListeningSection";
 import { AppearanceSection } from "./sections/AppearanceSection";
 import { SharedLinksSection } from "./sections/SharedLinksSection";
+import { SonosSection } from "./sections/SonosSection";
 import { GeneralSection } from "./sections/GeneralSection";
 import { ConnectSection, useConnectNeedsAttention } from "./sections/ConnectSection";
 import { UsersSection } from "./sections/UsersSection";
@@ -36,6 +37,7 @@ const SECTION_COMPONENTS: Record<SettingsSectionId, ComponentType> = {
   listening: ListeningSection,
   appearance: AppearanceSection,
   "shared-links": SharedLinksSection,
+  sonos: SonosSection,
   general: GeneralSection,
   connect: ConnectSection,
   users: UsersSection,

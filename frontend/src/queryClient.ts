@@ -87,6 +87,7 @@ export const queryKeys = {
   ],
   inbox: (userId: MaybeId): QueryKey => ["inbox", userId || null],
   shareLinks: (userId: MaybeId): QueryKey => ["share-links", userId || null],
+  sonos: (userId: MaybeId): QueryKey => ["sonos", userId || null],
   lyrics: (track: Record<string, string | undefined>): QueryKey => ["lyrics", track],
   trackPulse: (lookup: Record<string, string | undefined> | null): QueryKey => [
     "track-pulse",

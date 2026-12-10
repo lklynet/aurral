@@ -697,6 +697,15 @@ export interface SlskdTransferHistoryRow {
   cleaned_at: number | null;
 }
 
+export interface SonosLinksRow {
+  id: number;
+  user_id: number;
+  token_hash: string;
+  nickname: string;
+  created_at: number;
+  last_used_at: number;
+}
+
 export interface SpotifyImportArtistsRow {
   user_id: number;
   artist: string;

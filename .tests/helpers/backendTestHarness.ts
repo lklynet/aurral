@@ -16,6 +16,7 @@ const repoRoot = join(__dirname, "..", "..");
 
 const RESET_TABLES = [
   "sessions",
+  "sonos_links",
   "user_identities",
   "subsonic_stars",
   "subsonic_ratings",

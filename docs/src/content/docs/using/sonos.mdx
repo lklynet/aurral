@@ -1,0 +1,351 @@
+---
+title: Sonos
+description: Play your Aurral Library, playlists, and Flows on Sonos speakers, including how to register Aurral in the Sonos developer portal.
+---
+
+Aurral can appear in the Sonos app as its own music service. You browse your Library, playlists, and Flows in the Sonos app, and your speakers play them straight from your server.
+
+This guide covers the whole setup:
+
+1. [Check what you need](#what-you-need)
+2. [Make Aurral reachable by Sonos](#make-aurral-reachable)
+3. Register Aurral with Sonos, using the [S2 developer portal](#add-aurral-to-sonos-s2) or [S1](#add-aurral-to-sonos-s1)
+4. [Link your account](#link-your-account)
+5. [Use it](#use-sonos)
+
+## What you need
+
+- **Aurral reachable by your speakers.** Sonos speakers connect to Aurral themselves, not through the Sonos app or your phone. The address you give Sonos must work from the speakers' network.
+- **For the Sonos S2 app: a public HTTPS address on port 443.** Sonos checks the address from outside, so a local `http://192.168…` address does not work. Aurral needs a domain name and a certificate, usually from a reverse proxy. Sonos reportedly ignores other ports.
+- **A Sonos account** at [play.sonos.com](https://play.sonos.com), which you also use to sign in to the [Sonos developer portal](https://developer.sonos.com).
+- **Your Sonos ID**, which tells Sonos which household may see your private service. Find it in the Sonos S2 app under **System Settings → Manage → About your system**, listed as **Sonos ID**. The menu wording can differ between app versions.
+- **An Aurral admin account** for the registration steps. Everyone else only needs their own Aurral account to link.
+
+> **Which app do you use?** The newer Sonos app is **S2**. Speakers that cannot update run the older **S1** app. Most people are on S2. If you are not sure, you are on S2. S1 is simpler to set up. See [Add Aurral to Sonos (S1)](#add-aurral-to-sonos-s1).
+
+## Make Aurral reachable
+
+Open Aurral at the public HTTPS address you plan to give Sonos, for example `https://aurral.example.com`. Then open **Settings → Sonos**. The **Sonos S2 setup** card lists the three addresses Sonos needs. Check that **every address starts with `https://`** and uses your public name.
+
+If an address starts with `http://`, or shows an internal name, Aurral is not seeing your proxy's headers:
+
+- Make sure your proxy sends `Host` and `X-Forwarded-Proto: https`.
+- Aurral only trusts `X-Forwarded-Proto` from private or loopback addresses by default. If your proxy connects from a public address, set `TRUST_PROXY` to it. See [Environment variables](/admin/environment/).
+
+### Only expose what Sonos needs
+
+Sonos only calls paths under `/sonos/`. You do not have to publish the rest of Aurral for Sonos to work. A reverse proxy that forwards only `/sonos/` keeps the rest of Aurral off the internet.
+
+Caddy:
+
+```caddy
+aurral.example.com {
+	handle /sonos/* {
+		reverse_proxy aurral:3001
+	}
+	respond 404
+}
+```
+
+nginx:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name aurral.example.com;
+    # ssl_certificate and ssl_certificate_key go here
+
+    location /sonos/ {
+        proxy_pass http://aurral:3001;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_buffering off;
+    }
+}
+```
+
+Turn proxy buffering off for streaming, as above. Sonos sends range requests while it plays, and buffering delays the first audio.
+
+If you also use Aurral from outside your home, serve the rest of Aurral on a separate name or path you trust. Sonos does not need it.
+
+To restrict who can reach `/sonos/`, Sonos publishes the addresses its cloud and speakers connect from in its [key requirements](https://docs.sonos.com/docs/key-requirements). You can allow only those at your firewall.
+
+### Check it from outside
+
+From a device that is not on your home network, such as a phone on mobile data:
+
+```bash
+curl -i https://aurral.example.com/sonos/strings.xml
+```
+
+You should see `HTTP/2 200` and a short XML document. If you do, Sonos can reach Aurral.
+
+To check the SOAP endpoint, ask for a link code:
+
+```bash
+curl -s https://aurral.example.com/sonos/ws \
+  -H 'Content-Type: text/xml' \
+  -d '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><getAppLink xmlns="http://www.sonos.com/Services/1.1"/></s:Body></s:Envelope>'
+```
+
+The reply contains a `regUrl` and a 32-character `linkCode`. Opening the `regUrl` shows Aurral's sign-in page.
+
+## Add Aurral to Sonos (S2)
+
+The Sonos S2 app has no built-in way to add a private service, so you register Aurral as a **sandbox integration** in the Sonos developer portal, then deploy it to your own household. A sandbox integration is for your own household. It does not go through Sonos's public review.
+
+> **The portal changes.** The field values below follow the structure of the Sonos portal and a community-tested setup for another self-hosted Sonos bridge, [bonob](https://github.com/simojenki/bonob/blob/master/docs/sonos-s2-setup.md), that speaks the same SMAPI. Sonos can rename or move fields. If a label here differs from what you see, trust the portal and the [Sonos documentation](https://docs.sonos.com/docs/submit-your-service). The values for your own server are always the three addresses on **Settings → Sonos**.
+
+### 1. Create the integration
+
+1. Sign in at [play.sonos.com](https://play.sonos.com), then open [developer.sonos.com](https://developer.sonos.com).
+2. Choose **Dashboard**, then **+ New Content Integration**.
+3. Under **Content Integration (Sandbox)**, choose **Create Integration**.
+4. Fill in the form. You can save and come back at any time.
+
+### 2. Fill in the form
+
+The form has several sections. Work through them in order.
+
+**General Information**
+
+| Field                       | Value                                      |
+| --------------------------- | ------------------------------------------ |
+| Service Name                | `Aurral`                                   |
+| Service Availability        | Global                                     |
+| Website or social media URL | Any valid URL, such as your Aurral address |
+
+**Sonos Music API**
+
+| Field                           | Value                                                                                           |
+| ------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Integration ID                  | A unique reverse-domain name, such as `com.example.aurral`                                      |
+| Configuration Label             | `1.0`                                                                                           |
+| SMAPI Endpoint                  | The **SMAPI Endpoint** from Settings, for example `https://aurral.example.com/sonos/ws`         |
+| SMAPI Endpoint Version          | `1.1`                                                                                           |
+| Radio Endpoint                  | Leave empty                                                                                     |
+| Reporting Endpoint              | The **Reporting Endpoint** from Settings, for example `https://aurral.example.com/sonos/report` |
+| Reporting Endpoint Version      | `2.1`                                                                                           |
+| Authentication Method           | **OAuth**                                                                                       |
+| Redirect                        | The **Redirect** from Settings, for example `https://aurral.example.com/sonos/login`            |
+| Auth Token Time To Live         | Leave empty. Aurral's tokens do not expire.                                                     |
+| Browse/Search Results Page Size | `100`                                                                                           |
+| Polling Interval                | `60`                                                                                            |
+
+Choose **OAuth** for the authentication method. Sonos uses that name for browser sign-in, where the Sonos app opens a web page and you sign in there. It is the method Aurral implements, and Sonos documents it as the right choice even for services that only offer browser sign-in. See [Add browser authentication](https://docs.sonos.com/docs/add-browser-authentication).
+
+If the form puts the version in the endpoint URL instead of a separate field, Aurral accepts `/sonos/report/v2.1` as well as `/sonos/report`.
+
+**Brand Assets**
+
+Upload the images the form asks for. Use the Aurral logo from the project repository (`frontend/public/arralogo.svg`) or your own artwork. The portal lists the required sizes and formats for each slot, and it checks them when you save.
+
+**Localization Resources**
+
+Write a short name and description in the fields the form shows, for example "Your own music library from Aurral." Leave **Explicit Filter Description** empty.
+
+**Integration Capabilities**
+
+Leave every capability unchecked, including **Enable Extended Metadata**. Aurral does not implement extended metadata, and Sonos would ask for it if you turned it on.
+
+**Image Replacement Rules**
+
+Leave empty. Aurral serves each image at one fixed size.
+
+**Browse Options**
+
+No changes.
+
+**Search Capabilities**
+
+Add one catalog:
+
+| Field            | Value         |
+| ---------------- | ------------- |
+| API Catalog Type | SMAPI Catalog |
+| Catalog Title    | `Music`       |
+| Catalog Type     | Global        |
+
+Add three categories. The **Mapped ID** must match exactly, because Aurral uses it to decide what to search:
+
+| Category name | ID        | Mapped ID |
+| ------------- | --------- | --------- |
+| Albums        | `albums`  | `albums`  |
+| Artists       | `artists` | `artists` |
+| Tracks        | `tracks`  | `tracks`  |
+
+**Content Actions**
+
+Leave empty. Aurral does not offer ratings in the Sonos app.
+
+### 3. Deploy to your household
+
+1. Open **Service Deployment Settings**.
+2. Enter your **Sonos ID**. This restricts the service to your own household.
+3. Enter any **System Name**, such as `Home`.
+4. Open **Service Configuration**, choose **Refresh**, then **Send**. Dismiss the success message with **Done**.
+
+Sonos takes up to about ten minutes to make the service available. If you change anything in the form later, repeat **Refresh** and **Send**, wait, and restart the Sonos app.
+
+### 4. Add the service in the Sonos app
+
+1. Restart the Sonos app.
+2. Go to **Settings → Services & Voice → Add a Service**. If you do not see it there, use the app's service search and look for `Aurral`.
+3. Choose **Aurral**, then **Add to Sonos**.
+4. Continue at [Link your account](#link-your-account).
+
+## Add Aurral to Sonos (S1)
+
+S1 speakers can take a private service directly, with no developer portal.
+
+1. Open **Settings → Sonos** in Aurral as an admin.
+2. In the **Sonos S1 only** card, enter the IP address of any S1 speaker on your network, such as `192.168.1.50`. Find it in your router's device list.
+3. Choose **Add**.
+4. In the Sonos S1 app, open the list of music services under **Settings**, and choose **Aurral**.
+
+Aurral sends the service to the speaker on the speaker's own port 1400. Whatever address you used to open Aurral is what the speaker will call, so open Aurral at an address the speakers can reach. On a home network that is usually its LAN address, such as `http://192.168.1.10:3001`. The address must be one the speakers can resolve.
+
+S1 registration only works on S1 speakers. Sonos S2 speakers do not accept it, so use the developer portal above.
+
+## Link your account
+
+After you add the service in the Sonos app, link it to an Aurral account:
+
+1. Choose **Aurral** in the Sonos app and follow the prompt to sign in. The Sonos app opens a page in your browser.
+2. Sign in with your **Aurral username and password**. These are the same ones you use for Subsonic apps.
+3. When the page says **Linked**, go back to the Sonos app. It finishes by itself within a few seconds.
+
+Each Sonos household links to one Aurral user and sees that user's Library, playlists, and Flows. To give another person their own view, they add the service in their own Sonos account, or you can link the household to a different Aurral user.
+
+The sign-in page is open to anyone who can reach Aurral, so it limits repeated failed attempts. Sign-in codes expire after ten minutes. If the page says the link has expired, go back to the Sonos app and start again.
+
+## Use Sonos
+
+Open **Aurral** in the Sonos app. The top level has:
+
+| Section            | What it shows                                           |
+| ------------------ | ------------------------------------------------------- |
+| **Artists**        | Every artist in your Library                            |
+| **Albums**         | Every album, A to Z                                     |
+| **Recently added** | The newest albums                                       |
+| **Random albums**  | A fresh set of albums each time                         |
+| **Favourites**     | Albums you starred                                      |
+| **Playlists**      | Your playlists and Flows, and playlists shared with you |
+
+Choose an artist to see their albums, an album to see its tracks, and press play to start. Tap and hold, or use the **…** menu, to add to the Sonos queue, as with any other service.
+
+**Search** works across artists, albums, and tracks in your Library. Use the Search tab in the Sonos app, and choose Aurral as the source.
+
+### How it plays
+
+- **Formats.** MP3, FLAC, M4A, AAC, OGG, and WAV play exactly as stored, with seeking. Other formats, such as WMA, convert to MP3 as they stream.
+- **Artwork.** Sonos shows the same covers as Aurral, including custom ones.
+- **Listening history.** When Sonos reports that you played a track for 30 seconds, or half of a track shorter than a minute, Aurral records it in your history, with the source `sonos`. That feeds recommendations, Wrapped, and any scrobbling you set up. Plays from before you linked, and plays Sonos does not report, are not counted. S2 reports plays to the **Reporting Endpoint**, so leave it set.
+- **Updates.** Sonos checks for changes every minute. A newly downloaded album appears after the next refresh, or when you reopen the service.
+
+### What Sonos does not do
+
+- You cannot create or edit playlists from the Sonos app. Use Aurral for that. Playlist changes appear in Sonos.
+- Sonos shows no ratings or heart button.
+- Podcasts are not in the Sonos service.
+
+## Manage links
+
+**Settings → Sonos → Linked Sonos** lists every household linked to your account, with when it was last used. **Unlink** removes one. That household stops working right away and shows a prompt to sign in again.
+
+Things that also end a link:
+
+- Deleting your Aurral user removes its links.
+- Suspending or disabling your user blocks them. Re-enabling restores them.
+- Changing your password does **not** unlink anything. Unlink each household to sign it out.
+
+Everyone, admins included, manages only their own links. To cut off every household a user has linked, suspend that user.
+
+## Security
+
+- Aurral stores only a hash of each Sonos token, so a copy of the database cannot play anything.
+- The token is long, random, and unique to each household. It does not expire. Unlink to revoke it.
+- Playback URLs only work with the token. Artwork URLs are signed and tied to one user and one item, so they cannot be edited to read other files.
+- Only `/sonos/` needs to be reachable. See [Only expose what Sonos needs](#only-expose-what-sonos-needs).
+- The sign-in page is a normal password form. Serve it over HTTPS, which Sonos S2 requires anyway.
+
+## Troubleshooting
+
+**Aurral does not appear in the Sonos app (S2).**
+
+- Wait ten minutes after **Refresh** and **Send**, then fully close and reopen the Sonos app.
+- Check that the **Sonos ID** in **Service Deployment Settings** is yours, and that you are signed in to the same Sonos account.
+- Search for the service name rather than browsing the list.
+
+**Adding the service fails, or the Sonos app says it cannot connect.**
+
+- Run both `curl` checks in [Check it from outside](#check-it-from-outside) from outside your network.
+- Confirm that the portal's SMAPI Endpoint matches **Settings → Sonos** exactly, including `https://` and `/sonos/ws`.
+- Use port 443. Other ports reportedly fail without an error.
+- Check that your certificate is valid and not self-signed.
+- Check any firewall rule against Sonos's [published address list](https://docs.sonos.com/docs/key-requirements).
+
+**The sign-in page says the link has expired.**
+
+Codes last ten minutes and work once. Go back to the Sonos app and start again. If it keeps happening, check that your proxy does not cache `/sonos/login`.
+
+**The sign-in page says "Incorrect username or password".**
+
+Use your Aurral credentials. If you only ever signed in with single sign-on, set a local password first under **Settings → Profile**. After 10 failed attempts you wait 15 minutes.
+
+**It signs in, but the Sonos app does not finish.**
+
+The Sonos app polls Aurral for about seven minutes. Check that the page said **Linked**, then wait a few seconds. If it does not finish, back out and start again. Check that `/sonos/ws` still answers from outside.
+
+**The Sonos app asks me to sign in again.**
+
+The link was removed, or your user was suspended or deleted. Check **Settings → Sonos → Linked Sonos**, and link again.
+
+**A track will not play.**
+
+- Open the track in Aurral to check that its file exists. A track whose file is missing, or still being moved, fails in Sonos.
+- Very unusual formats may fail even after conversion. Aurral converts to MP3, which Sonos always plays.
+
+**Playback starts slowly or cuts out.**
+
+- Turn off proxy buffering for `/sonos/`.
+- A converted track starts after Aurral begins encoding. A track that stays raw plays sooner.
+- Check that Aurral has enough CPU if several rooms play converted tracks at once.
+
+**Plays do not show in my history.**
+
+- Make sure the portal's **Reporting Endpoint** is set and was **Sent** to the service.
+- Sonos only reports once a track ends, so a skipped track under 30 seconds is not counted by design.
+- Check that your proxy forwards `POST` requests under `/sonos/report`.
+
+**Album lists show only a few pages.**
+
+Aurral cannot count the albums in the Albums and Recently added lists in advance, so Sonos loads more as you scroll. Keep scrolling to see more, or use search.
+
+**The addresses in Settings start with `http://`.**
+
+See [Make Aurral reachable](#make-aurral-reachable). Set `TRUST_PROXY` and make sure your proxy sends `X-Forwarded-Proto: https`.
+
+## Reference
+
+These are the paths Aurral serves for Sonos. You normally never call them yourself.
+
+| Path                             | Used for                                                                                                                          |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /sonos/ws`                 | The SMAPI endpoint. Browse, search, links, and playback addresses.                                                                |
+| `POST /sonos/report/timePlayed`  | The Reporting Endpoint. Sonos reports finished plays. A version in the path, such as `/sonos/report/v2.1/timePlayed`, also works. |
+| `GET /sonos/login`               | The browser sign-in page for linking an account.                                                                                  |
+| `GET /sonos/stream/:id`          | Audio. Requires the household's token as `Authorization: Bearer`.                                                                 |
+| `GET /sonos/art/:userId/:id`     | Artwork, with a signature.                                                                                                        |
+| `GET /sonos/strings.xml`         | Text Sonos shows during sign-in (S1).                                                                                             |
+| `GET /sonos/presentationMap.xml` | Search categories and page size (S1).                                                                                             |
+| `GET /api/sonos`                 | Your linked households and the addresses to use in the portal.                                                                    |
+| `DELETE /api/sonos/links/:id`    | Unlink a household you own.                                                                                                       |
+| `POST /api/sonos/register`       | Admin only. Adds the service to an S1 speaker.                                                                                    |
+
+The SMAPI methods Aurral implements are `getAppLink`, `getDeviceAuthToken`, `getLastUpdate`, `getMetadata`, `getMediaMetadata`, `getMediaURI`, `search`, and the older `reportPlaySeconds` and `reportAccountAction`. Contributors can read how Aurral's Sonos support works, and why, in `docs/architecture/0017-sonos.md`.
+
+## Limits of a private service
+
+A sandbox integration works for your household. Listing Aurral in the public Sonos service list means a partner submission and review by Sonos that takes weeks, which Aurral does not do for you. Each person who wants Aurral on their own Sonos system creates their own sandbox integration for their own Sonos ID, or shares yours if they use the same Sonos account.

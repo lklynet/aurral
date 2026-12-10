@@ -15,6 +15,7 @@ import {
   SlidersHorizontal,
   User,
   Users,
+  Volume2,
 } from "../../components/icons";
 
 export const SETTINGS_SECTIONS = [
@@ -22,6 +23,7 @@ export const SETTINGS_SECTIONS = [
   { id: "listening", label: "Listening", icon: Headphones, group: "account" },
   { id: "appearance", label: "Appearance", icon: Monitor, group: "account" },
   { id: "shared-links", label: "Shared links", icon: Link, group: "account" },
+  { id: "sonos", label: "Sonos", icon: Volume2, group: "account" },
   { id: "general", label: "General", icon: SlidersHorizontal, group: "server" },
   { id: "connect", label: "Connect", icon: Globe, group: "server" },
   { id: "users", label: "Users", icon: Users, group: "server" },
@@ -105,6 +107,12 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
   },
   "shared-links": {
     "Shared links": "share playlist artist album revoke expire",
+  },
+  sonos: {
+    "Sonos S2 setup":
+      "developer portal SMAPI endpoint reporting redirect integration sandbox household",
+    "Sonos S1 only": "speaker IP register custom music service customsd",
+    "Linked Sonos": "unlink revoke link account",
   },
   general: {
     Display: "date and time format all users",

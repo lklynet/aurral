@@ -63,6 +63,7 @@ export default defineConfig({
             { slug: "using/activity" },
             { slug: "using/friends" },
             { slug: "using/sharing" },
+            { slug: "using/sonos" },
             { slug: "using/music-aurral-org" },
           ],
         },
