@@ -545,6 +545,7 @@ export default new Hono<AppEnv>()
         sourceId: v.string(),
         mode: v.optional(v.string()),
         playlistId: v.nullish(v.string()),
+        input: v.optional(v.pipe(v.string(), v.maxLength(2000))),
       }),
     ),
     async (c) => {
@@ -562,6 +563,7 @@ export default new Hono<AppEnv>()
           actorId: getActorId(c.var.user),
           mode,
           playlistId: body.playlistId,
+          input: body.input,
         });
         return c.json(result, 200);
       } catch (error) {

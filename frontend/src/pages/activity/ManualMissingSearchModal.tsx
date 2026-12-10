@@ -28,6 +28,7 @@ const defaultQuery = (job: ManualSearchJob | null) =>
 
 type ManualSearchSource = "clients" | "library" | "disk";
 type ManualSearchResponse = InferResponseType<typeof manualSearch.$post, 200>;
+type ManualClient = InferResponseType<typeof manualSearch.sources.$get, 200>["sources"][number];
 type LibraryFileResult = InferResponseType<
   (typeof jobRoutes)["library-files"]["$get"],
   200
@@ -117,6 +118,7 @@ function ManualClientsStatus({
 function ManualClientsPanel({
   sourceId,
   sources,
+  input,
   loadingSources,
   searching,
   busy,
@@ -124,11 +126,13 @@ function ManualClientsPanel({
   search,
   selectedId,
   onSelectSourceId,
+  onChangeInput,
   onRunSearch,
   onSelectResult,
 }: {
   sourceId: string;
-  sources: { id: string; label: string }[];
+  sources: ManualClient[];
+  input: string;
   loadingSources: boolean;
   searching: boolean;
   busy: boolean;
@@ -136,40 +140,75 @@ function ManualClientsPanel({
   search: ManualSearchResponse | null;
   selectedId: string;
   onSelectSourceId: (id: string) => void;
+  onChangeInput: (value: string) => void;
   onRunSearch: () => void;
   onSelectResult: (id: string) => void;
 }) {
   const results = search?.results ?? [];
+  const clientInput = sources.find((entry) => entry.id === sourceId)?.input;
+  const searchButton = (
+    <button
+      type="submit"
+      className="btn btn-secondary btn-sm manual-search-modal__action"
+      disabled={!sourceId || busy}
+    >
+      {searching ? (
+        <DotLoader size="sm" label={null} />
+      ) : (
+        <Search className="artist-icon-sm" aria-hidden="true" />
+      )}
+      Search
+    </button>
+  );
+  const sourceSelect = (
+    <Select
+      id="manual-search-source"
+      className="input input--tall"
+      value={sourceId}
+      onChange={onSelectSourceId}
+      disabled={busy}
+      options={sources.map((entry) => ({ value: entry.id, label: entry.label }))}
+    />
+  );
   return (
     <>
-      <div className="manual-search-modal__controls">
+      <form
+        className="manual-search-modal__controls"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onRunSearch();
+        }}
+      >
         <label className="artist-field-label" htmlFor="manual-search-source">
           Download client
         </label>
-        <div className="manual-search-modal__source-row">
-          <Select
-            id="manual-search-source"
-            className="input input--tall"
-            value={sourceId}
-            onChange={onSelectSourceId}
-            disabled={busy}
-            options={sources.map((entry) => ({ value: entry.id, label: entry.label }))}
-          />
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm manual-search-modal__action"
-            onClick={onRunSearch}
-            disabled={!sourceId || busy}
-          >
-            {searching ? (
-              <DotLoader size="sm" label={null} />
-            ) : (
-              <Search className="artist-icon-sm" aria-hidden="true" />
-            )}
-            Search
-          </button>
-        </div>
-      </div>
+        {clientInput ? (
+          <>
+            {sourceSelect}
+            <label className="artist-field-label" htmlFor="manual-search-input">
+              {clientInput.label}
+            </label>
+            <div className="manual-search-modal__source-row">
+              <input
+                id="manual-search-input"
+                type="text"
+                className="input input--tall"
+                value={input}
+                onChange={(event) => onChangeInput(event.target.value)}
+                placeholder={clientInput.placeholder}
+                maxLength={2000}
+                disabled={busy}
+              />
+              {searchButton}
+            </div>
+          </>
+        ) : (
+          <div className="manual-search-modal__source-row">
+            {sourceSelect}
+            {searchButton}
+          </div>
+        )}
+      </form>
       <ManualClientsStatus
         loadingSources={loadingSources}
         error={error}
@@ -511,6 +550,7 @@ export default function ManualMissingSearchModal(rawProps: {
   const [selectedFileId, setSelectedFileId] = useState<number | null>(null);
   const [diskPath, setDiskPath] = useState("");
   const [selectedSourceId, setSelectedSourceId] = useState("");
+  const [clientInput, setClientInput] = useState("");
   const [searching, setSearching] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [search, setSearch] = useState<ManualSearchResponse | null>(null);
@@ -537,6 +577,7 @@ export default function ManualMissingSearchModal(rawProps: {
     setSelectedId("");
     setActionError("");
     setSelectedSourceId("");
+    setClientInput("");
     setSource("clients");
     const initial = defaultQuery({ id: jobId, artistName: jobArtist, trackName: jobTrack });
     setDraft(initial);
@@ -556,6 +597,7 @@ export default function ManualMissingSearchModal(rawProps: {
 
   const runSearch = async () => {
     if (!job?.id || !queries.sourceId || searching) return;
+    const input = clientInput.trim();
     const requestId = ++searchRequestRef.current;
     setSearching(true);
     setSearch(null);
@@ -566,7 +608,12 @@ export default function ManualMissingSearchModal(rawProps: {
         manualSearch.$post(
           {
             param: { jobId: encodeURIComponent(job.id) },
-            json: { sourceId: queries.sourceId, mode, ...(playlistId && { playlistId }) },
+            json: {
+              sourceId: queries.sourceId,
+              mode,
+              ...(playlistId && { playlistId }),
+              ...(input && { input }),
+            },
           },
           { fetch: searchFetch },
         ),
@@ -707,6 +754,7 @@ export default function ManualMissingSearchModal(rawProps: {
         clientsProps={{
           sourceId: queries.sourceId,
           sources: queries.sources,
+          input: clientInput,
           loadingSources: queries.loadingSources,
           searching,
           busy,
@@ -715,10 +763,12 @@ export default function ManualMissingSearchModal(rawProps: {
           selectedId,
           onSelectSourceId: (nextSourceId) => {
             setSelectedSourceId(nextSourceId);
+            setClientInput("");
             setSearch(null);
             setSelectedId("");
             setActionError("");
           },
+          onChangeInput: setClientInput,
           onRunSearch: () => void runSearch(),
           onSelectResult: setSelectedId,
         }}

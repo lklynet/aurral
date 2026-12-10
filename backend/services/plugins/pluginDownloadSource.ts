@@ -9,6 +9,7 @@ import {
   trackDownloadResult,
   type AlbumQuery,
   type DownloadSource,
+  type ResolvedTrack,
   type Upgrade,
 } from "../download/downloadSource.ts";
 import {
@@ -54,20 +55,28 @@ function pluginSource(plugin: InstalledPlugin): DownloadSource {
     }
   };
   const manifest = plugin.manifest.downloadSource;
-  const searchAlbum = (album: AlbumQuery, upgrade: Upgrade) =>
-    call("downloadSource.searchAlbum", { album, upgrade }, albumResults, SEARCH_TIMEOUT_MS);
+  const searchAlbum = (album: AlbumQuery, upgrade: Upgrade, input?: string) =>
+    call(
+      "downloadSource.searchAlbum",
+      { album, upgrade, ...(input && { input }) },
+      albumResults,
+      SEARCH_TIMEOUT_MS,
+    );
+  const searchTrack = (track: ResolvedTrack, upgrade: Upgrade, input?: string) =>
+    call(
+      "downloadSource.search",
+      { track: trackQuery(track), upgrade, ...(input && { input }) },
+      searchResults,
+      SEARCH_TIMEOUT_MS,
+    );
   return {
     id: `${PLUGIN_SOURCE_PREFIX}${plugin.id}`,
     staging: `plugins/${plugin.id}`,
+    ...(manifest?.input && { manualInput: manifest.input }),
     ...(manifest?.tracks !== false && {
       tracks: {
-        search: (track, { upgrade }) =>
-          call(
-            "downloadSource.search",
-            { track: trackQuery(track), upgrade },
-            searchResults,
-            SEARCH_TIMEOUT_MS,
-          ),
+        search: (track, { upgrade }) => searchTrack(track, upgrade),
+        manualSearch: (track, input) => searchTrack(track, null, input),
         download: ({ result, directory }) =>
           call(
             "downloadSource.download",
@@ -86,7 +95,7 @@ function pluginSource(plugin: InstalledPlugin): DownloadSource {
             titles.some((title) => isSameCoreAlbum(result.title, title)),
           );
         },
-        manualSearch: (album) => searchAlbum(album, null),
+        manualSearch: (album, _track, input) => searchAlbum(album, null, input),
         download: ({ result, album, directory }) =>
           call(
             "downloadSource.downloadAlbum",
