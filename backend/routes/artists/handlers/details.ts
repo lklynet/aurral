@@ -135,7 +135,12 @@ async function loadArtistDetails(
     genres: tagPayload.genres,
     images: getDirectOrCachedArtistImages(cacheMbid, metadataArtist?.images),
     similar: toDirectSimilarArtists(metadataArtist),
-    topTracks: toArtistTopTracks(metadataArtist, name),
+    topTracks: toArtistTopTracks(
+      metadataArtist,
+      name,
+      20,
+      new Map(releaseGroups.map((group) => [group.id, group.coverUrl ?? null])),
+    ),
     "release-groups": releaseGroups,
     "appears-on-release-groups": withCoverUrls(
       appearsOnSlice.map(toAppearsOnReleaseGroup),

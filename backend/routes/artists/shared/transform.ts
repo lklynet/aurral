@@ -3,7 +3,7 @@ import { deezerPreviewSearchPath } from "../../../../lib/deezerPreview.ts";
 import { getSimilarArtists } from "../../../services/musicDataSource/index.ts";
 import { guessArtistMbid } from "../../../services/artistMatch.ts";
 import { mapWithConcurrency } from "../../../services/discovery/helpers.ts";
-import { releaseGroupCoverImageUrl } from "../../../services/releaseGroupCoverService.ts";
+import { withCoverUrls } from "../../../services/releaseGroupCoverService.ts";
 import {
   similarScoreToMatch,
   type NormalizedAppearsOnAlbum,
@@ -129,24 +129,47 @@ export function toDirectSimilarArtists(metadataArtist: NormalizedArtist | null, 
     }));
 }
 
-function resolveTopTrackArtwork(
-  album: NormalizedArtist["albums"][number] | undefined,
-  albumId: string | null | undefined,
+function resolveTopTrackCovers(
+  tracks: NormalizedArtist["topTracks"],
+  albumsById: ReadonlyMap<string, NormalizedArtist["albums"][number]>,
+  artistName: string,
+  resolvedCovers?: ReadonlyMap<string, string | null>,
 ) {
-  const direct = buildImageProxyUrl(album?.cover);
-  if (direct) return direct;
-  return albumId ? releaseGroupCoverImageUrl(albumId) : null;
+  const covers = new Map<string, string | null>(resolvedCovers);
+  const unresolved: { id: string; title: string; coverUrl: string | null }[] = [];
+  for (const track of tracks) {
+    const albumId = track.albumId;
+    if (!albumId || covers.has(albumId)) continue;
+    const album = albumsById.get(albumId);
+    const direct = buildImageProxyUrl(album?.cover);
+    if (direct) {
+      covers.set(albumId, direct);
+      continue;
+    }
+    covers.set(albumId, null);
+    unresolved.push({ id: albumId, title: album?.title || "", coverUrl: null });
+  }
+  for (const { id, coverUrl } of withCoverUrls(unresolved, ({ title }) => ({
+    artistName,
+    albumTitle: title,
+  }))) {
+    covers.set(id, coverUrl);
+  }
+  return covers;
 }
 
 export function toArtistTopTracks(
   metadataArtist: NormalizedArtist | null,
   fallbackArtistName = "",
   limit = 20,
+  resolvedCovers?: ReadonlyMap<string, string | null>,
 ) {
   if (!metadataArtist?.topTracks.length) return [];
   const artistName = metadataArtist.name || fallbackArtistName;
   const albumsById = new Map(metadataArtist.albums.map((album) => [album.id, album]));
-  return metadataArtist.topTracks.slice(0, limit).flatMap((track) => {
+  const sliced = metadataArtist.topTracks.slice(0, limit);
+  const coversByAlbumId = resolveTopTrackCovers(sliced, albumsById, artistName, resolvedCovers);
+  return sliced.flatMap((track) => {
     const title = track.title.trim();
     if (!title) return [];
     const album = track.albumId ? albumsById.get(track.albumId) : undefined;
@@ -158,7 +181,7 @@ export function toArtistTopTracks(
         album: album?.title || null,
         albumMbid: track.albumId || null,
         trackMbid: track.recordingId || null,
-        artworkUrl: resolveTopTrackArtwork(album, track.albumId),
+        artworkUrl: track.albumId ? (coversByAlbumId.get(track.albumId) ?? null) : null,
         preview_url: artistName
           ? deezerPreviewSearchPath(artistName, title, track.durationMs)
           : null,

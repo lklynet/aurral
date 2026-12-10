@@ -33,6 +33,7 @@ const [
   { fetchReleaseGroupCoverUrl, withCoverUrls },
   { buildStableImageProxyUrl },
   { default: releaseGroupRoutes },
+  { toArtistTopTracks },
 ] = await setupIsolatedBackend(
   "release-group-cover-failures",
   () => import("../backend/db/helpers/index.ts"),
@@ -40,6 +41,7 @@ const [
   () => import("../backend/services/releaseGroupCoverService.ts"),
   () => import("../backend/services/imageProxyService.ts"),
   () => import("../backend/routes/artists/handlers/releaseGroup.ts"),
+  () => import("../backend/routes/artists/shared/transform.ts"),
 );
 
 beforeEach(() => {
@@ -261,4 +263,89 @@ test("every release group carries a cover URL that needs no metadata lookup", ()
     ],
   );
   assert.deepEqual(requests, []);
+});
+
+test("loading album details heals a stale NOT_FOUND cover cache entry", async () => {
+  const cover = "https://images.example/healed.jpg";
+  dbOps.setImage(`rg:${mbid}`, "NOT_FOUND");
+  replies.set(`/v1/album/${mbid}`, {
+    status: 200,
+    body: { id: mbid, title: "Easy/Splenetic", cover },
+  });
+
+  const details = await testClient(releaseGroupRoutes).artists["release-group"][":mbid"].$get({
+    param: { mbid },
+  });
+  const album = await details.json();
+  assert.equal("coverUrl" in album && album.coverUrl, buildStableImageProxyUrl(cover));
+
+  const coverRes = await testClient(releaseGroupRoutes).artists["release-group"][
+    ":mbid"
+  ].cover.image.$get({ param: { mbid }, query: {} });
+  assert.equal(coverRes.status, 302);
+  assert.equal(coverRes.headers.get("location"), buildStableImageProxyUrl(cover));
+});
+
+test("top tracks reuse cached covers, omit cached NOT_FOUND covers, and pass artist and title on uncached covers", () => {
+  const cachedImage = "https://coverartarchive.org/release-group/cached/front-500.jpg";
+  const uncachedMbid = "55555555-5555-4555-8555-555555555555";
+  dbOps.setImage(`rg:${mbid}`, cachedImage);
+  dbOps.setImage(`rg:${missingMbid}`, "NOT_FOUND");
+
+  const albumFixture = (id: string, title: string, type: string) => ({
+    id,
+    title,
+    type,
+    typeKnown: true,
+    secondaryTypes: [],
+    releaseStatuses: [],
+    firstReleaseDate: null,
+    rating: null,
+    cover: null,
+    trackCount: null,
+    listeners: 0,
+  });
+
+  const tracks = toArtistTopTracks({
+    id: "903ff483-2a41-4246-ac6f-3949a0dd6a4a",
+    name: "Like Roses",
+    sortName: "Like Roses",
+    disambiguation: "",
+    type: "Group",
+    status: null,
+    overview: "",
+    genres: [],
+    aliases: [],
+    links: [],
+    images: [],
+    rating: null,
+    listeners: 700,
+    similar: [],
+    appearsOn: [],
+    albums: [
+      albumFixture(mbid, "After It Ends", "EP"),
+      albumFixture(missingMbid, "Easy/Splenetic", "Single"),
+      albumFixture(uncachedMbid, "Stuck", "EP"),
+    ],
+    topTracks: [
+      { recordingId: "r1", title: "Wrist", albumId: mbid, durationMs: 202000, listeners: 100 },
+      { recordingId: "r2", title: "Easy", albumId: missingMbid, durationMs: 192000, listeners: 90 },
+      {
+        recordingId: "r3",
+        title: "Stuck",
+        albumId: uncachedMbid,
+        durationMs: 191000,
+        listeners: 80,
+      },
+    ],
+  });
+
+  assert.deepEqual(
+    tracks.map((track) => track.artworkUrl),
+    [
+      buildStableImageProxyUrl(cachedImage),
+      null,
+      `/api/artists/release-group/${uncachedMbid}/cover/image?artist=Like+Roses&title=Stuck`,
+    ],
+  );
 });

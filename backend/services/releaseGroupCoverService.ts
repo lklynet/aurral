@@ -68,6 +68,18 @@ const getCachedUrl = (cacheKey: string) => {
 export const savedReleaseGroupCoverUrl = (releaseGroupMbid: string) =>
   getCachedUrl(`${RG_CACHE_PREFIX}${releaseGroupMbid}`) || null;
 
+export const rememberReleaseGroupCoverUrl = (
+  releaseGroupMbid: string,
+  fallbackUrl: string | null | undefined,
+) => {
+  const saved = savedReleaseGroupCoverUrl(releaseGroupMbid);
+  if (saved) return saved;
+  const proxied = toPublicCoverUrl(fallbackUrl ?? null);
+  if (!proxied) return null;
+  dbOps.setImage(`${RG_CACHE_PREFIX}${releaseGroupMbid}`, proxied);
+  return proxied;
+};
+
 const foundCover = (imageUrl: string | null | undefined) => {
   const proxiedUrl = toPublicCoverUrl(imageUrl ?? null);
   return proxiedUrl
