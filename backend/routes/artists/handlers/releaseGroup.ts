@@ -8,7 +8,7 @@ import type { AppEnv } from "../../../middleware/requestUser.ts";
 import { validate } from "../../../middleware/validate.ts";
 import {
   fetchReleaseGroupCoverUrl,
-  savedReleaseGroupCoverUrl,
+  rememberReleaseGroupCoverUrl,
 } from "../../../services/releaseGroupCoverService.ts";
 import { selectAlbumCover } from "../../../services/imageRanking.ts";
 import { deezerPreviewSearchPath } from "../../../../lib/deezerPreview.ts";
@@ -58,9 +58,7 @@ function resolveReleaseGroupCoverUrl(
   mbid: string,
   album: Awaited<ReturnType<typeof getAlbumByMbid>>,
 ) {
-  return (
-    savedReleaseGroupCoverUrl(mbid) || album.cover || selectAlbumCover(album.images)?.url || null
-  );
+  return rememberReleaseGroupCoverUrl(mbid, album.cover || selectAlbumCover(album.images)?.url);
 }
 
 const previewUrlForTrack = (
