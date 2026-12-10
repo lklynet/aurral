@@ -363,6 +363,7 @@ const SUMMARY_COLUMNS = [
   "album_name",
   "album_mbid",
   "track_mbid",
+  "duration_ms",
   "owner_id",
   "owner_type",
   "started_by_playlist",
@@ -582,6 +583,10 @@ function rowToSummary(row: SummaryRow) {
     albumName: row.album_name || null,
     albumMbid: row.album_mbid || null,
     trackMbid: row.track_mbid || null,
+    durationMs:
+      row.duration_ms != null && Number.isFinite(Number(row.duration_ms))
+        ? Number(row.duration_ms)
+        : null,
     playlistId: row.owner_id || row.owner_type,
     playlistType: row.owner_type || row.owner_id,
     startedByPlaylist: row.started_by_playlist || null,
