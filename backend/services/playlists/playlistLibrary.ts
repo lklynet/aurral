@@ -101,12 +101,16 @@ export const jobFitsPlaylistTrack = (
     | undefined,
   track: PlaylistTrackInput | null | undefined,
 ) => {
-  if (!job || !track || !tracksShareMembership(job, track)) return false;
+  if (!job || !track) return false;
   const trackMbid = String(
     track.trackMbid ?? track.recordingMbid ?? track.recordingId ?? track.mbid ?? "",
   ).trim();
   const jobTrackMbid = String(job.trackMbid || "").trim();
-  if (trackMbid && jobTrackMbid && trackMbid !== jobTrackMbid) return false;
+  // One side can carry a stale recording ID for the same track. Pairing still
+  // needs the title and artist to agree, and the album must not conflict.
+  const membershipTrack =
+    trackMbid && jobTrackMbid && trackMbid !== jobTrackMbid ? { ...track, trackMbid: null } : track;
+  if (!tracksShareMembership(job, membershipTrack)) return false;
   return !jobAlbumConflicts(job, track);
 };
 

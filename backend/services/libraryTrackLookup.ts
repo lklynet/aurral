@@ -717,9 +717,7 @@ function selectTitleMatchedPlacement(
   const matchingPlacements = candidates.flatMap((entry) =>
     collectPlayablePlacements(library, entry, ownedOnly).flatMap((placement) => {
       const titleRank = matchesLibraryTrack(track, library, entry, placement.album);
-      const mbidMismatch =
-        track.trackMbid && entry.mbid && track.trackMbid.toLowerCase() !== entry.mbid.toLowerCase();
-      return !titleRank || mbidMismatch ? [] : [{ ...placement, titleRank }];
+      return titleRank ? [{ ...placement, titleRank }] : [];
     }),
   );
   const albumCompatible = matchingPlacements.filter(
@@ -890,8 +888,14 @@ function matchesCopyRecording(
     ? { ...wantedForMatch, trackName: strippedTitle }
     : wantedForMatch;
   const copyTrackName = withoutRemasterLabel(copy.trackName).trim() || copy.trackName;
+  // A saved recording MBID can be stale or unknown while the file it names is
+  // still this track. The album conflict and `fitsRecording` checks below
+  // reject a different release or version, so the ID must not veto the match.
   const sharesMembership = names.some((artistName) =>
-    tracksShareMembership(wantedMembership, { ...copy, artistName, trackName: copyTrackName }),
+    tracksShareMembership(
+      { ...wantedMembership, trackMbid: null },
+      { ...copy, artistName, trackName: copyTrackName, trackMbid: null },
+    ),
   );
   return (
     sharesMembership &&

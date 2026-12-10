@@ -1698,3 +1698,131 @@ test("playlist file reuse preserves parenthesized episode qualifiers and prefers
   );
   assert.notEqual(linked.tracks[0]?.canonicalJobId, existingLibraryJobId);
 });
+
+test("a stale recording MBID does not hide the Library's copy of a playlist track (#2740)", async () => {
+  const { findLibraryCopies, resolveLibraryTracks } =
+    await import("../../backend/services/libraryTrackLookup.ts");
+  const { jobFitsPlaylistTrack } =
+    await import("../../backend/services/playlists/playlistLibrary.ts");
+  const artist = libraryStore.upsertLibraryArtist({
+    identityKey: "mbid:primus-2740",
+    mbid: "primus-artist-mbid",
+    name: "Primus",
+  });
+  const album = libraryStore.upsertLibraryAlbum({
+    identityKey: "release-group:sailing-2740",
+    releaseGroupMbid: "sailing-release-group",
+    artistId: artist.id,
+    title: "Sailing the Seas of Cheese",
+  });
+  const track = libraryStore.upsertLibraryTrack({
+    identityKey: "recording:tommy-2740",
+    mbid: "114cf521-1335-4285-9b0b-05de9a2f908a",
+    title: "Tommy the Cat",
+    artistName: "Primus",
+  });
+  libraryStore.linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: 9 });
+  const filePath = path.join(
+    downloadRoot,
+    "Primus",
+    "Sailing the Seas of Cheese",
+    "09 - Tommy the Cat.flac",
+  );
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.writeFile(filePath, "audio");
+  libraryStore.upsertLibraryMediaFile({
+    trackId: track.id,
+    albumId: album.id,
+    source: "aurral",
+    path: filePath,
+    format: "flac",
+    durationMs: 254_000,
+    available: true,
+  });
+
+  const wanted = {
+    artistName: "Primus",
+    trackName: "Tommy the Cat",
+    albumName: "Sailing the Seas of Cheese",
+    artistMbid: "primus-artist-mbid",
+    albumMbid: "sailing-release-group",
+    trackMbid: "97b8d75e-58ea-4288-a001-3b435f04c2aa",
+    durationMs: 254_000,
+  };
+
+  assert.equal(findLibraryCopies(wanted)[0]?.file.path, filePath);
+  assert.equal(resolveLibraryTracks([wanted])[0]?.file?.path, filePath);
+  assert.equal(
+    jobFitsPlaylistTrack(
+      {
+        artistName: wanted.artistName,
+        trackName: wanted.trackName,
+        albumName: wanted.albumName,
+        albumMbid: wanted.albumMbid,
+        trackMbid: "114cf521-1335-4285-9b0b-05de9a2f908a",
+      },
+      wanted,
+    ),
+    true,
+  );
+  const reused = await reuseTrackForPlaylist(wanted, "static-playlist-2740", {
+    downloadRoot,
+    skipHistory: true,
+  });
+  assert.equal(reused.reused, true);
+  assert.equal(reused.finalPath, filePath);
+
+  const [live] = resolveLibraryTracks([{ ...wanted, trackName: "Tommy the Cat (Live)" }]);
+  assert.equal(live, null);
+
+  assert.equal(findLibraryCopies({ ...wanted, albumMbid: "other-release-group" }).length, 0);
+
+  const liveAlbum = libraryStore.upsertLibraryAlbum({
+    identityKey: "release-group:sailing-live-2740",
+    releaseGroupMbid: "sailing-live-release-group",
+    artistId: artist.id,
+    title: "Sailing the Seas of Cheese (Live)",
+  });
+  const liveTrack = libraryStore.upsertLibraryTrack({
+    identityKey: "recording:tommy-live-2740",
+    mbid: "live-recording-mbid",
+    title: "Tommy the Cat (Live)",
+    artistName: "Primus",
+  });
+  libraryStore.linkLibraryAlbumTrack({
+    albumId: liveAlbum.id,
+    trackId: liveTrack.id,
+    trackNumber: 9,
+  });
+  const livePath = path.join(
+    downloadRoot,
+    "Primus",
+    "Sailing the Seas of Cheese (Live)",
+    "09 - Tommy the Cat (Live).flac",
+  );
+  await fs.mkdir(path.dirname(livePath), { recursive: true });
+  await fs.writeFile(livePath, "audio");
+  libraryStore.upsertLibraryMediaFile({
+    trackId: liveTrack.id,
+    albumId: liveAlbum.id,
+    source: "aurral",
+    path: livePath,
+    format: "flac",
+    durationMs: 260_000,
+    available: true,
+  });
+
+  assert.equal(findLibraryCopies(wanted)[0]?.file.path, filePath);
+  assert.equal(resolveLibraryTracks([wanted])[0]?.file?.path, filePath);
+  const [liveResolved] = resolveLibraryTracks([
+    {
+      ...wanted,
+      trackName: "Tommy the Cat (Live)",
+      albumName: "Sailing the Seas of Cheese (Live)",
+      albumMbid: "sailing-live-release-group",
+      trackMbid: "another-stale-id",
+      durationMs: 260_000,
+    },
+  ]);
+  assert.equal(liveResolved?.file?.path, livePath);
+});
