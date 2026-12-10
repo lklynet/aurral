@@ -133,6 +133,7 @@ export default defineConfig({
       },
       sidebar: [
         { label: "Aurral Docs", slug: "index" },
+        { label: "Product scope", slug: "scope" },
         {
           label: "Get started",
           collapsed: true,

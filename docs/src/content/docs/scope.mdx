@@ -1,0 +1,68 @@
+---
+title: Product scope
+description: What Aurral is, what it is not, and how we decide what belongs in core.
+---
+
+Aurral is growing fast, and with that comes far more feature requests than we can or should build. The biggest threat to an app like Aurral isn't missing features — it's scope creep.
+
+A "small" toggle here, one more context menu action there, another integration with its own edge cases: none of them look dangerous alone, and together they turn a clean music app into a cluttered maze with mile-long menus, three ways to do the same thing, and a confusing first-run experience.
+
+This page is the rulebook for what belongs in Aurral, what doesn't, and why. Users, contributors, and AI agents should all treat it as the source of truth.
+
+## What Aurral is
+
+Aurral exists to **get your friends and family off streaming apps and onto self-hosting**.
+
+Our north star is the average person who wants to replace Spotify: install [Aurral Desktop](/using/desktop/) (or a single Docker container), optionally turn on [Aurral Connect](/using/connect/), and have a music app that just works.
+
+Every product decision is filtered through that goal:
+
+- **Finding and listening to music, seamlessly.** Discovery, playlists, Flows, getting the music onto your disk, and playing it should feel effortless and stress-free.
+- **Streaming-app polish, owned files.** Self-hosting isn't identical to a streaming service — you own the files on your own hardware rather than renting streams from someone else's data center. Even with that difference, the day-to-day experience should stay just as simple, fast, and polished, with as little friction as possible.
+- **Opinionated with sane defaults.** We pick one good default instead of shipping a dozen granular settings. We build one obvious way to do a thing instead of three.
+- **A clean, fast core.** Performance, reliability, and UX polish come before feature count.
+
+## What Aurral is not
+
+Aurral is not trying to replace every tool in the self-hosted music ecosystem. Other projects already do those jobs well, and we'd rather work alongside them than bloat Aurral trying to become them.
+
+- **We are not Navidrome.** Aurral is not an audiophile library server packed with per-user virtual libraries, custom tag-browsing hierarchies, or endless server-tuning knobs. If you want Navidrome, use Navidrome — Aurral writes standard files and M3U playlists that play nice with it.
+- **We are not Lidarr.** Aurral is not a release-profile, indexer, and tracker-management suite for power users who want to micromanage every edition, release group, and download rule. Lidarr power users already have Lidarr, and it serves them well.
+- **We are not MusicBrainz Picard.** Aurral is not a manual tag editor, file renamer, or metadata workstation. Aurral tags and organizes what it downloads automatically so you don't have to think about files.
+- **We are not a streaming proxy.** Aurral does not stream unowned tracks on demand without storing files. Owning your music is the point.
+- **We are not everything for everyone.** Thousands of people use Aurral, each with their own workflows and preferences. We cannot build for all of them, and trying to would ruin the app for the people it's made for.
+
+## The scope test
+
+Before proposing, building, or accepting any feature, setting, menu item, or integration, run it through these questions:
+
+1. **Does it serve the average person replacing Spotify?** If it only helps power users, niche library setups, or heavy tinkerers, it doesn't belong in core.
+2. **Does it remove friction from finding or listening to music?** Features that add management chores, extra modes, or configuration overhead work against the product.
+3. **Can one good default replace a new setting?** If yes, ship the default and skip the setting.
+4. **Does it duplicate an existing way to do the same thing?** One clear path beats multiple overlapping ones.
+5. **Is it worth the permanent UI and maintenance tax?** Every context menu item, sidebar entry, settings row, and integration is a cost paid by every user on every screen, forever.
+6. **Does it belong in a plugin instead?** Specialized integrations, custom downloaders, extra menu actions, and niche workflows belong in [plugins](/admin/plugins/), not core.
+
+If a request fails this test, we will decline it — even if the code is already written, even if the diff is small, and even if the idea is genuinely useful to some people.
+
+## Plugins are the escape valve
+
+Saying no to a core feature doesn't mean the idea is bad. It means core has to stay small and reliable for everyone.
+
+Aurral has a [plugin system](/admin/plugins/) specifically for capabilities that don't belong in core: specialized integrations, custom download sources, extra context menu actions, and workflow automations. If a feature serves a specific setup or power-user workflow, a plugin is the right home for it.
+
+## Nothing already in Aurral is safe
+
+Being in Aurral today does not guarantee a feature stays forever.
+
+We are constantly simplifying and raising the bar. If an existing feature, setting, or integration no longer fits Aurral's direction, adds disproportionate maintenance or UI clutter, or only serves a narrow power-user slice, we will sunset it.
+
+When we sunset something from core, anyone who depends on it is welcome to pick it up and maintain it as a plugin. Keeping the base clean is how Aurral stays fast, polished, and maintainable for the long term.
+
+## If your request was declined
+
+We know it's frustrating to take time to write up an idea — or build a pull request — and hear "no."
+
+A "no" doesn't mean we didn't read it or that your use case isn't real. It means we're protecting the simplicity and focus that brought you to Aurral in the first place. Every feature we decline is space, speed, and clarity we keep for the core experience.
+
+If you're unsure whether an idea fits, ask in [Discord](https://discord.gg/cpPYfgVURJ) or open a focused feature request **before** writing code.

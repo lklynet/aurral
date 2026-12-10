@@ -19,6 +19,7 @@
   <a href="https://aurral.org/desktop">Desktop</a> ·
   <a href="https://aurral.org/connect">Connect</a> ·
   <a href="https://docs.aurral.org/">Docs</a> ·
+  <a href="https://docs.aurral.org/scope/">Scope</a> ·
   <a href="https://docs.aurral.org/faq/">FAQ</a> ·
   <a href="https://discord.gg/cpPYfgVURJ">Discord</a> ·
   <a href="https://github.com/sponsors/lklynet/">Sponsor</a> ·
