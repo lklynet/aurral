@@ -1760,10 +1760,38 @@ test("a stale recording MBID does not hide the Library's copy of a playlist trac
         albumName: wanted.albumName,
         albumMbid: wanted.albumMbid,
         trackMbid: "114cf521-1335-4285-9b0b-05de9a2f908a",
+        durationMs: 254_000,
       },
       wanted,
     ),
     true,
+  );
+  assert.equal(
+    jobFitsPlaylistTrack(
+      {
+        artistName: wanted.artistName,
+        trackName: wanted.trackName,
+        albumName: wanted.albumName,
+        albumMbid: wanted.albumMbid,
+        trackMbid: "114cf521-1335-4285-9b0b-05de9a2f908a",
+      },
+      wanted,
+    ),
+    false,
+  );
+  assert.equal(
+    jobFitsPlaylistTrack(
+      {
+        artistName: wanted.artistName,
+        trackName: wanted.trackName,
+        albumName: "Another Album",
+        albumMbid: wanted.albumMbid,
+        trackMbid: "114cf521-1335-4285-9b0b-05de9a2f908a",
+        durationMs: 254_000,
+      },
+      wanted,
+    ),
+    false,
   );
   const reused = await reuseTrackForPlaylist(wanted, "static-playlist-2740", {
     downloadRoot,
@@ -1776,6 +1804,9 @@ test("a stale recording MBID does not hide the Library's copy of a playlist trac
   assert.equal(live, null);
 
   assert.equal(findLibraryCopies({ ...wanted, albumMbid: "other-release-group" }).length, 0);
+  assert.equal(findLibraryCopies({ ...wanted, albumName: "Another Album" }).length, 0);
+  assert.equal(findLibraryCopies({ ...wanted, durationMs: null }).length, 0);
+  assert.equal(resolveLibraryTracks([{ ...wanted, durationMs: null }])[0], null);
 
   const liveAlbum = libraryStore.upsertLibraryAlbum({
     identityKey: "release-group:sailing-live-2740",
