@@ -490,6 +490,9 @@ test("manual Search lists a plugin's results, passes the text a plugin asks for,
     [["Night Drive", "Glass Coast · Lowlands", ["FLAC", "0:01"]]],
   );
 
+  await installSource({ fixture }, {}, LINK_SOURCE);
+  assert.equal((await search("https://youtu.be/x")).results[0]?.title, "No link");
+
   const link = { label: "YouTube link", placeholder: "https://youtu.be/…" };
   await installSource({ fixture }, { input: link }, LINK_SOURCE);
   assert.deepEqual(tapes()?.input, link);

@@ -44,7 +44,7 @@ type ManualSource = {
   id: string;
   label: string;
   source: string;
-  input: DownloadSource["manualInput"] | null;
+  input: NonNullable<DownloadSource["manualInput"]> | null;
 };
 type ManualSearchJob = Pick<DownloadJob, "id"> &
   Partial<
