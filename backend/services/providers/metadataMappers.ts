@@ -86,6 +86,7 @@ const trackSchema = v.looseObject({
   recordingId: text,
   oldRecordingIds: texts,
   title: text,
+  nativeTitle: text,
   trackNumber: v.nullish(v.number()),
   trackPosition: v.nullish(v.number()),
   mediumNumber: v.nullish(v.number()),
@@ -495,11 +496,13 @@ export function toNormalizedTrack(raw: v.InferOutput<typeof trackSchema>) {
       ? [{ name, mbid: clean(credit.id) || null, joinPhrase: credit.joinPhrase ?? "" }]
       : [];
   });
+  const nativeTitle = clean(raw.nativeTitle);
   return {
     id: clean(raw.id),
     recordingId: clean(raw.recordingId),
     oldRecordingIds: cleanList(raw.oldRecordingIds),
     title: clean(raw.title),
+    ...(nativeTitle && { nativeTitle }),
     trackNumber: raw.trackNumber ?? trackPosition,
     trackPosition,
     mediumNumber: raw.mediumNumber ?? null,
