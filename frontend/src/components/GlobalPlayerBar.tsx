@@ -735,33 +735,30 @@ function NowPlayingSheetActions({
 }) {
   return (
     <div className="now-playing__actions">
-      <button
-        type="button"
+      <TooltipButton
+        label="Lyrics"
         className={`now-playing__icon-button now-playing__lyrics-toggle${sheetView === "lyrics" ? " is-active" : ""}`}
         onClick={() => onToggleSheetView("lyrics")}
         aria-pressed={sheetView === "lyrics"}
-        aria-label="Lyrics"
       >
         <Mic aria-hidden="true" />
-      </button>
-      <button
-        type="button"
+      </TooltipButton>
+      <TooltipButton
+        label="Friends"
         className={`now-playing__icon-button now-playing__friends-toggle${sheetView === "friends" ? " is-active" : ""}`}
         onClick={() => onToggleSheetView("friends")}
         aria-pressed={sheetView === "friends"}
-        aria-label="Friends"
       >
         <Users aria-hidden="true" />
-      </button>
+      </TooltipButton>
       {canStartRadio ? (
-        <button
-          type="button"
+        <TooltipButton
+          label="Start radio"
           className="now-playing__icon-button"
           onClick={onStartRadio}
-          aria-label="Start radio"
         >
           <Radio aria-hidden="true" />
-        </button>
+        </TooltipButton>
       ) : null}
       <PlayerDevicesButton className="now-playing__icon-button" />
       <TooltipButton label="Up next" className="now-playing__icon-button" onClick={onScrollQueue}>
