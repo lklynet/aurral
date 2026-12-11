@@ -1,5 +1,9 @@
 type TooltipSource = "focus" | "pointer";
 
+export function isHoverPointer(pointerType: string) {
+  return pointerType !== "touch";
+}
+
 export function createTooltipInteractionState() {
   const activeSources = new Set<TooltipSource>();
   let dismissed = false;

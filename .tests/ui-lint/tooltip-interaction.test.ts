@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "vite-plus/test";
 
-import { createTooltipInteractionState } from "../../frontend/src/components/tooltip-interaction.ts";
+import {
+  createTooltipInteractionState,
+  isHoverPointer,
+} from "../../frontend/src/components/tooltip-interaction.ts";
+
+test("hover pointers can open tooltips while touch pointers cannot", () => {
+  assert.equal(isHoverPointer("mouse"), true);
+  assert.equal(isHoverPointer("pen"), true);
+  assert.equal(isHoverPointer("touch"), false);
+});
 
 test("tooltip stays visible while either pointer or keyboard focus remains active", () => {
   const state = createTooltipInteractionState();
