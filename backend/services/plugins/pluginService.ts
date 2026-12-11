@@ -50,7 +50,7 @@ export const messageResult = v.nullish(
   v.looseObject({ message: v.optional(v.pipe(v.string(), v.maxLength(500))) }),
 );
 
-const suggestionsResult = v.pipe(v.array(v.pipe(v.string(), v.maxLength(200))), v.maxLength(50));
+const MAX_SUGGESTION_LENGTH = 200;
 
 export class PluginRequestError extends Error {
   declare status: 400 | 403 | 404 | 409 | 502;
@@ -327,8 +327,6 @@ export async function runPluginAction(
   return { message: `${action.label} started` };
 }
 
-// Suggestions are a convenience: a plugin that is slow, fails, or answers
-// oddly gets no suggestions, and never counts toward being turned off.
 export async function suggestPluginActionInput(
   user: RequestUser,
   pluginId: string,
@@ -344,12 +342,14 @@ export async function suggestPluginActionInput(
     const found = await callPlugin(
       plugin,
       { path: `suggest.${action.id}`, input },
-      suggestionsResult,
+      v.array(v.string()),
       SUGGEST_TIMEOUT_MS,
       { countFailures: false, logFailures: false, stopOnTimeout: false },
     );
-    const suggestions = [...new Set(found.map((entry) => entry.trim()).filter(Boolean))];
-    return { suggestions: suggestions.slice(0, MAX_SUGGESTIONS) };
+    const names = found
+      .map((name) => name.trim())
+      .filter((name) => name && name.length <= MAX_SUGGESTION_LENGTH);
+    return { suggestions: [...new Set(names)].slice(0, MAX_SUGGESTIONS) };
   } catch (error) {
     if (error instanceof PluginError) return { suggestions: [] };
     throw error;

@@ -19,7 +19,10 @@ export type PluginAction = InferResponseType<
   typeof pluginsClient.actions.$get,
   200
 >["actions"][number];
-export type PluginActionPrompt = { action: PluginAction; target: ActionTargetInput };
+export type PluginActionPrompt = {
+  action: PluginAction & { input: NonNullable<PluginAction["input"]> };
+  target: ActionTargetInput;
+};
 
 let openPrompt: PluginActionPrompt | null = null;
 const promptListeners = new Set<() => void>();
@@ -47,7 +50,7 @@ export async function runPluginAction(
   return parseResponse(
     runAction({
       param: { id: action.pluginId, action: action.id },
-      json: input === undefined ? target : { ...target, input },
+      json: { ...target, input },
     }),
   );
 }
@@ -69,10 +72,8 @@ export function usePluginActions() {
         label: action.label,
         icon: Puzzle,
         onSelect: async () => {
-          if (action.input) {
-            setPrompt({ action, target: json });
-            return;
-          }
+          const { input } = action;
+          if (input) return setPrompt({ action: { ...action, input }, target: json });
           try {
             const result = await runPluginAction(action, json);
             showSuccess(result.message);

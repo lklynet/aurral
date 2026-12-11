@@ -187,6 +187,7 @@ test("an action can ask for text, and the plugin can suggest values while it's t
       suggest: { game: ({ query }) => {
         if (query === "boom") throw new Error("down");
         if (query === "odd") return [{ name: "Gloomhaven" }];
+        if (query === "many") return ["x".repeat(201), ...Array.from({ length: 60 }, (_, i) => \`Game \${i}\`)];
         return ["Gloomhaven", " Gloomhaven ", "", "Gloomhaven: Jaws of the Lion"].map((name) => name + (query === "glo" ? "" : query));
       } },
     };`,
@@ -211,6 +212,10 @@ test("an action can ask for text, and the plugin can suggest values while it's t
 
   assert.deepEqual(await suggestionsFor("glo"), ["Gloomhaven", "Gloomhaven: Jaws of the Lion"]);
   assert.deepEqual(await suggestionsFor("  "), []);
+  assert.deepEqual(
+    await suggestionsFor("many"),
+    Array.from({ length: 10 }, (_, i) => `Game ${i}`),
+  );
   // A failing or malformed answer only means no suggestions, however often.
   for (let attempt = 0; attempt < 4; attempt++) {
     assert.deepEqual(await suggestionsFor("boom"), []);

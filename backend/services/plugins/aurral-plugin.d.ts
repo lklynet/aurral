@@ -66,7 +66,6 @@ export type AlbumActionInput = Base & { user: User; album: Album };
 export type ArtistActionInput = Base & { user: User; artist: Artist };
 export type TrackActionInput = Base & { user: User; tracks: LibraryTrack[] };
 export type PlaylistsActionInput = Base & { user: User };
-type Typed = { input?: string };
 
 export interface Events {
   "playlist.changed": { playlist: Playlist & { title: string } };
@@ -210,16 +209,15 @@ export interface ImportedPlaylist {
 
 type Answer<Value> = Value | Promise<Value>;
 
-export type ActionInput = (
+type ActionTargetInput =
   | PlaylistActionInput
   | PlaylistsActionInput
   | AlbumActionInput
   | ArtistActionInput
-  | TrackActionInput
-) &
-  Typed;
+  | TrackActionInput;
 
-export type SuggestInput = Omit<ActionInput, "input"> & { query: string };
+export type ActionInput = ActionTargetInput & { input?: string };
+export type SuggestInput = ActionTargetInput & { query: string };
 
 type ActionHandler = {
   handle(input: ActionInput): Answer<ActionAnswer>;
