@@ -685,7 +685,11 @@ function setVariables(root: HTMLElement, palette: ThemePalette | null) {
 function updateMetaThemeColor(palette: ThemePalette | null) {
   const document = getBrowserDocument();
   if (!document) return;
-  const color = palette?.chrome || getBrowserComputedStyle(document.body)?.backgroundColor;
+  const narrow = matchMediaQuery("(max-width: 767px)")?.matches;
+  const color =
+    (narrow && palette?.surface) ||
+    palette?.chrome ||
+    getBrowserComputedStyle(document.body)?.backgroundColor;
   if (!color) return;
   const metas =
     typeof document.querySelectorAll === "function"
