@@ -14,7 +14,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { getTooltipDescribedBy, hasAccessibleTextContent } from "./tooltip-accessibility.ts";
-import { createTooltipInteractionState } from "./tooltip-interaction.ts";
+import { createTooltipInteractionState, isHoverPointer } from "./tooltip-interaction.ts";
 
 type TooltipPlacement = "side" | "top";
 type TooltipSource = "focus" | "pointer";
@@ -247,6 +247,7 @@ export default function Tooltip({
         }}
         onPointerEnter={(event) => {
           children.props.onPointerEnter?.(event);
+          if (!isHoverPointer(event.pointerType)) return;
           scheduleShowTooltip(event.currentTarget);
         }}
         onPointerLeave={(event) => {
