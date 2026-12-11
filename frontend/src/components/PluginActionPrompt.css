@@ -1,0 +1,12 @@
+.plugin-action-prompt__suggestions {
+  --aurral-surface-hover: var(--aurral-overlay-hover);
+
+  display: grid;
+  max-height: 14rem;
+  overflow-y: auto;
+  padding: 0.25rem;
+  border: 1px solid var(--aurral-border-overlay);
+  border-radius: var(--aurral-radius-popover);
+  background: var(--aurral-surface-popover);
+  box-shadow: var(--aurral-shadow-popover);
+}

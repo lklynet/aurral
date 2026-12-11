@@ -109,12 +109,13 @@ Each manifest entry needs its function: `test`, `actions.<id>`, `events["<event>
 
 An action is a menu item. `target` sets where it shows and what it receives:
 
-| `target`   | Shows in                | Receives   |
-| ---------- | ----------------------- | ---------- |
-| `playlist` | Playlist and flow menus | `playlist` |
-| `album`    | Library album menus     | `album`    |
-| `artist`   | Library artist menus    | `artist`   |
-| `track`    | Library track menus     | `tracks`   |
+| `target`    | Shows in                                  | Receives   |
+| ----------- | ----------------------------------------- | ---------- |
+| `playlist`  | Playlist and flow menus                   | `playlist` |
+| `playlists` | The Playlists page's Create playlist menu | nothing    |
+| `album`     | Library album menus                       | `album`    |
+| `artist`    | Library artist menus                      | `artist`   |
+| `track`     | Library track menus                       | `tracks`   |
 
 Every action also receives `user`: the `id`, `username`, and `role` of the person who chose it. Set `"admin": true` to show it only to admins.
 
@@ -127,6 +128,27 @@ Return `{ message }` to show it to the user, or nothing. An action has 2 minutes
 **artist**: `id`, `name`, `mbid`, and `albums`, each with `id`, `title`, `mbid`, and `year`.
 
 **tracks**: each has `id`, `path` (or `null` when there's no file), `title`, `artist`, `album`, `durationMs`, `mbid`, `trackNumber`, and `discNumber`. Unknown values are `null`.
+
+### Text from the person
+
+Set `"input": { "label": "Game", "placeholder": "Gloomhaven" }` on an action, and choosing it opens a dialog with that text field. The action then also receives `input`, the trimmed text, up to 2000 characters and never empty.
+
+Add `"suggest": true` to suggest values while the person types. Export a function with the action's id under `suggest`. It receives what the action receives, with `query`, the trimmed text so far, in place of `input`, and returns a list of strings. The first 10 are shown, and picking one fills the field. A suggestion has 10 seconds. One that is slow, throws, or returns something else just shows no suggestions, and doesn't count toward turning the plugin off.
+
+```js
+export default {
+  actions: {
+    async game({ user, input }) {
+      return { message: `Made a playlist for ${input}` };
+    },
+  },
+  suggest: {
+    async game({ query }) {
+      return ["Gloomhaven", "Gloomhaven: Jaws of the Lion"];
+    },
+  },
+};
+```
 
 ## Events
 

@@ -65,6 +65,8 @@ export type PlaylistActionInput = Base & { user: User; playlist: Playlist };
 export type AlbumActionInput = Base & { user: User; album: Album };
 export type ArtistActionInput = Base & { user: User; artist: Artist };
 export type TrackActionInput = Base & { user: User; tracks: LibraryTrack[] };
+export type PlaylistsActionInput = Base & { user: User };
+type Typed = { input?: string };
 
 export interface Events {
   "playlist.changed": { playlist: Playlist & { title: string } };
@@ -208,11 +210,16 @@ export interface ImportedPlaylist {
 
 type Answer<Value> = Value | Promise<Value>;
 
-export type ActionInput =
+export type ActionInput = (
   | PlaylistActionInput
+  | PlaylistsActionInput
   | AlbumActionInput
   | ArtistActionInput
-  | TrackActionInput;
+  | TrackActionInput
+) &
+  Typed;
+
+export type SuggestInput = Omit<ActionInput, "input"> & { query: string };
 
 type ActionHandler = {
   handle(input: ActionInput): Answer<ActionAnswer>;
@@ -221,6 +228,7 @@ type ActionHandler = {
 export interface AurralPlugin {
   test?(input: Base): Answer<ActionAnswer>;
   actions?: Record<string, ActionHandler>;
+  suggest?: Record<string, (input: SuggestInput) => Answer<string[]>>;
   events?: { [Name in keyof Events]?: (input: EventInput<Name>) => Answer<unknown> };
   downloadSource?: DownloadSource;
   importList?: { fetch(input: Base & { url: string }): Answer<ImportedPlaylist> };

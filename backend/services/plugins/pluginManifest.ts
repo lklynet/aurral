@@ -6,7 +6,7 @@ import { resolveAurralDataDir } from "../../config/data-dir.ts";
 export const PLUGIN_API_VERSION = 1;
 export const DEFAULT_PLUGIN_PRIORITY = 30;
 export const PLUGIN_MAIN = "index.js";
-export const PLUGIN_ACTION_TARGETS = ["playlist", "album", "artist", "track"] as const;
+export const PLUGIN_ACTION_TARGETS = ["playlist", "playlists", "album", "artist", "track"] as const;
 export const PLUGIN_EVENTS = [
   "playlist.changed",
   "playlist.removed",
@@ -37,12 +37,18 @@ const settingSchema = v.object({
   placeholder: v.optional(text(60)),
 });
 
+const inputFields = { label: text(40), placeholder: v.optional(text(60)) };
+
 const actionSchema = v.object({
   id: key,
   label: text(40),
   target: v.picklist(PLUGIN_ACTION_TARGETS),
   admin: v.optional(v.boolean(), false),
   background: v.optional(v.boolean(), false),
+  input: v.optional(
+    v.nullable(v.object({ ...inputFields, suggest: v.optional(v.boolean(), false) })),
+    null,
+  ),
 });
 
 const hostname = v.pipe(
@@ -81,10 +87,7 @@ export const pluginManifestSchema = v.object({
           files: v.optional(v.boolean(), false),
           upgrades: v.optional(v.boolean(), false),
           keeps: v.optional(v.boolean(), false),
-          input: v.optional(
-            v.nullable(v.object({ label: text(40), placeholder: v.optional(text(60)) })),
-            null,
-          ),
+          input: v.optional(v.nullable(v.object(inputFields)), null),
         }),
         v.check((source) => source.tracks || source.albums, "needs tracks or albums"),
         v.check((source) => !source.files || source.albums, "files needs albums"),
@@ -123,6 +126,7 @@ const SCHEDULE_LABELS: Record<PluginSchedule, string> = {
 
 const ACTION_KINDS: Record<PluginActionTarget, string> = {
   playlist: "Playlist menu",
+  playlists: "Playlists menu",
   album: "Album menu",
   artist: "Artist menu",
   track: "Track menu",

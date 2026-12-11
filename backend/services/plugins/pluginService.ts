@@ -41,12 +41,16 @@ import {
 const ACTION_TIMEOUT_MS = 2 * 60_000;
 const BACKGROUND_ACTION_TIMEOUT_MS = 30 * 60_000;
 const TEST_TIMEOUT_MS = 30_000;
+const SUGGEST_TIMEOUT_MS = 10_000;
+const MAX_SUGGESTIONS = 10;
 const MAX_TEXT_SETTING = 2000;
 export { DEFAULT_PLUGIN_PRIORITY };
 
 export const messageResult = v.nullish(
   v.looseObject({ message: v.optional(v.pipe(v.string(), v.maxLength(500))) }),
 );
+
+const suggestionsResult = v.pipe(v.array(v.pipe(v.string(), v.maxLength(200))), v.maxLength(50));
 
 export class PluginRequestError extends Error {
   declare status: 400 | 403 | 404 | 409 | 502;
@@ -242,6 +246,7 @@ export function listPluginActions(user: RequestUser) {
         id: action.id,
         label: action.label,
         target: action.target,
+        input: action.input,
       })),
   );
 }
@@ -266,17 +271,21 @@ async function invokeAction(
   }
 }
 
-export async function runPluginAction(
-  user: RequestUser,
-  pluginId: string,
-  actionId: string,
-  target: PluginActionTargetInput,
-) {
+function usableAction(user: RequestUser, pluginId: string, actionId: string) {
   const plugin = activePlugin(pluginId);
   const action = plugin?.manifest.actions.find((entry) => entry.id === actionId);
   if (!plugin || !action || !isCapabilityOn(plugin, `action:${action.id}`))
     throw new PluginRequestError(404, "Plugin action not found");
   if (!canUse(action, user)) throw new PluginRequestError(403, "Only admins can run this action");
+  return { plugin, action };
+}
+
+async function actionInput(
+  user: RequestUser,
+  plugin: InstalledPlugin,
+  action: PluginManifest["actions"][number],
+  target: PluginActionTargetInput,
+) {
   let context;
   try {
     context = await actionTarget(user, action.target, target);
@@ -284,10 +293,25 @@ export async function runPluginAction(
     if (error instanceof PluginTargetMissing) throw new PluginRequestError(404, error.message);
     throw error;
   }
-  const input = {
+  return {
     ...pluginInput(plugin),
     user: { id: user.id, username: user.username, role: user.role },
     ...context,
+  };
+}
+
+export async function runPluginAction(
+  user: RequestUser,
+  pluginId: string,
+  actionId: string,
+  { input: text, ...target }: PluginActionTargetInput & { input?: string },
+) {
+  const { plugin, action } = usableAction(user, pluginId, actionId);
+  const typed = text?.trim() ?? "";
+  if (action.input && !typed) throw new PluginRequestError(400, `Enter ${action.input.label}`);
+  const input = {
+    ...(await actionInput(user, plugin, action, target)),
+    ...(action.input && { input: typed }),
   };
   if (!action.background)
     return { message: await invokeAction(plugin, action, input, ACTION_TIMEOUT_MS) };
@@ -301,6 +325,35 @@ export async function runPluginAction(
       ),
   );
   return { message: `${action.label} started` };
+}
+
+// Suggestions are a convenience: a plugin that is slow, fails, or answers
+// oddly gets no suggestions, and never counts toward being turned off.
+export async function suggestPluginActionInput(
+  user: RequestUser,
+  pluginId: string,
+  actionId: string,
+  { query, ...target }: PluginActionTargetInput & { query: string },
+) {
+  const { plugin, action } = usableAction(user, pluginId, actionId);
+  if (!action.input?.suggest) throw new PluginRequestError(404, "Plugin action not found");
+  const typed = query.trim();
+  if (!typed) return { suggestions: [] };
+  const input = { ...(await actionInput(user, plugin, action, target)), query: typed };
+  try {
+    const found = await callPlugin(
+      plugin,
+      { path: `suggest.${action.id}`, input },
+      suggestionsResult,
+      SUGGEST_TIMEOUT_MS,
+      { countFailures: false, logFailures: false, stopOnTimeout: false },
+    );
+    const suggestions = [...new Set(found.map((entry) => entry.trim()).filter(Boolean))];
+    return { suggestions: suggestions.slice(0, MAX_SUGGESTIONS) };
+  } catch (error) {
+    if (error instanceof PluginError) return { suggestions: [] };
+    throw error;
+  }
 }
 
 function finishBackgroundAction(user: RequestUser, ok: boolean, message: string) {

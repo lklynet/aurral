@@ -38,7 +38,7 @@ import { useDiscoveryStatus } from "./hooks/useDiscoveryStatus";
 import { useWebSocketChannel } from "./hooks/useWebSocket";
 import { refetchActiveDownloads } from "./hooks/useActiveDownloads.ts";
 import { handleScanMessage } from "./utils/libraryScanRefresh.ts";
-import { usePluginActionResults } from "./hooks/usePluginActions.ts";
+import { usePluginActionPrompt, usePluginActionResults } from "./hooks/usePluginActions.ts";
 import { buildActivityPath, DEFAULT_ACTIVITY_VIEW } from "./navigation/activityNavConfig";
 import { routeModules, type TrackedModule } from "./navigation/routeModules.ts";
 import { LegacyAlbumRedirect } from "./navigation/albumRoute.tsx";
@@ -75,6 +75,7 @@ const WrappedPage = eagerLazy(routeModules.wrapped);
 const FriendPage = eagerLazy(routeModules.friend);
 const PersonPage = eagerLazy(routeModules.person);
 const WrappedAnnouncement = lazy(() => import("./components/WrappedAnnouncement.tsx"));
+const PluginActionPrompt = lazy(() => import("./components/PluginActionPrompt.tsx"));
 const LidarrConversionReport = lazy(() => import("./components/LidarrConversionReport.tsx"));
 const ReloadPrompt = lazy(() => import("./components/ReloadPrompt"));
 const ThemeSync = lazy(() => import("./components/ThemeSync"));
@@ -307,6 +308,7 @@ function ProtectedLayoutBanners({
 function ProtectedLayout() {
   useLanternPreview();
   usePluginActionResults();
+  const pluginPrompt = usePluginActionPrompt();
   const afterPaint = useAfterPaint();
   const wrappedSeason = useWrappedSeason();
   const { healthIssue, isHealthy, rootFolderConfigured } = useOutletContext<AppOutletContext>();
@@ -358,6 +360,11 @@ function ProtectedLayout() {
           <Suspense fallback={<PageLoader />}>
             <Outlet />
           </Suspense>
+          {pluginPrompt.prompt ? (
+            <Suspense fallback={null}>
+              <PluginActionPrompt {...pluginPrompt.prompt} onClose={pluginPrompt.close} />
+            </Suspense>
+          ) : null}
         </Layout>
       </PlaylistBulkActionsProvider>
     </DiscoverRecentProvider>

@@ -38,6 +38,16 @@ export default {
     album: action("album"),
     artist: action("artist"),
     track: action("track"),
+    async note(input) {
+      await note(input, "action:note", { user: input.user, input: input.input });
+      return { message: `Eden Fixture noted "${input.input}"` };
+    },
+  },
+  suggest: {
+    async note(input) {
+      await note(input, "suggest:note", { query: input.query });
+      return [`${input.query} from Eden`, `${input.query} again`];
+    },
   },
   events: {
     "playlist.changed": event("playlist.changed"),

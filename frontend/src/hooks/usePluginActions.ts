@@ -1,5 +1,6 @@
+import { useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { parseResponse, type InferRequestType } from "hono/client";
+import { parseResponse, type InferRequestType, type InferResponseType } from "hono/client";
 import type { LibraryMenuItem } from "../components/LibraryItemMenu";
 import { Puzzle } from "../components/icons";
 import { useAuth } from "../contexts/AuthContext";
@@ -12,8 +13,44 @@ import { readApiError } from "../utils/api/errors.ts";
 const ACTIONS_STALE_MS = 5 * 60_000;
 
 const runAction = pluginsClient[":id"].actions[":action"].$post;
-type ActionTargetInput = InferRequestType<typeof runAction>["json"];
-type ActionTarget = "playlist" | "album" | "artist" | "track";
+type ActionTargetInput = Omit<InferRequestType<typeof runAction>["json"], "input">;
+type ActionTarget = "playlist" | "playlists" | "album" | "artist" | "track";
+export type PluginAction = InferResponseType<
+  typeof pluginsClient.actions.$get,
+  200
+>["actions"][number];
+export type PluginActionPrompt = { action: PluginAction; target: ActionTargetInput };
+
+let openPrompt: PluginActionPrompt | null = null;
+const promptListeners = new Set<() => void>();
+function setPrompt(next: PluginActionPrompt | null) {
+  openPrompt = next;
+  for (const listener of promptListeners) listener();
+}
+const subscribePrompt = (listener: () => void) => {
+  promptListeners.add(listener);
+  return () => promptListeners.delete(listener);
+};
+
+export function usePluginActionPrompt() {
+  return {
+    prompt: useSyncExternalStore(subscribePrompt, () => openPrompt),
+    close: () => setPrompt(null),
+  };
+}
+
+export async function runPluginAction(
+  action: PluginAction,
+  target: ActionTargetInput,
+  input?: string,
+) {
+  return parseResponse(
+    runAction({
+      param: { id: action.pluginId, action: action.id },
+      json: input === undefined ? target : { ...target, input },
+    }),
+  );
+}
 
 export function usePluginActions() {
   const { user } = useAuth();
@@ -32,10 +69,12 @@ export function usePluginActions() {
         label: action.label,
         icon: Puzzle,
         onSelect: async () => {
+          if (action.input) {
+            setPrompt({ action, target: json });
+            return;
+          }
           try {
-            const result = await parseResponse(
-              runAction({ param: { id: action.pluginId, action: action.id }, json }),
-            );
+            const result = await runPluginAction(action, json);
             showSuccess(result.message);
           } catch (error) {
             const failure = readApiError(error);
