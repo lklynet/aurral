@@ -782,6 +782,10 @@ export function initializeTheme() {
       for (const listener of listeners) listener();
     });
   }
+  const narrowQuery = matchMediaQuery("(max-width: 767px)");
+  if (narrowQuery && typeof narrowQuery.addEventListener === "function") {
+    narrowQuery.addEventListener("change", () => updateMetaThemeColor(appliedPalette));
+  }
   addWindowEventListener("storage", (event) => {
     if (event.key !== THEME_STORAGE_KEY) return;
     documentCache = null;
