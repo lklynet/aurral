@@ -847,8 +847,13 @@ type LibraryCopyCandidate = ReturnType<typeof findLibraryCopies>[number];
 
 const CROSS_RELEASE_DURATION_TOLERANCE_MS = 10_000;
 
-function matchesCrossReleaseRecording(candidate: LibraryCopyCandidate, requestedTrackMbid: string) {
+function matchesCrossReleaseRecording(
+  candidate: LibraryCopyCandidate,
+  requestedTrackMbid: string,
+  allowCrossReleaseCopy: boolean,
+) {
   return (
+    allowCrossReleaseCopy &&
     Boolean(requestedTrackMbid) &&
     candidate.sameRecording &&
     Number.isFinite(candidate.lengthGap) &&
@@ -863,11 +868,12 @@ function matchesCopyPositionConstraint(
   requestedTrackMbid: string,
   requestedTrackNumber: number | null,
   requestedDiscNumber: number,
+  allowCrossReleaseCopy: boolean,
 ) {
   if (
     sameAlbumOnly &&
     !matchesAlbum &&
-    !matchesCrossReleaseRecording(candidate, requestedTrackMbid)
+    !matchesCrossReleaseRecording(candidate, requestedTrackMbid, allowCrossReleaseCopy)
   ) {
     return false;
   }
@@ -950,6 +956,7 @@ async function evaluateCopyCandidate(
   ctx: ReturnType<typeof resolveCopyQueryContext>,
   sameAlbumOnly: boolean,
   crossAlbumMetadata: boolean,
+  allowCrossReleaseCopy: boolean,
 ): Promise<ReuseSource | null> {
   const matchesAlbum = albumMatchesRequested(candidate.album, track);
   if (
@@ -960,6 +967,7 @@ async function evaluateCopyCandidate(
       ctx.requestedTrackMbid,
       ctx.requestedTrackNumber,
       ctx.requestedDiscNumber,
+      allowCrossReleaseCopy,
     )
   ) {
     return null;
@@ -990,10 +998,12 @@ async function findCopySource(
   {
     sameAlbumOnly = false,
     crossAlbumMetadata = false,
+    allowCrossReleaseCopy = false,
     readOnlyFolders: cachedReadOnlyFolders,
   }: {
     sameAlbumOnly?: boolean;
     crossAlbumMetadata?: boolean;
+    allowCrossReleaseCopy?: boolean;
     readOnlyFolders?: string[];
   } = {},
 ): Promise<ReuseSource | null> {
@@ -1005,6 +1015,7 @@ async function findCopySource(
       ctx,
       sameAlbumOnly,
       crossAlbumMetadata,
+      allowCrossReleaseCopy,
     );
     if (source) return source;
   }
@@ -1023,6 +1034,7 @@ export async function resolveReusableTrackSource(
   const copySource = await findCopySource(track, {
     sameAlbumOnly: requiresSameAlbum(options),
     crossAlbumMetadata: Boolean(options.anyAlbum),
+    allowCrossReleaseCopy: true,
   });
   if (copySource) return { source: copySource, reason: null };
   return {
@@ -1542,6 +1554,7 @@ function knownIds(
 ) {
   return Object.fromEntries(
     ID_KEYS.flatMap((key) => {
+      if (source.crossReleaseCopy && key === "albumMbid") return [];
       const known = library?.[key] || source.sourceJob?.[key];
       return track[key] || !known ? [] : [[key, known]];
     }),

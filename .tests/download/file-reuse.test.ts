@@ -42,6 +42,7 @@ const { flowPlaylistConfig } = playlistConfigModule;
 const { playlistManager } = playlistManagerModule;
 const {
   pathsShareDevice,
+  resolveRepairTrackSource,
   reuseTrackForPlaylist,
   repairJobsUnderRemovedPlaylistDir,
   repairOrphanedPlaylistTrackPaths,
@@ -2021,13 +2022,30 @@ test("library album request copies a cross-release track when recording MBID and
     },
   });
 
-  const result = await reuseTrackForPlaylist(
+  const repairCheck = await resolveRepairTrackSource(
     {
       artistName: "RaverRose",
       artistMbid: "raverrose",
       trackName: "Shared Track",
       albumName: "Best Of",
       albumMbid: "best-of",
+      trackMbid: "shared-track",
+      trackNumber: 5,
+      discNumber: 1,
+      durationMs: 202_000,
+      requestGroupId: "req-best-of",
+    },
+    { downloadRoot, targetPlaylistType: "library" },
+  );
+  assert.equal(repairCheck.source, null);
+
+  const result = await reuseTrackForPlaylist(
+    {
+      artistName: "RaverRose",
+      artistMbid: "raverrose",
+      trackName: "Shared Track",
+      albumName: "Best Of",
+      albumMbid: null,
       trackMbid: "shared-track",
       trackNumber: 5,
       discNumber: 1,
@@ -2045,7 +2063,7 @@ test("library album request copies a cross-release track when recording MBID and
   assert.equal(await fs.readFile(expectedPath, "utf8"), "audio");
   const job = trackedJob(downloadTracker, result.jobId);
   assert.equal(job.albumName, "Best Of");
-  assert.equal(job.albumMbid, "best-of");
+  assert.equal(job.albumMbid ?? null, null);
   assert.equal(job.externalPath ?? null, null);
 });
 
