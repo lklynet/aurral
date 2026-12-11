@@ -143,8 +143,14 @@ test("a playlist action shows once its plugin is on and set up, and gets the pla
       id: "send",
       label: "Send to Box",
       target: "playlist",
+      input: null,
     },
   ]);
+  const ignored = await routes(owner).request(
+    "/plugins/box/actions/send",
+    json("POST", { playlistId, input: "not asked for" }),
+  );
+  assert.equal(ignored.status, 200);
 
   const response = await run(owner, "box", "send", playlistId);
   assert.equal(response.status, 200);
@@ -153,6 +159,114 @@ test("a playlist action shows once its plugin is on and set up, and gets the pla
   });
   assert.equal((await run(stranger, "box", "send", playlistId)).status, 404);
   assert.notEqual(db.prepare("SELECT settings FROM plugins").pluck().get(), '{"token":"secret"}');
+});
+
+const gameAction = {
+  actions: [
+    {
+      id: "game",
+      label: "Playlist for a game",
+      target: "playlists",
+      input: { label: "Game", placeholder: "Gloomhaven", suggest: true },
+    },
+  ],
+};
+const suggest = (query: string) =>
+  routes(owner).request("/plugins/games/actions/game/suggest", json("POST", { query }));
+const suggestionsFor = async (query: string) => (await (await suggest(query)).json()).suggestions;
+
+test("an action can ask for text, and the plugin can suggest values while it's typed", async () => {
+  await install(
+    "games",
+    gameAction,
+    `const started = Math.random();
+    export default {
+      actions: { game: ({ user, input, ...rest }) => ({
+        message: \`\${input} for \${user.username} \${Object.keys(rest).includes("playlist")} \${started}\`,
+      }) },
+      suggest: { game: ({ query }) => {
+        if (query === "boom") throw new Error("down");
+        if (query === "odd") return [{ name: "Gloomhaven" }];
+        return ["Gloomhaven", " Gloomhaven ", "", "Gloomhaven: Jaws of the Lion"].map((name) => name + (query === "glo" ? "" : query));
+      } },
+    };`,
+  );
+  await turnOn("games");
+  assert.deepEqual((await actionsFor(owner))[0], {
+    pluginId: "games",
+    pluginName: "Plugin games",
+    id: "game",
+    label: "Playlist for a game",
+    target: "playlists",
+    input: { label: "Game", placeholder: "Gloomhaven", suggest: true },
+  });
+
+  const play = (body: Record<string, unknown>) =>
+    routes(owner).request("/plugins/games/actions/game", json("POST", body));
+  const empty = await play({ input: "   " });
+  assert.equal(empty.status, 400);
+  assert.deepEqual(await empty.json(), { error: "Enter Game" });
+  const ran = await (await play({ input: "  Gloomhaven " })).json();
+  assert.match(ran.message, /^Gloomhaven for owner false /);
+
+  assert.deepEqual(await suggestionsFor("glo"), ["Gloomhaven", "Gloomhaven: Jaws of the Lion"]);
+  assert.deepEqual(await suggestionsFor("  "), []);
+  // A failing or malformed answer only means no suggestions, however often.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    assert.deepEqual(await suggestionsFor("boom"), []);
+    assert.deepEqual(await suggestionsFor("odd"), []);
+  }
+  assert.equal((await listPlugins()).plugins[0]?.enabled, true);
+  assert.equal(
+    (await (await play({ input: "Citadels" })).json()).message.split(" ").at(-1),
+    ran.message.split(" ").at(-1),
+  );
+
+  await install(
+    "box",
+    sendAction,
+    `export default { actions: { send: () => ({}) }, suggest: { send: () => ["x"] } };`,
+  );
+  await turnOn("box");
+  const unasked = await routes(owner).request(
+    "/plugins/box/actions/send/suggest",
+    json("POST", { playlistId: ownedPlaylist(), query: "x" }),
+  );
+  assert.equal(unasked.status, 404);
+});
+
+test("a slow suggestion gives up without restarting the plugin", async () => {
+  await install(
+    "games",
+    gameAction,
+    `const started = Math.random();
+    export default {
+      actions: { game: () => ({ message: String(started) }) },
+      suggest: { game: () => new Promise(() => {}) },
+    };`,
+  );
+  await turnOn("games");
+  const started = async () =>
+    (
+      await (
+        await routes(owner).request("/plugins/games/actions/game", json("POST", { input: "x" }))
+      ).json()
+    ).message;
+  const before = await started();
+
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    let answer: string[] | undefined;
+    const pending = suggestionsFor("glo").then((found) => (answer = found));
+    for (let waited = 0; !answer && waited < 15_000; waited += 500) {
+      await vi.advanceTimersByTimeAsync(500);
+    }
+    await pending;
+    assert.deepEqual(answer, []);
+  } finally {
+    vi.useRealTimers();
+  }
+  assert.equal(await started(), before);
 });
 
 test("a plugin runs its new code once its file changes, even when no one restarted it", async () => {

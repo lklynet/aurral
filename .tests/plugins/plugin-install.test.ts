@@ -420,6 +420,7 @@ test("the official catalog reads catalog.json from the latest release, falls bac
               target: "playlist",
               admin: false,
               background: false,
+              input: null,
             },
           ],
         },
