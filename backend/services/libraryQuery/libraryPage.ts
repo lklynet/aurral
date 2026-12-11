@@ -250,7 +250,7 @@ function buildReleasedOrderBy(kind: EntityPageKind, latestFirst: string) {
 function buildDefaultOrderBy(kind: EntityPageKind, sort: string, orderDirection: string) {
   const idExpr = ENTITY_ID_EXPRESSION[kind];
   if (kind === "artists") {
-    return `coalesce(artist.sort_name, artist.name) COLLATE NOCASE ${orderDirection}, artist.name COLLATE NOCASE ${orderDirection}, artist.id ${orderDirection}`;
+    return `artist.name COLLATE NOCASE ${orderDirection}, coalesce(artist.sort_name, artist.name) COLLATE NOCASE ${orderDirection}, artist.id ${orderDirection}`;
   }
   const titleCol = kind === "albums" ? "album.title" : "track.title";
   if (sort === "artist") {
