@@ -1,5 +1,7 @@
 import { useEffect, useRef, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
 
+export const MODAL_INITIAL_FOCUS_ATTRIBUTE = "data-modal-initial-focus";
+
 const FOCUSABLE_SELECTOR = [
   "a[href]",
   "button:not([disabled])",
@@ -180,7 +182,10 @@ export function useModalDialog({
       const preferredFocus =
         initialFocusRef?.current || dialog.querySelector<HTMLElement>("[autofocus]");
       const nextFocus = preferredFocus || getFocusableElements(dialog)[0] || dialog;
+      // The initial focus is programmatic, so a tooltip trigger must not open its tooltip.
+      nextFocus.setAttribute(MODAL_INITIAL_FOCUS_ATTRIBUTE, "");
       nextFocus.focus({ preventScroll: true });
+      nextFocus.removeAttribute(MODAL_INITIAL_FOCUS_ATTRIBUTE);
       restoreBackground = isolateDialogBackground(dialog);
     }, 0);
 
