@@ -6,9 +6,11 @@ Opening a pull request does not guarantee a review or a merge. We may close it, 
 
 ## Aurral's direction
 
-Aurral is opinionated. It is for people who want an easy, reliable way to get music and play it in a modern, Spotify-like app. It does not compete with Lidarr. Power users who want control over every release, profile, and setting already have Lidarr, and it serves them well.
+Read [Product scope](https://docs.aurral.org/scope/) (`docs/src/content/docs/scope.mdx`) before proposing or building anything.
 
-So we choose one good default over a new setting, and a feature needs a better reason than "Lidarr has it."
+Aurral exists to get your friends and family off streaming apps and onto self-hosting. Our north star is the average person replacing Spotify: install Aurral Desktop (or a single Docker container), optionally turn on Aurral Connect, and have a music app that just works.
+
+We are not Navidrome, we are not Lidarr, and we are not MusicBrainz Picard. We choose one good default over a new setting, one clear path over multiple overlapping ones, and polish over feature count. Niche workflows, specialized integrations, and power-user actions belong in [plugins](https://docs.aurral.org/admin/plugins/), not core — and existing core features that no longer fit can be sunset so someone can maintain them as a plugin.
 
 ## Start with the right place
 
@@ -54,7 +56,8 @@ We are unlikely to accept:
 - Several new features bundled into one pull request.
 - Unapproved feature work.
 - New settings where one good default would do.
-- Features whose main case is matching Lidarr.
+- Duplicate ways to do something Aurral already does, or extra context-menu / UI clutter for narrow use cases.
+- Power-user features whose main case is matching Navidrome, Lidarr, or MusicBrainz Picard, or that belong in a plugin instead of core.
 - Large rewrites or opinionated refactors.
 - Drive-by formatting or unrelated cleanup.
 - New dependencies without a clear need.

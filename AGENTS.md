@@ -24,9 +24,14 @@ People connect Aurral to real libraries and services users run themselves. We ma
 
 Aurral is the product. Every integration is an add-on a user may never connect, and none of them gets to make Aurral slower, flakier, or more complicated for everyone else. A small native feature that always works beats a deep integration that breaks when another app ships an update. Specialized integrations live in plugins that admins add themselves, so core stays minimal and reliable.
 
-### 5. Opinionated by design
+### 5. Opinionated by design (Product scope)
 
-Aurral is for people who want an easy, reliable way to get music, wrapped in a modern, Spotify-like app. It does not compete with Lidarr. Lidarr power users have Lidarr, and it serves them well. Pick one good default over a setting, and leave out a feature whose only case is that Lidarr has it.
+Read [Product scope](docs/src/content/docs/scope.mdx) (`https://docs.aurral.org/scope/`) before proposing, building, or triaging any feature. It is the canonical rulebook for what belongs in Aurral.
+
+- **North star:** Replace Spotify for the average user. Someone should be able to install Aurral Desktop (or a single Docker container), optionally sign in with Aurral Connect, and have a music app that just works. We are the app you use to get friends and family off streaming apps and onto self-hosting.
+- **What we are not:** We are not Navidrome (audiophile library server / virtual libraries / endless server knobs), not Lidarr (release profiles / indexer / tracker micromanagement), and not MusicBrainz Picard (manual tag editor / file workstation).
+- **Strict scope gate:** Every feature, setting, context menu item, and integration must directly make finding and listening to music simpler and more polished for the average user. Pick one good default over a setting, and one obvious way over three. If something doesn't pass this test, push back, decline it, or point it to the [plugin system](docs/architecture/0010-plugins.md) — even if the diff is small.
+- **Nothing already in Aurral is safe:** Existing features are not grandfathered in. If something no longer fits or adds clutter/maintenance drag, sunsetting it from core (so a user can pick it up as a plugin) is a valid and encouraged move.
 
 ## A note from the maintainers
 

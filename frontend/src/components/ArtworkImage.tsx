@@ -73,6 +73,7 @@ export default function ArtworkImage({
   sizes = "200px",
   loading = "lazy",
   decoding = "async",
+  referrerPolicy = "no-referrer",
   ...props
 }: ArtworkImageProps) {
   const variants = thumbnail ? imageSizes(src) : [];
@@ -86,6 +87,7 @@ export default function ArtworkImage({
         sizes={sizes}
         loading={loading}
         decoding={decoding}
+        referrerPolicy={referrerPolicy}
       />
     );
   }
@@ -98,6 +100,7 @@ export default function ArtworkImage({
       sizes={props.srcSet ? sizes : undefined}
       loading={loading}
       decoding={decoding}
+      referrerPolicy={referrerPolicy}
     />
   );
 }

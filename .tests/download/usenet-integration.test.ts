@@ -961,15 +961,21 @@ test("release ranking leaves video-only Prowlarr categories and clear video titl
     "Example Artist-Signal Fire-DDC-1080p-x264-2021-GROUP",
     "Example Artist - Signal Fire (The Late Show 2021-04-29) 1080p HDTV",
     "Example Artist - Signal Fire 2160p HEVC WEB-DL",
+    "Example Artist-Signal Fire-DE-WEB-2160p-AV1-2025-GROUP",
+    "Example Artist-Signal Fire-DE-WEB-2160p-VP9-2025-GROUP",
   ]) {
     assert.equal(rankedRelease([], title)?.releaseAdmissible, false, title);
   }
   for (const title of [
     "Example Artist - Signal Fire 1080p FLAC",
     "Example Artist - Signal Fire 1080p x264 (FLAC)",
+    "Example Artist - Signal Fire 2160p AV1 FLAC",
+    "Example Artist - Signal Fire 2160p VP9 MP3",
     "Example Artist - Signal Fire 1080p MP3",
     "Example Artist - Signal Fire 1080p",
     "Example Artist - Signal Fire x264",
+    "Example Artist - Signal Fire AV1",
+    "Example Artist - Signal Fire VP9",
     "Example Artist-Bright Static-WEBDL-2024-GRP",
   ]) {
     assert.equal(rankedRelease([], title)?.releaseAdmissible, true, title);

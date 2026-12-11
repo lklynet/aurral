@@ -10,7 +10,7 @@ body:
       value: |
         Use this form to propose new behavior for Aurral.
         Do not start implementation until a maintainer approves the direction.
-        Aurral is opinionated and prefers good defaults over new settings. Read [Aurral's direction](https://github.com/lklynet/aurral/blob/main/CONTRIBUTING.md#aurrals-direction) before you propose an option.
+        Aurral is strictly scoped around replacing Spotify for the average user — we are not Navidrome, Lidarr, or MusicBrainz Picard, and we prefer sane defaults and plugins over settings and clutter. Read [Product scope](https://docs.aurral.org/scope/) before submitting.
         You can also discuss the idea with developers and testers in the [Aurral Discord](https://discord.gg/cpPYfgVURJ).
 
   - type: checkboxes
@@ -19,6 +19,8 @@ body:
       label: Before submitting
       options:
         - label: I searched existing issues and did not find an existing request for this idea.
+          required: true
+        - label: I read [Product scope](https://docs.aurral.org/scope/) and believe this fits core rather than a plugin or another tool.
           required: true
         - label: I have described one focused feature or improvement.
           required: true

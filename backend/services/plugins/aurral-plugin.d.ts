@@ -171,13 +171,13 @@ export type Upgrade = { currentTier: QualityTier | null } | null;
 
 export interface DownloadSource {
   search?(
-    input: Base & { track: TrackRequest; upgrade: Upgrade },
+    input: Base & { track: TrackRequest; upgrade: Upgrade; input?: string },
   ): TrackResult[] | Promise<TrackResult[]>;
   download?(
     input: Base & { result: TrackResult; directory: string },
   ): { path: string } | Pending | Promise<{ path: string } | Pending>;
   searchAlbum?(
-    input: Base & { album: AlbumRequest; upgrade: Upgrade },
+    input: Base & { album: AlbumRequest; upgrade: Upgrade; input?: string },
   ): AlbumResult[] | Promise<AlbumResult[]>;
   downloadAlbum?(
     input: Base & { result: AlbumResult; album: AlbumRequest; directory: string },

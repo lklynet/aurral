@@ -1,5 +1,6 @@
 <!--
 Before opening this pull request:
+- Read Product scope (https://docs.aurral.org/scope/) — features outside core scope will be declined even if the code is already written.
 - Keep it to one focused change.
 - Get approval before implementing a new feature. Link the feature request or include the Discord context in the Why section.
 - Do not bundle unrelated fixes, refactors, formatting changes, dependency updates, or extra features.
@@ -20,7 +21,7 @@ Large or bundled pull requests may be closed or returned for splitting.
 
 - [ ] This pull request has one clear purpose
 - [ ] I kept unrelated fixes, refactors, formatting changes, dependency updates, and features out of this pull request
-- [ ] If this adds a feature, I linked the approved feature request or included the Discord context in the Why section
+- [ ] If this adds a feature, it fits [Product scope](https://docs.aurral.org/scope/) and I linked the approved feature request or included the Discord context in the Why section
 
 ## Linked issue
 

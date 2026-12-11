@@ -27,7 +27,10 @@
     "download.finished",
     "notification"
   ],
-  "downloadSource": { "albums": true },
+  "downloadSource": {
+    "albums": true,
+    "input": { "label": "Eden note", "placeholder": "Anything, written to calls.jsonl" }
+  },
   "importList": { "label": "Eden", "hosts": ["eden.test"] },
   "schedule": "15m",
   "apiAccess": true

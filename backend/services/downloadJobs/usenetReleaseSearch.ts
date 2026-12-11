@@ -34,7 +34,8 @@ const AUDIO_VIDEO_CATEGORY = 3020;
 const DEFAULT_MAX_RELEASE_SIZE_MB = 2500;
 const AUDIO_FORMAT_MARKER = /\b(?:flac|mp3|aac|m4a|ogg|wav|opus|alac|ape|wma|lossless)\b/u;
 const VIDEO_RESOLUTION_MARKER = /\b(?:720|1080|2160)p\b/u;
-const VIDEO_CODEC_OR_SOURCE_MARKER = /\b(?:x264|x265|h264|h265|hevc|hdtv|web dl|webdl|webrip)\b/u;
+const VIDEO_CODEC_OR_SOURCE_MARKER =
+  /\b(?:av1|vp9|x264|x265|h264|h265|hevc|hdtv|web dl|webdl|webrip)\b/u;
 
 export interface UsenetRelease {
   guid?: string | null;

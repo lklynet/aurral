@@ -111,11 +111,16 @@ const IN_PLACE_SOURCE = `export default { downloadSource: {
   discard: () => {},
 } };`;
 
+const LINK_SOURCE = `export default { downloadSource: {
+  search: ({ track, input }) => [{ id: "t1", title: input ?? "No link", artist: track.artist }],
+  download: () => ({ path: "t1.flac" }),
+} };`;
+
 let fixtureDir = "";
 
 async function installSource(
   settings: Record<string, unknown>,
-  downloadSource: Record<string, boolean> = {},
+  downloadSource: Record<string, unknown> = {},
   code = SOURCE,
 ) {
   const folder = path.join(pluginsDir(), "tapes");
@@ -444,7 +449,7 @@ test("an album-only plugin source fills a track request with the one file it kep
   await access(String(job.finalPath));
 });
 
-test("manual Search lists a plugin's results, or an album-only plugin's albums, and a chosen album fills the track", async () => {
+test("manual Search lists a plugin's results, passes the text a plugin asks for, or lists an album-only plugin's albums, and a chosen album fills the track", async () => {
   const fixture = await writeFlacFixture(
     path.join(fixtureDir, "source.flac"),
     { title: "Night Drive", artist: "Glass Coast", album: "Lowlands" },
@@ -461,23 +466,41 @@ test("manual Search lists a plugin's results, or an album-only plugin's albums, 
     "plugin-source",
   );
   downloadTracker.setFailed(jobId, "Automatic search found nothing");
-  const search = () =>
+  const search = (input?: string) =>
     manualSearch.createManualMissingSearch({
       job: trackedJob(downloadTracker, jobId),
       sourceId: "plugin:tapes",
       actorId: "user",
+      input,
     });
-
-  await installSource({ fixture });
-  assert.deepEqual(
+  const tapes = () =>
     manualSearch
       .getManualDownloadSources(trackedJob(downloadTracker, jobId), "missing")
-      .find((source) => source.id === "plugin:tapes"),
-    { id: "plugin:tapes", label: "Tapes", source: "plugin:tapes" },
-  );
+      .find((source) => source.id === "plugin:tapes");
+
+  await installSource({ fixture });
+  assert.deepEqual(tapes(), {
+    id: "plugin:tapes",
+    label: "Tapes",
+    source: "plugin:tapes",
+    input: null,
+  });
   assert.deepEqual(
     (await search()).results.map(({ title, subtitle, details }) => [title, subtitle, details]),
     [["Night Drive", "Glass Coast · Lowlands", ["FLAC", "0:01"]]],
+  );
+
+  await installSource({ fixture }, {}, LINK_SOURCE);
+  assert.equal((await search("https://youtu.be/x")).results[0]?.title, "No link");
+
+  const link = { label: "YouTube link", placeholder: "https://youtu.be/…" };
+  await installSource({ fixture }, { input: link }, LINK_SOURCE);
+  assert.deepEqual(tapes()?.input, link);
+  assert.deepEqual(
+    [await search("  https://youtu.be/x  "), await search("   "), await search()].map(
+      ({ results }) => results[0]?.title,
+    ),
+    ["https://youtu.be/x", "No link", "No link"],
   );
 
   await installSource({ fixture }, { tracks: false, albums: true, files: true }, ALBUM_SOURCE);
