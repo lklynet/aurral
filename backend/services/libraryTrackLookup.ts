@@ -717,9 +717,18 @@ function selectTitleMatchedPlacement(
   const matchingPlacements = candidates.flatMap((entry) =>
     collectPlayablePlacements(library, entry, ownedOnly).flatMap((placement) => {
       const titleRank = matchesLibraryTrack(track, library, entry, placement.album);
-      const mbidMismatch =
-        track.trackMbid && entry.mbid && track.trackMbid.toLowerCase() !== entry.mbid.toLowerCase();
-      return !titleRank || mbidMismatch ? [] : [{ ...placement, titleRank }];
+      if (!titleRank) return [];
+      const albumName = placement.album?.title ?? null;
+      if (
+        !recordingIdsAgree(track, {
+          mbid: entry.mbid,
+          albumName,
+          durationMs: placement.file.durationMs,
+        })
+      ) {
+        return [];
+      }
+      return [{ ...placement, titleRank }];
     }),
   );
   const albumCompatible = matchingPlacements.filter(
@@ -855,6 +864,33 @@ const variantTitlesByArtistStmt = db.prepare<[string, string, string], { title: 
   LIMIT 25
 `);
 
+const recordingIdsDiffer = (left: string | null | undefined, right: string | null | undefined) =>
+  Boolean(left && right && left.trim().toLowerCase() !== right.trim().toLowerCase());
+
+// A saved recording ID can be stale or unknown while the file it names is the
+// same track. Only that case may ignore the ID, and then the album and length
+// must both agree. A real recording on another release still matches by its ID.
+const recordingIdsAgree = (
+  wanted: Pick<
+    NonNullable<ReturnType<typeof normalizePlaylistTrack>>,
+    "trackMbid" | "albumName" | "durationMs"
+  >,
+  offered: {
+    mbid: string | null | undefined;
+    albumName: string | null | undefined;
+    durationMs: number | null | undefined;
+  },
+) => {
+  if (!recordingIdsDiffer(wanted.trackMbid, offered.mbid)) return true;
+  const wantedAlbum = normalizeAlbumKey(wanted.albumName);
+  const albumAgrees = Boolean(wantedAlbum) && wantedAlbum === normalizeAlbumKey(offered.albumName);
+  const lengthAgrees =
+    wanted.durationMs != null &&
+    offered.durationMs != null &&
+    Math.abs(wanted.durationMs - offered.durationMs) <= MATCH_POLICY.maxDurationGapMs;
+  return albumAgrees && lengthAgrees;
+};
+
 function hasCopyAlbumConflict(
   wanted: NonNullable<ReturnType<typeof normalizePlaylistTrack>>,
   album: LibraryAlbum,
@@ -890,8 +926,20 @@ function matchesCopyRecording(
     ? { ...wantedForMatch, trackName: strippedTitle }
     : wantedForMatch;
   const copyTrackName = withoutRemasterLabel(copy.trackName).trim() || copy.trackName;
+  if (
+    !recordingIdsAgree(wantedForMatch, {
+      mbid: copy.trackMbid,
+      albumName: copy.albumName,
+      durationMs: copy.durationMs,
+    })
+  ) {
+    return false;
+  }
   const sharesMembership = names.some((artistName) =>
-    tracksShareMembership(wantedMembership, { ...copy, artistName, trackName: copyTrackName }),
+    tracksShareMembership(
+      { ...wantedMembership, trackMbid: null },
+      { ...copy, artistName, trackName: copyTrackName, trackMbid: null },
+    ),
   );
   return (
     sharesMembership &&

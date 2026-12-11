@@ -20,6 +20,7 @@ import { removeLibraryMediaFiles } from "../libraryMediaStore.ts";
 import { removeSidecars } from "../libraryFiles/fileTransfer.ts";
 import { logger } from "../logger.ts";
 import { isDifferentSeriesInstallment, normalizeAlbumKey } from "../trackMatching/titleText.ts";
+import { MATCH_POLICY } from "../trackMatching/nativeMatcher.ts";
 import { flowPlaylistConfig, invalidateFlowPlaylistConfigCache } from "./flowPlaylistConfig.ts";
 import { pickPinnedLibraryPath, pinnedLibraryPaths } from "./libraryTrackPin.ts";
 import {
@@ -94,19 +95,41 @@ export const jobAlbumConflicts = (
   return isDifferentSeriesInstallment(job.albumName, trackAlbumName);
 };
 
+type PlaylistJobMatchFields = Pick<
+  JobSummary,
+  "artistName" | "trackName" | "albumName" | "albumMbid" | "trackMbid"
+> & { durationMs?: number | null };
+
+const playlistTrackMbid = (track: PlaylistTrackInput) =>
+  String(track.trackMbid ?? track.recordingMbid ?? track.recordingId ?? track.mbid ?? "").trim();
+
+const jobHasPlaylistTrackRecording = (job: PlaylistJobMatchFields, track: PlaylistTrackInput) => {
+  const trackMbid = playlistTrackMbid(track);
+  const jobTrackMbid = String(job.trackMbid || "").trim();
+  if (!trackMbid || !jobTrackMbid || trackMbid === jobTrackMbid) return true;
+  // A stale recording ID must not hide the job, but only the album and the
+  // length can show the two entries mean the same recording.
+  const trackAlbum = normalizeAlbumKey(track.albumName);
+  if (!trackAlbum || trackAlbum !== normalizeAlbumKey(job.albumName)) return false;
+  const trackDurationMs = Number(track.durationMs);
+  return (
+    job.durationMs != null &&
+    Number.isFinite(trackDurationMs) &&
+    trackDurationMs > 0 &&
+    Math.abs(job.durationMs - trackDurationMs) <= MATCH_POLICY.maxDurationGapMs
+  );
+};
+
 export const jobFitsPlaylistTrack = (
-  job:
-    | Pick<JobSummary, "artistName" | "trackName" | "albumName" | "albumMbid" | "trackMbid">
-    | null
-    | undefined,
+  job: PlaylistJobMatchFields | null | undefined,
   track: PlaylistTrackInput | null | undefined,
 ) => {
-  if (!job || !track || !tracksShareMembership(job, track)) return false;
-  const trackMbid = String(
-    track.trackMbid ?? track.recordingMbid ?? track.recordingId ?? track.mbid ?? "",
-  ).trim();
+  if (!job || !track || !jobHasPlaylistTrackRecording(job, track)) return false;
+  const trackMbid = playlistTrackMbid(track);
   const jobTrackMbid = String(job.trackMbid || "").trim();
-  if (trackMbid && jobTrackMbid && trackMbid !== jobTrackMbid) return false;
+  const membershipTrack =
+    trackMbid && jobTrackMbid && trackMbid !== jobTrackMbid ? { ...track, trackMbid: null } : track;
+  if (!tracksShareMembership(job, membershipTrack)) return false;
   return !jobAlbumConflicts(job, track);
 };
 
