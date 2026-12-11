@@ -58,7 +58,9 @@ import { PlayerMiniProgress, PlayerSeek } from "./PlayerProgress";
 import { useModalDialog } from "../hooks/useModalDialog.ts";
 import { PLAYER_SHORTCUTS, usePlayerShortcuts } from "../hooks/usePlayerShortcuts.ts";
 import { useNowPlayingTitle } from "../hooks/useDocumentTitle";
+import { useMediaQuery } from "../hooks/useMediaQuery.ts";
 import { useLibraryShareAction, useShareAction } from "../hooks/useShareAction.ts";
+import { PHONE_LANDSCAPE_MEDIA_QUERY, shouldClosePlayerSheet } from "../utils/viewportLayout.ts";
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import ArtworkImage from "./ArtworkImage";
 import PreviewChip from "./PreviewChip";
@@ -801,6 +803,7 @@ function MobilePlayerSheet({
   onPointerEnd: (event: PointerEvent<HTMLDivElement>) => void;
   children: ReactNode;
 }) {
+  const phoneLandscape = useMediaQuery(PHONE_LANDSCAPE_MEDIA_QUERY);
   return createPortal(
     <div
       className={`now-playing-backdrop is-${sheetPresence}`}
@@ -809,6 +812,7 @@ function MobilePlayerSheet({
       <div
         ref={sheetDialog.dialogRef}
         className="now-playing"
+        data-phone-landscape={phoneLandscape || undefined}
         role="dialog"
         aria-modal="true"
         aria-label={label}
@@ -1023,7 +1027,7 @@ function NowPlayingSheet({
         }
       />
 
-      <div ref={sheetQueueRef}>
+      <div ref={sheetQueueRef} className="now-playing__queue-wrap">
         <UpNextQueue className="now-playing__queue" />
       </div>
     </MobilePlayerSheet>
@@ -1413,11 +1417,16 @@ function usePlayerSheetState(isActive: boolean, pathname: string) {
 
   useEffect(() => {
     const desktop = window.matchMedia("(min-width: 768px)");
+    const phoneLandscape = window.matchMedia(PHONE_LANDSCAPE_MEDIA_QUERY);
     const closeOnDesktop = () => {
-      if (desktop.matches) setSheetOpen(false);
+      if (shouldClosePlayerSheet(desktop.matches, phoneLandscape.matches)) setSheetOpen(false);
     };
     desktop.addEventListener("change", closeOnDesktop);
-    return () => desktop.removeEventListener("change", closeOnDesktop);
+    phoneLandscape.addEventListener("change", closeOnDesktop);
+    return () => {
+      desktop.removeEventListener("change", closeOnDesktop);
+      phoneLandscape.removeEventListener("change", closeOnDesktop);
+    };
   }, []);
 
   useEffect(() => {
