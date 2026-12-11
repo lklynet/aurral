@@ -39,15 +39,12 @@ import { useDiscoveryStatus } from "./hooks/useDiscoveryStatus";
 import { useWebSocketChannel } from "./hooks/useWebSocket";
 import { refetchActiveDownloads } from "./hooks/useActiveDownloads.ts";
 import { handleScanMessage } from "./utils/libraryScanRefresh.ts";
-<<<<<<< HEAD
 import {
   PluginLinksContext,
   type PluginLinks,
+  usePluginActionPrompt,
   usePluginActionResults,
 } from "./hooks/usePluginActions.ts";
-=======
-import { usePluginActionPrompt, usePluginActionResults } from "./hooks/usePluginActions.ts";
->>>>>>> 37da75b9 (feat(plugins): let a plugin action ask for text, with suggestions while typing)
 import { buildActivityPath, DEFAULT_ACTIVITY_VIEW } from "./navigation/activityNavConfig";
 import { routeModules, type TrackedModule } from "./navigation/routeModules.ts";
 import { LegacyRecommendationsRedirect } from "./navigation/discoverRoute";
