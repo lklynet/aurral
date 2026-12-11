@@ -24,6 +24,7 @@
     "icon": "assets/icon-mac.png",
     "target": ["dmg", "zip"],
     "hardenedRuntime": true,
+    "signIgnore": "\\.(?:pak|br|gz)$",
     "entitlements": "assets/entitlements.mac.plist",
     "entitlementsInherit": "assets/entitlements.mac.plist",
     "extendInfo": {
