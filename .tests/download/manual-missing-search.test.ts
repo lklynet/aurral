@@ -59,7 +59,7 @@ test("manual search exposes opaque result ids and binds the selection to its use
   const response = searchService.storeManualMissingSearch({
     jobId: "job-1",
     actorId: "user-1",
-    sourceOption: { id: "deemix", label: "deemix", source: "deemix" },
+    sourceOption: { id: "deemix", label: "deemix", source: "deemix", input: null },
     query: "An Artist A Song",
     found: [{ raw, selection: { source: "deemix", candidate: { raw } } }],
   });

@@ -81,6 +81,10 @@ export const pluginManifestSchema = v.object({
           files: v.optional(v.boolean(), false),
           upgrades: v.optional(v.boolean(), false),
           keeps: v.optional(v.boolean(), false),
+          input: v.optional(
+            v.nullable(v.object({ label: text(40), placeholder: v.optional(text(60)) })),
+            null,
+          ),
         }),
         v.check((source) => source.tracks || source.albums, "needs tracks or albums"),
         v.check((source) => !source.files || source.albums, "files needs albums"),

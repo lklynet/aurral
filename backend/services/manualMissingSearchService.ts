@@ -40,7 +40,12 @@ const AUDIO_EXTENSIONS = new Set([
 ]);
 
 type ManualSearchMode = "missing" | "replacement";
-type ManualSource = { id: string; label: string; source: string };
+type ManualSource = {
+  id: string;
+  label: string;
+  source: string;
+  input: NonNullable<DownloadSource["manualInput"]> | null;
+};
 type ManualSearchJob = Pick<DownloadJob, "id"> &
   Partial<
     Pick<DownloadJob, "artistName" | "artistAliases" | "trackName" | "albumName" | "requestKind">
@@ -156,7 +161,7 @@ async function searchSlskd(query: string, workContext: ManualWorkContext) {
 
 // A track source lists the results for the track, and an album source the
 // albums that hold it.
-async function searchContractSource(source: DownloadSource, jobId: string) {
+async function searchContractSource(source: DownloadSource, jobId: string, input?: string) {
   const job = downloadTracker.getJob(jobId);
   if (!job) throw new Error("This track is no longer tracked");
   if (source.tracks) {
@@ -165,7 +170,7 @@ async function searchContractSource(source: DownloadSource, jobId: string) {
       !baseTrack.artistAliases.length && baseTrack.artistMbid
         ? { ...baseTrack, artistAliases: await fetchArtistAliases(baseTrack.artistMbid) }
         : baseTrack;
-    const found = await (source.tracks.manualSearch?.(track) ??
+    const found = await (source.tracks.manualSearch?.(track, input) ??
       source.tracks.search(track, { upgrade: null, denied: new Set() }));
     return found.map((raw) => ({ raw, selection: { source: source.id, candidate: { raw } } }));
   }
@@ -173,7 +178,7 @@ async function searchContractSource(source: DownloadSource, jobId: string) {
   const release = await attemptRelease({}, job);
   const album = albumOf(release, job);
   const track = resolveTrack({}, job);
-  const found = await (source.albums.manualSearch?.(album, track) ??
+  const found = await (source.albums.manualSearch?.(album, track, input) ??
     source.albums.search(album, { upgrade: null, track, denied: new Set(), release }));
   return found.map((raw) => ({
     raw,
@@ -184,20 +189,32 @@ async function searchContractSource(source: DownloadSource, jobId: string) {
   }));
 }
 
-async function searchSource(source: string, query: string, workContext: ManualWorkContext) {
+async function searchSource(
+  source: string,
+  query: string,
+  workContext: ManualWorkContext,
+  input?: string,
+) {
   if (source === "slskd") return manualResults(source, await searchSlskd(query, workContext));
   const contract = contractSource(source);
-  if (contract) return searchContractSource(contract, workContext.jobId);
+  if (contract) return searchContractSource(contract, workContext.jobId, input);
   throw new Error("Unknown manual search source");
 }
 
 export function getManualDownloadSources(job: ManualSearchJob, mode: ManualSearchMode) {
   const status = getDownloadSourceStatus();
   const sources: ManualSource[] = [];
-  if (status.slskd.configured) sources.push({ id: "slskd", label: "Soulseek", source: "slskd" });
+  if (status.slskd.configured)
+    sources.push({ id: "slskd", label: "Soulseek", source: "slskd", input: null });
   for (const source of getEnabledDownloadSources()) {
-    if (contractSource(source.id) && servesRequest(source, mode === "missing" ? job : null))
-      sources.push({ id: source.id, label: source.label, source: source.id });
+    const contract = contractSource(source.id);
+    if (contract && servesRequest(source, mode === "missing" ? job : null))
+      sources.push({
+        id: source.id,
+        label: source.label,
+        source: source.id,
+        input: contract.manualInput ?? null,
+      });
   }
   return sources;
 }
@@ -208,12 +225,14 @@ export async function createManualMissingSearch({
   actorId,
   mode = "missing",
   playlistId = null,
+  input,
 }: {
   job: ManualSearchJob;
   sourceId: string;
   actorId: string | number;
   mode?: ManualSearchMode;
   playlistId?: string | null;
+  input?: string;
 }) {
   pruneSessions();
   const sourceOption = getManualDownloadSources(job, mode).find(
@@ -222,7 +241,12 @@ export async function createManualMissingSearch({
   if (!sourceOption) throw new Error("That download client is not currently available");
   const query = buildQuery((await withCompilationCredit(job.id)) ?? job);
   if (!query) throw new Error("This track has no searchable artist or title");
-  const found = await searchSource(sourceOption.source, query, { jobId: job.id, playlistId });
+  const found = await searchSource(
+    sourceOption.source,
+    query,
+    { jobId: job.id, playlistId },
+    (sourceOption.input && text(input)) || undefined,
+  );
   return storeManualMissingSearch({
     jobId: job.id,
     actorId,
