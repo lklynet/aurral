@@ -13,6 +13,7 @@ type TrackContext = {
   artistName?: unknown;
   artistAliases?: unknown;
   trackName?: unknown;
+  titleAliases?: unknown;
   featuredArtists?: unknown;
   albumName?: unknown;
   releaseYear?: unknown;
@@ -22,6 +23,7 @@ type TrackContext = {
   pressingDurationsMs?: unknown;
   artistMbid?: unknown;
   albumMbid?: unknown;
+  albumAliases?: unknown;
   releaseGroupMbid?: unknown;
   releaseMbid?: unknown;
   recordingMbid?: unknown;
@@ -59,8 +61,10 @@ export function buildTrackRequest(context: TrackContext = {}) {
     artistName: cleanText(context.artistName),
     artistAliases: cleanTextList(context.artistAliases),
     trackName,
+    titleAliases: cleanTextList(context.titleAliases),
     featuredArtists: cleanTextList(context.featuredArtists),
     albumName: cleanText(context.albumName),
+    albumAliases: cleanTextList(context.albumAliases),
     releaseYear: cleanYear(context.releaseYear),
     trackNumber: cleanPositiveInt(context.trackNumber),
     discNumber: cleanPositiveInt(context.discNumber),
@@ -96,6 +100,7 @@ export function recordingRequest(
 ) {
   return {
     title: request.trackName,
+    titleAliases: request.titleAliases || [],
     artists: request.artistName ? [request.artistName] : [],
     artistAliases: request.artistAliases || [],
     durationMs: request.durationMs,
@@ -103,6 +108,7 @@ export function recordingRequest(
     recordingMbid: request.recordingMbid,
     recordingMbidAliases: request.recordingMbidAliases,
     albumName: request.albumName,
+    albumAliases: request.albumAliases || [],
     trackNumber: request.trackNumber,
     discNumber: request.discNumber,
     albumTrackTitles: request.albumTrackTitles,

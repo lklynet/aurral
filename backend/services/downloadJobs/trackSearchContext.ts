@@ -4,23 +4,23 @@ import { searchDeezerTracks } from "../apiClients/deezer.ts";
 import { normalizeMatchText, titleSimilarity } from "../trackMatching/nativeMatcher.ts";
 import { withoutFeaturedArtists, withoutRemasterLabel } from "../trackMatching/titleText.ts";
 import {
-  getArtistByMbid,
   getAlbumByMbid,
+  getArtistByMbid,
   isCreditedArtist,
   isMetadataNotFoundError,
   listArtistAlbums,
   resolveAlbumByArtistAndTitle,
 } from "../providers/metadataProvider.ts";
 import {
-  scoreTextMatch as scoreTextMatchBase,
   getYear,
   pickResolvedDurationMs,
+  scoreTextMatch as scoreTextMatchBase,
   selectAlbumRelease,
 } from "../providers/metadataRanking.ts";
 import createCache from "../apiClients/simpleCache.ts";
 import { sameVersion, trackRequestFor } from "../releaseManifest.ts";
 import { resolveReleaseManifest } from "../releaseResolver.ts";
-import { normalizeStringList, type DownloadTrackFields } from "../downloadUtils.ts";
+import { type DownloadTrackFields, normalizeStringList } from "../downloadUtils.ts";
 import { isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
 import { trackSearchArtist } from "./trackSearchQueries.ts";
 import type { NormalizedAlbum, NormalizedRelease } from "../providers/metadataMappers.ts";
@@ -28,7 +28,9 @@ import type { NormalizedAlbum, NormalizedRelease } from "../providers/metadataMa
 type ResolvedTrack = DownloadTrackFields & {
   artistName: string;
   trackName: string;
+  titleAliases?: string[];
   albumName: string | null;
+  albumAliases?: string[];
   artistMbid: string | null;
   albumMbid: string | null;
   trackMbid: string | null;
@@ -263,9 +265,15 @@ async function resolveReleaseGroup(track: DownloadTrackFields): Promise<ReleaseG
         },
       },
     );
-    if (!id || !(await holds(id))) return state.unreachable ? UNREACHABLE : null;
+    if (!id || !(await holds(id))) {
+      return state.unreachable ? UNREACHABLE : null;
+    }
     const album = await fetchReleaseContext(id);
-    return { id, title: album?.albumName ?? "", releaseYear: album?.releaseYear ?? null };
+    return {
+      id,
+      title: album?.albumName ?? "",
+      releaseYear: album?.releaseYear ?? null,
+    };
   };
   const promise = (async () => {
     if (!safeAlbum) return songReleaseGroup();
@@ -434,8 +442,12 @@ function resolveReleaseTrackTitles(
   matchedTrack: ReleaseContextMatch,
   releaseContext: ReleaseContext | null,
 ) {
-  if (Array.isArray(matchedTrack?.releaseTrackTitles)) return matchedTrack.releaseTrackTitles;
-  if (Array.isArray(releaseContext?.albumTrackTitles)) return releaseContext.albumTrackTitles;
+  if (Array.isArray(matchedTrack?.releaseTrackTitles)) {
+    return matchedTrack.releaseTrackTitles;
+  }
+  if (Array.isArray(releaseContext?.albumTrackTitles)) {
+    return releaseContext.albumTrackTitles;
+  }
   return [];
 }
 
@@ -555,7 +567,9 @@ async function fetchReleaseContext(
   if (cachedContext !== undefined) return cachedContext;
   const promise = (async () => {
     try {
-      const album = await getAlbumByMbid(key, { withFallbackReleases: "required" });
+      const album = await getAlbumByMbid(key, {
+        withFallbackReleases: "required",
+      });
       const artists = (Array.isArray(album.artists) ? album.artists : []).toSorted(
         (left, right) => Number(right.id === album.artistId) - Number(left.id === album.artistId),
       );
@@ -616,6 +630,8 @@ async function applyReleaseManifest(
   base.discNumber = request.discNumber;
   base.albumTrackCount = request.albumTrackCount;
   base.albumTrackTitles = request.albumTrackTitles;
+  base.titleAliases = request.titleAliases;
+  base.albumAliases = request.albumAliases;
   return request;
 }
 
@@ -676,7 +692,9 @@ const titleNumbers = (title: string) => {
   const groups: string[] = [];
   const base = title.replace(/\s*[[(]([^\])]*)[\])]/gu, (_, inner: string) => {
     const kept = withoutFeaturedArtists(` ${inner}`);
-    if (kept && withoutRemasterLabel(`_ (${kept})`) !== "_") groups.push(kept);
+    if (kept && withoutRemasterLabel(`_ (${kept})`) !== "_") {
+      groups.push(kept);
+    }
     return " ";
   });
   const segments = base
@@ -738,6 +756,8 @@ function buildInitialResolvedTrack(track: DownloadTrackFields): ResolvedTrack {
     artistAliases: Array.isArray(track.artistAliases)
       ? track.artistAliases.map((entry) => String(entry || "").trim()).filter(Boolean)
       : [],
+    titleAliases: [],
+    albumAliases: [],
   };
 }
 
@@ -751,9 +771,13 @@ function isArtistCreditedOnRelease(base: ResolvedTrack, album: ReleaseContext) {
 }
 
 async function verifyExistingAlbumMbid(base: ResolvedTrack) {
-  if (!base.albumMbid) return { unreachable: false as const, releaseContext: null };
+  if (!base.albumMbid) {
+    return { unreachable: false as const, releaseContext: null };
+  }
   const releaseContext = await fetchReleaseContext(base.albumMbid);
-  if (!releaseContext) return { unreachable: true as const, releaseContext: null };
+  if (!releaseContext) {
+    return { unreachable: true as const, releaseContext: null };
+  }
   if (releaseContext.unknown) {
     clearAlbumIdentity(base);
     return { unreachable: false as const, releaseContext: null };
@@ -827,7 +851,9 @@ async function applyDiscoveredReleaseDetails(
     releaseContext = await fetchKnownReleaseContext(base.albumMbid, initialReleaseContext);
     const guessedRecording = !base.trackMbid;
     const matchedTrack = applyReleaseContext(base, releaseContext);
-    const releaseTrack = await applyReleaseManifest(base, { guessedRecording });
+    const releaseTrack = await applyReleaseManifest(base, {
+      guessedRecording,
+    });
     clearUnlistedReleasePin(base, releaseContext, releaseTrack);
     matchedTrackDurationMs = releaseTrack?.durationMs || matchedTrack?.durationMs || null;
   } else if (!unreachable) {
@@ -845,7 +871,9 @@ async function applyDiscoveredReleaseDetails(
 
 async function resolveMissingAlbumGroup(base: ResolvedTrack) {
   if (!base.artistMbid) {
-    base.artistMbid = await guessArtistMbid(base.artistName, { album: base.albumName });
+    base.artistMbid = await guessArtistMbid(base.artistName, {
+      album: base.albumName,
+    });
   }
   if (base.albumMbid) return false;
   const releaseGroup = await resolveReleaseGroup(base);

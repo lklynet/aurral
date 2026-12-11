@@ -2,15 +2,20 @@ import { audioMetadata } from "./fixtures.ts";
 import type { IAudioMetadata } from "music-metadata";
 import type { DownloadTrackInput } from "../../backend/services/downloadJobs/downloadTracker.ts";
 import type { ReleaseManifest } from "../../backend/services/releaseManifest.ts";
-import { test, afterAll, type TestContext } from "vite-plus/test";
+import { afterAll, test, type TestContext } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { setupIsolatedBackend, cleanupIsolatedState } from "../helpers/backendTestHarness.ts";
+import { cleanupIsolatedState, setupIsolatedBackend } from "../helpers/backendTestHarness.ts";
 import { serveGroups } from "../helpers/releaseFixture.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
+
+import {
+  buildAlbumSearchTiers,
+  buildTrackSearchTiers,
+} from "../../backend/services/downloadJobs/trackSearchQueries.ts";
 
 const audioFixture = async (filePath: string) => {
   await writeFile(filePath, "");
@@ -59,7 +64,11 @@ const track = (
   recordingId: string,
   trackPosition: number,
   durationMs: number,
-  extra: { oldRecordingIds?: string[]; artistId?: string; mediumNumber?: number } = {},
+  extra: {
+    oldRecordingIds?: string[];
+    artistId?: string;
+    mediumNumber?: number;
+  } = {},
 ) => ({
   id: `${recordingId}-track`,
   title,
@@ -221,7 +230,12 @@ const imported = async (
 ) => {
   assert.ok(manifest != null);
   const album = await downloadedAlbum(t, folder, files);
-  const result = await assignDownloadedAlbumFiles({ jobs, source: "usenet", manifest, ...album });
+  const result = await assignDownloadedAlbumFiles({
+    jobs,
+    source: "usenet",
+    manifest,
+    ...album,
+  });
   return result.accepted.map((entry) => entry.jobId);
 };
 
@@ -315,7 +329,12 @@ test("a rip of another official pressing of the same recordings in the same runn
       order = names,
       recording = "old",
       merged = false,
-    }: { status?: string; order?: string[]; recording?: string; merged?: boolean } = {},
+    }: {
+      status?: string;
+      order?: string[];
+      recording?: string;
+      merged?: boolean;
+    } = {},
   ) => ({
     id,
     title: "Old Album",
@@ -344,11 +363,16 @@ test("a rip of another official pressing of the same recordings in the same runn
         pressing("vinyl", sleeve),
         pressing("cd", cd),
         pressing("cd-again", cd),
-        pressing("promo", [230000, 240000, 250000], { status: "Promotion" }),
+        pressing("promo", [230000, 240000, 250000], {
+          status: "Promotion",
+        }),
         pressing("reordered", [260000, 270000, 280000], {
           order: [requireFixture(names[1]), requireFixture(names[0]), requireFixture(names[2])],
         }),
-        pressing("remastered", remastered, { recording: "merged", merged: true }),
+        pressing("remastered", remastered, {
+          recording: "merged",
+          merged: true,
+        }),
         pressing("rerecorded", rerecorded, { recording: "new" }),
         pressing("unlisted", [0, 210200, 0]),
         pressing("lone", [0, 0, 0], { recording: "lone" }),
@@ -425,7 +449,13 @@ test("a rip of another official pressing of the same recordings in the same runn
       (
         await buildSourceCandidates({
           source: "soulseek",
-          request: trackRequestFor({ ...job("First Song", "old-1"), albumMbid: pressed }, vinyl),
+          request: trackRequestFor(
+            {
+              ...job("First Song", "old-1"),
+              albumMbid: pressed,
+            },
+            vinyl,
+          ),
           results: [
             {
               file: "The Band/Old Album/01 - First Song.flac",
@@ -458,7 +488,12 @@ test("a pinned edition with a live disc imports from a folder naming that disc, 
       artistId: "band",
       artists: [{ id: "band", name: "The Band" }],
       releases: [
-        { id: "standard", title: "Big Album", status: "Official", tracks: disc(studio, 1, 1) },
+        {
+          id: "standard",
+          title: "Big Album",
+          status: "Official",
+          tracks: disc(studio, 1, 1),
+        },
         {
           id: "deluxe",
           title: "Big Album",
@@ -578,7 +613,12 @@ test("an edition that lists only part of its tracks is never the one an album as
           trackCount: 4,
           tracks: releases["std-a"],
         },
-        { id: "std-b", title: "The Album", status: "Official", tracks: releases["std-b"] },
+        {
+          id: "std-b",
+          title: "The Album",
+          status: "Official",
+          tracks: releases["std-b"],
+        },
       ],
     },
   ]);
@@ -606,7 +646,11 @@ test("a Library album's requested edition is its jobs' edition even after its fi
 
 test("a Library album that wants the expanded edition asks for it without a stored release", async (t) => {
   await stubMetadata(t);
-  libraryAlbum({ requestedRelease: null, edition: "expanded", trackList: { release: "std-b" } });
+  libraryAlbum({
+    requestedRelease: null,
+    edition: "expanded",
+    trackList: { release: "std-b" },
+  });
   const manifest = await resolveReleaseManifest(job("Opener", "rec-1", { playlistId: "library" }));
   assert.ok(manifest != null);
   assert.equal(manifest.releaseMbid, "deluxe");
@@ -628,7 +672,10 @@ test("an album's editions are its whole tracklists, the standard first, named by
         pressing("std-b", "The Album", "2009-01-01", releases["std-b"]),
         pressing("std-a", "The Album", "2008-01-01", releases["std-a"]),
         pressing("reissue", "The Album", "2012-01-01", releases.deluxe.slice(0, 4)),
-        { ...pressing("truncated", "The Album", "", releases.deluxe), trackCount: 9 },
+        {
+          ...pressing("truncated", "The Album", "", releases.deluxe),
+          trackCount: 9,
+        },
       ],
     },
   ]);
@@ -643,7 +690,11 @@ test("an album's editions are its whole tracklists, the standard first, named by
     ],
   );
 
-  libraryAlbum({ requestedRelease: null, edition: "standard", trackList: { release: "deluxe" } });
+  libraryAlbum({
+    requestedRelease: null,
+    edition: "standard",
+    trackList: { release: "deluxe" },
+  });
   assert.equal(editionOf(editions, libraryRelease(album))?.id, "deluxe");
   assert.equal(chooseAlbumEdition(album, "reissue")?.id, "reissue");
   assert.equal(chooseAlbumEdition(album, "truncated")?.id, "deluxe");
@@ -749,6 +800,87 @@ test("editions collapse identical recording orders, prefer readable digital or C
   assert.equal(editionOf(withPinnedVinyl, pinnedVinyl)?.id, "vinyl-braille");
 });
 
+test("editions include pseudo-releases separately from official pressings without changing the standard release", async (t) => {
+  const nonLatinGroup = "a1a1a1a1-0000-4000-8000-000000000010";
+  const jpTracks = [
+    track("ワンルームサバイバル", "jp-rec-1", 1, 210000),
+    track("ぴぽぴぽ", "jp-rec-2", 2, 195000),
+  ];
+  const enTracks = [
+    track("One-Room Survival", "jp-rec-1", 1, 210000),
+    track("Pipo Pipo", "jp-rec-2", 2, 195000),
+  ];
+  const romajiTracks = [
+    track("Wan Ruumu Sabaibaru", "jp-rec-1", 1, 210000),
+    track("Pipo Pipo", "jp-rec-2", 2, 195000),
+  ];
+  await serveGroups(t, [
+    {
+      id: nonLatinGroup,
+      title: "ワンルームサバイバル",
+      artistId: "band",
+      artists: [{ id: "band", name: "Serani Poji" }],
+      releases: [
+        {
+          id: "jp-official",
+          title: "ワンルームサバイバル",
+          status: "Official",
+          releaseDate: "2002-11-21",
+          disambiguation: "",
+          media: [{ format: "CD", name: "", position: 1 }],
+          tracks: jpTracks,
+        },
+        {
+          id: "en-pseudo",
+          title: "One-Room Survival",
+          status: "Pseudo-Release",
+          releaseDate: "2002-11-21",
+          disambiguation: "",
+          media: [{ format: "Digital Media", name: "", position: 1 }],
+          tracks: enTracks,
+        },
+        {
+          id: "romaji-pseudo",
+          title: "ワンルームサバイバル",
+          status: "Pseudo-Release",
+          releaseDate: "2002-11-22",
+          disambiguation: "romaji",
+          media: [{ format: "Digital Media", name: "", position: 1 }],
+          tracks: romajiTracks,
+        },
+        {
+          id: "same-title-pseudo",
+          title: "ワンルームサバイバル",
+          status: "Pseudo-Release",
+          releaseDate: "2002-11-23",
+          disambiguation: "",
+          media: [{ format: "Digital Media", name: "", position: 1 }],
+          tracks: enTracks,
+        },
+      ],
+    },
+  ]);
+
+  const album = await getAlbumByMbid(nonLatinGroup);
+  const editions = albumEditions(album);
+  assert.deepEqual(
+    editions.map(({ id, name, trackCount }) => [id, name, trackCount]),
+    [
+      ["jp-official", "Standard", 2],
+      ["en-pseudo", "One-Room Survival (Pseudo-Release)", 2],
+      ["romaji-pseudo", "Romaji (Pseudo-Release)", 2],
+      ["same-title-pseudo", "Pseudo-Release", 2],
+    ],
+  );
+  assert.equal(chooseLibraryRelease(album)?.id, "jp-official");
+  assert.equal(chooseAlbumEdition(album, "en-pseudo")?.id, "en-pseudo");
+
+  const jpOfficial = album.releases.find((entry) => entry.id === "jp-official")!;
+  const enPseudo = album.releases.find((entry) => entry.id === "en-pseudo")!;
+  assert.equal(editionOf(editions, jpOfficial)?.id, "jp-official");
+  assert.equal(editionOf(editions, enPseudo)?.id, "en-pseudo");
+});
+
 test("unavailable metadata leaves the request unresolved instead of guessing a tracklist from the jobs", async (t) => {
   await stubMetadata(t, []);
   assert.equal(
@@ -769,7 +901,12 @@ test("jobs map onto the edition by recording, then place and title, then a title
     {
       id: "two-discs",
       tracks: [
-        { title: "Bomb", recordingId: "bomb", trackPosition: 1, mediumNumber: 1 },
+        {
+          title: "Bomb",
+          recordingId: "bomb",
+          trackPosition: 1,
+          mediumNumber: 1,
+        },
         {
           title: "Swim",
           recordingId: "swim",
@@ -777,16 +914,43 @@ test("jobs map onto the edition by recording, then place and title, then a title
           mediumNumber: 1,
           oldRecordingIds: ["swim-old"],
         },
-        { title: "Bomb", recordingId: "bomb", trackPosition: 1, mediumNumber: 2 },
-        { title: "Live Song (Live)", recordingId: "live", trackPosition: 2, mediumNumber: 2 },
+        {
+          title: "Bomb",
+          recordingId: "bomb",
+          trackPosition: 1,
+          mediumNumber: 2,
+        },
+        {
+          title: "Live Song (Live)",
+          recordingId: "live",
+          trackPosition: 2,
+          mediumNumber: 2,
+        },
         { title: "Untagged", trackPosition: 3, mediumNumber: 2 },
-        { title: "Bomb (Avalon Remix)", recordingId: "remix", trackPosition: 4, mediumNumber: 2 },
+        {
+          title: "Bomb (Avalon Remix)",
+          recordingId: "remix",
+          trackPosition: 4,
+          mediumNumber: 2,
+        },
       ],
     },
   );
   const { wanted, offManifest } = mapRequest(twoDiscs, [
-    { id: "second-bomb", trackName: "Bomb", trackMbid: "bomb", trackNumber: 1, discNumber: 2 },
-    { id: "first-bomb", trackName: "Bomb", trackMbid: "bomb", trackNumber: 1, discNumber: 1 },
+    {
+      id: "second-bomb",
+      trackName: "Bomb",
+      trackMbid: "bomb",
+      trackNumber: 1,
+      discNumber: 2,
+    },
+    {
+      id: "first-bomb",
+      trackName: "Bomb",
+      trackMbid: "bomb",
+      trackNumber: 1,
+      discNumber: 1,
+    },
     { id: "merged-swim", trackName: "Swim", trackMbid: "swim-old" },
     { id: "studio-title", trackName: "Live Song" },
     {
@@ -812,7 +976,14 @@ test("jobs map onto the edition by recording, then place and title, then a title
     "which-bomb",
   ]);
   const placed = (trackName: string, trackNumber = 1, discNumber = 1) => [
-    ...mapRequest(twoDiscs, [{ id: trackName, trackName, trackNumber, discNumber }]).wanted,
+    ...mapRequest(twoDiscs, [
+      {
+        id: trackName,
+        trackName,
+        trackNumber,
+        discNumber,
+      },
+    ]).wanted,
   ];
   assert.deepEqual(placed("Bomb"), [[0, "Bomb"]]);
   assert.deepEqual(placed("Bomb (Alternate Mix)"), []);
@@ -886,7 +1057,11 @@ test("a track search on a live release group takes the track's live copy and sti
         options: {
           parseFile: async () =>
             audioMetadata({
-              common: { title: name, artist: "The Band", album: "The Album" },
+              common: {
+                title: name,
+                artist: "The Band",
+                album: "The Album",
+              },
               format: {
                 duration: 220,
                 container: "FLAC",
@@ -912,15 +1087,28 @@ test("a compilation keeps its Various Artists credit and names only the artists 
       title: "Hits",
       artistId: "89ad4ac3-39f7-470e-963a-56509c546377",
       artists: [
-        { id: "89ad4ac3-39f7-470e-963a-56509c546377", name: "Various Artists" },
+        {
+          id: "89ad4ac3-39f7-470e-963a-56509c546377",
+          name: "Various Artists",
+        },
         { id: "singer", name: "A Singer", aliases: ["Singer"] },
       ],
     },
     {
       id: "va-release",
       tracks: [
-        { title: "One", recordingId: "one", trackPosition: 1, artistId: "singer" },
-        { title: "Two", recordingId: "two", trackPosition: 2, artistId: "unlisted" },
+        {
+          title: "One",
+          recordingId: "one",
+          trackPosition: 1,
+          artistId: "singer",
+        },
+        {
+          title: "Two",
+          recordingId: "two",
+          trackPosition: 2,
+          artistId: "unlisted",
+        },
         { title: "Three", recordingId: "three", trackPosition: 3 },
       ],
     },
@@ -993,7 +1181,13 @@ test("an edition is refused unless each disc lists every place from the first, e
     null,
   );
   assert.equal(
-    toReleaseManifest({ id: "g" }, { id: "untitled", tracks: [{ title: "", trackPosition: 1 }] }),
+    toReleaseManifest(
+      { id: "g" },
+      {
+        id: "untitled",
+        tracks: [{ title: "", trackPosition: 1 }],
+      },
+    ),
     null,
   );
 });
@@ -1077,4 +1271,137 @@ test("repeated recordings with many merged IDs across pressings resolve without 
   assert.ok(manifest.tracks[6]?.pressingDurationsMs?.includes(1500));
   assert.ok(!manifest.tracks[6]?.pressingDurationsMs?.includes(5000));
   assert.ok(manifest.tracks[0]?.pressingDurationsMs?.includes(64000));
+});
+
+test("pseudo-release manifests search and match official track and album titles", async () => {
+  const nonLatinGroup = {
+    id: "a1a1a1a1-0000-4000-8000-000000000011",
+    title: "ワンルームサバイバル",
+    artistId: "band",
+    artists: [{ id: "band", name: "Serani Poji" }],
+    releases: [
+      {
+        id: "jp-official",
+        title: "ワンルームサバイバル",
+        status: "Official",
+        tracks: [
+          track("ワンルームサバイバル", "jp-rec-1", 1, 210000),
+          track("ぴぽぴぽ", "jp-rec-2", 2, 195000),
+        ],
+      },
+      {
+        id: "en-pseudo",
+        title: "One-Room Survival",
+        status: "Pseudo-Release",
+        tracks: [
+          track("One-Room Survival", "jp-rec-1", 1, 210000),
+          track("Pipo Pipo", "jp-rec-2", 2, 195000),
+        ],
+      },
+    ],
+  };
+
+  const officialManifest = toReleaseManifest(nonLatinGroup, nonLatinGroup.releases[0]);
+  assert.ok(officialManifest != null);
+  assert.equal(officialManifest.albumAliases, undefined);
+  assert.equal(officialManifest.tracks[0]?.titleAliases, undefined);
+
+  const pseudoManifest = toReleaseManifest(nonLatinGroup, nonLatinGroup.releases[1]);
+  assert.ok(pseudoManifest != null);
+  assert.deepEqual(pseudoManifest.albumAliases, ["ワンルームサバイバル"]);
+  assert.deepEqual(
+    pseudoManifest.tracks.map((entry) => entry.titleAliases),
+    [["ワンルームサバイバル"], ["ぴぽぴぽ"]],
+  );
+
+  const request = trackRequestFor(
+    {
+      artistName: "Serani Poji",
+      trackName: "Pipo Pipo",
+      albumName: "One-Room Survival",
+      trackMbid: "jp-rec-2",
+    },
+    pseudoManifest,
+  );
+  assert.ok(request != null);
+
+  const albumQueries = buildAlbumSearchTiers(request).flatMap((tier) => tier.queries);
+  assert.ok(albumQueries.includes("Serani Poji One Room Survival"));
+  assert.ok(albumQueries.includes("Serani Poji ワンルームサバイバル"));
+
+  const trackQueries = buildTrackSearchTiers(request).flatMap((tier) => tier.queries);
+  assert.ok(trackQueries.includes("Serani Poji Pipo Pipo"));
+  assert.ok(trackQueries.includes("Serani Poji ぴぽぴぽ"));
+
+  const accepted = await buildSourceCandidates({
+    source: "soulseek",
+    request,
+    results: [
+      {
+        file: "Serani Poji/ワンルームサバイバル/02 - ぴぽぴぽ.flac",
+        filename: "Serani Poji/ワンルームサバイバル/02 - ぴぽぴぽ.flac",
+        durationMs: 195000,
+      },
+    ],
+  });
+  assert.equal(requireFixture(accepted.evaluations[0]).decision, "accept");
+
+  const rejected = await buildSourceCandidates({
+    source: "soulseek",
+    request,
+    results: [
+      {
+        file: "Serani Poji/ワンルームサバイバル/02 - ぜんぜん違う曲.flac",
+        filename: "Serani Poji/ワンルームサバイバル/02 - ぜんぜん違う曲.flac",
+        durationMs: 195000,
+      },
+    ],
+  });
+  assert.equal(requireFixture(rejected.evaluations[0]).decision, "reject");
+
+  const validated = await validateDownloadedTrackFile({
+    request,
+    source: "soulseek",
+    filePath: "/tmp/02 - ぴぽぴぽ.flac",
+    options: {
+      parseFile: async () =>
+        audioMetadata({
+          common: {
+            title: "ぴぽぴぽ",
+            artist: "Serani Poji",
+            album: "ワンルームサバイバル",
+          },
+          format: {
+            duration: 195,
+            container: "FLAC",
+            lossless: true,
+            sampleRate: 44100,
+            bitsPerSample: 16,
+          },
+        }),
+    },
+  });
+  assert.equal(validated.decision, "VERIFIED");
+
+  const judged = judgeRelease(pseudoManifest, {
+    albumLabel: "ワンルームサバイバル",
+    artistLabel: "Serani Poji",
+    files: [
+      {
+        title: "ワンルームサバイバル",
+        path: "Serani Poji/ワンルームサバイバル/01 - ワンルームサバイバル.flac",
+        durationMs: 210000,
+        trackNumber: 1,
+        discNumber: 1,
+      },
+      {
+        title: "ぴぽぴぽ",
+        path: "Serani Poji/ワンルームサバイバル/02 - ぴぽぴぽ.flac",
+        durationMs: 195000,
+        trackNumber: 2,
+        discNumber: 1,
+      },
+    ],
+  });
+  assert.equal(judged.kind, "exact");
 });
