@@ -626,14 +626,15 @@ button:is(.settings-dialog__link, .settings-service) {
     grid-template-columns: minmax(0, 1fr);
     width: 100%;
     height: 100dvh;
-    padding-top: env(safe-area-inset-top, 0px);
+    padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
+    background: var(--aurral-surface);
     border: 0;
     border-radius: 0;
   }
 
   .settings-dialog__nav {
     gap: 1rem;
-    padding: 0.75rem 1rem calc(1.5rem + env(safe-area-inset-bottom, 0px));
+    padding: 0.75rem 1rem calc(1.5rem + var(--safe-bottom));
     border-right: 0;
     background: var(--aurral-surface);
   }
@@ -700,7 +701,7 @@ button:is(.settings-dialog__link, .settings-service) {
 
   .settings-page__content {
     gap: 1.5rem;
-    padding: 1rem 1rem calc(2rem + env(safe-area-inset-bottom, 0px));
+    padding: 1rem 1rem calc(2rem + var(--safe-bottom));
   }
 
   .settings-row {

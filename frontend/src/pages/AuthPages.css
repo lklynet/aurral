@@ -854,7 +854,8 @@
 
 @media (max-width: 48rem) {
   .login-page {
-    padding: calc(env(safe-area-inset-top, 0px) + 2rem) 1.25rem 2rem;
+    padding: calc(var(--safe-top) + 2rem) calc(1.25rem + var(--safe-right))
+      calc(2rem + var(--safe-bottom)) calc(1.25rem + var(--safe-left));
     background-color: var(--aurral-surface);
   }
 
@@ -891,7 +892,8 @@
   }
 
   .onboarding-page {
-    padding: 1rem;
+    padding: calc(1rem + var(--safe-top)) calc(1rem + var(--safe-right))
+      calc(1rem + var(--safe-bottom)) calc(1rem + var(--safe-left));
   }
 
   .onboarding-card {

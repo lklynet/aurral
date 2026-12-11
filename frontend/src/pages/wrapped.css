@@ -10,8 +10,7 @@
   z-index: var(--aurral-z-modal);
   display: grid;
   place-items: center;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
-    env(safe-area-inset-left);
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   color-scheme: dark;
   color: var(--aurral-overlay-foreground);
   background: var(--aurral-overlay-base);
@@ -30,11 +29,8 @@
   width: min(
     100vw,
     calc(
-      (
-          100dvh - 44px - var(--aurral-space-stack) * 3 - env(safe-area-inset-top) -
-            env(safe-area-inset-bottom)
-        ) *
-        9 / 16
+      (100dvh - 44px - var(--aurral-space-stack) * 3 - var(--safe-top) - var(--safe-bottom)) * 9 /
+        16
     )
   );
   aspect-ratio: 9 / 16;

@@ -9,7 +9,19 @@
   --aurral-border: color-mix(in srgb, var(--aurral-overlay-foreground) 12%, transparent);
   --aurral-border-strong: color-mix(in srgb, var(--aurral-overlay-foreground) 22%, transparent);
   --fullscreen-player-gutter: clamp(1rem, 4vw, 4rem);
-  --fullscreen-player-top: max(4.5rem, env(safe-area-inset-top));
+  --fullscreen-player-top: max(4.5rem, calc(var(--safe-top) + 1rem));
+  --fullscreen-player-inset-left: max(
+    var(--fullscreen-player-gutter),
+    calc(var(--safe-left) + 1rem)
+  );
+  --fullscreen-player-inset-right: max(
+    var(--fullscreen-player-gutter),
+    calc(var(--safe-right) + 1rem)
+  );
+  --fullscreen-player-inset-bottom: max(
+    var(--fullscreen-player-gutter),
+    calc(var(--safe-bottom) + 1rem)
+  );
   position: fixed;
   z-index: var(--aurral-z-modal);
   inset: 0;
@@ -53,8 +65,8 @@
 .fullscreen-player__corner {
   position: absolute;
   z-index: var(--aurral-z-raised);
-  top: max(1rem, env(safe-area-inset-top));
-  right: max(1rem, env(safe-area-inset-right));
+  top: max(1rem, calc(var(--safe-top) + 1rem));
+  right: max(1rem, calc(var(--safe-right) + 1rem));
   display: flex;
   gap: 0.25rem;
 }
@@ -186,7 +198,7 @@
 .fullscreen-player__lyric {
   position: absolute;
   top: 32%;
-  inset-inline: var(--fullscreen-player-gutter);
+  inset-inline: var(--fullscreen-player-inset-left) var(--fullscreen-player-inset-right);
   text-align: center;
   text-wrap: balance;
 }
@@ -227,11 +239,11 @@
 
 .fullscreen-player__foot {
   position: absolute;
-  bottom: max(var(--fullscreen-player-gutter), env(safe-area-inset-bottom));
+  bottom: var(--fullscreen-player-inset-bottom);
   display: flex;
   align-items: center;
   gap: 1rem;
-  inset-inline: var(--fullscreen-player-gutter);
+  inset-inline: var(--fullscreen-player-inset-left) var(--fullscreen-player-inset-right);
 }
 
 .fullscreen-player__foot .fullscreen-player__meta {
@@ -247,8 +259,8 @@
 .fullscreen-player__split {
   display: grid;
   gap: var(--fullscreen-player-gutter);
-  padding: var(--fullscreen-player-top) var(--fullscreen-player-gutter)
-    var(--fullscreen-player-gutter);
+  padding: var(--fullscreen-player-top) var(--fullscreen-player-inset-right)
+    var(--fullscreen-player-inset-bottom) var(--fullscreen-player-inset-left);
 }
 
 .fullscreen-player__tabbed {
@@ -343,7 +355,8 @@
     grid-template-rows: auto minmax(0, 1fr) auto;
     column-gap: 0.875rem;
     row-gap: 1.25rem;
-    padding: var(--fullscreen-player-top) 1.25rem max(1.25rem, env(safe-area-inset-bottom));
+    padding: var(--fullscreen-player-top) max(1.25rem, calc(var(--safe-right) + 1rem))
+      max(1.25rem, calc(var(--safe-bottom) + 1rem)) max(1.25rem, calc(var(--safe-left) + 1rem));
   }
 
   .fullscreen-player__tabbed .fullscreen-player__now {
