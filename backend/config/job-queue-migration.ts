@@ -27,6 +27,8 @@ export const JOB_TABLES_SQL = `
   CREATE INDEX IF NOT EXISTS jobs_ready ON jobs (queue, priority DESC, run_at, id)
     WHERE state = 'pending';
   CREATE INDEX IF NOT EXISTS jobs_leases ON jobs (lease_until) WHERE state = 'running';
+  CREATE INDEX IF NOT EXISTS jobs_active_by_queue ON jobs (queue, id)
+    WHERE state IN ('pending', 'running');
   CREATE INDEX IF NOT EXISTS jobs_finished ON jobs (finished_at)
     WHERE state IN ('done', 'failed', 'cancelled');
   CREATE UNIQUE INDEX IF NOT EXISTS jobs_dedupe ON jobs (queue, dedupe_key)
