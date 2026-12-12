@@ -129,6 +129,7 @@ export async function actionTarget(
   target: PluginActionTarget,
   input: PluginActionTargetInput,
 ) {
+  if (target === "playlists") return {};
   if (target === "playlist") {
     if (!input.playlistId) throw new PluginTargetMissing("Choose a playlist");
     return { playlist: await playlistContext(user, input.playlistId) };

@@ -211,7 +211,12 @@ function runningPlugin(plugin: InstalledPlugin) {
   return state;
 }
 
-async function send(plugin: InstalledPlugin, request: PluginRequest, timeoutMs: number) {
+async function send(
+  plugin: InstalledPlugin,
+  request: PluginRequest,
+  timeoutMs: number,
+  stopOnTimeout: boolean,
+) {
   const state = runningPlugin(plugin);
   if (state.idle) clearTimeout(state.idle);
   const id = nextCallId++;
@@ -223,7 +228,7 @@ async function send(plugin: InstalledPlugin, request: PluginRequest, timeoutMs: 
       const timer = setTimeout(() => {
         state.pending.delete(id);
         reject(new BrokenPlugin(`didn't answer within ${Math.round(timeoutMs / 1000)} seconds`));
-        stopPlugin(plugin.id);
+        if (stopOnTimeout) stopPlugin(plugin.id);
       }, timeoutMs);
       state.pending.set(id, { resolve, reject, timer });
       state.child.send({ type: "call", id, ...request }, (error) => {
@@ -274,10 +279,10 @@ export async function callPlugin<Schema extends v.GenericSchema>(
   request: PluginRequest,
   output: Schema,
   timeoutMs: number,
-  { countFailures = true, logFailures = true } = {},
+  { countFailures = true, logFailures = true, stopOnTimeout = true } = {},
 ): Promise<v.InferOutput<Schema>> {
   try {
-    const value = await send(plugin, request, timeoutMs);
+    const value = await send(plugin, request, timeoutMs, stopOnTimeout);
     const parsed = v.safeParse(output, value);
     if (!parsed.success) {
       const [issue] = parsed.issues;

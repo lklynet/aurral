@@ -19,6 +19,7 @@ import { CreatePlaylistModal } from "../../components/PlaylistModals";
 import { useAuth } from "../../contexts/AuthContext";
 import { useToast } from "../../contexts/ToastContext";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
+import { usePluginActions } from "../../hooks/usePluginActions.ts";
 import { parseResponse } from "hono/client";
 import { staticPlaylistsClient } from "../../utils/api/clients/staticPlaylists.ts";
 import { PlaylistArtworkThumb } from "../../components/PlaylistArtworkThumb.tsx";
@@ -68,6 +69,7 @@ export default function PlaylistsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const { showSuccess, showError } = useToast();
+  const pluginActions = usePluginActions()("playlists", {});
   const { status, loading, error, fetchStatus, getPlaylistStats, staticPlaylists } =
     usePlaylistStatus();
   const hiddenTracks = useHiddenPlaylistTracks();
@@ -256,6 +258,7 @@ export default function PlaylistsPage() {
                   icon: Upload,
                   onSelect: () => setImportRequest({}),
                 },
+                ...pluginActions,
               ]}
             />
           </div>
