@@ -260,57 +260,54 @@ function formatEmptyBarTitle(
   return `${name} · ${lounge.participants.length} ${status}`;
 }
 
-function EmptyPlayerBar({ onOpenLounge }: { onOpenLounge: () => void }) {
-  const { queueElsewhere } = useAudioQueue();
-  const { otherDevices, controlledDevice } = useAudioConnect();
+function EmptyPlayerBar({
+  onOpenLounge,
+  onRestore,
+}: {
+  onOpenLounge: () => void;
+  onRestore?: () => void;
+}) {
+  const { controlledDevice } = useAudioConnect();
   const { lounge, role } = useLounge();
-  const connectable = Boolean(otherDevices.length || controlledDevice || queueElsewhere || lounge);
   const remoteLabel = controlledDevice ? `Controlling ${controlledDevice.name}` : null;
   const barTitle = formatEmptyBarTitle(lounge, role);
+  const open = onRestore ?? (lounge ? onOpenLounge : undefined);
+  const summary = (
+    <>
+      <span className="global-player__art global-player__art--mini" aria-hidden="true">
+        <Music />
+      </span>
+      <span className="global-player__mini-copy">
+        <span className="global-player__title">{barTitle}</span>
+        {remoteLabel && !lounge ? (
+          <span className="global-player__subtitle global-player__subtitle--remote">
+            {remoteLabel}
+          </span>
+        ) : null}
+      </span>
+    </>
+  );
   return (
-    <div
-      className={`global-player global-player--empty${connectable ? " global-player--connectable" : ""}`}
-      role="region"
-      aria-label="Global audio player"
-    >
-      {connectable ? (
-        <div className="global-player__mini global-player__mini--empty">
-          {lounge ? (
-            <button
-              type="button"
-              className="global-player__mini-open"
-              onClick={onOpenLounge}
-              aria-label="Open Lounge"
-            >
-              <span className="global-player__art global-player__art--mini" aria-hidden="true">
-                <Music />
-              </span>
-              <span className="global-player__mini-copy">
-                <span className="global-player__title">{barTitle}</span>
-              </span>
-            </button>
-          ) : (
-            <div className="global-player__mini-open">
-              <span className="global-player__art global-player__art--mini" aria-hidden="true">
-                <Music />
-              </span>
-              <span className="global-player__mini-copy">
-                <span className="global-player__title">{barTitle}</span>
-                {remoteLabel ? (
-                  <span className="global-player__subtitle global-player__subtitle--remote">
-                    {remoteLabel}
-                  </span>
-                ) : null}
-              </span>
-            </div>
-          )}
-          {lounge ? (
-            <EmptyLoungeActions />
-          ) : (
-            <PlayerDevicesButton className="global-player__mini-control" />
-          )}
-        </div>
-      ) : null}
+    <div className="global-player" role="region" aria-label="Global audio player">
+      <div className="global-player__mini">
+        {open ? (
+          <button
+            type="button"
+            className="global-player__mini-open"
+            onClick={open}
+            aria-label={onRestore ? "Expand player" : "Open Lounge"}
+          >
+            {summary}
+          </button>
+        ) : (
+          <div className="global-player__mini-open">{summary}</div>
+        )}
+        {lounge ? (
+          <EmptyLoungeActions />
+        ) : (
+          <PlayerDevicesButton className="global-player__mini-control" />
+        )}
+      </div>
       <div className="global-player__inner">
         <div className="global-player__track">
           <span className="global-player__art global-player__art--bar" aria-hidden="true">
@@ -432,68 +429,19 @@ function ResumeTrackButton() {
   );
 }
 
-function MiniPlayerBar({
-  currentTrack,
-  artistLabel,
-  albumLabel,
-  playbackError,
-  sheetOpen,
-  isPlaying,
-  isStarting,
-  isLoading,
-  artworkNode,
-  onOpenSheet,
-  onTogglePlayPause,
-  onPlayNext,
-}: {
-  currentTrack: QueueTrack;
-  artistLabel: string;
-  albumLabel: string;
-  playbackError: string | null;
-  sheetOpen: boolean;
-  isPlaying: boolean;
-  isStarting: boolean;
-  isLoading: boolean;
-  artworkNode: ReactNode;
-  onOpenSheet: () => void;
-  onTogglePlayPause: () => void;
-  onPlayNext: () => void;
-}) {
-  const { controlledDevice } = useAudioConnect();
-  const { preview } = useAudioQueue();
+function MiniPlayerControls({ floating }: { floating: boolean }) {
+  const { preview, isPlaying, isStarting, isLoading, togglePlayPause, playNext } = useAudioQueue();
   const canResume = preview?.interrupted;
   const playing = isPlaying || isStarting;
   const PlayPauseIcon = playing ? Pause : Play;
-  const remote = controlledDevice && !playbackError;
-  const subtitle = remote
-    ? playbackSubtitle(currentTrack, `Controlling ${controlledDevice.name}`)
-    : playbackSubtitle(currentTrack, artistLabel, albumLabel);
+  if (floating && !canResume) return <DesktopTransport compact />;
   return (
-    <div className="global-player__mini">
-      <PlayerMiniProgress />
-      <button
-        type="button"
-        className="global-player__mini-open"
-        onClick={onOpenSheet}
-        aria-haspopup="dialog"
-        aria-expanded={sheetOpen}
-        aria-label={`Open now playing: ${playbackSubtitle(currentTrack, currentTrack.title)}`}
-      >
-        {artworkNode}
-        <span className="global-player__mini-copy">
-          <span className="global-player__title">{currentTrack.title}</span>
-          <span
-            className={`global-player__subtitle${remote ? " global-player__subtitle--remote" : ""}`}
-          >
-            {playbackError || subtitle}
-          </span>
-        </span>
-      </button>
+    <>
       {!canResume && <PlayerDevicesButton className="global-player__mini-control" />}
       <button
         type="button"
         className="global-player__mini-control"
-        onClick={onTogglePlayPause}
+        onClick={togglePlayPause}
         aria-busy={isLoading}
         aria-label={playing ? "Pause" : "Play"}
       >
@@ -505,12 +453,63 @@ function MiniPlayerBar({
         <button
           type="button"
           className="global-player__mini-control"
-          onClick={onPlayNext}
+          onClick={playNext}
           aria-label="Next track"
         >
           <SkipForward aria-hidden="true" />
         </button>
       )}
+    </>
+  );
+}
+
+function MiniPlayerBar({
+  currentTrack,
+  artistLabel,
+  albumLabel,
+  playbackError,
+  sheetOpen,
+  artworkNode,
+  onOpenSheet,
+  onRestore,
+}: {
+  currentTrack: QueueTrack;
+  artistLabel: string;
+  albumLabel: string;
+  playbackError: string | null;
+  sheetOpen: boolean;
+  artworkNode: ReactNode;
+  onOpenSheet: () => void;
+  onRestore?: () => void;
+}) {
+  const { controlledDevice } = useAudioConnect();
+  const remote = controlledDevice && !playbackError;
+  const subtitle = remote
+    ? playbackSubtitle(currentTrack, `Controlling ${controlledDevice.name}`)
+    : playbackSubtitle(currentTrack, artistLabel, onRestore ? null : albumLabel);
+  const action = onRestore ? "Expand player" : "Open now playing";
+  return (
+    <div className="global-player__mini">
+      <PlayerMiniProgress />
+      <button
+        type="button"
+        className="global-player__mini-open"
+        onClick={onRestore ?? onOpenSheet}
+        aria-haspopup={onRestore ? undefined : "dialog"}
+        aria-expanded={onRestore ? undefined : sheetOpen}
+        aria-label={`${action}: ${playbackSubtitle(currentTrack, currentTrack.title)}`}
+      >
+        {artworkNode}
+        <span className="global-player__mini-copy">
+          <span className="global-player__title">{currentTrack.title}</span>
+          <span
+            className={`global-player__subtitle${remote ? " global-player__subtitle--remote" : ""}`}
+          >
+            {playbackError || subtitle}
+          </span>
+        </span>
+      </button>
+      <MiniPlayerControls floating={Boolean(onRestore)} />
     </div>
   );
 }
@@ -1009,17 +1008,19 @@ function NowPlayingSheet({
 }
 
 function EmptyPlayerShell({
+  onRestore,
   sheet,
   hasLounge,
   onOpenLounge,
 }: {
+  onRestore?: () => void;
   sheet: ReturnType<typeof usePlayerSheetState>;
   hasLounge: boolean;
   onOpenLounge: () => void;
 }) {
   return (
     <>
-      <EmptyPlayerBar onOpenLounge={onOpenLounge} />
+      <EmptyPlayerBar onOpenLounge={onOpenLounge} onRestore={onRestore} />
       {sheet.sheetPresence !== "closed" && hasLounge ? (
         <MobilePlayerSheet
           sheetPresence={sheet.sheetPresence}
@@ -1127,38 +1128,71 @@ function DesktopPlayerSaveOrFavorite({
   );
 }
 
+function DesktopTransport({ compact = false }: { compact?: boolean }) {
+  const { isPlaying, isStarting, isLoading, playPrevious, togglePlayPause, playNext } =
+    useAudioQueue();
+  const playing = isPlaying || isStarting;
+  const playPauseLabel = playing ? "Pause" : "Play";
+  return (
+    <>
+      <TooltipButton
+        tooltipPlacement="top"
+        title={`Previous track (${PLAYER_SHORTCUTS.previous.label})`}
+        aria-label="Previous track"
+        aria-keyshortcuts={PLAYER_SHORTCUTS.previous.keys}
+        onClick={playPrevious}
+        className="btn btn-secondary btn-sm btn-icon global-player__control"
+      >
+        <SkipBack className="artist-icon-sm" />
+      </TooltipButton>
+      <TooltipButton
+        tooltipPlacement="top"
+        title={`${playPauseLabel} (${PLAYER_SHORTCUTS.playPause.label})`}
+        aria-label={playPauseLabel}
+        aria-keyshortcuts={PLAYER_SHORTCUTS.playPause.keys}
+        onClick={togglePlayPause}
+        className={
+          compact
+            ? "btn btn-ghost btn-sm btn-icon global-player__control global-player__control--compact"
+            : "btn btn-accent btn-sm btn-icon global-player__control global-player__control--primary"
+        }
+        aria-busy={isLoading || undefined}
+      >
+        {playing ? <Pause className="artist-icon-sm" /> : <Play className="artist-icon-sm" />}
+      </TooltipButton>
+      <TooltipButton
+        tooltipPlacement="top"
+        title={`Next track (${PLAYER_SHORTCUTS.next.label})`}
+        aria-label="Next track"
+        aria-keyshortcuts={PLAYER_SHORTCUTS.next.keys}
+        onClick={playNext}
+        className="btn btn-secondary btn-sm btn-icon global-player__control"
+      >
+        <SkipForward className="artist-icon-sm" />
+      </TooltipButton>
+    </>
+  );
+}
+
 function DesktopPlayerControls({
   isPreview,
-  isPlaying,
-  isStarting,
-  isLoading,
   isShuffleEnabled,
   repeatMode,
   favorite,
   downloadAction,
   onStop,
   onToggleShuffle,
-  onPlayPrevious,
-  onTogglePlayPause,
-  onPlayNext,
   onToggleRepeat,
 }: {
   isPreview: boolean;
-  isPlaying: boolean;
-  isStarting: boolean;
-  isLoading: boolean;
   isShuffleEnabled: boolean;
   repeatMode: "off" | "one" | "all";
   favorite: PlayerFavoriteState;
   downloadAction: DownloadAction | null;
   onStop: () => void;
   onToggleShuffle: () => void;
-  onPlayPrevious: () => void;
-  onTogglePlayPause: () => void;
-  onPlayNext: () => void;
   onToggleRepeat: () => void;
 }) {
-  const playPauseLabel = isPlaying || isStarting ? "Pause" : "Play";
   const { preview } = useAudioQueue();
   return (
     <div className="global-player__controls">
@@ -1178,37 +1212,7 @@ function DesktopPlayerControls({
       >
         <Shuffle className="artist-icon-sm" />
       </TooltipButton>
-      <TooltipButton
-        tooltipPlacement="top"
-        title={`Previous track (${PLAYER_SHORTCUTS.previous.label})`}
-        aria-label="Previous track"
-        aria-keyshortcuts={PLAYER_SHORTCUTS.previous.keys}
-        onClick={onPlayPrevious}
-        className="btn btn-secondary btn-sm btn-icon global-player__control"
-      >
-        <SkipBack className="artist-icon-sm" />
-      </TooltipButton>
-      <TooltipButton
-        tooltipPlacement="top"
-        title={`${playPauseLabel} (${PLAYER_SHORTCUTS.playPause.label})`}
-        aria-label={playPauseLabel}
-        aria-keyshortcuts={PLAYER_SHORTCUTS.playPause.keys}
-        onClick={onTogglePlayPause}
-        className="btn btn-accent btn-sm btn-icon global-player__control global-player__control--primary"
-        aria-busy={isLoading || undefined}
-      >
-        {isPlaying ? <Pause className="artist-icon-sm" /> : <Play className="artist-icon-sm" />}
-      </TooltipButton>
-      <TooltipButton
-        tooltipPlacement="top"
-        title={`Next track (${PLAYER_SHORTCUTS.next.label})`}
-        aria-label="Next track"
-        aria-keyshortcuts={PLAYER_SHORTCUTS.next.keys}
-        onClick={onPlayNext}
-        className="btn btn-secondary btn-sm btn-icon global-player__control"
-      >
-        <SkipForward className="artist-icon-sm" />
-      </TooltipButton>
+      <DesktopTransport />
       <TooltipButton
         tooltipPlacement="top"
         label={REPEAT_LABELS[repeatMode]}
@@ -1237,9 +1241,6 @@ function DesktopPlayerBar({
   artistPath,
   albumLink,
   playbackError,
-  isPlaying,
-  isStarting,
-  isLoading,
   isShuffleEnabled,
   repeatMode,
   favorite,
@@ -1248,9 +1249,6 @@ function DesktopPlayerBar({
   artworkNode,
   onStop,
   onToggleShuffle,
-  onPlayPrevious,
-  onTogglePlayPause,
-  onPlayNext,
   onToggleRepeat,
   onOpenStage,
 }: {
@@ -1260,9 +1258,6 @@ function DesktopPlayerBar({
   artistPath: string;
   albumLink: string;
   playbackError: string | null;
-  isPlaying: boolean;
-  isStarting: boolean;
-  isLoading: boolean;
   isShuffleEnabled: boolean;
   repeatMode: "off" | "one" | "all";
   favorite: PlayerFavoriteState;
@@ -1271,9 +1266,6 @@ function DesktopPlayerBar({
   artworkNode: ReactNode;
   onStop: () => void;
   onToggleShuffle: () => void;
-  onPlayPrevious: () => void;
-  onTogglePlayPause: () => void;
-  onPlayNext: () => void;
   onToggleRepeat: () => void;
   onOpenStage: () => void;
 }) {
@@ -1292,18 +1284,12 @@ function DesktopPlayerBar({
       <div className="global-player__main">
         <DesktopPlayerControls
           isPreview={Boolean(currentTrack.isPreview)}
-          isPlaying={isPlaying}
-          isStarting={isStarting}
-          isLoading={isLoading}
           isShuffleEnabled={isShuffleEnabled}
           repeatMode={repeatMode}
           favorite={favorite}
           downloadAction={downloadAction}
           onStop={onStop}
           onToggleShuffle={onToggleShuffle}
-          onPlayPrevious={onPlayPrevious}
-          onTogglePlayPause={onTogglePlayPause}
-          onPlayNext={onPlayNext}
           onToggleRepeat={onToggleRepeat}
         />
 
@@ -1549,7 +1535,16 @@ function buildDownloadAction(
   };
 }
 
-function GlobalPlayerBar({ rail }: { rail: PlayerRailState }) {
+function GlobalPlayerBar({
+  rail,
+  mode,
+  onRestore,
+}: {
+  rail: PlayerRailState;
+  mode: "mobile" | "floating" | "docked";
+  onRestore: () => void;
+}) {
+  const restore = mode === "floating" ? onRestore : undefined;
   const [failedArtwork, setFailedArtwork] = useState<string | null>(null);
   const audio = useAudioQueue();
   const { currentTrack, playbackError, isActive, isPlaying, isLoading, isStarting, duration } =
@@ -1586,7 +1581,7 @@ function GlobalPlayerBar({ rail }: { rail: PlayerRailState }) {
     audio.seek(Math.min(Math.max(audio.getPosition() + offset, 0), duration));
   };
 
-  usePlayerShortcuts(isActive && Boolean(currentTrack), {
+  usePlayerShortcuts(isActive, {
     playPause: audio.togglePlayPause,
     previous: audio.playPrevious,
     next: audio.playNext,
@@ -1626,7 +1621,12 @@ function GlobalPlayerBar({ rail }: { rail: PlayerRailState }) {
 
   if (!isActive || !currentTrack) {
     return (
-      <EmptyPlayerShell sheet={sheet} hasLounge={Boolean(lounge)} onOpenLounge={openLoungeQueue} />
+      <EmptyPlayerShell
+        onRestore={restore}
+        sheet={sheet}
+        hasLounge={Boolean(lounge)}
+        onOpenLounge={openLoungeQueue}
+      />
     );
   }
 
@@ -1683,27 +1683,60 @@ function GlobalPlayerBar({ rail }: { rail: PlayerRailState }) {
 
   return (
     <div className="global-player" role="region" aria-label="Global audio player">
-      <MiniPlayerBar
-        currentTrack={currentTrack}
-        artistLabel={meta.artistLabel}
-        albumLabel={meta.albumLabel}
-        playbackError={playbackError}
-        sheetOpen={sheet.sheetOpen}
-        isPlaying={isPlaying}
-        isStarting={isStarting}
-        isLoading={isLoading}
-        artworkNode={
-          <PlayerArtwork
-            src={currentTrack.artwork}
-            failedArtwork={failedArtwork}
-            className="global-player__art global-player__art--mini"
-            onError={setFailedArtwork}
-          />
-        }
-        onOpenSheet={() => sheet.setSheetOpen(true)}
-        onTogglePlayPause={audio.togglePlayPause}
-        onPlayNext={audio.playNext}
-      />
+      {mode === "docked" ? (
+        <DesktopPlayerBar
+          currentTrack={currentTrack}
+          artistLabel={meta.artistLabel}
+          albumLabel={meta.albumLabel}
+          artistPath={meta.artistPath}
+          albumLink={meta.albumLink}
+          playbackError={playbackError}
+          isShuffleEnabled={audio.isShuffleEnabled}
+          repeatMode={audio.repeatMode}
+          favorite={favorite}
+          downloadAction={downloadAction}
+          playerMenuItems={playerMenuItems}
+          artworkNode={
+            <TooltipButton
+              className="global-player__now"
+              label="Open Now Playing"
+              onClick={() => rail.show("now")}
+            >
+              <PlayerArtwork
+                src={currentTrack.artwork}
+                failedArtwork={failedArtwork}
+                className="global-player__art global-player__art--bar"
+                onError={setFailedArtwork}
+              />
+              <span className="player-art-hover" aria-hidden="true">
+                <LayoutRight />
+              </span>
+            </TooltipButton>
+          }
+          onStop={stop}
+          onToggleShuffle={audio.toggleShuffle}
+          onToggleRepeat={audio.toggleRepeat}
+          onOpenStage={openStage}
+        />
+      ) : (
+        <MiniPlayerBar
+          onRestore={restore}
+          currentTrack={currentTrack}
+          artistLabel={meta.artistLabel}
+          albumLabel={meta.albumLabel}
+          playbackError={playbackError}
+          sheetOpen={sheet.sheetOpen}
+          artworkNode={
+            <PlayerArtwork
+              src={currentTrack.artwork}
+              failedArtwork={failedArtwork}
+              className="global-player__art global-player__art--mini"
+              onError={setFailedArtwork}
+            />
+          }
+          onOpenSheet={() => sheet.setSheetOpen(true)}
+        />
+      )}
 
       {sheet.sheetPresence !== "closed" ? (
         <NowPlayingSheet
@@ -1768,47 +1801,6 @@ function GlobalPlayerBar({ rail }: { rail: PlayerRailState }) {
       <PlayerInfoDialog info={trackInfo} onClose={() => setTrackInfo(null)} />
 
       {stageOpen ? <FullscreenPlayer track={currentTrack} onClose={closeStage} /> : null}
-
-      <DesktopPlayerBar
-        currentTrack={currentTrack}
-        artistLabel={meta.artistLabel}
-        albumLabel={meta.albumLabel}
-        artistPath={meta.artistPath}
-        albumLink={meta.albumLink}
-        playbackError={playbackError}
-        isPlaying={isPlaying}
-        isStarting={isStarting}
-        isLoading={isLoading}
-        isShuffleEnabled={audio.isShuffleEnabled}
-        repeatMode={audio.repeatMode}
-        favorite={favorite}
-        downloadAction={downloadAction}
-        playerMenuItems={playerMenuItems}
-        artworkNode={
-          <TooltipButton
-            className="global-player__now"
-            label="Open Now Playing"
-            onClick={() => rail.show("now")}
-          >
-            <PlayerArtwork
-              src={currentTrack.artwork}
-              failedArtwork={failedArtwork}
-              className="global-player__art global-player__art--bar"
-              onError={setFailedArtwork}
-            />
-            <span className="player-art-hover" aria-hidden="true">
-              <LayoutRight />
-            </span>
-          </TooltipButton>
-        }
-        onStop={stop}
-        onToggleShuffle={audio.toggleShuffle}
-        onPlayPrevious={audio.playPrevious}
-        onTogglePlayPause={audio.togglePlayPause}
-        onPlayNext={audio.playNext}
-        onToggleRepeat={audio.toggleRepeat}
-        onOpenStage={openStage}
-      />
     </div>
   );
 }

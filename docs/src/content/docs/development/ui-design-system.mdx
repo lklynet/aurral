@@ -71,9 +71,11 @@ The dark theme uses a true black page. The sidebar and top bar sit one step ligh
 | `--aurral-surface-hover`    | `#1b1b1b`  | Hover on rows and controls              |
 | `--aurral-surface-selected` | `#1e1e1e`  | The active row                          |
 
-On desktop the page is one rounded panel inside a chrome gutter. The top bar, sidebar, player, and side panel share one flat chrome color. An empty edge keeps an 8px gutter.
+On desktop the page is one rounded panel inside a chrome gutter. The top bar, sidebar, full player bar, and side panel share one flat chrome color. An empty edge keeps an 8px gutter.
 
 Keep the two layout controls between search and the profile menu, bottom player first and side panel second. Use unboxed icons with the same color and weight whether the panels are open or closed. Disable the player control while the player is absent so search stays put. The side panel remembers its tab and width. Drag its left edge to resize it up to 40% of the window.
+
+The desktop mini player floats at the bottom center. Keep the cover, title, artist, playback controls, and a thin progress line visible. The cover and text expand the player. The app shell provides clearance for the last row and keyboard focus. Leave player spacing out of individual pages.
 
 Everything that floats above the page shares one surface: `--aurral-surface-popover`, a `--aurral-border-overlay` border, and `--aurral-shadow-popover`. Floating surfaces are solid, and nothing blurs the page behind them. Modals sit on `--aurral-scrim`. Build a dialog on `ConfirmModal` or `ModalShell` when one fits, and render any other dialog's backdrop with `ModalBackdrop` from `components/ModalBackdrop.tsx`. It puts the dialog in `document.body`. A dialog left inside the page opens under the player and tab bar, because pages with an artwork wash isolate their own layers.
 

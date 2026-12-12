@@ -744,7 +744,8 @@ function useMainScrollbar(mainScrollRef: RefObject<HTMLElement | null>, contentD
   };
 }
 
-function usePlayerLayout() {
+function usePlayerLayout(desktop: boolean) {
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const { lounge } = useLounge();
   const active = useAudioActive() || Boolean(lounge);
   const [minimized, setMinimized] = useState(() => {
@@ -760,12 +761,12 @@ function usePlayerLayout() {
       localStorage.setItem(PLAYER_MINIMIZED_KEY, String(!minimized));
     } catch {}
   };
-  return {
-    active,
-    docked: active && !minimized,
-    toggle,
-    restore: active && minimized ? toggle : null,
+  const mode = minimized ? "floating" : "docked";
+  const restore = () => {
+    toggle();
+    toggleRef.current?.focus({ preventScroll: true });
   };
+  return { active, mode: desktop ? mode : "mobile", toggleRef, toggle, restore } as const;
 }
 
 function useMainScrollRestoration({
@@ -825,14 +826,16 @@ function PlayerLayoutControls({
   rail: ReturnType<typeof usePlayerRail>;
   player: ReturnType<typeof usePlayerLayout>;
 }) {
-  const playerAction = player.docked ? "Move player to sidebar" : "Show player at bottom";
+  const docked = player.mode === "docked";
+  const playerAction = docked ? "Minimize player" : "Expand player";
   return (
     <>
       <TooltipButton
+        ref={player.toggleRef}
         className="app-header-link app-layout-toggle"
-        label={player.active ? playerAction : "Start playback to move the player"}
+        label={player.active ? playerAction : "Start playback to resize the player"}
         aria-label="Bottom player"
-        aria-pressed={player.docked}
+        aria-pressed={player.active && docked}
         disabled={!player.active}
         onClick={player.toggle}
       >
@@ -885,11 +888,11 @@ function Layout({ children, headerActions }: LayoutProps) {
   const mobileMenuInitialFocusRef = useRef<HTMLAnchorElement>(null);
   const mobileMenuPresence = useMobileMenuPresence(isMobileMenuOpen);
   const sidebar = useSidebarState();
-  const player = usePlayerLayout();
+  const hasRail = useMediaQuery("(min-width: 768px)");
+  const player = usePlayerLayout(hasRail);
   const mainScrollbar = useMainScrollbar(mainScrollRef, children);
   const afterPaint = useAfterPaint();
   const rail = usePlayerRail();
-  const hasRail = useMediaQuery("(min-width: 768px)");
   const location = useLocation();
   const navigate = useNavigate();
   const navigationType = useNavigationType();
@@ -1011,14 +1014,13 @@ function Layout({ children, headerActions }: LayoutProps) {
       className="app-shell"
       data-sidebar-mode={sidebar.sidebarMode}
       data-resizing={boolDataAttr(sidebar.isResizing)}
-      data-player-docked={boolDataAttr(player.docked)}
+      data-player={player.active ? player.mode : undefined}
       style={{ "--sidebar-width": `${sidebar.sidebarWidth}px` }}
     >
       <Sidebar
         mode={sidebar.sidebarMode}
         width={sidebar.sidebarWidth}
         onToggle={sidebar.toggleSidebarPin}
-        onRestorePlayer={player.restore}
       />
 
       <LayoutSidebarResizeHandle
@@ -1079,7 +1081,7 @@ function Layout({ children, headerActions }: LayoutProps) {
 
         {player.active && (
           <Suspense fallback={null}>
-            <GlobalPlayerBar rail={rail} />
+            <GlobalPlayerBar rail={rail} mode={player.mode} onRestore={player.restore} />
           </Suspense>
         )}
 
