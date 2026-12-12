@@ -516,7 +516,6 @@ export const PlayerQueuePanel = memo(function PlayerQueuePanel({
 
   return (
     <aside
-      id={rail.id}
       className="player-queue"
       aria-label="Player panel"
       onKeyDown={(event) => {
@@ -554,7 +553,6 @@ export const PlayerQueuePanel = memo(function PlayerQueuePanel({
           </TooltipButton>
         ) : null}
         <TooltipButton
-          ref={rail.closeRef}
           label="Close panel"
           className="btn btn-ghost btn-icon btn-xs"
           onClick={() => rail.setOpen(false)}

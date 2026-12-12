@@ -29,12 +29,15 @@ import {
   User,
   LogOut,
   ChevronLeft,
+  LayoutBottom,
+  LayoutRight,
   Search,
 } from "./icons";
 import Sidebar from "./Sidebar";
 import DesktopHistoryButtons from "./DesktopHistoryButtons";
 import { desktop } from "../utils/desktop.ts";
 import { PlayerRail, usePlayerRail } from "./PlayerRailShell";
+import TooltipButton from "./TooltipButton";
 import UserProfileMenu from "./UserProfileMenu";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import { useMyProfileLink } from "../hooks/useMyProfileLink.ts";
@@ -114,14 +117,14 @@ function LayoutTopbar({
   sectionNav,
   sidebarMode,
   afterPaint,
-  headerActions,
+  children,
   onMobileBack,
 }: {
   hasSectionRoot: boolean;
   sectionNav: ReturnType<typeof useSectionNav>;
   sidebarMode: "icons" | "full";
   afterPaint: boolean;
-  headerActions: ReactNode;
+  children: ReactNode;
   onMobileBack: () => void;
 }) {
   return (
@@ -166,10 +169,7 @@ function LayoutTopbar({
         <GlobalSearchPlaceholder />
       )}
 
-      <div className="app-header-actions">
-        <UserProfileMenu />
-        {headerActions}
-      </div>
+      <div className="app-header-actions">{children}</div>
     </header>
   );
 }
@@ -744,21 +744,28 @@ function useMainScrollbar(mainScrollRef: RefObject<HTMLElement | null>, contentD
   };
 }
 
-function usePlayerMinimizedState() {
-  const [playerMinimized, setPlayerMinimized] = useState(() => {
+function usePlayerLayout() {
+  const { lounge } = useLounge();
+  const active = useAudioActive() || Boolean(lounge);
+  const [minimized, setMinimized] = useState(() => {
     try {
       return localStorage.getItem(PLAYER_MINIMIZED_KEY) === "true";
     } catch {
       return false;
     }
   });
-  const changePlayerMinimized = useCallback((minimized: boolean) => {
-    setPlayerMinimized(minimized);
+  const toggle = () => {
+    setMinimized(!minimized);
     try {
-      localStorage.setItem(PLAYER_MINIMIZED_KEY, String(minimized));
+      localStorage.setItem(PLAYER_MINIMIZED_KEY, String(!minimized));
     } catch {}
-  }, []);
-  return { playerMinimized, changePlayerMinimized };
+  };
+  return {
+    active,
+    docked: active && !minimized,
+    toggle,
+    restore: active && minimized ? toggle : null,
+  };
 }
 
 function useMainScrollRestoration({
@@ -811,26 +818,38 @@ function useMainScrollRestoration({
   return scrollPositionsRef;
 }
 
-function LayoutPlayerBar({
-  isPlayerActive,
-  playerMinimized,
-  changePlayerMinimized,
+function PlayerLayoutControls({
   rail,
+  player,
 }: {
-  isPlayerActive: boolean;
-  playerMinimized: boolean;
-  changePlayerMinimized: (minimized: boolean) => void;
   rail: ReturnType<typeof usePlayerRail>;
+  player: ReturnType<typeof usePlayerLayout>;
 }) {
-  if (!isPlayerActive) return null;
+  const playerAction = player.docked ? "Move player to sidebar" : "Show player at bottom";
   return (
-    <Suspense fallback={null}>
-      <GlobalPlayerBar
-        minimized={playerMinimized}
-        onMinimizedChange={changePlayerMinimized}
-        rail={rail}
-      />
-    </Suspense>
+    <>
+      <TooltipButton
+        className="app-header-link app-layout-toggle"
+        label={player.active ? playerAction : "Start playback to move the player"}
+        aria-label="Bottom player"
+        aria-pressed={player.docked}
+        disabled={!player.active}
+        onClick={player.toggle}
+      >
+        <LayoutBottom />
+      </TooltipButton>
+      <TooltipButton
+        ref={rail.toggleRef}
+        className="app-header-link app-layout-toggle"
+        label={rail.open ? "Hide side panel" : "Show side panel"}
+        aria-label="Side panel"
+        aria-controls={rail.id}
+        aria-expanded={rail.open}
+        onClick={() => rail.setOpen(!rail.open)}
+      >
+        <LayoutRight />
+      </TooltipButton>
+    </>
   );
 }
 
@@ -866,7 +885,7 @@ function Layout({ children, headerActions }: LayoutProps) {
   const mobileMenuInitialFocusRef = useRef<HTMLAnchorElement>(null);
   const mobileMenuPresence = useMobileMenuPresence(isMobileMenuOpen);
   const sidebar = useSidebarState();
-  const { playerMinimized, changePlayerMinimized } = usePlayerMinimizedState();
+  const player = usePlayerLayout();
   const mainScrollbar = useMainScrollbar(mainScrollRef, children);
   const afterPaint = useAfterPaint();
   const rail = usePlayerRail();
@@ -880,9 +899,6 @@ function Layout({ children, headerActions }: LayoutProps) {
   const sectionBarRef = useRef<HTMLElement>(null);
   const { authRequired, canLogOut, logout, user, bootstrap } = useAuth();
   const profileLink = useMyProfileLink(mobileMenuPresence !== "closed");
-  const isAudioActive = useAudioActive();
-  const { lounge } = useLounge();
-  const isPlayerActive = isAudioActive || Boolean(lounge);
   const isArtistDetailsRoute = /^\/artist\/[^/]+(\/(albums|appears-on))?$/.test(location.pathname);
   const settingsOpen = readSettingsPath(location.search) !== null;
   const pageSearch = withoutSettingsParam(location.search);
@@ -986,24 +1002,23 @@ function Layout({ children, headerActions }: LayoutProps) {
 
   const { contentClass, mainClass } = buildLayoutClassNames(
     sidebar.sidebarMode,
-    isPlayerActive,
+    player.active,
     isArtistDetailsRoute,
   );
-  const onRestorePlayer = playerMinimized ? () => changePlayerMinimized(false) : null;
 
   return (
     <div
       className="app-shell"
       data-sidebar-mode={sidebar.sidebarMode}
       data-resizing={boolDataAttr(sidebar.isResizing)}
-      data-player-docked={boolDataAttr(!playerMinimized)}
+      data-player-docked={boolDataAttr(player.docked)}
       style={{ "--sidebar-width": `${sidebar.sidebarWidth}px` }}
     >
       <Sidebar
         mode={sidebar.sidebarMode}
         width={sidebar.sidebarWidth}
         onToggle={sidebar.toggleSidebarPin}
-        onRestorePlayer={onRestorePlayer}
+        onRestorePlayer={player.restore}
       />
 
       <LayoutSidebarResizeHandle
@@ -1022,9 +1037,12 @@ function Layout({ children, headerActions }: LayoutProps) {
           sectionNav={sectionNav}
           sidebarMode={sidebar.sidebarMode}
           afterPaint={afterPaint}
-          headerActions={headerActions}
           onMobileBack={handleMobileBack}
-        />
+        >
+          {hasRail && <PlayerLayoutControls rail={rail} player={player} />}
+          <UserProfileMenu />
+          {headerActions}
+        </LayoutTopbar>
 
         <LayoutSectionBar sectionRoot={sectionRoot} sectionBarRef={sectionBarRef} />
 
@@ -1059,12 +1077,11 @@ function Layout({ children, headerActions }: LayoutProps) {
           {hasRail ? <PlayerRail rail={rail} /> : null}
         </div>
 
-        <LayoutPlayerBar
-          isPlayerActive={isPlayerActive}
-          playerMinimized={playerMinimized}
-          changePlayerMinimized={changePlayerMinimized}
-          rail={rail}
-        />
+        {player.active && (
+          <Suspense fallback={null}>
+            <GlobalPlayerBar rail={rail} />
+          </Suspense>
+        )}
 
         <LayoutMobileMenu
           presence={mobileMenuPresence}

@@ -16,7 +16,7 @@ import { albumTrackArtist } from "../../../lib/artistCredit.ts";
 import {
   CornerUpLeft,
   ChevronDown,
-  ChevronLeft,
+  LayoutRight,
   Download,
   Ellipsis,
   Headphones,
@@ -132,12 +132,6 @@ function PlayerPlaylistPicker({ track, onClose }: { track: SavePayload; onClose:
   );
 }
 
-type GlobalPlayerBarProps = {
-  minimized: boolean;
-  onMinimizedChange: (minimized: boolean) => void;
-  rail: PlayerRailState;
-};
-
 function PlayerVolumeControl() {
   const { volume, muted, canSetVolume, setVolume, toggleMute } = useAudioVolume();
   const volumePercent = muted ? 0 : Math.round(volume * 100);
@@ -226,23 +220,6 @@ function PlayerArtwork({
   );
 }
 
-function MinimizeArtButton({
-  onMinimize,
-  children,
-}: {
-  onMinimize: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <TooltipButton label="Minimize player" onClick={onMinimize} className="global-player__minimize">
-      {children}
-      <span className="player-art-hover" aria-hidden="true">
-        <ChevronLeft />
-      </span>
-    </TooltipButton>
-  );
-}
-
 function EmptyLoungeActions({
   showOpen = false,
   onOpenLounge,
@@ -283,15 +260,7 @@ function formatEmptyBarTitle(
   return `${name} · ${lounge.participants.length} ${status}`;
 }
 
-function EmptyPlayerBar({
-  minimizedClass,
-  onMinimize,
-  onOpenLounge,
-}: {
-  minimizedClass: string;
-  onMinimize: () => void;
-  onOpenLounge: () => void;
-}) {
+function EmptyPlayerBar({ onOpenLounge }: { onOpenLounge: () => void }) {
   const { queueElsewhere } = useAudioQueue();
   const { otherDevices, controlledDevice } = useAudioConnect();
   const { lounge, role } = useLounge();
@@ -300,7 +269,7 @@ function EmptyPlayerBar({
   const barTitle = formatEmptyBarTitle(lounge, role);
   return (
     <div
-      className={`global-player global-player--empty${connectable ? " global-player--connectable" : ""}${minimizedClass}`}
+      className={`global-player global-player--empty${connectable ? " global-player--connectable" : ""}`}
       role="region"
       aria-label="Global audio player"
     >
@@ -344,11 +313,9 @@ function EmptyPlayerBar({
       ) : null}
       <div className="global-player__inner">
         <div className="global-player__track">
-          <MinimizeArtButton onMinimize={onMinimize}>
-            <span className="global-player__art global-player__art--bar" aria-hidden="true">
-              <Music />
-            </span>
-          </MinimizeArtButton>
+          <span className="global-player__art global-player__art--bar" aria-hidden="true">
+            <Music />
+          </span>
           <div className="global-player__meta">
             <span className="global-player__title">{barTitle}</span>
           </div>
@@ -1042,25 +1009,17 @@ function NowPlayingSheet({
 }
 
 function EmptyPlayerShell({
-  minimizedClass,
   sheet,
   hasLounge,
-  onMinimize,
   onOpenLounge,
 }: {
-  minimizedClass: string;
   sheet: ReturnType<typeof usePlayerSheetState>;
   hasLounge: boolean;
-  onMinimize: () => void;
   onOpenLounge: () => void;
 }) {
   return (
     <>
-      <EmptyPlayerBar
-        minimizedClass={minimizedClass}
-        onMinimize={onMinimize}
-        onOpenLounge={onOpenLounge}
-      />
+      <EmptyPlayerBar onOpenLounge={onOpenLounge} />
       {sheet.sheetPresence !== "closed" && hasLounge ? (
         <MobilePlayerSheet
           sheetPresence={sheet.sheetPresence}
@@ -1091,7 +1050,6 @@ function DesktopPlayerTrackInfo({
   albumLink,
   playbackError,
   artworkNode,
-  onMinimize,
 }: {
   currentTrack: QueueTrack;
   artistLabel: string;
@@ -1100,11 +1058,10 @@ function DesktopPlayerTrackInfo({
   albumLink: string;
   playbackError: string | null;
   artworkNode: ReactNode;
-  onMinimize: () => void;
 }) {
   return (
     <div className="global-player__track">
-      <MinimizeArtButton onMinimize={onMinimize}>{artworkNode}</MinimizeArtButton>
+      {artworkNode}
       <div className="global-player__meta">
         <div className="global-player__title-row">
           <span className="global-player__title">
@@ -1289,7 +1246,6 @@ function DesktopPlayerBar({
   downloadAction,
   playerMenuItems,
   artworkNode,
-  onMinimize,
   onStop,
   onToggleShuffle,
   onPlayPrevious,
@@ -1313,7 +1269,6 @@ function DesktopPlayerBar({
   downloadAction: DownloadAction | null;
   playerMenuItems: LibraryMenuItem[];
   artworkNode: ReactNode;
-  onMinimize: () => void;
   onStop: () => void;
   onToggleShuffle: () => void;
   onPlayPrevious: () => void;
@@ -1332,7 +1287,6 @@ function DesktopPlayerBar({
         albumLink={albumLink}
         playbackError={playbackError}
         artworkNode={artworkNode}
-        onMinimize={onMinimize}
       />
 
       <div className="global-player__main">
@@ -1595,7 +1549,7 @@ function buildDownloadAction(
   };
 }
 
-function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBarProps) {
+function GlobalPlayerBar({ rail }: { rail: PlayerRailState }) {
   const [failedArtwork, setFailedArtwork] = useState<string | null>(null);
   const audio = useAudioQueue();
   const { currentTrack, playbackError, isActive, isPlaying, isLoading, isStarting, duration } =
@@ -1657,7 +1611,6 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
       "success",
     );
   };
-  const minimizedClass = minimized ? " global-player--minimized" : "";
   const openLoungeQueue = () => {
     if (window.matchMedia("(min-width: 768px)").matches) {
       rail.show("queue");
@@ -1673,13 +1626,7 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
 
   if (!isActive || !currentTrack) {
     return (
-      <EmptyPlayerShell
-        minimizedClass={minimizedClass}
-        sheet={sheet}
-        hasLounge={Boolean(lounge)}
-        onMinimize={() => onMinimizedChange(true)}
-        onOpenLounge={openLoungeQueue}
-      />
+      <EmptyPlayerShell sheet={sheet} hasLounge={Boolean(lounge)} onOpenLounge={openLoungeQueue} />
     );
   }
 
@@ -1735,11 +1682,7 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
   });
 
   return (
-    <div
-      className={`global-player${minimizedClass}`}
-      role="region"
-      aria-label="Global audio player"
-    >
+    <div className="global-player" role="region" aria-label="Global audio player">
       <MiniPlayerBar
         currentTrack={currentTrack}
         artistLabel={meta.artistLabel}
@@ -1842,14 +1785,22 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
         downloadAction={downloadAction}
         playerMenuItems={playerMenuItems}
         artworkNode={
-          <PlayerArtwork
-            src={currentTrack.artwork}
-            failedArtwork={failedArtwork}
-            className="global-player__art global-player__art--bar"
-            onError={setFailedArtwork}
-          />
+          <TooltipButton
+            className="global-player__now"
+            label="Open Now Playing"
+            onClick={() => rail.show("now")}
+          >
+            <PlayerArtwork
+              src={currentTrack.artwork}
+              failedArtwork={failedArtwork}
+              className="global-player__art global-player__art--bar"
+              onError={setFailedArtwork}
+            />
+            <span className="player-art-hover" aria-hidden="true">
+              <LayoutRight />
+            </span>
+          </TooltipButton>
         }
-        onMinimize={() => onMinimizedChange(true)}
         onStop={stop}
         onToggleShuffle={audio.toggleShuffle}
         onPlayPrevious={audio.playPrevious}

@@ -9,9 +9,6 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { flushSync } from "react-dom";
-import { ChevronLeft } from "./icons";
-import TooltipButton from "./TooltipButton";
 
 const PlayerQueuePanel = lazy(() =>
   import("./PlayerQueue").then((module) => ({ default: module.PlayerQueuePanel })),
@@ -121,8 +118,7 @@ function useRailWidth() {
 
 export function usePlayerRail() {
   const id = useId();
-  const edgeRef = useRef<HTMLButtonElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const [open, setOpenState] = useState(
     () => window.matchMedia(DOCKED_QUERY).matches && readStored(RAIL_OPEN_KEY) === "true",
   );
@@ -133,9 +129,9 @@ export function usePlayerRail() {
   const setOpen = useCallback(
     (next: boolean) => {
       const moveFocus = !next && !!document.getElementById(id)?.contains(document.activeElement);
-      flushSync(() => setOpenState(next));
+      setOpenState(next);
       store(RAIL_OPEN_KEY, String(next));
-      if (moveFocus) edgeRef.current?.focus({ preventScroll: true });
+      if (moveFocus) toggleRef.current?.focus({ preventScroll: true });
     },
     [id],
   );
@@ -153,53 +149,25 @@ export function usePlayerRail() {
     [setOpen, setView],
   );
 
-  return { id, open, view, edgeRef, closeRef, setOpen, setView, show };
+  return { id, open, view, toggleRef, setOpen, setView, show };
 }
 
 export type PlayerRailState = ReturnType<typeof usePlayerRail>;
 
-function PlayerRailEdge({ rail, hidden }: { rail: PlayerRailState; hidden: boolean }) {
-  return (
-    <TooltipButton
-      ref={rail.edgeRef}
-      label="Show panel"
-      className={`btn btn-ghost player-rail-edge${hidden ? " is-open" : ""}`}
-      onClick={() => rail.setOpen(true)}
-    >
-      <ChevronLeft />
-    </TooltipButton>
-  );
-}
-
 export function PlayerRail({ rail }: { rail: PlayerRailState }) {
   const [mounted, setMounted] = useState(rail.open);
-  const [expanded, setExpanded] = useState(rail.open);
-  const { edgeRef, closeRef } = rail;
   const { width, maxWidth, resizing, handleProps } = useRailWidth();
   if (rail.open && !mounted) setMounted(true);
-  if (!rail.open && expanded) setExpanded(false);
 
   useEffect(() => {
-    if (rail.open) {
-      if (expanded) return undefined;
-      let frameId = window.requestAnimationFrame(() => {
-        frameId = window.requestAnimationFrame(() => {
-          const moveFocus = document.activeElement === edgeRef.current;
-          flushSync(() => setExpanded(true));
-          if (moveFocus) closeRef.current?.focus({ preventScroll: true });
-        });
-      });
-      return () => window.cancelAnimationFrame(frameId);
-    }
-    if (!mounted) return undefined;
+    if (rail.open || !mounted) return undefined;
     const timeoutId = window.setTimeout(() => setMounted(false), RAIL_EXIT_MS);
     return () => window.clearTimeout(timeoutId);
-  }, [rail.open, expanded, mounted, edgeRef, closeRef]);
+  }, [rail.open, mounted]);
 
   return (
     <>
-      <PlayerRailEdge rail={rail} hidden={expanded} />
-      {expanded ? (
+      {rail.open ? (
         <div
           className={`player-rail-resize-handle${resizing ? " is-active" : ""}`}
           role="separator"
@@ -219,7 +187,9 @@ export function PlayerRail({ rail }: { rail: PlayerRailState }) {
         />
       ) : null}
       <div
-        className={`player-rail${expanded ? " is-open" : ""}${resizing ? " is-resizing" : ""}`}
+        id={rail.id}
+        inert={!rail.open}
+        className={`player-rail${rail.open ? " is-open" : ""}${resizing ? " is-resizing" : ""}`}
         style={{ "--player-panel-width": `${width}px` }}
       >
         {mounted ? (

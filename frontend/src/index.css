@@ -1228,14 +1228,14 @@ textarea:disabled {
 
 @media (hover: hover) and (pointer: fine) {
   .app-nav-toggle:hover,
-  .app-header-link:hover {
+  .app-header-link:hover:not(:disabled) {
     background: var(--aurral-surface-raised);
     color: var(--aurral-text);
   }
 }
 
 .app-nav-toggle:active,
-.app-header-link:active {
+.app-header-link:active:not(:disabled) {
   scale: 0.97;
 }
 
@@ -1243,6 +1243,17 @@ textarea:disabled {
   display: none;
   align-items: center;
   gap: 0.25rem;
+}
+
+.app-layout-toggle:disabled {
+  opacity: 0.5;
+}
+
+@media (min-width: 768px) and (pointer: coarse) {
+  .app-header-actions .app-header-link {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
 }
 
 .app-update-indicator {
@@ -1528,10 +1539,12 @@ textarea:disabled {
 }
 
 .app-topbar-tabs__tab {
+  --tab-padding: 0.75rem;
+
   position: relative;
   display: flex;
   align-items: center;
-  padding-inline: 0.75rem;
+  padding-inline: var(--tab-padding);
   color: var(--aurral-text-subtle);
   font-size: var(--aurral-font-sm);
   font-weight: 600;
@@ -1552,9 +1565,8 @@ textarea:disabled {
 .app-topbar-tabs__tab.is-active::after {
   content: "";
   position: absolute;
-  right: 0.75rem;
+  inset-inline: var(--tab-padding);
   bottom: 0;
-  left: 0.75rem;
   height: 2px;
   border-radius: var(--aurral-radius-xs) var(--aurral-radius-xs) 0 0;
   background: var(--aurral-accent);
@@ -3582,6 +3594,12 @@ textarea:disabled {
     .global-search {
       min-width: 12rem;
       flex: 0 1000 22rem;
+    }
+  }
+
+  @container topbar (width < 42rem) {
+    .app-topbar-tabs__tab {
+      --tab-padding: 0.5rem;
     }
   }
 
@@ -9736,7 +9754,7 @@ button.playlist-detail__cover {
   padding: 0.25rem 0.875rem 0.35rem;
 }
 
-.global-player__minimize {
+.global-player__now {
   position: relative;
   display: flex;
   flex-shrink: 0;
@@ -9748,12 +9766,12 @@ button.playlist-detail__cover {
   cursor: pointer;
 }
 
-.global-player__minimize:focus-visible {
+.global-player__now:focus-visible {
   outline: 2px solid var(--aurral-ring);
   outline-offset: 2px;
 }
 
-.global-player__minimize .player-art-hover svg {
+.global-player__now .player-art-hover svg {
   width: 1.25rem;
   height: 1.25rem;
 }
@@ -9770,12 +9788,12 @@ button.playlist-detail__cover {
   transition: opacity var(--aurral-duration-fast) var(--aurral-ease-out);
 }
 
-:is(.global-player__minimize, .sidebar-player__open):focus-visible .player-art-hover {
+:is(.global-player__now, .sidebar-player__open):focus-visible .player-art-hover {
   opacity: 1;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  :is(.global-player__minimize, .sidebar-player__open):hover .player-art-hover {
+  :is(.global-player__now, .sidebar-player__open):hover .player-art-hover {
     opacity: 1;
   }
 }
@@ -10276,45 +10294,6 @@ button.playlist-detail__cover {
   contain: strict;
 }
 
-.btn.player-rail-edge {
-  width: 1.75rem;
-  flex: none;
-  margin-right: calc(-1 * var(--app-gutter));
-  padding: 0;
-  overflow: hidden;
-  border: 0;
-  border-radius: 0;
-  color: var(--aurral-text-subtle);
-  transition:
-    width var(--aurral-duration-fast) var(--aurral-ease-standard),
-    color var(--aurral-duration-base) var(--aurral-ease-standard);
-}
-
-.btn.player-rail-edge.is-open {
-  visibility: hidden;
-}
-
-.btn.player-rail-edge:focus-visible {
-  background: var(--aurral-surface-hover);
-  color: var(--aurral-text);
-}
-
-.player-rail-edge svg {
-  width: 1rem;
-  height: 1rem;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .btn.player-rail-edge:hover:not(:disabled) {
-    background-color: transparent;
-    color: var(--aurral-text);
-  }
-
-  .btn.player-rail-edge:not(.is-open):hover {
-    width: 2.25rem;
-  }
-}
-
 @media (min-width: 768px) {
   .app-body {
     position: relative;
@@ -10378,18 +10357,6 @@ button.playlist-detail__cover {
   .player-rail-resize-handle:focus-visible::before {
     outline: 2px solid var(--aurral-ring);
     outline-offset: -2px;
-  }
-
-  .btn.player-rail-edge {
-    margin-right: 0;
-  }
-
-  .btn.player-rail-edge.is-open {
-    width: 0;
-  }
-
-  .player-rail {
-    margin-right: calc(-1 * var(--app-gutter));
   }
 }
 
@@ -11579,7 +11546,7 @@ button.playlist-detail__cover {
     min-height: 0;
   }
 
-  .global-player--minimized {
+  .app-shell:not([data-player-docked]) .global-player {
     display: none;
   }
 }
