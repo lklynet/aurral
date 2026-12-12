@@ -1,4 +1,6 @@
-import { Pause, Play, Shuffle } from "./icons";
+import { Shuffle } from "./icons";
+import { playbackAction } from "./playbackAction";
+import { DotLoader } from "./DotLoader";
 import { lazy, Suspense, useState, type ReactNode } from "react";
 import TooltipButton from "./TooltipButton";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
@@ -36,7 +38,8 @@ export function CollectionPage({
 
 interface CollectionPlayButtonsProps {
   label: string;
-  playLabel?: string;
+  previewOnly?: boolean;
+  loading?: boolean;
   disabled?: boolean;
   isPlaying: boolean;
   isShuffleEnabled?: boolean;
@@ -46,13 +49,16 @@ interface CollectionPlayButtonsProps {
 
 export function CollectionPlayButtons({
   label,
-  playLabel = "Play",
+  previewOnly = false,
+  loading = false,
   disabled,
   isPlaying,
   isShuffleEnabled,
   onPlay,
   onShuffle,
 }: CollectionPlayButtonsProps) {
+  const { Icon, label: action } = playbackAction({ playing: isPlaying, previewOnly });
+  const shuffleLabel = previewOnly ? `Shuffle previews from ${label}` : `Shuffle ${label}`;
   return (
     <>
       <button
@@ -60,18 +66,19 @@ export function CollectionPlayButtons({
         className="native-library-page-play"
         onClick={onPlay}
         disabled={disabled}
-        aria-label={`${isPlaying ? "Pause" : playLabel} ${label}`}
+        aria-label={`${action} ${label}`}
+        aria-busy={loading || undefined}
       >
-        {isPlaying ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
-        {isPlaying ? "Pause" : playLabel}
+        {loading ? <DotLoader size="sm" label={null} /> : <Icon aria-hidden="true" />}
+        {action}
       </button>
       {onShuffle ? (
         <TooltipButton
           className={`native-library-favorite collection-header__shuffle${isShuffleEnabled ? " is-active" : ""}`}
           onClick={onShuffle}
           disabled={disabled}
-          label={`Shuffle ${label}`}
-          aria-label={`Shuffle ${label}`}
+          label={shuffleLabel}
+          aria-label={shuffleLabel}
         >
           <Shuffle aria-hidden="true" />
         </TooltipButton>

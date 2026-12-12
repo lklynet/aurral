@@ -1,7 +1,6 @@
-import { useEffect, useId, useState } from "react";
-import { ChevronLeft, ChevronRight, Play } from "../../../components/icons";
-import TooltipButton from "../../../components/TooltipButton";
-import { useShelfScroll } from "../hooks/useShelfScroll.ts";
+import { useEffect, useState } from "react";
+import { Play } from "../../../components/icons";
+import { DiscoverRail } from "../../../components/DiscoverRail";
 import { getArtistVideos } from "../../../utils/api/endpoints/artists.ts";
 import { DotLoader } from "../../../components/DotLoader";
 
@@ -58,104 +57,74 @@ function useArtistVideosLoader({ mbid, artistName, channelId }: ArtistDetailsVid
 }
 
 export function ArtistDetailsVideos({ mbid, artistName, channelId }: ArtistDetailsVideosProps) {
-  const headingId = useId();
   const { videos, loading, failed, setAttempt, playingId, setPlayingId } = useArtistVideosLoader({
     mbid,
     artistName,
     channelId,
   });
-  const shelf = useShelfScroll(videos.length);
 
   if (!loading && !failed && videos.length === 0) return null;
 
   return (
-    <section className="artist-section" aria-labelledby={headingId}>
-      <div className="artist-section-head">
-        <h2 className="artist-section-title" id={headingId}>
-          Videos
-        </h2>
-        {shelf.canScrollLeft || shelf.canScrollRight ? (
-          <div className="artist-shelf-nav">
-            <TooltipButton
+    <DiscoverRail
+      title="Videos"
+      className="artist-section artist-videos"
+      footer={
+        failed ? (
+          <div className="artist-video-status" role="status">
+            <span>
+              {videos.length ? "Some videos could not be loaded." : "Videos could not be loaded."}
+            </span>
+            <button
               type="button"
-              onClick={() => shelf.scrollBy(-1)}
-              className="btn btn-ghost btn-icon-square"
-              label="Scroll videos left"
-              disabled={!shelf.canScrollLeft}
+              className="btn btn-secondary"
+              onClick={() => setAttempt((value) => value + 1)}
             >
-              <ChevronLeft aria-hidden="true" />
-            </TooltipButton>
-            <TooltipButton
-              type="button"
-              onClick={() => shelf.scrollBy(1)}
-              className="btn btn-ghost btn-icon-square"
-              label="Scroll videos right"
-              disabled={!shelf.canScrollRight}
-            >
-              <ChevronRight aria-hidden="true" />
-            </TooltipButton>
+              Try again
+            </button>
           </div>
-        ) : null}
-      </div>
+        ) : null
+      }
+    >
       {loading ? (
         <div className="artist-loading" role="status" aria-label="Finding videos">
           <DotLoader size="xl" label={null} />
         </div>
       ) : (
-        <>
-          {videos.length > 0 ? (
-            <div ref={shelf.ref} className="artist-videos">
-              {videos.map((video) => (
-                <div className="artist-video" key={video.videoId}>
-                  <div className="artist-video__frame">
-                    {playingId === video.videoId ? (
-                      <iframe
-                        src={`${video.embedUrl}?rel=0&autoplay=1`}
-                        title={`${artistName} - ${video.trackTitle}`}
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                        referrerPolicy="strict-origin-when-cross-origin"
-                        allowFullScreen
-                      />
-                    ) : (
-                      <button
-                        type="button"
-                        className="artist-video__poster"
-                        onClick={() => setPlayingId(video.videoId)}
-                        aria-label={`Play ${video.trackTitle} video`}
-                      >
-                        <img
-                          src={`https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg`}
-                          alt=""
-                          loading="lazy"
-                          decoding="async"
-                        />
-                        <span className="artist-video__play" aria-hidden="true">
-                          <Play />
-                        </span>
-                      </button>
-                    )}
-                  </div>
-                  <p className="artist-video__title">{video.trackTitle}</p>
-                </div>
-              ))}
+        videos.map((video) => (
+          <div className="artist-video" key={video.videoId}>
+            <div className="artist-video__frame">
+              {playingId === video.videoId ? (
+                <iframe
+                  src={`${video.embedUrl}?rel=0&autoplay=1`}
+                  title={`${artistName} - ${video.trackTitle}`}
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  referrerPolicy="strict-origin-when-cross-origin"
+                  allowFullScreen
+                />
+              ) : (
+                <button
+                  type="button"
+                  className="artist-video__poster"
+                  onClick={() => setPlayingId(video.videoId)}
+                  aria-label={`Play ${video.trackTitle} video`}
+                >
+                  <img
+                    src={`https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg`}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                  />
+                  <span className="artist-video__play" aria-hidden="true">
+                    <Play />
+                  </span>
+                </button>
+              )}
             </div>
-          ) : null}
-          {failed ? (
-            <div className="artist-video-status" role="status">
-              <span>
-                {videos.length ? "Some videos could not be loaded." : "Videos could not be loaded."}
-              </span>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setAttempt((value) => value + 1)}
-              >
-                Try again
-              </button>
-            </div>
-          ) : null}
-        </>
+            <p className="artist-video__title">{video.trackTitle}</p>
+          </div>
+        ))
       )}
-    </section>
+    </DiscoverRail>
   );
 }

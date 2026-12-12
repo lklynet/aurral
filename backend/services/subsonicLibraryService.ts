@@ -2235,6 +2235,35 @@ export function getLibraryStars(user: SubsonicUser) {
   return { keys, favorites };
 }
 
+const favoriteTrackKeys = db.prepare<
+  [number, string],
+  Pick<LibraryTracksRow, "id" | "identity_key"> & { starred: number }
+>(`
+  SELECT t.id, t.identity_key, s.user_id IS NOT NULL AS starred
+  FROM library_tracks t
+  LEFT JOIN subsonic_stars s ON s.user_id = ? AND s.entity_kind = 'song' AND s.entity_key = t.identity_key
+  WHERE t.id IN (SELECT value FROM json_each(?))
+`);
+
+const playlistSongStars = db.prepare<[number], StarKey>(
+  "SELECT entity_kind, entity_key FROM subsonic_stars WHERE user_id=? AND entity_kind IN ('flow-song', 'shared-song')",
+);
+
+export function getTrackFavorites(user: RequestUser, ids: number[]) {
+  const playlistStars = libraryStarRows(user, playlistSongStars.all(user.id));
+  const songs = new Set(
+    playlistStars.filter((row) => row.entity_kind === "song").map((row) => row.entity_key),
+  );
+  return Object.fromEntries(
+    favoriteTrackKeys
+      .all(user.id, JSON.stringify(ids))
+      .map(({ id, identity_key, starred }) => [
+        id,
+        { id: idFor("song", identity_key), active: !!starred || songs.has(identity_key) },
+      ]),
+  );
+}
+
 const appendStarredPlaylistSong = (
   starred: StarredResult,
   library: IndexedLibrary,

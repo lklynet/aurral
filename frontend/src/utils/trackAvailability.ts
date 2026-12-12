@@ -22,19 +22,30 @@ export interface PlaylistTrack {
 export const canPlayTrack = (track: PlaylistTrack) =>
   (track.status === "done" || track.status === "saved") && Boolean(track.streamUrl);
 
-export const queueTrackOverrides = (track: PlaylistTrack, recordHistory: boolean) =>
-  track.status === "saved"
-    ? { recordHistory: false, streamFormat: "mp3" }
-    : { recordHistory: recordHistory && !track.isPreview };
+export const isPlaylistPreview = (track: { status?: PlaylistTrackStatus; isPreview?: boolean }) =>
+  track.status === "saved" || track.isPreview === true;
 
-export function countAvailableTracks(tracks: PlaylistTrack[]) {
-  return tracks.filter((track) => track.status === "done" && track.streamUrl).length;
+export function flowPlaybackCounts({
+  total,
+  done,
+  saved = 0,
+}: {
+  total: number;
+  done: number;
+  saved?: number;
+}) {
+  return { full: done, previews: saved, unavailable: total - done - saved };
 }
 
-export function countMissingTracks(tracks: PlaylistTrack[]) {
-  return tracks.filter(
-    (track) => track.status !== "saved" && getTrackAvailability(track).status === "failed",
-  ).length;
+export function playlistPlaybackCounts(tracks: readonly PlaylistTrack[]) {
+  let full = 0;
+  let previews = 0;
+  for (const track of tracks) {
+    if (!canPlayTrack(track)) continue;
+    if (isPlaylistPreview(track)) previews++;
+    else full++;
+  }
+  return { full, previews, unavailable: tracks.length - full - previews };
 }
 
 export function getTrackAvailability(track: PlaylistTrack) {

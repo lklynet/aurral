@@ -31,7 +31,7 @@ const keepActivationKeysLocal = (event: KeyboardEvent) => {
 };
 
 const ADD_ACTION_DEFAULTS = {
-  label: "Add to library" as string | null,
+  label: "Add to Library" as string | null,
   items: null as LibraryMenuItem[] | null,
   icon: Plus,
   isLoading: false,
@@ -60,7 +60,7 @@ function resolveAddActionLabel(
   label: string | null,
 ) {
   if (isActive && loadingLabel) return loadingLabel;
-  return title || label || "Add to library";
+  return title || label || "Add to Library";
 }
 
 function AddActionIcon({ isActive, Icon }: { isActive: boolean; Icon: IconComponent }) {
@@ -94,7 +94,7 @@ const AddActionButton = forwardRef(function AddActionButton(
   const modifiers = buildAddActionModifierClasses(children, showLabel, className);
   const classes = modifiers ? `btn ${modifiers}` : "btn";
   const visibleLabel = showLabel ? (
-    <span className="btn-add-action__label">Add to library</span>
+    <span className="btn-add-action__label">Add to Library</span>
   ) : null;
   const opensMenu = !children && buttonProps["aria-haspopup"] === "menu";
   const isDisabled = disabled || isLoading;

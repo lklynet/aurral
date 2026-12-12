@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { DiscoverRail } from "../../components/DiscoverRail";
-import PlaylistCard from "../../components/PlaylistCard";
+import { LibraryPlaylistCard } from "../../components/PlaylistCard";
+import { useCatalogPlayback } from "../../hooks/useCatalogPlayback";
 import { useAuth } from "../../contexts/AuthContext";
 import { usePlaylistArtwork } from "../../hooks/usePlaylistArtwork.ts";
-import { playlistPath } from "../../navigation/playlistPaths";
 import { playlistStatusQueryOptions } from "../../queryOptions.ts";
 import { formatTrackTotal } from "../playlists/playlistPageUtils";
 import { getStaticPlaylistTrackCount } from "../../utils/playlistStats";
@@ -12,6 +12,7 @@ export function LibraryHomePlaylists() {
   const { hasPermission } = useAuth();
   const canSeePlaylists = hasPermission("accessPlaylists");
   const { data: status } = useQuery({ ...playlistStatusQueryOptions(), enabled: canSeePlaylists });
+  const playbackFor = useCatalogPlayback();
   const { artworkUrlFor } = usePlaylistArtwork();
   const playlists = canSeePlaylists ? (status?.staticPlaylists ?? []) : [];
   if (!playlists.length) return null;
@@ -19,12 +20,13 @@ export function LibraryHomePlaylists() {
     <DiscoverRail title="Playlists" viewAllTo="/library/playlists">
       <div className="discover-playlist-cards">
         {playlists.map((playlist) => (
-          <PlaylistCard
+          <LibraryPlaylistCard
             key={playlist.id}
-            to={playlistPath(playlist.id)}
-            name={playlist.name}
+            playlist={playlist}
+            playable={!!status?.staticPlaylistStats[playlist.id]?.done}
+            playbackFor={playbackFor}
             artworkUrl={artworkUrlFor(playlist.id)}
-            meta={formatTrackTotal(
+            detail={formatTrackTotal(
               getStaticPlaylistTrackCount(playlist, status?.staticPlaylistStats[playlist.id]),
             )}
           />

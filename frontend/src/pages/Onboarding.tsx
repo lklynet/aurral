@@ -24,7 +24,7 @@ import { getApiErrorMessage } from "../utils/api/errors.ts";
 import { desktop, onThisComputer } from "../utils/desktop.ts";
 import { forgetActiveServer } from "../utils/server.ts";
 
-import { ArrowLeft, ChevronRight } from "../components/icons";
+import { ArrowLeft } from "../components/icons";
 
 type HubLinkState =
   | { state: "none"; origin: string | null }
@@ -470,14 +470,6 @@ function Onboarding() {
 
   const view = onboardingView(step, hubLink.state, localOnly, adminComplete, submitting);
 
-  const nextLabel = view.account ? (
-    <>
-      Next <ChevronRight className="artist-icon-xs" />
-    </>
-  ) : (
-    "Continue"
-  );
-
   return (
     <div className="onboarding-page">
       <div className="onboarding-card-shell" aria-busy={submitting}>
@@ -560,7 +552,7 @@ function Onboarding() {
                 Saving…
               </>
             ) : (
-              nextLabel
+              "Continue"
             )}
           </button>
         )}

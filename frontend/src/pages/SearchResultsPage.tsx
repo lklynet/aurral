@@ -1,17 +1,12 @@
 import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from "react";
-import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type { InfiniteData, QueryKey } from "@tanstack/react-query";
 import type { ApiError } from "../utils/api/core.ts";
 import { getApiErrorMessage, getApiErrorText } from "../utils/api/errors.ts";
 import {
-  LIBRARY_LOOKUP_BATCH_SIZE,
-  libraryLookupBatchQuery,
   lookupAlbumsInLibraryBatch,
   requestAlbumFromSearch,
-  type ArtistsInLibrary,
 } from "../utils/api/endpoints/library.ts";
-import { parseResponse } from "hono/client";
-import { staticPlaylistsClient } from "../utils/api/clients/staticPlaylists.ts";
 import { DotLoader } from "../components/DotLoader";
 import { SkeletonSearchResults, SkeletonStatus } from "../components/Skeletons";
 import {
@@ -25,14 +20,7 @@ import {
 import SearchAlbumResults, { isSearchAlbum } from "../components/SearchAlbumResults";
 import SearchArtistResults from "../components/SearchArtistResults";
 import SearchLabelResults from "../components/SearchLabelResults";
-import { TrackPlaylistPickerContent, type QueueMenuItem } from "../components/TrackPlaylistMenu";
-import { groupMenuItems, LibraryItemMenu } from "../components/LibraryItemMenu";
-import {
-  buildSearchSections,
-  getTrackAlbumLink,
-  getTrackArtistLink,
-  type SearchItem,
-} from "../utils/searchNavigation";
+import { buildSearchSections, type SearchItem } from "../utils/searchNavigation";
 import SearchUnifiedResults, { hasUnifiedResults } from "./SearchUnifiedResults";
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import { topResultArtwork } from "../components/SearchTopResult";
@@ -44,8 +32,6 @@ import { useArtistTasteFeedback } from "../hooks/useArtistTasteFeedback";
 import { useBlockedGenres } from "../hooks/useBlockedGenres";
 import type { ArtistFeedbackAction, ArtistFeedbackSource } from "../utils/artistTaste";
 import { queryKeys } from "../queryClient.ts";
-import { useStaticPlaylists } from "../hooks/useStaticPlaylists";
-import { getArtistRecordId } from "../utils/artistTaste";
 import { describeAlbumRequestResult } from "../utils/albumAddAction";
 import {
   PAGE_SIZE,
@@ -57,7 +43,6 @@ import {
   dedupeArtists,
   dedupeAlbums,
   readUnifiedFilter,
-  searchTrackPayload,
   type UnifiedFilter,
 } from "./searchPageUtils";
 import { LegacyRecommendationsRedirect } from "../navigation/discoverRoute";
@@ -70,10 +55,8 @@ import {
   List,
   MoreVertical,
   Music,
-  Plus,
   Search,
   SlidersHorizontal,
-  User,
   AlertCircle,
 } from "../components/icons";
 import TooltipButton from "../components/TooltipButton";
@@ -90,7 +73,6 @@ type AlbumActionTarget = Pick<
   SearchResultItem,
   "id" | "title" | "artistMbid" | "artistName" | "inLibrary" | "monitored"
 > & { status?: string | null };
-type PlaylistTarget = { mode: "new"; name: string } | { mode: "existing"; playlistId: string };
 type AlbumLibraryState =
   | boolean
   | {
@@ -102,8 +84,6 @@ type AlbumLibraryState =
     };
 
 const EMPTY_SEARCH_PAGES: CatalogSearchPage[] = [];
-const combineLibraryLookup = (queries: { data?: ArtistsInLibrary }[]): ArtistsInLibrary =>
-  queries.reduce<ArtistsInLibrary>((merged, query) => ({ ...merged, ...query.data }), {});
 const LIBRARY_RESULT_LIMIT = 6;
 const UNIFIED_RESULT_LIMIT = 20;
 const PLAYLISTS_UNAVAILABLE = "Deezer did not answer. Try again in a moment.";
@@ -408,131 +388,6 @@ function useSearchAlbumLibraryStatus({
   return { pendingAlbumIds, withAlbumLibraryState, handleAlbumAction };
 }
 
-function useSearchSongMenu() {
-  const { showSuccess, showError } = useToast();
-  const {
-    staticPlaylists,
-    setStaticPlaylists,
-    playlistsLoading: playlistModalLoading,
-    playlistsError: playlistModalError,
-    setPlaylistsError: setPlaylistModalError,
-    loadStaticPlaylists,
-  } = useStaticPlaylists();
-  const [playlistMenuSavingKey, setPlaylistMenuSavingKey] = useState("");
-
-  const handleSearchTrackAdd = useCallback(
-    async (track: SearchItem, target: PlaylistTarget) => {
-      const payload = searchTrackPayload(track);
-      if (!payload.artistName || !payload.trackName) {
-        showError("Track details are incomplete");
-        return;
-      }
-      const savingKey = String(track.id ?? track.trackMbid ?? "");
-      setPlaylistModalError("");
-      setPlaylistMenuSavingKey(savingKey);
-      try {
-        if (target.mode === "new") {
-          const name = String(target.name || "").trim() || "Playlist";
-          await parseResponse(
-            staticPlaylistsClient["static-playlists"].$post({ json: { name, tracks: [payload] } }),
-          );
-          showSuccess(`Track saved to ${name}`);
-        } else {
-          const targetPlaylist = staticPlaylists.find(
-            (playlist) => playlist.id === target.playlistId,
-          );
-          await parseResponse(
-            staticPlaylistsClient["static-playlists"][":playlistId"].tracks.$post({
-              param: { playlistId: encodeURIComponent(target.playlistId) },
-              json: { tracks: [payload] },
-            }),
-          );
-          showSuccess(`Track added to ${targetPlaylist?.name || "playlist"}`);
-        }
-        const nextPlaylists = await loadStaticPlaylists();
-        if (nextPlaylists) setStaticPlaylists(nextPlaylists);
-      } catch (err) {
-        const message = getApiErrorMessage(err, "Failed to save track to playlist");
-        setPlaylistModalError(message);
-        showError(message);
-      } finally {
-        setPlaylistMenuSavingKey("");
-      }
-    },
-    [
-      loadStaticPlaylists,
-      setPlaylistModalError,
-      setStaticPlaylists,
-      staticPlaylists,
-      showError,
-      showSuccess,
-    ],
-  );
-
-  return useCallback(
-    (song: SearchItem, queueItems: QueueMenuItem[]) => {
-      const savingKey = String(
-        song.id ?? song.trackMbid ?? `${song.artistName || ""}:${song.title || ""}`,
-      );
-      const artistLink = getTrackArtistLink(song);
-      const albumLink = song.albumTitle ? getTrackAlbumLink(song) : null;
-      return (
-        <LibraryItemMenu
-          label={song.title || "Track"}
-          onMenuOpen={loadStaticPlaylists}
-          items={groupMenuItems(queueItems, [
-            {
-              id: "add-to-playlist",
-              label: "Add to playlist",
-              icon: Plus,
-              submenuContent: ({ closeMenu }) => (
-                <TrackPlaylistPickerContent
-                  track={song}
-                  playlists={staticPlaylists}
-                  loading={playlistModalLoading}
-                  saving={playlistMenuSavingKey === savingKey}
-                  error={playlistModalError}
-                  defaultNewPlaylistName={`${song.artistName || "Artist"} Picks`}
-                  onSelect={async (target: PlaylistTarget) => {
-                    await handleSearchTrackAdd(song, target);
-                    closeMenu();
-                  }}
-                />
-              ),
-            },
-            artistLink
-              ? {
-                  id: "go-to-artist",
-                  label: "Go to artist",
-                  icon: User,
-                  to: artistLink.to,
-                  state: artistLink.state,
-                }
-              : null,
-            albumLink
-              ? {
-                  id: "go-to-album",
-                  label: "Go to album",
-                  icon: Music,
-                  to: albumLink.to,
-                  state: albumLink.state,
-                }
-              : null,
-          ])}
-        />
-      );
-    },
-    [
-      handleSearchTrackAdd,
-      loadStaticPlaylists,
-      playlistMenuSavingKey,
-      playlistModalError,
-      playlistModalLoading,
-      staticPlaylists,
-    ],
-  );
-}
-
 function useSearchQueries(route: ReturnType<typeof useSearchRouteParams>) {
   const {
     trimmedQuery,
@@ -634,28 +489,6 @@ function useSearchQueries(route: ReturnType<typeof useSearchRouteParams>) {
     rawResults,
     statusAlbums,
   };
-}
-
-function useSearchLibraryLookup(
-  isAlbumSearch: boolean,
-  isUnifiedSearch: boolean,
-  results: SearchResultItem[],
-) {
-  const batches = useMemo(() => {
-    if (isAlbumSearch || isUnifiedSearch) return [];
-    const ids = results.map((artist) => getArtistRecordId(artist));
-    const uniqueIds = [...new Set<string>(ids.filter((id): id is string => Boolean(id)))];
-    const chunks = [];
-    for (let index = 0; index < uniqueIds.length; index += LIBRARY_LOOKUP_BATCH_SIZE) {
-      chunks.push(uniqueIds.slice(index, index + LIBRARY_LOOKUP_BATCH_SIZE));
-    }
-    return chunks;
-  }, [isAlbumSearch, isUnifiedSearch, results]);
-
-  return useQueries({
-    queries: batches.map((ids) => libraryLookupBatchQuery(ids)),
-    combine: combineLibraryLookup,
-  });
 }
 
 function SearchGenreMenu({
@@ -1059,12 +892,10 @@ function SearchResultsBody({
   canAddAlbum,
   pendingAlbumIds,
   onAlbumAction,
-  renderSongMenu,
   onArtistFeedback,
   artistFeedbackLookup,
   displayedResults,
   albumViewMode,
-  libraryLookup,
   tagViewMode,
   tagGridColumns,
   showLoadMore,
@@ -1085,7 +916,6 @@ function SearchResultsBody({
   canAddAlbum: boolean;
   pendingAlbumIds: Record<string, boolean>;
   onAlbumAction: (album: AlbumActionTarget) => Promise<void>;
-  renderSongMenu: (song: SearchItem, queueItems: QueueMenuItem[]) => ReactNode;
   onArtistFeedback: (
     artist: ArtistFeedbackSource,
     action: ArtistFeedbackAction,
@@ -1094,7 +924,6 @@ function SearchResultsBody({
   artistFeedbackLookup: ReturnType<typeof useArtistTasteFeedback>["lookup"];
   displayedResults: SearchResultItem[];
   albumViewMode: "grid" | "list";
-  libraryLookup: ArtistsInLibrary;
   tagViewMode: string;
   tagGridColumns: number;
   showLoadMore: boolean;
@@ -1125,7 +954,6 @@ function SearchResultsBody({
           canAddAlbum={canAddAlbum}
           pendingAlbumIds={pendingAlbumIds}
           onAlbumAction={onAlbumAction}
-          renderSongMenu={renderSongMenu}
           onArtistFeedback={onArtistFeedback}
           artistFeedbackLookup={artistFeedbackLookup}
         />
@@ -1145,7 +973,6 @@ function SearchResultsBody({
     resultsContent = (
       <SearchArtistResults
         artists={displayedResults}
-        libraryLookup={libraryLookup}
         onArtistFeedback={onArtistFeedback}
         artistFeedbackLookup={artistFeedbackLookup}
         variant={isTagSearch ? tagViewMode : "square"}
@@ -1423,11 +1250,9 @@ function SearchResultsMain({
   canAddAlbum,
   pendingAlbumIds,
   onAlbumAction,
-  renderSongMenu,
   onArtistFeedback,
   artistFeedbackLookup,
   displayedResults,
-  libraryLookup,
   sentinelRef,
 }: {
   route: ReturnType<typeof useSearchRouteParams>;
@@ -1438,7 +1263,6 @@ function SearchResultsMain({
   canAddAlbum: boolean;
   pendingAlbumIds: Record<string, boolean>;
   onAlbumAction: (album: AlbumActionTarget) => Promise<void>;
-  renderSongMenu: (song: SearchItem, queueItems: QueueMenuItem[]) => ReactNode;
   onArtistFeedback: (
     artist: ArtistFeedbackSource,
     action: ArtistFeedbackAction,
@@ -1446,7 +1270,6 @@ function SearchResultsMain({
   ) => Promise<boolean>;
   artistFeedbackLookup: ReturnType<typeof useArtistTasteFeedback>["lookup"];
   displayedResults: SearchResultItem[];
-  libraryLookup: ArtistsInLibrary;
   sentinelRef: { current: HTMLDivElement | null };
 }) {
   const tagGridCols =
@@ -1503,12 +1326,10 @@ function SearchResultsMain({
             canAddAlbum={canAddAlbum}
             pendingAlbumIds={pendingAlbumIds}
             onAlbumAction={onAlbumAction}
-            renderSongMenu={renderSongMenu}
             onArtistFeedback={onArtistFeedback}
             artistFeedbackLookup={artistFeedbackLookup}
             displayedResults={displayedResults}
             albumViewMode={view.albumViewMode}
-            libraryLookup={libraryLookup}
             tagViewMode={view.tagViewMode}
             tagGridColumns={view.tagGridColumns}
             showLoadMore={status.showLoadMore}
@@ -1548,7 +1369,6 @@ function SearchResults() {
       route.isAlbumSearch ? queries.rawResults.map(withAlbumLibraryState) : queries.rawResults,
     [route.isAlbumSearch, queries.rawResults, withAlbumLibraryState],
   );
-  const libraryLookup = useSearchLibraryLookup(route.isAlbumSearch, route.isUnifiedSearch, results);
   const displayedResults = useSearchDisplayResults({
     isAlbumSearch: route.isAlbumSearch,
     isTagSearch: route.isTagSearch,
@@ -1556,7 +1376,6 @@ function SearchResults() {
     albumReleaseTab: view.albumReleaseTab,
     tagFilterTerm: view.tagFilterTerm,
   });
-  const renderSongMenu = useSearchSongMenu();
   const handleArtistFeedback = useCallback(
     (
       artist: ArtistFeedbackSource,
@@ -1628,11 +1447,9 @@ function SearchResults() {
         canAddAlbum={hasPermission("addAlbum")}
         pendingAlbumIds={pendingAlbumIds}
         onAlbumAction={handleAlbumAction}
-        renderSongMenu={renderSongMenu}
         onArtistFeedback={handleArtistFeedback}
         artistFeedbackLookup={artistFeedbackLookup}
         displayedResults={displayedResults}
-        libraryLookup={libraryLookup}
         sentinelRef={sentinelRef}
       />
     </div>

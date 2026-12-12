@@ -1,7 +1,6 @@
 import { usePlaylistArtwork } from "../../hooks/usePlaylistArtwork.ts";
 import { lazy, Suspense, useEffect, useState, type ComponentProps } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
-import RouteLink from "../../components/RouteLink";
 import {
   ArrowDownAZ,
   ArrowUpZA,
@@ -13,7 +12,6 @@ import {
 import { Select } from "../../components/Select";
 import TooltipButton from "../../components/TooltipButton";
 import { SkeletonLibraryGrid, SkeletonStatus } from "../../components/Skeletons";
-import Tooltip from "../../components/Tooltip";
 import { LibraryItemMenu } from "../../components/LibraryItemMenu";
 import { CreatePlaylistModal } from "../../components/PlaylistModals";
 import { useAuth } from "../../contexts/AuthContext";
@@ -21,13 +19,10 @@ import { useToast } from "../../contexts/ToastContext";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { parseResponse } from "hono/client";
 import { staticPlaylistsClient } from "../../utils/api/clients/staticPlaylists.ts";
-import { PlaylistArtworkThumb } from "../../components/PlaylistArtworkThumb.tsx";
+import { LibraryPlaylistCard } from "../../components/PlaylistCard";
+import { useCatalogPlayback } from "../../hooks/useCatalogPlayback";
 import { getStaticPlaylistTrackCount, type StaticPlaylist } from "../../utils/playlistStats";
-import {
-  formatTrackTotal,
-  getImportedProviderLabel,
-  getImportedProviderLogo,
-} from "./playlistPageUtils";
+import { formatTrackTotal } from "./playlistPageUtils";
 import { usePlaylistStatus } from "./usePlaylistStatus";
 import { useHiddenPlaylistTracks } from "../../contexts/PlaylistBulkActions.ts";
 import { playlistPath } from "../../navigation/playlistPaths";
@@ -47,20 +42,6 @@ const PlaylistImportModal = lazy(() =>
   import("./import/PlaylistImportModal.tsx").then((m) => ({ default: m.PlaylistImportModal })),
 );
 
-function SyncedBadge({ importSource }: { importSource: StaticPlaylist["importSource"] }) {
-  if (importSource?.syncEnabled !== true) return null;
-  const logo = getImportedProviderLogo(importSource.provider);
-  if (!logo) return null;
-  const label = `Synced from ${getImportedProviderLabel(importSource.provider)}`;
-  return (
-    <Tooltip content={label}>
-      <span className="playlists-page__synced" role="img" aria-label={label} tabIndex={0}>
-        <img className="playlists-page__synced-logo" src={logo} alt="" aria-hidden="true" />
-      </span>
-    </Tooltip>
-  );
-}
-
 export default function PlaylistsPage() {
   useDocumentTitle("Playlists");
   const navigate = useNavigate();
@@ -71,6 +52,7 @@ export default function PlaylistsPage() {
   const { status, loading, error, fetchStatus, getPlaylistStats, staticPlaylists } =
     usePlaylistStatus();
   const hiddenTracks = useHiddenPlaylistTracks();
+  const playbackFor = useCatalogPlayback();
   const { artworkUrlFor } = usePlaylistArtwork();
   const [importRequest, setImportRequest] = useState<ImportRequest | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -193,37 +175,15 @@ export default function PlaylistsPage() {
     return (
       <div className="native-library-grid" role="list" aria-label="Playlists">
         {sortedPlaylists.map((playlist) => (
-          <article
-            className="native-library-card"
-            role="listitem"
-            data-artwork-scope
-            key={playlist.id}
-          >
-            <div className="native-library-card__cover-wrap">
-              <RouteLink
-                to={playlistPath(playlist.id)}
-                className="native-library-card__cover playlists-page__cover"
-                data-artwork
-                aria-label={`Open ${playlist.name}`}
-              >
-                <PlaylistArtworkThumb
-                  sizes="(max-width: 767px) 50vw, 12rem"
-                  artworkUrl={artworkUrlFor(playlist.id)}
-                  name={playlist.name}
-                />
-              </RouteLink>
-              <SyncedBadge importSource={playlist.importSource} />
-            </div>
-            <div className="native-library-card__body">
-              <RouteLink
-                to={playlistPath(playlist.id)}
-                className="native-library-card__title playlists-page__title"
-              >
-                {playlist.name}
-              </RouteLink>
-              <span className="native-library-card__meta">{describePlaylist(playlist)}</span>
-            </div>
-          </article>
+          <div key={playlist.id} role="listitem">
+            <LibraryPlaylistCard
+              playlist={playlist}
+              playable={getPlaylistStats(playlist.id).done > 0}
+              playbackFor={playbackFor}
+              artworkUrl={artworkUrlFor(playlist.id)}
+              detail={describePlaylist(playlist)}
+            />
+          </div>
         ))}
       </div>
     );

@@ -1,3 +1,4 @@
+import { favoriteActionLabel } from "./FavoriteButton";
 import {
   useCallback,
   useEffect,
@@ -9,7 +10,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { Link, useLocation } from "react-router";
+import { useLocation } from "react-router";
 import { albumPath } from "../../../lib/albumPath.ts";
 import { albumTrackArtist } from "../../../lib/artistCredit.ts";
 import {
@@ -44,7 +45,7 @@ import { useAudioConnect, useAudioQueue, useAudioVolume } from "../contexts/audi
 import { useToast } from "../contexts/ToastContext.tsx";
 import { useAuth } from "../contexts/AuthContext.tsx";
 import { useLounge } from "../contexts/LoungeContext.tsx";
-import { usePlayerFavorite } from "../hooks/usePlayerFavorite.ts";
+import { usePlayerFavorite } from "../hooks/useTrackFavorites.ts";
 import Tooltip from "./Tooltip";
 import TooltipButton from "./TooltipButton";
 import { groupMenuItems, LibraryItemMenu, type LibraryMenuItem } from "./LibraryItemMenu";
@@ -63,13 +64,13 @@ import { useLibraryShareAction, useShareAction } from "../hooks/useShareAction.t
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import ArtworkImage from "./ArtworkImage";
 import { formatPlaybackTime } from "../utils/playbackTime";
-import PreviewChip from "./PreviewChip";
+import PlayerSubtitle from "./PlayerSubtitle";
 import { DotLoader } from "./DotLoader";
 import { useActiveDownloads } from "../hooks/useActiveDownloads";
 import { useAddTrackToLibrary } from "../hooks/useAddTrackToLibrary";
-import { trackDownloadActionLabel } from "../utils/trackDownloadLabel.ts";
+import { trackAddLabel } from "../utils/trackDownloadLabel.ts";
 import { useStartRadio } from "../hooks/useQueueTrackActions";
-import { radioSeedFor } from "../utils/audioQueue";
+import { playbackSubtitle, radioSeedFor } from "../utils/audioQueue";
 import { TrackPlaylistPickerContent } from "./TrackPlaylistMenu";
 import { useTrackSaveActions } from "../hooks/useTrackSaveActions.ts";
 import { buildStaticPlaylistTrackPayload } from "../utils/staticPlaylists.ts";
@@ -79,34 +80,33 @@ const SHEET_DISMISS_DISTANCE = 120;
 const SHEET_TAP_DISTANCE = 8;
 const SEEK_SHORTCUT_SECONDS = 5;
 
+type DownloadAction = {
+  label: string;
+  trackName: string;
+  disabled: boolean;
+  onSelect: () => void;
+};
+
 function PreviewDownloadButton({
-  payload,
+  action,
   className,
   tooltipPlacement,
 }: {
-  payload: SavePayload;
+  action: DownloadAction | null;
   className: string;
   tooltipPlacement?: "top";
 }) {
-  const { savingKeys, addTrackToLibrary } = useAddTrackToLibrary();
-  const { isTrackDownloading } = useActiveDownloads();
-  if (!payload.artistName || !payload.trackName) return null;
-  const key = payload.id;
-  const sending = savingKeys.has(key);
-  const busy = sending || isTrackDownloading(payload);
-  const label = busy
-    ? trackDownloadActionLabel(sending ? "submitting" : "downloading")
-    : "Download full track";
+  if (!action) return null;
   return (
     <TooltipButton
       className={className}
       tooltipPlacement={tooltipPlacement}
-      onClick={() => void addTrackToLibrary(payload, key)}
-      disabled={busy}
-      label={label}
-      aria-label={`${label}: ${payload.trackName}`}
+      onClick={action.onSelect}
+      disabled={action.disabled}
+      label={action.label}
+      aria-label={`${action.label}: ${action.trackName}`}
     >
-      {busy ? <DotLoader size="sm" label={null} /> : <Download aria-hidden="true" />}
+      {action.disabled ? <DotLoader size="sm" label={null} /> : <Download aria-hidden="true" />}
     </TooltipButton>
   );
 }
@@ -193,18 +193,6 @@ type PlayerFavoriteState = ReturnType<typeof usePlayerFavorite>;
 function resolveArtistPath(libraryArtistId: string, artistMbid: string) {
   if (libraryArtistId) return `/library/artist/${encodeURIComponent(libraryArtistId)}`;
   return artistMbid ? `/artist/${artistMbid}` : "";
-}
-
-function PlayerMetaLink({ label, path }: { label: string; path: string }) {
-  if (!label) return null;
-  if (path) {
-    return (
-      <Link to={path} className="global-player__link">
-        {label}
-      </Link>
-    );
-  }
-  return <>{label}</>;
 }
 
 function PlayerArtwork({
@@ -509,10 +497,10 @@ function MiniPlayerBar({
   const canResume = preview?.interrupted;
   const playing = isPlaying || isStarting;
   const PlayPauseIcon = playing ? Pause : Play;
-  const subtitle = [currentTrack.isPreview ? "Preview" : "", artistLabel, albumLabel]
-    .filter(Boolean)
-    .join(" · ");
   const remote = controlledDevice && !playbackError;
+  const subtitle = remote
+    ? playbackSubtitle(currentTrack, `Controlling ${controlledDevice.name}`)
+    : playbackSubtitle(currentTrack, artistLabel, albumLabel);
   return (
     <div className="global-player__mini">
       <PlayerMiniProgress />
@@ -522,7 +510,7 @@ function MiniPlayerBar({
         onClick={onOpenSheet}
         aria-haspopup="dialog"
         aria-expanded={sheetOpen}
-        aria-label={`Open now playing: ${currentTrack.title}`}
+        aria-label={`Open now playing: ${playbackSubtitle(currentTrack, currentTrack.title)}`}
       >
         {artworkNode}
         <span className="global-player__mini-copy">
@@ -530,7 +518,7 @@ function MiniPlayerBar({
           <span
             className={`global-player__subtitle${remote ? " global-player__subtitle--remote" : ""}`}
           >
-            {remote ? `Controlling ${controlledDevice.name}` : playbackError || subtitle}
+            {playbackError || subtitle}
           </span>
         </span>
       </button>
@@ -609,7 +597,7 @@ function NowPlayingSheetMeta({
   albumLink,
   playbackError,
   favorite,
-  savePayload,
+  downloadAction,
   onCloseSheet,
 }: {
   currentTrack: QueueTrack;
@@ -619,10 +607,10 @@ function NowPlayingSheetMeta({
   albumLink: string;
   playbackError: string | null;
   favorite: PlayerFavoriteState;
-  savePayload: SavePayload;
+  downloadAction: DownloadAction | null;
   onCloseSheet: () => void;
 }) {
-  const favoriteLabel = favorite?.active ? "Remove from favorites" : "Add to favorites";
+  const favoriteLabel = favoriteActionLabel(favorite?.active);
   return (
     <div className="now-playing__meta">
       <div className="now-playing__title-row">
@@ -631,11 +619,17 @@ function NowPlayingSheetMeta({
             {currentTrack.title}
           </PlayerOriginLink>
         </h2>
+        {currentTrack.isPreview && !favorite ? (
+          <PreviewDownloadButton
+            action={downloadAction}
+            className="global-player__preview-download"
+          />
+        ) : null}
         {favorite ? (
           <button
             type="button"
             className={`now-playing__icon-button now-playing__favorite${favorite.active ? " is-active" : ""}`}
-            onClick={() => void favorite.toggle()}
+            onClick={() => void favorite.onToggle()}
             disabled={favorite.pending}
             aria-pressed={favorite.active}
             aria-label={favoriteLabel}
@@ -644,22 +638,14 @@ function NowPlayingSheetMeta({
           </button>
         ) : null}
       </div>
-      {currentTrack.isPreview ? (
-        <div className="global-player__title-row">
-          <PreviewChip />
-          <PreviewDownloadButton
-            payload={savePayload}
-            className="global-player__preview-download"
-          />
-        </div>
-      ) : null}
-      {artistLabel || albumLabel ? (
-        <p className="now-playing__subtitle">
-          <PlayerMetaLink label={artistLabel} path={artistPath} />
-          {artistLabel && albumLabel ? " · " : null}
-          <PlayerMetaLink label={albumLabel} path={albumLink} />
-        </p>
-      ) : null}
+      <PlayerSubtitle
+        className="now-playing__subtitle"
+        isPreview={currentTrack.isPreview}
+        artistLabel={artistLabel}
+        artistPath={artistPath}
+        albumLabel={albumLabel}
+        albumLink={albumLink}
+      />
       <NowPlayingRemoteNotice />
       {playbackError ? (
         <p className="now-playing__error" role="alert">
@@ -880,7 +866,7 @@ function NowPlayingSheet({
   albumLink,
   playbackError,
   favorite,
-  savePayload,
+  downloadAction,
   isPlaying,
   isStarting,
   isLoading,
@@ -921,7 +907,7 @@ function NowPlayingSheet({
   albumLink: string;
   playbackError: string | null;
   favorite: PlayerFavoriteState;
-  savePayload: SavePayload;
+  downloadAction: DownloadAction | null;
   isPlaying: boolean;
   isStarting: boolean;
   isLoading: boolean;
@@ -1013,7 +999,7 @@ function NowPlayingSheet({
         albumLink={albumLink}
         playbackError={playbackError}
         favorite={favorite}
-        savePayload={savePayload}
+        downloadAction={downloadAction}
         onCloseSheet={onCloseSheet}
       />
 
@@ -1126,15 +1112,15 @@ function DesktopPlayerTrackInfo({
               {currentTrack.title}
             </PlayerOriginLink>
           </span>
-          {currentTrack.isPreview ? <PreviewChip /> : null}
         </div>
-        {artistLabel || albumLabel ? (
-          <span className="global-player__subtitle">
-            <PlayerMetaLink label={artistLabel} path={artistPath} />
-            {artistLabel && albumLabel ? " · " : null}
-            <PlayerMetaLink label={albumLabel} path={albumLink} />
-          </span>
-        ) : null}
+        <PlayerSubtitle
+          className="global-player__subtitle"
+          isPreview={currentTrack.isPreview}
+          artistLabel={artistLabel}
+          artistPath={artistPath}
+          albumLabel={albumLabel}
+          albumLink={albumLink}
+        />
         {playbackError ? (
           <Tooltip content={playbackError} placement="top">
             <span className="global-player__error" role="alert">
@@ -1149,17 +1135,17 @@ function DesktopPlayerTrackInfo({
 
 function DesktopPlayerSaveOrFavorite({
   isPreview,
-  savePayload,
+  downloadAction,
   favorite,
 }: {
   isPreview: boolean;
-  savePayload: SavePayload;
+  downloadAction: DownloadAction | null;
   favorite: PlayerFavoriteState;
 }) {
-  if (isPreview) {
+  if (isPreview && !favorite) {
     return (
       <PreviewDownloadButton
-        payload={savePayload}
+        action={downloadAction}
         className="btn btn-secondary btn-sm btn-icon global-player__control"
         tooltipPlacement="top"
       />
@@ -1168,14 +1154,14 @@ function DesktopPlayerSaveOrFavorite({
   const active = Boolean(favorite?.active);
   let label = "Only Library tracks can be favorites";
   if (favorite) {
-    label = active ? "Remove from favorites" : "Add to favorites";
+    label = favoriteActionLabel(active);
   }
   return (
     <TooltipButton
       tooltipPlacement="top"
       label={label}
       aria-pressed={active}
-      onClick={favorite ? () => void favorite.toggle() : undefined}
+      onClick={favorite ? () => void favorite.onToggle() : undefined}
       disabled={!favorite || favorite.pending}
       className={`btn btn-secondary btn-sm btn-icon global-player__control global-player__favorite${active ? " is-active" : ""}`}
     >
@@ -1192,7 +1178,7 @@ function DesktopPlayerControls({
   isShuffleEnabled,
   repeatMode,
   favorite,
-  savePayload,
+  downloadAction,
   onStop,
   onToggleShuffle,
   onPlayPrevious,
@@ -1207,7 +1193,7 @@ function DesktopPlayerControls({
   isShuffleEnabled: boolean;
   repeatMode: "off" | "one" | "all";
   favorite: PlayerFavoriteState;
-  savePayload: SavePayload;
+  downloadAction: DownloadAction | null;
   onStop: () => void;
   onToggleShuffle: () => void;
   onPlayPrevious: () => void;
@@ -1280,7 +1266,7 @@ function DesktopPlayerControls({
       </TooltipButton>
       <DesktopPlayerSaveOrFavorite
         isPreview={isPreview}
-        savePayload={savePayload}
+        downloadAction={downloadAction}
         favorite={favorite}
       />
     </div>
@@ -1300,7 +1286,7 @@ function DesktopPlayerBar({
   isShuffleEnabled,
   repeatMode,
   favorite,
-  savePayload,
+  downloadAction,
   playerMenuItems,
   artworkNode,
   onMinimize,
@@ -1324,7 +1310,7 @@ function DesktopPlayerBar({
   isShuffleEnabled: boolean;
   repeatMode: "off" | "one" | "all";
   favorite: PlayerFavoriteState;
-  savePayload: SavePayload;
+  downloadAction: DownloadAction | null;
   playerMenuItems: LibraryMenuItem[];
   artworkNode: ReactNode;
   onMinimize: () => void;
@@ -1358,7 +1344,7 @@ function DesktopPlayerBar({
           isShuffleEnabled={isShuffleEnabled}
           repeatMode={repeatMode}
           favorite={favorite}
-          savePayload={savePayload}
+          downloadAction={downloadAction}
           onStop={onStop}
           onToggleShuffle={onToggleShuffle}
           onPlayPrevious={onPlayPrevious}
@@ -1523,24 +1509,20 @@ function usePlayerSheetState(isActive: boolean, pathname: string) {
 function buildPlayerMenuItems({
   currentTrack,
   meta,
-  canAddToLibrary,
+  downloadAction,
   canAddToPlaylist,
-  savingKeys,
   onStartRadio,
   onShareTrack,
-  onAddToLibrary,
   onViewInfo,
   loungeActive,
   onLoungeAction,
 }: {
   currentTrack: QueueTrack;
   meta: ReturnType<typeof buildTrackMeta>;
-  canAddToLibrary: boolean;
+  downloadAction: DownloadAction | null;
   canAddToPlaylist: boolean;
-  savingKeys: ReadonlySet<string>;
   onStartRadio: () => void;
   onShareTrack: () => void;
-  onAddToLibrary: () => void;
   onViewInfo: () => void;
   loungeActive: boolean;
   onLoungeAction: () => void;
@@ -1570,15 +1552,7 @@ function buildPlayerMenuItems({
             ),
           }
         : null,
-      canAddToLibrary
-        ? {
-            id: "add-to-library",
-            label: "Add to library",
-            icon: Download,
-            disabled: savingKeys.has(meta.savePayload.id),
-            onSelect: onAddToLibrary,
-          }
-        : null,
+      downloadAction ? { id: "add-to-library", icon: Download, ...downloadAction } : null,
       canShareTrack ? { id: "share", label: "Share", icon: Share, onSelect: onShareTrack } : null,
       !currentTrack.isPreview
         ? {
@@ -1599,15 +1573,26 @@ function resolveNowPlayingTitle(
   isStarting: boolean,
 ) {
   if (!isActive || !currentTrack || (!isPlaying && !isStarting)) return "";
-  return [currentTrack.title, currentTrack.artist].filter(Boolean).join(" · ");
+  return playbackSubtitle(currentTrack, currentTrack.title, currentTrack.artist);
 }
 
-function canAddTrackToLibrary(meta: ReturnType<typeof buildTrackMeta>, hasAddPermission: boolean) {
-  return (
-    !meta.inLibrary &&
-    hasAddPermission &&
-    Boolean(meta.savePayload.artistName && meta.savePayload.trackName)
-  );
+function buildDownloadAction(
+  meta: ReturnType<typeof buildTrackMeta>,
+  hasPermission: boolean,
+  { savingKeys, addTrackToLibrary }: ReturnType<typeof useAddTrackToLibrary>,
+  isTrackDownloading: ReturnType<typeof useActiveDownloads>["isTrackDownloading"],
+): DownloadAction | null {
+  const { savePayload } = meta;
+  if (!hasPermission || meta.inLibrary || !savePayload.artistName || !savePayload.trackName)
+    return null;
+  const submitting = savingKeys.has(savePayload.id);
+  const downloading = isTrackDownloading(savePayload);
+  return {
+    label: trackAddLabel(downloading, submitting),
+    trackName: savePayload.trackName,
+    disabled: submitting || downloading,
+    onSelect: () => void addTrackToLibrary(savePayload, savePayload.id),
+  };
 }
 
 function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBarProps) {
@@ -1622,7 +1607,8 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
   const favorite = usePlayerFavorite(isActive ? currentTrack : null);
   const { hasPermission } = useAuth();
   const { lounge, startLounge } = useLounge();
-  const { savingKeys, addTrackToLibrary } = useAddTrackToLibrary();
+  const libraryAdd = useAddTrackToLibrary();
+  const { isTrackDownloading } = useActiveDownloads();
   const location = useLocation();
   const [trackInfo, setTrackInfo] = useState<PlayerInfoState>(null);
   const [stageOpen, setStageOpen] = useState(false);
@@ -1698,7 +1684,12 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
   }
 
   const meta = buildTrackMeta(currentTrack);
-  const canAddToLibrary = canAddTrackToLibrary(meta, hasPermission("addAlbum"));
+  const downloadAction = buildDownloadAction(
+    meta,
+    hasPermission("addAlbum"),
+    libraryAdd,
+    isTrackDownloading,
+  );
   const startTrackRadio = () =>
     startRadio(radioSeedFor([currentTrack]), {
       label: currentTrack.title || "Track",
@@ -1734,12 +1725,10 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
   const playerMenuItems = buildPlayerMenuItems({
     currentTrack,
     meta,
-    canAddToLibrary,
+    downloadAction,
     canAddToPlaylist: hasPermission("accessPlaylists"),
-    savingKeys,
     onStartRadio: startTrackRadio,
     onShareTrack: shareTrack,
-    onAddToLibrary: () => addTrackToLibrary(meta.savePayload, meta.savePayload.id),
     onViewInfo: () => setTrackInfo({ entry: currentTrack }),
     loungeActive: Boolean(lounge),
     onLoungeAction: handleLoungeMenuAction,
@@ -1790,7 +1779,7 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
           albumLink={meta.albumLink}
           playbackError={playbackError}
           favorite={favorite}
-          savePayload={meta.savePayload}
+          downloadAction={downloadAction}
           isPlaying={isPlaying}
           isStarting={isStarting}
           isLoading={isLoading}
@@ -1850,7 +1839,7 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
         isShuffleEnabled={audio.isShuffleEnabled}
         repeatMode={audio.repeatMode}
         favorite={favorite}
-        savePayload={meta.savePayload}
+        downloadAction={downloadAction}
         playerMenuItems={playerMenuItems}
         artworkNode={
           <PlayerArtwork

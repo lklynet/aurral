@@ -79,24 +79,26 @@ export function usePlaylistCategories() {
   return { categories, browse, madeForYou, shelf, community };
 }
 
-export function usePlaylistClaims() {
+export function useSyncedPlaylistIds() {
   const { user } = useAuth();
-  const { data: claims } = useQuery({
+  const { data: playlists } = useQuery({
     ...playlistStatusQueryOptions(),
     enabled: false,
-    select: (status) =>
-      new Map(
-        status.staticPlaylists.flatMap(({ ownerUserId, importSource }) =>
-          ownerUserId === user?.id && importSource?.syncEnabled && importSource.externalId
-            ? [[`${importSource.provider}:${importSource.externalId}`, "synced"] as const]
-            : [],
-        ),
-      ),
+    select: (status) => status.staticPlaylists,
   });
+  const ids = useMemo(() => {
+    const result = new Map<string, string>();
+    for (const { id, ownerUserId, importSource } of playlists ?? []) {
+      if (ownerUserId === user?.id && importSource?.syncEnabled && importSource.externalId) {
+        result.set(`${importSource.provider}:${importSource.externalId}`, id);
+      }
+    }
+    return result;
+  }, [playlists, user?.id]);
   return useCallback(
-    (playlist: { provider: BrowseProvider; id: string }) =>
-      claims?.get(`${BROWSE_IMPORT_PROVIDERS[playlist.provider]}:${playlist.id}`),
-    [claims],
+    ({ provider, id }: { provider: BrowseProvider; id: string }) =>
+      ids.get(`${BROWSE_IMPORT_PROVIDERS[provider]}:${id}`),
+    [ids],
   );
 }
 

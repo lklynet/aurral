@@ -1,9 +1,19 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vite-plus/test";
 import {
+  discoverGenres,
   readStoredDiscoveryData,
   writeStoredDiscoveryData,
 } from "../../frontend/src/utils/discoverUtils.ts";
+
+test("a genre link selects the matching recommendation once, regardless of casing", () => {
+  assert.deepEqual(discoverGenres(["pop", "rock", "indie rock"], "Rock"), [
+    "Rock",
+    "pop",
+    "indie rock",
+  ]);
+  assert.deepEqual(discoverGenres(["pop"], "Jazz"), ["Jazz", "pop"]);
+});
 
 test("Discover only restores picks saved for the current listener", () => {
   const values = new Map<string, string>();

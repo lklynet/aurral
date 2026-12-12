@@ -194,7 +194,6 @@ function BlockSearch({
                               ? suggestion.artist.id
                               : null
                           }
-                          artistName={suggestion.artist.name}
                           alt=""
                           className="blocklist__image"
                           sizes="1.75rem"
@@ -248,13 +247,7 @@ function BlockedArtistsList({
         return (
           <li className="blocklist__row" key={entry.id || key}>
             <span className="blocklist__thumb">
-              <ArtistImage
-                mbid={mbid}
-                artistName={name}
-                alt=""
-                className="blocklist__image"
-                sizes="2rem"
-              />
+              <ArtistImage mbid={mbid} alt="" className="blocklist__image" sizes="2rem" />
             </span>
             <div className="blocklist__details">
               {mbid ? (

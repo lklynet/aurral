@@ -19,7 +19,7 @@ type AlbumRequestResult = {
 };
 
 export const buildAlbumAddAction = (releaseDate?: string | null) => ({
-  label: isUnreleased(releaseDate) ? "Download when it's out" : "Download album",
+  label: isUnreleased(releaseDate) ? "Download when it's out" : "Add to Library",
   icon: Download,
 });
 
@@ -75,13 +75,13 @@ export const describeAlbumRequestResult = (
   result: AlbumRequestResult | null | undefined,
   title: string | null | undefined,
 ) => {
-  if (!result) return { kind: "success", message: `Added ${title} to your library` };
+  if (!result) return { kind: "success", message: `Added ${title} to your Library` };
   const status = result.status;
   const albumStatus = result.albumStatus?.status;
   if (status === "blocked" || albumStatus === "blocked") {
     return {
       kind: "info",
-      message: `${title} is in your library, but nothing is downloading. Open the album to see why.`,
+      message: `${title} is in your Library, but nothing is downloading. Open the album to see why.`,
     };
   }
   if (albumStatus === "unreleased") {
@@ -96,5 +96,5 @@ export const describeAlbumRequestResult = (
   if (result.triggeredSearch || status === "searching") {
     return { kind: "success", message: `Searching for ${title}` };
   }
-  return { kind: "success", message: `Added ${title} to your library` };
+  return { kind: "success", message: `Added ${title} to your Library` };
 };

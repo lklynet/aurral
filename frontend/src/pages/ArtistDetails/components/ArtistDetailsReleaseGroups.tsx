@@ -2,14 +2,13 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlertCircle, RefreshCw } from "../../../components/icons";
 import { DotLoader } from "../../../components/DotLoader";
-import { SkeletonReleaseCard, SkeletonStatus } from "../../../components/Skeletons";
+import { SkeletonMusicCard, SkeletonStatus } from "../../../components/Skeletons";
 import StatePanel from "../../../components/StatePanel";
 import { useActiveDownloads } from "../../../hooks/useActiveDownloads";
-import { getReleaseGroupLink } from "../../../utils/searchNavigation";
+import { useCatalogPlayback } from "../../../hooks/useCatalogPlayback";
 import {
   getReleaseMetric,
   getPopularReleaseGroups,
-  getReleaseGroupCoverUrl,
   getReleaseTypeLabel,
   type LibraryReleaseGroup,
   type ReleaseGroup,
@@ -19,9 +18,9 @@ import {
   type ArtistDetailsResponse,
 } from "../../../utils/api/endpoints/artists.ts";
 import type { ArtistDetailsLibrary } from "../hooks/useArtistDetailsLibrary";
-import { useArtistReleaseShelf } from "../hooks/useResponsiveReleaseLimit";
+import { useArtistReleaseShelf } from "../../../hooks/useCatalogColumns";
+import { CatalogShelf } from "../../../components/CatalogShelf";
 import RouteLink from "../../../components/RouteLink";
-import { albumPath } from "../../../../../lib/albumPath.ts";
 import { matchesDiscographyTab } from "../releaseFilters.ts";
 import { ArtistReleaseCard } from "./ArtistReleaseCard";
 
@@ -159,6 +158,7 @@ export function ArtistDetailsReleaseGroups({
   artistName: string;
   viewAllLink: { to: string; state?: object };
 }) {
+  const playbackFor = useCatalogPlayback();
   const { isAlbumDownloading } = useActiveDownloads();
   const [selectedViewMode, setViewMode] = useState<ReleaseViewMode | null>(null);
   const [releaseGridRef, previewLimit] = useArtistReleaseShelf();
@@ -244,37 +244,27 @@ export function ArtistDetailsReleaseGroups({
           onRetry={archive.refetch}
         />
       ) : (
-        <div
-          ref={releaseGridRef}
-          className="artist-release-row"
-          style={{ "--artist-release-columns": previewLimit }}
-        >
+        <CatalogShelf ref={releaseGridRef}>
           {archiveMode && archive.isPending && (
-            <SkeletonStatus label="Loading live releases and extras">
-              <div className="artist-release-row">
-                {Array.from({ length: previewLimit }, (_, index) => (
-                  <SkeletonReleaseCard key={index} index={index} />
-                ))}
-              </div>
+            <SkeletonStatus
+              className="artist-shelf-loading"
+              label="Loading live releases and extras"
+            >
+              {Array.from({ length: previewLimit }, (_, index) => (
+                <div key={index} className="artist-discover-shelf-card">
+                  <SkeletonMusicCard kind="album" index={index} />
+                </div>
+              ))}
             </SkeletonStatus>
           )}
           {visibleReleaseGroups.map((releaseGroup) => {
-            const coverUrl = getReleaseGroupCoverUrl(releaseGroup);
             return (
               <ArtistReleaseCard
                 key={releaseGroup.id}
                 releaseGroup={releaseGroup}
-                coverUrl={coverUrl}
+                artist={{ id: artist.id, name: artistName || artist.name || "" }}
+                playbackFor={playbackFor}
                 fallbackCoverUrl={artistCoverImage}
-                link={
-                  releaseGroup.libraryAlbumId
-                    ? { to: albumPath(releaseGroup.libraryAlbumId) }
-                    : getReleaseGroupLink(releaseGroup, {
-                        artistMbid: artist.id,
-                        artistName: artistName || artist.name || "",
-                        coverUrl: coverUrl || artistCoverImage || "",
-                      })
-                }
                 type={
                   archiveMode ? getReleaseTypeLabel(releaseGroup) : releaseGroup["primary-type"]
                 }
@@ -289,7 +279,7 @@ export function ArtistDetailsReleaseGroups({
               />
             );
           })}
-        </div>
+        </CatalogShelf>
       )}
     </section>
   );

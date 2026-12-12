@@ -1,21 +1,16 @@
-import { useState, type MouseEvent } from "react";
+import { useState } from "react";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
 import { apiPathOf, buildAuthenticatedApiUrl } from "../utils/api/core.ts";
 import { normalizeMediaUrl } from "../utils/normalizeMediaUrl";
-import { useArtistPreviewPlayback } from "../hooks/useArtistPreviewPlayback";
 
-import { Music, Play } from "./icons";
-import { DotLoader } from "./DotLoader";
-import Tooltip from "./Tooltip";
+import { Music } from "./icons";
 import ArtworkImage from "./ArtworkImage";
 
 type ArtistImageProps = {
   mbid?: string | number | null;
   src?: string | null;
   alt?: string | null;
-  artistName?: string | null;
   className?: string;
-  enablePreviewPlayback?: boolean;
   isInLibrary?: boolean;
   loading?: "eager" | "lazy";
   thumbnail?: boolean;
@@ -46,52 +41,12 @@ export function imageCandidates({
   return preferArtist ? [...fromArtist, ...fromSrc] : [...fromSrc, ...fromArtist];
 }
 
-function ArtistPreviewButton({
-  mbid,
-  artistName,
-  isInLibrary,
-}: Pick<ArtistImageProps, "mbid" | "artistName" | "isInLibrary">) {
-  const {
-    canPlayArtistPreview: canPlay,
-    isArtistPreviewActive: isActive,
-    isLoadingPreview: isLoading,
-    playArtistPreview,
-  } = useArtistPreviewPlayback({ mbid, artistName });
-  const label = `Play ${artistName || "artist"}${isInLibrary ? "" : " top tracks"}`;
-  const onClick = async (event: MouseEvent<HTMLButtonElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
-    await playArtistPreview();
-  };
-  if (!canPlay) return null;
-  return (
-    <Tooltip content={label}>
-      <button
-        type="button"
-        tabIndex={isLoading ? -1 : undefined}
-        className={`artist-image-preview-button${isActive ? " is-active" : ""}${isLoading ? " is-loading" : ""}`}
-        onClick={onClick}
-        aria-disabled={isLoading}
-        aria-label={label}
-      >
-        {isLoading ? (
-          <DotLoader size="md" label={null} className="artist-image-preview-button__icon" />
-        ) : (
-          <Play className="artist-image-preview-button__icon" />
-        )}
-      </button>
-    </Tooltip>
-  );
-}
-
 const ArtistImage = (props: ArtistImageProps) => {
   const {
     mbid,
     src,
     alt,
-    artistName,
     className = "",
-    enablePreviewPlayback = false,
     isInLibrary = false,
     loading = "lazy",
     thumbnail = true,
@@ -102,15 +57,10 @@ const ArtistImage = (props: ArtistImageProps) => {
     (candidate) => !failed.has(candidate.src),
   );
 
-  const previewButton = enablePreviewPlayback ? (
-    <ArtistPreviewButton mbid={mbid} artistName={artistName} isInLibrary={isInLibrary} />
-  ) : null;
-
   if (!current) {
     return (
       <div className={`artist-image-placeholder ${className}`}>
         <Music className="artist-image-icon" />
-        {previewButton}
       </div>
     );
   }
@@ -123,13 +73,12 @@ const ArtistImage = (props: ArtistImageProps) => {
         srcSet={current.srcSet}
         thumbnail={thumbnail}
         sizes={sizes}
-        alt={alt || "Artist cover"}
+        alt={alt ?? "Artist cover"}
         className="artist-image-media"
         onError={() => setFailed((previous) => new Set(previous).add(current.src))}
         loading={loading}
         decoding="async"
       />
-      {previewButton}
     </div>
   );
 };

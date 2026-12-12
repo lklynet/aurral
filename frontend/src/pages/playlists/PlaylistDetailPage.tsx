@@ -1,5 +1,5 @@
 import { usePlaylistArtwork } from "../../hooks/usePlaylistArtwork.ts";
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import {
@@ -54,13 +54,12 @@ import { joinMeta, PlaylistTrackCount } from "./components/PlaylistTrackCount.ts
 import { usePlaylistTrackPlayback } from "./components/playlistTrackComponents.tsx";
 import {
   SYNC_INTERVAL_OPTIONS,
-  formatTrackTotal,
   getImportedProviderLabel,
   choiceMenuItem,
+  formatTrackTotal,
   optionMenuItem,
   usePlaylistTracks,
 } from "./playlistPageUtils";
-import { countAvailableTracks } from "../../utils/trackAvailability.ts";
 import { usePlaylistStatus } from "./usePlaylistStatus";
 import { usePublicPlaylist } from "./usePublicPlaylist.tsx";
 import { useHiddenPlaylistTracks } from "../../contexts/PlaylistBulkActions.ts";
@@ -482,7 +481,7 @@ function PlaylistDetailModals({
             body={
               deleteTracks
                 ? "Removes this playlist and deletes tracks downloaded for it. Tracks already in your Library, starred, or in other playlists stay."
-                : "Its tracks stay in your Library."
+                : "Your music will stay in your Library."
             }
             confirmLabel="Delete playlist"
             busyLabel="Deleting…"
@@ -500,13 +499,7 @@ function PlaylistDetailModals({
                     disabled={deleting}
                     className="artist-checkbox"
                   />
-                  <div>
-                    <span className="artist-card-title">Also delete downloaded tracks</span>
-                    <p className="artist-modal__subcopy">
-                      Removes files downloaded for this playlist that aren&apos;t starred or in
-                      other playlists.
-                    </p>
-                  </div>
+                  <span>Also delete tracks downloaded for this playlist</span>
                 </label>
               </div>
             ) : null}
@@ -521,7 +514,7 @@ function buildPlaylistMetaNode(params: {
   playlist: StaticPlaylist;
   owner: string | null;
   isPublic: boolean;
-  trackLabel: ReturnType<typeof formatTrackTotal> | ReturnType<typeof PlaylistTrackCount>;
+  trackLabel: ReactNode;
   sourceSummary: string | null;
   onOpenMembers: () => void;
 }) {
@@ -572,24 +565,6 @@ function PlaylistSyncCorner({
       {syncing ? <DotLoader size="sm" label={null} /> : <RefreshCw aria-hidden="true" />}
     </TooltipButton>
   );
-}
-
-function resolveTrackLabel(params: {
-  showTrackAvailability: boolean;
-  loading: boolean;
-  error: string;
-  tracks: ReturnType<typeof usePlaylistTracks>["tracks"];
-  totalTracks: number;
-}) {
-  if (params.showTrackAvailability && !params.loading && !params.error) {
-    return (
-      <PlaylistTrackCount
-        available={countAvailableTracks(params.tracks)}
-        total={params.totalTracks}
-      />
-    );
-  }
-  return formatTrackTotal(params.totalTracks);
 }
 
 function buildDetailActionMenuItems(params: {
@@ -700,13 +675,11 @@ function PlaylistDetail({ playlist, stats, staticPlaylists, fetchStatus }: Playl
     getStaticPlaylistTrackCount(playlist, stats, savedTracks.length) -
       (savedTracks.length - tracks.length),
   );
-  const trackLabel = resolveTrackLabel({
-    showTrackAvailability,
-    loading,
-    error,
-    tracks,
-    totalTracks,
-  });
+  const trackLabel = tracks.length ? (
+    <PlaylistTrackCount counts={playback.counts} />
+  ) : (
+    formatTrackTotal(totalTracks)
+  );
   const owner = playlist.ownerUsername || user?.username || null;
   const publicPlaylist = usePublicPlaylist(playlist, () => setEditOpen(true));
   const currentUserId = user?.id ?? null;
@@ -890,7 +863,7 @@ function PlaylistDetail({ playlist, stats, staticPlaylists, fetchStatus }: Playl
     onUpdateRecordHistory: (enabled) => void updateRecordHistory(enabled),
     onUpdateTrackAvailability: (enabled) => void updateTrackAvailability(enabled),
     onOpenDelete: () => {
-      setDeleteTracks(importMeta.isSynced && canDeleteTracks && totalTracks > 0);
+      setDeleteTracks(false);
       setConfirmDelete(true);
     },
     onOpenLeave: () => setConfirmLeave(true),
@@ -930,6 +903,7 @@ function PlaylistDetail({ playlist, stats, staticPlaylists, fetchStatus }: Playl
           <>
             <CollectionPlayButtons
               label={playlist.name}
+              previewOnly={playback.previewOnly}
               disabled={playback.disabled}
               isPlaying={playback.isListPlaying}
               isShuffleEnabled={playback.isShuffleEnabled}
@@ -943,7 +917,7 @@ function PlaylistDetail({ playlist, stats, staticPlaylists, fetchStatus }: Playl
                 ...playback.queueMenuItems,
                 {
                   id: "share",
-                  label: "Share playlist",
+                  label: "Share",
                   icon: Share,
                   separatorBefore: true,
                   onSelect: () =>

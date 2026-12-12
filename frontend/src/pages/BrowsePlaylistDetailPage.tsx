@@ -1,10 +1,10 @@
-import { SAVE_COPY, useBrowsePlaylistAdd } from "./useBrowsePlaylistAdd";
+import { PlaylistSyncAction, type LoadedBrowsePlaylist } from "./PlaylistSync";
 import { CatalogFavoriteButton } from "../components/CatalogFavoriteButton";
 import { useMemo, useState } from "react";
 import type { AriaRole, ReactNode } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Check, ListMusic, Plus } from "../components/icons";
+import { ListMusic } from "../components/icons";
 import { useAuth } from "../contexts/AuthContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { asApiError, resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
@@ -16,28 +16,31 @@ import {
   CollectionPlayButtons,
 } from "../components/CollectionHeader";
 import { LibraryItemMenu } from "../components/LibraryItemMenu";
-import TooltipButton from "../components/TooltipButton";
-import Tooltip from "../components/Tooltip";
-import RouteLink from "../components/RouteLink";
 import {
   SkeletonCollectionHeader,
   SkeletonCollectionTracks,
   SkeletonStatus,
 } from "../components/Skeletons";
-import { DotLoader } from "../components/DotLoader";
 import {
   PlaylistTracksPanel,
   usePlaylistTrackPlayback,
 } from "./playlists/components/playlistTrackComponents.tsx";
 import { formatTrackTotal } from "./playlists/playlistPageUtils";
+import { PlaylistTrackCount } from "./playlists/components/PlaylistTrackCount";
 import { getApiErrorMessage } from "../utils/api/errors.ts";
-import { playlistPath } from "../navigation/playlistPaths";
 import { albumPath } from "../../../lib/albumPath.ts";
 import { readRouteSeed } from "../navigation/routeSeed.ts";
 import { resolveAlbumPath, resolveArtistPath } from "../navigation/resolveLinks.ts";
 import { useTrackSaveActions } from "../hooks/useTrackSaveActions";
 import { mapPreviewTracks, type PreviewTrack } from "./deezerPreviewTracks.ts";
 import { CuratorLink } from "./DiscoverPlaylistSection";
+
+const unavailable = {
+  deezer: "Deezer no longer has this playlist.",
+  discovery: "This playlist was replaced by a newer one.",
+  mix: "This mix was replaced by a newer one.",
+  community: "This playlist is no longer public.",
+} satisfies Record<BrowseProvider, string>;
 
 export default function BrowsePlaylistDetailPage() {
   const { provider, playlistId } = useParams();
@@ -136,64 +139,25 @@ function BrowsePlaylistMeta({
   provider,
   curator,
   trackTotal,
+  counts,
 }: {
   provider: BrowseProvider;
   curator: string | null | undefined;
   trackTotal: number;
+  counts?: ReturnType<typeof usePlaylistTrackPlayback>["counts"];
 }) {
-  const totalText = Number.isFinite(trackTotal) ? formatTrackTotal(trackTotal) : null;
+  let totalText: ReactNode = null;
+  if (counts) totalText = <PlaylistTrackCount counts={counts} />;
+  else if (Number.isFinite(trackTotal)) totalText = formatTrackTotal(trackTotal);
   if (provider === "community" && curator) {
     return (
       <>
         By <CuratorLink curator={curator} />
-        {totalText ? ` · ${totalText}` : null}
+        {totalText ? <> · {totalText}</> : null}
       </>
     );
   }
   return totalText;
-}
-
-function BrowsePlaylistAddAction({
-  canAdd,
-  libraryPlaylistId,
-  addLabel,
-  ready,
-  adding,
-  onAdd,
-}: {
-  canAdd: boolean;
-  libraryPlaylistId: string | null;
-  addLabel: string;
-  ready: boolean;
-  adding: boolean;
-  onAdd: () => void;
-}) {
-  if (!canAdd) return null;
-  if (libraryPlaylistId) {
-    return (
-      <Tooltip content={addLabel}>
-        <RouteLink
-          to={playlistPath(libraryPlaylistId)}
-          state={{ created: true }}
-          className="native-library-favorite is-active"
-          aria-label={addLabel}
-        >
-          <Check aria-hidden="true" />
-        </RouteLink>
-      </Tooltip>
-    );
-  }
-  return (
-    <TooltipButton
-      className="native-library-favorite"
-      onClick={onAdd}
-      disabled={!ready || adding}
-      label={addLabel}
-      aria-label={addLabel}
-    >
-      {adding ? <DotLoader size="sm" label={null} /> : <Plus aria-hidden="true" />}
-    </TooltipButton>
-  );
 }
 
 function BrowsePlaylistCover({
@@ -215,10 +179,6 @@ function BrowsePlaylistCover({
   return <img src={artworkUrl ?? undefined} alt="" loading="eager" onError={onError} />;
 }
 
-type LoadedBrowsePlaylist = NonNullable<
-  Awaited<ReturnType<NonNullable<ReturnType<typeof browsePlaylistQueryOptions>["queryFn"]>>>
->;
-
 function resolveShownPlaylistMeta(
   shown: LoadedBrowsePlaylist | NonNullable<ReturnType<typeof readRouteSeed>>,
   ready: boolean,
@@ -233,53 +193,6 @@ function resolveShownPlaylistMeta(
   return { trackTotal, subtitle, curator, titleLabel };
 }
 
-function BrowsePlaylistHeaderActions({
-  favorite,
-  titleLabel,
-  ready,
-  playback,
-  canAdd,
-  libraryPlaylistId,
-  addLabel,
-  adding,
-  onAdd,
-}: {
-  favorite: ReactNode;
-  titleLabel: string;
-  ready: boolean;
-  playback: ReturnType<typeof usePlaylistTrackPlayback>;
-  canAdd: boolean;
-  libraryPlaylistId: string | null;
-  addLabel: string;
-  adding: boolean;
-  onAdd: () => void;
-}) {
-  return (
-    <>
-      <CollectionPlayButtons
-        label={titleLabel}
-        disabled={!ready || playback.disabled}
-        isPlaying={playback.isListPlaying}
-        isShuffleEnabled={playback.isShuffleEnabled}
-        onPlay={playback.handlePlayAll}
-        onShuffle={playback.handleShufflePlay}
-      />
-      {favorite}
-      <BrowsePlaylistAddAction
-        canAdd={canAdd}
-        libraryPlaylistId={libraryPlaylistId}
-        addLabel={addLabel}
-        ready={ready}
-        adding={adding}
-        onAdd={onAdd}
-      />
-      {ready ? (
-        <LibraryItemMenu label={titleLabel} contextMenu={false} items={playback.queueMenuItems} />
-      ) : null}
-    </>
-  );
-}
-
 function BrowsePlaylistLoadedContent({
   provider,
   playlist,
@@ -288,13 +201,8 @@ function BrowsePlaylistLoadedContent({
   playbackSource,
   playback,
   trackSaveActions,
-  canAdd,
-  savedPlaylistId,
-  copy,
-  adding,
   failedArtwork,
   onArtworkError,
-  onAdd,
   onOpenLink,
 }: {
   provider: BrowseProvider;
@@ -304,18 +212,11 @@ function BrowsePlaylistLoadedContent({
   playbackSource: { type: string; id: string; label: string; recordHistory: boolean };
   playback: ReturnType<typeof usePlaylistTrackPlayback>;
   trackSaveActions: ReturnType<typeof useTrackSaveActions>;
-  canAdd: boolean;
-  savedPlaylistId: string | null;
-  copy: (typeof SAVE_COPY)[BrowseProvider];
-  adding: boolean;
   failedArtwork: boolean;
   onArtworkError: () => void;
-  onAdd: () => void;
   onOpenLink: (link: { to: string; state?: unknown } | null) => void;
 }) {
   const ready = Boolean(playlist);
-  const libraryPlaylistId = playlist?.libraryPlaylistId ?? savedPlaylistId;
-  const addLabel = libraryPlaylistId ? copy.open : copy.add;
   const artworkUrl = resolveAuthenticatedApiAssetUrl(shown.artworkUrl) || null;
   const showArtwork = Boolean(artworkUrl) && !failedArtwork;
   const { trackTotal, subtitle, curator, titleLabel } = resolveShownPlaylistMeta(
@@ -336,11 +237,27 @@ function BrowsePlaylistLoadedContent({
         }
         title={shown.name}
         subtitle={subtitle}
-        meta={<BrowsePlaylistMeta provider={provider} curator={curator} trackTotal={trackTotal} />}
+        meta={
+          <BrowsePlaylistMeta
+            provider={provider}
+            curator={curator}
+            trackTotal={trackTotal}
+            counts={ready ? playback.counts : undefined}
+          />
+        }
         actions={
-          <BrowsePlaylistHeaderActions
-            favorite={
-              ready && (
+          <>
+            <CollectionPlayButtons
+              label={titleLabel}
+              previewOnly={playback.previewOnly}
+              disabled={!ready || playback.disabled}
+              isPlaying={playback.isListPlaying}
+              isShuffleEnabled={playback.isShuffleEnabled}
+              onPlay={playback.handlePlayAll}
+              onShuffle={playback.handleShufflePlay}
+            />
+            {playlist ? (
+              <>
                 <CatalogFavoriteButton
                   item={{
                     kind: "playlist",
@@ -350,17 +267,19 @@ function BrowsePlaylistLoadedContent({
                     artworkUrl: shown.artworkUrl,
                   }}
                 />
-              )
-            }
-            titleLabel={titleLabel}
-            ready={ready}
-            playback={playback}
-            canAdd={canAdd}
-            libraryPlaylistId={libraryPlaylistId}
-            addLabel={addLabel}
-            adding={adding}
-            onAdd={onAdd}
-          />
+                <PlaylistSyncAction
+                  provider={provider}
+                  playlistId={playbackSource.id}
+                  playlist={playlist}
+                />
+                <LibraryItemMenu
+                  label={titleLabel}
+                  contextMenu={false}
+                  items={playback.queueMenuItems}
+                />
+              </>
+            ) : null}
+          </>
         }
       />
       {playlist ? (
@@ -403,8 +322,7 @@ function BrowsePlaylistDetail({
   provider: BrowseProvider;
   playlistId: string;
 }) {
-  const copy = SAVE_COPY[provider];
-  const { user, hasPermission } = useAuth();
+  const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [failedArtwork, setFailedArtwork] = useState(false);
@@ -429,13 +347,6 @@ function BrowsePlaylistDetail({
   );
   const playback = usePlaylistTrackPlayback({ tracks, playbackSource });
   const trackSaveActions = useTrackSaveActions();
-  const { adding, savedPlaylistId, handleAdd } = useBrowsePlaylistAdd({
-    provider,
-    playlistId,
-    queryKey: playlistQueryOptions.queryKey,
-    copy,
-  });
-
   const openLink = (link: { to: string; state?: unknown } | null) => {
     if (link) navigate(link.to, link.state ? { state: link.state } : undefined);
   };
@@ -455,7 +366,7 @@ function BrowsePlaylistDetail({
     return (
       <BrowsePlaylistErrorView
         error={error}
-        unavailableCopy={copy.unavailable}
+        unavailableCopy={unavailable[provider]}
         onRetry={() => void refetch()}
       />
     );
@@ -470,13 +381,8 @@ function BrowsePlaylistDetail({
       playbackSource={playbackSource}
       playback={playback}
       trackSaveActions={trackSaveActions}
-      canAdd={hasPermission("accessPlaylists")}
-      savedPlaylistId={savedPlaylistId}
-      copy={copy}
-      adding={adding}
       failedArtwork={failedArtwork}
       onArtworkError={() => setFailedArtwork(true)}
-      onAdd={() => void handleAdd()}
       onOpenLink={openLink}
     />
   );

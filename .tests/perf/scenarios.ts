@@ -112,6 +112,12 @@ export const scenarios: Scenario[] = [
   },
   { name: "search", requests: () => ["/api/search/library?q=perf%20track%20001&limit=20"] },
   {
+    name: "track favorites",
+    requests: ({ trackId }) => [
+      `/api/library/favorites/tracks?ids=${trackId},${trackId + 1},${trackId + 2}`,
+    ],
+  },
+  {
     name: "missing track Library file search",
     requests: ({ missingTrackJobId }) => [
       `/api/playlists/jobs/${encodeURIComponent(missingTrackJobId)}/library-files?q=perf%20track%20001`,

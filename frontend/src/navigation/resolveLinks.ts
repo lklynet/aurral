@@ -99,15 +99,20 @@ function buildCatalogLinkQuery(kind: string, params: URLSearchParams) {
   };
 }
 
+export function resolveCatalogIds(
+  query: ReturnType<typeof buildCatalogLinkQuery>["query"],
+  signal?: AbortSignal,
+) {
+  return parseResponse(discoveryClient.playlists.links.$get({ query }, { init: { signal } }));
+}
+
 async function resolveCatalog(
   kind: string,
   params: URLSearchParams,
   signal: AbortSignal | undefined,
 ) {
   const { artistName, albumName, query } = buildCatalogLinkQuery(kind, params);
-  const { artistMbid, albumMbid } = await parseResponse(
-    discoveryClient.playlists.links.$get({ query }, { init: { signal } }),
-  );
+  const { artistMbid, albumMbid } = await resolveCatalogIds(query, signal);
   if (!artistMbid) throw notFound(`Couldn't find ${artistName} in MusicBrainz`);
   if (kind === "album" && albumMbid) {
     return releaseTarget(artistMbid, albumMbid, artistName, albumName);

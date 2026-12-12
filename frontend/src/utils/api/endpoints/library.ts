@@ -383,6 +383,15 @@ export const libraryFavoritesQueryOptions = queryOptions({
   staleTime: 30_000,
 });
 
+export const trackFavoritesQuery = (userId: number | undefined, ids: string) =>
+  queryOptions({
+    queryKey: [...queryKeys.trackFavorites, userId, ids],
+    enabled: userId != null && userId > 0 && ids.length > 0,
+    staleTime: 30_000,
+    queryFn: ({ signal }) =>
+      parseResponse(libraryClient.favorites.tracks.$get({ query: { ids } }, { init: { signal } })),
+  });
+
 export const libraryArtistPlaysQueryOptions = (artistId: string) =>
   queryOptions({
     queryKey: queryKeys.libraryArtistPlays(artistId),
@@ -434,6 +443,7 @@ const writeLibraryFavorites = <T>(send: () => Promise<T>): Promise<T> => {
   const write = libraryFavoritesWrite.then(async () => {
     try {
       const data = await send();
+      void queryClient.invalidateQueries({ queryKey: queryKeys.trackFavorites });
       void queryClient.invalidateQueries({ queryKey: queryKeys.catalogFavorites });
       void queryClient.invalidateQueries({
         queryKey: queryKeys.libraryView({ section: "favorites" }),
@@ -556,7 +566,7 @@ const writeLibraryLookupCache = (lookup: ArtistsInLibrary) => {
   });
 };
 
-export const LIBRARY_LOOKUP_BATCH_SIZE = 100;
+const LIBRARY_LOOKUP_BATCH_SIZE = 100;
 
 export const libraryLookupBatchQuery = (mbids: string[] | null | undefined) => {
   const ids = [...new Set((Array.isArray(mbids) ? mbids : []).filter(Boolean))].sort();
@@ -582,19 +592,19 @@ export const libraryLookupBatchQuery = (mbids: string[] | null | undefined) => {
   };
 };
 
-export const lookupArtistsInLibraryBatch = async (
-  mbids: string[] | null | undefined,
-): Promise<ArtistsInLibrary> => {
-  if (!Array.isArray(mbids) || !mbids.some(Boolean)) return {};
-  return queryClient.fetchQuery(libraryLookupBatchQuery(mbids));
-};
-
 const fetchAlbumsInLibrary = (mbids: string[], signal: AbortSignal | undefined) =>
   parseResponse(
     libraryMiscClient.albums.lookup.batch.$post({ json: { mbids } }, { init: { signal } }),
   );
 
 type AlbumsInLibrary = Awaited<ReturnType<typeof fetchAlbumsInLibrary>>;
+
+export const libraryAlbumLookupQuery = (ids: string[]) =>
+  queryOptions({
+    queryKey: queryKeys.libraryAlbumLookup(ids),
+    queryFn: ({ signal }) => fetchAlbumsInLibrary(ids, signal),
+    staleTime: 15_000,
+  });
 
 export const lookupAlbumsInLibraryBatch = (
   mbids: (string | null | undefined)[] | null | undefined,
@@ -605,11 +615,7 @@ export const lookupAlbumsInLibraryBatch = (
   ].sort();
   if (!ids.length) return Promise.resolve<AlbumsInLibrary>({});
   if (bypassCache) return fetchAlbumsInLibrary(ids, signal);
-  return queryClient.fetchQuery({
-    queryKey: queryKeys.libraryAlbumLookup(ids),
-    queryFn: ({ signal: querySignal }) => fetchAlbumsInLibrary(ids, querySignal),
-    staleTime: 15_000,
-  });
+  return queryClient.fetchQuery(libraryAlbumLookupQuery(ids));
 };
 
 export const refreshActiveDownloads = () =>

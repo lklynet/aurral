@@ -2,7 +2,8 @@ import type { MouseEvent as ReactMouseEvent, ReactNode, RefObject } from "react"
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, Plus, Trash2 } from "./icons";
+import { trackAddLabel } from "../utils/trackDownloadLabel";
+import { ChevronRight, Download, Plus, Trash2 } from "./icons";
 import type { IconComponent } from "./icons";
 import AddActionButton from "./AddActionButton";
 import { useActiveDownloads } from "../hooks/useActiveDownloads";
@@ -431,7 +432,7 @@ function resolveKebabTriggerLabel(
   if (hasQueueItems) {
     return hasLibraryAction ? "Add to queue, library, or playlist" : "Add to queue or playlist";
   }
-  return hasLibraryAction ? "Add to library or playlist" : triggerLabel;
+  return hasLibraryAction ? "Add to Library or playlist" : triggerLabel;
 }
 
 function TrackPlaylistMenuTrigger({
@@ -583,9 +584,9 @@ function TrackPlaylistKebabPanel({
             {downloading ? (
               <DotLoader size="xs" label={null} />
             ) : (
-              <Plus className="artist-icon-sm" />
+              <Download className="artist-icon-sm" />
             )}
-            {downloading ? "Downloading…" : "Add to library"}
+            {trackAddLabel(downloading, librarySaving)}
           </span>
         </button>
       ) : null}

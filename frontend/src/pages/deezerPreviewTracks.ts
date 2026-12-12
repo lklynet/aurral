@@ -46,13 +46,13 @@ function resolvePreviewMbids(track: DeezerPreviewTrack, owned: OwnedTrack | null
   };
 }
 
-function resolvePreviewText(track: DeezerPreviewTrack, owned: OwnedTrack | null) {
+function resolvePreviewText(track: DeezerPreviewTrack) {
   return {
     artistName: track.artistName || "Unknown Artist",
     trackName: track.trackName || "Unknown Track",
     albumName: track.albumName || null,
     durationMs: track.durationMs || null,
-    reason: track.reason || (owned ? "In your Library" : "Preview"),
+    reason: track.reason || null,
     deezerAlbumId: track.deezerAlbumId || null,
   };
 }
@@ -68,7 +68,7 @@ function mapSinglePreviewTrack(
   if (libraryId !== null) ownedIds.add(libraryId);
   return {
     id: libraryId === null ? `deezer-${sourceId}-${index}` : String(libraryId),
-    ...resolvePreviewText(track, owned),
+    ...resolvePreviewText(track),
     status: "done" as const,
     isPreview: !owned,
     libraryOwned: Boolean(owned),

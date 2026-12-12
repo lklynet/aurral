@@ -1,36 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
-import { useNavigate } from "react-router";
-import ArtworkImage from "../../components/ArtworkImage";
 import { DotLoader } from "../../components/DotLoader";
-import {
-  AlertCircle,
-  Download,
-  ListEnd,
-  ListStart,
-  Music,
-  Pause,
-  Play,
-  RefreshCw,
-  User,
-} from "../../components/icons";
-import {
-  groupMenuItems,
-  LibraryItemMenu,
-  type LibraryMenuItem,
-} from "../../components/LibraryItemMenu";
-import PreviewChip from "../../components/PreviewChip";
+import { AlertCircle, RefreshCw } from "../../components/icons";
 import RouteLink from "../../components/RouteLink";
-import { SkeletonStatus } from "../../components/Skeletons";
-import Tooltip from "../../components/Tooltip";
+import { SkeletonStatus, SkeletonTrackList } from "../../components/Skeletons";
+import { TrackList } from "../../components/TrackList";
+import { songLinks, useSongMenu } from "../../components/TrackActions";
+import { formatDuration } from "../library/libraryShared";
 import { useAudioQueue } from "../../contexts/audioQueueContext";
-import { useAuth } from "../../contexts/AuthContext";
 import { useToast } from "../../contexts/ToastContext";
-import { resolveAlbumPath, resolveArtistPath } from "../../navigation/resolveLinks.ts";
-import { albumPath } from "../../../../lib/albumPath.ts";
 import { staticPlaylistsClient } from "../../utils/api/clients/staticPlaylists.ts";
-import { downloadTrackToLibrary } from "../../utils/api/endpoints/library.ts";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
 import { normalizePlaylistQueueTrack } from "../../utils/audioQueue";
 import type { StaticPlaylist } from "../../utils/playlistStats.ts";
@@ -46,326 +26,15 @@ const sharedPlaylist = staticPlaylistsClient["static-playlists"][":playlistId"];
 const trackKeyOf = (track: Pick<PreviewTrack, "artistName" | "trackName">) =>
   `${track.artistName.trim().toLowerCase()}\u0001${track.trackName.trim().toLowerCase()}`;
 
-function getArtistLink(track: PreviewTrack) {
-  if (track.artistMbid) {
-    return {
-      to: `/artist/${encodeURIComponent(track.artistMbid)}`,
-      state: { artistName: track.artistName },
-    };
-  }
-  const to = resolveArtistPath({ name: track.artistName });
-  return to ? { to } : null;
-}
-
-function getAlbumLink(track: PreviewTrack) {
-  if (track.albumMbid) {
-    return {
-      to: albumPath(track.albumMbid),
-      state: {
-        ...(track.artistMbid && { artistMbid: track.artistMbid }),
-        artistName: track.artistName,
-        focusReleaseGroup: { id: track.albumMbid, title: track.albumName || "" },
-      },
-    };
-  }
-  const to = resolveAlbumPath({
-    artistName: track.artistName,
-    albumName: track.albumName,
-    deezerAlbumId: track.deezerAlbumId,
-    trackName: track.trackName,
-  });
-  return to ? { to } : null;
-}
-
-function RecommendedCover({
-  track,
-  active,
-  playing,
-  onPlay,
-}: {
-  track: PreviewTrack;
-  active: boolean;
-  playing: boolean;
-  onPlay: () => void;
-}) {
-  const [failed, setFailed] = useState(false);
-  const canPlay = Boolean(track.streamUrl);
-  const playLabel = active && playing ? `Pause ${track.trackName}` : `Play ${track.trackName}`;
-
-  return (
-    <div className={`playlist-recommended__cover${active ? " is-active" : ""}`}>
-      {track.artworkUrl && !failed ? (
-        <ArtworkImage
-          src={track.artworkUrl}
-          alt=""
-          sizes="40px"
-          className="playlist-recommended__cover-img"
-          onError={() => setFailed(true)}
-        />
-      ) : (
-        <div className="playlist-recommended__cover-fallback" aria-hidden="true">
-          <Music className="artist-icon-sm" />
-        </div>
-      )}
-      {canPlay ? (
-        <button
-          type="button"
-          className="playlist-recommended__play"
-          aria-label={playLabel}
-          onClick={onPlay}
-        >
-          {active && playing ? (
-            <Pause className="artist-icon-sm" aria-hidden="true" />
-          ) : (
-            <Play className="artist-icon-sm" aria-hidden="true" />
-          )}
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
-function RecommendedAlbumCell({
-  albumName,
-  albumLink,
-}: {
-  albumName: string | null;
-  albumLink: ReturnType<typeof getAlbumLink>;
-}) {
-  if (!albumName) return <div className="playlist-recommended__album" />;
-  return (
-    <div className="playlist-recommended__album">
-      {albumLink ? (
-        <RouteLink to={albumLink.to} state={albumLink.state} className="playlist-recommended__link">
-          {albumName}
-        </RouteLink>
-      ) : (
-        albumName
-      )}
-    </div>
-  );
-}
-
-function RecommendedBody({
-  loading,
-  error,
-  visibleTracks,
-  currentTrackId,
-  isPlaying,
-  addingKey,
-  canDownload,
-  onRetry,
-  onPlay,
-  onQueueNext,
-  onAddToQueue,
-  onAdd,
-  onDownload,
-}: {
-  loading: boolean;
-  error: boolean;
-  visibleTracks: PreviewTrack[];
-  currentTrackId: string | number | null | undefined;
-  isPlaying: boolean;
-  addingKey: string | null;
-  canDownload: boolean;
-  onRetry: () => void;
-  onPlay: (track: PreviewTrack) => void;
-  onQueueNext: (track: PreviewTrack) => void;
-  onAddToQueue: (track: PreviewTrack) => void;
-  onAdd: (track: PreviewTrack) => void;
-  onDownload: (track: PreviewTrack) => void;
-}) {
-  if (loading) return <RecommendedSkeleton />;
-  if (error) {
-    return (
-      <div className="playlist-recommended__error" role="alert">
-        <AlertCircle className="artist-icon-sm" aria-hidden="true" />
-        <span>Couldn&apos;t load recommendations.</span>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onRetry}>
-          Try again
-        </button>
-      </div>
+function recommendedTrackText(track: PreviewTrack) {
+  const { albumLink, artistLink } = songLinks(track);
+  const subtitle =
+    albumLink && artistLink ? (
+      <RouteLink {...artistLink}>{track.artistName}</RouteLink>
+    ) : (
+      track.artistName
     );
-  }
-  return (
-    <div className="playlist-recommended__list">
-      {visibleTracks.map((track) => {
-        const key = trackKeyOf(track);
-        const active = currentTrackId === track.id;
-        return (
-          <RecommendedRow
-            key={track.id}
-            track={track}
-            active={active}
-            playing={active && isPlaying}
-            adding={addingKey === key}
-            canDownload={canDownload}
-            onPlay={() => onPlay(track)}
-            onQueueNext={() => onQueueNext(track)}
-            onAddToQueue={() => onAddToQueue(track)}
-            onAdd={() => onAdd(track)}
-            onDownload={() => onDownload(track)}
-          />
-        );
-      })}
-    </div>
-  );
-}
-
-function RecommendedRow({
-  track,
-  active,
-  playing,
-  adding,
-  canDownload,
-  onPlay,
-  onQueueNext,
-  onAddToQueue,
-  onAdd,
-  onDownload,
-}: {
-  track: PreviewTrack;
-  active: boolean;
-  playing: boolean;
-  adding: boolean;
-  canDownload: boolean;
-  onPlay: () => void;
-  onQueueNext: () => void;
-  onAddToQueue: () => void;
-  onAdd: () => void;
-  onDownload: () => void;
-}) {
-  const navigate = useNavigate();
-  const artistLink = getArtistLink(track);
-  const albumLink = getAlbumLink(track);
-
-  const menuItems = useMemo(
-    (): LibraryMenuItem[] =>
-      groupMenuItems(
-        track.streamUrl
-          ? [
-              {
-                id: "play-next",
-                label: "Play next",
-                icon: ListStart,
-                onSelect: onQueueNext,
-              },
-              {
-                id: "add-to-queue",
-                label: "Add to queue",
-                icon: ListEnd,
-                onSelect: onAddToQueue,
-              },
-            ]
-          : [],
-        [
-          !track.libraryOwned && canDownload
-            ? {
-                id: "download",
-                label: "Add to library",
-                icon: Download,
-                onSelect: onDownload,
-              }
-            : null,
-          artistLink
-            ? {
-                id: "artist",
-                label: "Go to artist",
-                icon: User,
-                onSelect: () =>
-                  navigate(
-                    artistLink.to,
-                    artistLink.state ? { state: artistLink.state } : undefined,
-                  ),
-              }
-            : null,
-          albumLink
-            ? {
-                id: "album",
-                label: "Go to album",
-                icon: Music,
-                onSelect: () =>
-                  navigate(albumLink.to, albumLink.state ? { state: albumLink.state } : undefined),
-              }
-            : null,
-        ],
-      ),
-    [
-      albumLink,
-      artistLink,
-      canDownload,
-      navigate,
-      onAddToQueue,
-      onDownload,
-      onQueueNext,
-      track.libraryOwned,
-      track.streamUrl,
-    ],
-  );
-
-  return (
-    <div
-      className={`playlist-recommended__row${active ? " is-active" : ""}`}
-      data-library-menu-target
-    >
-      <RecommendedCover track={track} active={active} playing={playing} onPlay={onPlay} />
-      <div className="playlist-recommended__main">
-        <div className="playlist-recommended__title">{track.trackName}</div>
-        <div className="playlist-recommended__subline">
-          {track.libraryOwned ? (
-            <Tooltip content="In your Library">
-              <span className="playlist-recommended__library-dot" aria-label="In your Library" />
-            </Tooltip>
-          ) : (
-            <PreviewChip />
-          )}
-          {artistLink ? (
-            <RouteLink
-              to={artistLink.to}
-              state={artistLink.state}
-              className="playlist-recommended__link"
-            >
-              {track.artistName}
-            </RouteLink>
-          ) : (
-            <span className="playlist-recommended__artist">{track.artistName}</span>
-          )}
-        </div>
-      </div>
-      <RecommendedAlbumCell albumName={track.albumName} albumLink={albumLink} />
-      <div className="playlist-recommended__actions">
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          disabled={adding}
-          onClick={onAdd}
-        >
-          {adding ? <DotLoader size="sm" label={null} /> : "Add"}
-        </button>
-        {menuItems.length > 0 ? (
-          <LibraryItemMenu label={track.trackName} items={menuItems} />
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-function RecommendedSkeleton() {
-  return (
-    <SkeletonStatus label="Loading recommendations" className="playlist-recommended__skeletons">
-      {Array.from({ length: VISIBLE_COUNT }, (_, index) => (
-        <div key={index} className="playlist-recommended__skeleton-row">
-          <div className="skeleton playlist-recommended__skeleton-cover" />
-          <div className="playlist-recommended__skeleton-text">
-            <div className="skeleton playlist-recommended__skeleton-title" />
-            <div className="skeleton playlist-recommended__skeleton-artist" />
-          </div>
-          <div className="skeleton playlist-recommended__skeleton-album" />
-          <div className="skeleton playlist-recommended__skeleton-btn" />
-        </div>
-      ))}
-    </SkeletonStatus>
-  );
+  return { titleLink: albumLink, subtitle };
 }
 
 function sliceVisibleTracks(tracks: PreviewTrack[], offset: number) {
@@ -420,10 +89,9 @@ export function PlaylistRecommendedSection({
   const [windowOffset, setWindowOffset] = useState(0);
   const [addedKeys, setAddedKeys] = useState<Set<string>>(() => new Set());
   const [addingKey, setAddingKey] = useState<string | null>(null);
-  const { hasPermission } = useAuth();
+  const songMenu = useSongMenu([playlist.id]);
   const { showSuccess, showError } = useToast();
-  const { currentTrack, isPlaying, playTrack, togglePlayPause, queueNext, addToQueue } =
-    useAudioQueue();
+  const { currentTrack, isPlaying, playTrack, togglePlayPause } = useAudioQueue();
 
   const query = useQuery({
     queryKey: ["playlist-recommendations", playlist.id, refreshCount],
@@ -541,34 +209,40 @@ export function PlaylistRecommendedSection({
     [onTrackAdded, playlist.id, playlist.name, showError, showSuccess],
   );
 
-  const handleDownload = useCallback(
-    async (track: PreviewTrack) => {
-      try {
-        const result = await downloadTrackToLibrary({
-          artistName: track.artistName,
-          trackName: track.trackName,
-          albumName: track.albumName,
-          artistMbid: track.artistMbid,
-          albumMbid: track.albumMbid,
-          trackMbid: track.trackMbid,
-          durationMs: track.durationMs,
-        });
-        if (result.alreadyOwned) showSuccess(`${track.trackName} is already in your Library`);
-        else if (result.queued) showSuccess(`Queued ${track.trackName} for your Library`);
-        else showSuccess(`Added ${track.trackName} to your Library`);
-      } catch (error) {
-        showError(getApiErrorMessage(error, `Failed to download ${track.trackName}`));
-      }
-    },
-    [showError, showSuccess],
-  );
-
   const subtitle = resolveSubtitle(query.data?.source, existingTracks.length);
 
-  const showEmpty = inView && !query.isPending && !query.isError && visibleTracks.length === 0;
-  if (showEmpty) return null;
+  const status = inView ? query.status : "pending";
+  if (status === "success" && visibleTracks.length === 0) return null;
 
-  const canDownload = hasPermission("downloadMusic");
+  const rows = visibleTracks.map((track, index) => {
+    const active = currentTrack?.id === track.id;
+    const adding = addingKey === trackKeyOf(track);
+    return {
+      key: track.id,
+      number: index + 1,
+      title: track.trackName,
+      ...recommendedTrackText(track),
+      cover: { src: track.artworkUrl, label: track.albumName || track.trackName },
+      previewOnly: track.isPreview,
+      libraryTrackId: track.libraryTrackId,
+      active,
+      playing: active && isPlaying,
+      time: formatDuration(track.durationMs),
+      onPlay: track.streamUrl ? () => handlePlay(track) : null,
+      trailing: (
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          aria-label={`Add ${track.trackName} to ${playlist.name}`}
+          disabled={adding}
+          onClick={() => void handleAdd(track)}
+        >
+          {adding ? <DotLoader size="sm" label={null} /> : "Add"}
+        </button>
+      ),
+      menu: songMenu(track, track.streamUrl ? toQueueInput(track) : null, playbackSource),
+    };
+  });
 
   return (
     <section
@@ -594,27 +268,25 @@ export function PlaylistRecommendedSection({
         </button>
       </div>
 
-      <RecommendedBody
-        loading={!inView || query.isPending}
-        error={query.isError}
-        visibleTracks={visibleTracks}
-        currentTrackId={currentTrack?.id}
-        isPlaying={isPlaying}
-        addingKey={addingKey}
-        canDownload={canDownload}
-        onRetry={() => void query.refetch()}
-        onPlay={handlePlay}
-        onQueueNext={(track) => {
-          queueNext(toQueueInput(track), { source: playbackSource });
-          showSuccess(`Playing ${track.trackName} next`);
-        }}
-        onAddToQueue={(track) => {
-          addToQueue(toQueueInput(track), { source: playbackSource });
-          showSuccess(`Added ${track.trackName} to queue`);
-        }}
-        onAdd={(track) => void handleAdd(track)}
-        onDownload={(track) => void handleDownload(track)}
-      />
+      {status === "pending" && (
+        <SkeletonStatus label="Loading recommendations">
+          <SkeletonTrackList count={VISIBLE_COUNT} variant="compact" />
+        </SkeletonStatus>
+      )}
+      {status === "error" && (
+        <div className="playlist-recommended__error" role="alert">
+          <AlertCircle className="artist-icon-sm" aria-hidden="true" />
+          <span>Couldn’t load recommendations.</span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => void query.refetch()}
+          >
+            Try again
+          </button>
+        </div>
+      )}
+      {status === "success" && <TrackList rows={rows} label="Recommended" variant="compact" />}
     </section>
   );
 }

@@ -1,4 +1,5 @@
 import { useState, type SyntheticEvent } from "react";
+import { playbackSubtitle } from "../utils/audioQueue";
 import { useAudioConnect, useAudioQueue } from "../contexts/audioQueueContext";
 import ArtworkImage from "./ArtworkImage";
 import PlayerDevicesButton from "./PlayerDevicesButton";
@@ -93,10 +94,12 @@ function sidebarPlayerCopy(
   controlledName: string | null,
 ) {
   const title = currentTrack?.title || "Nothing playing";
-  const subtitle = controlledName ? `Controlling ${controlledName}` : currentTrack?.artist;
-  let openLabel = "Show player";
-  if (controlledName) openLabel = `Show player: Controlling ${controlledName}`;
-  else if (currentTrack) openLabel = `Show player: ${title}`;
+  const remote = controlledName ? `Controlling ${controlledName}` : null;
+  const subtitle = playbackSubtitle(currentTrack, remote ?? currentTrack?.artist);
+  const openLabel =
+    currentTrack || remote
+      ? `Show player: ${playbackSubtitle(currentTrack, remote ?? title)}`
+      : "Show player";
   return { title, subtitle, openLabel };
 }
 

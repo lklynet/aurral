@@ -1,14 +1,24 @@
 import { Fragment, type ReactNode } from "react";
+import type { playlistPlaybackCounts } from "../../../utils/trackAvailability.ts";
 import { formatTrackTotal } from "../playlistPageUtils.ts";
 
-export function PlaylistTrackCount({ available, total }: { available: number; total: number }) {
-  if (available >= total) return formatTrackTotal(total);
-  return (
-    <span className="native-library-card__status" data-tone="warning">
-      {available}/{formatTrackTotal(total)}
-      <span className="sr-only"> available</span>
-    </span>
-  );
+export function PlaylistTrackCount({
+  counts,
+}: {
+  counts: ReturnType<typeof playlistPlaybackCounts>;
+}) {
+  const { full, previews, unavailable } = counts;
+  const total = full + previews + unavailable;
+  if (total === 0) return formatTrackTotal(total);
+  if (full === total) return `${formatTrackTotal(total)} in Library`;
+  const previewLabel = `${previews} ${previews === 1 ? "preview" : "previews"}`;
+  if (previews === total) return previewLabel;
+  return joinMeta([
+    formatTrackTotal(total),
+    full > 0 && `${full} in Library`,
+    previews > 0 && previewLabel,
+    unavailable > 0 && `${unavailable} unavailable`,
+  ]);
 }
 
 export function joinMeta(parts: ReactNode[]) {

@@ -2,11 +2,11 @@ import { useMemo } from "react";
 import { useMutation, useMutationState } from "@tanstack/react-query";
 import { useToast } from "../contexts/ToastContext";
 import { downloadTrackToLibrary } from "../utils/api/endpoints/library.ts";
-import { type buildStaticPlaylistTrackPayload } from "../utils/staticPlaylists.ts";
+import { formatTrackDownloadMessage } from "../utils/trackDownloadLabel.ts";
 import { getApiErrorMessage } from "../utils/api/errors.ts";
 
 type AddTrackRequest = {
-  payload: ReturnType<typeof buildStaticPlaylistTrackPayload>;
+  payload: Parameters<typeof downloadTrackToLibrary>[0];
   savingKey: string;
 };
 const ADD_TRACK_MUTATION = ["library", "add-track"] as const;
@@ -36,12 +36,9 @@ export function useAddTrackToLibrary() {
     sending.add(savingKey);
     try {
       const result = await downloadTrack({ payload, savingKey });
-      let message = `Added ${payload.trackName} to your library`;
-      if (result.alreadyOwned) message = `${payload.trackName} is already in your library`;
-      else if (result.queued) message = `Queued ${payload.trackName} for your library`;
-      showSuccess(message);
+      showSuccess(formatTrackDownloadMessage(payload.trackName, result));
     } catch (err) {
-      showError(getApiErrorMessage(err, "Failed to add track to library"));
+      showError(getApiErrorMessage(err, "Couldn’t add the track to your Library"));
     } finally {
       sending.delete(savingKey);
     }

@@ -296,6 +296,18 @@ async function fetchGenreCharts() {
   return found;
 }
 
+const chartAlbumIds = db.prepare<
+  [string],
+  { position: number; mbid: string | null; artistMbid: string | null }
+>(`
+  SELECT chart.key AS position, album.release_group_mbid AS mbid, artist.mbid AS artistMbid
+    FROM json_each(?) AS chart
+    JOIN library_albums AS album ON album.title = chart.value ->> 0 COLLATE NOCASE
+    JOIN library_artists AS artist ON artist.id = album.artist_id
+      AND artist.name = chart.value ->> 1 COLLATE NOCASE
+   GROUP BY chart.key HAVING count(*) = 1
+`);
+
 const selectChartsStmt = db.prepare<[], TrendingChartsRow>("SELECT * FROM trending_charts");
 const selectChartStmt = db.prepare<[string], TrendingChartsRow>(
   "SELECT * FROM trending_charts WHERE chart = ?",
@@ -491,6 +503,23 @@ function formatTrendingSongs(
   };
 }
 
+function formatTrendingAlbums(albums: TrendingAlbum[]) {
+  const rail = albums.slice(0, ALBUM_RAIL_LIMIT);
+  const matches = chartAlbumIds.all(
+    JSON.stringify(rail.map((item) => [item.name, item.artistName])),
+  );
+  const byIndex = new Map(matches.map((match) => [match.position, match]));
+  return rail.map((item, index) => {
+    const match = byIndex.get(index);
+    return {
+      ...item,
+      position: index + 1,
+      mbid: match?.mbid ?? null,
+      artistMbid: match?.artistMbid ?? null,
+    };
+  });
+}
+
 function readTrendingGenres(byChart: Map<string, TrendingChartsRow>) {
   return EDITORIAL_GENRES.flatMap(({ id }) => {
     const chart = readChart(byChart.get(`genre:${id}`), genreChartSchema);
@@ -522,11 +551,7 @@ export function getTrendingCharts(userId: number) {
     regionChoice: getTrendingRegionChoice(),
     updatedAt: rows.length > 0 ? Math.max(...rows.map((row) => row.updated_at)) : null,
     songs: formatTrendingSongs(songs, songsRow, userId),
-    albums: albums
-      ? albums.items
-          .slice(0, ALBUM_RAIL_LIMIT)
-          .map((item, index) => ({ ...item, position: index + 1 }))
-      : null,
+    albums: albums ? formatTrendingAlbums(albums.items) : null,
     genreShare: albums ? summarizeGenres(albums.items) : null,
     artists: artists
       ? artists.items.map((item, index) => ({ ...item, position: index + 1 }))

@@ -52,7 +52,7 @@ export function extractYoutubeChannelId(
 
 const coverFetch = apiFetchWithin(4000);
 
-export const getReleaseGroupTracks = (
+const getReleaseGroupTracks = (
   mbid: string,
   { release, signal }: { release?: string; signal?: AbortSignal } = {},
 ) =>
@@ -62,6 +62,14 @@ export const getReleaseGroupTracks = (
       { init: { signal } },
     ),
   );
+
+export const releaseTracksQueryOptions = (mbid: string | null, release?: string) =>
+  queryOptions({
+    queryKey: queryKeys.releaseGroupTracks(mbid, release),
+    queryFn: ({ signal }) => getReleaseGroupTracks(mbid ?? "", { release, signal }),
+    enabled: Boolean(mbid),
+    staleTime: 5 * 60 * 1000,
+  });
 
 export type AlbumEditions = InferResponseType<
   (typeof artistsClient)["release-group"][":mbid"]["editions"]["$get"],

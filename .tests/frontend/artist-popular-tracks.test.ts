@@ -133,7 +133,7 @@ test("popular tracks match Library files by recording MBID first, then by normal
       },
       {
         ownedId: null,
-        previewOnly: false,
+        previewOnly: true,
         isPreview: null,
         recordHistory: null,
         src: null,

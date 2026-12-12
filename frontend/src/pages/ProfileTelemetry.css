@@ -463,3 +463,15 @@
   color: var(--aurral-text-subtle);
   font-size: var(--aurral-font-2xs);
 }
+
+@container (max-width: 820px) {
+  .profile-charts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (max-width: 639px) {
+  .profile-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

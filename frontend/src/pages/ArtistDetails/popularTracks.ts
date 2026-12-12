@@ -129,7 +129,7 @@ export function resolvePopularTracks(
       track,
       owned,
       queueTrack,
-      previewOnly: Boolean(!libraryPending && !owned && track.preview_url),
+      previewOnly: !libraryPending && !owned,
     };
   });
 }

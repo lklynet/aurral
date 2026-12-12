@@ -1,11 +1,12 @@
 import { useMemo } from "react";
 import { DotLoader } from "../../../components/DotLoader";
 import { useActiveDownloads } from "../../../hooks/useActiveDownloads";
-import { getReleaseGroupLink } from "../../../utils/searchNavigation";
-import { getReleaseGroupCoverUrl, getReleaseMetric, type ReleaseGroup } from "../utils";
+import { useCatalogPlayback } from "../../../hooks/useCatalogPlayback";
+import { getReleaseMetric, type ReleaseGroup } from "../utils";
 import type { ArtistDetailsResponse } from "../../../utils/api/endpoints/artists.ts";
 import type { ArtistDetailsLibrary } from "../hooks/useArtistDetailsLibrary";
-import { useArtistReleaseShelf } from "../hooks/useResponsiveReleaseLimit";
+import { useArtistReleaseShelf } from "../../../hooks/useCatalogColumns";
+import { CatalogShelf } from "../../../components/CatalogShelf";
 import RouteLink from "../../../components/RouteLink";
 import { ArtistReleaseCard } from "./ArtistReleaseCard";
 
@@ -35,6 +36,7 @@ export function ArtistDetailsAppearsOn({
   artistName: string;
   viewAllLink?: { to: string; state?: object } | null;
 }) {
+  const playbackFor = useCatalogPlayback();
   const { isAlbumDownloading } = useActiveDownloads();
   const [releaseGridRef, previewLimit] = useArtistReleaseShelf();
   const releaseGroups = useMemo(() => artist["appears-on-release-groups"] || [], [artist]);
@@ -59,24 +61,15 @@ export function ArtistDetailsAppearsOn({
         ) : null}
       </div>
 
-      <div
-        ref={releaseGridRef}
-        className="artist-release-row"
-        style={{ "--artist-release-columns": previewLimit }}
-      >
+      <CatalogShelf ref={releaseGridRef}>
         {visibleReleaseGroups.map((releaseGroup) => {
-          const coverUrl = getReleaseGroupCoverUrl(releaseGroup);
           return (
             <ArtistReleaseCard
               key={releaseGroup.id}
               releaseGroup={releaseGroup}
-              coverUrl={coverUrl}
+              artist={{ id: artist.id, name: artistName || artist.name || "" }}
+              playbackFor={playbackFor}
               fallbackCoverUrl={artistCoverImage}
-              link={getReleaseGroupLink(releaseGroup, {
-                artistMbid: artist.id,
-                artistName: artistName || artist.name || "",
-                coverUrl: coverUrl || artistCoverImage || "",
-              })}
               credit={releaseGroup["artist-credit"][0]?.name}
               type={releaseGroup["primary-type"]}
               metric={getReleaseMetric(releaseGroup)}
@@ -88,7 +81,7 @@ export function ArtistDetailsAppearsOn({
             />
           );
         })}
-      </div>
+      </CatalogShelf>
     </section>
   );
 }

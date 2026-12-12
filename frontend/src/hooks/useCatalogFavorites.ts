@@ -6,9 +6,13 @@ import { useToast } from "../contexts/ToastContext";
 import { queryClient, queryKeys } from "../queryClient";
 import { discoveryClient } from "../utils/api/clients/discovery";
 import { clearLibraryFavoritesCache, clearLibraryPageCache } from "../utils/api/endpoints/library";
+import { useFavoriteChanges } from "./useLibraryFavorite";
 
 const api = discoveryClient.favorites;
-export type CatalogFavorite = InferRequestType<typeof api.$put>["json"]["item"];
+type Change = InferRequestType<typeof api.$put>["json"];
+export type CatalogFavorite = Change["item"];
+
+const favoriteKey = (item: CatalogFavorite) => item.kind + ":" + catalogIdentity(item);
 
 export function useCatalogFavorites(enabled = true) {
   const { user } = useAuth();
@@ -23,11 +27,13 @@ export function useCatalogFavorites(enabled = true) {
   });
 }
 
-export function useCatalogFavoriteChange() {
+export function useCatalogFavoriteChange(key = "") {
   const toast = useToast();
+  const { mutationKey, pending } = useFavoriteChanges(key);
   const { mutate, isPending } = useMutation({
-    mutationFn: async (json: InferRequestType<typeof api.$put>["json"]) => {
-      const result = await parseResponse(api.$put({ json }));
+    mutationKey,
+    mutationFn: async ({ item, starred, starredAt }: Change & { id: string; source?: "menu" }) => {
+      const result = await parseResponse(api.$put({ json: { item, starred, starredAt } }));
       clearLibraryFavoritesCache();
       clearLibraryPageCache();
       void queryClient.invalidateQueries({ queryKey: queryKeys.libraryFavorites });
@@ -39,6 +45,9 @@ export function useCatalogFavoriteChange() {
     },
     onError: () => toast.showError("Couldn’t update favorites. Try again."),
     onSuccess: (starredAt, change) => {
+      if (change.starred && change.source === "menu" && !change.starredAt) {
+        toast.showSuccess(`Added ${change.item.name} to favorites`);
+      }
       if (change.starred || !starredAt) return;
       toast.addToast(
         {
@@ -50,19 +59,25 @@ export function useCatalogFavoriteChange() {
       );
     },
   });
-  return { mutate, isPending };
+  return {
+    mutate: (change: Change, source?: "menu") =>
+      mutate({ ...change, source, id: favoriteKey(change.item) }),
+    isPending: isPending || pending.length > 0,
+    saving: pending[0]?.starred,
+  };
 }
 
 export function useCatalogFavorite(item: CatalogFavorite | null) {
-  const { mutate, isPending } = useCatalogFavoriteChange();
+  const key = item ? favoriteKey(item) : "";
+  const { mutate, isPending, saving } = useCatalogFavoriteChange(key);
   const { data, isError, refetch } = useCatalogFavorites(Boolean(item));
-  const active = !!item && !!data?.keys.has(item.kind + ":" + catalogIdentity(item));
-  const toggle = () => {
+  const active = saving ?? Boolean(data?.keys.has(key));
+  const onToggle = (source?: "menu") => {
     if (!data && isError) {
       void refetch();
       return;
     }
-    if (item && data && !isPending) mutate({ item, starred: !active });
+    if (item && data && !isPending) mutate({ item, starred: !active }, source);
   };
-  return { active, pending: isPending || (!data && !isError), toggle };
+  return { active, pending: isPending || (!data && !isError), onToggle };
 }

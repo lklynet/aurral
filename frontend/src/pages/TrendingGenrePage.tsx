@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import ArtworkImage from "../components/ArtworkImage";
+import { ReleaseCoverImage } from "../components/ReleaseCoverImage";
 import {
   CollectionHeader,
   CollectionPage,
@@ -22,7 +22,7 @@ import {
   PlaylistTracksPanel,
   usePlaylistTrackPlayback,
 } from "./playlists/components/playlistTrackComponents.tsx";
-import { formatTrackTotal } from "./playlists/playlistPageUtils";
+import { PlaylistTrackCount } from "./playlists/components/PlaylistTrackCount";
 import { useTrackSaveActions } from "../hooks/useTrackSaveActions";
 import "./TrendingPage.css";
 
@@ -114,15 +114,22 @@ export default function TrendingGenrePage() {
         cover={
           <div className="trending-genre-card__cover">
             {covers.map((cover) => (
-              <ArtworkImage key={cover} src={cover} alt="" loading="eager" />
+              <ReleaseCoverImage
+                placeholder={<span />}
+                key={cover}
+                src={cover}
+                alt=""
+                loading="eager"
+              />
             ))}
           </div>
         }
         title={title}
-        meta={formatTrackTotal(tracks.length)}
+        meta={<PlaylistTrackCount counts={playback.counts} />}
         actions={
           <CollectionPlayButtons
             label={title}
+            previewOnly={playback.previewOnly}
             disabled={playback.disabled}
             isPlaying={playback.isListPlaying}
             isShuffleEnabled={playback.isShuffleEnabled}

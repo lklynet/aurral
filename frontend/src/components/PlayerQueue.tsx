@@ -27,7 +27,7 @@ import PlayerNowPlaying from "./PlayerNowPlaying";
 import PlayerFriends, { FriendsDialog, useFriends } from "./PlayerFriends";
 import PlayerOriginLink from "./PlayerOriginLink";
 import PillToggle from "./PillToggle";
-import { isAutoplayEntry } from "../utils/audioQueue";
+import { isAutoplayEntry, playbackSubtitle } from "../utils/audioQueue";
 import { useAuth } from "../contexts/AuthContext";
 import { useLounge } from "../contexts/LoungeContext";
 import type { LoungeAddedBy } from "../../../lib/lounge.ts";
@@ -180,7 +180,7 @@ const QueueRow = memo(function QueueRow({
         <QueueArt src={track.artwork} />
         <span className="player-queue__copy">
           <span className="player-queue__name">{title}</span>
-          <QueueRowArtist artist={track.artist} addedBy={addedBy} />
+          <QueueRowArtist artist={playbackSubtitle(track, track.artist)} addedBy={addedBy} />
         </span>
       </button>
       <TooltipButton
@@ -638,9 +638,7 @@ function PlayerRailTabPanel({
                   {currentTrack.title}
                 </PlayerOriginLink>
               </span>
-              {currentTrack.artist ? (
-                <span className="player-queue__artist">{currentTrack.artist}</span>
-              ) : null}
+              <QueueRowArtist artist={playbackSubtitle(currentTrack, currentTrack.artist)} />
             </span>
           </div>
           {playingFrom ? (

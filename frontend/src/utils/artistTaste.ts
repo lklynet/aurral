@@ -22,6 +22,17 @@ type ArtistRecordFields<Id> = {
   foreignArtistId?: string | null;
 };
 
+export function getCatalogArtistId(
+  artist?:
+    | (ArtistRecordFields<string | number> & {
+        navigateTo?: string | null;
+      })
+    | null,
+) {
+  const id = artist?.navigateTo || artist?.mbid || artist?.foreignArtistId || artist?.id;
+  return id && id !== "undefined" && id !== "null" ? String(id) : null;
+}
+
 export function getArtistRecordId(
   artist: ArtistRecordFields<string> | null | undefined,
 ): string | null | undefined;

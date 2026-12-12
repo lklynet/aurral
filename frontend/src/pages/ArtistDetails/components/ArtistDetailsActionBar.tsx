@@ -2,16 +2,14 @@ import {
   Minus,
   Library,
   MoreHorizontal,
-  Pause,
   Pencil,
-  Play,
   RefreshCw,
   Share,
   Shuffle,
 } from "../../../components/icons";
 import { DotLoader } from "../../../components/DotLoader";
 import { CatalogFavoriteButton } from "../../../components/CatalogFavoriteButton";
-import TooltipButton from "../../../components/TooltipButton";
+import { CollectionPlayButtons } from "../../../components/CollectionHeader";
 import { ArtistMonitoringButtons } from "../../../components/ArtistMonitoringButtons";
 import {
   groupMenuItems,
@@ -54,7 +52,6 @@ function LibrarySummaryLink({ summary }: { summary: ArtistLibrarySummary }) {
 const ACTION_BAR_DEFAULTS = {
   artistName: "",
   librarySummary: null as ArtistLibrarySummary | null,
-  buildingQueue: false,
   missingDownloads: null as { count: number; pending: boolean; onFind: () => void } | null,
   tasteFeedbackUsed: {} as Partial<Record<ArtistFeedbackAction, boolean>>,
   tasteActionPending: null as ArtistFeedbackAction | null,
@@ -153,11 +150,6 @@ function buildArtistMoreItems({
   );
 }
 
-function PlayButtonIcon({ buildingQueue, playing }: { buildingQueue: boolean; playing: boolean }) {
-  if (buildingQueue) return <DotLoader size="md" label={null} />;
-  return playing ? <Pause className="artist-icon-md" /> : <Play className="artist-icon-md" />;
-}
-
 export function ArtistDetailsActionBar(rawProps: {
   library: Pick<ReturnType<typeof useArtistDetailsLibrary>, "reloadLibraryState">;
   mbid: string;
@@ -167,7 +159,7 @@ export function ArtistDetailsActionBar(rawProps: {
   loadingLibrary: boolean;
   canChangeMonitoring: boolean;
   canAddArtist: boolean;
-  buildingQueue?: boolean;
+  previewOnly: boolean;
   isArtistPlaybackActive: boolean;
   handlePreviewPlayAll: () => void;
   handlePreviewShuffle: () => void;
@@ -187,7 +179,7 @@ export function ArtistDetailsActionBar(rawProps: {
     loadingLibrary,
     canChangeMonitoring,
     canAddArtist,
-    buildingQueue,
+    previewOnly,
     isArtistPlaybackActive,
     handlePreviewPlayAll,
     handlePreviewShuffle,
@@ -200,7 +192,6 @@ export function ArtistDetailsActionBar(rawProps: {
   } = { ...ACTION_BAR_DEFAULTS, ...rawProps };
   const narrow = useMediaQuery("(max-width: 359px)");
   const share = useShareAction();
-  const isPreviewPlaying = isArtistPlaybackActive;
 
   const moreItems = buildArtistMoreItems({
     narrow,
@@ -218,24 +209,14 @@ export function ArtistDetailsActionBar(rawProps: {
 
   return (
     <div className="artist-actions">
-      <TooltipButton
-        type="button"
-        onClick={handlePreviewPlayAll}
-        disabled={buildingQueue || !canPlayPreviews}
-        className="btn btn-accent btn-round-lg artist-actions__play"
-        label={isPreviewPlaying ? `Pause ${artistName}` : `Play ${artistName}`}
-      >
-        <PlayButtonIcon buildingQueue={buildingQueue} playing={isPreviewPlaying} />
-      </TooltipButton>
-      <TooltipButton
-        type="button"
-        onClick={handlePreviewShuffle}
+      <CollectionPlayButtons
+        label={artistName}
+        previewOnly={previewOnly}
         disabled={!canPlayPreviews}
-        className="btn btn-ghost btn-icon-square artist-actions__shuffle"
-        label={`Shuffle ${artistName}`}
-      >
-        <Shuffle aria-hidden="true" />
-      </TooltipButton>
+        isPlaying={isArtistPlaybackActive}
+        onPlay={handlePreviewPlayAll}
+        onShuffle={narrow ? undefined : handlePreviewShuffle}
+      />
       <CatalogFavoriteButton item={{ kind: "artist", id: mbid, name: artistName }} />
       {loadingLibrary ? (
         <div className="btn btn-secondary btn-min-h">
