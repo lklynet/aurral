@@ -6,10 +6,14 @@ import { validate } from "../../../middleware/validate.ts";
 import {
   getDiscoveryFeedback,
   addDiscoveryFeedback,
+  addDiscoveryArtistPicks,
+  requestUserDiscoveryRefresh,
   removeDiscoveryFeedback,
   restoreDiscoveryFeedback,
   resetDiscoveryFeedback,
 } from "../../../services/discovery/index.ts";
+import { DISCOVERY_FEEDBACK_LIMIT } from "../../../../lib/discoveryFeedback.ts";
+import { UUID_REGEX } from "../../../../lib/uuid.ts";
 import { asAppError } from "../../../../lib/errors.ts";
 
 const text = v.nullish(v.string());
@@ -24,6 +28,19 @@ const feedbackInput = v.object({
   sourceContext: text,
   tagContext: textList,
   seedContext: textList,
+});
+
+const artistPicks = v.object({
+  artists: v.pipe(
+    v.array(
+      v.object({
+        id: v.pipe(v.string(), v.regex(UUID_REGEX), v.toLowerCase()),
+        name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(500)),
+      }),
+    ),
+    v.minLength(1),
+    v.maxLength(DISCOVERY_FEEDBACK_LIMIT),
+  ),
 });
 
 const restoreInput = v.object({
@@ -49,6 +66,12 @@ export default new Hono<AppEnv>()
         400,
       );
     }
+  })
+  .post("/feedback/artists", requireAuth, validate("json", artistPicks), (c) => {
+    const userId = c.var.user.id;
+    addDiscoveryArtistPicks(userId, c.req.valid("json").artists);
+    requestUserDiscoveryRefresh(userId, { reason: "onboarding", delaySeconds: 0 });
+    return c.json({ success: true }, 200);
   })
   .delete("/feedback/:id", requireAuth, (c) =>
     c.json(

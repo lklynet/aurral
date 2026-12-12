@@ -1,9 +1,9 @@
 import * as v from "valibot";
+import { DISCOVERY_FEEDBACK_LIMIT } from "../../../lib/discoveryFeedback.ts";
 import { dbOps } from "../../db/helpers/index.ts";
 import { normalizeTextList } from "./helpers.ts";
 import {
   buildArtistMatchKeySet,
-  isSameArtist,
   matchesArtistKeys,
   type ArtistMatchFields,
 } from "../../../lib/artistMatch.ts";
@@ -117,6 +117,25 @@ const createNormalizedFeedbackEntry = (
   expiresAt: null,
 });
 
+const saveFeedback = (
+  userId: DiscoveryFeedbackUserId,
+  action: string,
+  entries: DiscoveryFeedbackEntry[],
+) => {
+  const keys = buildArtistMatchKeySet(
+    entries.map(({ artistId, artistName }) => ({ id: artistId, name: artistName })),
+  );
+  const existing = getDiscoveryFeedback(userId).filter(
+    (item) =>
+      item.action !== action ||
+      !matchesArtistKeys({ id: item.artistId, name: item.artistName }, keys),
+  );
+  dbOps.setJSONSetting(
+    getDiscoveryFeedbackKey(userId),
+    [...entries, ...existing].slice(0, DISCOVERY_FEEDBACK_LIMIT),
+  );
+};
+
 export const addDiscoveryFeedback = (
   userId: DiscoveryFeedbackUserId = "global",
   entry: Partial<DiscoveryFeedbackInput> = {},
@@ -129,19 +148,20 @@ export const addDiscoveryFeedback = (
     throw new Error("artistId or artistName is required");
   }
 
-  const existing = getDiscoveryFeedback(userId);
-  const normalizedEntry = createNormalizedFeedbackEntry(entry, action, artistId, artistName);
-  const deduped = existing.filter(
-    (item) =>
-      item.action !== action ||
-      !isSameArtist(
-        { id: artistId, name: artistName },
-        { id: item.artistId, name: item.artistName },
-      ),
+  const feedback = createNormalizedFeedbackEntry(entry, action, artistId, artistName);
+  saveFeedback(userId, action, [feedback]);
+  return feedback;
+};
+
+export const addDiscoveryArtistPicks = (
+  userId: number,
+  artists: { id: string; name: string }[],
+) => {
+  const unique = new Map(artists.map(({ id, name }) => [id, name]));
+  const entries = Array.from(unique, ([id, name]) =>
+    createNormalizedFeedbackEntry({ sourceContext: "onboarding" }, "more_like_this", id, name),
   );
-  deduped.unshift(normalizedEntry);
-  dbOps.setJSONSetting(getDiscoveryFeedbackKey(userId), deduped.slice(0, 200));
-  return normalizedEntry;
+  saveFeedback(userId, "more_like_this", entries);
 };
 
 export const removeDiscoveryFeedback = (
@@ -175,7 +195,7 @@ export const restoreDiscoveryFeedback = (
     const index = next.findIndex((existing) => feedbackTime(existing) <= feedbackTime(entry));
     next.splice(index < 0 ? next.length : index, 0, entry);
   }
-  dbOps.setJSONSetting(getDiscoveryFeedbackKey(userId), next.slice(0, 200));
+  dbOps.setJSONSetting(getDiscoveryFeedbackKey(userId), next.slice(0, DISCOVERY_FEEDBACK_LIMIT));
   return getDiscoveryFeedback(userId);
 };
 

@@ -156,7 +156,7 @@ function passwordCopy(hasLocalPassword: boolean) {
   return {
     note: hasLocalPassword
       ? undefined
-      : "You don't have a local password yet. Set one for an offline fallback when aurral.org is down, for Subsonic apps, and before you unlink.",
+      : "Set a local password to log in offline, use Subsonic apps, or unlink your Aurral account.",
     submitLabel: hasLocalPassword ? "Change password" : "Set password",
   };
 }

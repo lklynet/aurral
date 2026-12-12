@@ -181,6 +181,13 @@ test("Takeout JSON imports only explicit YouTube Music Topic plays through the s
   ];
   assert.deepEqual(await readImportedHistory([zip], NOW), expected);
   assert.deepEqual(await readImportedHistory([zip, zip], NOW), expected);
+  const spotify = new File(
+    [JSON.stringify([stream("Alvvays", NOW)])],
+    "Streaming_History_Audio_2026_0.json",
+  );
+  assert.deepEqual(await readImportedHistory([zip, spotify], NOW), [
+    { ...expected[0], plays: 4, score: 3.5 },
+  ]);
   assert.deepEqual(
     await readImportedHistory([new File(["<html>history</html>"], "watch-history.html")], NOW),
     [],

@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { ConfirmModal } from "../../../../components/ConfirmModal";
+import { useHistoryServers } from "../../../../hooks/useHistoryServers.ts";
 import { useAuth } from "../../../../contexts/AuthContext";
 import { useToast } from "../../../../contexts/ToastContext";
 import { queryKeys } from "../../../../queryClient.ts";
@@ -21,52 +22,16 @@ import {
   type ServiceStatus,
 } from "../../SettingsLayout";
 import { readApiError } from "../../../../utils/api/errors.ts";
+import {
+  connectHistoryServer,
+  HISTORY_SERVER_FIELDS,
+  type LoginHistoryServer,
+} from "../../../../utils/api/endpoints/listeningHistory.ts";
 
-export const HISTORY_SERVERS = ["navidrome", "plex", "jellyfin"] as const;
-export type HistoryServerProvider = (typeof HISTORY_SERVERS)[number];
-type LoginHistoryServer = Exclude<HistoryServerProvider, "plex">;
 export type HistoryServer = InferResponseType<
   typeof historyServersClient.$get,
   200
 >["servers"][number];
-
-const LABELS: Record<HistoryServerProvider, string> = {
-  navidrome: "Navidrome",
-  plex: "Plex",
-  jellyfin: "Jellyfin",
-};
-
-const FIELDS: Record<
-  LoginHistoryServer,
-  { label: string; url: string; username: string; secret: string; help: string }
-> = {
-  navidrome: {
-    label: "Navidrome",
-    url: "http://navidrome:4533",
-    username: "Username",
-    secret: "Password",
-    help: "Imports the plays Navidrome records for this user.",
-  },
-  jellyfin: {
-    label: "Jellyfin",
-    url: "http://jellyfin:8096",
-    username: "Username",
-    secret: "API key",
-    help: "Needs the Playback Reporting plugin. Create the API key in Dashboard, API Keys.",
-  },
-};
-
-export const historyServerLabel = (provider: HistoryServerProvider) => LABELS[provider];
-
-export function useHistoryServers() {
-  const { user } = useAuth();
-  return useQuery({
-    queryKey: queryKeys.historyServers(user?.id),
-    queryFn: ({ signal }) => parseResponse(historyServersClient.$get({}, { init: { signal } })),
-    refetchInterval: ({ state }) =>
-      state.data?.servers.some((server) => !server.lastSyncedAt) ? 2000 : false,
-  });
-}
 
 export function historyServerStatus(server: HistoryServer | undefined): ServiceStatus {
   if (!server) return { label: "Not set up", tone: "muted" };
@@ -101,7 +66,7 @@ function HistoryServerBody({
 }: {
   canConnect: boolean;
   server: HistoryServer | undefined;
-  fields: (typeof FIELDS)[LoginHistoryServer];
+  fields: (typeof HISTORY_SERVER_FIELDS)[LoginHistoryServer];
   url: string;
   username: string;
   secret: string;
@@ -212,7 +177,7 @@ export function HistoryServerDetail({ provider }: { provider: LoginHistoryServer
   const queryClient = useQueryClient();
   const servers = useHistoryServers();
   const server = servers.data?.servers.find((entry) => entry.provider === provider);
-  const fields = FIELDS[provider];
+  const fields = HISTORY_SERVER_FIELDS[provider];
   const canConnect = hasPermission("accessSettings");
   const [draft, setDraft] = useState<{ url?: string; username?: string; secret: string }>({
     secret: "",
@@ -228,13 +193,7 @@ export function HistoryServerDetail({ provider }: { provider: LoginHistoryServer
   const param = { provider };
 
   const connect = useMutation({
-    mutationFn: () =>
-      parseResponse(
-        historyServersClient[":provider"].$put({
-          param,
-          json: { url, username, secret: draft.secret },
-        }),
-      ),
+    mutationFn: () => connectHistoryServer(provider, { url, username, secret: draft.secret }),
     onSuccess: async () => {
       setDraft({ secret: "" });
       await refresh();

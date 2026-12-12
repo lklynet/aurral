@@ -6,6 +6,7 @@ import {
   type ClipboardEvent,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import {
   checkHubHandle,
@@ -30,7 +31,8 @@ import { DotLoader } from "../DotLoader";
 import { Check, X } from "../icons";
 import { ModalBackdrop } from "../ModalBackdrop";
 import TooltipButton from "../TooltipButton";
-import { AurralBrandMark, ProviderIcon } from "./ProviderIcons";
+import { SignInMethods, type InlineSignIn } from "./SignInMethods";
+import { AurralBrandMark } from "./ProviderIcons";
 
 const HANDLE_ERRORS: Record<Exclude<HandleAvailability, "available">, string> = {
   invalid: "Use 3 to 20 lowercase letters, numbers, or underscores.",
@@ -49,7 +51,7 @@ const PROVIDER_DISPLAY: Record<string, string> = {
 
 type Step = "returning" | "signin" | "oauth-waiting" | "otp" | "handle";
 
-export interface AurralSignInModalProps {
+export type AurralSignInModalProps = {
   open: boolean;
   hubOrigin?: string | null;
   title?: string;
@@ -58,8 +60,7 @@ export interface AurralSignInModalProps {
   forceFresh?: boolean;
   requireHandle?: boolean;
   onComplete: (session: ConnectSession) => void | Promise<void>;
-  onClose: () => void;
-}
+} & ({ inline: InlineSignIn; onClose?: never } | { inline?: never; onClose: () => void });
 
 const EMAIL_START_ERRORS: Partial<Record<string, string>> = {
   email_invalid: "Enter a valid email address.",
@@ -75,12 +76,6 @@ const OTP_VERIFY_ERRORS: Partial<Record<string, string>> = {
 function resolveClientId() {
   if (desktop) return "desktop" as const;
   return HOSTED ? ("hosted" as const) : ("web" as const);
-}
-
-function resolveOAuthRowClass(providerCount: number) {
-  if (providerCount === 1) return "aurral-acct-oauth-row aurral-acct-oauth-row--single";
-  if (providerCount === 2) return "aurral-acct-oauth-row aurral-acct-oauth-row--two";
-  return "aurral-acct-oauth-row";
 }
 
 function resolveHandleWrapClass(
@@ -172,158 +167,6 @@ function ReturningStepView({
         {busy ? <DotLoader size="sm" label={null} /> : null}
         {confirmLabel(existingSession.handle)}
       </button>
-    </>
-  );
-}
-
-function SignInStepView({
-  titleId,
-  emailInputId,
-  title,
-  subtitle,
-  origin,
-  configFailed,
-  providers,
-  emailEnabled,
-  lastMethod,
-  email,
-  busy,
-  error,
-  onClose,
-  onOAuth,
-  onEmailChange,
-  onEmailSubmit,
-}: {
-  titleId: string;
-  emailInputId: string;
-  title: string;
-  subtitle: string;
-  origin: string;
-  configFailed: boolean;
-  providers: HubAuthConfig["providers"];
-  emailEnabled: boolean;
-  lastMethod: string | null;
-  email: string;
-  busy: boolean;
-  error: string | null;
-  onClose: () => void;
-  onOAuth: (provider: { id: string; label: string }) => void;
-  onEmailChange: (value: string) => void;
-  onEmailSubmit: (event: FormEvent) => void;
-}) {
-  return (
-    <>
-      <div className="aurral-acct-modal__head">
-        <div>
-          <div className="aurral-acct-modal__brand">
-            <AurralBrandMark size={22} />
-            <h2 id={titleId} className="aurral-acct-modal__title">
-              {title}
-            </h2>
-          </div>
-          <p className="aurral-acct-modal__sub">{subtitle}</p>
-        </div>
-        <TooltipButton
-          label="Close"
-          className="btn btn-ghost btn-icon aurral-acct-modal__close"
-          onClick={onClose}
-          disabled={busy}
-        >
-          <X aria-hidden="true" />
-        </TooltipButton>
-      </div>
-
-      {configFailed ? (
-        <p className="aurral-acct-error" role="alert">
-          Couldn&apos;t reach {new URL(origin).host}. Check your connection and try again.
-        </p>
-      ) : null}
-
-      {providers.length > 0 ? (
-        <div className={resolveOAuthRowClass(providers.length)}>
-          {providers.map((provider) => (
-            <button
-              key={provider.id}
-              type="button"
-              className="aurral-acct-oauth-btn"
-              disabled={busy}
-              onClick={() => onOAuth(provider)}
-            >
-              <ProviderIcon id={provider.id} />
-              <span>{provider.label}</span>
-              {lastMethod === provider.id ? <span className="aurral-acct-last">Last</span> : null}
-            </button>
-          ))}
-        </div>
-      ) : null}
-
-      {providers.length > 0 && emailEnabled ? (
-        <div className="aurral-acct-divider">
-          <span>or</span>
-        </div>
-      ) : null}
-
-      {emailEnabled && (
-        <form className="aurral-acct-form" onSubmit={onEmailSubmit}>
-          <div className="aurral-acct-field">
-            <label htmlFor={emailInputId} className="aurral-acct-label">
-              Email address
-            </label>
-            <input
-              id={emailInputId}
-              type="email"
-              className="aurral-acct-input"
-              placeholder="you@example.com"
-              autoComplete="email"
-              autoCapitalize="none"
-              spellCheck={false}
-              maxLength={254}
-              value={email}
-              onChange={(event) => onEmailChange(event.target.value)}
-              disabled={busy}
-              required
-            />
-          </div>
-
-          {error ? (
-            <p className="aurral-acct-error" role="alert">
-              {error}
-            </p>
-          ) : null}
-
-          <button type="submit" className="btn btn-primary btn--full" disabled={busy}>
-            {busy ? <DotLoader size="sm" label={null} /> : null}
-            {busy ? "Sending code…" : "Continue"}
-          </button>
-        </form>
-      )}
-      {!emailEnabled && error ? (
-        <p className="aurral-acct-error" role="alert">
-          {error}
-        </p>
-      ) : null}
-
-      <p className="aurral-acct-legal">
-        With email we keep your address for sign-in. From Google, GitHub, or Discord we keep only
-        your account ID.{" "}
-        <a
-          href={`${origin}/privacy`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="aurral-acct-link"
-        >
-          Privacy
-        </a>{" "}
-        ·{" "}
-        <a
-          href={`${origin}/terms`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="aurral-acct-link"
-        >
-          Terms
-        </a>
-      </p>
     </>
   );
 }
@@ -590,7 +433,7 @@ async function runOAuthProviderFlow(
   }).catch(() => ({ ok: false as const, reason: "failed" as const }));
   if (result.ok) return { ok: true, session: result.session };
   if (result.reason === "blocked") {
-    return { ok: false, error: "Allow popups for this site, or sign in with your email below." };
+    return { ok: false, error: "Allow pop-ups for this site and try again." };
   }
   return {
     ok: false,
@@ -603,7 +446,7 @@ async function runOAuthProviderFlow(
 
 const SIGNIN_MODAL_DEFAULTS = {
   title: "Sign in to Aurral",
-  subtitle: "Your free Aurral account — separate from your local server login.",
+  subtitle: "Add friends and share playlists, even if they host their own music.",
   confirmLabel: (handle: string) => `Continue as @${handle}`,
   forceFresh: false,
   requireHandle: true,
@@ -617,16 +460,12 @@ function resolveHandleErrorMessage(handleStatus: HandleAvailability | "checking"
 function SignInModalStepContent({
   step,
   titleId,
-  emailInputId,
+  methods,
   handleInputId,
   title,
   subtitle,
-  origin,
-  config,
-  configFailed,
   existingSession,
   confirmLabel,
-  lastMethod,
   email,
   digits,
   activeProvider,
@@ -638,10 +477,7 @@ function SignInModalStepContent({
   onClose,
   onSwitchToSignIn,
   onContinueReturning,
-  onOAuth,
   onCancelOAuth,
-  onEmailChange,
-  onEmailSubmit,
   onSetOtpRef,
   onOtpSubmit,
   onOtpChange,
@@ -654,16 +490,12 @@ function SignInModalStepContent({
 }: {
   step: Step;
   titleId: string;
-  emailInputId: string;
+  methods: ReactNode;
   handleInputId: string;
   title: string;
   subtitle: string;
-  origin: string;
-  config: HubAuthConfig | null;
-  configFailed: boolean;
   existingSession: ConnectSession | null;
   confirmLabel: (handle: string) => string;
-  lastMethod: string | null;
   email: string;
   digits: string[];
   activeProvider: string | null;
@@ -675,10 +507,7 @@ function SignInModalStepContent({
   onClose: () => void;
   onSwitchToSignIn: () => void;
   onContinueReturning: (session: ConnectSession) => void;
-  onOAuth: (provider: { id: string; label: string }) => void;
   onCancelOAuth: () => void;
-  onEmailChange: (value: string) => void;
-  onEmailSubmit: (event: FormEvent) => void;
   onSetOtpRef: (index: number, node: HTMLInputElement | null) => void;
   onOtpSubmit: (event: FormEvent) => void;
   onOtpChange: (index: number, value: string) => void;
@@ -708,24 +537,28 @@ function SignInModalStepContent({
   }
   if (step === "signin") {
     return (
-      <SignInStepView
-        titleId={titleId}
-        emailInputId={emailInputId}
-        title={title}
-        subtitle={subtitle}
-        origin={origin}
-        configFailed={configFailed}
-        providers={config?.providers ?? []}
-        emailEnabled={config?.emailEnabled ?? true}
-        lastMethod={lastMethod}
-        email={email}
-        busy={busy}
-        error={error}
-        onClose={onClose}
-        onOAuth={onOAuth}
-        onEmailChange={onEmailChange}
-        onEmailSubmit={onEmailSubmit}
-      />
+      <>
+        <div className="aurral-acct-modal__head">
+          <div>
+            <div className="aurral-acct-modal__brand">
+              <AurralBrandMark size={22} />
+              <h2 id={titleId} className="aurral-acct-modal__title">
+                {title}
+              </h2>
+            </div>
+            <p className="aurral-acct-modal__sub">{subtitle}</p>
+          </div>
+          <TooltipButton
+            label="Close"
+            className="btn btn-ghost btn-icon aurral-acct-modal__close"
+            onClick={onClose}
+            disabled={busy}
+          >
+            <X aria-hidden="true" />
+          </TooltipButton>
+        </div>
+        {methods}
+      </>
     );
   }
   if (step === "oauth-waiting") {
@@ -808,7 +641,8 @@ export function AurralSignInModal(rawProps: AurralSignInModalProps) {
     forceFresh,
     requireHandle,
     onComplete,
-    onClose,
+    onClose: dismiss,
+    inline,
   } = { ...SIGNIN_MODAL_DEFAULTS, ...rawProps };
   const origin = normalizeHubOrigin(hubOrigin);
   const titleId = useId();
@@ -841,12 +675,19 @@ export function AurralSignInModal(rawProps: AurralSignInModalProps) {
     if (desktop) void desktop.invoke("signIn:cancel");
   };
 
+  const onClose = () => {
+    abortOAuth();
+    if (dismiss) return dismiss();
+    setStep("signin");
+    setBusy(false);
+    setPendingSession(null);
+    setError(null);
+  };
+
+  const showDialog = open && (!inline || step !== "signin");
   const { dialogRef, handleBackdropClick } = useModalDialog({
-    open,
-    onClose: () => {
-      abortOAuth();
-      onClose();
-    },
+    open: showDialog,
+    onClose,
     closeDisabled: busy && step !== "oauth-waiting",
   });
 
@@ -859,11 +700,12 @@ export function AurralSignInModal(rawProps: AurralSignInModalProps) {
     setHandleStatus(null);
     setActiveProvider(null);
     setResendCooldown(0);
+    setConfig(null);
     setConfigFailed(false);
     setLastMethod(readLastAuthMethod());
     const stored = forceFresh ? null : readConnectSession(origin);
     setExistingSession(stored);
-    const nextStep = resolveInitialSignInStep(stored, requireHandle);
+    const nextStep = inline ? "signin" : resolveInitialSignInStep(stored, requireHandle);
     if (nextStep === "handle" && stored) setPendingSession(stored);
     setStep(nextStep);
   });
@@ -927,9 +769,12 @@ export function AurralSignInModal(rawProps: AurralSignInModalProps) {
     setBusy(true);
     setError(null);
     try {
+      if (inline) setStep("signin");
       await onComplete(session);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't finish sign-in. Try again.");
+    } finally {
+      if (inline) setExistingSession(readConnectSession(origin));
       setBusy(false);
     }
   };
@@ -1117,7 +962,37 @@ export function AurralSignInModal(rawProps: AurralSignInModalProps) {
     await finishWithSession(nextSession);
   };
 
-  return (
+  const switchMethod = () => {
+    setExistingSession(null);
+    setLastMethod(null);
+    setError(null);
+    setStep("signin");
+  };
+
+  const methods = (
+    <SignInMethods
+      inline={inline}
+      origin={origin}
+      config={config}
+      configFailed={configFailed}
+      lastMethod={lastMethod}
+      existingSession={existingSession}
+      email={email}
+      emailInputId={emailInputId}
+      busy={busy}
+      error={step === "signin" ? error : null}
+      onSwitch={switchMethod}
+      onContinue={finishWithSession}
+      onOAuth={handleOAuth}
+      onEmailChange={(value) => {
+        setEmail(value);
+        setError(null);
+      }}
+      onEmailSubmit={handleEmailStart}
+    />
+  );
+
+  const dialog = (
     <ModalBackdrop onClick={handleBackdropClick}>
       <div
         ref={dialogRef}
@@ -1130,16 +1005,12 @@ export function AurralSignInModal(rawProps: AurralSignInModalProps) {
         <SignInModalStepContent
           step={step}
           titleId={titleId}
-          emailInputId={emailInputId}
+          methods={methods}
           handleInputId={handleInputId}
           title={title}
           subtitle={subtitle}
-          origin={origin}
-          config={config}
-          configFailed={configFailed}
           existingSession={existingSession}
           confirmLabel={confirmLabel}
-          lastMethod={lastMethod}
           email={email}
           digits={digits}
           activeProvider={activeProvider}
@@ -1149,18 +1020,9 @@ export function AurralSignInModal(rawProps: AurralSignInModalProps) {
           error={error}
           resendCooldown={resendCooldown}
           onClose={onClose}
-          onSwitchToSignIn={() => {
-            setError(null);
-            setStep("signin");
-          }}
+          onSwitchToSignIn={switchMethod}
           onContinueReturning={(session) => void finishWithSession(session)}
-          onOAuth={(provider) => void handleOAuth(provider)}
           onCancelOAuth={handleCancelOAuth}
-          onEmailChange={(value) => {
-            setEmail(value);
-            setError(null);
-          }}
-          onEmailSubmit={handleEmailStart}
           onSetOtpRef={(index, node) => {
             otpRefs.current[index] = node;
           }}
@@ -1168,10 +1030,7 @@ export function AurralSignInModal(rawProps: AurralSignInModalProps) {
           onOtpChange={handleOtpChange}
           onOtpKeyDown={handleOtpKeyDown}
           onOtpPaste={handleOtpPaste}
-          onOtpBack={() => {
-            setError(null);
-            setStep("signin");
-          }}
+          onOtpBack={switchMethod}
           onResend={() => void handleResend()}
           onHandleChange={(value) => {
             setHandleInput(value);
@@ -1181,5 +1040,13 @@ export function AurralSignInModal(rawProps: AurralSignInModalProps) {
         />
       </div>
     </ModalBackdrop>
+  );
+
+  if (dismiss) return dialog;
+  return (
+    <>
+      {methods}
+      {showDialog && dialog}
+    </>
   );
 }

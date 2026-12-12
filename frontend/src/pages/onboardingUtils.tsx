@@ -25,6 +25,3 @@ export function OnboardingHint({ children }: { children?: ReactNode }) {
   if (!children) return null;
   return <p className="onboarding-hint">{children}</p>;
 }
-
-export const ONBOARDING_HERO_LOGO_SIZE = 56;
-export const ONBOARDING_COMPACT_LOGO_SIZE = 28;

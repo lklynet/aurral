@@ -48,6 +48,10 @@ test("charts are only used when neither personal artists nor the Library can see
     ["Library 0", "Library 1"],
   );
 
+  const likedArtists = artists("Picked", 12);
+  const picked = selectDiscoverySeeds({ likedArtists, getLibraryArtists, getStarterArtists });
+  assert.equal(picked.length, likedArtists.length);
+
   const historyArtists = [{ artistName: "Played", source: "local" }];
   const personal = selectDiscoverySeeds({ historyArtists, getLibraryArtists, getStarterArtists });
   assert.deepEqual(

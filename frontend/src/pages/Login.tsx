@@ -6,6 +6,8 @@ import { useAurralAccount } from "../contexts/AurralAccountContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useSiteLogo } from "../hooks/useSiteLogo";
 import { getAppBasePath } from "../utils/basePath.ts";
+import { AurralSignInModal } from "../components/aurralAccount/AurralSignInModal";
+import { ArrowLeft } from "../components/icons";
 import { DotLoader } from "../components/DotLoader";
 import { rememberShareImport } from "../utils/shareLink.ts";
 import { desktop, onThisComputer } from "../utils/desktop.ts";
@@ -18,6 +20,8 @@ import {
 } from "../utils/server.ts";
 import {
   approveHubServerSignIn,
+  normalizeHubOrigin,
+  type ConnectSession,
   consumeHostedLoginNotice,
   randomBase64Url,
   sha256Base64Url,
@@ -54,7 +58,7 @@ function formatHubSignInFailure(failure: unknown) {
 
 function resolveHubButtonLabel(hubPhase: HubPhase) {
   if (hubPhase === "completing") return "Signing in…";
-  if (hubPhase !== "idle") return "Opening aurral.org…";
+  if (hubPhase !== "idle") return "Opening Aurral…";
   return "Sign in with Aurral";
 }
 
@@ -106,7 +110,6 @@ function resolveLoginAuthFlags(bootstrap: ReturnType<typeof useAuth>["bootstrap"
     googleEnabled,
     desktopHubEnabled,
     hubEnabled,
-    hasSsoOption,
     hasAuthButton: hasSsoOption || hubEnabled,
     passwordSignIn,
   };
@@ -122,15 +125,18 @@ function LoginCardHeader({
   logo,
   title,
   connectNotice,
+  local,
 }: {
+  local: boolean;
   logo: ReturnType<typeof useSiteLogo>;
   title: string;
   connectNotice: string | null;
 }) {
   return (
     <div className="login-header">
-      <img src={logo.src} alt="Aurral" className={`login-logo${logo.className}`} />
+      {!local && <img src={logo.src} alt="Aurral" className={`login-logo${logo.className}`} />}
       <h1 className="login-title">{title}</h1>
+      {local && <p className="login-subtitle">Use your local username and password.</p>}
       {activeServer?.name ? <p className="hosted-address">{hostOf(activeServer.address)}</p> : null}
       {connectNotice ? <p className="login-subtitle">{connectNotice}</p> : null}
     </div>
@@ -170,7 +176,10 @@ function LoginBrowserWaitingCard({
   );
 }
 
-function LoginSsoSection({
+function LoginOptions({
+  hubOrigin,
+  passwordSignIn,
+  onShowLocal,
   logo,
   hubEnabled,
   oidcEnabled,
@@ -178,7 +187,6 @@ function LoginSsoSection({
   startingSso,
   hubPhase,
   oidcPhase,
-  localFormVisible,
   onHubLogin,
   onOidcLogin,
   onGoogleLogin,
@@ -190,32 +198,47 @@ function LoginSsoSection({
   startingSso: boolean;
   hubPhase: HubPhase;
   oidcPhase: OidcPhase;
-  localFormVisible: boolean;
-  onHubLogin: () => void;
+  hubOrigin?: string;
+  passwordSignIn: boolean;
+  onShowLocal: () => void;
+  onHubLogin: (session?: ConnectSession) => Promise<void>;
   onOidcLogin: () => void;
   onGoogleLogin: () => void;
 }) {
   return (
     <div className="login-sso">
-      {hubEnabled && (
-        <button
-          type="button"
-          className="btn btn-secondary btn--full login-sso-button"
-          onClick={onHubLogin}
-          disabled={startingSso}
-        >
-          {hubPhase !== "idle" ? (
-            <DotLoader size="sm" label={null} />
-          ) : (
-            <img
-              src={logo.src}
-              alt=""
-              aria-hidden="true"
-              className={`auth-brand-mark${logo.className}`}
-            />
-          )}
-          {resolveHubButtonLabel(hubPhase)}
-        </button>
+      {hubOrigin ? (
+        <AurralSignInModal
+          open
+          hubOrigin={hubOrigin}
+          onComplete={onHubLogin}
+          inline={{
+            local: passwordSignIn
+              ? { label: "Log in with a local account", onClick: onShowLocal }
+              : undefined,
+          }}
+        />
+      ) : (
+        hubEnabled && (
+          <button
+            type="button"
+            className="btn btn-secondary btn--full login-sso-button"
+            onClick={() => void onHubLogin()}
+            disabled={startingSso}
+          >
+            {hubPhase !== "idle" ? (
+              <DotLoader size="sm" label={null} />
+            ) : (
+              <img
+                src={logo.src}
+                alt=""
+                aria-hidden="true"
+                className={`auth-brand-mark${logo.className}`}
+              />
+            )}
+            {resolveHubButtonLabel(hubPhase)}
+          </button>
+        )
       )}
       {oidcEnabled && (
         <button
@@ -234,13 +257,8 @@ function LoginSsoSection({
           className="btn btn-secondary btn--full login-sso-button"
           onClick={onGoogleLogin}
         >
-          Sign in with Google
+          {hubOrigin ? "Use this server’s Google login" : "Sign in with Google"}
         </button>
-      )}
-      {localFormVisible && (
-        <div className="login-divider">
-          <span>or</span>
-        </div>
       )}
     </div>
   );
@@ -323,7 +341,7 @@ function LoginLocalForm({
         className="btn btn-primary btn--full login-submit"
       >
         {submitting ? <DotLoader size="sm" label={null} /> : null}
-        {submitting ? "Signing in…" : "Sign in"}
+        {submitting ? "Signing in…" : "Log in"}
       </button>
     </form>
   );
@@ -331,19 +349,18 @@ function LoginLocalForm({
 
 function useHubSignIn({
   desktopHubEnabled,
-  signIn,
   refreshAuth,
   startingSso,
   setStartingSso,
   setError,
 }: {
   desktopHubEnabled: boolean;
-  signIn: ReturnType<typeof useAurralAccount>["signIn"];
   refreshAuth: ReturnType<typeof useAuth>["refreshAuth"];
   startingSso: boolean;
   setStartingSso: (value: boolean) => void;
   setError: (value: string) => void;
 }) {
+  const { signIn, hydrateSession } = useAurralAccount();
   const [hubPhase, setHubPhase] = useState<HubPhase>("idle");
   const hubAttemptRef = useRef(0);
   const hubSignInActiveRef = useRef(false);
@@ -375,23 +392,31 @@ function useHubSignIn({
     return Boolean(authed);
   };
 
-  const completeDirectSignIn = async (started: DirectHubStart, isCurrent: () => boolean) => {
-    setStartingSso(false);
-    setHubPhase("idle");
+  const completeDirectSignIn = async (
+    started: DirectHubStart,
+    isCurrent: () => boolean,
+    sessionToUse?: ConnectSession,
+  ) => {
     const subtitle =
       activeServer && !onThisComputer
         ? `Sign in to ${activeServer.name || hostOf(activeServer.address)}.`
         : "Sign in with the Aurral account linked to this server.";
-    const signed = await signIn({
-      hubOrigin: started.origin,
-      title: "Sign in with Aurral",
-      subtitle,
-      confirmLabel: (handle) => `Sign in as @${handle}`,
-    });
+    const signed =
+      sessionToUse ??
+      (await signIn({
+        hubOrigin: started.origin,
+        title: "Sign in with Aurral",
+        subtitle,
+        confirmLabel: (handle) => `Sign in as @${handle}`,
+      }));
     if (!isCurrent() || !signed) return false;
-    setStartingSso(true);
+    if (normalizeHubOrigin(signed.origin) !== normalizeHubOrigin(started.origin)) {
+      setError("This server’s sign-in settings changed. Reload and try again.");
+      return false;
+    }
     setHubPhase("completing");
     const approved = await approveHubServerSignIn(signed.token, started.requestId, started.origin);
+    await hydrateSession(started.origin);
     if (!isCurrent()) return false;
     if (!approved.ok) {
       setError(
@@ -453,7 +478,7 @@ function useHubSignIn({
     return true;
   };
 
-  const handleHubLogin = async () => {
+  const handleHubLogin = async (signed?: ConnectSession) => {
     if (startingSso) return;
     const attempt = ++hubAttemptRef.current;
     const isCurrent = () => hubAttemptRef.current === attempt;
@@ -467,10 +492,14 @@ function useHubSignIn({
       const started = await parseResponse(authClient.hub.direct.start.$post()).catch(() => null);
       if (!isCurrent()) return;
       if (started) {
-        completed = await completeDirectSignIn(started, isCurrent);
+        completed = await completeDirectSignIn(started, isCurrent, signed);
         return;
       }
-      if (!desktopHubEnabled || !desktop) {
+      if (signed) {
+        setError("Couldn't reach the server to finish signing in. Try again.");
+        return;
+      }
+      if (!desktopHubEnabled) {
         redirectToWebHubLogin();
         return;
       }
@@ -617,8 +646,12 @@ function LoginLocalFallback({
         </p>
       )}
       {passwordSignIn && (
-        <button type="button" className="login-local-toggle" onClick={onShowLocalForm}>
-          Sign in with a local account instead
+        <button
+          type="button"
+          className="btn btn-ghost account-methods__local"
+          onClick={onShowLocalForm}
+        >
+          Log in with a local account
         </button>
       )}
     </>
@@ -640,11 +673,11 @@ function LoginHostedFooter() {
   );
 }
 
-function resolveLoginTitle() {
+function resolveLoginTitle(local: boolean) {
   if (activeServer && !onThisComputer) {
     return `Sign in to ${activeServer.name || hostOf(activeServer.address)}`;
   }
-  return "Sign in";
+  return local ? "Log in to this server" : "Welcome back";
 }
 
 const Login = () => {
@@ -660,23 +693,24 @@ const Login = () => {
     HOSTED && activeServer ? consumeHostedLoginNotice(activeServer.address) : null,
   );
   const { login, bootstrap, refreshAuth } = useAuth();
-  const { signIn } = useAurralAccount();
   const {
     desktopOidcEnabled,
     oidcEnabled,
     googleEnabled,
     desktopHubEnabled,
     hubEnabled,
-    hasSsoOption,
     hasAuthButton,
     passwordSignIn,
   } = resolveLoginAuthFlags(bootstrap);
-  const localFormVisible = passwordSignIn && (!hasSsoOption || showLocalForm);
-  const title = resolveLoginTitle();
+  const hubOrigin = hubEnabled ? bootstrap?.hubSignInOrigin : undefined;
+  const localFormVisible = passwordSignIn && (!hasAuthButton || showLocalForm);
+  const showLocal = () => {
+    setError("");
+    setShowLocalForm(true);
+  };
 
   const { hubPhase, handleHubLogin } = useHubSignIn({
     desktopHubEnabled,
-    signIn,
     refreshAuth,
     startingSso,
     setStartingSso,
@@ -716,21 +750,40 @@ const Login = () => {
   if (oidcPhase === "browser") return <LoginBrowserWaitingCard logo={logo} provider="oidc" />;
 
   return (
-    <main className="login-page">
+    <main className="login-page login-page--account">
       <div className="login-card">
-        <LoginCardHeader logo={logo} title={title} connectNotice={connectNotice} />
+        {showLocalForm && (
+          <button
+            type="button"
+            className="btn btn-ghost account-back"
+            onClick={() => {
+              setError("");
+              setShowLocalForm(false);
+            }}
+          >
+            <ArrowLeft className="artist-icon-sm" /> Back
+          </button>
+        )}
+        <LoginCardHeader
+          local={showLocalForm}
+          logo={logo}
+          title={resolveLoginTitle(localFormVisible)}
+          connectNotice={connectNotice}
+        />
 
-        {hasAuthButton && (
-          <LoginSsoSection
+        {!localFormVisible && (
+          <LoginOptions
             logo={logo}
             hubEnabled={hubEnabled}
+            hubOrigin={hubOrigin}
+            passwordSignIn={passwordSignIn}
+            onShowLocal={showLocal}
             oidcEnabled={oidcEnabled}
             googleEnabled={googleEnabled}
             startingSso={startingSso}
             hubPhase={hubPhase}
             oidcPhase={oidcPhase}
-            localFormVisible={localFormVisible}
-            onHubLogin={() => void handleHubLogin()}
+            onHubLogin={handleHubLogin}
             onOidcLogin={() => void handleOidcLogin()}
             onGoogleLogin={handleGoogleLogin}
           />
@@ -749,8 +802,8 @@ const Login = () => {
         ) : (
           <LoginLocalFallback
             error={error}
-            passwordSignIn={passwordSignIn}
-            onShowLocalForm={() => setShowLocalForm(true)}
+            passwordSignIn={passwordSignIn && !hubOrigin}
+            onShowLocalForm={showLocal}
           />
         )}
 

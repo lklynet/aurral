@@ -486,9 +486,10 @@ export const selectDiscoverySeeds = ({
   excludedKeys?: Set<string>;
 }) => {
   const isAllowed = (artist: SeedArtistInput) => !matchesArtistKeys(artist, excludedKeys);
+  const history = historyArtists.filter(isAllowed);
   const liked = likedArtists
     .filter(isAllowed)
-    .slice(0, Math.max(1, Math.round(limit * LIKED_SEED_SHARE)))
+    .slice(0, Math.max(1, Math.round(limit * LIKED_SEED_SHARE), limit - history.length))
     .map((artist) => ({
       ...artist,
       source: "feedback",
@@ -496,7 +497,7 @@ export const selectDiscoverySeeds = ({
       affinityWeight: LIKED_SEED_AFFINITY,
     }));
   const personal = buildDiscoverySeedList({
-    historyArtists: [...liked, ...historyArtists.filter(isAllowed)].slice(0, limit),
+    historyArtists: [...liked, ...history].slice(0, limit),
   });
   if (personal.length) return personal;
 

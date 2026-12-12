@@ -42,7 +42,7 @@ function resolveFavoriteTarget({
   queryKey: ReturnType<typeof libraryViewQueryOptions>["queryKey"];
 }) {
   const libraryTrack =
-    albumId !== null && !data?.isPreview
+    albumId !== null
       ? data?.library?.tracks.find((entry) => String(entry.id) === String(track?.libraryTrackId))
       : undefined;
   if (libraryTrack) {

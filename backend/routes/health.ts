@@ -20,6 +20,7 @@ import { getOidcBootstrapInfo } from "../services/oidcAuth.ts";
 import { pendingLidarrConversion } from "../services/lidarrConversionReport.ts";
 import { isGoogleLoginEnabled } from "../services/googleAuth.ts";
 import { isDirectHubSignInEnabled } from "../services/hubSignIn.ts";
+import { SHARE_ORIGIN } from "../services/shareLinks/store.ts";
 import { getDiscoveryStatus } from "../services/discovery/userDiscovery.ts";
 import { getCachedArtistCount } from "../services/libraryManager.ts";
 import { logger } from "../services/logger.ts";
@@ -233,6 +234,7 @@ type BootstrapPayload = {
   oidcOnly: boolean;
   googleLoginEnabled: boolean;
   hubSignInEnabled?: boolean;
+  hubSignInOrigin?: string;
   ssoOnly: boolean;
   onboardingRequired: boolean;
   dateTimeFormat: string;
@@ -306,6 +308,7 @@ function buildBootstrapPayload(req: CredentialRequest) {
 
   if (!currentUser) {
     payload.hubSignInEnabled = !req.viaConnect && isDirectHubSignInEnabled();
+    if (payload.hubSignInEnabled) payload.hubSignInOrigin = SHARE_ORIGIN;
     return payload;
   }
 

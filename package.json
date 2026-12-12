@@ -30,7 +30,7 @@
     "perf:baseline": "node scripts/perf.mts baseline",
     "dev": "node scripts/dev.mts",
     "eden": "node eden/cli.ts",
-    "dev:backend": "node --watch --env-file=backend/.env backend/server.ts",
+    "dev:backend": "node --watch --env-file-if-exists=backend/.env backend/server.ts",
     "dev:frontend": "pnpm --filter aurral-frontend run dev",
     "auth:reset-admin-password": "pnpm --filter aurral-backend run auth:reset-admin-password",
     "docker:build": "docker build -t aurral .",

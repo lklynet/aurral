@@ -56,6 +56,7 @@ import {
   type ConnectSession,
 } from "./connectAuth.ts";
 import { AurralAccountView } from "../components/aurralAccount/AurralAccountView";
+import { AurralBrandMark } from "../components/aurralAccount/ProviderIcons";
 import { AurralSignInModal } from "../components/aurralAccount/AurralSignInModal";
 import { findMatchingLanServer } from "./lanPreference.ts";
 import { SuiteLockup } from "./SuiteLockup.tsx";
@@ -102,21 +103,27 @@ const probeOptional = (address: string, timeoutMs?: number) =>
 type Exit = { label: string; onExit: () => void };
 
 function Card({
+  account = false,
   title,
   subtitle,
   address,
   children,
 }: {
+  account?: boolean;
   title?: string;
   subtitle?: ReactNode;
   address?: string;
   children: ReactNode;
 }) {
   return (
-    <main className="login-page hosted-page">
-      <div className="login-card hosted-card">
-        <div className="hosted-header">
-          <SuiteLockup suffix={desktop ? "Desktop" : undefined} />
+    <main className={account ? "login-page login-page--account" : "login-page hosted-page"}>
+      <div className={account ? "login-card" : "login-card hosted-card"}>
+        <div className={account ? "login-header" : "hosted-header"}>
+          {account ? (
+            <AurralBrandMark size={50} />
+          ) : (
+            <SuiteLockup suffix={desktop ? "Desktop" : undefined} />
+          )}
           {title ? <h1 className="login-title">{title}</h1> : null}
           {address ? <p className="hosted-address">{address}</p> : null}
           {subtitle ? <p className="login-subtitle">{subtitle}</p> : null}
@@ -595,25 +602,24 @@ type ChooseView =
     };
 
 function ChooseMenuCard({
-  savedSession,
+  signIn,
   error,
   onError,
-  onOpenConnect,
   onRunHere,
   onCustom,
 }: {
-  savedSession: ConnectSession | null;
+  signIn: ReactNode;
   error: string | null;
   onError: (value: string | null) => void;
-  onOpenConnect: () => void;
   onRunHere: () => void;
   onCustom: () => void;
 }) {
   if (!activeServer) {
     return (
       <Card
-        title="Sign in to get started"
-        subtitle="Finds your servers, or sets up Aurral on this computer in one step."
+        account
+        title="Welcome to Aurral"
+        subtitle="Sign in to find your servers or set up Aurral on this computer."
       >
         {error ? (
           <p className="login-error" role="alert">
@@ -621,19 +627,10 @@ function ChooseMenuCard({
           </p>
         ) : null}
         <div className="hosted-actions">
+          {signIn}
           <button
             type="button"
-            className="btn btn-primary btn--full login-submit"
-            onClick={onOpenConnect}
-          >
-            {savedSession ? "Choose from your servers" : "Sign in with Aurral"}
-          </button>
-          <div className="login-divider">
-            <span>or</span>
-          </div>
-          <button
-            type="button"
-            className="btn btn-secondary btn--full login-submit"
+            className="btn btn-ghost account-methods__local"
             onClick={onRunHere}
           >
             Use offline on this computer
@@ -647,6 +644,8 @@ function ChooseMenuCard({
   }
   return (
     <Card
+      account
+      title="Add a server"
       subtitle={
         onThisComputer
           ? "Sign in with your Aurral account to add another server, or enter an address directly."
@@ -654,13 +653,7 @@ function ChooseMenuCard({
       }
     >
       <div className="hosted-actions">
-        <button
-          type="button"
-          className="btn btn-primary btn--full login-submit"
-          onClick={onOpenConnect}
-        >
-          {savedSession ? "Choose from your servers" : "Sign in with Aurral"}
-        </button>
+        {signIn}
         {onThisComputer ? null : (
           <button
             type="button"
@@ -686,7 +679,6 @@ function ChooseServer({ bridge }: { bridge: AurralDesktop }) {
     readConnectSession(),
   );
   const [error, setError] = useState<string | null>(null);
-  const [signInOpen, setSignInOpen] = useState(false);
   const attempt = useRef(0);
   const preparingRef = useRef<Promise<void> | null>(null);
   const back = () => {
@@ -739,38 +731,32 @@ function ChooseServer({ bridge }: { bridge: AurralDesktop }) {
     }
   };
 
-  const openConnect = () => {
+  const openPicker = (session: ConnectSession, autoConnect: boolean) => {
     setError(null);
-    const existing = readConnectSession();
-    if (existing) {
-      setSavedSession(existing);
-      setView({
-        kind: "picker",
-        session: existing,
-        autoConnect: false,
-        autoSetupLocalIfEmpty: false,
-      });
-      return;
-    }
-    setSignInOpen(true);
+    setSavedSession(session);
+    setView({
+      kind: "picker",
+      session,
+      autoConnect,
+      autoSetupLocalIfEmpty: autoConnect && !activeServer,
+    });
   };
 
-  const signInModal = signInOpen ? (
-    <AurralSignInModal
-      open={signInOpen}
-      onClose={() => setSignInOpen(false)}
-      onComplete={(session) => {
-        setSignInOpen(false);
-        setSavedSession(session);
-        setView({
-          kind: "picker",
-          session,
-          autoConnect: true,
-          autoSetupLocalIfEmpty: !activeServer,
-        });
+  const signIn = savedSession ? (
+    <button
+      type="button"
+      className="btn btn-primary btn--full login-submit"
+      onClick={() => {
+        const current = readConnectSession();
+        if (current) openPicker(current, false);
+        else setSavedSession(null);
       }}
-    />
-  ) : null;
+    >
+      Choose from your servers
+    </button>
+  ) : (
+    <AurralSignInModal open inline={{}} onComplete={(session) => openPicker(session, true)} />
+  );
 
   switch (view.kind) {
     case "starting":
@@ -814,20 +800,16 @@ function ChooseServer({ bridge }: { bridge: AurralDesktop }) {
       );
     case "menu":
       return (
-        <>
-          <ChooseMenuCard
-            savedSession={savedSession}
-            error={error}
-            onError={setError}
-            onOpenConnect={openConnect}
-            onRunHere={() => void runHere()}
-            onCustom={() => {
-              setError(null);
-              setView({ kind: "custom" });
-            }}
-          />
-          {signInModal}
-        </>
+        <ChooseMenuCard
+          signIn={signIn}
+          error={error}
+          onError={setError}
+          onRunHere={() => void runHere()}
+          onCustom={() => {
+            setError(null);
+            setView({ kind: "custom" });
+          }}
+        />
       );
   }
 }
@@ -1300,7 +1282,7 @@ function ConnectPicker({
     ) => {
       if (reauth && !matchesReauthServer(server)) {
         setError(
-          "That aurral.org account isn't linked to your current server. Sign out below and use the matching account.",
+          "That Aurral account isn't linked to your current server. Sign out below and use the matching account.",
         );
         return;
       }
@@ -1327,7 +1309,7 @@ function ConnectPicker({
       if (isReauthUserMismatch(reauth, result)) {
         setConnecting(null);
         setError(
-          "That aurral.org account belongs to a different user on this server. Sign out below and use the matching account.",
+          "That Aurral account belongs to a different user on this server. Sign out below and use the matching account.",
         );
         return;
       }
@@ -1361,7 +1343,7 @@ function ConnectPicker({
         const matched = data.servers.find(matchesReauthServer);
         if (!matched) {
           setError(
-            "That aurral.org account isn't linked to your current server. Sign out below and use the matching account.",
+            "That Aurral account isn't linked to your current server. Sign out below and use the matching account.",
           );
           return;
         }
@@ -1683,14 +1665,15 @@ function ConnectPickerIdleView({
 function ConnectReauthCard({
   failed,
   reauth,
-  onSignIn,
+  signIn,
 }: {
   failed: string | null;
   reauth: ConnectReauthTarget;
-  onSignIn: () => void;
+  signIn: ReactNode;
 }) {
   return (
     <Card
+      account
       title="Confirm sign-in"
       subtitle="Sign in with the Aurral account linked to your current server."
     >
@@ -1700,9 +1683,7 @@ function ConnectReauthCard({
         </p>
       ) : null}
       <div className="hosted-actions">
-        <button type="button" className="btn btn-primary btn--full login-submit" onClick={onSignIn}>
-          Continue with Aurral
-        </button>
+        {signIn}
         <button
           type="button"
           className="btn btn-secondary btn--full login-submit"
@@ -1722,7 +1703,7 @@ function ConnectDirectCard({
   exit,
   onError,
   onChooseServers,
-  onSignIn,
+  signIn,
 }: {
   hasSession: boolean;
   initialAddress?: string;
@@ -1730,15 +1711,13 @@ function ConnectDirectCard({
   exit?: Exit;
   onError: (value: string | null) => void;
   onChooseServers: () => void;
-  onSignIn: () => void;
+  signIn: ReactNode;
 }) {
   return (
     <Card
-      subtitle={
-        desktop
-          ? "Sign in with your Aurral account to auto-connect your servers, preferring LAN at home."
-          : "Sign in with your Aurral account to open your servers in the browser."
-      }
+      account
+      title="Welcome to Aurral"
+      subtitle="Sign in to find your servers and start listening."
     >
       <div className="hosted-actions">
         {hasSession ? (
@@ -1750,13 +1729,7 @@ function ConnectDirectCard({
             Choose from your servers
           </button>
         ) : (
-          <button
-            type="button"
-            className="btn btn-primary btn--full login-submit"
-            onClick={onSignIn}
-          >
-            Continue with Aurral
-          </button>
+          signIn
         )}
       </div>
       <div className="login-divider">
@@ -1786,7 +1759,6 @@ function Connect(props: {
   );
   const [autoConnect, setAutoConnect] = useState(props.autoConnectSingle ?? false);
   const [failed, setFailed] = useState<string | null>(props.initialError ?? null);
-  const [signInOpen, setSignInOpen] = useState(false);
 
   if (session && !manual) {
     return (
@@ -1805,48 +1777,32 @@ function Connect(props: {
     );
   }
 
-  const handleSignIn = () => {
-    setFailed(null);
-    setSignInOpen(true);
-  };
-
-  const signInModal = signInOpen ? (
+  const signIn = (
     <AurralSignInModal
-      open={signInOpen}
+      open
+      inline={{}}
       forceFresh={Boolean(reauth)}
-      title={reauth ? "Confirm your Aurral account" : "Sign in to Aurral"}
-      subtitle={
-        reauth
-          ? "Sign in with the Aurral account linked to your current server."
-          : "Access your servers and Aurral Connect."
-      }
-      onClose={() => setSignInOpen(false)}
       onComplete={(nextSession) => {
-        setSignInOpen(false);
+        setFailed(null);
         setSession(nextSession);
         setAutoConnect(true);
         setManual(false);
       }}
     />
-  ) : null;
+  );
 
-  return (
-    <>
-      {reauth ? (
-        <ConnectReauthCard failed={failed} reauth={reauth} onSignIn={handleSignIn} />
-      ) : (
-        <ConnectDirectCard
-          hasSession={Boolean(session)}
-          initialAddress={props.initialAddress}
-          failed={failed}
-          exit={props.exit}
-          onError={setFailed}
-          onChooseServers={() => setManual(false)}
-          onSignIn={handleSignIn}
-        />
-      )}
-      {signInModal}
-    </>
+  return reauth ? (
+    <ConnectReauthCard failed={failed} reauth={reauth} signIn={signIn} />
+  ) : (
+    <ConnectDirectCard
+      hasSession={Boolean(session)}
+      initialAddress={props.initialAddress}
+      failed={failed}
+      exit={props.exit}
+      onError={setFailed}
+      onChooseServers={() => setManual(false)}
+      signIn={signIn}
+    />
   );
 }
 

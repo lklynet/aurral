@@ -15,7 +15,7 @@ function useLibraryTrack(entry: QueueEntry | null) {
   const options = libraryViewQueryOptions({ albumId: albumId ?? "none" });
   const { data } = useQuery({ ...options, enabled: albumId !== null });
   const track =
-    albumId === null || data?.isPreview
+    albumId === null
       ? undefined
       : data?.library?.tracks.find(
           (candidate) => String(candidate.id) === String(entry?.libraryTrackId),
