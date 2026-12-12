@@ -124,6 +124,10 @@ Keep adjacent actions the same height. Collection headers share `--native-librar
 
 **Play** starts a full track or a collection that includes full tracks. **Preview** starts a sample or a collection of samples. **Pause** pauses the current queue. Show a collection action only when it can play the selection it names. In Library, browsing a few albums must never determine what a page action plays.
 
+Keep playlist creation to a name and optional description. Use the same dialog from the sidebar, Playlists page and queue. Put descriptions under the title in `CollectionHeader`. Keep publishing and invitations in **More** and listening history in **Edit details**.
+
+Leave playable tracks unmarked. For unavailable tracks, mute the row and show the reason in the leading slot or beside the artist on narrow screens. Keep previews labeled.
+
 Use `playlistPlaybackCounts` on the resolved tracks. A mixed playlist might read **100 tracks · 42 in Library · 58 previews** with **42 owned · 58 previews** on its card. A card can use the track count until the listener opens or plays the playlist. Avoid fetching track lists just to fill captions. For a single source, use **50 tracks in Library** or **30 previews**. Count unavailable tracks separately and skip them in playback. A provider name describes the list's origin. A full track streamed from a friend still belongs to that friend.
 
 - **Before playback**, use `PreviewChip` in place of a recording's duration, or before the artist on narrow rows. Use **No preview** for a missing clip. Keep navigation and permitted Library actions available. Resolve unknown sources on play without extra requests for labels. Keep the action busy while it loads. If the request fails, let the listener retry. Only report a missing preview after a successful lookup.

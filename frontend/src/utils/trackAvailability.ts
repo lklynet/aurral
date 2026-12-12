@@ -58,10 +58,14 @@ export function getTrackAvailability(track: PlaylistTrack) {
   return { status: "failed", label: "Missing" };
 }
 
-export function getTrackSearchAction(track: PlaylistTrack, showTrackAvailability = false) {
+export function getTrackSearchAction(
+  track: PlaylistTrack,
+  source: "playlist" | "flow" = "playlist",
+) {
   if (track.status === "failed" || track.status === "saved") return "research";
-  if (track.status !== "done") return null;
-  if (showTrackAvailability) return track.streamUrl ? null : "research";
+  if (source === "playlist" && track.status === "cancelled") return "research";
+  if (track.status !== "done" || track.isPreview) return null;
+  if (source === "playlist" && !track.streamUrl) return "research";
   return track.qualityOwned === true && track.qualityState !== "preferred" ? "upgrade" : null;
 }
 

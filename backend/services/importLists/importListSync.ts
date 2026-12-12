@@ -255,6 +255,7 @@ async function applyFetchedImportSource(
   const result = await updateStaticPlaylist({
     playlistId: playlist.id,
     tracks: source.tracks,
+    description: source.description,
     hasTracksUpdate: true,
     hasImportSourceUpdate: true,
     importSource: {

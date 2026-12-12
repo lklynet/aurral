@@ -366,7 +366,8 @@ test("adding fails without creating anything when Deezer is unavailable", async 
 
 test("syncing a Deezer library playlist follows the editor's changes", async (t: import("vite-plus/test").TestContext) => {
   vi.spyOn(downloadWorker, "start").mockImplementation(async () => {});
-  stubDeezer(t, rockEssentials([deezerTrack("Thunderstruck", "AC/DC")]));
+  const catalogue = rockEssentials([deezerTrack("Thunderstruck", "AC/DC")]);
+  stubDeezer(t, catalogue);
   const playlist = flowPlaylistConfig.createStaticPlaylist({
     name: "Rock Essentials",
     ownerUserId: 7,
@@ -391,6 +392,18 @@ test("syncing a Deezer library playlist follows the editor's changes", async (t:
     flowPlaylistConfig.getStaticPlaylist(playlist.id)!.tracks.map((track) => track.trackName),
     ["Thunderstruck"],
   );
+  const description = () => flowPlaylistConfig.getStaticPlaylist(playlist.id)?.description;
+  assert.equal(description(), "The rock songs everyone should know.");
+  catalogue["/playlist/1306931615"].body.description = "New picks";
+  const sync = () =>
+    syncStaticPlaylistImport({ playlistId: playlist.id, user: OWNER, force: true });
+  await sync();
+  assert.equal(description(), "New picks");
+  for (const edited of ["My picks", null]) {
+    flowPlaylistConfig.updateStaticPlaylist(playlist.id, { description: edited });
+    await sync();
+    assert.equal(description(), edited);
+  }
 });
 
 test("the shelf keeps categories that loaded, lists each playlist once, and drops thin ones", async (t: import("vite-plus/test").TestContext) => {

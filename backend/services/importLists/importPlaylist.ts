@@ -48,6 +48,7 @@ type ImportExcluded = ReturnType<typeof parseSpotifyPlaylistItems>["excluded"];
 export type ImportedPlaylist = {
   id: string;
   name?: string | null;
+  description?: string | null;
   artworkUrl?: string | null;
   tracks: PlaylistTrack[];
   stats: ImportStats;
@@ -246,6 +247,7 @@ export async function enqueueImportedPlaylist({
         externalId,
         externalUsername,
         externalName: externalName || name,
+        syncDescription: true,
         artworkUrl,
         syncEnabled: true,
         syncIntervalHours,

@@ -68,7 +68,6 @@ interface PlaylistTracksProps {
   staticPlaylists: StaticPlaylist[];
   fetchStatus: () => Promise<unknown>;
   emptyMessage?: string;
-  showTrackAvailability?: boolean;
   recordHistory?: boolean;
 }
 
@@ -225,11 +224,6 @@ function PlaylistTrackModals({
   );
 }
 
-const PLAYLIST_TRACKS_DEFAULTS = {
-  showTrackAvailability: false,
-  recordHistory: true,
-};
-
 const isSyncedEntry = (isFlow: boolean, entry: Flow | StaticPlaylist) =>
   !isFlow && "importSource" in entry && entry.importSource?.syncEnabled === true;
 
@@ -244,9 +238,8 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
     staticPlaylists,
     fetchStatus,
     emptyMessage,
-    showTrackAvailability,
-    recordHistory,
-  } = { ...PLAYLIST_TRACKS_DEFAULTS, ...rawProps };
+    recordHistory = true,
+  } = rawProps;
   const isFlow = kind === "flow";
   const bulkActions = usePlaylistBulkActions();
   const { hasPermission } = useAuth();
@@ -434,7 +427,7 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
     if (!jobId || reSearchingTrackIds[jobId]) return;
     const searchAction = forceReplacementSearch
       ? "replacement"
-      : getTrackSearchAction(track, !isFlow && showTrackAvailability);
+      : getTrackSearchAction(track, isFlow ? "flow" : "playlist");
     if (!searchAction) return;
     setReSearchingTrackIds((prev) => ({ ...prev, [jobId]: true }));
     if (searchAction === "research") {
@@ -651,7 +644,6 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
         onNavigateAlbum={handleNavigateAlbum}
         getArtistLink={getArtistLink}
         getAlbumLink={getAlbumLink}
-        showTrackAvailability={showTrackAvailability}
         {...sharedOnlyProps}
         {...reorderProps}
       />

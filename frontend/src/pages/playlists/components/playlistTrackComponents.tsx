@@ -458,7 +458,6 @@ export interface PlaylistTracksPanelProps<T extends PlaylistPanelTrack> {
   showPlaybackControls?: boolean;
   showTrackStatus?: boolean;
   showReasons?: boolean;
-  showTrackAvailability?: boolean;
   allowBulkEdit?: boolean;
   onBulkDelete?: (tracks: T[]) => unknown;
   onBulkAddToPlaylist?: (tracks: T[], target: PlaylistTrackTarget) => unknown;
@@ -491,7 +490,6 @@ const PANEL_DEFAULTS = {
   showPlaybackControls: true,
   showTrackStatus: false,
   showReasons: false,
-  showTrackAvailability: false,
   allowBulkEdit: false,
   bulkAddLabel: "Copy",
   bulkActionLoading: false,
@@ -578,19 +576,6 @@ function buildTrackPlaylistMenuProps<T extends PlaylistPanelTrack>(params: {
       ? (target) => onMoveTrackToPlaylist(track, target)
       : null,
   };
-}
-
-function buildTrackAvailabilityBadge(track: PlaylistPanelTrack, showTrackAvailability: boolean) {
-  if (!showTrackAvailability) return null;
-  const availability = getTrackAvailability(track);
-  return (
-    <TooltipButton className="flow-page__track-availability-indicator" label={availability.label}>
-      <span
-        className={`flow-page__track-status-dot flow-page__track-status-dot--${availability.status}`}
-        aria-hidden="true"
-      />
-    </TooltipButton>
-  );
 }
 
 function buildTrackSavedDownloadButton<T extends PlaylistPanelTrack>(params: {
@@ -779,7 +764,10 @@ function buildPlaylistTrackRow<T extends PlaylistPanelTrack>(params: {
 }) {
   const { track, props } = params;
   const canPlay = props.showPlaybackControls && canPlayTrack(track);
-  const searchAction = getTrackSearchAction(track, props.showTrackAvailability);
+  const searchAction = getTrackSearchAction(
+    track,
+    props.playbackSource?.type === "flow" ? "flow" : "playlist",
+  );
   const hasReSearchHandler = typeof props.onReSearchTrack === "function";
   const canReSearch = [hasReSearchHandler, Boolean(track.id), searchAction !== null].every(Boolean);
   const canManualReSearch = [
@@ -815,7 +803,6 @@ function buildPlaylistTrackRow<T extends PlaylistPanelTrack>(params: {
       isReSearching,
       onPlayTrack: params.onPlayTrack,
     }),
-    badge: buildTrackAvailabilityBadge(track, props.showTrackAvailability),
     trailing: buildTrackSavedDownloadButton({
       track,
       showTrackStatus: props.showTrackStatus,

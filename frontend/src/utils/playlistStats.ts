@@ -11,6 +11,7 @@ export interface StaticPlaylist {
   artworkRevision?: number;
   id: string;
   name: string;
+  description?: string | null;
   ownerUserId: number | null;
   ownerUsername: string | null;
   members?: { id: number; username: string; handle: string | null }[];
@@ -20,7 +21,6 @@ export interface StaticPlaylist {
   createdAt: number;
   updatedAt: number;
   recordHistory: boolean;
-  showTrackAvailability: boolean;
   importSource: PlaylistStatusSnapshot["staticPlaylists"][number]["importSource"];
 }
 

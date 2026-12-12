@@ -54,6 +54,7 @@ async function enqueueFetchedPlaylistImport(params: {
     ownerUserId: params.userId,
     name: params.name,
     sourceName: params.list.label,
+    description: params.playlist.description,
     ...identity,
     externalName: (params.playlist.name || params.externalName || "").trim(),
     tracks: params.playlist.tracks,

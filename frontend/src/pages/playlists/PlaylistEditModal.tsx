@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { usePlaylistArtwork } from "../../hooks/usePlaylistArtwork.ts";
-import { ModalShell } from "../../components/PlaylistModals";
+import PillToggle from "../../components/PillToggle";
+import type { StaticPlaylist } from "../../utils/playlistStats.ts";
+import { ModalShell, PlaylistFields } from "../../components/PlaylistModals";
 import { DotLoader } from "../../components/DotLoader";
 import TooltipButton from "../../components/TooltipButton";
 import { Check, Shuffle, Trash2, Upload } from "../../components/icons";
@@ -21,11 +23,17 @@ type CoverDraft =
   | { kind: "original" }
   | { kind: "removed" };
 
+export type PlaylistEdits = Partial<Pick<StaticPlaylist, "name" | "description" | "recordHistory">>;
+
 type PlaylistEditModalProps = {
-  entry: { id: string; name: string; importSource?: { artworkUrl?: string | null } | null };
+  entry: PlaylistEdits & {
+    id: string;
+    name: string;
+    importSource?: { artworkUrl?: string | null } | null;
+  };
   title: string;
   onClose: () => void;
-  onRename?: (name: string) => Promise<void>;
+  onSaveDetails?: (changes: PlaylistEdits) => Promise<void>;
 };
 
 const PREVIEW_DELAY_MS = 300;
@@ -191,15 +199,36 @@ function PlaylistEditCoverPreview({
   );
 }
 
-export function PlaylistEditModal({ entry, title, onClose, onRename }: PlaylistEditModalProps) {
+function usePlaylistEdits(entry: PlaylistEditModalProps["entry"]) {
+  const [draftDetails, setDraftDetails] = useState<PlaylistEdits>({});
+  const name = draftDetails.name ?? entry.name;
+  const description = draftDetails.description ?? entry.description ?? "";
+  const recordHistory = draftDetails.recordHistory ?? entry.recordHistory ?? true;
+  const changes: PlaylistEdits = {};
+  if (name.trim() !== entry.name) changes.name = name.trim();
+  if (description.trim() !== (entry.description ?? ""))
+    changes.description = description.trim() || null;
+  if (recordHistory !== (entry.recordHistory ?? true)) changes.recordHistory = recordHistory;
+  const setDetails = (fields: PlaylistEdits) =>
+    setDraftDetails((current) => ({ ...current, ...fields }));
+  return { name, description, recordHistory, changes, setDetails };
+}
+
+export function PlaylistEditModal({
+  entry,
+  title,
+  onClose,
+  onSaveDetails,
+}: PlaylistEditModalProps) {
   const { showSuccess, showError, showInfo } = useToast();
   const { artworkUrlFor, bumpArtwork } = usePlaylistArtwork();
-  const [name, setName] = useState(entry.name);
+  const { name, description, recordHistory, changes, setDetails } = usePlaylistEdits(entry);
   const [previewTitle, setPreviewTitle] = useState(entry.name);
   const [draft, setDraft] = useState<CoverDraft | null>(null);
   const [busy, setBusy] = useState<"shuffle" | "save" | null>(null);
   const [error, setError] = useState("");
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { data: savedPick = null } = useQuery({
     queryKey: ["playlists", "artwork-pick", entry.id],
@@ -272,8 +301,8 @@ export function PlaylistEditModal({ entry, title, onClose, onRename }: PlaylistE
     setDraft({ kind: "upload", file, url: URL.createObjectURL(file) });
   };
 
-  const commitChanges = async (nextName: string, renamed: boolean, cover: CoverDraft | null) => {
-    if (renamed && onRename) await onRename(nextName);
+  const commitChanges = async (changes: PlaylistEdits, cover: CoverDraft | null) => {
+    if (Object.keys(changes).length) await onSaveDetails?.(changes);
     if (!cover) return;
     const result = await commitCover(entry.id, cover);
     bumpArtwork(entry.id);
@@ -284,15 +313,13 @@ export function PlaylistEditModal({ entry, title, onClose, onRename }: PlaylistE
 
   const save = async () => {
     if (busy) return;
-    const nextName = name.trim();
-    if (!nextName) return setError("Name is required");
-    const renamed = onRename !== undefined && nextName !== entry.name;
-    const cover = resolvePendingCover(draft, renamed, savedPick);
-    if (!renamed && !cover) return onClose();
+    if (!name.trim()) return setError("Name is required");
+    const cover = resolvePendingCover(draft, changes.name !== undefined, savedPick);
+    if (!Object.keys(changes).length && !cover) return onClose();
     setBusy("save");
     setError("");
     try {
-      await commitChanges(nextName, renamed, cover);
+      await commitChanges(changes, cover);
       showSuccess("Changes saved");
       onClose();
     } catch (err) {
@@ -306,6 +333,7 @@ export function PlaylistEditModal({ entry, title, onClose, onRename }: PlaylistE
   return (
     <ModalShell
       open
+      initialFocusRef={nameRef}
       title={title}
       className="playlist-modal--edit"
       onClose={onClose}
@@ -357,24 +385,30 @@ export function PlaylistEditModal({ entry, title, onClose, onRename }: PlaylistE
           onSelectOriginal={() => setDraft({ kind: "original" })}
           onRemove={() => setDraft({ kind: "removed" })}
         />
-        {onRename ? (
-          <input
-            type="text"
-            value={name}
-            onChange={(event) => {
-              setName(event.target.value);
-              if (error) setError("");
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                void save();
-              }
-            }}
-            className="input input--tall"
-            aria-label="Name"
-            autoFocus
-          />
+        {onSaveDetails ? (
+          <>
+            <PlaylistFields
+              nameRef={nameRef}
+              name={name}
+              description={description}
+              onNameChange={(name) => {
+                setDetails({ name });
+                if (error) setError("");
+              }}
+              onDescriptionChange={(description) => setDetails({ description })}
+              onSubmit={save}
+              disabled={disabled}
+            />
+            <label className="playlist-edit__history">
+              Include in listening history
+              <PillToggle
+                checked={recordHistory}
+                aria-label="Include in listening history"
+                disabled={disabled}
+                onChange={(event) => setDetails({ recordHistory: event.target.checked })}
+              />
+            </label>
+          </>
         ) : null}
         {error ? <p className="artist-error-text">{error}</p> : null}
       </div>

@@ -4,7 +4,8 @@ import { parseResponse } from "hono/client";
 import { useLocation } from "react-router";
 import RouteLink from "./RouteLink";
 import { LibraryItemMenu } from "./LibraryItemMenu";
-import { ChevronRight, ListMusic, RotateCcw } from "./icons";
+import { ChevronRight, ListMusic, Plus, RotateCcw } from "./icons";
+import TooltipButton from "./TooltipButton";
 import { flowPath, playlistPath } from "../navigation/playlistPaths.ts";
 import type { PlaylistStatus } from "../utils/playlistStats.ts";
 import { applyCustomOrder } from "../utils/playlistOrder.ts";
@@ -14,6 +15,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
 
 const SidebarSortablePlaylists = lazy(() => import("./SidebarSortablePlaylists"));
+const CreatePlaylistModal = lazy(() => import("./CreatePlaylistModal"));
 
 type SidebarPlaylistsProps = {
   status: PlaylistStatus | undefined;
@@ -50,6 +52,7 @@ function usePlaylistOrder() {
 function SidebarPlaylists({ status, iconsOnly, onTooltip }: SidebarPlaylistsProps) {
   const active = useLocation().pathname === "/library/playlists";
   const { order, isLoading, saveOrder } = usePlaylistOrder();
+  const [creating, setCreating] = useState(false);
   const entries =
     status && !isLoading
       ? applyCustomOrder(
@@ -104,8 +107,20 @@ function SidebarPlaylists({ status, iconsOnly, onTooltip }: SidebarPlaylistsProp
               ]}
             />
           ) : null}
+          <TooltipButton
+            label="New playlist"
+            className="btn btn-ghost btn-icon sidebar-playlists__create"
+            onClick={() => setCreating(true)}
+          >
+            <Plus aria-hidden="true" />
+          </TooltipButton>
         </div>
       )}
+      {creating ? (
+        <Suspense fallback={null}>
+          <CreatePlaylistModal onClose={() => setCreating(false)} />
+        </Suspense>
+      ) : null}
       <div className="sidebar-playlists__list">
         {entries.length > 0 ? (
           <Suspense fallback={null}>

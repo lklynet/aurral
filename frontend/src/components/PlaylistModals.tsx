@@ -1,12 +1,12 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Plus, X } from "./icons";
+import { useId, type ReactNode, type RefObject } from "react";
+import { X } from "./icons";
 import { useModalDialog } from "../hooks/useModalDialog.ts";
-import { DotLoader } from "./DotLoader";
 import TooltipButton from "./TooltipButton";
 import { ModalBackdrop } from "./ModalBackdrop";
 
 interface ModalShellProps {
   open: boolean;
+  initialFocusRef?: RefObject<HTMLElement | null>;
   title: string;
   description?: string;
   onClose: () => void;
@@ -23,6 +23,7 @@ export function ModalShell({
   onClose,
   children,
   footer,
+  initialFocusRef,
   disableClose = false,
   className = "",
 }: ModalShellProps) {
@@ -31,6 +32,7 @@ export function ModalShell({
   const { dialogRef, handleBackdropClick } = useModalDialog({
     open,
     onClose,
+    initialFocusRef,
     closeDisabled: disableClose,
   });
 
@@ -75,93 +77,59 @@ export function ModalShell({
   );
 }
 
-interface CreatePlaylistModalProps {
-  open: boolean;
-  defaultName?: string;
-  saving?: boolean;
-  error?: string;
-  onClose: () => void;
-  onSubmit?: (name: string) => void | Promise<void>;
-}
-
-export function CreatePlaylistModal({
-  open,
-  defaultName = "",
-  saving = false,
-  error = "",
-  onClose,
+export function PlaylistFields({
+  nameRef,
+  name,
+  description,
+  onNameChange,
+  onDescriptionChange,
   onSubmit,
-}: CreatePlaylistModalProps) {
-  const [name, setName] = useState(defaultName);
-  const [localError, setLocalError] = useState("");
-  const wasOpenRef = useRef(false);
-
-  useEffect(() => {
-    if (open && !wasOpenRef.current) {
-      setName(defaultName);
-      setLocalError("");
-    }
-    wasOpenRef.current = open;
-  }, [defaultName, open]);
-
-  const handleSubmit = async () => {
-    const nextName = String(name || "").trim();
-    if (!nextName) {
-      setLocalError("Playlist name is required");
-      return;
-    }
-    setLocalError("");
-    await onSubmit?.(nextName);
-  };
-
+  disabled,
+}: {
+  nameRef: RefObject<HTMLInputElement | null>;
+  name: string;
+  description: string;
+  onNameChange: (name: string) => void;
+  onDescriptionChange: (description: string) => void;
+  onSubmit: () => void;
+  disabled: boolean;
+}) {
+  const id = useId();
   return (
-    <ModalShell
-      open={open}
-      className="playlist-modal--create"
-      title="New playlist"
-      onClose={onClose}
-      disableClose={saving}
-      footer={
-        <>
-          <button type="button" onClick={onClose} className="btn btn-secondary" disabled={saving}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleSubmit}
-            className="btn btn-primary"
-            disabled={saving}
-          >
-            {saving ? <DotLoader size="sm" label={null} /> : <Plus className="artist-icon-sm" />}
-            Create playlist
-          </button>
-        </>
-      }
-    >
-      <div className="playlist-modal__fields">
-        <label className="artist-field-label" htmlFor="create-playlist-name">
+    <>
+      <div>
+        <label className="playlist-field__label" htmlFor={id}>
           Playlist name
         </label>
         <input
-          id="create-playlist-name"
-          type="text"
+          id={id}
+          className="input input--tall"
           value={name}
-          onChange={(event) => {
-            setName(event.target.value);
-            if (localError) setLocalError("");
-          }}
+          placeholder="Night Drive"
+          onChange={(event) => onNameChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
               event.preventDefault();
-              handleSubmit();
+              onSubmit();
             }
           }}
-          className="input input--tall"
-          placeholder="Night Drive"
-          autoFocus
+          ref={nameRef}
+          disabled={disabled}
         />
-        {localError || error ? <p className="artist-error-text">{localError || error}</p> : null}
       </div>
-    </ModalShell>
+      <div>
+        <label className="playlist-field__label" htmlFor={`${id}-description`}>
+          Description <span className="playlist-field__optional">(optional)</span>
+        </label>
+        <textarea
+          id={`${id}-description`}
+          rows={3}
+          className="input playlist-field__description"
+          value={description}
+          onChange={(event) => onDescriptionChange(event.target.value)}
+          disabled={disabled}
+        />
+      </div>
+    </>
   );
 }

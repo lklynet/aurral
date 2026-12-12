@@ -80,18 +80,15 @@ export type PlaylistTrackRow = ReturnType<typeof usePlaylistTracks>["tracks"][nu
 
 export function usePlaylistTracks(
   playlistId: string | null | undefined,
-  { pollAvailability = false }: { pollAvailability?: boolean } = {},
+  { watchDownloads = false } = {},
 ) {
   const query = useQuery({
     ...playlistJobsQueryOptions(playlistId),
-    refetchInterval: (currentQuery) => {
-      if (!pollAvailability) return false;
-      return currentQuery.state.data?.some((track) =>
-        ["pending", "downloading"].includes(track.status),
-      )
+    refetchInterval: ({ state }) =>
+      watchDownloads &&
+      state.data?.some(({ status }) => status === "pending" || status === "downloading")
         ? 4000
-        : 30000;
-    },
+        : false,
   });
   const tracks = useMemo(() => query.data || [], [query.data]);
   const refresh = useCallback(

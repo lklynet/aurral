@@ -81,6 +81,7 @@ const playlistTracks = v.nullish(v.array(playlistTrack));
 
 const playlistInput = v.object({
   name: v.nullish(v.string()),
+  description: v.nullish(v.string()),
   sourceName: v.nullish(v.string(), null),
   sourceFlowId: v.nullish(v.string(), null),
   tracks: playlistTracks,
@@ -105,6 +106,8 @@ const moveInput = v.object({
 });
 const playlistUpdate = v.object({
   name: v.nullish(v.string()),
+  description: v.nullish(v.string()),
+  recordHistory: v.optional(v.boolean()),
   tracks: playlistTracks,
   importSource: v.nullish(
     v.object({
@@ -133,7 +136,14 @@ const tracksToQueue = (tracks: v.InferOutput<typeof playlistTracks>) =>
 async function createStaticPlaylist<E extends AppEnv>(
   c: Context<E>,
   user: RequestUser,
-  { name, sourceName, sourceFlowId, tracks, downloadMissing }: v.InferOutput<typeof playlistInput>,
+  {
+    name,
+    description,
+    sourceName,
+    sourceFlowId,
+    tracks,
+    downloadMissing,
+  }: v.InferOutput<typeof playlistInput>,
 ) {
   const safeName = String(name || "").trim();
   const normalizedTracks = tracksToQueue(tracks);
@@ -151,6 +161,7 @@ async function createStaticPlaylist<E extends AppEnv>(
     label: "static-playlist:create",
     playlistId,
     name: safeName,
+    description,
     sourceName,
     sourceFlowId,
     tracks: normalizedTracks,
@@ -239,7 +250,7 @@ function resolveUpdatedTracks(
   body: v.InferOutput<typeof playlistUpdate>,
   hasTracksUpdate: boolean,
 ) {
-  if (!hasTracksUpdate) return { tracks: currentPlaylist.tracks };
+  if (!hasTracksUpdate) return { tracks: [] };
   if (isSyncedStaticPlaylist(currentPlaylist)) {
     return { error: SYNCED_READ_ONLY_ERROR, status: 409 as const };
   }
@@ -556,11 +567,7 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
     try {
       const playlistId = c.req.param("playlistId");
       const body = c.req.valid("json");
-      if (
-        !Object.hasOwn(body, "name") &&
-        !Object.hasOwn(body, "tracks") &&
-        !Object.hasOwn(body, "importSource")
-      ) {
+      if (!Object.keys(body).length) {
         return c.json({ error: "At least one playlist field is required" }, 400);
       }
       const { playlist: currentPlaylist, canManage } = getManagedStaticPlaylist(
@@ -584,6 +591,8 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
         label: `static-playlist:${playlistId}:update`,
         playlistId,
         name: resolved.safeName,
+        description: body.description,
+        recordHistory: body.recordHistory,
         tracks: resolved.normalizedTracks,
         hasNameUpdate: resolved.hasNameUpdate,
         hasTracksUpdate: resolved.hasTracksUpdate,
