@@ -2066,10 +2066,7 @@ test("a Usenet download of a whole two-disc album takes the copy of a repeated t
   assert.ok(job != null);
   assert.equal(job.status, "done");
   const { common } = await parseFile(job.finalPath);
-  assert.deepEqual(
-    common.comments?.map((entry) => entry.text ?? entry),
-    ["CD2"],
-  );
+  assert.deepEqual(common.description, ["CD2"]);
 });
 
 test("a Usenet download of a pinned track is not imported when its only copy runs longer than the release lists", async (t) => {
