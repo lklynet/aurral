@@ -76,6 +76,7 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
     fontconfig \
     fonts-dejavu-core \
     fonts-noto-color-emoji \
+    fonts-noto-cjk \
     python3 \
     ca-certificates \
     libjemalloc2 \
