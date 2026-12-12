@@ -265,6 +265,7 @@ function summarizeStaticPlaylist(
   return {
     id: playlist.id,
     name: playlist.name,
+    ...(playlist.description && { description: playlist.description }),
     ownerUserId: playlist.ownerUserId ?? null,
     ...(playlist.memberUserIds && { members: listPlaylistMembers(playlist) }),
     sourceName: playlist.sourceName,

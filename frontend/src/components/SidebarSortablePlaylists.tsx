@@ -49,9 +49,9 @@ function SidebarPlaylistRow({
       {iconsOnly ? (
         <span className="sidebar-tooltip">{entry.name}</span>
       ) : (
-        <span className="sidebar-player__copy">
-          <span className="sidebar-player__title">{entry.name}</span>
-          <span className="sidebar-player__subtitle">{entry.kind}</span>
+        <span className="sidebar-playlist__copy">
+          <span className="sidebar-link__label">{entry.name}</span>
+          <small>{entry.kind}</small>
         </span>
       )}
     </RouteLink>

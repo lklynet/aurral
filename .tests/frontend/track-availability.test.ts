@@ -65,7 +65,7 @@ test("a Deezer track without a preview says so instead of looking queued", () =>
   );
 });
 
-test("completed tracks without a stream URL offer a fresh search when availability is enabled", () => {
+test("completed tracks without a stream URL offer a fresh search", () => {
   for (const streamUrl of [undefined, null, ""]) {
     for (const qualityState of ["preferred", "upgrade"]) {
       const track = {
@@ -76,58 +76,66 @@ test("completed tracks without a stream URL offer a fresh search when availabili
         qualityState,
       };
       assert.equal(getTrackAvailability(track).label, "Missing");
-      assert.equal(getTrackSearchAction(track, true), "research");
+      assert.equal(getTrackSearchAction(track), "research");
     }
   }
 });
 
-test("availability search actions exclude available, queued, downloading and review tracks", () => {
-  assert.equal(getTrackSearchAction({ id: "track", status: "failed" }, true), "research");
+test("playlist search actions preserve upgrades and skip previews and active jobs", () => {
+  assert.equal(getTrackSearchAction({ id: "track", status: "failed" }), "research");
+  assert.equal(getTrackSearchAction({ id: "track", status: "done", isPreview: true }), null);
+  assert.equal(getTrackSearchAction({ id: "track", status: "cancelled" }), "research");
   for (const status of ["pending", "downloading", "blocked"] as const) {
-    assert.equal(getTrackSearchAction({ id: "track", status }, true), null);
+    assert.equal(getTrackSearchAction({ id: "track", status }), null);
   }
   assert.equal(
-    getTrackSearchAction(
-      {
-        id: "track",
-        status: "done",
-        streamUrl: "/stream/1",
-        qualityOwned: true,
-        qualityState: "upgrade",
-      },
-      true,
-    ),
-    null,
+    getTrackSearchAction({
+      id: "track",
+      status: "done",
+      streamUrl: "/stream/1",
+      qualityOwned: true,
+      qualityState: "upgrade",
+    }),
+    "upgrade",
   );
 });
 
 test("existing flow searches retain their upgrade eligibility rules", () => {
   assert.equal(getTrackSearchAction({ id: "track", status: "failed" }), "research");
   assert.equal(
-    getTrackSearchAction({
-      id: "track",
-      status: "done",
-      qualityOwned: true,
-      qualityState: "upgrade",
-    }),
+    getTrackSearchAction(
+      {
+        id: "track",
+        status: "done",
+        qualityOwned: true,
+        qualityState: "upgrade",
+      },
+      "flow",
+    ),
     "upgrade",
   );
   assert.equal(
-    getTrackSearchAction({
-      id: "track",
-      status: "done",
-      qualityOwned: true,
-      qualityState: "preferred",
-    }),
+    getTrackSearchAction(
+      {
+        id: "track",
+        status: "done",
+        qualityOwned: true,
+        qualityState: "preferred",
+      },
+      "flow",
+    ),
     null,
   );
   assert.equal(
-    getTrackSearchAction({
-      id: "track",
-      status: "done",
-      qualityOwned: false,
-      qualityState: "upgrade",
-    }),
+    getTrackSearchAction(
+      {
+        id: "track",
+        status: "done",
+        qualityOwned: false,
+        qualityState: "upgrade",
+      },
+      "flow",
+    ),
     null,
   );
 });

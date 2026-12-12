@@ -73,4 +73,9 @@ test("static playlists get the same fallback treatment as flows", () => {
     playlist.description,
     requireFixture(getDiscoverPlaylistPreset("discover-weekly")).description,
   );
+  flowPlaylistConfig.updateStaticPlaylist(playlist.id, { description: null });
+  playlistConfigModule.invalidateFlowPlaylistConfigCache();
+  const cleared = requireFixture(flowPlaylistConfig.getStaticPlaylist(playlist.id));
+  assert.equal(cleared.description, null);
+  assert.equal(cleared.discoverPresetId, playlist.discoverPresetId);
 });

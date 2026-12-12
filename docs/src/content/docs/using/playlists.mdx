@@ -8,7 +8,9 @@ Aurral has two kinds of playlists:
 - **Flows** (**Flows** in the sidebar) build a fresh tracklist on a schedule — great for Discover Weekly, Release Radar, or genre mixes. Their files are temporary until you save or favorite a track.
 - **Static playlists** keep a fixed tracklist, or stay in sync with a playlist from Spotify, YouTube Music, Deezer, Last.fm, ListenBrainz, or an Aurral share.
 
-Open **Playlists** from the sidebar or **More > Playlists** on mobile.
+Choose **+** beside **Playlists** in the sidebar to create a playlist without leaving the page. On mobile, open **More > Playlists**. Give it a name and, if you like, a description.
+
+Use **Edit details** to change the name, description, cover, or listening history setting later. When you sync a Deezer playlist, its description follows Deezer’s changes until you edit or clear it. Subsonic clients can read the description as the playlist comment.
 
 ![Aurral playlists](../../../../../web/screenshots/playlists.webp)
 
@@ -21,10 +23,10 @@ Open **Playlists** from the sidebar or **More > Playlists** on mobile.
 ## Useful playlist tricks
 
 - **Custom cover art:** Open a playlist's edit dialog to shuffle an **Artist** photo, pick a **Simple** color cover, or upload your own image.
-- **Keep guilty pleasures out of recommendations:** Turn off **Scrobble tracks** (in a playlist's menu) or **Scrobble plays** (in a flow's editor) so plays from that playlist don't affect your listening history, Discover picks, or scrobbling.
-- **See download status inline:** Turn on **Show track availability** in a static playlist's menu to show a status dot beside each track (available, downloading, missing, or waiting for review).
+- **Keep guilty pleasures out of recommendations:** Turn off **Include in listening history** in **Edit details** or **Scrobble plays** (in a flow's editor) so plays from that playlist don't affect your listening history, Discover picks, or scrobbling.
+- **See download status inline:** Tracks that can’t play yet show their status automatically. Open **Activity > Missing** to retry failed downloads in bulk.
 - **Reorder tracks:** Select **Select tracks** in your playlist and drag tracks by their handle, or use **Move to top** / **Move to bottom** in a track's menu.
-- **Collaborate on your server:** Choose **Collaborators** in a playlist's menu to let other people on your server add, remove, and reorder tracks (each track shows who added it). Synced playlists are read-only until you choose **Stop syncing**.
+- **Collaborate on your server:** Choose **Invite collaborators** in a playlist’s menu to let other people on your server add, remove, and reorder tracks (each track shows who added it). Choose **Stop syncing** before inviting collaborators to a synced playlist.
 - **Replace or retry a track:** Right-click any track and choose **Re-search > Automatic** or **Manual**. Your existing file stays playable until the replacement passes Aurral's checks.
 
 ## Playlist files for other media servers
@@ -35,7 +37,7 @@ Aurral automatically writes an M3U file for every enabled flow and static playli
 
 Adding a track to a static playlist also adds it to your Library, so deleting your own playlist or removing a track leaves the file safely in your Library (and cancels any still-running download if nothing else needs it).
 
-Synced playlists are read-only mirrors. When you delete a synced playlist, **Also delete downloaded tracks** is checked by default so you can easily back out without keeping songs you didn't star or add elsewhere — uncheck it to keep all tracks in your Library. You can also turn off **Keep tracks removed on sync** so Aurral deletes unshared files that the source removes.
+The tracklist of a synced playlist follows its source. When you delete a synced playlist, **Also delete downloaded tracks** is checked by default so you can easily back out without keeping songs you didn't star or add elsewhere — uncheck it to keep all tracks in your Library. You can also turn off **Keep tracks removed on sync** so Aurral deletes unshared files that the source removes.
 
 ## Quality
 

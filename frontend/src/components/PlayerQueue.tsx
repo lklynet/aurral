@@ -32,15 +32,15 @@ import { useAuth } from "../contexts/AuthContext";
 import { useLounge } from "../contexts/LoungeContext";
 import type { LoungeAddedBy } from "../../../lib/lounge.ts";
 
+import { normalizePlaylistTrackEntry } from "../utils/staticPlaylists.ts";
+
+const CreatePlaylistModal = lazy(() => import("./CreatePlaylistModal"));
 const LoungeQueuePanelHeader = lazy(() =>
   import("./LoungeControls").then((module) => ({ default: module.LoungeQueuePanelHeader })),
 );
 const LoungeListenerQueueList = lazy(() =>
   import("./LoungeControls").then((module) => ({ default: module.LoungeListenerQueueList })),
 );
-import { CreatePlaylistModal } from "./PlaylistModals";
-import { useTrackSaveActions } from "../hooks/useTrackSaveActions";
-import { reserveUniquePlaylistName } from "../utils/staticPlaylists.ts";
 import {
   PANEL_VIEWS,
   PlayerRail,
@@ -344,15 +344,10 @@ const entryIdsOf = (entries: QueueEntry[]) => entries.map(({ track }) => track.e
 
 type QueueTrack = QueueEntry["track"];
 
-function SaveQueueButton({ tracks }: { tracks: QueueTrack[] }) {
-  const { playlists, onBulkAddToPlaylist, bulkActionLoading } = useTrackSaveActions();
-  const [open, setOpen] = useState(false);
-  if (!onBulkAddToPlaylist) return null;
-
-  const save = async (name: string) => {
-    await onBulkAddToPlaylist(
-      tracks.map((track) => ({
-        id: track.entryId,
+function queuePlaylistTracks(tracks: QueueTrack[]) {
+  return tracks
+    .map((track) =>
+      normalizePlaylistTrackEntry({
         artistName: track.artist ?? "",
         trackName: track.title ?? "",
         albumName: track.album,
@@ -362,28 +357,27 @@ function SaveQueueButton({ tracks }: { tracks: QueueTrack[] }) {
         durationMs: track.durationMs,
         libraryTrackId: track.libraryTrackId,
         libraryAlbumId: track.libraryAlbumId,
-      })),
-      { mode: "new", name },
-    );
-    setOpen(false);
-  };
+      }),
+    )
+    .filter((track) => track !== null);
+}
 
+function SaveQueueButton({ tracks }: { tracks: QueueTrack[] }) {
+  const [selection, setSelection] = useState<ReturnType<typeof queuePlaylistTracks> | null>(null);
   return (
     <>
       <TooltipButton
         label="Save as playlist"
         className="btn btn-ghost btn-icon btn-xs"
-        onClick={() => setOpen(true)}
+        onClick={() => setSelection(queuePlaylistTracks(tracks))}
       >
         <ListMusic aria-hidden="true" />
       </TooltipButton>
-      <CreatePlaylistModal
-        open={open}
-        defaultName={reserveUniquePlaylistName(playlists, "Queue")}
-        saving={bulkActionLoading}
-        onClose={() => setOpen(false)}
-        onSubmit={save}
-      />
+      {selection ? (
+        <Suspense fallback={null}>
+          <CreatePlaylistModal tracks={selection} onClose={() => setSelection(null)} />
+        </Suspense>
+      ) : null}
     </>
   );
 }

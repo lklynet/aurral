@@ -9,7 +9,7 @@ import { queryKeys } from "../../queryClient.ts";
 import { hubLinkClient } from "../../utils/api/clients/hubLink.ts";
 import { readApiError } from "../../utils/api/errors.ts";
 import type { StaticPlaylist } from "../../utils/playlistStats.ts";
-import { optionMenuItem } from "./playlistPageUtils";
+import { Globe } from "../../components/icons";
 
 function buildPublicConfirmProps(handle: string | null, playlistName: string) {
   if (handle) {
@@ -84,9 +84,9 @@ export function usePublicPlaylist(playlist: StaticPlaylist, onEditDetails: () =>
   });
 
   const isSynced = playlist.importSource?.syncEnabled === true;
-  const isPublic = Boolean(state.data?.playlistIds.includes(playlist.id));
-  const shown = eligible && (isPublic || (!isSynced && Boolean(state.data?.available)));
-  const handle = state.data?.handle ?? null;
+  const { playlistIds, available, handle = null } = state.data ?? {};
+  const isPublic = Boolean(playlistIds?.includes(playlist.id));
+  const shown = eligible && (isPublic || (!isSynced && available));
   const close = () => {
     setConfirming(false);
     setProblem(null);
@@ -96,16 +96,16 @@ export function usePublicPlaylist(playlist: StaticPlaylist, onEditDetails: () =>
   return {
     isPublic,
     menuItem: shown
-      ? optionMenuItem({
+      ? {
           id: "public",
-          label: "Public",
-          checked: isPublic,
+          label: isPublic ? "Make private" : "Make public",
+          icon: Globe,
           onSelect: () => {
             if (isPublic) return hide.mutate();
             setConfirming(true);
             void state.refetch();
           },
-        })
+        }
       : null,
     modal: (
       <ConfirmModal

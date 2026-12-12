@@ -96,6 +96,37 @@ afterAll(async () => {
   await cleanupIsolatedState(state);
 });
 
+test("playlist details carry through creation, editing and clearing across clients", async () => {
+  const base = "/playlists/static-playlists";
+  vi.mocked(playlistOperationQueue.enqueuePayload).mockImplementation(async (payload) => {
+    await playlistOperations.processPlaylistOperation(payload);
+    return { queued: true, operationId: 1 };
+  });
+  const created = await request(lee, base, "POST", {
+    name: "Night Drive",
+    description: "  After dark  ",
+  });
+  assert.equal(created.status, 200);
+  const snapshot = () =>
+    requireFixture(getPlaylistStatusSnapshot({ user: lee }).staticPlaylists[0]);
+  const playlist = snapshot();
+  assert.equal(playlist.description, "After dark");
+  const path = `${base}/${playlist.id}`;
+  assert.equal(
+    (await request(lee, path, "PUT", { description: "For the drive home", recordHistory: false }))
+      .status,
+    200,
+  );
+  assert.equal(snapshot().recordHistory, false);
+  assert.equal(
+    subsonic.getSubsonicPlaylists(lee).find((entry) => entry.name === playlist.name)?.comment,
+    "For the drive home",
+  );
+  assert.equal((await request(lee, path, "PUT", { description: null })).status, 200);
+  assert.equal(snapshot().description ?? null, null);
+  assert.equal(snapshot().recordHistory, false);
+});
+
 test("members edit tracks and only the owner or an admin changes the playlist", async () => {
   const base = "/playlists/static-playlists";
   const cases = [
@@ -115,7 +146,13 @@ test("members edit tracks and only the owner or an admin changes the playlist", 
         })
       ).status,
       (await request(user(), `${base}/${id}/record-history`, "PUT", { enabled: false })).status,
-      (await request(user(), `${base}/${id}`, "PUT", { name: "Renamed" })).status,
+      (
+        await request(user(), `${base}/${id}`, "PUT", {
+          name: "Renamed",
+          description: "Shared",
+          recordHistory: false,
+        })
+      ).status,
       (await request(user(), `${base}/${id}/members`, "POST", { username: "kit" })).status,
     ];
     assert.deepEqual(statuses, expected, actor);

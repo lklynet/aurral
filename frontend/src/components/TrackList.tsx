@@ -378,6 +378,21 @@ function TrackName({
   );
 }
 
+function TrackSubtitle({ row }: { row: TrackListRow }) {
+  if (!row.subtitle && !row.previewOnly && !row.status) return null;
+  return (
+    <small>
+      {row.previewOnly || row.status ? (
+        <span className="native-library-track__mobile-status">
+          {row.previewOnly ? <PreviewChip unavailable={!row.onPlay} /> : row.status?.label}
+          {row.subtitle ? " · " : null}
+        </span>
+      ) : null}
+      {row.subtitle}
+    </small>
+  );
+}
+
 function TrackRowTitle({
   row,
   selection,
@@ -395,17 +410,7 @@ function TrackRowTitle({
         {row.badge}
         <TrackName row={row} playback={selection ? null : touchPlayback} playLabel={playLabel} />
       </span>
-      {row.subtitle || row.previewOnly ? (
-        <small>
-          {row.previewOnly ? (
-            <span className="native-library-track__preview">
-              <PreviewChip unavailable={!row.onPlay} />
-              {row.subtitle ? " · " : null}
-            </span>
-          ) : null}
-          {row.subtitle}
-        </small>
-      ) : null}
+      <TrackSubtitle row={row} />
       {row.detail ? <small className="native-library-track__detail">{row.detail}</small> : null}
     </>
   );

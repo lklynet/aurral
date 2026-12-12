@@ -2466,6 +2466,7 @@ textarea:disabled {
 .sidebar-playlists__head {
   display: inline-flex;
   align-items: center;
+  margin-right: auto;
   gap: 0.25rem;
   padding: 0.25rem 0.75rem 0.375rem;
   color: var(--aurral-text);
@@ -2473,9 +2474,14 @@ textarea:disabled {
   font-weight: 600;
 }
 
-.sidebar-playlists__head-row .sidebar-playlists__menu {
+.sidebar-playlists__head-row :is(.sidebar-playlists__menu, .sidebar-playlists__create) {
   width: 1.75rem;
   height: 1.75rem;
+}
+
+.sidebar-playlists__create svg {
+  width: var(--aurral-icon);
+  height: var(--aurral-icon);
 }
 
 .sidebar-playlists__head-row:focus-within .sidebar-playlists__menu {
@@ -2512,6 +2518,19 @@ textarea:disabled {
 
 .sidebar-playlist.sidebar-link--full {
   padding-inline: 0.375rem;
+}
+
+.sidebar-playlist__copy {
+  display: grid;
+  min-width: 0;
+  gap: 0.125rem;
+  font-weight: 600;
+}
+
+.sidebar-playlist__copy small {
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-xs);
+  font-weight: 400;
 }
 
 .sidebar-playlist > .flow-page__artwork.sidebar-playlist__art {
@@ -6500,7 +6519,7 @@ textarea:disabled {
   color: var(--aurral-accent);
 }
 
-.native-library-track__preview {
+.native-library-track__mobile-status {
   display: none;
 }
 
@@ -7259,6 +7278,7 @@ button.native-library-genre-row:focus-visible {
 
 .collection-header__subtitle > p,
 .collection-header__description {
+  overflow-wrap: anywhere;
   color: var(--aurral-text-muted);
   font-size: var(--aurral-font-base);
   line-height: 1.45;
@@ -7420,14 +7440,7 @@ button.native-library-genre-row:focus-visible {
   justify-content: center;
 }
 
-.native-library-track__title
-  > span
-  > :is(
-    .flow-page__track-status-dot,
-    .flow-page__track-availability-indicator,
-    .library-check,
-    .native-library-track__unmonitored
-  ) {
+.native-library-track__title > span > :is(.library-check, .native-library-track__unmonitored) {
   margin-right: 0.45rem;
   vertical-align: -0.1rem;
 }
@@ -8133,7 +8146,7 @@ button.native-library-genre-row:focus-visible {
     padding: 0.375rem 0;
   }
 
-  .native-library-track__preview {
+  .native-library-track__mobile-status {
     display: inline;
   }
 
@@ -9337,6 +9350,55 @@ button.playlist-detail__cover {
 
 .playlist-modal--create {
   max-width: 26rem;
+}
+
+.playlist-modal:is(.playlist-modal--create, .playlist-modal--edit) {
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+}
+
+.playlist-modal:is(.playlist-modal--create, .playlist-modal--edit)
+  :where(.playlist-modal__footer)
+  .btn {
+  min-height: 2.25rem;
+}
+
+@media (pointer: coarse) {
+  .playlist-modal:is(.playlist-modal--create, .playlist-modal--edit) .btn,
+  .playlist-edit__history {
+    min-height: 2.75rem;
+  }
+
+  .sidebar-playlists__head-row .sidebar-playlists__create {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+}
+
+.playlist-field__label {
+  display: block;
+  margin-bottom: 0.5rem;
+  font-size: var(--aurral-font-sm);
+  font-weight: 600;
+  color: var(--aurral-text-muted);
+}
+
+.playlist-field__optional {
+  font-weight: 400;
+}
+
+.input.playlist-field__description {
+  display: block;
+  height: auto;
+  resize: vertical;
+}
+
+.playlist-edit__history {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: var(--aurral-font-base);
 }
 
 .share-modal__option {

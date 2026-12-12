@@ -13,12 +13,9 @@ import { Select } from "../../components/Select";
 import TooltipButton from "../../components/TooltipButton";
 import { SkeletonLibraryGrid, SkeletonStatus } from "../../components/Skeletons";
 import { LibraryItemMenu } from "../../components/LibraryItemMenu";
-import { CreatePlaylistModal } from "../../components/PlaylistModals";
 import { useAuth } from "../../contexts/AuthContext";
 import { useToast } from "../../contexts/ToastContext";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
-import { parseResponse } from "hono/client";
-import { staticPlaylistsClient } from "../../utils/api/clients/staticPlaylists.ts";
 import { LibraryPlaylistCard } from "../../components/PlaylistCard";
 import { useCatalogPlayback } from "../../hooks/useCatalogPlayback";
 import { getStaticPlaylistTrackCount, type StaticPlaylist } from "../../utils/playlistStats";
@@ -26,9 +23,7 @@ import { formatTrackTotal } from "./playlistPageUtils";
 import { usePlaylistStatus } from "./usePlaylistStatus";
 import { useHiddenPlaylistTracks } from "../../contexts/PlaylistBulkActions.ts";
 import { playlistPath } from "../../navigation/playlistPaths";
-import { getApiErrorMessage } from "../../utils/api/errors.ts";
 import { routeStateOf } from "../../navigation/routeState.ts";
-import { normalizeNameKey, reserveUniqueName } from "../../utils/staticPlaylists.ts";
 import {
   PLAYLIST_SORT_OPTIONS,
   readPlaylistSort,
@@ -38,6 +33,7 @@ import {
 
 type ImportRequest = Pick<ComponentProps<typeof PlaylistImportModal>, "initialShareUrl">;
 
+const CreatePlaylistModal = lazy(() => import("../../components/CreatePlaylistModal"));
 const PlaylistImportModal = lazy(() =>
   import("./import/PlaylistImportModal.tsx").then((m) => ({ default: m.PlaylistImportModal })),
 );
@@ -56,8 +52,6 @@ export default function PlaylistsPage() {
   const { artworkUrlFor } = usePlaylistArtwork();
   const [importRequest, setImportRequest] = useState<ImportRequest | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const [createError, setCreateError] = useState("");
   const { sort, direction } = readPlaylistSort(searchParams);
   const sortedPlaylists = sortPlaylists(staticPlaylists, sort, direction);
 
@@ -86,32 +80,7 @@ export default function PlaylistsPage() {
     navigate(location.pathname, { replace: true, state: {} });
   }, [location.pathname, openImport, navigate]);
 
-  const openCreate = () => {
-    setCreateError("");
-    setCreateOpen(true);
-  };
-
-  const handleCreate = async (name: string) => {
-    setCreating(true);
-    setCreateError("");
-    try {
-      const response = await parseResponse(
-        staticPlaylistsClient["static-playlists"].$post({ json: { name } }),
-      );
-      showSuccess(`Created ${name}`);
-      setCreateOpen(false);
-      await fetchStatus();
-      if (response.playlistId) {
-        navigate(playlistPath(response.playlistId), { state: { created: true } });
-      }
-    } catch (err) {
-      const message = getApiErrorMessage(err, "Failed to create playlist");
-      setCreateError(message);
-      showError(message);
-    } finally {
-      setCreating(false);
-    }
-  };
+  const openCreate = () => setCreateOpen(true);
 
   const describePlaylist = (playlist: StaticPlaylist) => {
     const hiddenCount = hiddenTracks.get(playlist.id)?.size || 0;
@@ -248,23 +217,14 @@ export default function PlaylistsPage() {
         ) : null}
       </header>
       <div className="native-library-content">{renderContent()}</div>
-      <CreatePlaylistModal
-        open={createOpen}
-        defaultName={reserveUniqueName(
-          new Set(
-            staticPlaylists.map((playlist) => normalizeNameKey(playlist.name)).filter(Boolean),
-          ),
-          "Playlist",
-        )}
-        saving={creating}
-        error={createError}
-        onClose={() => {
-          if (creating) return;
-          setCreateError("");
-          setCreateOpen(false);
-        }}
-        onSubmit={handleCreate}
-      />
+      {createOpen ? (
+        <Suspense fallback={null}>
+          <CreatePlaylistModal
+            onClose={() => setCreateOpen(false)}
+            onCreated={(id) => navigate(playlistPath(id), { state: { created: true } })}
+          />
+        </Suspense>
+      ) : null}
       {importRequest ? (
         <Suspense fallback={null}>
           <PlaylistImportModal
