@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import ArtworkImage from "../components/ArtworkImage";
 import { DotLoader } from "../components/DotLoader";
@@ -11,8 +11,11 @@ import { useAudioQueue } from "../contexts/audioQueueContext";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
+import { discoverPath } from "../navigation/discoverRoute";
 import { browsePlaylistPath } from "../navigation/playlistPaths";
-import { useSectionNav } from "../navigation/useSectionNav";
+import { useSearchParams } from "react-router";
+import type { DiscoverArtist } from "../utils/discoverUtils";
+import { RecentlyAdded, PlaylistsForYou, NewReleases, ShowsNearYou } from "./DiscoverHomeRails";
 import { queryClient } from "../queryClient";
 import { browsePlaylistQueryOptions, madeForYouQueryOptions } from "../queryOptions";
 import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core";
@@ -171,13 +174,57 @@ function RecommendationState({
   );
 }
 
-function RecommendedArtists() {
-  const result = useDiscoveryRecommendations();
-  const { data, error, discoveryStatus, artistFeedbackLookup, handleDiscoveryFeedback } = result;
+function matchesGenre(artist: DiscoverArtist, genre: string) {
+  const match = (tag: string) => tag.toLowerCase().includes(genre.toLowerCase());
+  return artist.matchedTags.some(match) || artist.tags.some(match);
+}
+
+function GenreLinks({ genres, selected }: { genres: string[]; selected: string }) {
+  if (!genres.length && !selected) return null;
+  return (
+    <nav className="discover-home__genres" aria-label="Recommended genres">
+      {selected && <RouteLink to="/">All</RouteLink>}
+      {genres.map((genre) => (
+        <RouteLink
+          key={genre}
+          to={discoverPath(genre === selected ? null : genre)}
+          aria-current={genre === selected ? "true" : undefined}
+        >
+          {genre}
+        </RouteLink>
+      ))}
+    </nav>
+  );
+}
+
+function useArtistColumns() {
+  const [columns, setColumns] = useState(6);
+  const measureGrid = useCallback((grid: HTMLDivElement | null) => {
+    if (!grid) return;
+    const observer = new ResizeObserver(() => {
+      setColumns(getComputedStyle(grid).gridTemplateColumns.split(" ").length);
+    });
+    observer.observe(grid);
+    return () => observer.disconnect();
+  }, []);
+  return { columns, measureGrid };
+}
+
+function DiscoverFeed({
+  result,
+  genre,
+}: {
+  result: ReturnType<typeof useDiscoveryRecommendations>;
+  genre: string;
+}) {
+  const { data, artistFeedbackLookup, handleDiscoveryFeedback } = result;
   const preview = useDiscoverPreview();
+  const { columns, measureGrid } = useArtistColumns();
+  const picks = data?.recommendations ?? [];
+  const artists = genre ? picks.filter((artist) => matchesGenre(artist, genre)) : picks;
+  const batch = columns * 2;
   const [limit, setLimit] = useState(PAGE_SIZE);
   const sentinel = useRef<HTMLDivElement>(null);
-  const artists = data?.recommendations ?? [];
   const hasMore = artists.length > limit;
   useEffect(() => {
     if (!hasMore || !sentinel.current) return;
@@ -191,44 +238,72 @@ function RecommendedArtists() {
     return () => observer.disconnect();
   }, [hasMore, limit]);
 
-  if (!artists.length) return <RecommendationState result={result} />;
+  function artistGrid(title: string, start: number, end: number) {
+    if (start >= artists.length || start >= end) return null;
+    return (
+      <section>
+        <h2 className="artist-section-title--discover">{title}</h2>
+        <div className="discover-home__artists" ref={start === 0 ? measureGrid : undefined}>
+          {artists.slice(start, end).map((artist) => {
+            const id = artist.navigateTo || artist.id;
+            const active = preview.id === id;
+            const Icon = active ? Stop : SoundWave;
+            return (
+              <ArtistCard
+                key={id || artist.name}
+                artist={{ ...artist, metaText: artist.matchedTags[0] || artist.tags[0] }}
+                isInLibrary={false}
+                onFeedback={handleDiscoveryFeedback}
+                feedbackUsed={getArtistFeedbackFlags(artistFeedbackLookup, artist)}
+                preview={
+                  id &&
+                  preview.available && (
+                    <TooltipButton
+                      label={active ? `Stop preview of ${artist.name}` : `Preview ${artist.name}`}
+                      className="discover-preview"
+                      aria-pressed={active}
+                      onClick={() => preview.toggle(id, artist.name)}
+                    >
+                      {active && preview.loading ? (
+                        <DotLoader size="sm" label={null} />
+                      ) : (
+                        <Icon aria-hidden="true" />
+                      )}
+                    </TooltipButton>
+                  )
+                }
+              />
+            );
+          })}
+        </div>
+      </section>
+    );
+  }
+
+  if (genre && picks.length && !artists.length) {
+    return (
+      <StatePanel title="No artists in this genre">
+        <RouteLink to="/">See all recommendations</RouteLink>
+      </StatePanel>
+    );
+  }
+
   return (
     <>
-      {error || discoveryStatus?.error ? (
-        <p role="status">Couldn’t refresh recommendations. Showing your last picks.</p>
-      ) : null}
-      <div className="discover-home__artists">
-        {artists.slice(0, limit).map((artist) => {
-          const id = artist.navigateTo || artist.id;
-          const active = preview.id === id;
-          const Icon = active ? Stop : SoundWave;
-          return (
-            <ArtistCard
-              key={id || artist.name}
-              artist={{ ...artist, metaText: artist.matchedTags[0] || artist.tags[0] }}
-              isInLibrary={false}
-              onFeedback={handleDiscoveryFeedback}
-              feedbackUsed={getArtistFeedbackFlags(artistFeedbackLookup, artist)}
-              preview={
-                id && (
-                  <TooltipButton
-                    label={active ? `Stop preview of ${artist.name}` : `Preview ${artist.name}`}
-                    className="discover-preview"
-                    aria-pressed={active}
-                    onClick={() => preview.toggle(id, artist.name)}
-                  >
-                    {active && preview.loading ? (
-                      <DotLoader size="sm" label={null} />
-                    ) : (
-                      <Icon aria-hidden="true" />
-                    )}
-                  </TooltipButton>
-                )
-              }
-            />
-          );
-        })}
-      </div>
+      {!picks.length && <RecommendationState result={result} />}
+      {genre ? (
+        artistGrid(genre, 0, limit)
+      ) : (
+        <>
+          {artistGrid("Recommended artists", 0, batch)}
+          <RecentlyAdded />
+          <PlaylistsForYou />
+          {artistGrid("More artists for you", batch, batch * 2)}
+          <NewReleases />
+          <ShowsNearYou />
+          {artistGrid("Keep exploring", batch * 2, limit)}
+        </>
+      )}
       {hasMore && <div ref={sentinel} />}
     </>
   );
@@ -236,26 +311,24 @@ function RecommendedArtists() {
 
 export default function DiscoverPage() {
   useDocumentTitle("Discover");
-  const nav = useSectionNav();
+  const result = useDiscoveryRecommendations();
+  const [params] = useSearchParams();
+  const genre = params.get("genre") || "";
+  const genres =
+    result.data?.topGenres.filter((tag) =>
+      result.data?.recommendations.some((artist) => matchesGenre(artist, tag)),
+    ) ?? [];
   return (
     <div className="discover-home">
       <header className="discover-home__header">
         <h1 className="page-title">Discover</h1>
-        <nav aria-label={nav?.label}>
-          {nav?.items
-            .filter((item) => item.id !== "home")
-            .map((item) => (
-              <RouteLink key={item.id} to={item.path}>
-                {item.label}
-              </RouteLink>
-            ))}
-        </nav>
+        <GenreLinks genres={genres} selected={genre} />
       </header>
-      <DiscoverMixes />
-      <section>
-        <h2 className="artist-section-title--discover">Recommended artists</h2>
-        <RecommendedArtists />
-      </section>
+      {!genre && <DiscoverMixes />}
+      {result.data?.recommendations.length && (result.error || result.discoveryStatus?.error) ? (
+        <p role="status">Couldn’t refresh recommendations. Showing your last picks.</p>
+      ) : null}
+      <DiscoverFeed key={genre} genre={genre} result={result} />
     </div>
   );
 }

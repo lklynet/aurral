@@ -207,7 +207,7 @@ export function normalizeQueueTrack(track: QueueTrackInput, overrides: QueueTrac
   };
 }
 
-type QueueTrack = ReturnType<typeof normalizeQueueTrack>;
+export type QueueTrack = ReturnType<typeof normalizeQueueTrack>;
 
 export const normalizeStreamQueueTrack = ({
   streamPath,
@@ -305,6 +305,7 @@ export const isAutoplayEntry = (entry: Pick<QueueEntry, "queueSource">) =>
   entry.queueSource?.type === AUTOPLAY_SOURCE.type;
 
 export type QueueState = {
+  preview: { track: QueueEntry; position: number; playing: boolean } | null;
   queue: QueueEntry[];
   currentIndex: number;
   source: QueueSource | null;
@@ -325,6 +326,8 @@ export type ArtworkTarget = {
 };
 
 export type QueueAction =
+  | { type: "PREVIEW"; track: QueueTrack; position: number; playing: boolean }
+  | { type: "END_PREVIEW" }
   | {
       type: "PLAY_QUEUE";
       tracks: QueueTrack[];
@@ -443,7 +446,9 @@ function upcomingPositions(
   return positions;
 }
 
-export function getUpcomingTracks(state: QueueState) {
+export function getUpcomingTracks(
+  state: Pick<QueueState, "queue" | "currentIndex" | "playbackOrder" | "repeatMode">,
+) {
   return upcomingPositions(state).flatMap((index) => {
     const track = entryAt(state, index);
     return track ? [{ index, track }] : [];
@@ -493,6 +498,7 @@ function playAt(
   return {
     ...state,
     currentIndex: index,
+    preview: null,
     autoplay,
     error: null,
     queueRevision: state.queueRevision + 1,
@@ -512,6 +518,7 @@ function shuffleFrom(state: QueueState, enabled: boolean): QueueState {
 }
 
 export const initialQueueState: QueueState = {
+  preview: null,
   queue: [],
   currentIndex: -1,
   source: null,
@@ -818,6 +825,17 @@ type QueueActionHandlers = {
 };
 
 const QUEUE_ACTION_HANDLERS: QueueActionHandlers = {
+  PREVIEW: (state, action) => ({
+    ...state,
+    preview: {
+      track: { ...action.track, entryId: `preview-${state.nextEntryId}`, queueSource: null },
+      position: state.preview?.position ?? action.position,
+      playing: state.preview?.playing ?? action.playing,
+    },
+    nextEntryId: state.nextEntryId + 1,
+  }),
+  END_PREVIEW: (state) =>
+    state.preview ? { ...state, autoplay: state.preview.playing, preview: null } : state,
   PLAY_QUEUE: reducePlayQueue,
   SET_ALBUM_ARTWORK: reduceSetAlbumArtwork,
   UPDATE_ARTWORK: reduceUpdateArtwork,

@@ -644,3 +644,39 @@ test("file names that match built-in object keys are not treated as known format
     "flac",
   );
 });
+
+test("switching previews preserves the interrupted queue, position and playback intent", () => {
+  const original = queueReducer(initialQueueState, {
+    type: "PLAY_QUEUE",
+    tracks: [normalizeQueueTrack(track), normalizeQueueTrack({ ...track, id: "next" })],
+  });
+  const sample = normalizePreviewTrack({ title: "Clip", preview_url: "/clip" }, "Artist");
+  for (const playing of [true, false]) {
+    const first = queueReducer(original, {
+      type: "PREVIEW",
+      track: sample,
+      position: 102.5,
+      playing,
+    });
+    const second = queueReducer(first, {
+      type: "PREVIEW",
+      track: { ...sample, title: "Other" },
+      position: 3,
+      playing: true,
+    });
+    assert.equal(second.preview?.track.title, "Other");
+    assert.equal(second.preview?.position, 102.5);
+    const restored = queueReducer(second, { type: "END_PREVIEW" });
+    assert.equal(restored.autoplay, playing);
+    assert.equal(restored.queue, original.queue);
+    assert.equal(restored.playbackOrder, original.playbackOrder);
+    assert.equal(restored.currentIndex, original.currentIndex);
+    assert.equal(restored.preview, null);
+    const replacement = queueReducer(second, {
+      type: "PLAY_QUEUE",
+      tracks: [normalizeQueueTrack(track)],
+    });
+    assert.equal(replacement.preview, null);
+    assert.equal(queueReducer(replacement, { type: "END_PREVIEW" }), replacement);
+  }
+});

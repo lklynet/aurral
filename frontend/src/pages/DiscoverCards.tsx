@@ -1,6 +1,5 @@
 import ArtworkImage from "../components/ArtworkImage";
-import { memo, useState, useEffect, type ReactNode } from "react";
-import { getReleaseGroupCover, getArtistCover } from "../utils/api/endpoints/artists.ts";
+import { memo, type ReactNode } from "react";
 import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
 
 import { Music } from "../components/icons";
@@ -202,43 +201,14 @@ export const ArtistCard = memo((rawProps: ArtistCardProps) => {
 
 ArtistCard.displayName = "ArtistCard";
 
-async function fetchReleaseGroupCoverUrl(album: RecentRelease) {
-  if (!album.releaseGroupMbid) return null;
-  try {
-    const data = await getReleaseGroupCover(album.releaseGroupMbid, {
-      artistName: album.artistName || "",
-      albumTitle: album.albumName || "",
-    });
-    if (!("images" in data)) return null;
-    return data.images[0]?.image ?? null;
-  } catch {
-    return null;
-  }
-}
-
-async function fetchArtistFallbackCoverUrl(album: RecentRelease) {
-  if (!album.artistMbid) return null;
-  try {
-    const data = await getArtistCover(album.artistMbid, album.artistName);
-    const front = data.images.find((img) => img.front) ?? data.images[0];
-    return front?.image ?? null;
-  } catch {
-    return null;
-  }
-}
-
-async function fetchFallbackAlbumCoverUrl(album: RecentRelease) {
-  return (await fetchReleaseGroupCoverUrl(album)) ?? (await fetchArtistFallbackCoverUrl(album));
-}
-
-function AlbumCardCoverImage({
+export function AlbumCardCoverImage({
   coverUrl,
   albumName,
-  disabledClass,
+  disabledClass = "",
 }: {
   coverUrl: string | null;
   albumName: string;
-  disabledClass: string;
+  disabledClass?: string;
 }) {
   return (
     <div className={`artist-discover-card__cover${disabledClass}`} data-artwork>
@@ -322,15 +292,7 @@ export const AlbumCard = memo(
     const { releaseGroupMbid, artistMbid } = album;
     const { isAlbumDownloading } = useActiveDownloads();
     const downloading = isPending || isAlbumDownloading(releaseGroupMbid);
-    const [fetchedCover, setFetchedCover] = useState<string | null>(null);
-    const coverUrl = resolveAuthenticatedApiAssetUrl(album.coverUrl || fetchedCover) || null;
-
-    useEffect(() => {
-      if (album.coverUrl || fetchedCover) return;
-      void fetchFallbackAlbumCoverUrl(album).then((image) => {
-        if (image) setFetchedCover(image);
-      });
-    }, [album, fetchedCover]);
+    const coverUrl = resolveAuthenticatedApiAssetUrl(album.coverUrl) || null;
     const albumArtistText = album.artistName || "Unknown Artist";
     const albumRelease = formatReleaseStatus(album.releaseDate);
     const isComplete = (album.statistics.percentOfTracks || 0) > 0;

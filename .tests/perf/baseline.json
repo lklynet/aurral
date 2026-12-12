@@ -535,6 +535,14 @@
     "bytes": 44222,
     "scans": []
   },
+  "discover recently added albums": {
+    "queries": {
+      "cold": 17,
+      "warm": 17
+    },
+    "bytes": 13221,
+    "scans": []
+  },
   "discover mixes and artists": {
     "queries": {
       "cold": 138,

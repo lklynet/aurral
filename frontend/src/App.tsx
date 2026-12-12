@@ -41,6 +41,7 @@ import { handleScanMessage } from "./utils/libraryScanRefresh.ts";
 import { usePluginActionResults } from "./hooks/usePluginActions.ts";
 import { buildActivityPath, DEFAULT_ACTIVITY_VIEW } from "./navigation/activityNavConfig";
 import { routeModules, type TrackedModule } from "./navigation/routeModules.ts";
+import { LegacyRecommendationsRedirect } from "./navigation/discoverRoute";
 import { LegacyAlbumRedirect } from "./navigation/albumRoute.tsx";
 import { getBootstrapPollIntervalMs } from "./utils/requestScheduling.ts";
 import { useLanternPreview, useWrappedSeason } from "./hooks/useWrapped.ts";
@@ -411,7 +412,7 @@ const appRoutes = createRoutesFromElements(
         <Route path="/discover/playlists/:categoryId" element={<DiscoverPlaylistCategoryPage />} />
         <Route path="/discover/news" element={<NewsPage />} />
         <Route path="/discover/releases" element={<ReleasesPage />} />
-        <Route path="/discover/recommended/:view?" element={<Navigate to="/" replace />} />
+        <Route path="/discover/recommended/:view?" element={<LegacyRecommendationsRedirect />} />
         <Route path="/discover/trending" element={<TrendingPage />} />
         <Route path="/discover/trending/genres/:genreId" element={<TrendingGenrePage />} />
         <Route

@@ -40,7 +40,13 @@ function buildDiscoverNav(root: boolean, here: string, newsConfigured: boolean) 
       active: here === "/discover/news",
     });
   }
-  return { id: "discover" as const, root, title: "Discover", label: "Discover views", items };
+  return {
+    id: "discover" as const,
+    root,
+    title: "Discover",
+    label: "Discover views",
+    items: here === "/" ? items.slice(1) : items,
+  };
 }
 
 function buildLibraryNav(

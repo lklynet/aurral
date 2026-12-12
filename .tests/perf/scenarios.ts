@@ -267,6 +267,19 @@ export const scenarios: Scenario[] = [
     requests: ({ trackId }) => [`/rest/getSimilarSongs?id=song:${trackId}&count=50`],
   },
   {
+    name: "discover recently added albums",
+    requests: () => [
+      library({
+        kind: "albums",
+        page: 1,
+        pageSize: 20,
+        sort: "newest",
+        source: "all",
+        compact: true,
+      }),
+    ],
+  },
+  {
     name: "discover mixes and artists",
     requests: () => [
       "/api/discover",

@@ -101,7 +101,7 @@ const mergeSignals = (
   return callerSignal || querySignal;
 };
 
-const libraryPageParams = (options: LibraryPageOptions = {}) =>
+export const libraryPageParams = (options: LibraryPageOptions = {}) =>
   Object.fromEntries(
     Object.entries({
       kind: options.kind,

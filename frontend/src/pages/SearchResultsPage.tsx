@@ -60,6 +60,7 @@ import {
   searchTrackPayload,
   type UnifiedFilter,
 } from "./searchPageUtils";
+import { LegacyRecommendationsRedirect } from "../navigation/discoverRoute";
 import { Navigate, useSearchParams } from "react-router";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import {
@@ -1642,6 +1643,6 @@ export default function SearchResultsPage() {
   const [searchParams] = useSearchParams();
   const type = searchParams.get("type");
   if (type === "trending") return <Navigate to="/discover/trending" replace />;
-  if (type === "recommended") return <Navigate to="/" replace />;
+  if (type === "recommended") return <LegacyRecommendationsRedirect />;
   return <SearchResults />;
 }

@@ -11950,6 +11950,53 @@ button.playlist-detail__cover {
   min-width: 0;
 }
 
+@media (min-width: 1024px) {
+  .global-player__inner:has(.global-player__resume) {
+    grid-template-columns: minmax(0, 1fr) minmax(18rem, 1.5fr) minmax(22rem, 1fr);
+  }
+}
+
+.global-player__resume {
+  display: flex;
+  max-width: 13rem;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.25rem;
+  text-align: left;
+  font-size: var(--aurral-font-sm);
+  font-weight: 600;
+}
+
+.global-player__resume svg {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.global-player__resume span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.global-player__resume small {
+  display: flex;
+  gap: 0.25rem;
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-xs);
+  font-weight: 400;
+}
+
+.global-player__mini .global-player__resume {
+  flex: 0 0 32%;
+}
+
+.global-player__mini .global-player__resume svg {
+  display: none;
+}
+
 .global-player__side .player-devices--pending {
   color: var(--aurral-text);
 }

@@ -888,13 +888,6 @@ function buildLayoutClassNames(
   };
 }
 
-function useLayoutSections(pathname: string) {
-  const section = useSectionNav();
-  const root = section?.root ? section : null;
-  const inline = pathname === "/";
-  return { root, topbar: inline ? null : section, mobile: inline ? null : root };
-}
-
 function Layout({ children, headerActions }: LayoutProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const mainScrollRef = useRef<HTMLElement>(null);
@@ -911,7 +904,8 @@ function Layout({ children, headerActions }: LayoutProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const navigationType = useNavigationType();
-  const { root: sectionRoot, topbar, mobile } = useLayoutSections(location.pathname);
+  const sectionNav = useSectionNav();
+  const sectionRoot = sectionNav?.root ? sectionNav : null;
   const { isDiscoverSectionActive } = useDiscoverRecent();
   const sectionBarRef = useRef<HTMLElement>(null);
   const { authRequired, canLogOut, logout, user, bootstrap } = useAuth();
@@ -1047,7 +1041,7 @@ function Layout({ children, headerActions }: LayoutProps) {
       <div className={contentClass}>
         <LayoutTopbar
           hasSectionRoot={Boolean(sectionRoot)}
-          sectionNav={topbar}
+          sectionNav={sectionNav}
           sidebarMode={sidebar.sidebarMode}
           afterPaint={afterPaint}
           showInboxPlaceholder={showInboxPlaceholder}
@@ -1055,7 +1049,7 @@ function Layout({ children, headerActions }: LayoutProps) {
           onMobileBack={handleMobileBack}
         />
 
-        <LayoutSectionBar sectionRoot={mobile} sectionBarRef={sectionBarRef} />
+        <LayoutSectionBar sectionRoot={sectionRoot} sectionBarRef={sectionBarRef} />
 
         <div className="app-body">
           <div
