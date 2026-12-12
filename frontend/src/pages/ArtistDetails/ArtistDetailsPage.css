@@ -136,6 +136,7 @@
 }
 
 .artist-actions {
+  --native-library-detail-action-size: 2.5rem;
   display: flex;
   flex-wrap: wrap;
   align-items: center;

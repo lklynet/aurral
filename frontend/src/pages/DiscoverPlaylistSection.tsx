@@ -1,3 +1,4 @@
+import { CatalogFavoriteButton } from "../components/CatalogFavoriteButton";
 import { Link } from "react-router";
 import { DiscoverRail } from "../components/DiscoverRail";
 import PlaylistCard from "../components/PlaylistCard";
@@ -34,6 +35,27 @@ export const browsePlaylistMeta = (playlist: BrowseShelfPlaylist) =>
     formatTrackTotal(playlist.trackCount)
   );
 
+export function BrowsePlaylistCard({
+  playlist,
+  claim,
+}: {
+  playlist: BrowseShelfPlaylist;
+  claim?: "synced" | "saved";
+}) {
+  const { provider, id, name, artworkUrl, trackCount } = playlist;
+  return (
+    <PlaylistCard
+      to={browsePlaylistPath(provider, id)}
+      state={{ seed: { name, artworkUrl, trackCount } }}
+      name={name}
+      artworkUrl={resolveAuthenticatedApiAssetUrl(artworkUrl) || null}
+      meta={browsePlaylistMeta(playlist)}
+      action={<CatalogFavoriteButton item={{ kind: "playlist", id, name, provider, artworkUrl }} />}
+      claim={claim}
+    />
+  );
+}
+
 export function DiscoverPlaylistSection({
   title,
   playlists = [],
@@ -48,26 +70,13 @@ export function DiscoverPlaylistSection({
   return (
     <DiscoverRail title={title} viewAllTo={viewAllTo}>
       <div className="discover-playlist-cards">
-        {playlists.map((playlist) => {
-          const artworkUrl = resolveAuthenticatedApiAssetUrl(playlist.artworkUrl) || null;
-          return (
-            <PlaylistCard
-              key={`${playlist.provider}:${playlist.id}`}
-              to={browsePlaylistPath(playlist.provider, playlist.id)}
-              state={{
-                seed: {
-                  name: playlist.name,
-                  artworkUrl: playlist.artworkUrl,
-                  trackCount: playlist.trackCount,
-                },
-              }}
-              name={playlist.name}
-              artworkUrl={artworkUrl}
-              meta={browsePlaylistMeta(playlist)}
-              claim={claimOf(playlist)}
-            />
-          );
-        })}
+        {playlists.map((playlist) => (
+          <BrowsePlaylistCard
+            key={playlist.provider + ":" + playlist.id}
+            playlist={playlist}
+            claim={claimOf(playlist)}
+          />
+        ))}
       </div>
     </DiscoverRail>
   );

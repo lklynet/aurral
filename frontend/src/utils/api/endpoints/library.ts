@@ -421,6 +421,7 @@ const writeLibraryFavorites = <T>(send: () => Promise<T>): Promise<T> => {
   const write = libraryFavoritesWrite.then(async () => {
     try {
       const data = await send();
+      void queryClient.invalidateQueries({ queryKey: queryKeys.catalogFavorites });
       if (generation !== getLibraryFavoritesGeneration()) return data;
       try {
         const refreshed = await fetchLibraryFavorites();

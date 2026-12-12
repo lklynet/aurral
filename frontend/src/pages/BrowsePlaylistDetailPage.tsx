@@ -1,3 +1,4 @@
+import { CatalogFavoriteButton } from "../components/CatalogFavoriteButton";
 import { useMemo, useState } from "react";
 import type { AriaRole, ReactNode } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
@@ -268,6 +269,7 @@ function resolveShownPlaylistMeta(
 }
 
 function BrowsePlaylistHeaderActions({
+  favorite,
   titleLabel,
   ready,
   playback,
@@ -277,6 +279,7 @@ function BrowsePlaylistHeaderActions({
   adding,
   onAdd,
 }: {
+  favorite: ReactNode;
   titleLabel: string;
   ready: boolean;
   playback: ReturnType<typeof usePlaylistTrackPlayback>;
@@ -296,6 +299,7 @@ function BrowsePlaylistHeaderActions({
         onPlay={playback.handlePlayAll}
         onShuffle={playback.handleShufflePlay}
       />
+      {favorite}
       <BrowsePlaylistAddAction
         canAdd={canAdd}
         libraryPlaylistId={libraryPlaylistId}
@@ -370,6 +374,19 @@ function BrowsePlaylistLoadedContent({
         meta={<BrowsePlaylistMeta provider={provider} curator={curator} trackTotal={trackTotal} />}
         actions={
           <BrowsePlaylistHeaderActions
+            favorite={
+              ready && (
+                <CatalogFavoriteButton
+                  item={{
+                    kind: "playlist",
+                    provider,
+                    id: playbackSource.id,
+                    name: titleLabel,
+                    artworkUrl: shown.artworkUrl,
+                  }}
+                />
+              )
+            }
             titleLabel={titleLabel}
             ready={ready}
             playback={playback}

@@ -121,10 +121,10 @@
   },
   "favorites": {
     "queries": {
-      "cold": 50,
-      "warm": 47
+      "cold": 54,
+      "warm": 51
     },
-    "bytes": 240773,
+    "bytes": 242713,
     "scans": []
   },
   "search": {
@@ -205,6 +205,14 @@
       "warm": 5
     },
     "bytes": 11345,
+    "scans": []
+  },
+  "discover related artists": {
+    "queries": {
+      "cold": 7,
+      "warm": 7
+    },
+    "bytes": 602,
     "scans": []
   },
   "discover album": {
@@ -545,10 +553,10 @@
   },
   "discover mixes and artists": {
     "queries": {
-      "cold": 138,
-      "warm": 52
+      "cold": 142,
+      "warm": 56
     },
-    "bytes": 3909,
+    "bytes": 5849,
     "scans": []
   }
 }

@@ -1,3 +1,4 @@
+import { AlbumFavoriteButton } from "../components/CatalogFavoriteButton";
 import ArtworkImage from "../components/ArtworkImage";
 import { memo, type ReactNode } from "react";
 import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
@@ -349,6 +350,12 @@ export const AlbumCard = memo(
               </Tooltip>
             )}
           </CardText>
+          <AlbumFavoriteButton
+            id={releaseGroupMbid}
+            name={album.albumName}
+            artistId={artistMbid}
+            artistName={album.artistName}
+          />
         </div>
       </div>
     );

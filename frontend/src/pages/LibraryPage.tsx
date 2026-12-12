@@ -1,3 +1,5 @@
+import { CatalogFavorites } from "./library/CatalogFavorites";
+import { useCatalogFavorites } from "../hooks/useCatalogFavorites";
 import {
   lazy,
   Suspense,
@@ -1522,6 +1524,43 @@ function useLibraryRouteParams(
 
 type LibraryRouteState = ReturnType<typeof useLibraryRouteParams>;
 
+function useSavedMusic(route: LibraryRouteState) {
+  const enabled =
+    route.section === "favorites" &&
+    !route.forcePreview &&
+    !route.selectedGenre &&
+    !route.selectedArtist &&
+    !route.selectedStatus;
+  const catalog = useCatalogFavorites(enabled);
+  const { sortMode, sortDirection, normalizedQuery } = route;
+  const saved = useMemo(() => {
+    if (!enabled || !catalog.data) return [];
+    const matching = catalog.data.favorites.filter((item) =>
+      [item.name, item.kind === "album" ? item.artistName : ""].some((value) =>
+        value.toLocaleLowerCase().includes(normalizedQuery),
+      ),
+    );
+    if (sortMode === "name" || sortMode === "artist") {
+      const field = (item: (typeof matching)[number]) =>
+        sortMode === "artist" && item.kind === "album" ? item.artistName : item.name;
+      matching.sort((a, b) => field(a).localeCompare(field(b)));
+      return sortDirection === "asc" ? matching : matching.reverse();
+    }
+    return sortDirection === "asc" ? matching.reverse() : matching;
+  }, [enabled, catalog.data, sortMode, sortDirection, normalizedQuery]);
+  const offset = (route.pageIndex - 1) * route.listPageSize;
+  return {
+    items: saved.slice(offset, offset + route.listPageSize),
+    total: saved.length,
+    pending: enabled && catalog.isPending,
+    retry: enabled && catalog.isError && (
+      <button type="button" className="btn btn-secondary" onClick={() => catalog.refetch()}>
+        Retry loading favorites
+      </button>
+    ),
+  };
+}
+
 function useLibraryQueryState(route: LibraryRouteState, routeArtistId: string | undefined) {
   const libraryQueryOptions = useMemo(
     () =>
@@ -1579,9 +1618,10 @@ function useLibraryQueryState(route: LibraryRouteState, routeArtistId: string | 
     () => computeFavoritePages(queryData, viewData.isPreviewLibrary, route.section),
     [viewData.isPreviewLibrary, queryData, route.section],
   );
-  const listTotal = computeListTotal(favoritePages, pageData, route.tab);
+  const saved = useSavedMusic(route);
+  const listTotal = Math.max(saved.total, computeListTotal(favoritePages, pageData, route.tab));
   const lastPage = Math.max(Math.ceil(listTotal / route.listPageSize), 1);
-  const pagesLoaded = Boolean(pageData || favoritePages);
+  const pagesLoaded = !saved.pending && Boolean(pageData || favoritePages);
   const { updateViewParamsRef, pageIndex } = route;
 
   useEffect(() => {
@@ -1595,7 +1635,8 @@ function useLibraryQueryState(route: LibraryRouteState, routeArtistId: string | 
     libraryUpdating: libraryQuery.isPlaceholderData,
     queryData,
     ...viewData,
-    loading,
+    saved,
+    loading: loading || saved.pending,
     error,
     pageData,
     favoritePages,
@@ -2084,7 +2125,7 @@ function LibraryPage() {
     onRemoved: handleLibraryEntityRemoved,
   });
   const { getAlbumForTrack, getAlbumTracks, lookupWithPages } = actions;
-  const collections = useLibraryCollections({
+  const libraryCollections = useLibraryCollections({
     route,
     queryData,
     library,
@@ -2095,6 +2136,11 @@ function LibraryPage() {
     routeArtistId,
     actions,
   });
+  const { saved } = queryState;
+  const collections = {
+    ...libraryCollections,
+    activeCount: libraryCollections.activeCount + saved.total,
+  };
   const albumStatuses = useLibraryAlbumStatuses(
     library,
     isPreviewLibrary,
@@ -2496,11 +2542,9 @@ function LibraryPage() {
   );
 
   const renderFavorites = () => {
-    if (!collections.favoriteCount) {
-      return <EmptyState title="No favorites" message="Favorite music to find it here." />;
-    }
     return (
       <div className="native-library-favorites">
+        {saved.items.length > 0 && <CatalogFavorites items={saved.items} />}
         {collections.favoriteArtists.length > 0 && (
           <section className="native-library-section">
             <LibrarySectionHeader title="Artists" count={collections.favoriteTotals.artists} />
@@ -2656,7 +2700,12 @@ function LibraryPage() {
         />
       }
       modals={renderLibraryModals()}
-      statusView={renderStatus()}
+      statusView={
+        <>
+          {renderStatus()}
+          {saved.retry}
+        </>
+      }
       sectionContent={renderSectionContent()}
     />
   );

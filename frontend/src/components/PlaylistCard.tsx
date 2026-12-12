@@ -24,12 +24,14 @@ export default function PlaylistCard({
   artworkUrl,
   meta,
   claim,
+  action,
 }: {
   to: string;
   state?: unknown;
   name: string;
   artworkUrl: string | null;
   meta: ReactNode;
+  action?: ReactNode;
   claim?: "synced" | "saved";
 }) {
   const [failedArtwork, setFailedArtwork] = useState(false);
@@ -67,6 +69,7 @@ export default function PlaylistCard({
             </RouteLink>
             {meta ? <p className="artist-card-meta--discover">{meta}</p> : null}
           </div>
+          {action}
         </div>
       </div>
     </div>

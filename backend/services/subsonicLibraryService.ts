@@ -1,3 +1,4 @@
+import { getStarsChangedStmt, touchStars } from "./starChanges.ts";
 import * as v from "valibot";
 import { lenientCount, lenientText } from "./integrationData.ts";
 import { audioContentType } from "./audioFileStream.ts";
@@ -67,7 +68,6 @@ import type {
   LibraryArtistsRow,
   LibraryTracksRow,
   SubsonicRatingsRow,
-  SubsonicStarChangesRow,
   SubsonicStarsRow,
 } from "../db/rows.ts";
 import { libraryNameKey, subsonicId as idFor } from "./libraryMediaStore.ts";
@@ -1525,14 +1525,6 @@ const addStarStmt = db.prepare(
 const removeStarStmt = db.prepare(
   "DELETE FROM subsonic_stars WHERE user_id = ? AND entity_kind = ? AND entity_key = ?",
 );
-const touchStarsStmt = db.prepare(
-  `INSERT INTO subsonic_star_changes (user_id, changed_at) VALUES (?, ?)
-   ON CONFLICT(user_id) DO UPDATE SET changed_at = excluded.changed_at`,
-);
-const getStarsChangedStmt = db.prepare<[number], Pick<SubsonicStarChangesRow, "changed_at">>(
-  "SELECT changed_at FROM subsonic_star_changes WHERE user_id = ?",
-);
-
 function getPlayedAlbums(
   type: "frequent" | "recent",
   user: SubsonicUser,
@@ -1546,14 +1538,6 @@ function getPlayedAlbums(
     viewerFor(user),
   );
 }
-
-// Clients compare lastModified for equality/greater-than, so a star change must land strictly after
-// both the previous star timestamp and the library timestamp even on a fast clock.
-const touchStars = (userId: number) => {
-  const previous = Number(getStarsChangedStmt.get(userId)?.changed_at) || 0;
-  const floor = Math.max(previous, getLibraryIndexLastModified() ?? 0);
-  touchStarsStmt.run(userId, Math.max(Date.now(), floor + 1));
-};
 
 const trackFromJob = (job: DownloadJob | null | undefined) => {
   if (!job) return null;

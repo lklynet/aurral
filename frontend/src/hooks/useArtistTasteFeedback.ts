@@ -48,7 +48,7 @@ const removeDiscoveryFeedback = (id: string) =>
   parseResponse(discoveryClient.feedback[":id"].$delete({ param: { id: encodeURIComponent(id) } }));
 
 const UNDOABLE_MESSAGES: Partial<Record<ArtistFeedbackAction, (name: string) => string>> = {
-  less_like_this: (name) => `Showing less like ${name}`,
+  less_like_this: (name) => `Won’t recommend ${name}`,
   block_artist: (name) => `Blocked ${name} from recommendations and playlist downloads`,
 };
 

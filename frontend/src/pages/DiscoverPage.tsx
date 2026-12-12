@@ -14,7 +14,8 @@ import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { discoverPath } from "../navigation/discoverRoute";
 import { browsePlaylistPath } from "../navigation/playlistPaths";
 import { useSearchParams } from "react-router";
-import type { DiscoverArtist } from "../utils/discoverUtils";
+import { useArtistTint } from "../hooks/useCollectionTint";
+import { useExploreArtists, matchesGenre } from "./useExploreArtists";
 import { RecentlyAdded, PlaylistsForYou, NewReleases, ShowsNearYou } from "./DiscoverHomeRails";
 import { queryClient } from "../queryClient";
 import { browsePlaylistQueryOptions, madeForYouQueryOptions } from "../queryOptions";
@@ -35,7 +36,6 @@ const MIX_DESCRIPTIONS = new Map([
 ]);
 
 const MIX_ORDER = [...MIX_DESCRIPTIONS.keys()];
-const PAGE_SIZE = 36;
 
 function DiscoverMixes() {
   const { user } = useAuth();
@@ -174,11 +174,6 @@ function RecommendationState({
   );
 }
 
-function matchesGenre(artist: DiscoverArtist, genre: string) {
-  const match = (tag: string) => tag.toLowerCase().includes(genre.toLowerCase());
-  return artist.matchedTags.some(match) || artist.tags.some(match);
-}
-
 function GenreLinks({ genres, selected }: { genres: string[]; selected: string }) {
   const row = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -238,22 +233,9 @@ function DiscoverFeed({
   const preview = useDiscoverPreview();
   const { columns, measureGrid } = useArtistColumns();
   const picks = data?.recommendations ?? [];
-  const artists = genre ? picks.filter((artist) => matchesGenre(artist, genre)) : picks;
+  const { artists, limit, sentinel, isFetching, isError, manual, fetchNextPage } =
+    useExploreArtists(data, genre, result.hidden);
   const batch = columns * 2;
-  const [limit, setLimit] = useState(PAGE_SIZE);
-  const sentinel = useRef<HTMLDivElement>(null);
-  const hasMore = artists.length > limit;
-  useEffect(() => {
-    if (!hasMore || !sentinel.current) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry?.isIntersecting) setLimit((count) => count + PAGE_SIZE);
-      },
-      { rootMargin: "500px" },
-    );
-    observer.observe(sentinel.current);
-    return () => observer.disconnect();
-  }, [hasMore, limit]);
 
   function artistGrid(title: string, start: number, end: number) {
     if (start >= artists.length || start >= end) return null;
@@ -321,9 +303,22 @@ function DiscoverFeed({
           {artistGrid("Keep exploring", batch * 2, limit)}
         </>
       )}
-      {hasMore && <div ref={sentinel} />}
+      <div ref={sentinel}>
+        {isFetching && <DotLoader label="Finding more artists" />}
+        {manual && (
+          <button type="button" className="btn btn-secondary" onClick={() => fetchNextPage()}>
+            {isError ? "Retry" : "Keep exploring"}
+          </button>
+        )}
+      </div>
     </>
   );
+}
+
+function useDiscoverWash(data: ReturnType<typeof useDiscoveryRecommendations>["data"]) {
+  const lead = data?.recommendations[0];
+  const tint = useArtistTint(resolveAuthenticatedApiAssetUrl(lead?.image), lead?.id, lead?.name);
+  return tint ? { "--collection-tint": tint } : undefined;
 }
 
 export default function DiscoverPage() {
@@ -331,12 +326,13 @@ export default function DiscoverPage() {
   const result = useDiscoveryRecommendations();
   const [params] = useSearchParams();
   const genre = params.get("genre") || "";
+  const wash = useDiscoverWash(result.data);
   const genres =
     result.data?.topGenres.filter((tag) =>
       result.data?.recommendations.some((artist) => matchesGenre(artist, tag)),
     ) ?? [];
   return (
-    <div className="discover-home">
+    <div className="discover-home" style={wash}>
       <header className="discover-home__header">
         <h1 className="page-title">Discover</h1>
         <GenreLinks genres={genres} selected={genre} />

@@ -103,6 +103,7 @@ export const queryKeys = {
   ],
   listeningHistory: (userId: MaybeId): QueryKey => ["auth", "listening-history", userId || null],
   libraryPrefix: ["library"],
+  catalogFavorites: ["library", "catalog-favorites"],
   libraryFavorites: ["library", "favorites"],
   libraryAlbumsPrefix: ["library", "albums"],
   libraryArtist: (mbid: MaybeText): QueryKey => ["library", "artist", mbid || null],

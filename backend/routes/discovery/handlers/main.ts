@@ -1,3 +1,4 @@
+import { UUID_REGEX } from "../../../../lib/uuid.ts";
 import { Hono } from "hono";
 import * as v from "valibot";
 import { normalizeDiscoverLayout } from "../../../../lib/discoverLayout.ts";
@@ -8,7 +9,11 @@ import { validate } from "../../../middleware/validate.ts";
 import { getDiscoveryFeedback } from "../../../services/discovery/index.ts";
 import type { DiscoveryRecommendation } from "../../../services/discovery/recommendationPipeline.ts";
 import { getReleaseRail } from "../../../services/discovery/releaseFeed.ts";
-import { getDiscoveryStatus, getUserDiscovery } from "../../../services/discovery/userDiscovery.ts";
+import {
+  exploreRelatedArtists,
+  getDiscoveryStatus,
+  getUserDiscovery,
+} from "../../../services/discovery/userDiscovery.ts";
 import { buildImageProxyUrl } from "../../../services/imageProxyService.ts";
 import {
   buildLibraryArtworkUrl,
@@ -52,6 +57,30 @@ const toDiscoveryArtist = (artist: DiscoveryRecommendation) => ({
 const pageQuery = v.object({ limit: v.optional(v.string()), offset: v.optional(v.string()) });
 
 export default new Hono<AppEnv>()
+  .get(
+    "/explore",
+    requireAuth,
+    validate(
+      "query",
+      v.object({
+        seeds: v.pipe(
+          v.string(),
+          v.transform((value) => value.split(",")),
+          v.array(v.pipe(v.string(), v.regex(UUID_REGEX))),
+          v.maxLength(12),
+        ),
+      }),
+    ),
+    async (c) => {
+      const { consumed, recommendations } = await exploreRelatedArtists(
+        c.var.user.id,
+        c.req.valid("query").seeds,
+        c.req.raw.signal,
+      );
+      c.header("Cache-Control", "private, no-store");
+      return c.json({ consumed, recommendations: recommendations.map(toDiscoveryArtist) }, 200);
+    },
+  )
   .get("/status", requireAuth, (c) => {
     c.header("Cache-Control", "no-store");
     return c.json(getDiscoveryStatus(c.var.user.id), 200);

@@ -286,6 +286,7 @@ test("new feedback softens and hides served picks before the next refresh", asyn
 });
 
 type ApiBody = {
+  favorites: { id: string }[];
   recommendations: DiscoveryRecommendation[];
   items: ArtistMatchFields[];
   hasMore: boolean;
@@ -571,7 +572,13 @@ test("welcome picks seed the listener's first recommendations with one refresh",
   assert.deepEqual(discovery.getDiscoveryFeedback(listener.id), []);
   assert.equal((await save([pick, second, pick])).status, 200);
   assert.equal((await save([pick, second])).status, 200);
-  assert.equal(discovery.getDiscoveryFeedback(listener.id).length, 2);
+  const favorites = async (id: number) =>
+    (await requestDiscoveryApi(id, "/favorites")).body.favorites;
+  assert.deepEqual((await favorites(listener.id)).map((row) => row.id).sort(), [
+    pick.id,
+    second.id,
+  ]);
+  assert.deepEqual(await favorites(alice.id), []);
   assert.equal(
     discovery
       .getDiscoveryFeedback(alice.id)
@@ -590,4 +597,85 @@ test("welcome picks seed the listener's first recommendations with one refresh",
     [LIKED.name, FROM_PLAYED.name].sort(),
   );
   assert.ok(body.recommendations.some(({ name }) => name === FROM_LIKED.name));
+  const removed = await requestDiscoveryApi(listener.id, "/favorites", {
+    method: "PUT",
+    body: JSON.stringify({ item: { kind: "artist", ...pick }, starred: false }),
+  });
+  assert.equal(removed.status, 200);
+  assert.deepEqual(
+    (await favorites(listener.id)).map((row) => row.id),
+    [second.id],
+  );
+  await discovery.updateUserDiscoveryCache(listener.id);
+  assert.ok(!getUserDiscovery(listener.id, 0).body.basedOn.some((seed) => seed.name === pick.name));
+});
+
+test("exploring related artists excludes the Library, blocked artists and hidden recommendations", async () => {
+  const viewer = userOps.createUser("explorer", "hash");
+  assert.ok(viewer);
+  discovery.addDiscoveryFeedback(viewer.id, { artistId: BLOCKED.mbid, action: "block_artist" });
+  const next = () => requestDiscoveryApi(viewer.id, "/explore?seeds=" + LIKED.mbid);
+  const page = await next();
+  assert.equal(page.status, 200);
+  assert.deepEqual(page.body.recommendations.map((a) => a.id).sort(), [
+    FROM_LIKED.mbid,
+    LIBRARY_NAMESAKE.mbid,
+  ]);
+  const hide = discovery.addDiscoveryFeedback(viewer.id, {
+    artistId: FROM_LIKED.mbid,
+    action: "less_like_this",
+    sourceContext: "dont_recommend",
+  });
+  try {
+    assert.deepEqual(
+      (await next()).body.recommendations.map((a) => a.id),
+      [LIBRARY_NAMESAKE.mbid],
+    );
+    assert.equal(discovery.isArtistBlockedForUser(viewer.id, { id: FROM_LIKED.mbid }), false);
+  } finally {
+    discovery.removeDiscoveryFeedback(viewer.id, hide.id);
+  }
+});
+
+test("a catalog heart becomes the same Library star when the album arrives", async () => {
+  const { getLibraryStars, unstar, idFor } =
+    await import("../../backend/services/subsonicLibraryService.ts");
+  const { getTopFavoriteArtists } =
+    await import("../../backend/services/discovery/favoriteArtists.ts");
+  const owner = userOps.createUser("collector", "hash");
+  assert.ok(owner);
+  const user = testUser(owner.id);
+  const item = {
+    kind: "album",
+    id: mbid(98),
+    name: "Saved album",
+    artistId: mbid(97),
+    artistName: "Saved artist",
+  };
+  const key = "release-group:" + item.id;
+  const read = async () => (await requestDiscoveryApi(owner.id, "/favorites")).body.favorites;
+  const result = await requestDiscoveryApi(owner.id, "/favorites", {
+    method: "PUT",
+    body: JSON.stringify({ item, starred: true }),
+  });
+  assert.equal(result.status, 200);
+  assert.deepEqual(await read(), [item]);
+  const album = db.prepare("SELECT id FROM library_albums WHERE identity_key=?");
+  assert.equal(album.get(key), undefined);
+  const id = db
+    .prepare(
+      "INSERT INTO library_artists (identity_key,mbid,name,created_at,updated_at) VALUES (?,?,?,1,1)",
+    )
+    .run("mbid:" + item.artistId, item.artistId, item.artistName).lastInsertRowid;
+  db.prepare(
+    "INSERT INTO library_albums (identity_key,mbid,title,artist_id,created_at,updated_at) VALUES (?,?,?,?,1,1)",
+  ).run(key, item.id, item.name, id);
+  assert.deepEqual(await read(), []);
+  assert.equal(getLibraryStars(user).favorites.album.size, 1);
+  assert.deepEqual(getTopFavoriteArtists(owner.id, 10), [
+    { artistName: item.artistName, mbid: item.artistId, playcount: 1 },
+  ]);
+  unstar(user, idFor("album", key));
+  assert.equal(getLibraryStars(user).favorites.album.size, 0);
+  assert.ok(album.get(key));
 });

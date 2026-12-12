@@ -1,14 +1,12 @@
 import { useParams } from "react-router";
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import { AlertCircle } from "../components/icons";
-import PlaylistCard from "../components/PlaylistCard";
 import RouteLink from "../components/RouteLink";
 import { SkeletonLibraryGrid, SkeletonStatus } from "../components/Skeletons";
 import StatePanel from "../components/StatePanel";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
-import { browsePlaylistPath } from "../navigation/playlistPaths.ts";
 import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
-import { browsePlaylistMeta } from "./DiscoverPlaylistSection";
+import { BrowsePlaylistCard } from "./DiscoverPlaylistSection";
 import { usePlaylistCategories, usePlaylistClaims } from "./usePlaylistShelf";
 
 function resolveCategorySource<T, U, V>(categoryId: string, madeForYou: T, community: U, shelf: V) {
@@ -32,26 +30,13 @@ export default function DiscoverPlaylistCategoryPage() {
     if (category) {
       return (
         <div className="discover-playlist-grid">
-          {category.playlists.map((playlist) => {
-            const artworkUrl = resolveAuthenticatedApiAssetUrl(playlist.artworkUrl) || null;
-            return (
-              <PlaylistCard
-                key={`${playlist.provider}:${playlist.id}`}
-                to={browsePlaylistPath(playlist.provider, playlist.id)}
-                state={{
-                  seed: {
-                    name: playlist.name,
-                    artworkUrl: playlist.artworkUrl,
-                    trackCount: playlist.trackCount,
-                  },
-                }}
-                name={playlist.name}
-                artworkUrl={artworkUrl}
-                meta={browsePlaylistMeta(playlist)}
-                claim={claimOf(playlist)}
-              />
-            );
-          })}
+          {category.playlists.map((playlist) => (
+            <BrowsePlaylistCard
+              key={playlist.provider + ":" + playlist.id}
+              playlist={playlist}
+              claim={claimOf(playlist)}
+            />
+          ))}
         </div>
       );
     }

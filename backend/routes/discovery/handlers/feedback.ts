@@ -1,3 +1,8 @@
+import {
+  catalogFavorite,
+  getCatalogFavorites,
+  setCatalogFavorites,
+} from "../../../services/catalogFavorites.ts";
 import { Hono } from "hono";
 import * as v from "valibot";
 import { requireAuth } from "../../../middleware/guards.ts";
@@ -6,7 +11,6 @@ import { validate } from "../../../middleware/validate.ts";
 import {
   getDiscoveryFeedback,
   addDiscoveryFeedback,
-  addDiscoveryArtistPicks,
   requestUserDiscoveryRefresh,
   removeDiscoveryFeedback,
   restoreDiscoveryFeedback,
@@ -52,6 +56,17 @@ const restoreInput = v.object({
 });
 
 export default new Hono<AppEnv>()
+  .get("/favorites", requireAuth, (c) => c.json(getCatalogFavorites(c.var.user.id), 200))
+  .put(
+    "/favorites",
+    requireAuth,
+    validate("json", v.object({ item: catalogFavorite, starred: v.boolean() })),
+    (c) => {
+      const { item, starred } = c.req.valid("json");
+      setCatalogFavorites(c.var.user.id, [item], starred);
+      return c.json({ success: true }, 200);
+    },
+  )
   .get("/feedback", requireAuth, (c) =>
     c.json({ feedback: getDiscoveryFeedback(c.var.user.id) }, 200),
   )
@@ -69,7 +84,11 @@ export default new Hono<AppEnv>()
   })
   .post("/feedback/artists", requireAuth, validate("json", artistPicks), (c) => {
     const userId = c.var.user.id;
-    addDiscoveryArtistPicks(userId, c.req.valid("json").artists);
+    setCatalogFavorites(
+      userId,
+      c.req.valid("json").artists.map((artist) => ({ ...artist, kind: "artist" })),
+      true,
+    );
     requestUserDiscoveryRefresh(userId, { reason: "onboarding", delaySeconds: 0 });
     return c.json({ success: true }, 200);
   })

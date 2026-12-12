@@ -1,3 +1,4 @@
+import { favoritePlaylistIds } from "../catalogFavorites.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { enqueueImportedPlaylist, type ImportedPlaylist } from "../importLists/importPlaylist.ts";
 import {
@@ -73,7 +74,7 @@ async function getForYouPlaylists(userId: number) {
   const { body } = await getUserDiscovery(userId, 0, 0);
   const terms = uniqueTerms([...body.topGenres, ...body.topTags]);
   const results = await Promise.allSettled(terms.map(loadEditorialSearch));
-  const seen = new Set();
+  const seen = favoritePlaylistIds(userId, "deezer");
   const playlists = [];
   for (const result of results) {
     if (result.status !== "fulfilled") continue;

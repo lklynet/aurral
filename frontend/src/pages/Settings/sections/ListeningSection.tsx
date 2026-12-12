@@ -318,13 +318,15 @@ function DiscoveryModeRow() {
 }
 
 function ResetTastesRow() {
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
   const { showSuccess, showError } = useToast();
   const [resetting, setResetting] = useState(false);
 
   const reset = async () => {
     if (
       !window.confirm(
-        "Reset all More like this and Less like this preferences? Blocked artists and genres stay.",
+        "Reset your recommendations and show hidden artists again? Favorites and blocked artists and genres stay.",
       )
     ) {
       return;
@@ -332,6 +334,8 @@ function ResetTastesRow() {
     setResetting(true);
     try {
       await parseResponse(discoveryClient.feedback.reset.$post());
+      void queryClient.invalidateQueries({ queryKey: queryKeys.tasteFeedback(user?.id) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.discovery(user?.id) });
       showSuccess("Discovery tastes reset");
     } catch (error) {
       showError(readApiError(error).message || "Couldn't reset discovery tastes");
@@ -345,11 +349,11 @@ function ResetTastesRow() {
       label="Reset discovery tastes"
       help={
         <>
-          Clears More like this and Less like this. Your{" "}
+          Shows hidden artists again and clears past feedback. Favorites and your{" "}
           <SettingsLink to="listening/blocklist" className="settings-link">
             Blocklist
           </SettingsLink>{" "}
-          stays.
+          stay.
         </>
       }
     >

@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from "react";
-import { Ban, Library, MoreVertical, ThumbsDown, ThumbsUp, type IconComponent } from "./icons";
-import { getDiscoveryFeedbackLabel } from "../utils/discoveryFeedback";
+import { Minus, Library, MoreVertical, Heart, type IconComponent } from "./icons";
+import { useCatalogFavorite } from "../hooks/useCatalogFavorites";
+import { UUID_REGEX } from "../../../lib/uuid.ts";
+import type { ArtistMatchFields } from "../../../lib/artistMatch.ts";
 import { LibraryItemMenu } from "./LibraryItemMenu";
 import TooltipButton from "./TooltipButton";
 import Tooltip from "./Tooltip";
@@ -8,9 +10,13 @@ import RouteLink from "./RouteLink";
 import { DotLoader } from "./DotLoader";
 
 type FeedbackAction = "more_like_this" | "less_like_this" | "block_artist";
-type ArtistMenuArtist = { name?: string | null; artistName?: string | null };
+type ArtistMenuArtist = ArtistMatchFields & { navigateTo?: string | null };
 type LibraryLink = { to: string; state?: unknown };
-type FeedbackItemDef = { id: FeedbackAction; icon: IconComponent; danger?: boolean };
+type FeedbackItemDef = {
+  id: "favorite" | "less_like_this";
+  icon: IconComponent;
+  disabled?: boolean;
+};
 
 interface ArtistContextMenuProps {
   artist?: ArtistMenuArtist | null;
@@ -28,33 +34,41 @@ interface ArtistContextMenuProps {
   menuLayout?: "text" | "inline";
 }
 
-const FEEDBACK_ITEMS: FeedbackItemDef[] = [
-  { id: "more_like_this", icon: ThumbsUp },
-  { id: "less_like_this", icon: ThumbsDown },
-  { id: "block_artist", icon: Ban, danger: true },
-];
-
 type BuiltFeedbackItem = FeedbackItemDef & {
   label: string;
   selected: boolean;
   onSelect: () => unknown;
 };
 
-function buildFeedbackItems(
+function useArtistActions(
   artist: ArtistMenuArtist | null | undefined,
-  feedbackUsed: Partial<Record<FeedbackAction, boolean>>,
-  onFeedback?: ArtistContextMenuProps["onFeedback"],
-): BuiltFeedbackItem[] {
-  if (!onFeedback) return [];
-  return FEEDBACK_ITEMS.map((item) => ({
-    ...item,
-    label:
-      item.id === "block_artist" && feedbackUsed.block_artist
-        ? "Unblock artist"
-        : getDiscoveryFeedbackLabel(item.id),
-    selected: Boolean(feedbackUsed[item.id]),
-    onSelect: () => onFeedback(artist, item.id, { isSelected: Boolean(feedbackUsed[item.id]) }),
-  }));
+  name: string,
+  selected: boolean,
+  onFeedback: ArtistContextMenuProps["onFeedback"],
+) {
+  const { navigateTo, mbid, foreignArtistId, id: recordId } = artist ?? {};
+  const id = String(navigateTo || mbid || foreignArtistId || recordId || "");
+  const item = UUID_REGEX.test(id) ? { kind: "artist" as const, id, name } : null;
+  const favorite = useCatalogFavorite(item);
+  const actions: BuiltFeedbackItem[] = [];
+  if (item)
+    actions.push({
+      id: "favorite",
+      icon: Heart,
+      label: favorite.active ? "Remove from favorites" : "Favorite",
+      selected: favorite.active,
+      disabled: favorite.pending,
+      onSelect: favorite.toggle,
+    });
+  if (onFeedback)
+    actions.push({
+      id: "less_like_this",
+      icon: Minus,
+      label: selected ? "Recommend again" : "Don’t recommend",
+      selected,
+      onSelect: () => onFeedback(artist, "less_like_this", { isSelected: selected }),
+    });
+  return actions;
 }
 
 function InlineArtistContextMenu({
@@ -66,7 +80,7 @@ function InlineArtistContextMenu({
   libraryLink: LibraryLink | null;
   feedbackItems: BuiltFeedbackItem[];
 }) {
-  const [pendingAction, setPendingAction] = useState<FeedbackAction | null>(null);
+  const [pendingAction, setPendingAction] = useState<BuiltFeedbackItem["id"] | null>(null);
   const runFeedback = async (item: BuiltFeedbackItem) => {
     if (pendingAction) return;
     setPendingAction(item.id);
@@ -100,9 +114,9 @@ function InlineArtistContextMenu({
             key={item.id}
             label={item.label}
             onClick={() => runFeedback(item)}
-            disabled={Boolean(pendingAction)}
+            disabled={item.disabled || Boolean(pendingAction)}
             aria-pressed={item.selected}
-            className={`btn btn-icon-square artist-context-menu__inline-action${item.danger ? " artist-context-menu__inline-action--danger" : ""}${item.selected ? " is-selected" : ""}`}
+            className={`btn btn-icon-square artist-context-menu__inline-action${item.selected ? " is-selected" : ""}`}
           >
             {pendingAction === item.id ? (
               <DotLoader size="sm" label={null} />
@@ -153,7 +167,12 @@ export function ArtistContextMenu(rawProps: ArtistContextMenuProps) {
   } = { ...ARTIST_MENU_DEFAULTS, ...rawProps };
   const labelName = resolveArtistLabel(artistName, artist);
   const libraryLink = isInLibrary ? getLibraryLink?.(artist) || null : null;
-  const feedbackItems = buildFeedbackItems(artist, feedbackUsed, onFeedback);
+  const feedbackItems = useArtistActions(
+    artist,
+    labelName,
+    !!feedbackUsed.less_like_this,
+    onFeedback,
+  );
   const libraryItems = libraryLink
     ? [
         {
@@ -166,7 +185,7 @@ export function ArtistContextMenu(rawProps: ArtistContextMenuProps) {
       ]
     : [];
 
-  if (!libraryLink && !onFeedback) return null;
+  if (!libraryLink && !feedbackItems.length) return null;
 
   if (menuLayout === "inline") {
     return (

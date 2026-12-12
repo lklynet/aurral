@@ -5334,6 +5334,7 @@ textarea:disabled {
 }
 
 .artist-discover-card__menu,
+.artist-discover-card__content > .native-library-favorite,
 .artist-release-card__metric,
 .artist-release-list-item .artist-row-actions {
   position: relative;
@@ -7896,6 +7897,8 @@ button.native-library-card__artist:focus-visible {
   opacity: 0;
 }
 
+.artist-actions > .native-library-favorite,
+.artist-discover-card:focus-within .native-library-favorite,
 .native-library-card:focus-within .native-library-favorite,
 .native-library-favorite:focus-visible,
 .native-library-favorite.is-active {
@@ -7903,6 +7906,7 @@ button.native-library-card__artist:focus-visible {
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .artist-discover-card:hover .native-library-favorite,
   .native-library-card:hover .native-library-favorite {
     opacity: 1;
   }
@@ -8718,6 +8722,7 @@ button.native-library-genre-row:focus-visible {
 .collection-page,
 .trending-page,
 .feed-page,
+.discover-home,
 .discover-playlists-page,
 .search-page {
   --aurral-surface-raised: var(--aurral-wash-raised);
@@ -8728,6 +8733,7 @@ button.native-library-genre-row:focus-visible {
 .collection-page,
 .trending-page,
 .feed-page,
+.discover-home,
 .discover-playlists-page,
 .search-page {
   position: relative;
@@ -8738,6 +8744,7 @@ button.native-library-genre-row:focus-visible {
 .collection-page::before,
 .trending-page::before,
 .feed-page::before,
+.discover-home::before,
 .discover-playlists-page::before,
 .search-page::before {
   position: absolute;
@@ -8757,6 +8764,7 @@ button.native-library-genre-row:focus-visible {
 
 .trending-page::before,
 .feed-page::before,
+.discover-home::before,
 .discover-playlists-page::before,
 .search-page::before {
   height: 34rem;
@@ -9119,6 +9127,7 @@ button.native-library-genre-row:focus-visible {
   height: 0.9rem;
 }
 
+.artist-actions > .native-library-favorite,
 .native-library-detail__actions .native-library-favorite,
 .native-library-detail__actions .native-library-item-menu__trigger {
   width: var(--native-library-detail-action-size);
@@ -9156,6 +9165,7 @@ button.native-library-genre-row:focus-visible {
   color: var(--aurral-text);
 }
 
+.artist-actions > .native-library-favorite svg,
 .native-library-detail__actions .native-library-favorite svg,
 .native-library-detail__actions .native-library-item-menu__trigger svg {
   width: 1.1rem;
@@ -9268,12 +9278,14 @@ button.native-library-genre-row:focus-visible {
     opacity: 1;
   }
 
+  .artist-discover-card__content > .native-library-favorite,
   .native-library-card__title-row .native-library-favorite {
     position: relative;
     width: 1.5rem;
     height: 1.5rem;
   }
 
+  .artist-discover-card__content > .native-library-favorite::after,
   .native-library-card__title-row .native-library-favorite::after {
     content: "";
     position: absolute;

@@ -108,8 +108,9 @@ export const scenarios: Scenario[] = [
   },
   {
     name: "favorites",
-    requests: () =>
-      (["artists", "albums", "tracks"] as const).map((kind) =>
+    requests: () => [
+      "/api/discover/favorites",
+      ...(["artists", "albums", "tracks"] as const).map((kind) =>
         library({
           kind,
           page: 1,
@@ -119,6 +120,7 @@ export const scenarios: Scenario[] = [
           ...(kind === "tracks" && { availableOnly: true }),
         }),
       ),
+    ],
   },
   { name: "search", requests: () => ["/api/search/library?q=perf%20track%20001&limit=20"] },
   {
@@ -156,6 +158,10 @@ export const scenarios: Scenario[] = [
   {
     name: "artist release archive",
     requests: () => [`/api/artists/${DISCOVER_ARTIST}/archive?page=2`],
+  },
+  {
+    name: "discover related artists",
+    requests: () => [`/api/discover/explore?seeds=${DISCOVER_ARTIST}`],
   },
   { name: "discover album", requests: () => [`/api/artists/release-group/${DISCOVER_ALBUM}`] },
   {
@@ -285,6 +291,7 @@ export const scenarios: Scenario[] = [
       "/api/discover",
       "/api/discover/playlists/made-for-you",
       "/api/discover/feedback",
+      "/api/discover/favorites",
       "/api/discover/status",
     ],
   },

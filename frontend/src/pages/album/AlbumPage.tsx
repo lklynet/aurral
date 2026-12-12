@@ -1,3 +1,4 @@
+import { AlbumFavoriteButton } from "../../components/CatalogFavoriteButton";
 import type { ReactNode } from "react";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -804,6 +805,9 @@ function AlbumCopyFromFriendButton({
 
 function AlbumHeaderActions({
   title,
+  releaseGroupMbid,
+  artistName,
+  artistMbid,
   libraryAlbum,
   albumTracks,
   albumPlayable,
@@ -827,6 +831,9 @@ function AlbumHeaderActions({
   menuItems,
 }: {
   title: string;
+  releaseGroupMbid: string | null;
+  artistName: string;
+  artistMbid: string | null;
   libraryAlbum: LibraryAlbum | null;
   albumTracks: LibraryTrack[];
   albumPlayable: boolean;
@@ -870,7 +877,14 @@ function AlbumHeaderActions({
           label={title || "album"}
           onClick={() => actions.toggleFavorite("album", libraryAlbum)}
         />
-      ) : null}
+      ) : (
+        <AlbumFavoriteButton
+          id={releaseGroupMbid}
+          name={title}
+          artistId={artistMbid}
+          artistName={artistName}
+        />
+      )}
       <AlbumCopyFromFriendButton
         libraryAlbum={libraryAlbum}
         albumCopyFriend={albumCopyFriend}
@@ -1688,6 +1702,9 @@ function AlbumPage() {
         }
         actions={
           <AlbumHeaderActions
+            releaseGroupMbid={rel.releaseGroupMbid}
+            artistName={rel.artistName}
+            artistMbid={rel.artistMbid}
             title={rel.title}
             libraryAlbum={lib.libraryAlbum}
             albumTracks={view.albumTracks}

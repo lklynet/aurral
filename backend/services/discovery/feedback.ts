@@ -153,17 +153,6 @@ export const addDiscoveryFeedback = (
   return feedback;
 };
 
-export const addDiscoveryArtistPicks = (
-  userId: number,
-  artists: { id: string; name: string }[],
-) => {
-  const unique = new Map(artists.map(({ id, name }) => [id, name]));
-  const entries = Array.from(unique, ([id, name]) =>
-    createNormalizedFeedbackEntry({ sourceContext: "onboarding" }, "more_like_this", id, name),
-  );
-  saveFeedback(userId, "more_like_this", entries);
-};
-
 export const removeDiscoveryFeedback = (
   userId: DiscoveryFeedbackUserId = "global",
   feedbackId: string,
