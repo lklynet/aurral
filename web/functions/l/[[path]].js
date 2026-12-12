@@ -98,7 +98,7 @@ function loungePage({ url, nonce, base, info }) {
       <section class="gate" data-gate>
         <div class="gate-head">
           <h1>Join ${escapeHtml(hostName)}'s Lounge</h1>
-          <p class="muted">Enter the 4-digit code from the host. ${escapeHtml(countText)}.</p>
+          <p class="muted"><span data-code-hint>Enter the 4-digit code from the host. </span>${escapeHtml(countText)}.</p>
         </div>
         <form class="gate-form" data-join-form novalidate>
           <label class="field">

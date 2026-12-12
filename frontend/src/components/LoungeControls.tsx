@@ -42,14 +42,6 @@ function formatLoungeCount(count: number, isListening: boolean) {
   return `${count} ${isListening ? "listening" : "in room"}`;
 }
 
-function formatInviteCopyText(inviteUrl: string, accessCode?: string) {
-  if (!accessCode) return { text: inviteUrl, notice: "Copied Lounge invite" };
-  return {
-    text: `${inviteUrl} (code: ${accessCode})`,
-    notice: `Copied invite and code ${accessCode}`,
-  };
-}
-
 export function LoungeFriendsBanner({ onJoined }: { onJoined?: () => void }) {
   const { lounges, lounge, busy, joinLounge } = useLounge();
 
@@ -415,12 +407,13 @@ export function LoungeQueuePanelHeader() {
   };
 
   const handleCopyInvite = () => {
-    if (!lounge.inviteUrl) {
+    const { inviteUrl, accessCode } = lounge;
+    if (!inviteUrl) {
       showError("Lounge invite link isn't ready yet.");
       return;
     }
-    const { text, notice } = formatInviteCopyText(lounge.inviteUrl, lounge.accessCode);
-    void copyText(text, notice);
+    const invite = accessCode ? `${inviteUrl}#code=${accessCode}` : inviteUrl;
+    void copyText(invite, "Copied Lounge invite");
   };
 
   const heading = role === "host" ? "Lounge" : `${lounge.hostName}'s Lounge`;
