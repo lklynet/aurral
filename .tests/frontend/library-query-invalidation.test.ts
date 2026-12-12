@@ -118,7 +118,7 @@ test("library requests forward caller cancellation", async () => {
 test("artist batch lookup stays within the API batch limit", async () => {
   vi.resetModules();
 
-  const { lookupArtistsInLibraryBatch } =
+  const { libraryLookupBatchQuery } =
     await import("../../frontend/src/utils/api/endpoints/library.ts");
   const { queryClient } = await import("../../frontend/src/queryClient.ts");
   const originalFetch = globalThis.fetch;
@@ -134,7 +134,7 @@ test("artist batch lookup stays within the API batch limit", async () => {
 
   try {
     const ids = Array.from({ length: 201 }, (_, index) => `artist-${index}`);
-    const result = await lookupArtistsInLibraryBatch(ids);
+    const result = await queryClient.fetchQuery(libraryLookupBatchQuery(ids));
     assert.deepEqual(requestSizes, [100, 100, 1]);
     assert.equal(Object.keys(result).length, 201);
   } finally {

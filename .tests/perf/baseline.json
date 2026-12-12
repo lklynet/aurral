@@ -135,6 +135,14 @@
     "bytes": 12226,
     "scans": []
   },
+  "track favorites": {
+    "queries": {
+      "cold": 5,
+      "warm": 5
+    },
+    "bytes": 157,
+    "scans": []
+  },
   "missing track Library file search": {
     "queries": {
       "cold": 5,

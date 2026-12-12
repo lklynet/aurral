@@ -215,6 +215,15 @@ button:is(.settings-dialog__link, .settings-service) {
   display: none;
 }
 
+@media (pointer: coarse) {
+  .settings-bar > .btn,
+  .settings-group__actions > .btn,
+  .settings-actions > .btn {
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
+}
+
 .settings-bar__crumbs {
   display: flex;
   align-items: center;

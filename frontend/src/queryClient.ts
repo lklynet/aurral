@@ -107,6 +107,7 @@ export const queryKeys = {
   libraryPrefix: ["library"],
   catalogFavorites: ["library", "catalog-favorites"],
   libraryFavorites: ["library", "favorites"],
+  trackFavorites: ["library", "favorites", "tracks"],
   libraryAlbumsPrefix: ["library", "albums"],
   libraryArtist: (mbid: MaybeText): QueryKey => ["library", "artist", mbid || null],
   libraryMatches: (

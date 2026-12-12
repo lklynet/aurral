@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
+import { useAddTrackToLibrary } from "./useAddTrackToLibrary";
 import { useStaticPlaylists } from "./useStaticPlaylists";
 import { downloadTrackToLibrary } from "../utils/api/endpoints/library.ts";
 import { parseResponse } from "hono/client";
@@ -26,6 +27,7 @@ export function useTrackSaveActions() {
   const { hasPermission } = useAuth();
   const { showSuccess, showError } = useToast();
   const {
+    canUsePlaylists,
     staticPlaylists,
     setStaticPlaylists,
     playlistsLoading,
@@ -34,7 +36,7 @@ export function useTrackSaveActions() {
     loadStaticPlaylists,
   } = useStaticPlaylists();
   const [playlistSavingKey, setPlaylistSavingKey] = useState("");
-  const [libraryTrackSavingKey, setLibraryTrackSavingKey] = useState("");
+  const { savingKeys: libraryTrackSavingKeys, addTrackToLibrary } = useAddTrackToLibrary();
   const [bulkActionLoading, setBulkActionLoading] = useState(false);
 
   const getDefaultPlaylistName = useCallback(
@@ -125,30 +127,14 @@ export function useTrackSaveActions() {
     [saveToPlaylist],
   );
 
-  const handleAddTrackToLibrary = useCallback(
-    async (track: SaveTrack) => {
-      if (libraryTrackSavingKey) return;
-      const payload = normalizePlaylistTrackEntry(track);
-      if (!payload) {
-        showError("Track details are incomplete");
-        return;
-      }
-      setLibraryTrackSavingKey(String(track.id));
-      try {
-        const result = await downloadTrackToLibrary(payload);
-        showSuccess(
-          result.alreadyOwned
-            ? `${payload.trackName} is already in your library`
-            : `Queued ${payload.trackName} for your library`,
-        );
-      } catch (error) {
-        showError(getApiErrorMessage(error, "Couldn't add the track to your library"));
-      } finally {
-        setLibraryTrackSavingKey("");
-      }
-    },
-    [libraryTrackSavingKey, showError, showSuccess],
-  );
+  const handleAddTrackToLibrary = async (track: SaveTrack) => {
+    const payload = normalizePlaylistTrackEntry(track);
+    if (!payload) {
+      showError("Track details are incomplete");
+      return;
+    }
+    await addTrackToLibrary(payload, track.id);
+  };
 
   const handleBulkAddToLibrary = useCallback(
     async (tracks: SaveTrack[]) => {
@@ -172,8 +158,8 @@ export function useTrackSaveActions() {
       setBulkActionLoading(false);
       const parts = [];
       if (queued)
-        parts.push(`Queued ${queued} ${queued === 1 ? "track" : "tracks"} for your library`);
-      if (owned) parts.push(`${owned} already in your library`);
+        parts.push(`Queued ${queued} ${queued === 1 ? "track" : "tracks"} for your Library`);
+      if (owned) parts.push(`${owned} already in your Library`);
       if (failed) {
         showError(
           `${failed} ${failed === 1 ? "track" : "tracks"} couldn't be added.${parts.length ? ` ${parts.join(". ")}.` : ""}`,
@@ -185,7 +171,6 @@ export function useTrackSaveActions() {
     [showError, showSuccess],
   );
 
-  const canUsePlaylists = hasPermission("accessPlaylists");
   const canAddToLibrary = hasPermission("addAlbum");
   return {
     playlists: staticPlaylists,
@@ -201,6 +186,6 @@ export function useTrackSaveActions() {
     onBulkAddToLibrary: canAddToLibrary ? handleBulkAddToLibrary : undefined,
     bulkActionLoading,
     onAddTrackToLibrary: canAddToLibrary ? handleAddTrackToLibrary : undefined,
-    libraryTrackSavingKey,
+    libraryTrackSavingKeys,
   };
 }

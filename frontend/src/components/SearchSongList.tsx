@@ -1,16 +1,5 @@
-import type { ReactNode } from "react";
-import { Download, Music, Pause, Play } from "./icons";
-import AddActionButton from "./AddActionButton";
-import { DotLoader } from "./DotLoader";
-import { ReleaseCoverImage } from "./ReleaseCoverImage";
-import SearchLibraryCheck from "./SearchLibraryCheck";
-import RouteLink from "./RouteLink";
-import Tooltip from "./Tooltip";
-import type { QueueMenuItem } from "./TrackPlaylistMenu";
 import { useAudioQueue } from "../contexts/audioQueueContext";
-import { useActiveDownloads } from "../hooks/useActiveDownloads";
-import { useQueueTrackActions } from "../hooks/useQueueTrackActions";
-import { useAddTrackToLibrary } from "../hooks/useAddTrackToLibrary";
+import { useLounge } from "../contexts/LoungeContext";
 import { normalizePreviewTrack, normalizeStreamQueueTrack } from "../utils/audioQueue";
 import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
 import {
@@ -20,23 +9,11 @@ import {
   getTrackArtistLink,
   type SearchItem,
 } from "../utils/searchNavigation";
-import { trackDownloadActionLabel } from "../utils/trackDownloadLabel.ts";
-import { formatDuration } from "../pages/library/libraryShared.tsx";
-import { searchTrackPayload } from "../pages/searchPageUtils.ts";
-
-type SearchSongListProps = {
-  songs: SearchItem[];
-  label: string;
-  query: string;
-  canDownload: boolean;
-  renderMenu: (song: SearchItem, queueItems: QueueMenuItem[]) => ReactNode;
-};
-
-const coverPlaceholder = (
-  <span className="search-song__placeholder" aria-hidden="true">
-    <Music className="artist-icon-sm" />
-  </span>
-);
+import { formatDuration } from "../pages/library/libraryShared";
+import { searchTrackPayload } from "../pages/searchPageUtils";
+import { TrackList, type TrackListRow } from "./TrackList";
+import { useSongMenu } from "./TrackActions";
+import RouteLink from "./RouteLink";
 
 function songQueueTrack(song: SearchItem) {
   const track = {
@@ -72,169 +49,96 @@ function songQueueTrack(song: SearchItem) {
   );
 }
 
-function resolveSongVerb(playing: boolean, isPreview: boolean) {
-  if (playing) return "Pause";
-  return isPreview ? "Preview" : "Play";
-}
-
-export function useSongPlayback(song: SearchItem) {
-  const { currentTrack, isPlaying, isStarting, isLoading, playTrack, togglePlayPause } =
-    useAudioQueue();
-  const track = songQueueTrack(song);
-  if (!track) return null;
-  const current = currentTrack?.id === track.id;
-  const playing = current && (isPlaying || isStarting);
-  return {
-    track,
-    playing,
-    loading: current && isLoading,
-    verb: resolveSongVerb(playing, Boolean(track.isPreview)),
-    toggle: () => (current ? togglePlayPause() : playTrack(track)),
-  };
-}
-
-type SongPlayback = ReturnType<typeof useSongPlayback>;
-
-function SongCover({ song, playback }: { song: SearchItem; playback: SongPlayback }) {
-  const cover = (
-    <ReleaseCoverImage src={song.coverUrl} alt="" sizes="3rem" placeholder={coverPlaceholder} />
-  );
-  if (!playback) return <span className="search-song__cover">{cover}</span>;
-  const label = `${playback.verb} ${song.title}`;
-  return (
-    <Tooltip content={label}>
-      <button
-        type="button"
-        className={`search-song__cover search-song__play${playback.playing ? " is-playing" : ""}`}
-        aria-label={label}
-        aria-busy={playback.loading || undefined}
-        onClick={playback.toggle}
-      >
-        {cover}
-        <span className="search-song__play-icon" aria-hidden="true">
-          {playback.playing ? <Pause /> : <Play />}
-        </span>
-      </button>
-    </Tooltip>
-  );
-}
-
-function resolveDownloadState(downloading: boolean, submitting: boolean) {
-  if (downloading) return "downloading" as const;
-  if (submitting) return "submitting" as const;
-  return null;
-}
-
-export function SongDownload({
-  song,
-  showLabel = false,
-}: {
-  song: SearchItem;
-  showLabel?: boolean;
-}) {
-  const { savingKeys, addTrackToLibrary } = useAddTrackToLibrary();
-  const { isTrackDownloading } = useActiveDownloads();
-  const savingKey = String(song.key ?? song.id);
-  const downloading = isTrackDownloading(song);
-  const submitting = savingKeys.has(savingKey);
-  const busy = downloading || submitting;
-  const label = trackDownloadActionLabel(resolveDownloadState(downloading, submitting));
-  const add = () => void addTrackToLibrary(searchTrackPayload(song), savingKey);
-  if (showLabel) {
-    return (
-      <AddActionButton label={label} className="btn-secondary" disabled={busy} onAdd={add}>
-        {busy ? <DotLoader size="sm" label={null} /> : <Download aria-hidden="true" />}
-        {busy ? label : "Download"}
-      </AddActionButton>
-    );
-  }
-  return (
-    <AddActionButton
-      icon={Download}
-      label={label}
-      aria-label={`${label}: ${song.title}`}
-      busy={busy}
-      disabled={busy}
-      onAdd={add}
-    />
-  );
-}
-
 function TextLink({ link, text }: { link: { to: string; state?: unknown } | null; text: string }) {
   if (!link) return text;
   return (
-    <RouteLink to={link.to} state={link.state} className="search-song__link">
+    <RouteLink to={link.to} state={link.state}>
       {text}
     </RouteLink>
   );
 }
 
-function buildSongQueueItems(
-  playback: SongPlayback,
-  getQueueItems: ReturnType<typeof useQueueTrackActions>,
-): QueueMenuItem[] {
-  if (!playback) return [];
-  return getQueueItems(playback.track);
+function songSubtitle(song: SearchItem) {
+  return (
+    <>
+      <TextLink link={getTrackArtistLink(song)} text={song.artistName || ""} />
+      {song.albumTitle && (
+        <>
+          {" · "}
+          <TextLink link={getTrackAlbumLink(song)} text={song.albumTitle} />
+        </>
+      )}
+    </>
+  );
 }
 
-function SongRow({
-  song,
+export function useSearchSongRow(query: string) {
+  const { currentTrack, isPlaying, isStarting, isLoading, playTrack, togglePlayPause, preview } =
+    useAudioQueue();
+  const { lounge } = useLounge();
+  const songMenu = useSongMenu();
+  const running = isPlaying || isStarting;
+  const canPreview = !!preview && !lounge;
+  function playback(track: ReturnType<typeof songQueueTrack>) {
+    if (!track) return { onPlay: null };
+    const active = currentTrack?.id === track.id;
+    const sample = !!track.isPreview;
+    const toggle = () => {
+      if (track.isPreview && preview) {
+        if (active && preview.active) preview.end();
+        else preview.start(track);
+      } else if (active) togglePlayPause();
+      else playTrack(track);
+    };
+    return {
+      active,
+      playing: active && (running || (sample && preview?.active)),
+      loading: active && isLoading,
+      previewOnly: sample,
+      sample,
+      onPlay: !sample || canPreview ? toggle : null,
+    };
+  }
+  return (song: SearchItem, index: number): TrackListRow => {
+    const key = getSearchResultKey(song, index);
+    const track = songQueueTrack(song);
+    const libraryTrackId = track?.libraryTrackId;
+    const titleLink = getSearchResultLink(song, { query });
+    return {
+      key,
+      title: song.title || "Unknown track",
+      titleLink,
+      number: index + 1,
+      subtitle: titleLink ? songSubtitle(song) : song.artistName,
+      cover: { src: song.coverUrl, label: song.albumTitle || song.title },
+      ...playback(track),
+      libraryTrackId,
+      time: formatDuration(song.durationMs),
+      menu: songMenu(
+        {
+          ...searchTrackPayload(song),
+          id: String(key),
+          libraryOwned: !!song.inLibrary,
+          libraryTrackId,
+          libraryAlbumId: song.libraryAlbumId,
+          libraryArtistId: song.libraryArtistId,
+          deezerAlbumId: song.deezerAlbumId,
+        },
+        track,
+      ),
+    };
+  };
+}
+
+export default function SearchSongList({
+  songs,
+  label,
   query,
-  canDownload,
-  renderMenu,
-}: Omit<SearchSongListProps, "songs" | "label"> & { song: SearchItem }) {
-  const playback = useSongPlayback(song);
-  const getQueueItems = useQueueTrackActions();
-  const link = getSearchResultLink(song, { query });
-  const title = song.title || "";
-  const album = song.albumTitle || "";
-  const artistLink = getTrackArtistLink(song);
-  const albumLink = album ? getTrackAlbumLink(song) : null;
-  const queueItems = buildSongQueueItems(playback, getQueueItems);
-  return (
-    <div className="search-song" role="listitem" data-library-menu-target>
-      <SongCover song={song} playback={playback} />
-      <div className="search-song__copy">
-        <span className="search-song__title">
-          <Tooltip content={title}>
-            {link ? (
-              <RouteLink to={link.to} state={link.state} className="search-song__link">
-                {title}
-              </RouteLink>
-            ) : (
-              <span className="search-song__link">{title}</span>
-            )}
-          </Tooltip>
-          {song.inLibrary ? <SearchLibraryCheck size="sm" /> : null}
-        </span>
-        <span className="search-song__artist">
-          <TextLink link={artistLink} text={song.artistName || ""} />
-          {album ? (
-            <span className="search-song__artist-album">
-              {" · "}
-              <TextLink link={albumLink} text={album} />
-            </span>
-          ) : null}
-        </span>
-      </div>
-      <span className="search-song__album">
-        {album ? <TextLink link={albumLink} text={album} /> : null}
-      </span>
-      <span className="search-song__time">{formatDuration(song.durationMs)}</span>
-      <span className="search-song__actions">
-        {canDownload && !song.inLibrary ? <SongDownload song={song} /> : null}
-        {renderMenu(song, queueItems)}
-      </span>
-    </div>
-  );
-}
-
-export default function SearchSongList({ songs, label, ...rowProps }: SearchSongListProps) {
-  return (
-    <div className="search-songs" role="list" aria-label={label}>
-      {songs.map((song, index) => (
-        <SongRow key={getSearchResultKey(song, index)} song={song} {...rowProps} />
-      ))}
-    </div>
-  );
+}: {
+  songs: SearchItem[];
+  label: string;
+  query: string;
+}) {
+  const row = useSearchSongRow(query);
+  return <TrackList label={label} rows={songs.map(row)} variant="compact" />;
 }

@@ -1,35 +1,17 @@
-import { useState } from "react";
-import { useAuth } from "../../contexts/AuthContext";
-import { useArtistMonitoring } from "../../components/ArtistMonitoringButtons";
-import { LibraryItemMenu, groupMenuItems } from "../../components/LibraryItemMenu";
-import { Plus } from "../../components/icons";
-import { useReleaseAlbumAction } from "../useReleaseAlbumAction";
-import { SAVE_COPY, useBrowsePlaylistAdd } from "../useBrowsePlaylistAdd";
-import { browsePlaylistQueryOptions } from "../../queryOptions";
-import { playlistPath, browsePlaylistPath } from "../../navigation/playlistPaths";
-import { buildAuthenticatedApiUrl } from "../../utils/api/core";
-import { albumPath } from "../../../../lib/albumPath.ts";
+import { buildAuthenticatedApiUrl, resolveAuthenticatedApiAssetUrl } from "../../utils/api/core";
 import type { CatalogFavorite } from "../../hooks/useCatalogFavorites";
+import type { CatalogPlayback } from "../../hooks/useCatalogPlayback";
+import { ArtistCard } from "../../components/ArtistCard";
+import { AlbumCard } from "../../components/AlbumCard";
+import { BrowsePlaylistCard } from "../DiscoverPlaylistSection";
+import { useReleaseAlbumAction } from "../useReleaseAlbumAction";
+import { useActiveDownloads } from "../../hooks/useActiveDownloads";
+import { albumPath } from "../../../../lib/albumPath.ts";
 
-export function favoriteLink(item: CatalogFavorite) {
-  switch (item.kind) {
-    case "artist":
-      return { to: "/artist/" + item.id, state: { artistName: item.name } };
-    case "album":
-      return {
-        to: albumPath(item.id),
-        state: {
-          artistMbid: item.artistId,
-          artistName: item.artistName,
-          seed: { title: item.name, artistName: item.artistName },
-        },
-      };
-    case "playlist":
-      return {
-        to: browsePlaylistPath(item.provider, item.id),
-        state: { seed: { name: item.name, artworkUrl: item.artworkUrl } },
-      };
-  }
+function playlistArtwork(item: Extract<CatalogFavorite, { kind: "playlist" }>) {
+  return item.provider === "deezer"
+    ? item.artworkUrl
+    : `/api/discover/playlists/${item.provider}/${encodeURIComponent(item.id)}/cover`;
 }
 
 export function catalogArtwork(item: CatalogFavorite) {
@@ -37,96 +19,67 @@ export function catalogArtwork(item: CatalogFavorite) {
     return buildAuthenticatedApiUrl(`/artists/${item.id}/image`, { w: 200 });
   if (item.kind === "album")
     return buildAuthenticatedApiUrl(`/artists/release-group/${item.id}/cover/image`);
-  if (item.provider === "deezer") return item.artworkUrl;
-  return buildAuthenticatedApiUrl(
-    `/discover/playlists/${item.provider}/${encodeURIComponent(item.id)}/cover`,
-  );
+  return resolveAuthenticatedApiAssetUrl(playlistArtwork(item));
 }
 
-function openItem(item: CatalogFavorite) {
-  return { id: "open", label: "Open " + item.kind, ...favoriteLink(item) };
-}
-
-function PlaylistMenu({ item }: { item: Extract<CatalogFavorite, { kind: "playlist" }> }) {
-  const { user, hasPermission } = useAuth();
-  const { provider, id: playlistId } = item;
-  const copy = SAVE_COPY[provider];
-  const { adding, savedPlaylistId, handleAdd } = useBrowsePlaylistAdd({
-    provider,
-    playlistId,
-    copy,
-    queryKey: browsePlaylistQueryOptions(user?.id, provider, playlistId).queryKey,
-  });
-  const add = savedPlaylistId
-    ? { id: "saved", label: copy.open, to: playlistPath(savedPlaylistId) }
-    : { id: "add", label: copy.add, icon: Plus, disabled: adding, onSelect: handleAdd };
-  return (
-    <LibraryItemMenu
-      label={item.name}
-      items={groupMenuItems([openItem(item), hasPermission("accessPlaylists") && add])}
-    />
-  );
-}
-
-function ArtistMenu({ item }: { item: Extract<CatalogFavorite, { kind: "artist" }> }) {
-  const { hasPermission } = useAuth();
-  const [opened, setOpened] = useState(false);
-  const canAdd = hasPermission("addArtist");
-  const canChange = hasPermission("changeMonitoring");
-  const monitoring = useArtistMonitoring({
-    mbid: opened && (canAdd || canChange) ? item.id : null,
-    artistName: item.name,
-    canAdd,
-    canChange,
-  });
-  return (
-    <>
-      <LibraryItemMenu
-        label={item.name}
-        onMenuOpen={() => setOpened(true)}
-        items={groupMenuItems([openItem(item)], monitoring.monitoringItems)}
-      />
-      {monitoring.dialog}
-    </>
-  );
-}
-
-function AlbumMenu({ item }: { item: Extract<CatalogFavorite, { kind: "album" }> }) {
+function FavoriteAlbum({
+  item,
+  playbackFor,
+  row,
+}: FavoriteCardProps & { item: Extract<CatalogFavorite, { kind: "album" }> }) {
   const action = useReleaseAlbumAction();
-  const album = {
-    releaseGroupMbid: item.id,
-    artistMbid: item.artistId ?? null,
-    artistName: item.artistName,
-    title: item.name,
-  };
-  const add = {
-    id: "add",
-    label: "Add to Library",
-    icon: Plus,
-    disabled: action.isPending(album),
-    onSelect: () => action.onAlbumAction(album),
-  };
+  const { isAlbumDownloading } = useActiveDownloads();
+  const { id, name, artistName, artistId } = item;
+  const album = { releaseGroupMbid: id, artistMbid: artistId ?? null, artistName, title: name };
   return (
-    <LibraryItemMenu
-      label={item.name}
-      items={groupMenuItems([
-        openItem(item),
-        Boolean(item.artistId) && action.canAddAlbum && add,
-        item.artistId
-          ? { id: "artist", label: "Open artist", to: "/artist/" + item.artistId }
-          : null,
-      ])}
+    <AlbumCard
+      row={row}
+      name={name}
+      mbid={id}
+      artistId={artistId}
+      artistName={artistName}
+      detail={row ? "Album · " + artistName : artistName}
+      link={{
+        to: albumPath(id),
+        state: { artistMbid: artistId, artistName, seed: { title: name, artistName } },
+      }}
+      coverUrl={catalogArtwork(item)}
+      playbackFor={playbackFor}
+      busy={action.isPending(album) || isAlbumDownloading(id)}
+      onAdd={action.canAddAlbum && artistId ? () => action.onAlbumAction(album) : null}
     />
   );
 }
 
-export function CatalogMenu({ item }: { item: CatalogFavorite }) {
+type FavoriteCardProps = { row: boolean; playbackFor: CatalogPlayback };
+
+export function CatalogFavoriteCard({
+  item,
+  syncedId,
+  playbackFor,
+  row,
+}: FavoriteCardProps & { item: CatalogFavorite; syncedId?: string }) {
   switch (item.kind) {
     case "artist":
-      return <ArtistMenu item={item} />;
+      return (
+        <ArtistCard
+          artist={item}
+          subtitle="Artist"
+          isInLibrary={false}
+          row={row}
+          playbackFor={playbackFor}
+        />
+      );
     case "album":
-      return <AlbumMenu item={item} />;
+      return <FavoriteAlbum item={item} row={row} playbackFor={playbackFor} />;
     case "playlist":
-      return <PlaylistMenu item={item} />;
+      return (
+        <BrowsePlaylistCard
+          playlist={{ ...item, artworkUrl: playlistArtwork(item) }}
+          syncedId={syncedId}
+          playbackFor={playbackFor}
+          row={row}
+        />
+      );
   }
 }

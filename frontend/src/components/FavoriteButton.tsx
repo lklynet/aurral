@@ -1,25 +1,28 @@
 import { Heart } from "./icons";
 import TooltipButton from "./TooltipButton";
 
+export type FavoriteControl = {
+  active: boolean;
+  pending: boolean;
+  onToggle: (source?: "menu") => void;
+};
+
+export function favoriteActionLabel(active?: boolean) {
+  return active ? "Remove from favorites" : "Add to favorites";
+}
+
 export function FavoriteButton({
   active,
   pending,
   label,
-  onClick,
-  className = "",
-}: {
-  active: boolean;
-  pending: boolean;
-  label: string;
-  onClick: () => void;
-  className?: string;
-}) {
+  onToggle,
+}: FavoriteControl & { label: string }) {
   return (
     <TooltipButton
-      className={"native-library-favorite " + className + (active ? " is-active" : "")}
-      onClick={onClick}
+      className={`native-library-favorite${active ? " is-active" : ""}`}
+      onClick={() => onToggle()}
       disabled={pending}
-      label={active ? "Remove from favorites" : "Add to favorites"}
+      label={favoriteActionLabel(active)}
       aria-label={active ? "Remove " + label + " from favorites" : "Add " + label + " to favorites"}
       aria-pressed={active}
     >

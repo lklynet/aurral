@@ -6,15 +6,12 @@ import {
   getArtistPreview,
   updateArtistOverrides,
 } from "../../utils/api/endpoints/artists.ts";
-import { useAddTrackToLibrary } from "../../hooks/useAddTrackToLibrary";
 import { useAfterPaint } from "../../hooks/useAfterPaint.ts";
 import { parseResponse } from "hono/client";
 import { artistsClient } from "../../utils/api/clients/artists.ts";
-import { staticPlaylistsClient } from "../../utils/api/clients/staticPlaylists.ts";
 import { buildTasteArtist, getCoverImage } from "./utils";
 import type { ArtworkWashValue } from "../../components/ArtworkTint.tsx";
 import { useArtistTasteFeedback } from "../../hooks/useArtistTasteFeedback";
-import { useStaticPlaylists } from "../../hooks/useStaticPlaylists";
 
 import { useParams } from "react-router";
 import { AlertCircle, X } from "../../components/icons";
@@ -34,7 +31,7 @@ import { ArtistDetailsVideos } from "./components/ArtistDetailsVideos";
 import { useArtistVideos } from "./artistVideosSetting.ts";
 import { matchesDiscographyTab } from "./releaseFilters.ts";
 import "./ArtistDetailsPage.css";
-import { ArtistDetailsDownloadTargets } from "./components/ArtistDetailsDownloadTargets";
+import { ArtistFeaturedRelease } from "./components/ArtistReleaseCard";
 import { ArtistDetailsReleaseGroups } from "./components/ArtistDetailsReleaseGroups";
 import { ArtistDetailsAppearsOn } from "./components/ArtistDetailsAppearsOn";
 import { ArtistDetailsPreviewTracks } from "./components/ArtistDetailsPreviewTracks";
@@ -46,14 +43,8 @@ import { ArtistDetailsListening } from "./components/ArtistDetailsListening";
 import { queryKeys } from "../../queryClient.ts";
 import TooltipButton from "../../components/TooltipButton";
 import RouteLink from "../../components/RouteLink";
-import type { PlaylistSelection, PlaylistTrackIdentity } from "../../components/TrackPlaylistMenu";
-import type { ResolvedPopularTrack } from "./popularTracks.ts";
 import type { ArtistFeedbackSource } from "../../utils/artistTaste.ts";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
-import {
-  buildStaticPlaylistTrackPayload,
-  reserveUniquePlaylistName,
-} from "../../utils/staticPlaylists.ts";
 import { ModalBackdrop } from "../../components/ModalBackdrop";
 
 const ArtworkTint = lazy(() => import("../../components/ArtworkTint.tsx"));
@@ -75,26 +66,6 @@ function firstNonEmpty(...values: (string | null | undefined)[]) {
     if (value) return value;
   }
   return "";
-}
-
-function buildArtistPreviewTrackPayload(
-  { track, owned }: ResolvedPopularTrack,
-  artistName: string,
-  mbid: string | undefined,
-) {
-  return buildStaticPlaylistTrackPayload({
-    artistName,
-    trackName: track.title,
-    albumName: firstNonEmpty(track.album, owned?.album),
-    artistMbid: mbid || "",
-    albumMbid: firstNonEmpty(track.albumMbid, owned?.albumMbid),
-    trackMbid: firstNonEmpty(track.trackMbid, owned?.trackMbid),
-    releaseYear: null,
-    durationMs: owned?.durationMs ?? track.duration_ms,
-    libraryTrackId: owned?.libraryTrackId ?? null,
-    libraryAlbumId: owned?.libraryAlbumId ?? null,
-    reason: owned ? null : "Artist preview",
-  });
 }
 
 function resolveDisplayArtistName(
@@ -208,78 +179,6 @@ function useArtistEditIds({
     idsSaving: saveArtistOverridesMutation.isPending,
     handleOpenEditIds,
     handleSaveIds,
-  };
-}
-
-function useArtistPlaylistSave({
-  showSuccess,
-  showError,
-}: {
-  showSuccess: (message: string) => void;
-  showError: (message: string) => void;
-}) {
-  const {
-    staticPlaylists,
-    setStaticPlaylists,
-    playlistsLoading: playlistModalLoading,
-    playlistsError: playlistModalError,
-    setPlaylistsError: setPlaylistModalError,
-    loadStaticPlaylists,
-  } = useStaticPlaylists();
-  const [playlistMenuSavingKey, setPlaylistMenuSavingKey] = useState("");
-
-  const saveTrackToPlaylist = async (
-    trackPayload: StaticPlaylistTrackPayload,
-    target: PlaylistSelection,
-    savingKey: string,
-  ) => {
-    if (!trackPayload.artistName || !trackPayload.trackName) {
-      showError("Track details are incomplete");
-      return;
-    }
-    setPlaylistModalError("");
-    setPlaylistMenuSavingKey(String(savingKey || ""));
-    try {
-      if (target.mode === "new") {
-        const name =
-          String(target.name || "").trim() ||
-          reserveUniquePlaylistName(staticPlaylists, `${trackPayload.artistName} Picks`);
-        await parseResponse(
-          staticPlaylistsClient["static-playlists"].$post({
-            json: { name, tracks: [trackPayload] },
-          }),
-        );
-        showSuccess(`Track saved to ${name}`);
-      } else {
-        const targetPlaylist = staticPlaylists.find(
-          (playlist) => playlist.id === target.playlistId,
-        );
-        await parseResponse(
-          staticPlaylistsClient["static-playlists"][":playlistId"].tracks.$post({
-            param: { playlistId: encodeURIComponent(target.playlistId) },
-            json: { tracks: [trackPayload] },
-          }),
-        );
-        showSuccess(`Track added to ${targetPlaylist?.name || "playlist"}`);
-      }
-      const nextPlaylists = await loadStaticPlaylists();
-      if (nextPlaylists) setStaticPlaylists(nextPlaylists);
-    } catch (err) {
-      const message = getApiErrorMessage(err, "Failed to save track to playlist");
-      setPlaylistModalError(message);
-      showError(message);
-    } finally {
-      setPlaylistMenuSavingKey("");
-    }
-  };
-
-  return {
-    staticPlaylists,
-    playlistModalLoading,
-    playlistModalError,
-    playlistMenuSavingKey,
-    loadStaticPlaylists,
-    saveTrackToPlaylist,
   };
 }
 
@@ -505,8 +404,6 @@ function ArtistDetailsPage() {
   } = useArtistRouteState();
   const { showSuccess, showError, showInfo } = useToast();
   const { hasPermission } = useAuth();
-  const { savingKeys: libraryTrackSavingKeys, addTrackToLibrary } = useAddTrackToLibrary();
-  const playlistSave = useArtistPlaylistSave({ showSuccess, showError });
 
   const details = useArtistDetails(mbid, artistNameFromNav, {
     inLibrary,
@@ -609,24 +506,6 @@ function ArtistDetailsPage() {
     showError,
   });
 
-  const getDefaultTrackPlaylistName = (
-    entry: ResolvedPopularTrack | PlaylistTrackIdentity | null | undefined,
-  ) =>
-    reserveUniquePlaylistName(
-      playlistSave.staticPlaylists,
-      `${
-        artistDisplayName ||
-        (entry && "artistName" in entry ? entry.artistName : undefined) ||
-        "Artist"
-      } Picks`,
-    );
-
-  const buildPreviewTrackPayload = (entry: ResolvedPopularTrack) =>
-    buildArtistPreviewTrackPayload(entry, artistDisplayName, mbid);
-
-  const handlePreviewTrackAdd = (entry: ResolvedPopularTrack, target: PlaylistSelection) =>
-    playlistSave.saveTrackToPlaylist(buildPreviewTrackPayload(entry), target, entry.id);
-
   const artistCoverImage = getCoverImage(coverImages);
   const resolvedArtistName = resolveDisplayArtistName(artist?.name, artistNameFromNav);
   const { getAlbumStatus } = library;
@@ -666,12 +545,6 @@ function ArtistDetailsPage() {
 
   if (!artist || !mbid) return null;
 
-  const playbackSource = {
-    type: "artist",
-    id: mbid,
-    label: artistDisplayName,
-  } as const;
-
   return (
     <div
       className="artist-details-page artist-overview"
@@ -689,7 +562,7 @@ function ArtistDetailsPage() {
         loadingLibrary={loadingLibrary}
         canChangeMonitoring={canChangeMonitoring}
         canAddArtist={canAddArtist}
-        buildingQueue={preview.buildingQueue}
+        previewOnly={preview.previewOnly}
         isArtistPlaybackActive={preview.isArtistPlaybackActive}
         handlePreviewPlayAll={preview.handlePreviewPlayAll}
         handlePreviewShuffle={preview.handlePreviewShuffle}
@@ -710,30 +583,15 @@ function ArtistDetailsPage() {
           playingPreviewId={preview.playingPreviewId}
           isArtistPlaybackActive={preview.isArtistPlaybackActive}
           handlePreviewPlay={preview.handlePreviewPlay}
-          onAddTrackToPlaylist={handlePreviewTrackAdd}
-          onAddTrackToLibrary={(entry, trackKey) =>
-            addTrackToLibrary(buildPreviewTrackPayload(entry), trackKey)
-          }
-          libraryTrackSavingKeys={libraryTrackSavingKeys}
-          resolveMembershipTrack={buildPreviewTrackPayload}
-          playlists={playlistSave.staticPlaylists}
-          playlistsLoading={playlistSave.playlistModalLoading}
-          playlistSavingKey={playlistSave.playlistMenuSavingKey}
-          playlistError={playlistSave.playlistModalError}
-          getDefaultPlaylistName={getDefaultTrackPlaylistName}
-          onLoadPlaylists={playlistSave.loadStaticPlaylists}
         />
 
-        <ArtistDetailsDownloadTargets
-          releaseGroups={artist["release-groups"] ?? []}
-          getAlbumStatus={library.getAlbumStatus}
+        <ArtistFeaturedRelease
+          key={mbid}
           artist={artist}
-          artistCoverImage={artistCoverImage}
-          canAddAlbum={canAddAlbum}
-          requestingAlbum={library.requestingAlbum}
-          handleRequestAlbum={library.handleRequestAlbum}
-          playbackSource={playbackSource}
           artistName={artistDisplayName}
+          fallbackCoverUrl={artistCoverImage}
+          library={library}
+          canAddAlbum={canAddAlbum}
         />
       </div>
 
@@ -772,8 +630,6 @@ function ArtistDetailsPage() {
 }
 
 export default ArtistDetailsPage;
-
-type StaticPlaylistTrackPayload = ReturnType<typeof buildStaticPlaylistTrackPayload>;
 
 type EditArtistIdsModalProps = {
   show: boolean;

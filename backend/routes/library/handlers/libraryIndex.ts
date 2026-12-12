@@ -20,6 +20,7 @@ import {
 import {
   getLibraryStars,
   getLibraryFavorites,
+  getTrackFavorites,
   restoreStars,
   starMany,
   unstarMany,
@@ -97,6 +98,16 @@ const pageQuery = v.object({
   albumId: v.optional(v.string()),
   favorite: v.optional(v.picklist(["true"])),
   compact: v.optional(v.string()),
+});
+
+const trackFavoritesQuery = v.object({
+  ids: v.pipe(
+    v.string(),
+    v.maxLength(4250),
+    v.transform((ids) => ids.split(",")),
+    v.array(v.pipe(v.string(), v.digits(), v.toNumber(), v.safeInteger(), v.minValue(1))),
+    v.maxLength(250),
+  ),
 });
 
 const favoritesInput = v.object({
@@ -270,6 +281,14 @@ export default new Hono<AppEnv>()
       }),
     ),
     (c) => c.json(favoritePage(c.var.user, c.req.valid("query")), 200),
+  )
+  .get(
+    "/favorites/tracks",
+    requireAuth,
+    requireUserAccount,
+    noCache,
+    validate("query", trackFavoritesQuery),
+    (c) => c.json(getTrackFavorites(c.var.user, c.req.valid("query").ids), 200),
   )
   .get("/favorites", requireAuth, noCache, (c) => {
     const { library, ...favorites } = getLibraryFavorites(c.var.user);

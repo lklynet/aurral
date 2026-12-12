@@ -189,12 +189,19 @@ export function useArtistDetailsLibrary({
       return {
         status: "available",
         label: "Complete",
+        libraryId: album.libraryId,
         partial: album.statistics.percentOfTracks < 100,
         trackCount: album.statistics.trackCount,
         trackFileCount: album.statistics.trackFileCount,
       };
     }
-    if (owned) return { status: "available", label: "Complete", partial: owned.partial };
+    if (owned)
+      return {
+        status: "available",
+        label: "Complete",
+        partial: owned.partial,
+        libraryId: owned.libraryId,
+      };
     if (!album) return null;
     if (isAwaitingRelease({ ...album, trackFileCount: album.statistics.trackFileCount })) {
       return { status: "waiting", label: formatReleaseWait(album.releaseDate) };

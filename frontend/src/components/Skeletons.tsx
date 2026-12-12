@@ -1,19 +1,15 @@
+import "./MusicCard.css";
+import { CatalogShelf } from "./CatalogShelf";
 import { Play } from "./icons";
-import type { ElementType, ReactNode, Ref } from "react";
+import type { ElementType, ReactNode } from "react";
 import type { DiscoverFeedStyle } from "../../../lib/discoverLayout.ts";
 
-type LibraryCardKind = "album" | "artist" | "playlist";
 type RailKind = "album" | "artist" | "playlist";
 type SearchResultsMode = "all" | "songs" | "albums" | "artist-list" | "artists" | "round-artists";
 
 const range = (count: number) => Array.from({ length: count }, (_, index) => index);
 
 const TEXT_WIDTHS = ["72%", "58%", "84%", "64%"];
-const COVER_CLASS: Partial<Record<LibraryCardKind, string>> = {
-  artist: " native-library-card__cover--round",
-  playlist: " playlists-page__cover",
-};
-const isTallCard = (index: number) => index % 3 === 1;
 const textWidth = (index: number, offset = 0) => TEXT_WIDTHS[(index + offset) % TEXT_WIDTHS.length];
 
 export function SkeletonStatus({
@@ -61,35 +57,29 @@ export function SkeletonShape({
   return <Tag className={`${className} skeleton-shape`}>{children}</Tag>;
 }
 
-export function SkeletonDiscoverCard({
+export function SkeletonMusicCard({
   kind = "artist",
   index = 0,
+  row = false,
+  featured = false,
 }: {
   kind?: RailKind;
   index?: number;
+  row?: boolean;
+  featured?: boolean;
 }) {
-  const cover = <SkeletonShape as="div" className="artist-discover-card__cover" />;
   return (
-    <div className={`artist-discover-card artist-discover-card--${kind}`}>
-      {kind === "album" ? <div className="artist-discover-card__cover-wrap">{cover}</div> : cover}
-      <div className="artist-discover-card__content">
-        <div className="artist-discover-card__text">
-          <div className="artist-card-title-row--discover">
-            <span className="artist-card-title--discover skeleton-grow">
-              {isTallCard(index) ? <SkeletonText width="100%" /> : null}
-              <SkeletonText width={textWidth(index)} />
-            </span>
-          </div>
-          <p className="artist-card-meta--discover">
-            <SkeletonText width={textWidth(index, 2)} />
-          </p>
-          {kind === "album" ? (
-            <p className="artist-card-meta--discover">
-              <SkeletonText width="35%" />
-            </p>
-          ) : null}
+    <div
+      className={`music-card music-card--${kind}${row ? " music-card--row" : ""}${featured ? " music-card--featured" : ""}`}
+    >
+      <SkeletonShape as="div" className="music-card__cover" />
+      <div className="music-card__body">
+        <div className="music-card__name">
+          <SkeletonText width={textWidth(index)} />
         </div>
-        {kind === "artist" ? <div className="artist-discover-card__menu" /> : null}
+        <div className="music-card__detail">
+          <SkeletonText width={textWidth(index, 2)} />
+        </div>
       </div>
     </div>
   );
@@ -118,45 +108,6 @@ export function SkeletonFeedPage({ label }: { label: string }) {
   );
 }
 
-export function SkeletonReleaseCard({
-  index = 0,
-  search = false,
-}: {
-  index?: number;
-  search?: boolean;
-}) {
-  const cover = search ? (
-    <div className="search-album-results__cover-wrap">
-      <SkeletonShape
-        as="div"
-        className="artist-release-card__cover search-album-results__cover-link"
-      />
-    </div>
-  ) : (
-    <SkeletonShape as="div" className="artist-release-card__cover" />
-  );
-  return (
-    <article className={`artist-release-card${search ? " search-album-card" : ""}`}>
-      {cover}
-      <h2
-        className={
-          search ? "search-album-card__title" : "artist-release-card__title artist-truncate"
-        }
-      >
-        <SkeletonText width={textWidth(index)} />
-      </h2>
-      <p className="artist-release-card__meta artist-truncate">
-        <SkeletonText width={textWidth(index, 2)} />
-      </p>
-      {search ? null : (
-        <p className="artist-release-card__metric">
-          <SkeletonText width="2.5em" />
-        </p>
-      )}
-    </article>
-  );
-}
-
 export function SkeletonSearchResults({
   mode = "all",
   count = 12,
@@ -168,9 +119,9 @@ export function SkeletonSearchResults({
 }) {
   if (mode === "albums") {
     return (
-      <div className="artist-albums-grid">
+      <div className="catalog-grid artist-albums-grid">
         {range(count).map((index) => (
-          <SkeletonReleaseCard key={index} index={index} search />
+          <SkeletonMusicCard kind="album" key={index} index={index} />
         ))}
       </div>
     );
@@ -179,18 +130,7 @@ export function SkeletonSearchResults({
     return (
       <div className="artist-release-list search-artist-list">
         {range(count).map((index) => (
-          <article key={index} className="artist-release-list-item search-artist-results__item">
-            <SkeletonShape as="div" className="artist-discover-card__cover artist-list-cover" />
-            <div className="artist-min-0">
-              <h2 className="artist-release-card__title artist-truncate">
-                <SkeletonText width={textWidth(index)} />
-              </h2>
-              <p className="artist-release-card__meta artist-truncate">
-                <SkeletonText width={textWidth(index, 2)} />
-              </p>
-            </div>
-            <div className="artist-discover-card__menu" />
-          </article>
+          <SkeletonMusicCard key={index} index={index} row />
         ))}
       </div>
     );
@@ -198,7 +138,7 @@ export function SkeletonSearchResults({
   if (mode === "artists" || mode === "round-artists") {
     return (
       <div
-        className={`artist-release-grid${mode === "round-artists" ? " search-artist-grid--round" : ""}`}
+        className="catalog-grid"
         style={
           gridColumns
             ? { gridTemplateColumns: `repeat(${gridColumns}, minmax(0, 1fr))` }
@@ -206,12 +146,12 @@ export function SkeletonSearchResults({
         }
       >
         {range(count).map((index) => (
-          <SkeletonDiscoverCard key={index} index={index} />
+          <SkeletonMusicCard key={index} index={index} />
         ))}
       </div>
     );
   }
-  if (mode === "songs") return <SkeletonSongRows count={count} />;
+  if (mode === "songs") return <SkeletonTrackList variant="compact" count={count} />;
   return (
     <div className="search-page__unified">
       <div className="search-hero">
@@ -221,17 +161,7 @@ export function SkeletonSearchResults({
               <SkeletonText width="6em" />
             </h2>
           </div>
-          <div className="search-top">
-            <SkeletonShape className="search-top__art" />
-            <div className="search-top__body">
-              <span className="search-top__name">
-                <SkeletonText width="8em" />
-              </span>
-              <p className="search-top__meta">
-                <SkeletonText width="5em" />
-              </p>
-            </div>
-          </div>
+          <SkeletonMusicCard featured />
         </section>
         <section>
           <div className="artist-discover-rail__header">
@@ -239,7 +169,7 @@ export function SkeletonSearchResults({
               <SkeletonText width="4em" />
             </h2>
           </div>
-          <SkeletonSongRows count={4} />
+          <SkeletonTrackList variant="compact" count={4} />
         </section>
       </div>
       <section className="artist-discover-rail">
@@ -248,41 +178,14 @@ export function SkeletonSearchResults({
             <SkeletonText width="5em" />
           </h2>
         </div>
-        <div className="artist-discover-rail__content">
+        <CatalogShelf>
           {range(8).map((index) => (
             <div key={index} className="artist-discover-shelf-card">
-              <SkeletonReleaseCard index={index} search />
+              <SkeletonMusicCard kind="album" index={index} />
             </div>
           ))}
-        </div>
+        </CatalogShelf>
       </section>
-    </div>
-  );
-}
-
-function SkeletonSongRows({ count }: { count: number }) {
-  return (
-    <div className="search-songs">
-      {range(count).map((index) => (
-        <div key={index} className="search-song">
-          <SkeletonShape className="search-song__cover" />
-          <span className="search-song__copy">
-            <span className="search-song__title">
-              <SkeletonText width={textWidth(index)} />
-            </span>
-            <span className="search-song__artist">
-              <SkeletonText width={textWidth(index, 2)} />
-            </span>
-          </span>
-          <span className="search-song__album">
-            <SkeletonText width={textWidth(index, 1)} />
-          </span>
-          <span className="search-song__time">
-            <SkeletonText width="2.5em" />
-          </span>
-          <span />
-        </div>
-      ))}
     </div>
   );
 }
@@ -323,70 +226,30 @@ export function SkeletonRail({ count = 8, kind = "artist" }: { count?: number; k
           </h2>
         </div>
       </div>
-      <div className="artist-discover-rail__content">
+      <CatalogShelf>
         {range(count).map((index) => (
           <div key={index} className="artist-discover-shelf-card">
-            <SkeletonDiscoverCard kind={kind} index={index} />
+            <SkeletonMusicCard kind={kind} index={index} />
           </div>
         ))}
-      </div>
+      </CatalogShelf>
     </section>
   );
 }
 
-export function SkeletonLibraryCard({
-  kind = "album",
-  index = 0,
-}: {
-  kind?: LibraryCardKind;
-  index?: number;
-}) {
-  return (
-    <article className="native-library-card">
-      <div className="native-library-card__cover-wrap">
-        <SkeletonShape className={`native-library-card__cover${COVER_CLASS[kind] || ""}`} />
-      </div>
-      <div className="native-library-card__body">
-        {kind === "playlist" ? (
-          <span className="native-library-card__title playlists-page__title">
-            <SkeletonText width={textWidth(index)} />
-          </span>
-        ) : (
-          <div className="native-library-card__title-row">
-            <span className="native-library-card__title">
-              <SkeletonText width={textWidth(index)} />
-            </span>
-            <span className="native-library-favorite" />
-          </div>
-        )}
-        {kind === "album" ? (
-          <span className="native-library-card__artist">
-            <SkeletonText width={textWidth(index, 1)} />
-          </span>
-        ) : null}
-        <span className="native-library-card__meta">
-          <SkeletonText width="42%" />
-        </span>
-      </div>
-    </article>
-  );
-}
-
 export function SkeletonLibraryGrid({
-  ref,
   count = 14,
   kind = "album",
   className = "native-library-grid",
 }: {
-  ref?: Ref<HTMLDivElement>;
   count?: number;
-  kind?: LibraryCardKind;
+  kind?: RailKind;
   className?: string;
 }) {
   return (
-    <div ref={ref} className={className}>
+    <div className={className}>
       {range(count).map((index) => (
-        <SkeletonLibraryCard key={index} kind={kind} index={index} />
+        <SkeletonMusicCard key={index} kind={kind} index={index} />
       ))}
     </div>
   );
@@ -412,7 +275,6 @@ export function SkeletonTrackList({
           {isCollection ? <span>Artist</span> : null}
           {isCollection ? <span>Album</span> : null}
           <span className="native-library-track__time">Time</span>
-          <span />
           <span />
           <span />
         </div>
@@ -447,7 +309,6 @@ export function SkeletonTrackList({
             <span className="native-library-track__time">
               <SkeletonText width="2.25em" />
             </span>
-            <span />
             <span />
             <span />
           </div>

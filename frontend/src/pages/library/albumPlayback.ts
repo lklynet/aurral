@@ -104,7 +104,7 @@ export function fetchAlbumTracks(albumId: number, releaseGroupMbid?: string | nu
   });
 }
 
-export async function playableAlbumTracks(albumId: number, releaseGroupMbid: string) {
+export async function playableAlbumTracks(albumId: number, releaseGroupMbid?: string | null) {
   const { tracks, page } = await fetchAlbumTracks(albumId, releaseGroupMbid);
   const album = page.albums.find((entry) => entry.id === albumId);
   const artist = page.artists.find((entry) => entry.id === album?.artistId);

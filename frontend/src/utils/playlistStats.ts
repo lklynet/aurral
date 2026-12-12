@@ -30,15 +30,6 @@ export type PlaylistStatus = Omit<PlaylistStatusSnapshot, "staticPlaylists"> & {
 
 const statCount = (value: number | null | undefined) => Number(value || 0);
 
-export const getFlowDisplayTrackCount = (
-  flow: Partial<Flow> | null | undefined,
-  stats: PlaylistStats | null | undefined,
-  trackListLength = 0,
-) => {
-  const found = Math.max(statCount(trackListLength), statCount(stats?.total));
-  return found > 0 ? found : statCount(flow?.size);
-};
-
 export const getStaticPlaylistTrackCount = (
   playlist: Partial<StaticPlaylist> | null | undefined,
   stats: PlaylistStats | null | undefined,

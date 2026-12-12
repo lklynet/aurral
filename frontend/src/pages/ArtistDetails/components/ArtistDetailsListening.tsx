@@ -6,7 +6,8 @@ import { resolveAuthenticatedApiAssetUrl } from "../../../utils/api/core.ts";
 import { artistListeningQueryOptions } from "../../../utils/api/endpoints/artists.ts";
 import { normalizeStreamQueueTrack } from "../../../utils/audioQueue";
 import { getReleaseGroupCoverUrl, type ReleaseGroup } from "../utils";
-import { ArtistTrackRow } from "./ArtistTrackRow";
+import { TrackList } from "../../../components/TrackList";
+import { useSongMenu } from "../../../components/TrackActions";
 
 const WEEK_MS = 7 * 86_400_000;
 const MIN_ACTIVE_WEEKS = 8;
@@ -107,6 +108,7 @@ export function ArtistDetailsListening({
   const { data } = useQuery(artistListeningQueryOptions(mbid, artistName));
   const { playTrack, togglePlayPause, matchesSource, currentTrack, isPlaying, isLoading } =
     useAudioQueue();
+  const songMenu = useSongMenu();
   const listening = data?.listening;
   if (!listening) return null;
 
@@ -155,33 +157,42 @@ export function ArtistDetailsListening({
           <WeekStrip weeks={listening.weeks} since={listening.weeksSince} />
         ) : null}
       </div>
-      <div className="artist-tracks" role="list" aria-label={`Your top ${artistName} tracks`}>
-        {listening.topTracks.map((track, index) => {
+      <TrackList
+        label={`Your top ${artistName} tracks`}
+        variant="compact"
+        rows={listening.topTracks.map((track, index) => {
           const entry = track.queueTrack ? normalizeStreamQueueTrack(track.queueTrack) : null;
-          const active = Boolean(entry && fromHere && currentTrack?.id === entry.id);
-          return (
-            <ArtistTrackRow
-              key={track.title}
-              number={index + 1}
-              title={track.title}
-              subtitle={track.album}
-              artwork={
+          const active = !!entry && fromHere && currentTrack?.id === entry.id;
+          const song = {
+            ...track.queueTrack,
+            id: track.queueTrack?.id ?? track.title,
+            artistName,
+            artistMbid: mbid,
+            albumName: track.album,
+            trackName: track.title,
+          };
+          return {
+            key: song.id,
+            number: index + 1,
+            title: track.title,
+            subtitle: track.album,
+            cover: {
+              src:
                 resolveAuthenticatedApiAssetUrl(track.queueTrack?.artworkUrl) ||
-                coverFor(track.album) ||
-                null
-              }
-              duration={plural(track.plays, "play")}
-              active={active}
-              playing={active && (isPlaying || isLoading)}
-              onPlay={
-                entry
-                  ? () => (active ? togglePlayPause() : playTrack(entry, { source, queue }))
-                  : null
-              }
-            />
-          );
+                coverFor(track.album),
+              label: track.album,
+            },
+            time: plural(track.plays, "play"),
+            active,
+            playing: active && (isPlaying || isLoading),
+            onPlay: entry
+              ? () => (active ? togglePlayPause() : playTrack(entry, { source, queue }))
+              : null,
+            libraryTrackId: song.libraryTrackId,
+            menu: songMenu(song, entry, source),
+          };
         })}
-      </div>
+      />
     </section>
   );
 }

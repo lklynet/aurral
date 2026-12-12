@@ -1,4 +1,4 @@
-import { useEffect, useState, type FocusEvent, type PointerEvent } from "react";
+import { useEffect, useState } from "react";
 import { useThemeDocument } from "../hooks/useThemeDocument.ts";
 import { cacheImageLocally } from "./api/endpoints/images.ts";
 import { normalizeMediaUrl } from "./normalizeMediaUrl.ts";
@@ -161,10 +161,3 @@ export function tintCardElement(card: HTMLElement) {
     );
   });
 }
-
-export const artworkHoverTint = {
-  onPointerEnter: (event: PointerEvent<HTMLElement>) => {
-    if (event.pointerType !== "touch") tintCardElement(event.currentTarget);
-  },
-  onFocus: (event: FocusEvent<HTMLElement>) => tintCardElement(event.currentTarget),
-};

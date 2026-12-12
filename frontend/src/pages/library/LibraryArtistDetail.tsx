@@ -71,7 +71,6 @@ function ArtistDetailHero({
   playable,
   isCurrent,
   isPlaying,
-  favorite,
   actions,
   menu,
   addToPlaylistItem,
@@ -85,10 +84,9 @@ function ArtistDetailHero({
   playable: boolean;
   isCurrent: boolean;
   isPlaying: boolean;
-  favorite: boolean;
   actions: LibraryActions;
   menu: Omit<ComponentProps<typeof LibraryItemMenu>, "label" | "items">;
-  addToPlaylistItem: LibraryMenuItem;
+  addToPlaylistItem: LibraryMenuItem | null;
   menuItems: LibraryMenuItem[];
   loadTracks: () => Promise<LibraryCollection>;
   scanProgress?: ReactNode;
@@ -122,12 +120,7 @@ function ArtistDetailHero({
           >
             <Shuffle aria-hidden="true" />
           </TooltipButton>
-          <FavoriteButton
-            active={favorite}
-            pending={Boolean(actions.pendingFavorite)}
-            label={name}
-            onClick={() => actions.toggleFavorite("artist", artist)}
-          />
+          <FavoriteButton label={name} {...actions.favoriteFor("artist", artist)} />
           <LibraryItemMenu
             label={name}
             {...menu}
@@ -189,7 +182,6 @@ export function LibraryArtistDetail({
   artist,
   albums,
   topTracks,
-  favorite,
   actions,
   menu,
   addToPlaylistItem,
@@ -202,10 +194,9 @@ export function LibraryArtistDetail({
   artist: LibraryArtist;
   albums: LibraryAlbum[];
   topTracks: LibraryPageTrack[] | null;
-  favorite: boolean;
   actions: LibraryActions;
   menu: Omit<ComponentProps<typeof LibraryItemMenu>, "label" | "items">;
-  addToPlaylistItem: LibraryMenuItem;
+  addToPlaylistItem: LibraryMenuItem | null;
   menuItems: LibraryMenuItem[];
   loadTracks: () => Promise<LibraryCollection>;
   renderAlbumCard: RenderAlbumCard;
@@ -250,7 +241,6 @@ export function LibraryArtistDetail({
             playable={playable}
             isCurrent={isCurrent}
             isPlaying={isPlaying}
-            favorite={favorite}
             actions={actions}
             menu={menu}
             addToPlaylistItem={addToPlaylistItem}

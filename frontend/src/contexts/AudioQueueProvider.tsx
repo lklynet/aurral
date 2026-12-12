@@ -17,6 +17,7 @@ import {
   initialQueueState,
   normalizeQueueTrack,
   normalizeStreamQueueTrack,
+  playbackSubtitle,
   queueReducer,
   shouldRestartTrack,
   withOrigin,
@@ -1440,7 +1441,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     navigator.mediaSession.metadata = currentTrack
       ? new MediaMetadata({
           title: currentTrack.title || "",
-          artist: currentTrack.artist || "",
+          artist: playbackSubtitle(currentTrack, currentTrack.artist),
           album: currentTrack.album || "",
           artwork: mediaSessionArtwork(currentTrack.artwork, window.location.href),
         })
@@ -1458,7 +1459,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       isActive && currentTrack
         ? {
             title: currentTrack.title || "",
-            artist: currentTrack.artist || "",
+            artist: playbackSubtitle(currentTrack, currentTrack.artist),
             playing: isPlayingOrStarting,
           }
         : null,

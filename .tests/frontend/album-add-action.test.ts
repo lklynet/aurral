@@ -37,8 +37,8 @@ test("an album that isn't out yet says it will wait, before and after the reques
   const day = (offset: number) =>
     new Date(Date.now() + offset * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   assert.equal(buildAlbumAddAction(day(30)).label, "Download when it's out");
-  assert.equal(buildAlbumAddAction(day(0)).label, "Download album");
-  assert.equal(buildAlbumAddAction(null).label, "Download album");
+  assert.equal(buildAlbumAddAction(day(0)).label, "Add to Library");
+  assert.equal(buildAlbumAddAction(null).label, "Add to Library");
   const waiting = describeAlbumRequestResult(
     { status: "inLibrary", albumStatus: { status: "unreleased" }, album: { releaseDate: day(30) } },
     "Dummy",

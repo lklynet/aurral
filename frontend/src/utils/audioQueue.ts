@@ -6,6 +6,7 @@ import {
 } from "./api/core.ts";
 import type { libraryRadioClient } from "./api/clients/libraryRadio.ts";
 import type { libraryTracksClient } from "./api/clients/libraryTracks.ts";
+import { isPlaylistPreview, type PlaylistTrackStatus } from "./trackAvailability.ts";
 import type { LibraryTrack } from "./libraryPageData.ts";
 import { shuffle } from "../../../lib/shuffle.ts";
 import type { buildStaticPlaylistTrackPayload } from "./staticPlaylists.ts";
@@ -209,6 +210,13 @@ export function normalizeQueueTrack(track: QueueTrackInput, overrides: QueueTrac
 
 export type QueueTrack = ReturnType<typeof normalizeQueueTrack>;
 
+export function playbackSubtitle(
+  track: QueueTrack | null,
+  ...parts: (string | null | undefined)[]
+) {
+  return [track?.isPreview ? "Preview" : "", ...parts].filter(Boolean).join(" · ");
+}
+
 export const normalizeStreamQueueTrack = ({
   streamPath,
   artworkUrl,
@@ -222,33 +230,31 @@ export const normalizeStreamQueueTrack = ({
   });
 
 export function normalizePlaylistQueueTrack(
-  track: QueueTrackInput,
-  overrides: QueueTrackInput = {},
+  track: QueueTrackInput & { status?: PlaylistTrackStatus },
+  { recordHistory = track.recordHistory !== false } = {},
 ) {
-  return normalizeQueueTrack(
-    {
-      id: track.id,
-      title: track.trackName,
-      artist: track.artistName,
-      album: track.albumName,
-      artwork: track.artworkUrl || track.coverUrl || null,
-      artworkSource: track.customArtworkUrl ? "track" : "album",
-      src: track.streamUrl,
-      finalPath: track.finalPath,
-      streamFormat: track.streamFormat,
-      artistMbid: track.artistMbid,
-      albumMbid: track.albumMbid,
-      trackMbid: track.trackMbid || track.mbid,
-      durationMs: track.durationMs,
-      libraryTrackId: track.libraryTrackId,
-      libraryAlbumId: track.libraryAlbumId,
-      libraryArtistId: track.libraryArtistId,
-      favoriteId: track.favoriteId,
-      recordHistory: track.recordHistory !== false,
-      isPreview: track.isPreview,
-    },
-    overrides,
-  );
+  const isPreview = isPlaylistPreview(track);
+  return normalizeQueueTrack({
+    id: track.id,
+    title: track.trackName,
+    artist: track.artistName,
+    album: track.albumName,
+    artwork: track.artworkUrl || track.coverUrl || null,
+    artworkSource: track.customArtworkUrl ? "track" : "album",
+    src: track.streamUrl,
+    finalPath: track.finalPath,
+    streamFormat: track.status === "saved" ? "mp3" : track.streamFormat,
+    artistMbid: track.artistMbid,
+    albumMbid: track.albumMbid,
+    trackMbid: track.trackMbid || track.mbid,
+    durationMs: track.durationMs,
+    libraryTrackId: track.libraryTrackId,
+    libraryAlbumId: track.libraryAlbumId,
+    libraryArtistId: track.libraryArtistId,
+    favoriteId: track.favoriteId,
+    recordHistory: recordHistory && !isPreview,
+    isPreview,
+  });
 }
 
 export function normalizePreviewTrack(

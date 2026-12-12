@@ -3,11 +3,11 @@ import { useCatalogFavorite, type CatalogFavorite } from "../hooks/useCatalogFav
 import { FavoriteButton } from "./FavoriteButton";
 
 export function CatalogFavoriteButton({ item }: { item: CatalogFavorite }) {
-  const { active, pending, toggle } = useCatalogFavorite(item);
-  return <FavoriteButton active={active} pending={pending} label={item.name} onClick={toggle} />;
+  const favorite = useCatalogFavorite(item);
+  return <FavoriteButton {...favorite} label={item.name} />;
 }
 
-export function AlbumFavoriteButton({
+export function catalogAlbum({
   id,
   name,
   artistName,
@@ -19,15 +19,16 @@ export function AlbumFavoriteButton({
   artistId?: string | null;
 }) {
   if (!id || !UUID_REGEX.test(id) || !name || !artistName) return null;
-  return (
-    <CatalogFavoriteButton
-      item={{
-        kind: "album",
-        id,
-        name,
-        artistName,
-        artistId: artistId && UUID_REGEX.test(artistId) ? artistId : null,
-      }}
-    />
-  );
+  return {
+    kind: "album" as const,
+    id,
+    name,
+    artistName,
+    artistId: artistId && UUID_REGEX.test(artistId) ? artistId : null,
+  };
+}
+
+export function AlbumFavoriteButton(props: Parameters<typeof catalogAlbum>[0]) {
+  const item = catalogAlbum(props);
+  return item && <CatalogFavoriteButton item={item} />;
 }

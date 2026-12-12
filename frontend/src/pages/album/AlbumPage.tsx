@@ -45,6 +45,7 @@ import {
 } from "../../hooks/useFriendLibraries.ts";
 import { useQueueTrackActions } from "../../hooks/useQueueTrackActions";
 import { useShareAction } from "../../hooks/useShareAction";
+import { albumShareItem } from "../../utils/shareLink";
 import { readAlbumRouteState } from "../../navigation/albumRoute.tsx";
 import { queryClient } from "../../queryClient.ts";
 import {
@@ -57,7 +58,6 @@ import { useReleaseGroupTracks } from "../../hooks/useReleaseGroupTracks.ts";
 import { formatArtistCredit } from "../../../../lib/artistCredit.ts";
 import { buildAlbumAddAction, countReleaseTracks } from "../../utils/albumAddAction";
 import {
-  favoriteId,
   firstAvailableFile,
   type LibraryAlbum,
   type LibraryArtist,
@@ -340,7 +340,7 @@ function buildLibraryAlbumRow(params: {
     ...(showOwnedMark && { trailing: <OwnedTrackMark /> }),
     time: resolveLibraryTrackTime(hasFile, row.time, track, releaseTrack),
     timeMissing: false,
-    ...(previewPlayback?.onPlay && previewPlayback),
+    ...previewPlayback,
     ...(nextMenu && { menu: nextMenu }),
   };
 }
@@ -502,25 +502,15 @@ function buildAlbumMenuItems(params: {
       disabled: !params.artistName || !params.title,
       onSelect: () =>
         params.share(
-          {
-            kind: "album",
-            albumMbid: params.releaseGroupMbid,
-            artistMbid: params.artistMbid,
-            title: params.title,
-            artistName: params.artistName,
-            tracks: params.releaseTracks.map((track) => ({
-              title: track.title,
-              artistName: params.artistName,
-              albumTitle: params.title,
-              artistMbid: params.artistMbid,
+          albumShareItem(
+            {
               albumMbid: params.releaseGroupMbid,
-              trackMbid: track.mbid,
-              releaseMbid: track.releaseMbid,
-              durationMs: track.length,
-              trackNumber: track.trackNumber,
-              discNumber: track.discNumber,
-            })),
-          },
+              artistMbid: params.artistMbid,
+              title: params.title,
+              artistName: params.artistName,
+            },
+            params.releaseTracks,
+          ),
           params.title,
         ),
     },
@@ -757,7 +747,7 @@ function buildAlbumPlayButtonProps(params: {
   }
   return {
     label: params.title || "Release",
-    playLabel: params.libraryResolving ? undefined : "Preview",
+    previewOnly: !params.libraryResolving,
     disabled: params.libraryResolving || params.preview.disabled,
     isPlaying: params.preview.isListPlaying,
     isShuffleEnabled: params.preview.isShuffleEnabled,
@@ -815,7 +805,6 @@ function AlbumHeaderActions({
   isShuffleEnabled,
   libraryResolving,
   preview,
-  favoriteIds,
   actions,
   albumCopyFriend,
   albumCopyBusy,
@@ -841,7 +830,6 @@ function AlbumHeaderActions({
   isShuffleEnabled: boolean;
   libraryResolving: boolean;
   preview: ReleasePreviewQueue;
-  favoriteIds: Set<string>;
   actions: LibraryActions;
   albumCopyFriend: FriendInfo;
   albumCopyBusy: boolean;
@@ -871,12 +859,7 @@ function AlbumHeaderActions({
     <>
       <CollectionPlayButtons {...playProps} />
       {libraryAlbum ? (
-        <FavoriteButton
-          active={favoriteIds.has(favoriteId("album", libraryAlbum))}
-          pending={Boolean(actions.pendingFavorite)}
-          label={title || "album"}
-          onClick={() => actions.toggleFavorite("album", libraryAlbum)}
-        />
+        <FavoriteButton label={title || "album"} {...actions.favoriteFor("album", libraryAlbum)} />
       ) : (
         <AlbumFavoriteButton
           id={releaseGroupMbid}
@@ -1055,7 +1038,6 @@ function useAlbumLibraryContext(
     libraryQueryOptions,
     libraryQuery,
     isPreviewLibrary,
-    favoriteIds,
     libraryLoading,
     libraryAlbum,
     albumLookupQuery,
@@ -1713,7 +1695,6 @@ function AlbumPage() {
             isShuffleEnabled={isShuffleEnabled}
             libraryResolving={view.status.libraryResolving}
             preview={view.preview}
-            favoriteIds={lib.favoriteIds}
             actions={lib.actions}
             albumCopyFriend={view.friendCtx.albumCopyFriend}
             albumCopyBusy={view.friendCtx.albumCopyBusy}

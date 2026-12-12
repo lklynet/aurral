@@ -9,6 +9,12 @@ export type DiscoverArtist = DiscoverResponse["recommendations"][number];
 type DiscoverSeed = DiscoverResponse["basedOn"][number];
 type DiscoverUserId = number | string | null | undefined;
 
+export function discoverGenres(genres: string[], selected: string) {
+  if (!selected) return genres;
+  const key = selected.toLowerCase();
+  return [selected, ...genres.filter((genre) => genre.toLowerCase() !== key)];
+}
+
 export const TAG_COLORS = [
   "#845336",
   "#57553c",

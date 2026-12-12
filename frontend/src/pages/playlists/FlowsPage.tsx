@@ -1,16 +1,15 @@
 import "./Flows.css";
 import { usePlaylistArtwork } from "../../hooks/usePlaylistArtwork.ts";
 import { useState } from "react";
-import RouteLink from "../../components/RouteLink";
+import { FlowPlaylistCard } from "../../components/PlaylistCard";
+import { useCatalogPlayback } from "../../hooks/useCatalogPlayback";
 import { Clock, Download, Plus, RefreshCw } from "../../components/icons";
-import { SkeletonShape, SkeletonStatus, SkeletonText } from "../../components/Skeletons";
+import { SkeletonMusicCard, SkeletonStatus } from "../../components/Skeletons";
 import { useAuth } from "../../contexts/AuthContext";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
-import { PlaylistArtworkThumb } from "../../components/PlaylistArtworkThumb.tsx";
 import { describeFlowRecipe, formatFlowSchedule } from "./flowPageUtils";
 import { getFlowActivity } from "./playlistPageUtils";
 import { usePlaylistStatus } from "./usePlaylistStatus";
-import { flowPath } from "../../navigation/playlistPaths";
 import type { Flow } from "../../utils/playlistStats.ts";
 import { FlowStarters, NewFlowModal } from "./FlowStarters.tsx";
 
@@ -25,6 +24,7 @@ export default function FlowsPage() {
   const { user } = useAuth();
   const { status, loading, error, fetchStatus, getPlaylistStats, flows } = usePlaylistStatus();
   const { artworkUrlFor } = usePlaylistArtwork();
+  const playbackFor = useCatalogPlayback();
   const [newFlowOpen, setNewFlowOpen] = useState(false);
 
   const renderStatus = (flow: Flow) => {
@@ -50,17 +50,9 @@ export default function FlowsPage() {
       return (
         <SkeletonStatus label="Loading flows">
           <ul className="flows-list">
-            {["9em", "7em", "11em"].map((width) => (
-              <li key={width}>
-                <div className="flows-list__link">
-                  <SkeletonShape className="flow-page__artwork flows-list__art" />
-                  <span className="flows-list__name">
-                    <SkeletonText width={width} />
-                  </span>
-                  <span className="flows-list__recipe">
-                    <SkeletonText width="14em" />
-                  </span>
-                </div>
+            {[0, 1, 2].map((index) => (
+              <li key={index}>
+                <SkeletonMusicCard kind="playlist" row index={index} />
               </li>
             ))}
           </ul>
@@ -92,30 +84,24 @@ export default function FlowsPage() {
     return (
       <ul className="flows-list" aria-label="Flows">
         {flows.map((flow) => (
-          <li key={flow.id}>
-            <RouteLink
-              to={flowPath(flow.id)}
-              className={`flows-list__link${flow.enabled === true ? "" : " is-off"}`}
-            >
-              <PlaylistArtworkThumb
-                sizes="3.25rem"
-                artworkUrl={artworkUrlFor(flow.id)}
-                name={flow.name}
-                className="flows-list__art"
-              />
-              <span className="flows-list__name">{flow.name}</span>
-              <span className="flows-list__recipe">
-                {[
+          <li key={flow.id} className={flow.enabled ? undefined : "is-off"}>
+            <FlowPlaylistCard
+              flow={flow}
+              stats={status?.flowStats[flow.id]}
+              playbackFor={playbackFor}
+              artworkUrl={artworkUrlFor(flow.id)}
+              context={{
+                recipe: [
                   flow.ownerUsername && flow.ownerUsername !== user?.username
                     ? flow.ownerUsername
                     : null,
                   describeFlowRecipe(flow),
                 ]
                   .filter(Boolean)
-                  .join(" · ")}
-              </span>
-              <span className="flows-list__status">{renderStatus(flow)}</span>
-            </RouteLink>
+                  .join(" · "),
+                status: renderStatus(flow),
+              }}
+            />
           </li>
         ))}
       </ul>

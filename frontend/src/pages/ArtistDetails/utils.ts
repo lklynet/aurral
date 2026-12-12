@@ -30,11 +30,6 @@ export type ReleaseGroup = Partial<
   libraryAlbumId?: string;
 };
 
-export interface ReleaseTrack {
-  length?: number | null;
-  duration_ms?: number | null;
-}
-
 export interface ReleaseMetricValue {
   label: string;
   sortValue: number;
@@ -251,12 +246,6 @@ export const formatReleaseDate = (releaseGroupOrAlbum: ReleaseGroup | null | und
   }
   return getReleaseYear(releaseGroupOrAlbum) || raw;
 };
-
-export const sumTrackDurationMs = (tracks: ReleaseTrack[] | null | undefined = []) =>
-  (Array.isArray(tracks) ? tracks : []).reduce((total, track) => {
-    const length = Number(track.length || track.duration_ms || 0);
-    return Number.isFinite(length) && length > 0 ? total + length : total;
-  }, 0);
 
 export { formatAlbumDuration };
 

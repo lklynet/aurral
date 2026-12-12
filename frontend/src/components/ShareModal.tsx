@@ -7,7 +7,8 @@ import { parseResponse, type InferResponseType } from "hono/client";
 import { shareLinksClient } from "../utils/api/clients/shareLinks.ts";
 import { getApiErrorText } from "../utils/api/errors.ts";
 import { Select } from "./Select";
-import { shareLink, type ShareItem, type ShareKind } from "../utils/shareLink";
+import { releaseTracksQueryOptions } from "../utils/api/endpoints/artists";
+import { albumShareItem, shareLink, type ShareItem, type ShareKind } from "../utils/shareLink";
 import { formatDateTime } from "../utils/dateTime.ts";
 import { DotLoader } from "./DotLoader";
 import PillToggle from "./PillToggle";
@@ -347,7 +348,7 @@ export function ShareModal({
   const [created, setCreated] = useState<CreatedShareLink | null>(null);
   const ids = { listen: useId(), download: useId(), expires: useId() };
   const refs = libraryRefs(item);
-  const manifest = buildShareManifest(item);
+  const metadata = buildShareManifest(item);
 
   const availability = useQuery({
     queryKey: ["share-links", "availability", refs],
@@ -360,6 +361,16 @@ export function ShareModal({
 
   const create = useMutation({
     mutationFn: async () => {
+      let manifest = metadata;
+      if (
+        metadata?.kind === "album" &&
+        metadata.albumMbid &&
+        !item?.libraryAlbumId &&
+        !item?.tracks
+      ) {
+        const tracks = await queryClient.fetchQuery(releaseTracksQueryOptions(metadata.albumMbid));
+        manifest = parseShareManifest(albumShareItem(metadata, tracks));
+      }
       if (!hasAccount) return parseResponse(shareLinksClient.plain.$post({ json: { manifest } }));
       return parseResponse(
         shareLinksClient.$post({
@@ -410,7 +421,7 @@ export function ShareModal({
   const busy = create.isPending;
   const submitDisabled = isShareSubmitDisabled({
     busy,
-    hasManifest: Boolean(manifest),
+    hasManifest: Boolean(metadata),
     hasAccount,
     kind,
     listen,
@@ -452,7 +463,7 @@ export function ShareModal({
         <ShareFormFields
           kind={kind}
           hasAccount={hasAccount}
-          hasManifest={Boolean(manifest)}
+          hasManifest={Boolean(metadata)}
           availability={availability}
           canListen={canListen}
           listen={listen}

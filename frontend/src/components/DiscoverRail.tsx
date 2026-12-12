@@ -1,4 +1,5 @@
 import {
+  useId,
   useState,
   useEffect,
   useCallback,
@@ -6,6 +7,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { CatalogShelf } from "./CatalogShelf";
 import { ChevronLeft, ChevronRight } from "./icons";
 import RouteLink from "./RouteLink";
 import { matchMediaQuery } from "../utils/browserCapabilities.ts";
@@ -38,6 +40,7 @@ export function DiscoverRail({
   style,
   footer,
 }: DiscoverRailProps) {
+  const headingId = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -73,19 +76,25 @@ export function DiscoverRail({
     };
   }, [children, footer, updateScrollState]);
 
-  const titleText = (
+  const titleText = mobileTitle ? (
     <>
-      <span className="artist-section-title--discover-mobile">{mobileTitle || title}</span>
+      <span className="artist-section-title--discover-mobile">{mobileTitle}</span>
       <span className="artist-section-title--discover-desktop">{title}</span>
     </>
+  ) : (
+    title
   );
   const overflows = canScrollLeft || canScrollRight;
 
   return (
-    <section className={`artist-discover-rail ${className}`} style={style}>
+    <section
+      className={`artist-discover-rail ${className}`}
+      style={style}
+      aria-labelledby={headingId}
+    >
       <div className={`artist-discover-rail__header ${headerClassName}`}>
         <div className="artist-discover-rail__title-group">
-          <h2 className="artist-section-title--discover">
+          <h2 id={headingId} className="artist-section-title--discover">
             {viewAllTo ? (
               <RouteLink to={viewAllTo} className="artist-discover-rail__title-link">
                 {titleText}
@@ -132,9 +141,7 @@ export function DiscoverRail({
           ) : null}
         </div>
       </div>
-      <div ref={scrollRef} className="artist-discover-rail__content">
-        {children}
-      </div>
+      <CatalogShelf ref={scrollRef}>{children}</CatalogShelf>
       {footer}
     </section>
   );

@@ -19,9 +19,10 @@ export function useStaticPlaylists() {
   const { showError } = useToast();
   const [playlistsError, setPlaylistsError] = useState("");
   const { hasPermission } = useAuth();
+  const canUsePlaylists = hasPermission("accessPlaylists");
   const query: UseQueryResult<PlaylistStatus, ApiError> = useQuery({
     ...playlistStatusQueryOptions(),
-    enabled: hasPermission("accessPlaylists"),
+    enabled: canUsePlaylists,
   });
   const staticPlaylists: StaticPlaylist[] = Array.isArray(query.data?.staticPlaylists)
     ? query.data.staticPlaylists
@@ -38,6 +39,7 @@ export function useStaticPlaylists() {
   );
 
   const loadStaticPlaylists = useCallback(async () => {
+    if (!canUsePlaylists) return null;
     setPlaylistsError("");
     try {
       const { data } = await refetch({ throwOnError: true });
@@ -48,12 +50,13 @@ export function useStaticPlaylists() {
       showError(message);
       return null;
     }
-  }, [refetch, showError]);
+  }, [canUsePlaylists, refetch, showError]);
 
   const queryErrorData = query.error?.response?.data;
   const queryErrorMessage =
     typeof queryErrorData === "object" && queryErrorData ? queryErrorData.message : undefined;
   return {
+    canUsePlaylists,
     staticPlaylists,
     setStaticPlaylists,
     playlistsLoading: query.isLoading,

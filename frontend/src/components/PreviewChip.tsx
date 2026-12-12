@@ -1,7 +1,16 @@
-export default function PreviewChip() {
+import { SoundWave } from "./icons";
+
+export default function PreviewChip({
+  waveform = false,
+  unavailable = false,
+}: {
+  waveform?: boolean;
+  unavailable?: boolean;
+}) {
   return (
     <span className="preview-chip">
-      Preview<span className="sr-only"> (30-second sample)</span>
+      {waveform && !unavailable ? <SoundWave aria-hidden="true" /> : null}
+      {unavailable ? "No preview" : "Preview"}
     </span>
   );
 }

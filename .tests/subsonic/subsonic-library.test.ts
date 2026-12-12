@@ -894,6 +894,10 @@ test("playlist entries resolve a featured library track by its performer or albu
 
   const storedId = idFor("shared-song", `${playlistId}:${jobIds[0]}`);
   assert.equal(await starMany(user, [storedId]), true);
+  const favorite = (viewer: typeof user) =>
+    subsonic.getTrackFavorites(viewer, [libraryTrack.id])[libraryTrack.id];
+  assert.deepEqual(favorite(user), { id: idFor("song", libraryTrack.identityKey), active: true });
+  assert.equal(favorite(createTestUser("subsonic-other-listener"))?.active, false);
   assert.deepEqual(
     subsonic.getStarredWithLibrary(user).songIds.sort(),
     [idFor("song", libraryTrack.identityKey), storedId].sort(),

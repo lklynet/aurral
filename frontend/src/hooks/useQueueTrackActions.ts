@@ -108,3 +108,50 @@ export function useQueueTrackActions() {
     [addToQueue, isLoungeListener, loungeLocked, queueNext, showSuccess, startRadio],
   );
 }
+
+export function useCollectionQueueItems() {
+  const { lounge, role: loungeRole } = useLounge();
+  const startRadio = useStartRadio();
+  return (
+    queue: (position: "next" | "end") => unknown,
+    disabled = false,
+    radio?: { seed: RadioSeed; label: string },
+  ) =>
+    loungeRole === "listener"
+      ? [
+          {
+            id: "queue-add",
+            label: "Add to Lounge",
+            icon: ListEnd,
+            disabled: disabled || !lounge?.guestQueueEnabled,
+            onSelect: () => queue("end"),
+          },
+        ]
+      : [
+          {
+            id: "queue-next",
+            label: "Play next",
+            icon: ListStart,
+            disabled,
+            onSelect: () => queue("next"),
+          },
+          {
+            id: "queue-add",
+            label: "Add to queue",
+            icon: ListEnd,
+            disabled,
+            onSelect: () => queue("end"),
+          },
+          ...(radio
+            ? [
+                {
+                  id: "radio",
+                  label: "Start radio",
+                  icon: Radio,
+                  disabled,
+                  onSelect: () => startRadio(radio.seed, { label: radio.label }),
+                },
+              ]
+            : []),
+        ];
+}

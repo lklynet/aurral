@@ -28,8 +28,15 @@ test("flow playback can opt out of listening history", () => {
   assert.equal(normalizePlaylistQueueTrack(track, { recordHistory: false }).recordHistory, false);
 });
 
-test("a Deezer preview in a playlist reaches the player as a preview", () => {
-  assert.equal(normalizePlaylistQueueTrack({ ...track, isPreview: true }).isPreview, true);
+test("playlist and saved Flow previews stay marked and out of listening history", () => {
+  for (const sample of [
+    { ...track, isPreview: true },
+    { ...track, status: "saved" as const },
+  ]) {
+    const queued = normalizePlaylistQueueTrack(sample, { recordHistory: true });
+    assert.equal(queued.isPreview, true);
+    assert.equal(queued.recordHistory, false);
+  }
   assert.equal(normalizePlaylistQueueTrack(track).isPreview, false);
 });
 

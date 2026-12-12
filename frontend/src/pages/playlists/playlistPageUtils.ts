@@ -47,6 +47,15 @@ export const choiceMenuItem = <T extends { checked: boolean }>({ checked, ...ite
 
 export const formatTrackTotal = (count: number) => `${count} ${count === 1 ? "track" : "tracks"}`;
 
+export function playlistPlaybackDetail(
+  { full, previews }: { full: number; previews: number },
+  flow = false,
+) {
+  if (!previews) return flow ? formatTrackTotal(full) : `${full} in Library`;
+  const samples = `${previews} ${previews === 1 ? "preview" : "previews"}`;
+  return full ? `${full} ${flow ? "full" : "owned"} · ${samples}` : samples;
+}
+
 export const getFlowActivity = ({
   flow,
   status,

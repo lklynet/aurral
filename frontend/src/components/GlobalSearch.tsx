@@ -322,6 +322,7 @@ function GlobalSearch() {
   const { showSuccess, showError, showInfo } = useToast();
   const { isAlbumDownloading } = useActiveDownloads();
   const {
+    canUsePlaylists,
     staticPlaylists,
     setStaticPlaylists,
     playlistsLoading: playlistModalLoading,
@@ -607,7 +608,7 @@ function GlobalSearch() {
         );
       }
 
-      if (item.type === "track") {
+      if (item.type === "track" && canUsePlaylists) {
         const savingKey = getTrackSavingKey(item);
         return (
           <TrackPlaylistMenu
@@ -629,6 +630,7 @@ function GlobalSearch() {
     },
     [
       canAddAlbum,
+      canUsePlaylists,
       handleAlbumAction,
       isAlbumDownloading,
       handleSearchTrackAdd,

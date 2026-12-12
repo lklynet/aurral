@@ -36,6 +36,8 @@ const {
 } = libraryStore;
 
 let user: NonNullable<ReturnType<typeof userOps.getUserById>>;
+let track: ReturnType<typeof upsertLibraryTrack>;
+let otherTrack: ReturnType<typeof upsertLibraryTrack>;
 let artist: import("../../backend/db/rows.ts").LibraryArtistsRow;
 
 beforeAll(() => {
@@ -65,7 +67,7 @@ beforeAll(() => {
       },
     },
   });
-  const track = upsertLibraryTrack({
+  track = upsertLibraryTrack({
     identityKey: "favorite-track",
     mbid: "33333333-3333-4333-8333-333333333333",
     title: "Favorite Track",
@@ -105,7 +107,7 @@ beforeAll(() => {
     title: "Other Album",
     albumArtist: otherArtist.name,
   });
-  const otherTrack = upsertLibraryTrack({
+  otherTrack = upsertLibraryTrack({
     identityKey: "other-track",
     title: "Other Track",
     artistName: otherArtist.name,
@@ -177,6 +179,14 @@ test("native favorites include only the favorited library entities", async () =>
     ["Favorite Track"],
   ]);
   assert.deepEqual(favorites.songIds, [song]);
+  const lookup = await library(user).request(
+    `/library/favorites/tracks?ids=${track.id},${otherTrack.id},${track.id},999999`,
+  );
+  assert.equal(lookup.status, 200);
+  assert.deepEqual(await lookup.json(), {
+    [track.id]: { id: song, active: true },
+    [otherTrack.id]: { id: "song:other-track", active: false },
+  });
   assert.equal(
     "path" in requireFixture(requireFixture(favorites.library.tracks[0]).files[0]),
     false,
@@ -252,6 +262,10 @@ test("native favorites rejects unknown targets without changing stars", async ()
 
   assert.equal(response.status, 400);
   assert.equal((await response.json()).error, "Invalid favorite target");
+  for (const ids of ["1e1", "1,2.1", "1,0", "9007199254740993", Array(251).fill("1").join(",")]) {
+    const lookup = await library(user).request(`/library/favorites/tracks?ids=${ids}`);
+    assert.equal(lookup.status, 400, ids);
+  }
   assert.equal(libraryService.getStarred(user).artist.length, 1);
 });
 

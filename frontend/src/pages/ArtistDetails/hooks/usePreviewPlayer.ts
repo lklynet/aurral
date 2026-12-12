@@ -141,7 +141,6 @@ export function usePreviewPlayer(
   const artistName = artistNameFromNav || artist?.name || "";
   const { previewTracks, setPreviewTracks, loadingPreview, setLoadingPreview } =
     usePreviewTracksLoader({ mbid, artistName, initialTracks, loadingDetails });
-  const [buildingQueue, setBuildingQueue] = useState(false);
   const {
     playQueue,
     playTrack,
@@ -189,21 +188,13 @@ export function usePreviewPlayer(
     });
   };
 
-  const handlePreviewPlayAll = async () => {
-    if (buildingQueue) return;
-
+  const handlePreviewPlayAll = () => {
     if (isArtistQueue && (isPlaying || isLoading || currentMatchesQueue)) {
       togglePlayPause();
       return;
     }
 
-    setBuildingQueue(true);
-    try {
-      if (playbackQueue.length === 0) return;
-      playQueue(playbackQueue, { source: artistSource });
-    } finally {
-      setBuildingQueue(false);
-    }
+    if (playbackQueue.length) playQueue(playbackQueue, { source: artistSource });
   };
 
   const handlePreviewShuffle = () => {
@@ -215,7 +206,7 @@ export function usePreviewPlayer(
     resolvedTracks,
     setPreviewTracks,
     loadingPreview,
-    buildingQueue,
+    previewOnly: playbackQueue.every((track) => track.isPreview),
     setLoadingPreview,
     playingPreviewId,
     isArtistPlaybackActive,

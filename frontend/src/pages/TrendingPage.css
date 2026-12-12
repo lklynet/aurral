@@ -44,6 +44,18 @@ button.trending-page__region {
   object-fit: cover;
 }
 
+.trending-cover-placeholder {
+  display: grid;
+  place-items: center;
+  color: var(--aurral-text-muted);
+}
+
+.trending-cover-placeholder svg {
+  width: 35%;
+  max-width: 2.5rem;
+  height: auto;
+}
+
 .trending-spotlight__main {
   min-width: 0;
 }
@@ -143,129 +155,39 @@ button.trending-page__region {
   margin-bottom: 2.5rem;
 }
 
-.trending-section__save {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-}
-
-.trending-section__save svg {
-  width: 0.875rem;
-  height: 0.875rem;
-}
-
-.trending-songs {
+.trending-songs .native-library-track-list > [role="list"] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 0.25rem 2.25rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  gap: 0 1.5rem;
 }
 
-@container (width < 38rem) {
-  .trending-songs > li:nth-child(n + 5) {
+.trending-spotlight__actions .native-library-item-menu__trigger {
+  opacity: 1;
+}
+
+@container track-list (width < 38rem) {
+  .trending-songs .native-library-track:nth-child(n + 5) {
     display: none;
+  }
+
+  .trending-songs .native-library-track__number {
+    display: block;
+    min-width: 1.25rem;
   }
 }
 
-@container (width >= 38rem) {
-  .trending-songs {
+@container track-list (width >= 54rem) {
+  .trending-songs .native-library-track-list > [role="list"] {
     grid-auto-flow: column;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-rows: repeat(5, auto);
   }
 }
 
-.trending-song {
-  display: grid;
-  width: 100%;
-  grid-template-columns: 1.375rem 2.75rem minmax(0, 1fr) auto 1.25rem;
-  align-items: center;
-  gap: 0.625rem;
-  padding: 0.25rem 0.375rem;
-  border: 0;
-  border-radius: var(--aurral-radius-sm);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--aurral-duration-fast) var(--aurral-ease-standard);
-}
-
-.trending-song.is-current {
-  background: var(--aurral-surface-selected);
-}
-
-.trending-song:disabled {
-  cursor: default;
-}
-
-.trending-song:focus-visible {
-  outline: 2px solid var(--aurral-ring);
-  outline-offset: 1px;
-}
-
-.trending-song__rank {
-  color: var(--aurral-text-muted);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-}
-
-.trending-song__art {
-  width: 2.75rem;
-  height: 2.75rem;
-  overflow: hidden;
-  border-radius: var(--aurral-radius-sm);
-  background: var(--aurral-surface-raised);
-}
-
-.trending-song__art img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.trending-song__play {
-  width: var(--aurral-icon-sm);
-  height: var(--aurral-icon-sm);
-  justify-self: center;
-}
-
 @media (hover: hover) and (pointer: fine) {
   button.trending-page__region:hover {
     color: var(--aurral-text);
   }
-
-  .trending-song:hover:not(:disabled) {
-    background: var(--aurral-surface-selected);
-  }
-}
-
-.trending-song__text {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-}
-
-.trending-song__title,
-.trending-song__artist {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.trending-song__title {
-  font-size: var(--aurral-font-base);
-  font-weight: 600;
-}
-
-.trending-song__artist {
-  color: var(--aurral-text-muted);
-  font-size: var(--aurral-font-sm);
 }
 
 .trending-movement {
@@ -305,8 +227,7 @@ button.trending-page__region {
   pointer-events: none;
 }
 
-.trending-genre-card__cover,
-.artist-discover-card__cover.trending-genre-card__cover {
+.trending-genre-card__cover {
   display: grid;
   width: 100%;
   height: 100%;

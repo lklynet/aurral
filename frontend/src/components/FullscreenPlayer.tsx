@@ -1,9 +1,11 @@
+import { favoriteActionLabel } from "./FavoriteButton";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { playbackSubtitle } from "../utils/audioQueue";
 import { useAudioQueue } from "../contexts/audioQueueContext";
 import { useMediaQuery } from "../hooks/useMediaQuery.ts";
 import { useModalDialog } from "../hooks/useModalDialog.ts";
-import { usePlayerFavorite } from "../hooks/usePlayerFavorite.ts";
+import { usePlayerFavorite } from "../hooks/useTrackFavorites.ts";
 import ArtworkImage from "./ArtworkImage";
 import { LibraryItemMenu } from "./LibraryItemMenu";
 import PlayerDevicesButton from "./PlayerDevicesButton";
@@ -172,8 +174,8 @@ type StageProps = { track: PlayerTrack; onLeave: () => void };
 
 function StageMeta({ track, onLeave }: StageProps) {
   const favorite = usePlayerFavorite(track);
-  const subtitle = [track.artist, track.album].filter(Boolean).join(" · ");
-  const favoriteLabel = favorite?.active ? "Remove from favorites" : "Add to favorites";
+  const subtitle = playbackSubtitle(track, track.artist, track.album);
+  const favoriteLabel = favoriteActionLabel(favorite?.active);
   return (
     <div className="fullscreen-player__meta">
       <div className="fullscreen-player__title-row">
@@ -187,7 +189,7 @@ function StageMeta({ track, onLeave }: StageProps) {
             label={favoriteLabel}
             tooltipPlacement="top"
             className={`btn btn-ghost btn-icon fullscreen-player__favorite fullscreen-player__chrome${favorite.active ? " is-active" : ""}`}
-            onClick={() => void favorite.toggle()}
+            onClick={() => void favorite.onToggle()}
             disabled={favorite.pending}
             aria-pressed={favorite.active}
           >
