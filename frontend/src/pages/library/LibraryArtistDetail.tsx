@@ -14,7 +14,6 @@ import RouteLink from "../../components/RouteLink";
 import { useSharedArtworkStyle } from "../../navigation/viewTransitions.ts";
 import { libraryArtistPlaysQueryOptions } from "../../utils/api/endpoints/library.ts";
 import {
-  firstAvailableFile,
   newestReleaseFirst,
   releaseTypeOf,
   type LibraryAlbum,
@@ -25,7 +24,8 @@ import {
   type LibraryActions,
   type LibraryCollection,
 } from "./useLibraryActions.tsx";
-import { Cover, EmptyState, hasMbid, type LibraryPageTrack } from "./libraryShared.tsx";
+import type { LibraryViewData } from "../../utils/libraryViewQuery.ts";
+import { Cover, EmptyState, hasMbid } from "./libraryShared.tsx";
 
 export type AlbumCardOptions = { showArtist?: boolean; showType?: boolean; showTotal?: boolean };
 
@@ -69,8 +69,6 @@ function ArtistDetailHero({
   name,
   meta,
   playable,
-  isCurrent,
-  isPlaying,
   actions,
   menu,
   addToPlaylistItem,
@@ -82,8 +80,6 @@ function ArtistDetailHero({
   name: string;
   meta: string[];
   playable: boolean;
-  isCurrent: boolean;
-  isPlaying: boolean;
   actions: LibraryActions;
   menu: Omit<ComponentProps<typeof LibraryItemMenu>, "label" | "items">;
   addToPlaylistItem: LibraryMenuItem | null;
@@ -92,6 +88,10 @@ function ArtistDetailHero({
   scanProgress?: ReactNode;
 }) {
   const artworkStyle = useSharedArtworkStyle();
+  const isCurrent =
+    actions.matchesSource(LIBRARY_SOURCE) &&
+    actions.albumsById.get(String(actions.currentTrack?.libraryAlbumId))?.artistId === artist.id;
+  const isPlaying = isCurrent && actions.isRunning;
   return (
     <div className="library-artist__hero" data-library-menu-target>
       <div className="library-artist__photo" style={artworkStyle}>
@@ -181,7 +181,7 @@ export function LibraryArtistDetail({
   modals,
   artist,
   albums,
-  topTracks,
+  artistTracks,
   actions,
   menu,
   addToPlaylistItem,
@@ -193,7 +193,7 @@ export function LibraryArtistDetail({
   modals?: ReactNode;
   artist: LibraryArtist;
   albums: LibraryAlbum[];
-  topTracks: LibraryPageTrack[] | null;
+  artistTracks: LibraryViewData["artistTracks"];
   actions: LibraryActions;
   menu: Omit<ComponentProps<typeof LibraryItemMenu>, "label" | "items">;
   addToPlaylistItem: LibraryMenuItem | null;
@@ -206,20 +206,17 @@ export function LibraryArtistDetail({
   const detailTint = useCollectionTint(artist.coverUrl);
   const { data: plays } = useQuery({
     ...libraryArtistPlaysQueryOptions(String(artist.id)),
-    enabled: topTracks !== null,
+    enabled: Boolean(artistTracks),
   });
   const name = artist.name || "Unknown Artist";
   const { owned, releases, sections } = buildArtistSections(artist, albums);
-  const tracks = owned.flatMap(actions.getAlbumTracks);
-  const playable = tracks.some((track) => firstAvailableFile(track));
-  const trackTotal = new Set(
-    tracks.filter((track) => firstAvailableFile(track)).map((track) => String(track.id)),
-  ).size;
-  const mostPlayed = (topTracks ?? tracks).slice(0, MOST_PLAYED);
-  const isCurrent =
-    actions.matchesSource(LIBRARY_SOURCE) &&
-    tracks.some((track) => String(track.id) === String(actions.currentTrack?.id));
-  const isPlaying = isCurrent && actions.isRunning;
+  const tracks = artistTracks
+    ? artistTracks.topTrackIds
+        .map((id) => actions.tracksById.get(String(id)))
+        .filter((track) => track !== undefined)
+    : owned.flatMap(actions.getAlbumTracks);
+  const trackTotal = artistTracks?.total ?? tracks.length;
+  const mostPlayed = tracks.slice(0, MOST_PLAYED);
   const meta = [
     releases.length ? count(releases.length, "album") : "",
     trackTotal ? count(trackTotal, "track") : "",
@@ -238,9 +235,7 @@ export function LibraryArtistDetail({
             artist={artist}
             name={name}
             meta={meta}
-            playable={playable}
-            isCurrent={isCurrent}
-            isPlaying={isPlaying}
+            playable={trackTotal > 0}
             actions={actions}
             menu={menu}
             addToPlaylistItem={addToPlaylistItem}

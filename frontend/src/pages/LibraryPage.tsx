@@ -90,6 +90,7 @@ import {
   libraryViewQueryOptions,
   resolveLibrarySection,
   type LibraryViewLibrary,
+  type LibraryViewData,
 } from "../utils/libraryViewQuery.ts";
 import type { ArtistMatchResult } from "./library/MatchModal";
 import { DiscoverRail } from "../components/DiscoverRail";
@@ -1520,7 +1521,6 @@ function useLibraryCollections({
   library,
   isPreviewLibrary,
   pageData,
-  routeArtistId,
   actions,
 }: {
   route: LibraryRouteState;
@@ -1528,7 +1528,6 @@ function useLibraryCollections({
   library: LibraryData;
   isPreviewLibrary: boolean;
   pageData: ComputedPageData;
-  routeArtistId: string | undefined;
   actions: ReturnType<typeof useLibraryActions>;
 }) {
   const { getAlbumForTrack, getArtistForAlbum } = actions;
@@ -1591,14 +1590,6 @@ function useLibraryCollections({
     () => computeHomeRails(section, isPreviewLibrary, library.albums, queryData),
     [isPreviewLibrary, library.albums, queryData, section],
   );
-  const artistTopTracks = useMemo(() => {
-    const page = Array.isArray(queryData?.nextData) && routeArtistId ? queryData.nextData[2] : null;
-    if (page?.kind !== "tracks") return [];
-    const tracksById = new Map(library.tracks.map((track) => [String(track.id), track]));
-    return page.tracks
-      .map((item) => tracksById.get(String(item.id)))
-      .filter((track) => track !== undefined);
-  }, [library.tracks, queryData?.nextData, routeArtistId]);
   const homeGenres = useMemo(
     () =>
       [...genreStats]
@@ -1682,7 +1673,6 @@ function useLibraryCollections({
     genreStats,
     sortedGenres,
     homeRails,
-    artistTopTracks,
     homeGenres,
     activeCount,
     collectionTracks,
@@ -1716,8 +1706,7 @@ function LibraryArtistDetailView({
   error,
   libraryArtist,
   library,
-  isPreviewLibrary,
-  artistTopTracks,
+  artistTracks,
   actions,
   loadArtistTracks,
   renderAlbumCard,
@@ -1732,8 +1721,7 @@ function LibraryArtistDetailView({
   error: string | null;
   libraryArtist: LibraryArtist | null;
   library: LibraryData;
-  isPreviewLibrary: boolean;
-  artistTopTracks: LibraryPageTrack[];
+  artistTracks: LibraryViewData["artistTracks"];
   actions: ReturnType<typeof useLibraryActions>;
   loadArtistTracks: (artist: LibraryArtist) => Promise<{
     tracks: LibraryPageTrack[];
@@ -1771,7 +1759,7 @@ function LibraryArtistDetailView({
           modals={modals}
           artist={libraryArtist}
           albums={library.albums}
-          topTracks={isPreviewLibrary ? null : artistTopTracks}
+          artistTracks={artistTracks}
           actions={actions}
           loadTracks={() => loadArtistTracks(libraryArtist)}
           renderAlbumCard={renderAlbumCard}
@@ -1868,7 +1856,6 @@ function LibraryPage() {
     library,
     isPreviewLibrary,
     pageData,
-    routeArtistId,
     actions,
   });
   const albumStatuses = useLibraryAlbumStatuses(
@@ -2176,8 +2163,7 @@ function LibraryPage() {
         error={error}
         libraryArtist={libraryArtist}
         library={library}
-        isPreviewLibrary={isPreviewLibrary}
-        artistTopTracks={collections.artistTopTracks}
+        artistTracks={queryData?.artistTracks}
         actions={actions}
         loadArtistTracks={loadArtistTracks}
         renderAlbumCard={renderAlbumCard}

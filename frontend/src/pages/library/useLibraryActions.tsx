@@ -2216,6 +2216,7 @@ export function useLibraryActions({
     setLibrary,
     artistsById,
     albumsById,
+    tracksById,
     getAlbumTracks,
     loadAlbumTracks,
     getAlbumForTrack,
