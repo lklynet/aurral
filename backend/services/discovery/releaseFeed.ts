@@ -1,7 +1,7 @@
 import { FACTORY_MONITOR_RULES, releaseMatchesRules } from "../monitoring.ts";
 import { withCoverUrls } from "../releaseGroupCoverService.ts";
 import { getFreshReleasesByArtists } from "./freshReleases.ts";
-import { getRecentMissingReleases, toDay, type ReleaseWindow } from "./recentReleases.ts";
+import { getRecentReleases, toDay, type ReleaseWindow } from "./recentReleases.ts";
 import { getUserDiscovery } from "./userDiscovery.ts";
 
 type RecommendedRelease = ReturnType<typeof getFreshReleasesByArtists>[number];
@@ -30,8 +30,13 @@ async function releasesIn(
   count: number,
   recommended: RecommendedRelease[],
   now: number,
+  surface: "page" | "rail",
 ) {
-  const fromLibrary = await getRecentMissingReleases(count + 1, { when, now });
+  const fromLibrary = await getRecentReleases(count + 1, {
+    when,
+    now,
+    includeOwned: surface === "page" && when === "released",
+  });
   const libraryIds = new Set(fromLibrary.map((album) => album.releaseGroupMbid));
   const today = toDay(now);
   const fromRecommendations = recommended.filter(
@@ -40,7 +45,11 @@ async function releasesIn(
       (when === "upcoming" ? releaseDate > today : releaseDate <= today),
   );
   const direction = when === "upcoming" ? 1 : -1;
-  return [...fromLibrary, ...fromRecommendations].sort(
+  const releases = [...fromLibrary, ...fromRecommendations];
+  if (surface === "page") {
+    return releases.sort((a, b) => direction * a.releaseDate.localeCompare(b.releaseDate));
+  }
+  return releases.sort(
     (left, right) =>
       direction * month(left.releaseDate).localeCompare(month(right.releaseDate)) ||
       Number(libraryIds.has(right.releaseGroupMbid)) -
@@ -63,7 +72,7 @@ export async function getReleaseFeed({
   now?: number;
 }) {
   const end = offset + limit;
-  const releases = await releasesIn(when, end, recommendedReleases(userId), now);
+  const releases = await releasesIn(when, end, recommendedReleases(userId), now, "page");
   return { releases: withCoverUrls(releases.slice(offset, end)), hasMore: releases.length > end };
 }
 
@@ -77,10 +86,10 @@ export async function getReleaseRail({
   now?: number;
 }) {
   const recommended = recommendedReleases(userId);
-  const released = (await releasesIn("released", limit, recommended, now)).slice(0, limit);
+  const released = (await releasesIn("released", limit, recommended, now, "rail")).slice(0, limit);
   const upcoming =
     released.length < limit
-      ? await releasesIn("upcoming", limit - released.length, recommended, now)
+      ? await releasesIn("upcoming", limit - released.length, recommended, now, "rail")
       : [];
   return withCoverUrls([...released, ...upcoming].slice(0, limit));
 }

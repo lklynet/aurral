@@ -10,7 +10,7 @@ import { useWebSocketChannel } from "../hooks/useWebSocket";
 import { queryClient, queryKeys } from "../queryClient";
 import { libraryMiscClient } from "../utils/api/clients/libraryMisc.ts";
 import { fetchLibraryPage, libraryPageParams } from "../utils/api/endpoints/library.ts";
-import { AlbumCard, AlbumCardCoverImage } from "./DiscoverCards";
+import { AlbumCard, AlbumCardActionOverlay, AlbumCardCoverImage } from "./DiscoverCards";
 import { DiscoverPlaylistSection } from "./DiscoverPlaylistSection";
 import { playlistCategoryPath, usePlaylistShelf } from "./usePlaylistShelf";
 import { useReleaseAlbumAction } from "./useReleaseAlbumAction";
@@ -79,12 +79,9 @@ export function NewReleases() {
     <DiscoverRail title="New releases" viewAllTo="/discover/releases">
       {data.map((album) => (
         <div key={album.id || album.releaseGroupMbid} className="artist-discover-shelf-card">
-          <AlbumCard
-            album={album}
-            canAddAlbum={action.canAddAlbum}
-            isPending={action.isPending(album)}
-            onAlbumAction={action.onAlbumAction}
-          />
+          <AlbumCard album={album}>
+            <AlbumCardActionOverlay album={album} action={action} />
+          </AlbumCard>
         </div>
       ))}
     </DiscoverRail>

@@ -15,7 +15,7 @@ vi.mock("../../backend/services/discovery/userDiscovery.ts", () => ({
   getUserDiscovery: () => ({ body: { recommendations: [{ id: RECOMMENDED }] } }),
 }));
 
-test("the release feed merges Library and recommended albums and EPs into dated pages, Library first within each month, and the rail leads with released ones", async () => {
+test("the release feed merges Library and recommended albums and EPs in date order across pages, and the rail leads with released ones", async () => {
   const artist = upsertLibraryArtist({
     identityKey: `mbid:${mbid(2)}`,
     mbid: mbid(2),
@@ -76,13 +76,13 @@ test("the release feed merges Library and recommended albums and EPs into dated 
     return [feed.releases.map((album) => album.title), feed.hasMore];
   };
 
-  assert.deepEqual(await page("released", 0, 2), [["Library Recent", "Shared"], true]);
+  assert.deepEqual(await page("released", 0, 2), [["Recommended Latest", "Library Recent"], true]);
   assert.deepEqual(await page("released", 2, 3), [
-    ["Recommended Latest", "Recommended Recent", "Library Old"],
+    ["Recommended Recent", "Shared", "Library Old"],
     false,
   ]);
   assert.deepEqual(await page("upcoming", 0, 10), [
-    ["Library Soon", "Recommended Soon", "Library Later"],
+    ["Recommended Soon", "Library Soon", "Library Later"],
     false,
   ]);
   assert.deepEqual(
@@ -96,8 +96,9 @@ test("the release feed merges Library and recommended albums and EPs into dated 
       "Library Soon",
     ],
   );
-  const [first] = (await getReleaseFeed({ userId: null, when: "released", limit: 1, now }))
-    .releases;
+  const [first] = (
+    await getReleaseFeed({ userId: null, when: "released", offset: 1, limit: 1, now })
+  ).releases;
   assert.equal(first?.coverUrl, `/api/artists/release-group/${mbid(11)}/cover/image`);
   const recommendedRecent = (
     await getReleaseFeed({ userId: null, when: "released", limit: 10, now })

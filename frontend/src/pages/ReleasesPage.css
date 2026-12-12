@@ -1,0 +1,103 @@
+.releases-header {
+  margin-bottom: 1.25rem;
+}
+.releases-filter {
+  display: flex;
+  gap: 1rem;
+}
+.releases-filter button {
+  min-height: 2.75rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-base);
+  font-weight: 600;
+}
+.releases-filter button[aria-pressed="true"] {
+  color: var(--aurral-text);
+}
+@media (hover: hover) and (pointer: fine) {
+  .releases-filter button:hover {
+    color: var(--aurral-text);
+  }
+  .release-listen:hover,
+  .releases-grid .native-library-item-menu__trigger:hover {
+    background: var(--aurral-overlay-base);
+  }
+}
+.releases-grid .artist-discover-card {
+  padding: 0;
+}
+.releases-grid .native-library-favorite {
+  opacity: 1;
+}
+.releases-grid .native-library-item-menu,
+.release-download,
+.release-listen {
+  position: absolute;
+  right: 0.425rem;
+  z-index: calc(var(--aurral-z-raised) + 2);
+}
+.releases-grid .native-library-item-menu {
+  top: 0.425rem;
+}
+.release-download,
+.release-listen {
+  bottom: 0.425rem;
+}
+.release-download {
+  left: 0.425rem;
+  right: auto;
+}
+.releases-grid .native-library-item-menu__trigger,
+.release-download,
+.release-listen {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  background: color-mix(in srgb, var(--aurral-overlay-base) 80%, transparent);
+  color: var(--aurral-overlay-foreground);
+  border-radius: var(--aurral-radius-round);
+  border: 0;
+  opacity: 1;
+}
+.release-listen svg {
+  width: var(--aurral-icon);
+  height: var(--aurral-icon);
+}
+.release-listen[aria-pressed="true"] {
+  background: var(--aurral-accent);
+  color: var(--aurral-accent-contrast);
+}
+@media (pointer: coarse) {
+  .releases-grid .native-library-item-menu__trigger,
+  .release-listen {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+}
+@media (max-width: 30rem) {
+  .releases-header {
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+  }
+  .releases-header .page-title {
+    font-size: var(--aurral-font-2xl);
+  }
+  .releases-filter {
+    gap: 0.75rem;
+  }
+  .releases-filter button {
+    font-size: var(--aurral-font-sm);
+  }
+}
+@media (max-width: 22rem) {
+  .releases-header .page-title {
+    font-size: var(--aurral-font-xl);
+  }
+  .releases-filter button {
+    font-size: var(--aurral-font-xs);
+  }
+}

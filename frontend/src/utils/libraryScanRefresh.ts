@@ -16,6 +16,7 @@ const isChangedQuery = (queryKey: readonly unknown[], ids: ReadonlySet<string> |
   if (listsLibraryState(scope, kind)) return true;
   if (scope === "artists") return kind === "details" && namesId(ids, String(id));
   if (scope !== "library" || typeof kind !== "string") return false;
+  if (kind === "releases") return true;
   if (LOOKUP_BY_ID.has(kind)) return namesId(ids, id);
   return (
     LOOKUP_BY_IDS.has(kind) &&

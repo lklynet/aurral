@@ -1683,11 +1683,12 @@ textarea:disabled {
     -webkit-user-select: none;
   }
 
-  .app-section-bar[data-section="favorites"] {
+  .app-section-bar:is([data-section="favorites"], [data-section="discover"]) {
     gap: clamp(0.5rem, calc(20vw - 3.5rem), 1.25rem);
   }
   @media (max-width: 22rem) {
-    .app-section-bar[data-section="favorites"] .app-section-bar__chip {
+    .app-section-bar:is([data-section="favorites"], [data-section="discover"])
+      .app-section-bar__chip {
       font-size: var(--aurral-font-sm);
     }
   }

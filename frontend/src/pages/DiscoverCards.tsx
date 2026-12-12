@@ -32,15 +32,23 @@ export type DiscoverCardArtist = Partial<DiscoverArtist> & {
 type DiscoverFeedbackHandler = ReturnType<
   typeof useDiscoveryRecommendations
 >["handleDiscoveryFeedback"];
-type DiscoverAlbumAction = ReturnType<typeof useReleaseAlbumAction>["onAlbumAction"];
 type CardLink = { to: string; state?: unknown };
 
 const isRequested = (album: RecentRelease) => "requested" in album && album.requested;
 
-const formatReleaseStatus = (releaseDate: string | null | undefined) => {
+const formatReleaseStatus = (releaseDate: string | null | undefined, compact = false) => {
   const date = parseCalendarDate(releaseDate);
   if (!date) return null;
   const today = new Date();
+  if (compact)
+    return {
+      text: formatDate(date, {
+        month: "short",
+        day: "numeric",
+        year: date.getFullYear() === today.getFullYear() ? undefined : "numeric",
+      }),
+      detail: formatDate(date),
+    };
   const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const formattedDate = formatDate(date);
   if (date > todayStart) {
@@ -230,22 +238,16 @@ export function AlbumCardCoverImage({
   );
 }
 
-function AlbumCardActionOverlay({
+export function AlbumCardActionOverlay({
   album,
-  isComplete,
-  awaitingRelease,
-  canAddAlbum,
-  downloading,
-  onAlbumAction,
+  action,
 }: {
   album: RecentRelease;
-  isComplete: boolean;
-  awaitingRelease: boolean;
-  canAddAlbum: boolean;
-  downloading: boolean;
-  onAlbumAction: DiscoverAlbumAction;
+  action: ReturnType<typeof useReleaseAlbumAction>;
 }) {
-  if (isComplete) {
+  const { isAlbumDownloading } = useActiveDownloads();
+  const downloading = action.isPending(album) || isAlbumDownloading(album.releaseGroupMbid);
+  if (album.statistics.percentOfTracks > 0) {
     return (
       <div className="artist-discover-card__action">
         <Tooltip content="In library">
@@ -257,19 +259,19 @@ function AlbumCardActionOverlay({
       </div>
     );
   }
-  if (awaitingRelease) {
+  if (isRequested(album) && isUnreleased(album.releaseDate)) {
     return (
       <div className="artist-discover-card__action">
         <ReleaseWaitBadge releaseDate={album.releaseDate} />
       </div>
     );
   }
-  if (!canAddAlbum || typeof onAlbumAction !== "function") return null;
+  if (!action.canAddAlbum) return null;
   return (
     <div className="artist-discover-card__action">
       <AddActionButton
         {...getAlbumAddAction(album)}
-        onAdd={() => onAlbumAction(album)}
+        onAdd={() => action.onAlbumAction(album)}
         isLoading={downloading}
         loadingLabel="Downloading"
         disabled={downloading}
@@ -280,101 +282,71 @@ function AlbumCardActionOverlay({
 
 type AlbumCardProps = {
   album: RecentRelease;
-  canAddAlbum?: boolean;
-  isPending?: boolean;
-  onAlbumAction: DiscoverAlbumAction;
+  children: ReactNode;
+  compactDate?: boolean;
 };
 
-export const AlbumCard = memo(
-  (rawProps: AlbumCardProps) => {
-    const { album, onAlbumAction } = rawProps;
-    const canAddAlbum = rawProps.canAddAlbum ?? false;
-    const isPending = rawProps.isPending ?? false;
-    const { releaseGroupMbid, artistMbid } = album;
-    const { isAlbumDownloading } = useActiveDownloads();
-    const downloading = isPending || isAlbumDownloading(releaseGroupMbid);
-    const coverUrl = resolveAuthenticatedApiAssetUrl(album.coverUrl) || null;
-    const albumArtistText = album.artistName || "Unknown Artist";
-    const albumRelease = formatReleaseStatus(album.releaseDate);
-    const isComplete = (album.statistics.percentOfTracks || 0) > 0;
-    const awaitingRelease = isRequested(album) && isUnreleased(album.releaseDate);
-    const target = getReleaseNavigationTarget({
-      type: "album",
-      id: releaseGroupMbid,
-      artistMbid,
-      artistName: album.artistName,
-      title: album.albumName,
-      releaseDate: album.releaseDate,
-      coverUrl,
-    });
-    const link = target ? { to: target.pathname, state: target.state } : null;
-    const disabledClass = link ? "" : " is-disabled";
+export const AlbumCard = memo(({ album, children, compactDate }: AlbumCardProps) => {
+  const { releaseGroupMbid, artistMbid } = album;
+  const coverUrl = resolveAuthenticatedApiAssetUrl(album.coverUrl) || null;
+  const albumArtistText = album.artistName || "Unknown Artist";
+  const albumRelease = formatReleaseStatus(album.releaseDate, compactDate);
+  const target = getReleaseNavigationTarget({
+    type: "album",
+    id: releaseGroupMbid,
+    artistMbid,
+    artistName: album.artistName,
+    title: album.albumName,
+    releaseDate: album.releaseDate,
+    coverUrl,
+  });
+  const link = target ? { to: target.pathname, state: target.state } : null;
+  const disabledClass = link ? "" : " is-disabled";
 
-    return (
-      <div
-        className={`artist-discover-card artist-discover-card--album${disabledClass}`}
-        data-artwork-scope
-        {...artworkHoverTint}
-      >
-        <div className="artist-discover-card__cover-wrap">
-          <AlbumCardCoverImage
-            coverUrl={coverUrl}
-            albumName={album.albumName}
-            disabledClass={disabledClass}
-          />
-          <AlbumCardActionOverlay
-            album={album}
-            isComplete={isComplete}
-            awaitingRelease={awaitingRelease}
-            canAddAlbum={canAddAlbum}
-            downloading={downloading}
-            onAlbumAction={onAlbumAction}
-          />
-        </div>
-
-        <div className="artist-discover-card__content">
-          <CardText link={link} label={`Open ${album.albumName}`}>
-            <div className="artist-card-title-row--discover">
-              <Tooltip content={album.albumName}>
-                <span className={`artist-card-title--discover${disabledClass}`}>
-                  {album.albumName}
-                </span>
-              </Tooltip>
-            </div>
-            <Tooltip content={albumArtistText}>
-              <p className="artist-card-meta--discover">{albumArtistText}</p>
-            </Tooltip>
-            {albumRelease && (
-              <Tooltip content={albumRelease.detail}>
-                <p className="artist-card-meta--discover">{albumRelease.text}</p>
-              </Tooltip>
-            )}
-          </CardText>
-          <AlbumFavoriteButton
-            id={releaseGroupMbid}
-            name={album.albumName}
-            artistId={artistMbid}
-            artistName={album.artistName}
-          />
-        </div>
+  return (
+    <div
+      className={`artist-discover-card artist-discover-card--album${disabledClass}`}
+      data-artwork-scope
+      data-library-menu-target
+      {...artworkHoverTint}
+    >
+      <div className="artist-discover-card__cover-wrap">
+        <AlbumCardCoverImage
+          coverUrl={coverUrl}
+          albumName={album.albumName}
+          disabledClass={disabledClass}
+        />
+        {children}
       </div>
-    );
-  },
-  (prevProps, nextProps) => {
-    return (
-      prevProps.album.releaseGroupMbid === nextProps.album.releaseGroupMbid &&
-      prevProps.album.albumName === nextProps.album.albumName &&
-      prevProps.album.artistName === nextProps.album.artistName &&
-      prevProps.album.coverUrl === nextProps.album.coverUrl &&
-      prevProps.album.releaseDate === nextProps.album.releaseDate &&
-      isRequested(prevProps.album) === isRequested(nextProps.album) &&
-      prevProps.album.statistics.percentOfTracks === nextProps.album.statistics.percentOfTracks &&
-      prevProps.canAddAlbum === nextProps.canAddAlbum &&
-      prevProps.isPending === nextProps.isPending &&
-      prevProps.onAlbumAction === nextProps.onAlbumAction
-    );
-  },
-);
+
+      <div className="artist-discover-card__content">
+        <CardText link={link} label={`Open ${album.albumName}`}>
+          <div className="artist-card-title-row--discover">
+            <Tooltip content={album.albumName}>
+              <span className={`artist-card-title--discover${disabledClass}`}>
+                {album.albumName}
+              </span>
+            </Tooltip>
+          </div>
+          <Tooltip content={albumArtistText}>
+            <p className="artist-card-meta--discover">{albumArtistText}</p>
+          </Tooltip>
+          {albumRelease && (
+            <Tooltip content={albumRelease.detail}>
+              <p className="artist-card-meta--discover">{albumRelease.text}</p>
+            </Tooltip>
+          )}
+        </CardText>
+        <AlbumFavoriteButton
+          id={releaseGroupMbid}
+          name={album.albumName}
+          artistId={artistMbid}
+          artistName={album.artistName}
+        />
+      </div>
+    </div>
+  );
+});
 
 AlbumCard.displayName = "AlbumCard";
 export const ViewAllCard = memo(({ to, label = "Show all" }: { to: string; label?: string }) => {
