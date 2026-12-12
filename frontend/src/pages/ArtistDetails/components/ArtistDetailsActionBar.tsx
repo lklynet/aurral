@@ -1,5 +1,5 @@
 import {
-  Ban,
+  Minus,
   Library,
   MoreHorizontal,
   Pause,
@@ -8,11 +8,9 @@ import {
   RefreshCw,
   Share,
   Shuffle,
-  ThumbsDown,
-  ThumbsUp,
 } from "../../../components/icons";
 import { DotLoader } from "../../../components/DotLoader";
-import { getDiscoveryFeedbackLabel } from "../../../utils/discoveryFeedback";
+import { CatalogFavoriteButton } from "../../../components/CatalogFavoriteButton";
 import TooltipButton from "../../../components/TooltipButton";
 import { ArtistMonitoringButtons } from "../../../components/ArtistMonitoringButtons";
 import {
@@ -123,19 +121,11 @@ function buildArtistMoreItems({
     : [];
   const feedbackItems: LibraryMenuItem[] = onTasteFeedback
     ? [
-        feedbackItem("more_like_this", ThumbsUp, getDiscoveryFeedbackLabel("more_like_this")),
-        feedbackItem("less_like_this", ThumbsDown, getDiscoveryFeedbackLabel("less_like_this")),
-        {
-          ...feedbackItem(
-            "block_artist",
-            Ban,
-            tasteFeedbackUsed.block_artist
-              ? "Unblock artist"
-              : getDiscoveryFeedbackLabel("block_artist"),
-          ),
-          checked: undefined,
-          danger: !tasteFeedbackUsed.block_artist,
-        },
+        feedbackItem(
+          "less_like_this",
+          Minus,
+          tasteFeedbackUsed.less_like_this ? "Recommend again" : "Don’t recommend",
+        ),
       ]
     : [];
   return groupMenuItems(
@@ -246,6 +236,7 @@ export function ArtistDetailsActionBar(rawProps: {
       >
         <Shuffle aria-hidden="true" />
       </TooltipButton>
+      <CatalogFavoriteButton item={{ kind: "artist", id: mbid, name: artistName }} />
       {loadingLibrary ? (
         <div className="btn btn-secondary btn-min-h">
           <DotLoader size="sm" label={null} />

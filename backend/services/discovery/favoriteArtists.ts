@@ -11,15 +11,17 @@ const favoriteCreditsStmt = db.prepare<
     artist_name: LibraryTracksRow["artist_name"];
   }
 >(`
-  SELECT artist.name, artist.mbid, NULL AS artist_name
+  SELECT coalesce(artist.name,json_extract(star.catalog_json,'$.name')) AS name,
+         coalesce(artist.mbid,json_extract(star.catalog_json,'$.id')) AS mbid, NULL AS artist_name
   FROM subsonic_stars AS star
-  JOIN library_artists AS artist ON artist.identity_key = star.entity_key
+  LEFT JOIN library_artists AS artist ON artist.identity_key = star.entity_key
   WHERE star.user_id = @userId AND star.entity_kind = 'artist'
   UNION ALL
-  SELECT artist.name, artist.mbid, NULL
+  SELECT coalesce(artist.name,json_extract(star.catalog_json,'$.artistName')),
+         coalesce(artist.mbid,json_extract(star.catalog_json,'$.artistId')), NULL
   FROM subsonic_stars AS star
-  JOIN library_albums AS album ON album.identity_key = star.entity_key
-  JOIN library_artists AS artist ON artist.id = album.artist_id
+  LEFT JOIN library_albums AS album ON album.identity_key = star.entity_key
+  LEFT JOIN library_artists AS artist ON artist.id = album.artist_id
   WHERE star.user_id = @userId AND star.entity_kind = 'album'
   UNION ALL
   SELECT artist.name, artist.mbid, track.artist_name

@@ -326,14 +326,7 @@ function toRemoteMirroredView(state: ConnectPlayerState): RemoteMirroredView {
     queue,
     playbackOrder,
     currentIndex: state.currentIndex,
-    source,
-    error: state.playbackError,
-    isShuffleEnabled: state.isShuffleEnabled,
     repeatMode: state.repeatMode,
-    queueRevision: state.revision,
-    nextEntryId: 0,
-    autoplay: state.isPlaying,
-    missingStreak: 0,
   });
 
   return {

@@ -4,6 +4,8 @@ import type { ShelfScope } from "../../backend/services/importLists/deezerPlayli
 type MaybeId = string | number | null | undefined;
 type MaybeText = string | null | undefined;
 type LibraryViewOptions = {
+  type?: string;
+  userId?: number;
   preview?: boolean;
   section?: string;
   pageIndex?: number;
@@ -103,6 +105,7 @@ export const queryKeys = {
   ],
   listeningHistory: (userId: MaybeId): QueryKey => ["auth", "listening-history", userId || null],
   libraryPrefix: ["library"],
+  catalogFavorites: ["library", "catalog-favorites"],
   libraryFavorites: ["library", "favorites"],
   libraryAlbumsPrefix: ["library", "albums"],
   libraryArtist: (mbid: MaybeText): QueryKey => ["library", "artist", mbid || null],
@@ -156,9 +159,7 @@ export const queryKeys = {
     zip || null,
     country || null,
   ],
-  recentlyAdded: (userId: MaybeId): QueryKey => ["library", "recently-added", userId || null],
   releases: (): QueryKey => ["library", "releases"],
-  recentReleases: (userId: MaybeId): QueryKey => ["library", "releases", "rail", userId || null],
   releaseFeed: (userId: MaybeId, when: string): QueryKey => [
     "library",
     "releases",

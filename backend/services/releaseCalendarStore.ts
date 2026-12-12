@@ -47,18 +47,20 @@ const selectCalendarArtist = db.prepare(`
   SELECT 1 FROM library_artists WHERE mbid IS NOT NULL AND TRIM(mbid) != '' LIMIT 1
 `);
 
-const ownedReleaseGroupCondition = (releaseGroupMbid: string) => `EXISTS (
-  SELECT 1
+const ownedAlbum = `(
+  SELECT owned_album.id
   FROM library_albums AS owned_album
   JOIN library_album_tracks AS owned_relation ON owned_relation.album_id = owned_album.id
   JOIN library_media_files AS owned_media
     ON owned_media.track_id = owned_relation.track_id
     AND (owned_media.album_id = owned_relation.album_id OR owned_media.album_id IS NULL)
   WHERE (
-      owned_album.release_group_mbid = ${releaseGroupMbid}
-      OR owned_album.mbid = ${releaseGroupMbid}
+      owned_album.release_group_mbid = calendar.release_group_mbid
+      OR owned_album.mbid = calendar.release_group_mbid
     )
     AND owned_media.available = 1
+  ORDER BY owned_album.id
+  LIMIT 1
 )`;
 
 export function upsertReleaseCalendarEntry(entry: {
@@ -182,27 +184,21 @@ function normalizeCalendarArtistIds(artistIds: unknown[] | undefined) {
   ];
 }
 
-export function getReleaseCalendarEntries(
-  options: {
-    from?: string;
-    to?: string | null;
-    limit?: number;
-    artistIds?: unknown[];
-    soonestFirst?: boolean;
-  } = {},
-) {
-  const fromDate = String(options.from || "").trim();
-  const toDate = String(options.to || "").trim();
-  if (!fromDate) return [];
-  const conditions = [
-    "calendar.present = 1",
-    "calendar.release_date >= ?",
-    `NOT ${ownedReleaseGroupCondition("calendar.release_group_mbid")}`,
-  ];
-  const parameters: (string | number)[] = [fromDate];
-  if (toDate) {
+export function getReleaseCalendarEntries(options: {
+  from: string;
+  to: string | null;
+  limit: number;
+  artistIds?: unknown[];
+  soonestFirst?: boolean;
+  includeOwned: boolean;
+}) {
+  const { from, to, limit } = options;
+  const conditions = ["calendar.present = 1", "calendar.release_date >= ?"];
+  if (!options.includeOwned) conditions.push(`${ownedAlbum} IS NULL`);
+  const parameters: (string | number)[] = [from];
+  if (to) {
     conditions.push("calendar.release_date <= ?");
-    parameters.push(toDate);
+    parameters.push(to);
   }
   const normalizedArtistIds = normalizeCalendarArtistIds(options.artistIds);
   if (normalizedArtistIds) {
@@ -210,9 +206,7 @@ export function getReleaseCalendarEntries(
     conditions.push("calendar.artist_id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))");
     parameters.push(JSON.stringify(normalizedArtistIds));
   }
-  parameters.push(
-    Math.min(1000, Math.max(1, Number.parseInt(String(options.limit ?? 100), 10) || 100)),
-  );
+  parameters.push(Math.min(1000, limit));
   const order = options.soonestFirst ? "ASC" : "DESC";
 
   const rows = db
@@ -238,7 +232,7 @@ export function getReleaseCalendarEntries(
         calendar.artist_id,
         album.id AS album_id
       FROM calendar_page AS calendar
-      LEFT JOIN library_albums AS album ON album.id = (
+      LEFT JOIN library_albums AS album ON album.id = COALESCE(${options.includeOwned ? ownedAlbum : "NULL"}, (
         SELECT candidate.id
         FROM library_albums AS candidate
         WHERE candidate.artist_id = calendar.artist_id
@@ -248,7 +242,7 @@ export function getReleaseCalendarEntries(
           )
         ORDER BY candidate.id
         LIMIT 1
-      )
+      ))
     )
     SELECT
       calendar.*,
@@ -297,7 +291,8 @@ export function getReleaseCalendarEntries(
       albumType: row.release_type || null,
       secondaryTypes: parseStringList(row.secondary_types_json),
       releaseStatuses: parseStringList(row.release_statuses_json),
-      available: false,
+      available: availableTrackCount > 0,
+      libraryAlbumId: availableTrackCount > 0 ? row.album_id : undefined,
       requested: row.requested === 1,
       trackCount,
       availableTrackCount,
@@ -305,7 +300,7 @@ export function getReleaseCalendarEntries(
         trackCount,
         trackFileCount: availableTrackCount,
         sizeOnDisk: Number(row.size_on_disk || 0),
-        percentOfTracks: 0,
+        percentOfTracks: trackCount ? (availableTrackCount / trackCount) * 100 : 0,
       },
     };
   });

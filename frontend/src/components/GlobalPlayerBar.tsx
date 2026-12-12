@@ -13,6 +13,7 @@ import { Link, useLocation } from "react-router";
 import { albumPath } from "../../../lib/albumPath.ts";
 import { albumTrackArtist } from "../../../lib/artistCredit.ts";
 import {
+  CornerUpLeft,
   ChevronDown,
   ChevronLeft,
   Download,
@@ -61,6 +62,7 @@ import { useNowPlayingTitle } from "../hooks/useDocumentTitle";
 import { useLibraryShareAction, useShareAction } from "../hooks/useShareAction.ts";
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import ArtworkImage from "./ArtworkImage";
+import { formatPlaybackTime } from "../utils/playbackTime";
 import PreviewChip from "./PreviewChip";
 import { DotLoader } from "./DotLoader";
 import { useActiveDownloads } from "../hooks/useActiveDownloads";
@@ -458,6 +460,23 @@ function buildTrackMeta(currentTrack: QueueTrack) {
   };
 }
 
+function ResumeTrackButton() {
+  const { preview } = useAudioQueue();
+  if (!preview?.interrupted) return null;
+  const { track, position } = preview.interrupted;
+  return (
+    <button type="button" className="global-player__resume" onClick={preview.end}>
+      <CornerUpLeft aria-hidden="true" />
+      <span>
+        Resume
+        <small>
+          <span>{track.title}</span> · {formatPlaybackTime(position)}
+        </small>
+      </span>
+    </button>
+  );
+}
+
 function MiniPlayerBar({
   currentTrack,
   artistLabel,
@@ -486,13 +505,14 @@ function MiniPlayerBar({
   onPlayNext: () => void;
 }) {
   const { controlledDevice } = useAudioConnect();
+  const { preview } = useAudioQueue();
+  const canResume = preview?.interrupted;
   const playing = isPlaying || isStarting;
   const PlayPauseIcon = playing ? Pause : Play;
-  let subtitle = [currentTrack.isPreview ? "Preview" : "", artistLabel, albumLabel]
+  const subtitle = [currentTrack.isPreview ? "Preview" : "", artistLabel, albumLabel]
     .filter(Boolean)
     .join(" · ");
-  if (playbackError) subtitle = playbackError;
-  else if (controlledDevice) subtitle = `Controlling ${controlledDevice.name}`;
+  const remote = controlledDevice && !playbackError;
   return (
     <div className="global-player__mini">
       <PlayerMiniProgress />
@@ -508,30 +528,34 @@ function MiniPlayerBar({
         <span className="global-player__mini-copy">
           <span className="global-player__title">{currentTrack.title}</span>
           <span
-            className={`global-player__subtitle${!playbackError && controlledDevice ? " global-player__subtitle--remote" : ""}`}
+            className={`global-player__subtitle${remote ? " global-player__subtitle--remote" : ""}`}
           >
-            {subtitle}
+            {remote ? `Controlling ${controlledDevice.name}` : playbackError || subtitle}
           </span>
         </span>
       </button>
-      <PlayerDevicesButton className="global-player__mini-control" />
+      {!canResume && <PlayerDevicesButton className="global-player__mini-control" />}
       <button
         type="button"
         className="global-player__mini-control"
         onClick={onTogglePlayPause}
-        aria-busy={isLoading || undefined}
+        aria-busy={isLoading}
         aria-label={playing ? "Pause" : "Play"}
       >
         <PlayPauseIcon aria-hidden="true" />
       </button>
-      <button
-        type="button"
-        className="global-player__mini-control"
-        onClick={onPlayNext}
-        aria-label="Next track"
-      >
-        <SkipForward aria-hidden="true" />
-      </button>
+      {canResume ? (
+        <ResumeTrackButton />
+      ) : (
+        <button
+          type="button"
+          className="global-player__mini-control"
+          onClick={onPlayNext}
+          aria-label="Next track"
+        >
+          <SkipForward aria-hidden="true" />
+        </button>
+      )}
     </div>
   );
 }
@@ -925,6 +949,7 @@ function NowPlayingSheet({
 }) {
   const { controlledDevice } = useAudioConnect();
   const { canSetVolume } = useAudioVolume();
+  const { preview } = useAudioQueue();
   return (
     <MobilePlayerSheet
       sheetPresence={sheetPresence}
@@ -956,7 +981,7 @@ function NowPlayingSheet({
               ...playerMenuItems,
               {
                 id: "stop",
-                label: "Stop and clear queue",
+                label: preview?.active ? "Stop preview" : "Stop and clear queue",
                 icon: Stop,
                 danger: true,
                 separatorBefore: true,
@@ -1191,11 +1216,12 @@ function DesktopPlayerControls({
   onToggleRepeat: () => void;
 }) {
   const playPauseLabel = isPlaying || isStarting ? "Pause" : "Play";
+  const { preview } = useAudioQueue();
   return (
     <div className="global-player__controls">
       <TooltipButton
         tooltipPlacement="top"
-        label="Stop and clear queue"
+        label={preview?.active ? "Stop preview" : "Stop and clear queue"}
         onClick={onStop}
         className="btn btn-secondary btn-sm btn-icon global-player__control global-player__stop"
       >
@@ -1345,6 +1371,7 @@ function DesktopPlayerBar({
       </div>
 
       <div className="global-player__side">
+        <ResumeTrackButton />
         <PlayerDevicesButton className="btn btn-ghost btn-icon btn-xs" showControllingLabel />
         <LibraryItemMenu
           label={currentTrack.title || "Track"}
@@ -1637,6 +1664,7 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
   useNowPlayingTitle(resolveNowPlayingTitle(isActive, currentTrack, isPlaying, isStarting));
 
   const stop = () => {
+    if (audio.preview?.active) return audio.preview.end();
     const undo = audio.clearQueue();
     addToast(
       { message: "Queue cleared", action: { label: "Undo", onClick: undo }, duration: 8000 },

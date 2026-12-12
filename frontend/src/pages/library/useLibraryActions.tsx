@@ -69,7 +69,7 @@ import {
   type MonitoringResult,
   type CustomArtworkResult,
 } from "../../utils/api/endpoints/library.ts";
-import { buildAuthenticatedApiUrl } from "../../utils/api/core.ts";
+import { buildPlayableLibraryTrack, fetchAlbumTracks } from "./albumPlayback.ts";
 import {
   type LibraryAlbum,
   type LibraryArtist,
@@ -187,12 +187,6 @@ const trackArtistMbid = (
   artist: LibraryArtist | null | undefined,
 ) => resolveTrackArtistIdentity(track, album, artist).artistMbid;
 
-const trackLibraryArtistId = (
-  track: LibraryTrack,
-  album: LibraryAlbum | null | undefined,
-  artist: LibraryArtist | null | undefined,
-) => resolveTrackArtistIdentity(track, album, artist).libraryArtistId;
-
 const hasAurralTrackFile = (track: LibraryTrack) =>
   track.files.some((file) => file.source === "aurral");
 
@@ -301,67 +295,6 @@ function formatTrackDownloadMessage(
   return `Added ${trackName} to your library`;
 }
 
-function resolveLibraryStreamUrl(
-  file: ReturnType<typeof firstAvailableFile>,
-  album: LibraryAlbum | null | undefined,
-  trackId: string | number,
-) {
-  if (file?.previewUrl) return file.previewUrl;
-  if (!file || !album) return "";
-  return buildAuthenticatedApiUrl(
-    `/library/stream/${encodeURIComponent(album.id)}/${encodeURIComponent(trackId)}`,
-  );
-}
-
-function buildPlayableTrackIdentity(
-  track: LibraryPageTrack,
-  album: LibraryAlbum | null | undefined,
-  artist: LibraryArtist | null | undefined,
-  file: ReturnType<typeof firstAvailableFile>,
-) {
-  const hasStreamRef = Boolean(file && album);
-  return {
-    artistMbid: trackArtistMbid(track, album, artist),
-    albumMbid: album?.releaseGroupMbid || album?.mbid || null,
-    trackMbid: track.mbid || null,
-    libraryTrackId: hasStreamRef ? track.id : null,
-    libraryAlbumId: hasStreamRef && album ? album.id : null,
-    libraryArtistId: trackLibraryArtistId(track, album, artist),
-  };
-}
-
-function resolvePlayableDisplayMeta(
-  track: LibraryPageTrack,
-  album: LibraryAlbum | null | undefined,
-  artist: LibraryArtist | null | undefined,
-) {
-  return {
-    artist: track.artistName || artist?.name || "Unknown Artist",
-    album: album?.title || track.albumName || "Unknown Album",
-    artwork: track.artworkUrl || album?.coverUrl || "",
-    artworkSource: track.artworkUrl ? "track" : "album",
-  };
-}
-
-function buildPlayableLibraryTrack(
-  track: LibraryPageTrack,
-  album: LibraryAlbum | null | undefined,
-  artist: LibraryArtist | null | undefined,
-) {
-  const file = firstAvailableFile(track, album?.id);
-  return {
-    id: track.id,
-    title: track.title,
-    ...resolvePlayableDisplayMeta(track, album, artist),
-    src: resolveLibraryStreamUrl(file, album, track.id),
-    streamFormat: file?.format || null,
-    quality: file?.quality || null,
-    ...buildPlayableTrackIdentity(track, album, artist, file),
-    durationMs: Number(track.durationMs || file?.durationMs || 0) || null,
-    recordHistory: true,
-  };
-}
-
 function applyFavoriteSetChange(current: Set<string>, ids: string[], starred: boolean) {
   const next = new Set(current);
   for (const favorite of ids) {
@@ -458,8 +391,6 @@ function buildLibraryShareInput(
 type LibraryData = LibraryViewLibrary;
 
 type LibraryViewQueryKey = ReturnType<typeof libraryViewQueryOptions>["queryKey"];
-
-const pageSize = LIBRARY_PAGE_SIZE;
 
 type PlaylistTrackPayload = ReturnType<typeof buildStaticPlaylistTrackPayload>;
 
@@ -594,38 +525,7 @@ export function useLibraryActions({
   const loadAlbumTracks = useCallback(
     async (album: LibraryAlbum | null | undefined) => {
       if (!album?.id) return [];
-      const releaseGroupMbid = album.releaseGroupMbid || null;
-      const result = await queryClient.fetchQuery({
-        queryKey: queryKeys.libraryAlbumTracks(String(album.id), releaseGroupMbid),
-        queryFn: async ({ signal }) => {
-          const pages = [];
-          for (let number = 1; ; number += 1) {
-            const page = await getLibraryPage(
-              {
-                kind: "tracks",
-                albumId: album.id,
-                page: number,
-                pageSize,
-                availableOnly: false,
-              },
-              { signal },
-            );
-            pages.push(page);
-            if (!page.hasMore || !page.tracks.length) break;
-          }
-          return {
-            tracks: pages.flatMap((page) => (Array.isArray(page.tracks) ? page.tracks : [])),
-            page: {
-              ...pages[0],
-              artists: pages.flatMap((page) => page.artists),
-              albums: pages.flatMap((page) => page.albums),
-            },
-          };
-        },
-        staleTime: 5 * 60 * 1000,
-      });
-      const tracks = result.tracks;
-      const page = result.page;
+      const { tracks, page } = await fetchAlbumTracks(album.id, album.releaseGroupMbid);
       setLibrary((current) => mergeAlbumTrackPageIntoLibrary(current, page, album.id, tracks));
       return tracks;
     },
@@ -1274,6 +1174,55 @@ export function useLibraryActions({
       await startServerLibraryQueue(spec, rawOptions.label, tracks, playableStart, shuffle);
     },
     [buildPlayableTrack, isPreviewLibrary, playTracks, startServerLibraryQueue],
+  );
+
+  const loadArtistTracks = useCallback(
+    async (artist: LibraryArtist) => {
+      if (isPreviewLibrary) {
+        return {
+          tracks: library.albums
+            .filter((album) => String(album.artistId) === String(artist.id))
+            .flatMap(getAlbumTracks),
+          lookup: null,
+        };
+      }
+      const pages = [];
+      for (let page = 1; ; page += 1) {
+        const result = await getLibraryPage({
+          kind: "tracks",
+          artistId: artist.id,
+          page,
+          pageSize: LIBRARY_PAGE_SIZE,
+          availableOnly: true,
+        });
+        pages.push(result);
+        if (!result.hasMore) break;
+      }
+      const lookup = lookupWithPages(pages);
+      const position = (track: LibraryTrack) => {
+        const album = getAlbumForTrack(track, lookup.albumsById);
+        const relation = track.albums.find((entry) => String(entry.albumId) === String(album?.id));
+        return {
+          released: album?.releaseDate || "",
+          album: album?.title || "",
+          disc: Number(relation?.discNumber || 0),
+          number: Number(relation?.trackNumber || 0),
+        };
+      };
+      const tracks = pages
+        .flatMap((page) => (Array.isArray(page.tracks) ? page.tracks : []))
+        .map((track) => ({ track, position: position(track) }))
+        .sort(
+          (left, right) =>
+            left.position.released.localeCompare(right.position.released) ||
+            left.position.album.localeCompare(right.position.album) ||
+            left.position.disc - right.position.disc ||
+            left.position.number - right.position.number,
+        )
+        .map(({ track }) => track);
+      return { tracks, lookup };
+    },
+    [getAlbumForTrack, getAlbumTracks, isPreviewLibrary, library.albums, lookupWithPages],
   );
 
   const loadAlbumCollection = useCallback(
@@ -2409,6 +2358,7 @@ export function useLibraryActions({
     playTracks,
     playLibraryQueue,
     loadAlbumCollection,
+    loadArtistTracks,
     playCollection,
     pendingFavorite,
     toggleFavorite,

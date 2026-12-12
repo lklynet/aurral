@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
-import { ArrowDown, ArrowUp, Check, Pause, Play, Plus } from "../components/icons";
+import { ArrowDown, ArrowUp, Check, Pause, Play, Plus, SoundWave } from "../components/icons";
 import ArtworkImage from "../components/ArtworkImage";
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import { DiscoverRail } from "../components/DiscoverRail";
@@ -21,13 +21,10 @@ import { trendingChartsQueryOptions } from "../queryOptions.ts";
 import { discoveryClient } from "../utils/api/clients/discovery.ts";
 import { normalizePlaylistQueueTrack } from "../utils/audioQueue.ts";
 import { queueTrackOverrides, shouldShowAddToLibrary } from "../utils/trackAvailability.ts";
-import { formatRelativeTime } from "../utils/dateTime.ts";
-import { DiscoverPlaylistSection } from "./DiscoverPlaylistSection";
 import { browsePlaylistPath } from "../navigation/playlistPaths.ts";
 import { mapPreviewTracks } from "./deezerPreviewTracks.ts";
 import { getApiErrorMessage } from "../utils/api/errors.ts";
 import { TrendingArtistsRail } from "./TrendingArtistsRail";
-import { usePlaylistShelf } from "./usePlaylistShelf";
 import { useTrackSaveActions } from "../hooks/useTrackSaveActions";
 import { artworkHoverTint } from "../utils/artworkHoverTint.ts";
 import "./TrendingPage.css";
@@ -41,14 +38,14 @@ import {
 type TrendingCharts = InferResponseType<typeof discoveryClient.trending.$get, 200>;
 type Songs = NonNullable<TrendingCharts["songs"]>;
 type Spotlight = NonNullable<Songs["spotlight"]>;
-type GenreShare = NonNullable<TrendingCharts["genreShare"]>;
 
 const SONG_GRID_END = 10;
 
-function playVerb(playing: boolean, isPreview?: boolean) {
-  if (playing) return "Pause";
-  return isPreview ? "Preview" : "Play";
+function playbackAction(playing: boolean, isPreview: boolean) {
+  if (playing) return { Icon: Pause, label: "Pause" };
+  return isPreview ? { Icon: SoundWave, label: "Preview" } : { Icon: Play, label: "Play" };
 }
+
 const SPARK_WIDTH = 220;
 const SPARK_HEIGHT = 56;
 const SPARK_PAD = 6;
@@ -131,7 +128,8 @@ function RankSparkline({ ranks }: { ranks: Spotlight["ranks"] }) {
   );
 }
 
-function GenreBars({ share }: { share: GenreShare }) {
+function GenreBars({ share }: { share: TrendingCharts["genreShare"] }) {
+  if (!share?.genres.length) return null;
   const top = share.genres[0]?.count || 1;
   return (
     <section className="trending-genres" aria-labelledby="trending-genres-title">
@@ -175,12 +173,6 @@ function TrendingSkeleton() {
 
 type PreviewTracks = ReturnType<typeof mapPreviewTracks>;
 
-function resolveTrendingStatus(pendingRegion: string | null | undefined, updated: string | null) {
-  if (pendingRegion) return "updating";
-  if (updated) return `updated ${updated}`;
-  return null;
-}
-
 function TrendingSpotlightSection({
   lead,
   leadTrack,
@@ -198,6 +190,7 @@ function TrendingSpotlightSection({
   trackSaveActions: ReturnType<typeof useTrackSaveActions>;
   onPlayLead: () => void;
 }) {
+  const { Icon, label } = playbackAction(leadPlaying, leadTrack.isPreview);
   const leadAlbumPath = resolveAlbumPath({
     artistName: lead.artistName,
     albumName: lead.albumName,
@@ -246,8 +239,8 @@ function TrendingSpotlightSection({
             onClick={onPlayLead}
             disabled={!leadTrack.streamUrl}
           >
-            {leadPlaying ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
-            {playVerb(leadPlaying, leadTrack.isPreview)}
+            <Icon aria-hidden="true" />
+            {label}
           </button>
           {shouldShowAddToLibrary(leadTrack, trackSaveActions.onAddTrackToLibrary) ? (
             <button
@@ -296,7 +289,7 @@ function TrendingSavePlaylistAction({
     return (
       <RouteLink
         to={playlistPath(libraryPlaylistId)}
-        className="section-show-all trending-section__saved"
+        className="section-show-all trending-section__save"
       >
         <Check aria-hidden="true" />
         Saved as playlist
@@ -306,7 +299,7 @@ function TrendingSavePlaylistAction({
   return (
     <button
       type="button"
-      className="btn btn-ghost btn-sm"
+      className="section-show-all trending-section__save"
       onClick={onSavePlaylist}
       disabled={savingPlaylist}
     >
@@ -357,33 +350,35 @@ function TrendingTopSongsSection({
           </RouteLink>
         </div>
       </div>
-      <ol className="trending-songs">
+      <ol className="trending-songs" start={2}>
         {songs.items.slice(1, SONG_GRID_END).map((song, offset) => {
           const index = offset + 1;
-          const playing = isTrackPlaying(index);
+          const track = tracks[index];
+          if (!track) return null;
+          const { Icon, label } = playbackAction(isTrackPlaying(index), track.isPreview);
           return (
             <li key={song.key}>
               <button
                 type="button"
-                className={`trending-song${currentId === tracks[index]?.id ? " is-current" : ""}`}
+                className={`trending-song${currentId === track.id ? " is-current" : ""}`}
                 onClick={() => onPlayFrom(index)}
-                disabled={!tracks[index]?.streamUrl}
-                aria-label={`${playVerb(playing, tracks[index]?.isPreview)} ${song.trackName} by ${song.artistName}`}
+                disabled={!track.streamUrl}
+                aria-label={`${label} ${song.trackName} by ${song.artistName}`}
               >
                 <span className="trending-song__rank">{song.position}</span>
                 <span className="trending-song__art">
                   {song.artworkUrl ? (
                     <ArtworkImage src={song.artworkUrl} alt="" loading="lazy" />
                   ) : null}
-                  <span className="trending-song__play">
-                    {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
-                  </span>
                 </span>
                 <span className="trending-song__text">
                   <span className="trending-song__title">{song.trackName}</span>
                   <span className="trending-song__artist">{song.artistName}</span>
                 </span>
                 <Movement value={song.movement} />
+                {track.streamUrl ? (
+                  <Icon className="trending-song__play" aria-hidden="true" />
+                ) : null}
               </button>
             </li>
           );
@@ -485,46 +480,33 @@ function TrendingGenreChartsRail({ genres }: { genres: TrendingCharts["genres"] 
 }
 
 function TrendingHeader({
-  canPickRegion,
-  regionChoice,
+  data,
   pendingRegion,
-  region,
-  status,
-  isPendingRegion,
   onSelectRegion,
 }: {
-  canPickRegion: boolean;
-  regionChoice: TrendingRegionChoice;
-  pendingRegion: string | null | undefined;
-  region: string | null;
-  status: string | null;
-  isPendingRegion: boolean;
-  onSelectRegion: (choice: TrendingRegionChoice) => void;
+  data: TrendingCharts | undefined;
+  pendingRegion?: TrendingRegionChoice;
+  onSelectRegion?: (choice: TrendingRegionChoice) => void;
 }) {
+  const region = regionName(data?.region ?? null);
+  const pendingLabel = REGION_OPTIONS.find((option) => option.value === pendingRegion)?.label;
   return (
     <header className="trending-page__header">
       <h1 className="page-title">Trending</h1>
-      {canPickRegion || region || status ? (
-        <p className="trending-page__meta">
-          {canPickRegion ? (
-            <Select
-              className="trending-page__region"
-              aria-label="Chart country"
-              value={regionChoice}
-              options={REGION_OPTIONS}
-              triggerLabel={pendingRegion ?? region ?? "Automatic"}
-              onChange={(choice) => {
-                if (!isPendingRegion) onSelectRegion(choice);
-              }}
-              searchable
-            />
-          ) : (
-            region
-          )}
-          {(canPickRegion || region) && status ? " · " : null}
-          {status}
-        </p>
-      ) : null}
+      {onSelectRegion ? (
+        <Select
+          className="trending-page__region"
+          aria-label="Chart country"
+          value={data?.regionChoice ?? "auto"}
+          options={REGION_OPTIONS}
+          triggerLabel={pendingLabel ?? region ?? "Automatic"}
+          disabled={Boolean(pendingRegion)}
+          onChange={onSelectRegion}
+          searchable
+        />
+      ) : (
+        region && <span className="trending-page__region">{region}</span>
+      )}
     </header>
   );
 }
@@ -553,35 +535,11 @@ function TrendingUnavailableState({
   );
 }
 
-function TrendingGenreSharePair({
-  genreShare,
-  popularPlaylists,
-}: {
-  genreShare: TrendingCharts["genreShare"];
-  popularPlaylists: NonNullable<
-    ReturnType<typeof usePlaylistShelf>["data"]
-  >["categories"][number]["playlists"];
-}) {
-  const hasGenreShare = Boolean(genreShare?.genres.length);
-  if (!hasGenreShare && popularPlaylists.length === 0) return null;
-  return (
-    <div className="trending-pair">
-      {hasGenreShare && genreShare ? <GenreBars share={genreShare} /> : null}
-      <DiscoverPlaylistSection
-        title="Popular playlists"
-        playlists={popularPlaylists}
-        viewAllTo="/discover/playlists"
-      />
-    </div>
-  );
-}
-
 function TrendingChartsBody({
   data,
   error,
   isPending,
   isFetching,
-  hasCharts,
   songs,
   tracks,
   leadArtwork,
@@ -592,14 +550,12 @@ function TrendingChartsBody({
   savingPlaylist,
   savePlaylist,
   trackSaveActions,
-  popularPlaylists,
   onRetry,
 }: {
   data: TrendingCharts | undefined;
   error: Error | null;
   isPending: boolean;
   isFetching: boolean;
-  hasCharts: boolean;
   songs: Songs | null;
   tracks: PreviewTracks;
   leadArtwork: string | null | undefined;
@@ -610,13 +566,10 @@ function TrendingChartsBody({
   savingPlaylist: boolean;
   savePlaylist: () => void;
   trackSaveActions: ReturnType<typeof useTrackSaveActions>;
-  popularPlaylists: NonNullable<
-    ReturnType<typeof usePlaylistShelf>["data"]
-  >["categories"][number]["playlists"];
   onRetry: () => void;
 }) {
   if (isPending) return <TrendingSkeleton />;
-  if (error || !hasCharts || !data) {
+  if (error || !data || !hasAnyTrendingCharts(data)) {
     return <TrendingUnavailableState error={error} isFetching={isFetching} onRetry={onRetry} />;
   }
   const lead = songs?.items.at(0);
@@ -650,7 +603,7 @@ function TrendingChartsBody({
       {data.albums ? <TrendingAlbumsRail albums={data.albums} /> : null}
       {data.artists ? <TrendingArtistsRail title="Top artists" artists={data.artists} /> : null}
       <TrendingGenreChartsRail genres={data.genres} />
-      <TrendingGenreSharePair genreShare={data.genreShare} popularPlaylists={popularPlaylists} />
+      <GenreBars share={data.genreShare} />
     </>
   );
 }
@@ -735,45 +688,13 @@ function useSaveTrendingPlaylist({
   return { savingPlaylist, savePlaylist };
 }
 
-function hasAnyTrendingCharts(data: TrendingCharts | undefined) {
-  if (!data) return false;
-  return Boolean(data.songs || data.albums || data.artists || data.genres.length > 0);
-}
-
-function resolvePendingRegionLabel(
-  isPendingRegion: boolean,
-  pendingRegionChoice: TrendingRegionChoice | undefined,
-) {
-  if (!isPendingRegion) return null;
-  return REGION_OPTIONS.find((option) => option.value === pendingRegionChoice)?.label ?? null;
-}
-
 function resolveLeadArtwork(songs: Songs | null) {
   const lead = songs?.items.at(0);
   return lead?.largeArtworkUrl || lead?.artworkUrl;
 }
 
-function resolveTrendingMeta({
-  data,
-  isPendingRegion,
-  pendingRegionChoice,
-  shelf,
-}: {
-  data: TrendingCharts | undefined;
-  isPendingRegion: boolean;
-  pendingRegionChoice: TrendingRegionChoice | undefined;
-  shelf: ReturnType<typeof usePlaylistShelf>["data"];
-}) {
-  const songs = data?.songs ?? null;
-  const leadArtwork = resolveLeadArtwork(songs);
-  const region = regionName(data?.region ?? null);
-  const updated = data?.updatedAt ? formatRelativeTime(new Date(data.updatedAt)) : null;
-  const pendingRegion = resolvePendingRegionLabel(isPendingRegion, pendingRegionChoice);
-  const status = resolveTrendingStatus(pendingRegion, updated);
-  const popularPlaylists =
-    shelf?.categories.find((category) => category.id === "genre-0")?.playlists ?? [];
-  const hasCharts = hasAnyTrendingCharts(data);
-  return { songs, leadArtwork, region, pendingRegion, status, popularPlaylists, hasCharts };
+function hasAnyTrendingCharts(data: TrendingCharts) {
+  return Boolean(data.songs || data.albums || data.artists || data.genres.length > 0);
 }
 
 export default function TrendingPage() {
@@ -782,7 +703,6 @@ export default function TrendingPage() {
   const { showError } = useToast();
   const chartsQuery = trendingChartsQueryOptions(user?.id);
   const { data, error, isPending, isFetching, refetch } = useQuery(chartsQuery);
-  const { data: shelf } = usePlaylistShelf("featured");
   const trackSaveActions = useTrackSaveActions();
   const regionMutation = useMutation({
     mutationFn: (region: TrendingRegionChoice) =>
@@ -794,13 +714,8 @@ export default function TrendingPage() {
     },
   });
 
-  const { songs, leadArtwork, region, pendingRegion, status, popularPlaylists, hasCharts } =
-    resolveTrendingMeta({
-      data,
-      isPendingRegion: regionMutation.isPending,
-      pendingRegionChoice: regionMutation.variables,
-      shelf,
-    });
+  const songs = data?.songs ?? null;
+  const leadArtwork = resolveLeadArtwork(songs);
   const tint = useCollectionTint(leadArtwork);
   const { tracks, currentId, isTrackPlaying, playFrom } = useTrendingPlayback(songs);
   const { savingPlaylist, savePlaylist } = useSaveTrendingPlaylist({
@@ -812,20 +727,15 @@ export default function TrendingPage() {
   return (
     <div className="trending-page" style={tint ? { "--collection-tint": tint } : undefined}>
       <TrendingHeader
-        canPickRegion={user?.role === "admin"}
-        regionChoice={data?.regionChoice ?? "auto"}
-        pendingRegion={pendingRegion}
-        region={region}
-        status={status}
-        isPendingRegion={regionMutation.isPending}
-        onSelectRegion={(choice) => regionMutation.mutate(choice)}
+        data={data}
+        pendingRegion={regionMutation.isPending ? regionMutation.variables : undefined}
+        onSelectRegion={user?.role === "admin" ? regionMutation.mutate : undefined}
       />
       <TrendingChartsBody
         data={data}
         error={error}
         isPending={isPending}
         isFetching={isFetching}
-        hasCharts={hasCharts}
         songs={songs}
         tracks={tracks}
         leadArtwork={leadArtwork}
@@ -836,7 +746,6 @@ export default function TrendingPage() {
         savingPlaylist={savingPlaylist}
         savePlaylist={() => void savePlaylist()}
         trackSaveActions={trackSaveActions}
-        popularPlaylists={popularPlaylists}
         onRetry={() => void refetch()}
       />
     </div>

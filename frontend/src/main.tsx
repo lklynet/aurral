@@ -11,7 +11,6 @@ import { getBrowserStorage } from "./utils/browserCapabilities.ts";
 import { prefetchRoute, prefetchRouteModule } from "./navigation/routePrefetch.ts";
 import {
   getBootBootstrapPromise,
-  getBootDiscoverHomePromise,
   getBootLibraryHomePromise,
   getBootResponsePromises,
 } from "./utils/bootPrefetch.ts";
@@ -54,13 +53,11 @@ if (!window.location.pathname.endsWith("/oauth.html")) {
   const routeModuleReady = prefetchRouteModule(routePath);
   const bootstrapReady = getBootBootstrapPromise();
   const libraryHomeReady = getBootLibraryHomePromise(bootSource);
-  const discoverHomeReady = getBootDiscoverHomePromise();
   const routeResponsesReady = getBootResponsePromises();
   void waitBriefly([
     routeModuleReady,
     bootstrapReady,
     libraryHomeReady,
-    discoverHomeReady,
     ...routeResponsesReady,
   ]).then(() => {
     prefetchCurrentRoute().catch(() => {});

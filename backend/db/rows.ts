@@ -746,6 +746,7 @@ export interface SubsonicStarsRow {
   entity_kind: string;
   entity_key: string;
   created_at: number;
+  catalog_json: string | null;
 }
 
 export interface TrendingChartDaysRow {

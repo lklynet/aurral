@@ -1,21 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../contexts/AuthContext";
 import { useArtistTasteFeedback } from "../hooks/useArtistTasteFeedback";
 import { useDiscoveryStatus } from "../hooks/useDiscoveryStatus";
-import { queryClient, queryKeys } from "../queryClient.ts";
+import { queryClient } from "../queryClient.ts";
 import { discoveryQueryOptions } from "../queryOptions.ts";
-import { isSameArtist } from "../../../lib/artistMatch.ts";
-import type { ArtistFeedbackSource } from "../utils/artistTaste.ts";
-import {
-  readStoredDiscoveryData,
-  writeStoredDiscoveryData,
-  type DiscoverArtist,
-  type DiscoverData,
-} from "../utils/discoverUtils";
-import { getApiErrorText } from "../utils/api/errors.ts";
+import { hiddenArtistKeys } from "../../../lib/discoveryFeedback.ts";
 
-type SubmitFeedback = ReturnType<typeof useArtistTasteFeedback>["submitFeedback"];
+import { readStoredDiscoveryData, writeStoredDiscoveryData } from "../utils/discoverUtils";
+import { getApiErrorText } from "../utils/api/errors.ts";
 
 export function useDiscoveryRecommendations() {
   const { user } = useAuth();
@@ -24,15 +17,12 @@ export function useDiscoveryRecommendations() {
   const discoveryQuery = useQuery({ ...options, initialData, initialDataUpdatedAt: 0 });
   const data = discoveryQuery.data || null;
   const { queryKey } = options;
-  const setData = useCallback(
-    (updater: (current: DiscoverData) => DiscoverData) => {
-      queryClient.setQueryData<DiscoverData>(queryKeys.discovery(user?.id), (current) =>
-        current ? updater(current) : current,
-      );
-    },
-    [user?.id],
-  );
-  const { lookup: artistFeedbackLookup, submitFeedback } = useArtistTasteFeedback();
+  const {
+    lookup: artistFeedbackLookup,
+    submitFeedback: handleDiscoveryFeedback,
+    feedbackList,
+  } = useArtistTasteFeedback();
+  const hidden = useMemo(() => hiddenArtistKeys(feedbackList), [feedbackList]);
   const { status: discoveryStatus } = useDiscoveryStatus();
   const previousDiscoveryStatusRef = useRef<typeof discoveryStatus>(null);
 
@@ -54,52 +44,9 @@ export function useDiscoveryRecommendations() {
     ? getApiErrorText(discoveryQuery.error, "message") || "Failed to load discovery data"
     : null;
 
-  const handleDiscoveryFeedback = useCallback(
-    async (
-      artist: ArtistFeedbackSource,
-      action: Parameters<SubmitFeedback>[1],
-      options: Parameters<SubmitFeedback>[2] = {},
-    ) => {
-      if (action !== "block_artist" || options.isSelected) {
-        return submitFeedback(artist, action, options);
-      }
-      const hidden: Partial<
-        Record<"recommendations" | "globalTop", { candidate: DiscoverArtist; index: number }[]>
-      > = {};
-      setData((current) => {
-        const next = { ...current };
-        for (const key of ["recommendations", "globalTop"] as const) {
-          const list = current[key];
-          hidden[key] = list
-            .map((candidate, index) => ({ candidate, index }))
-            .filter(({ candidate }) => isSameArtist(candidate, artist));
-          next[key] = list.filter((candidate) => !isSameArtist(candidate, artist));
-        }
-        return next;
-      });
-      const restoreCards = () =>
-        setData((current) => {
-          const next = { ...current };
-          for (const key of ["recommendations", "globalTop"] as const) {
-            const entries = hidden[key];
-            if (!entries) continue;
-            const list = [...current[key]];
-            for (const { candidate, index } of entries) {
-              if (!list.some((existing) => isSameArtist(existing, candidate))) {
-                list.splice(Math.min(index, list.length), 0, candidate);
-              }
-            }
-            next[key] = list;
-          }
-          return next;
-        });
-      return submitFeedback(artist, action, { ...options, onRevert: restoreCards });
-    },
-    [setData, submitFeedback],
-  );
-
   return {
     data,
+    hidden,
     error,
     isPending: discoveryQuery.isPending,
     isFetching: discoveryQuery.isFetching,

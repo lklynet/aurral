@@ -1,16 +1,22 @@
+import { hiddenArtistKeys } from "../../../lib/discoveryFeedback.ts";
+import {
+  getArtistByMbid,
+  getCachedArtistsByMbid,
+  isMetadataNotFoundError,
+} from "../providers/metadataProvider.ts";
+import { similarScoreToMatch } from "../providers/metadataMappers.ts";
 import { dbOps } from "../../db/helpers/index.ts";
 import { MUSIC_DATA_SOURCE } from "../musicDataSource/index.ts";
 import { DISCOVERY_REFRESH_MS, getDiscoveryMode } from "./helpers.ts";
-import {
-  getBlockedArtistKeys,
-  getDiscoveryFeedback,
-  type DiscoveryFeedbackEntry,
-} from "./feedback.ts";
+import { getDiscoveryFeedback, type DiscoveryFeedbackEntry } from "./feedback.ts";
 import { getBlockedTagKeys, hasBlockedTag, withoutBlockedTags } from "./blockedTags.ts";
 import { getDiscoveryCache, getDiscoveryRefreshState } from "./persistence.ts";
 import { getUserDiscoveryNamespace, requestUserDiscoveryRefresh } from "./userRefreshRequests.ts";
 import {
   serveRecommendations,
+  addRecommendationCandidate,
+  finalizeRecommendationAccumulator,
+  type RecommendationAccumulator,
   STARTER_SEED_SOURCE,
   withArtistRouteId,
   type DiscoveryRecommendation,
@@ -163,7 +169,7 @@ function buildUserDiscoveryMetadata(
   };
 }
 
-export function getUserDiscovery(userId: number | null, limit = 50, offset = 0) {
+function discoveryContext(userId: number | null) {
   const globalCache = getDiscoveryCache();
   const namespace = userId != null ? getUserDiscoveryNamespace(userId) : null;
   const userCache = namespace ? dbOps.getDiscoveryCache(namespace) : null;
@@ -175,7 +181,7 @@ export function getUserDiscovery(userId: number | null, limit = 50, offset = 0) 
 
   const feedbackUserId = userId ?? "global";
   const feedback = getDiscoveryFeedback(feedbackUserId);
-  const blockedKeys = getBlockedArtistKeys(feedbackUserId, feedback);
+  const blockedKeys = hiddenArtistKeys(feedback);
   const blockedTags = getBlockedTagKeys(userId);
   const library = getLibraryArtistKeys();
   const discoveryMode = getDiscoveryMode(userId);
@@ -184,6 +190,71 @@ export function getUserDiscovery(userId: number | null, limit = 50, offset = 0) 
     !matchesArtistKeys(artist, blockedKeys) &&
     !hasBlockedTag(artist.tags, blockedTags);
 
+  return {
+    globalCache,
+    source,
+    feedbackUserId,
+    feedback,
+    blockedTags,
+    library,
+    discoveryMode,
+    isVisible,
+  };
+}
+
+export async function exploreRelatedArtists(userId: number, ids: string[], signal: AbortSignal) {
+  const artists = await getCachedArtistsByMbid(ids);
+  const consumed = [...artists.keys()];
+  if (!consumed.length && ids[0]) {
+    const first = ids[0];
+    try {
+      artists.set(first, await getArtistByMbid(first, { signal }));
+    } catch (error) {
+      if (!isMetadataNotFoundError(error)) throw error;
+    }
+    consumed.push(first);
+  }
+  const { source, feedback, discoveryMode, isVisible } = discoveryContext(userId);
+  const genres = (source.topGenres ?? []).filter(
+    (genre): genre is string => typeof genre === "string",
+  );
+  const profileTagWeights = new Map(
+    genres.map((genre, index) => [genre, 1 - index / genres.length]),
+  );
+  const pool: RecommendationAccumulator = new Map();
+  for (const artist of artists.values()) {
+    if (!isVisible({ ...artist, tags: artist.genres })) continue;
+    for (const related of artist.similar) {
+      if (!related.id || !isVisible({ ...related, tags: related.genres })) continue;
+      addRecommendationCandidate(pool, {
+        candidate: {
+          mbid: related.id,
+          name: related.name,
+          image: related.image,
+          match: similarScoreToMatch(related.score),
+          discoveryDepth: 2,
+        },
+        seed: { artistName: artist.name, source: "similar", weight: 0.6 },
+        sourceTags: related.genres ?? [],
+        profileTagWeights,
+      });
+    }
+  }
+  const ranked = finalizeRecommendationAccumulator(pool, pool.size, { discoveryMode });
+  return { consumed, recommendations: serveRecommendations(ranked, { feedback, discoveryMode }) };
+}
+
+export function getUserDiscovery(userId: number | null, limit = 50, offset = 0) {
+  const {
+    globalCache,
+    source,
+    feedbackUserId,
+    feedback,
+    blockedTags,
+    library,
+    discoveryMode,
+    isVisible,
+  } = discoveryContext(userId);
   const recommendations = getServedRecommendations({
     userId: feedbackUserId,
     source,

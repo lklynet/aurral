@@ -16,8 +16,9 @@ test("a scan refreshes only the queries of the albums and artists it names", asy
     details: queryKeys.artistDetails("artist-1"),
     otherDetails: queryKeys.artistDetails("artist-2"),
     search: queryKeys.searchLibrary("song", 5),
-    recentlyAdded: queryKeys.recentlyAdded(7),
+    discovery: queryKeys.discovery(7),
     trending: queryKeys.trendingCharts(7),
+    releases: queryKeys.releaseFeed(7, "released"),
     page: queryKeys.libraryPage({}),
     view: queryKeys.libraryView({}),
   };
@@ -45,8 +46,9 @@ test("a scan refreshes only the queries of the albums and artists it names", asy
     "artistDetailsLookup",
     "artistLookup",
     "details",
+    "discovery",
     "lookupBatch",
-    "recentlyAdded",
+    "releases",
     "search",
     "trending",
     "view",
@@ -65,11 +67,12 @@ test("a scan refreshes only the queries of the albums and artists it names", asy
     "artistDetailsLookup",
     "artistLookup",
     "details",
+    "discovery",
     "lookupBatch",
     "otherArtistLookup",
     "otherBatch",
     "otherDetails",
-    "recentlyAdded",
+    "releases",
     "search",
     "trending",
     "view",
@@ -77,5 +80,5 @@ test("a scan refreshes only the queries of the albums and artists it names", asy
 
   fill();
   handleScanMessage({ channel: "library", timestamp: 0, type: "library_scan_completed" } as never);
-  assert.equal(stale().length, 12, "a message without lists, from an older server, refreshes all");
+  assert.equal(stale().length, 13, "a message without lists, from an older server, refreshes all");
 });

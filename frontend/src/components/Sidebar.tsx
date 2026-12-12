@@ -12,6 +12,7 @@ import {
 import {
   Activity,
   AudioWaveform,
+  Heart,
   Library,
   Menu,
   Sparkles,
@@ -128,7 +129,11 @@ function SidebarNavList({
               aria-current={active ? "page" : undefined}
             >
               <span className="sidebar-link__icon-wrap">
-                <Icon className="sidebar-link__icon" aria-hidden="true" />
+                <Icon
+                  className="sidebar-link__icon"
+                  aria-hidden="true"
+                  fill={item.icon === Heart ? "currentColor" : undefined}
+                />
                 {showActivityDot ? (
                   <span
                     className="sidebar-link__activity sidebar-link__activity--review"
@@ -216,6 +221,7 @@ function buildSidebarNavItems(
 ) {
   const items: SidebarNavItem[] = [
     { path: "/", label: "Discover", icon: Sparkles, section: "discover" },
+    { path: "/favorites", label: "Favorites", icon: Heart, section: "favorites" },
     { path: "/library", label: "Library", icon: Library, section: "library" },
     { path: "/flows", label: "Flows", icon: AudioWaveform, permission: "accessPlaylists" },
     ...(ticketmasterConfigured
@@ -316,12 +322,13 @@ function Sidebar({ mode, width = 208, onToggle, onRestorePlayer }: SidebarProps)
             />
           </div>
 
-          <SidebarPlaylists
-            status={hasFlowAccess ? playlistStatus : undefined}
-            hasPlaylistAccess={hasFlowAccess}
-            iconsOnly={isIcons}
-            onTooltip={tooltipHandler}
-          />
+          {hasFlowAccess && (
+            <SidebarPlaylists
+              status={playlistStatus}
+              iconsOnly={isIcons}
+              onTooltip={tooltipHandler}
+            />
+          )}
 
           <SidebarPlayerRestore
             iconsOnly={isIcons}

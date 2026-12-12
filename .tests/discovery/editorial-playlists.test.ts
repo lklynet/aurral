@@ -507,6 +507,15 @@ test("For you matches Deezer editor playlists to the user's top genres and tags"
     ],
   );
   assert.ok(categories.length > 0);
+  db.prepare("INSERT INTO users (id,username,password_hash) VALUES (7,'listener','')").run();
+  db.prepare(
+    "INSERT INTO subsonic_stars (user_id,entity_kind,entity_key,created_at) VALUES (7,'playlist','deezer:10',1)",
+  ).run();
+  const next = await getEditorialShelf(OWNER);
+  assert.deepEqual(
+    next.forYou.map((playlist) => playlist.id),
+    ["12", "13"],
+  );
 });
 
 test("an artist's playlists put the artist's own first, then Deezer editors, then everyone else", async (t: import("vite-plus/test").TestContext) => {

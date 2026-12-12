@@ -1,9 +1,9 @@
+import { FAVORITE_FILTERS, favoriteFilter } from "../../../lib/favoriteFilter.ts";
 import { useMemo } from "react";
 import { useLocation } from "react-router";
 import { useAuth } from "../contexts/AuthContext";
 import { ACTIVITY_VIEWS, buildActivityPath, WANTED_VIEWS } from "./activityNavConfig";
 import { LIBRARY_VIEWS } from "./libraryNavConfig";
-import { lastRecommendedPath, RECOMMENDED_PATH } from "./recommendedPath";
 import { DEFAULT_SHOWS_FILTER, SHOWS_FILTERS } from "./showsNavConfig";
 import { resolveSection } from "./sectionParent.ts";
 
@@ -21,10 +21,10 @@ function buildDiscoverNav(root: boolean, here: string, newsConfigured: boolean) 
       active: here.startsWith("/discover/playlists"),
     },
     {
-      id: "recommended",
-      label: "Recommended",
-      path: lastRecommendedPath(here),
-      active: here.startsWith(RECOMMENDED_PATH),
+      id: "releases",
+      label: "New releases",
+      path: "/discover/releases",
+      active: here === "/discover/releases",
     },
     {
       id: "trending",
@@ -41,17 +41,19 @@ function buildDiscoverNav(root: boolean, here: string, newsConfigured: boolean) 
       active: here === "/discover/news",
     });
   }
-  return { id: "discover" as const, root, title: "Discover", label: "Discover views", items };
+  return {
+    id: "discover" as const,
+    root,
+    title: "Discover",
+    label: "Discover views",
+    items,
+  };
 }
 
-function buildLibraryNav(
-  root: boolean,
-  segment: string | undefined,
-  allowed: (permission: string | undefined) => boolean,
-) {
+function buildLibraryNav(root: boolean, segment: string | undefined) {
   const items = [
     { id: "home", label: "Overview", path: "/library", active: segment === "" },
-    ...LIBRARY_VIEWS.filter((view) => allowed(view.permission)).map((view) => ({
+    ...LIBRARY_VIEWS.map((view) => ({
       id: view.id,
       label: view.label,
       path: view.path,
@@ -101,9 +103,26 @@ export function useSectionNav() {
       !permission || user?.role === "admin" || !!user?.permissions[permission];
 
     if (id === "discover") return buildDiscoverNav(root, here, Boolean(bootstrap?.newsConfigured));
+    if (id === "favorites") {
+      const params = new URLSearchParams(search);
+      const selected = favoriteFilter(params);
+      const items = FAVORITE_FILTERS.map((filter) => {
+        const next = new URLSearchParams();
+        if (filter !== "all") next.set("type", filter);
+        if (params.get("view") === "grid") next.set("view", "grid");
+        if (params.get("dir") === "desc") next.set("dir", "desc");
+        return {
+          id: filter,
+          label: filter.charAt(0).toUpperCase() + filter.slice(1),
+          path: "/favorites" + (next.size ? "?" + next : ""),
+          active: root && selected === filter,
+        };
+      });
+      return { id, root, title: "Favorites", label: "Favorites views", items };
+    }
     if (id === "library") {
       const segment = inherited ? undefined : firstSegment(pathname, "/library");
-      return buildLibraryNav(root, segment, allowed);
+      return buildLibraryNav(root, segment);
     }
     if (id === "activity") {
       const segment = inherited ? undefined : firstSegment(pathname, "/activity");

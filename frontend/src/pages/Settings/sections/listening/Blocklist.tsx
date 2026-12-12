@@ -1,3 +1,4 @@
+import { hiddenFromDiscover } from "../../../../../../lib/discoveryFeedback.ts";
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router";
@@ -67,7 +68,8 @@ function useBlockedArtists() {
         .sort((a, b) => Number(new Date(b.createdAt ?? 0)) - Number(new Date(a.createdAt ?? 0))),
     [feedbackList],
   );
-  return { blockedArtists, submitFeedback, isLoading };
+  const hiddenArtists = feedbackList.filter(hiddenFromDiscover);
+  return { hiddenArtists, blockedArtists, submitFeedback, isLoading };
 }
 
 export function useBlocklistStatus(): ServiceStatus | null {
@@ -231,8 +233,7 @@ function BlockedArtistsList({
   if (blockedArtists.length === 0) {
     return (
       <p className="settings-group__note">
-        Blocked artists stay out of recommendations, radio, playlists, and flows. You can also block
-        from any artist menu.
+        Blocked artists stay out of recommendations, radio, playlists, and flows.
       </p>
     );
   }
@@ -242,7 +243,8 @@ function BlockedArtistsList({
         const key = artistKey({ id: entry.artistId, name: entry.artistName });
         const name = entry.artistName || String(entry.artistId);
         const mbid = MBID_PATTERN.test(String(entry.artistId)) ? entry.artistId : null;
-        const meta = blockedOn(entry.createdAt);
+        const hidden = entry.action === "less_like_this";
+        const meta = hidden ? null : blockedOn(entry.createdAt);
         return (
           <li className="blocklist__row" key={entry.id || key}>
             <span className="blocklist__thumb">
@@ -273,9 +275,9 @@ function BlockedArtistsList({
               className="btn btn-ghost btn-sm"
               onClick={() => onUnblock(entry)}
               disabled={pendingArtist === key}
-              aria-label={`Unblock ${name}`}
+              aria-label={hidden ? `Recommend ${name} again` : `Unblock ${name}`}
             >
-              Unblock
+              {hidden ? "Recommend again" : "Unblock"}
             </button>
           </li>
         );
@@ -325,7 +327,12 @@ function BlockedGenresList({
 }
 
 export function BlocklistDetail() {
-  const { blockedArtists, submitFeedback, isLoading: artistsLoading } = useBlockedArtists();
+  const {
+    hiddenArtists,
+    blockedArtists,
+    submitFeedback,
+    isLoading: artistsLoading,
+  } = useBlockedArtists();
   const {
     blockedGenres,
     isGenreBlocked,
@@ -350,10 +357,14 @@ export function BlocklistDetail() {
 
   const unblockArtist = async (entry: (typeof blockedArtists)[number]) => {
     setPendingArtist(artistKey({ id: entry.artistId, name: entry.artistName }));
-    await submitFeedback({ id: entry.artistId, name: entry.artistName }, "block_artist", {
-      isSelected: true,
-      sourceContext: "blocklist",
-    });
+    await submitFeedback(
+      { id: entry.artistId, name: entry.artistName },
+      entry.action === "less_like_this" ? "less_like_this" : "block_artist",
+      {
+        isSelected: true,
+        sourceContext: "blocklist",
+      },
+    );
     setPendingArtist(null);
   };
 
@@ -377,6 +388,15 @@ export function BlocklistDetail() {
           />
         )}
       </SettingsGroup>
+      {hiddenArtists.length > 0 && (
+        <SettingsGroup title="Hidden from Discover">
+          <BlockedArtistsList
+            blockedArtists={hiddenArtists}
+            pendingArtist={pendingArtist}
+            onUnblock={(entry) => void unblockArtist(entry)}
+          />
+        </SettingsGroup>
+      )}
       <SettingsGroup
         title="Genres"
         actions={<span className="settings-group__meta">{blockedGenres.length}</span>}

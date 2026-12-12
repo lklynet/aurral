@@ -388,15 +388,20 @@ function SaveQueueButton({ tracks }: { tracks: QueueTrack[] }) {
   );
 }
 
+function savableTracks(
+  { currentTrack, preview }: ReturnType<typeof useAudioQueue>,
+  queued: QueueEntry[],
+) {
+  const queuedTrack = preview?.active ? preview.interrupted?.track : currentTrack;
+  return [
+    ...(queuedTrack && !isAutoplayEntry(queuedTrack) ? [queuedTrack] : []),
+    ...queued.map(({ track }) => track),
+  ];
+}
+
 export function UpNextQueue({ className = "" }: { className?: string }) {
-  const {
-    currentTrack,
-    upcoming,
-    reorderUpcoming,
-    clearUpcoming,
-    autoplayEnabled,
-    setAutoplayEnabled,
-  } = useAudioQueue();
+  const audio = useAudioQueue();
+  const { upcoming, reorderUpcoming, clearUpcoming, autoplayEnabled, setAutoplayEnabled } = audio;
   const { lounge, role } = useLounge();
   const { hasPermission } = useAuth();
   const { addToast } = useToast();
@@ -416,10 +421,7 @@ export function UpNextQueue({ className = "" }: { className?: string }) {
     (order: string[]) => reorderUpcoming([...entryIdsOf(queued), ...order]),
     [queued, reorderUpcoming],
   );
-  const savable = [
-    ...(currentTrack && !isAutoplayEntry(currentTrack) ? [currentTrack] : []),
-    ...queued.map(({ track }) => track),
-  ];
+  const savable = savableTracks(audio, queued);
 
   const handleClear = () => {
     const undo = clearUpcoming();

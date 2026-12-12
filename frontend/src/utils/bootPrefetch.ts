@@ -1,12 +1,10 @@
 import type { InferResponseType } from "hono/client";
-import type { discoveryClient } from "./api/clients/discovery.ts";
 import type { healthClient } from "./api/clients/health.ts";
 import type { libraryClient } from "./api/clients/library.ts";
 import { HOSTED } from "./server.ts";
 
 type BootBootstrapPayload = InferResponseType<typeof healthClient.bootstrap.$get, 200>;
 type BootLibraryHomePayload = InferResponseType<typeof libraryClient.home.$get, 200>;
-type BootDiscoverHomePayload = InferResponseType<typeof discoveryClient.home.$get, 200>;
 
 type BootBufferedResponse = {
   status: number;
@@ -24,10 +22,6 @@ type BootPrefetchBag = {
   libraryHomeSource?: string;
   libraryHomeInvalidated?: boolean;
   abortLibraryHome?: (() => void) | null;
-  discoverHome?: Promise<BootDiscoverHomePayload | null> | null;
-  discoverHomeValue?: BootDiscoverHomePayload | null;
-  discoverHomeInvalidated?: boolean;
-  abortDiscoverHome?: (() => void) | null;
   responses?: Record<string, Promise<BootBufferedResponse | null>>;
   responsesInvalidated?: boolean;
   responseAborts?: (() => void)[];
@@ -108,36 +102,6 @@ export function consumeBootLibraryHome(
   const promise = bag.libraryHome;
   bag.libraryHome = null;
   return promise.then((data) => (bag.libraryHomeInvalidated ? null : data));
-}
-
-export function peekBootDiscoverHome(): BootDiscoverHomePayload | null {
-  const bag = getBootBag();
-  if (!bag?.discoverHomeValue || bag.discoverHomeInvalidated) return null;
-  return bag.discoverHomeValue;
-}
-
-export function getBootDiscoverHomePromise(): Promise<BootDiscoverHomePayload | null> | null {
-  const bag = getBootBag();
-  if (!bag?.discoverHome || bag.discoverHomeInvalidated) return null;
-  return bag.discoverHome;
-}
-
-export function clearBootDiscoverHome() {
-  const bag = getBootBag();
-  if (!bag) return;
-  bag.discoverHomeInvalidated = true;
-  bag.discoverHome = null;
-  bag.discoverHomeValue = null;
-  bag.abortDiscoverHome?.();
-  bag.abortDiscoverHome = null;
-}
-
-export function consumeBootDiscoverHome(): Promise<unknown> | null {
-  const bag = getBootBag();
-  if (!bag?.discoverHome || bag.discoverHomeInvalidated) return null;
-  const promise = bag.discoverHome;
-  bag.discoverHome = null;
-  return promise.then((data) => (bag.discoverHomeInvalidated ? null : data));
 }
 
 const normalizeBootKey = (url: string) => {

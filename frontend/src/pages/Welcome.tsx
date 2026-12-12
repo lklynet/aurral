@@ -115,7 +115,9 @@ function useArtistPicks() {
       await parseResponse(discoveryClient.feedback.artists.$post({ json: { artists } }));
       await Promise.all(
         [
-          queryKeys.tasteFeedback(user?.id),
+          queryKeys.catalogFavorites,
+          queryKeys.libraryViewPrefix,
+          queryKeys.libraryFavorites,
           queryKeys.discovery(user?.id),
           queryKeys.discoveryStatus(user?.id),
         ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),

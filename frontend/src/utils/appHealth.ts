@@ -4,7 +4,6 @@ import { queryClient, queryKeys } from "../queryClient.ts";
 import { activeServer, HOSTED, updateActiveServer } from "./server.ts";
 import {
   clearBootBootstrap,
-  clearBootDiscoverHome,
   clearBootLibraryHome,
   clearBootResponses,
   consumeBootBootstrap,
@@ -26,7 +25,6 @@ export const refetchHealth = () =>
 export const invalidateBootstrapCache = () => {
   clearBootBootstrap();
   clearBootLibraryHome();
-  clearBootDiscoverHome();
   clearBootResponses();
   queryClient.removeQueries({ queryKey: queryKeys.authBootstrap });
 };

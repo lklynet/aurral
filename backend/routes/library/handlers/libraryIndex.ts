@@ -1,3 +1,5 @@
+import { FAVORITE_FILTERS } from "../../../../lib/favoriteFilter.ts";
+import { favoritePage } from "../../../services/favoritePage.ts";
 import { Hono, type Context } from "hono";
 import { createFactory } from "hono/factory";
 import * as v from "valibot";
@@ -253,6 +255,22 @@ export default new Hono<AppEnv>()
   })
   .get("/home", ...libraryHome)
   .get("/", ...libraryPage)
+  .get(
+    "/favorites/page",
+    requireAuth,
+    requireUserAccount,
+    noCache,
+    validate(
+      "query",
+      v.object({
+        type: v.optional(v.picklist(FAVORITE_FILTERS), "all"),
+        direction: v.optional(v.picklist(["asc", "desc"]), "asc"),
+        page: v.optional(v.string()),
+        pageSize: v.optional(v.string()),
+      }),
+    ),
+    (c) => c.json(favoritePage(c.var.user, c.req.valid("query")), 200),
+  )
   .get("/favorites", requireAuth, noCache, (c) => {
     const { library, ...favorites } = getLibraryFavorites(c.var.user);
     return c.json({ ...favorites, library: toPublicLibrary(library) }, 200);

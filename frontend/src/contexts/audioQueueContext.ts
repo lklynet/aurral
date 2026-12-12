@@ -4,6 +4,7 @@ import type {
   LibraryQueueSpec,
   QueueEntry,
   QueueSource,
+  QueueTrack,
   QueueTrackInput,
   RadioSeed,
   RepeatMode,
@@ -87,6 +88,12 @@ export type AudioQueueActionsValue = Pick<
 >;
 
 export type AudioQueueValue = {
+  preview?: {
+    start: (track: QueueTrack) => void;
+    end: () => void;
+    active: boolean;
+    interrupted: { track: QueueEntry; position: number } | null;
+  };
   queue: QueueEntry[];
   upcoming: { index: number; track: QueueEntry }[];
   currentTrack: QueueEntry | null;

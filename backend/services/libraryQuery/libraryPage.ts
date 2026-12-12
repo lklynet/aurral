@@ -1152,6 +1152,41 @@ export function getLibraryPage(options: LibraryPageOptions = {}): LibraryPage {
     req.currentOffset,
   );
 
+  return hydrateEntityPage({ ...req, kind: req.kind }, ids, total);
+}
+
+export function getPlayableFavorites(kind: EntityPageKind, favorites: LibraryFavorites) {
+  const req = normalizeLibraryPageRequest({
+    kind,
+    availableOnly: true,
+    favorites,
+    includeGenres: false,
+  });
+  const query = buildPageQuery({ ...req, kind });
+  const entity = ENTITY_KIND_SINGULAR[kind];
+  return db
+    .prepare<unknown[], { id: number; key: string; time: number }>(
+      `SELECT DISTINCT ${query.idExpression} AS id, ${entity}.identity_key AS key, favorite.value AS time
+    ${query.from} WHERE ${query.where} ORDER BY ${query.idExpression}`,
+    )
+    .all(...query.parameters);
+}
+
+export function hydrateFavoriteItems(kind: EntityPageKind, ids: number[]) {
+  const req = normalizeLibraryPageRequest({
+    kind,
+    availableOnly: true,
+    pageSize: ids.length,
+    includeGenres: false,
+  });
+  return hydrateEntityPage({ ...req, kind }, ids, ids.length);
+}
+
+function hydrateEntityPage(
+  req: ReturnType<typeof normalizeLibraryPageRequest> & { kind: EntityPageKind },
+  ids: number[],
+  total: number,
+): LibraryPage {
   if (req.kind === "artists") {
     const library = getLibraryArtistPage({
       source: req.sourceFilter,

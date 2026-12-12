@@ -5,6 +5,7 @@ import {
   Navigate,
   Outlet,
   Route,
+  useLocation,
   useOutletContext,
 } from "react-router";
 import { RouterProvider } from "react-router/dom";
@@ -41,6 +42,7 @@ import { handleScanMessage } from "./utils/libraryScanRefresh.ts";
 import { usePluginActionResults } from "./hooks/usePluginActions.ts";
 import { buildActivityPath, DEFAULT_ACTIVITY_VIEW } from "./navigation/activityNavConfig";
 import { routeModules, type TrackedModule } from "./navigation/routeModules.ts";
+import { LegacyRecommendationsRedirect } from "./navigation/discoverRoute";
 import { LegacyAlbumRedirect } from "./navigation/albumRoute.tsx";
 import { getBootstrapPollIntervalMs } from "./utils/requestScheduling.ts";
 import { useLanternPreview, useWrappedSeason } from "./hooks/useWrapped.ts";
@@ -70,6 +72,11 @@ const Welcome = lazy(() => import("./pages/Welcome"));
 const SearchResultsPage = eagerLazy(routeModules.search);
 const DiscoverPage = eagerLazy(routeModules.discover);
 const ShowsPage = eagerLazy(routeModules.shows);
+const FavoritesPage = eagerLazy(routeModules.favorites);
+function LegacyFavoritesRedirect() {
+  const { search, hash } = useLocation();
+  return <Navigate replace to={{ pathname: "/favorites", search, hash }} />;
+}
 const LibraryPage = eagerLazy(routeModules.library);
 const WrappedPage = eagerLazy(routeModules.wrapped);
 const FriendPage = eagerLazy(routeModules.friend);
@@ -94,7 +101,6 @@ const FlowDetailPage = eagerLazy(routeModules.flow);
 const PlaylistRedirect = eagerLazy(routeModules.playlistRedirect);
 const DiscoverPlaylistsPage = eagerLazy(routeModules.discoverPlaylists);
 const DiscoverPlaylistCategoryPage = eagerLazy(routeModules.discoverPlaylistCategory);
-const RecommendedPage = eagerLazy(routeModules.recommended);
 const TrendingPage = eagerLazy(routeModules.trending);
 const TrendingGenrePage = eagerLazy(routeModules.trendingGenre);
 const BrowsePlaylistDetailPage = eagerLazy(routeModules.browsePlaylist);
@@ -412,7 +418,7 @@ const appRoutes = createRoutesFromElements(
         <Route path="/discover/playlists/:categoryId" element={<DiscoverPlaylistCategoryPage />} />
         <Route path="/discover/news" element={<NewsPage />} />
         <Route path="/discover/releases" element={<ReleasesPage />} />
-        <Route path="/discover/recommended/:view?" element={<RecommendedPage />} />
+        <Route path="/discover/recommended/:view?" element={<LegacyRecommendationsRedirect />} />
         <Route path="/discover/trending" element={<TrendingPage />} />
         <Route path="/discover/trending/genres/:genreId" element={<TrendingGenrePage />} />
         <Route
@@ -434,6 +440,8 @@ const appRoutes = createRoutesFromElements(
         <Route path="/album/:ref" element={<AlbumPage />} />
         <Route path="/library/album/:ref" element={<LegacyAlbumRedirect />} />
         <Route path="/library/artist/:artistId" element={<LibraryPage />} />
+        <Route path="/favorites" element={<FavoritesPage />} />
+        <Route path="/library/favorites" element={<LegacyFavoritesRedirect />} />
         <Route path="/library/:section?" element={<LibraryPage />} />
         <Route
           path="/flows"

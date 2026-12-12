@@ -9,15 +9,14 @@ const namesId = (ids: ReadonlySet<string> | null, id: unknown) =>
   ids === null || (typeof id === "string" && ids.has(id));
 
 const listsLibraryState = (scope: unknown, kind: unknown) =>
-  scope === "search" ||
-  (scope === "discovery" && kind === "trending") ||
-  (scope === "library" && kind === "recently-added");
+  scope === "search" || (scope === "discovery" && (kind === "trending" || kind === "home"));
 
 const isChangedQuery = (queryKey: readonly unknown[], ids: ReadonlySet<string> | null) => {
   const [scope, kind, id] = queryKey;
   if (listsLibraryState(scope, kind)) return true;
   if (scope === "artists") return kind === "details" && namesId(ids, String(id));
   if (scope !== "library" || typeof kind !== "string") return false;
+  if (kind === "releases") return true;
   if (LOOKUP_BY_ID.has(kind)) return namesId(ids, id);
   return (
     LOOKUP_BY_IDS.has(kind) &&

@@ -33,6 +33,7 @@ type RoutingInput = {
   };
   localActions: AudioQueueActionsValue;
   localState: {
+    preview: AudioQueueValue["preview"];
     queue: QueueEntry[];
     upcoming: { index: number; track: QueueEntry }[];
     currentTrack: QueueEntry | null;

@@ -38,6 +38,7 @@ export const ArrowRight = createIcon(icons.ArrowRight);
 export const ArrowUp = createIcon(icons.ArrowUp);
 export const ArrowUpCircle = createIcon(icons.ArrowCircleUp);
 export const ArrowUpToLine = createIcon(icons.AlignTopArrow01);
+export const SoundWave = createIcon(icons.Recording01);
 export const AudioWaveform = createIcon(icons.Waves);
 export const Ban = createIcon(icons.SlashCircle01);
 export const Bell = createIcon(icons.Bell01);

@@ -1194,3 +1194,37 @@ test("upgrading drops covers stored in Library tags and keeps everything else", 
   ]);
   assert.deepEqual(stored("library_tracks"), ['{"tags":{"title":"Song"}}', ...kept]);
 });
+
+test("only welcome picks become favorites once and removing them survives restart", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  migrate(db, migrations.slice(0, 58));
+  db.exec("INSERT INTO users (id, username, password_hash) VALUES (1,'listener','')");
+  const pick = {
+    artistId: "00000000-0000-4000-8000-000000000001",
+    artistName: "First",
+    action: "more_like_this",
+    sourceContext: "onboarding",
+  };
+  const other = {
+    ...pick,
+    artistName: "Second",
+    artistId: "00000000-0000-4000-8000-000000000002",
+    sourceContext: "discover",
+  };
+  db.prepare("INSERT INTO settings(key,value) VALUES('discoveryFeedback:1',?)").run(
+    JSON.stringify([pick, other]),
+  );
+  migrate(db);
+  assert.deepEqual(db.prepare("SELECT entity_key FROM subsonic_stars").all(), [
+    { entity_key: "mbid:" + pick.artistId },
+  ]);
+  assert.equal(
+    db.prepare("SELECT value FROM settings WHERE key='discoveryFeedback:1'").pluck().get(),
+    JSON.stringify([other]),
+  );
+  db.exec("DELETE FROM subsonic_stars");
+  migrate(db);
+  assert.deepEqual(db.prepare("SELECT * FROM subsonic_stars").all(), []);
+  db.close();
+});

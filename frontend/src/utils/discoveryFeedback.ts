@@ -1,3 +1,4 @@
+import { hiddenFromDiscover } from "../../../lib/discoveryFeedback.ts";
 import type { DiscoveryFeedbackEntry as BackendDiscoveryFeedbackEntry } from "../../../backend/services/discovery/feedback.ts";
 import {
   artistMatchKeys,
@@ -39,12 +40,6 @@ type DiscoveryFeedbackInput =
   | undefined;
 
 const ARTIST_FEEDBACK_ACTIONS = new Set(["more_like_this", "less_like_this", "block_artist"]);
-
-export const DISCOVERY_FEEDBACK_LABELS: Partial<Record<string, string>> = {
-  more_like_this: "More like this",
-  less_like_this: "Less like this",
-  block_artist: "Block artist",
-};
 
 export const normalizeDiscoveryFeedbackList = (
   value: DiscoveryFeedbackInput,
@@ -90,6 +85,7 @@ export const buildArtistFeedbackLookup = (feedbackList: DiscoveryFeedbackInput) 
   for (const entry of normalizeDiscoveryFeedbackList(feedbackList)) {
     const action = String(entry.action || "").trim();
     if (!ARTIST_FEEDBACK_ACTIONS.has(action)) continue;
+    if (action === "less_like_this" && !hiddenFromDiscover(entry)) continue;
     const keys = lookup.get(action) ?? new Set<string>();
     for (const key of artistMatchKeys(entryArtist(entry))) keys.add(key);
     lookup.set(action, keys);
@@ -105,9 +101,6 @@ export const getArtistFeedbackFlags = (
   less_like_this: matchesArtistKeys(artist, lookup.get("less_like_this") ?? new Set()),
   block_artist: matchesArtistKeys(artist, lookup.get("block_artist") ?? new Set()),
 });
-
-export const getDiscoveryFeedbackLabel = (action: string) =>
-  DISCOVERY_FEEDBACK_LABELS[action] || "";
 
 export const applyArtistDiscoveryFeedback = async ({
   feedbackList,

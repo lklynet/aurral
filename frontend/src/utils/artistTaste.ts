@@ -74,7 +74,11 @@ export const buildArtistFeedbackPayload = (
   artistId: getArtistRecordId(artist),
   artistName: artist?.name || artist?.artistName || null,
   action,
-  sourceContext: options.sourceContext || artist?.sourceType || artist?.discoveryTier || null,
-  tagContext: collectTagContext(artist),
-  seedContext: collectSeedContext(artist, options.seedArtistName),
+  ...(action === "less_like_this"
+    ? { sourceContext: "dont_recommend", tagContext: [], seedContext: [] }
+    : {
+        sourceContext: options.sourceContext || artist?.sourceType || artist?.discoveryTier || null,
+        tagContext: collectTagContext(artist),
+        seedContext: collectSeedContext(artist, options.seedArtistName),
+      }),
 });

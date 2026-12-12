@@ -3,7 +3,6 @@ import { getBrowserCaches, getBrowserStorage, getServiceWorker } from "../browse
 import { activeServer, HOSTED, updateActiveServer } from "../server.ts";
 import {
   clearBootBootstrap,
-  clearBootDiscoverHome,
   clearBootLibraryHome,
   clearBootResponses,
   consumeBootResponse,
@@ -207,7 +206,6 @@ export const setStoredAuth = ({ token = "" }: { token?: string } = {}) => {
 export const clearAuthStorage = () => {
   clearBootBootstrap();
   clearBootLibraryHome();
-  clearBootDiscoverHome();
   clearBootResponses();
   if (HOSTED) return updateActiveServer({ token: "" });
   getBrowserStorage("session")?.removeItem(AUTH_TOKEN_KEY);

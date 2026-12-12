@@ -180,7 +180,7 @@ function buildSearchRecentLabel(params: URLSearchParams) {
 
 const STATIC_RECENT_PREFIXES: readonly [string, string][] = [
   ["/discover/playlists", "Playlists"],
-  ["/discover/recommended", "Recommended"],
+  ["/discover/releases", "New releases"],
   ["/discover/trending", "Trending"],
   ["/shows", "Shows"],
   ["/playlists", "Playlist"],

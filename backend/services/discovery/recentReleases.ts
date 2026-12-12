@@ -49,7 +49,14 @@ function resolveDayMs(value: TimeInput) {
 
 export const toDay = (time: number) => new Date(time).toISOString().slice(0, 10);
 
-export async function getRecentMissingReleases(limit = 24, options: RecentReleaseOptions = {}) {
+export function getRecentMissingReleases(limit = 24, options: RecentReleaseOptions = {}) {
+  return getRecentReleases(limit, { ...options, includeOwned: false });
+}
+
+export async function getRecentReleases(
+  limit: number,
+  options: RecentReleaseOptions & { includeOwned: boolean },
+) {
   const now = resolveTimeMs(options.now);
   const today = resolveDayMs(now) ?? now;
   const upcoming = options.when === "upcoming";
@@ -63,5 +70,6 @@ export async function getRecentMissingReleases(limit = 24, options: RecentReleas
     limit: normalizedLimit,
     artistIds: providedArtists ? providedArtists.map((artist) => artist.id) : [],
     soonestFirst: upcoming,
+    includeOwned: options.includeOwned,
   });
 }

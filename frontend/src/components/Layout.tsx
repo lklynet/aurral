@@ -12,12 +12,15 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { isPlaylistsPath } from "../navigation/playlistPaths";
 import RouteLink from "./RouteLink";
 import { useLocation, useNavigate, useNavigationType } from "react-router";
 import { useEdgeSwipeBack } from "../hooks/useEdgeSwipeBack.ts";
 import {
   Sparkles,
+  Heart,
   Library,
+  ListMusic,
   Activity,
   Ellipsis,
   Ticket,
@@ -175,7 +178,7 @@ function LayoutTopbar({
 
       {sectionNav ? (
         <nav className="app-topbar-tabs" aria-label={sectionNav.label}>
-          {sidebarMode === "icons" ? (
+          {sidebarMode === "icons" && sectionNav.id !== "discover" ? (
             <span className="app-topbar-tabs__title">{sectionNav.title}</span>
           ) : null}
           {sectionNav.items.map((item) => (
@@ -342,7 +345,7 @@ function LayoutMobileNav({
                 main.scrollTo({ top: 0, behavior: "smooth" });
               }}
             >
-              <Icon aria-hidden="true" />
+              <Icon aria-hidden="true" fill={item.icon === Heart ? "currentColor" : undefined} />
               <span>{item.label}</span>
             </RouteLink>
           );
@@ -395,7 +398,12 @@ function LayoutSectionBar({
 }) {
   if (!sectionRoot) return null;
   return (
-    <nav ref={sectionBarRef} className="app-section-bar" aria-label={sectionRoot.label}>
+    <nav
+      ref={sectionBarRef}
+      className="app-section-bar"
+      data-section={sectionRoot.id}
+      aria-label={sectionRoot.label}
+    >
       {sectionRoot.items.map((item) => (
         <RouteLink
           key={item.id}
@@ -933,6 +941,8 @@ function Layout({ children, headerActions }: LayoutProps) {
 
   const isActive = useCallback(
     (path: string) => {
+      if (isPlaylistsPath(location.pathname)) return path === "/library/playlists";
+      if (sectionNav?.id === "favorites") return path === "/favorites";
       if (path === "/") {
         return isDiscoverSectionActive || location.pathname === "/discover/news";
       }
@@ -950,17 +960,24 @@ function Layout({ children, headerActions }: LayoutProps) {
       }
       return location.pathname === path;
     },
-    [isDiscoverSectionActive, location.pathname],
+    [isDiscoverSectionActive, location.pathname, sectionNav],
   );
 
   const mobilePrimaryItems: MobileNavItem[] = [
     { path: "/", label: "Discover", icon: Sparkles },
+    { path: "/favorites", label: "Favorites", icon: Heart },
     { path: "/library", label: "Library", icon: Library },
     { path: "/activity/queue", label: "Activity", icon: Activity },
   ];
 
   const mobileOverflowItems = useMemo(() => {
     const items = [
+      {
+        path: "/library/playlists",
+        label: "Playlists",
+        icon: ListMusic,
+        permission: "accessPlaylists",
+      },
       {
         path: "/flows",
         label: "Flows",
