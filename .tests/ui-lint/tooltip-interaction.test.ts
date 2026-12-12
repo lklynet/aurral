@@ -4,6 +4,8 @@ import { test } from "vite-plus/test";
 import {
   createTooltipInteractionState,
   isHoverPointer,
+  isTooltipTriggerInert,
+  type TooltipTriggerNode,
 } from "../../frontend/src/components/tooltip-interaction.ts";
 
 test("hover pointers can open tooltips while touch pointers cannot", () => {
@@ -44,4 +46,20 @@ test("Escape dismisses the tooltip until the next pointer or focus entry", () =>
   state.dismiss();
   state.leave("focus");
   assert.equal(state.isVisible(), false);
+});
+
+test("tooltips whose trigger is in the inert modal background stay hidden", () => {
+  let selector = "";
+  const inert: TooltipTriggerNode = { closest: () => inert };
+  const trigger: TooltipTriggerNode = {
+    closest: (value) => {
+      selector = value;
+      return inert;
+    },
+  };
+
+  assert.equal(isTooltipTriggerInert(trigger), true);
+  assert.equal(selector, "[inert]");
+  assert.equal(isTooltipTriggerInert({ closest: () => null }), false);
+  assert.equal(isTooltipTriggerInert(null), true);
 });

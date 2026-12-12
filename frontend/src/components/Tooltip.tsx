@@ -3,6 +3,7 @@ import {
   isValidElement,
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useRef,
   useState,
@@ -15,7 +16,12 @@ import {
 import { createPortal } from "react-dom";
 import { MODAL_INITIAL_FOCUS_ATTRIBUTE } from "../hooks/useModalDialog.ts";
 import { getTooltipDescribedBy, hasAccessibleTextContent } from "./tooltip-accessibility.ts";
-import { createTooltipInteractionState, isHoverPointer } from "./tooltip-interaction.ts";
+import { subscribeToTooltipDismiss } from "../utils/tooltipDismiss.ts";
+import {
+  createTooltipInteractionState,
+  isHoverPointer,
+  isTooltipTriggerInert,
+} from "./tooltip-interaction.ts";
 
 type TooltipPlacement = "side" | "top";
 type TooltipSource = "focus" | "pointer";
@@ -159,6 +165,7 @@ export default function Tooltip({
 
   const showTooltip = useCallback(
     (trigger: HTMLElement, source: TooltipSource) => {
+      if (isTooltipTriggerInert(trigger)) return;
       const interaction = getInteraction();
       triggerRef.current = trigger;
       interaction.enter(source);
@@ -200,6 +207,13 @@ export default function Tooltip({
     getInteraction().dismiss();
     setIsTooltipVisible(false);
   }, [getInteraction]);
+
+  const dismissForModal = useEffectEvent(() => {
+    cancelPendingShow();
+    dismissTooltip();
+  });
+
+  useEffect(() => subscribeToTooltipDismiss(dismissForModal), []);
 
   useEffect(() => {
     if (!isTooltipVisible) return undefined;

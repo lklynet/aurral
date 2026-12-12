@@ -1,4 +1,5 @@
 import { useEffect, useRef, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
+import { dismissTooltips } from "../utils/tooltipDismiss.ts";
 
 export const MODAL_INITIAL_FOCUS_ATTRIBUTE = "data-modal-initial-focus";
 
@@ -105,7 +106,8 @@ function isolateDialogBackground(dialog: HTMLElement) {
       if (
         sibling === branch ||
         sibling.contains(dialog) ||
-        sibling.classList.contains("app-toast-container")
+        sibling.classList.contains("app-toast-container") ||
+        sibling.classList.contains("aurral-tooltip")
       ) {
         continue;
       }
@@ -174,6 +176,7 @@ export function useModalDialog({
     const dialogId = dialogIdRef.current;
     openDialogStack.push(dialogId);
     lockBodyScroll();
+    dismissTooltips();
 
     let restoreBackground: (() => void) | null = null;
     const focusTimer = window.setTimeout(() => {

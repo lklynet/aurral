@@ -1,7 +1,15 @@
 type TooltipSource = "focus" | "pointer";
 
+export interface TooltipTriggerNode {
+  closest(selector: string): TooltipTriggerNode | null;
+}
+
 export function isHoverPointer(pointerType: string) {
   return pointerType !== "touch";
+}
+
+export function isTooltipTriggerInert(trigger: TooltipTriggerNode | null) {
+  return trigger === null || trigger.closest("[inert]") !== null;
 }
 
 export function createTooltipInteractionState() {

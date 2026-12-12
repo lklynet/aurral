@@ -58,7 +58,14 @@ import { PlayerMiniProgress, PlayerSeek } from "./PlayerProgress";
 import { useModalDialog } from "../hooks/useModalDialog.ts";
 import { PLAYER_SHORTCUTS, usePlayerShortcuts } from "../hooks/usePlayerShortcuts.ts";
 import { useNowPlayingTitle } from "../hooks/useDocumentTitle";
+import { useMediaQuery } from "../hooks/useMediaQuery.ts";
 import { useLibraryShareAction, useShareAction } from "../hooks/useShareAction.ts";
+import {
+  COMPACT_PHONE_LANDSCAPE_MEDIA_QUERY,
+  PHONE_LANDSCAPE_MEDIA_QUERY,
+  isDesktopPlayerLayout,
+  shouldClosePlayerSheet,
+} from "../utils/viewportLayout.ts";
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import ArtworkImage from "./ArtworkImage";
 import PreviewChip from "./PreviewChip";
@@ -777,6 +784,7 @@ function MobilePlayerSheet({
   isDragging,
   label,
   closeLabel,
+  sheetKind = "track",
   headerCenter,
   headerActions,
   onCloseSheet,
@@ -793,6 +801,7 @@ function MobilePlayerSheet({
   isDragging: boolean;
   label: string;
   closeLabel: string;
+  sheetKind?: "track" | "lounge";
   headerCenter?: ReactNode;
   headerActions?: ReactNode;
   onCloseSheet: () => void;
@@ -801,6 +810,7 @@ function MobilePlayerSheet({
   onPointerEnd: (event: PointerEvent<HTMLDivElement>) => void;
   children: ReactNode;
 }) {
+  const compactLandscape = useMediaQuery(COMPACT_PHONE_LANDSCAPE_MEDIA_QUERY);
   return createPortal(
     <div
       className={`now-playing-backdrop is-${sheetPresence}`}
@@ -808,7 +818,8 @@ function MobilePlayerSheet({
     >
       <div
         ref={sheetDialog.dialogRef}
-        className="now-playing"
+        className={`now-playing now-playing--${sheetKind}`}
+        data-phone-landscape={compactLandscape || undefined}
         role="dialog"
         aria-modal="true"
         aria-label={label}
@@ -925,6 +936,7 @@ function NowPlayingSheet({
 }) {
   const { controlledDevice } = useAudioConnect();
   const { canSetVolume } = useAudioVolume();
+  const compactLandscape = useMediaQuery(COMPACT_PHONE_LANDSCAPE_MEDIA_QUERY);
   return (
     <MobilePlayerSheet
       sheetPresence={sheetPresence}
@@ -1023,8 +1035,11 @@ function NowPlayingSheet({
         }
       />
 
-      <div ref={sheetQueueRef}>
-        <UpNextQueue className="now-playing__queue" />
+      <div ref={sheetQueueRef} className="now-playing__queue-wrap">
+        <UpNextQueue
+          className="now-playing__queue"
+          scrollOwnerKey={compactLandscape ? "landscape" : "portrait"}
+        />
       </div>
     </MobilePlayerSheet>
   );
@@ -1060,6 +1075,7 @@ function EmptyPlayerShell({
           isDragging={sheet.isDragging}
           label="Lounge"
           closeLabel="Close Lounge"
+          sheetKind="lounge"
           onCloseSheet={sheet.closeSheet}
           onPointerDown={sheet.handleSheetPointerDown}
           onPointerMove={sheet.handleSheetPointerMove}
@@ -1413,11 +1429,16 @@ function usePlayerSheetState(isActive: boolean, pathname: string) {
 
   useEffect(() => {
     const desktop = window.matchMedia("(min-width: 768px)");
+    const phoneLandscape = window.matchMedia(PHONE_LANDSCAPE_MEDIA_QUERY);
     const closeOnDesktop = () => {
-      if (desktop.matches) setSheetOpen(false);
+      if (shouldClosePlayerSheet(desktop.matches, phoneLandscape.matches)) setSheetOpen(false);
     };
     desktop.addEventListener("change", closeOnDesktop);
-    return () => desktop.removeEventListener("change", closeOnDesktop);
+    phoneLandscape.addEventListener("change", closeOnDesktop);
+    return () => {
+      desktop.removeEventListener("change", closeOnDesktop);
+      phoneLandscape.removeEventListener("change", closeOnDesktop);
+    };
   }, []);
 
   useEffect(() => {
@@ -1627,7 +1648,14 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
     seekForward: () => seekBy(SEEK_SHORTCUT_SECONDS),
     mute: audio.toggleMute,
     lyrics: () => {
-      if (stageOpen || !window.matchMedia("(min-width: 768px)").matches) return;
+      if (
+        stageOpen ||
+        !isDesktopPlayerLayout(
+          window.matchMedia("(min-width: 768px)").matches,
+          window.matchMedia(PHONE_LANDSCAPE_MEDIA_QUERY).matches,
+        )
+      )
+        return;
       if (rail.open && rail.view === "lyrics") rail.setOpen(false);
       else rail.show("lyrics");
     },
@@ -1645,7 +1673,12 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
   };
   const minimizedClass = minimized ? " global-player--minimized" : "";
   const openLoungeQueue = () => {
-    if (window.matchMedia("(min-width: 768px)").matches) {
+    if (
+      isDesktopPlayerLayout(
+        window.matchMedia("(min-width: 768px)").matches,
+        window.matchMedia(PHONE_LANDSCAPE_MEDIA_QUERY).matches,
+      )
+    ) {
       rail.show("queue");
       return;
     }

@@ -198,10 +198,16 @@ const QueueRow = memo(function QueueRow({
 interface QueueListProps {
   entries: QueueEntry[];
   className?: string;
+  scrollOwnerKey?: string;
   onReorder: (entryIds: string[]) => void;
 }
 
-const QueueList = memo(function QueueList({ entries, className = "", onReorder }: QueueListProps) {
+const QueueList = memo(function QueueList({
+  entries,
+  className = "",
+  scrollOwnerKey,
+  onReorder,
+}: QueueListProps) {
   const { skipTo, removeFromQueue } = useAudioQueueActions();
   const { addedByEntryId } = useLounge();
   const [listNode, setListNode] = useState<HTMLOListElement | null>(null);
@@ -221,9 +227,10 @@ const QueueList = memo(function QueueList({ entries, className = "", onReorder }
   const pickedIndex =
     pickedId === null ? -1 : entries.findIndex(({ track }) => track.entryId === pickedId);
 
+  // The phone landscape sheet moves scrolling from the body to the queue wrapper.
   useLayoutEffect(() => {
     setScrollElement(findScrollContainer(listNode));
-  }, [listNode]);
+  }, [listNode, scrollOwnerKey]);
 
   const windowed = entries.length > QUEUE_VIRTUALIZE_THRESHOLD && scrollElement !== null;
 
@@ -388,7 +395,13 @@ function SaveQueueButton({ tracks }: { tracks: QueueTrack[] }) {
   );
 }
 
-export function UpNextQueue({ className = "" }: { className?: string }) {
+export function UpNextQueue({
+  className = "",
+  scrollOwnerKey,
+}: {
+  className?: string;
+  scrollOwnerKey?: string;
+}) {
   const {
     currentTrack,
     upcoming,
@@ -470,7 +483,7 @@ export function UpNextQueue({ className = "" }: { className?: string }) {
         {queued.length === 0 ? (
           <p className="player-queue__empty">Use Play next or Add to queue in a track menu.</p>
         ) : (
-          <QueueList entries={queued} onReorder={reorderQueued} />
+          <QueueList entries={queued} scrollOwnerKey={scrollOwnerKey} onReorder={reorderQueued} />
         )}
       </section>
       <section className="player-queue__section" aria-labelledby={autoplayHeadingId}>

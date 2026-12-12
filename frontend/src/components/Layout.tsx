@@ -42,6 +42,7 @@ import { useLounge } from "../contexts/LoungeContext";
 import { SettingsLink, readSettingsPath, withoutSettingsParam } from "../navigation/settingsRoute";
 import { useModalDialog } from "../hooks/useModalDialog.ts";
 import { useMediaQuery } from "../hooks/useMediaQuery.ts";
+import { PHONE_LANDSCAPE_MEDIA_QUERY } from "../utils/viewportLayout.ts";
 import { useSectionNav } from "../navigation/useSectionNav.ts";
 import { isLibrarySectionPath, useDiscoverRecent } from "../contexts/DiscoverRecentProvider";
 import { isRecord } from "../../../lib/isRecord.ts";
@@ -901,6 +902,7 @@ function Layout({ children, headerActions }: LayoutProps) {
   const afterPaint = useAfterPaint();
   const rail = usePlayerRail();
   const hasRail = useMediaQuery("(min-width: 768px)");
+  const phoneLandscape = useMediaQuery(PHONE_LANDSCAPE_MEDIA_QUERY);
   const location = useLocation();
   const navigate = useNavigate();
   const navigationType = useNavigationType();
@@ -1016,6 +1018,7 @@ function Layout({ children, headerActions }: LayoutProps) {
   return (
     <div
       className="app-shell"
+      data-phone-landscape={boolDataAttr(phoneLandscape)}
       data-sidebar-mode={sidebar.sidebarMode}
       data-resizing={boolDataAttr(sidebar.isResizing)}
       data-player-docked={boolDataAttr(!playerMinimized)}
