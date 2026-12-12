@@ -14165,7 +14165,9 @@ button.playlist-detail__cover {
   object-fit: cover;
 }
 
-@media (max-width: 767px) {
+/* Phone landscape keeps the phone docked player, so its mini-player control can
+   open Now Playing. Fine-pointer desktop keeps the desktop bar. */
+@media (max-width: 767px), (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
   .global-player {
     margin: 0;
     background-color: var(--aurral-app-chrome);
@@ -14249,6 +14251,19 @@ button.playlist-detail__cover {
 
   .global-player__mini-control:disabled {
     opacity: 0.5;
+  }
+}
+
+@media (min-width: 768px) {
+  .app-shell[data-phone-landscape] .global-player {
+    height: auto;
+    margin: 0 calc(-1 * var(--app-gutter)) var(--safe-bottom)
+      calc(-1 * (var(--sidebar-width) + 0.5rem));
+  }
+
+  .app-shell[data-phone-landscape] .global-player__mini {
+    padding-left: 0.75rem;
+    padding-right: 0.375rem;
   }
 }
 
@@ -14522,7 +14537,7 @@ button.playlist-detail__cover {
   }
 }
 
-.now-playing[data-phone-landscape] .now-playing__body {
+.now-playing[data-phone-landscape].now-playing--track .now-playing__body {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   grid-template-rows: auto auto auto auto auto minmax(0, 1fr);
@@ -14539,20 +14554,20 @@ button.playlist-detail__cover {
   padding-bottom: calc(var(--safe-bottom) + 0.75rem);
 }
 
-.now-playing[data-phone-landscape] .now-playing__art-button,
-.now-playing[data-phone-landscape] .player-lyrics--sheet,
-.now-playing[data-phone-landscape] .player-friends--sheet {
+.now-playing[data-phone-landscape].now-playing--track .now-playing__art-button,
+.now-playing[data-phone-landscape].now-playing--track .player-lyrics--sheet,
+.now-playing[data-phone-landscape].now-playing--track .player-friends--sheet {
   grid-area: art;
   align-self: center;
   justify-self: center;
   width: min(100%, calc(100dvh - 11.5rem));
 }
 
-.now-playing[data-phone-landscape] .now-playing__art-button .now-playing__art {
+.now-playing[data-phone-landscape].now-playing--track .now-playing__art-button .now-playing__art {
   width: 100%;
 }
 
-.now-playing[data-phone-landscape] .now-playing__meta {
+.now-playing[data-phone-landscape].now-playing--track .now-playing__meta {
   grid-area: meta;
   display: flex;
   align-items: center;
@@ -14560,38 +14575,38 @@ button.playlist-detail__cover {
   gap: 0.75rem;
 }
 
-.now-playing[data-phone-landscape] .now-playing__title-row {
+.now-playing[data-phone-landscape].now-playing--track .now-playing__title-row {
   min-width: 0;
 }
 
-.now-playing[data-phone-landscape] .now-playing__subtitle {
+.now-playing[data-phone-landscape].now-playing--track .now-playing__subtitle {
   min-width: 0;
   flex: 1;
 }
 
-.now-playing[data-phone-landscape] .now-playing__progress {
+.now-playing[data-phone-landscape].now-playing--track .now-playing__progress {
   grid-area: seek;
 }
 
-.now-playing[data-phone-landscape] .now-playing__controls {
+.now-playing[data-phone-landscape].now-playing--track .now-playing__controls {
   grid-area: controls;
 }
 
-.now-playing[data-phone-landscape] .now-playing__control--toggle {
+.now-playing[data-phone-landscape].now-playing--track .now-playing__control--toggle {
   width: 3.5rem;
   height: 3.5rem;
 }
 
-.now-playing[data-phone-landscape] .now-playing__volume {
+.now-playing[data-phone-landscape].now-playing--track .now-playing__volume {
   grid-area: volume;
 }
 
-.now-playing[data-phone-landscape] .now-playing__actions {
+.now-playing[data-phone-landscape].now-playing--track .now-playing__actions {
   grid-area: actions;
   margin-top: 0;
 }
 
-.now-playing[data-phone-landscape] .now-playing__queue-wrap {
+.now-playing[data-phone-landscape].now-playing--track .now-playing__queue-wrap {
   grid-area: queue;
   align-self: stretch;
   min-height: 0;
