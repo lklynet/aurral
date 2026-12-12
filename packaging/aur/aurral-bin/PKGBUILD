@@ -42,7 +42,7 @@ conflicts=('aurral')
 options=('!debug' '!strip')
 
 _appimage="Aurral-${pkgver}-linux-${CARCH/aarch64/arm64}.AppImage"
-_asset_x86_64="Aurral-linux-x64.AppImage"
+_asset_x86_64="Aurral-linux-x86_64.AppImage"
 _asset_aarch64="Aurral-linux-arm64.AppImage"
 source=("${pkgname}-${pkgver}-LICENSE::https://raw.githubusercontent.com/lklynet/aurral/v${pkgver}/LICENSE")
 sha256sums=('0000000000000000000000000000000000000000000000000000000000000000') # upstream license
