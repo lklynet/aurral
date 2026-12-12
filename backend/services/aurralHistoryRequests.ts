@@ -352,8 +352,14 @@ const syncFlowGenerationHistory = async (historyEntries: AurralHistoryEntry[] | 
   }
 };
 
+// An album row loads the track rows of all of its tracks, and those rows can
+// be older than the recent history window. Sync them too, or a held track
+// whose job is gone keeps its album row in Queue as Needs review.
+const loadActivityHistory = () =>
+  expandAlbumGrabHistory(loadRecentHistory(), Date.now() - MAX_AGE_MS, () => true).entries;
+
 const syncActivityFeedHistory = async () => {
-  await syncTrackDownloadHistory(loadRecentHistory());
+  await syncTrackDownloadHistory(loadActivityHistory());
 };
 
 export const syncProcessingActivityHistory = async () => {
