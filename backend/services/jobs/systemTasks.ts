@@ -106,7 +106,9 @@ const SYSTEM_TASKS = {
     startup: { delayMs: 15_000, priority: 5 },
     async run() {
       const { bootstrapDiscoveryRefresh } = await import("../discovery/refreshScheduler.ts");
+      const { enqueueUserDiscoveryRefreshes } = await import("../discovery/userRefreshRequests.ts");
       await bootstrapDiscoveryRefresh();
+      enqueueUserDiscoveryRefreshes("scheduled");
     },
   },
   "library-index-bootstrap": {
@@ -163,9 +165,9 @@ const SYSTEM_TASKS = {
       const hadStarters = getChartStarterArtists(1).length > 0;
       await refreshTrendingCharts();
       if (!hadStarters && getChartStarterArtists(1).length > 0) {
-        const { enqueueAllUserDiscoveryRefreshes } =
+        const { enqueueUserDiscoveryRefreshes } =
           await import("../discovery/userRefreshRequests.ts");
-        enqueueAllUserDiscoveryRefreshes("charts_ready");
+        enqueueUserDiscoveryRefreshes("charts_ready");
       }
     },
   },
@@ -255,7 +257,9 @@ const SYSTEM_TASKS = {
     schedule: { everyMs: 15 * MINUTE },
     async run() {
       const { enqueueDiscoveryRefreshIfNeeded } = await import("../discovery/refreshScheduler.ts");
+      const { enqueueUserDiscoveryRefreshes } = await import("../discovery/userRefreshRequests.ts");
       await enqueueDiscoveryRefreshIfNeeded({ reason: "interval" });
+      enqueueUserDiscoveryRefreshes("scheduled");
     },
   },
   "inbox-refresh": {

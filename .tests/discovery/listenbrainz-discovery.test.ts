@@ -236,16 +236,13 @@ test("each user gets personal recommendations from ListenBrainz", async () => {
 
   const { body } = await getUserDiscovery(alice.id, 0);
   assert.equal(body.provider, "listenbrainz");
-  assert.deepEqual(
-    body.basedOn.map((artist) => artist.name).sort(),
-    [LIBRARY.name, LIKED.name].sort(),
-  );
+  assert.deepEqual(body.basedOn.map((artist) => artist.name).sort(), [LIKED.name]);
   assert.deepEqual(
     body.recommendations.map((artist) => artist.name),
-    [SHARED_PICK.name, CLOSE_PICK.name],
+    [CLOSE_PICK.name, SHARED_PICK.name],
   );
-  assert.equal(body.recommendations[0]?.seedCount, 2);
-  assert.deepEqual([...body.topGenres].sort(), ["dream pop", "shoegaze"]);
+  assert.equal(body.recommendations[1]?.seedCount, 1);
+  assert.deepEqual(body.topGenres, []);
   assert.equal(
     body.recommendations.some((artist) => artist.tags?.includes("seen live")),
     false,
@@ -262,6 +259,32 @@ test("each user gets personal recommendations from ListenBrainz", async () => {
     requests.some((url) => url.pathname === "/1/metadata/artist/"),
     false,
   );
+});
+
+test("a history outage keeps personal picks until the listener disconnects the service", async () => {
+  const { updateListenHistory } = await import("../../backend/services/listeningHistory.ts");
+  const client = await import("../../backend/services/apiClients/listenbrainz.ts");
+  const user = userOps.createUser("external", "hash");
+  assert.ok(user);
+  updateListenHistory(user.id, { listenbrainz: "listener" });
+  const request = vi
+    .spyOn(client, "listenbrainzRequest")
+    .mockResolvedValueOnce({
+      payload: { artists: [{ artist_name: LIKED.name, artist_mbid: LIKED.mbid, listen_count: 5 }] },
+    })
+    .mockRejectedValue(new Error("Offline"));
+  const picks = () => getUserDiscovery(user.id, 0).body.recommendations.map(({ name }) => name);
+  try {
+    await discovery.updateUserDiscoveryCache(user.id);
+    assert.deepEqual(picks(), [CLOSE_PICK.name, SHARED_PICK.name]);
+    await assert.rejects(discovery.updateUserDiscoveryCache(user.id), /Offline/);
+    assert.deepEqual(picks(), [CLOSE_PICK.name, SHARED_PICK.name]);
+    updateListenHistory(user.id, { listenbrainz: null });
+    await discovery.updateUserDiscoveryCache(user.id);
+    assert.deepEqual(picks(), [SHARED_PICK.name]);
+  } finally {
+    request.mockRestore();
+  }
 });
 
 const searchBodySchema = v.looseObject({

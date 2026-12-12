@@ -1,3 +1,6 @@
+import { db } from "../../config/db-sqlite.ts";
+import { DISCOVERY_REFRESH_MS } from "./helpers.ts";
+import { STARTER_SEED_SOURCE } from "./recommendationPipeline.ts";
 import { dbOps, userOps } from "../../db/helpers/index.ts";
 import { discoveryUserRefreshQueue } from "../jobs/queues.ts";
 import { websocketService } from "../websocketService.ts";
@@ -65,15 +68,52 @@ export const requestUserDiscoveryRefresh = (
   return { enqueued: true, operationId };
 };
 
-export const enqueueAllUserDiscoveryRefreshes = (reason: string) => {
-  const users = userOps.getAllUsers().filter((user) => (user.status || "active") === "active");
+const LISTENING_BATCH = 8;
+const LISTENING_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+const recentPlays = db.prepare<[number, number, number, number], { plays: number }>(`
+  SELECT COUNT(*) AS plays FROM (
+    SELECT 1 FROM play_events WHERE user_id = ? AND played_at > ? AND played_at <= ? LIMIT ?
+  )
+`);
+
+function enqueueListeningRefresh(userId: number, since: number, now: number) {
+  const count = recentPlays.get(userId, since, now, LISTENING_BATCH)?.plays;
+  if (!count) return;
+  if (count < LISTENING_BATCH || now - since < LISTENING_COOLDOWN_MS) {
+    const seeds = dbOps.getDiscoveryBasedOn(getUserDiscoveryNamespace(userId));
+    if (
+      seeds.some(({ source }) => source && source !== "library" && source !== STARTER_SEED_SOURCE)
+    )
+      return;
+  }
+  discoveryUserRefreshQueue.enqueue(
+    { userId, listeningSince: since },
+    { dedupeKey: `listening:${userId}`, priority: -20 },
+  );
+}
+
+export function enqueueUserDiscoveryRefreshes(
+  reason: "scheduled" | "charts_ready" | "global_refresh_completed",
+) {
+  const now = Date.now();
   let queued = 0;
-  users.forEach((user, index) => {
-    const result = requestUserDiscoveryRefresh(user.id, {
+  for (const user of userOps.getAllUsers()) {
+    if (user.status !== "active") continue;
+    const namespace = getUserDiscoveryNamespace(user.id);
+    const { metadata } = dbOps.getDiscoveryRefreshSource(namespace);
+    const state = getDiscoveryRefreshState(metadata, now);
+    if (state.pending || state.running) continue;
+    if (reason === "charts_ready" && dbOps.getDiscoveryBasedOn(namespace).length) continue;
+    if (reason === "scheduled" && now - state.finishedAt < DISCOVERY_REFRESH_MS) {
+      const since = metadata.listeningThrough ?? metadata.lastRunStartedAt;
+      if (since) enqueueListeningRefresh(user.id, since, now);
+      continue;
+    }
+    enqueueUserRefreshJob(user.id, {
       reason,
-      delaySeconds: USER_REFRESH_DELAY_SECONDS + index * USER_REFRESH_STAGGER_SECONDS,
+      delaySeconds: USER_REFRESH_DELAY_SECONDS + queued * USER_REFRESH_STAGGER_SECONDS,
     });
-    if (result.enqueued) queued += 1;
-  });
+    queued++;
+  }
   return queued;
-};
+}

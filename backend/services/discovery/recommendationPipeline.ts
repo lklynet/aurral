@@ -467,67 +467,50 @@ export const buildDiscoverySeedList = ({
 };
 
 const LIKED_SEED_SHARE = 0.2;
-const HISTORY_SEED_SHARE = 0.6;
 const LIKED_SEED_AFFINITY = 2.4;
 const STARTER_SEED_TARGET = 24;
 
 export const selectDiscoverySeeds = ({
   likedArtists = [],
   historyArtists = [],
-  libraryArtists = [],
-  starterArtists = [],
+  getLibraryArtists,
+  getStarterArtists,
   limit = 50,
   excludedKeys = new Set(),
 }: {
   likedArtists?: SeedArtistInput[];
   historyArtists?: SeedArtistInput[];
-  libraryArtists?: SeedArtistInput[];
-  starterArtists?: SeedArtistInput[];
+  getLibraryArtists: () => SeedArtistInput[];
+  getStarterArtists: () => SeedArtistInput[];
   limit?: number;
   excludedKeys?: Set<string>;
-} = {}) => {
+}) => {
   const isAllowed = (artist: SeedArtistInput) => !matchesArtistKeys(artist, excludedKeys);
-  const liked = likedArtists.filter(isAllowed);
-  const history = historyArtists.filter(isAllowed);
-  const library = libraryArtists.filter(isAllowed);
-
-  const likedCount = Math.min(liked.length, Math.max(1, Math.round(limit * LIKED_SEED_SHARE)));
-  const remaining = Math.max(0, limit - likedCount);
-  const historyTarget = library.length > 0 ? Math.ceil(remaining * HISTORY_SEED_SHARE) : remaining;
-  const libraryCount = Math.min(
-    library.length,
-    remaining - Math.min(history.length, historyTarget),
-  );
-  const historyCount = Math.min(history.length, remaining - libraryCount);
-
+  const liked = likedArtists
+    .filter(isAllowed)
+    .slice(0, Math.max(1, Math.round(limit * LIKED_SEED_SHARE)))
+    .map((artist) => ({
+      ...artist,
+      source: "feedback",
+      profileBucket: "liked",
+      affinityWeight: LIKED_SEED_AFFINITY,
+    }));
   const personal = buildDiscoverySeedList({
-    historyArtists: [
-      ...liked.slice(0, likedCount).map((artist) => ({
-        ...artist,
-        source: "feedback",
-        profileBucket: "liked",
-        affinityWeight: LIKED_SEED_AFFINITY,
-      })),
-      ...history.slice(0, historyCount),
-    ],
-    libraryArtists: library.slice(0, libraryCount),
-  }).slice(0, limit);
+    historyArtists: [...liked, ...historyArtists.filter(isAllowed)].slice(0, limit),
+  });
+  if (personal.length) return personal;
 
-  const starterCount = Math.min(limit, STARTER_SEED_TARGET) - personal.length;
-  if (starterCount <= 0) return personal;
-  const takenKeys = new Set(personal.flatMap((seed) => seed.identityKeys));
-  const starters = starterArtists
-    .filter((artist) => {
-      const keys = normalizeArtistIdentityKeys(artist);
-      if (keys.some((key) => takenKeys.has(key)) || matchesArtistKeys(artist, excludedKeys)) {
-        return false;
-      }
-      keys.forEach((key) => takenKeys.add(key));
-      return true;
-    })
-    .slice(0, starterCount)
-    .map((artist) => ({ ...artist, source: STARTER_SEED_SOURCE, profileBucket: "starter" }));
-  return [...personal, ...buildDiscoverySeedList({ historyArtists: starters })];
+  const library = buildDiscoverySeedList({
+    libraryArtists: getLibraryArtists().filter(isAllowed).slice(0, limit),
+  });
+  if (library.length) return library;
+
+  return buildDiscoverySeedList({
+    historyArtists: getStarterArtists()
+      .filter(isAllowed)
+      .slice(0, Math.min(limit, STARTER_SEED_TARGET))
+      .map((artist) => ({ ...artist, source: STARTER_SEED_SOURCE, profileBucket: "starter" })),
+  });
 };
 
 const buildReasonCodes = ({
@@ -1198,6 +1181,21 @@ const applyRecommendationPoolMetadata = (
   };
 };
 
+export const canRetainRecommendations = (
+  previous: { source?: string }[],
+  current: { source: string }[],
+) => {
+  const origin = (source?: string) =>
+    source === "library" || source === STARTER_SEED_SOURCE ? source : "personal";
+  const next = origin(current[0]?.source);
+  return (
+    current.length > 0 &&
+    previous.length > 0 &&
+    next !== STARTER_SEED_SOURCE &&
+    previous.every(({ source }) => source && origin(source) === next)
+  );
+};
+
 export const mergeRetainedRecommendationPool = ({
   freshRecommendations = [],
   existingRecommendations = [],
@@ -1228,22 +1226,14 @@ export const mergeRetainedRecommendationPool = ({
         runStartedMs,
       }),
   );
-  const existing = Array.isArray(existingRecommendations) ? existingRecommendations : [];
-  const chartPickNames = new Set(existing.filter(isChartPick).map(({ name }) => name));
-  const viaChartPicks = ({ sourceTypes = [], sourceArtists = [] }: DiscoveryRecommendation) =>
-    sourceTypes.every((source) => source === "similar") &&
-    sourceArtists.length > 0 &&
-    sourceArtists.every((name) => chartPickNames.has(name));
-  const retained = existing
-    .filter((recommendation) => !isChartPick(recommendation) && !viaChartPicks(recommendation))
-    .map((recommendation, index) =>
-      applyRecommendationPoolMetadata(recommendation, {
-        fresh: false,
-        index,
-        runStartedAt,
-        runStartedMs,
-      }),
-    );
+  const retained = existingRecommendations.map((recommendation, index) =>
+    applyRecommendationPoolMetadata(recommendation, {
+      fresh: false,
+      index,
+      runStartedAt,
+      runStartedMs,
+    }),
+  );
   const merged = mergeResolvedRecommendations([...fresh, ...retained], existingArtistKeys);
 
   return rerankRecommendations(merged, normalizedLimit, {

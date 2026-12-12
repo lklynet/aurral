@@ -61,7 +61,7 @@ const getHistoryStmt = db.prepare<[number, number, number], PlayEventsRow>(
   "SELECT * FROM play_events WHERE user_id = ? AND external_id IS NULL ORDER BY played_at DESC, id DESC LIMIT ? OFFSET ?",
 );
 const getArtistsStmt = db.prepare<
-  [number, number],
+  [{ userId: number; limit: number; now: number; halfLifeMs: number | null; since: number }],
   {
     artist: string;
     artist_mbid: string | null;
@@ -71,13 +71,14 @@ const getArtistsStmt = db.prepare<
 >(`
   SELECT artist,
          MAX(CASE WHEN LOWER(COALESCE(artist_mbid, '')) != '${VARIOUS_ARTISTS_MBID}' THEN artist_mbid END) AS artist_mbid,
-         COUNT(*) AS play_count,
+         SUM(CASE WHEN @halfLifeMs IS NULL THEN 1
+                  ELSE power(0.5, max(0, @now - played_at) / @halfLifeMs) END) AS play_count,
          MAX(played_at) AS last_played_at
   FROM play_events
-  WHERE user_id = ?
+  WHERE user_id = @userId AND played_at > @since AND (@since = 0 OR played_at <= @now)
   GROUP BY artist
   ORDER BY play_count DESC, last_played_at DESC
-  LIMIT ?
+  LIMIT @limit
 `);
 
 const text = (value: unknown, max = 500) =>
@@ -189,10 +190,17 @@ export const getPlayHistory = (
   return getHistoryStmt.all(userId, safeLimit, safeOffset).map(toPublicEvent);
 };
 
-export const getTopPlayedArtists = (userId: number, { limit = 20 }: { limit?: unknown } = {}) => {
+export const getTopPlayedArtists = (
+  userId: number,
+  {
+    limit = 20,
+    halfLifeMs,
+    since = 0,
+  }: { limit?: number; halfLifeMs?: number; since?: number } = {},
+) => {
   const safeLimit = Math.min(100, Math.max(1, positiveInt(limit, 20)));
   return getArtistsStmt
-    .all(userId, safeLimit + 10)
+    .all({ userId, limit: safeLimit + 10, now: Date.now(), halfLifeMs: halfLifeMs ?? null, since })
     .filter((row) => !isVariousArtistsCredit(row.artist))
     .slice(0, safeLimit)
     .map((row) => ({
