@@ -130,6 +130,20 @@ test("a route counts as ready only after its page code has loaded", async (t) =>
   assert.equal(isRouteModuleLoaded("https://example.com/discover/trending"), false);
 });
 
+test("an artist page gets its playable total even with compact albums and no play history", async (t) => {
+  const { prefetchRoute, queryClient } = await setup(t, (url) => {
+    const kind = url.searchParams.get("kind");
+    if (kind === "albums") return { body: { kind, albums: [{ id: 7, trackIds: [] }], total: 1 } };
+    if (url.searchParams.get("sort") === "plays") return { body: { kind, tracks: [], total: 0 } };
+    return { body: { kind, tracks: [{ id: 8 }], total: 101 } };
+  });
+  const { libraryViewQueryOptions } = await import("../../frontend/src/utils/libraryViewQuery.ts");
+
+  await prefetchRoute("/library/artist/5");
+  const view = await queryClient.fetchQuery(libraryViewQueryOptions({ artistId: "5" }));
+  assert.deepEqual(view.artistTracks, { total: 101, topTrackIds: [] });
+});
+
 test("an artist's library tracks prefetch filters by artist and matches the page query", async (t) => {
   const { requests, prefetchRoute, queryClient } = await setup(t, () => ({
     body: { kind: "tracks", tracks: [], total: 0 },
