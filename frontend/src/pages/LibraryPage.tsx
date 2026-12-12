@@ -820,9 +820,9 @@ function AlbumCardMetaSummary({
   downloadStatus: string | undefined;
   cardStatus: ReturnType<typeof describeAlbumStatus> | null;
 }) {
-  const showWarningPartial = meta.partial && downloadStatus !== "unreleased";
+  const showPartial = meta.partial && downloadStatus !== "unreleased";
   const details = (!artist || row) && meta.details;
-  const count = (showTotal && row) || showWarningPartial;
+  const count = (showTotal && row) || showPartial;
   return (
     <div className="native-library-card__meta">
       {artist}
@@ -833,12 +833,9 @@ function AlbumCardMetaSummary({
       )}
       {details && <span>{details}</span>}
       {count && (
-        <span
-          className="native-library-card__status"
-          data-tone={showWarningPartial ? "warning" : undefined}
-        >
+        <span className="native-library-card__status">
           {meta.count}
-          {showWarningPartial && <span className="sr-only"> available</span>}
+          {showPartial && <span className="sr-only"> available</span>}
         </span>
       )}
     </div>
@@ -1203,7 +1200,6 @@ function buildAlbumCardModel(
   albumStatus: Record<string, unknown> | undefined,
 ) {
   const downloadState = album.managed ? describeAlbumStatus(albumStatus || {}) : null;
-  // The yellow track count already shows a partial album, so the label would only crowd it out.
   const cardStatus =
     downloadState?.status === "complete" || downloadState?.status === "partial"
       ? null
