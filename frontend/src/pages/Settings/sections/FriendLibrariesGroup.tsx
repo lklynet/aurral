@@ -145,14 +145,14 @@ function FriendLibrariesBody({
   if (!data.hubAvailable) {
     return (
       <SettingsNote>
-        Turn on aurral.org accounts in Settings &gt; Users to connect friend libraries.
+        Turn on Aurral accounts in Settings &gt; Users to connect friend libraries.
       </SettingsNote>
     );
   }
   if (!data.linked) {
     return (
       <SettingsNote>
-        Link your aurral.org account in Profile to share and connect libraries with friends.
+        Link your Aurral account in Profile to share and connect libraries with friends.
       </SettingsNote>
     );
   }

@@ -555,3 +555,39 @@ test("a starred song seeds its performer as a favorite, even on a compilation", 
   assert.equal(sourceOf("Compilation Performer"), "favorites");
   assert.notEqual(sourceOf("Various Artists"), "favorites");
 });
+
+test("welcome picks seed the listener's first recommendations with one refresh", async () => {
+  const { discoveryUserRefreshQueue } = await import("../../backend/services/jobs/queues.ts");
+  const listener = userOps.createUser("new-listener", "hash");
+  assert.ok(listener);
+  const save = (artists: { id: string; name: string }[]) =>
+    requestDiscoveryApi(listener.id, "/feedback/artists", {
+      method: "POST",
+      body: JSON.stringify({ artists }),
+    });
+  const pick = { id: LIKED.mbid, name: LIKED.name };
+  const second = { id: FROM_PLAYED.mbid, name: FROM_PLAYED.name };
+  assert.equal((await save([pick, { id: "invalid", name: "Other" }])).status, 400);
+  assert.deepEqual(discovery.getDiscoveryFeedback(listener.id), []);
+  assert.equal((await save([pick, second, pick])).status, 200);
+  assert.equal((await save([pick, second])).status, 200);
+  assert.equal(discovery.getDiscoveryFeedback(listener.id).length, 2);
+  assert.equal(
+    discovery
+      .getDiscoveryFeedback(alice.id)
+      .some((entry) => entry.artistId === second.id && entry.action === "more_like_this"),
+    false,
+  );
+  const jobs = discoveryUserRefreshQueue
+    .list()
+    .filter((job) => job.payload?.userId === listener.id);
+  assert.equal(jobs.length, 1);
+  assert.ok(jobs[0] && jobs[0].run_at <= Date.now());
+  await discovery.updateUserDiscoveryCache(listener.id);
+  const { body } = getUserDiscovery(listener.id, 0);
+  assert.deepEqual(
+    body.basedOn.map(({ name }) => name).sort(),
+    [LIKED.name, FROM_PLAYED.name].sort(),
+  );
+  assert.ok(body.recommendations.some(({ name }) => name === FROM_LIKED.name));
+});

@@ -15,6 +15,7 @@ export {
 export {
   getDiscoveryFeedback,
   addDiscoveryFeedback,
+  addDiscoveryArtistPicks,
   removeDiscoveryFeedback,
   restoreDiscoveryFeedback,
   resetDiscoveryFeedback,

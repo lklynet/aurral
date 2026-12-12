@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import PillToggle from "../../../../components/PillToggle";
+import { usePlex, useHistoryServers } from "../../../../hooks/useHistoryServers.ts";
 import { useAuth } from "../../../../contexts/AuthContext";
 import { useToast } from "../../../../contexts/ToastContext";
 import { queryKeys } from "../../../../queryClient.ts";
@@ -15,39 +16,9 @@ import {
   SettingsPage,
   SettingsRow,
 } from "../../SettingsLayout";
-import { HistoryServerActions, historyNote, useHistoryServers } from "./HistoryServers";
+import { HistoryServerActions, historyNote } from "./HistoryServers";
 import { readApiError } from "../../../../utils/api/errors.ts";
-
-const POLL_MS = 2000;
-const SIGN_IN_TIMEOUT_MS = 10 * 60 * 1000;
-
-export function usePlex() {
-  const { user } = useAuth();
-  return useQuery({
-    queryKey: queryKeys.plex(user?.id),
-    queryFn: ({ signal }) => parseResponse(plexClient.$get({}, { init: { signal } })),
-  });
-}
-
-async function signInWithPlex(serverUrl?: string) {
-  const popup = window.open("", "plex-sign-in", "width=600,height=700");
-  if (!popup) throw new Error("Allow pop-ups to sign in with Plex");
-  try {
-    const { id, authUrl } = await parseResponse(plexClient["sign-in"].$post());
-    popup.location.href = authUrl;
-    for (const deadline = Date.now() + SIGN_IN_TIMEOUT_MS; Date.now() < deadline;) {
-      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-      const { done } = await parseResponse(
-        plexClient["sign-in"][":id"].$post({ param: { id }, json: { serverUrl } }),
-      );
-      if (done) return;
-      if (popup.closed) throw new Error("The Plex sign-in was closed");
-    }
-    throw new Error("The Plex sign-in timed out");
-  } finally {
-    popup.close();
-  }
-}
+import { signInWithPlex } from "../../../../utils/api/endpoints/listeningHistory.ts";
 
 type PlexServerInfo = NonNullable<NonNullable<ReturnType<typeof usePlex>["data"]>["server"]>;
 type PlexHistoryEntry = NonNullable<

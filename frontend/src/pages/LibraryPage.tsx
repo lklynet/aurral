@@ -51,6 +51,8 @@ import {
   SkeletonText,
   SkeletonTrackList,
 } from "../components/Skeletons";
+import { useAuth } from "../contexts/AuthContext";
+import { SettingsLink } from "../navigation/settingsRoute";
 import { useToast } from "../contexts/ToastContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { resolveEntityFriend, useConnectedFriendLibraries } from "../hooks/useFriendLibraries.ts";
@@ -244,10 +246,26 @@ function resolveLibraryPageTitle(
   return filterArtistName || sectionLabel;
 }
 
-function resolveEmptyStateTitle(hasQueryOrFilter: boolean, section: string) {
-  if (hasQueryOrFilter) return "No matches";
-  if (section === "favorites") return "No favorites";
-  return "Your library is empty";
+function LibraryEmptyState({ route, filtered }: { route: LibraryRouteState; filtered: boolean }) {
+  const { hasPermission } = useAuth();
+  if (filtered || route.effectiveSource) {
+    return <EmptyState title="No matches" message="Try a different search or clear the filter." />;
+  }
+  if (route.section === "favorites") {
+    return <EmptyState title="No favorites" message="Favorite music to find it here." />;
+  }
+  return (
+    <EmptyState
+      title="Your Library is empty"
+      message={
+        route.section === "home" && hasPermission("accessSettings") ? (
+          <SettingsLink to="library">Add existing music</SettingsLink>
+        ) : (
+          "Music appears here after a Library scan."
+        )
+      }
+    />
+  );
 }
 
 function resolveScanProgressBanner(
@@ -2787,14 +2805,7 @@ function LibraryMainBody({
     <>
       {statusView}
       {ready && activeCount === 0 && (
-        <EmptyState
-          title={resolveEmptyStateTitle(hasSearchOrFilter, route.section)}
-          message={
-            hasSearchOrFilter
-              ? "Try a different search or clear the filter."
-              : "Music appears here after a Library scan."
-          }
-        />
+        <LibraryEmptyState route={route} filtered={hasSearchOrFilter} />
       )}
       {ready && activeCount > 0 && (
         <div

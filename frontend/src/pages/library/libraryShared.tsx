@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { parseResponse, type InferResponseType } from "hono/client";
 import ArtworkImage from "../../components/ArtworkImage";
 import { friendLibrariesQueryKeys } from "../../hooks/useFriendLibraries.ts";
@@ -173,7 +173,7 @@ export function Cover(rawProps: {
   );
 }
 
-export function EmptyState({ title, message }: { title: string; message: string }) {
+export function EmptyState({ title, message }: { title: string; message: ReactNode }) {
   return (
     <div className="native-library-state">
       <strong>{title}</strong>
@@ -228,9 +228,8 @@ const handleFriendLibrariesMessage = (message: WebSocketChannelMessage) => {
 export const useFriendLibrariesRefresh = () =>
   useWebSocketChannel("library", handleFriendLibrariesMessage);
 
-export function useLibraryViewData(data: LibraryViewData | undefined, forcePreview: boolean) {
-  const isPreviewLibrary = forcePreview || data?.isPreview === true;
-  const library = data?.library || (forcePreview ? libraryPreviewData : EMPTY_LIBRARY);
+export function useLibraryViewData(data: LibraryViewData | undefined, isPreviewLibrary: boolean) {
+  const library = data?.library || (isPreviewLibrary ? libraryPreviewData : EMPTY_LIBRARY);
   const favoriteIds = useMemo(
     () =>
       data?.favoriteIds ||

@@ -579,7 +579,7 @@ function AccountSignedInBanner({
       <SettingsGroup>
         <SettingsRow
           label={handle ? `@${handle}` : "Aurral account"}
-          help={`${signedInLabel ?? "Signed in"}. Separate from your local server login; signing out only signs out of aurral.org in this browser.`}
+          help={`${signedInLabel ?? "Signed in"}. Signing out here keeps you logged in to your local server.`}
         >
           <button
             type="button"
@@ -626,7 +626,7 @@ function SignedOutAccountGroup({ onSignIn }: { onSignIn?: () => void }) {
   return (
     <SettingsGroup>
       <SettingsRow
-        label="Sign in to aurral.org"
+        label="Sign in to Aurral"
         help="Manage your handle, Aurral Connect subscription, and linked server accounts."
       >
         {onSignIn ? (

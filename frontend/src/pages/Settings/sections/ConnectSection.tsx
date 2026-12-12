@@ -729,7 +729,7 @@ function ConnectUnavailableNotice({ enabled }: { enabled: boolean }) {
       <SettingsGroup title="Connection">
         <SettingsRow
           label="Offline"
-          help="aurral.org accounts are off in Users, so Aurral Connect is offline."
+          help="Aurral accounts are off in Users, so Aurral Connect is offline."
         >
           <SettingsLink to="users" className="btn btn-secondary btn-sm">
             Open Users
@@ -741,7 +741,7 @@ function ConnectUnavailableNotice({ enabled }: { enabled: boolean }) {
   return (
     <SettingsGroup>
       <SettingsNote>
-        aurral.org accounts are off on this server.{" "}
+        Aurral accounts are off on this server.{" "}
         <SettingsLink to="users" className="settings-link">
           Turn them on in Users
         </SettingsLink>
@@ -1100,7 +1100,7 @@ function ConnectSectionContent({
       <SettingsGroup title="Set up Aurral Connect" note={<SetupIntro />}>
         {hubLink.data?.state === "broken" ? (
           <SettingsRow
-            label="aurral.org account"
+            label="Aurral account"
             help="This link stopped working. Relink it in Profile."
             tone="error"
           >
@@ -1110,7 +1110,7 @@ function ConnectSectionContent({
           </SettingsRow>
         ) : (
           <HubLinkStartRow
-            label="aurral.org account"
+            label="Aurral account"
             help="Free. Aurral Connect is a paid add-on to it."
             primary
             showWizard={false}

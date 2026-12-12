@@ -1,0 +1,1 @@
+export const DISCOVERY_FEEDBACK_LIMIT = 200;

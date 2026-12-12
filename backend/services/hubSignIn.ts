@@ -187,11 +187,11 @@ function throwForFailedHubLinkVerification(
     none: { status: 403, message: `@${handle} isn't linked to an account on this server.` },
     sign_in_disabled: {
       status: 403,
-      message: `Sign in with aurral.org is turned off for @${handle} on this server. Turn it on in Settings > Profile.`,
+      message: `Sign in with Aurral is turned off for @${handle} on this server. Turn it on in Settings > Profile.`,
     },
     ambiguous: {
       status: 409,
-      message: "More than one local user on this server is linked to that aurral.org account.",
+      message: "More than one local user on this server is linked to that Aurral account.",
     },
     revoked: { status: 403, message: `@${handle} was unlinked from this server.` },
     unreachable: {
@@ -218,7 +218,7 @@ async function verifyHubSignInCode(origin: string, requestId: string, code: stri
     ? v.safeParse(exchangeResponseSchema, await response.json().catch(() => null))
     : null;
   if (!parsed?.success) {
-    throw new HubSignInError(401, "That aurral.org sign-in expired or was already used.", basePath);
+    throw new HubSignInError(401, "That sign-in expired or was already used.", basePath);
   }
 
   const { accountId, handle } = parsed.output;
@@ -388,7 +388,7 @@ export async function verifyDirectHubSignIn(params: {
     throw new HubSignInError(400, "Sign-in must finish in the app that started it.");
   }
   if (!hubLinksEnabled() || isOidcOnly() || isProxyAuthEnabled()) {
-    throw new HubSignInError(403, "Sign in with aurral.org is turned off on this server.");
+    throw new HubSignInError(403, "Sign in with Aurral is turned off on this server.");
   }
 
   return verifyHubSignInCode(pending.origin, pending.requestId, code);
@@ -415,11 +415,7 @@ function assertHubBrowserSignInAllowed(
     throw new HubSignInError(400, "Sign-in must finish in the browser that started it.", basePath);
   }
   if (!hubLinksEnabled() || isOidcOnly() || isProxyAuthEnabled()) {
-    throw new HubSignInError(
-      403,
-      "Sign in with aurral.org is turned off on this server.",
-      basePath,
-    );
+    throw new HubSignInError(403, "Sign in with Aurral is turned off on this server.", basePath);
   }
 }
 

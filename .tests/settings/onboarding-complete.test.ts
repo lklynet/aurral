@@ -74,6 +74,7 @@ test("creates the admin, stores the Library folder, and signs the admin in", asy
   assert.equal(typeof result.body.token, "string");
   const settings = dbOps.getSettings();
   assert.equal(settings.onboardingComplete, true);
+  assert.equal(settings.security.localNetworkBypass?.enabled, false);
   assert.equal(settings.downloadFolderPath, downloadFolderPath);
   assert.doesNotMatch(JSON.stringify(settings), new RegExp(admin.authPassword));
   assert.deepEqual(

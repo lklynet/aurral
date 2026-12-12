@@ -589,6 +589,7 @@ test("direct hub sign-in enables on new links, preserves legacy opt-out, verifie
     hubSignInEnabled?: boolean;
   };
   assert.equal(bootstrapUnlinked.hubSignInEnabled, false);
+  assert.equal("hubSignInOrigin" in bootstrapUnlinked, false);
 
   const pending = await link.startHubLink(lee);
   await approve(pending.state === "pending" ? pending.code : "", "account-signin", "lee_signin");
@@ -598,8 +599,10 @@ test("direct hub sign-in enables on new links, preserves legacy opt-out, verifie
 
   const bootstrapAfterLink = (await (await anonApp.request("/health/bootstrap")).json()) as {
     hubSignInEnabled?: boolean;
+    hubSignInOrigin?: string;
   };
   assert.equal(bootstrapAfterLink.hubSignInEnabled, true);
+  assert.equal(bootstrapAfterLink.hubSignInOrigin, HUB);
 
   // Legacy links created before link=sign-in stay opt-in until explicitly enabled.
   db.prepare<[number]>("UPDATE hub_links SET allow_sign_in = 0 WHERE user_id = ?").run(lee.id);
@@ -624,6 +627,7 @@ test("direct hub sign-in enables on new links, preserves legacy opt-out, verifie
     })
   ).json()) as { hubSignInEnabled?: boolean };
   assert.equal("hubSignInEnabled" in authedBootstrap, false);
+  assert.equal("hubSignInOrigin" in authedBootstrap, false);
 
   const loginStart = await anonApp.request("http://192.168.1.50:3009/auth/hub/login", {
     headers: { host: "192.168.1.50:3009" },

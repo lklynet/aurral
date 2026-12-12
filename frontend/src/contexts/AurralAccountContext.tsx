@@ -299,7 +299,7 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
     if (refreshed) {
       queryClient.setQueryData(queryKeys.hubLink(user?.id), refreshed);
       if ("error" in refreshed && refreshed.error === "duplicate_account") {
-        showError("That aurral.org account is already linked to another user on this server.");
+        showError("That Aurral account is already linked to another user on this server.");
         return false;
       }
     } else {
@@ -325,7 +325,7 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
       const signed = await signIn({
         hubOrigin: origin,
         title: "Sign in to Aurral",
-        subtitle: "Link your free Aurral account to this server — separate from your local login.",
+        subtitle: "Link your account to add friends and share playlists across servers.",
         confirmLabel: (handle) => `Link as @${handle}`,
         forceFresh: options.forceFresh,
       });

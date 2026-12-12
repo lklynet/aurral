@@ -191,7 +191,7 @@ function HubPanel({
     <StatePanel
       icon={<Users />}
       title="Friends are off"
-      message="An admin turned off aurral.org accounts on this server."
+      message="An admin turned off Aurral accounts on this server."
     />
   ) : (
     <StatePanel
@@ -204,7 +204,7 @@ function HubPanel({
       message={
         data.state === "broken"
           ? "Relink to see your friends."
-          : "Link an aurral.org account to add friends and see what they're playing."
+          : "Link an Aurral account to add friends and see what they're playing."
       }
     >
       <SettingsLink to="profile" className="btn btn-secondary">

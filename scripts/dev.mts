@@ -4,6 +4,7 @@ import { createServer } from "node:net";
 import { parseEnv } from "node:util";
 
 const envFile = process.env.AURRAL_ENV_FILE || "backend/.env";
+const envFlag = process.env.AURRAL_ENV_FILE ? "--env-file" : "--env-file-if-exists";
 const backendEnv = existsSync(envFile) ? parseEnv(readFileSync(envFile, "utf8")) : {};
 
 const isFree = (port: number) =>
@@ -69,7 +70,7 @@ process.on("SIGTERM", () => {
   stop();
 });
 
-start(process.execPath, ["--watch", `--env-file=${envFile}`, "backend/server.ts"], {
+start(process.execPath, ["--watch", `${envFlag}=${envFile}`, "backend/server.ts"], {
   ...process.env,
   PORT: apiPort,
 });
