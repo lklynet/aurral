@@ -523,7 +523,7 @@ test("a missing track leaves the queue and the next one takes its place", () => 
   const playing = startQueue({ startTrackId: "t4" });
   const skipped = queueReducer(playing, {
     type: "REMOVE_MISSING",
-    entryId: entryOf(playing, "t4"),
+    entryIds: [entryOf(playing, "t4")],
     autoplay: true,
   });
   assert.equal(currentId(skipped), "t5");
@@ -532,7 +532,7 @@ test("a missing track leaves the queue and the next one takes its place", () => 
   assert.equal(skipped.queue.length, queueTracks.length - 1);
   const paused = queueReducer(playing, {
     type: "REMOVE_MISSING",
-    entryId: entryOf(playing, "t4"),
+    entryIds: [entryOf(playing, "t4")],
     autoplay: false,
   });
   assert.equal(currentId(paused), "t5");
@@ -540,7 +540,7 @@ test("a missing track leaves the queue and the next one takes its place", () => 
 
   const upcoming = queueReducer(playing, {
     type: "REMOVE_MISSING",
-    entryId: entryOf(playing, "t6"),
+    entryIds: [entryOf(playing, "t6")],
     autoplay: true,
   });
   assert.equal(currentId(upcoming), "t4");
@@ -549,7 +549,7 @@ test("a missing track leaves the queue and the next one takes its place", () => 
   const last = startQueue({ startTrackId: "t7" });
   const ended = queueReducer(last, {
     type: "REMOVE_MISSING",
-    entryId: entryOf(last, "t7"),
+    entryIds: [entryOf(last, "t7")],
     autoplay: true,
   });
   assert.equal(currentId(ended), "t0");
@@ -561,7 +561,7 @@ test("a missing track leaves the queue and the next one takes its place", () => 
   });
   const empty = queueReducer(alone, {
     type: "REMOVE_MISSING",
-    entryId: entryOf(alone, "t0"),
+    entryIds: [entryOf(alone, "t0")],
     autoplay: true,
   });
   assert.equal(empty.currentIndex, -1);
@@ -573,19 +573,49 @@ test("a missing track leaves the queue and the next one takes its place", () => 
   });
   const firstMissing = queueReducer(previews, {
     type: "REMOVE_MISSING",
-    entryId: entryOf(previews, "t0"),
+    entryIds: [entryOf(previews, "t0")],
     autoplay: true,
   });
   assert.equal(currentId(firstMissing), "t1");
   assert.equal(firstMissing.autoplay, true);
   const secondMissing = queueReducer(firstMissing, {
     type: "REMOVE_MISSING",
-    entryId: entryOf(firstMissing, "t1"),
+    entryIds: [entryOf(firstMissing, "t1")],
     autoplay: true,
   });
   assert.equal(currentId(secondMissing), "t2");
   assert.equal(secondMissing.autoplay, false);
   assert.equal(secondMissing.queue.length, 2);
+});
+
+test("a missing-file batch removes every dead entry and continues after the current one", () => {
+  const playing = startQueue({ startTrackId: "t3" });
+  const removed = queueReducer(playing, {
+    type: "REMOVE_MISSING",
+    entryIds: [entryOf(playing, "t1"), entryOf(playing, "t3"), entryOf(playing, "t5")],
+    autoplay: true,
+  });
+
+  assert.equal(currentId(removed), "t4");
+  assert.deepEqual(remainingIds(removed), ["t4", "t6", "t7"]);
+  assert.equal(removed.queue.length, queueTracks.length - 3);
+  assert.equal(removed.autoplay, true);
+  assert.ok(removed.queueRevision > playing.queueRevision);
+});
+
+test("a missing-file batch keeps the current track when it is not dead", () => {
+  const playing = startQueue({ startTrackId: "t4" });
+  const removed = queueReducer(playing, {
+    type: "REMOVE_MISSING",
+    entryIds: [entryOf(playing, "t1"), entryOf(playing, "t2"), entryOf(playing, "t6")],
+    autoplay: true,
+  });
+
+  assert.equal(currentId(removed), "t4");
+  assert.deepEqual(remainingIds(removed), ["t4", "t5", "t7"]);
+  assert.equal(removed.queue.length, queueTracks.length - 3);
+  assert.equal(removed.autoplay, playing.autoplay);
+  assert.equal(removed.queueRevision, playing.queueRevision);
 });
 
 test("clearing up next keeps the current track and undo brings the cleared tracks back", () => {

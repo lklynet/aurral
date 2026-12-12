@@ -361,7 +361,7 @@ export type QueueAction =
     }
   | { type: "REMOVE_AUTOPLAY" }
   | { type: "REMOVE_ENTRY"; entryId: string }
-  | { type: "REMOVE_MISSING"; entryId: string; autoplay: boolean }
+  | { type: "REMOVE_MISSING"; entryIds: string[]; autoplay: boolean }
   | { type: "REORDER_UPCOMING"; entryIds: string[] }
   | { type: "CLEAR_UPCOMING" }
   | {
@@ -684,26 +684,48 @@ function reduceRemoveEntry(
   return arrange(state, state.queue.filter(keep), playbackEntries(state).filter(keep));
 }
 
+function removedEntryIds(entryIds: unknown) {
+  if (!Array.isArray(entryIds)) return new Set<string>();
+  return new Set(
+    entryIds.filter((entryId): entryId is string => typeof entryId === "string" && entryId !== ""),
+  );
+}
+
+function nextMissingPlayback(
+  state: QueueState,
+  order: QueueEntry[],
+  playback: QueueEntry[],
+  removed: Set<string>,
+) {
+  const current = entryAt(state, state.currentIndex);
+  if (state.currentIndex < 0 || (current && !removed.has(current.entryId))) return null;
+  const next = order.slice(state.currentIndex).find((track) => !removed.has(track.entryId));
+  const wraps = next === undefined;
+  const target = next ?? playback[0];
+  const position = playback.findIndex((track) => track.entryId === target?.entryId);
+  return { position: position < 0 ? 0 : position, wraps };
+}
+
 function reduceRemoveMissing(
   state: QueueState,
   action: Extract<QueueAction, { type: "REMOVE_MISSING" }>,
 ): QueueState {
-  const order = playbackEntries(state);
-  const at = order.findIndex((track) => track.entryId === action.entryId);
-  if (at < 0) return state;
-  if (at !== state.currentIndex) {
-    return reduceRemoveEntry(state, { type: "REMOVE_ENTRY", entryId: action.entryId });
+  const removed = removedEntryIds(action.entryIds);
+  if (removed.size === 0 || !state.queue.some((track) => removed.has(track.entryId))) {
+    return state;
   }
-  const current = order[at];
-  const keep = (track: QueueEntry) => track.entryId !== action.entryId;
+  const order = playbackEntries(state);
+  const keep = (track: QueueEntry) => !removed.has(track.entryId);
   const playback = order.filter(keep);
   if (playback.length === 0) return reduceClearQueue(state);
-  const wraps = at >= playback.length;
-  const missingStreak = current?.isPreview ? state.missingStreak + 1 : 0;
+  const arranged = arrange(state, state.queue.filter(keep), playback);
+  const next = nextMissingPlayback(state, order, playback, removed);
+  if (!next) return arranged;
+  const missingStreak = entryAt(state, state.currentIndex)?.isPreview ? state.missingStreak + 1 : 0;
   return playAt(
-    arrange(state, state.queue.filter(keep), playback),
-    wraps ? 0 : at,
-    action.autoplay && (!wraps || state.repeatMode === "all") && missingStreak < 2,
+    arranged,
+    next.position,
+    action.autoplay && (!next.wraps || state.repeatMode === "all") && missingStreak < 2,
     missingStreak,
   );
 }
