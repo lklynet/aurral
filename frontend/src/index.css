@@ -14274,7 +14274,9 @@ button.playlist-detail__cover {
     overflow: hidden;
     background: linear-gradient(
       180deg,
-      color-mix(in srgb, var(--now-playing-tint) 45%, var(--aurral-surface)) 0%,
+      var(--aurral-app-chrome) var(--safe-top),
+      color-mix(in srgb, var(--now-playing-tint) 45%, var(--aurral-surface))
+        calc(var(--safe-top) + 3rem),
       var(--aurral-surface) 65%
     );
     transform: translateY(100%);
