@@ -264,6 +264,22 @@ function DesktopGroups({
           />
         </SettingsRow>
         <SettingsRow
+          label="Discord Rich Presence"
+          help="Shares the playing track while Discord is running"
+          htmlFor="desktop-discord"
+        >
+          <PillToggle
+            id="desktop-discord"
+            checked={settings.discordPresence}
+            aria-label="Discord Rich Presence"
+            onChange={(event) =>
+              void bridge
+                .invoke("settings:update", { discordPresence: event.target.checked })
+                .then(setSettings)
+            }
+          />
+        </SettingsRow>
+        <SettingsRow
           label="Run Aurral on this computer"
           help="Keeps running when you close the window. Quitting Aurral stops it."
           htmlFor="desktop-run"

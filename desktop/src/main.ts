@@ -38,6 +38,13 @@ import { isRecord } from "../../lib/isRecord.ts";
 import { releaseChannel, versionLabel } from "../../lib/release-version.ts";
 import { APP_URL, handleAppProtocol, registerAppScheme } from "./appProtocol.ts";
 import {
+  buildDiscordActivity,
+  isDiscordArtworkUrl,
+  type DiscordActivity,
+} from "./discordActivity.ts";
+import { DiscordArtwork } from "./discordArtwork.ts";
+import { DISCORD_APPLICATION_ID, DiscordPresence } from "./discordPresence.ts";
+import {
   nextRendererReloadDelay,
   stopChildProcessesBeforeExit,
   stopZygotesBeforeExit,
@@ -176,13 +183,43 @@ const requestLocalServer = async (request: unknown): Promise<LocalResponse | nul
   };
 };
 
-const parseNowPlaying = (value: unknown): NowPlaying =>
-  isRecord(value) &&
-  typeof value.title === "string" &&
-  typeof value.artist === "string" &&
-  typeof value.playing === "boolean"
-    ? { title: value.title, artist: value.artist, playing: value.playing }
-    : null;
+const optionalNowPlayingText = (value: unknown) =>
+  typeof value === "string" && value.trim() ? value.trim() : undefined;
+
+const optionalNowPlayingMs = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : undefined;
+
+const parseNowPlaying = (value: unknown): NowPlaying => {
+  if (
+    !isRecord(value) ||
+    typeof value.title !== "string" ||
+    typeof value.artist !== "string" ||
+    typeof value.playing !== "boolean"
+  ) {
+    return null;
+  }
+  const album = optionalNowPlayingText(value.album);
+  const artwork = optionalNowPlayingText(value.artwork);
+  const positionMs = optionalNowPlayingMs(value.positionMs);
+  const durationMs = optionalNowPlayingMs(value.durationMs);
+  return {
+    title: value.title,
+    artist: value.artist,
+    playing: value.playing,
+    ...(album && { album }),
+    ...(artwork && { artwork }),
+    ...(positionMs !== undefined && { positionMs }),
+    ...(durationMs !== undefined && { durationMs }),
+  };
+};
+
+const sameNowPlaying = (left: NowPlaying, right: NowPlaying) =>
+  left === right ||
+  (left !== null &&
+    right !== null &&
+    left.title === right.title &&
+    left.artist === right.artist &&
+    left.playing === right.playing);
 
 const trayLabel = ({ title, artist }: { title: string; artist: string }) => {
   const label = artist ? `${title} · ${artist}` : title;
@@ -334,6 +371,52 @@ function start() {
   let quitStartedAt = 0;
   let startupSucceeded = false;
   let recoveryContext: { reason: string; detail?: string } | null = null;
+  const discord = new DiscordPresence({ clientId: DISCORD_APPLICATION_ID });
+  const discordArtwork = new DiscordArtwork();
+  let discordActivity: DiscordActivity | null = null;
+  let discordTimer: NodeJS.Timeout | null = null;
+
+  const refreshDiscord = () => {
+    if (!settings.get().discordPresence) {
+      discordActivity = null;
+      return;
+    }
+    const track = nowPlaying;
+    let cover: string | undefined;
+    if (track) {
+      if (isDiscordArtworkUrl(track.artwork)) {
+        cover = track.artwork ?? undefined;
+      } else {
+        cover = discordArtwork.get(
+          {
+            title: track.title,
+            artist: track.artist,
+            ...(track.album && { album: track.album }),
+          },
+          () => refreshDiscord(),
+        );
+      }
+    }
+    discordActivity = buildDiscordActivity(track, cover);
+    void discord.update(discordActivity);
+  };
+
+  const retryDiscord = () => {
+    if (discordActivity) void discord.update(discordActivity);
+  };
+
+  const applyDiscordSettings = () => {
+    if (discordTimer) clearInterval(discordTimer);
+    discordTimer = null;
+    if (!settings.get().discordPresence) {
+      discordActivity = null;
+      discord.disconnect();
+      return;
+    }
+    refreshDiscord();
+    discordTimer = setInterval(retryDiscord, 10_000);
+    discordTimer.unref();
+  };
 
   const syncMacWindowButtons = (target: BrowserWindow) => {
     if (!isMac || target.isDestroyed() || target.isFullScreen()) return;
@@ -517,6 +600,7 @@ function start() {
       window = null;
       nowPlaying = null;
       refreshTray();
+      refreshDiscord();
     });
     void created.loadURL(APP_URL);
     return created;
@@ -681,17 +765,19 @@ function start() {
   const updateSettings = (patch: unknown) => {
     if (!isRecord(patch)) return settings.get();
     const before = settings.get();
-    const flag = (key: "shareOnNetwork" | "openAtLogin") =>
+    const flag = (key: "shareOnNetwork" | "openAtLogin" | "discordPresence") =>
       typeof patch[key] === "boolean" ? patch[key] : before[key];
     const next = settings.update({
       shareOnNetwork: flag("shareOnNetwork"),
       openAtLogin: flag("openAtLogin"),
+      discordPresence: flag("discordPresence"),
       updateChannel:
         patch.updateChannel === "stable" || patch.updateChannel === "nightly"
           ? patch.updateChannel
           : before.updateChannel,
     });
     if (next.openAtLogin !== before.openAtLogin) applyOpenAtLogin(next.openAtLogin);
+    if (next.discordPresence !== before.discordPresence) applyDiscordSettings();
     if (next.updateChannel !== before.updateChannel) void updates.setChannel(next.updateChannel);
     if (next.shareOnNetwork !== before.shareOnNetwork && server.state().status !== "off") {
       void server.restart(next.shareOnNetwork);
@@ -762,8 +848,11 @@ function start() {
 
   ipcMain.on("nowPlaying:set", (event, value: unknown) => {
     if (!fromApp(event)) return;
-    nowPlaying = parseNowPlaying(value);
-    refreshTray();
+    const previous = nowPlaying;
+    const next = parseNowPlaying(value);
+    nowPlaying = next;
+    if (!sameNowPlaying(previous, next)) refreshTray();
+    refreshDiscord();
   });
 
   session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) =>
@@ -864,6 +953,11 @@ function start() {
   app.on("activate", showWindow);
   app.on("window-all-closed", () => {});
   app.on("before-quit", (event) => {
+    if (discordTimer) {
+      clearInterval(discordTimer);
+      discordTimer = null;
+    }
+    discord.disconnect();
     if (quitPhase === "allowed") return;
     if (server.state().status === "off") {
       quitPhase = "allowed";
@@ -891,6 +985,7 @@ function start() {
     if (currentSettings.openAtLogin && isLinux) applyOpenAtLogin(true);
     nativeTheme.themeSource = "dark";
     createTray();
+    applyDiscordSettings();
     if (!startedHidden()) createWindow(true);
     else if (isMac) app.dock?.hide();
     if (!useMacSelfReplace) {

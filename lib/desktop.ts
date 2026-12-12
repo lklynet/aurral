@@ -38,6 +38,7 @@ export type DesktopSettings = {
   runServer: boolean;
   shareOnNetwork: boolean;
   openAtLogin: boolean;
+  discordPresence: boolean;
   updateChannel: UpdateChannel;
 };
 
@@ -135,7 +136,15 @@ export type SignInCallback = { code: string; state: string } | { error: string }
 
 export type MediaCommand = "toggle" | "next" | "previous";
 
-export type NowPlaying = { title: string; artist: string; playing: boolean } | null;
+export type NowPlaying = {
+  title: string;
+  artist: string;
+  album?: string;
+  artwork?: string;
+  playing: boolean;
+  positionMs?: number;
+  durationMs?: number;
+} | null;
 
 export type DesktopInvoke = {
   "app:info": () => DesktopInfo;
@@ -151,7 +160,9 @@ export type DesktopInvoke = {
   "server:request": (request: LocalRequest) => LocalResponse | null;
   "settings:get": () => DesktopSettings;
   "settings:update": (
-    patch: Partial<Pick<DesktopSettings, "shareOnNetwork" | "openAtLogin" | "updateChannel">>,
+    patch: Partial<
+      Pick<DesktopSettings, "shareOnNetwork" | "openAtLogin" | "discordPresence" | "updateChannel">
+    >,
   ) => DesktopSettings;
   "signIn:begin": (path?: SignInCallbackPath) => string;
   "signIn:finish": (authorizeUrl: string) => SignInCallback;
