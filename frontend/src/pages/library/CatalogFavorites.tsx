@@ -39,7 +39,7 @@ export function catalogArtwork(item: CatalogFavorite) {
     return buildAuthenticatedApiUrl(`/artists/release-group/${item.id}/cover/image`);
   if (item.provider === "deezer") return item.artworkUrl;
   return buildAuthenticatedApiUrl(
-    `/discover/playlists/${item.provider}/${encodeURIComponent(item.id)}/cover?w=96`,
+    `/discover/playlists/${item.provider}/${encodeURIComponent(item.id)}/cover`,
   );
 }
 

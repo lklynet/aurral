@@ -174,7 +174,7 @@ export default function PlaylistsPage() {
           <strong>No playlists yet</strong>
           <span>Create or import a playlist.</span>
           <div className="playlists-page__empty-actions">
-            <button type="button" className="native-library-state__action" onClick={openCreate}>
+            <button type="button" className="btn btn-primary" onClick={openCreate}>
               <ListMusic aria-hidden="true" />
               New playlist
             </button>

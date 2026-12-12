@@ -12,6 +12,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { isPlaylistsPath } from "../navigation/playlistPaths";
 import RouteLink from "./RouteLink";
 import { useLocation, useNavigate, useNavigationType } from "react-router";
 import { useEdgeSwipeBack } from "../hooks/useEdgeSwipeBack.ts";
@@ -19,6 +20,7 @@ import {
   Sparkles,
   Heart,
   Library,
+  ListMusic,
   Activity,
   Ellipsis,
   Ticket,
@@ -939,6 +941,7 @@ function Layout({ children, headerActions }: LayoutProps) {
 
   const isActive = useCallback(
     (path: string) => {
+      if (isPlaylistsPath(location.pathname)) return path === "/library/playlists";
       if (sectionNav?.id === "favorites") return path === "/favorites";
       if (path === "/") {
         return isDiscoverSectionActive || location.pathname === "/discover/news";
@@ -969,6 +972,12 @@ function Layout({ children, headerActions }: LayoutProps) {
 
   const mobileOverflowItems = useMemo(() => {
     const items = [
+      {
+        path: "/library/playlists",
+        label: "Playlists",
+        icon: ListMusic,
+        permission: "accessPlaylists",
+      },
       {
         path: "/flows",
         label: "Flows",

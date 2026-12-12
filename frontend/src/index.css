@@ -2488,7 +2488,15 @@ textarea:disabled {
   padding-right: 0.25rem;
 }
 
+.sidebar-playlists__head svg {
+  width: var(--aurral-icon-sm);
+  height: var(--aurral-icon-sm);
+}
+
 .sidebar-playlists__head {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
   padding: 0.25rem 0.75rem 0.375rem;
   color: var(--aurral-text);
   font-size: var(--aurral-font-sm);
@@ -10381,11 +10389,24 @@ button.native-library-genre-row:focus-visible {
   flex-wrap: wrap;
   justify-content: center;
   gap: 0.5rem;
+  margin-top: 0.875rem;
 }
 
 .playlists-page__empty-actions .btn {
-  min-height: 2rem;
-  margin-top: 0.35rem;
+  margin-top: 0;
+}
+
+@media (pointer: coarse) {
+  .playlists-page__empty-actions .btn {
+    min-height: 2.75rem;
+  }
+}
+
+@media (max-width: 22rem) {
+  .playlists-page__empty-actions .btn {
+    padding-inline: 0.5rem;
+    font-size: var(--aurral-font-sm);
+  }
 }
 
 .flows-list {

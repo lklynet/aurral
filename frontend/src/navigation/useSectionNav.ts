@@ -50,14 +50,10 @@ function buildDiscoverNav(root: boolean, here: string, newsConfigured: boolean) 
   };
 }
 
-function buildLibraryNav(
-  root: boolean,
-  segment: string | undefined,
-  allowed: (permission: string | undefined) => boolean,
-) {
+function buildLibraryNav(root: boolean, segment: string | undefined) {
   const items = [
     { id: "home", label: "Overview", path: "/library", active: segment === "" },
-    ...LIBRARY_VIEWS.filter((view) => allowed(view.permission)).map((view) => ({
+    ...LIBRARY_VIEWS.map((view) => ({
       id: view.id,
       label: view.label,
       path: view.path,
@@ -113,6 +109,7 @@ export function useSectionNav() {
       const items = FAVORITE_FILTERS.map((filter) => {
         const next = new URLSearchParams();
         if (filter !== "all") next.set("type", filter);
+        if (params.get("view") === "grid") next.set("view", "grid");
         if (params.get("dir") === "desc") next.set("dir", "desc");
         return {
           id: filter,
@@ -125,7 +122,7 @@ export function useSectionNav() {
     }
     if (id === "library") {
       const segment = inherited ? undefined : firstSegment(pathname, "/library");
-      return buildLibraryNav(root, segment, allowed);
+      return buildLibraryNav(root, segment);
     }
     if (id === "activity") {
       const segment = inherited ? undefined : firstSegment(pathname, "/activity");

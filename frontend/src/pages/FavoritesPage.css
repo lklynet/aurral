@@ -30,11 +30,12 @@
   border: 0;
   border-radius: var(--aurral-radius-sm);
 }
-.favorites-page__sort {
-  margin-left: auto;
+.favorites-page__header .btn {
+  min-height: 2.25rem;
+  border-radius: var(--aurral-radius-round);
 }
-.favorites-page__sort .is-reversed {
-  transform: scaleY(-1);
+.favorites-page__header .native-library-item-menu {
+  margin-left: auto;
 }
 .favorites-page__sort svg,
 .favorite-row__play svg {
@@ -92,14 +93,77 @@
   justify-content: flex-start;
   color: var(--aurral-text);
 }
+.favorites-grid .favorite-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  gap: 0.625rem;
+}
+.favorites-grid .favorite-row__link {
+  display: grid;
+  grid-area: 1 / 1 / 3;
+  grid-template-rows: subgrid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: inherit;
+  padding: 0;
+}
+.favorites-grid .favorite-row__art {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+}
+.favorites-grid .favorite-row__copy {
+  padding-right: 1.875rem;
+}
+.favorites-grid .native-library-favorite {
+  grid-area: 2 / 1;
+  place-self: start end;
+}
+.favorites-grid .native-library-item-menu,
+.favorites-grid .favorite-row__play {
+  grid-area: 1 / 1;
+  place-self: start end;
+  margin: 0.45rem;
+}
+.favorites-grid .native-library-item-menu__trigger,
+.favorites-grid .favorite-row__play {
+  width: 2.25rem;
+  height: 2.25rem;
+  min-height: 0;
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--aurral-radius-round);
+  background: color-mix(in srgb, var(--aurral-overlay-base) 80%, transparent);
+  color: var(--aurral-overlay-foreground);
+}
+.favorites-grid .favorite-row__play {
+  align-self: end;
+}
+.favorites-grid .favorite-row__play span {
+  display: none;
+}
 @media (hover: hover) and (pointer: fine) {
-  .favorite-row:hover,
+  .favorites-page > .favorite-row:hover,
   .favorites-page__sort:hover,
   .favorite-row__play:hover {
     background: var(--aurral-surface-hover);
   }
+  .favorites-grid .favorite-row__play:hover,
+  .favorites-grid .native-library-item-menu__trigger:hover {
+    background: var(--aurral-overlay-base);
+  }
   .favorite-row__link:hover .favorite-row__copy > span:first-child {
     text-decoration: underline;
+  }
+}
+@media (pointer: coarse) {
+  .favorites-grid .native-library-item-menu__trigger,
+  .favorites-grid .favorite-row__play {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+  .favorites-grid .native-library-favorite {
+    margin: -0.625rem;
   }
 }
 @media (max-width: 40rem) {

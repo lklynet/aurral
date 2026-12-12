@@ -355,7 +355,10 @@ test("Favorites pages interleave saves with playable music before paging and iso
     first.entries.map((row) => row.kind),
     ["tracks", "catalog"],
   );
-  assert.deepEqual(first.entries[1], { kind: "catalog", item: playlist });
+  assert.deepEqual(first.entries[1], {
+    kind: "catalog",
+    item: { ...playlist, artworkUrl: "https://api.deezer.com/playlist/123/image?size=big" },
+  });
   assert.equal(first.pages.flatMap((p) => p.tracks).length, 1);
   assert.deepEqual(
     (await page("pageSize=2&page=2")).entries.map((row) => row.kind),

@@ -5,10 +5,10 @@ import { favoriteFilter } from "../../../lib/favoriteFilter.ts";
 import { catalogIdentity } from "../../../lib/catalogFavorite.ts";
 import { FavoriteButton } from "../components/FavoriteButton";
 import { groupMenuItems, LibraryItemMenu } from "../components/LibraryItemMenu";
-import { ListFilter, Play, Pause, SoundWave, Stop } from "../components/icons";
+import { ChevronDown, Grid3X3, List, Play, Pause, SoundWave, Stop } from "../components/icons";
 import RouteLink from "../components/RouteLink";
 import Pagination from "../components/Pagination";
-import { SkeletonTrackList } from "../components/Skeletons";
+import { SkeletonLibraryGrid, SkeletonTrackList } from "../components/Skeletons";
 import { useAuth } from "../contexts/AuthContext";
 import { useCollectionTint } from "../hooks/useCollectionTint";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
@@ -246,7 +246,8 @@ function useFavoritesView() {
   const { user } = useAuth();
   const [params, setParams] = useSearchParams();
   const type = favoriteFilter(params);
-  const direction = params.get("dir") === "desc" ? "desc" : "asc";
+  const grid = params.get("view") === "grid";
+  const direction: keyof typeof sortLabels = params.get("dir") === "desc" ? "desc" : "asc";
   const page = Math.max(1, Number.parseInt(params.get("page") || "1", 10) || 1);
   const queryKey = queryKeys.libraryView({
     section: "favorites",
@@ -264,21 +265,21 @@ function useFavoritesView() {
   const actions = useLibraryActions({ libraryQueryKey: options.queryKey, ...view });
   const rows = useFavoriteRows(query.data, actions, view.library.tracks);
 
-  function search(nextPage: number, reverse = false) {
+  function search(nextPage: number, order: keyof typeof sortLabels = direction, showGrid = grid) {
     const next = new URLSearchParams(params);
     if (nextPage === 1) next.delete("page");
     else next.set("page", String(nextPage));
-    if (reverse) {
-      if (direction === "desc") next.delete("dir");
-      else next.set("dir", "desc");
-    }
+    if (order === "desc") next.set("dir", order);
+    else next.delete("dir");
+    if (showGrid) next.set("view", "grid");
+    else next.delete("view");
     return next;
   }
-  return { query, actions, rows, type, page, direction, search, setParams };
+  return { query, actions, rows, type, page, direction, grid, search, setParams };
 }
 
-function FavoritesContent({ query, rows, type }: ReturnType<typeof useFavoritesView>) {
-  if (query.isPending) return <SkeletonTrackList count={8} />;
+function FavoritesContent({ query, rows, type, grid }: ReturnType<typeof useFavoritesView>) {
+  if (query.isPending) return grid ? <SkeletonLibraryGrid /> : <SkeletonTrackList count={8} />;
   if (query.isError)
     return (
       <EmptyState
@@ -297,16 +298,42 @@ function FavoritesContent({ query, rows, type }: ReturnType<typeof useFavoritesV
         message="Favorite music to find it here."
       />
     );
-  return rows.map(({ key, props }) => <Row key={key} {...props} />);
+  const items = rows.map(({ key, props }) => <Row key={key} {...props} />);
+  return grid ? <div className="native-library-grid favorites-grid">{items}</div> : items;
 }
+
+const sortLabels = { asc: "Newest first", desc: "Oldest first" };
 
 function FavoritesHeader({
   query: { data },
   actions,
   direction,
+  grid,
+  page,
   setParams,
   search,
 }: ReturnType<typeof useFavoritesView>) {
+  const ViewIcon = grid ? Grid3X3 : List;
+  const order = sortLabels[direction];
+  const layout = grid ? "grid" : "list";
+  const items = groupMenuItems(
+    (["asc", "desc"] as const).map((value) => ({
+      id: value,
+      label: sortLabels[value],
+      radio: true,
+      selected: direction === value,
+      onSelect: () => setParams(search(1, value), { replace: true }),
+    })),
+    [
+      { id: "grid", label: "Grid", icon: Grid3X3 },
+      { id: "list", label: "List", icon: List },
+    ].map((item) => ({
+      ...item,
+      radio: true,
+      selected: layout === item.id,
+      onSelect: () => setParams(search(page, direction, item.id === "grid"), { replace: true }),
+    })),
+  );
   const play = () =>
     actions.playLibraryQueue(
       { favorite: true, sort: "favorited", direction, partial: true },
@@ -321,19 +348,21 @@ function FavoritesHeader({
           Play tracks
         </button>
       )}
-      {(data?.total ?? 0) > 1 && (
-        <button
-          className="favorites-page__sort"
-          type="button"
-          onClick={() => setParams(search(1, true), { replace: true })}
-          aria-label={"Date favorited, " + (direction === "asc" ? "newest" : "oldest") + " first"}
-        >
-          <span>Date favorited</span>
-          <ListFilter
-            aria-hidden="true"
-            className={direction === "desc" ? "is-reversed" : undefined}
-          />
-        </button>
+      {Boolean(data?.total) && (
+        <LibraryItemMenu
+          label="Favorites"
+          triggerClassName="favorites-page__sort"
+          triggerLabel={`Sort and view, ${order}, ${layout}`}
+          triggerIcon={
+            <>
+              <ViewIcon aria-hidden="true" />
+              <span>{order}</span>
+              <ChevronDown aria-hidden="true" />
+            </>
+          }
+          contextMenu={false}
+          items={items}
+        />
       )}
     </header>
   );

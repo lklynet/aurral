@@ -1,9 +1,10 @@
 import { lazy, Suspense, useState, type SyntheticEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
+import { useLocation } from "react-router";
 import RouteLink from "./RouteLink";
 import { LibraryItemMenu } from "./LibraryItemMenu";
-import { RotateCcw } from "./icons";
+import { ChevronRight, ListMusic, RotateCcw } from "./icons";
 import { flowPath, playlistPath } from "../navigation/playlistPaths.ts";
 import type { PlaylistStatus } from "../utils/playlistStats.ts";
 import { applyCustomOrder } from "../utils/playlistOrder.ts";
@@ -47,6 +48,7 @@ function usePlaylistOrder() {
 }
 
 function SidebarPlaylists({ status, iconsOnly, onTooltip }: SidebarPlaylistsProps) {
+  const active = useLocation().pathname === "/library/playlists";
   const { order, isLoading, saveOrder } = usePlaylistOrder();
   const entries =
     status && !isLoading
@@ -66,10 +68,26 @@ function SidebarPlaylists({ status, iconsOnly, onTooltip }: SidebarPlaylistsProp
 
   return (
     <nav className="sidebar-playlists" aria-label="Your playlists">
-      {iconsOnly ? null : (
+      {iconsOnly ? (
+        <RouteLink
+          to="/library/playlists"
+          className={`sidebar-link sidebar-link--icons${active ? " is-active" : ""}`}
+          aria-current={active ? "page" : undefined}
+          aria-label="Playlists"
+          onMouseEnter={onTooltip}
+          onFocus={onTooltip}
+        >
+          <ListMusic className="sidebar-link__icon" aria-hidden="true" />
+          <span className="sidebar-tooltip">Playlists</span>
+        </RouteLink>
+      ) : (
         <div className="sidebar-playlists__head-row" data-library-menu-target>
-          <RouteLink to="/library/playlists" className="sidebar-playlists__head">
-            Playlists
+          <RouteLink
+            to="/library/playlists"
+            className="sidebar-playlists__head"
+            aria-current={active ? "page" : undefined}
+          >
+            Playlists <ChevronRight aria-hidden="true" />
           </RouteLink>
           {order.length > 0 ? (
             <LibraryItemMenu

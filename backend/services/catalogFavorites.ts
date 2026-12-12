@@ -63,6 +63,21 @@ export const saveCatalogFavorites = db.transaction(
   },
 );
 
+function readFavorite(json: string | null) {
+  const result = v.safeParse(catalogFavorite, dbHelpers.parseJSON(json));
+  if (!result.success) return null;
+  const item = result.output;
+  if (
+    item.kind === "playlist" &&
+    item.provider === "deezer" &&
+    !item.artworkUrl &&
+    /^\d+$/.test(item.id)
+  ) {
+    item.artworkUrl = `https://api.deezer.com/playlist/${item.id}/image?size=big`;
+  }
+  return item;
+}
+
 const snapshots = db.prepare<
   [number],
   Pick<SubsonicStarsRow, "entity_key" | "entity_kind" | "catalog_json" | "created_at">
@@ -73,8 +88,8 @@ export function savedCatalogItems(userId: number, playable: Set<string>) {
   const items: { item: CatalogFavorite; time: number }[] = [];
   for (const row of snapshots.iterate(userId)) {
     if (playable.has(row.entity_kind + ":" + row.entity_key)) continue;
-    const item = v.safeParse(catalogFavorite, dbHelpers.parseJSON(row.catalog_json));
-    if (item.success) items.push({ item: item.output, time: row.created_at });
+    const item = readFavorite(row.catalog_json);
+    if (item) items.push({ item, time: row.created_at });
   }
   return items;
 }
@@ -96,8 +111,8 @@ export function getCatalogFavorites(userId: number) {
   for (const row of list.all(userId)) {
     keys.push(row.entity_kind + ":" + row.entity_key);
     if (row.owned || !row.catalog_json) continue;
-    const item = v.safeParse(catalogFavorite, dbHelpers.parseJSON(row.catalog_json));
-    if (item.success) favorites.push(item.output);
+    const item = readFavorite(row.catalog_json);
+    if (item) favorites.push(item);
   }
   return { keys, favorites };
 }
