@@ -182,29 +182,6 @@ test("saving an integration setting Aurral can't read is rejected", async () => 
   assert.equal(cleared.statusCode, 200);
 });
 
-test("queues a news refresh only when news settings change", async () => {
-  const queuedNewsRefresh = () =>
-    maintenanceTaskQueue.list().find((job) => job.kind === "news-refresh") ?? null;
-  const clearNewsRefresh = () => {
-    for (const job of maintenanceTaskQueue.list()) {
-      if (job.kind === "news-refresh") maintenanceTaskQueue.cancel(job.id);
-    }
-  };
-  const { getSettings, postSettings } = captureSettingsRoutes();
-  const news = (await getSettings()).body.integrations.news;
-  clearNewsRefresh();
-
-  await postSettings({ integrations: { news } });
-  assert.equal(queuedNewsRefresh(), null);
-
-  assert.ok(news != null);
-  await postSettings({
-    integrations: { news: { ...news, groups: { ...news.groups, jazz: false } } },
-  });
-  assert.ok(queuedNewsRefresh());
-  clearNewsRefresh();
-});
-
 test("the Library folder cannot move into or around a read-only folder", async (t: import("vite-plus/test").TestContext) => {
   const { mkdtemp, mkdir, rm } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");

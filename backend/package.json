@@ -18,7 +18,6 @@
   "dependencies": {
     "@hono/node-server": "^2.1.11",
     "@hono/standard-validator": "^0.4.1",
-    "@rowanmanning/feed-parser": "^2.1.5",
     "bcrypt": "^6.0.0",
     "better-sqlite3": "^13.2.0",
     "content-disposition": "^3.1.0",

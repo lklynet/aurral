@@ -233,6 +233,8 @@ Build item menus on `LibraryItemMenu` and use `groupMenuItems` to separate non-e
 
 Use one trailing checkmark (`checked` or `radio` with `selected`) for the selected item.
 
+Keep plugin actions in the item's **More** menu. When an action returns links, use the shared `PluginLinksDialog` to show each title, optional source and time, and an external link icon. Open the destination in a new tab. A message alone gets a toast.
+
 ## Review the visual result
 
 The linter checks token use and a few shared controls. Review the result with a mouse, with the keyboard, and at phone width without hover. Check that focus is visible, Escape returns focus to the opener, and long names leave room for actions.

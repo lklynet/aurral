@@ -4,7 +4,6 @@ export const DISCOVER_SECTION_IDS = [
   "playlists",
   "recommendedShows",
   "recentReleases",
-  "news",
   "recommended",
   "globalTop",
   "genreSections",
@@ -21,15 +20,11 @@ export interface DiscoverLayoutEntry {
   style?: DiscoverFeedStyle;
 }
 
-const STYLED_SECTIONS: ReadonlySet<DiscoverSectionId> = new Set(["recommendedShows", "news"]);
-
 const isSectionId = (value: unknown): value is DiscoverSectionId =>
   DISCOVER_SECTION_IDS.some((id) => id === value);
 
 const isFeedStyle = (value: unknown): value is DiscoverFeedStyle =>
   DISCOVER_FEED_STYLES.some((style) => style === value);
-
-export const isStyledSection = (id: DiscoverSectionId) => STYLED_SECTIONS.has(id);
 
 function parseDiscoverLayoutItem(
   item: unknown,
@@ -41,7 +36,7 @@ function parseDiscoverLayoutItem(
   remaining.delete(id);
   const enabled = "enabled" in item && typeof item.enabled === "boolean" ? item.enabled : true;
   const style: unknown = "style" in item ? item.style : undefined;
-  return isStyledSection(id) && isFeedStyle(style) ? { id, enabled, style } : { id, enabled };
+  return id === "recommendedShows" && isFeedStyle(style) ? { id, enabled, style } : { id, enabled };
 }
 
 export const normalizeDiscoverLayout = (value: unknown): DiscoverLayoutEntry[] | null => {

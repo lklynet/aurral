@@ -1,11 +1,4 @@
-export {
-  getTicketmasterApiKey,
-  getNewsSettings,
-  normalizeNewsFeeds,
-  normalizeNewsGroups,
-  DEFAULT_NEWS_FEEDS,
-  DEFAULT_NEWS_GROUPS,
-} from "./config.ts";
+export { getTicketmasterApiKey } from "./config.ts";
 
 export { musicbrainzGetArtistNameByMbid, musicbrainzSearchArtistsByTag } from "./musicbrainz.ts";
 

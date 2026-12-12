@@ -13,7 +13,6 @@ import discovery from "./discovery/index.ts";
 import filesystem from "./filesystem.ts";
 import health from "./health.ts";
 import imageProxy from "./imageProxy.ts";
-import inbox from "./inbox.ts";
 import labels from "./labels.ts";
 import library from "./library/index.ts";
 import libraryStreams from "./library/streams.ts";
@@ -21,7 +20,6 @@ import lidarrFeed from "./lidarrFeed.ts";
 import logs from "./logs.ts";
 import lounge from "./lounge.ts";
 import mcp from "./mcp.ts";
-import news from "./news.ts";
 import onboarding from "./onboarding.ts";
 import lyrics from "./lyrics.ts";
 import playEvents from "./playEvents.ts";
@@ -62,7 +60,6 @@ export const api = new Hono<AppEnv>()
   .use((c, next) =>
     c.req.header("content-type")?.includes("json") ? jsonBodyLimit(c, next) : next(),
   )
-  .route("/", inbox)
   .route("/", libraryStreams)
   .route("/", library)
   .route("/", requests)
@@ -94,7 +91,6 @@ export const api = new Hono<AppEnv>()
   .route("/", mcp)
   .route("/", filesystem)
   .route("/", discovery)
-  .route("/", news)
   .route("/", lyrics)
   .route("/", visualizer)
   .route("/", playEvents)

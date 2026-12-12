@@ -52,7 +52,6 @@ function useRefreshPlugins() {
     Promise.all([
       queryClient.invalidateQueries({ queryKey: queryKeys.plugins }),
       queryClient.invalidateQueries({ queryKey: ["plugins"] }),
-      queryClient.invalidateQueries({ queryKey: ["inbox"] }),
     ]);
 }
 

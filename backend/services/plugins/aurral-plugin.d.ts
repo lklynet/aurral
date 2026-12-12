@@ -59,7 +59,10 @@ export interface Artist {
   albums: { id: number; title: string; mbid: string | null; year: number | null }[];
 }
 
-export type ActionAnswer = { message?: string } | void;
+export type ActionAnswer = {
+  message?: string;
+  links?: { title: string; url: string; subtitle?: string; timestamp?: number }[];
+} | void;
 
 export type PlaylistActionInput = Base & { user: User; playlist: Playlist };
 export type AlbumActionInput = Base & { user: User; album: Album };
@@ -219,7 +222,7 @@ type ActionHandler = {
 }["handle"];
 
 export interface AurralPlugin {
-  test?(input: Base): Answer<ActionAnswer>;
+  test?(input: Base): Answer<{ message?: string } | void>;
   actions?: Record<string, ActionHandler>;
   events?: { [Name in keyof Events]?: (input: EventInput<Name>) => Answer<unknown> };
   downloadSource?: DownloadSource;

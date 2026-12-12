@@ -12,32 +12,6 @@ export type SavedSettings =
   | Partial<InferResponseType<typeof settingsClient.$get, 200>>
   | Partial<InferResponseType<typeof settingsClient.$post, 200>>;
 
-function normalizeNewsGroups(groups: NonNullable<StoredIntegrations["news"]>["groups"]) {
-  const g = groups ?? {};
-  return {
-    major: g.major !== false,
-    indie: g.indie !== false,
-    discovery: g.discovery !== false,
-    hiphop: g.hiphop !== false,
-    pop: g.pop !== false,
-    electronic: g.electronic !== false,
-    metal: g.metal !== false,
-    country: g.country !== false,
-    jazz: g.jazz !== false,
-    classical: g.classical !== false,
-    regional: g.regional !== false,
-    concerts: g.concerts !== false,
-  };
-}
-
-function normalizeNewsSettings(news: StoredIntegrations["news"] | undefined) {
-  return {
-    enabled: news?.enabled !== false,
-    feeds: news?.feeds ?? [],
-    groups: normalizeNewsGroups(news?.groups),
-  };
-}
-
 function normalizeDownloadIntegrations(raw: StoredIntegrations | undefined) {
   return {
     slskd: {
@@ -110,7 +84,6 @@ function normalizeDownloadIntegrations(raw: StoredIntegrations | undefined) {
 function normalizeIntegrations(raw: StoredIntegrations | undefined) {
   const metadata: NonNullable<StoredIntegrations["metadata"]> = raw?.metadata ?? {};
   return {
-    news: normalizeNewsSettings(raw?.news),
     ...normalizeDownloadIntegrations(raw),
     ticketmaster: {
       apiKey: "",
@@ -124,16 +97,6 @@ function normalizeIntegrations(raw: StoredIntegrations | undefined) {
   };
 }
 
-function normalizeInbox(inbox: SavedSettings["inbox"]) {
-  return {
-    releases: inbox?.releases !== false,
-    shows: inbox?.shows !== false,
-    news: inbox?.news !== false,
-    recommendedNews: inbox?.recommendedNews === true,
-    discoveries: inbox?.discoveries !== false,
-  };
-}
-
 export const normalizeSettings = (savedSettings: SavedSettings) => {
   const qualityProfile: Partial<QualityProfile> | undefined = savedSettings.qualityProfile;
   return {
@@ -141,7 +104,6 @@ export const normalizeSettings = (savedSettings: SavedSettings) => {
     dateTimeFormat: normalizeDateTimeFormat(savedSettings.dateTimeFormat),
     downloadFolderPath: String(savedSettings.downloadFolderPath || "").trim(),
     pathMappings: Array.isArray(savedSettings.pathMappings) ? savedSettings.pathMappings : [],
-    inbox: normalizeInbox(savedSettings.inbox),
     qualityProfile,
     security: {
       ...savedSettings.security,

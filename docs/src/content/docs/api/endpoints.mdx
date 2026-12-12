@@ -299,28 +299,6 @@ include `albumGrab.libraryAlbumId`.
 | `POST`   | `/api/discover/clear`                         | Clear artwork links, cached image files, Library artwork copies, and metadata-provider caches                    |
 | `POST`   | `/api/discover/clear-discovery`               | Clear the discovery cache                                                                                        |
 
-## News
-
-| Method | Path                      | Purpose                                         |
-| ------ | ------------------------- | ----------------------------------------------- |
-| `GET`  | `/api/news`               | Read recent news for the current user's library |
-| `POST` | `/api/news/feeds/disable` | Disable a news feed for everyone (admin only)   |
-
-`/api/news` accepts optional `mode`, `limit`, and `offset` query parameters.
-`mode=matched` (the default) returns only stories that mention a library or
-recommended artist. `mode=top` returns every recent story. Each article lists
-the matched artists in `artists`. The response includes `refresh.warning` when
-no feed could be refreshed.
-
-## Inbox
-
-| Method  | Path                  | Purpose                                              |
-| ------- | --------------------- | ---------------------------------------------------- |
-| `GET`   | `/api/inbox`          | Read the current user's Inbox items and unread count |
-| `POST`  | `/api/inbox/refresh`  | Manually refresh the current user's Inbox            |
-| `POST`  | `/api/inbox/read-all` | Mark the current user's Inbox items as read          |
-| `PATCH` | `/api/inbox/:id`      | Read, save, unsave, dismiss, or add an Inbox item    |
-
 ## Shared links
 
 | Method   | Path                            | Purpose                                                                 |

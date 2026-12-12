@@ -1,0 +1,54 @@
+.artist-modal.plugin-links {
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  padding: 1rem;
+}
+.plugin-links .artist-modal__header {
+  gap: 0.625rem;
+  margin-bottom: 0.5rem;
+}
+.plugin-links .artist-modal__title {
+  flex: 1;
+}
+.plugin-links__portrait {
+  width: 2.25rem;
+  height: 2.25rem;
+  flex: none;
+  border-radius: var(--aurral-radius-round);
+  overflow: hidden;
+}
+.plugin-links > a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 2.75rem;
+  padding: 0.75rem 0;
+  color: var(--aurral-text);
+  font-size: var(--aurral-font-base);
+  font-weight: 600;
+  text-decoration: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .plugin-links > a:hover {
+    color: var(--aurral-info);
+  }
+}
+.plugin-links > a:focus-visible {
+  color: var(--aurral-info);
+}
+.plugin-links > a svg {
+  flex: none;
+  width: var(--aurral-icon-sm);
+  height: var(--aurral-icon-sm);
+  color: var(--aurral-text-muted);
+}
+.plugin-links small {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: var(--aurral-font-xs);
+  font-weight: 400;
+  color: var(--aurral-text-muted);
+}

@@ -404,9 +404,9 @@ test("only the worker with an overdue job is terminated", async () => {
   const killed: (string | undefined)[] = [];
   const errors: unknown[] = [];
   const supervisor = createBackgroundProcessSupervisor({
-    groups: ["inbox", "maintenance"],
-    findGroupsWithWork: () => ["inbox", "maintenance"],
-    jobTimeoutsMs: { inbox: 25, maintenance: 25 },
+    groups: ["playback", "maintenance"],
+    findGroupsWithWork: () => ["playback", "maintenance"],
+    jobTimeoutsMs: { playback: 25, maintenance: 25 },
     unresponsiveMs: 1000,
     watchdogIntervalMs: 10,
     logger: { warn() {}, error: (line) => errors.push(line) },
@@ -437,24 +437,24 @@ test("only the worker with an overdue job is terminated", async () => {
   });
   try {
     supervisor.start();
-    children.get("inbox").emit("message", {
+    children.get("playback").emit("message", {
       type: "heartbeat",
       workers: [],
       memory: { rss: 300 * 1024 * 1024, heapUsed: 200 * 1024 * 1024 },
     });
-    children.get("inbox").emit("message", {
+    children.get("playback").emit("message", {
       type: "job-started",
-      queue: "system-task-inbox",
+      queue: "playback",
       jobId: 42,
       payload: '{"kind":"disposable"}',
     });
     vi.advanceTimersByTime(20);
     assert.deepEqual([...killed], []);
     vi.advanceTimersByTime(45);
-    assert.deepEqual(killed, ["inbox"]);
-    assert.deepEqual(supervisor.getGroups(), ["inbox", "maintenance"]);
+    assert.deepEqual(killed, ["playback"]);
+    assert.deepEqual(supervisor.getGroups(), ["playback", "maintenance"]);
     assert.deepEqual(errors, [
-      '[BackgroundWorkers] inbox system-task-inbox job 42 timed out; running system-task-inbox job 42 {"kind":"disposable"}; last memory 300 MB RSS, 200 MB heap; restarting its worker',
+      '[BackgroundWorkers] playback playback job 42 timed out; running playback job 42 {"kind":"disposable"}; last memory 300 MB RSS, 200 MB heap; restarting its worker',
     ]);
   } finally {
     await supervisor.stop();

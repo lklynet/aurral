@@ -179,7 +179,7 @@ function handleCacheOrMaintenanceWorkerMessage(message: WorkerMessage, logger: R
     return true;
   }
   if (
-    (message.type === "cache-invalidate" && message.cache === "playlists") ||
+    message.type === "playlists-changed" ||
     (message.type === "job-finished" && PLAYLIST_CACHE_QUEUES.has(message.queue))
   ) {
     void import("./playlists/flowPlaylistConfig.ts")
@@ -189,19 +189,6 @@ function handleCacheOrMaintenanceWorkerMessage(message: WorkerMessage, logger: R
       .catch((error) => {
         logger.warn(
           "[AppRuntime] Could not refresh flow cache:",
-          asAppError(error)?.message || error,
-        );
-      });
-    return true;
-  }
-  if (message.type === "cache-invalidate" && message.cache === "news") {
-    void import("./newsService.ts")
-      .then(({ invalidateNewsResponseCache }) => {
-        invalidateNewsResponseCache();
-      })
-      .catch((error) => {
-        logger.warn(
-          "[AppRuntime] Could not refresh news cache:",
           asAppError(error)?.message || error,
         );
       });

@@ -110,34 +110,9 @@ const defaultSettings = {
       apiKey: "",
       searchRadiusMiles: 250,
     },
-    news: {
-      enabled: true,
-      feeds: [],
-      groups: {
-        major: true,
-        indie: true,
-        discovery: true,
-        hiphop: true,
-        pop: true,
-        electronic: true,
-        metal: true,
-        country: true,
-        jazz: true,
-        classical: true,
-        regional: true,
-        concerts: true,
-      },
-    },
     metadata: { baseUrl: "" },
     general: {},
     webhooks: [],
-  },
-  inbox: {
-    releases: true,
-    shows: true,
-    news: true,
-    recommendedNews: false,
-    discoveries: true,
   },
   security: {
     localNetworkBypass: {
@@ -308,13 +283,6 @@ export function useSettingsData(showSuccess: Toast, showError: Toast) {
               persistSettingsRef.current?.(settingsRef.current);
             }, 0);
           }
-        }
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(
-            new CustomEvent("aurral:settings-updated", {
-              detail: { inboxEnabled: Object.values(normalizedSettings.inbox).some(Boolean) },
-            }),
-          );
         }
         return true;
       } catch (err) {

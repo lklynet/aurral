@@ -71,11 +71,11 @@ test("failed requests stay apart for each host and status, even when they differ
 
 test("console output is saved under the category from its tag", async () => {
   const { recordConsoleCall, entries } = await freshLogger();
-  recordConsoleCall("warn", ["[BackgroundWorkers] inbox exited (1); restarting"]);
+  recordConsoleCall("warn", ["[BackgroundWorkers] playback exited (1); restarting"]);
   recordConsoleCall("error", ["plain failure", new Error("boom")]);
 
   assert.partialDeepStrictEqual(entries, [
-    { level: "warn", cat: "background-workers", msg: "inbox exited (1); restarting" },
+    { level: "warn", cat: "background-workers", msg: "playback exited (1); restarting" },
     { level: "error", cat: "console", msg: "plain failure boom", err: { message: "boom" } },
   ]);
 });

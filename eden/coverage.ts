@@ -20,7 +20,6 @@ export const integrationCoverage = {
   tidarr: { missing: "Tidarr downloads from a paid Tidal account" },
   deemix: { missing: "deemix downloads from a Deezer account" },
   google: { missing: "Google sign-in needs a Google account" },
-  news: { missing: "Aurral reads news feeds from the real sites, past Eden's proxy" },
 } satisfies Record<keyof (typeof integrationSettingsSchema)["entries"], Coverage>;
 
 // Plex has no settings key of its own: it is a history server and a playlist target.

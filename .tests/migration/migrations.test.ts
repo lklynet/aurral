@@ -408,7 +408,7 @@ test("upgrading drops settings that became fixed and keeps each user's discovery
   }
 });
 
-test("upgrading drops settings nothing reads and keeps a turned-off Inbox off", () => {
+test("upgrading drops obsolete settings and refresh jobs while keeping other integrations", () => {
   const db = new Database(":memory:");
   db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
   migrate(db, migrations.slice(0, 10));
@@ -419,6 +419,7 @@ test("upgrading drops settings nothing reads and keeps a turned-off Inbox off", 
   insert.run(
     "integrations",
     JSON.stringify({
+      news: { enabled: true, feeds: [] },
       musicbrainz: { email: "old@example.com" },
       soulseek: { username: "old", password: "old" },
       lastfm: { apiKey: "key", discoveryPeriod: "none" },
@@ -427,24 +428,36 @@ test("upgrading drops settings nothing reads and keeps a turned-off Inbox off", 
     }),
   );
   insert.run("inbox", JSON.stringify({ enabled: false, releases: true, news: true }));
+  insert.run("inboxRefresh:12", "{}");
+  insert.run("news:refreshState", "{}");
+  db.exec(`
+    INSERT INTO jobs(queue,kind,payload,state,run_at,max_attempts,created_at)
+      VALUES ('system-task-maintenance','news-refresh','{}','pending',0,1,0),
+             ('system-task-inbox','inbox-refresh','{}','running',0,1,0);
+    INSERT INTO job_schedules(name,queue,kind,payload,interval_ms,next_run_at,priority,max_attempts)
+      VALUES ('inbox-refresh','system-task-inbox','inbox-refresh','{}',10,0,0,1),
+             ('charts','system-task-maintenance','trending-charts-refresh','{}',10,0,0,1);
+  `);
 
   migrate(db);
 
   const setting = (key: string) =>
     db.prepare<[string], string>("SELECT value FROM settings WHERE key = ?").pluck().get(key);
-  for (const key of ["quality", "releaseTypes", "queueCleaner"]) {
+  assert.deepEqual(db.prepare("SELECT kind FROM jobs").all(), []);
+  assert.deepEqual(db.prepare("SELECT name FROM job_schedules").pluck().all(), ["charts"]);
+  for (const key of [
+    "quality",
+    "releaseTypes",
+    "queueCleaner",
+    "inbox",
+    "inboxRefresh:12",
+    "news:refreshState",
+  ]) {
     assert.equal(setting(key), undefined);
   }
   assert.deepEqual(JSON.parse(setting("integrations") ?? ""), {
     ticketmaster: { apiKey: "key" },
     metadata: { baseUrl: "https://meta.example" },
-  });
-  assert.deepEqual(JSON.parse(setting("inbox") ?? ""), {
-    releases: false,
-    news: false,
-    shows: false,
-    recommendedNews: false,
-    discoveries: false,
   });
 });
 

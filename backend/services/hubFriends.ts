@@ -1,9 +1,7 @@
 import * as v from "valibot";
 import { asAppError } from "../../lib/errors.ts";
 import { MBID_PATTERN } from "../../lib/mbid.ts";
-import { friendPath } from "../../lib/profilePaths.ts";
 import { db } from "../config/db-sqlite.ts";
-import { dbOps } from "../db/helpers/index.ts";
 import type { HubLinksRow } from "../db/rows.ts";
 import {
   authorized,
@@ -19,11 +17,7 @@ import { logger } from "./logger.ts";
 
 const HANDLE = /^[a-z0-9_]{3,20}$/;
 
-const friendSchema = v.object({
-  handle: v.string(),
-  sentAt: v.nullish(v.number()),
-  receivedAt: v.nullish(v.number()),
-});
+const friendSchema = v.object({ handle: v.string() });
 const trackSchema = v.object({
   title: v.string(),
   artist: v.string(),
@@ -157,6 +151,7 @@ export async function friendLists(userId: number) {
   const lists = v.safeParse(listsSchema, await response.json().catch(() => null));
   if (!lists.success) throw unreachable();
   const { friends, incoming, outgoing } = lists.output;
+  keepSharingFriends(userId, friends);
   return {
     state: "linked" as const,
     sharing: link.share_listening === 1,
@@ -166,19 +161,10 @@ export async function friendLists(userId: number) {
       lastPlayed: lastPlayed ? withArt(lastPlayed) : null,
       topPlays: topPlays ? topPlaysWithArt(topPlays) : null,
     })),
-    incoming: incoming.map(({ handle }) => ({ handle })),
-    outgoing: outgoing.map(({ handle }) => ({ handle })),
+    incoming,
+    outgoing,
   };
 }
-
-const requestKey = (handle: string) => `request:${handle}`;
-const forgetRequest = db.prepare<[number, string]>(
-  "DELETE FROM inbox_items WHERE user_id = ? AND kind = 'friend' AND source_key = ?",
-);
-const forgetAnsweredRequests = db.prepare<[number, string]>(
-  `DELETE FROM inbox_items WHERE user_id = ? AND kind = 'friend' AND source_key LIKE 'request:%'
-     AND source_key NOT IN (SELECT value FROM json_each(?))`,
-);
 
 export async function addFriend(userId: number, input: string) {
   if (!hubLinksEnabled()) throw new FriendError("aurral.org accounts are turned off.", 409);
@@ -188,7 +174,6 @@ export async function addFriend(userId: number, input: string) {
   if (!response) throw relink();
   const added = v.safeParse(requestedSchema, await response.json().catch(() => null));
   if (!added.success) throw unreachable();
-  forgetRequest.run(userId, requestKey(handle));
   const sharing = added.output.status === "friends" && sharingLink(userId);
   if (sharing) await refreshFriendTracks(sharing);
   return added.output;
@@ -198,59 +183,7 @@ export async function removeFriend(userId: number, input: string) {
   const link = changeableLink(userId);
   const handle = handleOf(input);
   if (!(await callHub(link, "DELETE", `/v1/friends/${handle}`))) throw relink();
-  forgetRequest.run(userId, requestKey(handle));
   forgetTracksOf.run(userId, handle);
-}
-
-const NOTICE_EVERY_MS = 15 * 60_000;
-const ACCEPTED_WITHIN_MS = 7 * 86_400_000;
-const NOTICE_TTL_MS = 30 * 86_400_000;
-const noticeChecks = new Map<number, number>();
-
-export async function refreshFriendNotices(userId: number, now = Date.now()) {
-  if (now - (noticeChecks.get(userId) ?? -Infinity) < NOTICE_EVERY_MS) return;
-  noticeChecks.set(userId, now);
-  if (!hubLinksEnabled()) return;
-  const link = linkedLink(userId);
-  if (!link) return;
-  const response = await callHub(link, "GET", "/v1/friends").catch(quietly("friend requests"));
-  const lists = response && v.safeParse(listsSchema, await response.json().catch(() => null));
-  if (!lists?.success) return;
-  const { friends, incoming } = lists.output;
-  keepSharingFriends(userId, friends);
-  const accepted = friends.filter(
-    ({ sentAt, receivedAt }) => sentAt != null && receivedAt != null && receivedAt > sentAt,
-  );
-  db.transaction(() => {
-    forgetAnsweredRequests.run(
-      userId,
-      JSON.stringify(incoming.map(({ handle }) => requestKey(handle))),
-    );
-    for (const { handle, receivedAt } of incoming) {
-      dbOps.upsertInboxItem({
-        userId,
-        kind: "friend",
-        sourceKey: requestKey(handle),
-        title: `@${handle}`,
-        subtitle: "Wants to be friends",
-        href: friendPath(handle),
-        metadata: { handle, request: true, at: receivedAt ?? null },
-      });
-    }
-    for (const { handle, receivedAt } of accepted) {
-      if (receivedAt == null || receivedAt < now - ACCEPTED_WITHIN_MS) continue;
-      dbOps.upsertInboxItem({
-        userId,
-        kind: "friend",
-        sourceKey: `accepted:${handle}:${receivedAt}`,
-        title: `@${handle}`,
-        subtitle: "Accepted your friend request",
-        href: friendPath(handle),
-        metadata: { handle, at: receivedAt },
-        expiresAt: receivedAt + NOTICE_TTL_MS,
-      });
-    }
-  })();
 }
 
 const setSharing = db.prepare<[number, number]>(

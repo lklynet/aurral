@@ -276,9 +276,6 @@ importers:
       '@hono/standard-validator':
         specifier: ^0.4.1
         version: 0.4.1(@standard-schema/spec@1.1.0)(hono@4.13.23)
-      '@rowanmanning/feed-parser':
-        specifier: ^2.1.5
-        version: 2.1.5
       bcrypt:
         specifier: ^6.0.0
         version: 6.0.0
@@ -2870,10 +2867,6 @@ packages:
     resolution: {integrity: sha512-QVTUovf40zgTqlFVrKA1uXMVvU2QWEFWfAH8Wdc48IxLvrJMQVMBRjuQyUpzZCDkakImib9eVazbWlC6ksWtJw==}
     cpu: [x64]
     os: [win32]
-
-  '@rowanmanning/feed-parser@2.1.5':
-    resolution: {integrity: sha512-E58/jBUxsNDEWnO8JGTczMpl3jBKDX5bDbrtQp71OskCCBjitRwbDf2efoyimApjI8SH5pEcWmxvpjT9KxVOAA==}
-    engines: {node: 20.x || 22.x || 24.x || 26.x}
 
   '@shikijs/core@4.5.0':
     resolution: {integrity: sha512-6CIgwq+bt2JZ3OSjb/nBkkwEf/CfpHcbam+Mg5Pllco7HAGRQ2/EFhZrrJtbyNTgKwknfVS+llsXGygiDGwJWw==}
@@ -8683,11 +8676,6 @@ snapshots:
 
   '@rollup/rollup-win32-x64-msvc@4.60.4':
     optional: true
-
-  '@rowanmanning/feed-parser@2.1.5':
-    dependencies:
-      fast-xml-parser: 5.12.1
-      html-entities: 2.6.0
 
   '@shikijs/core@4.5.0':
     dependencies:

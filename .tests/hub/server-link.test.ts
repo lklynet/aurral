@@ -26,7 +26,6 @@ const [
   browse,
   friends,
   playEvents,
-  inbox,
   { app },
 ] = await setupIsolatedBackend(
   "server-link",
@@ -40,7 +39,6 @@ const [
   () => import("../../backend/services/discovery/browsePlaylists.ts"),
   () => import("../../backend/services/hubFriends.ts"),
   () => import("../../backend/services/playEventService.ts"),
-  () => import("../../backend/services/inboxService.ts"),
   () => import("../../backend/app.ts"),
 );
 afterAll(async () => {
@@ -370,53 +368,6 @@ test("linked users add each other as friends, and a failing aurral.org changes n
   assert.equal(hubCalls, 0);
 });
 
-test("friend requests and acceptances reach the Inbox at most every 15 minutes and leave once answered", async () => {
-  const ana = userOps.createUser("ana", "hash");
-  const ben = userOps.createUser("ben", "hash");
-  assert.ok(ana && ben);
-  for (const [user, account, handle] of [
-    [ana, "account-5", "ana_k"],
-    [ben, "account-6", "ben_k"],
-  ] as const) {
-    const pending = await link.startHubLink(user);
-    await approve(pending.state === "pending" ? pending.code : "", account, handle);
-    await link.hubLinkStatus(user.id);
-  }
-  const notices = (userId: number) =>
-    inbox.getInboxForUser(userId).items.map((item) => `${item?.title} ${item?.subtitle}`);
-  let clock = Date.now();
-  const time = vi.spyOn(Date, "now").mockImplementation(() => clock);
-  const check = async (userId: number) => {
-    clock += 15 * 60_000;
-    await friends.refreshFriendNotices(userId);
-  };
-
-  await friends.addFriend(ana.id, "ben_k");
-  await check(ben.id);
-  assert.deepEqual(notices(ben.id), ["@ana_k Wants to be friends"]);
-  hubCalls = 0;
-  clock += 60_000;
-  await friends.refreshFriendNotices(ben.id);
-  assert.equal(hubCalls, 0);
-
-  await friends.removeFriend(ana.id, "ben_k");
-  await check(ben.id);
-  assert.deepEqual(notices(ben.id), []);
-
-  await friends.addFriend(ana.id, "ben_k");
-  await check(ben.id);
-  await friends.addFriend(ben.id, "ana_k");
-  assert.deepEqual(notices(ben.id), []);
-  await check(ana.id);
-  await check(ben.id);
-  assert.deepEqual(notices(ana.id), ["@ben_k Accepted your friend request"]);
-  assert.deepEqual(notices(ben.id), []);
-
-  link.forgetHubLink(ana.id);
-  assert.deepEqual(notices(ana.id), []);
-  time.mockRestore();
-});
-
 test("friends' tracks for Blends arrive while both share and leave with sharing or the friendship", async () => {
   const cara = userOps.createUser("cara", "hash");
   const dev = userOps.createUser("dev", "hash");
@@ -466,7 +417,7 @@ test("friends' tracks for Blends arrive while both share and leave with sharing 
   assert.deepEqual(stored(dev.id), caras);
 
   await friends.shareListening(cara.id, false);
-  await friends.refreshFriendNotices(dev.id);
+  await friends.friendLists(dev.id);
   assert.deepEqual(stored(dev.id), []);
   await friends.shareListening(cara.id, true);
   await friends.shareAllTopPlays();

@@ -6,6 +6,7 @@ import path from "node:path";
 import * as v from "valibot";
 import { test } from "vite-plus/test";
 import { AurralApi } from "../aurral.ts";
+import { CATALOGUE_ARTISTS } from "../catalogue/artists.ts";
 import { subsonic } from "../seed.ts";
 import { local } from "../services/service.ts";
 import { LISTENER, LOGIN, paths } from "../state.ts";
@@ -108,9 +109,17 @@ test.skipIf(!has("navidrome", "jellyfin"))("both media servers are history serve
 });
 
 test.skipIf(!has("plugins"))(
-  "the fixture plugin passes its test and hears about a play",
+  "the fixture plugin returns links for a Library artist and hears about a play",
   async () => {
     assert.deepEqual(await api.post("/plugins/eden-fixture/test"), { message: "Hello from Eden" });
+    const artist = CATALOGUE_ARTISTS.find(([, name]) => name === "Radiohead");
+    assert.ok(artist);
+    const [artistId, name] = artist;
+    assert.deepEqual(await api.post("/plugins/eden-fixture/actions/artist", { artistId }), {
+      message: name,
+      artistMbid: artistId,
+      links: [{ title: name, url: `https://eden.test/artists/${artistId}` }],
+    });
     await play(LOGIN);
     const calls = path.join(paths.aurralData, "plugin-data", "eden-fixture", "calls.jsonl");
     await until("the plugin to receive track.played", async () =>

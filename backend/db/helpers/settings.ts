@@ -8,7 +8,6 @@ import {
   validateDownloadFolderPath,
 } from "../../services/downloadFolderConfig.ts";
 import { normalizeDateTimeFormat } from "../../config/constants.ts";
-import type { defaultData } from "../../config/constants.ts";
 import { normalizeQualityProfile } from "../../services/qualityProfileModel.ts";
 import { flowPlaylistConfig } from "../../services/playlists/flowPlaylistConfig.ts";
 import type { SettingsRow } from "../rows.ts";
@@ -16,7 +15,6 @@ import type { CacheOps } from "./cache.ts";
 import type { DiscoveryCacheOps } from "./discovery.ts";
 import type { ArtistOverrideOps } from "./overrides.ts";
 import type { AurralHistoryOps } from "./history.ts";
-import type { InboxOps } from "./inbox.ts";
 import {
   readIntegrationSettings,
   warnUnreadableIntegrationSettings,
@@ -27,8 +25,6 @@ import { lenient } from "./storedSchemas.ts";
 export type { StoredIntegrations } from "./integrationSettings.ts";
 
 export type SettingsPlaylistWorker = ReturnType<typeof normalizePlaylistWorkerSettings>;
-
-type SettingsInbox = typeof defaultData.settings.inbox;
 
 const flag = lenient(v.boolean());
 
@@ -46,16 +42,6 @@ export interface StoredPlaylistWorker {
   paused?: unknown;
 }
 
-const inboxSchema = v.looseObject({
-  releases: flag,
-  shows: flag,
-  news: flag,
-  recommendedNews: flag,
-  discoveries: flag,
-});
-
-type StoredInbox = v.InferOutput<typeof inboxSchema>;
-
 export type QualityProfile = ReturnType<typeof normalizeQualityProfile>;
 
 export interface AppSettings {
@@ -66,7 +52,6 @@ export interface AppSettings {
   downloadFolderPath: string | null;
   pathMappings: ReturnType<typeof normalizePathMappings>;
   playlistWorker: SettingsPlaylistWorker;
-  inbox: SettingsInbox;
   onboardingComplete: boolean;
 }
 
@@ -75,7 +60,6 @@ export interface SettingsUpdate {
   dateTimeFormat?: string | null;
   qualityProfile?: unknown;
   security?: StoredSecurity;
-  inbox?: StoredInbox;
   downloadFolderPath?: string | null;
   pathMappings?: unknown;
   flows?: unknown;
@@ -106,8 +90,7 @@ export type DbOps = SettingsOps &
   CacheOps &
   DiscoveryCacheOps &
   ArtistOverrideOps &
-  AurralHistoryOps &
-  InboxOps;
+  AurralHistoryOps;
 
 const getSettingStmt = db.prepare<[string], Pick<SettingsRow, "value">>(
   "SELECT value FROM settings WHERE key = ?",
@@ -120,7 +103,6 @@ const SETTINGS_KEYS = [
   "downloadFolderPath",
   "pathMappings",
   "playlistWorker",
-  "inbox",
   "onboardingComplete",
   "qualityProfile",
 ] as const;
@@ -257,7 +239,6 @@ export const settingsOps: SettingsOps = {
     const playlistWorker = normalizePlaylistWorkerSettings(
       dbHelpers.readJSON(v.looseObject({}), stored.get("playlistWorker"), "playlistWorker"),
     );
-    const inbox = dbHelpers.readJSON(inboxSchema, stored.get("inbox"), "inbox") || {};
     const onboardingComplete = stored.get("onboardingComplete") === "true";
 
     const storedQualityProfile = dbHelpers.parseJSON(stored.get("qualityProfile"));
@@ -276,13 +257,6 @@ export const settingsOps: SettingsOps = {
       downloadFolderPath: downloadFolderPath || null,
       pathMappings,
       playlistWorker,
-      inbox: {
-        releases: inbox.releases !== false,
-        shows: inbox.shows !== false,
-        news: inbox.news !== false,
-        recommendedNews: inbox.recommendedNews === true,
-        discoveries: inbox.discoveries !== false,
-      },
       onboardingComplete: !!onboardingComplete,
     };
     settingsCache = result;
@@ -352,18 +326,6 @@ export const settingsOps: SettingsOps = {
       }
       if (settings.security !== undefined) {
         upsertSettingStmt.run("security", dbHelpers.stringifyJSON(settings.security));
-      }
-      if (settings.inbox !== undefined) {
-        upsertSettingStmt.run(
-          "inbox",
-          dbHelpers.stringifyJSON({
-            releases: settings.inbox.releases !== false,
-            shows: settings.inbox.shows !== false,
-            news: settings.inbox.news !== false,
-            recommendedNews: settings.inbox.recommendedNews === true,
-            discoveries: settings.inbox.discoveries !== false,
-          }),
-        );
       }
       writeStorageAndPlaylists();
     });

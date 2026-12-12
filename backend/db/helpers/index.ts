@@ -5,7 +5,6 @@ import { cacheOps } from "./cache.ts";
 import { discoveryOps } from "./discovery.ts";
 import { overrideOps } from "./overrides.ts";
 import { historyOps } from "./history.ts";
-import { inboxOps } from "./inbox.ts";
 
 export const dbOps: DbOps = {
   ...settingsOps,
@@ -13,7 +12,6 @@ export const dbOps: DbOps = {
   ...discoveryOps,
   ...overrideOps,
   ...historyOps,
-  ...inboxOps,
 };
 
 export { userOps, userIdentityOps };

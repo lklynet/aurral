@@ -11,7 +11,7 @@ function firstSegment(pathname: string, prefix: string) {
   return pathname.slice(prefix.length).replace(/^\//, "").split("/")[0];
 }
 
-function buildDiscoverNav(root: boolean, here: string, newsConfigured: boolean) {
+function buildDiscoverNav(root: boolean, here: string) {
   const items = [
     { id: "home", label: "For you", path: "/", active: here === "/" },
     {
@@ -33,14 +33,6 @@ function buildDiscoverNav(root: boolean, here: string, newsConfigured: boolean) 
       active: here.startsWith("/discover/trending"),
     },
   ];
-  if (newsConfigured) {
-    items.push({
-      id: "news",
-      label: "News",
-      path: "/discover/news",
-      active: here === "/discover/news",
-    });
-  }
   return {
     id: "discover" as const,
     root,
@@ -91,7 +83,7 @@ function buildActivityNav(
 
 export function useSectionNav() {
   const { key, pathname, search } = useLocation();
-  const { user, bootstrap } = useAuth();
+  const { user } = useAuth();
 
   return useMemo(() => {
     const section = resolveSection(key, pathname);
@@ -102,7 +94,7 @@ export function useSectionNav() {
     const allowed = (permission: string | undefined) =>
       !permission || user?.role === "admin" || !!user?.permissions[permission];
 
-    if (id === "discover") return buildDiscoverNav(root, here, Boolean(bootstrap?.newsConfigured));
+    if (id === "discover") return buildDiscoverNav(root, here);
     if (id === "favorites") {
       const params = new URLSearchParams(search);
       const selected = favoriteFilter(params);
@@ -139,5 +131,5 @@ export function useSectionNav() {
       active: segment === filter.id,
     }));
     return { id, root, title: "Shows", label: "Show filters", items };
-  }, [bootstrap?.newsConfigured, key, pathname, search, user]);
+  }, [key, pathname, search, user]);
 }

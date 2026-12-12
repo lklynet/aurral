@@ -117,10 +117,7 @@ async function reloadChangedCaches(queueName: string) {
       await import("../playlists/flowPlaylistConfig.ts");
     invalidateFlowPlaylistConfigCache();
   }
-  if (
-    version !== lastDiscoveryDataVersion &&
-    (queueName.startsWith("discovery-") || queueName === "system-task-inbox")
-  ) {
+  if (version !== lastDiscoveryDataVersion && queueName.startsWith("discovery-")) {
     lastDiscoveryDataVersion = version;
     const { reloadDiscoveryPersistedCache } = await import("../discovery/persistence.ts");
     reloadDiscoveryPersistedCache();

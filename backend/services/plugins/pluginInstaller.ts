@@ -4,8 +4,6 @@ import path from "node:path";
 import * as v from "valibot";
 import { OFFICIAL_PLUGINS_URL, officialPluginsCatalogUrl } from "../../../lib/officialPlugins.ts";
 import { resolveAurralDataDir } from "../../config/data-dir.ts";
-import { dbOps, userOps } from "../../db/helpers/index.ts";
-import { hasPermission } from "../auth.ts";
 import { logger } from "../logger.ts";
 import { extractZipEntry, readZipEntries, ZipFormatError } from "../zip.ts";
 import { stopPlugin } from "./pluginHost.ts";
@@ -58,34 +56,6 @@ const installsDir = () => path.join(resolveAurralDataDir(), "_staging", "plugin-
 export function resetOfficialCatalogCache() {
   catalogCache = null;
   catalogInflight = null;
-}
-
-function clearPluginUpdateNotifications(pluginId: string) {
-  dbOps.deleteInboxItemsBySourcePrefix("pluginUpdate", `${pluginId}:`);
-}
-
-function notifyAdminsOfPluginUpdate(
-  pluginId: string,
-  update: PluginManifest,
-  installedVersion: string | null,
-) {
-  clearPluginUpdateNotifications(pluginId);
-  for (const user of userOps.getAllUsers()) {
-    if (user.status !== "active" || !hasPermission(user, "accessSettings")) continue;
-    dbOps.upsertInboxItem({
-      userId: user.id,
-      kind: "pluginUpdate",
-      sourceKey: `${pluginId}:${update.version}`,
-      title: `${update.name} ${update.version} is available`,
-      subtitle: installedVersion ? `Installed: ${installedVersion}` : null,
-      href: "?settings=plugins",
-      metadata: {
-        pluginId,
-        version: update.version,
-        installedVersion,
-      },
-    });
-  }
 }
 
 const latestRelease = v.object({
@@ -298,7 +268,6 @@ async function installFromInspected(token: string, ids: string[]) {
   for (const [index, { manifest }] of chosen.entries()) {
     savePluginSourceUrl(manifest.id, entry.url);
     savePluginUpdate(manifest.id, null);
-    clearPluginUpdateNotifications(manifest.id);
     logger.info(`plugin:${manifest.id}`, replaced[index] ? "Plugin updated" : "Plugin installed", {
       version: manifest.version,
       url: entry.url,
@@ -401,16 +370,8 @@ function reconcilePluginUpdate(
   found: Awaited<ReturnType<typeof inspectPluginLink>>["plugins"],
 ) {
   const latest = found.find((entry) => entry.manifest.id === plugin.id)?.manifest;
-  const previousVersion = plugin.update?.version ?? null;
   const nextUpdate = latest && latest.version !== plugin.manifest?.version ? latest : null;
   savePluginUpdate(plugin.id, nextUpdate);
-  if (!nextUpdate) {
-    clearPluginUpdateNotifications(plugin.id);
-    return;
-  }
-  if (nextUpdate.version !== previousVersion) {
-    notifyAdminsOfPluginUpdate(plugin.id, nextUpdate, plugin.manifest?.version ?? null);
-  }
 }
 
 export async function checkPluginUpdates(now = Date.now()) {

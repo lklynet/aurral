@@ -5,20 +5,20 @@ import { DISCOVER_SECTION_IDS, normalizeDiscoverLayout } from "../../lib/discove
 
 test("keeps a feed style only on sections that support one", () => {
   const layout = normalizeDiscoverLayout([
-    { id: "news", enabled: true, style: "wide" },
     { id: "recommendedShows", enabled: false, style: "square" },
     { id: "playlists", enabled: true, style: "wide" },
   ]);
-  assert.deepEqual(layout?.slice(0, 3), [
-    { id: "news", enabled: true, style: "wide" },
+  assert.deepEqual(layout?.slice(0, 2), [
     { id: "recommendedShows", enabled: false, style: "square" },
     { id: "playlists", enabled: true },
   ]);
 });
 
 test("drops unknown styles so older clients fall back to the list layout", () => {
-  const layout = normalizeDiscoverLayout([{ id: "news", enabled: true, style: "poster" }]);
-  assert.deepEqual(layout?.[0], { id: "news", enabled: true });
+  const layout = normalizeDiscoverLayout([
+    { id: "recommendedShows", enabled: true, style: "poster" },
+  ]);
+  assert.deepEqual(layout?.[0], { id: "recommendedShows", enabled: true });
 });
 
 test("fills in missing and drops unknown or duplicate sections", () => {

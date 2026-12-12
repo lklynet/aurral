@@ -85,10 +85,6 @@ export const defaultData = {
         apiKey: "",
         searchRadiusMiles: 250,
       },
-      news: {
-        enabled: true,
-        feeds: [],
-      },
       metadata: {
         baseUrl: "",
       },
@@ -99,13 +95,6 @@ export const defaultData = {
       localNetworkBypass: {
         enabled: false,
       },
-    },
-    inbox: {
-      releases: true,
-      shows: true,
-      news: true,
-      recommendedNews: false,
-      discoveries: true,
     },
   },
 };
