@@ -175,7 +175,7 @@ function LayoutTopbar({
 
       {sectionNav ? (
         <nav className="app-topbar-tabs" aria-label={sectionNav.label}>
-          {sidebarMode === "icons" ? (
+          {sidebarMode === "icons" && sectionNav.id !== "discover" ? (
             <span className="app-topbar-tabs__title">{sectionNav.title}</span>
           ) : null}
           {sectionNav.items.map((item) => (
@@ -888,6 +888,13 @@ function buildLayoutClassNames(
   };
 }
 
+function useLayoutSections(pathname: string) {
+  const section = useSectionNav();
+  const root = section?.root ? section : null;
+  const inline = pathname === "/";
+  return { root, topbar: inline ? null : section, mobile: inline ? null : root };
+}
+
 function Layout({ children, headerActions }: LayoutProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const mainScrollRef = useRef<HTMLElement>(null);
@@ -904,8 +911,7 @@ function Layout({ children, headerActions }: LayoutProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const navigationType = useNavigationType();
-  const sectionNav = useSectionNav();
-  const sectionRoot = sectionNav?.root ? sectionNav : null;
+  const { root: sectionRoot, topbar, mobile } = useLayoutSections(location.pathname);
   const { isDiscoverSectionActive } = useDiscoverRecent();
   const sectionBarRef = useRef<HTMLElement>(null);
   const { authRequired, canLogOut, logout, user, bootstrap } = useAuth();
@@ -1041,7 +1047,7 @@ function Layout({ children, headerActions }: LayoutProps) {
       <div className={contentClass}>
         <LayoutTopbar
           hasSectionRoot={Boolean(sectionRoot)}
-          sectionNav={sectionNav}
+          sectionNav={topbar}
           sidebarMode={sidebar.sidebarMode}
           afterPaint={afterPaint}
           showInboxPlaceholder={showInboxPlaceholder}
@@ -1049,7 +1055,7 @@ function Layout({ children, headerActions }: LayoutProps) {
           onMobileBack={handleMobileBack}
         />
 
-        <LayoutSectionBar sectionRoot={sectionRoot} sectionBarRef={sectionBarRef} />
+        <LayoutSectionBar sectionRoot={mobile} sectionBarRef={sectionBarRef} />
 
         <div className="app-body">
           <div

@@ -3,7 +3,6 @@ import { useLocation } from "react-router";
 import { useAuth } from "../contexts/AuthContext";
 import { ACTIVITY_VIEWS, buildActivityPath, WANTED_VIEWS } from "./activityNavConfig";
 import { LIBRARY_VIEWS } from "./libraryNavConfig";
-import { lastRecommendedPath, RECOMMENDED_PATH } from "./recommendedPath";
 import { DEFAULT_SHOWS_FILTER, SHOWS_FILTERS } from "./showsNavConfig";
 import { resolveSection } from "./sectionParent.ts";
 
@@ -13,7 +12,7 @@ function firstSegment(pathname: string, prefix: string) {
 
 function buildDiscoverNav(root: boolean, here: string, newsConfigured: boolean) {
   const items = [
-    { id: "home", label: "For you", path: "/", active: here === "/" },
+    { id: "home", label: "Discover", path: "/", active: here === "/" },
     {
       id: "playlists",
       label: "Playlists",
@@ -21,10 +20,10 @@ function buildDiscoverNav(root: boolean, here: string, newsConfigured: boolean) 
       active: here.startsWith("/discover/playlists"),
     },
     {
-      id: "recommended",
-      label: "Recommended",
-      path: lastRecommendedPath(here),
-      active: here.startsWith(RECOMMENDED_PATH),
+      id: "releases",
+      label: "New releases",
+      path: "/discover/releases",
+      active: here === "/discover/releases",
     },
     {
       id: "trending",

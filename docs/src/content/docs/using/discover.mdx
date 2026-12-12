@@ -3,12 +3,11 @@ title: Discover
 description: Personal recommendations, daily mixes, trending charts, new releases, artist news, and nearby shows.
 ---
 
-import { Image } from "astro:assets";
-import discoverShot from "../../../../../web/screenshots/discover.webp";
+Discover is Aurral's home page. Play a mix from your Library or explore artists recommended for you. You can also open **Playlists**, **New releases**, and **Trending** from here.
 
-Discover is Aurral's home page. It surfaces artists you don't own yet, daily mixes from your Library, trending charts, recent and upcoming releases, artist news, and nearby shows — all without needing any API keys or external accounts.
+## Your mixes
 
-<Image src={discoverShot} alt="Aurral Discover page" loading="eager" fetchpriority="high" />
+When you have enough music, Discover shows up to four mixes. Select **Play** to start listening or open a mix to see its tracks. Find the rest under **Playlists**.
 
 ## Personal recommendations
 
@@ -16,21 +15,13 @@ Discover uses your listening history, Favorites, and artists you mark **More lik
 
 If you're new, Discover starts with artists from the shared Library. If the Library is empty, it uses the charts. Once you play or favorite music, the next refresh replaces those starter picks with your own recommendations.
 
-Each pick tells you _why_ it's there — like "like Slowdive" (direct match to your taste) or "via Grouper" (one hop further out).
+Select the waveform on an artist to hear a sample. When the preview ends or you stop it, your music resumes where you left off. Your queue stays intact.
 
 ### Shape your taste
 
 - **More like this / Less like this:** Immediately reorders your list and steers future refreshes without hiding artists.
 - **Block artist / Block genre:** Hides an artist or genre from your recommendations, flows, and playlist previews (never from your Library). Manage your list in **Settings > Listening > Blocklist**.
 - **Discovery mode:** Choose **Safer**, **Balanced**, or **Deeper** in **Settings > Listening > Discovery tastes** depending on how far outside your usual genres you want Aurral to wander.
-
-Open **Discover > Recommended** to browse everything grouped by **New this week**, **Because you like**, **Close to home**, and **Further out**, or switch to **All** to filter and sort by genre or seed.
-
-## Customize the page
-
-Select **Customize Discover** to show, hide, and reorder sections. Shows and news can display as a list, square cards, or wide cards. Every user gets their own layout.
-
-![Aurral Discover layout customization](../../../../../web/screenshots/discover-customize.webp)
 
 ## Made for you, mixes, and playlists
 
@@ -53,7 +44,7 @@ Want a playlist that rotates in fresh discoveries on a schedule instead? Start a
 
 ## Recent and upcoming releases
 
-**Recent & upcoming releases** tracks new albums and EPs from your library artists (plus recommended artists) across the last 90 days and the next 90. Select **Show all** to browse by month or switch to **Upcoming**.
+**Discover > New releases** shows new albums and EPs from your library artists (plus recommended artists) across the last 90 days and the next 90. Browse by month or switch to **Upcoming**.
 
 Click **Download album** on an upcoming release to pre-add it — Aurral will automatically grab it on release day.
 

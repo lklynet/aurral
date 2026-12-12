@@ -156,9 +156,7 @@ export const queryKeys = {
     zip || null,
     country || null,
   ],
-  recentlyAdded: (userId: MaybeId): QueryKey => ["library", "recently-added", userId || null],
   releases: (): QueryKey => ["library", "releases"],
-  recentReleases: (userId: MaybeId): QueryKey => ["library", "releases", "rail", userId || null],
   releaseFeed: (userId: MaybeId, when: string): QueryKey => [
     "library",
     "releases",

@@ -94,7 +94,6 @@ const FlowDetailPage = eagerLazy(routeModules.flow);
 const PlaylistRedirect = eagerLazy(routeModules.playlistRedirect);
 const DiscoverPlaylistsPage = eagerLazy(routeModules.discoverPlaylists);
 const DiscoverPlaylistCategoryPage = eagerLazy(routeModules.discoverPlaylistCategory);
-const RecommendedPage = eagerLazy(routeModules.recommended);
 const TrendingPage = eagerLazy(routeModules.trending);
 const TrendingGenrePage = eagerLazy(routeModules.trendingGenre);
 const BrowsePlaylistDetailPage = eagerLazy(routeModules.browsePlaylist);
@@ -412,7 +411,7 @@ const appRoutes = createRoutesFromElements(
         <Route path="/discover/playlists/:categoryId" element={<DiscoverPlaylistCategoryPage />} />
         <Route path="/discover/news" element={<NewsPage />} />
         <Route path="/discover/releases" element={<ReleasesPage />} />
-        <Route path="/discover/recommended/:view?" element={<RecommendedPage />} />
+        <Route path="/discover/recommended/:view?" element={<Navigate to="/" replace />} />
         <Route path="/discover/trending" element={<TrendingPage />} />
         <Route path="/discover/trending/genres/:genreId" element={<TrendingGenrePage />} />
         <Route

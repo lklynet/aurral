@@ -47,18 +47,22 @@ export function imageCandidates({
 }
 
 function ArtistPreviewButton({
-  canPlay,
-  isActive,
-  isLoading,
-  label,
-  onClick,
-}: {
-  canPlay: boolean;
-  isActive: boolean;
-  isLoading: boolean;
-  label: string;
-  onClick: (event: MouseEvent<HTMLButtonElement>) => void;
-}) {
+  mbid,
+  artistName,
+  isInLibrary,
+}: Pick<ArtistImageProps, "mbid" | "artistName" | "isInLibrary">) {
+  const {
+    canPlayArtistPreview: canPlay,
+    isArtistPreviewActive: isActive,
+    isLoadingPreview: isLoading,
+    playArtistPreview,
+  } = useArtistPreviewPlayback({ mbid, artistName });
+  const label = `Play ${artistName || "artist"}${isInLibrary ? "" : " top tracks"}`;
+  const onClick = async (event: MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    await playArtistPreview();
+  };
   if (!canPlay) return null;
   return (
     <Tooltip content={label}>
@@ -94,33 +98,13 @@ const ArtistImage = (props: ArtistImageProps) => {
     sizes = "200px",
   } = props;
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
-  const { canPlayArtistPreview, isArtistPreviewActive, isLoadingPreview, playArtistPreview } =
-    useArtistPreviewPlayback({
-      mbid,
-      artistName,
-      enabled: enablePreviewPlayback,
-      isInLibrary,
-    });
-
   const current = imageCandidates({ mbid, src, isInLibrary, thumbnail }).find(
     (candidate) => !failed.has(candidate.src),
   );
 
-  const handlePreviewClick = async (event: MouseEvent<HTMLButtonElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
-    await playArtistPreview();
-  };
-
-  const previewButton = (
-    <ArtistPreviewButton
-      canPlay={canPlayArtistPreview}
-      isActive={isArtistPreviewActive}
-      isLoading={isLoadingPreview}
-      label={`Play ${artistName || "artist"}${isInLibrary ? "" : " top tracks"}`}
-      onClick={handlePreviewClick}
-    />
-  );
+  const previewButton = enablePreviewPlayback ? (
+    <ArtistPreviewButton mbid={mbid} artistName={artistName} isInLibrary={isInLibrary} />
+  ) : null;
 
   if (!current) {
     return (

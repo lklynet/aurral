@@ -53,10 +53,6 @@ try {
       libraryHomeSource: "",
       libraryHomeInvalidated: false,
       abortLibraryHome: null,
-      discoverHome: null,
-      discoverHomeValue: null,
-      discoverHomeInvalidated: false,
-      abortDiscoverHome: null,
       responses: {},
       responsesInvalidated: false,
       responseAborts: [],
@@ -117,16 +113,8 @@ try {
         ? location.pathname.slice(base.length) || "/"
         : location.pathname;
     if (routePath === "/") {
-      boot.discoverHome = fetchBootJson(
-        apiBase + "/discover/home",
-        () => boot.discoverHomeInvalidated,
-        (abort) => {
-          boot.abortDiscoverHome = abort;
-        },
-        (data) => {
-          boot.discoverHomeValue = data;
-        },
-      );
+      fetchBootResponse(apiBase + "/discover");
+      fetchBootResponse(apiBase + "/discover/playlists/made-for-you");
     } else if (
       routePath === "/library" ||
       routePath === "/library/" ||

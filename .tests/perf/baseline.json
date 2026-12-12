@@ -534,5 +534,13 @@
     },
     "bytes": 44222,
     "scans": []
+  },
+  "discover mixes and artists": {
+    "queries": {
+      "cold": 138,
+      "warm": 52
+    },
+    "bytes": 3909,
+    "scans": []
   }
 }

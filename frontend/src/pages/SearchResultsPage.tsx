@@ -61,7 +61,6 @@ import {
   type UnifiedFilter,
 } from "./searchPageUtils";
 import { Navigate, useSearchParams } from "react-router";
-import { RECOMMENDED_PATH, recommendedListPath } from "../navigation/recommendedPath.ts";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import {
   Ban,
@@ -1643,9 +1642,6 @@ export default function SearchResultsPage() {
   const [searchParams] = useSearchParams();
   const type = searchParams.get("type");
   if (type === "trending") return <Navigate to="/discover/trending" replace />;
-  if (type === "recommended") {
-    const tag = searchParams.get("tag");
-    return <Navigate to={tag ? recommendedListPath({ genre: tag }) : RECOMMENDED_PATH} replace />;
-  }
+  if (type === "recommended") return <Navigate to="/" replace />;
   return <SearchResults />;
 }

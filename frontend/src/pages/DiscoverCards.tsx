@@ -18,7 +18,7 @@ import { artworkHoverTint } from "../utils/artworkHoverTint.ts";
 import Tooltip from "../components/Tooltip";
 import RouteLink from "../components/RouteLink";
 import type { DiscoverArtist } from "../utils/discoverUtils";
-import type { useDiscoverData } from "./useDiscoverData.ts";
+import type { useDiscoveryRecommendations } from "./useDiscoveryRecommendations.ts";
 import type { RecentRelease, useReleaseAlbumAction } from "./useReleaseAlbumAction.ts";
 
 export type DiscoverCardArtist = Partial<DiscoverArtist> & {
@@ -29,7 +29,9 @@ export type DiscoverCardArtist = Partial<DiscoverArtist> & {
   subtitleDetail?: string;
 };
 
-type DiscoverFeedbackHandler = ReturnType<typeof useDiscoverData>["handleDiscoveryFeedback"];
+type DiscoverFeedbackHandler = ReturnType<
+  typeof useDiscoveryRecommendations
+>["handleDiscoveryFeedback"];
 type DiscoverAlbumAction = ReturnType<typeof useReleaseAlbumAction>["onAlbumAction"];
 type CardLink = { to: string; state?: unknown };
 
@@ -76,6 +78,7 @@ type ArtistCardProps = {
   onFeedback?: DiscoverFeedbackHandler;
   feedbackUsed?: Partial<Record<"more_like_this" | "less_like_this" | "block_artist", boolean>>;
   hideLibraryCheck?: boolean;
+  preview?: ReactNode;
 };
 
 function resolveArtistCardLink(
@@ -112,6 +115,7 @@ const FEEDBACK_KEYS = ["more_like_this", "less_like_this", "block_artist"] as co
 
 function areArtistCardPropsEqual(prev: ArtistCardProps, next: ArtistCardProps) {
   if (
+    prev.preview !== next.preview ||
     prev.hideLibraryCheck !== next.hideLibraryCheck ||
     prev.isInLibrary !== next.isInLibrary ||
     prev.getLibraryLink !== next.getLibraryLink ||
@@ -166,9 +170,10 @@ export const ArtistCard = memo((rawProps: ArtistCardProps) => {
           artistName={artist.name}
           alt={artist.name ?? undefined}
           className="artist-discover-card__image"
-          enablePreviewPlayback={hasValidMbid}
+          enablePreviewPlayback={hasValidMbid && !rawProps.preview}
           isInLibrary={isInLibrary}
         />
+        {rawProps.preview}
       </div>
 
       <div className="artist-discover-card__content">

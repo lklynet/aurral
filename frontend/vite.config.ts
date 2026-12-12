@@ -175,7 +175,7 @@ export default defineConfig(({ mode }) => {
               {
                 name: "discover-shared",
                 minShareCount: 2,
-                test: /src\/(?:pages\/(?:DiscoverCards|TrendingArtistsRail|recommendedRails|useReleaseAlbumAction|useDiscoveryRecommendations)|components\/(?:DiscoverFeed|ArtistImage|ArtistContextMenu|ReleaseWaitBadge|RelativeTime)|hooks\/(?:useNearbyShows|useLibraryNews|useArtistTasteFeedback)|utils\/(?:discoveryFeedback|artistTaste|albumAddAction|searchNavigation|api\/endpoints\/(?:artists|shows)))|@tanstack\/react-query\/build\/modern\/useInfiniteQuery/,
+                test: /src\/(?:pages\/(?:DiscoverCards|TrendingArtistsRail|useReleaseAlbumAction|useDiscoveryRecommendations)|components\/(?:DiscoverFeed|ArtistImage|ArtistContextMenu|ReleaseWaitBadge|RelativeTime)|hooks\/(?:useNearbyShows|useLibraryNews|useArtistTasteFeedback)|utils\/(?:discoveryFeedback|artistTaste|albumAddAction|searchNavigation|api\/endpoints\/(?:artists|shows)))|@tanstack\/react-query\/build\/modern\/useInfiniteQuery/,
               },
               {
                 name: "library-shared",

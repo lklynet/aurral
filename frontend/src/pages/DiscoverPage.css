@@ -1,0 +1,199 @@
+.discover-home {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.75rem;
+  padding-bottom: 2.5rem;
+}
+
+.discover-home__header,
+.discover-home__header nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.25rem;
+}
+
+.discover-home__header {
+  justify-content: space-between;
+}
+
+.discover-home__header .page-title {
+  margin: 0;
+}
+
+.discover-home__header a {
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-base);
+  font-weight: 600;
+  padding-block: 0.5rem;
+}
+
+.discover-home__header a:focus-visible {
+  color: var(--aurral-text);
+}
+
+.discover-home .artist-section-title--discover {
+  margin-bottom: 1rem;
+}
+
+.discover-home__mixes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem 2rem;
+}
+
+.discover-mix,
+.discover-mix__link {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.discover-mix__link {
+  flex: 1;
+  color: inherit;
+  border-radius: var(--aurral-radius);
+}
+
+.discover-mix__art {
+  flex: none;
+  width: 3.25rem;
+  height: 3.25rem;
+  border-radius: var(--aurral-radius);
+  background: var(--aurral-surface-raised);
+  object-fit: cover;
+}
+
+.discover-mix__text {
+  min-width: 0;
+  font-size: var(--aurral-font-base);
+  font-weight: 600;
+}
+
+.discover-mix__text span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.discover-mix__text span + span {
+  margin-top: 0.1875rem;
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-xs);
+  font-weight: 400;
+}
+
+.discover-mix__play,
+.discover-preview {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: var(--aurral-radius-round);
+  background: var(--aurral-accent);
+  color: var(--aurral-accent-contrast);
+}
+
+.discover-mix__play svg,
+.discover-preview svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.discover-home__artists {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
+  gap: 1rem;
+}
+
+.discover-home__artists .artist-discover-card__cover {
+  overflow: visible;
+}
+
+.discover-home__artists .artist-discover-card__image {
+  border-radius: inherit;
+  overflow: hidden;
+}
+
+.discover-preview {
+  position: absolute;
+  bottom: 0.125rem;
+  right: 0.25rem;
+  z-index: calc(var(--aurral-z-raised) + 2);
+  border: 2px solid var(--aurral-surface);
+  background: var(--aurral-surface-hover);
+  color: var(--aurral-text);
+}
+
+.discover-preview[aria-pressed="true"] {
+  background: var(--aurral-accent);
+  color: var(--aurral-accent-contrast);
+}
+
+.discover-home__artists .artist-discover-card__text {
+  text-align: center;
+  align-items: center;
+  padding-inline: 1rem;
+}
+
+.discover-home__artists .artist-card-title-row--discover {
+  justify-content: center;
+  max-width: 100%;
+}
+
+.discover-home__artists .artist-card-meta--discover {
+  text-transform: capitalize;
+  max-width: 100%;
+}
+
+.discover-home__artists .artist-discover-card__menu {
+  position: absolute;
+  right: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .discover-home__header a:hover {
+    color: var(--aurral-text);
+  }
+
+  .discover-mix__link:hover .discover-mix__text span:first-child {
+    text-decoration: underline;
+  }
+
+  .discover-preview:hover {
+    background: var(--aurral-accent);
+    color: var(--aurral-accent-contrast);
+  }
+}
+
+@media (max-width: 767px) {
+  .discover-home {
+    gap: 1.5rem;
+  }
+  .discover-home__header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.375rem;
+  }
+  .discover-home__header nav {
+    gap: 0.25rem 1rem;
+  }
+  .discover-home__header a {
+    font-size: var(--aurral-font-sm);
+  }
+  .discover-home__mixes {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.625rem;
+  }
+  .discover-mix__art {
+    width: 2.875rem;
+    height: 2.875rem;
+  }
+  .discover-home__artists {
+    grid-template-columns: repeat(auto-fill, minmax(min(8rem, 46%), 1fr));
+    gap: 0.875rem 0.5rem;
+  }
+}

@@ -266,4 +266,13 @@ export const scenarios: Scenario[] = [
     random: true,
     requests: ({ trackId }) => [`/rest/getSimilarSongs?id=song:${trackId}&count=50`],
   },
+  {
+    name: "discover mixes and artists",
+    requests: () => [
+      "/api/discover",
+      "/api/discover/playlists/made-for-you",
+      "/api/discover/feedback",
+      "/api/discover/status",
+    ],
+  },
 ];

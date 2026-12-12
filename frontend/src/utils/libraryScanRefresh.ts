@@ -9,9 +9,7 @@ const namesId = (ids: ReadonlySet<string> | null, id: unknown) =>
   ids === null || (typeof id === "string" && ids.has(id));
 
 const listsLibraryState = (scope: unknown, kind: unknown) =>
-  scope === "search" ||
-  (scope === "discovery" && kind === "trending") ||
-  (scope === "library" && kind === "recently-added");
+  scope === "search" || (scope === "discovery" && (kind === "trending" || kind === "home"));
 
 const isChangedQuery = (queryKey: readonly unknown[], ids: ReadonlySet<string> | null) => {
   const [scope, kind, id] = queryKey;
