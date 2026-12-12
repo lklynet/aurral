@@ -1693,6 +1693,24 @@ textarea:disabled {
     }
   }
 
+  @media (max-width: 28rem) {
+    .app-section-bar[data-section="discover"]:has(> :nth-child(5)) {
+      justify-content: space-between;
+      gap: 0.5rem;
+
+      @media (max-width: 26rem) {
+        .app-section-bar__chip {
+          font-size: var(--aurral-font-base);
+        }
+      }
+      @media (max-width: 22rem) {
+        .app-section-bar__chip {
+          font-size: var(--aurral-font-xs);
+        }
+      }
+    }
+  }
+
   .app-section-bar::-webkit-scrollbar {
     display: none;
   }

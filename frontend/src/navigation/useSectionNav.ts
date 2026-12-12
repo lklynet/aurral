@@ -13,6 +13,7 @@ function firstSegment(pathname: string, prefix: string) {
 
 function buildDiscoverNav(root: boolean, here: string, newsConfigured: boolean) {
   const items = [
+    { id: "home", label: "For you", path: "/", active: here === "/" },
     {
       id: "playlists",
       label: "Playlists",

@@ -322,7 +322,7 @@ function useDiscoverWash(data: ReturnType<typeof useDiscoveryRecommendations>["d
 }
 
 export default function DiscoverPage() {
-  useDocumentTitle("Discover");
+  useDocumentTitle("For you");
   const result = useDiscoveryRecommendations();
   const [params] = useSearchParams();
   const genre = params.get("genre") || "";
@@ -334,7 +334,7 @@ export default function DiscoverPage() {
   return (
     <div className="discover-home" style={wash}>
       <header className="discover-home__header">
-        <h1 className="page-title">Discover</h1>
+        <h1 className="page-title">For you</h1>
         <GenreLinks genres={genres} selected={genre} />
       </header>
       {!genre && <DiscoverMixes />}
