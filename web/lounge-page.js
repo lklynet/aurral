@@ -213,11 +213,23 @@ if (root) {
     topStatus.textContent = "";
   };
 
+  const prefillInviteCode = () => {
+    if (gateSection.hidden) return;
+    const code = window.location.hash.match(/^#code=(\d{4})$/)?.[1];
+    codeInput.value = code ?? "";
+    q("code-hint").hidden = Boolean(code);
+    joinError.hidden = true;
+    if (code) nameInput.focus();
+  };
+
+  window.addEventListener("hashchange", prefillInviteCode);
+
   const resetToGate = () => {
     teardownRoom();
     roomSection.hidden = true;
     endedSection.hidden = true;
     gateSection.hidden = false;
+    prefillInviteCode();
   };
 
   const showEnded = (reason) => {
@@ -1510,7 +1522,7 @@ if (root) {
 
   const restoreSession = async () => {
     const saved = readSavedSession();
-    if (!saved) return;
+    if (!saved) return prefillInviteCode();
     gateSection.hidden = true;
     guestToken = saved.guestToken;
     selfParticipantId = saved.participantId;
