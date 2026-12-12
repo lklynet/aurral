@@ -824,8 +824,8 @@ function useMainScrollRestoration({
     const startedAt = performance.now();
     const restore = () => {
       if (!node) return;
+      node.scrollTo({ top: savedTop, left: 0, behavior: "auto" });
       const restored = Math.abs(node.scrollTop - savedTop) < 1;
-      if (!restored) node.scrollTo({ top: savedTop, left: 0, behavior: "auto" });
       if (!restored && performance.now() - startedAt < 4000) {
         frameId = window.requestAnimationFrame(restore);
         return;
