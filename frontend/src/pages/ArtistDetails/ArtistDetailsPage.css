@@ -330,8 +330,18 @@ button.artist-track__text {
   white-space: nowrap;
 }
 
-.artist-track__title > .preview-chip {
-  line-height: 1.25rem;
+.artist-track__preview {
+  display: none;
+}
+
+.artist-track:is(.is-active, :focus-within) .artist-track__preview {
+  display: inline;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .artist-track:hover .artist-track__preview {
+    display: inline;
+  }
 }
 
 .artist-track__subtitle {
@@ -373,15 +383,6 @@ button.artist-track__text {
 
   .artist-track:hover .artist-track__lead:has(.artist-track__play) .artist-track__number {
     opacity: 0;
-  }
-
-  .artist-track > :last-child {
-    opacity: 0;
-  }
-
-  .artist-track:is(:hover, :focus-within) > :last-child,
-  .artist-track:has([aria-expanded="true"]) > :last-child {
-    opacity: 1;
   }
 }
 
