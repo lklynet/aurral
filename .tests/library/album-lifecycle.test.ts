@@ -1035,6 +1035,32 @@ test("re-requesting an Aurral album waits for a download source and retries canc
   }
 });
 
+test("cancelling an album also cancels the tracks held for review and discards their files", async () => {
+  const originalWorkerStart = downloadWorker.start;
+  downloadWorker.start = async () => {};
+  const fixture = createLibraryAlbum({ trackCount: 2 });
+  const held = fixture.jobFor(0);
+  const waiting = fixture.jobFor(1);
+  const heldPath = path.join(isolatedState.baseDir, "review", "held-track.flac");
+  await fs.mkdir(path.dirname(heldPath), { recursive: true });
+  await fs.writeFile(heldPath, "held audio");
+  downloadTracker.setBlocked(held, "blocked-duration-mismatch", heldPath);
+
+  try {
+    const result = await libraryManager.cancelAlbum(fixture.album.id);
+    if ("error" in result) assert.fail(result.error);
+
+    assert.equal(result.cleanupFailed, false);
+    assert.deepEqual([...result.cancelledJobIds].sort(), [held, waiting].sort());
+    assert.equal(getJob(held).status, "cancelled");
+    assert.equal(getJob(waiting).status, "cancelled");
+    assert.equal(getJob(held).stagingPath, null);
+    await assert.rejects(fs.access(heldPath));
+  } finally {
+    downloadWorker.start = originalWorkerStart;
+  }
+});
+
 test("re-requesting a missing completed file reports a missing download source", async () => {
   const { album, albumMbid, artistMbid, jobFor } = createLibraryAlbum({ trackCount: 1 });
   const jobId = jobFor(0);

@@ -2364,7 +2364,7 @@ export class DownloadTracker {
 
   setCancelled(id: string) {
     const job = this.getJob(id);
-    if (!job || !["pending", "downloading", "cancel_requested"].includes(job.status)) {
+    if (!job || !["pending", "downloading", "cancel_requested", "blocked"].includes(job.status)) {
       return false;
     }
     this.clearSlskdPipelineState(id, { clearDownloadMetadata: false });
