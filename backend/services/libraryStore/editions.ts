@@ -63,8 +63,19 @@ export const LIBRARY_TRACK_LIST_RULE = 3;
 // Albums with a MusicBrainz release group whose track list Aurral has not
 // stored, or stored for other files or before they were retagged, with their
 // artist and the songs of their files. A requested album already has the
-// track list it was requested with.
+// track list it was requested with. An album already listed by the current
+// rules is looked at again only after its files or song links change, which
+// the database records in library_albums_changed. A mark is cleared only if it
+// is the one read here, so a change made in between by another process stays.
 export function getLibraryAlbumsToList() {
+  const changed = new Map(
+    db
+      .prepare<[], { albumId: number; version: number }>(
+        "SELECT album_id AS albumId, version FROM library_albums_changed",
+      )
+      .all()
+      .map(({ albumId, version }) => [albumId, version]),
+  );
   const albums = db
     .prepare<
       [],
@@ -100,12 +111,20 @@ export function getLibraryAlbumsToList() {
      ORDER BY media.path`,
   );
   const pending = [];
+  const current: [number, number][] = [];
   for (const { listedFor, listedRule, ...album } of albums) {
+    if (listedFor !== null && listedRule === LIBRARY_TRACK_LIST_RULE && !changed.has(album.id)) {
+      continue;
+    }
     const songs = albumFiles.all(album.id);
     const basis = createHash("sha1")
       .update(JSON.stringify(songs.map((file) => [file.path, file.mtimeMs])))
       .digest("hex");
     const filesChanged = listedFor !== basis;
+    const mark = changed.get(album.id);
+    if (mark !== undefined && !filesChanged && listedRule === LIBRARY_TRACK_LIST_RULE) {
+      current.push([album.id, mark]);
+    }
     if (filesChanged || listedRule !== LIBRARY_TRACK_LIST_RULE) {
       pending.push({
         ...album,
@@ -118,6 +137,14 @@ export function getLibraryAlbumsToList() {
         })),
       });
     }
+  }
+  if (current.length > 0) {
+    db.transaction(() => {
+      const clear = db.prepare<[number, number]>(
+        "DELETE FROM library_albums_changed WHERE album_id = ? AND version = ?",
+      );
+      for (const [albumId, version] of current) clear.run(albumId, version);
+    })();
   }
   return pending;
 }

@@ -336,6 +336,11 @@ export interface LibraryAlbumsRow {
   updated_at: number;
 }
 
+export interface LibraryAlbumsChangedRow {
+  version: number;
+  album_id: number;
+}
+
 export interface LibraryArtistsRow {
   id: number;
   identity_key: string;
