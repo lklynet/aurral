@@ -46,3 +46,32 @@ test("the URL and query cache distinguish Library page sizes", async () => {
     libraryViewQueryOptions({ section: "albums", ...params, pageSize: 50 }).queryKey,
   );
 });
+
+test("a Library list keeps the user's last sort and view unless the address names them", async () => {
+  const { libraryListParams, libraryViewMode } =
+    await import("../../frontend/src/utils/libraryViewQuery.ts");
+  const sortOf = (search: string, remembered: string | null) => {
+    const { sort, direction } = libraryListParams(
+      "albums",
+      new URLSearchParams(search),
+      remembered,
+    );
+    return `${sort}:${direction}`;
+  };
+  // Returning through the sidebar: the address is bare, so the saved sort applies.
+  assert.equal(sortOf("", "newest:desc"), "newest:desc");
+  assert.equal(sortOf("page=2", "plays:asc"), "plays:asc");
+  // A link or toolbar change that names the sort wins, and its direction stands alone.
+  assert.equal(sortOf("sort=plays", "newest:desc"), "plays:asc");
+  assert.equal(sortOf("dir=desc", "plays:asc"), "plays:desc");
+  // Nothing saved, or a sort this section doesn't offer, falls back to the default.
+  assert.equal(sortOf("", null), "name:asc");
+  assert.equal(sortOf("", "favorited:desc"), "name:desc");
+
+  const viewOf = (search: string, remembered: string | null) =>
+    libraryViewMode(new URLSearchParams(search), remembered);
+  assert.equal(viewOf("", "list"), "list");
+  assert.equal(viewOf("view=list", "grid"), "list");
+  assert.equal(viewOf("", "grid"), "grid");
+  assert.equal(viewOf("", null), "grid");
+});

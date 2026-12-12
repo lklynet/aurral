@@ -22,10 +22,10 @@ const prefetchable = <TData, TKey extends QueryKey>(
 
 const libraryView = async (
   view: { albumId?: string; artistId?: string; section?: string },
-  search: URLSearchParams,
+  { search, userId }: RouteContext,
 ) => {
   if (search.get("preview") === "1") return [];
-  const { libraryListParams, libraryViewQueryOptions, resolveLibrarySection } =
+  const { libraryListParams, libraryViewQueryOptions, readLibraryChoice, resolveLibrarySection } =
     await import("../utils/libraryViewQuery.ts");
   const { albumId, artistId } = view;
   if (albumId || artistId) return [prefetchable(libraryViewQueryOptions({ albumId, artistId }))];
@@ -33,6 +33,7 @@ const libraryView = async (
   const { sort, direction, pageIndex, pageSize, artist, status } = libraryListParams(
     section,
     search,
+    readLibraryChoice(userId, "sort", section),
   );
   return [
     prefetchable(
@@ -125,20 +126,20 @@ const ROUTES = [
   {
     path: "/album/:ref",
     module: routeModules.album,
-    queries: ({ ref }: Params<string>, { search }: RouteContext) =>
-      parseAlbumRef(ref) ? libraryView({ albumId: ref }, search) : [],
+    queries: ({ ref }: Params<string>, context: RouteContext) =>
+      parseAlbumRef(ref) ? libraryView({ albumId: ref }, context) : [],
   },
   {
     path: "/library/artist/:artistId",
     module: routeModules.library,
-    queries: ({ artistId }: Params<string>, { search }: RouteContext) =>
-      libraryView({ artistId }, search),
+    queries: ({ artistId }: Params<string>, context: RouteContext) =>
+      libraryView({ artistId }, context),
   },
   {
     path: "/library/:section?",
     module: routeModules.library,
-    queries: ({ section }: Params<string>, { search }: RouteContext) =>
-      libraryView({ section }, search),
+    queries: ({ section }: Params<string>, context: RouteContext) =>
+      libraryView({ section }, context),
   },
   {
     path: "/flows/:flowId",
