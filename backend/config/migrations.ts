@@ -1390,6 +1390,14 @@ const storeLibraryScanReads: Migration = (db) =>
     );
   `);
 
+// The download worker lists a queue's active jobs every two seconds while it
+// is busy. Without this index, each list reads every finished job still kept.
+const indexActiveJobs: Migration = (db) =>
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS jobs_active_by_queue ON jobs (queue, id)
+      WHERE state IN ('pending', 'running');
+  `);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1449,6 +1457,7 @@ export const migrations: Migration[] = [
   addJobClaimGeneration,
   indexLibraryUpdatedAt,
   storeLibraryScanReads,
+  indexActiveJobs,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {
