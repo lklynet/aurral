@@ -66,6 +66,20 @@ test("records local plays and aggregates artists without provider access", () =>
       .all(1),
     [{ album_key: "history-album", play_count: 1 }],
   );
+
+  playEvents.recordPlayEvent(1, {
+    trackId: "song:three",
+    title: "Three",
+    artist: "Artist B",
+    playedAt: Date.now(),
+    source: "native-player",
+  });
+  const month = 30 * 24 * 60 * 60 * 1000;
+  assert.equal(playEvents.getTopPlayedArtists(1, { limit: 1 })[0]?.artistName, "Artist A");
+  assert.equal(
+    playEvents.getTopPlayedArtists(1, { limit: 1, halfLifeMs: month })[0]?.artistName,
+    "Artist B",
+  );
 });
 
 test("pins each scrobble delivery to the connection active when the play was recorded", async () => {

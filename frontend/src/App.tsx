@@ -192,8 +192,15 @@ function AppContent() {
   useWebSocketChannel(
     "discovery",
     (message) => {
-      if (message.type !== "discovery_update" || message.phase !== "completed") return;
-      void queryClient.invalidateQueries({ queryKey: queryKeys.madeForYou(user?.id) });
+      if (message.type !== "discovery_update") return;
+      if (message.phase === "playlists_completed") {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.madeForYou(user?.id) });
+      } else if (message.phase === "personalized") {
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.discovery(user?.id),
+          refetchType: "none",
+        });
+      }
     },
     { enabled: isAuthenticated },
   );

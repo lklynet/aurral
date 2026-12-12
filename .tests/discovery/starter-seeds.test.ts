@@ -28,30 +28,32 @@ const artists = (prefix: string, count: number) =>
 const starterNames = (seeds: ReturnType<typeof selectDiscoverySeeds>) =>
   seeds.filter((seed) => seed.source === STARTER_SEED_SOURCE).map((seed) => seed.artistName);
 
-test("chart starters fill empty seed slots and drop out as personal seeds arrive", () => {
-  const starterArtists = [{ artistName: "Played 0" }, ...artists("Chart", 40)];
-
-  assert.equal(starterNames(selectDiscoverySeeds({ starterArtists })).length, 24);
-
-  const someHistory = selectDiscoverySeeds({
-    historyArtists: artists("Played", 4),
-    starterArtists,
-    excludedKeys: new Set(["name:chart 0"]),
+test("charts are only used when neither personal artists nor the Library can seed Discover", () => {
+  const getStarterArtists = () => artists("Chart", 40);
+  const excludedKeys = new Set(["name:chart 0", "name:blocked"]);
+  const blocked = { artistName: "Blocked" };
+  const starters = selectDiscoverySeeds({
+    historyArtists: [blocked],
+    getLibraryArtists: () => [blocked],
+    getStarterArtists,
+    excludedKeys,
   });
-  assert.equal(someHistory.length, 24);
+  assert.equal(starterNames(starters).length, 24);
+  assert.ok(!starterNames(starters).includes("Chart 0"));
+
+  const getLibraryArtists = () => artists("Library", 2);
+  const library = selectDiscoverySeeds({ getLibraryArtists, getStarterArtists });
   assert.deepEqual(
-    starterNames(someHistory).sort(),
-    artists("Chart", 21)
-      .slice(1)
-      .map((artist) => artist.artistName)
-      .sort(),
+    library.map((seed) => seed.artistName),
+    ["Library 0", "Library 1"],
   );
 
-  const fullHistory = selectDiscoverySeeds({
-    historyArtists: artists("Played", 30),
-    starterArtists,
-  });
-  assert.deepEqual(starterNames(fullHistory), []);
+  const historyArtists = [{ artistName: "Played", source: "local" }];
+  const personal = selectDiscoverySeeds({ historyArtists, getLibraryArtists, getStarterArtists });
+  assert.deepEqual(
+    personal.map((seed) => seed.artistName),
+    ["Played"],
+  );
 });
 
 const similarMbids = new Map(

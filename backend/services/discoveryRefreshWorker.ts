@@ -23,15 +23,21 @@ function skipDiscoveryRefresh(progressMessage: string) {
   });
 }
 
-export const discoveryRefreshSchema = v.looseObject({ scheduleOnly: v.optional(v.boolean()) });
+export const discoveryRefreshSchema = v.looseObject({
+  reason: v.optional(v.string()),
+  scheduleOnly: v.optional(v.boolean()),
+});
 
-async function runDiscoveryRefresh({ scheduleOnly }: v.InferOutput<typeof discoveryRefreshSchema>) {
+async function runDiscoveryRefresh({
+  reason,
+  scheduleOnly,
+}: v.InferOutput<typeof discoveryRefreshSchema>) {
   if (scheduleOnly === true && !discoveryNeedsRefresh()) {
     skipDiscoveryRefresh("Discovery cache is already current");
     return;
   }
 
-  await updateDiscoveryCache();
+  await updateDiscoveryCache({ refreshUsers: reason === "manual" || reason === "onboarding" });
 }
 
 export const { start: startDiscoveryRefreshWorker } = createJobWorker(discoveryRefreshQueue, {
