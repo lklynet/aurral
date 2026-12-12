@@ -768,6 +768,48 @@ test("upgrading keeps the track lists stored for an album's release and files", 
   );
 });
 
+test("upgrading marks every album once, and a changed file marks its album again", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  migrate(db, migrations.slice(0, 59));
+  db.exec(`
+    INSERT INTO library_artists (id, identity_key, name, created_at, updated_at)
+      VALUES (1, 'artist', 'Artist', 0, 0);
+    INSERT INTO library_albums (id, identity_key, artist_id, title, created_at, updated_at)
+      VALUES (1, 'one', 1, 'One', 0, 0), (2, 'two', 1, 'Two', 0, 0);
+    INSERT INTO library_tracks (id, identity_key, title, created_at, updated_at)
+      VALUES (1, 'song-one', 'Song One', 0, 0), (2, 'song-two', 'Song Two', 0, 0);
+    INSERT INTO library_album_tracks (album_id, track_id, created_at) VALUES (1, 1, 0), (2, 2, 0);
+    INSERT INTO library_media_files (id, track_id, album_id, source, path, mtime_ms, created_at, updated_at)
+      VALUES (1, 1, 1, 'aurral', '/1.flac', 1, 0, 0), (2, 2, 2, 'aurral', '/2.flac', 1, 0, 0);
+  `);
+  const marks = () =>
+    db
+      .prepare<[], { album_id: number; version: number }>(
+        "SELECT album_id, version FROM library_albums_changed ORDER BY album_id",
+      )
+      .all();
+
+  migrate(db);
+  assert.deepEqual(
+    marks().map((mark) => mark.album_id),
+    [1, 2],
+  );
+
+  db.exec("DELETE FROM library_albums_changed");
+  db.exec("UPDATE library_media_files SET mtime_ms = 1, updated_at = 9 WHERE id = 1");
+  assert.deepEqual(marks(), []);
+  db.exec("UPDATE library_media_files SET mtime_ms = 2 WHERE id = 1");
+  const [first, ...others] = marks();
+  assert.equal(first?.album_id, 1);
+  assert.deepEqual(others, []);
+  db.exec("UPDATE library_media_files SET mtime_ms = 3 WHERE id = 1");
+  const [second] = marks();
+  assert.equal(second?.album_id, 1);
+  assert.equal(Number(second?.version) > Number(first?.version), true);
+  db.close();
+});
+
 test("upgrading keeps only the first of several NUL-separated album artist values", () => {
   const db = new Database(":memory:");
   db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");

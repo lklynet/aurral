@@ -1431,6 +1431,49 @@ const favoriteOnboardingPicks: Migration = (db) => {
   }
 };
 
+const markAlbumsWithChangedFiles: Migration = (db) => {
+  const fileAlbums = (row: "OLD" | "NEW") => `
+    SELECT DISTINCT link.album_id FROM library_album_tracks AS link
+    WHERE link.track_id = ${row}.track_id AND (${row}.album_id IS NULL OR link.album_id = ${row}.album_id)`;
+  const linkAlbum = (row: "OLD" | "NEW") =>
+    row === "NEW"
+      ? "SELECT NEW.album_id"
+      : "SELECT OLD.album_id WHERE EXISTS (SELECT 1 FROM library_albums WHERE id = OLD.album_id)";
+  const mark = (albums: string) => `
+    DELETE FROM library_albums_changed WHERE album_id IN (${albums});
+    INSERT INTO library_albums_changed (album_id) ${albums};`;
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS library_albums_changed (
+      version INTEGER PRIMARY KEY AUTOINCREMENT,
+      album_id INTEGER NOT NULL UNIQUE,
+      FOREIGN KEY (album_id) REFERENCES library_albums(id) ON DELETE CASCADE
+    );
+    INSERT OR IGNORE INTO library_albums_changed (album_id) SELECT id FROM library_albums;
+
+    CREATE TRIGGER IF NOT EXISTS library_albums_changed_media_insert
+      AFTER INSERT ON library_media_files BEGIN${mark(fileAlbums("NEW"))}
+      END;
+    CREATE TRIGGER IF NOT EXISTS library_albums_changed_media_update
+      AFTER UPDATE OF path, mtime_ms, track_id, album_id ON library_media_files
+      WHEN OLD.path IS NOT NEW.path OR OLD.mtime_ms IS NOT NEW.mtime_ms
+        OR OLD.track_id IS NOT NEW.track_id OR OLD.album_id IS NOT NEW.album_id BEGIN${mark(fileAlbums("OLD"))}${mark(fileAlbums("NEW"))}
+      END;
+    CREATE TRIGGER IF NOT EXISTS library_albums_changed_media_delete
+      AFTER DELETE ON library_media_files BEGIN${mark(fileAlbums("OLD"))}
+      END;
+
+    CREATE TRIGGER IF NOT EXISTS library_albums_changed_link_insert
+      AFTER INSERT ON library_album_tracks BEGIN${mark(linkAlbum("NEW"))}
+      END;
+    CREATE TRIGGER IF NOT EXISTS library_albums_changed_link_update
+      AFTER UPDATE OF album_id, track_id ON library_album_tracks BEGIN${mark(linkAlbum("NEW"))}${mark(linkAlbum("OLD"))}
+      END;
+    CREATE TRIGGER IF NOT EXISTS library_albums_changed_link_delete
+      AFTER DELETE ON library_album_tracks BEGIN${mark(linkAlbum("OLD"))}
+      END;
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1491,6 +1534,7 @@ export const migrations: Migration[] = [
   indexLibraryUpdatedAt,
   storeLibraryScanReads,
   favoriteOnboardingPicks,
+  markAlbumsWithChangedFiles,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {
