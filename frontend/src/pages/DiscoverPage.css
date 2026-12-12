@@ -12,15 +12,19 @@
 
 .discover-home__genres {
   display: flex;
-  overflow-x: auto;
+  overflow: clip;
   gap: 0.5rem;
   margin-top: 0.875rem;
   padding-block: 0.25rem;
-  scrollbar-width: none;
+}
+
+.discover-home__genres a:not([data-fits]) {
+  visibility: hidden;
 }
 
 .discover-home__genres a {
   flex: none;
+  white-space: nowrap;
   padding: 0.5rem 0.875rem;
   background: var(--aurral-surface-raised);
   border-radius: var(--aurral-radius-round);

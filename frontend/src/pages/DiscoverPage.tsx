@@ -180,11 +180,28 @@ function matchesGenre(artist: DiscoverArtist, genre: string) {
 }
 
 function GenreLinks({ genres, selected }: { genres: string[]; selected: string }) {
+  const row = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const root = row.current;
+    if (!root) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          entry.target.toggleAttribute("data-fits", entry.intersectionRatio === 1);
+        }
+      },
+      { root, threshold: 1 },
+    );
+    for (const link of root.children) observer.observe(link);
+    return () => observer.disconnect();
+  }, [genres, selected]);
+
   if (!genres.length && !selected) return null;
+  const ordered = selected ? [selected, ...genres.filter((genre) => genre !== selected)] : genres;
   return (
-    <nav className="discover-home__genres" aria-label="Recommended genres">
+    <nav ref={row} className="discover-home__genres" aria-label="Recommended genres">
       {selected && <RouteLink to="/">All</RouteLink>}
-      {genres.map((genre) => (
+      {ordered.map((genre) => (
         <RouteLink
           key={genre}
           to={discoverPath(genre === selected ? null : genre)}
