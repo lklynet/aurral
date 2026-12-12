@@ -313,6 +313,33 @@ const isMissing = (src: string) =>
     .then((response) => response.status === 404)
     .catch(() => false);
 
+const MISSING_CHECK_CONCURRENCY = 6;
+
+async function missingEntryIds(entries: QueueEntry[], failedEntryId: string) {
+  const bySource = new Map<string, string[]>();
+  for (const entry of entries) {
+    if (entry.entryId === failedEntryId || entry.isPreview || !entry.src) continue;
+    const ids = bySource.get(entry.src) ?? [];
+    ids.push(entry.entryId);
+    bySource.set(entry.src, ids);
+  }
+  const missing = new Set([failedEntryId]);
+  const sources = [...bySource.keys()];
+  let next = 0;
+  const check = async () => {
+    while (next < sources.length) {
+      const src = sources[next++];
+      if (!src) continue;
+      if (!(await isMissing(src))) continue;
+      for (const entryId of bySource.get(src) ?? []) missing.add(entryId);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(MISSING_CHECK_CONCURRENCY, sources.length) }, check),
+  );
+  return [...missing];
+}
+
 function readStoredQueue(owner: string | null) {
   try {
     return parseStoredQueue(window.localStorage.getItem(QUEUE_STORAGE_KEY), {
@@ -581,11 +608,22 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
           if (trackAt(cur, cur.currentIndex)?.entryId !== track.entryId) return;
           if (missing) {
             resumeAtRef.current = null;
-            dispatch({ type: "REMOVE_MISSING", entryId: track.entryId, autoplay });
+            if (track.isPreview) {
+              dispatch({ type: "REMOVE_MISSING", entryIds: [track.entryId], autoplay });
+              showInfo(`No preview found for ${track.title}`);
+              return;
+            }
+            const missingIds = await missingEntryIds(cur.queue, track.entryId);
+            const latest = stateRef.current;
+            if (trackAt(latest, latest.currentIndex)?.entryId !== track.entryId) return;
+            const liveIds = missingIds.filter((entryId) =>
+              latest.queue.some((entry) => entry.entryId === entryId),
+            );
+            dispatch({ type: "REMOVE_MISSING", entryIds: liveIds, autoplay });
             showInfo(
-              track.isPreview
-                ? `No preview found for ${track.title}`
-                : `Removed ${track.title} from the queue because its file is missing`,
+              liveIds.length === 1
+                ? `Removed ${track.title} from the queue because its file is missing`
+                : `Removed ${liveIds.length} tracks from the queue because their files are missing`,
             );
             return;
           }
