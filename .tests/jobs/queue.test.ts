@@ -165,6 +165,47 @@ test("queues with work are found through the job indexes, not by reading every j
   );
 });
 
+test("listing a queue's active jobs reads its active jobs, not every finished one", () => {
+  const active = queue.enqueue({ kind: "active" });
+  const pending = queue.enqueue({ kind: "pending" });
+  const claimed = queue.claim("worker-a");
+  assert.equal(claimed?.id, active);
+  claimed.ack();
+  const waiting = queue.enqueue({ kind: "waiting" });
+
+  const sources: { sql: string; args: unknown[] }[] = [];
+  const prototype = Reflect.getPrototypeOf(db.prepare("SELECT 1"));
+  assert.ok(prototype);
+  const all: unknown = Reflect.get(prototype, "all");
+  assert.ok(typeof all === "function");
+  Reflect.set(prototype, "all", function (this: { source: string }, ...args: unknown[]): unknown {
+    sources.push({ sql: this.source, args });
+    const result: unknown = Reflect.apply(all, this, args);
+    return result;
+  });
+  try {
+    assert.deepEqual(
+      queue
+        .list()
+        .map((job) => job.id)
+        .toSorted((a, b) => a - b),
+      [pending, waiting].toSorted((a, b) => a - b),
+    );
+  } finally {
+    Reflect.set(prototype, "all", all);
+  }
+  const call = sources.find(({ sql }) => sql.includes("FROM jobs") && sql.includes("state IN"));
+  assert.ok(call);
+  const plan = db
+    .prepare<unknown[], { detail: string }>(`EXPLAIN QUERY PLAN ${call.sql}`)
+    .all(...call.args)
+    .map(({ detail }) => detail);
+  assert.deepEqual(
+    plan.filter((detail) => /^SCAN jobs$/.test(detail)),
+    [],
+  );
+});
+
 test("a dedupe key holds one active job and frees up once it finishes", () => {
   const first = queue.enqueue({ kind: "dedupe" }, { dedupeKey: "one" });
   assert.equal(queue.enqueue({ kind: "dedupe" }, { dedupeKey: "one" }), first);
