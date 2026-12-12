@@ -585,25 +585,6 @@ function AlbumErrorState({
   );
 }
 
-function AlbumMetaSegmentContent({
-  segment,
-  editionSelect,
-}: {
-  segment: AlbumMetaSegment;
-  editionSelect: ReactNode;
-}) {
-  if (segment.edition) return <>{editionSelect}</>;
-  if (segment.partial) {
-    return (
-      <span className="native-library-card__status" data-tone="warning">
-        {segment.text}
-        <span className="sr-only"> available</span>
-      </span>
-    );
-  }
-  return <>{segment.text}</>;
-}
-
 function AlbumHeaderMeta({
   headerPending,
   albumFriend,
@@ -630,7 +611,8 @@ function AlbumHeaderMeta({
         <Fragment key={segment.edition ? "edition" : segment.text}>
           {index || albumFriend ? " · " : null}
           <span className="native-library-detail__meta-item">
-            <AlbumMetaSegmentContent segment={segment} editionSelect={editionSelect} />
+            {segment.edition ? editionSelect : segment.text}
+            {segment.partial && <span className="sr-only"> available</span>}
             {unmonitored && index === meta.length - 1 ? (
               <>
                 {" · "}
