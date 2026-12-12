@@ -27,7 +27,6 @@ import { useSiteLogo } from "../hooks/useSiteLogo";
 import TooltipButton from "./TooltipButton";
 import SidebarPlaylists from "./SidebarPlaylists";
 
-const SidebarPlayer = lazy(() => import("./SidebarPlayer"));
 const SidebarStageBackdrop = lazy(() => import("./SidebarStageBackdrop"));
 import { useSectionNav } from "../navigation/useSectionNav.ts";
 import {
@@ -40,7 +39,6 @@ type SidebarProps = {
   mode: "hidden" | "icons" | "full";
   width?: number;
   onToggle: () => void;
-  onRestorePlayer: (() => void) | null;
 };
 
 type SidebarNavItem = {
@@ -196,25 +194,6 @@ function useSidebarStageBackdrop(userId: number | null | undefined) {
   return showStageBackdrop ? resolveSidebarStageBackdropVariant() : null;
 }
 
-function SidebarPlayerRestore({
-  iconsOnly,
-  onRestorePlayer,
-  onTooltip,
-}: {
-  iconsOnly: boolean;
-  onRestorePlayer: (() => void) | null;
-  onTooltip?: (event: SyntheticEvent<HTMLElement>) => void;
-}) {
-  if (!onRestorePlayer) return null;
-  return (
-    <div className="sidebar-player-group">
-      <Suspense fallback={null}>
-        <SidebarPlayer iconsOnly={iconsOnly} onRestore={onRestorePlayer} onTooltip={onTooltip} />
-      </Suspense>
-    </div>
-  );
-}
-
 function buildSidebarNavItems(
   ticketmasterConfigured: boolean,
   user: ReturnType<typeof useAuth>["user"],
@@ -262,7 +241,7 @@ const hasSidebarFlowAccess = (user: ReturnType<typeof useAuth>["user"]) =>
 const isTicketmasterEnabled = (bootstrap: ReturnType<typeof useAuth>["bootstrap"]) =>
   bootstrap?.ticketmasterConfigured ?? true;
 
-function Sidebar({ mode, width = 208, onToggle, onRestorePlayer }: SidebarProps) {
+function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
   const location = useLocation();
   const { user, bootstrap } = useAuth();
   const logo = useSiteLogo();
@@ -329,12 +308,6 @@ function Sidebar({ mode, width = 208, onToggle, onRestorePlayer }: SidebarProps)
               onTooltip={tooltipHandler}
             />
           )}
-
-          <SidebarPlayerRestore
-            iconsOnly={isIcons}
-            onRestorePlayer={onRestorePlayer}
-            onTooltip={tooltipHandler}
-          />
         </div>
       </aside>
     </>
