@@ -115,6 +115,7 @@ export const buildRecommendationsFromSeeds = async ({
   seeds,
   existingArtistKeys,
   bridgeExclusionKeys = new Set(),
+  recentOnly = false,
   sourceHealth,
   profileTagWeights,
   seedTagMap = new Map(),
@@ -123,6 +124,7 @@ export const buildRecommendationsFromSeeds = async ({
   seeds: DiscoverySeed[];
   existingArtistKeys: Set<string>;
   bridgeExclusionKeys?: Set<string>;
+  recentOnly?: boolean;
   sourceHealth: SourceHealth;
   profileTagWeights: Map<string, number>;
   seedTagMap?: Map<string, string[]>;
@@ -132,7 +134,9 @@ export const buildRecommendationsFromSeeds = async ({
   const directRecommendations: RecommendationAccumulator = new Map();
   await collectSimilarCandidates({
     seeds,
-    ...getSimilarArtistSampling(getSourceFailureRatio(sourceHealth)),
+    ...(recentOnly
+      ? { similarLimit: 6, maxPerSeed: 6 }
+      : getSimilarArtistSampling(getSourceFailureRatio(sourceHealth))),
     candidateOverrides: { discoveryDepth: 1 },
     getSourceTags: (seed) => getSeedTags(seed, seedTagMap, sourceHealth),
     accumulator: directRecommendations,
@@ -157,6 +161,7 @@ export const buildRecommendationsFromSeeds = async ({
   });
   directList = rerankRecommendations(directList, candidateLimit, { discoveryMode });
 
+  if (recentOnly) return directList;
   const secondHopSampling = getSecondHopArtistSampling(getSourceFailureRatio(sourceHealth));
   if (secondHopSampling.seedLimit <= 0 || directList.length === 0) {
     return directList;

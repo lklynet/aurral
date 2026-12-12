@@ -4,7 +4,11 @@ import { listenbrainzRequest } from "../apiClients/index.ts";
 import { listenbrainzTopArtistsSchema } from "../apiClients/listenbrainz.ts";
 import { cachedArtistGuess, guessArtistMbid } from "../artistMatch.ts";
 import { asAppError } from "../../../lib/errors.ts";
-import { buildArtistMatchKeySet } from "../../../lib/artistMatch.ts";
+import {
+  buildArtistMatchKeySet,
+  isSameArtist,
+  matchesArtistKeys,
+} from "../../../lib/artistMatch.ts";
 import { logger, safeLogDiagnostic } from "../logger.ts";
 import {
   getListenHistory,
@@ -16,11 +20,14 @@ import {
   sampleLibraryArtistsForDiscovery,
 } from "../libraryQueryService.ts";
 import {
+  buildDiscoverySeedList,
   mergeResolvedRecommendations,
   mergeRetainedRecommendationPool,
   rerankRecommendations as rerankRecs,
   selectDiscoverySeeds,
+  canRetainRecommendations,
   type DiscoveryRecommendation,
+  type DiscoverySeed,
   type RecommendationFeedback,
 } from "./recommendationPipeline.ts";
 import type { DiscoveryCache, DiscoveryCacheUpdate } from "../../db/helpers/discovery.ts";
@@ -47,19 +54,21 @@ import {
   markDiscoveryRefreshStarted,
   recordDiscoveryUpdateProgress,
   saveDiscoveryRefreshProgress,
+  getDiscoveryRefreshState,
   isGlobalDiscoveryRefreshInProgress,
 } from "./persistence.ts";
 import { buildTagProfile, collectSeedTags, type SourceHealth } from "./tasteProfile.ts";
 import { buildRecommendationsFromSeeds } from "./recommendations.ts";
+import { getLibraryArtistKeys } from "./artistKeys.ts";
 import { getTopPlayedArtists } from "../playEventService.ts";
 import { getTopSpotifyImportArtists } from "../spotify/spotifyImport.ts";
 import { getTopFavoriteArtists } from "./favoriteArtists.ts";
-import { buildDiscoveryPlaylists } from "./discoveryPlaylists.ts";
+import { discoveryPlaylistQueue } from "../jobs/queues.ts";
 import {
   emitUserDiscoveryUpdate,
   enqueueUserRefreshJob,
   getUserDiscoveryNamespace,
-  enqueueAllUserDiscoveryRefreshes,
+  enqueueUserDiscoveryRefreshes,
 } from "./userRefreshRequests.ts";
 import { fetchKoitoTopArtists } from "../koitoClient.ts";
 import {
@@ -69,6 +78,7 @@ import {
 } from "../aurralHistoryService.ts";
 
 const GLOBAL_REFRESH_RETRY_SECONDS = 60;
+const DISCOVERY_PLAY_HALF_LIFE_MS = 30 * 24 * 60 * 60 * 1000;
 
 type DiscoveryUser = NonNullable<ReturnType<typeof userOps.getUserById>>;
 
@@ -189,7 +199,7 @@ const publishGlobalDiscovery = (discoveryData: DiscoveryCacheUpdate) => {
 
 const queuePersonalRefreshesAfterGlobal = () => {
   try {
-    const queuedUserRefreshes = enqueueAllUserDiscoveryRefreshes("global_refresh_completed");
+    const queuedUserRefreshes = enqueueUserDiscoveryRefreshes("global_refresh_completed");
     logger.info(
       "discovery",
       `Queued ${queuedUserRefreshes} personal recommendation refresh${queuedUserRefreshes === 1 ? "" : "es"}.`,
@@ -220,7 +230,9 @@ const cleanupDiscoveryCaches = () => {
   }
 };
 
-export const updateDiscoveryCache = async (options: { skipLock?: boolean } = {}): Promise<void> => {
+export const updateDiscoveryCache = async (
+  options: { skipLock?: boolean; refreshUsers?: boolean } = {},
+): Promise<void> => {
   if (options.skipLock !== true) {
     return withLock(
       "discovery-global-refresh",
@@ -248,7 +260,7 @@ export const updateDiscoveryCache = async (options: { skipLock?: boolean } = {})
     );
     logger.info("discovery", `Found ${globalTop.length} trending artists.`);
 
-    queuePersonalRefreshesAfterGlobal();
+    if (options.refreshUsers !== false) queuePersonalRefreshesAfterGlobal();
 
     publishGlobalDiscovery({
       provider: MUSIC_DATA_SOURCE,
@@ -292,7 +304,13 @@ const feedbackArtists = (feedback: DiscoveryFeedbackEntry[], action: string) =>
     .filter((entry) => entry.action === action)
     .map((entry) => ({ mbid: entry.artistId, artistName: entry.artistName }));
 
-const collectUserSeeds = async (user: DiscoveryUser, feedback: DiscoveryFeedbackEntry[]) => {
+const collectUserSeeds = async (
+  user: DiscoveryUser,
+  feedback: DiscoveryFeedbackEntry[],
+  existing: DiscoveryCache,
+  excludedKeys: Set<string>,
+) => {
+  let historyFailure: Error | undefined;
   const history = getListenHistory(user.id);
   const externalHistory = await Promise.all(
     LISTEN_HISTORY_PROVIDERS.map(async (provider) => {
@@ -302,29 +320,35 @@ const collectUserSeeds = async (user: DiscoveryUser, feedback: DiscoveryFeedback
         const artists = await fetchListenHistoryArtists(provider, account);
         return artists.map((artist) => ({ ...artist, source: provider }));
       } catch (error) {
-        logger.error(
-          "discovery",
-          `[Discovery] Failed to fetch ${provider} artists for user ${user.id}: ${asAppError(error)?.message}`,
-        );
+        const message = `Failed to fetch ${provider} artists: ${safeLogDiagnostic(error)}`;
+        if (
+          existing.recommendations.length &&
+          existing.basedOn.some((seed) => seed.source === provider)
+        ) {
+          historyFailure = new Error(message);
+        }
+        logger.info("discovery", message, { userId: user.id });
         return [];
       }
     }),
   );
-  const localHistory = getTopPlayedArtists(user.id, { limit: 50 }).map((artist) => ({
+  const limit = getDiscoveryRecommendationSeedLimit();
+  const localHistory = getTopPlayedArtists(user.id, {
+    limit,
+    halfLifeMs: DISCOVERY_PLAY_HALF_LIFE_MS,
+  }).map((artist) => ({
     ...artist,
     source: "local",
   }));
-  const spotifyHistory = getTopSpotifyImportArtists(user.id, 50).map((artist) => ({
+  const spotifyHistory = getTopSpotifyImportArtists(user.id, limit).map((artist) => ({
     ...artist,
     source: "spotify",
   }));
-  const favoriteArtists = getTopFavoriteArtists(user.id, 50).map((artist) => ({
+  const favoriteArtists = getTopFavoriteArtists(user.id, limit).map((artist) => ({
     ...artist,
     source: "favorites",
   }));
-  const library = sampleLibraryArtistsForDiscovery({ recentLimit: 20, randomLimit: 40 });
   const { getChartStarterArtists } = await import("./trendingCharts.ts");
-  const limit = getDiscoveryRecommendationSeedLimit();
 
   return selectDiscoverySeeds({
     likedArtists: feedbackArtists(feedback, "more_like_this"),
@@ -334,30 +358,78 @@ const collectUserSeeds = async (user: DiscoveryUser, feedback: DiscoveryFeedback
       favoriteArtists,
       spotifyHistory,
     ),
-    libraryArtists: interleaveLists(library.recent, library.random),
-    starterArtists: getChartStarterArtists(limit),
+    getLibraryArtists: () => {
+      if (historyFailure) throw historyFailure;
+      const library = sampleLibraryArtistsForDiscovery({ recentLimit: 20, randomLimit: 40 });
+      return interleaveLists(library.recent, library.random);
+    },
+    getStarterArtists: () => getChartStarterArtists(limit),
     limit,
-    excludedKeys: buildArtistMatchKeySet([
-      ...feedbackArtists(feedback, "less_like_this"),
-      ...feedbackArtists(feedback, "block_artist"),
-    ]),
+    excludedKeys,
   });
 };
 
+const recommendationProfile = (
+  seeds: DiscoverySeed[],
+  topGenres: string[],
+  previous: DiscoveryCache | null,
+) => {
+  const basedOn: DiscoveryCache["basedOn"] = seeds.map((seed) => ({
+    name: seed.artistName,
+    id: seed.mbid,
+    source: seed.source,
+    profileBucket: seed.profileBucket,
+  }));
+  if (previous) {
+    const recentKeys = buildArtistMatchKeySet(seeds);
+    basedOn.push(...previous.basedOn.filter((artist) => !matchesArtistKeys(artist, recentKeys)));
+    basedOn.splice(getDiscoveryRecommendationSeedLimit());
+    for (const genre of previous.topGenres) {
+      if (typeof genre === "string" && !topGenres.includes(genre)) topGenres.push(genre);
+    }
+    topGenres.splice(24);
+  }
+  return { basedOn, topGenres };
+};
+
+const collectRecentSeeds = (
+  userId: number,
+  since: number,
+  excludedKeys: Set<string>,
+  existing: DiscoveryCache,
+) => {
+  const seeds = buildDiscoverySeedList({
+    historyArtists: getTopPlayedArtists(userId, { since, limit: 10 })
+      .filter((artist) => !matchesArtistKeys(artist, excludedKeys))
+      .slice(0, 3)
+      .map((artist) => ({ ...artist, source: "local" })),
+  });
+  if (
+    existing.recommendations.length &&
+    canRetainRecommendations(existing.basedOn, seeds) &&
+    seeds.every((seed, index) => isSameArtist(seed, existing.basedOn[index]))
+  )
+    return [];
+  return seeds;
+};
+
 const buildUserRecommendations = async ({
-  userId,
   user,
   existing,
   startedAt,
+  listeningSince,
 }: {
-  userId: number;
   user: DiscoveryUser;
   existing: DiscoveryCache;
   startedAt: number;
+  listeningSince?: number;
 }) => {
+  const userId = user.id;
+  const recentOnly = listeningSince != null;
   const sourceHealth: SourceHealth = { success: 0, failure: 0 };
   const feedback = getDiscoveryFeedback(userId);
-  const progress = (phase: string, progressMessage: string, value: number) =>
+  const progress = (phase: string, progressMessage: string, value: number) => {
+    if (recentOnly) return;
     emitUserDiscoveryUpdate(userId, {
       isUpdating: true,
       phase,
@@ -369,17 +441,23 @@ const buildUserRecommendations = async ({
       ),
       progressMessage,
     });
-
+  };
   progress("collecting_seeds", "Collecting your seed artists", 10);
-  const seeds = await collectUserSeeds(user, feedback);
   const blockedArtists = feedbackArtists(feedback, "block_artist");
-  const existingArtistKeys = buildArtistMatchKeySet([
-    ...getLibraryArtistKeyProjection(),
+  const excludedKeys = buildArtistMatchKeySet([
+    ...feedbackArtists(feedback, "less_like_this"),
     ...blockedArtists,
   ]);
-  if (seeds.length === 0) {
-    return { recommendations: [], seeds, topGenres: [] };
-  }
+  const seeds = recentOnly
+    ? collectRecentSeeds(userId, listeningSince, excludedKeys, existing)
+    : await collectUserSeeds(user, feedback, existing, excludedKeys);
+  const retain = canRetainRecommendations(existing.basedOn, seeds);
+  const empty = { recommendations: [], basedOn: [], topGenres: [] };
+  if (!seeds.length) return empty;
+  const existingArtistKeys = new Set([
+    ...getLibraryArtistKeys().keys,
+    ...buildArtistMatchKeySet(blockedArtists),
+  ]);
 
   progress("building_genres", "Building your genre and tag profile", 30);
   const { tagMap, tagWeights } = await collectSeedTags(seeds, sourceHealth);
@@ -393,10 +471,8 @@ const buildUserRecommendations = async ({
   const rawRecommendations = await buildRecommendationsFromSeeds({
     seeds,
     existingArtistKeys,
-    bridgeExclusionKeys: buildArtistMatchKeySet([
-      ...feedbackArtists(feedback, "less_like_this"),
-      ...blockedArtists,
-    ]),
+    bridgeExclusionKeys: excludedKeys,
+    recentOnly,
     sourceHealth,
     profileTagWeights,
     seedTagMap: tagMap,
@@ -414,93 +490,96 @@ const buildUserRecommendations = async ({
     recommendations: rankMatchedRecommendations(rawRecommendations, existingArtistKeys),
     discoveryMode,
   });
+  if (recentOnly && !freshRecommendations.length) return empty;
   const recommendations = mergeRetainedRecommendationPool({
     freshRecommendations,
-    existingRecommendations: existing.recommendations,
+    existingRecommendations: retain ? existing.recommendations : [],
     existingArtistKeys,
     limit: getDiscoveryRecommendationPoolLimit(),
     runStartedAt: new Date(startedAt).toISOString(),
     discoveryMode,
     feedback,
   });
-  return { recommendations, seeds, topGenres };
+  return {
+    recommendations,
+    ...recommendationProfile(seeds, topGenres, recentOnly && retain ? existing : null),
+  };
 };
 
-export const updateUserDiscoveryCache = async (
-  userId: number,
-  options: { requestedAt?: number; skipLock?: boolean } = {},
-): Promise<
-  { skipped: true; reason: string } | { refreshed: true; recommendationCount: number }
-> => {
-  if (options.skipLock !== true) {
-    return withLock(
-      `discovery-user-refresh:${userId}`,
-      () => updateUserDiscoveryCache(userId, { ...options, skipLock: true }),
-      {
-        ttlMs: 1_800_000,
-        waitTimeoutMs: 30 * 60 * 1000,
-        retryDelayMs: 500,
-      },
-    );
-  }
+type RefreshResult =
+  | { skipped: true; reason: string }
+  | { refreshed: true; recommendationCount: number };
 
+const refreshFromListening = async (
+  user: DiscoveryUser,
+  listeningSince: number,
+): Promise<RefreshResult> => {
+  const userId = user.id;
   const namespace = getUserDiscoveryNamespace(userId);
-  const user = userOps.getUserById(userId);
-  if (!user) {
-    dbOps.deleteDiscoveryCacheByPrefix(`${namespace}:`);
-    return { skipped: true, reason: "user_missing" };
-  }
-  if (isGlobalDiscoveryRefreshInProgress()) {
-    enqueueUserRefreshJob(userId, {
-      reason: "global_refresh_in_progress",
-      delaySeconds: GLOBAL_REFRESH_RETRY_SECONDS,
-    });
-    return { skipped: true, reason: "global_refresh_in_progress" };
-  }
-  const existing = dbOps.getDiscoveryCache(namespace);
-  const requestedAt = Number(options.requestedAt) || 0;
-  if (requestedAt && Number(existing.metadata.lastRunStartedAt) >= requestedAt) {
-    return { skipped: true, reason: "already_refreshed" };
+  const { metadata } = dbOps.getDiscoveryRefreshSource(namespace);
+  const state = getDiscoveryRefreshState(metadata);
+  if (
+    user.status !== "active" ||
+    state.pending ||
+    state.running ||
+    (metadata.listeningThrough ?? metadata.lastRunStartedAt) !== listeningSince
+  ) {
+    return { skipped: true, reason: "superseded" };
   }
 
   const startedAt = Date.now();
+  const result = await buildUserRecommendations({
+    user,
+    existing: dbOps.getDiscoveryCache(namespace),
+    startedAt,
+    listeningSince,
+  });
+  if (!result.recommendations.length) {
+    dbOps.updateDiscoveryCache({ metadata: { listeningThrough: startedAt } }, namespace);
+    return { skipped: true, reason: "unchanged" };
+  }
+  dbOps.updateDiscoveryCache(
+    {
+      ...result,
+      discoveryRunId: createDiscoveryRunId(),
+      metadata: { listeningThrough: startedAt },
+    },
+    namespace,
+  );
+  emitUserDiscoveryUpdate(userId, { isUpdating: false, phase: "personalized" });
+  return { refreshed: true, recommendationCount: result.recommendations.length };
+};
+
+const refreshPersonalProfile = async (
+  user: DiscoveryUser,
+  requestedAt?: number,
+): Promise<RefreshResult> => {
+  const userId = user.id;
+  const namespace = getUserDiscoveryNamespace(userId);
+  const existing = dbOps.getDiscoveryCache(namespace);
+  if (requestedAt && Number(existing.metadata.lastRunStartedAt) >= requestedAt) {
+    return { skipped: true, reason: "already_refreshed" };
+  }
+  const startedAt = Date.now();
   markDiscoveryRefreshStarted(namespace, startedAt);
   logger.info("discovery", `[Discovery] Building personal recommendations for user ${userId}...`);
-
   try {
-    const { recommendations, seeds, topGenres } = await buildUserRecommendations({
-      userId,
-      user,
-      existing,
-      startedAt,
-    });
+    const result = await buildUserRecommendations({ user, existing, startedAt });
+    const { recommendations, basedOn } = result;
     dbOps.updateDiscoveryCache(
       {
-        recommendations,
-        basedOn: seeds.map((seed) => ({
-          name: seed.artistName,
-          id: seed.mbid,
-          source: seed.source,
-          profileBucket: seed.profileBucket || null,
-        })),
-        topGenres,
+        ...result,
         recommendationQuality: DISCOVERY_QUALITY_ENRICHED,
         discoveryRunId: createDiscoveryRunId(),
-        metadata: { lastRunStartedAt: startedAt },
+        metadata: { listeningThrough: startedAt, lastRunStartedAt: startedAt },
       },
       namespace,
     );
     markDiscoveryRefreshFinished(namespace);
     logger.info(
       "discovery",
-      `[Discovery] User ${userId} refresh complete: ${recommendations.length} recommendations from ${seeds.length} seeds.`,
+      `[Discovery] User ${userId} refresh complete: ${recommendations.length} recommendations from ${basedOn.length} seeds.`,
     );
-    await buildDiscoveryPlaylists(userId).catch((error: unknown) => {
-      logger.warn("discovery", "Discovery playlists failed to save", {
-        userId,
-        reason: safeLogDiagnostic(error),
-      });
-    });
     emitUserDiscoveryUpdate(userId, {
       isUpdating: false,
       phase: "completed",
@@ -524,4 +603,48 @@ export const updateUserDiscoveryCache = async (
     });
     throw error;
   }
+};
+
+export const updateUserDiscoveryCache = async (
+  userId: number,
+  options: { requestedAt?: number; listeningSince?: number; skipLock?: boolean } = {},
+): Promise<RefreshResult> => {
+  if (options.skipLock !== true) {
+    return withLock(
+      `discovery-user-refresh:${userId}`,
+      () => updateUserDiscoveryCache(userId, { ...options, skipLock: true }),
+      {
+        ttlMs: 1_800_000,
+        waitTimeoutMs: 30 * 60 * 1000,
+        retryDelayMs: 500,
+      },
+    );
+  }
+
+  const namespace = getUserDiscoveryNamespace(userId);
+  const user = userOps.getUserById(userId);
+  if (!user) {
+    dbOps.deleteDiscoveryCacheByPrefix(`${namespace}:`);
+    return { skipped: true, reason: "user_missing" };
+  }
+  if (isGlobalDiscoveryRefreshInProgress()) {
+    if (options.listeningSince == null) {
+      enqueueUserRefreshJob(userId, {
+        reason: "global_refresh_in_progress",
+        delaySeconds: GLOBAL_REFRESH_RETRY_SECONDS,
+      });
+    }
+    return { skipped: true, reason: "global_refresh_in_progress" };
+  }
+  if (options.listeningSince != null) return refreshFromListening(user, options.listeningSince);
+  const result = await refreshPersonalProfile(user, options.requestedAt);
+  if ("refreshed" in result) {
+    discoveryPlaylistQueue.enqueue(
+      { userId },
+      {
+        mergeInto: (waiting) => (waiting.userId === userId ? { userId } : null),
+      },
+    );
+  }
+  return result;
 };

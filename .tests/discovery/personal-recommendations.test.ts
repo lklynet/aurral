@@ -1,8 +1,9 @@
+import { useFakeClock } from "../helpers/fakeClock.ts";
 import { testUser } from "../helpers/userFixtures.ts";
 import { signedInAs } from "../helpers/honoApp.ts";
 import type { DiscoveryRecommendation } from "../../backend/services/discovery/recommendationPipeline.ts";
 import type { ArtistMatchFields } from "../../lib/artistMatch.ts";
-import { test, beforeAll, beforeEach, afterAll, vi } from "vite-plus/test";
+import { test, beforeAll, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import {
   cleanupIsolatedState,
@@ -47,10 +48,12 @@ const SHOEGAZE_TOP_ARTISTS = [
   { name: "Shoegaze Third", mbid: mbid(22) },
 ];
 
-const similarByMbid = new Map([[LIKED.mbid, [FROM_LIKED, BLOCKED, LIBRARY, LIBRARY_NAMESAKE]]]);
+const similarByMbid = new Map([
+  [LIKED.mbid, [FROM_LIKED, BLOCKED, LIBRARY, LIBRARY_NAMESAKE]],
+  [LIBRARY.mbid, [FROM_LIBRARY]],
+]);
 const similarBySeed = new Map([
   ["Played Artist", [FROM_PLAYED]],
-  [LIBRARY.name, [FROM_LIBRARY]],
   ["Disliked Artist", [FROM_DISLIKED]],
 ]);
 const seedNames = [...similarBySeed.keys()];
@@ -109,12 +112,12 @@ const respond = (url: URL) => {
   return {};
 };
 
-const play = (userId: number, artist: string, index: number) =>
+const play = (userId: number, artist: string, index: number, playedAt = 1700000000 + index) =>
   playEvents.recordPlayEvent(userId, {
     trackId: `track:${artist}:${index}`,
     title: `Song ${index}`,
     artist,
-    playedAt: 1700000000 + index,
+    playedAt,
     source: "native-player",
   });
 
@@ -135,9 +138,6 @@ beforeAll(() => {
   const createdalice = userOps.createUser("alice", "hash");
   assert.ok(createdalice);
   alice = createdalice;
-  const createdbob = userOps.createUser("bob", "hash");
-  assert.ok(createdbob);
-  bob = createdbob;
   discovery.addDiscoveryFeedback(alice.id, {
     artistId: LIKED.mbid,
     artistName: LIKED.name,
@@ -156,29 +156,26 @@ beforeAll(() => {
   play(alice.id, "Disliked Artist", 2);
 });
 
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-  vi.setTimerTickMode("nextTimerAsync");
-});
+useFakeClock();
 
 afterAll(async () => {
   globalThis.fetch = originalFetch;
   await cleanupIsolatedState(isolatedState);
 });
 
-test("personal refresh seeds from liked artists, local plays and the library, never disliked or blocked artists, and keeps a Library namesake", async () => {
+test("personal refresh uses likes and plays, excludes shared and disliked artists, and keeps a Library namesake", async () => {
   const result = await discovery.updateUserDiscoveryCache(alice.id);
   assert.equal("refreshed" in result && result.refreshed, true);
 
   const { body } = await getUserDiscovery(alice.id, 0);
   assert.deepEqual(
     body.basedOn.map((artist) => artist.name).sort(),
-    [LIBRARY.name, LIKED.name, "Played Artist"].sort(),
+    [LIKED.name, "Played Artist"].sort(),
   );
   assert.equal(body.basedOn.find((artist) => artist.name === LIKED.name)!.source, "feedback");
   assert.deepEqual(
     body.recommendations.map((artist) => artist.name).sort(),
-    [FROM_LIBRARY.name, FROM_LIKED.name, FROM_PLAYED.name, LIBRARY_NAMESAKE.name].sort(),
+    [FROM_LIKED.name, FROM_PLAYED.name, LIBRARY_NAMESAKE.name].sort(),
   );
   assert.equal(
     body.recommendations.find((artist) => artist.name === LIBRARY.name)?.id,
@@ -192,6 +189,72 @@ test("personal refresh seeds from liked artists, local plays and the library, ne
     assert.equal(artist.tags.includes("seen live"), false);
   }
   assert.equal(getDiscoveryStatus(alice.id).isUpdating, false);
+});
+
+test("Discover follows the first play, then batches new listening without rebuilding playlists", async () => {
+  const { enqueueUserDiscoveryRefreshes } =
+    await import("../../backend/services/discovery/userRefreshRequests.ts");
+  const { discoveryUserRefreshQueue, discoveryPlaylistQueue } =
+    await import("../../backend/services/jobs/queues.ts");
+  const listener = userOps.createUser("listener", "hash");
+  assert.ok(listener);
+  const userId = listener.id;
+  const picks = () => getUserDiscovery(userId, 0).body.recommendations.map(({ name }) => name);
+  const refresh = async () => {
+    const job = discoveryUserRefreshQueue.claim("listening");
+    assert.ok(job?.payload);
+    assert.equal(job.payload.userId, userId);
+    const { listeningSince } = job.payload;
+    assert.ok(typeof listeningSince === "number");
+    const result = await discovery.updateUserDiscoveryCache(userId, { listeningSince });
+    job.ack();
+    return result;
+  };
+
+  await discovery.updateUserDiscoveryCache(userId);
+  assert.deepEqual(picks(), [FROM_LIBRARY.name]);
+  const playlist = discoveryPlaylistQueue.list().find(({ payload }) => payload?.userId === userId);
+  assert.ok(playlist);
+  discoveryPlaylistQueue.cancel(playlist.id);
+
+  await discovery.updateDiscoveryCache({ refreshUsers: false });
+  assert.equal(getDiscoveryStatus(userId).isUpdating, false);
+  vi.setSystemTime(Date.now() + 1000);
+  play(userId, "Played Artist", 1, Date.now());
+  enqueueUserDiscoveryRefreshes("scheduled");
+  enqueueUserDiscoveryRefreshes("scheduled");
+  assert.equal(discoveryUserRefreshQueue.list().length, 1);
+  await refresh();
+  assert.deepEqual(picks(), [FROM_PLAYED.name]);
+  assert.equal(getDiscoveryStatus(userId).isUpdating, false);
+
+  vi.setSystemTime(Date.now() + 1000);
+  for (let index = 0; index < 8; index++) play(userId, LIKED.name, index, Date.now());
+  enqueueUserDiscoveryRefreshes("scheduled");
+  assert.equal(discoveryUserRefreshQueue.list().length, 0);
+  vi.setSystemTime(Date.now() + 6 * 60 * 60 * 1000);
+  enqueueUserDiscoveryRefreshes("scheduled");
+  await refresh();
+  assert.ok(picks().includes(FROM_LIKED.name));
+  assert.ok(picks().includes(FROM_PLAYED.name));
+  assert.deepEqual(
+    getUserDiscovery(userId, 0).body.basedOn.map(({ name }) => name),
+    [LIKED.name, "Played Artist"],
+  );
+  assert.ok(!discoveryPlaylistQueue.list().some(({ payload }) => payload?.userId === userId));
+
+  vi.setSystemTime(Date.now() + 6 * 60 * 60 * 1000);
+  for (let index = 8; index < 15; index++) play(userId, LIKED.name, index, Date.now());
+  enqueueUserDiscoveryRefreshes("scheduled");
+  assert.equal(discoveryUserRefreshQueue.list().length, 0);
+  play(userId, LIKED.name, 15, Date.now());
+  enqueueUserDiscoveryRefreshes("scheduled");
+  const before = getDiscoveryStatus(userId).lastUpdated;
+  assert.deepEqual(await refresh(), { skipped: true, reason: "unchanged" });
+  assert.equal(getDiscoveryStatus(userId).lastUpdated, before);
+  vi.setSystemTime(Date.now() + 6 * 60 * 60 * 1000);
+  enqueueUserDiscoveryRefreshes("scheduled");
+  assert.equal(discoveryUserRefreshQueue.list().length, 0);
 });
 
 test("new feedback softens and hides served picks before the next refresh", async () => {
@@ -211,14 +274,14 @@ test("new feedback softens and hides served picks before the next refresh", asyn
   assert.ok(scoreOf(softened) < scoreOf(before));
 
   discovery.addDiscoveryFeedback(alice.id, {
-    artistId: FROM_LIBRARY.mbid,
-    artistName: FROM_LIBRARY.name,
+    artistId: LIBRARY_NAMESAKE.mbid,
+    artistName: LIBRARY_NAMESAKE.name,
     action: "block_artist",
   });
   const blocked = (await getUserDiscovery(alice.id, 0)).body.recommendations.map(
     (artist) => artist.name,
   );
-  assert.equal(blocked.includes(FROM_LIBRARY.name), false);
+  assert.equal(blocked.includes(LIBRARY_NAMESAKE.name), false);
   discovery.removeDiscoveryFeedback(alice.id, lessLike.id);
 });
 
@@ -341,6 +404,9 @@ test("feedback through the API waits for the next scheduled rebuild", async () =
 });
 
 test("each user gets their own pool and a missing pool queues one refresh", async () => {
+  const created = userOps.createUser("bob", "hash");
+  assert.ok(created);
+  bob = created;
   const { body } = await getUserDiscovery(bob.id, 0);
   assert.equal(
     body.recommendations.some((artist) => artist.name === FROM_LIKED.name),

@@ -20,6 +20,7 @@ const metadataSchema = v.looseObject({
   enrichmentCompletedAt: nullableText,
   enrichmentProgressMessage: nullableText,
   lastRunStartedAt: count,
+  listeningThrough: count,
   refreshRequestedAt: count,
   refreshStartedAt: count,
   refreshFinishedAt: count,
@@ -77,6 +78,7 @@ export interface DiscoveryRefreshSource {
 }
 
 export interface DiscoveryCacheOps {
+  getDiscoveryBasedOn: (cacheNamespace: string) => DiscoveryBasedOn[];
   getDiscoveryRefreshSource: (cacheNamespace?: string | null) => DiscoveryRefreshSource;
   getDiscoveryCache: (cacheNamespace?: string | null) => DiscoveryCache;
   updateDiscoveryCache: (discovery: DiscoveryCacheUpdate, cacheNamespace?: string | null) => void;
@@ -133,7 +135,13 @@ const readCached = <Schema extends v.GenericSchema>(key: string, schema: Schema)
 const readMetadata = (prefix: string): DiscoveryMetadata =>
   readCached(`${prefix}metadata`, metadataSchema) ?? {};
 
+const readBasedOn = (prefix: string) => readCached(`${prefix}basedOn`, listOf(basedOnSchema)) ?? [];
+
 export const discoveryOps: DiscoveryCacheOps = {
+  getDiscoveryBasedOn(cacheNamespace) {
+    return readBasedOn(`${cacheNamespace}:`);
+  },
+
   getDiscoveryRefreshSource(cacheNamespace = null) {
     const prefix = cacheNamespace ? `${cacheNamespace}:` : "";
     return {
@@ -164,7 +172,7 @@ export const discoveryOps: DiscoveryCacheOps = {
     const result = {
       recommendations: orEmpty(readCached(`${prefix}recommendations`, recommendationsSchema)),
       globalTop: orEmpty(readCached(`${prefix}globalTop`, recommendationsSchema)),
-      basedOn: orEmpty(readCached(`${prefix}basedOn`, listOf(basedOnSchema))),
+      basedOn: readBasedOn(prefix),
       topTags: orEmpty(readCached(`${prefix}topTags`, v.array(v.unknown()))),
       topGenres: orEmpty(readCached(`${prefix}topGenres`, v.array(v.unknown()))),
       provider: getDiscoveryCacheStmt.get(`${prefix}provider`)?.value || null,
