@@ -11,6 +11,7 @@ import { CatalogShelf } from "./CatalogShelf";
 import { ChevronLeft, ChevronRight } from "./icons";
 import RouteLink from "./RouteLink";
 import { matchMediaQuery } from "../utils/browserCapabilities.ts";
+import { useMediaQuery } from "../hooks/useMediaQuery.ts";
 import TooltipButton from "./TooltipButton";
 
 interface DiscoverRailProps {
@@ -42,6 +43,7 @@ export function DiscoverRail({
 }: DiscoverRailProps) {
   const headingId = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const usesTouchScrolling = useMediaQuery("(pointer: coarse)");
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
 
@@ -65,7 +67,7 @@ export function DiscoverRail({
 
   useEffect(() => {
     const node = scrollRef.current;
-    if (!node) return undefined;
+    if (!node || usesTouchScrolling) return undefined;
     updateScrollState();
     node.addEventListener("scroll", updateScrollState, { passive: true });
     const observer = new ResizeObserver(updateScrollState);
@@ -74,7 +76,7 @@ export function DiscoverRail({
       node.removeEventListener("scroll", updateScrollState);
       observer.disconnect();
     };
-  }, [children, footer, updateScrollState]);
+  }, [children, footer, updateScrollState, usesTouchScrolling]);
 
   const titleText = mobileTitle ? (
     <>
@@ -84,7 +86,7 @@ export function DiscoverRail({
   ) : (
     title
   );
-  const overflows = canScrollLeft || canScrollRight;
+  const showScrollButtons = !usesTouchScrolling && (canScrollLeft || canScrollRight);
 
   return (
     <section
@@ -113,7 +115,7 @@ export function DiscoverRail({
               Show all
             </RouteLink>
           ) : null}
-          {overflows ? (
+          {showScrollButtons ? (
             <div
               className="artist-discover-rail__scroll"
               role="group"
