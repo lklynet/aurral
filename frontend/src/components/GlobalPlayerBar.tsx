@@ -60,7 +60,11 @@ import { PLAYER_SHORTCUTS, usePlayerShortcuts } from "../hooks/usePlayerShortcut
 import { useNowPlayingTitle } from "../hooks/useDocumentTitle";
 import { useMediaQuery } from "../hooks/useMediaQuery.ts";
 import { useLibraryShareAction, useShareAction } from "../hooks/useShareAction.ts";
-import { PHONE_LANDSCAPE_MEDIA_QUERY, shouldClosePlayerSheet } from "../utils/viewportLayout.ts";
+import {
+  PHONE_LANDSCAPE_MEDIA_QUERY,
+  isDesktopPlayerLayout,
+  shouldClosePlayerSheet,
+} from "../utils/viewportLayout.ts";
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import ArtworkImage from "./ArtworkImage";
 import PreviewChip from "./PreviewChip";
@@ -931,6 +935,7 @@ function NowPlayingSheet({
 }) {
   const { controlledDevice } = useAudioConnect();
   const { canSetVolume } = useAudioVolume();
+  const phoneLandscape = useMediaQuery(PHONE_LANDSCAPE_MEDIA_QUERY);
   return (
     <MobilePlayerSheet
       sheetPresence={sheetPresence}
@@ -1030,7 +1035,10 @@ function NowPlayingSheet({
       />
 
       <div ref={sheetQueueRef} className="now-playing__queue-wrap">
-        <UpNextQueue className="now-playing__queue" />
+        <UpNextQueue
+          className="now-playing__queue"
+          scrollOwnerKey={phoneLandscape ? "landscape" : "portrait"}
+        />
       </div>
     </MobilePlayerSheet>
   );
@@ -1639,7 +1647,14 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
     seekForward: () => seekBy(SEEK_SHORTCUT_SECONDS),
     mute: audio.toggleMute,
     lyrics: () => {
-      if (stageOpen || !window.matchMedia("(min-width: 768px)").matches) return;
+      if (
+        stageOpen ||
+        !isDesktopPlayerLayout(
+          window.matchMedia("(min-width: 768px)").matches,
+          window.matchMedia(PHONE_LANDSCAPE_MEDIA_QUERY).matches,
+        )
+      )
+        return;
       if (rail.open && rail.view === "lyrics") rail.setOpen(false);
       else rail.show("lyrics");
     },
@@ -1657,7 +1672,12 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
   };
   const minimizedClass = minimized ? " global-player--minimized" : "";
   const openLoungeQueue = () => {
-    if (window.matchMedia("(min-width: 768px)").matches) {
+    if (
+      isDesktopPlayerLayout(
+        window.matchMedia("(min-width: 768px)").matches,
+        window.matchMedia(PHONE_LANDSCAPE_MEDIA_QUERY).matches,
+      )
+    ) {
       rail.show("queue");
       return;
     }
