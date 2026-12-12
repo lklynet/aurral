@@ -37,11 +37,18 @@ function TrackRowText({
 }) {
   const inner = (
     <>
-      <span className="artist-track__title">
-        {previewOnly ? <PreviewChip /> : null}
-        {title}
-      </span>
-      {subtitle ? <span className="artist-track__subtitle">{subtitle}</span> : null}
+      <span className="artist-track__title">{title}</span>
+      {subtitle || previewOnly ? (
+        <span className="artist-track__subtitle">
+          {previewOnly ? (
+            <span className="artist-track__preview">
+              <PreviewChip />
+              {subtitle ? " · " : null}
+            </span>
+          ) : null}
+          {subtitle}
+        </span>
+      ) : null}
     </>
   );
   if (onPlay) {
