@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import * as v from "valibot";
+import { asAppError } from "../../../lib/errors.ts";
 import { OFFICIAL_PLUGINS_URL, officialPluginsCatalogUrl } from "../../../lib/officialPlugins.ts";
 import { resolveAurralDataDir } from "../../config/data-dir.ts";
 import { dbOps, userOps } from "../../db/helpers/index.ts";
@@ -252,6 +253,30 @@ export async function inspectPluginLink(url: string) {
   }
 }
 
+async function moveFolder(source: string, destination: string) {
+  try {
+    await fs.rename(source, destination);
+    return;
+  } catch (error) {
+    if (asAppError(error)?.code !== "EXDEV") throw error;
+  }
+  // Copy beside the target, so a failed copy never goes live.
+  const incoming = `${destination}.incoming`;
+  await fs.rm(incoming, { recursive: true, force: true });
+  try {
+    await fs.cp(source, incoming, { recursive: true });
+    await fs.rename(incoming, destination);
+  } catch (error) {
+    await fs.rm(incoming, { recursive: true, force: true });
+    throw error;
+  }
+  await fs.rm(source, { recursive: true, force: true }).catch((error: unknown) => {
+    logger.warn("plugins", "A plugin installed, but its staging copy could not be removed", {
+      reason: error instanceof Error ? error.message : String(error),
+    });
+  });
+}
+
 async function moveIntoPlace({ folder, manifest }: Found) {
   const target = pluginFolder(manifest.id);
   const previous = `${target}.previous`;
@@ -263,7 +288,7 @@ async function moveIntoPlace({ folder, manifest }: Found) {
   );
   if (replacing) await fs.rename(target, previous);
   await fs.mkdir(path.dirname(target), { recursive: true });
-  await fs.rename(folder, target);
+  await moveFolder(folder, target);
   await fs.rm(previous, { recursive: true, force: true });
   return replacing;
 }

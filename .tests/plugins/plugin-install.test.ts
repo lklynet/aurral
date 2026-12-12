@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
+import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
@@ -114,14 +114,14 @@ let scratch = "";
 beforeEach(async () => {
   resetDatabase(db);
   resetOfficialCatalogCache();
-  scratch = await mkdtemp(path.join(tmpdir(), "aurral-plugin-install-"));
+  scratch = await fs.mkdtemp(path.join(tmpdir(), "aurral-plugin-install-"));
 });
 
 afterEach(async () => {
   vi.restoreAllMocks();
   stopAllPlugins();
-  await rm(pluginsDir(), { recursive: true, force: true });
-  await rm(scratch, { recursive: true, force: true });
+  await fs.rm(pluginsDir(), { recursive: true, force: true });
+  await fs.rm(scratch, { recursive: true, force: true });
 });
 
 afterAll(async () => {
@@ -151,6 +151,27 @@ test("a plugin installs off from a compressed zip link and updates from the same
   served = plugin("1.1.0");
   await updatePluginFromSource("box");
   assert.equal((await listPlugins()).plugins[0]?.manifest?.version, "1.1.0");
+});
+
+test("a plugin installs and updates when its staging folder is on another filesystem", async (t) => {
+  let served = plugin("1.0.0");
+  const server = await createMockHttpServer((_request, response) => response.end(served));
+  t.onTestFinished(server.close);
+  const rename = fs.rename.bind(fs);
+  vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+    if (String(from).includes("plugin-installs"))
+      throw Object.assign(new Error("cross-device link not permitted, rename"), { code: "EXDEV" });
+    return rename(from, to);
+  });
+
+  const inspected = await inspectPluginLink(`${server.url}/box.zip`);
+  await installPluginLink(inspected.token, ["box"]);
+  assert.equal((await listPlugins()).plugins[0]?.manifest?.version, "1.0.0");
+
+  served = plugin("1.1.0");
+  await updatePluginFromSource("box");
+  assert.equal((await listPlugins()).plugins[0]?.manifest?.version, "1.1.0");
+  assert.deepEqual(await fs.readdir(pluginsDir()), ["box"]);
 });
 
 test("a GitHub repo link offers each plugin in it and installs the ones chosen", async (t) => {
@@ -470,22 +491,22 @@ test("the official catalog reads catalog.json from the latest release, falls bac
 
 test("a zip with a path outside its folder is refused before anything is written", async () => {
   const archive = path.join(scratch, "evil.zip");
-  await writeFile(
+  await fs.writeFile(
     archive,
     zip({ "manifest.json": manifest("1.0.0"), "index.js": "", "../escaped.js": "" }),
   );
   const target = path.join(scratch, "plugin");
 
   await assert.rejects(unpackPluginArchive(archive, target), /a path outside its folder/);
-  await assert.rejects(access(path.join(scratch, "escaped.js")));
+  await assert.rejects(fs.access(path.join(scratch, "escaped.js")));
 
   const nested = path.join(scratch, "nested.zip");
-  await writeFile(
+  await fs.writeFile(
     nested,
     zip({ "repo/manifest.json": manifest("1.0.0"), "repo/index.js": "", "repo/../escaped.js": "" }),
   );
   await assert.rejects(unpackPluginArchive(nested, target), /a path outside its folder/);
-  await assert.rejects(access(path.join(scratch, "escaped.js")));
+  await assert.rejects(fs.access(path.join(scratch, "escaped.js")));
 });
 
 test("an agent with a developer key writes and tests a plugin over MCP, and it stays off", async () => {
