@@ -19,7 +19,12 @@ release_json="$(gh api "repos/$repo/releases/tags/$tag")"
 declare -A appimage_names appimage_checksums
 for architecture in x86_64 aarch64; do
   if [[ "$architecture" == "x86_64" ]]; then
-    arch_candidates=("Aurral-linux-x64.AppImage" "Aurral-${version}-linux-x64.AppImage" "Aurral-${version}-linux-x86_64.AppImage")
+    arch_candidates=(
+      "Aurral-linux-x86_64.AppImage"
+      "Aurral-linux-x64.AppImage"
+      "Aurral-${version}-linux-x86_64.AppImage"
+      "Aurral-${version}-linux-x64.AppImage"
+    )
   else
     arch_candidates=("Aurral-linux-arm64.AppImage" "Aurral-${version}-linux-arm64.AppImage")
   fi
