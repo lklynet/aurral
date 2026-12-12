@@ -121,10 +121,10 @@
   },
   "favorites": {
     "queries": {
-      "cold": 54,
-      "warm": 51
+      "cold": 37,
+      "warm": 37
     },
-    "bytes": 242713,
+    "bytes": 68128,
     "scans": []
   },
   "search": {

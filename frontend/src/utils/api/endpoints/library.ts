@@ -163,6 +163,19 @@ const authenticatedCollections = <
   ...(Array.isArray(library.tracks) && { tracks: withAuthenticatedArtworkList(library.tracks) }),
 });
 
+export async function fetchFavoritePage(
+  query: InferRequestType<typeof libraryClient.favorites.page.$get>["query"],
+  signal: AbortSignal,
+) {
+  const { pages, ...result } = await parseResponse(
+    libraryClient.favorites.page.$get({ query }, { init: { signal } }),
+  );
+  return {
+    ...result,
+    pages: pages.map((page) => ({ ...page, ...authenticatedCollections(page) })),
+  };
+}
+
 const withAuthenticatedLibraryArtwork = (library: LibraryPageResponse): LibraryPageResponse => ({
   ...library,
   ...authenticatedCollections(library),
@@ -422,6 +435,9 @@ const writeLibraryFavorites = <T>(send: () => Promise<T>): Promise<T> => {
     try {
       const data = await send();
       void queryClient.invalidateQueries({ queryKey: queryKeys.catalogFavorites });
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.libraryView({ section: "favorites" }),
+      });
       if (generation !== getLibraryFavoritesGeneration()) return data;
       try {
         const refreshed = await fetchLibraryFavorites();

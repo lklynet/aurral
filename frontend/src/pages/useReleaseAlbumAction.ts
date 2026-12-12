@@ -14,7 +14,12 @@ export type RecentRelease = InferResponseType<
   200
 >[number];
 
-const releaseKey = (album: RecentRelease) => album.releaseGroupMbid || album.id;
+type AlbumRequest = Pick<
+  RecentRelease,
+  "releaseGroupMbid" | "artistMbid" | "artistName" | "title"
+> &
+  Partial<Pick<RecentRelease, "albumName" | "id">>;
+const releaseKey = (album: AlbumRequest) => album.releaseGroupMbid || album.id || "";
 
 export function useReleaseAlbumAction() {
   const { hasPermission } = useAuth();
@@ -22,7 +27,7 @@ export function useReleaseAlbumAction() {
   const [pendingIds, setPendingIds] = useState<Record<string, boolean>>({});
 
   const onAlbumAction = useCallback(
-    async (album: RecentRelease) => {
+    async (album: AlbumRequest) => {
       const albumKey = releaseKey(album);
       const { releaseGroupMbid: albumMbid, artistMbid } = album;
       if (!albumMbid || !artistMbid || !albumKey) return;
@@ -57,7 +62,7 @@ export function useReleaseAlbumAction() {
 
   return {
     canAddAlbum: hasPermission("addAlbum"),
-    isPending: (album: RecentRelease) => !!pendingIds[releaseKey(album)],
+    isPending: (album: AlbumRequest) => !!pendingIds[releaseKey(album)],
     onAlbumAction,
   };
 }

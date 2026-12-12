@@ -1489,7 +1489,8 @@ textarea:disabled {
 
 .app-mobile-nav__grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
 }
 
 .app-mobile-nav__item {
@@ -1680,6 +1681,15 @@ textarea:disabled {
     scrollbar-width: none;
     user-select: none;
     -webkit-user-select: none;
+  }
+
+  .app-section-bar[data-section="favorites"] {
+    gap: clamp(0.5rem, calc(20vw - 3.5rem), 1.25rem);
+  }
+  @media (max-width: 22rem) {
+    .app-section-bar[data-section="favorites"] .app-section-bar__chip {
+      font-size: var(--aurral-font-sm);
+    }
   }
 
   .app-section-bar::-webkit-scrollbar {
@@ -2530,23 +2540,6 @@ textarea:disabled {
   width: 2rem;
   height: 2rem;
   border-radius: var(--aurral-radius-xs);
-}
-
-.sidebar-playlist__art--favorites {
-  display: flex;
-  flex: none;
-  width: 2rem;
-  height: 2rem;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--aurral-radius-xs);
-  background: var(--aurral-surface-raised);
-  color: var(--aurral-text);
-}
-
-.sidebar-playlist__art--favorites svg {
-  width: var(--aurral-icon-sm);
-  height: var(--aurral-icon-sm);
 }
 
 .sidebar-playlist .flow-page__artwork-fallback {
@@ -7364,8 +7357,7 @@ textarea:disabled {
   padding-top: 0.5rem;
 }
 
-.native-library-home,
-.native-library-favorites {
+.native-library-home {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 2.5rem;
@@ -8722,6 +8714,7 @@ button.native-library-genre-row:focus-visible {
 .collection-page,
 .trending-page,
 .feed-page,
+.favorites-page,
 .discover-home,
 .discover-playlists-page,
 .search-page {
@@ -8733,6 +8726,7 @@ button.native-library-genre-row:focus-visible {
 .collection-page,
 .trending-page,
 .feed-page,
+.favorites-page,
 .discover-home,
 .discover-playlists-page,
 .search-page {
@@ -8744,6 +8738,7 @@ button.native-library-genre-row:focus-visible {
 .collection-page::before,
 .trending-page::before,
 .feed-page::before,
+.favorites-page::before,
 .discover-home::before,
 .discover-playlists-page::before,
 .search-page::before {
@@ -8764,6 +8759,7 @@ button.native-library-genre-row:focus-visible {
 
 .trending-page::before,
 .feed-page::before,
+.favorites-page::before,
 .discover-home::before,
 .discover-playlists-page::before,
 .search-page::before {

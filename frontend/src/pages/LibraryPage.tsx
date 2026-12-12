@@ -1,5 +1,3 @@
-import { CatalogFavorites } from "./library/CatalogFavorites";
-import { useCatalogFavorites } from "../hooks/useCatalogFavorites";
 import {
   lazy,
   Suspense,
@@ -61,7 +59,6 @@ import { resolveEntityFriend, useConnectedFriendLibraries } from "../hooks/useFr
 import { libraryClient } from "../utils/api/clients/library.ts";
 import {
   clearLibraryPageCache,
-  getLibraryPage,
   getDownloadStatus,
   invalidateLibraryViews,
 } from "../utils/api/endpoints/library.ts";
@@ -69,7 +66,6 @@ import { asApiError } from "../utils/api/core.ts";
 import {
   type LibraryAlbum,
   type LibraryArtist,
-  type LibraryTrack,
   albumCardMeta,
   favoriteId,
   firstAvailableFile,
@@ -79,7 +75,6 @@ import { useArtistMonitoring } from "../components/ArtistMonitoringButtons";
 import { LIBRARY_VIEWS } from "../navigation/libraryNavConfig";
 import {
   HOME_ALBUM_RAILS,
-  LIBRARY_PAGE_SIZE,
   LIBRARY_PAGE_SIZES,
   LIBRARY_STATUS_LABELS,
   LIBRARY_STATUS_OPTIONS,
@@ -172,14 +167,6 @@ const canRemoveLibraryArtist = (artist: LibraryArtist) =>
 const artistAlbumTotal = (artist: LibraryArtist) =>
   ("albumCount" in artist ? artist.albumCount : undefined) ?? artist.albumIds.length;
 
-const inPageOrder = <Entity extends { id: string | number }>(
-  items: readonly { id: string | number }[],
-  entities: readonly Entity[],
-) => {
-  const byId = new Map(entities.map((entity) => [String(entity.id), entity]));
-  return items.map((item) => byId.get(String(item.id))).filter((entity) => entity !== undefined);
-};
-
 const entityMatches = (
   entity:
     | {
@@ -253,9 +240,6 @@ function LibraryEmptyState({ route, filtered }: { route: LibraryRouteState; filt
   if (filtered || route.effectiveSource) {
     return <EmptyState title="No matches" message="Try a different search or clear the filter." />;
   }
-  if (route.section === "favorites") {
-    return <EmptyState title="No favorites" message="Favorite music to find it here." />;
-  }
   return (
     <EmptyState
       title="Your Library is empty"
@@ -288,7 +272,7 @@ function computePageData(
   isDetail: boolean,
   section: string,
 ) {
-  if (!queryData || isPreviewLibrary || isDetail || section === "favorites") return null;
+  if (!queryData || isPreviewLibrary || isDetail) return null;
   if (section === "home") {
     if (queryData.homeData) return { kind: "home", total: queryData.homeData.total };
     const { nextData } = queryData;
@@ -308,36 +292,9 @@ function computePageData(
 
 type ComputedPageData = ReturnType<typeof computePageData>;
 
-function computeFavoritePages(
-  queryData:
-    | Awaited<ReturnType<NonNullable<ReturnType<typeof libraryViewQueryOptions>["queryFn"]>>>
-    | undefined,
-  isPreviewLibrary: boolean,
-  section: string,
-) {
-  if (section !== "favorites" || isPreviewLibrary || !Array.isArray(queryData?.nextData)) {
-    return null;
-  }
-  const [artists, albums, tracks] = queryData.nextData;
-  return {
-    artists: artists?.kind === "artists" ? artists : null,
-    albums: albums?.kind === "albums" ? albums : null,
-    tracks: tracks?.kind === "tracks" ? tracks : null,
-  };
-}
-
-type ComputedFavoritePages = ReturnType<typeof computeFavoritePages>;
-
 type LibraryListStatus = ReturnType<typeof libraryListParams>["status"];
 
-function computeListTotal(
-  favoritePages: ComputedFavoritePages,
-  pageData: ComputedPageData,
-  tab: string | undefined,
-) {
-  if (favoritePages) {
-    return Math.max(...Object.values(favoritePages).map((page) => Number(page?.total) || 0));
-  }
+function computeListTotal(pageData: ComputedPageData, tab: string | undefined) {
   if (pageData && "pageSize" in pageData && pageData.kind === tab && tab !== "genres") {
     return Number(pageData.total) || 0;
   }
@@ -348,7 +305,6 @@ function computeActiveCount({
   section,
   tab,
   pageData,
-  favoriteCount,
   libraryAlbumsCount,
   ownedTracksCount,
   filteredArtistsCount,
@@ -359,7 +315,6 @@ function computeActiveCount({
   section: string;
   tab: string | undefined;
   pageData: ComputedPageData;
-  favoriteCount: number;
   libraryAlbumsCount: number;
   ownedTracksCount: number;
   filteredArtistsCount: number;
@@ -368,7 +323,6 @@ function computeActiveCount({
   sortedGenresCount: number;
 }) {
   if (section === "home") return pageData?.total ?? libraryAlbumsCount + ownedTracksCount;
-  if (section === "favorites") return favoriteCount;
   if (pageData && pageData.kind === tab) return pageData.total;
   const counts: Partial<Record<string, number>> = {
     artists: filteredArtistsCount,
@@ -549,52 +503,6 @@ function computeTracksQueueSpec({
       listPageSize,
       hasMore: tracksPage?.hasMore ?? false,
       zeroEmptyFallback: false,
-    }),
-  };
-}
-
-function computeFavoritesQueueSpec({
-  favoritePages,
-  favoriteTracksCount,
-  pageIndex,
-  listPageSize,
-  effectiveSource,
-  normalizedQuery,
-  selectedGenre,
-  selectedStatus,
-  sortMode,
-  sortDirection,
-}: {
-  favoritePages: ComputedFavoritePages;
-  favoriteTracksCount: number;
-  pageIndex: number;
-  listPageSize: number;
-  effectiveSource: string;
-  normalizedQuery: string;
-  selectedGenre: string;
-  selectedStatus: LibraryListStatus;
-  sortMode: string;
-  sortDirection: string;
-}): LibraryQueueSpec {
-  const favTracks = favoritePages?.tracks;
-  return {
-    favorite: true,
-    ...buildQueueFilterBase({
-      effectiveSource,
-      normalizedQuery,
-      selectedGenre,
-      selectedStatus,
-      sortMode,
-      sortDirection,
-    }),
-    ...computePagedQueueWindow({
-      loaded: favoriteTracksCount,
-      total: favTracks?.total ?? favoriteTracksCount,
-      pageCount: favTracks?.tracks.length ?? favoriteTracksCount,
-      pageIndex,
-      listPageSize,
-      hasMore: favTracks?.hasMore ?? false,
-      zeroEmptyFallback: true,
     }),
   };
 }
@@ -810,19 +718,6 @@ function LibrarySectionSkeleton({
         <section className="native-library-section">
           <LibrarySectionHeader title={HOME_ALBUM_RAILS[0].title} />
           <SkeletonLibraryGrid ref={homeAlbumsGridRef} count={homeAlbumColumns} />
-        </section>
-      </div>
-    );
-  }
-  if (section === "favorites") {
-    return (
-      <div className="native-library-favorites">
-        <section className="native-library-section">
-          <LibrarySectionHeader title="Artists" />
-          <SkeletonLibraryGrid
-            kind="artist"
-            className="native-library-grid native-library-grid--artists"
-          />
         </section>
       </div>
     );
@@ -1524,43 +1419,6 @@ function useLibraryRouteParams(
 
 type LibraryRouteState = ReturnType<typeof useLibraryRouteParams>;
 
-function useSavedMusic(route: LibraryRouteState) {
-  const enabled =
-    route.section === "favorites" &&
-    !route.forcePreview &&
-    !route.selectedGenre &&
-    !route.selectedArtist &&
-    !route.selectedStatus;
-  const catalog = useCatalogFavorites(enabled);
-  const { sortMode, sortDirection, normalizedQuery } = route;
-  const saved = useMemo(() => {
-    if (!enabled || !catalog.data) return [];
-    const matching = catalog.data.favorites.filter((item) =>
-      [item.name, item.kind === "album" ? item.artistName : ""].some((value) =>
-        value.toLocaleLowerCase().includes(normalizedQuery),
-      ),
-    );
-    if (sortMode === "name" || sortMode === "artist") {
-      const field = (item: (typeof matching)[number]) =>
-        sortMode === "artist" && item.kind === "album" ? item.artistName : item.name;
-      matching.sort((a, b) => field(a).localeCompare(field(b)));
-      return sortDirection === "asc" ? matching : matching.reverse();
-    }
-    return sortDirection === "asc" ? matching.reverse() : matching;
-  }, [enabled, catalog.data, sortMode, sortDirection, normalizedQuery]);
-  const offset = (route.pageIndex - 1) * route.listPageSize;
-  return {
-    items: saved.slice(offset, offset + route.listPageSize),
-    total: saved.length,
-    pending: enabled && catalog.isPending,
-    retry: enabled && catalog.isError && (
-      <button type="button" className="btn btn-secondary" onClick={() => catalog.refetch()}>
-        Retry loading favorites
-      </button>
-    ),
-  };
-}
-
 function useLibraryQueryState(route: LibraryRouteState, routeArtistId: string | undefined) {
   const libraryQueryOptions = useMemo(
     () =>
@@ -1614,14 +1472,9 @@ function useLibraryQueryState(route: LibraryRouteState, routeArtistId: string | 
     () => computePageData(queryData, viewData.isPreviewLibrary, route.isDetail, route.section),
     [route.isDetail, viewData.isPreviewLibrary, queryData, route.section],
   );
-  const favoritePages = useMemo(
-    () => computeFavoritePages(queryData, viewData.isPreviewLibrary, route.section),
-    [viewData.isPreviewLibrary, queryData, route.section],
-  );
-  const saved = useSavedMusic(route);
-  const listTotal = Math.max(saved.total, computeListTotal(favoritePages, pageData, route.tab));
+  const listTotal = computeListTotal(pageData, route.tab);
   const lastPage = Math.max(Math.ceil(listTotal / route.listPageSize), 1);
-  const pagesLoaded = !saved.pending && Boolean(pageData || favoritePages);
+  const pagesLoaded = Boolean(pageData);
   const { updateViewParamsRef, pageIndex } = route;
 
   useEffect(() => {
@@ -1635,11 +1488,9 @@ function useLibraryQueryState(route: LibraryRouteState, routeArtistId: string | 
     libraryUpdating: libraryQuery.isPlaceholderData,
     queryData,
     ...viewData,
-    saved,
-    loading: loading || saved.pending,
+    loading,
     error,
     pageData,
-    favoritePages,
     listTotal,
     lastPage,
   };
@@ -1685,39 +1536,20 @@ function useLibraryAlbumStatuses(
   return albumStatusesQuery.data || {};
 }
 
-function computeFavoriteTotals(
-  favoritePages: ComputedFavoritePages,
-  artistsCount: number,
-  albumsCount: number,
-  tracksCount: number,
-) {
-  const artists = favoritePages?.artists?.total ?? artistsCount;
-  const albums = favoritePages?.albums?.total ?? albumsCount;
-  const tracks = favoritePages?.tracks?.total ?? tracksCount;
-  return {
-    favoriteTotals: { artists, albums, tracks },
-    favoriteCount: artists + albums + tracks,
-  };
-}
-
 function useLibraryCollections({
   route,
   queryData,
   library,
-  favoriteIds,
   isPreviewLibrary,
   pageData,
-  favoritePages,
   routeArtistId,
   actions,
 }: {
   route: LibraryRouteState;
   queryData: ReturnType<typeof useLibraryQueryState>["queryData"];
   library: LibraryData;
-  favoriteIds: Set<string>;
   isPreviewLibrary: boolean;
   pageData: ComputedPageData;
-  favoritePages: ComputedFavoritePages;
   routeArtistId: string | undefined;
   actions: ReturnType<typeof useLibraryActions>;
 }) {
@@ -1777,30 +1609,6 @@ function useLibraryCollections({
     const items = [...visible].sort((left, right) => left.name.localeCompare(right.name));
     return sortDirection === "asc" ? items : items.reverse();
   }, [genreStats, normalizedQuery, sortDirection]);
-  const favoriteArtists = useMemo(
-    () =>
-      (favoritePages
-        ? inPageOrder(favoritePages.artists?.artists ?? [], library.artists)
-        : library.artists
-      ).filter((artist) => favoriteIds.has(favoriteId("artist", artist))),
-    [favoriteIds, favoritePages, library.artists],
-  );
-  const favoriteAlbums = useMemo(
-    () =>
-      (favoritePages
-        ? inPageOrder(favoritePages.albums?.albums ?? [], library.albums)
-        : library.albums
-      ).filter((album) => favoriteIds.has(favoriteId("album", album))),
-    [favoriteIds, favoritePages, library.albums],
-  );
-  const favoriteTracks = useMemo(
-    () =>
-      (favoritePages
-        ? inPageOrder(favoritePages.tracks?.tracks ?? [], ownedLibraryTracks)
-        : ownedLibraryTracks
-      ).filter((track) => favoriteIds.has(favoriteId("song", track))),
-    [favoriteIds, favoritePages, ownedLibraryTracks],
-  );
   const homeRails = useMemo(
     () => computeHomeRails(section, isPreviewLibrary, library.albums, queryData),
     [isPreviewLibrary, library.albums, queryData, section],
@@ -1825,17 +1633,10 @@ function useLibraryCollections({
         .slice(0, 12),
     [genreStats],
   );
-  const { favoriteTotals, favoriteCount } = computeFavoriteTotals(
-    favoritePages,
-    favoriteArtists.length,
-    favoriteAlbums.length,
-    favoriteTracks.length,
-  );
   const activeCount = computeActiveCount({
     section,
     tab: route.tab,
     pageData,
-    favoriteCount,
     libraryAlbumsCount: library.albums.length,
     ownedTracksCount: ownedLibraryTracks.length,
     filteredArtistsCount: filteredArtists.length,
@@ -1844,20 +1645,11 @@ function useLibraryCollections({
     sortedGenresCount: sortedGenres.length,
   });
   const collectionTracks = useMemo(() => {
-    if (section === "favorites") return favoriteTracks;
     if (section === "albums") return filteredAlbums.flatMap(getAlbumTracks);
     if (section === "tracks") return filteredTracks;
     if (section === "genres" && selectedGenre) return filteredTracks;
     return ownedLibraryTracks;
-  }, [
-    favoriteTracks,
-    filteredAlbums,
-    filteredTracks,
-    getAlbumTracks,
-    ownedLibraryTracks,
-    section,
-    selectedGenre,
-  ]);
+  }, [filteredAlbums, filteredTracks, getAlbumTracks, ownedLibraryTracks, section, selectedGenre]);
   const homeTracksPage = useMemo(() => {
     if (section !== "home" || !Array.isArray(queryData?.nextData)) return null;
     return queryData.nextData.find((page) => page.kind === "tracks") ?? null;
@@ -1887,25 +1679,9 @@ function useLibraryCollections({
         sortDirection,
       });
     }
-    if (section === "favorites") {
-      return computeFavoritesQueueSpec({
-        favoritePages,
-        favoriteTracksCount: favoriteTracks.length,
-        pageIndex: route.pageIndex,
-        listPageSize: route.listPageSize,
-        effectiveSource: route.effectiveSource,
-        normalizedQuery,
-        selectedGenre,
-        selectedStatus: route.selectedStatus,
-        sortMode: route.sortMode,
-        sortDirection,
-      });
-    }
     return null;
   }, [
     route.effectiveSource,
-    favoritePages,
-    favoriteTracks.length,
     filteredTracks.length,
     homeTracksPage,
     isPreviewLibrary,
@@ -1930,14 +1706,9 @@ function useLibraryCollections({
     filteredTracks,
     genreStats,
     sortedGenres,
-    favoriteArtists,
-    favoriteAlbums,
-    favoriteTracks,
     homeRails,
     artistTopTracks,
     homeGenres,
-    favoriteTotals,
-    favoriteCount,
     activeCount,
     collectionTracks,
     collectionPlayable: collectionTracks.some((track) => firstAvailableFile(track)),
@@ -1951,20 +1722,17 @@ function isLibraryPlayable({
   section,
   homeTrackTotal,
   pageData,
-  favoriteTrackTotal,
 }: {
   libraryUpdating: boolean;
   collectionPlayable: boolean;
   section: string;
   homeTrackTotal: number | undefined;
   pageData: ComputedPageData;
-  favoriteTrackTotal: number;
 }) {
   if (libraryUpdating) return false;
   if (collectionPlayable) return true;
   if (section === "home") return (homeTrackTotal ?? 0) > 0;
   if (section === "tracks") return pageData?.kind === "tracks" && pageData.total > 0;
-  if (section === "favorites") return favoriteTrackTotal > 0;
   return false;
 }
 
@@ -2105,7 +1873,6 @@ function LibraryPage() {
     loading,
     error,
     pageData,
-    favoritePages,
   } = queryState;
 
   const handleLibraryEntityRemoved = useCallback(
@@ -2124,23 +1891,16 @@ function LibraryPage() {
     forcePreview: route.forcePreview,
     onRemoved: handleLibraryEntityRemoved,
   });
-  const { getAlbumForTrack, getAlbumTracks, lookupWithPages } = actions;
-  const libraryCollections = useLibraryCollections({
+  const { loadArtistTracks } = actions;
+  const collections = useLibraryCollections({
     route,
     queryData,
     library,
-    favoriteIds,
     isPreviewLibrary,
     pageData,
-    favoritePages,
     routeArtistId,
     actions,
   });
-  const { saved } = queryState;
-  const collections = {
-    ...libraryCollections,
-    activeCount: libraryCollections.activeCount + saved.total,
-  };
   const albumStatuses = useLibraryAlbumStatuses(
     library,
     isPreviewLibrary,
@@ -2173,55 +1933,6 @@ function LibraryPage() {
       route.selectedGenre,
       filterArtistName,
     ),
-  );
-
-  const loadArtistTracks = useCallback(
-    async (artist: LibraryArtist) => {
-      if (isPreviewLibrary) {
-        return {
-          tracks: library.albums
-            .filter((album) => String(album.artistId) === String(artist.id))
-            .flatMap(getAlbumTracks),
-          lookup: null,
-        };
-      }
-      const pages = [];
-      for (let page = 1; ; page += 1) {
-        const result = await getLibraryPage({
-          kind: "tracks",
-          artistId: artist.id,
-          page,
-          pageSize: LIBRARY_PAGE_SIZE,
-          availableOnly: true,
-        });
-        pages.push(result);
-        if (!result.hasMore) break;
-      }
-      const lookup = lookupWithPages(pages);
-      const position = (track: LibraryTrack) => {
-        const album = getAlbumForTrack(track, lookup.albumsById);
-        const relation = track.albums.find((entry) => String(entry.albumId) === String(album?.id));
-        return {
-          released: album?.releaseDate || "",
-          album: text(album?.title),
-          disc: Number(relation?.discNumber || 0),
-          number: Number(relation?.trackNumber || 0),
-        };
-      };
-      const tracks = pages
-        .flatMap((page) => (Array.isArray(page.tracks) ? page.tracks : []))
-        .map((track) => ({ track, position: position(track) }))
-        .sort(
-          (left, right) =>
-            left.position.released.localeCompare(right.position.released) ||
-            left.position.album.localeCompare(right.position.album) ||
-            left.position.disc - right.position.disc ||
-            left.position.number - right.position.number,
-        )
-        .map(({ track }) => track);
-      return { tracks, lookup };
-    },
-    [getAlbumForTrack, getAlbumTracks, isPreviewLibrary, library.albums, lookupWithPages],
   );
 
   const handleArtistMbidSaved = (result: ArtistMatchResult) => {
@@ -2541,36 +2252,6 @@ function LibraryPage() {
     </div>
   );
 
-  const renderFavorites = () => {
-    return (
-      <div className="native-library-favorites">
-        {saved.items.length > 0 && <CatalogFavorites items={saved.items} />}
-        {collections.favoriteArtists.length > 0 && (
-          <section className="native-library-section">
-            <LibrarySectionHeader title="Artists" count={collections.favoriteTotals.artists} />
-            <div className="native-library-grid native-library-grid--artists">
-              {collections.favoriteArtists.map(renderArtistCard)}
-            </div>
-          </section>
-        )}
-        {collections.favoriteAlbums.length > 0 && (
-          <section className="native-library-section">
-            <LibrarySectionHeader title="Albums" count={collections.favoriteTotals.albums} />
-            <div className="native-library-grid">
-              {collections.favoriteAlbums.map((album) => renderAlbumCard(album))}
-            </div>
-          </section>
-        )}
-        {collections.favoriteTracks.length > 0 && (
-          <section className="native-library-section">
-            <LibrarySectionHeader title="Tracks" count={collections.favoriteTotals.tracks} />
-            {renderTrackList(collections.favoriteTracks, "Favorite tracks")}
-          </section>
-        )}
-      </div>
-    );
-  };
-
   const renderGenres = () => (
     <div className="native-library-genre-list">
       <div
@@ -2636,7 +2317,6 @@ function LibraryPage() {
 
   const renderSectionContent = () => {
     if (route.section === "home") return renderHome();
-    if (route.section === "favorites") return renderFavorites();
     if (route.tab === "artists") {
       return (
         <div
@@ -2700,12 +2380,7 @@ function LibraryPage() {
         />
       }
       modals={renderLibraryModals()}
-      statusView={
-        <>
-          {renderStatus()}
-          {saved.retry}
-        </>
-      }
+      statusView={renderStatus()}
       sectionContent={renderSectionContent()}
     />
   );
@@ -2748,8 +2423,7 @@ function LibraryMainHeader({
     route.selectedStatus && LIBRARY_STATUS_LABELS[route.selectedStatus],
     filterArtistName,
   ].filter((entry): entry is string => Boolean(entry));
-  const showLibraryShuffle =
-    route.section === "home" || route.section === "tracks" || route.section === "favorites";
+  const showLibraryShuffle = route.section === "home" || route.section === "tracks";
 
   return (
     <header
@@ -2835,7 +2509,6 @@ function LibraryMainBody({
   libraryUpdating,
   listTotal,
   lastPage,
-  favoritePages,
   statusView,
   sectionContent,
 }: {
@@ -2846,7 +2519,6 @@ function LibraryMainBody({
   libraryUpdating: boolean;
   listTotal: number;
   lastPage: number;
-  favoritePages: ComputedFavoritePages;
   statusView: ReactNode;
   sectionContent: ReactNode;
 }) {
@@ -2872,7 +2544,7 @@ function LibraryMainBody({
             pageCount={lastPage}
             onChange={route.setPageIndex}
             numbered={{
-              total: favoritePages ? null : listTotal,
+              total: listTotal,
               pageSize: route.listPageSize,
               pageSizes: LIBRARY_PAGE_SIZES,
               onPageSize: (size) =>
@@ -2908,17 +2580,8 @@ function LibraryMainView({
   statusView: ReactNode;
   sectionContent: ReactNode;
 }) {
-  const {
-    loading,
-    error,
-    libraryUpdating,
-    pageData,
-    favoritePages,
-    listTotal,
-    lastPage,
-    library,
-    queryData,
-  } = queryState;
+  const { loading, error, libraryUpdating, pageData, listTotal, lastPage, library, queryData } =
+    queryState;
   const pageTitle = resolveLibraryPageTitle(
     route.section,
     route.selectedGenre,
@@ -2938,7 +2601,6 @@ function LibraryMainView({
     section: route.section,
     homeTrackTotal: queryData?.homeData?.trackTotal,
     pageData,
-    favoriteTrackTotal: collections.favoriteTotals.tracks,
   });
   const playLibrary = (shuffle = false) => {
     if (libraryUpdating) return;
@@ -2978,7 +2640,6 @@ function LibraryMainView({
         libraryUpdating={libraryUpdating}
         listTotal={listTotal}
         lastPage={lastPage}
-        favoritePages={favoritePages}
         statusView={statusView}
         sectionContent={sectionContent}
       />

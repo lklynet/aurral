@@ -1,3 +1,4 @@
+import { FAVORITE_FILTERS, favoriteFilter } from "../../../lib/favoriteFilter.ts";
 import { useMemo } from "react";
 import { useLocation } from "react-router";
 import { useAuth } from "../contexts/AuthContext";
@@ -106,6 +107,22 @@ export function useSectionNav() {
       !permission || user?.role === "admin" || !!user?.permissions[permission];
 
     if (id === "discover") return buildDiscoverNav(root, here, Boolean(bootstrap?.newsConfigured));
+    if (id === "favorites") {
+      const params = new URLSearchParams(search);
+      const selected = favoriteFilter(params);
+      const items = FAVORITE_FILTERS.map((filter) => {
+        const next = new URLSearchParams();
+        if (filter !== "all") next.set("type", filter);
+        if (params.get("dir") === "desc") next.set("dir", "desc");
+        return {
+          id: filter,
+          label: filter.charAt(0).toUpperCase() + filter.slice(1),
+          path: "/favorites" + (next.size ? "?" + next : ""),
+          active: root && selected === filter,
+        };
+      });
+      return { id, root, title: "Favorites", label: "Favorites views", items };
+    }
     if (id === "library") {
       const segment = inherited ? undefined : firstSegment(pathname, "/library");
       return buildLibraryNav(root, segment, allowed);

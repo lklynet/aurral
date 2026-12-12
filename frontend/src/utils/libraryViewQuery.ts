@@ -43,7 +43,6 @@ const SORTS = [
 const ARTIST_SORTS = SORTS.filter((sort) => sort.value !== "artist");
 
 const LIBRARY_SORT_OPTIONS: Partial<Record<LibraryViewId, SelectOption<string>[]>> = {
-  favorites: [{ value: "favorited", label: "Date favorited" }, ...SORTS],
   albums: SORTS,
   tracks: SORTS,
   artists: ARTIST_SORTS,
@@ -137,7 +136,7 @@ const FAVORITE_KIND_MAP = {
   tracks: "song",
 } as const;
 
-const favoriteIdsFromPages = (pages: LibraryPage[]) =>
+export const favoriteIdsFromPages = (pages: LibraryPage[]) =>
   new Set(
     (["artists", "albums", "tracks"] as const).flatMap((kind) =>
       pages
@@ -253,28 +252,6 @@ const fetchLibraryPages = async (
         { signal },
       ),
     ]);
-  }
-  if (section === "favorites") {
-    return Promise.all(
-      (["artists", "albums", "tracks"] as const).map((kind) =>
-        fetchLibraryPage(
-          {
-            kind,
-            page: pageIndex,
-            pageSize: listPageSize,
-            query,
-            genre,
-            status,
-            sort,
-            direction,
-            source: sourceParam,
-            favorite: true,
-            availableOnly: kind === "tracks" ? true : undefined,
-          },
-          { signal },
-        ),
-      ),
-    );
   }
   return fetchLibraryPage(
     {

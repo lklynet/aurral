@@ -4,6 +4,8 @@ import type { ShelfScope } from "../../backend/services/importLists/deezerPlayli
 type MaybeId = string | number | null | undefined;
 type MaybeText = string | null | undefined;
 type LibraryViewOptions = {
+  type?: string;
+  userId?: number;
   preview?: boolean;
   section?: string;
   pageIndex?: number;

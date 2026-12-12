@@ -33,28 +33,51 @@ export const catalogFavorite = v.variant("kind", [
     ),
   }),
 ]);
-type Item = v.InferOutput<typeof catalogFavorite>;
+export type CatalogFavorite = v.InferOutput<typeof catalogFavorite>;
 
 const save = db.prepare(`
  INSERT INTO subsonic_stars(user_id,entity_kind,entity_key,created_at,catalog_json)
  VALUES (?,?,?,?,?) ON CONFLICT(user_id,entity_kind,entity_key) DO UPDATE
  SET catalog_json=excluded.catalog_json WHERE catalog_json IS NULL
 `);
-const remove = db.prepare(
-  "DELETE FROM subsonic_stars WHERE user_id=? AND entity_kind=? AND entity_key=?",
+const remove = db.prepare<[number, string, string], Pick<SubsonicStarsRow, "created_at">>(
+  "DELETE FROM subsonic_stars WHERE user_id=? AND entity_kind=? AND entity_key=? RETURNING created_at",
 );
-export const setCatalogFavorites = db.transaction(
-  (userId: number, items: Item[], starred: boolean) => {
+export const removeCatalogFavorite = db.transaction((userId: number, item: CatalogFavorite) => {
+  const removed = remove.get(userId, item.kind, catalogIdentity(item));
+  if (removed) touchStars(userId);
+  return removed?.created_at;
+});
+export const saveCatalogFavorites = db.transaction(
+  (userId: number, items: CatalogFavorite[], starredAt = Date.now()) => {
     let changes = 0;
-    for (const item of items) {
-      const key = catalogIdentity(item);
-      changes += starred
-        ? save.run(userId, item.kind, key, Date.now(), JSON.stringify(item)).changes
-        : remove.run(userId, item.kind, key).changes;
-    }
+    for (const item of items)
+      changes += save.run(
+        userId,
+        item.kind,
+        catalogIdentity(item),
+        starredAt,
+        JSON.stringify(item),
+      ).changes;
     if (changes) touchStars(userId);
   },
 );
+
+const snapshots = db.prepare<
+  [number],
+  Pick<SubsonicStarsRow, "entity_key" | "entity_kind" | "catalog_json" | "created_at">
+>(
+  "SELECT entity_kind,entity_key,catalog_json,created_at FROM subsonic_stars WHERE user_id=? AND catalog_json IS NOT NULL ORDER BY created_at DESC,entity_kind,entity_key",
+);
+export function savedCatalogItems(userId: number, playable: Set<string>) {
+  const items: { item: CatalogFavorite; time: number }[] = [];
+  for (const row of snapshots.iterate(userId)) {
+    if (playable.has(row.entity_kind + ":" + row.entity_key)) continue;
+    const item = v.safeParse(catalogFavorite, dbHelpers.parseJSON(row.catalog_json));
+    if (item.success) items.push({ item: item.output, time: row.created_at });
+  }
+  return items;
+}
 
 const list = db.prepare<
   [number],
@@ -69,7 +92,7 @@ const list = db.prepare<
 `);
 export function getCatalogFavorites(userId: number) {
   const keys: string[] = [];
-  const favorites: Item[] = [];
+  const favorites: CatalogFavorite[] = [];
   for (const row of list.all(userId)) {
     keys.push(row.entity_kind + ":" + row.entity_key);
     if (row.owned || !row.catalog_json) continue;

@@ -261,7 +261,7 @@ function DiscoverFeed({
                       label={active ? `Stop preview of ${artist.name}` : `Preview ${artist.name}`}
                       className="discover-preview"
                       aria-pressed={active}
-                      onClick={() => preview.toggle(id, artist.name)}
+                      onClick={() => preview.toggle({ kind: "artist", id, name: artist.name })}
                     >
                       {active && preview.loading ? (
                         <DotLoader size="sm" label={null} />

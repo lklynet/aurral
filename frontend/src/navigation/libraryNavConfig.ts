@@ -1,7 +1,6 @@
 export const DEFAULT_LIBRARY_VIEW = "home";
 
 const VIEWS = [
-  { id: "favorites", label: "Favorites", path: "/library/favorites" },
   { id: "albums", label: "Albums", path: "/library/albums" },
   { id: "tracks", label: "Tracks", path: "/library/tracks" },
   { id: "album-artists", label: "Album artists", path: "/library/album-artists" },

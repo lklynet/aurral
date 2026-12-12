@@ -1276,6 +1276,55 @@ export function useLibraryActions({
     [buildPlayableTrack, isPreviewLibrary, playTracks, startServerLibraryQueue],
   );
 
+  const loadArtistTracks = useCallback(
+    async (artist: LibraryArtist) => {
+      if (isPreviewLibrary) {
+        return {
+          tracks: library.albums
+            .filter((album) => String(album.artistId) === String(artist.id))
+            .flatMap(getAlbumTracks),
+          lookup: null,
+        };
+      }
+      const pages = [];
+      for (let page = 1; ; page += 1) {
+        const result = await getLibraryPage({
+          kind: "tracks",
+          artistId: artist.id,
+          page,
+          pageSize: LIBRARY_PAGE_SIZE,
+          availableOnly: true,
+        });
+        pages.push(result);
+        if (!result.hasMore) break;
+      }
+      const lookup = lookupWithPages(pages);
+      const position = (track: LibraryTrack) => {
+        const album = getAlbumForTrack(track, lookup.albumsById);
+        const relation = track.albums.find((entry) => String(entry.albumId) === String(album?.id));
+        return {
+          released: album?.releaseDate || "",
+          album: album?.title || "",
+          disc: Number(relation?.discNumber || 0),
+          number: Number(relation?.trackNumber || 0),
+        };
+      };
+      const tracks = pages
+        .flatMap((page) => (Array.isArray(page.tracks) ? page.tracks : []))
+        .map((track) => ({ track, position: position(track) }))
+        .sort(
+          (left, right) =>
+            left.position.released.localeCompare(right.position.released) ||
+            left.position.album.localeCompare(right.position.album) ||
+            left.position.disc - right.position.disc ||
+            left.position.number - right.position.number,
+        )
+        .map(({ track }) => track);
+      return { tracks, lookup };
+    },
+    [getAlbumForTrack, getAlbumTracks, isPreviewLibrary, library.albums, lookupWithPages],
+  );
+
   const loadAlbumCollection = useCallback(
     async (album: LibraryAlbum) => ({ tracks: await loadAlbumTracks(album), lookup: null }),
     [loadAlbumTracks],
@@ -2409,6 +2458,7 @@ export function useLibraryActions({
     playTracks,
     playLibraryQueue,
     loadAlbumCollection,
+    loadArtistTracks,
     playCollection,
     pendingFavorite,
     toggleFavorite,

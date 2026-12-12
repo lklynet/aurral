@@ -1,7 +1,8 @@
 import {
   catalogFavorite,
   getCatalogFavorites,
-  setCatalogFavorites,
+  saveCatalogFavorites,
+  removeCatalogFavorite,
 } from "../../../services/catalogFavorites.ts";
 import { Hono } from "hono";
 import * as v from "valibot";
@@ -60,11 +61,26 @@ export default new Hono<AppEnv>()
   .put(
     "/favorites",
     requireAuth,
-    validate("json", v.object({ item: catalogFavorite, starred: v.boolean() })),
+    validate(
+      "json",
+      v.object({
+        item: catalogFavorite,
+        starred: v.boolean(),
+        starredAt: v.optional(
+          v.pipe(
+            v.number(),
+            v.safeInteger(),
+            v.minValue(1),
+            v.check((value) => value <= Date.now()),
+          ),
+        ),
+      }),
+    ),
     (c) => {
-      const { item, starred } = c.req.valid("json");
-      setCatalogFavorites(c.var.user.id, [item], starred);
-      return c.json({ success: true }, 200);
+      const { item, starred, starredAt } = c.req.valid("json");
+      if (starred) saveCatalogFavorites(c.var.user.id, [item], starredAt);
+      const original = starred ? undefined : removeCatalogFavorite(c.var.user.id, item);
+      return c.json({ success: true, starredAt: original }, 200);
     },
   )
   .get("/feedback", requireAuth, (c) =>
@@ -84,10 +100,9 @@ export default new Hono<AppEnv>()
   })
   .post("/feedback/artists", requireAuth, validate("json", artistPicks), (c) => {
     const userId = c.var.user.id;
-    setCatalogFavorites(
+    saveCatalogFavorites(
       userId,
       c.req.valid("json").artists.map((artist) => ({ ...artist, kind: "artist" })),
-      true,
     );
     requestUserDiscoveryRefresh(userId, { reason: "onboarding", delaySeconds: 0 });
     return c.json({ success: true }, 200);

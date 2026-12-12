@@ -5,6 +5,7 @@ import {
   Navigate,
   Outlet,
   Route,
+  useLocation,
   useOutletContext,
 } from "react-router";
 import { RouterProvider } from "react-router/dom";
@@ -71,6 +72,11 @@ const Welcome = lazy(() => import("./pages/Welcome"));
 const SearchResultsPage = eagerLazy(routeModules.search);
 const DiscoverPage = eagerLazy(routeModules.discover);
 const ShowsPage = eagerLazy(routeModules.shows);
+const FavoritesPage = eagerLazy(routeModules.favorites);
+function LegacyFavoritesRedirect() {
+  const { search, hash } = useLocation();
+  return <Navigate replace to={{ pathname: "/favorites", search, hash }} />;
+}
 const LibraryPage = eagerLazy(routeModules.library);
 const WrappedPage = eagerLazy(routeModules.wrapped);
 const FriendPage = eagerLazy(routeModules.friend);
@@ -434,6 +440,8 @@ const appRoutes = createRoutesFromElements(
         <Route path="/album/:ref" element={<AlbumPage />} />
         <Route path="/library/album/:ref" element={<LegacyAlbumRedirect />} />
         <Route path="/library/artist/:artistId" element={<LibraryPage />} />
+        <Route path="/favorites" element={<FavoritesPage />} />
+        <Route path="/library/favorites" element={<LegacyFavoritesRedirect />} />
         <Route path="/library/:section?" element={<LibraryPage />} />
         <Route
           path="/flows"

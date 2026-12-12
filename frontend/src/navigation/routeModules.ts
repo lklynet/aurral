@@ -38,6 +38,7 @@ export const routeModules = {
   search: trackLoad(() => import("../pages/SearchResultsPage")),
   discover: trackLoad(() => import("../pages/DiscoverPage")),
   shows: trackLoad(() => import("../pages/ShowsPage")),
+  favorites: trackLoad(() => import("../pages/FavoritesPage")),
   library: trackLoad(() => import("../pages/LibraryPage")),
   artist: trackLoad(() => import("../pages/ArtistDetails/ArtistDetailsPage")),
   artistReleases: trackLoad(() => import("../pages/ArtistDetails/ArtistReleaseListPage")),

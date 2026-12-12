@@ -23,35 +23,40 @@ export function useCatalogFavorites(enabled = true) {
   });
 }
 
-export function useCatalogFavorite(item: CatalogFavorite | null) {
+export function useCatalogFavoriteChange() {
   const toast = useToast();
-  const { data, isError, refetch } = useCatalogFavorites(Boolean(item));
-  const active = !!item && !!data?.keys.has(item.kind + ":" + catalogIdentity(item));
   const { mutate, isPending } = useMutation({
     mutationFn: async (json: InferRequestType<typeof api.$put>["json"]) => {
-      await parseResponse(api.$put({ json }));
+      const result = await parseResponse(api.$put({ json }));
       clearLibraryFavoritesCache();
       clearLibraryPageCache();
       void queryClient.invalidateQueries({ queryKey: queryKeys.libraryFavorites });
       void queryClient.invalidateQueries({
         queryKey: queryKeys.libraryViewPrefix,
-        refetchType: "none",
       });
       await queryClient.invalidateQueries({ queryKey: queryKeys.catalogFavorites });
+      return result.starredAt;
     },
     onError: () => toast.showError("Couldn’t update favorites. Try again."),
-    onSuccess: (_, change) => {
-      if (change.starred) return;
+    onSuccess: (starredAt, change) => {
+      if (change.starred || !starredAt) return;
       toast.addToast(
         {
           message: "Removed " + change.item.name + " from favorites",
-          action: { label: "Undo", onClick: () => mutate({ ...change, starred: true }) },
+          action: { label: "Undo", onClick: () => mutate({ ...change, starred: true, starredAt }) },
           duration: 8000,
         },
         "success",
       );
     },
   });
+  return { mutate, isPending };
+}
+
+export function useCatalogFavorite(item: CatalogFavorite | null) {
+  const { mutate, isPending } = useCatalogFavoriteChange();
+  const { data, isError, refetch } = useCatalogFavorites(Boolean(item));
+  const active = !!item && !!data?.keys.has(item.kind + ":" + catalogIdentity(item));
   const toggle = () => {
     if (!data && isError) {
       void refetch();

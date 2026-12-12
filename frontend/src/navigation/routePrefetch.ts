@@ -85,6 +85,7 @@ const ROUTES = [
       ];
     },
   },
+  { path: "/favorites", module: routeModules.favorites },
   { path: "/discover/news", module: routeModules.news },
   { path: "/discover/releases", module: routeModules.releases },
   {

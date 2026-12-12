@@ -108,19 +108,7 @@ export const scenarios: Scenario[] = [
   },
   {
     name: "favorites",
-    requests: () => [
-      "/api/discover/favorites",
-      ...(["artists", "albums", "tracks"] as const).map((kind) =>
-        library({
-          kind,
-          page: 1,
-          pageSize: 100,
-          sort: "favorited",
-          favorite: true,
-          ...(kind === "tracks" && { availableOnly: true }),
-        }),
-      ),
-    ],
+    requests: () => ["/api/library/favorites/page?type=all&page=1&pageSize=100&direction=asc"],
   },
   { name: "search", requests: () => ["/api/search/library?q=perf%20track%20001&limit=20"] },
   {

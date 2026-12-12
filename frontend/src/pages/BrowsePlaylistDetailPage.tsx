@@ -1,16 +1,13 @@
+import { SAVE_COPY, useBrowsePlaylistAdd } from "./useBrowsePlaylistAdd";
 import { CatalogFavoriteButton } from "../components/CatalogFavoriteButton";
 import { useMemo, useState } from "react";
 import type { AriaRole, ReactNode } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ListMusic, Plus } from "../components/icons";
-import { parseResponse } from "hono/client";
-import { discoveryClient } from "../utils/api/clients/discovery.ts";
 import { useAuth } from "../contexts/AuthContext";
-import { useToast } from "../contexts/ToastContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { asApiError, resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
-import { queryClient, queryKeys } from "../queryClient.ts";
 import { browsePlaylistQueryOptions } from "../queryOptions.ts";
 import { isBrowseProvider, type BrowseProvider } from "../../../lib/browsePlaylists.ts";
 import {
@@ -41,38 +38,6 @@ import { resolveAlbumPath, resolveArtistPath } from "../navigation/resolveLinks.
 import { useTrackSaveActions } from "../hooks/useTrackSaveActions";
 import { mapPreviewTracks, type PreviewTrack } from "./deezerPreviewTracks.ts";
 import { CuratorLink } from "./DiscoverPlaylistSection";
-
-const SAVE_COPY: Record<
-  BrowseProvider,
-  { add: string; open: string; added: (name: string) => string; unavailable: string }
-> = {
-  deezer: {
-    add: "Add synced playlist",
-    open: "Open synced playlist",
-    added: (name) => `Added ${name} to your playlists. It syncs with Deezer daily.`,
-    unavailable: "Deezer no longer has this playlist.",
-  },
-  discovery: {
-    add: "Add synced playlist",
-    open: "Open synced playlist",
-    added: (name) =>
-      `Added ${name} to your playlists. It syncs daily, and missing songs will download.`,
-    unavailable: "This playlist was replaced by a newer one.",
-  },
-  mix: {
-    add: "Add synced playlist",
-    open: "Open synced playlist",
-    added: (name) => `Added ${name} to your playlists. It syncs daily.`,
-    unavailable: "This mix was replaced by a newer one.",
-  },
-  community: {
-    add: "Add synced playlist",
-    open: "Open synced playlist",
-    added: (name) =>
-      `Added ${name} to your playlists. It syncs daily, and missing songs will download.`,
-    unavailable: "This playlist is no longer public.",
-  },
-};
 
 export default function BrowsePlaylistDetailPage() {
   const { provider, playlistId } = useParams();
@@ -419,49 +384,6 @@ function BrowsePlaylistLoadedContent({
       )}
     </CollectionPage>
   );
-}
-
-function useBrowsePlaylistAdd({
-  provider,
-  playlistId,
-  queryKey,
-  copy,
-}: {
-  provider: BrowseProvider;
-  playlistId: string;
-  queryKey: ReturnType<typeof browsePlaylistQueryOptions>["queryKey"];
-  copy: (typeof SAVE_COPY)[BrowseProvider];
-}) {
-  const { showSuccess, showError } = useToast();
-  const [adding, setAdding] = useState(false);
-  const [savedPlaylistId, setSavedPlaylistId] = useState<string | null>(null);
-
-  const handleAdd = async () => {
-    setAdding(true);
-    try {
-      const result = await parseResponse(
-        discoveryClient.playlists[":provider"][":playlistId"].library.$post({
-          param: { provider, playlistId: encodeURIComponent(playlistId) },
-        }),
-      );
-      setSavedPlaylistId(result.playlistId);
-      void queryClient.invalidateQueries({ queryKey });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.trendingPrefix });
-      showSuccess(
-        result.alreadyAdded
-          ? `${result.name} is already in your playlists`
-          : copy.added(result.name),
-      );
-    } catch (err) {
-      showError(
-        getApiErrorMessage(err, "Couldn't add this playlist. Nothing was added. Try again."),
-      );
-    } finally {
-      setAdding(false);
-    }
-  };
-
-  return { adding, savedPlaylistId, handleAdd };
 }
 
 function resolveShownPlaylist(
