@@ -404,7 +404,7 @@ test("an ID3v2.3 download upgrades through common tags without losing artwork, R
       artistMbid: [job.artistMbid],
       releaseGroupMbid: job.albumMbid,
     }),
-    ["title", "artistMbid", "releaseGroupMbid"],
+    ["title", "artistMbid", "releaseGroupMbid", "releaseMbid"],
   );
   const saved22 = await parseFile(v22Path);
   assert.ok(saved22.native["ID3v2.4"]);
@@ -525,6 +525,69 @@ test("clearing release tags removes them, and new release tags replace old ones 
     [common.barcode, common.catalogNumber, common.labels],
     [undefined, undefined, undefined],
   );
+});
+
+test("an ID3v2.3 download writes tags when zero padding or a second ID3 tag follows the tag", async () => {
+  const filePath = makeAudio("padded-or-chained.mp3", [
+    "-c:a",
+    "libmp3lame",
+    "-id3v2_version",
+    "0",
+  ]);
+  const audio = await readFile(filePath);
+  const textFrame = (id: string, text: string) => {
+    const body = Buffer.concat([Buffer.from([0]), Buffer.from(text, "latin1")]);
+    const header = Buffer.alloc(10);
+    header.write(id);
+    header.writeUInt32BE(body.length, 4);
+    return Buffer.concat([header, body]);
+  };
+  const tag = (major: number, frames: Buffer[]) => {
+    const body = Buffer.concat(frames);
+    const header = Buffer.from([73, 68, 51, major, 0, 0, 0, 0, 0, 0]);
+    header[6] = (body.length >>> 21) & 127;
+    header[7] = (body.length >>> 14) & 127;
+    header[8] = (body.length >>> 7) & 127;
+    header[9] = body.length & 127;
+    return Buffer.concat([header, body]);
+  };
+  const v23 = tag(3, [
+    textFrame("TIT2", "Uploader title"),
+    textFrame("TXXX", "CUSTOM_V23\0Keep the v2.3 tag"),
+  ]);
+  const v24 = tag(4, [
+    textFrame("TIT2", "Uploader second title"),
+    textFrame("TXXX", "CUSTOM_V24\0Keep the v2.4 tag"),
+  ]);
+  const variants = [
+    ["padded", Buffer.concat([v23, Buffer.alloc(1024), audio])],
+    ["chained", Buffer.concat([v23, v24, audio])],
+  ] as const;
+
+  for (const [name, bytes] of variants) {
+    const pathToTag = path.join(tempDir, `${name}.mp3`);
+    await writeFile(pathToTag, bytes);
+
+    await writeAudioMetadata(pathToTag, job);
+
+    const after = await parseFile(pathToTag);
+    assert.ok(after.native["ID3v2.4"], name);
+    assert.equal(after.common.title, job.trackName, name);
+    assert.equal(after.common.artist, job.artistName, name);
+    assert.deepEqual((await readFile(pathToTag)).subarray(-audio.length), audio, name);
+    assert.deepEqual(
+      after.native["ID3v2.4"]
+        ?.map((entry) =>
+          entry.id.startsWith("TXXX:CUSTOM_") ? `${entry.id}=${String(entry.value)}` : "",
+        )
+        .filter(Boolean)
+        .sort(),
+      name === "chained"
+        ? ["TXXX:CUSTOM_V23=Keep the v2.3 tag", "TXXX:CUSTOM_V24=Keep the v2.4 tag"]
+        : ["TXXX:CUSTOM_V23=Keep the v2.3 tag"],
+      name,
+    );
+  }
 });
 
 test("tagging a FLAC file with a leading ID3v2.3 header writes Vorbis tags instead of failing with replaceId3", async () => {
