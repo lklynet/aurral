@@ -268,10 +268,12 @@ function mainGenres(artistIds: number[]) {
          WHERE album.artist_id IN (${placeholders(artistIds)})
        ),
        direct_genres AS MATERIALIZED (
+         -- CROSS JOIN keeps artist_tracks outer so SQLite searches the much larger
+         -- tag table for each track instead of scanning it once per tag row.
          SELECT DISTINCT own.artistId, own.trackId, genres.genre_key AS genre
          FROM artist_tracks AS own
-         JOIN library_entity_genres AS genres
-           ON genres.entity_kind = 'tracks' AND genres.entity_id = own.trackId
+         CROSS JOIN library_entity_genres AS genres
+         WHERE genres.entity_kind = 'tracks' AND genres.entity_id = own.trackId
        ),
        untagged_tracks AS MATERIALIZED (
          SELECT own.artistId, own.albumId, own.trackId
