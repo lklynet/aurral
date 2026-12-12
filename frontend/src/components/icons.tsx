@@ -75,7 +75,6 @@ export const GripVertical = createIcon(icons.DotsGrid);
 export const Headphones = createIcon(icons.Headphones01);
 export const Heart = createIcon(icons.Heart);
 export const ImagePlus = createIcon(icons.ImagePlus);
-export const Inbox = createIcon(icons.Inbox01);
 export const Info = createIcon(icons.InfoCircle);
 export const Laptop = createIcon(icons.Laptop01);
 export const LayoutBottom = createIcon(icons.LayoutBottom);
@@ -100,7 +99,6 @@ export const MoreHorizontal = createIcon(icons.DotsHorizontal);
 export const MoreVertical = createIcon(icons.DotsVertical);
 export const Music = createIcon(icons.MusicNote01);
 export const Music2 = createIcon(icons.MusicNote02);
-export const Newspaper = createIcon(icons.Rss01);
 export const Pencil = createIcon(icons.Edit03);
 export function Play(props: IconProps) {
   return <icons.Play strokeWidth={1.5} fill="currentColor" {...props} />;

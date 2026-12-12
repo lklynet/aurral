@@ -123,11 +123,11 @@ test("a route counts as ready only after its page code has loaded", async (t) =>
   const { prefetchRoute } = await setup(t, () => ({ body: {} }));
   const { isRouteModuleLoaded } = await import("../../frontend/src/navigation/routePrefetch.ts");
 
-  assert.equal(isRouteModuleLoaded("/discover/news"), false);
-  await prefetchRoute("/discover/news");
-  assert.equal(isRouteModuleLoaded("/discover/news"), true);
+  assert.equal(isRouteModuleLoaded("/discover/trending"), false);
+  await prefetchRoute("/discover/trending");
+  assert.equal(isRouteModuleLoaded("/discover/trending"), true);
   assert.equal(isRouteModuleLoaded("/search"), false);
-  assert.equal(isRouteModuleLoaded("https://example.com/discover/news"), false);
+  assert.equal(isRouteModuleLoaded("https://example.com/discover/trending"), false);
 });
 
 test("an artist's library tracks prefetch filters by artist and matches the page query", async (t) => {

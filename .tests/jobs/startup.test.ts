@@ -70,7 +70,6 @@ test("startup only queues bootstrap work once", () => {
     "discovery-bootstrap",
     "library-index-bootstrap",
     "release-metadata-refresh",
-    "news-refresh",
     "trending-charts-refresh",
     "qbittorrent-cleanup",
     "ytdlp-update",

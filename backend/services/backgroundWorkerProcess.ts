@@ -132,7 +132,7 @@ async function handleWorkerCommand(
       ? await executeMediaWorkerCommand(method, args)
       : await executeDownloadOwnerCommand(method, args);
     if (!process.connected) return;
-    if (!isMediaWorker) sendToSupervisor({ type: "cache-invalidate", cache: "playlists" });
+    if (!isMediaWorker) sendToSupervisor({ type: "playlists-changed" });
     sendToSupervisor({ type: "download-owner-response", requestId, result });
   } catch (error) {
     reportWorkerCommandFailure(requestId, method, error);

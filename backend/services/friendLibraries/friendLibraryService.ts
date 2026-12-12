@@ -7,7 +7,6 @@ import type {
   LibraryArtistsRow,
   LibraryTracksRow,
 } from "../../db/rows.ts";
-import { dbOps, userOps } from "../../db/helpers/index.ts";
 import { activeConnectOrigin } from "../connect/connectClient.ts";
 import { friendLists, handleOf } from "../hubFriends.ts";
 import { hubLinksEnabled } from "../hubLink.ts";
@@ -100,16 +99,6 @@ const peerManifestSchema = v.object({
   ),
 });
 
-const OFFER_NOTICE_PREFIX = "library-share:";
-
-const forgetOfferNotice = db.prepare<[string]>(
-  "DELETE FROM inbox_items WHERE kind = 'friend' AND source_key = ?",
-);
-const forgetStaleOfferNotices = db.prepare<[string]>(
-  `DELETE FROM inbox_items
-   WHERE kind = 'friend' AND source_key LIKE 'library-share:%'
-     AND source_key NOT IN (SELECT value FROM json_each(?))`,
-);
 const existingFriendPathsStmt = db
   .prepare<[string], string>(
     "SELECT path FROM library_media_files WHERE source = 'friend' AND friend_library_id = ?",
@@ -240,43 +229,10 @@ function reconcileLocalGrants(
   if (changed) void syncShareListener();
 }
 
-function syncPendingOfferInboxNotices(
-  incoming: { id: string; handle: string; acceptedAt: number | null; createdAt: number }[],
-) {
-  const pending = incoming.filter((item) => item.acceptedAt === null);
-  const keys = pending.map((item) => `${OFFER_NOTICE_PREFIX}${item.id}`);
-  const admins = userOps
-    .getAllUsers()
-    .filter((user) => user.role === "admin" && user.status === "active");
-
-  db.transaction(() => {
-    forgetStaleOfferNotices.run(JSON.stringify(keys));
-    for (const admin of admins) {
-      for (const offer of pending) {
-        dbOps.upsertInboxItem({
-          userId: admin.id,
-          kind: "friend",
-          sourceKey: `${OFFER_NOTICE_PREFIX}${offer.id}`,
-          title: `@${offer.handle}`,
-          subtitle: "Shared their library with you",
-          href: "?settings=library",
-          metadata: {
-            handle: offer.handle,
-            grantId: offer.id,
-            libraryShare: true,
-            at: offer.createdAt,
-          },
-        });
-      }
-    }
-  })();
-}
-
 function disconnectLocalFriendLibrary(grantId: string) {
   clearPeerTokenCache(grantId);
   purgeFriendLibraryMedia(grantId);
   deleteConnectedFriendLibrary(grantId);
-  forgetOfferNotice.run(`${OFFER_NOTICE_PREFIX}${grantId}`);
   refreshFriendLibraryIndexes();
   notifyFriendLibrariesUpdated();
 }
@@ -364,7 +320,6 @@ export async function getFriendLibrariesOverview(_userId?: number) {
   }
 
   reconcileLocalGrants(hubData.outgoing);
-  syncPendingOfferInboxNotices(hubData.incoming);
 
   const incomingById = new Map(hubData.incoming.map((item) => [item.id, item]));
   for (const row of connectedLocal) {
@@ -458,7 +413,6 @@ export async function acceptFriendLibraryOffer(_userId: number, grantId: string)
     serverName: parsed.output.serverName,
     tunnelUrl: parsed.output.tunnelUrl,
   });
-  forgetOfferNotice.run(`${OFFER_NOTICE_PREFIX}${grantId}`);
   void syncConnectedFriendLibrary(parsed.output.id, link.user_id);
   return getConnectedFriendLibrary(parsed.output.id);
 }
@@ -474,8 +428,6 @@ export async function removeFriendLibraryShare(_userId: number, grantId: string)
   deleteLocalFriendGrant(grantId);
   if (getConnectedFriendLibrary(grantId)) {
     disconnectLocalFriendLibrary(grantId);
-  } else {
-    forgetOfferNotice.run(`${OFFER_NOTICE_PREFIX}${grantId}`);
   }
   await syncShareListener();
 }
@@ -1019,7 +971,6 @@ export async function syncAllFriendLibraries() {
     const hubData = await fetchHubFriendLibraries(link);
     if (!isSameActiveHubLink(link)) return;
     reconcileLocalGrants(hubData.outgoing);
-    syncPendingOfferInboxNotices(hubData.incoming);
 
     const incomingById = new Map(hubData.incoming.map((item) => [item.id, item]));
     for (const connected of listConnectedFriendLibraries()) {

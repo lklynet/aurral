@@ -53,7 +53,6 @@ export const routeModules = {
   discoverPlaylists: trackLoad(() => import("../pages/DiscoverPlaylistsPage")),
   discoverPlaylistCategory: trackLoad(() => import("../pages/DiscoverPlaylistCategoryPage")),
   browsePlaylist: trackLoad(() => import("../pages/BrowsePlaylistDetailPage")),
-  news: trackLoad(() => import("../pages/NewsPage")),
   releases: trackLoad(() => import("../pages/ReleasesPage")),
   trending: trackLoad(() => import("../pages/TrendingPage")),
   trendingGenre: trackLoad(() => import("../pages/TrendingGenrePage")),

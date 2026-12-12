@@ -29,7 +29,6 @@ import {
   User,
   LogOut,
   ChevronLeft,
-  Inbox,
   Search,
 } from "./icons";
 import Sidebar from "./Sidebar";
@@ -62,7 +61,6 @@ const PLAYER_MINIMIZED_KEY = "playerMinimized";
 const SettingsModal = lazy(() => import("../pages/Settings/SettingsModal"));
 const GlobalPlayerBar = lazy(() => import("./GlobalPlayerBar"));
 const GlobalSearch = lazy(() => import("./GlobalSearch"));
-const InboxMenu = lazy(() => import("./InboxMenu"));
 
 const GlobalSearchPlaceholder = () => (
   <div className="global-search" aria-hidden="true">
@@ -85,14 +83,6 @@ const GlobalSearchPlaceholder = () => (
         </div>
       </div>
     </div>
-  </div>
-);
-
-const InboxMenuPlaceholder = () => (
-  <div className="app-inbox-menu" aria-hidden="true">
-    <span className="app-header-link app-inbox-menu__trigger">
-      <Inbox aria-hidden="true" />
-    </span>
   </div>
 );
 
@@ -119,37 +109,11 @@ function isEditableKeyboardTarget(target: EventTarget | null) {
   );
 }
 
-function hasInboxAccount(
-  inboxEnabled: boolean | undefined,
-  userId: string | number | null | undefined,
-) {
-  if (inboxEnabled === false || userId == null) return false;
-  const numeric = Number(userId);
-  return Number.isInteger(numeric) && numeric > 0;
-}
-
-function LayoutInboxControl({
-  afterPaint,
-  showInboxPlaceholder,
-}: {
-  afterPaint: boolean;
-  showInboxPlaceholder: boolean;
-}) {
-  const placeholder = showInboxPlaceholder ? <InboxMenuPlaceholder /> : null;
-  if (!afterPaint) return placeholder;
-  return (
-    <Suspense fallback={placeholder}>
-      <InboxMenu />
-    </Suspense>
-  );
-}
-
 function LayoutTopbar({
   hasSectionRoot,
   sectionNav,
   sidebarMode,
   afterPaint,
-  showInboxPlaceholder,
   headerActions,
   onMobileBack,
 }: {
@@ -157,7 +121,6 @@ function LayoutTopbar({
   sectionNav: ReturnType<typeof useSectionNav>;
   sidebarMode: "icons" | "full";
   afterPaint: boolean;
-  showInboxPlaceholder: boolean;
   headerActions: ReactNode;
   onMobileBack: () => void;
 }) {
@@ -204,7 +167,6 @@ function LayoutTopbar({
       )}
 
       <div className="app-header-actions">
-        <LayoutInboxControl afterPaint={afterPaint} showInboxPlaceholder={showInboxPlaceholder} />
         <UserProfileMenu />
         {headerActions}
       </div>
@@ -944,7 +906,7 @@ function Layout({ children, headerActions }: LayoutProps) {
       if (isPlaylistsPath(location.pathname)) return path === "/library/playlists";
       if (sectionNav?.id === "favorites") return path === "/favorites";
       if (path === "/") {
-        return isDiscoverSectionActive || location.pathname === "/discover/news";
+        return isDiscoverSectionActive;
       }
       if (path.startsWith("/shows")) {
         return location.pathname.startsWith("/shows");
@@ -1022,7 +984,6 @@ function Layout({ children, headerActions }: LayoutProps) {
     activeChip?.scrollIntoView({ block: "nearest", inline: "center" });
   }, [location.pathname, location.search, sectionRoot?.id]);
 
-  const showInboxPlaceholder = hasInboxAccount(bootstrap?.inboxEnabled, user?.id);
   const { contentClass, mainClass } = buildLayoutClassNames(
     sidebar.sidebarMode,
     isPlayerActive,
@@ -1061,7 +1022,6 @@ function Layout({ children, headerActions }: LayoutProps) {
           sectionNav={sectionNav}
           sidebarMode={sidebar.sidebarMode}
           afterPaint={afterPaint}
-          showInboxPlaceholder={showInboxPlaceholder}
           headerActions={headerActions}
           onMobileBack={handleMobileBack}
         />

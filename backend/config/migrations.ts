@@ -1431,6 +1431,18 @@ const favoriteOnboardingPicks: Migration = (db) => {
   }
 };
 
+const retireNewsAndInbox: Migration = (db) =>
+  db.exec(`
+    UPDATE settings SET value = json_remove(value, '$.news')
+    WHERE key = 'integrations' AND json_valid(value) AND json_type(value, '$.news') IS NOT NULL;
+    DELETE FROM settings WHERE key IN ('inbox', 'news:refreshState') OR key GLOB 'inboxRefresh:*';
+    DELETE FROM job_schedules WHERE kind IN ('news-refresh', 'inbox-refresh');
+    DELETE FROM job_locks WHERE name GLOB 'inbox-refresh:*';
+    DELETE FROM jobs WHERE kind IN ('news-refresh', 'inbox-refresh');
+    DROP TABLE IF EXISTS news_articles;
+    DROP TABLE IF EXISTS inbox_items;
+  `);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1491,6 +1503,7 @@ export const migrations: Migration[] = [
   indexLibraryUpdatedAt,
   storeLibraryScanReads,
   favoriteOnboardingPicks,
+  retireNewsAndInbox,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

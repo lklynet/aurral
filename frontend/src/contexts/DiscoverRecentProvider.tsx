@@ -44,7 +44,6 @@ function isDiscoverHomePath(pathname: string) {
 
 function isDiscoverBrowsePath(pathname: string) {
   if (!pathname) return false;
-  if (pathname === "/discover/news" || pathname.startsWith("/discover/news/")) return false;
   if (pathname.startsWith("/artist/")) return true;
   if (pathname.startsWith("/discover/")) return true;
   if (pathname === "/search") return true;

@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import * as v from "valibot";
-import { dbOps } from "../../db/helpers/index.ts";
+import { isPublicUrl } from "../../../lib/publicUrl.ts";
 import type { RequestUser } from "../../middleware/requestUser.ts";
 import { logger } from "../logger.ts";
 import { websocketService } from "../websocketService.ts";
@@ -44,8 +44,24 @@ const TEST_TIMEOUT_MS = 30_000;
 const MAX_TEXT_SETTING = 2000;
 export { DEFAULT_PLUGIN_PRIORITY };
 
-export const messageResult = v.nullish(
-  v.looseObject({ message: v.optional(v.pipe(v.string(), v.maxLength(500))) }),
+const message = v.optional(v.pipe(v.string(), v.maxLength(500)));
+export const messageResult = v.nullish(v.looseObject({ message }));
+const link = v.object({
+  title: v.pipe(v.string(), v.trim(), v.nonEmpty(), v.maxLength(300)),
+  url: v.pipe(
+    v.string(),
+    v.maxLength(2048),
+    v.check((value) => {
+      if (!isPublicUrl(value)) return false;
+      const url = new URL(value);
+      return !url.username && !url.password;
+    }),
+  ),
+  subtitle: v.optional(v.pipe(v.string(), v.maxLength(100))),
+  timestamp: v.optional(v.pipe(v.number(), v.safeInteger())),
+});
+export const actionResult = v.nullish(
+  v.object({ message, links: v.optional(v.pipe(v.array(link), v.maxLength(20))) }),
 );
 
 export class PluginRequestError extends Error {
@@ -204,7 +220,6 @@ export async function removePlugin(id: string) {
   await fs.rm(pluginFolder(id), { recursive: true, force: true });
   await fs.rm(pluginDataFolder(id), { recursive: true, force: true });
   forgetPlugin(id);
-  dbOps.deleteInboxItemsBySourcePrefix("pluginUpdate", `${id}:`);
   logger.info(`plugin:${id}`, "Plugin removed");
 }
 
@@ -256,10 +271,10 @@ async function invokeAction(
     const result = await callPlugin(
       plugin,
       { path: `actions.${action.id}`, input },
-      messageResult,
+      actionResult,
       timeoutMs,
     );
-    return result?.message?.trim() || `${action.label} finished`;
+    return { message: result?.message?.trim() || `${action.label} finished`, links: result?.links };
   } catch (error) {
     if (!(error instanceof PluginError)) throw error;
     throw new PluginRequestError(502, `${plugin.manifest.name}: ${error.message}`);
@@ -289,10 +304,13 @@ export async function runPluginAction(
     user: { id: user.id, username: user.username, role: user.role },
     ...context,
   };
-  if (!action.background)
-    return { message: await invokeAction(plugin, action, input, ACTION_TIMEOUT_MS) };
+  if (!action.background) {
+    const { message, links } = await invokeAction(plugin, action, input, ACTION_TIMEOUT_MS);
+    if (links?.length) return { message, links, artistMbid: context.artist?.mbid };
+    return { message };
+  }
   invokeAction(plugin, action, input, BACKGROUND_ACTION_TIMEOUT_MS).then(
-    (message) => finishBackgroundAction(user, true, message),
+    ({ message }) => finishBackgroundAction(user, true, message),
     (error: unknown) =>
       finishBackgroundAction(
         user,

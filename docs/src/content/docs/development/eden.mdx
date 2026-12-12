@@ -69,7 +69,7 @@ A service that needs another brings it along. `lidarr` starts `nzbget`, `prowlar
 
 - Tidarr and deemix, which download from paid accounts.
 - Plex and Google sign-in, which need accounts with those companies.
-- News feeds and images. Aurral fetches these straight from the real sites, past the proxy, so cover art and artist photos for music outside the Library load from the internet.
+- Cover art and artist photos for music outside the Library load directly from the internet.
 - Playing videos. Eden finds a video for every track, but the browser loads its still and player from YouTube, which has no video with that ID.
 
 `pnpm eden status` prints this list. It comes from `eden/coverage.ts`, which has an entry for every integration Aurral has settings for. A new integration fails the typecheck there until it gets a service or a reason.

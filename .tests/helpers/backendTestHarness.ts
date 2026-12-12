@@ -34,8 +34,6 @@ const RESET_TABLES = [
   "friend_library_downloads",
   "friend_library_grants",
   "connected_friend_libraries",
-  "inbox_items",
-  "news_articles",
   "trending_chart_days",
   "trending_charts",
   "users",

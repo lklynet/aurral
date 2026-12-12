@@ -106,8 +106,8 @@ test("a failed job leaves the task status once the same task succeeds", async ()
   const startup = { kind: "flow-startup-check" };
   finish(startup, "failed", now - 20 * 60 * 1000);
   finish(startup, "done", now - 10 * 60 * 1000);
-  const stillFailing = finish({ kind: "inbox-refresh", userId: 1 }, "failed", now - 5 * 60 * 1000);
-  finish({ kind: "inbox-refresh", userId: 2 }, "done", now - 60 * 1000);
+  const stillFailing = finish({ kind: "wrapped-build", userId: 1 }, "failed", now - 5 * 60 * 1000);
+  finish({ kind: "wrapped-build", userId: 2 }, "done", now - 60 * 1000);
 
   const status = await getTaskStatus(now);
 

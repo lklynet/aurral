@@ -97,10 +97,6 @@ export function queueHubTokenRevoke(origin: string, token: string) {
   );
 }
 
-const forgetFriendNotices = db.prepare<[number]>(
-  "DELETE FROM inbox_items WHERE user_id = ? AND kind = 'friend'",
-);
-
 function finishFriendLibraryLinkCleanup(cleanup: {
   grantsRemoved: number;
   mediaHidden: number;
@@ -125,7 +121,6 @@ const markLinkBrokenTx = db.transaction((userId: number) => {
   db.prepare<[number]>("UPDATE hub_links SET broken = 1 WHERE user_id = ?").run(userId);
   db.prepare<[number]>("DELETE FROM hub_publications WHERE user_id = ?").run(userId);
   db.prepare<[number]>("DELETE FROM hub_friend_tracks WHERE user_id = ?").run(userId);
-  forgetFriendNotices.run(userId);
   if (!wasOwner && serverFriendHubOwnerUserId() !== null) {
     return { grantsRemoved: 0, mediaHidden: 0, librariesMarkedOffline: 0 };
   }
@@ -164,7 +159,6 @@ const forgetHubLinkTx = db.transaction((userId: number, options?: { force?: bool
   const wasOwner = serverFriendHubOwnerUserId() === userId;
   queueHubTokenRevoke(link.origin, link.token);
   deleteLink.run(userId);
-  forgetFriendNotices.run(userId);
   if (!wasOwner && serverFriendHubOwnerUserId() !== null) {
     return { grantsRemoved: 0, mediaHidden: 0, librariesMarkedOffline: 0 };
   }

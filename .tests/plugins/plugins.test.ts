@@ -431,7 +431,7 @@ test("a turned-off capability is hidden and refused while the rest of the plugin
   assert.equal((await actionsFor(owner)).length, 2);
 });
 
-test("album and track actions get the Library's album and tracks", async (t) => {
+test("Library actions receive their targets and can return safe links", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "aurral-plugin-library-"));
   t.onTestFinished(() => rm(root, { recursive: true, force: true }));
   for (const [index, title] of ["Night Drive", "Morning Run"].entries())
@@ -452,11 +452,15 @@ test("album and track actions get the Library's album and tracks", async (t) => 
     "tags",
     {
       actions: [
+        { id: "links", label: "Links", target: "artist" },
+        { id: "unsafe", label: "Unsafe", target: "artist" },
         { id: "album", label: "Album", target: "album" },
         { id: "tracks", label: "Tracks", target: "track" },
       ],
     },
     `export default { actions: {
+      links: ({ artist }) => ({ message: artist.name, links: [{ title: artist.albums[0].title, url: "https://example.org/", subtitle: "Label", timestamp: 1234 }] }),
+      unsafe: () => ({ links: [{ title: "Click", url: "javascript:alert(1)" }] }),
       album: ({ album }) => ({ message: album.artist + " / " + album.title + ": " + album.tracks.map((track) => track.trackNumber + " " + track.title).join(", ") }),
       tracks: ({ tracks }) => ({ message: tracks.map((track) => track.title + " @ " + track.album + " " + (track.path !== null)).sort().join(", ") }),
     } };`,
@@ -472,6 +476,14 @@ test("album and track actions get the Library's album and tracks", async (t) => 
     message: "Morning Run @ Lowlands true, Night Drive @ Lowlands true",
   });
   assert.equal((await runOn("album", { albumId: "missing" })).status, 404);
+  const artistId = album.artistId;
+  const linked = await runOn("links", { artistId });
+  assert.deepEqual(await linked.json(), {
+    message: "Glass Coast",
+    artistMbid: library.artists.find((artist) => artist.id === artistId)?.mbid ?? null,
+    links: [{ title: "Lowlands", url: "https://example.org/", subtitle: "Label", timestamp: 1234 }],
+  });
+  assert.equal((await runOn("unsafe", { artistId })).status, 502);
 });
 
 test("a background action answers right away and reports its result to the user who ran it", async () => {

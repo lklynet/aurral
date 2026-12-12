@@ -48,12 +48,7 @@ export const releaseMetadataQueue = systemQueue("release-metadata-refresh", {
 export const maintenanceTaskQueue = systemQueue("system-task-maintenance", {
   timeoutMs: 15 * MINUTE,
   label: "Background maintenance",
-  description: "Runs cleanup, news and chart refreshes, and playlist schedule checks.",
-});
-export const inboxTaskQueue = systemQueue("system-task-inbox", {
-  timeoutMs: 15 * MINUTE,
-  label: "Inbox refreshes",
-  description: "Refreshes the Inbox.",
+  description: "Runs cleanup, chart refreshes, and playlist schedule checks.",
 });
 export const playbackTaskQueue = systemQueue("playback", {
   timeoutMs: 2 * HOUR,

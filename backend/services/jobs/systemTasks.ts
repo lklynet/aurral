@@ -6,7 +6,6 @@ import type { libraryManager } from "../libraryManager.ts";
 import { acquireReleaseMetadataLease } from "../releaseMetadataLease.ts";
 import type { EnqueueOptions, Queue } from "./queue.ts";
 import {
-  inboxTaskQueue,
   maintenanceTaskQueue,
   playbackTaskQueue,
   releaseMetadataQueue,
@@ -26,7 +25,7 @@ type RunContext = {
   signal?: AbortSignal;
   lease?: ReleaseMetadataLease;
 };
-type QueueKey = "system" | "playback" | "maintenance" | "inbox" | "releaseMetadata";
+type QueueKey = "system" | "playback" | "maintenance" | "releaseMetadata";
 
 interface SystemTaskDefinition {
   queue: QueueKey;
@@ -34,7 +33,6 @@ interface SystemTaskDefinition {
   description?: string;
   schedule?: { everyMs: number; priority?: number };
   startup?: { delayMs: number; priority: number };
-  invalidates?: "news";
   interruptible?: true;
   prepare?: (context: {
     signal: AbortSignal;
@@ -141,16 +139,6 @@ const SYSTEM_TASKS = {
       const { websocketService } = await import("../websocketService.ts");
       websocketService.broadcast("library", { type: "release_metadata_refreshed" });
       return result;
-    },
-  },
-  "news-refresh": {
-    queue: "maintenance",
-    schedule: { everyMs: 15 * MINUTE },
-    startup: { delayMs: 20_000, priority: -5 },
-    invalidates: "news",
-    async run() {
-      const { refreshNewsFeeds } = await import("../newsService.ts");
-      await refreshNewsFeeds();
     },
   },
   "trending-charts-refresh": {
@@ -260,30 +248,6 @@ const SYSTEM_TASKS = {
       const { enqueueUserDiscoveryRefreshes } = await import("../discovery/userRefreshRequests.ts");
       await enqueueDiscoveryRefreshIfNeeded({ reason: "interval" });
       enqueueUserDiscoveryRefreshes("scheduled");
-    },
-  },
-  "inbox-refresh": {
-    queue: "inbox",
-    label: "Inbox refresh",
-    description: "Refreshes release, show, news, and discovery updates.",
-    schedule: { everyMs: 24 * HOUR },
-    async run(payload, { job }) {
-      const { enqueueInboxRefreshForAllUsers, refreshInboxForUser } =
-        await import("../inboxService.ts");
-      const userId = Number(payload.userId);
-      if (Number.isInteger(userId) && userId > 0) {
-        await refreshInboxForUser(userId, {
-          force: true,
-          throwOnFailure: true,
-          jobId: job?.id || (typeof payload.jobId === "number" ? payload.jobId : null) || null,
-          zipCode: stringOrNull(payload.zipCode) || "",
-          ipAddress: stringOrNull(payload.ipAddress) || "",
-        });
-      } else {
-        await enqueueInboxRefreshForAllUsers({
-          reason: stringOrNull(payload.reason) || "scheduled",
-        });
-      }
     },
   },
   "update-check": {
@@ -501,7 +465,6 @@ const QUEUES: Record<QueueKey, Queue<SystemTask>> = {
   system: systemTaskQueue,
   playback: playbackTaskQueue,
   maintenance: maintenanceTaskQueue,
-  inbox: inboxTaskQueue,
   releaseMetadata: releaseMetadataQueue,
 };
 

@@ -39,7 +39,11 @@ import { useDiscoveryStatus } from "./hooks/useDiscoveryStatus";
 import { useWebSocketChannel } from "./hooks/useWebSocket";
 import { refetchActiveDownloads } from "./hooks/useActiveDownloads.ts";
 import { handleScanMessage } from "./utils/libraryScanRefresh.ts";
-import { usePluginActionResults } from "./hooks/usePluginActions.ts";
+import {
+  PluginLinksContext,
+  type PluginLinks,
+  usePluginActionResults,
+} from "./hooks/usePluginActions.ts";
 import { buildActivityPath, DEFAULT_ACTIVITY_VIEW } from "./navigation/activityNavConfig";
 import { routeModules, type TrackedModule } from "./navigation/routeModules.ts";
 import { LegacyRecommendationsRedirect } from "./navigation/discoverRoute";
@@ -104,7 +108,6 @@ const DiscoverPlaylistCategoryPage = eagerLazy(routeModules.discoverPlaylistCate
 const TrendingPage = eagerLazy(routeModules.trending);
 const TrendingGenrePage = eagerLazy(routeModules.trendingGenre);
 const BrowsePlaylistDetailPage = eagerLazy(routeModules.browsePlaylist);
-const NewsPage = eagerLazy(routeModules.news);
 const ReleasesPage = eagerLazy(routeModules.releases);
 const ResolveLinkPage = eagerLazy(routeModules.resolveLink);
 const ShareImportPage = eagerLazy(routeModules.shareImport);
@@ -317,7 +320,10 @@ function ProtectedLayoutBanners({
   );
 }
 
+const PluginLinksDialog = lazy(() => import("./components/PluginLinksDialog"));
+
 function ProtectedLayout() {
+  const [links, setLinks] = useState<PluginLinks | null>(null);
   useLanternPreview();
   usePluginActionResults();
   const afterPaint = useAfterPaint();
@@ -326,54 +332,61 @@ function ProtectedLayout() {
   const { user, bootstrap } = useAuth();
 
   return (
-    <DiscoverRecentProvider>
-      <PlaylistBulkActionsProvider>
-        <Layout
-          headerActions={
-            afterPaint ? (
-              <Suspense fallback={null}>
-                <UpdateIndicator visible={!user || user.role === "admin"} />
-              </Suspense>
-            ) : null
-          }
-        >
-          <ProtectedLayoutBanners
-            afterPaint={afterPaint}
-            wrappedSeason={Boolean(wrappedSeason)}
-            lidarrConversion={Boolean(bootstrap?.lidarrConversion)}
-          />
-          {healthIssue === "degraded" && (
-            <div className="app-status-banner app-status-banner--warning">
-              <AlertTriangle className="app-status-banner__icon app-status-banner__icon--warning" />
-              <p className="app-status-banner__text app-status-banner__text--warning">
-                Aurral is responding slowly. Try again in a minute.
-              </p>
-            </div>
-          )}
+    <PluginLinksContext value={setLinks}>
+      <DiscoverRecentProvider>
+        <PlaylistBulkActionsProvider>
+          <Layout
+            headerActions={
+              afterPaint ? (
+                <Suspense fallback={null}>
+                  <UpdateIndicator visible={!user || user.role === "admin"} />
+                </Suspense>
+              ) : null
+            }
+          >
+            <ProtectedLayoutBanners
+              afterPaint={afterPaint}
+              wrappedSeason={Boolean(wrappedSeason)}
+              lidarrConversion={Boolean(bootstrap?.lidarrConversion)}
+            />
+            {healthIssue === "degraded" && (
+              <div className="app-status-banner app-status-banner--warning">
+                <AlertTriangle className="app-status-banner__icon app-status-banner__icon--warning" />
+                <p className="app-status-banner__text app-status-banner__text--warning">
+                  Aurral is responding slowly. Try again in a minute.
+                </p>
+              </div>
+            )}
 
-          {healthIssue === "backend" && isHealthy === false && (
-            <div className="app-status-banner app-status-banner--error">
-              <XCircle className="app-status-banner__icon app-status-banner__icon--error" />
-              <p className="app-status-banner__text app-status-banner__text--error">
-                Cannot reach Aurral. Check the server connection.
-              </p>
-            </div>
-          )}
+            {healthIssue === "backend" && isHealthy === false && (
+              <div className="app-status-banner app-status-banner--error">
+                <XCircle className="app-status-banner__icon app-status-banner__icon--error" />
+                <p className="app-status-banner__text app-status-banner__text--error">
+                  Cannot reach Aurral. Check the server connection.
+                </p>
+              </div>
+            )}
 
-          {isHealthy && !rootFolderConfigured && (
-            <div className="app-status-banner app-status-banner--warning">
-              <AlertTriangle className="app-status-banner__icon app-status-banner__icon--warning" />
-              <p className="app-status-banner__text app-status-banner__text--warning">
-                Choose a Library folder in Settings → Library.
-              </p>
-            </div>
-          )}
-          <Suspense fallback={<PageLoader />}>
-            <Outlet />
-          </Suspense>
-        </Layout>
-      </PlaylistBulkActionsProvider>
-    </DiscoverRecentProvider>
+            {isHealthy && !rootFolderConfigured && (
+              <div className="app-status-banner app-status-banner--warning">
+                <AlertTriangle className="app-status-banner__icon app-status-banner__icon--warning" />
+                <p className="app-status-banner__text app-status-banner__text--warning">
+                  Choose a Library folder in Settings → Library.
+                </p>
+              </div>
+            )}
+            <Suspense fallback={<PageLoader />}>
+              <Outlet />
+            </Suspense>
+          </Layout>
+        </PlaylistBulkActionsProvider>
+      </DiscoverRecentProvider>
+      {links && (
+        <Suspense fallback={null}>
+          <PluginLinksDialog result={links} onClose={() => setLinks(null)} />
+        </Suspense>
+      )}
+    </PluginLinksContext>
   );
 }
 
@@ -416,7 +429,6 @@ const appRoutes = createRoutesFromElements(
         />
         <Route path="/discover/playlists" element={<DiscoverPlaylistsPage />} />
         <Route path="/discover/playlists/:categoryId" element={<DiscoverPlaylistCategoryPage />} />
-        <Route path="/discover/news" element={<NewsPage />} />
         <Route path="/discover/releases" element={<ReleasesPage />} />
         <Route path="/discover/recommended/:view?" element={<LegacyRecommendationsRedirect />} />
         <Route path="/discover/trending" element={<TrendingPage />} />

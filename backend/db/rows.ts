@@ -251,26 +251,6 @@ export interface ImagesCacheRow {
   created_at: string;
 }
 
-export interface InboxItemsRow {
-  id: string | null;
-  user_id: number;
-  kind: string;
-  source_key: string;
-  title: string;
-  subtitle: string | null;
-  href: string | null;
-  image_url: string | null;
-  metadata: string | null;
-  is_read: number;
-  is_saved: number;
-  is_dismissed: number;
-  is_added: number;
-  dismissed_until: number | null;
-  expires_at: number | null;
-  created_at: number;
-  updated_at: number;
-}
-
 export interface JobLocksRow {
   name: string;
   owner: string;
@@ -515,19 +495,6 @@ export interface MusicbrainzArtistMbidCacheRow {
   artist_name_key: string | null;
   mbid: string | null;
   updated_at: number;
-}
-
-export interface NewsArticlesRow {
-  id: string | null;
-  source_url: string;
-  source: string;
-  url: string;
-  title: string;
-  description: string | null;
-  categories: string;
-  image_url: string | null;
-  image_checked: number;
-  published_at: number;
 }
 
 export interface PlayAlbumStatsRow {

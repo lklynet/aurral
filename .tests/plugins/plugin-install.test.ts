@@ -33,8 +33,6 @@ const [
   { pendingLidarrConversion, setUpLidarrPlugin },
   { encryptWithKey },
   { getSettingsEncryptionKey },
-  { dbOps, userOps },
-  { getInboxForUser },
 ] = await setupIsolatedBackend(
   "plugin-install",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -47,8 +45,6 @@ const [
   () => import("../../backend/services/lidarrConversionReport.ts"),
   () => import("../../backend/config/encryption.ts"),
   () => import("../../backend/db/helpers/settings.ts"),
-  () => import("../../backend/db/helpers/index.ts"),
-  () => import("../../backend/services/inboxService.ts"),
 );
 
 const admin = signedInAs(testUser(1, { username: "admin", role: "admin" })).route(
@@ -323,9 +319,6 @@ test("the daily check finds newer versions with what they add, and Update all in
   };
 
   box = JSON.stringify({ ...JSON.parse(manifest("1.1.0")), apiAccess: true });
-  const adminUser = userOps.createUser("admin", "hash", "admin");
-  const regularUser = userOps.createUser("listener", "hash", "user");
-  assert.ok(adminUser && regularUser);
   await checkPluginUpdates(1000);
   assert.deepEqual(await updates(), {
     checkedAt: 1000,
@@ -334,24 +327,12 @@ test("the daily check finds newer versions with what they add, and Update all in
       ["crate", "1.0.0", undefined, undefined],
     ],
   });
-  const adminInbox = getInboxForUser(adminUser.id);
-  assert.equal(adminInbox.items.length, 1);
-  assert.equal(adminInbox.items[0]?.kind, "pluginUpdate");
-  assert.equal(adminInbox.items[0]?.title, "Box 1.1.0 is available");
-  assert.equal(adminInbox.items[0]?.href, "?settings=plugins");
-  assert.equal(getInboxForUser(regularUser.id).items.length, 0);
-
-  dbOps.updateInboxItem(adminUser.id, adminInbox.items[0].id!, { isDismissed: true });
-  await checkPluginUpdates(2000);
-  assert.equal(getInboxForUser(adminUser.id).items.length, 0);
-
   const response = await admin.request("/plugins/updates", { method: "POST" });
   assert.deepEqual(await response.json(), { installed: [{ id: "box", version: "1.1.0" }] });
   assert.deepEqual((await updates()).plugins, [
     ["box", "1.1.0", undefined, undefined],
     ["crate", "1.0.0", undefined, undefined],
   ]);
-  assert.equal(getInboxForUser(adminUser.id).items.length, 0);
 });
 
 test("the official catalog reads catalog.json from the latest release, falls back on 404, and installs by id", async (t) => {

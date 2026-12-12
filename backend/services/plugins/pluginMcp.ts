@@ -26,7 +26,12 @@ import {
   pluginFolder,
   pluginManifestSchema,
 } from "./pluginManifest.ts";
-import { listPlugins, messageResult, refreshInstalledPlugins } from "./pluginService.ts";
+import {
+  actionResult,
+  listPlugins,
+  messageResult,
+  refreshInstalledPlugins,
+} from "./pluginService.ts";
 import { isSafeMode, pluginInput, readPlugin, whilePluginTests } from "./pluginStore.ts";
 
 const GUIDE_FILE = fileURLToPath(new URL("./plugin-api.md", import.meta.url));
@@ -146,7 +151,8 @@ const pluginReference = (guide: string, types: string) =>
   `# Aurral plugin API ${PLUGIN_API_VERSION}\n\n${guide}\n## Types\n\n\`\`\`ts\n${types}\`\`\`\n`;
 
 const answerSchema = (call: string) => {
-  if (call.startsWith("actions.") || call === "test") return messageResult;
+  if (call.startsWith("actions.")) return actionResult;
+  if (call === "test") return messageResult;
   if (call === "downloadSource.search") return searchResults;
   if (call === "downloadSource.searchAlbum") return albumResults;
   if (call === "downloadSource.download") return trackDownloadResult;

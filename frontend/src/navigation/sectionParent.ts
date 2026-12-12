@@ -6,7 +6,6 @@ function sectionOf(pathname: string): SectionId | "none" | "parent" {
   if (
     pathname === "/" ||
     /^\/discover\/playlists(\/[^/]+)?$/.test(pathname) ||
-    pathname === "/discover/news" ||
     pathname === "/discover/releases" ||
     pathname.startsWith("/discover/trending")
   ) {

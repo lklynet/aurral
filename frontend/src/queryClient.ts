@@ -96,7 +96,6 @@ export const queryKeys = {
     "activity-requests",
     userId || null,
   ],
-  inbox: (userId: MaybeId): QueryKey => ["inbox", userId || null],
   shareLinks: (userId: MaybeId): QueryKey => ["share-links", userId || null],
   lyrics: (track: Record<string, string | undefined>): QueryKey => ["lyrics", track],
   trackPulse: (lookup: Record<string, string | undefined> | null): QueryKey => [
@@ -166,13 +165,6 @@ export const queryKeys = {
     "releases",
     when,
     userId || null,
-  ],
-  news: (userId: MaybeId, mode: string, limit: number): QueryKey => [
-    "news",
-    "library",
-    userId || null,
-    mode,
-    limit,
   ],
   playlistStatus: ["playlists", "status"],
   playlistsContaining: (track: object | null): QueryKey => ["playlists", "containing", track],

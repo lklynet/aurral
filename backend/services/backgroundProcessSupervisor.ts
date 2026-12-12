@@ -27,7 +27,7 @@ export type WorkerMessage =
   | { type: "job-finished"; queue: string; jobId: number }
   | { type: "queue-wake"; queue: string }
   | { type: "log"; entry: LogEntry }
-  | { type: "cache-invalidate"; cache: "playlists" | "news" }
+  | { type: "playlists-changed" }
   | { type: "sync-share-listener" }
   | { type: "rescan-managed-slskd-shares" }
   | {
