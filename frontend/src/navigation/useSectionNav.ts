@@ -13,7 +13,6 @@ function firstSegment(pathname: string, prefix: string) {
 
 function buildDiscoverNav(root: boolean, here: string, newsConfigured: boolean) {
   const items = [
-    { id: "home", label: "Discover", path: "/", active: here === "/" },
     {
       id: "playlists",
       label: "Playlists",
@@ -46,7 +45,7 @@ function buildDiscoverNav(root: boolean, here: string, newsConfigured: boolean) 
     root,
     title: "Discover",
     label: "Discover views",
-    items: here === "/" ? items.slice(1) : items,
+    items,
   };
 }
 
