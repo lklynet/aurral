@@ -61,6 +61,7 @@ import { useNowPlayingTitle } from "../hooks/useDocumentTitle";
 import { useMediaQuery } from "../hooks/useMediaQuery.ts";
 import { useLibraryShareAction, useShareAction } from "../hooks/useShareAction.ts";
 import {
+  COMPACT_PHONE_LANDSCAPE_MEDIA_QUERY,
   PHONE_LANDSCAPE_MEDIA_QUERY,
   isDesktopPlayerLayout,
   shouldClosePlayerSheet,
@@ -809,7 +810,7 @@ function MobilePlayerSheet({
   onPointerEnd: (event: PointerEvent<HTMLDivElement>) => void;
   children: ReactNode;
 }) {
-  const phoneLandscape = useMediaQuery(PHONE_LANDSCAPE_MEDIA_QUERY);
+  const compactLandscape = useMediaQuery(COMPACT_PHONE_LANDSCAPE_MEDIA_QUERY);
   return createPortal(
     <div
       className={`now-playing-backdrop is-${sheetPresence}`}
@@ -818,7 +819,7 @@ function MobilePlayerSheet({
       <div
         ref={sheetDialog.dialogRef}
         className={`now-playing now-playing--${sheetKind}`}
-        data-phone-landscape={phoneLandscape || undefined}
+        data-phone-landscape={compactLandscape || undefined}
         role="dialog"
         aria-modal="true"
         aria-label={label}
@@ -935,7 +936,7 @@ function NowPlayingSheet({
 }) {
   const { controlledDevice } = useAudioConnect();
   const { canSetVolume } = useAudioVolume();
-  const phoneLandscape = useMediaQuery(PHONE_LANDSCAPE_MEDIA_QUERY);
+  const compactLandscape = useMediaQuery(COMPACT_PHONE_LANDSCAPE_MEDIA_QUERY);
   return (
     <MobilePlayerSheet
       sheetPresence={sheetPresence}
@@ -1037,7 +1038,7 @@ function NowPlayingSheet({
       <div ref={sheetQueueRef} className="now-playing__queue-wrap">
         <UpNextQueue
           className="now-playing__queue"
-          scrollOwnerKey={phoneLandscape ? "landscape" : "portrait"}
+          scrollOwnerKey={compactLandscape ? "landscape" : "portrait"}
         />
       </div>
     </MobilePlayerSheet>

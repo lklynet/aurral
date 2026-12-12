@@ -14267,8 +14267,9 @@ button.playlist-detail__cover {
   }
 }
 
-/* The Now Playing sheet is a dialog, so its styles apply at every width; phones keep it
-   open across rotation through data-phone-landscape (see viewportLayout.ts). */
+/* The Now Playing sheet is a dialog, so its styles apply at every width. The compact
+   landscape grid is keyed by data-phone-landscape only when the viewport is tall enough;
+   shorter landscapes keep the scrolling portrait stack (see viewportLayout.ts). */
 .now-playing-backdrop {
   position: fixed;
   inset: 0;
