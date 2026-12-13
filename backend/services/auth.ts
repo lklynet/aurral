@@ -284,16 +284,9 @@ export function toResolvedUser(user: ResolvableUser | null) {
   };
 }
 
-const toSessionUser = (session: ReturnType<typeof getSessionByToken>) => {
-  if (!session?.user) return null;
-  const baseUser = session.user;
-  return {
-    id: baseUser.id,
-    username: baseUser.username,
-    role: baseUser.role,
-    permissions: buildPermissions(baseUser.role, baseUser.permissions),
-  };
-};
+function authenticatedUser({ id, username, role, permissions }: RequestUser) {
+  return { id, username, role, permissions: buildPermissions(role, permissions) };
+}
 
 const getBearerToken = (authorization: string | undefined) => {
   const authHeader = String(authorization || "");
@@ -326,7 +319,8 @@ export function getUnauthorizedDetails(authorization: string | undefined) {
 
 export const resolveSessionUserFromToken = (token: unknown) => {
   if (!token) return null;
-  return toSessionUser(getSessionByToken(token));
+  const session = getSessionByToken(token);
+  return session ? authenticatedUser(session.user) : null;
 };
 
 function extractIncomingApiKey(req: CredentialRequest) {
@@ -541,11 +535,9 @@ export function issueProxySession(req: CredentialRequest) {
 }
 
 export function resolveUser(username: string, password: string) {
-  const un = String(username || "")
-    .trim()
-    .toLowerCase();
-  const u = userOps.getUserCredentialsByUsername(un);
-  if (!u || u.status !== "active" || !password) return null;
+  if (!password) return null;
+  const u = userOps.getUserCredentialsByUsername(username);
+  if (!u) return null;
   if (!u.subsonicPassword || !safeCompare(password, u.subsonicPassword)) {
     if (!verifyPassword(password, u.passwordHash)) return null;
     if (needsRehash(u.passwordHash)) {
@@ -557,31 +549,19 @@ export function resolveUser(username: string, password: string) {
       userOps.syncSubsonicPassword(u.id, password);
     }
   }
-  const perms = buildPermissions(u.role, u.permissions);
-  return {
-    id: u.id,
-    username: u.username,
-    role: u.role,
-    permissions: perms,
-  };
+  return authenticatedUser(u);
 }
 
 export function resolveSubsonicTokenUser(username: string, token: unknown, salt: unknown) {
   if (!/^[a-f\d]{32}$/i.test(String(token || "")) || !String(salt || "")) return null;
-  const normalizedUsername = String(username || "")
-    .trim()
-    .toLowerCase();
-  const user = userOps.getUserCredentialsByUsername(normalizedUsername);
-  if (!user || user.status !== "active" || !user.subsonicPassword) return null;
+  const user = userOps.getUserByUsername(username);
+  if (!user || user.status !== "active") return null;
 
-  const expectedToken = createSubsonicToken(user.subsonicPassword, salt);
-  if (!safeCompare(expectedToken, token)) return null;
-  return {
-    id: user.id,
-    username: user.username,
-    role: user.role,
-    permissions: buildPermissions(user.role, user.permissions),
-  };
+  const password = userOps.getSubsonicPasswordById(user.id);
+  if (!password) return null;
+
+  const expectedToken = createSubsonicToken(password, salt);
+  return safeCompare(expectedToken, token) ? authenticatedUser(user) : null;
 }
 
 export function resolveLocalNetworkBypassUser(req: ClientRequest) {
@@ -596,10 +576,9 @@ export function resolveLocalNetworkBypassUser(req: ClientRequest) {
 const resolveSessionAuthFromToken = (token: unknown): ResolvedRequestAuth | null => {
   if (!token) return null;
   const session = getSessionByToken(token);
-  const user = toSessionUser(session);
-  if (!session || !user) return null;
+  if (!session) return null;
   return {
-    user,
+    user: authenticatedUser(session.user),
     session: {
       user: session.user,
       expiresAt: session.expiresAt,

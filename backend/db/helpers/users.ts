@@ -150,18 +150,14 @@ export const userOps = {
   },
   getUserCredentialsByUsername(username: string) {
     const row = getUserByUsernameStmt.get(String(username).trim().toLowerCase());
-    if (!row) return null;
+    if (!row || (row.status || "active") !== "active") return null;
     return {
       id: row.id,
       username: row.username,
-      passwordHash: row.password_hash,
-      subsonicPassword: decryptSubsonicPassword(row.subsonic_password),
       role: row.role || "user",
       permissions: parseStoredPermissions(row.permissions),
-      status: row.status || "active",
-      isProtected: !!row.is_protected,
-      roleSource: row.role_source || "local",
-      hasLocalPassword: !!row.has_local_password,
+      passwordHash: row.password_hash,
+      subsonicPassword: decryptSubsonicPassword(row.subsonic_password),
     };
   },
   getUserById(id: number | string | null | undefined) {
