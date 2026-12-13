@@ -1,3 +1,4 @@
+import "../helpers/unpacedMetadata.ts";
 import { isStepFrom, stepFrom, usenetCandidate } from "./fixtures.ts";
 import { signedInAs } from "../helpers/honoApp.ts";
 import { testUser } from "../helpers/userFixtures.ts";
@@ -85,12 +86,13 @@ const [
   () => import("../../backend/services/jobs/queues.ts"),
 );
 
-afterEach(() => {
+afterEach(async () => {
+  await downloadWorker.stopAndDrain();
+  for (const job of downloadTracker.getAll()) downloadTracker.removeJob(job.id);
   db.exec("DELETE FROM rejected_download_sources");
 });
 
 afterAll(async () => {
-  await downloadWorker.stopAndDrain();
   await cleanupIsolatedState(state);
 });
 
@@ -1487,7 +1489,6 @@ test("an upgrade asked for while Search all's upgrades wait for the worker start
 });
 
 test("an upgrade the worker cannot start is removed and keeps its file", async (t) => {
-  for (const job of downloadTracker.getAll()) downloadTracker.removeJob(job.id);
   const groups = ["started-first", "started-second"];
   const queued: PipelinePayload[] = [];
   await serveGroups(
@@ -1578,7 +1579,6 @@ test("an upgrade the worker cannot start is removed and keeps its file", async (
 });
 
 test("a track removed while its upgrade's release details are read gets no upgrade", async (t) => {
-  for (const job of downloadTracker.getAll()) downloadTracker.removeJob(job.id);
   const removing: { track: string | null } = { track: null };
   await serveGroups(t, [], {
     missing: () => {
@@ -1640,7 +1640,6 @@ test("a track removed while its upgrade's release details are read gets no upgra
 });
 
 test("an album grab that takes an upgrade while its release details are read keeps it", async (t) => {
-  for (const job of downloadTracker.getAll()) downloadTracker.removeJob(job.id);
   const claimed: { upgrade: string | null } = { upgrade: null };
   await serveGroups(t, [], {
     missing: () => {
@@ -1703,7 +1702,6 @@ test("an album grab that takes an upgrade while its release details are read kee
 });
 
 test("a track unmonitored while its upgrade's release details are read gets no upgrade", async (t) => {
-  for (const job of downloadTracker.getAll()) downloadTracker.removeJob(job.id);
   const original = join(resolveDownloadRoot(), "The Band", "unmonitored-upgrade", "01 - First.mp3");
   const artist = upsertLibraryArtist({
     identityKey: "name:unmonitored-upgrade",
@@ -1786,7 +1784,6 @@ test("a track unmonitored while its upgrade's release details are read gets no u
 });
 
 test("an upgrade still waiting for the worker when every download source is turned off ends as no upgrade and keeps its file", async (t) => {
-  for (const job of downloadTracker.getAll()) downloadTracker.removeJob(job.id);
   await serveGroups(t, []);
   useSlskd();
   const original = join(resolveDownloadRoot(), "The Band", "sources-off-upgrade", "01 - First.mp3");
@@ -1850,7 +1847,6 @@ test("an upgrade still waiting for the worker when every download source is turn
 });
 
 test("a static playlist track whose downloads were cancelled gets no upgrade", async (t) => {
-  for (const job of downloadTracker.getAll()) downloadTracker.removeJob(job.id);
   await serveGroups(t, []);
   useSlskd();
   const playlist = flowPlaylistConfig.createStaticPlaylist({ name: "Cancelled mix" });

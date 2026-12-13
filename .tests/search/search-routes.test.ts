@@ -1,3 +1,4 @@
+import "../helpers/unpacedMetadata.ts";
 import * as v from "valibot";
 import { requireFixture } from "../playlists/fixtures.ts";
 import { poolIndex } from "../helpers/playlistPools.ts";
@@ -66,7 +67,8 @@ beforeAll(async () => {
   resetDatabase(db);
   metadataServer = await createMockHttpServer((request, response) => {
     metadataRequests.push({ url: request.url, response });
-    metadataHandler?.(request, response);
+    if (metadataHandler) metadataHandler(request, response);
+    else response.writeHead(404).end();
   });
   const settings = dbOps.getSettings();
   dbOps.updateSettings({

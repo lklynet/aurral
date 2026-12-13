@@ -1,3 +1,4 @@
+import "../helpers/unpacedMetadata.ts";
 import { test, beforeAll, afterAll } from "vite-plus/test";
 import assert from "node:assert/strict";
 import {

@@ -1090,18 +1090,28 @@ test("a search that reaches its deadline mid-request does not report slskd as fa
   const { onRequestFailure } = await import("../../lib/http.ts");
   const failures: string[] = [];
   onRequestFailure(({ url }) => failures.push(url));
+  const deadline = new AbortController();
+  const cutoff = Date.now() + 5000;
+  vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+  const requests: string[] = [];
   const server = await createMockHttpServer((req, res) => {
-    if (req.method === "GET") return;
-    res.writeHead(204);
+    requests.push(req.method ?? "");
+    if (requests.length === 1 && req.method === "GET") {
+      vi.spyOn(Date, "now").mockReturnValue(cutoff);
+      deadline.abort(new DOMException("Deadline", "TimeoutError"));
+      return;
+    }
+    res.writeHead(req.method === "PUT" ? 204 : 404);
     res.end();
   });
   const { SlskdClient } = await import("../../backend/services/slskdClient.ts");
   const client = new SlskdClient({ enabled: true, url: server.url });
   try {
     assert.equal(
-      await client.waitForSearch("deadline", 50, { queued: false, deadline: Date.now() + 50 }),
+      await client.waitForSearch("deadline", 5000, { queued: false, deadline: cutoff }),
       null,
     );
+    assert.deepEqual(requests, ["GET", "PUT", "GET"]);
     assert.deepEqual(failures, []);
   } finally {
     onRequestFailure(() => {});

@@ -4,6 +4,20 @@ on:
   pull_request:
     paths:
       - "eden/**"
+      - "backend/routes/auth.ts"
+      - "backend/routes/sso.ts"
+      - "backend/routes/plugins.ts"
+      - "backend/routes/settings/**"
+      - "backend/services/*[Aa]uth*.ts"
+      - "backend/services/plugins/**"
+      - "backend/services/download*/**"
+      - "backend/services/download*.ts"
+      - "backend/services/slskd*.ts"
+      - "backend/services/qbittorrent*.ts"
+      - "backend/services/nzbget*.ts"
+      - "backend/services/sabnzbd*.ts"
+      - "backend/services/ytdlp*.ts"
+      - "hub/src/**"
       - ".github/workflows/eden.yml"
   schedule:
     - cron: "0 7 * * *"
@@ -25,6 +39,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       - uses: ./.github/actions/install-ffmpeg
 
@@ -32,10 +47,25 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: true
+          cache-toolchain: true
           run-install: |
             - args: ["--frozen-lockfile"]
 
-      - run: vp run eden test
+      - name: Run journeys
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]] || ! git diff --quiet HEAD^1 HEAD -- eden .github/workflows/eden.yml; then
+            vp run eden test
+            exit 0
+          fi
+          services=()
+          if ! git diff --quiet HEAD^1 HEAD -- backend/routes backend/services/'*[Aa]uth*' backend/services/plugins; then
+            services+=(--with "sso,plugins,navidrome,jellyfin")
+          fi
+          if ! git diff --quiet HEAD^1 HEAD -- backend/routes/settings backend/services/{download,slskd,qbittorrent,nzbget,sabnzbd,ytdlp}'*'; then
+            services+=(--with "slskd,qbittorrent,nzbget,sabnzbd,plugins,webhooks,gotify,lidarr")
+          fi
+          if ! git diff --quiet HEAD^1 HEAD -- hub; then services+=(--with hub); fi
+          vp run eden test "${services[@]}"
 
       - if: failure()
         run: |

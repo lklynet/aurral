@@ -1,3 +1,4 @@
+import "../helpers/unpacedMetadata.ts";
 import * as v from "valibot";
 import { requireFixture } from "../playlists/fixtures.ts";
 import { signedInAs } from "../helpers/honoApp.ts";
@@ -12,13 +13,6 @@ import {
   setupIsolatedBackend,
 } from "../helpers/backendTestHarness.ts";
 
-vi.mock(import("../../backend/services/apiClients/rateLimiter.ts"), async (importOriginal) => {
-  const { default: createRateLimiter } = await importOriginal();
-  return {
-    default: (_minTime: number, options: Parameters<typeof createRateLimiter>[1]) =>
-      createRateLimiter(0, options),
-  };
-});
 vi.mock(import("../../backend/services/metadataProviderBudget.ts"), async (importOriginal) => ({
   ...(await importOriginal()),
   reserveMetadataProviderRequest: () => 0,

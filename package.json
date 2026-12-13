@@ -25,7 +25,7 @@
     "format": "vp fmt",
     "test": "vp test run --project unit",
     "test:integration": "vp test run --project integration",
-    "test:oracles": "vitest run --config vitest.oracle.config.ts",
+    "test:oracles": "node scripts/test-oracles.mts",
     "perf": "node scripts/perf.mts",
     "perf:baseline": "node scripts/perf.mts baseline",
     "dev": "node scripts/dev.mts",

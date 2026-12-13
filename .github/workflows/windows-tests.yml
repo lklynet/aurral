@@ -1,6 +1,15 @@
 name: Windows Tests
 
 on:
+  pull_request:
+    paths:
+      - desktop/**
+      - backend/services/libraryFileScanner.ts
+      - backend/services/downloadPaths.ts
+      - backend/services/ytdlp*.ts
+      - backend/services/managedSlskd.ts
+      - backend/services/sabnzbdClient.ts
+      - .github/workflows/windows-tests.yml
   workflow_dispatch:
     inputs:
       files:
@@ -10,6 +19,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: windows-${{ github.event.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -40,6 +53,15 @@ jobs:
       - name: Install
         run: vp install --frozen-lockfile
 
+      - name: Install ffmpeg
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP/ffmpeg.zip"
+          Invoke-WebRequest https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd') { throw 'ffmpeg checksum mismatch' }
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP/ffmpeg"
+          "$env:RUNNER_TEMP/ffmpeg/ffmpeg-9.1-essentials_build/bin" >> $env:GITHUB_PATH
+
       - name: Run tests
         shell: pwsh
         env:
@@ -49,5 +71,5 @@ jobs:
             pnpm test
           } else {
             $files = $env:TEST_FILES -split '\s+'
-            pnpm exec vp test run @files
+            pnpm exec vp test run --project unit @files
           }
