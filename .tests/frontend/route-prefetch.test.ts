@@ -172,10 +172,10 @@ test("opening all Discover picks after Home fetches the extended shelf once", as
       categories: [],
     },
   }));
-  const home = queryOptions.playlistShelfQueryOptions(7, "featured");
-  const all = queryOptions.playlistShelfQueryOptions(7, "all", "for-you");
-  assert.deepEqual((await queryClient.fetchQuery(home)).forYou, ["first"]);
-  assert.deepEqual((await queryClient.fetchQuery(all)).forYou, ["first", "more"]);
+  const home = queryOptions.exploreQueryOptions(7);
+  const all = queryOptions.exploreQueryOptions(7, "for-you");
+  assert.deepEqual((await queryClient.fetchQuery(home))?.forYou, ["first"]);
+  assert.deepEqual((await queryClient.fetchQuery(all))?.forYou, ["first", "more"]);
   await queryClient.fetchQuery(all);
   assert.equal(apiRequests(requests, "/discover/playlists").length, 2);
 });

@@ -37,13 +37,19 @@ const ROTATION_WEEKS = 5;
 const GENRE_LIMIT = 32;
 const FOR_YOU_LIMIT = 12;
 
-type Summary = { id: string; name: string; image: string | null; trackCount?: number };
+type Summary = {
+  kind?: PlaylistEdition["kind"];
+  id: string;
+  name: string;
+  image: string | null;
+  trackCount?: number;
+};
 
-function catalogCover({ id, name, image }: Summary) {
-  return { title: name, ...browseCoverStyle("discovery", id), artist: null, image };
+function catalogCover({ id, name, image, kind }: Summary) {
+  return { title: name, ...browseCoverStyle("discovery", id, kind), artist: null, image };
 }
 
-function card(summary: Summary) {
+export function catalogCard(summary: Summary) {
   return {
     provider: "discovery" as const,
     id: summary.id,
@@ -179,7 +185,7 @@ const priorities = {
 } satisfies Record<PlaylistEdition["kind"], number>;
 const priority = (edition: PlaylistEdition) => (edition.spotlight ? 0 : priorities[edition.kind]);
 
-function editorialOrder(a: PlaylistEdition, b: PlaylistEdition) {
+export function editorialOrder(a: PlaylistEdition, b: PlaylistEdition) {
   return priority(a) - priority(b) || (b.decade ?? b.year ?? 0) - (a.decade ?? a.year ?? 0);
 }
 
@@ -188,7 +194,7 @@ export async function getArtistEditions(userId: number, mbid: string) {
   const artist = await playlistArtist(userId, mbid, tags);
   if (!artist) return [];
   const lead = essentials(artist);
-  const results = lead ? [card(lead)] : [];
+  const results = lead ? [catalogCard(lead)] : [];
   try {
     const links = await getArtistPlaylistMembership(artist.id);
     if (!Object.keys(links).length) return results;
@@ -199,7 +205,7 @@ export async function getArtistEditions(userId: number, mbid: string) {
       const edition = index.get(id);
       return edition && edition.version === version && allowed(edition) ? [edition] : [];
     });
-    return [...results, ...matches.sort(editorialOrder).slice(0, FOR_YOU_LIMIT).map(card)];
+    return [...results, ...matches.sort(editorialOrder).slice(0, FOR_YOU_LIMIT).map(catalogCard)];
   } catch (error) {
     logger.info("discovery", "Featured playlists are unavailable", {
       reason: safeLogDiagnostic(error),
@@ -227,6 +233,21 @@ export async function getCatalogCover(userId: number, id: string) {
   return edition && catalogCover(edition);
 }
 
+export async function visibleEditionTracks(
+  userId: number,
+  tags: Set<string>,
+  edition: PlaylistEdition,
+) {
+  const songs = await getPublishedTracks(edition);
+  if (!songs) return [];
+  const blocked = getBlockedArtistKeys(userId);
+  return songs.filter(
+    ({ artistId, artistName, genres }) =>
+      !matchesArtistKeys({ id: artistId, name: artistName }, blocked) &&
+      !hasBlockedTag(genres, tags),
+  );
+}
+
 export async function getCatalogPlaylist(userId: number, id: string) {
   const tags = getBlockedTagKeys(userId);
   const summary = await resolveEdition(userId, id, tags);
@@ -238,16 +259,7 @@ export async function getCatalogPlaylist(userId: number, id: string) {
     if (!pool) return null;
     tracks = drawRelated(pool, summary.seed, playlistTaste(userId), Math.floor(Date.now() / WEEK));
   } else {
-    const songs = await getPublishedTracks(summary);
-    if (!songs) return null;
-    const blocked = getBlockedArtistKeys(userId);
-    tracks = songs
-      .filter(
-        (song) =>
-          !matchesArtistKeys({ id: song.artistId, name: song.artistName }, blocked) &&
-          !hasBlockedTag(song.genres, tags),
-      )
-      .map(toCatalogTrack);
+    tracks = (await visibleEditionTracks(userId, tags, summary)).map(toCatalogTrack);
   }
   return tracks.length
     ? { id, name: summary.name, description: null, cover: catalogCover(summary), tracks }
@@ -272,7 +284,7 @@ export async function catalogSearch(userId: number, query: SearchQuery, limit: n
   return hits
     .sort((a, b) => b.quality - a.quality)
     .slice(0, limit)
-    .map(({ summary }) => card(summary));
+    .map(({ summary }) => catalogCard(summary));
 }
 
 function availableGenres(index: PlaylistIndex, tags: Set<string>) {
@@ -397,7 +409,7 @@ async function recommendedEditions(
     if (picks.length === limit) break;
     if (!pick.spotlight || limit > FOR_YOU_LIMIT || ranked.length < 2) add(pick);
   }
-  return picks.map(card);
+  return picks.map(catalogCard);
 }
 
 function decadeCategories(index: PlaylistIndex, ranked: PlaylistGenre[], category?: string) {
@@ -424,7 +436,7 @@ function decadeCategories(index: PlaylistIndex, ranked: PlaylistGenre[], categor
       id: `decade-${decadeLabel(decade)}`,
       name: decadeLabel(decade),
       group: "decade" as const,
-      playlists: picks.map(card),
+      playlists: picks.map(catalogCard),
     }));
 }
 
@@ -450,7 +462,7 @@ function browseCategories(
         id: `genre-${genre.key}`,
         name: genre.name,
         group: "genre" as const,
-        playlists: editions.flatMap((entry) => (entry ? [card(entry)] : [])),
+        playlists: editions.flatMap((entry) => (entry ? [catalogCard(entry)] : [])),
       });
     }
   }
@@ -459,32 +471,31 @@ function browseCategories(
   return categories;
 }
 
+export async function catalogSelection(userId: number, personalize: boolean) {
+  const index = await getPlaylistIndex();
+  if (!index) return null;
+  const now = Date.now();
+  const taste = personalize ? playlistTaste(userId, now) : null;
+  const tags = taste?.tags ?? getBlockedTagKeys(userId);
+  const week = Math.floor((now - 86_400_000) / WEEK);
+  const genres = availableGenres(index, tags);
+  const ranked = taste ? rankGenres(genres, taste, week) : genres;
+  const allowed = allowedEditions(index, tags);
+  const recommendations = (limit = FOR_YOU_LIMIT) =>
+    taste ? recommendedEditions(index, userId, ranked, taste, week, limit, allowed) : [];
+  return { index, ranked, allowed, recommendations, taste, tags, week };
+}
+
 export async function getCatalogShelf(
   userId: number,
   scope: ShelfScope = "all",
   category?: string,
 ) {
-  const index = await getPlaylistIndex();
-  if (!index) return { forYou: [], categories: [] };
-  const now = Date.now();
-  const taste = category?.startsWith("genre-") ? null : playlistTaste(userId, now);
-  const tags = taste ? taste.tags : getBlockedTagKeys(userId);
-  const week = Math.floor((now - 86_400_000) / WEEK);
-  const genres = availableGenres(index, tags);
-  const ranked = taste ? rankGenres(genres, taste, week) : genres;
-  const allowed = allowedEditions(index, tags);
+  const selection = await catalogSelection(userId, !category?.startsWith("genre-"));
+  if (!selection) return { forYou: [], categories: [] };
+  const { index, ranked, allowed, recommendations } = selection;
   const forYou =
-    taste && (!category || category === "for-you")
-      ? await recommendedEditions(
-          index,
-          userId,
-          ranked,
-          taste,
-          week,
-          category ? 60 : FOR_YOU_LIMIT,
-          allowed,
-        )
-      : [];
+    !category || category === "for-you" ? await recommendations(category ? 60 : FOR_YOU_LIMIT) : [];
   const categories = scope === "all" ? browseCategories(index, ranked, allowed, category) : [];
   return { forYou, categories };
 }

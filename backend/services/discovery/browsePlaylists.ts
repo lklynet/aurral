@@ -265,7 +265,7 @@ export async function getCommunityPlaylists(userId?: number) {
     .flatMap((list) => {
       if (list.handle === mine || favorites.has(list.id) || list.trackCount < 5) return [];
       const score = affinity(list);
-      return score === null ? [] : [{ id: list.id, handle: list.handle, score }];
+      return score === null ? [] : [{ id: list.id, handle: list.handle, score, style: list.style }];
     })
     .sort((a, b) => b.score - a.score);
   const creators = new Set<string>();
@@ -277,7 +277,10 @@ export async function getCommunityPlaylists(userId?: number) {
     recommended.push(id);
     if (recommended.length === 4) break;
   }
-  return { playlists, recommended };
+  const styles = Object.fromEntries(
+    ranked.flatMap(({ id, style }) => (style ? [[id, style] as const] : [])),
+  );
+  return { playlists, recommended, styles };
 }
 
 export async function getCommunityProfile(user: RequestUser, handle: string) {

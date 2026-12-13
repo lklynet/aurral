@@ -5,6 +5,7 @@ export type SectionId = "favorites" | "discover" | "library" | "activity" | "sho
 function sectionOf(pathname: string): SectionId | "none" | "parent" {
   if (
     pathname === "/" ||
+    pathname.startsWith("/discover/explore") ||
     /^\/discover\/playlists(\/[^/]+)?$/.test(pathname) ||
     pathname === "/discover/releases" ||
     pathname.startsWith("/discover/trending")

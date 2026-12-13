@@ -1,4 +1,6 @@
 import { useEffect, useRef } from "react";
+import { usePlaylistShelf } from "./usePlaylistShelf";
+import { ExploreAll, EditorialRail, Decades, SongPicks } from "./ExploreSections";
 import { DiscoverMixes } from "./DiscoverMixes";
 import { useCatalogColumns } from "../hooks/useCatalogColumns";
 import { DotLoader } from "../components/DotLoader";
@@ -16,7 +18,6 @@ import { discoverGenres } from "../utils/discoverUtils";
 import { ArtistCard } from "../components/ArtistCard";
 import { useDiscoveryRecommendations } from "./useDiscoveryRecommendations";
 import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
-import "./DiscoverPage.css";
 
 function RecommendationState({
   result,
@@ -61,7 +62,17 @@ function RecommendationState({
   );
 }
 
-function GenreLinks({ genres, selected }: { genres: string[]; selected: string }) {
+function GenreLinks({
+  data,
+  selected,
+}: {
+  data: ReturnType<typeof useDiscoveryRecommendations>["data"];
+  selected: string;
+}) {
+  const genres =
+    data?.topGenres.filter((tag) =>
+      data.recommendations.some((artist) => matchesGenre(artist, tag)),
+    ) ?? [];
   const row = useRef<HTMLElement>(null);
   useEffect(() => {
     const root = row.current;
@@ -76,7 +87,7 @@ function GenreLinks({ genres, selected }: { genres: string[]; selected: string }
     );
     for (const link of root.children) observer.observe(link);
     return () => observer.disconnect();
-  }, [genres, selected]);
+  }, [data, selected]);
 
   if (!genres.length && !selected) return null;
   const ordered = discoverGenres(genres, selected);
@@ -106,16 +117,17 @@ function DiscoverFeed({
   const { data, artistFeedbackLookup, handleDiscoveryFeedback } = result;
   const playbackFor = useCatalogPlayback();
   const { columns, measureGrid } = useCatalogColumns();
-  const picks = data?.recommendations ?? [];
+  const hasPicks = Boolean(data?.recommendations.length);
   const { artists, limit, sentinel, isFetching, isError, manual, fetchNextPage } =
     useExploreArtists(data, genre, result.hidden);
-  const batch = columns * 2;
+  const batch = columns;
 
   function artistGrid(title: string, start: number, end: number) {
     if (start >= artists.length || start >= end) return null;
     return (
       <section>
         <h2 className="artist-section-title--discover">{title}</h2>
+        {start === 0 && <GenreLinks data={data} selected={genre} />}
         <div
           className="catalog-grid discover-home__artists"
           ref={start === 0 ? measureGrid : undefined}
@@ -136,7 +148,7 @@ function DiscoverFeed({
     );
   }
 
-  if (genre && picks.length && !artists.length) {
+  if (genre && hasPicks && !artists.length) {
     return (
       <StatePanel title="No artists in this genre">
         <RouteLink to="/">See all recommendations</RouteLink>
@@ -144,18 +156,19 @@ function DiscoverFeed({
     );
   }
 
+  const recommended = hasPicks ? (
+    artistGrid(genre || "Recommended artists", 0, genre ? limit : batch)
+  ) : (
+    <RecommendationState result={result} />
+  );
   return (
     <>
-      {!picks.length && <RecommendationState result={result} />}
       {genre ? (
-        artistGrid(genre, 0, limit)
+        recommended
       ) : (
         <>
-          {artistGrid("Recommended artists", 0, batch)}
-          <RecentlyAdded />
-          <PlaylistsForYou />
+          <HomeSections recommended={recommended} />
           {artistGrid("More artists for you", batch, batch * 2)}
-          <NewReleases />
           <ShowsNearYou />
           {artistGrid("Keep exploring", batch * 2, limit)}
         </>
@@ -172,6 +185,24 @@ function DiscoverFeed({
   );
 }
 
+function HomeSections({ recommended }: { recommended: React.ReactNode }) {
+  const { shelf, forYou } = usePlaylistShelf();
+  const data = shelf.data;
+  return (
+    <>
+      <PlaylistsForYou forYou={forYou} />
+      {data && <ExploreAll data={data} />}
+      {recommended}
+      {data && <EditorialRail data={data} id="fresh" exclude={forYou} />}
+      <RecentlyAdded />
+      {data && <SongPicks data={data} />}
+      <NewReleases />
+      {data && <Decades data={data} />}
+      {data && <EditorialRail data={data} id="outside" exclude={forYou} />}
+    </>
+  );
+}
+
 function useDiscoverWash(data: ReturnType<typeof useDiscoveryRecommendations>["data"]) {
   const lead = data?.recommendations[0];
   const tint = useArtistTint(resolveAuthenticatedApiAssetUrl(lead?.image), lead?.id, lead?.name);
@@ -184,15 +215,10 @@ export default function DiscoverPage() {
   const [params] = useSearchParams();
   const genre = params.get("genre") || "";
   const wash = useDiscoverWash(result.data);
-  const genres =
-    result.data?.topGenres.filter((tag) =>
-      result.data?.recommendations.some((artist) => matchesGenre(artist, tag)),
-    ) ?? [];
   return (
     <div className="discover-home" style={wash}>
       <header className="discover-home__header">
         <h1 className="page-title">For you</h1>
-        <GenreLinks genres={genres} selected={genre} />
       </header>
       {!genre && <DiscoverMixes />}
       {result.data?.recommendations.length && (result.error || result.discoveryStatus?.error) ? (

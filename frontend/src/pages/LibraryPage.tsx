@@ -104,7 +104,7 @@ import {
 } from "../utils/libraryViewQuery.ts";
 import type { ArtistMatchResult } from "./library/MatchModal";
 import { DiscoverRail } from "../components/DiscoverRail";
-import { LibraryHomeMixes } from "./library/LibraryHomeMixes";
+import { DiscoverMixes } from "./DiscoverMixes";
 import { LibraryHomePlaylists } from "./library/LibraryHomePlaylists";
 import { queryKeys } from "../queryClient.ts";
 import type { LibraryQueueSpec } from "../utils/audioQueue.ts";
@@ -2077,7 +2077,7 @@ function LibraryPage() {
       )}
       {isPreviewLibrary ? null : (
         <>
-          <LibraryHomeMixes />
+          <DiscoverMixes />
           <LibraryHomePlaylists />
         </>
       )}

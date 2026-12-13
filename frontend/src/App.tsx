@@ -438,6 +438,8 @@ const appRoutes = createRoutesFromElements(
           path="/discover/playlists/:provider/:playlistId"
           element={<BrowsePlaylistDetailPage />}
         />
+        <Route path="/discover/explore" element={<DiscoverPlaylistsPage explore />} />
+        <Route path="/discover/explore/:categoryId" element={<DiscoverPlaylistCategoryPage />} />
         <Route path="/discover/playlists" element={<DiscoverPlaylistsPage />} />
         <Route path="/discover/playlists/:categoryId" element={<DiscoverPlaylistCategoryPage />} />
         <Route path="/discover/releases" element={<ReleasesPage />} />
