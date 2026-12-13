@@ -52,6 +52,7 @@ import {
   QUEUE_STORAGE_KEY,
   canResolveRestoredQueue,
   deviceName,
+  matchedRestoreResolution,
   parseStoredQueue,
   remoteQueueFor,
   remoteQueueKey,
@@ -337,6 +338,19 @@ function trackAt(state: QueueState, playbackIndex: number) {
   return queueIndex == null ? null : (state.queue[queueIndex] ?? null);
 }
 
+function matchedResumePosition(
+  current: QueueEntry | null,
+  queue: RemoteQueue,
+  savedPosition: number,
+) {
+  const serverCurrent = queue.tracks[queue.currentIndex];
+  const currentMbid = current?.trackMbid?.trim().toLowerCase();
+  const serverMbid = serverCurrent?.trackMbid?.trim().toLowerCase();
+  return currentMbid != null && currentMbid !== "" && currentMbid === serverMbid
+    ? Math.max(savedPosition, queue.positionMs / 1000)
+    : savedPosition;
+}
+
 function trackSignature(state: QueueState, track: QueueEntry) {
   return `${state.queueRevision}:${track.entryId}:${track.src}`;
 }
@@ -545,6 +559,8 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     device: string | null;
     seen: number;
     revision: number;
+    currentEntryId: string | null;
+    position: number;
   } | null>(null);
   const pushedKeyRef = useRef<string | null>(null);
   const pullsRef = useRef(0);
@@ -1299,18 +1315,17 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         seen: restored.seen,
         key: restored.key,
         syncedKey: restored.remoteKey,
-        ownNewer: queue.changedBy === restored.device && queue.changed > restored.seen,
       });
       if (!allowed) return false;
       const resolution = resolutionForRestoredQueue(s, queue);
-      if (resolution === "remote") {
-        takeRemote(queue, false);
-        return true;
-      }
       if (!resolution) return false;
       const resolved = queueReducer(s, resolution);
       if (resolved === s) return false;
-      const position = queue.positionMs / 1000;
+      const serverPosition = queue.positionMs / 1000;
+      const position =
+        resolution.currentEntryId === restored.currentEntryId
+          ? Math.max(restored.position, serverPosition)
+          : serverPosition;
       const remoteKey = remoteQueueKey(remoteQueueFor(resolved, position));
       remoteSeenRef.current = Math.max(remoteSeenRef.current, queue.changed);
       resumeAtRef.current = { entryId: resolution.currentEntryId, position };
@@ -1329,7 +1344,34 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       applyAction(resolution);
       return true;
     },
-    [device, engine, isRunning, owner, takeRemote],
+    [device, engine, isRunning, owner],
+  );
+
+  const refreshMatchedRestoredQueue = useCallback(
+    (s: QueueState, queue: RemoteQueue, restored: NonNullable<typeof restoredQueueRef.current>) => {
+      if (userActionsRef.current !== 0 || isRunning()) return false;
+      if (s.currentIndex < 0 || s.queueRevision !== restored.revision) return false;
+      const resolution = matchedRestoreResolution(s, queue);
+      if (!resolution) return false;
+      const resolved = queueReducer(s, resolution);
+      if (resolved === s) return false;
+      const position = matchedResumePosition(trackAt(s, s.currentIndex), queue, restored.position);
+      resumeAtRef.current = { entryId: resolution.currentEntryId, position };
+      loadedSignatureRef.current = null;
+      engine.unload();
+      writeStoredQueue(
+        serializeQueue(resolved, {
+          owner,
+          position,
+          seen: remoteSeenRef.current,
+          remoteKey: restored.remoteKey,
+          device,
+        }),
+      );
+      applyAction(resolution);
+      return true;
+    },
+    [applyAction, device, engine, isRunning, owner],
   );
 
   const applyPulledRemote = useCallback(
@@ -1349,13 +1391,14 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         finishResolving();
         return;
       }
+      if (restored) refreshMatchedRestoredQueue(s, queue, restored);
       finishResolving();
       if (step === "load") takeRemote(queue, false);
       else if (step === "offer") {
         setRemoteOffer((offer) => (offer?.changed === queue.changed ? offer : queue));
       } else setRemoteOffer(null);
     },
-    [device, finishResolving, resolveRestoredQueue, takeRemote],
+    [device, finishResolving, refreshMatchedRestoredQueue, resolveRestoredQueue, takeRemote],
   );
 
   const pullRemote = useCallback(async () => {
@@ -1413,6 +1456,8 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
           device: saved.device,
           seen: saved.seen,
           revision: restored.queueRevision,
+          currentEntryId: track?.entryId ?? null,
+          position: saved.position,
         };
         resumeAtRef.current = track ? { entryId: track.entryId, position: saved.position } : null;
         applyAction(action);

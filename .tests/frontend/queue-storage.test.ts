@@ -9,6 +9,7 @@ import {
 import {
   canResolveRestoredQueue,
   deviceName,
+  matchedRestoreResolution,
   parseStoredQueue,
   remoteQueueFor,
   remoteQueueKey,
@@ -287,7 +288,6 @@ test("a restored queue resolves only when it is the same saved queue and untouch
     seen: 1000,
     key: "key",
     syncedKey: "key",
-    ownNewer: false,
   };
   assert.equal(canResolveRestoredQueue(base), true);
   assert.equal(canResolveRestoredQueue({ ...base, userActions: 1 }), false);
@@ -296,9 +296,7 @@ test("a restored queue resolves only when it is the same saved queue and untouch
   assert.equal(canResolveRestoredQueue({ ...base, remoteChanged: 999 }), false);
   assert.equal(canResolveRestoredQueue({ ...base, key: null }), false);
   assert.equal(canResolveRestoredQueue({ ...base, syncedKey: "older" }), false);
-  assert.equal(canResolveRestoredQueue({ ...base, syncedKey: "older", ownNewer: true }), true);
-  assert.equal(canResolveRestoredQueue({ ...base, syncedKey: null, ownNewer: true }), true);
-  assert.equal(canResolveRestoredQueue({ ...base, syncedKey: null, ownNewer: false }), true);
+  assert.equal(canResolveRestoredQueue({ ...base, syncedKey: null }), true);
   assert.equal(
     canResolveRestoredQueue({ ...base, syncedKey: null, seen: 0, remoteChanged: 2000 }),
     false,
@@ -322,7 +320,7 @@ test("a restored queue resolves streamed entries in place and keeps previews", (
     currentIndex: 1,
   });
 
-  assert.ok(resolution && resolution !== "remote");
+  assert.ok(resolution);
   assert.equal(resolution.tracks.length, 3);
   assert.equal(resolution.tracks[1], undefined);
   assert.ok((resolution.tracks[0]?.src ?? "").includes("/library/stream/2/21"));
@@ -330,8 +328,8 @@ test("a restored queue resolves streamed entries in place and keeps previews", (
   assert.equal(resolution.currentEntryId, state.queue[2]?.entryId);
 });
 
-test("a server queue that lost entries replaces only a queue without previews", () => {
-  const withoutPreview = queueReducer(initialQueueState, {
+test("a shorter server queue never replaces the restored queue", () => {
+  const state = queueReducer(initialQueueState, {
     type: "PLAY_QUEUE",
     tracks: [
       normalizeQueueTrack({ id: "a", src: "/api/library/stream/1/11" }),
@@ -339,25 +337,83 @@ test("a server queue that lost entries replaces only a queue without previews", 
     ],
   });
   assert.equal(
-    resolutionForRestoredQueue(withoutPreview, {
+    resolutionForRestoredQueue(state, {
       tracks: [{ id: "a", title: "A", streamPath: "/library/stream/2/21" }],
       currentIndex: 0,
     }),
-    "remote",
+    null,
   );
+});
 
-  const withPreview = queueReducer(initialQueueState, {
+test("a stale restored queue refreshes matching songs by their stable id and keeps the rest", () => {
+  let state = queueReducer(initialQueueState, {
     type: "PLAY_QUEUE",
     tracks: [
-      normalizeQueueTrack({ id: "a", src: "/api/library/stream/1/11" }),
-      normalizeQueueTrack({ id: "b", src: "https://cdn.example/preview.mp3", isPreview: true }),
-      normalizeQueueTrack({ id: "c", src: "/api/library/stream/1/13" }),
+      normalizeQueueTrack({
+        id: "a",
+        title: "A",
+        src: "/api/library/stream/1/11",
+        trackMbid: "mbid-a",
+      }),
+      normalizeQueueTrack({
+        id: "b",
+        title: "B",
+        src: "https://cdn.example/preview.mp3",
+        isPreview: true,
+      }),
+      normalizeQueueTrack({
+        id: "c",
+        title: "C",
+        src: "/api/library/stream/1/13",
+        trackMbid: "mbid-c",
+      }),
+      normalizeQueueTrack({
+        id: "d",
+        title: "D",
+        src: "/api/library/stream/1/14",
+        trackMbid: "mbid-d",
+      }),
     ],
   });
+  state = queueReducer(state, { type: "SKIP_TO", index: 2 });
+  const resolution = matchedRestoreResolution(state, {
+    tracks: [
+      { id: "c", title: "C", streamPath: "/library/stream/2/23", trackMbid: "mbid-c" },
+      { id: "a", title: "A", streamPath: "/library/stream/2/21", trackMbid: "mbid-a" },
+    ],
+  });
+
+  assert.ok(resolution);
+  assert.equal(resolution.tracks.length, 4);
+  assert.ok((resolution.tracks[0]?.src ?? "").includes("/library/stream/2/21"));
+  assert.equal(resolution.tracks[1], undefined);
+  assert.ok((resolution.tracks[2]?.src ?? "").includes("/library/stream/2/23"));
+  assert.equal(resolution.tracks[3], undefined);
+  assert.equal(resolution.currentEntryId, state.queue[2]?.entryId);
+});
+
+test("matching songs by stable id keeps duplicate copies in order", () => {
+  const state = playing([
+    { id: "a1", src: "/api/library/stream/1/11", trackMbid: "same" },
+    { id: "a2", src: "/api/library/stream/1/12", trackMbid: "same" },
+  ]);
+  const resolution = matchedRestoreResolution(state, {
+    tracks: [
+      { id: "b1", streamPath: "/library/stream/2/21", trackMbid: "same" },
+      { id: "b2", streamPath: "/library/stream/2/22", trackMbid: "same" },
+    ],
+  });
+
+  assert.ok(resolution);
+  assert.ok((resolution.tracks[0]?.src ?? "").includes("/library/stream/2/21"));
+  assert.ok((resolution.tracks[1]?.src ?? "").includes("/library/stream/2/22"));
+});
+
+test("matching by stable id does nothing without a recording id", () => {
+  const state = playing(makeTracks(2));
   assert.equal(
-    resolutionForRestoredQueue(withPreview, {
-      tracks: [{ id: "a", title: "A", streamPath: "/library/stream/2/21" }],
-      currentIndex: 0,
+    matchedRestoreResolution(state, {
+      tracks: [{ id: "x", streamPath: "/library/stream/9/99" }],
     }),
     null,
   );

@@ -392,7 +392,7 @@ export type QueueAction =
     }
   | {
       type: "RESOLVE_QUEUE";
-      tracks: (QueueTrack | null | undefined)[];
+      tracks: (QueueTrack | undefined)[];
       currentEntryId: string;
     }
   | { type: "SET_ERROR"; error: string }
@@ -825,19 +825,16 @@ function reduceResolveQueue(
   const playback = playbackEntries(state);
   if (action.tracks.length !== playback.length) return state;
   const resolved = new Map<string, QueueEntry>();
-  const dropped = new Set<string>();
   action.tracks.forEach((track, position) => {
     const entry = playback[position];
     if (!entry || track === undefined) return;
-    if (track === null) dropped.add(entry.entryId);
-    else resolved.set(entry.entryId, resolvedEntry(entry, track));
+    resolved.set(entry.entryId, resolvedEntry(entry, track));
   });
   if (resolved.size === 0) return state;
-  const keep = (entry: QueueEntry) => !dropped.has(entry.entryId);
-  const order = playback.filter(keep).map((entry) => resolved.get(entry.entryId) ?? entry);
-  const natural = (state.isShuffleEnabled ? state.queue : playback)
-    .filter(keep)
-    .map((entry) => resolved.get(entry.entryId) ?? entry);
+  const order = playback.map((entry) => resolved.get(entry.entryId) ?? entry);
+  const natural = (state.isShuffleEnabled ? state.queue : playback).map(
+    (entry) => resolved.get(entry.entryId) ?? entry,
+  );
   const queueIndexById = new Map(natural.map((track, index) => [track.entryId, index]));
   const playbackOrder = order.flatMap((entry) => {
     const index = queueIndexById.get(entry.entryId);

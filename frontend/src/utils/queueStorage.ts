@@ -185,7 +185,6 @@ export function canResolveRestoredQueue({
   seen,
   key,
   syncedKey,
-  ownNewer,
 }: {
   currentIndex: number;
   revision: number;
@@ -196,7 +195,6 @@ export function canResolveRestoredQueue({
   seen: number;
   key: string | null;
   syncedKey: string | null;
-  ownNewer: boolean;
 }) {
   return (
     userActions === 0 &&
@@ -205,37 +203,66 @@ export function canResolveRestoredQueue({
     revision === storedRevision &&
     remoteChanged >= seen &&
     key != null &&
-    (syncedKey === key || ownNewer || (syncedKey == null && seen > 0))
+    (syncedKey === key || (syncedKey == null && seen > 0))
   );
 }
 
 type RestoredQueueState = {
-  queue: { entryId: string; src?: string | null }[];
+  queue: { entryId: string; src?: string | null; trackMbid?: string | null }[];
   playbackOrder: number[];
+  currentIndex: number;
 };
 
 type RemoteQueueTrack = Parameters<typeof normalizeStreamQueueTrack>[0];
 
+const entryAtPosition = (
+  state: Pick<RestoredQueueState, "queue" | "playbackOrder">,
+  position: number | undefined,
+) => (position == null ? null : (state.queue[state.playbackOrder[position] ?? -1] ?? null));
+
 export function resolutionForRestoredQueue(
   state: RestoredQueueState,
   remote: { tracks: RemoteQueueTrack[]; currentIndex: number },
-): Extract<QueueAction, { type: "RESOLVE_QUEUE" }> | "remote" | null {
+): Extract<QueueAction, { type: "RESOLVE_QUEUE" }> | null {
   const positions = restoredStreamPositions(state);
-  if (remote.tracks.length > positions.length) return null;
-  if (remote.tracks.length < positions.length) {
-    return positions.length === state.queue.length ? "remote" : null;
-  }
-  const tracks: (ResolvedQueueTrack | null | undefined)[] = state.queue.map(() => undefined);
+  if (remote.tracks.length !== positions.length) return null;
+  const tracks: (ResolvedQueueTrack | undefined)[] = state.queue.map(() => undefined);
   const fresh = remote.tracks.map((track) => normalizeStreamQueueTrack(track));
   positions.forEach((position, index) => {
     tracks[position] = fresh[index];
   });
-  const currentPosition = positions[remote.currentIndex];
-  const currentEntryId =
-    currentPosition == null
-      ? null
-      : (state.queue[state.playbackOrder[currentPosition] ?? -1]?.entryId ?? null);
+  const currentEntryId = entryAtPosition(state, positions[remote.currentIndex])?.entryId ?? null;
   return currentEntryId ? { type: "RESOLVE_QUEUE", tracks, currentEntryId } : null;
+}
+
+export function matchedRestoreResolution(
+  state: RestoredQueueState,
+  remote: { tracks: RemoteQueueTrack[] },
+): Extract<QueueAction, { type: "RESOLVE_QUEUE" }> | null {
+  const byMbid = new Map<string, RemoteQueueTrack[]>();
+  for (const track of remote.tracks) {
+    const mbid = String(track.trackMbid ?? "")
+      .trim()
+      .toLowerCase();
+    if (!mbid) continue;
+    const candidates = byMbid.get(mbid) ?? [];
+    candidates.push(track);
+    byMbid.set(mbid, candidates);
+  }
+  if (byMbid.size === 0) return null;
+  const tracks: (ResolvedQueueTrack | undefined)[] = state.queue.map(() => undefined);
+  let matched = 0;
+  state.playbackOrder.forEach((queueIndex, position) => {
+    const mbid = String(state.queue[queueIndex]?.trackMbid ?? "")
+      .trim()
+      .toLowerCase();
+    const track = mbid ? byMbid.get(mbid)?.shift() : undefined;
+    if (!track) return;
+    tracks[position] = normalizeStreamQueueTrack(track);
+    matched += 1;
+  });
+  const currentEntryId = entryAtPosition(state, state.currentIndex)?.entryId ?? null;
+  return matched > 0 && currentEntryId ? { type: "RESOLVE_QUEUE", tracks, currentEntryId } : null;
 }
 
 function storedWindow(state: Pick<QueueSnapshot, "currentIndex" | "playbackOrder">) {

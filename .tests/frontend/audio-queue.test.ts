@@ -703,7 +703,7 @@ test("a resolved queue takes fresh streams and keeps its order, entry ids and so
   );
 });
 
-test("a resolved queue drops dead entries and keeps previews and their entry ids", () => {
+test("a resolved queue replaces streams in place and keeps previews and their entry ids", () => {
   const tracks = [
     normalizeQueueTrack({ id: "a", src: "/api/library/stream/1/11" }),
     normalizeQueueTrack({ id: "b", src: "https://cdn.example/preview.mp3", isPreview: true }),
@@ -717,21 +717,26 @@ test("a resolved queue drops dead entries and keeps previews and their entry ids
   const ids = state.queue.map((entry) => entry.entryId);
   const resolved = queueReducer(state, {
     type: "RESOLVE_QUEUE",
-    tracks: [normalizeQueueTrack({ id: "a", src: "/api/library/stream/2/21" }), undefined, null],
+    tracks: [
+      normalizeQueueTrack({ id: "a", src: "/api/library/stream/2/21" }),
+      undefined,
+      normalizeQueueTrack({ id: "c", src: "/api/library/stream/2/23" }),
+    ],
     currentEntryId: requireFixture(ids[0]),
   });
 
   assert.deepEqual(
     resolved.queue.map((entry) => entry.id),
-    ["a", "b"],
+    ["a", "b", "c"],
   );
   assert.deepEqual(
     resolved.queue.map((entry) => entry.entryId),
-    [ids[0], ids[1]],
+    ids,
   );
   assert.equal(resolved.queue[0]?.src, "/api/library/stream/2/21");
   assert.equal(resolved.queue[1]?.src, "https://cdn.example/preview.mp3");
   assert.equal(resolved.queue[1]?.isPreview, true);
+  assert.equal(resolved.queue[2]?.src, "/api/library/stream/2/23");
   assert.equal(resolved.currentIndex, 0);
 });
 
