@@ -404,7 +404,7 @@ test("an ID3v2.3 download upgrades through common tags without losing artwork, R
       artistMbid: [job.artistMbid],
       releaseGroupMbid: job.albumMbid,
     }),
-    ["title", "artistMbid", "releaseGroupMbid"],
+    ["title", "artistMbid", "releaseGroupMbid", "releaseMbid"],
   );
   const saved22 = await parseFile(v22Path);
   assert.ok(saved22.native["ID3v2.4"]);
@@ -526,6 +526,68 @@ test("clearing release tags removes them, and new release tags replace old ones 
     [undefined, undefined, undefined],
   );
 });
+
+test.each(["zero padding", "a second ID3 tag"])(
+  "an ID3v2.3 download writes tags when %s follows the tag",
+  async (layout) => {
+    const filePath = makeAudio(`after-${layout.replaceAll(" ", "-")}.mp3`, [
+      "-c:a",
+      "libmp3lame",
+      "-id3v2_version",
+      "0",
+    ]);
+    const audio = await readFile(filePath);
+    const textFrame = (id: string, text: string) => {
+      const body = Buffer.concat([Buffer.from([0]), Buffer.from(text, "latin1")]);
+      const header = Buffer.alloc(10);
+      header.write(id);
+      header.writeUInt32BE(body.length, 4);
+      return Buffer.concat([header, body]);
+    };
+    const tag = (major: number, frames: Buffer[]) => {
+      const body = Buffer.concat(frames);
+      const header = Buffer.from([73, 68, 51, major, 0, 0, 0, 0, 0, 0]);
+      header[6] = (body.length >>> 21) & 127;
+      header[7] = (body.length >>> 14) & 127;
+      header[8] = (body.length >>> 7) & 127;
+      header[9] = body.length & 127;
+      return Buffer.concat([header, body]);
+    };
+    const v23 = tag(3, [
+      textFrame("TIT2", "Uploader title"),
+      textFrame("TXXX", "CUSTOM_V23\0Keep the v2.3 tag"),
+    ]);
+    const v24 = tag(4, [
+      textFrame("TIT2", "Uploader second title"),
+      textFrame("TXXX", "CUSTOM_V24\0Keep the v2.4 tag"),
+    ]);
+    await writeFile(
+      filePath,
+      layout === "zero padding"
+        ? Buffer.concat([v23, Buffer.alloc(1024), audio])
+        : Buffer.concat([v23, v24, audio]),
+    );
+
+    await writeAudioMetadata(filePath, job);
+
+    const after = await parseFile(filePath);
+    assert.ok(after.native["ID3v2.4"]);
+    assert.equal(after.common.title, job.trackName);
+    assert.equal(after.common.artist, job.artistName);
+    assert.deepEqual((await readFile(filePath)).subarray(-audio.length), audio);
+    assert.deepEqual(
+      after.native["ID3v2.4"]
+        ?.map((entry) =>
+          entry.id.startsWith("TXXX:CUSTOM_") ? `${entry.id}=${String(entry.value)}` : "",
+        )
+        .filter(Boolean)
+        .sort(),
+      layout === "a second ID3 tag"
+        ? ["TXXX:CUSTOM_V23=Keep the v2.3 tag", "TXXX:CUSTOM_V24=Keep the v2.4 tag"]
+        : ["TXXX:CUSTOM_V23=Keep the v2.3 tag"],
+    );
+  },
+);
 
 test("tagging a FLAC file with a leading ID3v2.3 header writes Vorbis tags instead of failing with replaceId3", async () => {
   const filePath = makeAudio("id3-prefixed.flac", ["-c:a", "flac"]);

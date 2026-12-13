@@ -513,10 +513,16 @@ function cleanPatchComments(comments: TagPatch["comments"]) {
 }
 
 function buildId3ReplacementPatch(source: IAudioMetadata, patch: TagPatch): TagPatch {
-  const legacyTags =
-    source.native["ID3v2.3"] ?? source.native["ID3v2.2"] ?? source.native["ID3v2.4"] ?? [];
+  // A file can carry more than one ID3 tag, such as a v2.3 tag followed by a
+  // v2.4 tag. The writer drops user-defined TXXX frames from both, so keep
+  // them from every tag the file has.
+  const id3Tags = [
+    ...(source.native["ID3v2.3"] ?? []),
+    ...(source.native["ID3v2.2"] ?? []),
+    ...(source.native["ID3v2.4"] ?? []),
+  ];
   const native: Record<string, NonNullable<TagPatch["native"]>[string]> = unmappedLegacyTxxx(
-    legacyTags,
+    id3Tags,
     patch,
   );
   const identity = readIdentity(source);

@@ -24,3 +24,4 @@ allowBuilds:
 
 minimumReleaseAgeExclude:
   - "@tanstack/oracles@0.0.1"
+  - music-metadata@13.4.0

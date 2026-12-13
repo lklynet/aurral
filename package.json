@@ -58,7 +58,7 @@
     "hono": "^4.13.23",
     "knip": "^6.53.0",
     "libxml2-wasm": "^0.7.2",
-    "music-metadata": "^13.0.5",
+    "music-metadata": "^13.4.0",
     "react": "^19.3.1",
     "sharp": "^0.35.6",
     "typescript": "^7.0.2",
