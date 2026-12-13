@@ -86,6 +86,7 @@ const SHARED_MUTED_KEY = "aurral.preview.muted";
 const DEFAULT_VOLUME = 0.7;
 const PRELOAD_LEAD_SECONDS = 20;
 const POSITION_SAVE_MS = 5000;
+const PRESENCE_REFRESH_MS = 5000;
 const REMOTE_SAVE_MS = 30000;
 const AUTOPLAY_KEY = "aurral.player.autoplay";
 const LEVELING_KEY = "aurral.player.leveling";
@@ -1454,17 +1455,32 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   }, [isActive, isPlayingOrStarting]);
 
   useEffect(() => {
-    desktop?.send(
-      "nowPlaying:set",
-      isActive && currentTrack
-        ? {
-            title: currentTrack.title || "",
-            artist: playbackSubtitle(currentTrack, currentTrack.artist),
-            playing: isPlayingOrStarting,
-          }
-        : null,
-    );
-  }, [currentTrack, isActive, isPlayingOrStarting]);
+    if (!desktop) return undefined;
+    const bridge = desktop;
+    const send = () => {
+      if (!isActive || !currentTrack) {
+        bridge.send("nowPlaying:set", null);
+        return;
+      }
+      const durationMs =
+        playback.duration > 0
+          ? Math.round(playback.duration * 1000)
+          : (currentTrack.durationMs ?? 0);
+      bridge.send("nowPlaying:set", {
+        title: currentTrack.title || "",
+        artist: playbackSubtitle(currentTrack, currentTrack.artist),
+        playing: isPlayingOrStarting,
+        positionMs: Math.round(engine.getPosition() * 1000),
+        ...(currentTrack.album && { album: currentTrack.album }),
+        ...(currentTrack.artwork && { artwork: currentTrack.artwork }),
+        ...(durationMs > 0 && { durationMs }),
+      });
+    };
+    send();
+    if (!isActive || !currentTrack || !isPlayingOrStarting) return undefined;
+    const interval = window.setInterval(send, PRESENCE_REFRESH_MS);
+    return () => window.clearInterval(interval);
+  }, [currentTrack, isActive, isPlayingOrStarting, engine, playback.duration]);
 
   useEffect(() => {
     updatePositionState();
