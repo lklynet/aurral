@@ -195,8 +195,8 @@
   },
   "discover artist": {
     "queries": {
-      "cold": 58,
-      "warm": 49
+      "cold": 57,
+      "warm": 48
     },
     "bytes": 2915,
     "scans": [],
@@ -577,16 +577,16 @@
   },
   "playlist explorer": {
     "queries": {
-      "cold": 10,
-      "warm": 10
+      "cold": 8,
+      "warm": 8
     },
     "bytes": 1319,
     "scans": []
   },
   "native playlist tracks": {
     "queries": {
-      "cold": 21,
-      "warm": 19
+      "cold": 20,
+      "warm": 18
     },
     "bytes": 11803,
     "scans": [],

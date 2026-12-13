@@ -129,7 +129,7 @@ function drawRelated(pool: PlaylistPool, seed: Artist, taste: Taste, week: numbe
   return tracks;
 }
 
-async function playlistArtist(userId: number, mbid: string) {
+async function playlistArtist(userId: number, mbid: string, tags: Set<string>) {
   if (!UUID_REGEX.test(mbid)) return null;
   const artist = await getArtistByMbid(mbid).catch((error: unknown) => {
     if (isMetadataNotFoundError(error)) return null;
@@ -138,7 +138,7 @@ async function playlistArtist(userId: number, mbid: string) {
   if (
     !artist?.name ||
     matchesArtistKeys(artist, getBlockedArtistKeys(userId)) ||
-    hasBlockedTag(artist.genres, getBlockedTagKeys(userId))
+    hasBlockedTag(artist.genres, tags)
   )
     return null;
   return artist;
@@ -184,7 +184,8 @@ function editorialOrder(a: PlaylistEdition, b: PlaylistEdition) {
 }
 
 export async function getArtistEditions(userId: number, mbid: string) {
-  const artist = await playlistArtist(userId, mbid);
+  const tags = getBlockedTagKeys(userId);
+  const artist = await playlistArtist(userId, mbid, tags);
   if (!artist) return [];
   const lead = essentials(artist);
   const results = lead ? [card(lead)] : [];
@@ -193,7 +194,7 @@ export async function getArtistEditions(userId: number, mbid: string) {
     if (!Object.keys(links).length) return results;
     const index = await getPlaylistIndex();
     if (!index?.playlists.length) return results;
-    const allowed = allowedEditions(index, getBlockedTagKeys(userId));
+    const allowed = allowedEditions(index, tags);
     const matches = Object.entries(links).flatMap(([id, version]) => {
       const edition = index.get(id);
       return edition && edition.version === version && allowed(edition) ? [edition] : [];
@@ -207,29 +208,28 @@ export async function getArtistEditions(userId: number, mbid: string) {
   }
 }
 
-async function resolveEdition(userId: number, id: string) {
+async function resolveEdition(userId: number, id: string, tags: Set<string>) {
   if (id.startsWith("artist-")) {
-    const artist = await playlistArtist(userId, id.slice(7));
+    const artist = await playlistArtist(userId, id.slice(7), tags);
     return artist && essentials(artist);
   }
   if (id.startsWith("more-like-")) {
-    const artist = await playlistArtist(userId, id.slice(10));
+    const artist = await playlistArtist(userId, id.slice(10), tags);
     return artist && moreLike(artist, (await getPlaylistIndex())?.genres ?? []);
   }
   const index = await getPlaylistIndex();
   const edition = index?.get(id);
-  return index && edition && allowedEditions(index, getBlockedTagKeys(userId))(edition)
-    ? edition
-    : null;
+  return index && edition && allowedEditions(index, tags)(edition) ? edition : null;
 }
 
 export async function getCatalogCover(userId: number, id: string) {
-  const edition = await resolveEdition(userId, id);
+  const edition = await resolveEdition(userId, id, getBlockedTagKeys(userId));
   return edition && catalogCover(edition);
 }
 
 export async function getCatalogPlaylist(userId: number, id: string) {
-  const summary = await resolveEdition(userId, id);
+  const tags = getBlockedTagKeys(userId);
+  const summary = await resolveEdition(userId, id, tags);
   if (!summary) return null;
   let tracks: CatalogTrack[];
   if ("tracks" in summary) tracks = summary.tracks;
@@ -241,7 +241,6 @@ export async function getCatalogPlaylist(userId: number, id: string) {
     const songs = await getPublishedTracks(summary);
     if (!songs) return null;
     const blocked = getBlockedArtistKeys(userId);
-    const tags = getBlockedTagKeys(userId);
     tracks = songs
       .filter(
         (song) =>
@@ -276,8 +275,11 @@ export async function catalogSearch(userId: number, query: SearchQuery, limit: n
     .map(({ summary }) => card(summary));
 }
 
-function rankGenres(index: PlaylistGenre[], taste: ReturnType<typeof playlistTaste>, week: number) {
-  const available = index.filter((genre) => !taste.tags.has(genreKey(genre.name)));
+function availableGenres(index: PlaylistIndex, tags: Set<string>) {
+  return index.genres.filter(({ name }) => !tags.has(genreKey(name)));
+}
+
+function rankGenres(available: PlaylistGenre[], taste: Taste, week: number) {
   const affinity = (genre: PlaylistGenre) => taste.genres.get(genreKey(genre.name)) ?? 0;
   const favorites = available
     .filter((genre) => affinity(genre) > 0)
@@ -465,12 +467,14 @@ export async function getCatalogShelf(
   const index = await getPlaylistIndex();
   if (!index) return { forYou: [], categories: [] };
   const now = Date.now();
-  const taste = playlistTaste(userId, now);
+  const taste = category?.startsWith("genre-") ? null : playlistTaste(userId, now);
+  const tags = taste ? taste.tags : getBlockedTagKeys(userId);
   const week = Math.floor((now - 86_400_000) / WEEK);
-  const ranked = rankGenres(index.genres, taste, week);
-  const allowed = allowedEditions(index, taste.tags);
+  const genres = availableGenres(index, tags);
+  const ranked = taste ? rankGenres(genres, taste, week) : genres;
+  const allowed = allowedEditions(index, tags);
   const forYou =
-    !category || category === "for-you"
+    taste && (!category || category === "for-you")
       ? await recommendedEditions(
           index,
           userId,
@@ -488,12 +492,9 @@ export async function getCatalogShelf(
 export async function getPlaylistDirectory(userId: number) {
   const index = await getPlaylistIndex();
   if (!index) return [];
-  const tags = getBlockedTagKeys(userId);
-  return index.genres
-    .filter(({ name }) => !tags.has(genreKey(name)))
-    .map(({ key, name }) => ({
-      key,
-      name,
-      decades: index.forGenre(key).flatMap(({ decade }) => (decade ? [decade] : [])),
-    }));
+  return availableGenres(index, getBlockedTagKeys(userId)).map(({ key, name }) => ({
+    key,
+    name,
+    decades: index.forGenre(key).flatMap(({ decade }) => (decade ? [decade] : [])),
+  }));
 }
