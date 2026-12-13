@@ -32,7 +32,7 @@ import type { LibraryArtistsRow } from "../../db/rows.ts";
 import { communityPlaylist, communityProfile, communityShelf } from "../publicPlaylists.ts";
 import { linkedLink } from "../hubLink.ts";
 import { creditKey } from "../../../lib/publicPlaylist.ts";
-import { artistMatchKeys, artistProbeKeys } from "../../../lib/artistMatch.ts";
+import { artistProbeKeys } from "../../../lib/artistMatch.ts";
 import { favoritePlaylistIds } from "../catalogFavorites.ts";
 import { searchKey, searchWords } from "../searchText.ts";
 import { playlistTaste } from "./playlistTaste.ts";
@@ -208,9 +208,7 @@ type Taste = ReturnType<typeof playlistTaste>;
 
 function communityAffinity(taste: Taste) {
   const artists = new Map<number, number>();
-  for (const [name, count] of taste.artists) {
-    for (const key of artistMatchKeys({ name })) artists.set(creditKey(key), Math.log1p(count));
-  }
+  for (const [key, count] of taste.artistWeights) artists.set(creditKey(key), Math.log1p(count));
   const blocked = new Set([...taste.blocked].map(creditKey));
   const genres = [...taste.genres]
     .sort(([, a], [, b]) => b - a)
@@ -274,7 +272,7 @@ export async function getCommunityPlaylists(userId?: number) {
   const recommended = [];
   for (const { id, handle, score } of ranked) {
     if (creators.has(handle)) continue;
-    if (score === 0 && (recommended.length || taste.artists.size || taste.genres.size)) break;
+    if (score === 0 && (recommended.length || taste.artistWeights.size || taste.genres.size)) break;
     creators.add(handle);
     recommended.push(id);
     if (recommended.length === 4) break;

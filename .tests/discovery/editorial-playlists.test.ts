@@ -487,9 +487,15 @@ test("Community recognizes a matching era and late credits without sending the l
   resetCommunityShelf();
   t.onTestFinished(resetCommunityShelf);
   const jazz = { genres: ["jazz"], decades: [1960], eras: [{ genre: "jazz", decade: 1960 }] };
-  const keys = (name: string) => artistProbeKeys({ name }).map(creditKey);
+  const keys = (name: string, id?: string) => artistProbeKeys({ name, id }).map(creditKey);
   const candidates = [
-    { id: "familiar", artistKeys: keys("Player 1"), artistCount: 10, artists: ["Another"] },
+    {
+      id: "familiar",
+      artistKeys: keys("Alias", jazzPool.artists[1]!.id),
+      artistCount: 10,
+      artists: ["Another"],
+    },
+    { id: "namesake", artistKeys: keys("Player 1", jazzPool.artists[45]!.id) },
     { id: "genre", style: { ...jazz, decades: [1990], eras: [{ genre: "jazz", decade: 1990 }] } },
     { id: "era", style: { ...jazz, eras: [...jazz.eras, { genre: "folk", decade: 1990 }] } },
     { id: "blocked", style: jazz, artistKeys: [...keys("Player 2"), ...keys("Excluded")] },
@@ -521,6 +527,7 @@ test("Community recognizes a matching era and late credits without sending the l
     const artist = libraryStore.upsertLibraryArtist({
       identityKey: name,
       name,
+      mbid: jazzPool.artists[i]!.id,
       metadata: { genres: ["Jazz"] },
     });
     const album = libraryStore.upsertLibraryAlbum({

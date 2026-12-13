@@ -1,4 +1,4 @@
-import { matchesArtistKeys, isSameArtist } from "../../../lib/artistMatch.ts";
+import { artistProbeKeys, matchesArtistKeys, isSameArtist } from "../../../lib/artistMatch.ts";
 import { genreKey } from "../../../lib/genreKey.ts";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
 import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
@@ -106,7 +106,7 @@ function drawRelated(pool: PlaylistPool, seed: Artist, taste: Taste, week: numbe
     const overlap = artist.genres.filter((name) => sharedGenres.has(genreKey(name))).length;
     let score =
       (-Math.log(Math.max(random(), Number.EPSILON)) * (1 + rank / 12)) / Math.max(1, overlap ** 2);
-    if (taste.artists.has(artist.name.trim().toLowerCase())) score *= 5;
+    if (artistProbeKeys(artist).some((key) => taste.artistWeights.has(key))) score *= 5;
     if (neighbors.has(artist.id)) score -= 100;
     const track = artist.tracks[Math.floor(random() * Math.min(2, artist.tracks.length))];
     return track ? [{ artist, track, score }] : [];
