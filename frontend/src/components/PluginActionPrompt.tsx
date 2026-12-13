@@ -1,10 +1,14 @@
-import { useId, useState } from "react";
+import { use, useId, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { ModalShell } from "./PlaylistModals.tsx";
 import { DotLoader } from "./DotLoader";
 import { useDebouncedValue } from "../hooks/useDebouncedValue.ts";
-import { runPluginAction, type PluginActionPrompt as Prompt } from "../hooks/usePluginActions.ts";
+import {
+  PluginLinksContext,
+  runPluginAction,
+  type PluginActionPrompt as Prompt,
+} from "../hooks/usePluginActions.ts";
 import { useToast } from "../contexts/ToastContext";
 import { pluginsClient } from "../utils/api/clients/plugins.ts";
 import { getApiErrorMessage } from "../utils/api/errors.ts";
@@ -36,6 +40,7 @@ export default function PluginActionPrompt({
 }: Prompt & { onClose: () => void }) {
   const formId = useId();
   const inputId = useId();
+  const showLinks = use(PluginLinksContext);
   const { showSuccess } = useToast();
   const [text, setText] = useState("");
   const [picked, setPicked] = useState(false);
@@ -49,7 +54,9 @@ export default function PluginActionPrompt({
     setRunning(true);
     setError("");
     try {
-      showSuccess((await runPluginAction(action, target, typed)).message);
+      const result = await runPluginAction(action, target, typed);
+      if ("links" in result && showLinks) showLinks(result);
+      else showSuccess(result.message);
       onClose();
     } catch (failure) {
       setError(getApiErrorMessage(failure, `${action.pluginName} failed`));

@@ -221,7 +221,9 @@ test("an action can ask for text, and the plugin can suggest values while it's t
     assert.deepEqual(await suggestionsFor("boom"), []);
     assert.deepEqual(await suggestionsFor("odd"), []);
   }
-  assert.equal((await listPlugins()).plugins[0]?.enabled, true);
+  const [listed] = (await listPlugins()).plugins;
+  assert.equal(listed?.enabled, true);
+  assert.equal(listed?.lastError, null);
   assert.equal(
     (await (await play({ input: "Citadels" })).json()).message.split(" ").at(-1),
     ran.message.split(" ").at(-1),
@@ -272,6 +274,7 @@ test("a slow suggestion gives up without restarting the plugin", async () => {
     vi.useRealTimers();
   }
   assert.equal(await started(), before);
+  assert.equal((await listPlugins()).plugins[0]?.lastError, null);
 });
 
 test("a plugin runs its new code once its file changes, even when no one restarted it", async () => {

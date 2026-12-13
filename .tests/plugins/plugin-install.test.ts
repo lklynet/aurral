@@ -525,7 +525,10 @@ test("an agent with a developer key writes and tests a plugin over MCP, and it s
   const written = await call(key, "write_plugin", {
     id: "box",
     manifest: JSON.parse(manifest("1.0.0")),
-    code: `export default { actions: { send: ({ playlist, user }) => { console.log("sending"); return { message: user.username + " sent " + playlist.name }; } } };`,
+    code: `export default {
+      actions: { send: ({ playlist, user }) => { console.log("sending"); return { message: user.username + " sent " + playlist.name }; } },
+      suggest: { send: ({ user, query }) => query === "bad" ? [123] : [user.username + ":" + query] },
+    };`,
   });
   assert.equal(JSON.parse(written.text).loads, true);
 
@@ -540,6 +543,26 @@ test("an agent with a developer key writes and tests a plugin over MCP, and it s
   );
   assert.deepEqual(tested.answer, { message: "agent sent Road trip" });
   assert.ok(tested.logs.some((line: { message: string }) => line.message === "sending"));
+  const suggested = JSON.parse(
+    (
+      await call(key, "test_plugin", {
+        id: "box",
+        path: "suggest.send",
+        input: { query: "glo" },
+      })
+    ).text,
+  );
+  assert.deepEqual(suggested.answer, ["agent:glo"]);
+  const badSuggested = JSON.parse(
+    (
+      await call(key, "test_plugin", {
+        id: "box",
+        path: "suggest.send",
+        input: { query: "bad" },
+      })
+    ).text,
+  );
+  assert.equal(badSuggested.ok, false);
   assert.equal((await listPlugins()).plugins[0]?.enabled, false);
 
   await admin.request("/plugins/box", {

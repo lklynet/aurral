@@ -31,6 +31,7 @@ import {
   listPlugins,
   messageResult,
   refreshInstalledPlugins,
+  suggestionsResult,
 } from "./pluginService.ts";
 import { isSafeMode, pluginInput, readPlugin, whilePluginTests } from "./pluginStore.ts";
 
@@ -152,6 +153,7 @@ const pluginReference = (guide: string, types: string) =>
 
 const answerSchema = (call: string) => {
   if (call.startsWith("actions.")) return actionResult;
+  if (call.startsWith("suggest.")) return suggestionsResult;
   if (call === "test") return messageResult;
   if (call === "downloadSource.search") return searchResults;
   if (call === "downloadSource.searchAlbum") return albumResults;
@@ -235,7 +237,9 @@ async function testPlugin(input: v.InferOutput<(typeof toolInputs)["test_plugin"
   const { downloads, directory } = await preparePluginTestDirectory(plugin.id, input.path);
   const call = {
     ...pluginInput(installed),
-    ...(input.path.startsWith("actions.") && { user: SAMPLE_USER }),
+    ...((input.path.startsWith("actions.") || input.path.startsWith("suggest.")) && {
+      user: SAMPLE_USER,
+    }),
     ...(downloads && { directory }),
     ...input.input,
   };
