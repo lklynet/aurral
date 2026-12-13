@@ -40,6 +40,9 @@
     "prepare": "vp config",
     "db:types": "node scripts/db-types.mts"
   },
+  "dependencies": {
+    "valibot": "^1.6.0"
+  },
   "devDependencies": {
     "@hono/node-server": "^2.1.11",
     "@tanstack/oracles": "^0.0.1",
@@ -62,7 +65,6 @@
     "react": "^19.3.1",
     "sharp": "^0.35.6",
     "typescript": "^7.0.2",
-    "valibot": "^1.6.0",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.4.0",
     "vite-plus": "1.9.0",
     "vitest": "^5.1.2",
