@@ -213,18 +213,6 @@ const resolveTrackCommonMeta = (
   durationMs: trackDurationMs(track),
 });
 
-const buildPlaylistPayloadForTrack = (
-  track: LibraryPageTrack,
-  album: LibraryAlbum | null | undefined,
-  artist: LibraryArtist | null | undefined,
-) =>
-  buildStaticPlaylistTrackPayload({
-    ...resolveTrackCommonMeta(track, album, artist),
-    albumName: album?.title || "",
-    libraryTrackId: parseNumericTrackId(track.id),
-    libraryAlbumId: album?.id ?? null,
-  });
-
 const resolveTrackRelation = (track: LibraryPageTrack, album: LibraryAlbum | null | undefined) =>
   track.albums.find((entry) => String(entry.albumId) === String(album?.id));
 
@@ -586,6 +574,20 @@ export function useLibraryActions({
     ],
   );
 
+  const libraryPlaylistTrack = useCallback(
+    (track: LibraryPageTrack, lookup: LibraryLookup | null = null) => {
+      const album = getAlbumForTrack(track, lookup?.albumsById);
+      const artist = getArtistForAlbum(album, lookup?.artistsById);
+      return buildStaticPlaylistTrackPayload({
+        ...resolveTrackCommonMeta(track, album, artist),
+        albumName: album?.title || "",
+        libraryTrackId: parseNumericTrackId(track.id),
+        libraryAlbumId: album?.id ?? null,
+      });
+    },
+    [getAlbumForTrack, getArtistForAlbum],
+  );
+
   const saveLibraryTracksToPlaylist = useCallback(
     async (
       tracks: LibraryPageTrack[],
@@ -593,11 +595,7 @@ export function useLibraryActions({
       { lookup = null, ...options }: SaveTracksOptions,
     ) => {
       const payloads = tracks
-        .map((track) => {
-          const album = getAlbumForTrack(track, lookup?.albumsById);
-          const artist = getArtistForAlbum(album, lookup?.artistsById);
-          return buildPlaylistPayloadForTrack(track, album, artist);
-        })
+        .map((track) => libraryPlaylistTrack(track, lookup))
         .filter((payload) => payload.artistName && payload.trackName);
       if (!payloads.length) {
         showError(
@@ -607,7 +605,7 @@ export function useLibraryActions({
       }
       await savePlaylistTracks(payloads, target, options);
     },
-    [getAlbumForTrack, getArtistForAlbum, savePlaylistTracks, showError],
+    [libraryPlaylistTrack, savePlaylistTracks, showError],
   );
 
   const addLibraryTrackToPlaylist = useCallback(
@@ -1524,6 +1522,33 @@ export function useLibraryActions({
     };
   };
 
+  const playableSelectionMenu = (
+    tracks: LibraryPageTrack[],
+    playlistItem?: LibraryMenuItem | null,
+  ): MusicMenu | null => {
+    const [first] = tracks;
+    if (!first) return null;
+    const addToPlaylist =
+      playlistItem ??
+      collectionAddToPlaylistItem({
+        key: "selection",
+        label: trackCountLabel(tracks.length),
+        defaultName: getDefaultTrackPlaylistName(first),
+        load: async () => ({ tracks, lookup: null }),
+      });
+    return {
+      items: groupMenuItems(
+        getQueueItems(
+          tracks.map((track) => buildPlayableTrack(track)),
+          { source: LIBRARY_SOURCE },
+        ),
+        [addToPlaylist],
+        pluginMenuItems("track", { trackIds: tracks.map((track) => track.id) }),
+      ),
+      onMenuOpen: loadStaticPlaylists,
+    };
+  };
+
   const trackSelectionMenu =
     (tracks: readonly LibraryPageTrack[]) =>
     (keys: TrackListRow["key"][]): MusicMenu | null => {
@@ -1532,26 +1557,7 @@ export function useLibraryActions({
         const track = byKey.get(String(key));
         return track && firstAvailableFile(track) ? [track] : [];
       });
-      const [first] = picked;
-      if (!first) return null;
-      return {
-        items: groupMenuItems(
-          getQueueItems(
-            picked.map((track) => buildPlayableTrack(track)),
-            { source: LIBRARY_SOURCE },
-          ),
-          [
-            collectionAddToPlaylistItem({
-              key: "selection",
-              label: trackCountLabel(picked.length),
-              defaultName: getDefaultTrackPlaylistName(first),
-              load: async () => ({ tracks: picked, lookup: null }),
-            }),
-          ],
-          pluginMenuItems("track", { trackIds: picked.map((track) => track.id) }),
-        ),
-        onMenuOpen: loadStaticPlaylists,
-      };
+      return playableSelectionMenu(picked);
     };
 
   const albumAddToPlaylistItem = (album: LibraryAlbum, load: () => Promise<LibraryCollection>) =>
@@ -2296,6 +2302,8 @@ export function useLibraryActions({
     artistMonitoringMenuItem,
     collectionQueueItems,
     collectionAddToPlaylistItem,
+    libraryPlaylistTrack,
+    playableSelectionMenu,
     trackSelectionMenu,
     albumAddToPlaylistItem,
     discoverArtistState,
