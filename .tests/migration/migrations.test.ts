@@ -953,7 +953,7 @@ test("upgrading finishes album deletes that left an album behind for sharing son
 test("upgrading adds the index that lists a queue's active jobs", () => {
   const db = new Database(":memory:");
   db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-  migrate(db, migrations.slice(0, -1));
+  migrate(db, migrations.slice(0, 60));
   db.exec("DROP INDEX IF EXISTS jobs_active_by_queue");
 
   migrate(db);
