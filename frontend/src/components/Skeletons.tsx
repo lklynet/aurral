@@ -272,8 +272,8 @@ export function SkeletonTrackList({
           <span className="native-library-track__number">#</span>
           {isCollection ? <span /> : null}
           <span>Title</span>
-          {isCollection ? <span>Artist</span> : null}
-          {isCollection ? <span>Album</span> : null}
+          {isCollection ? <span className="native-library-track__artist">Artist</span> : null}
+          {isCollection ? <span className="native-library-track__album">Album</span> : null}
           <span className="native-library-track__time">Time</span>
           <span />
           <span />

@@ -504,8 +504,17 @@ function TrackListHeader({
       <HeadingCell id="number" label="#" sort={sort} className="native-library-track__number" />
       {isCollection ? <span /> : null}
       <HeadingCell id="title" label="Title" sort={sort} />
-      {isCollection ? <HeadingCell id="artist" label="Artist" sort={sort} /> : null}
-      {isCollection ? <HeadingCell id="album" label="Album" sort={sort} /> : null}
+      {isCollection ? (
+        <HeadingCell
+          id="artist"
+          label="Artist"
+          sort={sort}
+          className="native-library-track__artist"
+        />
+      ) : null}
+      {isCollection ? (
+        <HeadingCell id="album" label="Album" sort={sort} className="native-library-track__album" />
+      ) : null}
       {showReason ? <span className="native-library-track__reason">Why</span> : null}
       {showAddedBy ? <span className="native-library-track__added-by">Added by</span> : null}
       {showYear ? (
