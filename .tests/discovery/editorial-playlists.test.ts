@@ -5,7 +5,11 @@ import { testUser } from "../helpers/userFixtures.ts";
 import { jazzPool, poolIndex, sixties, version } from "../helpers/playlistPools.ts";
 import { creditKey } from "../../lib/publicPlaylist.ts";
 import { artistProbeKeys } from "../../lib/artistMatch.ts";
-import { playlistHighlights, withCommunityPicks } from "../../lib/browsePlaylists.ts";
+import {
+  browsePlaylistSource,
+  playlistHighlights,
+  withCommunityPicks,
+} from "../../lib/browsePlaylists.ts";
 import { localDownloadWorker } from "../download/fixtures.ts";
 
 import {
@@ -639,6 +643,17 @@ test("adding a Deezer playlist creates one synced library playlist with its trac
   assert.equal(playlist.importSource?.provider, "deezer-playlist");
   assert.equal(playlist.importSource?.externalId, "1306931615");
   assert.equal(playlist.importSource?.syncEnabled, true);
+  const source = { provider: "deezer", id: "1306931615" };
+  assert.deepEqual(browsePlaylistSource(playlist.importSource), source);
+  assert.equal(browsePlaylistSource({ ...playlist.importSource, syncEnabled: false }), null);
+  assert.deepEqual(
+    browsePlaylistSource({
+      provider: "plugin:deezer",
+      externalId: "https://www.deezer.com/playlist/1306931615",
+      syncEnabled: true,
+    }),
+    source,
+  );
   assert.equal(playlist.importSource?.keepRemovedTracks, true);
   assert.equal(playlist.importSource?.artworkUrl, "https://cdn-images.dzcdn.net/rock.jpg");
 

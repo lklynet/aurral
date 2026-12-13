@@ -15,7 +15,7 @@ import {
   DiscoverPlaylistSection,
   type BrowseShelfPlaylist,
 } from "./DiscoverPlaylistSection";
-import { explorePath, useCommunityPlaylists, useSyncedPlaylistIds } from "./usePlaylistShelf";
+import { explorePath, useCommunityPlaylists, useSyncedPlaylists } from "./usePlaylistShelf";
 import {
   EditorialRail,
   ExploreHeading,
@@ -28,7 +28,7 @@ import {
 import { ExploreFilter, ExploreSearch } from "./ExploreSearch";
 
 export function PlaylistGrid({ playlists }: { playlists: BrowseShelfPlaylist[] }) {
-  const syncedId = useSyncedPlaylistIds();
+  const { findSynced } = useSyncedPlaylists();
   const playbackFor = useCatalogPlayback();
   const [term, setTerm] = useState("");
   const [limit, setLimit] = useState(48);
@@ -50,7 +50,7 @@ export function PlaylistGrid({ playlists }: { playlists: BrowseShelfPlaylist[] }
           <BrowsePlaylistCard
             key={p.provider + ":" + p.id}
             playlist={p}
-            syncedId={syncedId(p)}
+            synced={findSynced(p)}
             playbackFor={playbackFor}
           />
         ))}

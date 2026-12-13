@@ -149,7 +149,7 @@ export default function PlaylistsPage() {
           <div key={playlist.id} role="listitem">
             <LibraryPlaylistCard
               playlist={playlist}
-              playable={getPlaylistStats(playlist.id).done > 0}
+              stats={getPlaylistStats(playlist.id)}
               playbackFor={playbackFor}
               artworkUrl={artworkUrlFor(playlist.id)}
               detail={describePlaylist(playlist)}

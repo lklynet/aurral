@@ -1,3 +1,4 @@
+import { CollectionSectionHeading } from "../../../components/CollectionSectionHeading";
 import { useRef, useMemo, useState, useCallback, type MouseEvent, type ReactNode } from "react";
 import type { IconComponent } from "../../../components/icons";
 import {
@@ -26,7 +27,7 @@ import { matchesPlaylistTrackQuery, sortPlaylistTracks } from "../../../utils/pl
 import { Link, useSearchParams } from "react-router";
 import { useAudioQueue } from "../../../contexts/audioQueueContext";
 import { useToast } from "../../../contexts/ToastContext";
-import { normalizePlaylistQueueTrack } from "../../../utils/audioQueue";
+import { findPlaybackTrack, normalizePlaylistQueueTrack } from "../../../utils/audioQueue";
 import { trackCountLabel } from "../../../utils/playlistTrackChanges.ts";
 import {
   TrackPlaylistMenu,
@@ -70,7 +71,7 @@ export type PlaylistTrackTarget =
   | { mode: "new"; name: string }
   | { mode: "existing"; playlistId: string };
 
-type PlaylistPlaybackSource = PlaybackSource & { recordHistory?: boolean };
+export type PlaylistPlaybackSource = PlaybackSource & { recordHistory?: boolean };
 
 interface PlaylistTrackMenuProps<T extends PlaylistPanelTrack> {
   track: T | null;
@@ -451,6 +452,7 @@ export function usePlaylistTrackPlayback<T extends PlaylistPanelTrack>({
 }
 
 export interface PlaylistTracksPanelProps<T extends PlaylistPanelTrack> {
+  playlistCounts?: ReturnType<typeof playlistPlaybackCounts>;
   label?: string;
   tracks: T[];
   loading: boolean;
@@ -778,7 +780,7 @@ function buildPlaylistTrackRow<T extends PlaylistPanelTrack>(params: {
   trackNumbers: Map<string, number>;
   reasonsVary: boolean;
   activeReplacementTrackIds: Set<string>;
-  currentTrackId: string | number | null;
+  sourceTrack: T | undefined;
   isRunning: boolean;
   isLoading: boolean;
   selectedIds: Set<string>;
@@ -803,7 +805,7 @@ function buildPlaylistTrackRow<T extends PlaylistPanelTrack>(params: {
     !params.activeReplacementTrackIds.has(String(track.id)),
   ].every(Boolean);
   const isReSearching = props.reSearchingTrackIds[track.id] === true;
-  const isCurrent = track.id === params.currentTrackId;
+  const isCurrent = track === params.sourceTrack;
   const reason = params.reasonsVary ? track.reason : null;
   const flowStatus = resolveFlowStatusElement(props.showTrackStatus, isReSearching, track);
   const trackNumber = params.trackNumbers.get(track.id);
@@ -1078,6 +1080,7 @@ function ToolbarSelectionControls<T extends PlaylistPanelTrack>({
 }
 
 function PlaylistTracksToolbar<T extends PlaylistPanelTrack>({
+  heading,
   label,
   tracksCount,
   visibleCount,
@@ -1109,6 +1112,7 @@ function PlaylistTracksToolbar<T extends PlaylistPanelTrack>({
   onBulkAddToLibrary,
   onBulkMoveToPlaylist,
 }: {
+  heading?: ReactNode;
   label: string;
   tracksCount: number;
   visibleCount: number;
@@ -1143,6 +1147,7 @@ function PlaylistTracksToolbar<T extends PlaylistPanelTrack>({
   if (tracksCount === 0) return null;
   return (
     <div className="collection-tracks__toolbar">
+      {!editMode && !isSearchVisible && heading}
       {exceptions.length > 0 && !normalizedQuery ? (
         <span className="collection-tracks__exceptions" role="status">
           {exceptions.map(({ status, label: statusLabel, tone, count }) => (
@@ -1311,6 +1316,7 @@ function PlaylistTracksBody<T extends PlaylistPanelTrack>({
 }
 
 function usePlaylistTrackFiltering<T extends PlaylistPanelTrack>(params: {
+  libraryOnly: boolean;
   tracks: T[];
   sortKey: string;
   sortDirection: "asc" | "desc";
@@ -1318,10 +1324,11 @@ function usePlaylistTrackFiltering<T extends PlaylistPanelTrack>(params: {
   showReasons: boolean;
   showTrackStatus: boolean;
 }) {
-  const { tracks, sortKey, sortDirection, query, showReasons, showTrackStatus } = params;
+  const { tracks, sortKey, sortDirection, query, showReasons, showTrackStatus, libraryOnly } =
+    params;
   const sortedTracks = useMemo(
-    () => sortPlaylistTracks(tracks, sortKey, sortDirection),
-    [tracks, sortKey, sortDirection],
+    () => sortPlaylistTracks(libraryOnly ? playlistQueue(tracks) : tracks, sortKey, sortDirection),
+    [tracks, sortKey, sortDirection, libraryOnly],
   );
   const trackNumbers = useMemo(
     () => new Map(tracks.map((track, index) => [track.id, index + 1])),
@@ -1429,12 +1436,29 @@ function resolveReorderHandler(
   return (keys: (string | number)[]) => onReorderProp(keys.map(String));
 }
 
+function usePlaylistTrackView(counts?: ReturnType<typeof playlistPlaybackCounts>) {
+  const [owned, setOwned] = useState(false);
+  if (!counts) return { libraryOnly: false, heading: null };
+  const mixed = counts.full > 0 && counts.previews + counts.unavailable > 0;
+  const libraryOnly = mixed && owned;
+  const heading = (
+    <CollectionSectionHeading
+      catalog={mixed ? "All tracks" : "Tracks"}
+      library={mixed ? "In Library" : undefined}
+      owned={libraryOnly}
+      onChange={setOwned}
+    />
+  );
+  return { libraryOnly, heading };
+}
+
 export function PlaylistTracksPanel<T extends PlaylistPanelTrack>(
   rawProps: PlaylistTracksPanelProps<T>,
 ) {
   const props = { ...PANEL_DEFAULTS, ...rawProps };
   const { tracks, playbackSource, showPlaybackControls, bulkActionLoading } = props;
   const [searchParams] = useSearchParams();
+  const { libraryOnly, heading } = usePlaylistTrackView(props.playlistCounts);
   const [sortKey, setSortKey] = useState("index");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
   const [editMode, setEditMode] = useState(false);
@@ -1473,6 +1497,7 @@ export function PlaylistTracksPanel<T extends PlaylistPanelTrack>(
   const getQueueItems = useQueueTrackActions();
 
   const view = usePlaylistTrackFiltering({
+    libraryOnly,
     tracks,
     sortKey,
     sortDirection,
@@ -1494,10 +1519,16 @@ export function PlaylistTracksPanel<T extends PlaylistPanelTrack>(
     props.allowBulkEdit,
     showPlaybackControls && view.hasPlayableTracks,
   ].some(Boolean);
-  const inPlaylistOrder = sortKey === "index" && sortDirection === "asc";
-  const canReorder = [editMode, inPlaylistOrder, !view.normalizedQuery].every(Boolean);
+  const inPlaylistOrder = [
+    !libraryOnly,
+    !view.normalizedQuery,
+    sortKey === "index",
+    sortDirection === "asc",
+  ].every(Boolean);
+  const canReorder = editMode && inPlaylistOrder;
   const moveTrack = inPlaylistOrder ? props.onMoveTrack : undefined;
-  const currentTrackId = matchesSource(playbackSource) ? (currentTrack?.id ?? null) : null;
+  const activeTrack = matchesSource(playbackSource) ? currentTrack : null;
+  const sourceTrack = useMemo(() => findPlaybackTrack(tracks, activeTrack), [tracks, activeTrack]);
 
   const handleSort = (nextSortKey: string) => {
     if (sortKey === nextSortKey) {
@@ -1517,7 +1548,7 @@ export function PlaylistTracksPanel<T extends PlaylistPanelTrack>(
 
   const handlePlayTrack = (track: T) => {
     if (!track.streamUrl) return;
-    if (currentTrackId === track.id) {
+    if (track === sourceTrack) {
       togglePlayPause();
       return;
     }
@@ -1572,7 +1603,7 @@ export function PlaylistTracksPanel<T extends PlaylistPanelTrack>(
       trackNumbers: view.trackNumbers,
       reasonsVary: view.reasonsVary,
       activeReplacementTrackIds: view.activeReplacementTrackIds,
-      currentTrackId,
+      sourceTrack,
       isRunning,
       isLoading,
       selectedIds,
@@ -1589,8 +1620,9 @@ export function PlaylistTracksPanel<T extends PlaylistPanelTrack>(
   return (
     <div className="collection-tracks">
       <PlaylistTracksToolbar
+        heading={heading}
         label={props.label}
-        tracksCount={tracks.length}
+        tracksCount={view.sortedTracks.length}
         visibleCount={view.visibleTracks.length}
         exceptions={view.exceptions}
         normalizedQuery={view.normalizedQuery}

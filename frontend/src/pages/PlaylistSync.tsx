@@ -1,15 +1,12 @@
 import { useState } from "react";
 import { parseResponse, type InferResponseType } from "hono/client";
 import type { BrowseProvider } from "../../../lib/browsePlaylists.ts";
-import { Check, RefreshCw } from "../components/icons";
+import { RefreshCw } from "../components/icons";
 import { ConfirmModal } from "../components/ConfirmModal";
-import RouteLink from "../components/RouteLink";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
-import { playlistPath } from "../navigation/playlistPaths";
 import { queryClient, queryKeys } from "../queryClient";
 import { browsePlaylistQueryOptions } from "../queryOptions";
-import { useSyncedPlaylistIds } from "./usePlaylistShelf";
 import { discoveryClient } from "../utils/api/clients/discovery";
 import { getApiErrorMessage } from "../utils/api/errors";
 import { formatTrackTotal } from "./playlists/playlistPageUtils";
@@ -106,21 +103,7 @@ export function PlaylistSyncAction({
   playlist: SyncSource;
 }) {
   const { canSync, requestSync, dialog } = usePlaylistSync(provider, playlistId);
-  const syncedId = useSyncedPlaylistIds();
   if (!canSync) return null;
-  const libraryPlaylistId = syncedId({ provider, id: playlistId });
-  if (libraryPlaylistId) {
-    return (
-      <RouteLink
-        to={playlistPath(libraryPlaylistId)}
-        className="playlist-sync"
-        aria-label="Open synced playlist"
-      >
-        <Check aria-hidden="true" />
-        Synced
-      </RouteLink>
-    );
-  }
   return (
     <>
       <button

@@ -956,7 +956,9 @@ function Layout({ children, headerActions }: LayoutProps) {
   const sectionBarRef = useRef<HTMLElement>(null);
   const { authRequired, canLogOut, logout } = useAuth();
   const profileLink = useMyProfileLink(mobileMenuPresence !== "closed");
-  const isArtistDetailsRoute = /^\/artist\/[^/]+(\/(albums|appears-on))?$/.test(location.pathname);
+  const isArtistDetailsRoute =
+    /^\/library\/artist\/[^/]+$/.test(location.pathname) ||
+    /^\/artist\/[^/]+(\/(albums|appears-on))?$/.test(location.pathname);
   const settingsOpen = readSettingsPath(location.search) !== null;
   const pageSearch = withoutSettingsParam(location.search);
   const closeMobileMenu = useCallback(() => setIsMobileMenuOpen(false), []);

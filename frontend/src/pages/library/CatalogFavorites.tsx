@@ -1,3 +1,4 @@
+import type { SyncedPlaylist } from "../usePlaylistShelf";
 import { buildAuthenticatedApiUrl, resolveAuthenticatedApiAssetUrl } from "../../utils/api/core";
 import type { CatalogFavorite } from "../../hooks/useCatalogFavorites";
 import type { CatalogPlayback } from "../../hooks/useCatalogPlayback";
@@ -55,10 +56,10 @@ type FavoriteCardProps = { row: boolean; playbackFor: CatalogPlayback };
 
 export function CatalogFavoriteCard({
   item,
-  syncedId,
+  synced,
   playbackFor,
   row,
-}: FavoriteCardProps & { item: CatalogFavorite; syncedId?: string }) {
+}: FavoriteCardProps & { item: CatalogFavorite; synced?: SyncedPlaylist }) {
   switch (item.kind) {
     case "artist":
       return (
@@ -76,7 +77,7 @@ export function CatalogFavoriteCard({
       return (
         <BrowsePlaylistCard
           playlist={{ ...item, artworkUrl: playlistArtwork(item) }}
-          syncedId={syncedId}
+          synced={synced}
           playbackFor={playbackFor}
           row={row}
         />

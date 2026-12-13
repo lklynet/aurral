@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "vite-plus/test";
-import { resolvePopularTracks } from "../../frontend/src/pages/ArtistDetails/popularTracks.ts";
+import {
+  artistPlayback,
+  artistFiles,
+  resolvePopularTracks,
+} from "../../frontend/src/pages/ArtistDetails/popularTracks.ts";
 import type { OwnedTrack } from "../../frontend/src/pages/ArtistDetails/hooks/useArtistDetails.ts";
 import type { ArtistPreviewTrack } from "../../frontend/src/pages/ArtistDetails/hooks/usePreviewPlayer.ts";
 
@@ -226,5 +230,46 @@ test("duplicate Popular rows get unique playback IDs and wait while the Library 
       { libraryTrackId: 7, libraryAlbumId: 1, src: "/api/library/stream/1/7" },
       { libraryTrackId: 7, libraryAlbumId: 2, src: "/api/library/stream/2/7" },
     ],
+  );
+});
+
+test("artist playback keeps previews out of the collection, including songs outside Popular", () => {
+  const files = artistFiles(
+    [
+      owned(1, "First"),
+      {
+        ...owned(2, "Deep cut", { artist: "Various Artists", artistMbid: "artist-2" }),
+        artistMbids: ["artist-1", "artist-2"],
+      },
+      owned(3, "Unrelated track", { artist: "Someone Else", artistMbid: "artist-2" }),
+      owned(4, "Same name", { artistMbid: "artist-3" }),
+    ],
+    "artist-1",
+    "Thunder Jackson",
+  );
+  const songs = [
+    popular("a", "Sample"),
+    popular("b", "First"),
+    popular("c", "No clip", { preview_url: null }),
+  ];
+  const artist = { mbid: "artist-1", artistName: "Thunder Jackson" };
+  const mixed = artistPlayback(resolvePopularTracks(songs, files, artist), files);
+  assert.deepEqual(
+    mixed.playAll.map((track) => track.title),
+    ["First", "Deep cut"],
+  );
+  assert.deepEqual(
+    mixed.previews.map((track) => track.title),
+    ["Sample"],
+  );
+  const fresh = artistPlayback(resolvePopularTracks(songs, [], artist), []);
+  assert.deepEqual(
+    fresh.playAll.map((track) => track.title),
+    ["Sample", "First"],
+  );
+  assert.ok(fresh.playAll.every((track) => track.isPreview));
+  assert.deepEqual(
+    artistPlayback([], files).playAll.map((track) => track.title),
+    ["First", "Deep cut"],
   );
 });

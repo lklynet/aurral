@@ -23,7 +23,7 @@ export function LibraryHomePlaylists() {
           <LibraryPlaylistCard
             key={playlist.id}
             playlist={playlist}
-            playable={!!status?.staticPlaylistStats[playlist.id]?.done}
+            stats={status?.staticPlaylistStats[playlist.id]}
             playbackFor={playbackFor}
             artworkUrl={artworkUrlFor(playlist.id)}
             detail={formatTrackTotal(

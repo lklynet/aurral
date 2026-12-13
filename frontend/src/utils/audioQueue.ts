@@ -1,3 +1,4 @@
+import type { BrowseProvider } from "../../../lib/browsePlaylists.ts";
 import type { InferRequestType } from "hono/client";
 import {
   buildAuthenticatedApiUrl,
@@ -228,6 +229,47 @@ export const normalizeStreamQueueTrack = ({
     artwork: resolveAuthenticatedApiAssetUrl(artworkUrl),
     recordHistory: true,
   });
+
+export type PlaylistOrigin = { provider: BrowseProvider; id: string };
+
+export function playlistPlaybackSource(
+  playlist: { id: string; name: string; provider?: BrowseProvider; recordHistory?: boolean },
+  catalog?: PlaylistOrigin | null,
+) {
+  const { id, provider } = catalog ?? playlist;
+  return {
+    type: provider ? provider + "-playlist" : "playlist",
+    id,
+    label: playlist.name,
+    recordHistory: playlist.recordHistory !== false,
+  };
+}
+
+function samePreview(track: QueueTrackInput, current: QueueTrack) {
+  if (track.trackMbid && current.trackMbid) return track.trackMbid === current.trackMbid;
+  return (
+    current.artist !== "" &&
+    (track.artist ?? track.artistName) === current.artist &&
+    (track.title ?? track.trackName) === current.title &&
+    (track.album ?? track.albumName ?? "") === current.album
+  );
+}
+
+export function findPlaybackTrack<T extends QueueTrackInput & { status?: PlaylistTrackStatus }>(
+  tracks: readonly T[],
+  current: QueueTrack | null,
+) {
+  if (!current) return;
+  const exact = tracks.find((track) => String(track.id) === current.id);
+  if (exact) return isPlaylistPreview(exact) === current.isPreview ? exact : undefined;
+  if (current.isPreview)
+    return tracks.find((track) => isPlaylistPreview(track) && samePreview(track, current));
+  if (current.libraryTrackId == null) return;
+  const libraryId = String(current.libraryTrackId);
+  return tracks.find(
+    (track) => !isPlaylistPreview(track) && String(track.libraryTrackId) === libraryId,
+  );
+}
 
 export function normalizePlaylistQueueTrack(
   track: QueueTrackInput & { status?: PlaylistTrackStatus },

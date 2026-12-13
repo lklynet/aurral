@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import ArtworkImage from "../../../components/ArtworkImage";
-import { buildArtistTags, getCoverImage, getArtistType, type ArtistCoverImage } from "../utils";
+import { buildArtistTags, getArtistType } from "../utils";
 import type { ArtistDetailsResponse } from "../../../utils/api/endpoints/artists.ts";
 import { withImageCacheBust } from "../../../utils/normalizeMediaUrl";
 import { useSharedArtworkStyle } from "../../../navigation/viewTransitions.ts";
@@ -44,14 +44,17 @@ function useHeroImageState(heroImage: string | null | undefined) {
 
 export function ArtistDetailsHero({
   artist,
-  coverImages,
+  heroImage,
   onCoverError,
+  summary,
+  children,
 }: {
   artist: Partial<ArtistDetailsResponse>;
-  coverImages: readonly ArtistCoverImage[] | null | undefined;
+  heroImage: string | null | undefined;
+  summary?: string;
+  children?: ReactNode;
   onCoverError?: () => void;
 }) {
-  const heroImage = getCoverImage(coverImages);
   const { displayedImage, retryImage, showImage, retry, markFailed } = useHeroImageState(heroImage);
   const facts = useMemo(() => buildFacts(artist), [artist]);
   const artworkStyle = useSharedArtworkStyle();
@@ -85,7 +88,8 @@ export function ArtistDetailsHero({
         <div className={`artist-hero__content${showImage ? " artist-hero__content--overlay" : ""}`}>
           <h1 className="artist-hero__title">{artist.name}</h1>
 
-          {facts.lead.length > 0 || facts.genres ? (
+          {summary ? <p className="artist-hero__facts">{summary}</p> : null}
+          {!summary && (facts.lead.length > 0 || facts.genres) ? (
             <p className="artist-hero__facts">
               {facts.lead.map((fact) => (
                 <span key={fact}>{fact}</span>
@@ -93,6 +97,7 @@ export function ArtistDetailsHero({
               {facts.genres ? <span className="artist-hero__genres">{facts.genres}</span> : null}
             </p>
           ) : null}
+          {children}
         </div>
       </div>
     </section>

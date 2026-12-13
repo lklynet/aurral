@@ -464,7 +464,7 @@ const appRoutes = createRoutesFromElements(
         />
         <Route path="/album/:ref" element={<AlbumPage />} />
         <Route path="/library/album/:ref" element={<LegacyAlbumRedirect />} />
-        <Route path="/library/artist/:artistId" element={<LibraryPage />} />
+        <Route path="/library/artist/:artistId" element={<ArtistDetailsPage />} />
         <Route path="/favorites" element={<FavoritesPage />} />
         <Route path="/library/favorites" element={<LegacyFavoritesRedirect />} />
         <Route path="/library/:section?" element={<LibraryPage />} />

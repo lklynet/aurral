@@ -1,3 +1,5 @@
+import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
+
 export type PlaylistTrackStatus =
   | "pending"
   | "downloading"
@@ -19,14 +21,41 @@ export interface PlaylistTrack {
   isPreview?: boolean;
 }
 
-export const canPlayTrack = (track: PlaylistTrack) =>
-  (track.status === "done" || track.status === "saved") && Boolean(track.streamUrl);
-
 export const isPlaylistPreview = (track: { status?: PlaylistTrackStatus; isPreview?: boolean }) =>
   track.status === "saved" || track.isPreview === true;
 
+export const canPlayTrack = (track: PlaylistTrack) =>
+  (track.status === "done" || isPlaylistPreview(track)) && Boolean(track.streamUrl);
+
+export function withSyncedPreviews<
+  T extends PlaylistTrack & {
+    artistName: string;
+    durationMs?: number | null;
+  },
+>(tracks: readonly T[], resolve: (path: string) => string) {
+  return tracks.map((track): T & { isPreview?: boolean; streamUrl?: string | null } => {
+    const { status, artistName, trackName, durationMs } = track;
+    if (!artistName || !trackName || !["pending", "downloading", "failed"].includes(status))
+      return track;
+    return {
+      ...track,
+      isPreview: true,
+      streamUrl: resolve(deezerPreviewSearchPath(artistName, trackName, durationMs)),
+    };
+  });
+}
+
 export function playlistQueue<T extends PlaylistTrack>(tracks: readonly T[], previews = false) {
   return tracks.filter((track) => canPlayTrack(track) && isPlaylistPreview(track) === previews);
+}
+
+export function playlistCardPlayback<T extends PlaylistTrack>(tracks: readonly T[]) {
+  const full = playlistQueue(tracks);
+  if (full.length) return { tracks: full };
+  return {
+    tracks: full,
+    sample: tracks.find((track) => canPlayTrack(track) && isPlaylistPreview(track)),
+  };
 }
 
 export const formatTrackTotal = (count: number) => `${count} ${count === 1 ? "track" : "tracks"}`;

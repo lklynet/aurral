@@ -26,7 +26,7 @@ import { useLibraryActions, type LibraryActions } from "./library/useLibraryActi
 import { CatalogFavoriteCard, catalogArtwork } from "./library/CatalogFavorites";
 import { LibraryAlbumCard, LibraryArtistCard } from "./library/LibraryCards";
 import { TrackCard } from "../components/TrackCard";
-import { useSyncedPlaylistIds } from "./usePlaylistShelf";
+import { useSyncedPlaylists } from "./usePlaylistShelf";
 import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
 import "./FavoritesPage.css";
 
@@ -71,7 +71,7 @@ function useFavoriteRows(
   row: boolean,
 ) {
   const playbackFor = useCatalogPlayback();
-  const syncedId = useSyncedPlaylistIds();
+  const { findSynced } = useSyncedPlaylists();
   const byId = new Map(tracks.map((track) => [track.id, track]));
   const rows: { key: string; artwork?: string | null; content: ReactNode }[] = [];
   for (const entry of data?.entries ?? []) {
@@ -85,7 +85,7 @@ function useFavoriteRows(
             item={item}
             playbackFor={playbackFor}
             row={row}
-            syncedId={item.kind === "playlist" ? syncedId(item) : undefined}
+            synced={item.kind === "playlist" ? findSynced(item) : undefined}
           />
         ),
       });
