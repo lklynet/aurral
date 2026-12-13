@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { playlistSourceKey } from "../../../lib/importProviders.ts";
 import { useParams } from "react-router";
 import { useAuth } from "../contexts/AuthContext";
 import {
@@ -72,14 +73,14 @@ export function useSyncedPlaylistIds() {
     const result = new Map<string, string>();
     for (const { id, ownerUserId, importSource } of playlists ?? []) {
       if (ownerUserId === user?.id && importSource?.syncEnabled && importSource.externalId) {
-        result.set(`${importSource.provider}:${importSource.externalId}`, id);
+        result.set(playlistSourceKey(importSource.provider, importSource.externalId), id);
       }
     }
     return result;
   }, [playlists, user?.id]);
   return useCallback(
     ({ provider, id }: { provider: BrowseProvider; id: string }) =>
-      ids.get(`${BROWSE_IMPORT_PROVIDERS[provider]}:${id}`),
+      ids.get(playlistSourceKey(BROWSE_IMPORT_PROVIDERS[provider], id)),
     [ids],
   );
 }

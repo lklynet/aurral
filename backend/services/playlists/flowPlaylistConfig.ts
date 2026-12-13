@@ -1,7 +1,11 @@
 import { randomBytes, randomUUID } from "crypto";
 import { db } from "../../config/db-sqlite.ts";
 import { getDiscoverPlaylistPreset } from "../../config/discoverPlaylistPresets.ts";
-import { isImportProvider, type NativeImportProvider } from "../../../lib/importProviders.ts";
+import {
+  isImportProvider,
+  playlistSourceKey,
+  type NativeImportProvider,
+} from "../../../lib/importProviders.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
 import { deletePlaylistArtworkState } from "../playlistArtworkState.ts";
@@ -1255,8 +1259,9 @@ export const flowPlaylistConfig = {
     return this.getStaticPlaylistsOwnedByUser(userId).find(
       ({ importSource }) =>
         importSource?.syncEnabled &&
-        importSource.provider === provider &&
-        importSource.externalId === externalId,
+        importSource.externalId &&
+        playlistSourceKey(importSource.provider, importSource.externalId) ===
+          playlistSourceKey(provider, externalId),
     );
   },
 

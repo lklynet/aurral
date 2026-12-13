@@ -26,6 +26,7 @@ import {
   rerankRecommendations as rerankRecs,
   selectDiscoverySeeds,
   canRetainRecommendations,
+  hasPersonalSeeds,
   type DiscoveryRecommendation,
   type DiscoverySeed,
   type RecommendationFeedback,
@@ -510,6 +511,13 @@ type RefreshResult =
   | { skipped: true; reason: string }
   | { refreshed: true; recommendationCount: number };
 
+function queuePlaylists(userId: number) {
+  discoveryPlaylistQueue.enqueue(
+    { userId },
+    { mergeInto: (waiting) => (waiting.userId === userId ? { userId } : null) },
+  );
+}
+
 const refreshFromListening = async (
   user: DiscoveryUser,
   listeningSince: number,
@@ -528,9 +536,10 @@ const refreshFromListening = async (
   }
 
   const startedAt = Date.now();
+  const existing = dbOps.getDiscoveryCache(namespace);
   const result = await buildUserRecommendations({
     user,
-    existing: dbOps.getDiscoveryCache(namespace),
+    existing,
     startedAt,
     listeningSince,
   });
@@ -546,6 +555,8 @@ const refreshFromListening = async (
     },
     namespace,
   );
+  if (!hasPersonalSeeds(existing.basedOn) && hasPersonalSeeds(result.basedOn))
+    queuePlaylists(userId);
   emitUserDiscoveryUpdate(userId, { isUpdating: false, phase: "personalized" });
   return { refreshed: true, recommendationCount: result.recommendations.length };
 };
@@ -638,13 +649,6 @@ export const updateUserDiscoveryCache = async (
   }
   if (options.listeningSince != null) return refreshFromListening(user, options.listeningSince);
   const result = await refreshPersonalProfile(user, options.requestedAt);
-  if ("refreshed" in result) {
-    discoveryPlaylistQueue.enqueue(
-      { userId },
-      {
-        mergeInto: (waiting) => (waiting.userId === userId ? { userId } : null),
-      },
-    );
-  }
+  if ("refreshed" in result) queuePlaylists(userId);
   return result;
 };

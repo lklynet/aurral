@@ -1,6 +1,6 @@
 import { db } from "../../config/db-sqlite.ts";
 import { DISCOVERY_REFRESH_MS } from "./helpers.ts";
-import { STARTER_SEED_SOURCE } from "./recommendationPipeline.ts";
+import { hasPersonalSeeds } from "./recommendationPipeline.ts";
 import { dbOps, userOps } from "../../db/helpers/index.ts";
 import { discoveryUserRefreshQueue } from "../jobs/queues.ts";
 import { websocketService } from "../websocketService.ts";
@@ -81,10 +81,7 @@ function enqueueListeningRefresh(userId: number, since: number, now: number) {
   if (!count) return;
   if (count < LISTENING_BATCH || now - since < LISTENING_COOLDOWN_MS) {
     const seeds = dbOps.getDiscoveryBasedOn(getUserDiscoveryNamespace(userId));
-    if (
-      seeds.some(({ source }) => source && source !== "library" && source !== STARTER_SEED_SOURCE)
-    )
-      return;
+    if (hasPersonalSeeds(seeds)) return;
   }
   discoveryUserRefreshQueue.enqueue(
     { userId, listeningSince: since },

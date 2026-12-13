@@ -1,3 +1,4 @@
+import { playlistSourceKey, playlistSource } from "../../../lib/importProviders.ts";
 import { flowPlaylistConfig } from "./flowPlaylistConfig.ts";
 
 type ImportIdentity = {
@@ -14,7 +15,16 @@ const account = (username: string | null | undefined) =>
 export const importIdentityKey = (
   ownerUserId: number,
   { provider, externalId, externalUsername }: ImportIdentity,
-) => ["import", provider, ownerUserId, externalId.trim(), account(externalUsername)].join(":");
+) => {
+  const source = playlistSource(provider, externalId.trim());
+  return [
+    "import",
+    source.provider,
+    ownerUserId,
+    source.externalId,
+    account(externalUsername),
+  ].join(":");
+};
 
 // A synced mirror of the source playlist. A one-time copy keeps no source, so it is never a duplicate.
 export const findImportedPlaylist = (ownerUserId: number | null, identity: ImportIdentity) =>
@@ -23,7 +33,8 @@ export const findImportedPlaylist = (ownerUserId: number | null, identity: Impor
     .find(
       ({ importSource }) =>
         importSource?.syncEnabled === true &&
-        importSource.provider === identity.provider &&
-        importSource.externalId === identity.externalId.trim() &&
+        importSource.externalId &&
+        playlistSourceKey(importSource.provider, importSource.externalId) ===
+          playlistSourceKey(identity.provider, identity.externalId.trim()) &&
         account(importSource.externalUsername) === account(identity.externalUsername),
     ) ?? null;

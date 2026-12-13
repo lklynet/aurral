@@ -191,7 +191,7 @@ test("personal refresh uses likes and plays, excludes shared and disliked artist
   assert.equal(getDiscoveryStatus(alice.id).isUpdating, false);
 });
 
-test("Discover follows the first play, then batches new listening without rebuilding playlists", async () => {
+test("Discover rebuilds playlists on the first personal picks, then batches new listening", async () => {
   const { enqueueUserDiscoveryRefreshes } =
     await import("../../backend/services/discovery/userRefreshRequests.ts");
   const { discoveryUserRefreshQueue, discoveryPlaylistQueue } =
@@ -226,6 +226,9 @@ test("Discover follows the first play, then batches new listening without rebuil
   assert.equal(discoveryUserRefreshQueue.list().length, 1);
   await refresh();
   assert.deepEqual(picks(), [FROM_PLAYED.name]);
+  const first = discoveryPlaylistQueue.list().find(({ payload }) => payload?.userId === userId);
+  assert.ok(first);
+  discoveryPlaylistQueue.cancel(first.id);
   assert.equal(getDiscoveryStatus(userId).isUpdating, false);
 
   vi.setSystemTime(Date.now() + 1000);

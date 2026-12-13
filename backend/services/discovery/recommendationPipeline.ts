@@ -173,6 +173,9 @@ interface MergedRecommendation extends DiscoveryRecommendation {
 
 export const STARTER_SEED_SOURCE = "charts";
 
+export const hasPersonalSeeds = (seeds: { source?: string }[] = []) =>
+  seeds.some(({ source }) => source && source !== "library" && source !== STARTER_SEED_SOURCE);
+
 export const isChartPick = ({ sourceTypes = [] }: Pick<DiscoveryRecommendation, "sourceTypes">) =>
   sourceTypes.length > 0 && sourceTypes.every((source) => source === STARTER_SEED_SOURCE);
 

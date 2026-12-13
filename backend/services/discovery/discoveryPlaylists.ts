@@ -18,6 +18,7 @@ import { logger, safeLogDiagnostic } from "../logger.ts";
 import { getFreshReleasesByArtists, refreshFreshReleases } from "./freshReleases.ts";
 import { interleaveLists, mapWithConcurrency } from "./helpers.ts";
 import { seededRandom } from "./mixes.ts";
+import { isChartPick } from "./recommendationPipeline.ts";
 import { getUserDiscovery } from "./userDiscovery.ts";
 import type { DiscoveryPlaylistsRow } from "../../db/rows.ts";
 import type { NormalizedArtist } from "../providers/metadataMappers.ts";
@@ -148,7 +149,12 @@ const withoutOwned = (tracks: CatalogTrack[]) => {
 };
 
 async function newToYou(userId: number, random: () => number) {
-  const { recommendations } = getUserDiscovery(userId, PLAYLIST_SIZE, 0).body;
+  const { body, personalized } = getUserDiscovery(userId, 0);
+  if (!personalized) return [];
+  const recommendations = body.recommendations
+    .filter((artist) => !isChartPick(artist))
+    .slice(0, PLAYLIST_SIZE);
+  if (recommendations.length < MIN_TRACKS) return [];
   const picks = await forEachArtist(recommendations, async (artist) => {
     const tracks = await topTracks(
       { name: artist.name, mbid: artist.mbid || null },

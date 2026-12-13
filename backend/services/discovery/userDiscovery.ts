@@ -14,6 +14,7 @@ import { getDiscoveryCache, getDiscoveryRefreshState } from "./persistence.ts";
 import { getUserDiscoveryNamespace, requestUserDiscoveryRefresh } from "./userRefreshRequests.ts";
 import {
   serveRecommendations,
+  hasPersonalSeeds,
   addRecommendationCandidate,
   finalizeRecommendationAccumulator,
   type RecommendationAccumulator,
@@ -270,6 +271,7 @@ export function getUserDiscovery(userId: number | null, limit = 50, offset = 0) 
   const offsetClamped = Math.max(offset, 0);
 
   return {
+    personalized: source.namespace !== "global" && hasPersonalSeeds(source.basedOn),
     body: {
       recommendations: limit
         ? recommendations.slice(offsetClamped, offsetClamped + limitClamped)

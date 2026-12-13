@@ -207,6 +207,7 @@ export interface DownloadSource {
 
 export interface ImportedPlaylist {
   name: string;
+  canonicalUrl?: string;
   artworkUrl?: string | null;
   tracks: {
     artist: string;
