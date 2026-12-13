@@ -15,7 +15,12 @@ import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { queryKeys } from "../queryClient";
 import { fetchFavoritePage } from "../utils/api/endpoints/library";
 import { normalizeLibraryPages, type LibraryTrack } from "../utils/libraryPageData";
-import { favoriteIdsFromPages, LIBRARY_PAGE_SIZE } from "../utils/libraryViewQuery";
+import {
+  favoriteIdsFromPages,
+  favoriteListParams,
+  LIBRARY_PAGE_SIZE,
+  rememberLibraryChoice,
+} from "../utils/libraryViewQuery";
 import { useFriendLibrariesRefresh, useLibraryViewData } from "./library/libraryShared";
 import { useLibraryActions, type LibraryActions } from "./library/useLibraryActions";
 import { CatalogFavoriteCard, catalogArtwork } from "./library/CatalogFavorites";
@@ -136,8 +141,7 @@ function useFavoritesView() {
   const { user } = useAuth();
   const [params, setParams] = useSearchParams();
   const type = favoriteFilter(params);
-  const grid = params.get("view") === "grid";
-  const direction: keyof typeof sortLabels = params.get("dir") === "desc" ? "desc" : "asc";
+  const { grid, direction } = favoriteListParams(params, user?.id);
   const page = Math.max(1, Number.parseInt(params.get("page") || "1", 10) || 1);
   const queryKey = queryKeys.libraryView({
     section: "favorites",
@@ -155,17 +159,24 @@ function useFavoritesView() {
   const actions = useLibraryActions({ libraryQueryKey: options.queryKey, ...view });
   const rows = useFavoriteRows(query.data, actions, view.library.tracks, !grid);
 
-  function search(nextPage: number, order: keyof typeof sortLabels = direction, showGrid = grid) {
+  function search(nextPage: number) {
     const next = new URLSearchParams(params);
     if (nextPage === 1) next.delete("page");
     else next.set("page", String(nextPage));
-    if (order === "desc") next.set("dir", order);
-    else next.delete("dir");
-    if (showGrid) next.set("view", "grid");
-    else next.delete("view");
     return next;
   }
-  return { query, actions, rows, type, page, direction, grid, search, setParams };
+
+  function changeChoice(
+    ...[key, value]: ["dir", keyof typeof sortLabels] | ["view", "grid" | "list"]
+  ) {
+    const next = search(key === "dir" ? 1 : page);
+    if (value === "asc" || value === "list") next.delete(key);
+    else next.set(key, value);
+    rememberLibraryChoice(user?.id, key, "favorites", value);
+    setParams(next, { replace: true, flushSync: true });
+  }
+
+  return { query, actions, rows, type, page, direction, grid, search, setParams, changeChoice };
 }
 
 function FavoritesContent({ query, rows, type, grid }: ReturnType<typeof useFavoritesView>) {
@@ -195,14 +206,17 @@ function FavoritesContent({ query, rows, type, grid }: ReturnType<typeof useFavo
 
 const sortLabels = { asc: "Newest first", desc: "Oldest first" };
 
+const layouts = [
+  { id: "grid", label: "Grid", icon: Grid3X3 },
+  { id: "list", label: "List", icon: List },
+] as const;
+
 function FavoritesHeader({
   query: { data },
   actions,
   direction,
   grid,
-  page,
-  setParams,
-  search,
+  changeChoice,
 }: ReturnType<typeof useFavoritesView>) {
   const ViewIcon = grid ? Grid3X3 : List;
   const order = sortLabels[direction];
@@ -213,16 +227,13 @@ function FavoritesHeader({
       label: sortLabels[value],
       radio: true,
       selected: direction === value,
-      onSelect: () => setParams(search(1, value), { replace: true }),
+      onSelect: () => changeChoice("dir", value),
     })),
-    [
-      { id: "grid", label: "Grid", icon: Grid3X3 },
-      { id: "list", label: "List", icon: List },
-    ].map((item) => ({
+    layouts.map((item) => ({
       ...item,
       radio: true,
       selected: layout === item.id,
-      onSelect: () => setParams(search(page, direction, item.id === "grid"), { replace: true }),
+      onSelect: () => changeChoice("view", item.id),
     })),
   );
   const play = () =>

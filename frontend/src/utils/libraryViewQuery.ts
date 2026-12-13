@@ -56,18 +56,19 @@ export const librarySortOptions = (section: LibraryViewId) => LIBRARY_SORT_OPTIO
 export const libraryDefaultSort = (section: LibraryViewId) =>
   librarySortOptions(section)[0]?.value ?? "name";
 
-type LibraryChoice = "sort" | "view";
+type LibraryChoice = "sort" | "view" | "dir";
+type LibraryChoiceSection = LibraryViewId | "favorites";
 
 const libraryChoiceKey = (
   userId: number | null | undefined,
   choice: LibraryChoice,
-  section: LibraryViewId,
+  section: LibraryChoiceSection,
 ) => serverScoped(`library-${choice}:${section}:${userId ?? "anonymous"}`);
 
 export function readLibraryChoice(
   userId: number | null | undefined,
   choice: LibraryChoice,
-  section: LibraryViewId,
+  section: LibraryChoiceSection,
 ) {
   try {
     return window.localStorage.getItem(libraryChoiceKey(userId, choice, section));
@@ -79,12 +80,18 @@ export function readLibraryChoice(
 export function rememberLibraryChoice(
   userId: number | null | undefined,
   choice: LibraryChoice,
-  section: LibraryViewId,
+  section: LibraryChoiceSection,
   value: string,
 ) {
   try {
     window.localStorage.setItem(libraryChoiceKey(userId, choice, section), value);
   } catch {}
+}
+
+export function favoriteListParams(params: URLSearchParams, userId: number | undefined) {
+  const direction = params.get("dir") ?? readLibraryChoice(userId, "dir", "favorites");
+  const view = params.get("view") ?? readLibraryChoice(userId, "view", "favorites");
+  return { direction: direction === "desc" ? "desc" : "asc", grid: view === "grid" } as const;
 }
 
 // The address names the view when it carries one; otherwise the view the user last chose applies.
