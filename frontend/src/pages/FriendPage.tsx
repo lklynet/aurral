@@ -96,7 +96,7 @@ function FriendListening({ listener }: { listener: Listener | null | undefined }
   );
 }
 
-export const isBlendPlaylist = (playlist: BrowseShelfPlaylist) =>
+const isBlendPlaylist = (playlist: BrowseShelfPlaylist) =>
   [BLEND_MIX_PREFIX, FRIEND_BLEND_MIX_PREFIX].some((prefix) => playlist.id.startsWith(prefix));
 
 export function splitBlendPlaylist(playlists: BrowseShelfPlaylist[]) {

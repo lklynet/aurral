@@ -45,13 +45,7 @@ const deemixTrackSchema = v.looseObject({
 type DeemixTrack = v.InferOutput<typeof deemixTrackSchema>;
 
 const deemixAlbumTrackSchema = v.looseObject({
-  id: lenientCount,
-  title: lenientText,
-  link: lenientText,
-  duration: lenient(v.number()),
-  readable: lenient(v.boolean()),
-  artist: lenient(deemixArtistSchema),
-  album: lenient(deemixAlbumRefSchema),
+  ...deemixTrackSchema.entries,
   type: lenientText,
   track_position: lenient(v.number()),
   disk_number: lenient(v.number()),
@@ -131,59 +125,11 @@ interface DeemixConnectionResult {
 }
 
 const FLAC_BITRATE = 9;
-const BITRATE_OPTIONS = Object.freeze([
-  Object.freeze({ value: "9", label: "FLAC" }),
-  Object.freeze({ value: "3", label: "MP3 320" }),
-  Object.freeze({ value: "1", label: "MP3 128" }),
-]);
-
-export const deemixSettings = Object.freeze({
-  key: "deemix",
-  label: "deemix",
-  subtitle: "Deezer",
-  enabledDefault: false,
-  healthKey: "deemixConfigured",
-  testRequiresEnabled: true,
-  fields: Object.freeze([
-    Object.freeze({ key: "enabled", label: "Enable deemix", type: "toggle" }),
-    Object.freeze({
-      key: "url",
-      label: "Server URL",
-      type: "url",
-      required: true,
-      section: "Connection",
-      placeholder: "http://localhost:6595",
-      hint: "Sign in to deemix with your ARL first.",
-    }),
-    Object.freeze({
-      key: "bitrate",
-      label: "Bitrate",
-      type: "select",
-      section: "Downloads",
-      options: BITRATE_OPTIONS,
-    }),
-    Object.freeze({
-      key: "priority",
-      label: "Track priority",
-      type: "number",
-      min: 1,
-      max: 1000,
-      advanced: true,
-    }),
-    Object.freeze({
-      key: "albumPriority",
-      label: "Album priority",
-      type: "number",
-      min: 1,
-      max: 1000,
-      advanced: true,
-      hint: "Empty uses track priority.",
-    }),
-  ]),
-  defaults: Object.freeze({ enabled: false, url: "", bitrate: FLAC_BITRATE, priority: 15 }),
-  validation: Object.freeze({ required: ["url"], url: ["url"] }),
-  testConnection: true,
-});
+const BITRATE_LABELS: Record<number, string> = {
+  9: "FLAC",
+  3: "MP3 320",
+  1: "MP3 128",
+};
 
 function getSettings(config: DeemixConfig | null = null) {
   const deemix = config || dbOps.getSettings().integrations.deemix || {};
@@ -191,9 +137,7 @@ function getSettings(config: DeemixConfig | null = null) {
   return {
     enabled: deemix.enabled === true,
     url: normalizeBaseUrl(deemix.url),
-    bitrate: BITRATE_OPTIONS.some((option) => Number(option.value) === bitrate)
-      ? bitrate
-      : FLAC_BITRATE,
+    bitrate: bitrate in BITRATE_LABELS ? bitrate : FLAC_BITRATE,
     priority: normalizeInteger(deemix.priority, 15),
   };
 }
@@ -215,7 +159,7 @@ const BITRATE_TIERS: Partial<Record<number, string>> = Object.freeze({
 
 function bitrateLabel(bitrate: number) {
   const rate = normalizeInteger(bitrate, FLAC_BITRATE);
-  return BITRATE_OPTIONS.find((option) => Number(option.value) === rate)?.label || String(rate);
+  return BITRATE_LABELS[rate] || String(rate);
 }
 
 // Deezer plans gate the higher bitrates, and deemix refuses the queue instead of

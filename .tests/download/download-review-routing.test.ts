@@ -15,6 +15,7 @@ import {
   resetDatabase,
 } from "../helpers/backendTestHarness.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
+import { writeAudioFixture } from "../helpers/flacFixture.ts";
 
 type SourcePayload = import("../../backend/services/download/sourcePipeline.ts").SourcePayload;
 type PipelinePayload = import("../../backend/services/downloadPipeline.ts").PipelinePayload;
@@ -235,41 +236,14 @@ test("pipeline completion queues only committed files and settling does not expa
   assert.equal(registry.includeReadOnly, false);
 });
 
-async function writeOneSecondMp3(
+const writeOneSecondMp3 = (
   filePath: string,
   {
     title = "Correct Track",
     artist = "Artist Name",
     seconds = 1,
   }: { title?: string; artist?: string; seconds?: number } = {},
-) {
-  await mkdir(path.dirname(filePath), { recursive: true });
-  const generated = spawnSync(
-    "ffmpeg",
-    [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-f",
-      "lavfi",
-      "-i",
-      "anullsrc",
-      "-t",
-      String(seconds),
-      "-c:a",
-      "libmp3lame",
-      "-b:a",
-      "128k",
-      "-metadata",
-      `title=${title}`,
-      "-metadata",
-      `artist=${artist}`,
-      filePath,
-    ],
-    { encoding: "utf8" },
-  );
-  assert.equal(generated.status, 0, generated.stderr);
-}
+) => writeAudioFixture(filePath, { codec: "mp3", seconds, tags: { title, artist } });
 
 function addDurationMismatchJob(playlistId: string) {
   const jobId = createTrackedJob(
@@ -546,26 +520,11 @@ test("Usenet tries its other releases before sending a file to review", async ()
 test("an automatic Usenet upgrade drops a file it cannot verify and keeps the Library copy", async () => {
   const completedDir = path.join(process.env.DOWNLOAD_FOLDER!, "usenet-upgrade-complete");
   const candidatePath = path.join(completedDir, "release", "01 Correct Track.flac");
-  await mkdir(path.dirname(candidatePath), { recursive: true });
-  const generated = spawnSync("ffmpeg", [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "anullsrc=r=44100:cl=stereo",
-    "-t",
-    "1",
-    "-c:a",
-    "flac",
-    "-metadata",
-    "title=Correct Track",
-    "-metadata",
-    "artist=Artist Name",
-    candidatePath,
-  ]);
-  assert.equal(generated.status, 0);
+  await writeAudioFixture(candidatePath, {
+    input: "anullsrc=r=44100:cl=stereo",
+    seconds: 1,
+    tags: { title: "Correct Track", artist: "Artist Name" },
+  });
   const originalPath = path.join(process.env.DOWNLOAD_FOLDER!, "upgrade-original.mp3");
   await writeOneSecondMp3(originalPath);
   finishedNzbs({ 1: path.dirname(candidatePath) });

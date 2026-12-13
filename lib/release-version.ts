@@ -44,7 +44,7 @@ export function compareReleaseVersions(
   return a.major - b.major || a.minor - b.minor || a.patch - b.patch;
 }
 
-export function extractTagNameFromRef(ref: string | undefined) {
+function extractTagNameFromRef(ref: string | undefined) {
   return String(ref || "").match(/^refs\/tags\/(.+)$/)?.[1] ?? "";
 }
 

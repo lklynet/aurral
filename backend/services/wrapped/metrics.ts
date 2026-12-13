@@ -10,7 +10,7 @@ export const WRAPPED_SOURCES = [
   "jellyfin",
 ] as const;
 
-export type WrappedSource = (typeof WRAPPED_SOURCES)[number];
+type WrappedSource = (typeof WRAPPED_SOURCES)[number];
 
 export type WrappedPlay = {
   source: WrappedSource;

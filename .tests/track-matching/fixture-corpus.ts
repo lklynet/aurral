@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-export type FixtureMetadata = {
+type FixtureMetadata = {
   title: string;
   artist: string;
   duration_ms: number;

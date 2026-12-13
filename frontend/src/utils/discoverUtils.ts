@@ -4,7 +4,7 @@ import { isRecord } from "../../../lib/isRecord.ts";
 import { unknownList } from "../../../lib/unknownList.ts";
 import { serverScoped } from "./server.ts";
 
-export type DiscoverResponse = InferResponseType<typeof discoveryClient.$get, 200>;
+type DiscoverResponse = InferResponseType<typeof discoveryClient.$get, 200>;
 export type DiscoverArtist = DiscoverResponse["recommendations"][number];
 type DiscoverSeed = DiscoverResponse["basedOn"][number];
 type DiscoverUserId = number | string | null | undefined;
@@ -32,9 +32,9 @@ export const TAG_COLORS = [
   "#bc9d66",
 ];
 
-export const DISCOVER_NEARBY_MODE_KEY = "discoverNearbyMode";
-export const DISCOVER_NEARBY_ZIP_KEY = "discoverNearbyZip";
-export const DISCOVER_NEARBY_COUNTRY_KEY = "discoverNearbyCountry";
+const DISCOVER_NEARBY_MODE_KEY = "discoverNearbyMode";
+const DISCOVER_NEARBY_ZIP_KEY = "discoverNearbyZip";
+const DISCOVER_NEARBY_COUNTRY_KEY = "discoverNearbyCountry";
 
 const getDiscoveryCacheStorageKey = (userId: string | number) =>
   serverScoped(`discoverData:${userId}`);

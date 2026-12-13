@@ -23,7 +23,7 @@ export type LibraryArtistRecord = ReturnType<
   typeof getLibraryForAlbumReferences
 >["artists"][number];
 
-export type AlbumMetadata = LibraryMetadata & {
+type AlbumMetadata = LibraryMetadata & {
   id?: string | number | null;
   foreignAlbumId?: string | null;
   path?: string | null;
@@ -77,7 +77,7 @@ export type MonitoredAcquireGuard = {
 };
 export type CodedError = Error & { statusCode?: number; code?: string };
 export type MonitoringRequest = Parameters<typeof nextArtistMonitoring>[1];
-export type MonitoringRequestError =
+type MonitoringRequestError =
   | Extract<ReturnType<typeof normalizeMonitorRules>, { error: string }>["error"]
   | "monitoring.monitored must be true or false";
 export type MonitoringRequestResult =

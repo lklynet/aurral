@@ -17,7 +17,7 @@ export type LibraryPageTrack = LibraryTrack & {
   albumName?: string | null;
 };
 
-export type LibraryEntityByKind = {
+type LibraryEntityByKind = {
   artist: LibraryArtist;
   album: LibraryAlbum;
   track: LibraryPageTrack;

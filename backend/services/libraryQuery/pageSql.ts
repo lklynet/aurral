@@ -49,7 +49,7 @@ export function likeFilter(fields: readonly string[], query: string): PageSql {
   };
 }
 
-export const mediaSourceClause = (sourceFilter: string | null, alias = "page_media") => {
+const mediaSourceClause = (sourceFilter: string | null, alias = "page_media") => {
   const predicate = mediaSourcePredicate(sourceFilter, alias);
   return {
     conditions: predicate.sql ? [predicate.sql] : [],
@@ -69,12 +69,11 @@ export const recentMediaFilter = (
   return conditions.length ? ` AND ${conditions.join(" AND ")}` : "";
 };
 
-export const TRACK_PLAYS = `FROM play_events AS play
+const TRACK_PLAYS = `FROM play_events AS play
   WHERE play.user_id = ?
     AND play.title = track.title COLLATE NOCASE
     AND (play.artist = track.artist_name COLLATE NOCASE OR play.artist = artist.name COLLATE NOCASE)`;
 export const TRACK_PLAY_COUNT = `(SELECT COUNT(*) ${TRACK_PLAYS})`;
-export const TRACK_PLAYED = `EXISTS (SELECT 1 ${TRACK_PLAYS})`;
 
 const friendLibraryIdOf = (sourceFilter: string | null) =>
   sourceFilter?.startsWith("friend:") ? sourceFilter.slice("friend:".length) : null;
@@ -152,7 +151,7 @@ export const recentMediaOrder = (
   ), 0) ${orderDirection}, track.title COLLATE NOCASE ${titleDirection}`;
 };
 
-export const AURRAL_MONITORED_ARTIST = `EXISTS (
+const AURRAL_MONITORED_ARTIST = `EXISTS (
   SELECT 1 FROM library_management AS artist_management
   WHERE artist_management.entity_kind = 'artist'
     AND artist_management.entity_id = artist.id
@@ -314,12 +313,12 @@ export const pageMediaExists = (
   };
 };
 
-export const managedAlbum = (alias: string) => `EXISTS (
+const managedAlbum = (alias: string) => `EXISTS (
   SELECT 1 FROM library_management AS status_management
   WHERE status_management.entity_kind = 'album' AND status_management.entity_id = ${alias}.id
 )`;
 
-export const missingTracksAlbum = (alias: string, sourceFilter: string | null): PageSql => {
+const missingTracksAlbum = (alias: string, sourceFilter: string | null): PageSql => {
   const { conditions, parameters } = mediaSourceClause(sourceFilter, "status_media");
   const releaseDay = `substr(trim(coalesce(${alias}.release_date, '')), 1, 10)`;
   return {

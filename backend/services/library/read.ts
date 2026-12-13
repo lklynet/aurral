@@ -93,7 +93,7 @@ function trackFileFields(file: LibraryTrackFile | null) {
   };
 }
 
-export function mapLibraryTrack(track: LibraryTrackRecord, album: LibraryAlbumRecord | undefined) {
+function mapLibraryTrack(track: LibraryTrackRecord, album: LibraryAlbumRecord | undefined) {
   const file = selectCanonicalFile(track.files, album?.id, album?.managed);
   const relation = album ? track.albums.find((entry) => entry.albumId === album.id) : undefined;
   const albumMeta = album

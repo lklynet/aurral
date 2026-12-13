@@ -19,14 +19,14 @@ const getDefaultApiBaseUrl = () => {
 export const API_BASE_URL = import.meta.env.VITE_API_URL || getDefaultApiBaseUrl();
 const REQUEST_TIMEOUT_MS = 30000;
 
-export interface ApiErrorBody {
+interface ApiErrorBody {
   message?: string;
   error?: string | Record<string, unknown>;
   code?: string;
   methods?: unknown;
 }
 
-export interface ApiErrorResponse {
+interface ApiErrorResponse {
   status: number;
   statusText: string;
   headers: Headers;

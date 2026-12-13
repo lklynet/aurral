@@ -10,7 +10,6 @@ import {
   type ResolvedTrack,
 } from "./download/downloadSource.ts";
 import { getDownloadClient } from "./download/downloadClientSettings.ts";
-import { buildYtdlpSearchQueries } from "./downloadJobs/ytdlpSearch.ts";
 import type { buildResolvedJobTrack } from "./downloadUtils.ts";
 import { logger } from "./logger.ts";
 import { mergeSearchResults } from "./pipelineHelpers.ts";
@@ -102,6 +101,19 @@ const toResults = (results: YtdlpResult[]) =>
       artist: result.channel || result.title,
       durationMs: result.durationSec ? result.durationSec * 1000 : null,
     }));
+
+function buildYtdlpSearchQueries(track: ResolvedTrack) {
+  const trackName = String(track.trackName || "").trim();
+  const artistName = trackSearchArtist({
+    artistName: String(track.artistName || "").trim(),
+    artistAliases: track.artistAliases,
+  });
+  if (!trackName) return { queries: [], fallbackQuery: null };
+  const queries = artistName
+    ? [`${artistName} ${trackName}`, `${artistName} ${trackName} official audio`]
+    : [trackName];
+  return { queries, fallbackQuery: artistName ? `${trackName} ${artistName}` : null };
+}
 
 async function searchTrack(
   track: ResolvedTrack,

@@ -161,7 +161,7 @@ async function resolveLibraryAlbum(params: URLSearchParams, signal: AbortSignal 
   return { to: albumPath(libraryId) };
 }
 
-export function resolveLinkTarget(
+function resolveLinkTarget(
   kind: string,
   params: URLSearchParams,
   { signal }: { signal?: AbortSignal } = {},

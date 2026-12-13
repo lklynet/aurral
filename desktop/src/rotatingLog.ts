@@ -1,15 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 
-export const DEFAULT_MAX_LOG_BYTES = 10 * 1024 * 1024;
-export const DEFAULT_MAX_LOG_FILES = 3;
+const DEFAULT_MAX_LOG_BYTES = 10 * 1024 * 1024;
+const DEFAULT_MAX_LOG_FILES = 3;
 
 export type RotatingLogWriter = {
   write: (chunk: Buffer | string) => void;
   end: () => void;
 };
 
-export function rotateLogFiles(filePath: string, maxFiles = DEFAULT_MAX_LOG_FILES): void {
+function rotateLogFiles(filePath: string, maxFiles = DEFAULT_MAX_LOG_FILES): void {
   if (maxFiles <= 0) {
     fs.rmSync(filePath, { force: true });
     return;

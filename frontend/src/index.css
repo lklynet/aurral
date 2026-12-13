@@ -2810,7 +2810,7 @@ textarea:disabled {
 }
 
 .app-profile-menu__trigger.is-open {
-  background: var(--aurral-surface-raised);
+  background: var(--aurral-surface-selected);
   color: var(--aurral-text);
 }
 
@@ -2819,10 +2819,6 @@ textarea:disabled {
     background: var(--aurral-surface-raised);
     color: var(--aurral-text);
   }
-}
-
-.app-profile-menu__trigger.is-open {
-  background: var(--aurral-surface-selected);
 }
 
 .app-profile-menu__dropdown {
@@ -2854,7 +2850,7 @@ textarea:disabled {
 }
 
 .app-profile-menu__list {
-  padding: 0.25rem;
+  padding: 0.375rem;
 }
 
 .app-profile-menu__item {
@@ -3603,23 +3599,10 @@ textarea:disabled {
 
 .artist-heading-row {
   display: flex;
-  gap: 0.75rem;
-}
-
-.artist-heading-row {
   align-items: center;
-}
-
-.artist-heading-row {
   justify-content: space-between;
-}
-
-.artist-heading-row {
+  gap: 0.75rem;
   margin-bottom: var(--aurral-space-header);
-}
-
-.artist-menu-item--danger {
-  color: var(--aurral-danger);
 }
 
 .artist-dropdown {
@@ -4017,16 +4000,13 @@ textarea:disabled {
 }
 
 .artist-options-menu {
-  overflow: hidden;
-  padding: 0.25rem;
-}
-
-.artist-options-menu {
   position: absolute;
   right: 0;
   top: 3rem;
   z-index: var(--aurral-z-popover);
   width: 14rem;
+  overflow: hidden;
+  padding: 0.25rem;
 }
 
 .artist-options-view-grid {
@@ -5147,9 +5127,11 @@ textarea:disabled {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  border-radius: var(--aurral-radius-round);
-  background: color-mix(in srgb, var(--aurral-text) 5%, transparent);
-  padding: 0.25rem 0.625rem;
+  min-height: 2.25rem;
+  border: 1px solid var(--aurral-border);
+  border-radius: var(--aurral-radius-sm);
+  background: transparent;
+  padding: 0.375rem 0.625rem;
   color: var(--aurral-text-muted);
   font-size: var(--aurral-font-xs);
   font-weight: 500;
@@ -5159,13 +5141,15 @@ textarea:disabled {
 }
 
 .artist-nearby-badge.is-open {
-  background: color-mix(in srgb, var(--aurral-text) 10%, transparent);
+  border-color: var(--aurral-border-strong);
+  background: var(--aurral-surface-hover);
   color: var(--aurral-text);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .artist-nearby-badge:hover {
-    background: color-mix(in srgb, var(--aurral-text) 10%, transparent);
+    border-color: var(--aurral-border-strong);
+    background: var(--aurral-surface-hover);
     color: var(--aurral-text);
   }
 }
@@ -5192,6 +5176,9 @@ textarea:disabled {
 .artist-nearby-zip-editor__field {
   overflow: hidden;
   margin-bottom: 0.75rem;
+  border: 1px solid var(--aurral-border);
+  border-radius: var(--aurral-radius);
+  background: var(--aurral-surface-field);
   transition: border-color var(--aurral-duration-base) var(--aurral-ease-standard);
 }
 
@@ -5201,7 +5188,7 @@ textarea:disabled {
 
 .artist-nearby-zip-editor__input {
   width: 100%;
-  padding: 0.5rem 0.75rem;
+  padding: 0.25rem 0.75rem 0.5rem;
   border: none;
   border-radius: 0 !important;
   background-color: transparent;
@@ -9069,8 +9056,8 @@ button.playlist-detail__cover {
 
 .reload-prompt {
   position: fixed;
-  right: 1rem;
-  bottom: 1rem;
+  right: calc(1rem + var(--safe-right));
+  bottom: max(1rem, calc(var(--safe-bottom) + 1rem));
   z-index: var(--aurral-z-toast);
   width: 100%;
   max-width: 24rem;
@@ -10340,9 +10327,6 @@ button.playlist-detail__cover {
 
 .friend-page__row .player-queue__artist {
   font-size: var(--aurral-font-sm);
-}
-
-.friend-page__row .player-queue__artist {
   font-variant-numeric: tabular-nums;
 }
 
@@ -12063,10 +12047,6 @@ button.section-show-all {
   }
 }
 
-.app-mobile-backdrop.is-open {
-  background: var(--aurral-scrim);
-}
-
 .app-toast--success .app-toast__icon {
   color: var(--aurral-success);
 }
@@ -12091,45 +12071,12 @@ button.section-show-all {
   background: transparent;
 }
 
-.artist-nearby-badge {
-  min-height: 2.25rem;
-  border: 1px solid var(--aurral-border);
-  border-radius: var(--aurral-radius-sm);
-  background: transparent;
-  padding: 0.375rem 0.625rem;
-  color: var(--aurral-text-muted);
-}
-
-.artist-nearby-badge.is-open {
-  border-color: var(--aurral-border-strong);
-  background: var(--aurral-surface-hover);
-  color: var(--aurral-text);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .artist-nearby-badge:hover {
-    border-color: var(--aurral-border-strong);
-    background: var(--aurral-surface-hover);
-    color: var(--aurral-text);
-  }
-}
-
-.artist-nearby-zip-editor__field {
-  border: 1px solid var(--aurral-border);
-  border-radius: var(--aurral-radius);
-  background: var(--aurral-surface-field);
-}
-
 .artist-nearby-zip-editor__field label {
   display: block;
   padding: 0.5rem 0.75rem 0;
   color: var(--aurral-text-muted);
   font-size: var(--aurral-font-xs);
   font-weight: 500;
-}
-
-.artist-nearby-zip-editor__input {
-  padding-top: 0.25rem;
 }
 
 @media (pointer: coarse) {
@@ -12174,15 +12121,6 @@ button.section-show-all {
 .global-search__suggestion-group,
 .global-search__recent-label {
   text-transform: none;
-}
-
-.app-profile-menu__list {
-  padding: 0.375rem;
-}
-
-.reload-prompt {
-  right: calc(1rem + var(--safe-right));
-  bottom: max(1rem, calc(var(--safe-bottom) + 1rem));
 }
 
 @media (max-width: 767px) {

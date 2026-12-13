@@ -9,7 +9,7 @@ export function stripSearchApostrophes(value: string) {
 export const isUsenetClientKey = (key: unknown): key is UsenetClientKey =>
   USENET_CLIENT_KEYS.some((entry) => entry === key);
 
-export const NZB_SOURCE_IDS = ["usenet", "tidarr"] as const;
+const NZB_SOURCE_IDS = ["usenet", "tidarr"] as const;
 
 export type NzbSourceId = (typeof NZB_SOURCE_IDS)[number];
 
@@ -35,8 +35,7 @@ export function sanitizeNzbName(value: unknown) {
   const cleaned = Array.from(raw)
     .map((ch) => {
       const code = ch.codePointAt(0) ?? 0;
-      if (code < 0x20) return "_";
-      if ('<>:"/\\|?*'.includes(ch)) return "_";
+      if (code < 0x20 || '<>:"/\\|?*'.includes(ch)) return "_";
       return ch;
     })
     .join("")

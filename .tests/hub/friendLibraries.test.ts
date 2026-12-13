@@ -11,19 +11,22 @@ import { approveLink, normalizeCode, startLink } from "../../hub/src/links.ts";
 import { sha256Hex } from "../../hub/src/instances.ts";
 import hub, { type Bindings } from "../../hub/src/index.ts";
 import { localHub } from "../../hub/testing.ts";
+import {
+  createGitHubAccount,
+  githubOAuthResponse,
+  HUB_AUTH_ENV,
+  HUB_ORIGIN as ORIGIN,
+  resetHubTables,
+} from "./helpers.ts";
 
-const ORIGIN = "http://hub.test";
 const keyPair = await generateEd25519KeyPair();
 const local = await localHub();
 const env: Bindings = {
   ...local.env,
-  HUB_ORIGIN: ORIGIN,
+  ...HUB_AUTH_ENV,
   APP_ORIGIN: "https://music.aurral.org",
   CONNECT_DOMAIN: "aurral.dev",
   CONNECT_SIGNING_KEY: JSON.stringify(keyPair.privateJwk),
-  AUTH_SECRET: "a-test-secret-that-is-long-enough-for-better-auth",
-  GITHUB_CLIENT_ID: "github-client",
-  GITHUB_CLIENT_SECRET: "github-secret",
 };
 afterAll(() => local.dispose());
 
@@ -33,72 +36,30 @@ let githubId = 9001;
 beforeEach(() => {
   vi.stubGlobal("fetch", async (input: string | URL | Request) => {
     const url = new URL(input instanceof Request ? input.url : input);
-    if (url.href === "https://github.com/login/oauth/access_token") {
-      return Response.json({
-        access_token: "gho_secret",
-        token_type: "bearer",
-        scope: "read:user",
-      });
-    }
-    if (url.href === "https://api.github.com/user") {
-      return Response.json({ id: githubId, login: `user${githubId}` });
-    }
-    return new Response(null, { status: 404 });
+    return (
+      githubOAuthResponse(url, () => ({ id: githubId, login: `user${githubId}` })) ??
+      new Response(null, { status: 404 })
+    );
   });
 });
 afterEach(() => vi.unstubAllGlobals());
 
 const api = (path: string, init?: RequestInit) => hub.request(`${ORIGIN}${path}`, init, env);
 
-const cookieJar = (response: Response, jar = new Map<string, string>()) => {
-  for (const cookie of response.headers.getSetCookie()) {
-    const [pair = ""] = cookie.split(";");
-    const [name = "", value = ""] = pair.split("=");
-    if (value) jar.set(name, value);
-    else jar.delete(name);
-  }
-  return jar;
-};
-const cookieHeader = (jar: Map<string, string>) =>
-  [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
-
 const reset = () =>
-  db.batch(
-    [
-      "library_shares",
-      "connect_servers",
-      "friends",
-      "links",
-      "instances",
-      "handles",
-      "accounts",
-    ].map((table) => db.prepare(`DELETE FROM ${table}`)),
-  );
+  resetHubTables(db, [
+    "library_shares",
+    "connect_servers",
+    "friends",
+    "links",
+    "instances",
+    "handles",
+    "accounts",
+  ]);
 
 async function createLinkedUser(handle: string, instanceId: string, tunnelUrl?: string) {
   githubId += 1;
-  const start = await api("/account/sign-in/github");
-  const state = new URL(start.headers.get("location") ?? "").searchParams.get("state");
-  const jar = cookieJar(start);
-  const callback = await api(`/v1/auth/callback/github?code=code&state=${state}`, {
-    headers: { cookie: cookieHeader(jar) },
-  });
-  const authed = cookieJar(callback, jar);
-  const claimed = await api("/account/handle", {
-    method: "POST",
-    headers: {
-      cookie: cookieHeader(authed),
-      origin: ORIGIN,
-      "content-type": "application/x-www-form-urlencoded",
-    },
-    body: new URLSearchParams({ handle }),
-  });
-  assert.equal(claimed.status, 302);
-  const accountId = await db
-    .prepare("SELECT account_id FROM handles WHERE handle = ?")
-    .bind(handle)
-    .first<string>("account_id");
-  assert.ok(accountId);
+  const { accountId } = await createGitHubAccount(env, handle);
 
   const token = randomBytes(32).toString("base64url");
   await db

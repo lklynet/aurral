@@ -142,7 +142,7 @@ export const rememberNearbyLocation = (userId: number, choice: NearbyLocationCho
     dbOps.setJSONSetting(key, choice);
 };
 
-export const getRememberedNearbyLocation = (userId: number) =>
+const getRememberedNearbyLocation = (userId: number) =>
   dbOps.getJSONSetting(nearbyLocationKey(userId), nearbyLocationSchema);
 
 const ticketmasterEventCache = createCache<ReturnType<typeof toEventRecord>[]>(15 * 60);

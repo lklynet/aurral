@@ -68,7 +68,7 @@ export interface AurralHistoryEntry {
   createdAt: number;
 }
 
-export interface AurralHistoryInput {
+interface AurralHistoryInput {
   id: string;
   kind?: string;
   title: string;

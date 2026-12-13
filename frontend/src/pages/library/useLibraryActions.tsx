@@ -428,10 +428,24 @@ export function useLibraryActions({
   const [trackDownloadStates, setTrackDownloadStates] = useState<
     Record<string, TrackDownloadState>
   >({});
-  const [albumResearchStates, setAlbumResearchStates] = useState<Record<string, boolean>>({});
-  const [albumTagRefreshStates, setAlbumTagRefreshStates] = useState<Record<string, boolean>>({});
-  const [artistTagRefreshStates, setArtistTagRefreshStates] = useState<Record<string, boolean>>({});
-  const [trackResearchStates, setTrackResearchStates] = useState<Record<string, boolean>>({});
+  const [busyActions, setBusyActions] = useState<ReadonlySet<string>>(() => new Set());
+  const runBusyAction = useCallback(
+    async (key: string, fallbackError: string, task: () => Promise<void>) => {
+      setBusyActions((current) => new Set(current).add(key));
+      try {
+        await task();
+      } catch (requestError) {
+        showError(getApiErrorMessage(requestError, fallbackError));
+      } finally {
+        setBusyActions((current) => {
+          const next = new Set(current);
+          next.delete(key);
+          return next;
+        });
+      }
+    },
+    [showError],
+  );
   const [manualReplacement, setManualReplacement] = useState<ManualSearchJob | null>(null);
   const [libraryRemoval, setLibraryRemoval] = useState<LibraryRemoval | null>(null);
   const [libraryInfo, setLibraryInfo] = useState<LibraryInfoState | null>(null);
@@ -794,49 +808,38 @@ export function useLibraryActions({
   const handleReSearchLibraryTrack = useCallback(
     async (track: LibraryPageTrack, album: LibraryAlbum, { manual = false } = {}) => {
       if (!track.id || !album.id || isPreviewLibrary || !canAddTracks) return;
-      const key = `${track.id}:${album.id}`;
-      setTrackResearchStates((current) => ({ ...current, [key]: true }));
-      try {
-        if (manual) {
-          setManualReplacement(
-            await getLibraryTrackReplacementJob(track.id, { albumId: album.id }),
-          );
-        } else {
-          await reSearchLibraryTrack(track.id, { albumId: album.id });
-          showSuccess(`Queued a replacement search for ${track.title || "track"}`);
-        }
-      } catch (requestError) {
-        showError(
-          getApiErrorMessage(
-            requestError,
-            manual ? "Failed to start a manual search" : "Failed to queue a replacement search",
-          ),
-        );
-      } finally {
-        setTrackResearchStates((current) => {
-          const { [key]: _, ...rest } = current;
-          return rest;
-        });
-      }
+      await runBusyAction(
+        `track-research:${track.id}:${album.id}`,
+        manual ? "Failed to start a manual search" : "Failed to queue a replacement search",
+        async () => {
+          if (manual) {
+            setManualReplacement(
+              await getLibraryTrackReplacementJob(track.id, { albumId: album.id }),
+            );
+          } else {
+            await reSearchLibraryTrack(track.id, { albumId: album.id });
+            showSuccess(`Queued a replacement search for ${track.title || "track"}`);
+          }
+        },
+      );
     },
-    [canAddTracks, isPreviewLibrary, showError, showSuccess],
+    [canAddTracks, isPreviewLibrary, runBusyAction, showSuccess],
   );
 
   const handleReSearchLibraryAlbum = async (album: LibraryAlbum) => {
     if (isPreviewLibrary || !canAddTracks) return;
-    setAlbumResearchStates((current) => ({ ...current, [album.id]: true }));
-    try {
-      const result = await reSearchLibraryAlbum(album.id);
-      showSuccess(
-        result.queued
-          ? `Queued replacement searches for ${album.title || "album"}`
-          : "No tracks have a known source to re-search",
-      );
-    } catch (requestError) {
-      showError(getApiErrorMessage(requestError, "Failed to queue album replacement searches"));
-    } finally {
-      setAlbumResearchStates(({ [album.id]: _, ...rest }) => rest);
-    }
+    await runBusyAction(
+      `album-research:${album.id}`,
+      "Failed to queue album replacement searches",
+      async () => {
+        const result = await reSearchLibraryAlbum(album.id);
+        showSuccess(
+          result.queued
+            ? `Queued replacement searches for ${album.title || "album"}`
+            : "No tracks have a known source to re-search",
+        );
+      },
+    );
   };
 
   const reportTagRefresh = (
@@ -867,30 +870,20 @@ export function useLibraryActions({
 
   const handleRefreshAlbumTags = async (album: LibraryAlbum) => {
     if (isPreviewLibrary || !canAddTracks || !album.releaseGroupMbid) return;
-    setAlbumTagRefreshStates((current) => ({ ...current, [album.id]: true }));
-    try {
+    await runBusyAction(`album-tags:${album.id}`, "Failed to refresh album tags", async () => {
       const result = await refreshLibraryAlbumTags(album.id);
       invalidateAfterTagRefresh();
       reportTagRefresh(result.retag);
-    } catch (requestError) {
-      showError(getApiErrorMessage(requestError, "Failed to refresh album tags"));
-    } finally {
-      setAlbumTagRefreshStates(({ [album.id]: _, ...rest }) => rest);
-    }
+    });
   };
 
   const handleRefreshArtistTags = async (artist: LibraryArtist) => {
     if (isPreviewLibrary || !canEditArtistMbid) return;
-    setArtistTagRefreshStates((current) => ({ ...current, [artist.id]: true }));
-    try {
+    await runBusyAction(`artist-tags:${artist.id}`, "Failed to refresh artist tags", async () => {
       const result = await refreshLibraryArtistTags(artist.id);
       invalidateAfterTagRefresh();
       reportTagRefresh(result.retag, result.albums);
-    } catch (requestError) {
-      showError(getApiErrorMessage(requestError, "Failed to refresh artist tags"));
-    } finally {
-      setArtistTagRefreshStates(({ [artist.id]: _, ...rest }) => rest);
-    }
+    });
   };
 
   const refreshArtistTagsMenuItem = (artist: LibraryArtist): LibraryMenuItem[] =>
@@ -903,7 +896,7 @@ export function useLibraryActions({
             id: "refresh-tags",
             label: "Refresh tags",
             icon: Tag,
-            disabled: artistTagRefreshStates[artist.id] === true,
+            disabled: busyActions.has(`artist-tags:${artist.id}`),
             onSelect: () => void handleRefreshArtistTags(artist),
           },
         ]
@@ -1410,7 +1403,7 @@ export function useLibraryActions({
               id: "refresh-tags",
               label: "Refresh tags",
               icon: Tag,
-              disabled: albumTagRefreshStates[album.id] === true,
+              disabled: busyActions.has(`album-tags:${album.id}`),
               onSelect: () => void handleRefreshAlbumTags(album),
             },
           ]
@@ -1421,7 +1414,7 @@ export function useLibraryActions({
               id: "research",
               label: "Re-search",
               icon: RefreshCw,
-              disabled: albumResearchStates[album.id] === true,
+              disabled: busyActions.has(`album-research:${album.id}`),
               onSelect: () => handleReSearchLibraryAlbum(album),
             },
           ]
@@ -1589,7 +1582,7 @@ export function useLibraryActions({
     const researchAlbum = relation ? albumsById.get(String(relation.albumId)) : null;
     const researchDisabled =
       isPreviewLibrary ||
-      (researchAlbum != null && trackResearchStates[`${track.id}:${researchAlbum.id}`] === true);
+      (researchAlbum != null && busyActions.has(`track-research:${track.id}:${researchAlbum.id}`));
     return { researchFile, researchAlbum, researchDisabled };
   };
 

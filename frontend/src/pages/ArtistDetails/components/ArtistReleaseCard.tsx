@@ -6,8 +6,8 @@ import { type CatalogPlayback } from "../../../hooks/useCatalogPlayback";
 import { getReleaseGroupLink } from "../../../utils/searchNavigation";
 import type { ArtistDetailsLibrary } from "../hooks/useArtistDetailsLibrary";
 import { getReleaseGroupCoverUrl, getReleaseYear, isNewReleaseGroup } from "../utils";
+import { Headphones, Star } from "../../../components/icons";
 import type { ReleaseGroup, ReleaseMetricValue } from "../utils";
-import { ReleaseMetric } from "./ReleaseMetric";
 
 type AlbumStatus = ReturnType<ArtistDetailsLibrary["getAlbumStatus"]>;
 
@@ -19,11 +19,14 @@ function MetaMetric({
   separated: boolean;
 }) {
   if (!metric?.label) return null;
+  const Icon = metric.type === "rating" ? Star : Headphones;
   return (
     <Tooltip content={metric.title}>
       <span className="artist-release-meta__metric">
         {separated ? <span aria-hidden="true">·</span> : null}
-        <ReleaseMetric metric={metric} />
+        <Icon className="artist-release-metric-icon" aria-hidden="true" />
+        <span aria-hidden="true">{metric.label}</span>
+        <span className="sr-only">{metric.title}</span>
       </span>
     </Tooltip>
   );

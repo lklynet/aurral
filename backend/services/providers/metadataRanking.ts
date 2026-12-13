@@ -62,7 +62,7 @@ export function getNormalizedText(value: unknown) {
   return normalizeText(value);
 }
 
-export const TITLE_STOP_WORDS = new Set([
+const TITLE_STOP_WORDS = new Set([
   "the",
   "a",
   "an",
@@ -266,7 +266,7 @@ export function listsEveryTrack(
   return listed > 0 && (!release?.trackCount || release.trackCount === listed);
 }
 
-export function runningOrder(release: { tracks?: Track[] } | null | undefined) {
+function runningOrder(release: { tracks?: Track[] } | null | undefined) {
   return tracksInOrder(release)
     .map((track) => getNormalizedText(track.title))
     .join("\n");
@@ -364,7 +364,7 @@ function contradictedLengthCount(releases: NormalizedRelease[], release: Normali
 
 // A release keeps the lengths it lists, and a length it lacks is the median
 // of its pressings' lengths.
-export function withPressingDurations(releases: Release[], release: Release) {
+function withPressingDurations(releases: Release[], release: Release) {
   const ordered = tracksInOrder(release);
   const lengths = pressingLengths(releases, release);
   return {

@@ -6,7 +6,7 @@ const WEBHOOK_TOLERANCE_SEC = 300;
 const WEBHOOK_SECRET_PREFIX = "whsec_";
 const encoder = new TextEncoder();
 
-export const POLAR_SUBSCRIPTION_EVENTS = new Set([
+const POLAR_SUBSCRIPTION_EVENTS = new Set([
   "subscription.created",
   "subscription.active",
   "subscription.updated",
@@ -285,7 +285,7 @@ function isSafePolarUrl(value: string): boolean {
   }
 }
 
-export function polarProductsForPlan(config: PolarConfig, plan: PolarBillingPlan): string[] {
+function polarProductsForPlan(config: PolarConfig, plan: PolarBillingPlan): string[] {
   const ordered =
     plan === "yearly"
       ? [config.yearlyProductId, config.monthlyProductId]

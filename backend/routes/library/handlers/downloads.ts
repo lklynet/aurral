@@ -30,7 +30,7 @@ let activeDownloadsCache: {
   };
 } | null = null;
 
-export function getActiveLibraryDownloads() {
+function getActiveLibraryDownloads() {
   const revision = getDatabaseRevision();
   if (activeDownloadsCache && activeDownloadsCache.revision === revision) {
     return activeDownloadsCache.payload;

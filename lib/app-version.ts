@@ -13,7 +13,7 @@ function runGit(args: string[], cwd = process.cwd()) {
   }
 }
 
-export function getExactReleaseVersionAtHead(cwd = process.cwd()) {
+function getExactReleaseVersionAtHead(cwd = process.cwd()) {
   const tags = runGit(["tag", "--points-at", "HEAD"], cwd)
     .split(/\r?\n/)
     .map((tag) => tag.trim())
@@ -23,7 +23,7 @@ export function getExactReleaseVersionAtHead(cwd = process.cwd()) {
   return releaseTag ? normalizeReleaseVersion(releaseTag) : "";
 }
 
-export function getShortGitSha(cwd = process.cwd()) {
+function getShortGitSha(cwd = process.cwd()) {
   return runGit(["rev-parse", "--short", "HEAD"], cwd);
 }
 

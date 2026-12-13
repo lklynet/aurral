@@ -16,7 +16,7 @@ type CardArtist = ArtistMatchFields & {
   imageUrl?: string | null;
 };
 
-export function artistPlayback(
+function artistPlayback(
   playbackFor: CatalogPlayback,
   artist: CardArtist,
   inLibrary: boolean | undefined,

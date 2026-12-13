@@ -154,7 +154,7 @@ export function oklchToHex({ l, c, h }: Oklch) {
   return rgbToHex(each(linear, (channel) => fromLinear(clamp(channel))));
 }
 
-export function relativeLuminance(hex: HexColor) {
+function relativeLuminance(hex: HexColor) {
   const [r, g, b] = each(hexToRgb(hex), toLinear);
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }

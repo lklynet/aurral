@@ -66,7 +66,8 @@ import {
   type TrackResult,
   type Upgrade,
 } from "./downloadSource.ts";
-import { filedAlbumFiles } from "./filedAlbum.ts";
+import { isSameCoreAlbum } from "../downloadJobs/deemixSearch.ts";
+import { getLibraryForArtistReferences } from "../libraryQueryService.ts";
 import { pluginIdFromSource } from "../plugins/pluginStore.ts";
 import {
   recordTrackJobSearching,
@@ -1012,7 +1013,48 @@ async function handleAlbumFinalize(payload: SourcePayload, source: DownloadSourc
   return next;
 }
 
-async function handleRejectedFinalizedFile(params: {
+// Lidarr doesn't write MusicBrainz tags by default, so untagged albums match by title.
+function filedAlbumFiles(job: DownloadJob) {
+  const library = getLibraryForArtistReferences({
+    source: "readonly",
+    availableOnly: true,
+    references: [job.artistMbid, job.artistName],
+  });
+  const mbids = new Set([job.albumMbid, job.releaseMbid].filter(Boolean));
+  const albumIds = new Set(
+    library.albums
+      .filter((album) =>
+        album.mbid || album.releaseGroupMbid
+          ? mbids.has(album.mbid) || mbids.has(album.releaseGroupMbid)
+          : isSameCoreAlbum(album.title, job.albumName),
+      )
+      .map((album) => album.id),
+  );
+  const files = library.tracks.flatMap((track) =>
+    track.files.filter(
+      (file) =>
+        file.source === "readonly" &&
+        file.available &&
+        (file.albumId === null
+          ? track.albums.some((entry) => albumIds.has(entry.albumId))
+          : albumIds.has(file.albumId)),
+    ),
+  );
+  return [...new Set(files.map((file) => file.path))];
+}
+
+async function handleRejectedFinalizedFile({
+  payload,
+  source,
+  job,
+  helpers,
+  candidate,
+  directory,
+  filePath,
+  inPlace,
+  shared,
+  validation,
+}: {
   payload: SourcePayload;
   source: DownloadSource;
   job: DownloadJob;
@@ -1024,18 +1066,6 @@ async function handleRejectedFinalizedFile(params: {
   shared: () => boolean;
   validation: Awaited<ReturnType<typeof validateDownloadedTrackFile>>;
 }) {
-  const {
-    payload,
-    source,
-    job,
-    helpers,
-    candidate,
-    directory,
-    filePath,
-    inPlace,
-    shared,
-    validation,
-  } = params;
   if (validation.blocked && !payload.heldForReview && !inPlace) {
     const heldPath = path.join(path.dirname(directory), `${job.id}-held${path.extname(filePath)}`);
     if (shared()) await fs.link(filePath, heldPath).catch(() => fs.copyFile(filePath, heldPath));
@@ -1066,7 +1096,17 @@ async function handleRejectedFinalizedFile(params: {
   return helpers.failOrTryNextSource(payload, job, reason);
 }
 
-async function commitValidatedDownload(params: {
+async function commitValidatedDownload({
+  payload,
+  source,
+  job,
+  candidate,
+  resolvedTrack,
+  filePath,
+  inPlace,
+  shared,
+  quality,
+}: {
   payload: SourcePayload;
   source: DownloadSource;
   job: DownloadJob;
@@ -1077,8 +1117,6 @@ async function commitValidatedDownload(params: {
   shared: () => boolean;
   quality: Awaited<ReturnType<typeof validateDownloadedTrackFile>>["quality"];
 }) {
-  const { payload, source, job, candidate, resolvedTrack, filePath, inPlace, shared, quality } =
-    params;
   const finalDir = joinUnderRoot(resolveDownloadRoot(), String(payload.destination || "").trim());
   const finalPath = path.join(
     finalDir,

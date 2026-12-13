@@ -702,7 +702,7 @@ export function musicBrainzTags(
   };
 }
 
-export function describeTagFields(tags: Record<string, unknown> = {}) {
+function describeTagFields(tags: Record<string, unknown> = {}) {
   return FIELD_LABELS.filter(([, fields]) => fields.some((field) => field in tags)).map(
     ([label]) => label,
   );

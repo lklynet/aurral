@@ -5,9 +5,9 @@ export const LOUNGE_MAX_GUEST_QUEUED_PER_USER = 10;
 export const LOUNGE_ACCESS_CODE_LENGTH = 4;
 export const LOUNGE_COLOR_SLOTS = [1, 2, 3, 4, 5, 6] as const;
 
-export const LOUNGE_DRIFT_NUDGE_MIN_MS = 80;
-export const LOUNGE_DRIFT_SEEK_THRESHOLD_MS = 450;
-export const LOUNGE_DRIFT_MAX_RATE_DELTA = 0.03;
+const LOUNGE_DRIFT_NUDGE_MIN_MS = 80;
+const LOUNGE_DRIFT_SEEK_THRESHOLD_MS = 450;
+const LOUNGE_DRIFT_MAX_RATE_DELTA = 0.03;
 
 export type LoungeColorSlot = (typeof LOUNGE_COLOR_SLOTS)[number];
 
@@ -51,7 +51,7 @@ export type LoungePlaybackState = {
   updatedAtMs: number;
 };
 
-export type LoungeSummaryTrack = {
+type LoungeSummaryTrack = {
   title: string;
   artist: string;
   album: string;

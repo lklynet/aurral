@@ -41,7 +41,7 @@ export type HandleClaim = "claimed" | "invalid" | "reserved" | "not_allowed" | "
 
 export const normalizeHandle = (input: string) => input.trim().replace(/^@/, "").toLowerCase();
 
-export function checkHandle(handle: string): Exclude<HandleClaim, "claimed"> | null {
+function checkHandle(handle: string): Exclude<HandleClaim, "claimed"> | null {
   if (!HANDLE.test(handle)) return "invalid";
   if (RESERVED.has(handle) || OFFICIAL_NAMES.some((name) => handle.includes(name))) {
     return "reserved";

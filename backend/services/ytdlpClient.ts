@@ -34,44 +34,6 @@ type YtdlpJsonEntry = {
   _version?: unknown;
 };
 
-export const ytdlpSettings = Object.freeze({
-  key: "ytdlp",
-  label: "yt-dlp",
-  subtitle: "YouTube / web",
-  enabledDefault: true,
-  healthKey: "ytdlpConfigured",
-  testRequiresEnabled: false,
-  fields: Object.freeze([
-    Object.freeze({ key: "enabled", label: "Enable yt-dlp", type: "toggle" }),
-    Object.freeze({
-      key: "priority",
-      label: "Source priority",
-      type: "number",
-      min: 1,
-      max: 1000,
-      advanced: true,
-    }),
-    Object.freeze({
-      key: "stagingPath",
-      label: "Staging path",
-      type: "path",
-      section: "Downloads",
-      hint: "Temporary downloads stay here until imported.",
-    }),
-    Object.freeze({
-      key: "cookiesPath",
-      label: "Cookies file",
-      type: "text",
-      section: "Downloads",
-      placeholder: "/config/cookies.txt",
-      hint: "A cookies.txt for YouTube when it asks to confirm you are not a bot.",
-    }),
-  ]),
-  defaults: Object.freeze({ enabled: true, priority: 50, stagingPath: "", cookiesPath: "" }),
-  validation: Object.freeze({ required: [], url: [] }),
-  testConnection: true,
-});
-
 function getSettings(config: YtdlpSettings | null = null): YtdlpSettings {
   return config || dbOps.getSettings().integrations.ytdlp || {};
 }

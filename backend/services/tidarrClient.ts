@@ -4,58 +4,6 @@ import { http } from "../../lib/http.ts";
 import { SabnzbdClient } from "./sabnzbdClient.ts";
 import { readMany, readOne } from "./integrationData.ts";
 
-export const tidarrSettings = Object.freeze({
-  key: "tidarr",
-  label: "Tidarr",
-  subtitle: "Tidal",
-  enabledDefault: false,
-  testRequiresEnabled: true,
-  fields: Object.freeze([
-    Object.freeze({ key: "enabled", label: "Enable Tidarr", type: "toggle" }),
-    Object.freeze({
-      key: "url",
-      label: "Server URL",
-      type: "url",
-      required: true,
-      section: "Connection",
-      placeholder: "http://localhost:8484",
-    }),
-    Object.freeze({
-      key: "apiKey",
-      label: "API key",
-      type: "password",
-      required: true,
-      secret: true,
-      section: "Connection",
-    }),
-    Object.freeze({
-      key: "priority",
-      label: "Track priority",
-      type: "number",
-      min: 1,
-      max: 1000,
-      advanced: true,
-    }),
-    Object.freeze({
-      key: "albumPriority",
-      label: "Album priority",
-      type: "number",
-      min: 1,
-      max: 1000,
-      advanced: true,
-      hint: "Empty uses track priority.",
-    }),
-  ]),
-  defaults: Object.freeze({
-    enabled: false,
-    url: "",
-    apiKey: "",
-    priority: 20,
-  }),
-  validation: Object.freeze({ required: ["url", "apiKey"], url: ["url"] }),
-  testConnection: true,
-});
-
 const RELEASE_GUID = /^(\d+)-(hires_lossless|lossless|high|low)$/;
 const SEARCH_PATH = "/api/lidarr";
 

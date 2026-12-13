@@ -93,7 +93,7 @@ export const getTagColor = (name: string | null | undefined) => {
   return TAG_COLORS[Math.abs(hash) % TAG_COLORS.length];
 };
 
-export const isVisibleLibraryAlbum = (
+const isVisibleLibraryAlbum = (
   album: LibraryAlbum | null | undefined,
   { requestingAlbum = null }: { requestingAlbum?: string | null } = {},
 ) => {
@@ -223,7 +223,7 @@ export const isNewReleaseGroup = (
   now = Date.now(),
 ) => isNewRelease(releaseDateOf(releaseGroupOrAlbum), now);
 
-export const formatReleaseDate = (releaseGroupOrAlbum: ReleaseGroup | null | undefined) => {
+const formatReleaseDate = (releaseGroupOrAlbum: ReleaseGroup | null | undefined) => {
   const raw = String(releaseDateOf(releaseGroupOrAlbum)).trim();
   if (!raw) return "";
   if (/^\d{4}$/.test(raw)) return raw;
@@ -242,8 +242,6 @@ export const formatReleaseDate = (releaseGroupOrAlbum: ReleaseGroup | null | und
   }
   return getReleaseYear(releaseGroupOrAlbum) || raw;
 };
-
-export { formatAlbumDuration };
 
 export const getReleaseTypeLabel = (release: ReleaseGroup | null | undefined) => {
   const types = [
@@ -433,7 +431,7 @@ const compareReleaseGroupsByPopularity = (a: ReleaseGroup, b: ReleaseGroup) =>
   getReleaseKindRank(a) - getReleaseKindRank(b) ||
   String(b["first-release-date"] || "").localeCompare(String(a["first-release-date"] || ""));
 
-export const sortReleaseGroupsByPopularity = <T extends ReleaseGroup>(releaseGroups: T[] = []) =>
+const sortReleaseGroupsByPopularity = <T extends ReleaseGroup>(releaseGroups: T[] = []) =>
   [...releaseGroups].sort(compareReleaseGroupsByPopularity);
 
 export const getPopularReleaseGroups = <T extends ReleaseGroup>(

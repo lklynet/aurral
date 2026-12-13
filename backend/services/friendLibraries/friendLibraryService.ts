@@ -237,6 +237,53 @@ function disconnectLocalFriendLibrary(grantId: string) {
   notifyFriendLibrariesUpdated();
 }
 
+const mapConnectedFriend = (row: ReturnType<typeof listConnectedFriendLibraries>[number]) => ({
+  id: row.id,
+  handle: row.handle,
+  instanceId: row.instance_id,
+  serverName: row.server_name,
+  colorSlot: row.color_slot,
+  status: row.status,
+  trackCount: row.track_count,
+  lastSyncedAt: row.last_synced_at,
+  lastError: row.last_error,
+});
+
+function buildUnlinkedFriendOverview({
+  hubAvailable,
+  connectUrl,
+  cloudflaredInstalled,
+  connected,
+}: {
+  hubAvailable: boolean;
+  connectUrl: string | null;
+  cloudflaredInstalled: boolean;
+  connected: ReturnType<typeof listConnectedFriendLibraries>;
+}) {
+  return {
+    linked: false,
+    hubAvailable,
+    canHostTunnel: Boolean(connectUrl) || cloudflaredInstalled,
+    usingConnect: Boolean(connectUrl),
+    connectShareLimit: 5,
+    connected: connected.map(mapConnectedFriend),
+    pendingIncoming: [] as {
+      id: string;
+      handle: string;
+      instanceId: string;
+      serverName: string | null;
+      createdAt: number;
+    }[],
+    outgoing: listLocalFriendGrants().map((row) => ({
+      id: row.grant_id,
+      handle: row.handle,
+      accepted: row.accepted === 1,
+      createdAt: row.created_at,
+    })),
+    eligibleFriends: [] as { handle: string }[],
+  };
+}
+
 export async function getFriendLibrariesOverview(_userId?: number) {
   const available = hubLinksEnabled();
   const link = resolveFriendHubLink();
@@ -245,38 +292,12 @@ export async function getFriendLibrariesOverview(_userId?: number) {
   const connectUrl = activeConnectOrigin();
 
   if (!available || !link) {
-    return {
-      linked: false,
+    return buildUnlinkedFriendOverview({
       hubAvailable: available,
-      canHostTunnel: Boolean(connectUrl) || cloudflaredInstalled,
-      usingConnect: Boolean(connectUrl),
-      connectShareLimit: 5,
-      connected: connectedLocal.map((row) => ({
-        id: row.id,
-        handle: row.handle,
-        instanceId: row.instance_id,
-        serverName: row.server_name,
-        colorSlot: row.color_slot,
-        status: row.status,
-        trackCount: row.track_count,
-        lastSyncedAt: row.last_synced_at,
-        lastError: row.last_error,
-      })),
-      pendingIncoming: [] as {
-        id: string;
-        handle: string;
-        instanceId: string;
-        serverName: string | null;
-        createdAt: number;
-      }[],
-      outgoing: listLocalFriendGrants().map((row) => ({
-        id: row.grant_id,
-        handle: row.handle,
-        accepted: row.accepted === 1,
-        createdAt: row.created_at,
-      })),
-      eligibleFriends: [] as { handle: string }[],
-    };
+      connectUrl,
+      cloudflaredInstalled,
+      connected: connectedLocal,
+    });
   }
 
   const [hubData, friendsData] = await Promise.all([
@@ -285,38 +306,12 @@ export async function getFriendLibrariesOverview(_userId?: number) {
   ]);
 
   if (!isSameActiveHubLink(link)) {
-    return {
-      linked: false,
+    return buildUnlinkedFriendOverview({
       hubAvailable: hubLinksEnabled(),
-      canHostTunnel: Boolean(connectUrl) || cloudflaredInstalled,
-      usingConnect: Boolean(connectUrl),
-      connectShareLimit: 5,
-      connected: listConnectedFriendLibraries().map((row) => ({
-        id: row.id,
-        handle: row.handle,
-        instanceId: row.instance_id,
-        serverName: row.server_name,
-        colorSlot: row.color_slot,
-        status: row.status,
-        trackCount: row.track_count,
-        lastSyncedAt: row.last_synced_at,
-        lastError: row.last_error,
-      })),
-      pendingIncoming: [] as {
-        id: string;
-        handle: string;
-        instanceId: string;
-        serverName: string | null;
-        createdAt: number;
-      }[],
-      outgoing: listLocalFriendGrants().map((row) => ({
-        id: row.grant_id,
-        handle: row.handle,
-        accepted: row.accepted === 1,
-        createdAt: row.created_at,
-      })),
-      eligibleFriends: [] as { handle: string }[],
-    };
+      connectUrl,
+      cloudflaredInstalled,
+      connected: listConnectedFriendLibraries(),
+    });
   }
 
   reconcileLocalGrants(hubData.outgoing);
@@ -340,17 +335,7 @@ export async function getFriendLibrariesOverview(_userId?: number) {
     canHostTunnel: Boolean(connectUrl) || cloudflaredInstalled,
     usingConnect: hubData.connectActive || Boolean(connectUrl),
     connectShareLimit: hubData.connectShareLimit,
-    connected: freshConnected.map((row) => ({
-      id: row.id,
-      handle: row.handle,
-      instanceId: row.instance_id,
-      serverName: row.server_name,
-      colorSlot: row.color_slot,
-      status: row.status,
-      trackCount: row.track_count,
-      lastSyncedAt: row.last_synced_at,
-      lastError: row.last_error,
-    })),
+    connected: freshConnected.map(mapConnectedFriend),
     pendingIncoming: hubData.incoming
       .filter((item) => item.acceptedAt === null || !connectedIds.has(item.id))
       .map((item) => ({

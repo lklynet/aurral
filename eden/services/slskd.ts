@@ -5,7 +5,7 @@ import { readWorldManifest } from "../library/generate.ts";
 import { LOGIN, paths } from "../state.ts";
 import { addPathMapping, json, jsonBody, local, until, type Service } from "./service.ts";
 
-export const SLSKD_API_KEY = "ede0000000000000000000000000a002";
+const SLSKD_API_KEY = "ede0000000000000000000000000a002";
 const PEER = "eden-peer";
 const SHARE = "shared";
 const SEARCH_MS = 5000;

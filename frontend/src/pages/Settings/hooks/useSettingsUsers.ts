@@ -7,7 +7,7 @@ export type SettingsUser = InferResponseType<typeof usersClient.$get, 200>[numbe
 type NewUser = InferRequestType<typeof usersClient.$post>["json"];
 type UserUpdate = InferRequestType<(typeof usersClient)[":id"]["$patch"]>["json"];
 
-export const refreshUsers = () => queryClient.invalidateQueries({ queryKey: queryKeys.users });
+const refreshUsers = () => queryClient.invalidateQueries({ queryKey: queryKeys.users });
 
 export const useSettingsUsers = () =>
   useQuery({

@@ -21,7 +21,7 @@ function normalizeLanHint(raw: string): string | null {
   }
 }
 
-export function validLanHints(hints: readonly string[] | undefined, exclude?: string): string[] {
+function validLanHints(hints: readonly string[] | undefined, exclude?: string): string[] {
   if (!hints?.length) return [];
   const seen = new Set<string>(exclude ? [exclude] : []);
   const result: string[] = [];
