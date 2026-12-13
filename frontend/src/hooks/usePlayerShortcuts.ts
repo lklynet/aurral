@@ -75,15 +75,21 @@ function arrowShortcutFor(event: KeyboardEvent, target: Element | null) {
   return event.key === "ArrowLeft" ? "seekBack" : "seekForward";
 }
 
-function spaceShortcutFor(event: KeyboardEvent, target: Element | null) {
-  if (event.shiftKey || event.repeat || target?.closest(SPACE_ACTIVATED)) return null;
+function spaceShortcutFor(
+  event: KeyboardEvent,
+  target: Element | null,
+  pointerFocused: Element | null,
+) {
+  if (event.shiftKey || event.repeat) return null;
+  const control = target?.closest(SPACE_ACTIVATED);
+  if (control && control !== pointerFocused) return null;
   return "playPause" as const;
 }
 
-function shortcutFor(event: KeyboardEvent) {
+function shortcutFor(event: KeyboardEvent, pointerFocused: Element | null) {
   const target = event.target instanceof Element ? event.target : null;
   if (isShortcutBlocked(event, target)) return null;
-  if (event.key === " ") return spaceShortcutFor(event, target);
+  if (event.key === " ") return spaceShortcutFor(event, target, pointerFocused);
   if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
     return arrowShortcutFor(event, target);
   }
@@ -95,19 +101,29 @@ type PlayerShortcut = NonNullable<ReturnType<typeof shortcutFor>>;
 
 export function usePlayerShortcuts(enabled: boolean, actions: Record<PlayerShortcut, () => void>) {
   const actionsRef = useRef(actions);
+  const pointerFocusedRef = useRef<Element | null>(null);
   useEffect(() => {
     actionsRef.current = actions;
   });
 
   useEffect(() => {
     if (!enabled) return undefined;
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      pointerFocusedRef.current = target?.closest(SPACE_ACTIVATED) ?? null;
+    };
     const handleKeyDown = (event: KeyboardEvent) => {
-      const shortcut = shortcutFor(event);
+      if (event.key === "Tab") pointerFocusedRef.current = null;
+      const shortcut = shortcutFor(event, pointerFocusedRef.current);
       if (!shortcut) return;
       event.preventDefault();
       actionsRef.current[shortcut]();
     };
+    document.addEventListener("pointerdown", handlePointerDown, true);
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown, true);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
   }, [enabled]);
 }
