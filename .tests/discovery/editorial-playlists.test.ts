@@ -3,6 +3,8 @@ import { test, beforeEach, afterAll, afterEach, vi, type TestContext } from "vit
 import assert from "node:assert/strict";
 import { testUser } from "../helpers/userFixtures.ts";
 import { jazzPool, poolIndex, sixties, version } from "../helpers/playlistPools.ts";
+import { creditKey } from "../../lib/publicPlaylist.ts";
+import { artistProbeKeys } from "../../lib/artistMatch.ts";
 import { withCommunityPicks } from "../../lib/browsePlaylists.ts";
 import { localDownloadWorker } from "../download/fixtures.ts";
 
@@ -435,6 +437,63 @@ test("public recommendations use the listener's artists, keep credits and vary c
   dbOps.updateDiscoveryCache({ topGenres: ["Hip Hop", "Rap"] }, "user:8");
   t.onTestFinished(() => dbOps.invalidateDiscoveryCache("user:8"));
   assert.deepEqual((await getCommunityPlaylists(8)).recommended, ["title"]);
+});
+
+test("Community recognizes a matching era and late credits without sending the listener's history", async (t) => {
+  resetCommunityShelf();
+  t.onTestFinished(resetCommunityShelf);
+  const jazz = { genres: ["jazz"], decades: [1960], eras: [{ genre: "jazz", decade: 1960 }] };
+  const keys = (name: string) => artistProbeKeys({ name }).map(creditKey);
+  const candidates = [
+    { id: "familiar", artistKeys: keys("Player 1"), artistCount: 10, artists: ["Another"] },
+    { id: "genre", style: { ...jazz, decades: [1990], eras: [{ genre: "jazz", decade: 1990 }] } },
+    { id: "era", style: { ...jazz, eras: [...jazz.eras, { genre: "folk", decade: 1990 }] } },
+    { id: "blocked", style: jazz, artistKeys: [...keys("Player 2"), ...keys("Excluded")] },
+    {
+      id: "different",
+      style: { genres: ["reggae"], decades: [1960], eras: [] },
+      title: "Jazz in the title",
+    },
+  ];
+  const requests = stubPlaylistSources(t, {
+    "/v1/playlists": {
+      body: {
+        playlists: candidates.map((item) => ({
+          title: "Saturday",
+          handle: item.id,
+          trackCount: 30,
+          publishedAt: 1,
+          ...item,
+        })),
+      },
+    },
+  });
+  db.prepare("INSERT INTO users (id, username, password_hash) VALUES (7,'listener','x')").run();
+  const play = db.prepare(
+    "INSERT INTO play_events(user_id, track_id, artist, title, album_key, played_at, source, created_at) VALUES(7,'1',?,?,?,?,'test',0)",
+  );
+  for (let i = 0; i < 5; i++) {
+    const name = "Player " + i;
+    const artist = libraryStore.upsertLibraryArtist({
+      identityKey: name,
+      name,
+      metadata: { genres: ["Jazz"] },
+    });
+    const album = libraryStore.upsertLibraryAlbum({
+      identityKey: name,
+      artistId: artist.id,
+      title: "LP",
+      releaseDate: "1965-03",
+    });
+    play.run(name, "Song", album.identity_key, Date.now());
+  }
+  addDiscoveryFeedback(7, { action: "block_artist", artistName: "Excluded" });
+  assert.deepEqual((await getCommunityPlaylists(7)).recommended, ["era", "genre", "familiar"]);
+  blockTag(7, "Folk");
+  assert.deepEqual((await getCommunityPlaylists(7)).recommended, ["genre", "familiar"]);
+  blockTag(7, "Jazz");
+  assert.deepEqual((await getCommunityPlaylists(7)).recommended, ["familiar"]);
+  assert.deepEqual(requests, ["/v1/playlists"]);
 });
 
 test("adding a Deezer playlist creates one synced library playlist with its tracks", async (t: import("vite-plus/test").TestContext) => {

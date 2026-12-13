@@ -3,6 +3,8 @@ import { createSign, generateKeyPairSync } from "node:crypto";
 import * as v from "valibot";
 import { afterAll, afterEach, beforeEach, test, vi } from "vite-plus/test";
 import { HANDLE_HOLD_MS, claimHandle, deleteAccount } from "../../hub/src/handles.ts";
+import { creditKey } from "../../lib/publicPlaylist.ts";
+import { shelf as publicationShelf } from "../../hub/src/publications.ts";
 import { sha256Hex } from "../../hub/src/instances.ts";
 import { LINK_CODE_MS, approveLink, linkStatus, startLink } from "../../hub/src/links.ts";
 import { authorizeShareInstance } from "../../web/functions/_shareInstances.js";
@@ -665,6 +667,10 @@ test("a linked server publishes playlists to the shelf, and they leave with the 
       )
       .bind(INSTANCE.instanceId, await sha256Hex(linkToken)),
   ]);
+  const namesakes = [
+    "8effa06b-1367-4e44-ac92-669edd5bc454",
+    "5b11f4ce-a62d-471e-81fc-a69a8278c7da",
+  ];
   const track = { title: "Song", artistName: "Band", path: "tracks/1/2", size: 9, format: "flac" };
   const send = (method: string, path: string, title: string, token = linkToken) =>
     api(path, {
@@ -675,7 +681,11 @@ test("a linked server publishes playlists to the shelf, and they leave with the 
         manifest: {
           kind: "playlist",
           title,
-          tracks: [track, { ...track, title: "Second" }, { ...track, artistName: "Another" }],
+          tracks: [
+            { ...track, artistMbid: namesakes[0] },
+            { ...track, title: "Second", artistMbid: namesakes[1] },
+            { ...track, artistName: "Another" },
+          ],
         },
       }),
     });
@@ -714,9 +724,18 @@ test("a linked server publishes playlists to the shelf, and they leave with the 
   assert.equal(await idOf(await send("POST", "/v1/publications", "Two")), ids[1]);
   const latest = ids.at(-1) ?? "";
   assert.deepEqual((await shelf())[0]?.artists, ["Band", "Another"]);
+  const credits = (await publicationShelf(db, 0))[0];
+  assert.equal(credits?.artistCount, 3);
+  for (const id of namesakes) assert(credits?.artistKeys.includes(creditKey("mbid:" + id)));
   assert.deepEqual(
-    (await shelf()).map(({ title, handle, artist }) => `${handle}:${title}:${artist}`),
+    (await publicationShelf(db, 0)).map(
+      ({ title, handle, artist }) => `${handle}:${title}:${artist}`,
+    ),
     ["lee_k:Late night:Band", "lee_k:Three:Band", "lee_k:Two:Band"],
+  );
+  assert.deepEqual(
+    (await publicationShelf(db, 86_400_000)).map(({ title }) => title),
+    ["Late night", "Three", "One"],
   );
   await db
     .prepare(
@@ -1067,4 +1086,30 @@ test("remembers the last sign-in method in a cookie and shows the Last used pill
     /<div class="last-used-wrap">[\s\S]*?<input[\s\S]*?name="email"[\s\S]*?<span class="last-used">Last used<\/span>/,
   );
   assert.equal((emailSignInHtml.match(/Last used/g) ?? []).length, 1);
+});
+
+test("the shelf keeps new publications in place and gives older creators a turn", async () => {
+  await reset();
+  const seed = "WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM n WHERE i < 84)";
+  await db.batch([
+    db.prepare(
+      seed +
+        " INSERT INTO accounts (id,name,email,email_verified,created_at,updated_at) SELECT 'a'||i,'','a'||i,1,1,1 FROM n",
+    ),
+    db.prepare(seed + " INSERT INTO handles (handle,account_id) SELECT 'u'||i,'a'||i FROM n"),
+    db.prepare(
+      seed +
+        " INSERT INTO links (id,instance_id,user_name,token_hash,account_id,linked_at) SELECT 'l'||i,'one','a'||i,'t'||i,'a'||i,1 FROM n",
+    ),
+    db.prepare(
+      seed +
+        " INSERT INTO publications (id,link_id,ref,title,track_count,manifest,published_at,updated_at) SELECT 'p'||i,'l'||i,'r','list',6,'{}',i,i FROM n",
+    ),
+  ]);
+  const first = (await publicationShelf(db, 0)).map(({ id }) => id);
+  const next = (await publicationShelf(db, 86_400_000)).map(({ id }) => id);
+  assert.equal(first.length, 60);
+  assert.equal(next.length, 60);
+  assert.deepEqual(first.slice(0, 36), next.slice(0, 36));
+  assert.equal(new Set([...first, ...next]).size, 84);
 });

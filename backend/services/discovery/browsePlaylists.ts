@@ -31,7 +31,8 @@ import type { RequestUser } from "../../middleware/requestUser.ts";
 import type { LibraryArtistsRow } from "../../db/rows.ts";
 import { communityPlaylist, communityProfile, communityShelf } from "../publicPlaylists.ts";
 import { linkedLink } from "../hubLink.ts";
-import { matchesArtistKeys } from "../../../lib/artistMatch.ts";
+import { creditKey } from "../../../lib/publicPlaylist.ts";
+import { artistMatchKeys, artistProbeKeys } from "../../../lib/artistMatch.ts";
 import { favoritePlaylistIds } from "../catalogFavorites.ts";
 import { searchKey, searchWords } from "../searchText.ts";
 import { playlistTaste } from "./playlistTaste.ts";
@@ -202,6 +203,57 @@ function titleGenres(title: string) {
   return phrases;
 }
 
+type CommunityList = Awaited<ReturnType<typeof communityShelf>>[number];
+type Taste = ReturnType<typeof playlistTaste>;
+
+function communityAffinity(taste: Taste) {
+  const artists = new Map<number, number>();
+  for (const [name, count] of taste.artists) {
+    for (const key of artistMatchKeys({ name })) artists.set(creditKey(key), Math.log1p(count));
+  }
+  const blocked = new Set([...taste.blocked].map(creditKey));
+  const genres = [...taste.genres]
+    .sort(([, a], [, b]) => b - a)
+    .slice(0, 20)
+    .map(([name]) => searchKey(name));
+  const blockedGenres = [...taste.tags].map(searchKey);
+  const styleMatch = (list: CommunityList) => {
+    const style = list.style;
+    const title = titleGenres(list.title);
+    if (
+      blockedGenres.some((tag) => title.has(tag)) ||
+      style?.genres.some((tag) => taste.tags.has(tag)) ||
+      style?.eras.some(({ genre }) => taste.tags.has(genre))
+    )
+      return null;
+    if (!style?.genres.length) return genres.some((genre) => title.has(genre)) ? 0.35 : 0;
+    const eraMatch = taste.eras.some(({ key, decade }) =>
+      style.eras.some((era) => era.decade === decade && era.genre === key),
+    );
+    if (eraMatch) return 3;
+    const genreWeight = style.genres.reduce(
+      (highest, genre) => Math.max(highest, taste.genres.get(genre) ?? 0),
+      0,
+    );
+    if (!genreWeight) return 0;
+    const eraOverlap = taste.eras.some(({ decade }) => style.decades.includes(decade));
+    return 1 + (eraOverlap ? 0.25 : 0) + Math.min(1, Math.log1p(genreWeight) / 4);
+  };
+  return (list: CommunityList) => {
+    const names = list.artists ?? (list.artist ? [list.artist] : []);
+    const keys =
+      list.artistKeys ?? names.flatMap((name) => artistProbeKeys({ name }).map(creditKey));
+    if (keys.some((key) => blocked.has(key))) return null;
+    const style = styleMatch(list);
+    if (style === null) return null;
+    const matches = keys.reduce((sum, key) => sum + (artists.get(key) ?? 0), 0);
+    const count = list.artistCount ?? names.length;
+    const breadth = Math.sqrt(Math.max(1, count / 30));
+    const variety = 1 + Math.min(count, 8) / 40;
+    return (style + Math.min(4, matches / breadth)) * variety;
+  };
+}
+
 export async function getCommunityPlaylists(userId?: number) {
   const shelf = await communityShelf();
   const playlists = shelf.map(communityCard);
@@ -210,24 +262,12 @@ export async function getCommunityPlaylists(userId?: number) {
   const taste = playlistTaste(userId);
   const mine = linkedLink(userId)?.handle;
   const favorites = favoritePlaylistIds(userId, "community");
-  const genres = [...taste.genres]
-    .sort(([, a], [, b]) => b - a)
-    .slice(0, 20)
-    .map(([name]) => searchKey(name));
-  const blockedGenres = [...taste.tags].map(searchKey);
+  const affinity = communityAffinity(taste);
   const ranked = shelf
     .flatMap((list) => {
       if (list.handle === mine || favorites.has(list.id) || list.trackCount < 5) return [];
-      const credits = list.artists ?? (list.artist ? [list.artist] : []);
-      if (credits.some((name) => matchesArtistKeys({ name }, taste.blocked))) return [];
-      const title = titleGenres(list.title);
-      if (blockedGenres.some((tag) => title.has(tag))) return [];
-      const genreMatch = genres.some((genre) => title.has(genre));
-      const score = credits.reduce(
-        (sum, name) => sum + Math.log1p(taste.artists.get(name.trim().toLowerCase()) ?? 0),
-        genreMatch ? 1 : 0,
-      );
-      return [{ id: list.id, handle: list.handle, score }];
+      const score = affinity(list);
+      return score === null ? [] : [{ id: list.id, handle: list.handle, score }];
     })
     .sort((a, b) => b.score - a.score);
   const creators = new Set<string>();

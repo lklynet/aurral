@@ -504,8 +504,7 @@ const v1 = new Hono<Env>()
       const [status, error] = REFUSALS[body];
       return c.json({ error }, status);
     }
-    if (!body.ref) return c.json({ error: "invalid_manifest" }, 400);
-    const published = await publish(c.env.DB, linkId, body.ref, body.playlist);
+    const published = await publish(c.env.DB, linkId, body);
     if (!published) return c.json({ error: "invalid_manifest" }, 400);
     if (published.delisted) return c.json({ error: "delisted" }, 403);
     return c.json({ id: published.id }, 201);
@@ -518,7 +517,7 @@ const v1 = new Hono<Env>()
       const [status, error] = REFUSALS[body];
       return c.json({ error }, status);
     }
-    return (await updatePublication(c.env.DB, linkId, c.req.param("id"), body.playlist))
+    return (await updatePublication(c.env.DB, linkId, c.req.param("id"), body))
       ? c.body(null, 204)
       : c.json({ error: "not_found" }, 404);
   })
