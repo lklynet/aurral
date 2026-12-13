@@ -406,39 +406,13 @@ export function SkeletonAlbumDetail({ label }: { label: string }) {
 export function SkeletonLibraryArtist({ label }: { label: string }) {
   return (
     <SkeletonStatus label={label}>
-      <div className="library-artist">
-        <div className="library-artist__hero">
-          <div className="library-artist__photo">
-            <SkeletonShape className="skeleton-fill" />
-          </div>
-          <div className="library-artist__body">
-            <h1 className="library-artist__name">
-              <SkeletonText width="4em" />
-            </h1>
-            <p className="library-artist__meta">
-              <SkeletonText width="12em" />
-            </p>
-            <div className="library-artist__actions native-library-detail__actions">
-              <SkeletonShape className="btn btn-round-lg library-artist__play" />
-              {range(3).map((index) => (
-                <SkeletonShape key={index} className="native-library-favorite" />
-              ))}
-            </div>
-          </div>
-        </div>
-        <section className="library-artist__section">
-          <div className="native-library-section-heading">
-            <h2>Most played</h2>
-          </div>
-          <SkeletonTrackList count={10} variant="compact" />
-        </section>
-        <section className="library-artist__section">
-          <div className="native-library-section-heading">
-            <h2>Albums</h2>
-          </div>
-          <SkeletonLibraryGrid count={6} className="native-library-grid library-artist__grid" />
-        </section>
+      <div className="artist-placeholder">
+        <SkeletonText width="5em" />
+        <SkeletonText width="12em" />
+        <SkeletonShape className="native-library-page-play" />
       </div>
+      <SkeletonTrackList count={5} variant="compact" />
+      <SkeletonLibraryGrid count={6} className="native-library-grid" />
     </SkeletonStatus>
   );
 }

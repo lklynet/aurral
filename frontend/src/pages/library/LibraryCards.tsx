@@ -1,11 +1,10 @@
 import type { ReactNode } from "react";
-import { Info, SlidersHorizontal, Sparkles, Trash2, User } from "../../components/icons";
+import { Info, SlidersHorizontal, Trash2, User } from "../../components/icons";
 import { groupMenuItems, type LibraryMenuItem } from "../../components/LibraryItemMenu";
 import { MusicCard } from "../../components/MusicCard";
 import { ReleaseCoverImage } from "../../components/ReleaseCoverImage";
 import type { CatalogPlayback } from "../../hooks/useCatalogPlayback";
 import type { LibraryAlbum, LibraryArtist } from "../../utils/libraryPageData";
-import { hasMbid } from "./libraryShared";
 import type { LibraryActions } from "./useLibraryActions";
 
 type CardProps = {
@@ -18,44 +17,66 @@ type CardProps = {
 export const canRemoveLibraryArtist = (artist: LibraryArtist) =>
   Boolean(artist.mbid) || artist.sources.includes("aurral");
 
+export function libraryArtistItems(
+  artist: LibraryArtist,
+  actions: LibraryActions,
+  matchItems: LibraryMenuItem[],
+  { playable, detail }: { playable: boolean; detail: boolean },
+) {
+  const name = artist.name || "Artist";
+  const load = () => actions.loadArtistTracks(artist);
+  const target = { kind: "artist", entity: artist } as const;
+  return {
+    queue: playable
+      ? actions.collectionQueueItems(load, false, {
+          seed: { artists: [{ id: String(artist.id) }] },
+          label: name,
+        })
+      : [],
+    collection: groupMenuItems([
+      playable &&
+        actions.collectionAddToPlaylistItem({
+          key: "artist:" + artist.id,
+          label: name,
+          defaultName: name + " Picks",
+          load,
+        }),
+      actions.shareMenuItem(target),
+      {
+        id: "info",
+        label: "View info",
+        icon: Info,
+        onSelect: () => actions.openLibraryInfo(target),
+      },
+    ]),
+    manage: [
+      ...matchItems,
+      ...actions.refreshArtistTagsMenuItem(artist),
+      ...(detail ? actions.rescanMenuItem({ artistId: artist.id }, artist) : []),
+    ],
+    extra: groupMenuItems(actions.pluginMenuItems("artist", { artistId: artist.id }), [
+      actions.canDeleteArtist &&
+        canRemoveLibraryArtist(artist) && {
+          id: "delete",
+          label: "Delete artist…",
+          icon: Trash2,
+          danger: true,
+          onSelect: () => actions.openLibraryRemoval(target),
+        },
+    ]),
+  };
+}
+
 function artistItems(
   artist: LibraryArtist,
   actions: LibraryActions,
   matchItems: LibraryMenuItem[],
 ) {
-  const name = artist.name || "Artist";
-  const load = () => actions.loadArtistTracks(artist);
-  const manage = groupMenuItems(
-    [...matchItems, ...actions.refreshArtistTagsMenuItem(artist)],
-    [actions.artistMonitoringMenuItem(artist)],
-  );
+  const items = libraryArtistItems(artist, actions, matchItems, { playable: true, detail: false });
+  const manage = groupMenuItems(items.manage, [actions.artistMonitoringMenuItem(artist)]);
   return groupMenuItems(
-    actions.collectionQueueItems(load, false, {
-      seed: { artists: [{ id: String(artist.id) }] },
-      label: name,
-    }),
-    [
-      actions.collectionAddToPlaylistItem({
-        key: "artist:" + artist.id,
-        label: name,
-        defaultName: name + " Picks",
-        load,
-      }),
-      hasMbid(artist) && {
-        id: "discover",
-        label: "Open in Discover",
-        icon: Sparkles,
-        to: "/artist/" + encodeURIComponent(artist.mbid),
-        state: actions.discoverArtistState(artist),
-      },
-      actions.shareMenuItem({ kind: "artist", entity: artist }),
-      {
-        id: "info",
-        label: "View info",
-        icon: Info,
-        onSelect: () => actions.openLibraryInfo({ kind: "artist", entity: artist }),
-      },
-    ],
+    items.queue,
+    items.collection,
     [
       manage.length > 0 && {
         id: "manage",
@@ -63,17 +84,22 @@ function artistItems(
         icon: SlidersHorizontal,
         submenuItems: manage,
       },
-      ...actions.pluginMenuItems("artist", { artistId: artist.id }),
-      actions.canDeleteArtist &&
-        canRemoveLibraryArtist(artist) && {
-          id: "delete",
-          label: "Delete artist…",
-          icon: Trash2,
-          danger: true,
-          onSelect: () => actions.openLibraryRemoval({ kind: "artist", entity: artist }),
-        },
     ],
+    items.extra,
   );
+}
+
+export function libraryArtistPlayback(
+  artist: LibraryArtist,
+  actions: LibraryActions,
+  playbackFor: CatalogPlayback,
+) {
+  return playbackFor({
+    kind: "library-artist",
+    id: artist.mbid || String(artist.id),
+    name: artist.name || "Unknown artist",
+    load: () => actions.loadPlayableCollection(() => actions.loadArtistTracks(artist)),
+  });
 }
 
 export function LibraryArtistCard({
@@ -97,12 +123,7 @@ export function LibraryArtistCard({
       artwork={<ReleaseCoverImage src={artist.coverUrl} alt="" loading="lazy" />}
       detail={detail}
       favorite={actions.favoriteFor("artist", artist)}
-      playback={playbackFor({
-        kind: "library-artist",
-        id: artist.mbid || String(artist.id),
-        name,
-        load: () => actions.loadPlayableCollection(() => actions.loadArtistTracks(artist)),
-      })}
+      playback={libraryArtistPlayback(artist, actions, playbackFor)}
       menu={{
         onMenuOpen: actions.loadStaticPlaylists,
         items: artistItems(artist, actions, matchItems),

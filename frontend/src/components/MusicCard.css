@@ -269,7 +269,7 @@ button.music-card__name {
   margin-inline: 0.875rem 0.5rem;
 }
 
-.music-card__heading :is(.playlists-page__synced, .playlist-card__claim) {
+.music-card__heading .playlists-page__synced {
   position: relative;
   inset: auto;
   flex: none;

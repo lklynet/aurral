@@ -110,7 +110,17 @@ export const LIBRARY_STATUS_OPTIONS: SelectOption<"" | LibraryStatus>[] = [
 ];
 
 const HOME_RAIL_SIZE = 20;
-const ARTIST_TOP_TRACKS = 10;
+export const ARTIST_TRACK_LIMIT = 5;
+
+const artistTopTracksParams = (artistId: string) =>
+  ({
+    kind: "tracks",
+    artistId,
+    page: 1,
+    pageSize: ARTIST_TRACK_LIMIT,
+    sort: "plays",
+    availableOnly: true,
+  }) as const;
 
 export const HOME_ALBUM_RAILS = [
   { title: "Most played", sort: "plays", path: "/library/albums?sort=plays" },
@@ -318,7 +328,7 @@ export type LibraryViewLibrary = ReturnType<typeof normalizeLibraryPages>;
 
 export type LibraryViewData = {
   homeData?: LibraryHomeResponse;
-  artistTracks?: { total: number; topTrackIds: number[] };
+  artistTracks?: { total: number; trackIds: number[]; mostPlayed: boolean };
   nextData?: LibraryPageResponse | LibraryPageResponse[];
   pageResults?: (LibraryPage & { total?: number })[];
   library?: LibraryViewLibrary;
@@ -336,17 +346,7 @@ async function fetchLibraryArtistView(
       { kind: "tracks", artistId, page: 1, pageSize, availableOnly: true },
       { signal },
     ),
-    fetchLibraryPage(
-      {
-        kind: "tracks",
-        artistId,
-        page: 1,
-        pageSize: ARTIST_TOP_TRACKS,
-        sort: "plays",
-        availableOnly: true,
-      },
-      { signal },
-    ),
+    fetchLibraryPage(artistTopTracksParams(artistId), { signal }),
   ]);
   const [, available, mostPlayed] = pages;
   return {
@@ -354,7 +354,10 @@ async function fetchLibraryArtistView(
     favoriteIds: favoriteIdsFromPages(pages),
     artistTracks: {
       total: available.total,
-      topTrackIds: mostPlayed.tracks.map((track) => track.id),
+      mostPlayed: mostPlayed.tracks.length > 0,
+      trackIds: (mostPlayed.tracks.length ? mostPlayed.tracks : available.tracks)
+        .slice(0, ARTIST_TRACK_LIMIT)
+        .map((track) => track.id),
     },
   };
 }

@@ -1,4 +1,4 @@
-import type { NativeImportProvider } from "./importProviders.ts";
+import { playlistSource, type NativeImportProvider } from "./importProviders.ts";
 
 export const BROWSE_PROVIDERS = ["deezer", "mix", "discovery", "community"] as const;
 
@@ -11,6 +11,21 @@ export const BROWSE_IMPORT_PROVIDERS = {
   discovery: "aurral-discovery",
   community: "aurral-community",
 } as const satisfies Record<BrowseProvider, NativeImportProvider>;
+
+export function browsePlaylistSource(
+  source?: {
+    provider: string;
+    externalId?: string | null;
+    syncEnabled?: boolean;
+  } | null,
+) {
+  if (!source?.syncEnabled || !source.externalId) return null;
+  const normalized = playlistSource(source.provider, source.externalId);
+  const provider = BROWSE_PROVIDERS.find(
+    (key) => BROWSE_IMPORT_PROVIDERS[key] === normalized.provider,
+  );
+  return provider ? { provider, id: normalized.externalId } : null;
+}
 
 export const isBrowseProvider = (value: unknown): value is BrowseProvider =>
   BROWSE_PROVIDERS.some((provider) => provider === value);

@@ -1,9 +1,8 @@
 import { useCatalogFavorite } from "../hooks/useCatalogFavorites";
 import { Link } from "react-router";
 import { DiscoverRail } from "../components/DiscoverRail";
-import { PlaylistCard } from "../components/PlaylistCard";
-import { Check, RefreshCw } from "../components/icons";
-import Tooltip from "../components/Tooltip";
+import { LibraryPlaylistCard, PlaylistCard } from "../components/PlaylistCard";
+import { RefreshCw } from "../components/icons";
 import { useAuth } from "../contexts/AuthContext";
 import { useCatalogPlayback, type CatalogPlayback } from "../hooks/useCatalogPlayback";
 import { useQuery } from "@tanstack/react-query";
@@ -11,11 +10,11 @@ import { browsePlaylistQueryOptions } from "../queryOptions";
 import { playlistPlaybackCounts } from "../utils/trackAvailability";
 import { mapPreviewTracks } from "./deezerPreviewTracks";
 import { usePlaylistSync, type LoadedBrowsePlaylist } from "./PlaylistSync";
-import { browsePlaylistPath, playlistPath } from "../navigation/playlistPaths.ts";
+import { browsePlaylistPath } from "../navigation/playlistPaths.ts";
 import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
 import { formatTrackTotal } from "./playlists/playlistPageUtils";
 import { playlistSourceLabel, type BrowseProvider } from "../../../lib/browsePlaylists.ts";
-import { useSyncedPlaylistIds } from "./usePlaylistShelf";
+import { useSyncedPlaylists, type SyncedPlaylist } from "./usePlaylistShelf";
 import { friendPath } from "../../../lib/profilePaths.ts";
 
 export interface BrowseShelfPlaylist {
@@ -56,19 +55,29 @@ function playbackCounts(playlist: LoadedBrowsePlaylist) {
   return playlistPlaybackCounts(mapPreviewTracks(playlist.tracks, playlist.id));
 }
 
-export function BrowsePlaylistCard({
-  playlist,
-  syncedId,
-  playbackFor,
-  row,
-  detail,
-}: {
+interface BrowseCardProps {
   playlist: PlaylistSummary;
-  syncedId?: string;
   playbackFor: CatalogPlayback;
   row?: boolean;
   detail?: string;
-}) {
+}
+
+export function BrowsePlaylistCard({
+  synced,
+  ...props
+}: BrowseCardProps & { synced?: SyncedPlaylist }) {
+  if (!synced) return <CatalogPlaylistCard {...props} />;
+  const { playlist, detail, ...card } = props;
+  return (
+    <LibraryPlaylistCard
+      {...card}
+      {...synced}
+      detail={detail ?? playlistDetail({ ...playlist, trackCount: synced.playlist.trackCount })}
+    />
+  );
+}
+
+function CatalogPlaylistCard({ playlist, playbackFor, row, detail }: BrowseCardProps) {
   const { provider, id, name, artworkUrl, trackCount } = playlist;
   const { user } = useAuth();
   const { canSync, busy, requestSync, dialog } = usePlaylistSync(provider, id);
@@ -88,15 +97,13 @@ export function BrowsePlaylistCard({
   };
   const favorite = useCatalogFavorite(item);
   const playable = counts ? counts.full + counts.previews > 0 : trackCount !== 0;
-  const sync = syncedId
-    ? { id: "open-sync", label: "Open synced playlist", icon: Check, to: playlistPath(syncedId) }
-    : {
-        id: "sync",
-        label: "Sync playlist",
-        icon: RefreshCw,
-        disabled: busy,
-        onSelect: () => requestSync(),
-      };
+  const sync = {
+    id: "sync",
+    label: "Sync playlist",
+    icon: RefreshCw,
+    disabled: busy,
+    onSelect: () => requestSync(),
+  };
   return (
     <>
       <PlaylistCard
@@ -109,24 +116,8 @@ export function BrowsePlaylistCard({
         artworkUrl={resolveAuthenticatedApiAssetUrl(artworkUrl)}
         detail={detail ?? playlistDetail(playlist)}
         favorite={favorite}
-        playback={playable ? playbackFor({ ...item, playFull: Boolean(counts?.full) }) : null}
+        playback={playable ? playbackFor({ ...item, fullTrackCount: counts?.full }) : null}
         sync={canSync ? sync : undefined}
-        badge={
-          <>
-            {syncedId && (
-              <Tooltip content="Synced to your playlists">
-                <span
-                  className="playlist-card__claim"
-                  role="img"
-                  aria-label="Synced to your playlists"
-                  tabIndex={0}
-                >
-                  <RefreshCw strokeWidth={2.5} aria-hidden="true" />
-                </span>
-              </Tooltip>
-            )}
-          </>
-        }
       />
       {dialog}
     </>
@@ -144,7 +135,7 @@ export function DiscoverPlaylistSection({
   playlists?: BrowseShelfPlaylist[];
   viewAllTo?: string;
 }) {
-  const syncedId = useSyncedPlaylistIds();
+  const { findSynced } = useSyncedPlaylists();
   const playbackFor = useCatalogPlayback();
   if (playlists.length === 0) return null;
   return (
@@ -154,7 +145,7 @@ export function DiscoverPlaylistSection({
           <BrowsePlaylistCard
             key={playlist.provider + ":" + playlist.id}
             playlist={playlist}
-            syncedId={syncedId(playlist)}
+            synced={findSynced(playlist)}
             playbackFor={playbackFor}
           />
         ))}

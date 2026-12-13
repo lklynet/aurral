@@ -1,7 +1,9 @@
-import { useCallback, useMemo } from "react";
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { playlistSourceKey } from "../../../lib/importProviders.ts";
 import type { BrowseShelfPlaylist } from "./DiscoverPlaylistSection";
+import { syncedPlaylistLookup } from "../navigation/playlistPaths";
+import { usePlaylistArtwork } from "../hooks/usePlaylistArtwork";
+import type { PlaylistStatus, StaticPlaylist } from "../utils/playlistStats";
 import { useAuth } from "../contexts/AuthContext";
 import {
   communityPlaylistsQueryOptions,
@@ -10,7 +12,6 @@ import {
   playlistStatusQueryOptions,
 } from "../queryOptions.ts";
 import {
-  BROWSE_IMPORT_PROVIDERS,
   type BrowseProvider,
   withCommunityPicks,
   listeningPeriods,
@@ -61,27 +62,47 @@ export function useCommunityPlaylists(enabled = true) {
   });
 }
 
-export function useSyncedPlaylistIds() {
-  const { user } = useAuth();
-  const { data: playlists } = useQuery({
+export type SyncedPlaylist = {
+  playlist: StaticPlaylist;
+  artworkUrl: string;
+  stats?: PlaylistStatus["staticPlaylistStats"][string];
+};
+
+export function useSyncedPlaylists() {
+  const { user, hasPermission } = useAuth();
+  const { artworkUrlFor } = usePlaylistArtwork();
+  const enabled = hasPermission("accessPlaylists");
+  const { data, isPending } = useQuery({
     ...playlistStatusQueryOptions(),
-    enabled: false,
-    select: (status) => status.staticPlaylists,
+    enabled,
+    refetchOnMount: false,
+    select: ({ staticPlaylists, staticPlaylistStats }) => ({
+      staticPlaylists,
+      staticPlaylistStats,
+    }),
   });
-  const ids = useMemo(() => {
-    const result = new Map<string, string>();
-    for (const { id, ownerUserId, importSource } of playlists ?? []) {
-      if (ownerUserId === user?.id && importSource?.syncEnabled && importSource.externalId) {
-        result.set(playlistSourceKey(importSource.provider, importSource.externalId), id);
-      }
-    }
-    return result;
-  }, [playlists, user?.id]);
-  return useCallback(
-    ({ provider, id }: { provider: BrowseProvider; id: string }) =>
-      ids.get(playlistSourceKey(BROWSE_IMPORT_PROVIDERS[provider], id)),
-    [ids],
+  const lookup = useMemo(
+    () => syncedPlaylistLookup(data?.staticPlaylists ?? [], user?.id),
+    [data?.staticPlaylists, user?.id],
   );
+
+  function findSynced({
+    provider,
+    id,
+  }: {
+    provider: BrowseProvider;
+    id: string;
+  }): SyncedPlaylist | undefined {
+    if (!enabled) return;
+    const playlist = lookup({ provider, id });
+    if (!playlist) return;
+    return {
+      playlist,
+      artworkUrl: artworkUrlFor(playlist.id),
+      stats: data?.staticPlaylistStats[playlist.id],
+    };
+  }
+  return { findSynced, loading: enabled && isPending };
 }
 
 export const playlistCategoryPath = (id: string) => `/discover/playlists/${encodeURIComponent(id)}`;

@@ -4,7 +4,7 @@ import type { LibraryMenuItem } from "../components/LibraryItemMenu";
 import { useAudioQueue } from "../contexts/audioQueueContext";
 import { useLounge } from "../contexts/LoungeContext";
 import { useToast } from "../contexts/ToastContext";
-import type { QueueTrackInput } from "../utils/audioQueue.ts";
+import { findPlaybackTrack, type QueueTrackInput } from "../utils/audioQueue.ts";
 
 export interface PlaybackSource {
   type: string;
@@ -39,22 +39,21 @@ export function useAlbumTrackListToolbar({
 
   const isSourceActive = matchesSource(playbackSource);
   const isCurrentListTrack = useMemo(
-    () =>
-      !!currentTrack && queueTracks.some((track) => String(track.id) === String(currentTrack.id)),
-    [currentTrack, queueTracks],
+    () => isSourceActive && Boolean(findPlaybackTrack(queueTracks, currentTrack)),
+    [currentTrack, isSourceActive, queueTracks],
   );
-  const isListPlaying = isSourceActive && isCurrentListTrack && (isPlaying || isLoading);
+  const isListPlaying = isCurrentListTrack && (isPlaying || isLoading);
 
   const handlePlayAll = useCallback(() => {
     if (queueTracks.length === 0) return;
-    if (isSourceActive && isCurrentListTrack) {
+    if (isCurrentListTrack) {
       togglePlayPause();
       return;
     }
     playQueue(queueTracks, {
       source: playbackSource,
     });
-  }, [isCurrentListTrack, isSourceActive, playbackSource, playQueue, queueTracks, togglePlayPause]);
+  }, [isCurrentListTrack, playbackSource, playQueue, queueTracks, togglePlayPause]);
 
   const handleShufflePlay = useCallback(() => {
     if (queueTracks.length === 0) return;
