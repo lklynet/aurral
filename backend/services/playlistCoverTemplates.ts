@@ -51,9 +51,11 @@ export function playlistCoverColorFor(seed: string) {
 
 const SIZE = 1000;
 const INSET = 50;
+const SYNC_BADGE_SPACE = 200;
+const LEFT_TITLE_WIDTH = SIZE - INSET - SYNC_BADGE_SPACE;
 const ASSETS = fileURLToPath(new URL("../assets/", import.meta.url));
-const FONT_FILE = path.join(ASSETS, "playlist-fonts/BarlowCondensed-Bold.ttf");
-const FONT_FAMILY = "Barlow Condensed, Bold";
+const FONT_FILE = path.join(ASSETS, "playlist-fonts/MonaSans-Bold.ttf");
+export const PLAYLIST_COVER_FONT = "Mona Sans, Bold";
 const MARK_PATH =
   fs.readFileSync(path.join(ASSETS, "aurral-mark.svg"), "utf8").match(/ d="([^"]+)"/)?.[1] ?? "";
 
@@ -266,8 +268,8 @@ function createTypesetter(sharp: SharpModule) {
     if (!result) {
       result = sharp({
         text: {
-          text: `<span foreground="${color}" letter_spacing="${Math.round(-0.005 * size * 1024)}">${xml(text)}</span>`,
-          font: `${FONT_FAMILY} ${size}`,
+          text: `<span foreground="${color}" letter_spacing="${Math.round(-0.035 * size * 1024)}">${xml(text)}</span>`,
+          font: `${PLAYLIST_COVER_FONT} ${size}`,
           fontfile: FONT_FILE,
           dpi: 72,
           rgba: true,
@@ -341,14 +343,20 @@ function createTypesetter(sharp: SharpModule) {
       lines[lines.length - 1] = `${tail}…`;
     }
     const cap = await sharp({
-      text: { text: "H", font: `${FONT_FAMILY} ${size}`, fontfile: FONT_FILE, dpi: 72, rgba: true },
+      text: {
+        text: "H",
+        font: `${PLAYLIST_COVER_FONT} ${size}`,
+        fontfile: FONT_FILE,
+        dpi: 72,
+        rgba: true,
+      },
     })
       .trim({ threshold: 1 })
       .png()
       .toBuffer({ resolveWithObject: true });
     return {
       lines: await Promise.all(lines.map((text) => line(text, size, options.color))),
-      lead: Math.round(size * 0.88),
+      lead: Math.round(size * 0.95),
       capTop: -(cap.info.trimOffsetTop ?? 0),
       capLeft: -(cap.info.trimOffsetLeft ?? 0),
       capHeight: cap.info.height,
@@ -417,7 +425,7 @@ async function drawCover(sharp: SharpModule, typeset: Typeset, title: string, im
       : "";
   const block = await typeset(title, {
     size: 168,
-    maxWidth: SIZE - INSET * 2,
+    maxWidth: LEFT_TITLE_WIDTH,
     maxLines: 2,
     color,
   });
@@ -437,7 +445,7 @@ async function drawMix(sharp: SharpModule, typeset: Typeset, title: string, imag
   const colors = await samplePhotoColors(sharp, photo);
   const block = await typeset(title, {
     size: 112,
-    maxWidth: SIZE - INSET * 2,
+    maxWidth: LEFT_TITLE_WIDTH,
     maxLines: 1,
     color: pickTitleColor(colors.hues, [0, 0, 0]),
   });
@@ -486,7 +494,7 @@ async function drawPoster(
   const fill = toHex(fromHsl(hue, 0.92, 0.72));
   const block = await typeset(title, {
     size: 174,
-    maxWidth: SIZE - INSET * 2,
+    maxWidth: LEFT_TITLE_WIDTH,
     maxLines: 2,
     color: "#101012",
   });

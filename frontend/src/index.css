@@ -7339,11 +7339,11 @@ button.native-library-genre-row:focus-visible {
 .playlists-page__synced {
   position: absolute;
   z-index: calc(var(--aurral-z-raised) + 1);
-  top: 0.4rem;
-  left: 0.4rem;
+  top: min(0.4rem, 3.5%);
+  right: min(0.4rem, 3.5%);
   display: inline-flex;
-  width: 1.4rem;
-  height: 1.4rem;
+  width: min(1.4rem, 13%);
+  aspect-ratio: 1;
   align-items: center;
   justify-content: center;
   border-radius: var(--aurral-radius-round);
