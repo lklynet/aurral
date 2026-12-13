@@ -1,65 +1,138 @@
-import { useCollectionTint } from "../hooks/useCollectionTint";
-import { AlertCircle } from "../components/icons";
-import RouteLink from "../components/RouteLink";
+import { useQuery } from "@tanstack/react-query";
+import { useSearchParams } from "react-router";
+import { matchesArtistKeys } from "../../../lib/artistMatch";
+import { playlistHighlights, withCommunityPicks } from "../../../lib/browsePlaylists";
+import { useAuth } from "../contexts/AuthContext";
+import { exploreQueryOptions } from "../queryOptions";
 import StatePanel from "../components/StatePanel";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
-import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core";
-import { DiscoverPlaylistSection, type BrowseShelfPlaylist } from "./DiscoverPlaylistSection";
-import { DiscoverMixes } from "./DiscoverMixes";
-import { playlistCategoryPath, usePlaylistShelf } from "./usePlaylistShelf";
+import { useDiscoveryRecommendations } from "./useDiscoveryRecommendations";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
+import { ArtistCard } from "../components/ArtistCard";
+import { DiscoverRail } from "../components/DiscoverRail";
+import { DiscoverPlaylistSection } from "./DiscoverPlaylistSection";
+import { explorePath, playlistCategoryPath, useCommunityPlaylists } from "./usePlaylistShelf";
+import {
+  EditorialRail,
+  ExploreHeading,
+  ExploreShortcuts,
+  Topics,
+  type ExploreData,
+} from "./ExploreSections";
+import { ExploreSearch } from "./ExploreSearch";
+import { ExploreChannel, LoadingPlaylists } from "./ExploreChannel";
 
-export default function DiscoverPlaylistsPage() {
-  useDocumentTitle("Playlists");
-  const { madeForYou, shelf, community, forYou } = usePlaylistShelf();
-  const browse = shelf.data?.categories ?? [];
-  const genre = browse.find((category) => category.group === "genre");
-  const decades = browse.filter((category) => category.group === "decade");
-  const picks = new Set(forYou.map(({ provider, id }) => provider + ":" + id));
-  const unseen = ({ provider, id }: BrowseShelfPlaylist) => !picks.has(provider + ":" + id);
-  const throwbacks = decades.flatMap((category) => category.playlists.filter(unseen).slice(0, 1));
-  const lead = madeForYou.data?.mixes[0] ?? forYou[0];
-  const tint = useCollectionTint(resolveAuthenticatedApiAssetUrl(lead?.artworkUrl));
-
+function ArtistsToDiscover() {
+  const { data, hidden, artistFeedbackLookup, handleDiscoveryFeedback } =
+    useDiscoveryRecommendations();
+  const playbackFor = useCatalogPlayback();
+  const artists = data?.recommendations.filter((artist) => !matchesArtistKeys(artist, hidden));
+  if (!artists?.length) return null;
+  const byGenre = new Map(
+    artists.map((artist) => [artist.tags[0] || artist.matchedTags[0], artist]),
+  );
+  const picks = [...new Set([...byGenre.values(), ...artists])].slice(0, 16);
   return (
-    <div
-      className="discover-playlists-page"
-      style={tint ? { "--collection-tint": tint } : undefined}
-    >
-      <header className="playlist-browse-heading">
-        <h1 className="page-title">Playlists</h1>
-        {genre && (
-          <RouteLink className="section-show-all" to={playlistCategoryPath(genre.id)}>
-            Genres
-          </RouteLink>
-        )}
-        {decades[0] && (
-          <RouteLink className="section-show-all" to={playlistCategoryPath(decades[0].id)}>
-            Decades
-          </RouteLink>
-        )}
-      </header>
-      <DiscoverMixes />
-      <DiscoverPlaylistSection
-        title="Discover"
-        playlists={forYou}
-        viewAllTo={playlistCategoryPath("for-you")}
+    <DiscoverRail title="Artists to explore">
+      {picks.map((artist) => (
+        <ArtistCard
+          key={artist.navigateTo || artist.id || artist.name}
+          artist={artist}
+          subtitle={artist.tags[0] || artist.matchedTags[0]}
+          isInLibrary={false}
+          artistFeedbackLookup={artistFeedbackLookup}
+          onFeedback={handleDiscoveryFeedback}
+          playbackFor={playbackFor}
+        />
+      ))}
+    </DiscoverRail>
+  );
+}
+
+function ExploreRows({ data }: { data: ExploreData }) {
+  const compact = useMediaQuery("(max-width: 1000px)");
+  return (
+    <>
+      <EditorialRail data={data} id="fresh" />
+      <Topics
+        title="Browse genres"
+        topics={data.genres.slice(0, compact ? 9 : 10)}
+        more={explorePath("genres")}
+        label={`All ${data.genreCount} genres`}
       />
-      {shelf.error && (
+      <ArtistsToDiscover />
+      <Topics
+        title="Browse decades"
+        decades
+        topics={data.decades.slice(0, 6)}
+        more={explorePath("decades")}
+      />
+    </>
+  );
+}
+
+function PlaylistRows({ explore, data }: { explore: boolean; data?: ExploreData | null }) {
+  const { data: community } = useCommunityPlaylists();
+  const shared = community?.playlists ?? [];
+  const sections = data?.sections ?? [];
+  const recommended = community && "recommended" in community ? community.recommended : [];
+  const picks =
+    explore || !data
+      ? []
+      : withCommunityPicks(
+          playlistHighlights(sections, data.forYou),
+          shared,
+          recommended.slice(0, Math.min(3, Math.floor(shared.length / 2))),
+        );
+  return (
+    <>
+      {!explore && <DiscoverPlaylistSection title="Playlist picks" playlists={picks} />}
+      <DiscoverPlaylistSection
+        title="From the community"
+        playlists={shared.filter((p) => !picks.includes(p)).slice(0, 16)}
+        viewAllTo={playlistCategoryPath("community")}
+      />
+      {data &&
+        sections
+          .filter((s) => !explore || s.id !== "fresh")
+          .map((s) => <EditorialRail key={s.id} data={data} id={s.id} exclude={picks} />)}
+    </>
+  );
+}
+
+function PlaylistFeed({ explore }: { explore: boolean }) {
+  const { user } = useAuth();
+  const shelf = useQuery(exploreQueryOptions(user?.id));
+  const data = shelf.data;
+  useDocumentTitle(explore ? "Explore" : "Playlists");
+  const rows = (
+    <>
+      {explore && <ExploreShortcuts data={data} />}
+      {shelf.isPending && <LoadingPlaylists />}
+      {(shelf.isError || data === null) && (
         <StatePanel
           role="alert"
-          icon={<AlertCircle />}
           title="Couldn’t load playlists"
-          message="Try again in a moment."
           retrying={shelf.isFetching}
           onRetry={() => shelf.refetch()}
         />
       )}
-      <DiscoverPlaylistSection
-        title="Community"
-        playlists={community.data?.playlists.filter(unseen)}
-        viewAllTo={playlistCategoryPath("community")}
-      />
-      <DiscoverPlaylistSection title="Throwbacks" playlists={throwbacks} />
+      {explore && data && <ExploreRows data={data} />}
+      <PlaylistRows explore={explore} data={data} />
+    </>
+  );
+  return (
+    <div className="discover-home">
+      {explore ? <h1 className="page-title">Explore</h1> : <ExploreHeading title="Playlists" />}
+      {explore ? <ExploreSearch data={data}>{rows}</ExploreSearch> : rows}
     </div>
   );
+}
+
+export default function DiscoverPlaylistsPage({ explore = false }: { explore?: boolean }) {
+  const [params] = useSearchParams();
+  const section = params.get("section");
+  if (section) return <ExploreChannel id="home" section={section} />;
+  return <PlaylistFeed explore={explore} />;
 }

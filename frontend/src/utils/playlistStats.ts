@@ -77,35 +77,9 @@ export const getPlaylistStateFromStats = (stats: PlaylistStats) => {
   return "idle";
 };
 
-export const getCombinedActivityStats = (status: PlaylistStatus | null | undefined) => {
-  const flow = status?.stats || EMPTY_PLAYLIST_STATS;
-  const shared = status?.staticStats || EMPTY_PLAYLIST_STATS;
-  const pending = statCount(flow.pending) + statCount(shared.pending);
-  const downloading = statCount(flow.downloading) + statCount(shared.downloading);
-  const blocked = statCount(flow.blocked) + statCount(shared.blocked);
-  const done = statCount(flow.done) + statCount(shared.done);
-  const failed = statCount(flow.failed) + statCount(shared.failed);
-  return {
-    pending,
-    downloading,
-    blocked,
-    done,
-    failed,
-    total: pending + downloading + blocked + done + failed,
-  };
-};
-
-export const hasDownloadWorkerActivity = (status: PlaylistStatus | null | undefined) => {
-  if (!status) return false;
-  if (status.worker.running === true) return true;
-  if (status.operationQueue.processing === true) return true;
-  const stats = getCombinedActivityStats(status);
-  return stats.pending > 0 || stats.downloading > 0;
-};
-
 export const hasReviewActivity = (
-  status: Pick<PlaylistStatus, "reviewCount"> | null | undefined,
+  status: Pick<PlaylistStatus, "reviewableCount"> | null | undefined,
 ) => {
   if (!status) return false;
-  return statCount(status.reviewCount) > 0;
+  return statCount(status.reviewableCount) > 0;
 };

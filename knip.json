@@ -6,6 +6,8 @@
     ".": {
       "entry": [
         "scripts/*.{ts,mts}",
+        "vitest.oracle.config.ts",
+        ".tests/**/*.oracle.ts",
         "eden/catalogue/record.ts",
         "eden/metadata/server.ts",
         "eden/standins/*.ts",

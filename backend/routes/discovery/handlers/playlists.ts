@@ -12,6 +12,7 @@ import {
   getPlaylistShelf,
   saveBrowsePlaylist,
 } from "../../../services/discovery/browsePlaylists.ts";
+import { getExplorePage } from "../../../services/discovery/explore.ts";
 import { browseCoverFile } from "../../../services/discovery/browseCovers.ts";
 import {
   getCatalogShelf,
@@ -71,6 +72,26 @@ export default new Hono<AppEnv>()
       return sendPlaylistError(c, error, "Failed to load playlists");
     }
   })
+  .get(
+    "/playlists/explore",
+    requireAuth,
+    validate(
+      "query",
+      v.object({
+        category: shelfQuery.entries.category,
+        section: v.optional(v.pipe(v.string(), v.maxLength(40))),
+      }),
+    ),
+    async (c) => {
+      try {
+        c.header("Cache-Control", "no-store");
+        const { category, section } = c.req.valid("query");
+        return c.json(await getExplorePage(c.var.user.id, category, section), 200);
+      } catch (error) {
+        return sendPlaylistError(c, error, "Failed to load Explore");
+      }
+    },
+  )
   .get("/playlists/directory", requireAuth, async (c) => {
     try {
       c.header("Cache-Control", "no-store");

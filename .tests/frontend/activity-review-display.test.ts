@@ -8,6 +8,6 @@ test("formatReviewReasonSummary turns blocked reason into a readable line", () =
     formatReviewReasonSummary(
       "blocked-duration-mismatch: title=100, artist=70, album=100, actualDurationMs=207752, expectedDurationMs=282973",
     ),
-    "Blocked duration mismatch · title 100 · artist 70 · album 100 · 3:28 vs 4:43",
+    "This version is 75 seconds shorter than expected.",
   );
 });

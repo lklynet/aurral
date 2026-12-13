@@ -1,4 +1,6 @@
+import { RelatedPlaylists } from "./ExploreSections";
 import { PlaylistSyncAction, type LoadedBrowsePlaylist } from "./PlaylistSync";
+import { playlistPlaybackSource } from "../utils/audioQueue";
 import { CatalogFavoriteButton } from "../components/CatalogFavoriteButton";
 import { useMemo, useState } from "react";
 import type { AriaRole, ReactNode } from "react";
@@ -14,12 +16,10 @@ import {
   isBrowseProvider,
   type BrowseProvider,
 } from "../../../lib/browsePlaylists.ts";
-import {
-  CollectionHeader,
-  CollectionPage,
-  CollectionPlayButtons,
-} from "../components/CollectionHeader";
-import { LibraryItemMenu } from "../components/LibraryItemMenu";
+import { CollectionPage } from "../components/CollectionHeader";
+import { PlaylistHeader } from "./playlists/components/PlaylistHeader";
+import { useSyncedPlaylists } from "./usePlaylistShelf";
+import { playlistPath } from "../navigation/playlistPaths";
 import {
   SkeletonCollectionHeader,
   SkeletonCollectionTracks,
@@ -29,8 +29,6 @@ import {
   PlaylistTracksPanel,
   usePlaylistTrackPlayback,
 } from "./playlists/components/playlistTrackComponents.tsx";
-import { formatTrackTotal } from "./playlists/playlistPageUtils";
-import { PlaylistTrackCount } from "./playlists/components/PlaylistTrackCount";
 import { getApiErrorMessage } from "../utils/api/errors.ts";
 import { albumPath } from "../../../lib/albumPath.ts";
 import { readRouteSeed } from "../navigation/routeSeed.ts";
@@ -48,8 +46,15 @@ const unavailable = {
 
 export default function BrowsePlaylistDetailPage() {
   const { provider, playlistId } = useParams();
+  const { search, hash } = useLocation();
+  const { findSynced, loading } = useSyncedPlaylists();
   if (!isBrowseProvider(provider) || !playlistId) {
     return <Navigate to="/discover/playlists" replace />;
+  }
+  if (loading) return <PlaylistSkeleton />;
+  const synced = findSynced({ provider, id: playlistId });
+  if (synced) {
+    return <Navigate to={{ pathname: playlistPath(synced.playlist.id), search, hash }} replace />;
   }
   return (
     <BrowsePlaylistDetail
@@ -139,45 +144,14 @@ function BrowsePlaylistErrorView({
   );
 }
 
-function BrowsePlaylistMeta({
-  provider,
-  curator,
-  trackTotal,
-  counts,
-}: {
-  provider: BrowseProvider;
-  curator: string | null | undefined;
-  trackTotal: number;
-  counts?: ReturnType<typeof usePlaylistTrackPlayback>["counts"];
-}) {
-  const source =
-    provider === "community" && curator ? (
-      <CuratorLink curator={curator} />
-    ) : (
-      playlistSourceLabel[provider]
-    );
-  if (counts?.full && counts.previews)
-    return (
-      <>
-        {source} · {formatTrackTotal(trackTotal)}
-        <br />
-        {counts.full} in Library · {counts.previews}{" "}
-        {counts.previews === 1 ? "preview" : "previews"}
-        {counts.unavailable > 0 && ` · ${counts.unavailable} unavailable`}
-      </>
-    );
-
-  const totalText = counts ? (
-    <PlaylistTrackCount counts={counts} />
-  ) : (
-    Number.isFinite(trackTotal) && formatTrackTotal(trackTotal)
-  );
-  if (provider === "mix") return totalText;
+function PlaylistSkeleton() {
   return (
-    <>
-      {source}
-      {totalText ? <> · {totalText}</> : null}
-    </>
+    <CollectionPage className="playlist-page">
+      <SkeletonStatus label="Loading playlist" className="native-library-detail">
+        <SkeletonCollectionHeader description icons={2} />
+        <SkeletonCollectionTracks />
+      </SkeletonStatus>
+    </CollectionPage>
   );
 }
 
@@ -247,8 +221,8 @@ function BrowsePlaylistLoadedContent({
   );
 
   return (
-    <CollectionPage tintSrc={showArtwork ? artworkUrl : null}>
-      <CollectionHeader
+    <CollectionPage className="playlist-page" tintSrc={showArtwork ? artworkUrl : null}>
+      <PlaylistHeader
         cover={
           <BrowsePlaylistCover
             artworkUrl={artworkUrl}
@@ -256,59 +230,43 @@ function BrowsePlaylistLoadedContent({
             onError={onArtworkError}
           />
         }
-        title={shown.name}
-        subtitle={subtitle}
-        meta={
-          <BrowsePlaylistMeta
-            provider={provider}
-            curator={curator}
-            trackTotal={trackTotal}
-            counts={ready ? playback.counts : undefined}
-          />
+        title={titleLabel}
+        description={subtitle}
+        source={
+          provider === "community" && curator ? (
+            <CuratorLink curator={curator} />
+          ) : (
+            playlistSourceLabel[provider]
+          )
         }
-        actions={
+        trackTotal={trackTotal}
+        playback={playback}
+      >
+        {playlist && (
           <>
-            <CollectionPlayButtons
-              label={titleLabel}
-              previewOnly={playback.previewOnly}
-              preview={playback.preview}
-              disabled={!ready || playback.disabled}
-              isPlaying={playback.isListPlaying}
-              isShuffleEnabled={playback.isShuffleEnabled}
-              onPlay={playback.handlePlayAll}
-              onShuffle={playback.handleShufflePlay}
+            <CatalogFavoriteButton
+              item={{
+                kind: "playlist",
+                provider,
+                id: playbackSource.id,
+                name: titleLabel,
+                artworkUrl: shown.artworkUrl,
+                trackCount: trackTotal,
+                curator,
+              }}
             />
-            {playlist ? (
-              <>
-                <CatalogFavoriteButton
-                  item={{
-                    kind: "playlist",
-                    provider,
-                    id: playbackSource.id,
-                    name: titleLabel,
-                    artworkUrl: shown.artworkUrl,
-                    trackCount: trackTotal,
-                    curator,
-                  }}
-                />
-                <PlaylistSyncAction
-                  provider={provider}
-                  playlistId={playbackSource.id}
-                  playlist={playlist}
-                />
-                <LibraryItemMenu
-                  label={titleLabel}
-                  contextMenu={false}
-                  items={playback.queueMenuItems}
-                />
-              </>
-            ) : null}
+            <PlaylistSyncAction
+              provider={provider}
+              playlistId={playbackSource.id}
+              playlist={playlist}
+            />
           </>
-        }
-      />
+        )}
+      </PlaylistHeader>
       {playlist ? (
         <PlaylistTracksPanel
           label={`${playlist.name} tracks`}
+          playlistCounts={playback.counts}
           tracks={tracks}
           loading={false}
           playbackSource={playbackSource}
@@ -325,6 +283,7 @@ function BrowsePlaylistLoadedContent({
           <SkeletonCollectionTracks count={Math.min(trackTotal || 10, 12)} />
         </SkeletonStatus>
       )}
+      {playlist && provider === "discovery" && <RelatedPlaylists id={playlist.id} />}
     </CollectionPage>
   );
 }
@@ -361,12 +320,7 @@ function BrowsePlaylistDetail({
     [playlist?.tracks, playlistId],
   );
   const playbackSource = useMemo(
-    () => ({
-      type: `${provider}-playlist`,
-      id: playlistId,
-      label: playlist?.name || "Playlist",
-      recordHistory: true,
-    }),
+    () => playlistPlaybackSource({ provider, id: playlistId, name: playlist?.name || "Playlist" }),
     [playlist?.name, playlistId, provider],
   );
   const playback = usePlaylistTrackPlayback({ tracks, playbackSource });
@@ -375,16 +329,7 @@ function BrowsePlaylistDetail({
     if (link) navigate(link.to, link.state ? { state: link.state } : undefined);
   };
 
-  if (isPending && !shown) {
-    return (
-      <CollectionPage>
-        <SkeletonStatus label="Loading playlist" className="native-library-detail">
-          <SkeletonCollectionHeader description icons={2} />
-          <SkeletonCollectionTracks />
-        </SkeletonStatus>
-      </CollectionPage>
-    );
-  }
+  if (isPending && !shown) return <PlaylistSkeleton />;
 
   if (!shown) {
     return (

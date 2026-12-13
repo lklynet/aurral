@@ -5,6 +5,12 @@ on:
     branches: [main]
     paths:
       - hub/**
+      - lib/**
+      - .nvmrc
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - .github/scripts/check-hub.sh
       - .github/workflows/hub.yml
   workflow_dispatch:
     inputs:
@@ -24,12 +30,10 @@ concurrency:
 jobs:
   deploy:
     name: Deploy ${{ github.event_name == 'workflow_dispatch' && inputs.target || 'preview, then production' }}
-    if: github.repository == 'lklynet/aurral'
+    if: github.repository == 'lklynet/aurral' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       WRANGLER_SEND_METRICS: "false"
       TARGETS: ${{ github.event_name == 'workflow_dispatch' && inputs.target || 'preview production' }}
     defaults:
@@ -44,15 +48,30 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: true
+          cache-toolchain: true
           run-install: |
             - args: ["--frozen-lockfile", "--filter", "aurral-hub"]
 
-      - name: Create the preview database once
-        if: contains(env.TARGETS, 'preview')
-        run: vp exec wrangler d1 info aurral-hub-preview || vp exec wrangler d1 create aurral-hub-preview
+      - name: Check migrations and Worker
+        run: bash ../.github/scripts/check-hub.sh
+
+      - name: Reject stale retries
+        if: github.run_attempt > 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
 
       - name: Apply migrations and deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
+          if [[ "$TARGETS" == *preview* ]]; then
+            databases=$(vp exec wrangler d1 list --json)
+            if [[ "$(jq -r 'any(.[]; .name == "aurral-hub-preview")' <<< "$databases")" == false ]]; then
+              vp exec wrangler d1 create aurral-hub-preview
+            fi
+          fi
           for target in $TARGETS; do
             vp exec wrangler d1 migrations apply DB --remote --env "${target/production/}"
             vp exec wrangler deploy --env "${target/production/}"

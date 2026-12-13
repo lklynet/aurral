@@ -26,6 +26,7 @@ import {
   type LibraryStatus,
 } from "../../../lib/libraryStatus.ts";
 import type { SelectOption } from "../components/Select.tsx";
+import { serverScoped } from "./server.ts";
 
 export const LIBRARY_PAGE_SIZE = 100;
 // Page sizes a Library list offers; the server serves at most 100 a page.
@@ -55,6 +56,48 @@ export const librarySortOptions = (section: LibraryViewId) => LIBRARY_SORT_OPTIO
 export const libraryDefaultSort = (section: LibraryViewId) =>
   librarySortOptions(section)[0]?.value ?? "name";
 
+type LibraryChoice = "sort" | "view" | "dir";
+type LibraryChoiceSection = LibraryViewId | "favorites";
+
+const libraryChoiceKey = (
+  userId: number | null | undefined,
+  choice: LibraryChoice,
+  section: LibraryChoiceSection,
+) => serverScoped(`library-${choice}:${section}:${userId ?? "anonymous"}`);
+
+export function readLibraryChoice(
+  userId: number | null | undefined,
+  choice: LibraryChoice,
+  section: LibraryChoiceSection,
+) {
+  try {
+    return window.localStorage.getItem(libraryChoiceKey(userId, choice, section));
+  } catch {
+    return null;
+  }
+}
+
+export function rememberLibraryChoice(
+  userId: number | null | undefined,
+  choice: LibraryChoice,
+  section: LibraryChoiceSection,
+  value: string,
+) {
+  try {
+    window.localStorage.setItem(libraryChoiceKey(userId, choice, section), value);
+  } catch {}
+}
+
+export function favoriteListParams(params: URLSearchParams, userId: number | undefined) {
+  const direction = params.get("dir") ?? readLibraryChoice(userId, "dir", "favorites");
+  const view = params.get("view") ?? readLibraryChoice(userId, "view", "favorites");
+  return { direction: direction === "desc" ? "desc" : "asc", grid: view === "grid" } as const;
+}
+
+// The address names the view when it carries one; otherwise the view the user last chose applies.
+export const libraryViewMode = (searchParams: URLSearchParams, rememberedView: string | null) =>
+  (searchParams.get("view") ?? rememberedView) === "list" ? "list" : "grid";
+
 export const LIBRARY_STATUS_LABELS = {
   monitored: "Monitored",
   unmonitored: "Not monitored",
@@ -67,7 +110,17 @@ export const LIBRARY_STATUS_OPTIONS: SelectOption<"" | LibraryStatus>[] = [
 ];
 
 const HOME_RAIL_SIZE = 20;
-const ARTIST_TOP_TRACKS = 10;
+export const ARTIST_TRACK_LIMIT = 5;
+
+const artistTopTracksParams = (artistId: string) =>
+  ({
+    kind: "tracks",
+    artistId,
+    page: 1,
+    pageSize: ARTIST_TRACK_LIMIT,
+    sort: "plays",
+    availableOnly: true,
+  }) as const;
 
 export const HOME_ALBUM_RAILS = [
   { title: "Most played", sort: "plays", path: "/library/albums?sort=plays" },
@@ -97,15 +150,34 @@ const parsePositivePageIndex = (raw: string | null) => {
   return Number.isSafeInteger(page) && page > 1 ? page : 1;
 };
 
-export const libraryListParams = (section: LibraryViewId, searchParams: URLSearchParams) => {
-  const requestedSort = searchParams.get("sort");
-  const requestedSize = Number(searchParams.get("size"));
-  const requestedStatus = searchParams.get("status");
+// The address names the sort when it carries one; otherwise the sort the user last
+// chose for this section applies.
+const librarySortParams = (
+  section: LibraryViewId,
+  searchParams: URLSearchParams,
+  rememberedSort: string | null,
+) => {
+  const [savedSort, savedDirection] = rememberedSort?.split(":") ?? [];
+  const sortInAddress = searchParams.has("sort") || searchParams.has("dir");
+  const requestedSort = searchParams.get("sort") ?? savedSort;
+  const requestedDirection = sortInAddress ? searchParams.get("dir") : savedDirection;
   return {
     sort:
       librarySortOptions(section).find((option) => option.value === requestedSort)?.value ??
       libraryDefaultSort(section),
-    direction: searchParams.get("dir") === "desc" ? "desc" : "asc",
+    direction: requestedDirection === "desc" ? "desc" : "asc",
+  };
+};
+
+export const libraryListParams = (
+  section: LibraryViewId,
+  searchParams: URLSearchParams,
+  rememberedSort: string | null = null,
+) => {
+  const requestedSize = Number(searchParams.get("size"));
+  const requestedStatus = searchParams.get("status");
+  return {
+    ...librarySortParams(section, searchParams, rememberedSort),
     pageIndex: parsePositivePageIndex(searchParams.get("page")),
     pageSize: (LIBRARY_PAGE_SIZES as readonly number[]).includes(requestedSize)
       ? requestedSize
@@ -256,7 +328,7 @@ export type LibraryViewLibrary = ReturnType<typeof normalizeLibraryPages>;
 
 export type LibraryViewData = {
   homeData?: LibraryHomeResponse;
-  artistTracks?: { total: number; topTrackIds: number[] };
+  artistTracks?: { total: number; trackIds: number[]; mostPlayed: boolean };
   nextData?: LibraryPageResponse | LibraryPageResponse[];
   pageResults?: (LibraryPage & { total?: number })[];
   library?: LibraryViewLibrary;
@@ -274,17 +346,7 @@ async function fetchLibraryArtistView(
       { kind: "tracks", artistId, page: 1, pageSize, availableOnly: true },
       { signal },
     ),
-    fetchLibraryPage(
-      {
-        kind: "tracks",
-        artistId,
-        page: 1,
-        pageSize: ARTIST_TOP_TRACKS,
-        sort: "plays",
-        availableOnly: true,
-      },
-      { signal },
-    ),
+    fetchLibraryPage(artistTopTracksParams(artistId), { signal }),
   ]);
   const [, available, mostPlayed] = pages;
   return {
@@ -292,7 +354,10 @@ async function fetchLibraryArtistView(
     favoriteIds: favoriteIdsFromPages(pages),
     artistTracks: {
       total: available.total,
-      topTrackIds: mostPlayed.tracks.map((track) => track.id),
+      mostPlayed: mostPlayed.tracks.length > 0,
+      trackIds: (mostPlayed.tracks.length ? mostPlayed.tracks : available.tracks)
+        .slice(0, ARTIST_TRACK_LIMIT)
+        .map((track) => track.id),
     },
   };
 }

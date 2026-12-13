@@ -381,6 +381,21 @@ test("/api/playlists/wanted returns only missing and cutoff-unmet jobs with acti
       wanted.map((job) => job.id),
       [unclassifiedCutoffJob, cutoffJob, missingJob],
     );
+    const upgrades = await request<{ total: number; items: { id: string }[] }>(
+      "/api/playlists/wanted/page?view=upgrades&offset=1",
+    );
+    assert.equal(upgrades.total, 2);
+    assert.deepEqual(
+      upgrades.items.map((job) => job.id),
+      [cutoffJob],
+    );
+    const missing = await request<{ total: number; items: { id: string }[] }>(
+      "/api/playlists/wanted/page?view=missing",
+    );
+    assert.deepEqual(
+      missing.items.map((job) => job.id),
+      [missingJob],
+    );
     const byId = new Map(wanted.map((job) => [job.id, job]));
     assert.equal(byId.has(upgradedCutoffJob), false);
     assert.equal(byId.has(cutoffJob), true);

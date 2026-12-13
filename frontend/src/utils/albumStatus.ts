@@ -40,11 +40,11 @@ const RETRY_STATUSES = new Set<string | null | undefined>(["failed", "cancelled"
 
 type RecoveryCode = "download_source_missing" | "review_required" | "source_failed";
 
-type RecoveryLink = { label: string } & ({ to: string } | { settings: string });
+type RecoveryLink = { label: string } & ({ activity: "review" } | { settings: string });
 
 const RECOVERY_LINKS: Partial<Record<RecoveryCode, RecoveryLink>> = {
   download_source_missing: { settings: "downloads", label: "Set up a download client" },
-  review_required: { to: "/activity/queue", label: "Review in Activity" },
+  review_required: { activity: "review", label: "Review in Activity" },
 };
 
 interface AlbumRecovery {

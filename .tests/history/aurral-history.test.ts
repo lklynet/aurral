@@ -25,6 +25,8 @@ const {
   recordTrackJobCompleted,
   recordTrackJobQueued,
 } = historyModule;
+const { activityGroups, activityItems, activityOverview } =
+  await import("../../backend/services/activityPanel.ts");
 const { downloadTracker } = await import("../../backend/services/downloadJobs/downloadTracker.ts");
 const { upsertLibraryArtist, upsertLibraryAlbum, upsertLibraryTrack, linkLibraryAlbumTrack } =
   await import("../../backend/services/libraryMediaStore.ts");
@@ -434,6 +436,9 @@ test("pending playlist imports appear in activity before the worker starts", asy
   assert.equal(entry?.status, "pending");
   assert.equal(entry?.statusLabel, "Queued");
   assert.equal(entry?.playlistName, "Pending Playlist");
+  const owner = { id: 42, username: "owner", role: "user", permissions: { accessPlaylists: true } };
+  assert.equal(activityGroups(owner).items[0]?.title, "Pending Playlist");
+  assert.equal(activityGroups({ ...owner, id: 43 }).total, 0);
   assert.equal(entry?.subtitle, "ListenBrainz · 1 track waiting for download");
 });
 
@@ -971,6 +976,13 @@ test("activity tells each viewer which downloads they can control and review", a
   const both = { canControl: true, canReview: true };
   const neither = { canControl: false, canReview: false };
   const access = { accessPlaylists: true };
+  const panelUser = { ...requester, permissions: access };
+  assert.deepEqual(
+    activityItems(panelUser, { view: "review" }).items.map((item) => item.jobId),
+    [held],
+  );
+  assert.equal(activityItems(requester, { view: "review" }).total, 0);
+  assert.equal(activityItems({ ...panelUser, id: 4 }, { view: "review" }).total, 0);
   const actionsFor = async (user: RequestUser) =>
     Object.fromEntries(
       (await getAurralHistoryRequests(user)).map((item) => [
@@ -1063,4 +1075,83 @@ test("completed library downloads without an album MBID link to their indexed Li
     metadata: { jobId, trackName: "Local Song", artistName: "Local Artist", playlistId: "library" },
   });
   assert.equal(updated?.href, `/album/${album.id}`);
+});
+
+test("Activity groups large queues and searches all visible tracks before paging", async () => {
+  const user = {
+    id: 7,
+    username: "listener",
+    role: "user",
+    permissions: { accessPlaylists: true },
+  };
+  db.exec(`
+    INSERT INTO playlists(id, name, owner_user_id, imported_at, created_at, updated_at)
+    VALUES ('mix','Road trips',1,1,1,1), ('private','Secret',1,1,1,1);
+    INSERT INTO playlist_members VALUES ('mix',7);
+    WITH RECURSIVE tracks(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM tracks WHERE n<10000)
+    INSERT INTO download_jobs(id, artist_name, track_name, owner_id, cause, cause_playlist_id, status, created_at)
+    SELECT 't'||n, 'Band', 'Song '||n, 'library','playlist','mix', 'pending', n FROM tracks;
+    INSERT INTO playlist_tracks(playlist_id,membership_id,position,artist_name,track_name,canonical_job_id)
+    SELECT 'mix',id,created_at,artist_name,track_name,id FROM download_jobs;
+    INSERT INTO download_jobs(id, artist_name, track_name, owner_id, status, created_at)
+    VALUES ('hidden','Band','Song 1','private','pending',10001),('blocked','Band','Review me','private','blocked',10001);
+  `);
+  const groups = activityGroups(user);
+  assert.equal(groups.total, 1);
+  const group = requireFixture(groups.items[0]);
+  assert.equal(group.title, "Road trips");
+  assert.equal(group.remaining, 10000);
+  const page = activityItems(user, { view: "group", group: group.key, offset: 25 });
+  assert.equal(page.items.length, 25);
+  assert.equal(page.total, 10000);
+  const past = activityItems(user, { view: "group", group: group.key, offset: 10000 });
+  assert.equal(past.total, 10000);
+  assert.deepEqual(past.items, []);
+  db.prepare("UPDATE download_jobs SET status='done' WHERE id='t1'").run();
+  assert.equal(activityGroups(user).items[0]?.added, 1);
+  assert.equal(
+    activityItems(user, { view: "group", group: group.key, remaining: "1" }).total,
+    9999,
+  );
+  assert.equal(activityItems(user, { view: "group", group: group.key }).total, 10000);
+  assert.deepEqual(
+    activityItems(user, { view: "search", q: "song 10000" }).items.map((item) => item.jobId),
+    ["t10000"],
+  );
+  assert.equal(activityItems(user, { view: "review" }).total, 0);
+  assert.equal(activityItems({ ...user, role: "admin" }, { view: "review" }).total, 1);
+  assert.equal(activityGroups({ ...user, id: 8 }, { q: "Road trips" }).total, 0);
+  db.exec(
+    "UPDATE download_jobs SET cause=NULL, cause_playlist_id=NULL, request_group_id='r'||(created_at/10) WHERE owner_id='library'",
+  );
+  const preview = activityOverview(user);
+  assert.equal(preview.groups.total, 1001);
+  assert.equal(activityGroups(user, { offset: 1100 }).total, 1001);
+  assert.equal(preview.groups.items.length, 2);
+  assert.equal(activityGroups(user, { offset: 1000 }).items.length, 1);
+  assert.ok(JSON.stringify(preview).length < 2000);
+  upsertAurralHistory({
+    referenceId: "t10000",
+    kind: "track_download",
+    title: "Private import",
+    status: "pending",
+    metadata: { jobId: "t10000", playlistId: "private", playlistName: "Secret" },
+  });
+  assert.equal(activityItems(user, { view: "search", q: "Song 10000" }).total, 0);
+  assert.equal(activityGroups(user, { q: "Song 10000" }).total, 0);
+});
+
+test("Activity counts completed tracks within a request and keeps them out of remaining", async () => {
+  const user = { id: 1, username: "admin", role: "admin", permissions: {} };
+  db.exec(`INSERT INTO download_jobs(id, artist_name, track_name, album_name, owner_id, request_group_id, status, created_at)
+    VALUES ('one','Band','First','Record','library','r','done',1), ('two','Band','Last','Record','library','r','pending',2)`);
+  const group = requireFixture(activityGroups(user).items[0]);
+  assert.equal(group.added, 1);
+  assert.equal(group.remaining, 1);
+  assert.equal(activityItems(user, { view: "group", group: group.key, remaining: "1" }).total, 1);
+  assert.equal(activityItems(user, { view: "group", group: group.key }).total, 2);
+  db.exec(
+    "INSERT INTO download_jobs(id,artist_name,track_name,owner_id,request_group_id,status,created_at) VALUES ('three','Band','Failed','library','r','failed',3)",
+  );
+  assert.equal(activityGroups(user).items[0]?.added, null);
 });

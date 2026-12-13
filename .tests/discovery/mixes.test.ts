@@ -1,3 +1,4 @@
+import "../helpers/unpacedMetadata.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { beforeEach, test, vi } from "vite-plus/test";

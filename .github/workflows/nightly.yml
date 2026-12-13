@@ -1,9 +1,16 @@
 name: Nightly
 
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild even when inputs have not changed
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,12 +21,10 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}:nightly
-  IMAGE_INPUTS: backend frontend lib docs/package.json package.json pnpm-lock.yaml pnpm-workspace.yaml .nvmrc Dockerfile .dockerignore .github/workflows/nightly.yml
-  NIGHTLY_INPUTS: backend frontend lib desktop hosted docs/package.json package.json pnpm-lock.yaml pnpm-workspace.yaml .nvmrc Dockerfile .dockerignore .github/workflows/nightly.yml .github/workflows/desktop.yml .github/workflows/hosted.yml
 
 jobs:
   plan:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.repository == 'lklynet/aurral'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -33,7 +38,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          filter: tree:0
           persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -45,29 +49,45 @@ jobs:
         run: node scripts/resolve-nightly-version.ts
 
       - id: plan
-        name: Check whether nightly inputs changed since the last build
+        name: Check inputs against published versions
         env:
           PREVIOUS_TAG: ${{ steps.version.outputs.previous_tag }}
+          FORCE: ${{ inputs.force }}
         run: |
-          if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ] \
-            && [ -n "${PREVIOUS_TAG}" ] \
-            && git diff --quiet "${PREVIOUS_TAG}" "${GITHUB_SHA}" -- ${NIGHTLY_INPUTS}; then
-            echo "No nightly inputs changed since ${PREVIOUS_TAG}; skipping."
-            echo "changed=false" >> "${GITHUB_OUTPUT}"
-            echo "image=false" >> "${GITHUB_OUTPUT}"
+          if [[ "$FORCE" == true || -z "$PREVIOUS_TAG" ]]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "image=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          echo "changed=true" >> "${GITHUB_OUTPUT}"
-          published=$(docker buildx imagetools inspect "${IMAGE}" --format '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}' || true)
-          if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ] && [ -n "${published}" ] \
-            && git fetch --depth=1 origin "${published}" \
-            && git diff --quiet "${published}" "${GITHUB_SHA}" -- ${IMAGE_INPUTS}; then
-            echo "image=false" >> "${GITHUB_OUTPUT}"
+          changed=$(bash .github/scripts/changes.sh "$PREVIOUS_TAG" nightly)
+          echo "$changed" >> "$GITHUB_OUTPUT"
+          if [[ "$changed" == changed=false ]]; then exit 0; fi
+          published=$(docker buildx imagetools inspect "$IMAGE" --format '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}' || true)
+          if [[ "$published" =~ ^[a-f0-9]{40}$ ]]; then
+            bash .github/scripts/changes.sh "$published" image >> "$GITHUB_OUTPUT"
           else
-            echo "image=true" >> "${GITHUB_OUTPUT}"
+            echo "image=true" >> "$GITHUB_OUTPUT"
           fi
 
-  publish:
+  desktop:
+    needs: plan
+    if: needs.plan.outputs.changed == 'true'
+    uses: ./.github/workflows/desktop.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      sign: true
+    secrets:
+      MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+      MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+      WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+
+  build:
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     needs: plan
     if: needs.plan.outputs.changed == 'true' && needs.plan.outputs.image == 'true'
     runs-on: ubuntu-latest
@@ -88,13 +108,13 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
-          push: true
+          outputs: type=image,name=ghcr.io/${{ github.repository }},push-by-digest=true,name-canonical=true,push=true
           provenance: mode=max
           sbom: true
-          tags: ${{ env.IMAGE }}
           labels: org.opencontainers.image.revision=${{ github.sha }}
           platforms: linux/amd64
           build-args: |
@@ -104,21 +124,60 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Smoke-test image
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}@${{ steps.build.outputs.digest }}
+        run: bash .github/scripts/smoke-image.sh
+
   hosted:
-    needs: [plan, publish]
-    if: ${{ !cancelled() && needs.plan.outputs.changed == 'true' && needs.publish.result != 'failure' }}
+    needs: [plan, desktop, build]
+    if: >-
+      ${{ !cancelled() && needs.desktop.result == 'success' &&
+      (needs.build.result == 'success' || (needs.plan.outputs.image == 'false' && needs.build.result == 'skipped')) }}
     uses: ./.github/workflows/hosted.yml
     with:
       version: ${{ needs.plan.outputs.version }}
       channel: nightly
-    secrets: inherit
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
-  desktop:
-    needs: [plan, publish]
-    if: ${{ !cancelled() && needs.plan.outputs.changed == 'true' && needs.publish.result != 'failure' }}
+  promote:
+    needs: [build, hosted]
+    if: ${{ !cancelled() && needs.hosted.result == 'success' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Reject stale retries
+        if: github.run_attempt > 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+
+      - name: Publish nightly image
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: docker buildx imagetools create --tag "$IMAGE" "ghcr.io/$GITHUB_REPOSITORY@$DIGEST"
+
+  desktop-publish:
+    needs: [plan, hosted, promote]
+    if: >-
+      ${{ !cancelled() && needs.hosted.result == 'success' &&
+      (needs.promote.result == 'success' || (needs.plan.outputs.image == 'false' && needs.promote.result == 'skipped')) }}
     permissions:
       contents: write
-    uses: ./.github/workflows/desktop.yml
+    uses: ./.github/workflows/desktop-publish.yml
     with:
       version: ${{ needs.plan.outputs.version }}
       tag: ${{ needs.plan.outputs.tag }}
@@ -126,4 +185,3 @@ jobs:
       previous_tag: ${{ needs.plan.outputs.previous_tag }}
       prerelease: true
       mirror_nightly_tag: true
-    secrets: inherit

@@ -6,30 +6,24 @@ on:
       version:
         required: true
         type: string
-      tag:
-        description: Release tag to attach the builds to (for example v3.3.0 or v3.3.1-nightly.20261207.1382).
+      sign:
+        type: boolean
         required: true
-        type: string
-      release_name:
-        description: Title for a prerelease created by this workflow.
+    secrets:
+      MAC_CSC_LINK:
+        required: true
+      MAC_CSC_KEY_PASSWORD:
+        required: true
+      APPLE_API_KEY:
+        required: true
+      APPLE_API_KEY_ID:
+        required: true
+      APPLE_API_ISSUER:
+        required: true
+      WIN_CSC_LINK:
         required: false
-        default: ""
-        type: string
-      previous_tag:
-        description: Previous release tag for generated prerelease notes.
+      WIN_CSC_KEY_PASSWORD:
         required: false
-        default: ""
-        type: string
-      prerelease:
-        description: Create a GitHub prerelease for this tag before uploading assets.
-        required: false
-        default: false
-        type: boolean
-      mirror_nightly_tag:
-        description: Mirror installer assets and latest-*.yml manifests to the legacy rolling "nightly" tag for older installs.
-        required: false
-        default: false
-        type: boolean
   workflow_dispatch:
     inputs:
       version:
@@ -43,8 +37,8 @@ permissions:
 jobs:
   build:
     name: Desktop (${{ matrix.name }})
-    if: github.repository == 'lklynet/aurral'
-    runs-on: ${{ matrix.runner }}
+    if: github.repository == 'lklynet/aurral' && (!inputs.sign || github.ref == 'refs/heads/main')
+    runs-on: ${{ inputs.sign && matrix.id == 'macos-arm64' && fromJSON('["self-hosted","macOS","ARM64","mac-mini"]') || matrix.runner }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -52,7 +46,7 @@ jobs:
         include:
           - name: macOS
             id: macos-arm64
-            runner: [self-hosted, macOS, ARM64, mac-mini]
+            runner: macos-latest
           - name: Windows
             id: windows-2025
             runner: windows-2025
@@ -70,7 +64,8 @@ jobs:
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
         with:
           node-version-file: .nvmrc
-          cache: true
+          cache: ${{ runner.environment != 'self-hosted' }}
+          cache-toolchain: ${{ runner.os == 'Linux' && runner.arch == 'X64' }}
           run-install: |
             - args: ["--frozen-lockfile"]
 
@@ -90,12 +85,12 @@ jobs:
           restore-keys: desktop-builder-linux-${{ matrix.id }}-
 
       - name: Write Apple notarization API key
-        if: runner.os == 'macOS'
+        if: inputs.sign && runner.os == 'macOS'
         shell: bash
         env:
           APPLE_API_KEY_B64: ${{ secrets.APPLE_API_KEY }}
         run: |
-          [ -n "${APPLE_API_KEY_B64}" ] || exit 0
+          : "${APPLE_API_KEY_B64:?Missing Apple notarization key}"
           key_path="${RUNNER_TEMP}/AuthKey.p8"
           node -e 'require("node:fs").writeFileSync(process.argv[1], Buffer.from(process.env.APPLE_API_KEY_B64, "base64"), { mode: 0o600 })' "${key_path}"
           echo "APPLE_API_KEY=${key_path}" >> "${GITHUB_ENV}"
@@ -104,14 +99,27 @@ jobs:
         shell: bash
         env:
           AURRAL_VERSION: ${{ inputs.version }}
-          CSC_LINK: ${{ runner.os == 'Windows' && secrets.WIN_CSC_LINK || secrets.MAC_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ runner.os == 'Windows' && secrets.WIN_CSC_KEY_PASSWORD || secrets.MAC_CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-        run: pnpm --filter aurral-desktop run dist
+          CSC_LINK: ${{ inputs.sign && runner.os == 'Windows' && secrets.WIN_CSC_LINK || inputs.sign && runner.os == 'macOS' && secrets.MAC_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ inputs.sign && runner.os == 'Windows' && secrets.WIN_CSC_KEY_PASSWORD || inputs.sign && runner.os == 'macOS' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
+          APPLE_API_KEY_ID: ${{ inputs.sign && runner.os == 'macOS' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ inputs.sign && runner.os == 'macOS' && secrets.APPLE_API_ISSUER || '' }}
+          SIGN: ${{ inputs.sign }}
+        run: |
+          if [[ "$SIGN" == true && "$RUNNER_OS" == macOS ]]; then
+            : "${CSC_LINK:?Missing certificate}" "${CSC_KEY_PASSWORD:?Missing certificate password}"
+            : "${APPLE_API_KEY_ID:?Missing key ID}" "${APPLE_API_ISSUER:?Missing issuer}"
+          fi
+          if [[ "$SIGN" == true && "$RUNNER_OS" == Windows && -z "$CSC_LINK" ]]; then
+            echo "::warning::Windows signing is not configured"
+          fi
+          pnpm --filter aurral-desktop run dist
+
+      - name: Check installer checksums and update manifest
+        if: inputs.sign
+        shell: bash
+        env:
+          AURRAL_VERSION: ${{ inputs.version }}
+        run: bash .github/scripts/check-desktop.sh "${{ matrix.id }}"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -126,80 +134,11 @@ jobs:
             desktop/release/*.yml
             !desktop/release/builder-debug.yml
           if-no-files-found: error
+          overwrite: true
+          compression-level: 0
           retention-days: 7
 
       - name: Clean self-hosted workspace
-        if: always() && runner.os == 'macOS'
+        if: always() && runner.environment == 'self-hosted'
         shell: bash
         run: rm -rf desktop/release desktop/build/server "${RUNNER_TEMP}/AuthKey.p8"
-
-  publish:
-    name: Publish
-    needs: build
-    if: inputs.tag != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      TAG: ${{ inputs.tag }}
-      VERSION: ${{ inputs.version }}
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          path: ${{ runner.temp }}/release
-          pattern: desktop-*
-          merge-multiple: true
-
-      - name: Create prerelease draft
-        if: inputs.prerelease
-        env:
-          RELEASE_NAME: ${{ inputs.release_name }}
-          PREVIOUS_TAG: ${{ inputs.previous_tag }}
-        run: |
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            exit 0
-          fi
-          args=(--target "${GITHUB_SHA}" --draft --prerelease --latest=false --title "${RELEASE_NAME:-Aurral ${TAG}}" --generate-notes)
-          if [ -n "${PREVIOUS_TAG}" ]; then
-            args+=(--notes-start-tag "${PREVIOUS_TAG}")
-          fi
-          gh release create "${TAG}" "${args[@]}"
-
-      - name: Upload
-        working-directory: ${{ runner.temp }}/release
-        run: |
-          shopt -s nullglob
-          gh release upload "${TAG}" *.{dmg,zip,exe,AppImage,deb,blockmap} --clobber
-          gh release upload "${TAG}" *.yml --clobber
-
-      - name: Publish prerelease
-        if: inputs.prerelease
-        run: gh release edit "${TAG}" --draft=false --prerelease --latest=false
-
-      - name: Mirror to legacy rolling nightly tag
-        if: inputs.mirror_nightly_tag
-        working-directory: ${{ runner.temp }}/release
-        run: |
-          if gh release view nightly >/dev/null 2>&1; then
-            gh api -X PATCH "repos/${GH_REPO}/git/refs/tags/nightly" -f sha="${GITHUB_SHA}" -F force=true
-            gh release edit nightly --title "Aurral Nightly (Legacy Bridge)" --notes "Superseded by ${TAG}. Existing nightly installs will update automatically."
-          else
-            gh release create nightly --target "${GITHUB_SHA}" --prerelease --latest=false \
-              --title "Aurral Nightly (Legacy Bridge)" --notes "Superseded by ${TAG}. Existing nightly installs will update automatically."
-          fi
-          mkdir -p legacy
-          shopt -s nullglob
-          for file in *.{dmg,zip,exe,AppImage,deb,blockmap}; do
-            cp "${file}" "legacy/${file}"
-          done
-          for yml in nightly*.yml; do
-            cp "${yml}" "legacy/${yml/nightly/latest}"
-          done
-          gh release upload nightly legacy/*.{dmg,zip,exe,AppImage,deb,blockmap} --clobber
-          gh release upload nightly legacy/*.yml --clobber
-          gh release view nightly --json assets --jq '.assets[].name' | while read -r name; do
-            [ -e "legacy/${name}" ] || gh release delete-asset nightly "${name}" --yes
-          done

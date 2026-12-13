@@ -29,7 +29,7 @@ const RouteLink = forwardRef<HTMLAnchorElement, LinkProps>(function RouteLink(
   },
   ref,
 ) {
-  const userId = useOptionalAuth()?.user?.id ?? null;
+  const auth = useOptionalAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -40,7 +40,10 @@ const RouteLink = forwardRef<HTMLAnchorElement, LinkProps>(function RouteLink(
   };
   const prefetch = () => {
     cancel();
-    void prefetchRoute(to, { userId });
+    void prefetchRoute(to, {
+      userId: auth?.user?.id ?? null,
+      canAccessPlaylists: auth?.hasPermission("accessPlaylists"),
+    });
   };
   const schedule = () => {
     cancel();

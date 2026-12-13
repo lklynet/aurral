@@ -28,7 +28,7 @@ import { peopleClient } from "../utils/api/clients/people.ts";
 import { readApiError } from "../utils/api/errors.ts";
 import type { BrowseShelfPlaylist } from "./DiscoverPlaylistSection";
 import { formatTrackTotal } from "./playlists/playlistPageUtils";
-import { useSyncedPlaylistIds } from "./usePlaylistShelf";
+import { useSyncedPlaylists } from "./usePlaylistShelf";
 import { resolveAlbumPath, resolveArtistPath } from "../navigation/resolveLinks.ts";
 import { albumPath } from "../../../lib/albumPath.ts";
 import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
@@ -133,7 +133,7 @@ export function ProfilePlaylists({
   name: string;
   playlists: BrowseShelfPlaylist[];
 }) {
-  const syncedId = useSyncedPlaylistIds();
+  const { findSynced } = useSyncedPlaylists();
   const playbackFor = useCatalogPlayback();
   if (!playlists.length) return null;
   return (
@@ -143,7 +143,7 @@ export function ProfilePlaylists({
           key={`${playlist.provider}:${playlist.id}`}
           playlist={playlist}
           playbackFor={playbackFor}
-          syncedId={syncedId(playlist)}
+          synced={findSynced(playlist)}
           detail={
             isBlendPlaylist(playlist)
               ? `You and ${name} · ${formatTrackTotal(playlist.trackCount)}`

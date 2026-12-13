@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { X } from "../../components/icons";
 import TooltipButton from "../../components/TooltipButton";
 import { useModalDialog } from "../../hooks/useModalDialog.ts";
@@ -111,8 +111,10 @@ function getRows(item: ActivityInfoItem) {
 
 export default function ActivityInfoModal({
   item,
+  children,
   onClose,
 }: {
+  children?: ReactNode;
   item: ActivityInfoItem | null | undefined;
   onClose: () => void;
 }) {
@@ -157,6 +159,7 @@ export default function ActivityInfoModal({
             </div>
           ))}
         </dl>
+        {children}
       </section>
     </ModalBackdrop>
   );

@@ -1,4 +1,5 @@
 import { useEffect, useRef, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
+import { dismissTooltips } from "../components/tooltip-interaction.ts";
 
 export const MODAL_INITIAL_FOCUS_ATTRIBUTE = "data-modal-initial-focus";
 
@@ -174,6 +175,7 @@ export function useModalDialog({
     const dialogId = dialogIdRef.current;
     openDialogStack.push(dialogId);
     lockBodyScroll();
+    dismissTooltips();
 
     let restoreBackground: (() => void) | null = null;
     const focusTimer = window.setTimeout(() => {

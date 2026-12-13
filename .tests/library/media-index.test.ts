@@ -1,3 +1,4 @@
+import "../helpers/unpacedMetadata.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
 import { resumePausedServices } from "../../backend/services/apiClients/outagePause.ts";
 import { stubMissingMusicbrainz } from "../helpers/stubFetch.ts";
@@ -55,14 +56,6 @@ import {
 import { createMockHttpServer } from "../helpers/backendTestHarness.ts";
 import { writeFlacFixture as makeTrack } from "../helpers/flacFixture.ts";
 
-vi.mock("../../backend/services/apiClients/rateLimiter.ts", async (importOriginal) => {
-  const { default: createRateLimiter } =
-    await importOriginal<typeof import("../../backend/services/apiClients/rateLimiter.ts")>();
-  return {
-    default: (_minTime: number, options: Parameters<typeof createRateLimiter>[1]) =>
-      createRateLimiter(0, options),
-  };
-});
 vi.mock("../../backend/services/metadataProviderBudget.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../backend/services/metadataProviderBudget.ts")>()),
   reserveMetadataProviderRequest: () => 0,

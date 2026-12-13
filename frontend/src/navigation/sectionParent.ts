@@ -1,10 +1,11 @@
 import { isPlaylistsPath } from "./playlistPaths.ts";
 
-export type SectionId = "favorites" | "discover" | "library" | "activity" | "shows";
+export type SectionId = "favorites" | "discover" | "library" | "shows";
 
 function sectionOf(pathname: string): SectionId | "none" | "parent" {
   if (
     pathname === "/" ||
+    pathname.startsWith("/discover/explore") ||
     /^\/discover\/playlists(\/[^/]+)?$/.test(pathname) ||
     pathname === "/discover/releases" ||
     pathname.startsWith("/discover/trending")
@@ -14,7 +15,6 @@ function sectionOf(pathname: string): SectionId | "none" | "parent" {
   if (pathname === "/favorites") return "favorites";
   if (isPlaylistsPath(pathname)) return "none";
   if (/^\/library(\/[^/]+)?$/.test(pathname)) return "library";
-  if (pathname.startsWith("/activity/")) return "activity";
   if (pathname.startsWith("/shows")) return "shows";
   if (pathname.startsWith("/flows")) return "none";
   return "parent";

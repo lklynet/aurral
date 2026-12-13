@@ -576,6 +576,8 @@ test("Library actions receive their targets and can return safe links", async (t
       actions: [
         { id: "links", label: "Links", target: "artist" },
         { id: "unsafe", label: "Unsafe", target: "artist" },
+        { id: "open", label: "Open", target: "artist" },
+        { id: "unsafeOpen", label: "Unsafe open", target: "artist" },
         { id: "album", label: "Album", target: "album" },
         { id: "tracks", label: "Tracks", target: "track" },
       ],
@@ -583,6 +585,8 @@ test("Library actions receive their targets and can return safe links", async (t
     `export default { actions: {
       links: ({ artist }) => ({ message: artist.name, links: [{ title: artist.albums[0].title, url: "https://example.org/", subtitle: "Label", timestamp: 1234 }] }),
       unsafe: () => ({ links: [{ title: "Click", url: "javascript:alert(1)" }] }),
+      open: ({ artist }) => ({ message: artist.name, open: "https://example.org/release", links: [{ title: "Ignored", url: "https://example.org/" }] }),
+      unsafeOpen: () => ({ open: "http://user:pass@example.org/" }),
       album: ({ album }) => ({ message: album.artist + " / " + album.title + ": " + album.tracks.map((track) => track.trackNumber + " " + track.title).join(", ") }),
       tracks: ({ tracks }) => ({ message: tracks.map((track) => track.title + " @ " + track.album + " " + (track.path !== null)).sort().join(", ") }),
     } };`,
@@ -606,6 +610,11 @@ test("Library actions receive their targets and can return safe links", async (t
     links: [{ title: "Lowlands", url: "https://example.org/", subtitle: "Label", timestamp: 1234 }],
   });
   assert.equal((await runOn("unsafe", { artistId })).status, 502);
+  assert.deepEqual(await (await runOn("open", { artistId })).json(), {
+    message: "Glass Coast",
+    open: "https://example.org/release",
+  });
+  assert.equal((await runOn("unsafeOpen", { artistId })).status, 502);
 });
 
 test("a background action answers right away and reports its result to the user who ran it", async () => {

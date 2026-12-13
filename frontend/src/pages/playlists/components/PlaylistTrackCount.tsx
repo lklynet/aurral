@@ -13,12 +13,22 @@ export function PlaylistTrackCount({
   if (full === total) return `${formatTrackTotal(total)} in Library`;
   const previewLabel = `${previews} ${previews === 1 ? "preview" : "previews"}`;
   if (previews === total) return previewLabel;
-  return joinMeta([
+  const labels = [
     formatTrackTotal(total),
     full > 0 && `${full} in Library`,
     previews > 0 && previewLabel,
     unavailable > 0 && `${unavailable} unavailable`,
-  ]);
+  ];
+  return joinMeta(
+    labels.map(
+      (label) =>
+        label && (
+          <span key={label} className="native-library-detail__meta-item">
+            {label}
+          </span>
+        ),
+    ),
+  );
 }
 
 export function joinMeta(parts: ReactNode[]) {

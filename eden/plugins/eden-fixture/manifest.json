@@ -16,7 +16,7 @@
   "test": true,
   "actions": [
     { "id": "playlist", "label": "Eden: note this playlist", "target": "playlist" },
-    { "id": "album", "label": "Eden: note this album", "target": "album" },
+    { "id": "album", "label": "Eden: open this album", "target": "album" },
     { "id": "artist", "label": "Eden: note this artist", "target": "artist", "admin": true },
     { "id": "track", "label": "Eden: note these tracks", "target": "track", "background": true },
     {

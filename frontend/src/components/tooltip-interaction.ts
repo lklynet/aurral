@@ -1,5 +1,18 @@
 type TooltipSource = "focus" | "pointer";
 
+const dismissListeners = new Set<() => void>();
+
+export function subscribeToTooltipDismiss(listener: () => void) {
+  dismissListeners.add(listener);
+  return () => {
+    dismissListeners.delete(listener);
+  };
+}
+
+export function dismissTooltips() {
+  for (const listener of dismissListeners) listener();
+}
+
 export function isHoverPointer(pointerType: string) {
   return pointerType !== "touch";
 }

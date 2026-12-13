@@ -87,18 +87,19 @@ export function spaceShortcutFor(
   return "playPause" as const;
 }
 
-function initialPointerFocused() {
-  const active = document.activeElement;
-  const control = active instanceof Element ? active.closest(SPACE_ACTIVATED) : null;
-  if (!control) return null;
+type FocusTarget = { matches(selector: string): boolean; closest(selector: string): unknown };
+
+export function focusedWithoutKeyboard(current: unknown, target: FocusTarget | null) {
+  const control = target?.closest(SPACE_ACTIVATED) ?? null;
+  if (!target || !control || control === current) return control;
   try {
-    return control.matches(":focus-visible") ? null : control;
+    return target.matches(":focus-visible") ? null : control;
   } catch {
     return null;
   }
 }
 
-function shortcutFor(event: KeyboardEvent, pointerFocused: Element | null) {
+function shortcutFor(event: KeyboardEvent, pointerFocused: unknown) {
   const target = event.target instanceof Element ? event.target : null;
   if (isShortcutBlocked(event, target)) return null;
   if (event.key === " ") return spaceShortcutFor(event, target, pointerFocused);
@@ -113,7 +114,7 @@ type PlayerShortcut = NonNullable<ReturnType<typeof shortcutFor>>;
 
 export function usePlayerShortcuts(enabled: boolean, actions: Record<PlayerShortcut, () => void>) {
   const actionsRef = useRef(actions);
-  const pointerFocusedRef = useRef<Element | null>(null);
+  const pointerFocusedRef = useRef<unknown>(null);
   useEffect(() => {
     actionsRef.current = actions;
   });
@@ -123,17 +124,16 @@ export function usePlayerShortcuts(enabled: boolean, actions: Record<PlayerShort
       pointerFocusedRef.current = null;
       return undefined;
     }
-    pointerFocusedRef.current = initialPointerFocused();
+    const focused = (target: EventTarget | null) => (target instanceof Element ? target : null);
+    pointerFocusedRef.current = focusedWithoutKeyboard(null, focused(document.activeElement));
     const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target instanceof Element ? event.target : null;
-      pointerFocusedRef.current = target?.closest(SPACE_ACTIVATED) ?? null;
+      pointerFocusedRef.current = focused(event.target)?.closest(SPACE_ACTIVATED) ?? null;
     };
     const handleFocusIn = (event: FocusEvent) => {
-      if (!pointerFocusedRef.current) return;
-      const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest(SPACE_ACTIVATED) !== pointerFocusedRef.current) {
-        pointerFocusedRef.current = null;
-      }
+      pointerFocusedRef.current = focusedWithoutKeyboard(
+        pointerFocusedRef.current,
+        focused(event.target),
+      );
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Tab") pointerFocusedRef.current = null;

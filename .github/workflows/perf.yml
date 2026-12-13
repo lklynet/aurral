@@ -2,13 +2,17 @@ name: Perf
 
 on:
   pull_request:
+  merge_group:
+
+env:
+  BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
 
 permissions:
   contents: read
   pull-requests: read
 
 concurrency:
-  group: perf-${{ github.event.number }}
+  group: perf-${{ github.event.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -22,14 +26,10 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      # The checkout is main merged with this PR, so its first parent is the main it merges into.
       - id: diff
         run: |
-          if git diff --quiet HEAD^1 HEAD -- backend frontend lib package.json pnpm-lock.yaml .nvmrc scripts/perf.mts .tests/perf .tests/helpers .github/workflows/perf.yml; then
-            echo "changed=false" >> "${GITHUB_OUTPUT}"
-          else
-            echo "changed=true" >> "${GITHUB_OUTPUT}"
-          fi
+          git cat-file -e "$BASE_SHA" || git fetch --depth=1 origin "$BASE_SHA"
+          bash .github/scripts/changes.sh "$BASE_SHA" perf >> "$GITHUB_OUTPUT"
 
       - if: steps.diff.outputs.changed == 'true'
         uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
@@ -42,7 +42,7 @@ jobs:
       - name: Set up main
         if: steps.diff.outputs.changed == 'true'
         run: |
-          git worktree add ../base HEAD^1
+          git worktree add --detach ../base "$BASE_SHA"
           cd ../base
           vp env use "$(cat .nvmrc)"
           vp install --frozen-lockfile
@@ -63,14 +63,20 @@ jobs:
         run: |
           mkdir -p "$REPORT_DIR"
           echo "$PR_NUMBER" > "$REPORT_DIR/pr"
-          if gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json labels --jq '.labels[].name' | grep -qx perf-accepted; then
+          if [[ -n "$PR_NUMBER" ]] && gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json labels --jq '.labels[].name' | grep -qx perf-accepted; then
             node scripts/perf.mts compare ../base --json "$REPORT_DIR/comparison.json" --report-only
           else
             node scripts/perf.mts compare ../base --json "$REPORT_DIR/comparison.json"
           fi
 
       # perf-report.yml turns this into the PR comment.
-      - if: always() && steps.diff.outputs.changed == 'true'
+      - if: github.event_name == 'pull_request' && steps.diff.outputs.changed == 'false'
+        run: |
+          mkdir -p "$RUNNER_TEMP/perf-report"
+          echo "${{ github.event.number }}" > "$RUNNER_TEMP/perf-report/pr"
+          touch "$RUNNER_TEMP/perf-report/skipped"
+
+      - if: always() && github.event_name == 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: perf-report

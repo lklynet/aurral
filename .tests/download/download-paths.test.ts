@@ -25,18 +25,18 @@ test("resolveDownloadRoot follows env precedence and relative download paths", (
   process.env.PLAYLIST_FOLDER = "/custom/playlist";
   process.env.WEEKLY_FLOW_FOLDER = "/custom/flow";
   process.env.DOWNLOAD_FOLDER = "/data/downloads/tmp";
-  assert.equal(resolveDownloadRoot(), "/custom/library");
+  assert.equal(resolveDownloadRoot(), path.resolve("/custom/library"));
 
   delete process.env.LIBRARY_FOLDER;
-  assert.equal(resolveDownloadRoot(), "/custom/playlist");
+  assert.equal(resolveDownloadRoot(), path.resolve("/custom/playlist"));
 
   delete process.env.PLAYLIST_FOLDER;
   process.env.WEEKLY_FLOW_FOLDER = "/custom/flow";
-  assert.equal(resolveDownloadRoot(), "/custom/flow");
+  assert.equal(resolveDownloadRoot(), path.resolve("/custom/flow"));
 
   delete process.env.WEEKLY_FLOW_FOLDER;
   process.env.DOWNLOAD_FOLDER = "/data/downloads/tmp";
-  assert.equal(resolveDownloadRoot(), "/data/downloads/tmp");
+  assert.equal(resolveDownloadRoot(), path.resolve("/data/downloads/tmp"));
 
   process.env.DOWNLOAD_FOLDER = "./data/downloads";
   assert.equal(resolveDownloadRoot(), path.resolve(process.cwd(), "./data/downloads"));

@@ -3,7 +3,9 @@ import { test } from "vite-plus/test";
 
 import {
   createTooltipInteractionState,
+  dismissTooltips,
   isHoverPointer,
+  subscribeToTooltipDismiss,
 } from "../../frontend/src/components/tooltip-interaction.ts";
 
 test("hover pointers can open tooltips while touch pointers cannot", () => {
@@ -44,4 +46,26 @@ test("Escape dismisses the tooltip until the next pointer or focus entry", () =>
   state.dismiss();
   state.leave("focus");
   assert.equal(state.isVisible(), false);
+});
+
+test("opening a modal dismisses every mounted tooltip until it unmounts", () => {
+  let first = 0;
+  let second = 0;
+  const unsubscribeFirst = subscribeToTooltipDismiss(() => {
+    first += 1;
+  });
+  const unsubscribeSecond = subscribeToTooltipDismiss(() => {
+    second += 1;
+  });
+
+  dismissTooltips();
+  assert.deepEqual([first, second], [1, 1]);
+
+  unsubscribeFirst();
+  dismissTooltips();
+  assert.deepEqual([first, second], [1, 2]);
+
+  unsubscribeSecond();
+  dismissTooltips();
+  assert.deepEqual([first, second], [1, 2]);
 });

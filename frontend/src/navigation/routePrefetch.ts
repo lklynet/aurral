@@ -4,13 +4,18 @@ import { queryClient } from "../queryClient.ts";
 import { canPrefetchInBackground } from "../utils/requestScheduling.ts";
 import { routeModules } from "./routeModules.ts";
 import { parseAlbumRef } from "../../../lib/albumPath.ts";
+import { syncedPlaylistLookup } from "./playlistPaths.ts";
 import { isBrowseProvider } from "../../../lib/browsePlaylists.ts";
 
 const loadQueryOptions = () => import("../queryOptions.ts");
 
 const FAILURE_COOLDOWN_MS = 30_000;
 
-type RouteContext = { userId: number | null; search: URLSearchParams };
+type RouteContext = {
+  userId: number | null;
+  canAccessPlaylists?: boolean;
+  search: URLSearchParams;
+};
 
 const prefetchable = <TData, TKey extends QueryKey>(
   options: FetchQueryOptions<TData, Error, TData, TKey> & { enabled?: unknown },
@@ -22,10 +27,10 @@ const prefetchable = <TData, TKey extends QueryKey>(
 
 const libraryView = async (
   view: { albumId?: string; artistId?: string; section?: string },
-  search: URLSearchParams,
+  { search, userId }: RouteContext,
 ) => {
   if (search.get("preview") === "1") return [];
-  const { libraryListParams, libraryViewQueryOptions, resolveLibrarySection } =
+  const { libraryListParams, libraryViewQueryOptions, readLibraryChoice, resolveLibrarySection } =
     await import("../utils/libraryViewQuery.ts");
   const { albumId, artistId } = view;
   if (albumId || artistId) return [prefetchable(libraryViewQueryOptions({ albumId, artistId }))];
@@ -33,6 +38,7 @@ const libraryView = async (
   const { sort, direction, pageIndex, pageSize, artist, status } = libraryListParams(
     section,
     search,
+    readLibraryChoice(userId, "sort", section),
   );
   return [
     prefetchable(
@@ -53,12 +59,24 @@ const libraryView = async (
 
 const ROUTES = [
   { path: "/", module: routeModules.discover },
+  { path: "/discover/explore", module: routeModules.discoverPlaylists },
+  { path: "/discover/explore/:categoryId", module: routeModules.discoverPlaylistCategory },
   {
     path: "/discover/playlists/:provider/:playlistId",
     module: routeModules.browsePlaylist,
-    queries: async ({ provider, playlistId }: Params<string>, { userId }: RouteContext) => {
+    queries: async (
+      { provider, playlistId }: Params<string>,
+      { userId, canAccessPlaylists }: RouteContext,
+    ) => {
       if (!isBrowseProvider(provider) || !playlistId) return [];
-      const { browsePlaylistQueryOptions } = await loadQueryOptions();
+      const { browsePlaylistQueryOptions, playlistJobsQueryOptions, playlistStatusQueryOptions } =
+        await loadQueryOptions();
+      if (canAccessPlaylists) {
+        const status = await queryClient.ensureQueryData(playlistStatusQueryOptions());
+        const lookup = syncedPlaylistLookup(status.staticPlaylists, userId);
+        const saved = lookup({ provider, id: playlistId });
+        if (saved) return [prefetchable(playlistJobsQueryOptions(saved.id))];
+      }
       return [prefetchable(browsePlaylistQueryOptions(userId, provider, playlistId))];
     },
   },
@@ -66,22 +84,21 @@ const ROUTES = [
     path: "/discover/playlists/:categoryId",
     module: routeModules.discoverPlaylistCategory,
     queries: async ({ categoryId }: Params<string>, { userId }: RouteContext) => {
-      const { madeForYouQueryOptions, playlistShelfQueryOptions, communityPlaylistsQueryOptions } =
+      const { madeForYouQueryOptions, exploreQueryOptions, communityPlaylistsQueryOptions } =
         await loadQueryOptions();
       if (categoryId === "made-for-you") return [prefetchable(madeForYouQueryOptions(userId))];
       if (categoryId === "community") return [prefetchable(communityPlaylistsQueryOptions(userId))];
-      return [prefetchable(playlistShelfQueryOptions(userId, "all", categoryId))];
+      return categoryId === "for-you"
+        ? [prefetchable(exploreQueryOptions(userId, categoryId))]
+        : [];
     },
   },
   {
     path: "/discover/playlists",
     module: routeModules.discoverPlaylists,
     queries: async (_params: Params<string>, { userId }: RouteContext) => {
-      const { madeForYouQueryOptions, playlistShelfQueryOptions } = await loadQueryOptions();
-      return [
-        prefetchable(madeForYouQueryOptions(userId)),
-        prefetchable(playlistShelfQueryOptions(userId)),
-      ];
+      const { exploreQueryOptions } = await loadQueryOptions();
+      return [prefetchable(exploreQueryOptions(userId))];
     },
   },
   { path: "/favorites", module: routeModules.favorites },
@@ -125,20 +142,20 @@ const ROUTES = [
   {
     path: "/album/:ref",
     module: routeModules.album,
-    queries: ({ ref }: Params<string>, { search }: RouteContext) =>
-      parseAlbumRef(ref) ? libraryView({ albumId: ref }, search) : [],
+    queries: ({ ref }: Params<string>, context: RouteContext) =>
+      parseAlbumRef(ref) ? libraryView({ albumId: ref }, context) : [],
   },
   {
     path: "/library/artist/:artistId",
-    module: routeModules.library,
-    queries: ({ artistId }: Params<string>, { search }: RouteContext) =>
-      libraryView({ artistId }, search),
+    module: routeModules.artist,
+    queries: ({ artistId }: Params<string>, context: RouteContext) =>
+      libraryView({ artistId }, context),
   },
   {
     path: "/library/:section?",
     module: routeModules.library,
-    queries: ({ section }: Params<string>, { search }: RouteContext) =>
-      libraryView({ section }, search),
+    queries: ({ section }: Params<string>, context: RouteContext) =>
+      libraryView({ section }, context),
   },
   {
     path: "/flows/:flowId",
@@ -162,7 +179,6 @@ const ROUTES = [
   { path: "/artist/:mbid/albums", module: routeModules.artistReleases },
   { path: "/artist/:mbid/appears-on", module: routeModules.artistReleases },
   { path: "/artist/:mbid", module: routeModules.artist },
-  { path: "/activity/:view", module: routeModules.activity },
   { path: "/search", module: routeModules.search },
   { path: "/shows/:filter", module: routeModules.shows },
   {
@@ -210,7 +226,7 @@ export function prefetchRouteModule(to: unknown): Promise<unknown> | null {
 
 export async function prefetchRoute(
   to: unknown,
-  { userId = null }: { userId?: number | null } = {},
+  { userId = null, canAccessPlaylists }: Partial<Omit<RouteContext, "search">> = {},
 ) {
   const target = parseTarget(to);
   if (!target || !canPrefetchInBackground()) return;
@@ -220,7 +236,7 @@ export async function prefetchRoute(
     const work: Promise<unknown>[] = [route.module().catch(() => null)];
     if (route.queries) {
       const options = await Promise.resolve(
-        route.queries(match.params, { userId, search: target.search }),
+        route.queries(match.params, { userId, canAccessPlaylists, search: target.search }),
       ).catch(() => []);
       for (const option of options) {
         if (option.enabled === false || coolingDown(option.queryKey)) continue;

@@ -24,7 +24,11 @@ const prefetchCurrentRoute = async () => {
   prefetchRouteModule(routePath);
   const bootstrap = await getBootstrapStatus();
   if (bootstrap.onboardingRequired || (bootstrap.authRequired && !bootstrap.user)) return;
-  await prefetchRoute(routePath, { userId: bootstrap.user?.id ?? null });
+  const { user } = bootstrap;
+  await prefetchRoute(routePath, {
+    userId: user?.id ?? null,
+    canAccessPlaylists: user?.role === "admin" || Boolean(user?.permissions.accessPlaylists),
+  });
 };
 
 const waitBriefly = (promises: (Promise<unknown> | null)[]) => {
