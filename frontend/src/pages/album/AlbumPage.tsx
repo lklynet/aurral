@@ -1486,12 +1486,6 @@ function useAlbumPresentation(params: {
     playlists: lib.actions,
   });
   const friendCtx = useAlbumFriendContext(lib.isPreviewLibrary, lib.libraryAlbum, albumTracks);
-  const selectLibraryTracks = lib.actions.trackSelectionMenu(albumTracks);
-  const selectPreviews = releaseRows.selectionMenu(
-    entries.flatMap(({ key, libraryTrack, releaseTrack, releaseIndex }) =>
-      !libraryTrack && releaseTrack ? [{ key, track: releaseTrack, index: releaseIndex }] : [],
-    ),
-  );
   const rows = groupAlbumEntries(entries, sections, albumGroups.groups, computeEntryDurationMs).map(
     ({ entry, section, override }) => ({
       ...buildAlbumTrackRow({
@@ -1540,8 +1534,7 @@ function useAlbumPresentation(params: {
     preview,
     friendCtx,
     rows,
-    selectionMenu: (keys: TrackListRow["key"][]) =>
-      selectLibraryTracks(keys) ?? selectPreviews(keys),
+    selectionMenu: releaseRows.selectionMenu(entries),
     groupTabs: albumGroups.tabs,
     highlightKey: findHighlightKey(entries, params.trackParam),
   };

@@ -18,7 +18,8 @@ import { normalizePreviewTrack } from "../../utils/audioQueue";
 import { type ReleaseGroup } from "../ArtistDetails/utils";
 import { formatDuration } from "../library/libraryShared.tsx";
 import { trackAddLabel } from "../../utils/trackDownloadLabel.ts";
-import { releaseTrackId } from "./mergeAlbumTracks.ts";
+import { firstAvailableFile, type LibraryTrack } from "../../utils/libraryPageData.ts";
+import { releaseTrackId, type MergedAlbumTrack } from "./mergeAlbumTracks.ts";
 import type { useLibraryActions } from "../library/useLibraryActions.tsx";
 import {
   TrackPlaylistPickerContent,
@@ -324,18 +325,29 @@ export function useReleaseTracks({
     ]);
 
   const selectionMenu =
-    (entries: { key: string; track: ReleaseGroupTrack; index: number }[]) =>
+    (entries: MergedAlbumTrack<LibraryTrack, ReleaseGroupTrack>[]) =>
     (keys: TrackListRow["key"][]): MusicMenu | null => {
       const wanted = new Set(keys.map(String));
       const picked = entries.filter((entry) => wanted.has(entry.key));
       if (!picked.length) return null;
+      const playable = picked.flatMap(({ libraryTrack }) =>
+        libraryTrack && firstAvailableFile(libraryTrack) ? [libraryTrack] : [],
+      );
+      if (playable.length === picked.length) return playlists.playableSelectionMenu(playable);
+      const tracks = picked.flatMap(({ libraryTrack, releaseTrack }) => {
+        if (libraryTrack) return [playlists.libraryPlaylistTrack(libraryTrack)];
+        return releaseTrack ? [playlistTrackFor(releaseTrack).playlistTrack] : [];
+      });
+      const playlistItem = addToPlaylistItem(tracks, {
+        key: "selection",
+        label: trackCountLabel(tracks.length),
+      });
+      if (playable.length) return playlists.playableSelectionMenu(playable, playlistItem);
+      const previews = picked.flatMap(({ releaseTrack, releaseIndex }) =>
+        releaseTrack ? [{ track: releaseTrack, index: releaseIndex }] : [],
+      );
       return {
-        items: groupMenuItems(previewQueueItems(picked), [
-          addToPlaylistItem(
-            picked.map(({ track }) => playlistTrackFor(track).playlistTrack),
-            { key: "selection", label: trackCountLabel(picked.length) },
-          ),
-        ]),
+        items: groupMenuItems(previewQueueItems(previews), [playlistItem]),
         onMenuOpen: playlists.loadStaticPlaylists,
       };
     };
