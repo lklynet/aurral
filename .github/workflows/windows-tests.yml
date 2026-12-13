@@ -4,6 +4,16 @@ on:
   pull_request:
     paths:
       - desktop/**
+      - .tests/desktop/**
+      - .tests/helpers/nodeExecutables.ts
+      - .tests/helpers/path-mappings.test.ts
+      - .tests/download/download-paths.test.ts
+      - .tests/download/managed-slskd.test.ts
+      - .tests/download/sabnzbd-cleanup.test.ts
+      - .tests/download/ytdlp*.test.ts
+      - .tests/library/library-file-scanner.test.ts
+      - .tests/track-pulse.test.ts
+      - backend/services/pathMappings.ts
       - backend/services/libraryFileScanner.ts
       - backend/services/downloadPaths.ts
       - backend/services/ytdlp*.ts
@@ -62,7 +72,24 @@ jobs:
           Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP/ffmpeg"
           "$env:RUNNER_TEMP/ffmpeg/ffmpeg-9.1-essentials_build/bin" >> $env:GITHUB_PATH
 
-      - name: Run tests
+      - name: Test Windows desktop, files and downloads
+        if: github.event_name == 'pull_request'
+        run: >-
+          pnpm exec vp test run --project unit
+          .tests/desktop/discord-presence.test.ts
+          .tests/desktop/lifecycle.test.ts
+          .tests/desktop/sign-in.test.ts
+          .tests/desktop/updates.test.ts
+          .tests/helpers/path-mappings.test.ts
+          .tests/download/download-paths.test.ts
+          .tests/download/managed-slskd.test.ts
+          .tests/download/sabnzbd-cleanup.test.ts
+          .tests/download/ytdlp
+          .tests/library/library-file-scanner.test.ts
+          .tests/track-pulse.test.ts
+
+      - name: Run requested tests
+        if: github.event_name == 'workflow_dispatch'
         shell: pwsh
         env:
           TEST_FILES: ${{ inputs.files }}

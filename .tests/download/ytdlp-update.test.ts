@@ -1,3 +1,4 @@
+import "../helpers/nodeExecutables.ts";
 import { afterAll, beforeEach, test, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -26,7 +27,8 @@ async function writeBinary(file: string, version: string) {
 }
 
 const installed = () => (existsSync(updates) ? readdirSync(updates).sort() : []);
-const updated = (version: string) => path.join(updates, version, "yt-dlp");
+const updated = (version: string) =>
+  path.join(updates, version, process.platform === "win32" ? "yt-dlp.exe" : "yt-dlp");
 
 type Release = { version: string; file?: string; sums?: string };
 let requests: string[] = [];
@@ -86,7 +88,10 @@ for (const { name, release } of [
     name: "fails its checksum",
     release: { version: "2026.11.23", sums: `${"0".repeat(64)}  yt-dlp\n` },
   },
-  { name: "does not run", release: { version: "2026.11.23", file: "#!/bin/false\n" } },
+  {
+    name: "does not run",
+    release: { version: "2026.11.23", file: `#!${process.execPath}\nprocess.exit(1);\n` },
+  },
   {
     name: "runs as another version",
     release: { version: "2026.11.23", file: script("2026.01.01") },
@@ -119,7 +124,11 @@ test("a new Aurral build's yt-dlp replaces an older downloaded one a download ma
 
 test("going back to an older Aurral build downloads the yt-dlp it had replaced again", async () => {
   await writeBinary(updated("2026.11.23"), "2026.11.23");
-  await chmod(updated("2026.11.23"), 0o644);
+  if (process.platform === "win32") {
+    await writeFile(path.join(updates, "2026.11.23", ".replaced"), "");
+  } else {
+    await chmod(updated("2026.11.23"), 0o644);
+  }
   serveRelease({ version: "2026.11.23" });
   await updateYtdlp();
   assert.equal(updatedYtdlp(), updated("2026.11.23"));
