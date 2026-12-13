@@ -152,20 +152,23 @@ export class PluginToolError extends Error {}
 const pluginReference = (guide: string, types: string) =>
   `# Aurral plugin API ${PLUGIN_API_VERSION}\n\n${guide}\n## Types\n\n\`\`\`ts\n${types}\`\`\`\n`;
 
+const EXACT_ANSWER_SCHEMAS = new Map<string, v.GenericSchema>([
+  ["test", messageResult],
+  ["downloadSource.search", searchResults],
+  ["downloadSource.searchAlbum", albumResults],
+  ["downloadSource.download", trackDownloadResult],
+  ["downloadSource.downloadAlbum", albumDownloadResult],
+  ["downloadSource.status", statusResult],
+  ["downloadSource.listFiles", fileResults],
+  ["importList.fetch", playlistResult],
+  ["radio", radioResult],
+  ["albumGroups", albumGroupsResult],
+]);
+
 const answerSchema = (call: string) => {
   if (call.startsWith("actions.")) return actionResult;
   if (call.startsWith("suggest.")) return suggestionsResult;
-  if (call === "test") return messageResult;
-  if (call === "downloadSource.search") return searchResults;
-  if (call === "downloadSource.searchAlbum") return albumResults;
-  if (call === "downloadSource.download") return trackDownloadResult;
-  if (call === "downloadSource.downloadAlbum") return albumDownloadResult;
-  if (call === "downloadSource.status") return statusResult;
-  if (call === "downloadSource.listFiles") return fileResults;
-  if (call === "importList.fetch") return playlistResult;
-  if (call === "radio") return radioResult;
-  if (call === "albumGroups") return albumGroupsResult;
-  return v.unknown();
+  return EXACT_ANSWER_SCHEMAS.get(call) ?? v.unknown();
 };
 
 function safeRelative(file: string) {
