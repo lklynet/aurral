@@ -208,7 +208,12 @@ export function canResolveRestoredQueue({
 }
 
 type RestoredQueueState = {
-  queue: { entryId: string; src?: string | null; trackMbid?: string | null }[];
+  queue: {
+    entryId: string;
+    src?: string | null;
+    trackMbid?: string | null;
+    isPreview?: boolean;
+  }[];
   playbackOrder: number[];
   currentIndex: number;
 };
@@ -253,7 +258,9 @@ export function matchedRestoreResolution(
   const tracks: (ResolvedQueueTrack | undefined)[] = state.queue.map(() => undefined);
   let matched = 0;
   state.playbackOrder.forEach((queueIndex, position) => {
-    const mbid = String(state.queue[queueIndex]?.trackMbid ?? "")
+    const entry = state.queue[queueIndex];
+    if (!entry || entry.isPreview) return;
+    const mbid = String(entry.trackMbid ?? "")
       .trim()
       .toLowerCase();
     const track = mbid ? byMbid.get(mbid)?.shift() : undefined;

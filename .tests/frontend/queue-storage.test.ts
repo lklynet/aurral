@@ -359,6 +359,7 @@ test("a stale restored queue refreshes matching songs by their stable id and kee
         id: "b",
         title: "B",
         src: "https://cdn.example/preview.mp3",
+        trackMbid: "mbid-b",
         isPreview: true,
       }),
       normalizeQueueTrack({
@@ -378,6 +379,7 @@ test("a stale restored queue refreshes matching songs by their stable id and kee
   state = queueReducer(state, { type: "SKIP_TO", index: 2 });
   const resolution = matchedRestoreResolution(state, {
     tracks: [
+      { id: "b", title: "B", streamPath: "/library/stream/2/22", trackMbid: "mbid-b" },
       { id: "c", title: "C", streamPath: "/library/stream/2/23", trackMbid: "mbid-c" },
       { id: "a", title: "A", streamPath: "/library/stream/2/21", trackMbid: "mbid-a" },
     ],
