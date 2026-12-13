@@ -130,6 +130,7 @@ export default function TrendingGenrePage() {
           <CollectionPlayButtons
             label={title}
             previewOnly={playback.previewOnly}
+            preview={playback.preview}
             disabled={playback.disabled}
             isPlaying={playback.isListPlaying}
             isShuffleEnabled={playback.isShuffleEnabled}

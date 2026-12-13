@@ -3,6 +3,8 @@ import * as v from "valibot";
 import { db } from "../config/db-sqlite.ts";
 import type { HubPublicationsRow } from "../db/rows.ts";
 import { MAX_SHARE_BYTES, parseShareManifest, withoutShareFiles } from "../../lib/shareManifest.ts";
+import { playlistCreditsSchema, playlistStyleSchema } from "../../lib/publicPlaylist.ts";
+import { playlistStyle } from "./discovery/playlistStyle.ts";
 import { asAppError } from "../../lib/errors.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
 import { flowPlaylistConfig, isSyncedStaticPlaylist } from "./playlists/flowPlaylistConfig.ts";
@@ -41,6 +43,10 @@ const shelfSchema = v.object({
       trackCount: v.number(),
       publishedAt: v.number(),
       artist: v.nullish(v.string(), null),
+      artists: v.optional(v.array(v.string())),
+      artistKeys: v.optional(playlistCreditsSchema),
+      artistCount: v.optional(v.number()),
+      style: v.optional(playlistStyleSchema),
     }),
   ),
 });
@@ -62,9 +68,15 @@ function playlistManifest(playlistId: string) {
   );
   if (!manifest) return null;
   const details = withoutShareFiles(manifest);
+  const style = playlistStyle(details.tracks);
   const json = JSON.stringify(details);
-  if (Buffer.byteLength(json) > MAX_SHARE_BYTES - 1024) return "too_large" as const;
-  return { manifest: details, hash: createHash("sha256").update(json).digest("hex") };
+  const tags = style ? JSON.stringify(style) : "";
+  if (Buffer.byteLength(json) + Buffer.byteLength(tags) > MAX_SHARE_BYTES - 1024)
+    return "too_large" as const;
+  return {
+    submission: { manifest: details, style },
+    hash: createHash("sha256").update(json).update(tags).digest("hex"),
+  };
 }
 
 export function publicPlaylistState(userId: number) {
@@ -124,7 +136,7 @@ export async function makePlaylistPublic(user: RequestUser, playlistId: string) 
   const response = await hubRequest(
     link.origin,
     "/v1/publications",
-    authorized(link, "POST", { ref: playlistId, manifest: built.manifest }),
+    authorized(link, "POST", { ref: playlistId, ...built.submission }),
   ).catch(() => null);
   const publicationId = await assertPublishResponseOk(user.id, response);
   db.prepare<[string, number, string, string, number]>(
@@ -176,7 +188,7 @@ export async function refreshPublicPlaylists() {
     const response = await hubRequest(
       link.origin,
       `/v1/publications/${encodeURIComponent(publication.publication_id)}`,
-      authorized(link, "PUT", { manifest: built.manifest }),
+      authorized(link, "PUT", built.submission),
     ).catch((error: unknown) => {
       logger.info("public-playlists", "aurral.org didn't answer a playlist update", {
         message: asAppError(error)?.message,

@@ -195,14 +195,14 @@
   },
   "discover artist": {
     "queries": {
-      "cold": 52,
-      "warm": 47
+      "cold": 57,
+      "warm": 48
     },
-    "bytes": 2695,
+    "bytes": 2915,
     "scans": [],
     "calls": {
       "metadata": {
-        "cold": 1,
+        "cold": 3,
         "warm": 0
       }
     }
@@ -375,10 +375,10 @@
   },
   "community playlists": {
     "queries": {
-      "cold": 3,
-      "warm": 3
+      "cold": 8,
+      "warm": 8
     },
-    "bytes": 16,
+    "bytes": 231,
     "scans": [],
     "calls": {
       "aurral.org": {
@@ -561,10 +561,48 @@
   },
   "discover mixes and artists": {
     "queries": {
-      "cold": 142,
+      "cold": 144,
       "warm": 56
     },
     "bytes": 5849,
+    "scans": []
+  },
+  "native playlists": {
+    "queries": {
+      "cold": 7,
+      "warm": 7
+    },
+    "bytes": 3976,
+    "scans": []
+  },
+  "playlist explorer": {
+    "queries": {
+      "cold": 8,
+      "warm": 8
+    },
+    "bytes": 1319,
+    "scans": []
+  },
+  "native playlist tracks": {
+    "queries": {
+      "cold": 20,
+      "warm": 18
+    },
+    "bytes": 11803,
+    "scans": [],
+    "calls": {
+      "metadata": {
+        "cold": 1,
+        "warm": 0
+      }
+    }
+  },
+  "native playlist search": {
+    "queries": {
+      "cold": 35,
+      "warm": 35
+    },
+    "bytes": 1413,
     "scans": []
   }
 }

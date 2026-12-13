@@ -13,8 +13,8 @@ import { mapPreviewTracks } from "./deezerPreviewTracks";
 import { usePlaylistSync, type LoadedBrowsePlaylist } from "./PlaylistSync";
 import { browsePlaylistPath, playlistPath } from "../navigation/playlistPaths.ts";
 import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
-import { formatTrackTotal, playlistPlaybackDetail } from "./playlists/playlistPageUtils";
-import type { BrowseProvider } from "../../../lib/browsePlaylists.ts";
+import { formatTrackTotal } from "./playlists/playlistPageUtils";
+import { playlistSourceLabel, type BrowseProvider } from "../../../lib/browsePlaylists.ts";
 import { useSyncedPlaylistIds } from "./usePlaylistShelf";
 import { friendPath } from "../../../lib/profilePaths.ts";
 
@@ -35,24 +35,21 @@ export function CuratorLink({ curator }: { curator: string }) {
   );
 }
 
-type PlaylistSummary = Omit<BrowseShelfPlaylist, "curator" | "trackCount" | "artworkUrl"> &
-  Partial<Pick<BrowseShelfPlaylist, "curator" | "trackCount" | "artworkUrl">>;
+type PlaylistSummary = Omit<BrowseShelfPlaylist, "curator" | "trackCount" | "artworkUrl"> & {
+  curator?: string | null;
+  trackCount?: number | null;
+  artworkUrl?: string | null;
+};
 
-function playlistDetail(
-  playlist: PlaylistSummary,
-  counts: ReturnType<typeof playlistPlaybackCounts> | null,
-) {
-  const { trackCount, provider, curator } = playlist;
+function playlistDetail({ provider, curator, trackCount }: PlaylistSummary) {
+  const source = playlistSourceLabel[provider];
   if (provider === "community" && curator)
     return (
       <>
-        <CuratorLink curator={curator} />
-        {trackCount != null && " · " + formatTrackTotal(trackCount)}
+        {source} · <CuratorLink curator={curator} />
       </>
     );
-  if (counts?.full || counts?.previews) return playlistPlaybackDetail(counts);
-  if (trackCount == null) return "Playlist";
-  return provider === "mix" ? `${trackCount} in Library` : formatTrackTotal(trackCount);
+  return trackCount == null ? source : `${source} · ${formatTrackTotal(trackCount)}`;
 }
 
 function playbackCounts(playlist: LoadedBrowsePlaylist) {
@@ -64,12 +61,14 @@ export function BrowsePlaylistCard({
   syncedId,
   playbackFor,
   row,
+  count,
   detail,
 }: {
   playlist: PlaylistSummary;
   syncedId?: string;
   playbackFor: CatalogPlayback;
   row?: boolean;
+  count?: string;
   detail?: string;
 }) {
   const { provider, id, name, artworkUrl, trackCount } = playlist;
@@ -80,7 +79,15 @@ export function BrowsePlaylistCard({
     enabled: false,
     select: playbackCounts,
   });
-  const item = { kind: "playlist" as const, id, name, provider, artworkUrl };
+  const item = {
+    kind: "playlist" as const,
+    id,
+    name,
+    provider,
+    artworkUrl,
+    curator: playlist.curator,
+    trackCount,
+  };
   const favorite = useCatalogFavorite(item);
   const playable = counts ? counts.full + counts.previews > 0 : trackCount !== 0;
   const sync = syncedId
@@ -98,27 +105,30 @@ export function BrowsePlaylistCard({
         row={row}
         link={{
           to: browsePlaylistPath(provider, id),
-          state: { seed: { name, artworkUrl, trackCount } },
+          state: { seed: { name, artworkUrl, trackCount: trackCount ?? undefined } },
         }}
         name={name}
         artworkUrl={resolveAuthenticatedApiAssetUrl(artworkUrl)}
-        detail={detail ?? playlistDetail(playlist, counts)}
+        detail={detail ?? playlistDetail(playlist)}
         favorite={favorite}
         playback={playable ? playbackFor({ ...item, playFull: Boolean(counts?.full) }) : null}
         sync={canSync ? sync : undefined}
         badge={
-          syncedId && (
-            <Tooltip content="Synced to your playlists">
-              <span
-                className="playlist-card__claim"
-                role="img"
-                aria-label="Synced to your playlists"
-                tabIndex={0}
-              >
-                <RefreshCw strokeWidth={2.5} aria-hidden="true" />
-              </span>
-            </Tooltip>
-          )
+          <>
+            {count && <span className="playlist-explorer__count">{count}</span>}
+            {syncedId && (
+              <Tooltip content="Synced to your playlists">
+                <span
+                  className="playlist-card__claim"
+                  role="img"
+                  aria-label="Synced to your playlists"
+                  tabIndex={0}
+                >
+                  <RefreshCw strokeWidth={2.5} aria-hidden="true" />
+                </span>
+              </Tooltip>
+            )}
+          </>
         }
       />
       {dialog}

@@ -25,6 +25,12 @@ export const canPlayTrack = (track: PlaylistTrack) =>
 export const isPlaylistPreview = (track: { status?: PlaylistTrackStatus; isPreview?: boolean }) =>
   track.status === "saved" || track.isPreview === true;
 
+export function playlistQueue<T extends PlaylistTrack>(tracks: readonly T[], previews = false) {
+  return tracks.filter((track) => canPlayTrack(track) && isPlaylistPreview(track) === previews);
+}
+
+export const formatTrackTotal = (count: number) => `${count} ${count === 1 ? "track" : "tracks"}`;
+
 export function flowPlaybackCounts({
   total,
   done,

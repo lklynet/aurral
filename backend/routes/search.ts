@@ -68,31 +68,41 @@ export default new Hono<AppEnv>()
       );
     }
   })
-  .get("/playlists", noCache, validate("query", v.object({ q: text })), async (c) => {
-    const { q = "" } = c.req.valid("query");
-    if (!q.trim()) return c.json(missingQuery, 400);
-    try {
-      const user = c.var.user;
-      const generated = user
-        ? getMadeForYou(user).then(
-            ({ discovery, mixes }) => [...discovery, ...mixes],
-            () => [],
-          )
-        : [];
-      return c.json(
-        {
-          playlists: await searchCatalogPlaylists(q, generated),
-        },
-        200,
-      );
-    } catch (error) {
-      logger.info("search", "Playlist search failed", { reason: safeLogDiagnostic(error) });
-      return c.json(
-        { error: "Failed to search playlists", message: asAppError(error)?.message },
-        502,
-      );
-    }
-  })
+  .get(
+    "/playlists",
+    noCache,
+    validate("query", v.object({ q: text, catalog: v.optional(v.literal("aurral")) })),
+    async (c) => {
+      const { q = "", catalog } = c.req.valid("query");
+      if (!q.trim()) return c.json(missingQuery, 400);
+      try {
+        const user = c.var.user;
+        if (catalog && !user) return c.json({ error: "Unauthorized" }, 401);
+        const generated = user
+          ? getMadeForYou(user).then(
+              ({ discovery, mixes }) => [...discovery, ...mixes],
+              () => [],
+            )
+          : [];
+        return c.json(
+          {
+            playlists: await searchCatalogPlaylists(
+              q,
+              generated,
+              catalog === "aurral" ? user?.id : undefined,
+            ),
+          },
+          200,
+        );
+      } catch (error) {
+        logger.info("search", "Playlist search failed", { reason: safeLogDiagnostic(error) });
+        return c.json(
+          { error: "Failed to search playlists", message: asAppError(error)?.message },
+          502,
+        );
+      }
+    },
+  )
   .get("/link", requireAuth, noCache, validate("query", v.object({ url: text })), async (c) => {
     try {
       return c.json(await resolveStreamingLink(c.req.valid("query").url), 200);

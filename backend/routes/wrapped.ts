@@ -13,16 +13,7 @@ import {
   saveWrappedPlaylist,
 } from "../services/wrapped/reports.ts";
 
-const isTimeZone = (value: string) => {
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: value });
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-const timeZone = v.pipe(v.string(), v.maxLength(100), v.check(isTimeZone, "Unknown timezone"));
+import { timeZone } from "./shared/timeZone.ts";
 
 const requireSeason = createMiddleware<{ Variables: { season: WrappedSeason } }>(
   async (c, next) => {

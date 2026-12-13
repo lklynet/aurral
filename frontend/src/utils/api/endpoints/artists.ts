@@ -206,7 +206,7 @@ export const artistPlaylistsQueryOptions = (mbid: string, artistName: string) =>
         artistsClient[":mbid"].playlists.$get(
           {
             param: { mbid: encodeURIComponent(mbid) },
-            query: { artistName: artistName.trim() || undefined },
+            query: { artistName: artistName.trim() || undefined, catalog: "aurral" },
           },
           { init: { signal } },
         ),

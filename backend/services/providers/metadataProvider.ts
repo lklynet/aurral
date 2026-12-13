@@ -25,6 +25,11 @@ import {
   idLookupSchema,
   labelDetailSchema,
   labelSearchResponseSchema,
+  playlistIndexSchema,
+  playlistArtistsSchema,
+  publishedTracksSchema,
+  type PlaylistEdition,
+  playlistPoolSchema,
   searchAlbumItemSchema,
   searchArtistItemSchema,
   searchLabelItemSchema,
@@ -201,6 +206,8 @@ const METADATA_ENTITY_CACHE_TTL_SECONDS = 7 * 24 * 60 * 60;
 const INCOMPLETE_ALBUM_CACHE_TTL_SECONDS = 60 * 60;
 const METADATA_ENTITY_STALE_TTL_SECONDS = 30 * 24 * 60 * 60;
 const METADATA_SEARCH_CACHE_TTL_SECONDS = 24 * 60 * 60;
+const PLAYLIST_INDEX_PATH = "/v1/playlists";
+const PLAYLIST_ARTISTS_PATH = "/v1/playlist-artists/";
 const FRESH_RELEASES_PATH = "/v1/fresh-releases";
 const FRESH_RELEASES_CACHE_TTL_SECONDS = 60 * 60;
 const POOL_STATS_PATH = "/v1/pool-stats";
@@ -356,7 +363,11 @@ function getUserAgent() {
 }
 
 function isEntityMetadataPath(path: string) {
-  return /^\/v1\/(?:album|artist|genre)\/[^/]+$/.test(path);
+  return (
+    path === PLAYLIST_INDEX_PATH ||
+    path.startsWith(PLAYLIST_ARTISTS_PATH) ||
+    /^\/v1\/(?:(?:album|artist|genre|playlist-pools)\/[^/]+|playlists\/[^/]+\/[0-2])$/.test(path)
+  );
 }
 
 function isAlbumMetadataPath(path: string) {
@@ -398,6 +409,9 @@ function isRetryable(error: unknown) {
 }
 
 function getMetadataCachePolicy(path: string, value?: unknown) {
+  if (path === PLAYLIST_INDEX_PATH || path.startsWith(PLAYLIST_ARTISTS_PATH)) {
+    return { freshTtlSeconds: 60 * 60, staleTtlSeconds: 24 * 60 * 60 };
+  }
   if (isEntityMetadataPath(path)) {
     return {
       freshTtlSeconds:
@@ -1195,6 +1209,54 @@ export async function getGenreBySlug(slug: string, { signal }: MetadataRequestOp
     return toNormalizedGenre(data);
   } catch (error) {
     signal?.throwIfAborted();
+    if (isMetadataNotFoundError(error)) return null;
+    throw error;
+  }
+}
+
+export async function getPlaylistIndex({ signal }: MetadataRequestOptions = {}) {
+  try {
+    return await request(playlistIndexSchema, PLAYLIST_INDEX_PATH, {}, { signal });
+  } catch (error) {
+    if (isMetadataNotFoundError(error)) return null;
+    throw error;
+  }
+}
+
+export async function getPublishedTracks({ id, version }: PlaylistEdition) {
+  try {
+    const doc = await request(
+      publishedTracksSchema(version),
+      `${PLAYLIST_INDEX_PATH}/${encodeURIComponent(id)}/${version[0]}`,
+      { v: version },
+    );
+    return doc.tracks;
+  } catch (error) {
+    if (isMetadataNotFoundError(error)) return null;
+    throw error;
+  }
+}
+
+export async function getArtistPlaylistMembership(mbid: string) {
+  const id = mbid.toLowerCase();
+  try {
+    const doc = await request(playlistArtistsSchema, PLAYLIST_ARTISTS_PATH + id.slice(0, 2));
+    return doc.artists[id] ?? {};
+  } catch (error) {
+    if (isMetadataNotFoundError(error)) return {};
+    throw error;
+  }
+}
+
+export async function getPlaylistPool(key: string, { signal }: MetadataRequestOptions = {}) {
+  try {
+    return await request(
+      playlistPoolSchema,
+      `/v1/playlist-pools/${encodeURIComponent(key)}`,
+      {},
+      { signal },
+    );
+  } catch (error) {
     if (isMetadataNotFoundError(error)) return null;
     throw error;
   }

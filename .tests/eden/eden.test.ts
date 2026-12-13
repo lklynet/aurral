@@ -30,6 +30,12 @@ import {
 } from "../../eden/outside/deezer.ts";
 import { outsideByHost } from "../../eden/outside/index.ts";
 import { indexMusic } from "../../eden/outside/music.ts";
+import { buildPlaylistPools } from "../../eden/metadata/playlistPools.ts";
+import {
+  playlistIndexSchema,
+  publishedTracksSchema,
+  playlistPoolSchema,
+} from "../../backend/services/providers/metadataMappers.ts";
 
 const folder = mkdtempSync(path.join(tmpdir(), "aurral-eden-"));
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
@@ -98,6 +104,27 @@ test("the certificate authority issues a certificate for the host a client asks 
 });
 
 test("the outside stand-ins answer in the shapes Aurral's clients read", async () => {
+  const documents = buildPlaylistPools(music, () => null);
+  const { pools, editions, membership } = documents;
+  const index = v.parse(playlistIndexSchema, documents);
+  assert.ok(index.playlists.some(({ decade }) => decade));
+  for (const { id, version, decade } of index.playlists) {
+    const doc = v.parse(publishedTracksSchema(version), editions.get(id + "/" + version[0]));
+    for (const { artistId, year } of doc.tracks) {
+      assert.equal(membership.get(artistId.slice(0, 2))?.[artistId]?.[id], version);
+      if (decade) assert.ok(year && year >= decade && year < decade + 10);
+    }
+  }
+  for (const { key, artists } of index.genres) {
+    const pool = v.parse(playlistPoolSchema, pools.get(key));
+    assert.equal(pool.artists.length, artists);
+    assert.ok(
+      pool.artists.every(({ tracks }) =>
+        tracks.every(({ albumId }) => !catalogue.albums.get(albumId)?.secondarytypes?.length),
+      ),
+    );
+  }
+
   const artists = v.parse(
     v.object({ data: v.array(deezerArtistSchema) }),
     ask("https://api.deezer.com/search/artist?q=radiohead"),

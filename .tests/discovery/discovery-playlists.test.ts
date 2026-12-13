@@ -52,6 +52,13 @@ function stubMetadata(hosts: string[] = []) {
     if (url.hostname === "data.aurral.org" && url.pathname.startsWith("/v1/artist/")) {
       const mbid = url.pathname.slice("/v1/artist/".length);
       const artist = ARTISTS.find((entry) => entry.mbid === mbid);
+      if (mbid.startsWith("aaaa0000")) {
+        return ok({
+          id: mbid,
+          name: "Artist " + mbid,
+          topTracks: [{ recordingId: mbid, title: "Song " + mbid }],
+        });
+      }
       if (artist) {
         const albumId = ALBUM_MBID(100 + ARTISTS.indexOf(artist));
         return ok({
@@ -145,6 +152,27 @@ beforeEach(() => {
     VALUES (?, 'history:1', ?, ?, ?, 'test', 0)
   `);
   for (const artist of ARTISTS) insertPlay.run(userId, "Song", artist.name, NOW);
+});
+
+test("New to You waits for the listener’s recommendations and ignores chart picks", async () => {
+  const { dbOps } = await import("../../backend/db/helpers/index.ts");
+  stubMetadata();
+  const namespace = "user:" + userId;
+  for (const source of ["charts", "library", "local"]) {
+    const recommendations = Array.from({ length: 12 }, (_, i) => ({
+      name: "Artist " + ALBUM_MBID(i),
+      mbid: ALBUM_MBID(i),
+      sourceTypes: [i === 0 ? "charts" : source],
+    }));
+    dbOps.updateDiscoveryCache({ basedOn: [{ name: "Seed", source }], recommendations }, namespace);
+    await buildDiscoveryPlaylists(userId, NOW);
+    const tracks = getDiscoveryPlaylist(userId, "new-to-you")?.tracks;
+    if (source !== "local") assert.equal(tracks, undefined);
+    else {
+      assert.equal(tracks?.length, 11);
+      assert.ok(tracks.every((track) => track.artistMbid !== ALBUM_MBID(0)));
+    }
+  }
 });
 
 test("Deep Cuts and New Releases build from data.aurral.org with MBIDs and lazy previews", async () => {

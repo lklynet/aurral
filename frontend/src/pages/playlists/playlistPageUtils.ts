@@ -2,6 +2,7 @@ import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { queryClient, queryKeys } from "../../queryClient.ts";
 import { playlistJobsQueryOptions } from "../../utils/playlistQueryOptions.ts";
+import { formatTrackTotal } from "../../utils/trackAvailability.ts";
 import { getPlaylistRunActivity } from "./playlistRunActivity";
 import lastfmLogo from "../../../images/logos/last-fm-color.svg";
 import listenbrainzLogo from "../../../images/logos/listenbrainz-color.svg";
@@ -45,7 +46,7 @@ export const choiceMenuItem = <T extends { checked: boolean }>({ checked, ...ite
   selected: checked,
 });
 
-export const formatTrackTotal = (count: number) => `${count} ${count === 1 ? "track" : "tracks"}`;
+export { formatTrackTotal };
 
 export function playlistPlaybackDetail(
   { full, previews }: { full: number; previews: number },

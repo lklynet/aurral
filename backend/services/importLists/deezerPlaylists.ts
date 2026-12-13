@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import type { ShelfScope } from "../../../lib/browsePlaylists.ts";
 import { buildPlaylistTrackIdentity, dedupePlaylistTracks } from "../playlists/playlistTracks.ts";
 import {
   deezerErrorSchema,
@@ -427,8 +428,6 @@ async function loadSource(source: PlaylistSource) {
   }
   return refreshSource(source);
 }
-
-export type ShelfScope = "featured" | "all";
 
 export async function getEditorialShelf(scope: ShelfScope = "all") {
   const sources =

@@ -16,6 +16,8 @@ const [
   { dbOps },
   { getMetadataBaseUrl },
   { addDiscoveryFeedback },
+  { saveCatalogFavorites, removeCatalogFavorite },
+  { flowPlaylistConfig },
 ] = await setupIsolatedBackend(
   "discovery-mixes",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -28,6 +30,8 @@ const [
   () => import("../../backend/db/helpers/index.ts"),
   () => import("../../backend/services/providers/metadataProvider.ts"),
   () => import("../../backend/services/discovery/feedback.ts"),
+  () => import("../../backend/services/catalogFavorites.ts"),
+  () => import("../../backend/services/playlists/flowPlaylistConfig.ts"),
 );
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -237,6 +241,98 @@ test("Best of leads with Popular songs whatever was played, and ranks by plays w
     await bestOf(caribou),
     caribou.tracks.map((track) => track.id),
   );
+});
+
+test("Right Now needs a habit on separate local days and changes with the listener's clock", async () => {
+  const artists = ["Miles", "Bill", "Ella", "John", "Art", "Louis"];
+  const requested: string[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    requested.push(String(url));
+    return Response.json({}, { status: 404 });
+  });
+  const collection = artists.map((name, i) =>
+    addArtist(name, 4, ["Jazz"], `abc00000-0000-4000-8000-00000000000${i}`),
+  );
+  for (const { artist, tracks } of collection)
+    play(String(tracks[0]!.id), tracks[0]!.title, artist.name, 3, 1);
+  const current = async (zone: string) =>
+    (await getUserMixes(userId, NOW, zone)).find((mix) => mix.id.startsWith("time-"));
+  assert.equal(await current("America/New_York"), undefined);
+  for (const [i, { artist, tracks }] of collection.entries())
+    play(String(tracks[1]!.id), tracks[1]!.title, artist.name, 1, i + 2);
+  clearUserMixes();
+  const morning = await current("America/New_York");
+  assert.equal(morning?.id, "time-morning-jazz");
+  assert.deepEqual(new Set(morning.trackIds.map(artistOf)), new Set(artists));
+  assert.equal((await current("Asia/Tokyo"))?.id, "time-evening-jazz");
+  assert.equal(
+    (await getUserMixes(userId, NOW + 6 * 3600000, "Asia/Tokyo")).some((mix) =>
+      mix.id.startsWith("time-"),
+    ),
+    false,
+  );
+  assert.deepEqual(requested, []);
+});
+
+test("a repeated weekday habit takes priority over the general morning mix", async () => {
+  for (const [i, name] of ["Miles", "Bill", "Ella", "John", "Art", "Louis"].entries()) {
+    const { tracks } = addArtist(name, 4, ["Jazz"]);
+    play(String(tracks[0]!.id), tracks[0]!.title, name, 1, (i + 1) * 7);
+  }
+  const mixes = await getUserMixes(userId, NOW, "America/New_York");
+  assert.equal(mixes[0]?.name, "Thursday Morning Jazz");
+});
+
+test("a personal era mix needs a pattern of listening and stays inside the genre and dates", async () => {
+  const artists = ["Coltrane", "Miles Davis", "Thelonious Monk", "Bill Evans", "Mingus", "Brubeck"];
+  const jazz = artists.map((name) => addArtist(name, 4, ["Jazz"], null, "1964"));
+  addArtist("Soul", 10, ["Soul"], null, "1964");
+  addArtist("Later", 10, ["Jazz"], null, "1970");
+  addArtist("Blocked", 10, ["Jazz"], null, "1969");
+  addDiscoveryFeedback(userId, { action: "block_artist", artistName: "Blocked" });
+  const mbid = "d767b4d4-1189-47b5-8c25-7fa858f351a1";
+  addArtist("Alias", 4, ["Jazz"], mbid, "1964");
+  addDiscoveryFeedback(userId, { action: "block_artist", artistId: mbid });
+  const first = jazz[0]!.tracks[0]!;
+  play(String(first.id), first.title, artists[0]!, 20, 2);
+  const id = "era-1960-jazz";
+  assert.equal(await getUserMix(userId, id, NOW), null);
+  for (const { artist, tracks } of jazz.slice(1)) {
+    const track = tracks[0]!;
+    play(store.subsonicId("song", track.identity_key), track.title, artist.name, 2, 1);
+  }
+  clearUserMixes();
+  const mix = await getUserMix(userId, id, NOW);
+  assert.ok(mix);
+  assert.equal(mix.trackIds.length, 12);
+  assert.deepEqual(new Set(mix.trackIds.map(artistOf)), new Set(artists));
+  assert.equal(await getUserMix(userId + 1, id, NOW), null);
+
+  const later = NOW + 100 * DAY;
+  const bookmark = { kind: "playlist", provider: "mix", id, name: mix.name } as const;
+  saveCatalogFavorites(userId, [bookmark]);
+  assert.ok(!(await getUserMixes(userId, later)).some((entry) => entry.id === id));
+  const retained = await getUserMix(userId, id, later);
+  assert.ok(retained);
+  assert.equal(retained.name, mix.name);
+  assert.deepEqual(new Set(retained.trackIds.map(artistOf)), new Set(artists));
+  removeCatalogFavorite(userId, bookmark);
+  assert.equal(await getUserMix(userId, id, later), null);
+
+  flowPlaylistConfig.createStaticPlaylist({
+    ownerUserId: userId,
+    name: "My old favorites",
+    importSource: {
+      provider: "aurral-mix",
+      externalId: id,
+      syncEnabled: true,
+      syncIntervalHours: 24,
+    },
+  });
+  vi.spyOn(Date, "now").mockReturnValue(later);
+  const refreshed = await requireImportList("aurral-mix").fetch({ userId, externalId: id });
+  assert.equal(refreshed.tracks.length, 12);
+  assert.equal(await getUserMix(userId + 1, id, later), null);
 });
 
 test("Daily Mixes group the most played artists by shared genre", async () => {

@@ -9,11 +9,12 @@ import {
 import {
   addEditorialPlaylistToLibrary,
   addSyncedPlaylist,
-  findLibraryPlaylist,
   getEditorialPlaylist,
   getEditorialShelf,
 } from "./editorialPlaylists.ts";
+import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { getAurralPlaylist, importAurralPlaylist, withOwnedTracks } from "./aurralPlaylists.ts";
+import { getCatalogCover } from "./catalogPlaylists.ts";
 import { getUserMix, getUserMixes, visiblePeople, type Mix } from "./mixes.ts";
 import { browseCoverStyle, browseCoverUrl, type BrowseCover } from "./browseCovers.ts";
 import {
@@ -23,11 +24,18 @@ import {
   BROWSE_PROVIDERS,
   LISTENS_MIX_PREFIX,
   type BrowseProvider,
+  type ShelfScope,
 } from "../../../lib/browsePlaylists.ts";
-import { getDeezerArtistPlaylists, type ShelfScope } from "../importLists/deezerPlaylists.ts";
+import { getDeezerArtistPlaylists } from "../importLists/deezerPlaylists.ts";
 import type { RequestUser } from "../../middleware/requestUser.ts";
 import type { LibraryArtistsRow } from "../../db/rows.ts";
 import { communityPlaylist, communityProfile, communityShelf } from "../publicPlaylists.ts";
+import { linkedLink } from "../hubLink.ts";
+import { creditKey } from "../../../lib/publicPlaylist.ts";
+import { artistProbeKeys } from "../../../lib/artistMatch.ts";
+import { favoritePlaylistIds } from "../catalogFavorites.ts";
+import { searchKey, searchWords } from "../searchText.ts";
+import { playlistTaste } from "./playlistTaste.ts";
 import { requireImportList } from "../importLists/importPlaylist.ts";
 import type { ShareManifest } from "../../../lib/shareManifest.ts";
 import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
@@ -72,7 +80,13 @@ function mixCovers(mixes: Mix[]) {
   });
 }
 
-const discoveryCover = (playlist: { id: string; name: string; tracks: CatalogTrack[] }) => {
+const discoveryCover = (playlist: {
+  id: string;
+  name: string;
+  tracks: CatalogTrack[];
+  cover?: BrowseCover;
+}) => {
+  if (playlist.cover) return playlist.cover;
   const lead = playlist.tracks[0];
   return {
     title: playlist.name,
@@ -99,7 +113,7 @@ export async function getBrowseCover(user: RequestUser, provider: BrowseProvider
   if (provider === "community") return communityCoverOf(id);
   if (provider === "discovery") {
     const playlist = getDiscoveryPlaylist(user.id, id);
-    return playlist && discoveryCover(playlist);
+    return playlist ? discoveryCover(playlist) : getCatalogCover(user.id, id);
   }
   if (provider === "mix") {
     const mix = await getUserMix(user.id, id);
@@ -130,8 +144,8 @@ export async function getPersonPlaylists(user: RequestUser, personId: number) {
   return mixCards(found.filter((mix) => mix !== null));
 }
 
-export async function getMadeForYou(user: RequestUser) {
-  const mixes = mixCards(await getUserMixes(user.id));
+export async function getMadeForYou(user: RequestUser, timeZone?: string) {
+  const mixes = mixCards(await getUserMixes(user.id, Date.now(), timeZone));
   const discovery = getDiscoveryPlaylists(user.id).map((playlist): BrowsePlaylist<"discovery"> => ({
     provider: "discovery",
     id: playlist.id,
@@ -175,7 +189,96 @@ const communityCard = (playlist: Awaited<ReturnType<typeof communityShelf>>[numb
     trackCount: playlist.trackCount,
   }) satisfies BrowsePlaylist;
 
-export const getCommunityPlaylists = async () => (await communityShelf()).map(communityCard);
+function titleGenres(title: string) {
+  const words = searchWords(title);
+  const phrases = new Set<string>();
+  for (const [index, word] of words.entries()) {
+    let phrase = word;
+    phrases.add(phrase);
+    for (const next of words.slice(index + 1, index + 4)) {
+      phrase += next;
+      phrases.add(phrase);
+    }
+  }
+  return phrases;
+}
+
+type CommunityList = Awaited<ReturnType<typeof communityShelf>>[number];
+type Taste = ReturnType<typeof playlistTaste>;
+
+function communityAffinity(taste: Taste) {
+  const artists = new Map<number, number>();
+  for (const [key, count] of taste.artistWeights) artists.set(creditKey(key), Math.log1p(count));
+  const blocked = new Set([...taste.blocked].map(creditKey));
+  const genres = [...taste.genres]
+    .sort(([, a], [, b]) => b - a)
+    .slice(0, 20)
+    .map(([name]) => searchKey(name));
+  const blockedGenres = [...taste.tags].map(searchKey);
+  const styleMatch = (list: CommunityList) => {
+    const style = list.style;
+    const title = titleGenres(list.title);
+    if (
+      blockedGenres.some((tag) => title.has(tag)) ||
+      style?.genres.some((tag) => taste.tags.has(tag)) ||
+      style?.eras.some(({ genre }) => taste.tags.has(genre))
+    )
+      return null;
+    if (!style?.genres.length) return genres.some((genre) => title.has(genre)) ? 0.35 : 0;
+    const eraMatch = taste.eras.some(({ key, decade }) =>
+      style.eras.some((era) => era.decade === decade && era.genre === key),
+    );
+    if (eraMatch) return 3;
+    const genreWeight = style.genres.reduce(
+      (highest, genre) => Math.max(highest, taste.genres.get(genre) ?? 0),
+      0,
+    );
+    if (!genreWeight) return 0;
+    const eraOverlap = taste.eras.some(({ decade }) => style.decades.includes(decade));
+    return 1 + (eraOverlap ? 0.25 : 0) + Math.min(1, Math.log1p(genreWeight) / 4);
+  };
+  return (list: CommunityList) => {
+    const names = list.artists ?? (list.artist ? [list.artist] : []);
+    const keys =
+      list.artistKeys ?? names.flatMap((name) => artistProbeKeys({ name }).map(creditKey));
+    if (keys.some((key) => blocked.has(key))) return null;
+    const style = styleMatch(list);
+    if (style === null) return null;
+    const matches = keys.reduce((sum, key) => sum + (artists.get(key) ?? 0), 0);
+    const count = list.artistCount ?? names.length;
+    const breadth = Math.sqrt(Math.max(1, count / 30));
+    const variety = 1 + Math.min(count, 8) / 40;
+    return (style + Math.min(4, matches / breadth)) * variety;
+  };
+}
+
+export async function getCommunityPlaylists(userId?: number) {
+  const shelf = await communityShelf();
+  const playlists = shelf.map(communityCard);
+  if (!userId) return { playlists };
+  if (!shelf.length) return { playlists, recommended: [] };
+  const taste = playlistTaste(userId);
+  const mine = linkedLink(userId)?.handle;
+  const favorites = favoritePlaylistIds(userId, "community");
+  const affinity = communityAffinity(taste);
+  const ranked = shelf
+    .flatMap((list) => {
+      if (list.handle === mine || favorites.has(list.id) || list.trackCount < 5) return [];
+      const score = affinity(list);
+      return score === null ? [] : [{ id: list.id, handle: list.handle, score }];
+    })
+    .sort((a, b) => b.score - a.score);
+  const creators = new Set<string>();
+  const recommended = [];
+  for (const { id, handle, score } of ranked) {
+    if (creators.has(handle)) continue;
+    if (score === 0 && (recommended.length || taste.artistWeights.size || taste.genres.size)) break;
+    creators.add(handle);
+    recommended.push(id);
+    if (recommended.length === 4) break;
+  }
+  return { playlists, recommended };
+}
 
 export async function getCommunityProfile(user: RequestUser, handle: string) {
   const here = visiblePeople(user.id).find((person) => person.handle === handle);
@@ -215,8 +318,11 @@ export async function getBrowsePlaylist(user: RequestUser, provider: BrowseProvi
       tracks: withOwnedTracks(
         manifest.tracks.map((track) => ({
           artistName: track.artistName,
+          artistMbid: track.artistMbid,
           trackName: track.title,
+          trackMbid: track.trackMbid,
           albumName: track.albumTitle,
+          albumMbid: track.albumMbid,
           durationMs: track.durationMs,
           preview_url: deezerPreviewSearchPath(track.artistName, track.title, track.durationMs),
           artworkUrl: track.albumMbid ? releaseGroupCoverImageUrl(track.albumMbid) : null,
@@ -224,7 +330,8 @@ export async function getBrowsePlaylist(user: RequestUser, provider: BrowseProvi
         })),
       ),
       libraryPlaylistId:
-        findLibraryPlaylist(user.id, id, BROWSE_IMPORT_PROVIDERS[provider])?.id || null,
+        flowPlaylistConfig.findSyncedPlaylist(user.id, BROWSE_IMPORT_PROVIDERS[provider], id)?.id ??
+        null,
     };
   }
   const playlist = await getAurralPlaylist(provider, user.id, id);
@@ -239,7 +346,8 @@ export async function getBrowsePlaylist(user: RequestUser, provider: BrowseProvi
     artworkUrl: cover ? browseCoverUrl(provider, playlist.id, cover) : null,
     tracks: playlist.tracks,
     libraryPlaylistId:
-      findLibraryPlaylist(user.id, id, BROWSE_IMPORT_PROVIDERS[provider])?.id || null,
+      flowPlaylistConfig.findSyncedPlaylist(user.id, BROWSE_IMPORT_PROVIDERS[provider], id)?.id ??
+      null,
   };
 }
 

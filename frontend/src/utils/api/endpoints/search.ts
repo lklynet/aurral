@@ -64,7 +64,7 @@ export const playlistSearchQuery = (query: string) =>
     queryFn: ({ signal }) =>
       parseResponse(
         searchClient.playlists.$get(
-          { query: { q: query } },
+          { query: { q: query, catalog: "aurral" } },
           { fetch: searchFetch, init: { signal } },
         ),
       ),

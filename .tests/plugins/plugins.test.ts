@@ -722,6 +722,40 @@ test("an import list previews links on its hosts and refuses others", async () =
   assert.equal((await preview("http://glasscoast.bandcamp.com/album/lowlands")).status, 400);
 });
 
+test("a canonical Deezer link reuses the owner's original sync across providers", async () => {
+  await install(
+    "deezer",
+    { importList: { label: "Deezer", hosts: ["deezer.com"] } },
+    `export default { importList: { fetch: ({ url }) => ({
+      name: "Hits", canonicalUrl: url.includes("/bad") ? "https://unrelated.com/" : "https://www.deezer.com/playlist/123",
+      tracks: [{ artist: "Example", title: "Hit" }],
+    }) } };`,
+  );
+  await turnOn("deezer");
+  const existing = flowPlaylistConfig.createStaticPlaylist({
+    ownerUserId: owner.id,
+    name: "Favorites",
+    importSource: {
+      provider: "deezer-playlist",
+      externalId: "123",
+      syncEnabled: true,
+      syncIntervalHours: 12,
+    },
+  });
+  const submit = (externalId: string) =>
+    routes(owner).request(
+      "/playlists/import",
+      json("POST", { name: "Hits", provider: "plugin:deezer", externalId }),
+    );
+  const response = await submit("https://link.deezer.com/s/demo");
+  assert.deepEqual(await response.json(), {
+    success: true,
+    alreadyAdded: true,
+    playlistId: existing.id,
+  });
+  assert.equal((await submit("https://www.deezer.com/bad")).status, 502);
+});
+
 test("an import list that never changes imports once, whatever sync the request asks for", async () => {
   await install(
     "trip",

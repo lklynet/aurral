@@ -2,6 +2,10 @@ import * as v from "valibot";
 import { test, beforeEach, afterAll, afterEach, vi, type TestContext } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { testUser } from "../helpers/userFixtures.ts";
+import { jazzPool, poolIndex, sixties, version } from "../helpers/playlistPools.ts";
+import { creditKey } from "../../lib/publicPlaylist.ts";
+import { artistProbeKeys } from "../../lib/artistMatch.ts";
+import { withCommunityPicks } from "../../lib/browsePlaylists.ts";
 import { localDownloadWorker } from "../download/fixtures.ts";
 
 import {
@@ -33,7 +37,18 @@ const [
   flowTemplatesModule,
   { FlowTrackSource },
   libraryStore,
-  { getArtistPlaylists, getBrowsePlaylist },
+  {
+    getArtistPlaylists,
+    getBrowsePlaylist,
+    getBrowseCover,
+    getCommunityPlaylists,
+    saveBrowsePlaylist,
+  },
+  { getArtistEditions, getCatalogShelf },
+  { clearMetadataProviderCaches, getMetadataBaseUrl },
+  { resetCommunityShelf },
+  { blockTag },
+  { addDiscoveryFeedback },
 ] = await setupIsolatedBackend(
   "editorial-playlists",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -49,6 +64,11 @@ const [
   () => import("../../backend/services/flows/flowTrackSource.ts"),
   () => import("../../backend/services/libraryMediaStore.ts"),
   () => import("../../backend/services/discovery/browsePlaylists.ts"),
+  () => import("../../backend/services/discovery/catalogPlaylists.ts"),
+  () => import("../../backend/services/providers/metadataProvider.ts"),
+  () => import("../../backend/services/publicPlaylists.ts"),
+  () => import("../../backend/services/discovery/blockedTags.ts"),
+  () => import("../../backend/services/discovery/feedback.ts"),
 );
 
 const { flowPlaylistConfig, invalidateFlowPlaylistConfigCache } = playlistConfigModule;
@@ -86,11 +106,11 @@ const deezerTrack = (title: string, artist: string, album = "Album") => ({
   preview: `https://cdnt-preview.dzcdn.net/${encodeURIComponent(title)}.mp3`,
 });
 
-type DeezerRoute = { status?: number; body: unknown };
+type PlaylistRoute = { status?: number; body: unknown };
 
-function stubDeezer(
+function stubPlaylistSources(
   t: TestContext,
-  routes: Record<string, DeezerRoute | ((url: URL) => DeezerRoute)>,
+  routes: Record<string, PlaylistRoute | ((url: URL) => PlaylistRoute)>,
 ) {
   const requests: string[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
@@ -161,9 +181,375 @@ afterAll(async () => {
   await cleanupIsolatedState(isolatedState);
 });
 
+test("native browsing, covers, opening and saving share one index and one published edition", async (t) => {
+  clearMetadataProviderCaches();
+  t.onTestFinished(clearMetadataProviderCaches);
+  dbOps.updateDiscoveryCache(
+    { basedOn: [{ name: "Davis", source: "local" }], topGenres: ["Jazz"] },
+    "user:7",
+  );
+  t.onTestFinished(() => dbOps.invalidateDiscoveryCache("user:7"));
+  const requests = stubPlaylistSources(t, {
+    "/v1/playlists": { body: poolIndex },
+    "/v1/playlists/1960s-jazz/0": { body: sixties },
+  });
+  vi.spyOn(downloadWorker, "start").mockImplementation(async () => {});
+  const payloads = captureEnqueues();
+  const shelf = await getCatalogShelf(7);
+  assert.match(shelf.forYou[0]!.name, /Jazz/);
+  assert.ok(shelf.categories.every(({ playlists }) => playlists.length === 1));
+  const category = await getCatalogShelf(7, "all", "genre-jazz");
+  const jazz = category.categories.find(({ id }) => id === "genre-jazz");
+  assert.ok(jazz?.playlists.some(({ id }) => id === "essentials-bebop"));
+  const id = "1960s-jazz";
+  const card = jazz?.playlists.find((entry) => entry.id === id);
+  assert.ok(card);
+  assert.equal((await getBrowseCover(OWNER, "discovery", id))?.title, card.name);
+  await assert.rejects(getBrowsePlaylist(OWNER, "discovery", "1980s-jazz"), { statusCode: 404 });
+  assert.deepEqual(requests, ["/v1/playlists"]);
+  const [first, second] = await Promise.all([
+    getBrowsePlaylist(OWNER, "discovery", id),
+    getBrowsePlaylist(OWNER, "discovery", id),
+  ]);
+  assert.equal(first.artworkUrl, card.artworkUrl);
+  assert.deepEqual(first, second);
+  assert.equal(first.tracks.length, 30);
+  assert.deepEqual(
+    first.tracks.map((track) => track.artistName),
+    sixties.tracks.map((track) => track.artistName),
+  );
+  assert.equal(new Set(first.tracks.map((track) => track.artistName)).size, 30);
+  assert.ok(first.tracks.every((track) => track.albumName === "Sixties"));
+  assert.deepEqual(flowPlaylistConfig.getStaticPlaylistsOwnedByUser(7), []);
+  const added = await saveBrowsePlaylist(OWNER, "discovery", id);
+  await processPlaylistOperation(v.parse(playlistOperationSchema, payloads[0]));
+  const saved = flowPlaylistConfig.getStaticPlaylist(added.playlistId);
+  assert.equal(saved?.importSource?.provider, "aurral-discovery");
+  assert.equal(saved?.importSource?.externalId, id);
+  assert.equal(saved?.importSource?.artworkUrl, card.artworkUrl);
+  assert.deepEqual(
+    saved?.tracks.map((track) => track.trackName),
+    first.tracks.map((track) => track.trackName),
+  );
+  assert.ok(saved?.tracks.every((track) => track.trackMbid && track.albumMbid && track.artistMbid));
+  addDiscoveryFeedback(7, { action: "block_artist", artistName: first.tracks[0]!.artistName });
+  const changed = await getBrowsePlaylist(OWNER, "discovery", id);
+  assert.ok(changed.tracks.every((track) => track.artistName !== first.tracks[0]!.artistName));
+  blockTag(7, "Jazz");
+  const skipped = await syncStaticPlaylistImport({
+    playlistId: added.playlistId,
+    user: OWNER,
+    force: true,
+  });
+  assert.equal(skipped.reason, "source-empty");
+  assert.equal(flowPlaylistConfig.getStaticPlaylist(added.playlistId)?.tracks.length, 30);
+  assert.deepEqual(requests, ["/v1/playlists", `/v1/playlists/1960s-jazz/0?v=${version}`]);
+});
+
+test("artist pages use current credits without opening every playlist or guessing from tags", async (t) => {
+  clearMetadataProviderCaches();
+  t.onTestFinished(clearMetadataProviderCaches);
+  const artist = jazzPool.artists[50]!;
+  const requests = stubPlaylistSources(t, {
+    [`/v1/artist/${artist.id}`]: { body: { ...artist, topTracks: artist.tracks } },
+    "/v1/playlists": { body: poolIndex },
+    "/v1/playlist-artists/ab": {
+      body: {
+        artists: {
+          [artist.id]: {
+            "1960s-jazz": version,
+            "1970s-jazz": "11111111111111111",
+            retired: version,
+          },
+        },
+      },
+    },
+  });
+  const shelf = await getArtistEditions(7, artist.id);
+  assert.deepEqual(
+    shelf.map(({ id }) => id),
+    [`artist-${artist.id}`, "1960s-jazz"],
+  );
+  assert.deepEqual(await getArtistEditions(7, artist.id), shelf);
+  addDiscoveryFeedback(7, { action: "block_artist", artistId: artist.id });
+  assert.deepEqual(await getArtistEditions(7, artist.id), []);
+  assert.deepEqual(requests, [
+    `/v1/artist/${artist.id}`,
+    "/v1/playlist-artists/ab",
+    "/v1/playlists",
+  ]);
+});
+
+test("Discover promotes timely picks while archived years and themed lists stay browsable", async (t) => {
+  clearMetadataProviderCaches();
+  t.onTestFinished(clearMetadataProviderCaches);
+  const base = { version, genres: ["jazz"], image: null };
+  const genres = Array.from({ length: 80 }, (_, i) => ({
+    key: "style-" + i,
+    name: "Style " + i,
+    artists: 80,
+    related: [],
+  }));
+  const extras = [
+    ...genres.map(({ key, name }) => ({
+      ...base,
+      kind: "essentials",
+      id: "essentials-" + key,
+      name,
+      genres: [key],
+    })),
+    ...["fresh", "now", "rising"].map((kind) => ({
+      ...base,
+      kind,
+      id: "chart-" + kind,
+      name: kind,
+      genres: [],
+    })),
+    { ...base, kind: "fresh", id: "fresh-jazz", name: "Fresh Jazz" },
+    { ...base, kind: "year", id: "best-2002", year: 2002, genres: [], name: "Best of 2002" },
+    { ...base, kind: "seasonal", id: "season-summer-jazz", name: "Jazz Summer Days" },
+    {
+      ...base,
+      kind: "seasonal",
+      id: "season-christmas-jazz",
+      name: "Christmas Jazz",
+      spotlight: true,
+    },
+    {
+      ...base,
+      kind: "blend",
+      id: "blend-test",
+      genres: ["jazz", "bebop", "rock"],
+      name: "In the Blue",
+    },
+  ];
+  stubPlaylistSources(t, {
+    "/v1/playlists": {
+      body: {
+        genres: [...poolIndex.genres, ...genres],
+        playlists: [...poolIndex.playlists, ...extras],
+      },
+    },
+  });
+  const home = (await getCatalogShelf(7, "featured")).forYou.map(({ id }) => id);
+  assert.equal(home.length, new Set(home).size);
+  assert.ok(home.includes("season-christmas-jazz"));
+  assert.ok(home.includes("fresh-jazz"));
+  assert.ok(!home.includes("season-summer-jazz"));
+  assert.ok(!home.includes("best-2002"));
+  const full = (await getCatalogShelf(7, "featured", "for-you")).forYou.map(({ id }) => id);
+  assert.deepEqual(full.slice(0, home.length), home);
+  assert.equal(full.length, 60);
+  assert.equal(new Set(full).size, 60);
+  for (const id of ["chart-fresh", "chart-now", "chart-rising"]) assert.ok(full.includes(id), id);
+  assert.ok(full.filter((id) => id.endsWith("-jazz")).length >= 3);
+  const archived = await getCatalogShelf(7, "all", "decade-2000s");
+  assert.ok(archived.categories[0]?.playlists.some(({ id }) => id === "best-2002"));
+  blockTag(7, "Rock");
+  const jazz = await getCatalogShelf(7, "all", "genre-jazz");
+  const ids = jazz.categories[0]!.playlists.map(({ id }) => id);
+  assert.ok(ids.includes("season-summer-jazz"));
+  assert.ok(!ids.includes("blend-test"));
+});
+
+test("a stale or incomplete edition cannot become the source of a saved playlist", async (t) => {
+  clearMetadataProviderCaches();
+  t.onTestFinished(clearMetadataProviderCaches);
+  const editions = [
+    { ...sixties, version: "1123456789abcdef0" },
+    { ...sixties, tracks: sixties.tracks.slice(1) },
+    sixties,
+  ];
+  stubPlaylistSources(t, {
+    "/v1/playlists": { body: poolIndex },
+    "/v1/playlists/1960s-jazz/0": () => ({ body: editions.shift() }),
+  });
+  const open = () => getBrowsePlaylist(OWNER, "discovery", "1960s-jazz");
+  await assert.rejects(open);
+  await assert.rejects(open);
+  assert.equal((await open()).tracks.length, 30);
+});
+
+test("More Like draws related artists from one pool for a listener who plays the seed", async (t) => {
+  clearMetadataProviderCaches();
+  t.onTestFinished(clearMetadataProviderCaches);
+  const seed = jazzPool.artists[0]!;
+  const related = jazzPool.artists[76]!;
+  const requests = stubPlaylistSources(t, {
+    "/v1/playlists": { body: poolIndex },
+    "/v1/playlist-pools/jazz": { body: jazzPool },
+  });
+  const now = Date.now();
+  await dbOps.setMetadataResponseAsync(`${getMetadataBaseUrl()}/v1/artist/${seed.id}:{}`, {
+    value: {
+      id: seed.id,
+      name: seed.name,
+      genres: ["Jazz"],
+      similar: [{ id: related.id, name: related.name, score: 1 }],
+    },
+    freshUntil: now + 86400000,
+    staleUntil: now + 172800000,
+  });
+  db.prepare("INSERT INTO users (id, username, password_hash) VALUES (7,'listener','x')").run();
+  const artist = libraryStore.upsertLibraryArtist({
+    identityKey: seed.id,
+    name: seed.name,
+    mbid: seed.id,
+    metadata: { genres: ["Jazz"] },
+  });
+  const record = libraryStore.upsertLibraryAlbum({
+    identityKey: "jazz",
+    artistId: artist.id,
+    title: "LP",
+  });
+  const insert = db.prepare(
+    "INSERT INTO play_events(user_id, track_id, artist, artist_mbid, title, album_key, played_at, source, created_at) VALUES(7,'1',?,?,?,?,?,'test',0)",
+  );
+  for (const track of seed.tracks)
+    insert.run(seed.name, seed.id, track.title, record.identity_key, now);
+  const id = `more-like-${seed.id}`;
+  assert.ok((await getCatalogShelf(7)).forYou.some((entry) => entry.id === id));
+  assert.ok(!(await getCatalogShelf(8)).forYou.some((entry) => entry.id === id));
+  assert.deepEqual(requests, ["/v1/playlists"]);
+  const playlist = await getBrowsePlaylist(OWNER, "discovery", id);
+  assert.ok(playlist.tracks.slice(0, 2).some((track) => track.artistName === related.name));
+  assert.ok(playlist.tracks.every((track) => track.artistName !== seed.name));
+  assert.deepEqual(requests, ["/v1/playlists", "/v1/playlist-pools/jazz"]);
+  addDiscoveryFeedback(7, { action: "block_artist", artistId: seed.id });
+  await assert.rejects(getBrowsePlaylist(OWNER, "discovery", id), { statusCode: 404 });
+});
+
+test("a delisted edition behaves like a missing playlist even when the index still lists it", async (t) => {
+  clearMetadataProviderCaches();
+  t.onTestFinished(clearMetadataProviderCaches);
+  const requests = stubPlaylistSources(t, {
+    "/v1/playlists": { body: poolIndex },
+    "/v1/playlists/essentials-bebop/0": { status: 404, body: {} },
+  });
+  await assert.rejects(getBrowsePlaylist(OWNER, "discovery", "essentials-bebop"), {
+    statusCode: 404,
+    code: "PLAYLIST_NOT_FOUND",
+  });
+  assert.deepEqual(requests, ["/v1/playlists", `/v1/playlists/essentials-bebop/0?v=${version}`]);
+});
+
+test("public recommendations use the listener's artists, keep credits and vary creators", async (t) => {
+  resetCommunityShelf();
+  t.onTestFinished(resetCommunityShelf);
+  const lists = [
+    { id: "new", handle: "lee", artists: ["Unrelated"] },
+    { id: "old", handle: "rob", artists: ["Band", "Davis"] },
+    { id: "repeat", handle: "rob", artists: ["Davis"] },
+    { id: "legacy", handle: "liv", artist: "Davis" },
+    { id: "title", handle: "will", title: "Hip-Hop Essentials", artist: "New band" },
+    { id: "partial", handle: "pete", title: "Trap Classics", artist: "New band" },
+  ];
+  stubPlaylistSources(t, {
+    "/v1/playlists": {
+      body: {
+        playlists: lists.map((list) => ({
+          title: "Evening",
+          trackCount: 20,
+          publishedAt: 1,
+          ...list,
+        })),
+      },
+    },
+  });
+  db.prepare("INSERT INTO users (id, username, password_hash) VALUES (7,'listener','x')").run();
+  db.prepare(
+    "INSERT INTO play_events (user_id, track_id, artist, title, played_at, source, created_at) VALUES (7,'1','Davis','Blue',?,'test',0)",
+  ).run(Date.now());
+  const { playlists, recommended } = await getCommunityPlaylists(7);
+  assert.deepEqual(recommended, ["old", "legacy"]);
+  const mixed = withCommunityPicks(["a", "b", "c"], playlists, recommended ?? []);
+  assert.deepEqual(
+    mixed.map((item) => (typeof item === "string" ? item : item.curator)),
+    ["a", "b", "@rob", "c", "@liv"],
+  );
+  assert.deepEqual((await getCommunityPlaylists(8)).recommended, ["new"]);
+  t.onTestFinished(() => dbOps.invalidateDiscoveryCache("user:8"));
+  for (const source of ["charts", "library"]) {
+    dbOps.updateDiscoveryCache(
+      { basedOn: [{ name: "Davis", source }], topGenres: ["Hip Hop"] },
+      "user:8",
+    );
+    assert.deepEqual((await getCommunityPlaylists(8)).recommended, ["new"]);
+  }
+  dbOps.updateDiscoveryCache(
+    { basedOn: [{ name: "Nas", source: "favorites" }], topGenres: ["Hip Hop", "Rap"] },
+    "user:8",
+  );
+  assert.deepEqual((await getCommunityPlaylists(8)).recommended, ["title"]);
+});
+
+test("Community recognizes a matching era and late credits without sending the listener's history", async (t) => {
+  resetCommunityShelf();
+  t.onTestFinished(resetCommunityShelf);
+  const jazz = { genres: ["jazz"], decades: [1960], eras: [{ genre: "jazz", decade: 1960 }] };
+  const keys = (name: string, id?: string) => artistProbeKeys({ name, id }).map(creditKey);
+  const candidates = [
+    {
+      id: "familiar",
+      artistKeys: keys("Alias", jazzPool.artists[1]!.id),
+      artistCount: 10,
+      artists: ["Another"],
+    },
+    { id: "namesake", artistKeys: keys("Player 1", jazzPool.artists[45]!.id) },
+    { id: "genre", style: { ...jazz, decades: [1990], eras: [{ genre: "jazz", decade: 1990 }] } },
+    { id: "era", style: { ...jazz, eras: [...jazz.eras, { genre: "folk", decade: 1990 }] } },
+    { id: "blocked", style: jazz, artistKeys: [...keys("Player 2"), ...keys("Excluded")] },
+    {
+      id: "different",
+      style: { genres: ["reggae"], decades: [1960], eras: [] },
+      title: "Jazz in the title",
+    },
+  ];
+  const requests = stubPlaylistSources(t, {
+    "/v1/playlists": {
+      body: {
+        playlists: candidates.map((item) => ({
+          title: "Saturday",
+          handle: item.id,
+          trackCount: 30,
+          publishedAt: 1,
+          ...item,
+        })),
+      },
+    },
+  });
+  db.prepare("INSERT INTO users (id, username, password_hash) VALUES (7,'listener','x')").run();
+  const play = db.prepare(
+    "INSERT INTO play_events(user_id, track_id, artist, title, album_key, played_at, source, created_at) VALUES(7,'1',?,?,?,?,'test',0)",
+  );
+  for (let i = 0; i < 5; i++) {
+    const name = "Player " + i;
+    const artist = libraryStore.upsertLibraryArtist({
+      identityKey: name,
+      name,
+      mbid: jazzPool.artists[i]!.id,
+      metadata: { genres: ["Jazz"] },
+    });
+    const album = libraryStore.upsertLibraryAlbum({
+      identityKey: name,
+      artistId: artist.id,
+      title: "LP",
+      releaseDate: "1965-03",
+    });
+    play.run(name, "Song", album.identity_key, Date.now());
+  }
+  addDiscoveryFeedback(7, { action: "block_artist", artistName: "Excluded" });
+  assert.deepEqual((await getCommunityPlaylists(7)).recommended, ["era", "genre", "familiar"]);
+  blockTag(7, "Folk");
+  assert.deepEqual((await getCommunityPlaylists(7)).recommended, ["genre", "familiar"]);
+  blockTag(7, "Jazz");
+  assert.deepEqual((await getCommunityPlaylists(7)).recommended, ["familiar"]);
+  assert.deepEqual(requests, ["/v1/playlists"]);
+});
+
 test("adding a Deezer playlist creates one synced library playlist with its tracks", async (t: import("vite-plus/test").TestContext) => {
   vi.spyOn(downloadWorker, "start").mockImplementation(async () => {});
-  stubDeezer(
+  stubPlaylistSources(
     t,
     rockEssentials([
       deezerTrack("Back In Black", "AC/DC"),
@@ -206,7 +592,7 @@ test("adding a Deezer playlist creates one synced library playlist with its trac
 
 test("a Deezer playlist skips a track Aurral can't read and still pages by what Deezer sent", async (t) => {
   const routes = rockEssentials([]);
-  const requests = stubDeezer(t, {
+  const requests = stubPlaylistSources(t, {
     ...routes,
     "/playlist/1306931615/tracks": (url) =>
       url.searchParams.get("index") === "0"
@@ -237,7 +623,7 @@ test("a Deezer playlist skips a track Aurral can't read and still pages by what 
 });
 
 test("a Deezer playlist keeps tracks whose album has no cover", async (t) => {
-  stubDeezer(t, {
+  stubPlaylistSources(t, {
     ...rockEssentials([]),
     "/playlist/1306931615": {
       body: { id: 1306931615, title: "Rock Essentials", picture_xl: null, picture_big: null },
@@ -263,10 +649,27 @@ test("a Deezer playlist keeps tracks whose album has no cover", async (t) => {
 });
 
 test("songs already in the Library play in full and the rest stay previews", async (t) => {
-  stubDeezer(
-    t,
-    rockEssentials([deezerTrack("Owned Song", "Owned Band"), deezerTrack("New Song", "Someone")]),
-  );
+  const recording = "da41a13a-6736-40a7-a94b-e4e97014cd24";
+  resetCommunityShelf();
+  t.onTestFinished(resetCommunityShelf);
+  stubPlaylistSources(t, {
+    ...rockEssentials([
+      deezerTrack("Owned Song", "Owned Band"),
+      deezerTrack("New Song", "Someone"),
+    ]),
+    "/v1/playlists": { body: { playlists: [] } },
+    "/v1/playlists/public": {
+      body: {
+        id: "public",
+        handle: "lee",
+        manifest: {
+          kind: "playlist",
+          title: "Live",
+          tracks: [{ artistName: "Owned Band", title: "Earlier title", trackMbid: recording }],
+        },
+      },
+    },
+  });
   const artist = libraryStore.upsertLibraryArtist({
     identityKey: "artist:owned",
     name: "Owned Band",
@@ -278,6 +681,7 @@ test("songs already in the Library play in full and the rest stay previews", asy
   });
   const track = libraryStore.upsertLibraryTrack({
     identityKey: "track:owned",
+    mbid: recording,
     title: "Owned Song",
     artistName: "Owned Band",
   });
@@ -300,10 +704,12 @@ test("songs already in the Library play in full and the rest stay previews", asy
     ],
   );
   assert.match(tracks[0]?.owned?.streamPath ?? "", /^\/library\/stream\//);
+  const publicList = await getBrowsePlaylist(OWNER, "community", "public");
+  assert.equal(publicList.tracks[0]?.owned?.libraryTrackId, track.id);
 });
 
 test("adding the same Deezer playlist twice at once queues it only once", async (t: import("vite-plus/test").TestContext) => {
-  stubDeezer(t, rockEssentials([deezerTrack("Paranoid", "Black Sabbath")]));
+  stubPlaylistSources(t, rockEssentials([deezerTrack("Paranoid", "Black Sabbath")]));
   const payloads = captureEnqueues();
 
   const [first, second] = await Promise.all([
@@ -328,7 +734,7 @@ test("duplicate Deezer tracks keep the preview and artwork of the first entry", 
     preview: "https://p/later.mp3",
     album: { id: 2, title: "Paranoid", cover_medium: "https://c/later.jpg" },
   };
-  stubDeezer(t, rockEssentials([first, later]));
+  stubPlaylistSources(t, rockEssentials([first, later]));
 
   const { tracks } = await getEditorialPlaylist(OWNER, "1306931615");
 
@@ -341,7 +747,7 @@ test("duplicate Deezer tracks keep the preview and artwork of the first entry", 
 
 test("a Deezer playlist whose name is taken gets a distinct library name", async (t: import("vite-plus/test").TestContext) => {
   vi.spyOn(downloadWorker, "start").mockImplementation(async () => {});
-  stubDeezer(t, rockEssentials([deezerTrack("Paranoid", "Black Sabbath")]));
+  stubPlaylistSources(t, rockEssentials([deezerTrack("Paranoid", "Black Sabbath")]));
   const payloads = captureEnqueues();
   flowPlaylistConfig.createStaticPlaylist({ name: "rock essentials", ownerUserId: 7 });
 
@@ -355,7 +761,7 @@ test("a Deezer playlist whose name is taken gets a distinct library name", async
 });
 
 test("adding fails without creating anything when Deezer is unavailable", async (t: import("vite-plus/test").TestContext) => {
-  stubDeezer(t, { "/playlist/1306931615": { status: 503, body: {} } });
+  stubPlaylistSources(t, { "/playlist/1306931615": { status: 503, body: {} } });
   const payloads = captureEnqueues();
 
   await assert.rejects(addEditorialPlaylistToLibrary(OWNER, "1306931615"), { statusCode: 502 });
@@ -367,7 +773,7 @@ test("adding fails without creating anything when Deezer is unavailable", async 
 test("syncing a Deezer library playlist follows the editor's changes", async (t: import("vite-plus/test").TestContext) => {
   vi.spyOn(downloadWorker, "start").mockImplementation(async () => {});
   const catalogue = rockEssentials([deezerTrack("Thunderstruck", "AC/DC")]);
-  stubDeezer(t, catalogue);
+  stubPlaylistSources(t, catalogue);
   const playlist = flowPlaylistConfig.createStaticPlaylist({
     name: "Rock Essentials",
     ownerUserId: 7,
@@ -408,7 +814,7 @@ test("syncing a Deezer library playlist follows the editor's changes", async (t:
 
 test("the shelf keeps categories that loaded, lists each playlist once, and drops thin ones", async (t: import("vite-plus/test").TestContext) => {
   const moods = "Rudy - Deezer Moods Editor";
-  const requests = stubDeezer(t, {
+  const requests = stubPlaylistSources(t, {
     "/chart/0/playlists": {
       body: {
         data: [summary(1, "80s Hits"), summary(2, "Today's Hits"), summary(4, "Viral Hits")],
@@ -491,7 +897,7 @@ test("For you matches Deezer editor playlists to the user's top genres and tags"
   });
   t.onTestFinished(() => synchronizeDiscoveryCacheFromWorker({ topGenres: [], topTags: [] }));
   const searches: (string | null)[] = [];
-  stubDeezer(t, {
+  stubPlaylistSources(t, {
     "/search/playlist": (url: URL) => {
       const query = url.searchParams.get("q");
       searches.push(query);
@@ -532,7 +938,7 @@ test("For you matches Deezer editor playlists to the user's top genres and tags"
 });
 
 test("an artist's playlists put the artist's own first, then Deezer editors, then everyone else", async (t: import("vite-plus/test").TestContext) => {
-  const requests = stubDeezer(t, {
+  const requests = stubPlaylistSources(t, {
     "/artist/399/playlists": {
       body: {
         data: [

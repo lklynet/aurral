@@ -1,75 +1,22 @@
 import { useEffect, useRef } from "react";
+import { DiscoverMixes } from "./DiscoverMixes";
 import { useCatalogColumns } from "../hooks/useCatalogColumns";
-import { useQuery } from "@tanstack/react-query";
-import { BrowsePlaylistCard } from "./DiscoverPlaylistSection";
-import { useSyncedPlaylistIds } from "./usePlaylistShelf";
 import { DotLoader } from "../components/DotLoader";
 import RouteLink from "../components/RouteLink";
 import { SkeletonMusicCard, SkeletonStatus } from "../components/Skeletons";
 import StatePanel from "../components/StatePanel";
-import { useAuth } from "../contexts/AuthContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { discoverPath } from "../navigation/discoverRoute";
 import { useSearchParams } from "react-router";
 import { useArtistTint } from "../hooks/useCollectionTint";
 import { useExploreArtists, matchesGenre } from "./useExploreArtists";
 import { RecentlyAdded, PlaylistsForYou, NewReleases, ShowsNearYou } from "./DiscoverHomeRails";
-import { madeForYouQueryOptions } from "../queryOptions";
 import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core";
 import { discoverGenres } from "../utils/discoverUtils";
 import { ArtistCard } from "../components/ArtistCard";
 import { useDiscoveryRecommendations } from "./useDiscoveryRecommendations";
 import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
 import "./DiscoverPage.css";
-
-const MIX_DESCRIPTIONS = new Map([
-  ["on-repeat", "Monthly favorites"],
-  ["rewind", "Earlier this year"],
-  ["rediscover", "Old favorites"],
-  ["unplayed", "Unheard tracks"],
-]);
-
-const MIX_ORDER = [...MIX_DESCRIPTIONS.keys()];
-
-function DiscoverMixes() {
-  const { user } = useAuth();
-  const { data, isError, refetch, isFetching } = useQuery(madeForYouQueryOptions(user?.id));
-  const playbackFor = useCatalogPlayback();
-  const syncedId = useSyncedPlaylistIds();
-  const mixes = data?.mixes.filter((mix) => mix.trackCount > 0) ?? [];
-  const priority = (id: string) =>
-    MIX_ORDER.includes(id) ? MIX_ORDER.indexOf(id) : MIX_ORDER.length;
-  const picks = mixes.sort((a, b) => priority(a.id) - priority(b.id)).slice(0, 4);
-
-  if (!picks.length) {
-    return isError ? (
-      <StatePanel
-        role="alert"
-        title="Couldn’t load your mixes"
-        onRetry={() => refetch()}
-        retrying={isFetching}
-      />
-    ) : null;
-  }
-
-  return (
-    <section>
-      <h2 className="artist-section-title--discover">Your mixes</h2>
-      <div className="discover-home__mixes">
-        {picks.map((mix) => (
-          <BrowsePlaylistCard
-            key={mix.id}
-            row
-            playlist={mix}
-            playbackFor={playbackFor}
-            syncedId={syncedId(mix)}
-            detail={MIX_DESCRIPTIONS.get(mix.id) ?? mix.description ?? undefined}
-          />
-        ))}
-      </div>
-    </section>
-  );
-}
 
 function RecommendationState({
   result,

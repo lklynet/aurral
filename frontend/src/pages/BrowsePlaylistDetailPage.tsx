@@ -9,7 +9,11 @@ import { useAuth } from "../contexts/AuthContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { asApiError, resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
 import { browsePlaylistQueryOptions } from "../queryOptions.ts";
-import { isBrowseProvider, type BrowseProvider } from "../../../lib/browsePlaylists.ts";
+import {
+  playlistSourceLabel,
+  isBrowseProvider,
+  type BrowseProvider,
+} from "../../../lib/browsePlaylists.ts";
 import {
   CollectionHeader,
   CollectionPage,
@@ -146,18 +150,35 @@ function BrowsePlaylistMeta({
   trackTotal: number;
   counts?: ReturnType<typeof usePlaylistTrackPlayback>["counts"];
 }) {
-  let totalText: ReactNode = null;
-  if (counts) totalText = <PlaylistTrackCount counts={counts} />;
-  else if (Number.isFinite(trackTotal)) totalText = formatTrackTotal(trackTotal);
-  if (provider === "community" && curator) {
+  const source =
+    provider === "community" && curator ? (
+      <CuratorLink curator={curator} />
+    ) : (
+      playlistSourceLabel[provider]
+    );
+  if (counts?.full && counts.previews)
     return (
       <>
-        By <CuratorLink curator={curator} />
-        {totalText ? <> · {totalText}</> : null}
+        {source} · {formatTrackTotal(trackTotal)}
+        <br />
+        {counts.full} in Library · {counts.previews}{" "}
+        {counts.previews === 1 ? "preview" : "previews"}
+        {counts.unavailable > 0 && ` · ${counts.unavailable} unavailable`}
       </>
     );
-  }
-  return totalText;
+
+  const totalText = counts ? (
+    <PlaylistTrackCount counts={counts} />
+  ) : (
+    Number.isFinite(trackTotal) && formatTrackTotal(trackTotal)
+  );
+  if (provider === "mix") return totalText;
+  return (
+    <>
+      {source}
+      {totalText ? <> · {totalText}</> : null}
+    </>
+  );
 }
 
 function BrowsePlaylistCover({
@@ -250,6 +271,7 @@ function BrowsePlaylistLoadedContent({
             <CollectionPlayButtons
               label={titleLabel}
               previewOnly={playback.previewOnly}
+              preview={playback.preview}
               disabled={!ready || playback.disabled}
               isPlaying={playback.isListPlaying}
               isShuffleEnabled={playback.isShuffleEnabled}
@@ -265,6 +287,8 @@ function BrowsePlaylistLoadedContent({
                     id: playbackSource.id,
                     name: titleLabel,
                     artworkUrl: shown.artworkUrl,
+                    trackCount: trackTotal,
+                    curator,
                   }}
                 />
                 <PlaylistSyncAction

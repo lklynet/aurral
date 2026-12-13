@@ -143,7 +143,7 @@ export const scenarios: Scenario[] = [
     name: "discover artist",
     requests: () => [
       `/api/artists/${DISCOVER_ARTIST}?mode=discography&appearsOnLimit=24`,
-      `/api/artists/${DISCOVER_ARTIST}/playlists`,
+      `/api/artists/${DISCOVER_ARTIST}/playlists?catalog=aurral`,
       `/api/artists/${DISCOVER_ARTIST}/shows`,
       `/api/artists/${DISCOVER_ARTIST}/listening?artistName=${encodeURIComponent("Perf Artist 00001")}`,
       `/api/library/lookup/${DISCOVER_ARTIST}`,
@@ -190,7 +190,10 @@ export const scenarios: Scenario[] = [
   { name: "friends", requests: () => ["/api/hub-link/friends"] },
   { name: "people on this server", requests: () => ["/api/people"] },
   { name: "person profile", requests: () => ["/api/people/mia"] },
-  { name: "community playlists", requests: () => ["/api/discover/playlists/community"] },
+  {
+    name: "community playlists",
+    requests: () => ["/api/discover/playlists/community?catalog=aurral"],
+  },
   { name: "aurral.org profile", requests: () => ["/api/hub-link/profiles/mia_k"] },
   { name: "subsonic getArtists", requests: () => ["/rest/getArtists"] },
   {
@@ -288,5 +291,21 @@ export const scenarios: Scenario[] = [
       "/api/discover/favorites",
       "/api/discover/status",
     ],
+  },
+  { name: "native playlists", requests: () => ["/api/discover/playlists?catalog=aurral"] },
+  {
+    name: "playlist explorer",
+    requests: () => [
+      "/api/discover/playlists/directory",
+      "/api/discover/playlists?catalog=aurral&category=genre-jazz",
+    ],
+  },
+  {
+    name: "native playlist tracks",
+    requests: () => ["/api/discover/playlists/discovery/1960s-jazz"],
+  },
+  {
+    name: "native playlist search",
+    requests: () => ["/api/search/playlists?catalog=aurral&q=jazz"],
   },
 ];

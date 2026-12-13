@@ -1,4 +1,5 @@
 import type { ComponentProps } from "react";
+import { isBrowseProvider } from "../../../lib/browsePlaylists.ts";
 import { DiscoverRail } from "../components/DiscoverRail";
 import { FlowPlaylistCard, LibraryPlaylistCard } from "../components/PlaylistCard";
 import { useQuery } from "@tanstack/react-query";
@@ -135,8 +136,13 @@ function PlaylistCards({ playlists }: { playlists: SearchItem[] }) {
     const id = String(playlist.id);
     const item = { id, name: playlist.name, trackCount: playlist.trackCount ?? undefined };
     const provider = playlist.source;
-    if (provider === "deezer" || provider === "mix" || provider === "discovery") {
-      const entry = { ...item, provider, artworkUrl: playlist.coverUrl } as const;
+    if (isBrowseProvider(provider)) {
+      const entry = {
+        ...item,
+        provider,
+        artworkUrl: playlist.coverUrl,
+        curator: playlist.curator,
+      } as const;
       return (
         <BrowsePlaylistCard
           key={playlist.key ?? id}

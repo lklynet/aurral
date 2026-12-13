@@ -13,6 +13,7 @@ import {
   shownListeners,
 } from "../catalogue/catalogue.ts";
 import { indexMusic, releaseDate, type Music } from "../outside/music.ts";
+import { buildPlaylistPools } from "./playlistPools.ts";
 import {
   searchAlbums,
   searchArtists,
@@ -352,6 +353,7 @@ function buildGenres() {
 }
 
 const genres = buildGenres();
+const playlistPools = buildPlaylistPools(music, (id) => artistBestImage(catalogue.artists.get(id)));
 const port = Number(process.env.PORT || 5002);
 
 function send(response: ServerResponse, status: number, body: unknown) {
@@ -532,6 +534,31 @@ function handleLabelRoute(url: URL, response: ServerResponse): boolean {
   return true;
 }
 
+function handlePlaylistPools(url: URL, response: ServerResponse): boolean {
+  if (url.pathname === "/v1/playlists") {
+    send(response, 200, { genres: playlistPools.genres, playlists: playlistPools.playlists });
+    return true;
+  }
+  if (url.pathname.startsWith("/v1/playlists/")) {
+    const edition = playlistPools.editions.get(url.pathname.slice("/v1/playlists/".length));
+    if (edition) send(response, 200, edition);
+    else send(response, 404, { error: "Playlist not found" });
+    return true;
+  }
+  if (url.pathname.startsWith("/v1/playlist-artists/")) {
+    const prefix = url.pathname.slice("/v1/playlist-artists/".length);
+    send(response, 200, { artists: playlistPools.membership.get(prefix) ?? {} });
+    return true;
+  }
+  if (url.pathname.startsWith("/v1/playlist-pools/")) {
+    const pool = playlistPools.pools.get(url.pathname.slice("/v1/playlist-pools/".length));
+    if (pool) send(response, 200, pool);
+    else send(response, 404, { error: "Playlist pool not found" });
+    return true;
+  }
+  return false;
+}
+
 function handleCatalogueInfoRoute(url: URL, response: ServerResponse): boolean {
   if (url.pathname === "/v1/pool-stats") {
     send(response, 200, POOL_STATS_RESPONSE);
@@ -578,6 +605,7 @@ function handleCatalogueInfoRoute(url: URL, response: ServerResponse): boolean {
 createServer((request, response) => {
   const url = new URL(request.url ?? "/", "http://eden");
   if (handleEntityLookup(url, response)) return;
+  if (handlePlaylistPools(url, response)) return;
   if (handleCatalogueInfoRoute(url, response)) return;
   if (handleSearchRoute(url, response)) return;
   if (url.pathname === "/health") {

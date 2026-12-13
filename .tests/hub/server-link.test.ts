@@ -223,7 +223,9 @@ test("a public playlist reaches the shelf and its copies, stays fresh, and leave
   assert.equal((await published.communityPlaylist(listed?.id ?? "")).manifest.title, "Later night");
   const viewer = userOps.getUserById(admin.id) || undefined;
   assert.ok(viewer);
-  const [card] = await browse.getCommunityPlaylists();
+  const {
+    playlists: [card],
+  } = await browse.getCommunityPlaylists();
   const page = await browse.getBrowsePlaylist(viewer, "community", listed?.id ?? "");
   assert.equal(page.artworkUrl, card?.artworkUrl);
   assert.deepEqual(
@@ -259,7 +261,29 @@ test("a public playlist reaches the shelf and its copies, stays fresh, and leave
   assert.equal((await setPublic("DELETE", mine.id)).status, 200);
   accounts(true);
   assert.equal((await setPublic("PUT", synced.id)).status, 409);
+  const { upsertLibraryArtist, upsertLibraryAlbum } =
+    await import("../../backend/services/libraryMediaStore.ts");
+  const artist = upsertLibraryArtist({
+    identityKey: "band",
+    name: "Band",
+    metadata: { genres: ["Jazz", "Lee's private label"] },
+  });
+  upsertLibraryAlbum({
+    identityKey: "lp",
+    releaseGroupMbid: track.albumMbid,
+    artistId: artist.id,
+    title: "Songs",
+    releaseDate: "1963",
+  });
+  flowPlaylistConfig.updateStaticPlaylist(second.id, {
+    tracks: [track, { ...track, trackName: "Encore" }],
+  });
   assert.equal((await setPublic("PUT", second.id)).status, 200);
+  assert.deepEqual((await published.communityShelf())[0]?.style, {
+    genres: ["jazz"],
+    decades: [1960],
+    eras: [{ genre: "jazz", decade: 1960 }],
+  });
   await syncStaticPlaylistImportHere({
     playlistId: copy.id,
     user: userOps.getUserById(admin.id) || undefined,

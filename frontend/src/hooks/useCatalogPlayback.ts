@@ -1,7 +1,7 @@
 import { useHiddenPlaylistTracks } from "../contexts/PlaylistBulkActions";
 import { playableAlbumTracks } from "../pages/library/albumPlayback";
 import { mapPreviewTracks } from "../pages/deezerPreviewTracks";
-import { canPlayTrack } from "../utils/trackAvailability";
+import { playlistQueue } from "../utils/trackAvailability";
 import { playlistJobsQueryOptions } from "../utils/playlistQueryOptions";
 import { usePluginActions } from "./usePluginActions";
 import { useCatalogCollection, type PlayableCollection } from "./useCatalogCollection";
@@ -54,7 +54,7 @@ async function loadPreview(item: CatalogFavorite, signal: AbortSignal, userId: n
   const playlist = await queryClient.fetchQuery(
     browsePlaylistQueryOptions(userId, item.provider, item.id),
   );
-  const track = playlist.tracks.find((t) => t.preview_url);
+  const track = playlist.tracks.find((t) => !t.owned && t.preview_url);
   return track && normalizePreviewTrack({ ...track, id, title: track.trackName }, track.artistName);
 }
 
@@ -83,8 +83,8 @@ async function loadPlaylist(
   removed?: ReadonlySet<string>,
 ) {
   const tracks = await queryClient.fetchQuery(playlistJobsQueryOptions(item.id));
-  return tracks
-    .filter((track) => !removed?.has(track.id) && canPlayTrack(track))
+  return playlistQueue(tracks, item.previewOnly)
+    .filter((track) => !removed?.has(track.id))
     .map((track) => normalizePlaylistQueueTrack(track, { recordHistory: item.recordHistory }));
 }
 
@@ -99,9 +99,9 @@ function browseCollection(
       const { tracks } = await queryClient.fetchQuery(
         browsePlaylistQueryOptions(userId, item.provider, item.id),
       );
-      return mapPreviewTracks(tracks, item.id)
-        .filter(canPlayTrack)
-        .map((track) => normalizePlaylistQueueTrack(track));
+      return playlistQueue(mapPreviewTracks(tracks, item.id)).map((track) =>
+        normalizePlaylistQueueTrack(track),
+      );
     },
   };
 }
@@ -227,6 +227,19 @@ export function useCatalogPlayback() {
     [owner, currentTrack?.entryId, canPreview],
   );
 
+  function isCurrent(
+    collection: PlayableCollection | null,
+    id: string | number,
+    previewOnly: boolean,
+  ) {
+    if (!collection) return previewActive && source === id;
+    return (
+      !previewActive &&
+      Boolean(currentTrack?.isPreview) === previewOnly &&
+      matchesSource(collection.source)
+    );
+  }
+
   return function playbackFor(item: PlayableItem) {
     const { name } = item;
     const { collection, sample, id, previewOnly } = playbackTarget(
@@ -236,12 +249,10 @@ export function useCatalogPlayback() {
       previewActive ? source : null,
     );
     if (!collection && !canPreview) return null;
-    const current = collection
-      ? !previewActive && matchesSource(collection.source)
-      : previewActive && source === id;
+    const current = isCurrent(collection, id, Boolean(previewOnly));
     const playing = Boolean(current && (!collection || isPlaying || isLoading));
     const loading = pendingId === id;
-    const items = collection ? collectionItems(collection) : [];
+    const items = collection && !previewOnly ? collectionItems(collection) : [];
 
     async function start(signal: AbortSignal) {
       if (collection) {

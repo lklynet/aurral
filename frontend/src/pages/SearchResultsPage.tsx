@@ -86,7 +86,7 @@ type AlbumLibraryState =
 const EMPTY_SEARCH_PAGES: CatalogSearchPage[] = [];
 const LIBRARY_RESULT_LIMIT = 6;
 const UNIFIED_RESULT_LIMIT = 20;
-const PLAYLISTS_UNAVAILABLE = "Deezer did not answer. Try again in a moment.";
+const PLAYLISTS_UNAVAILABLE = "Couldn’t load playlists. Try again in a moment.";
 const UNIFIED_SKELETON_MODES = {
   all: "all",
   tracks: "songs",

@@ -3,6 +3,9 @@ import { hasPermission } from "./auth.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
 import createCache from "./apiClients/simpleCache.ts";
 import { searchDeezerPlaylists } from "./importLists/deezerPlaylists.ts";
+import { catalogSearch } from "./discovery/catalogPlaylists.ts";
+import { getCommunityPlaylists } from "./discovery/browsePlaylists.ts";
+import type { BrowseProvider } from "../../lib/browsePlaylists.ts";
 import { flowPlaylistConfig, type StaticPlaylist } from "./playlists/flowPlaylistConfig.ts";
 import { buildCustomArtworkUrl, getCustomArtworkMap } from "./customArtworkService.ts";
 import { selectBestArtistImage } from "./imageRanking.ts";
@@ -99,7 +102,8 @@ export type TrackSearchResult = {
 
 export type PlaylistSearchResult = {
   type: "playlist";
-  source: "library" | "deezer" | "mix" | "discovery";
+  source: "library" | BrowseProvider;
+  curator?: string | null;
   id: string;
   key: string;
   name: string;
@@ -468,7 +472,8 @@ function searchPlaylists(
 }
 
 type CatalogPlaylist = {
-  provider: "deezer" | "mix" | "discovery";
+  provider: BrowseProvider;
+  curator?: string | null;
   id: string;
   name: string;
   trackCount: number;
@@ -477,6 +482,7 @@ type CatalogPlaylist = {
 
 const toPlaylistResult = (playlist: CatalogPlaylist): PlaylistSearchResult => ({
   type: "playlist",
+  ...(playlist.curator && { curator: playlist.curator }),
   source: playlist.provider,
   id: playlist.id,
   key: `${playlist.provider}-playlist:${playlist.id}`,
@@ -490,9 +496,12 @@ const toPlaylistResult = (playlist: CatalogPlaylist): PlaylistSearchResult => ({
 export async function searchCatalogPlaylists(
   rawQuery: unknown,
   generated: CatalogPlaylist[] | Promise<CatalogPlaylist[]> = [],
+  nativeUserId?: number,
 ): Promise<PlaylistSearchResult[]> {
   const text = providerQuery(String(rawQuery ?? ""));
-  const query = parseSearchQuery(text);
+  const query = parseSearchQuery(
+    nativeUserId === undefined ? text : text.replace(/\b19(\d0)['’]?s\b/gi, "$1s"),
+  );
   if (!query) return [];
   const byName = (playlists: CatalogPlaylist[]) =>
     playlists
@@ -500,6 +509,21 @@ export async function searchCatalogPlaylists(
       .filter(({ quality }) => quality > MATCH.none)
       .sort((left, right) => right.quality - left.quality)
       .map(({ playlist }) => playlist);
+  if (nativeUserId !== undefined) {
+    const [local, editions, community] = await Promise.all([
+      generated,
+      catalogSearch(nativeUserId, query, CATALOG_PLAYLIST_LIMIT).catch((error: unknown) => {
+        logger.info("search", "Playlist catalogue unavailable", {
+          reason: safeLogDiagnostic(error),
+        });
+        return [];
+      }),
+      getCommunityPlaylists(),
+    ]);
+    return byName([...local, ...editions, ...community.playlists])
+      .slice(0, CATALOG_PLAYLIST_LIMIT)
+      .map(toPlaylistResult);
+  }
   const [generatedPlaylists, searched] = await Promise.all([
     generated,
     searchDeezerPlaylists(text).then(

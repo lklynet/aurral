@@ -7,9 +7,17 @@ import { getSpotifyImportPlayWeights } from "../spotify/spotifyImport.ts";
 import { radioPicks, selectTracks, type RadioFill } from "../radio.ts";
 import { matchesArtistKeys } from "../../../lib/artistMatch.ts";
 import { getBlockedArtistKeys } from "./feedback.ts";
+import { getBlockedTagKeys } from "./blockedTags.ts";
+import { listeningClock, playedSongKey, recentListening, trackGenres } from "./playlistTaste.ts";
+import { genreNameSql } from "../../config/library-genre-index.ts";
+import { favoritePlaylistIds } from "../catalogFavorites.ts";
+import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { DAILY_SEED_ARTISTS, dailyMixGroups, genreGroups } from "./dailyMixGroups.ts";
 import {
   BLEND_MIX_PREFIX,
+  decadeLabel,
+  ERA_MIX_PREFIX,
+  TIME_MIX_PREFIX,
   FRIEND_BLEND_MIX_PREFIX,
   LISTENS_MIX_PREFIX,
 } from "../../../lib/browsePlaylists.ts";
@@ -68,6 +76,7 @@ type Candidate = {
   trackId: number;
   artistId: number;
   albumId: number;
+  mbid: string | null;
   artist: string;
   title: string;
 };
@@ -79,14 +88,17 @@ const AVAILABLE = `EXISTS (
   WHERE media.track_id = track.id AND media.available = 1
 )`;
 
-const CANDIDATES = `
+const candidateTracks = (index = "") => `
   SELECT track.id AS trackId, album.artist_id AS artistId, MIN(album.id) AS albumId,
+         coalesce(track.artist_mbid, artist.mbid) AS mbid,
          lower(coalesce(track.artist_name, artist.name)) AS artist, lower(track.title) AS title
-  FROM library_albums AS album
+  FROM library_albums AS album ${index}
   JOIN library_artists AS artist ON artist.id = album.artist_id
   JOIN library_album_tracks AS link ON link.album_id = album.id
-  JOIN library_tracks AS track ON track.id = link.track_id
-  WHERE ${AVAILABLE}`;
+  JOIN library_tracks AS track ON track.id = link.track_id`;
+
+const CANDIDATES = `${candidateTracks()} WHERE ${AVAILABLE}`;
+const DATED_TRACKS = candidateTracks("INDEXED BY idx_library_albums_release_date");
 
 const placeholders = (values: readonly unknown[]) => values.map(() => "?").join(",");
 
@@ -146,7 +158,37 @@ const decadesStmt = db.prepare<[number, number], { decade: number; tracks: numbe
 `);
 
 const decadeTracksStmt = db.prepare<[string, string], Candidate>(
-  `${CANDIDATES} AND album.release_date >= ? AND album.release_date < ? GROUP BY track.id`,
+  `${DATED_TRACKS} WHERE ${AVAILABLE} AND album.release_date >= ? AND album.release_date < ? GROUP BY track.id`,
+);
+
+const eraTracksStmt = db.prepare<[string, string, string], Candidate>(`
+  ${DATED_TRACKS}
+  ${trackGenres}
+  WHERE album.release_date >= ? AND album.release_date < ?
+    AND coalesce(songGenre.genre_key, albumGenre.genre_key, artistGenre.genre_key) = ?
+    AND ${AVAILABLE}
+  GROUP BY track.id
+`);
+
+const genreTracksStmt = db.prepare<[string, string, string, string], Candidate>(`
+  ${candidateTracks()}
+  ${trackGenres}
+  WHERE album.id IN (
+    SELECT entity_id FROM library_entity_genres WHERE entity_kind = 'albums' AND genre_key = ?
+    UNION SELECT id FROM library_albums WHERE artist_id IN (
+      SELECT entity_id FROM library_entity_genres WHERE entity_kind = 'artists' AND genre_key = ?
+    )
+    UNION SELECT album_id FROM library_album_tracks WHERE track_id IN (
+      SELECT entity_id FROM library_entity_genres WHERE entity_kind = 'tracks' AND genre_key = ?
+    )
+  )
+    AND coalesce(songGenre.genre_key, albumGenre.genre_key, artistGenre.genre_key) = ?
+    AND ${AVAILABLE}
+  GROUP BY track.id
+`);
+
+const eraGenreStmt = db.prepare<[string], { name: string | null }>(
+  `SELECT ${genreNameSql("?")} AS name`,
 );
 
 export function seededRandom(seed: string) {
@@ -231,10 +273,9 @@ function resolvePlays(plays: TrackPlays[]) {
   const byIdentity = new Map<string, TrackPlays>();
   for (const play of plays) {
     if (/^\d+$/.test(play.trackId)) byId.set(Number(play.trackId), play);
-    else if (play.trackId.startsWith("song:")) {
-      try {
-        byIdentity.set(decodeURIComponent(play.trackId.slice(5)), play);
-      } catch {}
+    else {
+      const key = playedSongKey(play.trackId);
+      if (key) byIdentity.set(key, play);
     }
   }
   const resolved = new Map<TrackPlays, number>();
@@ -348,9 +389,6 @@ function isDistinctDailyMix(picks: { artistId: number }[], inDailyMixes: Set<num
 const listNames = (names: string[]) =>
   names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
 
-const decadeName = (decade: number) =>
-  decade >= 2000 ? `${decade}s Mix` : `${String(decade).slice(2)}s Mix`;
-
 async function buildDailyMixes(
   userId: number,
   now: number,
@@ -399,12 +437,90 @@ async function buildDailyMixes(
     byGenre.push({ seeds: ungrouped.slice(0, DAILY_SEED_ARTISTS) });
   }
   for (const { seeds, genre } of byGenre) await addDailyMix(seeds, "genre", genre);
-  return mixes;
+  return { mixes, similarTo };
 }
 
-async function buildMixes(userId: number, now: number): Promise<Mix[]> {
-  const day = Math.floor(now / DAY_MS);
-  const random = (id: string) => seededRandom(`${userId}:${day}:${id}`);
+const timeTitle = new Map<string, (name: string) => string>([
+  ["morning", (name) => `Morning ${name}`],
+  ["afternoon", (name) => `Afternoon ${name}`],
+  ["evening", (name) => `${name} Tonight`],
+  ["night", (name) => `Late Night ${name}`],
+]);
+
+function timeMixTitle(period: string, name: string) {
+  const [day, time] = period.split("-");
+  if (!time) return timeTitle.get(period)?.(name);
+  if (!day || !timeTitle.has(time)) return null;
+  return `${day} ${time[0]?.toUpperCase()}${time.slice(1)} ${name}`;
+}
+
+function genreMix(
+  { key, name }: { key: string; name: string },
+  window: number | string,
+  blocked: Set<string>,
+  listening: ReturnType<typeof recentListening>,
+  random: (id: string) => () => number,
+): Mix | null {
+  const era = typeof window === "number";
+  const id = `${era ? ERA_MIX_PREFIX : TIME_MIX_PREFIX}${window}-${key}`;
+  const title = era ? `Your ${decadeLabel(window)} ${name} Mix` : timeMixTitle(window, name);
+  if (!title) return null;
+  const candidates = era
+    ? eraTracksStmt.all(String(window), String(window + 10), key)
+    : genreTracksStmt.all(key, key, key, key);
+  const eligible = candidates.filter(
+    ({ artist, mbid }) => !matchesArtistKeys({ name: artist, mbid }, blocked),
+  );
+  const trackIds = pick(
+    eligible,
+    ({ artist }) => 1 + Math.log1p(listening.artists.get(artist)?.size ?? 0),
+    random(id),
+  );
+  if (trackIds.length < MIN_MIX_TRACKS) return null;
+  return {
+    id,
+    name: title,
+    description: era
+      ? `${name} from the ${decadeLabel(window)} in your Library`
+      : `Based on your ${window.replace("-", " ")} listening`,
+    trackIds,
+  };
+}
+
+const mixRandom = (userId: number, now: number) => (id: string) =>
+  seededRandom(`${userId}:${Math.floor(now / DAY_MS)}:${id}`);
+
+function personalMixes(
+  userId: number,
+  now: number,
+  clock: ReturnType<typeof listeningClock>,
+  blocked: Set<string>,
+) {
+  const random = mixRandom(userId, now);
+  const listening = recentListening(userId, now, blocked, getBlockedTagKeys(userId), clock);
+  const personal: Mix[] = [];
+  const habit = listening.habits[0];
+  if (habit) {
+    const mix = genreMix(habit, habit.period, blocked, listening, random);
+    if (mix) personal.push(mix);
+  }
+  const heard = new Set<number>();
+  for (const era of listening.eras.slice(0, 3)) {
+    const mix = genreMix(era, era.decade, blocked, listening, random);
+    if (!mix || mix.trackIds.filter((id) => heard.has(id)).length > mix.trackIds.length / 2)
+      continue;
+    for (const id of mix.trackIds) heard.add(id);
+    personal.push(mix);
+  }
+  return personal;
+}
+
+async function buildMixes(
+  userId: number,
+  now: number,
+  clock: ReturnType<typeof listeningClock>,
+): Promise<Mix[]> {
+  const random = mixRandom(userId, now);
   const plays = trackPlays(userId, now);
   const played = new Map(plays.map((play) => [playKey(play.artist, play.title), play]));
   const { artists, dailyArtists, playsByArtist } = topLibraryArtists(
@@ -418,7 +534,9 @@ async function buildMixes(userId: number, now: number): Promise<Mix[]> {
 
   const blocked = getBlockedArtistKeys(userId);
   const seedable = dailyArtists.filter((artist) => !matchesArtistKeys(artist, blocked));
-  const mixes: Mix[] = await buildDailyMixes(userId, now, seedable, random);
+  const { mixes, similarTo } = await buildDailyMixes(userId, now, seedable, random);
+
+  mixes.unshift(...personalMixes(userId, now, clock, blocked));
 
   const recentPlays = (artist: LibraryArtist) =>
     playsByArtist.get(nameKey(artist.name))?.recent ?? 0;
@@ -437,6 +555,7 @@ async function buildMixes(userId: number, now: number): Promise<Mix[]> {
         random: random(id),
         now,
         fill: "genre",
+        similarArtists: similarTo,
         pad: false,
         artistCap: PER_ARTIST,
         albumCap: PER_ALBUM,
@@ -550,8 +669,8 @@ async function buildMixes(userId: number, now: number): Promise<Mix[]> {
     const id = `decade-${decade}`;
     mixes.push({
       id,
-      name: decadeName(decade),
-      description: `Your Library from the ${decadeName(decade).replace(" Mix", "")}`,
+      name: `${decadeLabel(decade)} Mix`,
+      description: `Your Library from the ${decadeLabel(decade)}`,
       trackIds: pick(
         decadeTracksStmt.all(String(decade), String(decade + 10)),
         artistWeight,
@@ -916,26 +1035,54 @@ export function setBlendSetting(userId: number, enabled: boolean) {
   return getBlendSetting(userId);
 }
 
-type CachedMixes = { expiresAt: number; day: number; lastPlayId: number; mixes: Promise<Mix[]> };
+type CachedMixes = {
+  timeZone: string;
+  period: string;
+  expiresAt: number;
+  day: number;
+  lastPlayId: number;
+  mixes: Promise<Mix[]>;
+};
 
 const cache = new BoundedMap<number, CachedMixes>(500);
 
-export async function getUserMixes(userId: number, now = Date.now()) {
-  const [blends, mixes] = await Promise.all([getUserBlends(userId, now), getOwnMixes(userId, now)]);
+export async function getUserMixes(userId: number, now = Date.now(), timeZone?: string) {
+  const [blends, mixes] = await Promise.all([
+    getUserBlends(userId, now),
+    getOwnMixes(userId, now, timeZone),
+  ]);
   return blends.mixes.length ? [...mixes, ...blends.mixes] : mixes;
 }
 
-function getOwnMixes(userId: number, now: number) {
+function resolveTimeZone(zone: string | undefined, prior: CachedMixes | undefined) {
+  return zone ?? prior?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+function getOwnMixes(userId: number, now: number, zone?: string) {
   const day = Math.floor(now / DAY_MS);
-  const cached = cache.get(userId);
-  if (cached && cached.day === day && cached.expiresAt > now) return cached.mixes;
+  const prior = cache.get(userId);
+  const timeZone = resolveTimeZone(zone, prior);
+  const clock = listeningClock(now, timeZone);
+  const period = clock.day + ":" + clock.period;
+  const cached =
+    prior?.day === day && prior.timeZone === timeZone && prior.period === period
+      ? prior
+      : undefined;
+  if (cached && cached.expiresAt > now) return cached.mixes;
   const lastPlayId = latestPlayStmt.get(userId)?.id ?? 0;
-  if (cached && cached.day === day && cached.lastPlayId === lastPlayId) {
+  if (cached && cached.lastPlayId === lastPlayId) {
     cached.expiresAt = now + CACHE_TTL_MS;
     return cached.mixes;
   }
-  const mixes = buildMixes(userId, now);
-  cache.set(userId, { expiresAt: now + CACHE_TTL_MS, day, lastPlayId, mixes });
+  const mixes = buildMixes(userId, now, clock);
+  cache.set(userId, {
+    timeZone,
+    period,
+    expiresAt: now + CACHE_TTL_MS,
+    day,
+    lastPlayId,
+    mixes,
+  });
   mixes.catch(() => cache.delete(userId));
   return mixes;
 }
@@ -955,7 +1102,32 @@ export async function getUserMix(userId: number, id: string, now = Date.now()) {
       ? listensOf(userId, person, now)
       : ((await blendsWith(userId, [{ person }], now)).mixes[0] ?? null);
   }
-  return (await getOwnMixes(userId, now)).find((mix) => mix.id === id) ?? null;
+  const current = (await getOwnMixes(userId, now)).find((mix) => mix.id === id);
+  return current ?? savedGenreMix(userId, id, now);
+}
+
+function savedGenreMix(userId: number, id: string, now: number) {
+  const match =
+    /^(?:era-(\d{3}0)|time-((?:[A-Za-z]+-)?(?:morning|afternoon|evening|night)))-(.+)$/.exec(id);
+  const key = match?.[3];
+  if (
+    !key ||
+    (!favoritePlaylistIds(userId, "mix").has(id) &&
+      !flowPlaylistConfig.findSyncedPlaylist(userId, "aurral-mix", id))
+  )
+    return null;
+  const tags = getBlockedTagKeys(userId);
+  if (tags.has(key)) return null;
+  const name = eraGenreStmt.get(key)?.name;
+  if (!name) return null;
+  const blocked = getBlockedArtistKeys(userId);
+  return genreMix(
+    { key, name },
+    match[2] ?? Number(match[1]),
+    blocked,
+    recentListening(userId, now, blocked, tags),
+    mixRandom(userId, now),
+  );
 }
 
 export function forgetUserMixes(userId: number) {
