@@ -42,6 +42,7 @@ import { handleScanMessage } from "./utils/libraryScanRefresh.ts";
 import {
   PluginLinksContext,
   type PluginLinks,
+  usePluginActionPrompt,
   usePluginActionResults,
 } from "./hooks/usePluginActions.ts";
 import { buildActivityPath, DEFAULT_ACTIVITY_VIEW } from "./navigation/activityNavConfig";
@@ -86,6 +87,7 @@ const WrappedPage = eagerLazy(routeModules.wrapped);
 const FriendPage = eagerLazy(routeModules.friend);
 const PersonPage = eagerLazy(routeModules.person);
 const WrappedAnnouncement = lazy(() => import("./components/WrappedAnnouncement.tsx"));
+const PluginActionPrompt = lazy(() => import("./components/PluginActionPrompt.tsx"));
 const LidarrConversionReport = lazy(() => import("./components/LidarrConversionReport.tsx"));
 const ReloadPrompt = lazy(() => import("./components/ReloadPrompt"));
 const ThemeSync = lazy(() => import("./components/ThemeSync"));
@@ -326,6 +328,7 @@ function ProtectedLayout() {
   const [links, setLinks] = useState<PluginLinks | null>(null);
   useLanternPreview();
   usePluginActionResults();
+  const pluginPrompt = usePluginActionPrompt();
   const afterPaint = useAfterPaint();
   const wrappedSeason = useWrappedSeason();
   const { healthIssue, isHealthy, rootFolderConfigured } = useOutletContext<AppOutletContext>();
@@ -378,6 +381,11 @@ function ProtectedLayout() {
             <Suspense fallback={<PageLoader />}>
               <Outlet />
             </Suspense>
+            {pluginPrompt.prompt ? (
+              <Suspense fallback={null}>
+                <PluginActionPrompt {...pluginPrompt.prompt} onClose={pluginPrompt.close} />
+              </Suspense>
+            ) : null}
           </Layout>
         </PlaylistBulkActionsProvider>
       </DiscoverRecentProvider>

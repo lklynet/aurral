@@ -16,6 +16,7 @@ import { LibraryItemMenu } from "../../components/LibraryItemMenu";
 import { useAuth } from "../../contexts/AuthContext";
 import { useToast } from "../../contexts/ToastContext";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
+import { usePluginActions } from "../../hooks/usePluginActions.ts";
 import { LibraryPlaylistCard } from "../../components/PlaylistCard";
 import { useCatalogPlayback } from "../../hooks/useCatalogPlayback";
 import { getStaticPlaylistTrackCount, type StaticPlaylist } from "../../utils/playlistStats";
@@ -45,6 +46,7 @@ export default function PlaylistsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const { showSuccess, showError } = useToast();
+  const pluginActions = usePluginActions()("playlists", {});
   const { status, loading, error, fetchStatus, getPlaylistStats, staticPlaylists } =
     usePlaylistStatus();
   const hiddenTracks = useHiddenPlaylistTracks();
@@ -185,6 +187,7 @@ export default function PlaylistsPage() {
                   icon: Upload,
                   onSelect: () => setImportRequest({}),
                 },
+                ...pluginActions,
               ]}
             />
           </div>

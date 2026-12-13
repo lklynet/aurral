@@ -18,7 +18,17 @@
     { "id": "playlist", "label": "Eden: note this playlist", "target": "playlist" },
     { "id": "album", "label": "Eden: note this album", "target": "album" },
     { "id": "artist", "label": "Eden: note this artist", "target": "artist", "admin": true },
-    { "id": "track", "label": "Eden: note these tracks", "target": "track", "background": true }
+    { "id": "track", "label": "Eden: note these tracks", "target": "track", "background": true },
+    {
+      "id": "note",
+      "label": "Eden: write a note",
+      "target": "playlists",
+      "input": {
+        "label": "Note",
+        "placeholder": "Anything, written to calls.jsonl",
+        "suggest": true
+      }
+    }
   ],
   "events": [
     "playlist.changed",
