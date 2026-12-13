@@ -2968,7 +2968,7 @@ textarea:disabled {
 
 .app-toast-container {
   position: fixed;
-  top: calc(var(--aurral-space-outer) + 3.25rem);
+  top: max(calc(var(--aurral-space-outer) + 3.25rem), calc(env(titlebar-area-height, 0px) + 1rem));
   right: calc(var(--safe-right) + 1rem);
   z-index: var(--aurral-z-toast);
   display: flex;
@@ -3176,7 +3176,7 @@ textarea:disabled {
 
 @media (max-width: 767px) {
   .app-toast-container {
-    top: calc(var(--safe-top) + 4.25rem);
+    top: max(calc(var(--safe-top) + 4.25rem), calc(env(titlebar-area-height, 0px) + 1rem));
     right: calc(1rem + var(--safe-right));
     padding-top: 0;
   }
