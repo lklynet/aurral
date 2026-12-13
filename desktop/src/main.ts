@@ -365,6 +365,7 @@ function start() {
   let window: BrowserWindow | null = null;
   let tray: Tray | null = null;
   let nowPlaying: NowPlaying = null;
+  let nowPlayingAt = 0;
   let releaseTimer: NodeJS.Timeout | null = null;
   let closedToTray = false;
   let quitPhase: "running" | "stopping" | "allowed" = "running";
@@ -397,7 +398,7 @@ function start() {
         );
       }
     }
-    discordActivity = buildDiscordActivity(track, cover);
+    discordActivity = buildDiscordActivity(track, cover, nowPlayingAt || Date.now());
     void discord.update(discordActivity);
   };
 
@@ -599,6 +600,7 @@ function start() {
       if (window !== created) return;
       window = null;
       nowPlaying = null;
+      nowPlayingAt = 0;
       refreshTray();
       refreshDiscord();
     });
@@ -851,6 +853,7 @@ function start() {
     const previous = nowPlaying;
     const next = parseNowPlaying(value);
     nowPlaying = next;
+    nowPlayingAt = next ? Date.now() : 0;
     if (!sameNowPlaying(previous, next)) refreshTray();
     refreshDiscord();
   });

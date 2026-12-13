@@ -24,7 +24,6 @@
     "lint:ui": "node frontend/scripts/lint-ui-css.mts && vp lint frontend/src",
     "format": "vp fmt",
     "test": "vp test run --project unit",
-    "test:discord": "vp test run --project unit .tests/desktop/discord-presence.test.ts",
     "test:integration": "vp test run --project integration",
     "test:oracles": "vitest run --config vitest.oracle.config.ts",
     "perf": "node scripts/perf.mts",

@@ -29,7 +29,10 @@ export function discordSocketPaths(
 
   const dirs = [env.XDG_RUNTIME_DIR, env.TMPDIR, env.TMP, env.TEMP, "/tmp"];
   if (platform === "linux" && env.XDG_RUNTIME_DIR) {
-    dirs.push(path.posix.join(env.XDG_RUNTIME_DIR, "app", "com.discordapp.Discord"));
+    dirs.push(
+      path.posix.join(env.XDG_RUNTIME_DIR, "app", "com.discordapp.Discord"),
+      path.posix.join(env.XDG_RUNTIME_DIR, "snap.discord"),
+    );
   }
   const unique = [
     ...new Set(dirs.filter((dir): dir is string => typeof dir === "string" && dir.length > 0)),

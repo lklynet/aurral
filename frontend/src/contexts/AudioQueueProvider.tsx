@@ -86,7 +86,6 @@ const SHARED_MUTED_KEY = "aurral.preview.muted";
 const DEFAULT_VOLUME = 0.7;
 const PRELOAD_LEAD_SECONDS = 20;
 const POSITION_SAVE_MS = 5000;
-const PRESENCE_REFRESH_MS = 5000;
 const REMOTE_SAVE_MS = 30000;
 const AUTOPLAY_KEY = "aurral.player.autoplay";
 const LEVELING_KEY = "aurral.player.leveling";
@@ -267,6 +266,25 @@ const playEventFields = (track: QueueEntry) => ({
   trackMbid: track.trackMbid,
   durationMs: track.durationMs,
 });
+
+function buildDesktopNowPlaying(
+  track: QueueEntry | null,
+  snapshot: { duration: number; isPlaying: boolean; isStarting: boolean },
+  position: number,
+) {
+  if (!track) return null;
+  const durationMs =
+    snapshot.duration > 0 ? Math.round(snapshot.duration * 1000) : (track.durationMs ?? 0);
+  return {
+    title: track.title || "",
+    artist: playbackSubtitle(track, track.artist),
+    playing: snapshot.isPlaying || snapshot.isStarting,
+    positionMs: Math.round(position * 1000),
+    ...(track.album && { album: track.album }),
+    ...(track.artwork && { artwork: track.artwork }),
+    ...(durationMs > 0 && { durationMs }),
+  };
+}
 
 function sendNowPlaying(track: QueueEntry) {
   if (!track.recordHistory) return;
@@ -1019,6 +1037,16 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     [engine],
   );
 
+  const syncDesktopNowPlaying = useCallback(
+    (position = engine.getPosition()) => {
+      if (!desktop) return;
+      const s = stateRef.current;
+      const track = s.preview?.track ?? trackAt(s, s.currentIndex);
+      desktop.send("nowPlaying:set", buildDesktopNowPlaying(track, engine.getSnapshot(), position));
+    },
+    [engine],
+  );
+
   const seek = useCallback(
     (position: number) => {
       const { duration } = engine.getSnapshot();
@@ -1026,8 +1054,9 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       const target = Math.max(0, duration > 0 ? Math.min(position, duration) : position);
       engine.seek(target);
       updatePositionState(target);
+      syncDesktopNowPlaying(target);
     },
-    [engine, updatePositionState],
+    [engine, syncDesktopNowPlaying, updatePositionState],
   );
 
   const playPrevious = useCallback(() => {
@@ -1455,32 +1484,15 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   }, [isActive, isPlayingOrStarting]);
 
   useEffect(() => {
-    if (!desktop) return undefined;
-    const bridge = desktop;
-    const send = () => {
-      if (!isActive || !currentTrack) {
-        bridge.send("nowPlaying:set", null);
-        return;
-      }
-      const durationMs =
-        playback.duration > 0
-          ? Math.round(playback.duration * 1000)
-          : (currentTrack.durationMs ?? 0);
-      bridge.send("nowPlaying:set", {
-        title: currentTrack.title || "",
-        artist: playbackSubtitle(currentTrack, currentTrack.artist),
-        playing: isPlayingOrStarting,
-        positionMs: Math.round(engine.getPosition() * 1000),
-        ...(currentTrack.album && { album: currentTrack.album }),
-        ...(currentTrack.artwork && { artwork: currentTrack.artwork }),
-        ...(durationMs > 0 && { durationMs }),
-      });
-    };
-    send();
-    if (!isActive || !currentTrack || !isPlayingOrStarting) return undefined;
-    const interval = window.setInterval(send, PRESENCE_REFRESH_MS);
-    return () => window.clearInterval(interval);
-  }, [currentTrack, isActive, isPlayingOrStarting, engine, playback.duration]);
+    syncDesktopNowPlaying();
+  }, [
+    currentTrack,
+    isActive,
+    isPlayingOrStarting,
+    playback.duration,
+    playback.isLoading,
+    syncDesktopNowPlaying,
+  ]);
 
   useEffect(() => {
     updatePositionState();
