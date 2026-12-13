@@ -66,12 +66,11 @@ const ROUTES = [
     path: "/discover/playlists/:categoryId",
     module: routeModules.discoverPlaylistCategory,
     queries: async ({ categoryId }: Params<string>, { userId }: RouteContext) => {
-      const { madeForYouQueryOptions, playlistShelfQueryOptions } = await loadQueryOptions();
-      return [
-        categoryId === "made-for-you"
-          ? prefetchable(madeForYouQueryOptions(userId))
-          : prefetchable(playlistShelfQueryOptions(userId)),
-      ];
+      const { madeForYouQueryOptions, playlistShelfQueryOptions, communityPlaylistsQueryOptions } =
+        await loadQueryOptions();
+      if (categoryId === "made-for-you") return [prefetchable(madeForYouQueryOptions(userId))];
+      if (categoryId === "community") return [prefetchable(communityPlaylistsQueryOptions(userId))];
+      return [prefetchable(playlistShelfQueryOptions(userId, "all", categoryId))];
     },
   },
   {

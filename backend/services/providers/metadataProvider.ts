@@ -25,6 +25,8 @@ import {
   idLookupSchema,
   labelDetailSchema,
   labelSearchResponseSchema,
+  playlistPoolIndexSchema,
+  playlistPoolSchema,
   searchAlbumItemSchema,
   searchArtistItemSchema,
   searchLabelItemSchema,
@@ -356,7 +358,7 @@ function getUserAgent() {
 }
 
 function isEntityMetadataPath(path: string) {
-  return /^\/v1\/(?:album|artist|genre)\/[^/]+$/.test(path);
+  return /^\/v1\/(?:(?:album|artist|genre)\/[^/]+|playlist-pools(?:\/[^/]+)?)$/.test(path);
 }
 
 function isAlbumMetadataPath(path: string) {
@@ -1195,6 +1197,29 @@ export async function getGenreBySlug(slug: string, { signal }: MetadataRequestOp
     return toNormalizedGenre(data);
   } catch (error) {
     signal?.throwIfAborted();
+    if (isMetadataNotFoundError(error)) return null;
+    throw error;
+  }
+}
+
+export async function getPlaylistPoolIndex({ signal }: MetadataRequestOptions = {}) {
+  try {
+    return await request(playlistPoolIndexSchema, "/v1/playlist-pools", {}, { signal });
+  } catch (error) {
+    if (isMetadataNotFoundError(error)) return null;
+    throw error;
+  }
+}
+
+export async function getPlaylistPool(key: string, { signal }: MetadataRequestOptions = {}) {
+  try {
+    return await request(
+      playlistPoolSchema,
+      `/v1/playlist-pools/${encodeURIComponent(key)}`,
+      {},
+      { signal },
+    );
+  } catch (error) {
     if (isMetadataNotFoundError(error)) return null;
     throw error;
   }

@@ -16,6 +16,7 @@ export const API_FEATURES = [
   "queuePause",
   "streamTranscoding",
   "communityPlaylists",
+  "nativePlaylists",
   "friends",
   "playlistMembers",
   "playlistDetails",

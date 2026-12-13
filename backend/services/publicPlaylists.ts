@@ -41,6 +41,7 @@ const shelfSchema = v.object({
       trackCount: v.number(),
       publishedAt: v.number(),
       artist: v.nullish(v.string(), null),
+      artists: v.optional(v.array(v.string())),
     }),
   ),
 });

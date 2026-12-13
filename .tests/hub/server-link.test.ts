@@ -223,7 +223,9 @@ test("a public playlist reaches the shelf and its copies, stays fresh, and leave
   assert.equal((await published.communityPlaylist(listed?.id ?? "")).manifest.title, "Later night");
   const viewer = userOps.getUserById(admin.id) || undefined;
   assert.ok(viewer);
-  const [card] = await browse.getCommunityPlaylists();
+  const {
+    playlists: [card],
+  } = await browse.getCommunityPlaylists();
   const page = await browse.getBrowsePlaylist(viewer, "community", listed?.id ?? "");
   assert.equal(page.artworkUrl, card?.artworkUrl);
   assert.deepEqual(

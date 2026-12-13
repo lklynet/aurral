@@ -30,6 +30,11 @@ import {
 } from "../../eden/outside/deezer.ts";
 import { outsideByHost } from "../../eden/outside/index.ts";
 import { indexMusic } from "../../eden/outside/music.ts";
+import { buildPlaylistPools } from "../../eden/metadata/playlistPools.ts";
+import {
+  playlistPoolIndexSchema,
+  playlistPoolSchema,
+} from "../../backend/services/providers/metadataMappers.ts";
 
 const folder = mkdtempSync(path.join(tmpdir(), "aurral-eden-"));
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
@@ -98,6 +103,29 @@ test("the certificate authority issues a certificate for the host a client asks 
 });
 
 test("the outside stand-ins answer in the shapes Aurral's clients read", async () => {
+  const { genres, pools } = buildPlaylistPools(music, () => null);
+  const index = v.parse(playlistPoolIndexSchema, { genres });
+  assert.ok(
+    index.genres.some(({ editions }) => editions.some(({ kind }) => typeof kind === "number")),
+  );
+  for (const { key, artists, editions } of index.genres) {
+    const pool = v.parse(playlistPoolSchema, pools.get(key));
+    assert.equal(pool.artists.length, artists);
+    assert.ok(
+      pool.artists.every(({ tracks }) =>
+        tracks.every(({ albumId }) => !catalogue.albums.get(albumId)?.secondarytypes?.length),
+      ),
+    );
+    for (const { kind: decade } of editions) {
+      if (typeof decade !== "number") continue;
+      assert.ok(
+        pool.artists.filter(({ tracks }) =>
+          tracks.some(({ year }) => year && year >= decade && year < decade + 10),
+        ).length >= 30,
+      );
+    }
+  }
+
   const artists = v.parse(
     v.object({ data: v.array(deezerArtistSchema) }),
     ask("https://api.deezer.com/search/artist?q=radiohead"),

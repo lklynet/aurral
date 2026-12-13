@@ -22,6 +22,8 @@ export const catalogFavorite = v.variant("kind", [
     id: name,
     provider: v.picklist(BROWSE_PROVIDERS),
     name,
+    curator: v.nullish(name),
+    trackCount: v.nullish(v.pipe(v.number(), v.integer(), v.minValue(0))),
     artworkUrl: v.nullish(
       v.pipe(
         v.string(),

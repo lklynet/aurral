@@ -1,4 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types/index.ts";
+import * as v from "valibot";
 import { MAX_SHARE_BYTES, parseShareManifest, withoutShareFiles } from "../../lib/shareManifest.ts";
 import { allowedText, normalizeHandle } from "./handles.ts";
 
@@ -84,31 +85,42 @@ export const unpublish = (db: D1Database, linkId: string, id: string) =>
     .bind(id, linkId)
     .run();
 
-export const shelf = async (db: D1Database) =>
-  (
-    await db
-      .prepare(
-        `SELECT id, title, track_count AS trackCount, published_at AS publishedAt, handle,
-           json_extract(manifest, '$.tracks[0].artistName') AS artist FROM (
-           SELECT publications.*, handles.handle, ROW_NUMBER() OVER (
+export async function shelf(db: D1Database) {
+  const { results } = await db
+    .prepare(
+      `WITH featured AS (
+          SELECT id, handle, published_at FROM (
+           SELECT publications.id, publications.published_at, handles.handle, ROW_NUMBER() OVER (
              PARTITION BY links.account_id ORDER BY publications.published_at DESC
            ) AS place
            FROM publications
            JOIN links ON links.id = publications.link_id
            JOIN handles ON handles.account_id = links.account_id
            WHERE publications.delisted = 0
-         ) WHERE place <= ? ORDER BY publishedAt DESC LIMIT ?`,
-      )
-      .bind(SHELF_PER_ACCOUNT, SHELF_LIMIT)
-      .all<{
-        id: string;
-        title: string;
-        trackCount: number;
-        publishedAt: number;
-        handle: string;
-        artist: string | null;
-      }>()
-  ).results;
+         ) WHERE place <= ? ORDER BY published_at DESC LIMIT ?
+         )
+         SELECT featured.id, title, track_count AS trackCount, featured.published_at AS publishedAt, handle,
+           (SELECT json_group_array(name) FROM (
+             SELECT DISTINCT json_extract(value, '$.artistName') AS name
+             FROM json_each(manifest, '$.tracks') LIMIT 5
+           )) AS credits
+         FROM featured JOIN publications USING (id)
+         ORDER BY featured.published_at DESC`,
+    )
+    .bind(SHELF_PER_ACCOUNT, SHELF_LIMIT)
+    .all<{
+      id: string;
+      title: string;
+      trackCount: number;
+      publishedAt: number;
+      handle: string;
+      credits: string;
+    }>();
+  return results.map(({ credits, ...item }) => {
+    const artists = v.parse(v.array(v.string()), JSON.parse(credits));
+    return { ...item, artist: artists[0] ?? null, artists };
+  });
+}
 
 export async function profile(db: D1Database, handle: string) {
   const owner = await db
@@ -126,7 +138,7 @@ export async function profile(db: D1Database, handle: string) {
        ORDER BY publications.published_at DESC LIMIT ?`,
     )
     .bind(owner.account_id, SHELF_LIMIT)
-    .all<Omit<Awaited<ReturnType<typeof shelf>>[number], "handle">>();
+    .all<Omit<Awaited<ReturnType<typeof shelf>>[number], "handle" | "artists">>();
   return {
     handle: owner.handle,
     playlists: results.map((playlist) => ({ ...playlist, handle: owner.handle })),

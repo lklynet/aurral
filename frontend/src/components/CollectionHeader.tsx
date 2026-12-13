@@ -5,6 +5,7 @@ import { lazy, Suspense, useState, type ReactNode } from "react";
 import TooltipButton from "./TooltipButton";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import { useSharedArtworkStyle } from "../navigation/viewTransitions.ts";
+import { formatTrackTotal } from "../utils/trackAvailability.ts";
 
 const ArtworkTint = lazy(() => import("./ArtworkTint.tsx"));
 
@@ -39,6 +40,7 @@ export function CollectionPage({
 interface CollectionPlayButtonsProps {
   label: string;
   previewOnly?: boolean;
+  preview?: { full: number; count: number; playing: boolean; toggle: () => void };
   loading?: boolean;
   disabled?: boolean;
   isPlaying: boolean;
@@ -47,9 +49,35 @@ interface CollectionPlayButtonsProps {
   onShuffle?: () => void;
 }
 
+function PreviewButton({
+  preview,
+  disabled,
+  label,
+}: Pick<CollectionPlayButtonsProps, "disabled" | "label"> & {
+  preview: NonNullable<CollectionPlayButtonsProps["preview"]>;
+}) {
+  const { Icon } = playbackAction({ playing: preview.playing, previewOnly: true });
+  return (
+    <button
+      type="button"
+      className="btn btn-secondary"
+      onClick={preview.toggle}
+      disabled={disabled}
+      aria-label={
+        preview.playing
+          ? "Pause previews"
+          : `Preview ${formatTrackTotal(preview.count)} from ${label}`
+      }
+    >
+      <Icon aria-hidden="true" /> {preview.playing ? "Pause previews" : `Preview ${preview.count}`}
+    </button>
+  );
+}
+
 export function CollectionPlayButtons({
   label,
   previewOnly = false,
+  preview,
   loading = false,
   disabled,
   isPlaying,
@@ -58,6 +86,8 @@ export function CollectionPlayButtons({
   onShuffle,
 }: CollectionPlayButtonsProps) {
   const { Icon, label: action } = playbackAction({ playing: isPlaying, previewOnly });
+  const showCount = preview && !isPlaying;
+  const playLabel = showCount ? `Play ${formatTrackTotal(preview.full)}` : action;
   const shuffleLabel = previewOnly ? `Shuffle previews from ${label}` : `Shuffle ${label}`;
   return (
     <>
@@ -66,12 +96,13 @@ export function CollectionPlayButtons({
         className="native-library-page-play"
         onClick={onPlay}
         disabled={disabled}
-        aria-label={`${action} ${label}`}
+        aria-label={showCount ? `${playLabel} from ${label}` : `${playLabel} ${label}`}
         aria-busy={loading || undefined}
       >
         {loading ? <DotLoader size="sm" label={null} /> : <Icon aria-hidden="true" />}
-        {action}
+        {playLabel}
       </button>
+      {preview && <PreviewButton preview={preview} disabled={disabled} label={label} />}
       {onShuffle ? (
         <TooltipButton
           className={`native-library-favorite collection-header__shuffle${isShuffleEnabled ? " is-active" : ""}`}

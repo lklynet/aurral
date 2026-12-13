@@ -5,13 +5,13 @@ import {
   getDeezerPlaylist,
   getEditorialShelf as getCategoryShelf,
   loadEditorialSearch,
-  type ShelfScope,
   validateDeezerPlaylistId,
 } from "../importLists/deezerPlaylists.ts";
 import { resolveArtistAndAlbumMbids } from "../apiClients/index.ts";
 import { getUserDiscovery } from "./userDiscovery.ts";
 import type { RequestUser } from "../../middleware/requestUser.ts";
 import type { NativeImportProvider } from "../../../lib/importProviders.ts";
+import type { ShelfScope } from "../../../lib/browsePlaylists.ts";
 
 const PROVIDER = "deezer-playlist";
 const SYNC_INTERVAL_HOURS = 24;
@@ -19,20 +19,6 @@ const FOR_YOU_TERMS = 6;
 const FOR_YOU_PER_TERM = 2;
 const FOR_YOU_LIMIT = 12;
 const pendingAdds = new Map<string, Promise<SyncedPlaylistAddResponse>>();
-
-export const findLibraryPlaylist = (
-  userId: number,
-  externalId: string,
-  provider: NativeImportProvider = PROVIDER,
-) =>
-  flowPlaylistConfig
-    .getStaticPlaylistsOwnedByUser(userId)
-    .find(
-      (playlist) =>
-        playlist.importSource?.syncEnabled === true &&
-        playlist.importSource.provider === provider &&
-        playlist.importSource.externalId === externalId,
-    ) || null;
 
 function formatPlaylistAttemptName(name: string, sourceName: string, attempt: number) {
   if (attempt === 1) return name;
@@ -130,7 +116,7 @@ export async function getEditorialPlaylist(user: RequestUser, value: string) {
     curator: playlist.curator,
     artworkUrl: playlist.artworkUrl,
     tracks: playlist.tracks,
-    libraryPlaylistId: findLibraryPlaylist(user.id, id)?.id || null,
+    libraryPlaylistId: flowPlaylistConfig.findSyncedPlaylist(user.id, PROVIDER, id)?.id ?? null,
   };
 }
 
@@ -173,7 +159,7 @@ async function addToLibrary(
   user: RequestUser,
   { provider, externalId, sourceName, load }: SyncedPlaylistSource,
 ): Promise<SyncedPlaylistAddResponse> {
-  const existing = findLibraryPlaylist(user.id, externalId, provider);
+  const existing = flowPlaylistConfig.findSyncedPlaylist(user.id, provider, externalId);
   if (existing) {
     return { playlistId: existing.id, name: existing.name, alreadyAdded: true };
   }

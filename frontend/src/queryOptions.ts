@@ -4,8 +4,7 @@ import { queryKeys } from "./queryClient.ts";
 import { artistsClient } from "./utils/api/clients/artists.ts";
 import { connectClient } from "./utils/api/clients/connect.ts";
 import { discoveryClient } from "./utils/api/clients/discovery.ts";
-import type { BrowseProvider } from "../../lib/browsePlaylists.ts";
-import type { ShelfScope } from "../../backend/services/importLists/deezerPlaylists.ts";
+import type { BrowseProvider, ShelfScope } from "../../lib/browsePlaylists.ts";
 import { normalizeDiscoveryData } from "./utils/discoverUtils.ts";
 import { settingsClient } from "./utils/api/clients/settings.ts";
 import { usersClient } from "./utils/api/clients/users.ts";
@@ -65,21 +64,48 @@ export const appSettingsQueryOptions = () =>
     staleTime: 30_000,
   });
 
-export const playlistShelfQueryOptions = (userId: MaybeId, scope: ShelfScope = "all") =>
-  queryOptions({
-    queryKey: queryKeys.playlistShelf(userId, scope),
+export const playlistShelfQueryOptions = (
+  userId: MaybeId,
+  scope: ShelfScope = "all",
+  category?: string,
+) => {
+  if (category === "for-you") {
+    scope = "featured";
+    category = undefined;
+  }
+  return queryOptions({
+    queryKey: queryKeys.playlistShelf(userId, scope, category),
     queryFn: ({ signal }) =>
-      parseResponse(discoveryClient.playlists.$get({ query: { scope } }, { init: { signal } })),
+      parseResponse(
+        discoveryClient.playlists.$get(
+          { query: { scope, category, catalog: "aurral" } },
+          { init: { signal } },
+        ),
+      ),
     staleTime: 60 * 60 * 1000,
     gcTime: 60 * 60 * 1000,
+  });
+};
+
+export const playlistDirectoryQueryOptions = (userId: MaybeId) =>
+  queryOptions({
+    queryKey: queryKeys.playlistShelf(userId, "all", "directory"),
+    enabled: userId != null,
+    queryFn: ({ signal }) =>
+      parseResponse(discoveryClient.playlists.directory.$get(undefined, { init: { signal } })),
+    staleTime: 60 * 60 * 1000,
   });
 
 export const madeForYouQueryOptions = (userId: MaybeId) =>
   queryOptions({
     queryKey: queryKeys.madeForYou(userId),
+    enabled: userId != null,
     queryFn: ({ signal }) =>
       parseResponse(
-        discoveryClient.playlists["made-for-you"].$get(undefined, { init: { signal } }),
+        discoveryClient.playlists["made-for-you"].$get(
+          { query: { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone } },
+          { init: { signal } },
+        ),
       ),
     staleTime: 10 * 60 * 1000,
     gcTime: 10 * 60 * 1000,
@@ -89,7 +115,12 @@ export const communityPlaylistsQueryOptions = (userId: MaybeId) =>
   queryOptions({
     queryKey: queryKeys.communityPlaylists(userId),
     queryFn: ({ signal }) =>
-      parseResponse(discoveryClient.playlists.community.$get(undefined, { init: { signal } })),
+      parseResponse(
+        discoveryClient.playlists.community.$get(
+          { query: { catalog: "aurral" } },
+          { init: { signal } },
+        ),
+      ),
     staleTime: 10 * 60 * 1000,
     gcTime: 10 * 60 * 1000,
   });

@@ -1,5 +1,6 @@
 import { browsePlaylistPath, flowPath, playlistPath } from "../navigation/playlistPaths.ts";
 import { albumPath } from "../../../lib/albumPath.ts";
+import { playlistSourceLabel, isBrowseProvider } from "../../../lib/browsePlaylists.ts";
 import {
   resolveAlbumPath,
   resolveArtistPath,
@@ -28,6 +29,7 @@ export type SearchItem = {
   trackMbid?: string | null;
   inLibrary?: boolean | null;
   source?: string | null;
+  curator?: string | null;
   score?: number | null;
   sortName?: string | null;
   hasMbid?: boolean | null;
@@ -297,7 +299,7 @@ function getTrackSearchResultLink(item: SearchItem, query: string) {
 
 function getPlaylistSearchResultLink(item: SearchItem) {
   if (!item.id) return null;
-  if (item.source === "deezer" || item.source === "mix" || item.source === "discovery") {
+  if (isBrowseProvider(item.source)) {
     return {
       to: browsePlaylistPath(item.source, String(item.id)),
       state: {
@@ -334,9 +336,8 @@ export function getSearchResultLink(item: SearchItem | null | undefined, { query
 }
 
 function resolvePlaylistSourceLabel(source: string | null | undefined) {
-  if (source === "deezer") return "Deezer";
-  if (source === "mix" || source === "discovery") return "Made for you";
-  return null;
+  if (source === "library") return "Library";
+  return isBrowseProvider(source) ? playlistSourceLabel[source] : null;
 }
 
 export function getPlaylistResultDetail(item: SearchItem) {
@@ -348,7 +349,14 @@ export function getPlaylistResultDetail(item: SearchItem) {
   }
   const tracks =
     item.trackCount != null ? `${item.trackCount} track${item.trackCount === 1 ? "" : "s"}` : null;
-  return [resolvePlaylistSourceLabel(item.source), tracks].filter(Boolean).join(" · ") || null;
+  return (
+    [
+      resolvePlaylistSourceLabel(item.source),
+      item.source === "community" && item.curator ? item.curator : tracks,
+    ]
+      .filter(Boolean)
+      .join(" · ") || null
+  );
 }
 
 export function navigateFromSearchResult(

@@ -4,6 +4,7 @@ import {
   getTrackAvailability,
   getTrackSearchAction,
   playlistPlaybackCounts,
+  playlistQueue,
   flowPlaybackCounts,
 } from "../../frontend/src/utils/trackAvailability.ts";
 
@@ -26,16 +27,20 @@ test("availability counts playable completed tracks, including tracks reused fro
     unavailable: 0,
   });
   assert.deepEqual(flowPlaybackCounts({ total: 8, done: 2 }), playlistPlaybackCounts(tracks));
+  const mixed: typeof tracks = [
+    ...tracks.slice(0, 2),
+    { id: "clip", status: "done", isPreview: true, streamUrl: "/p.mp3" },
+    { id: "saved", status: "saved", streamUrl: "/playlists/stream/1" },
+    { id: "unavailable", status: "done", isPreview: true },
+    { id: "pending", status: "pending", streamUrl: "/not-ready" },
+  ];
+  assert.deepEqual(playlistQueue(mixed), tracks.slice(0, 2));
   assert.deepEqual(
-    playlistPlaybackCounts([
-      ...tracks.slice(0, 2),
-      { id: "clip", status: "done", isPreview: true, streamUrl: "/p.mp3" },
-      { id: "saved", status: "saved", streamUrl: "/playlists/stream/1" },
-      { id: "unavailable", status: "done", isPreview: true },
-      { id: "pending", status: "pending", streamUrl: "/not-ready" },
-    ]),
-    { full: 2, previews: 2, unavailable: 2 },
+    playlistQueue(mixed, true).map(({ id }) => id),
+    ["clip", "saved"],
   );
+  assert.deepEqual(playlistQueue(mixed.slice(2)), []);
+  assert.deepEqual(playlistPlaybackCounts(mixed), { full: 2, previews: 2, unavailable: 2 });
   assert.deepEqual(
     tracks.map((track) => getTrackAvailability(track).label),
     [

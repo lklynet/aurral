@@ -20,6 +20,7 @@ import { interleaveLists, mapWithConcurrency } from "./helpers.ts";
 import { seededRandom } from "./mixes.ts";
 import { getUserDiscovery } from "./userDiscovery.ts";
 import type { DiscoveryPlaylistsRow } from "../../db/rows.ts";
+import type { NormalizedArtist } from "../providers/metadataMappers.ts";
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const PLAYLIST_SIZE = 30;
@@ -93,9 +94,12 @@ async function topTracks(artist: { name: string; mbid?: string | null }, limit: 
     if (isMetadataNotFoundError(error)) return null;
     throw error;
   });
-  if (!metadata) return [];
+  return metadata ? artistCatalogTracks(metadata, limit, artist.name) : [];
+}
+
+export function artistCatalogTracks(metadata: NormalizedArtist, limit: number, fallbackName = "") {
   const albumsById = new Map(metadata.albums.map((album) => [album.id, album]));
-  const artistName = metadata.name || artist.name;
+  const artistName = metadata.name || fallbackName;
   return metadata.topTracks.slice(0, limit).flatMap((track): CatalogTrack[] => {
     const trackName = track.title.trim();
     if (!trackName) return [];

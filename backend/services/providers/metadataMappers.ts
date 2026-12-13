@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { isOwnKey } from "../../../lib/ownKey.ts";
+import { UUID_REGEX } from "../../../lib/uuid.ts";
 
 const text = v.nullish(v.string());
 const texts = v.nullish(v.array(v.string()));
@@ -150,6 +151,82 @@ export const genreSchema = v.looseObject({
   name: text,
   artists: v.nullish(v.array(genreArtistSchema)),
 });
+
+const poolKey = v.pipe(v.string(), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/));
+const poolName = v.pipe(v.string(), v.trim(), v.nonEmpty());
+const poolId = v.pipe(v.string(), v.regex(UUID_REGEX));
+
+const playlistIndexDocument = v.object({
+  genres: v.array(
+    v.object({
+      key: poolKey,
+      name: poolName,
+      artists: v.pipe(v.number(), v.integer(), v.minValue(1)),
+      editions: v.pipe(
+        v.array(
+          v.object({
+            kind: v.union([
+              v.picklist(["essentials", "deep-cuts"]),
+              v.pipe(v.number(), v.integer(), v.minValue(1900), v.multipleOf(10)),
+            ]),
+            artistId: v.nullable(poolId),
+            image: v.nullable(v.string()),
+          }),
+        ),
+        v.nonEmpty(),
+      ),
+      related: v.array(poolKey),
+    }),
+  ),
+});
+
+export type PlaylistGenre = v.InferOutput<typeof playlistIndexDocument>["genres"][number];
+
+class PlaylistPoolIndex {
+  readonly genres;
+  readonly #byKey;
+
+  constructor({ genres }: v.InferOutput<typeof playlistIndexDocument>) {
+    this.genres = genres;
+    this.#byKey = new Map(genres.map((genre) => [genre.key, genre]));
+  }
+
+  get(key: string) {
+    return this.#byKey.get(key);
+  }
+}
+
+export const playlistPoolIndexSchema = v.union([
+  v.instance(PlaylistPoolIndex),
+  v.pipe(
+    playlistIndexDocument,
+    v.transform((document) => new PlaylistPoolIndex(document)),
+  ),
+]);
+
+const poolTrack = v.object({
+  recordingId: poolId,
+  title: poolName,
+  albumId: poolId,
+  albumTitle: poolName,
+  durationMs: v.nullable(v.number()),
+  year: v.nullable(v.number()),
+  cover: v.nullable(v.string()),
+});
+
+export const playlistPoolSchema = v.object({
+  artists: v.array(
+    v.object({
+      id: poolId,
+      name: poolName,
+      genres: v.array(v.string()),
+      tracks: v.array(poolTrack),
+    }),
+  ),
+});
+
+export type PlaylistEdition = PlaylistGenre["editions"][number];
+export type PlaylistPool = v.InferOutput<typeof playlistPoolSchema>;
 
 const freshReleaseSchema = v.looseObject({
   id: v.string(),

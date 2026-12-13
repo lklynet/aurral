@@ -13,7 +13,7 @@ import {
 } from "../importLists/deezerPlaylists.ts";
 import { logger, safeLogDiagnostic } from "../logger.ts";
 import { listOf, orNull } from "../../db/helpers/storedSchemas.ts";
-import { findLibraryPlaylist } from "./editorialPlaylists.ts";
+import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { interleaveLists, mapWithConcurrency } from "./helpers.ts";
 import { withOwnedTracks } from "../queueTracks.ts";
 import type { TrendingChartDaysRow, TrendingChartsRow } from "../../db/rows.ts";
@@ -491,7 +491,9 @@ function formatTrendingSongs(
   return {
     playlistId: songs.playlistId,
     playlistName: songs.playlistName,
-    libraryPlaylistId: findLibraryPlaylist(userId, songs.playlistId)?.id || null,
+    libraryPlaylistId:
+      flowPlaylistConfig.findSyncedPlaylist(userId, "deezer-playlist", songs.playlistId)?.id ??
+      null,
     items: withOwnedTracks(
       songs.items.map((item, index) => ({
         ...item,

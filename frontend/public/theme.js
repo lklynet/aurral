@@ -114,7 +114,11 @@ try {
         : location.pathname;
     if (routePath === "/") {
       fetchBootResponse(apiBase + "/discover");
-      fetchBootResponse(apiBase + "/discover/playlists/made-for-you");
+      fetchBootResponse(
+        apiBase +
+          "/discover/playlists/made-for-you?timeZone=" +
+          encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone),
+      );
     } else if (
       routePath === "/library" ||
       routePath === "/library/" ||

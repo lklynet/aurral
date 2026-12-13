@@ -5,6 +5,7 @@ import { asAppError } from "../../../lib/errors.ts";
 import { flowPlaylistConfig } from "./flowPlaylistConfig.ts";
 import { downloadTracker } from "../downloadJobs/downloadTracker.ts";
 import { writePlaylistArtworkWebpFromBuffer } from "../playlistArtwork.ts";
+import { browseCoverFile } from "../discovery/browseCovers.ts";
 import {
   playlistCoverColorFor,
   playlistLayoutForMixId,
@@ -599,8 +600,20 @@ export class PlaylistManager {
     return webpPath;
   }
 
+  async _readOriginalArtwork(playlistId: string, sourceUrl: string) {
+    if (!sourceUrl.startsWith("/")) return readPlaylistImageBuffer(sourceUrl);
+    const playlist = flowPlaylistConfig.getStaticPlaylist(playlistId);
+    const source = playlist?.importSource;
+    if (playlist?.ownerUserId && source?.provider === "aurral-discovery" && source.externalId) {
+      const { getCatalogCover } = await import("../discovery/catalogPlaylists.ts");
+      const cover = await getCatalogCover(playlist.ownerUserId, source.externalId);
+      if (cover) return fs.readFile(await browseCoverFile(cover));
+    }
+    throw new Error("Playlist cover unavailable");
+  }
+
   async _saveOriginalArtwork(playlistId: string, sourceUrl: string) {
-    const buffer = await readPlaylistImageBuffer(sourceUrl);
+    const buffer = await this._readOriginalArtwork(playlistId, sourceUrl);
     const outputPath = await this._saveArtworkBuffer(playlistId, buffer);
     this._rememberArtwork(playlistId, {
       mode: "original",

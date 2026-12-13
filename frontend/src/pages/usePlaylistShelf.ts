@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useParams } from "react-router";
 import { useAuth } from "../contexts/AuthContext";
 import {
   communityPlaylistsQueryOptions,
@@ -7,76 +8,57 @@ import {
   playlistShelfQueryOptions,
   playlistStatusQueryOptions,
 } from "../queryOptions.ts";
-import type { ShelfScope } from "../../../backend/services/importLists/deezerPlaylists.ts";
 import {
-  BLEND_MIX_PREFIX,
   BROWSE_IMPORT_PROVIDERS,
-  FRIEND_BLEND_MIX_PREFIX,
   type BrowseProvider,
+  type ShelfScope,
+  withCommunityPicks,
+  listeningPeriods,
 } from "../../../lib/browsePlaylists.ts";
-
-const GROUP_ORDER = ["mood", "decade", "genre"] as const;
-
-export function usePlaylistShelf(scope?: ShelfScope, { enabled = true } = {}) {
-  const { user } = useAuth();
-  return useQuery({ ...playlistShelfQueryOptions(user?.id, scope), enabled });
-}
 
 export function useMadeForYou({ enabled = true } = {}) {
   const { user } = useAuth();
   return useQuery({
     ...madeForYouQueryOptions(user?.id),
-    enabled,
-    select: ({ discovery, mixes }) => {
-      const isBlend = (mix: (typeof mixes)[number]) =>
-        [BLEND_MIX_PREFIX, FRIEND_BLEND_MIX_PREFIX].some((prefix) => mix.id.startsWith(prefix));
-      const afterNewToYou = discovery.findIndex((playlist) => playlist.id === "new-to-you") + 1;
-      return {
-        mixes,
-        playlists: [
-          ...discovery.slice(0, afterNewToYou),
-          ...mixes.filter(isBlend),
-          ...discovery.slice(afterNewToYou),
-          ...mixes.filter((mix) => !isBlend(mix)),
-        ],
-      };
+    enabled: !!user && enabled,
+    refetchInterval: () => {
+      const now = new Date();
+      const next = new Date(now);
+      const nextPeriod = listeningPeriods.find(({ hour }) => hour > now.getHours());
+      next.setHours(nextPeriod?.hour ?? 24 + listeningPeriods[0].hour, 0, 0, 0);
+      return next.getTime() - now.getTime();
     },
   });
 }
 
-export function useCommunityPlaylists() {
+export function usePlaylistShelf(scope?: ShelfScope) {
+  const { user } = useAuth();
+  const { categoryId } = useParams();
+  const shelf = useQuery({
+    ...playlistShelfQueryOptions(user?.id, scope, categoryId),
+    enabled: !!user && categoryId !== "made-for-you" && categoryId !== "community",
+  });
+  const featured = !categoryId || categoryId === "for-you";
+  const madeForYou = useMadeForYou({ enabled: featured || categoryId === "made-for-you" });
+  const community = useCommunityPlaylists(featured || categoryId === "community");
+  const forYou = useMemo(() => {
+    const shared = community.data;
+    const editorial = [...(shelf.data?.forYou ?? [])];
+    for (const [i, playlist] of (madeForYou.data?.discovery ?? []).entries())
+      editorial.splice(i * 3, 0, playlist);
+    return shared && "recommended" in shared
+      ? withCommunityPicks(editorial, shared.playlists, shared.recommended)
+      : editorial;
+  }, [community.data, shelf.data, madeForYou.data]);
+  return { shelf, madeForYou, community, forYou };
+}
+
+function useCommunityPlaylists(enabled: boolean) {
   const { user, hasFeature } = useAuth();
   return useQuery({
     ...communityPlaylistsQueryOptions(user?.id),
-    enabled: hasFeature("communityPlaylists"),
+    enabled: enabled && !!user && hasFeature("communityPlaylists"),
   });
-}
-
-export function usePlaylistCategories() {
-  const madeForYou = useMadeForYou();
-  const shelf = usePlaylistShelf();
-  const community = useCommunityPlaylists();
-  const browse = useMemo(
-    () =>
-      GROUP_ORDER.flatMap((group) =>
-        (shelf.data?.categories ?? []).filter(
-          (category) => category.group === group && category.playlists.length > 0,
-        ),
-      ),
-    [shelf.data],
-  );
-  const categories = useMemo(
-    () => [
-      ...[
-        { id: "made-for-you", name: "Made for you", playlists: madeForYou.data?.playlists ?? [] },
-        { id: "for-you", name: "Your genres", playlists: shelf.data?.forYou ?? [] },
-        { id: "community", name: "Community", playlists: community.data?.playlists ?? [] },
-      ].filter((category) => category.playlists.length > 0),
-      ...browse,
-    ],
-    [madeForYou.data, shelf.data, community.data, browse],
-  );
-  return { categories, browse, madeForYou, shelf, community };
 }
 
 export function useSyncedPlaylistIds() {

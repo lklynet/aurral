@@ -670,7 +670,14 @@ test("a linked server publishes playlists to the shelf, and they leave with the 
     api(path, {
       method,
       headers: { authorization: `Bearer ${token}` },
-      body: JSON.stringify({ ref: title, manifest: { kind: "playlist", title, tracks: [track] } }),
+      body: JSON.stringify({
+        ref: title,
+        manifest: {
+          kind: "playlist",
+          title,
+          tracks: [track, { ...track, title: "Second" }, { ...track, artistName: "Another" }],
+        },
+      }),
     });
   const idOf = async (response: Response) =>
     v.parse(v.object({ id: v.string() }), await response.json()).id;
@@ -681,6 +688,7 @@ test("a linked server publishes playlists to the shelf, and they leave with the 
         title: v.string(),
         handle: v.string(),
         artist: v.nullable(v.string()),
+        artists: v.optional(v.array(v.string())),
       }),
     ),
   });
@@ -705,6 +713,7 @@ test("a linked server publishes playlists to the shelf, and they leave with the 
   }
   assert.equal(await idOf(await send("POST", "/v1/publications", "Two")), ids[1]);
   const latest = ids.at(-1) ?? "";
+  assert.deepEqual((await shelf())[0]?.artists, ["Band", "Another"]);
   assert.deepEqual(
     (await shelf()).map(({ title, handle, artist }) => `${handle}:${title}:${artist}`),
     ["lee_k:Late night:Band", "lee_k:Three:Band", "lee_k:Two:Band"],

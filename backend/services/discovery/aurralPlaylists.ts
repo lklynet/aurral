@@ -2,6 +2,8 @@ import { db } from "../../config/db-sqlite.ts";
 import { toQueueTracks, withOwnedTracks } from "../queueTracks.ts";
 import { normalizePlaylistTrack } from "../playlists/playlistTracks.ts";
 import { getDiscoveryPlaylist } from "./discoveryPlaylists.ts";
+import { getCatalogPlaylist } from "./catalogPlaylists.ts";
+import { browseCoverUrl } from "./browseCovers.ts";
 import { getUserMix } from "./mixes.ts";
 import type { LibraryMediaFilesRow } from "../../db/rows.ts";
 
@@ -32,7 +34,7 @@ const fromQueueTrack = (track: QueueTrack) => ({
 
 export async function getAurralPlaylist(provider: AurralProvider, userId: number, id: string) {
   if (provider === "discovery") {
-    const playlist = getDiscoveryPlaylist(userId, id);
+    const playlist = getDiscoveryPlaylist(userId, id) ?? (await getCatalogPlaylist(userId, id));
     if (!playlist) throw notFound("This playlist isn't available anymore");
     return { ...playlist, provider, tracks: withOwnedTracks(playlist.tracks) };
   }
@@ -67,6 +69,7 @@ export async function importAurralPlaylist(
     id,
     name: playlist.name,
     description: playlist.description,
+    ...("cover" in playlist && { artworkUrl: browseCoverUrl(provider, id, playlist.cover) }),
     tracks,
     stats: {
       sourceItems: playlist.tracks.length,

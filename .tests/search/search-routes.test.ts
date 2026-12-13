@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { requireFixture } from "../playlists/fixtures.ts";
+import { poolIndex } from "../helpers/playlistPools.ts";
 import { listeningAddress } from "../helpers/backendTestHarness.ts";
 import assert from "node:assert/strict";
 import { test, beforeAll, beforeEach, afterAll, vi } from "vite-plus/test";
@@ -304,6 +305,50 @@ test("library search finds the user's playlists by name, then by tracklist", asy
       ["Saturday cleaning", { title: "Billie Jean", count: 2 }],
     ],
   );
+});
+
+test("native playlist search ranks editions with public matches without opening either source", async () => {
+  const realFetch = globalThis.fetch;
+  const sources: string[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const url = new URL(String(input));
+    if (url.origin === app.url || url.origin === metadataServer.url) return realFetch(input, init);
+    sources.push(url.pathname);
+    return Promise.resolve(
+      Response.json({
+        playlists: [
+          {
+            id: "blue",
+            title: "Jazz before sunrise",
+            handle: "mia",
+            trackCount: 16,
+            publishedAt: 1,
+          },
+        ],
+      }),
+    );
+  });
+  metadataHandler = (_request, response) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify(poolIndex));
+  };
+  const response = await fetch(`${app.url}/api/search/playlists?catalog=aurral&q=jazz`);
+  assert.equal(response.status, 200);
+  const { playlists }: { playlists: SearchItem[] } = await response.json();
+  assert.ok(playlists.some(({ source, id }) => source === "discovery" && id === "1960s-jazz"));
+  assert.ok(
+    playlists.some(
+      ({ source, id, curator }) => source === "community" && id === "blue" && curator === "@mia",
+    ),
+  );
+  assert.deepEqual(
+    metadataRequests.map(({ url }) => url),
+    ["/v1/playlist-pools"],
+  );
+  assert.deepEqual(sources, ["/v1/playlists"]);
+  const era = await fetch(`${app.url}/api/search/playlists?catalog=aurral&q=1960s+jazz`);
+  const results: { playlists: SearchItem[] } = await era.json();
+  assert.equal(results.playlists[0]?.id, "1960s-jazz");
 });
 
 test("playlist search lists matching editor playlists before full user playlists", async () => {

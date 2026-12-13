@@ -43,6 +43,7 @@ import { useAlbumTrackListToolbar } from "../../../hooks/useAlbumTrackListToolba
 import { useQueueTrackActions } from "../../../hooks/useQueueTrackActions";
 import {
   canPlayTrack,
+  playlistQueue,
   getTrackAvailability,
   getTrackSearchAction,
   isPlaylistPreview,
@@ -412,16 +413,41 @@ export function usePlaylistTrackPlayback<T extends PlaylistPanelTrack>({
   playbackSource: PlaylistPlaybackSource | null;
 }) {
   const recordHistory = playbackSource?.recordHistory !== false;
+  const counts = useMemo(() => playlistPlaybackCounts(tracks), [tracks]);
+  const previewOnly = counts.full === 0 && counts.previews > 0;
   const getQueueTracks = useCallback(
     () =>
-      tracks
-        .filter(canPlayTrack)
-        .map((track) => normalizePlaylistQueueTrack(track, { recordHistory })),
-    [recordHistory, tracks],
+      playlistQueue(tracks, previewOnly).map((track) =>
+        normalizePlaylistQueueTrack(track, { recordHistory }),
+      ),
+    [previewOnly, recordHistory, tracks],
   );
-  const counts = useMemo(() => playlistPlaybackCounts(tracks), [tracks]);
   const toolbar = useAlbumTrackListToolbar({ getQueueTracks, playbackSource });
-  return { ...toolbar, counts, previewOnly: counts.full === 0 && counts.previews > 0 };
+  const { playQueue, togglePlayPause, currentTrack, matchesSource, isPlaying, isLoading } =
+    useAudioQueue();
+  const previewActive = matchesSource(playbackSource) && currentTrack?.isPreview;
+  const preview =
+    counts.full && counts.previews
+      ? {
+          full: counts.full,
+          count: counts.previews,
+          playing: Boolean(previewActive && (isPlaying || isLoading)),
+          toggle: () => {
+            if (previewActive) return togglePlayPause();
+            playQueue(
+              playlistQueue(tracks, true).map((track) => normalizePlaylistQueueTrack(track)),
+              { source: playbackSource },
+            );
+          },
+        }
+      : undefined;
+  return {
+    ...toolbar,
+    counts,
+    previewOnly,
+    preview,
+    queueMenuItems: previewOnly ? [] : toolbar.queueMenuItems,
+  };
 }
 
 export interface PlaylistTracksPanelProps<T extends PlaylistPanelTrack> {
@@ -728,7 +754,7 @@ function buildTrackRowMenu<T extends PlaylistPanelTrack>(params: {
         onMoveTrackToPlaylist: props.onMoveTrackToPlaylist,
       })}
       queueItems={
-        params.canPlay
+        params.canPlay && !isPlaylistPreview(track)
           ? params.getQueueItems(params.toQueueTrack(track), { source: props.playbackSource })
           : []
       }
@@ -1330,7 +1356,6 @@ function usePlaylistTrackFiltering<T extends PlaylistPanelTrack>(params: {
       ),
     [tracks],
   );
-  const playableTracks = useMemo(() => visibleTracks.filter(canPlayTrack), [visibleTracks]);
   const hasPlayableTracks = useMemo(() => tracks.some(canPlayTrack), [tracks]);
 
   return {
@@ -1343,7 +1368,6 @@ function usePlaylistTrackFiltering<T extends PlaylistPanelTrack>(params: {
     showAddedBy: tracks.some((track) => track.addedBy !== undefined),
     exceptions,
     activeReplacementTrackIds,
-    playableTracks,
     hasPlayableTracks,
   };
 }
@@ -1359,7 +1383,7 @@ function usePlaylistSelectionState<T extends PlaylistPanelTrack>(params: {
     () => params.sortedTracks.filter((track) => params.selectedIds.has(track.id)),
     [params.sortedTracks, params.selectedIds],
   );
-  const selectedPlayable = useMemo(() => selectedTracks.filter(canPlayTrack), [selectedTracks]);
+  const selectedPlayable = useMemo(() => playlistQueue(selectedTracks), [selectedTracks]);
   const selectedFavoriteIds = useMemo(() => {
     const getId = params.getTrackFavoriteId;
     if (!getId) return [];
@@ -1499,7 +1523,7 @@ export function PlaylistTracksPanel<T extends PlaylistPanelTrack>(
     }
     playTrack(toQueueTrack(track), {
       source: playbackSource,
-      queue: view.playableTracks.map(toQueueTrack),
+      queue: playlistQueue(view.visibleTracks, isPlaylistPreview(track)).map(toQueueTrack),
     });
   };
 

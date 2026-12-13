@@ -1,5 +1,5 @@
 import { QueryClient, type QueryKey } from "@tanstack/react-query";
-import type { ShelfScope } from "../../backend/services/importLists/deezerPlaylists.ts";
+import type { ShelfScope } from "../../lib/browsePlaylists.ts";
 
 type MaybeId = string | number | null | undefined;
 type MaybeText = string | null | undefined;
@@ -48,30 +48,30 @@ export const queryClient = new QueryClient({
   },
 });
 
+const discoveryPlaylists = ["discovery", "playlists"] as const;
+
 export const queryKeys = {
   authBootstrap: ["auth", "bootstrap"],
   discovery: (userId: MaybeId): QueryKey => ["discovery", "home", userId || null],
   discoveryStatusPrefix: ["discovery", "status"],
+  discoveryPlaylists,
   discoveryStatus: (userId: MaybeId): QueryKey => ["discovery", "status", userId || null],
-  playlistShelf: (userId: MaybeId, scope?: ShelfScope): QueryKey =>
+  playlistShelf: (userId: MaybeId, scope?: ShelfScope, category?: string): QueryKey =>
     scope
-      ? ["discovery", "playlists", "shelf", userId || null, scope]
-      : ["discovery", "playlists", "shelf", userId || null],
+      ? [...discoveryPlaylists, "shelf", userId || null, scope, ...(category ? [category] : [])]
+      : [...discoveryPlaylists, "shelf", userId || null],
   communityPlaylists: (userId: MaybeId): QueryKey => [
-    "discovery",
-    "playlists",
+    ...discoveryPlaylists,
     "community",
     userId || null,
   ],
   madeForYou: (userId: MaybeId): QueryKey => [
-    "discovery",
-    "playlists",
+    ...discoveryPlaylists,
     "made-for-you",
     userId || null,
   ],
   browsePlaylist: (userId: MaybeId, provider: string, playlistId: MaybeId): QueryKey => [
-    "discovery",
-    "playlists",
+    ...discoveryPlaylists,
     "playlist",
     userId || null,
     provider,
@@ -237,12 +237,12 @@ export const queryKeys = {
     options?: { q: string; page: number; sort: string; dir: string },
   ): QueryKey => ["artists", "archive", mbid || null, ...(options ? [options] : [])],
   artistPlaylists: (mbid: MaybeText, artistName: MaybeText): QueryKey => [
-    "artists",
-    "playlists",
+    ...discoveryPlaylists,
+    "artist",
     mbid || null,
     artistName || "",
   ],
-  artistPlaylistsPrefix: ["artists", "playlists"],
+  artistPlaylistsPrefix: [...discoveryPlaylists, "artist"],
   artistShows: (mbid: MaybeText, artistName: MaybeText): QueryKey => [
     "artists",
     "shows",
@@ -266,7 +266,7 @@ export const queryKeys = {
   ],
   searchUnified: (query: string, limit: number): QueryKey => ["search", "unified", query, limit],
   searchLibrary: (query: string, limit: number): QueryKey => ["search", "library", query, limit],
-  searchPlaylists: (query: string): QueryKey => ["search", "playlists", query],
+  searchPlaylists: (query: string): QueryKey => [...discoveryPlaylists, "search", query],
   searchLabels: (query: string): QueryKey => ["search", "labels", query],
   labelPrefix: ["label"],
   labelDetail: (mbid: MaybeText, type: string, sort: string): QueryKey => [

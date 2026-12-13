@@ -28,6 +28,7 @@ export function useCatalogFavorites(enabled = true) {
 }
 
 export function useCatalogFavoriteChange(key = "") {
+  const { user } = useAuth();
   const toast = useToast();
   const { mutationKey, pending } = useFavoriteChanges(key);
   const { mutate, isPending } = useMutation({
@@ -40,6 +41,13 @@ export function useCatalogFavoriteChange(key = "") {
       void queryClient.invalidateQueries({
         queryKey: queryKeys.libraryViewPrefix,
       });
+      if (item.kind === "playlist" && item.provider !== "mix") {
+        const queryKey =
+          item.provider === "community"
+            ? queryKeys.communityPlaylists(user?.id)
+            : queryKeys.playlistShelf(user?.id);
+        void queryClient.invalidateQueries({ queryKey, refetchType: "none" });
+      }
       await queryClient.invalidateQueries({ queryKey: queryKeys.catalogFavorites });
       return result.starredAt;
     },

@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "crypto";
 import { db } from "../../config/db-sqlite.ts";
 import { getDiscoverPlaylistPreset } from "../../config/discoverPlaylistPresets.ts";
-import { isImportProvider } from "../../../lib/importProviders.ts";
+import { isImportProvider, type NativeImportProvider } from "../../../lib/importProviders.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
 import { deletePlaylistArtworkState } from "../playlistArtworkState.ts";
@@ -284,8 +284,14 @@ const normalizeFlow = (flow: StoredFlow) => {
   };
 };
 
-const normalizeArtworkUrl = (value: unknown) =>
-  typeof value === "string" && /^https?:\/\//i.test(value) ? value : null;
+function normalizeArtworkUrl(value: unknown, provider: string, externalId: string | null) {
+  if (typeof value !== "string") return null;
+  if (/^https?:\/\//i.test(value)) return value;
+  const id = /^\/api\/discover\/playlists\/discovery\/([a-z0-9-]+)\/cover\?v=[a-f0-9]{20}$/.exec(
+    value,
+  )?.[1];
+  return provider === "aurral-discovery" && id === externalId ? value : null;
+}
 
 export function isSyncedStaticPlaylist(
   playlist: Pick<StaticPlaylist, "importSource"> | null | undefined,
@@ -298,16 +304,17 @@ export function normalizeImportSource(value: StoredImportSource | null | undefin
   const provider = String(value.provider || "").trim();
   if (!isImportProvider(provider)) return null;
   const externalUsername = trimmedOrNull(value.externalUsername);
+  const externalId = trimmedOrNull(value.externalId);
   const syncIntervalHours = Number(value.syncIntervalHours);
   const hasSync =
     value.syncEnabled !== false && Number.isFinite(syncIntervalHours) && syncIntervalHours > 0;
   return {
     provider,
-    externalId: trimmedOrNull(value.externalId),
+    externalId,
     ...(externalUsername && { externalUsername }),
     externalName: trimmedOrNull(value.externalName),
     ...(typeof value.syncDescription === "boolean" && { syncDescription: value.syncDescription }),
-    artworkUrl: normalizeArtworkUrl(value.artworkUrl),
+    artworkUrl: normalizeArtworkUrl(value.artworkUrl, provider, externalId),
     syncEnabled: hasSync,
     syncIntervalHours: hasSync ? Math.min(Math.max(Math.round(syncIntervalHours), 1), 168) : 0,
     keepRemovedTracks: value.keepRemovedTracks !== false,
@@ -1242,6 +1249,15 @@ export const flowPlaylistConfig = {
 
   getStaticPlaylistsOwnedByUser(userId: number | null) {
     return this.getStaticPlaylists().filter((playlist) => isOwnedByUser(playlist, userId));
+  },
+
+  findSyncedPlaylist(userId: number, provider: NativeImportProvider, externalId: string) {
+    return this.getStaticPlaylistsOwnedByUser(userId).find(
+      ({ importSource }) =>
+        importSource?.syncEnabled &&
+        importSource.provider === provider &&
+        importSource.externalId === externalId,
+    );
   },
 
   getStaticPlaylist(playlistId: string) {

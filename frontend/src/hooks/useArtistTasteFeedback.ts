@@ -108,8 +108,10 @@ export function useArtistTasteFeedback() {
       queryClient.setQueryData(queryKey, context?.snapshot);
       void queryClient.invalidateQueries({ queryKey });
     },
-    onSuccess: ({ feedbackList: next }) => {
+    onSuccess: ({ feedbackList: next }, { action }) => {
       queryClient.setQueryData(queryKey, next);
+      if (action === "block_artist")
+        void queryClient.invalidateQueries({ queryKey: queryKeys.discoveryPlaylists });
     },
   });
 
@@ -141,6 +143,8 @@ export function useArtistTasteFeedback() {
           }),
         );
         queryClient.setQueryData(queryKey, normalizeDiscoveryFeedbackList(response.feedbackList));
+        if ([...change.added, ...change.removed].some((item) => item.action === "block_artist"))
+          void queryClient.invalidateQueries({ queryKey: queryKeys.discoveryPlaylists });
       } catch (err) {
         queryClient.setQueryData(queryKey, before);
         showError(

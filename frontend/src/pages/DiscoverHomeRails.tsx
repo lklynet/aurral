@@ -46,16 +46,12 @@ export function RecentlyAdded() {
 }
 
 export function PlaylistsForYou() {
-  const { data } = usePlaylistShelf("featured");
-  const shelf = data?.forYou.length
-    ? { id: "for-you", playlists: data.forYou }
-    : data?.categories.find((category) => category.playlists.length);
-  if (!shelf) return null;
+  const { forYou } = usePlaylistShelf("featured");
   return (
     <DiscoverPlaylistSection
-      title="Playlists for you"
-      playlists={shelf.playlists}
-      viewAllTo={playlistCategoryPath(shelf.id)}
+      title="Discover"
+      playlists={forYou}
+      viewAllTo={playlistCategoryPath("for-you")}
     />
   );
 }
