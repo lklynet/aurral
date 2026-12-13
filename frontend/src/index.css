@@ -9723,20 +9723,11 @@ button.playlist-detail__cover {
   }
 }
 
-.global-player__control.global-player__shuffle.is-active,
-.global-player__control.global-player__repeat.is-active {
-  border-color: transparent;
-  background: transparent;
-  color: var(--aurral-text);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .global-player__control.global-player__shuffle.is-active:hover:not(:disabled),
-  .global-player__control.global-player__repeat.is-active:hover:not(:disabled) {
-    border-color: transparent;
-    background: transparent;
-    color: var(--aurral-text);
-  }
+.global-player__shuffle.is-active svg,
+.global-player__repeat.is-active svg,
+.now-playing__control--toggle.is-active svg {
+  color: var(--aurral-info);
+  stroke-width: 2;
 }
 
 .global-player__progress-wrap {
@@ -11903,10 +11894,6 @@ button.playlist-detail__cover {
   width: 1.375rem;
   height: 1.375rem;
   fill: none;
-}
-
-.now-playing__control--toggle.is-active {
-  color: var(--aurral-text);
 }
 
 .now-playing__control--primary {
