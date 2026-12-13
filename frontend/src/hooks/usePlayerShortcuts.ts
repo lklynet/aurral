@@ -75,15 +75,28 @@ function arrowShortcutFor(event: KeyboardEvent, target: Element | null) {
   return event.key === "ArrowLeft" ? "seekBack" : "seekForward";
 }
 
-function spaceShortcutFor(
-  event: KeyboardEvent,
-  target: Element | null,
-  pointerFocused: Element | null,
+type SpaceTarget = { closest(selector: string): unknown };
+
+export function spaceShortcutFor(
+  event: Pick<KeyboardEvent, "shiftKey" | "repeat">,
+  target: SpaceTarget | null,
+  pointerFocused: unknown,
 ) {
   if (event.shiftKey || event.repeat) return null;
   const control = target?.closest(SPACE_ACTIVATED);
   if (control && control !== pointerFocused) return null;
   return "playPause" as const;
+}
+
+function initialPointerFocused() {
+  const active = document.activeElement;
+  const control = active instanceof Element ? active.closest(SPACE_ACTIVATED) : null;
+  if (!control) return null;
+  try {
+    return control.matches(":focus-visible") ? null : control;
+  } catch {
+    return null;
+  }
 }
 
 function shortcutFor(event: KeyboardEvent, pointerFocused: Element | null) {
@@ -107,10 +120,21 @@ export function usePlayerShortcuts(enabled: boolean, actions: Record<PlayerShort
   });
 
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!enabled) {
+      pointerFocusedRef.current = null;
+      return undefined;
+    }
+    pointerFocusedRef.current = initialPointerFocused();
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target instanceof Element ? event.target : null;
       pointerFocusedRef.current = target?.closest(SPACE_ACTIVATED) ?? null;
+    };
+    const handleFocusIn = (event: FocusEvent) => {
+      if (!pointerFocusedRef.current) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest(SPACE_ACTIVATED) !== pointerFocusedRef.current) {
+        pointerFocusedRef.current = null;
+      }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Tab") pointerFocusedRef.current = null;
@@ -120,9 +144,12 @@ export function usePlayerShortcuts(enabled: boolean, actions: Record<PlayerShort
       actionsRef.current[shortcut]();
     };
     document.addEventListener("pointerdown", handlePointerDown, true);
+    document.addEventListener("focusin", handleFocusIn, true);
     window.addEventListener("keydown", handleKeyDown);
     return () => {
+      pointerFocusedRef.current = null;
       document.removeEventListener("pointerdown", handlePointerDown, true);
+      document.removeEventListener("focusin", handleFocusIn, true);
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [enabled]);
