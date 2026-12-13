@@ -264,6 +264,7 @@ export function LibraryArtistDetail({
                   const row = actions.buildLibraryTrackRow(track, index, mostPlayed);
                   return { ...row, subtitle: row.album?.label };
                 })}
+                selectionMenu={actions.trackSelectionMenu(mostPlayed)}
               />
             </section>
           ) : null}

@@ -1,5 +1,5 @@
 import { AlbumFavoriteButton } from "../../components/CatalogFavoriteButton";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
@@ -916,11 +916,13 @@ function AlbumTracksSection({
   title,
   highlightKey,
   loading,
+  selectionMenu,
 }: {
   rows: TrackListRow[];
   title: string;
   highlightKey: string | null;
   loading: boolean;
+  selectionMenu: ComponentProps<typeof TrackList>["selectionMenu"];
 }) {
   if (rows.length) {
     return (
@@ -929,6 +931,7 @@ function AlbumTracksSection({
         rows={rows}
         variant="release"
         highlightKey={highlightKey}
+        selectionMenu={selectionMenu}
       />
     );
   }
@@ -1483,6 +1486,12 @@ function useAlbumPresentation(params: {
     playlists: lib.actions,
   });
   const friendCtx = useAlbumFriendContext(lib.isPreviewLibrary, lib.libraryAlbum, albumTracks);
+  const selectLibraryTracks = lib.actions.trackSelectionMenu(albumTracks);
+  const selectPreviews = releaseRows.selectionMenu(
+    entries.flatMap(({ key, libraryTrack, releaseTrack, releaseIndex }) =>
+      !libraryTrack && releaseTrack ? [{ key, track: releaseTrack, index: releaseIndex }] : [],
+    ),
+  );
   const rows = groupAlbumEntries(entries, sections, albumGroups.groups, computeEntryDurationMs).map(
     ({ entry, section, override }) => ({
       ...buildAlbumTrackRow({
@@ -1531,6 +1540,8 @@ function useAlbumPresentation(params: {
     preview,
     friendCtx,
     rows,
+    selectionMenu: (keys: TrackListRow["key"][]) =>
+      selectLibraryTracks(keys) ?? selectPreviews(keys),
     groupTabs: albumGroups.tabs,
     highlightKey: findHighlightKey(entries, params.trackParam),
   };
@@ -1721,6 +1732,7 @@ function AlbumPage() {
         title={rel.title}
         highlightKey={view.highlightKey}
         loading={lib.libraryLoading || view.tracksLoading}
+        selectionMenu={view.selectionMenu}
       />
       <AlbumLabelFooter rel={rel} />
       {lightboxOpen ? (

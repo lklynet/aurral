@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { DotLoader } from "../../../components/DotLoader";
 import { TrackList } from "../../../components/TrackList";
-import { useSongMenu } from "../../../components/TrackActions";
+import { useSongMenu, useSongSelectionMenu } from "../../../components/TrackActions";
 import { formatDuration } from "../../library/libraryShared";
 import { resolveAuthenticatedApiAssetUrl } from "../../../utils/api/core.ts";
 import type { ResolvedPopularTrack } from "../popularTracks.ts";
@@ -48,15 +48,22 @@ export function ArtistDetailsPreviewTracks({
   const canExpand = resolvedTracks.length > POPULAR_TRACK_LIMIT;
   const popularTracks = expanded ? resolvedTracks : resolvedTracks.slice(0, POPULAR_TRACK_LIMIT);
   const songMenu = useSongMenu();
+  const selectSongs = useSongSelectionMenu();
 
   if (!loadingPreview && resolvedTracks.length === 0) {
     return null;
   }
 
-  const rows = popularTracks.map((entry, index) => {
+  const source = { type: "artist-all", id: mbid, label: artistName };
+  const picks = popularTracks.map((entry) => ({
+    key: entry.id,
+    entry,
+    song: popularSong(entry, artistName, mbid),
+    queueTrack: entry.queueTrack,
+  }));
+  const rows = picks.map(({ entry, song }, index) => {
     const { track, id, owned, queueTrack, previewOnly } = entry;
     const active = !!queueTrack && String(playingPreviewId) === String(queueTrack.id);
-    const song = popularSong(entry, artistName, mbid);
     return {
       key: id,
       number: index + 1,
@@ -72,7 +79,7 @@ export function ArtistDetailsPreviewTracks({
       previewOnly,
       onPlay: queueTrack ? () => handlePreviewPlay(entry) : null,
       libraryTrackId: song.libraryTrackId,
-      menu: songMenu(song, queueTrack, { type: "artist-all", id: mbid, label: artistName }),
+      menu: songMenu(song, queueTrack, source),
     };
   });
 
@@ -96,7 +103,12 @@ export function ArtistDetailsPreviewTracks({
           <DotLoader size="xl" label={null} />
         </div>
       ) : (
-        <TrackList rows={rows} variant="compact" label="Popular tracks" />
+        <TrackList
+          rows={rows}
+          variant="compact"
+          label="Popular tracks"
+          selectionMenu={selectSongs(picks, source)}
+        />
       )}
     </section>
   );

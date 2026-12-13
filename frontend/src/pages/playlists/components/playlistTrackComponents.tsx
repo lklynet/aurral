@@ -34,11 +34,15 @@ import {
 } from "../../../components/TrackPlaylistMenu";
 import { groupMenuItems, type LibraryMenuItem } from "../../../components/LibraryItemMenu";
 import { useShareMenuItem } from "../../../hooks/useShareAction";
-import { trackMenuItems } from "../../../components/TrackActions";
+import { playlistMenuItems, trackMenuItems } from "../../../components/TrackActions";
 import { usePluginActions } from "../../../hooks/usePluginActions";
 import { TrackList } from "../../../components/TrackList";
 import { favoriteActionLabel } from "../../../components/FavoriteButton";
-import { MusicItemMenu, type MusicMenuActions } from "../../../components/MusicItemMenu";
+import {
+  MusicItemMenu,
+  type MusicMenu,
+  type MusicMenuActions,
+} from "../../../components/MusicItemMenu";
 import { useAlbumTrackListToolbar } from "../../../hooks/useAlbumTrackListToolbar";
 import { useQueueTrackActions } from "../../../hooks/useQueueTrackActions";
 import {
@@ -1218,6 +1222,55 @@ function PlaylistTracksToolbar<T extends PlaylistPanelTrack>({
   );
 }
 
+function buildPlaylistSelectionMenu<T extends PlaylistPanelTrack>(params: {
+  tracks: T[];
+  props: typeof PANEL_DEFAULTS & PlaylistTracksPanelProps<T>;
+  getQueueItems: ReturnType<typeof useQueueTrackActions>;
+  pluginItems: ReturnType<typeof usePluginActions>;
+  toQueueTrack: (track: T) => ReturnType<typeof normalizePlaylistQueueTrack>;
+}): MusicMenu {
+  const { tracks, props } = params;
+  const trackIds = tracks.flatMap((track) => track.libraryTrackId ?? []);
+  const { onBulkAddToPlaylist: add, onBulkMoveToPlaylist: move, onBulkDelete: remove } = props;
+  return {
+    items: groupMenuItems(
+      params.getQueueItems(playlistQueue(tracks).map(params.toQueueTrack), {
+        source: props.playbackSource,
+      }),
+      playlistMenuItems({
+        playlists: props.playlists,
+        loading: props.playlistsLoading,
+        saving: props.bulkActionLoading,
+        error: props.playlistMenuError,
+        defaultNewPlaylistName: props.getDefaultPlaylistName?.(tracks[0]) || "Playlist",
+        excludedPlaylistIds: props.excludedPlaylistIds,
+        onAddTrackToPlaylist: add
+          ? async (target) => {
+              await add(tracks, target);
+            }
+          : null,
+        onMoveTrackToPlaylist: move
+          ? async (target) => {
+              await move(tracks, target);
+            }
+          : null,
+      }),
+      params.pluginItems("track", { trackIds }),
+      [
+        remove && {
+          id: "remove",
+          label: "Remove from playlist",
+          icon: Trash2,
+          danger: true,
+          disabled: props.bulkActionLoading,
+          onSelect: () => remove(tracks),
+        },
+      ],
+    ),
+    onMenuOpen: props.onLoadPlaylists,
+  };
+}
+
 function PlaylistTracksBody<T extends PlaylistPanelTrack>({
   loading,
   error,
@@ -1239,6 +1292,7 @@ function PlaylistTracksBody<T extends PlaylistPanelTrack>({
   allVisibleSelected,
   bulkActionLoading,
   onToggleAll,
+  selectionMenu,
 }: {
   loading: boolean;
   error?: string;
@@ -1260,6 +1314,7 @@ function PlaylistTracksBody<T extends PlaylistPanelTrack>({
   allVisibleSelected: boolean;
   bulkActionLoading: boolean;
   onToggleAll: () => void;
+  selectionMenu: (keys: (string | number)[]) => MusicMenu;
 }) {
   if (loading) {
     return (
@@ -1306,6 +1361,7 @@ function PlaylistTracksBody<T extends PlaylistPanelTrack>({
           ? { allSelected: allVisibleSelected, disabled: bulkActionLoading, onToggleAll }
           : null
       }
+      selectionMenu={selectionMenu}
     />
   );
 }
@@ -1471,6 +1527,7 @@ export function PlaylistTracksPanel<T extends PlaylistPanelTrack>(
   const { showSuccess } = useToast();
   const isRunning = isPlaying || isStarting;
   const getQueueItems = useQueueTrackActions();
+  const pluginItems = usePluginActions();
 
   const view = usePlaylistTrackFiltering({
     tracks,
@@ -1585,6 +1642,16 @@ export function PlaylistTracksPanel<T extends PlaylistPanelTrack>(
   );
 
   const reorderHandler = resolveReorderHandler(props.onReorder, canReorder);
+  const selectionMenu = (keys: (string | number)[]) => {
+    const ids = new Set(keys.map(String));
+    return buildPlaylistSelectionMenu({
+      tracks: view.visibleTracks.filter((track) => ids.has(track.id)),
+      props,
+      getQueueItems,
+      pluginItems,
+      toQueueTrack,
+    });
+  };
 
   return (
     <div className="collection-tracks">
@@ -1644,6 +1711,7 @@ export function PlaylistTracksPanel<T extends PlaylistPanelTrack>(
         allVisibleSelected={selection.allVisibleSelected}
         bulkActionLoading={bulkActionLoading}
         onToggleAll={handleToggleAllSelected}
+        selectionMenu={selectionMenu}
       />
     </div>
   );

@@ -9,6 +9,7 @@ import { queryKeys } from "../queryClient.ts";
 import { pluginsClient } from "../utils/api/clients/plugins.ts";
 import { useWebSocketChannel } from "./useWebSocket";
 import { readApiError } from "../utils/api/errors.ts";
+import { PLUGIN_ACTION_MAX_TRACKS } from "../../../lib/pluginActions.ts";
 
 const ACTIONS_STALE_MS = 5 * 60_000;
 
@@ -77,6 +78,9 @@ export function usePluginActions() {
   const { showSuccess, showError } = useToast();
   const actions = usePluginActionsQuery();
   return (target: ActionTarget, json: ActionTargetInput): LibraryMenuItem[] => {
+    const { trackIds } = json;
+    if (trackIds && (trackIds.length === 0 || trackIds.length > PLUGIN_ACTION_MAX_TRACKS))
+      return [];
     const items: LibraryMenuItem[] = (actions.data?.actions ?? [])
       .filter((action) => action.target === target)
       .map((action) => ({

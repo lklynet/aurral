@@ -34,6 +34,7 @@
   --aurral-surface-popover: light-dark(#e4e4e4, #0e0e0e);
   --aurral-surface-hover: light-dark(#d0d0d0, #1b1b1b);
   --aurral-surface-selected: light-dark(#e2e2e2, #1e1e1e);
+  --aurral-surface-picked: color-mix(in srgb, var(--aurral-text) 18%, transparent);
   --aurral-surface-field: color-mix(
     in oklab,
     var(--aurral-surface-raised),
@@ -6154,6 +6155,7 @@ textarea:disabled {
 }
 
 .native-library-track:has(:focus-visible) .native-library-item-menu__trigger,
+.native-library-track:is(:focus-visible, [aria-selected="true"]) .native-library-item-menu__trigger,
 .native-library-item-menu__trigger:focus-visible,
 .native-library-item-menu__trigger.is-open {
   opacity: 1;
@@ -6918,7 +6920,7 @@ textarea:disabled {
   opacity: 0;
 }
 
-.native-library-track:has(:focus-visible) .native-library-track__hover-action {
+.native-library-track:is(:focus-visible, :has(:focus-visible)) .native-library-track__hover-action {
   opacity: 1;
   color: var(--aurral-text);
 }
@@ -7459,6 +7461,19 @@ button.native-library-genre-row:focus-visible {
   height: 13px;
 }
 
+.native-library-track__cell {
+  display: contents;
+}
+
+.native-library-track[aria-selected] {
+  user-select: none;
+}
+
+.native-library-track:focus-visible {
+  outline: 2px solid var(--aurral-ring);
+  outline-offset: -2px;
+}
+
 .native-library-track.is-search-focused {
   background: var(--aurral-surface-selected);
   box-shadow: inset 0 0 0 1px var(--aurral-border-strong);
@@ -7828,7 +7843,7 @@ button.native-library-genre-row:focus-visible {
   min-width: 0;
 }
 
-.native-library-track-list--compact .native-library-track > :first-child,
+.native-library-track-list--compact .native-library-track > :first-child > *,
 .native-library-track-list--compact .native-library-track__number {
   grid-row: 1;
   grid-column: 1;
@@ -8150,7 +8165,7 @@ button.native-library-genre-row:focus-visible {
     display: inline;
   }
 
-  .native-library-track > span:empty,
+  .native-library-track__cell > span:empty,
   .native-library-track__play,
   .native-library-track__status,
   .native-library-track__time {
@@ -8182,6 +8197,16 @@ button.native-library-genre-row:focus-visible {
     margin-inline: -0.5rem;
     padding-inline: 0.5rem;
     border-radius: var(--aurral-radius-sm);
+  }
+}
+
+.native-library-track[aria-selected="true"] {
+  background: var(--aurral-surface-picked);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .native-library-track[aria-selected="true"]:hover {
+    background: var(--aurral-surface-picked);
   }
 }
 

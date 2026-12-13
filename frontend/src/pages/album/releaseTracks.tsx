@@ -24,7 +24,9 @@ import {
   TrackPlaylistPickerContent,
   type PlaylistSelection,
 } from "../../components/TrackPlaylistMenu";
-import { groupMenuItems } from "../../components/LibraryItemMenu";
+import { groupMenuItems, type LibraryMenuItem } from "../../components/LibraryItemMenu";
+import type { MusicMenu } from "../../components/MusicItemMenu";
+import { trackCountLabel } from "../../utils/playlistTrackChanges.ts";
 import {
   buildStaticPlaylistTrackPayload,
   reserveUniquePlaylistName,
@@ -242,6 +244,61 @@ export function useReleaseTracks({
     `${artistName || "Artist"} Picks`,
   );
 
+  const playlistTrackFor = (track: ReleaseGroupTrack) => {
+    const membershipTrack = releaseTrackPayload(release, track, artistName, artistMbid);
+    const creditText = track.credits?.length ? formatArtistCredit(track.credits) : null;
+    return {
+      membershipTrack,
+      playlistTrack: {
+        ...membershipTrack,
+        artistName: albumTrackArtist(artistName, artistMbid, creditText),
+      },
+    };
+  };
+
+  const addToPlaylistItem = (
+    tracks: ReturnType<typeof releaseTrackPayload>[],
+    { key, label }: { key: string; label: string },
+  ): LibraryMenuItem | null => {
+    if (!playlists.canUsePlaylists) return null;
+    return {
+      id: "add-to-playlist",
+      label: "Add to playlist",
+      icon: Plus,
+      submenuContent: ({ closeMenu }) => (
+        <TrackPlaylistPickerContent
+          track={tracks.length === 1 ? tracks[0] : null}
+          playlists={playlists.staticPlaylists}
+          loading={playlists.playlistsLoading}
+          saving={playlists.playlistSavingKey === key}
+          error={playlists.playlistsError}
+          defaultNewPlaylistName={defaultPlaylistName}
+          onSelect={async (target: PlaylistSelection) => {
+            const complete = tracks.filter((track) => track.artistName && track.trackName);
+            if (!complete.length) {
+              showError("Track details are incomplete");
+              return;
+            }
+            await playlists.savePlaylistTracks(complete, target, {
+              key,
+              label,
+              defaultName: defaultPlaylistName,
+            });
+            closeMenu();
+          }}
+        />
+      ),
+    };
+  };
+
+  const previewQueueItems = (entries: { track: ReleaseGroupTrack; index: number }[]) =>
+    getQueueItems(
+      entries.flatMap(({ track, index }) =>
+        track.preview_url ? [preview.normalizeTrack(track, index)] : [],
+      ),
+      { source: playbackSource },
+    );
+
   const buildMenuItems = (params: {
     track: ReleaseGroupTrack;
     index: number;
@@ -252,40 +309,9 @@ export function useReleaseTracks({
     downloadLabel: string;
     membershipTrack: ReturnType<typeof releaseTrackPayload>;
     playlistTrack: ReturnType<typeof releaseTrackPayload>;
-  }) => {
-    const queueItems = params.track.preview_url
-      ? getQueueItems(preview.normalizeTrack(params.track, params.index), {
-          source: playbackSource,
-        })
-      : [];
-    return groupMenuItems(queueItems, [
-      playlists.canUsePlaylists && {
-        id: "add-to-playlist",
-        label: "Add to playlist",
-        icon: Plus,
-        submenuContent: ({ closeMenu }) => (
-          <TrackPlaylistPickerContent
-            track={params.playlistTrack}
-            playlists={playlists.staticPlaylists}
-            loading={playlists.playlistsLoading}
-            saving={playlists.playlistSavingKey === params.id}
-            error={playlists.playlistsError}
-            defaultNewPlaylistName={defaultPlaylistName}
-            onSelect={async (target: PlaylistSelection) => {
-              if (!params.playlistTrack.artistName || !params.playlistTrack.trackName) {
-                showError("Track details are incomplete");
-                return;
-              }
-              await playlists.savePlaylistTracks([params.playlistTrack], target, {
-                key: params.id,
-                label: "Track",
-                defaultName: defaultPlaylistName,
-              });
-              closeMenu();
-            }}
-          />
-        ),
-      },
+  }) =>
+    groupMenuItems(previewQueueItems([params]), [
+      addToPlaylistItem([params.playlistTrack], { key: params.id, label: "Track" }),
       !params.isOwned && !awaitingRelease && playlists.canAddTracks
         ? {
             id: "add-library",
@@ -296,7 +322,23 @@ export function useReleaseTracks({
           }
         : null,
     ]);
-  };
+
+  const selectionMenu =
+    (entries: { key: string; track: ReleaseGroupTrack; index: number }[]) =>
+    (keys: TrackListRow["key"][]): MusicMenu | null => {
+      const wanted = new Set(keys.map(String));
+      const picked = entries.filter((entry) => wanted.has(entry.key));
+      if (!picked.length) return null;
+      return {
+        items: groupMenuItems(previewQueueItems(picked), [
+          addToPlaylistItem(
+            picked.map(({ track }) => playlistTrackFor(track).playlistTrack),
+            { key: "selection", label: trackCountLabel(picked.length) },
+          ),
+        ]),
+        onMenuOpen: playlists.loadStaticPlaylists,
+      };
+    };
 
   const buildReleaseTrackRow = (
     track: ReleaseGroupTrack,
@@ -306,12 +348,7 @@ export function useReleaseTracks({
     const id = releaseTrackId(track, preview.trackKey, index);
     const title = track.title || track.trackName || "Unknown Track";
     const isOwned = isOwnedReleaseTrack(track);
-    const membershipTrack = releaseTrackPayload(release, track, artistName, artistMbid);
-    const creditText = track.credits?.length ? formatArtistCredit(track.credits) : null;
-    const playlistTrack = {
-      ...membershipTrack,
-      artistName: albumTrackArtist(artistName, artistMbid, creditText),
-    };
+    const { membershipTrack, playlistTrack } = playlistTrackFor(track);
     const isActiveTrackDownload =
       albumDownloading || isTrackDownloading(track) || isTrackDownloading(membershipTrack);
     const downloading = !isOwned && isActiveTrackDownload;
@@ -351,5 +388,5 @@ export function useReleaseTracks({
     };
   };
 
-  return { buildReleaseTrackRow };
+  return { buildReleaseTrackRow, selectionMenu };
 }
