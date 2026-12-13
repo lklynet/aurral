@@ -278,18 +278,36 @@ const selectByStatusStmt = db.prepare<[string], DownloadJobsRow>(
    WHERE status IN (SELECT value FROM json_each(?))
    ORDER BY created_at ASC, rowid ASC`,
 );
-const selectMissingCandidatesStmt = db.prepare<[], DownloadJobsRow>(`
+const SUMMARY_COLUMNS = [
+  "id",
+  "status",
+  "artist_name",
+  "track_name",
+  "album_name",
+  "album_mbid",
+  "track_mbid",
+  "duration_ms",
+  "owner_id",
+  "owner_type",
+  "started_by_playlist",
+  "final_path",
+  "upgrade_for_job_id",
+] as const;
+type SummaryRow = Pick<DownloadJobsRow, (typeof SUMMARY_COLUMNS)[number]>;
+type WantedRow = SummaryRow & Pick<DownloadJobsRow, "created_at">;
+const wantedColumns = SUMMARY_COLUMNS.join(", ") + ", created_at";
+const selectMissingCandidatesStmt = db.prepare<[], WantedRow>(`
   SELECT * FROM (
-    SELECT rowid AS sort_rowid, * FROM ${JOBS_TABLE}
+    SELECT rowid AS sort_rowid, ${wantedColumns} FROM ${JOBS_TABLE}
     WHERE status = 'failed' AND upgrade_for_job_id IS NULL
     UNION ALL
-    SELECT rowid AS sort_rowid, * FROM ${JOBS_TABLE}
+    SELECT rowid AS sort_rowid, ${wantedColumns} FROM ${JOBS_TABLE}
     WHERE status = 'cancelled' AND request_group_id IS NULL AND upgrade_for_job_id IS NULL
   )
   ORDER BY created_at DESC, sort_rowid DESC
 `);
-const selectCutoffCandidatesStmt = db.prepare<[string, string], DownloadJobsRow>(
-  `SELECT * FROM ${JOBS_TABLE} INDEXED BY idx_download_jobs_done_quality
+const selectCutoffCandidatesStmt = db.prepare<[string, string], WantedRow>(
+  `SELECT ${wantedColumns} FROM ${JOBS_TABLE} INDEXED BY idx_download_jobs_done_quality
    WHERE status = 'done'
      AND upgrade_for_job_id IS NULL
      AND final_path IS NOT NULL
@@ -306,9 +324,9 @@ const selectCutoffCandidatesStmt = db.prepare<[string, string], DownloadJobsRow>
 );
 const selectCutoffCandidatesInRootStmt = db.prepare<
   [string, string, string, string, string],
-  DownloadJobsRow
+  WantedRow
 >(
-  `SELECT * FROM ${JOBS_TABLE} INDEXED BY idx_download_jobs_done_quality
+  `SELECT ${wantedColumns} FROM ${JOBS_TABLE} INDEXED BY idx_download_jobs_done_quality
    WHERE status = 'done'
      AND upgrade_for_job_id IS NULL
      AND final_path IS NOT NULL
@@ -355,22 +373,6 @@ const selectActiveUpgradeTargetsStmt = db.prepare<
    WHERE upgrade.upgrade_for_job_id IS NOT NULL
      AND upgrade.status IN ('pending', 'downloading', 'blocked')`,
 );
-const SUMMARY_COLUMNS = [
-  "id",
-  "status",
-  "artist_name",
-  "track_name",
-  "album_name",
-  "album_mbid",
-  "track_mbid",
-  "duration_ms",
-  "owner_id",
-  "owner_type",
-  "started_by_playlist",
-  "final_path",
-  "upgrade_for_job_id",
-] as const;
-type SummaryRow = Pick<DownloadJobsRow, (typeof SUMMARY_COLUMNS)[number]>;
 const selectDoneSummariesStmt = db.prepare<[], SummaryRow>(
   `SELECT ${SUMMARY_COLUMNS.join(", ")} FROM ${JOBS_TABLE}
    WHERE status = 'done'
@@ -2541,25 +2543,30 @@ export class DownloadTracker {
 
   getWantedCandidates(
     preferredTiers: readonly string[],
-    { downloadRoot }: { downloadRoot?: string } = {},
+    { downloadRoot, view }: { downloadRoot?: string; view?: "missing" | "upgrades" } = {},
   ) {
     const tiersJson = JSON.stringify(preferredTiers);
-    const cutoffRows = downloadRoot
-      ? (() => {
-          const resolvedRoot = path.resolve(downloadRoot);
-          const prefix = resolvedRoot.endsWith(path.sep)
-            ? resolvedRoot
-            : `${resolvedRoot}${path.sep}`;
-          return selectCutoffCandidatesInRootStmt.all(
-            tiersJson,
-            tiersJson,
-            resolvedRoot,
-            prefix,
-            prefix,
-          );
-        })()
-      : selectCutoffCandidatesStmt.all(tiersJson, tiersJson);
-    return [...this._toJobs(selectMissingCandidatesStmt.all()), ...this._toJobs(cutoffRows)];
+    let cutoffRows: WantedRow[] = [];
+    if (view !== "missing") {
+      if (downloadRoot) {
+        const resolvedRoot = path.resolve(downloadRoot);
+        const prefix = resolvedRoot.endsWith(path.sep) ? resolvedRoot : resolvedRoot + path.sep;
+        cutoffRows = selectCutoffCandidatesInRootStmt.all(
+          tiersJson,
+          tiersJson,
+          resolvedRoot,
+          prefix,
+          prefix,
+        );
+      } else {
+        cutoffRows = selectCutoffCandidatesStmt.all(tiersJson, tiersJson);
+      }
+    }
+    const missingRows = view === "upgrades" ? [] : selectMissingCandidatesStmt.all();
+    return [...missingRows, ...cutoffRows].map((row) => ({
+      ...rowToSummary(row),
+      createdAt: row.created_at,
+    }));
   }
 
   getActiveUpgradeTargets() {

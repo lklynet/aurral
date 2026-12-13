@@ -26,7 +26,7 @@ Use **Edit details** to change the name, description, cover, or listening histor
 
 - **Custom cover art:** Open a playlist's edit dialog to shuffle an **Artist** photo, pick a **Simple** color cover, or upload your own image.
 - **Keep guilty pleasures out of recommendations:** Turn off **Include in listening history** in **Edit details** or **Scrobble plays** (in a flow's editor) so plays from that playlist don't affect your listening history, Discover picks, or scrobbling.
-- **See download status inline:** Tracks that can’t play yet show their status automatically. Open **Activity > Missing** to retry failed downloads in bulk.
+- **See download status inline:** Tracks that can’t play yet show their status automatically. Open **Activity > Manage downloads > Missing tracks** to retry failed downloads in bulk.
 - **Reorder tracks:** Select **Select tracks** in your playlist and drag tracks by their handle, or use **Move to top** / **Move to bottom** in a track's menu.
 - **Collaborate on your server:** Choose **Invite collaborators** in a playlist’s menu to let other people on your server add, remove, and reorder tracks (each track shows who added it). Choose **Stop syncing** before inviting collaborators to a synced playlist.
 - **Replace or retry a track:** Right-click any track and choose **Re-search > Automatic** or **Manual**. Your existing file stays playable until the replacement passes Aurral's checks.
@@ -58,7 +58,7 @@ Aurral never trusts search-result filenames or claimed bitrates — it inspects 
 Aurral can upgrade tracks it manages in the Library folder (never in read-only folders) whenever a better-quality copy is found. Your existing file stays playable until the replacement is verified.
 
 - **Upgrade one track:** Choose **Search for upgrade** in its menu.
-- **Upgrade everything below cutoff:** Select **Search all** in **Activity > Wanted > Cutoff unmet**.
+- **Upgrade everything below cutoff:** Select **Search all** in **Activity > Manage downloads > Quality upgrades**.
 - **Automatic upgrades:** Turn on **Automatic upgrades** under **Settings > Downloads > Quality > Advanced** (off by default) and set how many days to wait between checks (default: 2 days).
 
 Upgrades wait behind missing-track downloads, use your configured sources (slskd, Usenet, deemix, qBittorrent — never yt-dlp), and never stop in the review queue. If Aurral can't verify a better file, it quietly keeps the one you have.

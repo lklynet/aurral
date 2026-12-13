@@ -24,7 +24,8 @@ import { SkeletonStatus, SkeletonTrackList } from "../../../components/Skeletons
 import { useActiveDownloads } from "../../../hooks/useActiveDownloads";
 import TooltipButton from "../../../components/TooltipButton";
 import { matchesPlaylistTrackQuery, sortPlaylistTracks } from "../../../utils/playlistTrackSort";
-import { Link, useSearchParams } from "react-router";
+import ActivityLink from "../../../navigation/ActivityLink";
+import { useSearchParams } from "react-router";
 import { useAudioQueue } from "../../../contexts/audioQueueContext";
 import { useToast } from "../../../contexts/ToastContext";
 import { findPlaybackTrack, normalizePlaylistQueueTrack } from "../../../utils/audioQueue";
@@ -396,13 +397,13 @@ function FlowTrackStatus({ track, searching }: { track: PlaylistPanelTrack; sear
     return <span className={`flow-track-status is-${tone}`}>{content}</span>;
   }
   return (
-    <Link
-      to="/activity/queue"
+    <ActivityLink
+      view={track.status === "blocked" ? "review" : "overview"}
       className={`flow-track-status is-${tone}`}
       aria-label={`${text}, view activity`}
     >
       {content}
-    </Link>
+    </ActivityLink>
   );
 }
 

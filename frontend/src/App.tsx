@@ -45,7 +45,7 @@ import {
   usePluginActionPrompt,
   usePluginActionResults,
 } from "./hooks/usePluginActions.ts";
-import { buildActivityPath, DEFAULT_ACTIVITY_VIEW } from "./navigation/activityNavConfig";
+import { legacyActivityView } from "./navigation/activityNavConfig";
 import { routeModules, type TrackedModule } from "./navigation/routeModules.ts";
 import { LegacyRecommendationsRedirect } from "./navigation/discoverRoute";
 import { LegacyAlbumRedirect } from "./navigation/albumRoute.tsx";
@@ -67,7 +67,8 @@ function eagerLazy<Props extends object>(
 }
 
 function ActivityRootRedirect() {
-  return <Navigate to={buildActivityPath(DEFAULT_ACTIVITY_VIEW)} replace />;
+  const { pathname, search } = useLocation();
+  return <Navigate to={"/?activity=" + legacyActivityView(pathname, search)} replace />;
 }
 
 const Login = lazy(() => import("./pages/Login"));
@@ -99,7 +100,7 @@ const ArtistDetailsPage = eagerLazy(routeModules.artist);
 const ArtistReleaseListPage = eagerLazy(routeModules.artistReleases);
 const AlbumPage = eagerLazy(routeModules.album);
 const LabelPage = eagerLazy(routeModules.label);
-const ActivityPage = eagerLazy(routeModules.activity);
+
 const PlaylistsPage = eagerLazy(routeModules.playlists);
 const PlaylistDetailPage = eagerLazy(routeModules.playlist);
 const FlowsPage = eagerLazy(routeModules.flows);
@@ -493,7 +494,7 @@ const appRoutes = createRoutesFromElements(
           }
         />
         <Route path="/activity" element={<ActivityRootRedirect />} />
-        <Route path="/activity/:view" element={<ActivityPage />} />
+        <Route path="/activity/:view" element={<ActivityRootRedirect />} />
         <Route path="/artist/:mbid/albums" element={<ArtistReleaseListPage mode="releases" />} />
         <Route path="/artist/:mbid/release/:ref" element={<LegacyAlbumRedirect />} />
         <Route

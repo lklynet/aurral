@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
-import { Link } from "react-router";
+import ActivityLink from "../navigation/ActivityLink";
 import { RotateCcw, X } from "./icons";
 
 import { DotLoader } from "./DotLoader";
@@ -70,7 +70,7 @@ function AlbumStatusRecovery({
           {"settings" in recovery.link ? (
             <SettingsLink to={recovery.link.settings}>{recovery.link.label}</SettingsLink>
           ) : (
-            <Link to={recovery.link.to}>{recovery.link.label}</Link>
+            <ActivityLink view={recovery.link.activity}>{recovery.link.label}</ActivityLink>
           )}
         </>
       )}

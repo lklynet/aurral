@@ -1,8 +1,6 @@
 import { FAVORITE_FILTERS, favoriteFilter } from "../../../lib/favoriteFilter.ts";
 import { useMemo } from "react";
 import { useLocation } from "react-router";
-import { useAuth } from "../contexts/AuthContext";
-import { ACTIVITY_VIEWS, buildActivityPath, WANTED_VIEWS } from "./activityNavConfig";
 import { LIBRARY_VIEWS } from "./libraryNavConfig";
 import { DEFAULT_SHOWS_FILTER, SHOWS_FILTERS } from "./showsNavConfig";
 import { resolveSection } from "./sectionParent.ts";
@@ -61,35 +59,8 @@ function buildLibraryNav(root: boolean, segment: string | undefined) {
   return { id: "library" as const, root, title: "Library", label: "Library views", items };
 }
 
-function buildActivityNav(
-  root: boolean,
-  segment: string | undefined,
-  search: string,
-  allowed: (permission: string | undefined) => boolean,
-) {
-  const wantedTab = new URLSearchParams(search).get("tab") === "cutoff" ? "cutoff" : "missing";
-  const items = ACTIVITY_VIEWS.filter((view) => view.id !== "missing").map((view) => ({
-    id: view.id,
-    label: view.label,
-    path: buildActivityPath(view.id),
-    active: segment === view.id,
-  }));
-  if (allowed("accessPlaylists")) {
-    items.push(
-      ...WANTED_VIEWS.map((view) => ({
-        id: `wanted-${view.id}`,
-        label: view.label,
-        path: view.path,
-        active: segment === "missing" && wantedTab === view.id,
-      })),
-    );
-  }
-  return { id: "activity" as const, root, title: "Activity", label: "Activity views", items };
-}
-
 export function useSectionNav() {
   const { key, pathname, search } = useLocation();
-  const { user } = useAuth();
 
   return useMemo(() => {
     const section = resolveSection(key, pathname);
@@ -97,9 +68,6 @@ export function useSectionNav() {
     const { id, inherited } = section;
     const root = !inherited;
     const here = inherited ? "" : pathname;
-    const allowed = (permission: string | undefined) =>
-      !permission || user?.role === "admin" || !!user?.permissions[permission];
-
     if (id === "discover") return buildDiscoverNav(root, here);
     if (id === "favorites") {
       const params = new URLSearchParams(search);
@@ -122,11 +90,6 @@ export function useSectionNav() {
       const segment = inherited ? undefined : firstSegment(pathname, "/library");
       return buildLibraryNav(root, segment);
     }
-    if (id === "activity") {
-      const segment = inherited ? undefined : firstSegment(pathname, "/activity");
-      return buildActivityNav(root, segment, search, allowed);
-    }
-
     const segment = inherited
       ? undefined
       : firstSegment(pathname, "/shows") || DEFAULT_SHOWS_FILTER;
@@ -137,5 +100,5 @@ export function useSectionNav() {
       active: segment === filter.id,
     }));
     return { id, root, title: "Shows", label: "Show filters", items };
-  }, [key, pathname, search, user]);
+  }, [key, pathname, search]);
 }
