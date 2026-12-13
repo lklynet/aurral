@@ -2,7 +2,7 @@ import { ERA_MIX_PREFIX, TIME_MIX_PREFIX } from "../../../lib/browsePlaylists.ts
 import { BrowsePlaylistCard } from "./DiscoverPlaylistSection";
 import { playlistCategoryPath, useMadeForYou, useSyncedPlaylistIds } from "./usePlaylistShelf";
 import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
-import RouteLink from "../components/RouteLink";
+import { DiscoverRail } from "../components/DiscoverRail";
 import StatePanel from "../components/StatePanel";
 import "./DiscoverPage.css";
 
@@ -32,7 +32,7 @@ export function DiscoverMixes() {
       ...MIX_ORDER.flatMap((prefix) => mixes.find((mix) => mix.id.startsWith(prefix)) ?? []),
       ...mixes,
     ]),
-  ].slice(0, 4);
+  ];
 
   if (!picks.length) {
     return isError ? (
@@ -46,20 +46,11 @@ export function DiscoverMixes() {
   }
 
   return (
-    <section className="discover-mixes">
-      <div className="artist-discover-rail__header">
-        <h2 className="artist-section-title--discover">From your Library</h2>
-        {mixes.length > picks.length && (
-          <RouteLink className="section-show-all" to={playlistCategoryPath("made-for-you")}>
-            Show all
-          </RouteLink>
-        )}
-      </div>
-      <div className="discover-home__mixes">
+    <DiscoverRail title="From your Library" viewAllTo={playlistCategoryPath("made-for-you")}>
+      <div className="discover-playlist-cards">
         {picks.map((mix) => (
           <BrowsePlaylistCard
             key={mix.id}
-            row
             playlist={mix}
             playbackFor={playbackFor}
             syncedId={syncedId(mix)}
@@ -67,6 +58,6 @@ export function DiscoverMixes() {
           />
         ))}
       </div>
-    </section>
+    </DiscoverRail>
   );
 }

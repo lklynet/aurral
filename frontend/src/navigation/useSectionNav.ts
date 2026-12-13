@@ -15,6 +15,12 @@ function buildDiscoverNav(root: boolean, here: string) {
   const items = [
     { id: "home", label: "For you", path: "/", active: here === "/" },
     {
+      id: "explore",
+      label: "Explore",
+      path: "/discover/explore",
+      active: here.startsWith("/discover/explore"),
+    },
+    {
       id: "playlists",
       label: "Playlists",
       path: "/discover/playlists",

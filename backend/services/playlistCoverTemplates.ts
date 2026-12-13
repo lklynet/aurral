@@ -5,7 +5,14 @@ import type Sharp from "sharp";
 import getSharp from "./sharpConfig.ts";
 import { requestMediaWorker, shouldOffloadMedia } from "./mediaWorkerClient.ts";
 
-export const PLAYLIST_COVER_LAYOUTS = ["cover", "mix", "radio", "plain"] as const;
+export const PLAYLIST_COVER_LAYOUTS = [
+  "cover",
+  "mix",
+  "radio",
+  "plain",
+  "poster",
+  "portrait",
+] as const;
 export type PlaylistCoverLayout = (typeof PLAYLIST_COVER_LAYOUTS)[number];
 
 const RADIO_MIX_PREFIXES = ["radio-", "artist-"];
@@ -467,6 +474,38 @@ async function drawRadio(sharp: SharpModule, typeset: Typeset, title: string, im
     .toBuffer();
 }
 
+async function drawPoster(
+  sharp: SharpModule,
+  typeset: Typeset,
+  title: string,
+  image: Buffer,
+  color: number,
+  round: boolean,
+) {
+  const [hue] = toHsl(fromHex(PLAYLIST_COVER_COLORS[color] ?? PLAYLIST_COVER_COLORS[0]));
+  const fill = toHex(fromHsl(hue, 0.92, 0.72));
+  const block = await typeset(title, {
+    size: 174,
+    maxWidth: SIZE - INSET * 2,
+    maxLines: 2,
+    color: "#101012",
+  });
+  const top = blockHeight(block) + INSET * 2;
+  const width = round ? SIZE - 110 : SIZE;
+  const height = round ? width : SIZE - top;
+  const photo = await fitPhoto(sharp, image, width, height, !round);
+  const mask = round
+    ? `<circle cx="500" cy="${top + width / 2}" r="${width / 2}"/>`
+    : `<path d="M0 ${top + 36} L${SIZE} ${top - 36} V${SIZE} H0Z"/>`;
+  const art = svg(
+    `<rect width="100%" height="100%" fill="${fill}"/><defs><clipPath id="photo">${mask}</clipPath></defs><image clip-path="url(#photo)" href="data:image/jpeg;base64,${photo.toString("base64")}" x="${(SIZE - width) / 2}" y="${round ? top : top - 36}" width="${width}" height="${round ? height : height + 36}" preserveAspectRatio="xMidYMid slice"/>${mark(round ? "#101012" : "#ffffff")}`,
+  );
+  return sharp(art)
+    .composite(placeLeft(block, INSET, INSET))
+    .webp({ quality: 85 })
+    .toBuffer();
+}
+
 async function drawPlain(sharp: SharpModule, typeset: Typeset, title: string, color: number) {
   const fill = fromHex(PLAYLIST_COVER_COLORS[color] ?? PLAYLIST_COVER_COLORS[0]);
   const [hue, saturation, lightness] = toHsl(fill);
@@ -503,6 +542,8 @@ export async function renderPlaylistCover({
   const typeset = createTypesetter(sharp);
   const text = title.trim() || "Untitled";
   if (!imageBuffer || layout === "plain") return drawPlain(sharp, typeset, text, color);
+  if (layout === "poster" || layout === "portrait")
+    return drawPoster(sharp, typeset, text, imageBuffer, color, layout === "portrait");
   if (layout === "mix") return drawMix(sharp, typeset, text, imageBuffer);
   if (layout === "radio") return drawRadio(sharp, typeset, text, imageBuffer);
   return drawCover(sharp, typeset, text, imageBuffer);

@@ -378,7 +378,7 @@
       "cold": 8,
       "warm": 8
     },
-    "bytes": 231,
+    "bytes": 243,
     "scans": [],
     "calls": {
       "aurral.org": {
@@ -575,6 +575,28 @@
     "bytes": 3976,
     "scans": []
   },
+  "explore": {
+    "queries": {
+      "cold": 7,
+      "warm": 7
+    },
+    "bytes": 4735,
+    "scans": []
+  },
+  "genre channel": {
+    "queries": {
+      "cold": 8,
+      "warm": 6
+    },
+    "bytes": 6731,
+    "scans": [],
+    "calls": {
+      "metadata": {
+        "cold": 1,
+        "warm": 0
+      }
+    }
+  },
   "playlist explorer": {
     "queries": {
       "cold": 8,
@@ -596,6 +618,28 @@
         "warm": 0
       }
     }
+  },
+  "decade channel": {
+    "queries": {
+      "cold": 10,
+      "warm": 8
+    },
+    "bytes": 6301,
+    "scans": [],
+    "calls": {
+      "metadata": {
+        "cold": 1,
+        "warm": 0
+      }
+    }
+  },
+  "related playlists": {
+    "queries": {
+      "cold": 4,
+      "warm": 4
+    },
+    "bytes": 1802,
+    "scans": []
   },
   "native playlist search": {
     "queries": {

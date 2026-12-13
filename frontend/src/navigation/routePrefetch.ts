@@ -54,6 +54,8 @@ const libraryView = async (
 
 const ROUTES = [
   { path: "/", module: routeModules.discover },
+  { path: "/discover/explore", module: routeModules.discoverPlaylists },
+  { path: "/discover/explore/:categoryId", module: routeModules.discoverPlaylistCategory },
   {
     path: "/discover/playlists/:provider/:playlistId",
     module: routeModules.browsePlaylist,
@@ -67,21 +69,23 @@ const ROUTES = [
     path: "/discover/playlists/:categoryId",
     module: routeModules.discoverPlaylistCategory,
     queries: async ({ categoryId }: Params<string>, { userId }: RouteContext) => {
-      const { madeForYouQueryOptions, playlistShelfQueryOptions, communityPlaylistsQueryOptions } =
+      const { madeForYouQueryOptions, exploreQueryOptions, communityPlaylistsQueryOptions } =
         await loadQueryOptions();
       if (categoryId === "made-for-you") return [prefetchable(madeForYouQueryOptions(userId))];
       if (categoryId === "community") return [prefetchable(communityPlaylistsQueryOptions(userId))];
-      return [prefetchable(playlistShelfQueryOptions(userId, "all", categoryId))];
+      return categoryId === "for-you"
+        ? [prefetchable(exploreQueryOptions(userId, categoryId))]
+        : [];
     },
   },
   {
     path: "/discover/playlists",
     module: routeModules.discoverPlaylists,
     queries: async (_params: Params<string>, { userId }: RouteContext) => {
-      const { madeForYouQueryOptions, playlistShelfQueryOptions } = await loadQueryOptions();
+      const { madeForYouQueryOptions, exploreQueryOptions } = await loadQueryOptions();
       return [
         prefetchable(madeForYouQueryOptions(userId)),
-        prefetchable(playlistShelfQueryOptions(userId)),
+        prefetchable(exploreQueryOptions(userId)),
       ];
     },
   },

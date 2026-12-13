@@ -96,7 +96,7 @@ function SectionHeader({
   );
 }
 
-function PlaylistCards({ playlists }: { playlists: SearchItem[] }) {
+export function PlaylistCards({ playlists }: { playlists: SearchItem[] }) {
   const { artworkUrlFor } = usePlaylistArtwork();
   const playbackFor = useCatalogPlayback();
   const syncedId = useSyncedPlaylistIds();

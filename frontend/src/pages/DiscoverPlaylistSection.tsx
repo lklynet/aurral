@@ -61,14 +61,12 @@ export function BrowsePlaylistCard({
   syncedId,
   playbackFor,
   row,
-  count,
   detail,
 }: {
   playlist: PlaylistSummary;
   syncedId?: string;
   playbackFor: CatalogPlayback;
   row?: boolean;
-  count?: string;
   detail?: string;
 }) {
   const { provider, id, name, artworkUrl, trackCount } = playlist;
@@ -115,7 +113,6 @@ export function BrowsePlaylistCard({
         sync={canSync ? sync : undefined}
         badge={
           <>
-            {count && <span className="playlist-explorer__count">{count}</span>}
             {syncedId && (
               <Tooltip content="Synced to your playlists">
                 <span

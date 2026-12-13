@@ -130,9 +130,15 @@ type ChartAlbumProps = {
 };
 
 function albumArt(album: ChartAlbum, libraryId?: string) {
-  if (album.artworkUrl) return album.artworkUrl;
-  if (libraryId) return buildAuthenticatedApiUrl(`/library/albums/${libraryId}/cover`);
-  return album.mbid && buildAuthenticatedApiUrl(`/artists/release-group/${album.mbid}/cover/image`);
+  if (libraryId)
+    return {
+      coverUrl: buildAuthenticatedApiUrl(`/library/albums/${libraryId}/cover`),
+      fallback: album.artworkUrl,
+    };
+  const coverUrl =
+    album.artworkUrl ||
+    (album.mbid && buildAuthenticatedApiUrl(`/artists/release-group/${album.mbid}/cover/image`));
+  return { coverUrl };
 }
 
 function chartAlbumLink({ mbid, artistName, name }: ChartAlbum) {
@@ -185,7 +191,7 @@ function ChartAlbumCard({
       libraryId={libraryId}
       partial={entry?.status === "partial"}
       link={chartAlbumLink(album)}
-      coverUrl={albumArt(album, libraryId)}
+      {...albumArt(album, libraryId)}
       releaseDate={album.releaseDate}
       detail={album.detail}
       badge={
@@ -230,9 +236,11 @@ function savedChartAlbums(albums: ChartAlbum[], favorites: CatalogFavorite[]) {
 }
 
 export function ChartAlbumsRail({
+  title = "Top albums",
   albums,
   className,
 }: {
+  title?: string;
   albums: ChartAlbum[];
   className?: string;
 }) {
@@ -243,7 +251,7 @@ export function ChartAlbumsRail({
   const lookup = useChartAlbums(ranked.flatMap((album) => (album.mbid ? [album.mbid] : [])));
   if (!ranked.length) return null;
   return (
-    <DiscoverRail title="Top albums" className={className}>
+    <DiscoverRail title={title} className={className}>
       {ranked.map((album) =>
         album.mbid ? (
           <ChartAlbumCard

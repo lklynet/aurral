@@ -294,6 +294,14 @@ export const scenarios: Scenario[] = [
   },
   { name: "native playlists", requests: () => ["/api/discover/playlists?catalog=aurral"] },
   {
+    name: "explore",
+    requests: () => ["/api/discover/playlists/explore"],
+  },
+  {
+    name: "genre channel",
+    requests: () => ["/api/discover/playlists/explore?category=genre-jazz"],
+  },
+  {
     name: "playlist explorer",
     requests: () => [
       "/api/discover/playlists/directory",
@@ -303,6 +311,14 @@ export const scenarios: Scenario[] = [
   {
     name: "native playlist tracks",
     requests: () => ["/api/discover/playlists/discovery/1960s-jazz"],
+  },
+  {
+    name: "decade channel",
+    requests: () => ["/api/discover/playlists/explore?category=decade-60s"],
+  },
+  {
+    name: "related playlists",
+    requests: () => ["/api/discover/playlists/explore?category=playlist-1960s-jazz"],
   },
   {
     name: "native playlist search",

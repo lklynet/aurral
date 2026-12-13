@@ -1,18 +1,17 @@
 import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { playlistSourceKey } from "../../../lib/importProviders.ts";
-import { useParams } from "react-router";
+import type { BrowseShelfPlaylist } from "./DiscoverPlaylistSection";
 import { useAuth } from "../contexts/AuthContext";
 import {
   communityPlaylistsQueryOptions,
   madeForYouQueryOptions,
-  playlistShelfQueryOptions,
+  exploreQueryOptions,
   playlistStatusQueryOptions,
 } from "../queryOptions.ts";
 import {
   BROWSE_IMPORT_PROVIDERS,
   type BrowseProvider,
-  type ShelfScope,
   withCommunityPicks,
   listeningPeriods,
 } from "../../../lib/browsePlaylists.ts";
@@ -32,11 +31,11 @@ export function useMadeForYou({ enabled = true } = {}) {
   });
 }
 
-export function usePlaylistShelf(scope?: ShelfScope) {
+export function usePlaylistShelf(categoryId?: string) {
   const { user } = useAuth();
-  const { categoryId } = useParams();
+
   const shelf = useQuery({
-    ...playlistShelfQueryOptions(user?.id, scope, categoryId),
+    ...exploreQueryOptions(user?.id, categoryId),
     enabled: !!user && categoryId !== "made-for-you" && categoryId !== "community",
   });
   const featured = !categoryId || categoryId === "for-you";
@@ -44,7 +43,7 @@ export function usePlaylistShelf(scope?: ShelfScope) {
   const community = useCommunityPlaylists(featured || categoryId === "community");
   const forYou = useMemo(() => {
     const shared = community.data;
-    const editorial = [...(shelf.data?.forYou ?? [])];
+    const editorial: BrowseShelfPlaylist[] = [...(shelf.data?.forYou ?? [])];
     for (const [i, playlist] of (madeForYou.data?.discovery ?? []).entries())
       editorial.splice(i * 3, 0, playlist);
     return shared && "recommended" in shared
@@ -54,7 +53,7 @@ export function usePlaylistShelf(scope?: ShelfScope) {
   return { shelf, madeForYou, community, forYou };
 }
 
-function useCommunityPlaylists(enabled: boolean) {
+export function useCommunityPlaylists(enabled = true) {
   const { user, hasFeature } = useAuth();
   return useQuery({
     ...communityPlaylistsQueryOptions(user?.id),
@@ -86,3 +85,8 @@ export function useSyncedPlaylistIds() {
 }
 
 export const playlistCategoryPath = (id: string) => `/discover/playlists/${encodeURIComponent(id)}`;
+
+export function explorePath(id = "home", section?: string) {
+  const to = id === "home" ? "/discover/explore" : "/discover/explore/" + encodeURIComponent(id);
+  return section ? to + "?section=" + encodeURIComponent(section) : to;
+}

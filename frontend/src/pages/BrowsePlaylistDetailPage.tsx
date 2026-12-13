@@ -1,3 +1,4 @@
+import { RelatedPlaylists } from "./ExploreSections";
 import { PlaylistSyncAction, type LoadedBrowsePlaylist } from "./PlaylistSync";
 import { CatalogFavoriteButton } from "../components/CatalogFavoriteButton";
 import { useMemo, useState } from "react";
@@ -325,6 +326,7 @@ function BrowsePlaylistLoadedContent({
           <SkeletonCollectionTracks count={Math.min(trackTotal || 10, 12)} />
         </SkeletonStatus>
       )}
+      {playlist && provider === "discovery" && <RelatedPlaylists id={playlist.id} />}
     </CollectionPage>
   );
 }

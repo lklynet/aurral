@@ -40,6 +40,7 @@ const recent = db.prepare<
     genre: string | null;
     date: string | null;
     played_at: number;
+    albumId: number | null;
   }
 >(`
   WITH plays AS (
@@ -48,7 +49,7 @@ const recent = db.prepare<
     ORDER BY played_at DESC LIMIT 500
   )
   SELECT plays.artist, coalesce(plays.artist_mbid, track.artist_mbid, artist.mbid) AS mbid,
-    plays.title, plays.played_at, album.release_date AS date,
+    plays.title, plays.played_at, album.id AS albumId, album.release_date AS date,
     coalesce(songGenre.name, albumGenre.name, artistGenre.name) AS genre
   FROM plays
   LEFT JOIN library_tracks AS track ON track.id = coalesce(
@@ -154,9 +155,25 @@ export function recentListening(
   const artists = new Map<string, Set<string>>();
   const genres = new Map<string, Set<string>>();
   const seeds = new Map<string, string>();
+  const inspiration = new Map<
+    string,
+    { artist: string; title: string; albumId: number; decade: number | null }
+  >();
+  const currentYear = new Date(now).getUTCFullYear();
+  function remember(key: string, play: ReturnType<typeof recent.all>[number]) {
+    const year = Number(play.date?.slice(0, 4));
+    const decade = year >= 1900 && year <= currentYear ? Math.floor(year / 10) * 10 : null;
+    if (play.albumId && play.title && !inspiration.has(key))
+      inspiration.set(key, {
+        artist: play.artist,
+        title: play.title,
+        albumId: play.albumId,
+        decade,
+      });
+    return decade;
+  }
   const habits = timeInterests(clock);
   const eras = new Map<string, Interest>();
-  const currentYear = new Date(now).getUTCFullYear();
   for (const play of recent.all(userId, now - 90 * 86_400_000, now)) {
     if (matchesArtistKeys({ name: play.artist, mbid: play.mbid }, blocked)) continue;
     const artist = play.artist.trim().toLowerCase();
@@ -168,9 +185,8 @@ export function recentListening(
     if (!play.genre) continue;
     genres.set(key, (genres.get(key) ?? new Set()).add(song));
     habits.record(play.played_at, play.genre, key, artist, song);
-    const year = Number(play.date?.slice(0, 4));
-    if (!(year >= 1900 && year <= currentYear)) continue;
-    const decade = Math.floor(year / 10) * 10;
+    const decade = remember(key, play);
+    if (!decade) continue;
     const id = `${decade}-${key}`;
     const era = eras.get(id) ?? {
       name: play.genre,
@@ -187,6 +203,7 @@ export function recentListening(
     artists,
     genres,
     seeds,
+    inspiration,
     habits: habits.ranked(),
     eras: [...eras.values()]
       .filter((era) => era.artists.size >= 3 && era.songs.size >= 5)
@@ -243,6 +260,7 @@ export function playlistTaste(userId: number, now = Date.now()) {
     )
     .map(([mbid]) => mbid);
   return {
+    inspiration: listening.inspiration,
     artistWeights: artistWeights(listening, personal ? profile.basedOn : [], blocked),
     genres,
     seeds,
