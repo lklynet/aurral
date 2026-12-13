@@ -1,7 +1,6 @@
 import { planLibraryAlbumResearch } from "../../../services/libraryAlbumResearchService.ts";
 import { Hono } from "hono";
 import * as v from "valibot";
-import { getDatabaseRevision } from "../../../config/db-sqlite.ts";
 import { libraryManager } from "../../../services/libraryManager.ts";
 import { noCache } from "../../../middleware/cacheHeaders.ts";
 import { requireAuth, requirePermission } from "../../../middleware/guards.ts";
@@ -22,7 +21,7 @@ import { isErrorStatus, isFailure } from "../../shared/errorStatus.ts";
 import { invalidateRequestsCache } from "../../requests.ts";
 
 let activeDownloadsCache: {
-  revision: string;
+  revision: number;
   payload: {
     albums: string[];
     artists: string[];
@@ -31,7 +30,7 @@ let activeDownloadsCache: {
 } | null = null;
 
 function getActiveLibraryDownloads() {
-  const revision = getDatabaseRevision();
+  const revision = downloadTracker.getRevision();
   if (activeDownloadsCache && activeDownloadsCache.revision === revision) {
     return activeDownloadsCache.payload;
   }

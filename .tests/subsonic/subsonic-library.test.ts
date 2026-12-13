@@ -2344,6 +2344,12 @@ test("Subsonic songs expose each credited artist separately with resolvable arti
     artistName: "Adi T & SCREW",
     metadata: { credits: ["Adi T", "SCREW"] },
   });
+  const combinedCreditTrack = addPlayableTrack(adiAlbum.id, 13, {
+    identityKey: "multi-artist:track:combined-credit",
+    title: "DAYBREAK",
+    artistName: "Adi T & SCREW",
+    metadata: { credits: ["Adi T; SCREW"] },
+  });
   const partialMbidTrack = addPlayableTrack(adiAlbum.id, 3, {
     identityKey: "multi-artist:track:guest",
     title: "GUEST VERSE",
@@ -2498,10 +2504,12 @@ test("Subsonic songs expose each credited artist separately with resolvable arti
     assert.equal(getArtist(expectedAdiScrew[0]!.id)?.name, "Adi T");
     assert.equal(getArtist(expectedAdiScrew[1]!.id)?.name, "SCREW");
 
-    const creditsSong = getSong(idFor("song", creditsNoMbidTrack.identity_key));
-    assert.ok(creditsSong);
-    assert.equal(creditsSong.artist, "Adi T & SCREW");
-    assert.deepEqual(creditsSong.artists, expectedAdiScrew);
+    for (const track of [creditsNoMbidTrack, combinedCreditTrack]) {
+      const creditsSong = getSong(idFor("song", track.identity_key));
+      assert.ok(creditsSong);
+      assert.equal(creditsSong.artist, "Adi T & SCREW");
+      assert.deepEqual(creditsSong.artists, expectedAdiScrew);
+    }
 
     const guestSong = getSong(idFor("song", partialMbidTrack.identity_key));
     assert.ok(guestSong);

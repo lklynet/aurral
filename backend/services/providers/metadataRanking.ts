@@ -42,8 +42,17 @@ const UNDECOMPOSED_LETTERS: Record<string, string> = {
   ẞ: "SS",
 };
 
+export function hasNonAscii(value: string) {
+  for (let i = 0; i < value.length; i += 1) {
+    if (value.charCodeAt(i) > 127) return true;
+  }
+  return false;
+}
+
 export function foldDiacritics(value: unknown) {
-  return String(value || "")
+  const str = String(value || "");
+  if (!str || !hasNonAscii(str)) return str;
+  return str
     .normalize("NFD")
     .replace(/(\p{Script=Latin})\p{M}+/gu, "$1")
     .normalize("NFC")
@@ -51,7 +60,15 @@ export function foldDiacritics(value: unknown) {
 }
 
 function normalizeText(value: unknown) {
-  return foldDiacritics(String(value || "").normalize("NFKD"))
+  const str = String(value || "");
+  if (!str) return "";
+  if (!hasNonAscii(str)) {
+    return str
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+  }
+  return foldDiacritics(str.normalize("NFKD"))
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .replace(/\s+/g, " ")

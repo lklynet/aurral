@@ -15,14 +15,19 @@ import {
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { getAurralPlaylist, importAurralPlaylist, withOwnedTracks } from "./aurralPlaylists.ts";
 import { getCatalogCover } from "./catalogPlaylists.ts";
-import { getUserMix, getUserMixes, visiblePeople, type Mix } from "./mixes.ts";
+import {
+  getPersonMix,
+  getUserMix,
+  getUserMixes,
+  visiblePeople,
+  type BlendPartner,
+  type Mix,
+} from "./mixes.ts";
 import { browseCoverStyle, browseCoverUrl, type BrowseCover } from "./browseCovers.ts";
 import {
-  BLEND_MIX_PREFIX,
   FRIEND_BLEND_MIX_PREFIX,
   BROWSE_IMPORT_PROVIDERS,
   BROWSE_PROVIDERS,
-  LISTENS_MIX_PREFIX,
   type BrowseProvider,
   type ShelfScope,
 } from "../../../lib/browsePlaylists.ts";
@@ -55,8 +60,8 @@ type BrowsePlaylist<Provider extends BrowseProvider = BrowseProvider> = {
   trackCount: number;
 };
 
-const artistStmt = db.prepare<[number], Pick<LibraryArtistsRow, "name" | "mbid">>(
-  "SELECT name, mbid FROM library_artists WHERE id = ?",
+const artistsByIdsStmt = db.prepare<[string], Pick<LibraryArtistsRow, "id" | "name" | "mbid">>(
+  "SELECT id, name, mbid FROM library_artists WHERE id IN (SELECT value FROM json_each(?))",
 );
 
 function mixCovers(mixes: Mix[]) {
@@ -66,8 +71,12 @@ function mixCovers(mixes: Mix[]) {
       track,
     ]),
   );
+  const seedIds = [...new Set(mixes.flatMap((mix) => (mix.artistId ? [mix.artistId] : [])))];
+  const seeds = seedIds.length
+    ? new Map(artistsByIdsStmt.all(JSON.stringify(seedIds)).map((row) => [row.id, row]))
+    : new Map<number, Pick<LibraryArtistsRow, "id" | "name" | "mbid">>();
   return mixes.map((mix): BrowseCover => {
-    const seed = mix.artistId ? artistStmt.get(mix.artistId) : undefined;
+    const seed = mix.artistId ? seeds.get(mix.artistId) : undefined;
     const lead = leads.get(mix.trackIds[0] ?? -1);
     let artist: BrowseCover["artist"] = null;
     if (seed) artist = { artistName: seed.name, artistMbid: seed.mbid };
@@ -138,9 +147,20 @@ function mixCards(userMixes: Mix[]) {
   });
 }
 
-export async function getPersonPlaylists(user: RequestUser, personId: number) {
-  const ids = [BLEND_MIX_PREFIX, LISTENS_MIX_PREFIX].map((prefix) => `${prefix}${personId}`);
-  const found = await Promise.all(ids.map((id) => getUserMix(user.id, id)));
+export async function getPersonPlaylists(
+  user: RequestUser,
+  person: number | BlendPartner,
+  now = Date.now(),
+) {
+  const resolved =
+    typeof person === "number"
+      ? visiblePeople(user.id, now).find((each) => each.id === person)
+      : person;
+  if (!resolved) return [];
+  const found = await Promise.all([
+    getPersonMix(user.id, resolved, "blend", now),
+    getPersonMix(user.id, resolved, "listens", now),
+  ]);
   return mixCards(found.filter((mix) => mix !== null));
 }
 
@@ -287,10 +307,9 @@ export async function getCommunityProfile(user: RequestUser, handle: string) {
   const here = visiblePeople(user.id).find((person) => person.handle === handle);
   const [profile, blend] = await Promise.all([
     communityProfile(handle),
-    getUserMix(
-      user.id,
-      here ? `${BLEND_MIX_PREFIX}${here.id}` : `${FRIEND_BLEND_MIX_PREFIX}${handle}`,
-    ),
+    here
+      ? getPersonMix(user.id, here, "blend")
+      : getUserMix(user.id, `${FRIEND_BLEND_MIX_PREFIX}${handle}`),
   ]);
   return (
     profile && {

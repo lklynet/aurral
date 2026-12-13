@@ -700,6 +700,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       const s = stateRef.current;
       const { duration } = engine.getSnapshot();
       if (!duration || duration - engine.getPosition() > PRELOAD_LEAD_SECONDS) return;
+      window.clearInterval(interval);
       const next = queueReducer(s, { type: s.repeatMode === "one" ? "REPLAY" : "NEXT" });
       const track = next.autoplay ? trackAt(next, next.currentIndex) : null;
       if (!track?.src) {
@@ -708,8 +709,8 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       }
       engine.preload(track.src);
     };
-    preloadUpcoming();
     const interval = window.setInterval(preloadUpcoming, 1000);
+    preloadUpcoming();
     return () => window.clearInterval(interval);
   }, [
     engine,

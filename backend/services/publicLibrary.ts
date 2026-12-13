@@ -1,6 +1,6 @@
 import { isRecord } from "../../lib/isRecord.ts";
-import { buildCustomArtworkUrl, getCustomArtworkMap } from "./customArtworkService.ts";
-import { buildLibraryArtworkUrl, getLibraryArtworkVersions } from "./libraryArtwork.ts";
+import { buildCustomArtworkUrl, getLibraryCustomArtworkMaps } from "./customArtworkService.ts";
+import { buildLibraryArtworkUrl, getLibraryArtworkVersionsBatch } from "./libraryArtwork.ts";
 import type {
   getLibrary,
   getLibraryHome,
@@ -133,21 +133,13 @@ export function buildPublicLibrary(
   library: LibraryCollections,
   favoriteKeys: Set<string> | null = null,
 ) {
-  const albumArtwork = getCustomArtworkMap(
-    "album",
+  const { albums: albumArtwork, tracks: trackArtwork } = getLibraryCustomArtworkMaps(
     library.albums.map((album) => album.id),
-  );
-  const trackArtwork = getCustomArtworkMap(
-    "track",
     library.tracks.map((track) => track.id),
   );
-  const albumVersions = getLibraryArtworkVersions(
-    "album",
-    library.albums.map((album) => album.id),
-  );
-  const artistVersions = getLibraryArtworkVersions(
-    "artist",
+  const { artists: artistVersions, albums: albumVersions } = getLibraryArtworkVersionsBatch(
     library.artists.map((artist) => artist.id),
+    library.albums.map((album) => album.id),
   );
   return {
     artists: library.artists.map((artist) => ({

@@ -63,7 +63,7 @@ export function isAurralOwnedPath(
   );
 }
 
-function getJobQuality(
+export function getJobQuality(
   job: QualityJob,
   profile: QualityProfile,
   readOnlyRoots: string[],

@@ -906,7 +906,7 @@ export class DownloadWorker {
     }
   }
 
-  getStatus() {
+  getStatus(precomputedStats?: ReturnType<typeof downloadTracker.getStats>) {
     const settings = this.getWorkerSettings();
     const completedTracks = Number(this.downloadMetrics.completedTracks || 0);
     const activeJobIds = [...this.activeJobs.keys()];
@@ -932,6 +932,7 @@ export class DownloadWorker {
         settings,
       },
       activeJobIds,
+      precomputedStats,
     );
   }
 }
@@ -961,6 +962,21 @@ function buildFallbackCurrentJob(job: DownloadJob | undefined): CurrentJob | nul
   };
 }
 
+function collectActiveIds(
+  status: { running: boolean; activeJobIds?: string[]; currentJob: CurrentJob | null },
+  localActiveIds: Iterable<string>,
+  downloadingJobs: DownloadJob[],
+) {
+  const activeIds = new Set<string>(localActiveIds);
+  for (const job of downloadingJobs) activeIds.add(job.id);
+  for (const id of collectRunningStatusCandidateIds(status)) {
+    if (activeIds.has(id)) continue;
+    const stored = downloadTracker.getJob(id);
+    if (!stored || stored.status === "pending") activeIds.add(id);
+  }
+  return activeIds;
+}
+
 function mergeActiveDownloadStatus<
   T extends {
     running: boolean;
@@ -969,17 +985,15 @@ function mergeActiveDownloadStatus<
     activeJobIds?: string[];
     currentJob: CurrentJob | null;
   },
->(status: T, localActiveIds: Iterable<string> = []) {
-  const stats = downloadTracker.getStats();
+>(
+  status: T,
+  localActiveIds: Iterable<string> = [],
+  precomputedStats?: ReturnType<typeof downloadTracker.getStats>,
+) {
+  const stats = precomputedStats ?? downloadTracker.getStats();
   const downloadingJobs =
     Number(stats.downloading || 0) > 0 ? downloadTracker.getByStatus("downloading") : [];
-  const activeIds = new Set<string>(localActiveIds);
-  for (const job of downloadingJobs) activeIds.add(job.id);
-  for (const id of collectRunningStatusCandidateIds(status)) {
-    if (activeIds.has(id)) continue;
-    const stored = downloadTracker.getJob(id);
-    if (!stored || stored.status === "pending") activeIds.add(id);
-  }
+  const activeIds = collectActiveIds(status, localActiveIds, downloadingJobs);
   const activeCount = activeIds.size;
   const preservedCurrent =
     status.currentJob && activeIds.has(status.currentJob.id) ? status.currentJob : null;
@@ -1016,7 +1030,7 @@ function createRemoteDownloadWorker() {
     get running() {
       return getDownloadOwnerStatus()?.running === true;
     },
-    getStatus() {
+    getStatus(precomputedStats?: ReturnType<typeof downloadTracker.getStats>) {
       return mergeActiveDownloadStatus(
         getDownloadOwnerStatus() || {
           running: false,
@@ -1026,6 +1040,8 @@ function createRemoteDownloadWorker() {
           currentJob: null,
           settings: reader.getWorkerSettings(),
         },
+        [],
+        precomputedStats,
       );
     },
     getWorkerSettings: (...args: Parameters<DownloadWorker["getWorkerSettings"]>) =>

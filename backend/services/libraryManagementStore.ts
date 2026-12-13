@@ -118,6 +118,10 @@ export function getManagementMap(entityKind: string) {
   return getCache()[entityKind];
 }
 
+export function getManagementMaps() {
+  return getCache();
+}
+
 export function setLibraryManagement({
   entityKind,
   entityId,

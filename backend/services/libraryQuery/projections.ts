@@ -1,4 +1,4 @@
-import { db, getLibraryRevision } from "../../config/db-sqlite.ts";
+import { db, getLibraryExportRevision, getLibraryRevision } from "../../config/db-sqlite.ts";
 import { readLibraryMetadata } from "../libraryMetadata.ts";
 import { isAlbumMonitored } from "../albumOwnership.ts";
 import type { LibraryAlbumsRow, LibraryArtistsRow, LibraryMediaFilesRow } from "../../db/rows.ts";
@@ -83,11 +83,13 @@ const libraryArtistProjection = (
 };
 
 const libraryArtistKeyProjection = (row: LibraryArtistKeyRow) => {
-  const metadata = readLibraryMetadata(row.metadata_json) ?? {};
+  const foreignArtistId = row.metadata_json?.includes("foreignArtistId")
+    ? readLibraryMetadata(row.metadata_json)?.foreignArtistId
+    : undefined;
   return {
     id: String(row.id),
     mbid: orNull(row.mbid),
-    foreignArtistId: metadata.foreignArtistId || row.mbid || row.identity_key,
+    foreignArtistId: foreignArtistId || row.mbid || row.identity_key,
     name: row.name,
     artistName: row.name,
   };
@@ -100,20 +102,14 @@ export function getLibraryArtistNames() {
 export function getLibraryArtistKeyProjection() {
   return db
     .prepare<[], LibraryArtistKeyRow>(
-      `SELECT id, identity_key, mbid, name, metadata_json FROM library_artists`,
+      "SELECT id, identity_key, mbid, name, metadata_json FROM library_artists",
     )
     .all()
     .map(libraryArtistKeyProjection);
 }
 
 export function getLibraryArtistsSignature() {
-  const row = db
-    .prepare<[], { count: number; maxId: number; updatedAt: string }>(
-      `SELECT COUNT(*) AS count, COALESCE(MAX(id), 0) AS maxId, CAST(COALESCE(SUM(updated_at), 0) AS TEXT) AS updatedAt
-     FROM library_artists`,
-    )
-    .get();
-  return row ? `${row.count}:${row.maxId}:${row.updatedAt}` : "0:0:0";
+  return String(getLibraryExportRevision());
 }
 
 export function sampleLibraryArtistsForDiscovery({
