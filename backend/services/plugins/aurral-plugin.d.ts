@@ -69,6 +69,8 @@ export interface Artist {
 export type ActionAnswer = {
   message?: string;
   links?: { title: string; url: string; subtitle?: string; timestamp?: number }[];
+  /** A public HTTP or HTTPS URL to open in a new tab. Foreground actions only. */
+  open?: string;
 } | void;
 
 export type PlaylistActionInput = Base & { user: User; playlist: Playlist };

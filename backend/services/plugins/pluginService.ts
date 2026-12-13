@@ -48,22 +48,27 @@ export { DEFAULT_PLUGIN_PRIORITY };
 
 const message = v.optional(v.pipe(v.string(), v.maxLength(500)));
 export const messageResult = v.nullish(v.looseObject({ message }));
+const safeUrl = v.pipe(
+  v.string(),
+  v.maxLength(2048),
+  v.check((value) => {
+    if (!isPublicUrl(value)) return false;
+    const url = new URL(value);
+    return !url.username && !url.password;
+  }),
+);
 const link = v.object({
   title: v.pipe(v.string(), v.trim(), v.nonEmpty(), v.maxLength(300)),
-  url: v.pipe(
-    v.string(),
-    v.maxLength(2048),
-    v.check((value) => {
-      if (!isPublicUrl(value)) return false;
-      const url = new URL(value);
-      return !url.username && !url.password;
-    }),
-  ),
+  url: safeUrl,
   subtitle: v.optional(v.pipe(v.string(), v.maxLength(100))),
   timestamp: v.optional(v.pipe(v.number(), v.safeInteger())),
 });
 export const actionResult = v.nullish(
-  v.object({ message, links: v.optional(v.pipe(v.array(link), v.maxLength(20))) }),
+  v.object({
+    message,
+    links: v.optional(v.pipe(v.array(link), v.maxLength(20))),
+    open: v.optional(safeUrl),
+  }),
 );
 
 const MAX_SUGGESTION_LENGTH = 200;
@@ -280,7 +285,7 @@ async function invokeAction(
       actionResult,
       timeoutMs,
     );
-    return { message: result?.message?.trim() || `${action.label} finished`, links: result?.links };
+    return { ...result, message: result?.message?.trim() || `${action.label} finished` };
   } catch (error) {
     if (!(error instanceof PluginError)) throw error;
     throw new PluginRequestError(502, `${plugin.manifest.name}: ${error.message}`);
@@ -330,7 +335,8 @@ export async function runPluginAction(
     ...(action.input && { input: typed }),
   };
   if (!action.background) {
-    const { message, links } = await invokeAction(plugin, action, input, ACTION_TIMEOUT_MS);
+    const { message, links, open } = await invokeAction(plugin, action, input, ACTION_TIMEOUT_MS);
+    if (open) return { message, open };
     if (links?.length) return { message, links, artistMbid: input.artist?.mbid };
     return { message };
   }

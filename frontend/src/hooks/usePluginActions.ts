@@ -9,6 +9,7 @@ import { queryKeys } from "../queryClient.ts";
 import { pluginsClient } from "../utils/api/clients/plugins.ts";
 import { useWebSocketChannel } from "./useWebSocket";
 import { readApiError } from "../utils/api/errors.ts";
+import { desktop } from "../utils/desktop.ts";
 
 const ACTIONS_STALE_MS = 5 * 60_000;
 
@@ -58,6 +59,29 @@ export async function runPluginAction(
 export type PluginLinks = Extract<InferResponseType<typeof runAction, 200>, { links: unknown }>;
 export const PluginLinksContext = createContext<((result: PluginLinks) => void) | null>(null);
 
+type PluginActionResult = Awaited<ReturnType<typeof runPluginAction>>;
+
+export function useShowPluginActionResult() {
+  const showLinks = use(PluginLinksContext);
+  const { showSuccess } = useToast();
+  return (result: PluginActionResult) => {
+    if ("open" in result) {
+      const { open: url } = result;
+      // The desktop app opens the system browser but always reports null. Elsewhere null
+      // means blocked, which noopener would hide, so detach the opener by hand.
+      const tab = window.open(url, "_blank");
+      if (tab) tab.opener = null;
+      if (tab || desktop) return;
+      showSuccess({
+        message: result.message,
+        action: { label: "Open", onClick: () => window.open(url, "_blank", "noopener,noreferrer") },
+        duration: 8000,
+      });
+    } else if ("links" in result && showLinks) showLinks(result);
+    else showSuccess(result.message);
+  };
+}
+
 function usePluginActionsQuery() {
   const { user } = useAuth();
   return useQuery({
@@ -73,8 +97,8 @@ export function useHasPluginAlbumGroups() {
 }
 
 export function usePluginActions() {
-  const showLinks = use(PluginLinksContext);
-  const { showSuccess, showError } = useToast();
+  const showResult = useShowPluginActionResult();
+  const { showError } = useToast();
   const actions = usePluginActionsQuery();
   return (target: ActionTarget, json: ActionTargetInput): LibraryMenuItem[] => {
     const items: LibraryMenuItem[] = (actions.data?.actions ?? [])
@@ -87,9 +111,7 @@ export function usePluginActions() {
           const { input } = action;
           if (input) return setPrompt({ action: { ...action, input }, target: json });
           try {
-            const result = await runPluginAction(action, json);
-            if ("links" in result && showLinks) showLinks(result);
-            else showSuccess(result.message);
+            showResult(await runPluginAction(action, json));
           } catch (error) {
             const failure = readApiError(error);
             showError(failure.error || failure.text || `${action.pluginName} failed`);
