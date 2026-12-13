@@ -2,6 +2,7 @@ import { matchesArtistKeys, isSameArtist } from "../../../lib/artistMatch.ts";
 import { genreKey } from "../../../lib/genreKey.ts";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
 import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
+import { logger, safeLogDiagnostic } from "../logger.ts";
 import { favoritePlaylistIds } from "../catalogFavorites.ts";
 import { matchQuality, MATCH, type SearchQuery } from "../searchText.ts";
 import { buildImageProxyUrl } from "../imageProxyService.ts";
@@ -10,10 +11,19 @@ import {
   getArtistByMbid,
   getCachedArtistsByMbid,
   getPlaylistPool,
-  getPlaylistPoolIndex,
+  getPlaylistIndex,
+  getPublishedTracks,
+  getArtistPlaylistMembership,
   isMetadataNotFoundError,
 } from "../providers/metadataProvider.ts";
-import type { PlaylistEdition, PlaylistGenre, PlaylistPool } from "../providers/metadataMappers.ts";
+import {
+  EDITION_SIZE,
+  type PlaylistIndex,
+  type PlaylistEdition,
+  type PlaylistGenre,
+  type PlaylistPool,
+  type PublishedTrack,
+} from "../providers/metadataMappers.ts";
 import { browseCoverStyle, browseCoverUrl } from "./browseCovers.ts";
 import { artistCatalogTracks, type CatalogTrack } from "./discoveryPlaylists.ts";
 import { getBlockedArtistKeys } from "./feedback.ts";
@@ -22,25 +32,12 @@ import { seededRandom } from "./mixes.ts";
 import { playlistTaste } from "./playlistTaste.ts";
 import { decadeLabel, type ShelfScope } from "../../../lib/browsePlaylists.ts";
 
-const SIZE = 30;
 const WEEK = 7 * 86_400_000;
 const ROTATION_WEEKS = 5;
 const GENRE_LIMIT = 32;
 const FOR_YOU_LIMIT = 12;
 
-type Summary = { id: string; name: string; image: string | null; trackCount: number };
-
-function describe(genre: PlaylistGenre, { kind: edition, image }: PlaylistEdition) {
-  const era = typeof edition === "number";
-  return {
-    id: `${era ? `${edition}s` : edition}-${genre.key}`,
-    name: era
-      ? `${decadeLabel(edition)} ${genre.name}`
-      : `${genre.name} ${edition === "essentials" ? "Essentials" : "Deep Cuts"}`,
-    image,
-    trackCount: SIZE,
-  };
-}
+type Summary = { id: string; name: string; image: string | null; trackCount?: number };
 
 function catalogCover({ id, name, image }: Summary) {
   return { title: name, ...browseCoverStyle("discovery", id), artist: null, image };
@@ -54,17 +51,8 @@ function card(summary: Summary) {
     description: null,
     curator: "Aurral",
     artworkUrl: browseCoverUrl("discovery", summary.id, catalogCover(summary)),
-    trackCount: summary.trackCount,
+    trackCount: summary.trackCount ?? EDITION_SIZE,
   };
-}
-
-function editionTracks(
-  tracks: PlaylistPool["artists"][number]["tracks"],
-  edition: PlaylistEdition["kind"],
-) {
-  if (typeof edition === "number")
-    return tracks.filter(({ year }) => year && year >= edition && year < edition + 10);
-  return edition === "deep-cuts" ? tracks.slice(2) : tracks.slice(0, 2);
 }
 
 type Artist = NonNullable<Awaited<ReturnType<typeof getArtistByMbid>>>;
@@ -79,68 +67,65 @@ function moreLike(artist: Artist, genres: PlaylistGenre[]) {
     id: `more-like-${artist.id}`,
     name: `More Like ${artist.name}`,
     image: selectBestArtistImage(artist.images)?.url ?? null,
-    trackCount: SIZE,
+    trackCount: EDITION_SIZE,
     key: genre.key,
     seed: artist,
-    edition: { kind: "essentials", artistId: null, image: null } satisfies PlaylistEdition,
   };
 }
 
-export function drawEdition(
-  pool: PlaylistPool,
-  id: string,
-  { kind: edition, artistId }: PlaylistEdition,
-  blocked: Set<string>,
-  tags: Set<string>,
-  now: number,
-  similar?: { seed: Artist; familiar: ReadonlyMap<string, number> },
-) {
-  const neighbors = new Set(similar?.seed.similar.map(({ id }) => id));
-  const sharedGenres = new Set(similar?.seed.genres.map(genreKey));
-  const week = Math.floor(now / WEEK);
+type Taste = ReturnType<typeof playlistTaste>;
+
+function toCatalogTrack(track: PublishedTrack): CatalogTrack {
+  return {
+    artistName: track.artistName,
+    artistMbid: track.artistId,
+    trackName: track.title,
+    trackMbid: track.recordingId,
+    albumMbid: track.albumId,
+    albumName: track.albumTitle,
+    durationMs: track.durationMs,
+    artworkUrl: buildImageProxyUrl(track.cover),
+    preview_url: deezerPreviewSearchPath(track.artistName, track.title, track.durationMs),
+    deezerAlbumId: null,
+  };
+}
+
+function drawRelated(pool: PlaylistPool, seed: Artist, taste: Taste, week: number) {
+  const neighbors = new Set(seed.similar.map(({ id }) => id));
+  const sharedGenres = new Set(seed.genres.map(genreKey));
   const choices = pool.artists.flatMap((artist, rank) => {
-    if (matchesArtistKeys(artist, blocked) || hasBlockedTag(artist.genres, tags)) return [];
-    if (similar && isSameArtist(artist, similar.seed)) return [];
-    const tracks = editionTracks(artist.tracks, edition);
-    if (!tracks.length) return [];
-    const seed = `${id}:${artist.id}`;
-    const offset = Math.floor(seededRandom(seed)() * ROTATION_WEEKS);
-    const rotation = Math.floor((week + offset) / ROTATION_WEEKS);
-    const random = seededRandom(`${seed}:${rotation}`);
-    const weight = 1 + rank / (edition === "deep-cuts" ? 60 : 12);
-    let score = -Math.log(Math.max(random(), Number.EPSILON)) * weight;
-    if (similar) {
-      const overlap = artist.genres.filter((name) => sharedGenres.has(genreKey(name))).length;
-      score /= Math.max(1, overlap ** 2);
-      if (similar.familiar.has(artist.name.trim().toLowerCase())) score *= 5;
-      if (neighbors.has(artist.id)) score -= 100;
-    }
-    const track = tracks[Math.floor(random() * tracks.length)];
-    return track ? [{ artist, track, score: artist.id === artistId ? -1 : score }] : [];
+    if (
+      isSameArtist(artist, seed) ||
+      matchesArtistKeys(artist, taste.blocked) ||
+      hasBlockedTag(artist.genres, taste.tags)
+    )
+      return [];
+    const key = `more-like-${seed.id}:${artist.id}`;
+    const offset = Math.floor(seededRandom(key)() * ROTATION_WEEKS);
+    const random = seededRandom(`${key}:${Math.floor((week + offset) / ROTATION_WEEKS)}`);
+    const overlap = artist.genres.filter((name) => sharedGenres.has(genreKey(name))).length;
+    let score =
+      (-Math.log(Math.max(random(), Number.EPSILON)) * (1 + rank / 12)) / Math.max(1, overlap ** 2);
+    if (taste.artists.has(artist.name.trim().toLowerCase())) score *= 5;
+    if (neighbors.has(artist.id)) score -= 100;
+    const track = artist.tracks[Math.floor(random() * Math.min(2, artist.tracks.length))];
+    return track ? [{ artist, track, score }] : [];
   });
   const recordings = new Set<string>();
-  const artists = new Set<string>();
   const tracks: CatalogTrack[] = [];
   for (const { artist, track } of choices.sort((a, b) => a.score - b.score)) {
-    if (artists.has(artist.id) || recordings.has(track.recordingId)) continue;
-    artists.add(artist.id);
+    if (recordings.has(track.recordingId)) continue;
     recordings.add(track.recordingId);
-    tracks.push({
-      artistName: artist.name,
-      artistMbid: artist.id,
-      trackName: track.title,
-      trackMbid: track.recordingId,
-      albumMbid: track.albumId,
-      albumName: track.albumTitle,
-      durationMs: track.durationMs,
-      artworkUrl: buildImageProxyUrl(track.cover),
-      preview_url: deezerPreviewSearchPath(artist.name, track.title, track.durationMs),
-      deezerAlbumId: null,
-    });
-    if (tracks.length === SIZE) break;
+    tracks.push(
+      toCatalogTrack({
+        ...track,
+        artistId: artist.id,
+        artistName: artist.name,
+        genres: artist.genres,
+      }),
+    );
+    if (tracks.length === EDITION_SIZE) break;
   }
-  const opener = Math.floor(seededRandom(`${id}:opener:${week}`)() * Math.min(tracks.length, 6));
-  if (opener) tracks.unshift(...tracks.splice(opener, 1));
   return tracks;
 }
 
@@ -159,14 +144,11 @@ async function playlistArtist(userId: number, mbid: string) {
   return artist;
 }
 
-async function artistEdition(userId: number, mbid: string, related = false) {
-  const artist = await playlistArtist(userId, mbid);
-  if (!artist) return null;
-  if (related) return moreLike(artist, (await getPlaylistPoolIndex())?.genres ?? []);
-  const tracks = artistCatalogTracks(artist, SIZE);
+function essentials(artist: Artist) {
+  const tracks = artistCatalogTracks(artist, EDITION_SIZE);
   if (tracks.length < 5) return null;
   return {
-    id: `artist-${mbid}`,
+    id: `artist-${artist.id}`,
     name: `${artist.name} Essentials`,
     image: selectBestArtistImage(artist.images)?.url ?? null,
     trackCount: tracks.length,
@@ -174,21 +156,71 @@ async function artistEdition(userId: number, mbid: string, related = false) {
   };
 }
 
+function allowedEditions(index: PlaylistIndex, tags: Set<string>) {
+  const hidden = new Set(
+    tags.size
+      ? index.genres.filter(({ name }) => tags.has(genreKey(name))).map(({ key }) => key)
+      : [],
+  );
+  return (edition: PlaylistEdition) => !edition.genres.some((key) => hidden.has(key));
+}
+
+const priorities = {
+  fresh: 1,
+  now: 2,
+  rising: 3,
+  essentials: 4,
+  blend: 5,
+  era: 6,
+  "deep-cuts": 7,
+  decade: 8,
+  year: 9,
+  seasonal: 10,
+} satisfies Record<PlaylistEdition["kind"], number>;
+const priority = (edition: PlaylistEdition) => (edition.spotlight ? 0 : priorities[edition.kind]);
+
+function editorialOrder(a: PlaylistEdition, b: PlaylistEdition) {
+  return priority(a) - priority(b) || (b.decade ?? b.year ?? 0) - (a.decade ?? a.year ?? 0);
+}
+
 export async function getArtistEditions(userId: number, mbid: string) {
-  const edition = await artistEdition(userId, mbid);
-  return edition ? [card(edition)] : [];
+  const artist = await playlistArtist(userId, mbid);
+  if (!artist) return [];
+  const lead = essentials(artist);
+  const results = lead ? [card(lead)] : [];
+  try {
+    const links = await getArtistPlaylistMembership(artist.id);
+    if (!Object.keys(links).length) return results;
+    const index = await getPlaylistIndex();
+    if (!index?.playlists.length) return results;
+    const allowed = allowedEditions(index, getBlockedTagKeys(userId));
+    const matches = Object.entries(links).flatMap(([id, version]) => {
+      const edition = index.get(id);
+      return edition && edition.version === version && allowed(edition) ? [edition] : [];
+    });
+    return [...results, ...matches.sort(editorialOrder).slice(0, FOR_YOU_LIMIT).map(card)];
+  } catch (error) {
+    logger.info("discovery", "Featured playlists are unavailable", {
+      reason: safeLogDiagnostic(error),
+    });
+    return results;
+  }
 }
 
 async function resolveEdition(userId: number, id: string) {
-  if (id.startsWith("more-like-")) return artistEdition(userId, id.slice(10), true);
-  if (id.startsWith("artist-")) return artistEdition(userId, id.slice(7));
-  const match = /^(essentials|deep-cuts|\d{3}0s)-([a-z0-9-]+)$/.exec(id);
-  const key = match?.[2];
-  if (!key) return null;
-  const genre = (await getPlaylistPoolIndex())?.get(key);
-  if (!genre || getBlockedTagKeys(userId).has(genreKey(genre.name))) return null;
-  const edition = genre.editions.find((value) => describe(genre, value).id === id);
-  return edition === undefined ? null : { ...describe(genre, edition), key: genre.key, edition };
+  if (id.startsWith("artist-")) {
+    const artist = await playlistArtist(userId, id.slice(7));
+    return artist && essentials(artist);
+  }
+  if (id.startsWith("more-like-")) {
+    const artist = await playlistArtist(userId, id.slice(10));
+    return artist && moreLike(artist, (await getPlaylistIndex())?.genres ?? []);
+  }
+  const index = await getPlaylistIndex();
+  const edition = index?.get(id);
+  return index && edition && allowedEditions(index, getBlockedTagKeys(userId))(edition)
+    ? edition
+    : null;
 }
 
 export async function getCatalogCover(userId: number, id: string) {
@@ -201,20 +233,22 @@ export async function getCatalogPlaylist(userId: number, id: string) {
   if (!summary) return null;
   let tracks: CatalogTrack[];
   if ("tracks" in summary) tracks = summary.tracks;
-  else {
+  else if ("seed" in summary) {
     const pool = await getPlaylistPool(summary.key);
     if (!pool) return null;
-    tracks = drawEdition(
-      pool,
-      id,
-      summary.edition,
-      getBlockedArtistKeys(userId),
-      getBlockedTagKeys(userId),
-      Date.now(),
-      "seed" in summary
-        ? { seed: summary.seed, familiar: playlistTaste(userId).artists }
-        : undefined,
-    );
+    tracks = drawRelated(pool, summary.seed, playlistTaste(userId), Math.floor(Date.now() / WEEK));
+  } else {
+    const songs = await getPublishedTracks(summary);
+    if (!songs) return null;
+    const blocked = getBlockedArtistKeys(userId);
+    const tags = getBlockedTagKeys(userId);
+    tracks = songs
+      .filter(
+        (song) =>
+          !matchesArtistKeys({ id: song.artistId, name: song.artistName }, blocked) &&
+          !hasBlockedTag(song.genres, tags),
+      )
+      .map(toCatalogTrack);
   }
   return tracks.length
     ? { id, name: summary.name, description: null, cover: catalogCover(summary), tracks }
@@ -222,21 +256,19 @@ export async function getCatalogPlaylist(userId: number, id: string) {
 }
 
 export async function catalogSearch(userId: number, query: SearchQuery, limit: number) {
-  const genres = (await getPlaylistPoolIndex())?.genres ?? [];
+  const index = await getPlaylistIndex();
+  if (!index) return [];
   const taste = playlistTaste(userId);
-  const { tags } = taste;
+  const allowed = allowedEditions(index, taste.tags);
   const hits = [];
-  for (const summary of await personalEditions(genres, taste)) {
+  for (const summary of await personalEditions(index.genres, taste)) {
     const quality = matchQuality(query, summary.name);
     if (quality > MATCH.none) hits.push({ summary, quality });
   }
-  for (const genre of genres) {
-    if (tags.has(genreKey(genre.name))) continue;
-    for (const edition of genre.editions) {
-      const summary = describe(genre, edition);
-      const quality = matchQuality(query, summary.name);
-      if (quality > MATCH.none) hits.push({ summary, quality });
-    }
+  for (const summary of index.playlists) {
+    if (!allowed(summary)) continue;
+    const quality = matchQuality(query, summary.name);
+    if (quality > MATCH.none) hits.push({ summary, quality });
   }
   return hits
     .sort((a, b) => b.quality - a.quality)
@@ -290,45 +322,91 @@ async function personalEditions(genres: PlaylistGenre[], taste: ReturnType<typeo
   return editions;
 }
 
-async function recommendedEditions(
-  userId: number,
-  ranked: PlaylistGenre[],
-  taste: ReturnType<typeof playlistTaste>,
-  week: number,
-) {
-  const seen = favoritePlaylistIds(userId, "discovery");
-  const forYou = [];
-  for (const genre of ranked) {
-    const options = genre.editions.filter((edition) => !seen.has(describe(genre, edition).id));
-    if (!options.length) continue;
-    const key = genreKey(genre.name);
-    const era = taste.eras.find(
-      (era) => era.key === key && options.some(({ kind }) => kind === era.decade),
-    );
-    const random = seededRandom(`${week}:${userId}:${genre.key}`);
-    const preferred = options.find(({ kind }) => kind === era?.decade);
-    const edition =
-      preferred ?? options[random() < 0.5 ? 0 : Math.floor(random() * options.length)];
-    if (edition) forYou.push(card(describe(genre, edition)));
-    if (forYou.length >= FOR_YOU_LIMIT) break;
-  }
-  const personal = await personalEditions(ranked, taste);
-  for (const [index, edition] of personal.filter(({ id }) => !seen.has(id)).entries()) {
-    forYou.splice(1 + index * 4, 0, card(edition));
-  }
-  return forYou.slice(0, FOR_YOU_LIMIT);
+function inSeason(edition: PlaylistEdition) {
+  return edition.spotlight || (edition.kind !== "year" && edition.kind !== "seasonal");
 }
 
-function decadeCategories(ranked: PlaylistGenre[], category?: string) {
+async function recommendedEditions(
+  index: PlaylistIndex,
+  userId: number,
+  ranked: PlaylistGenre[],
+  taste: Taste,
+  week: number,
+  limit: number,
+  allowed: ReturnType<typeof allowedEditions>,
+) {
+  const seen = favoritePlaylistIds(userId, "discovery");
+  const picks: Summary[] = [];
+  const add = (pick: Summary | undefined) => {
+    if (!pick || seen.has(pick.id) || picks.length === limit) return;
+    seen.add(pick.id);
+    picks.push(pick);
+  };
+  const personal = await personalEditions(ranked, taste);
+  const globals = index.playlists.filter((entry) => !entry.genres.length && inSeason(entry));
+  const options = (genre: PlaylistGenre) =>
+    index
+      .forGenre(genre.key)
+      .filter((entry) => allowed(entry) && inSeason(entry) && !seen.has(entry.id));
+  const top = ranked.slice(0, 5);
+  const features = [...top.flatMap(options), ...globals];
+  const styles = ["essentials", "now", "blend", "rising", "deep-cuts", "era", "fresh"] as const;
+  const spotlight = (kind: "seasonal" | "year") =>
+    features.find((entry) => entry.kind === kind && entry.spotlight && !seen.has(entry.id));
+  const pickFor = (genre: PlaylistGenre, i: number) => {
+    const editions = options(genre);
+    const era = taste.eras.find((entry) => entry.key === genreKey(genre.name));
+    const preferred = era && editions.find(({ decade }) => decade === era.decade);
+    const style = styles[(i + week) % styles.length];
+    const regular = editions.filter((entry) => !entry.spotlight);
+    const random = seededRandom(`${week}:${userId}:${genre.key}`);
+    return (
+      preferred ??
+      regular.find(({ kind }) => kind === style) ??
+      regular[Math.floor(random() * regular.length)]
+    );
+  };
+  const featured = [
+    [
+      personal[0],
+      spotlight("seasonal"),
+      features.find((entry) => entry.kind === "fresh" && !seen.has(entry.id)),
+    ],
+    [spotlight("year")],
+    [personal[1]],
+    [globals.find((entry) => entry.kind === "now")],
+    [],
+    [personal[2]],
+  ];
+  for (const [i, genre] of ranked.entries()) {
+    add(pickFor(genre, i));
+    featured[i]?.forEach(add);
+    if (picks.length === limit) break;
+  }
+  for (const pick of personal) add(pick);
+  for (const pick of [...globals.sort(editorialOrder), ...features]) {
+    if (picks.length === limit) break;
+    if (!pick.spotlight || limit > FOR_YOU_LIMIT || ranked.length < 2) add(pick);
+  }
+  return picks.map(card);
+}
+
+function decadeCategories(index: PlaylistIndex, ranked: PlaylistGenre[], category?: string) {
   const decades = new Map<number, Summary[]>();
+  const add = (decade: number, entry: PlaylistEdition) => {
+    if (category && category !== `decade-${decadeLabel(decade)}`) return;
+    const picks = decades.get(decade) ?? [];
+    if (picks.length < (category ? GENRE_LIMIT : 1)) picks.push(entry);
+    decades.set(decade, picks);
+  };
+  if (category) {
+    for (const edition of index.playlists) {
+      if (edition.year && !edition.genres.length) add(Math.floor(edition.year / 10) * 10, edition);
+    }
+  }
   for (const genre of ranked) {
-    for (const edition of genre.editions) {
-      const decade = edition.kind;
-      if (typeof decade !== "number") continue;
-      if (category && category !== `decade-${decadeLabel(decade)}`) continue;
-      const picks = decades.get(decade) ?? [];
-      if (picks.length < (category ? GENRE_LIMIT : 1)) picks.push(describe(genre, edition));
-      decades.set(decade, picks);
+    for (const edition of index.forGenre(genre.key)) {
+      if (edition.decade) add(edition.decade, edition);
     }
   }
   return [...decades]
@@ -341,55 +419,74 @@ function decadeCategories(ranked: PlaylistGenre[], category?: string) {
     }));
 }
 
+function browseCategories(
+  index: PlaylistIndex,
+  ranked: PlaylistGenre[],
+  allowed: ReturnType<typeof allowedEditions>,
+  category?: string,
+) {
+  const categories = [];
+  if (!category || category.startsWith("genre-")) {
+    const selected = category
+      ? ranked.filter(({ key }) => category === `genre-${key}`)
+      : ranked.slice(0, GENRE_LIMIT);
+    const essentialsFor = (key: string) =>
+      index.forGenre(key).find((entry) => entry.kind === "essentials" && allowed(entry));
+    for (const genre of selected) {
+      const editions = category
+        ? index.forGenre(genre.key).filter(allowed).sort(editorialOrder)
+        : [essentialsFor(genre.key)];
+      if (category) editions.push(...genre.related.map(essentialsFor));
+      categories.push({
+        id: `genre-${genre.key}`,
+        name: genre.name,
+        group: "genre" as const,
+        playlists: editions.flatMap((entry) => (entry ? [card(entry)] : [])),
+      });
+    }
+  }
+  if (!category || category.startsWith("decade-"))
+    categories.push(...decadeCategories(index, ranked, category));
+  return categories;
+}
+
 export async function getCatalogShelf(
   userId: number,
   scope: ShelfScope = "all",
   category?: string,
 ) {
-  const index = (await getPlaylistPoolIndex())?.genres ?? [];
+  const index = await getPlaylistIndex();
+  if (!index) return { forYou: [], categories: [] };
   const now = Date.now();
   const taste = playlistTaste(userId, now);
-  const week = Math.floor(now / WEEK);
-  const ranked = rankGenres(index, taste, week);
+  const week = Math.floor((now - 86_400_000) / WEEK);
+  const ranked = rankGenres(index.genres, taste, week);
+  const allowed = allowedEditions(index, taste.tags);
   const forYou =
     !category || category === "for-you"
-      ? await recommendedEditions(userId, ranked, taste, week)
+      ? await recommendedEditions(
+          index,
+          userId,
+          ranked,
+          taste,
+          week,
+          category ? 60 : FOR_YOU_LIMIT,
+          allowed,
+        )
       : [];
-  const categories = [];
-  if (scope === "all") {
-    const byKey = new Map(ranked.map((genre) => [genre.key, genre]));
-    const selected = category
-      ? ranked.filter(({ key }) => category === `genre-${key}`)
-      : ranked.slice(0, GENRE_LIMIT);
-    for (const genre of selected) {
-      const adjacent = category ? genre.related.flatMap((key) => byKey.get(key) ?? []) : [];
-      const editions = category ? genre.editions : genre.editions.slice(0, 1);
-      categories.push({
-        id: `genre-${genre.key}`,
-        name: genre.name,
-        group: "genre" as const,
-        playlists: [
-          ...editions.map((edition) => card(describe(genre, edition))),
-          ...adjacent.flatMap((neighbor) => {
-            const essential = neighbor.editions.find(({ kind }) => kind === "essentials");
-            return essential ? [card(describe(neighbor, essential))] : [];
-          }),
-        ],
-      });
-    }
-    categories.push(...decadeCategories(ranked, category));
-  }
+  const categories = scope === "all" ? browseCategories(index, ranked, allowed, category) : [];
   return { forYou, categories };
 }
 
 export async function getPlaylistDirectory(userId: number) {
+  const index = await getPlaylistIndex();
+  if (!index) return [];
   const tags = getBlockedTagKeys(userId);
-  const genres = (await getPlaylistPoolIndex())?.genres ?? [];
-  return genres
+  return index.genres
     .filter(({ name }) => !tags.has(genreKey(name)))
-    .map(({ key, name, editions }) => ({
+    .map(({ key, name }) => ({
       key,
       name,
-      decades: editions.flatMap(({ kind }) => (typeof kind === "number" ? [kind] : [])),
+      decades: index.forGenre(key).flatMap(({ decade }) => (decade ? [decade] : [])),
     }));
 }

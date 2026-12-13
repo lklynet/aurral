@@ -1,10 +1,13 @@
 import {
   genreSlug,
+  EDITION_SIZE,
+  type PublishedTrack,
   type PlaylistGenre,
   type PlaylistEdition,
   type PlaylistPool,
 } from "../../backend/services/providers/metadataMappers.ts";
-import { crc32 } from "node:zlib";
+import { createHash } from "node:crypto";
+import { decadeLabel } from "../../lib/browsePlaylists.ts";
 import type { Artist, Music } from "../outside/music.ts";
 
 function poolTracks(albums: Artist["albums"]) {
@@ -51,47 +54,6 @@ function poolTracks(albums: Artist["albums"]) {
   );
 }
 
-function poolEditions(
-  key: string,
-  artists: PlaylistPool["artists"],
-  imageOf: (id: string) => string | null,
-) {
-  const groups = new Map<PlaylistEdition["kind"], string[]>();
-  groups.set(
-    "essentials",
-    artists.map(({ id }) => id),
-  );
-  groups.set(
-    "deep-cuts",
-    artists.filter((a) => a.tracks.length > 2).map(({ id }) => id),
-  );
-  for (const artist of artists) {
-    const decades = artist.tracks.flatMap(({ year }) => (year ? [Math.floor(year / 10) * 10] : []));
-    for (const decade of new Set(decades)) {
-      const ids = groups.get(decade) ?? [];
-      ids.push(artist.id);
-      groups.set(decade, ids);
-    }
-  }
-  const used = new Set<string>();
-  const editions: PlaylistEdition[] = [];
-  for (const [kind, ids] of [...groups].sort(([a], [b]) =>
-    typeof a === "number" && typeof b === "number" ? b - a : 0,
-  )) {
-    if (ids.length < 30) continue;
-    const choices = ids
-      .flatMap((id) => {
-        const image = imageOf(id);
-        return image && !used.has(image) ? [{ artistId: id, image }] : [];
-      })
-      .slice(0, 8);
-    const lead = choices.length ? choices[crc32(`${key}:${kind}`) % choices.length] : undefined;
-    if (lead) used.add(lead.image);
-    editions.push({ kind, artistId: lead?.artistId ?? null, image: lead?.image ?? null });
-  }
-  return editions;
-}
-
 export function buildPlaylistPools(music: Music, imageOf: (id: string) => string | null) {
   const pools = new Map<string, PlaylistPool>();
   const genres: PlaylistGenre[] = [];
@@ -108,13 +70,12 @@ export function buildPlaylistPools(music: Music, imageOf: (id: string) => string
       }))
       .filter((artist) => artist.tracks.length);
     if (artists.length < 30) continue;
-    const editions = poolEditions(key, artists, imageOf);
+
     pools.set(key, { artists });
     genres.push({
       key,
       name,
       artists: artists.length,
-      editions,
       related: [],
     });
   }
@@ -131,5 +92,84 @@ export function buildPlaylistPools(music: Music, imageOf: (id: string) => string
       .slice(0, 4)
       .map(({ key }) => key);
   }
-  return { genres, pools };
+  return buildEditions(genres, pools, imageOf);
+}
+
+function buildEditions(
+  genres: PlaylistGenre[],
+  pools: Map<string, PlaylistPool>,
+  imageOf: (id: string) => string | null,
+) {
+  const playlists: PlaylistEdition[] = [];
+  const editions = new Map<string, { version: string; tracks: PublishedTrack[] }>();
+  const membership = new Map<string, Record<string, Record<string, string>>>();
+  const publish = (
+    id: string,
+    name: string,
+    keys: string[],
+    kind: PlaylistEdition["kind"],
+    songs: PublishedTrack[],
+    decade?: number,
+  ) => {
+    const tracks = songs.slice(0, EDITION_SIZE);
+    if (tracks.length < EDITION_SIZE) return;
+    const version =
+      "0" + createHash("sha256").update(JSON.stringify(tracks)).digest("hex").slice(0, 16);
+    const index = playlists.length % tracks.length;
+    const lead = tracks[index];
+    const image = lead ? imageOf(lead.artistId) : null;
+    playlists.push({ id, name, genres: keys, kind, image, version, decade });
+    editions.set(id + "/0", { version, tracks });
+    for (const { artistId } of tracks) {
+      const prefix = artistId.slice(0, 2);
+      const artists = membership.get(prefix) ?? {};
+      (artists[artistId] ??= {})[id] = version;
+      membership.set(prefix, artists);
+    }
+  };
+  const blends = new Map<string, PublishedTrack>();
+  const keys = ["rock", "pop", "alternative-rock"];
+  for (const { key, name } of genres) {
+    const artists = pools.get(key)?.artists ?? [];
+    const select = (
+      pick: (
+        tracks: PlaylistPool["artists"][number]["tracks"],
+      ) => PlaylistPool["artists"][number]["tracks"][number] | undefined,
+    ) =>
+      artists.flatMap(({ id, name, genres, tracks }) => {
+        const track = pick(tracks);
+        return track ? [{ ...track, artistId: id, artistName: name, genres }] : [];
+      });
+    const staples = select((songs) => songs[0]);
+    publish("essentials-" + key, name + " Essentials", [key], "essentials", staples);
+    publish(
+      "deep-cuts-" + key,
+      name + " Deep Cuts",
+      [key],
+      "deep-cuts",
+      select((songs) => songs[3] ?? songs[2]),
+    );
+    for (const decade of new Set(
+      artists.flatMap(({ tracks }) =>
+        tracks.flatMap(({ year }) => (year ? [Math.floor(year / 10) * 10] : [])),
+      ),
+    )) {
+      publish(
+        `${decade}s-${key}`,
+        `${decadeLabel(decade)} ${name}`,
+        [key],
+        "decade",
+        select((songs) => songs.find(({ year }) => year && decade <= year && year < decade + 10)),
+        decade,
+      );
+    }
+    if (keys.includes(key)) {
+      for (const track of staples) {
+        if (track.genres.filter((tag) => keys.includes(genreSlug(tag))).length >= 2)
+          blends.set(track.artistId, track);
+      }
+    }
+  }
+  publish("blend-pop-rock", "Alternative Rock + Pop + Rock", keys, "blend", [...blends.values()]);
+  return { genres, pools, playlists, editions, membership };
 }

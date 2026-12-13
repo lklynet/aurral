@@ -535,8 +535,19 @@ function handleLabelRoute(url: URL, response: ServerResponse): boolean {
 }
 
 function handlePlaylistPools(url: URL, response: ServerResponse): boolean {
-  if (url.pathname === "/v1/playlist-pools") {
-    send(response, 200, { genres: playlistPools.genres });
+  if (url.pathname === "/v1/playlists") {
+    send(response, 200, { genres: playlistPools.genres, playlists: playlistPools.playlists });
+    return true;
+  }
+  if (url.pathname.startsWith("/v1/playlists/")) {
+    const edition = playlistPools.editions.get(url.pathname.slice("/v1/playlists/".length));
+    if (edition) send(response, 200, edition);
+    else send(response, 404, { error: "Playlist not found" });
+    return true;
+  }
+  if (url.pathname.startsWith("/v1/playlist-artists/")) {
+    const prefix = url.pathname.slice("/v1/playlist-artists/".length);
+    send(response, 200, { artists: playlistPools.membership.get(prefix) ?? {} });
     return true;
   }
   if (url.pathname.startsWith("/v1/playlist-pools/")) {

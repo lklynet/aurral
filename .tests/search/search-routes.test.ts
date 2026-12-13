@@ -343,7 +343,7 @@ test("native playlist search ranks editions with public matches without opening 
   );
   assert.deepEqual(
     metadataRequests.map(({ url }) => url),
-    ["/v1/playlist-pools"],
+    ["/v1/playlists"],
   );
   assert.deepEqual(sources, ["/v1/playlists"]);
   const era = await fetch(`${app.url}/api/search/playlists?catalog=aurral&q=1960s+jazz`);

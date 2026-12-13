@@ -2,7 +2,7 @@ import * as v from "valibot";
 import { test, beforeEach, afterAll, afterEach, vi, type TestContext } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { testUser } from "../helpers/userFixtures.ts";
-import { jazzPool, poolIndex } from "../helpers/playlistPools.ts";
+import { jazzPool, poolIndex, sixties, version } from "../helpers/playlistPools.ts";
 import { withCommunityPicks } from "../../lib/browsePlaylists.ts";
 import { localDownloadWorker } from "../download/fixtures.ts";
 
@@ -42,7 +42,7 @@ const [
     getCommunityPlaylists,
     saveBrowsePlaylist,
   },
-  { drawEdition, getCatalogShelf },
+  { getArtistEditions, getCatalogShelf },
   { clearMetadataProviderCaches, getMetadataBaseUrl },
   { resetCommunityShelf },
   { blockTag },
@@ -179,14 +179,14 @@ afterAll(async () => {
   await cleanupIsolatedState(isolatedState);
 });
 
-test("native browsing, covers, opening and saving share one index and one genre request", async (t) => {
+test("native browsing, covers, opening and saving share one index and one published edition", async (t) => {
   clearMetadataProviderCaches();
   t.onTestFinished(clearMetadataProviderCaches);
   dbOps.updateDiscoveryCache({ topGenres: ["Jazz"] }, "user:7");
   t.onTestFinished(() => dbOps.invalidateDiscoveryCache("user:7"));
   const requests = stubPlaylistSources(t, {
-    "/v1/playlist-pools": { body: poolIndex },
-    "/v1/playlist-pools/jazz": { body: jazzPool },
+    "/v1/playlists": { body: poolIndex },
+    "/v1/playlists/1960s-jazz/0": { body: sixties },
   });
   vi.spyOn(downloadWorker, "start").mockImplementation(async () => {});
   const payloads = captureEnqueues();
@@ -201,7 +201,7 @@ test("native browsing, covers, opening and saving share one index and one genre 
   assert.ok(card);
   assert.equal((await getBrowseCover(OWNER, "discovery", id))?.title, card.name);
   await assert.rejects(getBrowsePlaylist(OWNER, "discovery", "1980s-jazz"), { statusCode: 404 });
-  assert.deepEqual(requests, ["/v1/playlist-pools"]);
+  assert.deepEqual(requests, ["/v1/playlists"]);
   const [first, second] = await Promise.all([
     getBrowsePlaylist(OWNER, "discovery", id),
     getBrowsePlaylist(OWNER, "discovery", id),
@@ -209,7 +209,10 @@ test("native browsing, covers, opening and saving share one index and one genre 
   assert.equal(first.artworkUrl, card.artworkUrl);
   assert.deepEqual(first, second);
   assert.equal(first.tracks.length, 30);
-  assert.ok(first.tracks.some((track) => track.artistName === "Player 79"));
+  assert.deepEqual(
+    first.tracks.map((track) => track.artistName),
+    sixties.tracks.map((track) => track.artistName),
+  );
   assert.equal(new Set(first.tracks.map((track) => track.artistName)).size, 30);
   assert.ok(first.tracks.every((track) => track.albumName === "Sixties"));
   assert.deepEqual(flowPlaylistConfig.getStaticPlaylistsOwnedByUser(7), []);
@@ -235,7 +238,100 @@ test("native browsing, covers, opening and saving share one index and one genre 
   });
   assert.equal(skipped.reason, "source-empty");
   assert.equal(flowPlaylistConfig.getStaticPlaylist(added.playlistId)?.tracks.length, 30);
-  assert.deepEqual(requests, ["/v1/playlist-pools", "/v1/playlist-pools/jazz"]);
+  assert.deepEqual(requests, ["/v1/playlists", `/v1/playlists/1960s-jazz/0?v=${version}`]);
+});
+
+test("artist pages use current credits without opening every playlist or guessing from tags", async (t) => {
+  clearMetadataProviderCaches();
+  t.onTestFinished(clearMetadataProviderCaches);
+  const artist = jazzPool.artists[50]!;
+  const requests = stubPlaylistSources(t, {
+    [`/v1/artist/${artist.id}`]: { body: { ...artist, topTracks: artist.tracks } },
+    "/v1/playlists": { body: poolIndex },
+    "/v1/playlist-artists/ab": {
+      body: {
+        artists: {
+          [artist.id]: {
+            "1960s-jazz": version,
+            "1970s-jazz": "11111111111111111",
+            retired: version,
+          },
+        },
+      },
+    },
+  });
+  const shelf = await getArtistEditions(7, artist.id);
+  assert.deepEqual(
+    shelf.map(({ id }) => id),
+    [`artist-${artist.id}`, "1960s-jazz"],
+  );
+  assert.deepEqual(await getArtistEditions(7, artist.id), shelf);
+  addDiscoveryFeedback(7, { action: "block_artist", artistId: artist.id });
+  assert.deepEqual(await getArtistEditions(7, artist.id), []);
+  assert.deepEqual(requests, [
+    `/v1/artist/${artist.id}`,
+    "/v1/playlist-artists/ab",
+    "/v1/playlists",
+  ]);
+});
+
+test("Discover promotes timely picks while archived years and themed lists stay browsable", async (t) => {
+  clearMetadataProviderCaches();
+  t.onTestFinished(clearMetadataProviderCaches);
+  const base = { version, genres: ["jazz"], image: null };
+  const extras = [
+    { ...base, kind: "fresh", id: "fresh-jazz", name: "Fresh Jazz" },
+    { ...base, kind: "year", id: "best-2002", year: 2002, genres: [], name: "Best of 2002" },
+    { ...base, kind: "seasonal", id: "season-summer-jazz", name: "Jazz Summer Days" },
+    {
+      ...base,
+      kind: "seasonal",
+      id: "season-christmas-jazz",
+      name: "Christmas Jazz",
+      spotlight: true,
+    },
+    {
+      ...base,
+      kind: "blend",
+      id: "blend-test",
+      genres: ["jazz", "bebop", "rock"],
+      name: "In the Blue",
+    },
+  ];
+  stubPlaylistSources(t, {
+    "/v1/playlists": { body: { ...poolIndex, playlists: [...poolIndex.playlists, ...extras] } },
+  });
+  const home = (await getCatalogShelf(7, "featured")).forYou.map(({ id }) => id);
+  assert.equal(home.length, new Set(home).size);
+  assert.ok(home.includes("season-christmas-jazz"));
+  assert.ok(home.includes("fresh-jazz"));
+  assert.ok(!home.includes("season-summer-jazz"));
+  assert.ok(!home.includes("best-2002"));
+  const archived = await getCatalogShelf(7, "all", "decade-2000s");
+  assert.ok(archived.categories[0]?.playlists.some(({ id }) => id === "best-2002"));
+  blockTag(7, "Rock");
+  const jazz = await getCatalogShelf(7, "all", "genre-jazz");
+  const ids = jazz.categories[0]!.playlists.map(({ id }) => id);
+  assert.ok(ids.includes("season-summer-jazz"));
+  assert.ok(!ids.includes("blend-test"));
+});
+
+test("a stale or incomplete edition cannot become the source of a saved playlist", async (t) => {
+  clearMetadataProviderCaches();
+  t.onTestFinished(clearMetadataProviderCaches);
+  const editions = [
+    { ...sixties, version: "1123456789abcdef0" },
+    { ...sixties, tracks: sixties.tracks.slice(1) },
+    sixties,
+  ];
+  stubPlaylistSources(t, {
+    "/v1/playlists": { body: poolIndex },
+    "/v1/playlists/1960s-jazz/0": () => ({ body: editions.shift() }),
+  });
+  const open = () => getBrowsePlaylist(OWNER, "discovery", "1960s-jazz");
+  await assert.rejects(open);
+  await assert.rejects(open);
+  assert.equal((await open()).tracks.length, 30);
 });
 
 test("More Like draws related artists from one pool for a listener who plays the seed", async (t) => {
@@ -244,7 +340,7 @@ test("More Like draws related artists from one pool for a listener who plays the
   const seed = jazzPool.artists[0]!;
   const related = jazzPool.artists[76]!;
   const requests = stubPlaylistSources(t, {
-    "/v1/playlist-pools": { body: poolIndex },
+    "/v1/playlists": { body: poolIndex },
     "/v1/playlist-pools/jazz": { body: jazzPool },
   });
   const now = Date.now();
@@ -278,47 +374,27 @@ test("More Like draws related artists from one pool for a listener who plays the
   const id = `more-like-${seed.id}`;
   assert.ok((await getCatalogShelf(7)).forYou.some((entry) => entry.id === id));
   assert.ok(!(await getCatalogShelf(8)).forYou.some((entry) => entry.id === id));
-  assert.deepEqual(requests, ["/v1/playlist-pools"]);
+  assert.deepEqual(requests, ["/v1/playlists"]);
   const playlist = await getBrowsePlaylist(OWNER, "discovery", id);
   assert.ok(playlist.tracks.slice(0, 2).some((track) => track.artistName === related.name));
   assert.ok(playlist.tracks.every((track) => track.artistName !== seed.name));
-  assert.deepEqual(requests, ["/v1/playlist-pools", "/v1/playlist-pools/jazz"]);
+  assert.deepEqual(requests, ["/v1/playlists", "/v1/playlist-pools/jazz"]);
   addDiscoveryFeedback(7, { action: "block_artist", artistId: seed.id });
   await assert.rejects(getBrowsePlaylist(OWNER, "discovery", id), { statusCode: 404 });
 });
 
-test("a delisted genre behaves like a missing playlist even when the index still lists it", async (t) => {
+test("a delisted edition behaves like a missing playlist even when the index still lists it", async (t) => {
   clearMetadataProviderCaches();
   t.onTestFinished(clearMetadataProviderCaches);
   const requests = stubPlaylistSources(t, {
-    "/v1/playlist-pools": { body: poolIndex },
-    "/v1/playlist-pools/bebop": { status: 404, body: {} },
+    "/v1/playlists": { body: poolIndex },
+    "/v1/playlists/essentials-bebop/0": { status: 404, body: {} },
   });
   await assert.rejects(getBrowsePlaylist(OWNER, "discovery", "essentials-bebop"), {
     statusCode: 404,
     code: "PLAYLIST_NOT_FOUND",
   });
-  assert.deepEqual(requests, ["/v1/playlist-pools", "/v1/playlist-pools/bebop"]);
-});
-
-test("editions rotate gradually and stay inside their track ranks", () => {
-  const draw = (week: number, edition: "essentials" | "deep-cuts") =>
-    drawEdition(
-      jazzPool,
-      `${edition}-jazz`,
-      { kind: edition, artistId: null, image: null },
-      new Set(),
-      new Set(["swing"]),
-      week * 7 * 86_400_000,
-    );
-  const tracks = draw(1, "essentials");
-  assert.ok(
-    tracks.every((track) => /\.[01]$/.test(track.trackName) && track.artistName !== "Player 0"),
-  );
-  assert.ok(draw(1, "deep-cuts").every((track) => /\.[2-5]$/.test(track.trackName)));
-  const week = new Set(draw(2, "essentials").map((track) => track.trackMbid));
-  const retained = tracks.filter((track) => week.has(track.trackMbid)).length;
-  assert.ok(retained > 15 && retained < 30);
+  assert.deepEqual(requests, ["/v1/playlists", `/v1/playlists/essentials-bebop/0?v=${version}`]);
 });
 
 test("public recommendations use the listener's artists, keep credits and vary creators", async (t) => {

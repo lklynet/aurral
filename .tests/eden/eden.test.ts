@@ -32,7 +32,8 @@ import { outsideByHost } from "../../eden/outside/index.ts";
 import { indexMusic } from "../../eden/outside/music.ts";
 import { buildPlaylistPools } from "../../eden/metadata/playlistPools.ts";
 import {
-  playlistPoolIndexSchema,
+  playlistIndexSchema,
+  publishedTracksSchema,
   playlistPoolSchema,
 } from "../../backend/services/providers/metadataMappers.ts";
 
@@ -103,12 +104,18 @@ test("the certificate authority issues a certificate for the host a client asks 
 });
 
 test("the outside stand-ins answer in the shapes Aurral's clients read", async () => {
-  const { genres, pools } = buildPlaylistPools(music, () => null);
-  const index = v.parse(playlistPoolIndexSchema, { genres });
-  assert.ok(
-    index.genres.some(({ editions }) => editions.some(({ kind }) => typeof kind === "number")),
-  );
-  for (const { key, artists, editions } of index.genres) {
+  const documents = buildPlaylistPools(music, () => null);
+  const { pools, editions, membership } = documents;
+  const index = v.parse(playlistIndexSchema, documents);
+  assert.ok(index.playlists.some(({ decade }) => decade));
+  for (const { id, version, decade } of index.playlists) {
+    const doc = v.parse(publishedTracksSchema(version), editions.get(id + "/" + version[0]));
+    for (const { artistId, year } of doc.tracks) {
+      assert.equal(membership.get(artistId.slice(0, 2))?.[artistId]?.[id], version);
+      if (decade) assert.ok(year && year >= decade && year < decade + 10);
+    }
+  }
+  for (const { key, artists } of index.genres) {
     const pool = v.parse(playlistPoolSchema, pools.get(key));
     assert.equal(pool.artists.length, artists);
     assert.ok(
@@ -116,14 +123,6 @@ test("the outside stand-ins answer in the shapes Aurral's clients read", async (
         tracks.every(({ albumId }) => !catalogue.albums.get(albumId)?.secondarytypes?.length),
       ),
     );
-    for (const { kind: decade } of editions) {
-      if (typeof decade !== "number") continue;
-      assert.ok(
-        pool.artists.filter(({ tracks }) =>
-          tracks.some(({ year }) => year && year >= decade && year < decade + 10),
-        ).length >= 30,
-      );
-    }
   }
 
   const artists = v.parse(

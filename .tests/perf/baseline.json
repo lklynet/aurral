@@ -195,14 +195,14 @@
   },
   "discover artist": {
     "queries": {
-      "cold": 53,
-      "warm": 48
+      "cold": 58,
+      "warm": 49
     },
-    "bytes": 2695,
+    "bytes": 2915,
     "scans": [],
     "calls": {
       "metadata": {
-        "cold": 1,
+        "cold": 3,
         "warm": 0
       }
     }
@@ -569,17 +569,11 @@
   },
   "native playlists": {
     "queries": {
-      "cold": 9,
+      "cold": 7,
       "warm": 7
     },
-    "bytes": 2069,
-    "scans": [],
-    "calls": {
-      "metadata": {
-        "cold": 1,
-        "warm": 0
-      }
-    }
+    "bytes": 3976,
+    "scans": []
   },
   "playlist explorer": {
     "queries": {
@@ -594,7 +588,7 @@
       "cold": 21,
       "warm": 19
     },
-    "bytes": 11771,
+    "bytes": 11803,
     "scans": [],
     "calls": {
       "metadata": {

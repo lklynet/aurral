@@ -20,7 +20,7 @@ import {
 } from "./seed.ts";
 import type { PerfContext, Scenario } from "./scenarios.ts";
 import { DISCOVER_ARTIST } from "./scenarios.ts";
-import { jazzPool, poolIndex } from "../helpers/playlistPools.ts";
+import { poolIndex, sixties, version } from "../helpers/playlistPools.ts";
 
 const SUBSONIC_AUTH = { u: "test", p: "password", v: "1.16.1", c: "perf", f: "json" };
 // Pin the perf clock off December so Wrapped season does not shift app shell bytes across calendar boundaries.
@@ -131,42 +131,44 @@ async function startFakeMetadata() {
     const pathname = new URL(request.url ?? "/", "http://metadata").pathname;
     const [, kind, id] = /^\/v1\/(artist|album|genre)\/([^/]+)$/.exec(pathname) ?? [];
     const body =
-      pathname === "/v1/playlist-pools"
+      pathname === "/v1/playlists"
         ? poolIndex
-        : pathname === "/v1/playlist-pools/jazz"
-          ? jazzPool
-          : pathname === "/v1/search"
-            ? { artists: [], albums: [], tracks: [] }
-            : pathname === "/v1/search/artist"
-              ? { artists: [] }
-              : pathname === "/v1/search/album"
-                ? { albums: [] }
-                : pathname === "/v1/search/track"
-                  ? { tracks: [] }
-                  : pathname.startsWith("/search/")
-                    ? []
-                    : kind === "artist" && id
-                      ? {
-                          id,
-                          name: "Perf Metadata Artist",
-                          genres: ["Rock"],
-                          albums: id === DISCOVER_ARTIST ? discography : [],
-                          appearsOn: [],
-                          topTracks: [],
-                          similar: [
-                            {
-                              id: "90000000-0000-4000-8000-000000000010",
-                              name: "Perf Similar Artist",
-                              score: 1.2,
-                              image: null,
-                            },
-                          ],
-                        }
-                      : kind === "album" && id
-                        ? { id, title: "Perf Metadata Album", releases: [] }
-                        : kind === "genre" && id
-                          ? { name: id, artists: [] }
-                          : null;
+        : pathname.startsWith("/v1/playlist-artists/")
+          ? { artists: { [DISCOVER_ARTIST]: { "essentials-rock": version } } }
+          : pathname === "/v1/playlists/1960s-jazz/0"
+            ? sixties
+            : pathname === "/v1/search"
+              ? { artists: [], albums: [], tracks: [] }
+              : pathname === "/v1/search/artist"
+                ? { artists: [] }
+                : pathname === "/v1/search/album"
+                  ? { albums: [] }
+                  : pathname === "/v1/search/track"
+                    ? { tracks: [] }
+                    : pathname.startsWith("/search/")
+                      ? []
+                      : kind === "artist" && id
+                        ? {
+                            id,
+                            name: "Perf Metadata Artist",
+                            genres: ["Rock"],
+                            albums: id === DISCOVER_ARTIST ? discography : [],
+                            appearsOn: [],
+                            topTracks: [],
+                            similar: [
+                              {
+                                id: "90000000-0000-4000-8000-000000000010",
+                                name: "Perf Similar Artist",
+                                score: 1.2,
+                                image: null,
+                              },
+                            ],
+                          }
+                        : kind === "album" && id
+                          ? { id, title: "Perf Metadata Album", releases: [] }
+                          : kind === "genre" && id
+                            ? { name: id, artists: [] }
+                            : null;
     response.statusCode = body ? 200 : 404;
     response.setHeader("content-type", "application/json");
     response.end(JSON.stringify(body ?? { error: "Not found" }));
