@@ -313,6 +313,10 @@ export const scenarios: Scenario[] = [
     requests: () => ["/api/discover/playlists/discovery/1960s-jazz"],
   },
   {
+    name: "decades",
+    requests: () => ["/api/discover/playlists/explore?category=decades"],
+  },
+  {
     name: "decade channel",
     requests: () => ["/api/discover/playlists/explore?category=decade-60s"],
   },

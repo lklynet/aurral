@@ -1,4 +1,5 @@
 import { decadeLabel } from "../../../lib/browsePlaylists.ts";
+import { shuffle } from "../../../lib/shuffle.ts";
 import { genreKey } from "../../../lib/genreKey.ts";
 import { buildImageProxyUrl } from "../imageProxyService.ts";
 import { buildLibraryArtworkUrl } from "../libraryArtwork.ts";
@@ -68,10 +69,14 @@ function yearDecade(entry: PlaylistEdition) {
   return entry.year && !entry.genres.length ? Math.floor(entry.year / 10) * 10 : null;
 }
 
+function editionDecade(entry: PlaylistEdition) {
+  return entry.decade ?? yearDecade(entry);
+}
+
 function decadeTopics(available: PlaylistEdition[]) {
   const eras = new Map<number, PlaylistEdition>();
   for (const entry of available) {
-    const era = entry.decade ?? yearDecade(entry);
+    const era = editionDecade(entry);
     if (era && !eras.has(era)) eras.set(era, entry);
   }
   return [...eras]
@@ -235,6 +240,16 @@ function genreChannel(
   };
 }
 
+function decadesDirectory({ add, available, decades, week }: Catalog): Channel {
+  const groups = Map.groupBy(available, editionDecade);
+  for (const { id, name, year } of decades) {
+    const random = seededRandom(`${id}:${week}`);
+    const picks = shuffle(groups.get(year) ?? [], (size) => Math.floor(random() * size));
+    add(id, "The " + name, varied(picks));
+  }
+  return { name: "Decades", genres: [] };
+}
+
 function decadeChannel({ add, available, decadePicks }: Catalog, year: number): Channel {
   const years = available
     .filter((p) => yearDecade(p) === year)
@@ -277,6 +292,7 @@ function playlistChannel(
 
 function channelFor(catalog: Catalog, userId: number, category: string): Channel | null {
   if (category === "home") return exploreHome(catalog, userId);
+  if (category === "decades") return decadesDirectory(catalog);
   if (category === "for-you") return { name: "Playlists for you", genres: [] };
   const genre = catalog.ranked.find((g) => "genre-" + g.key === category);
   if (genre) return genreChannel(catalog, genre);

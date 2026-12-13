@@ -619,6 +619,14 @@
       }
     }
   },
+  "decades": {
+    "queries": {
+      "cold": 4,
+      "warm": 4
+    },
+    "bytes": 1714,
+    "scans": []
+  },
   "decade channel": {
     "queries": {
       "cold": 10,

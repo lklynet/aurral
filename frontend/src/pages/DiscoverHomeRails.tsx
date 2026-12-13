@@ -71,7 +71,7 @@ export function NewReleases() {
   });
   if (!data?.length) return null;
   return (
-    <DiscoverRail title="New releases" viewAllTo="/discover/releases">
+    <DiscoverRail title="New releases from your artists" viewAllTo="/discover/releases">
       {data.map((album) => (
         <ReleaseCard
           key={album.id || album.releaseGroupMbid}
