@@ -1112,4 +1112,22 @@ test("the shelf keeps new publications in place and gives older creators a turn"
   assert.equal(next.length, 60);
   assert.deepEqual(first.slice(0, 36), next.slice(0, 36));
   assert.equal(new Set([...first, ...next]).size, 84);
+
+  await db.batch([
+    db.prepare("UPDATE publications SET delisted = 1 WHERE published_at > 28"),
+    db.prepare(
+      seed +
+        " INSERT INTO publications (id,link_id,ref,title,track_count,manifest,published_at,updated_at) SELECT 'mix'||i,'l'||((i-1)%28+1),'mix'||i,'list',6,'{}',100+i,100+i FROM n",
+    ),
+  ]);
+  const shown = new Set<string>();
+  for (let day = 0; day < 4; day++) {
+    const picks = await publicationShelf(db, day * 86_400_000);
+    assert.equal(picks.length, 60);
+    for (const pick of picks) shown.add(pick.id);
+    for (const group of Object.values(Object.groupBy(picks, (item) => item.handle))) {
+      assert.ok(group && group.length <= 3);
+    }
+  }
+  assert.equal(shown.size, 112);
 });

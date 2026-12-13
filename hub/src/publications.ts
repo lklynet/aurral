@@ -126,9 +126,13 @@ export async function shelf(db: D1Database, now = Date.now()) {
          JOIN links ON links.id = p.link_id
          JOIN handles ON handles.account_id = links.account_id
          WHERE p.delisted = 0
+       ), rotation AS (
+         SELECT max(1, CAST((count(*) - ?2 + ?3 - 1) / ?3 AS INTEGER)) AS days
+         FROM ranked WHERE place <= 3
        ), candidates AS (
-         SELECT *, row_number() OVER (ORDER BY published_at DESC, sequence DESC) AS position, count(*) OVER () AS total
-         FROM ranked WHERE place <= 2 OR place = 3 + (?1 % max(1, by_creator - 2))
+         SELECT ranked.*, row_number() OVER (ORDER BY published_at DESC, sequence DESC) AS position, count(*) OVER () AS total
+         FROM ranked CROSS JOIN rotation
+         WHERE place <= 2 OR place = 3 + ((?1 / rotation.days) % max(1, by_creator - 2))
        ), featured AS (
          SELECT * FROM candidates
          WHERE position <= ?2 OR (position - ?2 - 1 + ?1 * ?3) % max(1, total - ?2) < ?3
