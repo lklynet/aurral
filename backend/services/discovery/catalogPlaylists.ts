@@ -375,8 +375,15 @@ async function recommendedEditions(
     [spotlight("year")],
     [personal[1]],
     [globals.find((entry) => entry.kind === "now")],
-    [],
+    [features.find((entry) => entry.kind === "rising" && !seen.has(entry.id))],
     [personal[2]],
+    ...globals.filter((entry) => !entry.spotlight).map((entry) => [entry]),
+    ...top.map((genre) =>
+      options(genre)
+        .filter((entry) => !entry.spotlight)
+        .sort(editorialOrder)
+        .slice(0, 3),
+    ),
   ];
   for (const [i, genre] of ranked.entries()) {
     add(pickFor(genre, i));

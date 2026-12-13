@@ -184,7 +184,10 @@ afterAll(async () => {
 test("native browsing, covers, opening and saving share one index and one published edition", async (t) => {
   clearMetadataProviderCaches();
   t.onTestFinished(clearMetadataProviderCaches);
-  dbOps.updateDiscoveryCache({ topGenres: ["Jazz"] }, "user:7");
+  dbOps.updateDiscoveryCache(
+    { basedOn: [{ name: "Davis", source: "local" }], topGenres: ["Jazz"] },
+    "user:7",
+  );
   t.onTestFinished(() => dbOps.invalidateDiscoveryCache("user:7"));
   const requests = stubPlaylistSources(t, {
     "/v1/playlists": { body: poolIndex },
@@ -281,7 +284,27 @@ test("Discover promotes timely picks while archived years and themed lists stay 
   clearMetadataProviderCaches();
   t.onTestFinished(clearMetadataProviderCaches);
   const base = { version, genres: ["jazz"], image: null };
+  const genres = Array.from({ length: 80 }, (_, i) => ({
+    key: "style-" + i,
+    name: "Style " + i,
+    artists: 80,
+    related: [],
+  }));
   const extras = [
+    ...genres.map(({ key, name }) => ({
+      ...base,
+      kind: "essentials",
+      id: "essentials-" + key,
+      name,
+      genres: [key],
+    })),
+    ...["fresh", "now", "rising"].map((kind) => ({
+      ...base,
+      kind,
+      id: "chart-" + kind,
+      name: kind,
+      genres: [],
+    })),
     { ...base, kind: "fresh", id: "fresh-jazz", name: "Fresh Jazz" },
     { ...base, kind: "year", id: "best-2002", year: 2002, genres: [], name: "Best of 2002" },
     { ...base, kind: "seasonal", id: "season-summer-jazz", name: "Jazz Summer Days" },
@@ -301,7 +324,12 @@ test("Discover promotes timely picks while archived years and themed lists stay 
     },
   ];
   stubPlaylistSources(t, {
-    "/v1/playlists": { body: { ...poolIndex, playlists: [...poolIndex.playlists, ...extras] } },
+    "/v1/playlists": {
+      body: {
+        genres: [...poolIndex.genres, ...genres],
+        playlists: [...poolIndex.playlists, ...extras],
+      },
+    },
   });
   const home = (await getCatalogShelf(7, "featured")).forYou.map(({ id }) => id);
   assert.equal(home.length, new Set(home).size);
@@ -309,6 +337,12 @@ test("Discover promotes timely picks while archived years and themed lists stay 
   assert.ok(home.includes("fresh-jazz"));
   assert.ok(!home.includes("season-summer-jazz"));
   assert.ok(!home.includes("best-2002"));
+  const full = (await getCatalogShelf(7, "featured", "for-you")).forYou.map(({ id }) => id);
+  assert.deepEqual(full.slice(0, home.length), home);
+  assert.equal(full.length, 60);
+  assert.equal(new Set(full).size, 60);
+  for (const id of ["chart-fresh", "chart-now", "chart-rising"]) assert.ok(full.includes(id), id);
+  assert.ok(full.filter((id) => id.endsWith("-jazz")).length >= 3);
   const archived = await getCatalogShelf(7, "all", "decade-2000s");
   assert.ok(archived.categories[0]?.playlists.some(({ id }) => id === "best-2002"));
   blockTag(7, "Rock");
@@ -434,8 +468,18 @@ test("public recommendations use the listener's artists, keep credits and vary c
     ["a", "b", "@rob", "c", "@liv"],
   );
   assert.deepEqual((await getCommunityPlaylists(8)).recommended, ["new"]);
-  dbOps.updateDiscoveryCache({ topGenres: ["Hip Hop", "Rap"] }, "user:8");
   t.onTestFinished(() => dbOps.invalidateDiscoveryCache("user:8"));
+  for (const source of ["charts", "library"]) {
+    dbOps.updateDiscoveryCache(
+      { basedOn: [{ name: "Davis", source }], topGenres: ["Hip Hop"] },
+      "user:8",
+    );
+    assert.deepEqual((await getCommunityPlaylists(8)).recommended, ["new"]);
+  }
+  dbOps.updateDiscoveryCache(
+    { basedOn: [{ name: "Nas", source: "favorites" }], topGenres: ["Hip Hop", "Rap"] },
+    "user:8",
+  );
   assert.deepEqual((await getCommunityPlaylists(8)).recommended, ["title"]);
 });
 

@@ -3,6 +3,7 @@ import { dbOps } from "../../db/helpers/index.ts";
 import { matchesArtistKeys } from "../../../lib/artistMatch.ts";
 import { listeningPeriods } from "../../../lib/browsePlaylists.ts";
 import { genreKey } from "../../../lib/genreKey.ts";
+import { hasPersonalSeeds } from "./recommendationPipeline.ts";
 import { getUserDiscoveryNamespace } from "./userRefreshRequests.ts";
 import { getBlockedArtistKeys } from "./feedback.ts";
 import { getBlockedTagKeys } from "./blockedTags.ts";
@@ -199,14 +200,18 @@ export function playlistTaste(userId: number, now = Date.now()) {
   const profile = dbOps.getDiscoveryCache(getUserDiscoveryNamespace(userId));
   const genres = new Map([...listening.genres].map(([key, songs]) => [key, songs.size]));
   const artists = new Map([...listening.artists].map(([key, songs]) => [key, songs.size]));
-  for (const [rank, name] of [...profile.topGenres, ...profile.topTags].entries()) {
-    if (typeof name !== "string") continue;
-    const key = genreKey(name);
-    if (!tags.has(key) && !genres.has(key)) genres.set(key, 1 / (rank + 1));
-  }
-  for (const seed of profile.basedOn) {
-    const key = (seed.name || seed.artistName)?.trim().toLowerCase();
-    if (key && !artists.has(key) && !matchesArtistKeys(seed, blocked)) artists.set(key, 1);
+  if (hasPersonalSeeds(profile.basedOn)) {
+    const names = [...profile.topGenres, ...profile.topTags].filter(
+      (name) => typeof name === "string",
+    );
+    for (const [rank, name] of names.entries()) {
+      const key = genreKey(name);
+      if (!tags.has(key) && !genres.has(key)) genres.set(key, 1 / (rank + 1));
+    }
+    for (const seed of profile.basedOn) {
+      const key = (seed.name || seed.artistName)?.trim().toLowerCase();
+      if (key && !artists.has(key) && !matchesArtistKeys(seed, blocked)) artists.set(key, 1);
+    }
   }
   const seeds = [...listening.seeds]
     .filter(([, name]) => (artists.get(name) ?? 0) >= 3)
