@@ -15,8 +15,8 @@ import { emptyArtistShape } from "../constants";
 import type { ArtistCoverImage } from "../utils";
 
 export type ArtistDetails = Partial<ArtistDetailsResponse>;
-export type LibraryLookup = Awaited<ReturnType<typeof lookupArtistInLibrary>>;
-export type LibraryAlbums = LibraryLookup["albums"];
+type LibraryLookup = Awaited<ReturnType<typeof lookupArtistInLibrary>>;
+type LibraryAlbums = LibraryLookup["albums"];
 export type LibraryAlbumEntry = LibraryAlbums[number];
 export type OwnedAlbum = LibraryLookup["ownedAlbums"][number];
 export type OwnedTrack = LibraryLookup["ownedTracks"][number];

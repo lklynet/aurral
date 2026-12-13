@@ -6,6 +6,7 @@ import type { LibraryMediaFilesRow, LibraryTracksRow } from "../../backend/db/ro
 import type { RequestUser } from "../../backend/middleware/requestUser.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { writeAudioFixture } from "../helpers/flacFixture.ts";
 
 import {
   setupIsolatedBackend,
@@ -69,6 +70,52 @@ const server = await listen(signedInAs(() => requestUser).route("/api", api));
 const address = server.address();
 assert.ok(address && typeof address !== "string");
 const baseUrl = `http://127.0.0.1:${address.port}`;
+const writeSilentFlac = (
+  filePath: string,
+  tags: Record<string, string | number>,
+  options?: { overwrite?: boolean },
+) =>
+  writeAudioFixture(filePath, {
+    input: "anullsrc=r=44100:cl=stereo",
+    tags,
+    overwrite: options?.overwrite,
+  });
+
+async function serveAlbumMetadata(
+  t: TestContext,
+  album: { id: string } & Record<string, unknown>,
+  onCleanup?: () => void,
+) {
+  const metadata = await createMockHttpServer((request, response) => {
+    response.setHeader("content-type", "application/json");
+    if (new URL(request.url || "/", "http://127.0.0.1").pathname !== `/v1/album/${album.id}`) {
+      response.writeHead(404);
+      response.end("{}");
+      return;
+    }
+    response.end(JSON.stringify(album));
+  });
+  const originalSettings = dbOps.getSettings();
+  const originalWorkerStart = downloadWorker.start;
+  dbOps.updateSettings({
+    ...originalSettings,
+    integrations: {
+      ...originalSettings.integrations,
+      slskd: { enabled: true, url: "http://127.0.0.1:9", apiKey: "test-key" },
+      metadata: { ...originalSettings.integrations?.metadata, baseUrl: metadata.url },
+    },
+  });
+  clearApiCaches();
+  downloadWorker.start = async () => {};
+  t.onTestFinished(async () => {
+    onCleanup?.();
+    downloadWorker.start = originalWorkerStart;
+    dbOps.updateSettings(originalSettings);
+    clearApiCaches();
+    await metadata.close();
+  });
+}
+
 // The payload of a Soulseek folder the release judge verified before download.
 async function verifiedGrab(ids: string[]) {
   const jobId = requireFixture(ids[0]);
@@ -1182,43 +1229,12 @@ test("an album asks for its most common edition and a shorter download leaves it
     release("deluxe", 3),
     release("box-set", 4),
   ];
-  const metadata = await createMockHttpServer((request, response) => {
-    response.setHeader("content-type", "application/json");
-    if (new URL(request.url || "/", "http://127.0.0.1").pathname !== `/v1/album/${albumMbid}`) {
-      response.writeHead(404);
-      response.end("{}");
-      return;
-    }
-    response.end(
-      JSON.stringify({
-        id: albumMbid,
-        title: "Edition Album",
-        artistId: artistMbid,
-        artists: [{ id: artistMbid, name: "Edition Artist" }],
-        releases,
-      }),
-    );
-  });
-  const originalSettings = dbOps.getSettings();
-  const originalWorkerStart = downloadWorker.start;
-  dbOps.updateSettings({
-    ...originalSettings,
-    integrations: {
-      ...originalSettings.integrations,
-      slskd: { enabled: true, url: "http://127.0.0.1:9", apiKey: "test-key" },
-      metadata: {
-        ...originalSettings.integrations?.metadata,
-        baseUrl: metadata.url,
-      },
-    },
-  });
-  clearApiCaches();
-  downloadWorker.start = async () => {};
-  t.onTestFinished(async () => {
-    downloadWorker.start = originalWorkerStart;
-    dbOps.updateSettings(originalSettings);
-    clearApiCaches();
-    await metadata.close();
+  await serveAlbumMetadata(t, {
+    id: albumMbid,
+    title: "Edition Album",
+    artistId: artistMbid,
+    artists: [{ id: artistMbid, name: "Edition Artist" }],
+    releases,
   });
 
   const requested = await callRoute<RequestedAlbumBody>("/library/albums/request", "POST", {
@@ -1240,31 +1256,12 @@ test("an album asks for its most common edition and a shorter download leaves it
 
   const folder = path.join(isolatedState.baseDir, "edition-download");
   await fs.mkdir(folder, { recursive: true });
-  const writeSong = async (song: number, position: number) => {
-    const filePath = path.join(folder, `0${position} Edition Song ${song}.flac`);
-    await promisify(execFile)("ffmpeg", [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-y",
-      "-f",
-      "lavfi",
-      "-i",
-      "anullsrc=r=44100:cl=stereo",
-      "-t",
-      "1",
-      "-c:a",
-      "flac",
-      "-metadata",
-      `title=Edition Song ${song}`,
-      "-metadata",
-      "artist=Edition Artist",
-      "-metadata",
-      `track=${position}`,
-      filePath,
-    ]);
-    return filePath;
-  };
+  const writeSong = (song: number, position: number) =>
+    writeSilentFlac(
+      path.join(folder, `0${position} Edition Song ${song}.flac`),
+      { title: `Edition Song ${song}`, artist: "Edition Artist", track: position },
+      { overwrite: true },
+    );
   const grab = await verifiedGrab(ids);
   assert.equal(grab.releaseMbid, "deluxe");
   const shorter = [await writeSong(2, 1), await writeSong(3, 2)];
@@ -1338,51 +1335,25 @@ test("an album that wants the expanded edition keeps wanting the extra track a d
     release("deluxe", 3),
     release("box-set", 7),
   ];
-  const metadata = await createMockHttpServer((request, response) => {
-    response.setHeader("content-type", "application/json");
-    if (new URL(request.url || "/", "http://127.0.0.1").pathname !== `/v1/album/${albumMbid}`) {
-      response.writeHead(404);
-      response.end("{}");
-      return;
-    }
-    response.end(
-      JSON.stringify({
-        id: albumMbid,
-        title: "Expanded Album",
-        artistId: artistMbid,
-        artists: [{ id: artistMbid, name: "Expanded Artist" }],
-        releases,
-      }),
-    );
-  });
-  const originalSettings = dbOps.getSettings();
-  const originalWorkerStart = downloadWorker.start;
-  dbOps.updateSettings({
-    ...originalSettings,
-    integrations: {
-      ...originalSettings.integrations,
-      slskd: { enabled: true, url: "http://127.0.0.1:9", apiKey: "test-key" },
-      metadata: {
-        ...originalSettings.integrations?.metadata,
-        baseUrl: metadata.url,
-      },
-    },
-  });
-  clearApiCaches();
-  downloadWorker.start = async () => {};
   const defaults = libraryManager.getMonitoringDefaultsState().rules;
   libraryManager.setMonitoringDefaults({ ...defaults, edition: "expanded" });
   let ids: string[] = [];
-  t.onTestFinished(async () => {
-    for (const id of ids) {
-      if (getJob(id)?.status === "pending") downloadTracker.setCancelled(id);
-    }
-    libraryManager.setMonitoringDefaults(defaults);
-    downloadWorker.start = originalWorkerStart;
-    dbOps.updateSettings(originalSettings);
-    clearApiCaches();
-    await metadata.close();
-  });
+  await serveAlbumMetadata(
+    t,
+    {
+      id: albumMbid,
+      title: "Expanded Album",
+      artistId: artistMbid,
+      artists: [{ id: artistMbid, name: "Expanded Artist" }],
+      releases,
+    },
+    () => {
+      for (const id of ids) {
+        if (getJob(id)?.status === "pending") downloadTracker.setCancelled(id);
+      }
+      libraryManager.setMonitoringDefaults(defaults);
+    },
+  );
 
   const requested = await callRoute<RequestedAlbumBody>("/library/albums/request", "POST", {
     albumMbid,
@@ -1405,28 +1376,13 @@ test("an album that wants the expanded edition keeps wanting the extra track a d
   await fs.mkdir(folder, { recursive: true });
   const filePaths: string[] = [];
   for (const song of [1, 2]) {
-    const filePath = path.join(folder, `0${song} Expanded Song ${song}.flac`);
-    await promisify(execFile)("ffmpeg", [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-f",
-      "lavfi",
-      "-i",
-      "anullsrc=r=44100:cl=stereo",
-      "-t",
-      "1",
-      "-c:a",
-      "flac",
-      "-metadata",
-      `title=Expanded Song ${song}`,
-      "-metadata",
-      "artist=Expanded Artist",
-      "-metadata",
-      `track=${song}`,
-      filePath,
-    ]);
-    filePaths.push(filePath);
+    filePaths.push(
+      await writeSilentFlac(path.join(folder, `0${song} Expanded Song ${song}.flac`), {
+        title: `Expanded Song ${song}`,
+        artist: "Expanded Artist",
+        track: song,
+      }),
+    );
   }
   await finishAlbumGrab(await verifiedGrab(ids), { filePaths, source: "soulseek" });
   assert.deepEqual(
@@ -1458,48 +1414,22 @@ test("an album asked for in an edition downloads that edition", async (t: TestCo
       mediumNumber: 1,
     })),
   });
-  const metadata = await createMockHttpServer((request, response) => {
-    response.setHeader("content-type", "application/json");
-    if (new URL(request.url || "/", "http://127.0.0.1").pathname !== `/v1/album/${albumMbid}`) {
-      response.writeHead(404);
-      response.end("{}");
-      return;
-    }
-    response.end(
-      JSON.stringify({
-        id: albumMbid,
-        title: "Chosen Album",
-        artistId: artistMbid,
-        artists: [{ id: artistMbid, name: "Chosen Artist" }],
-        releases: [release("cd", 2), release("digital", 2), release(deluxe, 3)],
-      }),
-    );
-  });
-  const originalSettings = dbOps.getSettings();
-  const originalWorkerStart = downloadWorker.start;
-  dbOps.updateSettings({
-    ...originalSettings,
-    integrations: {
-      ...originalSettings.integrations,
-      slskd: { enabled: true, url: "http://127.0.0.1:9", apiKey: "test-key" },
-      metadata: {
-        ...originalSettings.integrations?.metadata,
-        baseUrl: metadata.url,
-      },
-    },
-  });
-  clearApiCaches();
-  downloadWorker.start = async () => {};
   let ids: string[] = [];
-  t.onTestFinished(async () => {
-    for (const id of ids) {
-      if (getJob(id)?.status === "pending") downloadTracker.setCancelled(id);
-    }
-    downloadWorker.start = originalWorkerStart;
-    dbOps.updateSettings(originalSettings);
-    clearApiCaches();
-    await metadata.close();
-  });
+  await serveAlbumMetadata(
+    t,
+    {
+      id: albumMbid,
+      title: "Chosen Album",
+      artistId: artistMbid,
+      artists: [{ id: artistMbid, name: "Chosen Artist" }],
+      releases: [release("cd", 2), release("digital", 2), release(deluxe, 3)],
+    },
+    () => {
+      for (const id of ids) {
+        if (getJob(id)?.status === "pending") downloadTracker.setCancelled(id);
+      }
+    },
+  );
 
   const requested = await callRoute<RequestedAlbumBody>("/library/albums/request", "POST", {
     albumMbid,
@@ -1530,57 +1460,26 @@ test("a two-disc album downloads a title it repeats on each disc to two names", 
     [2, 2, "Little Things"],
   ];
   const recording = (index: number) => `dddddddd-dddd-4ddd-8ddd-10000000000${index}`;
-  const metadata = await createMockHttpServer((request, response) => {
-    response.setHeader("content-type", "application/json");
-    if (new URL(request.url || "/", "http://127.0.0.1").pathname !== `/v1/album/${albumMbid}`) {
-      response.writeHead(404);
-      response.end("{}");
-      return;
-    }
-    response.end(
-      JSON.stringify({
-        id: albumMbid,
-        title: "Disc Album",
-        artistId: artistMbid,
-        artists: [{ id: artistMbid, name: "Disc Artist" }],
-        releases: [
-          {
-            id: "two-disc",
-            status: "Official",
-            tracks: tracklist.map(([disc, position, title], index) => ({
-              id: `two-disc-${index}`,
-              recordingId: recording(index),
-              title,
-              artistId: artistMbid,
-              durationMs: 1000,
-              trackPosition: position,
-              mediumNumber: disc,
-            })),
-          },
-        ],
-      }),
-    );
-  });
-  const originalSettings = dbOps.getSettings();
-  const originalWorkerStart = downloadWorker.start;
-  dbOps.updateSettings({
-    ...originalSettings,
-    integrations: {
-      ...originalSettings.integrations,
-      slskd: { enabled: true, url: "http://127.0.0.1:9", apiKey: "test-key" },
-      metadata: {
-        ...originalSettings.integrations?.metadata,
-        baseUrl: metadata.url,
+  await serveAlbumMetadata(t, {
+    id: albumMbid,
+    title: "Disc Album",
+    artistId: artistMbid,
+    artists: [{ id: artistMbid, name: "Disc Artist" }],
+    releases: [
+      {
+        id: "two-disc",
+        status: "Official",
+        tracks: tracklist.map(([disc, position, title], index) => ({
+          id: `two-disc-${index}`,
+          recordingId: recording(index),
+          title,
+          artistId: artistMbid,
+          durationMs: 1000,
+          trackPosition: position,
+          mediumNumber: disc,
+        })),
       },
-    },
-  });
-  clearApiCaches();
-  downloadWorker.start = async () => {};
-  t.onTestFinished(async () => {
-    downloadWorker.start = originalWorkerStart;
-    dbOps.updateSettings(originalSettings);
-    clearApiCaches();
-    await metadata.close();
+    ],
   });
 
   const requested = await callRoute<RequestedAlbumBody>("/library/albums/request", "POST", {
@@ -1600,32 +1499,15 @@ test("a two-disc album downloads a title it repeats on each disc to two names", 
   await fs.mkdir(folder, { recursive: true });
   const filePaths: string[] = [];
   for (const [index, [disc, position, title]] of tracklist.entries()) {
-    const filePath = path.join(folder, `${disc}-0${position} ${title}.flac`);
-    await promisify(execFile)("ffmpeg", [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-f",
-      "lavfi",
-      "-i",
-      "anullsrc=r=44100:cl=stereo",
-      "-t",
-      "1",
-      "-c:a",
-      "flac",
-      "-metadata",
-      `title=${title}`,
-      "-metadata",
-      "artist=Disc Artist",
-      "-metadata",
-      `track=${position}`,
-      "-metadata",
-      `disc=${disc}`,
-      "-metadata",
-      `MUSICBRAINZ_TRACKID=${recording(index)}`,
-      filePath,
-    ]);
-    filePaths.push(filePath);
+    filePaths.push(
+      await writeSilentFlac(path.join(folder, `${disc}-0${position} ${title}.flac`), {
+        title: String(title),
+        artist: "Disc Artist",
+        track: Number(position),
+        disc: Number(disc),
+        MUSICBRAINZ_TRACKID: recording(index),
+      }),
+    );
   }
   await finishAlbumGrab(await verifiedGrab(ids), { filePaths, source: "soulseek" });
   assert.deepEqual(
@@ -1661,43 +1543,12 @@ test("an album asks for its release's own lengths and fills a missing one from p
     pressing("digital", [301000, 254000]),
     pressing("rerecorded", [247000, 208000], 3),
   ];
-  const metadata = await createMockHttpServer((request, response) => {
-    response.setHeader("content-type", "application/json");
-    if (new URL(request.url || "/", "http://127.0.0.1").pathname !== `/v1/album/${albumMbid}`) {
-      response.writeHead(404);
-      response.end("{}");
-      return;
-    }
-    response.end(
-      JSON.stringify({
-        id: albumMbid,
-        title: "Pressing Album",
-        artistId: artistMbid,
-        artists: [{ id: artistMbid, name: "Pressing Artist" }],
-        releases,
-      }),
-    );
-  });
-  const originalSettings = dbOps.getSettings();
-  const originalWorkerStart = downloadWorker.start;
-  dbOps.updateSettings({
-    ...originalSettings,
-    integrations: {
-      ...originalSettings.integrations,
-      slskd: { enabled: true, url: "http://127.0.0.1:9", apiKey: "test-key" },
-      metadata: {
-        ...originalSettings.integrations?.metadata,
-        baseUrl: metadata.url,
-      },
-    },
-  });
-  clearApiCaches();
-  downloadWorker.start = async () => {};
-  t.onTestFinished(async () => {
-    downloadWorker.start = originalWorkerStart;
-    dbOps.updateSettings(originalSettings);
-    clearApiCaches();
-    await metadata.close();
+  await serveAlbumMetadata(t, {
+    id: albumMbid,
+    title: "Pressing Album",
+    artistId: artistMbid,
+    artists: [{ id: artistMbid, name: "Pressing Artist" }],
+    releases,
   });
 
   const requested = await callRoute<RequestedAlbumBody>("/library/albums/request", "POST", {
@@ -1730,50 +1581,19 @@ test("asking for an album downloads the missing tracks of the edition its track 
       mediumNumber: 1,
     })),
   });
-  const metadata = await createMockHttpServer((request, response) => {
-    response.setHeader("content-type", "application/json");
-    if (new URL(request.url || "/", "http://127.0.0.1").pathname !== `/v1/album/${albumMbid}`) {
-      response.writeHead(404);
-      response.end("{}");
-      return;
-    }
-    response.end(
-      JSON.stringify({
-        id: albumMbid,
-        title: "Listed Album",
-        artistId: artistMbid,
-        artists: [
-          { id: artistMbid, name: "Listed Artist" },
-          { id: "1a1a1a1a-1a1a-4a1a-8a1a-000000000013", name: "Listed Guest" },
-        ],
-        releases: [
-          release("listed-standard", [1, 4]),
-          release("listed-reissue", [1, 4]),
-          release("listed-deluxe", [1, 2, 3]),
-        ],
-      }),
-    );
-  });
-  const originalSettings = dbOps.getSettings();
-  const originalWorkerStart = downloadWorker.start;
-  dbOps.updateSettings({
-    ...originalSettings,
-    integrations: {
-      ...originalSettings.integrations,
-      slskd: { enabled: true, url: "http://127.0.0.1:9", apiKey: "test-key" },
-      metadata: {
-        ...originalSettings.integrations?.metadata,
-        baseUrl: metadata.url,
-      },
-    },
-  });
-  clearApiCaches();
-  downloadWorker.start = async () => {};
-  t.onTestFinished(async () => {
-    downloadWorker.start = originalWorkerStart;
-    dbOps.updateSettings(originalSettings);
-    clearApiCaches();
-    await metadata.close();
+  await serveAlbumMetadata(t, {
+    id: albumMbid,
+    title: "Listed Album",
+    artistId: artistMbid,
+    artists: [
+      { id: artistMbid, name: "Listed Artist" },
+      { id: "1a1a1a1a-1a1a-4a1a-8a1a-000000000013", name: "Listed Guest" },
+    ],
+    releases: [
+      release("listed-standard", [1, 4]),
+      release("listed-reissue", [1, 4]),
+      release("listed-deluxe", [1, 2, 3]),
+    ],
   });
   const artist = libraryStore.upsertLibraryArtist({
     identityKey: `mbid:${artistMbid}`,
@@ -1888,57 +1708,26 @@ test("asking for an album leaves out its [silence] places, and a file tagged wit
     [silence, "[Silence]"],
     ["5e5e5e5e-5e5e-4e5e-8e5e-200000000002", "Hidden Track"],
   ];
-  const metadata = await createMockHttpServer((request, response) => {
-    response.setHeader("content-type", "application/json");
-    if (new URL(request.url || "/", "http://127.0.0.1").pathname !== `/v1/album/${albumMbid}`) {
-      response.writeHead(404);
-      response.end("{}");
-      return;
-    }
-    response.end(
-      JSON.stringify({
-        id: albumMbid,
-        title: "Silent Album",
-        artistId: artistMbid,
-        artists: [{ id: artistMbid, name: "Silent Artist" }],
-        releases: [
-          {
-            id: "silent-release",
-            status: "Official",
-            tracks: tracks.map(([recordingId, title], index) => ({
-              id: `silent-release-${index}`,
-              recordingId,
-              title,
-              artistId: artistMbid,
-              durationMs: 4000,
-              trackPosition: index + 1,
-              mediumNumber: 1,
-            })),
-          },
-        ],
-      }),
-    );
-  });
-  const originalSettings = dbOps.getSettings();
-  const originalWorkerStart = downloadWorker.start;
-  dbOps.updateSettings({
-    ...originalSettings,
-    integrations: {
-      ...originalSettings.integrations,
-      slskd: { enabled: true, url: "http://127.0.0.1:9", apiKey: "test-key" },
-      metadata: {
-        ...originalSettings.integrations?.metadata,
-        baseUrl: metadata.url,
+  await serveAlbumMetadata(t, {
+    id: albumMbid,
+    title: "Silent Album",
+    artistId: artistMbid,
+    artists: [{ id: artistMbid, name: "Silent Artist" }],
+    releases: [
+      {
+        id: "silent-release",
+        status: "Official",
+        tracks: tracks.map(([recordingId, title], index) => ({
+          id: `silent-release-${index}`,
+          recordingId,
+          title,
+          artistId: artistMbid,
+          durationMs: 4000,
+          trackPosition: index + 1,
+          mediumNumber: 1,
+        })),
       },
-    },
-  });
-  clearApiCaches();
-  downloadWorker.start = async () => {};
-  t.onTestFinished(async () => {
-    downloadWorker.start = originalWorkerStart;
-    dbOps.updateSettings(originalSettings);
-    clearApiCaches();
-    await metadata.close();
+    ],
   });
 
   const requested = await callRoute<RequestedAlbumBody>("/library/albums/request", "POST", {
@@ -1961,36 +1750,18 @@ test("asking for an album leaves out its [silence] places, and a file tagged wit
     0,
   );
 
-  const filePath = path.join(isolatedState.baseDir, "silent", "04 Hidden Track.flac");
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-  await promisify(execFile)("ffmpeg", [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "anullsrc=r=44100:cl=stereo",
-    "-t",
-    "1",
-    "-c:a",
-    "flac",
-    "-metadata",
-    "title=Hidden Track",
-    "-metadata",
-    "artist=Silent Artist",
-    "-metadata",
-    "album=Silent Album",
-    "-metadata",
-    "track=4",
-    "-metadata",
-    `MUSICBRAINZ_ALBUMARTISTID=${artistMbid}`,
-    "-metadata",
-    `MUSICBRAINZ_RELEASEGROUPID=${albumMbid}`,
-    "-metadata",
-    "MUSICBRAINZ_TRACKID=5e5e5e5e-5e5e-4e5e-8e5e-200000000003",
-    filePath,
-  ]);
+  const filePath = await writeSilentFlac(
+    path.join(isolatedState.baseDir, "silent", "04 Hidden Track.flac"),
+    {
+      title: "Hidden Track",
+      artist: "Silent Artist",
+      album: "Silent Album",
+      track: 4,
+      MUSICBRAINZ_ALBUMARTISTID: artistMbid,
+      MUSICBRAINZ_RELEASEGROUPID: albumMbid,
+      MUSICBRAINZ_TRACKID: "5e5e5e5e-5e5e-4e5e-8e5e-200000000003",
+    },
+  );
   await scanMusicRoot({
     rootPath: path.dirname(filePath),
     filePaths: [filePath],
@@ -2123,34 +1894,17 @@ test("an album scanned with its release ID stays one album through downloads and
     trackId: requireFixture(tracks[1]).id,
     trackNumber: 2,
   });
-  const filePath = path.join(root, "Release Artist", "Release Album", "02 - Release Song 2.flac");
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-  await promisify(execFile)("ffmpeg", [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "anullsrc=r=44100:cl=stereo",
-    "-t",
-    "1",
-    "-c:a",
-    "flac",
-    "-metadata",
-    "title=Release Song 2",
-    "-metadata",
-    "artist=Release Artist",
-    "-metadata",
-    "album=Release Album",
-    "-metadata",
-    `MUSICBRAINZ_RELEASEGROUPID=${release}`,
-    "-metadata",
-    `MUSICBRAINZ_ALBUMID=${release}`,
-    "-metadata",
-    `MUSICBRAINZ_TRACKID=${recording(2)}`,
-    filePath,
-  ]);
+  const filePath = await writeSilentFlac(
+    path.join(root, "Release Artist", "Release Album", "02 - Release Song 2.flac"),
+    {
+      title: "Release Song 2",
+      artist: "Release Artist",
+      album: "Release Album",
+      MUSICBRAINZ_RELEASEGROUPID: release,
+      MUSICBRAINZ_ALBUMID: release,
+      MUSICBRAINZ_TRACKID: recording(2),
+    },
+  );
   await scanMusicRoot({ rootPath: root, filePaths: [filePath], source: "aurral" });
   assert.equal(
     db

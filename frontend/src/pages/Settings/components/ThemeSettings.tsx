@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import {
   Check,
   Download,
-  FileUp,
+  Upload,
   Monitor,
   Moon,
   Pencil,
@@ -511,7 +511,7 @@ function ThemeImport({
             className="btn btn-ghost theme-settings__footer-start"
             onClick={() => fileRef.current?.click()}
           >
-            <FileUp aria-hidden="true" /> Choose file
+            <Upload aria-hidden="true" /> Choose file
           </button>
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             Cancel
@@ -661,7 +661,7 @@ export function ThemeSettings({
               className="btn btn-ghost btn-sm"
               onClick={() => setDialog({ type: "import" })}
             >
-              <FileUp aria-hidden="true" /> Import
+              <Upload aria-hidden="true" /> Import
             </button>
             <button type="button" className="btn btn-secondary btn-sm" onClick={openCreate}>
               <Plus aria-hidden="true" /> Create theme

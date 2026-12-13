@@ -18,8 +18,6 @@ import { getApiErrorMessage, getApiErrorText } from "../../../utils/api/errors.t
 type ArtistDetailsData = ReturnType<typeof useArtistDetails>;
 export type ArtistDetailsLibrary = ReturnType<typeof useArtistDetailsLibrary>;
 type ToastFn = ReturnType<typeof useToast>["showSuccess"];
-export type LibraryAlbumId = string | number;
-export type LibraryAlbum = ArtistDetailsData["libraryAlbums"][number];
 
 type ArtistDetailsLibraryOptions = Pick<
   ArtistDetailsData,

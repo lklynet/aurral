@@ -9,7 +9,7 @@ import { desktop } from "../utils/desktop.ts";
 const SWITCH_GUARD_KEY = "aurral.hostedChannelSwitch";
 const COOKIE_MAX_AGE_SECONDS = 31_536_000;
 
-export const currentHostedChannel = (): HostedChannel =>
+const currentHostedChannel = (): HostedChannel =>
   normalizeHostedChannel(import.meta.env.VITE_RELEASE_CHANNEL);
 
 export const setHostedChannelCookie = (channel: HostedChannel) => {

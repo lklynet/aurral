@@ -60,13 +60,13 @@ const entryMatchesArtist = (
   artist: ArtistMatchFields | null | undefined,
 ) => isSameArtist(entryArtist(entry), artist);
 
-export const getOppositeRatingAction = (action: string | null | undefined) => {
+const getOppositeRatingAction = (action: string | null | undefined) => {
   if (action === "more_like_this") return "less_like_this";
   if (action === "less_like_this") return "more_like_this";
   return null;
 };
 
-export const findArtistFeedbackEntryId = (
+const findArtistFeedbackEntryId = (
   feedbackList: DiscoveryFeedbackInput,
   artist: ArtistMatchFields | null | undefined,
   action: string,

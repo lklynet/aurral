@@ -1,15 +1,25 @@
 import "./MusicCard.css";
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps, FocusEvent, PointerEvent, ReactNode } from "react";
 import { useTouchControls } from "../hooks/useMediaQuery";
 import type { FavoriteControl } from "./FavoriteButton";
 import { MusicItemMenu, type MusicMenu } from "./MusicItemMenu";
-import { artworkHoverTint } from "../utils/artworkHoverTint";
 import { CatalogPlaybackButton } from "./CatalogPlaybackButton";
 import { playbackAction, type PlaybackControl } from "./playbackAction";
 import { OptionalLink } from "./RouteLink";
 import Tooltip from "./Tooltip";
 
 export type MusicLink = ComponentProps<typeof OptionalLink>["link"];
+
+const triggerTint = (card: HTMLElement) => {
+  void import("../utils/imageColors.ts").then(({ tintCardElement }) => tintCardElement(card));
+};
+
+const artworkHoverTint = {
+  onPointerEnter: (event: PointerEvent<HTMLElement>) => {
+    if (event.pointerType !== "touch") triggerTint(event.currentTarget);
+  },
+  onFocus: (event: FocusEvent<HTMLElement>) => triggerTint(event.currentTarget),
+};
 
 function CardTitle({
   name,

@@ -15,7 +15,7 @@ export const DESKTOP_HUB_SIGN_IN_FEATURE = "desktopHubSignIn";
 
 export const DESKTOP_OIDC_SIGN_IN_FEATURE = "desktopOidcSignIn";
 
-export const SIGN_IN_CALLBACK_PATHS = [
+const SIGN_IN_CALLBACK_PATHS = [
   "/connect/callback",
   "/api/auth/hub/callback",
   "/api/auth/oidc/callback",
@@ -123,7 +123,7 @@ export const parseServerProbe = (body: unknown): ServerProbe | null => {
   };
 };
 
-export type LocalRequest = {
+type LocalRequest = {
   url: string;
   method: "GET" | "POST" | "DELETE";
   headers: Record<string, string>;
@@ -170,7 +170,7 @@ export type DesktopInvoke = {
   "folder:choose": () => string | null;
 };
 
-export type DesktopSend = {
+type DesktopSend = {
   "nowPlaying:set": (nowPlaying: NowPlaying) => void;
 };
 

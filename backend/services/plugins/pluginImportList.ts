@@ -32,7 +32,7 @@ export const playlistResult = v.object({
   ),
 });
 
-export class PluginImportError extends Error {
+class PluginImportError extends Error {
   declare statusCode: 400 | 404 | 502;
   constructor(message: string, statusCode: PluginImportError["statusCode"] = 502) {
     super(message);

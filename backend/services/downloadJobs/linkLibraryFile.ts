@@ -21,7 +21,7 @@ import { recordRequestGroupDownloaded } from "../aurralHistoryRequests.ts";
 // Aurral stops searching for it. The file stays where it is and is treated as
 // reused: removing the track or its playlist never deletes it.
 
-export class LinkLibraryFileError extends Error {
+class LinkLibraryFileError extends Error {
   readonly status: 404 | 409;
   constructor(message: string, status: 404 | 409) {
     super(message);
@@ -148,7 +148,7 @@ export const canLinkLibraryFile = (job: DownloadJob | null | undefined): job is 
     (job.status === "failed" || job.status === "saved" || job.status === "cancelled"),
   );
 
-export async function linkLibraryFileToJob(jobId: string, fileId: number) {
+async function linkLibraryFileToJob(jobId: string, fileId: number) {
   const job = downloadTracker.getJob(jobId);
   if (!job) throw new LinkLibraryFileError("Track not found", 404);
   if (!canLinkLibraryFile(job)) {

@@ -73,7 +73,7 @@ type CatalogBuckets<Item extends SearchItem = SearchItem> = SearchBuckets<Item> 
   labels?: Item[] | null;
 };
 
-export function getSearchResultLabel(item: SearchItem | null | undefined) {
+function getSearchResultLabel(item: SearchItem | null | undefined) {
   if (!item) return "";
   if (item.type === "artist" || item.type === "playlist" || item.type === "label") {
     return item.name || "";
@@ -96,12 +96,12 @@ type ArtistFocusState = {
   inLibrary?: boolean;
 };
 
-export function buildArtistFocusState(item: SearchItem | null | undefined): ArtistFocusState;
-export function buildArtistFocusState<Overrides extends object>(
+function buildArtistFocusState(item: SearchItem | null | undefined): ArtistFocusState;
+function buildArtistFocusState<Overrides extends object>(
   item: SearchItem | null | undefined,
   overrides: Overrides,
 ): ArtistFocusState & Overrides;
-export function buildArtistFocusState(
+function buildArtistFocusState(
   item: SearchItem | null | undefined,
   overrides?: object,
 ): ArtistFocusState {
@@ -173,7 +173,7 @@ type NavigationItemOptions = {
 const resolveReleaseGroupCover = (releaseGroup: ReleaseGroupInput, coverUrl: string | undefined) =>
   coverUrl || releaseGroup._coverUrl || releaseGroup.coverUrl || "";
 
-export function buildReleaseGroupNavigationItem(
+function buildReleaseGroupNavigationItem(
   releaseGroup: ReleaseGroupInput | null | undefined,
   options: NavigationItemOptions = {},
 ) {

@@ -2,7 +2,7 @@ import type Database from "better-sqlite3";
 import { db } from "../../config/db-sqlite.ts";
 import type { ArtistOverridesRow } from "../rows.ts";
 
-export interface ArtistOverride {
+interface ArtistOverride {
   mbid: string;
   musicbrainzId: string | null;
   deezerArtistId: string | null;

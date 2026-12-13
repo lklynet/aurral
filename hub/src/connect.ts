@@ -19,8 +19,8 @@ import { allowedText, handleOf } from "./handles.ts";
 import { sha256Hex } from "./instances.ts";
 import type { PolarBillingInterval, PolarSubscriptionEvent } from "./polar.ts";
 
-export const CONNECT_AUTH_CODE_MS = 2 * 60 * 1000;
-export const CONNECT_CLIENT_TOKEN_MS = 30 * 24 * 60 * 60 * 1000;
+const CONNECT_AUTH_CODE_MS = 2 * 60 * 1000;
+const CONNECT_CLIENT_TOKEN_MS = 30 * 24 * 60 * 60 * 1000;
 
 export const CONNECT_CLIENTS = ["hosted", "desktop", "mobile", "web"] as const;
 export type ConnectClientId = (typeof CONNECT_CLIENTS)[number];
@@ -113,9 +113,9 @@ export type OwnedConnectServer = {
   lastSeenAt: number | null;
 };
 
-export const normalizeSlug = (input: string) => input.trim().toLowerCase();
+const normalizeSlug = (input: string) => input.trim().toLowerCase();
 
-export function checkSlug(slug: string): Exclude<SlugProblem, "taken"> | null {
+function checkSlug(slug: string): Exclude<SlugProblem, "taken"> | null {
   if (!CONNECT_SLUG_PATTERN.test(slug) || slug.startsWith("xn--")) return "invalid";
   if (RESERVED_SLUGS.has(slug) || OFFICIAL_SLUGS.some((name) => slug.includes(name))) {
     return "reserved";
@@ -124,7 +124,7 @@ export function checkSlug(slug: string): Exclude<SlugProblem, "taken"> | null {
   return null;
 }
 
-export const connectOriginFor = (slug: string, connectDomain: string) =>
+const connectOriginFor = (slug: string, connectDomain: string) =>
   `https://${slug}.${connectDomain}`;
 
 function parseLanHints(raw: string): string[] {
@@ -143,7 +143,7 @@ function normalizeStatus(status: string): EntitlementStatus {
   return "none";
 }
 
-export function isEntitlementActive(
+function isEntitlementActive(
   row: Pick<EntitlementRow, "status" | "current_period_end"> | null,
   now = Date.now(),
 ): boolean {

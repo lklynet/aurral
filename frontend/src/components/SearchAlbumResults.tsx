@@ -43,12 +43,12 @@ export const isSearchAlbum = <Item extends { id?: unknown; libraryId?: unknown; 
   ((typeof item.id === "string" && item.id.length > 0) ||
     (typeof item.libraryId === "string" && item.libraryId.length > 0));
 
-export const getSearchAlbumKey = (album: Pick<SearchAlbum, "id" | "libraryId" | "key">) =>
+const getSearchAlbumKey = (album: Pick<SearchAlbum, "id" | "libraryId" | "key">) =>
   album.key != null && album.key !== ""
     ? String(album.key)
     : album.id || (album.libraryId ? `library-album:${album.libraryId}` : "");
 
-export function useSearchAlbumState(album: SearchAlbum, isPending: boolean) {
+function useSearchAlbumState(album: SearchAlbum, isPending: boolean) {
   const { isAlbumDownloading } = useActiveDownloads();
   return getSearchAlbumState(
     album,
@@ -60,9 +60,7 @@ function getReleaseYear(releaseDate: string | null | undefined) {
   return String(releaseDate || "").match(/^\d{4}/)?.[0] ?? null;
 }
 
-export function getAlbumCardMeta(
-  album: Pick<SearchAlbum, "artistName" | "releaseDate" | "primaryType">,
-) {
+function getAlbumCardMeta(album: Pick<SearchAlbum, "artistName" | "releaseDate" | "primaryType">) {
   const type = getReleaseTypeLabel(album);
   return [album.artistName, type === "Album" ? getReleaseYear(album.releaseDate) : type]
     .filter(Boolean)

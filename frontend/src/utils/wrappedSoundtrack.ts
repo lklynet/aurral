@@ -8,7 +8,7 @@ const NAMED = ["song", "artist", "album"] as const;
 const same = (left: string | null | undefined, right: string) =>
   left?.toLowerCase() === right.toLowerCase();
 
-export const playable = (song: WrappedSong) =>
+const playable = (song: WrappedSong) =>
   song.preview !== null || (song.libraryTrackId !== null && song.libraryAlbumId !== null);
 
 export function wrappedSongSource(song: WrappedSong) {

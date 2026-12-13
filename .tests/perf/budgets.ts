@@ -3,7 +3,7 @@ import * as v from "valibot";
 import { startPerfApp } from "./harness.ts";
 import { scenarios } from "./scenarios.ts";
 
-export const BASELINE_PATH = new URL("./baseline.json", import.meta.url);
+const BASELINE_PATH = new URL("./baseline.json", import.meta.url);
 const BUDGET_ARTISTS = 120;
 
 const budget = v.object({

@@ -150,7 +150,7 @@ function buildTrackQueryVariants(trackName: string | null | undefined) {
 // Soulseek splits file paths into words at every character that is not a
 // letter or digit and matches whole words, so "Pepper's" is found as
 // "Pepper s" and never as "Peppers", and "Film: Part" never matches at all.
-export function soulseekQueryText(value: string | null | undefined) {
+function soulseekQueryText(value: string | null | undefined) {
   return String(value || "")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .replace(/\s+/g, " ")
@@ -439,7 +439,7 @@ function getDirectoryKey(item: SoulseekListing) {
   return `${user}\0${directory}`;
 }
 
-export function isLockedSearchResult(item: SoulseekListing) {
+function isLockedSearchResult(item: SoulseekListing) {
   return item.locked === true || item.isLocked === true;
 }
 

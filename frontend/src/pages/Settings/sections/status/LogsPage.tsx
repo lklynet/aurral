@@ -4,7 +4,7 @@ import { parseResponse, type InferResponseType } from "hono/client";
 import type { LogLevel } from "../../../../../../backend/services/logger.ts";
 import { parseReleaseVersion } from "../../../../../../lib/release-version.ts";
 import { DotLoader } from "../../../../components/DotLoader";
-import { AlertCircle, RefreshCw, TriangleAlert } from "../../../../components/icons";
+import { AlertCircle, RefreshCw, AlertTriangle } from "../../../../components/icons";
 import PillToggle from "../../../../components/PillToggle";
 import RelativeTime from "../../../../components/RelativeTime";
 import { Select, type SelectOption } from "../../../../components/Select";
@@ -123,7 +123,7 @@ export function logsServiceStatus(data: Problems | undefined): ServiceStatus | n
 }
 
 function ProblemRow({ problem, onOpen }: { problem: Problem; onOpen: () => void }) {
-  const Icon = problem.level === "error" ? AlertCircle : TriangleAlert;
+  const Icon = problem.level === "error" ? AlertCircle : AlertTriangle;
   const tone = problem.level === "error" ? "danger" : "warning";
   const reason = entryReason(problem.latest);
   return (

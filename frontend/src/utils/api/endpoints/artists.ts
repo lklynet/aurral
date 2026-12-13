@@ -71,11 +71,6 @@ export const releaseTracksQueryOptions = (mbid: string | null, release?: string)
     staleTime: 5 * 60 * 1000,
   });
 
-export type AlbumEditions = InferResponseType<
-  (typeof artistsClient)["release-group"][":mbid"]["editions"]["$get"],
-  200
->;
-
 export const getReleaseGroupEditions = (mbid: string, { signal }: { signal?: AbortSignal } = {}) =>
   parseResponse(
     artistsClient["release-group"][":mbid"].editions.$get(

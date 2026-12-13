@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useId, useMemo, useState } from "react";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
+  artistPlaylistsQueryOptions,
   extractYoutubeChannelId,
   getArtistPreview,
   updateArtistOverrides,
@@ -39,7 +40,7 @@ import { ArtistDetailsAppearsOn } from "./components/ArtistDetailsAppearsOn";
 import { ArtistDetailsPreviewTracks } from "./components/ArtistDetailsPreviewTracks";
 import { ArtistDetailsAbout } from "./components/ArtistDetailsAbout";
 import { ArtistDetailsSimilar } from "./components/ArtistDetailsSimilar";
-import { ArtistDetailsPlaylists } from "./components/ArtistDetailsPlaylists";
+import { DiscoverPlaylistSection } from "../DiscoverPlaylistSection";
 import { ArtistDetailsTour } from "./components/ArtistDetailsTour";
 import { ArtistDetailsListening } from "./components/ArtistDetailsListening";
 import { queryKeys } from "../../queryClient.ts";
@@ -52,6 +53,17 @@ import { ModalBackdrop } from "../../components/ModalBackdrop";
 const ArtworkTint = lazy(() => import("../../components/ArtworkTint.tsx"));
 const StatePanel = lazy(() => import("../../components/StatePanel"));
 const MBID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function ArtistDetailsPlaylists({ mbid, artistName }: { mbid: string; artistName: string }) {
+  const { data } = useQuery(artistPlaylistsQueryOptions(mbid, artistName));
+  return (
+    <DiscoverPlaylistSection
+      title={`Featuring ${artistName}`}
+      className="artist-section"
+      playlists={data?.playlists}
+    />
+  );
+}
 
 function validateArtistIds(musicbrainzId: string, deezerArtistId: string): string | null {
   if (musicbrainzId && !MBID_REGEX.test(musicbrainzId)) {

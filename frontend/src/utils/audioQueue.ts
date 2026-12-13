@@ -19,7 +19,7 @@ export type RadioSeed = Omit<
   "exclude" | "limit"
 >;
 
-export type LibraryQueueFilter = Omit<
+type LibraryQueueFilter = Omit<
   InferRequestType<typeof libraryTracksClient.tracks.queue.$post>["json"],
   "exclude" | "limit" | "offset" | "shuffle"
 >;

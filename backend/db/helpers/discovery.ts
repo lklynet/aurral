@@ -72,7 +72,7 @@ export interface DiscoveryCacheUpdate extends DiscoveryMetadata {
   metadata?: DiscoveryMetadata;
 }
 
-export interface DiscoveryRefreshSource {
+interface DiscoveryRefreshSource {
   metadata: DiscoveryMetadata;
   lastUpdated: string | null;
 }

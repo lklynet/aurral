@@ -190,7 +190,7 @@ export function SkeletonSearchResults({
   );
 }
 
-export function SkeletonFeedTile({
+function SkeletonFeedTile({
   feedStyle,
   round = false,
 }: {
@@ -337,7 +337,7 @@ export function SkeletonCollectionTracks({
   );
 }
 
-export function SkeletonPlayButtons({ icons = 2 }: { icons?: number }) {
+function SkeletonPlayButtons({ icons = 2 }: { icons?: number }) {
   return (
     <>
       <SkeletonShape className="native-library-page-play">

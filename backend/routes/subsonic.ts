@@ -695,6 +695,23 @@ async function handleGetCoverArt({ c, params, user }: SubsonicDispatchContext) {
   return c.redirect(artworkUrl, 302);
 }
 
+const handleGetAlbumInfo: SubsonicHandler = ({ params, ok, fail }) =>
+  getAlbum(getParameter(params, "id"))
+    ? ok({ albumInfo: {} })
+    : fail(70, "Requested data was not found");
+
+const handleGetSimilarSongs: SubsonicHandler = async ({ params, user, method, ok, fail }) => {
+  const id = getParameter(params, "id");
+  if (!id) return fail(10, "Required parameter is missing: id");
+  const isV2 = method === "getsimilarsongs2";
+  const song = await getSimilarSongs(
+    id,
+    { count: getParameter(params, "count"), artistOnly: isV2 },
+    user,
+  );
+  return ok({ [isV2 ? "similarSongs2" : "similarSongs"]: { song } });
+};
+
 const SUBSONIC_HANDLERS: Partial<Record<string, SubsonicHandler>> = {
   ping: ({ ok }) => ok(),
   stream: handleStream,
@@ -780,14 +797,8 @@ const SUBSONIC_HANDLERS: Partial<Record<string, SubsonicHandler>> = {
   },
   getartistinfo: handleGetArtistInfo,
   getartistinfo2: handleGetArtistInfo,
-  getalbuminfo: ({ params, ok, fail }) =>
-    getAlbum(getParameter(params, "id"))
-      ? ok({ albumInfo: {} })
-      : fail(70, "Requested data was not found"),
-  getalbuminfo2: ({ params, ok, fail }) =>
-    getAlbum(getParameter(params, "id"))
-      ? ok({ albumInfo: {} })
-      : fail(70, "Requested data was not found"),
+  getalbuminfo: handleGetAlbumInfo,
+  getalbuminfo2: handleGetAlbumInfo,
   getlyricsbysongid: async ({ params, user, ok, fail }) => {
     const id = getParameter(params, "id");
     if (!id) return fail(10, "Required parameter is missing: id");
@@ -809,26 +820,8 @@ const SUBSONIC_HANDLERS: Partial<Record<string, SubsonicHandler>> = {
   },
   getinternetradiostations: ({ ok }) => ok({ internetRadioStations: { internetRadioStation: [] } }),
   getpodcasts: ({ ok }) => ok({ podcasts: { channel: [] } }),
-  getsimilarsongs: async ({ params, user, ok, fail }) => {
-    const id = getParameter(params, "id");
-    if (!id) return fail(10, "Required parameter is missing: id");
-    const song = await getSimilarSongs(
-      id,
-      { count: getParameter(params, "count"), artistOnly: false },
-      user,
-    );
-    return ok({ similarSongs: { song } });
-  },
-  getsimilarsongs2: async ({ params, user, ok, fail }) => {
-    const id = getParameter(params, "id");
-    if (!id) return fail(10, "Required parameter is missing: id");
-    const song = await getSimilarSongs(
-      id,
-      { count: getParameter(params, "count"), artistOnly: true },
-      user,
-    );
-    return ok({ similarSongs2: { song } });
-  },
+  getsimilarsongs: handleGetSimilarSongs,
+  getsimilarsongs2: handleGetSimilarSongs,
   getalbum: ({ params, user, ok, fail }) => {
     const album = getAlbum(getParameter(params, "id"), user);
     return album ? ok({ album }) : fail(70, "Requested data was not found");

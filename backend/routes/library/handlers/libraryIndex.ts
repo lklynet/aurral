@@ -42,7 +42,7 @@ import {
   toPublicLibraryPage,
 } from "../../../services/publicLibrary.ts";
 
-export function resolveAvailableOnly(queryValue: unknown) {
+function resolveAvailableOnly(queryValue: unknown) {
   if (queryValue === "true") return true;
   if (queryValue === "false") return false;
   return LIBRARY_VIEW;
@@ -126,7 +126,7 @@ const homeQuery = v.object({
   limit: v.optional(v.string()),
 });
 
-export function buildLibraryHomePayload(
+function buildLibraryHomePayload(
   user: AppEnv["Variables"]["user"],
   { source, limit }: { source?: string; limit?: number } = {},
 ) {

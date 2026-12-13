@@ -42,7 +42,7 @@ const [
   () => import("../../backend/db/helpers/index.ts"),
   () => import("../../backend/services/downloadJobs/downloadTracker.ts"),
   () => import("../../backend/services/nzbgetClient.ts"),
-  () => import("../../backend/services/nzbgetCleanup.ts"),
+  () => import("../../backend/services/usenetCleanup.ts"),
   () => import("../../backend/services/download/downloadClientSettings.ts"),
   () => import("../../backend/services/download/sourcePipeline.ts"),
   () => import("../../backend/services/usenetSource.ts"),

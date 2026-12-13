@@ -13,8 +13,6 @@ export type ConnectedFriendLibrary = InferResponseType<
   200
 >["libraries"][number];
 
-export type FriendLibrariesOverview = InferResponseType<typeof friendLibrariesClient.$get, 200>;
-
 export const friendLibrariesQueryKeys = {
   all: ["friend-libraries"] as const,
   connected: ["friend-libraries", "connected"] as const,

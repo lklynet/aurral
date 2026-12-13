@@ -7,14 +7,14 @@ import type {
   LibraryTracksRow,
 } from "../../db/rows.ts";
 
-export type PeerManifestArtist = {
+type PeerManifestArtist = {
   id: number;
   mbid: string | null;
   name: string;
   sortName: string | null;
 };
 
-export type PeerManifestAlbum = {
+type PeerManifestAlbum = {
   id: number;
   artistId: number;
   mbid: string | null;
@@ -24,7 +24,7 @@ export type PeerManifestAlbum = {
   releaseDate: string | null;
 };
 
-export type PeerManifestTrack = {
+type PeerManifestTrack = {
   id: number;
   albumId: number;
   mbid: string | null;

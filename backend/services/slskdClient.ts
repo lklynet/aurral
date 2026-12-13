@@ -191,58 +191,6 @@ type SlskdSearchPoll =
   | { done: true; data: SlskdSearch | null }
   | { done: false; data: SlskdSearch; waitMs: number };
 
-export const slskdSettings = Object.freeze({
-  key: "slskd",
-  label: "slskd",
-  subtitle: "Soulseek",
-  enabledDefault: false,
-  testRequiresEnabled: false,
-  fields: Object.freeze([
-    Object.freeze({ key: "enabled", label: "Enable slskd", type: "toggle" }),
-    Object.freeze({
-      key: "url",
-      label: "Server URL",
-      type: "url",
-      required: true,
-      section: "Connection",
-      placeholder: "http://localhost:5030",
-    }),
-    Object.freeze({
-      key: "apiKey",
-      label: "API key",
-      type: "password",
-      secret: true,
-      section: "Connection",
-      hint: "Leave blank if slskd authentication is disabled.",
-    }),
-    Object.freeze({
-      key: "priority",
-      label: "Track priority",
-      type: "number",
-      min: 1,
-      max: 1000,
-      advanced: true,
-    }),
-    Object.freeze({
-      key: "albumPriority",
-      label: "Album priority",
-      type: "number",
-      min: 1,
-      max: 1000,
-      advanced: true,
-      hint: "Empty uses track priority.",
-    }),
-  ]),
-  defaults: Object.freeze({
-    enabled: false,
-    url: "",
-    apiKey: "",
-    priority: 10,
-  }),
-  validation: Object.freeze({ required: ["url"], url: ["url"] }),
-  testConnection: true,
-});
-
 let connectionCache: {
   checkedAt: number;
   result: SlskdConnectionStatus | null;

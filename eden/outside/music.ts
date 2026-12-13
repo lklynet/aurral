@@ -238,7 +238,7 @@ export function indexMusic(catalogue: Catalogue) {
 
 export type Music = ReturnType<typeof indexMusic>;
 
-export type OutsideRequest = { url: URL; method: string; body: string };
+type OutsideRequest = { url: URL; method: string; body: string };
 
 // Answers one outside service's requests with JSON. `undefined` means the stand-in
 // has no answer for that request, which the proxy reports as a 404.

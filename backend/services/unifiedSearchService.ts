@@ -46,7 +46,7 @@ type ProviderAlbum = CatalogSearchResult["albums"][number];
 type ProviderTrack = CatalogSearchResult["tracks"][number];
 type ProviderLabel = CatalogSearchResult["labels"][number];
 
-export type ArtistSearchResult = {
+type ArtistSearchResult = {
   type: "artist";
   source: "metadata" | "library";
   id: string;
@@ -60,7 +60,7 @@ export type ArtistSearchResult = {
   hasMbid: boolean;
 };
 
-export type AlbumSearchResult = {
+type AlbumSearchResult = {
   type: "album";
   source: "metadata" | "library";
   id: string | null;

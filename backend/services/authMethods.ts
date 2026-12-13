@@ -12,13 +12,6 @@ const selectHubLink = db.prepare<
   Pick<HubLinksRow, "linked_at" | "broken" | "allow_sign_in">
 >("SELECT linked_at, broken, allow_sign_in FROM hub_links WHERE user_id = ?");
 
-const selectActiveHubSignInUsers = db.prepare<[], { user_id: number }>(
-  `SELECT l.user_id
-   FROM hub_links l
-   JOIN users u ON u.id = l.user_id
-   WHERE l.linked_at IS NOT NULL AND l.broken = 0 AND l.allow_sign_in = 1 AND u.status = 'active'`,
-);
-
 function hasUsableExternalIdentity(userId: number, oidcOnly: boolean, excludeIdentityId?: number) {
   const oidcIssuer = currentOidcIssuer();
   const googleEnabled = !oidcOnly && isGoogleLoginEnabled();
@@ -84,15 +77,4 @@ export function hasUsableSignInMethod(
   if (user.hasLocalPassword && !oidcOnly) return true;
   if (hasUsableExternalIdentity(userId, oidcOnly, options.excludeIdentityId)) return true;
   return hasUsableHubSignIn(userId, oidcOnly, options.excludeHubSignIn);
-}
-
-export function countUsersRequiringHubSignIn(excludeUserId?: number): number {
-  let count = 0;
-  for (const { user_id } of selectActiveHubSignInUsers.all()) {
-    if (excludeUserId !== undefined && user_id === excludeUserId) continue;
-    if (!hasUsableSignInMethod(user_id, { excludeHubSignIn: true })) {
-      count += 1;
-    }
-  }
-  return count;
 }

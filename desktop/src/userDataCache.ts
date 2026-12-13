@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-export const GPU_CACHE_MARKER_FILE = "gpu-cache-electron-version";
+const GPU_CACHE_MARKER_FILE = "gpu-cache-electron-version";
 
 export const GPU_CACHE_DIRECTORIES = [
   "GPUCache",

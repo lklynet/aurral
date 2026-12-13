@@ -96,9 +96,9 @@ import {
   type MonitoredAcquireGuard,
 } from "./shared.ts";
 
-export type AlbumSummary = ReturnType<typeof summarizeAlbumRecord>;
-export type SkippedAlbumAdd = { status: "skipped" };
-export type FinishedAlbum = MappedLibraryAlbum & {
+type AlbumSummary = ReturnType<typeof summarizeAlbumRecord>;
+type SkippedAlbumAdd = { status: "skipped" };
+type FinishedAlbum = MappedLibraryAlbum & {
   jobIds: string[];
   requestGroupId: string | null;
   missingTrackCount: number;
@@ -148,7 +148,7 @@ const announceArtistAdded = (artistName: string, { albumOnly, user }: ArtistAddO
     );
 };
 
-export function summarizeAlbumRecord(
+function summarizeAlbumRecord(
   album: LibraryAlbumRecord,
   tracks: LibraryTrackRecord[],
   jobsForAlbum: typeof findAlbumJobs = findAlbumJobs,
@@ -639,13 +639,13 @@ const expectNotSkipped = (result: MonitoredAlbumAddResult): AlbumAddResult =>
     ? { error: "Album acquisition was unexpectedly skipped", statusCode: 500 }
     : result;
 
-export const finishAlbum = async (
+const finishAlbum = async (
   albumReference: string | number,
   options: AlbumAddOptions = {},
 ): Promise<AlbumAddResult> =>
   expectNotSkipped(await finishAlbumInternal(albumReference, options, null));
 
-export function setAlbumMonitored(album: LibraryAlbumRecord, monitored: boolean) {
+function setAlbumMonitored(album: LibraryAlbumRecord, monitored: boolean) {
   db.transaction(() => {
     setLibraryManagement({
       entityKind: "album",
@@ -672,7 +672,7 @@ function albumTrackArtistNameFor(group: NormalizedAlbum) {
     (compilation && artists.get(track.artistId)) || null;
 }
 
-export function listAlbumRelease(
+function listAlbumRelease(
   album: LibraryAlbumRecord,
   group: NormalizedAlbum,
   release: NormalizedRelease,
@@ -710,7 +710,7 @@ const isCompleteNamedRelease = (release: NormalizedRelease | null): release is N
     release.tracks.every((track) => Boolean(track.title) && Boolean(track.recordingId || track.id)),
   );
 
-export async function relistPlaceholderTracks(albumId: number, { automatic = false } = {}) {
+async function relistPlaceholderTracks(albumId: number, { automatic = false } = {}) {
   const library = libraryForAlbum(albumId);
   const album = library.albums[0];
   if (!canRelistPlaceholders(album, library.tracks, automatic)) return;

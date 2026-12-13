@@ -174,7 +174,7 @@ function soulseekFile(
   };
 }
 
-export function buildSoulseekReleaseFolders(
+function buildSoulseekReleaseFolders(
   results: SoulseekSearchItem[] | null | undefined,
   manifest: ReleaseManifest | null,
 ) {

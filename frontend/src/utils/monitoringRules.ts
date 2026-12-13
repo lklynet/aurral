@@ -53,7 +53,7 @@ const labelsFor = (
   options: { value: string; label: string }[],
 ) => options.filter((option) => values?.includes(option.value)).map((option) => option.label);
 
-export const joinWords = (words: string[]) =>
+const joinWords = (words: string[]) =>
   words.length <= 1 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);

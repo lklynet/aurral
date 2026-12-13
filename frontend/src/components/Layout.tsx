@@ -25,7 +25,7 @@ import {
   Library,
   ListMusic,
   Activity,
-  Ellipsis,
+  MoreHorizontal,
   Ticket,
   Workflow,
   Settings,
@@ -406,7 +406,7 @@ function LayoutMobileNav({
           aria-expanded={isMobileMenuOpen}
           aria-controls="mobile-navigation-menu"
         >
-          <Ellipsis aria-hidden="true" />
+          <MoreHorizontal aria-hidden="true" />
           <span>More</span>
         </button>
       </div>

@@ -32,18 +32,3 @@ export function ReleaseCoverImage({
     />
   );
 }
-
-export function TrackCoverImage({ src }: { src?: string | null }) {
-  return (
-    <ReleaseCoverImage
-      src={src}
-      alt=""
-      sizes="3rem"
-      placeholder={
-        <span className="artist-media-placeholder" aria-hidden="true">
-          <Music className="artist-icon-sm" />
-        </span>
-      }
-    />
-  );
-}

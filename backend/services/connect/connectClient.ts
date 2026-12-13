@@ -60,7 +60,7 @@ const MAX_PENDING_WS_MESSAGES = 64;
 const MAX_PENDING_WS_BYTES = 256 * 1024;
 const PING_INTERVAL_MS = 25_000;
 
-export type ConnectRuntimeState =
+type ConnectRuntimeState =
   | "off"
   | "connecting"
   | "online"

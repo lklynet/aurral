@@ -3,7 +3,7 @@ import type { PlaylistStats, PlaylistStatus } from "../../utils/playlistStats.ts
 const GENERATION_ACTIONS = new Set(["enable", "scheduled", "manual-start"]);
 const CLEANUP_ACTIONS = new Set(["disable", "delete", "reset"]);
 
-export function parseOperationQueueLabel(label: string | null | undefined) {
+function parseOperationQueueLabel(label: string | null | undefined) {
   const trimmed = String(label || "").trim();
   if (!trimmed.includes(":")) {
     return { action: trimmed, flowId: "" };

@@ -1,4 +1,4 @@
-export interface ErrorResponse {
+interface ErrorResponse {
   status?: number;
   statusText?: string;
   headers?: Record<string, string>;

@@ -279,17 +279,22 @@ export const invalidateLibraryViews = () => {
   ]);
 };
 
-export const updateLibraryArtistMbid = async (artistId: string | number, mbid: string | null) => {
-  const result = await parseResponse(
-    libraryMatchesClient.artists[":id"].mbid.$put({
-      param: { id: encodeURIComponent(artistId) },
-      json: { mbid },
-    }),
-  );
+const invalidateLibraryAfter = async <T>(request: Promise<T>): Promise<T> => {
+  const result = await request;
   clearLibraryPageCache();
   void queryClient.invalidateQueries({ queryKey: queryKeys.libraryPrefix });
   return result;
 };
+
+export const updateLibraryArtistMbid = (artistId: string | number, mbid: string | null) =>
+  invalidateLibraryAfter(
+    parseResponse(
+      libraryMatchesClient.artists[":id"].mbid.$put({
+        param: { id: encodeURIComponent(artistId) },
+        json: { mbid },
+      }),
+    ),
+  );
 
 export const fetchLibraryArtistMatches = (
   artistId: string | number,
@@ -315,20 +320,15 @@ export const fetchLibraryAlbumMatches = (
     ),
   );
 
-export const updateLibraryAlbumReleaseGroup = async (
-  albumId: string | number,
-  mbid: string | null,
-) => {
-  const result = await parseResponse(
-    libraryMatchesClient.albums[":id"]["release-group"].$put({
-      param: { id: encodeURIComponent(albumId) },
-      json: { mbid },
-    }),
+export const updateLibraryAlbumReleaseGroup = (albumId: string | number, mbid: string | null) =>
+  invalidateLibraryAfter(
+    parseResponse(
+      libraryMatchesClient.albums[":id"]["release-group"].$put({
+        param: { id: encodeURIComponent(albumId) },
+        json: { mbid },
+      }),
+    ),
   );
-  clearLibraryPageCache();
-  void queryClient.invalidateQueries({ queryKey: queryKeys.libraryPrefix });
-  return result;
-};
 
 export const fetchLibraryTrackMatches = (trackId: string | number, { signal }: SignalOptions) =>
   parseResponse(
@@ -338,17 +338,15 @@ export const fetchLibraryTrackMatches = (trackId: string | number, { signal }: S
     ),
   );
 
-export const updateLibraryTrackRecording = async (trackId: string | number, mbid: string) => {
-  const result = await parseResponse(
-    libraryMatchesClient.tracks[":id"].recording.$put({
-      param: { id: encodeURIComponent(trackId) },
-      json: { mbid },
-    }),
+export const updateLibraryTrackRecording = (trackId: string | number, mbid: string) =>
+  invalidateLibraryAfter(
+    parseResponse(
+      libraryMatchesClient.tracks[":id"].recording.$put({
+        param: { id: encodeURIComponent(trackId) },
+        json: { mbid },
+      }),
+    ),
   );
-  clearLibraryPageCache();
-  void queryClient.invalidateQueries({ queryKey: queryKeys.libraryPrefix });
-  return result;
-};
 
 export const getLibraryCustomArtworkUrl = (
   kind: "album" | "track",

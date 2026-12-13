@@ -15,7 +15,7 @@ export const IMPORT_PROVIDER_LABELS = {
 
 export type NativeImportProvider = keyof typeof IMPORT_PROVIDER_LABELS;
 
-export const PLUGIN_IMPORT_PREFIX = "plugin:";
+const PLUGIN_IMPORT_PREFIX = "plugin:";
 
 export const isNativeImportProvider = (provider: unknown): provider is NativeImportProvider =>
   typeof provider === "string" && isOwnKey(IMPORT_PROVIDER_LABELS, provider);

@@ -4,7 +4,7 @@ import path from "node:path";
 import { isRecord } from "../../lib/isRecord.ts";
 
 const WAYLAND_COLOR_MANAGER_FEATURE = "WaylandWpColorManagerV1";
-export const LINUX_SCALE_FACTOR_FILE = "linux-device-scale-factor";
+const LINUX_SCALE_FACTOR_FILE = "linux-device-scale-factor";
 
 // Hyprland 0.48.0–0.50.1 rejects advertised set_primaries (hyprwm/Hyprland#9444).
 const AFFECTED_HYPRLAND_RELEASE_COMMITS: ReadonlyMap<string, string> = new Map([

@@ -1,7 +1,7 @@
 const MIN_SHELF_ITEMS = 3;
 const SHELF_ITEMS = 8;
 
-export type FeedGroup<T> = { label: string; items: T[] };
+type FeedGroup<T> = { label: string; items: T[] };
 
 export function splitFeed<T>(items: readonly T[], groupOf: (item: T) => string) {
   const [lead, ...rest] = items;

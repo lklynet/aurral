@@ -45,7 +45,7 @@ export const incomingShareSchema = v.object({
   acceptedAt: v.nullable(v.number()),
 });
 
-export const hubFriendLibrariesSchema = v.object({
+const hubFriendLibrariesSchema = v.object({
   outgoing: v.array(outgoingShareSchema),
   incoming: v.array(incomingShareSchema),
   connectActive: v.boolean(),

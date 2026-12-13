@@ -1,4 +1,4 @@
-export const DATE_TIME_FORMATS: readonly string[] = ["browser", "day-first", "year-first"];
+const DATE_TIME_FORMATS: readonly string[] = ["browser", "day-first", "year-first"];
 
 let currentFormat = "browser";
 

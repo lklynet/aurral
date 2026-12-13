@@ -3,7 +3,7 @@ import { normalizePreviewTrack, normalizeStreamQueueTrack } from "../../utils/au
 import type { ArtistPreviewTrack } from "./hooks/usePreviewPlayer.ts";
 import type { OwnedTrack } from "./hooks/useArtistDetails.ts";
 
-export type PopularQueueTrack = ReturnType<typeof normalizeStreamQueueTrack>;
+type PopularQueueTrack = ReturnType<typeof normalizeStreamQueueTrack>;
 
 export type ResolvedPopularTrack = {
   id: string;

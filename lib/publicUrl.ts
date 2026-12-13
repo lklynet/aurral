@@ -95,8 +95,3 @@ export async function resolvePublicUrl(value: string) {
   const pinned: [typeof first, ...(typeof first)[]] = [first, ...rest];
   return { url: value, addresses: pinned };
 }
-
-export const assertPublicUrl = async (value: string) => {
-  await resolvePublicUrl(value);
-  return value;
-};

@@ -18,11 +18,10 @@ import {
   type RefObject,
 } from "react";
 import { defaultRangeExtractor, measureElement, useVirtualizer } from "@tanstack/react-virtual";
-import { AlertTriangle, ArrowDown, ArrowUp, Clock, Flame, GripVertical } from "./icons";
+import { AlertTriangle, ArrowDown, ArrowUp, Clock, Flame, GripVertical, SoundWave } from "./icons";
 import type { FavoriteControl } from "./FavoriteButton";
 import type { SortableTrackRowComponent, TrackRowDrag } from "./SortableTrackList.tsx";
 import { DotLoader } from "./DotLoader";
-import PreviewChip from "./PreviewChip";
 import {
   playbackAction,
   trackPlayback,
@@ -51,6 +50,21 @@ const SORTABLE_HEADINGS = {
   album: "album",
   year: "year",
 } as const;
+
+function PreviewChip({
+  waveform = false,
+  unavailable = false,
+}: {
+  waveform?: boolean;
+  unavailable?: boolean;
+}) {
+  return (
+    <span className="preview-chip">
+      {waveform && !unavailable ? <SoundWave aria-hidden="true" /> : null}
+      {unavailable ? "No preview" : "Preview"}
+    </span>
+  );
+}
 
 const ROW_SIZE_ESTIMATE = 56;
 const SECTION_SIZE_ESTIMATE = 46;
@@ -139,7 +153,7 @@ function resolvePlayingIndicatorState(row: Pick<TrackListRow, "loading" | "playi
   return row.playing ? "playing" : "paused";
 }
 
-export function PlayingIndicator({ row }: { row: Pick<TrackListRow, "loading" | "playing"> }) {
+function PlayingIndicator({ row }: { row: Pick<TrackListRow, "loading" | "playing"> }) {
   const state = resolvePlayingIndicatorState(row);
   return (
     <span className={`track-playing-indicator is-${state}`} aria-hidden="true">

@@ -306,8 +306,7 @@ const selectMissingCandidatesStmt = db.prepare<[], WantedRow>(`
   )
   ORDER BY created_at DESC, sort_rowid DESC
 `);
-const selectCutoffCandidatesStmt = db.prepare<[string, string], WantedRow>(
-  `SELECT ${wantedColumns} FROM ${JOBS_TABLE} INDEXED BY idx_download_jobs_done_quality
+const CUTOFF_CANDIDATE_WHERE = `
    WHERE status = 'done'
      AND upgrade_for_job_id IS NULL
      AND final_path IS NOT NULL
@@ -319,7 +318,10 @@ const selectCutoffCandidatesStmt = db.prepare<[string, string], WantedRow>(
          AND preferred.final_path = ${JOBS_TABLE}.final_path
          AND preferred.quality_tier IN (SELECT value FROM json_each(?))
          AND COALESCE(preferred.quality_checked_at, 0) >= COALESCE(${JOBS_TABLE}.quality_checked_at, 0)
-     )
+     )`;
+const selectCutoffCandidatesStmt = db.prepare<[string, string], WantedRow>(
+  `SELECT ${wantedColumns} FROM ${JOBS_TABLE} INDEXED BY idx_download_jobs_done_quality
+   ${CUTOFF_CANDIDATE_WHERE}
    ORDER BY created_at DESC, rowid DESC`,
 );
 const selectCutoffCandidatesInRootStmt = db.prepare<
@@ -327,18 +329,7 @@ const selectCutoffCandidatesInRootStmt = db.prepare<
   WantedRow
 >(
   `SELECT ${wantedColumns} FROM ${JOBS_TABLE} INDEXED BY idx_download_jobs_done_quality
-   WHERE status = 'done'
-     AND upgrade_for_job_id IS NULL
-     AND final_path IS NOT NULL
-     AND (quality_tier IS NULL OR quality_tier NOT IN (SELECT value FROM json_each(?)))
-     AND NOT EXISTS (
-       SELECT 1 FROM ${JOBS_TABLE} AS preferred
-       WHERE preferred.status = 'done'
-         AND preferred.upgrade_for_job_id IS NULL
-         AND preferred.final_path = ${JOBS_TABLE}.final_path
-         AND preferred.quality_tier IN (SELECT value FROM json_each(?))
-         AND COALESCE(preferred.quality_checked_at, 0) >= COALESCE(${JOBS_TABLE}.quality_checked_at, 0)
-     )
+   ${CUTOFF_CANDIDATE_WHERE}
      AND (
        final_path = ?
        OR substr(final_path, 1, length(?)) = ?
@@ -576,6 +567,8 @@ const storedCause = (row: DownloadJobsRow): JobCause | null => {
 };
 
 const requireRowId = (id: string | null) => id ?? "";
+const errorText = (error: string | Error | null) =>
+  typeof error === "string" ? error : (error && error.message) || null;
 
 function rowToSummary(row: SummaryRow) {
   const summary = {
@@ -648,11 +641,9 @@ function rowWorkflowFields(row: DownloadJobsRow) {
     quickSearchedSources: parseStringListJson(row.quick_searched_sources),
     heldForReview: parseHeldForReview(row.held_for_review),
     albumGrabFailures: Number(row.album_grab_failures) || 0,
-    status: row.status,
     startedAt: row.started_at,
     completedAt: row.completed_at,
     stagingPath: row.staging_path,
-    finalPath: row.final_path,
     externalPath: row.external_path || null,
     reusedLibraryFile: row.reused_library_file === 1,
     startedByPlaylist: row.started_by_playlist || null,
@@ -2230,10 +2221,6 @@ export class DownloadTracker {
     return this.getNextPendingMatching(() => true, ownerTurns);
   }
 
-  _shouldSkipForWorker(job: DownloadJob | undefined) {
-    return job?.status === "pending" && this.isSlskdDispatched(job.id);
-  }
-
   _firstReady(rows: IterableIterator<DownloadJobsRow>, accepts: (job: DownloadJob) => boolean) {
     for (const row of rows) {
       if (
@@ -2318,7 +2305,7 @@ export class DownloadTracker {
     job.finalPath = null;
     job.reusedLibraryFile = false;
     job.retryCycle = asRetryCycle;
-    job.error = typeof error === "string" ? error : (error && error.message) || null;
+    job.error = errorText(error);
     if (options.cause) job.cause = options.cause;
     db.transaction(() => {
       this._store(job);
@@ -2339,7 +2326,7 @@ export class DownloadTracker {
     const keepRetryTier = options.keepRetryTier === true;
     const moveToRetryTier = keepRetryTier && job.retryCycle === true;
     job.retryCycle = moveToRetryTier;
-    job.error = typeof error === "string" ? error : (error && error.message) || null;
+    job.error = errorText(error);
     db.transaction(() => {
       this._store(job);
       pushPendingToBackStmt.run(moveToRetryTier ? 1 : 0, id);
@@ -2485,30 +2472,31 @@ export class DownloadTracker {
     return true;
   }
 
-  setFailed(id: string, error: string | Error | null) {
+  _finishWithError(
+    id: string,
+    status: "failed" | "blocked",
+    error: string | Error | null,
+    stagingPath: string | null = null,
+  ) {
     const job = this.getJob(id);
     if (!job || this._isCancelledAlbumJob(job)) return false;
     this.clearSlskdPipelineState(id, { clearDownloadMetadata: false });
-    job.status = "failed";
+    job.status = status;
     job.retryCycle = false;
     job.completedAt = Date.now();
-    this._setAlbumGrabFailures(job, 0);
-    job.error = typeof error === "string" ? error : (error && error.message) || null;
+    if (status === "failed") this._setAlbumGrabFailures(job, 0);
+    job.error = errorText(error);
+    if (stagingPath) job.stagingPath = stagingPath;
     this._update(job);
     return true;
   }
 
+  setFailed(id: string, error: string | Error | null) {
+    return this._finishWithError(id, "failed", error);
+  }
+
   setBlocked(id: string, error: string | Error | null, stagingPath: string | null = null) {
-    const job = this.getJob(id);
-    if (!job || this._isCancelledAlbumJob(job)) return false;
-    this.clearSlskdPipelineState(id, { clearDownloadMetadata: false });
-    job.status = "blocked";
-    job.retryCycle = false;
-    job.completedAt = Date.now();
-    job.error = typeof error === "string" ? error : (error && error.message) || null;
-    if (stagingPath) job.stagingPath = stagingPath;
-    this._update(job);
-    return true;
+    return this._finishWithError(id, "blocked", error, stagingPath);
   }
 
   recordDeniedSource(

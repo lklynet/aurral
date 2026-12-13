@@ -239,8 +239,6 @@ function takeCalls(metadata: { take(): number }, listenbrainz: { take(): Record<
   return calls;
 }
 
-export type PerfApp = Awaited<ReturnType<typeof startPerfApp>>;
-
 export async function startPerfApp({ artists }: { artists: number }) {
   const restoreClock = pinPerfClock();
   try {
