@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
+import { useHasPluginAlbumGroups } from "../../hooks/usePluginActions.ts";
+import { queryKeys } from "../../queryClient.ts";
 import { pluginsClient } from "../../utils/api/clients/plugins.ts";
 import { getBrowserStorage } from "../../utils/browserCapabilities.ts";
 import { formatDuration } from "../library/libraryShared.tsx";
@@ -9,13 +11,19 @@ const getAlbumGroups = pluginsClient["album-groups"][":albumId"].$get;
 type AlbumGroup = InferResponseType<typeof getAlbumGroups, 200>["groups"][number];
 
 const VIEW_KEY = "aurral.album-groups-view";
+const ALBUM_GROUPS_STALE_MS = 5 * 60_000;
 type AlbumGroupsView = "groups" | "tracks";
 
-export function useAlbumGroups(album: { id: string | number } | null) {
+export function useAlbumGroups(
+  album: { id: string | number } | null,
+  entries: { libraryTrack: { id: string | number } | null }[],
+) {
   const albumId = album?.id;
+  const hasAlbumGroups = useHasPluginAlbumGroups();
   const { data } = useQuery({
-    queryKey: ["plugin-album-groups", albumId],
-    enabled: Boolean(albumId),
+    queryKey: queryKeys.pluginAlbumGroups(albumId),
+    enabled: Boolean(albumId) && hasAlbumGroups,
+    staleTime: ALBUM_GROUPS_STALE_MS,
     retry: false,
     queryFn: ({ signal }) =>
       parseResponse(getAlbumGroups({ param: { albumId: String(albumId) } }, { init: { signal } })),
@@ -27,9 +35,16 @@ export function useAlbumGroups(album: { id: string | number } | null) {
     setView(next);
     getBrowserStorage("local")?.setItem(VIEW_KEY, next);
   };
-  const tab = data?.tab ?? null;
+  const rawGroups = data?.groups ?? [];
+  const entryIds = new Set(
+    entries.flatMap((entry) => (entry.libraryTrack ? [String(entry.libraryTrack.id)] : [])),
+  );
+  const hasMatches = rawGroups.some((group) =>
+    group.tracks.some((track) => entryIds.has(String(track.trackId))),
+  );
+  const tab = hasMatches ? (data?.tab ?? null) : null;
   return {
-    groups: tab && view === "groups" ? (data?.groups ?? []) : [],
+    groups: tab && view === "groups" ? rawGroups : [],
     tabs: tab ? { tab, view, choose } : null,
   };
 }

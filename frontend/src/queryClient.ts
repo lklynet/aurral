@@ -293,6 +293,7 @@ export const queryKeys = {
   pluginDevKeys: ["settings", "plugins", "dev-keys"],
   pluginImportLists: ["plugins", "import-lists"],
   pluginActions: (userId: MaybeId): QueryKey => ["plugins", "actions", userId || null],
+  pluginAlbumGroups: (albumId: MaybeId): QueryKey => ["plugins", "album-groups", albumId || null],
   apiKey: ["auth", "api-key"],
   myApiKey: (userId: MaybeId): QueryKey => ["users", "me", "api-key", userId || null],
   myBlend: (userId: MaybeId): QueryKey => ["users", "me", "blend", userId || null],

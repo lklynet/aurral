@@ -58,16 +58,24 @@ export async function runPluginAction(
 export type PluginLinks = Extract<InferResponseType<typeof runAction, 200>, { links: unknown }>;
 export const PluginLinksContext = createContext<((result: PluginLinks) => void) | null>(null);
 
-export function usePluginActions() {
-  const showLinks = use(PluginLinksContext);
+function usePluginActionsQuery() {
   const { user } = useAuth();
-  const { showSuccess, showError } = useToast();
-  const actions = useQuery({
+  return useQuery({
     queryKey: queryKeys.pluginActions(user?.id),
     queryFn: ({ signal }) => parseResponse(pluginsClient.actions.$get({}, { init: { signal } })),
     enabled: Boolean(user),
     staleTime: ACTIONS_STALE_MS,
   });
+}
+
+export function useHasPluginAlbumGroups() {
+  return Boolean(usePluginActionsQuery().data?.albumGroups);
+}
+
+export function usePluginActions() {
+  const showLinks = use(PluginLinksContext);
+  const { showSuccess, showError } = useToast();
+  const actions = usePluginActionsQuery();
   return (target: ActionTarget, json: ActionTargetInput): LibraryMenuItem[] => {
     const items: LibraryMenuItem[] = (actions.data?.actions ?? [])
       .filter((action) => action.target === target)
