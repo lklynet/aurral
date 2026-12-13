@@ -69,10 +69,7 @@ export const playlistShelfQueryOptions = (
   scope: ShelfScope = "all",
   category?: string,
 ) => {
-  if (category === "for-you") {
-    scope = "featured";
-    category = undefined;
-  }
+  if (category === "for-you") scope = "featured";
   return queryOptions({
     queryKey: queryKeys.playlistShelf(userId, scope, category),
     queryFn: ({ signal }) =>

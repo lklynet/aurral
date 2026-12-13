@@ -206,11 +206,14 @@ function AppContent() {
       if (message.type !== "discovery_update") return;
       if (message.phase === "playlists_completed") {
         void queryClient.invalidateQueries({ queryKey: queryKeys.madeForYou(user?.id) });
-      } else if (message.phase === "personalized") {
-        void queryClient.invalidateQueries({
-          queryKey: queryKeys.discovery(user?.id),
-          refetchType: "none",
-        });
+      } else if (message.phase === "personalized" || message.phase === "completed") {
+        for (const queryKey of [
+          queryKeys.discovery(user?.id),
+          queryKeys.playlistShelf(user?.id),
+          queryKeys.communityPlaylists(user?.id),
+        ]) {
+          void queryClient.invalidateQueries({ queryKey, refetchType: "none" });
+        }
       }
     },
     { enabled: isAuthenticated },
