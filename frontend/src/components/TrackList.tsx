@@ -73,7 +73,7 @@ type TrackCoverField = TrackLinkField & { src?: string | null; playLabel?: strin
 
 export type TrackListRow = TrackPlayback & {
   key: string | number;
-  section?: string | null;
+  section?: ReactNode;
   title: string;
   number: ReactNode;
   year?: string | null;

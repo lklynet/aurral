@@ -8,6 +8,7 @@ import { getLibraryTrackSample } from "../libraryQueryService.ts";
 import { logger } from "../logger.ts";
 import { queryLogs } from "../logs.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
+import { albumGroupsResult } from "./pluginAlbumGroups.ts";
 import { albumTarget, artistTarget, playlistSnapshot, tracksTarget } from "./pluginContext.ts";
 import {
   albumDownloadResult,
@@ -121,7 +122,7 @@ export const PLUGIN_MCP_TOOLS: { name: ToolName; description: string; inputSchem
   {
     name: "test_plugin",
     description:
-      "Calls one exported function, such as actions.send, events.track.played, downloadSource.search, importList.fetch, radio, scheduled, or test. Aurral adds settings, libraryFolder, dataFolder, api when the manifest asks for it, and a directory for downloads. Works while the plugin is off. Returns the answer, or the error Aurral would show, plus the plugin's log lines.",
+      "Calls one exported function, such as actions.send, events.track.played, downloadSource.search, importList.fetch, radio, albumGroups, scheduled, or test. Aurral adds settings, libraryFolder, dataFolder, api when the manifest asks for it, and a directory for downloads. Works while the plugin is off. Returns the answer, or the error Aurral would show, plus the plugin's log lines.",
     inputSchema: objectSchema(
       {
         id: { type: "string" },
@@ -163,6 +164,7 @@ const answerSchema = (call: string) => {
   if (call === "downloadSource.listFiles") return fileResults;
   if (call === "importList.fetch") return playlistResult;
   if (call === "radio") return radioResult;
+  if (call === "albumGroups") return albumGroupsResult;
   return v.unknown();
 };
 

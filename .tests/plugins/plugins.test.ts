@@ -838,10 +838,74 @@ function libraryTracks(artistName: string, count: number) {
       source: "aurral",
       path: `/music/${artistName}/${index}.flac`,
       format: "flac",
+      durationMs: 60_000,
     });
     return track.id;
   });
 }
+
+const albumOf = (trackId: number) =>
+  db
+    .prepare<[number], { albumId: number }>(
+      "SELECT album_id AS albumId FROM library_media_files WHERE track_id = ?",
+    )
+    .get(trackId)?.albumId;
+const albumGroupsFor = (albumId: number | undefined) =>
+  routes(owner).request(`/plugins/album-groups/${albumId}`);
+
+test("an album groups plugin gets the user and album, and its groups reach the page", async () => {
+  const [first, second] = libraryTracks("Portishead", 2);
+  const groups = [
+    {
+      label: "Above",
+      title: "Opening",
+      detail: "Below",
+      tracks: [
+        { trackId: first },
+        { trackId: second, title: "Part two", number: " II ", artist: " Orchestra " },
+      ],
+    },
+  ];
+  await install(
+    "groups",
+    { albumGroups: true },
+    `export default { albumGroups: ({ user, album }) =>
+      user.id === ${owner.id} && album.tracks.length === 2 ? { tab: " By work ", groups: ${JSON.stringify(groups)} } : null };`,
+  );
+  await turnOn("groups");
+
+  const response = await albumGroupsFor(albumOf(first!));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    tab: "By work",
+    groups: [
+      {
+        ...groups[0],
+        tracks: [
+          { trackId: first },
+          { trackId: second, title: "Part two", number: "II", artist: "Orchestra" },
+        ],
+      },
+    ],
+  });
+});
+
+test("an album shows no groups when no plugin groups it, and an error when the plugin fails", async () => {
+  const [track] = libraryTracks("Portishead", 2);
+  const albumId = albumOf(track!);
+  await install(
+    "groups",
+    { albumGroups: true },
+    `export default { albumGroups() { throw new Error("down") } };`,
+  );
+
+  assert.deepEqual(await (await albumGroupsFor(albumId)).json(), { tab: null, groups: [] });
+  await turnOn("groups");
+  assert.equal((await albumGroupsFor(albumId)).status, 502);
+  assert.equal((await albumGroupsFor(999_999)).status, 404);
+  await turnOn("groups", { capabilities: { albumGroups: false } });
+  assert.deepEqual(await (await albumGroupsFor(albumId)).json(), { tab: null, groups: [] });
+});
 
 const radioReturning = (body: string) => `export default { radio: (input) => ${body} };`;
 const radioFor = (trackId: number, extra: { exclude?: string[]; limit?: number } = {}) =>

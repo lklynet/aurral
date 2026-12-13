@@ -37,6 +37,7 @@ Aurral calls one function with one object and waits for its answer.
   "downloadSource": null,
   "importList": null,
   "radio": false,
+  "albumGroups": false,
   "schedule": null,
   "apiAccess": false
 }
@@ -59,6 +60,7 @@ Aurral calls one function with one object and waits for its answer.
 | `downloadSource` | `{}` for a track source. Add `"albums": true` to download albums, `"tracks": false` for an album-only source, `"files": true` to download one track from an album, `"upgrades": true` to supply quality upgrades, and `"input"` to ask for text in Manual Search. See [Download sources](#download-sources). |
 | `importList`     | `{ "label": "Bandcamp", "hosts": ["bandcamp.com"] }` to import playlists from links on those hosts. See [Import lists](#import-lists).                                                                                                                                                                       |
 | `radio`          | `true` to pick the tracks for a song's radio. See [Song radio](#song-radio).                                                                                                                                                                                                                                 |
+| `albumGroups`    | `true` to group an album's tracks under headings. See [Album groups](#album-groups).                                                                                                                                                                                                                         |
 | `schedule`       | `"15m"`, `"1h"`, `"6h"`, or `"24h"` to run `scheduled` that often. See [Schedules](#schedules).                                                                                                                                                                                                              |
 | `apiAccess`      | `true` to get a key to Aurral's API. See [Aurral's API](#aurrals-api).                                                                                                                                                                                                                                       |
 
@@ -95,7 +97,7 @@ export default {
 };
 ```
 
-Each manifest entry needs its function: `test`, `actions.<id>`, `events["<event>"]`, `downloadSource.search` and the rest, `importList.fetch`, `radio`, or `scheduled`. A missing function counts as broken.
+Each manifest entry needs its function: `test`, `actions.<id>`, `events["<event>"]`, `downloadSource.search` and the rest, `importList.fetch`, `radio`, `albumGroups`, or `scheduled`. A missing function counts as broken.
 
 ## Test
 
@@ -274,6 +276,37 @@ Add `"sync": false` when a link's playlist never changes, such as a playlist the
 Set `"radio": true` and export `radio`. When someone starts radio from a single Library song, Aurral calls `radio({ user, seed, count })`. `user` is as in actions, `seed.trackId` is the song's Library track `id`, and `count` is how many tracks Aurral wants. Return `{ trackIds }` with Library track ids in play order, up to 500, or `null` to leave the radio to Aurral. When more than one radio plugin is on, Aurral asks only the first by id.
 
 Aurral keeps your order and drops repeats, the seed song, songs already in the queue, songs it can't play, and artists the user blocked. It plays its own radio instead when fewer than half of `count` are left, when `radio` throws, or when there's no answer within 2.5 seconds. A call that takes longer than 10 seconds counts as broken. Album and artist radio don't call plugins.
+
+## Album groups
+
+Set `"albumGroups": true` and export `albumGroups`. When someone opens a Library album, Aurral calls `albumGroups({ user, album })`. `user` is as in actions and `album` as in album actions, with its tracks in disc and track order. Return `{ tab, groups }`, or `null` to leave the album as it is:
+
+```js
+{
+  tab: "By work",
+  groups: [
+    {
+      label: "Johannes Brahms",
+      title: "Symphony No. 4 in E minor, Op. 98",
+      tracks: [
+        {
+          trackId: 101,
+          number: "I",
+          title: "Allegro non troppo",
+          artist: "Berliner Philharmoniker · Herbert von Karajan",
+        },
+        { trackId: 102, number: "II", title: "Andante moderato" },
+      ],
+    },
+  ],
+}
+```
+
+The album page gets two tabs: `tab`, up to 30 characters, and **By track**, the album as it is. People switch between them, and Aurral remembers the choice. Each group's `title` shows as a heading over its tracks, with `label` above it, `detail` below it, and the group's total length beside it. Everything but `title` and `tracks` is optional. Tracks stay in album order, so playback follows the list: a heading shows where a group starts, and **Other tracks** where tracks in no group follow one. Playing and menus work as on any album.
+
+A track's `title` replaces its name under the heading, and its `artist` replaces the artist line below the name. Its `number`, up to 12 characters, replaces its track number. Leave either out to keep the track's own, give text such as `"II"` to change it, or give `""` to remove it. These change only the album list: the player, the queue and scrobbles keep the track's own tags.
+
+The page shows the plain track list first and doesn't wait. When more than one plugin groups albums, Aurral asks only the first by id. A call that takes longer than 5 seconds counts as broken, and the album keeps its plain list.
 
 ## Install and update
 
