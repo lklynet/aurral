@@ -26,6 +26,8 @@ import { DotLoader } from "../../components/DotLoader";
 import { FriendSourceDot } from "../../components/FriendSourceDot";
 import TooltipButton from "../../components/TooltipButton";
 import type { TrackListRow } from "../../components/TrackList";
+import type { MusicMenu } from "../../components/MusicItemMenu";
+import { trackCountLabel } from "../../utils/playlistTrackChanges.ts";
 import { useAuth } from "../../contexts/AuthContext";
 import { useAudioQueue } from "../../contexts/audioQueueContext";
 import type { LibraryQueueSpec } from "../../utils/audioQueue";
@@ -1522,6 +1524,36 @@ export function useLibraryActions({
     };
   };
 
+  const trackSelectionMenu =
+    (tracks: readonly LibraryPageTrack[]) =>
+    (keys: TrackListRow["key"][]): MusicMenu | null => {
+      const byKey = new Map(tracks.map((track) => [String(track.id), track]));
+      const picked = keys.flatMap((key) => {
+        const track = byKey.get(String(key));
+        return track && firstAvailableFile(track) ? [track] : [];
+      });
+      const [first] = picked;
+      if (!first) return null;
+      return {
+        items: groupMenuItems(
+          getQueueItems(
+            picked.map((track) => buildPlayableTrack(track)),
+            { source: LIBRARY_SOURCE },
+          ),
+          [
+            collectionAddToPlaylistItem({
+              key: "selection",
+              label: trackCountLabel(picked.length),
+              defaultName: getDefaultTrackPlaylistName(first),
+              load: async () => ({ tracks: picked, lookup: null }),
+            }),
+          ],
+          pluginMenuItems("track", { trackIds: picked.map((track) => track.id) }),
+        ),
+        onMenuOpen: loadStaticPlaylists,
+      };
+    };
+
   const albumAddToPlaylistItem = (album: LibraryAlbum, load: () => Promise<LibraryCollection>) =>
     collectionAddToPlaylistItem({
       key: "album:" + album.id,
@@ -2264,6 +2296,7 @@ export function useLibraryActions({
     artistMonitoringMenuItem,
     collectionQueueItems,
     collectionAddToPlaylistItem,
+    trackSelectionMenu,
     albumAddToPlaylistItem,
     discoverArtistState,
     buildLibraryTrackRow,

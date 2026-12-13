@@ -135,7 +135,7 @@ Background actions only show the message.
 
 **artist**: `id`, `name`, `mbid`, and `albums`, each with `id`, `title`, `mbid`, and `year`.
 
-**tracks**: each has `id`, `path` (or `null` when there's no file), `title`, `artist`, `album`, `durationMs`, `mbid`, `trackNumber`, and `discNumber`. Unknown values are `null`.
+**tracks**: each has `id`, `path` (or `null` when there's no file), `title`, `artist`, `album`, `durationMs`, `mbid`, `trackNumber`, and `discNumber`. Unknown values are `null`. A track's own menu sends that one track. When someone selects several tracks, the menu for the selection sends every selected Library track, up to 500.
 
 ### Text from the person
 

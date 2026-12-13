@@ -1616,6 +1616,7 @@ function LibraryPage() {
           rows={tracks.map((track, index) =>
             actions.buildLibraryTrackRow(track, index, tracks, libraryQueue),
           )}
+          selectionMenu={actions.trackSelectionMenu(tracks)}
         />
       </Suspense>
     );

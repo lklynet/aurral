@@ -144,6 +144,7 @@ export function useLibraryArtist(artistId: string) {
           label={mostPlayed ? `${name} most played` : `${name} tracks`}
           variant="compact"
           highlightKey={searchParams.get("track")}
+          selectionMenu={actions.trackSelectionMenu(visible)}
           rows={visible.map((track, index) => {
             const row = actions.buildLibraryTrackRow(track, index, visible);
             return { ...row, ...playback?.track(track.id), subtitle: row.album?.label };

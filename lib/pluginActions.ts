@@ -1,0 +1,1 @@
+export const PLUGIN_ACTION_MAX_TRACKS = 500;

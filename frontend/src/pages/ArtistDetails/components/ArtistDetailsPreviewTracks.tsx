@@ -1,7 +1,7 @@
 import { type ReactNode, useMemo, useState } from "react";
 import { DotLoader } from "../../../components/DotLoader";
 import { TrackList } from "../../../components/TrackList";
-import { useSongMenu } from "../../../components/TrackActions";
+import { useSongMenu, useSongSelectionMenu } from "../../../components/TrackActions";
 import { formatDuration } from "../../library/libraryShared";
 import { resolveAuthenticatedApiAssetUrl } from "../../../utils/api/core.ts";
 import { ownedSong, type ResolvedPopularTrack } from "../popularTracks.ts";
@@ -58,11 +58,18 @@ function SongList({
 }) {
   const { mbid, artistName, playingPreviewId, isArtistPlaybackActive, handlePreviewPlay } = props;
   const songMenu = useSongMenu();
+  const selectSongs = useSongSelectionMenu();
   if (!mbid) return null;
-  const rows = tracks.map((entry, index) => {
+  const source = { type: "artist-all", id: mbid, label: artistName };
+  const picks = tracks.map((entry) => ({
+    key: entry.id,
+    entry,
+    song: popularSong(entry, artistName, mbid),
+    queueTrack: entry.queueTrack,
+  }));
+  const rows = picks.map(({ entry, song }, index) => {
     const { track, id, owned, queueTrack, previewOnly } = entry;
     const active = !!queueTrack && String(playingPreviewId) === String(queueTrack.id);
-    const song = popularSong(entry, artistName, mbid);
     return {
       key: id,
       number: index + 1,
@@ -79,11 +86,18 @@ function SongList({
       onPlay: queueTrack ? () => handlePreviewPlay(entry) : null,
       ...(owned && props.local?.playback?.track(owned.libraryTrackId)),
       libraryTrackId: song.libraryTrackId,
-      menu: songMenu(song, queueTrack, { type: "artist-all", id: mbid, label: artistName }),
+      menu: songMenu(song, queueTrack, source),
     };
   });
 
-  return <TrackList rows={rows} variant="compact" label={label} />;
+  return (
+    <TrackList
+      rows={rows}
+      variant="compact"
+      label={label}
+      selectionMenu={selectSongs(picks, source)}
+    />
+  );
 }
 
 function libraryLink(id: string | null | undefined, count: number, visible: number) {

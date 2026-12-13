@@ -6,7 +6,7 @@ import { AlertCircle, RefreshCw } from "../../components/icons";
 import RouteLink from "../../components/RouteLink";
 import { SkeletonStatus, SkeletonTrackList } from "../../components/Skeletons";
 import { TrackList } from "../../components/TrackList";
-import { songLinks, useSongMenu } from "../../components/TrackActions";
+import { songLinks, useSongMenu, useSongSelectionMenu } from "../../components/TrackActions";
 import { formatDuration } from "../library/libraryShared";
 import { useAudioQueue } from "../../contexts/audioQueueContext";
 import { useToast } from "../../contexts/ToastContext";
@@ -90,6 +90,7 @@ export function PlaylistRecommendedSection({
   const [addedKeys, setAddedKeys] = useState<Set<string>>(() => new Set());
   const [addingKey, setAddingKey] = useState<string | null>(null);
   const songMenu = useSongMenu([playlist.id]);
+  const selectSongs = useSongSelectionMenu([playlist.id]);
   const { showSuccess, showError } = useToast();
   const { currentTrack, isPlaying, playTrack, togglePlayPause } = useAudioQueue();
 
@@ -286,7 +287,21 @@ export function PlaylistRecommendedSection({
           </button>
         </div>
       )}
-      {status === "success" && <TrackList rows={rows} label="Recommended" variant="compact" />}
+      {status === "success" && (
+        <TrackList
+          rows={rows}
+          label="Recommended"
+          variant="compact"
+          selectionMenu={selectSongs(
+            visibleTracks.map((track) => ({
+              key: track.id,
+              song: track,
+              queueTrack: track.streamUrl ? toQueueInput(track) : null,
+            })),
+            playbackSource,
+          )}
+        />
+      )}
     </section>
   );
 }
