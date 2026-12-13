@@ -2967,15 +2967,15 @@ textarea:disabled {
 }
 
 .app-toast-container {
+  --toast-top: calc(var(--aurral-space-outer) + 3.25rem);
   position: fixed;
-  top: calc(var(--aurral-space-outer) + 3.25rem);
+  top: calc(var(--safe-top) + max(var(--toast-top), env(titlebar-area-height, 0px) + 1rem));
   right: calc(var(--safe-right) + 1rem);
   z-index: var(--aurral-z-toast);
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   pointer-events: none;
-  padding-top: var(--safe-top);
 }
 
 .app-toast-stack {
@@ -3176,9 +3176,7 @@ textarea:disabled {
 
 @media (max-width: 767px) {
   .app-toast-container {
-    top: calc(var(--safe-top) + 4.25rem);
-    right: calc(1rem + var(--safe-right));
-    padding-top: 0;
+    --toast-top: 4.25rem;
   }
 
   body:has(.now-playing-backdrop.is-open) .app-toast-container {
