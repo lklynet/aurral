@@ -600,7 +600,11 @@ const resolveSessionAuthFromToken = (token: unknown): ResolvedRequestAuth | null
   if (!session || !user) return null;
   return {
     user,
-    session: { expiresAt: session.expiresAt, reauthenticatedAt: session.reauthenticatedAt },
+    session: {
+      user: session.user,
+      expiresAt: session.expiresAt,
+      reauthenticatedAt: session.reauthenticatedAt,
+    },
   };
 };
 

@@ -11,6 +11,7 @@ export interface RequestUser {
 }
 
 export interface RequestSession {
+  user: RequestUser;
   expiresAt: number;
   reauthenticatedAt: number;
 }
