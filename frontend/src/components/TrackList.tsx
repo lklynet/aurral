@@ -26,7 +26,7 @@ import {
   type PlaybackControl,
   type TrackPlayback,
 } from "./playbackAction";
-import type { To } from "react-router";
+import { useLocation, type To } from "react-router";
 import { MusicItemMenu, type MusicMenu, type MusicMenuActions } from "./MusicItemMenu";
 import Tooltip from "./Tooltip";
 import TooltipButton from "./TooltipButton";
@@ -718,25 +718,24 @@ export function TrackList(rawProps: TrackListProps) {
   }, [listNode, scroller, windowed]);
 
   const [flashKey, setFlashKey] = useState<string | null>(null);
-  const scrolledKey = useRef<string | null>(null);
+  const { key: navigationKey } = useLocation();
+  const scrolledFor = useRef<string | null>(null);
   const target = highlightKey ? String(highlightKey) : null;
   const targetIndex = target === null ? -1 : items.findIndex((item) => item.key === target);
 
   useEffect(() => {
-    if (!target) {
-      scrolledKey.current = null;
+    if (target === null || targetIndex < 0 || scrolledFor.current === navigationKey) {
       return undefined;
     }
-    if (targetIndex < 0 || scrolledKey.current === target) return undefined;
     // Layout resets the page scroll after child effects run, so scroll on the next frame.
     const frame = window.requestAnimationFrame(() => {
-      scrolledKey.current = target;
+      scrolledFor.current = navigationKey;
       if (windowed) virtualizer.scrollToIndex(targetIndex, { align: "center" });
       else rowRefs.current.get(target)?.scrollIntoView({ block: "center" });
       setFlashKey(target);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [target, targetIndex, windowed, virtualizer]);
+  }, [navigationKey, target, targetIndex, windowed, virtualizer]);
 
   useEffect(() => {
     if (!flashKey) return undefined;
