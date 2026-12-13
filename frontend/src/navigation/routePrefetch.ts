@@ -82,11 +82,8 @@ const ROUTES = [
     path: "/discover/playlists",
     module: routeModules.discoverPlaylists,
     queries: async (_params: Params<string>, { userId }: RouteContext) => {
-      const { madeForYouQueryOptions, exploreQueryOptions } = await loadQueryOptions();
-      return [
-        prefetchable(madeForYouQueryOptions(userId)),
-        prefetchable(exploreQueryOptions(userId)),
-      ];
+      const { exploreQueryOptions } = await loadQueryOptions();
+      return [prefetchable(exploreQueryOptions(userId))];
     },
   },
   { path: "/favorites", module: routeModules.favorites },

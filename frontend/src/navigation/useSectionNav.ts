@@ -12,19 +12,19 @@ function firstSegment(pathname: string, prefix: string) {
 }
 
 function buildDiscoverNav(root: boolean, here: string) {
+  const personal =
+    here === "/" ||
+    here === "/discover/playlists/for-you" ||
+    here === "/discover/playlists/made-for-you";
   const items = [
-    { id: "home", label: "For you", path: "/", active: here === "/" },
+    { id: "home", label: "For you", path: "/", active: personal },
     {
       id: "explore",
       label: "Explore",
       path: "/discover/explore",
-      active: here.startsWith("/discover/explore"),
-    },
-    {
-      id: "playlists",
-      label: "Playlists",
-      path: "/discover/playlists",
-      active: here.startsWith("/discover/playlists"),
+      active:
+        !personal &&
+        (here.startsWith("/discover/explore") || here.startsWith("/discover/playlists")),
     },
     {
       id: "releases",

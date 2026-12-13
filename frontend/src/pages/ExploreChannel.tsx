@@ -1,7 +1,7 @@
 import { browsePlaylistPath } from "../navigation/playlistPaths";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router";
+import { useLocation, useSearchParams } from "react-router";
 import { useAuth } from "../contexts/AuthContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
@@ -18,6 +18,7 @@ import {
 import { explorePath, useCommunityPlaylists, useSyncedPlaylistIds } from "./usePlaylistShelf";
 import {
   EditorialRail,
+  ExploreHeading,
   ChannelAlbums,
   ChannelArtists,
   Topics,
@@ -128,13 +129,13 @@ function AllGenres() {
 
 export function ExploreDirectory({ decades }: { decades: boolean }) {
   const { user } = useAuth();
-  const shelf = useQuery(exploreQueryOptions(user?.id));
+  const shelf = useQuery(exploreQueryOptions(user?.id, decades ? "decades" : "home"));
   const data = shelf.data;
-  const title = decades ? "Decades" : "Explore all";
+  const title = decades ? "Decades" : "Genres";
   useDocumentTitle(title);
   return (
     <div className="discover-home">
-      <h1 className="page-title">{title}</h1>
+      <ExploreHeading title={title} />
       {shelf.isPending && <LoadingPlaylists />}
       {(shelf.isError || data === null) && (
         <StatePanel
@@ -148,20 +149,19 @@ export function ExploreDirectory({ decades }: { decades: boolean }) {
         (decades ? (
           <>
             <TopicTiles topics={data.decades} decades />
-            <Topics title="Explore genres" topics={data.genres} more={explorePath("genres")} />
+            {data.sections.map((row) => (
+              <DiscoverPlaylistSection
+                key={row.id}
+                title={row.name}
+                playlists={row.playlists}
+                viewAllTo={explorePath(row.id)}
+              />
+            ))}
+            {!data.decades.length && <StatePanel title="No decades here right now" />}
           </>
         ) : (
           <ExploreSearch data={data}>
-            <Topics
-              title="Quick picks"
-              topics={data.sections.map((row) => ({
-                id: row.id,
-                name: row.name,
-                image: row.playlists[0]?.artworkUrl,
-              }))}
-            />
-            <Topics title="Browse decades" topics={data.decades} decades />
-            <Topics title="Genres" topics={data.genres} />
+            <TopicTiles topics={data.genres} />
             <AllGenres />
           </ExploreSearch>
         ))}
@@ -213,10 +213,23 @@ export function ExploreChannel({ id, section }: { id: string; section?: string }
   if (!data || (section && !data.sections.length))
     return (
       <StatePanel title="No playlists here right now">
-        <RouteLink to={explorePath()}>Explore all</RouteLink>
+        <RouteLink to={explorePath()}>Explore</RouteLink>
       </StatePanel>
     );
   return <ChannelContent id={id} data={data} section={section} />;
+}
+
+function channelParent(id: string, data: ExploreData, expanded: boolean, pathname: string) {
+  if (pathname === "/discover/playlists") return { parent: "Playlists", to: pathname };
+  if (expanded) {
+    const to = id.startsWith("playlist-")
+      ? browsePlaylistPath("discovery", id.slice(9))
+      : explorePath(id);
+    return { parent: data.name, to };
+  }
+  return data.decade
+    ? { parent: "Decades", to: explorePath("decades") }
+    : { parent: "Genres", to: explorePath("genres") };
 }
 
 function ChannelContent({
@@ -233,17 +246,11 @@ function ChannelContent({
   const row = data.sections.find((s) => s.id === section);
   const title = row?.name ?? data.name;
   useDocumentTitle(title);
-  const parent = id.startsWith("playlist-")
-    ? browsePlaylistPath("discovery", id.slice(9))
-    : explorePath(id);
+  const { pathname } = useLocation();
+  const parent = channelParent(id, data, !!row, pathname);
   return (
     <div className="discover-home">
-      <header className="explore-heading">
-        <h1 className="page-title">{title}</h1>
-        <RouteLink className="section-show-all" to={row ? parent : explorePath("genres")}>
-          {row ? data.name : "Explore all"}
-        </RouteLink>
-      </header>
+      <ExploreHeading title={title} {...parent} />
       {row ? (
         <PlaylistGrid key={id + section} playlists={row.id === "picks" ? picks : row.playlists} />
       ) : (
@@ -293,7 +300,7 @@ function ChannelSections({
         title="Keep exploring"
         topics={data.genres}
         more={explorePath("genres")}
-        label="Explore all"
+        label="All genres"
       />
       <Topics
         title={data.decade ? "Other decades" : "Browse decades"}

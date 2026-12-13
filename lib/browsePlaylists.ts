@@ -38,6 +38,17 @@ export const ERA_MIX_PREFIX = "era-";
 export const LISTENS_MIX_PREFIX = "listens-";
 export const FRIEND_BLEND_MIX_PREFIX = "friend-blend-";
 
+export function playlistHighlights<T extends { id: string }>(
+  sections: { playlists: T[] }[],
+  recommendations: T[],
+) {
+  const featured = [0, 1].flatMap((i) =>
+    sections.flatMap(({ playlists }) => playlists.slice(i, i + 1)),
+  );
+  const listed = new Set(sections.flatMap(({ playlists }) => playlists.map((p) => p.id)));
+  return [...featured, ...recommendations.filter((p) => !listed.has(p.id))].slice(0, 12);
+}
+
 export function withCommunityPicks<T, U extends { id: string }>(
   editorial: T[],
   community: U[],

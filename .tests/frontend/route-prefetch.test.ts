@@ -166,7 +166,7 @@ test("an artist's library tracks prefetch filters by artist and matches the page
 });
 
 test("opening all Discover picks after Home fetches the extended shelf once", async (t) => {
-  const { requests, queryClient, queryOptions } = await setup(t, (url) => ({
+  const { requests, prefetchRoute, queryClient, queryOptions } = await setup(t, (url) => ({
     body: {
       forYou: url.searchParams.get("category") === "for-you" ? ["first", "more"] : ["first"],
       categories: [],
@@ -175,6 +175,8 @@ test("opening all Discover picks after Home fetches the extended shelf once", as
   const home = queryOptions.exploreQueryOptions(7);
   const all = queryOptions.exploreQueryOptions(7, "for-you");
   assert.deepEqual((await queryClient.fetchQuery(home))?.forYou, ["first"]);
+  await prefetchRoute("/discover/playlists", { userId: 7 });
+  assert.equal(requests.length, 1);
   assert.deepEqual((await queryClient.fetchQuery(all))?.forYou, ["first", "more"]);
   await queryClient.fetchQuery(all);
   assert.equal(apiRequests(requests, "/discover/playlists").length, 2);

@@ -1,3 +1,4 @@
+import { playlistHighlights } from "../../../lib/browsePlaylists";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
@@ -9,7 +10,7 @@ import { ChartAlbumsRail } from "./ChartCards";
 import { useArtistLibraryLookup } from "../hooks/useArtistLibraryLookup";
 import { useArtistTasteFeedback } from "../hooks/useArtistTasteFeedback";
 import { ArtistCard } from "../components/ArtistCard";
-import { ChevronRight } from "../components/icons";
+import { ArrowLeft, ChevronRight } from "../components/icons";
 import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
 import { exploreQueryOptions } from "../queryOptions";
 import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core";
@@ -74,31 +75,65 @@ export function Topics({
   );
 }
 
-export function ExploreAll({ data, full = false }: { data: ExploreData; full?: boolean }) {
-  const tiles: Topic[] = data.genres.slice(0, full ? 15 : 10);
-  const decades = data.decades.filter((d) => d.year === 2000 || d.year === 1990);
-  for (const [i, decade] of decades.entries()) tiles.splice(i ? 7 : 1, 0, decade);
-  const featured = data.sections.find((s) => s.id === "seasonal")?.playlists[0];
-  if (featured)
-    tiles.splice(4, 0, { name: "In season", id: "seasonal", image: featured.artworkUrl });
+export function ExploreHeading({
+  title,
+  parent = "Explore",
+  to = explorePath(),
+}: {
+  title: string;
+  parent?: string;
+  to?: string;
+}) {
   return (
-    <Topics
-      title="Explore all"
-      topics={tiles.slice(0, full ? 15 : 10)}
-      more={explorePath("genres")}
-      label={`All ${data.genreCount} genres`}
-    />
+    <header className="explore-heading">
+      <RouteLink className="section-show-all" to={to}>
+        <ArrowLeft aria-hidden="true" />
+        {parent}
+      </RouteLink>
+      <h1 className="page-title">{title}</h1>
+    </header>
   );
 }
 
-export function Decades({ data }: { data: ExploreData }) {
+function Shortcut({ name, to, images }: { name: string; to: string; images: (string | null)[] }) {
+  const covers = [...new Set(images.filter(Boolean))].slice(0, 3);
   return (
-    <Topics
-      title="Browse decades"
-      decades
-      topics={data.decades.slice(0, 6)}
-      more={explorePath("decades")}
-    />
+    <RouteLink to={to} className="explore-shortcut">
+      <span>{name}</span>
+      <div className="explore-shortcut__covers">
+        {covers.map((image) => (
+          <ReleaseCoverImage
+            key={image}
+            placeholder={null}
+            src={resolveAuthenticatedApiAssetUrl(image)}
+            alt=""
+            sizes="72px"
+          />
+        ))}
+      </div>
+    </RouteLink>
+  );
+}
+
+export function ExploreShortcuts({ data }: { data?: ExploreData | null }) {
+  return (
+    <nav aria-label="Browse music" className="explore-shortcuts">
+      <Shortcut
+        name="Playlists"
+        to="/discover/playlists"
+        images={data ? playlistHighlights(data.sections, data.forYou).map((p) => p.artworkUrl) : []}
+      />
+      <Shortcut
+        name="Genres"
+        to={explorePath("genres")}
+        images={data?.genres.map((g) => g.image) ?? []}
+      />
+      <Shortcut
+        name="Decades"
+        to={explorePath("decades")}
+        images={data?.decades.map((d) => d.image) ?? []}
+      />
+    </nav>
   );
 }
 
@@ -106,7 +141,7 @@ export function EditorialRail({
   data,
   id,
   exclude = [],
-  category = "home",
+  category,
 }: {
   data: ExploreData;
   id: string;
@@ -115,6 +150,7 @@ export function EditorialRail({
 }) {
   const row = data.sections.find((s) => s.id === id);
   if (!row) return null;
+  const more = category ? explorePath(category, id) : "?section=" + encodeURIComponent(id);
   const entries = row.playlists.filter(
     (p) => !exclude.some((x) => x.id === p.id && x.provider === p.provider),
   );
@@ -122,7 +158,7 @@ export function EditorialRail({
     <DiscoverPlaylistSection
       title={row.name}
       playlists={entries}
-      viewAllTo={row.total > entries.length ? explorePath(category, id) : undefined}
+      viewAllTo={row.total > entries.length ? more : undefined}
     />
   );
 }
@@ -252,7 +288,7 @@ export function RelatedPlaylists({ id }: { id: string }) {
         title="Keep exploring"
         topics={era ? [era, ...data.genres] : data.genres}
         more={explorePath()}
-        label="Explore all"
+        label="Explore"
       />
     </div>
   );

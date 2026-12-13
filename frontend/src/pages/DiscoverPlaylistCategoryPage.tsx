@@ -3,6 +3,7 @@ import StatePanel from "../components/StatePanel";
 import RouteLink from "../components/RouteLink";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { ExploreChannel, ExploreDirectory, LoadingPlaylists, PlaylistGrid } from "./ExploreChannel";
+import { ExploreHeading } from "./ExploreSections";
 import { explorePath, usePlaylistShelf } from "./usePlaylistShelf";
 
 function useCollection(id: string) {
@@ -39,7 +40,11 @@ function Collection({ id }: { id: string }) {
   }
   return (
     <div className="discover-home">
-      <h1 className="page-title">{title}</h1>
+      {id === "community" ? (
+        <ExploreHeading title={title} parent="Playlists" to="/discover/playlists" />
+      ) : (
+        <ExploreHeading title={title} parent="For you" to="/" />
+      )}
       {content()}
     </div>
   );

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { usePlaylistShelf } from "./usePlaylistShelf";
-import { ExploreAll, EditorialRail, Decades, SongPicks } from "./ExploreSections";
+import { SongPicks } from "./ExploreSections";
 import { DiscoverMixes } from "./DiscoverMixes";
 import { useCatalogColumns } from "../hooks/useCatalogColumns";
 import { DotLoader } from "../components/DotLoader";
@@ -191,14 +191,10 @@ function HomeSections({ recommended }: { recommended: React.ReactNode }) {
   return (
     <>
       <PlaylistsForYou forYou={forYou} />
-      {data && <ExploreAll data={data} />}
       {recommended}
-      {data && <EditorialRail data={data} id="fresh" exclude={forYou} />}
-      <RecentlyAdded />
       {data && <SongPicks data={data} />}
+      <RecentlyAdded />
       <NewReleases />
-      {data && <Decades data={data} />}
-      {data && <EditorialRail data={data} id="outside" exclude={forYou} />}
     </>
   );
 }
