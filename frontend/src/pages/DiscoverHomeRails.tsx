@@ -12,8 +12,8 @@ import { queryClient, queryKeys } from "../queryClient";
 import { libraryMiscClient } from "../utils/api/clients/libraryMisc.ts";
 import { fetchLibraryPage, libraryPageParams } from "../utils/api/endpoints/library.ts";
 import { ReleaseCard } from "./DiscoverCards";
-import { DiscoverPlaylistSection } from "./DiscoverPlaylistSection";
-import { playlistCategoryPath, usePlaylistShelf } from "./usePlaylistShelf";
+import { DiscoverPlaylistSection, type BrowseShelfPlaylist } from "./DiscoverPlaylistSection";
+import { playlistCategoryPath } from "./usePlaylistShelf";
 import { useReleaseAlbumAction } from "./useReleaseAlbumAction";
 
 const recentAlbums = { kind: "albums", page: 1, pageSize: 20, sort: "newest" } as const;
@@ -45,11 +45,10 @@ export function RecentlyAdded() {
   );
 }
 
-export function PlaylistsForYou() {
-  const { forYou } = usePlaylistShelf("featured");
+export function PlaylistsForYou({ forYou }: { forYou: BrowseShelfPlaylist[] }) {
   return (
     <DiscoverPlaylistSection
-      title="Discover"
+      title="Playlists you might like"
       playlists={forYou}
       viewAllTo={playlistCategoryPath("for-you")}
     />
@@ -72,7 +71,7 @@ export function NewReleases() {
   });
   if (!data?.length) return null;
   return (
-    <DiscoverRail title="New releases" viewAllTo="/discover/releases">
+    <DiscoverRail title="New releases from your artists" viewAllTo="/discover/releases">
       {data.map((album) => (
         <ReleaseCard
           key={album.id || album.releaseGroupMbid}

@@ -60,10 +60,6 @@ interface ReleaseLibraryDisplay {
   isInLibrary: boolean;
 }
 
-export type ReleaseGroupStatusLookup = (
-  releaseGroupId: string,
-) => { status?: string | null } | null | undefined;
-
 interface LibraryAlbum {
   releaseGroupMbid?: string | null;
   id?: string | number | null;
@@ -457,43 +453,4 @@ export const getPopularReleaseGroups = <T extends ReleaseGroup>(
     0,
     limit,
   );
-};
-
-const isUnrequestedReleaseGroup = (
-  getAlbumStatus: ReleaseGroupStatusLookup | undefined,
-  releaseGroupId: string,
-) => {
-  const status = getAlbumStatus?.(releaseGroupId)?.status;
-  return !status || status === "unmonitored";
-};
-
-export const buildPick = <T extends ReleaseGroup>({
-  releaseGroups = [],
-  getAlbumStatus,
-  requestedReleaseGroupId = null,
-}: {
-  releaseGroups?: T[];
-  getAlbumStatus?: ReleaseGroupStatusLookup;
-  requestedReleaseGroupId?: string | null;
-} = {}) => {
-  const releaseGroup =
-    releaseGroups.find(
-      (item): item is T & { id: string } => !!item.id && item.id === requestedReleaseGroupId,
-    ) ||
-    releaseGroups
-      .filter(
-        (item): item is T & { id: string } =>
-          !!item.id && isUnrequestedReleaseGroup(getAlbumStatus, item.id),
-      )
-      .sort(
-        (a, b) =>
-          getReleaseKindRank(a) - getReleaseKindRank(b) || compareReleaseGroupsByPopularity(a, b),
-      )[0];
-  if (!releaseGroup) return null;
-  return {
-    releaseGroupId: releaseGroup.id,
-    title: releaseGroup.title || "Untitled release",
-    type: releaseGroup["primary-type"] || "Release",
-    releaseGroup,
-  };
 };

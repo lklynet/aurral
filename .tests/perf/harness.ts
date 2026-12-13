@@ -135,7 +135,7 @@ async function startFakeMetadata() {
         ? poolIndex
         : pathname.startsWith("/v1/playlist-artists/")
           ? { artists: { [DISCOVER_ARTIST]: { "essentials-rock": version } } }
-          : pathname === "/v1/playlists/1960s-jazz/0"
+          : /^\/v1\/playlists\/(?:1960s-|essentials-)(?:jazz|rock|bebop)\/0$/.test(pathname)
             ? sixties
             : pathname === "/v1/search"
               ? { artists: [], albums: [], tracks: [] }

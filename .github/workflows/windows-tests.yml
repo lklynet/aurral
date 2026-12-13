@@ -1,6 +1,25 @@
 name: Windows Tests
 
 on:
+  pull_request:
+    paths:
+      - desktop/**
+      - .tests/desktop/**
+      - .tests/helpers/nodeExecutables.ts
+      - .tests/helpers/path-mappings.test.ts
+      - .tests/download/download-paths.test.ts
+      - .tests/download/managed-slskd.test.ts
+      - .tests/download/sabnzbd-cleanup.test.ts
+      - .tests/download/ytdlp*.test.ts
+      - .tests/library/library-file-scanner.test.ts
+      - .tests/track-pulse.test.ts
+      - backend/services/pathMappings.ts
+      - backend/services/libraryFileScanner.ts
+      - backend/services/downloadPaths.ts
+      - backend/services/ytdlp*.ts
+      - backend/services/managedSlskd.ts
+      - backend/services/sabnzbdClient.ts
+      - .github/workflows/windows-tests.yml
   workflow_dispatch:
     inputs:
       files:
@@ -10,6 +29,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: windows-${{ github.event.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -40,7 +63,33 @@ jobs:
       - name: Install
         run: vp install --frozen-lockfile
 
-      - name: Run tests
+      - name: Install ffmpeg
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP/ffmpeg.zip"
+          Invoke-WebRequest https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd') { throw 'ffmpeg checksum mismatch' }
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP/ffmpeg"
+          "$env:RUNNER_TEMP/ffmpeg/ffmpeg-9.1-essentials_build/bin" >> $env:GITHUB_PATH
+
+      - name: Test Windows desktop, files and downloads
+        if: github.event_name == 'pull_request'
+        run: >-
+          pnpm exec vp test run --project unit
+          .tests/desktop/discord-presence.test.ts
+          .tests/desktop/lifecycle.test.ts
+          .tests/desktop/sign-in.test.ts
+          .tests/desktop/updates.test.ts
+          .tests/helpers/path-mappings.test.ts
+          .tests/download/download-paths.test.ts
+          .tests/download/managed-slskd.test.ts
+          .tests/download/sabnzbd-cleanup.test.ts
+          .tests/download/ytdlp
+          .tests/library/library-file-scanner.test.ts
+          .tests/track-pulse.test.ts
+
+      - name: Run requested tests
+        if: github.event_name == 'workflow_dispatch'
         shell: pwsh
         env:
           TEST_FILES: ${{ inputs.files }}
@@ -49,5 +98,5 @@ jobs:
             pnpm test
           } else {
             $files = $env:TEST_FILES -split '\s+'
-            pnpm exec vp test run @files
+            pnpm exec vp test run --project unit @files
           }

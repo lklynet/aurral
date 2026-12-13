@@ -15,7 +15,11 @@ jobs:
       github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    concurrency:
+      group: preview-${{ github.event.number }}
     permissions:
+      contents: read
+      pull-requests: read
       packages: write
     steps:
       - name: Delete preview image
@@ -25,14 +29,19 @@ jobs:
         run: |
           owner="${GITHUB_REPOSITORY%/*}"
           package="${GITHUB_REPOSITORY#*/}"
-          for scope in users orgs; do
-            id="$(gh api --paginate "/${scope}/${owner}/packages/container/${package}/versions?per_page=100" \
-              --jq ".[] | select(.metadata.container.tags | index(\"${IMAGE_TAG}\")) | .id" 2>/dev/null)" || id=""
-            id="${id%%$'\n'*}"
-            if [ -n "${id}" ]; then
-              gh api -X DELETE "/${scope}/${owner}/packages/container/${package}/versions/${id}"
-              echo "Deleted ${IMAGE_TAG}."
+          scope=$(gh api "repos/$GITHUB_REPOSITORY" --jq 'if .owner.type == "Organization" then "orgs" else "users" end')
+          url="/$scope/$owner/packages/container/$package/versions"
+          for ((page=1; ; page++)); do
+            versions=$(gh api "$url?per_page=100&page=$page")
+            id=$(jq -r --arg tag "$IMAGE_TAG" '.[] | select(.metadata.container.tags == [$tag]) | .id' <<< "$versions")
+            if [[ -n "$id" ]]; then
+              state=$(gh api "repos/$GITHUB_REPOSITORY/pulls/${{ github.event.number }}" --jq .state)
+              if [[ "$state" == closed ]]; then
+                gh api -X DELETE "$url/$id"
+                echo "Deleted $IMAGE_TAG."
+              fi
               exit 0
             fi
+            if (( $(jq length <<< "$versions") < 100 )); then break; fi
           done
-          echo "No image tagged ${IMAGE_TAG}."
+          echo "No version tagged solely $IMAGE_TAG."

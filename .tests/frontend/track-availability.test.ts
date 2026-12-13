@@ -2,8 +2,10 @@ import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 import {
   getTrackAvailability,
+  withSyncedPreviews,
   getTrackSearchAction,
   playlistPlaybackCounts,
+  playlistCardPlayback,
   playlistQueue,
   flowPlaybackCounts,
 } from "../../frontend/src/utils/trackAvailability.ts";
@@ -40,6 +42,10 @@ test("availability counts playable completed tracks, including tracks reused fro
     ["clip", "saved"],
   );
   assert.deepEqual(playlistQueue(mixed.slice(2)), []);
+  const clips = mixed.slice(2);
+  assert.deepEqual(playlistCardPlayback([...clips, ...mixed]), { tracks: tracks.slice(0, 2) });
+  assert.deepEqual(playlistCardPlayback(clips), { tracks: [], sample: clips[0] });
+  assert.deepEqual(playlistCardPlayback(clips.slice(2)), { tracks: [], sample: undefined });
   assert.deepEqual(playlistPlaybackCounts(mixed), { full: 2, previews: 2, unavailable: 2 });
   assert.deepEqual(
     tracks.map((track) => getTrackAvailability(track).label),
@@ -56,6 +62,29 @@ test("availability counts playable completed tracks, including tracks reused fro
   );
   tracks[3] = { id: "track", status: "done", streamUrl: "/stream/3" };
   assert.deepEqual(playlistPlaybackCounts(tracks), { full: 3, previews: 0, unavailable: 5 });
+});
+
+test("sync keeps samples separate from full songs as downloads finish", () => {
+  const song = { artistName: "AC/DC", trackName: "Back In Black", durationMs: 255000 };
+  const jobs = [
+    { ...song, id: "first", status: "pending" },
+    { ...song, id: "second", status: "done", streamUrl: "/stream" },
+    { ...song, id: "third", status: "failed" },
+    { ...song, id: "fourth", status: "blocked" },
+    { ...song, id: "fifth", status: "failed", trackName: "" },
+  ] as const;
+  const tracks = withSyncedPreviews(jobs, (path) => path);
+  assert.deepEqual(playlistQueue(tracks), [jobs[1]]);
+  assert.deepEqual(
+    playlistQueue(tracks, true).map((track) => track.id),
+    ["first", "third"],
+  );
+  assert.equal(tracks[0]?.status, "pending");
+  assert.match(
+    tracks[0]?.streamUrl ?? "",
+    /artist=AC%2FDC&track=Back\+In\+Black&durationMs=255000/,
+  );
+  assert.deepEqual(playlistPlaybackCounts(tracks), { full: 1, previews: 2, unavailable: 2 });
 });
 
 test("a Deezer track without a preview says so instead of looking queued", () => {

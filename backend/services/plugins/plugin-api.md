@@ -123,7 +123,11 @@ Every action also receives `user`: the `id`, `username`, and `role` of the perso
 
 Return `{ message }` to show it to the user, or nothing. An action has 2 minutes. Set `"background": true` for longer work: the user sees that it started, and its message shows when it finishes, up to 30 minutes later.
 
-A foreground action can also return `links` to open a dialog instead of a toast. Use `message` for the heading. Each of up to 20 links has a plain text `title` (300 characters), a public HTTP or HTTPS `url` without credentials (2048 characters), an optional `subtitle` (100 characters) and an optional `timestamp` in milliseconds since the Unix epoch. With no links, Aurral shows the message as usual. Background actions only show the message.
+A foreground action can also return `links` to open a dialog instead of a toast. Use `message` for the heading. Each of up to 20 links has a plain text `title` (300 characters), a public HTTP or HTTPS `url` without credentials (2048 characters), an optional `subtitle` (100 characters) and an optional `timestamp` in milliseconds since the Unix epoch. With no links, Aurral shows the message as usual.
+
+A foreground action can instead return `open`, a public HTTP or HTTPS URL without credentials (2048 characters), to open it in a new tab, such as the release page a person picks an edition from. It takes the place of `links`. When the browser blocks the new tab, Aurral shows the message with a button that opens it.
+
+Background actions only show the message.
 
 **playlist**: `id`, `name`, `kind` (`playlist` or `flow`), `file` (the path of its M3U file, or `null`), and `tracks`. Each track has `path`, `title`, `artist`, and when known `album`, `durationMs`, and `mbid`.
 
@@ -131,7 +135,7 @@ A foreground action can also return `links` to open a dialog instead of a toast.
 
 **artist**: `id`, `name`, `mbid`, and `albums`, each with `id`, `title`, `mbid`, and `year`.
 
-**tracks**: each has `id`, `path` (or `null` when there's no file), `title`, `artist`, `album`, `durationMs`, `mbid`, `trackNumber`, and `discNumber`. Unknown values are `null`.
+**tracks**: each has `id`, `path` (or `null` when there's no file), `title`, `artist`, `album`, `durationMs`, `mbid`, `trackNumber`, and `discNumber`. Unknown values are `null`. A track's own menu sends that one track. When someone selects several tracks, the menu for the selection sends every selected Library track, up to 500.
 
 ### Text from the person
 

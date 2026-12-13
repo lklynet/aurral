@@ -40,6 +40,7 @@ export function CollectionPage({
 interface CollectionPlayButtonsProps {
   label: string;
   previewOnly?: boolean;
+  playCount?: number;
   preview?: { full: number; count: number; playing: boolean; toggle: () => void };
   loading?: boolean;
   disabled?: boolean;
@@ -76,9 +77,10 @@ function PreviewButton({
 
 export function CollectionPlayButtons({
   label,
-  previewOnly = false,
+  previewOnly,
   preview,
-  loading = false,
+  playCount = preview?.full,
+  loading,
   disabled,
   isPlaying,
   isShuffleEnabled,
@@ -86,8 +88,7 @@ export function CollectionPlayButtons({
   onShuffle,
 }: CollectionPlayButtonsProps) {
   const { Icon, label: action } = playbackAction({ playing: isPlaying, previewOnly });
-  const showCount = preview && !isPlaying;
-  const playLabel = showCount ? `Play ${formatTrackTotal(preview.full)}` : action;
+  const count = playCount != null && !isPlaying ? ` ${formatTrackTotal(playCount)}` : "";
   const shuffleLabel = previewOnly ? `Shuffle previews from ${label}` : `Shuffle ${label}`;
   return (
     <>
@@ -96,11 +97,14 @@ export function CollectionPlayButtons({
         className="native-library-page-play"
         onClick={onPlay}
         disabled={disabled}
-        aria-label={showCount ? `${playLabel} from ${label}` : `${playLabel} ${label}`}
+        aria-label={count ? `${action}${count} from ${label}` : `${action} ${label}`}
         aria-busy={loading || undefined}
       >
         {loading ? <DotLoader size="sm" label={null} /> : <Icon aria-hidden="true" />}
-        {playLabel}
+        <span>
+          {action}
+          <span className="collection-header__play-count">{count}</span>
+        </span>
       </button>
       {preview && <PreviewButton preview={preview} disabled={disabled} label={label} />}
       {onShuffle ? (
@@ -158,10 +162,12 @@ export function CollectionHeader({
         {cover}
       </div>
       <div className="native-library-detail__body">
-        <Title className="collection-header__title">{title}</Title>
-        {subtitleNode}
-        {meta ? <p className="native-library-detail__meta">{meta}</p> : null}
-        {status}
+        <div className="collection-header__info">
+          <Title className="collection-header__title">{title}</Title>
+          {subtitleNode}
+          {meta ? <p className="native-library-detail__meta">{meta}</p> : null}
+          {status}
+        </div>
         {actions ? <div className="native-library-detail__actions">{actions}</div> : null}
       </div>
     </header>

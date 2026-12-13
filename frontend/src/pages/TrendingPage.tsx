@@ -25,7 +25,7 @@ import { mapPreviewTracks } from "./deezerPreviewTracks.ts";
 import { getApiErrorMessage } from "../utils/api/errors.ts";
 import { TrendingArtistsRail } from "./TrendingArtistsRail";
 import { TrackList, type TrackListRow } from "../components/TrackList";
-import { useSongMenu } from "../components/TrackActions";
+import { useSongMenu, useSongSelectionMenu } from "../components/TrackActions";
 import { useTrackFavorites } from "../hooks/useTrackFavorites";
 import { MusicItemMenu } from "../components/MusicItemMenu";
 import { formatDuration } from "./library/libraryShared";
@@ -279,7 +279,13 @@ function TrendingTopSongsSection({
   favoriteFor: ReturnType<typeof useTrackFavorites>;
   menuFor: ReturnType<typeof useSongMenu>;
 }) {
+  const selectSongs = useSongSelectionMenu();
   if (songs.items.length <= 1) return null;
+  const picks = songs.items.slice(1, SONG_GRID_END).flatMap((song, offset) => {
+    const index = offset + 1;
+    const track = tracks[index];
+    return track ? [{ song, track, index }] : [];
+  });
   return (
     <section className="trending-section" aria-labelledby="trending-songs-title">
       <div className="artist-discover-rail__header">
@@ -308,29 +314,31 @@ function TrendingTopSongsSection({
         <TrackList
           variant="compact"
           label="Top songs"
-          rows={songs.items.slice(1, SONG_GRID_END).flatMap((song, offset) => {
-            const index = offset + 1;
-            const track = tracks[index];
-            if (!track) return [];
-            return {
+          rows={picks.map(({ song, track, index }) => ({
+            key: song.key,
+            number: song.position,
+            title: song.trackName,
+            subtitle: song.artistName,
+            cover: { src: track.artworkUrl, label: track.albumName || track.trackName },
+            previewOnly: track.isPreview,
+            time: formatDuration(track.durationMs),
+            active: currentId === track.id,
+            playing: isTrackPlaying(index),
+            onPlay: track.streamUrl ? () => onPlayFrom(index) : null,
+            trailing: <Movement value={song.movement} />,
+            favorite: favoriteFor({
+              libraryTrackId: track.libraryTrackId,
+              title: track.trackName,
+            }),
+            menu: menuFor(track, queueSong(track)),
+          }))}
+          selectionMenu={selectSongs(
+            picks.map(({ song, track }) => ({
               key: song.key,
-              number: song.position,
-              title: song.trackName,
-              subtitle: song.artistName,
-              cover: { src: track.artworkUrl, label: track.albumName || track.trackName },
-              previewOnly: track.isPreview,
-              time: formatDuration(track.durationMs),
-              active: currentId === track.id,
-              playing: isTrackPlaying(index),
-              onPlay: track.streamUrl ? () => onPlayFrom(index) : null,
-              trailing: <Movement value={song.movement} />,
-              favorite: favoriteFor({
-                libraryTrackId: track.libraryTrackId,
-                title: track.trackName,
-              }),
-              menu: menuFor(track, queueSong(track)),
-            };
-          })}
+              song: track,
+              queueTrack: queueSong(track),
+            })),
+          )}
         />
       </div>
     </section>

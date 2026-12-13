@@ -4,7 +4,11 @@ import {
   getArtistPreview,
   type ArtistDetailsResponse,
 } from "../../../utils/api/endpoints/artists.ts";
-import { resolvePopularTracks, type ResolvedPopularTrack } from "../popularTracks.ts";
+import {
+  artistPlayback,
+  resolvePopularTracks,
+  type ResolvedPopularTrack,
+} from "../popularTracks.ts";
 import type { OwnedTrack } from "./useArtistDetails.ts";
 import type { deezerGetArtistTopTracksById } from "../../../../../backend/services/apiClients/index.ts";
 
@@ -125,10 +129,10 @@ function usePreviewTracksLoader({
 
 export function usePreviewPlayer(
   mbid: string | undefined,
-  artistNameFromNav: string | null | undefined,
-  artist: { name?: string | null } | null | undefined,
+  artistName: string,
   rawOptions: {
     initialTracks?: MetadataTopTrack[];
+    catalogError?: boolean;
     loadingDetails?: boolean;
     ownedTracks?: readonly OwnedTrack[];
     loadingLibraryLookup?: boolean;
@@ -138,9 +142,13 @@ export function usePreviewPlayer(
     ...PREVIEW_PLAYER_DEFAULTS,
     ...rawOptions,
   };
-  const artistName = artistNameFromNav || artist?.name || "";
   const { previewTracks, setPreviewTracks, loadingPreview, setLoadingPreview } =
-    usePreviewTracksLoader({ mbid, artistName, initialTracks, loadingDetails });
+    usePreviewTracksLoader({
+      mbid: rawOptions.catalogError ? undefined : mbid,
+      artistName,
+      initialTracks,
+      loadingDetails,
+    });
   const {
     playQueue,
     playTrack,
@@ -164,9 +172,9 @@ export function usePreviewPlayer(
       }),
     [artistName, loadingLibraryLookup, mbid, ownedTracks, previewTracks],
   );
-  const playbackQueue = useMemo(
-    () => resolvedTracks.flatMap((entry) => (entry.queueTrack ? [entry.queueTrack] : [])),
-    [resolvedTracks],
+  const { playAll: playbackQueue, previews } = useMemo(
+    () => artistPlayback(resolvedTracks, ownedTracks),
+    [resolvedTracks, ownedTracks],
   );
   const currentMatchesQueue = Boolean(
     playingPreviewId &&
@@ -184,12 +192,12 @@ export function usePreviewPlayer(
 
     playTrack(normalized, {
       source: artistSource,
-      queue: playbackQueue,
+      queue: normalized.isPreview ? previews : playbackQueue,
     });
   };
 
   const handlePreviewPlayAll = () => {
-    if (isArtistQueue && (isPlaying || isLoading || currentMatchesQueue)) {
+    if (currentMatchesQueue) {
       togglePlayPause();
       return;
     }
@@ -210,6 +218,7 @@ export function usePreviewPlayer(
     setLoadingPreview,
     playingPreviewId,
     isArtistPlaybackActive,
+    isPlayAllActive: isArtistPlaybackActive && currentMatchesQueue,
     handlePreviewPlay,
     handlePreviewPlayAll,
     handlePreviewShuffle,

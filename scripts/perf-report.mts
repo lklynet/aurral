@@ -73,7 +73,32 @@ function queryChange(base: number | undefined, head: number | undefined) {
   return String(head);
 }
 
+export const bundleName = "initial JS and CSS, gzip";
+export const memoryName = "server memory at startup";
+
+export function requireBudgets({ base, head }: Comparison) {
+  for (const [side, rounds] of Object.entries({ base, head })) {
+    if (!rounds.length || rounds.length !== head.length) throw new Error("Missing perf round");
+    for (const [index, run] of rounds.entries()) {
+      for (const [name, kind] of [
+        [bundleName, "size"],
+        [memoryName, "memory"],
+      ] as const) {
+        const metric = run.metrics[name];
+        if (
+          metric?.kind !== kind ||
+          !metric.samples.length ||
+          !metric.samples.every((value) => value > 0)
+        ) {
+          throw new Error(`Missing or invalid ${name} in ${side} round ${index + 1}`);
+        }
+      }
+    }
+  }
+}
+
 export function renderComparison({ base, head }: Comparison) {
+  if (process.platform === "linux") requireBudgets({ base, head });
   const [firstHead] = head;
   if (!firstHead) throw new Error("Not a perf comparison");
   const rows = Object.entries(firstHead.metrics).map(([name, { kind }]) => {

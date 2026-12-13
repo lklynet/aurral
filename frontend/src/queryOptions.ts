@@ -4,7 +4,7 @@ import { queryKeys } from "./queryClient.ts";
 import { artistsClient } from "./utils/api/clients/artists.ts";
 import { connectClient } from "./utils/api/clients/connect.ts";
 import { discoveryClient } from "./utils/api/clients/discovery.ts";
-import type { BrowseProvider, ShelfScope } from "../../lib/browsePlaylists.ts";
+import type { BrowseProvider } from "../../lib/browsePlaylists.ts";
 import { normalizeDiscoveryData } from "./utils/discoverUtils.ts";
 import { settingsClient } from "./utils/api/clients/settings.ts";
 import { usersClient } from "./utils/api/clients/users.ts";
@@ -64,25 +64,19 @@ export const appSettingsQueryOptions = () =>
     staleTime: 30_000,
   });
 
-export const playlistShelfQueryOptions = (
-  userId: MaybeId,
-  scope: ShelfScope = "all",
-  category?: string,
-) => {
-  if (category === "for-you") scope = "featured";
-  return queryOptions({
-    queryKey: queryKeys.playlistShelf(userId, scope, category),
+export const exploreQueryOptions = (userId: MaybeId, category = "home", section?: string) =>
+  queryOptions({
+    queryKey: [...queryKeys.playlistShelf(userId), "explore", category, section],
+    enabled: userId != null,
     queryFn: ({ signal }) =>
       parseResponse(
-        discoveryClient.playlists.$get(
-          { query: { scope, category, catalog: "aurral" } },
+        discoveryClient.playlists.explore.$get(
+          { query: { category, section } },
           { init: { signal } },
         ),
       ),
-    staleTime: 60 * 60 * 1000,
-    gcTime: 60 * 60 * 1000,
+    staleTime: 10 * 60_000,
   });
-};
 
 export const playlistDirectoryQueryOptions = (userId: MaybeId) =>
   queryOptions({

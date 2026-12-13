@@ -2,7 +2,6 @@ import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 
 import {
-  buildPick,
   getPopularReleaseGroups,
   getReleaseMetric,
 } from "../../frontend/src/pages/ArtistDetails/utils.ts";
@@ -55,11 +54,6 @@ const plaidDiscography = () => [
 const titles = (releaseGroups: NonNullable<Parameters<typeof getPopularReleaseGroups>[0]>) =>
   releaseGroups.map((releaseGroup) => releaseGroup.title);
 
-const statusLookup = (statuses: Record<string, string>) => (id: string) => {
-  const status = statuses[id];
-  return status ? { status } : null;
-};
-
 test("popular releases are the ones the most ListenBrainz listeners played, not the most plays", () => {
   assert.deepEqual(titles(getPopularReleaseGroups(plaidDiscography(), 6)), [
     "Double Figure",
@@ -106,61 +100,6 @@ test("without any popularity signal, studio albums come first and newer releases
     "Gamma Single",
     "Alpha Live",
   ]);
-});
-
-test("the Aurral pick is the most listened studio album the user has not got or asked for", () => {
-  const releaseGroups = plaidDiscography();
-  const getAlbumStatus = statusLookup({
-    "rg-double-figure": "available",
-    "rg-the-digging-remedy": "monitored",
-    "rg-not-for-threes": "downloading",
-  });
-
-  const pick = buildPick({ releaseGroups, getAlbumStatus });
-  assert.ok(pick != null);
-
-  assert.equal(pick.title, "Rest Proof Clockwork");
-  assert.equal(pick.releaseGroupId, "rg-rest-proof-clockwork");
-});
-
-test("the Aurral pick prefers a studio album over a more listened single, mix, or live release", () => {
-  const releaseGroups = [
-    release("Hit Single", "Single", { listenerCount: 9000, listenCount: 40000 }),
-    release("Club Mix", "Album", {
-      "secondary-types": ["DJ-mix"],
-      listenerCount: 8000,
-      listenCount: 30000,
-    }),
-    release("Quiet Album", "Album", { listenerCount: 12, listenCount: 50 }),
-  ];
-
-  assert.equal(buildPick({ releaseGroups })?.title, "Quiet Album");
-  assert.equal(
-    buildPick({
-      releaseGroups,
-      getAlbumStatus: statusLookup({ "rg-quiet-album": "available" }),
-    })?.title,
-    "Hit Single",
-  );
-});
-
-test("the Aurral pick still offers an album that is in Lidarr but unmonitored", () => {
-  const releaseGroups = [release("Shelved", "Album", { listenerCount: 5, listenCount: 9 })];
-
-  assert.equal(
-    buildPick({
-      releaseGroups,
-      getAlbumStatus: statusLookup({ "rg-shelved": "unmonitored" }),
-    })?.title,
-    "Shelved",
-  );
-  assert.equal(
-    buildPick({
-      releaseGroups,
-      getAlbumStatus: statusLookup({ "rg-shelved": "added" }),
-    }),
-    null,
-  );
 });
 
 test("the newest release from the last 60 days leads the popular releases", () => {

@@ -1,8 +1,9 @@
 import { usePlaylistArtwork } from "../../hooks/usePlaylistArtwork.ts";
-import { lazy, Suspense, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import {
+  Check,
   Clock,
   LogOut,
   Pencil,
@@ -14,20 +15,19 @@ import {
   Users,
 } from "../../components/icons";
 import { useShareAction } from "../../hooks/useShareAction.ts";
-import { DotLoader } from "../../components/DotLoader";
+import { PlaylistHeader } from "./components/PlaylistHeader";
+import { CatalogFavoriteButton } from "../../components/CatalogFavoriteButton";
+import { playlistPlaybackSource } from "../../utils/audioQueue";
+import { browsePlaylistSource } from "../../../../lib/browsePlaylists.ts";
+import { withSyncedPreviews } from "../../utils/trackAvailability";
 import {
   SkeletonCollectionHeader,
   SkeletonCollectionTracks,
   SkeletonStatus,
 } from "../../components/Skeletons";
-import {
-  CollectionHeader,
-  CollectionPage,
-  CollectionPlayButtons,
-} from "../../components/CollectionHeader";
-import { groupMenuItems, LibraryItemMenu } from "../../components/LibraryItemMenu";
+import { CollectionPage } from "../../components/CollectionHeader";
+import { groupMenuItems, type LibraryMenuItem } from "../../components/LibraryItemMenu";
 import { usePlaylistPluginActions } from "../../hooks/usePluginActions.ts";
-import TooltipButton from "../../components/TooltipButton";
 import { useAuth } from "../../contexts/AuthContext";
 import { useToast } from "../../contexts/ToastContext";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
@@ -50,13 +50,12 @@ const PlaylistEditModal = lazy(() =>
 const PlaylistMembersModal = lazy(() =>
   import("./PlaylistMembersModal.tsx").then((m) => ({ default: m.PlaylistMembersModal })),
 );
-import { joinMeta, PlaylistTrackCount } from "./components/PlaylistTrackCount.tsx";
+import { joinMeta } from "./components/PlaylistTrackCount.tsx";
 import { usePlaylistTrackPlayback } from "./components/playlistTrackComponents.tsx";
 import {
   SYNC_INTERVAL_OPTIONS,
   getImportedProviderLabel,
   choiceMenuItem,
-  formatTrackTotal,
   optionMenuItem,
   usePlaylistTracks,
 } from "./playlistPageUtils";
@@ -64,7 +63,11 @@ import { usePlaylistStatus } from "./usePlaylistStatus";
 import { usePublicPlaylist } from "./usePublicPlaylist.tsx";
 import { useHiddenPlaylistTracks } from "../../contexts/PlaylistBulkActions.ts";
 import type { PlaylistStats, StaticPlaylist } from "../../utils/playlistStats.ts";
-import { apiFetchWithin, asApiError } from "../../utils/api/core.ts";
+import {
+  apiFetchWithin,
+  asApiError,
+  resolveAuthenticatedApiAssetUrl,
+} from "../../utils/api/core.ts";
 import { getApiErrorText } from "../../utils/api/errors.ts";
 import { routeStateOf } from "../../navigation/routeState.ts";
 import { isNativeImportProvider } from "../../../../lib/importProviders.ts";
@@ -226,6 +229,7 @@ function buildManageMenuItems(params: {
   pluginActions: ReturnType<typeof usePlaylistPluginActions>;
   onEdit: () => void;
   onOpenMembers: () => void;
+  syncNow: LibraryMenuItem;
   onUpdateSyncInterval: (hours: number) => void;
   onUpdateKeepRemoved: (keep: boolean) => void;
   onOpenDetach: () => void;
@@ -286,6 +290,7 @@ function buildManageMenuItems(params: {
         : null,
     ],
     [
+      params.canSync && params.syncNow,
       autoSyncItem,
       params.isSynced
         ? {
@@ -490,7 +495,6 @@ function buildPlaylistMetaNode(params: {
   playlist: StaticPlaylist;
   owner: string | null;
   isPublic: boolean;
-  trackLabel: ReactNode;
   sourceSummary: string | null;
   onOpenMembers: () => void;
 }) {
@@ -512,35 +516,15 @@ function buildPlaylistMetaNode(params: {
     params.owner
   );
   return joinMeta([
-    ownerNode,
+    params.sourceSummary && (
+      <>
+        {params.playlist.importSource?.syncEnabled && <Check aria-hidden="true" />}
+        {params.sourceSummary}
+      </>
+    ),
+    (!params.sourceSummary || memberNames || params.isPublic) && ownerNode,
     params.isPublic ? "Public" : null,
-    params.trackLabel,
-    params.sourceSummary,
   ]);
-}
-
-function PlaylistSyncCorner({
-  canSync,
-  canManage,
-  syncing,
-  onSync,
-}: {
-  canSync: boolean;
-  canManage: boolean;
-  syncing: boolean;
-  onSync: () => void;
-}) {
-  if (!canSync || !canManage) return null;
-  return (
-    <TooltipButton
-      className="native-library-icon-button"
-      label={syncing ? "Syncing…" : "Sync now"}
-      onClick={() => !syncing && onSync()}
-      aria-disabled={syncing}
-    >
-      {syncing ? <DotLoader size="sm" label={null} /> : <RefreshCw aria-hidden="true" />}
-    </TooltipButton>
-  );
 }
 
 function buildDetailActionMenuItems(params: {
@@ -551,6 +535,7 @@ function buildDetailActionMenuItems(params: {
   pluginActions: ReturnType<typeof usePlaylistPluginActions>;
   onEdit: () => void;
   onOpenMembers: () => void;
+  syncNow: LibraryMenuItem;
   onUpdateSyncInterval: (hours: number) => void;
   onUpdateKeepRemoved: (keep: boolean) => void;
   onOpenDetach: () => void;
@@ -578,6 +563,7 @@ function buildDetailActionMenuItems(params: {
     pluginActions: params.pluginActions,
     onEdit: params.onEdit,
     onOpenMembers: params.onOpenMembers,
+    syncNow: params.syncNow,
     onUpdateSyncInterval: params.onUpdateSyncInterval,
     onUpdateKeepRemoved: params.onUpdateKeepRemoved,
     onOpenDetach: params.onOpenDetach,
@@ -607,21 +593,16 @@ function PlaylistDetail({
   const pluginActions = usePlaylistPluginActions(playlist.id);
   const { tracks: savedTracks, loading, error, refresh } = playlistTracks;
   const hiddenTrackIds = useHiddenPlaylistTracks().get(playlist.id);
-  const tracks = useMemo(
-    () =>
-      hiddenTrackIds ? savedTracks.filter((track) => !hiddenTrackIds.has(track.id)) : savedTracks,
-    [hiddenTrackIds, savedTracks],
-  );
-  const recordHistory = playlist.recordHistory !== false;
-  const playback = usePlaylistTrackPlayback({
-    tracks,
-    playbackSource: {
-      type: "playlist",
-      id: playlist.id,
-      label: playlist.name || "Playlist",
-      recordHistory,
-    },
-  });
+  const source = browsePlaylistSource(playlist.importSource);
+  const hasSource = Boolean(source);
+  const tracks = useMemo(() => {
+    const visible = hiddenTrackIds
+      ? savedTracks.filter((track) => !hiddenTrackIds.has(track.id))
+      : savedTracks;
+    return hasSource ? withSyncedPreviews(visible, resolveAuthenticatedApiAssetUrl) : visible;
+  }, [hiddenTrackIds, savedTracks, hasSource]);
+  const playbackSource = playlistPlaybackSource(playlist, source);
+  const playback = usePlaylistTrackPlayback({ tracks, playbackSource });
   const [editOpen, setEditOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteTracks, setDeleteTracks] = useState(false);
@@ -642,11 +623,6 @@ function PlaylistDetail({
     0,
     getStaticPlaylistTrackCount(playlist, stats, savedTracks.length) -
       (savedTracks.length - tracks.length),
-  );
-  const trackLabel = tracks.length ? (
-    <PlaylistTrackCount counts={playback.counts} />
-  ) : (
-    formatTrackTotal(totalTracks)
   );
   const owner = playlist.ownerUsername || user?.username || null;
   const publicPlaylist = usePublicPlaylist(playlist, () => setEditOpen(true));
@@ -791,6 +767,13 @@ function PlaylistDetail({
     pluginActions,
     onEdit: () => setEditOpen(true),
     onOpenMembers: () => setMembersOpen(true),
+    syncNow: {
+      id: "sync-now",
+      label: syncing ? "Syncing…" : "Sync now",
+      icon: RefreshCw,
+      disabled: syncing,
+      onSelect: handleSync,
+    },
     onUpdateSyncInterval: (hours) => void updateSyncInterval(hours),
     onUpdateKeepRemoved: (keep) => void updateKeepRemoved(keep),
     onOpenDetach: () => setConfirmDetach(true),
@@ -805,7 +788,7 @@ function PlaylistDetail({
 
   return (
     <CollectionPage tintSrc={artworkUrl} className="playlist-page">
-      <CollectionHeader
+      <PlaylistHeader
         cover={
           <PlaylistDetailCover
             playlist={playlist}
@@ -814,61 +797,41 @@ function PlaylistDetail({
             onEdit={() => setEditOpen(true)}
           />
         }
-        corner={
-          <PlaylistSyncCorner
-            canSync={importMeta.canSync}
-            canManage={canManage}
-            syncing={syncing}
-            onSync={() => void handleSync()}
-          />
-        }
         title={playlist.name}
-        subtitle={playlist.description}
-        meta={buildPlaylistMetaNode({
+        description={playlist.description}
+        source={buildPlaylistMetaNode({
           playlist,
           owner,
           isPublic: publicPlaylist.isPublic,
-          trackLabel,
           sourceSummary: importMeta.sourceSummary,
           onOpenMembers: () => setMembersOpen(true),
         })}
-        actions={
-          <>
-            <CollectionPlayButtons
-              label={playlist.name}
-              previewOnly={playback.previewOnly}
-              preview={playback.preview}
-              disabled={playback.disabled}
-              isPlaying={playback.isListPlaying}
-              isShuffleEnabled={playback.isShuffleEnabled}
-              onPlay={playback.handlePlayAll}
-              onShuffle={playback.handleShufflePlay}
-            />
-            <LibraryItemMenu
-              label={playlist.name}
-              contextMenu={false}
-              items={[
-                ...playback.queueMenuItems,
-                {
-                  id: "share",
-                  label: "Share",
-                  icon: Share,
-                  separatorBefore: true,
-                  onSelect: () =>
-                    share(
-                      { kind: "playlist", playlistId: playlist.id, title: playlist.name },
-                      playlist.name,
-                    ),
-                },
-                ...menuItems,
-              ]}
-            />
-          </>
-        }
-      />
+        trackTotal={totalTracks}
+        playback={playback}
+        items={[
+          {
+            id: "share",
+            label: "Share",
+            icon: Share,
+            onSelect: () =>
+              share(
+                { kind: "playlist", playlistId: playlist.id, title: playlist.name },
+                playlist.name,
+              ),
+          },
+          ...menuItems,
+        ]}
+      >
+        {source && (
+          <CatalogFavoriteButton
+            item={{ kind: "playlist", ...source, name: playlist.name, trackCount: totalTracks }}
+          />
+        )}
+      </PlaylistHeader>
       <PlaylistTracks
         entry={playlist}
         kind="shared"
+        playlistCounts={playback.counts}
         tracks={tracks}
         loading={loading}
         error={error}
@@ -876,7 +839,7 @@ function PlaylistDetail({
         staticPlaylists={staticPlaylists}
         fetchStatus={fetchStatus}
         emptyMessage="No tracks yet."
-        recordHistory={recordHistory}
+        playbackSource={playbackSource}
       />
       {!importMeta.isSynced ? (
         <PlaylistRecommendedSection

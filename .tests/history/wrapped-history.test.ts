@@ -1,3 +1,4 @@
+import "../helpers/unpacedMetadata.ts";
 import assert from "node:assert/strict";
 import { afterAll, afterEach, beforeEach, test, vi } from "vite-plus/test";
 import type { RequestUser } from "../../backend/middleware/requestUser.ts";
@@ -8,15 +9,6 @@ import {
   setupIsolatedBackend,
 } from "../helpers/backendTestHarness.ts";
 import { wrappedPeriod, type WrappedPlay } from "../../backend/services/wrapped/metrics.ts";
-
-vi.mock("../../backend/services/apiClients/rateLimiter.ts", async (importOriginal) => {
-  const { default: createRateLimiter } =
-    await importOriginal<typeof import("../../backend/services/apiClients/rateLimiter.ts")>();
-  return {
-    default: (_minTime: number, options: Parameters<typeof createRateLimiter>[1]) =>
-      createRateLimiter(0, options),
-  };
-});
 
 const [state, { db }, { userOps }, history, reports, { default: wrapped }] =
   await setupIsolatedBackend(

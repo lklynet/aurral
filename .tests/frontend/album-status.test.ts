@@ -43,7 +43,7 @@ test("recovery codes link to the place that fixes them", () => {
   });
   assert.ok(review != null);
   assert.equal(review.recovery?.message, "Some tracks need review.");
-  assert.deepEqual(review.recovery?.link, { to: "/activity/queue", label: "Review in Activity" });
+  assert.deepEqual(review.recovery?.link, { activity: "review", label: "Review in Activity" });
 
   const failed = describeAlbumStatus({
     status: "failed",

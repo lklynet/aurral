@@ -13,7 +13,7 @@ import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import { FriendButton } from "../components/FriendButton";
 import { FriendArt, friendArtSrc, useFriends, useHubLink } from "../components/PlayerFriends";
 import { TrackList, type TrackListRow } from "../components/TrackList";
-import { useSongMenu } from "../components/TrackActions";
+import { useSongMenu, useSongSelectionMenu } from "../components/TrackActions";
 import { ChartArtistCard, ChartAlbumsRail } from "./ChartCards";
 import { useArtistLibraryLookup } from "../hooks/useArtistLibraryLookup";
 import { useArtistTasteFeedback } from "../hooks/useArtistTasteFeedback";
@@ -28,7 +28,7 @@ import { peopleClient } from "../utils/api/clients/people.ts";
 import { readApiError } from "../utils/api/errors.ts";
 import type { BrowseShelfPlaylist } from "./DiscoverPlaylistSection";
 import { formatTrackTotal } from "./playlists/playlistPageUtils";
-import { useSyncedPlaylistIds } from "./usePlaylistShelf";
+import { useSyncedPlaylists } from "./usePlaylistShelf";
 import { resolveAlbumPath, resolveArtistPath } from "../navigation/resolveLinks.ts";
 import { albumPath } from "../../../lib/albumPath.ts";
 import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
@@ -133,7 +133,7 @@ export function ProfilePlaylists({
   name: string;
   playlists: BrowseShelfPlaylist[];
 }) {
-  const syncedId = useSyncedPlaylistIds();
+  const { findSynced } = useSyncedPlaylists();
   const playbackFor = useCatalogPlayback();
   if (!playlists.length) return null;
   return (
@@ -143,7 +143,7 @@ export function ProfilePlaylists({
           key={`${playlist.provider}:${playlist.id}`}
           playlist={playlist}
           playbackFor={playbackFor}
-          syncedId={syncedId(playlist)}
+          synced={findSynced(playlist)}
           detail={
             isBlendPlaylist(playlist)
               ? `You and ${name} · ${formatTrackTotal(playlist.trackCount)}`
@@ -191,6 +191,7 @@ function ProfileTracks({
   tracks: TopPlays["tracks"];
 }) {
   const songMenu = useSongMenu();
+  const selectSongs = useSongSelectionMenu();
   const { currentTrack, isPlaying, isStarting, isLoading, playTrack, togglePlayPause } =
     useAudioQueue();
   const source = { type: "friend-top-tracks", id, label: `${name}'s top tracks` };
@@ -213,11 +214,18 @@ function ProfileTracks({
       : null;
   });
   const queue = previews.filter((track) => track !== null);
-  const rows = tracks.map((track, index): TrackListRow => {
+  const picks = tracks.map((track, index) => {
     const playable = previews[index];
-    const active = !!playable && currentTrack?.id === playable.id;
     const key = JSON.stringify([track.artist, track.title]);
-    const song = profileSong(track, String(playable?.id ?? key));
+    return {
+      key,
+      track,
+      song: profileSong(track, String(playable?.id ?? key)),
+      queueTrack: playable,
+    };
+  });
+  const rows = picks.map(({ key, track, song, queueTrack: playable }, index): TrackListRow => {
+    const active = !!playable && currentTrack?.id === playable.id;
     return {
       key,
       number: index + 1,
@@ -245,7 +253,12 @@ function ProfileTracks({
       <div className="native-library-section-heading">
         <h2>Top tracks</h2>
       </div>
-      <TrackList label="Top tracks" rows={rows} variant="compact" />
+      <TrackList
+        label="Top tracks"
+        rows={rows}
+        variant="compact"
+        selectionMenu={selectSongs(picks, source)}
+      />
     </section>
   );
 }

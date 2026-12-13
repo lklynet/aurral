@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { browsePlaylistSource } from "../../../lib/browsePlaylists.ts";
+import { useCatalogFavorite, type CatalogFavorite } from "../hooks/useCatalogFavorites";
+import type { ComponentProps, ReactNode } from "react";
 import { useShareMenuItem } from "../hooks/useShareAction";
 import { usePlaylistPluginActions } from "../hooks/usePluginActions";
 import type { CatalogPlayback } from "../hooks/useCatalogPlayback";
@@ -89,36 +91,61 @@ function SyncedBadge({ importSource }: { importSource: StaticPlaylist["importSou
   );
 }
 
+function SyncedPlaylistCard({
+  item,
+  ...props
+}: ComponentProps<typeof PlaylistCard> & { item: Extract<CatalogFavorite, { kind: "playlist" }> }) {
+  const favorite = useCatalogFavorite(item);
+  return <PlaylistCard {...props} favorite={favorite} />;
+}
+
 export function LibraryPlaylistCard({
   playlist,
   artworkUrl,
   detail,
   playbackFor,
-  playable,
+  stats,
+  row,
 }: {
   playlist: Pick<StaticPlaylist, "id" | "name"> &
-    Partial<Pick<StaticPlaylist, "importSource" | "recordHistory">>;
+    Partial<Pick<StaticPlaylist, "importSource" | "recordHistory" | "trackCount">>;
   artworkUrl?: string | null;
   detail: ReactNode;
   playbackFor: CatalogPlayback;
-  playable: boolean;
+  stats?: PlaylistStatus["staticPlaylistStats"][string];
+  row?: boolean;
 }) {
-  const { id, name, recordHistory } = playlist;
+  const { id, name, recordHistory, trackCount } = playlist;
   const plugins = usePlaylistPluginActions(id);
   const share = useShareMenuItem();
-  const items = [share({ kind: "playlist", playlistId: id, title: name }, name), ...plugins];
-  return (
-    <PlaylistCard
-      name={name}
-      link={{ to: playlistPath(id) }}
-      artworkUrl={artworkUrl}
-      detail={detail}
-      badge={playlist.importSource && <SyncedBadge importSource={playlist.importSource} />}
-      playback={
-        playable ? playbackFor({ kind: "library-playlist", id, name, recordHistory }) : null
-      }
-      items={items}
-    />
+  const source = browsePlaylistSource(playlist.importSource);
+  const previewOnly = Boolean(
+    source && stats && !stats.done && stats.pending + stats.downloading + stats.failed > 0,
+  );
+  const props = {
+    name,
+    link: { to: playlistPath(id) },
+    artworkUrl,
+    detail,
+    row,
+    badge: playlist.importSource && <SyncedBadge importSource={playlist.importSource} />,
+    playback:
+      stats?.done || previewOnly
+        ? playbackFor({
+            kind: "library-playlist",
+            id,
+            name,
+            recordHistory,
+            previewOnly,
+            catalog: source,
+          })
+        : null,
+    items: [share({ kind: "playlist", playlistId: id, title: name }, name), ...plugins],
+  };
+  return source ? (
+    <SyncedPlaylistCard {...props} item={{ kind: "playlist", ...source, name, trackCount }} />
+  ) : (
+    <PlaylistCard {...props} />
   );
 }
 

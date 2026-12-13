@@ -7,9 +7,25 @@ tag="${RELEASE_TAG:?RELEASE_TAG is required}"
 pkgrel="${PKGREL:-1}"
 
 if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "Release $tag does not publish an AUR package."
-  exit 0
+  echo "Expected a stable release tag, got $tag." >&2
+  exit 1
 fi
+
+[[ "$pkgrel" =~ ^[1-9][0-9]*$ ]] || exit 1
+mode=${AUR_MODE:-validate}
+if [[ "$mode" == auto ]]; then
+  if [[ -n "${AUR_SSH_PRIVATE_KEY:-}" ]]; then
+    mode=publish
+  else
+    echo "::warning::AUR publishing is not configured. Validating only."
+    mode=validate
+  fi
+fi
+case "$mode" in
+  publish) : "${AUR_SSH_PRIVATE_KEY:?Publishing requires the AUR SSH key}" ;;
+  validate) ;;
+  *) exit 1 ;;
+esac
 
 pkgname='aurral-bin'
 version="${tag#v}"
@@ -84,9 +100,14 @@ run_as_builder makepkg --printsrcinfo > .SRCINFO
 run_as_builder makepkg --syncdeps --cleanbuild --clean --noconfirm
 run_as_builder namcap "$(run_as_builder makepkg --packagelist)"
 
-if [[ -z "${AUR_SSH_PRIVATE_KEY:-}" ]]; then
-  echo 'AUR_SSH_PRIVATE_KEY is not set; build complete, skipping publish.'
+if [[ "$mode" == validate ]]; then
+  echo "Validated $pkgname $pkgver-$pkgrel. No AUR publish requested." | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
   exit 0
+fi
+
+if [[ "$(gh api "repos/$repo/releases/latest" --jq .tag_name)" != "$tag" ]]; then
+  echo "Refusing to publish an older release." >&2
+  exit 1
 fi
 
 key_file="$work_dir/id_ed25519"
@@ -106,10 +127,11 @@ git config user.name 'aurral-ci'
 git config user.email 'noreply@aurral.org'
 git add -A
 
-if git diff --cached --quiet; then
-  echo 'AUR package is already up to date.'
-  exit 0
+if ! git diff --cached --quiet; then
+  git commit -m "$pkgname: update to $pkgver-$pkgrel"
+  git push origin HEAD:master
 fi
 
-git commit -m "$pkgname: update to $pkgver-$pkgrel"
-git push origin HEAD:master
+remote=$(git ls-remote --exit-code origin refs/heads/master | cut -f1)
+test "$remote" = "$(git rev-parse HEAD)"
+echo "Verified $pkgname $pkgver-$pkgrel on AUR at $remote." | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"

@@ -1,0 +1,80 @@
+import type { ReactNode } from "react";
+import { CollectionHeader, CollectionPlayButtons } from "../../../components/CollectionHeader";
+import {
+  groupMenuItems,
+  LibraryItemMenu,
+  type LibraryMenuItem,
+} from "../../../components/LibraryItemMenu";
+import { Pause, SoundWave } from "../../../components/icons";
+import { formatTrackTotal } from "../../../utils/trackAvailability";
+import { PlaylistTrackCount } from "./PlaylistTrackCount";
+import type { usePlaylistTrackPlayback } from "./playlistTrackComponents";
+
+export function PlaylistHeader({
+  cover,
+  title,
+  description,
+  source,
+  trackTotal,
+  playback,
+  children,
+  items = [],
+}: {
+  cover: ReactNode;
+  title: string;
+  description?: string | null;
+  source: ReactNode;
+  trackTotal: number;
+  playback: ReturnType<typeof usePlaylistTrackPlayback>;
+  children?: ReactNode;
+  items?: LibraryMenuItem[];
+}) {
+  const { counts, preview } = playback;
+  const total = counts.full + counts.previews + counts.unavailable;
+  const mixed = counts.full > 0 && counts.full < total;
+  const menu = groupMenuItems(
+    [
+      preview && {
+        id: "previews",
+        icon: preview.playing ? Pause : SoundWave,
+        label: preview.playing ? "Pause previews" : `Preview ${formatTrackTotal(preview.count)}`,
+        onSelect: preview.toggle,
+      },
+      ...playback.queueMenuItems,
+    ],
+    items,
+  );
+  return (
+    <CollectionHeader
+      cover={cover}
+      title={title}
+      subtitle={description}
+      meta={
+        <>
+          {source && <span className="playlist-detail__source">{source}</span>}
+          {total ? (
+            <PlaylistTrackCount counts={counts} />
+          ) : (
+            Number.isFinite(trackTotal) && formatTrackTotal(trackTotal)
+          )}
+        </>
+      }
+      actions={
+        <>
+          <CollectionPlayButtons
+            label={title}
+            previewOnly={playback.previewOnly}
+            playCount={mixed ? counts.full : undefined}
+            disabled={playback.disabled}
+            isPlaying={playback.isListPlaying}
+            isShuffleEnabled={playback.isShuffleEnabled}
+            onPlay={playback.handlePlayAll}
+            onShuffle={playback.handleShufflePlay}
+          />
+          {children}
+          <LibraryItemMenu label={title} contextMenu={false} items={menu} />
+        </>
+      }
+    />
+  );
+}

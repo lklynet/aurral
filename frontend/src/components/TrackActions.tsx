@@ -11,6 +11,8 @@ import { trackAddLabel } from "../utils/trackDownloadLabel";
 import { DownloadingIcon } from "./DotLoader";
 import { Download, ListMusic, Music, Plus, User } from "./icons";
 import { groupMenuItems, type LibraryMenuItem } from "./LibraryItemMenu";
+import type { MusicMenu } from "./MusicItemMenu";
+import type { TrackListRow } from "./TrackList";
 import {
   TrackPlaylistPickerContent,
   type PlaylistSelection,
@@ -55,6 +57,10 @@ function playlistItem(picker: Picker, move: boolean): LibraryMenuItem | null {
   };
 }
 
+export function playlistMenuItems(picker: Picker) {
+  return [playlistItem(picker, false), playlistItem(picker, true)];
+}
+
 export function trackMenuItems({
   track,
   share,
@@ -78,8 +84,7 @@ export function trackMenuItems({
   albumLink?: Link | null;
 }) {
   return [
-    picker && playlistItem(picker, false),
-    picker && playlistItem(picker, true),
+    ...(picker ? playlistMenuItems(picker) : []),
     onAdd && {
       id: "add-library",
       label: trackAddLabel(downloading, submitting),
@@ -176,4 +181,45 @@ export function useSongMenu(excludedPlaylistIds?: string[]) {
       onMenuOpen: addToPlaylist && save.onLoadPlaylists,
     };
   };
+}
+
+export type SongPick = {
+  key: TrackListRow["key"];
+  song: Song;
+  queueTrack?: QueueTrackInput | null;
+};
+
+export function useSongSelectionMenu(excludedPlaylistIds?: string[]) {
+  const save = useTrackSaveActions();
+  const queueItems = useQueueTrackActions();
+  const pluginItems = usePluginActions();
+  return (picks: readonly SongPick[], source?: PlaybackSource) =>
+    (keys: TrackListRow["key"][]): MusicMenu | null => {
+      const wanted = new Set(keys.map(String));
+      const picked = picks.filter((pick) => wanted.has(String(pick.key)));
+      const songs = picked.map((pick) => pick.song);
+      const [first] = songs;
+      if (!first) return null;
+      const add = save.onBulkAddToPlaylist;
+      const trackIds = songs.flatMap((song) => song.libraryTrackId ?? []);
+      return {
+        items: groupMenuItems(
+          queueItems(
+            picked.flatMap((pick) => pick.queueTrack ?? []),
+            { source },
+          ),
+          playlistMenuItems({
+            playlists: save.playlists,
+            loading: save.playlistsLoading,
+            saving: save.bulkActionLoading,
+            error: save.playlistMenuError,
+            defaultNewPlaylistName: save.getDefaultPlaylistName(first),
+            excludedPlaylistIds,
+            onAddTrackToPlaylist: add ? (target) => add(songs, target) : null,
+          }),
+          pluginItems("track", { trackIds }),
+        ),
+        onMenuOpen: add && save.onLoadPlaylists,
+      };
+    };
 }
