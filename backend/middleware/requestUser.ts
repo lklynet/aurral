@@ -10,10 +10,16 @@ export interface RequestUser {
   roleSource?: string;
 }
 
+export interface RequestSession {
+  expiresAt: number;
+  reauthenticatedAt: number;
+}
+
 export type AppEnv = {
   Bindings: HttpBindings;
   Variables: {
     user?: RequestUser;
+    session?: RequestSession;
     clientIp: string;
     peerIp: string;
     protocol: string;

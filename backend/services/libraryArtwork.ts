@@ -162,8 +162,11 @@ const latestScanStmt = db.prepare<[], { completedAt: number | null }>(
 const versionOf = (...parts: unknown[]) =>
   crypto.createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 12);
 
-const libraryIds = (ids: readonly (string | number)[]) =>
-  JSON.stringify([...new Set(ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))]);
+const normalizeLibraryIds = (ids: readonly (string | number)[]) => [
+  ...new Set(ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0)),
+];
+
+const libraryIds = (ids: readonly (string | number)[]) => JSON.stringify(normalizeLibraryIds(ids));
 
 const albumVersions = (json: string, revision: string) =>
   new Map(
@@ -184,6 +187,52 @@ const albumVersions = (json: string, revision: string) =>
       ]),
   );
 
+const buildArtistVersionsMap = (
+  artists: ReturnType<typeof artistVersionsStmt.all>,
+  leadAlbums: Map<string, string>,
+  revision: string,
+) =>
+  new Map(
+    artists.map((row) => [
+      String(row.id),
+      versionOf(
+        revision,
+        row.mbid ?? "",
+        row.overridden_at ?? "",
+        row.lead_album_id ?? "",
+        leadAlbums.get(String(row.lead_album_id)) ?? "",
+      ),
+    ]),
+  );
+
+export function getLibraryArtworkVersionsBatch(
+  artistIds: readonly (string | number)[],
+  albumIds: readonly (string | number)[],
+) {
+  const uniqueArtistIds = normalizeLibraryIds(artistIds);
+  const uniqueAlbumIds = normalizeLibraryIds(albumIds);
+  if (!uniqueArtistIds.length && !uniqueAlbumIds.length) {
+    return { artists: new Map<string, string>(), albums: new Map<string, string>() };
+  }
+  const revision = revisionStmt.get()?.value ?? "";
+  const artistRows = uniqueArtistIds.length
+    ? artistVersionsStmt.all(JSON.stringify(uniqueArtistIds))
+    : [];
+  const combinedAlbumIds = new Set(uniqueAlbumIds);
+  for (const row of artistRows) {
+    if (row.lead_album_id != null) combinedAlbumIds.add(row.lead_album_id);
+  }
+  const albums = combinedAlbumIds.size
+    ? albumVersions(JSON.stringify([...combinedAlbumIds]), revision)
+    : new Map<string, string>();
+  return {
+    artists: artistRows.length
+      ? buildArtistVersionsMap(artistRows, albums, revision)
+      : new Map<string, string>(),
+    albums,
+  };
+}
+
 export function getLibraryArtworkVersions(
   kind: LibraryArtworkKind,
   ids: readonly (string | number)[],
@@ -197,18 +246,7 @@ export function getLibraryArtworkVersions(
     JSON.stringify(artists.flatMap((row) => row.lead_album_id ?? [])),
     revision,
   );
-  return new Map(
-    artists.map((row) => [
-      String(row.id),
-      versionOf(
-        revision,
-        row.mbid ?? "",
-        row.overridden_at ?? "",
-        row.lead_album_id ?? "",
-        leadAlbums.get(String(row.lead_album_id)) ?? "",
-      ),
-    ]),
-  );
+  return buildArtistVersionsMap(artists, leadAlbums, revision);
 }
 
 export const buildLibraryArtworkUrl = (

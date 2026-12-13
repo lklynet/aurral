@@ -251,6 +251,10 @@ export default new Hono<AppEnv>()
     return c.json({ success: true }, 200);
   })
   .get("/me", requireAuth, (c) => {
+    const existingSession = c.get("session");
+    if (existingSession) {
+      return c.json({ user: c.var.user, expiresAt: existingSession.expiresAt }, 200);
+    }
     const token = bearerToken(c);
     const session = token ? getSessionByToken(token) : null;
     if (!session?.user) {

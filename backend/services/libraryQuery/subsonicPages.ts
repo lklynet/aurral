@@ -305,35 +305,42 @@ function compareSqliteNoCase(left: string, right: string) {
   return a > b ? 1 : 0;
 }
 
-const albumSummaryHeaderStmt = db.prepare<
-  [string],
-  Pick<
-    LibraryAlbumsRow,
-    | "id"
-    | "identity_key"
-    | "mbid"
-    | "release_group_mbid"
-    | "artist_id"
-    | "title"
-    | "album_artist"
-    | "release_date"
-    | "created_at"
-    | "metadata_json"
-  > & {
-    artist_identity_key: LibraryArtistsRow["identity_key"];
-    artist_mbid: LibraryArtistsRow["mbid"];
-    artist_name: LibraryArtistsRow["name"];
-    artist_metadata_json: LibraryArtistsRow["metadata_json"];
-  }
->(`
+const ALBUM_SUMMARY_HEADER_SELECT = `
   SELECT album.id, album.identity_key, album.mbid, album.release_group_mbid, album.artist_id,
          album.title, album.album_artist, album.release_date, album.created_at, album.metadata_json,
          artist.identity_key AS artist_identity_key, artist.mbid AS artist_mbid,
          artist.name AS artist_name, artist.metadata_json AS artist_metadata_json
   FROM library_albums AS album
-  JOIN library_artists AS artist ON artist.id = album.artist_id
-  WHERE album.id IN (SELECT value FROM json_each(?))
-`);
+  JOIN library_artists AS artist ON artist.id = album.artist_id`;
+
+type AlbumSummaryHeaderRow = Pick<
+  LibraryAlbumsRow,
+  | "id"
+  | "identity_key"
+  | "mbid"
+  | "release_group_mbid"
+  | "artist_id"
+  | "title"
+  | "album_artist"
+  | "release_date"
+  | "created_at"
+  | "metadata_json"
+> & {
+  artist_identity_key: LibraryArtistsRow["identity_key"];
+  artist_mbid: LibraryArtistsRow["mbid"];
+  artist_name: LibraryArtistsRow["name"];
+  artist_metadata_json: LibraryArtistsRow["metadata_json"];
+};
+
+const albumSummaryHeaderStmt = db.prepare<[string], AlbumSummaryHeaderRow>(
+  `${ALBUM_SUMMARY_HEADER_SELECT}
+   WHERE album.id IN (SELECT value FROM json_each(?))`,
+);
+
+const albumSummaryHeaderByKeysStmt = db.prepare<[string], AlbumSummaryHeaderRow>(
+  `${ALBUM_SUMMARY_HEADER_SELECT}
+   WHERE album.identity_key IN (SELECT value FROM json_each(?))`,
+);
 
 type AlbumSummaryTrackMediaRow = {
   album_id: number;
@@ -645,19 +652,15 @@ function summarizeAlbumTracks(
   return { songCount: orderedTracks.length, durationSec, trackMetadataList };
 }
 
-export function getLibraryAlbumSummariesByIds({
-  source = null,
-  availableOnly = false,
-  ids = [],
-}: LibraryScope & { ids?: readonly number[] } = {}): LibraryAlbumSummary[] {
-  const uniqueIds = [...new Set(ids.filter((id) => Number.isSafeInteger(id) && id > 0))];
-  if (!uniqueIds.length) return [];
-  const sourceFilter = normalizeSource(source);
-  const albumManagement = getManagementMap("album");
-  const idsJson = JSON.stringify(uniqueIds);
-  const headers = albumSummaryHeaderStmt.all(idsJson);
+function buildAlbumSummariesFromHeaders(
+  headers: AlbumSummaryHeaderRow[],
+  sourceFilter: string | null,
+  availableOnly: LibraryAvailability,
+  preloadedAlbumManagement?: ReturnType<typeof getManagementMap>,
+): LibraryAlbumSummary[] {
   if (!headers.length) return [];
-
+  const albumManagement = preloadedAlbumManagement ?? getManagementMap("album");
+  const idsJson = JSON.stringify(headers.map((header) => header.id));
   const where = ["album_track.album_id IN (SELECT value FROM json_each(?))"];
   const params: unknown[] = [idsJson];
   appendMediaScope(where, params, sourceFilter, availableOnly, "media", true);
@@ -721,7 +724,41 @@ export function getLibraryAlbumSummariesByIds({
       ...stats,
     });
   }
-  return orderByIds(ids, summaries);
+  return summaries;
+}
+
+export function getLibraryAlbumSummariesByIds({
+  source = null,
+  availableOnly = false,
+  ids = [],
+}: LibraryScope & { ids?: readonly number[] } = {}): LibraryAlbumSummary[] {
+  const uniqueIds = [...new Set(ids.filter((id) => Number.isSafeInteger(id) && id > 0))];
+  if (!uniqueIds.length) return [];
+  const headers = albumSummaryHeaderStmt.all(JSON.stringify(uniqueIds));
+  return orderByIds(
+    ids,
+    buildAlbumSummariesFromHeaders(headers, normalizeSource(source), availableOnly),
+  );
+}
+
+export function getLibraryAlbumSummariesByIdentityKeys({
+  source = null,
+  availableOnly = false,
+  identityKeys = [],
+  albumManagement,
+}: LibraryScope & {
+  identityKeys?: readonly string[];
+  albumManagement?: ReturnType<typeof getManagementMap>;
+} = {}): LibraryAlbumSummary[] {
+  const uniqueKeys = [...new Set(identityKeys.map((key) => key.trim()).filter(Boolean))];
+  if (!uniqueKeys.length) return [];
+  const headers = albumSummaryHeaderByKeysStmt.all(JSON.stringify(uniqueKeys));
+  return buildAlbumSummariesFromHeaders(
+    headers,
+    normalizeSource(source),
+    availableOnly,
+    albumManagement,
+  );
 }
 
 export function getLibraryAlbumSummaryPage(options: LibraryAlbumPageOptions = {}) {

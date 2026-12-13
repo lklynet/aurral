@@ -1,7 +1,17 @@
-import { foldDiacritics } from "./providers/metadataRanking.ts";
+import { foldDiacritics, hasNonAscii } from "./providers/metadataRanking.ts";
 
 export function searchWords(value: unknown) {
-  return foldDiacritics(String(value ?? "").normalize("NFKD"))
+  const str = String(value ?? "");
+  if (!str) return [];
+  if (!hasNonAscii(str)) {
+    return str
+      .toLowerCase()
+      .replace(/&/g, " and ")
+      .replace(/['`]/g, "")
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean);
+  }
+  return foldDiacritics(str.normalize("NFKD"))
     .toLowerCase()
     .replace(/&/g, " and ")
     .replace(/['’`]/g, "")

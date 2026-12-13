@@ -1,6 +1,6 @@
 import { db } from "../../config/db-sqlite.ts";
 import type { LibraryMediaFilesRow } from "../../db/rows.ts";
-import { refreshLibraryManagementCache } from "../libraryManagementStore.ts";
+import { getManagementMaps, refreshLibraryManagementCache } from "../libraryManagementStore.ts";
 import {
   albumMediaCondition,
   appendMediaScope,
@@ -382,7 +382,11 @@ function normalizeFavoriteTargets(
   });
 }
 
-function runCanonicalLibraryQuery(conditions: string[], parameters: unknown[]) {
+function runCanonicalLibraryQuery(
+  conditions: string[],
+  parameters: unknown[],
+  management?: ReturnType<typeof getManagementMaps>,
+) {
   const whereSql = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
   return buildLibraryFromRows(
     db
@@ -393,15 +397,16 @@ function runCanonicalLibraryQuery(conditions: string[], parameters: unknown[]) {
     ${libraryArtistOrder}`,
       )
       .iterate(...parameters),
+    management,
   );
 }
 
 export function getLibrary(
   options: LibraryScope & {
     favoriteKeys?: { kind: string; key: string | null | undefined }[] | null;
+    management?: ReturnType<typeof getManagementMaps>;
   } = {},
 ) {
-  refreshLibraryManagementCache();
   const sourceFilter = normalizeSource(options.source ?? null);
   const availableOnly = options.availableOnly ?? false;
   const favoriteTargets = normalizeFavoriteTargets(options.favoriteKeys);
@@ -412,8 +417,9 @@ export function getLibrary(
     if (!appendFavoriteTargetsCondition(favoriteTargets, conditions, parameters)) {
       return { artists: [], albums: [], tracks: [] };
     }
-    return runCanonicalLibraryQuery(conditions, parameters);
+    return runCanonicalLibraryQuery(conditions, parameters, options.management);
   }
+  refreshLibraryManagementCache();
   const cacheKey = `${sourceFilter || "all"}:${availableOnly === true ? "available" : "all"}`;
   const cached = libraryCache.get(cacheKey);
   if (cached) return cached;

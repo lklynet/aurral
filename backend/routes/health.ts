@@ -277,11 +277,15 @@ function applySignedInBootstrap(
   payload.ticketmasterConfigured = !!getTicketmasterApiKey();
 }
 
-function buildBootstrapPayload(req: CredentialRequest) {
+function buildBootstrapPayload(
+  req: CredentialRequest,
+  resolvedUser?: ReturnType<typeof resolveRequestUser>,
+) {
   const settings = dbOps.getSettings();
   const onboardingDone = settings.onboardingComplete;
-  const authRequired = isAuthRequiredByConfig();
-  const currentUser = resolveRequestUser(req);
+  const currentUser = resolvedUser === undefined ? resolveRequestUser(req) : resolvedUser;
+  const authRequired =
+    onboardingDone && (Boolean(currentUser && currentUser.id > 0) || isAuthRequiredByConfig());
 
   const oidcInfo = getOidcBootstrapInfo();
   const payload: BootstrapPayload = {
@@ -313,7 +317,7 @@ function buildBootstrapPayload(req: CredentialRequest) {
   payload.prowlarrConfigured = prowlarrClient.isConfigured();
   payload.ytdlpConfigured = getDownloadClient("ytdlp").isConfigured();
   payload.deemixConfigured = getDownloadClient("deemix").isConfigured();
-  payload.localNetworkBypass = getLocalNetworkBypassStatus(req);
+  payload.localNetworkBypass = getLocalNetworkBypassStatus(req, settings);
   payload.proxyLogoutUrl = process.env.AUTH_PROXY_LOGOUT_URL || null;
   const proxySession = issueProxySession(req);
   if (proxySession) payload.token = proxySession.token;
@@ -345,7 +349,7 @@ export default new Hono<AppEnv>()
       const settings = dbOps.getSettings();
       const credentials = requestCredentials(c);
       const currentUser = resolveRequestUser(credentials);
-      const payload: HealthResponse = buildBootstrapPayload(credentials);
+      const payload: HealthResponse = buildBootstrapPayload(credentials, currentUser);
       if (currentUser) {
         const artistCount = getCachedArtistCount();
         payload.library = {

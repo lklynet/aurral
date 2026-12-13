@@ -172,7 +172,7 @@ export function normalizeStringList(value: unknown) {
 }
 
 export function parseStringListJson(value: string | null | undefined) {
-  if (!value) return [];
+  if (!value || value === "[]") return [];
   try {
     return normalizeStringList(JSON.parse(value));
   } catch {

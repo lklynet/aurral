@@ -205,14 +205,17 @@ function reconcileLocalGrants(
   const remoteIds = new Set(outgoing.map((item) => item.id));
   let changed = false;
 
+  const existingById = new Map<string, ReturnType<typeof listLocalFriendGrants>[number]>();
   for (const local of listLocalFriendGrants()) {
     if (!remoteIds.has(local.grant_id)) {
       deleteLocalFriendGrant(local.grant_id);
       changed = true;
+    } else {
+      existingById.set(local.grant_id, local);
     }
   }
   for (const item of outgoing) {
-    const existing = listLocalFriendGrants().find((row) => row.grant_id === item.id);
+    const existing = existingById.get(item.id);
     const accepted = item.acceptedAt !== null;
     if (!existing || Boolean(existing.accepted) !== accepted || existing.handle !== item.handle) {
       upsertLocalFriendGrant({

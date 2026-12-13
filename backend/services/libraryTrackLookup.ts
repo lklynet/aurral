@@ -1,7 +1,7 @@
 import { db } from "../config/db-sqlite.ts";
 import { selectCanonicalFile } from "./canonicalFileSelector.ts";
 import { albumMediaCondition } from "./libraryQuery/core.ts";
-import { getCustomArtworkMap } from "./customArtworkService.ts";
+import { getLibraryCustomArtworkMaps } from "./customArtworkService.ts";
 import {
   getLibraryForTrackMatches,
   type LibraryAlbum,
@@ -83,12 +83,17 @@ const readField = (value: unknown, key: string): unknown =>
   typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
 
 export const trackCreditedArtistNames = (track: Pick<LibraryTrack, "metadata">) => {
-  const tags = readField(track.metadata, "tags");
-  for (const raw of [readField(tags, "artists"), readField(tags, "artist")]) {
-    const names = artistNames(raw).filter((name) => !isVariousArtistsCredit(name));
-    if (names.length > 1) return names;
+  const metadata = track.metadata;
+  if (!metadata || typeof metadata !== "object") return [];
+  const tags = readField(metadata, "tags");
+  if (tags && typeof tags === "object") {
+    for (const raw of [readField(tags, "artists"), readField(tags, "artist")]) {
+      if (raw == null || raw === "") continue;
+      const names = artistNames(raw).filter((name) => !isVariousArtistsCredit(name));
+      if (names.length > 1) return names;
+    }
   }
-  const rawCredits = readField(track.metadata, "credits");
+  const rawCredits = readField(metadata, "credits");
   if (Array.isArray(rawCredits)) {
     const names = artistNames(
       rawCredits.map((entry) => (typeof entry === "string" ? entry : readField(entry, "name"))),
@@ -178,9 +183,6 @@ const trackArtistMbids = (track: Pick<LibraryTrack, "artistMbid" | "artistMbids"
   return track.artistMbid ? [track.artistMbid] : [];
 };
 
-const isMultiArtistTrack = (track: Pick<LibraryTrack, "artistMbid" | "artistMbids" | "metadata">) =>
-  trackCreditedArtistNames(track).length > 1 || trackArtistMbids(track).length > 1;
-
 const openableArtistSql = `EXISTS (
   SELECT 1
   FROM library_albums AS album
@@ -240,7 +242,40 @@ const creditedAlbumArtistMbidsStmt = db.prepare<[string], { artist_mbid: string 
      )`,
 );
 
-export const indexFocusedLibrary = (library: LibraryInput, viewer: Viewer = library) => {
+function collectMultiArtistEntries(tracks: readonly LibraryTrack[]) {
+  const entries: { track: LibraryTrack; trackMbids: string[]; creditNames: string[] }[] = [];
+  for (const track of tracks) {
+    const creditNames = trackCreditedArtistNames(track);
+    const trackMbids = trackArtistMbids(track);
+    if (creditNames.length > 1 || trackMbids.length > 1) {
+      entries.push({ track, trackMbids, creditNames });
+    }
+  }
+  return entries;
+}
+
+function loadMissingPerformerIdentities(
+  tracks: readonly LibraryTrack[],
+  artistIdentityById: Map<number, string>,
+) {
+  const missingIds = [
+    ...new Set(
+      tracks
+        .map((track) => track.libraryArtistId)
+        .filter((id): id is number => id != null && !artistIdentityById.has(id)),
+    ),
+  ];
+  if (!missingIds.length) return;
+  for (const row of artistIdentitiesByIdsStmt.all(JSON.stringify(missingIds))) {
+    artistIdentityById.set(row.id, row.identity_key);
+  }
+}
+
+export const indexFocusedLibrary = (
+  library: LibraryInput,
+  viewer: Viewer = library,
+  preloadedArtwork?: { albums: Map<string, number>; tracks: Map<string, number> },
+) => {
   const artistIdentityById = new Map<number, string>();
   const artistByMbid = new Map<string, LibraryArtistRef>();
   const artistByName = new Map<string, LibraryArtistRef>();
@@ -271,26 +306,13 @@ export const indexFocusedLibrary = (library: LibraryInput, viewer: Viewer = libr
     });
   }
 
-  const missingPerformerIds = [
-    ...new Set(
-      library.tracks
-        .map((track) => track.libraryArtistId)
-        .filter((id): id is number => id != null && !artistIdentityById.has(id)),
-    ),
-  ];
-  if (missingPerformerIds.length) {
-    for (const row of artistIdentitiesByIdsStmt.all(JSON.stringify(missingPerformerIds))) {
-      artistIdentityById.set(row.id, row.identity_key);
-    }
-  }
+  loadMissingPerformerIdentities(library.tracks, artistIdentityById);
 
-  const multiArtistTracks = library.tracks.filter(isMultiArtistTrack);
-  if (multiArtistTracks.length) {
+  const multiArtistEntries = collectMultiArtistEntries(library.tracks);
+  if (multiArtistEntries.length) {
     const missingArtistMbids = [
       ...new Set(
-        multiArtistTracks.flatMap((track) => {
-          const trackMbids = trackArtistMbids(track);
-          const creditNames = trackCreditedArtistNames(track);
+        multiArtistEntries.flatMap(({ track, trackMbids, creditNames }) => {
           const albumMbids =
             creditNames.length > 1 && trackMbids.length < creditNames.length
               ? track.albums.flatMap(({ albumId }) => {
@@ -326,7 +348,7 @@ export const indexFocusedLibrary = (library: LibraryInput, viewer: Viewer = libr
 
     const missingCreditNames = [
       ...new Set(
-        multiArtistTracks.flatMap((track) =>
+        multiArtistEntries.flatMap(({ track }) =>
           resolveTrackMissingCreditNames(track, artistByMbid, artistByName),
         ),
       ),
@@ -344,18 +366,19 @@ export const indexFocusedLibrary = (library: LibraryInput, viewer: Viewer = libr
     }
   }
 
+  const customArtwork =
+    preloadedArtwork ??
+    getLibraryCustomArtworkMaps(
+      library.albums.map((album) => album.id),
+      library.tracks.map((track) => track.id),
+    );
+
   return {
     ...library,
     starredAt: viewer.starredAt,
     ratings: viewer.ratings,
-    customAlbumArtwork: getCustomArtworkMap(
-      "album",
-      library.albums.map((album) => album.id),
-    ),
-    customTrackArtwork: getCustomArtworkMap(
-      "track",
-      library.tracks.map((track) => track.id),
-    ),
+    customAlbumArtwork: customArtwork.albums,
+    customTrackArtwork: customArtwork.tracks,
     artistsById: new Map(library.artists.map((artist) => [artist.id, artist])),
     artistIdentityById,
     artistByMbid,
