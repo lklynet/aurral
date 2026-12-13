@@ -179,7 +179,6 @@ const ROUTES = [
   { path: "/artist/:mbid/albums", module: routeModules.artistReleases },
   { path: "/artist/:mbid/appears-on", module: routeModules.artistReleases },
   { path: "/artist/:mbid", module: routeModules.artist },
-  { path: "/activity/:view", module: routeModules.activity },
   { path: "/search", module: routeModules.search },
   { path: "/shows/:filter", module: routeModules.shows },
   {

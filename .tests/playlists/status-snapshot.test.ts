@@ -168,7 +168,13 @@ test("review count includes Library jobs and respects playlist ownership", async
   const libraryOnly = getPlaylistStatusSnapshot({ user });
   assert.equal(libraryOnly.stats.blocked + libraryOnly.staticStats.blocked, 0);
   assert.equal(libraryOnly.reviewCount, 1);
-  assert.equal(hasReviewActivity(libraryOnly), true);
+  assert.equal(hasReviewActivity(libraryOnly), false);
+  const { recordTrackJobQueued } = await import("../../backend/services/aurralHistoryService.ts");
+  recordTrackJobQueued(
+    { id: requireFixture(held[0]), trackName: "Held 0", playlistId: "library" },
+    user,
+  );
+  assert.equal(hasReviewActivity(getPlaylistStatusSnapshot({ user })), true);
   downloadTracker.setFailed(requireFixture(held[0]), "Dismissed");
   assert.equal(getPlaylistStatusSnapshot({ user }).reviewCount, 0);
   assert.equal(hasReviewActivity(getPlaylistStatusSnapshot({ user })), false);

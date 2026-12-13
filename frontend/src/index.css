@@ -1239,7 +1239,19 @@ textarea:disabled {
   position: relative;
 }
 
-.app-activity-link[aria-current] {
+.app-activity {
+  display: flex;
+}
+
+.app-activity__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--aurral-z-overlay);
+  background: color-mix(in srgb, var(--aurral-scrim) 30%, transparent);
+}
+
+.app-activity-link[aria-expanded="true"] {
+  z-index: calc(var(--aurral-z-overlay) + 1);
   color: var(--aurral-text);
 }
 
@@ -1619,7 +1631,7 @@ textarea:disabled {
     display: flex;
   }
 
-  .app-header-actions > :not(.app-profile-menu, .app-activity-link) {
+  .app-header-actions > :not(.app-profile-menu, .app-activity) {
     display: none;
   }
 
@@ -1780,7 +1792,6 @@ textarea:disabled {
     display: none;
   }
 
-  .page-section-mobile-nav,
   .shows-page .shows-page__filters {
     display: none;
   }
@@ -8306,176 +8317,14 @@ button.native-library-genre-row:focus-visible {
   overflow-wrap: anywhere;
 }
 
-@media (pointer: coarse) {
-  .activity-row__actions,
-  .activity-row__actions .native-library-icon-button {
-    opacity: 1;
-  }
-
-  .activity-row__actions .native-library-icon-button,
-  .activity-toolbar .native-library-icon-button {
-    min-width: 2.75rem;
-    min-height: 2.75rem;
-  }
-}
-
 @media (max-width: 767px) {
-  .activity-page__header {
-    min-height: 2.25rem;
-    padding-bottom: 0.6rem;
-  }
-
-  .activity-toolbar {
-    align-items: flex-start;
-    flex-wrap: wrap;
-    row-gap: 0.45rem;
-    padding: 0.45rem 0;
-  }
-
-  .activity-toolbar__group--end {
-    flex: 1 1 auto;
-    flex-wrap: wrap;
-  }
-
-  .activity-toolbar__filter {
-    order: 3;
-    width: 100%;
-    flex-basis: 100%;
-  }
-
-  .activity-row {
-    grid-template-columns: 1.75rem minmax(0, 1fr) auto;
-    grid-template-areas:
-      "status details time"
-      "status details actions";
-    align-items: start;
-    gap: 0.25rem 0.5rem;
-    min-height: 3.25rem;
-    padding: 0.65rem 0;
-  }
-
-  .activity-row:has(.activity-row__actions > :nth-child(4)) {
-    grid-template-areas:
-      "status details time"
-      "status actions actions";
-  }
-
-  .activity-row:has(.activity-row__client) {
-    grid-template-columns: 1.75rem minmax(0, 1fr) auto fit-content(0);
-    grid-template-areas:
-      "status details client time"
-      "status details actions actions";
-  }
-
-  .activity-row:has(.activity-row__client):has(.activity-row__actions > :nth-child(4)) {
-    grid-template-areas:
-      "status details client time"
-      "status actions actions actions";
-  }
-
-  .activity-row__client {
-    grid-area: client;
-    justify-self: end;
-    max-width: 6rem;
-    padding-top: 0.15rem;
-    color: var(--aurral-text-subtle);
-    font-size: var(--aurral-font-2xs);
-  }
-
-  .activity-row__status {
-    grid-area: status;
-    margin-top: 0.05rem;
-  }
-
-  .activity-row__details {
-    grid-area: details;
-  }
-
-  .activity-row__status-label {
-    display: none;
-  }
-
-  .activity-row__time {
-    grid-area: time;
-    justify-self: end;
-    padding-top: 0.15rem;
-    font-size: var(--aurral-font-2xs);
-  }
-
-  .activity-row__actions {
-    grid-area: actions;
-    opacity: 1;
-  }
-
-  .activity-row__title {
-    font-size: var(--aurral-font-sm);
-  }
-
-  .activity-album-track {
-    grid-template-columns: 1.75rem minmax(0, 1fr) auto auto;
-    grid-template-areas: "status details time actions";
-    align-items: center;
-    min-height: 2.25rem;
-    padding-block: 0.15rem;
-  }
-
-  .activity-album-track:has(.activity-row__actions > :nth-child(4)) {
-    grid-template-columns: 1.75rem minmax(0, 1fr) auto;
-    grid-template-areas:
-      "status details time"
-      "status actions actions";
-  }
-
-  .activity-album-track .activity-row__status-label {
-    display: inline-flex;
-    grid-area: time;
-    justify-self: end;
-  }
-
-  .activity-album__notice {
-    padding-inline-start: 2.25rem;
-  }
-
-  .activity-row__meta,
-  .activity-row__hint {
-    font-size: var(--aurral-font-2xs);
-  }
-
   .activity-info-modal__row {
     grid-template-columns: minmax(5.5rem, 0.45fr) minmax(0, 1fr);
     gap: 0.75rem;
   }
-
-  .activity-toolbar__action {
-    min-height: 2.75rem;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .activity-page,
-  .activity-row,
-  .activity-toolbar__filter,
-  .activity-status-tab,
-  .activity-row__actions {
-    animation: none;
-    transition: none;
-  }
-}
-
-.page-section-mobile-nav {
-  margin-bottom: var(--aurral-space-stack);
-}
-
-.page-section-mobile-nav__label {
-  display: block;
-  margin-bottom: 0.5rem;
-  color: var(--aurral-text-subtle);
-  font-size: var(--aurral-font-xs);
-  font-weight: 700;
 }
 
 @media (min-width: 768px) {
-  .app-shell[data-sidebar-mode="full"] .page-section-mobile-nav,
   .app-shell[data-sidebar-mode="full"] .shows-page__filters {
     display: none;
   }

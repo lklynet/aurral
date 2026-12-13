@@ -12,7 +12,7 @@ import {
   type RefObject,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { buildActivityPath, DEFAULT_ACTIVITY_VIEW } from "../navigation/activityNavConfig";
+import { activitySearch, activityViews } from "../navigation/activityNavConfig";
 import { playlistStatusQueryOptions } from "../utils/playlistOrderQuery";
 import { hasReviewActivity } from "../utils/playlistStats";
 import { isPlaylistsPath } from "../navigation/playlistPaths";
@@ -40,7 +40,6 @@ import Sidebar from "./Sidebar";
 import DesktopHistoryButtons from "./DesktopHistoryButtons";
 import { desktop } from "../utils/desktop.ts";
 import { PlayerRail, usePlayerRail } from "./PlayerRailShell";
-import Tooltip from "./Tooltip";
 import TooltipButton from "./TooltipButton";
 import UserProfileMenu from "./UserProfileMenu";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
@@ -116,26 +115,59 @@ function isEditableKeyboardTarget(target: EventTarget | null) {
   );
 }
 
-function ActivityLink({ active }: { active: boolean }) {
+const ActivityPanel = lazy(() => import("../pages/activity/ActivityPanel"));
+
+function ActivityToggle() {
   const { hasPermission } = useAuth();
+  const location = useLocation();
+  const { pathname, search, hash } = location;
+  const raw: unknown = location.state;
+  const state = raw && typeof raw === "object" ? raw : {};
+  const navigate = useNavigate();
+  const selected = new URLSearchParams(search).get("activity");
+  const view = activityViews.find((value) => value === selected);
+  const toggle = () => {
+    if (view && "activityOpen" in state && state.activityOpen) return navigate(-1);
+    return navigate(
+      { pathname, search: activitySearch(search, view ? null : "overview"), hash },
+      { replace: !!view, state: view ? state : { ...state, activityOpen: true } },
+    );
+  };
+  const { dialogRef, handleBackdropClick } = useModalDialog({ open: !!view, onClose: toggle });
   const { data: needsReview } = useQuery({
     ...playlistStatusQueryOptions(),
     enabled: hasPermission("accessPlaylists"),
     select: hasReviewActivity,
   });
-
   return (
-    <Tooltip content="Activity" placement="top" delay={1000}>
-      <RouteLink
-        to={buildActivityPath(DEFAULT_ACTIVITY_VIEW)}
+    <div
+      className="app-activity"
+      ref={dialogRef}
+      role={view ? "dialog" : undefined}
+      aria-modal={view ? true : undefined}
+      aria-label={view ? "Activity" : undefined}
+    >
+      <TooltipButton
+        label="Activity"
+        tooltipPlacement="top"
+        onClick={toggle}
         className="app-header-link app-activity-link"
+        aria-haspopup="dialog"
         aria-label={needsReview ? "Activity (needs review)" : "Activity"}
-        aria-current={active ? "page" : undefined}
+        aria-expanded={!!view}
       >
         <Activity aria-hidden="true" />
         {needsReview && <span className="app-activity-link__alert" aria-hidden="true" />}
-      </RouteLink>
-    </Tooltip>
+      </TooltipButton>
+      {view && (
+        <>
+          <div className="app-activity__backdrop" onClick={handleBackdropClick} />
+          <Suspense fallback={null}>
+            <ActivityPanel initial={view} close={toggle} />
+          </Suspense>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -197,7 +229,7 @@ function LayoutTopbar({
       )}
 
       <div className="app-header-actions">
-        <ActivityLink active={sectionNav?.id === "activity"} />
+        <ActivityToggle />
         {children}
       </div>
     </header>
@@ -960,7 +992,7 @@ function Layout({ children, headerActions }: LayoutProps) {
     /^\/library\/artist\/[^/]+$/.test(location.pathname) ||
     /^\/artist\/[^/]+(\/(albums|appears-on))?$/.test(location.pathname);
   const settingsOpen = readSettingsPath(location.search) !== null;
-  const pageSearch = withoutSettingsParam(location.search);
+  const pageSearch = activitySearch(withoutSettingsParam(location.search), null);
   const closeMobileMenu = useCallback(() => setIsMobileMenuOpen(false), []);
   const mobileMenuDialog = useModalDialog({
     open: mobileMenuPresence !== "closed",

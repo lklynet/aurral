@@ -1,3 +1,4 @@
+import ActivityLink from "../navigation/ActivityLink";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router";
@@ -183,9 +184,7 @@ function ShareImportQueuedState({ to, includeFiles }: { to: string; includeFiles
       <Link className="btn btn-primary" to={to} state={{ created: true }}>
         Open in Library
       </Link>
-      <Link className="btn btn-secondary" to="/activity">
-        View Activity
-      </Link>
+      <ActivityLink className="btn btn-secondary">View Activity</ActivityLink>
     </div>
   );
 }

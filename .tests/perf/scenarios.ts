@@ -174,6 +174,19 @@ export const scenarios: Scenario[] = [
     name: "playlist tracks",
     requests: ({ playlistId }) => [`/api/playlists/jobs/${playlistId.slice("shared:".length)}`],
   },
+  { name: "activity panel", requests: () => ["/api/requests/overview"] },
+  {
+    name: "activity search",
+    requests: () => ["/api/requests/groups", "/api/requests/items?view=search&q=track"],
+  },
+  {
+    name: "activity management",
+    requests: () => [
+      "/api/requests/controls",
+      "/api/playlists/wanted/page?view=missing",
+      "/api/playlists/wanted/page?view=upgrades",
+    ],
+  },
   {
     name: "activity queue",
     requests: () => [

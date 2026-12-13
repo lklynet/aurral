@@ -11,6 +11,7 @@ export const API_FEATURES = [
   "albumEditions",
   "artistReleaseArchive",
   "activityCauses",
+  "activityPanel",
   "librarySorts",
   "queueCancelAll",
   "queuePause",

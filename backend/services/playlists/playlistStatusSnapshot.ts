@@ -17,7 +17,7 @@ import { playlistOperationQueue } from "./playlistOperationQueue.ts";
 import { getPlaylistOperationWorkerStatus } from "./playlistOperationWorker.ts";
 import { getDownloadClient } from "../download/downloadClientSettings.ts";
 import { userOps } from "../../db/helpers/index.ts";
-import { getDatabaseRevision } from "../../config/db-sqlite.ts";
+import { db, getDatabaseRevision } from "../../config/db-sqlite.ts";
 import type { RequestUser } from "../../middleware/requestUser.ts";
 
 type MembershipSummary = {
@@ -377,6 +377,21 @@ function buildOperationQueueSummary(
   };
 }
 
+const libraryReviews = db.prepare<[number], { count: number }>(`
+  SELECT count(*) AS count FROM download_jobs j
+  JOIN aurral_history h ON h.id='aurral-track_download-'||j.id
+  WHERE j.status='blocked' AND j.owner_id='library' AND h.metadata->>'$.userId'=?
+`);
+
+function reviewCounts(user: RequestUser | null, blocked: number, library: number) {
+  const reviewCount = blocked + library;
+  const reviewableCount =
+    user && user.role !== "admin" && library
+      ? blocked + (libraryReviews.get(user.id)?.count ?? 0)
+      : reviewCount;
+  return { reviewCount, reviewableCount };
+}
+
 export function getPlaylistStatusSnapshot({ user = null }: { user?: RequestUser | null } = {}) {
   refreshMembershipCache();
   if (cacheCleanupTimer) clearTimeout(cacheCleanupTimer);
@@ -412,7 +427,7 @@ export function getPlaylistStatusSnapshot({ user = null }: { user?: RequestUser 
   }));
   const stats = aggregateStats(scopedStats, flowIds);
   const staticStats = aggregateStats(staticPlaylistStatsById, staticPlaylistIds);
-  const reviewCount = stats.blocked + Number(scopedStats.library?.blocked || 0);
+  const reviews = reviewCounts(user, stats.blocked, Number(scopedStats.library?.blocked || 0));
   const operationWorker = workerStatus.operationWorker || getPlaylistOperationWorkerStatus();
   const { queueLabel, operationQueue } = buildOperationQueueSummary(operationWorker);
   const isAdmin = !user || user.role === "admin";
@@ -449,7 +464,7 @@ export function getPlaylistStatusSnapshot({ user = null }: { user?: RequestUser 
     },
     slskd: getDownloadClient("slskd").getStatus(),
     stats,
-    reviewCount,
+    ...reviews,
     flowStats,
     staticStats,
     staticPlaylistStats: staticPlaylistStatsById,
