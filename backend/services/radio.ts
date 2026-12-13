@@ -286,14 +286,14 @@ function mainGenres(artistIds: number[]) {
          SELECT artistId, trackId, genre FROM (
            SELECT own.artistId, own.trackId, genres.genre_key AS genre
            FROM untagged_tracks AS own
-           JOIN library_entity_genres AS genres
-             ON genres.entity_kind = 'albums' AND genres.entity_id = own.albumId
+           CROSS JOIN library_entity_genres AS genres
+           WHERE genres.entity_kind = 'albums' AND genres.entity_id = own.albumId
            UNION
            SELECT own.artistId, own.trackId, genres.genre_key
            FROM untagged_tracks AS own
-           JOIN library_entity_genres AS genres
-             ON genres.entity_kind = 'artists' AND genres.entity_id = own.artistId
-           WHERE ${untagged("albums", "own.albumId")}
+           CROSS JOIN library_entity_genres AS genres
+           WHERE genres.entity_kind = 'artists' AND genres.entity_id = own.artistId
+             AND ${untagged("albums", "own.albumId")}
          )
        )
        SELECT artistId, genre, COUNT(*) AS tracks FROM track_genres GROUP BY artistId, genre
