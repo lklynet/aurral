@@ -166,3 +166,23 @@
 .album-label-footer__catno {
   font-family: var(--font-mono);
 }
+
+.album-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.album-group__line {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.album-group__title {
+  font-size: var(--aurral-font-base);
+}
+.album-group__time,
+.album-group__detail {
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-sm);
+  font-weight: 400;
+}

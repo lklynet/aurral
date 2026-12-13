@@ -107,6 +107,7 @@ export const pluginManifestSchema = v.object({
     null,
   ),
   radio: v.optional(v.boolean(), false),
+  albumGroups: v.optional(v.boolean(), false),
   schedule: v.optional(v.nullable(v.picklist(PLUGIN_SCHEDULES)), null),
   apiAccess: v.optional(v.boolean(), false),
   test: v.optional(v.boolean(), false),
@@ -158,6 +159,9 @@ export function pluginCapabilities(manifest: PluginManifest) {
       ? [{ key: "importList", label: manifest.importList.label, kind: "Import list" }]
       : []),
     ...(manifest.radio ? [{ key: "radio", label: "Song radio", kind: "Radio" }] : []),
+    ...(manifest.albumGroups
+      ? [{ key: "albumGroups", label: "Track groups", kind: "Album page" }]
+      : []),
     ...(manifest.schedule
       ? [{ key: "schedule", label: SCHEDULE_LABELS[manifest.schedule], kind: "Schedule" }]
       : []),

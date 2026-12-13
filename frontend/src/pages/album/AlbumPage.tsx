@@ -88,6 +88,7 @@ import { useAlbumDownload } from "./useAlbumDownload.ts";
 import { useLibraryAlbumState } from "./useLibraryAlbumState.ts";
 import { useReleaseCover } from "./useReleaseCover.ts";
 import { useAlbumEditions } from "./useAlbumEditions.tsx";
+import { AlbumGroupTabs, groupAlbumEntries, useAlbumGroups } from "./albumGroups.tsx";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
 import { LibraryScanProgress } from "../library/LibraryScanProgress.tsx";
 import { useLibraryRescan } from "../library/libraryRescans.ts";
@@ -273,7 +274,7 @@ function resolveLibraryRowOverrideTitle(
 function buildLibraryAlbumRow(params: {
   track: LibraryTrack;
   entry: AlbumEntry;
-  section: string | null | undefined;
+  section: ReactNode;
   popular: boolean;
   libraryAlbum: LibraryAlbum | null;
   libraryArtist: LibraryArtist | null;
@@ -347,7 +348,7 @@ function buildLibraryAlbumRow(params: {
 
 function buildAlbumTrackRow(params: {
   entry: AlbumEntry;
-  section: string | null | undefined;
+  section: ReactNode;
   libraryAlbum: LibraryAlbum | null;
   libraryArtist: LibraryArtist | null;
   albumTracks: LibraryTrack[];
@@ -1414,6 +1415,7 @@ function useAlbumPresentation(params: {
   );
   const splitEditions = rel.editions.visible && releaseTracks.length > 0;
   const { listed, entries, hasMissingTracks, sections } = splitMergedEntries(merged, splitEditions);
+  const albumGroups = useAlbumGroups(lib.libraryAlbum);
 
   const status = resolveAlbumAvailabilityState({
     libraryAlbum: lib.libraryAlbum,
@@ -1481,25 +1483,28 @@ function useAlbumPresentation(params: {
     playlists: lib.actions,
   });
   const friendCtx = useAlbumFriendContext(lib.isPreviewLibrary, lib.libraryAlbum, albumTracks);
-  const rows = entries.map((entry, index) =>
-    buildAlbumTrackRow({
-      entry,
-      section: sections[index],
-      libraryAlbum: lib.libraryAlbum,
-      libraryArtist: lib.libraryArtist,
-      albumTracks,
-      albumFriend: friendCtx.albumFriend,
-      connectedFriendsById: friendCtx.connectedFriendsById,
-      actions: lib.actions,
-      preview,
-      releaseRows,
-      getQueueItems: params.getQueueItems,
-      playbackSource,
-      previewRelease: rel.editions.previewRelease,
-      tracksPlaceholder,
-      splitEditions,
-      hasMissingTracks,
-      creditFor,
+  const rows = groupAlbumEntries(entries, sections, albumGroups.groups, computeEntryDurationMs).map(
+    ({ entry, section, override }) => ({
+      ...buildAlbumTrackRow({
+        entry,
+        section,
+        libraryAlbum: lib.libraryAlbum,
+        libraryArtist: lib.libraryArtist,
+        albumTracks,
+        albumFriend: friendCtx.albumFriend,
+        connectedFriendsById: friendCtx.connectedFriendsById,
+        actions: lib.actions,
+        preview,
+        releaseRows,
+        getQueueItems: params.getQueueItems,
+        playbackSource,
+        previewRelease: rel.editions.previewRelease,
+        tracksPlaceholder,
+        splitEditions,
+        hasMissingTracks,
+        creditFor,
+      }),
+      ...override,
     }),
   );
 
@@ -1526,6 +1531,7 @@ function useAlbumPresentation(params: {
     preview,
     friendCtx,
     rows,
+    groupTabs: albumGroups.tabs,
     highlightKey: findHighlightKey(entries, params.trackParam),
   };
 }
@@ -1709,6 +1715,7 @@ function AlbumPage() {
           />
         }
       />
+      <AlbumGroupTabs tabs={view.groupTabs} />
       <AlbumTracksSection
         rows={view.rows}
         title={rel.title}

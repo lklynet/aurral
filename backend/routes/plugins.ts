@@ -30,6 +30,7 @@ import {
 } from "../services/plugins/pluginService.ts";
 import { setSafeMode } from "../services/plugins/pluginStore.ts";
 import { listPluginImportLists } from "../services/plugins/pluginImportList.ts";
+import { pluginAlbumGroups } from "../services/plugins/pluginAlbumGroups.ts";
 
 const pluginParam = v.object({ id: v.string() });
 const reference = v.union([v.pipe(v.string(), v.minLength(1)), v.number()]);
@@ -72,6 +73,9 @@ export default new Hono<AppEnv>()
   )
   .get("/actions", requireAuth, (c) => c.json({ actions: listPluginActions(c.var.user) }, 200))
   .get("/import-lists", requireAuth, (c) => c.json({ importLists: listPluginImportLists() }, 200))
+  .get("/album-groups/:albumId", requireAuth, (c) =>
+    answer(c, () => pluginAlbumGroups(c.var.user, c.req.param("albumId"))),
+  )
   .get("/catalog", requireAuth, requireAdmin, (c) =>
     answer(c, () => fetchOfficialCatalog({ force: c.req.query("refresh") === "1" })),
   )
