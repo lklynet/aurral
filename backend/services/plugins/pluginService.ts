@@ -67,6 +67,7 @@ export const actionResult = v.nullish(
 );
 
 const MAX_SUGGESTION_LENGTH = 200;
+export const suggestionsResult = v.array(v.string());
 
 export class PluginRequestError extends Error {
   declare status: 400 | 403 | 404 | 409 | 502;
@@ -360,9 +361,9 @@ export async function suggestPluginActionInput(
     const found = await callPlugin(
       plugin,
       { path: `suggest.${action.id}`, input },
-      v.array(v.string()),
+      suggestionsResult,
       SUGGEST_TIMEOUT_MS,
-      { countFailures: false, logFailures: false, stopOnTimeout: false },
+      { countFailures: false, logFailures: false, recordError: false, stopOnTimeout: false },
     );
     const names = found
       .map((name) => name.trim())

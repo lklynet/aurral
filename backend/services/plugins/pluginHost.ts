@@ -246,7 +246,11 @@ async function send(
 function recordFailure(
   plugin: InstalledPlugin,
   error: unknown,
-  { countFailures, logFailures }: { countFailures: boolean; logFailures: boolean },
+  {
+    countFailures,
+    logFailures,
+    recordError,
+  }: { countFailures: boolean; logFailures: boolean; recordError: boolean },
 ) {
   const broken = error instanceof BrokenPlugin;
   const thrown = error instanceof Error && !broken;
@@ -257,18 +261,20 @@ function recordFailure(
       version: plugin.manifest.version,
     });
   }
-  whenDatabaseFree(plugin, () => {
-    recordPluginError(plugin.id, message);
-    if (!broken || !countFailures) return;
-    const count = countBrokenCall(plugin.id);
-    if (count >= MAX_BROKEN_IN_A_ROW) {
-      stopPlugin(plugin.id);
-      disablePlugin(plugin.id, `${message}. Turned off after ${count} failures in a row.`);
-      logger.error(logCategory(plugin.id), `${plugin.manifest.name} was turned off`, {
-        reason: message,
-      });
-    }
-  });
+  if (recordError || (broken && countFailures)) {
+    whenDatabaseFree(plugin, () => {
+      if (recordError) recordPluginError(plugin.id, message);
+      if (!broken || !countFailures) return;
+      const count = countBrokenCall(plugin.id);
+      if (count >= MAX_BROKEN_IN_A_ROW) {
+        stopPlugin(plugin.id);
+        disablePlugin(plugin.id, `${message}. Turned off after ${count} failures in a row.`);
+        logger.error(logCategory(plugin.id), `${plugin.manifest.name} was turned off`, {
+          reason: message,
+        });
+      }
+    });
+  }
   return new PluginError(message);
 }
 
@@ -279,7 +285,7 @@ export async function callPlugin<Schema extends v.GenericSchema>(
   request: PluginRequest,
   output: Schema,
   timeoutMs: number,
-  { countFailures = true, logFailures = true, stopOnTimeout = true } = {},
+  { countFailures = true, logFailures = true, recordError = true, stopOnTimeout = true } = {},
 ): Promise<v.InferOutput<Schema>> {
   try {
     const value = await send(plugin, request, timeoutMs, stopOnTimeout);
@@ -297,6 +303,6 @@ export async function callPlugin<Schema extends v.GenericSchema>(
     });
     return parsed.output;
   } catch (error) {
-    throw recordFailure(plugin, error, { countFailures, logFailures });
+    throw recordFailure(plugin, error, { countFailures, logFailures, recordError });
   }
 }
