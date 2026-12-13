@@ -10,7 +10,14 @@ import {
 } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
-import { Link, useNavigate, useNavigationType, useParams, useSearchParams } from "react-router";
+import {
+  Link,
+  useNavigate,
+  useNavigationType,
+  useParams,
+  useSearchParams,
+  type NavigateOptions,
+} from "react-router";
 import {
   ArrowDownAZ,
   ArrowUpZA,
@@ -1306,14 +1313,14 @@ function useLibraryRouteParams(
 
   const updateViewParams = (
     changes: Record<string, string | number | null | undefined>,
-    { replace = false }: { replace?: boolean } = {},
+    options?: NavigateOptions,
   ) => {
     const next = new URLSearchParams(searchParams);
     for (const [key, value] of Object.entries(changes)) {
       if (value) next.set(key, String(value));
       else next.delete(key);
     }
-    setSearchParams(next, { replace });
+    setSearchParams(next, options);
   };
   const changeSort = (sort: string, direction: string) => {
     rememberLibraryChoice(userId, "sort", section, `${sort}:${direction}`);
@@ -1323,12 +1330,12 @@ function useLibraryRouteParams(
         dir: direction === "desc" ? direction : null,
         page: null,
       },
-      { replace: true },
+      { replace: true, flushSync: true },
     );
   };
   const changeView = (mode: "grid" | "list") => {
     rememberLibraryChoice(userId, "view", section, mode);
-    updateViewParams({ view: mode === "list" ? mode : null }, { replace: true });
+    updateViewParams({ view: mode === "list" ? mode : null }, { replace: true, flushSync: true });
   };
   const updateViewParamsRef = useRef(updateViewParams);
   useEffect(() => {
