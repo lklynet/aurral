@@ -7,10 +7,14 @@ import {
   normalizeQueueTrack,
 } from "../../frontend/src/utils/audioQueue.ts";
 import {
+  canResolveRestoredQueue,
   deviceName,
   parseStoredQueue,
   remoteQueueFor,
+  remoteQueueKey,
   remoteQueueStep,
+  resolutionForRestoredQueue,
+  restoredStreamPositions,
   serializeQueue,
 } from "../../frontend/src/utils/queueStorage.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
@@ -231,6 +235,130 @@ test("another device's newer queue loads into an empty player and is offered ove
   assert.equal(remoteQueueStep(remote, { ...here, seen: 2000, queued: true }), null);
   assert.equal(
     remoteQueueStep({ ...remote, changedBy: here.device }, { ...here, queued: false }),
+    null,
+  );
+});
+
+test("a saved queue remembers which server queue it matched", () => {
+  const state = playing(makeTracks(2));
+  const remote = remoteQueueFor(state, 5);
+  assert.ok(remote);
+  const key = remoteQueueKey(remote);
+  assert.equal(key, JSON.stringify([remote.streamPaths, remote.current]));
+  assert.equal(remoteQueueKey(null), null);
+
+  const saved = parseStoredQueue(
+    serializeQueue(state, {
+      owner: "u1",
+      seen: 99,
+      remoteKey: key,
+      device: "Aurral web 1a2b",
+    }),
+    { owner: "u1" },
+  );
+  assert.equal(saved?.seen, 99);
+  assert.equal(saved?.remoteKey, key);
+  assert.equal(saved?.device, "Aurral web 1a2b");
+  const older = parseStoredQueue(serializeQueue(state, { owner: "u1" }), { owner: "u1" });
+  assert.equal(older?.remoteKey, null);
+  assert.equal(older?.device, null);
+});
+
+test("restoring counts only the entries a server queue can resolve", () => {
+  const state = queueReducer(initialQueueState, {
+    type: "PLAY_QUEUE",
+    tracks: [
+      normalizeQueueTrack({ id: "a", src: "/api/library/stream/1/11" }),
+      normalizeQueueTrack({ id: "b", src: "https://cdn.example/preview.mp3" }),
+      normalizeQueueTrack({ id: "c", src: "/api/playlists/stream/job%201" }),
+    ],
+  });
+  assert.deepEqual(restoredStreamPositions(state), [0, 2]);
+});
+
+test("a restored queue resolves only when it is the same saved queue and untouched", () => {
+  const base = {
+    currentIndex: 2,
+    revision: 7,
+    storedRevision: 7,
+    userActions: 0,
+    running: false,
+    remoteChanged: 2000,
+    seen: 1000,
+    key: "key",
+    syncedKey: "key",
+    ownNewer: false,
+  };
+  assert.equal(canResolveRestoredQueue(base), true);
+  assert.equal(canResolveRestoredQueue({ ...base, userActions: 1 }), false);
+  assert.equal(canResolveRestoredQueue({ ...base, running: true }), false);
+  assert.equal(canResolveRestoredQueue({ ...base, revision: 8 }), false);
+  assert.equal(canResolveRestoredQueue({ ...base, remoteChanged: 999 }), false);
+  assert.equal(canResolveRestoredQueue({ ...base, key: null }), false);
+  assert.equal(canResolveRestoredQueue({ ...base, syncedKey: "older" }), false);
+  assert.equal(canResolveRestoredQueue({ ...base, syncedKey: "older", ownNewer: true }), true);
+  assert.equal(canResolveRestoredQueue({ ...base, syncedKey: null, ownNewer: true }), true);
+  assert.equal(canResolveRestoredQueue({ ...base, syncedKey: null, ownNewer: false }), true);
+  assert.equal(
+    canResolveRestoredQueue({ ...base, syncedKey: null, seen: 0, remoteChanged: 2000 }),
+    false,
+  );
+});
+
+test("a restored queue resolves streamed entries in place and keeps previews", () => {
+  const state = queueReducer(initialQueueState, {
+    type: "PLAY_QUEUE",
+    tracks: [
+      normalizeQueueTrack({ id: "a", src: "/api/library/stream/1/11" }),
+      normalizeQueueTrack({ id: "b", src: "https://cdn.example/preview.mp3", isPreview: true }),
+      normalizeQueueTrack({ id: "c", src: "/api/library/stream/1/13" }),
+    ],
+  });
+  const resolution = resolutionForRestoredQueue(state, {
+    tracks: [
+      { id: "a", title: "A", streamPath: "/library/stream/2/21" },
+      { id: "c", title: "C", streamPath: "/library/stream/2/23" },
+    ],
+    currentIndex: 1,
+  });
+
+  assert.ok(resolution && resolution !== "remote");
+  assert.equal(resolution.tracks.length, 3);
+  assert.equal(resolution.tracks[1], undefined);
+  assert.ok((resolution.tracks[0]?.src ?? "").includes("/library/stream/2/21"));
+  assert.ok((resolution.tracks[2]?.src ?? "").includes("/library/stream/2/23"));
+  assert.equal(resolution.currentEntryId, state.queue[2]?.entryId);
+});
+
+test("a server queue that lost entries replaces only a queue without previews", () => {
+  const withoutPreview = queueReducer(initialQueueState, {
+    type: "PLAY_QUEUE",
+    tracks: [
+      normalizeQueueTrack({ id: "a", src: "/api/library/stream/1/11" }),
+      normalizeQueueTrack({ id: "c", src: "/api/library/stream/1/13" }),
+    ],
+  });
+  assert.equal(
+    resolutionForRestoredQueue(withoutPreview, {
+      tracks: [{ id: "a", title: "A", streamPath: "/library/stream/2/21" }],
+      currentIndex: 0,
+    }),
+    "remote",
+  );
+
+  const withPreview = queueReducer(initialQueueState, {
+    type: "PLAY_QUEUE",
+    tracks: [
+      normalizeQueueTrack({ id: "a", src: "/api/library/stream/1/11" }),
+      normalizeQueueTrack({ id: "b", src: "https://cdn.example/preview.mp3", isPreview: true }),
+      normalizeQueueTrack({ id: "c", src: "/api/library/stream/1/13" }),
+    ],
+  });
+  assert.equal(
+    resolutionForRestoredQueue(withPreview, {
+      tracks: [{ id: "a", title: "A", streamPath: "/library/stream/2/21" }],
+      currentIndex: 0,
+    }),
     null,
   );
 });

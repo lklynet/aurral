@@ -390,6 +390,11 @@ export type QueueAction =
       repeatMode?: RepeatMode;
       autoplay?: boolean;
     }
+  | {
+      type: "RESOLVE_QUEUE";
+      tracks: (QueueTrack | null | undefined)[];
+      currentEntryId: string;
+    }
   | { type: "SET_ERROR"; error: string }
   | { type: "CLEAR_ERROR" }
   | { type: "SET_SHUFFLE"; enabled: boolean }
@@ -799,6 +804,58 @@ function reduceRestoreQueue(
   );
 }
 
+function resolvedEntry(entry: QueueEntry, track: QueueTrack): QueueEntry {
+  return {
+    ...track,
+    entryId: entry.entryId,
+    queueSource: entry.queueSource,
+    recordHistory: entry.recordHistory,
+    isPreview: entry.isPreview,
+    artwork: track.artwork ?? entry.artwork,
+    download: track.download ?? entry.download,
+    finalPath: track.finalPath ?? entry.finalPath,
+    favoriteId: entry.favoriteId,
+  };
+}
+
+function reduceResolveQueue(
+  state: QueueState,
+  action: Extract<QueueAction, { type: "RESOLVE_QUEUE" }>,
+): QueueState {
+  const playback = playbackEntries(state);
+  if (action.tracks.length !== playback.length) return state;
+  const resolved = new Map<string, QueueEntry>();
+  const dropped = new Set<string>();
+  action.tracks.forEach((track, position) => {
+    const entry = playback[position];
+    if (!entry || track === undefined) return;
+    if (track === null) dropped.add(entry.entryId);
+    else resolved.set(entry.entryId, resolvedEntry(entry, track));
+  });
+  if (resolved.size === 0) return state;
+  const keep = (entry: QueueEntry) => !dropped.has(entry.entryId);
+  const order = playback.filter(keep).map((entry) => resolved.get(entry.entryId) ?? entry);
+  const natural = (state.isShuffleEnabled ? state.queue : playback)
+    .filter(keep)
+    .map((entry) => resolved.get(entry.entryId) ?? entry);
+  const queueIndexById = new Map(natural.map((track, index) => [track.entryId, index]));
+  const playbackOrder = order.flatMap((entry) => {
+    const index = queueIndexById.get(entry.entryId);
+    return index === undefined ? [] : [index];
+  });
+  const currentIndex = order.findIndex((entry) => entry.entryId === action.currentEntryId);
+  if (currentIndex < 0) return state;
+  return {
+    ...state,
+    queue: natural,
+    playbackOrder,
+    currentIndex,
+    missingStreak: 0,
+    error: null,
+    queueRevision: state.queueRevision + 1,
+  };
+}
+
 function reduceClearQueue(state: QueueState): QueueState {
   return {
     ...initialQueueState,
@@ -862,6 +919,7 @@ const QUEUE_ACTION_HANDLERS: QueueActionHandlers = {
   CLEAR_UPCOMING: reduceClearUpcoming,
   RESTORE_ORDER: reduceRestoreOrder,
   RESTORE_QUEUE: reduceRestoreQueue,
+  RESOLVE_QUEUE: reduceResolveQueue,
   SET_ERROR: (state, action) => ({ ...state, error: action.error }),
   CLEAR_ERROR: (state) => ({ ...state, error: null, missingStreak: 0 }),
   SET_SHUFFLE: (state, action) =>

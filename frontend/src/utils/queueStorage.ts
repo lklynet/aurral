@@ -1,8 +1,10 @@
 import { apiPathOf } from "./api/core.ts";
 import {
   normalizeQueueTrack,
+  normalizeStreamQueueTrack,
   type QueueAction,
   type QueueSource,
+  type QueueTrack as ResolvedQueueTrack,
   type QueueTrackInput,
   type RepeatMode,
 } from "./audioQueue.ts";
@@ -161,6 +163,81 @@ function restoredTrack(
 const positionOrZero = (position: number) =>
   Number.isFinite(position) && position > 0 ? position : 0;
 
+export const remoteQueueKey = (
+  remote: { streamPaths: string[]; current: number } | null | undefined,
+) => (remote ? JSON.stringify([remote.streamPaths, remote.current]) : null);
+
+export function restoredStreamPositions(
+  state: Pick<QueueSnapshot, "playbackOrder"> & { queue: { src?: string | null }[] },
+) {
+  return state.playbackOrder.filter(
+    (queueIndex) => apiPathOf(state.queue[queueIndex]?.src ?? "") != null,
+  );
+}
+
+export function canResolveRestoredQueue({
+  currentIndex,
+  revision,
+  storedRevision,
+  userActions,
+  running,
+  remoteChanged,
+  seen,
+  key,
+  syncedKey,
+  ownNewer,
+}: {
+  currentIndex: number;
+  revision: number;
+  storedRevision: number;
+  userActions: number;
+  running: boolean;
+  remoteChanged: number;
+  seen: number;
+  key: string | null;
+  syncedKey: string | null;
+  ownNewer: boolean;
+}) {
+  return (
+    userActions === 0 &&
+    !running &&
+    currentIndex >= 0 &&
+    revision === storedRevision &&
+    remoteChanged >= seen &&
+    key != null &&
+    (syncedKey === key || ownNewer || (syncedKey == null && seen > 0))
+  );
+}
+
+type RestoredQueueState = {
+  queue: { entryId: string; src?: string | null }[];
+  playbackOrder: number[];
+};
+
+type RemoteQueueTrack = Parameters<typeof normalizeStreamQueueTrack>[0];
+
+export function resolutionForRestoredQueue(
+  state: RestoredQueueState,
+  remote: { tracks: RemoteQueueTrack[]; currentIndex: number },
+): Extract<QueueAction, { type: "RESOLVE_QUEUE" }> | "remote" | null {
+  const positions = restoredStreamPositions(state);
+  if (remote.tracks.length > positions.length) return null;
+  if (remote.tracks.length < positions.length) {
+    return positions.length === state.queue.length ? "remote" : null;
+  }
+  const tracks: (ResolvedQueueTrack | null | undefined)[] = state.queue.map(() => undefined);
+  const fresh = remote.tracks.map((track) => normalizeStreamQueueTrack(track));
+  positions.forEach((position, index) => {
+    tracks[position] = fresh[index];
+  });
+  const currentPosition = positions[remote.currentIndex];
+  const currentEntryId =
+    currentPosition == null
+      ? null
+      : (state.queue[state.playbackOrder[currentPosition] ?? -1]?.entryId ?? null);
+  return currentEntryId ? { type: "RESOLVE_QUEUE", tracks, currentEntryId } : null;
+}
+
 function storedWindow(state: Pick<QueueSnapshot, "currentIndex" | "playbackOrder">) {
   const start = Math.max(
     0,
@@ -199,7 +276,19 @@ export const deviceName = (device: string) => /^(.+) [0-9a-f]{4,8}$/.exec(device
 
 export function serializeQueue(
   state: QueueSnapshot,
-  { owner, position = 0, seen = 0 }: { owner: string | null; position?: number; seen?: number },
+  {
+    owner,
+    position = 0,
+    seen = 0,
+    remoteKey = null,
+    device = null,
+  }: {
+    owner: string | null;
+    position?: number;
+    seen?: number;
+    remoteKey?: string | null;
+    device?: string | null;
+  },
 ) {
   if (owner == null || state.currentIndex < 0 || state.queue.length === 0) return null;
   const { start, window } = storedWindow(state);
@@ -219,6 +308,8 @@ export function serializeQueue(
     source: state.source ?? null,
     position: positionOrZero(position),
     seen,
+    remoteKey,
+    device,
   });
 }
 
@@ -262,13 +353,22 @@ function parseStoredQueueMetadata(stored: Record<string, unknown>) {
     source: isQueueSource(stored.source) ? stored.source : null,
     position: typeof stored.position === "number" ? positionOrZero(stored.position) : 0,
     seen: typeof stored.seen === "number" && Number.isFinite(stored.seen) ? stored.seen : 0,
+    remoteKey: typeof stored.remoteKey === "string" ? stored.remoteKey : null,
+    device: typeof stored.device === "string" ? stored.device : null,
   };
 }
 
 export function parseStoredQueue(
   raw: string | null,
   { owner, token }: { owner: string | null; token?: string | null },
-): (Omit<RestoreQueueAction, "type"> & { position: number; seen: number }) | null {
+):
+  | (Omit<RestoreQueueAction, "type"> & {
+      position: number;
+      seen: number;
+      remoteKey: string | null;
+      device: string | null;
+    })
+  | null {
   if (!raw || owner == null) return null;
   const stored = parseStoredQueueJson(raw, String(owner));
   if (!stored) return null;

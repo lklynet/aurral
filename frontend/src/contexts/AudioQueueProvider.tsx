@@ -50,10 +50,13 @@ import { useToast } from "./ToastContext";
 import { apiPathOf, getRequestToken } from "../utils/api/core";
 import {
   QUEUE_STORAGE_KEY,
+  canResolveRestoredQueue,
   deviceName,
   parseStoredQueue,
   remoteQueueFor,
+  remoteQueueKey,
   remoteQueueStep,
+  resolutionForRestoredQueue,
   serializeQueue,
 } from "../utils/queueStorage";
 import { parseResponse } from "hono/client";
@@ -94,6 +97,7 @@ const AUTOPLAY_SEED_TRACKS = 5;
 const RADIO_EXCLUDE_LIMIT = 500;
 const LIBRARY_QUEUE_BATCH_SIZE = 50;
 const LIBRARY_EXCLUDE_LIMIT = 2000;
+const RESTORE_RESOLVE_TIMEOUT_MS = 3000;
 const PASSIVE_ACTIONS = new Set([
   "SET_ALBUM_ARTWORK",
   "UPDATE_ARTWORK",
@@ -111,6 +115,16 @@ const NON_STRUCTURAL_QUEUE_ACTIONS = new Set([
 
 type StoredAudio = { volume: number; muted: boolean };
 type LoadTrackOptions = { flac?: boolean; autoplay?: boolean };
+
+function seenForRestoredQueue(
+  restored: { device: string | null; seen: number } | null,
+  remote: { changed: number; changedBy: string },
+  fallback: number,
+) {
+  if (restored == null) return fallback;
+  if (restored.device === remote.changedBy) return Math.max(restored.seen, remote.changed);
+  return restored.seen;
+}
 
 function normalizeVolume(value: string | number) {
   const parsed = Number.parseFloat(String(value));
@@ -521,6 +535,18 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   const userActionsRef = useRef(0);
   const [remoteOffer, setRemoteOffer] = useState<RemoteQueue | null>(null);
   const remoteOfferRef = useRef(remoteOffer);
+  const [queueResolving, dispatchQueueResolving] = useReducer(
+    (_resolving: boolean, next: boolean) => next,
+    false,
+  );
+  const restoredQueueRef = useRef<{
+    key: string | null;
+    remoteKey: string | null;
+    device: string | null;
+    seen: number;
+    revision: number;
+  } | null>(null);
+  const pushedKeyRef = useRef<string | null>(null);
   const pullsRef = useRef(0);
   const isControllingRemoteRef = useRef(false);
   const liveWriterIdsRef = useRef(new Set<string>());
@@ -571,6 +597,11 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   const loadTrackRef = useRef<
     (s: QueueState, playbackIndex: number, options?: LoadTrackOptions) => void
   >(() => {});
+
+  const finishResolving = useCallback(() => {
+    restoredQueueRef.current = null;
+    dispatchQueueResolving(false);
+  }, []);
 
   const consumeResumePosition = useCallback((entryId: string) => {
     const resumeAt = resumeAtRef.current;
@@ -678,6 +709,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       loadedSignatureRef.current = null;
       return;
     }
+    if (queueResolving) return;
     if (!state.autoplay && state.missingStreak >= 2) {
       loadedSignatureRef.current = null;
       engine.unload();
@@ -692,6 +724,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     state.queueRevision,
     engine,
     loadTrackAtIndex,
+    queueResolving,
   ]);
 
   useEffect(() => {
@@ -993,17 +1026,21 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     [dispatch],
   );
 
+  const isRunning = useCallback(() => {
+    const snapshot = engine.getSnapshot();
+    return snapshot.isPlaying || snapshot.isStarting;
+  }, [engine]);
+
   const togglePlayPause = useCallback(() => {
     const { preview, queue, error } = stateRef.current;
-    if (!preview && queue.length === 0) return;
+    if (!preview && (queueResolving || queue.length === 0)) return;
     if (!preview && error) {
       dispatch({ type: "CLEAR_ERROR" });
       loadedSignatureRef.current = null;
       loadTrackAtIndex(stateRef.current.currentIndex);
       return;
     }
-    const snapshot = engine.getSnapshot();
-    if (snapshot.isPlaying || snapshot.isStarting) {
+    if (isRunning()) {
       engine.pause();
       return;
     }
@@ -1015,7 +1052,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       if (stateRef.current.missingStreak > 0) dispatch({ type: "CLEAR_ERROR" });
       loadTrackAtIndex(stateRef.current.currentIndex);
     }
-  }, [dispatch, engine, loadTrackAtIndex]);
+  }, [dispatch, engine, isRunning, loadTrackAtIndex, queueResolving]);
 
   const playNext = useCallback(() => {
     dispatch({ type: stateRef.current.preview ? "END_PREVIEW" : "NEXT" });
@@ -1077,11 +1114,6 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     },
     [dispatch],
   );
-
-  const isRunning = useCallback(() => {
-    const snapshot = engine.getSnapshot();
-    return snapshot.isPlaying || snapshot.isStarting;
-  }, [engine]);
 
   const positionOf = useCallback(
     (s: QueueState, track: QueueEntry | null | undefined) => {
@@ -1149,7 +1181,8 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     (s: QueueState, position: number) => {
       const remote = remoteQueueFor(s, position);
       if (!remote) return;
-      const key = JSON.stringify([remote.streamPaths, remote.current]);
+      const key = remoteQueueKey(remote);
+      if (!key) return;
       const sent = remoteSentRef.current;
       const now = Date.now();
       if (sent?.key === key) {
@@ -1162,13 +1195,32 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         playQueueClient.$put({ json: { ...remote, device } }, { init: { keepalive: true } }),
       )
         .then(({ changed }) => {
-          if (changed && restoredOwnerRef.current === sentFor) markSaved(changed);
+          if (changed == null) return;
+          pushedKeyRef.current = key;
+          if (restoredOwnerRef.current !== sentFor) return;
+          markSaved(changed);
+          if (!ownsQueueRef.current) return;
+          const current = stateRef.current;
+          const currentRemote = remoteQueueFor(
+            current,
+            positionOf(current, trackAt(current, current.currentIndex)),
+          );
+          if (!currentRemote || remoteQueueKey(currentRemote) !== key) return;
+          writeStoredQueue(
+            serializeQueue(current, {
+              owner: sentFor,
+              position: currentRemote.positionMs / 1000,
+              seen: remoteSeenRef.current,
+              remoteKey: key,
+              device,
+            }),
+          );
         })
         .catch(() => {
           if (remoteSentRef.current?.key === key) remoteSentRef.current = null;
         });
     },
-    [device, isRunning, markSaved],
+    [device, isRunning, markSaved, positionOf],
   );
 
   const saveQueue = useCallback(() => {
@@ -1182,9 +1234,17 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     }
     const s = stateRef.current;
     const position = positionOf(s, trackAt(s, s.currentIndex));
-    writeStoredQueue(serializeQueue(s, { owner, position, seen: remoteSeenRef.current }));
+    writeStoredQueue(
+      serializeQueue(s, {
+        owner,
+        position,
+        seen: remoteSeenRef.current,
+        remoteKey: pushedKeyRef.current,
+        device,
+      }),
+    );
     pushRemote(s, position);
-  }, [owner, positionOf, pushRemote]);
+  }, [device, owner, positionOf, pushRemote]);
 
   const takeRemote = useCallback(
     (queue: RemoteQueue, autoplay: boolean) => {
@@ -1206,38 +1266,100 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         action,
       );
       const track = trackAt(restored, restored.currentIndex);
+      const remoteKey = remoteQueueKey(remoteQueueFor(restored, position));
       ownsQueueRef.current = false;
       loadedSignatureRef.current = null;
       engine.unload();
       resumeAtRef.current = track ? { entryId: track.entryId, position } : null;
+      pushedKeyRef.current = remoteKey;
       applyAction({ type: "CLEAR_QUEUE" });
       applyAction(action);
-      writeStoredQueue(serializeQueue(restored, { owner, position, seen: remoteSeenRef.current }));
+      writeStoredQueue(
+        serializeQueue(restored, {
+          owner,
+          position,
+          seen: remoteSeenRef.current,
+          remoteKey,
+          device,
+        }),
+      );
     },
-    [engine, owner],
+    [device, engine, owner],
+  );
+
+  const resolveRestoredQueue = useCallback(
+    (s: QueueState, queue: RemoteQueue, restored: NonNullable<typeof restoredQueueRef.current>) => {
+      const allowed = canResolveRestoredQueue({
+        currentIndex: s.currentIndex,
+        revision: s.queueRevision,
+        storedRevision: restored.revision,
+        userActions: userActionsRef.current,
+        running: isRunning(),
+        remoteChanged: queue.changed,
+        seen: restored.seen,
+        key: restored.key,
+        syncedKey: restored.remoteKey,
+        ownNewer: queue.changedBy === restored.device && queue.changed > restored.seen,
+      });
+      if (!allowed) return false;
+      const resolution = resolutionForRestoredQueue(s, queue);
+      if (resolution === "remote") {
+        takeRemote(queue, false);
+        return true;
+      }
+      if (!resolution) return false;
+      const resolved = queueReducer(s, resolution);
+      if (resolved === s) return false;
+      const position = queue.positionMs / 1000;
+      const remoteKey = remoteQueueKey(remoteQueueFor(resolved, position));
+      remoteSeenRef.current = Math.max(remoteSeenRef.current, queue.changed);
+      resumeAtRef.current = { entryId: resolution.currentEntryId, position };
+      loadedSignatureRef.current = null;
+      pushedKeyRef.current = remoteKey;
+      engine.unload();
+      writeStoredQueue(
+        serializeQueue(resolved, {
+          owner,
+          position,
+          seen: remoteSeenRef.current,
+          remoteKey,
+          device,
+        }),
+      );
+      applyAction(resolution);
+      return true;
+    },
+    [device, engine, isRunning, owner, takeRemote],
   );
 
   const applyPulledRemote = useCallback(
     (queue: RemoteQueue | null) => {
       if (!queue || liveWriterIdsRef.current.has(queue.changedBy)) {
         setRemoteOffer(null);
+        finishResolving();
         return;
       }
-      const step = remoteQueueStep(queue, {
-        device,
-        seen: remoteSeenRef.current,
-        queued: stateRef.current.currentIndex >= 0,
-      });
+      const s = stateRef.current;
+      const restored = restoredQueueRef.current;
+      const seen = seenForRestoredQueue(restored, queue, remoteSeenRef.current);
+      const step = remoteQueueStep(queue, { device, seen, queued: s.currentIndex >= 0 });
+      // The saved server queue holds stable song ids. Resolving it once here
+      // keeps a churn of library row ids from 404ing through the whole queue.
+      if (step === null && restored && resolveRestoredQueue(s, queue, restored)) {
+        finishResolving();
+        return;
+      }
+      finishResolving();
       if (step === "load") takeRemote(queue, false);
       else if (step === "offer") {
         setRemoteOffer((offer) => (offer?.changed === queue.changed ? offer : queue));
       } else setRemoteOffer(null);
     },
-    [device, takeRemote],
+    [device, finishResolving, resolveRestoredQueue, takeRemote],
   );
 
   const pullRemote = useCallback(async () => {
-    if (!owner || restoredOwnerRef.current !== owner || isRunning()) return;
+    if (!owner || hydratedOwner !== owner || restoredOwnerRef.current !== owner) return;
     const actions = userActionsRef.current;
     const pull = ++pullsRef.current;
     const queue = await fetchRemoteQueue();
@@ -1247,9 +1369,12 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       restoredOwnerRef.current !== owner ||
       userActionsRef.current !== actions ||
       isRunning();
-    if (stale) return;
+    if (stale) {
+      if (queue === undefined || userActionsRef.current !== actions) finishResolving();
+      return;
+    }
     applyPulledRemote(queue);
-  }, [applyPulledRemote, isRunning, owner]);
+  }, [applyPulledRemote, finishResolving, hydratedOwner, isRunning, owner]);
 
   const pickUpRemote = useCallback(() => {
     if (!remoteOffer) return;
@@ -1261,6 +1386,8 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     if (restoredOwnerRef.current === owner) return;
     const previousOwner = restoredOwnerRef.current;
     restoredOwnerRef.current = owner;
+    pushedKeyRef.current = null;
+    finishResolving();
     let cur = stateRef.current;
     if (previousOwner != null) {
       ownsQueueRef.current = false;
@@ -1280,23 +1407,40 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         const restored = queueReducer(cur, action);
         const track = trackAt(restored, restored.currentIndex);
         remoteSeenRef.current = saved.seen;
+        restoredQueueRef.current = {
+          key: remoteQueueKey(remoteQueueFor(restored, saved.position)),
+          remoteKey: saved.remoteKey,
+          device: saved.device,
+          seen: saved.seen,
+          revision: restored.queueRevision,
+        };
         resumeAtRef.current = track ? { entryId: track.entryId, position: saved.position } : null;
         applyAction(action);
+        dispatchQueueResolving(true);
       }
     }
     const doneOwner = owner;
     queueMicrotask(() => setHydratedOwner(doneOwner));
-  }, [engine, owner]);
+  }, [engine, finishResolving, owner]);
 
   useEffect(() => {
-    if (!owner) return undefined;
+    if (!queueResolving) return undefined;
+    const timer = window.setTimeout(() => {
+      restoredQueueRef.current = null;
+      dispatchQueueResolving(false);
+    }, RESTORE_RESOLVE_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [queueResolving]);
+
+  useEffect(() => {
+    if (!owner || hydratedOwner !== owner) return undefined;
     void pullRemote();
     const handleVisible = () => {
       if (document.visibilityState === "visible") void pullRemote();
     };
     document.addEventListener("visibilitychange", handleVisible);
     return () => document.removeEventListener("visibilitychange", handleVisible);
-  }, [owner, pullRemote]);
+  }, [hydratedOwner, owner, pullRemote]);
 
   useWebSocketChannel(
     "play-queue",
