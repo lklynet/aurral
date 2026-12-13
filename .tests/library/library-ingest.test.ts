@@ -1,3 +1,4 @@
+import "../helpers/unpacedMetadata.ts";
 import type * as Rows from "../../backend/db/rows.ts";
 import { test, beforeEach, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
@@ -26,14 +27,6 @@ import {
 import { writeFlacFixture } from "../helpers/flacFixture.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
 
-vi.mock("../../backend/services/apiClients/rateLimiter.ts", async (importOriginal) => {
-  const { default: createRateLimiter } =
-    await importOriginal<typeof import("../../backend/services/apiClients/rateLimiter.ts")>();
-  return {
-    default: (_minTime: number, options: Parameters<typeof createRateLimiter>[1]) =>
-      createRateLimiter(0, options),
-  };
-});
 vi.mock("../../backend/services/metadataProviderBudget.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../backend/services/metadataProviderBudget.ts")>()),
   reserveMetadataProviderRequest: () => 0,

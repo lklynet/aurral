@@ -1,3 +1,4 @@
+import "../helpers/unpacedMetadata.ts";
 import { requireFixture } from "./fixtures.ts";
 import { localDownloadWorker } from "../download/fixtures.ts";
 import { test, beforeEach, afterAll, vi } from "vite-plus/test";

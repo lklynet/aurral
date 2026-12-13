@@ -70,8 +70,14 @@ services:
       retries: 60
 
   jellyfin:
-    # 12.4
-    image: jellyfin/jellyfin@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec AS plugin
+        ADD --checksum=sha256:6599f6d84406e170a176d5177ddea04af682ddb2f34fe9424392f2a81a511180 https://repo.jellyfin.org/files/plugin/playback-reporting/playback-reporting_19.0.0.0.zip /plugin.zip
+        RUN unzip /plugin.zip -d /plugin
+        FROM jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
+        COPY --from=plugin /plugin /config/plugins/PlaybackReporting_19.0.0.0
     ports:
       - "127.0.0.1:${EDEN_PORT_JELLYFIN}:8096"
     volumes:

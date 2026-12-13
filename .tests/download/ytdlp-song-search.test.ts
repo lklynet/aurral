@@ -1,3 +1,4 @@
+import "../helpers/nodeExecutables.ts";
 import { test, beforeEach, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

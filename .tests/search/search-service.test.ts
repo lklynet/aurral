@@ -1,3 +1,4 @@
+import "../helpers/unpacedMetadata.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { test, vi } from "vite-plus/test";
 import assert from "node:assert/strict";

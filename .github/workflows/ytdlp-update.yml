@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   update:
-    if: github.repository == 'lklynet/aurral'
+    if: github.repository == 'lklynet/aurral' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -35,7 +35,7 @@ jobs:
           SHA=$(curl -fsSL "https://github.com/yt-dlp/yt-dlp/releases/download/$TAG/SHA2-256SUMS" | awk '$2 == "yt-dlp" { print $1 }')
           [[ "$SHA" =~ ^[0-9a-f]{64}$ ]]
           TAG="$TAG" SHA="$SHA" perl -0pi -e 's#--checksum=sha256:[0-9a-f]{64}( \\\n\s+https://github\.com/yt-dlp/yt-dlp/releases/download/)[^/]+/#--checksum=sha256:$ENV{SHA}$1$ENV{TAG}/#' Dockerfile
-          ! git diff --quiet Dockerfile
+          if git diff --quiet Dockerfile; then echo "No yt-dlp pin was updated"; exit 1; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$BRANCH"

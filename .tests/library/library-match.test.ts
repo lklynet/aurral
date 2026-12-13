@@ -1,3 +1,4 @@
+import "../helpers/unpacedMetadata.ts";
 import { signedInAs } from "../helpers/honoApp.ts";
 import { stubMissingMusicbrainz } from "../helpers/stubFetch.ts";
 import { testUser } from "../helpers/userFixtures.ts";

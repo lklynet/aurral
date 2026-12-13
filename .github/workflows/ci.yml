@@ -2,12 +2,16 @@ name: CI
 
 on:
   pull_request:
+  merge_group:
+
+env:
+  BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.number }}
+  group: ci-${{ github.event.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -18,9 +22,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
 
-      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+      - if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
 
@@ -32,11 +38,39 @@ jobs:
           run-install: |
             - args: ["--frozen-lockfile"]
 
+      - id: diff
+        run: |
+          git cat-file -e "$BASE_SHA" || git fetch --depth=1 origin "$BASE_SHA"
+          bash .github/scripts/changes.sh "$BASE_SHA" ci >> "$GITHUB_OUTPUT"
+
+      - name: Lint workflows
+        if: steps.diff.outputs.workflows == 'true'
+        run: |
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl -fsSL --retry 3 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o "$archive"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $archive" | sha256sum -c -
+          tar -C "$RUNNER_TEMP" -xzf "$archive" actionlint
+          "$RUNNER_TEMP/actionlint"
+          shellcheck .github/scripts/*.sh
+
       - run: vp run check
 
-      - run: vp run test:oracles
+      - name: Run oracles and check changed lines for gaps
+        shell: bash
+        run: |
+          pnpm run test:oracles --diff-base "$BASE_SHA" --out "$RUNNER_TEMP/oracles" | tee "$RUNNER_TEMP/oracles.log"
+          jq -e '.provisional == false and (.baseline | length > 0 and all(.failed == 0 and .skipped == 0))' "$RUNNER_TEMP/oracles/results.json"
+          grep -q '^oracle-gaps: done completed, 0 gaps,' "$RUNNER_TEMP/oracles.log"
 
       - run: vp run docs:build
+
+      - name: Check Hub migrations and Worker
+        if: steps.diff.outputs.hub == 'true'
+        run: bash .github/scripts/check-hub.sh
+
+      - name: Build relay
+        if: steps.diff.outputs.relay == 'true'
+        run: docker build -f relay/Dockerfile .
 
   unit-tests:
     name: Unit tests (${{ matrix.shard }}/2)
@@ -97,16 +131,13 @@ jobs:
           persist-credentials: false
 
       - id: diff
-        run: |
-          if git diff --quiet HEAD^1 HEAD -- backend frontend lib docs/package.json package.json pnpm-lock.yaml pnpm-workspace.yaml .nvmrc Dockerfile .dockerignore .github/workflows/ci.yml; then
-            echo "image=false" >> "${GITHUB_OUTPUT}"
-          else
-            echo "image=true" >> "${GITHUB_OUTPUT}"
-          fi
+        run: bash .github/scripts/changes.sh "$BASE_SHA" ci >> "$GITHUB_OUTPUT"
 
   container:
     name: Production container
     needs: changes
+    concurrency:
+      group: preview-${{ github.event.number || github.ref }}
     if: needs.changes.outputs.image == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -115,7 +146,7 @@ jobs:
       packages: write
       pull-requests: write
     env:
-      IMAGE: ghcr.io/${{ github.repository }}:pr-${{ github.event.number }}
+      IMAGE: ghcr.io/${{ github.repository }}:pr-${{ github.event.number || github.run_id }}
       PREVIEW: >-
         ${{
           github.base_ref == 'main' &&
@@ -131,8 +162,8 @@ jobs:
 
       - id: version
         env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_NUMBER: ${{ github.event.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PR_NUMBER: ${{ github.event.number || github.run_id }}
         run: echo "value=pr.${PR_NUMBER}+${HEAD_SHA:0:7}" >> "${GITHUB_OUTPUT}"
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -149,35 +180,13 @@ jobs:
             GITHUB_REPO=${{ github.repository }}
             RELEASE_CHANNEL=preview
           cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       - name: Smoke-test image
-        run: |
-          container="aurral-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          trap 'docker logs "$container"; docker rm -f "$container" >/dev/null' EXIT
-          docker run --detach --name "$container" --env PUID=3007 --env PGID=3001 "$IMAGE"
-
-          for _ in {1..30}; do
-            if docker exec "$container" node -e \
-              'fetch("http://127.0.0.1:3001/api/health").then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))'; then
-              break
-            fi
-            sleep 2
-          done
-
-          docker exec "$container" node --input-type=module -e '
-            import fs from "node:fs/promises";
-            const server = (await fs.readFile("/proc/1/task/1/children", "utf8")).trim();
-            const status = await fs.readFile(`/proc/${server}/status`, "utf8");
-            const groups = status.match(/^Groups:\s*(.*)$/m)?.[1].trim().split(/\s+/) ?? [];
-            if (!groups.includes("3001")) throw new Error(`PGID 3001 missing from process groups:\n${status}`);
-            const health = await (await fetch("http://127.0.0.1:3001/api/health")).json();
-            if (health.status !== "ok") {
-              throw new Error(`Health check failed: ${JSON.stringify(health)}`);
-            }
-          '
+        run: bash .github/scripts/smoke-image.sh
 
       - name: Log into ghcr.io
+        id: login
+        continue-on-error: true
         if: env.PREVIEW == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
@@ -185,8 +194,22 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Check preview is current
+        id: current
+        if: steps.login.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq 'select(.state == "open") | .head.sha')
+          if [[ "$head" == "$HEAD_SHA" ]]; then echo "publish=true" >> "$GITHUB_OUTPUT"; fi
+
       - name: Push preview image
-        if: env.PREVIEW == 'true'
+        id: push
+        if: steps.current.outputs.publish == 'true'
+        continue-on-error: true
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
@@ -201,8 +224,20 @@ jobs:
             RELEASE_CHANNEL=preview
           cache-from: type=gha
 
-      - name: Comment preview image
+      - name: Report preview
         if: env.PREVIEW == 'true'
+        env:
+          LOGIN: ${{ steps.login.outcome }}
+          CURRENT: ${{ steps.current.outcome }}
+          PUSH: ${{ steps.push.outcome }}
+        run: |
+          echo "Preview $IMAGE • login $LOGIN • head check $CURRENT • push $PUSH" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$LOGIN $CURRENT $PUSH" == *failure* ]]; then
+            echo "::warning::Preview publication failed. The tag may still point at an older build."
+          fi
+
+      - name: Comment preview image
+        if: steps.push.outcome == 'success'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -240,15 +275,11 @@ jobs:
     steps:
       - name: Require every job
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-          IMAGE: ${{ needs.changes.outputs.image }}
+          JOBS: ${{ toJSON(needs) }}
         run: |
-          for result in $RESULTS; do
-            if [ "$result" = "skipped" ] && [ "$IMAGE" = "false" ]; then
-              continue
-            fi
-            if [ "$result" != "success" ]; then
-              echo "Not every job succeeded: $RESULTS"
-              exit 1
-            fi
-          done
+          jq -r 'to_entries[] | "\(.key) = \(.value.result)"' <<< "$JOBS" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -e '
+            .changes.outputs.image as $image |
+            ($image == "true" or $image == "false") and
+            all(to_entries[]; .value.result == (if .key == "container" and $image == "false" then "skipped" else "success" end))
+          ' <<< "$JOBS"

@@ -1,3 +1,4 @@
+import "../helpers/nodeExecutables.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -658,7 +659,9 @@ process.on("SIGTERM", () => server.close(() => process.exit(0)));
 
     servedZip = brokenZip.buffer;
     servedDigest = `sha256:${brokenZip.digest}`;
-    await assert.rejects(() => deps.updateManagedSlskd(), /boom/i);
+    await assert.rejects(() => deps.updateManagedSlskd(), {
+      message: process.platform === "win32" ? /^slskd exited right after starting\./ : /boom/i,
+    });
     const rolledBack = await deps.getManagedSlskdStatus();
     assert.equal(rolledBack.status, "running");
     assert.equal(rolledBack.version, "0.26.2");

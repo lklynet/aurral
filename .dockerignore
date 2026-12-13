@@ -14,3 +14,7 @@ README.md
 /data/
 *.log
 .DS_Store
+
+.scratch
+.eden
+**/.wrangler
