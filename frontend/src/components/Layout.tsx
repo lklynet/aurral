@@ -5,13 +5,16 @@ import {
   useEffect,
   useRef,
   useCallback,
-  useMemo,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
 } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { buildActivityPath, DEFAULT_ACTIVITY_VIEW } from "../navigation/activityNavConfig";
+import { playlistStatusQueryOptions } from "../utils/playlistOrderQuery";
+import { hasReviewActivity } from "../utils/playlistStats";
 import { isPlaylistsPath } from "../navigation/playlistPaths";
 import RouteLink from "./RouteLink";
 import { useLocation, useNavigate, useNavigationType } from "react-router";
@@ -37,6 +40,7 @@ import Sidebar from "./Sidebar";
 import DesktopHistoryButtons from "./DesktopHistoryButtons";
 import { desktop } from "../utils/desktop.ts";
 import { PlayerRail, usePlayerRail } from "./PlayerRailShell";
+import Tooltip from "./Tooltip";
 import TooltipButton from "./TooltipButton";
 import UserProfileMenu from "./UserProfileMenu";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
@@ -112,15 +116,38 @@ function isEditableKeyboardTarget(target: EventTarget | null) {
   );
 }
 
+function ActivityLink({ active }: { active: boolean }) {
+  const { hasPermission } = useAuth();
+  const { data: needsReview } = useQuery({
+    ...playlistStatusQueryOptions(),
+    enabled: hasPermission("accessPlaylists"),
+    select: hasReviewActivity,
+  });
+
+  return (
+    <Tooltip content="Activity" placement="top" delay={1000}>
+      <RouteLink
+        to={buildActivityPath(DEFAULT_ACTIVITY_VIEW)}
+        className="app-header-link app-activity-link"
+        aria-label={needsReview ? "Activity (needs review)" : "Activity"}
+        aria-current={active ? "page" : undefined}
+      >
+        <Activity aria-hidden="true" />
+        {needsReview && <span className="app-activity-link__alert" aria-hidden="true" />}
+      </RouteLink>
+    </Tooltip>
+  );
+}
+
 function LayoutTopbar({
-  hasSectionRoot,
+  isMobileRoot,
   sectionNav,
   sidebarMode,
   afterPaint,
   children,
   onMobileBack,
 }: {
-  hasSectionRoot: boolean;
+  isMobileRoot: boolean;
   sectionNav: ReturnType<typeof useSectionNav>;
   sidebarMode: "icons" | "full";
   afterPaint: boolean;
@@ -129,7 +156,7 @@ function LayoutTopbar({
 }) {
   return (
     <header className="app-topbar">
-      {!hasSectionRoot ? (
+      {!isMobileRoot ? (
         <button
           type="button"
           className="app-mobile-back"
@@ -169,7 +196,10 @@ function LayoutTopbar({
         <GlobalSearchPlaceholder />
       )}
 
-      <div className="app-header-actions">{children}</div>
+      <div className="app-header-actions">
+        <ActivityLink active={sectionNav?.id === "activity"} />
+        {children}
+      </div>
     </header>
   );
 }
@@ -179,6 +209,30 @@ type MobileNavItem = {
   label: string;
   icon: typeof Sparkles;
 };
+
+function useMobileNavigation(sectionRoot: ReturnType<typeof useSectionNav>) {
+  const { hasPermission, bootstrap } = useAuth();
+  const { pathname } = useLocation();
+  const canUsePlaylists = hasPermission("accessPlaylists");
+  const mobilePrimaryItems: MobileNavItem[] = [
+    { path: "/", label: "Discover", icon: Sparkles },
+    { path: "/favorites", label: "Favorites", icon: Heart },
+    { path: "/library", label: "Library", icon: Library },
+    ...(canUsePlaylists
+      ? [{ path: "/library/playlists", label: "Playlists", icon: ListMusic }]
+      : []),
+  ];
+  const mobileOverflowItems: MobileNavItem[] = [
+    ...(canUsePlaylists ? [{ path: "/flows", label: "Flows", icon: Workflow }] : []),
+    ...(bootstrap?.ticketmasterConfigured
+      ? [{ path: "/shows/all", label: "Shows", icon: Ticket }]
+      : []),
+  ];
+  const isMobileRoot =
+    Boolean(sectionRoot) || mobilePrimaryItems.some((item) => item.path === pathname);
+
+  return { mobilePrimaryItems, mobileOverflowItems, isMobileRoot };
+}
 
 function LayoutMobileMenu({
   presence,
@@ -307,7 +361,7 @@ function LayoutMobileNav({
                 main.scrollTo({ top: 0, behavior: "smooth" });
               }}
             >
-              <Icon aria-hidden="true" fill={item.icon === Heart ? "currentColor" : undefined} />
+              <Icon aria-hidden="true" fill={item.icon === Heart ? "currentColor" : "none"} />
               <span>{item.label}</span>
             </RouteLink>
           );
@@ -900,7 +954,7 @@ function Layout({ children, headerActions }: LayoutProps) {
   const sectionRoot = sectionNav?.root ? sectionNav : null;
   const { isDiscoverSectionActive } = useDiscoverRecent();
   const sectionBarRef = useRef<HTMLElement>(null);
-  const { authRequired, canLogOut, logout, user, bootstrap } = useAuth();
+  const { authRequired, canLogOut, logout } = useAuth();
   const profileLink = useMyProfileLink(mobileMenuPresence !== "closed");
   const isArtistDetailsRoute = /^\/artist\/[^/]+(\/(albums|appears-on))?$/.test(location.pathname);
   const settingsOpen = readSettingsPath(location.search) !== null;
@@ -933,9 +987,6 @@ function Layout({ children, headerActions }: LayoutProps) {
       if (path.startsWith("/flows")) {
         return location.pathname.startsWith("/flows");
       }
-      if (path.startsWith("/activity")) {
-        return location.pathname.startsWith("/activity");
-      }
       if (path === "/library") {
         return isLibrarySectionPath(location.pathname, isDiscoverSectionActive);
       }
@@ -944,36 +995,8 @@ function Layout({ children, headerActions }: LayoutProps) {
     [isDiscoverSectionActive, location.pathname, sectionNav],
   );
 
-  const mobilePrimaryItems: MobileNavItem[] = [
-    { path: "/", label: "Discover", icon: Sparkles },
-    { path: "/favorites", label: "Favorites", icon: Heart },
-    { path: "/library", label: "Library", icon: Library },
-    { path: "/activity/queue", label: "Activity", icon: Activity },
-  ];
-
-  const mobileOverflowItems = useMemo(() => {
-    const items = [
-      {
-        path: "/library/playlists",
-        label: "Playlists",
-        icon: ListMusic,
-        permission: "accessPlaylists",
-      },
-      {
-        path: "/flows",
-        label: "Flows",
-        icon: Workflow,
-        permission: "accessPlaylists",
-      },
-      ...(bootstrap?.ticketmasterConfigured
-        ? [{ path: "/shows/all", label: "Shows", icon: Ticket }]
-        : []),
-    ];
-    return items.filter(
-      (item) =>
-        !item.permission || user?.role === "admin" || Boolean(user?.permissions[item.permission]),
-    );
-  }, [bootstrap?.ticketmasterConfigured, user]);
+  const { mobilePrimaryItems, mobileOverflowItems, isMobileRoot } =
+    useMobileNavigation(sectionRoot);
 
   const handleMobileBack = useCallback(() => {
     const historyState: unknown = window.history.state;
@@ -985,7 +1008,7 @@ function Layout({ children, headerActions }: LayoutProps) {
   }, [navigate]);
 
   useEdgeSwipeBack(mainWrapRef, {
-    enabled: !sectionRoot,
+    enabled: !isMobileRoot,
     onBack: handleMobileBack,
     resetKey: location.key,
   });
@@ -1035,7 +1058,7 @@ function Layout({ children, headerActions }: LayoutProps) {
 
       <div className={contentClass}>
         <LayoutTopbar
-          hasSectionRoot={Boolean(sectionRoot)}
+          isMobileRoot={isMobileRoot}
           sectionNav={sectionNav}
           sidebarMode={sidebar.sidebarMode}
           afterPaint={afterPaint}
