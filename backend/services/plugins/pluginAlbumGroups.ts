@@ -35,6 +35,12 @@ export const albumGroupsResult = v.nullable(
   }),
 );
 
+export function hasAlbumGroupsPlugin(plugins = activePlugins()) {
+  return plugins.some(
+    (entry) => entry.manifest.albumGroups && isCapabilityOn(entry, "albumGroups"),
+  );
+}
+
 export async function pluginAlbumGroups({ id, username, role }: RequestUser, albumId: string) {
   const plugin = activePlugins().find(
     (entry) => entry.manifest.albumGroups && isCapabilityOn(entry, "albumGroups"),
@@ -51,7 +57,7 @@ export async function pluginAlbumGroups({ id, username, role }: RequestUser, alb
       albumGroupsResult,
       ALBUM_GROUPS_TIMEOUT_MS,
     );
-    return answer ?? { tab: null, groups: [] };
+    return answer && answer.groups.length > 0 ? answer : { tab: null, groups: [] };
   } catch (error) {
     if (error instanceof PluginTargetMissing) throw new PluginRequestError(404, error.message);
     if (error instanceof PluginError)

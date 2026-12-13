@@ -899,11 +899,22 @@ test("an album shows no groups when no plugin groups it, and an error when the p
     `export default { albumGroups() { throw new Error("down") } };`,
   );
 
+  assert.equal((await (await routes(owner).request("/plugins/actions")).json()).albumGroups, false);
   assert.deepEqual(await (await albumGroupsFor(albumId)).json(), { tab: null, groups: [] });
   await turnOn("groups");
+  assert.equal((await (await routes(owner).request("/plugins/actions")).json()).albumGroups, true);
   assert.equal((await albumGroupsFor(albumId)).status, 502);
   assert.equal((await albumGroupsFor(999_999)).status, 404);
   await turnOn("groups", { capabilities: { albumGroups: false } });
+  assert.equal((await (await routes(owner).request("/plugins/actions")).json()).albumGroups, false);
+  assert.deepEqual(await (await albumGroupsFor(albumId)).json(), { tab: null, groups: [] });
+
+  await install(
+    "empty-groups",
+    { albumGroups: true },
+    `export default { albumGroups: () => ({ tab: "By work", groups: [] }) };`,
+  );
+  await turnOn("empty-groups");
   assert.deepEqual(await (await albumGroupsFor(albumId)).json(), { tab: null, groups: [] });
 });
 

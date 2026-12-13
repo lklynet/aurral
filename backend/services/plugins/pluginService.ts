@@ -252,8 +252,8 @@ export async function testPlugin(id: string, { countFailures = true } = {}) {
 const canUse = (action: PluginManifest["actions"][number], user: RequestUser) =>
   !action.admin || user.role === "admin";
 
-export function listPluginActions(user: RequestUser) {
-  return activePlugins().flatMap((plugin) =>
+export function listPluginActions(user: RequestUser, plugins = activePlugins()) {
+  return plugins.flatMap((plugin) =>
     plugin.manifest.actions
       .filter((action) => canUse(action, user) && isCapabilityOn(plugin, `action:${action.id}`))
       .map((action) => ({

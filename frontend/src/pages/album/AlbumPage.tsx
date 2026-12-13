@@ -1415,7 +1415,7 @@ function useAlbumPresentation(params: {
   );
   const splitEditions = rel.editions.visible && releaseTracks.length > 0;
   const { listed, entries, hasMissingTracks, sections } = splitMergedEntries(merged, splitEditions);
-  const albumGroups = useAlbumGroups(lib.libraryAlbum);
+  const albumGroups = useAlbumGroups(lib.libraryAlbum, entries);
 
   const status = resolveAlbumAvailabilityState({
     libraryAlbum: lib.libraryAlbum,
