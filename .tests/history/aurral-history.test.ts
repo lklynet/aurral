@@ -588,6 +588,63 @@ test("the history count limit keeps the track rows of an album grab that is stil
   assert.deepEqual(stored(), ["filler-0"]);
 });
 
+test("reading Activity clears a held track row that the recent history window leaves out", async () => {
+  const day = 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  const grabId = "aurral-album_grab-old-held";
+  dbOps.insertAurralHistory({
+    id: grabId,
+    kind: "album_grab",
+    title: "Old Album",
+    status: "processing",
+    metadata: {
+      id: grabId,
+      requestGroupId: "group-old-held",
+      albumMbid: "a1111111-1111-4111-8111-111111111111",
+      memberJobIds: ["held-old"],
+      requestedAt: new Date(now - 2 * day).toISOString(),
+      phase: "tracks",
+      source: null,
+      fallbackReason: null,
+    },
+    createdAt: now - 1000,
+  });
+  dbOps.insertAurralHistory({
+    id: "aurral-track_download-held-old",
+    kind: "track_download",
+    title: "Review needed for Held Song",
+    subtitle: "blocked-duration-mismatch",
+    status: "blocked",
+    statusLabel: "Review",
+    metadata: {
+      jobId: "held-old",
+      trackName: "Held Song",
+      artistName: "Artist",
+      playlistId: "library",
+      albumGrabId: grabId,
+    },
+    createdAt: now - 2 * day,
+  });
+  for (let index = 0; index < 305; index += 1) {
+    dbOps.insertAurralHistory({
+      id: `aurral-track_download-filler-${index}`,
+      kind: "track_download",
+      title: `Downloaded filler ${index}`,
+      status: "completed",
+      statusLabel: "Downloaded",
+      metadata: { jobId: `filler-${index}` },
+      createdAt: now - day - index * 1000,
+    });
+  }
+
+  const entries = await getAurralHistoryRequests();
+  const held = entries.find((entry) => entry.jobId === "held-old");
+
+  assert.equal(held?.status, "failed");
+  assert.equal(held?.statusLabel, "Failed");
+  assert.equal(held?.inQueue, false);
+});
+
 test("blocked track download history exposes source filename", async () => {
   const jobId = downloadTracker.addJob(
     {

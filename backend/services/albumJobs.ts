@@ -18,6 +18,7 @@ import { downloadPipelineQueue } from "./jobs/queues.ts";
 import { db } from "../config/db-sqlite.ts";
 import { replaceAlbumDownloadLeaderInTransaction } from "./downloadJobs/downloadOwnership.ts";
 import { recordTrackJobSearching } from "./aurralHistoryService.ts";
+import { discardReviewFile } from "./downloadJobs/reviewFiles.ts";
 
 export const ACTIVE_JOB_STATUSES = new Set<DownloadJob["status"]>([
   "pending",
@@ -258,9 +259,12 @@ async function cancelActiveJobs(
   }
 
   const jobIds = activeJobs.map((job) => job.id);
+  await Promise.all(
+    activeJobs.filter((job) => job.status === "blocked").map((job) => discardReviewFile(job)),
+  );
   cancelDownloadJobs(jobIds);
   for (const job of activeJobs) {
-    if (job.status === "pending") {
+    if (job.status === "pending" || job.status === "blocked") {
       downloadTracker.setCancelled(job.id);
     } else {
       downloadTracker.setCancelRequested(job.id);
@@ -284,9 +288,16 @@ async function cancelActiveJobs(
   return { cancelledJobIds: jobIds, cleanupFailed: false };
 }
 
+// A track held for review still belongs to its album's download, so stopping
+// the album cancels it and discards the file it holds.
+const ALBUM_CANCELLATION_STATUSES = new Set<DownloadJob["status"]>([
+  ...ACTIVE_JOB_STATUSES,
+  "blocked",
+]);
+
 export async function cancelAlbumJobs(albumMbid: AlbumMbids) {
   return cancelActiveJobs(
-    findAlbumJobs(albumMbid).filter((job) => ACTIVE_JOB_STATUSES.has(job.status)),
+    findAlbumJobs(albumMbid).filter((job) => ALBUM_CANCELLATION_STATUSES.has(job.status)),
     albumMbid,
   );
 }
