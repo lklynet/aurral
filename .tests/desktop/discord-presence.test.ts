@@ -314,6 +314,7 @@ test("uses the Windows named pipe and Linux runtime socket names", () => {
   const linux = discordSocketPaths("linux", { XDG_RUNTIME_DIR: "/run/user/1000" });
   assert.ok(linux.includes("/run/user/1000/discord-ipc-0"));
   assert.ok(linux.includes("/run/user/1000/app/com.discordapp.Discord/discord-ipc-0"));
+  assert.ok(linux.includes("/run/user/1000/snap.discord/discord-ipc-0"));
 });
 
 test("publishes activity over a fake Discord IPC socket and clears it on disconnect", async () => {
