@@ -642,10 +642,27 @@ test("a Deezer playlist keeps tracks whose album has no cover", async (t) => {
 });
 
 test("songs already in the Library play in full and the rest stay previews", async (t) => {
-  stubPlaylistSources(
-    t,
-    rockEssentials([deezerTrack("Owned Song", "Owned Band"), deezerTrack("New Song", "Someone")]),
-  );
+  const recording = "da41a13a-6736-40a7-a94b-e4e97014cd24";
+  resetCommunityShelf();
+  t.onTestFinished(resetCommunityShelf);
+  stubPlaylistSources(t, {
+    ...rockEssentials([
+      deezerTrack("Owned Song", "Owned Band"),
+      deezerTrack("New Song", "Someone"),
+    ]),
+    "/v1/playlists": { body: { playlists: [] } },
+    "/v1/playlists/public": {
+      body: {
+        id: "public",
+        handle: "lee",
+        manifest: {
+          kind: "playlist",
+          title: "Live",
+          tracks: [{ artistName: "Owned Band", title: "Earlier title", trackMbid: recording }],
+        },
+      },
+    },
+  });
   const artist = libraryStore.upsertLibraryArtist({
     identityKey: "artist:owned",
     name: "Owned Band",
@@ -657,6 +674,7 @@ test("songs already in the Library play in full and the rest stay previews", asy
   });
   const track = libraryStore.upsertLibraryTrack({
     identityKey: "track:owned",
+    mbid: recording,
     title: "Owned Song",
     artistName: "Owned Band",
   });
@@ -679,6 +697,8 @@ test("songs already in the Library play in full and the rest stay previews", asy
     ],
   );
   assert.match(tracks[0]?.owned?.streamPath ?? "", /^\/library\/stream\//);
+  const publicList = await getBrowsePlaylist(OWNER, "community", "public");
+  assert.equal(publicList.tracks[0]?.owned?.libraryTrackId, track.id);
 });
 
 test("adding the same Deezer playlist twice at once queues it only once", async (t: import("vite-plus/test").TestContext) => {

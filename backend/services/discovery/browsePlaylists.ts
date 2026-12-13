@@ -320,8 +320,11 @@ export async function getBrowsePlaylist(user: RequestUser, provider: BrowseProvi
       tracks: withOwnedTracks(
         manifest.tracks.map((track) => ({
           artistName: track.artistName,
+          artistMbid: track.artistMbid,
           trackName: track.title,
+          trackMbid: track.trackMbid,
           albumName: track.albumTitle,
+          albumMbid: track.albumMbid,
           durationMs: track.durationMs,
           preview_url: deezerPreviewSearchPath(track.artistName, track.title, track.durationMs),
           artworkUrl: track.albumMbid ? releaseGroupCoverImageUrl(track.albumMbid) : null,
