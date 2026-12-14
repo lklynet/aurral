@@ -1,3 +1,4 @@
+import { InfiniteBeats } from "../../frontend/src/utils/smartRepeat/plan.ts";
 import * as preparation from "../../frontend/src/utils/smartRepeat/prepare.ts";
 import assert from "node:assert/strict";
 import { test, vi } from "vite-plus/test";
@@ -537,6 +538,45 @@ test("audio engine surfaces NotAllowedError as blocked on load and play", async 
   assert.equal(blockedCallbacks, 2);
 });
 
+function repeatFixture() {
+  const clock = { currentTime: 0 };
+  const starts = vi.fn();
+  const stops = vi.fn();
+  const gain = { value: 1 };
+  vi.stubGlobal(
+    "AudioContext",
+    class {
+      get currentTime() {
+        return clock.currentTime;
+      }
+      createGain() {
+        return { gain, connect() {}, disconnect() {} };
+      }
+      createBufferSource() {
+        return { start: starts, stop: stops, connect() {} };
+      }
+    },
+  );
+  vi.stubGlobal(
+    "AudioBuffer",
+    class {
+      duration = 790;
+    },
+  );
+  const graph = new InfiniteBeats({
+    overlap: 2,
+    beats: [0, 30, 60, 61, 62],
+    lastBranch: 61,
+    jumps: [{ exit: 61, enter: 30, score: 1 }],
+  });
+  const track = {
+    context: new globalThis.AudioContext(),
+    buffer: new globalThis.AudioBuffer({ length: 1, sampleRate: 44100 }),
+    graph,
+  };
+  return { track, clock, starts, stops, gain };
+}
+
 test("smart repeat keeps the playing entry while preparing and hands off without another play event", async (t) => {
   stubBrowserWindow(t);
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
@@ -558,42 +598,38 @@ test("smart repeat keeps the playing entry while preparing and hands off without
   assert.equal(engine.getSnapshot().smartRepeatReady, false);
   assert.equal(original.playCalls, 1);
   assert.equal(original.paused, false);
-  pending.resolve({ overlap: 2, jumps: [{ exit: 90, enter: 30, score: 1 }] });
+  const fixture = repeatFixture();
+  pending.resolve(fixture.track);
   await flushPromises();
   assert.equal(engine.getSnapshot().smartRepeatReady, true);
-  original.dispatchEvent(new Event("timeupdate"));
-  original.currentTime = 87;
-  original.dispatchEvent(new Event("timeupdate"));
-  const incoming = nodes[1];
-  assert.ok(incoming);
-  assert.equal(incoming.src, original.src);
-  assert.equal(incoming.currentTime, 27);
-  original.currentTime = 87.6;
-  incoming.start();
-  incoming.resolvePlay?.();
-  await flushPromises();
-  assert.ok(Math.abs(incoming.currentTime - 27.6) < 0.001);
-  original.currentTime = 90;
-  incoming.currentTime = 30;
-  vi.advanceTimersByTime(20);
-  assert.ok(Math.abs(original.volume - Math.SQRT1_2) < 0.001);
-  assert.ok(Math.abs(incoming.volume - Math.SQRT1_2) < 0.001);
-  engine.setMuted(true);
-  assert.ok(incoming.muted);
-  engine.setVolume(0.6);
-  original.currentTime = 91.1;
-  incoming.currentTime = 31.1;
-  vi.advanceTimersByTime(20);
-  assert.equal(engine.getPosition(), 31.1);
-  assert.equal(incoming.volume, 0.6);
+  assert.equal(nodes.length, 1);
   assert.ok(original.paused);
+  assert.deepEqual(fixture.starts.mock.calls, [
+    [0, 60],
+    [1, 30],
+  ]);
+  assert.deepEqual(fixture.stops.mock.calls, [[1]]);
+  fixture.clock.currentTime = 0.9;
+  assert.equal(engine.getPosition(), 60.9);
+  fixture.clock.currentTime = 1.1;
+  vi.advanceTimersByTime(200);
+  assert.equal(engine.getPosition(), 30.1);
+  engine.setMuted(true);
+  assert.equal(fixture.gain.value, 0);
+  engine.setVolume(0.6);
+  engine.setMuted(false);
+  assert.equal(fixture.gain.value, 0.6);
+  engine.seek(50);
+  assert.equal(engine.getPosition(), 50);
+  fixture.clock.currentTime = 2.1;
   assert.equal(starts, 1);
   assert.equal(ends, 0);
   assert.equal(state(engine), "playing");
   assert.equal(engine.getSnapshot().smartRepeatReady, true);
   engine.setSmartRepeat(false);
   assert.equal(engine.getSnapshot().smartRepeatReady, false);
-  assert.equal(incoming.paused, false);
+  assert.equal(original.currentTime, 51);
+  assert.equal(original.paused, false);
   engine.unload();
 });
 
@@ -612,7 +648,7 @@ test("a late analysis cannot take over another track or an interrupted repeat", 
   engine.load({ src: "/api/tracks/preview", isPreview: true });
   assert.ok(first[1].aborted);
   active.start();
-  pending.resolve({ overlap: 2, jumps: [{ exit: 90, enter: 30, score: 1 }] });
+  pending.resolve(repeatFixture().track);
   await flushPromises();
   assert.equal(engine.getSnapshot().smartRepeatReady, false);
   active.dispatchEvent(new Event("timeupdate"));
@@ -621,5 +657,29 @@ test("a late analysis cannot take over another track or an interrupted repeat", 
   assert.equal(analyze.mock.calls.length, 1);
   assert.equal(nodes.length, 1);
   assert.equal(active.paused, false);
+  engine.unload();
+});
+
+test("switching to AirPlay during analysis keeps playback on the selected output", async (t) => {
+  stubBrowserWindow(t);
+  const node = Object.assign(new FakeAudio(), {
+    webkitShowPlaybackTargetPicker() {},
+    webkitCurrentPlaybackTargetIsWireless: false,
+  });
+  const engine = createAudioEngine(() => node as unknown as HTMLAudioElement);
+  engine.setLeveling(false);
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof preparation.prepareRepeat>>>();
+  vi.spyOn(preparation, "prepareRepeat").mockReturnValue(pending.promise);
+  engine.load({ src: "/api/tracks/one" });
+  node.start();
+  engine.setSmartRepeat(true);
+  node.webkitCurrentPlaybackTargetIsWireless = true;
+  node.dispatchEvent(new Event("webkitcurrentplaybacktargetiswirelesschanged"));
+  const fixture = repeatFixture();
+  pending.resolve(fixture.track);
+  await flushPromises();
+  assert.equal(node.paused, false);
+  assert.equal(engine.getSnapshot().smartRepeatReady, false);
+  assert.equal(fixture.starts.mock.calls.length, 0);
   engine.unload();
 });
