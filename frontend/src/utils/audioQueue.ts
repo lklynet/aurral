@@ -392,8 +392,7 @@ export type QueueAction =
     }
   | {
       type: "RESOLVE_QUEUE";
-      tracks: (QueueTrack | undefined)[];
-      currentEntryId: string;
+      tracks: (QueueTrack | null | undefined)[];
     }
   | { type: "SET_ERROR"; error: string }
   | { type: "CLEAR_ERROR" }
@@ -822,29 +821,30 @@ function reduceResolveQueue(
   state: QueueState,
   action: Extract<QueueAction, { type: "RESOLVE_QUEUE" }>,
 ): QueueState {
-  const playback = playbackEntries(state);
-  if (action.tracks.length !== playback.length) return state;
-  const resolved = new Map<string, QueueEntry>();
-  action.tracks.forEach((track, position) => {
-    const entry = playback[position];
-    if (!entry || track === undefined) return;
-    resolved.set(entry.entryId, resolvedEntry(entry, track));
+  if (action.tracks.length !== state.queue.length) return state;
+  if (action.tracks.every((track) => track === undefined)) return state;
+  const queue: QueueEntry[] = [];
+  const moved = new Map<number, number>();
+  state.queue.forEach((entry, index) => {
+    const track = action.tracks[index];
+    if (track === null) return;
+    moved.set(index, queue.length);
+    queue.push(track === undefined ? entry : resolvedEntry(entry, track));
   });
-  if (resolved.size === 0) return state;
-  const order = playback.map((entry) => resolved.get(entry.entryId) ?? entry);
-  const natural = (state.isShuffleEnabled ? state.queue : playback).map(
-    (entry) => resolved.get(entry.entryId) ?? entry,
-  );
-  const queueIndexById = new Map(natural.map((track, index) => [track.entryId, index]));
-  const playbackOrder = order.flatMap((entry) => {
-    const index = queueIndexById.get(entry.entryId);
-    return index === undefined ? [] : [index];
+  if (queue.length === 0) return reduceClearQueue(state);
+  const playbackOrder = state.playbackOrder.flatMap((index) => {
+    const next = moved.get(index);
+    return next === undefined ? [] : [next];
   });
-  const currentIndex = order.findIndex((entry) => entry.entryId === action.currentEntryId);
-  if (currentIndex < 0) return state;
+  const currentQueueIndex = state.playbackOrder[state.currentIndex];
+  const nextCurrent = currentQueueIndex === undefined ? undefined : moved.get(currentQueueIndex);
+  const currentIndex =
+    nextCurrent === undefined
+      ? Math.min(state.currentIndex, playbackOrder.length - 1)
+      : playbackOrder.indexOf(nextCurrent);
   return {
     ...state,
-    queue: natural,
+    queue,
     playbackOrder,
     currentIndex,
     missingStreak: 0,

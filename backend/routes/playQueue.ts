@@ -7,9 +7,12 @@ import type { AppEnv } from "../middleware/requestUser.ts";
 import { validate } from "../middleware/validate.ts";
 import type { DownloadJob } from "../services/downloadJobs/downloadTracker.ts";
 import { libraryTagsByPath } from "../services/libraryTrackLookup.ts";
+import { canAccessJob } from "../services/downloadJobs/jobAccess.ts";
+import { downloadTracker } from "../services/downloadJobs/downloadTracker.ts";
 import { clearPlayerQueue, getPlayerQueue, savePlayerQueue } from "../services/playQueueService.ts";
 import { entryForStreamPath } from "../services/queueEntry.ts";
 import { toQueueTracks } from "../services/queueTracks.ts";
+import { queueEntryForStableId } from "../services/subsonicLibraryService.ts";
 
 const MAX_ENTRIES = 1000;
 
@@ -21,6 +24,50 @@ const playQueueInput = v.object({
   positionMs: v.pipe(v.number(), v.integer(), v.minValue(0)),
   device,
 });
+
+const stableId = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(500));
+
+const resolveQueueInput = v.object({
+  refs: v.pipe(
+    v.array(v.nullable(v.object({ songId: v.optional(stableId), jobId: v.optional(stableId) }))),
+    v.maxLength(MAX_ENTRIES),
+  ),
+});
+
+function jobForEntry(entry: ReturnType<typeof queueEntryForStableId> | undefined) {
+  return entry && "job" in entry ? (entry.job ?? null) : null;
+}
+
+function resolvedQueueTracks(
+  user: AppEnv["Variables"]["user"],
+  refs: ({ songId?: string; jobId?: string } | null)[],
+) {
+  const entries = refs.map((ref) => (ref?.songId ? queueEntryForStableId(user, ref.songId) : null));
+  const trackIds: number[] = [];
+  for (const entry of entries) {
+    if (entry && "trackId" in entry && entry.trackId != null) trackIds.push(entry.trackId);
+  }
+  const library = new Map(
+    toQueueTracks(trackIds).map((track) => [String(track.libraryTrackId), track] as const),
+  );
+  const jobs = downloadTracker.getJobs([
+    ...new Set(refs.flatMap((ref) => (ref?.jobId ? [ref.jobId] : []))),
+  ]);
+  const jobTags = libraryTagsByPath([...jobs.values()].map((job) => job.finalPath));
+  const jobTrack = (job: DownloadJob | null | undefined) => {
+    if (!job || job.status !== "done" || !canAccessJob(user, job)) return null;
+    return jobQueueTrack(job, job.finalPath ? jobTags.get(job.finalPath) : undefined);
+  };
+  const tracks = refs.map((ref, index) => {
+    const entry = entries[index];
+    const trackId = entry && "trackId" in entry ? entry.trackId : null;
+    const track = trackId == null ? undefined : library.get(String(trackId));
+    if (track) return track;
+    const jobId = ref?.jobId ?? jobForEntry(entry)?.id;
+    return jobId ? jobTrack(jobs.get(jobId)) : null;
+  });
+  return { tracks };
+}
 
 type LibraryPathTag = ReturnType<typeof libraryTagsByPath> extends Map<string, infer T> ? T : never;
 
@@ -108,6 +155,10 @@ export default new Hono<AppEnv>()
       entries: streamPaths.map(entryForStreamPath),
     });
     return c.json({ changed: changed ?? null }, 200);
+  })
+  .post("/resolve", validate("json", resolveQueueInput), (c) => {
+    const { refs } = c.req.valid("json");
+    return c.json(resolvedQueueTracks(c.var.user, refs), 200);
   })
   .delete(
     "/",

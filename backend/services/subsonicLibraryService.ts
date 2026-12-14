@@ -2645,6 +2645,21 @@ export function queueEntryForSong(user: SubsonicUser, value: string) {
   return row ? { trackId: row.id } : null;
 }
 
+const libraryTrackByKeyNoCase = db.prepare<[string], Pick<LibraryTracksRow, "id">>(
+  "SELECT id FROM library_tracks WHERE identity_key = ? COLLATE NOCASE LIMIT 1",
+);
+
+// A saved web player queue names songs by their recording id. The identity key is
+// trimmed but not lowercased, so a tag with an uppercase MBID still resolves.
+export function queueEntryForStableId(user: SubsonicUser, value: string) {
+  const entry = queueEntryForSong(user, value);
+  if (entry) return entry;
+  const parsed = parseId(value);
+  if (parsed?.kind !== "song" || !parsed.key.startsWith("recording:")) return null;
+  const row = libraryTrackByKeyNoCase.get(parsed.key);
+  return row ? { trackId: row.id } : null;
+}
+
 const storedImageUrl = (key: string) => dbOps.getImage(key)?.imageUrl || null;
 
 const replaceStoredImage = (key: string, expected: string | null, imageUrl: string) => {

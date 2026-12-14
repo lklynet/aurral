@@ -1,10 +1,8 @@
 import { apiPathOf } from "./api/core.ts";
 import {
   normalizeQueueTrack,
-  normalizeStreamQueueTrack,
   type QueueAction,
   type QueueSource,
-  type QueueTrack as ResolvedQueueTrack,
   type QueueTrackInput,
   type RepeatMode,
 } from "./audioQueue.ts";
@@ -167,109 +165,33 @@ export const remoteQueueKey = (
   remote: { streamPaths: string[]; current: number } | null | undefined,
 ) => (remote ? JSON.stringify([remote.streamPaths, remote.current]) : null);
 
-export function restoredStreamPositions(
-  state: Pick<QueueSnapshot, "playbackOrder"> & { queue: { src?: string | null }[] },
-) {
-  return state.playbackOrder.filter(
-    (queueIndex) => apiPathOf(state.queue[queueIndex]?.src ?? "") != null,
-  );
-}
+export type StableQueueRef = { songId: string } | { jobId: string } | null;
 
-export function canResolveRestoredQueue({
-  currentIndex,
-  revision,
-  storedRevision,
-  userActions,
-  running,
-  remoteChanged,
-  seen,
-  key,
-  syncedKey,
-}: {
-  currentIndex: number;
-  revision: number;
-  storedRevision: number;
-  userActions: number;
-  running: boolean;
-  remoteChanged: number;
-  seen: number;
-  key: string | null;
-  syncedKey: string | null;
-}) {
-  return (
-    userActions === 0 &&
-    !running &&
-    currentIndex >= 0 &&
-    revision === storedRevision &&
-    remoteChanged >= seen &&
-    key != null &&
-    (syncedKey === key || (syncedKey == null && seen > 0))
-  );
-}
-
-type RestoredQueueState = {
-  queue: {
-    entryId: string;
-    src?: string | null;
-    trackMbid?: string | null;
-    isPreview?: boolean;
-  }[];
-  playbackOrder: number[];
-  currentIndex: number;
+const decodeJobId = (value: string) => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
 };
 
-type RemoteQueueTrack = Parameters<typeof normalizeStreamQueueTrack>[0];
-
-const entryAtPosition = (
-  state: Pick<RestoredQueueState, "queue" | "playbackOrder">,
-  position: number | undefined,
-) => (position == null ? null : (state.queue[state.playbackOrder[position] ?? -1] ?? null));
-
-export function resolutionForRestoredQueue(
-  state: RestoredQueueState,
-  remote: { tracks: RemoteQueueTrack[]; currentIndex: number },
-): Extract<QueueAction, { type: "RESOLVE_QUEUE" }> | null {
-  const positions = restoredStreamPositions(state);
-  if (remote.tracks.length !== positions.length) return null;
-  const tracks: (ResolvedQueueTrack | undefined)[] = state.queue.map(() => undefined);
-  const fresh = remote.tracks.map((track) => normalizeStreamQueueTrack(track));
-  positions.forEach((position, index) => {
-    tracks[position] = fresh[index];
-  });
-  const currentEntryId = entryAtPosition(state, positions[remote.currentIndex])?.entryId ?? null;
-  return currentEntryId ? { type: "RESOLVE_QUEUE", tracks, currentEntryId } : null;
-}
-
-export function matchedRestoreResolution(
-  state: RestoredQueueState,
-  remote: { tracks: RemoteQueueTrack[] },
-): Extract<QueueAction, { type: "RESOLVE_QUEUE" }> | null {
-  const byMbid = new Map<string, RemoteQueueTrack[]>();
-  for (const track of remote.tracks) {
-    const mbid = String(track.trackMbid ?? "")
-      .trim()
-      .toLowerCase();
-    if (!mbid) continue;
-    const candidates = byMbid.get(mbid) ?? [];
-    candidates.push(track);
-    byMbid.set(mbid, candidates);
-  }
-  if (byMbid.size === 0) return null;
-  const tracks: (ResolvedQueueTrack | undefined)[] = state.queue.map(() => undefined);
-  let matched = 0;
-  state.playbackOrder.forEach((queueIndex, position) => {
-    const entry = state.queue[queueIndex];
-    if (!entry || entry.isPreview) return;
-    const mbid = String(entry.trackMbid ?? "")
-      .trim()
-      .toLowerCase();
-    const track = mbid ? byMbid.get(mbid)?.shift() : undefined;
-    if (!track) return;
-    tracks[position] = normalizeStreamQueueTrack(track);
-    matched += 1;
-  });
-  const currentEntryId = entryAtPosition(state, state.currentIndex)?.entryId ?? null;
-  return matched > 0 && currentEntryId ? { type: "RESOLVE_QUEUE", tracks, currentEntryId } : null;
+// A saved queue names library songs by their recording and playlist jobs by their
+// job id, so a restore can ask the server for fresh stream paths in one request.
+export function stableQueueRef(track: {
+  src?: string | null;
+  trackMbid?: string | null;
+  isPreview?: boolean;
+}): StableQueueRef {
+  if (track.isPreview) return null;
+  const path = apiPathOf(String(track.src ?? ""));
+  if (path == null) return null;
+  const jobId = path.match(/^\/playlists\/stream\/(.+)$/)?.[1];
+  if (jobId) return { jobId: decodeJobId(jobId) };
+  if (!path.startsWith("/library/")) return null;
+  const mbid = String(track.trackMbid ?? "")
+    .trim()
+    .toLowerCase();
+  return mbid ? { songId: `song:recording:${mbid}` } : null;
 }
 
 function storedWindow(state: Pick<QueueSnapshot, "currentIndex" | "playbackOrder">) {
@@ -314,14 +236,10 @@ export function serializeQueue(
     owner,
     position = 0,
     seen = 0,
-    remoteKey = null,
-    device = null,
   }: {
     owner: string | null;
     position?: number;
     seen?: number;
-    remoteKey?: string | null;
-    device?: string | null;
   },
 ) {
   if (owner == null || state.currentIndex < 0 || state.queue.length === 0) return null;
@@ -342,8 +260,6 @@ export function serializeQueue(
     source: state.source ?? null,
     position: positionOrZero(position),
     seen,
-    remoteKey,
-    device,
   });
 }
 
@@ -387,22 +303,13 @@ function parseStoredQueueMetadata(stored: Record<string, unknown>) {
     source: isQueueSource(stored.source) ? stored.source : null,
     position: typeof stored.position === "number" ? positionOrZero(stored.position) : 0,
     seen: typeof stored.seen === "number" && Number.isFinite(stored.seen) ? stored.seen : 0,
-    remoteKey: typeof stored.remoteKey === "string" ? stored.remoteKey : null,
-    device: typeof stored.device === "string" ? stored.device : null,
   };
 }
 
 export function parseStoredQueue(
   raw: string | null,
   { owner, token }: { owner: string | null; token?: string | null },
-):
-  | (Omit<RestoreQueueAction, "type"> & {
-      position: number;
-      seen: number;
-      remoteKey: string | null;
-      device: string | null;
-    })
-  | null {
+): (Omit<RestoreQueueAction, "type"> & { position: number; seen: number }) | null {
   if (!raw || owner == null) return null;
   const stored = parseStoredQueueJson(raw, String(owner));
   if (!stored) return null;

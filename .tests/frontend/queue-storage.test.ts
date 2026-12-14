@@ -7,16 +7,12 @@ import {
   normalizeQueueTrack,
 } from "../../frontend/src/utils/audioQueue.ts";
 import {
-  canResolveRestoredQueue,
   deviceName,
-  matchedRestoreResolution,
   parseStoredQueue,
   remoteQueueFor,
-  remoteQueueKey,
   remoteQueueStep,
-  resolutionForRestoredQueue,
-  restoredStreamPositions,
   serializeQueue,
+  stableQueueRef,
 } from "../../frontend/src/utils/queueStorage.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
 
@@ -240,183 +236,20 @@ test("another device's newer queue loads into an empty player and is offered ove
   );
 });
 
-test("a saved queue remembers which server queue it matched", () => {
-  const state = playing(makeTracks(2));
-  const remote = remoteQueueFor(state, 5);
-  assert.ok(remote);
-  const key = remoteQueueKey(remote);
-  assert.equal(key, JSON.stringify([remote.streamPaths, remote.current]));
-  assert.equal(remoteQueueKey(null), null);
-
-  const saved = parseStoredQueue(
-    serializeQueue(state, {
-      owner: "u1",
-      seen: 99,
-      remoteKey: key,
-      device: "Aurral web 1a2b",
-    }),
-    { owner: "u1" },
-  );
-  assert.equal(saved?.seen, 99);
-  assert.equal(saved?.remoteKey, key);
-  assert.equal(saved?.device, "Aurral web 1a2b");
-  const older = parseStoredQueue(serializeQueue(state, { owner: "u1" }), { owner: "u1" });
-  assert.equal(older?.remoteKey, null);
-  assert.equal(older?.device, null);
-});
-
-test("restoring counts only the entries a server queue can resolve", () => {
-  const state = queueReducer(initialQueueState, {
-    type: "PLAY_QUEUE",
-    tracks: [
-      normalizeQueueTrack({ id: "a", src: "/api/library/stream/1/11" }),
-      normalizeQueueTrack({ id: "b", src: "https://cdn.example/preview.mp3" }),
-      normalizeQueueTrack({ id: "c", src: "/api/playlists/stream/job%201" }),
-    ],
+test("a saved queue names library songs and playlist jobs for one restore request", () => {
+  assert.deepEqual(stableQueueRef({ src: "/api/library/stream/1/11", trackMbid: " MBID-A " }), {
+    songId: "song:recording:mbid-a",
   });
-  assert.deepEqual(restoredStreamPositions(state), [0, 2]);
-});
-
-test("a restored queue resolves only when it is the same saved queue and untouched", () => {
-  const base = {
-    currentIndex: 2,
-    revision: 7,
-    storedRevision: 7,
-    userActions: 0,
-    running: false,
-    remoteChanged: 2000,
-    seen: 1000,
-    key: "key",
-    syncedKey: "key",
-  };
-  assert.equal(canResolveRestoredQueue(base), true);
-  assert.equal(canResolveRestoredQueue({ ...base, userActions: 1 }), false);
-  assert.equal(canResolveRestoredQueue({ ...base, running: true }), false);
-  assert.equal(canResolveRestoredQueue({ ...base, revision: 8 }), false);
-  assert.equal(canResolveRestoredQueue({ ...base, remoteChanged: 999 }), false);
-  assert.equal(canResolveRestoredQueue({ ...base, key: null }), false);
-  assert.equal(canResolveRestoredQueue({ ...base, syncedKey: "older" }), false);
-  assert.equal(canResolveRestoredQueue({ ...base, syncedKey: null }), true);
-  assert.equal(
-    canResolveRestoredQueue({ ...base, syncedKey: null, seen: 0, remoteChanged: 2000 }),
-    false,
-  );
-});
-
-test("a restored queue resolves streamed entries in place and keeps previews", () => {
-  const state = queueReducer(initialQueueState, {
-    type: "PLAY_QUEUE",
-    tracks: [
-      normalizeQueueTrack({ id: "a", src: "/api/library/stream/1/11" }),
-      normalizeQueueTrack({ id: "b", src: "https://cdn.example/preview.mp3", isPreview: true }),
-      normalizeQueueTrack({ id: "c", src: "/api/library/stream/1/13" }),
-    ],
-  });
-  const resolution = resolutionForRestoredQueue(state, {
-    tracks: [
-      { id: "a", title: "A", streamPath: "/library/stream/2/21" },
-      { id: "c", title: "C", streamPath: "/library/stream/2/23" },
-    ],
-    currentIndex: 1,
-  });
-
-  assert.ok(resolution);
-  assert.equal(resolution.tracks.length, 3);
-  assert.equal(resolution.tracks[1], undefined);
-  assert.ok((resolution.tracks[0]?.src ?? "").includes("/library/stream/2/21"));
-  assert.ok((resolution.tracks[2]?.src ?? "").includes("/library/stream/2/23"));
-  assert.equal(resolution.currentEntryId, state.queue[2]?.entryId);
-});
-
-test("a shorter server queue never replaces the restored queue", () => {
-  const state = queueReducer(initialQueueState, {
-    type: "PLAY_QUEUE",
-    tracks: [
-      normalizeQueueTrack({ id: "a", src: "/api/library/stream/1/11" }),
-      normalizeQueueTrack({ id: "c", src: "/api/library/stream/1/13" }),
-    ],
+  assert.deepEqual(stableQueueRef({ src: "/api/playlists/stream/job%201", trackMbid: "mbid-a" }), {
+    jobId: "job 1",
   });
   assert.equal(
-    resolutionForRestoredQueue(state, {
-      tracks: [{ id: "a", title: "A", streamPath: "/library/stream/2/21" }],
-      currentIndex: 0,
-    }),
+    stableQueueRef({ src: "/api/library/stream/1/11", trackMbid: "mbid-a", isPreview: true }),
     null,
   );
-});
-
-test("a stale restored queue refreshes matching songs by their stable id and keeps the rest", () => {
-  let state = queueReducer(initialQueueState, {
-    type: "PLAY_QUEUE",
-    tracks: [
-      normalizeQueueTrack({
-        id: "a",
-        title: "A",
-        src: "/api/library/stream/1/11",
-        trackMbid: "mbid-a",
-      }),
-      normalizeQueueTrack({
-        id: "b",
-        title: "B",
-        src: "https://cdn.example/preview.mp3",
-        trackMbid: "mbid-b",
-        isPreview: true,
-      }),
-      normalizeQueueTrack({
-        id: "c",
-        title: "C",
-        src: "/api/library/stream/1/13",
-        trackMbid: "mbid-c",
-      }),
-      normalizeQueueTrack({
-        id: "d",
-        title: "D",
-        src: "/api/library/stream/1/14",
-        trackMbid: "mbid-d",
-      }),
-    ],
-  });
-  state = queueReducer(state, { type: "SKIP_TO", index: 2 });
-  const resolution = matchedRestoreResolution(state, {
-    tracks: [
-      { id: "b", title: "B", streamPath: "/library/stream/2/22", trackMbid: "mbid-b" },
-      { id: "c", title: "C", streamPath: "/library/stream/2/23", trackMbid: "mbid-c" },
-      { id: "a", title: "A", streamPath: "/library/stream/2/21", trackMbid: "mbid-a" },
-    ],
-  });
-
-  assert.ok(resolution);
-  assert.equal(resolution.tracks.length, 4);
-  assert.ok((resolution.tracks[0]?.src ?? "").includes("/library/stream/2/21"));
-  assert.equal(resolution.tracks[1], undefined);
-  assert.ok((resolution.tracks[2]?.src ?? "").includes("/library/stream/2/23"));
-  assert.equal(resolution.tracks[3], undefined);
-  assert.equal(resolution.currentEntryId, state.queue[2]?.entryId);
-});
-
-test("matching songs by stable id keeps duplicate copies in order", () => {
-  const state = playing([
-    { id: "a1", src: "/api/library/stream/1/11", trackMbid: "same" },
-    { id: "a2", src: "/api/library/stream/1/12", trackMbid: "same" },
-  ]);
-  const resolution = matchedRestoreResolution(state, {
-    tracks: [
-      { id: "b1", streamPath: "/library/stream/2/21", trackMbid: "same" },
-      { id: "b2", streamPath: "/library/stream/2/22", trackMbid: "same" },
-    ],
-  });
-
-  assert.ok(resolution);
-  assert.ok((resolution.tracks[0]?.src ?? "").includes("/library/stream/2/21"));
-  assert.ok((resolution.tracks[1]?.src ?? "").includes("/library/stream/2/22"));
-});
-
-test("matching by stable id does nothing without a recording id", () => {
-  const state = playing(makeTracks(2));
+  assert.equal(stableQueueRef({ src: "/api/library/stream/1/11" }), null);
   assert.equal(
-    matchedRestoreResolution(state, {
-      tracks: [{ id: "x", streamPath: "/library/stream/9/99" }],
-    }),
+    stableQueueRef({ src: "https://cdn.example/preview.mp3", trackMbid: "mbid-a" }),
     null,
   );
 });

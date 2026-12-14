@@ -666,23 +666,18 @@ test("a resolved queue takes fresh streams and keeps its order, entry ids and so
     tracks: [{ ...extra("x"), queueSource: source }],
   });
   state = queueReducer(state, { type: "TOGGLE_REPEAT" });
-  const entries = state.playbackOrder.map((index) => requireFixture(state.queue[index]));
-  const currentEntry = requireFixture(entries[state.currentIndex]);
-
-  const fresh = entries.map((entry) =>
+  const currentEntry = requireFixture(state.queue[state.playbackOrder[state.currentIndex] ?? -1]);
+  const fresh = state.queue.map((entry) =>
     normalizeQueueTrack({
       ...entry,
       src: (entry.src ?? "").replace("/stream/", "/fresh/"),
       trackMbid: `${entry.id}-mbid`,
     }),
   );
-  const resolved = queueReducer(state, {
-    type: "RESOLVE_QUEUE",
-    tracks: fresh,
-    currentEntryId: currentEntry.entryId,
-  });
+  const resolved = queueReducer(state, { type: "RESOLVE_QUEUE", tracks: fresh });
 
   assert.ok(resolved.queueRevision > state.queueRevision);
+  assert.equal(currentId(resolved), currentEntry.id);
   assert.equal(resolved.currentIndex, state.currentIndex);
   assert.equal(resolved.repeatMode, state.repeatMode);
   assert.equal(resolved.isShuffleEnabled, true);
@@ -722,7 +717,6 @@ test("a resolved queue replaces streams in place and keeps previews and their en
       undefined,
       normalizeQueueTrack({ id: "c", src: "/api/library/stream/2/23" }),
     ],
-    currentEntryId: requireFixture(ids[0]),
   });
 
   assert.deepEqual(
@@ -737,7 +731,47 @@ test("a resolved queue replaces streams in place and keeps previews and their en
   assert.equal(resolved.queue[1]?.src, "https://cdn.example/preview.mp3");
   assert.equal(resolved.queue[1]?.isPreview, true);
   assert.equal(resolved.queue[2]?.src, "/api/library/stream/2/23");
-  assert.equal(resolved.currentIndex, 0);
+  assert.equal(resolved.currentIndex, 2);
+});
+
+test("a resolved queue drops every missing entry at once and keeps shuffle and the current track", () => {
+  const state = startQueue({ startTrackId: "t3", shuffle: true });
+  const missing = new Set(["t1", "t5"]);
+  const tracks = state.queue.map((entry) =>
+    missing.has(String(entry.id))
+      ? null
+      : normalizeQueueTrack({
+          ...entry,
+          src: (entry.src ?? "").replace("/stream/", "/fresh/"),
+        }),
+  );
+  const orderBefore = state.playbackOrder.map(
+    (index) => requireFixture(state.queue[index]).entryId,
+  );
+
+  const resolved = queueReducer(state, { type: "RESOLVE_QUEUE", tracks });
+
+  assert.deepEqual(
+    resolved.queue.map((entry) => String(entry.id)).sort(),
+    allIds
+      .filter((id) => id != null && !missing.has(String(id)))
+      .map(String)
+      .sort(),
+  );
+  assert.equal(currentId(resolved), "t3");
+  assert.equal(resolved.queueRevision, state.queueRevision + 1);
+  assert.deepEqual(
+    resolved.playbackOrder.map((index) => requireFixture(resolved.queue[index]).entryId),
+    orderBefore.filter((entryId) => resolved.queue.some((entry) => entry.entryId === entryId)),
+  );
+  resolved.queue.forEach((entry) => assert.match(entry.src ?? "", /^\/fresh\//));
+
+  const cleared = queueReducer(state, {
+    type: "RESOLVE_QUEUE",
+    tracks: state.queue.map(() => null),
+  });
+  assert.equal(cleared.queue.length, 0);
+  assert.equal(cleared.currentIndex, -1);
 });
 
 test("switching previews preserves the interrupted queue, position and playback intent", () => {
