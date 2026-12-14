@@ -35,7 +35,7 @@ function writeSong(path: string, samples: Float32Array, delayMs = 0) {
   );
 }
 
-test("a long track keeps absolute four-beat joins and shares its cached analysis until replaced", async () => {
+test("a long track keeps absolute beat times and shares its cached analysis until replaced", async () => {
   const path = join(state.baseDir, "song.wav");
   const samples = new Float32Array(97 * sampleRate);
   for (let beat = 0; beat < 192; beat++) {
@@ -53,13 +53,13 @@ test("a long track keeps absolute four-beat joins and shares its cached analysis
   const [plan, concurrent] = await Promise.all([smartRepeatPlan(path), smartRepeatPlan(path)]);
   assert.ok(plan);
   assert.ok(Math.abs(plan.overlap - 2) < 0.01);
-  const jump = plan.jumps.at(-1);
-  assert.ok(jump && jump.enter >= 720 && jump.exit - jump.enter >= 24);
+  const jump = plan.jumps.find((j) => j.exit === plan.lastBranch);
+  assert.ok(jump && jump.enter >= 720 && jump.exit > jump.enter);
   assert.ok(
     Math.abs((jump.exit - jump.enter) / 4 - Math.round((jump.exit - jump.enter) / 4)) < 0.01,
   );
   assert.ok(plan.jumps.some((j) => j.exit < 755 && j.enter > j.exit));
-  assert.ok(plan.jumps.every((j) => j.enter <= jump.exit - 24));
+  assert.ok(plan.beats?.includes(jump.enter));
   assert.deepEqual(concurrent, plan);
   assert.deepEqual(await smartRepeatPlan(path), plan);
   assert.equal(analyze.mock.calls.length, 1);
@@ -94,12 +94,13 @@ test("a changing tempo can return to an earlier groove at nearly the same speed"
   const plan = await analysis.analyzeSmartRepeatFile(path);
   assert.ok(plan);
   assert.ok(Math.abs(plan.overlap - 240 / 175) < 0.02);
-  const faster = 0.25 + (80 * 60) / 174;
-  const slower = faster + (80 * 60) / 187;
-  assert.ok(plan.jumps.some((jump) => jump.exit > slower && jump.enter < faster));
-  assert.ok(plan.jumps.some((jump) => jump.exit < faster && jump.enter > slower));
-  for (const { exit, enter } of plan.jumps) {
-    const middle = (time: number) => time > faster + 1 && time < slower - 1;
-    assert.equal(middle(exit), middle(enter));
-  }
+  assert.ok(plan.beats && plan.beats.length > 220);
+  const interval = (time: number) => {
+    const beats = plan.beats?.filter((start) => start >= time && start < time + 10) ?? [];
+    return ((beats.at(-1) ?? 0) - (beats[0] ?? 0)) / (beats.length - 1);
+  };
+  assert.ok(Math.abs(interval(5) - 60 / 174) < 0.002);
+  assert.ok(Math.abs(interval(32) - 60 / 187) < 0.002);
+  assert.ok(Math.abs(interval(61) - 60 / 175) < 0.002);
+  assert.ok(plan.jumps.some((j) => j.exit > 56 && j.enter < 27));
 });

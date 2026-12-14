@@ -1,7 +1,8 @@
 Smart Repeat uses a TypeScript adaptation of the Infinite Jukebox matching
-and branch selection algorithms from InfiniteJukeboxAlgorithm.
+and branch selection algorithms from InfiniteJukeboxAlgorithm and the
+Web Audio player from EternalJukebox.
 https://github.com/rigdern/InfiniteJukeboxAlgorithm/tree/0ce82c9b52142272a7bca3f62695ae15d2ba341f/js/algorithm
-https://github.com/UnderMybrella/EternalJukebox
+https://github.com/EternalBox/EternalJukebox/tree/36edb2e0491e95aad69835bb50c1659d047a56d5/_web
 
 MIT License
 

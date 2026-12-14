@@ -3,8 +3,10 @@ import { once } from "node:events";
 import type { Readable } from "node:stream";
 import trackBeats from "@audio/beat-track";
 import Meyda from "meyda";
-import type { RepeatPlan } from "../../lib/smartRepeat.ts";
-import { jukeboxJumps, type Beat } from "./infiniteJukebox.ts";
+import type { Segment } from "./infiniteJukebox/types.ts";
+import { jukeboxPlan } from "./infiniteJukebox.ts";
+
+type BeatPlan = NonNullable<ReturnType<typeof jukeboxPlan>>;
 
 export const sampleRate = 8000;
 const frameSize = 512;
@@ -23,11 +25,11 @@ function loudness(samples: Float32Array) {
     if (i === 0) loudStart = db;
     loudMax = Math.max(loudMax, db);
   }
-  return { loudStart, loudMax };
+  return { loudness_start: loudStart, loudness_max: loudMax };
 }
 
-function describeBeats(samples: Float32Array, times: Float64Array) {
-  const beats: Beat[] = [];
+function describeBeats(samples: Float32Array, times: Float64Array, confidence: number) {
+  const beats: Segment[] = [];
   for (const [i, time] of times.entries()) {
     const next = times[i + 1];
     if (!next) break;
@@ -37,7 +39,8 @@ function describeBeats(samples: Float32Array, times: Float64Array) {
     const features = Meyda.extract(["chroma", "mfcc"], frame);
     if (!features?.chroma || !features.mfcc) throw new Error("Missing beat features");
     beats.push({
-      time,
+      start: time,
+      confidence,
       duration: next - time,
       timbre: features.mfcc.slice(1),
       pitches: features.chroma,
@@ -47,8 +50,8 @@ function describeBeats(samples: Float32Array, times: Float64Array) {
   return beats;
 }
 
-function analyzeRepeat(samples: Float32Array): RepeatPlan | null {
-  if (samples.length < 48 * sampleRate) return null;
+function analyzeRepeat(samples: Float32Array): BeatPlan | null {
+  if (samples.length < sampleRate) return null;
   const { beats, bpm, confidence } = trackBeats(samples, {
     fs: sampleRate,
     frameSize,
@@ -60,25 +63,39 @@ function analyzeRepeat(samples: Float32Array): RepeatPlan | null {
   const times = beats.map(
     (time) => Math.round((time + (frameSize / 2 + hopSize) / sampleRate) * 1000) / 1000,
   );
-  const jumps = jukeboxJumps(describeBeats(samples, times));
-  return jumps.length ? { overlap: 240 / bpm, jumps } : null;
+  const segments = describeBeats(samples, times, confidence);
+  const grid = segments.map(({ start, duration }) => ({ start, duration }));
+  const duration = samples.length / sampleRate;
+  const bars = grid.flatMap(({ start }, i) =>
+    i % 4 === 0 ? [{ start, duration: (grid[i + 4]?.start ?? duration) - start }] : [],
+  );
+  return jukeboxPlan(
+    { beats: grid, bars, segments, tatums: grid, sections: [{ start: 0, duration }] },
+    bpm,
+  );
 }
 
 const windowSeconds = 480;
 const stepSeconds = 360;
 const bytesPerSecond = sampleRate * Float32Array.BYTES_PER_ELEMENT;
 
-function extendPlan(previous: RepeatPlan | null, samples: Float32Array, offset: number) {
-  const plan = analyzeRepeat(samples);
+function extendPlan(previous: BeatPlan | null, samples: Float32Array, offset: number) {
+  const first = samples.findIndex((sample) => sample !== 0);
+  if (first < 0) return previous;
+  const silence = Math.floor(first / sampleRate);
+  const plan = analyzeRepeat(samples.subarray(silence * sampleRate));
   if (!plan) return previous;
-  if (!previous && !offset) return plan;
-  const lastExit = previous?.jumps.at(-1)?.exit ?? 0;
-  for (const jump of plan.jumps) {
-    jump.enter += offset;
-    jump.exit += offset;
-    if (previous && jump.exit > lastExit) previous.jumps.push(jump);
-  }
-  return previous ?? plan;
+  const start = offset + silence;
+  const beats = plan.beats.map((t) => t + start);
+  const lastBranch = plan.lastBranch + start;
+  const jumps = plan.jumps.map((j) => ({ ...j, enter: j.enter + start, exit: j.exit + start }));
+  if (!previous) return { ...plan, beats, lastBranch, jumps };
+  const lastExit = previous.jumps.at(-1)?.exit ?? 0;
+  if (lastBranch <= lastExit) return previous;
+  for (const jump of jumps) if (jump.exit > lastExit) previous.jumps.push(jump);
+  previous.beats = [...new Set([...previous.beats, ...beats])].sort((a, b) => a - b);
+  previous.lastBranch = lastBranch;
+  return previous;
 }
 
 async function analyzeStream(stream: Readable) {
@@ -86,7 +103,7 @@ async function analyzeStream(stream: Readable) {
   const bytes = Buffer.from(samples.buffer);
   let offset = 0;
   let used = 0;
-  let plan: RepeatPlan | null = null;
+  let plan: BeatPlan | null = null;
   for await (const chunk of stream) {
     if (!Buffer.isBuffer(chunk)) throw new Error("Invalid PCM data");
     let position = 0;
