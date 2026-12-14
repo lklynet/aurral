@@ -13,6 +13,7 @@ import {
   queueReducer,
   resolveTrackStreamFormat,
   shouldRestartTrack,
+  trackEnded,
   withOrigin,
   withTrackParam,
 } from "../../frontend/src/utils/audioQueue.ts";
@@ -213,6 +214,21 @@ const remainingIds = (state: ReturnType<typeof queueReducer>) =>
     .map((index) => requireFixture(state.queue[index]).id);
 const allIds = queueTracks.map((track) => track.id);
 
+test("Play and Shuffle keep full songs together while an explicit preview collection advances through clips", () => {
+  const clip = normalizePreviewTrack({ id: "clip", preview_url: "/clip" }, "Artist");
+  const mixed = [clip, ...queueTracks, { ...clip, id: "other" }];
+  for (const shuffle of [false, true]) {
+    const state = startQueue({ tracks: mixed, startTrackId: "t4", shuffle });
+    assert.equal(currentId(state), "t4");
+    assert.deepEqual(
+      state.queue.map((entry) => entry.id),
+      allIds,
+    );
+  }
+  const previews = startQueue({ tracks: [clip, { ...clip, id: "other" }] });
+  assert.equal(currentId(queueReducer(previews, { type: "NEXT" })), "other");
+});
+
 test("shuffle play starts with the chosen track and still plays every other track once", () => {
   for (const startTrack of queueTracks) {
     const state = startQueue({ startTrackId: startTrack.id, shuffle: true });
@@ -368,7 +384,16 @@ test("playback remembers the page it started from, except radio and autoplay, an
 
 test("play next goes right after the current track and add to queue goes last, without restarting it", () => {
   const playing = startQueue({ startTrackId: "t5" });
-  const queued = insert(insert(playing, ["x"], "next"), ["y"], "end");
+  const clip = normalizePreviewTrack({ id: "clip", preview_url: "/clip" }, "Artist");
+  let queued = playing;
+  for (const position of ["next", "end"] as const) {
+    const action = { type: "INSERT_TRACKS", position } as const;
+    assert.equal(queueReducer(queued, { ...action, tracks: [clip] }), queued);
+    queued = queueReducer(queued, {
+      ...action,
+      tracks: [clip, extra(position === "next" ? "x" : "y")],
+    });
+  }
   assert.equal(currentId(queued), "t5");
   assert.equal(queued.queueRevision, playing.queueRevision);
   assert.deepEqual(upcomingIds(queued), ["x", "t6", "t7", "y"]);
@@ -677,6 +702,30 @@ test("file names that match built-in object keys are not treated as known format
   );
 });
 
+test("a requested download can start once in the same listening session without losing upcoming songs", () => {
+  const track = extra("full");
+  const ready = { type: "PLAY_DOWNLOADED", track, fromEntryId: null } as const;
+  assert.equal(currentId(queueReducer(initialQueueState, ready)), "full");
+
+  const playing = startQueue({ shuffle: true, startTrackId: "t3" });
+  const current = requireFixture(playing.queue.find((entry) => entry.id === "t3"));
+  const request = { ...ready, fromEntryId: current.entryId };
+  const started = queueReducer(playing, request);
+  assert.equal(currentId(started), "full");
+  assert.deepEqual(upcomingIds(started), upcomingIds(playing));
+  assert.equal(queueReducer(started, request), started);
+  const skipped = queueReducer(playing, { type: "NEXT" });
+  assert.equal(queueReducer(skipped, request), skipped);
+
+  const clip = normalizePreviewTrack({ title: "Clip", preview_url: "/clip" }, "Artist");
+  const previews = startQueue({ tracks: [clip, clip] });
+  const full = queueReducer(previews, {
+    ...ready,
+    fromEntryId: requireFixture(previews.queue[0]).entryId,
+  });
+  assert.deepEqual(remainingIds(full), ["full"]);
+});
+
 test("switching previews preserves the interrupted queue, position and playback intent", () => {
   const original = queueReducer(initialQueueState, {
     type: "PLAY_QUEUE",
@@ -704,11 +753,35 @@ test("switching previews preserves the interrupted queue, position and playback 
     assert.equal(restored.playbackOrder, original.playbackOrder);
     assert.equal(restored.currentIndex, original.currentIndex);
     assert.equal(restored.preview, null);
+    const ready = {
+      type: "PLAY_DOWNLOADED",
+      track: extra("full"),
+      fromEntryId: requireFixture(first.preview).track.entryId,
+    } as const;
+    assert.equal(queueReducer(second, ready), second);
+    assert.equal(queueReducer(restored, ready), restored);
+    const full = queueReducer(first, ready);
+    assert.equal(full.preview, null);
+    assert.equal(full.autoplay, true);
+    assert.deepEqual(remainingIds(full), ["full", "next"]);
     const replacement = queueReducer(second, {
       type: "PLAY_QUEUE",
       tracks: [normalizeQueueTrack(track)],
     });
     assert.equal(replacement.preview, null);
     assert.equal(queueReducer(replacement, { type: "END_PREVIEW" }), replacement);
+  }
+});
+
+test("smart repeat follows repeat one, holds the same track on end and allows manual skips", () => {
+  let state = startQueue({ startTrackId: "t3" });
+  const revision = state.queueRevision;
+  for (const mode of ["all", "one", "smart", "off"]) {
+    state = queueReducer(state, { type: "TOGGLE_REPEAT" });
+    assert.equal(state.repeatMode, mode);
+    assert.equal(state.queueRevision, revision);
+    const ended = queueReducer(state, { type: trackEnded(state.repeatMode) });
+    assert.equal(currentId(ended), mode === "one" || mode === "smart" ? "t3" : "t4");
+    assert.equal(currentId(queueReducer(state, { type: "NEXT" })), "t4");
   }
 });

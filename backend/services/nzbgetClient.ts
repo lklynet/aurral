@@ -5,6 +5,7 @@ import { http } from "../../lib/http.ts";
 import { isFailedNzbgetJob, removeNzbgetDownloadFolder } from "./usenetCleanup.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { lenient, lenientText, readOne } from "./integrationData.ts";
+import { wholePercent } from "./download/downloadSource.ts";
 import type { StoredIntegrations } from "../db/helpers/settings.ts";
 
 const rpcResponseSchema = v.looseObject({
@@ -38,6 +39,8 @@ type NzbgetConfigEntry = v.InferOutput<typeof nzbgetConfigEntrySchema>;
 const nzbgetQueueItemSchema = v.looseObject({
   NZBID: lenient(v.number()),
   NZBName: lenientText,
+  FileSizeMB: lenient(v.number()),
+  RemainingSizeMB: lenient(v.number()),
 });
 
 const nzbgetHistoryItemSchema = v.looseObject({
@@ -268,8 +271,16 @@ export class NzbgetClient {
     return groups.find((group) => normalizeInteger(group.NZBID, null) === id) || null;
   }
 
-  async queuedIds() {
-    return (await this.listGroups()).map((group) => String(normalizeInteger(group.NZBID, null)));
+  async queued() {
+    return new Map(
+      (await this.listGroups()).map((group) => {
+        const size = group.FileSizeMB ?? 0;
+        return [
+          String(normalizeInteger(group.NZBID, null)),
+          wholePercent(size - (group.RemainingSizeMB ?? Number.NaN), size),
+        ];
+      }),
+    );
   }
 
   async getHistoryItem(nzbId: NzbId) {

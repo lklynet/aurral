@@ -1,7 +1,11 @@
 import { test, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 
-import { paginationPages, paginationRange } from "../../frontend/src/utils/pagination.ts";
+import {
+  pageSizeParams,
+  paginationPages,
+  paginationRange,
+} from "../../frontend/src/utils/pagination.ts";
 
 test("the bar shows the ends and the pages beside the current one", () => {
   assert.deepEqual(paginationPages(2, 30), [1, 2, 3, "gap", 30]);
@@ -25,13 +29,13 @@ test("the range names the items a page shows", () => {
   assert.equal(paginationRange(1, 100, 0), "0 of 0");
 });
 
-test("a new page size keeps the first item of the current page in view", async () => {
-  const { pageSizeParams } = await import("../../frontend/src/utils/libraryViewQuery.ts");
+test("a new page size keeps the first item of the current page in view", () => {
   // Items 201–300 at 100 a page; at 25 a page item 201 is on page 9.
-  assert.deepEqual(pageSizeParams(3, 100, 25), { size: 25, page: 9 });
+  assert.deepEqual(pageSizeParams(3, 100, 25, 100), { size: 25, page: 9 });
   // Back to the default size drops both from the address.
-  assert.deepEqual(pageSizeParams(2, 25, 100), { size: null, page: null });
-  assert.deepEqual(pageSizeParams(5, 25, 50), { size: 50, page: 3 });
+  assert.deepEqual(pageSizeParams(2, 25, 100, 100), { size: null, page: null });
+  assert.deepEqual(pageSizeParams(5, 25, 50, 100), { size: 50, page: 3 });
+  assert.deepEqual(pageSizeParams(3, 48, 24, 24), { size: null, page: 5 });
 });
 
 test("the URL and query cache distinguish Library page sizes", async () => {

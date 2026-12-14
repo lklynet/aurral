@@ -90,19 +90,37 @@ const pendingIdOf = (payload: PipelinePayload) =>
   "pendingId" in payload && payload.pendingId ? payload.pendingId : "";
 
 async function sweepContractSource(source: DownloadSource, rows: Parked[]) {
+  const none = new Map<string, number | null>();
   const named = await (
     source.inFlight?.([...new Set(rows.map(({ payload }) => pendingIdOf(payload)))]) ??
-    Promise.resolve(new Set<string>())
-  ).catch(() => new Set<string>());
+    Promise.resolve(none)
+  ).catch(() => none);
   const wakes: number[] = [];
   const moves: Move[] = [];
   for (const { id, runAt, payload } of rows) {
-    if (!named.has(pendingIdOf(payload))) wakes.push(id);
-    else if ("unreadPolls" in payload && Number(payload.unreadPolls) > 0)
-      moves.push({ id, runAt, patch: { unreadPolls: 0 } });
+    const pendingId = pendingIdOf(payload);
+    if (!named.has(pendingId)) {
+      wakes.push(id);
+      continue;
+    }
+    const progress = named.get(pendingId) ?? null;
+    const unread = "unreadPolls" in payload && Number(payload.unreadPolls) > 0;
+    if (unread || (payload.progress ?? null) !== progress)
+      moves.push({ id, runAt, patch: { progress, unreadPolls: 0 } });
   }
   return { wakes, moves };
 }
+
+const movedWindow = (
+  payload: Parameters<typeof observeSlskdPoll>[0],
+  runAt: number,
+  seen: NonNullable<ReturnType<typeof observeSlskdPoll>>,
+) =>
+  seen.runAt !== runAt ||
+  payload.lastProgress !== seen.patch.lastProgress ||
+  payload.lastProgressAt !== seen.patch.lastProgressAt ||
+  (payload.progress ?? null) !== seen.patch.progress ||
+  (payload.tailSince ?? null) !== seen.patch.tailSince;
 
 async function sweepSlskd(rows: Parked[], now: number) {
   let listed: Map<string, Awaited<ReturnType<typeof slskdClient.listDownloads>>[number]>;
@@ -122,13 +140,7 @@ async function sweepSlskd(rows: Parked[], now: number) {
         ? checked(row, null, () => observeSlskdPoll(payload, listed, now))
         : null;
     if (!seen) wakes.push(id);
-    else if (
-      payload.source === "slskd" &&
-      (seen.runAt !== runAt ||
-        payload.lastProgress !== seen.patch.lastProgress ||
-        payload.lastProgressAt !== seen.patch.lastProgressAt ||
-        (payload.tailSince ?? null) !== seen.patch.tailSince)
-    )
+    else if (payload.source === "slskd" && movedWindow(payload, runAt, seen))
       moves.push({ id, runAt: seen.runAt, patch: seen.patch });
   }
   return { wakes, moves };

@@ -4,6 +4,7 @@ import {
   CONNECT_COMMAND_RATE_WINDOW_MS,
   MAX_CONNECT_QUEUE_ENTRIES,
   PLAYER_CONNECT_VERSION,
+  REPEAT_MODES,
   type ConnectDeviceKind,
   type ConnectDeviceSummary,
   type ConnectPlayerState,
@@ -16,7 +17,7 @@ const nonEmptyShort = (max: number) =>
 const nullableString = (max: number) => v.nullable(shortString(max));
 const idValue = v.union([shortString(128), v.number()]);
 const nullableId = v.nullable(idValue);
-const repeatModeSchema = v.picklist(["off", "all", "one"]);
+const repeatModeSchema = v.picklist(REPEAT_MODES);
 const deviceKindSchema = v.picklist(["desktop", "mobile", "web"]);
 
 const queueSourceSchema = v.object({

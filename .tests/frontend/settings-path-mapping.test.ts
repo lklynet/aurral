@@ -8,7 +8,6 @@ const subpage = (item: string | null, mapping: { index: number | null } | null) 
     item,
     activeClient: undefined,
     availableClients: [],
-    managedSlskdAvailable: false,
     mapping,
   });
 

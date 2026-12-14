@@ -3,7 +3,7 @@ title: Plex
 description: Point Plex at the Aurral Library folder, send it Aurral playlists, and import Plex plays.
 ---
 
-Plex is optional. Plex scans the Library folder like any other music folder. Connect Plex in **Settings > Listening > Plex** to send Aurral's playlists to it and to bring your Plex and Plexamp plays into Wrapped and recommendations.
+Plex is optional. Plex scans the Library folder like any other music folder. Connect Plex in **Settings > Listening > Bring your own history > Plex** to send Aurral's playlists to it and to bring your Plex and Plexamp plays into Wrapped and recommendations.
 
 ## Setup
 
@@ -16,7 +16,7 @@ Plex is optional. Plex scans the Library folder like any other music folder. Con
 
 An admin connects the server once.
 
-1. Open **Settings > Listening > Plex**.
+1. Open **Settings > Listening > Bring your own history > Plex**.
 2. Enter the **Server URL**, such as `http://plex:32400`.
 3. Select **Sign in with Plex** and sign in with the Plex account that owns the server.
 
@@ -26,7 +26,7 @@ This also imports the owner's plays.
 
 With **Send playlists** on, Aurral adds every enabled flow and static playlist to Plex and updates it when the playlist changes. The playlists belong to the server owner's Plex account.
 
-- Plex reads each playlist file at the path Aurral wrote it, so Plex has to see the Library folder and your read-only folders at the same paths as Aurral. If it can't find any of the tracks, **Settings > Listening > Plex** shows an error.
+- Plex reads each playlist file at the path Aurral wrote it, so Plex has to see the Library folder and your read-only folders at the same paths as Aurral. If it can't find any of the tracks, **Settings > Listening > Bring your own history > Plex** shows an error.
 - Plex can't find tracks it hasn't scanned yet. Aurral keeps sending that playlist on each playlist update and every hour until Plex takes it.
 - Deleting or renaming a playlist, or turning off its flow, removes it from Plex. So do turning off **Send playlists** and **Disconnect server**.
 - Aurral finds its playlists in Plex by name. A playlist you made in Plex with the same name as an Aurral playlist is replaced.
@@ -35,7 +35,7 @@ With **Send playlists** on, Aurral adds every enabled flow and static playlist t
 
 Once the server is connected, each Aurral user can import their own Plex plays.
 
-1. Open **Settings > Listening > Plex**.
+1. Open **Settings > Listening > Bring your own history > Plex**.
 2. Select **Sign in with Plex** and sign in with your Plex account. It must have access to the server.
 
 Aurral imports the music plays of that account, then checks for new plays every hour. **Disconnect** stops importing and keeps the plays Aurral imported unless you choose to delete them.

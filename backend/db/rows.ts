@@ -679,6 +679,13 @@ export interface SlskdTransferHistoryRow {
   cleaned_at: number | null;
 }
 
+export interface SmartRepeatPlansRow {
+  path: string;
+  size: number;
+  mtime_ms: number;
+  plan: string;
+}
+
 export interface SpotifyImportArtistsRow {
   user_id: number;
   artist: string;

@@ -48,7 +48,7 @@ function artistPlayControls({ local, player }: ArtistActions) {
       disabled: !player.canPlayPreviews,
       isPlaying: player.isPlayAllActive,
       onPlay: player.handlePreviewPlayAll,
-      onShuffle: player.handlePreviewShuffle,
+      onShuffle: player.previewOnly ? undefined : player.handlePreviewShuffle,
     };
   }
   const { playback } = local;
@@ -150,7 +150,7 @@ export function ArtistDetailsActionBar(props: ArtistActions) {
   });
   const playback = artistPlayControls(props);
   const items = useArtistMenu(props, monitoring);
-  if (narrow) {
+  if (narrow && playback.onShuffle) {
     items.unshift({
       id: "shuffle",
       label: "Shuffle",

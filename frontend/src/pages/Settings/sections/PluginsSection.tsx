@@ -44,7 +44,6 @@ const errorText = (error: unknown, fallback: string) => {
 };
 
 import { usePlugins } from "../settingsIndicators";
-export { usePlugins, usePluginsHaveUpdates } from "../settingsIndicators";
 
 function useRefreshPlugins() {
   const queryClient = useQueryClient();

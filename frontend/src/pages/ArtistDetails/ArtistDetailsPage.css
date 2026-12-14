@@ -513,7 +513,8 @@
   }
 }
 
-.app-main--artist-details .artist-page-header {
+.app-main--artist-details .artist-page-header,
+.app-main--artist-details .native-library-pagination {
   padding-inline: var(--artist-gutter);
 }
 

@@ -38,6 +38,7 @@ const getServedRecommendations = ({
   source,
   feedback,
   discoveryMode,
+  feed,
   library,
   blockedTags,
   isVisible,
@@ -51,6 +52,7 @@ const getServedRecommendations = ({
   };
   feedback: DiscoveryFeedbackEntry[];
   discoveryMode: string;
+  feed: boolean;
   library: ReturnType<typeof getLibraryArtistKeys>;
   blockedTags: Set<string>;
   isVisible: (artist: VisibleArtist) => boolean;
@@ -64,13 +66,15 @@ const getServedRecommendations = ({
     feedback.map((entry) => `${entry.id}:${entry.action}`).join(","),
     [...blockedTags].join(","),
   ].join("|");
-  const cached = servedRecommendationsByUser.get(userId);
+  const cacheId = feed ? `feed:${userId}` : userId;
+  const cached = servedRecommendationsByUser.get(cacheId);
   if (cached?.key === key) return cached.recommendations;
   const recommendations = serveRecommendations((source.recommendations || []).filter(isVisible), {
     feedback,
     discoveryMode,
+    feedPosition: feed ? 0 : undefined,
   });
-  servedRecommendationsByUser.set(userId, { key, recommendations });
+  servedRecommendationsByUser.set(cacheId, { key, recommendations });
   return recommendations;
 };
 
@@ -203,7 +207,7 @@ function discoveryContext(userId: number | null) {
   };
 }
 
-export async function exploreRelatedArtists(userId: number, ids: string[], signal: AbortSignal) {
+async function getExploreSeeds(ids: string[], signal: AbortSignal) {
   const artists = await getCachedArtistsByMbid(ids);
   const consumed = [...artists.keys()];
   if (!consumed.length && ids[0]) {
@@ -215,7 +219,17 @@ export async function exploreRelatedArtists(userId: number, ids: string[], signa
     }
     consumed.push(first);
   }
-  const { source, feedback, discoveryMode, isVisible } = discoveryContext(userId);
+  return { artists, consumed };
+}
+
+export async function exploreRelatedArtists(
+  userId: number,
+  ids: string[],
+  signal: AbortSignal,
+  feedPosition?: number,
+) {
+  const { artists, consumed } = await getExploreSeeds(ids, signal);
+  const { source, feedback, isVisible } = discoveryContext(userId);
   const genres = (source.topGenres ?? []).filter(
     (genre): genre is string => typeof genre === "string",
   );
@@ -241,11 +255,22 @@ export async function exploreRelatedArtists(userId: number, ids: string[], signa
       });
     }
   }
-  const ranked = finalizeRecommendationAccumulator(pool, pool.size, { discoveryMode });
-  return { consumed, recommendations: serveRecommendations(ranked, { feedback, discoveryMode }) };
+  const ranked = finalizeRecommendationAccumulator(pool, pool.size);
+  return {
+    consumed,
+    recommendations: serveRecommendations(ranked, {
+      feedback,
+      feedPosition: feedPosition ?? source.recommendations?.length ?? 0,
+    }),
+  };
 }
 
-export function getUserDiscovery(userId: number | null, limit = 50, offset = 0) {
+export function getUserDiscovery(
+  userId: number | null,
+  limit = 50,
+  offset = 0,
+  ranking: "standard" | "feed" = "standard",
+) {
   const {
     globalCache,
     source,
@@ -258,6 +283,7 @@ export function getUserDiscovery(userId: number | null, limit = 50, offset = 0) 
   } = discoveryContext(userId);
   const recommendations = getServedRecommendations({
     userId: feedbackUserId,
+    feed: ranking === "feed",
     source,
     feedback,
     discoveryMode,

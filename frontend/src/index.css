@@ -3111,12 +3111,19 @@ textarea:disabled {
   padding: 0.25rem 0.5rem;
   border-radius: var(--aurral-radius-sm);
   background: transparent;
-  color: var(--aurral-text-muted);
+  color: var(--aurral-info);
   font-size: var(--aurral-font-xs);
   font-weight: 600;
   transition:
     background-color var(--aurral-duration-base) var(--aurral-ease-standard),
     color var(--aurral-duration-base) var(--aurral-ease-standard);
+}
+
+@media (pointer: coarse) {
+  .app-toast__action {
+    min-height: 2.75rem;
+    margin-block: -0.5rem;
+  }
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -7160,6 +7167,16 @@ button.native-library-genre-row:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+.native-library-pagination__group {
+  display: inline-flex;
+  align-items: center;
+  gap: inherit;
+}
+
+.native-library-pagination--numbered {
+  row-gap: 0.25rem;
+}
+
 .native-library-pagination__size {
   display: inline-flex;
   align-items: center;
@@ -9955,6 +9972,17 @@ button.playlist-detail__cover {
 .now-playing__control--toggle.is-active svg {
   color: var(--aurral-info);
   stroke-width: 2;
+}
+
+.repeat-shine {
+  transform: translateX(-12px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .repeat-shine.is-ready {
+    transform: translateX(24px);
+    transition: transform calc(2 * var(--aurral-duration-slower)) var(--aurral-ease-in-out);
+  }
 }
 
 .global-player__progress-wrap {

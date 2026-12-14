@@ -1,3 +1,4 @@
+import { queryKeys } from "../queryClient.ts";
 import { MainScrollContext } from "../contexts/mainScrollContext.ts";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
@@ -47,34 +48,47 @@ function collectArtists(
     if (artist.id && !consumed.has(artist.id)) seeds.push(artist.id);
     if (seeds.length === 12) break;
   }
-  return { artists, seeds, empty };
+  return { artists, next: { seeds, position: artists.length }, empty };
 }
 
 export function useExploreArtists(data: DiscoverData | null, genre: string, hidden: Set<string>) {
-  const { user } = useAuth();
+  const { user, hasFeature } = useAuth();
   const scroller = use(MainScrollContext);
   const [limit, setLimit] = useState(PAGE_SIZE);
   const sentinel = useRef<HTMLDivElement>(null);
   const initial = useMemo(() => collectArtists(data, [], genre, hidden), [data, genre, hidden]);
   const query = useInfiniteQuery({
-    queryKey: ["discovery", "explore", user?.id, data?.discoveryRunId ?? data?.lastUpdated, genre],
+    queryKey: [
+      ...queryKeys.exploreArtists(user?.id),
+      data?.discoveryRunId ?? data?.lastUpdated,
+      genre,
+    ],
     enabled: false,
     retry: false,
-    initialPageParam: initial.seeds,
+    initialPageParam: initial.next,
     queryFn: ({ pageParam, signal }) =>
       parseResponse(
         discoveryClient.explore.$get(
-          { query: { seeds: pageParam.join(",") } },
+          {
+            query: {
+              seeds: pageParam.seeds.join(","),
+              position: hasFeature("discoveryPosition") ? String(pageParam.position) : undefined,
+            },
+          },
           { init: { signal } },
         ),
       ),
     getNextPageParam: (_, pages) => {
-      const { seeds } = collectArtists(data, pages, genre, hidden);
-      return seeds.length ? seeds : undefined;
+      const { next } = collectArtists(data, pages, genre, hidden);
+      return next.seeds.length ? next : undefined;
     },
   });
   const pages = query.data?.pages;
-  const { artists, seeds, empty } = useMemo(
+  const {
+    artists,
+    next: { seeds },
+    empty,
+  } = useMemo(
     () => (pages ? collectArtists(data, pages, genre, hidden) : initial),
     [data, pages, genre, hidden, initial],
   );
