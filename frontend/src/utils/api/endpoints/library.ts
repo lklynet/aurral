@@ -204,7 +204,8 @@ export async function fetchLibraryHome(
       return withAuthenticatedLibraryHomeArtwork(preloadedData);
     }
   }
-  const query: { source?: string; limit?: string } = {
+  const query = {
+    compact: "true",
     source: normalizedSource || "all",
     ...(limit !== undefined && { limit: String(limit) }),
   };

@@ -283,8 +283,10 @@ function buildPageOrderBy(input: PageQueryInput): { orderBy: string; orderParame
   return { orderBy: buildDefaultOrderBy(kind, sort, orderDirection), orderParameters: [] };
 }
 
-function buildPageQuery(input: PageQueryInput) {
-  const media = pageMediaExists(input.kind, input.sourceFilter, input.availableOnly);
+function buildPageQuery(
+  input: PageQueryInput,
+  media = pageMediaExists(input.kind, input.sourceFilter, input.availableOnly),
+) {
   const search = parseLibrarySearch(input.query);
   const searchMatch = search?.match ? search : null;
   const source = buildEntitySource(input, Boolean(searchMatch));
@@ -1285,6 +1287,7 @@ function sampleUnfilteredRandomTrackIds({
 }
 
 type LibraryTrackQueueOptions = {
+  kind?: "tracks" | "albums";
   source?: string | null;
   query?: string;
   genre?: string;
@@ -1301,7 +1304,14 @@ type LibraryTrackQueueOptions = {
 };
 
 function hasQueueFilters(options: LibraryTrackQueueOptions, query: string, genre: string) {
-  return Boolean(query || genre || options.status || options.artistId || options.favorites);
+  return Boolean(
+    options.kind === "albums" ||
+    query ||
+    genre ||
+    options.status ||
+    options.artistId ||
+    options.favorites,
+  );
 }
 
 function normalizeTrackQueueRequest(options: LibraryTrackQueueOptions) {
@@ -1321,6 +1331,20 @@ function normalizeTrackQueueRequest(options: LibraryTrackQueueOptions) {
   };
 }
 
+function buildQueueQuery(input: PageQueryInput) {
+  if (input.kind !== "albums") return buildPageQuery(input);
+  const albums = buildPageQuery(input, pageMediaExists("songs", input.sourceFilter, true));
+  return {
+    ...albums,
+    from: `${albums.from}
+      JOIN library_album_tracks AS album_track ON album_track.album_id = album.id
+      JOIN library_tracks AS track ON track.id = album_track.track_id`,
+    idExpression: "track.id",
+    groupBy: "track.id",
+    orderBy: `${albums.orderBy}, album_track.disc_number, album_track.track_number, track.id`,
+  };
+}
+
 export function getLibraryTrackQueueIds(options: LibraryTrackQueueOptions = {}): {
   trackIds: number[];
   hasMore: boolean;
@@ -1335,8 +1359,8 @@ export function getLibraryTrackQueueIds(options: LibraryTrackQueueOptions = {}):
     if (sampled) return sampled;
   }
 
-  const queryDefinition = buildPageQuery({
-    kind: "tracks",
+  const queryDefinition = buildQueueQuery({
+    kind: options.kind ?? "tracks",
     sourceFilter: req.sourceFilter,
     availableOnly: true,
     query: req.query,
@@ -1764,40 +1788,34 @@ export function getLibraryHome({
   source = null,
   userId = null,
   limit = 20,
+  compact = false,
 }: {
   source?: unknown;
   userId?: number | null;
   limit?: number;
+  compact?: boolean;
 } = {}) {
   const sourceFilter = normalizeSource(source);
   const railLimit = pageSize(limit, MAX_PAGE_SIZE);
-  const plays =
+  const history = (sort: "plays" | "played") =>
     userId == null
       ? []
       : queryHomeAlbumIds({
-          sort: "plays",
+          sort,
           sourceFilter,
           availableOnly: LIBRARY_VIEW,
           userId,
           limit: railLimit,
         });
-  const played =
-    userId == null
-      ? []
-      : queryHomeAlbumIds({
-          sort: "played",
-          sourceFilter,
-          availableOnly: LIBRARY_VIEW,
-          userId,
-          limit: railLimit,
-        });
+  const plays = history("plays");
+  const played = history("played");
   const random = sampleHomeRandomAlbumIds(sourceFilter, railLimit);
   const newest = queryHomeNewestAlbumIds(sourceFilter, railLimit);
   const released = queryHomeReleasedAlbumIds(sourceFilter, railLimit);
 
   const uniqueAlbumIds = [...new Set([...plays, ...random, ...newest, ...played, ...released])];
   const { artists, albums } = hydrateAlbumCards(uniqueAlbumIds, sourceFilter);
-  const genres = getLibraryGenreStats({ sourceFilter, availableOnly: LIBRARY_VIEW });
+  const genres = compact ? [] : getLibraryGenreStats({ sourceFilter, availableOnly: LIBRARY_VIEW });
   const { total, trackTotal } = getHomeTotals(sourceFilter);
   const hasItems = total > 0 || uniqueAlbumIds.length > 0 || genres.length > 0;
 
