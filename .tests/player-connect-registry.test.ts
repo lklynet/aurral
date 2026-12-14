@@ -159,6 +159,7 @@ test("attach relays state only to attached peers and disconnect fails pending co
   registry.handleMessage("desktop", 1, {
     type: "player_state",
     state: makeState({
+      repeatMode: "smart",
       isPlaying: true,
       position: 42,
       duration: 200,
@@ -176,6 +177,9 @@ test("attach relays state only to attached peers and disconnect fails pending co
   });
 
   const stateDeliveries = sent.filter((item) => item.payload.type === "player_state");
+  const stateMessage = stateDeliveries[0]?.payload;
+  assert.ok(stateMessage?.type === "player_state");
+  assert.equal(stateMessage.state.repeatMode, "smart");
   assert.deepEqual(
     stateDeliveries.map((item) => item.clientId),
     ["phone"],

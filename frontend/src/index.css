@@ -9974,6 +9974,17 @@ button.playlist-detail__cover {
   stroke-width: 2;
 }
 
+.repeat-shine {
+  transform: translateX(-12px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .repeat-shine.is-ready {
+    transform: translateX(24px);
+    transition: transform calc(2 * var(--aurral-duration-slower)) var(--aurral-ease-in-out);
+  }
+}
+
 .global-player__progress-wrap {
   position: relative;
   display: grid;

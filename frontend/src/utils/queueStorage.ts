@@ -1,3 +1,4 @@
+import { REPEAT_MODES } from "../../../lib/playerConnect.ts";
 import { apiPathOf } from "./api/core.ts";
 import {
   normalizeQueueTrack,
@@ -15,11 +16,11 @@ export const QUEUE_STORAGE_KEY = serverScoped("aurral.player.queue.v1");
 const VERSION = 1;
 const MAX_STORED_TRACKS = 200;
 const HISTORY_KEPT = 20;
-const REPEAT_MODES = new Set<unknown>(["off", "all", "one"]);
 
 type RestoreQueueAction = Extract<QueueAction, { type: "RESTORE_QUEUE" }>;
 
-const isRepeatMode = (value: unknown): value is RepeatMode => REPEAT_MODES.has(value);
+const isRepeatMode = (value: unknown): value is RepeatMode =>
+  REPEAT_MODES.some((mode) => mode === value);
 
 type QueueTrack = { entryId?: unknown } & Record<string, unknown>;
 

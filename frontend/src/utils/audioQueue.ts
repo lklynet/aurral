@@ -1,3 +1,4 @@
+import { REPEAT_MODES, type ConnectRepeatMode } from "../../../lib/playerConnect.ts";
 import type { BrowseProvider } from "../../../lib/browsePlaylists.ts";
 import type { InferRequestType } from "hono/client";
 import {
@@ -52,7 +53,15 @@ export function withTrackParam(href: string, trackId: string | number) {
   return url.pathname + url.search;
 }
 
-export type RepeatMode = "off" | "all" | "one";
+export type RepeatMode = ConnectRepeatMode;
+
+export function repeatsTrack(mode: RepeatMode) {
+  return mode === "one" || mode === "smart";
+}
+
+export function trackEnded(mode: RepeatMode) {
+  return repeatsTrack(mode) ? "REPLAY" : "NEXT";
+}
 
 export type QueueTrackInput = {
   entryId?: string | null;
@@ -446,7 +455,6 @@ export type QueueAction =
   | { type: "CLEAR_QUEUE" };
 
 const RESTART_THRESHOLD_SECONDS = 3;
-const NEXT_REPEAT_MODE: Record<RepeatMode, RepeatMode> = { off: "all", all: "one", one: "off" };
 
 function buildPlaybackOrder(
   trackCount: number,
@@ -939,7 +947,7 @@ const QUEUE_ACTION_HANDLERS: QueueActionHandlers = {
       ? { ...state, isShuffleEnabled: action.enabled }
       : shuffleFrom(withoutUpcoming(state, isAutoplayEntry), action.enabled),
   TOGGLE_REPEAT: (state) => {
-    const repeatMode = NEXT_REPEAT_MODE[state.repeatMode];
+    const repeatMode = REPEAT_MODES[REPEAT_MODES.indexOf(state.repeatMode) + 1] ?? "off";
     const next = repeatMode === "off" ? state : withoutUpcoming(state, isAutoplayEntry);
     return { ...next, repeatMode };
   },

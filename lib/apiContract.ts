@@ -28,6 +28,7 @@ export const API_FEATURES = [
   "pairing",
   "oidcAppRedirect",
   "streamFlac",
+  "smartRepeat",
   "activityActions",
   "friendLibraries",
   "streamMp4",

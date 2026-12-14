@@ -2,6 +2,11 @@ import type { PlaylistCoverLayout } from "./playlistCoverTemplates.ts";
 import getSharp from "./sharpConfig.ts";
 
 export const mediaWorkerCommands = {
+  async analyzeSmartRepeat(filePath: string) {
+    const { analyzeSmartRepeatFile } = await import("./smartRepeatAnalysis.ts");
+    return analyzeSmartRepeatFile(filePath);
+  },
+
   async inspectImage(base64: string, maxPixels: number) {
     const sharp = await getSharp();
     const metadata = await sharp(Buffer.from(base64, "base64"), {
