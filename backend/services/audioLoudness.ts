@@ -18,7 +18,7 @@ const saveStmt = db.prepare<[string, number, number, number, number]>(
      measured_at = excluded.measured_at`,
 );
 
-export async function measureLoudness(path: string) {
+async function measureLoudness(path: string) {
   const child = spawn(
     "ffmpeg",
     [

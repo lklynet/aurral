@@ -3,7 +3,7 @@ const SYNTHETIC_EMAIL_DOMAIN = "users.aurral.org";
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const DISPLAY_FROM = /^([^<>]+?)\s*<([^<>\s@]+@[^<>\s@]+)>$/;
 
-export type EmailAddress = {
+type EmailAddress = {
   name: string;
   email: string;
 };

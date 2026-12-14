@@ -1,3 +1,4 @@
+import "../helpers/unpacedMetadata.ts";
 import * as v from "valibot";
 import { requireFixture } from "../playlists/fixtures.ts";
 import { poolIndex } from "../helpers/playlistPools.ts";
@@ -5,10 +6,8 @@ import { listeningAddress } from "../helpers/backendTestHarness.ts";
 import assert from "node:assert/strict";
 import { test, beforeAll, beforeEach, afterAll, vi } from "vite-plus/test";
 import { listen, signedInAs } from "../helpers/honoApp.ts";
-import {
-  buildTrackPlaylistPayload,
-  type SearchSuggestionTrack,
-} from "../../frontend/src/utils/globalSearchUtils.ts";
+import { searchTrackPayload } from "../../frontend/src/pages/searchPageUtils.ts";
+import type { TrackSearchResult } from "../../backend/services/unifiedSearchService.ts";
 import {
   cleanupIsolatedState,
   createMockHttpServer,
@@ -66,7 +65,8 @@ beforeAll(async () => {
   resetDatabase(db);
   metadataServer = await createMockHttpServer((request, response) => {
     metadataRequests.push({ url: request.url, response });
-    metadataHandler?.(request, response);
+    if (metadataHandler) metadataHandler(request, response);
+    else response.writeHead(404).end();
   });
   const settings = dbOps.getSettings();
   dbOps.updateSettings({
@@ -127,8 +127,22 @@ function seedLibraryAlbum() {
 }
 
 test("library search answers from the local library without calling the metadata server", async () => {
-  const { artist, album } = seedLibraryAlbum();
+  const { artist, album, track } = seedLibraryAlbum();
 
+  const other = requireFixture(userOps.createUser("other-searcher", "unused", "user"));
+  for (const userId of [user.id, other.id]) {
+    db.prepare(`INSERT INTO play_events(user_id,track_id,title,artist,album,played_at,source,created_at)
+      VALUES (?,?,?,?,?,?,?,?)`).run(
+      userId,
+      String(track.id),
+      track.title,
+      artist.name,
+      album.title,
+      100,
+      "aurral",
+      100,
+    );
+  }
   const response = await fetch(`${app.url}/api/search/library?q=harbor&limit=5`);
   assert.equal(response.status, 200);
   const body: Record<"artists" | "albums" | "tracks", SearchItem[]> = await response.json();
@@ -144,6 +158,10 @@ test("library search answers from the local library without calling the metadata
   assert.deepEqual(
     body.tracks.map((item) => [item.title, item.libraryAlbumId, item.albumMbid]),
     [["Lantern Song", String(album.id), "search-routes-release-group"]],
+  );
+  assert.deepEqual(
+    [body.artists[0]?.recentPlays, body.albums[0]?.recentPlays, body.tracks[0]?.recentPlays],
+    [1, 1, 1],
   );
   assert.equal(metadataRequests.length, 0);
 });
@@ -630,9 +648,9 @@ test("adding library search results to a new static playlist keeps their MusicBr
 
   const search = await fetch(`${app.url}/api/search/library?q=beacon&limit=5`);
   assert.equal(search.status, 200);
-  const { tracks: results }: { tracks: SearchSuggestionTrack[] } = await search.json();
+  const { tracks: results }: { tracks: TrackSearchResult[] } = await search.json();
   const payloads = ["Beacon Light", "Beacon Reprise"].map((title) =>
-    buildTrackPlaylistPayload(requireFixture(results.find((result) => result.title === title))),
+    searchTrackPayload(requireFixture(results.find((result) => result.title === title))),
   );
   const created = await fetch(`${app.url}/api/playlists/static-playlists`, {
     method: "POST",

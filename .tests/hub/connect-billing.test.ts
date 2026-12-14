@@ -13,8 +13,16 @@ import { authorizeInstance, sha256Hex } from "../../hub/src/instances.ts";
 import { approveLink, startLink } from "../../hub/src/links.ts";
 import hub, { type Bindings } from "../../hub/src/index.ts";
 import { localHub } from "../../hub/testing.ts";
+import {
+  cookieHeader,
+  createGitHubAccount,
+  githubOAuthResponse,
+  HUB_AUTH_ENV,
+  HUB_ORIGIN as ORIGIN,
+  postHubForm,
+  resetHubTables,
+} from "./helpers.ts";
 
-const ORIGIN = "http://hub.test";
 const POLAR_API = "https://polar.api.test";
 const WEBHOOK_RAW_KEY = Buffer.from("0123456789abcdef0123456789abcdef", "utf8");
 const WEBHOOK_SECRET = `whsec_${WEBHOOK_RAW_KEY.toString("base64")}`;
@@ -25,7 +33,7 @@ const keyPair = await generateEd25519KeyPair();
 const local = await localHub();
 const env: Bindings = {
   ...local.env,
-  HUB_ORIGIN: ORIGIN,
+  ...HUB_AUTH_ENV,
   APP_ORIGIN: "https://music.aurral.org",
   CONNECT_DOMAIN: "aurral.dev",
   CONNECT_RELAY_URL: "wss://relay.aurral.dev/tunnel",
@@ -37,9 +45,6 @@ const env: Bindings = {
   POLAR_PRODUCT_MONTHLY_ID: MONTHLY_PRODUCT,
   POLAR_PRODUCT_YEARLY_ID: YEARLY_PRODUCT,
   POLAR_PORTAL_URL: "https://polar.sh/aurral/portal",
-  AUTH_SECRET: "a-test-secret-that-is-long-enough-for-better-auth",
-  GITHUB_CLIENT_ID: "github-client",
-  GITHUB_CLIENT_SECRET: "github-secret",
 };
 afterAll(() => local.dispose());
 
@@ -64,16 +69,8 @@ beforeEach(() => {
     Response.json({ customer_portal_url: "https://polar.sh/aurral/portal?token=polar_cst_123" });
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input);
-    if (url.href === "https://github.com/login/oauth/access_token") {
-      return Response.json({
-        access_token: "gho_secret",
-        token_type: "bearer",
-        scope: "read:user",
-      });
-    }
-    if (url.href === "https://api.github.com/user") {
-      return Response.json({ id: githubId, login: `user${githubId}` });
-    }
+    const github = githubOAuthResponse(url, () => ({ id: githubId, login: `user${githubId}` }));
+    if (github) return github;
     if (url.origin === POLAR_API) {
       const headers = new Headers(init?.headers);
       const rawBody = typeof init?.body === "string" ? init.body : null;
@@ -94,74 +91,32 @@ afterEach(() => vi.unstubAllGlobals());
 
 const api = (path: string, init?: RequestInit, customEnv = env) =>
   hub.request(`${ORIGIN}${path}`, init, customEnv);
-
-const cookieJar = (response: Response, jar = new Map<string, string>()) => {
-  for (const cookie of response.headers.getSetCookie()) {
-    const [pair = ""] = cookie.split(";");
-    const [name = "", value = ""] = pair.split("=");
-    if (value) jar.set(name, value);
-    else jar.delete(name);
-  }
-  return jar;
-};
-const cookieHeader = (jar: Map<string, string>) =>
-  [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
-
 const form = (
   path: string,
   jar: Map<string, string>,
   fields: Record<string, string>,
   customEnv = env,
-) =>
-  api(
-    path,
-    {
-      method: "POST",
-      headers: {
-        cookie: cookieHeader(jar),
-        origin: ORIGIN,
-        "content-type": "application/x-www-form-urlencoded",
-      },
-      body: new URLSearchParams(fields),
-    },
-    customEnv,
-  );
+) => postHubForm(customEnv, path, fields, { jar, origin: ORIGIN });
 
 const reset = () =>
-  db.batch(
-    [
-      "connect_client_tokens",
-      "connect_auth_codes",
-      "connect_slugs",
-      "connect_servers",
-      "connect_entitlements",
-      "listening",
-      "friends",
-      "publications",
-      "links",
-      "instances",
-      "handles",
-      "accounts",
-    ].map((table) => db.prepare(`DELETE FROM ${table}`)),
-  );
+  resetHubTables(db, [
+    "connect_client_tokens",
+    "connect_auth_codes",
+    "connect_slugs",
+    "connect_servers",
+    "connect_entitlements",
+    "listening",
+    "friends",
+    "publications",
+    "links",
+    "instances",
+    "handles",
+    "accounts",
+  ]);
 
-async function createAccount(id: number, handle: string) {
+function createAccount(id: number, handle: string) {
   githubId = id;
-  const start = await api("/account/sign-in/github");
-  const state = new URL(start.headers.get("location") ?? "").searchParams.get("state");
-  const jar = cookieJar(start);
-  const callback = await api(`/v1/auth/callback/github?code=code&state=${state}`, {
-    headers: { cookie: cookieHeader(jar) },
-  });
-  const authed = cookieJar(callback, jar);
-  const claimed = await form("/account/handle", authed, { handle });
-  assert.equal(claimed.status, 302);
-  const accountId = await db
-    .prepare("SELECT account_id FROM handles WHERE handle = ?")
-    .bind(handle)
-    .first<string>("account_id");
-  assert.ok(accountId);
-  return { accountId, jar: authed };
+  return createGitHubAccount(env, handle);
 }
 
 function standardWebhookSign(

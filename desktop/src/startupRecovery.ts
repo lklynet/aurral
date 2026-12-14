@@ -4,7 +4,7 @@ import type { UpdateState } from "../../lib/desktop.ts";
 import { versionLabel } from "../../lib/release-version.ts";
 
 export const RECOVERY_ACTION_ORIGIN = "https://startup-recovery.invalid";
-export const LAST_STARTED_VERSION_FILE = "desktop-last-started-version";
+const LAST_STARTED_VERSION_FILE = "desktop-last-started-version";
 
 export type RecoveryAction = "retry" | "update" | "releases" | "logs" | "quit";
 

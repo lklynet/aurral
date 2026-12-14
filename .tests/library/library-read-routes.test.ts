@@ -289,6 +289,31 @@ test("library track queue shuffles across the entire library, excludes seen trac
       true,
     );
 
+    const albumSearch = await postQueue({ kind: "albums", query: "Queue Song", shuffle: true });
+    assert.deepEqual(albumSearch.tracks, []);
+    const albumMatches = await postQueue({
+      kind: "albums",
+      query: "Queue Jazz Album",
+      shuffle: true,
+      exclude: jazzTrackIds.slice(1),
+    });
+    assert.deepEqual(
+      albumMatches.tracks.map((track) => track.libraryTrackId),
+      [jazzTrackIds[0]],
+    );
+    const albumQueue = await postQueue({
+      kind: "albums",
+      sort: "name",
+      direction: "desc",
+      offset: 99,
+      limit: 2,
+    });
+    assert.deepEqual(
+      albumQueue.tracks.map((track) => track.libraryTrackId),
+      [rockTrackIds.at(-1), jazzTrackIds[0]],
+    );
+    assert.equal(albumQueue.hasMore, true);
+
     const genreResult = await postQueue({ genre: "QueueJazz", shuffle: true, limit: 50 });
     assert.equal(genreResult.tracks.length, 25);
     assert.equal(genreResult.hasMore, false);
@@ -485,6 +510,18 @@ test("GET /api/library/home returns ordered rails, deduplicated albums, recent t
     assert.ok(payload.albums.length >= 3);
     assert.ok(payload.total >= 6);
     assert.ok(payload.trackTotal >= 3);
+    const overview = await asUser.request("/library/home?source=local&compact=true");
+    const compact = (await overview.json()) as typeof payload;
+    assert.ok(compact.rails.random.length > 0);
+    for (const sort of ["played", "newest", "plays", "released"] as const) {
+      assert.deepEqual(compact.rails[sort], payload.rails[sort]);
+    }
+    assert.deepEqual(compact.genres, []);
+    assert.equal(compact.trackTotal, payload.trackTotal);
+    assert.deepEqual(
+      new Set(compact.albums.map((album) => album.id)),
+      new Set(Object.values(compact.rails).flat()),
+    );
   } finally {
     db.prepare("DELETE FROM play_album_stats WHERE user_id = ?").run(user.id);
     if (trackIds.length > 0) {

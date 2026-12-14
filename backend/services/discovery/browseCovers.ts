@@ -10,6 +10,7 @@ import {
   type PlaylistArtworkArtist,
 } from "../playlistArtworkGenerator.ts";
 import {
+  PLAYLIST_COVER_FONT,
   playlistCoverColorFor,
   playlistLayoutForMixId,
   renderPlaylistCover,
@@ -54,6 +55,7 @@ export const browseCoverKey = ({ title, layout, color, artist, image }: BrowseCo
   createHash("sha256")
     .update(
       JSON.stringify([
+        PLAYLIST_COVER_FONT,
         layout,
         color,
         title,

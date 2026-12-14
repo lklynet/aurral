@@ -71,8 +71,6 @@ const radioSize = (limit: number) =>
 
 const placeholders = (values: readonly unknown[]) => values.map(() => "?").join(",");
 
-const lowerPlaceholders = (values: readonly unknown[]) => values.map(() => "lower(?)").join(",");
-
 const uniqueText = (values: readonly (string | null | undefined)[] = []) => [
   ...new Set(values.map((value) => String(value ?? "").trim()).filter(Boolean)),
 ];
@@ -146,7 +144,7 @@ function resolveSeed(seed: RadioSeed, fill: boolean) {
           .prepare<string[], ArtistRow & { identityKey: string }>(
             `SELECT id, name, mbid, identity_key AS identityKey FROM library_artists
              WHERE id IN (${placeholders(ids)}) OR identity_key IN (${placeholders(ids)})
-                OR mbid IN (${placeholders(mbids)}) OR lower(name) IN (${lowerPlaceholders(names)})`,
+                OR mbid IN (${placeholders(mbids)}) OR name COLLATE NOCASE IN (${placeholders(names)})`,
           )
           .all(...ids, ...ids, ...mbids, ...names)
       : [];
@@ -168,13 +166,21 @@ function resolveSeed(seed: RadioSeed, fill: boolean) {
   const trackIds = [...new Set(seedTracks.map((track) => track.trackId))];
   const albumIds = [...new Set([...seedTracks, ...seedAlbums].map((entry) => entry.albumId))];
   const requestedArtistIds = matchedArtists.map((artist) => artist.id);
-  const artists = artistIds.length
+  const matchedById = new Map<number, ArtistRow>(
+    matchedArtists.map((artist) => [
+      artist.id,
+      { id: artist.id, name: artist.name, mbid: artist.mbid },
+    ]),
+  );
+  const missingArtistIds = artistIds.filter((id) => !matchedById.has(id));
+  const fetchedArtists = missingArtistIds.length
     ? db
         .prepare<number[], ArtistRow>(
-          `SELECT id, name, mbid FROM library_artists WHERE id IN (${placeholders(artistIds)})`,
+          `SELECT id, name, mbid FROM library_artists WHERE id IN (${placeholders(missingArtistIds)})`,
         )
-        .all(...artistIds)
+        .all(...missingArtistIds)
     : [];
+  const artists: ArtistRow[] = [...matchedById.values(), ...fetchedArtists];
   if (!fill) return { artists, external, genres: [], trackIds };
   const genreRows = db
     .prepare<number[], { kind: string; id: number; genre: string }>(
@@ -406,7 +412,9 @@ function withoutBlockedArtists(
          WHERE entity_kind = 'artists' AND entity_id IN (${placeholders(ids)})`,
       )
       .all(...ids)) {
-      genresByArtist.set(row.artistId, [...(genresByArtist.get(row.artistId) ?? []), row.name]);
+      const list = genresByArtist.get(row.artistId);
+      if (list) list.push(row.name);
+      else genresByArtist.set(row.artistId, [row.name]);
     }
   }
   for (const artist of artists) {
@@ -437,6 +445,18 @@ const CANDIDATE_FROM = `
 
 function candidateTracks(artistIds: number[], wholeCatalogIds: number[], genres: string[]) {
   if (!artistIds.length) return [];
+  const allWhole =
+    wholeCatalogIds.length === artistIds.length &&
+    wholeCatalogIds.every((id, index) => id === artistIds[index]);
+  if (allWhole) {
+    return db
+      .prepare<number[], Candidate>(
+        `SELECT ${CANDIDATE_COLUMNS} ${CANDIDATE_FROM}
+           AND album.artist_id IN (${placeholders(artistIds)})
+         GROUP BY track.id`,
+      )
+      .all(...artistIds);
+  }
   const wholeClause = wholeCatalogIds.length
     ? `album.artist_id IN (${placeholders(wholeCatalogIds)})`
     : "0";
@@ -491,12 +511,14 @@ function listeningSignals(userId: number | null, now: number) {
   });
   const recent = new Set([
     ...positiveIds(played),
-    ...db
-      .prepare<string[], { id: number }>(
-        `SELECT id FROM library_tracks WHERE identity_key IN (${placeholders(songKeys)})`,
-      )
-      .all(...songKeys)
-      .map((row) => row.id),
+    ...(songKeys.length
+      ? db
+          .prepare<string[], { id: number }>(
+            `SELECT id FROM library_tracks WHERE identity_key IN (${placeholders(songKeys)})`,
+          )
+          .all(...songKeys)
+          .map((row) => row.id)
+      : []),
   ]);
   const stars = db
     .prepare<[number], { kind: string; key: string }>(

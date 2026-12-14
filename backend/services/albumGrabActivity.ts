@@ -82,7 +82,7 @@ function getAlbumGrabManifestEntry(id: string): HistoryEntryOf<AlbumGrabManifest
   return metadata ? { ...entry, id: entry.id, metadata } : null;
 }
 
-export function getAlbumGrabActivity(jobId: string) {
+function getAlbumGrabActivity(jobId: string) {
   const id = dbOps.getAurralHistoryById(trackHistoryId(jobId))?.metadata?.albumGrabId;
   return typeof id === "string" ? getAlbumGrabManifestEntry(id)?.metadata || null : null;
 }

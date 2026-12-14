@@ -9,13 +9,14 @@ import {
 } from "../../../utils/api/endpoints/artists.ts";
 import { lookupArtistInLibrary } from "../../../utils/api/endpoints/library.ts";
 import { queryClient, queryKeys } from "../../../queryClient.ts";
+import { resolveAuthenticatedApiAssetUrl } from "../../../utils/api/core.ts";
 import { getApiErrorMessage } from "../../../utils/api/errors.ts";
 import { emptyArtistShape } from "../constants";
 import type { ArtistCoverImage } from "../utils";
 
 export type ArtistDetails = Partial<ArtistDetailsResponse>;
-export type LibraryLookup = Awaited<ReturnType<typeof lookupArtistInLibrary>>;
-export type LibraryAlbums = LibraryLookup["albums"];
+type LibraryLookup = Awaited<ReturnType<typeof lookupArtistInLibrary>>;
+type LibraryAlbums = LibraryLookup["albums"];
 export type LibraryAlbumEntry = LibraryAlbums[number];
 export type OwnedAlbum = LibraryLookup["ownedAlbums"][number];
 export type OwnedTrack = LibraryLookup["ownedTracks"][number];
@@ -30,7 +31,14 @@ const EMPTY_SIMILAR_ARTISTS: never[] = [];
 const artistCoverImagesOf = (
   cover: { images?: ArtistCoverImage[] } | undefined,
   seedImage: string | null,
+  libraryId?: string | null,
 ): ArtistCoverImage[] => {
+  if (libraryId) {
+    const image = resolveAuthenticatedApiAssetUrl(
+      `/api/library/artists/${encodeURIComponent(libraryId)}/cover`,
+    );
+    return [{ image, front: true }];
+  }
   if (cover?.images?.length) return cover.images;
   return seedImage ? [{ image: seedImage, front: true }] : [];
 };
@@ -58,6 +66,20 @@ function buildInitialAppearsOn(details: ArtistDetailsResponse | undefined) {
   };
 }
 
+function useArtistLookup(mbid: string | undefined) {
+  return useQuery({
+    queryKey: queryKeys.libraryLookupDetails(mbid),
+    queryFn: mbid
+      ? async ({ signal }) => {
+          const lookup = await lookupArtistInLibrary(mbid, { signal });
+          queryClient.setQueryData(queryKeys.libraryLookup(mbid), lookup.exists);
+          return lookup;
+        }
+      : skipToken,
+    staleTime: 15_000,
+  });
+}
+
 function useArtistSupplementalQueries({
   mbid,
   artistName,
@@ -65,7 +87,7 @@ function useArtistSupplementalQueries({
   inlineCoverImages,
   inlineSimilar,
   similar,
-  lookupKey,
+  libraryMbid,
 }: {
   mbid: string | undefined;
   artistName: string | undefined;
@@ -73,9 +95,16 @@ function useArtistSupplementalQueries({
   inlineCoverImages: ArtistCoverImage[];
   inlineSimilar: ArtistDetailsResponse["similar"];
   similar: boolean;
-  lookupKey: ReturnType<typeof queryKeys.libraryLookupDetails>;
+  libraryMbid: string | undefined;
 }) {
-  const needsCoverFallback = Boolean(mbid) && detailsReady && inlineCoverImages.length === 0;
+  const libraryQuery = useArtistLookup(libraryMbid);
+
+  const needsCoverFallback =
+    Boolean(mbid) &&
+    detailsReady &&
+    inlineCoverImages.length === 0 &&
+    !libraryQuery.isPending &&
+    !libraryQuery.data?.libraryArtistId;
   const coverQuery = useQuery({
     queryKey: queryKeys.artistCover(mbid),
     queryFn: mbid ? () => getArtistCover(mbid, artistName) : skipToken,
@@ -90,18 +119,6 @@ function useArtistSupplementalQueries({
     enabled: needsSimilarFallback,
   });
 
-  const libraryQuery = useQuery({
-    queryKey: lookupKey,
-    queryFn: mbid
-      ? async ({ signal }) => {
-          const lookup = await lookupArtistInLibrary(mbid, { signal });
-          queryClient.setQueryData(queryKeys.libraryLookup(mbid), lookup.exists);
-          return lookup;
-        }
-      : skipToken,
-    staleTime: 15_000,
-  });
-
   return { coverQuery, similarQuery, libraryQuery, needsSimilarFallback };
 }
 
@@ -109,9 +126,10 @@ function useArtistDetailsQueries(
   mbid: string | undefined,
   artistNameFromNav: string | undefined,
   similar: boolean,
+  libraryMbid: string | undefined,
 ) {
   const param = { mbid: encodeURIComponent(mbid ?? "") };
-  const lookupKey = queryKeys.libraryLookupDetails(mbid);
+  const lookupKey = queryKeys.libraryLookupDetails(libraryMbid);
 
   const detailsQuery = useQuery({
     queryKey: queryKeys.artistDetails(mbid, {
@@ -190,7 +208,7 @@ function useArtistDetailsQueries(
     inlineCoverImages,
     inlineSimilar,
     similar,
-    lookupKey,
+    libraryMbid,
   });
 
   return {
@@ -272,7 +290,12 @@ function resolveSimilarState<TInline, TFallback>({
 export function useArtistDetails(
   mbid: string | undefined,
   artistNameFromNav: string | undefined,
-  rawOptions: { inLibrary?: boolean; seedImage?: string | null; similar?: boolean } = {},
+  rawOptions: {
+    inLibrary?: boolean;
+    seedImage?: string | null;
+    similar?: boolean;
+    libraryMbid?: string;
+  } = {},
 ) {
   const { inLibrary, seedImage, similar } = { ...ARTIST_DETAILS_DEFAULTS, ...rawOptions };
   const {
@@ -285,14 +308,15 @@ export function useArtistDetails(
     inlineCoverImages,
     inlineSimilar,
     needsSimilarFallback,
-  } = useArtistDetailsQueries(mbid, artistNameFromNav, similar);
+  } = useArtistDetailsQueries(mbid, artistNameFromNav, similar, rawOptions.libraryMbid ?? mbid);
 
   const details = detailsQuery.data;
   const appearsOnPages = appearsOnQuery.data?.pages;
+  const libraryName = libraryQuery.data?.artist?.name;
   const artist = useMemo<ArtistDetails | null>(() => {
     if (!mbid) return null;
     const appearsOn = resolveAppearsOnReleaseGroups(appearsOnPages, details);
-    const name = details?.name || artistNameFromNav || "Loading artist";
+    const name = details?.name || artistNameFromNav || libraryName || "Loading artist";
     return {
       id: mbid,
       name,
@@ -302,7 +326,7 @@ export function useArtistDetails(
       ...details,
       "appears-on-release-groups": appearsOn,
     };
-  }, [appearsOnPages, artistNameFromNav, details, mbid]);
+  }, [appearsOnPages, artistNameFromNav, details, libraryName, mbid]);
 
   const detailsError = detailsQuery.isError && !details ? detailsQuery.error : null;
   const resolvedCover = resolveArtistCoverSource(coverQuery.data, inlineCoverImages);
@@ -321,7 +345,7 @@ export function useArtistDetails(
     loadingReleases: detailsQuery.isPending,
     loadingAppearsOn: detailsQuery.isPending,
     appearsOn: appearsOnQuery,
-    coverImages: artistCoverImagesOf(resolvedCover, seedImage),
+    coverImages: artistCoverImagesOf(resolvedCover, seedImage, libraryQuery.data?.libraryArtistId),
     refreshCover: async () => {
       if (!mbid) return;
       const cover = await getArtistCover(mbid, details?.name || artistNameFromNav, true).catch(

@@ -43,6 +43,7 @@ export { getLibraryGenres, rebuildLibraryGenreStats } from "./libraryQuery/genre
 export {
   getLibraryAlbumPage,
   getLibraryAlbumSummariesByIds,
+  getLibraryAlbumSummariesByIdentityKeys,
   getLibraryAlbumSummaryPage,
   getLibraryArtistPage,
   getLibrarySearchPage,

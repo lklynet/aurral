@@ -1,8 +1,7 @@
-export const SPOTIFY_OAUTH_URL = "https://accounts.spotify.com/authorize";
+const SPOTIFY_OAUTH_URL = "https://accounts.spotify.com/authorize";
 export const SPOTIFY_API_BASE = "https://api.spotify.com/v1";
-export const SPOTIFY_CLIENT_ID =
-  process.env.SPOTIFY_CLIENT_ID || "848082790c32436d8a0405fddca0aa18";
-export const SPOTIFY_REDIRECT_URI =
+const SPOTIFY_CLIENT_ID = process.env.SPOTIFY_CLIENT_ID || "848082790c32436d8a0405fddca0aa18";
+const SPOTIFY_REDIRECT_URI =
   process.env.SPOTIFY_OAUTH_REDIRECT_URI || "https://spotify.lidarr.audio/auth";
 export const SPOTIFY_RENEW_URI =
   process.env.SPOTIFY_OAUTH_RENEW_URI || "https://spotify.lidarr.audio/renew";

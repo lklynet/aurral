@@ -45,6 +45,12 @@ const getUserByIdStmt = db.prepare<[number], UsersRow>("SELECT * FROM users WHER
 const getUserAuthByIdStmt = db.prepare<[number], UserAuthRow>(
   "SELECT id, username, role, permissions, status, is_protected, role_source FROM users WHERE id = ?",
 );
+const getUsernamesByIdsStmt = db.prepare<[string], Pick<UsersRow, "id" | "username">>(
+  "SELECT id, username FROM users WHERE id IN (SELECT value FROM json_each(?))",
+);
+const getSingleUserStmt = db.prepare<[], UsersListRow>(
+  "SELECT id, username, role, permissions, status, is_protected, role_source, has_local_password FROM users LIMIT 2",
+);
 const countUsersStmt = db.prepare<[], { count: number }>("SELECT COUNT(*) AS count FROM users");
 const insertUserStmt = db.prepare(
   "INSERT INTO users (username, password_hash, subsonic_password, role, permissions, has_local_password, is_protected) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -101,8 +107,11 @@ function decryptSubsonicPassword(value: string | null | undefined) {
 
 const hashApiKey = (key: string) => crypto.createHash("sha256").update(key).digest("hex");
 
-function parseStoredPermissions(raw: string | null | undefined): UserPermissions {
-  const stored = dbHelpers.readJSON(v.record(v.string(), v.unknown()), raw, "users.permissions");
+const permissionsSchema = v.record(v.string(), v.unknown());
+
+export function parseStoredPermissions(raw: string | null | undefined): UserPermissions {
+  if (!raw) return { ...DEFAULT_PERMISSIONS };
+  const stored = dbHelpers.readJSON(permissionsSchema, raw, "users.permissions");
   if (!stored) return { ...DEFAULT_PERMISSIONS };
   return Object.fromEntries(Object.entries(stored).map(([key, value]) => [key, value === true]));
 }
@@ -139,6 +148,18 @@ export const userOps = {
       hasLocalPassword: !!row.has_local_password,
     };
   },
+  getUserCredentialsByUsername(username: string) {
+    const row = getUserByUsernameStmt.get(String(username).trim().toLowerCase());
+    if (!row || (row.status || "active") !== "active") return null;
+    return {
+      id: row.id,
+      username: row.username,
+      role: row.role || "user",
+      permissions: parseStoredPermissions(row.permissions),
+      passwordHash: row.password_hash,
+      subsonicPassword: decryptSubsonicPassword(row.subsonic_password),
+    };
+  },
   getUserById(id: number | string | null | undefined) {
     const row = getUserByIdStmt.get(parseInt(String(id), 10));
     if (!row) return null;
@@ -156,6 +177,15 @@ export const userOps = {
   },
   getUserAuthById(id: number | string) {
     return toUserAuth(getUserAuthByIdStmt.get(parseInt(String(id), 10)));
+  },
+  getUsernamesByIds(ids: readonly number[]) {
+    const names = new Map<number, string>();
+    const uniqueIds = [...new Set(ids.filter((id) => Number.isSafeInteger(id) && id > 0))];
+    if (!uniqueIds.length) return names;
+    for (const row of getUsernamesByIdsStmt.all(JSON.stringify(uniqueIds))) {
+      if (row.username) names.set(row.id, row.username);
+    }
+    return names;
   },
   getUserAuthByApiKey(key: string) {
     return toUserAuth(getUserAuthByApiKeyHashStmt.get(hashApiKey(key)));
@@ -188,6 +218,25 @@ export const userOps = {
   },
   countUsers() {
     return countUsersStmt.get()?.count ?? 0;
+  },
+  getSingleUser() {
+    const rows = getSingleUserStmt.all();
+    const sole = rows.length === 1 ? rows[0] : null;
+    return {
+      count: rows.length,
+      user: sole
+        ? {
+            id: sole.id,
+            username: sole.username,
+            role: sole.role || "user",
+            permissions: parseStoredPermissions(sole.permissions),
+            status: sole.status || "active",
+            isProtected: !!sole.is_protected,
+            roleSource: sole.role_source || "local",
+            hasLocalPassword: !!sole.has_local_password,
+          }
+        : null,
+    };
   },
   getAllUsers() {
     const rows = getAllUsersStmt.all();

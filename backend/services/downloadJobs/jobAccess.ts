@@ -40,7 +40,7 @@ type RequesterId = string | number | null | undefined;
 
 export const canControlJob = (
   user: RequestUser,
-  job: DownloadJob,
+  job: Pick<DownloadJob, "id" | "playlistType" | "playlistId">,
   getRequesterId: () => RequesterId = () => getTrackJobRequesterId(job.id),
 ) => {
   const jobType = job.playlistId || job.playlistType;
@@ -57,7 +57,7 @@ export const canControlJob = (
 
 export const jobActionsFor = (
   user: RequestUser,
-  job: DownloadJob,
+  job: Pick<DownloadJob, "id" | "playlistType" | "playlistId">,
   getRequesterId?: () => RequesterId,
 ) => {
   const canControl = canControlJob(user, job, getRequesterId);

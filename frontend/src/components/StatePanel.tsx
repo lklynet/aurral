@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { AlertCircle } from "./icons";
 
 export default function StatePanel({
   icon,
@@ -19,11 +20,13 @@ export default function StatePanel({
   retrying?: boolean;
   children?: ReactNode;
 }) {
+  const resolvedIcon = icon === undefined && role === "alert" ? <AlertCircle /> : icon;
+
   return (
     <div className="search-empty-panel" role={role}>
-      {icon ? (
+      {resolvedIcon ? (
         <div className="search-empty-panel__icon" aria-hidden="true">
-          {icon}
+          {resolvedIcon}
         </div>
       ) : null}
       <Heading className="search-empty-panel__title">{title}</Heading>

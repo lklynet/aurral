@@ -94,7 +94,7 @@ function shouldRemoveDownloadJob(
 
 // A done job describes one file, so a name or ID match never takes a job whose
 // file the Library still has somewhere else.
-export async function removeLibraryDownloadJobs(
+async function removeLibraryDownloadJobs(
   library: LibraryCollection,
   tracks: LibraryTrackRecord[],
   filePaths: string[],
@@ -116,7 +116,7 @@ export async function removeLibraryDownloadJobs(
   return dropDownloadJobs(removedJobIds);
 }
 
-export async function dropDownloadJobs(jobIds: string[]) {
+async function dropDownloadJobs(jobIds: string[]) {
   const jobsToRemove = downloadTracker.getWithUpgrades(jobIds);
   if (jobsToRemove.length === 0) return [];
   await cancelDownloadWorkForJobs(jobsToRemove);
@@ -159,7 +159,7 @@ async function cleanupRemovedFolders(
   }
 }
 
-export async function deleteAurralLibraryFiles(paths: string[]) {
+async function deleteAurralLibraryFiles(paths: string[]) {
   const folders = { downloadRoot: resolveDownloadRoot(), readOnlyRoots: readOnlyFolderPaths() };
   const deletablePaths = new Set(
     paths
@@ -197,7 +197,7 @@ export async function deleteAurralLibraryFiles(paths: string[]) {
   return rejected ? (asAppError(rejected.reason) ?? new Error(String(rejected.reason))) : null;
 }
 
-export async function removeAlbumContents(
+async function removeAlbumContents(
   album: LibraryAlbumRecord,
   library: LibraryCollection,
   deleteFiles: boolean,

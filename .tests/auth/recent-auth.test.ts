@@ -116,6 +116,7 @@ test("password and Subsonic authentication reject inactive users", () => {
   assert.ok(user != null);
   userOps.updateUser(user.id, { status: "suspended" });
 
+  assert.equal(userOps.getUserCredentialsByUsername("inactive-user"), null);
   assert.equal(auth.resolveUser("inactive-user", password), null);
   const salt = "test-salt";
   const token = crypto.createHash("md5").update(`${password}${salt}`).digest("hex");

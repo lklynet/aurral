@@ -1,3 +1,4 @@
+import { TrackDownloadStatus } from "../components/TrackDownloadStatus";
 import { useMemo } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
@@ -11,7 +12,8 @@ import { SkeletonRail, SkeletonStatus } from "../components/Skeletons";
 import Tooltip from "../components/Tooltip";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
-import { useAudioQueue } from "../contexts/audioQueueContext.ts";
+import { useTrackPlayback } from "../hooks/useTrackPlayback";
+import { playlistQueue } from "../utils/trackAvailability";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { PlaylistSyncAction } from "./PlaylistSync";
 import { resolveAlbumPath, resolveArtistPath } from "../navigation/resolveLinks.ts";
@@ -20,12 +22,13 @@ import { trendingChartsQueryOptions } from "../queryOptions.ts";
 import { discoveryClient } from "../utils/api/clients/discovery.ts";
 import { normalizePlaylistQueueTrack } from "../utils/audioQueue.ts";
 import { browsePlaylistPath } from "../navigation/playlistPaths.ts";
+import type { TrackPlayback } from "../components/playbackAction";
 import { CollectionPlayButtons } from "../components/CollectionHeader";
 import { mapPreviewTracks } from "./deezerPreviewTracks.ts";
 import { getApiErrorMessage } from "../utils/api/errors.ts";
 import { TrendingArtistsRail } from "./TrendingArtistsRail";
 import { TrackList, type TrackListRow } from "../components/TrackList";
-import { useSongMenu } from "../components/TrackActions";
+import { useSongMenu, useSongSelectionMenu } from "../components/TrackActions";
 import { useTrackFavorites } from "../hooks/useTrackFavorites";
 import { MusicItemMenu } from "../components/MusicItemMenu";
 import { formatDuration } from "./library/libraryShared";
@@ -172,28 +175,26 @@ function TrendingSkeleton() {
 
 type PreviewTracks = ReturnType<typeof mapPreviewTracks>;
 
-function queueSong(track: PreviewTracks[number]) {
-  return track.streamUrl ? normalizePlaylistQueueTrack(track) : null;
+function queueSong(track?: PreviewTracks[number]) {
+  return track?.streamUrl ? normalizePlaylistQueueTrack(track) : null;
 }
 
 function TrendingSpotlightSection({
   lead,
   leadTrack,
   leadArtwork,
-  leadPlaying,
+  playback,
   spotlight,
   favorite,
   menu,
-  onPlayLead,
 }: {
   lead: Songs["items"][number];
   leadTrack: PreviewTracks[number];
   leadArtwork: string | null | undefined;
-  leadPlaying: boolean;
+  playback: TrackPlayback;
   spotlight: Spotlight | null;
   favorite: TrackListRow["favorite"];
   menu: ReturnType<ReturnType<typeof useSongMenu>>;
-  onPlayLead: () => void;
 }) {
   const leadAlbumPath = resolveAlbumPath({
     artistName: lead.artistName,
@@ -236,16 +237,18 @@ function TrendingSpotlightSection({
               )}
             </>
           ) : null}
+          <TrackDownloadStatus status={menu.downloadStatus} />
         </p>
         <div className="trending-spotlight__actions">
           <CollectionPlayButtons
             label={lead.trackName}
             previewOnly={leadTrack.isPreview}
-            isPlaying={leadPlaying}
-            onPlay={onPlayLead}
-            disabled={!leadTrack.streamUrl}
+            sample={playback.sample}
+            isPlaying={!!playback.playing}
+            onPlay={playback.onPlay ?? undefined}
+            disabled={!playback.onPlay}
           />
-          <MusicItemMenu label={lead.trackName} favorite={favorite} {...menu} />
+          <MusicItemMenu label={lead.trackName} favorite={favorite} {...menu.menu} />
         </div>
       </div>
       {spotlight ? (
@@ -265,21 +268,23 @@ function TrendingSpotlightSection({
 function TrendingTopSongsSection({
   songs,
   tracks,
-  currentId,
-  isTrackPlaying,
-  onPlayFrom,
+  playback,
   favoriteFor,
   menuFor,
 }: {
   songs: Songs;
   tracks: PreviewTracks;
-  currentId: string;
-  isTrackPlaying: (index: number) => boolean;
-  onPlayFrom: (index: number) => void;
+  playback: ReturnType<typeof useTrackPlayback>["playback"];
   favoriteFor: ReturnType<typeof useTrackFavorites>;
   menuFor: ReturnType<typeof useSongMenu>;
 }) {
+  const selectSongs = useSongSelectionMenu();
   if (songs.items.length <= 1) return null;
+  const picks = songs.items.slice(1, SONG_GRID_END).flatMap((song, offset) => {
+    const index = offset + 1;
+    const track = tracks[index];
+    return track ? [{ song, track, queueTrack: queueSong(track) }] : [];
+  });
   return (
     <section className="trending-section" aria-labelledby="trending-songs-title">
       <div className="artist-discover-rail__header">
@@ -308,29 +313,29 @@ function TrendingTopSongsSection({
         <TrackList
           variant="compact"
           label="Top songs"
-          rows={songs.items.slice(1, SONG_GRID_END).flatMap((song, offset) => {
-            const index = offset + 1;
-            const track = tracks[index];
-            if (!track) return [];
-            return {
+          rows={picks.map(({ song, track, queueTrack }) => ({
+            key: song.key,
+            number: song.position,
+            title: song.trackName,
+            subtitle: song.artistName,
+            cover: { src: track.artworkUrl, label: track.albumName || track.trackName },
+            previewOnly: track.isPreview,
+            time: formatDuration(track.durationMs),
+            ...playback(queueTrack),
+            trailing: <Movement value={song.movement} />,
+            favorite: favoriteFor({
+              libraryTrackId: track.libraryTrackId,
+              title: track.trackName,
+            }),
+            ...menuFor(track, queueTrack),
+          }))}
+          selectionMenu={selectSongs(
+            picks.map(({ song, track, queueTrack }) => ({
               key: song.key,
-              number: song.position,
-              title: song.trackName,
-              subtitle: song.artistName,
-              cover: { src: track.artworkUrl, label: track.albumName || track.trackName },
-              previewOnly: track.isPreview,
-              time: formatDuration(track.durationMs),
-              active: currentId === track.id,
-              playing: isTrackPlaying(index),
-              onPlay: track.streamUrl ? () => onPlayFrom(index) : null,
-              trailing: <Movement value={song.movement} />,
-              favorite: favoriteFor({
-                libraryTrackId: track.libraryTrackId,
-                title: track.trackName,
-              }),
-              menu: menuFor(track, queueSong(track)),
-            };
-          })}
+              song: track,
+              queueTrack,
+            })),
+          )}
         />
       </div>
     </section>
@@ -431,9 +436,7 @@ function TrendingChartsBody({
   songs,
   tracks,
   leadArtwork,
-  currentId,
-  isTrackPlaying,
-  playFrom,
+  playback,
   onRetry,
 }: {
   data: TrendingCharts | undefined;
@@ -443,9 +446,7 @@ function TrendingChartsBody({
   songs: Songs | null;
   tracks: PreviewTracks;
   leadArtwork: string | null | undefined;
-  currentId: string;
-  isTrackPlaying: (index: number) => boolean;
-  playFrom: (index: number) => void;
+  playback: ReturnType<typeof useTrackPlayback>["playback"];
   onRetry: () => void;
 }) {
   const favoriteFor = useTrackFavorites(tracks.slice(0, SONG_GRID_END));
@@ -456,6 +457,7 @@ function TrendingChartsBody({
   }
   const lead = songs?.items.at(0);
   const leadTrack = tracks.at(0);
+  const leadSong = queueSong(leadTrack);
 
   return (
     <>
@@ -464,23 +466,20 @@ function TrendingChartsBody({
           lead={lead}
           leadTrack={leadTrack}
           leadArtwork={leadArtwork}
-          leadPlaying={isTrackPlaying(0)}
+          playback={playback(leadSong)}
           spotlight={songs.spotlight}
           favorite={favoriteFor({
             libraryTrackId: leadTrack.libraryTrackId,
             title: leadTrack.trackName,
           })}
-          menu={menuFor(leadTrack, queueSong(leadTrack))}
-          onPlayLead={() => playFrom(0)}
+          menu={menuFor(leadTrack, leadSong)}
         />
       ) : null}
       {songs ? (
         <TrendingTopSongsSection
           songs={songs}
           tracks={tracks}
-          currentId={currentId}
-          isTrackPlaying={isTrackPlaying}
-          onPlayFrom={playFrom}
+          playback={playback}
           favoriteFor={favoriteFor}
           menuFor={menuFor}
         />
@@ -494,7 +493,6 @@ function TrendingChartsBody({
 }
 
 function useTrendingPlayback(songs: Songs | null) {
-  const { playQueue, togglePlayPause, currentTrack, isPlaying, matchesSource } = useAudioQueue();
   const tracks = useMemo(
     () => mapPreviewTracks(songs?.items, songs?.playlistId ?? "trending"),
     [songs],
@@ -508,23 +506,10 @@ function useTrendingPlayback(songs: Songs | null) {
     }),
     [songs?.playlistId, songs?.playlistName],
   );
-  const queueTracks = useMemo(
-    () =>
-      tracks.filter((track) => track.streamUrl).map((track) => normalizePlaylistQueueTrack(track)),
-    [tracks],
+  const { playback } = useTrackPlayback(playbackSource, () =>
+    playlistQueue(tracks).map((track) => normalizePlaylistQueueTrack(track)),
   );
-  const currentId = matchesSource(playbackSource) ? String(currentTrack?.id ?? "") : "";
-  const isTrackPlaying = (index: number) => currentId === tracks[index]?.id && isPlaying;
-  const playFrom = (index: number) => {
-    const track = tracks[index];
-    if (!track?.streamUrl) return;
-    if (currentId === track.id) {
-      togglePlayPause();
-      return;
-    }
-    playQueue(queueTracks, { startTrackId: track.id, source: playbackSource });
-  };
-  return { tracks, currentId, isTrackPlaying, playFrom };
+  return { tracks, playback };
 }
 
 function resolveLeadArtwork(songs: Songs | null) {
@@ -555,7 +540,7 @@ export default function TrendingPage() {
   const songs = data?.songs ?? null;
   const leadArtwork = resolveLeadArtwork(songs);
   const tint = useCollectionTint(leadArtwork);
-  const { tracks, currentId, isTrackPlaying, playFrom } = useTrendingPlayback(songs);
+  const { tracks, playback } = useTrendingPlayback(songs);
   return (
     <div className="trending-page" style={tint ? { "--collection-tint": tint } : undefined}>
       <TrendingHeader
@@ -571,9 +556,7 @@ export default function TrendingPage() {
         songs={songs}
         tracks={tracks}
         leadArtwork={leadArtwork}
-        currentId={currentId}
-        isTrackPlaying={isTrackPlaying}
-        playFrom={playFrom}
+        playback={playback}
         onRetry={() => void refetch()}
       />
     </div>

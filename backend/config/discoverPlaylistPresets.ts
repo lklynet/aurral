@@ -1,5 +1,5 @@
 export const LISTENING_HISTORY_PRESET_ID = "focus-listening-history";
-export const RELEASE_RADAR_PRESET_ID = "release-radar";
+const RELEASE_RADAR_PRESET_ID = "release-radar";
 
 export const DISCOVER_PLAYLIST_PRESETS = [
   {

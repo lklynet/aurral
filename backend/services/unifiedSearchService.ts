@@ -1,3 +1,5 @@
+import { db } from "../config/db-sqlite.ts";
+import type { PlayEventsRow } from "../db/rows.ts";
 import { resolveTrackPerformer } from "../../lib/artistCredit.ts";
 import { hasPermission } from "./auth.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
@@ -30,7 +32,7 @@ import {
   searchKey,
   type MatchQuality,
   type SearchQuery,
-} from "./searchText.ts";
+} from "../../lib/searchText.ts";
 
 const DEFAULT_LIMIT = 5;
 const MAX_LIMIT = 30;
@@ -46,7 +48,7 @@ type ProviderAlbum = CatalogSearchResult["albums"][number];
 type ProviderTrack = CatalogSearchResult["tracks"][number];
 type ProviderLabel = CatalogSearchResult["labels"][number];
 
-export type ArtistSearchResult = {
+type ArtistSearchResult = {
   type: "artist";
   source: "metadata" | "library";
   id: string;
@@ -57,10 +59,11 @@ export type ArtistSearchResult = {
   image?: string | null;
   disambiguation?: string | null;
   inLibrary: boolean;
+  recentPlays?: number;
   hasMbid: boolean;
 };
 
-export type AlbumSearchResult = {
+type AlbumSearchResult = {
   type: "album";
   source: "metadata" | "library";
   id: string | null;
@@ -75,6 +78,7 @@ export type AlbumSearchResult = {
   secondaryTypes?: string[];
   coverUrl?: string | null;
   inLibrary: boolean;
+  recentPlays?: number;
 };
 
 export type TrackSearchResult = {
@@ -98,6 +102,7 @@ export type TrackSearchResult = {
   coverUrl?: string | null;
   deezerAlbumId?: string | null;
   inLibrary: boolean;
+  recentPlays?: number;
 };
 
 export type PlaylistSearchResult = {
@@ -549,6 +554,33 @@ export async function searchCatalogPlaylists(
     .map(toPlaylistResult);
 }
 
+const recentListening = db.prepare<[number], Pick<PlayEventsRow, "artist" | "album" | "title">>(
+  "SELECT artist, album, title FROM play_events WHERE user_id = ? ORDER BY played_at DESC LIMIT 100",
+);
+
+function weightRecentMatches(userId: number, matches: UnifiedSearchItem[]) {
+  if (!matches.length) return;
+  const plays = recentListening.all(userId);
+  if (!plays.length) return;
+  const counts = new Map<string, number>();
+  const key = (artist: string, type: "artist" | "album" | "track", title = "") =>
+    [artist, type, title].join("\0").toLowerCase();
+  const count = (id: string) => counts.set(id, (counts.get(id) ?? 0) + 1);
+  for (const play of plays) {
+    count(key(play.artist, "artist"));
+    if (play.album) count(key(play.artist, "album", play.album));
+    count(key(play.artist, "track", play.title));
+  }
+  for (const item of matches) {
+    const id =
+      item.type === "artist"
+        ? key(item.name, item.type)
+        : key(item.artistName, item.type, item.title);
+    const total = counts.get(id);
+    if (total) item.recentPlays = total;
+  }
+}
+
 export function searchLibrary(
   rawQuery: unknown,
   { limit, user }: { limit?: unknown; user?: RequestUser } = {},
@@ -689,5 +721,6 @@ export function searchLibrary(
     };
   };
   const tracks: TrackSearchResult[] = page.tracks.tracks.map(toLibraryTrackResult);
+  if (user?.id) weightRecentMatches(user.id, [...artists, ...albums, ...tracks]);
   return { query, artists, albums, tracks, playlists: searchPlaylists(query, user, perBucket) };
 }

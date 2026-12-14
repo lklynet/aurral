@@ -2,13 +2,12 @@ import { requireFixture } from "../playlists/fixtures.ts";
 import { testUser } from "../helpers/userFixtures.ts";
 import assert from "node:assert/strict";
 import { test, beforeAll, afterAll, vi } from "vite-plus/test";
-import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import sharp from "sharp";
+import { writeAudioFixture } from "../helpers/flacFixture.ts";
 
 import {
   cleanupIsolatedState,
@@ -833,25 +832,15 @@ test("playlist entries resolve a featured library track by its performer or albu
   const root = await mkdtemp(path.join(tmpdir(), "aurral-subsonic-featured-"));
   t.onTestFinished(() => rm(root, { recursive: true, force: true }));
   const file = path.join(root, "01.flac");
-  await promisify(execFile)("ffmpeg", [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-nostdin",
-    "-f",
-    "lavfi",
-    "-i",
-    "sine=frequency=440:duration=0.1",
-    "-metadata",
-    "album_artist=Featured Owner",
-    "-metadata",
-    "artist=Featured Owner feat. Guest",
-    "-metadata",
-    "album=Featured Album",
-    "-metadata",
-    "title=Featured Song",
-    file,
-  ]);
+  await writeAudioFixture(file, {
+    seconds: 0.1,
+    tags: {
+      album_artist: "Featured Owner",
+      artist: "Featured Owner feat. Guest",
+      album: "Featured Album",
+      title: "Featured Song",
+    },
+  });
   await scanMusicRoot({ rootPath: root, source: "aurral" });
   const libraryTrack = getLibrary({ availableOnly: true }).tracks.find((entry) =>
     entry.files.some((media) => media.path === file),
@@ -1073,25 +1062,15 @@ test("a Subsonic playlist reuses the album owner's Library job for a featured so
   const root = await mkdtemp(path.join(tmpdir(), "aurral-subsonic-featured-job-"));
   t.onTestFinished(() => rm(root, { recursive: true, force: true }));
   const file = path.join(root, "01.flac");
-  await promisify(execFile)("ffmpeg", [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-nostdin",
-    "-f",
-    "lavfi",
-    "-i",
-    "sine=frequency=440:duration=0.1",
-    "-metadata",
-    "album_artist=Job Owner",
-    "-metadata",
-    "artist=Job Owner feat. Guest",
-    "-metadata",
-    "album=Job Album",
-    "-metadata",
-    "title=Job Song",
-    file,
-  ]);
+  await writeAudioFixture(file, {
+    seconds: 0.1,
+    tags: {
+      album_artist: "Job Owner",
+      artist: "Job Owner feat. Guest",
+      album: "Job Album",
+      title: "Job Song",
+    },
+  });
   await scanMusicRoot({ rootPath: root, source: "aurral" });
   const libraryTrack = getLibrary({ availableOnly: true }).tracks.find((entry) =>
     entry.files.some((media) => media.path === file),
@@ -1133,29 +1112,17 @@ test("a Subsonic playlist reuses a Library file tagged with release and release 
   const root = await mkdtemp(path.join(tmpdir(), "aurral-subsonic-release-mbid-"));
   t.onTestFinished(() => rm(root, { recursive: true, force: true }));
   const file = path.join(root, "01.flac");
-  await promisify(execFile)("ffmpeg", [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-nostdin",
-    "-f",
-    "lavfi",
-    "-i",
-    "sine=frequency=440:duration=0.1",
-    "-metadata",
-    "album_artist=Release Owner",
-    "-metadata",
-    "artist=Release Owner",
-    "-metadata",
-    "album=Release Album",
-    "-metadata",
-    "title=Release Song",
-    "-metadata",
-    "MUSICBRAINZ_ALBUMID=7d0e4c34-5f0c-4c55-8f5e-1a2b3c4d5e6f",
-    "-metadata",
-    "MUSICBRAINZ_RELEASEGROUPID=0a9b8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d",
-    file,
-  ]);
+  await writeAudioFixture(file, {
+    seconds: 0.1,
+    tags: {
+      album_artist: "Release Owner",
+      artist: "Release Owner",
+      album: "Release Album",
+      title: "Release Song",
+      MUSICBRAINZ_ALBUMID: "7d0e4c34-5f0c-4c55-8f5e-1a2b3c4d5e6f",
+      MUSICBRAINZ_RELEASEGROUPID: "0a9b8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d",
+    },
+  });
   await scanMusicRoot({ rootPath: root, source: "aurral" });
   const libraryTrack = getLibrary({ availableOnly: true }).tracks.find((entry) =>
     entry.files.some((media) => media.path === file),
@@ -2377,6 +2344,12 @@ test("Subsonic songs expose each credited artist separately with resolvable arti
     artistName: "Adi T & SCREW",
     metadata: { credits: ["Adi T", "SCREW"] },
   });
+  const combinedCreditTrack = addPlayableTrack(adiAlbum.id, 13, {
+    identityKey: "multi-artist:track:combined-credit",
+    title: "DAYBREAK",
+    artistName: "Adi T & SCREW",
+    metadata: { credits: ["Adi T; SCREW"] },
+  });
   const partialMbidTrack = addPlayableTrack(adiAlbum.id, 3, {
     identityKey: "multi-artist:track:guest",
     title: "GUEST VERSE",
@@ -2531,10 +2504,12 @@ test("Subsonic songs expose each credited artist separately with resolvable arti
     assert.equal(getArtist(expectedAdiScrew[0]!.id)?.name, "Adi T");
     assert.equal(getArtist(expectedAdiScrew[1]!.id)?.name, "SCREW");
 
-    const creditsSong = getSong(idFor("song", creditsNoMbidTrack.identity_key));
-    assert.ok(creditsSong);
-    assert.equal(creditsSong.artist, "Adi T & SCREW");
-    assert.deepEqual(creditsSong.artists, expectedAdiScrew);
+    for (const track of [creditsNoMbidTrack, combinedCreditTrack]) {
+      const creditsSong = getSong(idFor("song", track.identity_key));
+      assert.ok(creditsSong);
+      assert.equal(creditsSong.artist, "Adi T & SCREW");
+      assert.deepEqual(creditsSong.artists, expectedAdiScrew);
+    }
 
     const guestSong = getSong(idFor("song", partialMbidTrack.identity_key));
     assert.ok(guestSong);

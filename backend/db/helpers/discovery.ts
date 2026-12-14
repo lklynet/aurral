@@ -72,7 +72,7 @@ export interface DiscoveryCacheUpdate extends DiscoveryMetadata {
   metadata?: DiscoveryMetadata;
 }
 
-export interface DiscoveryRefreshSource {
+interface DiscoveryRefreshSource {
   metadata: DiscoveryMetadata;
   lastUpdated: string | null;
 }
@@ -90,13 +90,15 @@ const getDiscoveryCacheStmt = db.prepare<
   [string],
   Pick<DiscoveryCacheRow, "value" | "last_updated">
 >("SELECT value, last_updated FROM discovery_cache WHERE key = ?");
+const getDiscoveryCacheBatchStmt = db.prepare<
+  [string],
+  Pick<DiscoveryCacheRow, "key" | "value" | "last_updated">
+>(
+  "SELECT key, value, last_updated FROM discovery_cache WHERE key IN (SELECT value FROM json_each(?))",
+);
 const upsertDiscoveryCacheStmt = db.prepare<[string, string | null, string]>(
   "INSERT OR REPLACE INTO discovery_cache (key, value, last_updated) VALUES (?, ?, ?)",
 );
-const getDiscoveryCacheUpdatedAtStmt = db.prepare<
-  [string],
-  Pick<DiscoveryCacheRow, "last_updated">
->("SELECT last_updated FROM discovery_cache WHERE key = ?");
 const DISCOVERY_METADATA_FIELDS = [
   "recommendationQuality",
   "isEnriching",
@@ -118,19 +120,38 @@ function pruneDiscoveryUserCache() {
   }
 }
 
-function readUpdatedAt(key: string) {
-  return getDiscoveryCacheUpdatedAtStmt.get(key)?.last_updated || null;
+type DiscoveryCacheEntry = Pick<DiscoveryCacheRow, "key" | "value" | "last_updated">;
+
+function readCacheBatch(keys: string[]) {
+  const entries = new Map<string, DiscoveryCacheEntry>();
+  for (const row of getDiscoveryCacheBatchStmt.all(JSON.stringify(keys))) {
+    if (row.key) entries.set(row.key, row);
+  }
+  return entries;
 }
 
-function readLastUpdated(cacheNamespace: string | null | undefined, prefix: string) {
+function readBatchLastUpdated(
+  entries: Map<string, DiscoveryCacheEntry>,
+  cacheNamespace: string | null | undefined,
+  prefix: string,
+) {
   return cacheNamespace
-    ? getDiscoveryCacheStmt.get(`${prefix}lastUpdated`)?.value ||
-        readUpdatedAt(`${prefix}recommendations`)
-    : readUpdatedAt(`${prefix}recommendations`) || readUpdatedAt(`${prefix}globalTop`);
+    ? entries.get(`${prefix}lastUpdated`)?.value ||
+        entries.get(`${prefix}recommendations`)?.last_updated ||
+        null
+    : entries.get(`${prefix}recommendations`)?.last_updated ||
+        entries.get(`${prefix}globalTop`)?.last_updated ||
+        null;
 }
+
+const parseCached = <Schema extends v.GenericSchema>(
+  key: string,
+  value: string | null | undefined,
+  schema: Schema,
+) => dbHelpers.readJSON(schema, value, `discovery cache ${key}`);
 
 const readCached = <Schema extends v.GenericSchema>(key: string, schema: Schema) =>
-  dbHelpers.readJSON(schema, getDiscoveryCacheStmt.get(key)?.value, `discovery cache ${key}`);
+  parseCached(key, getDiscoveryCacheStmt.get(key)?.value, schema);
 
 const readMetadata = (prefix: string): DiscoveryMetadata =>
   readCached(`${prefix}metadata`, metadataSchema) ?? {};
@@ -144,9 +165,15 @@ export const discoveryOps: DiscoveryCacheOps = {
 
   getDiscoveryRefreshSource(cacheNamespace = null) {
     const prefix = cacheNamespace ? `${cacheNamespace}:` : "";
+    const keys = cacheNamespace
+      ? [`${prefix}metadata`, `${prefix}lastUpdated`, `${prefix}recommendations`]
+      : [`${prefix}metadata`, `${prefix}recommendations`, `${prefix}globalTop`];
+    const entries = readCacheBatch(keys);
     return {
-      metadata: readMetadata(prefix),
-      lastUpdated: readLastUpdated(cacheNamespace, prefix),
+      metadata:
+        parseCached(`${prefix}metadata`, entries.get(`${prefix}metadata`)?.value, metadataSchema) ??
+        {},
+      lastUpdated: readBatchLastUpdated(entries, cacheNamespace, prefix),
     };
   },
 
@@ -159,7 +186,22 @@ export const discoveryOps: DiscoveryCacheOps = {
       if (cached) return cached.value;
     }
 
-    const metadata = readMetadata(prefix);
+    const keys = [
+      `${prefix}metadata`,
+      `${prefix}recommendations`,
+      `${prefix}globalTop`,
+      `${prefix}basedOn`,
+      `${prefix}topTags`,
+      `${prefix}topGenres`,
+      `${prefix}provider`,
+      ...(cacheNamespace ? [`${prefix}lastUpdated`] : []),
+    ];
+    const entries = readCacheBatch(keys);
+    const readEntry = <Schema extends v.GenericSchema>(field: string, schema: Schema) => {
+      const key = `${prefix}${field}`;
+      return parseCached(key, entries.get(key)?.value, schema);
+    };
+    const metadata = readEntry("metadata", metadataSchema) ?? {};
     const orEmpty = <T>(list: T[] | null) => list ?? [];
     const buildMetadataSummary = () => ({
       recommendationQuality: metadata.recommendationQuality || null,
@@ -170,13 +212,13 @@ export const discoveryOps: DiscoveryCacheOps = {
       enrichmentProgressMessage: metadata.enrichmentProgressMessage || null,
     });
     const result = {
-      recommendations: orEmpty(readCached(`${prefix}recommendations`, recommendationsSchema)),
-      globalTop: orEmpty(readCached(`${prefix}globalTop`, recommendationsSchema)),
-      basedOn: readBasedOn(prefix),
-      topTags: orEmpty(readCached(`${prefix}topTags`, v.array(v.unknown()))),
-      topGenres: orEmpty(readCached(`${prefix}topGenres`, v.array(v.unknown()))),
-      provider: getDiscoveryCacheStmt.get(`${prefix}provider`)?.value || null,
-      lastUpdated: readLastUpdated(cacheNamespace, prefix),
+      recommendations: orEmpty(readEntry("recommendations", recommendationsSchema)),
+      globalTop: orEmpty(readEntry("globalTop", recommendationsSchema)),
+      basedOn: orEmpty(readEntry("basedOn", listOf(basedOnSchema))),
+      topTags: orEmpty(readEntry("topTags", v.array(v.unknown()))),
+      topGenres: orEmpty(readEntry("topGenres", v.array(v.unknown()))),
+      provider: entries.get(`${prefix}provider`)?.value || null,
+      lastUpdated: readBatchLastUpdated(entries, cacheNamespace, prefix),
       metadata,
       ...buildMetadataSummary(),
     };

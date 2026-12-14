@@ -277,6 +277,7 @@ test("stdioErrors ignores EPIPE, ENOSPC, and EDQUOT while rethrowing other error
   assert.doesNotThrow(() => handleStdioError(epipe));
   assert.throws(() => handleStdioError(other), /boom/);
 
+  if (os.constants.errno.EDQUOT === undefined) return;
   const edquot = Object.assign(new Error("quota"), {
     code: "UNKNOWN",
     errno: -os.constants.errno.EDQUOT,

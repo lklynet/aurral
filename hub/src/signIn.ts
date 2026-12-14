@@ -3,8 +3,8 @@ import { toBase64Url } from "../../lib/connectTokens.ts";
 import { handleOf } from "./handles.ts";
 import { sha256Hex } from "./instances.ts";
 
-export const SERVER_SIGN_IN_REQUEST_MS = 10 * 60 * 1000;
-export const SERVER_SIGN_IN_CODE_MS = 2 * 60 * 1000;
+const SERVER_SIGN_IN_REQUEST_MS = 10 * 60 * 1000;
+const SERVER_SIGN_IN_CODE_MS = 2 * 60 * 1000;
 
 const randomToken = () => toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 

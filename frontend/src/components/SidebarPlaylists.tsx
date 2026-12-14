@@ -11,11 +11,13 @@ import type { PlaylistStatus } from "../utils/playlistStats.ts";
 import { applyCustomOrder } from "../utils/playlistOrder.ts";
 import { playlistOrderQueryOptions } from "../utils/playlistOrderQuery.ts";
 import { usersClient } from "../utils/api/clients/users.ts";
+import type { SidebarMenuTarget } from "./SidebarPlaylistMenu";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
 
 const SidebarSortablePlaylists = lazy(() => import("./SidebarSortablePlaylists"));
 const CreatePlaylistModal = lazy(() => import("./CreatePlaylistModal"));
+const SidebarPlaylistMenu = lazy(() => import("./SidebarPlaylistMenu"));
 
 type SidebarPlaylistsProps = {
   status: PlaylistStatus | undefined;
@@ -53,6 +55,7 @@ function SidebarPlaylists({ status, iconsOnly, onTooltip }: SidebarPlaylistsProp
   const active = useLocation().pathname === "/library/playlists";
   const { order, isLoading, saveOrder } = usePlaylistOrder();
   const [creating, setCreating] = useState(false);
+  const [menu, setMenu] = useState<SidebarMenuTarget | null>(null);
   const entries =
     status && !isLoading
       ? applyCustomOrder(
@@ -129,10 +132,16 @@ function SidebarPlaylists({ status, iconsOnly, onTooltip }: SidebarPlaylistsProp
               iconsOnly={iconsOnly}
               onTooltip={onTooltip}
               onReorder={saveOrder}
+              onMenu={setMenu}
             />
           </Suspense>
         ) : null}
       </div>
+      {menu && status ? (
+        <Suspense fallback={null}>
+          <SidebarPlaylistMenu target={menu} status={status} />
+        </Suspense>
+      ) : null}
     </nav>
   );
 }

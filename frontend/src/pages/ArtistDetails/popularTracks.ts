@@ -3,11 +3,14 @@ import { normalizePreviewTrack, normalizeStreamQueueTrack } from "../../utils/au
 import type { ArtistPreviewTrack } from "./hooks/usePreviewPlayer.ts";
 import type { OwnedTrack } from "./hooks/useArtistDetails.ts";
 
-export type PopularQueueTrack = ReturnType<typeof normalizeStreamQueueTrack>;
+type PopularQueueTrack = ReturnType<typeof normalizeStreamQueueTrack>;
 
 export type ResolvedPopularTrack = {
   id: string;
-  track: ArtistPreviewTrack;
+  track: Pick<
+    ArtistPreviewTrack,
+    "title" | "album" | "albumMbid" | "trackMbid" | "duration_ms" | "artworkUrl"
+  >;
   owned: OwnedTrack | null;
   queueTrack: PopularQueueTrack | null;
   previewOnly: boolean;
@@ -43,7 +46,12 @@ const matchesArtistCredit = (
 };
 
 const isOwnedByArtist = (owned: OwnedTrack, artistMbid: string, artistName: string) => {
-  if (artistMbid && normalizeId(owned.artistMbid) === artistMbid) return true;
+  if (artistMbid && (owned.artistMbid || owned.artistMbids?.length)) {
+    return (
+      normalizeId(owned.artistMbid) === artistMbid ||
+      Boolean(owned.artistMbids?.some((id) => normalizeId(id) === artistMbid))
+    );
+  }
   return matchesArtistCredit(owned.artist, artistName);
 };
 
@@ -67,6 +75,43 @@ const pickPreferredOwned = (
   return candidates[0] ?? null;
 };
 
+export function artistFiles(files: readonly OwnedTrack[], mbid: string, name: string) {
+  const artistMbid = normalizeId(mbid);
+  return files.filter((file) => isOwnedByArtist(file, artistMbid, name));
+}
+
+function libraryQueueTrack(file: OwnedTrack, cover?: string | null) {
+  return normalizeStreamQueueTrack({
+    ...file,
+    id: `library:${file.libraryAlbumId}:${file.libraryTrackId}`,
+    artworkUrl: file.artworkUrl || cover,
+  });
+}
+
+export function ownedSong(owned: OwnedTrack): ResolvedPopularTrack {
+  const queueTrack = libraryQueueTrack(owned);
+  return {
+    id: String(queueTrack.id),
+    owned,
+    queueTrack,
+    previewOnly: false,
+    track: { ...owned, duration_ms: owned.durationMs },
+  };
+}
+
+export function artistPlayback(
+  resolved: readonly ResolvedPopularTrack[],
+  files: readonly OwnedTrack[],
+) {
+  const previews = resolved.flatMap(({ queueTrack }) =>
+    queueTrack?.isPreview ? [queueTrack] : [],
+  );
+  return {
+    playAll: files.length ? files.map((file) => libraryQueueTrack(file)) : previews,
+    previews,
+  };
+}
+
 function buildPopularQueueTrack(
   id: string,
   track: ArtistPreviewTrack,
@@ -76,13 +121,7 @@ function buildPopularQueueTrack(
   mbid: string | undefined,
 ) {
   if (libraryPending) return null;
-  if (owned) {
-    return normalizeStreamQueueTrack({
-      ...owned,
-      id: `${id}:library:${owned.libraryAlbumId}:${owned.libraryTrackId}`,
-      artworkUrl: owned.artworkUrl || track.artworkUrl,
-    });
-  }
+  if (owned) return libraryQueueTrack(owned, track.artworkUrl);
   if (track.preview_url) {
     return normalizePreviewTrack(track, artistName, { id: `${id}:preview`, artistMbid: mbid });
   }

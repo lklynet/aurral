@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "vite-plus/test";
@@ -125,4 +125,29 @@ test("problems group repeats of one failure with counts and the latest example",
 
   const recent = await readLogProblems(dir, { since: Date.now() - 30 * 60 * 1000 });
   assert.equal(recent.find((problem) => problem.fp === "fp-lidarr")?.count, 1);
+});
+
+test("written JSONL lines always start with id, ts, and level for the fast-skip reader", () => {
+  const dir = tempDir();
+  const reordered = {
+    msg: "reordered",
+    cat: "test",
+    proc: "main",
+    fp: "fp-order",
+    level: "warn",
+    ts: "2026-01-01T00:00:00.000Z",
+  } satisfies LogEntry;
+  const oversized = {
+    ...reordered,
+    msg: "oversized",
+    data: { blob: "x".repeat(20_000) },
+  } satisfies LogEntry;
+  writeAll(dir, [reordered, oversized]);
+
+  const lines = readFileSync(join(dir, "aurral.log"), "utf8").trim().split("\n");
+  assert.equal(lines.length, 2);
+  for (const line of lines) {
+    assert.match(line, /^\{"id":\d+,"ts":"[^"]+","level":"(debug|info|warn|error)"/);
+  }
+  assert.match(lines[1] ?? "", /"\[omitted: too large\]"/);
 });

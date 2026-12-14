@@ -5,7 +5,7 @@ import {
   dropLibrarySearchTriggers,
   populateLibrarySearchDocuments,
 } from "../config/library-search-index.ts";
-import { parseSearchQuery, searchDocument, searchKey } from "./searchText.ts";
+import { parseSearchQuery, searchDocument, searchKey } from "../../lib/searchText.ts";
 import type {
   LibraryAlbumsRow,
   LibraryAlbumTracksRow,

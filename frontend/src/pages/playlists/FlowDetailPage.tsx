@@ -202,7 +202,7 @@ function FlowTracksBody({
       refresh={refresh}
       staticPlaylists={staticPlaylists}
       fetchStatus={fetchStatus}
-      recordHistory={flow.recordHistory !== false}
+      playbackSource={buildFlowPlaybackSource(flow)}
     />
   );
 }

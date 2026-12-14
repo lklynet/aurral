@@ -4,7 +4,7 @@ import { isRecord } from "../../../lib/isRecord.ts";
 import { unknownList } from "../../../lib/unknownList.ts";
 import { serverScoped } from "./server.ts";
 
-export type DiscoverResponse = InferResponseType<typeof discoveryClient.$get, 200>;
+type DiscoverResponse = InferResponseType<typeof discoveryClient.$get, 200>;
 export type DiscoverArtist = DiscoverResponse["recommendations"][number];
 type DiscoverSeed = DiscoverResponse["basedOn"][number];
 type DiscoverUserId = number | string | null | undefined;
@@ -32,10 +32,6 @@ export const TAG_COLORS = [
   "#bc9d66",
 ];
 
-export const DISCOVER_NEARBY_MODE_KEY = "discoverNearbyMode";
-export const DISCOVER_NEARBY_ZIP_KEY = "discoverNearbyZip";
-export const DISCOVER_NEARBY_COUNTRY_KEY = "discoverNearbyCountry";
-
 const getDiscoveryCacheStorageKey = (userId: string | number) =>
   serverScoped(`discoverData:${userId}`);
 
@@ -53,42 +49,6 @@ const isDiscoverSeed = (entry: unknown): entry is DiscoverSeed =>
   isRecord(entry) &&
   (entry.name === undefined || typeof entry.name === "string") &&
   (entry.id == null || typeof entry.id === "string");
-
-export type NearbyLocationMode = "ip" | "zip";
-
-export const readStoredNearbyLocation = (): {
-  mode: NearbyLocationMode;
-  zip: string;
-  country: string;
-} => {
-  try {
-    const storedMode = localStorage.getItem(DISCOVER_NEARBY_MODE_KEY);
-    const storedZip = localStorage.getItem(DISCOVER_NEARBY_ZIP_KEY) || "";
-    const storedCountry = localStorage.getItem(DISCOVER_NEARBY_COUNTRY_KEY) || "";
-    const mode = storedMode === "zip" || storedMode === "ip" ? storedMode : "ip";
-    return { mode, zip: storedZip, country: storedCountry };
-  } catch {
-    return { mode: "ip", zip: "", country: "" };
-  }
-};
-
-export const writeStoredNearbyLocation = ({
-  mode,
-  zip,
-  country,
-}: { mode?: string; zip?: string; country?: string } = {}) => {
-  try {
-    if (mode === "zip" || mode === "ip") {
-      localStorage.setItem(DISCOVER_NEARBY_MODE_KEY, mode);
-    }
-    if (typeof zip === "string") {
-      localStorage.setItem(DISCOVER_NEARBY_ZIP_KEY, zip);
-    }
-    if (typeof country === "string") {
-      localStorage.setItem(DISCOVER_NEARBY_COUNTRY_KEY, country);
-    }
-  } catch {}
-};
 
 export const normalizeDiscoveryData = (value: unknown) => {
   if (!isRecord(value)) return null;

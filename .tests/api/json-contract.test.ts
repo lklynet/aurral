@@ -316,6 +316,7 @@ test("sign-in, bootstrap, and identity preserve their public response fields", a
     role: "string",
     permissions: "object",
   });
+  assert.deepEqual(identity.user.permissions, userOps.getDefaultPermissions());
   fields(
     await call("/api/auth/login", {
       method: "POST",

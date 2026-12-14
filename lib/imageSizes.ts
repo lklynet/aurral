@@ -1,6 +1,6 @@
 export type ImageSize = { url: string; width: number };
 
-export const RESIZED_IMAGE_WIDTHS = [128, 256, 512] as const;
+const RESIZED_IMAGE_WIDTHS = [128, 256, 512] as const;
 
 export const resizedImageWidth = (requested: number) =>
   requested > 0 ? (RESIZED_IMAGE_WIDTHS.find((width) => width >= requested) ?? null) : null;

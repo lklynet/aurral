@@ -1,4 +1,4 @@
-export type LibraryDownloadsChanged = { type: "library_downloads_changed" };
+type LibraryDownloadsChanged = { type: "library_downloads_changed" };
 
 type Broadcast = (channel: "library", data: LibraryDownloadsChanged) => void;
 

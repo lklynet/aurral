@@ -21,7 +21,7 @@ export const CONNECT_CLIENT_IP_HEADER = "x-aurral-connect-client-ip";
 
 const FIFTEEN_MINUTES = 15 * 60 * 1000;
 
-export function createConnectApp() {
+function createConnectApp() {
   const signInLimit = rateLimit({
     windowMs: FIFTEEN_MINUTES,
     limit: 10,

@@ -75,7 +75,7 @@ export function wrappedCovers(summary: WrappedRecap, count = 4) {
     .slice(0, count);
 }
 
-export async function loadWrappedImage(url: string) {
+async function loadWrappedImage(url: string) {
   const image = new Image();
   image.crossOrigin = "anonymous";
   image.src = wrappedImageUrl(url);

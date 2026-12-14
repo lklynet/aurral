@@ -2,8 +2,8 @@ import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 
 import {
-  normalizeActivityView,
-  buildActivityPath,
+  activitySearch,
+  legacyActivityView,
 } from "../../frontend/src/navigation/activityNavConfig.ts";
 import {
   buildActivityPage,
@@ -15,16 +15,14 @@ import {
 } from "../../lib/activity.ts";
 import { activityRequest } from "./fixtures.ts";
 
-test("normalizeActivityView falls back to queue", () => {
-  assert.equal(normalizeActivityView(undefined), "queue");
-  assert.equal(normalizeActivityView("bogus"), "queue");
-  assert.equal(normalizeActivityView("review"), "queue");
-  assert.equal(normalizeActivityView("missing"), "missing");
-});
-
-test("buildActivityPath normalizes invalid views", () => {
-  assert.equal(buildActivityPath("history"), "/activity/history");
-  assert.equal(buildActivityPath("nope"), "/activity/queue");
+test("old Activity links open the corresponding panel without dropping the underlying page filters", () => {
+  assert.equal(legacyActivityView("/activity/history", ""), "recent");
+  assert.equal(legacyActivityView("/activity/missing", "?tab=cutoff"), "upgrades");
+  assert.equal(legacyActivityView("/activity/queue", "?status=review"), "review");
+  assert.equal(
+    activitySearch(activitySearch("?page=3&tab=albums", "overview"), null),
+    "page=3&tab=albums",
+  );
 });
 
 test("blocked items with inQueue appear in the combined queue", () => {

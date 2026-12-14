@@ -32,6 +32,7 @@ import { queryClient, queryKeys } from "./queryClient";
 import { DiscoverRecentProvider } from "./contexts/DiscoverRecentProvider";
 import { AudioQueueProvider } from "./contexts/AudioQueueProvider";
 import { LoungeProvider } from "./contexts/LoungeContext";
+import { DownloadPlaybackProvider } from "./contexts/DownloadPlayback";
 import { ShareProvider } from "./contexts/ShareContext";
 import { AlertTriangle, XCircle } from "./components/icons";
 import { DotLoader } from "./components/DotLoader";
@@ -45,7 +46,7 @@ import {
   usePluginActionPrompt,
   usePluginActionResults,
 } from "./hooks/usePluginActions.ts";
-import { buildActivityPath, DEFAULT_ACTIVITY_VIEW } from "./navigation/activityNavConfig";
+import { legacyActivityView } from "./navigation/activityNavConfig";
 import { routeModules, type TrackedModule } from "./navigation/routeModules.ts";
 import { LegacyRecommendationsRedirect } from "./navigation/discoverRoute";
 import { LegacyAlbumRedirect } from "./navigation/albumRoute.tsx";
@@ -67,7 +68,8 @@ function eagerLazy<Props extends object>(
 }
 
 function ActivityRootRedirect() {
-  return <Navigate to={buildActivityPath(DEFAULT_ACTIVITY_VIEW)} replace />;
+  const { pathname, search } = useLocation();
+  return <Navigate to={"/?activity=" + legacyActivityView(pathname, search)} replace />;
 }
 
 const Login = lazy(() => import("./pages/Login"));
@@ -81,6 +83,14 @@ const FavoritesPage = eagerLazy(routeModules.favorites);
 function LegacyFavoritesRedirect() {
   const { search, hash } = useLocation();
   return <Navigate replace to={{ pathname: "/favorites", search, hash }} />;
+}
+function LegacyAlbumArtistsRedirect() {
+  const { search, hash } = useLocation();
+  const params = new URLSearchParams(search);
+  params.set("albumArtists", "1");
+  return (
+    <Navigate replace to={{ pathname: "/library/artists", search: params.toString(), hash }} />
+  );
 }
 const LibraryPage = eagerLazy(routeModules.library);
 const WrappedPage = eagerLazy(routeModules.wrapped);
@@ -99,7 +109,7 @@ const ArtistDetailsPage = eagerLazy(routeModules.artist);
 const ArtistReleaseListPage = eagerLazy(routeModules.artistReleases);
 const AlbumPage = eagerLazy(routeModules.album);
 const LabelPage = eagerLazy(routeModules.label);
-const ActivityPage = eagerLazy(routeModules.activity);
+
 const PlaylistsPage = eagerLazy(routeModules.playlists);
 const PlaylistDetailPage = eagerLazy(routeModules.playlist);
 const FlowsPage = eagerLazy(routeModules.flows);
@@ -196,7 +206,7 @@ function AppContent() {
   const wasLibrarySocketConnectedRef = useRef(librarySocketConnected);
   useEffect(() => {
     if (!wasLibrarySocketConnectedRef.current && librarySocketConnected) {
-      refetchActiveDownloads();
+      refetchActiveDownloads(true);
     }
     wasLibrarySocketConnectedRef.current = librarySocketConnected;
   }, [librarySocketConnected]);
@@ -464,9 +474,10 @@ const appRoutes = createRoutesFromElements(
         />
         <Route path="/album/:ref" element={<AlbumPage />} />
         <Route path="/library/album/:ref" element={<LegacyAlbumRedirect />} />
-        <Route path="/library/artist/:artistId" element={<LibraryPage />} />
+        <Route path="/library/artist/:artistId" element={<ArtistDetailsPage />} />
         <Route path="/favorites" element={<FavoritesPage />} />
         <Route path="/library/favorites" element={<LegacyFavoritesRedirect />} />
+        <Route path="/library/album-artists" element={<LegacyAlbumArtistsRedirect />} />
         <Route path="/library/:section?" element={<LibraryPage />} />
         <Route
           path="/flows"
@@ -493,7 +504,7 @@ const appRoutes = createRoutesFromElements(
           }
         />
         <Route path="/activity" element={<ActivityRootRedirect />} />
-        <Route path="/activity/:view" element={<ActivityPage />} />
+        <Route path="/activity/:view" element={<ActivityRootRedirect />} />
         <Route path="/artist/:mbid/albums" element={<ArtistReleaseListPage mode="releases" />} />
         <Route path="/artist/:mbid/release/:ref" element={<LegacyAlbumRedirect />} />
         <Route
@@ -537,10 +548,12 @@ function App() {
         <AuthProvider>
           <AudioQueueProvider>
             <LoungeProvider>
-              <ShareProvider>
-                <RouterProvider router={appRouter} />
-                <DeferredAppChrome />
-              </ShareProvider>
+              <DownloadPlaybackProvider>
+                <ShareProvider>
+                  <RouterProvider router={appRouter} />
+                  <DeferredAppChrome />
+                </ShareProvider>
+              </DownloadPlaybackProvider>
             </LoungeProvider>
           </AudioQueueProvider>
         </AuthProvider>

@@ -2,6 +2,7 @@ import { test } from "vite-plus/test";
 import { RuleTester } from "vite-plus/lint/plugins-dev";
 
 import {
+  noBackdropBlurStyle,
   noHardCodedStyleColor,
   noUndefinedStyleToken,
 } from "../../frontend/lint-rules/ui-style-rules.js";
@@ -109,6 +110,29 @@ test("Aurral JSX style token rule reports unknown references and allows runtime 
               data: { token: "--aurral-acccent", suggestion: "--aurral-accent" },
             },
           ],
+        },
+      ],
+    },
+  );
+});
+
+test("Aurral JSX backdrop-blur rule rejects blur in inline styles", () => {
+  tester.run(
+    "aurral/no-backdrop-blur-style",
+    noBackdropBlurStyle as Parameters<typeof tester.run>[1],
+    {
+      valid: [
+        { code: 'const view = <div style={{ backdropFilter: "none" }} />;' },
+        { code: 'const view = <div style={{ filter: "var(--aurral-shadow-popover)" }} />;' },
+      ],
+      invalid: [
+        {
+          code: 'const view = <div style={{ backdropFilter: "blur(8px)" }} />;',
+          errors: [{ messageId: "backdropBlur" }],
+        },
+        {
+          code: 'const view = <div style={{ WebkitBackdropFilter: "blur(4px)" }} />;',
+          errors: [{ messageId: "backdropBlur" }],
         },
       ],
     },

@@ -14,6 +14,7 @@ import type {
 import type { computeLibraryGenreStats } from "../../config/library-search-index.ts";
 import {
   getManagementMap,
+  getManagementMaps,
   invalidateLibraryManagementCache,
   onLibraryManagementChange,
 } from "../libraryManagementStore.ts";
@@ -45,8 +46,8 @@ export interface TrackFileQuality {
   [key: string]: unknown;
 }
 
-const QUALITY_STRING_KEYS = new Set(["format", "audioFormat"]);
-const QUALITY_NUMBER_KEYS = new Set(["bitrate", "sampleRate", "bitsPerSample"]);
+const QUALITY_STRING_KEYS = ["format", "audioFormat"] as const;
+const QUALITY_NUMBER_KEYS = ["bitrate", "sampleRate", "bitsPerSample"] as const;
 
 function normalizeNestedQuality(nested: unknown) {
   if (nested === null) return null;
@@ -61,13 +62,11 @@ function parseTrackFileQuality(text: string | null | undefined): TrackFileQualit
   if (!text) return null;
   const raw = dbHelpers.parseJSON(text);
   if (!isRecord(raw)) return null;
-  for (const key of Object.keys(raw)) {
-    const value = raw[key];
-    if (QUALITY_STRING_KEYS.has(key) && value !== null && typeof value !== "string") {
-      raw[key] = undefined;
-    } else if (QUALITY_NUMBER_KEYS.has(key) && value !== null && typeof value !== "number") {
-      raw[key] = undefined;
-    }
+  for (const key of QUALITY_STRING_KEYS) {
+    if (key in raw && raw[key] !== null && typeof raw[key] !== "string") raw[key] = undefined;
+  }
+  for (const key of QUALITY_NUMBER_KEYS) {
+    if (key in raw && raw[key] !== null && typeof raw[key] !== "number") raw[key] = undefined;
   }
   if ("quality" in raw) raw.quality = normalizeNestedQuality(raw.quality);
   return raw;
@@ -221,9 +220,13 @@ export const metadataByIds = (
   );
 
 export const creditsByAlbumIds = (ids: Iterable<number>) => {
+  const idList = [...ids];
   const credits = new Map<number, string[]>();
-  for (const { album_id, artist_mbid } of albumCreditsStmt.all(JSON.stringify([...ids]))) {
-    credits.set(album_id, [...(credits.get(album_id) ?? []), artist_mbid]);
+  if (!idList.length) return credits;
+  for (const { album_id, artist_mbid } of albumCreditsStmt.all(JSON.stringify(idList))) {
+    const list = credits.get(album_id);
+    if (list) list.push(artist_mbid);
+    else credits.set(album_id, [artist_mbid]);
   }
   return credits;
 };
@@ -633,9 +636,22 @@ function linkTrackArtistsAndSortFiles(
   for (const track of tracks.values()) {
     const resolvedArtistId = track.artistMbid ? artistIdByMbid.get(track.artistMbid) : undefined;
     if (resolvedArtistId !== undefined) track.libraryArtistId = resolvedArtistId;
-    track.files.sort((left, right) =>
-      String(left.path || "").localeCompare(String(right.path || "")),
-    );
+    if (track.files.length > 1) {
+      track.files.sort((left, right) =>
+        String(left.path || "").localeCompare(String(right.path || "")),
+      );
+    }
+  }
+}
+
+function finalizeEntitySources(
+  groups: readonly Map<number, { sources: string[]; source?: string | null }>[],
+) {
+  for (const entities of groups) {
+    for (const entity of entities.values()) {
+      if (entity.sources.length > 1) entity.sources.sort();
+      entity.source = entity.sources.length === 1 ? (entity.sources[0] ?? null) : null;
+    }
   }
 }
 
@@ -645,13 +661,17 @@ function hydrateLibraryMetadataAndLinks(
   tracks: Map<number, LibraryTrack>,
   albumManagement: ManagementMap,
 ) {
-  const artistMetadata = metadataByIds(artistMetadataStmt, artists.keys());
+  const artistMetadata = artists.size
+    ? metadataByIds(artistMetadataStmt, artists.keys())
+    : new Map<number, LibraryMetadata | null>();
   const artistIdByMbid = new Map<string, number>();
   for (const artist of artists.values()) {
     Object.assign(artist, metadataFields(artistMetadata.get(artist.id) ?? null));
     if (artist.mbid) artistIdByMbid.set(artist.mbid, artist.id);
   }
-  const albumMetadata = metadataByIds(albumMetadataStmt, albums.keys());
+  const albumMetadata = albums.size
+    ? metadataByIds(albumMetadataStmt, albums.keys())
+    : new Map<number, LibraryMetadata | null>();
   const albumCredits = creditsByAlbumIds(albums.keys());
   for (const album of albums.values()) {
     const metadata = albumMetadata.get(album.id) ?? null;
@@ -660,18 +680,15 @@ function hydrateLibraryMetadataAndLinks(
     const credits = albumCredits.get(album.id);
     if (credits) album.creditedArtistMbids = credits;
   }
-  for (const entities of [artists, albums, tracks]) {
-    for (const entity of entities.values()) {
-      entity.sources.sort();
-      entity.source = entity.sources.length === 1 ? (entity.sources[0] ?? null) : null;
-    }
-  }
+  finalizeEntitySources([artists, albums, tracks]);
   linkTrackArtistsAndSortFiles(tracks, artistIdByMbid);
 }
 
-export function buildLibraryFromRows(rows: Iterable<LibraryCanonicalRow>) {
-  const artistManagement = getManagementMap("artist");
-  const albumManagement = getManagementMap("album");
+export function buildLibraryFromRows(
+  rows: Iterable<LibraryCanonicalRow>,
+  management?: ReturnType<typeof getManagementMaps>,
+) {
+  const { artist: artistManagement, album: albumManagement } = management ?? getManagementMaps();
   const artists = new Map<number, LibraryRowArtist>();
   const albums = new Map<number, LibraryAlbum>();
   const tracks = new Map<number, LibraryTrack>();

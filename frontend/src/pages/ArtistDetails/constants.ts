@@ -1,5 +1,5 @@
-export const primaryReleaseTypes = ["Album", "EP", "Single"];
-export const secondaryReleaseTypes = [
+const primaryReleaseTypes = ["Album", "EP", "Single"];
+const secondaryReleaseTypes = [
   "Live",
   "Remix",
   "Compilation",

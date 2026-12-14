@@ -1,3 +1,4 @@
+import "../helpers/unpacedMetadata.ts";
 import * as v from "valibot";
 import { test, beforeEach, afterAll, afterEach, vi, type TestContext } from "vite-plus/test";
 import assert from "node:assert/strict";
@@ -5,7 +6,11 @@ import { testUser } from "../helpers/userFixtures.ts";
 import { jazzPool, poolIndex, sixties, version } from "../helpers/playlistPools.ts";
 import { creditKey } from "../../lib/publicPlaylist.ts";
 import { artistProbeKeys } from "../../lib/artistMatch.ts";
-import { withCommunityPicks } from "../../lib/browsePlaylists.ts";
+import {
+  browsePlaylistSource,
+  playlistHighlights,
+  withCommunityPicks,
+} from "../../lib/browsePlaylists.ts";
 import { localDownloadWorker } from "../download/fixtures.ts";
 
 import {
@@ -13,15 +18,6 @@ import {
   cleanupIsolatedState,
   resetDatabase,
 } from "../helpers/backendTestHarness.ts";
-
-vi.mock("../../backend/services/apiClients/rateLimiter.ts", async (importOriginal) => {
-  const { default: createRateLimiter } =
-    await importOriginal<typeof import("../../backend/services/apiClients/rateLimiter.ts")>();
-  return {
-    default: (_minTime: number, options: Parameters<typeof createRateLimiter>[1]) =>
-      createRateLimiter(0, options),
-  };
-});
 
 const [
   isolatedState,
@@ -252,6 +248,14 @@ test("native browsing, covers, opening and saving share one index and one publis
   ]);
   blockTag(7, "Jazz");
   assert.equal(await getExplorePage(7, "genre-jazz"), null);
+  const decades = await getExplorePage(7, "decades");
+  assert.deepEqual(
+    decades?.sections
+      .find((row) => row.id === "decade-60s")
+      ?.playlists.map((p) => p.id)
+      .sort(),
+    ["1960s-bebop", "1960s-rock"],
+  );
   const skipped = await syncStaticPlaylistImport({
     playlistId: added.playlistId,
     user: OWNER,
@@ -260,6 +264,18 @@ test("native browsing, covers, opening and saving share one index and one publis
   assert.equal(skipped.reason, "source-empty");
   assert.equal(flowPlaylistConfig.getStaticPlaylist(added.playlistId)?.tracks.length, 30);
   assert.deepEqual(requests, ["/v1/playlists", `/v1/playlists/1960s-jazz/0?v=${version}`]);
+});
+
+test("Playlist picks sample each section before filling from other recommendations", () => {
+  const fresh = { id: "fresh" };
+  const cuts = { id: "cuts" };
+  const other = { id: "other" };
+  const rows = [{ playlists: [fresh, { id: "second" }, other] }, { playlists: [cuts] }];
+  const picks = playlistHighlights(rows, [fresh, other, { id: "new" }]);
+  assert.deepEqual(
+    picks.map((p) => p.id),
+    ["fresh", "cuts", "second", "new"],
+  );
 });
 
 test("artist pages use current credits without opening every playlist or guessing from tags", async (t) => {
@@ -354,6 +370,13 @@ test("Discover promotes timely picks while archived years and themed lists stay 
   assert.ok(!featured.includes("season-summer-jazz"));
   assert.ok(!featured.includes("best-2002"));
   assert.equal(new Set(featured).size, featured.length);
+  const decades = await getExplorePage(7, "decades");
+  assert.deepEqual(
+    decades?.sections
+      .filter((row) => row.playlists.some((p) => p.id === "best-2002"))
+      .map((row) => row.id),
+    ["decade-2000s"],
+  );
   const archive = await getExplorePage(7, "decade-2000s", "years");
   assert.equal(archive?.sections[0]?.playlists[0]?.id, "best-2002");
   const home = (await getCatalogShelf(7, "featured")).forYou.map(({ id }) => id);
@@ -612,6 +635,17 @@ test("adding a Deezer playlist creates one synced library playlist with its trac
   assert.equal(playlist.importSource?.provider, "deezer-playlist");
   assert.equal(playlist.importSource?.externalId, "1306931615");
   assert.equal(playlist.importSource?.syncEnabled, true);
+  const source = { provider: "deezer", id: "1306931615" };
+  assert.deepEqual(browsePlaylistSource(playlist.importSource), source);
+  assert.equal(browsePlaylistSource({ ...playlist.importSource, syncEnabled: false }), null);
+  assert.deepEqual(
+    browsePlaylistSource({
+      provider: "plugin:deezer",
+      externalId: "https://www.deezer.com/playlist/1306931615",
+      syncEnabled: true,
+    }),
+    source,
+  );
   assert.equal(playlist.importSource?.keepRemovedTracks, true);
   assert.equal(playlist.importSource?.artworkUrl, "https://cdn-images.dzcdn.net/rock.jpg");
 

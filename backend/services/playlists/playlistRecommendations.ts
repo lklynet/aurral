@@ -8,7 +8,7 @@ import { deezerGetArtistTopTrackList, normalizeTitle } from "../apiClients/index
 import createCache from "../apiClients/simpleCache.ts";
 import { cachedArtistGuess } from "../artistMatch.ts";
 import { getBlockedTagKeys, hasBlockedTag } from "../discovery/blockedTags.ts";
-import type { CatalogTrack } from "../discovery/discoveryPlaylists.ts";
+import { artistCatalogTracks, type CatalogTrack } from "../discovery/discoveryPlaylists.ts";
 import { getBlockedArtistKeys } from "../discovery/feedback.ts";
 import { interleaveLists, mapWithConcurrency } from "../discovery/helpers.ts";
 import { getUserDiscovery } from "../discovery/userDiscovery.ts";
@@ -18,7 +18,6 @@ import { getTopPlayedArtists } from "../playEventService.ts";
 import { getLinkedDeezerArtistId } from "../providers/metadataMappers.ts";
 import { getArtistByMbid, isMetadataNotFoundError } from "../providers/metadataProvider.ts";
 import { withOwnedTracks } from "../queueTracks.ts";
-import { releaseGroupCoverImageUrl } from "../releaseGroupCoverService.ts";
 import type { PlaylistTrack } from "./playlistTracks.ts";
 
 const CACHE_TTL_SECONDS = 10 * 60;
@@ -256,31 +255,7 @@ async function fetchCandidateTopTracks(
       if (hasBlockedTag(metadata.genres, blockedTags)) return [];
       deezerArtistId = getLinkedDeezerArtistId(metadata.links);
       if (metadata.topTracks.length > 0) {
-        const albumsById = new Map(metadata.albums.map((album) => [album.id, album]));
-        const artistName = metadata.name || artist.name;
-        return metadata.topTracks
-          .slice(0, TOP_TRACKS_PER_ARTIST)
-          .flatMap((track): CatalogTrack[] => {
-            const trackName = track.title.trim();
-            if (!trackName) return [];
-            const album = track.albumId ? albumsById.get(track.albumId) : undefined;
-            return [
-              {
-                artistName,
-                trackName,
-                albumName: album?.title || null,
-                durationMs: track.durationMs ?? null,
-                preview_url: deezerPreviewSearchPath(artistName, trackName, track.durationMs),
-                artworkUrl:
-                  buildImageProxyUrl(album?.cover) ||
-                  (track.albumId ? releaseGroupCoverImageUrl(track.albumId) : null),
-                deezerAlbumId: null,
-                artistMbid: metadata.id,
-                albumMbid: track.albumId || null,
-                trackMbid: track.recordingId || null,
-              },
-            ];
-          });
+        return artistCatalogTracks(metadata, TOP_TRACKS_PER_ARTIST, artist.name);
       }
     }
   }

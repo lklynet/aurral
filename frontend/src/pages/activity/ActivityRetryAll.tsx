@@ -35,14 +35,10 @@ export default function ActivityRetryAll({
   });
 
   return (
-    <div className="activity-toolbar__group activity-toolbar__group--end">
-      <button
-        type="button"
-        className="btn btn-secondary activity-toolbar__action"
-        onClick={() => setConfirming(true)}
-      >
+    <>
+      <button type="button" className="activity-option" onClick={() => setConfirming(true)}>
         <RotateCcw aria-hidden="true" />
-        <span>Retry all</span>
+        <span>Retry cancelled downloads</span>
       </button>
       <ConfirmModal
         open={confirming}
@@ -56,6 +52,6 @@ export default function ActivityRetryAll({
         onCancel={() => setConfirming(false)}
         onConfirm={() => retryAll.mutate()}
       />
-    </div>
+    </>
   );
 }

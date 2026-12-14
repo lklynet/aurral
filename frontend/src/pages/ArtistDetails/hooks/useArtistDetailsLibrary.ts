@@ -18,8 +18,6 @@ import { getApiErrorMessage, getApiErrorText } from "../../../utils/api/errors.t
 type ArtistDetailsData = ReturnType<typeof useArtistDetails>;
 export type ArtistDetailsLibrary = ReturnType<typeof useArtistDetailsLibrary>;
 type ToastFn = ReturnType<typeof useToast>["showSuccess"];
-export type LibraryAlbumId = string | number;
-export type LibraryAlbum = ArtistDetailsData["libraryAlbums"][number];
 
 type ArtistDetailsLibraryOptions = Pick<
   ArtistDetailsData,
@@ -75,8 +73,7 @@ export function useArtistDetailsLibrary({
   });
 
   const reloadLibraryState = async () => {
-    const mbid = artist?.id || libraryArtist?.mbid;
-    if (mbid) await invalidateLibraryQueries(mbid);
+    await invalidateLibraryQueries(artist?.id ?? libraryArtist?.mbid);
   };
 
   const handleRequestAlbum = async (albumId: string, title: string) => {
@@ -190,6 +187,7 @@ export function useArtistDetailsLibrary({
         status: "available",
         label: "Complete",
         libraryId: album.libraryId,
+        coverUrl: owned?.coverUrl,
         partial: album.statistics.percentOfTracks < 100,
         trackCount: album.statistics.trackCount,
         trackFileCount: album.statistics.trackFileCount,
@@ -201,6 +199,7 @@ export function useArtistDetailsLibrary({
         label: "Complete",
         partial: owned.partial,
         libraryId: owned.libraryId,
+        coverUrl: owned.coverUrl,
       };
     if (!album) return null;
     if (isAwaitingRelease({ ...album, trackFileCount: album.statistics.trackFileCount })) {

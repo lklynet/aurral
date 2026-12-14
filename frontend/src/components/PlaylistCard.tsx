@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { browsePlaylistSource } from "../../../lib/browsePlaylists.ts";
+import { useCatalogFavorite, type CatalogFavorite } from "../hooks/useCatalogFavorites";
+import type { ComponentProps, ReactNode } from "react";
 import { useShareMenuItem } from "../hooks/useShareAction";
 import { usePlaylistPluginActions } from "../hooks/usePluginActions";
 import type { CatalogPlayback } from "../hooks/useCatalogPlayback";
@@ -64,15 +66,93 @@ export function PlaylistCard({
       badge={badge}
       playback={playback}
       favorite={favorite}
-      menu={{
-        items: groupMenuItems(playback?.items ?? [], [
-          sync,
-          { id: "open", label: flow ? "Open flow" : "Open playlist", icon: ListMusic, ...link },
-          ...items,
-        ]),
-      }}
+      menu={{ items: playlistMenuItems({ link, playback, sync, flow, items }) }}
     />
   );
+}
+
+export function playlistMenuItems({
+  link,
+  playback,
+  sync,
+  flow,
+  items = [],
+}: Pick<ComponentProps<typeof PlaylistCard>, "link" | "playback" | "sync" | "flow" | "items">) {
+  return groupMenuItems(playback?.items ?? [], [
+    sync,
+    { id: "open", label: flow ? "Open flow" : "Open playlist", icon: ListMusic, ...link },
+    ...items,
+  ]);
+}
+
+type LibraryPlaylist = Pick<StaticPlaylist, "id" | "name"> &
+  Partial<Pick<StaticPlaylist, "importSource" | "recordHistory" | "trackCount">>;
+
+export function useLibraryPlaylistItems({ id, name }: LibraryPlaylist) {
+  const plugins = usePlaylistPluginActions(id);
+  const share = useShareMenuItem();
+  return [share({ kind: "playlist", playlistId: id, title: name }, name), ...plugins];
+}
+
+export function libraryPlaylistMenu({
+  playlist,
+  stats,
+  playbackFor,
+}: {
+  playlist: LibraryPlaylist;
+  stats?: PlaylistStatus["staticPlaylistStats"][string];
+  playbackFor: CatalogPlayback;
+}) {
+  const { id, name, recordHistory, trackCount } = playlist;
+  const source = browsePlaylistSource(playlist.importSource);
+  const previewOnly = Boolean(
+    source && stats && !stats.done && stats.pending + stats.downloading + stats.failed > 0,
+  );
+  return {
+    name,
+    link: { to: playlistPath(id) },
+    playback:
+      stats?.done || previewOnly
+        ? playbackFor({
+            kind: "library-playlist",
+            id,
+            name,
+            recordHistory,
+            previewOnly,
+            catalog: source,
+          })
+        : null,
+    favoriteItem: source ? ({ kind: "playlist", ...source, name, trackCount } as const) : null,
+  };
+}
+
+export function flowMenu({
+  flow,
+  stats,
+  playbackFor,
+}: {
+  flow: Pick<Flow, "id" | "name"> & Partial<Pick<Flow, "recordHistory">>;
+  stats?: PlaylistStatus["flowStats"][string];
+  playbackFor: CatalogPlayback;
+}) {
+  const { id, name, recordHistory } = flow;
+  const counts = stats && flowPlaybackCounts(stats);
+  const playable = counts && (counts.full > 0 || counts.previews > 0) ? counts : null;
+  return {
+    name,
+    link: { to: flowPath(id) },
+    counts: playable,
+    playback: playable
+      ? playbackFor({
+          kind: "library-playlist",
+          id,
+          name,
+          recordHistory,
+          flow: true,
+          previewOnly: !playable.full,
+        })
+      : null,
+  };
 }
 
 function SyncedBadge({ importSource }: { importSource: StaticPlaylist["importSource"] }) {
@@ -89,36 +169,43 @@ function SyncedBadge({ importSource }: { importSource: StaticPlaylist["importSou
   );
 }
 
+function SyncedPlaylistCard({
+  item,
+  ...props
+}: ComponentProps<typeof PlaylistCard> & { item: Extract<CatalogFavorite, { kind: "playlist" }> }) {
+  const favorite = useCatalogFavorite(item);
+  return <PlaylistCard {...props} favorite={favorite} />;
+}
+
 export function LibraryPlaylistCard({
   playlist,
   artworkUrl,
   detail,
   playbackFor,
-  playable,
+  stats,
+  row,
 }: {
-  playlist: Pick<StaticPlaylist, "id" | "name"> &
-    Partial<Pick<StaticPlaylist, "importSource" | "recordHistory">>;
+  playlist: LibraryPlaylist;
   artworkUrl?: string | null;
   detail: ReactNode;
   playbackFor: CatalogPlayback;
-  playable: boolean;
+  stats?: PlaylistStatus["staticPlaylistStats"][string];
+  row?: boolean;
 }) {
-  const { id, name, recordHistory } = playlist;
-  const plugins = usePlaylistPluginActions(id);
-  const share = useShareMenuItem();
-  const items = [share({ kind: "playlist", playlistId: id, title: name }, name), ...plugins];
-  return (
-    <PlaylistCard
-      name={name}
-      link={{ to: playlistPath(id) }}
-      artworkUrl={artworkUrl}
-      detail={detail}
-      badge={playlist.importSource && <SyncedBadge importSource={playlist.importSource} />}
-      playback={
-        playable ? playbackFor({ kind: "library-playlist", id, name, recordHistory }) : null
-      }
-      items={items}
-    />
+  const items = useLibraryPlaylistItems(playlist);
+  const { favoriteItem, ...menu } = libraryPlaylistMenu({ playlist, stats, playbackFor });
+  const props = {
+    ...menu,
+    artworkUrl,
+    detail,
+    row,
+    badge: playlist.importSource && <SyncedBadge importSource={playlist.importSource} />,
+    items,
+  };
+  return favoriteItem ? (
+    <SyncedPlaylistCard {...props} item={favoriteItem} />
+  ) : (
+    <PlaylistCard {...props} />
   );
 }
 
@@ -128,18 +215,18 @@ export function FlowPlaylistCard({
   artworkUrl,
   playbackFor,
   context,
+  row,
 }: {
+  row?: boolean;
   flow: Pick<Flow, "id" | "name"> & Partial<Pick<Flow, "recordHistory">>;
   stats?: PlaylistStatus["flowStats"][string];
   context?: { recipe: string; status: ReactNode };
   artworkUrl?: string | null;
   playbackFor: CatalogPlayback;
 }) {
-  const { id, name, recordHistory } = flow;
-  const plugins = usePlaylistPluginActions(id);
-  const counts = stats && flowPlaybackCounts(stats);
-  const play = counts && (counts.full > 0 || counts.previews > 0);
-  const summary = play && playlistPlaybackDetail(counts, true);
+  const plugins = usePlaylistPluginActions(flow.id);
+  const { counts, ...menu } = flowMenu({ flow, stats, playbackFor });
+  const summary = counts && playlistPlaybackDetail(counts, true);
   const detail = context ? (
     <span className="flows-list__detail">
       {summary && <span className="flows-list__summary">{summary}</span>}
@@ -151,24 +238,11 @@ export function FlowPlaylistCard({
   );
   return (
     <PlaylistCard
+      {...menu}
       flow
-      row={Boolean(context)}
-      name={name}
-      link={{ to: flowPath(id) }}
+      row={row || Boolean(context)}
       artworkUrl={artworkUrl}
       detail={detail}
-      playback={
-        play
-          ? playbackFor({
-              kind: "library-playlist",
-              id,
-              name,
-              recordHistory,
-              flow: true,
-              previewOnly: !counts.full,
-            })
-          : null
-      }
       items={plugins}
     />
   );

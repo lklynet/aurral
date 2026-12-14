@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { asAppError } from "../../lib/errors.ts";
 
-export const SERVER_OWNER_LOCK_FILE = "server-owner.sqlite";
+const SERVER_OWNER_LOCK_FILE = "server-owner.sqlite";
 
 export class ServerAlreadyRunningError extends Error {
   readonly dataDir: string;

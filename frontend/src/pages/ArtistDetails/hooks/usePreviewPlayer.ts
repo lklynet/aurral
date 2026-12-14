@@ -1,10 +1,11 @@
 import { useState, useEffect, useMemo } from "react";
+import { useTrackPlayback } from "../../../hooks/useTrackPlayback";
 import { useAudioQueue } from "../../../contexts/audioQueueContext";
 import {
   getArtistPreview,
   type ArtistDetailsResponse,
 } from "../../../utils/api/endpoints/artists.ts";
-import { resolvePopularTracks, type ResolvedPopularTrack } from "../popularTracks.ts";
+import { artistPlayback, resolvePopularTracks } from "../popularTracks.ts";
 import type { OwnedTrack } from "./useArtistDetails.ts";
 import type { deezerGetArtistTopTracksById } from "../../../../../backend/services/apiClients/index.ts";
 
@@ -125,10 +126,10 @@ function usePreviewTracksLoader({
 
 export function usePreviewPlayer(
   mbid: string | undefined,
-  artistNameFromNav: string | null | undefined,
-  artist: { name?: string | null } | null | undefined,
+  artistName: string,
   rawOptions: {
     initialTracks?: MetadataTopTrack[];
+    catalogError?: boolean;
     loadingDetails?: boolean;
     ownedTracks?: readonly OwnedTrack[];
     loadingLibraryLookup?: boolean;
@@ -138,23 +139,16 @@ export function usePreviewPlayer(
     ...PREVIEW_PLAYER_DEFAULTS,
     ...rawOptions,
   };
-  const artistName = artistNameFromNav || artist?.name || "";
   const { previewTracks, setPreviewTracks, loadingPreview, setLoadingPreview } =
-    usePreviewTracksLoader({ mbid, artistName, initialTracks, loadingDetails });
-  const {
-    playQueue,
-    playTrack,
-    togglePlayPause,
-    matchesSource,
-    isPlaying,
-    isLoading,
-    currentTrack,
-  } = useAudioQueue();
-
+    usePreviewTracksLoader({
+      mbid: rawOptions.catalogError ? undefined : mbid,
+      artistName,
+      initialTracks,
+      loadingDetails,
+    });
+  const { playQueue, togglePlayPause, matchesSource, isPlaying, isLoading, currentTrack } =
+    useAudioQueue();
   const artistSource = mbid ? { type: "artist-all", id: mbid, label: artistName } : null;
-  const isArtistQueue = matchesSource(artistSource);
-  const playingPreviewId = isArtistQueue ? (currentTrack?.id ?? null) : null;
-  const isArtistPlaybackActive = isArtistQueue && (isPlaying || isLoading);
   const resolvedTracks = useMemo(
     () =>
       resolvePopularTracks(previewTracks, ownedTracks, {
@@ -164,32 +158,16 @@ export function usePreviewPlayer(
       }),
     [artistName, loadingLibraryLookup, mbid, ownedTracks, previewTracks],
   );
-  const playbackQueue = useMemo(
-    () => resolvedTracks.flatMap((entry) => (entry.queueTrack ? [entry.queueTrack] : [])),
-    [resolvedTracks],
+  const { playAll: playbackQueue } = useMemo(
+    () => artistPlayback(resolvedTracks, ownedTracks),
+    [resolvedTracks, ownedTracks],
   );
-  const currentMatchesQueue = Boolean(
-    playingPreviewId &&
-    playbackQueue.some((track) => String(track.id) === String(playingPreviewId)),
-  );
-
-  const handlePreviewPlay = (entry: ResolvedPopularTrack) => {
-    const normalized = entry.queueTrack;
-    if (!normalized) return;
-
-    if (String(playingPreviewId) === String(normalized.id)) {
-      togglePlayPause();
-      return;
-    }
-
-    playTrack(normalized, {
-      source: artistSource,
-      queue: playbackQueue,
-    });
-  };
+  const { playback } = useTrackPlayback(artistSource, () => playbackQueue);
+  const currentMatchesQueue =
+    matchesSource(artistSource) && playbackQueue.some((track) => track.id === currentTrack?.id);
 
   const handlePreviewPlayAll = () => {
-    if (isArtistQueue && (isPlaying || isLoading || currentMatchesQueue)) {
+    if (currentMatchesQueue) {
       togglePlayPause();
       return;
     }
@@ -208,9 +186,8 @@ export function usePreviewPlayer(
     loadingPreview,
     previewOnly: playbackQueue.every((track) => track.isPreview),
     setLoadingPreview,
-    playingPreviewId,
-    isArtistPlaybackActive,
-    handlePreviewPlay,
+    playback,
+    isPlayAllActive: currentMatchesQueue && (isPlaying || isLoading),
     handlePreviewPlayAll,
     handlePreviewShuffle,
     canPlayPreviews: playbackQueue.length > 0,

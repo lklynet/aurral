@@ -5,7 +5,7 @@ import type {
   FriendLibraryGrantsRow,
 } from "../../db/rows.ts";
 
-export const FRIEND_COLOR_SLOTS = 6;
+const FRIEND_COLOR_SLOTS = 6;
 
 const FRIEND_PATH_PREFIX = "friend://";
 
@@ -42,9 +42,6 @@ const listGrantsStmt = db.prepare<[], FriendLibraryGrantsRow>(
 const getGrantStmt = db.prepare<[string], FriendLibraryGrantsRow>(
   "SELECT * FROM friend_library_grants WHERE grant_id = ?",
 );
-const getGrantByAccountStmt = db.prepare<[string], FriendLibraryGrantsRow>(
-  "SELECT * FROM friend_library_grants WHERE account_id = ?",
-);
 const upsertGrantStmt = db.prepare<[string, string, string, number, number]>(
   `INSERT INTO friend_library_grants (grant_id, account_id, handle, accepted, created_at)
    VALUES (?, ?, ?, ?, ?)
@@ -79,8 +76,6 @@ const serverFriendHubOwnerStmt = db
 
 export const listLocalFriendGrants = () => listGrantsStmt.all();
 export const getLocalFriendGrant = (grantId: string) => getGrantStmt.get(grantId) ?? null;
-export const getLocalFriendGrantByAccount = (accountId: string) =>
-  getGrantByAccountStmt.get(accountId) ?? null;
 export const upsertLocalFriendGrant = (grant: {
   grantId: string;
   accountId: string;
@@ -153,7 +148,7 @@ const markAllConnectedOfflineStmt = db.prepare<[string, number, string]>(
 export const listConnectedFriendLibraries = () => listConnectedStmt.all();
 export const getConnectedFriendLibrary = (id: string) => getConnectedStmt.get(id) ?? null;
 
-export function nextFriendColorSlot() {
+function nextFriendColorSlot() {
   const used = new Set(listConnectedStmt.all().map((row) => row.color_slot));
   for (let slot = 1; slot <= FRIEND_COLOR_SLOTS; slot += 1) {
     if (!used.has(slot)) return slot;

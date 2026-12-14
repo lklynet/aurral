@@ -2,7 +2,7 @@ import type { D1Database } from "@cloudflare/workers-types/index.ts";
 import { toBase64Url } from "../../lib/connectTokens.ts";
 import { sha256Hex } from "./instances.ts";
 
-export const EMAIL_OTP_TTL_MS = 10 * 60 * 1000;
+const EMAIL_OTP_TTL_MS = 10 * 60 * 1000;
 const EMAIL_OTP_MAX_ATTEMPTS = 5;
 const EMAIL_OTP_PATTERN = /^\d{6}$/;
 

@@ -34,7 +34,7 @@ export function registerReauthHandler(handler: ReauthHandler | null) {
 export const isReauthRequiredError = (err: unknown) =>
   asApiError(err)?.response?.status === 401 && getApiErrorBody(err)?.error === "reauth_required";
 
-export function getReauthMethodsFromError(err: unknown): ReauthMethod[] | null {
+function getReauthMethodsFromError(err: unknown): ReauthMethod[] | null {
   const raw = getApiErrorBody(err)?.methods;
   if (!Array.isArray(raw)) return null;
   return raw.filter(

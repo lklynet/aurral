@@ -190,7 +190,7 @@ export function SkeletonSearchResults({
   );
 }
 
-export function SkeletonFeedTile({
+function SkeletonFeedTile({
   feedStyle,
   round = false,
 }: {
@@ -272,8 +272,8 @@ export function SkeletonTrackList({
           <span className="native-library-track__number">#</span>
           {isCollection ? <span /> : null}
           <span>Title</span>
-          {isCollection ? <span>Artist</span> : null}
-          {isCollection ? <span>Album</span> : null}
+          {isCollection ? <span className="native-library-track__artist">Artist</span> : null}
+          {isCollection ? <span className="native-library-track__album">Album</span> : null}
           <span className="native-library-track__time">Time</span>
           <span />
           <span />
@@ -337,7 +337,7 @@ export function SkeletonCollectionTracks({
   );
 }
 
-export function SkeletonPlayButtons({ icons = 2 }: { icons?: number }) {
+function SkeletonPlayButtons({ icons = 2 }: { icons?: number }) {
   return (
     <>
       <SkeletonShape className="native-library-page-play">
@@ -406,39 +406,13 @@ export function SkeletonAlbumDetail({ label }: { label: string }) {
 export function SkeletonLibraryArtist({ label }: { label: string }) {
   return (
     <SkeletonStatus label={label}>
-      <div className="library-artist">
-        <div className="library-artist__hero">
-          <div className="library-artist__photo">
-            <SkeletonShape className="skeleton-fill" />
-          </div>
-          <div className="library-artist__body">
-            <h1 className="library-artist__name">
-              <SkeletonText width="4em" />
-            </h1>
-            <p className="library-artist__meta">
-              <SkeletonText width="12em" />
-            </p>
-            <div className="library-artist__actions native-library-detail__actions">
-              <SkeletonShape className="btn btn-round-lg library-artist__play" />
-              {range(3).map((index) => (
-                <SkeletonShape key={index} className="native-library-favorite" />
-              ))}
-            </div>
-          </div>
-        </div>
-        <section className="library-artist__section">
-          <div className="native-library-section-heading">
-            <h2>Most played</h2>
-          </div>
-          <SkeletonTrackList count={10} variant="compact" />
-        </section>
-        <section className="library-artist__section">
-          <div className="native-library-section-heading">
-            <h2>Albums</h2>
-          </div>
-          <SkeletonLibraryGrid count={6} className="native-library-grid library-artist__grid" />
-        </section>
+      <div className="artist-placeholder">
+        <SkeletonText width="5em" />
+        <SkeletonText width="12em" />
+        <SkeletonShape className="native-library-page-play" />
       </div>
+      <SkeletonTrackList count={5} variant="compact" />
+      <SkeletonLibraryGrid count={6} className="native-library-grid" />
     </SkeletonStatus>
   );
 }
@@ -450,56 +424,5 @@ export function SkeletonPageTitle({ label }: { label: string }) {
         <SkeletonText width="5em" />
       </h1>
     </SkeletonStatus>
-  );
-}
-
-export function SkeletonActivityList({
-  count = 8,
-  dateGroup = false,
-  hint = false,
-  actions = 1,
-}: {
-  count?: number;
-  dateGroup?: boolean;
-  hint?: boolean;
-  actions?: number;
-}) {
-  return (
-    <div className="activity-list">
-      {dateGroup ? (
-        <div className="activity-list__date-group">
-          <SkeletonText width="3em" />
-        </div>
-      ) : null}
-      {range(count).map((index) => (
-        <article key={index} className="activity-row">
-          <SkeletonShape className="activity-row__status" />
-          <div className="activity-row__details">
-            <h2 className="activity-row__title">
-              <SkeletonText width={textWidth(index)} />
-            </h2>
-            <p className="activity-row__meta">
-              <SkeletonText width={textWidth(index, 2)} />
-            </p>
-            {hint ? (
-              <p className="activity-row__hint">
-                <SkeletonText width="40%" />
-              </p>
-            ) : null}
-          </div>
-          <span className="activity-row__status-label">
-            <SkeletonText width="5em" />
-          </span>
-          <span className="activity-row__time">
-            <SkeletonText width="4em" />
-          </span>
-          <div className="activity-row__actions">
-            {range(actions).map((action) => (
-              <SkeletonShape key={action} className="native-library-icon-button" />
-            ))}
-          </div>
-        </article>
-      ))}
-    </div>
   );
 }

@@ -41,7 +41,7 @@ export function normalizeAlbumReleaseTypesFilter(releaseTypes: unknown) {
   ];
 }
 
-export function normalizeAlbumSearchSort(value: unknown) {
+function normalizeAlbumSearchSort(value: unknown) {
   const normalized = String(value || "").trim();
   return ["relevance", "dateDesc", "artistAsc", "titleAsc"].includes(normalized)
     ? normalized

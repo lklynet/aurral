@@ -64,9 +64,9 @@ function TourDate({ show }: { show: ArtistShow }) {
   );
 }
 
-export function ArtistDetailsTour({ mbid, artistName }: { mbid: string; artistName: string }) {
+export function ArtistDetailsTour({ mbid }: { mbid: string }) {
   const headingId = useId();
-  const { data } = useQuery(artistShowsQueryOptions(mbid, artistName));
+  const { data } = useQuery(artistShowsQueryOptions(mbid));
   const [expanded, setExpanded] = useState(false);
   const shows = data?.shows ?? [];
   if (shows.length === 0) return null;

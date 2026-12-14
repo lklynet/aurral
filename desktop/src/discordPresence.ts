@@ -42,7 +42,7 @@ export function discordSocketPaths(
   );
 }
 
-export const encodeDiscordFrame = (opcode: number, payload: Buffer | string) => {
+const encodeDiscordFrame = (opcode: number, payload: Buffer | string) => {
   const data = typeof payload === "string" ? Buffer.from(payload) : payload;
   const frame = Buffer.alloc(8 + data.length);
   frame.writeUInt32LE(opcode, 0);

@@ -31,6 +31,7 @@ import {
 import { activePlugins, setSafeMode } from "../services/plugins/pluginStore.ts";
 import { listPluginImportLists } from "../services/plugins/pluginImportList.ts";
 import { hasAlbumGroupsPlugin, pluginAlbumGroups } from "../services/plugins/pluginAlbumGroups.ts";
+import { PLUGIN_ACTION_MAX_TRACKS } from "../../lib/pluginActions.ts";
 
 const pluginParam = v.object({ id: v.string() });
 const reference = v.union([v.pipe(v.string(), v.minLength(1)), v.number()]);
@@ -39,7 +40,9 @@ const actionTargetFields = {
   playlistId: v.optional(v.pipe(v.string(), v.minLength(1))),
   albumId: v.optional(reference),
   artistId: v.optional(reference),
-  trackIds: v.optional(v.pipe(v.array(reference), v.minLength(1), v.maxLength(500))),
+  trackIds: v.optional(
+    v.pipe(v.array(reference), v.minLength(1), v.maxLength(PLUGIN_ACTION_MAX_TRACKS)),
+  ),
 };
 const actionText = v.pipe(v.string(), v.maxLength(2000));
 const httpsUrl = v.pipe(v.string(), v.trim(), v.url(), v.startsWith("https://"));

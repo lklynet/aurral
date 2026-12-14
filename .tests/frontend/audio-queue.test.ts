@@ -5,6 +5,8 @@ import {
   AUTOPLAY_SOURCE,
   getUpcomingTracks,
   initialQueueState,
+  findPlaybackTrack,
+  playlistPlaybackSource,
   normalizePlaylistQueueTrack,
   normalizeQueueTrack,
   normalizePreviewTrack,
@@ -36,8 +38,31 @@ test("playlist and saved Flow previews stay marked and out of listening history"
     const queued = normalizePlaylistQueueTrack(sample, { recordHistory: true });
     assert.equal(queued.isPreview, true);
     assert.equal(queued.recordHistory, false);
+    assert.equal(findPlaybackTrack([sample], queued), sample);
+    assert.equal(findPlaybackTrack([track], queued), undefined);
+    assert.equal(findPlaybackTrack([queued], normalizePlaylistQueueTrack(track)), undefined);
   }
   assert.equal(normalizePlaylistQueueTrack(track).isPreview, false);
+});
+
+test("sync keeps the playing song attached to its playlist across the change of row IDs", () => {
+  const catalog = { provider: "deezer", id: "42" } as const;
+  const saved = { id: "local", name: "Mix" };
+  const playing = normalizePlaylistQueueTrack({ ...track, id: "12", libraryTrackId: 12 });
+  const row = { ...track, id: "job", libraryTrackId: 12 };
+  const synced = playlistPlaybackSource(saved, catalog);
+  assert.deepEqual(synced, playlistPlaybackSource({ ...catalog, name: "Mix" }));
+  assert.notEqual(synced.type, playlistPlaybackSource(saved).type);
+  assert.equal(findPlaybackTrack([row], playing), row);
+  assert.equal(findPlaybackTrack([row], { ...playing, libraryTrackId: "12" }), row);
+  const repeat = { ...row, id: "repeat" };
+  assert.equal(findPlaybackTrack([row, repeat], normalizePlaylistQueueTrack(repeat)), repeat);
+  assert.equal(findPlaybackTrack([row], { ...playing, libraryTrackId: 25 }), undefined);
+  const clip = normalizePlaylistQueueTrack({ ...track, isPreview: true });
+  const sample = { ...track, id: "queued", isPreview: true };
+  assert.equal(findPlaybackTrack([sample], clip), sample);
+  assert.equal(findPlaybackTrack([row], clip), undefined);
+  assert.equal(findPlaybackTrack([{ ...sample, artistName: "Someone else" }], clip), undefined);
 });
 
 test("previews and playlist tracks keep their cover so the player and album-art theme can show it", () => {
@@ -187,6 +212,21 @@ const remainingIds = (state: ReturnType<typeof queueReducer>) =>
     .slice(state.currentIndex)
     .map((index) => requireFixture(state.queue[index]).id);
 const allIds = queueTracks.map((track) => track.id);
+
+test("Play and Shuffle keep full songs together while an explicit preview collection advances through clips", () => {
+  const clip = normalizePreviewTrack({ id: "clip", preview_url: "/clip" }, "Artist");
+  const mixed = [clip, ...queueTracks, { ...clip, id: "other" }];
+  for (const shuffle of [false, true]) {
+    const state = startQueue({ tracks: mixed, startTrackId: "t4", shuffle });
+    assert.equal(currentId(state), "t4");
+    assert.deepEqual(
+      state.queue.map((entry) => entry.id),
+      allIds,
+    );
+  }
+  const previews = startQueue({ tracks: [clip, { ...clip, id: "other" }] });
+  assert.equal(currentId(queueReducer(previews, { type: "NEXT" })), "other");
+});
 
 test("shuffle play starts with the chosen track and still plays every other track once", () => {
   for (const startTrack of queueTracks) {
@@ -343,7 +383,16 @@ test("playback remembers the page it started from, except radio and autoplay, an
 
 test("play next goes right after the current track and add to queue goes last, without restarting it", () => {
   const playing = startQueue({ startTrackId: "t5" });
-  const queued = insert(insert(playing, ["x"], "next"), ["y"], "end");
+  const clip = normalizePreviewTrack({ id: "clip", preview_url: "/clip" }, "Artist");
+  let queued = playing;
+  for (const position of ["next", "end"] as const) {
+    const action = { type: "INSERT_TRACKS", position } as const;
+    assert.equal(queueReducer(queued, { ...action, tracks: [clip] }), queued);
+    queued = queueReducer(queued, {
+      ...action,
+      tracks: [clip, extra(position === "next" ? "x" : "y")],
+    });
+  }
   assert.equal(currentId(queued), "t5");
   assert.equal(queued.queueRevision, playing.queueRevision);
   assert.deepEqual(upcomingIds(queued), ["x", "t6", "t7", "y"]);
@@ -705,9 +754,10 @@ test("a resolved queue replaces streams in place and keeps previews and their en
     normalizeQueueTrack({ id: "c", src: "/api/library/stream/1/13" }),
   ];
   const state = queueReducer(initialQueueState, {
-    type: "PLAY_QUEUE",
-    tracks,
-    startTrackId: "c",
+    type: "RESTORE_QUEUE",
+    queue: tracks,
+    playbackOrder: [0, 1, 2],
+    currentIndex: 2,
   });
   const ids = state.queue.map((entry) => entry.entryId);
   const resolved = queueReducer(state, {
@@ -774,6 +824,30 @@ test("a resolved queue drops every missing entry at once and keeps shuffle and t
   assert.equal(cleared.currentIndex, -1);
 });
 
+test("a requested download can start once in the same listening session without losing upcoming songs", () => {
+  const track = extra("full");
+  const ready = { type: "PLAY_DOWNLOADED", track, fromEntryId: null } as const;
+  assert.equal(currentId(queueReducer(initialQueueState, ready)), "full");
+
+  const playing = startQueue({ shuffle: true, startTrackId: "t3" });
+  const current = requireFixture(playing.queue.find((entry) => entry.id === "t3"));
+  const request = { ...ready, fromEntryId: current.entryId };
+  const started = queueReducer(playing, request);
+  assert.equal(currentId(started), "full");
+  assert.deepEqual(upcomingIds(started), upcomingIds(playing));
+  assert.equal(queueReducer(started, request), started);
+  const skipped = queueReducer(playing, { type: "NEXT" });
+  assert.equal(queueReducer(skipped, request), skipped);
+
+  const clip = normalizePreviewTrack({ title: "Clip", preview_url: "/clip" }, "Artist");
+  const previews = startQueue({ tracks: [clip, clip] });
+  const full = queueReducer(previews, {
+    ...ready,
+    fromEntryId: requireFixture(previews.queue[0]).entryId,
+  });
+  assert.deepEqual(remainingIds(full), ["full"]);
+});
+
 test("switching previews preserves the interrupted queue, position and playback intent", () => {
   const original = queueReducer(initialQueueState, {
     type: "PLAY_QUEUE",
@@ -801,6 +875,17 @@ test("switching previews preserves the interrupted queue, position and playback 
     assert.equal(restored.playbackOrder, original.playbackOrder);
     assert.equal(restored.currentIndex, original.currentIndex);
     assert.equal(restored.preview, null);
+    const ready = {
+      type: "PLAY_DOWNLOADED",
+      track: extra("full"),
+      fromEntryId: requireFixture(first.preview).track.entryId,
+    } as const;
+    assert.equal(queueReducer(second, ready), second);
+    assert.equal(queueReducer(restored, ready), restored);
+    const full = queueReducer(first, ready);
+    assert.equal(full.preview, null);
+    assert.equal(full.autoplay, true);
+    assert.deepEqual(remainingIds(full), ["full", "next"]);
     const replacement = queueReducer(second, {
       type: "PLAY_QUEUE",
       tracks: [normalizeQueueTrack(track)],

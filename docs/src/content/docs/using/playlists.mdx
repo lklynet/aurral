@@ -26,8 +26,9 @@ Use **Edit details** to change the name, description, cover, or listening histor
 
 - **Custom cover art:** Open a playlist's edit dialog to shuffle an **Artist** photo, pick a **Simple** color cover, or upload your own image.
 - **Keep guilty pleasures out of recommendations:** Turn off **Include in listening history** in **Edit details** or **Scrobble plays** (in a flow's editor) so plays from that playlist don't affect your listening history, Discover picks, or scrobbling.
-- **See download status inline:** Tracks that can’t play yet show their status automatically. Open **Activity > Missing** to retry failed downloads in bulk.
-- **Reorder tracks:** Select **Select tracks** in your playlist and drag tracks by their handle, or use **Move to top** / **Move to bottom** in a track's menu.
+- **See download status inline:** Tracks that can’t play yet show their status automatically. Open **Activity > Manage downloads > Missing tracks** to retry failed downloads in bulk.
+- **Select several tracks** with **Shift** for a range or **Ctrl** (**Cmd** on Mac) for individual tracks. On touch screens, long-press a track, then tap others. Use the actions above the list or open **More** on a selected track.
+- **Reorder tracks** by dragging a track’s handle, or choose **Move to top** or **Move to bottom** in its menu. Clear search and return to playlist order first.
 - **Collaborate on your server:** Choose **Invite collaborators** in a playlist’s menu to let other people on your server add, remove, and reorder tracks (each track shows who added it). Choose **Stop syncing** before inviting collaborators to a synced playlist.
 - **Replace or retry a track:** Right-click any track and choose **Re-search > Automatic** or **Manual**. Your existing file stays playable until the replacement passes Aurral's checks.
 
@@ -39,7 +40,9 @@ Aurral automatically writes an M3U file for every enabled flow and static playli
 
 Adding a track to a static playlist also adds it to your Library, so deleting your own playlist or removing a track leaves the file safely in your Library (and cancels any still-running download if nothing else needs it).
 
-The tracklist of a synced playlist follows its source. When you delete a synced playlist, **Also delete downloaded tracks** is checked by default so you can easily back out without keeping songs you didn't star or add elsewhere — uncheck it to keep all tracks in your Library. You can also turn off **Keep tracks removed on sync** so Aurral deletes unshared files that the source removes.
+A synced playlist follows its source. Choose **More > Manage > Stop syncing** to keep the current list and edit it yourself.
+
+Deleting a synced playlist keeps your music by default. Choose **Also delete tracks downloaded for this playlist** to remove its downloads. Tracks you already owned, favorited or use in other playlists stay in your Library. Turn off **Keep tracks removed on sync** to delete unshared files when the source removes them.
 
 ## Quality
 
@@ -56,7 +59,7 @@ Aurral never trusts search-result filenames or claimed bitrates — it inspects 
 Aurral can upgrade tracks it manages in the Library folder (never in read-only folders) whenever a better-quality copy is found. Your existing file stays playable until the replacement is verified.
 
 - **Upgrade one track:** Choose **Search for upgrade** in its menu.
-- **Upgrade everything below cutoff:** Select **Search all** in **Activity > Wanted > Cutoff unmet**.
+- **Upgrade everything below cutoff:** Select **Search all** in **Activity > Manage downloads > Quality upgrades**.
 - **Automatic upgrades:** Turn on **Automatic upgrades** under **Settings > Downloads > Quality > Advanced** (off by default) and set how many days to wait between checks (default: 2 days).
 
 Upgrades wait behind missing-track downloads, use your configured sources (slskd, Usenet, deemix, qBittorrent — never yt-dlp), and never stop in the review queue. If Aurral can't verify a better file, it quietly keeps the one you have.

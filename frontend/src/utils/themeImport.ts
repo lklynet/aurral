@@ -8,7 +8,7 @@ import {
 import { isRecord } from "../../../lib/isRecord.ts";
 
 export const THEME_GALLERY_URL = "https://tinted-theming.github.io/tinted-gallery/";
-export const MAX_THEME_FILE_BYTES = 64 * 1024;
+const MAX_THEME_FILE_BYTES = 64 * 1024;
 
 function readYamlScalar(raw: string) {
   const quoted = raw.match(/^(["'])(.*?)\1/);

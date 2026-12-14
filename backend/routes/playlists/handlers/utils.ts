@@ -139,10 +139,18 @@ export const ownerOnly = <E extends AppEnv>(c: Context<E>) =>
 export const filterJobsForUser = <T extends Pick<DownloadJob, "playlistId" | "playlistType">>(
   user: RequestUser | undefined,
   jobs: T[] | null | undefined,
-) =>
-  (Array.isArray(jobs) ? jobs : []).filter((job) =>
-    canAccessJobType(user, job.playlistId || job.playlistType),
-  );
+) => {
+  if (!Array.isArray(jobs) || jobs.length === 0) return [];
+  const accessByType = new Map<string, boolean>();
+  return jobs.filter((job) => {
+    const key = job.playlistId || job.playlistType || "";
+    const cached = accessByType.get(key);
+    if (cached !== undefined) return cached;
+    const allowed = canAccessJobType(user, key);
+    accessByType.set(key, allowed);
+    return allowed;
+  });
+};
 
 export const queueFlowSideEffect = (kind: string, labelPrefix: string, flowId: string) => {
   const mutation = markFlowMutationToken(flowId);

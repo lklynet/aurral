@@ -92,7 +92,7 @@ const random = (seed: number) => {
   return () => (state = (state * 1664525 + 1013904223) >>> 0) / 4294967296;
 };
 
-export function beatGrid(beats: Beats) {
+function beatGrid(beats: Beats) {
   const times = beats?.beats.length ? beats.beats : [0.6];
   const period = 60 / (beats?.bpm ?? 100);
   const last = times.length - 1;

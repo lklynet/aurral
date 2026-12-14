@@ -128,6 +128,7 @@ async function up(everything = false) {
   writeAuthority();
   compose(ports, [
     "up",
+    "--build",
     "--detach",
     "--wait",
     ...new Set([...CORE_CONTAINERS, ...chosen.flatMap((service) => service.containers)]),
@@ -221,11 +222,11 @@ async function dev() {
   });
 }
 
-// Journeys run against a new Eden with every service, so a run starts from the same
-// state each time.
 async function test() {
+  if (process.env.GITHUB_ACTIONS) console.log("::group::Set up Eden");
   await down();
   const env = await up(true);
+  if (process.env.GITHUB_ACTIONS) console.log("::endgroup::");
   await withAurral(await resolvePorts(), env, async () => {
     const run = spawnSync("pnpm", ["exec", "vp", "test", "run", "--project", "eden"], {
       cwd: REPO_ROOT,

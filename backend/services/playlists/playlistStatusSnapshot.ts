@@ -1,5 +1,5 @@
 import { getPlaylistArtworkRevisions } from "../playlistArtworkState.ts";
-import { staticPlaylistJobs } from "./playlistJobs.ts";
+import { staticPlaylistJobs, staticPlaylistStatusCounts } from "./playlistJobs.ts";
 import { downloadTracker } from "../downloadJobs/downloadTracker.ts";
 import type { DownloadJob } from "../downloadJobs/downloadTracker.ts";
 import { downloadWorker } from "../downloadJobs/downloadWorker.ts";
@@ -17,7 +17,7 @@ import { playlistOperationQueue } from "./playlistOperationQueue.ts";
 import { getPlaylistOperationWorkerStatus } from "./playlistOperationWorker.ts";
 import { getDownloadClient } from "../download/downloadClientSettings.ts";
 import { userOps } from "../../db/helpers/index.ts";
-import { getDatabaseRevision } from "../../config/db-sqlite.ts";
+import { db, getDatabaseRevision } from "../../config/db-sqlite.ts";
 import type { RequestUser } from "../../middleware/requestUser.ts";
 
 type MembershipSummary = {
@@ -168,16 +168,20 @@ function aggregateStats(
   return base;
 }
 
-function staticPlaylistStats(playlist: StaticPlaylist) {
-  const cached = staticPlaylistStatsCache.get(playlist.id);
-  if (cached) return cached;
-  const counts: Record<string, number> = {};
-  for (const job of staticPlaylistJobs(playlist))
-    counts[job.status] = (counts[job.status] ?? 0) + 1;
-  const stats = aggregateStats({ [playlist.id]: counts }, [playlist.id]);
-  if (staticPlaylistStatsCache.size >= MEMBERSHIP_CACHE_LIMIT) staticPlaylistStatsCache.clear();
-  staticPlaylistStatsCache.set(playlist.id, stats);
-  return stats;
+function staticPlaylistsStatsMap(playlists: readonly StaticPlaylist[]) {
+  const uncached = playlists.filter((playlist) => !staticPlaylistStatsCache.has(playlist.id));
+  const countsById = staticPlaylistStatusCounts(uncached);
+  const result = Object.fromEntries(
+    playlists.map(({ id }) => {
+      const cached = staticPlaylistStatsCache.get(id);
+      if (cached) return [id, cached];
+      const stats = aggregateStats({ [id]: countsById.get(id) }, [id]);
+      staticPlaylistStatsCache.set(id, stats);
+      return [id, stats];
+    }),
+  );
+  if (staticPlaylistStatsCache.size > MEMBERSHIP_CACHE_LIMIT) staticPlaylistStatsCache.clear();
+  return result;
 }
 
 function collectPlaylistTrackIdentities(playlist: StaticPlaylist, jobs: DownloadJob[]) {
@@ -233,14 +237,7 @@ function buildOwnerMap(
       ownerIds.add(ownerUserId);
     }
   }
-  const ownerMap = new Map<number, string>();
-  for (const ownerUserId of ownerIds) {
-    const owner = userOps.getUserById(ownerUserId);
-    if (owner?.username) {
-      ownerMap.set(ownerUserId, owner.username);
-    }
-  }
-  return ownerMap;
+  return userOps.getUsernamesByIds([...ownerIds]);
 }
 
 function formatStaticPlaylistImportSource(importSource: StaticPlaylist["importSource"]) {
@@ -377,24 +374,43 @@ function buildOperationQueueSummary(
   };
 }
 
+const libraryReviews = db.prepare<[number], { count: number }>(`
+  SELECT count(*) AS count FROM download_jobs j
+  JOIN aurral_history h ON h.id='aurral-track_download-'||j.id
+  WHERE j.status='blocked' AND j.owner_id='library' AND h.metadata->>'$.userId'=?
+`);
+
+function reviewCounts(user: RequestUser | null, blocked: number, library: number) {
+  const reviewCount = blocked + library;
+  const reviewableCount =
+    user && user.role !== "admin" && library
+      ? blocked + (libraryReviews.get(user.id)?.count ?? 0)
+      : reviewCount;
+  return { reviewCount, reviewableCount };
+}
+
 export function getPlaylistStatusSnapshot({ user = null }: { user?: RequestUser | null } = {}) {
   refreshMembershipCache();
   if (cacheCleanupTimer) clearTimeout(cacheCleanupTimer);
   cacheCleanupTimer = setTimeout(clearPlaylistStatusCache, 60000);
   cacheCleanupTimer.unref();
+  const statsSummary = downloadTracker.getStatsSummary();
   const workerStatus: ReturnType<typeof downloadWorker.getStatus> & {
     operationWorker?: DownloadOwnerStatus["operationWorker"];
-  } = downloadWorker.getStatus();
+  } = downloadWorker.getStatus(statsSummary.totals);
   const flows = user ? flowPlaylistConfig.getFlowsForUser(user) : flowPlaylistConfig.getFlows();
   const rawStaticPlaylists = user
     ? flowPlaylistConfig.getStaticPlaylistsForUser(user)
     : flowPlaylistConfig.getStaticPlaylists();
   const flowIds = flows.map((flow) => flow.id);
   const staticPlaylistIds = rawStaticPlaylists.map((playlist) => playlist.id);
-  const scopedStats = downloadTracker.getStatsByPlaylistType([...flowIds, "library"]);
-  const staticPlaylistStatsById = Object.fromEntries(
-    rawStaticPlaylists.map((playlist) => [playlist.id, staticPlaylistStats(playlist)]),
+  const scopedStats = Object.fromEntries(
+    [...flowIds, "library"].map((playlistType) => [
+      playlistType,
+      statsSummary.byPlaylist[playlistType] || aggregateStats({}, []),
+    ]),
   );
+  const staticPlaylistStatsById = staticPlaylistsStatsMap(rawStaticPlaylists);
   const staticPlaylists = rawStaticPlaylists.map((playlist) =>
     summarizeStaticPlaylist(playlist, staticPlaylistStatsById),
   );
@@ -412,7 +428,7 @@ export function getPlaylistStatusSnapshot({ user = null }: { user?: RequestUser 
   }));
   const stats = aggregateStats(scopedStats, flowIds);
   const staticStats = aggregateStats(staticPlaylistStatsById, staticPlaylistIds);
-  const reviewCount = stats.blocked + Number(scopedStats.library?.blocked || 0);
+  const reviews = reviewCounts(user, stats.blocked, Number(scopedStats.library?.blocked || 0));
   const operationWorker = workerStatus.operationWorker || getPlaylistOperationWorkerStatus();
   const { queueLabel, operationQueue } = buildOperationQueueSummary(operationWorker);
   const isAdmin = !user || user.role === "admin";
@@ -449,7 +465,7 @@ export function getPlaylistStatusSnapshot({ user = null }: { user?: RequestUser 
     },
     slskd: getDownloadClient("slskd").getStatus(),
     stats,
-    reviewCount,
+    ...reviews,
     flowStats,
     staticStats,
     staticPlaylistStats: staticPlaylistStatsById,

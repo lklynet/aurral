@@ -8,61 +8,6 @@ import { readMany } from "./integrationData.ts";
 import { prowlarrClient } from "./prowlarrClient.ts";
 import { normalizeBaseUrl } from "./usenetClientCommon.ts";
 
-export const qbittorrentSettings = Object.freeze({
-  key: "qbittorrent",
-  label: "qBittorrent",
-  subtitle: "Torrents",
-  enabledDefault: false,
-  testRequiresEnabled: true,
-  fields: Object.freeze([
-    Object.freeze({ key: "enabled", label: "Enable qBittorrent", type: "toggle" }),
-    Object.freeze({
-      key: "url",
-      label: "Server URL",
-      type: "url",
-      required: true,
-      section: "Connection",
-      placeholder: "http://localhost:8080",
-    }),
-    Object.freeze({ key: "username", label: "Username", type: "text", section: "Connection" }),
-    Object.freeze({
-      key: "password",
-      label: "Password",
-      type: "password",
-      secret: true,
-      section: "Connection",
-    }),
-    Object.freeze({ key: "category", label: "Category", type: "text", section: "Downloads" }),
-    Object.freeze({
-      key: "priority",
-      label: "Track priority",
-      type: "number",
-      min: 1,
-      max: 1000,
-      advanced: true,
-    }),
-    Object.freeze({
-      key: "albumPriority",
-      label: "Album priority",
-      type: "number",
-      min: 1,
-      max: 1000,
-      advanced: true,
-      hint: "Empty uses track priority.",
-    }),
-  ]),
-  defaults: Object.freeze({
-    enabled: false,
-    url: "",
-    username: "",
-    password: "",
-    category: "aurral",
-    priority: 30,
-  }),
-  validation: Object.freeze({ required: ["url"], url: ["url"] }),
-  testConnection: true,
-});
-
 type QbittorrentConfig = Record<string, unknown> | null;
 
 function getSettings(config: QbittorrentConfig) {

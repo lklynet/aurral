@@ -1,7 +1,7 @@
 import { addFromSchema } from "./servarr.ts";
 import { json, local, until, type Service } from "./service.ts";
 
-export const PROWLARR_API_KEY = "ede0000000000000000000000000a001";
+const PROWLARR_API_KEY = "ede0000000000000000000000000a001";
 const WORLD = "http://world:8080";
 
 export const prowlarr: Service = {

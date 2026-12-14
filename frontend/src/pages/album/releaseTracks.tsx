@@ -1,12 +1,11 @@
+import { TrackDownloadButton, downloadMenuItem } from "../../components/TrackDownloadStatus";
 import { useCallback, useMemo } from "react";
-import { Download, Plus } from "../../components/icons";
-import { DotLoader, DownloadingIcon } from "../../components/DotLoader";
+import { Plus } from "../../components/icons";
 import SearchLibraryCheck from "../../components/SearchLibraryCheck";
-import TooltipButton from "../../components/TooltipButton";
 import type { TrackListRow } from "../../components/TrackList";
-import { useAudioQueue } from "../../contexts/audioQueueContext";
+import { useTrackPlayback } from "../../hooks/useTrackPlayback";
 import { useToast } from "../../contexts/ToastContext";
-import { useActiveDownloads } from "../../hooks/useActiveDownloads";
+import { useTrackDownload, type TrackDownloadAction } from "../../hooks/useTrackDownload";
 import { useAddTrackToLibrary } from "../../hooks/useAddTrackToLibrary";
 import {
   useAlbumTrackListToolbar,
@@ -17,14 +16,16 @@ import type { ReleaseGroupTrack } from "../../utils/api/endpoints/artists.ts";
 import { normalizePreviewTrack } from "../../utils/audioQueue";
 import { type ReleaseGroup } from "../ArtistDetails/utils";
 import { formatDuration } from "../library/libraryShared.tsx";
-import { trackAddLabel } from "../../utils/trackDownloadLabel.ts";
-import { releaseTrackId } from "./mergeAlbumTracks.ts";
+import { firstAvailableFile, type LibraryTrack } from "../../utils/libraryPageData.ts";
+import { releaseTrackId, type MergedAlbumTrack } from "./mergeAlbumTracks.ts";
 import type { useLibraryActions } from "../library/useLibraryActions.tsx";
 import {
   TrackPlaylistPickerContent,
   type PlaylistSelection,
 } from "../../components/TrackPlaylistMenu";
-import { groupMenuItems } from "../../components/LibraryItemMenu";
+import { groupMenuItems, type LibraryMenuItem } from "../../components/LibraryItemMenu";
+import type { MusicMenu } from "../../components/MusicItemMenu";
+import { trackCountLabel } from "../../utils/playlistTrackChanges.ts";
 import {
   buildStaticPlaylistTrackPayload,
   reserveUniquePlaylistName,
@@ -79,36 +80,6 @@ function buildPreviewDownloadPayload(params: {
 }) {
   if (params.awaitingRelease || params.owned) return null;
   return releaseTrackPayload(params.release, params.track, params.artistName, params.artistMbid);
-}
-
-function ReleaseTrackTrailing({
-  isOwned,
-  canDownload,
-  busy,
-  downloadLabel,
-  title,
-  onDownload,
-}: {
-  isOwned: boolean;
-  canDownload: boolean;
-  busy: boolean;
-  downloadLabel: string;
-  title: string;
-  onDownload: () => void;
-}) {
-  if (isOwned) return <OwnedTrackMark />;
-  if (!canDownload) return null;
-  return (
-    <TooltipButton
-      className="native-library-track__download"
-      onClick={onDownload}
-      disabled={busy}
-      label={downloadLabel}
-      aria-label={`${downloadLabel}: ${title}`}
-    >
-      {busy ? <DotLoader size="sm" label={null} /> : <Download aria-hidden="true" />}
-    </TooltipButton>
-  );
 }
 
 export function useReleasePreviewQueue({
@@ -177,36 +148,17 @@ export function useReleasePreviewQueue({
     [normalizeTrack, tracks],
   );
   const toolbar = useAlbumTrackListToolbar({ getQueueTracks, playbackSource });
-  const { currentTrack, isPlaying, isLoading, isStarting, playTrack, togglePlayPause } =
-    useAudioQueue();
-  const previewTrack = useCallback(
-    (track: ReleaseGroupTrack, index: number) => {
-      const normalized = normalizeTrack(track, index);
-      if (!normalized.src) return;
-      if (currentTrack?.id === normalized.id) {
-        togglePlayPause();
-        return;
-      }
-      playTrack(normalized, { source: playbackSource, queue: getQueueTracks() });
-    },
-    [currentTrack?.id, getQueueTracks, normalizeTrack, playTrack, playbackSource, togglePlayPause],
-  );
+  const { current, row } = useTrackPlayback(playbackSource);
   const previewPlayback = (track: ReleaseGroupTrack, index: number) => {
-    const isCurrent = currentTrack?.id === releaseTrackId(track, trackKey, index);
-    return {
-      active: isCurrent,
-      playing: isCurrent && (isPlaying || isStarting),
-      loading: isCurrent && isLoading,
-      onPlay: track.preview_url ? () => previewTrack(track, index) : null,
-      previewOnly: Boolean(track.preview_url) || !awaitingRelease,
-    };
+    if (!track.preview_url) return { onPlay: null, previewOnly: !awaitingRelease };
+    const active = current?.id === releaseTrackId(track, trackKey, index) && current.isPreview;
+    return row({ active, previewOnly: true, resolve: () => normalizeTrack(track, index) });
   };
   return {
     ...toolbar,
     trackKey,
     normalizeTrack,
     getQueueTracks,
-    previewTrack,
     previewPlayback,
     isOwned,
     awaitingRelease,
@@ -220,7 +172,6 @@ export function useReleaseTracks({
   artistMbid,
   preview,
   playbackSource,
-  albumDownloading,
   playlists,
 }: {
   release: ReleaseGroup;
@@ -228,75 +179,113 @@ export function useReleaseTracks({
   artistMbid: string | null;
   preview: ReturnType<typeof useReleasePreviewQueue>;
   playbackSource: PlaybackSource;
-  albumDownloading: boolean;
   playlists: ReturnType<typeof useLibraryActions>;
 }) {
   const { awaitingRelease, isOwned: isOwnedReleaseTrack } = preview;
   const { showError } = useToast();
-  const { isTrackDownloading } = useActiveDownloads();
+  const getDownload = useTrackDownload();
   const getQueueItems = useQueueTrackActions();
-  const { savingKeys, addTrackToLibrary } = useAddTrackToLibrary();
+  const addTrackToLibrary = useAddTrackToLibrary();
 
   const defaultPlaylistName = reserveUniquePlaylistName(
     playlists.staticPlaylists,
     `${artistName || "Artist"} Picks`,
   );
 
+  const playlistTrackFor = (track: ReleaseGroupTrack) => {
+    const membershipTrack = releaseTrackPayload(release, track, artistName, artistMbid);
+    const creditText = track.credits?.length ? formatArtistCredit(track.credits) : null;
+    return {
+      membershipTrack,
+      playlistTrack: {
+        ...membershipTrack,
+        artistName: albumTrackArtist(artistName, artistMbid, creditText),
+      },
+    };
+  };
+
+  const addToPlaylistItem = (
+    tracks: ReturnType<typeof releaseTrackPayload>[],
+    { key, label }: { key: string; label: string },
+  ): LibraryMenuItem | null => {
+    if (!playlists.canUsePlaylists) return null;
+    return {
+      id: "add-to-playlist",
+      label: "Add to playlist",
+      icon: Plus,
+      submenuContent: ({ closeMenu }) => (
+        <TrackPlaylistPickerContent
+          track={tracks.length === 1 ? tracks[0] : null}
+          playlists={playlists.staticPlaylists}
+          loading={playlists.playlistsLoading}
+          saving={playlists.playlistSavingKey === key}
+          error={playlists.playlistsError}
+          defaultNewPlaylistName={defaultPlaylistName}
+          onSelect={async (target: PlaylistSelection) => {
+            const complete = tracks.filter((track) => track.artistName && track.trackName);
+            if (!complete.length) {
+              showError("Track details are incomplete");
+              return;
+            }
+            await playlists.savePlaylistTracks(complete, target, {
+              key,
+              label,
+              defaultName: defaultPlaylistName,
+            });
+            closeMenu();
+          }}
+        />
+      ),
+    };
+  };
+
+  const previewQueueItems = (entries: { track: ReleaseGroupTrack; index: number }[]) =>
+    getQueueItems(
+      entries.flatMap(({ track, index }) =>
+        track.preview_url ? [preview.normalizeTrack(track, index)] : [],
+      ),
+      { source: playbackSource },
+    );
+
   const buildMenuItems = (params: {
     track: ReleaseGroupTrack;
     index: number;
     id: string;
-    isOwned: boolean;
-    downloading: boolean;
-    busy: boolean;
-    downloadLabel: string;
-    membershipTrack: ReturnType<typeof releaseTrackPayload>;
+    download?: TrackDownloadAction;
     playlistTrack: ReturnType<typeof releaseTrackPayload>;
-  }) => {
-    const queueItems = params.track.preview_url
-      ? getQueueItems(preview.normalizeTrack(params.track, params.index), {
-          source: playbackSource,
-        })
-      : [];
-    return groupMenuItems(queueItems, [
-      playlists.canUsePlaylists && {
-        id: "add-to-playlist",
-        label: "Add to playlist",
-        icon: Plus,
-        submenuContent: ({ closeMenu }) => (
-          <TrackPlaylistPickerContent
-            track={params.playlistTrack}
-            playlists={playlists.staticPlaylists}
-            loading={playlists.playlistsLoading}
-            saving={playlists.playlistSavingKey === params.id}
-            error={playlists.playlistsError}
-            defaultNewPlaylistName={defaultPlaylistName}
-            onSelect={async (target: PlaylistSelection) => {
-              if (!params.playlistTrack.artistName || !params.playlistTrack.trackName) {
-                showError("Track details are incomplete");
-                return;
-              }
-              await playlists.savePlaylistTracks([params.playlistTrack], target, {
-                key: params.id,
-                label: "Track",
-                defaultName: defaultPlaylistName,
-              });
-              closeMenu();
-            }}
-          />
-        ),
-      },
-      !params.isOwned && !awaitingRelease && playlists.canAddTracks
-        ? {
-            id: "add-library",
-            label: params.downloadLabel,
-            icon: params.downloading ? DownloadingIcon : Download,
-            disabled: params.busy,
-            onSelect: () => addTrackToLibrary(params.membershipTrack, params.id),
-          }
-        : null,
+  }) =>
+    groupMenuItems(previewQueueItems([params]), [
+      addToPlaylistItem([params.playlistTrack], { key: params.id, label: "Track" }),
+      downloadMenuItem(params.download),
     ]);
-  };
+
+  const selectionMenu =
+    (entries: MergedAlbumTrack<LibraryTrack, ReleaseGroupTrack>[]) =>
+    (keys: TrackListRow["key"][]): MusicMenu | null => {
+      const wanted = new Set(keys.map(String));
+      const picked = entries.filter((entry) => wanted.has(entry.key));
+      if (!picked.length) return null;
+      const playable = picked.flatMap(({ libraryTrack }) =>
+        libraryTrack && firstAvailableFile(libraryTrack) ? [libraryTrack] : [],
+      );
+      if (playable.length === picked.length) return playlists.playableSelectionMenu(playable);
+      const tracks = picked.flatMap(({ libraryTrack, releaseTrack }) => {
+        if (libraryTrack) return [playlists.libraryPlaylistTrack(libraryTrack)];
+        return releaseTrack ? [playlistTrackFor(releaseTrack).playlistTrack] : [];
+      });
+      const playlistItem = addToPlaylistItem(tracks, {
+        key: "selection",
+        label: trackCountLabel(tracks.length),
+      });
+      if (playable.length) return playlists.playableSelectionMenu(playable, playlistItem);
+      const previews = picked.flatMap(({ releaseTrack, releaseIndex }) =>
+        releaseTrack ? [{ track: releaseTrack, index: releaseIndex }] : [],
+      );
+      return {
+        items: groupMenuItems(previewQueueItems(previews), [playlistItem]),
+        onMenuOpen: playlists.loadStaticPlaylists,
+      };
+    };
 
   const buildReleaseTrackRow = (
     track: ReleaseGroupTrack,
@@ -306,27 +295,16 @@ export function useReleaseTracks({
     const id = releaseTrackId(track, preview.trackKey, index);
     const title = track.title || track.trackName || "Unknown Track";
     const isOwned = isOwnedReleaseTrack(track);
-    const membershipTrack = releaseTrackPayload(release, track, artistName, artistMbid);
-    const creditText = track.credits?.length ? formatArtistCredit(track.credits) : null;
-    const playlistTrack = {
-      ...membershipTrack,
-      artistName: albumTrackArtist(artistName, artistMbid, creditText),
-    };
-    const isActiveTrackDownload =
-      albumDownloading || isTrackDownloading(track) || isTrackDownloading(membershipTrack);
-    const downloading = !isOwned && isActiveTrackDownload;
-    const submitting = savingKeys.has(id);
-    const busy = downloading || submitting;
-    const downloadLabel = trackAddLabel(downloading, submitting);
+    const { membershipTrack, playlistTrack } = playlistTrackFor(track);
+    const download =
+      !isOwned && !awaitingRelease && playlists.canAddTracks
+        ? getDownload(membershipTrack, () => void addTrackToLibrary(membershipTrack))
+        : undefined;
     const items = buildMenuItems({
       track,
       index,
       id,
-      isOwned,
-      downloading,
-      busy,
-      downloadLabel,
-      membershipTrack,
+      download,
       playlistTrack,
     });
     return {
@@ -337,19 +315,15 @@ export function useReleaseTracks({
       time: formatDuration(track.length) || "—",
       missing: !isOwned,
       ...preview.previewPlayback(track, index),
-      trailing: (
-        <ReleaseTrackTrailing
-          isOwned={isOwned}
-          canDownload={!awaitingRelease && playlists.canAddTracks}
-          busy={busy}
-          downloadLabel={downloadLabel}
-          title={title}
-          onDownload={() => void addTrackToLibrary(membershipTrack, id)}
-        />
+      downloadStatus: download?.status,
+      trailing: isOwned ? (
+        <OwnedTrackMark />
+      ) : (
+        download && <TrackDownloadButton title={title} download={download} />
       ),
       menu: items.length ? { items, onMenuOpen: playlists.loadStaticPlaylists } : undefined,
     };
   };
 
-  return { buildReleaseTrackRow };
+  return { buildReleaseTrackRow, selectionMenu };
 }

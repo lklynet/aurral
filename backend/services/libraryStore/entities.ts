@@ -113,7 +113,7 @@ function syncMergedArtistSearch(fallbackId: number, movedAlbums: { id: number }[
   }
 }
 
-export function mergeLibraryArtistInto(
+function mergeLibraryArtistInto(
   fallback: ArtistIdentity | null | undefined,
   resolved: ArtistIdentity | null | undefined,
   { syncSearch = true }: { syncSearch?: boolean } = {},
@@ -909,7 +909,7 @@ const artistManagedStmt = db.prepare<[number], { 1: number }>(
 );
 const deleteArtistStmt = db.prepare<[number]>("DELETE FROM library_artists WHERE id = ?");
 
-export function deleteLibraryAlbumRow(albumId: number, artistId: number | null | undefined) {
+function deleteLibraryAlbumRow(albumId: number, artistId: number | null | undefined) {
   clearLibraryManagement("album", albumId);
   deleteAlbumStmt.run(albumId);
   removeLibrarySearchDocument("album", albumId);

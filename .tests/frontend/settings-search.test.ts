@@ -16,6 +16,10 @@ const everything: SettingsSearchContext = {
   signInMethods: true,
   googleOAuth: true,
   sidebarArt: true,
+  friendLibraries: true,
+  pluginsInstalled: true,
+  connectEnabled: true,
+  historyServers: ["navidrome", "plex", "jellyfin"],
 };
 
 const paths = (query: string, context = everything) =>
@@ -86,12 +90,48 @@ test("settings paths fall back to profile and resolve legacy aliases", () => {
     section: resolveSettingsPath("library", true).section,
     item: "monitoring",
   });
-  assert.deepEqual(resolveSettingsPath("discovery/ticketmaster", true), {
-    section: resolveSettingsPath("notifications", true).section,
-    item: "ticketmaster",
-  });
   assert.equal(resolveSettingsPath("general", true).section.id, "system");
   for (const inherited of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
     assert.equal(resolveSettingsPath(inherited, true).section.id, "profile");
   }
+});
+
+test("visible labels and import sources lead to their actual settings", () => {
+  const targets = {
+    "imported history": "listening/spotify",
+    "bring your own history": "listening/spotify",
+    "google takeout": "listening/spotify",
+    "youtube music": "listening/spotify",
+    "friend libraries": "library",
+    "add a folder": "library",
+    tools: "library",
+    "share listening on this server": "profile",
+    "allow aurral accounts": "users",
+    "cached data": "system",
+    "set up Aurral Connect": "connect",
+    date: "system",
+    mode: "listening",
+    gain: "listening",
+    "discord rich presence": "desktop",
+  };
+  for (const [term, path] of Object.entries(targets)) {
+    assert.equal(paths(term, everything)[0], path, term);
+  }
+});
+
+test("search only offers services and setup steps the listener can use", () => {
+  const listener = { ...everything, canManageServer: false, historyServers: ["jellyfin"] as const };
+  assert.deepEqual(paths("plex", listener), []);
+  assert.deepEqual(paths("navidrome", listener), []);
+  assert.deepEqual(paths("jellyfin", listener), ["listening/jellyfin"]);
+  const fresh = {
+    ...everything,
+    connectEnabled: false,
+    pluginsInstalled: false,
+    friendLibraries: false,
+  };
+  assert.deepEqual(paths("friend libraries", fresh), []);
+  assert.deepEqual(paths("installed", fresh), []);
+  assert.deepEqual(paths("server details", fresh), []);
+  assert.equal(searchSettings("connect", fresh)[0]?.path, "connect");
 });

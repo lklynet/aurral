@@ -10,7 +10,7 @@ import type { Feed, Updater } from "./updates.ts";
 
 const execFileAsync = promisify(execFile);
 
-export const MAC_SWAP_SCRIPT = `
+const MAC_SWAP_SCRIPT = `
 pid="$AURRAL_SWAP_PID"
 target="$AURRAL_SWAP_TARGET"
 staged="$AURRAL_SWAP_STAGED"

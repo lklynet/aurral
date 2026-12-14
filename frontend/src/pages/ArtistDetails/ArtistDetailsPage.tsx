@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useId, useMemo, useState } from "react";
-import type { Dispatch, SetStateAction } from "react";
+import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
+  artistPlaylistsQueryOptions,
   extractYoutubeChannelId,
   getArtistPreview,
   updateArtistOverrides,
@@ -9,7 +10,7 @@ import {
 import { useAfterPaint } from "../../hooks/useAfterPaint.ts";
 import { parseResponse } from "hono/client";
 import { artistsClient } from "../../utils/api/clients/artists.ts";
-import { buildTasteArtist, getCoverImage } from "./utils";
+import { buildTasteArtist, getCoverImage, ownedAlbumKey } from "./utils";
 import type { ArtworkWashValue } from "../../components/ArtworkTint.tsx";
 import { useArtistTasteFeedback } from "../../hooks/useArtistTasteFeedback";
 
@@ -21,6 +22,9 @@ import { useToast } from "../../contexts/ToastContext";
 import { useAuth } from "../../contexts/AuthContext";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { useModalDialog } from "../../hooks/useModalDialog.ts";
+import { SkeletonLibraryArtist } from "../../components/Skeletons";
+import { useLibraryArtist, type LocalArtist } from "../library/useLibraryArtist";
+import { EmptyState } from "../library/libraryShared";
 import { useArtistDetails } from "./hooks/useArtistDetails";
 import { useArtistRouteState } from "./hooks/useArtistRouteState.ts";
 import { usePreviewPlayer } from "./hooks/usePreviewPlayer";
@@ -29,15 +33,14 @@ import { ArtistDetailsHero } from "./components/ArtistDetailsHero";
 import { ArtistDetailsActionBar } from "./components/ArtistDetailsActionBar";
 import { ArtistDetailsVideos } from "./components/ArtistDetailsVideos";
 import { useArtistVideos } from "./artistVideosSetting.ts";
-import { matchesDiscographyTab } from "./releaseFilters.ts";
+import { artistFiles } from "./popularTracks.ts";
 import "./ArtistDetailsPage.css";
-import { ArtistFeaturedRelease } from "./components/ArtistReleaseCard";
 import { ArtistDetailsReleaseGroups } from "./components/ArtistDetailsReleaseGroups";
 import { ArtistDetailsAppearsOn } from "./components/ArtistDetailsAppearsOn";
 import { ArtistDetailsPreviewTracks } from "./components/ArtistDetailsPreviewTracks";
 import { ArtistDetailsAbout } from "./components/ArtistDetailsAbout";
 import { ArtistDetailsSimilar } from "./components/ArtistDetailsSimilar";
-import { ArtistDetailsPlaylists } from "./components/ArtistDetailsPlaylists";
+import { DiscoverPlaylistSection } from "../DiscoverPlaylistSection";
 import { ArtistDetailsTour } from "./components/ArtistDetailsTour";
 import { ArtistDetailsListening } from "./components/ArtistDetailsListening";
 import { queryKeys } from "../../queryClient.ts";
@@ -50,6 +53,17 @@ import { ModalBackdrop } from "../../components/ModalBackdrop";
 const ArtworkTint = lazy(() => import("../../components/ArtworkTint.tsx"));
 const StatePanel = lazy(() => import("../../components/StatePanel"));
 const MBID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function ArtistDetailsPlaylists({ mbid, artistName }: { mbid: string; artistName: string }) {
+  const { data } = useQuery(artistPlaylistsQueryOptions(mbid, artistName));
+  return (
+    <DiscoverPlaylistSection
+      title={`Featuring ${artistName}`}
+      className="artist-section"
+      playlists={data?.playlists}
+    />
+  );
+}
 
 function validateArtistIds(musicbrainzId: string, deezerArtistId: string): string | null {
   if (musicbrainzId && !MBID_REGEX.test(musicbrainzId)) {
@@ -189,7 +203,6 @@ function ArtistSecondarySections({
   resolvedArtistName,
   artistCoverImage,
   existsInLibrary,
-  loadingReleases,
   loadingAppearsOn,
   loadingSimilar,
   showVideos,
@@ -206,7 +219,6 @@ function ArtistSecondarySections({
   resolvedArtistName: string;
   artistCoverImage: string | null | undefined;
   existsInLibrary: boolean;
-  loadingReleases: boolean;
   loadingAppearsOn: boolean;
   loadingSimilar: boolean;
   showVideos: boolean;
@@ -221,12 +233,6 @@ function ArtistSecondarySections({
   ) => Promise<unknown>;
   artistFeedbackLookup: ReturnType<typeof useArtistTasteFeedback>["lookup"];
 }) {
-  const showReleases = [
-    loadingReleases,
-    Boolean(artist["release-groups"]?.length),
-    artist.hasArchive,
-    library.libraryReleaseGroups.length > 0,
-  ].some(Boolean);
   const showAppearsOn = loadingAppearsOn || Boolean(artist["appears-on-release-groups"]?.length);
   const showAfterPaintExtras = [afterPaint, Boolean(resolvedArtistName)].every(Boolean);
   const showVideosSection = showVideos && showAfterPaintExtras;
@@ -235,24 +241,6 @@ function ArtistSecondarySections({
 
   return (
     <>
-      {showReleases ? (
-        <ArtistDetailsReleaseGroups
-          artist={artist}
-          loadingReleases={loadingReleases}
-          artistCoverImage={artistCoverImage}
-          getAlbumStatus={library.getAlbumStatus}
-          libraryReleaseGroups={library.libraryReleaseGroups}
-          missingDownloadCount={library.missingDownloadCount}
-          reSearchingMissingAlbums={library.reSearchingMissingAlbums}
-          onReSearchMissingDownloads={canAddAlbum ? library.handleReSearchMissingDownloads : null}
-          canAddAlbum={canAddAlbum}
-          handleRequestAlbum={library.handleRequestAlbum}
-          requestingAlbum={library.requestingAlbum}
-          artistName={artistDisplayName}
-          viewAllLink={{ to: `/artist/${artist.id}/albums`, state: releaseViewState }}
-        />
-      ) : null}
-
       {showAppearsOn ? (
         <ArtistDetailsAppearsOn
           artist={artist}
@@ -318,7 +306,7 @@ function ArtistAfterPaintBlocks({
   const youtubeChannelId = extractYoutubeChannelId(artist);
   return (
     <>
-      {enabled ? <ArtistDetailsTour mbid={mbid} artistName={resolvedArtistName} /> : null}
+      {enabled ? <ArtistDetailsTour mbid={mbid} /> : null}
       {showVideos ? (
         <ArtistDetailsVideos
           mbid={mbid}
@@ -394,23 +382,75 @@ function ArtistHeroTint({
 }
 
 function ArtistDetailsPage() {
-  const { mbid } = useParams();
-  const afterPaint = useAfterPaint();
-  const [heroWash, setHeroWash] = useState<ArtworkWashValue>(null);
+  const { artistId, mbid } = useParams();
+  if (!artistId) return <ArtistOverview key={mbid} mbid={mbid} />;
+  return (
+    <LibraryArtist key={artistId} artistId={artistId}>
+      {(local) => <ArtistOverview mbid={local.mbid} initialLibrary={local} />}
+    </LibraryArtist>
+  );
+}
+
+const countLabel = (count: number, unit: string) =>
+  count ? `${count.toLocaleString()} ${unit}${count === 1 ? "" : "s"}` : "";
+
+type ArtistData = ReturnType<typeof useArtistDetails>;
+
+function artistIdentity(
+  details: ArtistData,
+  local: LocalArtist | undefined,
+  nameFromNav: string | undefined,
+) {
+  const artist = local ? { ...details.artist, name: local.name, id: local.mbid } : details.artist;
+  const artistDisplayName = firstNonEmpty(artist?.name, nameFromNav);
+  const libraryId = local?.id ?? details.libraryArtistId;
+  return {
+    artist,
+    artistDisplayName,
+    libraryId,
+    artistCoverImage: local?.coverUrl || getCoverImage(details.coverImages),
+    unavailable: !local && !details.libraryArtist,
+    resolvedArtistName: resolveDisplayArtistName(artist?.name, nameFromNav),
+  };
+}
+
+function artistSummary(albums: number, tracks: number) {
+  const counts = [countLabel(albums, "album"), countLabel(tracks, "track")]
+    .filter(Boolean)
+    .join(" · ");
+  return counts ? counts + " in Library" : undefined;
+}
+
+function useArtistView(mbid?: string, local?: LocalArtist) {
+  const [ownedSongs, setOwnedSongs] = useState(Boolean(local?.trackCount));
+  const [ownedAlbums, setOwnedAlbums] = useState(Boolean(local?.albums.length));
+  const localOnly = ownedSongs && ownedAlbums;
+  const catalogMbid = localOnly ? undefined : mbid;
   const {
     artistName: artistNameFromNav,
     artistImage: artistImageFromNav,
     inLibrary,
   } = useArtistRouteState();
-  const { showSuccess, showError, showInfo } = useToast();
-  const { hasPermission } = useAuth();
-
-  const details = useArtistDetails(mbid, artistNameFromNav, {
-    inLibrary,
-    seedImage: normalizeSeedImage(artistImageFromNav),
+  const details = useArtistDetails(catalogMbid, local?.name ?? artistNameFromNav, {
+    inLibrary: local ? true : inLibrary,
+    seedImage: local?.coverUrl ?? normalizeSeedImage(artistImageFromNav),
     similar: true,
+    libraryMbid: mbid,
   });
-  const canAddArtist = hasPermission("addArtist");
+  return {
+    mbid,
+    artistNameFromNav,
+    ownedSongs,
+    setOwnedSongs,
+    ownedAlbums,
+    setOwnedAlbums,
+    details,
+    catalogMbid,
+    showExtras: !localOnly && !details.error,
+  };
+}
+
+function useArtistFeedback(artist: ArtistData["artist"], artistDisplayName: string) {
   const {
     lookup: artistFeedbackLookup,
     getFeedbackFlags,
@@ -418,34 +458,15 @@ function ArtistDetailsPage() {
   } = useArtistTasteFeedback();
   type TasteAction = keyof ReturnType<typeof getFeedbackFlags>;
   const [tasteActionPending, setTasteActionPending] = useState<TasteAction | null>(null);
-  const canAddAlbum = hasPermission("addAlbum");
-  const canChangeMonitoring = hasPermission("changeMonitoring");
-  const {
-    artist,
-    coverImages,
-    refreshCover,
-    similarArtists,
-    error,
-    loadingSimilar,
-    loadingLibrary,
-    loadingReleases,
-    loadingAppearsOn,
-    existsInLibrary,
-    libraryArtistId,
-  } = details;
-
-  const artistDisplayName = firstNonEmpty(artist?.name, artistNameFromNav);
-  useDocumentTitle(artistDisplayName);
-
   const tasteArtist = useMemo(
     () =>
       buildTasteArtist({
-        id: artist?.id || mbid,
+        id: artist?.id,
         name: artistDisplayName,
         tags: artist?.tags,
         genres: artist?.genres,
       }),
-    [artist?.genres, artist?.id, artist?.tags, artistDisplayName, mbid],
+    [artist?.genres, artist?.id, artist?.tags, artistDisplayName],
   );
 
   const currentArtistFeedback = useMemo(
@@ -482,6 +503,104 @@ function ArtistDetailsPage() {
     [currentArtistFeedback, handleArtistTasteFeedback, tasteArtist],
   );
 
+  return {
+    artistFeedbackLookup,
+    handleArtistTasteFeedback,
+    handleCurrentArtistTasteFeedback,
+    currentArtistFeedback,
+    tasteActionPending,
+  };
+}
+
+function LibraryArtist({
+  artistId,
+  children,
+  fallback,
+}: {
+  artistId: string;
+  children: (local: LocalArtist) => ReactNode;
+  fallback?: ReactNode;
+}) {
+  const view = useLibraryArtist(artistId);
+  if (view.loading) return <SkeletonLibraryArtist label="Loading artist" />;
+  if (view.local) return children(view.local);
+  if (fallback) return fallback;
+  if (!view.error) {
+    return <EmptyState title="Not found" message="This item is no longer in the Library." />;
+  }
+  return (
+    <div className="native-library-state" role="alert">
+      <strong>Library unavailable</strong>
+      <span>{getApiErrorMessage(view.error, "Couldn’t load this artist.")}</span>
+      <button
+        type="button"
+        className="native-library-state__action"
+        onClick={() => void view.retry()}
+      >
+        Try again
+      </button>
+    </div>
+  );
+}
+
+function ArtistOverview({ mbid, initialLibrary }: { mbid?: string; initialLibrary?: LocalArtist }) {
+  const view = useArtistView(mbid, initialLibrary);
+  if (initialLibrary) return <ArtistContent view={view} local={initialLibrary} />;
+  if (view.details.loadingLibraryLookup) return <SkeletonLibraryArtist label="Loading artist" />;
+  const artistId = view.details.libraryArtistId;
+  const catalog = <ArtistContent view={view} />;
+  if (!artistId) return catalog;
+  return (
+    <LibraryArtist artistId={artistId} fallback={catalog}>
+      {(local) => <ArtistContent view={view} local={local} />}
+    </LibraryArtist>
+  );
+}
+
+function ArtistContent({
+  view,
+  local,
+}: {
+  view: ReturnType<typeof useArtistView>;
+  local?: LocalArtist;
+}) {
+  const { mbid, ownedSongs, setOwnedSongs, ownedAlbums, setOwnedAlbums, details, catalogMbid } =
+    view;
+  const {
+    unavailable,
+    artist,
+    artistDisplayName,
+    artistCoverImage,
+    resolvedArtistName,
+    libraryId,
+  } = artistIdentity(details, local, view.artistNameFromNav);
+  const afterPaint = useAfterPaint();
+  const [heroWash, setHeroWash] = useState<ArtworkWashValue>(null);
+  const { showSuccess, showError, showInfo } = useToast();
+  const { hasPermission } = useAuth();
+
+  const canAddArtist = hasPermission("addArtist");
+  const canAddAlbum = hasPermission("addAlbum");
+  const canChangeMonitoring = hasPermission("changeMonitoring");
+  const {
+    refreshCover,
+    similarArtists,
+    error,
+    loadingSimilar,
+    loadingReleases,
+    loadingAppearsOn,
+    existsInLibrary,
+  } = details;
+
+  useDocumentTitle(artistDisplayName);
+
+  const {
+    artistFeedbackLookup,
+    handleArtistTasteFeedback,
+    handleCurrentArtistTasteFeedback,
+    currentArtistFeedback,
+    tasteActionPending,
+  } = useArtistFeedback(artist, artistDisplayName);
   const library = useArtistDetailsLibrary({
     ...details,
     showSuccess,
@@ -489,10 +608,15 @@ function ArtistDetailsPage() {
     showInfo,
   });
 
-  const preview = usePreviewPlayer(mbid, artistNameFromNav, artist, {
+  const files = useMemo(
+    () => artistFiles(details.ownedTracks, mbid ?? "", artistDisplayName),
+    [details.ownedTracks, mbid, artistDisplayName],
+  );
+  const preview = usePreviewPlayer(catalogMbid, artistDisplayName, {
     initialTracks: details.topTracks,
     loadingDetails: loadingReleases,
-    ownedTracks: details.ownedTracks,
+    catalogError: Boolean(error),
+    ownedTracks: files,
     loadingLibraryLookup: details.loadingLibraryLookup,
   });
   const showVideos = useArtistVideos();
@@ -506,27 +630,14 @@ function ArtistDetailsPage() {
     showError,
   });
 
-  const artistCoverImage = getCoverImage(coverImages);
-  const resolvedArtistName = resolveDisplayArtistName(artist?.name, artistNameFromNav);
-  const { getAlbumStatus } = library;
-  const librarySummary = useMemo(() => {
-    if (!existsInLibrary || !libraryArtistId) return null;
-    const albums = (artist?.["release-groups"] ?? []).filter((release) =>
-      matchesDiscographyTab(release, "albums"),
-    );
-    const owned = albums.flatMap((releaseGroup) => {
-      const status = releaseGroup.id ? getAlbumStatus(releaseGroup.id) : null;
-      return status?.status === "available" ? [status] : [];
-    });
-    return {
-      to: `/library/artist/${encodeURIComponent(libraryArtistId)}`,
-      owned: owned.length,
-      total: albums.length,
-      incomplete: owned.filter((status) => status.partial).length,
-    };
-  }, [artist, existsInLibrary, getAlbumStatus, libraryArtistId]);
-
-  if (error) {
+  const ownedReleases = useMemo(() => {
+    const ids = new Set(details.ownedAlbums.map(ownedAlbumKey));
+    return library.libraryReleaseGroups.filter((release) => ids.has(release.id));
+  }, [library.libraryReleaseGroups, details.ownedAlbums]);
+  const summary = local
+    ? artistSummary(local.albumCount, local.trackCount)
+    : artistSummary(ownedReleases.length, files.length);
+  if (error && unavailable) {
     return (
       <Suspense fallback={null}>
         <StatePanel
@@ -543,76 +654,89 @@ function ArtistDetailsPage() {
     );
   }
 
-  if (!artist || !mbid) return null;
+  if (!artist) return null;
 
   return (
     <div
       className="artist-details-page artist-overview"
       style={buildHeroWashStyle(artistCoverImage, heroWash)}
     >
+      {local?.modals}
       <ArtistHeroTint enabled={afterPaint} src={artistCoverImage} onWash={setHeroWash} />
-      <ArtistDetailsHero artist={artist} coverImages={coverImages} onCoverError={refreshCover} />
-
-      <ArtistDetailsActionBar
-        library={library}
-        mbid={mbid}
-        artistName={artistDisplayName}
-        existsInLibrary={existsInLibrary}
-        librarySummary={librarySummary}
-        loadingLibrary={loadingLibrary}
-        canChangeMonitoring={canChangeMonitoring}
-        canAddArtist={canAddArtist}
-        previewOnly={preview.previewOnly}
-        isArtistPlaybackActive={preview.isArtistPlaybackActive}
-        handlePreviewPlayAll={preview.handlePreviewPlayAll}
-        handlePreviewShuffle={preview.handlePreviewShuffle}
-        canPlayPreviews={preview.canPlayPreviews}
-        missingDownloads={buildMissingDownloadsAction(canAddAlbum, library)}
-        onEditIds={editIds.handleOpenEditIds}
-        onTasteFeedback={handleCurrentArtistTasteFeedback}
-        tasteFeedbackUsed={currentArtistFeedback}
-        tasteActionPending={tasteActionPending}
-      />
-
-      <div className="artist-top">
-        <ArtistDetailsPreviewTracks
+      <ArtistDetailsHero
+        artist={artist}
+        heroImage={artistCoverImage}
+        summary={summary}
+        onCoverError={refreshCover}
+      >
+        {local?.scanProgress}
+        <ArtistDetailsActionBar
+          local={local}
+          library={library}
           mbid={mbid}
           artistName={artistDisplayName}
-          loadingPreview={preview.loadingPreview}
-          resolvedTracks={preview.resolvedTracks}
-          playingPreviewId={preview.playingPreviewId}
-          isArtistPlaybackActive={preview.isArtistPlaybackActive}
-          handlePreviewPlay={preview.handlePreviewPlay}
+          showAdd={!local && !files.length && !details.loadingLibraryLookup}
+          canChangeMonitoring={canChangeMonitoring}
+          canAddArtist={canAddArtist}
+          player={preview}
+          missingDownloads={buildMissingDownloadsAction(canAddAlbum, library)}
+          onEditIds={editIds.handleOpenEditIds}
+          onTasteFeedback={handleCurrentArtistTasteFeedback}
+          tasteFeedbackUsed={currentArtistFeedback}
+          tasteActionPending={tasteActionPending}
         />
+      </ArtistDetailsHero>
 
-        <ArtistFeaturedRelease
-          key={mbid}
-          artist={artist}
-          artistName={artistDisplayName}
-          fallbackCoverUrl={artistCoverImage}
-          library={library}
-          canAddAlbum={canAddAlbum}
-        />
-      </div>
+      {error ? (
+        <p className="artist-section" role="alert">
+          Couldn’t load the catalog. Your Library is still available.
+        </p>
+      ) : null}
+      <ArtistDetailsPreviewTracks
+        mbid={mbid}
+        local={local}
+        files={files}
+        owned={ownedSongs}
+        onChange={setOwnedSongs}
+        libraryId={libraryId}
+        artistName={artistDisplayName}
+        loadingPreview={preview.loadingPreview}
+        resolvedTracks={preview.resolvedTracks}
+        playback={preview.playback}
+      />
 
-      <ArtistSecondarySections
+      <ArtistDetailsReleaseGroups
         artist={artist}
         mbid={mbid}
-        artistDisplayName={artistDisplayName}
-        resolvedArtistName={resolvedArtistName}
+        local={local}
+        loading={loadingReleases}
         artistCoverImage={artistCoverImage}
-        existsInLibrary={existsInLibrary}
-        loadingReleases={loadingReleases}
-        loadingAppearsOn={loadingAppearsOn}
-        loadingSimilar={loadingSimilar}
-        showVideos={showVideos}
-        afterPaint={afterPaint}
-        canAddAlbum={canAddAlbum}
-        similarArtists={similarArtists}
         library={library}
-        onArtistFeedback={handleArtistTasteFeedback}
-        artistFeedbackLookup={artistFeedbackLookup}
+        ownedReleases={ownedReleases}
+        canAddAlbum={canAddAlbum}
+        owned={ownedAlbums}
+        onChange={setOwnedAlbums}
       />
+
+      {catalogMbid && view.showExtras ? (
+        <ArtistSecondarySections
+          artist={artist}
+          mbid={catalogMbid}
+          artistDisplayName={artistDisplayName}
+          resolvedArtistName={resolvedArtistName}
+          artistCoverImage={artistCoverImage}
+          existsInLibrary={existsInLibrary}
+          loadingAppearsOn={loadingAppearsOn}
+          loadingSimilar={loadingSimilar}
+          showVideos={showVideos}
+          afterPaint={afterPaint}
+          canAddAlbum={canAddAlbum}
+          similarArtists={similarArtists}
+          library={library}
+          onArtistFeedback={handleArtistTasteFeedback}
+          artistFeedbackLookup={artistFeedbackLookup}
+        />
+      ) : null}
 
       <EditArtistIdsModal
         show={editIds.showEditIdsModal}

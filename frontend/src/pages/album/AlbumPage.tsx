@@ -1,5 +1,6 @@
+import { refreshActiveDownloads } from "../../utils/api/endpoints/library";
 import { AlbumFavoriteButton } from "../../components/CatalogFavoriteButton";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
@@ -733,9 +734,7 @@ function buildAlbumPlayButtonProps(params: {
     previewOnly: !params.libraryResolving,
     disabled: params.libraryResolving || params.preview.disabled,
     isPlaying: params.preview.isListPlaying,
-    isShuffleEnabled: params.preview.isShuffleEnabled,
     onPlay: params.preview.handlePlayAll,
-    onShuffle: params.preview.handleShufflePlay,
   };
 }
 
@@ -916,11 +915,13 @@ function AlbumTracksSection({
   title,
   highlightKey,
   loading,
+  selectionMenu,
 }: {
   rows: TrackListRow[];
   title: string;
   highlightKey: string | null;
   loading: boolean;
+  selectionMenu: ComponentProps<typeof TrackList>["selectionMenu"];
 }) {
   if (rows.length) {
     return (
@@ -929,6 +930,7 @@ function AlbumTracksSection({
         rows={rows}
         variant="release"
         highlightKey={highlightKey}
+        selectionMenu={selectionMenu}
       />
     );
   }
@@ -1012,7 +1014,7 @@ function useAlbumLibraryContext(
     libraryAlbum,
     actions,
     isPreviewLibrary,
-    tracksLoaded: hasCompleteLibraryTracks(queryData?.pageResults?.[0]),
+    tracksLoaded: hasCompleteLibraryTracks(queryData?.page),
   });
 
   return {
@@ -1479,7 +1481,6 @@ function useAlbumPresentation(params: {
     artistMbid: rel.artistMbid,
     preview,
     playbackSource,
-    albumDownloading: status.releaseDownloading,
     playlists: lib.actions,
   });
   const friendCtx = useAlbumFriendContext(lib.isPreviewLibrary, lib.libraryAlbum, albumTracks);
@@ -1531,6 +1532,7 @@ function useAlbumPresentation(params: {
     preview,
     friendCtx,
     rows,
+    selectionMenu: releaseRows.selectionMenu(entries),
     groupTabs: albumGroups.tabs,
     highlightKey: findHighlightKey(entries, params.trackParam),
   };
@@ -1666,7 +1668,7 @@ function AlbumPage() {
             editionNote={view.editionNote}
             awaitingRelease={view.status.awaitingRelease}
             awaitingReleaseDate={view.status.awaitingReleaseDate}
-            onChanged={lib.actions.refreshLibraryActivity}
+            onChanged={refreshActiveDownloads}
             onSettled={lib.albumState.reloadLibraryAlbumTracks}
           />
         }
@@ -1721,6 +1723,7 @@ function AlbumPage() {
         title={rel.title}
         highlightKey={view.highlightKey}
         loading={lib.libraryLoading || view.tracksLoading}
+        selectionMenu={view.selectionMenu}
       />
       <AlbumLabelFooter rel={rel} />
       {lightboxOpen ? (

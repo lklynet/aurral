@@ -1,6 +1,6 @@
 import { ERA_MIX_PREFIX, TIME_MIX_PREFIX } from "../../../lib/browsePlaylists.ts";
 import { BrowsePlaylistCard } from "./DiscoverPlaylistSection";
-import { playlistCategoryPath, useMadeForYou, useSyncedPlaylistIds } from "./usePlaylistShelf";
+import { playlistCategoryPath, useMadeForYou, useSyncedPlaylists } from "./usePlaylistShelf";
 import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
 import { DiscoverRail } from "../components/DiscoverRail";
 import StatePanel from "../components/StatePanel";
@@ -25,7 +25,7 @@ const MIX_ORDER = [
 export function DiscoverMixes() {
   const { data, isError, refetch, isFetching } = useMadeForYou();
   const playbackFor = useCatalogPlayback();
-  const syncedId = useSyncedPlaylistIds();
+  const { findSynced } = useSyncedPlaylists();
   const mixes = data?.mixes.filter((mix) => mix.trackCount > 0) ?? [];
   const picks = [
     ...new Set([
@@ -53,7 +53,7 @@ export function DiscoverMixes() {
             key={mix.id}
             playlist={mix}
             playbackFor={playbackFor}
-            syncedId={syncedId(mix)}
+            synced={findSynced(mix)}
             detail={MIX_DESCRIPTIONS.get(mix.id) ?? mix.description ?? undefined}
           />
         ))}

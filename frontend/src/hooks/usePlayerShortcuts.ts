@@ -27,7 +27,6 @@ const KEY_HANDLERS = [
   "[role='spinbutton']",
   "[role='tablist']",
   "[role='radiogroup']",
-  "[role='grid']",
   "[role='tree']",
   "[aria-roledescription='sortable']",
 ].join(",");

@@ -1,4 +1,4 @@
-import type { NativeImportProvider } from "./importProviders.ts";
+import { playlistSource, type NativeImportProvider } from "./importProviders.ts";
 
 export const BROWSE_PROVIDERS = ["deezer", "mix", "discovery", "community"] as const;
 
@@ -11,6 +11,21 @@ export const BROWSE_IMPORT_PROVIDERS = {
   discovery: "aurral-discovery",
   community: "aurral-community",
 } as const satisfies Record<BrowseProvider, NativeImportProvider>;
+
+export function browsePlaylistSource(
+  source?: {
+    provider: string;
+    externalId?: string | null;
+    syncEnabled?: boolean;
+  } | null,
+) {
+  if (!source?.syncEnabled || !source.externalId) return null;
+  const normalized = playlistSource(source.provider, source.externalId);
+  const provider = BROWSE_PROVIDERS.find(
+    (key) => BROWSE_IMPORT_PROVIDERS[key] === normalized.provider,
+  );
+  return provider ? { provider, id: normalized.externalId } : null;
+}
 
 export const isBrowseProvider = (value: unknown): value is BrowseProvider =>
   BROWSE_PROVIDERS.some((provider) => provider === value);
@@ -37,6 +52,17 @@ export const TIME_MIX_PREFIX = "time-";
 export const ERA_MIX_PREFIX = "era-";
 export const LISTENS_MIX_PREFIX = "listens-";
 export const FRIEND_BLEND_MIX_PREFIX = "friend-blend-";
+
+export function playlistHighlights<T extends { id: string }>(
+  sections: { playlists: T[] }[],
+  recommendations: T[],
+) {
+  const featured = [0, 1].flatMap((i) =>
+    sections.flatMap(({ playlists }) => playlists.slice(i, i + 1)),
+  );
+  const listed = new Set(sections.flatMap(({ playlists }) => playlists.map((p) => p.id)));
+  return [...featured, ...recommendations.filter((p) => !listed.has(p.id))].slice(0, 12);
+}
 
 export function withCommunityPicks<T, U extends { id: string }>(
   editorial: T[],

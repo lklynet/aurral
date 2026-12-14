@@ -91,11 +91,6 @@ export const queryKeys = {
   downloadClientSettings: ["settings", "download-clients"],
   managedSlskd: ["settings", "slskd-managed"],
   activityRequests: (userId: MaybeId): QueryKey => ["activity", "requests", userId || null],
-  libraryActivityRequests: (userId: MaybeId): QueryKey => [
-    "library",
-    "activity-requests",
-    userId || null,
-  ],
   shareLinks: (userId: MaybeId): QueryKey => ["share-links", userId || null],
   lyrics: (track: Record<string, string | undefined>): QueryKey => ["lyrics", track],
   trackPulse: (lookup: Record<string, string | undefined> | null): QueryKey => [
@@ -136,7 +131,6 @@ export const queryKeys = {
     options,
   ],
   libraryLookup: (id: string): QueryKey => ["library", "lookup", id],
-  libraryArtistPlays: (artistId: string): QueryKey => ["library", "artist-plays", artistId],
   libraryLookupBatch: (ids: string[]): QueryKey => ["library", "lookup-batch", [...ids].sort()],
   libraryViewPrefix: LIBRARY_VIEW_QUERY_KEY,
   libraryPagePrefix: LIBRARY_PAGE_QUERY_KEY,
@@ -153,12 +147,7 @@ export const queryKeys = {
     albumId,
     releaseGroupMbid || null,
   ],
-  nearbyShows: (zip: MaybeText, country: MaybeText): QueryKey => [
-    "shows",
-    "nearby",
-    zip || null,
-    country || null,
-  ],
+  nearbyShows: (userId: MaybeId): QueryKey => ["shows", "nearby", userId],
   releases: (): QueryKey => ["library", "releases"],
   releaseFeed: (userId: MaybeId, when: string): QueryKey => [
     "library",
@@ -243,12 +232,7 @@ export const queryKeys = {
     artistName || "",
   ],
   artistPlaylistsPrefix: [...discoveryPlaylists, "artist"],
-  artistShows: (mbid: MaybeText, artistName: MaybeText): QueryKey => [
-    "artists",
-    "shows",
-    mbid || null,
-    artistName || "",
-  ],
+  artistShows: (mbid?: MaybeText): QueryKey => ["artists", "shows", ...(mbid ? [mbid] : [])],
   artistListening: (mbid: MaybeText, artistName: MaybeText): QueryKey => [
     "artists",
     "listening",

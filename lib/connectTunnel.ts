@@ -20,7 +20,6 @@ export const FRAME_STREAM_RESUME = 0x11;
 
 export const TUNNEL_CLOSE_REPLACED = 4009;
 export const TUNNEL_CLOSE_EXPIRED = 4008;
-export const TUNNEL_CLOSE_UNAUTHORIZED = 4401;
 
 export type FrameType =
   | typeof FRAME_REQ_HEAD

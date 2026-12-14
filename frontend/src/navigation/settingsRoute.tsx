@@ -1,7 +1,7 @@
 import { forwardRef, useCallback } from "react";
 import { Link, useLocation, useNavigate, type LinkProps, type Location } from "react-router";
 
-export const SETTINGS_PARAM = "settings";
+const SETTINGS_PARAM = "settings";
 
 type SettingsHistory = { depth: number; from: string | null };
 type SettingsLocation = Pick<Location, "pathname" | "search" | "hash" | "state">;

@@ -13,7 +13,7 @@ const normalize = (value: string | null | undefined) =>
 const searchArtist = (value: string | null | undefined) =>
   value?.replace(/^Preview\s*·\s*/i, "").trim() ?? "";
 
-export const discordAlbumName = (value: string | null | undefined) =>
+const discordAlbumName = (value: string | null | undefined) =>
   normalize(value).replace(/\s+-\s+(?:single|ep)$/, "");
 
 export const sameDiscordArtist = (credit: string, artist: string | null | undefined) => {

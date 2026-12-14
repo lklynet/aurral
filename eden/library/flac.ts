@@ -14,7 +14,7 @@ const FRONT_COVER = 3;
 const MAX_BLOCK_BYTES = 0xff_ffff;
 // Aurral refuses a lossless file under 48 kbit/s as too small to hold music of its
 // length, so every file is padded up to a size a real one could have.
-export const SILENT_FLAC_KBPS = 64;
+const SILENT_FLAC_KBPS = 64;
 
 const crcTable = (bits: 8 | 16, polynomial: number) => {
   const top = 1 << (bits - 1);

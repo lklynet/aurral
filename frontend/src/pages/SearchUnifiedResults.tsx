@@ -5,7 +5,7 @@ import { FlowPlaylistCard, LibraryPlaylistCard } from "../components/PlaylistCar
 import { useQuery } from "@tanstack/react-query";
 import { playlistStatusQueryOptions } from "../queryOptions";
 import { BrowsePlaylistCard } from "./DiscoverPlaylistSection";
-import { useSyncedPlaylistIds } from "./usePlaylistShelf";
+import { useSyncedPlaylists } from "./usePlaylistShelf";
 import RouteLink from "../components/RouteLink";
 import SearchAlbumResults, {
   SearchAlbumCard,
@@ -96,10 +96,10 @@ function SectionHeader({
   );
 }
 
-export function PlaylistCards({ playlists }: { playlists: SearchItem[] }) {
+export function PlaylistCards({ playlists, row }: { playlists: SearchItem[]; row?: boolean }) {
   const { artworkUrlFor } = usePlaylistArtwork();
   const playbackFor = useCatalogPlayback();
-  const syncedId = useSyncedPlaylistIds();
+  const { findSynced } = useSyncedPlaylists();
   const { data: status } = useQuery({
     ...playlistStatusQueryOptions(),
     enabled: playlists.some((playlist) => playlist.source === "library"),
@@ -111,6 +111,7 @@ export function PlaylistCards({ playlists }: { playlists: SearchItem[] }) {
     if (playlist.sourceFlowId) {
       return (
         <FlowPlaylistCard
+          row={row}
           key={key}
           flow={status?.flows.find((flow) => flow.id === id) ?? item}
           stats={status?.flowStats[id]}
@@ -122,9 +123,10 @@ export function PlaylistCards({ playlists }: { playlists: SearchItem[] }) {
     const stats = status?.staticPlaylistStats[id];
     return (
       <LibraryPlaylistCard
+        row={row}
         key={key}
         playlist={status?.staticPlaylists.find((entry) => entry.id === id) ?? item}
-        playable={!!stats?.done}
+        stats={stats}
         playbackFor={playbackFor}
         artworkUrl={artworkUrl}
         detail={getPlaylistResultDetail(playlist)}
@@ -145,10 +147,11 @@ export function PlaylistCards({ playlists }: { playlists: SearchItem[] }) {
       } as const;
       return (
         <BrowsePlaylistCard
+          row={row}
           key={playlist.key ?? id}
           playlist={entry}
           playbackFor={playbackFor}
-          syncedId={syncedId(entry)}
+          synced={findSynced(entry)}
         />
       );
     }

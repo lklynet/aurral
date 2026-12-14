@@ -20,7 +20,7 @@ const [
   () => import("../../backend/config/db-sqlite.ts"),
   () => import("../../backend/db/helpers/index.ts"),
   () => import("../../backend/services/sabnzbdClient.ts"),
-  () => import("../../backend/services/sabnzbdCleanup.ts"),
+  () => import("../../backend/services/usenetCleanup.ts"),
   () => import("../../backend/services/pathMappings.ts"),
 );
 

@@ -2,11 +2,6 @@ import * as v from "valibot";
 import { LOGIN, paths } from "../state.ts";
 import { json, jsonBody, local, until, type Service } from "./service.ts";
 
-const PLAYBACK_REPORTING = {
-  name: "Playback Reporting",
-  guid: "5c53438191a343cb907a35aa02eb9d2c",
-  version: "19.0.0.0",
-};
 const API_KEY_NAME = "Aurral";
 const PLAYS = 12;
 
@@ -20,12 +15,13 @@ const keys = v.looseObject({
 const items = v.looseObject({
   Items: v.array(v.looseObject({ Id: v.string(), RunTimeTicks: v.optional(v.number(), 0) })),
 });
+const tasks = v.array(v.looseObject({ Key: v.optional(v.string()), State: v.string() }));
 const plugins = v.array(v.looseObject({ Name: v.string(), Status: v.optional(v.string()) }));
 
 export const jellyfin: Service = {
   containers: ["jellyfin"],
   about: (ports) => `${local(ports.jellyfin)}  ${LOGIN.username} / ${LOGIN.password}`,
-  async setup({ ports, api, restart }) {
+  async setup({ ports, api }) {
     const base = local(ports.jellyfin);
     const ready = () =>
       until("Jellyfin to start", () => json(`${base}/System/Info/Public`).then(() => true));
@@ -44,43 +40,40 @@ export const jellyfin: Service = {
     await post("/Startup/Complete");
 
     // Jellyfin answers its public endpoints a moment before it accepts logins.
-    const signIn = () =>
-      until("Jellyfin to accept a login", async () =>
-        v.parse(
-          session,
-          await post("/Users/AuthenticateByName", { Username: LOGIN.username, Pw: LOGIN.password }),
-        ),
-      );
-    let { AccessToken: token } = await signIn();
-    const authorized = { headers: { authorization: client(token) } };
-
-    await post(
-      `/Packages/Installed/${encodeURIComponent(PLAYBACK_REPORTING.name)}?assemblyGuid=${PLAYBACK_REPORTING.guid}&version=${PLAYBACK_REPORTING.version}`,
-      {},
-      token,
+    const signedIn = await until("Jellyfin to accept a login", async () =>
+      v.parse(
+        session,
+        await post("/Users/AuthenticateByName", { Username: LOGIN.username, Pw: LOGIN.password }),
+      ),
     );
-    await until("the Playback Reporting plugin to install", async () =>
-      v
-        .parse(plugins, await json(`${base}/Plugins`, authorized))
-        .some((plugin) => plugin.Name === PLAYBACK_REPORTING.name),
-    );
-    restart("jellyfin");
-    await ready();
-    const signedIn = await signIn();
-    token = signedIn.AccessToken;
+    const token = signedIn.AccessToken;
     const userId = signedIn.User.Id;
     const withToken = { headers: { authorization: client(token) } };
 
+    const installed = v.parse(plugins, await json(`${base}/Plugins`, withToken));
+    if (
+      !installed.some(
+        (plugin) => plugin.Name === "Playback Reporting" && plugin.Status === "Active",
+      )
+    ) {
+      throw new Error("Jellyfin Playback Reporting is not active");
+    }
     await post(
       `/Library/VirtualFolders?${new URLSearchParams({
         name: "Music",
         collectionType: "music",
         paths: paths.library,
-        refreshLibrary: "true",
+        refreshLibrary: "false",
       })}`,
       { LibraryOptions: {} },
       token,
     );
+    await until("the initial Jellyfin scan to finish", async () =>
+      v
+        .parse(tasks, await json(`${base}/ScheduledTasks`, withToken))
+        .some((task) => task.Key === "RefreshLibrary" && task.State === "Idle"),
+    );
+    await post("/Library/Refresh", {}, token);
     const tracks = await until(
       "Jellyfin to scan the Library",
       async () => {

@@ -1,5 +1,4 @@
-import { useAudioQueue } from "../contexts/audioQueueContext";
-import { useLounge } from "../contexts/LoungeContext";
+import { useTrackPlayback } from "../hooks/useTrackPlayback";
 import { normalizePreviewTrack, normalizeStreamQueueTrack } from "../utils/audioQueue";
 import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
 import {
@@ -12,7 +11,7 @@ import {
 import { formatDuration } from "../pages/library/libraryShared";
 import { searchTrackPayload } from "../pages/searchPageUtils";
 import { TrackList, type TrackListRow } from "./TrackList";
-import { useSongMenu } from "./TrackActions";
+import { useSongMenu, useSongSelectionMenu, type SongPick } from "./TrackActions";
 import RouteLink from "./RouteLink";
 
 function songQueueTrack(song: SearchItem) {
@@ -72,60 +71,42 @@ function songSubtitle(song: SearchItem) {
   );
 }
 
+function searchSongPick(song: SearchItem, index: number) {
+  const key = getSearchResultKey(song, index);
+  const queueTrack = songQueueTrack(song);
+  const libraryTrackId = queueTrack?.libraryTrackId;
+  return {
+    key,
+    queueTrack,
+    song: {
+      ...searchTrackPayload(song),
+      id: String(key),
+      libraryOwned: !!song.inLibrary,
+      libraryTrackId,
+      libraryAlbumId: song.libraryAlbumId,
+      libraryArtistId: song.libraryArtistId,
+      deezerAlbumId: song.deezerAlbumId,
+    },
+  } satisfies SongPick;
+}
+
 export function useSearchSongRow(query: string) {
-  const { currentTrack, isPlaying, isStarting, isLoading, playTrack, togglePlayPause, preview } =
-    useAudioQueue();
-  const { lounge } = useLounge();
+  const { playback } = useTrackPlayback();
   const songMenu = useSongMenu();
-  const running = isPlaying || isStarting;
-  const canPreview = !!preview && !lounge;
-  function playback(track: ReturnType<typeof songQueueTrack>) {
-    if (!track) return { onPlay: null };
-    const active = currentTrack?.id === track.id;
-    const sample = !!track.isPreview;
-    const toggle = () => {
-      if (track.isPreview && preview) {
-        if (active && preview.active) preview.end();
-        else preview.start(track);
-      } else if (active) togglePlayPause();
-      else playTrack(track);
-    };
-    return {
-      active,
-      playing: active && (running || (sample && preview?.active)),
-      loading: active && isLoading,
-      previewOnly: sample,
-      sample,
-      onPlay: !sample || canPreview ? toggle : null,
-    };
-  }
   return (song: SearchItem, index: number): TrackListRow => {
-    const key = getSearchResultKey(song, index);
-    const track = songQueueTrack(song);
-    const libraryTrackId = track?.libraryTrackId;
+    const pick = searchSongPick(song, index);
     const titleLink = getSearchResultLink(song, { query });
     return {
-      key,
+      key: pick.key,
       title: song.title || "Unknown track",
       titleLink,
       number: index + 1,
       subtitle: titleLink ? songSubtitle(song) : song.artistName,
       cover: { src: song.coverUrl, label: song.albumTitle || song.title },
-      ...playback(track),
-      libraryTrackId,
+      ...playback(pick.queueTrack),
+      libraryTrackId: pick.song.libraryTrackId,
       time: formatDuration(song.durationMs),
-      menu: songMenu(
-        {
-          ...searchTrackPayload(song),
-          id: String(key),
-          libraryOwned: !!song.inLibrary,
-          libraryTrackId,
-          libraryAlbumId: song.libraryAlbumId,
-          libraryArtistId: song.libraryArtistId,
-          deezerAlbumId: song.deezerAlbumId,
-        },
-        track,
-      ),
+      ...songMenu(pick.song, pick.queueTrack),
     };
   };
 }
@@ -140,5 +121,13 @@ export default function SearchSongList({
   query: string;
 }) {
   const row = useSearchSongRow(query);
-  return <TrackList label={label} rows={songs.map(row)} variant="compact" />;
+  const selectSongs = useSongSelectionMenu();
+  return (
+    <TrackList
+      label={label}
+      rows={songs.map(row)}
+      variant="compact"
+      selectionMenu={selectSongs(songs.map(searchSongPick))}
+    />
+  );
 }

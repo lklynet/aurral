@@ -3,7 +3,7 @@ import * as v from "valibot";
 import type { AurralApi } from "../aurral.ts";
 import type { Ports } from "../state.ts";
 
-export type EdenContext = {
+type EdenContext = {
   ports: Ports;
   api: AurralApi;
   restart: (container: string) => void;

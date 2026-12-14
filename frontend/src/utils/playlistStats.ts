@@ -78,8 +78,8 @@ export const getPlaylistStateFromStats = (stats: PlaylistStats) => {
 };
 
 export const hasReviewActivity = (
-  status: Pick<PlaylistStatus, "reviewCount"> | null | undefined,
+  status: Pick<PlaylistStatus, "reviewableCount"> | null | undefined,
 ) => {
   if (!status) return false;
-  return statCount(status.reviewCount) > 0;
+  return statCount(status.reviewableCount) > 0;
 };

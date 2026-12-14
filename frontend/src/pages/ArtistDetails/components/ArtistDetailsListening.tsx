@@ -7,7 +7,7 @@ import { artistListeningQueryOptions } from "../../../utils/api/endpoints/artist
 import { normalizeStreamQueueTrack } from "../../../utils/audioQueue";
 import { getReleaseGroupCoverUrl, type ReleaseGroup } from "../utils";
 import { TrackList } from "../../../components/TrackList";
-import { useSongMenu } from "../../../components/TrackActions";
+import { useSongMenu, useSongSelectionMenu } from "../../../components/TrackActions";
 
 const WEEK_MS = 7 * 86_400_000;
 const MIN_ACTIVE_WEEKS = 8;
@@ -109,14 +109,29 @@ export function ArtistDetailsListening({
   const { playTrack, togglePlayPause, matchesSource, currentTrack, isPlaying, isLoading } =
     useAudioQueue();
   const songMenu = useSongMenu();
+  const selectSongs = useSongSelectionMenu();
   const listening = data?.listening;
   if (!listening) return null;
 
   const source = { type: "artist-listening", id: mbid, label: artistName };
   const fromHere = matchesSource(source);
-  const queue = listening.topTracks.flatMap((track) =>
-    track.queueTrack ? [normalizeStreamQueueTrack(track.queueTrack)] : [],
-  );
+  const picks = listening.topTracks.map((track) => {
+    const id = track.queueTrack?.id ?? track.title;
+    return {
+      key: id,
+      track,
+      song: {
+        ...track.queueTrack,
+        id,
+        artistName,
+        artistMbid: mbid,
+        albumName: track.album,
+        trackName: track.title,
+      },
+      queueTrack: track.queueTrack ? normalizeStreamQueueTrack(track.queueTrack) : null,
+    };
+  });
+  const queue = picks.flatMap((pick) => pick.queueTrack ?? []);
   const coverFor = (album: string | null) => {
     const match = album
       ? releaseGroups.find(
@@ -160,17 +175,8 @@ export function ArtistDetailsListening({
       <TrackList
         label={`Your top ${artistName} tracks`}
         variant="compact"
-        rows={listening.topTracks.map((track, index) => {
-          const entry = track.queueTrack ? normalizeStreamQueueTrack(track.queueTrack) : null;
+        rows={picks.map(({ track, song, queueTrack: entry }, index) => {
           const active = !!entry && fromHere && currentTrack?.id === entry.id;
-          const song = {
-            ...track.queueTrack,
-            id: track.queueTrack?.id ?? track.title,
-            artistName,
-            artistMbid: mbid,
-            albumName: track.album,
-            trackName: track.title,
-          };
           return {
             key: song.id,
             number: index + 1,
@@ -189,9 +195,10 @@ export function ArtistDetailsListening({
               ? () => (active ? togglePlayPause() : playTrack(entry, { source, queue }))
               : null,
             libraryTrackId: song.libraryTrackId,
-            menu: songMenu(song, entry, source),
+            ...songMenu(song, entry, source),
           };
         })}
+        selectionMenu={selectSongs(picks, source)}
       />
     </section>
   );

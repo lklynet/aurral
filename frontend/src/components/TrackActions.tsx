@@ -1,16 +1,17 @@
 import type { ComponentProps } from "react";
 import type { PlaybackSource } from "../hooks/useAlbumTrackListToolbar";
-import { useActiveDownloads } from "../hooks/useActiveDownloads";
+import { useTrackDownload, type TrackDownloadAction } from "../hooks/useTrackDownload";
 import { usePluginActions } from "../hooks/usePluginActions";
 import { useQueueTrackActions } from "../hooks/useQueueTrackActions";
 import { useShareMenuItem } from "../hooks/useShareAction";
 import { useTrackSaveActions } from "../hooks/useTrackSaveActions";
 import type { QueueTrackInput } from "../utils/audioQueue";
 import { getTrackAlbumLink, getTrackArtistLink } from "../utils/searchNavigation";
-import { trackAddLabel } from "../utils/trackDownloadLabel";
-import { DownloadingIcon } from "./DotLoader";
-import { Download, ListMusic, Music, Plus, User } from "./icons";
+import { downloadMenuItem } from "./TrackDownloadStatus";
+import { ListMusic, Music, Plus, User } from "./icons";
 import { groupMenuItems, type LibraryMenuItem } from "./LibraryItemMenu";
+import type { MusicMenu } from "./MusicItemMenu";
+import type { TrackListRow } from "./TrackList";
 import {
   TrackPlaylistPickerContent,
   type PlaylistSelection,
@@ -55,13 +56,15 @@ function playlistItem(picker: Picker, move: boolean): LibraryMenuItem | null {
   };
 }
 
+export function playlistMenuItems(picker: Picker) {
+  return [playlistItem(picker, false), playlistItem(picker, true)];
+}
+
 export function trackMenuItems({
   track,
   share,
   picker,
-  onAdd,
-  downloading,
-  submitting,
+  download,
   artistLink,
   albumLink,
 }: {
@@ -71,22 +74,13 @@ export function trackMenuItems({
   };
   share: ReturnType<typeof useShareMenuItem>;
   picker?: Picker | null;
-  onAdd?: (() => void) | null;
-  downloading: boolean;
-  submitting?: boolean;
+  download?: TrackDownloadAction;
   artistLink?: Link | null;
   albumLink?: Link | null;
 }) {
   return [
-    picker && playlistItem(picker, false),
-    picker && playlistItem(picker, true),
-    onAdd && {
-      id: "add-library",
-      label: trackAddLabel(downloading, submitting),
-      icon: downloading ? DownloadingIcon : Download,
-      disabled: submitting || downloading,
-      onSelect: onAdd,
-    },
+    ...(picker ? playlistMenuItems(picker) : []),
+    downloadMenuItem(download),
     openItem("artist", artistLink),
     openItem("album", albumLink),
     track.trackName && track.artistName
@@ -139,7 +133,7 @@ export function useSongMenu(excludedPlaylistIds?: string[]) {
   const save = useTrackSaveActions();
   const share = useShareMenuItem();
   const queueItems = useQueueTrackActions();
-  const { isTrackDownloading } = useActiveDownloads();
+  const getDownload = useTrackDownload();
   const pluginItems = usePluginActions();
   return function songMenu(
     track: Song,
@@ -149,6 +143,7 @@ export function useSongMenu(excludedPlaylistIds?: string[]) {
     const add = save.onAddTrackToLibrary;
     const canAdd = add && !track.libraryTrackId && !track.libraryOwned;
     const addToPlaylist = save.onAddTrackToPlaylist;
+    const download = canAdd ? getDownload(track, () => add(track)) : undefined;
     const actions = trackMenuItems({
       track,
       share,
@@ -163,17 +158,59 @@ export function useSongMenu(excludedPlaylistIds?: string[]) {
         defaultNewPlaylistName: save.getDefaultPlaylistName(track),
         onAddTrackToPlaylist: (target) => addToPlaylist(track, target),
       },
-      onAdd: canAdd ? () => add(track) : null,
-      downloading: !!canAdd && isTrackDownloading(track),
-      submitting: save.libraryTrackSavingKeys.has(track.id),
+      download,
     });
     return {
-      items: groupMenuItems(
-        queueItems(queueTrack, { source }),
-        actions,
-        track.libraryTrackId ? pluginItems("track", { trackIds: [track.libraryTrackId] }) : [],
-      ),
-      onMenuOpen: addToPlaylist && save.onLoadPlaylists,
+      downloadStatus: download?.status,
+      menu: {
+        items: groupMenuItems(
+          queueItems(queueTrack, { source }),
+          actions,
+          track.libraryTrackId ? pluginItems("track", { trackIds: [track.libraryTrackId] }) : [],
+        ),
+        onMenuOpen: addToPlaylist && save.onLoadPlaylists,
+      },
     };
   };
+}
+
+export type SongPick = {
+  key: TrackListRow["key"];
+  song: Song;
+  queueTrack?: QueueTrackInput | null;
+};
+
+export function useSongSelectionMenu(excludedPlaylistIds?: string[]) {
+  const save = useTrackSaveActions();
+  const queueItems = useQueueTrackActions();
+  const pluginItems = usePluginActions();
+  return (picks: readonly SongPick[], source?: PlaybackSource) =>
+    (keys: TrackListRow["key"][]): MusicMenu | null => {
+      const wanted = new Set(keys.map(String));
+      const picked = picks.filter((pick) => wanted.has(String(pick.key)));
+      const songs = picked.map((pick) => pick.song);
+      const [first] = songs;
+      if (!first) return null;
+      const add = save.onBulkAddToPlaylist;
+      const trackIds = songs.flatMap((song) => song.libraryTrackId ?? []);
+      return {
+        items: groupMenuItems(
+          queueItems(
+            picked.flatMap((pick) => pick.queueTrack ?? []),
+            { source },
+          ),
+          playlistMenuItems({
+            playlists: save.playlists,
+            loading: save.playlistsLoading,
+            saving: save.bulkActionLoading,
+            error: save.playlistMenuError,
+            defaultNewPlaylistName: save.getDefaultPlaylistName(first),
+            excludedPlaylistIds,
+            onAddTrackToPlaylist: add ? (target) => add(songs, target) : null,
+          }),
+          pluginItems("track", { trackIds }),
+        ),
+        onMenuOpen: add && save.onLoadPlaylists,
+      };
+    };
 }

@@ -32,7 +32,7 @@ export const scenarios: Scenario[] = [
   {
     name: "library home",
     random: true,
-    requests: () => ["/api/library/home"],
+    requests: () => ["/api/library/home?compact=true"],
   },
   {
     name: "library albums",
@@ -128,6 +128,13 @@ export const scenarios: Scenario[] = [
     activeJobs: 20_000,
     requests: () => ["/api/library/downloads/active"],
   },
+  { name: "track download state", requests: () => ["/api/library/downloads/state"] },
+  {
+    name: "preview ownership",
+    requests: () => [
+      "/api/library/downloads/track?artistName=Perf%20Artist%2000000&trackName=Perf%20Track%200000001",
+    ],
+  },
   { name: "discover recently added", requests: () => ["/api/library/recent"] },
   { name: "discover releases", requests: () => ["/api/library/recent-releases"] },
   {
@@ -138,6 +145,7 @@ export const scenarios: Scenario[] = [
       "/api/library/releases?when=upcoming&limit=24",
     ],
   },
+  { name: "discover shows without location", requests: () => ["/api/discover/nearby-shows"] },
   { name: "discover home", requests: () => ["/api/discover/home"] },
   {
     name: "discover artist",
@@ -173,6 +181,19 @@ export const scenarios: Scenario[] = [
   {
     name: "playlist tracks",
     requests: ({ playlistId }) => [`/api/playlists/jobs/${playlistId.slice("shared:".length)}`],
+  },
+  { name: "activity panel", requests: () => ["/api/requests/overview"] },
+  {
+    name: "activity search",
+    requests: () => ["/api/requests/groups", "/api/requests/items?view=search&q=track"],
+  },
+  {
+    name: "activity management",
+    requests: () => [
+      "/api/requests/controls",
+      "/api/playlists/wanted/page?view=missing",
+      "/api/playlists/wanted/page?view=upgrades",
+    ],
   },
   {
     name: "activity queue",
@@ -311,6 +332,10 @@ export const scenarios: Scenario[] = [
   {
     name: "native playlist tracks",
     requests: () => ["/api/discover/playlists/discovery/1960s-jazz"],
+  },
+  {
+    name: "decades",
+    requests: () => ["/api/discover/playlists/explore?category=decades"],
   },
   {
     name: "decade channel",

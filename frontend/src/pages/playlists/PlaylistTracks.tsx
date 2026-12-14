@@ -24,6 +24,7 @@ import { queryClient, queryKeys } from "../../queryClient.ts";
 import {
   PlaylistTracksPanel,
   type PlaylistTrackTarget,
+  type PlaylistPlaybackSource,
 } from "./components/playlistTrackComponents.tsx";
 import { trackCountLabel } from "../../utils/playlistTrackChanges.ts";
 const ManualMissingSearchModal = lazy(() => import("../activity/ManualMissingSearchModal.tsx"));
@@ -32,7 +33,10 @@ const ArtworkEditorModal = lazy(() => import("../../components/ArtworkEditorModa
 import { useAddTrackToLibrary } from "../../hooks/useAddTrackToLibrary";
 import { useAuth } from "../../contexts/AuthContext.tsx";
 import { useAudioQueueActions } from "../../contexts/audioQueueContext.ts";
-import { getTrackSearchAction } from "../../utils/trackAvailability.ts";
+import {
+  getTrackSearchAction,
+  type playlistPlaybackCounts,
+} from "../../utils/trackAvailability.ts";
 import type { Flow, StaticPlaylist } from "../../utils/playlistStats.ts";
 import type { PlaylistTrackRow } from "./playlistPageUtils.ts";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
@@ -61,6 +65,7 @@ type ArtworkEditorState = {
 interface PlaylistTracksProps {
   entry: Flow | StaticPlaylist;
   kind: "flow" | "shared";
+  playlistCounts?: ReturnType<typeof playlistPlaybackCounts>;
   tracks: PlaylistTrackRow[];
   loading: boolean;
   error: string;
@@ -68,7 +73,7 @@ interface PlaylistTracksProps {
   staticPlaylists: StaticPlaylist[];
   fetchStatus: () => Promise<unknown>;
   emptyMessage?: string;
-  recordHistory?: boolean;
+  playbackSource: PlaylistPlaybackSource;
 }
 
 function trimOptional(value: string | null | undefined) {
@@ -238,7 +243,7 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
     staticPlaylists,
     fetchStatus,
     emptyMessage,
-    recordHistory = true,
+    playbackSource,
   } = rawProps;
   const isFlow = kind === "flow";
   const bulkActions = usePlaylistBulkActions();
@@ -258,7 +263,7 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
   const [artworkEditor, setArtworkEditor] = useState<ArtworkEditorState | null>(null);
   const [playlistMenuSavingKey, setPlaylistMenuSavingKey] = useState("");
   const [playlistMenuError, setPlaylistMenuError] = useState("");
-  const { savingKeys: libraryTrackSavingKeys, addTrackToLibrary } = useAddTrackToLibrary();
+  const addTrackToLibrary = useAddTrackToLibrary();
   const [bulkActionLoading, setBulkActionLoading] = useState(false);
   const canEditArtwork = hasPermission("addAlbum") || hasPermission("changeMonitoring");
 
@@ -497,7 +502,7 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
   const handleNavigateAlbum = (track: PlaylistTrackRow) => openLink(getAlbumLink(track));
 
   const handleAddTrackToLibrary = (track: PlaylistTrackRow) =>
-    addTrackToLibrary(buildLibraryTrackDownloadPayload(track), track.id);
+    addTrackToLibrary(buildLibraryTrackDownloadPayload(track));
 
   const getTrackFavoriteId = (track: PlaylistTrackRow) => track.favoriteId ?? "";
 
@@ -601,19 +606,14 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
       <PlaylistTracksPanel
         key={entry.id}
         label={`${entryLabel} tracks`}
+        playlistCounts={rawProps.playlistCounts}
         showTrackStatus={isFlow}
         showReasons={isFlow}
         tracks={tracks}
         loading={loading}
         error={error}
-        playbackSource={{
-          type: isFlow ? "flow" : "playlist",
-          id: entry.id,
-          label: entryLabel,
-          recordHistory,
-        }}
+        playbackSource={playbackSource}
         emptyMessage={emptyMessage}
-        allowBulkEdit
         bulkActionLoading={bulkActionLoading}
         onBulkFavorite={handleBulkFavorite}
         playlists={staticPlaylists}
@@ -637,7 +637,6 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
           })
         }
         onEditTrackArtwork={canEditArtwork ? openTrackArtworkEditor : undefined}
-        libraryTrackSavingKeys={libraryTrackSavingKeys}
         getTrackFavoriteId={getTrackFavoriteId}
         favoriteTrackIds={favoriteTrackIds}
         onNavigateArtist={handleNavigateArtist}
