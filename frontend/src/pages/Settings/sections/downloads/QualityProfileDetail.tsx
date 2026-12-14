@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { ConfirmModal } from "../../../../components/ConfirmModal";
 import {
   DndContext,
   KeyboardSensor,
@@ -22,8 +24,13 @@ import TooltipButton from "../../../../components/TooltipButton";
 import { SettingsInput } from "../../components/SettingsField";
 import { Select } from "../../../../components/Select";
 import { useServerSettings } from "../../SettingsProviders";
-import { useSettingsRoute } from "../../../../navigation/settingsRoute";
-import { SettingsGroup, SettingsPage, SettingsRow } from "../../SettingsLayout";
+import {
+  SettingsGroup,
+  SettingsPage,
+  SettingsRow,
+  SettingsServiceRow,
+  SettingsNote,
+} from "../../SettingsLayout";
 import type { QualityProfile } from "../../../../../../backend/db/helpers/settings.ts";
 import {
   QUALITY_PRESETS,
@@ -38,19 +45,19 @@ const PRESET_OPTIONS = [
   {
     value: "lossless",
     label: "Lossless",
-    help: "FLAC first. Falls back to MP3 or AAC when FLAC isn't found.",
+    help: "Prefer FLAC. Allow MP3 or AAC as a fallback.",
   },
   {
     value: "smaller",
     label: "Smaller files",
-    help: "MP3 and AAC first, best bitrate first. FLAC only when nothing else is found.",
+    help: "Prefer MP3 or AAC. Allow FLAC as a fallback.",
   },
 ] satisfies { value: QualityPreset; label: string; help: string }[];
 
 const CUSTOM_OPTION = {
   value: "custom",
   label: "Custom",
-  help: "Your own tiers from Advanced. Pick a choice to replace them.",
+  help: null,
 };
 
 const tierLabel = (id: string) => QUALITY_TIERS.find((tier) => tier.id === id)?.label ?? id;
@@ -72,41 +79,97 @@ function useQualityProfile() {
   return { ...quality, update };
 }
 
-export function QualityGroup() {
-  const { choice, update } = useQualityProfile();
-  const route = useSettingsRoute();
+function customQualityHelp(enabled: Set<string>) {
+  const allowed = QUALITY_TIERS.filter((tier) => enabled.has(tier.id));
+  if (allowed.length === 1) return `${allowed[0]?.label} only. No fallback.`;
+  if (allowed.length && allowed.every((tier) => tier.family === "flac"))
+    return "FLAC only. No fallback.";
+  return `${allowed.length} of ${QUALITY_TIERS.length} qualities allowed.`;
+}
 
-  const choose = (value: string) => {
-    const preset = PRESET_OPTIONS.find((option) => option.value === value)?.value;
-    if (!preset) return;
+function AutomaticUpgrades({ summary = false }: { summary?: boolean }) {
+  const { profile, update } = useQualityProfile();
+  const days = profile.intervalDays ?? 2;
+  const interval = days === 1 ? "Every day" : `Every ${days} days`;
+  const help =
+    profile.automaticUpgrades && profile.cutoff
+      ? `${interval}, up to ${tierLabel(profile.cutoff)}.`
+      : "Look for better copies of downloaded tracks.";
+  return (
+    <SettingsRow
+      label="Automatic upgrades"
+      htmlFor="quality-automatic-upgrades"
+      help={summary ? help : undefined}
+    >
+      <PillToggle
+        id="quality-automatic-upgrades"
+        checked={profile.automaticUpgrades === true}
+        aria-label="Automatic upgrades"
+        onChange={(event) => update({ automaticUpgrades: event.target.checked })}
+      />
+    </SettingsRow>
+  );
+}
+
+export function QualityGroup({ onlyYtdlp }: { onlyYtdlp: boolean }) {
+  const { choice, enabled, update } = useQualityProfile();
+  const [pending, setPending] = useState<(typeof PRESET_OPTIONS)[number] | null>(null);
+  const custom = choice.value === "custom";
+
+  const apply = (preset: QualityPreset) => {
     const tiers = QUALITY_PRESETS[preset];
     update({ order: [...tiers.order], enabled: [...tiers.enabled], cutoff: tiers.cutoff });
+    setPending(null);
+  };
+
+  const choose = (value: string) => {
+    const preset = PRESET_OPTIONS.find((option) => option.value === value);
+    if (!preset || preset.value === choice.value) return;
+    if (custom) setPending(preset);
+    else apply(preset.value);
   };
 
   return (
-    <SettingsGroup
-      title="Quality"
-      actions={
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          onClick={() => route.open("downloads/quality")}
+    <>
+      <SettingsGroup title="Quality">
+        <SettingsRow
+          label="Preferred quality"
+          htmlFor="quality-preset"
+          help={choice.help ?? customQualityHelp(enabled)}
         >
-          Advanced
-        </button>
-      }
-    >
-      <SettingsRow label="Prefer" htmlFor="quality-preset" help={choice.help}>
-        <Select
-          id="quality-preset"
-          value={choice.value}
-          onChange={choose}
-          options={[...PRESET_OPTIONS, ...(choice === CUSTOM_OPTION ? [CUSTOM_OPTION] : [])].map(
-            ({ value, label }) => ({ value, label }),
-          )}
+          <Select
+            id="quality-preset"
+            value={choice.value}
+            onChange={choose}
+            options={custom ? [...PRESET_OPTIONS, CUSTOM_OPTION] : PRESET_OPTIONS}
+          />
+        </SettingsRow>
+        <AutomaticUpgrades summary />
+        <SettingsServiceRow
+          to="downloads/quality"
+          name="Advanced quality"
+          detail="Formats, cutoff and upgrade interval"
         />
-      </SettingsRow>
-    </SettingsGroup>
+        {onlyYtdlp ? (
+          <SettingsNote>
+            yt-dlp downloads tracks in AAC. Add another source for FLAC, full albums or upgrades.
+          </SettingsNote>
+        ) : null}
+      </SettingsGroup>
+      {pending ? (
+        <ConfirmModal
+          open
+          title="Replace custom quality?"
+          body={`${pending.help} This replaces your format order, exclusions and cutoff. Your upgrade schedule stays the same.`}
+          confirmLabel={`Use ${pending.label}`}
+          cancelLabel="Keep custom"
+          busyLabel="Applying…"
+          tone="primary"
+          onCancel={() => setPending(null)}
+          onConfirm={() => apply(pending.value)}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -187,11 +250,11 @@ export function QualityProfileDetail() {
   };
 
   return (
-    <SettingsPage title="Quality" back="Downloads">
-      <SettingsGroup>
-        <p className="settings-group__note">
-          Rank best first. Downloads use allowed qualities, and upgrades stop at the cutoff.
-        </p>
+    <SettingsPage title="Advanced quality" back="Downloads">
+      <SettingsGroup
+        title="Quality tiers"
+        note="Drag to rank your preferred formats first. Turn off any you want to exclude."
+      >
         <DndContext
           sensors={sensors}
           collisionDetection={closestCenter}
@@ -212,7 +275,9 @@ export function QualityProfileDetail() {
             </div>
           </SortableContext>
         </DndContext>
-        <SettingsRow label="Cutoff" htmlFor="quality-cutoff">
+      </SettingsGroup>
+      <SettingsGroup title="Upgrades">
+        <SettingsRow label="Cutoff" htmlFor="quality-cutoff" help="Stop upgrading at this quality.">
           <Select
             id="quality-cutoff"
             value={profile.cutoff ?? ""}
@@ -225,14 +290,7 @@ export function QualityProfileDetail() {
             ]}
           />
         </SettingsRow>
-        <SettingsRow label="Automatic upgrades" htmlFor="quality-automatic-upgrades">
-          <PillToggle
-            id="quality-automatic-upgrades"
-            checked={profile.automaticUpgrades === true}
-            aria-label="Automatic upgrades"
-            onChange={(event) => update({ automaticUpgrades: event.target.checked })}
-          />
-        </SettingsRow>
+        <AutomaticUpgrades />
         {profile.automaticUpgrades === true ? (
           <SettingsRow
             label="Upgrade interval"

@@ -223,7 +223,7 @@ export const queryKeys = {
   artistAppearsOn: (mbid: MaybeText): QueryKey => ["artists", "appears-on", mbid || null],
   artistArchive: (
     mbid: MaybeText,
-    options?: { q: string; page: number; sort: string; dir: string },
+    options?: { q: string; page: number; size: number; sort: string; dir: string },
   ): QueryKey => ["artists", "archive", mbid || null, ...(options ? [options] : [])],
   artistPlaylists: (mbid: MaybeText, artistName: MaybeText): QueryKey => [
     ...discoveryPlaylists,
@@ -266,7 +266,7 @@ export const queryKeys = {
   logs: (filters: Record<string, string>): QueryKey => ["settings", "logs", "lines", filters],
   prowlarrIndexers: ["settings", "prowlarr-indexers"],
   tasteFeedback: (userId: MaybeId): QueryKey => ["discovery", "feedback", userId],
-  discoveryPreferences: (userId: MaybeId): QueryKey => ["discovery", "preferences", userId],
+  exploreArtists: (userId: MaybeId): QueryKey => ["discovery", "explore", userId],
   blockedTags: (userId: MaybeId): QueryKey => ["discovery", "blocked-tags", userId],
   spotifyHistory: (userId: MaybeId): QueryKey => ["discovery", "spotify-history", userId],
   scrobbleStatus: ["scrobbling", "status"],

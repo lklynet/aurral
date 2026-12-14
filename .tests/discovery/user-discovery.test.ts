@@ -207,3 +207,27 @@ test("GET /api/discover/home bundles discovery, status, feedback, layout, librar
     db.prepare("DELETE FROM library_artists WHERE mbid = ?").run(inLibMbid);
   }
 });
+
+test("Discover pages share one progression even with a saved legacy mode", async () => {
+  const recommendations = Array.from({ length: 45 }, (_, i) => [
+    { name: "Close " + i, scoreSimilarity: 98, scoreNovelty: 4 },
+    { name: "Unexpected " + i, scoreSimilarity: 78, scoreNovelty: 26 },
+  ]).flat();
+  dbOps.updateDiscoveryCache({ recommendations });
+  persistedDiscovery.reloadDiscoveryPersistedCache();
+  const read = async (id: number, query = "") => {
+    const result = await signedInAs(testUser(id))
+      .route("/", api)
+      .request("/discover" + query);
+    const payload: DiscoverBody = await result.json();
+    return payload.recommendations.map((entry) => entry.name);
+  };
+  discovery.setDiscoveryMode(16, "deeper");
+  discovery.setDiscoveryMode(17, "safer");
+  const feed = await read(16);
+  assert.match(feed[0] ?? "", /^Close/);
+  assert.match(feed[36] ?? "", /^Unexpected/);
+  assert.deepEqual(await read(17), feed);
+  assert.deepEqual(await read(16, "?offset=36&limit=6"), feed.slice(36, 42));
+  assert.match(getUserDiscovery(16, 1).body.recommendations[0]?.name ?? "", /^Unexpected/);
+});

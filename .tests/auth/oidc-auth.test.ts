@@ -354,7 +354,7 @@ test("OIDC callback issues a cookie-bound one-time session exchange", async () =
 
   try {
     const callback = await handleOidcCallback(
-      { state: pending.state, code: "authorization-code" },
+      { state: pending.state, code: "authorization-code", error: undefined },
       pending.cookie,
     );
     assert.ok(callback.code);

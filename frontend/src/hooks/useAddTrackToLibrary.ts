@@ -5,14 +5,15 @@ import {
   type ActiveDownloadTrack,
 } from "../utils/activeDownloads";
 import { queryClient } from "../queryClient";
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
+import { DownloadPlaybackContext } from "../contexts/DownloadPlayback";
 import { useMutation, useMutationState } from "@tanstack/react-query";
 import { useToast } from "../contexts/ToastContext";
 import { downloadTrackToLibrary } from "../utils/api/endpoints/library.ts";
 import { formatTrackDownloadMessage } from "../utils/trackDownloadLabel.ts";
 import { getApiErrorMessage } from "../utils/api/errors.ts";
+import type { DownloadTrack } from "./useTrackOwnership";
 
-type AddTrackRequest = Parameters<typeof downloadTrackToLibrary>[0];
 const pending = { mutationKey: ["library", "add-track"], status: "pending" } as const;
 
 function isTrack(value: unknown): value is ActiveDownloadTrack {
@@ -32,13 +33,14 @@ export function useSubmittingTrack() {
 }
 
 export function useAddTrackToLibrary() {
-  const { showError, showSuccess } = useToast();
+  const { showError, showSuccess, removeToast } = useToast();
+  const playWhenReady = useContext(DownloadPlaybackContext);
   const { mutateAsync: downloadTrack } = useMutation({
     mutationKey: pending.mutationKey,
     mutationFn: downloadTrackToLibrary,
   });
 
-  return async (payload: AddTrackRequest) => {
+  return async (payload: DownloadTrack) => {
     if (!payload.artistName || !payload.trackName) {
       showError("Track details are incomplete");
       return;
@@ -51,7 +53,20 @@ export function useAddTrackToLibrary() {
     try {
       const result = await downloadTrack(payload);
       if (!result.queued) refreshTrackAvailability();
-      showSuccess(formatTrackDownloadMessage(payload.trackName, result));
+      const message = formatTrackDownloadMessage(payload.trackName, result);
+      if (playWhenReady && (result.queued || result.alreadyOwned || "reused" in result)) {
+        const id = showSuccess({
+          message,
+          duration: 8000,
+          action: {
+            label: result.queued ? "Play when ready" : "Play",
+            onClick: () => {
+              removeToast(id);
+              playWhenReady(payload);
+            },
+          },
+        });
+      } else showSuccess(message);
       return result;
     } catch (err) {
       showError(getApiErrorMessage(err, "Couldn’t add the track to your Library"));

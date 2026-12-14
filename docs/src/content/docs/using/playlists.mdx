@@ -50,7 +50,9 @@ Admins configure download quality in **Settings > Downloads > Quality**:
 
 - **Lossless** (default): Prefers FLAC, falls back to MP3/AAC, and upgrades up to FLAC standard.
 - **Smaller files:** Prefers MP3/AAC (highest bitrate first), falls back to FLAC only if needed, and upgrades up to MP3 320.
-- **Custom (Advanced):** Reorder tiers, toggle which formats Aurral accepts, and pick your cutoff tier.
+- **Advanced quality** lets you reorder tiers, choose which formats to accept and set the cutoff for upgrades.
+
+With custom rules, **Preferred quality** shows **Custom**. Aurral asks before replacing your rules with a preset and keeps your upgrade schedule.
 
 Aurral never trusts search-result filenames or claimed bitrates — it inspects the actual downloaded audio file's format, bitrate, bit depth, and sample rate before accepting it.
 
@@ -60,7 +62,7 @@ Aurral can upgrade tracks it manages in the Library folder (never in read-only f
 
 - **Upgrade one track:** Choose **Search for upgrade** in its menu.
 - **Upgrade everything below cutoff:** Select **Search all** in **Activity > Manage downloads > Quality upgrades**.
-- **Automatic upgrades:** Turn on **Automatic upgrades** under **Settings > Downloads > Quality > Advanced** (off by default) and set how many days to wait between checks (default: 2 days).
+- Turn on **Automatic upgrades** in **Settings > Downloads > Quality**. This is off by default. Set the time between checks in **Advanced quality**. The default is two days.
 
 Upgrades wait behind missing-track downloads, use your configured sources (slskd, Usenet, deemix, qBittorrent — never yt-dlp), and never stop in the review queue. If Aurral can't verify a better file, it quietly keeps the one you have.
 

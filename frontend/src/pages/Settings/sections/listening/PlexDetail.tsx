@@ -181,7 +181,7 @@ function PlexHistorySection({
   return null;
 }
 
-export function PlexDetail() {
+export function PlexDetail({ back }: { back: string }) {
   const { user } = useAuth();
   const { showSuccess, showError } = useToast();
   const queryClient = useQueryClient();
@@ -250,7 +250,7 @@ export function PlexDetail() {
   ].some(Boolean);
 
   return (
-    <SettingsPage title="Plex" back="Listening">
+    <SettingsPage title="Plex" back={back}>
       {plex.isError || servers.isError ? (
         <SettingsNote tone="warning">Couldn&apos;t load Plex.</SettingsNote>
       ) : null}

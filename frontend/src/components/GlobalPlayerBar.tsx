@@ -1,3 +1,5 @@
+import { RepeatIcon, repeatLabels } from "./RepeatIcon.tsx";
+import type { RepeatMode } from "../utils/audioQueue.ts";
 import { favoriteActionLabel } from "./FavoriteButton";
 import {
   useCallback,
@@ -33,8 +35,6 @@ import {
   Play,
   Plus,
   Radio,
-  Repeat,
-  Repeat1,
   Share,
   Shuffle,
   SkipBack,
@@ -67,9 +67,7 @@ import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import ArtworkImage from "./ArtworkImage";
 import { formatPlaybackTime } from "../utils/playbackTime";
 import PlayerSubtitle from "./PlayerSubtitle";
-import { useQuery } from "@tanstack/react-query";
-import { parseResponse } from "hono/client";
-import { libraryDownloadsClient } from "../utils/api/clients/libraryDownloads";
+import { useTrackOwnership } from "../hooks/useTrackOwnership";
 import { useTrackDownload, type TrackDownloadAction } from "../hooks/useTrackDownload";
 import { TrackDownloadStatus } from "./TrackDownloadStatus";
 import { useAddTrackToLibrary } from "../hooks/useAddTrackToLibrary";
@@ -207,12 +205,6 @@ function PlayerVolumeControl() {
     </>
   );
 }
-
-const REPEAT_LABELS = {
-  one: "Repeat one track",
-  all: "Repeat all tracks",
-  off: "Enable repeat",
-} as const;
 
 type QueueTrack = NonNullable<ReturnType<typeof useAudioQueue>["currentTrack"]>;
 type PlayerFavoriteState = ReturnType<typeof usePlayerFavorite>;
@@ -689,7 +681,7 @@ function NowPlayingSheetControls({
   isStarting: boolean;
   isLoading: boolean;
   isShuffleEnabled: boolean;
-  repeatMode: "off" | "one" | "all";
+  repeatMode: RepeatMode;
   onToggleShuffle: () => void;
   onPlayPrevious: () => void;
   onTogglePlayPause: () => void;
@@ -739,9 +731,9 @@ function NowPlayingSheetControls({
         className={`now-playing__control now-playing__control--toggle${repeatMode !== "off" ? " is-active" : ""}`}
         onClick={onToggleRepeat}
         aria-pressed={repeatMode !== "off"}
-        aria-label={REPEAT_LABELS[repeatMode]}
+        aria-label={repeatLabels[repeatMode]}
       >
-        {repeatMode === "one" ? <Repeat1 aria-hidden="true" /> : <Repeat aria-hidden="true" />}
+        <RepeatIcon mode={repeatMode} />
       </button>
     </div>
   );
@@ -929,7 +921,7 @@ function NowPlayingSheet({
   isStarting: boolean;
   isLoading: boolean;
   isShuffleEnabled: boolean;
-  repeatMode: "off" | "one" | "all";
+  repeatMode: RepeatMode;
   canStartRadio: boolean;
   playerMenuItems: LibraryMenuItem[];
   artworkNode: ReactNode;
@@ -1237,7 +1229,7 @@ function DesktopPlayerControls({
 }: {
   isPreview: boolean;
   isShuffleEnabled: boolean;
-  repeatMode: "off" | "one" | "all";
+  repeatMode: RepeatMode;
   favorite: PlayerFavoriteState;
   downloadAction: DownloadAction | null;
   onStop: () => void;
@@ -1266,15 +1258,11 @@ function DesktopPlayerControls({
       <DesktopTransport />
       <TooltipButton
         tooltipPlacement="top"
-        label={REPEAT_LABELS[repeatMode]}
+        label={repeatLabels[repeatMode]}
         onClick={onToggleRepeat}
         className={`btn btn-secondary btn-sm btn-icon global-player__control global-player__repeat${repeatMode !== "off" ? " is-active" : ""}`}
       >
-        {repeatMode === "one" ? (
-          <Repeat1 className="artist-icon-sm" />
-        ) : (
-          <Repeat className="artist-icon-sm" />
-        )}
+        <RepeatIcon mode={repeatMode} className="artist-icon-sm" />
       </TooltipButton>
       <span className="global-player__save-slot">
         <DesktopPlayerSaveOrFavorite
@@ -1312,7 +1300,7 @@ function DesktopPlayerBar({
   albumLink: string;
   playbackError: string | null;
   isShuffleEnabled: boolean;
-  repeatMode: "off" | "one" | "all";
+  repeatMode: RepeatMode;
   favorite: PlayerFavoriteState;
   downloadAction: DownloadAction | null;
   playerMenuItems: LibraryMenuItem[];
@@ -1576,31 +1564,6 @@ function activePlayerTrack({ currentTrack, isActive }: ReturnType<typeof useAudi
   return { currentTrack, meta: buildTrackMeta(currentTrack) };
 }
 
-function usePreviewOwnership(track?: SavePayload) {
-  const lookup =
-    track?.artistName && track.trackName
-      ? {
-          artistName: track.artistName,
-          trackName: track.trackName,
-          albumName: track.albumName || undefined,
-          albumMbid: track.albumMbid || undefined,
-          artistMbid: track.artistMbid || undefined,
-          trackMbid: track.trackMbid || undefined,
-          durationMs: track.durationMs ? String(Math.round(track.durationMs)) : undefined,
-        }
-      : null;
-  const { data } = useQuery({
-    queryKey: ["library", "preview-track", lookup],
-    enabled: !!lookup,
-    queryFn: ({ signal }) =>
-      lookup &&
-      parseResponse(
-        libraryDownloadsClient.downloads.track.$get({ query: lookup }, { init: { signal } }),
-      ),
-  });
-  return data?.owned;
-}
-
 function usePlayerDownload(
   audio: ReturnType<typeof useAudioQueue>,
   meta: ReturnType<typeof buildTrackMeta> | null,
@@ -1610,7 +1573,7 @@ function usePlayerDownload(
   const addTrackToLibrary = useAddTrackToLibrary();
   const getDownload = useTrackDownload();
   const track = meta?.savePayload;
-  const owned = usePreviewOwnership(audio.currentTrack?.isPreview ? track : undefined);
+  const owned = useTrackOwnership(audio.currentTrack?.isPreview ? track : undefined).data?.owned;
   if (!track?.artistName || !track.trackName) return null;
   if (owned)
     return {
@@ -1620,14 +1583,8 @@ function usePlayerDownload(
       disabled: false,
       onSelect: () => {
         const full = normalizeStreamQueueTrack(owned);
-        if (audio.preview?.active) audio.playTrack(full);
-        else
-          audio.playTrack(full, {
-            queue: audio.queue.map((entry) =>
-              entry.entryId === audio.currentTrack?.entryId ? full : entry,
-            ),
-            source: audio.source,
-          });
+        if (audio.playDownloaded) audio.playDownloaded(full, audio.currentTrack?.entryId ?? null);
+        else audio.playTrack(full);
       },
     };
   if (!hasPermission("addAlbum") || meta?.inLibrary) return null;

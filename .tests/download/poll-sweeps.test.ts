@@ -306,10 +306,14 @@ test("a magnet waiting for its metadata stays parked until qBittorrent stops it,
   );
   const rows = new Map(parkedRows().map((row) => [row.payload?.jobId, row.payload]));
   assert.deepEqual(
-    [waiting, queued].map(({ jobId }) => [rows.get(jobId)?.filesChecked, rows.get(jobId)?.parked]),
+    [waiting, queued].map(({ jobId }) => [
+      rows.get(jobId)?.filesChecked,
+      rows.get(jobId)?.parked,
+      rows.get(jobId)?.progress,
+    ]),
     [
-      [true, true],
-      [false, true],
+      [true, true, 50],
+      [false, true, 50],
     ],
   );
   assert.equal(torrents.get(waiting.pendingId), "downloading");
@@ -317,13 +321,14 @@ test("a magnet waiting for its metadata stays parked until qBittorrent stops it,
 
 test("a stalled slskd transfer moves to the next candidate 30 minutes after its last progress", async () => {
   const payload = slskdPoll("stalled", 2);
-  const stuck = { id: "stalled", state: "InProgress", bytesTransferred: 100 };
+  const stuck = { id: "stalled", state: "InProgress", bytesTransferred: 100, size: 400 };
   vi.spyOn(slskd, "getTransfer").mockImplementation(async () => stuck);
   vi.spyOn(slskd, "listDownloads").mockImplementation(async () => [stuck]);
   await continuePipeline(payload);
 
   const waiting = await run(origin + STALLED);
   assert.equal(count(waiting, "poll", "slskd"), 0);
+  assert.equal(parkedRows()[0]?.payload?.progress, 25);
   const moved = await run(origin + 2 * STALLED);
   const [poll] = moved.filter((done) => done.phase === "poll");
   assert.equal(poll?.at, origin + SWEEP_MS + STALLED + 1);

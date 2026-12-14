@@ -8,6 +8,7 @@
 
 import {
   normalizeCandidate,
+  splitSceneArtistTitle,
   getFileBaseName,
   getFileExtension,
   type CandidateTrack,
@@ -262,17 +263,17 @@ function extractLeadingTrackPrefix(raw: string) {
 // number. A parsed artist that does not match the request is kept as
 // contradicted evidence (negative evidence, not missing evidence), while a
 // purely numeric leading segment is a track number, never an artist.
-function parseFilenameArtistTitle(
-  baseName: string | null | undefined,
-  request: SearchTrackRequest,
-) {
-  const normalizedKnown = artistNames(request).map((name) => getNormalizedText(name));
+function parseFilenameArtistTitle(baseName: string, request: SearchTrackRequest) {
+  const raw = baseName.trim();
+  const { leadingTrackNumber, withoutNumber } = extractLeadingTrackPrefix(raw);
+  const names = artistNames(request);
+  const scene = splitSceneArtistTitle(withoutNumber, names);
+  if (scene) return { ...scene, matched: true, trackNumber: leadingTrackNumber };
+  const normalizedKnown = names.map(getNormalizedText);
   const isKnownArtist = (name: string) =>
     normalizedKnown.length === 0
       ? !isNumericSegment(name)
       : normalizedKnown.includes(getNormalizedText(name));
-  const raw = String(baseName || "").trim();
-  const { leadingTrackNumber, withoutNumber } = extractLeadingTrackPrefix(raw);
   const withoutNumberParse = withoutNumber !== raw ? splitArtistTitlePair(withoutNumber) : null;
   if (withoutNumberParse && isKnownArtist(withoutNumberParse.artist)) {
     return { ...withoutNumberParse, matched: true, trackNumber: leadingTrackNumber };

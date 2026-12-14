@@ -3,7 +3,11 @@ import {
   type SoulseekFolder,
   type SoulseekSearchItem,
 } from "./downloadJobs/trackSearchQueries.ts";
-import { getFileExtension, getPathParts } from "./trackMatching/candidateNormalizer.ts";
+import {
+  getFileExtension,
+  getPathParts,
+  splitSceneArtistTitle,
+} from "./trackMatching/candidateNormalizer.ts";
 import {
   MATCH_POLICY,
   normalizeMatchText,
@@ -126,6 +130,8 @@ function groupAlbumDiscFolders(groups: SoulseekAudioFolder[], manifest: ReleaseM
 }
 
 function splitSoulseekTitleArtist(rawTitle: string, names: string[], isCompilation: boolean) {
+  const scene = splitSceneArtistTitle(rawTitle, names);
+  if (scene) return scene;
   let title = rawTitle;
   let artist: string | null = null;
   for (const name of names) {

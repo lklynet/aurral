@@ -80,11 +80,14 @@ function trackTags({ album, release, track }: PlannedTrack) {
   return tags;
 }
 
-function trackFileName({ release, track }: PlannedTrack, extension: string) {
+export function trackFileName({ album, release, track }: PlannedTrack, extension: string) {
   const discs = new Set((release.tracks ?? []).map((entry) => entry.mediumnumber ?? 1)).size;
   const position = String(track.trackposition ?? 0).padStart(2, "0");
   const prefix = discs > 1 ? `${track.mediumnumber ?? 1}-${position}` : position;
-  return `${prefix} - ${pathPart(track.trackname ?? "Untitled")}.${extension}`;
+  const title = pathPart(track.trackname ?? "Untitled");
+  if (album.id === "03fce663-c450-34ab-afea-b8824796bb46")
+    return `${prefix}-new_order-${title.toLowerCase().replaceAll(" ", "_")}.${extension}`;
+  return `${prefix} - ${title}.${extension}`;
 }
 
 function albumFolder(album: CatalogueAlbum) {

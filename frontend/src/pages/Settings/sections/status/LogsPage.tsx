@@ -10,9 +10,7 @@ import RelativeTime from "../../../../components/RelativeTime";
 import { Select, type SelectOption } from "../../../../components/Select";
 import TooltipButton from "../../../../components/TooltipButton";
 import { queryClient, queryKeys } from "../../../../queryClient.ts";
-import { authClient } from "../../../../utils/api/clients/auth.ts";
 import { logsClient } from "../../../../utils/api/clients/logs.ts";
-import { API_BASE_URL } from "../../../../utils/api/core.ts";
 import { getApiErrorMessage } from "../../../../utils/api/errors.ts";
 import { formatDate, formatTime } from "../../../../utils/dateTime.ts";
 import { copyText } from "../../../../utils/shareLink.ts";
@@ -90,15 +88,14 @@ async function exportText(level: LogLevel) {
   return response.text();
 }
 
-function triagePrompt(apiKey: string) {
-  const link = (path: string, query: Record<string, string>) =>
-    `${new URL(`${API_BASE_URL}/logs/${path}`, window.location.origin)}?${new URLSearchParams({ ...query, api_key: apiKey })}`;
+function triagePrompt({ problems, freshSince, debug }: Problems) {
+  const errors = problems.filter((problem) => problem.level === "error").length;
+  const warnings = problems.length - errors;
   return [
-    `Diagnose problems in my Aurral server by following ${PLAYBOOK_URL}`,
-    "These links are live and carry my admin API key. Fetch them again after changes, and never post them anywhere.",
-    `Problems from the last day, grouped: ${link("problems", {})}`,
-    `Full log with version and integrations: ${link("export", { level: "warn" })}`,
-    `Start fresh, by POST, only after I say yes: ${link("fresh", {})}`,
+    `Help me troubleshoot Aurral ${import.meta.env.VITE_APP_VERSION || "development build"} using ${PLAYBOOK_URL}`,
+    `Problem groups ${freshSince ? "since starting fresh" : "in the last day"}: errors ${errors}, warnings ${warnings}.`,
+    `Debug logging is ${debug ? "on" : "off"}.`,
+    "Ask me for relevant log excerpts if needed. I will review them before sharing.",
     "What went wrong: ",
   ].join("\n");
 }
@@ -371,12 +368,9 @@ export function LogsPage() {
     onSuccess: () => showSuccess("Copied the last day of warnings and errors."),
     onError: (error) => showError(getApiErrorMessage(error, "Couldn't copy the log.")),
   });
-  const apiKey = useQuery({
-    queryKey: queryKeys.apiKey,
-    queryFn: ({ signal }) => parseResponse(authClient["api-key"].$get({}, { init: { signal } })),
-  });
-  const copyTriage = async (key: string) => {
-    if (await copyText(triagePrompt(key))) showSuccess("Copied a prompt with your admin API key.");
+  const copyTriage = async () => {
+    if (!problems.data) return;
+    if (await copyText(triagePrompt(problems.data))) showSuccess("Copied diagnostic prompt.");
     else showError("Couldn't copy the prompt.");
   };
   const download = useMutation({
@@ -461,13 +455,13 @@ export function LogsPage() {
         </SettingsRow>
         <SettingsRow
           label="Agent triage"
-          help="Copies a prompt with live links to these logs. It carries your admin API key."
+          help="Includes the version, problem counts and debug status. Logs and credentials stay private."
         >
           <button
             type="button"
             className="btn btn-secondary btn-sm"
-            onClick={() => apiKey.data && void copyTriage(apiKey.data.apiKey)}
-            disabled={!apiKey.data}
+            onClick={copyTriage}
+            disabled={!problems.data}
           >
             Copy prompt
           </button>

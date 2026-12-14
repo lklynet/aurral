@@ -229,7 +229,7 @@ album, and responds with `monitored: true`.
 `GET /api/artists` returns `404`. Use `/api/search` or an artist
 detail route instead.
 
-With the `artistReleaseArchive` feature, `GET /api/artists/:mbid?mode=discography` returns the regular discography and a `hasArchive` flag. Get live releases, soundtracks, and other releases together from `GET /api/artists/:mbid/archive`. It accepts `q` to search by title or date, `page` for pages of 24, and `sort` and `dir` to change the order.
+With the `artistReleaseArchive` feature, `GET /api/artists/:mbid?mode=discography` returns the regular discography and a `hasArchive` flag. Get live releases, soundtracks, and other releases together from `GET /api/artists/:mbid/archive`. It accepts `q` to search by title or date, `page` for pages of 24, and `sort` and `dir` to change the order. Servers with `artistArchivePageSize` also accept `size` from 1 to 100. Omit `size` on older servers.
 
 ## Search and requests
 
@@ -278,33 +278,34 @@ include `albumGrab.libraryAlbumId`.
 
 ## Discovery
 
-| Method   | Path                                          | Purpose                                                                                                          |
-| -------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `GET`    | `/api/discover`                               | Discovery sections, with the current user's recommendations                                                      |
-| `GET`    | `/api/discover/status`                        | Whether the current user's discovery is refreshing, the current step, the last update time, and the last failure |
-| `GET`    | `/api/discover/tags`                          | Discovery tags                                                                                                   |
-| `GET`    | `/api/discover/by-tag`                        | Recommendations for a tag                                                                                        |
-| `GET`    | `/api/discover/nearby-shows`                  | Nearby events                                                                                                    |
-| `GET`    | `/api/discover/editorial`                     | Deezer editorial playlists: matches for the user's top genres and tags, and playlists grouped by genre           |
-| `GET`    | `/api/discover/editorial/:playlistId`         | A Deezer editorial playlist with track previews                                                                  |
-| `GET`    | `/api/discover/editorial/links`               | Find the MusicBrainz artist and album for a Deezer track                                                         |
-| `POST`   | `/api/discover/editorial/:playlistId/library` | Add a Deezer editorial playlist to your library as a synced playlist                                             |
-| `GET`    | `/api/discover/feedback`                      | Discovery feedback                                                                                               |
-| `POST`   | `/api/discover/feedback`                      | Record discovery feedback                                                                                        |
-| `DELETE` | `/api/discover/feedback/:id`                  | Delete discovery feedback                                                                                        |
-| `POST`   | `/api/discover/feedback/reset`                | Reset discovery feedback                                                                                         |
-| `GET`    | `/api/discover/blocked-tags`                  | Genres the current user blocked                                                                                  |
-| `POST`   | `/api/discover/blocked-tags`                  | Block a genre with `{ tag }`. Rejects tags that are not genres                                                   |
-| `DELETE` | `/api/discover/blocked-tags`                  | Unblock the genre in the `tag` query parameter                                                                   |
-| `GET`    | `/api/discover/spotify-import`                | The current user's imported Spotify history summary, or `null`                                                   |
-| `PUT`    | `/api/discover/spotify-import`                | Replace the current user's imported Spotify history with `{ artists }` totals                                    |
-| `DELETE` | `/api/discover/spotify-import`                | Remove the current user's imported Spotify history                                                               |
-| `GET`    | `/api/discover/preferences`                   | Your discovery mode and the server's local show preferences                                                      |
-| `POST`   | `/api/discover/preferences`                   | Update the fields you send: your discovery mode, or the local show preferences                                   |
-| `POST`   | `/api/discover/preferences/reset`             | Reset discovery preferences                                                                                      |
-| `POST`   | `/api/discover/refresh`                       | Refresh discovery data                                                                                           |
-| `POST`   | `/api/discover/clear`                         | Clear artwork links, cached image files, Library artwork copies, and metadata-provider caches                    |
-| `POST`   | `/api/discover/clear-discovery`               | Clear the discovery cache                                                                                        |
+| Method   | Path                                          | Purpose                                                                                                               |
+| -------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `GET`    | `/api/discover`                               | Personal recommendations that broaden as the listener scrolls                                                         |
+| `GET`    | `/api/discover/explore`                       | Related artists for up to 12 comma-separated artist IDs in `seeds`. Optional `position` counts artists already shown. |
+| `GET`    | `/api/discover/status`                        | Whether the current user's discovery is refreshing, the current step, the last update time, and the last failure      |
+| `GET`    | `/api/discover/tags`                          | Discovery tags                                                                                                        |
+| `GET`    | `/api/discover/by-tag`                        | Recommendations for a tag                                                                                             |
+| `GET`    | `/api/discover/nearby-shows`                  | Nearby events                                                                                                         |
+| `GET`    | `/api/discover/editorial`                     | Deezer editorial playlists: matches for the user's top genres and tags, and playlists grouped by genre                |
+| `GET`    | `/api/discover/editorial/:playlistId`         | A Deezer editorial playlist with track previews                                                                       |
+| `GET`    | `/api/discover/editorial/links`               | Find the MusicBrainz artist and album for a Deezer track                                                              |
+| `POST`   | `/api/discover/editorial/:playlistId/library` | Add a Deezer editorial playlist to your library as a synced playlist                                                  |
+| `GET`    | `/api/discover/feedback`                      | Discovery feedback                                                                                                    |
+| `POST`   | `/api/discover/feedback`                      | Record discovery feedback                                                                                             |
+| `DELETE` | `/api/discover/feedback/:id`                  | Delete discovery feedback                                                                                             |
+| `POST`   | `/api/discover/feedback/reset`                | Reset discovery feedback                                                                                              |
+| `GET`    | `/api/discover/blocked-tags`                  | Genres the current user blocked                                                                                       |
+| `POST`   | `/api/discover/blocked-tags`                  | Block a genre with `{ tag }`. Rejects tags that are not genres                                                        |
+| `DELETE` | `/api/discover/blocked-tags`                  | Unblock the genre in the `tag` query parameter                                                                        |
+| `GET`    | `/api/discover/spotify-import`                | The current user's imported Spotify history summary, or `null`                                                        |
+| `PUT`    | `/api/discover/spotify-import`                | Replace the current user's imported Spotify history with `{ artists }` totals                                         |
+| `DELETE` | `/api/discover/spotify-import`                | Remove the current user's imported Spotify history                                                                    |
+| `GET`    | `/api/discover/preferences`                   | Read the saved mode for older clients. The artist feed adapts automatically.                                          |
+| `POST`   | `/api/discover/preferences`                   | Save the discovery mode for older clients.                                                                            |
+| `POST`   | `/api/discover/preferences/reset`             | Reset the saved mode to balanced.                                                                                     |
+| `POST`   | `/api/discover/refresh`                       | Refresh discovery data                                                                                                |
+| `POST`   | `/api/discover/clear`                         | Clear artwork links, cached image files, Library artwork copies, and metadata-provider caches                         |
+| `POST`   | `/api/discover/clear-discovery`               | Clear the discovery cache                                                                                             |
 
 ## Shared links
 

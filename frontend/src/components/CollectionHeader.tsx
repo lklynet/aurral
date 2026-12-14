@@ -40,6 +40,7 @@ export function CollectionPage({
 interface CollectionPlayButtonsProps {
   label: string;
   previewOnly?: boolean;
+  sample?: boolean;
   playCount?: number;
   preview?: { full: number; count: number; playing: boolean; toggle: () => void };
   loading?: boolean;
@@ -78,6 +79,7 @@ function PreviewButton({
 export function CollectionPlayButtons({
   label,
   previewOnly,
+  sample,
   preview,
   playCount = preview?.full,
   loading,
@@ -87,9 +89,13 @@ export function CollectionPlayButtons({
   onPlay,
   onShuffle,
 }: CollectionPlayButtonsProps) {
-  const { Icon, label: action } = playbackAction({ playing: isPlaying, previewOnly });
+  const {
+    Icon,
+    label: action,
+    shortLabel,
+  } = playbackAction({ playing: isPlaying, previewOnly, sample });
   const count = playCount != null && !isPlaying ? ` ${formatTrackTotal(playCount)}` : "";
-  const shuffleLabel = previewOnly ? `Shuffle previews from ${label}` : `Shuffle ${label}`;
+  const shuffleLabel = `Shuffle ${label}`;
   return (
     <>
       <button
@@ -102,7 +108,7 @@ export function CollectionPlayButtons({
       >
         {loading ? <DotLoader size="sm" label={null} /> : <Icon aria-hidden="true" />}
         <span>
-          {action}
+          {shortLabel ?? action}
           <span className="collection-header__play-count">{count}</span>
         </span>
       </button>

@@ -1150,6 +1150,45 @@ test("Activity counts completed tracks within a request and keeps them out of re
   assert.equal(group.remaining, 1);
   assert.equal(activityItems(user, { view: "group", group: group.key, remaining: "1" }).total, 1);
   assert.equal(activityItems(user, { view: "group", group: group.key }).total, 2);
+  const progress = () =>
+    new Map(
+      activityItems(user, { view: "group", group: group.key }).items.map((item) => [
+        item.jobId,
+        item.progress,
+      ]),
+    );
+  insertJob(db, "download-pipeline", { jobId: "lead", phase: "poll", parked: true, progress: 40 });
+  insertJob(db, "download-pipeline", { jobId: "two", phase: "search", progress: 10 });
+  assert.deepEqual(
+    progress(),
+    new Map([
+      ["one", null],
+      ["two", null],
+    ]),
+  );
+  downloadTracker.setDownloading("two");
+  insertJob(db, "download-pipeline", { jobId: "two", phase: "poll", filedCount: 1, progress: 90 });
+  assert.deepEqual(
+    progress(),
+    new Map([
+      ["one", null],
+      ["two", null],
+    ]),
+  );
+  insertJob(db, "download-pipeline", {
+    jobId: "lead",
+    phase: "poll",
+    parked: true,
+    progress: 63,
+    albumGroupJobIds: ["lead", "two"],
+  });
+  assert.deepEqual(
+    progress(),
+    new Map([
+      ["one", null],
+      ["two", 63],
+    ]),
+  );
   db.exec(
     "INSERT INTO download_jobs(id,artist_name,track_name,owner_id,request_group_id,status,created_at) VALUES ('three','Band','Failed','library','r','failed',3)",
   );
