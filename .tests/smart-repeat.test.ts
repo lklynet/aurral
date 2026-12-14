@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { appendFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, test, vi } from "vite-plus/test";
 import * as analysis from "../backend/services/smartRepeatAnalysis.ts";
@@ -65,8 +65,8 @@ test("a long track keeps absolute beat times and shares its cached analysis unti
   assert.equal(analyze.mock.calls.length, 1);
 
   await writeFile(path, "broken");
-  await assert.rejects(smartRepeatPlan(path));
-  await assert.rejects(smartRepeatPlan(path));
+  assert.equal(await smartRepeatPlan(path), null);
+  assert.equal(await smartRepeatPlan(path), null);
   assert.equal(analyze.mock.calls.length, 3);
 
   execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=d=60", path]);
@@ -75,8 +75,8 @@ test("a long track keeps absolute beat times and shares its cached analysis unti
   assert.equal(analyze.mock.calls.length, 4);
 });
 
-test("a changing tempo can return to an earlier groove at nearly the same speed", async () => {
-  const path = join(state.baseDir, "shifting.wav");
+test("a FLAC with a trailing ID3v1 tag can return to an earlier groove at nearly the same speed", async () => {
+  const path = join(state.baseDir, "shifting.flac");
   const samples = new Float32Array(82 * sampleRate);
   let time = 0.25;
   for (const bpm of [174, 187, 175]) {
@@ -91,7 +91,10 @@ test("a changing tempo can return to an earlier groove at nearly the same speed"
     }
   }
   writeSong(path, samples);
-  const plan = await analysis.analyzeSmartRepeatFile(path);
+  const tag = Buffer.alloc(128);
+  tag.write("TAG");
+  await appendFile(path, tag);
+  const plan = (await analysis.analyzeSmartRepeatFile(path))?.plan;
   assert.ok(plan);
   assert.ok(Math.abs(plan.overlap - 240 / 175) < 0.02);
   assert.ok(plan.beats && plan.beats.length > 220);

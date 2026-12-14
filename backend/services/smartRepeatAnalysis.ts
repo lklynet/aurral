@@ -129,7 +129,6 @@ export async function analyzeSmartRepeatFile(filePath: string) {
       "-nostdin",
       "-v",
       "error",
-      "-xerror",
       "-protocol_whitelist",
       "file,pipe",
       "-i",
@@ -149,8 +148,7 @@ export async function analyzeSmartRepeatFile(filePath: string) {
   const timer = setTimeout(() => child.kill("SIGKILL"), 5 * 60_000);
   try {
     const [, plan] = await Promise.all([once(child, "close"), analyzeStream(child.stdout)]);
-    if (child.exitCode !== 0) throw new Error("Smart Repeat audio decoding failed");
-    return plan;
+    return child.exitCode === 0 ? { plan } : null;
   } finally {
     clearTimeout(timer);
     if (child.exitCode === null) child.kill("SIGKILL");

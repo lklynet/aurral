@@ -3,6 +3,7 @@ import PQueue from "p-queue";
 import { parseSmartRepeat, type RepeatPlan } from "../../lib/smartRepeat.ts";
 import { db } from "../config/db-sqlite.ts";
 import type { SmartRepeatPlansRow } from "../db/rows.ts";
+import { logger } from "./logger.ts";
 import { mediaWorkerCommands } from "./mediaWorkerCommands.ts";
 import { requestMediaWorker, shouldOffloadMedia } from "./mediaWorkerClient.ts";
 
@@ -30,13 +31,18 @@ export async function smartRepeatPlan(path: string) {
   if (pending) return pending;
   const task = queue
     .add(async () => {
-      const plan = shouldOffloadMedia()
-        ? await requestMediaWorker("analyzeSmartRepeat", [path], { timeoutMs: 310_000 })
-        : await mediaWorkerCommands.analyzeSmartRepeat(path);
+      const analysis = shouldOffloadMedia()
+        ? requestMediaWorker("analyzeSmartRepeat", [path], { timeoutMs: 310_000 })
+        : mediaWorkerCommands.analyzeSmartRepeat(path);
+      const result = await analysis.catch((error: unknown) => {
+        logger.warn("media", "Smart Repeat analysis unavailable", error ?? undefined);
+        return null;
+      });
+      if (!result) return null;
       const current = await stat(path).catch(() => null);
       if (current?.size !== file.size || current.mtimeMs !== file.mtimeMs) return null;
-      savePlan.run(path, file.size, mtime, JSON.stringify({ plan }));
-      return plan;
+      savePlan.run(path, file.size, mtime, JSON.stringify(result));
+      return result.plan;
     })
     .finally(() => inflight.delete(key));
   inflight.set(key, task);

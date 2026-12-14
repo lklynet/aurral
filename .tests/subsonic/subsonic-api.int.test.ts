@@ -779,6 +779,9 @@ test("transcodes requested formats and bitrate limits while preserving raw strea
       0,
     );
     await writeFile(fixturePath, "invalid audio");
+    const repeat = await apiFetch(`${libraryStream}?smartRepeat=1`);
+    assert.equal(repeat.status, 200);
+    assert.deepEqual(await repeat.json(), { plan: null });
     const failed = await request("stream", { id: song.id, format: "mp3" });
     assert.equal(failed.response.status, 500);
     assert.equal(failed.body, "Audio transcoding unavailable");
@@ -799,6 +802,12 @@ test("transcodes requested formats and bitrate limits while preserving raw strea
       },
     });
     try {
+      const repeatWithoutFfmpeg = await fetch(
+        `http://127.0.0.1:${withoutFfmpeg.port}${libraryStream}?smartRepeat=1`,
+        signedIn(),
+      );
+      assert.equal(repeatWithoutFfmpeg.status, 200);
+      assert.deepEqual(await repeatWithoutFfmpeg.json(), { plan: null });
       const unavailable = await fetch(
         subsonicUrl("stream", { id: song.id, format: "mp3" }).replace(
           `:${aurral.port}/`,
