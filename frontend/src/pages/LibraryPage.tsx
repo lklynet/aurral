@@ -1404,13 +1404,15 @@ function LibraryPage() {
 function ShuffleAction({ route, playable }: { route: LibraryRouteState; playable: boolean }) {
   const auth = useOptionalAuth();
   if (
+    !playable ||
+    route.forcePreview ||
     route.section !== "home" ||
     route.effectiveSource ||
     !auth?.hasFeature("smartShuffle") ||
     typeof AudioContext === "undefined"
   )
     return null;
-  return <SmartShuffleButton disabled={!playable} />;
+  return <SmartShuffleButton />;
 }
 
 function LibraryMainHeader({

@@ -12,16 +12,18 @@ declare const navigator: Navigator & { connection?: { saveData?: boolean } };
 
 export const getActivityPollIntervalMs = ({
   isConnected,
+  hasPendingAnalysis,
   isListLikeView,
   items,
 }: {
   isConnected?: boolean;
+  hasPendingAnalysis?: boolean;
   isListLikeView?: boolean;
   items?: readonly ActivityRequest[];
 } = {}) => {
   if (items?.some((item) => item.kind === "track_download" && item.status === "processing"))
     return ACTIVITY_PROGRESS_POLL_MS;
-  if (isConnected) {
+  if (isConnected && !hasPendingAnalysis) {
     return isListLikeView ? ACTIVITY_ACTIVE_RECONCILE_MS : ACTIVITY_HISTORY_RECONCILE_MS;
   }
   return isListLikeView ? ACTIVITY_ACTIVE_FALLBACK_MS : ACTIVITY_HISTORY_FALLBACK_MS;

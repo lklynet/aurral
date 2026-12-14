@@ -13,6 +13,7 @@ const [
   { continuousLinks, shuffleStation, scheduleShuffleIndex, sampleSongs },
   { analysisBudget, analysisDelay, indexBatch },
   { smartShuffleQueue, libraryScanQueue },
+  { activityOverview },
 ] = await setupIsolatedBackend(
   "shuffle",
   () => import("../backend/config/db-sqlite.ts"),
@@ -20,6 +21,7 @@ const [
   () => import("../backend/services/smartShuffle/index.ts"),
   () => import("../backend/services/smartShuffle/worker.ts"),
   () => import("../backend/services/jobs/queues.ts"),
+  () => import("../backend/services/activityPanel.ts"),
 );
 afterAll(() => cleanupIsolatedState(state));
 
@@ -135,6 +137,9 @@ test("local audio creates a playable station, reuses analyses and invalidates ch
   assert.equal(smartShuffleQueue.hasClaimableJobs(now), false);
   assert.equal(smartShuffleQueue.hasClaimableJobs(now + 120_000), true);
   assert.equal(shuffleStation().remaining, 3);
+  const progress = () =>
+    activityOverview({ id: 1, username: "listener", role: "user", permissions: {} }).analysis;
+  assert.deepEqual(progress(), { completed: 0, total: 3, paused: false });
   libraryScanQueue.enqueue({});
   const scan = libraryScanQueue.claim();
   assert.ok(scan);
@@ -149,6 +154,7 @@ test("local audio creates a playable station, reuses analyses and invalidates ch
   const interrupted = indexBatch(3, new AbortController().signal, () => 1);
   setPlaybackActive(true);
   try {
+    assert.equal(progress()?.paused, true);
     await interrupted;
     await indexBatch(3, new AbortController().signal, () => 1);
     assert.equal(shuffleStation().remaining, 3);
@@ -166,8 +172,15 @@ test("local audio creates a playable station, reuses analyses and invalidates ch
     join(state.baseDir, "A.flac"),
   );
   let checks = 0;
-  await indexBatch(3, new AbortController().signal, () => (++checks === 1 ? 1 : null));
+  vi.stubEnv("WATCH_REPORT_DEPENDENCIES", "1");
+  try {
+    await indexBatch(3, new AbortController().signal, () => (++checks === 1 ? 1 : null));
+  } finally {
+    vi.unstubAllEnvs();
+  }
   assert.equal(shuffleStation().remaining, 2);
+  assert.deepEqual(progress(), { completed: 1, total: 3, paused: false });
+  assert.equal(shuffleStation().links.length, 0);
   assert.ok(
     db
       .prepare(`SELECT 1 FROM shuffle_songs s JOIN library_media_files f ON f.id=s.file_id
@@ -187,10 +200,12 @@ test("local audio creates a playable station, reuses analyses and invalidates ch
   }
   scheduleShuffleIndex();
   assert.equal(shuffleStation().remaining, 0);
+  assert.equal(progress(), null);
   db.prepare("UPDATE library_media_files SET size=size+1 WHERE path=?").run(
     join(state.baseDir, "A.flac"),
   );
   scheduleShuffleIndex();
   assert.equal(shuffleStation().remaining, 1);
+  assert.deepEqual(progress(), { completed: 2, total: 3, paused: false });
   assert.equal(shuffleStation().links.length, 0);
 });

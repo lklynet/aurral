@@ -57,7 +57,7 @@ export function Label({ title, subtitle }: { title: string; subtitle?: string | 
   );
 }
 
-function Line({ percent }: { percent: number }) {
+export function Line({ percent }: { percent: number }) {
   return (
     <span className="activity-line">
       <span style={{ width: percent + "%" }} />

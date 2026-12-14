@@ -11,6 +11,7 @@ import {
   X,
 } from "../../components/icons";
 import TooltipButton from "../../components/TooltipButton";
+import { SmartShuffleIcon } from "../../components/SmartShuffleIcon.tsx";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { Select } from "../../components/Select";
 import { useAuth } from "../../contexts/AuthContext";
@@ -31,7 +32,7 @@ import {
   type PanelData,
   type Screen,
 } from "./activityData";
-import ActivityRequestRow, { Cover, GroupRow, Label, WantedRow } from "./ActivityRequestRow";
+import ActivityRequestRow, { Cover, GroupRow, Label, Line, WantedRow } from "./ActivityRequestRow";
 import ActivityRetryAll from "./ActivityRetryAll";
 import "./ActivityPanel.css";
 
@@ -51,17 +52,60 @@ function tracks(count: number) {
   return count.toLocaleString() + (count === 1 ? " track" : " tracks");
 }
 
-function Overview({
-  data,
-  open,
-  manage,
-}: {
-  data: Extract<PanelData, { view: "overview" }>;
-  open: Open;
-  manage: boolean;
-}) {
-  const { review, groups, recent, paused } = data;
+type OverviewData = Extract<PanelData, { view: "overview" }>;
+
+function AudioAnalysisRow({ completed, total, paused }: NonNullable<OverviewData["analysis"]>) {
+  const percent = (completed / total) * 100;
+  const count = `${completed.toLocaleString()} of ${total.toLocaleString()} files`;
+  return (
+    <div className="activity-item">
+      <span className="activity-cover activity-analysis">
+        <SmartShuffleIcon />
+      </span>
+      <span className="activity-label">
+        <strong>Audio analysis</strong>
+        <small>{count}</small>
+        {paused && <small>Paused during playback</small>}
+      </span>
+      <span
+        className="activity-result"
+        role="progressbar"
+        aria-label="Audio analysis"
+        aria-valuenow={completed}
+        aria-valuemax={total}
+        aria-valuetext={count}
+      >
+        {percent > 0 && percent < 1 ? "<1" : Math.floor(percent)}%
+        <Line percent={percent} />
+      </span>
+    </div>
+  );
+}
+
+function InProgress({ data: { groups, analysis }, open }: { data: OverviewData; open: Open }) {
   const more = groups.total - groups.items.length;
+  return (
+    <>
+      <div className="activity-section">
+        <h3>In progress</h3>
+      </div>
+      {groups.items.map((group) => (
+        <GroupRow key={group.key} group={group} open={() => open({ view: "group", group })} />
+      ))}
+      {more > 0 && (
+        <button className="activity-more" onClick={() => open({ view: "groups" })}>
+          {more.toLocaleString()} more
+          <ChevronRight />
+        </button>
+      )}
+      {analysis && <AudioAnalysisRow {...analysis} />}
+    </>
+  );
+}
+
+function Overview({ data, open, manage }: { data: OverviewData; open: Open; manage: boolean }) {
+  const { review, groups, recent, paused, analysis } = data;
+  const inProgress = groups.total > 0 || !!analysis;
   return (
     <>
       <div className="activity-feed">
@@ -89,22 +133,7 @@ function Overview({
             <span className="btn btn-primary">Review</span>
           </button>
         )}
-        {!!groups.total && (
-          <>
-            <div className="activity-section">
-              <h3>In progress</h3>
-            </div>
-            {groups.items.map((group) => (
-              <GroupRow key={group.key} group={group} open={() => open({ view: "group", group })} />
-            ))}
-            {more > 0 && (
-              <button className="activity-more" onClick={() => open({ view: "groups" })}>
-                {more.toLocaleString()} more
-                <ChevronRight />
-              </button>
-            )}
-          </>
-        )}
+        {inProgress && <InProgress data={data} open={open} />}
         {!!recent.total && (
           <>
             <div className="activity-section">
@@ -118,7 +147,7 @@ function Overview({
             ))}
           </>
         )}
-        {!review.total && !groups.total && !recent.total && (
+        {!review.total && !inProgress && !recent.total && (
           <p className="activity-empty">No recent activity</p>
         )}
       </div>
@@ -353,6 +382,7 @@ function useActivityQuery(
     refetchInterval: ({ state: { data } }) =>
       getActivityPollIntervalMs({
         isConnected,
+        hasPendingAnalysis: data?.view === "overview" && !!data.analysis,
         isListLikeView: view !== "recent",
         items: data?.view === "group" || data?.view === "search" ? data.items : undefined,
       }),
