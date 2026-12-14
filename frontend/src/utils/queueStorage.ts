@@ -162,6 +162,36 @@ function restoredTrack(
 const positionOrZero = (position: number) =>
   Number.isFinite(position) && position > 0 ? position : 0;
 
+type SavedTrack = {
+  src?: string | null;
+  trackMbid?: string | null;
+  download?: { trackMbid?: string | null } | null;
+  isPreview?: boolean;
+};
+
+function recordingRef(track: SavedTrack) {
+  const mbid = (track.trackMbid?.trim() || track.download?.trackMbid?.trim())?.toLowerCase();
+  return mbid ? { songId: `song:recording:${mbid}` } : {};
+}
+
+export function stableQueueRef(track: SavedTrack) {
+  if (track.isPreview) return null;
+  const path = apiPathOf(track.src ?? "");
+  if (!path) return null;
+  const recording = recordingRef(track);
+  const jobId = /^\/playlists\/stream\/([^/]+)$/.exec(path)?.[1];
+  if (jobId) {
+    try {
+      return { jobId: decodeURIComponent(jobId), ...recording };
+    } catch {
+      return null;
+    }
+  }
+  const library = /^\/library\/stream\/(\d+)\/(\d+)$/.exec(path);
+  if (!library) return null;
+  return { trackId: Number(library[2]), albumId: Number(library[1]), ...recording };
+}
+
 function storedWindow(state: Pick<QueueSnapshot, "currentIndex" | "playbackOrder">) {
   const start = Math.max(
     0,

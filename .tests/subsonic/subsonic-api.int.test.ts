@@ -1,6 +1,6 @@
 import { requireFixture } from "../playlists/fixtures.ts";
 import assert from "node:assert/strict";
-import { test, beforeAll, afterAll } from "vite-plus/test";
+import { test, beforeAll, afterAll, vi } from "vite-plus/test";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { parseBuffer } from "music-metadata";
@@ -620,6 +620,83 @@ test("the web player and Subsonic clients resume the same play queue", async () 
   await save([librarySong.streamPath], 0);
   await close("Aurral web");
   assert.equal(await readQueue(), null);
+});
+
+test("the web player resolves stable song and direct playlist ids in one request", async () => {
+  const playlistTrack = requireFixture(
+    flowPlaylistConfig.getStaticPlaylist(libraryFavoritePlaylist.id)?.tracks[0],
+  );
+  const media = requireFixture(
+    db
+      .prepare<[string], { trackId: number; mbid: string }>(
+        `SELECT media.track_id AS trackId, track.mbid
+         FROM library_media_files AS media
+         JOIN library_tracks AS track ON track.id = media.track_id
+         WHERE media.path = ? AND media.available = 1`,
+      )
+      .get(fixturePath),
+  );
+  const songMbid = requireFixture(media.mbid);
+  const { resolveQueueTracks } = await import("../../backend/services/queueResolution.ts");
+  const listener = {
+    id: -1,
+    role: "user",
+    username: "other",
+    permissions: { accessPlaylists: true },
+  };
+  const owner = { ...listener, id: requireFixture(libraryFavoritePlaylist.ownerUserId) };
+  const job = { jobId: requireFixture(libraryFavoriteJobId) };
+  assert.deepEqual(resolveQueueTracks(listener, [job]), [null]);
+  assert.equal(resolveQueueTracks(owner, [job])[0]?.streamPath, `/playlists/stream/${job.jobId}`);
+  db.prepare(
+    "UPDATE playlist_tracks SET canonical_job_id = NULL, library_track_id = ? WHERE playlist_id = ? AND membership_id = ?",
+  ).run(media.trackId, libraryFavoritePlaylist.id, playlistTrack.membershipId);
+  try {
+    const playQueueApi = hc<typeof playQueue>(apiUrl(), signedIn())["play-queue"];
+    const response = await playQueueApi.resolve.$post({
+      json: {
+        refs: [
+          { jobId: playlistTrack.membershipId },
+          { jobId: "missing-membership" },
+          { songId: `song:recording:${songMbid.toLowerCase()}`, trackId: 9999999 },
+          { trackId: media.trackId },
+          null,
+          { jobId: "missing-job", songId: `song:recording:${songMbid}` },
+        ],
+      },
+    });
+    assert.equal(response.status, 200);
+    const { tracks } = await response.json();
+    assert.equal(tracks.length, 6);
+    assert.equal(
+      tracks[0]?.streamPath,
+      `/playlists/stream/${encodeURIComponent(playlistTrack.membershipId)}`,
+    );
+    assert.equal(tracks[0]?.title, "Canonical Song");
+    assert.equal(tracks[1], null);
+    assert.match(requireFixture(tracks[2]).streamPath, /^\/library\/stream\//);
+    assert.equal(requireFixture(tracks[2]).trackMbid, songMbid);
+    assert.deepEqual(tracks[3], tracks[2]);
+    assert.equal(tracks[4], null);
+    assert.deepEqual(tracks[5], tracks[2]);
+
+    const member = { jobId: playlistTrack.membershipId };
+    assert.deepEqual(resolveQueueTracks(listener, [member]), [null]);
+    assert.deepEqual(resolveQueueTracks({ ...owner, permissions: {} }, [member]), [null]);
+    using details = vi.spyOn(flowPlaylistConfig, "getStaticPlaylistDetails");
+    using full = vi.spyOn(flowPlaylistConfig, "getStaticPlaylist");
+    const queue = resolveQueueTracks(
+      owner,
+      Array.from({ length: 200 }, () => member),
+    );
+    assert.equal(queue.filter(Boolean).length, 200);
+    assert.equal(details.mock.calls.length, 1);
+    assert.equal(full.mock.calls.length, 0);
+  } finally {
+    db.prepare(
+      "UPDATE playlist_tracks SET canonical_job_id = ?, library_track_id = NULL WHERE playlist_id = ? AND membership_id = ?",
+    ).run(libraryFavoriteJobId, libraryFavoritePlaylist.id, playlistTrack.membershipId);
+  }
 });
 
 test("getNowPlaying shows what people sharing their listening play on the web or in a Subsonic app", async () => {

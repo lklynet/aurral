@@ -1553,6 +1553,12 @@ const indexSmartShuffle: Migration = (db) =>
     END;
   `);
 
+const indexQueueReferences: Migration = (db) =>
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_playlist_tracks_membership ON playlist_tracks(membership_id);
+    CREATE INDEX IF NOT EXISTS idx_library_tracks_recording ON library_tracks(mbid COLLATE NOCASE);
+  `);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1620,6 +1626,7 @@ export const migrations: Migration[] = [
   cacheSmartRepeatPlans,
   resetSmartRepeatPlansForBeatGraph,
   indexSmartShuffle,
+  indexQueueReferences,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

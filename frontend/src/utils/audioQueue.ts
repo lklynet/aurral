@@ -448,6 +448,10 @@ export type QueueAction =
       repeatMode?: RepeatMode;
       autoplay?: boolean;
     }
+  | {
+      type: "RESOLVE_QUEUE";
+      tracks: (QueueTrack | null | undefined)[];
+    }
   | { type: "SET_ERROR"; error: string }
   | { type: "CLEAR_ERROR" }
   | { type: "SET_SHUFFLE"; enabled: boolean }
@@ -890,6 +894,54 @@ function reduceRestoreQueue(
   );
 }
 
+function resolvedEntry(entry: QueueEntry, track: QueueTrack): QueueEntry {
+  return {
+    ...track,
+    entryId: entry.entryId,
+    queueSource: entry.queueSource,
+    recordHistory: entry.recordHistory,
+    isPreview: entry.isPreview,
+    artwork: track.artwork ?? entry.artwork,
+    download: track.download ?? entry.download,
+    trackMbid: track.trackMbid ?? entry.trackMbid,
+    favoriteId: entry.favoriteId,
+  };
+}
+
+function reduceResolveQueue(
+  state: QueueState,
+  action: Extract<QueueAction, { type: "RESOLVE_QUEUE" }>,
+): QueueState {
+  if (action.tracks.length !== state.queue.length) return state;
+  if (action.tracks.every((track) => track === undefined)) return state;
+  const queue: QueueEntry[] = [];
+  const moved = new Map<number, number>();
+  state.queue.forEach((entry, index) => {
+    const track = action.tracks[index];
+    if (track === null) return;
+    moved.set(index, queue.length);
+    queue.push(track === undefined ? entry : resolvedEntry(entry, track));
+  });
+  if (queue.length === 0) return reduceClearQueue(state);
+  const playbackOrder = state.playbackOrder.flatMap((index) => {
+    const next = moved.get(index);
+    return next === undefined ? [] : [next];
+  });
+  const retainedBefore = state.playbackOrder
+    .slice(0, state.currentIndex)
+    .filter((index) => moved.has(index));
+  const currentIndex = Math.min(retainedBefore.length, playbackOrder.length - 1);
+  return {
+    ...state,
+    queue,
+    playbackOrder,
+    currentIndex,
+    missingStreak: 0,
+    error: null,
+    queueRevision: state.queueRevision + 1,
+  };
+}
+
 function reduceClearQueue(state: QueueState): QueueState {
   return {
     ...initialQueueState,
@@ -954,6 +1006,7 @@ const QUEUE_ACTION_HANDLERS: QueueActionHandlers = {
   CLEAR_UPCOMING: reduceClearUpcoming,
   RESTORE_ORDER: reduceRestoreOrder,
   RESTORE_QUEUE: reduceRestoreQueue,
+  RESOLVE_QUEUE: reduceResolveQueue,
   SET_ERROR: (state, action) => ({ ...state, error: action.error }),
   CLEAR_ERROR: (state) => ({ ...state, error: null, missingStreak: 0 }),
   SET_SHUFFLE: (state, action) =>

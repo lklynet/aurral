@@ -58,6 +58,7 @@ import {
   remoteQueueFor,
   remoteQueueStep,
   serializeQueue,
+  stableQueueRef,
 } from "../utils/queueStorage";
 import { parseResponse } from "hono/client";
 import { playQueueClient } from "../utils/api/clients/playQueue.ts";
@@ -367,6 +368,39 @@ function readStoredQueue(owner: string | null) {
       owner,
       token: getRequestToken(),
     });
+  } catch {
+    return null;
+  }
+}
+
+function resumePosition(restored: QueueState, track: QueueEntry | null, position: number) {
+  return track && track.entryId === trackAt(restored, restored.currentIndex)?.entryId
+    ? position
+    : 0;
+}
+
+async function resolveSavedQueue(
+  saved: NonNullable<ReturnType<typeof readStoredQueue>>,
+  signal: AbortSignal,
+): Promise<QueueAction | null> {
+  if (signal.aborted) return null;
+  const refs = saved.queue.map(stableQueueRef);
+  if (!refs.some(Boolean)) return null;
+  try {
+    const { tracks } = await parseResponse(
+      playQueueClient.resolve.$post(
+        { json: { refs } },
+        { init: { signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]) } },
+      ),
+    );
+    if (tracks.length !== refs.length) return null;
+    return {
+      type: "RESOLVE_QUEUE",
+      tracks: tracks.map((track, index) => {
+        if (!refs[index]) return undefined;
+        return track ? normalizeStreamQueueTrack(track) : null;
+      }),
+    };
   } catch {
     return null;
   }
@@ -1195,19 +1229,32 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         const moved = Math.abs(sent.positionMs - remote.positionMs) >= 1000;
         if (!moved || (isRunning() && now - sent.at < REMOTE_SAVE_MS)) return;
       }
-      remoteSentRef.current = { key, positionMs: remote.positionMs, at: now };
+      const pending = { key, positionMs: remote.positionMs, at: now };
+      remoteSentRef.current = pending;
       const sentFor = restoredOwnerRef.current;
       parseResponse(
         playQueueClient.$put({ json: { ...remote, device } }, { init: { keepalive: true } }),
       )
         .then(({ changed }) => {
-          if (changed && restoredOwnerRef.current === sentFor) markSaved(changed);
+          if (!changed || restoredOwnerRef.current !== sentFor) return;
+          markSaved(changed);
+          if (
+            remoteSentRef.current !== pending ||
+            !ownsQueueRef.current ||
+            isControllingRemoteRef.current
+          )
+            return;
+          const current = stateRef.current;
+          const position = positionOf(current, trackAt(current, current.currentIndex));
+          writeStoredQueue(
+            serializeQueue(current, { owner: sentFor, position, seen: remoteSeenRef.current }),
+          );
         })
         .catch(() => {
-          if (remoteSentRef.current?.key === key) remoteSentRef.current = null;
+          if (remoteSentRef.current === pending) remoteSentRef.current = null;
         });
     },
-    [device, isRunning, markSaved],
+    [device, isRunning, markSaved, positionOf],
   );
 
   const saveQueue = useCallback(() => {
@@ -1276,7 +1323,8 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   );
 
   const pullRemote = useCallback(async () => {
-    if (!owner || restoredOwnerRef.current !== owner || isRunning()) return;
+    if (!owner || hydratedOwner !== owner || restoredOwnerRef.current !== owner || isRunning())
+      return;
     const actions = userActionsRef.current;
     const pull = ++pullsRef.current;
     const queue = await fetchRemoteQueue();
@@ -1288,7 +1336,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       isRunning();
     if (stale) return;
     applyPulledRemote(queue);
-  }, [applyPulledRemote, isRunning, owner]);
+  }, [applyPulledRemote, hydratedOwner, isRunning, owner]);
 
   const pickUpRemote = useCallback(() => {
     if (!remoteOffer) return;
@@ -1296,12 +1344,12 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     takeRemote(remoteOffer, true);
   }, [remoteOffer, takeRemote]);
 
+  const canResolveQueue = hasFeature("queueResolution");
   useEffect(() => {
-    if (restoredOwnerRef.current === owner) return;
     const previousOwner = restoredOwnerRef.current;
     restoredOwnerRef.current = owner;
     let cur = stateRef.current;
-    if (previousOwner != null) {
+    if (previousOwner != null && previousOwner !== owner) {
       ownsQueueRef.current = false;
       remoteSentRef.current = null;
       remoteSeenRef.current = 0;
@@ -1312,20 +1360,38 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       cur = queueReducer(cur, { type: "CLEAR_QUEUE" });
       applyAction({ type: "CLEAR_QUEUE" });
     }
-    if (owner && cur.currentIndex < 0) {
-      const saved = readStoredQueue(owner);
-      if (saved) {
-        const action: QueueAction = { type: "RESTORE_QUEUE", ...saved };
-        const restored = queueReducer(cur, action);
-        const track = trackAt(restored, restored.currentIndex);
-        remoteSeenRef.current = saved.seen;
-        resumeAtRef.current = track ? { entryId: track.entryId, position: saved.position } : null;
-        applyAction(action);
+    const controller = new AbortController();
+    const actions = userActionsRef.current;
+    const saved = owner && cur.currentIndex < 0 ? readStoredQueue(owner) : null;
+    const restore = async () => {
+      if (!saved) return;
+      remoteSeenRef.current = saved.seen;
+      const resolution = canResolveQueue ? await resolveSavedQueue(saved, controller.signal) : null;
+      if (controller.signal.aborted || userActionsRef.current !== actions) return;
+
+      const action: QueueAction = { type: "RESTORE_QUEUE", ...saved };
+      const restored = queueReducer(cur, action);
+      const next = resolution ? queueReducer(restored, resolution) : restored;
+      const track = trackAt(next, next.currentIndex);
+      const position = resumePosition(restored, track, saved.position);
+      resumeAtRef.current = track ? { entryId: track.entryId, position } : null;
+      applyAction(action);
+      if (resolution) {
+        applyAction(resolution);
+        writeStoredQueue(serializeQueue(next, { owner, position, seen: remoteSeenRef.current }));
+        const removed = restored.queue.length - next.queue.length;
+        if (removed > 0)
+          showInfo(
+            `Removed ${removed} unavailable track${removed === 1 ? "" : "s"} from the queue`,
+          );
       }
-    }
-    const doneOwner = owner;
-    queueMicrotask(() => setHydratedOwner(doneOwner));
-  }, [engine, owner]);
+    };
+    queueMicrotask(async () => {
+      await restore();
+      if (!controller.signal.aborted) setHydratedOwner(owner);
+    });
+    return () => controller.abort();
+  }, [canResolveQueue, engine, owner, showInfo]);
 
   useEffect(() => {
     if (!owner) return undefined;
