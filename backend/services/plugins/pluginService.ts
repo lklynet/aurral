@@ -179,7 +179,7 @@ function readSettingsInput(manifest: PluginManifest, input: Record<string, unkno
     const parsed = v.safeParse(SETTING_VALUE[setting.type], value);
     if (!parsed.success)
       throw new PluginRequestError(400, `${setting.label}: ${parsed.issues[0].message}`);
-    if (parsed.output !== "") values[setting.key] = parsed.output;
+    values[setting.key] = parsed.output;
   }
   return values;
 }

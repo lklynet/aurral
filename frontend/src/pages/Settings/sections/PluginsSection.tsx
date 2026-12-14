@@ -28,7 +28,6 @@ import {
   type ServiceStatus,
 } from "../SettingsLayout";
 import { readApiError } from "../../../utils/api/errors.ts";
-import { normalizeTextList } from "../../../../../lib/flows.ts";
 import { COMMUNITY_PLUGINS_URL } from "../../../../../lib/officialPlugins.ts";
 
 type PluginList = InferResponseType<typeof pluginsClient.$get, 200>;
@@ -94,8 +93,6 @@ function CapabilityList({ plugin }: { plugin: Inspected["plugins"][number] }) {
   return parts.flatMap((part, index) => (index ? [", ", part] : [part]));
 }
 
-const joinTags = (value: string) => normalizeTextList(value.split(",")).join(", ");
-
 function TagsField({
   label,
   placeholder,
@@ -108,15 +105,16 @@ function TagsField({
   save: (value: string) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const shown = value && `${value}, `;
   return (
     <CommaTokenInput
-      value={draft ?? (value && `${value}, `)}
+      value={draft ?? shown}
       placeholder={placeholder}
       fetchSuggestions={fetchGenreSuggestions}
       suggestionLabel={label}
       onChange={setDraft}
       onCommit={(next) => {
-        if (joinTags(next) !== joinTags(value)) save(joinTags(next));
+        if (next !== shown) save(next);
         setDraft(null);
       }}
     />

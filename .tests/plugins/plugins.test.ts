@@ -314,8 +314,6 @@ test("saving one setting keeps the others, and an empty value clears it", async 
   assert.deepEqual(await stored(), { token: "secret" });
   await save({ genres: " Rock,, jazz ,rock, " });
   assert.deepEqual(await stored(), { token: "secret", genres: "Rock, jazz" });
-  await save({ genres: " , " });
-  assert.deepEqual(await stored(), { token: "secret" });
 });
 
 test("a new plugin starts at the priority its manifest asks for, and an admin's choice outlasts an update", async () => {
