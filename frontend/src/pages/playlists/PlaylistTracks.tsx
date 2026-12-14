@@ -614,7 +614,6 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
         error={error}
         playbackSource={playbackSource}
         emptyMessage={emptyMessage}
-        allowBulkEdit
         bulkActionLoading={bulkActionLoading}
         onBulkFavorite={handleBulkFavorite}
         playlists={staticPlaylists}

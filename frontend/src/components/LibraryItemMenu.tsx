@@ -3,6 +3,7 @@ import {
   forwardRef,
   useCallback,
   useEffect,
+  useEffectEvent,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -256,6 +257,18 @@ function LibraryMenuLeafRow({
   );
 }
 
+function MenuContent({
+  render,
+  closeMenu,
+  children,
+}: {
+  render?: LibraryMenuItem["submenuContent"];
+  closeMenu: (restoreFocus?: boolean) => void;
+  children: ReactNode;
+}) {
+  return render ? render({ closeMenu }) : children;
+}
+
 function LibraryItemSubmenu({
   item,
   open,
@@ -346,6 +359,8 @@ type LibraryItemMenuProps = {
   menuLabel?: string;
   disabled?: boolean;
   contextMenu?: boolean;
+  onLongPress?: () => void;
+  content?: LibraryMenuItem["submenuContent"];
   align?: "start" | "end";
   tooltipPlacement?: "top";
 };
@@ -531,6 +546,8 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
     menuLabel = `${label} actions`,
     disabled,
     contextMenu,
+    onLongPress,
+    content,
     align,
     tooltipPlacement,
   } = { ...LIBRARY_MENU_DEFAULTS, ...rawProps };
@@ -628,6 +645,11 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
 
   useImperativeHandle(ref, () => ({ openAt, close: closeMenu }), [closeMenu, openAt]);
 
+  const openForGesture = useEffectEvent((x: number, y: number, longPress: boolean) => {
+    if (longPress && onLongPress) onLongPress();
+    else openAt(x, y);
+  });
+
   useEffect(() => {
     if (!contextMenu) return undefined;
     const target = menuRootRef.current?.closest<HTMLElement>("[data-library-menu-target]");
@@ -645,14 +667,16 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
       if (event.defaultPrevented) return;
       event.preventDefault();
       if (pressOpened) return;
-      if (press) pressOpened = true;
+      pressOpened = Boolean(press);
+      if (pressOpened) event.stopPropagation();
       cancelPress();
-      openAt(event.clientX, event.clientY);
+      openForGesture(event.clientX, event.clientY, pressOpened);
     };
     const handlePointerDown = (event: PointerEvent) => {
       pressOpened = false;
       cancelPress();
       if (event.pointerType === "mouse" || !event.isPrimary) return;
+      if (event.target instanceof Element && event.target.closest("[data-drag-handle]")) return;
       const started = { id: event.pointerId, x: event.clientX, y: event.clientY };
       press = started;
       window.addEventListener("scroll", cancelPress, true);
@@ -660,7 +684,7 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
         cancelPress();
         pressOpened = true;
         vibrateDevice(10);
-        openAt(started.x, started.y);
+        openForGesture(started.x, started.y, true);
       }, LONG_PRESS_MS);
     };
     const handlePointerMove = (event: PointerEvent) => {
@@ -690,7 +714,7 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
       target.removeEventListener("pointercancel", cancelPress);
       target.removeEventListener("click", handleClick, true);
     };
-  }, [contextMenu, openAt]);
+  }, [contextMenu]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -902,32 +926,34 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
               onClick={(event) => event.stopPropagation()}
               onKeyDown={handleMenuKeyDown}
             >
-              {activeMobileSubmenu ? (
-                <MobileSubmenuView
-                  submenu={activeMobileSubmenu}
-                  pendingAction={pendingAction}
-                  onBack={() => setOpenSubmenuId(null)}
-                  closeMenu={closeMenu}
-                  onAction={handleAction}
-                />
-              ) : (
-                items.map((item) => (
-                  <LibraryMenuItemRow
-                    key={item.id}
-                    item={item}
+              <MenuContent render={content} closeMenu={closeMenu}>
+                {activeMobileSubmenu ? (
+                  <MobileSubmenuView
+                    submenu={activeMobileSubmenu}
                     pendingAction={pendingAction}
-                    openSubmenuId={openSubmenuId}
-                    onHoverSubmenu={isMobile ? undefined : setOpenSubmenuId}
-                    onOpenSubmenu={(id) => {
-                      setOpenSubmenuId(id);
-                      if (!isMobile) focusSubmenuFirstItem(id);
-                    }}
-                    onHoverLeaf={() => setOpenSubmenuId(null)}
+                    onBack={() => setOpenSubmenuId(null)}
                     closeMenu={closeMenu}
                     onAction={handleAction}
                   />
-                ))
-              )}
+                ) : (
+                  items.map((item) => (
+                    <LibraryMenuItemRow
+                      key={item.id}
+                      item={item}
+                      pendingAction={pendingAction}
+                      openSubmenuId={openSubmenuId}
+                      onHoverSubmenu={isMobile ? undefined : setOpenSubmenuId}
+                      onOpenSubmenu={(id) => {
+                        setOpenSubmenuId(id);
+                        if (!isMobile) focusSubmenuFirstItem(id);
+                      }}
+                      onHoverLeaf={() => setOpenSubmenuId(null)}
+                      closeMenu={closeMenu}
+                      onAction={handleAction}
+                    />
+                  ))
+                )}
+              </MenuContent>
             </div>,
             document.body,
           )

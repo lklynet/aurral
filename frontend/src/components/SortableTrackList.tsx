@@ -44,6 +44,7 @@ function SortableTrackRow({
       <button
         type="button"
         ref={setActivatorNodeRef}
+        data-drag-handle
         className="native-library-track__grip"
         aria-label={`Reorder ${title}`}
         {...attributes}
