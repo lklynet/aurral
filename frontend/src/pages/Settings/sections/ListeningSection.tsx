@@ -23,7 +23,7 @@ import {
 } from "../../../utils/api/endpoints/listeningHistory.ts";
 import { SettingsLink } from "../../../navigation/settingsRoute";
 import { HistoryServerDetail, historyServerStatus } from "./listening/HistoryServers";
-import { useHistoryServers, usePlex } from "../../../hooks/useHistoryServers.ts";
+import { useVisibleHistoryServers } from "../../../hooks/useHistoryServers.ts";
 import { PlexDetail } from "./listening/PlexDetail";
 import { BlocklistDetail, useBlocklistStatus } from "./listening/Blocklist";
 import {
@@ -488,24 +488,16 @@ function ImportedHistoryDetail() {
 }
 
 export function ListeningSection() {
-  const { user, hasPermission } = useAuth();
+  const { user } = useAuth();
   const { levelingEnabled, setLevelingEnabled } = useAudioQueue();
   const { history } = useListenHistory();
   const scrobbleStatus = useScrobbleStatus();
   const item = useSettingsItem();
   const provider = PROVIDERS.find((id) => id === item);
   const { data: spotify } = useQuery(spotifyHistoryQueryOptions(user?.id));
-  const historyServers = useHistoryServers();
-  const plex = usePlex();
+  const { historyServers, shownHistoryServers } = useVisibleHistoryServers();
   const historyServer = HISTORY_SERVERS.find((id) => id === item);
   const blocklistStatus = useBlocklistStatus();
-  const shownHistoryServers = HISTORY_SERVERS.filter(
-    (id) =>
-      hasPermission("accessSettings") ||
-      (id === "plex" && plex.data?.connected) ||
-      historyServers.data?.servers.some((server) => server.provider === id),
-  );
-
   if (provider) return <ServiceDetail provider={provider} />;
   if (item === "spotify") return <ImportedHistoryDetail />;
   if (historyServer === "plex") return <PlexDetail />;
