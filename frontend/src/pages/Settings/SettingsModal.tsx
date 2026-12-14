@@ -12,6 +12,8 @@ import {
 import { resolveSidebarStageBackdropVariant } from "../../components/SidebarStageBackdrop";
 import { Search } from "../../components/icons";
 import { useAuth } from "../../contexts/AuthContext";
+import { useSignInMethods } from "./components/ConnectedAccountsSection";
+import { useVisibleHistoryServers } from "../../hooks/useHistoryServers";
 import { useStorageHealth } from "../../hooks/useStorageHealth";
 import { desktop } from "../../utils/desktop.ts";
 import {
@@ -30,11 +32,7 @@ import {
   ServerSettingsProvider,
   useOptionalServerSettings,
 } from "./SettingsProviders";
-import {
-  isGoogleOAuthConfigured,
-  useConnectNeedsAttention,
-  usePluginsHaveUpdates,
-} from "./settingsIndicators";
+import { isGoogleOAuthConfigured, useConnectIndicator, usePlugins } from "./settingsIndicators";
 
 const lazySection = <K extends string>(
   loader: () => Promise<Record<K, ComponentType>>,
@@ -80,6 +78,33 @@ export default function SettingsModal() {
   return <SettingsModalContent isAdmin={isAdmin} section={section} />;
 }
 
+function useSettingsSearch(
+  query: string,
+  isAdmin: boolean,
+  connected: boolean,
+  pluginsInstalled: boolean,
+) {
+  const { bootstrap, hasFeature } = useAuth();
+  const serverSettings = useOptionalServerSettings();
+  const googleOAuth = serverSettings?.settings
+    ? isGoogleOAuthConfigured(serverSettings.settings.integrations.google)
+    : Boolean(bootstrap?.googleLoginEnabled);
+  const searching = !!query.trim();
+  const { shownHistoryServers } = useVisibleHistoryServers(searching && !isAdmin);
+  const { showSignInMethods } = useSignInMethods(searching);
+  return searchSettings(query, {
+    canManageServer: isAdmin,
+    desktop: desktop !== null,
+    signInMethods: showSignInMethods,
+    googleOAuth,
+    sidebarArt: resolveSidebarStageBackdropVariant() !== null,
+    friendLibraries: hasFeature("friendLibraries"),
+    pluginsInstalled,
+    connectEnabled: connected,
+    historyServers: shownHistoryServers,
+  });
+}
+
 function SettingsModalContent({
   isAdmin,
   section,
@@ -87,32 +112,20 @@ function SettingsModalContent({
   isAdmin: boolean;
   section: ReturnType<typeof resolveSettingsPath>["section"];
 }) {
-  const { bootstrap } = useAuth();
-  const serverSettings = useOptionalServerSettings();
   const route = useSettingsRoute();
   const sections = visibleSettingsSections(isAdmin, desktop !== null);
   const groups = SETTINGS_GROUPS.filter((group) =>
     sections.some((entry) => entry.group === group.id),
   );
   const { hasFailure: hasStorageFailure } = useStorageHealth({ enabled: isAdmin });
-  const connectNeedsAttention = useConnectNeedsAttention({ enabled: isAdmin });
-  const pluginsHaveUpdates = usePluginsHaveUpdates({ enabled: isAdmin });
+  const { needsAttention: connectNeedsAttention, connected } = useConnectIndicator({
+    enabled: isAdmin,
+  });
+  const plugins = usePlugins(isAdmin).data?.plugins;
+  const pluginsHaveUpdates = plugins?.some((plugin) => plugin.update);
   const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
-  const googleOAuth = serverSettings?.settingsLoaded
-    ? isGoogleOAuthConfigured(serverSettings.settings.integrations.google)
-    : Boolean(bootstrap?.googleLoginEnabled);
-  const results = useMemo(
-    () =>
-      searchSettings(query, {
-        canManageServer: isAdmin,
-        desktop: desktop !== null,
-        signInMethods: Boolean(bootstrap?.oidcEnabled || bootstrap?.googleLoginEnabled),
-        googleOAuth,
-        sidebarArt: resolveSidebarStageBackdropVariant() !== null,
-      }),
-    [query, isAdmin, bootstrap?.oidcEnabled, bootstrap?.googleLoginEnabled, googleOAuth],
-  );
+  const results = useSettingsSearch(query, isAdmin, connected, !!plugins?.length);
   const [target, setTarget] = useState<SettingsSearchResult | null>(null);
   const scrolled = useCallback(() => setTarget(null), []);
   const scroll = useMemo(

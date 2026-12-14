@@ -39,6 +39,7 @@ function settingsTarget(location: SettingsLocation, path: string | null) {
 }
 
 const parentSettingsPath = (path: string) => {
+  if (/^downloads\/mapping(?:-\d+)?$/.test(path)) return "downloads/mappings";
   if (path.includes("/")) return path.split("/")[0] ?? "";
   return path ? "" : null;
 };

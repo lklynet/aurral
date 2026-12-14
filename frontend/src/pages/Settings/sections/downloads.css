@@ -71,11 +71,25 @@
   padding: 0.75rem 1rem 0.75rem 0.25rem;
 }
 
-.downloads-slskd-prompt-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
+.settings-card:has(.downloads-add-source) > .search-empty-panel {
+  min-height: 9rem;
+}
+
+.downloads-connections > summary {
+  width: fit-content;
+  list-style: none;
+}
+
+.downloads-connections > summary::-webkit-details-marker {
+  display: none;
+}
+
+.downloads-connections[open] > summary svg {
+  transform: rotate(90deg);
+}
+
+.downloads-connections > .settings-group {
+  margin-top: 1rem;
 }
 
 .downloads-slskd-status {

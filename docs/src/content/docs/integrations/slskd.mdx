@@ -10,8 +10,8 @@ description: Download tracks and albums from Soulseek through slskd.
 ## Setup
 
 1. Mount the same media root in Aurral and slskd at the same container path. See [Filesystem and mounts](/getting-started/storage/).
-2. Open **Settings > Downloads > slskd**, turn on **Enable slskd**, and enter your **Server URL** and **API key**.
-3. Select **Test connection**.
+2. Open **Settings > Downloads > Add source > slskd**. Choose **Connect manually** if prompted. Enter your **Server URL** and **API key**.
+3. Select **Test connection**, then **Add source**.
 
 The API key is optional if slskd runs without auth (only recommended behind an authenticated reverse proxy). If slskd runs on Windows and reports host paths like `N:\...`, mount the folder in Aurral and add a mapping in **Settings > Downloads > Remote path mappings** with **Applies to** set to **slskd**.
 
