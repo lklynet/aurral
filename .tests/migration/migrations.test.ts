@@ -456,7 +456,6 @@ test("upgrading drops obsolete settings and refresh jobs while keeping other int
     assert.equal(setting(key), undefined);
   }
   assert.deepEqual(JSON.parse(setting("integrations") ?? ""), {
-    ticketmaster: { apiKey: "key" },
     metadata: { baseUrl: "https://meta.example" },
   });
 });

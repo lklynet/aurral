@@ -5,7 +5,6 @@ import { onRequestFailure } from "../../lib/http.ts";
 import { APP_VERSION } from "../config/constants.ts";
 import { resolveAurralDataDir } from "../config/data-dir.ts";
 import { dbOps } from "../db/helpers/index.ts";
-import { getTicketmasterApiKey } from "./apiClients/config.ts";
 import {
   createLogWriter,
   readLogEntries,
@@ -92,7 +91,6 @@ function enabledIntegrations() {
       })
       .map(([name]) => name),
   );
-  if (getTicketmasterApiKey()) names.add("ticketmaster");
   return [...names].sort();
 }
 

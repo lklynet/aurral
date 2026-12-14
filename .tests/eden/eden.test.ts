@@ -1,3 +1,4 @@
+import { tourFor } from "../../eden/metadata/shows.ts";
 import assert from "node:assert/strict";
 import { X509Certificate } from "node:crypto";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
@@ -104,6 +105,11 @@ test("the certificate authority issues a certificate for the host a client asks 
 });
 
 test("the outside stand-ins answer in the shapes Aurral's clients read", async () => {
+  const artist = music.popular[0];
+  assert.ok(artist);
+  assert.ok(
+    tourFor(artist).some((show) => show.city === "Portland" && show.artists[0]?.mbid === artist.id),
+  );
   const documents = buildPlaylistPools(music, () => null);
   const { pools, editions, membership } = documents;
   const index = v.parse(playlistIndexSchema, documents);

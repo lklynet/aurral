@@ -208,6 +208,7 @@ const METADATA_ENTITY_STALE_TTL_SECONDS = 30 * 24 * 60 * 60;
 const METADATA_SEARCH_CACHE_TTL_SECONDS = 24 * 60 * 60;
 const PLAYLIST_INDEX_PATH = "/v1/playlists";
 const PLAYLIST_ARTISTS_PATH = "/v1/playlist-artists/";
+const SHOWS_PATH = "/v1/shows";
 const FRESH_RELEASES_PATH = "/v1/fresh-releases";
 const FRESH_RELEASES_CACHE_TTL_SECONDS = 60 * 60;
 const POOL_STATS_PATH = "/v1/pool-stats";
@@ -431,7 +432,7 @@ function getMetadataCachePolicy(path: string, value?: unknown) {
   }
   return {
     freshTtlSeconds:
-      path === FRESH_RELEASES_PATH
+      path === FRESH_RELEASES_PATH || path === SHOWS_PATH
         ? FRESH_RELEASES_CACHE_TTL_SECONDS
         : METADATA_SEARCH_CACHE_TTL_SECONDS,
     staleTtlSeconds: 0,
@@ -1329,6 +1330,35 @@ export async function getPoolStats({ signal }: MetadataRequestOptions = {}) {
       error: asAppError(error)?.message ?? String(error),
     });
     return null;
+  }
+}
+
+const concertSchema = v.object({
+  id: v.string(),
+  eventName: v.string(),
+  url: v.pipe(v.string(), v.regex(/^https?:\/\//i)),
+  image: v.nullable(v.string()),
+  date: v.string(),
+  time: v.nullable(v.string()),
+  dateTime: v.nullable(v.string()),
+  venueName: v.nullable(v.string()),
+  city: v.nullable(v.string()),
+  region: v.nullable(v.string()),
+  latitude: v.nullable(v.number()),
+  longitude: v.nullable(v.number()),
+  artists: v.array(v.object({ name: v.string(), mbid: v.string() })),
+});
+
+const concertsSchema = v.object({ shows: v.array(concertSchema) });
+
+export async function getShows(params: { artist: string } | { lat: number; lon: number }) {
+  try {
+    const { shows } = await request(concertsSchema, SHOWS_PATH, params);
+    const now = Date.now();
+    return shows.filter(({ date, dateTime }) => Date.parse(dateTime || `${date}T23:59:59Z`) >= now);
+  } catch (error) {
+    if (isMetadataNotFoundError(error)) return [];
+    throw error;
   }
 }
 

@@ -1,101 +1,79 @@
-import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import * as v from "valibot";
 import { requireAuth } from "../../../middleware/guards.ts";
 import type { AppEnv } from "../../../middleware/requestUser.ts";
 import { validate } from "../../../middleware/validate.ts";
-import { getTicketmasterApiKey } from "../../../services/apiClients/index.ts";
 import { getLibraryArtistNames } from "../../../services/libraryQueryService.ts";
 import { getUserDiscovery } from "../../../services/discovery/userDiscovery.ts";
 import {
   getNearbyShows,
-  getTicketmasterRadiusMiles,
+  getRememberedNearbyLocation,
+  resolveLocation,
   rememberNearbyLocation,
 } from "../../../services/nearbyShowsService.ts";
 import { asAppError } from "../../../../lib/errors.ts";
 
-type NearbyShowsOptions = Parameters<typeof getNearbyShows>[0];
-type ArtistInput = NonNullable<NearbyShowsOptions["libraryArtists"]>[number];
-
-const fingerprintArtists = (artists: ArtistInput[]) => {
-  const names = [
-    ...new Set(
-      (Array.isArray(artists) ? artists : [])
-        .map((artist) => String(artist.artistName || artist.name || "").trim())
-        .filter(Boolean),
-    ),
-  ].sort();
-  return createHash("sha256").update(JSON.stringify(names)).digest("hex");
-};
-
-export const buildShowsResponseCacheKey = ({
-  userId,
-  libraryArtists,
-  recommendedArtists,
-  trendingArtists,
-}: {
-  userId: number;
-  libraryArtists: ArtistInput[];
-  recommendedArtists: ArtistInput[];
-  trendingArtists: ArtistInput[];
-}) =>
-  JSON.stringify([
-    userId,
-    fingerprintArtists(libraryArtists),
-    fingerprintArtists(recommendedArtists),
-    fingerprintArtists(trendingArtists),
-  ]);
-
 const locationQuery = v.object({ zip: v.optional(v.string()), country: v.optional(v.string()) });
+const choice = v.variant("mode", [
+  v.object({ mode: v.literal("none") }),
+  v.object({ mode: v.literal("ip") }),
+  v.object({
+    mode: v.literal("zip"),
+    zip: v.pipe(v.string(), v.trim(), v.nonEmpty()),
+    country: v.optional(v.string()),
+  }),
+]);
 
-export default new Hono<AppEnv>().get(
-  "/nearby-shows",
-  requireAuth,
-  validate("query", locationQuery),
-  async (c) => {
+export default new Hono<AppEnv>()
+  .put("/nearby-shows/location", requireAuth, validate("json", choice), async (c) => {
+    const input = c.req.valid("json");
     try {
-      const apiKey = getTicketmasterApiKey();
-      if (!apiKey) {
-        c.header("Cache-Control", "no-cache, no-store, must-revalidate");
-        return c.json({ configured: false, location: null, shows: [] }, 200);
+      const location =
+        input.mode === "none"
+          ? null
+          : await resolveLocation(input.mode === "ip" ? { ip: c.var.clientIp } : input);
+      if (location && (location.latitude == null || location.longitude == null)) {
+        return c.json(
+          {
+            error: "Location not found",
+            message:
+              input.mode === "zip"
+                ? "ZIP or postal code not found."
+                : "Couldn’t find your location.",
+          },
+          400,
+        );
       }
-
-      const query = c.req.valid("query");
+      rememberNearbyLocation(c.var.user.id, location);
+      return c.json({ location }, 200);
+    } catch {
+      return c.json(
+        { error: "Location unavailable", message: "Couldn’t save your location." },
+        502,
+      );
+    }
+  })
+  .get("/nearby-shows", requireAuth, validate("query", locationQuery), async (c) => {
+    try {
+      const { zip, country } = c.req.valid("query");
       const userId = c.var.user.id;
-      const location = {
-        zipCode: query.zip?.trim() ?? "",
-        countryCode: query.country?.trim() ?? "",
-        ip: c.var.clientIp,
-      };
-      rememberNearbyLocation(userId, location);
-      const radiusMiles = getTicketmasterRadiusMiles();
-      const { body: discovery } = getUserDiscovery(userId, 0);
-      const recommendedArtists = discovery.recommendations;
-      const trendingArtists = discovery.globalTop;
-      const libraryArtists = getLibraryArtistNames();
-      const nearbyShows = await getNearbyShows({
-        req: { ip: location.ip },
-        zipCode: location.zipCode,
-        countryCode: location.countryCode,
-        libraryArtists,
-        recommendedArtists,
-        trendingArtists,
-        radiusMiles,
-        responseCacheKey: buildShowsResponseCacheKey({
-          userId,
-          libraryArtists,
-          recommendedArtists,
-          trendingArtists,
-        }),
-      });
-
-      c.header("Cache-Control", "no-cache, no-store, must-revalidate");
-      return c.json({ configured: true, ...nearbyShows }, 200);
+      const location = zip
+        ? await resolveLocation({ zip, country })
+        : getRememberedNearbyLocation(userId);
+      c.header("Cache-Control", "no-store");
+      if (!location?.resolved) return c.json({ configured: true, location, shows: [] }, 200);
+      const { body } = getUserDiscovery(userId, 0);
+      const shows = await getNearbyShows(
+        location,
+        getLibraryArtistNames(),
+        body.recommendations,
+        body.globalTop,
+      );
+      return c.json({ configured: true, location, shows }, 200);
     } catch (error) {
       return c.json(
         { error: "Failed to load nearby shows", message: asAppError(error)?.message },
         500,
       );
     }
-  },
-);
+  });

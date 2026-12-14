@@ -152,12 +152,7 @@ export const queryKeys = {
     albumId,
     releaseGroupMbid || null,
   ],
-  nearbyShows: (zip: MaybeText, country: MaybeText): QueryKey => [
-    "shows",
-    "nearby",
-    zip || null,
-    country || null,
-  ],
+  nearbyShows: (userId: MaybeId): QueryKey => ["shows", "nearby", userId],
   releases: (): QueryKey => ["library", "releases"],
   releaseFeed: (userId: MaybeId, when: string): QueryKey => [
     "library",
@@ -242,12 +237,7 @@ export const queryKeys = {
     artistName || "",
   ],
   artistPlaylistsPrefix: [...discoveryPlaylists, "artist"],
-  artistShows: (mbid: MaybeText, artistName: MaybeText): QueryKey => [
-    "artists",
-    "shows",
-    mbid || null,
-    artistName || "",
-  ],
+  artistShows: (mbid?: MaybeText): QueryKey => ["artists", "shows", ...(mbid ? [mbid] : [])],
   artistListening: (mbid: MaybeText, artistName: MaybeText): QueryKey => [
     "artists",
     "listening",

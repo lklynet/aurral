@@ -13,7 +13,6 @@ import {
   NOTIFICATION_EVENTS,
   type NotificationEvent,
 } from "../../../../../lib/notificationEvents.ts";
-import { configuredStatus } from "../utils/serviceStatus";
 import {
   SettingsActions,
   SettingsGroup,
@@ -335,86 +334,16 @@ function WebhookDetail({ index }: { index: number | null }) {
   );
 }
 
-const clamp = (raw: string, min: number, max: number, fallback: number) => {
-  const value = Number(raw);
-  return Number.isFinite(value) ? Math.max(min, Math.min(max, Math.floor(value))) : fallback;
-};
-
-function TicketmasterDetail() {
-  const { settings, updateSettings } = useServerSettings();
-  const ticketmaster = settings.integrations.ticketmaster;
-  const update = (patch: Partial<Integrations["ticketmaster"]>) =>
-    updateSettings({
-      ...settings,
-      integrations: {
-        ...settings.integrations,
-        ticketmaster: { ...ticketmaster, ...patch },
-      },
-    });
-
-  return (
-    <SettingsPage title="Ticketmaster" back="Notifications">
-      <SettingsGroup
-        title="API"
-        note={
-          <>
-            Finds shows near you.{" "}
-            <a
-              href="https://developer-acct.ticketmaster.com/user/login"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="settings-link"
-            >
-              Get a consumer key
-            </a>
-          </>
-        }
-      >
-        <SettingsRow label="Consumer key" htmlFor="ticketmaster-api-key">
-          <SettingsInput
-            id="ticketmaster-api-key"
-            type="password"
-            autoComplete="off"
-            value={ticketmaster.apiKey || ""}
-            onChange={(event) => update({ apiKey: event.target.value })}
-          />
-        </SettingsRow>
-        <SettingsRow label="Search radius" htmlFor="ticketmaster-radius" help="Miles, 5 to 250.">
-          <SettingsInput
-            id="ticketmaster-radius"
-            type="number"
-            min={5}
-            max={250}
-            step={5}
-            value={ticketmaster.searchRadiusMiles}
-            onChange={(event) =>
-              update({ searchRadiusMiles: clamp(event.target.value, 5, 250, 250) })
-            }
-          />
-        </SettingsRow>
-      </SettingsGroup>
-    </SettingsPage>
-  );
-}
-
 export function NotificationsSection() {
-  const { settings, health } = useServerSettings();
+  const { settings } = useServerSettings();
   const item = useSettingsItem();
   const { webhooks } = settings.integrations;
   const webhookItem = resolveWebhookItem(webhooks, item);
 
-  if (item === "ticketmaster") return <TicketmasterDetail />;
   if (webhookItem) return <WebhookDetail key={item} index={webhookItem.index} />;
 
   return (
     <SettingsPage title="Notifications">
-      <SettingsGroup title="Shows">
-        <SettingsServiceRow
-          to="notifications/ticketmaster"
-          name="Ticketmaster"
-          status={configuredStatus(Boolean(health?.ticketmasterConfigured))}
-        />
-      </SettingsGroup>
       <SettingsGroup
         title="Webhooks"
         actions={

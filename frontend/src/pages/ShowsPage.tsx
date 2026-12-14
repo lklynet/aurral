@@ -1,8 +1,6 @@
 import { Navigate, useParams } from "react-router";
-import { useAuth } from "../contexts/AuthContext";
-import { SettingsLink } from "../navigation/settingsRoute";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
-import { Music, MapPin, AlertCircle } from "../components/icons";
+import { Music, AlertCircle } from "../components/icons";
 import { SkeletonFeedPage } from "../components/Skeletons";
 import NearbyLocationControl from "../components/NearbyLocationControl";
 import RouteLink from "../components/RouteLink";
@@ -50,41 +48,19 @@ function resolveShowsTitle(showFilter: ShowsFilterId) {
 }
 
 function ShowsPageHeader({
-  configured,
   showFilter,
-  locationMode,
-  appliedZip,
-  appliedCountry,
-  location,
-  onSelectYourLocation,
-  onStartCustomLocation,
-  onApplyZip,
+  control,
 }: {
-  configured: boolean;
   showFilter: ShowsFilterId;
-  locationMode: ReturnType<typeof useNearbyShows>["locationMode"];
-  appliedZip: string;
-  appliedCountry: string;
-  location: NonNullable<ReturnType<typeof useNearbyShows>["data"]>["location"] | undefined;
-  onSelectYourLocation: () => void;
-  onStartCustomLocation: () => void;
-  onApplyZip: ReturnType<typeof useNearbyShows>["setAppliedZip"];
+  control: ReturnType<typeof useNearbyShows>["control"];
 }) {
   return (
     <header className="feed-page__header">
       <div className="feed-page__title-row">
         <h1 className="page-title">Shows</h1>
-        <NearbyLocationControl
-          locationMode={locationMode}
-          appliedZip={appliedZip}
-          appliedCountry={appliedCountry}
-          location={location}
-          onSelectYourLocation={onSelectYourLocation}
-          onStartCustomLocation={onStartCustomLocation}
-          onApplyZip={onApplyZip}
-        />
+        <NearbyLocationControl {...control} />
       </div>
-      {configured ? (
+      {control.location ? (
         <nav className="artist-tabs shows-page__filters" aria-label="Show filters">
           {SHOWS_FILTERS.map((entry) => (
             <RouteLink
@@ -103,49 +79,22 @@ function ShowsPageHeader({
 }
 
 function ShowsPageBody({
-  configured,
-  canManageServer,
   showsLoading,
   showsError,
-  zipModeActive,
-  appliedZip,
   lead,
   shelf,
   groups,
   hasAnyShows,
   emptyMessage,
 }: {
-  configured: boolean;
-  canManageServer: boolean;
   showsLoading: boolean;
   showsError: string | null;
-  zipModeActive: boolean;
-  appliedZip: string;
   lead: ListedShow | null | undefined;
   shelf: ListedShow[];
   groups: { label: string; items: ListedShow[] }[];
   hasAnyShows: boolean;
   emptyMessage: string;
 }) {
-  if (!configured) {
-    return (
-      <StatePanel
-        icon={<MapPin className="artist-icon-lg" />}
-        title="Ticketmaster not configured"
-        message={
-          canManageServer
-            ? "Add a Ticketmaster key in Settings → Discovery to find nearby shows."
-            : "An admin needs to add a Ticketmaster key to find nearby shows."
-        }
-      >
-        {canManageServer ? (
-          <SettingsLink to="notifications/ticketmaster" className="btn btn-primary">
-            Open Settings
-          </SettingsLink>
-        ) : null}
-      </StatePanel>
-    );
-  }
   if (showsLoading) return <SkeletonFeedPage label="Loading shows" />;
   if (showsError) {
     return (
@@ -154,15 +103,6 @@ function ShowsPageBody({
         icon={<AlertCircle />}
         title="Couldn’t load nearby shows"
         message={showsError}
-      />
-    );
-  }
-  if (zipModeActive && !appliedZip.trim()) {
-    return (
-      <StatePanel
-        icon={<MapPin className="artist-icon-lg" />}
-        title="Enter a ZIP or postal code"
-        message="Enter a ZIP or postal code."
       />
     );
   }
@@ -200,8 +140,6 @@ function ShowsPageBody({
 }
 
 function ShowsPage() {
-  const { hasPermission } = useAuth();
-  const canManageServer = hasPermission("accessSettings");
   const { filter: filterParam } = useParams();
   const showFilter = normalizeShowsFilter(filterParam);
 
@@ -211,11 +149,7 @@ function ShowsPage() {
     data: showsData,
     loading: showsLoading,
     error: showsError,
-    locationMode,
-    appliedZip,
-    appliedCountry,
-    setLocationMode,
-    setAppliedZip,
+    control,
     locationLabel,
   } = useNearbyShows();
 
@@ -231,34 +165,22 @@ function ShowsPage() {
   if (!filterParam) return <Navigate to={`/shows/${DEFAULT_SHOWS_FILTER}`} replace />;
   if (showFilter !== filterParam) return <Navigate to={`/shows/${showFilter}`} replace />;
 
-  const configured = showsData?.configured !== false;
-
   return (
     <div className="feed-page shows-page" style={tint ? { "--collection-tint": tint } : undefined}>
-      <ShowsPageHeader
-        configured={configured}
-        showFilter={showFilter}
-        locationMode={locationMode}
-        appliedZip={appliedZip}
-        appliedCountry={appliedCountry}
-        location={showsData?.location}
-        onSelectYourLocation={() => setLocationMode("ip")}
-        onStartCustomLocation={() => setLocationMode("zip")}
-        onApplyZip={setAppliedZip}
-      />
-      <ShowsPageBody
-        configured={configured}
-        canManageServer={canManageServer}
-        showsLoading={showsLoading}
-        showsError={showsError}
-        zipModeActive={locationMode === "zip"}
-        appliedZip={appliedZip}
-        lead={lead}
-        shelf={shelf}
-        groups={groups}
-        hasAnyShows={allShows.length > 0}
-        emptyMessage={resolveEmptyShowsMessage(showFilter, locationLabel)}
-      />
+      <ShowsPageHeader showFilter={showFilter} control={control} />
+      {!showsLoading && !showsError && !control.location ? (
+        <p className="shows-location-description">Find concerts by artists you listen to.</p>
+      ) : (
+        <ShowsPageBody
+          showsLoading={showsLoading}
+          showsError={showsError}
+          lead={lead}
+          shelf={shelf}
+          groups={groups}
+          hasAnyShows={allShows.length > 0}
+          emptyMessage={resolveEmptyShowsMessage(showFilter, locationLabel)}
+        />
+      )}
     </div>
   );
 }

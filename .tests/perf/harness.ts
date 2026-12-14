@@ -168,7 +168,9 @@ async function startFakeMetadata() {
                           ? { id, title: "Perf Metadata Album", releases: [] }
                           : kind === "genre" && id
                             ? { name: id, artists: [] }
-                            : null;
+                            : pathname === "/v1/shows"
+                              ? { shows: [] }
+                              : null;
     response.statusCode = body ? 200 : 404;
     response.setHeader("content-type", "application/json");
     response.end(JSON.stringify(body ?? { error: "Not found" }));

@@ -306,7 +306,7 @@ function ArtistAfterPaintBlocks({
   const youtubeChannelId = extractYoutubeChannelId(artist);
   return (
     <>
-      {enabled ? <ArtistDetailsTour mbid={mbid} artistName={resolvedArtistName} /> : null}
+      {enabled ? <ArtistDetailsTour mbid={mbid} /> : null}
       {showVideos ? (
         <ArtistDetailsVideos
           mbid={mbid}
