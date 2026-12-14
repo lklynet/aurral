@@ -734,9 +734,7 @@ function buildAlbumPlayButtonProps(params: {
     previewOnly: !params.libraryResolving,
     disabled: params.libraryResolving || params.preview.disabled,
     isPlaying: params.preview.isListPlaying,
-    isShuffleEnabled: params.preview.isShuffleEnabled,
     onPlay: params.preview.handlePlayAll,
-    onShuffle: params.preview.handleShufflePlay,
   };
 }
 

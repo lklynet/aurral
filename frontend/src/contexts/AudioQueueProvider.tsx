@@ -928,7 +928,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         .map((track) => normalizeQueueTrack(track))
         .filter((track) => track.src)
         .map((track) => ({ ...track, queueSource: source }));
-      if (normalized.length === 0) return false;
+      if (!normalized.some((track) => !track.isPreview)) return false;
       const started = stateRef.current.currentIndex < 0;
       dispatch({ type: "INSERT_TRACKS", tracks: normalized, position, source });
       return started ? "started" : "queued";
@@ -1880,6 +1880,8 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
 
   const localState = useMemo(
     () => ({
+      playDownloaded: (track: QueueTrack, fromEntryId: string | null) =>
+        dispatch({ type: "PLAY_DOWNLOADED", track, fromEntryId }),
       preview: {
         start: startPreview,
         end: endPreview,
@@ -1910,6 +1912,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     }),
     [
       activeSource,
+      dispatch,
       startPreview,
       endPreview,
       interrupted,

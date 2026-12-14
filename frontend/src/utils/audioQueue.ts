@@ -211,6 +211,12 @@ export function normalizeQueueTrack(track: QueueTrackInput, overrides: QueueTrac
 
 export type QueueTrack = ReturnType<typeof normalizeQueueTrack>;
 
+export function fullQueueTracks<T extends QueueTrackInput>(tracks: T[]) {
+  return tracks.some((track) => track.isPreview)
+    ? tracks.filter((track) => !track.isPreview)
+    : tracks;
+}
+
 export function playbackSubtitle(
   track: QueueTrack | null,
   ...parts: (string | null | undefined)[]
@@ -376,6 +382,7 @@ export type ArtworkTarget = {
 export type QueueAction =
   | { type: "PREVIEW"; track: QueueTrack; position: number; playing: boolean }
   | { type: "END_PREVIEW" }
+  | { type: "PLAY_DOWNLOADED"; track: QueueTrack; fromEntryId: string | null }
   | {
       type: "PLAY_QUEUE";
       tracks: QueueTrack[];
@@ -593,8 +600,10 @@ function reducePlayQueue(
   state: QueueState,
   action: Extract<QueueAction, { type: "PLAY_QUEUE" }>,
 ): QueueState {
-  const { tracks, startTrackId, source } = action;
-  if (!Array.isArray(tracks) || tracks.length === 0) return state;
+  const { startTrackId, source } = action;
+  if (!Array.isArray(action.tracks) || action.tracks.length === 0) return state;
+  const full = fullQueueTracks(action.tracks);
+  const tracks = full.length ? full : action.tracks;
   const shuffle = action.shuffle === true || state.isShuffleEnabled;
   const startQueueIndex =
     startTrackId == null
@@ -668,7 +677,7 @@ function reduceInsertTracks(
   state: QueueState,
   action: Extract<QueueAction, { type: "INSERT_TRACKS" }>,
 ): QueueState {
-  const tracks = Array.isArray(action.tracks) ? action.tracks : [];
+  const tracks = fullQueueTracks(action.tracks);
   if (tracks.length === 0) return state;
   if (state.currentIndex < 0 || state.queue.length === 0) {
     return reducePlayQueue(state, { type: "PLAY_QUEUE", tracks, source: action.source ?? null });
@@ -688,6 +697,24 @@ function reduceInsertTracks(
     ),
     nextEntryId,
   };
+}
+
+function reducePlayDownloaded(
+  state: QueueState,
+  { track, fromEntryId }: Extract<QueueAction, { type: "PLAY_DOWNLOADED" }>,
+) {
+  const current = entryAt(state, state.currentIndex);
+  const interrupted = state.preview?.track ?? current;
+  if ((interrupted?.entryId ?? null) !== fromEntryId || !track.src || track.isPreview) return state;
+  if (!current || current.isPreview) {
+    return reducePlayQueue(state, { type: "PLAY_QUEUE", tracks: [track] });
+  }
+  const queued = reduceInsertTracks(state, {
+    type: "INSERT_TRACKS",
+    tracks: [{ ...track, queueSource: null }],
+    position: "next",
+  });
+  return playAt(queued, queued.currentIndex + 1, true);
 }
 
 function reduceExtendQueue(
@@ -885,6 +912,7 @@ const QUEUE_ACTION_HANDLERS: QueueActionHandlers = {
   END_PREVIEW: (state) =>
     state.preview ? { ...state, autoplay: state.preview.playing, preview: null } : state,
   PLAY_QUEUE: reducePlayQueue,
+  PLAY_DOWNLOADED: reducePlayDownloaded,
   SET_ALBUM_ARTWORK: reduceSetAlbumArtwork,
   UPDATE_ARTWORK: reduceUpdateArtwork,
   SKIP_TO: (state, action) =>

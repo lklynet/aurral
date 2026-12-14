@@ -67,9 +67,7 @@ import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import ArtworkImage from "./ArtworkImage";
 import { formatPlaybackTime } from "../utils/playbackTime";
 import PlayerSubtitle from "./PlayerSubtitle";
-import { useQuery } from "@tanstack/react-query";
-import { parseResponse } from "hono/client";
-import { libraryDownloadsClient } from "../utils/api/clients/libraryDownloads";
+import { useTrackOwnership } from "../hooks/useTrackOwnership";
 import { useTrackDownload, type TrackDownloadAction } from "../hooks/useTrackDownload";
 import { TrackDownloadStatus } from "./TrackDownloadStatus";
 import { useAddTrackToLibrary } from "../hooks/useAddTrackToLibrary";
@@ -1576,31 +1574,6 @@ function activePlayerTrack({ currentTrack, isActive }: ReturnType<typeof useAudi
   return { currentTrack, meta: buildTrackMeta(currentTrack) };
 }
 
-function usePreviewOwnership(track?: SavePayload) {
-  const lookup =
-    track?.artistName && track.trackName
-      ? {
-          artistName: track.artistName,
-          trackName: track.trackName,
-          albumName: track.albumName || undefined,
-          albumMbid: track.albumMbid || undefined,
-          artistMbid: track.artistMbid || undefined,
-          trackMbid: track.trackMbid || undefined,
-          durationMs: track.durationMs ? String(Math.round(track.durationMs)) : undefined,
-        }
-      : null;
-  const { data } = useQuery({
-    queryKey: ["library", "preview-track", lookup],
-    enabled: !!lookup,
-    queryFn: ({ signal }) =>
-      lookup &&
-      parseResponse(
-        libraryDownloadsClient.downloads.track.$get({ query: lookup }, { init: { signal } }),
-      ),
-  });
-  return data?.owned;
-}
-
 function usePlayerDownload(
   audio: ReturnType<typeof useAudioQueue>,
   meta: ReturnType<typeof buildTrackMeta> | null,
@@ -1610,7 +1583,7 @@ function usePlayerDownload(
   const addTrackToLibrary = useAddTrackToLibrary();
   const getDownload = useTrackDownload();
   const track = meta?.savePayload;
-  const owned = usePreviewOwnership(audio.currentTrack?.isPreview ? track : undefined);
+  const owned = useTrackOwnership(audio.currentTrack?.isPreview ? track : undefined).data?.owned;
   if (!track?.artistName || !track.trackName) return null;
   if (owned)
     return {
@@ -1620,14 +1593,8 @@ function usePlayerDownload(
       disabled: false,
       onSelect: () => {
         const full = normalizeStreamQueueTrack(owned);
-        if (audio.preview?.active) audio.playTrack(full);
-        else
-          audio.playTrack(full, {
-            queue: audio.queue.map((entry) =>
-              entry.entryId === audio.currentTrack?.entryId ? full : entry,
-            ),
-            source: audio.source,
-          });
+        if (audio.playDownloaded) audio.playDownloaded(full, audio.currentTrack?.entryId ?? null);
+        else audio.playTrack(full);
       },
     };
   if (!hasPermission("addAlbum") || meta?.inLibrary) return null;
