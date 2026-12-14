@@ -8,6 +8,7 @@ import {
   getLibraryPage,
   type LibraryTrackFile,
 } from "../libraryQueryService.ts";
+import { getTrackFavoriteCounts } from "../subsonicLibraryService.ts";
 import { monitoringToken } from "../monitoring.ts";
 import {
   getMonitoringDefaults,
@@ -171,6 +172,26 @@ export const getTracks = (albumId: string | number) =>
 const artistCountStmt = db.prepare<[], number>("SELECT COUNT(*) FROM library_artists").pluck();
 
 export const getCachedArtistCount = () => Number(artistCountStmt.get() ?? 0);
+
+const trackPlaylistUsage = db.prepare<
+  [number, string],
+  { playlists: number; otherPlaylists: number; identity_key: string }
+>(`
+  SELECT t.identity_key, count(DISTINCT p.id) AS playlists,
+         count(DISTINCT p.id) FILTER (WHERE p.owner_user_id != ?) AS otherPlaylists
+  FROM library_tracks t
+  LEFT JOIN playlist_tracks pt ON pt.library_track_id = t.id
+  LEFT JOIN playlists p ON p.id = pt.playlist_id
+  WHERE t.id = ?
+  GROUP BY t.id
+`);
+
+export function getTrackUsage(trackId: string, userId: number) {
+  const track = trackPlaylistUsage.get(userId, trackId);
+  if (!track) return null;
+  const { identity_key, ...playlists } = track;
+  return { ...playlists, ...getTrackFavoriteCounts(identity_key, userId) };
+}
 
 export function resolveManagedAlbum(albumId: unknown):
   | {

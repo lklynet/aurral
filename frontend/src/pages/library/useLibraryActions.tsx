@@ -2017,6 +2017,7 @@ export function useLibraryActions({
       <Suspense fallback={null}>
         <DeleteTrackModal
           show
+          trackId={libraryRemoval.entity.id}
           title={libraryRemoval.entity.title}
           hasFile={Boolean(firstAvailableFile(libraryRemoval.entity))}
           onCancel={() => setLibraryRemoval(null)}

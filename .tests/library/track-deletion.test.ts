@@ -14,7 +14,8 @@ import {
   upsertLibraryMediaFile,
   upsertLibraryTrack,
 } from "../../backend/services/libraryMediaStore.ts";
-import { dbOps } from "../../backend/db/helpers/index.ts";
+import { dbOps, userOps } from "../../backend/db/helpers/index.ts";
+import tracks from "../../backend/routes/library/handlers/tracks.ts";
 import { clearTrackMonitoringExclusion } from "../../backend/services/monitoringStore.ts";
 import { flowPlaylistConfig } from "../../backend/services/playlists/flowPlaylistConfig.ts";
 import { playlistManager } from "../../backend/services/playlists/playlistManager.ts";
@@ -30,6 +31,7 @@ import {
   withPipelineCommitLock,
 } from "../../backend/services/downloadJobs/downloadCancellation.ts";
 import { createMockHttpServer } from "../helpers/backendTestHarness.ts";
+import { signedInAs } from "../helpers/honoApp.ts";
 import { resolveDownloadRoot } from "../../backend/services/downloadPaths.ts";
 
 async function downloadsDir() {
@@ -116,6 +118,53 @@ async function createTrackedFileFixture(options: {
   };
   return { root, identity, mbid, filePath, filePaths, artist, album, track, cleanup };
 }
+
+test("track usage shows only aggregate playlist and favorite counts to people who can delete", async () => {
+  const { track, cleanup } = await createTrackedFileFixture({
+    prefix: "usage",
+    files: ["01 Track.flac"],
+  });
+  const viewer = userOps.createUser("usage-viewer", "hash", "user", { deleteTrack: true });
+  const other = userOps.createUser("usage-other", "hash");
+  assert.ok(viewer && other);
+  const url = `/library/tracks/${track.id}/usage`;
+  const request = (user: typeof viewer) => signedInAs(user).route("/", tracks).request(url);
+  const entry = { artistName: "Artist", trackName: "Track", libraryTrackId: track.id };
+  const playlists = [viewer, other, other].map((user, index) =>
+    flowPlaylistConfig.createStaticPlaylist({
+      name: `${user.username} ${index}`,
+      ownerUserId: user.id,
+      tracks: [entry],
+    }),
+  );
+  try {
+    assert.equal((await request(other)).status, 403);
+    const star = db.prepare(
+      "INSERT INTO subsonic_stars (user_id, entity_kind, entity_key, created_at) VALUES (?, 'song', ?, 1)",
+    );
+    star.run(other.id, track.identity_key);
+    const usage = await request(viewer);
+    assert.deepEqual(await usage.json(), {
+      playlists: 3,
+      otherPlaylists: 2,
+      otherFavorites: 1,
+      favoritedByMe: false,
+    });
+    star.run(viewer.id, track.identity_key);
+    const response = await request({ ...other, permissions: { deleteAlbum: true } });
+    assert.deepEqual(await response.json(), {
+      playlists: 3,
+      otherPlaylists: 1,
+      otherFavorites: 1,
+      favoritedByMe: true,
+    });
+  } finally {
+    for (const playlist of playlists) flowPlaylistConfig.deleteStaticPlaylist(playlist.id);
+    userOps.deleteUser(viewer.id);
+    userOps.deleteUser(other.id);
+    await cleanup();
+  }
+});
 
 test("deletes Aurral-owned track files", async () => {
   const { identity, filePath, artist, album, track, cleanup } = await createTrackedFileFixture({
