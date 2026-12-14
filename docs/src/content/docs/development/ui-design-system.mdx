@@ -58,6 +58,12 @@ Use `ArtistCard`, `AlbumCard`, `PlaylistCard` and `TrackCard`. They share `Music
 - **Selecting songs.** Every desktop `TrackList` gets a `selectionMenu`, so clicking a song works the same in every list; song lists build theirs with `useSongSelectionMenu`. With a mouse, a click then selects a song, **Ctrl** or **Cmd** toggles it, and **Shift** selects a range. Double-click or **Enter** plays. The leading play button, links, and **More** keep their one-click actions. With more than one song selected, right-click and **More** on a selected row open the selection's menu. Join adjacent selected rows into one highlight with rounded outer corners. Playlist selection replaces the track heading with sticky actions from the same menu. Touch keeps tap to play until a long press starts playlist selection. Tapping a row then toggles it.
 - **Featured items.** Use `featured` for the top Search result. Keep a labeled playback button and plain **More** visible together. The lead song on Trending follows the same rule.
 
+## Search
+
+Keep the query in the header. Autocomplete shows up to five matches in one list. Show Library matches as soon as they arrive and keep the keyboard selection on the same item when catalog matches arrive. Give the leading match a labeled **Play** or **Preview** action. Other songs show their duration or **Preview**.
+
+Use the same ranking on the results page. Lead with **Top result** and **Songs**, then the remaining shelves. On narrow screens, stack the sections and put **Singles and EPs**, **Playlists** and **Labels** under **More**.
+
 ## Artist pages
 
 Use the same artist page from Library, Discover, and Search. Start on owned tracks and releases from Library. Start on **Popular** and **Albums** from the catalog. Keep the two choices independent, with the active section name in white and the other option muted beside it. Omit switches without a second choice. Keep unmatched artists usable entirely from local files.

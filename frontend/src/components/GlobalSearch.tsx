@@ -6,61 +6,34 @@ import {
   useMemo,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEvent as ReactMouseEvent,
-  type ReactNode,
 } from "react";
-import { requestAlbumFromSearch } from "../utils/api/endpoints/library.ts";
 import { parseResponse } from "hono/client";
-import { staticPlaylistsClient } from "../utils/api/clients/staticPlaylists.ts";
-import { discoveryClient } from "../utils/api/clients/discovery.ts";
+import { useNavigate, useLocation } from "react-router";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { librarySearchQuery, unifiedSearchQuery } from "../utils/api/endpoints/search.ts";
+import { discoveryClient } from "../utils/api/clients/discovery.ts";
 import {
-  buildUnifiedSuggestionSections,
-  flattenSuggestionSections,
+  librarySearchQuery,
+  unifiedSearchQuery,
+  LIBRARY_SEARCH_LIMIT,
+} from "../utils/api/endpoints/search.ts";
+import {
+  buildSearchSections,
+  getSearchResultKey,
+  getSearchResultLabel,
   navigateFromSearchResult,
+  type SearchItem,
 } from "../utils/searchNavigation";
 import { addRecentSearch, clearRecentSearches, readRecentSearches } from "../utils/recentSearches";
-
-import {
-  AUTOCOMPLETE_DEBOUNCE_MS,
-  LIBRARY_AUTOCOMPLETE_DEBOUNCE_MS,
-  SUGGEST_LIMIT,
-  TAG_SUGGESTIONS_LIMIT,
-  ALBUM_PENDING_STATUSES,
-  isEditableTarget,
-  getSuggestionTitle,
-  getSuggestionMeta,
-  getTrackSavingKey,
-  isSuggestionInLibrary,
-  buildTrackPlaylistPayload,
-  type SearchSuggestion,
-} from "../utils/globalSearchUtils";
-import { describeAlbumRequestResult, getAlbumAddAction } from "../utils/albumAddAction";
-import { useActiveDownloads } from "../hooks/useActiveDownloads";
+import { SUGGEST_LIMIT, TAG_SUGGESTIONS_LIMIT, isEditableTarget } from "../utils/globalSearchUtils";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
-import { useStaticPlaylists } from "../hooks/useStaticPlaylists";
-import { useNavigate, useLocation } from "react-router";
-import { Clock, Search } from "./icons";
+import { Clock, Search, ArrowRight, X } from "./icons";
 import { DotLoader } from "./DotLoader";
-import AddActionButton from "./AddActionButton";
-import SearchLibraryCheck from "./SearchLibraryCheck";
-import { TrackPlaylistMenu, type PlaylistSelection } from "./TrackPlaylistMenu";
-import { useAuth } from "../contexts/AuthContext";
-import { useToast } from "../contexts/ToastContext";
-import { getApiErrorMessage, getApiErrorText } from "../utils/api/errors.ts";
-import { asApiError } from "../utils/api/core.ts";
+import type { Suggestion } from "./SearchSuggestions";
 
-type SuggestionMode = "tag" | "unified";
-type SuggestionItem = SearchSuggestion & {};
-type SuggestionAlbum = Extract<SuggestionItem, { type: "album" }>;
-type SuggestionTrack = Extract<SuggestionItem, { type: "track" }>;
-type SuggestionRow =
-  | { kind: "header"; key: string; label: string }
-  | { kind: "item"; key: string; item: SuggestionItem }
-  | { kind: "tag"; key: string; tagName: string }
-  | { kind: "recent"; key: string; query: string };
-type RecentSuggestionRow = Extract<SuggestionRow, { kind: "recent" }>;
+type SuggestionList = typeof import("./SearchSuggestions").default;
+const CATALOG_DELAY_MS = 165;
+const SHORT_QUERY_DELAY_MS = 60;
+type SuggestionRow = Suggestion | { query: string; key: string };
 
 function uniqueTags(tags: string[]) {
   const seen = new Set<string>();
@@ -74,227 +47,164 @@ function uniqueTags(tags: string[]) {
   });
 }
 
-function resolveSuggestionMode(
-  suggestionsOpen: boolean,
-  tagPart: string | null,
-  trimmedQuery: string,
-): SuggestionMode | null {
-  if (!suggestionsOpen) return null;
-  if (tagPart !== null) return tagPart.length >= 2 ? "tag" : null;
-  return trimmedQuery.length >= 2 ? "unified" : null;
+function useMusicSuggestions(text: string, settled: string, highlightedKey: string | null) {
+  const shortQuery = useDebouncedValue(text.length === 2 ? text : "", SHORT_QUERY_DELAY_MS);
+  const library = useQuery({
+    ...librarySearchQuery(text, LIBRARY_SEARCH_LIMIT),
+    enabled: text.length > 2 || Boolean(text && text === shortQuery),
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+  const catalog = useQuery({
+    ...unifiedSearchQuery(text, SUGGEST_LIMIT),
+    enabled: Boolean(text && text === settled),
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+  const ranked = useMemo(
+    () =>
+      text
+        ? buildSearchSections<SearchItem>({
+            query: text,
+            library: library.data,
+            catalog: catalog.data,
+          }).ranked
+        : [],
+    [text, library.data, catalog.data],
+  );
+  const items = useMemo(() => {
+    const matches = ranked.map((item, index) => ({
+      key: String(getSearchResultKey(item, index)),
+      item,
+    }));
+    const shown = matches.slice(0, SUGGEST_LIMIT);
+    const selected = matches.find((row) => row.key === highlightedKey);
+    if (selected && !shown.includes(selected)) shown[SUGGEST_LIMIT - 1] = selected;
+    return shown;
+  }, [ranked, highlightedKey]);
+  return {
+    kind: "music" as const,
+    rows: items,
+    loading: catalog.isFetching,
+    unavailable: catalog.isError || (catalog.isFetched && catalog.data?.status === "unavailable"),
+    ready: items.length > 0 || catalog.isFetched,
+  };
 }
 
-function GlobalSearchPanel({
-  catalogUnavailable,
-  showRecentSearches,
-  recentSelectableRows,
-  suggestionRows,
-  suggestionMode,
-  suggestionIndex,
+function useSuggestions(query: string, recent: string[], highlightedKey: string | null) {
+  const tag = query.startsWith("#");
+  const text = query.length >= 2 && !tag ? query : "";
+  const tagText = tag ? query.slice(1).trim() : "";
+  const settled = useDebouncedValue(query, CATALOG_DELAY_MS);
+  const music = useMusicSuggestions(text, settled, highlightedKey);
+  const tags = useQuery({
+    queryKey: ["search", "tags", tagText, TAG_SUGGESTIONS_LIMIT],
+    queryFn: ({ signal }) =>
+      parseResponse(
+        discoveryClient.tags.$get(
+          { query: { q: tagText, limit: String(TAG_SUGGESTIONS_LIMIT) } },
+          { init: { signal } },
+        ),
+      ),
+    enabled: tagText.length >= 2 && query === settled,
+    staleTime: 60000,
+  });
+  if (text) return music;
+  if (tag)
+    return {
+      kind: "tags" as const,
+      rows: uniqueTags(tags.data?.tags ?? []).map((name) => ({ key: name, query: "#" + name })),
+      loading: tags.isFetching,
+    };
+  return {
+    kind: "recent" as const,
+    rows: recent.map((query) => ({ key: query, query })),
+    loading: false,
+  };
+}
+
+type Suggestions = ReturnType<typeof useSuggestions>;
+
+function SuggestionPanel({
+  SearchSuggestions,
+  suggestions,
+  query,
   highlightedKey,
-  onClearRecent,
   onSelect,
-  renderSuggestionAction,
+  onClear,
+  rememberSearch,
 }: {
-  catalogUnavailable: boolean;
-  showRecentSearches: boolean;
-  recentSelectableRows: RecentSuggestionRow[];
-  suggestionRows: SuggestionRow[];
-  suggestionMode: SuggestionMode | null;
-  suggestionIndex: number;
+  SearchSuggestions?: SuggestionList;
+  suggestions: Suggestions;
+  query: string;
   highlightedKey: string | null;
-  onClearRecent: (event: ReactMouseEvent<HTMLButtonElement>) => void;
   onSelect: (row: SuggestionRow) => void;
-  renderSuggestionAction: (item: SuggestionItem) => ReactNode;
+  onClear: () => void;
+  rememberSearch: (query: string) => void;
 }) {
+  if (suggestions.kind === "music") {
+    if (!suggestions.ready || !SearchSuggestions) return null;
+    return (
+      <div
+        className="global-search__suggestions global-search__matches"
+        onClickCapture={(event) => {
+          if (event.target instanceof Element && event.target.closest("a[href]"))
+            rememberSearch(query);
+        }}
+      >
+        <SearchSuggestions rows={suggestions.rows} query={query} highlightedKey={highlightedKey} />
+        {suggestions.unavailable && (
+          <div className="global-search__suggestion" role="status">
+            Couldn’t load catalog results.
+          </div>
+        )}
+        <button type="submit" className="global-search__suggestion global-search__all">
+          <span>See all results for “{query}”</span>
+          <ArrowRight aria-hidden="true" />
+        </button>
+      </div>
+    );
+  }
+  if (!suggestions.rows.length) return null;
+  const recent = suggestions.kind === "recent";
   return (
-    <div className="global-search__panel">
-      {catalogUnavailable && suggestionRows.length === 0 && (
-        <div className="global-search__suggestions global-search__suggestions--grouped">
-          <div className="global-search__suggestion-group">Catalog unavailable</div>
-          <div className="global-search__suggestion global-search__suggestion--message">
-            The metadata server did not answer. Try again in a moment.
-          </div>
+    <div className="global-search__suggestions global-search__suggestions--recent">
+      {recent && (
+        <div className="global-search__recent-header">
+          <span className="global-search__recent-label">Recent searches</span>
+          <button
+            type="button"
+            className="global-search__recent-clear"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={onClear}
+          >
+            Clear
+          </button>
         </div>
       )}
-
-      {showRecentSearches && (
-        <div className="global-search__suggestions global-search__suggestions--grouped global-search__suggestions--recent">
-          <div className="global-search__recent-header">
-            <span className="global-search__recent-label">Recent searches</span>
-            <button
-              type="button"
-              className="global-search__recent-clear"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={onClearRecent}
-            >
-              Clear
-            </button>
-          </div>
-          {recentSelectableRows.map((row, index) => (
-            <button
-              key={row.key}
-              type="button"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => onSelect(row)}
-              className={`global-search__suggestion global-search__suggestion--recent${
-                index === suggestionIndex ? " is-highlighted" : ""
-              }`}
-            >
-              <Clock className="global-search__recent-icon" aria-hidden="true" />
-              <span className="global-search__recent-query">{row.query}</span>
-            </button>
-          ))}
-        </div>
-      )}
-
-      {suggestionRows.length > 0 && (
-        <div className="global-search__suggestions global-search__suggestions--grouped">
-          {suggestionMode === "tag"
-            ? suggestionRows.map((row, index) =>
-                row.kind === "tag" ? (
-                  <button
-                    key={row.key}
-                    type="button"
-                    onClick={() => onSelect(row)}
-                    className={`global-search__suggestion${
-                      index === suggestionIndex ? " is-highlighted" : ""
-                    }`}
-                  >
-                    #{row.tagName}
-                  </button>
-                ) : null,
-              )
-            : suggestionRows.map((row) => {
-                if (row.kind === "header") {
-                  return (
-                    <div key={row.key} className="global-search__suggestion-group">
-                      {row.label}
-                    </div>
-                  );
-                }
-                if (row.kind !== "item") return null;
-                const highlighted = row.key === highlightedKey;
-                const item = row.item;
-                const label = getSuggestionTitle(item);
-                const meta = getSuggestionMeta(item);
-                const action = renderSuggestionAction(item);
-
-                return (
-                  <div
-                    key={row.key}
-                    className={`global-search__suggestion global-search__suggestion--rich${
-                      highlighted ? " is-highlighted" : ""
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onSelect(row)}
-                      className="global-search__suggestion-main"
-                    >
-                      <span className="global-search__suggestion-copy">
-                        <span className="global-search__suggestion-title">{label}</span>
-                        {meta && <span className="global-search__suggestion-meta">{meta}</span>}
-                      </span>
-                    </button>
-                    {action && (
-                      <span
-                        className="global-search__suggestion-actions"
-                        onClick={(event) => event.stopPropagation()}
-                      >
-                        {action}
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-        </div>
-      )}
+      {suggestions.rows.map((row) => (
+        <button
+          key={row.key}
+          type="button"
+          onClick={() => onSelect(row)}
+          className={`global-search__suggestion global-search__suggestion--recent${row.key === highlightedKey ? " is-highlighted" : ""}`}
+        >
+          {recent && <Clock className="global-search__recent-icon" aria-hidden="true" />}
+          <span className="global-search__recent-query">{row.query}</span>
+        </button>
+      ))}
     </div>
   );
 }
 
-function applyAlbumOverride(
-  row: SuggestionRow,
-  albumOverrides: Record<string, Partial<SuggestionAlbum>>,
-): SuggestionRow {
-  if (row.kind !== "item" || row.item.type !== "album" || !row.item.id) return row;
-  const override = albumOverrides[row.item.id];
-  return override ? { ...row, item: { ...row.item, ...override } } : row;
+function activeSuggestionLabel(row: SuggestionRow | undefined) {
+  if (!row) return "";
+  return "query" in row ? row.query : getSearchResultLabel(row.item);
 }
 
-function isCatalogUnavailable(
-  suggestionMode: SuggestionMode | null,
-  isFetching: boolean,
-  isError: boolean,
-  status: string | undefined,
-) {
-  return suggestionMode === "unified" && !isFetching && (isError || status === "unavailable");
-}
-
-function useSearchQueries(
-  suggestionsOpen: boolean,
-  trimmedQuery: string,
-  albumOverrides: Record<string, Partial<SuggestionAlbum>>,
-) {
-  const tagPart = trimmedQuery.startsWith("#") ? trimmedQuery.slice(1).trim() : null;
-  const suggestionMode = resolveSuggestionMode(suggestionsOpen, tagPart, trimmedQuery);
-  const searchText = suggestionMode === "unified" ? trimmedQuery : "";
-  const tagText = suggestionMode === "tag" && tagPart ? tagPart : "";
-  const libraryText = useDebouncedValue(searchText, LIBRARY_AUTOCOMPLETE_DEBOUNCE_MS);
-  const catalogText = useDebouncedValue(searchText, AUTOCOMPLETE_DEBOUNCE_MS);
-  const debouncedTag = useDebouncedValue(tagText, AUTOCOMPLETE_DEBOUNCE_MS);
-  const libraryResults = useQuery({
-    ...librarySearchQuery(libraryText, SUGGEST_LIMIT),
-    enabled: Boolean(searchText && libraryText),
-    placeholderData: keepPreviousData,
-  });
-  const catalogResults = useQuery({
-    ...unifiedSearchQuery(catalogText, SUGGEST_LIMIT),
-    enabled: Boolean(searchText && catalogText),
-    placeholderData: keepPreviousData,
-  });
-  const tagResults = useQuery({
-    queryKey: ["search", "tags", debouncedTag, TAG_SUGGESTIONS_LIMIT],
-    queryFn: ({ signal }) =>
-      parseResponse(
-        discoveryClient.tags.$get(
-          { query: { q: debouncedTag, limit: String(TAG_SUGGESTIONS_LIMIT) } },
-          { init: { signal } },
-        ),
-      ),
-    enabled: Boolean(tagText && debouncedTag),
-    placeholderData: keepPreviousData,
-    staleTime: 60_000,
-  });
-  const loadingSuggestions =
-    (suggestionMode === "unified" && catalogResults.isFetching) ||
-    (suggestionMode === "tag" && tagResults.isFetching);
-  const catalogUnavailable = isCatalogUnavailable(
-    suggestionMode,
-    catalogResults.isFetching,
-    catalogResults.isError,
-    catalogResults.data?.status,
-  );
-
-  const suggestionRows = useMemo<SuggestionRow[]>(() => {
-    if (suggestionMode === "tag") {
-      return uniqueTags(tagResults.data?.tags ?? []).map((tagName) => ({
-        kind: "tag",
-        key: `tag:${tagName}`,
-        tagName,
-      }));
-    }
-    if (suggestionMode !== "unified") return [];
-    return flattenSuggestionSections(
-      buildUnifiedSuggestionSections<SuggestionItem>({
-        library: libraryResults.data,
-        catalog: catalogResults.data,
-      }),
-    ).map((row) => applyAlbumOverride(row, albumOverrides));
-  }, [albumOverrides, catalogResults.data, libraryResults.data, suggestionMode, tagResults.data]);
-
-  return { suggestionMode, loadingSuggestions, catalogUnavailable, suggestionRows };
+function queryFromRoute(pathname: string, search: string) {
+  const params = new URLSearchParams(search);
+  return pathname === "/search" && !params.has("type") ? (params.get("q") ?? "") : "";
 }
 
 function useResetOnRoute(routeKey: string, onReset: () => void) {
@@ -306,63 +216,29 @@ function useResetOnRoute(routeKey: string, onReset: () => void) {
 }
 
 function GlobalSearch() {
-  const [searchQuery, setSearchQuery] = useState("");
-  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const [suggestionList, setSuggestionList] = useState<SuggestionList>();
+  const loadSuggestions = async () => {
+    if (suggestionList) return;
+    const { default: List } = await import("./SearchSuggestions");
+    setSuggestionList(() => List);
+  };
+  const [draft, setDraft] = useState<string | null>(null);
+  const suggestionsOpen = draft !== null;
   const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
-  const [inputFocused, setInputFocused] = useState(false);
   const [recentSearches, setRecentSearches] = useState(() => readRecentSearches());
-  const [albumOverrides, setAlbumOverrides] = useState<Record<string, Partial<SuggestionAlbum>>>(
-    {},
-  );
   const searchContainerRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const location = useLocation();
-  const { hasPermission } = useAuth();
-  const { showSuccess, showError, showInfo } = useToast();
-  const { isAlbumDownloading } = useActiveDownloads();
-  const {
-    canUsePlaylists,
-    staticPlaylists,
-    setStaticPlaylists,
-    playlistsLoading: playlistModalLoading,
-    playlistsError: playlistModalError,
-    setPlaylistsError: setPlaylistModalError,
-    loadStaticPlaylists,
-  } = useStaticPlaylists();
-  const canAddAlbum = hasPermission("addAlbum");
-  const [pendingAlbumIds, setPendingAlbumIds] = useState<Record<string, boolean>>({});
-  const [playlistMenuSavingKey, setPlaylistMenuSavingKey] = useState("");
-
+  const routeQuery = queryFromRoute(location.pathname, location.search);
+  const searchQuery = draft ?? routeQuery;
   const trimmedQuery = searchQuery.trim();
-  const { suggestionMode, loadingSuggestions, catalogUnavailable, suggestionRows } =
-    useSearchQueries(suggestionsOpen, trimmedQuery, albumOverrides);
-
-  const selectableRows = useMemo(() => {
-    if (suggestionMode === "tag") return suggestionRows;
-    return suggestionRows.filter((row) => row.kind === "item");
-  }, [suggestionRows, suggestionMode]);
-
-  const showRecentSearches =
-    inputFocused &&
-    trimmedQuery.length < 2 &&
-    recentSearches.length > 0 &&
-    !loadingSuggestions &&
-    suggestionRows.length === 0;
-
-  const recentSelectableRows = useMemo<RecentSuggestionRow[]>(
-    () =>
-      showRecentSearches
-        ? recentSearches.map((query, index) => ({
-            kind: "recent",
-            key: `recent:${query}:${index}`,
-            query,
-          }))
-        : [],
-    [recentSearches, showRecentSearches],
+  const suggestions = useSuggestions(
+    suggestionsOpen ? trimmedQuery : "",
+    recentSearches,
+    highlightedKey,
   );
-
-  const suggestionKeyboardRows = showRecentSearches ? recentSelectableRows : selectableRows;
+  const suggestionKeyboardRows = suggestions.rows;
   const suggestionIndex = suggestionKeyboardRows.findIndex((row) => row.key === highlightedKey);
 
   const rememberSearch = useCallback((rawQuery: string) => {
@@ -371,27 +247,19 @@ function GlobalSearch() {
   }, []);
 
   const closeAutocomplete = useCallback(() => {
-    setSuggestionsOpen(false);
+    setDraft(null);
     setHighlightedKey(null);
-    setAlbumOverrides({});
   }, []);
 
   const routeKey = `${location.pathname}${location.search}`;
-  useResetOnRoute(routeKey, () => {
-    setSearchQuery("");
-    setSuggestionsOpen(false);
-    setHighlightedKey(null);
-    setAlbumOverrides({});
-  });
+  useResetOnRoute(routeKey, closeAutocomplete);
 
   useEffect(() => {
     inputRef.current?.blur();
   }, [routeKey]);
 
   const cancelSearch = () => {
-    setSearchQuery("");
     closeAutocomplete();
-    setInputFocused(false);
     inputRef.current?.blur();
   };
 
@@ -411,31 +279,36 @@ function GlobalSearch() {
   }, []);
 
   useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
+    const handleOutside = (event: Event) => {
       if (
         searchContainerRef.current &&
-        (!(event.target instanceof Node) || !searchContainerRef.current.contains(event.target))
+        event.target instanceof Element &&
+        !event.composedPath().includes(searchContainerRef.current) &&
+        !event.target.closest('[role="menu"], [role="dialog"]')
       ) {
         closeAutocomplete();
       }
     };
-    document.addEventListener("click", handleClickOutside);
-    return () => document.removeEventListener("click", handleClickOutside);
+    document.addEventListener("click", handleOutside);
+    document.addEventListener("focusin", handleOutside);
+    return () => {
+      document.removeEventListener("click", handleOutside);
+      document.removeEventListener("focusin", handleOutside);
+    };
   }, [closeAutocomplete]);
 
   const navigateToSearch = useCallback(
     (rawQuery: string) => {
       const trimmed = String(rawQuery || "").trim();
       if (!trimmed) return;
+      inputRef.current?.blur();
       rememberSearch(trimmed);
       if (trimmed.startsWith("#")) {
         navigate(`/search?q=${encodeURIComponent(trimmed.slice(1))}&type=tag`);
       } else {
         navigate(`/search?q=${encodeURIComponent(trimmed)}`);
       }
-      setSearchQuery("");
       closeAutocomplete();
-      setInputFocused(false);
     },
     [navigate, closeAutocomplete, rememberSearch],
   );
@@ -447,209 +320,33 @@ function GlobalSearch() {
 
   const handleSuggestionSelect = useCallback(
     (selection: SuggestionRow) => {
-      if (selection.kind === "recent") {
+      if ("query" in selection) {
         navigateToSearch(selection.query);
         return;
       }
-
-      if (selection.kind === "tag") {
-        rememberSearch(`#${selection.tagName}`);
-        navigate(`/search?q=${encodeURIComponent(selection.tagName)}&type=tag`);
-        setSearchQuery("");
-        closeAutocomplete();
-        setInputFocused(false);
-        return;
-      }
-
-      if (selection.kind === "item") {
-        const query = searchQuery.trim();
-        if (query) rememberSearch(query);
-        navigateFromSearchResult(navigate, selection.item, { query });
-        setSearchQuery("");
-        closeAutocomplete();
-        setInputFocused(false);
-      }
+      const query = searchQuery.trim();
+      inputRef.current?.blur();
+      rememberSearch(query);
+      navigateFromSearchResult(navigate, selection.item, { query });
+      closeAutocomplete();
     },
     [navigate, navigateToSearch, rememberSearch, searchQuery, closeAutocomplete],
   );
 
-  const handleClearRecentSearches = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
-    setRecentSearches(clearRecentSearches());
-    setHighlightedKey(null);
-  }, []);
-
-  const updateSuggestionItem = useCallback(
-    (targetItem: SuggestionAlbum, patch: Partial<SuggestionAlbum>) => {
-      const albumId = targetItem.id;
-      if (!albumId) return;
-      setAlbumOverrides((current) => ({
-        ...current,
-        [albumId]: { ...current[albumId], ...patch },
-      }));
-    },
-    [],
-  );
-
-  const handleAlbumAction = useCallback(
-    async (album: SuggestionAlbum) => {
-      const albumId = album.id;
-      if (!albumId) return;
-      setPendingAlbumIds((prev) => ({ ...prev, [albumId]: true }));
-      try {
-        const result = await requestAlbumFromSearch({
-          albumMbid: albumId,
-          albumName: album.title,
-          artistMbid: album.artistMbid,
-          artistName: album.artistName,
-        });
-        const nextAlbum = {
-          inLibrary: true,
-          libraryAlbumId: result.album.id,
-          libraryArtistId: result.artist.id,
-          status: result.queued ? "processing" : result.status,
-        };
-        updateSuggestionItem(album, nextAlbum);
-        const outcome = describeAlbumRequestResult(result, album.title);
-        (outcome.kind === "info" ? showInfo : showSuccess)(outcome.message);
-      } catch (err) {
-        showError(
-          `Could not download the album: ${
-            getApiErrorText(err, "message") ||
-            getApiErrorText(err, "error") ||
-            asApiError(err)?.message
-          }`,
-        );
-      } finally {
-        setPendingAlbumIds(({ [albumId]: _, ...prev }) => prev);
-      }
-    },
-    [showError, showInfo, showSuccess, updateSuggestionItem],
-  );
-
-  const handleSearchTrackAdd = useCallback(
-    async (track: SuggestionTrack, target: PlaylistSelection) => {
-      const payload = buildTrackPlaylistPayload(track);
-      if (!payload) {
-        showError("Track details are incomplete");
-        return;
-      }
-
-      const savingKey = getTrackSavingKey(track);
-      setPlaylistModalError("");
-      setPlaylistMenuSavingKey(savingKey);
-      try {
-        if (target.mode === "new") {
-          const name = String(target.name || "").trim() || "Playlist";
-          await parseResponse(
-            staticPlaylistsClient["static-playlists"].$post({
-              json: {
-                name,
-                tracks: [payload],
-              },
-            }),
-          );
-          showSuccess(`Track saved to ${name}`);
-        } else {
-          const targetPlaylist = staticPlaylists.find(
-            (playlist) => playlist.id === target.playlistId,
-          );
-          await parseResponse(
-            staticPlaylistsClient["static-playlists"][":playlistId"].tracks.$post({
-              param: { playlistId: encodeURIComponent(target.playlistId) },
-              json: {
-                tracks: [payload],
-              },
-            }),
-          );
-          showSuccess(`Track added to ${targetPlaylist?.name || "playlist"}`);
-        }
-
-        const nextPlaylists = await loadStaticPlaylists();
-        if (nextPlaylists) {
-          setStaticPlaylists(nextPlaylists);
-        }
-      } catch (err) {
-        const message = getApiErrorMessage(err, "Failed to save track to playlist");
-        setPlaylistModalError(message);
-        showError(message);
-      } finally {
-        setPlaylistMenuSavingKey("");
-      }
-    },
-    [
-      loadStaticPlaylists,
-      setPlaylistModalError,
-      setStaticPlaylists,
-      staticPlaylists,
-      showError,
-      showSuccess,
-    ],
-  );
-
-  const renderSuggestionAction = useCallback(
-    (item: SuggestionItem) => {
-      if (isSuggestionInLibrary(item) && item.type !== "track") {
-        return <SearchLibraryCheck />;
-      }
-
-      if (item.type === "album") {
-        if (!canAddAlbum || !item.id) return null;
-        const pending = !!pendingAlbumIds[item.id] || isAlbumDownloading(item.id);
-        return (
-          <AddActionButton
-            {...getAlbumAddAction(item)}
-            onAdd={() => handleAlbumAction(item)}
-            isLoading={pending}
-            loadingLabel="Downloading"
-            disabled={pending || ALBUM_PENDING_STATUSES.has(item.status)}
-          />
-        );
-      }
-
-      if (item.type === "track" && canUsePlaylists) {
-        const savingKey = getTrackSavingKey(item);
-        return (
-          <TrackPlaylistMenu
-            track={item}
-            triggerLabel="Add to playlist"
-            playlists={staticPlaylists}
-            loading={playlistModalLoading}
-            saving={playlistMenuSavingKey === savingKey}
-            error={playlistModalError}
-            defaultNewPlaylistName={`${item.artistName || "Artist"} Picks`}
-            menuVariant="search-suggestion"
-            onLoadPlaylists={loadStaticPlaylists}
-            onSelect={(target) => handleSearchTrackAdd(item, target)}
-          />
-        );
-      }
-
-      return null;
-    },
-    [
-      canAddAlbum,
-      canUsePlaylists,
-      handleAlbumAction,
-      isAlbumDownloading,
-      handleSearchTrackAdd,
-      loadStaticPlaylists,
-      pendingAlbumIds,
-      playlistMenuSavingKey,
-      playlistModalError,
-      playlistModalLoading,
-      staticPlaylists,
-    ],
-  );
+  useEffect(() => {
+    if (highlightedKey)
+      searchContainerRef.current
+        ?.querySelector(".is-highlighted")
+        ?.scrollIntoView({ block: "nearest" });
+  }, [highlightedKey, suggestionIndex]);
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
-      if (searchQuery && suggestionsOpen) closeAutocomplete();
-      else cancelSearch();
+      cancelSearch();
       return;
     }
-    if (suggestionKeyboardRows.length === 0) return;
+    if (!suggestionsOpen || suggestionKeyboardRows.length === 0) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const nextIndex =
@@ -667,7 +364,7 @@ function GlobalSearch() {
     }
   };
 
-  const emptySearchPlaceholder = inputFocused ? (
+  const emptySearchPlaceholder = suggestionsOpen ? (
     <span className="global-search__scope-label--full">Search music, artists, or #rock</span>
   ) : (
     <>
@@ -678,13 +375,12 @@ function GlobalSearch() {
     </>
   );
 
-  const searchActive = inputFocused || searchQuery.length > 0;
-
   return (
     <form
       ref={searchContainerRef}
+      role="search"
       onSubmit={handleSubmit}
-      className={`global-search${searchActive ? " is-active" : ""}`}
+      className={`global-search${suggestionsOpen ? " is-active" : ""}${routeQuery ? " has-query" : ""}`}
     >
       <div className="global-search__box global-search__box--unified">
         <div className="global-search__input-wrap global-search__input-wrap--unified">
@@ -694,17 +390,14 @@ function GlobalSearch() {
             type="text"
             value={searchQuery}
             onChange={(event) => {
-              setSearchQuery(event.target.value);
-              setSuggestionsOpen(true);
+              setDraft(event.target.value);
               setHighlightedKey(null);
             }}
+            onPointerEnter={() => void loadSuggestions()}
             onFocus={() => {
-              setInputFocused(true);
-              setSuggestionsOpen(true);
+              void loadSuggestions();
+              setDraft(searchQuery);
               setHighlightedKey(null);
-            }}
-            onBlur={() => {
-              window.setTimeout(() => setInputFocused(false), 120);
             }}
             onKeyDown={handleKeyDown}
             placeholder=""
@@ -719,7 +412,21 @@ function GlobalSearch() {
           {!searchQuery && (
             <div className="global-search__placeholder">{emptySearchPlaceholder}</div>
           )}
-          {loadingSuggestions && (
+          {searchQuery && (
+            <button
+              aria-label="Clear search"
+              className="global-search__clear"
+              type="button"
+              onClick={() => {
+                inputRef.current?.focus();
+                setDraft("");
+                setHighlightedKey(null);
+              }}
+            >
+              <X aria-hidden="true" />
+            </button>
+          )}
+          {suggestions.loading && !suggestionKeyboardRows.length && (
             <div className="global-search__loader">
               <DotLoader size="md" label={null} />
             </div>
@@ -727,24 +434,31 @@ function GlobalSearch() {
         </div>
       </div>
 
-      {searchActive ? (
+      {suggestionsOpen ? (
         <button type="button" className="global-search__cancel" onClick={cancelSearch}>
           Cancel
         </button>
       ) : null}
 
-      <GlobalSearchPanel
-        catalogUnavailable={catalogUnavailable}
-        showRecentSearches={showRecentSearches}
-        recentSelectableRows={recentSelectableRows}
-        suggestionRows={suggestionRows}
-        suggestionMode={suggestionMode}
-        suggestionIndex={suggestionIndex}
-        highlightedKey={highlightedKey}
-        onClearRecent={handleClearRecentSearches}
-        onSelect={handleSuggestionSelect}
-        renderSuggestionAction={renderSuggestionAction}
-      />
+      <span className="sr-only" role="status">
+        {activeSuggestionLabel(suggestionKeyboardRows[suggestionIndex])}
+      </span>
+      <div className="global-search__panel">
+        {suggestionsOpen && (
+          <SuggestionPanel
+            SearchSuggestions={suggestionList}
+            suggestions={suggestions}
+            query={trimmedQuery}
+            highlightedKey={highlightedKey}
+            onSelect={handleSuggestionSelect}
+            rememberSearch={rememberSearch}
+            onClear={() => {
+              setRecentSearches(clearRecentSearches());
+              setHighlightedKey(null);
+            }}
+          />
+        )}
+      </div>
     </form>
   );
 }

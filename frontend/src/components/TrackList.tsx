@@ -62,7 +62,7 @@ const SORTABLE_HEADINGS = {
   year: "year",
 } as const;
 
-function PreviewChip({
+export function PreviewChip({
   waveform = false,
   unavailable = false,
 }: {

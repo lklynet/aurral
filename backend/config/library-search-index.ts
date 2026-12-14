@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { searchDocument, searchKey } from "../services/searchText.ts";
+import { searchDocument, searchKey } from "../../lib/searchText.ts";
 import { genreNameSql } from "./library-genre-index.ts";
 
 const SEARCH_INDEX_VERSION = "4";

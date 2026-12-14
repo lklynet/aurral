@@ -2,14 +2,17 @@ import { MusicCard } from "./MusicCard";
 import { trackPlayback } from "./playbackAction";
 import { ReleaseCoverImage } from "./ReleaseCoverImage";
 import type { TrackListRow } from "./TrackList";
+import type { ReactNode } from "react";
 
 export function TrackCard({
   track,
   list,
+  trailing,
   featured,
 }: {
   track: TrackListRow;
   list?: boolean;
+  trailing?: ReactNode;
   featured?: boolean;
 }) {
   const { title, titleLink, cover, album, artist, favorite, menu } = track;
@@ -23,6 +26,7 @@ export function TrackCard({
       link={titleLink ?? { to: album?.to || artist?.to || "/library/tracks" }}
       artwork={<ReleaseCoverImage src={cover?.src} alt="" loading="lazy" />}
       detail={<>Song{artistName ? <> · {artistName}</> : null}</>}
+      trailing={trailing}
       playback={trackPlayback(track)}
       favorite={favorite}
       menu={menu}

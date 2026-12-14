@@ -1,3 +1,11 @@
+import {
+  albumSearchTexts,
+  bestMatch,
+  MATCH,
+  matchQuality,
+  parseSearchQuery,
+  type SearchQuery,
+} from "../../../lib/searchText.ts";
 import { browsePlaylistPath, flowPath, playlistPath } from "../navigation/playlistPaths.ts";
 import { albumPath } from "../../../lib/albumPath.ts";
 import { playlistSourceLabel, isBrowseProvider } from "../../../lib/browsePlaylists.ts";
@@ -31,6 +39,7 @@ export type SearchItem = {
   source?: string | null;
   curator?: string | null;
   score?: number | null;
+  recentPlays?: number;
   sortName?: string | null;
   hasMbid?: boolean | null;
   trackCount?: number | null;
@@ -62,6 +71,7 @@ export type SearchItem = {
 };
 
 type SearchBuckets<Item extends SearchItem = SearchItem> = {
+  query?: string;
   artists?: Item[] | null;
   albums?: Item[] | null;
   tracks?: Item[] | null;
@@ -73,7 +83,7 @@ type CatalogBuckets<Item extends SearchItem = SearchItem> = SearchBuckets<Item> 
   labels?: Item[] | null;
 };
 
-function getSearchResultLabel(item: SearchItem | null | undefined) {
+export function getSearchResultLabel(item: SearchItem | null | undefined) {
   if (!item) return "";
   if (item.type === "artist" || item.type === "playlist" || item.type === "label") {
     return item.name || "";
@@ -285,7 +295,7 @@ export function getTrackArtistLink(item: SearchItem) {
 }
 
 function getTrackSearchResultLink(item: SearchItem, query: string) {
-  if (item.source === "library" && item.streamPath && !item.albumMbid) {
+  if (item.source === "library" && item.streamPath && !item.albumMbid && !item.libraryAlbumId) {
     return { to: "/library" };
   }
   const album = getTrackAlbumLink(item);
@@ -312,19 +322,17 @@ function getPlaylistSearchResultLink(item: SearchItem) {
 
 function getArtistOrAlbumSearchLink(item: SearchItem, query: string) {
   if (item.type === "artist") {
-    if (item.id) return { to: `/artist/${item.id}`, state: buildArtistFocusState(item) };
+    if (item.id || item.libraryId)
+      return { to: getArtistCardPath(item), state: buildArtistFocusState(item) };
     return { to: `/search?q=${encodeURIComponent(item.name || query)}&filter=artists` };
   }
-  const target = getReleaseNavigationTarget(item);
-  if (target) return { to: target.pathname, state: target.state };
+  const album = getAlbumCardLink(item);
+  if (album) return album;
   return { to: `/search?q=${encodeURIComponent(item.title || query)}&filter=albums` };
 }
 
 export function getSearchResultLink(item: SearchItem | null | undefined, { query = "" } = {}) {
   if (!item) return null;
-
-  const libraryPath = getLibraryResultPath(item);
-  if (libraryPath) return { to: libraryPath };
 
   if (item.type === "artist" || item.type === "album") {
     return getArtistOrAlbumSearchLink(item, query);
@@ -378,21 +386,6 @@ export function getReleaseTypeLabel(item: SearchItem | null | undefined) {
   return item?.primaryType === "Single" || item?.primaryType === "EP" ? item.primaryType : "Album";
 }
 
-function dedupeKey(item: SearchItem) {
-  if (item.id) return `${item.type}:${item.id}`;
-  return item.key ? String(item.key) : null;
-}
-
-function dedupe<Item extends SearchItem>(items: Item[], seen: Set<string>) {
-  return items.filter((item) => {
-    const key = dedupeKey(item);
-    if (!key) return true;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
-
 const matchText = (...parts: unknown[]) =>
   parts
     .map((part) =>
@@ -413,6 +406,9 @@ function albumIdentity(item: SearchItem) {
 function resultIdentities(item: SearchItem) {
   if (item.type === "track") {
     return [
+      item.libraryTrackId || (item.source === "library" && item.id)
+        ? `library:${item.libraryTrackId ?? item.id}`
+        : null,
       item.trackMbid ? `mbid:${item.trackMbid}` : null,
       `text:${matchText(item.artistName, item.title, item.albumTitle)}`,
     ].filter((key) => key !== null);
@@ -430,11 +426,11 @@ export function isSameSearchResult(left: SearchItem | null | undefined, right: S
   return resultIdentities(right).some((key) => keys.has(key));
 }
 
-function mergeLibraryFirst<Item extends SearchItem>(library: Item[], catalog: Item[]) {
+function mergeResults<Item extends SearchItem>(items: Item[]) {
   const merged: Item[] = [];
   const positions = new Map<string, number>();
-  for (const item of [...library, ...catalog]) {
-    const keys = resultIdentities(item);
+  for (const item of items) {
+    const keys = resultIdentities(item).map((key) => item.type + ":" + key);
     const position = keys.map((key) => positions.get(key)).find((found) => found !== undefined);
     if (position === undefined) {
       for (const key of keys) positions.set(key, merged.length);
@@ -447,91 +443,89 @@ function mergeLibraryFirst<Item extends SearchItem>(library: Item[], catalog: It
   return merged;
 }
 
-const bucketItems = <Item extends SearchItem>(
-  buckets: SearchBuckets<Item> | null | undefined,
-  key: keyof SearchBuckets<Item>,
-): Item[] => buckets?.[key] ?? [];
+function relevance(query: SearchQuery, item: SearchItem) {
+  if (item.type === "artist") return bestMatch(query, item.name, item.sortName);
+  if (item.type === "album" || item.type === "track")
+    return bestMatch(query, ...albumSearchTexts(item));
+  return matchQuality(query, item.name);
+}
+
+function searchBucketItems<Item extends SearchItem>(
+  bucket: CatalogBuckets<Item> | null | undefined,
+  search: SearchQuery | null,
+) {
+  if (!bucket) return [];
+  const items = [
+    bucket.artists,
+    bucket.tracks,
+    bucket.albums,
+    bucket.playlists,
+    bucket.labels,
+  ].flatMap((group) => group ?? []);
+  if (bucket.top) items.push(bucket.top);
+  if (!bucket.query) return items;
+  if (!search) return [];
+  const original = parseSearchQuery(bucket.query);
+  if (original?.key === search.key) return items;
+  if (!original || !search.key.startsWith(original.key)) return [];
+  return items.filter((item) => relevance(search, item) >= MATCH.prefix);
+}
 
 export function buildSearchSections<Item extends SearchItem>({
+  query = "",
   library,
   catalog,
   playlists = [],
 }: {
+  query?: string;
   library?: SearchBuckets<Item> | null;
   catalog?: CatalogBuckets<Item> | null;
   playlists?: Item[];
 }) {
-  const artists = mergeLibraryFirst(
-    bucketItems(library, "artists"),
-    bucketItems(catalog, "artists"),
-  );
-  const releases = mergeLibraryFirst(
-    bucketItems(library, "albums"),
-    bucketItems(catalog, "albums"),
-  );
-  const songs = mergeLibraryFirst(bucketItems(library, "tracks"), bucketItems(catalog, "tracks"));
-  const catalogTop = catalog?.top ?? null;
-  const owned = catalogTop
-    ? [...artists, ...releases, ...songs].find((item) => isSameSearchResult(catalogTop, item))
-    : undefined;
+  const search = parseSearchQuery(query);
+  const items = mergeResults([
+    ...searchBucketItems(library, search),
+    ...searchBucketItems(catalog, search),
+    ...playlists,
+  ]);
+  const positions = new Map<string, number>();
+  const ranked = items
+    .map((item) => {
+      const kind = item.type ?? "";
+      const index = positions.get(kind) ?? 0;
+      positions.set(kind, index + 1);
+      return {
+        item,
+        match: search ? relevance(search, item) : 0,
+        plays: item.recentPlays ?? 0,
+        owned: Number(Boolean(item.inLibrary)),
+        lead: Number(isSameSearchResult(catalog?.top, item)),
+        indirect: Number(Boolean(item.trackMatch)),
+        index,
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.match - a.match ||
+        a.indirect - b.indirect ||
+        b.plays - a.plays ||
+        b.owned - a.owned ||
+        b.lead - a.lead ||
+        a.index - b.index,
+    )
+    .map((entry) => entry.item);
+  const releases = ranked.filter((item) => item.type === "album");
   return {
-    top: catalogTop && owned ? { ...catalogTop, ...owned } : catalogTop,
-    artists,
+    ranked,
+    top:
+      ranked.find(
+        (item) => item.type === "artist" || item.type === "album" || item.type === "track",
+      ) ?? null,
+    artists: ranked.filter((item) => item.type === "artist"),
     albums: releases.filter((album) => getReleaseTypeLabel(album) === "Album"),
     singles: releases.filter((album) => getReleaseTypeLabel(album) !== "Album"),
-    songs,
-    playlists: mergeLibraryFirst(bucketItems(library, "playlists"), playlists),
-    labels: catalog?.labels ?? [],
+    songs: ranked.filter((item) => item.type === "track"),
+    playlists: ranked.filter((item) => item.type === "playlist"),
+    labels: ranked.filter((item) => item.type === "label"),
   };
-}
-
-export function buildUnifiedSuggestionSections<Item extends SearchItem>({
-  library,
-  catalog,
-}: {
-  library?: SearchBuckets<Item> | null;
-  catalog?: CatalogBuckets<Item> | null;
-}) {
-  const seen = new Set<string>();
-  const libraryItems = [
-    ...dedupe(bucketItems(library, "artists"), new Set()),
-    ...dedupe([...bucketItems(library, "albums"), ...bucketItems(library, "tracks")], seen),
-  ];
-  return [
-    { key: "library", label: "Your Library", items: libraryItems },
-    { key: "top", label: "Search", items: dedupe(catalog?.top ? [catalog.top] : [], seen) },
-    { key: "artists", label: "Artists", items: dedupe(bucketItems(catalog, "artists"), seen) },
-    { key: "tracks", label: "Songs", items: dedupe(bucketItems(catalog, "tracks"), seen) },
-    {
-      key: "playlists",
-      label: "Playlists",
-      items: dedupe(bucketItems(library, "playlists"), seen),
-    },
-    { key: "albums", label: "Albums", items: dedupe(bucketItems(catalog, "albums"), seen) },
-    { key: "labels", label: "Labels", items: dedupe(catalog?.labels ?? [], seen) },
-  ].filter((section) => section.items.length > 0);
-}
-
-export function flattenSuggestionSections<Item extends SearchItem>(
-  sections: { key: string; label: string; items: Item[] }[],
-) {
-  const rows: (
-    | { kind: "header"; key: string; label: string }
-    | { kind: "item"; key: string; item: Item }
-  )[] = [];
-  for (const section of sections) {
-    rows.push({
-      kind: "header",
-      key: `header:${section.key}`,
-      label: section.label,
-    });
-    section.items.forEach((item, index) => {
-      rows.push({
-        kind: "item",
-        key: `${section.key}:${getSearchResultKey(item, index)}`,
-        item,
-      });
-    });
-  }
-  return rows;
 }

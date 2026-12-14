@@ -4,7 +4,7 @@ import { UUID_REGEX } from "../../../lib/uuid.ts";
 import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
 import { logger, safeLogDiagnostic } from "../logger.ts";
 import { favoritePlaylistIds } from "../catalogFavorites.ts";
-import { matchQuality, MATCH, type SearchQuery } from "../searchText.ts";
+import { matchQuality, MATCH, type SearchQuery } from "../../../lib/searchText.ts";
 import { buildImageProxyUrl } from "../imageProxyService.ts";
 import { selectBestArtistImage } from "../imageRanking.ts";
 import {

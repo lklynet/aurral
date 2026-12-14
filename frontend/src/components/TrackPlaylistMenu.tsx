@@ -332,7 +332,7 @@ type TrackPlaylistMenuProps = TrackPlaylistPickerProps & {
   queueItems?: QueueMenuItem[];
   onLoadPlaylists?: () => Promise<unknown>;
   onOpenChange?: (open: boolean) => void;
-  menuVariant?: "preview-tracks" | "search-suggestion";
+  menuVariant?: "preview-tracks";
 };
 
 function resolveKebabTriggerLabel(
@@ -539,14 +539,10 @@ const MENU_DEFAULTS = {
   queueItems: [] as QueueMenuItem[],
 };
 
-function buildPlaylistMenuClassName(menuVariant?: "preview-tracks" | "search-suggestion") {
-  return [
-    "artist-playlist-menu",
-    menuVariant === "preview-tracks" ? "artist-playlist-menu--preview-tracks" : "",
-    menuVariant === "search-suggestion" ? "artist-playlist-menu--search-suggestion" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+function buildPlaylistMenuClassName(menuVariant?: "preview-tracks") {
+  return menuVariant
+    ? "artist-playlist-menu artist-playlist-menu--preview-tracks"
+    : "artist-playlist-menu";
 }
 
 export const TrackPlaylistMenu = forwardRef<TrackPlaylistMenuHandle, TrackPlaylistMenuProps>(

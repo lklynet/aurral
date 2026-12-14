@@ -65,7 +65,7 @@ import {
   releaseGroupSchema,
 } from "../apiClients/musicbrainzHttp.ts";
 import { readMany, readOne } from "../integrationData.ts";
-import { albumSearchTexts, parseSearchQuery, rankByMatch } from "../searchText.ts";
+import { albumSearchTexts, parseSearchQuery, rankByMatch } from "../../../lib/searchText.ts";
 import { runSharedInflight, type InflightRequests } from "../sharedInflight.ts";
 import { logger, safeLogDiagnostic } from "../logger.ts";
 import { isServingRequest } from "../requestContext.ts";

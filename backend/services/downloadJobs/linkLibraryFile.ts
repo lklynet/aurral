@@ -10,7 +10,7 @@ import type { LibraryMediaFilesRow } from "../../db/rows.ts";
 import { classifyLibraryFileQuality } from "../qualityProfile.ts";
 import { db } from "../../config/db-sqlite.ts";
 import { hasLibrarySearchIndex } from "../librarySearchIndex.ts";
-import { searchKey } from "../searchText.ts";
+import { searchKey } from "../../../lib/searchText.ts";
 import { downloadTracker, type DownloadJob } from "./downloadTracker.ts";
 import { noPlaylistDownloadedFile, refreshPlaylistAfterReuse } from "./fileReuse.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";

@@ -39,7 +39,7 @@ import { linkedLink } from "../hubLink.ts";
 import { creditKey } from "../../../lib/publicPlaylist.ts";
 import { artistProbeKeys } from "../../../lib/artistMatch.ts";
 import { favoritePlaylistIds } from "../catalogFavorites.ts";
-import { searchKey, searchWords } from "../searchText.ts";
+import { searchKey, searchWords } from "../../../lib/searchText.ts";
 import { playlistTaste } from "./playlistTaste.ts";
 import { requireImportList } from "../importLists/importPlaylist.ts";
 import type { ShareManifest } from "../../../lib/shareManifest.ts";
