@@ -34,6 +34,7 @@ export const API_FEATURES = [
   "historyRetryAll",
   "pluginActionLinks",
   "showLocation",
+  "activityProgress",
   DESKTOP_API_FEATURE,
   DESKTOP_HUB_SIGN_IN_FEATURE,
   DESKTOP_OIDC_SIGN_IN_FEATURE,

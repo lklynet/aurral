@@ -5,7 +5,8 @@ import { normalizeBaseUrl, normalizeInteger, sanitizeNzbName } from "./usenetCli
 import { http } from "../../lib/http.ts";
 import { removeSabnzbdDownloadFolder } from "./usenetCleanup.ts";
 import { asAppError } from "../../lib/errors.ts";
-import { lenient, readOne } from "./integrationData.ts";
+import { lenient, lenientCount, readOne } from "./integrationData.ts";
+import { wholePercent } from "./download/downloadSource.ts";
 
 const SABNZBD_API_CLIENTS = {
   sabnzbd: { name: "SABnzbd", apiPath: "/api" },
@@ -40,6 +41,7 @@ const slotSchema = v.looseObject({
   name: lenient(v.nullable(v.string())),
   category: lenient(v.nullable(v.string())),
   status: v.optional(v.string()),
+  percentage: lenientCount,
 });
 const slotsSchema = v.optional(v.looseObject({ slots: v.optional(v.array(slotSchema)) }));
 const configEntrySchema = v.fallback(
@@ -265,9 +267,14 @@ export class SabnzbdClient {
     return slots.find((s: SabnzbdSlot) => String(s.nzo_id) === id) || null;
   }
 
-  async queuedIds() {
+  async queued() {
     const result = await this.api("queue");
-    return (result.queue?.slots ?? []).map((slot) => String(slot.nzo_id));
+    return new Map(
+      (result.queue?.slots ?? []).map((slot) => [
+        String(slot.nzo_id),
+        wholePercent(Number(slot.percentage), 100),
+      ]),
+    );
   }
 
   async getHistoryItem(nzoId: NzbId) {
