@@ -209,16 +209,13 @@ export const artistPlaylistsQueryOptions = (mbid: string, artistName: string) =>
     staleTime: 60 * 60 * 1000,
   });
 
-export const artistShowsQueryOptions = (mbid: string, artistName: string) =>
+export const artistShowsQueryOptions = (mbid: string) =>
   queryOptions({
-    queryKey: queryKeys.artistShows(mbid, artistName),
+    queryKey: queryKeys.artistShows(mbid),
     queryFn: ({ signal }) =>
       parseResponse(
         artistsClient[":mbid"].shows.$get(
-          {
-            param: { mbid: encodeURIComponent(mbid) },
-            query: { artistName: artistName.trim() || undefined },
-          },
+          { param: { mbid: encodeURIComponent(mbid) } },
           { init: { signal } },
         ),
       ),

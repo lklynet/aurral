@@ -5104,6 +5104,31 @@ textarea:disabled {
 
 /* Nearby Configuration */
 
+.shows-location-prompt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.shows-location-description {
+  margin: 0.25rem 0 0;
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-sm);
+}
+
+@media (max-width: 40rem) {
+  .shows-location-prompt {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .shows-location-prompt .artist-nearby-location__menu {
+    right: auto;
+    left: 0;
+  }
+}
+
 .artist-nearby-location {
   position: relative;
 }

@@ -200,10 +200,6 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
     "Default permissions": { item: "defaults", keywords: "new users permissions SSO register" },
   },
   notifications: {
-    Ticketmaster: {
-      item: "ticketmaster",
-      keywords: "local shows concerts events consumer key radius discovery",
-    },
     Webhooks: "HTTP callbacks headers body events Gotify push ntfy Discord",
   },
   plugins: {

@@ -185,6 +185,14 @@
     "bytes": 33081,
     "scans": []
   },
+  "discover shows without location": {
+    "queries": {
+      "cold": 2,
+      "warm": 2
+    },
+    "bytes": 46,
+    "scans": []
+  },
   "discover home": {
     "queries": {
       "cold": 22,
@@ -195,14 +203,14 @@
   },
   "discover artist": {
     "queries": {
-      "cold": 39,
+      "cold": 41,
       "warm": 30
     },
     "bytes": 2915,
     "scans": [],
     "calls": {
       "metadata": {
-        "cold": 3,
+        "cold": 4,
         "warm": 0
       }
     }

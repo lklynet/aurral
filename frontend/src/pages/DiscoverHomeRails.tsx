@@ -1,3 +1,4 @@
+import NearbyLocationControl from "../components/NearbyLocationControl";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { libraryAlbumPath } from "../../../lib/albumPath.ts";
@@ -85,9 +86,22 @@ export function NewReleases() {
 }
 
 export function ShowsNearYou() {
-  const { bootstrap } = useAuth();
-  const { data } = useNearbyShows({ enabled: bootstrap?.ticketmasterConfigured === true });
-  if (!data?.shows.length) return null;
+  const { data, loading, error, control } = useNearbyShows();
+  if (loading) return null;
+  if (!data?.location || error) {
+    return (
+      <section className="artist-discover-rail shows-location-prompt">
+        <div>
+          <h2 className="artist-section-title--discover">Shows near you</h2>
+          <p className="shows-location-description" role={error ? "alert" : undefined}>
+            {error || "Find concerts by artists you listen to."}
+          </p>
+        </div>
+        <NearbyLocationControl {...control} />
+      </section>
+    );
+  }
+  if (!data.shows.length) return null;
   return (
     <DiscoverRail title="Shows near you" viewAllTo="/shows">
       {data.shows.map((show) => (

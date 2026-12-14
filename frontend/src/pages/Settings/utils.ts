@@ -85,11 +85,6 @@ function normalizeIntegrations(raw: StoredIntegrations | undefined) {
   const metadata: NonNullable<StoredIntegrations["metadata"]> = raw?.metadata ?? {};
   return {
     ...normalizeDownloadIntegrations(raw),
-    ticketmaster: {
-      apiKey: "",
-      searchRadiusMiles: 250,
-      ...raw?.ticketmaster,
-    },
     metadata: { baseUrl: metadata.baseUrl ?? "" },
     ...(raw?.google && { google: raw.google }),
     general: raw?.general ?? {},

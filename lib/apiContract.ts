@@ -33,6 +33,7 @@ export const API_FEATURES = [
   "streamMp4",
   "historyRetryAll",
   "pluginActionLinks",
+  "showLocation",
   DESKTOP_API_FEATURE,
   DESKTOP_HUB_SIGN_IN_FEATURE,
   DESKTOP_OIDC_SIGN_IN_FEATURE,

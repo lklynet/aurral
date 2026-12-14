@@ -1,3 +1,4 @@
+import { tourFor } from "./shows.ts";
 import { createHash } from "node:crypto";
 import { createServer, type ServerResponse } from "node:http";
 import { selectAlbumCover, selectBestArtistImage } from "../../backend/services/imageRanking.ts";
@@ -566,6 +567,14 @@ function handleCatalogueInfoRoute(url: URL, response: ServerResponse): boolean {
   }
   if (url.pathname === "/v1/genres") {
     send(response, 200, { genres: genres.index });
+    return true;
+  }
+  if (url.pathname === "/v1/shows") {
+    const id = url.searchParams.get("artist");
+    const artists = id
+      ? music.popular.filter((artist) => artist.id === id)
+      : music.popular.slice(0, 24);
+    send(response, 200, { shows: artists.flatMap(tourFor) });
     return true;
   }
   if (url.pathname === "/v1/ids") {
