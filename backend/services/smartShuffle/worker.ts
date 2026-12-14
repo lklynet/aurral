@@ -112,6 +112,7 @@ function backgroundBudget() {
 
 const reply = v.object({ result: analysis, cpuMs: v.nullable(v.number()) });
 const retryLater = 5 * 60_000;
+const playbackRetryLater = 60_000;
 
 export function analysisDelay(
   budget: number,
@@ -164,7 +165,7 @@ async function analyzeBatch(
     const delay = cooldown(cpuMs);
     const next = files.next().value;
     if (!next || delay > 30_000 || performance.now() + delay >= deadline)
-      return Math.max(delay, 5000);
+      return Math.max(delay, 1000);
     if (budget() === null) return retryLater;
     await setTimeout(delay, undefined, { signal });
     const nextShare = budget();
@@ -182,8 +183,9 @@ export async function indexBatch(
 ) {
   signal.throwIfAborted();
   const playback = playbackSignal();
+  if (playback.aborted) return playbackRetryLater;
   const share = budget();
-  if (share === null || playback.aborted) return retryLater;
+  if (share === null) return retryLater;
   const files = batch.all(count, count).values();
   const first = files.next().value;
   if (!first) return retryLater;
@@ -196,7 +198,7 @@ export async function indexBatch(
     return await analyzeBatch(worker, files, first, share, budget, stop);
   } catch (error) {
     signal.throwIfAborted();
-    if (stop.aborted) return retryLater;
+    if (stop.aborted) return playbackRetryLater;
     throw error;
   } finally {
     await stopAnalyzer(worker, stop.aborted);
@@ -208,7 +210,7 @@ export const { start: startSmartShuffleWorker } = createJobWorker(smartShuffleQu
   schema: v.object({ batch: v.number() }),
   interruptible: true,
   async processJob({ batch }, _, { signal }) {
-    nextDelay = await indexBatch(Math.min(batch, 4), signal);
+    nextDelay = await indexBatch(Math.min(batch, 32), signal);
   },
   onJobSuccess: () => scheduleShuffleIndex(nextDelay),
 });

@@ -28,8 +28,12 @@ export async function decodeAudio<T>(
   channels: number,
   rate: number,
   analyze: (stream: Readable) => Promise<T>,
-  background?: { seconds: number; signal: AbortSignal },
+  background?: { seconds: number; signal: AbortSignal; format?: "f32le" | "s16le" },
 ) {
+  const format = background?.format ?? "f32le";
+  const resampleArgs = background
+    ? ["-af", `asetnsamples=32768:pad=0,aresample=${rate}:filter_size=8:phase_shift=6`]
+    : ["-ar", String(rate)];
   const child = spawn(
     "ffmpeg",
     [
@@ -48,10 +52,9 @@ export async function decodeAudio<T>(
       ...(background ? ["-t", String(background.seconds), "-threads:a", "1"] : []),
       "-ac",
       String(channels),
-      "-ar",
-      String(rate),
+      ...resampleArgs,
       "-f",
-      "f32le",
+      format,
       "pipe:1",
     ],
     { stdio: ["ignore", "pipe", "pipe"], signal: background?.signal, killSignal: "SIGKILL" },
