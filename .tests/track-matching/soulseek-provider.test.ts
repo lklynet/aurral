@@ -553,7 +553,7 @@ test("plain request rejects candidates declaring a mix variant", async () => {
   assert.deepEqual(usableFileNames(evaluation), []);
 });
 
-test("filename artist parsing: exact, shared-word, and numeric artists", async () => {
+test("filename artist parsing: exact, shared-word, numeric, and scene-style artists", async () => {
   const exact = await evaluate(
     [
       result({
@@ -625,6 +625,19 @@ test("filename artist parsing: exact, shared-word, and numeric artists", async (
     },
   );
   assert.equal(usableFileNames(numeric).length, 1);
+
+  const sceneFile = "Music\\Downloads\\01-jay-z-some_song.flac";
+  const scene = await evaluate([result({ user: "u", file: sceneFile, length: 200 })], {
+    artistName: "Jay-Z",
+    trackName: "Some Song",
+  });
+  assert.deepEqual(usableFileNames(scene), [sceneFile]);
+
+  const sceneOtherArtist = await evaluate(
+    [result({ user: "u", file: "Music\\Downloads\\01-other_band-night_drive.flac", length: 200 })],
+    { artistName: "Glass Coast", trackName: "Night Drive" },
+  );
+  assert.deepEqual(usableFileNames(sceneOtherArtist), []);
 });
 
 test("title - artist filenames do not credit the trailing segment as the artist", async () => {

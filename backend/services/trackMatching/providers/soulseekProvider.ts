@@ -257,15 +257,36 @@ function extractLeadingTrackPrefix(raw: string) {
   };
 }
 
+// Scene names write "artist_name-track_title": "_" separates words and a
+// bare "-" separates the fields. Only a known artist is read this way.
+function parseSceneFilename(baseName: string | null | undefined, request: SearchTrackRequest) {
+  const raw = String(baseName || "").trim();
+  const { leadingTrackNumber, withoutNumber } = extractLeadingTrackPrefix(raw);
+  if (/\s/u.test(withoutNumber) || !withoutNumber.includes("_")) return null;
+  const normalizedKnown = artistNames(request).map((name) => getNormalizedText(name));
+  const fields = withoutNumber.split("-");
+  for (let end = 1; end < fields.length; end += 1) {
+    const artist = fields.slice(0, end).join("-").replace(/_/gu, " ").trim();
+    const title = fields.slice(end).join("-").replace(/_/gu, " ").trim();
+    if (title && normalizedKnown.includes(getNormalizedText(artist)))
+      return { artist, title, matched: true, trackNumber: leadingTrackNumber };
+  }
+  return null;
+}
+
+function parseFilenameArtistTitle(
+  baseName: string | null | undefined,
+  request: SearchTrackRequest,
+) {
+  return parseSceneFilename(baseName, request) ?? parseSpacedFilename(baseName, request);
+}
+
 // Parses "Artist - Title" file names. When a leading track number is
 // consumed, that number is returned so the candidate can carry the track
 // number. A parsed artist that does not match the request is kept as
 // contradicted evidence (negative evidence, not missing evidence), while a
 // purely numeric leading segment is a track number, never an artist.
-function parseFilenameArtistTitle(
-  baseName: string | null | undefined,
-  request: SearchTrackRequest,
-) {
+function parseSpacedFilename(baseName: string | null | undefined, request: SearchTrackRequest) {
   const normalizedKnown = artistNames(request).map((name) => getNormalizedText(name));
   const isKnownArtist = (name: string) =>
     normalizedKnown.length === 0
