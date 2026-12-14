@@ -1,3 +1,4 @@
+import { TrackDownloadStatus } from "../components/TrackDownloadStatus";
 import { useMemo } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
@@ -236,6 +237,7 @@ function TrendingSpotlightSection({
               )}
             </>
           ) : null}
+          <TrackDownloadStatus status={menu.downloadStatus} />
         </p>
         <div className="trending-spotlight__actions">
           <CollectionPlayButtons
@@ -245,7 +247,7 @@ function TrendingSpotlightSection({
             onPlay={onPlayLead}
             disabled={!leadTrack.streamUrl}
           />
-          <MusicItemMenu label={lead.trackName} favorite={favorite} {...menu} />
+          <MusicItemMenu label={lead.trackName} favorite={favorite} {...menu.menu} />
         </div>
       </div>
       {spotlight ? (
@@ -330,7 +332,7 @@ function TrendingTopSongsSection({
               libraryTrackId: track.libraryTrackId,
               title: track.trackName,
             }),
-            menu: menuFor(track, queueSong(track)),
+            ...menuFor(track, queueSong(track)),
           }))}
           selectionMenu={selectSongs(
             picks.map(({ song, track }) => ({

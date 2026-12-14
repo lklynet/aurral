@@ -513,17 +513,30 @@ const selectLatestUpgradeCheckedAtStmt = db.prepare<[string], { latest: number |
   `SELECT MAX(quality_upgrade_checked_at) AS latest FROM ${JOBS_TABLE}
    WHERE owner_type IN (SELECT value FROM json_each(?))`,
 );
+type LibraryRef = Pick<
+  DownloadJobsRow,
+  "track_mbid" | "artist_name" | "track_name" | "album_mbid" | "album_name"
+>;
 const selectActiveLibraryRefsStmt = db.prepare<
   [],
-  Pick<
-    DownloadJobsRow,
-    "track_mbid" | "artist_name" | "track_name" | "album_mbid" | "artist_mbid" | "request_group_id"
-  >
+  LibraryRef &
+    Pick<DownloadJobsRow, "artist_mbid" | "request_group_id"> & {
+      status: "pending" | "downloading";
+    }
 >(
-  `SELECT track_mbid, artist_name, track_name, album_mbid, artist_mbid, request_group_id
+  `SELECT track_mbid, artist_name, track_name, album_mbid, artist_mbid, request_group_id, album_name, status
    FROM ${JOBS_TABLE}
    WHERE owner_type = 'library' AND status IN ('pending', 'downloading')
    ORDER BY created_at ASC, rowid ASC`,
+);
+const selectLibraryIssuesStmt = db.prepare<
+  [],
+  LibraryRef & { id: string; status: "blocked" | "failed" }
+>(
+  `SELECT id, track_mbid, artist_name, track_name, album_mbid, album_name, status
+   FROM ${JOBS_TABLE}
+   WHERE owner_type = 'library' AND status IN ('blocked', 'failed') AND upgrade_for_job_id IS NULL
+   ORDER BY created_at DESC, rowid DESC`,
 );
 // Album MBIDs match trimmed and in any case. The first half finds plain ASCII
 // values through idx_download_jobs_album_key; any value with other characters
@@ -2682,6 +2695,10 @@ export class DownloadTracker {
       }
     }
     return count;
+  }
+
+  getLibraryIssues() {
+    return selectLibraryIssuesStmt.all();
   }
 
   getActiveLibraryRefs() {

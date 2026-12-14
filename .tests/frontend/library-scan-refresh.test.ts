@@ -18,6 +18,8 @@ test("a scan refreshes only the queries of the albums and artists it names", asy
     search: queryKeys.searchLibrary("song", 5),
     discovery: queryKeys.discovery(7),
     trending: queryKeys.trendingCharts(7),
+    playlist: queryKeys.browsePlaylist(7, "deezer", "123"),
+    shelf: queryKeys.playlistShelf(7),
     releases: queryKeys.releaseFeed(7, "released"),
     page: queryKeys.libraryPage({}),
     view: queryKeys.libraryView({}),
@@ -48,6 +50,7 @@ test("a scan refreshes only the queries of the albums and artists it names", asy
     "details",
     "discovery",
     "lookupBatch",
+    "playlist",
     "releases",
     "search",
     "trending",
@@ -72,6 +75,7 @@ test("a scan refreshes only the queries of the albums and artists it names", asy
     "otherArtistLookup",
     "otherBatch",
     "otherDetails",
+    "playlist",
     "releases",
     "search",
     "trending",
@@ -80,5 +84,5 @@ test("a scan refreshes only the queries of the albums and artists it names", asy
 
   fill();
   handleScanMessage({ channel: "library", timestamp: 0, type: "library_scan_completed" } as never);
-  assert.equal(stale().length, 13, "a message without lists, from an older server, refreshes all");
+  assert.equal(stale().length, 14, "a message without lists, from an older server, refreshes all");
 });

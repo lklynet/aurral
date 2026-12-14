@@ -1,4 +1,5 @@
 import { Activity, useState } from "react";
+import { useLocation } from "react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   ArrowUpCircle,
@@ -386,10 +387,16 @@ function lastPage(data?: PanelData) {
   if (!data || !("total" in data)) return undefined;
   return Math.max(0, Math.ceil(data.total / pageSize) - 1);
 }
+function initialSearch(view: Screen["view"], state: unknown) {
+  if (view !== "review" || !state || typeof state !== "object" || !("reviewTrack" in state))
+    return "";
+  return typeof state.reviewTrack === "string" ? state.reviewTrack.slice(0, 200) : "";
+}
 function ActivityBody({ screen, open, access }: { screen: Screen; open: Open; access: boolean }) {
   const { view } = screen;
   const [page, setPage] = useState(0);
-  const [search, setSearch] = useState("");
+  const state: unknown = useLocation().state;
+  const [search, setSearch] = useState(() => initialSearch(view, state));
   const [filter, setFilter] = useState<Filter>(view === "group" ? "remaining" : "all");
   const q = useDebouncedValue(search.trim(), 200);
   const query = useActivityQuery(screen, access, page, q, filter);

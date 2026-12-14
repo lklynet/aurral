@@ -1,12 +1,11 @@
+import { TrackDownloadButton, downloadMenuItem } from "../../components/TrackDownloadStatus";
 import { useCallback, useMemo } from "react";
-import { Download, Plus } from "../../components/icons";
-import { DotLoader, DownloadingIcon } from "../../components/DotLoader";
+import { Plus } from "../../components/icons";
 import SearchLibraryCheck from "../../components/SearchLibraryCheck";
-import TooltipButton from "../../components/TooltipButton";
 import type { TrackListRow } from "../../components/TrackList";
 import { useAudioQueue } from "../../contexts/audioQueueContext";
 import { useToast } from "../../contexts/ToastContext";
-import { useActiveDownloads } from "../../hooks/useActiveDownloads";
+import { useTrackDownload, type TrackDownloadAction } from "../../hooks/useTrackDownload";
 import { useAddTrackToLibrary } from "../../hooks/useAddTrackToLibrary";
 import {
   useAlbumTrackListToolbar,
@@ -17,7 +16,6 @@ import type { ReleaseGroupTrack } from "../../utils/api/endpoints/artists.ts";
 import { normalizePreviewTrack } from "../../utils/audioQueue";
 import { type ReleaseGroup } from "../ArtistDetails/utils";
 import { formatDuration } from "../library/libraryShared.tsx";
-import { trackAddLabel } from "../../utils/trackDownloadLabel.ts";
 import { firstAvailableFile, type LibraryTrack } from "../../utils/libraryPageData.ts";
 import { releaseTrackId, type MergedAlbumTrack } from "./mergeAlbumTracks.ts";
 import type { useLibraryActions } from "../library/useLibraryActions.tsx";
@@ -82,36 +80,6 @@ function buildPreviewDownloadPayload(params: {
 }) {
   if (params.awaitingRelease || params.owned) return null;
   return releaseTrackPayload(params.release, params.track, params.artistName, params.artistMbid);
-}
-
-function ReleaseTrackTrailing({
-  isOwned,
-  canDownload,
-  busy,
-  downloadLabel,
-  title,
-  onDownload,
-}: {
-  isOwned: boolean;
-  canDownload: boolean;
-  busy: boolean;
-  downloadLabel: string;
-  title: string;
-  onDownload: () => void;
-}) {
-  if (isOwned) return <OwnedTrackMark />;
-  if (!canDownload) return null;
-  return (
-    <TooltipButton
-      className="native-library-track__download"
-      onClick={onDownload}
-      disabled={busy}
-      label={downloadLabel}
-      aria-label={`${downloadLabel}: ${title}`}
-    >
-      {busy ? <DotLoader size="sm" label={null} /> : <Download aria-hidden="true" />}
-    </TooltipButton>
-  );
 }
 
 export function useReleasePreviewQueue({
@@ -223,7 +191,6 @@ export function useReleaseTracks({
   artistMbid,
   preview,
   playbackSource,
-  albumDownloading,
   playlists,
 }: {
   release: ReleaseGroup;
@@ -231,14 +198,13 @@ export function useReleaseTracks({
   artistMbid: string | null;
   preview: ReturnType<typeof useReleasePreviewQueue>;
   playbackSource: PlaybackSource;
-  albumDownloading: boolean;
   playlists: ReturnType<typeof useLibraryActions>;
 }) {
   const { awaitingRelease, isOwned: isOwnedReleaseTrack } = preview;
   const { showError } = useToast();
-  const { isTrackDownloading } = useActiveDownloads();
+  const getDownload = useTrackDownload();
   const getQueueItems = useQueueTrackActions();
-  const { savingKeys, addTrackToLibrary } = useAddTrackToLibrary();
+  const addTrackToLibrary = useAddTrackToLibrary();
 
   const defaultPlaylistName = reserveUniquePlaylistName(
     playlists.staticPlaylists,
@@ -304,24 +270,12 @@ export function useReleaseTracks({
     track: ReleaseGroupTrack;
     index: number;
     id: string;
-    isOwned: boolean;
-    downloading: boolean;
-    busy: boolean;
-    downloadLabel: string;
-    membershipTrack: ReturnType<typeof releaseTrackPayload>;
+    download?: TrackDownloadAction;
     playlistTrack: ReturnType<typeof releaseTrackPayload>;
   }) =>
     groupMenuItems(previewQueueItems([params]), [
       addToPlaylistItem([params.playlistTrack], { key: params.id, label: "Track" }),
-      !params.isOwned && !awaitingRelease && playlists.canAddTracks
-        ? {
-            id: "add-library",
-            label: params.downloadLabel,
-            icon: params.downloading ? DownloadingIcon : Download,
-            disabled: params.busy,
-            onSelect: () => addTrackToLibrary(params.membershipTrack, params.id),
-          }
-        : null,
+      downloadMenuItem(params.download),
     ]);
 
   const selectionMenu =
@@ -361,21 +315,15 @@ export function useReleaseTracks({
     const title = track.title || track.trackName || "Unknown Track";
     const isOwned = isOwnedReleaseTrack(track);
     const { membershipTrack, playlistTrack } = playlistTrackFor(track);
-    const isActiveTrackDownload =
-      albumDownloading || isTrackDownloading(track) || isTrackDownloading(membershipTrack);
-    const downloading = !isOwned && isActiveTrackDownload;
-    const submitting = savingKeys.has(id);
-    const busy = downloading || submitting;
-    const downloadLabel = trackAddLabel(downloading, submitting);
+    const download =
+      !isOwned && !awaitingRelease && playlists.canAddTracks
+        ? getDownload(membershipTrack, () => void addTrackToLibrary(membershipTrack))
+        : undefined;
     const items = buildMenuItems({
       track,
       index,
       id,
-      isOwned,
-      downloading,
-      busy,
-      downloadLabel,
-      membershipTrack,
+      download,
       playlistTrack,
     });
     return {
@@ -386,15 +334,11 @@ export function useReleaseTracks({
       time: formatDuration(track.length) || "—",
       missing: !isOwned,
       ...preview.previewPlayback(track, index),
-      trailing: (
-        <ReleaseTrackTrailing
-          isOwned={isOwned}
-          canDownload={!awaitingRelease && playlists.canAddTracks}
-          busy={busy}
-          downloadLabel={downloadLabel}
-          title={title}
-          onDownload={() => void addTrackToLibrary(membershipTrack, id)}
-        />
+      downloadStatus: download?.status,
+      trailing: isOwned ? (
+        <OwnedTrackMark />
+      ) : (
+        download && <TrackDownloadButton title={title} download={download} />
       ),
       menu: items.length ? { items, onMenuOpen: playlists.loadStaticPlaylists } : undefined,
     };

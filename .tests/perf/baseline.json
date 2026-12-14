@@ -159,6 +159,22 @@
     "bytes": 2363725,
     "scans": []
   },
+  "track download state": {
+    "queries": {
+      "cold": 4,
+      "warm": 3
+    },
+    "bytes": 200,
+    "scans": []
+  },
+  "preview ownership": {
+    "queries": {
+      "cold": 9,
+      "warm": 9
+    },
+    "bytes": 492,
+    "scans": []
+  },
   "discover recently added": {
     "queries": {
       "cold": 7,

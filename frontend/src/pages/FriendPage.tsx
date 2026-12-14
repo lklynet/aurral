@@ -245,7 +245,7 @@ function ProfileTracks({
       onPlay: playable
         ? () => (active ? togglePlayPause() : playTrack(playable, { source, queue }))
         : null,
-      menu: songMenu(song, playable, source),
+      ...songMenu(song, playable, source),
     };
   });
   return (

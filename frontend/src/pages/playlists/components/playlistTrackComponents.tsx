@@ -15,7 +15,7 @@ import {
   X,
 } from "../../../components/icons";
 import { SkeletonStatus, SkeletonTrackList } from "../../../components/Skeletons";
-import { useActiveDownloads } from "../../../hooks/useActiveDownloads";
+import { useTrackDownload, type TrackDownloadAction } from "../../../hooks/useTrackDownload";
 import TooltipButton from "../../../components/TooltipButton";
 import { matchesPlaylistTrackQuery, sortPlaylistTracks } from "../../../utils/playlistTrackSort";
 import ActivityLink from "../../../navigation/ActivityLink";
@@ -92,8 +92,7 @@ interface PlaylistTrackKebabMenuProps<T extends PlaylistPanelTrack> {
   track: T;
   onViewInfo: ((track: T) => void) | undefined;
   onEditArtwork: ((track: T) => void) | undefined;
-  onAddToLibrary: ((track: T) => void) | undefined;
-  isAddingToLibrary?: boolean;
+  download?: TrackDownloadAction;
   canReSearch: boolean;
   canManualReSearch: boolean;
   searchAction: "research" | "replacement" | "upgrade" | null;
@@ -112,7 +111,6 @@ interface PlaylistTrackKebabMenuProps<T extends PlaylistPanelTrack> {
 }
 
 const KEBAB_MENU_DEFAULTS = {
-  isAddingToLibrary: false,
   onMoveToTop: null as (() => void) | null,
   onMoveToBottom: null as (() => void) | null,
   artistLink: null as { to?: string | null; state?: unknown; onOpen?: (() => void) | null } | null,
@@ -212,11 +210,9 @@ function buildPlaylistTrackManageItems<T extends PlaylistPanelTrack>(params: {
 function buildPlaylistTrackCurateItems<T extends PlaylistPanelTrack>(
   props: Pick<
     PlaylistTrackKebabMenuProps<T>,
-    "track" | "onAddToLibrary" | "isAddingToLibrary" | "artistLink" | "albumLink" | "onViewInfo"
+    "track" | "download" | "artistLink" | "albumLink" | "onViewInfo"
   >,
   playlistMenuProps: PlaylistTrackMenuProps<T> | null,
-  canAddToLibrary: boolean,
-  downloading: boolean,
   share: ReturnType<typeof useShareMenuItem>,
 ) {
   return [
@@ -226,10 +222,7 @@ function buildPlaylistTrackCurateItems<T extends PlaylistPanelTrack>(
       picker: playlistMenuProps,
       artistLink: props.artistLink,
       albumLink: props.albumLink,
-      onAdd:
-        canAddToLibrary && props.onAddToLibrary ? () => props.onAddToLibrary?.(props.track) : null,
-      downloading,
-      submitting: props.isAddingToLibrary,
+      download: props.download,
     }),
     props.onViewInfo
       ? {
@@ -247,21 +240,12 @@ function PlaylistTrackKebabMenu<T extends PlaylistPanelTrack>(
 ) {
   const props = { ...KEBAB_MENU_DEFAULTS, ...rawProps };
   const trackLabel = props.track.trackName || "track";
-  const canAddToLibrary = shouldShowAddToLibrary(props.track, props.onAddToLibrary);
-  const { isTrackDownloading } = useActiveDownloads();
-  const downloading = canAddToLibrary && isTrackDownloading(props.track);
   const playlistMenuProps = rawProps.playlistMenuProps ?? null;
   const pluginItems = usePluginActions();
   const share = useShareMenuItem();
   const trackId = props.track.libraryTrackId;
   const manageItems = buildPlaylistTrackManageItems(props);
-  const curateItems = buildPlaylistTrackCurateItems(
-    props,
-    playlistMenuProps,
-    canAddToLibrary,
-    downloading,
-    share,
-  );
+  const curateItems = buildPlaylistTrackCurateItems(props, playlistMenuProps, share);
   const items = groupMenuItems(props.queueItems, curateItems, [
     manageItems.length > 0
       ? {
@@ -403,7 +387,6 @@ export interface PlaylistTracksPanelProps<T extends PlaylistPanelTrack> {
   onAddTrackToLibrary?: (track: T) => unknown;
   onViewTrackInfo?: (track: T) => void;
   onEditTrackArtwork?: (track: T) => void;
-  libraryTrackSavingKeys?: ReadonlySet<string>;
   getTrackFavoriteId?: (track: T) => string;
   favoriteTrackIds?: Set<string>;
   onNavigateArtist?: (track: T) => void;
@@ -629,6 +612,7 @@ function buildTrackPlaybackFields<T extends PlaylistPanelTrack>(params: {
 }
 
 function buildTrackRowMenu<T extends PlaylistPanelTrack>(params: {
+  download?: TrackDownloadAction;
   track: T;
   props: typeof PANEL_DEFAULTS & PlaylistTracksPanelProps<T>;
   canPlay: boolean;
@@ -652,8 +636,7 @@ function buildTrackRowMenu<T extends PlaylistPanelTrack>(params: {
       track={track}
       onViewInfo={props.onViewTrackInfo}
       onEditArtwork={props.onEditTrackArtwork}
-      onAddToLibrary={props.onAddTrackToLibrary}
-      isAddingToLibrary={props.libraryTrackSavingKeys?.has(String(track.id))}
+      download={params.download}
       canReSearch={params.canReSearch}
       canManualReSearch={params.canManualReSearch}
       searchAction={params.searchAction}
@@ -701,6 +684,7 @@ function resolveFlowStatusElement(
 }
 
 function buildPlaylistTrackRow<T extends PlaylistPanelTrack>(params: {
+  getDownload: ReturnType<typeof useTrackDownload>;
   track: T;
   props: typeof PANEL_DEFAULTS & PlaylistTracksPanelProps<T>;
   trackNumbers: Map<string, number>;
@@ -733,6 +717,9 @@ function buildPlaylistTrackRow<T extends PlaylistPanelTrack>(params: {
   const reason = params.reasonsVary ? track.reason : null;
   const flowStatus = resolveFlowStatusElement(props.showTrackStatus, isReSearching, track);
   const trackNumber = params.trackNumbers.get(track.id);
+  const download = shouldShowAddToLibrary(track, props.onAddTrackToLibrary)
+    ? params.getDownload(track, () => props.onAddTrackToLibrary?.(track))
+    : undefined;
 
   return {
     key: track.id,
@@ -765,7 +752,9 @@ function buildPlaylistTrackRow<T extends PlaylistPanelTrack>(params: {
     libraryTrackId:
       props.getTrackFavoriteId || isPlaylistPreview(track) ? null : track.libraryTrackId,
     favoriteId: props.getTrackFavoriteId?.(track),
+    downloadStatus: download?.status,
     renderMenu: buildTrackRowMenu({
+      download,
       track,
       props,
       canPlay,
@@ -1135,8 +1124,10 @@ export function PlaylistTracksPanel<T extends PlaylistPanelTrack>(
     });
   };
 
+  const getDownload = useTrackDownload();
   const rows = view.visibleTracks.map((track) =>
     buildPlaylistTrackRow({
+      getDownload,
       track,
       props,
       trackNumbers: view.trackNumbers,

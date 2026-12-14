@@ -1,3 +1,5 @@
+import { TrackDownloadDetail, TrackDownloadStatus } from "./TrackDownloadStatus";
+import type { DownloadStatus } from "../utils/activeDownloads";
 import { useTouchControls } from "../hooks/useMediaQuery";
 import { useTrackFavorites } from "../hooks/useTrackFavorites";
 import ArtworkImage from "./ArtworkImage";
@@ -130,6 +132,7 @@ export type TrackListRow = TrackPlayback & {
   timeMissing?: boolean;
   badge?: ReactNode;
   subtitle?: ReactNode;
+  downloadStatus?: DownloadStatus;
   detail?: ReactNode;
   reason?: ReactNode;
   addedBy?: string | null;
@@ -421,16 +424,16 @@ function TrackName({
 }
 
 function TrackSubtitle({ row }: { row: TrackListRow }) {
-  if (!row.subtitle && !row.previewOnly && !row.status) return null;
+  if (!row.subtitle && !row.previewOnly && !row.status && !row.downloadStatus) return null;
   return (
     <small>
       {row.previewOnly || row.status ? (
         <span className="native-library-track__mobile-status">
           {row.previewOnly ? <PreviewChip unavailable={!row.onPlay} /> : row.status?.label}
-          {row.subtitle ? " · " : null}
+          {row.subtitle || row.downloadStatus ? " · " : null}
         </span>
       ) : null}
-      {row.subtitle}
+      <TrackDownloadDetail status={row.downloadStatus}>{row.subtitle}</TrackDownloadDetail>
     </small>
   );
 }
@@ -620,6 +623,17 @@ function rowCover(row: TrackListRow, playLabel: string) {
   return { ...row.cover, onOpen: row.onPlay, playLabel };
 }
 
+function TrackArtist({ row }: { row: TrackListRow }) {
+  return row.downloadStatus ? (
+    <span className="native-library-track__artist track-download-artist">
+      <TrackLink link={row.artist} className="track-download-artist__name" />
+      <TrackDownloadStatus status={row.downloadStatus} separator={!!row.artist?.label} />
+    </span>
+  ) : (
+    <TrackLink link={row.artist} className="native-library-track__artist" />
+  );
+}
+
 function TrackRowCells({
   row,
   touchPlayback,
@@ -678,7 +692,7 @@ function TrackRowCells({
       {isCollection ? (
         <>
           <Cell>
-            <TrackLink link={row.artist} className="native-library-track__artist" />
+            <TrackArtist row={row} />
           </Cell>
           <Cell>
             <TrackLink link={row.album} className="native-library-track__album" />

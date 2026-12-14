@@ -131,7 +131,7 @@ export function useSearchSongRow(query: string) {
       ...playback(pick.queueTrack),
       libraryTrackId: pick.song.libraryTrackId,
       time: formatDuration(song.durationMs),
-      menu: songMenu(pick.song, pick.queueTrack),
+      ...songMenu(pick.song, pick.queueTrack),
     };
   };
 }
