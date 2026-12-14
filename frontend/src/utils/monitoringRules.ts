@@ -59,8 +59,9 @@ const joinWords = (words: string[]) =>
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
 function describeScope(rules: MonitoringRules) {
+  if (rules.catalog === "all")
+    return rules.newReleases ? "Existing and new releases" : "Existing releases";
   const catalog = {
-    all: "Everything",
     since: `Everything since ${rules.sinceYear}`,
     latest:
       rules.latestCount === 1 ? "The latest release" : `The latest ${rules.latestCount} releases`,

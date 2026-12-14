@@ -405,6 +405,30 @@
     "bytes": 83,
     "scans": []
   },
+  "library settings": {
+    "queries": {
+      "cold": 16,
+      "warm": 16
+    },
+    "bytes": 409,
+    "scans": []
+  },
+  "friend library settings": {
+    "queries": {
+      "cold": 5,
+      "warm": 5
+    },
+    "bytes": 172,
+    "scans": []
+  },
+  "playlist file settings": {
+    "queries": {
+      "cold": 1,
+      "warm": 1
+    },
+    "bytes": 44,
+    "scans": []
+  },
   "friends": {
     "queries": {
       "cold": 2,

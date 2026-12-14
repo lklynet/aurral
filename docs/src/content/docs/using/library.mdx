@@ -41,7 +41,9 @@ Every artist starts **Not monitored**. Choose **Monitored** to follow the artist
 - **Edition:** Choose **Standard** or **Expanded** (deluxe editions).
 - **Top tracks:** Automatically grab up to 50 of the artist's most popular songs not already covered by their albums.
 
-While editing rules, Aurral previews exactly what it will download and skip before you save. Admins can change the server-wide defaults in **Settings > Library > Default rules**. Monitored artists are checked daily for new releases.
+While editing rules, Aurral previews exactly what it will download and skip before you save. Aurral checks monitored artists daily for new releases.
+
+In **Settings > Library > Default rules**, admins can choose **New releases only** or **Existing and new releases**. Both choices keep your release types, editions and top tracks. Open **Advanced** to change those filters, set a starting year or limit the number of past releases. If artists already use the defaults, **Review changes** shows how many releases and tracks will download before you apply the rules. Artists with individual rules keep them.
 
 ### Albums and tracks
 
@@ -66,13 +68,13 @@ Got a bad recording or wrong version? Right-click the track and select **Re-sear
 ## Remove tracks, albums, and artists
 
 - **Delete a track:** Removes the file Aurral manages (and cleans up empty albums/artists).
-- **Delete an album or artist:** Open its menu and choose **Delete album** or **Delete artist**. Check **Delete files** if you also want the audio files, `.lrc` lyrics, and empty folders removed from disk. Deleting an album tells artist monitoring to skip it in the future (you can re-allow it anytime in **Settings > Library > Removed from monitoring**).
+- **Delete an album or artist:** Open its menu and choose **Delete album** or **Delete artist**. Check **Delete files** if you also want the audio files, `.lrc` lyrics, and empty folders removed from disk. Deleting an album tells artist monitoring to skip it in the future (you can re-allow it anytime in **Settings > Library > Excluded music**).
 - **Read-only files are always safe:** Aurral never deletes files outside its own Library folder.
 
 ## Where Aurral keeps files
 
 - **Permanent music:** `Artist/Album/07 - Title` (or `2-07 - Title` on multi-disc albums) inside your Library folder, tagged with MusicBrainz IDs and standard metadata.
-- **Temporary flow tracks:** Stored under `_flows/` and rotated out on each flow refresh. Favorite a flow track or choose **Add to library** to keep it permanently (you can turn off auto-keeping favorited flow tracks in **Settings > Library**).
+- **Temporary flow tracks:** Stored under `_flows/` and rotated out on each flow refresh. Favorite a flow track or choose **Add to library** to keep it permanently.
 
 ## Scanning and matching files
 
@@ -83,11 +85,11 @@ Aurral scans your folders once on setup and then watches for file changes automa
 
 ## Add music Aurral only reads
 
-Want Aurral to play a collection you organize yourself (like a Lidarr folder or hand-curated archive) without touching it? Add it under **Settings > Library > Read-only folders**.
+Want Aurral to play a collection you organize yourself (like a Lidarr folder or hand-curated archive) without touching it? Add it under **Settings > Library > Add read-only**.
 
 Aurral never renames, moves, tags, upgrades, or deletes files in read-only folders. Their music joins your Library, feeds Discover recommendations, and gets reused in playlists and flows in place. If you later monitor an artist or request missing tracks from a read-only album, the new downloads go into Aurral's Library folder while your read-only files stay put.
 
-Removing a read-only folder takes its music out of Aurral without deleting any files on disk.
+Open a read-only folder under **Folders** to see its full path. **Remove folder** takes the music out of Aurral and leaves files on disk. Tracks needed by playlists and flows may download again. If the folder is inside the Library folder, **Manage folder** hands those files over to Aurral instead.
 
 ## Bring your existing music
 
@@ -97,6 +99,8 @@ To hand an existing folder over to Aurral so it can organize, tag, and upgrade t
 - **Move:** Moves files into the Library folder and cleans up empty source folders.
 - **Fill in missing tags:** On by default — adds MusicBrainz IDs and any missing metadata without overwriting tags you already have.
 - **Monitor:** Choose **None**, **Tracks** (default, enables quality upgrades), or **Albums** (also downloads missing tracks on those albums). Importing never monitors artists automatically.
+
+Choose **Review import** to check the source, destination, file handling and monitoring choices. **Edit choices** takes you back. **Start import** keeps your originals. **Move and import** moves the files, including any in a read-only folder you selected.
 
 Aurral skips tracks already in your Library (and won't overwrite a better-quality copy) and shows a summary of anything skipped at the end.
 

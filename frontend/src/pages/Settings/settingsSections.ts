@@ -165,10 +165,16 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
       "share on your network LAN address phone Subsonic server data folder",
   },
   library: {
-    "Library folder": "downloads path media root",
-    "Playlist files": "M3U Navidrome Plex Jellyfin media server playlists owner",
-    "Read-only folders": "existing music never changes add a folder",
+    Folders: "music",
+    "Library folder": { item: "folder", keywords: "downloads path media root" },
+    "Playlist files": {
+      item: "playlist-files",
+      keywords: "M3U Navidrome Plex Jellyfin media server playlists owner",
+    },
+    "Read-only folders": { group: "Folders", keywords: "existing music never changes remove" },
+    "Add read-only folder": { item: "add-folder", keywords: "add a folder" },
     "Friend libraries": {
+      item: "friends",
       keywords: "friends share connect",
       when: (context) => context.friendLibraries,
     },
@@ -177,11 +183,11 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
     "Default rules": {
       item: "monitoring",
       keywords:
-        "monitor artists back catalogue discography new releases latest since year albums EPs singles live compilations soundtracks remixes demos DJ mixes mixtapes edition deluxe expanded top tracks popular",
+        "monitor artists back catalogue discography existing and new releases only advanced latest since year albums EPs singles live compilations soundtracks remixes demos DJ mixes mixtapes edition deluxe expanded top tracks popular",
     },
-    "Removed from monitoring": {
+    "Excluded music": {
       item: "excluded",
-      keywords: "excluded deleted albums tracks allow again exclusions",
+      keywords: "removed from monitoring excluded deleted albums tracks allow again exclusions",
     },
     "Import a folder": {
       item: "import",

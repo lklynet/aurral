@@ -212,6 +212,18 @@ export const scenarios: Scenario[] = [
   },
   { name: "listening history", requests: () => ["/api/users/me/listening-history"] },
   { name: "aurral.org account", requests: () => ["/api/hub-link"] },
+  {
+    name: "library settings",
+    requests: () => [
+      "/api/library/files",
+      "/api/library/files/read-only-folders",
+      "/api/library/monitoring/defaults",
+      "/api/library/monitoring/exclusions",
+      "/api/friend-libraries",
+    ],
+  },
+  { name: "friend library settings", requests: () => ["/api/friend-libraries"] },
+  { name: "playlist file settings", requests: () => ["/api/settings/playlist-files"] },
   { name: "friends", requests: () => ["/api/hub-link/friends"] },
   { name: "people on this server", requests: () => ["/api/people"] },
   { name: "person profile", requests: () => ["/api/people/mia"] },

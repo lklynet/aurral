@@ -366,7 +366,7 @@ export async function startPerfApp({ artists }: { artists: number }) {
       ) {
         throw new Error(`${path} returned ${response.status}: ${body.slice(0, 300)}`);
       }
-      return Buffer.byteLength(body);
+      return Buffer.byteLength(body.replaceAll(paths.baseDir, "/fixture"));
     }
 
     const insertActiveJob = db.prepare(
