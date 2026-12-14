@@ -119,6 +119,7 @@ export type AudioQueueValue = {
   isShuffleEnabled: boolean;
   setShuffleEnabled: (enabled: boolean) => void;
   repeatMode: RepeatMode;
+  smartRepeatReady: boolean;
   toggleRepeat: () => void;
   autoplayEnabled: boolean;
   setAutoplayEnabled: (enabled: boolean) => void;

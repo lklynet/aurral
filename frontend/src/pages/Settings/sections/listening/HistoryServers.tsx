@@ -171,7 +171,13 @@ function HistoryServerNotices({
   );
 }
 
-export function HistoryServerDetail({ provider }: { provider: LoginHistoryServer }) {
+export function HistoryServerDetail({
+  provider,
+  back,
+}: {
+  provider: LoginHistoryServer;
+  back: string;
+}) {
   const { user, hasPermission } = useAuth();
   const { showSuccess, showError } = useToast();
   const queryClient = useQueryClient();
@@ -251,7 +257,7 @@ export function HistoryServerDetail({ provider }: { provider: LoginHistoryServer
   );
 
   return (
-    <SettingsPage title={fields.label} back="Listening">
+    <SettingsPage title={fields.label} back={back}>
       <HistoryServerNotices
         isError={servers.isError}
         label={fields.label}

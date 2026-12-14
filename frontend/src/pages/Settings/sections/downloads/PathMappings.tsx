@@ -5,7 +5,7 @@ import TooltipButton from "../../../../components/TooltipButton";
 import { SettingsInput } from "../../components/SettingsField";
 import { Select } from "../../../../components/Select";
 import { useServerSettings, useSettingsForm } from "../../SettingsProviders";
-import { useSettingsRoute } from "../../../../navigation/settingsRoute";
+import { SettingsLink, useSettingsRoute } from "../../../../navigation/settingsRoute";
 import { SettingsActions, SettingsGroup, SettingsPage, SettingsRow } from "../../SettingsLayout";
 
 type ServerSettings = ReturnType<typeof useServerSettings>;
@@ -39,7 +39,7 @@ function coercePathMappings(value: ServerSettings["settings"]["pathMappings"]) {
   }));
 }
 
-const readPathMappings = (settings: ServerSettings["settings"]) =>
+export const readPathMappings = (settings: ServerSettings["settings"]) =>
   coercePathMappings(settings.pathMappings).filter((entry) => entry.remote || entry.local);
 
 const sourceLabel = (source: string) =>
@@ -52,63 +52,58 @@ export function resolveMappingItem(settings: ServerSettings["settings"], item: s
   return index >= 0 && index < readPathMappings(settings).length ? { index } : null;
 }
 
-export function PathMappingsTable() {
+export function PathMappingsPage() {
   const { settings, handleSaveSettings, saving } = useServerSettings();
   const route = useSettingsRoute();
   const mappings = readPathMappings(settings);
 
-  if (mappings.length === 0) return null;
-
   return (
-    <div className="settings-table-wrap">
-      <table className="settings-table">
-        <thead>
-          <tr>
-            <th scope="col">Applies to</th>
-            <th scope="col">Remote path</th>
-            <th scope="col">Local path</th>
-            <th scope="col" className="settings-table__actions">
-              <span className="sr-only">Actions</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {mappings.map((mapping, index) => (
-            <tr key={`${mapping.source}-${mapping.remote}-${index}`}>
-              <td>{sourceLabel(mapping.source)}</td>
-              <td>
+    <SettingsPage title="Remote path mappings" back="Downloads">
+      <SettingsGroup
+        title="Saved mappings"
+        note="Add a mapping when a source sees the same files at a different path than Aurral."
+        actions={
+          <SettingsLink to="downloads/mapping" className="btn btn-secondary btn-sm">
+            Add mapping
+          </SettingsLink>
+        }
+      >
+        {mappings.map((mapping, index) => (
+          <SettingsRow
+            key={`${mapping.source}-${mapping.remote}-${index}`}
+            label={sourceLabel(mapping.source)}
+            help={
+              <>
                 <code className="settings-code">{mapping.remote}</code>
-              </td>
-              <td>
+                {" → "}
                 <code className="settings-code">{mapping.local}</code>
-              </td>
-              <td className="settings-table__actions">
-                <TooltipButton
-                  label="Edit mapping"
-                  className="btn btn-ghost btn-icon btn-sm"
-                  onClick={() => route.open(`downloads/mapping-${index}`)}
-                >
-                  <Pencil aria-hidden="true" />
-                </TooltipButton>
-                <TooltipButton
-                  label="Delete mapping"
-                  className="btn btn-ghost btn-icon btn-sm"
-                  disabled={saving}
-                  onClick={() =>
-                    void handleSaveSettings({
-                      ...settings,
-                      pathMappings: mappings.filter((_entry, entryIndex) => entryIndex !== index),
-                    })
-                  }
-                >
-                  <Trash2 aria-hidden="true" />
-                </TooltipButton>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+              </>
+            }
+          >
+            <TooltipButton
+              label="Edit mapping"
+              className="btn btn-ghost btn-icon btn-sm"
+              onClick={() => route.open(`downloads/mapping-${index}`)}
+            >
+              <Pencil aria-hidden="true" />
+            </TooltipButton>
+            <TooltipButton
+              label="Delete mapping"
+              className="btn btn-ghost btn-icon btn-sm"
+              disabled={saving}
+              onClick={() =>
+                void handleSaveSettings({
+                  ...settings,
+                  pathMappings: mappings.filter((_entry, entryIndex) => entryIndex !== index),
+                })
+              }
+            >
+              <Trash2 aria-hidden="true" />
+            </TooltipButton>
+          </SettingsRow>
+        ))}
+      </SettingsGroup>
+    </SettingsPage>
   );
 }
 
@@ -147,7 +142,10 @@ export function PathMappingDetail({ index }: { index: number | null }) {
   };
 
   return (
-    <SettingsPage title={index === null ? "Add mapping" : "Edit mapping"} back="Downloads">
+    <SettingsPage
+      title={index === null ? "Add mapping" : "Edit mapping"}
+      back="Remote path mappings"
+    >
       <SettingsGroup>
         <form onSubmit={submit} inert={form.saving}>
           <SettingsRow label="Applies to" htmlFor="path-mapping-source">

@@ -16,12 +16,12 @@ The Docker image bundles `yt-dlp`, `ffmpeg`, and Node, and automatically keeps `
 3. Select **Test connection** to verify YouTube access.
 
 :::tip
-**Want instant single-track downloads?** By default, yt-dlp sits last in **Settings > Downloads > Download clients** so higher-quality sources run first. Drag yt-dlp to the top if you want single tracks, flows, and playlists to land quickly, then turn on [Automatic upgrades](/using/playlists/#track-upgrades) so Aurral silently upgrades them to FLAC or 320 kbps from your other sources later. Full album downloads never start on yt-dlp.
+**Want instant single-track downloads?** By default, yt-dlp sits last in **Settings > Downloads > Download sources** so higher-quality sources run first. Drag yt-dlp to the top if you want single tracks, flows, and playlists to land quickly, then turn on [Automatic upgrades](/using/playlists/#track-upgrades) so Aurral silently upgrades them to FLAC or 320 kbps from your other sources later. Full album downloads never start on yt-dlp.
 :::
 
 ## Good to know
 
-- **Quality:** Most YouTube audio is AAC 128, so keep **AAC 128** enabled in **Settings > Downloads > Quality** if you use yt-dlp. Aurral never uses yt-dlp for quality upgrades or whole-album downloads.
+- **Quality:** Most YouTube audio is AAC 128, so keep **AAC 128** enabled in **Settings > Downloads > Advanced quality** if you use yt-dlp. Aurral never uses yt-dlp for quality upgrades or whole-album downloads.
 - **Clean matching:** Aurral prefers official YouTube Music audio and artist "Topic" uploads, skips covers, live recordings, karaoke, and sped-up edits, and holds uncertain matches in **Activity** for review if no other source verifies.
 - **Rate limits:** If YouTube temporarily limits downloads, Aurral pauses yt-dlp for 15 minutes at a time (routing tracks to other sources if available) and resumes automatically.
 

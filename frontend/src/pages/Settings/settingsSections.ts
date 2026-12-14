@@ -124,16 +124,18 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
   },
   listening: {
     Playback: "volume leveling replaygain loudness",
-    Services: "scrobbling listening history recommendations",
-    "Discovery tastes": "safer balanced deeper reset more like this less like this",
-    Mode: { group: "Discovery tastes", keywords: "discovery" },
+    Recommendations: "discovery tastes reset more like this less like this",
+    "Bring your own history": {
+      item: "history",
+      keywords: "listening history services import plays",
+    },
+    Scrobbling: { item: "scrobbling", keywords: "send new plays services" },
     Blocklist: { item: "blocklist", keywords: "block unblock blocked artists genres hide" },
     ListenBrainz: { item: "listenbrainz", keywords: "scrobbling user token listening history" },
     Koito: { item: "koito", keywords: "scrobbling API key URL listening history" },
-    "Imported history": {
+    "Spotify or YouTube Music": {
       item: "spotify",
-      keywords:
-        "bring your own history spotify streaming history data export import zip google takeout youtube music",
+      keywords: "imported history streaming history data export import zip google takeout",
     },
     Navidrome: {
       item: "navidrome",
@@ -192,25 +194,29 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
     },
   },
   downloads: {
-    "Download clients": "add client priority order reorder drag sources",
-    "Remote path mappings": "download client path mapping remote local docker",
+    "Download sources": "download clients priority order reorder drag track album priority",
+    "Add source": { item: "add-client", keywords: "add client setup" },
+    "Remote path mappings": {
+      item: "mappings",
+      keywords: "download client path mapping remote paths local docker add mapping connections",
+    },
     slskd: { item: "slskd", keywords: "Soulseek download client" },
-    NZBGet: { item: "nzbget", keywords: "Usenet download client" },
-    SABnzbd: { item: "sabnzbd", keywords: "Usenet download client" },
+    NZBGet: { item: "nzbget", keywords: "Usenet download client completed download path category" },
+    SABnzbd: { item: "sabnzbd", keywords: "Usenet download client category" },
     Tidarr: { item: "tidarr", keywords: "Tidal download client" },
-    qBittorrent: { item: "qbittorrent", keywords: "torrent download client" },
+    qBittorrent: { item: "qbittorrent", keywords: "torrent download client category" },
     "yt-dlp": { item: "ytdlp", keywords: "YouTube download client staging cookies" },
     deemix: { item: "deemix", keywords: "Deezer download client bitrate" },
-    Indexers: "",
     Prowlarr: {
       item: "prowlarr",
-      keywords: "indexers indexer manager search usenet torrent priority",
+      keywords: "indexers indexer manager search usenet torrent routing priority connections",
     },
-    Quality: "lossless smaller files quality preference FLAC MP3 AAC",
+    Quality: "lossless smaller files preferred quality preference custom FLAC MP3 AAC",
+    "Automatic upgrades": { group: "Quality", keywords: "upgrade tracks" },
     "Advanced quality": {
       item: "quality",
       keywords:
-        "quality profile tiers FLAC MP3 AAC M4A 128 192 256 320 bitrate hi-res allowed formats rank cutoff automatic upgrades interval",
+        "quality profile tiers FLAC MP3 AAC M4A 128 192 256 320 bitrate hi-res allowed formats rank cutoff upgrade interval exclusions",
     },
   },
   connect: {

@@ -42,9 +42,11 @@ import TooltipButton from "../../components/TooltipButton";
 import StatePanel from "../../components/StatePanel";
 import Pagination from "../../components/Pagination";
 import { useClampPage, usePageParam } from "../../hooks/usePageParam.ts";
+import { pageSizeParams } from "../../utils/pagination.ts";
 import "./ArtistDetailsPage.css";
 
 const RELEASE_PAGE_SIZE = 24;
+const RELEASE_PAGE_SIZES = [24, 48, 96] as const;
 
 const sortOptions = [
   { value: "date", label: "Date", defaultDirection: "desc" },
@@ -423,8 +425,10 @@ function ReleaseListBody({
   loadingMoreAppearances,
   page,
   pageCount,
+  pageSize,
   hasMoreAppearances,
   onChangePage,
+  onChangePageSize,
 }: {
   archiveTab: boolean;
   archiveError: boolean;
@@ -446,8 +450,10 @@ function ReleaseListBody({
   loadingMoreAppearances: boolean;
   page: number;
   pageCount: number;
+  pageSize: number;
   hasMoreAppearances: boolean;
   onChangePage: (next: number) => void;
+  onChangePageSize: (size: number) => void;
 }) {
   if (archiveTab && archiveError) {
     return (
@@ -495,6 +501,16 @@ function ReleaseListBody({
           hasMore={hasMoreAppearances}
           label={`${isAppearsOn ? "Appearance" : "Release"} pages`}
           onChange={onChangePage}
+          numbered={
+            hasMoreAppearances || total > RELEASE_PAGE_SIZES[0]
+              ? {
+                  total: hasMoreAppearances ? null : total,
+                  pageSize,
+                  pageSizes: RELEASE_PAGE_SIZES,
+                  onPageSize: onChangePageSize,
+                }
+              : undefined
+          }
         />
       )}
     </>
@@ -510,6 +526,10 @@ function useReleaseListQueryParams(state: unknown) {
   const sortParam = searchParams.get("sort");
   const sortOption = sortOptions.find((option) => option.value === sortParam) ?? sortOptions[0];
   const sortKey: SortKey = sortOption.value;
+  const requestedSize = Number(searchParams.get("size"));
+  const pageSize = (RELEASE_PAGE_SIZES as readonly number[]).includes(requestedSize)
+    ? requestedSize
+    : RELEASE_PAGE_SIZE;
   const directionParam = searchParams.get("dir");
   const sortDirection: SortDirection =
     directionParam === "asc" || directionParam === "desc"
@@ -536,6 +556,7 @@ function useReleaseListQueryParams(state: unknown) {
     searchTerm,
     sortKey,
     sortDirection,
+    pageSize,
     updateFilters,
   };
 }
@@ -546,6 +567,7 @@ function useArtistArchiveTabQuery({
   loadingReleases,
   searchTerm,
   pageIndex,
+  pageSize,
   sortKey,
   sortDirection,
 }: {
@@ -554,6 +576,7 @@ function useArtistArchiveTabQuery({
   loadingReleases: boolean;
   searchTerm: string;
   pageIndex: number;
+  pageSize: number;
   sortKey: SortKey;
   sortDirection: SortDirection;
 }) {
@@ -564,6 +587,7 @@ function useArtistArchiveTabQuery({
     ...artistArchiveQueryOptions(artistId ?? "", {
       q: debouncedArchiveSearch,
       page: pageIndex,
+      size: pageSize,
       sort: sortKey,
       dir: sortDirection,
     }),
@@ -645,6 +669,7 @@ function useAppearancesPagination({
   archiveLoaded,
   filteredCount,
   pageIndex,
+  pageSize,
   pageCount,
   releaseGroupCount,
   setPageIndex,
@@ -658,6 +683,7 @@ function useAppearancesPagination({
   archiveLoaded: boolean;
   filteredCount: number;
   pageIndex: number;
+  pageSize: number;
   pageCount: number;
   releaseGroupCount: number;
   setPageIndex: (page: number) => void;
@@ -669,7 +695,7 @@ function useAppearancesPagination({
   const needsMoreAppearances = [
     hasMoreAppearances,
     !appearsOn.isFetchNextPageError,
-    filteredCount < pageIndex * RELEASE_PAGE_SIZE,
+    filteredCount < pageIndex * pageSize,
   ].every(Boolean);
   const clampReady = [
     listSettled,
@@ -705,9 +731,9 @@ function useAppearancesPagination({
   ]);
 
   const changePage = async (next: number) => {
-    if (hasMoreAppearances && filteredCount < next * RELEASE_PAGE_SIZE) {
+    if (hasMoreAppearances && filteredCount < next * pageSize) {
       const loaded = await fetchMoreAppearances();
-      if (!loaded || filteredCount < pageIndex * RELEASE_PAGE_SIZE) return;
+      if (!loaded || filteredCount < pageIndex * pageSize) return;
     }
     setPageIndex(next);
   };
@@ -730,11 +756,13 @@ function resolveReleasePageMetrics({
   archiveData,
   filteredReleaseGroups,
   pageIndex,
+  pageSize,
 }: {
   archiveTab: boolean;
   archiveData: { total: number; pageCount: number; items: LibraryReleaseGroup[] } | undefined;
   filteredReleaseGroups: LibraryReleaseGroup[];
   pageIndex: number;
+  pageSize: number;
 }) {
   if (archiveTab) {
     return {
@@ -746,10 +774,10 @@ function resolveReleasePageMetrics({
   const total = filteredReleaseGroups.length;
   return {
     total,
-    pageCount: Math.ceil(total / RELEASE_PAGE_SIZE),
+    pageCount: Math.ceil(total / pageSize),
     renderedReleaseGroups: filteredReleaseGroups.slice(
-      (pageIndex - 1) * RELEASE_PAGE_SIZE,
-      pageIndex * RELEASE_PAGE_SIZE,
+      (pageIndex - 1) * pageSize,
+      pageIndex * pageSize,
     ),
   };
 }
@@ -768,6 +796,7 @@ function useReleaseListData({
   sortKey,
   sortDirection,
   pageIndex,
+  pageSize,
   setPageIndex,
 }: {
   isAppearsOn: boolean;
@@ -783,6 +812,7 @@ function useReleaseListData({
   sortKey: SortKey;
   sortDirection: SortDirection;
   pageIndex: number;
+  pageSize: number;
   setPageIndex: (page: number) => void;
 }) {
   const hasArchive = artist?.hasArchive;
@@ -800,6 +830,7 @@ function useReleaseListData({
     loadingReleases,
     searchTerm,
     pageIndex,
+    pageSize,
     sortKey,
     sortDirection,
   });
@@ -843,6 +874,7 @@ function useReleaseListData({
     archiveData,
     filteredReleaseGroups,
     pageIndex,
+    pageSize,
   });
   const pagination = useAppearancesPagination({
     isAppearsOn,
@@ -854,6 +886,7 @@ function useReleaseListData({
     archiveLoaded: Boolean(archiveData),
     filteredCount: filteredReleaseGroups.length,
     pageIndex,
+    pageSize,
     pageCount,
     releaseGroupCount: releaseGroups.length,
     setPageIndex,
@@ -899,8 +932,15 @@ function ArtistReleaseListPage(rawProps: { mode?: string }) {
   const { showSuccess, showError, showInfo } = useToast();
   const { isAlbumDownloading } = useActiveDownloads();
   const { hasPermission } = useAuth();
-  const { requestedTab, otherReleasesParam, searchTerm, sortKey, sortDirection, updateFilters } =
-    useReleaseListQueryParams(state);
+  const {
+    requestedTab,
+    otherReleasesParam,
+    searchTerm,
+    sortKey,
+    sortDirection,
+    pageSize,
+    updateFilters,
+  } = useReleaseListQueryParams(state);
   const [viewMode, setViewMode] = useState(() => readReleaseListViewMode());
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [pageIndex, setPageIndex] = usePageParam();
@@ -933,6 +973,7 @@ function ArtistReleaseListPage(rawProps: { mode?: string }) {
     sortKey,
     sortDirection,
     pageIndex,
+    pageSize,
     setPageIndex,
   });
 
@@ -949,6 +990,20 @@ function ArtistReleaseListPage(rawProps: { mode?: string }) {
   const handleViewModeChange = (next: ReleaseListViewMode) => {
     setViewMode(next);
     writeReleaseListViewMode(next);
+  };
+
+  const currentPage = resolveReleaseListPage(
+    listData.archiveTab,
+    listData.archiveData?.page,
+    pageIndex,
+  );
+
+  const handlePageSizeChange = (size: number) => {
+    const { size: nextSize, page } = pageSizeParams(currentPage, pageSize, size, RELEASE_PAGE_SIZE);
+    updateFilters({
+      size: nextSize ? String(nextSize) : null,
+      page: page ? String(page) : null,
+    });
   };
 
   const handleSortOptionClick = (option: (typeof sortOptions)[number]) => {
@@ -971,11 +1026,6 @@ function ArtistReleaseListPage(rawProps: { mode?: string }) {
   }
 
   const { noun, searchLabel } = releaseListCopy(isAppearsOn);
-  const currentPage = resolveReleaseListPage(
-    listData.archiveTab,
-    listData.archiveData?.page,
-    pageIndex,
-  );
   const awaitingReleases = listData.loadingList && listData.renderedReleaseGroups.length === 0;
 
   return (
@@ -1043,8 +1093,10 @@ function ArtistReleaseListPage(rawProps: { mode?: string }) {
         loadingMoreAppearances={listData.loadingMoreAppearances}
         page={currentPage}
         pageCount={listData.pageCount}
+        pageSize={pageSize}
         hasMoreAppearances={listData.hasMoreAppearances}
         onChangePage={(next) => void listData.changePage(next)}
+        onChangePageSize={handlePageSizeChange}
       />
     </div>
   );

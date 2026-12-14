@@ -617,7 +617,9 @@ test("exploring related artists excludes the Library, blocked artists and hidden
   const viewer = userOps.createUser("explorer", "hash");
   assert.ok(viewer);
   discovery.addDiscoveryFeedback(viewer.id, { artistId: BLOCKED.mbid, action: "block_artist" });
-  const next = () => requestDiscoveryApi(viewer.id, "/explore?seeds=" + LIKED.mbid);
+  const next = (query = "") =>
+    requestDiscoveryApi(viewer.id, "/explore?seeds=" + LIKED.mbid + query);
+  assert.equal((await next("&position=-1")).status, 400);
   const page = await next();
   assert.equal(page.status, 200);
   assert.deepEqual(page.body.recommendations.map((a) => a.id).sort(), [
@@ -631,7 +633,7 @@ test("exploring related artists excludes the Library, blocked artists and hidden
   });
   try {
     assert.deepEqual(
-      (await next()).body.recommendations.map((a) => a.id),
+      (await next("&position=42")).body.recommendations.map((a) => a.id),
       [LIBRARY_NAMESAKE.mbid],
     );
     assert.equal(discovery.isArtistBlockedForUser(viewer.id, { id: FROM_LIKED.mbid }), false);

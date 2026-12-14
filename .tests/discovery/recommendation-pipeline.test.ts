@@ -252,3 +252,30 @@ test("unknown discovery modes and seed sources that name object properties use t
     ).weight;
   assert.equal(seedWeight("constructor"), seedWeight("unknown-source"));
 });
+
+test("Discover widens the mix by feed position and returns to close matches between discoveries", () => {
+  const picks = [
+    { name: "Close", scoreSimilarity: 98, scoreNovelty: 4 },
+    { name: "Adjacent", scoreSimilarity: 87, scoreNovelty: 18 },
+    { name: "Unexpected", scoreSimilarity: 78, scoreNovelty: 26 },
+  ];
+  const firstAt = (position: number) =>
+    serveRecommendations(picks, { feedPosition: position })[0]?.name;
+
+  assert.equal(firstAt(0), "Close");
+  assert.equal(firstAt(10), "Adjacent");
+  assert.equal(firstAt(36), "Unexpected");
+  assert.equal(firstAt(41), "Close");
+  assert.equal(firstAt(42), "Unexpected");
+  assert.equal(firstAt(500), "Unexpected");
+
+  const pool = Array.from({ length: 45 }, (_, i) =>
+    picks.map((pick) => ({ ...pick, name: pick.name + i })),
+  ).flat();
+  const feed = serveRecommendations(pool, { feedPosition: 0 });
+  assert.equal(new Set(feed.map((artist) => artist.name)).size, pool.length);
+  assert.match(requireFixture(feed[0]).name, /^Close/);
+  assert.match(requireFixture(feed[10]).name, /^Adjacent/);
+  assert.match(requireFixture(feed[36]).name, /^Unexpected/);
+  assert.match(requireFixture(feed[41]).name, /^Close/);
+});

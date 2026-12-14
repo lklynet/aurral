@@ -7167,6 +7167,16 @@ button.native-library-genre-row:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+.native-library-pagination__group {
+  display: inline-flex;
+  align-items: center;
+  gap: inherit;
+}
+
+.native-library-pagination--numbered {
+  row-gap: 0.25rem;
+}
+
 .native-library-pagination__size {
   display: inline-flex;
   align-items: center;
@@ -9962,6 +9972,17 @@ button.playlist-detail__cover {
 .now-playing__control--toggle.is-active svg {
   color: var(--aurral-info);
   stroke-width: 2;
+}
+
+.repeat-shine {
+  transform: translateX(-12px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .repeat-shine.is-ready {
+    transform: translateX(24px);
+    transition: transform calc(2 * var(--aurral-duration-slower)) var(--aurral-ease-in-out);
+  }
 }
 
 .global-player__progress-wrap {

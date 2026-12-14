@@ -1,3 +1,5 @@
+import { RepeatIcon, repeatLabels } from "./RepeatIcon.tsx";
+import type { RepeatMode } from "../utils/audioQueue.ts";
 import { favoriteActionLabel } from "./FavoriteButton";
 import {
   useCallback,
@@ -33,8 +35,6 @@ import {
   Play,
   Plus,
   Radio,
-  Repeat,
-  Repeat1,
   Share,
   Shuffle,
   SkipBack,
@@ -205,12 +205,6 @@ function PlayerVolumeControl() {
     </>
   );
 }
-
-const REPEAT_LABELS = {
-  one: "Repeat one track",
-  all: "Repeat all tracks",
-  off: "Enable repeat",
-} as const;
 
 type QueueTrack = NonNullable<ReturnType<typeof useAudioQueue>["currentTrack"]>;
 type PlayerFavoriteState = ReturnType<typeof usePlayerFavorite>;
@@ -687,7 +681,7 @@ function NowPlayingSheetControls({
   isStarting: boolean;
   isLoading: boolean;
   isShuffleEnabled: boolean;
-  repeatMode: "off" | "one" | "all";
+  repeatMode: RepeatMode;
   onToggleShuffle: () => void;
   onPlayPrevious: () => void;
   onTogglePlayPause: () => void;
@@ -737,9 +731,9 @@ function NowPlayingSheetControls({
         className={`now-playing__control now-playing__control--toggle${repeatMode !== "off" ? " is-active" : ""}`}
         onClick={onToggleRepeat}
         aria-pressed={repeatMode !== "off"}
-        aria-label={REPEAT_LABELS[repeatMode]}
+        aria-label={repeatLabels[repeatMode]}
       >
-        {repeatMode === "one" ? <Repeat1 aria-hidden="true" /> : <Repeat aria-hidden="true" />}
+        <RepeatIcon mode={repeatMode} />
       </button>
     </div>
   );
@@ -927,7 +921,7 @@ function NowPlayingSheet({
   isStarting: boolean;
   isLoading: boolean;
   isShuffleEnabled: boolean;
-  repeatMode: "off" | "one" | "all";
+  repeatMode: RepeatMode;
   canStartRadio: boolean;
   playerMenuItems: LibraryMenuItem[];
   artworkNode: ReactNode;
@@ -1235,7 +1229,7 @@ function DesktopPlayerControls({
 }: {
   isPreview: boolean;
   isShuffleEnabled: boolean;
-  repeatMode: "off" | "one" | "all";
+  repeatMode: RepeatMode;
   favorite: PlayerFavoriteState;
   downloadAction: DownloadAction | null;
   onStop: () => void;
@@ -1264,15 +1258,11 @@ function DesktopPlayerControls({
       <DesktopTransport />
       <TooltipButton
         tooltipPlacement="top"
-        label={REPEAT_LABELS[repeatMode]}
+        label={repeatLabels[repeatMode]}
         onClick={onToggleRepeat}
         className={`btn btn-secondary btn-sm btn-icon global-player__control global-player__repeat${repeatMode !== "off" ? " is-active" : ""}`}
       >
-        {repeatMode === "one" ? (
-          <Repeat1 className="artist-icon-sm" />
-        ) : (
-          <Repeat className="artist-icon-sm" />
-        )}
+        <RepeatIcon mode={repeatMode} className="artist-icon-sm" />
       </TooltipButton>
       <span className="global-player__save-slot">
         <DesktopPlayerSaveOrFavorite
@@ -1310,7 +1300,7 @@ function DesktopPlayerBar({
   albumLink: string;
   playbackError: string | null;
   isShuffleEnabled: boolean;
-  repeatMode: "off" | "one" | "all";
+  repeatMode: RepeatMode;
   favorite: PlayerFavoriteState;
   downloadAction: DownloadAction | null;
   playerMenuItems: LibraryMenuItem[];
