@@ -253,13 +253,14 @@ export async function getCatalogPlaylist(userId: number, id: string) {
   const summary = await resolveEdition(userId, id, tags);
   if (!summary) return null;
   let tracks: CatalogTrack[];
-  if ("tracks" in summary) tracks = summary.tracks;
-  else if ("seed" in summary) {
+  if ("version" in summary) {
+    tracks = (await visibleEditionTracks(userId, tags, summary)).map(toCatalogTrack);
+  } else if ("tracks" in summary) {
+    tracks = summary.tracks;
+  } else {
     const pool = await getPlaylistPool(summary.key);
     if (!pool) return null;
     tracks = drawRelated(pool, summary.seed, playlistTaste(userId), Math.floor(Date.now() / WEEK));
-  } else {
-    tracks = (await visibleEditionTracks(userId, tags, summary)).map(toCatalogTrack);
   }
   return tracks.length
     ? { id, name: summary.name, description: null, cover: catalogCover(summary), tracks }

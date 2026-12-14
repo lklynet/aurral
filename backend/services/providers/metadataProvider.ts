@@ -64,7 +64,7 @@ import {
   musicbrainzGet,
   releaseGroupSchema,
 } from "../apiClients/musicbrainzHttp.ts";
-import { readMany, readOne } from "../integrationData.ts";
+import { readMany, readOne, type LooseIntegrationSchema } from "../integrationData.ts";
 import { albumSearchTexts, parseSearchQuery, rankByMatch } from "../../../lib/searchText.ts";
 import { runSharedInflight, type InflightRequests } from "../sharedInflight.ts";
 import { logger, safeLogDiagnostic } from "../logger.ts";
@@ -612,7 +612,7 @@ async function runMetadataFetchWithRetries<Schema extends v.GenericSchema>({
   fallbackValue,
   cacheNotFound,
 }: {
-  schema: Schema;
+  schema: LooseIntegrationSchema<Schema>;
   baseUrl: string;
   cacheKey: string;
   path: string;
@@ -662,7 +662,7 @@ async function runMetadataFetchWithRetries<Schema extends v.GenericSchema>({
 }
 
 function refreshMetadata<Schema extends v.GenericSchema>(
-  schema: Schema,
+  schema: LooseIntegrationSchema<Schema>,
   cacheKey: string,
   path: string,
   params: MetadataParams,
@@ -703,7 +703,7 @@ function refreshMetadata<Schema extends v.GenericSchema>(
 }
 
 async function request<Schema extends v.GenericSchema>(
-  schema: Schema,
+  schema: LooseIntegrationSchema<Schema>,
   path: string,
   params: MetadataParams = {},
   options: MetadataRequestOptions & { cacheNotFound?: boolean } = {},
@@ -1308,16 +1308,18 @@ export async function getLabelByMbid(
   }
 }
 
-const poolStatsSchema = v.object({
+const poolStatsSchema = v.looseObject({
   version: v.number(),
-  artists: v.object({
+  artists: v.looseObject({
     total: v.number(),
     medianListeners: v.number(),
-    percentiles: v.array(v.object({ p: v.number(), listeners: v.number() })),
-    buckets: v.array(v.object({ min: v.number(), max: v.nullable(v.number()), share: v.number() })),
+    percentiles: v.array(v.looseObject({ p: v.number(), listeners: v.number() })),
+    buckets: v.array(
+      v.looseObject({ min: v.number(), max: v.nullable(v.number()), share: v.number() }),
+    ),
   }),
-  genres: v.array(v.object({ key: v.string(), name: v.string(), share: v.number() })),
-  decades: v.array(v.object({ decade: v.number(), share: v.number() })),
+  genres: v.array(v.looseObject({ key: v.string(), name: v.string(), share: v.number() })),
+  decades: v.array(v.looseObject({ decade: v.number(), share: v.number() })),
 });
 
 export async function getPoolStats({ signal }: MetadataRequestOptions = {}) {
