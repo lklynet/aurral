@@ -13,6 +13,6 @@ parentPort?.on("message", async (file: { path: string; slow: boolean } | null) =
     parentPort?.close();
     return;
   }
-  const reply = await analyze(file.path, file.slow, controller.signal).catch(() => null);
+  const reply = await analyze(file.path, controller.signal, file.slow).catch(() => null);
   if (!controller.signal.aborted) parentPort?.postMessage(reply ?? { result: null, cpuMs: null });
 });

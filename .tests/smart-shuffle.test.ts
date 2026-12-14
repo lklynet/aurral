@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { afterAll, test, vi } from "vite-plus/test";
 import { cleanupIsolatedState, setupIsolatedBackend } from "./helpers/backendTestHarness.ts";
 import { setPlaybackActive } from "../backend/services/playbackActivity.ts";
+import { createShuffleAnalyzer } from "../backend/services/smartShuffle/analysis.ts";
+import { autocorrelate } from "../backend/services/smartShuffle/fft.ts";
 import { packBeats, readBeats, matchSongs } from "../backend/services/smartShuffle/fingerprint.ts";
 
 const [
@@ -41,6 +43,16 @@ test("pace decoder and analysis CPU together, including time already spent waiti
   assert.equal(analysisDelay(0.25, 4000, 800, null), 15_200);
 });
 
+test("FFT tempo scores match direct correlation for each beat interval", () => {
+  const signal = Float64Array.from({ length: 257 }, (_, i) => Math.cos(i / 7) + Math.sin(i / 5));
+  const scores = autocorrelate(signal, signal.length, 50);
+  for (let lag = 0; lag <= 50; lag++) {
+    const overlap = signal.subarray(lag);
+    const sum = overlap.reduce((total, value, i) => total + value * (signal[i] ?? 0), 0);
+    assert.ok(Math.abs((scores[lag] ?? NaN) - sum / overlap.length) < 1e-10);
+  }
+});
+
 test("random sampling wraps around without repeating sparse matches", () => {
   const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
   try {
@@ -75,6 +87,24 @@ test("a match requires four similar beats at a compatible tempo", () => {
   assert.ok(matchSongs(original, song(0.501)).length);
   assert.deepEqual(matchSongs(original, song(0.53)), []);
   assert.deepEqual(matchSongs(original, song(0.5, 11)), []);
+
+  let time = 0;
+  const drifted = packBeats(
+    Array.from({ length: 30 }, (_, i) => {
+      const t = time;
+      time += i < 14 ? 0.56 : 0.5;
+      return {
+        time: t,
+        level: -6,
+        band: Array<number>(13).fill(-12),
+        tone: Array.from({ length: 12 }, (_, k) => Number(k === 1)),
+        pulse: [1, 0, 0, 0.25],
+        contour: [-6, -10, -8, -9],
+      };
+    }),
+  );
+  assert.ok(drifted);
+  assert.ok(matchSongs(original, readBeats(drifted.data)).length > 0);
 });
 
 test("drop dead ends recursively, including immediate returns and short passages", () => {
@@ -208,4 +238,26 @@ test("local audio creates a playable station, reuses analyses and invalidates ch
   assert.equal(shuffleStation().remaining, 1);
   assert.deepEqual(progress(), { completed: 2, total: 3, paused: false });
   assert.equal(shuffleStation().links.length, 0);
+
+  const analyzer = createShuffleAnalyzer();
+  const trackA = join(state.baseDir, "A.flac");
+  const silent = join(state.baseDir, "silent.flac");
+  execFileSync(
+    "ffmpeg",
+    ["-v", "error", "-f", "f32le", "-ar", "8000", "-ac", "1", "-i", "pipe:0", silent],
+    { input: Buffer.from(new Float32Array(8000 * 4).buffer) },
+  );
+  const first = await analyzer(trackA, new AbortController().signal);
+  assert.ok(first?.result);
+  assert.equal(
+    await analyzer(join(state.baseDir, "missing.flac"), new AbortController().signal),
+    null,
+  );
+  assert.equal((await analyzer(silent, new AbortController().signal))?.result, null);
+  const start = performance.now();
+  const second = await analyzer(trackA, new AbortController().signal, true);
+  assert.ok(performance.now() - start >= 600, "pace the 44-second track at 64× on small servers");
+  assert.ok(second?.result);
+  assert.equal(second.result.bpm, first.result.bpm);
+  assert.equal(Buffer.compare(second.result.data, first.result.data), 0);
 });

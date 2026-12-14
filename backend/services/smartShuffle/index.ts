@@ -12,7 +12,7 @@ const hasPending = db.prepare("SELECT 1 FROM shuffle_songs WHERE bpm IS NULL LIM
 
 export function scheduleShuffleIndex(delayMs = 60_000) {
   if (audioAnalysisEnabled && hasPending.get()) {
-    smartShuffleQueue.enqueue({ batch: 4 }, { dedupeKey: "analyze", delayMs, priority: -10 });
+    smartShuffleQueue.enqueue({ batch: 32 }, { dedupeKey: "analyze", delayMs, priority: -10 });
   }
 }
 
