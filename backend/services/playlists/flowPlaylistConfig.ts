@@ -647,11 +647,11 @@ function rowToTrack(row: PlaylistTracksRow): PlaylistTrack & { membershipId: str
   };
 }
 
-function rowToStaticPlaylist(
-  row: PlaylistsRow,
-  memberUserIds: number[],
-  tracks: (PlaylistTrack & { membershipId: string })[],
-): StaticPlaylist {
+function playlistDetails(row: PlaylistWithMembersRow) {
+  const parsedMembers = parseJson(row.members_json);
+  const memberUserIds = Array.isArray(parsedMembers)
+    ? parsedMembers.filter((id): id is number => typeof id === "number" && Number.isSafeInteger(id))
+    : [];
   const rawImportSource = parseJson(row.import_source_json);
   const importSource = isRecord(rawImportSource) ? normalizeImportSource(rawImportSource) : null;
   return {
@@ -669,6 +669,15 @@ function rowToStaticPlaylist(
     importedAt: row.imported_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+}
+
+function rowToStaticPlaylist(
+  row: PlaylistWithMembersRow,
+  tracks: (PlaylistTrack & { membershipId: string })[],
+): StaticPlaylist {
+  return {
+    ...playlistDetails(row),
     tracks,
     trackCount: tracks.length,
   };
@@ -1207,15 +1216,9 @@ export const flowPlaylistConfig = {
       if (list) list.push(mapped);
       else tracksByPlaylist.set(track.playlist_id, [mapped]);
     }
-    cachedStaticPlaylists = rows.map((row) => {
-      const parsedMembers = parseJson(row.members_json);
-      const members = Array.isArray(parsedMembers)
-        ? parsedMembers.filter(
-            (id): id is number => typeof id === "number" && Number.isSafeInteger(id),
-          )
-        : [];
-      return rowToStaticPlaylist(row, members, tracksByPlaylist.get(row.id || "") ?? []);
-    });
+    cachedStaticPlaylists = rows.map((row) =>
+      rowToStaticPlaylist(row, tracksByPlaylist.get(row.id || "") ?? []),
+    );
     return cachedStaticPlaylists;
   },
 
@@ -1265,6 +1268,11 @@ export const flowPlaylistConfig = {
     );
   },
 
+  getStaticPlaylistDetails(playlistId: string) {
+    const row = selectPlaylistByIdStmt.get(playlistId);
+    return row ? playlistDetails(row) : null;
+  },
+
   getStaticPlaylist(playlistId: string) {
     const id = String(playlistId || "").trim();
     if (!id) return null;
@@ -1273,14 +1281,8 @@ export const flowPlaylistConfig = {
     }
     const row = selectPlaylistByIdStmt.get(id);
     if (!row) return null;
-    const parsedMembers = parseJson(row.members_json);
-    const members = Array.isArray(parsedMembers)
-      ? parsedMembers.filter(
-          (userId): userId is number => typeof userId === "number" && Number.isSafeInteger(userId),
-        )
-      : [];
     const tracks = selectTracksByPlaylistStmt.all(id).map(rowToTrack);
-    return rowToStaticPlaylist(row, members, tracks);
+    return rowToStaticPlaylist(row, tracks);
   },
 
   getStaticPlaylistForUser(user: AccessUser, playlistId: string) {
