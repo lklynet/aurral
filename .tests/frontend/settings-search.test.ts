@@ -113,6 +113,16 @@ test("visible labels and import sources lead to their actual settings", () => {
     mode: "listening",
     gain: "listening",
     "discord rich presence": "desktop",
+    "download clients": "downloads",
+    "add source": "downloads/add-client",
+    "remote path mappings": "downloads/mappings",
+    "remote paths": "downloads/mappings",
+    "advanced quality": "downloads/quality",
+    indexers: "downloads/prowlarr",
+    "upgrade interval": "downloads/quality",
+    "automatic upgrades": "downloads",
+    "album priority": "downloads",
+    "completed download path": "downloads/nzbget",
   };
   for (const [term, path] of Object.entries(targets)) {
     assert.equal(paths(term, everything)[0], path, term);
