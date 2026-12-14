@@ -12,6 +12,15 @@ import {
 } from "../../lib/playerConnect.ts";
 
 const shortString = (max: number) => v.pipe(v.string(), v.maxLength(max));
+const displayText = (limit: number) =>
+  v.pipe(
+    v.string(),
+    v.transform((text) => {
+      if (text.length <= limit) return text;
+      const end = text.charCodeAt(limit - 1);
+      return text.slice(0, end >= 0xd800 && end <= 0xdbff ? limit - 1 : limit);
+    }),
+  );
 const nonEmptyShort = (max: number) =>
   v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(max));
 const nullableString = (max: number) => v.nullable(shortString(max));
@@ -23,7 +32,7 @@ const deviceKindSchema = v.picklist(["desktop", "mobile", "web"]);
 const queueSourceSchema = v.object({
   type: shortString(64),
   id: idValue,
-  label: v.optional(shortString(200)),
+  label: v.optional(displayText(200)),
   href: v.optional(shortString(500)),
   seed: v.optional(v.record(v.string(), v.unknown())),
   libraryQueue: v.optional(v.record(v.string(), v.unknown())),
@@ -32,9 +41,9 @@ const queueSourceSchema = v.object({
 const trackSchema = v.object({
   entryId: shortString(128),
   id: shortString(128),
-  title: shortString(300),
-  artist: shortString(300),
-  album: shortString(300),
+  title: displayText(300),
+  artist: displayText(300),
+  album: displayText(300),
   src: shortString(1000),
   artwork: nullableString(1000),
   artworkSource: v.optional(nullableString(64)),
@@ -159,13 +168,13 @@ const commandSchema = v.variant("type", [
   v.object({
     type: v.literal("start_radio"),
     seed: v.record(v.string(), v.unknown()),
-    label: shortString(200),
+    label: displayText(200),
     first: v.optional(v.nullable(trackSchema)),
   }),
   v.object({
     type: v.literal("start_library_queue"),
     spec: v.record(v.string(), v.unknown()),
-    label: shortString(200),
+    label: displayText(200),
     shuffle: v.optional(v.boolean()),
     first: v.optional(v.nullable(trackSchema)),
     initialTracks: v.optional(trackListSchema),

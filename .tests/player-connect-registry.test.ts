@@ -220,6 +220,68 @@ test("attach relays state only to attached peers and disconnect fails pending co
   assert.equal(detachToPhone.payload.reason, "offline");
 });
 
+test("a long album or track label cannot block a playback transfer", () => {
+  const { registry, sent } = setupRegistry();
+  for (const id of ["desktop", "phone"]) {
+    registry.handleMessage(id, 1, {
+      type: "player_hello",
+      version: PLAYER_CONNECT_VERSION,
+      writerId: id,
+      name: id,
+      kind: "web",
+      canSetVolume: true,
+      outputLabel: null,
+    });
+  }
+  const album = "a".repeat(444);
+  const source = { type: "album", id: 1, label: album };
+  const track = {
+    entryId: "e1",
+    id: "t1",
+    title: "t".repeat(299) + "🎵",
+    artist: "b".repeat(301),
+    album,
+    src: "/api/library/stream/1/1",
+    artwork: null,
+    queueSource: source,
+  };
+  const snapshot = {
+    queue: [track],
+    playbackOrder: [0],
+    currentIndex: 0,
+    position: 42,
+    isShuffleEnabled: false,
+    repeatMode: "off",
+    source,
+    autoplay: true,
+  };
+  const accepted = registry.handleMessage("desktop", 1, {
+    type: "player_command",
+    requestId: "move",
+    targetClientId: "phone",
+    command: { type: "transfer_in", snapshot },
+  });
+  assert.equal(accepted, true);
+  const delivery = sent.at(-1);
+  assert.equal(delivery?.clientId, "phone");
+  const payload = delivery?.payload;
+  assert.ok(payload?.type === "player_command" && payload.command.type === "transfer_in");
+  const label = "a".repeat(200);
+  assert.deepEqual(payload.command.snapshot, {
+    ...snapshot,
+    source: { ...source, label },
+    queue: [
+      {
+        ...track,
+        title: "t".repeat(299),
+        artist: "b".repeat(300),
+        album: "a".repeat(300),
+        queueSource: { ...source, label },
+      },
+    ],
+  });
+});
+
 test("command rate limit rejects burst floods cleanly", () => {
   const { registry, sent } = setupRegistry();
 
