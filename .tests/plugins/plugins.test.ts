@@ -242,48 +242,6 @@ test("an action can ask for text, and the plugin can suggest values while it's t
   assert.equal(unasked.status, 404);
 });
 
-test("a tags setting can ask its plugin for suggestions, before the plugin is on", async () => {
-  await install(
-    "moods",
-    {
-      settings: [
-        { key: "moods", label: "Moods", type: "tags", suggest: true },
-        { key: "genres", label: "Genres", type: "tags", suggest: "genres" },
-        { key: "plain", label: "Plain", type: "tags" },
-      ],
-    },
-    `export default { settingSuggestions: { moods: ({ query, settings }) => {
-      if (query === "boom") throw new Error("down");
-      return ["calm", " calm ", "", \`cheerful \${settings.plain}\`];
-    } } };`,
-  );
-  await routes(admin).request("/plugins/moods", json("PUT", { settings: { plain: "x" } }));
-  const ask = (user: RequestUser, key: string, query: string) =>
-    routes(user).request(`/plugins/moods/settings/${key}/suggest`, json("POST", { query }));
-  const suggested = async (query: string) =>
-    (await (await ask(admin, "moods", query)).json()).suggestions;
-
-  assert.deepEqual(await suggested("ca"), ["calm", "cheerful x"]);
-  assert.deepEqual(await suggested("  "), []);
-  for (let attempt = 0; attempt < 4; attempt++) assert.deepEqual(await suggested("boom"), []);
-  const [listed] = (await listPlugins()).plugins;
-  assert.equal(listed?.enabled, false);
-  assert.equal(listed?.lastError, null);
-  assert.equal((await ask(admin, "genres", "ca")).status, 404);
-  assert.equal((await ask(admin, "plain", "ca")).status, 404);
-  assert.equal((await ask(owner, "moods", "ca")).status, 403);
-
-  await install(
-    "loose",
-    { settings: [{ key: "a", label: "A", type: "text", suggest: true }] },
-    "export default {};",
-  );
-  assert.match(
-    String((await listPlugins()).plugins.find((plugin) => plugin.id === "loose")?.error),
-    /suggest/,
-  );
-});
-
 test("a slow suggestion gives up without restarting the plugin", async () => {
   await install(
     "games",
@@ -356,6 +314,9 @@ test("saving one setting keeps the others, and an empty value clears it", async 
   assert.deepEqual(await stored(), { token: "secret" });
   await save({ genres: " Rock,, jazz ,rock, " });
   assert.deepEqual(await stored(), { token: "secret", genres: "Rock, jazz" });
+  assert.equal((await save({ genres: "rock, ".repeat(500) })).status, 200);
+  assert.deepEqual(await stored(), { token: "secret", genres: "rock" });
+  assert.equal((await save({ genres: "x".repeat(2001) })).status, 400);
 });
 
 test("a new plugin starts at the priority its manifest asks for, and an admin's choice outlasts an update", async () => {

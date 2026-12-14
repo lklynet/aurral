@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { ConfirmModal } from "../../../components/ConfirmModal";
@@ -94,40 +94,27 @@ function CapabilityList({ plugin }: { plugin: Inspected["plugins"][number] }) {
 }
 
 function TagsField({
-  plugin,
-  setting,
+  label,
+  placeholder,
   value,
   save,
 }: {
-  plugin: Plugin;
-  setting: Manifest["settings"][number];
+  label: string;
+  placeholder?: string;
   value: string;
   save: (value: string) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
-  const shown = value && `${value}, `;
-  const askPlugin = useCallback(
-    async (query: string) => {
-      const { suggestions } = await parseResponse(
-        pluginsClient[":id"].settings[":key"].suggest.$post({
-          param: { id: plugin.id, key: setting.key },
-          json: { query },
-        }),
-      );
-      return suggestions.map((label) => ({ label, meta: "" }));
-    },
-    [plugin.id, setting.key],
-  );
-  const fetchSuggestions = setting.suggest === "genres" ? fetchGenreSuggestions : askPlugin;
   return (
     <CommaTokenInput
-      value={draft ?? shown}
-      placeholder={setting.placeholder}
-      fetchSuggestions={setting.suggest ? fetchSuggestions : undefined}
-      suggestionLabel={setting.label}
+      value={draft ?? value}
+      placeholder={placeholder}
+      fetchSuggestions={fetchGenreSuggestions}
+      suggestionLabel={label}
       onChange={setDraft}
-      onCommit={(next) => {
-        if (next !== shown) save(next);
+      onCommit={(tags) => {
+        const next = tags.join(", ");
+        if (next !== value) save(next);
         setDraft(null);
       }}
     />
@@ -160,8 +147,8 @@ function SettingField({
     return (
       <SettingsRow label={setting.label} help={setting.help} stack>
         <TagsField
-          plugin={plugin}
-          setting={setting}
+          label={setting.label}
+          placeholder={setting.placeholder}
           value={value === undefined ? "" : String(value)}
           save={save}
         />

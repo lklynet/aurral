@@ -25,7 +25,6 @@ import {
   removePlugin,
   runPluginAction,
   suggestPluginActionInput,
-  suggestPluginSetting,
   testPlugin,
   updatePlugin,
 } from "../services/plugins/pluginService.ts";
@@ -37,7 +36,6 @@ import { PLUGIN_ACTION_MAX_TRACKS } from "../../lib/pluginActions.ts";
 const pluginParam = v.object({ id: v.string() });
 const reference = v.union([v.pipe(v.string(), v.minLength(1)), v.number()]);
 const actionParam = v.object({ id: v.string(), action: v.string() });
-const settingParam = v.object({ id: v.string(), key: v.string() });
 const actionTargetFields = {
   playlistId: v.optional(v.pipe(v.string(), v.minLength(1))),
   albumId: v.optional(reference),
@@ -170,17 +168,6 @@ export default new Hono<AppEnv>()
       await removePlugin(c.req.valid("param").id);
       return { ok: true };
     }),
-  )
-  .post(
-    "/:id/settings/:key/suggest",
-    requireAuth,
-    requireAdmin,
-    validate("param", settingParam),
-    validate("json", v.object({ query: actionText })),
-    (c) => {
-      const { id, key } = c.req.valid("param");
-      return answer(c, () => suggestPluginSetting(id, key, c.req.valid("json").query));
-    },
   )
   .post("/:id/test", requireAuth, requireAdmin, validate("param", pluginParam), (c) =>
     answer(c, () => testPlugin(c.req.valid("param").id)),

@@ -57,12 +57,6 @@ export default {
       return [`${input.query} from Eden`, `${input.query} again`];
     },
   },
-  settingSuggestions: {
-    async moods(input) {
-      await note(input, "settingSuggestions:moods", { query: input.query });
-      return [`${input.query} from Eden`, "calm", "dreamy"];
-    },
-  },
   events: {
     "playlist.changed": event("playlist.changed"),
     "playlist.removed": event("playlist.removed"),

@@ -12,8 +12,7 @@
     { "key": "secret", "label": "Secret", "type": "password" },
     { "key": "limit", "label": "Search results", "type": "number" },
     { "key": "fail", "label": "Fail every call", "type": "boolean" },
-    { "key": "genres", "label": "Genres", "type": "tags", "suggest": "genres" },
-    { "key": "moods", "label": "Moods", "type": "tags", "suggest": true }
+    { "key": "genres", "label": "Genres", "type": "tags", "placeholder": "Add a genre" }
   ],
   "test": true,
   "actions": [

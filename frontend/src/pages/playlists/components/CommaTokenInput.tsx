@@ -247,7 +247,7 @@ export function CommaTokenInput({
   value?: string | null;
   placeholder?: string;
   onChange: (value: string) => void;
-  onCommit?: (value: string) => void;
+  onCommit?: (tags: string[]) => void;
   fetchSuggestions?: (query: string, existingEntries: string[]) => Promise<FocusSuggestion[]>;
   suggestionLabel?: string;
 }) {
@@ -270,10 +270,15 @@ export function CommaTokenInput({
     const nextCommitted = getCommaTokenInputState(rawValue, {
       commitAll: true,
     }).committed;
-    const next = buildCommaTokenInputValue(nextCommitted, "");
-    onChange(next);
-    return next;
+    onChange(buildCommaTokenInputValue(nextCommitted, ""));
+    return nextCommitted;
   }, [onChange, rawValue]);
+
+  const startEditing = () => {
+    if (isFocused) return;
+    setIsFocused(true);
+    commitNormalizedValue();
+  };
 
   const closeSuggestions = useCallback(() => {
     setSuggestions([]);
@@ -341,7 +346,7 @@ export function CommaTokenInput({
   return (
     <div
       className={`flow-page__token-input${isFocused ? " is-focused" : ""}`}
-      onClick={() => setIsFocused(true)}
+      onClick={startEditing}
     >
       {isFocused ? (
         <input
