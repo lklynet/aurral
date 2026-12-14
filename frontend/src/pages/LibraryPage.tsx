@@ -62,13 +62,13 @@ import {
 
 import { LIBRARY_VIEWS } from "../navigation/libraryNavConfig";
 import {
+  LIBRARY_PAGE_SIZE,
   LIBRARY_PAGE_SIZES,
   LIBRARY_STATUS_LABELS,
   LIBRARY_STATUS_OPTIONS,
   libraryDefaultSort,
   libraryListParams,
   librarySortOptions,
-  pageSizeParams,
   libraryViewQueryOptions,
   libraryViewMode,
   readLibraryChoice,
@@ -77,6 +77,7 @@ import {
   type LibraryViewData,
   type LibraryViewLibrary,
 } from "../utils/libraryViewQuery.ts";
+import { pageSizeParams } from "../utils/pagination.ts";
 
 import { DiscoverRail } from "../components/DiscoverRail";
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
@@ -1539,7 +1540,9 @@ function LibraryMainBody({
               pageSize: route.listPageSize,
               pageSizes: LIBRARY_PAGE_SIZES,
               onPageSize: (size) =>
-                route.updateViewParams(pageSizeParams(route.pageIndex, route.listPageSize, size)),
+                route.updateViewParams(
+                  pageSizeParams(route.pageIndex, route.listPageSize, size, LIBRARY_PAGE_SIZE),
+                ),
             }}
           />
         </Suspense>

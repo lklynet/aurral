@@ -5,7 +5,7 @@ import { isOwnKey } from "../../../lib/ownKey.ts";
 // keeps only what a source actually provides and
 // never fabricates values.
 
-import { foldDiacritics } from "../providers/metadataRanking.ts";
+import { foldDiacritics, getNormalizedText } from "../providers/metadataRanking.ts";
 import { isSilenceTrack } from "./titleText.ts";
 
 export const SOURCE_CAPABILITIES = {
@@ -227,6 +227,18 @@ export function implausibleBitrateKbps({
   if (!kind || !size || !duration) return null;
   const kbps = (size * 8) / duration;
   return kbps < MIN_KBPS[kind] ? kbps : null;
+}
+
+export function splitSceneArtistTitle(text: string, names: string[]) {
+  if (!text.includes("_") || /\s/u.test(text)) return null;
+  const known = names.map(getNormalizedText);
+  const label = text.replaceAll("_", " ");
+  for (let dash = label.indexOf("-"); dash !== -1; dash = label.indexOf("-", dash + 1)) {
+    const artist = label.slice(0, dash).trim();
+    const title = label.slice(dash + 1).trim();
+    if (artist && title && known.includes(getNormalizedText(artist))) return { artist, title };
+  }
+  return null;
 }
 
 // Splits "Artist - Title" style segments. Returns null when the text does not

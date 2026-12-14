@@ -1501,6 +1501,16 @@ const retireTicketmasterSettings: Migration = (db) =>
     DELETE FROM settings WHERE key GLOB 'user:*:nearbyLocation';
   `);
 
+const cacheSmartRepeatPlans: Migration = (db) =>
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS smart_repeat_plans (
+      path TEXT PRIMARY KEY NOT NULL,
+      size INTEGER NOT NULL,
+      mtime_ms REAL NOT NULL,
+      plan TEXT NOT NULL
+    );
+  `);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1565,6 +1575,7 @@ export const migrations: Migration[] = [
   indexActiveJobs,
   markAlbumsWithChangedFiles,
   retireTicketmasterSettings,
+  cacheSmartRepeatPlans,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

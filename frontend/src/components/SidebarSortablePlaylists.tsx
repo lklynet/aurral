@@ -12,13 +12,13 @@ export type SidebarPlaylistEntry = { id: string; name: string; kind: string; pat
 
 type OnMenu = (target: SidebarMenuTarget) => void;
 
-function openMenuFromMouse(event: MouseEvent, id: string, onMenu: OnMenu) {
+function openMenuFromMouse(event: MouseEvent<HTMLAnchorElement>, id: string, onMenu: OnMenu) {
   const { nativeEvent } = event;
   if (nativeEvent instanceof PointerEvent && ["touch", "pen"].includes(nativeEvent.pointerType)) {
     return;
   }
   event.preventDefault();
-  onMenu({ id, x: event.clientX, y: event.clientY });
+  onMenu({ id, x: event.clientX, y: event.clientY, trigger: event.currentTarget });
 }
 
 function SidebarPlaylistRow({

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { readdir } from "node:fs/promises";
+import path from "node:path";
 import * as v from "valibot";
 import { afterAll, test } from "vite-plus/test";
 import type { ServiceName } from "../services/index.ts";
 import { local } from "../services/service.ts";
-import { LOGIN } from "../state.ts";
+import { LOGIN, paths } from "../state.ts";
 import {
   api,
   aurralRows,
@@ -101,27 +103,37 @@ test.skipIf(!available("lidarr"))("an album titled only in a symbol downloads th
   downloadsThrough("lidarr", "plugin:lidarr", worldAlbum("✝")),
 );
 
-test("a playlist track lands on the album that lists its recording when the source names another", async () => {
-  const release = worldRelease(JOURNEYS.length);
-  await leaveOn((source) => source === "ytdlp");
-  const [track] = v.parse(
+async function requestPlaylistTrack(
+  release: ReturnType<typeof worldRelease>,
+  albumName: string,
+  index = 0,
+) {
+  const tracks = v.parse(
     v.array(v.object({ mbid: v.string(), title: v.string() })),
     await api.get(`/artists/release-group/${release.id}/tracks`),
   );
+  const track = tracks[index];
   assert.ok(track);
   await api.post("/playlists/static-playlists", {
-    name: "Named after another release",
+    name: track.title,
     tracks: [
       {
         artistName: release.artist,
         artistMbid: release.artistId,
         trackName: track.title,
         trackMbid: track.mbid,
-        albumName: "A sampler nobody pressed",
+        albumName,
         albumMbid: release.id,
       },
     ],
   });
+  return track;
+}
+
+test("a playlist track lands on the album that lists its recording when the source names another", async () => {
+  const release = worldRelease(JOURNEYS.length);
+  await leaveOn((source) => source === "ytdlp");
+  const track = await requestPlaylistTrack(release, "A sampler nobody pressed");
   const jobs = await until(
     `${track.title} to finish downloading`,
     async () => {
@@ -144,6 +156,32 @@ test("a playlist track lands on the album that lists its recording when the sour
     });
   }
 });
+
+test.skipIf(!available("qbittorrent"))(
+  "a playlist track downloads only its file from a scene release",
+  async () => {
+    const release = worldAlbum("Get Ready");
+    await leaveOn((source) => source === "qbittorrent");
+    const track = await requestPlaylistTrack(release, release.album, 5);
+    const job = await until(
+      `${track.title} to finish downloading`,
+      async () => {
+        const [found] = aurralRows(
+          "SELECT status, download_source FROM download_jobs WHERE track_mbid = ?",
+          track.mbid,
+        );
+        return found && FINISHED.includes(String(found.status)) && found;
+      },
+      280_000,
+    );
+    assert.deepEqual(job, { status: "done", download_source: "qbittorrent" });
+    const files = await readdir(path.join(paths.downloads, "qbittorrent", release.name));
+    assert.deepEqual(
+      files.filter((file) => file.endsWith(".flac")),
+      ["06-new_order-slow_jam.flac"],
+    );
+  },
+);
 
 test.skipIf(!available("qbittorrent"))(
   "a release labelled MP3 is never grabbed for a profile without MP3",

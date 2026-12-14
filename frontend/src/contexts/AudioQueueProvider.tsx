@@ -20,6 +20,8 @@ import {
   playbackSubtitle,
   queueReducer,
   shouldRestartTrack,
+  repeatsTrack,
+  trackEnded,
   withOrigin,
 } from "../utils/audioQueue";
 import type {
@@ -369,7 +371,7 @@ function buildBaseLibraryQueueSpec(
 }
 
 function resolveRefillableLibrarySpec(state: QueueState, exhausted: boolean) {
-  if (exhausted || state.repeatMode === "one") return null;
+  if (exhausted || repeatsTrack(state.repeatMode)) return null;
   const librarySource = state.source?.libraryQueue ? state.source : null;
   const librarySpec = librarySource?.libraryQueue;
   if (!librarySource || !librarySpec || librarySpec.hasMore !== true) return null;
@@ -497,7 +499,7 @@ function shouldShowPlayerBar(
 export function AudioQueueProvider({ children }: { children: ReactNode }) {
   const [engine] = useState(createAudioEngine);
   const playback = useSyncExternalStore(engine.subscribe, engine.getSnapshot, engine.getSnapshot);
-  const { user } = useAuth();
+  const { user, hasFeature } = useAuth();
   const { showInfo, showError } = useToast();
   const outputValue = useAudioOutputController(engine, showError);
   const owner = ownerKeyForUser(user);
@@ -587,6 +589,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
 
       engine.load({
         src,
+        isPreview: track.isPreview,
         autoplay,
         startAt,
         onLoadError: async (error) => {
@@ -620,7 +623,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         onEnd: () => {
           const cur = stateRef.current;
           if (cur.currentIndex < 0) return;
-          const action: QueueAction = { type: cur.repeatMode === "one" ? "REPLAY" : "NEXT" };
+          const action: QueueAction = { type: trackEnded(cur.repeatMode) };
           const next = queueReducer(cur, action);
           if (next.autoplay) loadTrackRef.current(next, next.currentIndex);
           dispatch(action);
@@ -654,6 +657,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     loadedSignatureRef.current = null;
     engine.load({
       src: preview.track.src,
+      isPreview: true,
       autoplay: true,
       onEnd: endPreview,
       onLoadError: () => {
@@ -693,7 +697,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       const { duration } = engine.getSnapshot();
       if (!duration || duration - engine.getPosition() > PRELOAD_LEAD_SECONDS) return;
       window.clearInterval(interval);
-      const next = queueReducer(s, { type: s.repeatMode === "one" ? "REPLAY" : "NEXT" });
+      const next = queueReducer(s, { type: trackEnded(s.repeatMode) });
       const track = next.autoplay ? trackAt(next, next.currentIndex) : null;
       if (!track?.src) {
         engine.discardPreload();
@@ -712,6 +716,15 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     state.playbackOrder,
     state.repeatMode,
   ]);
+
+  useEffect(() => {
+    engine.setSmartRepeat(
+      hasFeature("smartRepeat") &&
+        state.repeatMode === "smart" &&
+        !state.preview &&
+        state.source?.type !== "lounge",
+    );
+  }, [engine, hasFeature, state.repeatMode, state.preview, state.source?.type]);
 
   useEffect(() => () => engine.unload(), [engine]);
 
@@ -1375,7 +1388,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         .then(({ tracks, hasMore }) => {
           const latest = stateRef.current;
           if (!ownsQueueRef.current || latest.queue !== queue) return;
-          if (latest.isShuffleEnabled !== shuffle || latest.repeatMode === "one") return;
+          if (latest.isShuffleEnabled !== shuffle || repeatsTrack(latest.repeatMode)) return;
           if (tracks.length === 0) {
             libraryExhaustedRef.current = true;
             return;
@@ -1769,6 +1782,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
           isLoading: false,
           isPlaying: false,
           isStarting: false,
+          smartRepeatReady: false,
           duration: (interrupted?.durationMs ?? 0) / 1000,
         }
       : playback,
@@ -1903,6 +1917,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       isPlaying: playback.isPlaying,
       isLoading: playback.isLoading,
       isStarting: playback.isStarting,
+      smartRepeatReady: playback.smartRepeatReady,
       duration: playback.duration,
       isShuffleEnabled: state.isShuffleEnabled,
       repeatMode: state.repeatMode,
@@ -1927,6 +1942,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       playback.isLoading,
       playback.isPlaying,
       playback.isStarting,
+      playback.smartRepeatReady,
       queueElsewhere,
       state.currentIndex,
       state.error,
