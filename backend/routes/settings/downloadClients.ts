@@ -17,6 +17,7 @@ import {
   getManagedSlskdStatus,
   ManagedSlskdError,
   rescanManagedSlskdShares,
+  rotateManagedSlskdApiKey,
   setupManagedSlskd,
   switchManagedSlskdToManual,
   uninstallManagedSlskd,
@@ -151,6 +152,13 @@ export default new Hono<AppEnv>()
       }
     },
   )
+  .post("/slskd/managed/api-key/rotate", requireAuth, requireAdmin, async (c) => {
+    try {
+      return c.json(await rotateManagedSlskdApiKey(), 200);
+    } catch (error) {
+      return managedSlskdErrorResponse(c, error);
+    }
+  })
   .post("/slskd/managed/rescan", requireAuth, requireAdmin, async (c) => {
     try {
       const status = await rescanManagedSlskdShares();

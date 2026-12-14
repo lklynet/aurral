@@ -230,6 +230,12 @@ export const scenarios: Scenario[] = [
   },
   { name: "friend library settings", requests: () => ["/api/friend-libraries"] },
   { name: "playlist file settings", requests: () => ["/api/settings/playlist-files"] },
+  {
+    name: "slskd key rotation outside Desktop",
+    method: "POST",
+    expectedStatus: 400,
+    requests: () => ["/api/settings/slskd/managed/api-key/rotate"],
+  },
   { name: "friends", requests: () => ["/api/hub-link/friends"] },
   { name: "people on this server", requests: () => ["/api/people"] },
   { name: "person profile", requests: () => ["/api/people/mia"] },

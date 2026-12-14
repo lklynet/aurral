@@ -9,11 +9,13 @@ export function AddressRow({
   label,
   address,
   help,
+  stack = true,
   copyLabel = "Copy address",
 }: {
   label: string;
   address: string;
   help?: ReactNode;
+  stack?: boolean;
   copyLabel?: string;
 }) {
   const { showError } = useToast();
@@ -29,7 +31,7 @@ export function AddressRow({
   };
 
   return (
-    <SettingsRow label={label} help={help} stack>
+    <SettingsRow label={label} help={help} stack={stack}>
       <code className="settings-code">{address}</code>
       <TooltipButton
         label={copied ? "Copied" : copyLabel}

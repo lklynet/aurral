@@ -1,15 +1,16 @@
 import { useState, type FormEvent } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { ConfirmModal } from "../../../../components/ConfirmModal";
 import { DotLoader } from "../../../../components/DotLoader";
 import PillToggle from "../../../../components/PillToggle";
+import { useAuth } from "../../../../contexts/AuthContext";
 import { queryKeys } from "../../../../queryClient.ts";
 import {
   downloadClientSettingsClient,
   managedSlskdInstallClient,
 } from "../../../../utils/api/clients/downloadClientSettings.ts";
-import { readApiError } from "../../../../utils/api/errors.ts";
+import { getApiErrorMessage, readApiError } from "../../../../utils/api/errors.ts";
 import { useServerSettings } from "../../SettingsProviders";
 import {
   SettingsActions,
@@ -19,6 +20,8 @@ import {
   SettingsPage,
   SettingsRow,
 } from "../../SettingsLayout";
+import { AddressRow } from "../../components/AddressRow";
+import { ApiKeyControls } from "../../components/ApiKeyRow";
 import { SettingsInput } from "../../components/SettingsField";
 import {
   DownloadClientDetail,
@@ -414,6 +417,65 @@ function ManagedSlskdStatusGroup({
   );
 }
 
+function ManagedSlskdConnection() {
+  const { settings, fetchSettings, showSuccess } = useServerSettings();
+  const { url, apiKey } = settings.integrations.slskd;
+  const queryClient = useQueryClient();
+  const [confirming, setConfirming] = useState(false);
+  const rotation = useMutation({
+    mutationFn: () => parseResponse(managedSlskdInstallClient["api-key"].rotate.$post()),
+    onSuccess: async (status) => {
+      queryClient.setQueryData(queryKeys.managedSlskd, status);
+      await fetchSettings();
+      setConfirming(false);
+      showSuccess("slskd API key rotated.");
+    },
+  });
+
+  return (
+    <>
+      <AddressRow
+        label="Server URL"
+        help={<span className="downloads-slskd-connection">This computer only</span>}
+        address={url}
+        copyLabel="Copy server URL"
+        stack={false}
+      />
+      <SettingsRow
+        label="API key"
+        help={
+          <button
+            className="btn btn-ghost-danger btn-xs downloads-slskd-connection"
+            type="button"
+            onClick={() => setConfirming(true)}
+          >
+            Rotate key…
+          </button>
+        }
+      >
+        <ApiKeyControls key={rotation.submittedAt} apiKey={apiKey} maskLength={12} />
+        <ConfirmModal
+          open={confirming}
+          title="Rotate slskd API key?"
+          body="The old key will stop working. Aurral will restart slskd if it’s running. You’ll need to paste the new key into any plugins or apps that use it."
+          confirmLabel="Rotate key"
+          busyLabel="Rotating…"
+          busy={rotation.isPending}
+          error={
+            rotation.error &&
+            getApiErrorMessage(rotation.error, "Could not rotate the slskd API key.")
+          }
+          onCancel={() => {
+            setConfirming(false);
+            rotation.reset();
+          }}
+          onConfirm={() => rotation.mutate()}
+        />
+      </SettingsRow>
+    </>
+  );
+}
+
 function ManagedSlskdAdvancedGroup({
   config,
   defaultPriority,
@@ -429,6 +491,7 @@ function ManagedSlskdAdvancedGroup({
   onUpdateSlskd: (patch: Record<string, unknown>) => void;
   onSwitchManual: () => void;
 }) {
+  const { hasFeature } = useAuth();
   return (
     <SettingsAdvancedGroup>
       <SettingsRow label="Soulseek login" help="Change the account managed slskd signs in with.">
@@ -436,6 +499,7 @@ function ManagedSlskdAdvancedGroup({
           Update login
         </button>
       </SettingsRow>
+      {hasFeature("managedSlskdApiKey") ? <ManagedSlskdConnection /> : null}
       <SettingsRow label="Track priority" htmlFor="managed-slskd-priority">
         <SettingsInput
           id="managed-slskd-priority"

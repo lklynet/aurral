@@ -1509,7 +1509,11 @@ async function commitManagedLaunchSettings(
       return false;
     }
     if (latest.enabled !== true) {
-      updateStoredSlskd({ username: config.username, password: config.password });
+      updateStoredSlskd({
+        username: config.username,
+        password: config.password,
+        apiKey: config.apiKey,
+      });
       await stopCurrentProcess();
       return false;
     }
@@ -1688,11 +1692,13 @@ function sameStringList(left: readonly string[], right: readonly string[]) {
   return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
+const generateManagedApiKey = () => crypto.randomBytes(32).toString("hex");
+
 function resolveManagedApiKeyAndPort(
   slskd: ReturnType<typeof dbOps.getSettings>["integrations"]["slskd"],
 ) {
-  const rawApiKey = String(slskd?.apiKey || "").trim();
-  const apiKey = rawApiKey.length >= 16 ? rawApiKey : crypto.randomBytes(32).toString("hex");
+  const rawApiKey = slskd?.mode === "managed" ? slskd.apiKey?.trim() : undefined;
+  const apiKey = rawApiKey && rawApiKey.length >= 16 ? rawApiKey : generateManagedApiKey();
   const preferredPort =
     typeof slskd?.managedPort === "number" && Number.isInteger(slskd.managedPort)
       ? slskd.managedPort
@@ -1839,6 +1845,30 @@ function assertManagedModeForMutation() {
   if (existing?.mode !== "managed") {
     throw new ManagedSlskdError(400, "slskd is not configured in managed mode.");
   }
+  return existing;
+}
+
+export function rotateManagedSlskdApiKey() {
+  return serialize(async () => {
+    const slskd = assertManagedModeForMutation();
+    if (isStopping()) throw new ManagedSlskdError(503, "Aurral is shutting down.");
+    const apiKey = generateManagedApiKey();
+    if (!running || !slskd.enabled) {
+      if (running) await stopCurrentProcess();
+      updateStoredSlskd({ apiKey });
+    } else {
+      const { username, password, port } = running;
+      await stopCurrentProcess();
+      await launchManagedProcess({
+        username,
+        password,
+        apiKey,
+        preferredPort: port,
+        commitMode: "updateCredentials",
+      });
+    }
+    return getManagedSlskdStatus();
+  });
 }
 
 async function removePendingVersionDir(pendingBinary: string, pendingDir: string) {
