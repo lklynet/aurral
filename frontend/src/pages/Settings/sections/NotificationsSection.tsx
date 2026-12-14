@@ -6,7 +6,7 @@ import { DotLoader } from "../../../components/DotLoader";
 import { Trash2 } from "../../../components/icons";
 import { downloadClientSettingsClient } from "../../../utils/api/clients/downloadClientSettings.ts";
 import { SettingsInput, SettingsTextarea } from "../components/SettingsField";
-import { useServerSettings } from "../SettingsProviders";
+import { useServerSettings, useSettingsForm } from "../SettingsProviders";
 import { SettingsLink, useSettingsRoute } from "../../../navigation/settingsRoute";
 import type { SettingsState } from "../utils";
 import {
@@ -207,7 +207,8 @@ function getInitialWebhook(webhooks: Webhook[], index: number | null) {
 }
 
 function WebhookDetail({ index }: { index: number | null }) {
-  const { settings, updateSettings } = useServerSettings();
+  const { settings } = useServerSettings();
+  const form = useSettingsForm();
   const route = useSettingsRoute();
   const { webhooks } = settings.integrations;
   const initial = getInitialWebhook(webhooks, index);
@@ -225,7 +226,7 @@ function WebhookDetail({ index }: { index: number | null }) {
   );
 
   const save = (next: Webhook[]) =>
-    updateSettings({ ...settings, integrations: { ...settings.integrations, webhooks: next } });
+    form.save({ ...settings, integrations: { ...settings.integrations, webhooks: next } });
 
   const editHeader = (
     headerIndex: number,
@@ -251,23 +252,21 @@ function WebhookDetail({ index }: { index: number | null }) {
         ? [...webhooks, webhook]
         : webhooks.map((entry, i) => (i === index ? webhook : entry)),
     );
-    route.back();
   };
 
   const remove = () => {
     if (index === null) return;
     save(webhooks.filter((_entry, i) => i !== index));
-    route.back();
   };
 
   const isNew = index === null;
   const actionStatus = missingUrl
     ? ({ tone: "error", message: "Enter a URL." } as const)
-    : test.status;
+    : (form.error ?? test.status);
 
   return (
     <SettingsPage title={isNew ? "Add webhook" : "Webhook"} back="Notifications">
-      <form onSubmit={submit}>
+      <form onSubmit={submit} inert={form.saving}>
         <SettingsGroup>
           <SettingsRow label="URL" htmlFor="webhook-url">
             <SettingsInput

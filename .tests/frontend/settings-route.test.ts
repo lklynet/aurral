@@ -64,3 +64,20 @@ test("back goes to the parent even after switching sections", () => {
   history.close();
   assert.equal(history.path(), null);
 });
+
+test("mapping forms return to the mapping list and then Downloads", () => {
+  const history = browserHistory();
+  history.open("");
+  history.open("downloads");
+  history.open("downloads/mappings");
+  history.open("downloads/mapping-1");
+  history.back();
+  assert.equal(history.path(), "downloads/mappings");
+  history.back();
+  assert.equal(history.path(), "downloads");
+  history.close();
+  assert.equal(history.path(), null);
+  const direct = browserHistory("?settings=downloads/mapping");
+  direct.back();
+  assert.equal(direct.path(), "downloads/mappings");
+});
