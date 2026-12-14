@@ -79,7 +79,7 @@ Before opening the pull request, run the checks that apply to your change and de
 
 ## Use an AI agent
 
-Agents are welcome. [AGENTS.md](AGENTS.md) holds the rules an agent follows in this repo, and most agents read it on their own.
+Agents are welcome. [AGENTS.md](AGENTS.md) holds the rules an agent follows in this repo, and most agents read it on their own. `.agents/skills/` holds skills for work specific to Aurral, such as testing in Eden.
 
 - Say what did the work. End the pull request description with the model and harness, and have the agent mark the comments it writes, as AGENTS.md describes. Reviewers want to know what they are reading. It is not held against you.
 - You answer for what you submit. Read the diff, run it, and be ready to explain it.

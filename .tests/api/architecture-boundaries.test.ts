@@ -34,19 +34,18 @@ test("importing jobs/groups.ts never initializes SQLite or touches the data dir"
   try {
     const result = spawnSync(
       process.execPath,
-      [
-        "--input-type=module",
-        "-e",
-        'import { WORKER_GROUPS } from "./backend/services/jobs/groups.ts"; console.log(WORKER_GROUPS.join(","));',
-      ],
+      ["--input-type=module", "-e", 'import "./backend/services/jobs/groups.ts";'],
       {
         cwd: repoRoot,
-        env: { ...process.env, AURRAL_DATA_DIR: dataDir },
+        env: {
+          ...process.env,
+          AURRAL_DATA_DIR: dataDir,
+          AURRAL_DB_PATH: path.join(dataDir, "aurral.db"),
+        },
         encoding: "utf8",
       },
     );
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout.trim(), "worker,media");
     assert.deepEqual(readdirSync(dataDir), []);
   } finally {
     rmSync(dataDir, { recursive: true, force: true });

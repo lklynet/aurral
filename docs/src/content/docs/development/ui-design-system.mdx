@@ -174,7 +174,7 @@ Icons come from `frontend/src/components/icons.tsx`, which wraps Untitled UI ico
 
 ## Empty, error, and loading states
 
-Use `StatePanel` from `components/StatePanel.tsx` for empty and error states. It owns the `.search-empty-panel` layout. Give it a title, an optional icon and short message, and at most one action. For a load failure, pass `icon={<AlertCircle />}`, `role="alert"`, and a title that starts with "Couldn't load". Pass `onRetry` and `retrying` for the shared "Try again" button when retrying can help.
+Use `StatePanel` from `components/StatePanel.tsx` for empty and error states. It owns the `.search-empty-panel` layout. Give it a title, an optional icon and short message, and at most one action. For a load failure, pass `role="alert"` and a title that starts with "Couldn't load". The panel supplies `AlertCircle` by default. Pass `onRetry` and `retrying` for the shared "Try again" button when retrying can help.
 
 When one source fails but other results still render, keep the results and show a one-line inline notice above them instead of a panel: `AlertCircle`, a sentence that starts with "Couldn't load", and a "Try again" text button.
 
