@@ -1,5 +1,6 @@
 import { on, once } from "node:events";
-import { availableParallelism, loadavg } from "node:os";
+import { readFileSync } from "node:fs";
+import { availableParallelism, cpus, loadavg } from "node:os";
 import { setImmediate, setTimeout } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import * as v from "valibot";
@@ -11,7 +12,7 @@ import { createJobWorker } from "../jobs/worker.ts";
 import { playbackSignal } from "../playbackActivity.ts";
 import { resolveRuntimeEntry } from "../runtimeEntry.ts";
 import { matchSongs, readBeats } from "./fingerprint.ts";
-import { sampleSongs, scheduleShuffleIndex } from "./index.ts";
+import { sampleSongs, scheduleShuffleIndex, type AnalysisSchedule } from "./index.ts";
 
 type FileRow = Pick<LibraryMediaFilesRow, "id" | "path" | "size" | "mtime_ms" | "track_id"> & {
   artist: string;
@@ -98,21 +99,60 @@ async function saveMatches(
 
 const analyzerPath = resolveRuntimeEntry(import.meta.url, "./shuffleAnalyzer.ts");
 
-export function analysisBudget(cores: number, load: number, availableBytes: number) {
-  if (load >= cores * 0.7 || availableBytes < 512 * 1024 ** 2) return null;
-  if (cores <= 2 || availableBytes < 1024 ** 3) return 0.1;
-  return cores < 8 || load > cores * 0.3 ? 0.25 : 0.5;
+type Resources = {
+  cores: number;
+  hostCores?: number;
+  load: number;
+  availableBytes: number;
+  cpuPressure?: number;
+};
+
+export function analysisBudget({
+  cores,
+  hostCores = cores,
+  load,
+  availableBytes,
+  cpuPressure,
+}: Resources) {
+  const hostBusy = load >= hostCores * 0.7;
+  if (
+    availableBytes < 512 * 1024 ** 2 ||
+    (cpuPressure === undefined ? hostBusy : cpuPressure >= 20)
+  )
+    return null;
+  if (hostBusy || cores <= 2 || availableBytes < 1024 ** 3) return 0.1;
+  return cores < 8 || load > hostCores * 0.3 ? 0.25 : 0.5;
+}
+
+const hostCores = cpus().length;
+
+function containerCpuPressure(cores: number) {
+  if (process.platform !== "linux" || cores >= hostCores) return;
+  try {
+    // Linux loadavg spans the host. PSI measures time this cgroup actually waited for CPU.
+    const pressure = readFileSync("/sys/fs/cgroup/cpu.pressure", "utf8");
+    const average = /^some avg10=(\d+(?:\.\d+)?)/m.exec(pressure)?.[1];
+    return average === undefined ? undefined : Number(average);
+  } catch {
+    return undefined;
+  }
 }
 
 function backgroundBudget() {
   if (!audioAnalysisEnabled || busy.get()) return null;
   const cores = process.platform === "win32" ? 1 : availableParallelism();
-  return analysisBudget(cores, loadavg()[0] ?? 0, process.availableMemory());
+  return analysisBudget({
+    cores,
+    hostCores: Math.max(cores, hostCores),
+    load: loadavg()[0] ?? 0,
+    availableBytes: process.availableMemory(),
+    cpuPressure: containerCpuPressure(cores),
+  });
 }
 
 const reply = v.object({ result: analysis, cpuMs: v.nullable(v.number()) });
-const retryLater = 5 * 60_000;
-const playbackRetryLater = 60_000;
+const resourceRetry = { delayMs: 30_000, waitingForResources: true };
+const retryLater = { delayMs: 60_000 };
 
 export function analysisDelay(
   budget: number,
@@ -165,11 +205,11 @@ async function analyzeBatch(
     const delay = cooldown(cpuMs);
     const next = files.next().value;
     if (!next || delay > 30_000 || performance.now() + delay >= deadline)
-      return Math.max(delay, 1000);
-    if (budget() === null) return retryLater;
+      return { delayMs: Math.max(delay, 1000) };
+    if (budget() === null) return resourceRetry;
     await setTimeout(delay, undefined, { signal });
     const nextShare = budget();
-    if (nextShare === null) return retryLater;
+    if (nextShare === null) return resourceRetry;
     file = next;
     cooldown = startTrack(worker, file, nextShare);
   }
@@ -183,9 +223,9 @@ export async function indexBatch(
 ) {
   signal.throwIfAborted();
   const playback = playbackSignal();
-  if (playback.aborted) return playbackRetryLater;
+  if (playback.aborted) return retryLater;
   const share = budget();
-  if (share === null) return retryLater;
+  if (share === null) return resourceRetry;
   const files = batch.all(count, count).values();
   const first = files.next().value;
   if (!first) return retryLater;
@@ -198,19 +238,19 @@ export async function indexBatch(
     return await analyzeBatch(worker, files, first, share, budget, stop);
   } catch (error) {
     signal.throwIfAborted();
-    if (stop.aborted) return playbackRetryLater;
+    if (stop.aborted) return retryLater;
     throw error;
   } finally {
     await stopAnalyzer(worker, stop.aborted);
   }
 }
 
-let nextDelay = retryLater;
+let nextRun: AnalysisSchedule = retryLater;
 export const { start: startSmartShuffleWorker } = createJobWorker(smartShuffleQueue, {
   schema: v.object({ batch: v.number() }),
   interruptible: true,
   async processJob({ batch }, _, { signal }) {
-    nextDelay = await indexBatch(Math.min(batch, 32), signal);
+    nextRun = await indexBatch(Math.min(batch, 32), signal);
   },
-  onJobSuccess: () => scheduleShuffleIndex(nextDelay),
+  onJobSuccess: () => scheduleShuffleIndex(nextRun),
 });

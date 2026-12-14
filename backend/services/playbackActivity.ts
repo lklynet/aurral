@@ -1,8 +1,8 @@
 import { EventEmitter } from "node:events";
+import type { Readable, Writable } from "node:stream";
 
 export const playbackActivity = new EventEmitter<{ change: [active: boolean] }>();
 let quiet = new AbortController();
-let streams = 0;
 let release: NodeJS.Timeout | undefined;
 
 export function playbackSignal() {
@@ -16,16 +16,22 @@ export function setPlaybackActive(active: boolean) {
   playbackActivity.emit("change", active);
 }
 
-export async function duringPlayback<T>(send: () => Promise<T>) {
-  clearTimeout(release);
-  streams++;
-  setPlaybackActive(true);
-  try {
-    return await send();
-  } finally {
-    if (--streams === 0) {
-      release = setTimeout(() => setPlaybackActive(false), 15_000);
-      release.unref();
-    }
+function audioTransferred() {
+  if (release) {
+    release.refresh();
+    return;
   }
+  setPlaybackActive(true);
+  release = setTimeout(() => {
+    release = undefined;
+    setPlaybackActive(false);
+  }, 15_000);
+  release.unref();
+}
+
+export function trackAudioTransfer(response: Writable) {
+  response.once("pipe", (source: Readable) => {
+    source.on("data", audioTransferred);
+    response.once("unpipe", () => source.off("data", audioTransferred));
+  });
 }

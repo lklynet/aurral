@@ -160,12 +160,23 @@ test("the persistent element keeps normal pause, resume, seek, volume, and mute 
   engine.load({
     src: "/api/tracks/first",
     autoplay: false,
+    duration: 181,
     startAt: 42,
   });
   const active = nodes[0];
   assert.ok(active);
+  assert.equal(active.src, "");
+  active.duration = NaN;
+  active.dispatchEvent(new Event("loadstart"));
+  assert.equal(engine.getSnapshot().isLoading, false);
+  assert.equal(engine.getSnapshot().duration, 181);
+  assert.equal(engine.getPosition(), 42);
   engine.seek(50);
   assert.deepEqual(seenPositions, [50]);
+  assert.equal(state(engine), "idle");
+  engine.play();
+  assert.equal(active.src, "/api/tracks/first");
+  active.duration = 180;
   active.readyState = 1;
   active.dispatchEvent(new Event("loadedmetadata"));
   active.dispatchEvent(new Event("canplay"));
@@ -173,9 +184,8 @@ test("the persistent element keeps normal pause, resume, seek, volume, and mute 
   assert.equal(active.currentTime, 50);
   assert.equal(active.volume, 0.4);
   assert.equal(active.muted, true);
-  assert.equal(state(engine), "idle");
-
-  engine.play();
+  assert.equal(engine.getSnapshot().duration, 180);
+  assert.equal(state(engine), "starting");
   active.dispatchEvent(new Event("playing"));
   assert.equal(state(engine), "playing");
   engine.seek(75);

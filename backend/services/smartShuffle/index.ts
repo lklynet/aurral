@@ -10,9 +10,16 @@ const pending = db.prepare<[], { count: number }>(
 );
 const hasPending = db.prepare("SELECT 1 FROM shuffle_songs WHERE bpm IS NULL LIMIT 1");
 
-export function scheduleShuffleIndex(delayMs = 60_000) {
+export type AnalysisSchedule = { delayMs: number; waitingForResources?: boolean };
+
+export function scheduleShuffleIndex(
+  { delayMs, waitingForResources }: AnalysisSchedule = { delayMs: 60_000 },
+) {
   if (audioAnalysisEnabled && hasPending.get()) {
-    smartShuffleQueue.enqueue({ batch: 32 }, { dedupeKey: "analyze", delayMs, priority: -10 });
+    smartShuffleQueue.enqueue(
+      { batch: 32, waitingForResources },
+      { dedupeKey: "analyze", delayMs, priority: -10 },
+    );
   }
 }
 
