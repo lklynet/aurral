@@ -118,8 +118,12 @@ test("every theme is readable in light and dark, including low-contrast and one-
 
 test("Aurral's own colors come from the stylesheet and other themes are written to the page", async () => {
   const { variables, dataset } = createBrowser({ prefersDark: true });
-  const { initializeTheme, selectTheme } = await loadTheme();
+  const { initializeTheme, selectTheme, AURRAL_THEME, getThemePalette } = await loadTheme();
 
+  for (const mode of ["light", "dark"] as const) {
+    const preview = getThemePalette(AURRAL_THEME, mode);
+    assert.equal(preview.accent, preview.text);
+  }
   initializeTheme();
   assert.equal(dataset.theme, "dark");
   assert.equal(variables.size, 0);

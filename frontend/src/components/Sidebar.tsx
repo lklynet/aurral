@@ -1,14 +1,6 @@
 import { useLocation } from "react-router";
 import RouteLink from "./RouteLink";
-import {
-  lazy,
-  Suspense,
-  useState,
-  useEffect,
-  useCallback,
-  useMemo,
-  type SyntheticEvent,
-} from "react";
+import { useState, useEffect, useCallback, useMemo, type SyntheticEvent } from "react";
 import { AudioWaveform, Heart, Library, Menu, Sparkles, Ticket, type IconComponent } from "./icons";
 import { useAuth } from "../contexts/AuthContext";
 import { usePlaylistStatusQuery } from "../hooks/usePlaylistStatusQuery";
@@ -16,14 +8,7 @@ import { DEFAULT_SHOWS_FILTER } from "../navigation/showsNavConfig";
 import { useSiteLogo } from "../hooks/useSiteLogo";
 import TooltipButton from "./TooltipButton";
 import SidebarPlaylists from "./SidebarPlaylists";
-
-const SidebarStageBackdrop = lazy(() => import("./SidebarStageBackdrop"));
 import { useSectionNav } from "../navigation/useSectionNav.ts";
-import {
-  getSidebarStageBackdropEnabled,
-  resolveSidebarStageBackdropVariant,
-  SIDEBAR_STAGE_BACKDROP_EVENT,
-} from "../utils/sidebarStageBackdrop.ts";
 
 type SidebarProps = {
   mode: "hidden" | "icons" | "full";
@@ -40,25 +25,16 @@ type SidebarNavItem = {
 };
 
 function SidebarBrand({
-  stageBackdropVariant,
   isIcons,
   onToggle,
   logo,
 }: {
-  stageBackdropVariant: ReturnType<typeof resolveSidebarStageBackdropVariant> | null;
   isIcons: boolean;
   onToggle: () => void;
   logo: ReturnType<typeof useSiteLogo>;
 }) {
   return (
-    <div
-      className={`sidebar-brand${stageBackdropVariant ? ` sidebar-brand--${stageBackdropVariant}` : ""}${isIcons ? " sidebar-brand--icons" : ""}`}
-    >
-      {stageBackdropVariant ? (
-        <Suspense fallback={null}>
-          <SidebarStageBackdrop variant={stageBackdropVariant} />
-        </Suspense>
-      ) : null}
+    <div className="sidebar-brand">
       <TooltipButton
         label={isIcons ? "Expand sidebar" : "Collapse to icons"}
         type="button"
@@ -137,32 +113,6 @@ function useSidebarDesktop() {
   return isDesktop;
 }
 
-function useSidebarStageBackdrop(userId: number | null | undefined) {
-  const [showStageBackdrop, setShowStageBackdrop] = useState(() =>
-    getSidebarStageBackdropEnabled(userId),
-  );
-  const [prevUserId, setPrevUserId] = useState(userId);
-  if (prevUserId !== userId) {
-    setPrevUserId(userId);
-    setShowStageBackdrop(getSidebarStageBackdropEnabled(userId));
-  }
-  useEffect(() => {
-    const onPreferenceChange = (event: Event) => {
-      const detail: unknown = event instanceof CustomEvent ? event.detail : null;
-      const eventUserId =
-        typeof detail === "object" && detail !== null && "userId" in detail
-          ? detail.userId
-          : undefined;
-      if (eventUserId === userId) {
-        setShowStageBackdrop(getSidebarStageBackdropEnabled(userId));
-      }
-    };
-    window.addEventListener(SIDEBAR_STAGE_BACKDROP_EVENT, onPreferenceChange);
-    return () => window.removeEventListener(SIDEBAR_STAGE_BACKDROP_EVENT, onPreferenceChange);
-  }, [userId]);
-  return showStageBackdrop ? resolveSidebarStageBackdropVariant() : null;
-}
-
 function buildSidebarNavItems(user: ReturnType<typeof useAuth>["user"]) {
   const items: SidebarNavItem[] = [
     { path: "/", label: "Discover", icon: Sparkles, section: "discover" },
@@ -190,7 +140,6 @@ function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
   const location = useLocation();
   const { user, hasPermission } = useAuth();
   const logo = useSiteLogo();
-  const stageBackdropVariant = useSidebarStageBackdrop(user?.id);
   const sectionId = useSectionNav()?.id;
   const hasFlowAccess = hasPermission("accessPlaylists");
   const { data: playlistStatus } = usePlaylistStatusQuery({
@@ -218,12 +167,7 @@ function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
 
   return (
     <>
-      <SidebarBrand
-        stageBackdropVariant={stageBackdropVariant}
-        isIcons={isIcons}
-        onToggle={onToggle}
-        logo={logo}
-      />
+      <SidebarBrand isIcons={isIcons} onToggle={onToggle} logo={logo} />
       <aside
         className={`sidebar-shell sidebar-shell--${modeSuffix} sidebar-shell--new ${translateClass}`}
         aria-label="Primary navigation"
