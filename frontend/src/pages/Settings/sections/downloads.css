@@ -139,6 +139,31 @@
   color: var(--aurral-text);
 }
 
+.btn.downloads-slskd-connection {
+  margin-inline-start: -0.4375rem;
+}
+
+.settings-row:has(.downloads-slskd-connection) .settings-row__control {
+  flex-wrap: nowrap;
+}
+
+@media (max-width: 767px) {
+  .settings-row__copy:has(.downloads-slskd-connection) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-basis: 100%;
+  }
+
+  .settings-row:has(.downloads-slskd-connection) .settings-row__control {
+    flex-basis: 100%;
+  }
+
+  .settings-row:has(.downloads-slskd-connection) .settings-code {
+    margin-inline-end: auto;
+  }
+}
+
 .downloads-slskd-switch {
   align-self: flex-start;
   padding: 0;

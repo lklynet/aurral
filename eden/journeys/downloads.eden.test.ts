@@ -3,9 +3,10 @@ import { readdir } from "node:fs/promises";
 import path from "node:path";
 import * as v from "valibot";
 import { afterAll, test } from "vite-plus/test";
+import { AurralApi } from "../aurral.ts";
 import type { ServiceName } from "../services/index.ts";
 import { local } from "../services/service.ts";
-import { LOGIN, paths } from "../state.ts";
+import { LISTENER, LOGIN, paths } from "../state.ts";
 import {
   api,
   aurralRows,
@@ -46,6 +47,18 @@ async function leaveOn(chosen: (source: Source) => boolean) {
 }
 
 afterAll(() => leaveOn(() => true));
+
+test.skipIf(!has("slskd"))(
+  "only admins can request rotation and external slskd keeps its key",
+  async () => {
+    const route = "/settings/slskd/managed/api-key/rotate";
+    const listener = new AurralApi(ports);
+    await listener.login(LISTENER);
+    await assert.rejects(listener.post(route), /answered 403/);
+    await assert.rejects(api.post(route), /answered 400/);
+    await api.post("/settings/slskd/test");
+  },
+);
 
 const FINISHED = ["done", "failed", "blocked", "cancelled"];
 

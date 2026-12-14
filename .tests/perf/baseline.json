@@ -4,7 +4,7 @@
       "cold": 3,
       "warm": 3
     },
-    "bytes": 1638,
+    "bytes": 1687,
     "scans": []
   },
   "library home": {
@@ -443,6 +443,14 @@
       "warm": 1
     },
     "bytes": 44,
+    "scans": []
+  },
+  "slskd key rotation outside Desktop": {
+    "queries": {
+      "cold": 1,
+      "warm": 1
+    },
+    "bytes": 141,
     "scans": []
   },
   "friends": {
