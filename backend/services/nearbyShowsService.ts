@@ -404,6 +404,17 @@ const sortShows = <
     return (a.distance ?? Number.POSITIVE_INFINITY) - (b.distance ?? Number.POSITIVE_INFINITY);
   });
 
+const showDetails = (event: Awaited<ReturnType<typeof getShows>>[number]) => ({
+  id: event.id,
+  url: event.url,
+  date: event.date,
+  time: event.time,
+  dateTime: event.dateTime,
+  venueName: event.venueName,
+  city: event.city,
+  region: event.region,
+});
+
 export const getNearbyShows = async (
   location: NearbyLocation,
   library: ArtistInput[],
@@ -423,18 +434,20 @@ export const getNearbyShows = async (
     lon: Math.round(origin.longitude),
   });
   const shows = [];
-  for (const { artists, latitude, longitude, ...event } of events) {
+  for (const event of events) {
     const matches = new Map<string, ArtistSource>();
-    for (const artist of artists) {
+    for (const artist of event.artists) {
       const match = artistMap.get(artist.mbid) ?? artistMap.get(toArtistKey(artist.name));
       if (match) matches.set(match.name, match.sourceType);
     }
-    const venue = toCoordinates(latitude, longitude);
+    const venue = toCoordinates(event.latitude, event.longitude);
     if (!matches.size || !venue) continue;
     const miles = milesBetween(origin, venue);
     if (miles > DEFAULT_RADIUS_MILES) continue;
     shows.push({
-      ...event,
+      ...showDetails(event),
+      eventName: event.eventName,
+      image: event.image,
       distance: Math.round(miles),
       artistNames: [...matches.keys()],
       sourceTypes: [...new Set(matches.values())],
@@ -450,14 +463,7 @@ export const getArtistShows = async (userId: number, mbid: string) => {
   const origin = toCoordinates(location?.latitude, location?.longitude);
   const shows = sortShows(
     events.map((event) => ({
-      id: event.id,
-      url: event.url,
-      date: event.date,
-      time: event.time,
-      dateTime: event.dateTime,
-      venueName: event.venueName,
-      city: event.city,
-      region: event.region,
+      ...showDetails(event),
       distance:
         origin && event.latitude != null && event.longitude != null
           ? Math.round(

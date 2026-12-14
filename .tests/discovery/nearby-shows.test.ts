@@ -43,6 +43,7 @@ test("matches by artist ID, falls back to names for untagged artists and filters
       shows: [
         {
           ...concert("shared", "Stage name"),
+          providerOnly: "upstream metadata",
           artists: [
             { name: "Stage name", mbid },
             { name: "Bjork", mbid: "other" },
@@ -60,6 +61,8 @@ test("matches by artist ID, falls back to names for untagged artists and filters
     [{ name: "Björk" }],
     [{ name: "Stage name", id: "wrong" }],
   );
+  assert.ok(shows[0]);
+  assert.equal("providerOnly" in shows[0], false);
   assert.deepEqual(
     shows.map(({ id, artistNames, sourceTypes }) => ({ id, artistNames, sourceTypes })),
     [

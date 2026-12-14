@@ -1335,7 +1335,7 @@ export async function getPoolStats({ signal }: MetadataRequestOptions = {}) {
   }
 }
 
-const concertSchema = v.object({
+const concertSchema = v.looseObject({
   id: v.string(),
   eventName: v.string(),
   url: v.pipe(v.string(), v.regex(/^https?:\/\//i)),
@@ -1348,10 +1348,10 @@ const concertSchema = v.object({
   region: v.nullable(v.string()),
   latitude: v.nullable(v.number()),
   longitude: v.nullable(v.number()),
-  artists: v.array(v.object({ name: v.string(), mbid: v.string() })),
+  artists: v.array(v.looseObject({ name: v.string(), mbid: v.string() })),
 });
 
-const concertsSchema = v.object({ shows: v.array(concertSchema) });
+const concertsSchema = v.looseObject({ shows: v.array(concertSchema) });
 
 export async function getShows(params: { artist: string } | { lat: number; lon: number }) {
   try {
