@@ -81,3 +81,19 @@ test("mapping forms return to the mapping list and then Downloads", () => {
   direct.back();
   assert.equal(direct.path(), "downloads/mappings");
 });
+
+test("Listening returns to the history or scrobbling list that opened a service", () => {
+  for (const list of ["history", "scrobbling"]) {
+    const history = browserHistory();
+    history.open("");
+    history.open("listening");
+    history.open("listening/" + list);
+    history.open("listening/" + list + "/listenbrainz");
+    history.back();
+    assert.equal(history.path(), "listening/" + list);
+    history.back();
+    assert.equal(history.path(), "listening");
+    history.close();
+    assert.equal(history.path(), null);
+  }
+});

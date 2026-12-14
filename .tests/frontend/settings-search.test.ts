@@ -99,7 +99,7 @@ test("settings paths fall back to profile and resolve legacy aliases", () => {
 test("visible labels and import sources lead to their actual settings", () => {
   const targets = {
     "imported history": "listening/spotify",
-    "bring your own history": "listening/spotify",
+    "bring your own history": "listening/history",
     "google takeout": "listening/spotify",
     "youtube music": "listening/spotify",
     "friend libraries": "library",
@@ -110,7 +110,8 @@ test("visible labels and import sources lead to their actual settings", () => {
     "cached data": "system",
     "set up Aurral Connect": "connect",
     date: "system",
-    mode: "listening",
+    recommendations: "listening",
+    scrobbling: "listening/scrobbling",
     gain: "listening",
     "discord rich presence": "desktop",
     "download clients": "downloads",
