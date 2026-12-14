@@ -1,5 +1,5 @@
 import type { ReleaseGroup } from "./utils.ts";
-import { artistReleaseKind } from "../../../../lib/artistDiscography.ts";
+import { artistReleaseKind, RELEASE_PAGE_SIZE } from "../../../../lib/artistDiscography.ts";
 
 const hasReleaseGroupType = (releaseGroup: ReleaseGroup | null | undefined, type: string) =>
   releaseGroup?.["primary-type"] === type ||
@@ -44,3 +44,11 @@ export const matchesReleaseGroupSearch = (
         .trim()
         .toLowerCase(),
     );
+
+const RELEASE_PAGE_SIZES = [RELEASE_PAGE_SIZE, 48, 96] as const;
+
+export function releasePageOptions(requestedSize: number, canResize: boolean) {
+  const pageSizes = canResize ? RELEASE_PAGE_SIZES : [RELEASE_PAGE_SIZE];
+  const pageSize = pageSizes.find((size) => size === requestedSize) ?? RELEASE_PAGE_SIZE;
+  return { pageSize, pageSizes };
+}

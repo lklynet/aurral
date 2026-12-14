@@ -10,6 +10,7 @@ export const API_FEATURES = [
   "libraryStatusFilter",
   "albumEditions",
   "artistReleaseArchive",
+  "artistArchivePageSize",
   "activityCauses",
   "activityPanel",
   "librarySorts",

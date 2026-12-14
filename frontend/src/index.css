@@ -7120,7 +7120,9 @@ button.native-library-genre-row:focus-visible {
 }
 
 .native-library-pagination--numbered {
+  container-type: inline-size;
   flex-wrap: wrap;
+  row-gap: 0.25rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -7130,8 +7132,24 @@ button.native-library-genre-row:focus-visible {
   gap: inherit;
 }
 
-.native-library-pagination--numbered {
-  row-gap: 0.25rem;
+.native-library-pagination__pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: inherit;
+}
+
+@container (width < 30rem) {
+  .native-library-pagination__group:last-child {
+    gap: 0;
+  }
+}
+
+@container (width < 24.75rem) {
+  .native-library-pagination__pages:has(> :nth-child(6)) {
+    max-width: 11rem;
+  }
 }
 
 .native-library-pagination__size {

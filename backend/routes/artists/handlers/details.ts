@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import * as v from "valibot";
 import { UUID_REGEX } from "../../../../lib/uuid.ts";
-import { artistReleaseKind } from "../../../../lib/artistDiscography.ts";
+import { artistReleaseKind, RELEASE_PAGE_SIZE } from "../../../../lib/artistDiscography.ts";
 import { logger } from "../../../services/logger.ts";
 import { dbOps } from "../../../db/helpers/index.ts";
 import { cacheFor } from "../../../middleware/cacheHeaders.ts";
@@ -186,7 +186,7 @@ const archiveQuery = v.object({
   page: v.optional(v.pipe(v.string(), v.toNumber(), v.safeInteger(), v.minValue(1)), "1"),
   size: v.optional(
     v.pipe(v.string(), v.toNumber(), v.safeInteger(), v.minValue(1), v.maxValue(100)),
-    "24",
+    String(RELEASE_PAGE_SIZE),
   ),
   sort: v.optional(v.picklist(["date", "name", "popularity"]), "date"),
   dir: v.optional(v.picklist(["asc", "desc"])),
