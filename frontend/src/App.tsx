@@ -83,6 +83,14 @@ function LegacyFavoritesRedirect() {
   const { search, hash } = useLocation();
   return <Navigate replace to={{ pathname: "/favorites", search, hash }} />;
 }
+function LegacyAlbumArtistsRedirect() {
+  const { search, hash } = useLocation();
+  const params = new URLSearchParams(search);
+  params.set("albumArtists", "1");
+  return (
+    <Navigate replace to={{ pathname: "/library/artists", search: params.toString(), hash }} />
+  );
+}
 const LibraryPage = eagerLazy(routeModules.library);
 const WrappedPage = eagerLazy(routeModules.wrapped);
 const FriendPage = eagerLazy(routeModules.friend);
@@ -468,6 +476,7 @@ const appRoutes = createRoutesFromElements(
         <Route path="/library/artist/:artistId" element={<ArtistDetailsPage />} />
         <Route path="/favorites" element={<FavoritesPage />} />
         <Route path="/library/favorites" element={<LegacyFavoritesRedirect />} />
+        <Route path="/library/album-artists" element={<LegacyAlbumArtistsRedirect />} />
         <Route path="/library/:section?" element={<LibraryPage />} />
         <Route
           path="/flows"

@@ -9,10 +9,10 @@
   },
   "library home": {
     "queries": {
-      "cold": 23,
+      "cold": 22,
       "warm": 19
     },
-    "bytes": 74132,
+    "bytes": 72864,
     "scans": []
   },
   "library albums": {

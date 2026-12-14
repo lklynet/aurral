@@ -32,7 +32,7 @@ export const scenarios: Scenario[] = [
   {
     name: "library home",
     random: true,
-    requests: () => ["/api/library/home"],
+    requests: () => ["/api/library/home?compact=true"],
   },
   {
     name: "library albums",

@@ -1015,7 +1015,7 @@ function useAlbumLibraryContext(
     libraryAlbum,
     actions,
     isPreviewLibrary,
-    tracksLoaded: hasCompleteLibraryTracks(queryData?.pageResults?.[0]),
+    tracksLoaded: hasCompleteLibraryTracks(queryData?.page),
   });
 
   return {

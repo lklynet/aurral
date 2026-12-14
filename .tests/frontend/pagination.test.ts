@@ -65,8 +65,9 @@ test("a Library list keeps the user's last sort and view unless the address name
   assert.equal(sortOf("sort=plays", "newest:desc"), "plays:asc");
   assert.equal(sortOf("dir=desc", "plays:asc"), "plays:desc");
   // Nothing saved, or a sort this section doesn't offer, falls back to the default.
-  assert.equal(sortOf("", null), "name:asc");
-  assert.equal(sortOf("", "favorited:desc"), "name:desc");
+  assert.equal(sortOf("", null), "newest:asc");
+  assert.equal(sortOf("", "name:asc"), "name:asc");
+  assert.equal(sortOf("", "favorited:desc"), "newest:desc");
 
   const viewOf = (search: string, remembered: string | null) =>
     libraryViewMode(new URLSearchParams(search), remembered);
