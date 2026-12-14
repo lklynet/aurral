@@ -15,7 +15,6 @@ const everything: SettingsSearchContext = {
   desktop: true,
   signInMethods: true,
   googleOAuth: true,
-  sidebarArt: true,
   friendLibraries: true,
   pluginsInstalled: true,
   connectEnabled: true,
@@ -98,6 +97,13 @@ test("settings paths fall back to profile and resolve legacy aliases", () => {
 
 test("visible labels and import sources lead to their actual settings", () => {
   const targets = {
+    "color scheme": "appearance",
+    "immersive mode": "appearance",
+    "artwork tint": "appearance",
+    theme: "appearance",
+    "manage themes": "appearance/themes",
+    "create theme": "appearance/themes",
+    "import theme": "appearance/themes",
     "imported history": "listening/spotify",
     "bring your own history": "listening/history",
     "google takeout": "listening/spotify",

@@ -9,7 +9,6 @@ import {
   type ComponentType,
   type LazyExoticComponent,
 } from "react";
-import { resolveSidebarStageBackdropVariant } from "../../components/SidebarStageBackdrop";
 import { Search } from "../../components/icons";
 import { useAuth } from "../../contexts/AuthContext";
 import { useSignInMethods } from "./components/ConnectedAccountsSection";
@@ -97,7 +96,6 @@ function useSettingsSearch(
     desktop: desktop !== null,
     signInMethods: showSignInMethods,
     googleOAuth,
-    sidebarArt: resolveSidebarStageBackdropVariant() !== null,
     friendLibraries: hasFeature("friendLibraries"),
     pluginsInstalled,
     connectEnabled: connected,

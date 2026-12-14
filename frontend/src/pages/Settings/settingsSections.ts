@@ -85,7 +85,6 @@ export type SettingsSearchContext = {
   desktop: boolean;
   signInMethods: boolean;
   googleOAuth: boolean;
-  sidebarArt: boolean;
   friendLibraries: boolean;
   pluginsInstalled: boolean;
   connectEnabled: boolean;
@@ -155,9 +154,9 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
   },
   appearance: {
     "Color scheme": "dark light system mode",
-    Theme: "presets custom colors import immersive mode artwork tint",
-    "Artist pages": "YouTube music videos hide",
-    Sidebar: { keywords: "environment art backdrop", when: (context) => context.sidebarArt },
+    Theme: "themes presets colors",
+    "Manage themes": { item: "themes", keywords: "custom create edit import export" },
+    "Immersive mode": { group: "Theme", keywords: "artwork tint player album colors" },
   },
   desktop: {
     App: "open at login startup run Aurral on this computer discord rich presence",

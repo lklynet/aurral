@@ -116,8 +116,8 @@ const STATUS_DEFAULTS = {
 export const AURRAL_THEME = {
   id: DEFAULT_THEME_ID,
   name: "Aurral",
-  light: { background: "#ffffff", text: "#171717", accent: "#525252" },
-  dark: { background: "#000000", text: "#ffffff", accent: "#b3b3b3" },
+  light: { background: "#ffffff", text: "#171717", accent: "#171717" },
+  dark: { background: "#000000", text: "#ffffff", accent: "#ffffff" },
 } satisfies Theme;
 
 export const BUILT_IN_THEMES: [Theme, ...Theme[]] = [AURRAL_THEME, ...THEME_PRESETS];
