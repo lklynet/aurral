@@ -5,7 +5,7 @@
   "type": "module",
   "dependencies": {
     "better-auth": "1.7.29",
-    "hono": "^4.13.23",
+    "hono": "^5.0.1",
     "obscenity": "0.4.6",
     "valibot": "^1.6.0"
   },
