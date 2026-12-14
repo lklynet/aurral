@@ -52,8 +52,15 @@ test("shared control rules accept Aurral button patterns", () => {
       {
         code: '<button role="menuitem" onClick={select}>Delete</button>;',
       },
+      {
+        code: "<Select value={sort} options={options} onChange={setSort} />;",
+      },
     ],
     invalid: [
+      {
+        code: '<select value={sort} onChange={handleChange}><option value="a">A</option></select>;',
+        errors: [{ messageId: "nativeSelect" }],
+      },
       {
         code: '<button type="button" onClick={save}>Save</button>;',
         errors: [{ messageId: "standardAction" }],

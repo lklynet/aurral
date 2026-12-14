@@ -157,9 +157,9 @@ const poolName = v.pipe(v.string(), v.trim(), v.nonEmpty());
 const poolId = v.pipe(v.string(), v.regex(UUID_REGEX));
 
 const editionVersion = v.pipe(v.string(), v.regex(/^[0-2][0-9a-f]{16}$/));
-const playlistIndexDocument = v.object({
+const playlistIndexDocument = v.looseObject({
   genres: v.array(
-    v.object({
+    v.looseObject({
       key: poolKey,
       name: poolName,
       artists: v.pipe(v.number(), v.integer(), v.minValue(1)),
@@ -167,7 +167,7 @@ const playlistIndexDocument = v.object({
     }),
   ),
   playlists: v.array(
-    v.object({
+    v.looseObject({
       id: poolKey,
       name: poolName,
       image: v.nullable(v.string()),
@@ -232,11 +232,11 @@ export const playlistIndexSchema = v.union([
   ),
 ]);
 
-export const playlistArtistsSchema = v.object({
+export const playlistArtistsSchema = v.looseObject({
   artists: v.record(poolId, v.record(poolKey, editionVersion)),
 });
 
-const poolTrack = v.object({
+const poolTrack = v.looseObject({
   recordingId: poolId,
   title: poolName,
   albumId: poolId,
@@ -246,9 +246,9 @@ const poolTrack = v.object({
   cover: v.nullable(v.string()),
 });
 
-export const playlistPoolSchema = v.object({
+export const playlistPoolSchema = v.looseObject({
   artists: v.array(
-    v.object({
+    v.looseObject({
       id: poolId,
       name: poolName,
       genres: v.array(v.string()),
@@ -257,7 +257,7 @@ export const playlistPoolSchema = v.object({
   ),
 });
 
-const publishedTrack = v.object({
+const publishedTrack = v.looseObject({
   ...poolTrack.entries,
   artistId: poolId,
   artistName: poolName,
@@ -266,7 +266,7 @@ const publishedTrack = v.object({
 
 export const EDITION_SIZE = 30;
 export const publishedTracksSchema = (version: string) =>
-  v.object({
+  v.looseObject({
     version: v.literal(version),
     tracks: v.pipe(
       v.array(publishedTrack),

@@ -64,11 +64,20 @@ const hostedSite = (): Plugin => ({
   },
 });
 
-export default defineConfig(({ mode }) => {
+function assertNoBakedApiUrl(disallowedMode: boolean, apiUrl: string | undefined) {
+  if (disallowedMode && apiUrl) {
+    throw new Error(
+      "Do not set VITE_API_URL in dev or hosted mode. Dev is single-origin (use AURRAL_API_PROXY_TARGET to point the Vite proxy at a backend), and hosted mode sets the API base per server at runtime.",
+    );
+  }
+}
+
+export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, cwd(), "");
   const hosted = mode === "hosted";
   const basePath = hosted ? "/" : normalizeBasePathWithTrailingSlash(env.VITE_BASE_PATH || "/");
   const isDev = mode === "development";
+  assertNoBakedApiUrl(command === "serve" || isDev || hosted, env.VITE_API_URL);
   const apiTarget = env.AURRAL_API_PROXY_TARGET || "http://localhost:3001";
 
   return {

@@ -1121,3 +1121,26 @@ test("playlist share manifests inherit known Library MBIDs without overriding pi
   assert.equal(detailsOnly.tracks[0]?.path, null);
   assert.equal(detailsOnly.tracks[1]?.releaseMbid, pinnedReleaseMbid);
 });
+
+test("share listener restricts non-lounge routes to GET/HEAD and allows POST only under /share/lounge", async () => {
+  const app = listener.createShareApp();
+
+  const nonLoungePost = await app.request("/share/some-token", { method: "POST" });
+  assert.equal(nonLoungePost.status, 405);
+  assert.equal(nonLoungePost.headers.get("allow"), "GET, HEAD");
+
+  const nonLoungeOptions = await app.request("/share/some-token", { method: "OPTIONS" });
+  assert.equal(nonLoungeOptions.status, 204);
+  assert.equal(nonLoungeOptions.headers.get("access-control-allow-methods"), "GET, HEAD");
+
+  const loungeOptions = await app.request("/share/lounge/some-token/join", { method: "OPTIONS" });
+  assert.equal(loungeOptions.status, 204);
+  assert.equal(loungeOptions.headers.get("access-control-allow-methods"), "GET, HEAD, POST");
+
+  const loungePost = await app.request("/share/lounge/some-token/join", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: "0000" }),
+  });
+  assert.notEqual(loungePost.status, 405);
+});
