@@ -91,7 +91,8 @@ using those routes. An absent name means the server does not promise it.
 | `desktopOidcSignIn`   | `GET /api/auth/oidc/login` also accepts a desktop loopback `app_redirect` (`http://127.0.0.1:<port>/api/auth/oidc/callback`) paired with an S256 PKCE `code_challenge`. The sign-in ends at that loopback address with `?code=` or `?error=` instead of `#`, and `POST /api/auth/oidc/exchange` trades `code` and `code_verifier` for a session without cookies.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 The `artistReleaseArchive` feature adds the opt-in artist discography mode and
-the paged archive. See [Artist metadata endpoints](/api/endpoints/#artist-metadata).
+the paged archive. `artistArchivePageSize` lets clients request a page size
+other than 24. See [Artist metadata endpoints](/api/endpoints/#artist-metadata).
 
 The registry is `backend/config/apiContract.ts`. A capability change updates that
 registry and this reference. The response checks in `.tests/api/` pin the fields

@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { apiFetchWithin, createCoverCache } from "../core.ts";
+import { RELEASE_PAGE_SIZE } from "../../../../../lib/artistDiscography.ts";
 import { artistsClient } from "../clients/artists.ts";
 import { queryClient, queryKeys } from "../../../queryClient.ts";
 
@@ -172,7 +173,7 @@ export const artistArchiveQueryOptions = (
   {
     q = "",
     page = 1,
-    size = 24,
+    size = RELEASE_PAGE_SIZE,
     sort = "date",
     dir = sort === "name" ? "asc" : "desc",
   }: {
@@ -188,7 +189,16 @@ export const artistArchiveQueryOptions = (
     queryFn: ({ signal }) =>
       parseResponse(
         artistsClient[":mbid"].archive.$get(
-          { param: { mbid }, query: { q, page: String(page), size: String(size), sort, dir } },
+          {
+            param: { mbid },
+            query: {
+              q,
+              page: String(page),
+              size: size === RELEASE_PAGE_SIZE ? undefined : String(size),
+              sort,
+              dir,
+            },
+          },
           { init: { signal } },
         ),
       ),

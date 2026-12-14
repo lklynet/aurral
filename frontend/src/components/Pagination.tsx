@@ -19,16 +19,18 @@ function PaginationSizeControl({
 }) {
   return (
     <div className="native-library-pagination__group">
-      <div className="native-library-pagination__size">
-        Items per page
-        <Select
-          className=""
-          aria-label="Items per page"
-          value={numbered.pageSize}
-          options={numbered.pageSizes.map((size) => ({ value: size, label: String(size) }))}
-          onChange={numbered.onPageSize}
-        />
-      </div>
+      {numbered.pageSizes.length > 1 && (
+        <div className="native-library-pagination__size">
+          Items per page
+          <Select
+            className=""
+            aria-label="Items per page"
+            value={numbered.pageSize}
+            options={numbered.pageSizes.map((size) => ({ value: size, label: String(size) }))}
+            onChange={numbered.onPageSize}
+          />
+        </div>
+      )}
       {numbered.total !== null && (
         <span>{paginationRange(page, numbered.pageSize, numbered.total)}</span>
       )}
@@ -73,24 +75,26 @@ export default function Pagination({
           <ArrowLeft aria-hidden="true" />
         </TooltipButton>
         {numbered ? (
-          paginationPages(page, pageCount).map((entry, index) =>
-            entry === "gap" ? (
-              <span key={`gap-${index}`} aria-hidden="true">
-                …
-              </span>
-            ) : (
-              <button
-                key={entry}
-                type="button"
-                className={`native-library-icon-button${entry === page ? " is-active" : ""}`}
-                aria-current={entry === page ? "page" : undefined}
-                aria-label={`Page ${entry}`}
-                onClick={() => onChange(entry)}
-              >
-                {entry}
-              </button>
-            ),
-          )
+          <div className="native-library-pagination__pages">
+            {paginationPages(page, pageCount).map((entry, index) =>
+              entry === "gap" ? (
+                <span key={`gap-${index}`} aria-hidden="true">
+                  …
+                </span>
+              ) : (
+                <button
+                  key={entry}
+                  type="button"
+                  className={`native-library-icon-button${entry === page ? " is-active" : ""}`}
+                  aria-current={entry === page ? "page" : undefined}
+                  aria-label={`Page ${entry}`}
+                  onClick={() => onChange(entry)}
+                >
+                  {entry}
+                </button>
+              ),
+            )}
+          </div>
         ) : (
           <span>{hasMore ? `Page ${page}` : `Page ${page} of ${pageCount}`}</span>
         )}
