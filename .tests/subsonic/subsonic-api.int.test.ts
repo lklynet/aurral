@@ -725,6 +725,8 @@ test("transcodes requested formats and bitrate limits while preserving raw strea
       libraryStream.replace("/stream/", "/file-stream/"),
       `/api/playlists/stream/${libraryFavoriteJobId}`,
     ]) {
+      const analysis = await apiFetch(`${streamPath}?smartRepeat=1`);
+      assert.deepEqual(await analysis.json(), { plan: null });
       const original = await apiFetch(streamPath);
       assert.equal(original.headers.get("content-type"), originalType);
       assert.deepEqual(Buffer.from(await original.arrayBuffer()), flac);

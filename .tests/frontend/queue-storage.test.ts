@@ -240,3 +240,9 @@ test("devices drop the tag that tells two Aurral players apart", () => {
   assert.equal(deviceName("Aurral Pocket on iPhone 1a2b"), "Aurral Pocket on iPhone");
   assert.equal(deviceName("Feishin"), "Feishin");
 });
+
+test("smart repeat survives a queue restore", () => {
+  const state = playing(makeTracks(2));
+  const restored = restore({ ...state, repeatMode: "smart" }, { owner: "u1", position: 31 });
+  assert.equal(restored?.repeatMode, "smart");
+});

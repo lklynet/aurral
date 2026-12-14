@@ -324,6 +324,7 @@ function PageControls({
     </div>
   );
 }
+
 function useActivityQuery(
   screen: Screen,
   access: boolean,
@@ -349,7 +350,12 @@ function useActivityQuery(
   return useQuery({
     queryKey: [...key, screen, access, page, q, filter],
     queryFn: ({ signal }) => loadActivity(screen, access, page, q, filter, signal),
-    refetchInterval: getActivityPollIntervalMs({ isConnected, isListLikeView: view !== "recent" }),
+    refetchInterval: ({ state: { data } }) =>
+      getActivityPollIntervalMs({
+        isConnected,
+        isListLikeView: view !== "recent",
+        items: data?.view === "group" || data?.view === "search" ? data.items : undefined,
+      }),
     staleTime: 0,
     gcTime: 30000,
   });

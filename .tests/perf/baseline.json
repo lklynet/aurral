@@ -4,7 +4,7 @@
       "cold": 3,
       "warm": 3
     },
-    "bytes": 1546,
+    "bytes": 1638,
     "scans": []
   },
   "library home": {
@@ -45,6 +45,14 @@
       "warm": 9
     },
     "bytes": 87926,
+    "scans": []
+  },
+  "smart repeat": {
+    "queries": {
+      "cold": 6,
+      "warm": 6
+    },
+    "bytes": 68,
     "scans": []
   },
   "library artist list": {

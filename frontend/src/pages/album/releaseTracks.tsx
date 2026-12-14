@@ -3,7 +3,7 @@ import { useCallback, useMemo } from "react";
 import { Plus } from "../../components/icons";
 import SearchLibraryCheck from "../../components/SearchLibraryCheck";
 import type { TrackListRow } from "../../components/TrackList";
-import { useAudioQueue } from "../../contexts/audioQueueContext";
+import { useTrackPlayback } from "../../hooks/useTrackPlayback";
 import { useToast } from "../../contexts/ToastContext";
 import { useTrackDownload, type TrackDownloadAction } from "../../hooks/useTrackDownload";
 import { useAddTrackToLibrary } from "../../hooks/useAddTrackToLibrary";
@@ -148,36 +148,17 @@ export function useReleasePreviewQueue({
     [normalizeTrack, tracks],
   );
   const toolbar = useAlbumTrackListToolbar({ getQueueTracks, playbackSource });
-  const { currentTrack, isPlaying, isLoading, isStarting, playTrack, togglePlayPause } =
-    useAudioQueue();
-  const previewTrack = useCallback(
-    (track: ReleaseGroupTrack, index: number) => {
-      const normalized = normalizeTrack(track, index);
-      if (!normalized.src) return;
-      if (currentTrack?.id === normalized.id) {
-        togglePlayPause();
-        return;
-      }
-      playTrack(normalized, { source: playbackSource, queue: getQueueTracks() });
-    },
-    [currentTrack?.id, getQueueTracks, normalizeTrack, playTrack, playbackSource, togglePlayPause],
-  );
+  const { current, row } = useTrackPlayback(playbackSource);
   const previewPlayback = (track: ReleaseGroupTrack, index: number) => {
-    const isCurrent = currentTrack?.id === releaseTrackId(track, trackKey, index);
-    return {
-      active: isCurrent,
-      playing: isCurrent && (isPlaying || isStarting),
-      loading: isCurrent && isLoading,
-      onPlay: track.preview_url ? () => previewTrack(track, index) : null,
-      previewOnly: Boolean(track.preview_url) || !awaitingRelease,
-    };
+    if (!track.preview_url) return { onPlay: null, previewOnly: !awaitingRelease };
+    const active = current?.id === releaseTrackId(track, trackKey, index) && current.isPreview;
+    return row({ active, previewOnly: true, resolve: () => normalizeTrack(track, index) });
   };
   return {
     ...toolbar,
     trackKey,
     normalizeTrack,
     getQueueTracks,
-    previewTrack,
     previewPlayback,
     isOwned,
     awaitingRelease,

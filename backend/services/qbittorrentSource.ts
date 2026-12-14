@@ -12,6 +12,7 @@ import {
   type AlbumQuery,
   type DownloadSource,
   type Upgrade,
+  wholePercent,
 } from "./download/downloadSource.ts";
 import {
   buildUsenetSearchQueries,
@@ -304,7 +305,7 @@ export const qbittorrentSource = {
     },
   },
   async inFlight(ids) {
-    const listed = new Set(
+    const listed = new Map(
       (await qbittorrentClient.torrents())
         .filter(
           (torrent) =>
@@ -313,9 +314,11 @@ export const qbittorrentSource = {
             !stalled(torrent) &&
             downloading(torrent),
         )
-        .flatMap((torrent) => tagList(torrent.tags)),
+        .flatMap((torrent) =>
+          tagList(torrent.tags).map((tag) => [tag, wholePercent(torrent.progress, 1)] as const),
+        ),
     );
-    return new Set(ids.filter((id) => listed.has(id)));
+    return new Map(ids.flatMap((id) => (listed.has(id) ? [[id, listed.get(id) ?? null]] : [])));
   },
   async status({ id, directory }) {
     const torrent = await taggedTorrent(id);

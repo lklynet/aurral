@@ -52,6 +52,10 @@ export const scenarios: Scenario[] = [
     name: "library artists",
     requests: () => [library({ kind: "artists", page: 1, pageSize: 100, sort: "name" })],
   },
+  {
+    name: "smart repeat",
+    requests: () => ["/api/library/stream/perf:album:0/perf:track:0?smartRepeat=1"],
+  },
   { name: "library artist list", requests: () => ["/api/library/artists"] },
   {
     name: "library tracks",

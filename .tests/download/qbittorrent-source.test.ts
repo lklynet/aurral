@@ -449,7 +449,7 @@ test("status fails a torrent qBittorrent has kept active for an hour without rec
   };
   fake.torrents = [torrent];
   try {
-    assert.deepEqual(await qbittorrentSource.inFlight(["aurral-1"]), new Set());
+    assert.deepEqual(await qbittorrentSource.inFlight(["aurral-1"]), new Map());
     await assert.rejects(
       qbittorrentSource.status({ id: "aurral-1", directory }),
       (error) =>
@@ -457,23 +457,23 @@ test("status fails a torrent qBittorrent has kept active for an hour without rec
         error.message === "qBittorrent received no data for an hour",
     );
     Object.assign(torrent, { state: "metaDL", progress: 0 });
-    assert.deepEqual(await qbittorrentSource.inFlight(["aurral-1"]), new Set());
+    assert.deepEqual(await qbittorrentSource.inFlight(["aurral-1"]), new Map());
     await assert.rejects(
       qbittorrentSource.status({ id: "aurral-1", directory }),
       DownloadSourceError,
     );
-    Object.assign(torrent, { time_active: 3599, last_activity: now - 86_400 });
-    assert.deepEqual(await qbittorrentSource.inFlight(["aurral-1"]), new Set(["aurral-1"]));
+    Object.assign(torrent, { time_active: 3599, last_activity: now - 86_400, progress: 0.256 });
+    assert.deepEqual(await qbittorrentSource.inFlight(["aurral-1"]), new Map([["aurral-1", 25]]));
     assert.deepEqual(await qbittorrentSource.status({ id: "aurral-1", directory }), {
       done: false,
     });
     Object.assign(torrent, { time_active: 86_400, last_activity: now - 3599 });
-    assert.deepEqual(await qbittorrentSource.inFlight(["aurral-1"]), new Set(["aurral-1"]));
+    assert.deepEqual(await qbittorrentSource.inFlight(["aurral-1"]), new Map([["aurral-1", 25]]));
     assert.deepEqual(await qbittorrentSource.status({ id: "aurral-1", directory }), {
       done: false,
     });
     Object.assign(torrent, { state: "queuedDL", time_active: 0, last_activity: now - 86_400 });
-    assert.deepEqual(await qbittorrentSource.inFlight(["aurral-1"]), new Set(["aurral-1"]));
+    assert.deepEqual(await qbittorrentSource.inFlight(["aurral-1"]), new Map([["aurral-1", 25]]));
     assert.deepEqual(await qbittorrentSource.status({ id: "aurral-1", directory }), {
       done: false,
     });
@@ -845,27 +845,33 @@ async function lowlandsAlbumJob(t: TestContext, titles: string[]) {
   );
 }
 
-test("an album attempt downloads only its tracks once the torrent's files show the release", async (t) => {
-  await lowlandsTorrent();
-  const jobId = await lowlandsAlbumJob(t, ["Tide", "Night Drive"]);
+for (const style of ["numbered", "scene"]) {
+  test(`an album attempt picks just the requested track from ${style} file names`, async (t) => {
+    await lowlandsTorrent(
+      style === "scene"
+        ? (title, place) => `0${place}-glass_coast-${title.toLowerCase().replaceAll(" ", "_")}`
+        : undefined,
+    );
+    const jobId = await lowlandsAlbumJob(t, ["Tide", "Night Drive"]);
 
-  await runPipeline({
-    jobId,
-    phase: "search",
-    source: "qbittorrent",
-    albumGrab: true,
-    albumGroupJobIds: [jobId],
-    releaseMbid: "lowlands-release",
+    await runPipeline({
+      jobId,
+      phase: "search",
+      source: "qbittorrent",
+      albumGrab: true,
+      albumGroupJobIds: [jobId],
+      releaseMbid: "lowlands-release",
+    });
+    assert.deepEqual(
+      fake.torrents[0]?.files.map((file) => file.priority),
+      [0, 1],
+    );
+    const job = trackedJob(downloadTracker, jobId);
+    assert.equal(job.status, "done");
+    await access(String(job.finalPath));
+    assert.deepEqual(fake.deleted, []);
   });
-  assert.deepEqual(
-    fake.torrents[0]?.files.map((file) => file.priority),
-    [0, 1],
-  );
-  const job = trackedJob(downloadTracker, jobId);
-  assert.equal(job.status, "done");
-  await access(String(job.finalPath));
-  assert.deepEqual(fake.deleted, []);
-});
+}
 
 test("an album attempt that joins a torrent another attempt narrowed leaves its picks alone", async (t) => {
   await lowlandsTorrent();

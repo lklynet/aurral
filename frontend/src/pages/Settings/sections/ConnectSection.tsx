@@ -56,8 +56,6 @@ const hostOfUrl = (url: string | null, slug: string | null, domain: string) => {
   return slug ? `${slug}.${domain}` : domain;
 };
 
-export { useConnectNeedsAttention } from "../settingsIndicators";
-
 function connectErrorInfo(error: unknown) {
   const failure = readApiError(error);
   const code = failure.error;

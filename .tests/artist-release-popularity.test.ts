@@ -187,6 +187,21 @@ test("the compact artist view leaves archive releases in searchable, ordered pag
       .map(({ id }) => id),
   );
 
+  const larger = await detailsClient.artists[":mbid"].archive.$get({
+    param: { mbid },
+    query: { page: "2", size: "10" },
+  });
+  const largerData = await larger.json();
+  assert.ok("items" in largerData);
+  assert.equal(largerData.pageCount, 3);
+  assert.deepEqual(
+    largerData.items.map(({ id }) => id),
+    [...archive, keyboard, soundtrack]
+      .reverse()
+      .slice(10, 20)
+      .map(({ id }) => id),
+  );
+
   const search = await detailsClient.artists[":mbid"].archive.$get({
     param: { mbid },
     query: { q: "quebec 2023" },

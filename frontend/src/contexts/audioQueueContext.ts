@@ -88,6 +88,7 @@ export type AudioQueueActionsValue = Pick<
 >;
 
 export type AudioQueueValue = {
+  playDownloaded?: (track: QueueTrack, fromEntryId: string | null) => void;
   preview?: {
     start: (track: QueueTrack) => void;
     end: () => void;
@@ -118,6 +119,7 @@ export type AudioQueueValue = {
   isShuffleEnabled: boolean;
   setShuffleEnabled: (enabled: boolean) => void;
   repeatMode: RepeatMode;
+  smartRepeatReady: boolean;
   toggleRepeat: () => void;
   autoplayEnabled: boolean;
   setAutoplayEnabled: (enabled: boolean) => void;

@@ -13,6 +13,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ComponentType,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { Check, ChevronLeft, ChevronRight, MoreVertical } from "./icons";
 import type { To } from "react-router";
@@ -359,6 +360,7 @@ type LibraryItemMenuProps = {
   menuLabel?: string;
   disabled?: boolean;
   contextMenu?: boolean;
+  externalTrigger?: HTMLElement;
   onLongPress?: () => void;
   content?: LibraryMenuItem["submenuContent"];
   align?: "start" | "end";
@@ -523,6 +525,54 @@ function findActiveMobileSubmenu(
   return items.find((item) => item.id === openSubmenuId && hasSubmenu(item)) ?? null;
 }
 
+function MenuTrigger({
+  ref,
+  className,
+  label,
+  icon,
+  text,
+  tooltipPlacement,
+  open,
+  disabled,
+  onToggle,
+}: {
+  ref: RefObject<HTMLButtonElement | null>;
+  className: string;
+  label: string;
+  icon: ReactNode;
+  text?: string;
+  tooltipPlacement?: "top";
+  open: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <TooltipButton
+      ref={ref}
+      className={className}
+      label={label}
+      tooltipPlacement={tooltipPlacement}
+      aria-label={label}
+      aria-haspopup="menu"
+      aria-expanded={open}
+      disabled={disabled}
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggle();
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowDown" || open) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onToggle();
+      }}
+    >
+      {icon}
+      {text ? <span className="native-library-item-menu__trigger-text">{text}</span> : null}
+    </TooltipButton>
+  );
+}
+
 const LIBRARY_MENU_DEFAULTS = {
   items: [] as LibraryMenuItem[],
   triggerClassName: "native-library-item-menu__trigger",
@@ -546,6 +596,7 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
     menuLabel = `${label} actions`,
     disabled,
     contextMenu,
+    externalTrigger,
     onLongPress,
     content,
     align,
@@ -589,23 +640,30 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
     });
   }, [activeMobileSubmenu?.id, isMobile, open]);
 
-  const closeMenu = useCallback((restoreFocus = true) => {
-    const registeredCloser = registeredCloserRef.current;
-    const ownsActiveMenu = registeredCloser !== null && activeMenuCloser === registeredCloser;
-    setOpen(false);
-    setOpenSubmenuId(null);
-    setAnchor(null);
-    setPosition(null);
-    setSubmenuSide("right");
-    setPendingAction("");
-    if (ownsActiveMenu) {
-      activeMenuCloser = null;
-      registeredCloserRef.current = null;
-    }
-    if (restoreFocus && ownsActiveMenu) {
-      window.requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
-    }
-  }, []);
+  const focusTrigger = useCallback(() => {
+    (externalTrigger ?? triggerRef.current)?.focus({ preventScroll: true });
+  }, [externalTrigger]);
+
+  const closeMenu = useCallback(
+    (restoreFocus = true) => {
+      const registeredCloser = registeredCloserRef.current;
+      const ownsActiveMenu = registeredCloser !== null && activeMenuCloser === registeredCloser;
+      setOpen(false);
+      setOpenSubmenuId(null);
+      setAnchor(null);
+      setPosition(null);
+      setSubmenuSide("right");
+      setPendingAction("");
+      if (ownsActiveMenu) {
+        activeMenuCloser = null;
+        registeredCloserRef.current = null;
+      }
+      if (restoreFocus && ownsActiveMenu) {
+        window.requestAnimationFrame(focusTrigger);
+      }
+    },
+    [focusTrigger],
+  );
 
   const openMenu = useCallback(
     (nextAnchor: MenuAnchor) => {
@@ -830,7 +888,7 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
     try {
       if (item.closeBeforeSelect) {
         closeMenu(false);
-        triggerRef.current?.focus({ preventScroll: true });
+        focusTrigger();
         await item.onSelect?.(event);
         return;
       }
@@ -888,32 +946,19 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
 
   return (
     <div className="native-library-item-menu" ref={menuRootRef}>
-      <TooltipButton
-        ref={triggerRef}
-        className={`${triggerClassName}${open ? " is-open" : ""}`}
-        label={triggerLabel}
-        tooltipPlacement={tooltipPlacement}
-        aria-label={triggerLabel}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        disabled={disabled}
-        onClick={(event) => {
-          event.stopPropagation();
-          if (open) closeMenu();
-          else openFromTrigger();
-        }}
-        onKeyDown={(event) => {
-          if (event.key !== "ArrowDown" || open) return;
-          event.preventDefault();
-          event.stopPropagation();
-          openFromTrigger();
-        }}
-      >
-        {triggerIcon}
-        {triggerText ? (
-          <span className="native-library-item-menu__trigger-text">{triggerText}</span>
-        ) : null}
-      </TooltipButton>
+      {!externalTrigger ? (
+        <MenuTrigger
+          ref={triggerRef}
+          className={`${triggerClassName}${open ? " is-open" : ""}`}
+          label={triggerLabel}
+          icon={triggerIcon}
+          text={triggerText}
+          tooltipPlacement={tooltipPlacement}
+          open={open}
+          disabled={disabled}
+          onToggle={() => (open ? closeMenu() : openFromTrigger())}
+        />
+      ) : null}
       {open && position
         ? createPortal(
             <div
