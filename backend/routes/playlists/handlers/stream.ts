@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { downloadTracker } from "../../../services/downloadJobs/downloadTracker.ts";
-import { flowPlaylistConfig } from "../../../services/playlists/flowPlaylistConfig.ts";
+import { canAccessStaticPlaylist } from "../../../services/downloadJobs/jobAccess.ts";
 import { resolveDirectLibraryPlaylistTrack } from "../../../services/playlists/playlistJobs.ts";
 import { requireStreamAuth } from "../../../middleware/guards.ts";
 import { noCache } from "../../../middleware/cacheHeaders.ts";
@@ -29,12 +29,7 @@ export default new Hono<AppEnv>()
       const job = downloadTracker.getJob(jobId);
       if (!job) {
         const direct = resolveDirectLibraryPlaylistTrack(jobId);
-        const playlist = direct ? flowPlaylistConfig.getStaticPlaylist(direct.playlistId) : null;
-        if (
-          !direct ||
-          !playlist ||
-          !flowPlaylistConfig.canUserAccessStaticPlaylist(c.get("user"), playlist)
-        ) {
+        if (!direct || !canAccessStaticPlaylist(c.get("user"), direct.playlistId)) {
           return c.json({ error: "Track not found" }, 404);
         }
         return stream(direct.finalPath);

@@ -17,6 +17,7 @@ export type Scenario = {
   writes?: true;
   activeJobs?: number;
   method?: "POST";
+  json?: unknown;
   expectedStatus?: number;
   requests: (context: PerfContext) => string[];
 };
@@ -191,6 +192,20 @@ export const scenarios: Scenario[] = [
   {
     name: "playlist tracks",
     requests: ({ playlistId }) => [`/api/playlists/jobs/${playlistId.slice("shared:".length)}`],
+  },
+  {
+    name: "restore play queue",
+    method: "POST",
+    requests: () => ["/api/play-queue/resolve"],
+    json: {
+      refs: [
+        ...Array.from({ length: 100 }, (_, i) => ({
+          songId: `song:recording:40000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+        })),
+        ...Array.from({ length: 50 }, (_, i) => ({ jobId: `perf-job-${i + 1}` })),
+        ...Array.from({ length: 50 }, (_, i) => ({ jobId: `missing-${i}` })),
+      ],
+    },
   },
   { name: "activity panel", requests: () => ["/api/requests/overview"] },
   {

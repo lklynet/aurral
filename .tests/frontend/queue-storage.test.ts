@@ -12,6 +12,7 @@ import {
   remoteQueueFor,
   remoteQueueStep,
   serializeQueue,
+  stableQueueRef,
 } from "../../frontend/src/utils/queueStorage.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
 
@@ -231,6 +232,38 @@ test("another device's newer queue loads into an empty player and is offered ove
   assert.equal(remoteQueueStep(remote, { ...here, seen: 2000, queued: true }), null);
   assert.equal(
     remoteQueueStep({ ...remote, changedBy: here.device }, { ...here, queued: false }),
+    null,
+  );
+});
+
+test("a saved queue names library songs and playlist jobs for one restore request", () => {
+  assert.deepEqual(stableQueueRef({ src: "/api/library/stream/1/11", trackMbid: " MBID-A " }), {
+    songId: "song:recording:mbid-a",
+    albumId: 1,
+    trackId: 11,
+  });
+  assert.deepEqual(
+    stableQueueRef({
+      src: "/api/library/stream/1/11",
+      download: { trackMbid: "mbid-from-download" },
+    }),
+    { songId: "song:recording:mbid-from-download", albumId: 1, trackId: 11 },
+  );
+  assert.deepEqual(stableQueueRef({ src: "/api/playlists/stream/job%201", trackMbid: "mbid-a" }), {
+    jobId: "job 1",
+    songId: "song:recording:mbid-a",
+  });
+  assert.equal(
+    stableQueueRef({ src: "/api/library/stream/1/11", trackMbid: "mbid-a", isPreview: true }),
+    null,
+  );
+  assert.deepEqual(stableQueueRef({ src: "/api/library/stream/1/11" }), {
+    trackId: 11,
+    albumId: 1,
+  });
+  assert.equal(stableQueueRef({ src: "/api/library/file-stream/1/11" }), null);
+  assert.equal(
+    stableQueueRef({ src: "https://cdn.example/preview.mp3", trackMbid: "mbid-a" }),
     null,
   );
 });

@@ -7,7 +7,7 @@ import {
   type PlaylistTrack,
   type PlaylistTrackInput,
 } from "./playlistTracks.ts";
-import type { LibraryMediaFilesRow } from "../../db/rows.ts";
+import type { LibraryMediaFilesRow, PlaylistTracksRow } from "../../db/rows.ts";
 
 type HydratedMediaRow = Pick<
   LibraryMediaFilesRow,
@@ -364,23 +364,35 @@ export function staticPlaylistTrackSummaries(
   return summariesById;
 }
 
-const directStreamByMembershipStmt = db.prepare<[string], { playlist_id: string; path: string }>(`
-  SELECT pt.playlist_id, media.path
+const directStreams = db.prepare<
+  [string],
+  Pick<PlaylistTracksRow, "membership_id" | "playlist_id"> &
+    Pick<LibraryMediaFilesRow, "path" | "track_id" | "album_id">
+>(`
+  SELECT pt.membership_id, pt.playlist_id, media.path, media.track_id, media.album_id
   FROM playlist_tracks AS pt
   JOIN library_media_files AS media
     ON media.track_id = pt.library_track_id AND media.available = 1 AND media.source NOT IN ('flow', 'friend')
-  WHERE pt.membership_id = ?
+  WHERE pt.membership_id IN (SELECT value FROM json_each(?))
     AND pt.canonical_job_id IS NULL
     AND pt.library_track_id IS NOT NULL
   ORDER BY
     (pt.library_album_id IS NOT NULL AND media.album_id = pt.library_album_id) DESC,
     (media.source = 'aurral') DESC,
     media.path
-  LIMIT 1
 `);
 
+export function directLibraryPlaylistTracks(membershipIds: string[]) {
+  const byMembership = new Map<string, ReturnType<typeof directStreams.all>[number]>();
+  if (!membershipIds.length) return byMembership;
+  for (const row of directStreams.all(JSON.stringify(membershipIds))) {
+    if (!byMembership.has(row.membership_id)) byMembership.set(row.membership_id, row);
+  }
+  return byMembership;
+}
+
 export function resolveDirectLibraryPlaylistTrack(membershipId: string) {
-  const row = directStreamByMembershipStmt.get(membershipId);
+  const row = directLibraryPlaylistTracks([membershipId]).get(membershipId);
   return row ? { playlistId: row.playlist_id, finalPath: row.path } : null;
 }
 

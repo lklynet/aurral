@@ -358,7 +358,12 @@ export async function startPerfApp({ artists }: { artists: number }) {
       } else {
         headers.authorization = `Bearer ${token}`;
       }
-      const response = await fetch(url, { headers, method: scenario.method });
+      if (scenario.json !== undefined) headers["content-type"] = "application/json";
+      const response = await fetch(url, {
+        headers,
+        method: scenario.method,
+        body: JSON.stringify(scenario.json),
+      });
       const body = await response.text();
       if (
         (!response.ok && response.status !== scenario.expectedStatus) ||
