@@ -56,6 +56,12 @@ export const scenarios: Scenario[] = [
     name: "smart repeat",
     requests: () => ["/api/library/stream/perf:album:0/perf:track:0?smartRepeat=1"],
   },
+  {
+    name: "start smart shuffle",
+    method: "POST",
+    requests: () => ["/api/library/smart-shuffle"],
+  },
+  { name: "smart shuffle", random: true, requests: () => ["/api/library/smart-shuffle"] },
   { name: "library artist list", requests: () => ["/api/library/artists"] },
   {
     name: "library tracks",

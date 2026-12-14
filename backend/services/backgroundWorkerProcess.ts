@@ -1,3 +1,4 @@
+import { setPlaybackActive } from "./playbackActivity.ts";
 import { MEDIA_WORKER_GROUP, WORKER_GROUPS } from "./jobs/groups.ts";
 import { logger, safeLogDiagnostic, startLogSink } from "./logger.ts";
 import { asAppError } from "../../lib/errors.ts";
@@ -53,11 +54,13 @@ let ownerCommandsInFlight = 0;
 let lastOwnerCommandAt = 0;
 let lastBusyAt = Date.now();
 type SupervisorMessage =
+  | { type: "playback"; active: boolean }
   | { type: "shutdown" | "retire" | "queue-wake" }
   | { type: "download-owner-command"; requestId: number; method: unknown; args?: unknown };
 
 function isSupervisorMessage(value: unknown): value is SupervisorMessage {
   if (!isRecord(value) || typeof value.type !== "string") return false;
+  if (value.type === "playback") return typeof value.active === "boolean";
   if (value.type === "shutdown" || value.type === "retire" || value.type === "queue-wake") {
     return true;
   }
@@ -165,6 +168,7 @@ function isIdle() {
 
 process.on("message", (received) => {
   if (!isSupervisorMessage(received)) return;
+  if (received.type === "playback") setPlaybackActive(received.active);
   if (received.type === "shutdown") void stop();
   if (received.type === "download-owner-command") {
     ownerCommandsInFlight += 1;
@@ -189,6 +193,7 @@ process.once("disconnect", () => {
   void stop();
 });
 
+setPlaybackActive(process.env.AURRAL_PLAYBACK_ACTIVE === "1");
 runtime?.startGroupWorkers();
 sendToSupervisor({ type: "ready", group });
 const heartbeat = setInterval(() => {

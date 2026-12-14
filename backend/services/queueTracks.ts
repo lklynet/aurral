@@ -138,7 +138,7 @@ function buildQueueTrackFromLibraryEntry(
   });
 }
 
-export function toQueueTracks(trackIds: number[]) {
+export function toQueueTracks(trackIds: number[], fileIds?: Map<number, number>) {
   const library = buildPublicLibrary(getLibraryForTrackIds({ ids: trackIds, availableOnly: true }));
   const artists = new Map(library.artists.map((artist) => [artist.id, artist]));
   const albums = new Map(library.albums.map((album) => [album.id, album]));
@@ -146,7 +146,7 @@ export function toQueueTracks(trackIds: number[]) {
   return trackIds.flatMap((trackId) => {
     const track = tracks.get(trackId);
     const match = selectPlayableQueueTrack(track, albums);
-    if (!track || !match) return [];
+    if (!track || !match || (fileIds && fileIds.get(trackId) !== match.file.id)) return [];
     return [
       buildQueueTrackFromLibraryEntry(
         track,

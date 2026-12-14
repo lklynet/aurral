@@ -120,6 +120,10 @@ const SYSTEM_TASKS = {
         (folder) => fs.existsSync(folder) && !hasCompletedLibraryScan("readonly", folder),
       );
       if (!hasCompletedLibraryScan() || unscannedReadOnly) scheduleLibraryScan();
+      else {
+        const { scheduleShuffleIndex } = await import("../smartShuffle/index.ts");
+        scheduleShuffleIndex();
+      }
     },
   },
   "release-metadata-refresh": {

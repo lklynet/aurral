@@ -7202,6 +7202,57 @@ button.native-library-genre-row:focus-visible {
   height: 0.8rem;
 }
 
+.native-library-page-play.smart-shuffle {
+  background: var(--aurral-surface-hover);
+  color: var(--aurral-text);
+}
+
+.native-library-page-play.smart-shuffle svg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .native-library-page-play.smart-shuffle:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--aurral-text) 20%, var(--aurral-surface));
+  }
+}
+
+.native-library-page-play.smart-shuffle:focus-visible {
+  background: color-mix(in srgb, var(--aurral-text) 20%, var(--aurral-surface));
+}
+
+.native-library-header:has(.smart-shuffle) {
+  container: library-actions / inline-size;
+}
+
+@container library-actions (max-width: 29rem) {
+  .native-library-browse .native-library-title-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    gap: 0.875rem 0.5rem;
+  }
+  .native-library-browse .page-title {
+    grid-column: span 2;
+  }
+  .native-library-browse .native-library-header-actions {
+    display: contents;
+  }
+  .native-library-header-actions .native-library-item-menu {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .native-library-browse .native-library-page-play {
+    grid-row: 2;
+    justify-content: center;
+    padding-inline: 0.5rem;
+    white-space: nowrap;
+  }
+  .native-library-browse .smart-shuffle {
+    grid-column: 2 / 4;
+  }
+}
+
 .native-library-detail {
   container: collection / inline-size;
   display: grid;

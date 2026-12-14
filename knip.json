@@ -19,7 +19,11 @@
       ]
     },
     "backend": {
-      "entry": ["services/backgroundWorkerProcess.ts", "services/plugins/pluginRunner.ts"]
+      "entry": [
+        "services/backgroundWorkerProcess.ts",
+        "services/plugins/pluginRunner.ts",
+        "services/smartShuffle/shuffleAnalyzer.ts"
+      ]
     },
     "frontend": {
       "entry": ["src/hosted/entry.ts", "public/*.js"]

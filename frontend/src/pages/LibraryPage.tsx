@@ -83,6 +83,7 @@ import { DiscoverRail } from "../components/DiscoverRail";
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 
 import type { LibraryQueueSpec } from "../utils/audioQueue.ts";
+import { SmartShuffleButton } from "./library/SmartShuffleButton.tsx";
 import { useLibraryActions } from "./library/useLibraryActions.tsx";
 import { useLibraryCards } from "./library/useLibraryCards.tsx";
 
@@ -1400,6 +1401,18 @@ function LibraryPage() {
   );
 }
 
+function ShuffleAction({ route, playable }: { route: LibraryRouteState; playable: boolean }) {
+  const auth = useOptionalAuth();
+  if (
+    route.section !== "home" ||
+    route.effectiveSource ||
+    !auth?.hasFeature("smartShuffle") ||
+    typeof AudioContext === "undefined"
+  )
+    return null;
+  return <SmartShuffleButton disabled={!playable} />;
+}
+
 function LibraryMainHeader({
   route,
   collections,
@@ -1455,6 +1468,7 @@ function LibraryMainHeader({
               Shuffle all
             </button>
           )}
+          <ShuffleAction route={route} playable={libraryPlayable} />
           <LibraryMenu
             selectedGenre={route.selectedGenre}
             refresh={refresh}

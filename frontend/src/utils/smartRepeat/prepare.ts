@@ -23,11 +23,8 @@ export async function prepareRepeat(src: string, signal: AbortSignal) {
     signal.addEventListener("abort", close, { once: true });
     const [graph] = await Promise.all([loadGraph(url, signal), context.resume()]);
     if (!graph || signal.aborted) return null;
-    const response = await fetch(src, { signal, credentials: "same-origin", redirect: "error" });
-    if (!response.ok) return null;
-    const data = await response.arrayBuffer();
-    signal.throwIfAborted();
-    const buffer = await context.decodeAudioData(data);
+    const buffer = await decodeTrack(context, src, signal);
+    if (!buffer) return null;
     let previous = -1;
     for (const { start } of graph.beats) {
       if (start < 0 || start <= previous || start >= buffer.duration) return null;
@@ -37,4 +34,12 @@ export async function prepareRepeat(src: string, signal: AbortSignal) {
   } catch {
     return null;
   }
+}
+
+export async function decodeTrack(context: AudioContext, src: string, signal: AbortSignal) {
+  const response = await fetch(src, { signal, credentials: "same-origin", redirect: "error" });
+  if (!response.ok) return null;
+  const data = await response.arrayBuffer();
+  signal.throwIfAborted();
+  return context.decodeAudioData(data);
 }

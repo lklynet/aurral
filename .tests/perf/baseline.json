@@ -55,6 +55,22 @@
     "bytes": 68,
     "scans": []
   },
+  "start smart shuffle": {
+    "queries": {
+      "cold": 4,
+      "warm": 4
+    },
+    "bytes": 41,
+    "scans": []
+  },
+  "smart shuffle": {
+    "queries": {
+      "cold": 4,
+      "warm": 4
+    },
+    "bytes": 41,
+    "scans": []
+  },
   "library artist list": {
     "queries": {
       "cold": 4,

@@ -30,6 +30,13 @@ await build({
           "services",
           "libraryWatchProcessChild.ts",
         ),
+        shuffleAnalyzer: path.join(
+          repoRoot,
+          "backend",
+          "services",
+          "smartShuffle",
+          "shuffleAnalyzer.ts",
+        ),
         pluginRunner: path.join(repoRoot, "backend", "services", "plugins", "pluginRunner.ts"),
       },
       external: (id) => !id.startsWith(".") && !path.isAbsolute(id),

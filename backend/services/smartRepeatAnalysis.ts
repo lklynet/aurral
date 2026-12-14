@@ -1,16 +1,13 @@
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import type { Readable } from "node:stream";
-import trackBeats from "@audio/beat-track";
+import { beatGrid, decodeAudio, sampleRate } from "./audioAnalysis.ts";
 import Meyda from "meyda";
 import type { Segment } from "./infiniteJukebox/types.ts";
 import { jukeboxPlan } from "./infiniteJukebox.ts";
 
+export { sampleRate };
+
 type BeatPlan = NonNullable<ReturnType<typeof jukeboxPlan>>;
 
-export const sampleRate = 8000;
-const frameSize = 512;
-const hopSize = 80;
 Meyda.sampleRate = sampleRate;
 Meyda.bufferSize = 2048;
 
@@ -51,18 +48,9 @@ function describeBeats(samples: Float32Array, times: Float64Array, confidence: n
 }
 
 function analyzeRepeat(samples: Float32Array): BeatPlan | null {
-  if (samples.length < sampleRate) return null;
-  const { beats, bpm, confidence } = trackBeats(samples, {
-    fs: sampleRate,
-    frameSize,
-    hopSize,
-    tightness: 100,
-  });
-  if (!bpm || confidence < 0.04) return null;
-  // The tracker timestamps the start of the analysis frame, before the attack.
-  const times = beats.map(
-    (time) => Math.round((time + (frameSize / 2 + hopSize) / sampleRate) * 1000) / 1000,
-  );
+  const result = beatGrid(samples);
+  if (!result) return null;
+  const { times, confidence, bpm } = result;
   const segments = describeBeats(samples, times, confidence);
   const grid = segments.map(({ start, duration }) => ({ start, duration }));
   const duration = samples.length / sampleRate;
@@ -123,34 +111,6 @@ async function analyzeStream(stream: Readable) {
 }
 
 export async function analyzeSmartRepeatFile(filePath: string) {
-  const child = spawn(
-    "ffmpeg",
-    [
-      "-nostdin",
-      "-v",
-      "error",
-      "-protocol_whitelist",
-      "file,pipe",
-      "-i",
-      filePath,
-      "-map",
-      "0:a:0",
-      "-ac",
-      "1",
-      "-ar",
-      String(sampleRate),
-      "-f",
-      "f32le",
-      "pipe:1",
-    ],
-    { stdio: ["ignore", "pipe", "ignore"] },
-  );
-  const timer = setTimeout(() => child.kill("SIGKILL"), 5 * 60_000);
-  try {
-    const [, plan] = await Promise.all([once(child, "close"), analyzeStream(child.stdout)]);
-    return child.exitCode === 0 ? { plan } : null;
-  } finally {
-    clearTimeout(timer);
-    if (child.exitCode === null) child.kill("SIGKILL");
-  }
+  const decoded = await decodeAudio(filePath, 1, sampleRate, analyzeStream);
+  return decoded ? { plan: decoded.result } : null;
 }

@@ -1,3 +1,4 @@
+import type { ShuffleSession } from "../utils/smartShuffle.ts";
 import { createContext, useContext } from "react";
 import type {
   ArtworkTarget,
@@ -144,6 +145,7 @@ export type AudioQueueValue = {
     options?: {
       startTrackId?: string | number | null;
       source?: QueueSource | null;
+      session?: ShuffleSession;
       shuffle?: boolean;
     },
   ) => boolean;

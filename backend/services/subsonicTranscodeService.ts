@@ -1,3 +1,4 @@
+import { duringPlayback } from "./playbackActivity.ts";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -119,6 +120,15 @@ function sendTranscodeFailure(res: ServerResponse, error?: unknown) {
 }
 
 export async function streamSubsonicAudio(
+  req: IncomingMessage,
+  res: ServerResponse,
+  filePath: string,
+  options: StreamOptions,
+) {
+  return duringPlayback(() => streamAudio(req, res, filePath, options));
+}
+
+async function streamAudio(
   req: IncomingMessage,
   res: ServerResponse,
   filePath: string,
