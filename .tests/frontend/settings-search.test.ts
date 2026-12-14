@@ -47,14 +47,11 @@ test("settings search opens services on their own page and groups on their secti
   assert.deepEqual(paths("soulseek"), ["downloads/slskd"]);
   assert.ok(paths("sso").includes("users/google"));
   assert.ok(paths("billing").includes("profile/aurral-account"));
-  assert.equal(
-    searchSettings("library folder", everything).find((result) => result.path === "library")?.group,
-    "Library folder",
-  );
+  assert.equal(searchSettings("read-only folders", everything)[0]?.group, "Folders");
 });
 
 test("settings search lists page names, then other names, then keyword matches", () => {
-  assert.deepEqual(paths("plex"), ["listening/plex", "library"]);
+  assert.deepEqual(paths("plex"), ["listening/plex", "library/playlist-files"]);
   assert.equal(paths("system")[0], "system");
 });
 
@@ -108,8 +105,15 @@ test("visible labels and import sources lead to their actual settings", () => {
     "bring your own history": "listening/history",
     "google takeout": "listening/spotify",
     "youtube music": "listening/spotify",
-    "friend libraries": "library",
-    "add a folder": "library",
+    "friend libraries": "library/friends",
+    "library folder": "library/folder",
+    "playlist files": "library/playlist-files",
+    "add a folder": "library/add-folder",
+    "add read-only": "library/add-folder",
+    "new releases only": "library/monitoring",
+    "removed from monitoring": "library/excluded",
+    "excluded music": "library/excluded",
+    "keep originals": "library/import",
     tools: "library",
     "share listening on this server": "profile",
     "allow aurral accounts": "users",

@@ -1,3 +1,92 @@
+.library-folder__path {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-service > .library-folder__path,
+.settings-service__status:has(.library-folder__path) {
+  max-width: 44%;
+}
+
 .library-folder__status--warning {
   color: var(--aurral-warning);
+  display: block;
+  font-size: var(--aurral-font-sm);
+}
+
+.settings-card > .library-disclosure {
+  padding: 0;
+}
+
+.library-disclosure > summary,
+.library-disclosure > .settings-row,
+.library-disclosure > .monitoring-rules {
+  padding: 0.75rem 1rem;
+}
+
+.library-disclosure > summary,
+.library-choice {
+  cursor: pointer;
+}
+
+.library-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.library-disclosure[open] .settings-service__chevron {
+  transform: rotate(90deg);
+}
+
+.library-choice input {
+  width: 1.125rem;
+  height: 1.125rem;
+  accent-color: var(--aurral-text);
+  flex: none;
+  cursor: inherit;
+}
+
+.settings-row--stack .settings-row__control:has(> .download-folder-field) {
+  flex-basis: auto;
+  width: 100%;
+}
+
+.settings-row--stack .download-folder-field {
+  min-width: 0;
+}
+
+.settings-row--stack .download-folder-field__group {
+  border: 1px solid var(--aurral-border-strong);
+  border-radius: var(--aurral-radius);
+}
+
+.settings-row--stack .download-folder-field__group:focus-within {
+  outline: 2px solid var(--aurral-ring);
+  outline-offset: 2px;
+}
+
+.settings-row--stack .download-folder-field__input {
+  font-family: var(--font-mono);
+  font-size: var(--aurral-font-sm);
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 767px) {
+  .settings-service:has(.library-folder__path) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.25rem 0.75rem;
+  }
+
+  .settings-service:has(.library-folder__path) .settings-service__chevron {
+    grid-column: 2;
+    grid-row: 1 / 3;
+  }
+
+  .settings-service > .library-folder__path,
+  .settings-service__status:has(.library-folder__path) {
+    max-width: 100%;
+    text-align: left;
+  }
 }
