@@ -4050,6 +4050,31 @@ textarea:disabled {
   color: var(--aurral-text);
 }
 
+.artist-modal__usage:not(:empty) {
+  display: grid;
+  gap: 0.375rem;
+  margin-top: 0.875rem;
+  font-size: var(--aurral-font-base);
+  color: var(--aurral-text-muted);
+}
+
+.artist-modal__usage > div {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.artist-modal__usage svg {
+  flex: none;
+  width: var(--aurral-icon-sm);
+  height: var(--aurral-icon-sm);
+}
+
+.artist-modal__usage strong {
+  color: var(--aurral-text);
+  font-weight: 600;
+}
+
 .artist-modal__subcopy {
   margin: 0 0 1.25rem;
   color: var(--aurral-text-muted);

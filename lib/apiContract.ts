@@ -8,6 +8,7 @@ export const API_VERSION = 2;
 
 export const API_FEATURES = [
   "libraryStatusFilter",
+  "trackUsage",
   "albumEditions",
   "artistReleaseArchive",
   "artistArchivePageSize",

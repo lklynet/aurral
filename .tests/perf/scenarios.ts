@@ -300,6 +300,10 @@ export const scenarios: Scenario[] = [
     requests: ({ albumId }) => [`/api/library/albums/${albumId}/matches`],
   },
   {
+    name: "track usage",
+    requests: ({ trackId }) => [`/api/library/tracks/${trackId}/usage`],
+  },
+  {
     name: "track match",
     requests: ({ trackId }) => [`/api/library/tracks/${trackId}/matches`],
   },

@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import * as v from "valibot";
 import { libraryManager } from "../../../services/libraryManager.ts";
+import { getTrackUsage } from "../../../services/library/read.ts";
 import { cacheFor, noCache } from "../../../middleware/cacheHeaders.ts";
 import { hasPermission } from "../../../services/auth.ts";
 import { requireAdmin, requireAuth, requirePermission } from "../../../middleware/guards.ts";
@@ -138,6 +139,11 @@ const tracksQuery = v.object({
 
 export default new Hono<AppEnv>()
   .basePath("/library")
+  .get("/tracks/:id/usage", requireAuth, requireTrackDeletion, noCache, (c) => {
+    const usage = getTrackUsage(c.req.param("id"), c.var.user.id);
+    if (!usage) return c.json({ error: "Track not found" }, 404);
+    return c.json(usage, 200);
+  })
   .delete("/tracks/:id", requireAuth, requireTrackDeletion, async (c) => {
     try {
       const result = await libraryManager.deleteTrack(c.req.param("id"));

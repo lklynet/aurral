@@ -607,6 +607,14 @@
       }
     }
   },
+  "track usage": {
+    "queries": {
+      "cold": 3,
+      "warm": 3
+    },
+    "bytes": 75,
+    "scans": []
+  },
   "track match": {
     "queries": {
       "cold": 6,
