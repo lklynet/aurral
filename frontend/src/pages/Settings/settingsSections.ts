@@ -124,16 +124,18 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
   },
   listening: {
     Playback: "volume leveling replaygain loudness",
-    Services: "scrobbling listening history recommendations",
-    "Discovery tastes": "safer balanced deeper reset more like this less like this",
-    Mode: { group: "Discovery tastes", keywords: "discovery" },
+    Recommendations: "discovery tastes reset more like this less like this",
+    "Bring your own history": {
+      item: "history",
+      keywords: "listening history services import plays",
+    },
+    Scrobbling: { item: "scrobbling", keywords: "send new plays services" },
     Blocklist: { item: "blocklist", keywords: "block unblock blocked artists genres hide" },
     ListenBrainz: { item: "listenbrainz", keywords: "scrobbling user token listening history" },
     Koito: { item: "koito", keywords: "scrobbling API key URL listening history" },
-    "Imported history": {
+    "Spotify or YouTube Music": {
       item: "spotify",
-      keywords:
-        "bring your own history spotify streaming history data export import zip google takeout youtube music",
+      keywords: "imported history streaming history data export import zip google takeout",
     },
     Navidrome: {
       item: "navidrome",

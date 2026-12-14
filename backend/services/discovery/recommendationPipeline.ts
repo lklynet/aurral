@@ -952,21 +952,39 @@ const computeRerankBaseScore = (entry: RerankEntry, multipliers: DiscoveryModeMu
   Number(entry.scoreFreshnessBoost || 0) -
   Number(entry.scoreAgingPenalty || 0);
 
+const OPENING_PICKS = 10;
+const EXPLORE_AFTER = 36;
+const CLOSE_MATCH_INTERVAL = 6;
+
+function feedMix(position: number) {
+  if (position < OPENING_PICKS) return position / OPENING_PICKS - 1;
+  if ((position + 1) % CLOSE_MATCH_INTERVAL === 0) return -1;
+  return Math.min(1, (position - OPENING_PICKS) / (EXPLORE_AFTER - OPENING_PICKS));
+}
+
 const buildRerankPool = (
   recommendations: DiscoveryRecommendation[],
   mode: string,
   multipliers: DiscoveryModeMultipliers,
   feedbackSignals: ReturnType<typeof buildFeedbackSignals>,
+  progressive: boolean,
 ) => {
   const pool = [];
   for (const recommendation of Array.isArray(recommendations) ? recommendations : []) {
     const entry = normalizeRerankEntry(recommendation, mode);
     const { adjustment, hidden } = feedbackAdjustmentForCandidate(entry, feedbackSignals);
     if (hidden) continue;
+    const baseScore = computeRerankBaseScore(entry, multipliers);
     pool.push({
       entry,
       feedbackAdjustment: adjustment,
-      baseScore: computeRerankBaseScore(entry, multipliers),
+      baseScore,
+      closer: progressive
+        ? computeRerankBaseScore(entry, DISCOVERY_MODE_MULTIPLIERS.safer) - baseScore
+        : 0,
+      further: progressive
+        ? computeRerankBaseScore(entry, DISCOVERY_MODE_MULTIPLIERS.deeper) - baseScore
+        : 0,
       tags: [...new Set(normalizeTagList(entry.matchedTags))],
       seeds: [
         ...new Set(
@@ -982,7 +1000,8 @@ type RerankPoolCandidate = ReturnType<typeof buildRerankPool>[number];
 
 const pickNextRerankCandidate = (
   pool: RerankPoolCandidate[],
-  multipliers: DiscoveryModeMultipliers,
+  diversityPenalty: number,
+  mix: number,
   selectedTagCounts: Map<string, number>,
   selectedSeedCounts: Map<string, number>,
 ) => {
@@ -994,7 +1013,10 @@ const pickNextRerankCandidate = (
     for (const tag of candidate.tags) penalty += (selectedTagCounts.get(tag) || 0) * 1.8;
     for (const seed of candidate.seeds) penalty += (selectedSeedCounts.get(seed) || 0) * 2.6;
     const score = Math.round(
-      candidate.baseScore - penalty * multipliers.diversityPenalty + candidate.feedbackAdjustment,
+      candidate.baseScore +
+        Math.abs(mix) * (mix < 0 ? candidate.closer : candidate.further) -
+        penalty * diversityPenalty +
+        candidate.feedbackAdjustment,
     );
     if (bestIndex === -1 || score > bestScore) {
       bestIndex = index;
@@ -1005,18 +1027,31 @@ const pickNextRerankCandidate = (
   return { bestIndex, bestScore, bestPenalty };
 };
 
+type RankingOptions = {
+  discoveryMode?: string;
+  feedback?: RecommendationFeedback[];
+  feedPosition?: number;
+};
+
+function countSelection(counts: Map<string, number>, keys: string[]) {
+  for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
+}
+
 export const rerankRecommendations = (
   recommendations: DiscoveryRecommendation[] = [],
   limit = 100,
-  options: { discoveryMode?: string; feedback?: RecommendationFeedback[] } = {},
+  options: RankingOptions = {},
 ) => {
-  const mode = normalizeDiscoveryMode(options.discoveryMode);
+  const { feedPosition } = options;
+  const mode =
+    feedPosition === undefined ? normalizeDiscoveryMode(options.discoveryMode) : "balanced";
   const multipliers = DISCOVERY_MODE_MULTIPLIERS[mode];
   const pool = buildRerankPool(
     recommendations,
     mode,
     multipliers,
     buildFeedbackSignals(options.feedback),
+    feedPosition !== undefined,
   );
   const maxSelected = Math.max(1, Number(limit) || 100);
   const selectedTagCounts = new Map<string, number>();
@@ -1024,18 +1059,20 @@ export const rerankRecommendations = (
   const selected = [];
 
   while (pool.length > 0 && selected.length < maxSelected) {
+    const mix = feedPosition === undefined ? 0 : feedMix(feedPosition + selected.length);
+    const target = mix < 0 ? DISCOVERY_MODE_MULTIPLIERS.safer : DISCOVERY_MODE_MULTIPLIERS.deeper;
     const { bestIndex, bestScore, bestPenalty } = pickNextRerankCandidate(
       pool,
-      multipliers,
+      multipliers.diversityPenalty +
+        Math.abs(mix) * (target.diversityPenalty - multipliers.diversityPenalty),
+      mix,
       selectedTagCounts,
       selectedSeedCounts,
     );
     const [best] = pool.splice(bestIndex, 1);
     if (!best) break;
-    for (const tag of best.tags) selectedTagCounts.set(tag, (selectedTagCounts.get(tag) || 0) + 1);
-    for (const seed of best.seeds) {
-      selectedSeedCounts.set(seed, (selectedSeedCounts.get(seed) || 0) + 1);
-    }
+    countSelection(selectedTagCounts, best.tags);
+    countSelection(selectedSeedCounts, best.seeds);
     selected.push({
       ...best.entry,
       scoreDiversityPenalty: Math.round(bestPenalty),
@@ -1066,15 +1103,9 @@ const matchPercentForRank = (index: number, count: number) =>
 
 export const serveRecommendations = (
   recommendations: DiscoveryRecommendation[] = [],
-  {
-    feedback = [],
-    discoveryMode,
-  }: { feedback?: RecommendationFeedback[]; discoveryMode?: string } = {},
+  options: RankingOptions = {},
 ) => {
-  const ranked = rerankRecommendations(recommendations, recommendations.length, {
-    feedback,
-    discoveryMode,
-  });
+  const ranked = rerankRecommendations(recommendations, recommendations.length, options);
   return ranked.map((recommendation, index) => ({
     ...withArtistRouteId(recommendation),
     matchPercent: matchPercentForRank(index, ranked.length),

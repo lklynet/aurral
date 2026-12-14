@@ -37,7 +37,6 @@ import { withLock } from "../jobs/queue.ts";
 import { websocketService } from "../websocketService.ts";
 import {
   DISCOVERY_RECOMMENDATIONS_PER_REFRESH,
-  getDiscoveryMode,
   getDiscoveryRecommendationPoolLimit,
   getDiscoveryNetworkConcurrency,
   getDiscoveryRecommendationSeedLimit,
@@ -468,7 +467,6 @@ const buildUserRecommendations = async ({
   );
 
   progress("generating_recommendations", "Finding similar artists", 50);
-  const discoveryMode = getDiscoveryMode(userId);
   const rawRecommendations = await buildRecommendationsFromSeeds({
     seeds,
     existingArtistKeys,
@@ -477,7 +475,6 @@ const buildUserRecommendations = async ({
     sourceHealth,
     profileTagWeights,
     seedTagMap: tagMap,
-    discoveryMode,
   });
 
   const unmatched = rawRecommendations
@@ -489,7 +486,6 @@ const buildUserRecommendations = async ({
   }
   const freshRecommendations = rerankCachedRecommendations({
     recommendations: rankMatchedRecommendations(rawRecommendations, existingArtistKeys),
-    discoveryMode,
   });
   if (recentOnly && !freshRecommendations.length) return empty;
   const recommendations = mergeRetainedRecommendationPool({
@@ -498,7 +494,6 @@ const buildUserRecommendations = async ({
     existingArtistKeys,
     limit: getDiscoveryRecommendationPoolLimit(),
     runStartedAt: new Date(startedAt).toISOString(),
-    discoveryMode,
     feedback,
   });
   return {
