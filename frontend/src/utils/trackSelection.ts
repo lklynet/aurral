@@ -1,12 +1,22 @@
-export type TrackSelectionState = { keys: ReadonlySet<string>; anchor: string | null };
+export type TrackSelectionState = {
+  keys: ReadonlySet<string>;
+  anchor: string | null;
+  touch?: boolean;
+};
 
 export const NO_TRACKS_SELECTED: TrackSelectionState = { keys: new Set(), anchor: null };
+
+export function startTouchSelection(state: TrackSelectionState, key: string): TrackSelectionState {
+  return state.keys.has(key)
+    ? { ...state, touch: true }
+    : { keys: new Set([key]), anchor: key, touch: true };
+}
 
 export function selectTracks(
   state: TrackSelectionState,
   order: readonly string[],
   key: string,
-  { toggle = false, range = false }: { toggle?: boolean; range?: boolean } = {},
+  { toggle, range, touch }: { toggle?: boolean; range?: boolean; touch?: boolean } = {},
 ): TrackSelectionState {
   const to = order.indexOf(key);
   if (to < 0) return state;
@@ -19,11 +29,11 @@ export function selectTracks(
       anchor: from < 0 ? key : state.anchor,
     };
   }
-  if (toggle) {
+  if (toggle || touch) {
     const keys = new Set(state.keys);
     if (keys.has(key)) keys.delete(key);
     else keys.add(key);
-    return { keys, anchor: key };
+    return { keys, anchor: key, touch };
   }
   return { keys: new Set([key]), anchor: key };
 }
