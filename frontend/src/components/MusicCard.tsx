@@ -70,6 +70,7 @@ type MusicCardProps = {
   favorite?: FavoriteControl | null;
   menu?: MusicMenu;
   detail?: ReactNode;
+  trailing?: ReactNode;
   status?: ReactNode;
   badge?: ReactNode;
   row?: boolean;
@@ -105,6 +106,7 @@ export function MusicCard(props: MusicCardProps) {
         </div>
         {detail && <div className="music-card__detail">{detail}</div>}
       </div>
+      {props.trailing && <span className="music-card__trailing">{props.trailing}</span>}
       <CatalogPlaybackButton
         name={name}
         className={featured ? "native-library-page-play" : "music-card__listen"}

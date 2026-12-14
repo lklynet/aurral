@@ -32,7 +32,7 @@ import {
   normalizeAlbumKey,
   withoutRemasterLabel,
 } from "./trackMatching/titleText.ts";
-import { searchKey } from "./searchText.ts";
+import { searchKey } from "../../lib/searchText.ts";
 import { hasLibrarySearchIndex } from "./librarySearchIndex.ts";
 
 export type StarredAt = Map<string, string>;

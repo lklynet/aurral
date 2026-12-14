@@ -129,8 +129,8 @@
   },
   "search": {
     "queries": {
-      "cold": 21,
-      "warm": 18
+      "cold": 22,
+      "warm": 19
     },
     "bytes": 12226,
     "scans": []

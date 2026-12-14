@@ -103,8 +103,10 @@ export function SearchAlbumCard({
       link={getAlbumCardLink({ ...album, type: "album" })}
       coverUrl={album.coverUrl}
       detail={
-        featured
-          ? `${getReleaseTypeLabel(album)} · ${getAlbumCardMeta(album)}`
+        featured || row
+          ? [getReleaseTypeLabel(album), album.artistName, getReleaseYear(album.releaseDate)]
+              .filter(Boolean)
+              .join(" · ")
           : getAlbumCardMeta(album)
       }
       releaseDate={album.releaseDate}
