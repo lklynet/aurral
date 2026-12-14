@@ -187,7 +187,10 @@ export async function indexBatch(
   const files = batch.all(count, count).values();
   const first = files.next().value;
   if (!first) return retryLater;
-  const worker = new Worker(analyzerPath);
+  // Node --watch otherwise posts dependency reports on the analyzer's result channel.
+  const worker = new Worker(analyzerPath, {
+    env: { ...process.env, WATCH_REPORT_DEPENDENCIES: "" },
+  });
   const stop = AbortSignal.any([signal, playback]);
   try {
     return await analyzeBatch(worker, files, first, share, budget, stop);

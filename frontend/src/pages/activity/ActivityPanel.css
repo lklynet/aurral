@@ -186,6 +186,10 @@
   height: 100%;
   object-fit: cover;
 }
+.activity-analysis svg {
+  width: 1.5rem;
+  height: 1.5rem;
+}
 .activity-pile {
   gap: 0;
   isolation: isolate;

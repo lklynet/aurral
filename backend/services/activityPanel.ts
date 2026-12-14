@@ -2,6 +2,8 @@ import { db } from "../config/db-sqlite.ts";
 import { dbOps } from "../db/helpers/index.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
 import { hasPermission } from "./auth.ts";
+import { audioAnalysisEnabled } from "../config/apiContract.ts";
+import { playbackSignal } from "./playbackActivity.ts";
 import { MAX_AGE_MS } from "./aurralHistoryService.ts";
 import {
   ACTIVITY_HIDDEN_KINDS,
@@ -192,11 +194,32 @@ export function activityItems(user: RequestUser, page: ItemPage, limit = 25) {
   };
 }
 
+const analysisCounts = db.prepare<[], { total: number; remaining: number }>(`
+  SELECT (SELECT count(*) FROM shuffle_songs) AS total,
+         (SELECT count(*) FROM shuffle_songs WHERE bpm IS NULL) AS remaining
+  WHERE EXISTS (SELECT 1 FROM shuffle_songs WHERE bpm IS NULL)`);
+
+function audioAnalysisProgress() {
+  const counts = audioAnalysisEnabled && analysisCounts.get();
+  if (!counts) return null;
+  return {
+    completed: counts.total - counts.remaining,
+    total: counts.total,
+    paused: playbackSignal().aborted,
+  };
+}
+
 export function activityOverview(user: RequestUser) {
   const groups = activityGroups(user, {}, 2);
   const review = activityItems(user, { view: "review" }, 3);
   const recent = activityItems(user, { view: "recent" }, groups.total || review.total ? 2 : 5);
-  return { groups, review, recent, paused: dbOps.getSettings().playlistWorker.paused };
+  return {
+    groups,
+    review,
+    recent,
+    paused: dbOps.getSettings().playlistWorker.paused,
+    analysis: audioAnalysisProgress(),
+  };
 }
 
 export function downloadControls(user: RequestUser) {
