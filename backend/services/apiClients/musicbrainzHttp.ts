@@ -2,7 +2,7 @@ import * as v from "valibot";
 import { http } from "../../../lib/http.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import { APP_NAME, APP_VERSION, MUSICBRAINZ_API } from "../../config/constants.ts";
-import { readOne } from "../integrationData.ts";
+import { readOne, type LooseIntegrationSchema } from "../integrationData.ts";
 import { createOutagePause } from "./outagePause.ts";
 import createRateLimiter from "./rateLimiter.ts";
 
@@ -60,7 +60,7 @@ const request = (
 };
 
 export async function musicbrainzGet<Schema extends v.GenericSchema>(
-  schema: Schema,
+  schema: LooseIntegrationSchema<Schema>,
   path: string,
   params: Record<string, string | number>,
   { signal }: { signal?: AbortSignal } = {},

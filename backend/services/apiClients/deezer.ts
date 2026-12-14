@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import { http, type HttpOptions } from "../../../lib/http.ts";
-import { readMany, readOne } from "../integrationData.ts";
+import { readMany, readOne, type LooseIntegrationSchema } from "../integrationData.ts";
 import { foldDiacritics } from "../providers/metadataRanking.ts";
 import createCache from "./simpleCache.ts";
 import createRateLimiter from "./rateLimiter.ts";
@@ -248,7 +248,7 @@ export async function deezerSend(path: string, { priority, ...config }: DeezerRe
 }
 
 async function deezerGet<Schema extends v.GenericSchema>(
-  schema: Schema,
+  schema: LooseIntegrationSchema<Schema>,
   path: string,
   config: DeezerRequest,
 ) {
@@ -260,7 +260,7 @@ async function deezerGet<Schema extends v.GenericSchema>(
 }
 
 async function deezerList<Schema extends v.GenericSchema>(
-  schema: Schema,
+  schema: LooseIntegrationSchema<Schema>,
   path: string,
   config: DeezerRequest,
 ) {

@@ -86,10 +86,6 @@ test("settings paths fall back to profile and resolve legacy aliases", () => {
     section: resolveSettingsPath("library", true).section,
     item: "monitoring",
   });
-  assert.deepEqual(resolveSettingsPath("discovery/ticketmaster", true), {
-    section: resolveSettingsPath("notifications", true).section,
-    item: "ticketmaster",
-  });
   assert.equal(resolveSettingsPath("general", true).section.id, "system");
   for (const inherited of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
     assert.equal(resolveSettingsPath(inherited, true).section.id, "profile");

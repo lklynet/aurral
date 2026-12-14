@@ -254,3 +254,13 @@ test("a failed login response keeps the stored session untouched", async (t) => 
   );
   assert.equal(globalThis.localStorage.getItem("auth_token"), "existing-token");
 });
+
+test("a Search cover sent through the player carries a single current token", async (t) => {
+  await withApiClient(t);
+  vi.stubGlobal("localStorage", createStorage({ auth_token: "session-token" }));
+  const { resolveAuthenticatedApiAssetUrl } = await import("../../frontend/src/utils/api/core.ts");
+  const cover = resolveAuthenticatedApiAssetUrl("/api/library/artwork/album/7?v=1&token=old");
+  const params = new URL(resolveAuthenticatedApiAssetUrl(cover), "http://localhost").searchParams;
+  assert.deepEqual(params.getAll("token"), ["session-token"]);
+  assert.equal(params.get("v"), "1");
+});

@@ -4,7 +4,6 @@ import type { AppSettings } from "../db/helpers/settings.ts";
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
-import { getTicketmasterApiKey } from "../services/apiClients/index.ts";
 import { API_CONTRACT } from "../config/apiContract.ts";
 import { APP_VERSION } from "../config/constants.ts";
 import { wrappedSeason } from "../../lib/wrapped.ts";
@@ -274,7 +273,7 @@ function applySignedInBootstrap(
   const lidarrConversion = currentUser.role === "admin" ? pendingLidarrConversion() : null;
   if (lidarrConversion) payload.lidarrConversion = lidarrConversion;
   payload.rootFolderConfigured = Boolean(resolveDownloadRoot());
-  payload.ticketmasterConfigured = !!getTicketmasterApiKey();
+  payload.ticketmasterConfigured = true;
 }
 
 function buildBootstrapPayload(

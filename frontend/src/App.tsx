@@ -32,6 +32,7 @@ import { queryClient, queryKeys } from "./queryClient";
 import { DiscoverRecentProvider } from "./contexts/DiscoverRecentProvider";
 import { AudioQueueProvider } from "./contexts/AudioQueueProvider";
 import { LoungeProvider } from "./contexts/LoungeContext";
+import { DownloadPlaybackProvider } from "./contexts/DownloadPlayback";
 import { ShareProvider } from "./contexts/ShareContext";
 import { AlertTriangle, XCircle } from "./components/icons";
 import { DotLoader } from "./components/DotLoader";
@@ -205,7 +206,7 @@ function AppContent() {
   const wasLibrarySocketConnectedRef = useRef(librarySocketConnected);
   useEffect(() => {
     if (!wasLibrarySocketConnectedRef.current && librarySocketConnected) {
-      refetchActiveDownloads();
+      refetchActiveDownloads(true);
     }
     wasLibrarySocketConnectedRef.current = librarySocketConnected;
   }, [librarySocketConnected]);
@@ -547,10 +548,12 @@ function App() {
         <AuthProvider>
           <AudioQueueProvider>
             <LoungeProvider>
-              <ShareProvider>
-                <RouterProvider router={appRouter} />
-                <DeferredAppChrome />
-              </ShareProvider>
+              <DownloadPlaybackProvider>
+                <ShareProvider>
+                  <RouterProvider router={appRouter} />
+                  <DeferredAppChrome />
+                </ShareProvider>
+              </DownloadPlaybackProvider>
             </LoungeProvider>
           </AudioQueueProvider>
         </AuthProvider>

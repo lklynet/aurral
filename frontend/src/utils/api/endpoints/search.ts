@@ -4,6 +4,7 @@ import { apiFetchWithin, resolveAuthenticatedApiAssetUrl } from "../core.ts";
 import { searchClient } from "../clients/search.ts";
 import { queryClient, queryKeys } from "../../../queryClient.ts";
 
+export const LIBRARY_SEARCH_LIMIT = 6;
 const searchFetch = apiFetchWithin(12_000);
 
 const withAlbumCover = <T extends { type: string; coverUrl?: string | null }>(item: T): T =>

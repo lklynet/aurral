@@ -1,12 +1,7 @@
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 
-import {
-  MATCH,
-  matchQuality,
-  parseSearchQuery,
-  searchDocument,
-} from "../../backend/services/searchText.ts";
+import { MATCH, matchQuality, parseSearchQuery, searchDocument } from "../../lib/searchText.ts";
 
 test("parseSearchQuery keeps each distinct word as a term", () => {
   assert.deepEqual(parseSearchQuery("AC/DC")?.terms, ["ac", "dc"]);

@@ -1,5 +1,4 @@
-import { useAudioQueue } from "../contexts/audioQueueContext";
-import { useLounge } from "../contexts/LoungeContext";
+import { useTrackPlayback } from "../hooks/useTrackPlayback";
 import { normalizePreviewTrack, normalizeStreamQueueTrack } from "../utils/audioQueue";
 import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
 import {
@@ -92,32 +91,8 @@ function searchSongPick(song: SearchItem, index: number) {
 }
 
 export function useSearchSongRow(query: string) {
-  const { currentTrack, isPlaying, isStarting, isLoading, playTrack, togglePlayPause, preview } =
-    useAudioQueue();
-  const { lounge } = useLounge();
+  const { playback } = useTrackPlayback();
   const songMenu = useSongMenu();
-  const running = isPlaying || isStarting;
-  const canPreview = !!preview && !lounge;
-  function playback(track: ReturnType<typeof songQueueTrack>) {
-    if (!track) return { onPlay: null };
-    const active = currentTrack?.id === track.id;
-    const sample = !!track.isPreview;
-    const toggle = () => {
-      if (track.isPreview && preview) {
-        if (active && preview.active) preview.end();
-        else preview.start(track);
-      } else if (active) togglePlayPause();
-      else playTrack(track);
-    };
-    return {
-      active,
-      playing: active && (running || (sample && preview?.active)),
-      loading: active && isLoading,
-      previewOnly: sample,
-      sample,
-      onPlay: !sample || canPreview ? toggle : null,
-    };
-  }
   return (song: SearchItem, index: number): TrackListRow => {
     const pick = searchSongPick(song, index);
     const titleLink = getSearchResultLink(song, { query });
@@ -131,7 +106,7 @@ export function useSearchSongRow(query: string) {
       ...playback(pick.queueTrack),
       libraryTrackId: pick.song.libraryTrackId,
       time: formatDuration(song.durationMs),
-      menu: songMenu(pick.song, pick.queueTrack),
+      ...songMenu(pick.song, pick.queueTrack),
     };
   };
 }

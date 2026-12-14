@@ -64,8 +64,8 @@ import {
   musicbrainzGet,
   releaseGroupSchema,
 } from "../apiClients/musicbrainzHttp.ts";
-import { readMany, readOne } from "../integrationData.ts";
-import { albumSearchTexts, parseSearchQuery, rankByMatch } from "../searchText.ts";
+import { readMany, readOne, type LooseIntegrationSchema } from "../integrationData.ts";
+import { albumSearchTexts, parseSearchQuery, rankByMatch } from "../../../lib/searchText.ts";
 import { runSharedInflight, type InflightRequests } from "../sharedInflight.ts";
 import { logger, safeLogDiagnostic } from "../logger.ts";
 import { isServingRequest } from "../requestContext.ts";
@@ -208,6 +208,7 @@ const METADATA_ENTITY_STALE_TTL_SECONDS = 30 * 24 * 60 * 60;
 const METADATA_SEARCH_CACHE_TTL_SECONDS = 24 * 60 * 60;
 const PLAYLIST_INDEX_PATH = "/v1/playlists";
 const PLAYLIST_ARTISTS_PATH = "/v1/playlist-artists/";
+const SHOWS_PATH = "/v1/shows";
 const FRESH_RELEASES_PATH = "/v1/fresh-releases";
 const FRESH_RELEASES_CACHE_TTL_SECONDS = 60 * 60;
 const POOL_STATS_PATH = "/v1/pool-stats";
@@ -431,7 +432,7 @@ function getMetadataCachePolicy(path: string, value?: unknown) {
   }
   return {
     freshTtlSeconds:
-      path === FRESH_RELEASES_PATH
+      path === FRESH_RELEASES_PATH || path === SHOWS_PATH
         ? FRESH_RELEASES_CACHE_TTL_SECONDS
         : METADATA_SEARCH_CACHE_TTL_SECONDS,
     staleTtlSeconds: 0,
@@ -611,7 +612,7 @@ async function runMetadataFetchWithRetries<Schema extends v.GenericSchema>({
   fallbackValue,
   cacheNotFound,
 }: {
-  schema: Schema;
+  schema: LooseIntegrationSchema<Schema>;
   baseUrl: string;
   cacheKey: string;
   path: string;
@@ -661,7 +662,7 @@ async function runMetadataFetchWithRetries<Schema extends v.GenericSchema>({
 }
 
 function refreshMetadata<Schema extends v.GenericSchema>(
-  schema: Schema,
+  schema: LooseIntegrationSchema<Schema>,
   cacheKey: string,
   path: string,
   params: MetadataParams,
@@ -702,7 +703,7 @@ function refreshMetadata<Schema extends v.GenericSchema>(
 }
 
 async function request<Schema extends v.GenericSchema>(
-  schema: Schema,
+  schema: LooseIntegrationSchema<Schema>,
   path: string,
   params: MetadataParams = {},
   options: MetadataRequestOptions & { cacheNotFound?: boolean } = {},
@@ -1307,16 +1308,18 @@ export async function getLabelByMbid(
   }
 }
 
-const poolStatsSchema = v.object({
+const poolStatsSchema = v.looseObject({
   version: v.number(),
-  artists: v.object({
+  artists: v.looseObject({
     total: v.number(),
     medianListeners: v.number(),
-    percentiles: v.array(v.object({ p: v.number(), listeners: v.number() })),
-    buckets: v.array(v.object({ min: v.number(), max: v.nullable(v.number()), share: v.number() })),
+    percentiles: v.array(v.looseObject({ p: v.number(), listeners: v.number() })),
+    buckets: v.array(
+      v.looseObject({ min: v.number(), max: v.nullable(v.number()), share: v.number() }),
+    ),
   }),
-  genres: v.array(v.object({ key: v.string(), name: v.string(), share: v.number() })),
-  decades: v.array(v.object({ decade: v.number(), share: v.number() })),
+  genres: v.array(v.looseObject({ key: v.string(), name: v.string(), share: v.number() })),
+  decades: v.array(v.looseObject({ decade: v.number(), share: v.number() })),
 });
 
 export async function getPoolStats({ signal }: MetadataRequestOptions = {}) {
@@ -1329,6 +1332,35 @@ export async function getPoolStats({ signal }: MetadataRequestOptions = {}) {
       error: asAppError(error)?.message ?? String(error),
     });
     return null;
+  }
+}
+
+const concertSchema = v.looseObject({
+  id: v.string(),
+  eventName: v.string(),
+  url: v.pipe(v.string(), v.regex(/^https?:\/\//i)),
+  image: v.nullable(v.string()),
+  date: v.string(),
+  time: v.nullable(v.string()),
+  dateTime: v.nullable(v.string()),
+  venueName: v.nullable(v.string()),
+  city: v.nullable(v.string()),
+  region: v.nullable(v.string()),
+  latitude: v.nullable(v.number()),
+  longitude: v.nullable(v.number()),
+  artists: v.array(v.looseObject({ name: v.string(), mbid: v.string() })),
+});
+
+const concertsSchema = v.looseObject({ shows: v.array(concertSchema) });
+
+export async function getShows(params: { artist: string } | { lat: number; lon: number }) {
+  try {
+    const { shows } = await request(concertsSchema, SHOWS_PATH, params);
+    const now = Date.now();
+    return shows.filter(({ date, dateTime }) => Date.parse(dateTime || `${date}T23:59:59Z`) >= now);
+  } catch (error) {
+    if (isMetadataNotFoundError(error)) return [];
+    throw error;
   }
 }
 

@@ -106,10 +106,6 @@ const defaultSettings = {
       bitrate: 9,
       priority: 15,
     },
-    ticketmaster: {
-      apiKey: "",
-      searchRadiusMiles: 250,
-    },
     metadata: { baseUrl: "" },
     general: {},
     webhooks: [],

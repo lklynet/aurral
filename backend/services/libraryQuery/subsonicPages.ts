@@ -2,7 +2,7 @@ import { db, getLibraryRevision } from "../../config/db-sqlite.ts";
 import { selectCanonicalFile } from "../canonicalFileSelector.ts";
 import { readLibraryMetadata } from "../libraryMetadata.ts";
 import { parseLibrarySearch, type LibrarySearch } from "../librarySearchIndex.ts";
-import { MATCH, matchQuality } from "../searchText.ts";
+import { MATCH, matchQuality } from "../../../lib/searchText.ts";
 import { getManagementMap } from "../libraryManagementStore.ts";
 import type {
   LibraryAlbumsRow,

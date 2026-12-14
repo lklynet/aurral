@@ -4,7 +4,7 @@ import { UUID_REGEX } from "../../../lib/uuid.ts";
 import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
 import { logger, safeLogDiagnostic } from "../logger.ts";
 import { favoritePlaylistIds } from "../catalogFavorites.ts";
-import { matchQuality, MATCH, type SearchQuery } from "../searchText.ts";
+import { matchQuality, MATCH, type SearchQuery } from "../../../lib/searchText.ts";
 import { buildImageProxyUrl } from "../imageProxyService.ts";
 import { selectBestArtistImage } from "../imageRanking.ts";
 import {
@@ -253,13 +253,14 @@ export async function getCatalogPlaylist(userId: number, id: string) {
   const summary = await resolveEdition(userId, id, tags);
   if (!summary) return null;
   let tracks: CatalogTrack[];
-  if ("tracks" in summary) tracks = summary.tracks;
-  else if ("seed" in summary) {
+  if ("version" in summary) {
+    tracks = (await visibleEditionTracks(userId, tags, summary)).map(toCatalogTrack);
+  } else if ("tracks" in summary) {
+    tracks = summary.tracks;
+  } else {
     const pool = await getPlaylistPool(summary.key);
     if (!pool) return null;
     tracks = drawRelated(pool, summary.seed, playlistTaste(userId), Math.floor(Date.now() / WEEK));
-  } else {
-    tracks = (await visibleEditionTracks(userId, tags, summary)).map(toCatalogTrack);
   }
   return tracks.length
     ? { id, name: summary.name, description: null, cover: catalogCover(summary), tracks }

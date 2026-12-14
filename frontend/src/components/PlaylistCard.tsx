@@ -155,7 +155,9 @@ export function FlowPlaylistCard({
   artworkUrl,
   playbackFor,
   context,
+  row,
 }: {
+  row?: boolean;
   flow: Pick<Flow, "id" | "name"> & Partial<Pick<Flow, "recordHistory">>;
   stats?: PlaylistStatus["flowStats"][string];
   context?: { recipe: string; status: ReactNode };
@@ -179,7 +181,7 @@ export function FlowPlaylistCard({
   return (
     <PlaylistCard
       flow
-      row={Boolean(context)}
+      row={row || Boolean(context)}
       name={name}
       link={{ to: flowPath(id) }}
       artworkUrl={artworkUrl}

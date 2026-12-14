@@ -129,8 +129,8 @@
   },
   "search": {
     "queries": {
-      "cold": 21,
-      "warm": 18
+      "cold": 22,
+      "warm": 19
     },
     "bytes": 12226,
     "scans": []
@@ -159,6 +159,22 @@
     "bytes": 2363725,
     "scans": []
   },
+  "track download state": {
+    "queries": {
+      "cold": 4,
+      "warm": 3
+    },
+    "bytes": 200,
+    "scans": []
+  },
+  "preview ownership": {
+    "queries": {
+      "cold": 9,
+      "warm": 9
+    },
+    "bytes": 492,
+    "scans": []
+  },
   "discover recently added": {
     "queries": {
       "cold": 7,
@@ -185,6 +201,14 @@
     "bytes": 33081,
     "scans": []
   },
+  "discover shows without location": {
+    "queries": {
+      "cold": 2,
+      "warm": 2
+    },
+    "bytes": 46,
+    "scans": []
+  },
   "discover home": {
     "queries": {
       "cold": 22,
@@ -195,14 +219,14 @@
   },
   "discover artist": {
     "queries": {
-      "cold": 39,
+      "cold": 41,
       "warm": 30
     },
     "bytes": 2915,
     "scans": [],
     "calls": {
       "metadata": {
-        "cold": 3,
+        "cold": 4,
         "warm": 0
       }
     }

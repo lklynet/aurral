@@ -1,5 +1,3 @@
-export { getTicketmasterApiKey } from "./config.ts";
-
 export { musicbrainzGetArtistNameByMbid, musicbrainzSearchArtistsByTag } from "./musicbrainz.ts";
 
 export {

@@ -128,6 +128,13 @@ export const scenarios: Scenario[] = [
     activeJobs: 20_000,
     requests: () => ["/api/library/downloads/active"],
   },
+  { name: "track download state", requests: () => ["/api/library/downloads/state"] },
+  {
+    name: "preview ownership",
+    requests: () => [
+      "/api/library/downloads/track?artistName=Perf%20Artist%2000000&trackName=Perf%20Track%200000001",
+    ],
+  },
   { name: "discover recently added", requests: () => ["/api/library/recent"] },
   { name: "discover releases", requests: () => ["/api/library/recent-releases"] },
   {
@@ -138,6 +145,7 @@ export const scenarios: Scenario[] = [
       "/api/library/releases?when=upcoming&limit=24",
     ],
   },
+  { name: "discover shows without location", requests: () => ["/api/discover/nearby-shows"] },
   { name: "discover home", requests: () => ["/api/discover/home"] },
   {
     name: "discover artist",

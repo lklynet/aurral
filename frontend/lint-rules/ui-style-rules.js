@@ -265,3 +265,21 @@ export const noUndefinedStyleToken = createStyleRule({
     }
   },
 });
+
+export const noBackdropBlurStyle = createStyleRule({
+  messages: {
+    description: "Reject backdrop-filter blur in JSX inline styles.",
+    messages: {
+      backdropBlur:
+        "Floating surfaces in Aurral are solid with no backdrop blur; remove backdrop-filter blur.",
+    },
+  },
+  analyze({ context, property, cssProperty, scope }) {
+    if (cssProperty !== "backdrop-filter" && cssProperty !== "-webkit-backdrop-filter") return;
+    for (const entry of collectStaticStrings(property.value, scope)) {
+      if (/\bblur\s*\(/i.test(entry.value)) {
+        context.report({ node: entry.node, messageId: "backdropBlur" });
+      }
+    }
+  },
+});
