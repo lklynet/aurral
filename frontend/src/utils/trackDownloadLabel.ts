@@ -1,23 +1,19 @@
+import type { DownloadStatus } from "./activeDownloads";
 import type { downloadTrackToLibrary } from "./api/endpoints/library.ts";
 
-const TRACK_DOWNLOAD_ACTION_LABELS: Partial<Record<string, string>> = {
+export const downloadStatusLabels = {
   submitting: "Adding…",
   pending: "Queued",
-  processing: "Searching…",
-  searching: "Searching…",
-  downloading: "Downloading…",
-  moving: "Adding to Library…",
+  downloading: "Downloading",
+  failed: "Download failed",
   blocked: "Needs review",
-  completed: "Downloaded",
-  failed: "Retry download",
-};
+} satisfies Record<DownloadStatus, string>;
 
-export const trackDownloadActionLabel = (status: string | null | undefined) =>
-  TRACK_DOWNLOAD_ACTION_LABELS[status ?? ""] || "Add to Library";
-
-export function trackAddLabel(downloading: boolean, submitting = false) {
-  if (downloading) return trackDownloadActionLabel("downloading");
-  return trackDownloadActionLabel(submitting ? "submitting" : null);
+export function trackDownloadActionLabel(status?: DownloadStatus | null, canControl = false) {
+  if (!status) return "Add to Library";
+  if (canControl && status === "failed") return "Retry download";
+  if (canControl && status === "blocked") return "Review download";
+  return downloadStatusLabels[status];
 }
 
 export function formatTrackDownloadMessage(

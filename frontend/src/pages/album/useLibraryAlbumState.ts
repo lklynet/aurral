@@ -1,25 +1,14 @@
 import { useCallback, useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { parseResponse } from "hono/client";
 import { useAlbumMonitoring } from "../../components/AlbumMonitoring";
-import { requestsClient } from "../../utils/api/clients/requests.ts";
 import {
   invalidateLibraryViews,
+  refreshActiveDownloads,
   type MonitoringResult,
 } from "../../utils/api/endpoints/library.ts";
 import { firstAvailableFile, type LibraryAlbum } from "../../utils/libraryPageData.ts";
 import { canDownloadAlbum } from "../../utils/monitoring.ts";
 import { queryClient, queryKeys } from "../../queryClient.ts";
-import type { ActivityRequest } from "../../../../lib/activity.ts";
 import type { useLibraryActions } from "../library/useLibraryActions.tsx";
-import {
-  activityDownloadStatus,
-  sameTrackText,
-  TRACK_DOWNLOAD_ACTIVE_STATUSES,
-  trackDownloadIdentity,
-  type TrackDownloadState,
-} from "../library/libraryShared.tsx";
-
 type LibraryActions = ReturnType<typeof useLibraryActions>;
 
 export function useLibraryAlbumState({
@@ -36,37 +25,16 @@ export function useLibraryAlbumState({
   const {
     getAlbumTracks,
     loadAlbumTracks,
-    getArtistForAlbum,
     setLibrary,
     canAddTracks,
     canChangeMonitoring,
     isAlbumDownloading,
-    trackDownloadStates,
-    setTrackDownloadStates,
-    activityQueryKey,
-    refreshLibraryActivity,
   } = actions;
 
   const albumTracks = getAlbumTracks(libraryAlbum);
   const hasMissingAlbumTracks = Boolean(
     libraryAlbum && albumTracks.some((track) => !firstAvailableFile(track)),
   );
-  const hasTrackDownloadPolling = Object.values(trackDownloadStates).some(
-    (state) =>
-      state.jobId &&
-      state.status !== "completed" &&
-      TRACK_DOWNLOAD_ACTIVE_STATUSES.has(state.status),
-  );
-  const activityQuery = useQuery({
-    queryKey: activityQueryKey,
-    queryFn: ({ signal }): Promise<ActivityRequest[]> =>
-      parseResponse(requestsClient.$get({ query: { refresh: "1" } }, { init: { signal } })),
-    enabled: Boolean(libraryAlbum && !isPreviewLibrary && hasMissingAlbumTracks),
-    staleTime: 0,
-    refetchInterval: hasTrackDownloadPolling ? 4000 : false,
-    refetchIntervalInBackground: false,
-  });
-
   useEffect(() => {
     if (!libraryAlbum || isPreviewLibrary || tracksLoaded) return;
     loadAlbumTracks(libraryAlbum).catch(() => {});
@@ -81,9 +49,9 @@ export function useLibraryAlbumState({
         ),
       }));
       void invalidateLibraryViews();
-      refreshLibraryActivity();
+      void refreshActiveDownloads();
     },
-    [refreshLibraryActivity, setLibrary],
+    [setLibrary],
   );
   const updateAlbumMonitoringState = useCallback(
     (albumId: string | number, result: MonitoringResult) => {
@@ -131,66 +99,6 @@ export function useLibraryAlbumState({
     if (!(libraryAlbum.releaseGroupMbid || libraryAlbum.mbid)) return false;
     return !managed || canDownloadAlbum(libraryAlbum, { hasMissingTracks: true });
   };
-
-  useEffect(() => {
-    if (!libraryAlbum || isPreviewLibrary) return undefined;
-    const tracks = getAlbumTracks(libraryAlbum);
-    if (!tracks.length) return undefined;
-    if (!Array.isArray(activityQuery.data)) return undefined;
-    const requests = activityQuery.data;
-    const activeRequests = requests.filter(
-      (request) =>
-        request.kind === "track_download" &&
-        request.playlistId === "library" &&
-        ["pending", "processing", "blocked"].includes(request.status),
-    );
-    const nextStates: Record<string, TrackDownloadState> = {};
-    const requestsByJobId = new Map(
-      requests
-        .filter((request) => request.jobId)
-        .map((request) => [String(request.jobId), request]),
-    );
-    for (const track of tracks) {
-      if (firstAvailableFile(track)) continue;
-      const request = activeRequests.find(
-        (candidate) =>
-          sameTrackText(candidate.trackName, track.title) &&
-          sameTrackText(
-            candidate.artistName,
-            getArtistForAlbum(libraryAlbum)?.name || libraryAlbum.albumArtist || track.artistName,
-          ) &&
-          (!candidate.albumName || sameTrackText(candidate.albumName, libraryAlbum.title)),
-      );
-      if (request?.jobId) {
-        nextStates[trackDownloadIdentity(track)] = {
-          jobId: request.jobId,
-          status: activityDownloadStatus(request),
-        };
-      }
-    }
-    setTrackDownloadStates((current) => {
-      const next = { ...current };
-      for (const track of tracks) {
-        const key = trackDownloadIdentity(track);
-        if (nextStates[key]) next[key] = nextStates[key];
-        else if (next[key]?.status !== "submitting") delete next[key];
-      }
-      Object.entries(current).forEach(([key, state]) => {
-        const request = state.jobId ? requestsByJobId.get(String(state.jobId)) : null;
-        if (request && activityDownloadStatus(request) !== state.status) {
-          next[key] = { ...state, status: activityDownloadStatus(request) };
-        }
-      });
-      return next;
-    });
-  }, [
-    activityQuery.data,
-    getAlbumTracks,
-    getArtistForAlbum,
-    isPreviewLibrary,
-    libraryAlbum,
-    setTrackDownloadStates,
-  ]);
 
   return {
     albumTracks,

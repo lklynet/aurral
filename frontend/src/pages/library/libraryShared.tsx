@@ -29,8 +29,6 @@ export type LibraryTarget = {
 
 export type LibraryRemoval = LibraryTarget;
 
-export type TrackDownloadState = { jobId: string | null; status: string };
-
 export const text = (value: unknown) => String(value || "").trim();
 
 export const isAlbumArtistCredit = (
@@ -63,45 +61,6 @@ export const formatAlbumDuration = (durationMs: number) => {
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   if (hours > 0) return `${hours} hr ${minutes} min`;
   return `${minutes} min`;
-};
-
-export const TRACK_DOWNLOAD_ACTIVE_STATUSES = new Set([
-  "submitting",
-  "pending",
-  "processing",
-  "searching",
-  "downloading",
-  "moving",
-  "blocked",
-  "completed",
-]);
-
-const DIRECT_ACTIVITY_STATUS: Partial<Record<string, string>> = {
-  failed: "failed",
-  cancelled: "cancelled",
-  completed: "completed",
-  unchanged: "completed",
-  blocked: "blocked",
-};
-
-export const activityDownloadStatus = (
-  request: { status?: string; statusLabel?: unknown } | null | undefined,
-) => {
-  const direct = request?.status ? DIRECT_ACTIVITY_STATUS[request.status] : undefined;
-  if (direct) return direct;
-  const label = text(request?.statusLabel).toLocaleLowerCase();
-  if (label.includes("download")) return "downloading";
-  if (label.includes("moving")) return "moving";
-  return request?.status === "pending" ? "pending" : "searching";
-};
-
-export const trackDownloadIdentity = (track: LibraryPageTrack, fallbackTitle = "") =>
-  String(track.id || track.mbid || track.title || fallbackTitle);
-
-export const sameTrackText = (left: unknown, right: unknown) => {
-  const first = text(left).toLocaleLowerCase();
-  const second = text(right).toLocaleLowerCase();
-  return Boolean(first) && Boolean(second) && first === second;
 };
 
 export const hasMbid = (

@@ -88,6 +88,7 @@ export async function loadActivity(
 export type PanelData = Awaited<ReturnType<typeof loadActivity>>;
 
 export function refreshActivity() {
+  void queryClient.invalidateQueries({ queryKey: queryKeys.activeDownloads });
   void queryClient.invalidateQueries({ queryKey: ["activity"] });
   void queryClient.invalidateQueries({ queryKey: queryKeys.playlistStatus });
 }

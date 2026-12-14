@@ -68,11 +68,7 @@ type ArtistMonitoringInput = NonNullable<
   NonNullable<Parameters<typeof libraryArtistsClient.artists.$post>[0]>["json"]["monitoring"]
 >;
 
-type ActiveDownloadStart = {
-  albumMbid?: string | null;
-  artistMbid?: string | null;
-  track?: { mbid: string | null; artistName?: string | null; trackName?: string | null };
-};
+type ActiveDownloadStart = Parameters<typeof addActiveDownload>[1];
 
 export type LibraryPageResponse = InferResponseType<typeof libraryClient.$get, 200>;
 export type LibraryHomeResponse = InferResponseType<typeof libraryClient.home.$get, 200>;
@@ -696,6 +692,8 @@ export const downloadTrackToLibrary = async (
     markDownloadStarted({
       track: {
         mbid: track.trackMbid || null,
+        albumMbid: track.albumMbid,
+        albumName: track.albumName,
         artistName: track.artistName,
         trackName: track.trackName,
       },

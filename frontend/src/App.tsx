@@ -205,7 +205,7 @@ function AppContent() {
   const wasLibrarySocketConnectedRef = useRef(librarySocketConnected);
   useEffect(() => {
     if (!wasLibrarySocketConnectedRef.current && librarySocketConnected) {
-      refetchActiveDownloads();
+      refetchActiveDownloads(true);
     }
     wasLibrarySocketConnectedRef.current = librarySocketConnected;
   }, [librarySocketConnected]);

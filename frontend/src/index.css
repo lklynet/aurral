@@ -6551,6 +6551,52 @@ textarea:disabled {
   color: var(--aurral-accent);
 }
 
+.track-download-detail {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  vertical-align: bottom;
+}
+
+.track-download-detail > span:not(.track-download-status) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.track-download-artist {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+}
+.track-download-artist__name {
+  min-width: 0;
+}
+.track-download-status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--aurral-text-muted);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.track-download-status > span {
+  margin-inline: 0.25rem;
+  color: var(--aurral-text-muted);
+}
+.track-download-status svg {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+.track-download-status[data-status="failed"] {
+  color: var(--aurral-danger);
+}
+.track-download-status[data-status="blocked"] {
+  color: var(--aurral-warning);
+}
+
 .native-library-track__mobile-status {
   display: none;
 }
@@ -9702,6 +9748,7 @@ button.playlist-detail__cover {
 }
 
 .global-player__main {
+  container-type: inline-size;
   display: grid;
   min-width: 0;
   gap: 0.25rem;
@@ -9736,6 +9783,41 @@ button.playlist-detail__cover {
   height: 0.875rem;
 }
 
+.global-player__download {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.375rem;
+  white-space: nowrap;
+  font-size: var(--aurral-font-xs);
+}
+
+.btn.global-player__download {
+  border-radius: var(--aurral-radius-round);
+}
+.global-player__download svg {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+.global-player__mini:has(.global-player__download) {
+  container: mini-preview / inline-size;
+}
+
+@container mini-preview (max-width: 22rem) {
+  .global-player__mini .global-player__art--mini {
+    display: none;
+  }
+  .global-player__mini .global-player__mini-control.player-devices {
+    display: none;
+  }
+}
+
+.global-player__mini .global-player__download {
+  padding-inline: 0.5rem;
+}
+.global-player__mini .btn.global-player__download svg {
+  display: none;
+}
 .global-player__preview-download {
   display: inline-flex;
   flex-shrink: 0;
@@ -9799,6 +9881,17 @@ button.playlist-detail__cover {
 @media (hover: hover) and (pointer: fine) {
   .global-player__link:hover {
     text-decoration: underline;
+  }
+}
+
+.global-player__save-slot {
+  display: flex;
+  align-items: center;
+}
+
+@container (min-width: 31rem) {
+  .global-player__save-slot {
+    width: 2rem;
   }
 }
 
@@ -10084,6 +10177,14 @@ button.playlist-detail__cover {
 
 .global-player__mini .global-player__resume {
   flex: 0 0 32%;
+}
+
+.global-player__mini:has(.global-player__download) .global-player__resume {
+  flex-basis: auto;
+}
+
+.global-player__mini:has(.global-player__download) .global-player__resume small {
+  display: none;
 }
 
 .global-player__mini .global-player__resume svg {

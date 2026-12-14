@@ -91,11 +91,6 @@ export const queryKeys = {
   downloadClientSettings: ["settings", "download-clients"],
   managedSlskd: ["settings", "slskd-managed"],
   activityRequests: (userId: MaybeId): QueryKey => ["activity", "requests", userId || null],
-  libraryActivityRequests: (userId: MaybeId): QueryKey => [
-    "library",
-    "activity-requests",
-    userId || null,
-  ],
   shareLinks: (userId: MaybeId): QueryKey => ["share-links", userId || null],
   lyrics: (track: Record<string, string | undefined>): QueryKey => ["lyrics", track],
   trackPulse: (lookup: Record<string, string | undefined> | null): QueryKey => [

@@ -241,7 +241,7 @@ export function PlaylistRecommendedSection({
           {adding ? <DotLoader size="sm" label={null} /> : "Add"}
         </button>
       ),
-      menu: songMenu(track, track.streamUrl ? toQueueInput(track) : null, playbackSource),
+      ...songMenu(track, track.streamUrl ? toQueueInput(track) : null, playbackSource),
     };
   });
 

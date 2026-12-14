@@ -86,7 +86,7 @@ function SongList({
       onPlay: queueTrack ? () => handlePreviewPlay(entry) : null,
       ...(owned && props.local?.playback?.track(owned.libraryTrackId)),
       libraryTrackId: song.libraryTrackId,
-      menu: songMenu(song, queueTrack, source),
+      ...songMenu(song, queueTrack, source),
     };
   });
 
