@@ -1,21 +1,21 @@
-import type { Jump, RepeatPlan } from "../../../../lib/smartRepeat.ts";
+import { minPlaySeconds, type Jump, type RepeatPlan } from "../../../../lib/smartRepeat.ts";
 
-export function nextJump(
-  plan: RepeatPlan,
-  position: number,
-  previous?: Jump,
-  random = Math.random,
-) {
-  const available = plan.jumps.filter((j) => j.exit - position >= (previous ? 24 : 6));
-  if (!available.length) return;
-  const fresh = available.filter((j) => !previous || Math.abs(j.enter - previous.enter) > 8);
-  const choices = fresh.length ? fresh : available;
-  const end = choices[choices.length - 1];
-  if (!end) return;
-  const nearEnd = choices.filter((j) => j.exit >= end.exit - 40);
-  const ranked = nearEnd.sort((a, b) => b.score - a.score);
-  const best = ranked[0];
-  if (!best) return;
-  const pool = ranked.filter((j) => j.score >= best.score - 0.045).slice(0, 8);
-  return pool[Math.floor(random() * pool.length)];
+export function createJumpSelector(plan: RepeatPlan, random = Math.random) {
+  const branches = Map.groupBy(plan.jumps, (jump) => jump.exit);
+  const last = plan.jumps.at(-1)?.exit;
+
+  return (position: number, previous?: Jump) => {
+    const earliest = Math.max(position + 6, previous ? previous.enter + minPlaySeconds : 0);
+    let chance = 0.18;
+    for (const [exit, neighbors] of branches) {
+      if (exit < earliest) continue;
+      const index = neighbors.findIndex((j) => !previous || Math.abs(j.enter - previous.enter) > 8);
+      if (index < 0 && exit !== last) continue;
+      chance = Math.min(0.5, chance + 0.018);
+      if (exit !== last && random() >= chance) continue;
+      const [next] = neighbors.splice(Math.max(0, index), 1);
+      if (next) neighbors.push(next);
+      return next;
+    }
+  };
 }

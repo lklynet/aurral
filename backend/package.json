@@ -16,6 +16,7 @@
     "auth:reset-admin-password": "node --env-file=.env scripts/resetAdminPassword.ts"
   },
   "dependencies": {
+    "@audio/beat-track": "^1.1.0",
     "@hono/node-server": "^2.1.11",
     "@hono/standard-validator": "^0.4.1",
     "bcrypt": "^6.0.0",
@@ -26,6 +27,7 @@
     "hono": "^5.0.1",
     "html-entities": "^2.6.0",
     "ipaddr.js": "^2.5.0",
+    "meyda": "^5.6.3",
     "music-metadata": "^13.4.0",
     "openid-client": "^6.9.1",
     "p-map": "^7.1.2",

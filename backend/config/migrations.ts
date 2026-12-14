@@ -1511,6 +1511,9 @@ const cacheSmartRepeatPlans: Migration = (db) =>
     );
   `);
 
+const resetSmartRepeatPlansForBeatGraph: Migration = (db) =>
+  db.exec(`DELETE FROM smart_repeat_plans`);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1576,6 +1579,7 @@ export const migrations: Migration[] = [
   markAlbumsWithChangedFiles,
   retireTicketmasterSettings,
   cacheSmartRepeatPlans,
+  resetSmartRepeatPlansForBeatGraph,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

@@ -1,5 +1,5 @@
-import type { Jump, RepeatPlan } from "../../../../lib/smartRepeat.ts";
-import { nextJump } from "./plan.ts";
+import type { Jump } from "../../../../lib/smartRepeat.ts";
+import { createJumpSelector } from "./plan.ts";
 import { prepareRepeat } from "./prepare.ts";
 
 type Transition = {
@@ -24,7 +24,10 @@ export function createSmartRepeat(
   let enabled = false;
   let source: string | null = null;
   let controller: AbortController | undefined;
-  let prepared: RepeatPlan | null | undefined;
+  let prepared:
+    | { nextJump: ReturnType<typeof createJumpSelector>; overlap: number }
+    | null
+    | undefined;
   let target: Jump | undefined;
   let previous: Jump | undefined;
   let transition: Transition | undefined;
@@ -71,8 +74,10 @@ export function createSmartRepeat(
     void prepareRepeat(src, task.signal)
       .then((result) => {
         if (task.signal.aborted) return;
-        prepared = result;
-        if (result?.jumps.length) onReady();
+        prepared = result?.jumps.length
+          ? { nextJump: createJumpSelector(result), overlap: result.overlap }
+          : null;
+        if (prepared) onReady();
       })
       .catch(() => {
         if (!task.signal.aborted) prepared = null;
@@ -121,7 +126,7 @@ export function createSmartRepeat(
     release(node);
   }
 
-  async function start(node: HTMLAudioElement, jump: Jump, plan: RepeatPlan) {
+  async function start(node: HTMLAudioElement, jump: Jump, overlap: number) {
     const incoming = createNode();
     const active: Transition = { incoming, jump, progress: 0 };
     transition = active;
@@ -134,10 +139,10 @@ export function createSmartRepeat(
       incoming.currentTime = jump.enter + node.currentTime - jump.exit;
       await incoming.play();
       if (transition !== active) return;
-      if (node.currentTime >= jump.exit - plan.overlap / 2) return cancel(node);
+      if (node.currentTime >= jump.exit - overlap / 2) return cancel(node);
       const expected = jump.enter + node.currentTime - jump.exit;
       if (Math.abs(incoming.currentTime - expected) > 0.12) incoming.currentTime = expected;
-      active.timer = setInterval(() => advance(node, active, plan.overlap), 20);
+      active.timer = setInterval(() => advance(node, active, overlap), 20);
     } catch {
       if (transition === active) cancel(node);
     }
@@ -151,20 +156,21 @@ export function createSmartRepeat(
     schedule(node, prepared);
   }
 
-  function schedule(node: HTMLAudioElement, plan: RepeatPlan) {
+  function schedule(node: HTMLAudioElement, plan: NonNullable<typeof prepared>) {
     const position = node.currentTime;
-    target ??= nextJump(plan, position, previous);
+    target ??= plan.nextJump(position, previous);
     if (!target || target.exit - position > 4) return;
-    if (target.exit - position < plan.overlap / 2 + 0.25) {
+    const overlap = target.overlap ?? plan.overlap;
+    if (target.exit - position < overlap / 2 + 0.25) {
       target = undefined;
       return;
     }
-    void start(node, target, plan);
+    void start(node, target, overlap);
   }
 
   return {
     get ready() {
-      return Boolean(prepared?.jumps.length);
+      return Boolean(prepared);
     },
     setTrack,
     setVolume,

@@ -3,8 +3,8 @@ import PQueue from "p-queue";
 import { parseSmartRepeat, type RepeatPlan } from "../../lib/smartRepeat.ts";
 import { db } from "../config/db-sqlite.ts";
 import type { SmartRepeatPlansRow } from "../db/rows.ts";
+import { mediaWorkerCommands } from "./mediaWorkerCommands.ts";
 import { requestMediaWorker, shouldOffloadMedia } from "./mediaWorkerClient.ts";
-import { analyzeSmartRepeatFile } from "./smartRepeatAnalysis.ts";
 
 const getPlan = db.prepare<[string], SmartRepeatPlansRow>(
   "SELECT * FROM smart_repeat_plans WHERE path = ?",
@@ -32,7 +32,7 @@ export async function smartRepeatPlan(path: string) {
     .add(async () => {
       const plan = shouldOffloadMedia()
         ? await requestMediaWorker("analyzeSmartRepeat", [path], { timeoutMs: 310_000 })
-        : await analyzeSmartRepeatFile(path);
+        : await mediaWorkerCommands.analyzeSmartRepeat(path);
       const current = await stat(path).catch(() => null);
       if (current?.size !== file.size || current.mtimeMs !== file.mtimeMs) return null;
       savePlan.run(path, file.size, mtime, JSON.stringify({ plan }));
