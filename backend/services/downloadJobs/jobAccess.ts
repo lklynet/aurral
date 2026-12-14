@@ -16,7 +16,7 @@ export const canAccessPlaylistType = (
   if (flow) {
     return flowPlaylistConfig.canUserAccessFlow(user, flow);
   }
-  const staticPlaylist = flowPlaylistConfig.getStaticPlaylist(key);
+  const staticPlaylist = flowPlaylistConfig.getStaticPlaylistDetails(key);
   if (staticPlaylist) {
     return flowPlaylistConfig.canUserAccessStaticPlaylist(user, staticPlaylist);
   }
@@ -42,16 +42,15 @@ export const canControlJob = (
   user: RequestUser,
   job: Pick<DownloadJob, "id" | "playlistType" | "playlistId">,
   getRequesterId: () => RequesterId = () => getTrackJobRequesterId(job.id),
+  canAccess = (id: string) => canAccessJobType(user, id),
 ) => {
   const jobType = job.playlistId || job.playlistType;
-  if (user.role === "admin") return canAccessJobType(user, jobType);
+  if (user.role === "admin") return canAccess(jobType);
   if (job.playlistType === LIBRARY_JOB_TYPE && String(getRequesterId()) === String(user.id)) {
     return true;
   }
   return (
-    jobType !== LIBRARY_JOB_TYPE &&
-    hasPermission(user, "accessPlaylists") &&
-    canAccessJobType(user, jobType)
+    jobType !== LIBRARY_JOB_TYPE && hasPermission(user, "accessPlaylists") && canAccess(jobType)
   );
 };
 
@@ -59,8 +58,9 @@ export const jobActionsFor = (
   user: RequestUser,
   job: Pick<DownloadJob, "id" | "playlistType" | "playlistId">,
   getRequesterId?: () => RequesterId,
+  canAccess?: (id: string) => boolean,
 ) => {
-  const canControl = canControlJob(user, job, getRequesterId);
+  const canControl = canControlJob(user, job, getRequesterId, canAccess);
   return {
     canControl,
     canReview: user.role === "admin" || (canControl && hasPermission(user, "accessPlaylists")),
