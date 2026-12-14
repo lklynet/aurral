@@ -194,18 +194,22 @@ export function activityItems(user: RequestUser, page: ItemPage, limit = 25) {
   };
 }
 
-const analysisCounts = db.prepare<[], { total: number; remaining: number }>(`
+const analysisCounts = db.prepare<[], { total: number; remaining: number; waiting: number }>(`
   SELECT (SELECT count(*) FROM shuffle_songs) AS total,
-         (SELECT count(*) FROM shuffle_songs WHERE bpm IS NULL) AS remaining
+         (SELECT count(*) FROM shuffle_songs WHERE bpm IS NULL) AS remaining,
+         EXISTS (SELECT 1 FROM jobs WHERE queue='smart-shuffle' AND state='pending'
+           AND payload->>'$.waitingForResources'=1) AS waiting
   WHERE EXISTS (SELECT 1 FROM shuffle_songs WHERE bpm IS NULL)`);
 
 function audioAnalysisProgress() {
   const counts = audioAnalysisEnabled && analysisCounts.get();
   if (!counts) return null;
+  const paused = playbackSignal().aborted;
   return {
     completed: counts.total - counts.remaining,
     total: counts.total,
-    paused: playbackSignal().aborted,
+    paused,
+    ...(counts.waiting && !paused && { waitingForResources: true }),
   };
 }
 

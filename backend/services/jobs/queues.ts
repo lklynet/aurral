@@ -244,7 +244,7 @@ export const playEventQueue = defineQueue<v.InferOutput<typeof playEventDelivery
     import("../playEventOutboxWorker.ts").then((m) => m.startPlayEventOutboxWorker()),
 });
 
-export const smartShuffleQueue = defineQueue<{ batch: number }>({
+export const smartShuffleQueue = defineQueue<{ batch: number; waitingForResources?: boolean }>({
   name: "smart-shuffle",
   label: "Smart Shuffle",
   description: "Finds beat-matched transitions between local tracks.",

@@ -54,7 +54,12 @@ function tracks(count: number) {
 
 type OverviewData = Extract<PanelData, { view: "overview" }>;
 
-function AudioAnalysisRow({ completed, total, paused }: NonNullable<OverviewData["analysis"]>) {
+function AudioAnalysisRow({
+  completed,
+  total,
+  paused,
+  waitingForResources,
+}: NonNullable<OverviewData["analysis"]>) {
   const percent = (completed / total) * 100;
   const count = `${completed.toLocaleString()} of ${total.toLocaleString()} files`;
   return (
@@ -66,6 +71,7 @@ function AudioAnalysisRow({ completed, total, paused }: NonNullable<OverviewData
         <strong>Audio analysis</strong>
         <small>{count}</small>
         {paused && <small>Paused during playback</small>}
+        {waitingForResources && <small>Waiting for system resources</small>}
       </span>
       <span
         className="activity-result"

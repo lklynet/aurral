@@ -1,6 +1,7 @@
 import { requireFixture } from "./playlists/fixtures.ts";
 import assert from "node:assert/strict";
 import { execFileSync, fork, ChildProcess, type ForkOptions } from "node:child_process";
+import { PassThrough } from "node:stream";
 import { test, vi } from "vite-plus/test";
 import { fileURLToPath } from "node:url";
 import v8 from "node:v8";
@@ -11,7 +12,7 @@ import {
 } from "./helpers/backendTestHarness.ts";
 import { insertJob } from "./helpers/jobs.ts";
 import { createBackgroundProcessSupervisor } from "../backend/services/backgroundProcessSupervisor.ts";
-import { duringPlayback } from "../backend/services/playbackActivity.ts";
+import { trackAudioTransfer } from "../backend/services/playbackActivity.ts";
 import { createMediaWorkerRelay } from "../backend/services/mediaWorkerRelay.ts";
 const quietLogger = { warn() {}, error() {} };
 const heapFixture = fileURLToPath(
@@ -83,7 +84,7 @@ function reply(child: ReturnType<typeof fakeChild>, result: string | boolean) {
   return command.method;
 }
 
-test("playback suspends analysis across overlapping streams without starting idle workers", async () => {
+test("audio traffic suspends analysis across streams but an idle connection lets it resume", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const { launches, forkProcess } = createFakeFork();
   const supervisor = createBackgroundProcessSupervisor({
@@ -94,16 +95,27 @@ test("playback suspends analysis across overlapping streams without starting idl
   supervisor.start();
   try {
     const child = requireFixture(launches[0]);
-    const stream = Promise.withResolvers<void>();
-    const first = duringPlayback(() => stream.promise);
-    await duringPlayback(async () => {});
-    vi.advanceTimersByTime(20_000);
+    function stream() {
+      const source = new PassThrough();
+      const response = new PassThrough();
+      trackAudioTransfer(response);
+      source.pipe(response);
+      return source;
+    }
+    const first = stream();
+    const second = stream();
+    assert.deepEqual(child.sent, []);
+    first.write("audio");
+    vi.advanceTimersByTime(10_000);
+    second.end("audio");
     assert.deepEqual(child.sent, [{ type: "playback", active: true }]);
-    stream.resolve();
-    await first;
     vi.advanceTimersByTime(14_999);
     assert.equal(child.sent.length, 1);
     vi.advanceTimersByTime(1);
+    assert.deepEqual(child.sent.at(-1), { type: "playback", active: false });
+    first.end("resumed");
+    assert.deepEqual(child.sent.at(-1), { type: "playback", active: true });
+    vi.advanceTimersByTime(15_000);
     assert.deepEqual(child.sent.at(-1), { type: "playback", active: false });
     assert.equal(launches.length, 1);
   } finally {

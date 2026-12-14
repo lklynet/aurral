@@ -42,6 +42,7 @@ export type AudioPlayAttemptResult = "playing" | "blocked" | "failed" | "paused"
 
 type AudioEntry = {
   src: string;
+  duration: number;
   wantsPlay: boolean;
   startAt: number;
   loaded: boolean;
@@ -168,7 +169,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       isPlaying: current.playing,
       isStarting: current.wantsPlay && !current.playing,
       smartRepeatReady: smart.ready,
-      duration: Number.isFinite(duration) ? duration : 0,
+      duration: Number.isFinite(duration) ? duration : current.duration,
     };
   };
 
@@ -306,7 +307,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
 
     listen("loadstart", () => {
       if (!current) return;
-      current.loading = true;
+      current.loading = current.wantsPlay;
       emit();
     });
     listen("loadedmetadata", () => {
@@ -392,7 +393,8 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     stopMix();
     if (!node.isConnected) document.body.append(node);
     node.muted = muted;
-    node.src = entry.src;
+    if (entry.wantsPlay) node.src = entry.src;
+    else node.removeAttribute("src");
     node.load();
     applyVolume();
     lastPlayPromise = entry.wantsPlay
@@ -405,7 +407,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     if (!mix || !current) return;
     if (current.loaded) current.startAt = mix.position();
     current.loaded = false;
-    current.loading = true;
+    current.loading = current.wantsPlay;
     current.playing = false;
     loadStream(current);
   }
@@ -503,6 +505,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
         src: string;
         isPreview?: boolean;
         autoplay?: boolean;
+        duration?: number;
         startAt?: number;
         transition?: Transition | null;
       },
@@ -514,10 +517,11 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       const cachedLufs = loudnessCache.get(src);
       const entry: AudioEntry = {
         src,
+        duration: options.duration ?? 0,
         wantsPlay: autoplay,
         startAt,
         loaded: false,
-        loading: true,
+        loading: autoplay,
         playing: false,
         started: false,
         handlers: { onEnd, onStart, onPlayed, onLoadError, onPlayBlocked },
@@ -567,7 +571,8 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
           emit();
           return "playing" as const;
         });
-      } else lastPlayPromise = attemptPlay(current);
+      } else if (!node.src) return loadStream(current);
+      else lastPlayPromise = attemptPlay(current);
       emit();
     },
     waitForPlayResult() {

@@ -618,6 +618,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       );
       engine.load({
         src,
+        duration: (track.durationMs ?? 0) / 1000,
         transition,
         isPreview: track.isPreview,
         autoplay,

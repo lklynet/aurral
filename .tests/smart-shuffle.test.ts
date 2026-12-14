@@ -29,12 +29,21 @@ afterAll(() => cleanupIsolatedState(state));
 
 test("pause under pressure and give smaller machines more rest between songs", () => {
   const gib = 1024 ** 3;
-  assert.equal(analysisBudget(4, 1, 2 * gib), 0.25);
-  assert.equal(analysisBudget(16, 1, 8 * gib), 0.5);
-  assert.equal(analysisBudget(2, 0, 2 * gib), 0.1);
-  assert.equal(analysisBudget(4, 3, 2 * gib), null);
-  assert.equal(analysisBudget(4, 1, gib / 4), null);
-  assert.equal(analysisBudget(4, 0, gib * 0.75), 0.1);
+  const server = { cores: 4, load: 1, availableBytes: 2 * gib };
+  assert.equal(analysisBudget(server), 0.25);
+  assert.equal(analysisBudget({ ...server, cores: 16 }), 0.5);
+  assert.equal(analysisBudget({ ...server, cores: 2 }), 0.1);
+  assert.equal(analysisBudget({ ...server, load: 3 }), null);
+  assert.equal(analysisBudget({ ...server, availableBytes: gib / 4 }), null);
+  assert.equal(analysisBudget({ ...server, availableBytes: gib * 0.75 }), 0.1);
+});
+
+test("a four-core container uses its own CPU pressure and compares host load to all 16 CPUs", () => {
+  const container = { cores: 4, hostCores: 16, load: 4.53, availableBytes: 2 * 1024 ** 3 };
+  assert.equal(analysisBudget(container), 0.25);
+  assert.equal(analysisBudget({ ...container, load: 13 }), null);
+  assert.equal(analysisBudget({ ...container, load: 13, cpuPressure: 0 }), 0.1);
+  assert.equal(analysisBudget({ ...container, load: 1, cpuPressure: 30 }), null);
 });
 
 test("pace decoder and analysis CPU together, including time already spent waiting for audio", () => {
@@ -173,8 +182,26 @@ test("local audio creates a playable station, reuses analyses and invalidates ch
   libraryScanQueue.enqueue({});
   const scan = libraryScanQueue.claim();
   assert.ok(scan);
-  await indexBatch(3, new AbortController().signal);
+  const initial = smartShuffleQueue.claim("test", now + 120_000);
+  assert.ok(initial);
+  const retry = await indexBatch(3, new AbortController().signal);
+  assert.ok(initial.ack());
+  scheduleShuffleIndex(retry);
+  const pending = smartShuffleQueue.list()[0];
+  assert.ok(pending);
+  assert.equal(pending.run_at - pending.created_at, 30_000);
+  assert.equal(progress()?.waitingForResources, true);
+  setPlaybackActive(true);
+  try {
+    assert.deepEqual(progress(), { completed: 0, total: 3, paused: true });
+  } finally {
+    setPlaybackActive(false);
+  }
   scan.ack();
+  const resumed = smartShuffleQueue.claim("test", pending.run_at);
+  assert.ok(resumed);
+  assert.deepEqual(progress(), { completed: 0, total: 3, paused: false });
+  resumed.ack();
   assert.equal(shuffleStation().remaining, 3);
   const controller = new AbortController();
   const indexing = indexBatch(3, controller.signal, () => 1);
