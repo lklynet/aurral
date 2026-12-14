@@ -785,3 +785,26 @@ test("smart repeat follows repeat one, holds the same track on end and allows ma
     assert.equal(currentId(queueReducer(state, { type: "NEXT" })), "t4");
   }
 });
+
+test("Smart Shuffle takes over in match order and keeps a bounded playback history", () => {
+  const entry = normalizeQueueTrack(track);
+  let state = queueReducer(
+    { ...initialQueueState, isShuffleEnabled: true, repeatMode: "smart" },
+    {
+      type: "PLAY_QUEUE",
+      tracks: [entry, entry, entry],
+      source: { type: "smart-shuffle", id: "mix" },
+    },
+  );
+  assert.equal(state.repeatMode, "off");
+  assert.equal(state.isShuffleEnabled, false);
+  assert.deepEqual(state.playbackOrder, [0, 1, 2]);
+  for (let i = 0; i < 80; i++) {
+    state = queueReducer(state, { type: "NEXT" });
+    const current = state.queue[state.currentIndex]?.entryId;
+    state = queueReducer(state, { type: "EXTEND_QUEUE", tracks: [entry] });
+    assert.equal(state.queue[state.currentIndex]?.entryId, current);
+    assert.equal(getUpcomingTracks(state).length, 2);
+  }
+  assert.ok(state.queue.length < 50);
+});

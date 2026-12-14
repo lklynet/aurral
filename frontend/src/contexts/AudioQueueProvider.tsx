@@ -1,3 +1,4 @@
+import type { ShuffleSession } from "../utils/smartShuffle.ts";
 import {
   useCallback,
   useEffect,
@@ -326,6 +327,27 @@ function trackAt(state: QueueState, playbackIndex: number) {
   return queueIndex == null ? null : (state.queue[queueIndex] ?? null);
 }
 
+function mixOptions(
+  mix: ShuffleSession | undefined,
+  state: QueueState,
+  track: QueueEntry,
+  index: number,
+  flac: boolean,
+  resume: number,
+) {
+  if (
+    !mix ||
+    state.source?.id !== mix.source.id ||
+    state.isShuffleEnabled ||
+    state.repeatMode !== "off"
+  )
+    return { startAt: resume, transition: null };
+  return {
+    startAt: resume || mix.startAt(track.entryId),
+    transition: flac ? null : mix.transition(track, trackAt(state, index + 1) ?? undefined),
+  };
+}
+
 function trackSignature(state: QueueState, track: QueueEntry) {
   return `${state.queueRevision}:${track.entryId}:${track.src}`;
 }
@@ -534,6 +556,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   const autoplayRef = useRef(autoplayEnabled);
   const refillRef = useRef<{ entryId: string; queue: QueueEntry[] } | null>(null);
   const radioRequestRef = useRef(0);
+  const mixRef = useRef<ShuffleSession | undefined>(undefined);
   const libraryRequestRef = useRef(0);
   const libraryExhaustedRef = useRef(false);
 
@@ -585,10 +608,17 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       const signature = trackSignature(s, track);
       if (loadedSignatureRef.current === signature) return;
       loadedSignatureRef.current = signature;
-      const startAt = consumeResumePosition(track.entryId);
-
+      const { startAt, transition } = mixOptions(
+        mixRef.current,
+        s,
+        track,
+        playbackIndex,
+        flac,
+        consumeResumePosition(track.entryId),
+      );
       engine.load({
         src,
+        transition,
         isPreview: track.isPreview,
         autoplay,
         startAt,
@@ -718,6 +748,15 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   ]);
 
   useEffect(() => {
+    const next = trackAt(state, state.currentIndex + 1);
+    engine.checkTransition(
+      !state.preview && !state.isShuffleEnabled && state.repeatMode === "off"
+        ? next?.src
+        : undefined,
+    );
+  }, [engine, state]);
+
+  useEffect(() => {
     engine.setSmartRepeat(
       hasFeature("smartRepeat") &&
         state.repeatMode === "smart" &&
@@ -798,10 +837,12 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       {
         startTrackId = null,
         source: nextSource = null,
+        session,
         shuffle = false,
       }: {
         startTrackId?: string | number | null;
         source?: QueueSource | null;
+        session?: ShuffleSession;
         shuffle?: boolean;
       } = {},
     ) => {
@@ -809,6 +850,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         .map((track) => normalizeQueueTrack(track))
         .filter((track) => track.src);
       if (normalized.length === 0) return false;
+      mixRef.current = session;
       dispatch({
         type: "PLAY_QUEUE",
         tracks: normalized,
@@ -1372,10 +1414,32 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     return true;
   }, []);
 
+  const refillShuffle = useCallback(
+    (state: QueueState, entryId: string, remaining: number) => {
+      const { queue } = state;
+      const mix = mixRef.current;
+      if (mix && state.source?.id === mix.source.id) {
+        if (
+          remaining <= 2 &&
+          !state.isShuffleEnabled &&
+          state.repeatMode === "off" &&
+          markRefillIfNeeded(entryId, queue)
+        ) {
+          dispatch({ type: "EXTEND_QUEUE", tracks: mix.take(3) });
+        }
+        return true;
+      }
+
+      return false;
+    },
+    [dispatch, markRefillIfNeeded],
+  );
+
   useEffect(() => {
     if (!isPlayingOrStarting || !currentTrack || currentTrack.isPreview) return;
     const { queue } = state;
     const entryId = currentTrack.entryId;
+    if (refillShuffle(state, entryId, upcoming.length)) return;
     const libraryRefill = resolveRefillableLibrarySpec(state, libraryExhaustedRef.current);
 
     if (libraryRefill) {
@@ -1436,6 +1500,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     dispatch,
     isPlayingOrStarting,
     markRefillIfNeeded,
+    refillShuffle,
     state,
     upcoming,
   ]);

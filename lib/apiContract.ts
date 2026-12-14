@@ -30,6 +30,7 @@ export const API_FEATURES = [
   "oidcAppRedirect",
   "streamFlac",
   "smartRepeat",
+  "smartShuffle",
   "activityActions",
   "friendLibraries",
   "streamMp4",

@@ -604,6 +604,16 @@ export function shouldRestartTrack(
   );
 }
 
+function firstTrackIndex(
+  tracks: QueueTrack[],
+  id: string | number | null | undefined,
+  shuffle: boolean | undefined,
+) {
+  const index = id == null ? -1 : tracks.findIndex((track) => String(track.id) === String(id));
+  if (index >= 0) return index;
+  return shuffle ? null : 0;
+}
+
 function reducePlayQueue(
   state: QueueState,
   action: Extract<QueueAction, { type: "PLAY_QUEUE" }>,
@@ -612,14 +622,9 @@ function reducePlayQueue(
   if (!Array.isArray(action.tracks) || action.tracks.length === 0) return state;
   const full = fullQueueTracks(action.tracks);
   const tracks = full.length ? full : action.tracks;
-  const shuffle = action.shuffle === true || state.isShuffleEnabled;
-  const startQueueIndex =
-    startTrackId == null
-      ? -1
-      : tracks.findIndex((track) => String(track.id) === String(startTrackId));
-  let firstQueueIndex: number | null = 0;
-  if (startQueueIndex >= 0) firstQueueIndex = startQueueIndex;
-  else if (action.shuffle === true) firstQueueIndex = null;
+  const mixing = source?.type === "smart-shuffle";
+  const shuffle = !mixing && (action.shuffle === true || state.isShuffleEnabled);
+  const firstQueueIndex = firstTrackIndex(tracks, startTrackId, action.shuffle);
   const playbackOrder = buildPlaybackOrder(tracks.length, shuffle, firstQueueIndex);
   const [queue, nextEntryId] = withEntryIds(state, tracks);
   return playAt(
@@ -629,6 +634,7 @@ function reducePlayQueue(
       nextEntryId,
       playbackOrder,
       source: source ?? null,
+      repeatMode: mixing ? "off" : state.repeatMode,
       isShuffleEnabled: shuffle,
     },
     shuffle ? 0 : (firstQueueIndex ?? 0),
@@ -735,8 +741,16 @@ function reduceExtendQueue(
       : action.tracks.filter((track) => !isAutoplayEntry(track));
   if (tracks.length === 0 || state.currentIndex < 0) return state;
   const [entries, nextEntryId] = withEntryIds(state, tracks);
+  const history = playbackEntries(state);
+  if (
+    state.source?.type === "smart-shuffle" &&
+    !state.isShuffleEnabled &&
+    state.currentIndex > 40
+  ) {
+    history.splice(0, state.currentIndex - 40);
+  }
   return {
-    ...arrange(state, [...state.queue, ...entries], [...playbackEntries(state), ...entries]),
+    ...arrange(state, [...state.queue, ...entries], [...history, ...entries]),
     ...(action.source !== undefined && { source: action.source }),
     nextEntryId,
   };

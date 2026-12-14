@@ -6,6 +6,7 @@ import { db } from "../../config/db-sqlite.ts";
 import type { HubLinksRow } from "../../db/rows.ts";
 import { authorized, hubLinksEnabled, hubRequest, markLinkBroken, refusalOf } from "../hubLink.ts";
 import { logger } from "../logger.ts";
+import { duringPlayback } from "../playbackActivity.ts";
 import { streamSubsonicAudio } from "../subsonicTranscodeService.ts";
 import {
   getConnectedFriendLibrary,
@@ -332,7 +333,8 @@ export async function streamLibraryAudioPath(
       return true;
     }
 
-    await pipeline(Readable.from(upstream.body), res).catch((error: unknown) => {
+    const body = upstream.body;
+    await duringPlayback(() => pipeline(Readable.from(body), res)).catch((error: unknown) => {
       if (!controller.signal.aborted && !res.destroyed) {
         logger.info("friends", "Friend audio stream stopped early", {
           grantId: parsed.grantId,

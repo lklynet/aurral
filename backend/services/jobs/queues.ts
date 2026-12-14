@@ -243,3 +243,17 @@ export const playEventQueue = defineQueue<v.InferOutput<typeof playEventDelivery
   start: (): Promise<unknown> =>
     import("../playEventOutboxWorker.ts").then((m) => m.startPlayEventOutboxWorker()),
 });
+
+export const smartShuffleQueue = defineQueue<{ batch: number }>({
+  name: "smart-shuffle",
+  label: "Smart Shuffle",
+  description: "Finds beat-matched transitions between local tracks.",
+  group: WORKER_GROUP,
+  leaseMs: HOUR,
+  maxAttempts: 3,
+  retryDelayMs: MINUTE,
+  timeoutMs: 20 * MINUTE,
+  skipInTest: true,
+  start: (): Promise<unknown> =>
+    import("../smartShuffle/worker.ts").then((m) => m.startSmartShuffleWorker()),
+});

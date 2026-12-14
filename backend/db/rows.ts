@@ -658,6 +658,22 @@ export interface ShareLinksRow {
   share_files: number;
 }
 
+export interface ShuffleLinksRow {
+  source: number;
+  target: number;
+  exit: number;
+  enter: number;
+  overlap: number;
+  score: number;
+}
+
+export interface ShuffleSongsRow {
+  file_id: number;
+  sample: number;
+  bpm: number | null;
+  beats: Buffer | null;
+}
+
 export interface SlskdTransferHistoryRow {
   id: string | null;
   job_id: string | null;

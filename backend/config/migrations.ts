@@ -1514,6 +1514,45 @@ const cacheSmartRepeatPlans: Migration = (db) =>
 const resetSmartRepeatPlansForBeatGraph: Migration = (db) =>
   db.exec(`DELETE FROM smart_repeat_plans`);
 
+const indexSmartShuffle: Migration = (db) =>
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS shuffle_songs (
+      file_id INTEGER PRIMARY KEY REFERENCES library_media_files(id) ON DELETE CASCADE,
+      sample INTEGER NOT NULL DEFAULT (random() & 0x7fffffff),
+      bpm REAL,
+      beats BLOB
+    );
+    CREATE INDEX IF NOT EXISTS shuffle_tempo ON shuffle_songs(bpm);
+    CREATE INDEX IF NOT EXISTS shuffle_sample ON shuffle_songs(sample, bpm) WHERE bpm > 0;
+    INSERT OR IGNORE INTO shuffle_songs(file_id)
+      SELECT id FROM library_media_files WHERE available=1 AND source IN ('aurral','readonly','flow');
+    CREATE TRIGGER IF NOT EXISTS queue_shuffle AFTER INSERT ON library_media_files
+    WHEN NEW.available=1 AND NEW.source IN ('aurral','readonly','flow')
+    BEGIN
+      INSERT INTO shuffle_songs(file_id) VALUES (NEW.id);
+    END;
+    CREATE TABLE IF NOT EXISTS shuffle_links (
+      source INTEGER NOT NULL REFERENCES shuffle_songs(file_id) ON DELETE CASCADE,
+      target INTEGER NOT NULL REFERENCES shuffle_songs(file_id) ON DELETE CASCADE,
+      exit REAL NOT NULL,
+      enter REAL NOT NULL,
+      overlap REAL NOT NULL,
+      score REAL NOT NULL,
+      PRIMARY KEY(source, target, exit, enter)
+    );
+    CREATE INDEX IF NOT EXISTS shuffle_target ON shuffle_links(target);
+    CREATE INDEX IF NOT EXISTS shuffle_best ON shuffle_links(source, score DESC);
+    CREATE TRIGGER IF NOT EXISTS invalidate_shuffle AFTER UPDATE OF path, size, mtime_ms, track_id, available, source
+    ON library_media_files WHEN NEW.path IS NOT OLD.path OR NEW.size IS NOT OLD.size
+      OR NEW.mtime_ms IS NOT OLD.mtime_ms OR NEW.track_id IS NOT OLD.track_id
+      OR NEW.available IS NOT OLD.available OR NEW.source IS NOT OLD.source
+    BEGIN
+      DELETE FROM shuffle_songs WHERE file_id = OLD.id;
+      INSERT INTO shuffle_songs(file_id)
+        SELECT NEW.id WHERE NEW.available=1 AND NEW.source IN ('aurral','readonly','flow');
+    END;
+  `);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1580,6 +1619,7 @@ export const migrations: Migration[] = [
   retireTicketmasterSettings,
   cacheSmartRepeatPlans,
   resetSmartRepeatPlansForBeatGraph,
+  indexSmartShuffle,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {
