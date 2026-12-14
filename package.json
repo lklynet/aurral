@@ -58,7 +58,7 @@
     "bcrypt": "^6.0.0",
     "better-sqlite3": "^13.2.0",
     "fast-check": "^4.11.0",
-    "hono": "^4.13.23",
+    "hono": "^5.0.1",
     "knip": "^6.55.0",
     "libxml2-wasm": "^0.7.2",
     "music-metadata": "^13.4.0",
