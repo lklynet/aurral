@@ -26,7 +26,7 @@ import { pluginsClient } from "../../../../utils/api/clients/plugins.ts";
 import { readApiError } from "../../../../utils/api/errors.ts";
 import { useServerSettings } from "../../SettingsProviders";
 import { SettingsServiceRow, type ServiceStatus } from "../../SettingsLayout";
-import { clientConfig, type DownloadClientDefinition } from "./DownloadClients";
+import { clientConfig, ytdlpDetail, type DownloadClientDefinition } from "./DownloadClients";
 
 type PluginList = InferResponseType<typeof pluginsClient.$get, 200>;
 
@@ -39,6 +39,17 @@ export type DownloadSourceRow = {
 } & ({ client: DownloadClientDefinition } | { plugin: string });
 
 const PRIORITY_STEP = 10;
+
+function SourceLink({ row }: { row: DownloadSourceRow }) {
+  return (
+    <SettingsServiceRow
+      to={row.to}
+      name={row.name}
+      status={row.status}
+      detail={row.id === "ytdlp" ? ytdlpDetail : undefined}
+    />
+  );
+}
 
 function DownloadSource({ row }: { row: DownloadSourceRow }) {
   const {
@@ -67,12 +78,17 @@ function DownloadSource({ row }: { row: DownloadSourceRow }) {
       >
         <GripVertical aria-hidden="true" />
       </TooltipButton>
-      <SettingsServiceRow to={row.to} name={row.name} status={row.status} />
+      <SourceLink row={row} />
     </div>
   );
 }
 
 export function DownloadSourceList({ rows }: { rows: DownloadSourceRow[] }) {
+  if (rows.length === 1 && rows[0]) return <SourceLink row={rows[0]} />;
+  return <SortableSources rows={rows} />;
+}
+
+function SortableSources({ rows }: { rows: DownloadSourceRow[] }) {
   const { settings, updateSettings } = useServerSettings();
   const queryClient = useQueryClient();
   const { showError } = useToast();

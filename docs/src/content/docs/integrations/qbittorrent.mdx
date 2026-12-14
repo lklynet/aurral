@@ -7,12 +7,12 @@ Aurral searches your torrent indexers in [Prowlarr](/integrations/usenet/#prowla
 
 ## Setup
 
-1. Connect Prowlarr in **Settings > Downloads > Prowlarr**, with one or more torrent audio indexers turned on in Prowlarr. Its **Indexers** list shows them, and you can turn them off for Aurral there.
+1. Connect Prowlarr in **Settings > Downloads > Prowlarr**, with one or more torrent audio indexers turned on in Prowlarr. If Prowlarr is hidden, expand **Indexers and remote paths**. Its **Indexers** list shows them, and you can turn them off for Aurral there.
 2. Mount qBittorrent's download folder in Aurral, so Aurral can read finished torrents. See [Filesystem and mounts](/getting-started/storage/).
-3. Open **Settings > Downloads > qBittorrent** and turn on **Enable qBittorrent**.
+3. Open **Settings > Downloads > Add source > qBittorrent**.
 4. Set **Server URL** to the qBittorrent Web UI, for example `http://qbittorrent:8080`, with its **Username** and **Password**. Leave them empty if qBittorrent skips sign-in for Aurral's address.
 5. If necessary, set **Category**. The default is `aurral`.
-6. Select **Test connection**.
+6. Select **Test connection**, then **Add source**.
 
 ## Path mapping
 

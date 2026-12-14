@@ -10,7 +10,6 @@ import {
   managedSlskdInstallClient,
 } from "../../../../utils/api/clients/downloadClientSettings.ts";
 import { readApiError } from "../../../../utils/api/errors.ts";
-import { useSettingsRoute } from "../../../../navigation/settingsRoute";
 import { useServerSettings } from "../../SettingsProviders";
 import {
   SettingsActions,
@@ -42,11 +41,10 @@ function isManagedSlskdTransitioning(data: ManagedSlskdStatus) {
 
 function resolveManagedSlskdPollInterval(
   data: ManagedSlskdStatus | undefined,
-  poll: boolean,
-  desiredEnabled: boolean | undefined,
+  desiredEnabled: boolean,
 ) {
-  if (!poll || !data?.supported) return false;
-  if (desiredEnabled !== undefined && data.mode === "managed" && data.enabled !== desiredEnabled) {
+  if (!data?.supported) return false;
+  if (data.mode === "managed" && data.enabled !== desiredEnabled) {
     return 1000;
   }
   if (isManagedSlskdTransitioning(data)) return 3000;
@@ -54,75 +52,12 @@ function resolveManagedSlskdPollInterval(
   return false;
 }
 
-export function useManagedSlskd({
-  poll = false,
-  desiredEnabled,
-}: {
-  poll?: boolean;
-  desiredEnabled?: boolean;
-} = {}) {
+function useManagedSlskd(desiredEnabled: boolean) {
   return useQuery({
     queryKey: queryKeys.managedSlskd,
     queryFn: () => parseResponse(downloadClientSettingsClient.slskd.managed.$get()),
-    refetchInterval: (query) =>
-      resolveManagedSlskdPollInterval(query.state.data, poll, desiredEnabled),
+    refetchInterval: (query) => resolveManagedSlskdPollInterval(query.state.data, desiredEnabled),
   });
-}
-
-export function ManagedSlskdPrompt({
-  onlyYtdlp,
-  slskdEnabled,
-}: {
-  onlyYtdlp: boolean;
-  slskdEnabled: boolean;
-}) {
-  const { data: managed } = useManagedSlskd();
-  const queryClient = useQueryClient();
-  const route = useSettingsRoute();
-  const [dismissing, setDismissing] = useState(false);
-
-  if (!managed?.supported || managed.promptDismissed || slskdEnabled || !onlyYtdlp) {
-    return null;
-  }
-
-  const dismiss = async () => {
-    setDismissing(true);
-    try {
-      await parseResponse(downloadClientSettingsClient.slskd.managed["dismiss-prompt"].$post());
-      queryClient.setQueryData<ManagedSlskdStatus>(queryKeys.managedSlskd, (current) =>
-        current ? { ...current, promptDismissed: true } : current,
-      );
-    } finally {
-      setDismissing(false);
-    }
-  };
-
-  return (
-    <SettingsGroup>
-      <SettingsRow
-        label="Want lossless downloads?"
-        help="Aurral can install and run slskd on this computer using your Soulseek account."
-      >
-        <div className="downloads-slskd-prompt-actions">
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            disabled={dismissing}
-            onClick={dismiss}
-          >
-            Dismiss
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            onClick={() => route.open("downloads/slskd")}
-          >
-            Set up slskd
-          </button>
-        </div>
-      </SettingsRow>
-    </SettingsGroup>
-  );
 }
 
 function statusDisplay(managed: ManagedSlskdStatus) {
@@ -692,7 +627,7 @@ export function SlskdDetail({ definition }: { definition: DownloadClientDefiniti
   const queryClient = useQueryClient();
   const config = clientConfig(settings, definition);
   const enabled = isClientEnabled(definition, config);
-  const { data: managed, isPending } = useManagedSlskd({ poll: true, desiredEnabled: enabled });
+  const { data: managed, isPending } = useManagedSlskd(enabled);
   const [manualOverride, setManualOverride] = useState<boolean | null>(null);
   const [editingAccount, setEditingAccount] = useState(false);
   const [username, setUsername] = useState("");
