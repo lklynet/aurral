@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { ConfirmModal } from "../../../components/ConfirmModal";
@@ -94,24 +94,37 @@ function CapabilityList({ plugin }: { plugin: Inspected["plugins"][number] }) {
 }
 
 function TagsField({
-  label,
-  placeholder,
+  plugin,
+  setting,
   value,
   save,
 }: {
-  label: string;
-  placeholder?: string;
+  plugin: Plugin;
+  setting: Manifest["settings"][number];
   value: string;
   save: (value: string) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const shown = value && `${value}, `;
+  const askPlugin = useCallback(
+    async (query: string) => {
+      const { suggestions } = await parseResponse(
+        pluginsClient[":id"].settings[":key"].suggest.$post({
+          param: { id: plugin.id, key: setting.key },
+          json: { query },
+        }),
+      );
+      return suggestions.map((label) => ({ label, meta: "" }));
+    },
+    [plugin.id, setting.key],
+  );
+  const fetchSuggestions = setting.suggest === "genres" ? fetchGenreSuggestions : askPlugin;
   return (
     <CommaTokenInput
       value={draft ?? shown}
-      placeholder={placeholder}
-      fetchSuggestions={fetchGenreSuggestions}
-      suggestionLabel={label}
+      placeholder={setting.placeholder}
+      fetchSuggestions={setting.suggest ? fetchSuggestions : undefined}
+      suggestionLabel={setting.label}
       onChange={setDraft}
       onCommit={(next) => {
         if (next !== shown) save(next);
@@ -147,8 +160,8 @@ function SettingField({
     return (
       <SettingsRow label={setting.label} help={setting.help} stack>
         <TagsField
-          label={setting.label}
-          placeholder={setting.placeholder}
+          plugin={plugin}
+          setting={setting}
           value={value === undefined ? "" : String(value)}
           save={save}
         />

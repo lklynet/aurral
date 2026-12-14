@@ -52,7 +52,7 @@ Aurral calls one function with one object and waits for its answer.
 | `description`    | One or two sentences for the plugin's page.                                                                                                                                                                                                                                                                  |
 | `repository`     | An `https` link. Aurral links to it when the plugin fails, so people report plugin bugs to you.                                                                                                                                                                                                              |
 | `uses`           | Up to 10 short notes on what the plugin reads or connects to, like `plex.tv` or `Your plays`. Shown before install.                                                                                                                                                                                          |
-| `settings`       | Fields for the plugin's page. `type` is `text`, `password`, `number`, `boolean`, or `tags`. `required` fields must be filled before the plugin runs. A `boolean` starts as `false`. A `tags` field suggests genres, saved as `rock, pop`. `help` adds a line under it, `placeholder` a hint in an empty one. |
+| `settings`       | Fields for the plugin's page. `type` is `text`, `password`, `number`, `boolean`, or `tags`, a list. See [Tag settings](#tag-settings). `required` fields must be filled before the plugin runs. A `boolean` starts as `false`. `help` adds a line under it, `placeholder` a hint in an empty one.            |
 | `test`           | `true` when `index.js` exports `test`. The plugin's page then shows a **Test** button.                                                                                                                                                                                                                       |
 | `actions`        | Menu items. See [Actions](#actions).                                                                                                                                                                                                                                                                         |
 | `events`         | Events the plugin receives. See [Events](#events).                                                                                                                                                                                                                                                           |
@@ -65,6 +65,22 @@ Aurral calls one function with one object and waits for its answer.
 | `apiAccess`      | `true` to get a key to Aurral's API. See [Aurral's API](#aurrals-api).                                                                                                                                                                                                                                       |
 
 Each capability can be turned off on its own in **Settings > Plugins**, so keep them independent.
+
+### Tag settings
+
+A `tags` setting is a list the person fills in as chips. The plugin gets one string, trimmed, without empty or repeated entries, and joined by `, `, like `calm, dreamy`. A `text` setting can become `tags` and keep its value.
+
+Add `"suggest"` to suggest entries while the person types. `"genres"` suggests genres from Aurral's list and the person's own. `true` asks the plugin: export a function with the setting's key under `settingSuggestions`. It receives the usual input with `query`, the trimmed text so far, and returns a list of strings, handled like an [action's suggestions](#text-from-the-person). It also runs while the plugin is off, so it can help fill in the plugin's settings.
+
+```js
+export default {
+  settingSuggestions: {
+    async moods({ query }) {
+      return ["calm", "cheerful", "dreamy"].filter((mood) => mood.includes(query));
+    },
+  },
+};
+```
 
 ## index.js
 

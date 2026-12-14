@@ -369,14 +369,27 @@ export async function suggestPluginActionInput(
   const typed = query.trim();
   if (!typed) return { suggestions: [] };
   const input = { ...(await actionInput(user, plugin, action, target)), query: typed };
+  return askForSuggestions(plugin, `suggest.${action.id}`, input);
+}
+
+export async function suggestPluginSetting(id: string, key: string, query: string) {
+  const plugin = installedPlugin(id);
+  const setting = plugin.manifest.settings.find((entry) => entry.key === key);
+  if (setting?.suggest !== true) throw new PluginRequestError(404, "Plugin setting not found");
+  const typed = query.trim();
+  if (!typed || isSafeMode()) return { suggestions: [] };
+  const input = { ...pluginInput(plugin), query: typed };
+  return whilePluginTests(id, () => askForSuggestions(plugin, `settingSuggestions.${key}`, input));
+}
+
+async function askForSuggestions(plugin: InstalledPlugin, path: string, input: object) {
   try {
-    const found = await callPlugin(
-      plugin,
-      { path: `suggest.${action.id}`, input },
-      suggestionsResult,
-      SUGGEST_TIMEOUT_MS,
-      { countFailures: false, logFailures: false, recordError: false, stopOnTimeout: false },
-    );
+    const found = await callPlugin(plugin, { path, input }, suggestionsResult, SUGGEST_TIMEOUT_MS, {
+      countFailures: false,
+      logFailures: false,
+      recordError: false,
+      stopOnTimeout: false,
+    });
     const names = found
       .map((name) => name.trim())
       .filter((name) => name && name.length <= MAX_SUGGESTION_LENGTH);

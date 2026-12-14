@@ -167,7 +167,8 @@ const EXACT_ANSWER_SCHEMAS = new Map<string, v.GenericSchema>([
 
 const answerSchema = (call: string) => {
   if (call.startsWith("actions.")) return actionResult;
-  if (call.startsWith("suggest.")) return suggestionsResult;
+  if (call.startsWith("suggest.") || call.startsWith("settingSuggestions."))
+    return suggestionsResult;
   return EXACT_ANSWER_SCHEMAS.get(call) ?? v.unknown();
 };
 

@@ -240,6 +240,7 @@ export interface AurralPlugin {
   test?(input: Base): Answer<{ message?: string } | void>;
   actions?: Record<string, ActionHandler>;
   suggest?: Record<string, (input: SuggestInput) => Answer<string[]>>;
+  settingSuggestions?: Record<string, (input: Base & { query: string }) => Answer<string[]>>;
   events?: { [Name in keyof Events]?: (input: EventInput<Name>) => Answer<unknown> };
   downloadSource?: DownloadSource;
   importList?: { fetch(input: Base & { url: string }): Answer<ImportedPlaylist> };
