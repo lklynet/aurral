@@ -105,6 +105,7 @@ const transferSchema = v.looseObject({
   filename: v.optional(v.string()),
   state: v.optional(transferStateSchema),
   exception: v.nullish(v.string()),
+  size: v.nullish(v.number()),
   bytesTransferred: v.nullish(v.number()),
   placeInQueue: v.nullish(v.number()),
 });

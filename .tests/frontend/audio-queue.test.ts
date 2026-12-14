@@ -13,6 +13,7 @@ import {
   queueReducer,
   resolveTrackStreamFormat,
   shouldRestartTrack,
+  trackEnded,
   withOrigin,
   withTrackParam,
 } from "../../frontend/src/utils/audioQueue.ts";
@@ -769,5 +770,18 @@ test("switching previews preserves the interrupted queue, position and playback 
     });
     assert.equal(replacement.preview, null);
     assert.equal(queueReducer(replacement, { type: "END_PREVIEW" }), replacement);
+  }
+});
+
+test("smart repeat follows repeat one, holds the same track on end and allows manual skips", () => {
+  let state = startQueue({ startTrackId: "t3" });
+  const revision = state.queueRevision;
+  for (const mode of ["all", "one", "smart", "off"]) {
+    state = queueReducer(state, { type: "TOGGLE_REPEAT" });
+    assert.equal(state.repeatMode, mode);
+    assert.equal(state.queueRevision, revision);
+    const ended = queueReducer(state, { type: trackEnded(state.repeatMode) });
+    assert.equal(currentId(ended), mode === "one" || mode === "smart" ? "t3" : "t4");
+    assert.equal(currentId(queueReducer(state, { type: "NEXT" })), "t4");
   }
 });

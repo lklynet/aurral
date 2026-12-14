@@ -1,4 +1,5 @@
 import path from "node:path";
+import { db } from "../config/db-sqlite.ts";
 import { expandAlbumGrabHistory, queuedAlbumGrabs } from "./albumGrabActivity.ts";
 import { dbOps } from "../db/helpers/index.ts";
 import { resolveBlockedJobReleaseTitle, resolveBlockedJobSourceFilename } from "./downloadUtils.ts";
@@ -444,6 +445,7 @@ export interface RequestItem {
   releaseTitle: string | null;
   upgrade: TrackUpgrade | null;
   cause: ActivityCause | null;
+  progress: number | null;
   inQueue: boolean;
   jobRemoved: boolean;
   canControl: boolean;
@@ -460,6 +462,7 @@ type HistoryRequestOptions = {
   libraryAlbumId?: string | null;
   requestGroupId?: string | null;
   cause?: ActivityCause | null;
+  progress?: number | null;
   sourceSummary?: string | null;
   jobRemoved?: boolean;
   canControl?: boolean;
@@ -535,6 +538,7 @@ const buildHistoryMetadataFields = (entry: AurralHistoryEntry, options: HistoryR
 
 const buildHistoryControlFields = (entry: AurralHistoryEntry, options: HistoryRequestOptions) => ({
   cause: options.cause ?? null,
+  progress: options.progress ?? null,
   jobRemoved: options.jobRemoved ?? false,
   canControl: options.canControl ?? false,
   canReview: options.canReview ?? false,
@@ -567,6 +571,26 @@ export const toHistoryRequestItem = (
 };
 
 export const FAILED_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+// A poll parked on its source's listing carries the percent the source last
+// reported, for its track and every track of the album it downloads.
+const progressStatement = db.prepare<[string], { jobId: string; progress: number }>(`
+  WITH polls AS (
+    SELECT payload, payload->>'$.progress' AS progress FROM jobs
+    WHERE queue = ? AND state IN ('pending', 'running')
+      AND payload->>'$.parked' = 1 AND payload->>'$.progress' IS NOT NULL
+  )
+  SELECT payload->>'$.jobId' AS jobId, progress FROM polls
+  UNION ALL
+  SELECT member.value, progress FROM polls, json_each(polls.payload, '$.albumGroupJobIds') member
+`);
+
+const downloadProgress = () =>
+  new Map(
+    progressStatement
+      .all(downloadPipelineQueue.name)
+      .map(({ jobId, progress }) => [jobId, progress] as const),
+  );
 
 const entryJobId = (entry: AurralHistoryEntry) => String(entry.metadata?.jobId || "").trim();
 
@@ -773,6 +797,15 @@ const resolveVisibleLibraryAlbumId = (
 ) =>
   entry.metadata?.canonicalAlbumId || (albumMbid ? (libraryAlbumIds.get(albumMbid) ?? null) : null);
 
+const downloadingProgress = (
+  entry: AurralHistoryEntry,
+  job: TrackedJob | null,
+  progress: ReadonlyMap<string, number>,
+) =>
+  entry.kind === "track_download" && job?.status === "downloading"
+    ? (progress.get(job.id) ?? null)
+    : null;
+
 const toVisibleHistoryRequestItem = (
   record: VisibleHistoryRecord,
   context: {
@@ -782,6 +815,7 @@ const toVisibleHistoryRequestItem = (
     libraryAlbumHrefsByPath: Map<string, string>;
     describeCause: ReturnType<typeof causeDescriber>;
     pluginLabels: ReadonlyMap<string, string> | null;
+    progress: ReadonlyMap<string, number>;
   },
 ) => {
   const { entry, job, jobId, manifest: grab, albumMbid } = record;
@@ -799,6 +833,7 @@ const toVisibleHistoryRequestItem = (
     requestGroupId: job?.requestGroupId || manifest?.requestGroupId,
     albumGrab: manifest ? { ...manifest, libraryAlbumId } : null,
     cause: isTrackDownload && job ? context.describeCause(downloadCause(job)) : null,
+    progress: downloadingProgress(entry, job, context.progress),
     sourceSummary: context.pluginLabels
       ? activityPluginSourceSummary(entry.metadata, context.pluginLabels)
       : null,
@@ -886,6 +921,9 @@ function presentHistory(
       job?.downloadClient ?? entry.metadata?.downloadClient,
     ].some((source) => pluginIdFromSource(source)),
   );
+  const downloading = visible.some(
+    ({ entry, job }) => entry.kind === "track_download" && job?.status === "downloading",
+  );
   const context = {
     user,
     queuedAlbums,
@@ -893,6 +931,7 @@ function presentHistory(
     libraryAlbumHrefsByPath,
     describeCause,
     pluginLabels: hasPluginSource ? pluginSourceLabels() : null,
+    progress: downloading ? downloadProgress() : new Map<string, number>(),
   };
   return visible.map((record) => toVisibleHistoryRequestItem(record, context));
 }

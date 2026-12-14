@@ -63,6 +63,7 @@ export const activityRequest = (overrides: Partial<ActivityRequest> = {}): Activ
   releaseTitle: null,
   upgrade: null,
   cause: null,
+  progress: null,
   inQueue: false,
   jobRemoved: false,
   canControl: false,

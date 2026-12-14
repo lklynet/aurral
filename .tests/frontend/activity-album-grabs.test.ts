@@ -134,6 +134,12 @@ test("partial fallback, blocked review, and unavailable evidence never report a 
   assert.ok(blocked !== undefined);
   assert.equal(blocked.statusLabel, "Needs review");
   assert.equal(matchesActivityView(blocked, "queue"), true);
+  const [downloading] = groupAlbumGrabRequests(
+    fallback.map((track, index) =>
+      index === 0 ? { ...track, status: "processing", progress: 40 } : track,
+    ),
+  );
+  assert.equal(downloading?.progress, null);
   const [partial] = groupAlbumGrabRequests(fallback.filter((_, index) => index !== 1));
   assert.ok(partial !== undefined);
   assert.equal(partial.statusLabel, "Incomplete");
