@@ -324,6 +324,11 @@ function PageControls({
     </div>
   );
 }
+const showsProgress = (data?: PanelData) =>
+  !!data &&
+  "items" in data &&
+  data.items.some((item) => "progress" in item && item.progress != null);
+
 function useActivityQuery(
   screen: Screen,
   access: boolean,
@@ -349,7 +354,12 @@ function useActivityQuery(
   return useQuery({
     queryKey: [...key, screen, access, page, q, filter],
     queryFn: ({ signal }) => loadActivity(screen, access, page, q, filter, signal),
-    refetchInterval: getActivityPollIntervalMs({ isConnected, isListLikeView: view !== "recent" }),
+    refetchInterval: ({ state }) =>
+      getActivityPollIntervalMs({
+        isConnected,
+        isListLikeView: view !== "recent",
+        showsProgress: showsProgress(state.data),
+      }),
     staleTime: 0,
     gcTime: 30000,
   });
