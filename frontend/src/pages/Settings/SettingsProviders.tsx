@@ -53,10 +53,11 @@ export function useServerSettings() {
 export function useSettingsForm() {
   const { saveForm } = useServerSettings();
   const { back } = useSettingsRoute();
-  const { mutate, isPending, error } = useMutation({ mutationFn: saveForm });
+  const { mutate, isPending, error, reset } = useMutation({ mutationFn: saveForm });
   return {
     save: (next: NonNullable<ServerSettings["settings"]>) => mutate(next, { onSuccess: back }),
     saving: isPending,
+    reset,
     error: error
       ? {
           tone: "error" as const,
