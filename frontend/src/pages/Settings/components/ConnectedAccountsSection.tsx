@@ -25,13 +25,24 @@ const PROVIDER_LABELS: Partial<Record<string, string>> = {
 const providerLabel = (identity: Identity) =>
   PROVIDER_LABELS[identity.providerType] || identity.providerType;
 
-export function useMyIdentities() {
+export function useMyIdentities(enabled = true) {
   const { user } = useAuth();
   return useQuery({
+    enabled,
     queryKey: queryKeys.myIdentities(user?.id),
     queryFn: ({ signal }) =>
       parseResponse(usersClient.me.identities.$get({}, { init: { signal } })),
   });
+}
+
+export function useSignInMethods(enabled = true) {
+  const { bootstrap, user } = useAuth();
+  const identities = useMyIdentities(enabled && !!user);
+  const connectedCount = identities.data?.identities.length ?? 0;
+  const showSignInMethods = Boolean(
+    bootstrap?.oidcEnabled || bootstrap?.googleLoginEnabled || connectedCount > 0,
+  );
+  return { identities, connectedCount, showSignInMethods };
 }
 
 function ConnectProviderRows({

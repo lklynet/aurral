@@ -61,13 +61,12 @@ function autoLoginState(status: AutoLoginStatus) {
 }
 
 function useSaveSecurity() {
-  const { settings, updateSettings, handleSaveSettings } = useServerSettings();
-  return async (patch: Partial<SettingsState["security"]>) => {
-    const saved = await handleSaveSettings(null, {
+  const { settings, handleSaveSettings } = useServerSettings();
+  return (patch: Partial<SettingsState["security"]>) => {
+    return handleSaveSettings({
       ...settings,
       security: { ...settings.security, ...patch },
     });
-    if (!saved) updateSettings(settings);
   };
 }
 
@@ -306,8 +305,9 @@ function SignInAndAccessGroup({ users }: { users: ReturnType<typeof useSettingsU
 
   const saveAccounts = async (aurralAccounts: boolean) => {
     setSaving(true);
-    await saveSecurity({ aurralAccounts });
+    const saved = await saveSecurity({ aurralAccounts });
     setSaving(false);
+    if (!saved) return;
     setConfirmOff(false);
     void queryClient.invalidateQueries({ queryKey: queryKeys.connectStatus });
     void queryClient.invalidateQueries({ queryKey: queryKeys.mySessions(user?.id) });
