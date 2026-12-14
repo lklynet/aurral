@@ -223,7 +223,7 @@ export const queryKeys = {
   artistAppearsOn: (mbid: MaybeText): QueryKey => ["artists", "appears-on", mbid || null],
   artistArchive: (
     mbid: MaybeText,
-    options?: { q: string; page: number; sort: string; dir: string },
+    options?: { q: string; page: number; size: number; sort: string; dir: string },
   ): QueryKey => ["artists", "archive", mbid || null, ...(options ? [options] : [])],
   artistPlaylists: (mbid: MaybeText, artistName: MaybeText): QueryKey => [
     ...discoveryPlaylists,

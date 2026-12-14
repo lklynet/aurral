@@ -7167,6 +7167,16 @@ button.native-library-genre-row:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+.native-library-pagination__group {
+  display: inline-flex;
+  align-items: center;
+  gap: inherit;
+}
+
+.native-library-pagination--numbered {
+  row-gap: 0.25rem;
+}
+
 .native-library-pagination__size {
   display: inline-flex;
   align-items: center;
