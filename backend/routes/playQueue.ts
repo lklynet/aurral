@@ -9,6 +9,8 @@ import type { DownloadJob } from "../services/downloadJobs/downloadTracker.ts";
 import { libraryTagsByPath } from "../services/libraryTrackLookup.ts";
 import { canAccessJob } from "../services/downloadJobs/jobAccess.ts";
 import { downloadTracker } from "../services/downloadJobs/downloadTracker.ts";
+import { flowPlaylistConfig } from "../services/playlists/flowPlaylistConfig.ts";
+import { resolveDirectLibraryPlaylistTrack } from "../services/playlists/playlistJobs.ts";
 import { clearPlayerQueue, getPlayerQueue, savePlayerQueue } from "../services/playQueueService.ts";
 import { entryForStreamPath } from "../services/queueEntry.ts";
 import { toQueueTracks } from "../services/queueTracks.ts";
@@ -34,8 +36,19 @@ const resolveQueueInput = v.object({
   ),
 });
 
-function jobForEntry(entry: ReturnType<typeof queueEntryForStableId> | undefined) {
-  return entry && "job" in entry ? (entry.job ?? null) : null;
+type ResolvedEntry = ReturnType<typeof queueEntryForStableId> | undefined;
+
+function entryTrackId(entry: ResolvedEntry) {
+  return entry && "trackId" in entry ? entry.trackId : null;
+}
+
+function directLibraryTrackId(user: AppEnv["Variables"]["user"], membershipId: string) {
+  const direct = resolveDirectLibraryPlaylistTrack(membershipId);
+  const playlist = direct ? flowPlaylistConfig.getStaticPlaylist(direct.playlistId) : null;
+  if (!direct || !playlist || !flowPlaylistConfig.canUserAccessStaticPlaylist(user, playlist)) {
+    return null;
+  }
+  return direct.trackId;
 }
 
 function resolvedQueueTracks(
@@ -43,28 +56,41 @@ function resolvedQueueTracks(
   refs: ({ songId?: string; jobId?: string } | null)[],
 ) {
   const entries = refs.map((ref) => (ref?.songId ? queueEntryForStableId(user, ref.songId) : null));
+  const jobIds = [...new Set(refs.flatMap((ref) => (ref?.jobId ? [ref.jobId] : [])))];
+  const jobs = downloadTracker.getJobs(jobIds);
+  const directTrackIds = new Map<string, number>();
+  for (const jobId of jobIds) {
+    if (jobs.has(jobId)) continue;
+    const trackId = directLibraryTrackId(user, jobId);
+    if (trackId != null) directTrackIds.set(jobId, trackId);
+  }
   const trackIds: number[] = [];
   for (const entry of entries) {
-    if (entry && "trackId" in entry && entry.trackId != null) trackIds.push(entry.trackId);
+    const trackId = entryTrackId(entry);
+    if (trackId != null) trackIds.push(trackId);
   }
+  trackIds.push(...directTrackIds.values());
   const library = new Map(
     toQueueTracks(trackIds).map((track) => [String(track.libraryTrackId), track] as const),
   );
-  const jobs = downloadTracker.getJobs([
-    ...new Set(refs.flatMap((ref) => (ref?.jobId ? [ref.jobId] : []))),
-  ]);
   const jobTags = libraryTagsByPath([...jobs.values()].map((job) => job.finalPath));
   const jobTrack = (job: DownloadJob | null | undefined) => {
     if (!job || job.status !== "done" || !canAccessJob(user, job)) return null;
     return jobQueueTrack(job, job.finalPath ? jobTags.get(job.finalPath) : undefined);
   };
+  const directTrack = (membershipId: string, trackId: number) => {
+    const track = library.get(String(trackId));
+    if (!track) return null;
+    return { ...track, streamPath: `/playlists/stream/${encodeURIComponent(membershipId)}` };
+  };
   const tracks = refs.map((ref, index) => {
-    const entry = entries[index];
-    const trackId = entry && "trackId" in entry ? entry.trackId : null;
+    const trackId = entryTrackId(entries[index]);
     const track = trackId == null ? undefined : library.get(String(trackId));
     if (track) return track;
-    const jobId = ref?.jobId ?? jobForEntry(entry)?.id;
-    return jobId ? jobTrack(jobs.get(jobId)) : null;
+    const jobId = ref?.jobId;
+    if (!jobId) return null;
+    const directId = directTrackIds.get(jobId);
+    return directId == null ? jobTrack(jobs.get(jobId)) : directTrack(jobId, directId);
   });
   return { tracks };
 }

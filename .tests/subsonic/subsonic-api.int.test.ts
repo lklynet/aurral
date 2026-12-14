@@ -622,6 +622,53 @@ test("the web player and Subsonic clients resume the same play queue", async () 
   assert.equal(await readQueue(), null);
 });
 
+test("the web player resolves stable song and direct playlist ids in one request", async () => {
+  const playlistTrack = requireFixture(
+    flowPlaylistConfig.getStaticPlaylist(libraryFavoritePlaylist.id)?.tracks[0],
+  );
+  const media = requireFixture(
+    db
+      .prepare<[string], { trackId: number; mbid: string }>(
+        `SELECT media.track_id AS trackId, track.mbid
+         FROM library_media_files AS media
+         JOIN library_tracks AS track ON track.id = media.track_id
+         WHERE media.path = ? AND media.available = 1`,
+      )
+      .get(fixturePath),
+  );
+  const songMbid = requireFixture(media.mbid);
+  db.prepare(
+    "UPDATE playlist_tracks SET canonical_job_id = NULL, library_track_id = ? WHERE playlist_id = ? AND membership_id = ?",
+  ).run(media.trackId, libraryFavoritePlaylist.id, playlistTrack.membershipId);
+  try {
+    const playQueueApi = hc<typeof playQueue>(apiUrl(), signedIn())["play-queue"];
+    const response = await playQueueApi.resolve.$post({
+      json: {
+        refs: [
+          { jobId: playlistTrack.membershipId },
+          { jobId: "missing-membership" },
+          { songId: `song:recording:${songMbid.toLowerCase()}` },
+        ],
+      },
+    });
+    assert.equal(response.status, 200);
+    const { tracks } = await response.json();
+    assert.equal(tracks.length, 3);
+    assert.equal(
+      tracks[0]?.streamPath,
+      `/playlists/stream/${encodeURIComponent(playlistTrack.membershipId)}`,
+    );
+    assert.equal(tracks[0]?.title, "Canonical Song");
+    assert.equal(tracks[1], null);
+    assert.match(requireFixture(tracks[2]).streamPath, /^\/library\/stream\//);
+    assert.equal(requireFixture(tracks[2]).trackMbid, songMbid);
+  } finally {
+    db.prepare(
+      "UPDATE playlist_tracks SET canonical_job_id = ?, library_track_id = NULL WHERE playlist_id = ? AND membership_id = ?",
+    ).run(libraryFavoriteJobId, libraryFavoritePlaylist.id, playlistTrack.membershipId);
+  }
+});
+
 test("getNowPlaying shows what people sharing their listening play on the web or in a Subsonic app", async () => {
   const song = requireFixture(
     responseJson(await request("getRandomSongs", { size: 1 })).randomSongs.song[0],

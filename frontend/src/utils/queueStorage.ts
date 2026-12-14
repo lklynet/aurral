@@ -180,6 +180,7 @@ const decodeJobId = (value: string) => {
 export function stableQueueRef(track: {
   src?: string | null;
   trackMbid?: string | null;
+  download?: { trackMbid?: string | null } | null;
   isPreview?: boolean;
 }): StableQueueRef {
   if (track.isPreview) return null;
@@ -188,7 +189,7 @@ export function stableQueueRef(track: {
   const jobId = path.match(/^\/playlists\/stream\/(.+)$/)?.[1];
   if (jobId) return { jobId: decodeJobId(jobId) };
   if (!path.startsWith("/library/")) return null;
-  const mbid = String(track.trackMbid ?? "")
+  const mbid = String(track.trackMbid ?? track.download?.trackMbid ?? "")
     .trim()
     .toLowerCase();
   return mbid ? { songId: `song:recording:${mbid}` } : null;

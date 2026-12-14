@@ -330,6 +330,39 @@ function trackSignature(state: QueueState, track: QueueEntry) {
   return `${state.queueRevision}:${track.entryId}:${track.src}`;
 }
 
+function sameQueueEntries(current: QueueState, restored: QueueState) {
+  return (
+    current.queue.length === restored.queue.length &&
+    current.queue.every((entry, index) => entry.entryId === restored.queue[index]?.entryId)
+  );
+}
+
+function restoreIsStale(
+  current: QueueState,
+  restored: QueueState,
+  {
+    trackCount,
+    refCount,
+    owner,
+    restoreOwner,
+    userActions,
+  }: {
+    trackCount: number;
+    refCount: number;
+    owner: string | null;
+    restoreOwner: string | null;
+    userActions: number;
+  },
+) {
+  return (
+    trackCount !== refCount ||
+    owner !== restoreOwner ||
+    userActions !== 0 ||
+    current.queueRevision !== restored.queueRevision ||
+    !sameQueueEntries(current, restored)
+  );
+}
+
 const queueDropNotice = (count: number) =>
   count === 1
     ? "Removed 1 track because its file is missing"
@@ -595,12 +628,13 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       restoreOwner: string | null,
     ) => {
       const current = stateRef.current;
-      const stale =
-        tracks.length !== refs.length ||
-        restoredOwnerRef.current !== restoreOwner ||
-        userActionsRef.current !== 0 ||
-        current.queueRevision !== restored.queueRevision ||
-        current.queue !== restored.queue;
+      const stale = restoreIsStale(current, restored, {
+        trackCount: tracks.length,
+        refCount: refs.length,
+        owner: restoredOwnerRef.current,
+        restoreOwner,
+        userActions: userActionsRef.current,
+      });
       if (stale) {
         finishResolving();
         return;

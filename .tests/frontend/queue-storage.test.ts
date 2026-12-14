@@ -240,6 +240,13 @@ test("a saved queue names library songs and playlist jobs for one restore reques
   assert.deepEqual(stableQueueRef({ src: "/api/library/stream/1/11", trackMbid: " MBID-A " }), {
     songId: "song:recording:mbid-a",
   });
+  assert.deepEqual(
+    stableQueueRef({
+      src: "/api/library/stream/1/11",
+      download: { trackMbid: "mbid-from-download" },
+    }),
+    { songId: "song:recording:mbid-from-download" },
+  );
   assert.deepEqual(stableQueueRef({ src: "/api/playlists/stream/job%201", trackMbid: "mbid-a" }), {
     jobId: "job 1",
   });
