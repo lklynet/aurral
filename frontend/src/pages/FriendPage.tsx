@@ -17,12 +17,16 @@ import { useSongMenu, useSongSelectionMenu } from "../components/TrackActions";
 import { ChartArtistCard, ChartAlbumsRail } from "./ChartCards";
 import { useArtistLibraryLookup } from "../hooks/useArtistLibraryLookup";
 import { useArtistTasteFeedback } from "../hooks/useArtistTasteFeedback";
-import { useAudioQueue } from "../contexts/audioQueueContext";
+import { useTrackPlayback } from "../hooks/useTrackPlayback";
 import { useAuth } from "../contexts/AuthContext";
 import { queryKeys } from "../queryClient";
 import { browsePlaylistPath } from "../navigation/playlistPaths.ts";
 import { SettingsLink } from "../navigation/settingsRoute";
-import { normalizePreviewTrack, normalizeStreamQueueTrack } from "../utils/audioQueue";
+import {
+  fullQueueTracks,
+  normalizePreviewTrack,
+  normalizeStreamQueueTrack,
+} from "../utils/audioQueue";
 import { hubLinkClient } from "../utils/api/clients/hubLink.ts";
 import { peopleClient } from "../utils/api/clients/people.ts";
 import { readApiError } from "../utils/api/errors.ts";
@@ -192,10 +196,8 @@ function ProfileTracks({
 }) {
   const songMenu = useSongMenu();
   const selectSongs = useSongSelectionMenu();
-  const { currentTrack, isPlaying, isStarting, isLoading, playTrack, togglePlayPause } =
-    useAudioQueue();
   const source = { type: "friend-top-tracks", id, label: `${name}'s top tracks` };
-  const previews = tracks.map((track) => {
+  const queueTracks = tracks.map((track) => {
     const rowId = `friend-top:${JSON.stringify([id, track.artist, track.title])}`;
     if (track.owned) {
       return normalizeStreamQueueTrack({ ...track.owned, id: rowId });
@@ -213,9 +215,11 @@ function ProfileTracks({
         )
       : null;
   });
-  const queue = previews.filter((track) => track !== null);
+  const { playback } = useTrackPlayback(source, () =>
+    fullQueueTracks(queueTracks.filter((track) => track !== null)),
+  );
   const picks = tracks.map((track, index) => {
-    const playable = previews[index];
+    const playable = queueTracks[index];
     const key = JSON.stringify([track.artist, track.title]);
     return {
       key,
@@ -225,7 +229,6 @@ function ProfileTracks({
     };
   });
   const rows = picks.map(({ key, track, song, queueTrack: playable }, index): TrackListRow => {
-    const active = !!playable && currentTrack?.id === playable.id;
     return {
       key,
       number: index + 1,
@@ -239,12 +242,7 @@ function ProfileTracks({
       cover: { src: playable?.artwork, label: track.title },
       previewOnly: !track.owned,
       libraryTrackId: track.owned?.libraryTrackId,
-      active,
-      playing: active && (isPlaying || isStarting),
-      loading: active && isLoading,
-      onPlay: playable
-        ? () => (active ? togglePlayPause() : playTrack(playable, { source, queue }))
-        : null,
+      ...playback(playable),
       ...songMenu(song, playable, source),
     };
   });

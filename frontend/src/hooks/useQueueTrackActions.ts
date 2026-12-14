@@ -4,6 +4,7 @@ import { useAudioQueueActions } from "../contexts/audioQueueContext";
 import { useLounge } from "../contexts/LoungeContext";
 import { useToast } from "../contexts/ToastContext";
 import {
+  fullQueueTracks,
   normalizeQueueTrack,
   radioSeedFor,
   type QueueTrackInput,
@@ -23,13 +24,6 @@ export function useStartRadio() {
         .catch(() => showError("Couldn't start radio. Try again.")),
     [showError, startRadio],
   );
-}
-
-function hasPlayableTrack(
-  track: QueueTrackInput | QueueTrackInput[] | null | undefined,
-): track is QueueTrackInput | QueueTrackInput[] {
-  if (!track) return false;
-  return Array.isArray(track) ? track.some((entry) => Boolean(entry.src)) : Boolean(track.src);
 }
 
 function buildRadioContext(track: QueueTrackInput | QueueTrackInput[]) {
@@ -54,7 +48,10 @@ export function useQueueTrackActions() {
       track: QueueTrackInput | QueueTrackInput[] | null | undefined,
       options: { source?: PlaybackSource | null; disabled?: boolean } = {},
     ) => {
-      if (!hasPlayableTrack(track)) return [];
+      if (!track) return [];
+      const playable = (Array.isArray(track) ? track : [track]).filter((entry) => entry.src);
+      if (!playable.length) return [];
+      const full = fullQueueTracks(playable);
       const source = options.source ?? null;
       const disabled = options.disabled ?? false;
       const run =
@@ -66,9 +63,10 @@ export function useQueueTrackActions() {
           message: string,
         ) =>
         () => {
-          if (insert(track, { source }) === "queued") showSuccess(message);
+          if (insert(full, { source }) === "queued") showSuccess(message);
         };
       if (isLoungeListener) {
+        if (!full.length) return [];
         return [
           {
             id: "queue-add",
@@ -79,8 +77,17 @@ export function useQueueTrackActions() {
           },
         ];
       }
-      const { tracks, label, single } = buildRadioContext(track);
-      const radio = () => startRadio(radioSeedFor(tracks), { label, first: single });
+      const radio = {
+        id: "radio",
+        label: "Start radio",
+        icon: Radio,
+        disabled,
+        onSelect: () => {
+          const { tracks, label, single } = buildRadioContext(track);
+          return startRadio(radioSeedFor(tracks), { label, first: single });
+        },
+      };
+      if (!full.length) return [radio];
       return [
         {
           id: "queue-next",
@@ -96,13 +103,7 @@ export function useQueueTrackActions() {
           disabled,
           onSelect: run(addToQueue, "Added to queue"),
         },
-        {
-          id: "radio",
-          label: "Start radio",
-          icon: Radio,
-          disabled,
-          onSelect: radio,
-        },
+        radio,
       ];
     },
     [addToQueue, isLoungeListener, loungeLocked, queueNext, showSuccess, startRadio],
