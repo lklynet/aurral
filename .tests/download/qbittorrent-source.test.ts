@@ -845,27 +845,33 @@ async function lowlandsAlbumJob(t: TestContext, titles: string[]) {
   );
 }
 
-test("an album attempt downloads only its tracks once the torrent's files show the release", async (t) => {
-  await lowlandsTorrent();
-  const jobId = await lowlandsAlbumJob(t, ["Tide", "Night Drive"]);
+for (const style of ["numbered", "scene"]) {
+  test(`an album attempt picks just the requested track from ${style} file names`, async (t) => {
+    await lowlandsTorrent(
+      style === "scene"
+        ? (title, place) => `0${place}-glass_coast-${title.toLowerCase().replaceAll(" ", "_")}`
+        : undefined,
+    );
+    const jobId = await lowlandsAlbumJob(t, ["Tide", "Night Drive"]);
 
-  await runPipeline({
-    jobId,
-    phase: "search",
-    source: "qbittorrent",
-    albumGrab: true,
-    albumGroupJobIds: [jobId],
-    releaseMbid: "lowlands-release",
+    await runPipeline({
+      jobId,
+      phase: "search",
+      source: "qbittorrent",
+      albumGrab: true,
+      albumGroupJobIds: [jobId],
+      releaseMbid: "lowlands-release",
+    });
+    assert.deepEqual(
+      fake.torrents[0]?.files.map((file) => file.priority),
+      [0, 1],
+    );
+    const job = trackedJob(downloadTracker, jobId);
+    assert.equal(job.status, "done");
+    await access(String(job.finalPath));
+    assert.deepEqual(fake.deleted, []);
   });
-  assert.deepEqual(
-    fake.torrents[0]?.files.map((file) => file.priority),
-    [0, 1],
-  );
-  const job = trackedJob(downloadTracker, jobId);
-  assert.equal(job.status, "done");
-  await access(String(job.finalPath));
-  assert.deepEqual(fake.deleted, []);
-});
+}
 
 test("an album attempt that joins a torrent another attempt narrowed leaves its picks alone", async (t) => {
   await lowlandsTorrent();
