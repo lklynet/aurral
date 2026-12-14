@@ -312,15 +312,16 @@ function nzbSource(id: NzbSourceId) {
       );
       const named = await Promise.all(
         [...byClient].map(async ([key, group]) => {
-          const queued = new Set(
-            await getUsenetClient(key)
-              .queuedIds()
-              .catch(() => []),
-          );
-          return group.filter((id) => queued.has(id.slice(key.length + 1)));
+          const queued = await getUsenetClient(key)
+            .queued()
+            .catch(() => new Map<string, number | null>());
+          return group.flatMap((id) => {
+            const nzbId = id.slice(key.length + 1);
+            return queued.has(nzbId) ? [[id, queued.get(nzbId) ?? null] as const] : [];
+          });
         }),
       );
-      return new Set(named.flat());
+      return new Map(named.flat());
     },
     // A download Aurral no longer wants leaves the client with its files.
     // Removal counts only once the client confirms it or no longer lists it.

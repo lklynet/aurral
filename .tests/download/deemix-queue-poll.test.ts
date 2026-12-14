@@ -42,7 +42,10 @@ test("deemix names the downloads its queue still holds unfinished, listing the q
 
   assert.deepEqual(
     await deemixSource.inFlight(["track_1_1", "track_1_2", "track_1_3", "track_1_4"]),
-    new Set(["track_1_1", "track_1_3"]),
+    new Map([
+      ["track_1_1", null],
+      ["track_1_3", null],
+    ]),
   );
   assert.equal(listed.mock.calls.length, 1);
 });

@@ -5,6 +5,7 @@ import fs from "fs/promises";
 import type { Dirent } from "fs";
 import { db } from "../config/db-sqlite.ts";
 import { getDownloadClient } from "./download/downloadClientSettings.ts";
+import { wholePercent } from "./download/downloadSource.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
 import {
   downloadTracker,
@@ -209,6 +210,7 @@ const TRANSFER_RESET = Object.freeze({
   legacyTransfer: null,
   lastProgress: null,
   lastProgressAt: null,
+  progress: null,
   tailSince: null,
   deadlineAt: null,
 });
@@ -1621,6 +1623,19 @@ function trackTransferProgress(payload: SlskdPayload, progress: string, now = Da
   };
 }
 
+// The share of the attempt's bytes that arrived, once slskd knows every file's size.
+function transferPercent(transfers: (SlskdTransfer | null)[]) {
+  let size = 0;
+  let arrived = 0;
+  for (const transfer of transfers) {
+    const bytes = Number(transfer?.size);
+    if (!(bytes > 0)) return null;
+    size += bytes;
+    arrived += Math.min(bytes, Math.max(0, Number(transfer?.bytesTransferred) || 0));
+  }
+  return wholePercent(arrived, size);
+}
+
 function isQueuedUntouched(transfer: SlskdTransfer) {
   return /queued/i.test(readTransferState(transfer)) && !Number(transfer.bytesTransferred);
 }
@@ -1647,7 +1662,13 @@ function transferWindow(payload: SlskdPayload, transfers: (SlskdTransfer | null)
     queued ? progress.lastProgressAt + QUEUED_TRANSFER_MS : Infinity,
     tailSince && tailWindow ? tailSince + tailWindow : Infinity,
   );
-  return { progress, tailSince, deadline, timedOut: now > deadline };
+  return {
+    progress,
+    percent: transferPercent(transfers),
+    tailSince,
+    deadline,
+    timedOut: now > deadline,
+  };
 }
 
 const isPending = (transfer: SlskdTransfer | null) =>
@@ -1673,6 +1694,7 @@ export function observeSlskdPoll(
     patch: {
       lastProgress: window.progress.lastProgress,
       lastProgressAt: window.progress.lastProgressAt,
+      progress: window.percent,
       tailSince: window.tailSince,
     },
     runAt: window.deadline + 1,
@@ -1760,6 +1782,7 @@ async function handleAlbumPoll(payload: SlskdPayload, job: SlskdJob, pollAttempt
       delaySeconds: POLL_DELAY_SECONDS,
       lastProgress: window.progress.lastProgress,
       lastProgressAt: window.progress.lastProgressAt,
+      progress: window.percent,
       tailSince: window.tailSince,
       deadlineAt: window.deadline + 1,
     };
@@ -1910,6 +1933,7 @@ async function handlePoll(payload: SlskdPayload, helpers: SlskdHelpers) {
       pollAttempts,
       lastProgress: window.progress.lastProgress,
       lastProgressAt: window.progress.lastProgressAt,
+      progress: window.percent,
       deadlineAt: window.deadline + 1,
     };
   }

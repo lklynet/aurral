@@ -11,8 +11,8 @@ Usenet downloads use two pieces:
 ## Setup
 
 1. Mount the same media root in Aurral and SABnzbd or NZBGet at the same container path. See [Filesystem and mounts](/getting-started/storage/).
-2. Open **Settings > Downloads > Prowlarr**, turn on **Enable Prowlarr**, enter your URL and API key, click **Test connection**, then **Refresh indexers** and toggle on the indexers you want Aurral to use.
-3. Open **Settings > Downloads > SABnzbd** or **NZBGet**, enable it, enter your URL, credentials, and category (default `aurral`), and click **Test connection**.
+2. Open **Settings > Downloads > Prowlarr**. If Prowlarr is hidden, expand **Indexers and remote paths**. Turn on **Enable Prowlarr**, enter your URL and API key, click **Test connection**, then **Refresh indexers** and toggle on the indexers you want Aurral to use.
+3. Open **Settings > Downloads > Add source** and choose **SABnzbd** or **NZBGet**. Enter your URL, credentials, and category (default `aurral`). Select **Test connection**, then **Add source**.
 
 ## Prowlarr
 
@@ -34,7 +34,7 @@ If your client runs on Windows or uses different container paths, add a mapping 
 
 ## Download source priority and fallback
 
-Aurral can combine slskd, deemix, Tidarr, Usenet, qBittorrent, yt-dlp, and download plugins in any order. Open **Settings > Downloads > Download clients** and drag clients into the order you prefer. If one source fails or misses a track, Aurral moves down the list automatically.
+Aurral can combine slskd, deemix, Tidarr, Usenet, qBittorrent, yt-dlp, and download plugins in any order. Open **Settings > Downloads > Download sources** and drag sources into the order you prefer. If one source fails or misses a track, Aurral moves down the list automatically.
 
 The default order is: **slskd → deemix → Tidarr → SABnzbd / NZBGet → plugins → qBittorrent → yt-dlp**.
 
