@@ -9,9 +9,9 @@ export const DISCOVER_SECTION_IDS = [
   "genreSections",
 ] as const;
 
-export const DISCOVER_FEED_STYLES = ["list", "square", "wide"] as const;
+const DISCOVER_FEED_STYLES = ["list", "square", "wide"] as const;
 
-export type DiscoverSectionId = (typeof DISCOVER_SECTION_IDS)[number];
+type DiscoverSectionId = (typeof DISCOVER_SECTION_IDS)[number];
 export type DiscoverFeedStyle = (typeof DISCOVER_FEED_STYLES)[number];
 
 export interface DiscoverLayoutEntry {

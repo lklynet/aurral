@@ -2,7 +2,7 @@ import { protocol } from "electron";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-export const APP_SCHEME = "aurral";
+const APP_SCHEME = "aurral";
 export const APP_URL = `${APP_SCHEME}://app/`;
 
 const CONTENT_SECURITY_POLICY = "script-src 'self'; object-src 'none'; base-uri 'none'";

@@ -3456,25 +3456,7 @@ test("scanMusicRoot applies trusted job metadata when file tags omit identities"
         trackName: "Track",
       }),
     });
-    const indexed = db
-      .prepare<
-        unknown[],
-        {
-          artistMbid: Rows.LibraryArtistsRow["mbid"];
-          releaseGroupMbid: Rows.LibraryAlbumsRow["release_group_mbid"];
-          trackMbid: Rows.LibraryTracksRow["mbid"];
-        }
-      >(
-        `SELECT artist.mbid AS artistMbid, album.release_group_mbid AS releaseGroupMbid,
-        track.mbid AS trackMbid
-       FROM library_media_files AS media
-       JOIN library_tracks AS track ON track.id = media.track_id
-       JOIN library_album_tracks AS album_track ON album_track.track_id = track.id
-       JOIN library_albums AS album ON album.id = album_track.album_id
-       JOIN library_artists AS artist ON artist.id = album.artist_id
-       WHERE media.source = ? AND media.path = ?`,
-      )
-      .get(source, filePath);
+    const indexed = indexedMbids(source, filePath);
 
     assert.deepEqual(indexed, {
       artistMbid: "11111111-1111-4111-8111-111111111111",
@@ -3486,6 +3468,27 @@ test("scanMusicRoot applies trusted job metadata when file tags omit identities"
     await rm(root, { recursive: true, force: true });
   }
 });
+
+const indexedMbids = (source: string, filePath: string) =>
+  db
+    .prepare<
+      unknown[],
+      {
+        artistMbid: Rows.LibraryArtistsRow["mbid"];
+        releaseGroupMbid: Rows.LibraryAlbumsRow["release_group_mbid"];
+        trackMbid: Rows.LibraryTracksRow["mbid"];
+      }
+    >(
+      `SELECT artist.mbid AS artistMbid, album.release_group_mbid AS releaseGroupMbid,
+        track.mbid AS trackMbid
+       FROM library_media_files AS media
+       JOIN library_tracks AS track ON track.id = media.track_id
+       JOIN library_album_tracks AS album_track ON album_track.track_id = track.id
+       JOIN library_albums AS album ON album.id = album_track.album_id
+       JOIN library_artists AS artist ON artist.id = album.artist_id
+       WHERE media.source = ? AND media.path = ?`,
+    )
+    .get(source, filePath);
 
 const fileRows = (source: string, filePath: string) =>
   db
@@ -4815,25 +4818,7 @@ test("scanMusicRoot reads Aurral identity markers from portable comments", async
         format: {},
       }),
     });
-    const indexed = db
-      .prepare<
-        unknown[],
-        {
-          artistMbid: Rows.LibraryArtistsRow["mbid"];
-          releaseGroupMbid: Rows.LibraryAlbumsRow["release_group_mbid"];
-          trackMbid: Rows.LibraryTracksRow["mbid"];
-        }
-      >(
-        `SELECT artist.mbid AS artistMbid, album.release_group_mbid AS releaseGroupMbid,
-        track.mbid AS trackMbid
-       FROM library_media_files AS media
-       JOIN library_tracks AS track ON track.id = media.track_id
-       JOIN library_album_tracks AS album_track ON album_track.track_id = track.id
-       JOIN library_albums AS album ON album.id = album_track.album_id
-       JOIN library_artists AS artist ON artist.id = album.artist_id
-       WHERE media.source = ? AND media.path = ?`,
-      )
-      .get(source, filePath);
+    const indexed = indexedMbids(source, filePath);
 
     assert.deepEqual(indexed, {
       artistMbid: "11111111-1111-4111-1111-111111111111",
@@ -4899,25 +4884,7 @@ test("scanMusicRoot reads Aurral identity markers from grouping tags", async () 
         format: {},
       }),
     });
-    const indexed = db
-      .prepare<
-        unknown[],
-        {
-          artistMbid: Rows.LibraryArtistsRow["mbid"];
-          releaseGroupMbid: Rows.LibraryAlbumsRow["release_group_mbid"];
-          trackMbid: Rows.LibraryTracksRow["mbid"];
-        }
-      >(
-        `SELECT artist.mbid AS artistMbid, album.release_group_mbid AS releaseGroupMbid,
-        track.mbid AS trackMbid
-       FROM library_media_files AS media
-       JOIN library_tracks AS track ON track.id = media.track_id
-       JOIN library_album_tracks AS album_track ON album_track.track_id = track.id
-       JOIN library_albums AS album ON album.id = album_track.album_id
-       JOIN library_artists AS artist ON artist.id = album.artist_id
-       WHERE media.source = ? AND media.path = ?`,
-      )
-      .get(source, filePath);
+    const indexed = indexedMbids(source, filePath);
 
     assert.deepEqual(indexed, {
       artistMbid: "11111111-1111-4111-1111-111111111111",
@@ -4962,25 +4929,7 @@ test("scanMusicRoot reads Aurral identity markers from native ID3 comments", asy
       }),
     });
 
-    const indexed = db
-      .prepare<
-        unknown[],
-        {
-          artistMbid: Rows.LibraryArtistsRow["mbid"];
-          releaseGroupMbid: Rows.LibraryAlbumsRow["release_group_mbid"];
-          trackMbid: Rows.LibraryTracksRow["mbid"];
-        }
-      >(
-        `SELECT artist.mbid AS artistMbid, album.release_group_mbid AS releaseGroupMbid,
-        track.mbid AS trackMbid
-       FROM library_media_files AS media
-       JOIN library_tracks AS track ON track.id = media.track_id
-       JOIN library_album_tracks AS album_track ON album_track.track_id = track.id
-       JOIN library_albums AS album ON album.id = album_track.album_id
-       JOIN library_artists AS artist ON artist.id = album.artist_id
-       WHERE media.source = ? AND media.path = ?`,
-      )
-      .get(source, filePath);
+    const indexed = indexedMbids(source, filePath);
 
     assert.deepEqual(indexed, {
       artistMbid: "11111111-1111-4111-8111-111111111111",

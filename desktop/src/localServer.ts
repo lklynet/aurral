@@ -34,7 +34,7 @@ const MAX_RESTART_DELAY_MS = 10_000;
 const STARTUP_ATTEMPTS = 3;
 const OUTPUT_TAIL_CHARS = 4_000;
 
-export const networkAddress = (port: number) => {
+const networkAddress = (port: number) => {
   const candidates = Object.values(os.networkInterfaces())
     .flat()
     .filter((entry) => entry && entry.family === "IPv4" && !entry.internal);

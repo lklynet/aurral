@@ -178,7 +178,6 @@ export default defineConfig({
             { slug: "integrations/jellyfin" },
             { slug: "integrations/listenbrainz" },
             { slug: "integrations/koito" },
-            { slug: "integrations/ticketmaster" },
             { slug: "integrations/metadata" },
             { slug: "integrations/notifications" },
             { slug: "integrations/lidarr" },

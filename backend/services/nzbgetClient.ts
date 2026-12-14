@@ -2,7 +2,7 @@ import * as v from "valibot";
 import { dbOps } from "../db/helpers/index.ts";
 import { normalizeBaseUrl, normalizeInteger, sanitizeNzbName } from "./usenetClientCommon.ts";
 import { http } from "../../lib/http.ts";
-import { isFailedNzbgetJob, removeNzbgetDownloadFolder } from "./nzbgetCleanup.ts";
+import { isFailedNzbgetJob, removeNzbgetDownloadFolder } from "./usenetCleanup.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { lenient, lenientText, readOne } from "./integrationData.ts";
 import type { StoredIntegrations } from "../db/helpers/settings.ts";
@@ -12,75 +12,6 @@ const rpcResponseSchema = v.looseObject({
   error: v.nullish(
     v.looseObject({ message: v.optional(v.string()), Message: v.optional(v.string()) }),
   ),
-});
-
-export const nzbgetSettings = Object.freeze({
-  key: "nzbget",
-  label: "NZBGet",
-  subtitle: "Usenet",
-  enabledDefault: false,
-  testRequiresEnabled: true,
-  fields: Object.freeze([
-    Object.freeze({ key: "enabled", label: "Enable NZBGet", type: "toggle" }),
-    Object.freeze({
-      key: "url",
-      label: "Server URL",
-      type: "url",
-      required: true,
-      section: "Connection",
-      placeholder: "http://localhost:6789",
-    }),
-    Object.freeze({
-      key: "username",
-      label: "Username",
-      type: "text",
-      section: "Connection",
-    }),
-    Object.freeze({
-      key: "password",
-      label: "Password",
-      type: "password",
-      secret: true,
-      section: "Connection",
-    }),
-    Object.freeze({ key: "category", label: "Category", type: "text", section: "Downloads" }),
-    Object.freeze({
-      key: "priority",
-      label: "Track priority",
-      type: "number",
-      min: 1,
-      max: 1000,
-      advanced: true,
-    }),
-    Object.freeze({
-      key: "albumPriority",
-      label: "Album priority",
-      type: "number",
-      min: 1,
-      max: 1000,
-      advanced: true,
-      hint: "Empty uses track priority.",
-    }),
-    Object.freeze({
-      key: "completedPath",
-      label: "Completed download path",
-      type: "text",
-      section: "Advanced",
-      advanced: true,
-      placeholder: "/downloads/completed",
-    }),
-  ]),
-  defaults: Object.freeze({
-    enabled: false,
-    url: "",
-    username: "",
-    password: "",
-    category: "aurral",
-    priority: 20,
-    completedPath: "",
-  }),
-  validation: Object.freeze({ required: ["url"], url: ["url"] }),
-  testConnection: true,
 });
 
 type NzbgetConfig = NonNullable<StoredIntegrations["nzbget"]>;

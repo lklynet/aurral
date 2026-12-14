@@ -38,35 +38,90 @@ async function downloadsDir() {
   return root;
 }
 
-test("deletes Aurral-owned track files", async () => {
-  const root = await mkdtemp(path.join(await downloadsDir(), "aurral-track-delete-"));
-  const filePath = path.join(root, "Artist", "Album", "01 Track.flac");
-  const identity = `track-delete-${process.pid}-${Date.now()}`;
+async function createTrackedFileFixture(options: {
+  prefix: string;
+  files: [string, ...string[]];
+  albumTitle?: string;
+  trackArtistName?: string;
+  includeMbid?: boolean;
+  syncSearch?: boolean;
+  content?: string;
+}) {
+  const root = await mkdtemp(
+    path.join(await downloadsDir(), `aurral-track-delete-${options.prefix}-`),
+  );
+  const albumTitle = options.albumTitle ?? "Album";
+  const identity = `track-delete-${options.prefix}-${process.pid}-${Date.now()}`;
+  const mbid = `${identity}-mbid`;
+  const [firstFile, ...restFiles] = options.files;
+  const filePath = path.join(root, "Artist", albumTitle, firstFile);
+  const filePaths = [
+    filePath,
+    ...restFiles.map((file) => path.join(root, "Artist", albumTitle, file)),
+  ];
   await mkdir(path.dirname(filePath), { recursive: true });
-  await writeFile(filePath, "fixture");
-
+  for (const currentPath of filePaths) {
+    await writeFile(currentPath, options.content ?? "fixture");
+  }
+  const syncOpt = options.syncSearch === false ? { syncSearch: false } : {};
   const artist = upsertLibraryArtist({
     identityKey: `${identity}:artist`,
     name: "Artist",
+    ...syncOpt,
   });
   const album = upsertLibraryAlbum({
     identityKey: `${identity}:album`,
     artistId: artist.id,
-    title: "Album",
+    title: albumTitle,
+    ...syncOpt,
   });
   const track = upsertLibraryTrack({
     identityKey: `${identity}:track`,
-    mbid: `${identity}-mbid`,
+    ...(options.includeMbid !== false && { mbid }),
     title: "Track",
-    artistName: "Artist feat. Guest",
+    artistName: options.trackArtistName ?? "Artist",
+    ...syncOpt,
   });
-  linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id });
-  upsertLibraryMediaFile({
-    trackId: track.id,
-    albumId: album.id,
-    source: "aurral",
-    path: filePath,
-    available: true,
+  linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, ...syncOpt });
+  for (const currentPath of filePaths) {
+    upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: album.id,
+      source: "aurral",
+      path: currentPath,
+      available: true,
+    });
+  }
+  const cleanup = async (jobIds: (string | null | undefined)[] = []) => {
+    db.prepare(
+      "DELETE FROM library_search_documents WHERE (entity_kind, entity_id) IN ((?, ?), (?, ?), (?, ?))",
+    ).run("artist", artist.id, "album", album.id, "track", track.id);
+    for (const currentPath of filePaths) {
+      db.prepare("DELETE FROM library_media_files WHERE source = ? AND path = ?").run(
+        "aurral",
+        currentPath,
+      );
+    }
+    db.prepare("DELETE FROM library_album_tracks WHERE album_id = ? AND track_id = ?").run(
+      album.id,
+      track.id,
+    );
+    db.prepare("DELETE FROM library_tracks WHERE id = ?").run(track.id);
+    db.prepare("DELETE FROM library_albums WHERE id = ?").run(album.id);
+    db.prepare("DELETE FROM library_artists WHERE id = ?").run(artist.id);
+    for (const id of jobIds) {
+      if (id) downloadTracker.removeJob(id);
+    }
+    await rm(root, { recursive: true, force: true });
+  };
+  return { root, identity, mbid, filePath, filePaths, artist, album, track, cleanup };
+}
+
+test("deletes Aurral-owned track files", async () => {
+  const { identity, filePath, artist, album, track, cleanup } = await createTrackedFileFixture({
+    prefix: "owned",
+    files: ["01 Track.flac"],
+    trackArtistName: "Artist feat. Guest",
   });
   const libraryJobId = downloadTracker.addJob(
     { artistName: "Artist", trackName: "Track" },
@@ -92,24 +147,16 @@ test("deletes Aurral-owned track files", async () => {
         .get("aurral", filePath),
       undefined,
     );
-    assert.equal(
-      db
-        .prepare<unknown[], { "1": unknown }>("SELECT 1 FROM library_tracks WHERE id = ?")
-        .get(track.id),
-      undefined,
-    );
-    assert.equal(
-      db
-        .prepare<unknown[], { "1": unknown }>("SELECT 1 FROM library_albums WHERE id = ?")
-        .get(album.id),
-      undefined,
-    );
-    assert.equal(
-      db
-        .prepare<unknown[], { "1": unknown }>("SELECT 1 FROM library_artists WHERE id = ?")
-        .get(artist.id),
-      undefined,
-    );
+    for (const [table, id] of [
+      ["library_tracks", track.id],
+      ["library_albums", album.id],
+      ["library_artists", artist.id],
+    ] as const) {
+      assert.equal(
+        db.prepare<unknown[], { "1": unknown }>(`SELECT 1 FROM ${table} WHERE id = ?`).get(id),
+        undefined,
+      );
+    }
     for (const [entityKind, entityId] of [
       ["artist", artist.id],
       ["album", album.id],
@@ -130,60 +177,23 @@ test("deletes Aurral-owned track files", async () => {
     assert.notEqual(downloadTracker.getJob(flowJobId), null);
     assert.equal(clearTrackMonitoringExclusion({ artistName: "Artist", title: "Track" }), true);
   } finally {
-    db.prepare(
-      "DELETE FROM library_search_documents WHERE (entity_kind, entity_id) IN ((?, ?), (?, ?), (?, ?))",
-    ).run("artist", artist.id, "album", album.id, "track", track.id);
-    db.prepare("DELETE FROM library_media_files WHERE source = ? AND path = ?").run(
-      "aurral",
-      filePath,
-    );
-    db.prepare("DELETE FROM library_album_tracks WHERE album_id = ? AND track_id = ?").run(
-      album.id,
-      track.id,
-    );
-    db.prepare("DELETE FROM library_tracks WHERE id = ?").run(track.id);
-    db.prepare("DELETE FROM library_albums WHERE id = ?").run(album.id);
-    db.prepare("DELETE FROM library_artists WHERE id = ?").run(artist.id);
-    if (libraryJobId) downloadTracker.removeJob(libraryJobId);
-    if (upgradeJobId) downloadTracker.removeJob(upgradeJobId);
-    if (differentTrackJobId) downloadTracker.removeJob(differentTrackJobId);
-    await rm(root, { recursive: true, force: true });
+    await cleanup([libraryJobId, upgradeJobId, differentTrackJobId]);
   }
 });
 
 test("deleting a library track removes it from playlists that referenced its download", async () => {
-  const root = await mkdtemp(path.join(await downloadsDir(), "aurral-track-delete-playlist-"));
-  const filePath = path.join(root, "Artist", "Single", "01 Track.flac");
-  const identity = `track-delete-playlist-${process.pid}-${Date.now()}`;
-  await mkdir(path.dirname(filePath), { recursive: true });
-  await writeFile(filePath, "single audio");
-
-  const artist = upsertLibraryArtist({ identityKey: `${identity}:artist`, name: "Artist" });
-  const album = upsertLibraryAlbum({
-    identityKey: `${identity}:album`,
-    artistId: artist.id,
-    title: "Single",
-  });
-  const track = upsertLibraryTrack({
-    identityKey: `${identity}:track`,
-    mbid: `${identity}-mbid`,
-    title: "Track",
-    artistName: "Artist",
-  });
-  linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id });
-  upsertLibraryMediaFile({
-    trackId: track.id,
-    albumId: album.id,
-    source: "aurral",
-    path: filePath,
-    available: true,
+  const { identity, mbid, filePath, track, cleanup } = await createTrackedFileFixture({
+    prefix: "playlist",
+    albumTitle: "Single",
+    files: ["01 Track.flac"],
+    content: "single audio",
   });
   const deletedJobId = downloadTracker.addJob(
     {
       artistName: "Artist",
       trackName: "Track",
       albumName: "Single",
-      trackMbid: `${identity}-mbid`,
+      trackMbid: mbid,
     },
     "library",
   );
@@ -215,7 +225,7 @@ test("deleting a library track removes it from playlists that referenced its dow
 
   try {
     assert.deepEqual(await libraryManager.deleteTrack(String(track.id)), { success: true });
-    assert.deepEqual(flowPlaylistConfig.getStaticPlaylist(playlist.id)!.tracks, keptTracks);
+    assert.deepEqual(flowPlaylistConfig.getStaticPlaylist(playlist.id)?.tracks, keptTracks);
     const status = getPlaylistStatusSnapshot().staticPlaylists.find(
       (entry) => entry.id === playlist.id,
     );
@@ -231,69 +241,23 @@ test("deleting a library track removes it from playlists that referenced its dow
     );
   } finally {
     flowPlaylistConfig.deleteStaticPlaylist(playlist.id);
-    db.prepare(
-      "DELETE FROM library_search_documents WHERE (entity_kind, entity_id) IN ((?, ?), (?, ?), (?, ?))",
-    ).run("artist", artist.id, "album", album.id, "track", track.id);
-    db.prepare("DELETE FROM library_media_files WHERE source = ? AND path = ?").run(
-      "aurral",
-      filePath,
-    );
-    db.prepare("DELETE FROM library_album_tracks WHERE album_id = ? AND track_id = ?").run(
-      album.id,
-      track.id,
-    );
-    db.prepare("DELETE FROM library_tracks WHERE id = ?").run(track.id);
-    db.prepare("DELETE FROM library_albums WHERE id = ?").run(album.id);
-    db.prepare("DELETE FROM library_artists WHERE id = ?").run(artist.id);
-    downloadTracker.removeJob(deletedJobId);
-    downloadTracker.removeJob(keptJobId);
-    await rm(root, { recursive: true, force: true });
+    await cleanup([deletedJobId, keptJobId]);
   }
 });
 
 test("deleting a library track deletes a file a playlist reused and drops it from that playlist", async () => {
-  const root = await mkdtemp(path.join(await downloadsDir(), "aurral-track-delete-shared-file-"));
-  const filePath = path.join(root, "Artist", "Album", "01 Track.flac");
-  const identity = `track-delete-shared-file-${process.pid}-${Date.now()}`;
-  const mbid = `${identity}-mbid`;
-  await mkdir(path.dirname(filePath), { recursive: true });
-  await writeFile(filePath, "shared audio");
-
-  const artist = upsertLibraryArtist({ identityKey: `${identity}:artist`, name: "Artist" });
-  const album = upsertLibraryAlbum({
-    identityKey: `${identity}:album`,
-    artistId: artist.id,
-    title: "Album",
-  });
-  const track = upsertLibraryTrack({
-    identityKey: `${identity}:track`,
-    mbid,
-    title: "Track",
-    artistName: "Artist",
-  });
-  linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id });
-  upsertLibraryMediaFile({
-    trackId: track.id,
-    albumId: album.id,
-    source: "aurral",
-    path: filePath,
-    available: true,
+  const { identity, mbid, filePath, track, cleanup } = await createTrackedFileFixture({
+    prefix: "shared-file",
+    files: ["01 Track.flac"],
+    content: "shared audio",
   });
   const libraryJobId = downloadTracker.addJob(
-    {
-      artistName: "Artist",
-      trackName: "Track",
-      trackMbid: mbid,
-    },
+    { artistName: "Artist", trackName: "Track", trackMbid: mbid },
     "library",
   );
   assert.ok(libraryJobId != null);
   const playlistJobId = downloadTracker.addJob(
-    {
-      artistName: "Artist",
-      trackName: "Track",
-      trackMbid: mbid,
-    },
+    { artistName: "Artist", trackName: "Track", trackMbid: mbid },
     "shared-file-survivor",
   );
   assert.ok(playlistJobId != null);
@@ -315,54 +279,25 @@ test("deleting a library track deletes a file a playlist reused and drops it fro
     await assert.rejects(fsp.access(filePath));
     assert.equal(downloadTracker.getJob(libraryJobId), null);
     assert.equal(downloadTracker.getJob(playlistJobId), null);
-    assert.deepEqual(flowPlaylistConfig.getStaticPlaylist(playlist.id)!.tracks, keptTracks);
+    assert.deepEqual(flowPlaylistConfig.getStaticPlaylist(playlist.id)?.tracks, keptTracks);
   } finally {
     flowPlaylistConfig.deleteStaticPlaylist(playlist.id);
-    db.prepare("DELETE FROM library_media_files WHERE source = ? AND path = ?").run(
-      "aurral",
-      filePath,
-    );
-    db.prepare("DELETE FROM library_album_tracks WHERE album_id = ? AND track_id = ?").run(
-      album.id,
-      track.id,
-    );
-    db.prepare("DELETE FROM library_tracks WHERE id = ?").run(track.id);
-    db.prepare("DELETE FROM library_albums WHERE id = ?").run(album.id);
-    db.prepare("DELETE FROM library_artists WHERE id = ?").run(artist.id);
-    downloadTracker.removeJob(libraryJobId);
-    downloadTracker.removeJob(playlistJobId);
-    await rm(root, { recursive: true, force: true });
+    await cleanup([libraryJobId, playlistJobId]);
   }
 });
 
 test("deletes a library file committed while track removal waits for its lock", async () => {
-  const root = await mkdtemp(path.join(await downloadsDir(), "aurral-track-delete-commit-race-"));
-  const originalPath = path.join(root, "Artist", "Album", "Original.flac");
+  const {
+    root,
+    filePath: originalPath,
+    track,
+    cleanup,
+  } = await createTrackedFileFixture({
+    prefix: "commit-race",
+    files: ["Original.flac"],
+    content: "original audio",
+  });
   const committedPath = path.join(root, "Artist", "Album", "Committed.flac");
-  const identity = `track-delete-commit-race-${process.pid}-${Date.now()}`;
-  await mkdir(path.dirname(originalPath), { recursive: true });
-  await writeFile(originalPath, "original audio");
-
-  const artist = upsertLibraryArtist({ identityKey: `${identity}:artist`, name: "Artist" });
-  const album = upsertLibraryAlbum({
-    identityKey: `${identity}:album`,
-    artistId: artist.id,
-    title: "Album",
-  });
-  const track = upsertLibraryTrack({
-    identityKey: `${identity}:track`,
-    mbid: `${identity}-mbid`,
-    title: "Track",
-    artistName: "Artist",
-  });
-  linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id });
-  upsertLibraryMediaFile({
-    trackId: track.id,
-    albumId: album.id,
-    source: "aurral",
-    path: originalPath,
-    available: true,
-  });
   const jobId = downloadTracker.addJob({ artistName: "Artist", trackName: "Track" }, "library");
   assert.ok(jobId != null);
   const job = downloadTracker.getJob(jobId);
@@ -400,58 +335,19 @@ test("deletes a library file committed while track removal waits for its lock", 
   } finally {
     releaseCommit();
     await Promise.allSettled([commit, deletion].filter(Boolean));
-    db.prepare("DELETE FROM library_media_files WHERE source = ? AND path = ?").run(
-      "aurral",
-      originalPath,
-    );
-    db.prepare("DELETE FROM library_album_tracks WHERE album_id = ? AND track_id = ?").run(
-      album.id,
-      track.id,
-    );
-    db.prepare("DELETE FROM library_tracks WHERE id = ?").run(track.id);
-    db.prepare("DELETE FROM library_albums WHERE id = ?").run(album.id);
-    db.prepare("DELETE FROM library_artists WHERE id = ?").run(artist.id);
-    downloadTracker.removeJob(jobId);
-    await rm(root, { recursive: true, force: true });
+    await cleanup([jobId]);
   }
 });
 
 test("records successful Aurral deletions when another file fails", async () => {
-  const root = await mkdtemp(path.join(await downloadsDir(), "aurral-track-delete-partial-"));
-  const deletedPath = path.join(root, "Artist", "Album", "01 Track.flac");
-  const failedPath = path.join(root, "Artist", "Album", "02 Track.flac");
-  const identity = `track-delete-partial-${process.pid}-${Date.now()}`;
-  await mkdir(path.dirname(deletedPath), { recursive: true });
-  await writeFile(deletedPath, "fixture");
-  await writeFile(failedPath, "fixture");
-
-  const artist = upsertLibraryArtist({
-    identityKey: `${identity}:artist`,
-    name: "Artist",
+  const { filePaths, artist, album, track, cleanup } = await createTrackedFileFixture({
+    prefix: "partial",
+    files: ["01 Track.flac", "02 Track.flac"],
+    includeMbid: false,
     syncSearch: false,
   });
-  const album = upsertLibraryAlbum({
-    identityKey: `${identity}:album`,
-    artistId: artist.id,
-    title: "Album",
-    syncSearch: false,
-  });
-  const track = upsertLibraryTrack({
-    identityKey: `${identity}:track`,
-    title: "Track",
-    artistName: "Artist",
-    syncSearch: false,
-  });
-  linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, syncSearch: false });
-  for (const filePath of [deletedPath, failedPath]) {
-    upsertLibraryMediaFile({
-      trackId: track.id,
-      albumId: album.id,
-      source: "aurral",
-      path: filePath,
-      available: true,
-    });
-  }
+  const [deletedPath, failedPath] = filePaths;
+  assert.ok(deletedPath && failedPath);
   const libraryJobId = downloadTracker.addJob(
     { artistName: "Artist", trackName: "Track" },
     "library",
@@ -496,78 +392,34 @@ test("records successful Aurral deletions when another file fails", async () => 
     failDeletion = false;
     assert.deepEqual(await libraryManager.deleteTrack(String(track.id)), { success: true });
     await assert.rejects(() => access(failedPath));
-    assert.equal(
-      db
-        .prepare<unknown[], { "1": unknown }>("SELECT 1 FROM library_tracks WHERE id = ?")
-        .get(track.id),
-      undefined,
-    );
-    assert.equal(
-      db
-        .prepare<unknown[], { "1": unknown }>("SELECT 1 FROM library_albums WHERE id = ?")
-        .get(album.id),
-      undefined,
-    );
-    assert.equal(
-      db
-        .prepare<unknown[], { "1": unknown }>("SELECT 1 FROM library_artists WHERE id = ?")
-        .get(artist.id),
-      undefined,
-    );
+    for (const [table, id] of [
+      ["library_tracks", track.id],
+      ["library_albums", album.id],
+      ["library_artists", artist.id],
+    ] as const) {
+      assert.equal(
+        db.prepare<unknown[], { "1": unknown }>(`SELECT 1 FROM ${table} WHERE id = ?`).get(id),
+        undefined,
+      );
+    }
   } finally {
-    db.prepare("DELETE FROM library_media_files WHERE source = ? AND path IN (?, ?)").run(
-      "aurral",
-      deletedPath,
-      failedPath,
-    );
-    db.prepare("DELETE FROM library_album_tracks WHERE album_id = ? AND track_id = ?").run(
-      album.id,
-      track.id,
-    );
-    db.prepare("DELETE FROM library_tracks WHERE id = ?").run(track.id);
-    db.prepare("DELETE FROM library_albums WHERE id = ?").run(album.id);
-    db.prepare("DELETE FROM library_artists WHERE id = ?").run(artist.id);
-    if (libraryJobId) downloadTracker.removeJob(libraryJobId);
-    await rm(root, { recursive: true, force: true });
+    await cleanup([libraryJobId]);
   }
 });
 
 test("deletes a library track and its job when provider cancellation fails", async () => {
-  const root = await mkdtemp(path.join(await downloadsDir(), "aurral-track-delete-cancel-"));
-  const filePath = path.join(root, "Artist", "Album", "Track.flac");
-  const identity = `track-delete-cancel-${process.pid}-${Date.now()}`;
-  const searchId = `search-${identity}`;
   const originalSettings = dbOps.getSettings();
   const mock = await createMockHttpServer((request, response) => {
     request.resume();
     response.writeHead(503);
     response.end();
   });
-  await mkdir(path.dirname(filePath), { recursive: true });
-  await writeFile(filePath, "fixture");
-
-  const artist = upsertLibraryArtist({
-    identityKey: `${identity}:artist`,
-    name: "Artist",
+  const { identity, filePath, track, cleanup } = await createTrackedFileFixture({
+    prefix: "cancel",
+    files: ["Track.flac"],
+    includeMbid: false,
   });
-  const album = upsertLibraryAlbum({
-    identityKey: `${identity}:album`,
-    artistId: artist.id,
-    title: "Album",
-  });
-  const track = upsertLibraryTrack({
-    identityKey: `${identity}:track`,
-    title: "Track",
-    artistName: "Artist",
-  });
-  linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id });
-  upsertLibraryMediaFile({
-    trackId: track.id,
-    albumId: album.id,
-    source: "aurral",
-    path: filePath,
-    available: true,
-  });
+  const searchId = `search-${identity}`;
   const jobId = downloadTracker.addJob({ artistName: "Artist", trackName: "Track" }, "library");
   assert.ok(jobId != null);
   registerDownloadProviderWork({
@@ -592,19 +444,7 @@ test("deletes a library track and its job when provider cancellation fails", asy
   } finally {
     dbOps.updateSettings(originalSettings);
     clearDownloadProviderWork({ provider: "slskd-search", workId: searchId });
-    downloadTracker.removeJob(jobId);
-    db.prepare("DELETE FROM library_media_files WHERE source = ? AND path = ?").run(
-      "aurral",
-      filePath,
-    );
-    db.prepare("DELETE FROM library_album_tracks WHERE album_id = ? AND track_id = ?").run(
-      album.id,
-      track.id,
-    );
-    db.prepare("DELETE FROM library_tracks WHERE id = ?").run(track.id);
-    db.prepare("DELETE FROM library_albums WHERE id = ?").run(album.id);
-    db.prepare("DELETE FROM library_artists WHERE id = ?").run(artist.id);
     await mock.close();
-    await rm(root, { recursive: true, force: true });
+    await cleanup([jobId]);
   }
 });

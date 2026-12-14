@@ -21,7 +21,7 @@ export type OutgoingLibraryShare = {
   acceptedAt: number | null;
 };
 
-export type IncomingLibraryShare = {
+type IncomingLibraryShare = {
   id: string;
   handle: string;
   instanceId: string;

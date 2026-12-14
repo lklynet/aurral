@@ -1,3 +1,4 @@
+import { refreshActiveDownloads } from "../../utils/api/endpoints/library";
 import { AlbumFavoriteButton } from "../../components/CatalogFavoriteButton";
 import type { ComponentProps, ReactNode } from "react";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
@@ -733,9 +734,7 @@ function buildAlbumPlayButtonProps(params: {
     previewOnly: !params.libraryResolving,
     disabled: params.libraryResolving || params.preview.disabled,
     isPlaying: params.preview.isListPlaying,
-    isShuffleEnabled: params.preview.isShuffleEnabled,
     onPlay: params.preview.handlePlayAll,
-    onShuffle: params.preview.handleShufflePlay,
   };
 }
 
@@ -1015,7 +1014,7 @@ function useAlbumLibraryContext(
     libraryAlbum,
     actions,
     isPreviewLibrary,
-    tracksLoaded: hasCompleteLibraryTracks(queryData?.pageResults?.[0]),
+    tracksLoaded: hasCompleteLibraryTracks(queryData?.page),
   });
 
   return {
@@ -1482,7 +1481,6 @@ function useAlbumPresentation(params: {
     artistMbid: rel.artistMbid,
     preview,
     playbackSource,
-    albumDownloading: status.releaseDownloading,
     playlists: lib.actions,
   });
   const friendCtx = useAlbumFriendContext(lib.isPreviewLibrary, lib.libraryAlbum, albumTracks);
@@ -1670,7 +1668,7 @@ function AlbumPage() {
             editionNote={view.editionNote}
             awaitingRelease={view.status.awaitingRelease}
             awaitingReleaseDate={view.status.awaitingReleaseDate}
-            onChanged={lib.actions.refreshLibraryActivity}
+            onChanged={refreshActiveDownloads}
             onSettled={lib.albumState.reloadLibraryAlbumTracks}
           />
         }

@@ -52,7 +52,7 @@ const similarArtistSchema = v.looseObject({
   genres: texts,
 });
 
-export const artistSchema = v.looseObject({
+const artistSchema = v.looseObject({
   id: v.string(),
   name: text,
   sortName: text,
@@ -157,9 +157,9 @@ const poolName = v.pipe(v.string(), v.trim(), v.nonEmpty());
 const poolId = v.pipe(v.string(), v.regex(UUID_REGEX));
 
 const editionVersion = v.pipe(v.string(), v.regex(/^[0-2][0-9a-f]{16}$/));
-const playlistIndexDocument = v.object({
+const playlistIndexDocument = v.looseObject({
   genres: v.array(
-    v.object({
+    v.looseObject({
       key: poolKey,
       name: poolName,
       artists: v.pipe(v.number(), v.integer(), v.minValue(1)),
@@ -167,7 +167,7 @@ const playlistIndexDocument = v.object({
     }),
   ),
   playlists: v.array(
-    v.object({
+    v.looseObject({
       id: poolKey,
       name: poolName,
       image: v.nullable(v.string()),
@@ -232,11 +232,11 @@ export const playlistIndexSchema = v.union([
   ),
 ]);
 
-export const playlistArtistsSchema = v.object({
+export const playlistArtistsSchema = v.looseObject({
   artists: v.record(poolId, v.record(poolKey, editionVersion)),
 });
 
-const poolTrack = v.object({
+const poolTrack = v.looseObject({
   recordingId: poolId,
   title: poolName,
   albumId: poolId,
@@ -246,9 +246,9 @@ const poolTrack = v.object({
   cover: v.nullable(v.string()),
 });
 
-export const playlistPoolSchema = v.object({
+export const playlistPoolSchema = v.looseObject({
   artists: v.array(
-    v.object({
+    v.looseObject({
       id: poolId,
       name: poolName,
       genres: v.array(v.string()),
@@ -257,7 +257,7 @@ export const playlistPoolSchema = v.object({
   ),
 });
 
-const publishedTrack = v.object({
+const publishedTrack = v.looseObject({
   ...poolTrack.entries,
   artistId: poolId,
   artistName: poolName,
@@ -266,7 +266,7 @@ const publishedTrack = v.object({
 
 export const EDITION_SIZE = 30;
 export const publishedTracksSchema = (version: string) =>
-  v.object({
+  v.looseObject({
     version: v.literal(version),
     tracks: v.pipe(
       v.array(publishedTrack),
@@ -399,13 +399,12 @@ export const unifiedSearchResponseSchema = v.looseObject({
 export type MetadataImage = { kind: string; url: string };
 export type NormalizedArtistAlbum = ReturnType<typeof toNormalizedArtistAlbum>;
 export type NormalizedAppearsOnAlbum = ReturnType<typeof toNormalizedAppearsOnAlbum>;
-export type NormalizedTopTrack = ReturnType<typeof toNormalizedTopTrack>;
-export type NormalizedSimilarArtist = ReturnType<typeof toNormalizedSimilarArtist>;
+type NormalizedTopTrack = ReturnType<typeof toNormalizedTopTrack>;
+type NormalizedSimilarArtist = ReturnType<typeof toNormalizedSimilarArtist>;
 export type NormalizedArtist = ReturnType<typeof toNormalizedArtist>;
 export type NormalizedTrack = ReturnType<typeof toNormalizedTrack>;
 export type NormalizedRelease = ReturnType<typeof toNormalizedRelease>;
 export type NormalizedAlbum = ReturnType<typeof toNormalizedAlbum>;
-export type NormalizedGenre = ReturnType<typeof toNormalizedGenre>;
 export type NormalizedSearchTrack = ReturnType<typeof toNormalizedSearchTrack>;
 
 function clean(value: string | null | undefined) {
@@ -528,7 +527,7 @@ export function toNormalizedArtistAlbum(raw: v.InferOutput<typeof artistAlbumSch
   };
 }
 
-export function toNormalizedAppearsOnAlbum(raw: v.InferOutput<typeof appearsOnAlbumSchema>) {
+function toNormalizedAppearsOnAlbum(raw: v.InferOutput<typeof appearsOnAlbumSchema>) {
   return {
     ...toNormalizedArtistAlbum(raw),
     artistId: clean(raw.artistId) || null,
@@ -536,7 +535,7 @@ export function toNormalizedAppearsOnAlbum(raw: v.InferOutput<typeof appearsOnAl
   };
 }
 
-export function toNormalizedTopTrack(raw: v.InferOutput<typeof topTrackSchema>) {
+function toNormalizedTopTrack(raw: v.InferOutput<typeof topTrackSchema>) {
   return {
     recordingId: clean(raw.recordingId),
     title: clean(raw.title),
@@ -546,7 +545,7 @@ export function toNormalizedTopTrack(raw: v.InferOutput<typeof topTrackSchema>) 
   };
 }
 
-export function toNormalizedSimilarArtist(raw: v.InferOutput<typeof similarArtistSchema>) {
+function toNormalizedSimilarArtist(raw: v.InferOutput<typeof similarArtistSchema>) {
   return {
     id: clean(raw.id),
     name: clean(raw.name),
@@ -653,7 +652,7 @@ function toNormalizedReleaseLabels(
   });
 }
 
-export function toNormalizedRelease(raw: v.InferOutput<typeof releaseSchema>) {
+function toNormalizedRelease(raw: v.InferOutput<typeof releaseSchema>) {
   return {
     id: raw.id,
     title: clean(raw.title),
@@ -717,7 +716,6 @@ export function toNormalizedLabelDetail(raw: v.InferOutput<typeof labelDetailSch
 }
 
 export type NormalizedSearchLabel = ReturnType<typeof toNormalizedSearchLabel>;
-export type NormalizedLabelDetail = ReturnType<typeof toNormalizedLabelDetail>;
 
 export function toNormalizedAlbum(raw: v.InferOutput<typeof albumSchema>) {
   const artists = (raw.artists ?? []).map((artist) => toNormalizedArtist(artist));

@@ -4,8 +4,15 @@ import type { EmailBinding, OutboundEmail } from "../../hub/src/email.ts";
 import { deleteAccount } from "../../hub/src/handles.ts";
 import hub, { type Bindings } from "../../hub/src/index.ts";
 import { localHub, missingAuthSchema } from "../../hub/testing.ts";
+import {
+  cookieHeader,
+  cookieJar,
+  HUB_AUTH_ENV,
+  HUB_ORIGIN as ORIGIN,
+  postHubForm,
+  resetHubTables,
+} from "./helpers.ts";
 
-const ORIGIN = "http://hub.test";
 const local = await localHub();
 
 let sentEmails: OutboundEmail[] = [];
@@ -21,11 +28,8 @@ const emailBinding: EmailBinding = {
 
 const env: Bindings = {
   ...local.env,
-  HUB_ORIGIN: ORIGIN,
+  ...HUB_AUTH_ENV,
   APP_ORIGIN: "https://music.aurral.org",
-  AUTH_SECRET: "a-test-secret-that-is-long-enough-for-better-auth",
-  GITHUB_CLIENT_ID: "github-client",
-  GITHUB_CLIENT_SECRET: "github-secret",
   EMAIL: emailBinding,
   EMAIL_FROM: "Aurral <noreply@aurral.org>",
 };
@@ -41,55 +45,31 @@ beforeEach(() => {
 const api = (path: string, init?: RequestInit, customEnv = env) =>
   hub.request(`${ORIGIN}${path}`, init, customEnv);
 
-const cookieJar = (response: Response, jar = new Map<string, string>()) => {
-  for (const cookie of response.headers.getSetCookie()) {
-    const [pair = ""] = cookie.split(";");
-    const [name = "", value = ""] = pair.split("=");
-    if (value) jar.set(name, value);
-    else jar.delete(name);
-  }
-  return jar;
-};
-
-const cookieHeader = (jar: Map<string, string>) =>
-  [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
-
 const form = (
   path: string,
   fields: Record<string, string>,
   opts: { jar?: Map<string, string>; headers?: Record<string, string>; customEnv?: Bindings } = {},
 ) =>
-  api(
-    path,
-    {
-      method: "POST",
-      headers: {
-        origin: ORIGIN,
-        "content-type": "application/x-www-form-urlencoded",
-        ...(opts.jar && { cookie: cookieHeader(opts.jar) }),
-        ...opts.headers,
-      },
-      body: new URLSearchParams(fields),
-    },
-    opts.customEnv ?? env,
-  );
+  postHubForm(opts.customEnv ?? env, path, fields, {
+    jar: opts.jar,
+    headers: opts.headers,
+    origin: ORIGIN,
+  });
 
 const reset = () =>
-  db.batch(
-    [
-      "verifications",
-      "sessions",
-      "identities",
-      "connect_client_tokens",
-      "connect_auth_codes",
-      "connect_slugs",
-      "connect_servers",
-      "connect_entitlements",
-      "links",
-      "handles",
-      "accounts",
-    ].map((table) => db.prepare(`DELETE FROM ${table}`)),
-  );
+  resetHubTables(db, [
+    "verifications",
+    "sessions",
+    "identities",
+    "connect_client_tokens",
+    "connect_auth_codes",
+    "connect_slugs",
+    "connect_servers",
+    "connect_entitlements",
+    "links",
+    "handles",
+    "accounts",
+  ]);
 
 function extractVerifyUrl(text: string): URL {
   const match = /https?:\/\/[^\s]+/.exec(text);

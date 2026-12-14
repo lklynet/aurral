@@ -124,6 +124,24 @@ test("status snapshot trackCount includes failed download jobs", async () => {
   assert.equal(getStaticPlaylistTrackCount(shared, status.staticPlaylistStats[playlist.id]), 1);
 });
 
+test("reading more playlists keeps the status of playlists already seen by another user", async () => {
+  const { downloadTracker } =
+    await import("../../backend/services/downloadJobs/downloadTracker.ts");
+  const track = { artistName: "Radiohead", trackName: "Karma Police" };
+  const canonicalJobId = requireFixture(downloadTracker.addJob(track, "library"));
+  const mine = flowPlaylistConfig.createStaticPlaylist({
+    name: "Mine",
+    ownerUserId: 1,
+    tracks: [{ ...track, canonicalJobId }],
+  });
+  for (let index = 0; index < 128; index++) {
+    flowPlaylistConfig.createStaticPlaylist({ name: `Mix ${index}`, ownerUserId: 2 });
+  }
+  const user = { id: 1, role: "user", username: "test", permissions: {} };
+  assert.equal(getPlaylistStatusSnapshot({ user }).staticPlaylistStats[mine.id]?.pending, 1);
+  assert.equal(getPlaylistStatusSnapshot().staticPlaylistStats[mine.id]?.pending, 1);
+});
+
 test("a flow run in the worker process reports the operation queue as processing", async () => {
   const { downloadWorker } = await import("../../backend/services/downloadJobs/downloadWorker.ts");
   const getStatus = vi.spyOn(downloadWorker, "getStatus").mockReturnValue({

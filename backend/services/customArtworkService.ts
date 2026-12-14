@@ -21,6 +21,14 @@ const listArtworkStmt = db.prepare<
   SELECT entity_id, updated_at FROM custom_artwork
   WHERE entity_kind = ? AND entity_id IN (SELECT value FROM json_each(?))
 `);
+const listAlbumAndTrackArtworkStmt = db.prepare<
+  [string, string],
+  Pick<CustomArtworkRow, "entity_kind" | "entity_id" | "updated_at">
+>(`
+  SELECT entity_kind, entity_id, updated_at FROM custom_artwork
+  WHERE (entity_kind = 'album' AND entity_id IN (SELECT value FROM json_each(?)))
+     OR (entity_kind = 'track' AND entity_id IN (SELECT value FROM json_each(?)))
+`);
 const saveArtworkStmt = db.prepare<[string, string, string, string | null, number]>(`
   INSERT INTO custom_artwork (entity_kind, entity_id, content_type, source_url, updated_at)
   VALUES (?, ?, ?, ?, ?)
@@ -165,6 +173,31 @@ export function getCustomArtworkMap(kind: string, ids: (string | number)[]) {
   if (!entityIds.length) return new Map<string, number>();
   const rows = listArtworkStmt.all(entityKind, JSON.stringify(entityIds));
   return new Map(rows.map((row) => [String(row.entity_id), Number(row.updated_at)]));
+}
+
+export function getLibraryCustomArtworkMaps(
+  albumIds: readonly (string | number)[],
+  trackIds: readonly (string | number)[],
+) {
+  const uniqueAlbums = [...new Set(albumIds.map((id) => String(id || "").trim()).filter(Boolean))];
+  const uniqueTracks = [...new Set(trackIds.map((id) => String(id || "").trim()).filter(Boolean))];
+  const albums = new Map<string, number>();
+  const tracks = new Map<string, number>();
+  if (!uniqueAlbums.length && !uniqueTracks.length) return { albums, tracks };
+  if (!uniqueTracks.length) {
+    return { albums: getCustomArtworkMap("album", uniqueAlbums), tracks };
+  }
+  if (!uniqueAlbums.length) {
+    return { albums, tracks: getCustomArtworkMap("track", uniqueTracks) };
+  }
+  for (const row of listAlbumAndTrackArtworkStmt.all(
+    JSON.stringify(uniqueAlbums),
+    JSON.stringify(uniqueTracks),
+  )) {
+    const target = row.entity_kind === "album" ? albums : tracks;
+    target.set(String(row.entity_id), Number(row.updated_at));
+  }
+  return { albums, tracks };
 }
 
 export function getCustomArtworkRevision(kind: string) {

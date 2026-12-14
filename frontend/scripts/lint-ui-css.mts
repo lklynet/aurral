@@ -335,6 +335,45 @@ function collectHardCodedColorFinding(
   );
 }
 
+function collectSurfaceAndCaseFindings(
+  declaration: Declaration,
+  property: string,
+  filePath: string,
+  line: number,
+  findings: CssFinding[],
+) {
+  if (
+    (property === "backdrop-filter" || property === "-webkit-backdrop-filter") &&
+    /\bblur\s*\(/i.test(declaration.value)
+  ) {
+    findings.push(
+      createFinding(
+        filePath,
+        line,
+        "aurral/no-backdrop-blur",
+        "blurs the surface behind a floating element; floating surfaces in Aurral are solid with no backdrop blur.",
+      ),
+    );
+  }
+
+  if (
+    property === "text-transform" &&
+    declaration.value
+      .replace(/\s*!important\s*$/i, "")
+      .trim()
+      .toLowerCase() === "uppercase"
+  ) {
+    findings.push(
+      createFinding(
+        filePath,
+        line,
+        "aurral/no-uppercase-label",
+        "uses uppercase text-transform; write Aurral labels in sentence case.",
+      ),
+    );
+  }
+}
+
 export function lintCss(
   css: string,
   {
@@ -404,6 +443,8 @@ export function lintCss(
         ),
       );
     }
+
+    collectSurfaceAndCaseFindings(declaration, property, filePath, line, findings);
 
     const typeOrShapeIssue =
       property.startsWith("--") || (poster && !property.startsWith("animation"))

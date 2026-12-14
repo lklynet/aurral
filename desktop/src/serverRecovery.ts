@@ -25,7 +25,7 @@ const TERMINATE_GRACE_MS = 3_000;
 const KILL_WAIT_MS = 1_000;
 const POLL_INTERVAL_MS = 100;
 
-export function isProcessAlive(pid: number): boolean {
+function isProcessAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 1) return false;
   try {
     process.kill(pid, 0);
@@ -56,7 +56,7 @@ function readProcessCommandLine(pid: number): string | null {
   return null;
 }
 
-export function isAurralServerProcess(pid: number): boolean {
+function isAurralServerProcess(pid: number): boolean {
   const cmdline = readProcessCommandLine(pid);
   if (cmdline === null) return false;
   return (

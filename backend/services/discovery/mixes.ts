@@ -255,11 +255,13 @@ function resolvePlaysByTitle(plays: TrackPlays[], resolved: Map<TrackPlays, numb
       .filter((play) => !resolved.has(play))
       .map((play) => [playKey(play.artist, play.title), play]),
   );
-  const titles = [...new Set([...byName.values()].flatMap((play) => lowerForms(play.title)))];
+  const titles = [
+    ...new Set([...byName.values()].flatMap((play) => [play.title, ...lowerForms(play.title)])),
+  ];
   if (!titles.length) return;
   const rows = db
     .prepare<string[], Candidate>(
-      `${CANDIDATES} AND lower(track.title) IN (${placeholders(titles)}) GROUP BY track.id`,
+      `${CANDIDATES} AND track.title COLLATE NOCASE IN (${placeholders(titles)}) GROUP BY track.id`,
     )
     .all(...titles);
   for (const row of rows) {
@@ -698,7 +700,7 @@ async function buildMixes(
 type BlendSource = "both" | 0 | 1;
 type Favorite = { play: TrackPlays; weight: number };
 
-type BlendPartner = {
+export type BlendPartner = {
   id: number;
   username: string;
   viewer: string;
@@ -1087,6 +1089,17 @@ function getOwnMixes(userId: number, now: number, zone?: string) {
   return mixes;
 }
 
+export async function getPersonMix(
+  userId: number,
+  person: BlendPartner,
+  kind: "blend" | "listens",
+  now = Date.now(),
+) {
+  return kind === "listens"
+    ? listensOf(userId, person, now)
+    : ((await blendsWith(userId, [{ person }], now)).mixes[0] ?? null);
+}
+
 export async function getUserMix(userId: number, id: string, now = Date.now()) {
   if (id.startsWith(FRIEND_BLEND_MIX_PREFIX)) {
     const handle = id.slice(FRIEND_BLEND_MIX_PREFIX.length);
@@ -1098,9 +1111,7 @@ export async function getUserMix(userId: number, id: string, now = Date.now()) {
     const personId = Number(id.slice(prefix.length));
     const person = visiblePeople(userId, now).find((each) => each.id === personId);
     if (!person) return null;
-    return prefix === LISTENS_MIX_PREFIX
-      ? listensOf(userId, person, now)
-      : ((await blendsWith(userId, [{ person }], now)).mixes[0] ?? null);
+    return getPersonMix(userId, person, prefix === LISTENS_MIX_PREFIX ? "listens" : "blend", now);
   }
   const current = (await getOwnMixes(userId, now)).find((mix) => mix.id === id);
   return current ?? savedGenreMix(userId, id, now);

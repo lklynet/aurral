@@ -108,12 +108,16 @@ export function SearchArtistCard({
       artist={artist}
       to={getArtistCardPath(artist)}
       featured={variant === "featured"}
-      subtitle={variant === "featured" ? "Artist" : describeArtist(artist, variant)}
+      subtitle={
+        variant === "featured" || variant === "suggestion"
+          ? "Artist"
+          : describeArtist(artist, variant)
+      }
       playbackFor={playbackFor}
       isInLibrary={isInLibrary}
       onFeedback={onArtistFeedback}
       artistFeedbackLookup={artistFeedbackLookup}
-      row={variant === "list"}
+      row={variant === "list" || variant === "suggestion"}
     />
   );
 }

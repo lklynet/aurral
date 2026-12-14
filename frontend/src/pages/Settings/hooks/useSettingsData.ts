@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, type FormEvent } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import type { useToast } from "../../../contexts/ToastContext";
 import { fetchHealth, refetchHealth } from "../../../utils/appHealth.ts";
@@ -8,118 +8,15 @@ import { downloadClientSettingsClient } from "../../../utils/api/clients/downloa
 import { refetchDiscoveryStatus } from "../../../hooks/useDiscoveryStatus";
 import { discoveryClient } from "../../../utils/api/clients/discovery.ts";
 import { DISCOVERY_MANUAL_REFRESH_KEY } from "../../../utils/discoverRecentNavigation.ts";
-import { checkForChanges, normalizeSettings, type SettingsState } from "../utils";
+import { createSettingsDraft } from "./settingsDraft";
+import { normalizeSettings, type SettingsState } from "../utils";
 import { queryClient, queryKeys } from "../../../queryClient.ts";
 import { appSettingsQueryOptions } from "../../../queryOptions.ts";
 import { afterTextEntry } from "../../../utils/afterTextEntry.ts";
-import { readApiError } from "../../../utils/api/errors.ts";
+import { setDateTimeFormat } from "../../../utils/dateTime.ts";
+import { getApiErrorMessage, readApiError } from "../../../utils/api/errors.ts";
 
 type Toast = ReturnType<typeof useToast>["showSuccess"];
-
-const defaultSettings = {
-  dateTimeFormat: "browser",
-  downloadFolderPath: "",
-  pathMappings: [],
-  qualityProfile: {
-    order: [
-      "flac-hires",
-      "flac-standard",
-      "mp3-320",
-      "m4a-320",
-      "mp3-256",
-      "m4a-256",
-      "mp3-192",
-      "m4a-192",
-      "mp3-128",
-      "m4a-128",
-    ],
-    enabled: [
-      "flac-hires",
-      "flac-standard",
-      "mp3-320",
-      "m4a-320",
-      "mp3-256",
-      "m4a-256",
-      "mp3-192",
-      "m4a-192",
-      "mp3-128",
-      "m4a-128",
-    ],
-    cutoff: "flac-standard",
-    automaticUpgrades: false,
-    intervalDays: 2,
-  },
-  integrations: {
-    slskd: {
-      enabled: true,
-      url: "",
-      apiKey: "",
-      priority: 10,
-      preferredFormat: "flac",
-      preferredFormatStrict: false,
-    },
-    prowlarr: {
-      enabled: false,
-      url: "",
-      apiKey: "",
-      indexers: {},
-    },
-    nzbget: {
-      enabled: false,
-      url: "",
-      username: "",
-      password: "",
-      category: "aurral",
-      priority: 20,
-      completedPath: "",
-    },
-    sabnzbd: {
-      enabled: false,
-      url: "",
-      apiKey: "",
-      category: "aurral",
-      priority: 20,
-    },
-    tidarr: {
-      enabled: false,
-      url: "",
-      apiKey: "",
-      priority: 20,
-    },
-    qbittorrent: {
-      enabled: false,
-      url: "",
-      username: "",
-      password: "",
-      category: "aurral",
-      priority: 30,
-    },
-    ytdlp: {
-      enabled: true,
-      priority: 50,
-      stagingPath: "",
-      cookiesPath: "",
-    },
-    deemix: {
-      enabled: false,
-      url: "",
-      bitrate: 9,
-      priority: 15,
-    },
-    ticketmaster: {
-      apiKey: "",
-      searchRadiusMiles: 250,
-    },
-    metadata: { baseUrl: "" },
-    general: {},
-    webhooks: [],
-  },
-  security: {
-    localNetworkBypass: {
-      enabled: false,
-    },
-  },
-};
 
 const SETTINGS_SAVE_KEY = ["settings", "save"];
 
@@ -137,21 +34,9 @@ const settingsSaveSettled = () =>
     });
   });
 
-export function useSettingsData(showSuccess: Toast, showError: Toast) {
-  const [settings, setSettingsState] = useState<SettingsState>(defaultSettings);
-  const [settingsLoaded, setSettingsLoaded] = useState(false);
-  const [originalSettings, setOriginalSettings] = useState<SettingsState | null>(null);
-  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
-  const comparisonEnabledRef = useRef(false);
-  const settingsRef = useRef<SettingsState>(defaultSettings);
-  const originalSettingsRef = useRef<SettingsState | null>(null);
-  const hasUnsavedChangesRef = useRef(false);
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const persistSettingsRef = useRef<((settingsToSave: SettingsState) => Promise<boolean>) | null>(
-    null,
-  );
-  const settingsActivationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mountedRef = useRef(true);
+export function useSettingsData(showSuccess: Toast, showError: Toast, downloads: boolean) {
+  const [settings, setSettings] = useState<SettingsState | null>(null);
+  const draft = useRef<ReturnType<typeof createSettingsDraft> | null>(null);
   const settingsQuery = useQuery({ ...appSettingsQueryOptions(), enabled: false });
   const downloadClientQuery = useQuery({
     queryKey: queryKeys.downloadClientSettings,
@@ -159,7 +44,7 @@ export function useSettingsData(showSuccess: Toast, showError: Toast) {
       parseResponse(
         downloadClientSettingsClient["download-clients"].$get({}, { init: { signal } }),
       ),
-    enabled: false,
+    enabled: downloads,
     staleTime: 30_000,
   });
   const healthQuery = useQuery({
@@ -185,7 +70,6 @@ export function useSettingsData(showSuccess: Toast, showError: Toast) {
   const saving = settingsSaveMutation.isPending;
   const { mutateAsync: saveSettings } = settingsSaveMutation;
   const { refetch: refetchSettings } = settingsQuery;
-  const { refetch: refetchDownloadClients } = downloadClientQuery;
 
   const refreshHealth = useCallback(async () => {
     try {
@@ -195,148 +79,63 @@ export function useSettingsData(showSuccess: Toast, showError: Toast) {
     }
   }, []);
 
+  const persist = useCallback(
+    async (next: SettingsState) => {
+      const saved = normalizeSettings(await saveSettings(next));
+      setDateTimeFormat(saved.dateTimeFormat);
+      return saved;
+    },
+    [saveSettings],
+  );
+
   const fetchSettings = useCallback(async () => {
-    comparisonEnabledRef.current = false;
-    if (settingsActivationTimerRef.current) clearTimeout(settingsActivationTimerRef.current);
-    try {
-      void refreshHealth();
-      await settingsSaveSettled();
-      const [settingsResult] = await Promise.all([
-        refetchSettings({ throwOnError: true }),
-        refetchDownloadClients({ throwOnError: false }),
-      ]);
-      const savedSettings = settingsResult.data;
-      if (!savedSettings) throw new Error("Settings response missing data");
-      const updatedSettings = normalizeSettings(savedSettings);
-      const savedSnapshot = structuredClone(updatedSettings);
-      settingsRef.current = updatedSettings;
-      originalSettingsRef.current = savedSnapshot;
-      setSettingsState(updatedSettings);
-      setOriginalSettings(savedSnapshot);
-      setSettingsLoaded(true);
-      hasUnsavedChangesRef.current = false;
-      setHasUnsavedChanges(false);
-      settingsActivationTimerRef.current = setTimeout(() => {
-        settingsActivationTimerRef.current = null;
-        if (!mountedRef.current) return;
-        comparisonEnabledRef.current = true;
-        const changed = checkForChanges(settingsRef.current, originalSettingsRef.current);
-        hasUnsavedChangesRef.current = changed;
-        setHasUnsavedChanges(changed);
-        if (changed) persistSettingsRef.current?.(settingsRef.current);
-      }, 600);
-    } catch {
-      setSettingsLoaded(true);
-    }
-  }, [refetchDownloadClients, refetchSettings, refreshHealth]);
+    await settingsSaveSettled();
+    const previous = draft.current;
+    const result = await refetchSettings();
+    if (draft.current !== previous || previous?.dirty) return;
+    if (!result.isSuccess) return;
+    const initial = normalizeSettings(result.data);
+    draft.current = createSettingsDraft(initial, persist, setSettings);
+    setSettings(initial);
+  }, [persist, refetchSettings]);
 
-  useEffect(() => {
-    void Promise.resolve().then(() => fetchSettings());
-  }, [fetchSettings]);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
-      if (settingsActivationTimerRef.current) {
-        clearTimeout(settingsActivationTimerRef.current);
-        settingsActivationTimerRef.current = null;
-      }
-      if (hasUnsavedChangesRef.current) {
-        persistSettingsRef.current?.(settingsRef.current);
-      }
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const persistSettings = useCallback(
-    async (settingsToSave: SettingsState) => {
+  const handleSaveSettings = useCallback(
+    async (override?: SettingsState) => {
+      const editor = draft.current;
+      if (!editor) return false;
+      if (override) editor.edit(override);
       try {
-        const savedSettings = await saveSettings(settingsToSave);
-        const normalizedSettings = normalizeSettings(savedSettings);
-        const savedSnapshot = structuredClone(normalizedSettings);
-
-        originalSettingsRef.current = savedSnapshot;
-        if (mountedRef.current) setOriginalSettings(savedSnapshot);
-
-        if (settingsRef.current === settingsToSave) {
-          settingsRef.current = normalizedSettings;
-          hasUnsavedChangesRef.current = false;
-          if (mountedRef.current) {
-            setSettingsState(normalizedSettings);
-            setHasUnsavedChanges(false);
-          }
-        } else {
-          const stillDirty = checkForChanges(settingsRef.current, normalizedSettings);
-          hasUnsavedChangesRef.current = stillDirty;
-          if (mountedRef.current) setHasUnsavedChanges(stillDirty);
-          const shouldQueueFollowUp =
-            stillDirty &&
-            !saveTimerRef.current &&
-            queryClient.isMutating({ mutationKey: SETTINGS_SAVE_KEY }) === 0;
-          if (shouldQueueFollowUp) {
-            saveTimerRef.current = setTimeout(() => {
-              saveTimerRef.current = null;
-              persistSettingsRef.current?.(settingsRef.current);
-            }, 0);
-          }
-        }
+        await editor.flush();
         return true;
-      } catch (err) {
-        const failure = readApiError(err);
-        showError(failure.error || "Failed to save settings: " + failure.text);
+      } catch (error) {
+        showError(getApiErrorMessage(error, "Couldn’t save settings. Try again."));
         return false;
       }
     },
-    [saveSettings, showError],
+    [showError],
   );
 
-  useEffect(() => {
-    persistSettingsRef.current = persistSettings;
-  }, [persistSettings]);
-
   const flushSettings = useCallback(() => {
-    if (hasUnsavedChangesRef.current) void persistSettingsRef.current?.(settingsRef.current);
-  }, []);
+    if (draft.current?.unsent) void handleSaveSettings();
+  }, [handleSaveSettings]);
+
+  useEffect(() => {
+    void Promise.resolve().then(fetchSettings);
+    return flushSettings;
+  }, [fetchSettings, flushSettings]);
 
   const updateSettings = useCallback(
-    (newSettings: SettingsState) => {
-      settingsRef.current = newSettings;
-      setSettingsState(newSettings);
-      if (!comparisonEnabledRef.current || !originalSettingsRef.current) return;
-
-      const changed = checkForChanges(newSettings, originalSettingsRef.current);
-      hasUnsavedChangesRef.current = changed;
-      setHasUnsavedChanges(changed);
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
-      if (changed) afterTextEntry(flushSettings);
+    (next: SettingsState) => {
+      draft.current?.edit(next);
+      afterTextEntry(flushSettings);
     },
     [flushSettings],
   );
 
-  const handleSaveSettings = useCallback(
-    (e?: FormEvent<HTMLFormElement> | null, settingsOverride?: SettingsState) => {
-      e?.preventDefault();
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
-
-      const toSave = settingsOverride ?? settingsRef.current;
-      if (settingsOverride) {
-        settingsRef.current = settingsOverride;
-        setSettingsState(settingsOverride);
-      }
-      return persistSettings(toSave);
-    },
-    [persistSettings],
-  );
+  const saveForm = useCallback(async (next: SettingsState) => {
+    if (!draft.current) throw new Error("Server settings are not loaded");
+    await draft.current.flush(next);
+  }, []);
 
   const discoveryRefreshMutation = useMutation({
     mutationFn: () => parseResponse(discoveryClient.refresh.$post()),
@@ -384,14 +183,15 @@ export function useSettingsData(showSuccess: Toast, showError: Toast) {
   return {
     health,
     settings,
-    settingsLoaded,
+    loadFailed: settingsQuery.isError && !settingsQuery.isFetching,
+    clientsLoading: downloadClientQuery.isLoading,
+    retryClients: downloadClientQuery.refetch,
     downloadClientSettings,
     updateSettings,
-    originalSettings,
-    hasUnsavedChanges,
-    setHasUnsavedChanges,
+    hasUnsavedChanges: () => draft.current?.dirty ?? false,
     saving,
     handleSaveSettings,
+    saveForm,
     fetchSettings,
     refreshHealth,
     requestingDiscoveryRefresh,

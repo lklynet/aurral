@@ -100,3 +100,38 @@ export async function writeFlacFixture(
   await writeFile(filePath, Buffer.concat([Buffer.from("fLaC"), ...encoded, frames]));
   return filePath;
 }
+
+export async function writeAudioFixture(
+  filePath: string,
+  {
+    codec = "flac",
+    input = codec === "flac" ? "sine=f=440:r=44100" : "anullsrc",
+    seconds = 1,
+    tags = {},
+    overwrite = false,
+  }: {
+    codec?: "flac" | "mp3";
+    input?: string;
+    seconds?: number;
+    tags?: Record<string, string | number>;
+    overwrite?: boolean;
+  } = {},
+) {
+  await mkdir(path.dirname(filePath), { recursive: true });
+  await execFileAsync("ffmpeg", [
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    ...(overwrite ? ["-y"] : []),
+    "-f",
+    "lavfi",
+    "-i",
+    input,
+    "-t",
+    String(seconds),
+    ...(codec === "flac" ? ["-c:a", "flac"] : ["-c:a", "libmp3lame", "-b:a", "128k"]),
+    ...Object.entries(tags).flatMap(([key, value]) => ["-metadata", `${key}=${value}`]),
+    filePath,
+  ]);
+  return filePath;
+}

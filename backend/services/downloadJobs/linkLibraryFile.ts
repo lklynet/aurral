@@ -10,7 +10,7 @@ import type { LibraryMediaFilesRow } from "../../db/rows.ts";
 import { classifyLibraryFileQuality } from "../qualityProfile.ts";
 import { db } from "../../config/db-sqlite.ts";
 import { hasLibrarySearchIndex } from "../librarySearchIndex.ts";
-import { searchKey } from "../searchText.ts";
+import { searchKey } from "../../../lib/searchText.ts";
 import { downloadTracker, type DownloadJob } from "./downloadTracker.ts";
 import { noPlaylistDownloadedFile, refreshPlaylistAfterReuse } from "./fileReuse.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
@@ -21,7 +21,7 @@ import { recordRequestGroupDownloaded } from "../aurralHistoryRequests.ts";
 // Aurral stops searching for it. The file stays where it is and is treated as
 // reused: removing the track or its playlist never deletes it.
 
-export class LinkLibraryFileError extends Error {
+class LinkLibraryFileError extends Error {
   readonly status: 404 | 409;
   constructor(message: string, status: 404 | 409) {
     super(message);
@@ -46,19 +46,20 @@ const escapeLike = (value: string) => value.replace(/[\\%_]/g, (match) => `\\${m
 const ftsAndMatchForTerms = (terms: string[]): string | null => {
   if (!hasLibrarySearchIndex()) return null;
   const trigrams = new Set<string>();
+  const addTrigram = (slice: string) => {
+    if (trigrams.size < 32) trigrams.add(`"${slice.replaceAll('"', '""')}"`);
+  };
   for (const term of terms) {
     const key = searchKey(term);
     if (key.length < 3) return null;
-    for (let index = 0; index <= key.length - 3 && trigrams.size < 32; index += 1) {
-      trigrams.add(`"${key.slice(index, index + 3).replaceAll('"', '""')}"`);
+    for (let index = 0; index <= key.length - 3; index += 3) {
+      addTrigram(key.slice(index, index + 3));
     }
+    if (key.length % 3 !== 0) addTrigram(key.slice(-3));
   }
   return trigrams.size ? [...trigrams].join(" AND ") : null;
 };
 
-// Finds available Library files for a query, best match first: files whose
-// title, artist, or album contain more of the query's words rank higher, so
-// "Neon Coast (Radio Edit)" still finds "Neon Coast". Punctuation is ignored.
 export function searchLibraryFiles(query: string, limit = SEARCH_LIMIT): LibraryFileMatch[] {
   const terms = [
     ...new Set(
@@ -69,10 +70,8 @@ export function searchLibraryFiles(query: string, limit = SEARCH_LIMIT): Library
     ),
   ].slice(0, MAX_TERMS);
   if (terms.length === 0) return [];
-  const matches = terms.map(
-    () =>
-      "(CASE WHEN t.title LIKE ? ESCAPE '\\' OR COALESCE(f.artist_tag, t.artist_name, '') LIKE ? ESCAPE '\\' OR COALESCE(a.title, '') LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END)",
-  );
+  const termMatchSql =
+    "(t.title LIKE ? ESCAPE '\\' OR COALESCE(f.artist_tag, t.artist_name, '') LIKE ? ESCAPE '\\' OR COALESCE(a.title, '') LIKE ? ESCAPE '\\')";
   const likeParams = terms.flatMap((term) => {
     const pattern = `%${escapeLike(term)}%`;
     return [pattern, pattern, pattern];
@@ -80,32 +79,28 @@ export function searchLibraryFiles(query: string, limit = SEARCH_LIMIT): Library
   const clampedLimit = Math.max(1, Math.min(limit, 100));
   const ftsAndMatch = ftsAndMatchForTerms(terms);
   if (ftsAndMatch) {
+    const allTermFilter = terms.map(() => termMatchSql).join(" AND ");
     const exactAll = db
       .prepare<unknown[], LibraryFileMatch>(
-        `WITH candidate_tracks AS (
-           SELECT d.entity_id AS track_id
-             FROM library_search_fts
-             JOIN library_search_documents d ON d.id = library_search_fts.rowid
-            WHERE library_search_fts MATCH ?
-              AND d.entity_kind = 'track'
-         )
-         SELECT fileId, title, artistName, albumTitle, format, durationMs FROM (
-           SELECT f.id AS fileId, t.title AS title,
-                  COALESCE(f.artist_tag, t.artist_name) AS artistName,
-                  a.title AS albumTitle, f.format AS format, f.duration_ms AS durationMs,
-                  ${matches.join(" + ")} AS score
-             FROM candidate_tracks c
-             JOIN library_media_files f ON f.track_id = c.track_id
-             JOIN library_tracks t ON t.id = f.track_id
-             LEFT JOIN library_albums a ON a.id = f.album_id
-            WHERE f.available = 1 AND f.source != 'friend')
-          WHERE score = ?
-          ORDER BY title COLLATE NOCASE, artistName COLLATE NOCASE, fileId
+        `SELECT f.id AS fileId, t.title AS title,
+                COALESCE(f.artist_tag, t.artist_name) AS artistName,
+                a.title AS albumTitle, f.format AS format, f.duration_ms AS durationMs
+           FROM library_search_fts
+           CROSS JOIN library_search_documents d ON d.id = library_search_fts.rowid
+           JOIN library_tracks t ON t.id = d.entity_id
+           JOIN library_media_files f ON f.track_id = t.id
+           LEFT JOIN library_albums a ON a.id = f.album_id
+          WHERE library_search_fts MATCH ?
+            AND d.entity_kind = 'track'
+            AND f.available = 1 AND f.source != 'friend'
+            AND ${allTermFilter}
+          ORDER BY t.title COLLATE NOCASE, COALESCE(f.artist_tag, t.artist_name) COLLATE NOCASE, f.id
           LIMIT ?`,
       )
-      .all(ftsAndMatch, ...likeParams, terms.length, clampedLimit);
+      .all(ftsAndMatch, ...likeParams, clampedLimit);
     if (exactAll.length >= clampedLimit) return exactAll;
   }
+  const matches = terms.map(() => `(CASE WHEN ${termMatchSql} THEN 1 ELSE 0 END)`);
   return db
     .prepare<unknown[], LibraryFileMatch>(
       `SELECT fileId, title, artistName, albumTitle, format, durationMs FROM (
@@ -148,7 +143,7 @@ export const canLinkLibraryFile = (job: DownloadJob | null | undefined): job is 
     (job.status === "failed" || job.status === "saved" || job.status === "cancelled"),
   );
 
-export async function linkLibraryFileToJob(jobId: string, fileId: number) {
+async function linkLibraryFileToJob(jobId: string, fileId: number) {
   const job = downloadTracker.getJob(jobId);
   if (!job) throw new LinkLibraryFileError("Track not found", 404);
   if (!canLinkLibraryFile(job)) {

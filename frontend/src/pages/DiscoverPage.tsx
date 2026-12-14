@@ -156,18 +156,16 @@ function DiscoverFeed({
     );
   }
 
-  const recommended = hasPicks ? (
-    artistGrid(genre || "Recommended artists", 0, genre ? limit : batch)
-  ) : (
-    <RecommendationState result={result} />
-  );
   return (
     <>
-      {genre ? (
-        recommended
+      {hasPicks ? (
+        artistGrid(genre || "Recommended artists", 0, genre ? limit : batch)
       ) : (
+        <RecommendationState result={result} />
+      )}
+      {!genre && (
         <>
-          <HomeSections recommended={recommended} />
+          <HomeSections />
           {artistGrid("More artists for you", batch, batch * 2)}
           <ShowsNearYou />
           {artistGrid("Keep exploring", batch * 2, limit)}
@@ -185,16 +183,16 @@ function DiscoverFeed({
   );
 }
 
-function HomeSections({ recommended }: { recommended: React.ReactNode }) {
+function HomeSections() {
   const { shelf, forYou } = usePlaylistShelf();
   const data = shelf.data;
   return (
     <>
-      <PlaylistsForYou forYou={forYou} />
-      {recommended}
       {data && <SongPicks data={data} />}
       <RecentlyAdded />
       <NewReleases />
+      <DiscoverMixes />
+      <PlaylistsForYou forYou={forYou} />
     </>
   );
 }
@@ -216,7 +214,6 @@ export default function DiscoverPage() {
       <header className="discover-home__header">
         <h1 className="page-title">For you</h1>
       </header>
-      {!genre && <DiscoverMixes />}
       {result.data?.recommendations.length && (result.error || result.discoveryStatus?.error) ? (
         <p role="status">Couldn’t refresh recommendations. Showing your last picks.</p>
       ) : null}

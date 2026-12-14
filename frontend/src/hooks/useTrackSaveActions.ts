@@ -1,3 +1,6 @@
+import { currentTrackDownload } from "./useActiveDownloads";
+import { retryTrack } from "./useTrackDownload";
+import { refreshTrackAvailability } from "../utils/libraryScanRefresh";
 import { useCallback, useState } from "react";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
@@ -23,6 +26,31 @@ type PlaylistSaveTarget =
   | { mode: "new"; name?: string | null }
   | { mode?: "existing"; playlistId: string };
 
+async function saveLibraryTracks(
+  tracks: NonNullable<ReturnType<typeof normalizePlaylistTrackEntry>>[],
+) {
+  const counts = { failed: 0, owned: 0, queued: 0, added: 0 };
+  for (const track of tracks) {
+    try {
+      const job = currentTrackDownload(track);
+      if (!job) {
+        const result = await downloadTrackToLibrary(track);
+        if (result.alreadyOwned) counts.owned++;
+        else if (result.queued) counts.queued++;
+        else counts.added++;
+      } else if (job.status === "failed" && job.jobId) {
+        await retryTrack(job.jobId);
+        counts.queued++;
+      } else if ("jobId" in job) counts.failed++;
+      else counts.queued++;
+    } catch {
+      counts.failed++;
+    }
+  }
+  if (counts.owned || counts.added) refreshTrackAvailability();
+  return counts;
+}
+
 export function useTrackSaveActions() {
   const { hasPermission } = useAuth();
   const { showSuccess, showError } = useToast();
@@ -36,7 +64,7 @@ export function useTrackSaveActions() {
     loadStaticPlaylists,
   } = useStaticPlaylists();
   const [playlistSavingKey, setPlaylistSavingKey] = useState("");
-  const { savingKeys: libraryTrackSavingKeys, addTrackToLibrary } = useAddTrackToLibrary();
+  const addTrackToLibrary = useAddTrackToLibrary();
   const [bulkActionLoading, setBulkActionLoading] = useState(false);
 
   const getDefaultPlaylistName = useCallback(
@@ -133,7 +161,7 @@ export function useTrackSaveActions() {
       showError("Track details are incomplete");
       return;
     }
-    await addTrackToLibrary(payload, track.id);
+    await addTrackToLibrary(payload);
   };
 
   const handleBulkAddToLibrary = useCallback(
@@ -143,22 +171,12 @@ export function useTrackSaveActions() {
         .filter((payload) => payload !== null);
       if (payloads.length === 0) return;
       setBulkActionLoading(true);
-      let queued = 0;
-      let owned = 0;
-      let failed = 0;
-      for (const payload of payloads) {
-        try {
-          const result = await downloadTrackToLibrary(payload);
-          if (result.alreadyOwned) owned += 1;
-          else queued += 1;
-        } catch {
-          failed += 1;
-        }
-      }
+      const { queued, owned, added, failed } = await saveLibraryTracks(payloads);
       setBulkActionLoading(false);
       const parts = [];
       if (queued)
         parts.push(`Queued ${queued} ${queued === 1 ? "track" : "tracks"} for your Library`);
+      if (added) parts.push(`Added ${added} to your Library`);
       if (owned) parts.push(`${owned} already in your Library`);
       if (failed) {
         showError(
@@ -180,12 +198,9 @@ export function useTrackSaveActions() {
     getDefaultPlaylistName,
     onLoadPlaylists: loadStaticPlaylists,
     onAddTrackToPlaylist: canUsePlaylists ? handleAddTrackToPlaylist : undefined,
-    allowBulkEdit: canUsePlaylists || canAddToLibrary,
     onBulkAddToPlaylist: canUsePlaylists ? handleBulkAddToPlaylist : undefined,
-    bulkAddLabel: "Add to playlist",
     onBulkAddToLibrary: canAddToLibrary ? handleBulkAddToLibrary : undefined,
     bulkActionLoading,
     onAddTrackToLibrary: canAddToLibrary ? handleAddTrackToLibrary : undefined,
-    libraryTrackSavingKeys,
   };
 }

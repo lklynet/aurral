@@ -195,7 +195,7 @@ export function ArtistDetailsListening({
               ? () => (active ? togglePlayPause() : playTrack(entry, { source, queue }))
               : null,
             libraryTrackId: song.libraryTrackId,
-            menu: songMenu(song, entry, source),
+            ...songMenu(song, entry, source),
           };
         })}
         selectionMenu={selectSongs(picks, source)}

@@ -19,7 +19,7 @@ const cachedArtistImageSchema = v.looseObject({
 
 export type CachedArtistImage = v.InferOutput<typeof cachedArtistImageSchema>;
 
-export interface CachedImage {
+interface CachedImage {
   mbid: string;
   imageUrl: string | null;
   images: CachedArtistImage[] | null;

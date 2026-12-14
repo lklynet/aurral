@@ -4,7 +4,7 @@ import { Pencil, Trash2 } from "../../../../components/icons";
 import TooltipButton from "../../../../components/TooltipButton";
 import { SettingsInput } from "../../components/SettingsField";
 import { Select } from "../../../../components/Select";
-import { useServerSettings } from "../../SettingsProviders";
+import { useServerSettings, useSettingsForm } from "../../SettingsProviders";
 import { useSettingsRoute } from "../../../../navigation/settingsRoute";
 import { SettingsActions, SettingsGroup, SettingsPage, SettingsRow } from "../../SettingsLayout";
 
@@ -52,15 +52,8 @@ export function resolveMappingItem(settings: ServerSettings["settings"], item: s
   return index >= 0 && index < readPathMappings(settings).length ? { index } : null;
 }
 
-function useSavePathMappings() {
-  const { settings, updateSettings } = useServerSettings();
-  return (next: PathMapping[]) =>
-    updateSettings({ ...settings, pathMappings: coercePathMappings(next) });
-}
-
 export function PathMappingsTable() {
-  const { settings } = useServerSettings();
-  const save = useSavePathMappings();
+  const { settings, handleSaveSettings, saving } = useServerSettings();
   const route = useSettingsRoute();
   const mappings = readPathMappings(settings);
 
@@ -100,8 +93,12 @@ export function PathMappingsTable() {
                 <TooltipButton
                   label="Delete mapping"
                   className="btn btn-ghost btn-icon btn-sm"
+                  disabled={saving}
                   onClick={() =>
-                    save(mappings.filter((_entry, entryIndex) => entryIndex !== index))
+                    void handleSaveSettings({
+                      ...settings,
+                      pathMappings: mappings.filter((_entry, entryIndex) => entryIndex !== index),
+                    })
                   }
                 >
                   <Trash2 aria-hidden="true" />
@@ -117,7 +114,7 @@ export function PathMappingsTable() {
 
 export function PathMappingDetail({ index }: { index: number | null }) {
   const { settings } = useServerSettings();
-  const save = useSavePathMappings();
+  const form = useSettingsForm();
   const route = useSettingsRoute();
   const mappings = readPathMappings(settings);
   const existing = index === null ? undefined : mappings[index];
@@ -140,18 +137,19 @@ export function PathMappingDetail({ index }: { index: number | null }) {
       setIncomplete(true);
       return;
     }
-    save(
-      index === null
-        ? [...mappings, mapping]
-        : mappings.map((entry, entryIndex) => (entryIndex === index ? mapping : entry)),
-    );
-    route.back();
+    form.save({
+      ...settings,
+      pathMappings:
+        index === null
+          ? [...mappings, mapping]
+          : mappings.map((entry, entryIndex) => (entryIndex === index ? mapping : entry)),
+    });
   };
 
   return (
     <SettingsPage title={index === null ? "Add mapping" : "Edit mapping"} back="Downloads">
       <SettingsGroup>
-        <form onSubmit={submit}>
+        <form onSubmit={submit} inert={form.saving}>
           <SettingsRow label="Applies to" htmlFor="path-mapping-source">
             <Select
               id="path-mapping-source"
@@ -188,7 +186,7 @@ export function PathMappingDetail({ index }: { index: number | null }) {
             />
           </SettingsRow>
           <SettingsActions
-            status={incomplete ? { tone: "error", message: "Enter both paths." } : null}
+            status={incomplete ? { tone: "error", message: "Enter both paths." } : form.error}
           >
             <button type="submit" className="btn btn-primary btn-sm">
               {index === null ? "Add mapping" : "Save"}

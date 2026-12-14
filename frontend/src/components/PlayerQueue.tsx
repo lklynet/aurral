@@ -41,15 +41,9 @@ const LoungeQueuePanelHeader = lazy(() =>
 const LoungeListenerQueueList = lazy(() =>
   import("./LoungeControls").then((module) => ({ default: module.LoungeListenerQueueList })),
 );
-import {
-  PANEL_VIEWS,
-  PlayerRail,
-  usePlayerRail,
-  type PlayerPanelView,
-  type PlayerRailState,
-} from "./PlayerRailShell";
+import { PANEL_VIEWS, type PlayerPanelView, type PlayerRailState } from "./PlayerRailShell";
 
-export { PlayerRail, usePlayerRail, type PlayerPanelView, type PlayerRailState };
+export { type PlayerRailState };
 
 type QueueEntry = AudioQueueValue["upcoming"][number];
 

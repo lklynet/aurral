@@ -33,7 +33,7 @@ export interface FlowDraft {
 
 const NO_TRACKS: FlowMix = { discover: 0, mix: 0, trending: 0, focus: 0, newReleases: 0 };
 
-export const NEW_FLOW_TEMPLATE = {
+const NEW_FLOW_TEMPLATE = {
   name: "Discover",
   size: DEFAULT_FLOW_SIZE,
   mix: DEFAULT_FLOW_MIX,

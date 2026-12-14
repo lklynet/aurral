@@ -36,8 +36,8 @@ export function writeAurralEnv(env: Record<string, string>) {
   );
 }
 
-export const AUTHORITY_CERTIFICATE = "ca.pem";
-export const AUTHORITY_KEY = "ca-key.pem";
+const AUTHORITY_CERTIFICATE = "ca.pem";
+const AUTHORITY_KEY = "ca-key.pem";
 
 export function writeAuthority() {
   if (existsSync(path.join(paths.outside, AUTHORITY_CERTIFICATE))) return;
@@ -47,7 +47,7 @@ export function writeAuthority() {
   writeFileSync(path.join(paths.outside, AUTHORITY_KEY), authority.key);
 }
 
-export const apiUrl = (ports: Ports) => `http://127.0.0.1:${ports.aurralApi}`;
+const apiUrl = (ports: Ports) => `http://127.0.0.1:${ports.aurralApi}`;
 
 async function isLive(ports: Ports) {
   try {

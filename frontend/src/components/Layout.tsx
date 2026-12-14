@@ -25,7 +25,7 @@ import {
   Library,
   ListMusic,
   Activity,
-  Ellipsis,
+  MoreHorizontal,
   Ticket,
   Workflow,
   Settings,
@@ -243,7 +243,7 @@ type MobileNavItem = {
 };
 
 function useMobileNavigation(sectionRoot: ReturnType<typeof useSectionNav>) {
-  const { hasPermission, bootstrap } = useAuth();
+  const { hasPermission } = useAuth();
   const { pathname } = useLocation();
   const canUsePlaylists = hasPermission("accessPlaylists");
   const mobilePrimaryItems: MobileNavItem[] = [
@@ -256,9 +256,7 @@ function useMobileNavigation(sectionRoot: ReturnType<typeof useSectionNav>) {
   ];
   const mobileOverflowItems: MobileNavItem[] = [
     ...(canUsePlaylists ? [{ path: "/flows", label: "Flows", icon: Workflow }] : []),
-    ...(bootstrap?.ticketmasterConfigured
-      ? [{ path: "/shows/all", label: "Shows", icon: Ticket }]
-      : []),
+    { path: "/shows/all", label: "Shows", icon: Ticket },
   ];
   const isMobileRoot =
     Boolean(sectionRoot) || mobilePrimaryItems.some((item) => item.path === pathname);
@@ -406,7 +404,7 @@ function LayoutMobileNav({
           aria-expanded={isMobileMenuOpen}
           aria-controls="mobile-navigation-menu"
         >
-          <Ellipsis aria-hidden="true" />
+          <MoreHorizontal aria-hidden="true" />
           <span>More</span>
         </button>
       </div>

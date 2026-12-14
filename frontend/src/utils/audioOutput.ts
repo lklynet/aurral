@@ -33,7 +33,7 @@ const DEFAULT_PREFIX_PATTERN = /^default\s*[-–—:]\s*/i;
 const DEFAULT_PAREN_PATTERN = /^default\s*\((.+)\)$/i;
 const USB_ID_SUFFIX_PATTERN = /\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*$/i;
 
-export function cleanOutputLabel(label: string): string {
+function cleanOutputLabel(label: string): string {
   const trimmed = label.trim();
   const cleaned = trimmed.replace(USB_ID_SUFFIX_PATTERN, "").trim();
   return cleaned || trimmed;

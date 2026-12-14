@@ -74,7 +74,7 @@ function albumContext(album: LibraryAlbum, library: Library) {
   };
 }
 
-export async function playlistContext(user: RequestUser, playlistId: string) {
+async function playlistContext(user: RequestUser, playlistId: string) {
   const flow = flowPlaylistConfig.getFlowForUser(user, playlistId);
   const playlist = flow ?? flowPlaylistConfig.getStaticPlaylistForUser(user, playlistId);
   if (!playlist) throw new PluginTargetMissing("Playlist not found");

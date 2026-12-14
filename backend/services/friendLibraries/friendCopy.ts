@@ -1,28 +1,10 @@
-import fs from "node:fs/promises";
-import { createWriteStream } from "node:fs";
-import path from "node:path";
-import { Readable, Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
-import { resolveAurralDataDir } from "../../config/data-dir.ts";
 import { db } from "../../config/db-sqlite.ts";
-import { UnsupportedTagFormatError } from "../audioTags.ts";
 import { recordTrackJobQueued } from "../aurralHistoryService.ts";
-import { resolveDownloadRoot } from "../downloadPaths.ts";
-import {
-  isPipelinePayloadActive,
-  withPipelineCommitLock,
-} from "../downloadJobs/downloadCancellation.ts";
+import { isPipelinePayloadActive } from "../downloadJobs/downloadCancellation.ts";
 import { downloadTracker } from "../downloadJobs/downloadTracker.ts";
 import { downloadWorker } from "../downloadJobs/downloadWorker.ts";
 import type { PipelinePayload } from "../downloadPipeline.ts";
-import {
-  buildTrackFileName,
-  commitDownloadedFile,
-  joinUnderRoot,
-  writeAudioMetadata,
-} from "../downloadUtils.ts";
-import { parseFile } from "../musicMetadata.ts";
-import { finalizePipelineJobSuccess } from "../pipelineHelpers.ts";
+import { REMOTE_AUDIO_FORMATS, stageAndCommitRemoteAudio } from "../shareLinks/download.ts";
 import {
   deleteFriendLibraryDownload,
   getConnectedFriendLibrary,
@@ -31,24 +13,6 @@ import {
   saveFriendLibraryDownload,
 } from "./friendLibraryStore.ts";
 import { fetchPeer, FriendLibraryError } from "./peerClient.ts";
-
-const FORMATS = new Set([
-  "flac",
-  "mp3",
-  "mp4",
-  "m4a",
-  "ogg",
-  "oga",
-  "opus",
-  "wav",
-  "aac",
-  "aiff",
-  "aif",
-  "wma",
-  "webm",
-  "ape",
-  "wv",
-]);
 
 type FriendTrackCandidate = {
   trackId: number;
@@ -195,64 +159,9 @@ const formatFromContentType = (contentType: string | null) => {
   return Object.hasOwn(MIME_TO_AUDIO_FORMAT, mime) ? (MIME_TO_AUDIO_FORMAT[mime] ?? "") : "";
 };
 
-async function streamFriendAudioToStaging(
-  response: Response,
-  stagingPath: string,
-  payload: PipelinePayload,
-) {
-  if (!response.body) {
-    throw new Error("The file copy from your friend was incomplete. Try again.");
-  }
-  let bytes = 0;
-  const expectedLength = Number(response.headers.get("content-length") ?? "");
-  const limit = new Transform({
-    transform(chunk: Buffer, _encoding, done) {
-      bytes += chunk.length;
-      if (!isPipelinePayloadActive(payload)) {
-        return done(new Error("The friend copy was cancelled."));
-      }
-      if (bytes > 2 * 1024 ** 3) {
-        return done(new Error("The friend's file exceeds the 2 GB import limit."));
-      }
-      done(null, chunk);
-    },
-  });
-  await pipeline(Readable.from(response.body), limit, createWriteStream(stagingPath));
-  if (
-    !bytes ||
-    (Number.isFinite(expectedLength) && expectedLength > 0 && bytes !== expectedLength)
-  ) {
-    throw new Error("The file copy from your friend was incomplete. Try again.");
-  }
-}
-
-async function commitFriendAudioFile(
-  payload: PipelinePayload,
-  job: NonNullable<ReturnType<typeof downloadTracker.getJob>>,
-  stagingPath: string,
-  format: string,
-  albumArtist: string | undefined,
-) {
-  const result = await withPipelineCommitLock(payload, async () => {
-    try {
-      await writeAudioMetadata(stagingPath, { ...job, albumArtist });
-    } catch (error) {
-      if (!(error instanceof UnsupportedTagFormatError)) throw error;
-    }
-    const finalDirectory = joinUnderRoot(resolveDownloadRoot(), payload.destination || "");
-    const finalPath = await commitDownloadedFile(
-      stagingPath,
-      path.join(finalDirectory, buildTrackFileName(job, `.${format}`)),
-    );
-    deleteFriendLibraryDownload(job.id);
-    return finalizePipelineJobSuccess({ downloadTracker, job, committedFinalPath: finalPath });
-  });
-  return result.cancelled ? null : result.result;
-}
-
 function resolveFriendAudioFormat(transferFormat: string | null, contentType: string | null) {
   const format = (transferFormat || "").toLowerCase() || formatFromContentType(contentType);
-  if (!FORMATS.has(format)) {
+  if (!REMOTE_AUDIO_FORMATS.has(format)) {
     throw new Error("The friend's track has an unsupported audio format.");
   }
   return format;
@@ -289,24 +198,21 @@ export async function processFriendLibraryDownload(payload: PipelinePayload) {
   downloadTracker.setDownloading(job.id);
   const response = await fetchFriendTrackStream(transfer, connected.handle);
   const format = resolveFriendAudioFormat(transfer.format, response.headers.get("content-type"));
-
-  const directory = path.join(resolveAurralDataDir(), "friend-downloads", job.id);
-  const stagingPath = path.join(directory, `track.${format}`);
-  try {
-    await fs.mkdir(directory, { recursive: true });
-    await streamFriendAudioToStaging(response, stagingPath, payload);
-    const metadata = await parseFile(stagingPath);
-    if (!metadata.format.codec || !metadata.format.duration) {
-      throw new Error("The copied file is not a readable audio file.");
-    }
-    return await commitFriendAudioFile(
-      payload,
-      job,
-      stagingPath,
-      format,
-      metadata.common.albumArtist || undefined,
-    );
-  } finally {
-    await fs.rm(directory, { recursive: true, force: true });
-  }
+  const headerLength = Number(response.headers.get("content-length") ?? "");
+  return stageAndCommitRemoteAudio({
+    payload,
+    job,
+    response,
+    format,
+    stagingSubdir: "friend-downloads",
+    expectedBytes: Number.isFinite(headerLength) && headerLength > 0 ? headerLength : null,
+    includeAlbumArtist: true,
+    beforeFinalize: () => deleteFriendLibraryDownload(job.id),
+    messages: {
+      cancelled: "The friend copy was cancelled.",
+      tooLarge: "The friend's file exceeds the 2 GB import limit.",
+      incomplete: "The file copy from your friend was incomplete. Try again.",
+      unreadable: "The copied file is not a readable audio file.",
+    },
+  });
 }

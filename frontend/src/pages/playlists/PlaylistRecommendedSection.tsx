@@ -8,7 +8,8 @@ import { SkeletonStatus, SkeletonTrackList } from "../../components/Skeletons";
 import { TrackList } from "../../components/TrackList";
 import { songLinks, useSongMenu, useSongSelectionMenu } from "../../components/TrackActions";
 import { formatDuration } from "../library/libraryShared";
-import { useAudioQueue } from "../../contexts/audioQueueContext";
+import { useTrackPlayback } from "../../hooks/useTrackPlayback";
+import { playlistQueue } from "../../utils/trackAvailability";
 import { useToast } from "../../contexts/ToastContext";
 import { staticPlaylistsClient } from "../../utils/api/clients/staticPlaylists.ts";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
@@ -92,7 +93,6 @@ export function PlaylistRecommendedSection({
   const songMenu = useSongMenu([playlist.id]);
   const selectSongs = useSongSelectionMenu([playlist.id]);
   const { showSuccess, showError } = useToast();
-  const { currentTrack, isPlaying, playTrack, togglePlayPause } = useAudioQueue();
 
   const query = useQuery({
     queryKey: ["playlist-recommendations", playlist.id, refreshCount],
@@ -145,19 +145,8 @@ export function PlaylistRecommendedSection({
     [playlist.recordHistory],
   );
 
-  const handlePlay = useCallback(
-    (track: PreviewTrack) => {
-      if (!track.streamUrl) return;
-      if (currentTrack?.id === track.id) {
-        togglePlayPause();
-        return;
-      }
-      const playableQueue = visibleTracks
-        .filter((entry) => Boolean(entry.streamUrl))
-        .map(toQueueInput);
-      playTrack(toQueueInput(track), { queue: playableQueue, source: playbackSource });
-    },
-    [currentTrack?.id, playTrack, playbackSource, toQueueInput, togglePlayPause, visibleTracks],
+  const { playback } = useTrackPlayback(playbackSource, () =>
+    playlistQueue(visibleTracks).map(toQueueInput),
   );
 
   const handleRefresh = useCallback(() => {
@@ -216,7 +205,7 @@ export function PlaylistRecommendedSection({
   if (status === "success" && visibleTracks.length === 0) return null;
 
   const rows = visibleTracks.map((track, index) => {
-    const active = currentTrack?.id === track.id;
+    const queueTrack = track.streamUrl ? toQueueInput(track) : null;
     const adding = addingKey === trackKeyOf(track);
     return {
       key: track.id,
@@ -226,10 +215,8 @@ export function PlaylistRecommendedSection({
       cover: { src: track.artworkUrl, label: track.albumName || track.trackName },
       previewOnly: track.isPreview,
       libraryTrackId: track.libraryTrackId,
-      active,
-      playing: active && isPlaying,
+      ...playback(queueTrack),
       time: formatDuration(track.durationMs),
-      onPlay: track.streamUrl ? () => handlePlay(track) : null,
       trailing: (
         <button
           type="button"
@@ -241,7 +228,7 @@ export function PlaylistRecommendedSection({
           {adding ? <DotLoader size="sm" label={null} /> : "Add"}
         </button>
       ),
-      menu: songMenu(track, track.streamUrl ? toQueueInput(track) : null, playbackSource),
+      ...songMenu(track, queueTrack, playbackSource),
     };
   });
 

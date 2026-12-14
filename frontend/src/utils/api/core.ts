@@ -19,14 +19,14 @@ const getDefaultApiBaseUrl = () => {
 export const API_BASE_URL = import.meta.env.VITE_API_URL || getDefaultApiBaseUrl();
 const REQUEST_TIMEOUT_MS = 30000;
 
-export interface ApiErrorBody {
+interface ApiErrorBody {
   message?: string;
   error?: string | Record<string, unknown>;
   code?: string;
   methods?: unknown;
 }
 
-export interface ApiErrorResponse {
+interface ApiErrorResponse {
   status: number;
   statusText: string;
   headers: Headers;
@@ -318,5 +318,14 @@ export const buildAuthenticatedApiUrl = (path: string, params: Record<string, un
 
 export const resolveAuthenticatedApiAssetUrl = (value: string | null | undefined) => {
   const url = String(value || "");
-  return url.startsWith("/api/") ? buildAuthenticatedApiUrl(url.replace(/^\/api/, "")) : url;
+  if (!url.startsWith("/api/")) return url;
+  const path = url.slice(4);
+  const start = path.indexOf("?");
+  if (start < 0) return buildAuthenticatedApiUrl(path);
+  const query = path
+    .slice(start + 1)
+    .split("&")
+    .filter((part) => !part.startsWith("token="))
+    .join("&");
+  return buildAuthenticatedApiUrl(path.slice(0, start) + (query ? `?${query}` : ""));
 };

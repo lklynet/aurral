@@ -77,7 +77,7 @@ interface SearchArtist {
   foreignArtistId?: string | null;
 }
 
-export function isAlbumCompilation(album: SearchAlbum | null | undefined) {
+function isAlbumCompilation(album: SearchAlbum | null | undefined) {
   return (
     album?.primaryType === "Compilation" || (album?.secondaryTypes || []).includes("Compilation")
   );

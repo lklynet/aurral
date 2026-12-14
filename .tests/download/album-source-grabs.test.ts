@@ -13,16 +13,13 @@ import {
 } from "./fixtures.ts";
 import { test, afterAll, afterEach, vi, type TestContext } from "vite-plus/test";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { basename, dirname, join } from "node:path";
 import { cp, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { parseFile } from "music-metadata";
 import { setupIsolatedBackend, cleanupIsolatedState } from "../helpers/backendTestHarness.ts";
+import { writeAudioFixture } from "../helpers/flacFixture.ts";
 import { brainzmashGroup, serveGroups } from "../helpers/releaseFixture.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
-
-const execFileAsync = promisify(execFile);
 
 type SourcePayload = import("../../backend/services/download/sourcePipeline.ts").SourcePayload;
 const [
@@ -159,27 +156,12 @@ async function writeTracks(
   await mkdir(folder, { recursive: true });
   const files: string[] = [];
   for (const [index, title] of titles.entries()) {
-    const filePath = join(folder, `${String(numbers[index]).padStart(2, "0")} ${title}.flac`);
-    await execFileAsync("ffmpeg", [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-y",
-      "-f",
-      "lavfi",
-      "-i",
-      "sine=f=440:r=44100",
-      "-t",
-      "1",
-      "-c:a",
-      "flac",
-      "-metadata",
-      `title=${title}`,
-      "-metadata",
-      "artist=The Band",
-      filePath,
-    ]);
-    files.push(filePath);
+    files.push(
+      await writeAudioFixture(
+        join(folder, `${String(numbers[index]).padStart(2, "0")} ${title}.flac`),
+        { tags: { title, artist: "The Band" }, overwrite: true },
+      ),
+    );
   }
   return files;
 }
@@ -468,44 +450,14 @@ async function makeUpgrades(
   await mkdir(folder, { recursive: true });
   await mkdir(originals, { recursive: true });
   for (const [index, title] of files.entries()) {
-    await execFileAsync("ffmpeg", [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-f",
-      "lavfi",
-      "-i",
-      "sine=f=440:r=44100",
-      "-t",
-      "1",
-      "-c:a",
-      "flac",
-      "-metadata",
-      `title=${title}`,
-      "-metadata",
-      "artist=The Band",
-      join(folder, `0${index + 1} ${title}.flac`),
-    ]);
+    await writeAudioFixture(join(folder, `0${index + 1} ${title}.flac`), {
+      tags: { title, artist: "The Band" },
+    });
   }
   const upgradeIds: (string | null)[] = [];
   for (const [index, title] of titles.entries()) {
     const original = join(originals, `${index} ${title}.mp3`);
-    await execFileAsync("ffmpeg", [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-f",
-      "lavfi",
-      "-i",
-      "anullsrc",
-      "-t",
-      "1",
-      "-c:a",
-      "libmp3lame",
-      "-b:a",
-      "128k",
-      original,
-    ]);
+    await writeAudioFixture(original, { codec: "mp3" });
     const sourceId = createTrackedJob(
       downloadTracker,
       { artistName: "The Band", albumName: group, trackName: title, durationMs: 1000 },
@@ -774,42 +726,15 @@ async function pinnedUpgrade(
       nzbget: { enabled: true, url: "http://127.0.0.1:9" },
     },
   });
-  const mp3 = ["-c:a", "libmp3lame", "-b:a", "128k"];
   const original = join(resolveDownloadRoot(), "The Band", group, "02 - Second.mp3");
-  await mkdir(dirname(original), { recursive: true });
-  await execFileAsync("ffmpeg", [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "anullsrc",
-    "-t",
-    "1",
-    ...mp3,
-    original,
-  ]);
+  await writeAudioFixture(original, { codec: "mp3" });
   const folder = join(state.baseDir, `${group}-release`);
-  await mkdir(folder, { recursive: true });
   for (const [index, title] of titles.entries()) {
-    await execFileAsync("ffmpeg", [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-f",
-      "lavfi",
-      "-i",
-      "sine=f=440:r=44100",
-      "-t",
-      "1",
-      ...(releaseCodec === "flac" ? ["-c:a", "flac"] : mp3),
-      "-metadata",
-      `title=${title}`,
-      "-metadata",
-      "artist=The Band",
-      join(folder, `0${index + 1} ${title}.${releaseCodec}`),
-    ]);
+    await writeAudioFixture(join(folder, `0${index + 1} ${title}.${releaseCodec}`), {
+      codec: releaseCodec === "flac" ? "flac" : "mp3",
+      input: "sine=f=440:r=44100",
+      tags: { title, artist: "The Band" },
+    });
   }
   const album = {
     artistName: "The Band",
@@ -987,44 +912,19 @@ async function releaseUpgrades(
   };
   const sourceIds: (string | null)[] = [];
   for (const [index, title] of titles.entries()) {
-    await execFileAsync("ffmpeg", [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-f",
-      "lavfi",
-      "-i",
-      "sine=f=440:r=44100",
-      "-t",
-      "1",
-      "-c:a",
-      "flac",
-      "-metadata",
-      `title=${title}`,
-      "-metadata",
-      "artist=The Band",
-      join(folder, `0${index + 1} ${title}.flac`),
-    ]);
+    await writeAudioFixture(join(folder, `0${index + 1} ${title}.flac`), {
+      tags: { title, artist: "The Band" },
+    });
     const original = join(
       resolveDownloadRoot(),
       "The Band",
       group,
       `0${index + 1} - ${title}.${losslessOriginal ? "flac" : "mp3"}`,
     );
-    await mkdir(dirname(original), { recursive: true });
-    await execFileAsync("ffmpeg", [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-f",
-      "lavfi",
-      "-i",
-      "anullsrc",
-      "-t",
-      "1",
-      ...(losslessOriginal ? ["-c:a", "flac"] : ["-c:a", "libmp3lame", "-b:a", "128k"]),
-      original,
-    ]);
+    await writeAudioFixture(original, {
+      codec: losslessOriginal ? "flac" : "mp3",
+      input: "anullsrc",
+    });
     const id = createTrackedJob(
       downloadTracker,
       {
@@ -1406,23 +1306,7 @@ async function gateUpgradeSearches(t: import("vite-plus/test").TestContext, grou
   return {
     addSource: async (group: string) => {
       const original = join(resolveDownloadRoot(), "The Band", group, "01 - Only.mp3");
-      await mkdir(dirname(original), { recursive: true });
-      await execFileAsync("ffmpeg", [
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-f",
-        "lavfi",
-        "-i",
-        "anullsrc",
-        "-t",
-        "1",
-        "-c:a",
-        "libmp3lame",
-        "-b:a",
-        "128k",
-        original,
-      ]);
+      await writeAudioFixture(original, { codec: "mp3" });
       const id = createTrackedJob(
         downloadTracker,
         {
@@ -1515,23 +1399,7 @@ test("an upgrade the worker cannot start is removed and keeps its file", async (
   const sourceIds: (string | null)[] = [];
   for (const group of groups) {
     const original = join(resolveDownloadRoot(), "The Band", group, "01 - Only.mp3");
-    await mkdir(dirname(original), { recursive: true });
-    await execFileAsync("ffmpeg", [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-f",
-      "lavfi",
-      "-i",
-      "anullsrc",
-      "-t",
-      "1",
-      "-c:a",
-      "libmp3lame",
-      "-b:a",
-      "128k",
-      original,
-    ]);
+    await writeAudioFixture(original, { codec: "mp3" });
     const id = createTrackedJob(
       downloadTracker,
       {
@@ -1597,23 +1465,7 @@ test("a track removed while its upgrade's release details are read gets no upgra
     },
   });
   const original = join(resolveDownloadRoot(), "The Band", "removed-upgrade", "01 - First.mp3");
-  await mkdir(dirname(original), { recursive: true });
-  await execFileAsync("ffmpeg", [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "anullsrc",
-    "-t",
-    "1",
-    "-c:a",
-    "libmp3lame",
-    "-b:a",
-    "128k",
-    original,
-  ]);
+  await writeAudioFixture(original, { codec: "mp3" });
   const id = createTrackedJob(
     downloadTracker,
     {
@@ -1660,23 +1512,7 @@ test("an album grab that takes an upgrade while its release details are read kee
     },
   });
   const original = join(resolveDownloadRoot(), "The Band", "claimed-upgrade", "01 - First.mp3");
-  await mkdir(dirname(original), { recursive: true });
-  await execFileAsync("ffmpeg", [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "anullsrc",
-    "-t",
-    "1",
-    "-c:a",
-    "libmp3lame",
-    "-b:a",
-    "128k",
-    original,
-  ]);
+  await writeAudioFixture(original, { codec: "mp3" });
   const id = createTrackedJob(
     downloadTracker,
     {
@@ -1740,23 +1576,7 @@ test("a track unmonitored while its upgrade's release details are read gets no u
     },
   });
   useSlskd();
-  await mkdir(dirname(original), { recursive: true });
-  await execFileAsync("ffmpeg", [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "anullsrc",
-    "-t",
-    "1",
-    "-c:a",
-    "libmp3lame",
-    "-b:a",
-    "128k",
-    original,
-  ]);
+  await writeAudioFixture(original, { codec: "mp3" });
   const id = createTrackedJob(
     downloadTracker,
     {
@@ -1787,23 +1607,7 @@ test("an upgrade still waiting for the worker when every download source is turn
   await serveGroups(t, []);
   useSlskd();
   const original = join(resolveDownloadRoot(), "The Band", "sources-off-upgrade", "01 - First.mp3");
-  await mkdir(dirname(original), { recursive: true });
-  await execFileAsync("ffmpeg", [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "anullsrc",
-    "-t",
-    "1",
-    "-c:a",
-    "libmp3lame",
-    "-b:a",
-    "128k",
-    original,
-  ]);
+  await writeAudioFixture(original, { codec: "mp3" });
   const id = createTrackedJob(
     downloadTracker,
     {
@@ -1851,23 +1655,7 @@ test("a static playlist track whose downloads were cancelled gets no upgrade", a
   useSlskd();
   const playlist = flowPlaylistConfig.createStaticPlaylist({ name: "Cancelled mix" });
   const original = join(resolveDownloadRoot(), "The Band", "cancelled-upgrade", "01 - First.mp3");
-  await mkdir(dirname(original), { recursive: true });
-  await execFileAsync("ffmpeg", [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "anullsrc",
-    "-t",
-    "1",
-    "-c:a",
-    "libmp3lame",
-    "-b:a",
-    "128k",
-    original,
-  ]);
+  await writeAudioFixture(original, { codec: "mp3" });
   const id = createTrackedJob(
     downloadTracker,
     {
@@ -1896,24 +1684,9 @@ test("a static playlist track whose downloads were cancelled gets no upgrade", a
 test("a Usenet download of a second-disc track takes the disc in its name", async () => {
   const folder = join(state.baseDir, "usenet-disc-two");
   await mkdir(folder, { recursive: true });
-  await execFileAsync("ffmpeg", [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "sine=f=440:r=44100",
-    "-t",
-    "1",
-    "-c:a",
-    "flac",
-    "-metadata",
-    "title=Bomb",
-    "-metadata",
-    "artist=The Band",
-    join(folder, "Bomb.flac"),
-  ]);
+  await writeAudioFixture(join(folder, "Bomb.flac"), {
+    tags: { title: "Bomb", artist: "The Band" },
+  });
   const jobId = createTrackedJob(
     downloadTracker,
     {
@@ -1993,29 +1766,14 @@ test("a Usenet download of a whole two-disc album takes the copy of a repeated t
   ]);
   const folder = join(state.baseDir, group);
   for (const [disc, position, title] of tracklist) {
-    await mkdir(join(folder, `CD${disc}`), { recursive: true });
-    await execFileAsync("ffmpeg", [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-f",
-      "lavfi",
-      "-i",
-      "sine=f=440:r=44100",
-      "-t",
-      "1",
-      "-c:a",
-      "flac",
-      "-metadata",
-      `title=${title}`,
-      "-metadata",
-      "artist=The Band",
-      "-metadata",
-      `track=${position}`,
-      "-metadata",
-      `comment=CD${disc}`,
-      join(folder, `CD${disc}`, `0${position} ${title}.flac`),
-    ]);
+    await writeAudioFixture(join(folder, `CD${disc}`, `0${position} ${title}.flac`), {
+      tags: {
+        title: String(title),
+        artist: "The Band",
+        track: Number(position),
+        comment: `CD${disc}`,
+      },
+    });
   }
   const jobId = createTrackedJob(
     downloadTracker,
@@ -2085,28 +1843,11 @@ test("a Usenet download of a pinned track is not imported when its only copy run
   ]);
   const folder = join(state.baseDir, group);
   await mkdir(folder, { recursive: true });
-  await execFileAsync("ffmpeg", [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "anullsrc=r=44100:cl=stereo",
-    "-t",
-    "7",
-    "-c:a",
-    "flac",
-    "-metadata",
-    "title=Beta",
-    "-metadata",
-    "artist=The Band",
-    "-metadata",
-    "album=Long Album",
-    "-metadata",
-    "track=2",
-    join(folder, "02 Beta.flac"),
-  ]);
+  await writeAudioFixture(join(folder, "02 Beta.flac"), {
+    input: "anullsrc=r=44100:cl=stereo",
+    seconds: 7,
+    tags: { title: "Beta", artist: "The Band", album: "Long Album", track: 2 },
+  });
   const jobId = createTrackedJob(
     downloadTracker,
     {
@@ -2291,24 +2032,7 @@ test("a Soulseek album removes the downloaded files it did not import", async (t
   const album = await makeAlbum(t, "soulseek-unused");
   await rm(requireFixture(album.files[1]));
   const unused = join(album.folder, "02 Somebody Else.flac");
-  await execFileAsync("ffmpeg", [
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "sine=f=440:r=44100",
-    "-t",
-    "1",
-    "-c:a",
-    "flac",
-    "-metadata",
-    "title=Somebody Else",
-    "-metadata",
-    "artist=The Band",
-    unused,
-  ]);
+  await writeAudioFixture(unused, { tags: { title: "Somebody Else", artist: "The Band" } });
   useSlskd();
   const client = getDownloadClient("slskd");
   vi.spyOn(client, "getDownloadDirectory").mockImplementation(async () => state.baseDir);

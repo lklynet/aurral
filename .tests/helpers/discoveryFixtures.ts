@@ -1,4 +1,4 @@
-export function makeDiscoveryArtist(
+function makeDiscoveryArtist(
   index: number,
   score: number,
   prefix: string = "artist",

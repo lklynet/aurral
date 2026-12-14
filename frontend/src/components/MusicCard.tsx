@@ -1,15 +1,25 @@
 import "./MusicCard.css";
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps, FocusEvent, PointerEvent, ReactNode } from "react";
 import { useTouchControls } from "../hooks/useMediaQuery";
 import type { FavoriteControl } from "./FavoriteButton";
 import { MusicItemMenu, type MusicMenu } from "./MusicItemMenu";
-import { artworkHoverTint } from "../utils/artworkHoverTint";
 import { CatalogPlaybackButton } from "./CatalogPlaybackButton";
 import { playbackAction, type PlaybackControl } from "./playbackAction";
 import { OptionalLink } from "./RouteLink";
 import Tooltip from "./Tooltip";
 
 export type MusicLink = ComponentProps<typeof OptionalLink>["link"];
+
+const triggerTint = (card: HTMLElement) => {
+  void import("../utils/imageColors.ts").then(({ tintCardElement }) => tintCardElement(card));
+};
+
+const artworkHoverTint = {
+  onPointerEnter: (event: PointerEvent<HTMLElement>) => {
+    if (event.pointerType !== "touch") triggerTint(event.currentTarget);
+  },
+  onFocus: (event: FocusEvent<HTMLElement>) => triggerTint(event.currentTarget),
+};
 
 function CardTitle({
   name,
@@ -60,6 +70,7 @@ type MusicCardProps = {
   favorite?: FavoriteControl | null;
   menu?: MusicMenu;
   detail?: ReactNode;
+  trailing?: ReactNode;
   status?: ReactNode;
   badge?: ReactNode;
   row?: boolean;
@@ -95,6 +106,7 @@ export function MusicCard(props: MusicCardProps) {
         </div>
         {detail && <div className="music-card__detail">{detail}</div>}
       </div>
+      {props.trailing && <span className="music-card__trailing">{props.trailing}</span>}
       <CatalogPlaybackButton
         name={name}
         className={featured ? "native-library-page-play" : "music-card__listen"}

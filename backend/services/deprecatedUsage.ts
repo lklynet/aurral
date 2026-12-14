@@ -8,7 +8,7 @@ const DEPRECATIONS = {
   "lastfm-env":
     "LASTFM_API_KEY or LASTFM_API_SECRET is set. Aurral no longer uses Last.fm. Remove both.",
   "integration-env":
-    "TICKETMASTER_API_KEY is set. Save the key in Settings → Discovery, then remove the variable. A future release stops reading it.",
+    "TICKETMASTER_API_KEY is set. Aurral no longer needs a Ticketmaster key. Remove the variable.",
   "tuning-env": "CONTACT_EMAIL is set. A future release stops reading it. Remove it.",
 };
 

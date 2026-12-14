@@ -1224,32 +1224,35 @@ test("a bonus-track note on the requested title does not make the album copy ano
   assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, outcome.reason ?? "");
 });
 
+const stubRelease = (
+  tracks: { title: string; recordingMbid: string; trackNumber?: number }[],
+  { title = "Album", artist = "The Band" } = {},
+) => ({
+  releaseMbid: "release",
+  releaseGroupMbid: null,
+  title,
+  artistNames: [artist],
+  compilation: false,
+  secondaryTypes: [],
+  tracks: tracks.map((track, index) => ({
+    title: track.title,
+    artists: [artist],
+    artistAliases: [],
+    durationMs: 200000,
+    trackNumber: track.trackNumber ?? index + 1,
+    discNumber: 1,
+    recordingMbid: track.recordingMbid,
+    recordingMbidAliases: [],
+    pressingDurationsMs: [],
+  })),
+});
+
 test("a file whose ISRC names the requested recording verifies despite a different title", async () => {
   const recording = "11111111-1111-4111-8111-111111111111";
   vi.mocked(lookupIds).mockResolvedValue(
     new Map([["isrc:XXABC2600001", { trackMbid: recording, albumMbid: null, artistMbid: null }]]),
   );
-  const release = {
-    releaseMbid: "release",
-    releaseGroupMbid: null,
-    title: "Album",
-    artistNames: ["The Band"],
-    compilation: false,
-    secondaryTypes: [],
-    tracks: [
-      {
-        title: "First Song",
-        artists: ["The Band"],
-        artistAliases: [],
-        durationMs: 200000,
-        trackNumber: 1,
-        discNumber: 1,
-        recordingMbid: recording,
-        recordingMbidAliases: [],
-        pressingDurationsMs: [],
-      },
-    ],
-  };
+  const release = stubRelease([{ title: "First Song", recordingMbid: recording }]);
   const request = {
     artistName: "The Band",
     trackName: "First Song",
@@ -1302,27 +1305,7 @@ test("an ISRC settles a non-Latin title contradiction on the requested recording
   vi.mocked(lookupIds).mockResolvedValue(
     new Map([["isrc:XXABC2600002", { trackMbid: recording, albumMbid: null, artistMbid: null }]]),
   );
-  const release = {
-    releaseMbid: "release",
-    releaseGroupMbid: null,
-    title: "Album",
-    artistNames: ["The Band"],
-    compilation: false,
-    secondaryTypes: [],
-    tracks: [
-      {
-        title: "テスト曲その一",
-        artists: ["The Band"],
-        artistAliases: [],
-        durationMs: 200000,
-        trackNumber: 1,
-        discNumber: 1,
-        recordingMbid: recording,
-        recordingMbidAliases: [],
-        pressingDurationsMs: [],
-      },
-    ],
-  };
+  const release = stubRelease([{ title: "テスト曲その一", recordingMbid: recording }]);
   const request = {
     artistName: "The Band",
     trackName: "テスト曲その一",
@@ -1391,27 +1374,7 @@ test("an ISRC settles a non-Latin title contradiction on the requested recording
 
 test("an unambiguous ISRC uses the full duration window, and an unresolved ISRC does not", async () => {
   const recording = "33333333-3333-4333-8333-333333333333";
-  const release = {
-    releaseMbid: "release",
-    releaseGroupMbid: null,
-    title: "Album",
-    artistNames: ["The Band"],
-    compilation: false,
-    secondaryTypes: [],
-    tracks: [
-      {
-        title: "First Song",
-        artists: ["The Band"],
-        artistAliases: [],
-        durationMs: 200000,
-        trackNumber: 1,
-        discNumber: 1,
-        recordingMbid: recording,
-        recordingMbidAliases: [],
-        pressingDurationsMs: [],
-      },
-    ],
-  };
+  const release = stubRelease([{ title: "First Song", recordingMbid: recording }]);
   const validate = (durationSec: number, isrcRecordingMbid: string | null = recording) =>
     validateDownloadedTrackFile({
       request: {
@@ -1500,27 +1463,10 @@ test("an ISRC matches a request whose recording ID is uppercase", async () => {
 
 test("a release that does not place the request keeps the exact-identity duration window", async () => {
   const other = "44444444-4444-4444-8444-444444444444";
-  const release = {
-    releaseMbid: "release",
-    releaseGroupMbid: null,
+  const release = stubRelease([{ title: "Other Song", recordingMbid: other }], {
     title: "Random Access Memories",
-    artistNames: ["Daft Punk"],
-    compilation: false,
-    secondaryTypes: [],
-    tracks: [
-      {
-        title: "Other Song",
-        artists: ["Daft Punk"],
-        artistAliases: [],
-        durationMs: 200000,
-        trackNumber: 1,
-        discNumber: 1,
-        recordingMbid: other,
-        recordingMbidAliases: [],
-        pressingDurationsMs: [],
-      },
-    ],
-  };
+    artist: "Daft Punk",
+  });
   const filePath = "/staging/Get Lucky.flac";
   const selection = await selectVerifiedDownloadedFile({
     request: { ...GET_LUCKY },
@@ -1542,38 +1488,10 @@ test("a release that does not place the request keeps the exact-identity duratio
 // that carries the first track's recording ISRC. Its folder holds one file per track.
 const ISRC_FIRST = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const ISRC_SECOND = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-const twoTrackRelease = {
-  releaseMbid: "release",
-  releaseGroupMbid: null,
-  title: "Album",
-  artistNames: ["The Band"],
-  compilation: false,
-  secondaryTypes: [],
-  tracks: [
-    {
-      title: "First Song",
-      artists: ["The Band"],
-      artistAliases: [],
-      durationMs: 200000,
-      trackNumber: 1,
-      discNumber: 1,
-      recordingMbid: ISRC_FIRST,
-      recordingMbidAliases: [],
-      pressingDurationsMs: [],
-    },
-    {
-      title: "Second Song",
-      artists: ["The Band"],
-      artistAliases: [],
-      durationMs: 200000,
-      trackNumber: 2,
-      discNumber: 1,
-      recordingMbid: ISRC_SECOND,
-      recordingMbidAliases: [],
-      pressingDurationsMs: [],
-    },
-  ],
-};
+const twoTrackRelease = stubRelease([
+  { title: "First Song", recordingMbid: ISRC_FIRST },
+  { title: "Second Song", recordingMbid: ISRC_SECOND },
+]);
 
 async function verifyMisplacedFirstSong({
   fileIsrc,

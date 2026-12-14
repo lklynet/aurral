@@ -131,7 +131,7 @@ try {
         const source = rawSource === "local" || rawSource.startsWith("friend:") ? rawSource : "";
         boot.libraryHomeSource = source;
         boot.libraryHome = fetchBootJson(
-          apiBase + "/library/home?source=" + encodeURIComponent(source || "all"),
+          apiBase + "/library/home?compact=true&source=" + encodeURIComponent(source || "all"),
           () => boot.libraryHomeInvalidated,
           (abort) => {
             boot.abortLibraryHome = abort;

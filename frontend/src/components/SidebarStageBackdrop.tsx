@@ -3,7 +3,6 @@ import {
   getSidebarStageBackdropEnabled,
   resolveSidebarStageBackdropVariant,
   setSidebarStageBackdropEnabled,
-  SIDEBAR_STAGE_BACKDROP_EVENT,
 } from "../utils/sidebarStageBackdrop.ts";
 
 const STAGE_BACKDROP_VIEW_BOX = "0 0 8192 96";
@@ -12,7 +11,6 @@ export {
   getSidebarStageBackdropEnabled,
   resolveSidebarStageBackdropVariant,
   setSidebarStageBackdropEnabled,
-  SIDEBAR_STAGE_BACKDROP_EVENT,
 };
 
 const NIGHTLY_STARS = [

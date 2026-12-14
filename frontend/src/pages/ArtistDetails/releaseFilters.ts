@@ -5,7 +5,7 @@ const hasReleaseGroupType = (releaseGroup: ReleaseGroup | null | undefined, type
   releaseGroup?.["primary-type"] === type ||
   (releaseGroup?.["secondary-types"] || []).includes(type);
 
-export const isStudioRelease = (releaseGroup: ReleaseGroup | null | undefined) =>
+const isStudioRelease = (releaseGroup: ReleaseGroup | null | undefined) =>
   releaseGroup?.typeKnown !== false &&
   (releaseGroup?.["secondary-types"] || []).every((type) => type === "Compilation");
 

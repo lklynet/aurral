@@ -42,7 +42,7 @@ import {
   toPublicLibraryPage,
 } from "../../../services/publicLibrary.ts";
 
-export function resolveAvailableOnly(queryValue: unknown) {
+function resolveAvailableOnly(queryValue: unknown) {
   if (queryValue === "true") return true;
   if (queryValue === "false") return false;
   return LIBRARY_VIEW;
@@ -122,20 +122,20 @@ const restoreInput = v.object({
 });
 
 const homeQuery = v.object({
+  compact: v.optional(v.string()),
   source: v.optional(v.string()),
   limit: v.optional(v.string()),
 });
 
-export function buildLibraryHomePayload(
+function buildLibraryHomePayload(
   user: AppEnv["Variables"]["user"],
-  { source, limit }: { source?: string; limit?: number } = {},
+  options: { source?: string; limit?: number; compact: boolean },
 ) {
   const stars = getLibraryStars(user);
   return toPublicLibraryHome(
     getLibraryHome({
-      source,
+      ...options,
       userId: user?.id ?? null,
-      limit,
     }),
     user ? stars.keys : null,
   );
@@ -152,7 +152,11 @@ const libraryHome = factory.createHandlers(noCache, validate("query", homeQuery)
       return c.json({ error: "limit must be between 1 and 100" }, 400);
     }
     return c.json(
-      buildLibraryHomePayload(c.var.user, { source: query.source, limit: parsedLimit }),
+      buildLibraryHomePayload(c.var.user, {
+        source: query.source,
+        limit: parsedLimit,
+        compact: query.compact === "true",
+      }),
       200,
     );
   } catch (error) {

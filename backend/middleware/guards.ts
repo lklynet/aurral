@@ -9,8 +9,8 @@ import {
   isAuthRequiredByConfig,
   isCrossSite,
   isRecentlyAuthenticated,
-  resolveRequestUser,
-  resolveTokenUser,
+  resolveRequestAuth,
+  resolveTokenAuth,
 } from "../services/auth.ts";
 import { reauthRequiredPayload } from "../services/authMethods.ts";
 import type { AppEnv, RequestUser } from "./requestUser.ts";
@@ -64,7 +64,7 @@ export const requireRecentAuth = (maxAgeMinutes?: number) =>
   createMiddleware<SignedIn>(async (c, next) => {
     const user = readContextUser(c);
     if (!user) return unauthorized(c);
-    if (!isRecentlyAuthenticated(c.req.header("authorization"), maxAgeMinutes)) {
+    if (!isRecentlyAuthenticated(c.req.header("authorization"), maxAgeMinutes, c.get("session"))) {
       return c.json(reauthRequiredPayload(user.id), 401);
     }
     await next();
@@ -145,23 +145,38 @@ const acceptsLinkToken = (method: string, path: string) =>
   tokenPaths.some((pattern) => pattern.test(path)) ||
   (method === "GET" && tokenArtworkPaths.some((pattern) => pattern.test(path)));
 
+const applyAuth = (
+  c: Context<AppEnv>,
+  auth: NonNullable<ReturnType<typeof resolveRequestAuth>>,
+) => {
+  c.set("user", auth.user);
+  if (auth.session) c.set("session", auth.session);
+  c.res.headers.set("Cross-Origin-Resource-Policy", "cross-origin");
+};
+
+const shouldApplyAuth = (
+  auth: ReturnType<typeof resolveRequestAuth>,
+  crossSite: boolean,
+  linkToken: boolean,
+): auth is NonNullable<ReturnType<typeof resolveRequestAuth>> =>
+  Boolean(auth && (auth.user.id > 0 || crossSite || linkToken || isAuthRequiredByConfig()));
+
 export const authenticate = createMiddleware<AppEnv>(async (c, next) => {
   const { method, path } = c.req;
   if (!path.startsWith("/api") || isOpen(method, path)) return next();
   const credentials = requestCredentials(c);
   const crossSite = isCrossSite(credentials);
   const linkToken = acceptsLinkToken(method, path);
-  if (!crossSite && !linkToken) {
-    if (path.startsWith("/api/onboarding") && !dbOps.getSettings().onboardingComplete) {
-      return next();
-    }
-    if (!isAuthRequiredByConfig()) return next();
+  const sameSiteApi = !crossSite && !linkToken;
+  if (sameSiteApi && !dbOps.getSettings().onboardingComplete) return next();
+  const auth = linkToken ? resolveTokenAuth(credentials) : resolveRequestAuth(credentials);
+  if (shouldApplyAuth(auth, crossSite, linkToken)) {
+    applyAuth(c, auth);
+  } else if (sameSiteApi && !isAuthRequiredByConfig()) {
+    return next();
+  } else if (crossSite || !linkToken) {
+    return unauthorized(c);
   }
-  const user = linkToken ? resolveTokenUser(credentials) : resolveRequestUser(credentials);
-  if (user) {
-    c.set("user", user);
-    c.res.headers.set("Cross-Origin-Resource-Policy", "cross-origin");
-  } else if (crossSite || !linkToken) return unauthorized(c);
   return next();
 });
 
@@ -170,10 +185,9 @@ export const authenticateConnect = createMiddleware<AppEnv>(async (c, next) => {
   if (!path.startsWith("/api") || isConnectOpen(method, path)) return next();
   const credentials = requestCredentials(c);
   const linkToken = acceptsLinkToken(method, path);
-  const user = linkToken ? resolveTokenUser(credentials) : resolveRequestUser(credentials);
-  if (user) {
-    c.set("user", user);
-    c.res.headers.set("Cross-Origin-Resource-Policy", "cross-origin");
+  const auth = linkToken ? resolveTokenAuth(credentials) : resolveRequestAuth(credentials);
+  if (auth) {
+    applyAuth(c, auth);
     return next();
   }
   return unauthorized(c);

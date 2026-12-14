@@ -6,7 +6,7 @@ type Coverage = { by: ServiceName | "core" } | { missing: string };
 // What in Eden exercises each integration Aurral has settings for. "core" is part of
 // every Eden. A new integration fails the typecheck here until it has an entry: a
 // service that covers it, or the reason Eden can't.
-export const integrationCoverage = {
+const integrationCoverage = {
   webhooks: { by: "webhooks" },
   slskd: { by: "slskd" },
   prowlarr: { by: "prowlarr" },
@@ -14,7 +14,6 @@ export const integrationCoverage = {
   sabnzbd: { by: "sabnzbd" },
   qbittorrent: { by: "qbittorrent" },
   ytdlp: { by: "core" },
-  ticketmaster: { by: "core" },
   metadata: { by: "core" },
   general: { by: "core" },
   tidarr: { missing: "Tidarr downloads from a paid Tidal account" },

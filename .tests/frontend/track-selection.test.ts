@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "vite-plus/test";
-import { selectTracks, type TrackSelectionState } from "../../frontend/src/utils/trackSelection.ts";
+import {
+  selectTracks,
+  startTouchSelection,
+  type TrackSelectionState,
+} from "../../frontend/src/utils/trackSelection.ts";
 
 const order = ["a", "b", "c", "d", "e"];
 const state = (keys: string[], anchor: string | null): TrackSelectionState => ({
@@ -76,4 +80,17 @@ test.each([
 test("a track that is not in the list leaves the selection alone", () => {
   const before = state(["a"], "a");
   assert.equal(selectTracks(before, order, "z"), before);
+});
+
+test("touch taps toggle tracks until the mouse replaces the selection", () => {
+  const first = startTouchSelection(state(["a"], "a"), "b");
+  const pair = selectTracks(first, order, "d", { touch: first.touch });
+  assert.deepEqual([...pair.keys], ["b", "d"]);
+  const resumed = startTouchSelection(state(["b", "d"], "d"), "d");
+  const single = selectTracks(resumed, order, "b", { touch: resumed.touch });
+  assert.deepEqual([...single.keys], ["d"]);
+  assert.ok(single.touch);
+  const mouse = selectTracks(single, order, "c");
+  assert.deepEqual([...mouse.keys], ["c"]);
+  assert.ok(!mouse.touch);
 });

@@ -150,20 +150,22 @@ export function replaceReleaseFeed(
   }[],
   at: number,
 ) {
-  clearFeed.run();
-  for (const release of releases) {
-    for (const artistMbid of release.artistMbids) {
-      insertFeedRelease.run(
-        artistMbid,
-        release.releaseGroupMbid,
-        release.title,
-        release.releaseDate,
-        release.type,
-        release.coverUrl,
-        at,
-      );
+  db.transaction(() => {
+    clearFeed.run();
+    for (const release of releases) {
+      for (const artistMbid of release.artistMbids) {
+        insertFeedRelease.run(
+          artistMbid,
+          release.releaseGroupMbid,
+          release.title,
+          release.releaseDate,
+          release.type,
+          release.coverUrl,
+          at,
+        );
+      }
     }
-  }
+  })();
 }
 
 export function projectReleaseFeed({ from, to, at }: { from: string; to: string; at: number }) {

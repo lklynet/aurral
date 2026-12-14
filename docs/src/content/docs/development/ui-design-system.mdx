@@ -55,8 +55,14 @@ Use `ArtistCard`, `AlbumCard`, `PlaylistCard` and `TrackCard`. They share `Music
 - **Mouse and keyboard.** Leave artwork and captions clear at rest. On hover or keyboard focus, reveal a 36px **Play** circle or a labeled **Preview** button at the lower right of the artwork. Use the same fill and foreground as the main playback button. Show plain **More** dots beside the caption. Reserve their space so the text stays still. Keep playback visible while loading or playing and the dots visible while the menu is open.
 - **Touch.** Keep the artwork clear. Show only **More** beside the caption, with a 44px target. Put **Play** or **Preview** first in that menu when available. Tapping a card opens the item. Tapping a playable song starts playback. Linked artists and curators open their own pages.
 - **Rows.** Use the card's `row` layout for artists, albums and playlists. Use `TrackList` for songs, with `compact` for browse results. Align a 40px cover with a 14px semibold name and 12px detail. On phones, use 48px, 16px and 13px. Reveal playback at the leading edge and keep **More** at the end. Show the preview label even at rest. On touch, both the song title and the first action in **More** play or preview the song.
-- **Selecting songs.** Every desktop `TrackList` gets a `selectionMenu`, so clicking a song works the same in every list; song lists build theirs with `useSongSelectionMenu`. With a mouse, a click then selects a song, **Ctrl** or **Cmd** toggles it, and **Shift** selects a range. Double-click or **Enter** plays. The leading play button, links, and **More** keep their one-click actions. With more than one song selected, right-click and **More** on a selected row open the selection's menu. Touch keeps tap to play.
+- **Selecting songs.** Every desktop `TrackList` gets a `selectionMenu`, so clicking a song works the same in every list; song lists build theirs with `useSongSelectionMenu`. With a mouse, a click then selects a song, **Ctrl** or **Cmd** toggles it, and **Shift** selects a range. Double-click or **Enter** plays. The leading play button, links, and **More** keep their one-click actions. With more than one song selected, right-click and **More** on a selected row open the selection's menu. Join adjacent selected rows into one highlight with rounded outer corners. Playlist selection replaces the track heading with sticky actions from the same menu. Touch keeps tap to play until a long press starts playlist selection. Tapping a row then toggles it.
 - **Featured items.** Use `featured` for the top Search result. Keep a labeled playback button and plain **More** visible together. The lead song on Trending follows the same rule.
+
+## Search
+
+Keep the query in the header. Autocomplete shows up to five matches in one list. Show Library matches as soon as they arrive and keep the keyboard selection on the same item when catalog matches arrive. Give the leading match a labeled **Play** or **Preview** action. Other songs show their duration or **Preview**.
+
+Use the same ranking on the results page. Lead with **Top result** and **Songs**, then the remaining shelves. On narrow screens, stack the sections and put **Singles and EPs**, **Playlists** and **Labels** under **More**.
 
 ## Artist pages
 
@@ -132,7 +138,11 @@ Keep adjacent actions the same height. Collection headers share `--native-librar
 
 ## Playback and Library actions
 
-**Play** starts a full track or a collection that includes full tracks. **Preview** starts a sample or a collection of samples. **Pause** pauses the current queue. Show a collection action only when it can play the selection it names. In Library, browsing a few albums must never determine what a page action plays.
+**Play**, **Shuffle**, **Play next** and **Add to queue** use full songs only. In a mixed selection, keep the full songs in order. Omit queue actions when there are none. **Preview** on a song plays one sample. Only an explicit collection **Preview** starts a queue of samples. **Pause** pauses the current queue. In Library, browsing a few albums must never determine what a page action plays.
+
+On Library Overview, give **Recently played**, **Recently added**, **Explore**, **Most played** and **Recently released** their own album rails in that order. Skip empty rails. **Explore** samples playable albums at random. On the other rails, **Show all** carries the sort and library source into Albums without changing the listener’s saved sort. Keep mixes in Discover and playlists in Playlists.
+
+Use **Shuffle all** as the primary action on Overview, Albums and Tracks. Keep **Play all** and scans in **More**. Scope playback to the full selection across pages. On Albums, search and filter albums before queuing their playable tracks.
 
 Keep playlist creation to a name and optional description. Use the same dialog from the sidebar, Playlists page and queue. Put descriptions under the title in `CollectionHeader`. Keep publishing and invitations in **More** and listening history in **Edit details**.
 
@@ -146,14 +156,16 @@ Use `playlistPlaybackCounts` on the resolved tracks. A mixed playlist might read
 
 - **Before playback**, use `PreviewChip` in place of a recording's duration, or before the artist on narrow rows. Use **No preview** for a missing clip. Keep navigation and permitted Library actions available. Resolve unknown sources on play without extra requests for labels. Keep the action busy while it loads. If the request fails, let the listener retry. Only report a missing preview after a successful lookup.
 - **During playback**, read the preview flag from the queue entry. Keep **Preview** first in the subtitle, including the queue, the compact player, Now playing, full screen, system playback controls and spoken labels. Show the clip's own clock. Saved Flow samples follow the same rule.
-- **After a preview**, a playlist advances in order. A standalone card preview plays one sample in the global player and returns to the previous track at its saved position. **Stop preview** on the card or in its touch menu and **Resume** in the player both return early. Use **Stop** for the visible button label where space is tight.
+- **After a preview**, return to the interrupted track at its saved position and keep paused music paused. Switching samples preserves that same return point. Use `useTrackPlayback` for song rows, including the featured result. **Stop preview** on the item or in its touch menu and **Resume** in the player both return early. Use **Stop** for the visible button label where space is tight. In a collection preview, advance to the next sample instead.
 
 Use `useCatalogPlayback` and `CatalogPlaybackButton` for card playback, including Search. The waveform means **Preview**. A triangle means **Play**. While checking Library status, keep navigation available and wait to offer playback. The latest selection wins if two requests finish out of order. If playback fails, report the error and keep the current queue.
 
 Show only actions the listener can use. Check playlist access separately from permission to download music.
 
 - **Favorite** (heart) bookmarks an artist, album or catalog playlist without downloading music or starting a sync. Library tracks share their favorite state with the player and Subsonic. Use the favorite ID on saved playlist and Flow songs, including saved samples. Offer **Favorite** in **More** on browse cards and rows. Keep the heart directly available on detail pages and in the player. Omit the action for standalone catalog samples and local playlists. Disable only the item being saved. Confirm saves from the menu with a toast and offer **Undo** after removal.
-- **Add to Library** (download icon) queues a missing track. Use `trackDownloadActionLabel` for progress. **Add to playlist** (plus) chooses a destination.
+- **Add to Library** (download icon) queues a missing track. Show **Queued**, **Downloading**, **Needs review** or **Download failed** beside the artist. Use `useTrackDownload` for the action in **More** and in the player. Retry the existing job. Offer review only to listeners who can act on it. **Add to playlist** (plus) chooses a destination.
+- **Add to Library** never interrupts playback. Offer **Play when ready** in the single-song confirmation on the local player. **Save only** cancels automatic playback and keeps the download. Only the most recent opt-in applies. Cancel it if the listener changes playback or leaves the player session.
+- A playable Library file changes the row to **Play** and updates the collection counts. Keep a running clip labeled **Preview** with its own clock. Both **Play full song** and **Play when ready** start the Library file from the beginning and preserve upcoming full songs.
 - **Sync playlist** (circular arrows) confirms how many tracks the Library can supply, how many Aurral will try to download and how often the list updates. Show **Synced from Deezer** with the source in the header. Keep **Sync now** and **Auto-sync** in **More**. Reserve **Save as playlist** for a one-time copy.
 - **Delete playlist** keeps music by default, including on synced playlists. Removing files downloaded for the playlist requires a separate opt-in.
 
@@ -163,7 +175,7 @@ Icons come from `frontend/src/components/icons.tsx`, which wraps Untitled UI ico
 
 ## Empty, error, and loading states
 
-Use `StatePanel` from `components/StatePanel.tsx` for empty and error states. It owns the `.search-empty-panel` layout. Give it a title, an optional icon and short message, and at most one action. For a load failure, pass `icon={<AlertCircle />}`, `role="alert"`, and a title that starts with "Couldn't load". Pass `onRetry` and `retrying` for the shared "Try again" button when retrying can help.
+Use `StatePanel` from `components/StatePanel.tsx` for empty and error states. It owns the `.search-empty-panel` layout. Give it a title, an optional icon and short message, and at most one action. For a load failure, pass `role="alert"` and a title that starts with "Couldn't load". The panel supplies `AlertCircle` by default. Pass `onRetry` and `retrying` for the shared "Try again" button when retrying can help.
 
 When one source fails but other results still render, keep the results and show a one-line inline notice above them instead of a panel: `AlertCircle`, a sentence that starts with "Couldn't load", and a "Try again" text button.
 

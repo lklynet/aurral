@@ -1,12 +1,12 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { isPathInsideRoot, resolveDownloadRoot } from "./downloadPaths.ts";
 import { asAppError } from "../../lib/errors.ts";
-import { getPathMappings, resolveLocalPath } from "./pathMappings.ts";
+import { isPathInsideRoot, resolveDownloadRoot } from "./downloadPaths.ts";
 import { readOnlyFolderPaths } from "./libraryFolders.ts";
+import { getPathMappings, resolveLocalPath } from "./pathMappings.ts";
+import type { NzbgetClient } from "./nzbgetClient.ts";
 
 const isPresent = (value: string | null): value is string => Boolean(value);
-
 const realpathOr = (dir: string) => fs.realpath(dir).catch(() => dir);
 
 function safePathParts(value: unknown) {
@@ -14,6 +14,129 @@ function safePathParts(value: unknown) {
   return parts.length > 0 && parts.every((part) => part && part !== "." && part !== "..")
     ? parts
     : [];
+}
+
+function buildExternalLocalMapper(clientKey: string) {
+  const mappings = getPathMappings(clientKey);
+  return (value: unknown) => {
+    const raw = String(value || "").trim();
+    if (!raw) return null;
+    const local = resolveLocalPath(raw, mappings);
+    // An unmapped Windows path would otherwise land under the app folder.
+    return path.isAbsolute(raw) || local !== path.resolve(raw) ? local : null;
+  };
+}
+
+function lstatIfExists(target: string) {
+  return fs.lstat(target).catch((error: unknown) => {
+    if (asAppError(error)?.code === "ENOENT") return null;
+    throw error;
+  });
+}
+
+function resolveLibraryRealpaths() {
+  return Promise.all(
+    [resolveDownloadRoot(), ...readOnlyFolderPaths()].map((root) => realpathOr(path.resolve(root))),
+  );
+}
+
+function assertNotOverlappingLibraries(
+  realTarget: string,
+  libraries: string[],
+  clientName: string,
+) {
+  for (const library of libraries) {
+    if (
+      library === realTarget ||
+      isPathInsideRoot(library, realTarget) ||
+      isPathInsideRoot(realTarget, library)
+    ) {
+      throw new Error(`${clientName} download folder overlaps a music library`);
+    }
+  }
+}
+
+type NzbgetHistoryItem = {
+  DestDir?: string | null;
+  FinalDir?: string | null;
+  Status?: string | null;
+};
+export const isFailedNzbgetJob = (item: NzbgetHistoryItem | null | undefined) =>
+  String(item?.Status || "").startsWith("FAILURE");
+type NzbgetDownloadDirectories = Partial<
+  Awaited<ReturnType<NzbgetClient["getDownloadDirectories"]>>
+>;
+
+function resolveNzbgetCleanupFolders(
+  historyItem: NzbgetHistoryItem | null | undefined,
+  toLocal: (value: unknown) => string | null,
+) {
+  if (!String(historyItem?.DestDir || "").trim()) return [];
+  const target = toLocal(historyItem?.DestDir);
+  if (!target) throw new Error("NZBGet download folder is missing or unmapped");
+  const folders = [target];
+  const rawFinalDir = String(historyItem?.FinalDir || "").trim();
+  if (!rawFinalDir) return folders;
+  const finalDir = toLocal(rawFinalDir);
+  if (finalDir === target) return folders;
+  if (!isFailedNzbgetJob(historyItem)) {
+    throw new Error("A post-processing script moved the NZBGet download");
+  }
+  if (!finalDir) throw new Error("NZBGet download folder is missing or unmapped");
+  folders.push(finalDir);
+  return folders;
+}
+
+async function resolveNzbgetAllowedParents(
+  directories: NzbgetDownloadDirectories,
+  category: string | null | undefined,
+  toLocal: (value: unknown) => string | null,
+) {
+  const roots = [directories.completedPath, directories.categoryDestDir, directories.destDir]
+    .map(toLocal)
+    .filter(isPresent);
+  const categoryParts = safePathParts(category);
+  const categoryDirs = categoryParts.length
+    ? roots.map((root) => path.join(root, ...categoryParts))
+    : [];
+  return Promise.all(
+    [...roots, ...categoryDirs, toLocal(directories.interDir)].filter(isPresent).map(realpathOr),
+  );
+}
+
+async function validateNzbgetFolder(folder: string, parents: string[], libraries: string[]) {
+  const stat = await lstatIfExists(folder);
+  if (!stat) return null;
+  if (!stat.isDirectory()) throw new Error("NZBGet download folder is not a directory");
+  const realTarget = path.join(await fs.realpath(path.dirname(folder)), path.basename(folder));
+  if (!parents.includes(path.dirname(realTarget)) || parents.includes(realTarget)) {
+    throw new Error("NZBGet download folder is not inside NZBGet's download folders");
+  }
+  assertNotOverlappingLibraries(realTarget, libraries, "NZBGet");
+  return realTarget;
+}
+
+// NZBGet cannot delete a finished download, so Aurral removes the folder that
+// NZBGet created for the job (DestDir, plus FinalDir for a failed unpack).
+export async function removeNzbgetDownloadFolder(
+  historyItem: NzbgetHistoryItem | null | undefined,
+  directories: NzbgetDownloadDirectories,
+  category: string | null | undefined,
+) {
+  const toLocal = buildExternalLocalMapper("nzbget");
+  const folders = resolveNzbgetCleanupFolders(historyItem, toLocal);
+  if (folders.length === 0) return;
+
+  const parents = await resolveNzbgetAllowedParents(directories, category, toLocal);
+  const libraries = await resolveLibraryRealpaths();
+  const checked: string[] = [];
+  for (const folder of folders) {
+    const realTarget = await validateNzbgetFolder(folder, parents, libraries);
+    if (realTarget) checked.push(realTarget);
+  }
+  for (const realTarget of checked) {
+    await fs.rm(realTarget, { recursive: true, force: true });
+  }
 }
 
 function isAbsoluteExternalPath(value: unknown) {
@@ -32,16 +155,6 @@ type SabnzbdDirectories = {
   destDir?: unknown;
   categoryDestDir?: unknown;
 };
-
-function buildSabnzbdLocalMapper(clientKey: string) {
-  const mappings = getPathMappings(clientKey);
-  return (value: unknown) => {
-    const raw = String(value || "").trim();
-    if (!raw) return null;
-    const local = resolveLocalPath(raw, mappings);
-    return path.isAbsolute(raw) || local !== path.resolve(raw) ? local : null;
-  };
-}
 
 function resolveConfiguredCategoryDirs(
   categoryDestDir: string,
@@ -113,21 +226,6 @@ async function locateSabnzbdJobFolder({
   return { download, below, realTarget: path.join(completedFolder, path.basename(download)) };
 }
 
-async function assertNotOverlappingLibrary(realTarget: string, clientName: string) {
-  const libraries = [resolveDownloadRoot(), ...readOnlyFolderPaths()];
-  for (const library of await Promise.all(
-    libraries.map((root) => realpathOr(path.resolve(root))),
-  )) {
-    if (
-      library === realTarget ||
-      isPathInsideRoot(library, realTarget) ||
-      isPathInsideRoot(realTarget, library)
-    ) {
-      throw new Error(`${clientName} download folder overlaps a music library`);
-    }
-  }
-}
-
 function assertSafeAncestryMatch({
   below,
   download,
@@ -172,20 +270,14 @@ export async function removeSabnzbdDownloadFolder(
   const storage = String(historyItem?.storage || "").trim();
   if (!storage) return;
 
-  const toLocal = buildSabnzbdLocalMapper(client.key);
+  const toLocal = buildExternalLocalMapper(client.key);
   const target = toLocal(storage);
   if (!target) throw new Error(`${client.name} download folder is missing or unmapped`);
 
-  const stat = await fs.lstat(target).catch((error) => {
-    if (asAppError(error)?.code === "ENOENT") return null;
-    throw error;
-  });
+  const stat = await lstatIfExists(target);
   if (!stat) return;
 
   const parents = await resolveSabnzbdAllowedParents(directories, category, client.name, toLocal);
-  // SABnzbd reports a download that holds a single file or folder by that item's path,
-  // so the download is the ancestor named for the job, with nothing else on the way up.
-  // Without the category folder there is no telling a job folder from a shared one.
   const { download, below, realTarget } = await locateSabnzbdJobFolder({
     target,
     parents,
@@ -209,7 +301,7 @@ export async function removeSabnzbdDownloadFolder(
     throw new Error(`${client.name} download folder is not a directory`);
   }
 
-  await assertNotOverlappingLibrary(realTarget, client.name);
+  assertNotOverlappingLibraries(realTarget, await resolveLibraryRealpaths(), client.name);
 
   // Only what SABnzbd reported goes recursively, so a file that lands beside it survives.
   await fs.rm(path.join(realTarget, ...below), { recursive: true, force: true });

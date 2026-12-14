@@ -51,7 +51,7 @@ export async function personProfile(
     id: person.id,
     username: person.username,
     topPlays: topPlaysWithArt(await profileTopPlaysOf(person.id, now, range)),
-    playlists: await getPersonPlaylists(user, person.id),
+    playlists: await getPersonPlaylists(user, person, now),
   };
 }
 

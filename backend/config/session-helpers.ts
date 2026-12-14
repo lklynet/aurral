@@ -1,16 +1,28 @@
 import crypto from "crypto";
 import { db } from "./db-sqlite.ts";
-import { userOps } from "../db/helpers/index.ts";
-import type { SessionsRow } from "../db/rows.ts";
+import { parseStoredPermissions } from "../db/helpers/users.ts";
+import type { SessionsRow, UsersRow } from "../db/rows.ts";
 
 const DEFAULT_EXPIRY_HOURS = 24 * 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+type SessionWithUserRow = SessionsRow & {
+  user_username: UsersRow["username"] | null;
+  user_role: UsersRow["role"] | null;
+  user_permissions: UsersRow["permissions"] | null;
+  user_status: UsersRow["status"] | null;
+};
+
 const insertSessionStmt = db.prepare(
   "INSERT INTO sessions (user_id, token, created_at, expires_at, ip_address, user_agent, reauthenticated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
 );
-const getSessionByTokenStmt = db.prepare<[string], SessionsRow>(
-  "SELECT * FROM sessions WHERE token = ? LIMIT 1",
+const getSessionByTokenStmt = db.prepare<[string], SessionWithUserRow>(
+  `SELECT s.*, u.username AS user_username, u.role AS user_role,
+          u.permissions AS user_permissions, u.status AS user_status
+   FROM sessions AS s
+   LEFT JOIN users AS u ON u.id = s.user_id
+   WHERE s.token = ?
+   LIMIT 1`,
 );
 const deleteSessionByTokenStmt = db.prepare("DELETE FROM sessions WHERE token = ?");
 const deleteSessionsByUserIdStmt = db.prepare("DELETE FROM sessions WHERE user_id = ?");
@@ -33,16 +45,6 @@ const getSessionExpiryMs = () => {
   const hours = Number(process.env.SESSION_EXPIRY_HOURS);
   const safeHours = Number.isFinite(hours) && hours > 0 ? hours : DEFAULT_EXPIRY_HOURS;
   return safeHours * 60 * 60 * 1000;
-};
-
-const toUserPayload = (user: ReturnType<typeof userOps.getUserAuthById>) => {
-  if (!user) return null;
-  return {
-    id: user.id,
-    username: user.username,
-    role: user.role,
-    permissions: user.permissions,
-  };
 };
 
 export const createSession = (
@@ -85,16 +87,15 @@ export const getSessionByToken = (token: unknown) => {
   if (!rawToken) return null;
   const row = getSessionByTokenStmt.get(rawToken);
   if (!row) return null;
-  if (row.expires_at <= Date.now()) {
-    deleteSessionByTokenStmt.run(rawToken);
-    return null;
-  }
-  const user = userOps.getUserAuthById(row.user_id);
-  if (!user || user.status !== "active") {
-    deleteSessionByTokenStmt.run(rawToken);
-    return null;
-  }
   const now = Date.now();
+  if (
+    row.expires_at <= now ||
+    row.user_username == null ||
+    (row.user_status || "active") !== "active"
+  ) {
+    deleteSessionByTokenStmt.run(rawToken);
+    return null;
+  }
   const expiryMs = getSessionExpiryMs();
   if (now - (row.last_used_at ?? row.created_at) >= Math.min(DAY_MS, expiryMs / 10)) {
     row.last_used_at = now;
@@ -110,7 +111,12 @@ export const getSessionByToken = (token: unknown) => {
     ipAddress: row.ip_address,
     userAgent: row.user_agent,
     reauthenticatedAt: row.reauthenticated_at ?? row.created_at,
-    user: toUserPayload(user),
+    user: {
+      id: row.user_id,
+      username: row.user_username,
+      role: row.user_role || "user",
+      permissions: parseStoredPermissions(row.user_permissions),
+    },
   };
 };
 

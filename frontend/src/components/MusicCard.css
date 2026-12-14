@@ -265,6 +265,18 @@ button.music-card__name {
   min-height: 3.5rem;
 }
 
+.music-card--row:has(.music-card__trailing) {
+  grid-template-areas: "cover body trailing more";
+  grid-template-columns: var(--art-size) minmax(0, 1fr) auto auto;
+}
+
+.music-card__trailing {
+  grid-area: trailing;
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-sm);
+  font-variant-numeric: tabular-nums;
+}
+
 .music-card--row .music-card__body {
   margin-inline: 0.875rem 0.5rem;
 }

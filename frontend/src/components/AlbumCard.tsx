@@ -39,7 +39,7 @@ type AlbumCardProps = {
   onMenuOpen?: () => void;
 };
 
-export function openArtistItem(artistId?: string | null, artistName?: string | null) {
+function openArtistItem(artistId?: string | null, artistName?: string | null) {
   const to = artistId ? "/artist/" + artistId : resolveArtistPath({ name: artistName });
   return to ? { id: "artist", label: "Open artist", icon: User, to, state: { artistName } } : null;
 }

@@ -226,10 +226,17 @@ test("playback state stays truthful through every kind of pause", async () => {
   assert.equal(state(engine), "idle");
 });
 
-test("a queued track is levelled only when its loudness arrives before it plays", async (t) => {
+function stubBrowserWindow(t: import("vite-plus/test").TestContext) {
   vi.stubGlobal("window", {
     location: { href: "https://aurral.test/", origin: "https://aurral.test" },
   });
+  t.onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+}
+
+function stubDeferredLoudness(t: import("vite-plus/test").TestContext) {
+  stubBrowserWindow(t);
   const answers: (() => void)[] = [];
   vi.stubGlobal(
     "fetch",
@@ -241,10 +248,11 @@ test("a queued track is levelled only when its loudness arrives before it plays"
         );
       }),
   );
-  t.onTestFinished(() => {
-    vi.unstubAllGlobals();
-  });
-  const levelled = 0.5 * levelingGain(-6);
+  return { answers, levelled: 0.5 * levelingGain(-6) };
+}
+
+test("a queued track is levelled only when its loudness arrives before it plays", async (t) => {
+  const { answers, levelled } = stubDeferredLoudness(t);
 
   for (const [answeredAt, volume] of [
     ["before the track loads", levelled],
@@ -278,24 +286,7 @@ test("a queued track is levelled only when its loudness arrives before it plays"
 });
 
 test("replaying a track applies its cached loudness without another HEAD request", async (t) => {
-  vi.stubGlobal("window", {
-    location: { href: "https://aurral.test/", origin: "https://aurral.test" },
-  });
-  const answers: (() => void)[] = [];
-  vi.stubGlobal(
-    "fetch",
-    (_url: string, { signal }: RequestInit) =>
-      new Promise<Response>((resolve, reject) => {
-        signal?.addEventListener("abort", () => reject(signal.reason));
-        answers.push(() =>
-          resolve(new Response(null, { headers: { "X-Aurral-Loudness": "-6.0" } })),
-        );
-      }),
-  );
-  t.onTestFinished(() => {
-    vi.unstubAllGlobals();
-  });
-  const levelled = 0.5 * levelingGain(-6);
+  const { answers, levelled } = stubDeferredLoudness(t);
   const { engine, nodes } = setup();
   engine.setLeveling(true);
   engine.setVolume(0.5);
@@ -320,24 +311,7 @@ test("replaying a track applies its cached loudness without another HEAD request
 });
 
 test("repeat-one keeps loudness when the same src loads again", async (t) => {
-  vi.stubGlobal("window", {
-    location: { href: "https://aurral.test/", origin: "https://aurral.test" },
-  });
-  const answers: (() => void)[] = [];
-  vi.stubGlobal(
-    "fetch",
-    (_url: string, { signal }: RequestInit) =>
-      new Promise<Response>((resolve, reject) => {
-        signal?.addEventListener("abort", () => reject(signal.reason));
-        answers.push(() =>
-          resolve(new Response(null, { headers: { "X-Aurral-Loudness": "-6.0" } })),
-        );
-      }),
-  );
-  t.onTestFinished(() => {
-    vi.unstubAllGlobals();
-  });
-  const levelled = 0.5 * levelingGain(-6);
+  const { answers, levelled } = stubDeferredLoudness(t);
   const src = "https://aurral.test/api/tracks/repeated";
 
   for (const answeredAt of ["before the replay", "after the replay"] as const) {
@@ -374,17 +348,12 @@ test("repeat-one keeps loudness when the same src loads again", async (t) => {
 });
 
 test("repeat-one retries loudness after a failed HEAD request", async (t) => {
-  vi.stubGlobal("window", {
-    location: { href: "https://aurral.test/", origin: "https://aurral.test" },
-  });
+  stubBrowserWindow(t);
   let calls = 0;
   vi.stubGlobal("fetch", () => {
     calls += 1;
     if (calls === 1) return Promise.reject(new Error("offline"));
     return Promise.resolve(new Response(null, { headers: { "X-Aurral-Loudness": "-6.0" } }));
-  });
-  t.onTestFinished(() => {
-    vi.unstubAllGlobals();
   });
   const levelled = 0.5 * levelingGain(-6);
   const src = "https://aurral.test/api/tracks/retry";
@@ -411,16 +380,11 @@ test("repeat-one retries loudness after a failed HEAD request", async (t) => {
 });
 
 test("Deezer preview URLs skip loudness HEAD checks and loudness fetches do not follow redirects", async (t) => {
-  vi.stubGlobal("window", {
-    location: { href: "https://aurral.test/", origin: "https://aurral.test" },
-  });
+  stubBrowserWindow(t);
   const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     calls.push({ url, init });
     return Promise.resolve(new Response(null));
-  });
-  t.onTestFinished(() => {
-    vi.unstubAllGlobals();
   });
 
   const { engine } = setup();
@@ -437,12 +401,7 @@ test("Deezer preview URLs skip loudness HEAD checks and loudness fetches do not 
 });
 
 test("only Aurral streams fall back to FLAC, and only once", (t) => {
-  vi.stubGlobal("window", {
-    location: { href: "https://aurral.test/", origin: "https://aurral.test" },
-  });
-  t.onTestFinished(() => {
-    vi.unstubAllGlobals();
-  });
+  stubBrowserWindow(t);
 
   assert.equal(
     flacFallback("https://aurral.test/api/library/stream/1/2?token=abc"),

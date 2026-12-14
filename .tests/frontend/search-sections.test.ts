@@ -125,6 +125,83 @@ describe("buildSearchSections", () => {
     });
     assert.equal(sections.top?.inLibrary, true);
     assert.equal(sections.top?.libraryId, "4");
+    assert.deepEqual(sections.ranked, [sections.top]);
+  });
+
+  test("ranks an exact title before a familiar partial match and uses the listener’s history to break ties", () => {
+    const other = track({ key: "other", title: "Creep", artistName: "TLC", inLibrary: true });
+    const familiar = track({ key: "familiar", title: "Creep", inLibrary: true, recentPlays: 3 });
+    const partial = track({
+      key: "partial",
+      title: "Creeping Death",
+      inLibrary: true,
+      recentPlays: 20,
+    });
+    const local = buildSearchSections<SearchItem>({
+      query: "creep",
+      library: { tracks: [partial, other, familiar] },
+    });
+    assert.equal(local.top?.key, "familiar");
+    assert.deepEqual(
+      local.songs.map((song) => song.key),
+      ["familiar", "other", "partial"],
+    );
+    const exact = track({ key: "exact", artistName: "Stone Temple Pilots" });
+    const remote = buildSearchSections<SearchItem>({
+      query: "Creep",
+      library: { tracks: [partial] },
+      catalog: { top: partial, tracks: [exact] },
+    });
+    assert.equal(remote.top?.key, "exact");
+    assert.deepEqual(
+      remote.ranked.map((item) => item.key),
+      ["exact", "partial"],
+    );
+  });
+
+  test("keeps only matching suggestions as a query grows and drops them when it changes", () => {
+    const artist = { type: "artist", name: "Radiohead" };
+    const library = { query: "rad", artists: [artist, { type: "artist", name: "Radical Face" }] };
+    const catalog = {
+      query: "ra",
+      top: { type: "artist", name: "Rage Against the Machine" },
+      tracks: [track({ title: "Creep" })],
+    };
+    const results = (query: string) =>
+      buildSearchSections<SearchItem>({ query, library, catalog }).ranked;
+    assert.deepEqual(
+      results("Radioh").map((item) => item.name ?? item.title),
+      ["Radiohead", "Creep"],
+    );
+    assert.deepEqual(results("Creep"), []);
+    assert.deepEqual(results("Radiohead In Rainbows"), []);
+  });
+
+  test("keeps a playable copy and distinct media types when their IDs coincide", () => {
+    const owned = track({
+      source: "library",
+      id: "7",
+      key: "library-track:7",
+      inLibrary: true,
+      streamPath: "/library/stream/1/7",
+    });
+    const remote = track({
+      source: "metadata",
+      id: "rec-7",
+      key: "track:rec-7",
+      libraryTrackId: "7",
+      albumTitle: null,
+    });
+    const result = buildSearchSections<SearchItem>({
+      query: "Creep",
+      library: { tracks: [owned], artists: [{ type: "artist", id: "7", name: "Creeper" }] },
+      catalog: { top: remote, tracks: [remote] },
+    });
+    assert.equal(result.top?.streamPath, "/library/stream/1/7");
+    assert.deepEqual(
+      result.ranked.map((item) => item.type),
+      ["track", "artist"],
+    );
   });
 });
 

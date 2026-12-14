@@ -10,15 +10,19 @@ import { LINK_CODE_MS, approveLink, linkStatus, startLink } from "../../hub/src/
 import { authorizeShareInstance } from "../../web/functions/_shareInstances.js";
 import hub, { signInProviders, type Bindings } from "../../hub/src/index.ts";
 import { localHub, missingAuthSchema } from "../../hub/testing.ts";
+import {
+  cookieHeader,
+  cookieJar,
+  githubOAuthResponse,
+  HUB_AUTH_ENV,
+  HUB_ORIGIN as ORIGIN,
+  resetHubTables,
+} from "./helpers.ts";
 
-const ORIGIN = "http://hub.test";
 const local = await localHub();
 const env: Bindings = {
   ...local.env,
-  HUB_ORIGIN: ORIGIN,
-  AUTH_SECRET: "a-test-secret-that-is-long-enough-for-better-auth",
-  GITHUB_CLIENT_ID: "github-client",
-  GITHUB_CLIENT_SECRET: "github-secret",
+  ...HUB_AUTH_ENV,
   DISCORD_CLIENT_ID: "discord-client",
   DISCORD_CLIENT_SECRET: "discord-secret",
 };
@@ -30,37 +34,17 @@ let githubId = 4242;
 beforeEach(() => {
   vi.stubGlobal("fetch", async (input: string | URL | Request) => {
     const url = new URL(input instanceof Request ? input.url : input);
-    if (url.href === "https://github.com/login/oauth/access_token") {
-      return Response.json({
-        access_token: "gho_secret",
-        token_type: "bearer",
-        scope: "read:user",
-      });
-    }
-    if (url.href === "https://api.github.com/user") {
-      return Response.json({
+    return (
+      githubOAuthResponse(url, () => ({
         id: githubId,
         login: "lee",
         name: "Real Name",
         avatar_url: "https://avatars.example/4242",
-      });
-    }
-    return new Response(null, { status: 404 });
+      })) ?? new Response(null, { status: 404 })
+    );
   });
 });
 afterEach(() => vi.unstubAllGlobals());
-
-const cookieJar = (response: Response, jar = new Map<string, string>()) => {
-  for (const cookie of response.headers.getSetCookie()) {
-    const [pair = ""] = cookie.split(";");
-    const [name = "", value = ""] = pair.split("=");
-    if (value) jar.set(name, value);
-    else jar.delete(name);
-  }
-  return jar;
-};
-const cookieHeader = (jar: Map<string, string>) =>
-  [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
 
 async function signInWithGitHub() {
   const start = await hub.request(`${ORIGIN}/account/sign-in/github`, {}, env);
@@ -89,18 +73,16 @@ const rows = async () => ({
 });
 
 const reset = () =>
-  db.batch(
-    [
-      "listening",
-      "friends",
-      "publications",
-      "sign_in_requests",
-      "links",
-      "instances",
-      "handles",
-      "accounts",
-    ].map((table) => db.prepare(`DELETE FROM ${table}`)),
-  );
+  resetHubTables(db, [
+    "listening",
+    "friends",
+    "publications",
+    "sign_in_requests",
+    "links",
+    "instances",
+    "handles",
+    "accounts",
+  ]);
 
 test("schema in the migrations matches what better-auth expects", async () => {
   assert.deepEqual(await missingAuthSchema(env), []);

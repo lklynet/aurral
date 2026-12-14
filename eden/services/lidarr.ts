@@ -4,7 +4,7 @@ import { LOGIN, paths } from "../state.ts";
 import { addFromSchema } from "./servarr.ts";
 import { json, jsonBody, local, until, type Service } from "./service.ts";
 
-export const LIDARR_API_KEY = "ede0000000000000000000000000a003";
+const LIDARR_API_KEY = "ede0000000000000000000000000a003";
 const ROOT = "/music";
 
 const profile = v.array(v.looseObject({ id: v.number() }));

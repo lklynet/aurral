@@ -1,3 +1,4 @@
+import { HISTORY_SERVERS } from "../utils/api/endpoints/listeningHistory.ts";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { useAuth } from "../contexts/AuthContext";
@@ -14,12 +15,27 @@ export function usePlex(enabled = true) {
   });
 }
 
-export function useHistoryServers() {
+export function useHistoryServers(enabled = true) {
   const { user } = useAuth();
   return useQuery({
+    enabled,
     queryKey: queryKeys.historyServers(user?.id),
     queryFn: ({ signal }) => parseResponse(historyServersClient.$get({}, { init: { signal } })),
     refetchInterval: ({ state }) =>
       state.data?.servers.some((server) => !server.lastSyncedAt) ? 2000 : false,
   });
+}
+
+export function useVisibleHistoryServers(enabled = true) {
+  const { hasPermission } = useAuth();
+  const canManage = hasPermission("accessSettings");
+  const historyServers = useHistoryServers(enabled);
+  const plex = usePlex(enabled && !canManage);
+  const shownHistoryServers = HISTORY_SERVERS.filter(
+    (id) =>
+      canManage ||
+      (id === "plex" && plex.data?.connected) ||
+      historyServers.data?.servers.some((server) => server.provider === id),
+  );
+  return { historyServers, shownHistoryServers };
 }

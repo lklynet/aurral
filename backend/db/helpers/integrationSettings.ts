@@ -97,10 +97,6 @@ export const integrationSettingsSchema = v.looseObject({
     priority: count,
     albumPriority: count,
   }),
-  ticketmaster: service({
-    apiKey: text,
-    searchRadiusMiles: count,
-  }),
   metadata: service({ baseUrl: text }),
   general: service({ apiKey: text }),
   google: service({ enabled: flag, clientId: text, clientSecret: text, redirectUri: text }),

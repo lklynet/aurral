@@ -237,6 +237,7 @@ async function fetchLibraryQueue(
   const { tracks, hasMore } = await parseResponse(
     libraryTracksClient.tracks.queue.$post({
       json: {
+        kind: spec.kind,
         source: spec.source,
         query: spec.query,
         genre: spec.genre,
@@ -363,17 +364,8 @@ function buildBaseLibraryQueueSpec(
   shouldShuffle: boolean,
 ): LibraryQueueSpec {
   if (!shouldShuffle) return spec;
-  return {
-    source: spec.source,
-    query: spec.query,
-    genre: spec.genre,
-    status: spec.status,
-    artistId: spec.artistId,
-    favorite: spec.favorite,
-    sort: spec.sort,
-    partial: spec.partial,
-    hasMore: spec.partial ? true : spec.hasMore,
-  };
+  const { direction: _direction, nextOffset: _offset, ...filters } = spec;
+  return { ...filters, hasMore: spec.partial || spec.hasMore };
 }
 
 function resolveRefillableLibrarySpec(state: QueueState, exhausted: boolean) {
@@ -700,6 +692,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       const s = stateRef.current;
       const { duration } = engine.getSnapshot();
       if (!duration || duration - engine.getPosition() > PRELOAD_LEAD_SECONDS) return;
+      window.clearInterval(interval);
       const next = queueReducer(s, { type: s.repeatMode === "one" ? "REPLAY" : "NEXT" });
       const track = next.autoplay ? trackAt(next, next.currentIndex) : null;
       if (!track?.src) {
@@ -708,8 +701,8 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       }
       engine.preload(track.src);
     };
-    preloadUpcoming();
     const interval = window.setInterval(preloadUpcoming, 1000);
+    preloadUpcoming();
     return () => window.clearInterval(interval);
   }, [
     engine,
@@ -746,17 +739,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
 
       if (!enabled || !current || current.isPreview || !librarySpec?.partial) return;
       const request = ++libraryRequestRef.current;
-      const shuffledSpec: LibraryQueueSpec = {
-        source: librarySpec.source,
-        query: librarySpec.query,
-        genre: librarySpec.genre,
-        status: librarySpec.status,
-        artistId: librarySpec.artistId,
-        favorite: librarySpec.favorite,
-        sort: librarySpec.sort,
-        partial: true,
-        hasMore: true,
-      };
+      const shuffledSpec = buildBaseLibraryQueueSpec(librarySpec, true);
       fetchLibraryQueue(shuffledSpec, { shuffle: true, queue: [current] })
         .then(({ tracks, hasMore }) => {
           const latest = stateRef.current;
@@ -945,7 +928,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         .map((track) => normalizeQueueTrack(track))
         .filter((track) => track.src)
         .map((track) => ({ ...track, queueSource: source }));
-      if (normalized.length === 0) return false;
+      if (!normalized.some((track) => !track.isPreview)) return false;
       const started = stateRef.current.currentIndex < 0;
       dispatch({ type: "INSERT_TRACKS", tracks: normalized, position, source });
       return started ? "started" : "queued";
@@ -1897,6 +1880,8 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
 
   const localState = useMemo(
     () => ({
+      playDownloaded: (track: QueueTrack, fromEntryId: string | null) =>
+        dispatch({ type: "PLAY_DOWNLOADED", track, fromEntryId }),
       preview: {
         start: startPreview,
         end: endPreview,
@@ -1927,6 +1912,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     }),
     [
       activeSource,
+      dispatch,
       startPreview,
       endPreview,
       interrupted,

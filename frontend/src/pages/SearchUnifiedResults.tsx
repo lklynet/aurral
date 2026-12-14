@@ -96,7 +96,7 @@ function SectionHeader({
   );
 }
 
-export function PlaylistCards({ playlists }: { playlists: SearchItem[] }) {
+export function PlaylistCards({ playlists, row }: { playlists: SearchItem[]; row?: boolean }) {
   const { artworkUrlFor } = usePlaylistArtwork();
   const playbackFor = useCatalogPlayback();
   const { findSynced } = useSyncedPlaylists();
@@ -111,6 +111,7 @@ export function PlaylistCards({ playlists }: { playlists: SearchItem[] }) {
     if (playlist.sourceFlowId) {
       return (
         <FlowPlaylistCard
+          row={row}
           key={key}
           flow={status?.flows.find((flow) => flow.id === id) ?? item}
           stats={status?.flowStats[id]}
@@ -122,6 +123,7 @@ export function PlaylistCards({ playlists }: { playlists: SearchItem[] }) {
     const stats = status?.staticPlaylistStats[id];
     return (
       <LibraryPlaylistCard
+        row={row}
         key={key}
         playlist={status?.staticPlaylists.find((entry) => entry.id === id) ?? item}
         stats={stats}
@@ -145,6 +147,7 @@ export function PlaylistCards({ playlists }: { playlists: SearchItem[] }) {
       } as const;
       return (
         <BrowsePlaylistCard
+          row={row}
           key={playlist.key ?? id}
           playlist={entry}
           playbackFor={playbackFor}

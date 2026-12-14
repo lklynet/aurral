@@ -32,6 +32,7 @@ import { queryClient, queryKeys } from "./queryClient";
 import { DiscoverRecentProvider } from "./contexts/DiscoverRecentProvider";
 import { AudioQueueProvider } from "./contexts/AudioQueueProvider";
 import { LoungeProvider } from "./contexts/LoungeContext";
+import { DownloadPlaybackProvider } from "./contexts/DownloadPlayback";
 import { ShareProvider } from "./contexts/ShareContext";
 import { AlertTriangle, XCircle } from "./components/icons";
 import { DotLoader } from "./components/DotLoader";
@@ -82,6 +83,14 @@ const FavoritesPage = eagerLazy(routeModules.favorites);
 function LegacyFavoritesRedirect() {
   const { search, hash } = useLocation();
   return <Navigate replace to={{ pathname: "/favorites", search, hash }} />;
+}
+function LegacyAlbumArtistsRedirect() {
+  const { search, hash } = useLocation();
+  const params = new URLSearchParams(search);
+  params.set("albumArtists", "1");
+  return (
+    <Navigate replace to={{ pathname: "/library/artists", search: params.toString(), hash }} />
+  );
 }
 const LibraryPage = eagerLazy(routeModules.library);
 const WrappedPage = eagerLazy(routeModules.wrapped);
@@ -197,7 +206,7 @@ function AppContent() {
   const wasLibrarySocketConnectedRef = useRef(librarySocketConnected);
   useEffect(() => {
     if (!wasLibrarySocketConnectedRef.current && librarySocketConnected) {
-      refetchActiveDownloads();
+      refetchActiveDownloads(true);
     }
     wasLibrarySocketConnectedRef.current = librarySocketConnected;
   }, [librarySocketConnected]);
@@ -468,6 +477,7 @@ const appRoutes = createRoutesFromElements(
         <Route path="/library/artist/:artistId" element={<ArtistDetailsPage />} />
         <Route path="/favorites" element={<FavoritesPage />} />
         <Route path="/library/favorites" element={<LegacyFavoritesRedirect />} />
+        <Route path="/library/album-artists" element={<LegacyAlbumArtistsRedirect />} />
         <Route path="/library/:section?" element={<LibraryPage />} />
         <Route
           path="/flows"
@@ -538,10 +548,12 @@ function App() {
         <AuthProvider>
           <AudioQueueProvider>
             <LoungeProvider>
-              <ShareProvider>
-                <RouterProvider router={appRouter} />
-                <DeferredAppChrome />
-              </ShareProvider>
+              <DownloadPlaybackProvider>
+                <ShareProvider>
+                  <RouterProvider router={appRouter} />
+                  <DeferredAppChrome />
+                </ShareProvider>
+              </DownloadPlaybackProvider>
             </LoungeProvider>
           </AudioQueueProvider>
         </AuthProvider>

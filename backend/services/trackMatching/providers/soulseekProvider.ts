@@ -42,7 +42,7 @@ const AUDIO_EXTENSIONS = new Set([
   ".wma",
 ]);
 
-export function isSoulseekAudioFile(filePath: string) {
+function isSoulseekAudioFile(filePath: string) {
   return AUDIO_EXTENSIONS.has(getFileExtension(filePath));
 }
 

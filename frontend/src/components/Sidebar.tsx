@@ -163,25 +163,13 @@ function useSidebarStageBackdrop(userId: number | null | undefined) {
   return showStageBackdrop ? resolveSidebarStageBackdropVariant() : null;
 }
 
-function buildSidebarNavItems(
-  ticketmasterConfigured: boolean,
-  user: ReturnType<typeof useAuth>["user"],
-) {
+function buildSidebarNavItems(user: ReturnType<typeof useAuth>["user"]) {
   const items: SidebarNavItem[] = [
     { path: "/", label: "Discover", icon: Sparkles, section: "discover" },
     { path: "/favorites", label: "Favorites", icon: Heart, section: "favorites" },
     { path: "/library", label: "Library", icon: Library, section: "library" },
     { path: "/flows", label: "Flows", icon: AudioWaveform, permission: "accessPlaylists" },
-    ...(ticketmasterConfigured
-      ? [
-          {
-            path: `/shows/${DEFAULT_SHOWS_FILTER}`,
-            label: "Shows",
-            icon: Ticket,
-            section: "shows",
-          },
-        ]
-      : []),
+    { path: `/shows/${DEFAULT_SHOWS_FILTER}`, label: "Shows", icon: Ticket, section: "shows" },
   ];
   return items.filter(
     (item) =>
@@ -198,12 +186,9 @@ function isSidebarItemActive(
   return pathname === item.path || pathname.startsWith(`${item.path}/`);
 }
 
-const isTicketmasterEnabled = (bootstrap: ReturnType<typeof useAuth>["bootstrap"]) =>
-  bootstrap?.ticketmasterConfigured ?? true;
-
 function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
   const location = useLocation();
-  const { user, bootstrap, hasPermission } = useAuth();
+  const { user, hasPermission } = useAuth();
   const logo = useSiteLogo();
   const stageBackdropVariant = useSidebarStageBackdrop(user?.id);
   const sectionId = useSectionNav()?.id;
@@ -212,7 +197,6 @@ function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
     enabled: hasFlowAccess,
   });
   const isDesktop = useSidebarDesktop();
-  const ticketmasterConfigured = isTicketmasterEnabled(bootstrap);
   const isIcons = mode === "icons" && isDesktop;
   const positionSidebarTooltip = useCallback((event: SyntheticEvent<HTMLElement>) => {
     const link = event.currentTarget;
@@ -224,10 +208,7 @@ function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
   const isNavItemActive = (item: SidebarNavItem) =>
     isSidebarItemActive(item, sectionId, location.pathname);
 
-  const navItems = useMemo(
-    () => buildSidebarNavItems(ticketmasterConfigured, user),
-    [ticketmasterConfigured, user],
-  );
+  const navItems = useMemo(() => buildSidebarNavItems(user), [user]);
 
   const translateClass = mode === "hidden" ? "-translate-x-full" : "translate-x-0";
   const tooltipHandler = isIcons ? positionSidebarTooltip : undefined;

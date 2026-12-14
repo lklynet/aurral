@@ -2,7 +2,7 @@ import { isRecord } from "../../lib/isRecord.ts";
 import { dbHelpers } from "../config/db-sqlite.ts";
 import { logger } from "./logger.ts";
 
-export interface LibraryImage {
+interface LibraryImage {
   remoteUrl?: string | null;
   imageUrl?: string | null;
   url?: string | null;

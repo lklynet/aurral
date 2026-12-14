@@ -2,9 +2,11 @@ import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { isCancelableDownload, type ActivityRequest } from "../../../../lib/activity.ts";
-import { Check, ChevronRight, Music, Pause, Play } from "../../components/icons";
+import { Check, ChevronRight, Music } from "../../components/icons";
 import RouteLink from "../../components/RouteLink";
-import { useAudioQueue } from "../../contexts/audioQueueContext";
+import { useTrackPlayback } from "../../hooks/useTrackPlayback";
+import { playbackAction } from "../../components/playbackAction";
+import { normalizeQueueTrack } from "../../utils/audioQueue";
 import { useAuth } from "../../contexts/AuthContext";
 import { useToast } from "../../contexts/ToastContext";
 import { buildAuthenticatedApiUrl } from "../../utils/api/core.ts";
@@ -91,28 +93,24 @@ export function GroupRow({ group, open }: { group: Group; open: () => void }) {
 }
 
 function Preview({ item, id }: { item: ActivityRequest; id: string }) {
-  const { currentTrack, isPlaying, playTrack, togglePlayPause } = useAudioQueue();
-  const current = currentTrack?.id === id;
-  const playing = current && isPlaying;
+  const { playback } = useTrackPlayback();
+  const control = playback(
+    normalizeQueueTrack({
+      id,
+      src: getStagingStreamUrl(id),
+      title: item.trackName || "Track",
+      artist: item.artistName || "Artist",
+      album: item.albumName || "",
+      albumMbid: item.albumMbid,
+      isPreview: true,
+    }),
+  );
+  if (!control.onPlay) return null;
+  const { Icon, label, shortLabel } = playbackAction(control);
   return (
-    <button
-      type="button"
-      className="btn btn-ghost"
-      onClick={() =>
-        current
-          ? togglePlayPause()
-          : playTrack({
-              id,
-              src: getStagingStreamUrl(id),
-              title: item.trackName || "Track",
-              artist: item.artistName || "Artist",
-              album: item.albumName || "",
-              albumMbid: item.albumMbid,
-            })
-      }
-    >
-      {playing ? <Pause /> : <Play />}
-      {playing ? "Pause" : "Preview"}
+    <button type="button" className="btn btn-ghost" onClick={control.onPlay} aria-label={label}>
+      <Icon />
+      {shortLabel ?? label}
     </button>
   );
 }

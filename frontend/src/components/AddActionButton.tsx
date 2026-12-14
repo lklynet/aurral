@@ -11,7 +11,7 @@ import TooltipButton from "./TooltipButton";
 import { DotLoader } from "./DotLoader";
 import { LibraryItemMenu, type LibraryMenuItem } from "./LibraryItemMenu";
 
-export type AddActionButtonProps = ComponentPropsWithoutRef<"button"> & {
+type AddActionButtonProps = ComponentPropsWithoutRef<"button"> & {
   label?: string | null;
   onAdd?: (event: MouseEvent<HTMLButtonElement>) => void;
   items?: LibraryMenuItem[] | null;

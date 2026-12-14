@@ -4,8 +4,7 @@ import { testUser } from "../helpers/userFixtures.ts";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "vite-plus/test";
-import { assertDownloadClient } from "../../backend/services/download/downloadClient.ts";
-import { DownloadClientRegistry } from "../../backend/services/download/downloadClientRegistry.ts";
+import { downloadClientRegistry } from "../../backend/services/download/downloadClientSettings.ts";
 import { SlskdClient } from "../../backend/services/slskdClient.ts";
 import {
   DeemixClient,
@@ -14,34 +13,10 @@ import {
 } from "../../backend/services/deemixClient.ts";
 import { QUALITY_TIERS } from "../../lib/qualityTiers.ts";
 
-function client(key: string, configured: boolean) {
-  const updates: unknown[] = [];
-  return {
-    key,
-    name: key,
-    updates,
-    isConfigured: () => configured,
-    testConnection: async () => ({ ok: true, configured: true }),
-    getStatus: () => ({ configured }),
-    updateConfig: (config: unknown) => updates.push(config),
-  };
-}
-
-test("download client registry validates, updates, and selects adapters", () => {
-  const first = client("first", true);
-  const second = client("second", false);
-  const registry = new DownloadClientRegistry([first, second]);
-
-  registry.updateConfig({ first: { url: "first" }, second: { url: "second" } });
-
-  assert.equal(registry.get("first"), first);
-  assert.deepEqual(registry.getAll(), [first, second]);
-  assert.deepEqual(first.updates, [{ url: "first" }]);
-  assert.deepEqual(second.updates, [{ url: "second" }]);
-  assert.throws(
-    () => assertDownloadClient({ isConfigured() {} }),
-    /DownloadClient\.testConnection must be a function/,
-  );
+test("download client registry selects built-in adapters by key", () => {
+  assert.equal(downloadClientRegistry.get("slskd")?.key, "slskd");
+  assert.equal(downloadClientRegistry.get("unknown"), null);
+  assert.ok(downloadClientRegistry.getAll().length >= 7);
 });
 
 test("deemix needs an enabled adapter with a server URL", () => {

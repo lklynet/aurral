@@ -5,7 +5,7 @@ import { useDiscoveryStatus } from "../../../hooks/useDiscoveryStatus";
 import { useStorageHealth } from "../../../hooks/useStorageHealth";
 import { queryKeys } from "../../../queryClient.ts";
 import { authClient } from "../../../utils/api/clients/auth.ts";
-import { formatDateTime, setDateTimeFormat } from "../../../utils/dateTime.ts";
+import { formatDateTime } from "../../../utils/dateTime.ts";
 import { ApiKeyRow } from "../components/ApiKeyRow";
 import {
   SettingsActions,
@@ -125,10 +125,7 @@ function SystemOverview() {
           <Select
             id="date-time-format"
             value={settings.dateTimeFormat}
-            onChange={(dateTimeFormat) => {
-              setDateTimeFormat(dateTimeFormat);
-              updateSettings({ ...settings, dateTimeFormat });
-            }}
+            onChange={(dateTimeFormat) => updateSettings({ ...settings, dateTimeFormat })}
             options={[
               { value: "browser", label: "Browser default" },
               { value: "day-first", label: "14:30 09/08/2026" },

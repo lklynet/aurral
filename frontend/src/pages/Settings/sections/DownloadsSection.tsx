@@ -1,10 +1,11 @@
 import "./downloads.css";
+import StatePanel from "../../../components/StatePanel";
+import { DotLoader } from "../../../components/DotLoader";
 import { useServerSettings } from "../SettingsProviders";
 import { useSettingsRoute } from "../../../navigation/settingsRoute";
 import { providerStatus } from "../utils/serviceStatus";
 import {
   SettingsGroup,
-  SettingsNote,
   SettingsPage,
   SettingsServiceRow,
   useSettingsItem,
@@ -20,7 +21,8 @@ import {
 import { ProwlarrDetail, prowlarrServiceStatus } from "./downloads/ProwlarrDetail";
 import { QualityGroup, QualityProfileDetail } from "./downloads/QualityProfileDetail";
 import { PathMappingDetail, PathMappingsTable, resolveMappingItem } from "./downloads/PathMappings";
-import { pluginStatus, usePlugins } from "./PluginsSection";
+import { pluginStatus } from "./PluginsSection";
+import { usePlugins } from "../settingsIndicators";
 import { DownloadSourceList, type DownloadSourceRow } from "./downloads/DownloadSources";
 import { ManagedSlskdPrompt, SlskdDetail, useManagedSlskd } from "./downloads/SlskdDetail";
 
@@ -74,7 +76,7 @@ export function resolveDownloadsSubpage({
 }: {
   item: string | null;
   activeClient: DownloadClientDefinition | undefined;
-  availableClients: DownloadClientDefinition[];
+  availableClients: DownloadClientDefinition[] | null;
   managedSlskdAvailable: boolean;
   mapping: { index: number | null } | null;
 }) {
@@ -84,7 +86,7 @@ export function resolveDownloadsSubpage({
   if (activeClient) {
     return <DownloadClientDetail key={activeClient.key} definition={activeClient} />;
   }
-  if (item === "add-client") {
+  if (item === "add-client" && availableClients) {
     return (
       <AddDownloadClient
         available={availableClients}
@@ -121,14 +123,30 @@ export function DownloadsSection() {
   const subpage = resolveDownloadsSubpage({
     item,
     activeClient,
-    availableClients,
+    availableClients: downloadClientSettings ? availableClients : null,
     managedSlskdAvailable: managedSlskd?.supported === true,
     mapping,
   });
   if (subpage) return subpage;
+  if (!downloadClientSettings)
+    return (
+      <SettingsPage title="Downloads">
+        {data.clientsLoading ? (
+          <p className="settings-loading">
+            <DotLoader size="sm" label={null} /> Loading download clients…
+          </p>
+        ) : (
+          <StatePanel
+            role="alert"
+            title="Couldn’t load download clients"
+            onRetry={() => data.retryClients()}
+          />
+        )}
+      </SettingsPage>
+    );
 
   let clientsNote: string | undefined;
-  if (downloadClientSettings && sources.length === 0) {
+  if (sources.length === 0) {
     clientsNote = "No clients are on.";
   } else if (sources.length > 1) {
     clientsNote = "Aurral tries them top to bottom.";
@@ -151,11 +169,6 @@ export function DownloadsSection() {
           ) : null
         }
       >
-        {downloadClientSettings ? null : (
-          <SettingsNote tone="warning">
-            Couldn&apos;t load download clients. Refresh the page to retry.
-          </SettingsNote>
-        )}
         <DownloadSourceList rows={sources} />
       </SettingsGroup>
       <ManagedSlskdPrompt onlyYtdlp={onlyYtdlp} slskdEnabled={slskdEnabled} />

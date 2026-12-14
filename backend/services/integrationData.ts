@@ -13,8 +13,37 @@ export const lenientCount = lenient(v.union([v.number(), v.string()]));
 const unreadable = ({ service, endpoint }: Source, reason: string) =>
   new Error(`${service} sent ${endpoint.split("?")[0]} data Aurral can't read: ${reason}`);
 
+type ContainsStrictObject<S> = S extends { readonly type: "object" | "strict_object" }
+  ? true
+  : S extends { readonly entries: infer Entries }
+    ? true extends { [K in keyof Entries]: ContainsStrictObject<Entries[K]> }[keyof Entries]
+      ? true
+      : false
+    : S extends { readonly item: infer Item }
+      ? ContainsStrictObject<Item>
+      : S extends { readonly wrapped: infer Wrapped }
+        ? ContainsStrictObject<Wrapped>
+        : S extends { readonly value: infer Value }
+          ? ContainsStrictObject<Value>
+          : S extends { readonly options: readonly (infer Option)[] }
+            ? true extends ContainsStrictObject<Option>
+              ? true
+              : false
+            : S extends { readonly items: readonly (infer Item)[] }
+              ? true extends ContainsStrictObject<Item>
+                ? true
+                : false
+              : false;
+
+type StrictObjectError = {
+  readonly "Integration schemas must use v.looseObject() instead of v.object() so unknown keys survive round-trips": never;
+};
+
+export type LooseIntegrationSchema<Schema extends v.GenericSchema> = Schema &
+  (ContainsStrictObject<Schema> extends true ? StrictObjectError : unknown);
+
 export function readOne<Schema extends v.GenericSchema>(
-  schema: Schema,
+  schema: LooseIntegrationSchema<Schema>,
   data: unknown,
   source: Source,
 ): v.InferOutput<Schema> {
@@ -24,7 +53,7 @@ export function readOne<Schema extends v.GenericSchema>(
 }
 
 export function readMany<Schema extends v.GenericSchema>(
-  schema: Schema,
+  schema: LooseIntegrationSchema<Schema>,
   data: unknown,
   source: Source,
 ): v.InferOutput<Schema>[] {

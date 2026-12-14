@@ -296,7 +296,13 @@ test("tracks remember who added them, and copies start fresh", async () => {
   assert.deepEqual(
     v
       .parse(
-        v.array(v.looseObject({ trackName: v.string(), addedBy: v.nullable(v.string()) })),
+        v.array(
+          v.looseObject({
+            trackName: v.string(),
+            addedBy: v.nullable(v.string()),
+            releaseTitle: v.nullable(v.string()),
+          }),
+        ),
         jobs.body,
       )
       .map((job) => [job.trackName, job.addedBy]),

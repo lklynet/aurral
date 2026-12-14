@@ -4,7 +4,7 @@ import { emailConfig, sendMagicLinkEmail } from "./email.ts";
 import type { Bindings } from "./index.ts";
 import { normalizeCode } from "./links.ts";
 
-export const identityEmail = (provider: string, id: string) => `${provider}-${id}@users.aurral.org`;
+const identityEmail = (provider: string, id: string) => `${provider}-${id}@users.aurral.org`;
 
 const asIdentity = (provider: string, id: string) => ({
   email: identityEmail(provider, id),

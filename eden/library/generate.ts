@@ -80,19 +80,19 @@ function trackTags({ album, release, track }: PlannedTrack) {
   return tags;
 }
 
-export function trackFileName({ release, track }: PlannedTrack, extension: string) {
+function trackFileName({ release, track }: PlannedTrack, extension: string) {
   const discs = new Set((release.tracks ?? []).map((entry) => entry.mediumnumber ?? 1)).size;
   const position = String(track.trackposition ?? 0).padStart(2, "0");
   const prefix = discs > 1 ? `${track.mediumnumber ?? 1}-${position}` : position;
   return `${prefix} - ${pathPart(track.trackname ?? "Untitled")}.${extension}`;
 }
 
-export function albumFolder(album: CatalogueAlbum) {
+function albumFolder(album: CatalogueAlbum) {
   const artist = artistNames(album).get(album.artistid ?? "") ?? "Unknown Artist";
   return path.join(pathPart(artist), pathPart(album.title));
 }
 
-export function planAlbum(album: CatalogueAlbum): PlannedTrack[] {
+function planAlbum(album: CatalogueAlbum): PlannedTrack[] {
   const edition = albumEdition(album);
   if (!edition) return [];
   return edition.tracks.map((track) => ({
@@ -103,13 +103,13 @@ export function planAlbum(album: CatalogueAlbum): PlannedTrack[] {
   }));
 }
 
-export function writeTrack(folder: string, planned: PlannedTrack, cover: CoverImage) {
+function writeTrack(folder: string, planned: PlannedTrack, cover: CoverImage) {
   const file = path.join(folder, trackFileName(planned, "flac"));
   writeSilentFlac(file, { durationMs: planned.durationMs, tags: trackTags(planned), cover });
   return file;
 }
 
-export function writeAlbum(folder: string, tracks: PlannedTrack[]) {
+function writeAlbum(folder: string, tracks: PlannedTrack[]) {
   const [first] = tracks;
   if (!first) return [];
   mkdirSync(folder, { recursive: true });
@@ -220,7 +220,7 @@ const worldManifestSchema = v.array(
     ),
   }),
 );
-export type WorldManifest = v.InferOutput<typeof worldManifestSchema>;
+type WorldManifest = v.InferOutput<typeof worldManifestSchema>;
 
 // YouTube IDs are 11 URL-safe characters.
 export const worldSongId = (release: number, track: number) =>

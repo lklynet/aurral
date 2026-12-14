@@ -1,4 +1,4 @@
-export type SubsonicEntry = {
+type SubsonicEntry = {
   id: string;
   name: string;
   title: string;
