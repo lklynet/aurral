@@ -28,6 +28,7 @@ import type { Flow } from "../../utils/playlistStats.ts";
 import { PlaylistEditModal } from "./PlaylistEditModal.tsx";
 import { formatTrackTotal, usePlaylistTracks } from "./playlistPageUtils.ts";
 import { usePlaylistStatus } from "./usePlaylistStatus.ts";
+import { useHasPluginFlowSource } from "../../hooks/usePluginActions.ts";
 
 const flowParam = (flowId: string) => ({ flowId: encodeURIComponent(flowId) });
 
@@ -182,6 +183,7 @@ export default function FlowEditor({ flowId, onClose }: { flowId: string; onClos
   const navigate = useNavigate();
   const { showSuccess, showError } = useToast();
   const { flows, fetchStatus } = usePlaylistStatus();
+  const pluginSourcesAvailable = useHasPluginFlowSource();
   const { artworkUrlFor } = usePlaylistArtwork();
   const [selection, setSelection] = useState<{ id: string; draft: FlowDraft }>(() => ({
     id: flowId,
@@ -403,6 +405,7 @@ export default function FlowEditor({ flowId, onClose }: { flowId: string; onClos
                 setSelection((current) => ({ ...current, draft: updater(current.draft) }));
                 setError("");
               }}
+              pluginSourcesAvailable={pluginSourcesAvailable}
             />
             <div className="flow-editor__footer">
               <button

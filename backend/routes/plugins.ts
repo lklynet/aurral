@@ -31,6 +31,7 @@ import {
 import { activePlugins, setSafeMode } from "../services/plugins/pluginStore.ts";
 import { listPluginImportLists } from "../services/plugins/pluginImportList.ts";
 import { hasAlbumGroupsPlugin, pluginAlbumGroups } from "../services/plugins/pluginAlbumGroups.ts";
+import { hasFlowSourcePlugin } from "../services/plugins/pluginFlowSource.ts";
 import { PLUGIN_ACTION_MAX_TRACKS } from "../../lib/pluginActions.ts";
 
 const pluginParam = v.object({ id: v.string() });
@@ -80,6 +81,7 @@ export default new Hono<AppEnv>()
       {
         actions: listPluginActions(c.var.user, plugins),
         albumGroups: hasAlbumGroupsPlugin(plugins),
+        flowSource: hasFlowSourcePlugin(plugins),
       },
       200,
     );

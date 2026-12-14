@@ -51,6 +51,7 @@ const flowFields = {
       trending: v.nullish(count),
       focus: v.nullish(count),
       newReleases: v.nullish(count),
+      plugins: v.nullish(count),
     }),
   ),
   size: v.nullish(count),

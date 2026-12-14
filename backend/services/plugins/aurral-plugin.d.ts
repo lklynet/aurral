@@ -246,6 +246,9 @@ export interface AurralPlugin {
   radio?(
     input: Base & { user: User; seed: { trackId: number }; count: number },
   ): Answer<{ trackIds: number[] } | null>;
+  flowSource?(
+    input: Base & { user: User; count: number; artists: string[] },
+  ): Answer<{ trackIds: number[] } | null>;
   albumGroups?(
     input: Base & { user: User; album: Album },
   ): Answer<{ tab: string; groups: AlbumGroup[] } | null>;

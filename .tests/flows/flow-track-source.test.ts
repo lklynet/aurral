@@ -92,14 +92,36 @@ test("a plan fills each source's share, then backfills without repeating an arti
       trending: [],
       focus: [],
       newReleases: [],
+      plugins: [],
     },
     excludeArtistKeys: new Set(),
     targetSize: 3,
-    sourceTargets: { discover: 1, mix: 1, trending: 1, focus: 0, newReleases: 0 },
+    sourceTargets: { discover: 1, mix: 1, trending: 1, focus: 0, newReleases: 0, plugins: 0 },
   });
   assert.deepEqual(
     plan.primaryTracks.map((track) => track.artistName),
     ["Shared", "Discover"],
+  );
+});
+
+test("plugin picks fill their share between Discover and Trending", () => {
+  const source = new FlowTrackSource();
+  const plan = source._assembleFlowPlan({
+    candidateMap: {
+      discover: [candidate(source, "Discover")],
+      mix: [],
+      trending: [candidate(source, "Trending")],
+      focus: [],
+      newReleases: [],
+      plugins: [candidate(source, "Plugin One"), candidate(source, "Plugin Two")],
+    },
+    excludeArtistKeys: new Set(),
+    targetSize: 4,
+    sourceTargets: { discover: 1, mix: 0, trending: 1, focus: 0, newReleases: 0, plugins: 2 },
+  });
+  assert.deepEqual(
+    plan.primaryTracks.map((track) => track.artistName),
+    ["Discover", "Plugin One", "Plugin Two", "Trending"],
   );
 });
 
@@ -112,11 +134,12 @@ test("a short flow backfills with every source's new artists before last run's",
       trending: [],
       focus: [candidate(source, "Focus Fresh"), candidate(source, "Focus Again")],
       newReleases: [],
+      plugins: [],
     },
     excludeArtistKeys: new Set(),
     lastRunArtistKeys: new Set(["name:focus again"]),
     targetSize: 2,
-    sourceTargets: { discover: 0, mix: 0, trending: 0, focus: 1, newReleases: 1 },
+    sourceTargets: { discover: 0, mix: 0, trending: 0, focus: 1, newReleases: 1, plugins: 0 },
   });
   assert.deepEqual(
     plan.primaryTracks.map((track) => track.artistName),

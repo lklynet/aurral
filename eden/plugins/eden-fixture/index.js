@@ -140,4 +140,8 @@ export default {
       return { name: "Eden import", artworkUrl: null, tracks };
     },
   },
+  async flowSource(input) {
+    await note(input, "flowSource", { count: input.count, artists: input.artists });
+    return null;
+  },
 };

@@ -97,6 +97,10 @@ export function useHasPluginAlbumGroups() {
   return Boolean(usePluginActionsQuery().data?.albumGroups);
 }
 
+export function useHasPluginFlowSource() {
+  return Boolean(usePluginActionsQuery().data?.flowSource);
+}
+
 export function usePluginActions() {
   const showResult = useShowPluginActionResult();
   const { showError } = useToast();

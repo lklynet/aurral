@@ -37,6 +37,7 @@ Aurral calls one function with one object and waits for its answer.
   "downloadSource": null,
   "importList": null,
   "radio": false,
+  "flowSource": false,
   "albumGroups": false,
   "schedule": null,
   "apiAccess": false
@@ -60,6 +61,7 @@ Aurral calls one function with one object and waits for its answer.
 | `downloadSource` | `{}` for a track source. Add `"albums": true` to download albums, `"tracks": false` for an album-only source, `"files": true` to download one track from an album, `"upgrades": true` to supply quality upgrades, and `"input"` to ask for text in Manual Search. See [Download sources](#download-sources). |
 | `importList`     | `{ "label": "Bandcamp", "hosts": ["bandcamp.com"] }` to import playlists from links on those hosts. See [Import lists](#import-lists).                                                                                                                                                                       |
 | `radio`          | `true` to pick the tracks for a song's radio. See [Song radio](#song-radio).                                                                                                                                                                                                                                 |
+| `flowSource`     | `true` to supply a flow's tracks. See [Flow sources](#flow-sources).                                                                                                                                                                                                                                         |
 | `albumGroups`    | `true` to group an album's tracks under headings. See [Album groups](#album-groups).                                                                                                                                                                                                                         |
 | `schedule`       | `"15m"`, `"1h"`, `"6h"`, or `"24h"` to run `scheduled` that often. See [Schedules](#schedules).                                                                                                                                                                                                              |
 | `apiAccess`      | `true` to get a key to Aurral's API. See [Aurral's API](#aurrals-api).                                                                                                                                                                                                                                       |
@@ -97,7 +99,7 @@ export default {
 };
 ```
 
-Each manifest entry needs its function: `test`, `actions.<id>`, `events["<event>"]`, `downloadSource.search` and the rest, `importList.fetch`, `radio`, `albumGroups`, or `scheduled`. A missing function counts as broken.
+Each manifest entry needs its function: `test`, `actions.<id>`, `events["<event>"]`, `downloadSource.search` and the rest, `importList.fetch`, `radio`, `flowSource`, `albumGroups`, or `scheduled`. A missing function counts as broken.
 
 ## Test
 
@@ -280,6 +282,14 @@ Add `"sync": false` when a link's playlist never changes, such as a playlist the
 Set `"radio": true` and export `radio`. When someone starts radio from a single Library song, Aurral calls `radio({ user, seed, count })`. `user` is as in actions, `seed.trackId` is the song's Library track `id`, and `count` is how many tracks Aurral wants. Return `{ trackIds }` with Library track ids in play order, up to 500, or `null` to leave the radio to Aurral. When more than one radio plugin is on, Aurral asks only the first by id.
 
 Aurral keeps your order and drops repeats, the seed song, songs already in the queue, songs it can't play, and artists the user blocked. It plays its own radio instead when fewer than half of `count` are left, when `radio` throws, or when there's no answer within 2.5 seconds. A call that takes longer than 10 seconds counts as broken. Album and artist radio don't call plugins.
+
+## Flow sources
+
+Set `"flowSource": true` and export `flowSource`. A flow is a playlist Aurral keeps refilling, and its mix decides how many tracks each source contributes. When a flow's mix gives plugins a share, Aurral calls `flowSource({ user, count, artists })` on every plugin with the capability on. `user` is as in actions, `count` is how many tracks Aurral wants from that plugin, and `artists` are up to 10 artist names the flow starts from: its similar artists, plus your recent listening when the flow uses it. Return `{ trackIds }` with numeric Library track ids in play order, up to 500, or `null` to leave the share to Aurral's other sources.
+
+Aurral keeps your order and drops repeats, ids that aren't in the Library, a second track from the same artist, blocked artists, and tracks the flow's tag or year filters exclude. Each track's reason names your plugin. Aurral asks its other sources for whatever is left, so a partial answer is safe. With several flow plugins on, each gets an even share and the picks interleave, so one long list can't crowd out another.
+
+A flow runs in the background, so a plugin has 10 seconds, and a call that takes longer counts as broken, like radio's. An error the plugin throws skips that plugin's share for the run and never counts. In safe mode, or when no flow plugin is on, flows never call `flowSource`. The mix shows its plugin share in the flow editor only when a plugin has the capability on.
 
 ## Album groups
 

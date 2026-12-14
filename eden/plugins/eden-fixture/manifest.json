@@ -42,6 +42,7 @@
     "input": { "label": "Eden note", "placeholder": "Anything, written to calls.jsonl" }
   },
   "importList": { "label": "Eden", "hosts": ["eden.test"] },
+  "flowSource": true,
   "schedule": "15m",
   "apiAccess": true
 }

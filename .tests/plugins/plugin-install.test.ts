@@ -430,6 +430,7 @@ test("the official catalog reads catalog.json from the latest release, falls bac
           events: [],
           importList: null,
           radio: false,
+          flowSource: false,
           albumGroups: false,
           schedule: null,
           settings: [],

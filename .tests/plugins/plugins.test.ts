@@ -38,6 +38,7 @@ const [
   libraryStore,
   { buildRadio },
   { addDiscoveryFeedback },
+  { FlowTrackSource },
 ] = await setupIsolatedBackend(
   "plugins",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -61,6 +62,7 @@ const [
   () => import("../../backend/services/libraryMediaStore.ts"),
   () => import("../../backend/services/radio.ts"),
   () => import("../../backend/services/discovery/feedback.ts"),
+  () => import("../../backend/services/flows/flowTrackSource.ts"),
 );
 
 const admin = testUser(1, { username: "admin", role: "admin" });
@@ -1044,3 +1046,149 @@ test("artist radio and a turned-off radio capability don't call the plugin", asy
 
   assert.equal(lastError(), null);
 });
+
+const flowSourceReturning = (body: string) => `export default { flowSource: (input) => ${body} };`;
+const seedFlowOwner = () =>
+  db
+    .prepare("INSERT INTO users (id, username, password_hash) VALUES (?, ?, '')")
+    .run(owner.id, owner.username);
+const flowFor = (mix: Record<string, number>, size = 4) =>
+  new FlowTrackSource().buildFlowRunPlan({ size, mix, ownerUserId: owner.id });
+
+test("a flow-source plugin's tracks join the flow, in order, with the plugin's name as the reason", async () => {
+  seedFlowOwner();
+  const [portishead] = libraryTracks("Portishead", 1);
+  const [monologue] = libraryTracks("Monologue", 1);
+  const [morcheeba] = libraryTracks("Morcheeba", 1);
+  addDiscoveryFeedback(owner.id, { action: "block_artist", artistName: "Morcheeba" });
+  await install(
+    "similar",
+    { flowSource: true },
+    flowSourceReturning(
+      `input.user.id === ${owner.id} && input.user.username === "owner" && input.count >= 4 && Array.isArray(input.artists)
+        ? { trackIds: [${morcheeba}, ${monologue}, ${portishead}, ${portishead}, 999_999] }
+        : null`,
+    ),
+  );
+  await turnOn("similar");
+
+  const plan = await flowFor({ plugins: 1 });
+
+  assert.deepEqual(
+    plan.primaryTracks.map((track) => [track.artistName, track.albumName, track.reason]),
+    [
+      ["Monologue", "Monologue LP", "From Plugin similar"],
+      ["Portishead", "Portishead LP", "From Plugin similar"],
+    ],
+  );
+});
+
+for (const [name, body] of [
+  ["returns null", "null"],
+  ["throws", "{ throw new Error('service is down') }"],
+]) {
+  test(`a flow fill leaves the plugin's share empty when it ${name}`, async () => {
+    seedFlowOwner();
+    libraryTracks("Portishead", 2);
+    const code =
+      name === "throws" ? `export default { flowSource() ${body} };` : flowSourceReturning(body!);
+    await install("similar", { flowSource: true }, code);
+    await turnOn("similar");
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    try {
+      assert.deepEqual((await flowFor({ plugins: 1 })).primaryTracks, []);
+    } finally {
+      warn.mockRestore();
+    }
+    const [similar] = (await listPlugins()).plugins;
+    assert.equal(similar?.enabled, true);
+  });
+}
+
+test("flows never call a plugin whose capability is off, in safe mode, or with a zero share", async () => {
+  seedFlowOwner();
+  libraryTracks("Portishead", 1);
+  await install(
+    "similar",
+    { flowSource: true },
+    flowSourceReturning("{ throw new Error('called') }"),
+  );
+  await turnOn("similar", { capabilities: { flowSource: false } });
+  assert.deepEqual((await flowFor({ plugins: 1 })).primaryTracks, []);
+
+  await turnOn("similar", { capabilities: { flowSource: true } });
+  setSafeMode(true);
+  assert.deepEqual((await flowFor({ plugins: 1 })).primaryTracks, []);
+  setSafeMode(false);
+
+  // A zero plugin share is never asked about, even with the capability on.
+  const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+  try {
+    assert.deepEqual((await flowFor({ discover: 100 })).primaryTracks, []);
+  } finally {
+    warn.mockRestore();
+  }
+  const lastError = () =>
+    db.prepare<[], { error: string | null }>("SELECT last_error AS error FROM plugins").get()
+      ?.error;
+  assert.equal(lastError(), null);
+});
+
+test("every flow-source plugin gets an even share of the plugin tracks", async () => {
+  seedFlowOwner();
+  const idsOf = (names: string[]) => names.flatMap((name) => libraryTracks(name, 1));
+  const alphaIds = idsOf(["Alpha One", "Alpha Two", "Alpha Three"]);
+  const betaIds = idsOf(["Beta One", "Beta Two", "Beta Three"]);
+  await install(
+    "alpha",
+    { flowSource: true },
+    flowSourceReturning(`input.count === 3 ? { trackIds: ${JSON.stringify(alphaIds)} } : null`),
+  );
+  await install(
+    "beta",
+    { flowSource: true },
+    flowSourceReturning(`input.count === 3 ? { trackIds: ${JSON.stringify(betaIds)} } : null`),
+  );
+  await turnOn("alpha");
+  await turnOn("beta");
+
+  const tracks = await new FlowTrackSource().getPluginSourceTracks(
+    6,
+    {},
+    { ownerUserId: owner.id },
+  );
+
+  assert.deepEqual(
+    tracks.map((track) => [track.artistName, track.reason]),
+    [
+      ["Alpha One", "From Plugin alpha"],
+      ["Beta One", "From Plugin beta"],
+      ["Alpha Two", "From Plugin alpha"],
+      ["Beta Two", "From Plugin beta"],
+      ["Alpha Three", "From Plugin alpha"],
+      ["Beta Three", "From Plugin beta"],
+    ],
+  );
+});
+
+test("a flow doesn't wait past ten seconds for a slow plugin", async () => {
+  seedFlowOwner();
+  libraryTracks("Portishead", 1);
+  await install("similar", { flowSource: true }, flowSourceReturning("new Promise(() => {})"));
+  await turnOn("similar");
+  const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+  try {
+    // Real timers: the 10s answer deadline only exists once the plugin
+    // process is up, and fake timers starve that handshake.
+    const tracks = await new FlowTrackSource().getPluginSourceTracks(
+      4,
+      {},
+      { ownerUserId: owner.id },
+    );
+    assert.deepEqual(tracks, []);
+  } finally {
+    warn.mockRestore();
+  }
+  const [similar] = (await listPlugins()).plugins;
+  assert.equal(similar?.enabled, true);
+}, 20_000);

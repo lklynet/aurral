@@ -31,7 +31,14 @@ export interface FlowDraft {
   scheduleTime?: string;
 }
 
-const NO_TRACKS: FlowMix = { discover: 0, mix: 0, trending: 0, focus: 0, newReleases: 0 };
+const NO_TRACKS: FlowMix = {
+  discover: 0,
+  mix: 0,
+  trending: 0,
+  focus: 0,
+  newReleases: 0,
+  plugins: 0,
+};
 
 const NEW_FLOW_TEMPLATE = {
   name: "Discover",
@@ -206,6 +213,7 @@ const SOURCE_ALONE: Record<Exclude<FlowSource, "focus">, string> = {
   mix: "Artists in your Library",
   trending: "Trending this week",
   newReleases: "New releases you're missing",
+  plugins: "Recommendations from your plugins",
 };
 
 const SOURCE_SHORT: Record<FlowSource, string> = {
@@ -214,6 +222,7 @@ const SOURCE_SHORT: Record<FlowSource, string> = {
   trending: "Trending",
   focus: "Similar artists",
   newReleases: "New releases",
+  plugins: "Plugins",
 };
 
 export const draftRecipe = (draft: FlowDraft): FlowRecipe => ({

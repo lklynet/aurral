@@ -18,6 +18,7 @@ test("the recipe line names what a flow is built from", () => {
     [only("discover"), "Your recommendations"],
     [only("mix"), "Artists in your Library"],
     [only("newReleases"), "New releases you're missing"],
+    [only("plugins"), "Recommendations from your plugins"],
     [
       {
         ...only("focus"),
@@ -79,7 +80,7 @@ test("the next refresh skips today once its hour has passed", () => {
 test("skipped tags alone do not give Artists and tags anything to start from", () => {
   const draft = {
     ...flowToForm({ name: "Night Bus" }),
-    counts: { discover: 0, mix: 0, trending: 0, focus: 10, newReleases: 0 },
+    counts: { discover: 0, mix: 0, trending: 0, focus: 10, newReleases: 0, plugins: 0 },
     excludeTags: "christmas",
   };
 

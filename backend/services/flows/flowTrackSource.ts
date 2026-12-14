@@ -24,9 +24,16 @@ import { getYear } from "../providers/metadataRanking.ts";
 import { buildLibraryReadModel } from "../libraryReadModel.ts";
 import {
   getLibraryForArtistReferences,
+  getLibraryForTrackIds,
   iterateLibraryArtistProjection,
 } from "../libraryQueryService.ts";
+import type { LibraryAlbum, LibraryRowArtist, LibraryTrack } from "../libraryQuery/core.ts";
 import { getRecentListeningArtists } from "./flowTemplates.ts";
+import {
+  flowSourcePlugins,
+  pluginFlowSourceTrackIds,
+  splitFlowSourceBudget,
+} from "../plugins/pluginFlowSource.ts";
 import BoundedMap from "../boundedMap.ts";
 import type { NormalizedTrack } from "../providers/metadataMappers.ts";
 import type { getRecentMissingReleases } from "../discovery/recentReleases.ts";
@@ -154,6 +161,7 @@ const HARVEST_BATCH = 24;
 const LIBRARY_ARTIST_LIMIT = 45;
 const FILTERED_ARTIST_LIMIT = 300;
 const FILTERED_CHART_LIMIT = 500;
+const PLUGIN_SOURCE_ARTIST_LIMIT = 10;
 const ARTIST_TOP_TRACKS_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const LIBRARY_OWNERSHIP_CACHE_TTL_MS = 10 * 60 * 1000;
 const LIBRARY_ARTIST_KEYS_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -781,7 +789,14 @@ export class FlowTrackSource {
     targetSize: number;
     sourceTargets: Record<FlowSource, number>;
   }) {
-    const orderedSources: FlowSource[] = ["newReleases", "focus", "mix", "discover", "trending"];
+    const orderedSources: FlowSource[] = [
+      "newReleases",
+      "focus",
+      "mix",
+      "discover",
+      "plugins",
+      "trending",
+    ];
     const usedArtistKeys = new Set(excludeArtistKeys);
     const primaryTracks = orderedSources.flatMap((source) =>
       this._selectFromCandidates(candidateMap[source], sourceTargets[source], usedArtistKeys),
@@ -853,6 +868,7 @@ export class FlowTrackSource {
       focus: (limit) =>
         this.getFocusTracks(limit, flow, { ...base, excludeArtistKeys: outsideLibrary }),
       newReleases: (limit) => this.getNewReleaseTracks(limit, { ...base, excludeArtistKeys }),
+      plugins: (limit) => this.getPluginSourceTracks(limit, flow, { ...base, excludeArtistKeys }),
     };
     const harvested = await Promise.all(
       FLOW_SOURCES.map(async (source) => {
@@ -876,6 +892,7 @@ export class FlowTrackSource {
       trending: [],
       focus: [],
       newReleases: [],
+      plugins: [],
     };
     FLOW_SOURCES.forEach((source, index) => {
       candidateMap[source] = harvested[index] ?? [];
@@ -887,6 +904,198 @@ export class FlowTrackSource {
       targetSize,
       sourceTargets,
     });
+  }
+
+  _pluginSourceSeeds(flow: FlowRunSpec, ownerUserId: number | null) {
+    return dedupeNames([
+      ...(flow.relatedArtists ?? []),
+      ...(flow.recentListening === true && ownerUserId != null
+        ? getRecentListeningArtists(ownerUserId)
+        : []),
+    ]).slice(0, PLUGIN_SOURCE_ARTIST_LIMIT);
+  }
+
+  _pluginSourceUser(ownerUserId: number | null) {
+    if (ownerUserId == null) return null;
+    const row = userOps.getUserById(ownerUserId);
+    if (!row) return null;
+    return {
+      id: row.id,
+      username: row.username,
+      role: row.role === "admin" ? ("admin" as const) : ("user" as const),
+    };
+  }
+
+  _pluginSourceEntries(
+    ids: readonly number[],
+    pluginName: string,
+    filters: FlowFilters,
+    excludeArtistKeys: ReadonlySet<string>,
+  ) {
+    const wanted = [...new Set(ids.filter((id) => Number.isInteger(id) && id > 0))];
+    if (wanted.length === 0) return [];
+    const { artists, albums, tracks } = getLibraryForTrackIds({ ids: wanted });
+    const artistById = new Map(artists.map((artist) => [artist.id, artist]));
+    const albumById = new Map(albums.map((album) => [album.id, album]));
+    const trackById = new Map(tracks.map((track) => [track.id, track]));
+    const reason = `From ${pluginName}`;
+    const entries: FlowTrackEntry[] = [];
+    for (const id of wanted) {
+      const track = trackById.get(id);
+      if (!track) continue;
+      const reference = [...track.albums].sort((left, right) => left.albumId - right.albumId)[0];
+      const album = reference ? albumById.get(reference.albumId) : undefined;
+      const artistRow =
+        track.libraryArtistId != null ? artistById.get(track.libraryArtistId) : undefined;
+      const entry = this._pluginSourceEntry(track, album, artistRow, reason);
+      if (!entry) continue;
+      if (!this._pluginSourceKeeps(entry, filters, excludeArtistKeys)) continue;
+      entries.push(entry);
+    }
+    return entries;
+  }
+
+  _pluginSourceKeeps(
+    entry: FlowTrackEntry,
+    filters: FlowFilters,
+    excludeArtistKeys: ReadonlySet<string>,
+  ) {
+    if (matchesArtistKeys(entry, excludeArtistKeys)) return false;
+    if (
+      this._hasYears(filters) &&
+      !this._matchesYearRange(entry.releaseYear, filters.yearFrom, filters.yearTo)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  _pluginSourceEntry(
+    track: LibraryTrack,
+    album: LibraryAlbum | undefined,
+    artistRow: LibraryRowArtist | undefined,
+    reason: string,
+  ) {
+    const reference = [...track.albums].sort((left, right) => left.albumId - right.albumId)[0];
+    const input: TrackEntryInput = {
+      artistName: track.artistName || artistRow?.name || album?.albumArtist || "",
+      trackName: track.title,
+      albumName: album?.title,
+      artistMbid: this._pluginSourceArtistMbid(track, artistRow),
+      albumMbid: album?.mbid ?? null,
+      trackMbid: track.mbid,
+      releaseYear: album?.releaseDate,
+      durationMs: this._pluginSourceDuration(track),
+      reason,
+    };
+    if (album && reference) {
+      input.releaseMbid = album.releaseGroupMbid;
+      input.trackNumber = reference.trackNumber;
+      input.discNumber = reference.discNumber;
+    }
+    return this._buildTrackEntry(input);
+  }
+
+  _pluginSourceArtistMbid(track: LibraryTrack, artistRow: LibraryRowArtist | undefined) {
+    return track.artistMbid ?? track.artistMbids?.[0] ?? artistRow?.mbid ?? null;
+  }
+
+  _pluginSourceDuration(track: LibraryTrack) {
+    return track.files.find((file) => file.durationMs != null)?.durationMs ?? null;
+  }
+
+  async _filterPluginSourceEntries(
+    entries: FlowTrackEntry[],
+    filters: FlowFilters,
+    blockedTags: ReadonlySet<string>,
+  ) {
+    if (
+      entries.length === 0 ||
+      (filters.tags.size === 0 && filters.excludeTags.size === 0 && blockedTags.size === 0)
+    ) {
+      return entries;
+    }
+    const tagged = await this._keepByTags(
+      entries.map((entry) => ({
+        artist: { artistName: entry.artistName, artistMbid: entry.artistMbid },
+        name: entry.artistName,
+        entry,
+      })),
+      filters,
+      blockedTags,
+    );
+    return tagged.map((item) => item.entry);
+  }
+
+  // The plugin source is one more mix weight: with a zero share, or when no
+  // plugin declares the capability (safe mode hides every plugin), nothing happens.
+  async getPluginSourceTracks(
+    limit: number,
+    flow: FlowRunSpec,
+    context: Partial<SourceContext> = {},
+  ) {
+    const { ownerUserId, filters, excludeArtistKeys, blockedTags } = {
+      ...DEFAULT_CONTEXT,
+      ...context,
+    };
+    if (limit <= 0) return [];
+    const plugins = flowSourcePlugins();
+    if (plugins.length === 0) return [];
+    const user = this._pluginSourceUser(ownerUserId);
+    if (!user) return [];
+    const artists = this._pluginSourceSeeds(flow, ownerUserId);
+    const budgets = splitFlowSourceBudget(limit, plugins.length);
+    const answers = await Promise.all(
+      plugins.map(async (plugin, index) => {
+        const budget = budgets[index] ?? 0;
+        if (budget <= 0) return [];
+        try {
+          return (await pluginFlowSourceTrackIds(plugin, user, budget, artists)) ?? [];
+        } catch (error) {
+          logger.warn(
+            "flows",
+            `Skipped the ${plugin.manifest.name} flow source for flow ${flow.id || "preview"}: ${asAppError(error)?.message}`,
+          );
+          return [];
+        }
+      }),
+    );
+    const seen = new Set<number>();
+    const freshIds = answers.map((answer) =>
+      answer.filter((id) => {
+        const numeric = Number(id);
+        if (!Number.isInteger(numeric) || numeric <= 0 || seen.has(numeric)) return false;
+        seen.add(numeric);
+        return true;
+      }),
+    );
+    const perPlugin = await Promise.all(
+      plugins.map(async (plugin, index) => {
+        const fresh = freshIds[index] ?? [];
+        if (fresh.length === 0) return [];
+        const mapped = this._pluginSourceEntries(
+          fresh,
+          plugin.manifest.name,
+          filters,
+          excludeArtistKeys,
+        );
+        return this._filterPluginSourceEntries(mapped, filters, blockedTags);
+      }),
+    );
+    // Round-robin so one plugin's long list cannot crowd out another's share.
+    const entries: FlowTrackEntry[] = [];
+    for (let index = 0; entries.length < limit; index += 1) {
+      let added = false;
+      for (const list of perPlugin) {
+        const entry = list[index];
+        if (!entry) continue;
+        entries.push(entry);
+        added = true;
+        if (entries.length >= limit) break;
+      }
+      if (!added) break;
+    }
+    return entries;
   }
 
   async getDiscoverTracks(limit: number, context: Partial<SourceContext> = {}) {

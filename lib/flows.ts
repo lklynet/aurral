@@ -1,4 +1,11 @@
-export const FLOW_SOURCES = ["discover", "mix", "trending", "focus", "newReleases"] as const;
+export const FLOW_SOURCES = [
+  "discover",
+  "mix",
+  "trending",
+  "focus",
+  "newReleases",
+  "plugins",
+] as const;
 
 export type FlowSource = (typeof FLOW_SOURCES)[number];
 export type FlowMix = Record<FlowSource, number>;
@@ -9,6 +16,7 @@ export const DEFAULT_FLOW_MIX: FlowMix = {
   trending: 33,
   focus: 0,
   newReleases: 0,
+  plugins: 0,
 };
 
 const shareOf = (value: unknown) => {

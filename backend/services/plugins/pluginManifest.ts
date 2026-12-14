@@ -107,6 +107,7 @@ export const pluginManifestSchema = v.object({
     null,
   ),
   radio: v.optional(v.boolean(), false),
+  flowSource: v.optional(v.boolean(), false),
   albumGroups: v.optional(v.boolean(), false),
   schedule: v.optional(v.nullable(v.picklist(PLUGIN_SCHEDULES)), null),
   apiAccess: v.optional(v.boolean(), false),
@@ -159,6 +160,7 @@ export function pluginCapabilities(manifest: PluginManifest) {
       ? [{ key: "importList", label: manifest.importList.label, kind: "Import list" }]
       : []),
     ...(manifest.radio ? [{ key: "radio", label: "Song radio", kind: "Radio" }] : []),
+    ...(manifest.flowSource ? [{ key: "flowSource", label: "Flow tracks", kind: "Flow" }] : []),
     ...(manifest.albumGroups
       ? [{ key: "albumGroups", label: "Track groups", kind: "Album page" }]
       : []),
