@@ -702,9 +702,7 @@ function ArtistContent({
         artistName={artistDisplayName}
         loadingPreview={preview.loadingPreview}
         resolvedTracks={preview.resolvedTracks}
-        playingPreviewId={preview.playingPreviewId}
-        isArtistPlaybackActive={preview.isArtistPlaybackActive}
-        handlePreviewPlay={preview.handlePreviewPlay}
+        playback={preview.playback}
       />
 
       <ArtistDetailsReleaseGroups

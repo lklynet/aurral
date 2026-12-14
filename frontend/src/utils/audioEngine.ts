@@ -1,3 +1,4 @@
+import { createSmartRepeat } from "./smartRepeat/player.ts";
 import { createPlayTracker } from "./playTracker.ts";
 import { API_BASE_URL } from "./api/core.ts";
 
@@ -5,6 +6,7 @@ type AudioSnapshot = {
   isLoading: boolean;
   isPlaying: boolean;
   isStarting: boolean;
+  smartRepeatReady: boolean;
   duration: number;
 };
 
@@ -64,6 +66,7 @@ const IDLE_SNAPSHOT: AudioSnapshot = {
   isLoading: false,
   isPlaying: false,
   isStarting: false,
+  smartRepeatReady: false,
   duration: 0,
 };
 
@@ -116,8 +119,8 @@ function fetchLoudness(src: string): Loudness {
 }
 
 export function createAudioEngine(createNode: () => HTMLAudioElement = () => new Audio()) {
-  const node = createNode();
-  const outputNode: OutputCapableAudio = node;
+  let node = createNode();
+  let outputNode: OutputCapableAudio = node;
   node.preload = "auto";
   if (typeof node.setAttribute === "function") {
     node.setAttribute("x-webkit-airplay", "allow");
@@ -152,18 +155,6 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     for (const listener of outputListeners) listener();
   };
 
-  if (typeof outputNode.webkitShowPlaybackTargetPicker === "function") {
-    node.addEventListener("webkitplaybacktargetavailabilitychanged", (event) => {
-      const availability = (event as PlaybackTargetAvailabilityEvent).availability;
-      updateOutputSnapshot({ airplayAvailable: availability === "available" });
-    });
-    node.addEventListener("webkitcurrentplaybacktargetiswirelesschanged", () => {
-      updateOutputSnapshot({
-        airplayWireless: Boolean(outputNode.webkitCurrentPlaybackTargetIsWireless),
-      });
-    });
-  }
-
   const readSnapshot = (): AudioSnapshot => {
     if (!current) return IDLE_SNAPSHOT;
     const duration = node.duration;
@@ -171,6 +162,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       isLoading: current.loading,
       isPlaying: current.playing,
       isStarting: current.wantsPlay && !current.playing,
+      smartRepeatReady: smart.ready,
       duration: Number.isFinite(duration) ? duration : 0,
     };
   };
@@ -185,7 +177,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
   const volumeFor = (entry: AudioEntry) => volume * (leveling ? (entry.gain ?? 1) : 1);
 
   const applyVolume = () => {
-    node.volume = current ? volumeFor(current) : volume;
+    smart.setVolume(node, current ? volumeFor(current) : volume);
   };
 
   const rememberLoudness = (src: string, loudness: Loudness) => {
@@ -247,69 +239,118 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     } catch {}
   };
 
-  node.addEventListener("loadstart", () => {
-    if (!current) return;
-    current.loading = true;
-    emit();
-  });
-  node.addEventListener("loadedmetadata", () => {
-    if (!current) return;
-    current.loaded = true;
-    seekToStart(current);
-    emit();
-  });
-  node.addEventListener("canplay", () => {
-    if (!current) return;
-    current.loaded = true;
-    current.loading = false;
-    emit();
-  });
-  node.addEventListener("playing", () => {
-    const entry = current;
-    if (!entry) return;
-    entry.loaded = true;
-    entry.loading = false;
-    entry.playing = true;
-    if (!entry.started) {
-      entry.started = true;
-      entry.handlers?.onStart?.();
-    }
-    emit();
-  });
-  node.addEventListener("pause", () => {
-    if (!current || node.ended || !node.paused) return;
-    current.playing = false;
-    current.wantsPlay = false;
-    emit();
-  });
-  node.addEventListener("ended", () => {
-    const entry = current;
-    if (!entry) return;
-    entry.playing = false;
-    entry.wantsPlay = false;
-    entry.handlers?.onEnd?.();
-    if (current === entry) emit();
-  });
-  node.addEventListener("error", () => {
-    const entry = current;
-    if (!entry) return;
-    entry.loading = false;
-    entry.playing = false;
-    entry.wantsPlay = false;
-    emit();
-    entry.handlers?.onLoadError?.(node.error);
-  });
-  node.addEventListener("timeupdate", () => {
-    const entry = current;
-    if (!entry) return;
-    if (node.seeking) entry.tracker.seeking();
-    else if (entry.tracker.update(node.currentTime, node.duration)) entry.handlers?.onPlayed?.();
-  });
-  node.addEventListener("seeking", () => current?.tracker.seeking());
-  for (const event of ["waiting", "seeked", "durationchange"]) {
-    node.addEventListener(event, emit);
+  function updateRepeat() {
+    if (!outputSnapshot.airplayWireless) smart.update(node);
   }
-  node.addEventListener("seeked", emitSeek);
+
+  let binding = new AbortController();
+  function bindAudio() {
+    function listen(event: string, handler: (event: Event) => void) {
+      node.addEventListener(event, handler, { signal: binding.signal });
+    }
+    if (typeof outputNode.webkitShowPlaybackTargetPicker === "function") {
+      listen("webkitplaybacktargetavailabilitychanged", (event) => {
+        const availability = (event as PlaybackTargetAvailabilityEvent).availability;
+        updateOutputSnapshot({ airplayAvailable: availability === "available" });
+      });
+      listen("webkitcurrentplaybacktargetiswirelesschanged", () => {
+        smart.cancel(node);
+        updateOutputSnapshot({
+          airplayWireless: Boolean(outputNode.webkitCurrentPlaybackTargetIsWireless),
+        });
+      });
+    }
+
+    listen("loadstart", () => {
+      if (!current) return;
+      current.loading = true;
+      emit();
+    });
+    listen("loadedmetadata", () => {
+      if (!current) return;
+      current.loaded = true;
+      seekToStart(current);
+      emit();
+    });
+    listen("canplay", () => {
+      if (!current) return;
+      current.loaded = true;
+      current.loading = false;
+      emit();
+    });
+    listen("playing", () => {
+      const entry = current;
+      if (!entry) return;
+      entry.loaded = true;
+      entry.loading = false;
+      entry.playing = true;
+      updateRepeat();
+      if (!entry.started) {
+        entry.started = true;
+        entry.handlers?.onStart?.();
+      }
+      emit();
+    });
+    listen("pause", () => {
+      if (!current || node.ended || !node.paused) return;
+      smart.cancel(node);
+      current.playing = false;
+      current.wantsPlay = false;
+      emit();
+    });
+    listen("ended", () => {
+      const entry = current;
+      if (!entry) return;
+      smart.cancel(node);
+      entry.playing = false;
+      entry.wantsPlay = false;
+      entry.handlers?.onEnd?.();
+      if (current === entry) emit();
+    });
+    listen("error", () => {
+      const entry = current;
+      if (!entry) return;
+      entry.loading = false;
+      smart.cancel(node);
+      entry.playing = false;
+      entry.wantsPlay = false;
+      emit();
+      entry.handlers?.onLoadError?.(node.error);
+    });
+    listen("timeupdate", () => {
+      const entry = current;
+      if (!entry) return;
+      updateRepeat();
+      if (node.seeking) entry.tracker.seeking();
+      else if (entry.tracker.update(node.currentTime, node.duration)) entry.handlers?.onPlayed?.();
+    });
+    listen("seeking", () => {
+      smart.cancel(node);
+      current?.tracker.seeking();
+    });
+    for (const event of ["waiting", "seeked", "durationchange"]) {
+      listen(event, emit);
+    }
+    listen("seeked", emitSeek);
+  }
+
+  const smart = createSmartRepeat(
+    createNode,
+    (incoming) => {
+      binding.abort();
+      binding = new AbortController();
+      node = incoming;
+      outputNode = incoming;
+      node.setAttribute("x-webkit-airplay", "allow");
+      document.body.append(node);
+      bindAudio();
+      current?.tracker.seeking();
+      emitSeek();
+      emit();
+    },
+    emit,
+  );
+  bindAudio();
 
   const discardPreload = () => {
     if (!preloaded) return;
@@ -351,6 +392,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     },
     async setSinkId(nextSinkId: string) {
       if (typeof outputNode.setSinkId !== "function") return false;
+      smart.cancel(node);
       await outputNode.setSinkId(nextSinkId);
       updateOutputSnapshot({ sinkId: nextSinkId });
       return true;
@@ -363,6 +405,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     load(
       options: AudioHandlers & {
         src: string;
+        isPreview?: boolean;
         autoplay?: boolean;
         startAt?: number;
       },
@@ -385,6 +428,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
         loudness,
         tracker: createPlayTracker(),
       };
+      smart.setTrack(node, !options.isPreview && isOwnStream(src) ? src : null);
       current = entry;
       requestLoudness(entry);
       levelWhenKnown(entry);
@@ -397,6 +441,11 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
         ? attemptPlay(entry)
         : Promise.resolve<AudioPlayAttemptResult>("paused");
       emit();
+    },
+    setSmartRepeat(enabled: boolean) {
+      smart.setEnabled(node, enabled);
+      if (enabled) updateRepeat();
+      else emit();
     },
     preload(src: string) {
       if (!src || current?.src === src || preloaded?.src === src) return;
@@ -426,11 +475,13 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       if (!current) return;
       current.wantsPlay = false;
       current.playing = false;
+      smart.cancel(node);
       node.pause();
       emit();
     },
     seek(position: number) {
       if (!current || !Number.isFinite(position)) return;
+      smart.cancel(node);
       const target = Math.max(0, position);
       if (!current.loaded || node.readyState < HAVE_METADATA) {
         current.startAt = target;
@@ -474,15 +525,18 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     setMuted(nextMuted: boolean) {
       muted = nextMuted;
       node.muted = nextMuted;
+      applyVolume();
     },
     setPlaybackRate(rate: number) {
       if (!Number.isFinite(rate)) return;
       const clamped = Math.max(0.5, Math.min(2, rate));
       if (node.playbackRate !== clamped) {
+        smart.cancel(node);
         node.playbackRate = clamped;
       }
     },
     unload() {
+      smart.setTrack(node, null);
       discardPreload();
       current?.loudness?.controller.abort();
       current = null;

@@ -63,6 +63,7 @@ export default new Hono<AppEnv>()
     validate(
       "query",
       v.object({
+        position: v.optional(v.pipe(v.string(), v.digits(), v.toNumber(), v.safeInteger())),
         seeds: v.pipe(
           v.string(),
           v.transform((value) => value.split(",")),
@@ -72,10 +73,12 @@ export default new Hono<AppEnv>()
       }),
     ),
     async (c) => {
+      const { seeds, position } = c.req.valid("query");
       const { consumed, recommendations } = await exploreRelatedArtists(
         c.var.user.id,
-        c.req.valid("query").seeds,
+        seeds,
         c.req.raw.signal,
+        position,
       );
       c.header("Cache-Control", "private, no-store");
       return c.json({ consumed, recommendations: recommendations.map(toDiscoveryArtist) }, 200);
@@ -87,7 +90,7 @@ export default new Hono<AppEnv>()
   })
   .get("/home", requireAuth, async (c) => {
     const userId = c.var.user.id;
-    const { body } = getUserDiscovery(userId, 0, 0);
+    const { body } = getUserDiscovery(userId, 0, 0, "feed");
     const recommendations = body.recommendations.map(toDiscoveryArtist);
     const globalTop = body.globalTop.map(toDiscoveryArtist);
     const status = getDiscoveryStatus(userId);
@@ -149,8 +152,9 @@ export default new Hono<AppEnv>()
           c.var.user.id,
           Math.max(1, Math.min(200, parseInt(limit, 10) || 0)),
           Math.max(0, parseInt(offset ?? "", 10) || 0),
+          "feed",
         )
-      : getUserDiscovery(c.var.user.id, 0, 0);
+      : getUserDiscovery(c.var.user.id, 0, 0, "feed");
 
     c.header("Cache-Control", "private, no-cache");
     return c.json(

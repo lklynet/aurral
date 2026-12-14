@@ -2,6 +2,7 @@ const ACTIVITY_ACTIVE_FALLBACK_MS = 15_000;
 const ACTIVITY_HISTORY_FALLBACK_MS = 60_000;
 const ACTIVITY_ACTIVE_RECONCILE_MS = 60_000;
 const ACTIVITY_HISTORY_RECONCILE_MS = 5 * 60_000;
+const ACTIVITY_PROGRESS_POLL_MS = 5_000;
 const BOOTSTRAP_DISCONNECTED_POLL_MS = 30_000;
 const BOOTSTRAP_CONNECTED_POLL_MS = 2 * 60_000;
 
@@ -10,7 +11,9 @@ declare const navigator: Navigator & { connection?: { saveData?: boolean } };
 export const getActivityPollIntervalMs = ({
   isConnected,
   isListLikeView,
-}: { isConnected?: boolean; isListLikeView?: boolean } = {}) => {
+  showsProgress,
+}: { isConnected?: boolean; isListLikeView?: boolean; showsProgress?: boolean } = {}) => {
+  if (showsProgress) return ACTIVITY_PROGRESS_POLL_MS;
   if (isConnected) {
     return isListLikeView ? ACTIVITY_ACTIVE_RECONCILE_MS : ACTIVITY_HISTORY_RECONCILE_MS;
   }

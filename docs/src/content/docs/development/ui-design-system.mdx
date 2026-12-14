@@ -138,7 +138,7 @@ Keep adjacent actions the same height. Collection headers share `--native-librar
 
 ## Playback and Library actions
 
-**Play** starts a full track or a collection that includes full tracks. **Preview** starts a sample or a collection of samples. **Pause** pauses the current queue. Show a collection action only when it can play the selection it names. In Library, browsing a few albums must never determine what a page action plays.
+**Play**, **Shuffle**, **Play next** and **Add to queue** use full songs only. In a mixed selection, keep the full songs in order. Omit queue actions when there are none. **Preview** on a song plays one sample. Only an explicit collection **Preview** starts a queue of samples. **Pause** pauses the current queue. In Library, browsing a few albums must never determine what a page action plays.
 
 On Library Overview, give **Recently played**, **Recently added**, **Explore**, **Most played** and **Recently released** their own album rails in that order. Skip empty rails. **Explore** samples playable albums at random. On the other rails, **Show all** carries the sort and library source into Albums without changing the listener’s saved sort. Keep mixes in Discover and playlists in Playlists.
 
@@ -156,7 +156,7 @@ Use `playlistPlaybackCounts` on the resolved tracks. A mixed playlist might read
 
 - **Before playback**, use `PreviewChip` in place of a recording's duration, or before the artist on narrow rows. Use **No preview** for a missing clip. Keep navigation and permitted Library actions available. Resolve unknown sources on play without extra requests for labels. Keep the action busy while it loads. If the request fails, let the listener retry. Only report a missing preview after a successful lookup.
 - **During playback**, read the preview flag from the queue entry. Keep **Preview** first in the subtitle, including the queue, the compact player, Now playing, full screen, system playback controls and spoken labels. Show the clip's own clock. Saved Flow samples follow the same rule.
-- **After a preview**, a playlist advances in order. A standalone card preview plays one sample in the global player and returns to the previous track at its saved position. **Stop preview** on the card or in its touch menu and **Resume** in the player both return early. Use **Stop** for the visible button label where space is tight.
+- **After a preview**, return to the interrupted track at its saved position and keep paused music paused. Switching samples preserves that same return point. Use `useTrackPlayback` for song rows, including the featured result. **Stop preview** on the item or in its touch menu and **Resume** in the player both return early. Use **Stop** for the visible button label where space is tight. In a collection preview, advance to the next sample instead.
 
 Use `useCatalogPlayback` and `CatalogPlaybackButton` for card playback, including Search. The waveform means **Preview**. A triangle means **Play**. While checking Library status, keep navigation available and wait to offer playback. The latest selection wins if two requests finish out of order. If playback fails, report the error and keep the current queue.
 
@@ -164,7 +164,8 @@ Show only actions the listener can use. Check playlist access separately from pe
 
 - **Favorite** (heart) bookmarks an artist, album or catalog playlist without downloading music or starting a sync. Library tracks share their favorite state with the player and Subsonic. Use the favorite ID on saved playlist and Flow songs, including saved samples. Offer **Favorite** in **More** on browse cards and rows. Keep the heart directly available on detail pages and in the player. Omit the action for standalone catalog samples and local playlists. Disable only the item being saved. Confirm saves from the menu with a toast and offer **Undo** after removal.
 - **Add to Library** (download icon) queues a missing track. Show **Queued**, **Downloading**, **Needs review** or **Download failed** beside the artist. Use `useTrackDownload` for the action in **More** and in the player. Retry the existing job. Offer review only to listeners who can act on it. **Add to playlist** (plus) chooses a destination.
-- A playable Library file changes the row to **Play** and updates the collection counts. Keep a running clip labeled **Preview** with its own clock. **Play full song** starts the Library file from the beginning when the listener chooses it. Adding music never interrupts playback.
+- **Add to Library** never interrupts playback. Offer **Play when ready** in the single-song confirmation on the local player. **Save only** cancels automatic playback and keeps the download. Only the most recent opt-in applies. Cancel it if the listener changes playback or leaves the player session.
+- A playable Library file changes the row to **Play** and updates the collection counts. Keep a running clip labeled **Preview** with its own clock. Both **Play full song** and **Play when ready** start the Library file from the beginning and preserve upcoming full songs.
 - **Sync playlist** (circular arrows) confirms how many tracks the Library can supply, how many Aurral will try to download and how often the list updates. Show **Synced from Deezer** with the source in the header. Keep **Sync now** and **Auto-sync** in **More**. Reserve **Save as playlist** for a one-time copy.
 - **Delete playlist** keeps music by default, including on synced playlists. Removing files downloaded for the playlist requires a separate opt-in.
 

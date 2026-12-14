@@ -1089,6 +1089,7 @@ export type PipelineStep = Partial<{
     albumGroupJobIds?: string[] | null;
     candidateIndex?: number;
     manualSelection?: boolean;
+    progress?: number | null;
   };
 
 // The files these jobs hold for review: a blocked job's file, unless only

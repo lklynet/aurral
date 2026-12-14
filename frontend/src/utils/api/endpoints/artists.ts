@@ -172,21 +172,23 @@ export const artistArchiveQueryOptions = (
   {
     q = "",
     page = 1,
+    size = 24,
     sort = "date",
     dir = sort === "name" ? "asc" : "desc",
   }: {
     q?: string;
     page?: number;
+    size?: number;
     sort?: "date" | "name" | "popularity";
     dir?: "asc" | "desc";
   } = {},
 ) =>
   queryOptions({
-    queryKey: queryKeys.artistArchive(mbid, { q, page, sort, dir }),
+    queryKey: queryKeys.artistArchive(mbid, { q, page, size, sort, dir }),
     queryFn: ({ signal }) =>
       parseResponse(
         artistsClient[":mbid"].archive.$get(
-          { param: { mbid }, query: { q, page: String(page), sort, dir } },
+          { param: { mbid }, query: { q, page: String(page), size: String(size), sort, dir } },
           { init: { signal } },
         ),
       ),

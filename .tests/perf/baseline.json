@@ -47,6 +47,14 @@
     "bytes": 87926,
     "scans": []
   },
+  "smart repeat": {
+    "queries": {
+      "cold": 6,
+      "warm": 6
+    },
+    "bytes": 68,
+    "scans": []
+  },
   "library artist list": {
     "queries": {
       "cold": 4,

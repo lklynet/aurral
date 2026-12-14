@@ -342,12 +342,12 @@ export const deemixSource = {
     const named = await Promise.all(
       ids.map((id) =>
         queuedItems(queue, id).then(
-          (items) => (items.some(isUnfinished) ? [id] : []),
+          (items) => (items.some(isUnfinished) ? [[id, null] as const] : []),
           () => [],
         ),
       ),
     );
-    return new Set(named.flat());
+    return new Map(named.flat());
   },
   async status({ id, directory }) {
     const queued = await queuedItems(await deemix().getQueue(), id);

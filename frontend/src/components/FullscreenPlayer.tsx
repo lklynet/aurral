@@ -1,3 +1,5 @@
+import { RepeatIcon, repeatLabels } from "./RepeatIcon.tsx";
+import type { RepeatMode } from "../utils/audioQueue.ts";
 import { favoriteActionLabel } from "./FavoriteButton";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -27,8 +29,6 @@ import {
   Music,
   Pause,
   Play,
-  Repeat,
-  Repeat1,
   Shuffle,
   SkipBack,
   SkipForward,
@@ -202,20 +202,13 @@ function StageMeta({ track, onLeave }: StageProps) {
   );
 }
 
-const REPEAT_LABELS = {
-  one: "Repeat one track",
-  all: "Repeat all tracks",
-  off: "Enable repeat",
-} as const;
-
 function StageRepeatButton({
   repeatMode,
   onToggle,
 }: {
-  repeatMode: "off" | "one" | "all";
+  repeatMode: RepeatMode;
   onToggle: () => void;
 }) {
-  const RepeatIcon = repeatMode === "one" ? Repeat1 : Repeat;
   const active = repeatMode !== "off";
   return (
     <button
@@ -223,9 +216,9 @@ function StageRepeatButton({
       className={`now-playing__control now-playing__control--toggle${active ? " is-active" : ""}`}
       onClick={onToggle}
       aria-pressed={active}
-      aria-label={REPEAT_LABELS[repeatMode]}
+      aria-label={repeatLabels[repeatMode]}
     >
-      <RepeatIcon aria-hidden="true" />
+      <RepeatIcon mode={repeatMode} />
     </button>
   );
 }
