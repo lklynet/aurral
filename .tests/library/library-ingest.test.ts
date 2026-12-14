@@ -323,6 +323,60 @@ test("an ingest refuses a Monitor choice it does not know", async () => {
   );
 });
 
+test("copying from a former Library folder keeps the new copy after scanning", async () => {
+  const source = newSource();
+  const original = await makeTrack(path.join(source, "Song.flac"), {
+    artist: "Former Artist",
+    album: "Former Album",
+    title: "Song",
+    track: "1",
+  });
+  await scanMusicRoot({ rootPath: source, source: "aurral" });
+  const [item] = await apply(await ingest(source, "copy"));
+  assert.equal(item?.status, "done");
+  await scanMusicRoot({ rootPath: root, source: "aurral" });
+  await settleIngestedMusic();
+  assert.equal(await exists(original), true);
+  assert.equal(
+    await exists(path.join(root, "Former Artist", "Former Album", "01 - Song.flac")),
+    true,
+  );
+});
+
+test("moving a former Library folder keeps its indexed files and playlist jobs together", async () => {
+  const { downloadTracker } =
+    await import("../../backend/services/downloadJobs/downloadTracker.ts");
+  const source = newSource();
+  const oldPath = await makeTrack(path.join(source, "Old", "Song.flac"), {
+    artist: "Moved Artist",
+    album: "Moved Album",
+    title: "Song",
+    track: "1",
+  });
+  await scanMusicRoot({ rootPath: source, source: "aurral" });
+  const media = db.prepare<[], Pick<Rows.LibraryMediaFilesRow, "id" | "path" | "track_id">>(
+    "SELECT id, path, track_id FROM library_media_files WHERE source = 'aurral'",
+  );
+  const original = requireValue(media.get());
+  const job = requireValue(
+    downloadTracker.addJob({ artistName: "Moved Artist", trackName: "Song" }, "playlist-1"),
+  );
+  downloadTracker.setDone(job, oldPath, "Moved Album");
+
+  const { playlistManager } = await import("../../backend/services/playlists/playlistManager.ts");
+  const sync = vi.spyOn(playlistManager, "requestPlaylistSync").mockImplementation(() => {});
+  const [item] = await apply(await ingest(source, "move"));
+  assert.equal(item?.status, "done");
+  assert.equal(sync.mock.calls.length, 1);
+  sync.mockRestore();
+  const destination = path.join(root, "Moved Artist", "Moved Album", "01 - Song.flac");
+  assert.equal(await exists(destination), true);
+  await scanMusicRoot({ rootPath: root, source: "aurral" });
+  await settleIngestedMusic();
+  assert.deepEqual(media.all(), [{ ...original, path: destination }]);
+  assert.equal(downloadTracker.getJob(job)?.finalPath, destination);
+});
+
 test("never overwrites: a different file in the way stays, and the source is skipped", async () => {
   const source = newSource();
   const incoming = await makeTrack(path.join(source, "Busy", "Album", "01.flac"), {
@@ -368,6 +422,13 @@ test("an identical file already in the Library is kept once", async () => {
   const moved = path.join(moveSource, "Twin", "Album", "same.flac");
   await mkdir(path.dirname(moved), { recursive: true });
   await copyFile(library, moved);
+  await scanMusicRoot({ rootPath: moveSource, source: "aurral" });
+  const { downloadTracker } =
+    await import("../../backend/services/downloadJobs/downloadTracker.ts");
+  const job = requireValue(
+    downloadTracker.addJob({ artistName: "Twin", trackName: "Same" }, "playlist-1"),
+  );
+  downloadTracker.setDone(job, moved, "Album");
 
   assert.equal((await apply(await ingest(copySource, "copy")))[0]?.status, "duplicate");
   assert.equal(await exists(copied), true);
@@ -376,6 +437,10 @@ test("an identical file already in the Library is kept once", async () => {
   assert.equal(await exists(moved), false);
   assert.equal(await exists(library), true);
   assert.equal(await exists(path.join(moveSource, "Twin")), false);
+  assert.equal(downloadTracker.getJob(job)?.finalPath, library);
+  assert.deepEqual(db.prepare<[], string>("SELECT path FROM library_media_files").pluck().all(), [
+    library,
+  ]);
 });
 
 const describe = (id: number) =>
@@ -640,6 +705,28 @@ test("a copy taken back out is recorded and rescanned even when its lyrics canno
     ).changedPaths?.includes(filed),
     true,
   );
+});
+
+test("a playlist follows the kept track when another copy arrives during Move", async () => {
+  const { downloadTracker } =
+    await import("../../backend/services/downloadJobs/downloadTracker.ts");
+  const { id, kept, job, filed } = await sourceTheScanJoinsToALibraryTrack({
+    mode: "move",
+    prepare: async (source, song) => {
+      await scanMusicRoot({ rootPath: source, source: "aurral" });
+      const job = requireValue(
+        downloadTracker.addJob({ artistName: "Twice", trackName: "Song" }, "playlist-1"),
+      );
+      downloadTracker.setDone(job, song, "Album");
+      return { job };
+    },
+  });
+  await apply(id);
+  assert.equal(downloadTracker.getJob(job)?.finalPath, filed);
+  await scanMusicRoot({ rootPath: root, source: "aurral" });
+  await settleIngestedMusic();
+  assert.equal(await exists(filed), false);
+  assert.equal(downloadTracker.getJob(job)?.finalPath, kept);
 });
 
 test("a moved file the Library scan files with a track the Library already had goes back to its source with its art and lyrics, offered for removal, and the Library keeps its own, even when two source folders filed into one album", async () => {

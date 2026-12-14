@@ -15,10 +15,29 @@ import {
   findLibraryAlbumByReleaseMbid,
   getLibraryMediaFile,
   moveLibraryMediaFilePath,
+  removeLibraryMediaFiles,
   rekeyLibraryAlbum,
   rekeyLibraryTrack,
   unlinkLibraryAlbumTrackWithoutMedia,
 } from "../libraryMediaStore.ts";
+
+function moveJobs(from: string, to: string) {
+  for (const job of downloadTracker.getDoneByFinalPath(from)) {
+    downloadTracker.updateFinalPath(job.id, to);
+  }
+}
+
+// The Library row and every download job follow the file, so playlists and
+// favorites keep finding it.
+export const commitLibraryMove = db.transaction((from: string, to: string) => {
+  moveLibraryMediaFilePath("aurral", from, to);
+  moveJobs(from, to);
+});
+
+export const commitDuplicateRemoval = db.transaction((extra: string, kept: string) => {
+  removeLibraryMediaFiles("aurral", [extra]);
+  moveJobs(extra, kept);
+});
 
 function jobMetadata(filePath: string) {
   const [job] = downloadTracker.getDoneByFinalPath(filePath);
