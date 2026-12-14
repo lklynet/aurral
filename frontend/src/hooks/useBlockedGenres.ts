@@ -32,6 +32,7 @@ export function useBlockedGenres() {
         : parseResponse(blockedTagsClient.$delete({ query: { tag: genre } })),
     onSuccess: ({ tags }) => {
       queryClient.setQueryData(queryKey, tags);
+      void queryClient.resetQueries({ queryKey: queryKeys.exploreArtists(user?.id) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.discovery(user?.id) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.discoveryPlaylists });
     },

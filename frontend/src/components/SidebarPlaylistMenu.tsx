@@ -12,7 +12,7 @@ import {
   useLibraryPlaylistItems,
 } from "./PlaylistCard";
 
-export type SidebarMenuTarget = { id: string; x: number; y: number };
+export type SidebarMenuTarget = { id: string; x: number; y: number; trigger: HTMLAnchorElement };
 
 type Menu = Parameters<typeof playlistMenuItems>[0] & {
   name: string;
@@ -30,7 +30,7 @@ function ContextMenu({ target, menu }: { target: SidebarMenuTarget; menu: Menu }
       playback={menu.playback}
       favorite={menu.favorite}
       contextMenu={false}
-      trigger={false}
+      externalTrigger={target.trigger}
     />
   );
 }

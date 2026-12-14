@@ -1,3 +1,5 @@
+import type { ActivityRequest } from "../../../lib/activity.ts";
+
 const ACTIVITY_ACTIVE_FALLBACK_MS = 15_000;
 const ACTIVITY_HISTORY_FALLBACK_MS = 60_000;
 const ACTIVITY_ACTIVE_RECONCILE_MS = 60_000;
@@ -11,9 +13,14 @@ declare const navigator: Navigator & { connection?: { saveData?: boolean } };
 export const getActivityPollIntervalMs = ({
   isConnected,
   isListLikeView,
-  showsProgress,
-}: { isConnected?: boolean; isListLikeView?: boolean; showsProgress?: boolean } = {}) => {
-  if (showsProgress) return ACTIVITY_PROGRESS_POLL_MS;
+  items,
+}: {
+  isConnected?: boolean;
+  isListLikeView?: boolean;
+  items?: readonly ActivityRequest[];
+} = {}) => {
+  if (items?.some((item) => item.kind === "track_download" && item.status === "processing"))
+    return ACTIVITY_PROGRESS_POLL_MS;
   if (isConnected) {
     return isListLikeView ? ACTIVITY_ACTIVE_RECONCILE_MS : ACTIVITY_HISTORY_RECONCILE_MS;
   }

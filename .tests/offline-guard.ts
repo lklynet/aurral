@@ -3,11 +3,7 @@ import net from "node:net";
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
 function connectTarget(
-  args: [
-    string | number | net.SocketConnectOpts,
-    string | (() => void) | (() => void) | (() => void) | undefined,
-    unknown?,
-  ],
+  args: [string | number | net.SocketConnectOpts, string | (() => void) | undefined, unknown?],
 ) {
   const options: unknown = Array.isArray(args[0]) ? args[0][0] : args[0];
   if (options && typeof options === "object") {

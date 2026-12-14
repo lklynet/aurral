@@ -9,7 +9,7 @@ import { discoveryClient } from "../../../utils/api/clients/discovery.ts";
 import { scrobblingClient } from "../../../utils/api/clients/scrobbling.ts";
 import { DotLoader } from "../../../components/DotLoader";
 import PillToggle from "../../../components/PillToggle";
-import { Select } from "../../../components/Select";
+import { ConfirmModal } from "../../../components/ConfirmModal";
 import { useAudioQueue } from "../../../contexts/audioQueueContext";
 import { SettingsCommitInput, SettingsInput } from "../components/SettingsField";
 import { formatDate } from "../../../utils/dateTime.ts";
@@ -21,9 +21,9 @@ import {
   importHistoryFiles,
   saveListeningHistory,
 } from "../../../utils/api/endpoints/listeningHistory.ts";
-import { SettingsLink } from "../../../navigation/settingsRoute";
+import { useSettingsRoute } from "../../../navigation/settingsRoute";
 import { HistoryServerDetail, historyServerStatus } from "./listening/HistoryServers";
-import { useVisibleHistoryServers } from "../../../hooks/useHistoryServers.ts";
+import { useHistoryServers, useVisibleHistoryServers } from "../../../hooks/useHistoryServers.ts";
 import { PlexDetail } from "./listening/PlexDetail";
 import { BlocklistDetail, useBlocklistStatus } from "./listening/Blocklist";
 import {
@@ -33,7 +33,6 @@ import {
   SettingsPage,
   SettingsRow,
   SettingsServiceRow,
-  useSettingsItem,
   type ServiceStatus,
 } from "../SettingsLayout";
 import { readApiError } from "../../../utils/api/errors.ts";
@@ -77,12 +76,8 @@ function useListenHistory() {
 const connectedLabel = (status: ConnectionStatus) =>
   status?.displayName ? `Connected as ${status.displayName}` : "Connected";
 
-function serviceStatus(history: string | null, scrobbling: ConnectionStatus): ServiceStatus {
-  const on = [history ? "history" : null, scrobbling?.connected ? "scrobbling" : null]
-    .filter((part) => part !== null)
-    .join(", ");
-  if (!on) return { label: "Not set up", tone: "muted" };
-  return { label: on.charAt(0).toUpperCase() + on.slice(1) };
+function connectionStatus(connected: boolean): ServiceStatus {
+  return connected ? { label: "On" } : { label: "Off", tone: "muted" };
 }
 
 function useScrobbleActions(provider: ScrobbleProvider) {
@@ -217,12 +212,6 @@ function TokenDetail({
   );
 }
 
-function formatImportedHistoryStatus(spotify: unknown) {
-  if (spotify === undefined) return null;
-  if (spotify) return { label: "History" };
-  return { label: "Not set up", tone: "muted" as const };
-}
-
 function ScrobbleStatusSection({
   provider,
   isError,
@@ -239,18 +228,34 @@ function ScrobbleStatusSection({
   return <TokenDetail provider={provider} status={data[provider]} />;
 }
 
-function ServiceDetail({ provider }: { provider: ScrobbleProvider }) {
+function ServiceDetail({ provider, section }: { provider: ScrobbleProvider; section: string }) {
   const { history, save } = useListenHistory();
   const scrobbleStatus = useScrobbleStatus();
   const inputId = `listening-history-${provider}`;
 
+  const scrobbling = (
+    <ScrobbleStatusSection
+      provider={provider}
+      isError={scrobbleStatus.isError}
+      data={scrobbleStatus.data}
+    />
+  );
+  const sendFirst = section === "scrobbling" && provider === "listenbrainz";
   return (
-    <SettingsPage title={PROVIDER_LABELS[provider]} back="Listening">
-      <SettingsGroup title="History">
+    <SettingsPage title={PROVIDER_LABELS[provider]} back={listeningParent(section)}>
+      {sendFirst ? scrobbling : null}
+      <SettingsGroup
+        title="Listening history"
+        note={`Use your top artists from ${PROVIDER_LABELS[provider]} to shape Discover.`}
+      >
         <SettingsRow
           label={provider === "koito" ? "Koito URL" : "Username"}
           htmlFor={inputId}
-          help={provider === "koito" ? undefined : "Filled in when you connect scrobbling."}
+          help={
+            provider === "koito"
+              ? undefined
+              : "Enter a public username to use history without scrobbling."
+          }
         >
           <SettingsCommitInput
             id={inputId}
@@ -263,110 +268,46 @@ function ServiceDetail({ provider }: { provider: ScrobbleProvider }) {
           />
         </SettingsRow>
       </SettingsGroup>
-      <ScrobbleStatusSection
-        provider={provider}
-        isError={scrobbleStatus.isError}
-        data={scrobbleStatus.data}
-      />
+      {sendFirst ? null : scrobbling}
     </SettingsPage>
   );
 }
 
-const DISCOVERY_MODE_OPTIONS = [
-  { value: "safer", label: "Safer" },
-  { value: "balanced", label: "Balanced" },
-  { value: "deeper", label: "Deeper" },
-] as const;
-
-function DiscoveryModeRow() {
-  const { user } = useAuth();
-  const { showError } = useToast();
-  const queryClient = useQueryClient();
-  const queryKey = queryKeys.discoveryPreferences(user?.id);
-  const query = useQuery({
-    queryKey,
-    queryFn: ({ signal }) =>
-      parseResponse(discoveryClient.preferences.$get(undefined, { init: { signal } })),
-  });
-  const save = useMutation({
-    mutationFn: (discoveryMode: (typeof DISCOVERY_MODE_OPTIONS)[number]["value"]) =>
-      parseResponse(discoveryClient.preferences.$post({ json: { discoveryMode } })),
-    onSuccess: ({ preferences }) => {
-      queryClient.setQueryData(queryKey, preferences);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.discovery(user?.id) });
-    },
-    onError: (error) =>
-      showError(readApiError(error).message || "Couldn't save the discovery mode"),
-  });
-  const mode = save.isPending ? save.variables : query.data?.discoveryMode;
-
-  return (
-    <SettingsRow
-      label="Mode"
-      htmlFor="listening-discovery-mode"
-      help="Safer favors familiar artists. Balanced adds variety. Deeper explores further."
-    >
-      <Select
-        id="listening-discovery-mode"
-        value={mode ?? "balanced"}
-        disabled={!query.data}
-        onChange={(discoveryMode) => save.mutate(discoveryMode)}
-        options={DISCOVERY_MODE_OPTIONS}
-      />
-    </SettingsRow>
-  );
-}
-
-function ResetTastesRow() {
+function ResetRecommendations() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const { showSuccess, showError } = useToast();
-  const [resetting, setResetting] = useState(false);
-
-  const reset = async () => {
-    if (
-      !window.confirm(
-        "Reset your recommendations and show hidden artists again? Favorites and blocked artists and genres stay.",
-      )
-    ) {
-      return;
-    }
-    setResetting(true);
-    try {
-      await parseResponse(discoveryClient.feedback.reset.$post());
+  const { showSuccess } = useToast();
+  const [open, setOpen] = useState(false);
+  const reset = useMutation({
+    mutationFn: () => parseResponse(discoveryClient.feedback.reset.$post()),
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.tasteFeedback(user?.id) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.discovery(user?.id) });
-      showSuccess("Discovery tastes reset");
-    } catch (error) {
-      showError(readApiError(error).message || "Couldn't reset discovery tastes");
-    } finally {
-      setResetting(false);
-    }
-  };
-
+      void queryClient.resetQueries({ queryKey: queryKeys.exploreArtists(user?.id) });
+      setOpen(false);
+      showSuccess("Recommendations reset");
+    },
+  });
   return (
-    <SettingsRow
-      label="Reset discovery tastes"
-      help={
-        <>
-          Shows hidden artists again and clears past feedback. Favorites and your{" "}
-          <SettingsLink to="listening/blocklist" className="settings-link">
-            Blocklist
-          </SettingsLink>{" "}
-          stay.
-        </>
-      }
-    >
-      <button
-        type="button"
-        className="btn btn-secondary btn-sm"
-        onClick={reset}
-        disabled={resetting}
-      >
-        {resetting ? <DotLoader size="xs" label={null} /> : null}
-        Reset
+    <>
+      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpen(true)}>
+        Reset…
       </button>
-    </SettingsRow>
+      <ConfirmModal
+        open={open}
+        title="Reset your recommendations?"
+        body="This clears past feedback and shows hidden artists again. Your Favorites, Blocklist and listening history stay."
+        confirmLabel="Reset"
+        busyLabel="Resetting…"
+        busy={reset.isPending}
+        error={reset.isError ? "Couldn’t reset recommendations. Try again." : null}
+        onCancel={() => {
+          reset.reset();
+          setOpen(false);
+        }}
+        onConfirm={() => reset.mutate()}
+      />
+    </>
   );
 }
 
@@ -384,7 +325,7 @@ const spotifyHistoryHelp = (summary: NonNullable<SpotifyHistorySummary>) =>
     .filter(Boolean)
     .join(" · ");
 
-function ImportedHistoryDetail() {
+function ImportedHistoryDetail({ back }: { back: string }) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const { showSuccess, showError } = useToast();
@@ -418,10 +359,13 @@ function ImportedHistoryDetail() {
   };
 
   return (
-    <SettingsPage title="Imported history" back="Listening">
-      <SettingsGroup title="History">
+    <SettingsPage title="Import a file" back={back}>
+      <SettingsGroup
+        title="Spotify or YouTube Music"
+        note="Imported plays shape Discover and Daily Mixes. They stay out of Wrapped, your play history and scrobbles."
+      >
         <SettingsRow
-          label="Data export"
+          label="ZIP or JSON file"
           help={
             summary ? (
               spotifyHistoryHelp(summary)
@@ -487,22 +431,106 @@ function ImportedHistoryDetail() {
   );
 }
 
-export function ListeningSection() {
+const HISTORY_TITLE = "Bring your own history";
+
+function HistorySources() {
+  const { user } = useAuth();
+  const { data: spotify } = useQuery(spotifyHistoryQueryOptions(user?.id));
+  const { history } = useListenHistory();
+  const { historyServers, shownHistoryServers } = useVisibleHistoryServers();
+  return (
+    <SettingsPage title={HISTORY_TITLE} back="Listening">
+      <SettingsGroup title="From a file">
+        <SettingsServiceRow
+          to="listening/history/spotify"
+          name="Spotify or YouTube Music"
+          detail={spotify ? spotifyHistoryHelp(spotify) : "Import a ZIP or JSON file."}
+        />
+      </SettingsGroup>
+      <SettingsGroup title="From a service" note="Use your top artists to shape recommendations.">
+        {PROVIDERS.map((id) => (
+          <SettingsServiceRow
+            key={id}
+            name={PROVIDER_LABELS[id]}
+            to={`listening/history/${id}`}
+            status={history ? connectionStatus(Boolean(history[id])) : null}
+          />
+        ))}
+      </SettingsGroup>
+      {shownHistoryServers.length ? (
+        <SettingsGroup title="Media servers">
+          {shownHistoryServers.map((id) => (
+            <SettingsServiceRow
+              key={id}
+              to={`listening/history/${id}`}
+              name={historyServerLabel(id)}
+              status={
+                historyServers.data
+                  ? historyServerStatus(
+                      historyServers.data.servers.find((server) => server.provider === id),
+                    )
+                  : null
+              }
+            />
+          ))}
+        </SettingsGroup>
+      ) : null}
+    </SettingsPage>
+  );
+}
+
+function ScrobblingServices() {
+  const { data, isError } = useScrobbleStatus();
+  return (
+    <SettingsPage title="Scrobbling" back="Listening">
+      <SettingsGroup
+        title="Send new plays"
+        note="Scrobbling shares what you play in Aurral with the services you connect."
+      >
+        {isError ? (
+          <SettingsNote tone="warning">Couldn’t load scrobbling services.</SettingsNote>
+        ) : null}
+        {PROVIDERS.map((id) => (
+          <SettingsServiceRow
+            key={id}
+            name={PROVIDER_LABELS[id]}
+            to={`listening/scrobbling/${id}`}
+            status={data ? connectionStatus(data[id].connected) : null}
+          />
+        ))}
+      </SettingsGroup>
+    </SettingsPage>
+  );
+}
+
+function scrobblingStatus({
+  data,
+  isError,
+}: ReturnType<typeof useScrobbleStatus>): ServiceStatus | null {
+  if (isError) return { label: "Unavailable", tone: "error" };
+  if (!data) return null;
+  const destinations = PROVIDERS.filter((id) => data[id].connected).map(
+    (id) => PROVIDER_LABELS[id],
+  );
+  return destinations.length ? { label: destinations.join(", ") } : connectionStatus(false);
+}
+
+function ListeningOverview() {
   const { user } = useAuth();
   const { levelingEnabled, setLevelingEnabled } = useAudioQueue();
   const { history } = useListenHistory();
-  const scrobbleStatus = useScrobbleStatus();
-  const item = useSettingsItem();
-  const provider = PROVIDERS.find((id) => id === item);
+  const scrobbling = useScrobbleStatus();
   const { data: spotify } = useQuery(spotifyHistoryQueryOptions(user?.id));
-  const { historyServers, shownHistoryServers } = useVisibleHistoryServers();
-  const historyServer = HISTORY_SERVERS.find((id) => id === item);
+  const { data: historyServers } = useHistoryServers();
   const blocklistStatus = useBlocklistStatus();
-  if (provider) return <ServiceDetail provider={provider} />;
-  if (item === "spotify") return <ImportedHistoryDetail />;
-  if (historyServer === "plex") return <PlexDetail />;
-  if (historyServer) return <HistoryServerDetail provider={historyServer} />;
-  if (item === "blocklist") return <BlocklistDetail />;
+  const sources = [
+    spotify?.plays ? `${spotify.plays.toLocaleString()} imported plays` : null,
+    ...PROVIDERS.filter((id) => history?.[id]).map((id) => PROVIDER_LABELS[id]),
+    ...HISTORY_SERVERS.filter((id) =>
+      historyServers?.servers.some((server) => server.provider === id),
+    ).map(historyServerLabel),
+  ].filter(Boolean);
+  const syncFailed = historyServers?.servers.some((server) => server.lastError);
 
   return (
     <SettingsPage title="Listening">
@@ -510,7 +538,7 @@ export function ListeningSection() {
         <SettingsRow
           label="Volume leveling"
           htmlFor="volume-leveling"
-          help="Play every track at a similar loudness."
+          help="Keep songs at a similar volume."
         >
           <PillToggle
             id="volume-leveling"
@@ -520,50 +548,51 @@ export function ListeningSection() {
           />
         </SettingsRow>
       </SettingsGroup>
-      <SettingsGroup
-        title="Services"
-        note="Your history shapes recommendations. Scrobbling sends what you play."
-      >
-        {scrobbleStatus.isError ? (
-          <SettingsNote tone="warning">Couldn&apos;t load your scrobbling services.</SettingsNote>
-        ) : null}
-        {PROVIDERS.map((id) => (
-          <SettingsServiceRow
-            key={id}
-            to={`listening/${id}`}
-            name={PROVIDER_LABELS[id]}
-            status={
-              history && scrobbleStatus.data
-                ? serviceStatus(history[id], scrobbleStatus.data[id])
-                : null
-            }
-          />
-        ))}
+      <SettingsGroup title="Recommendations" actions={<ResetRecommendations />}>
         <SettingsServiceRow
-          to="listening/spotify"
-          name="Imported history"
-          status={formatImportedHistoryStatus(spotify)}
+          to="listening/blocklist"
+          name="Blocklist"
+          detail="Artists and genres hidden from Discover."
+          status={blocklistStatus}
         />
-        {shownHistoryServers.map((id) => (
-          <SettingsServiceRow
-            key={id}
-            to={`listening/${id}`}
-            name={historyServerLabel(id)}
-            status={
-              historyServers.data
-                ? historyServerStatus(
-                    historyServers.data.servers.find((server) => server.provider === id),
-                  )
-                : null
-            }
-          />
-        ))}
       </SettingsGroup>
-      <SettingsGroup title="Discovery tastes">
-        <DiscoveryModeRow />
-        <SettingsServiceRow to="listening/blocklist" name="Blocklist" status={blocklistStatus} />
-        <ResetTastesRow />
+      <SettingsGroup title="Listening history">
+        <SettingsServiceRow
+          to="listening/history"
+          name={HISTORY_TITLE}
+          status={syncFailed ? { label: "Sync failed", tone: "error" } : null}
+          detail={sources.join(" · ") || "Spotify, YouTube Music and more"}
+        />
+        <SettingsServiceRow
+          to="listening/scrobbling"
+          name="Scrobbling"
+          detail="Send new plays to another service."
+          status={scrobblingStatus(scrobbling)}
+        />
       </SettingsGroup>
     </SettingsPage>
   );
+}
+
+function listeningParent(section: string | undefined) {
+  if (section === "history") return HISTORY_TITLE;
+  if (section === "scrobbling") return "Scrobbling";
+  return "Listening";
+}
+
+export function ListeningSection() {
+  const { path } = useSettingsRoute();
+  const [, section = "", detail] = (path ?? "").split("/");
+  const item = detail ?? section;
+  const back = listeningParent(section);
+  const provider = PROVIDERS.find((id) => id === item);
+  if (provider) return <ServiceDetail key={provider} provider={provider} section={section} />;
+  if (item === "spotify") return <ImportedHistoryDetail back={back} />;
+  const server = HISTORY_SERVERS.find((id) => id === item);
+  if (server === "plex") return <PlexDetail back={back} />;
+  if (server) return <HistoryServerDetail key={server} provider={server} back={back} />;
+  if (item === "blocklist") return <BlocklistDetail />;
+  if (item === "history") return <HistorySources />;
+  if (item === "scrobbling") return <ScrobblingServices />;
+  return <ListeningOverview />;
 }

@@ -133,6 +133,17 @@ export const isProxyAuthEnabled = () => {
   return !!process.env.AUTH_PROXY_HEADER;
 };
 
+export function buildAuthCallbackUrl(
+  redirectUri: string,
+  query: Record<string, string | undefined>,
+) {
+  const url = new URL(redirectUri);
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined) url.searchParams.set(key, value);
+  }
+  return url;
+}
+
 export function pruneExpired(entries: Map<string, { expiresAt: number }>, now = Date.now()) {
   for (const [key, entry] of entries) {
     if (entry.expiresAt <= now) entries.delete(key);

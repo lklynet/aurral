@@ -22,7 +22,13 @@ import {
 import { implausibleBitrateKbps } from "../../backend/services/trackMatching/candidateNormalizer.ts";
 import { loadCatalogue } from "../../eden/catalogue/catalogue.ts";
 import { writeSilentFlac } from "../../eden/library/flac.ts";
-import { LOSSY_LABEL, planLibrary, planWorld, worldSongId } from "../../eden/library/generate.ts";
+import {
+  LOSSY_LABEL,
+  planLibrary,
+  planWorld,
+  trackFileName,
+  worldSongId,
+} from "../../eden/library/generate.ts";
 import { createAuthority, hostIssuer } from "../../eden/outside/certificates.ts";
 import {
   LARGE_PLAYLIST_ID,
@@ -85,6 +91,10 @@ test("the world offers only albums the Library lacks, the same ones on every run
     planWorld(catalogue).map((release) => release.name),
     world.map((release) => release.name),
   );
+  const scene = world.find((release) => release.tracks[0]?.album.title === "Get Ready");
+  const song = scene?.tracks.find(({ track }) => track.trackname === "Slow Jam");
+  assert.ok(song);
+  assert.equal(trackFileName(song, "flac"), "06-new_order-slow_jam.flac");
   const lossy = world.filter((release) => release.name.endsWith(LOSSY_LABEL));
   assert.equal(lossy.length, 1);
   assert.equal(world.at(-1), lossy[0]);
