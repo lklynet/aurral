@@ -1,74 +1,41 @@
-import { useState, useCallback } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
+import { useAuth } from "../contexts/AuthContext";
 import { discoveryClient } from "../utils/api/clients/discovery.ts";
-import { queryKeys } from "../queryClient.ts";
-import { asApiError } from "../utils/api/core.ts";
-import { readStoredNearbyLocation, writeStoredNearbyLocation } from "../utils/discoverUtils";
+import { queryClient, queryKeys } from "../queryClient.ts";
+import { getApiErrorMessage } from "../utils/api/errors.ts";
 
-function resolveNearbyShowsError(
-  active: boolean,
-  resolved: boolean | undefined,
-  queryError: Error | null,
-) {
-  if (!active) return null;
-  if (resolved === false) return "ZIP or postal code not found.";
-  const errorData = asApiError(queryError)?.response?.data;
-  const bodyMessage = typeof errorData === "object" && errorData ? errorData.message : undefined;
-  return bodyMessage || queryError?.message || null;
-}
+const nearby = discoveryClient["nearby-shows"];
+type LocationChoice = Parameters<typeof nearby.location.$put>[0]["json"];
 
-const formatNearbyLocationLabel = (
-  location: { label?: string | null; postalCode?: string | null } | null | undefined,
-) => location?.label || location?.postalCode || "your area";
-
-export function useNearbyShows({ enabled = true }: { enabled?: boolean } = {}) {
-  const [storedLocation, setStoredLocation] = useState(readStoredNearbyLocation);
-  const { mode: locationMode, zip: appliedZip, country: appliedCountry } = storedLocation;
-
-  const setLocationMode = useCallback((mode: (typeof storedLocation)["mode"]) => {
-    setStoredLocation((current) => ({ ...current, mode }));
-    writeStoredNearbyLocation({ mode });
-  }, []);
-
-  const setAppliedZip = useCallback((zip: string, country = "") => {
-    const next: typeof storedLocation = {
-      mode: "zip",
-      zip: String(zip || "").trim(),
-      country: String(country || "")
-        .trim()
-        .toUpperCase(),
-    };
-    setStoredLocation(next);
-    writeStoredNearbyLocation(next);
-  }, []);
-
-  const zip = locationMode === "zip" ? appliedZip.trim() : "";
-  const country = zip ? appliedCountry.trim().toUpperCase() : "";
-  const active = enabled && (locationMode !== "zip" || Boolean(zip));
+export function useNearbyShows() {
+  const { user } = useAuth();
+  const queryKey = queryKeys.nearbyShows(user?.id);
   const query = useQuery({
-    queryKey: queryKeys.nearbyShows(zip, country),
-    queryFn: ({ signal }) =>
-      parseResponse(
-        discoveryClient["nearby-shows"].$get(
-          { query: { zip: zip || undefined, country: country || undefined } },
-          { init: { signal } },
-        ),
-      ),
-    enabled: active,
+    queryKey,
+    queryFn: ({ signal }) => parseResponse(nearby.$get({ query: {} }, { init: { signal } })),
     staleTime: 5 * 60 * 1000,
   });
-  const data = active ? query.data : null;
-
+  const change = useMutation({
+    mutationFn: (json: LocationChoice) => parseResponse(nearby.location.$put({ json })),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.artistShows() }),
+      ]);
+    },
+  });
+  const location = query.data?.location;
+  const error = change.error ?? query.error;
   return {
-    data,
-    loading: active && query.isLoading,
-    error: resolveNearbyShowsError(active, data?.location?.resolved, query.error),
-    locationMode,
-    appliedZip,
-    appliedCountry,
-    setLocationMode,
-    setAppliedZip,
-    locationLabel: formatNearbyLocationLabel(data?.location),
+    data: query.data,
+    loading: query.isLoading,
+    error: error ? getApiErrorMessage(error, "Couldn’t load nearby shows.") : null,
+    locationLabel: location?.label || location?.postalCode || "your area",
+    control: {
+      location,
+      disabled: change.isPending,
+      onChange: change.mutate,
+    },
   };
 }

@@ -89,6 +89,13 @@ export default defineConfig({
           "no-restricted-imports": [
             "error",
             {
+              paths: [
+                {
+                  name: "@untitledui/icons",
+                  message:
+                    "Import icons from frontend/src/components/icons.tsx so Aurral's icon wrappers and stroke width stay consistent.",
+                },
+              ],
               patterns: [
                 {
                   group: ["**/backend/routes/api.ts", "**/backend/routes/api"],
@@ -99,6 +106,10 @@ export default defineConfig({
                   group: ["**/backend/**"],
                   allowTypeImports: true,
                   message: "Frontend code may only use type-only imports from backend/.",
+                },
+                {
+                  group: ["**/hub/**"],
+                  message: "Frontend code must not import from hub/.",
                 },
               ],
             },
@@ -128,8 +139,30 @@ export default defineConfig({
           "react/set-state-in-effect": "error",
           "aurral/no-hard-coded-style-color": ["error", { tokenNames }],
           "aurral/no-undefined-style-token": ["error", { tokenNames }],
+          "aurral/no-backdrop-blur-style": "error",
           "aurral/shared-control-patterns": "error",
           "aurral/no-native-tooltip": "error",
+        },
+      },
+      {
+        files: ["frontend/src/components/icons.tsx"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: ["**/backend/**"],
+                  allowTypeImports: true,
+                  message: "Frontend code may only use type-only imports from backend/.",
+                },
+                {
+                  group: ["**/hub/**"],
+                  message: "Frontend code must not import from hub/.",
+                },
+              ],
+            },
+          ],
         },
       },
       {
@@ -152,6 +185,7 @@ export default defineConfig({
       {
         files: ["backend/**"],
         rules: {
+          "aurral/no-direct-metadata-url": "error",
           "no-restricted-imports": [
             "error",
             {
@@ -169,6 +203,10 @@ export default defineConfig({
                   importNames: ["MUSICBRAINZ_API", "DEFAULT_METADATA_BASE_URL"],
                   message:
                     "Call MusicBrainz and AurralBrainz only through backend/services/providers/metadataProvider.ts or backend/services/apiClients/musicbrainzHttp.ts.",
+                },
+                {
+                  group: ["**/hub/**"],
+                  message: "Backend code must not import from hub/, which the release image omits.",
                 },
               ],
             },
@@ -202,6 +240,27 @@ export default defineConfig({
                   message:
                     "Call MusicBrainz and AurralBrainz only through backend/services/providers/metadataProvider.ts or backend/services/apiClients/musicbrainzHttp.ts.",
                 },
+                {
+                  group: ["**/hub/**"],
+                  message: "Backend code must not import from hub/, which the release image omits.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["backend/services/jobs/groups.ts"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: ["*"],
+                  message:
+                    "groups.ts must stay side-effect free and must not import the database or queue modules.",
+                },
               ],
             },
           ],
@@ -210,6 +269,7 @@ export default defineConfig({
       {
         files: ["lib/**"],
         rules: {
+          "aurral/no-direct-metadata-url": "error",
           "no-restricted-imports": [
             "error",
             {
@@ -231,10 +291,39 @@ export default defineConfig({
                   allowTypeImports: true,
                   message: "lib/ is shared code and must not runtime-import from backend/.",
                 },
+                {
+                  group: ["**/hub/**"],
+                  message: "lib/ is shared code and must not import from hub/.",
+                },
               ],
             },
           ],
         },
+      },
+      {
+        files: ["hub/src/**"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: ["**/backend/**", "**/frontend/**"],
+                  message:
+                    "hub/ is a standalone Worker and must not import from backend/ or frontend/.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: [
+          "backend/config/constants.ts",
+          "backend/services/apiClients/musicbrainzHttp.ts",
+          "backend/services/providers/metadataProvider.ts",
+        ],
+        rules: { "aurral/no-direct-metadata-url": "off" },
       },
       {
         files: [

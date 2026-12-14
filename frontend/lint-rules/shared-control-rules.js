@@ -287,6 +287,8 @@ export const sharedControlRules = {
       standardAction: "Use the shared .btn base class for standard action buttons.",
       iconAction: "Use TooltipButton with a .btn class for icon-only actions.",
       sharedButtonBase: "Add the .btn base class to TooltipButton.",
+      nativeSelect:
+        "Use Select from frontend/src/components/Select.tsx instead of a native <select>.",
     },
     schema: [],
   },
@@ -295,6 +297,10 @@ export const sharedControlRules = {
       JSXElement(element) {
         const name = element.openingElement.name;
         if (name.type !== "JSXIdentifier") return;
+        if (name.name === "select") {
+          context.report({ node: element.openingElement, messageId: "nativeSelect" });
+          return;
+        }
         if (name.name !== "button" && name.name !== "TooltipButton") return;
 
         const scope = context.sourceCode.getScope(element);

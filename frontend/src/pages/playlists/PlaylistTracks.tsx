@@ -263,7 +263,7 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
   const [artworkEditor, setArtworkEditor] = useState<ArtworkEditorState | null>(null);
   const [playlistMenuSavingKey, setPlaylistMenuSavingKey] = useState("");
   const [playlistMenuError, setPlaylistMenuError] = useState("");
-  const { savingKeys: libraryTrackSavingKeys, addTrackToLibrary } = useAddTrackToLibrary();
+  const addTrackToLibrary = useAddTrackToLibrary();
   const [bulkActionLoading, setBulkActionLoading] = useState(false);
   const canEditArtwork = hasPermission("addAlbum") || hasPermission("changeMonitoring");
 
@@ -502,7 +502,7 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
   const handleNavigateAlbum = (track: PlaylistTrackRow) => openLink(getAlbumLink(track));
 
   const handleAddTrackToLibrary = (track: PlaylistTrackRow) =>
-    addTrackToLibrary(buildLibraryTrackDownloadPayload(track), track.id);
+    addTrackToLibrary(buildLibraryTrackDownloadPayload(track));
 
   const getTrackFavoriteId = (track: PlaylistTrackRow) => track.favoriteId ?? "";
 
@@ -614,7 +614,6 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
         error={error}
         playbackSource={playbackSource}
         emptyMessage={emptyMessage}
-        allowBulkEdit
         bulkActionLoading={bulkActionLoading}
         onBulkFavorite={handleBulkFavorite}
         playlists={staticPlaylists}
@@ -638,7 +637,6 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
           })
         }
         onEditTrackArtwork={canEditArtwork ? openTrackArtworkEditor : undefined}
-        libraryTrackSavingKeys={libraryTrackSavingKeys}
         getTrackFavoriteId={getTrackFavoriteId}
         favoriteTrackIds={favoriteTrackIds}
         onNavigateArtist={handleNavigateArtist}

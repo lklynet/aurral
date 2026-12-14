@@ -5,7 +5,7 @@ import { planWorld, worldSongId } from "../library/generate.ts";
 import { searchKey } from "../metadata/search.ts";
 
 // The catalogue as the outside services see it: every artist, album, and track with
-// a stable number, because Deezer and Ticketmaster name things by number. An artist's
+// a stable number, because Deezer names things by number. An artist's
 // number is the Deezer ID its MusicBrainz links give, so Aurral's linked lookups land.
 
 export type Artist = {

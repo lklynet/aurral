@@ -2,11 +2,10 @@ import type { MouseEvent as ReactMouseEvent, ReactNode, RefObject } from "react"
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
-import { trackAddLabel } from "../utils/trackDownloadLabel";
 import { ChevronRight, Download, Plus } from "./icons";
 import type { IconComponent } from "./icons";
 import AddActionButton from "./AddActionButton";
-import { useActiveDownloads } from "../hooks/useActiveDownloads";
+import { useTrackDownload, type TrackDownloadAction } from "../hooks/useTrackDownload";
 import { DotLoader } from "./DotLoader";
 import SearchLibraryCheck from "./SearchLibraryCheck";
 import TooltipButton from "./TooltipButton";
@@ -332,7 +331,7 @@ type TrackPlaylistMenuProps = TrackPlaylistPickerProps & {
   queueItems?: QueueMenuItem[];
   onLoadPlaylists?: () => Promise<unknown>;
   onOpenChange?: (open: boolean) => void;
-  menuVariant?: "preview-tracks" | "search-suggestion";
+  menuVariant?: "preview-tracks";
 };
 
 function resolveKebabTriggerLabel(
@@ -426,8 +425,7 @@ function TrackPlaylistKebabPanel({
   playlists,
   loading,
   saving,
-  librarySaving,
-  downloading,
+  download,
   disabled,
   error,
   defaultNewPlaylistName,
@@ -435,7 +433,6 @@ function TrackPlaylistKebabPanel({
   queueItems,
   openSubmenu,
   onToggleSubmenu,
-  onAddToLibrary,
   onSelect,
   onClose,
 }: {
@@ -443,8 +440,7 @@ function TrackPlaylistKebabPanel({
   playlists: SharedPlaylist[];
   loading: boolean;
   saving: boolean;
-  librarySaving: boolean;
-  downloading: boolean;
+  download?: TrackDownloadAction;
   disabled: boolean;
   error: string;
   defaultNewPlaylistName: string;
@@ -452,7 +448,6 @@ function TrackPlaylistKebabPanel({
   queueItems: QueueMenuItem[];
   openSubmenu: boolean;
   onToggleSubmenu: () => void;
-  onAddToLibrary?: ((track: PlaylistTrackIdentity | null) => unknown) | null;
   onSelect?: (target: PlaylistSelection) => void | Promise<void>;
   onClose: () => void;
 }) {
@@ -478,26 +473,26 @@ function TrackPlaylistKebabPanel({
           </button>
         );
       })}
-      {queueItems.length > 0 && (onAddToLibrary || onSelect) ? (
+      {queueItems.length > 0 && (download || onSelect) ? (
         <div className="native-library-item-menu__separator" />
       ) : null}
-      {onAddToLibrary ? (
+      {download ? (
         <button
           type="button"
           className="artist-menu-item"
-          onClick={async () => {
-            await onAddToLibrary(track);
+          onClick={() => {
+            download.onSelect();
             onClose();
           }}
-          disabled={saving || librarySaving || downloading || disabled}
+          disabled={saving || download.disabled || disabled}
         >
           <span className="artist-menu-item__main">
-            {downloading ? (
+            {download.status === "downloading" ? (
               <DotLoader size="xs" label={null} />
             ) : (
               <Download className="artist-icon-sm" />
             )}
-            {trackAddLabel(downloading, librarySaving)}
+            {download.label}
           </span>
         </button>
       ) : null}
@@ -539,14 +534,10 @@ const MENU_DEFAULTS = {
   queueItems: [] as QueueMenuItem[],
 };
 
-function buildPlaylistMenuClassName(menuVariant?: "preview-tracks" | "search-suggestion") {
-  return [
-    "artist-playlist-menu",
-    menuVariant === "preview-tracks" ? "artist-playlist-menu--preview-tracks" : "",
-    menuVariant === "search-suggestion" ? "artist-playlist-menu--search-suggestion" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+function buildPlaylistMenuClassName(menuVariant?: "preview-tracks") {
+  return menuVariant
+    ? "artist-playlist-menu artist-playlist-menu--preview-tracks"
+    : "artist-playlist-menu";
 }
 
 export const TrackPlaylistMenu = forwardRef<TrackPlaylistMenuHandle, TrackPlaylistMenuProps>(
@@ -578,8 +569,10 @@ export const TrackPlaylistMenu = forwardRef<TrackPlaylistMenuHandle, TrackPlayli
     const menuRef = useRef<HTMLDivElement>(null);
     const panelRef = useRef<HTMLDivElement>(null);
     const buttonRef = useRef<HTMLButtonElement>(null);
-    const { isTrackDownloading } = useActiveDownloads();
-    const downloading = Boolean(onAddToLibrary) && isTrackDownloading(track);
+    const getDownload = useTrackDownload();
+    const download = onAddToLibrary
+      ? getDownload(track ?? {}, () => onAddToLibrary(track), librarySaving)
+      : undefined;
 
     useEffect(() => {
       if (!open) return undefined;
@@ -668,7 +661,7 @@ export const TrackPlaylistMenu = forwardRef<TrackPlaylistMenuHandle, TrackPlayli
           hasLibraryAction={Boolean(onAddToLibrary)}
           saving={saving}
           librarySaving={librarySaving}
-          downloading={downloading}
+          downloading={download?.status === "downloading"}
           disabled={disabled}
           open={open}
           onOpen={handleOpen}
@@ -688,8 +681,7 @@ export const TrackPlaylistMenu = forwardRef<TrackPlaylistMenuHandle, TrackPlayli
                     playlists={playlists}
                     loading={loading}
                     saving={saving}
-                    librarySaving={librarySaving}
-                    downloading={downloading}
+                    download={download}
                     disabled={disabled}
                     error={error}
                     defaultNewPlaylistName={defaultNewPlaylistName}
@@ -697,7 +689,6 @@ export const TrackPlaylistMenu = forwardRef<TrackPlaylistMenuHandle, TrackPlayli
                     queueItems={queueItems}
                     openSubmenu={openSubmenu}
                     onToggleSubmenu={() => setOpenSubmenu((current) => !current)}
-                    onAddToLibrary={onAddToLibrary}
                     onSelect={onSelect}
                     onClose={closeMenu}
                   />

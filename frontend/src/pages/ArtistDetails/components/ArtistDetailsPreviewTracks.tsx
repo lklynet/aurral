@@ -12,6 +12,7 @@ import {
   collectionSectionView,
 } from "../../../components/CollectionSectionHeading";
 import type { LocalArtist } from "../../library/useLibraryArtist";
+import type { useTrackPlayback } from "../../../hooks/useTrackPlayback";
 import type { OwnedTrack } from "../hooks/useArtistDetails";
 
 function popularSong({ track, owned, id }: ResolvedPopularTrack, artistName: string, mbid: string) {
@@ -42,9 +43,7 @@ type SongProps = {
   artistName: string;
   loadingPreview: boolean;
   resolvedTracks: ResolvedPopularTrack[];
-  playingPreviewId: string | number | null;
-  isArtistPlaybackActive: boolean;
-  handlePreviewPlay: (entry: ResolvedPopularTrack) => void;
+  playback: ReturnType<typeof useTrackPlayback>["playback"];
 };
 
 function SongList({
@@ -56,7 +55,7 @@ function SongList({
   tracks: ResolvedPopularTrack[];
   label: string;
 }) {
-  const { mbid, artistName, playingPreviewId, isArtistPlaybackActive, handlePreviewPlay } = props;
+  const { mbid, artistName, playback } = props;
   const songMenu = useSongMenu();
   const selectSongs = useSongSelectionMenu();
   if (!mbid) return null;
@@ -69,7 +68,6 @@ function SongList({
   }));
   const rows = picks.map(({ entry, song }, index) => {
     const { track, id, owned, queueTrack, previewOnly } = entry;
-    const active = !!queueTrack && String(playingPreviewId) === String(queueTrack.id);
     return {
       key: id,
       number: index + 1,
@@ -80,13 +78,11 @@ function SongList({
         label: song.albumName,
       },
       time: formatDuration(song.durationMs),
-      active,
-      playing: active && isArtistPlaybackActive,
       previewOnly,
-      onPlay: queueTrack ? () => handlePreviewPlay(entry) : null,
+      ...playback(queueTrack),
       ...(owned && props.local?.playback?.track(owned.libraryTrackId)),
       libraryTrackId: song.libraryTrackId,
-      menu: songMenu(song, queueTrack, source),
+      ...songMenu(song, queueTrack, source),
     };
   });
 

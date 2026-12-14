@@ -14,7 +14,6 @@ const integrationCoverage = {
   sabnzbd: { by: "sabnzbd" },
   qbittorrent: { by: "qbittorrent" },
   ytdlp: { by: "core" },
-  ticketmaster: { by: "core" },
   metadata: { by: "core" },
   general: { by: "core" },
   tidarr: { missing: "Tidarr downloads from a paid Tidal account" },

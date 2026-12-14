@@ -330,6 +330,22 @@ test("playlist access does not let a user cancel, retry, approve, or deny anothe
   assert.equal(getJob(own).status, "cancelled");
   assert.equal(getJob(other).status, "pending");
   assert.equal(getJob(held).status, "blocked");
+  downloadTracker.setFailed(other, "No match");
+  const getIssues = async () =>
+    (
+      await apiRequest<{ issues: { status: string; jobId: string | null }[] }>(
+        "/api/library/downloads/state",
+      )
+    ).body.issues;
+  const issues = await getIssues();
+  assert.deepEqual(issues.map((issue) => issue.status).sort(), ["blocked", "failed"]);
+  assert.ok(issues.every((issue) => !issue.jobId));
+  requestUser = testUser(4, "user", { accessPlaylists: false });
+  const ownIssues = await getIssues();
+  assert.equal(ownIssues.find((issue) => issue.status === "failed")?.jobId, other);
+  assert.equal(ownIssues.find((issue) => issue.status === "blocked")?.jobId, null);
+  requestUser = testUser(4, "user", { accessPlaylists: true });
+  assert.deepEqual((await getIssues()).map((issue) => issue.jobId).sort(), [other, held].sort());
 });
 
 test("cancelling all downloads stops only the active jobs the user controls, or those of one cause", async () => {
@@ -1181,7 +1197,7 @@ test("active downloads list in-flight albums, artists, and tracks so buttons sur
     assert.equal(selected.length, 1);
     assert.equal(
       selected[0]?.replace(/\s+/g, " "),
-      "SELECT track_mbid, artist_name, track_name, album_mbid, artist_mbid, request_group_id FROM download_jobs WHERE owner_type = 'library' AND status IN ('pending', 'downloading') ORDER BY created_at ASC, rowid ASC",
+      "SELECT track_mbid, artist_name, track_name, album_mbid, artist_mbid, request_group_id, album_name, status FROM download_jobs WHERE owner_type = 'library' AND status IN ('pending', 'downloading') ORDER BY created_at ASC, rowid ASC",
     );
     const { response: webResponse } = await callRouteAsWebProcess<ActiveDownloadsBody>(
       t,

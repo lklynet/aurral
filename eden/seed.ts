@@ -124,10 +124,7 @@ async function seedHistory(
 const OUTSIDE_KEY = "eden";
 
 // The listener links every outside account. The admin stays on Aurral's own history.
-async function linkAccounts(api: AurralApi, ports: Ports) {
-  await api.post("/settings", {
-    integrations: { ticketmaster: { apiKey: OUTSIDE_KEY } },
-  });
+async function linkAccounts(ports: Ports) {
   const listener = new AurralApi(ports);
   await listener.login(LISTENER);
   await listener.put("/scrobbling/listenbrainz/link", { token: OUTSIDE_KEY });
@@ -141,7 +138,7 @@ export async function seedAurral(api: AurralApi, ports: Ports) {
   });
   await api.login(LOGIN);
   await api.post("/users", { ...LISTENER, role: "user" });
-  await linkAccounts(api, ports);
+  await linkAccounts(ports);
   await waitForScan(api);
   const plays =
     (await seedHistory(ports, LOGIN, { seed: 1, sittings: 400 })) +

@@ -1494,6 +1494,13 @@ const markAlbumsWithChangedFiles: Migration = (db) => {
   `);
 };
 
+const retireTicketmasterSettings: Migration = (db) =>
+  db.exec(`
+    UPDATE settings SET value = json_remove(value, '$.ticketmaster')
+    WHERE key = 'integrations' AND json_valid(value) AND json_type(value, '$.ticketmaster') IS NOT NULL;
+    DELETE FROM settings WHERE key GLOB 'user:*:nearbyLocation';
+  `);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1557,6 +1564,7 @@ export const migrations: Migration[] = [
   retireNewsAndInbox,
   indexActiveJobs,
   markAlbumsWithChangedFiles,
+  retireTicketmasterSettings,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

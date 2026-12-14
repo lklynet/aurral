@@ -42,14 +42,13 @@ const INTEGRATION_KEYS = [
   "qbittorrent",
   "ytdlp",
   "deemix",
-  "ticketmaster",
   "metadata",
   "general",
   "google",
 ];
 
 function mergeIntegrations(existing: StoredIntegrations, input: StoredIntegrations) {
-  const merged = { ...existing, ...input };
+  const { ticketmaster: _retired, ...merged } = { ...existing, ...input };
   for (const key of INTEGRATION_KEYS) {
     const patch = asObject(input[key]);
     merged[key] = patch ? { ...asObject(existing[key]), ...patch } : existing[key];

@@ -218,7 +218,7 @@ export function StoragePage() {
     setChecking(true);
     try {
       const outcome = await runStorageHealthAction({
-        hasUnsavedChanges,
+        hasUnsavedChanges: hasUnsavedChanges(),
         saveSettings: () => handleSaveSettings(),
         refreshStorageHealth: () => refreshStorageHealth({ force: true }),
       });

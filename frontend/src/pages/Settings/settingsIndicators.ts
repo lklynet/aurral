@@ -11,16 +11,17 @@ export function isGoogleOAuthConfigured(google: GoogleSettings | undefined) {
   return Boolean(google?.enabled || google?.clientId || google?.clientSecret);
 }
 
-export function useConnectNeedsAttention({ enabled = true }: { enabled?: boolean } = {}) {
+export function useConnectIndicator({ enabled = true }: { enabled?: boolean } = {}) {
   const query = useQuery({ ...connectStatusQueryOptions, enabled, staleTime: 60_000 });
   const data = query.data;
-  return Boolean(
+  const needsAttention = Boolean(
     data?.enabled &&
     (!data.available ||
       data.state === "subscription_required" ||
       data.state === "replaced" ||
       data.state === "error"),
   );
+  return { needsAttention, connected: Boolean(data?.available && data.enabled) };
 }
 
 export function usePlugins(enabled = true) {
@@ -29,9 +30,4 @@ export function usePlugins(enabled = true) {
     queryFn: ({ signal }) => parseResponse(pluginsClient.$get({}, { init: { signal } })),
     enabled,
   });
-}
-
-export function usePluginsHaveUpdates({ enabled = true }: { enabled?: boolean } = {}) {
-  const query = usePlugins(enabled);
-  return Boolean(query.data?.plugins.some((plugin) => Boolean(plugin.update)));
 }

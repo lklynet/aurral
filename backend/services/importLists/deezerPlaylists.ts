@@ -8,7 +8,7 @@ import {
   deezerSend,
   deezerTrackSchema,
 } from "../apiClients/deezer.ts";
-import { readMany, readOne } from "../integrationData.ts";
+import { readMany, readOne, type LooseIntegrationSchema } from "../integrationData.ts";
 import { dbOps } from "../../db/helpers/index.ts";
 import { mapWithConcurrency } from "../discovery/helpers.ts";
 import createCache from "../apiClients/simpleCache.ts";
@@ -121,7 +121,7 @@ export function validateDeezerPlaylistId(value: unknown) {
 }
 
 export async function deezerRequest<Schema extends v.GenericSchema>(
-  schema: Schema,
+  schema: LooseIntegrationSchema<Schema>,
   path: string,
   params: Record<string, string | number> = {},
 ) {
@@ -162,7 +162,7 @@ export async function deezerRequest<Schema extends v.GenericSchema>(
 }
 
 export async function deezerList<Schema extends v.GenericSchema>(
-  schema: Schema,
+  schema: LooseIntegrationSchema<Schema>,
   path: string,
   params: Record<string, string | number> = {},
 ) {

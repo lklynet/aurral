@@ -96,7 +96,9 @@ const libraryArtistKeyProjection = (row: LibraryArtistKeyRow) => {
 };
 
 export function getLibraryArtistNames() {
-  return db.prepare<[], Pick<LibraryArtistsRow, "name">>("SELECT name FROM library_artists").all();
+  return db
+    .prepare<[], Pick<LibraryArtistsRow, "name" | "mbid">>("SELECT name, mbid FROM library_artists")
+    .all();
 }
 
 export function getLibraryArtistKeyProjection() {

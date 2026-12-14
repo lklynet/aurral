@@ -2,16 +2,18 @@ import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } fro
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type { InfiniteData, QueryKey } from "@tanstack/react-query";
 import type { ApiError } from "../utils/api/core.ts";
-import { getApiErrorMessage, getApiErrorText } from "../utils/api/errors.ts";
+import { getApiErrorText } from "../utils/api/errors.ts";
 import {
-  lookupAlbumsInLibraryBatch,
-  requestAlbumFromSearch,
-} from "../utils/api/endpoints/library.ts";
+  useSearchAlbumLibraryStatus,
+  type SearchResultItem,
+  type AlbumActionTarget,
+} from "../hooks/useSearchAlbumLibraryStatus";
 import { DotLoader } from "../components/DotLoader";
 import { SkeletonSearchResults, SkeletonStatus } from "../components/Skeletons";
 import {
   labelSearchQuery,
   librarySearchQuery,
+  LIBRARY_SEARCH_LIMIT,
   playlistSearchQuery,
   searchCatalog,
   unifiedSearchQuery,
@@ -20,19 +22,18 @@ import {
 import SearchAlbumResults, { isSearchAlbum } from "../components/SearchAlbumResults";
 import SearchArtistResults from "../components/SearchArtistResults";
 import SearchLabelResults from "../components/SearchLabelResults";
-import { buildSearchSections, type SearchItem } from "../utils/searchNavigation";
+import { buildSearchSections } from "../utils/searchNavigation";
 import SearchUnifiedResults, { hasUnifiedResults } from "./SearchUnifiedResults";
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import { topResultArtwork } from "../components/SearchTopResult";
 import { useAuth } from "../contexts/AuthContext";
-import { useToast } from "../contexts/ToastContext";
 import { allReleaseTypes } from "./ArtistDetails/constants";
 import { readReleaseListViewMode, writeReleaseListViewMode } from "./ArtistDetails/utils";
 import { useArtistTasteFeedback } from "../hooks/useArtistTasteFeedback";
 import { useBlockedGenres } from "../hooks/useBlockedGenres";
 import type { ArtistFeedbackAction, ArtistFeedbackSource } from "../utils/artistTaste";
-import { queryKeys } from "../queryClient.ts";
-import { describeAlbumRequestResult } from "../utils/albumAddAction";
+import { queryClient, queryKeys } from "../queryClient.ts";
+import { SUGGEST_LIMIT } from "../utils/globalSearchUtils";
 import {
   PAGE_SIZE,
   DEFAULT_ALBUM_SORT,
@@ -50,6 +51,7 @@ import { Navigate, useSearchParams } from "react-router";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import {
   Ban,
+  ChevronDown,
   Grid3X3,
   LayoutGrid,
   List,
@@ -59,32 +61,15 @@ import {
   SlidersHorizontal,
   AlertCircle,
 } from "../components/icons";
+import { LibraryItemMenu } from "../components/LibraryItemMenu";
 import TooltipButton from "../components/TooltipButton";
 import Tooltip from "../components/Tooltip";
 import StatePanel from "../components/StatePanel";
 import "./LabelPage.css";
 
 type CatalogSearchPage = Awaited<ReturnType<typeof searchCatalog>>;
-type SearchResultItem = SearchItem & {
-  monitored?: boolean;
-  trackFileCount?: number;
-};
-type AlbumActionTarget = Pick<
-  SearchResultItem,
-  "id" | "title" | "artistMbid" | "artistName" | "inLibrary" | "monitored"
-> & { status?: string | null };
-type AlbumLibraryState =
-  | boolean
-  | {
-      inLibrary?: boolean;
-      status?: string;
-      monitored?: boolean;
-      trackFileCount?: number;
-      releaseDate?: string;
-    };
-
 const EMPTY_SEARCH_PAGES: CatalogSearchPage[] = [];
-const LIBRARY_RESULT_LIMIT = 6;
+
 const UNIFIED_RESULT_LIMIT = 20;
 const PLAYLISTS_UNAVAILABLE = "Couldn’t load playlists. Try again in a moment.";
 const UNIFIED_SKELETON_MODES = {
@@ -288,106 +273,6 @@ function useSearchRouteParams() {
   };
 }
 
-function useSearchAlbumLibraryStatus({
-  catalogQueryKey,
-  statusAlbums,
-}: {
-  catalogQueryKey: QueryKey;
-  statusAlbums: SearchResultItem[] | null;
-}) {
-  const { showSuccess, showError, showInfo } = useToast();
-  const [albumLibraryLookup, setAlbumLibraryLookup] = useState<Record<string, AlbumLibraryState>>(
-    {},
-  );
-  const [pendingAlbumIds, setPendingAlbumIds] = useState<Record<string, boolean>>({});
-
-  const [prevCatalogQueryKey, setPrevCatalogQueryKey] = useState(catalogQueryKey);
-  if (prevCatalogQueryKey !== catalogQueryKey) {
-    setPrevCatalogQueryKey(catalogQueryKey);
-    setAlbumLibraryLookup({});
-    setPendingAlbumIds({});
-  }
-
-  useEffect(() => {
-    if (!statusAlbums?.length) return undefined;
-    let cancelled = false;
-    const missingAlbumIds = statusAlbums.flatMap((album) =>
-      typeof album.id === "string" && album.id && albumLibraryLookup[album.id] === undefined
-        ? [album.id]
-        : [],
-    );
-    if (missingAlbumIds.length === 0) return undefined;
-
-    const hydrateLibraryStatus = async () => {
-      try {
-        const lookup = await lookupAlbumsInLibraryBatch(missingAlbumIds);
-        if (cancelled) return;
-        const resolvedLookup: Record<string, AlbumLibraryState> = {};
-        for (const albumId of missingAlbumIds) {
-          resolvedLookup[albumId] = lookup[albumId] || false;
-        }
-        setAlbumLibraryLookup((prev) => ({ ...prev, ...resolvedLookup }));
-      } catch {
-        if (cancelled) return;
-        setAlbumLibraryLookup((prev) => {
-          const next = { ...prev };
-          for (const albumId of missingAlbumIds) {
-            if (next[albumId] === undefined) next[albumId] = false;
-          }
-          return next;
-        });
-      }
-    };
-
-    void hydrateLibraryStatus();
-    return () => {
-      cancelled = true;
-    };
-  }, [albumLibraryLookup, statusAlbums]);
-
-  const withAlbumLibraryState = useCallback(
-    (album: SearchResultItem) => {
-      const match = album.id ? albumLibraryLookup[album.id] : null;
-      return match && typeof match === "object" ? { ...album, ...match } : album;
-    },
-    [albumLibraryLookup],
-  );
-
-  const handleAlbumAction = useCallback(
-    async (album: AlbumActionTarget) => {
-      if (!album.id) return;
-      const albumId = String(album.id);
-      setPendingAlbumIds((prev) => ({ ...prev, [albumId]: true }));
-      try {
-        const result = await requestAlbumFromSearch({
-          albumMbid: albumId,
-          albumName: album.title,
-          artistMbid: album.artistMbid,
-          artistName: album.artistName,
-        });
-        setAlbumLibraryLookup((prev) => ({
-          ...prev,
-          [albumId]: {
-            inLibrary: true,
-            libraryAlbumId: result.album.id,
-            libraryArtistId: result.artist.id,
-            status: result.queued ? "processing" : result.status,
-          },
-        }));
-        const outcome = describeAlbumRequestResult(result, album.title);
-        (outcome.kind === "info" ? showInfo : showSuccess)(outcome.message);
-      } catch (err) {
-        showError(`Could not download the album: ${getApiErrorMessage(err, "Unknown error")}`);
-      } finally {
-        setPendingAlbumIds(({ [albumId]: _, ...prev }) => prev);
-      }
-    },
-    [showError, showInfo, showSuccess],
-  );
-
-  return { pendingAlbumIds, withAlbumLibraryState, handleAlbumAction };
-}
-
 function useSearchQueries(route: ReturnType<typeof useSearchRouteParams>) {
   const {
     trimmedQuery,
@@ -411,6 +296,8 @@ function useSearchQueries(route: ReturnType<typeof useSearchRouteParams>) {
 
   const unifiedQuery = useQuery({
     ...unifiedSearchQuery(trimmedQuery, UNIFIED_RESULT_LIMIT),
+    placeholderData: () =>
+      queryClient.getQueryData(unifiedSearchQuery(trimmedQuery, SUGGEST_LIMIT).queryKey),
     enabled: isUnifiedSearch && !route.isLabelTab,
   });
   const catalogQuery = useInfiniteQuery<
@@ -451,7 +338,7 @@ function useSearchQueries(route: ReturnType<typeof useSearchRouteParams>) {
     staleTime: 30_000,
   });
   const libraryQuery = useQuery({
-    ...librarySearchQuery(trimmedQuery, LIBRARY_RESULT_LIMIT),
+    ...librarySearchQuery(trimmedQuery, LIBRARY_SEARCH_LIMIT),
     enabled: isUnifiedSearch && !route.isLabelTab,
   });
   const playlistsQuery = useQuery({
@@ -481,6 +368,7 @@ function useSearchQueries(route: ReturnType<typeof useSearchRouteParams>) {
   return {
     catalogQueryKey,
     unifiedQuery,
+    waitingOnUnified: unifiedQuery.isLoading || unifiedQuery.isPlaceholderData,
     catalogQuery,
     libraryQuery,
     playlistsQuery,
@@ -800,9 +688,13 @@ function SearchPageHeader({
   onAlbumSortChange: (sort: string) => void;
   onAlbumViewModeChange: (mode: "grid" | "list") => void;
 }) {
+  const moreFilters = UNIFIED_FILTER_OPTIONS.filter(
+    ({ value }) => value === "singles" || value === "playlists" || value === "labels",
+  );
+  const inMore = (value: UnifiedFilter) => moreFilters.some((filter) => filter.value === value);
   return (
     <header className="search-page__header">
-      <div className="search-page__title-row">
+      <div className={isUnifiedSearch ? "sr-only" : "search-page__title-row"}>
         <h1 className="search-page__title">{pageTitle}</h1>
         {tagBlocked ? (
           <span className="search-page__genre-blocked">
@@ -843,11 +735,27 @@ function SearchPageHeader({
               type="button"
               onClick={() => onUpdateUnifiedFilter(option.value)}
               className={`search-page__filter${activeFilter === option.value ? " is-active" : ""}`}
+              data-secondary={inMore(option.value) || undefined}
               aria-pressed={activeFilter === option.value}
             >
               {option.label}
             </button>
           ))}
+          <div className="search-page__more">
+            <LibraryItemMenu
+              label="More search filters"
+              triggerText="More"
+              triggerIcon={<ChevronDown aria-hidden="true" />}
+              triggerClassName={`search-page__filter${inMore(activeFilter) ? " is-active" : ""}`}
+              items={moreFilters.map(({ value, label }) => ({
+                id: value,
+                label,
+                radio: true,
+                checked: value === activeFilter,
+                onSelect: () => onUpdateUnifiedFilter(value),
+              }))}
+            />
+          </div>
         </div>
       )}
 
@@ -1066,12 +974,14 @@ function useSearchInfiniteScroll({
 }
 
 function useSearchSections({
+  query,
   isUnifiedSearch,
   rawUnifiedResults,
   libraryData,
   playlists,
   withAlbumLibraryState,
 }: {
+  query: string;
   isUnifiedSearch: boolean;
   rawUnifiedResults: ReturnType<typeof useSearchQueries>["rawUnifiedResults"];
   libraryData: ReturnType<typeof useSearchQueries>["libraryQuery"]["data"];
@@ -1104,11 +1014,12 @@ function useSearchSections({
   const sections = useMemo(
     () =>
       buildSearchSections<SearchResultItem>({
+        query,
         library: libraryResults,
         catalog: catalogUnavailable ? null : unifiedResults,
         playlists,
       }),
-    [catalogUnavailable, libraryResults, playlists, unifiedResults],
+    [catalogUnavailable, libraryResults, playlists, unifiedResults, query],
   );
 
   return { catalogUnavailable, sections };
@@ -1192,14 +1103,14 @@ function deriveSearchStatus({
   displayedCount: number;
 }) {
   const searchUpdating = !route.isUnifiedSearch && queries.catalogQuery.isPlaceholderData;
-  const loading = resolveSearchLoading({
+  const waiting = resolveSearchLoading({
     isPlaylistTab: route.isPlaylistTab,
     isLabelTab: route.isLabelTab,
     isUnifiedSearch: route.isUnifiedSearch,
     libraryLoading: queries.libraryQuery.isLoading,
     playlistsLoading: queries.playlistsQuery.isLoading,
     labelsLoading: queries.labelsQuery.isLoading,
-    unifiedLoading: queries.unifiedQuery.isLoading,
+    unifiedLoading: queries.waitingOnUnified,
     catalogLoading: queries.catalogQuery.isLoading,
   });
   const catalogFailed = isCatalogFailed(route, queries.unifiedQuery.isError, catalogUnavailable);
@@ -1213,13 +1124,14 @@ function deriveSearchStatus({
     catalogError: queries.catalogQuery.error,
   });
   const hasMore = !searchUpdating && queries.catalogQuery.hasNextPage === true;
-  const showContent = !loading && Boolean(route.query) && !(route.isLabelTab && error);
   const isEmpty = resolveSearchIsEmpty({
     route,
     sections,
     labelCount: queries.labelsQuery.data?.items.length ?? 0,
     displayedCount,
   });
+  const loading = waiting && (!route.isUnifiedSearch || isEmpty);
+  const showContent = !loading && Boolean(route.query) && !(route.isLabelTab && error);
   const showLoadMore = hasMore && (route.isTagSearch || displayedCount >= PAGE_SIZE);
   const pageSubtitle = resolveSearchPageSubtitle({
     isUnifiedSearch: route.isUnifiedSearch,
@@ -1357,6 +1269,7 @@ function SearchResults() {
     { catalogQueryKey: queries.catalogQueryKey, statusAlbums: queries.statusAlbums },
   );
   const { catalogUnavailable, sections } = useSearchSections({
+    query: route.trimmedQuery,
     isUnifiedSearch: route.isUnifiedSearch,
     rawUnifiedResults: queries.rawUnifiedResults,
     libraryData: queries.libraryQuery.data,

@@ -1,4 +1,38 @@
-import { foldDiacritics, hasNonAscii } from "./providers/metadataRanking.ts";
+const UNDECOMPOSED_LETTERS: Record<string, string> = {
+  ø: "o",
+  Ø: "O",
+  æ: "ae",
+  Æ: "AE",
+  œ: "oe",
+  Œ: "OE",
+  đ: "d",
+  Đ: "D",
+  ð: "d",
+  Ð: "D",
+  ł: "l",
+  Ł: "L",
+  þ: "th",
+  Þ: "TH",
+  ß: "ss",
+  ẞ: "SS",
+};
+
+export function hasNonAscii(value: string) {
+  for (let i = 0; i < value.length; i += 1) {
+    if (value.charCodeAt(i) > 127) return true;
+  }
+  return false;
+}
+
+export function foldDiacritics(value: unknown) {
+  const str = String(value || "");
+  if (!str || !hasNonAscii(str)) return str;
+  return str
+    .normalize("NFD")
+    .replace(/(\p{Script=Latin})\p{M}+/gu, "$1")
+    .normalize("NFC")
+    .replace(/[øØæÆœŒđĐðÐłŁþÞßẞ]/g, (letter) => UNDECOMPOSED_LETTERS[letter] ?? letter);
+}
 
 export function searchWords(value: unknown) {
   const str = String(value ?? "");

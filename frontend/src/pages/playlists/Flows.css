@@ -415,17 +415,6 @@
   font-size: var(--aurral-font-xs);
 }
 
-.flow-page__bulk-menu-anchor {
-  position: absolute;
-  pointer-events: auto;
-}
-
-.flow-page__bulk-count {
-  font-size: var(--aurral-font-sm);
-  color: var(--aurral-text-subtle);
-  font-variant-numeric: tabular-nums;
-}
-
 @media (min-width: 360px) {
   .flow-page__artwork:not(.flow-page__detail-artwork) {
     width: 4rem;

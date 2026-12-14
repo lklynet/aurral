@@ -306,7 +306,7 @@ function ArtistAfterPaintBlocks({
   const youtubeChannelId = extractYoutubeChannelId(artist);
   return (
     <>
-      {enabled ? <ArtistDetailsTour mbid={mbid} artistName={resolvedArtistName} /> : null}
+      {enabled ? <ArtistDetailsTour mbid={mbid} /> : null}
       {showVideos ? (
         <ArtistDetailsVideos
           mbid={mbid}
@@ -702,9 +702,7 @@ function ArtistContent({
         artistName={artistDisplayName}
         loadingPreview={preview.loadingPreview}
         resolvedTracks={preview.resolvedTracks}
-        playingPreviewId={preview.playingPreviewId}
-        isArtistPlaybackActive={preview.isArtistPlaybackActive}
-        handlePreviewPlay={preview.handlePreviewPlay}
+        playback={preview.playback}
       />
 
       <ArtistDetailsReleaseGroups
