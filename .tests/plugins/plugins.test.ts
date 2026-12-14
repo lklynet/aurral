@@ -297,6 +297,7 @@ test("saving one setting keeps the others, and an empty value clears it", async 
       settings: [
         { key: "url", label: "URL", type: "text" },
         { key: "token", label: "Token", type: "password" },
+        { key: "genres", label: "Genres", type: "tags" },
       ],
     },
     "export default {};",
@@ -310,6 +311,10 @@ test("saving one setting keeps the others, and an empty value clears it", async 
   await save({ token: "secret" });
   assert.deepEqual(await stored(), { url: "https://box.test", token: "secret" });
   await save({ url: "" });
+  assert.deepEqual(await stored(), { token: "secret" });
+  await save({ genres: " Rock,, jazz ,rock, " });
+  assert.deepEqual(await stored(), { token: "secret", genres: "Rock, jazz" });
+  await save({ genres: " , " });
   assert.deepEqual(await stored(), { token: "secret" });
 });
 

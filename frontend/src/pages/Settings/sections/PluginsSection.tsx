@@ -12,6 +12,10 @@ import { pluginsClient } from "../../../utils/api/clients/plugins.ts";
 import { formatRelativeTime } from "../../../utils/dateTime.ts";
 import { copyText } from "../../../utils/shareLink.ts";
 import { SettingsCommitInput, SettingsInput, SettingsTextarea } from "../components/SettingsField";
+import {
+  CommaTokenInput,
+  fetchGenreSuggestions,
+} from "../../playlists/components/CommaTokenInput.tsx";
 import { SettingsLink, useSettingsRoute } from "../../../navigation/settingsRoute.tsx";
 import {
   SettingsActions,
@@ -24,6 +28,7 @@ import {
   type ServiceStatus,
 } from "../SettingsLayout";
 import { readApiError } from "../../../utils/api/errors.ts";
+import { normalizeTextList } from "../../../../../lib/flows.ts";
 import { COMMUNITY_PLUGINS_URL } from "../../../../../lib/officialPlugins.ts";
 
 type PluginList = InferResponseType<typeof pluginsClient.$get, 200>;
@@ -89,6 +94,35 @@ function CapabilityList({ plugin }: { plugin: Inspected["plugins"][number] }) {
   return parts.flatMap((part, index) => (index ? [", ", part] : [part]));
 }
 
+const joinTags = (value: string) => normalizeTextList(value.split(",")).join(", ");
+
+function TagsField({
+  label,
+  placeholder,
+  value,
+  save,
+}: {
+  label: string;
+  placeholder?: string;
+  value: string;
+  save: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <CommaTokenInput
+      value={draft ?? (value && `${value}, `)}
+      placeholder={placeholder}
+      fetchSuggestions={fetchGenreSuggestions}
+      suggestionLabel={label}
+      onChange={setDraft}
+      onCommit={(next) => {
+        if (joinTags(next) !== joinTags(value)) save(joinTags(next));
+        setDraft(null);
+      }}
+    />
+  );
+}
+
 function SettingField({
   plugin,
   setting,
@@ -108,6 +142,17 @@ function SettingField({
           aria-label={setting.label}
           checked={value === true}
           onChange={(event) => save(event.target.checked)}
+        />
+      </SettingsRow>
+    );
+  if (setting.type === "tags")
+    return (
+      <SettingsRow label={setting.label} help={setting.help} stack>
+        <TagsField
+          label={setting.label}
+          placeholder={setting.placeholder}
+          value={value === undefined ? "" : String(value)}
+          save={save}
         />
       </SettingsRow>
     );

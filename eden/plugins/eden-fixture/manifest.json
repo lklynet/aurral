@@ -11,7 +11,8 @@
     { "key": "greeting", "label": "Greeting", "type": "text", "help": "Shown by Test." },
     { "key": "secret", "label": "Secret", "type": "password" },
     { "key": "limit", "label": "Search results", "type": "number" },
-    { "key": "fail", "label": "Fail every call", "type": "boolean" }
+    { "key": "fail", "label": "Fail every call", "type": "boolean" },
+    { "key": "genres", "label": "Genres", "type": "tags", "placeholder": "Add a genre" }
   ],
   "test": true,
   "actions": [
