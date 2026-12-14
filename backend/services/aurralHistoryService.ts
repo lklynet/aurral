@@ -54,8 +54,8 @@ export const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 export const resolvePlaylistName = (playlistId: string | null | undefined) => {
   const id = String(playlistId || "").trim();
   if (!id) return "Playlist";
-  const shared = flowPlaylistConfig.getStaticPlaylist(id);
-  if (shared?.name) return shared.name;
+  const staticName = flowPlaylistConfig.getStaticPlaylistName(id);
+  if (staticName) return staticName;
   const flow = flowPlaylistConfig.getFlow(id);
   if (flow?.name) return flow.name;
   return id;

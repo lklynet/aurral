@@ -419,6 +419,33 @@ test("pending tracker jobs without history appear in activity immediately", asyn
   assert.equal(entry?.href, "/album/c2222222-2222-4222-8222-222222222201");
 });
 
+test("Activity names a large playlist's queued tracks without reading its tracklist per job", async () => {
+  const playlist = flowPlaylistConfig.createStaticPlaylist({
+    name: "Full Library",
+    tracks: Array.from({ length: 200 }, (_, index) => ({
+      artistName: "Artist",
+      trackName: `Song ${index}`,
+    })),
+  });
+  const jobIds = Array.from({ length: 20 }, (_, index) =>
+    downloadTracker.addJob({ artistName: "Artist", trackName: `Song ${index}` }, playlist.id),
+  );
+  const getStaticPlaylist = vi.spyOn(flowPlaylistConfig, "getStaticPlaylist");
+  try {
+    const entries = await getAurralHistoryRequests();
+    for (const jobId of jobIds) {
+      const entry = entries.find((item) => item.jobId === jobId);
+      assert.equal(entry?.subtitle, "Artist · Full Library");
+    }
+    assert.ok(
+      getStaticPlaylist.mock.calls.length <= 1,
+      `${getStaticPlaylist.mock.calls.length} reads`,
+    );
+  } finally {
+    getStaticPlaylist.mockRestore();
+  }
+});
+
 test("pending playlist imports appear in activity before the worker starts", async () => {
   const operationId = insertJob(db, "playlist-operation", {
     kind: "static-playlist-create",
