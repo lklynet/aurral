@@ -184,11 +184,14 @@ const detailsQuery = v.object({
 const archiveQuery = v.object({
   q: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(120)), ""),
   page: v.optional(v.pipe(v.string(), v.toNumber(), v.safeInteger(), v.minValue(1)), "1"),
+  size: v.optional(
+    v.pipe(v.string(), v.toNumber(), v.safeInteger(), v.minValue(1), v.maxValue(100)),
+    "24",
+  ),
   sort: v.optional(v.picklist(["date", "name", "popularity"]), "date"),
   dir: v.optional(v.picklist(["asc", "desc"])),
 });
 
-const archivePageSize = 24;
 const archiveSearchWords = (text: string) =>
   text
     .toLowerCase()
@@ -299,6 +302,7 @@ export default new Hono<AppEnv>()
     if (!UUID_REGEX.test(mbid)) return c.json(invalidMbid(mbid), 400);
     const {
       page: requestedPage,
+      size: archivePageSize,
       q,
       sort,
       dir = sort === "name" ? "asc" : "desc",

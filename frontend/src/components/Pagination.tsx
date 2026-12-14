@@ -20,10 +20,10 @@ function PaginationSizeControl({
   return (
     <>
       <div className="native-library-pagination__size">
-        {numbered.total === null ? "Items per group" : "Items per page"}
+        Items per page
         <Select
           className=""
-          aria-label={numbered.total === null ? "Items per group per page" : "Items per page"}
+          aria-label="Items per page"
           value={numbered.pageSize}
           options={numbered.pageSizes.map((size) => ({ value: size, label: String(size) }))}
           onChange={numbered.onPageSize}
