@@ -1,11 +1,12 @@
 ---
 title: Playlists overview
-description: Flows, static playlists, collaborative playlists, quality settings, and automatic upgrades.
+description: Flows, smart playlists, static playlists, collaborative playlists, quality settings, and automatic upgrades.
 ---
 
-Aurral has two kinds of playlists:
+Aurral has three kinds of playlists.
 
 - **Flows** (**Flows** in the sidebar) build a fresh tracklist on a schedule — great for Discover Weekly, Release Radar, or genre mixes. Their files are temporary until you save or favorite a track.
+- **Smart playlists** pick tracks from your Library using rules you choose. They never start downloads.
 - **Static playlists** keep a fixed tracklist or stay in sync with an Aurral playlist, mix, community playlist, or an import from Spotify, YouTube Music, Deezer, Last.fm, or ListenBrainz.
 
 For a new Deezer import, enable the optional **Deezer playlists** plugin in **Settings > Plugins**. Choose **Deezer** in the playlist importer and paste a public link. Existing Deezer syncs continue to work without the plugin.
@@ -16,11 +17,15 @@ Use **Edit details** to change the name, description, cover, or listening histor
 
 ![Aurral playlists](../../../../../web/screenshots/playlists.webp)
 
-|                  | Flows                              | Static playlists                      |
-| ---------------- | ---------------------------------- | ------------------------------------- |
-| Tracklist        | Refreshes on a schedule            | Fixed, or synced from another service |
-| Files            | Temporary (rotated out on refresh) | Permanent in your Library             |
-| Failed downloads | Replaced with other tracks         | Stay failed until you re-search       |
+## Smart playlists
+
+Choose **Playlists > + > New smart playlist**. Give it a name and choose **Add rule**. For example, set **Released** to **between 1990 and 1999** and **Last played** to **not in the last 30 days**. With **Match all**, you get ’90s tracks you haven’t heard lately, including songs you’ve never played. **Match any** includes tracks that meet either rule.
+
+You can search by rule name or browse by category. The choices depend on your Library. Mood and musical key come from file tags, personal ratings come from Subsonic, and AurralBrainz rules use locally cached data. A track with missing metadata won’t match a rule that needs it.
+
+When track analysis is available, add up to five songs under **Sounds like**. Aurral ranks the matches by how close they sound to those songs and leaves the example songs out. You can limit tracks per artist and keep up to 500 tracks in total. Play the preview to check the result before you save.
+
+Smart playlists refresh about once an hour. Open the playlist’s menu to **Edit rules** or **Refresh now**. Choose **Manage > Stop syncing** to keep the current tracks as a regular playlist and discard the rules.
 
 ## Favorite or sync a playlist
 

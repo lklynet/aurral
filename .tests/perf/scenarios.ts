@@ -397,4 +397,33 @@ export const scenarios: Scenario[] = [
     requests: () => ["/api/library/radio"],
     json: { trackIds: ["perf:track:1"] },
   },
+  {
+    name: "smart playlist editor",
+    requests: () => [
+      "/api/playlists/smart-playlists",
+      "/api/playlists/smart-playlists/songs?q=track",
+    ],
+  },
+  {
+    name: "smart playlist preview",
+    method: "POST",
+    json: {
+      match: "all",
+      rules: [{ field: "lastPlayed", op: "not in the last", value: "30" }],
+      sort: "Recently added",
+      seeds: [],
+      limit: 25,
+    },
+    requests: () => ["/api/playlists/smart-playlists/preview"],
+  },
+  {
+    name: "smart playlist create",
+    writes: true,
+    method: "POST",
+    json: {
+      name: "Smart",
+      recipe: { match: "all", rules: [], sort: "Recently added", seeds: [], limit: 25 },
+    },
+    requests: () => ["/api/playlists/smart-playlists"],
+  },
 ];

@@ -60,10 +60,10 @@ function SidebarPlaylists({ status, iconsOnly, onTooltip }: SidebarPlaylistsProp
     status && !isLoading
       ? applyCustomOrder(
           [
-            ...status.staticPlaylists.map(({ id, name }) => ({
+            ...status.staticPlaylists.map(({ id, name, importSource }) => ({
               id,
               name,
-              kind: "Playlist",
+              kind: importSource?.provider === "smart" ? "Smart playlist" : "Playlist",
               path: playlistPath(id),
             })),
             ...status.flows.map(({ id, name }) => ({ id, name, kind: "Flow", path: flowPath(id) })),
@@ -121,7 +121,7 @@ function SidebarPlaylists({ status, iconsOnly, onTooltip }: SidebarPlaylistsProp
       )}
       {creating ? (
         <Suspense fallback={null}>
-          <CreatePlaylistModal onClose={() => setCreating(false)} />
+          <CreatePlaylistModal offerSmart onClose={() => setCreating(false)} />
         </Suspense>
       ) : null}
       <div className="sidebar-playlists__list">

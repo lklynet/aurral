@@ -1,3 +1,4 @@
+import { smartPlaylistRoutes } from "./smartPlaylists.ts";
 import { Hono } from "hono";
 import * as v from "valibot";
 import {
@@ -322,6 +323,9 @@ function resolveUpdatedImportSource(
   }
   if (body.importSource == null) {
     return { importSource: null };
+  }
+  if (currentPlaylist.importSource.recipe || body.importSource.provider === "smart") {
+    return { error: "Edit the smart playlist rules instead", status: 409 as const };
   }
   const importSource = normalizeImportSource({
     ...currentPlaylist.importSource,
@@ -704,7 +708,8 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
         const { playlist, canManage } = getManagedStaticPlaylist(c.var.user, playlistId);
         if (!playlist) return c.json({ error: "Playlist not found" }, 404);
         if (!canManage) return ownerOnly(c);
-        const deleteTracks = c.req.valid("query").deleteTracks === "true";
+        const deleteTracks =
+          !playlist.importSource?.recipe && c.req.valid("query").deleteTracks === "true";
         if (
           deleteTracks &&
           !hasPermission(c.var.user, "deleteTrack") &&
@@ -801,5 +806,6 @@ const memberRoutes = new Hono<AppEnv>()
 
 export default new Hono<AppEnv>()
   .basePath("/playlists")
+  .route("/smart-playlists", smartPlaylistRoutes)
   .route("/static-playlists", memberRoutes)
   .route("/static-playlists", staticPlaylistRoutes);

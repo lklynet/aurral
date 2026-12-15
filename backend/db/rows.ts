@@ -501,6 +501,7 @@ export interface MetadataResponseCacheRow {
   response: Buffer;
   fresh_until: number;
   stale_until: number;
+  fields_json: string | null;
 }
 
 export interface MusicbrainzArtistMbidCacheRow {

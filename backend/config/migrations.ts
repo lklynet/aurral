@@ -1,3 +1,5 @@
+import { gunzipSync } from "node:zlib";
+import { catalogFields } from "../services/providers/catalogFields.ts";
 import type Database from "better-sqlite3";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
@@ -1755,6 +1757,35 @@ const smartOrganizePlaylists: Migration = (db) => {
   `);
 };
 
+const indexSmartPlaylists: Migration = (db) => {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_play_events_song_history
+      ON play_events(user_id, artist COLLATE NOCASE, title COLLATE NOCASE, played_at DESC);
+    DROP INDEX IF EXISTS idx_play_events_user_artist;
+  `);
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM pragma_table_info('metadata_response_cache') WHERE name='fields_json'",
+      )
+      .get()
+  )
+    return;
+  db.function("catalog_fields", (key: unknown, response: unknown) => {
+    if (typeof key !== "string" || !Buffer.isBuffer(response)) return null;
+    try {
+      return catalogFields(key, JSON.parse(gunzipSync(response).toString("utf8")));
+    } catch {
+      return null;
+    }
+  });
+  db.exec(`
+    ALTER TABLE metadata_response_cache ADD COLUMN fields_json TEXT;
+    UPDATE metadata_response_cache SET fields_json=catalog_fields(cache_key,response)
+    WHERE stale_until >= unixepoch()*1000 AND (cache_key GLOB '*/v1/artist/*' OR cache_key GLOB '*/v1/album/*');
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1828,6 +1859,7 @@ export const migrations: Migration[] = [
   separateUserPermissions,
   storeAudioProfiles,
   smartOrganizePlaylists,
+  indexSmartPlaylists,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {
