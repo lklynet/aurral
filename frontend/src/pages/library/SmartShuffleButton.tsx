@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
-import { SmartShuffleIcon } from "../../components/SmartShuffleIcon.tsx";
+import { SmartPlaybackIcon } from "../../components/SmartPlaybackIcon.tsx";
 import TooltipButton from "../../components/TooltipButton.tsx";
 import {
   useAudioQueue,
@@ -32,7 +32,7 @@ export function SmartShuffleButton() {
       className="native-library-page-play smart-shuffle"
       onClick={() => {
         const session = createShuffleSession(station);
-        playQueue(session.take(4), { source: session.source, session });
+        playQueue(session.take(4), { session });
         void refetch();
       }}
       disabled={unavailable}
@@ -43,7 +43,7 @@ export function SmartShuffleButton() {
       }
       aria-label="Smart Shuffle"
     >
-      <SmartShuffleIcon />
+      <SmartPlaybackIcon mode="shuffle" />
       Smart Shuffle
     </TooltipButton>
   );

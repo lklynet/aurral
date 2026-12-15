@@ -1,3 +1,4 @@
+import PlayerShuffleButton from "./PlayerShuffleButton.tsx";
 import { RepeatIcon, repeatLabels } from "./RepeatIcon.tsx";
 import type { RepeatMode } from "../utils/audioQueue.ts";
 import { favoriteActionLabel } from "./FavoriteButton";
@@ -29,7 +30,6 @@ import {
   Music,
   Pause,
   Play,
-  Shuffle,
   SkipBack,
   SkipForward,
   SlidersHorizontal,
@@ -228,12 +228,10 @@ function StageControls({ compact = false }: { compact?: boolean }) {
     isPlaying,
     isStarting,
     isLoading,
-    isShuffleEnabled,
     repeatMode,
     togglePlayPause,
     playNext,
     playPrevious,
-    toggleShuffle,
     toggleRepeat,
   } = useAudioQueue();
   const playing = isPlaying || isStarting;
@@ -242,17 +240,7 @@ function StageControls({ compact = false }: { compact?: boolean }) {
     <div
       className={`now-playing__controls fullscreen-player__controls${compact ? " fullscreen-player__controls--compact" : ""}`}
     >
-      {compact ? null : (
-        <button
-          type="button"
-          className={`now-playing__control now-playing__control--toggle${isShuffleEnabled ? " is-active" : ""}`}
-          onClick={toggleShuffle}
-          aria-pressed={isShuffleEnabled}
-          aria-label={isShuffleEnabled ? "Disable shuffle" : "Enable shuffle"}
-        >
-          <Shuffle aria-hidden="true" />
-        </button>
-      )}
+      {compact ? null : <PlayerShuffleButton />}
       <button
         type="button"
         className="now-playing__control"

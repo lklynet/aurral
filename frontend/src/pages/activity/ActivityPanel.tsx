@@ -11,7 +11,7 @@ import {
   X,
 } from "../../components/icons";
 import TooltipButton from "../../components/TooltipButton";
-import { SmartShuffleIcon } from "../../components/SmartShuffleIcon.tsx";
+import { SmartPlaybackIcon } from "../../components/SmartPlaybackIcon.tsx";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { Select } from "../../components/Select";
 import { useAuth } from "../../contexts/AuthContext";
@@ -65,7 +65,7 @@ function AudioAnalysisRow({
   return (
     <div className="activity-item">
       <span className="activity-cover activity-analysis">
-        <SmartShuffleIcon />
+        <SmartPlaybackIcon mode="shuffle" />
       </span>
       <span className="activity-label">
         <strong>Audio analysis</strong>

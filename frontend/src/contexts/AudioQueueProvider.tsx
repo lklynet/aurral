@@ -21,9 +21,11 @@ import {
   playbackSubtitle,
   queueReducer,
   shouldRestartTrack,
+  shuffleMode,
   repeatsTrack,
   trackEnded,
   withOrigin,
+  withoutSmartShuffle,
 } from "../utils/audioQueue";
 import type {
   ArtworkTarget,
@@ -336,12 +338,7 @@ function mixOptions(
   flac: boolean,
   resume: number,
 ) {
-  if (
-    !mix ||
-    state.source?.id !== mix.source.id ||
-    state.isShuffleEnabled ||
-    state.repeatMode !== "off"
-  )
+  if (!mix || state.source?.id !== mix.source.id || shuffleMode(state) !== "smart")
     return { startAt: resume, transition: null };
   return {
     startAt: resume || mix.startAt(track.entryId),
@@ -786,9 +783,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const next = trackAt(state, state.currentIndex + 1);
     engine.checkTransition(
-      !state.preview && !state.isShuffleEnabled && state.repeatMode === "off"
-        ? next?.src
-        : undefined,
+      !state.preview && shuffleMode(state) === "smart" ? next?.src : undefined,
     );
   }, [engine, state]);
 
@@ -821,6 +816,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       const current = before.currentIndex >= 0 ? trackAt(before, before.currentIndex) : null;
       const librarySpec = before.source?.libraryQueue;
 
+      mixRef.current = undefined;
       refillRef.current = null;
       libraryRequestRef.current += 1;
       dispatch({ type: "SET_SHUFFLE", enabled });
@@ -859,7 +855,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   );
 
   const toggleShuffle = useCallback(() => {
-    setShuffleEnabled(!stateRef.current.isShuffleEnabled);
+    setShuffleEnabled(shuffleMode(stateRef.current) === "off");
   }, [setShuffleEnabled]);
 
   const toggleRepeat = useCallback(() => {
@@ -892,7 +888,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         tracks: normalized,
         startTrackId,
         shuffle,
-        source: withOrigin(nextSource, getAppRoutePath()),
+        source: withOrigin(session?.source ?? withoutSmartShuffle(nextSource), getAppRoutePath()),
       });
       return true;
     },
@@ -1489,8 +1485,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       if (mix && state.source?.id === mix.source.id) {
         if (
           remaining <= 2 &&
-          !state.isShuffleEnabled &&
-          state.repeatMode === "off" &&
+          shuffleMode(state) === "smart" &&
           markRefillIfNeeded(entryId, queue)
         ) {
           dispatch({ type: "EXTEND_QUEUE", tracks: mix.take(3) });
@@ -1761,7 +1756,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         queue: restored.queue,
         playbackOrder: restored.playbackOrder,
         currentIndex: restored.currentIndex,
-        source: restored.source,
+        source: withoutSmartShuffle(restored.source),
         isShuffleEnabled: restored.isShuffleEnabled,
         repeatMode: restored.repeatMode,
         autoplay: restored.autoplay,

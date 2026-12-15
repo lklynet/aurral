@@ -10021,14 +10021,20 @@ button.playlist-detail__cover {
   stroke-width: 2;
 }
 
-.repeat-shine {
+.smart-playback-shine {
   transform: translateX(-12px);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .repeat-shine.is-ready {
+@keyframes smart-playback-shine {
+  to {
     transform: translateX(24px);
-    transition: transform calc(2 * var(--aurral-duration-slower)) var(--aurral-ease-in-out);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .smart-playback-shine {
+    animation: smart-playback-shine calc(2 * var(--aurral-duration-slower))
+      var(--aurral-ease-in-out);
   }
 }
 
