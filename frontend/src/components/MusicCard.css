@@ -215,7 +215,9 @@ button.music-card__name {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   font-size: var(--aurral-font-3xl);
-  letter-spacing: var(--aurral-tracking-title);
+  font-family: var(--font-display);
+  font-weight: var(--aurral-weight-title);
+  letter-spacing: var(--aurral-tracking-display);
   line-height: 1.1;
 }
 

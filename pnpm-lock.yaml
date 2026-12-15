@@ -377,9 +377,6 @@ importers:
       '@fontsource-variable/archivo':
         specifier: ^5.3.1
         version: 5.3.1
-      '@fontsource-variable/mona-sans':
-        specifier: ^5.3.1
-        version: 5.3.1
       '@fontsource-variable/plus-jakarta-sans':
         specifier: ^5.3.1
         version: 5.3.1
@@ -1712,9 +1709,6 @@ packages:
 
   '@fontsource-variable/archivo@5.3.1':
     resolution: {integrity: sha512-kslyKExv7f1/M2puYDcNKh7cqWIBkkjKguP4cX2luuXuAW4Ogzz9DFvm6g8p92sozdTBUaxum0KNyrLvZt+DYg==}
-
-  '@fontsource-variable/mona-sans@5.3.1':
-    resolution: {integrity: sha512-pPgji4uOmY32JI9zfn8C0mo/l6M0BohPoUkBzE7ZjrkEogAOYzNEBTCBNOnz7Jk2I+qtypDtuYIID+AQ34H87Q==}
 
   '@fontsource-variable/plus-jakarta-sans@5.3.1':
     resolution: {integrity: sha512-gAU0yNCltN+rvUKNdc5KkVfI8fli4yNd9LFvxQd+EQ7qArbV9CmcfrrDQMZvKYQat6XDqpQSOVZr0OKOJopqEg==}
@@ -8131,8 +8125,6 @@ snapshots:
       '@expressive-code/core': 0.44.3
 
   '@fontsource-variable/archivo@5.3.1': {}
-
-  '@fontsource-variable/mona-sans@5.3.1': {}
 
   '@fontsource-variable/plus-jakarta-sans@5.3.1': {}
 

@@ -63,7 +63,8 @@ button.trending-page__region {
 .trending-spotlight__title {
   margin: 0 0 0.375rem;
   font-size: var(--aurral-font-3xl);
-  font-weight: 700;
+  font-family: var(--font-display);
+  font-weight: var(--aurral-weight-title);
   letter-spacing: var(--aurral-tracking-display);
   line-height: 1.02;
   overflow-wrap: anywhere;

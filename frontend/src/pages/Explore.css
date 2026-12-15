@@ -167,7 +167,7 @@ form + .explore-shortcuts {
   background: var(--aurral-overlay-base);
   justify-content: center;
   min-height: 5.25rem;
-  font: 900 italic var(--aurral-font-2xl)/1 var(--font-display);
+  font: var(--aurral-weight-display) italic var(--aurral-font-2xl)/1 var(--font-display);
   letter-spacing: var(--aurral-tracking-display);
 }
 .explore-tiles--years .explore-tile img {

@@ -286,6 +286,8 @@ test("keeps type, tracking, and radius on the Aurral scale", () => {
       border-radius: 50%;
       border-radius: 10px;
       border-top-left-radius: 0.5rem;
+      font-weight: var(--aurral-weight-title);
+      font-weight: var(--aurral-weight-display);
     }
   `,
     { filePath: "card.css", tokenNames },

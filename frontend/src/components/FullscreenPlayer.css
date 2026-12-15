@@ -163,6 +163,9 @@
 
 .fullscreen-player__now .fullscreen-player__title {
   font-size: var(--aurral-font-title);
+  font-family: var(--font-display);
+  font-weight: var(--aurral-weight-title);
+  letter-spacing: var(--aurral-tracking-display);
 }
 
 .fullscreen-player__now .fullscreen-player__subtitle {
@@ -211,8 +214,9 @@
   margin: 0;
   font-family: var(--font-display);
   font-size: var(--aurral-font-display);
-  font-weight: 700;
-  letter-spacing: var(--aurral-tracking-display);
+  font-weight: var(--aurral-weight-display);
+  letter-spacing: var(--aurral-tracking-hero);
+  word-spacing: 0.065em;
   line-height: 1.08;
 }
 

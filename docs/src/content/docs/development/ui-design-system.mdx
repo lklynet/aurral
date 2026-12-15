@@ -15,7 +15,7 @@ Aurral's interface puts the music first. Surfaces and chrome stay monochrome so 
 
 ## Type
 
-Aurral uses Plus Jakarta Sans Variable (`@fontsource-variable/plus-jakarta-sans`) for interface text and Mona Sans Variable (`@fontsource-variable/mona-sans`) for hero and collection titles. Use `var(--font-sans)` for text, `var(--font-display)` for artist, album, playlist, and fullscreen lyric heroes, and `var(--font-mono)` for paths, versions, and other machine values.
+Aurral uses Plus Jakarta Sans (`--font-sans`) for interface text and Archivo (`--font-display`) for prominent titles. Use `--font-mono` for paths, versions, and other machine values.
 
 Every `font-size` uses a `--aurral-font-*` token:
 
@@ -33,9 +33,11 @@ Every `font-size` uses a `--aurral-font-*` token:
 | `--aurral-font-xs`      | 12px              | Metadata under a title              |
 | `--aurral-font-2xs`     | 11px              | Table headings, counts              |
 
-Use weights 400, 500, 600, and 700 only. Titles and section headings use 700. Buttons, tabs, and row titles that need emphasis use 600.
+- Use Plus Jakarta Sans at 400, 500, 600, or 700 for everyday text. Buttons, tabs, and row titles that need emphasis use 600. Section headings use 700 with `--aurral-tracking-title`.
+- Page, album, and playlist titles use Archivo at `--aurral-weight-title` (800) with `--aurral-tracking-display`.
+- Artist names in the hero and the current fullscreen lyric use Archivo at `--aurral-weight-display` (900) with `--aurral-tracking-hero`. Generated playlist covers use the same weight from the bundled Archivo Black font.
 
-Titles tighten with `--aurral-tracking-title`, and the display size uses `--aurral-tracking-display`. All other text uses normal tracking. Write labels in sentence case. Do not add uppercase labels, wide tracking, or a small eyebrow above a title.
+Keep normal tracking on other text. Write labels in sentence case. Do not add uppercase labels, wide tracking, or a small eyebrow above a title.
 
 Wrapped's story cards are posters, not interface. They set their own type in `frontend/src/pages/wrapped.css`, which the checker exempts from the type and radius rules.
 

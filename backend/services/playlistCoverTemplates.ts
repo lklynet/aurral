@@ -54,8 +54,8 @@ const INSET = 50;
 const SYNC_BADGE_SPACE = 200;
 const LEFT_TITLE_WIDTH = SIZE - INSET - SYNC_BADGE_SPACE;
 const ASSETS = fileURLToPath(new URL("../assets/", import.meta.url));
-const FONT_FILE = path.join(ASSETS, "playlist-fonts/MonaSans-Bold.ttf");
-export const PLAYLIST_COVER_FONT = "Mona Sans, Bold";
+const FONT_FILE = path.join(ASSETS, "playlist-fonts/Archivo-Black.ttf");
+export const PLAYLIST_COVER_FONT = "Archivo, Black";
 const MARK_PATH =
   fs.readFileSync(path.join(ASSETS, "aurral-mark.svg"), "utf8").match(/ d="([^"]+)"/)?.[1] ?? "";
 
