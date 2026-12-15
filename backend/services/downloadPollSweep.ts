@@ -7,10 +7,21 @@ import { POLL_SECONDS, isSourceContractStep, pollDeadline } from "./download/sou
 import { downloadTracker } from "./downloadJobs/downloadTracker.ts";
 import { isPipelinePayloadActive } from "./downloadJobs/downloadCancellation.ts";
 import { isDownloadSourceEnabled } from "./downloadSourceService.ts";
-import { hasParkedJobs, listParkedJobs, settleParkedJobs, type Move } from "./jobs/parkedJobs.ts";
+import {
+  hasParkedJobs,
+  listParkedJobs,
+  settleParkedJobs,
+  type Move,
+  type Wake,
+} from "./jobs/parkedJobs.ts";
 import { downloadPipelineQueue } from "./jobs/queues.ts";
 import { logger } from "./logger.ts";
-import { POLL_DELAY_SECONDS, observeSlskdPoll, slskdPollDeadline } from "./slskdOrchestrator.ts";
+import {
+  POLL_DELAY_SECONDS,
+  checkStaleSlskdPolls,
+  observeSlskdPoll,
+  slskdPollDeadline,
+} from "./slskdOrchestrator.ts";
 import type { PipelinePayload } from "./downloadPipeline.ts";
 import { pipelinePayloadSchema } from "./pipelinePayloadSchema.ts";
 
@@ -111,10 +122,12 @@ async function sweepContractSource(source: DownloadSource, rows: Parked[]) {
   return { wakes, moves };
 }
 
+type WaitObservation = Extract<ReturnType<typeof observeSlskdPoll>, { kind: "wait" }>;
+
 const movedWindow = (
   payload: Parameters<typeof observeSlskdPoll>[0],
   runAt: number,
-  seen: NonNullable<ReturnType<typeof observeSlskdPoll>>,
+  seen: WaitObservation,
 ) =>
   seen.runAt !== runAt ||
   payload.lastProgress !== seen.patch.lastProgress ||
@@ -131,18 +144,26 @@ async function sweepSlskd(rows: Parked[], now: number) {
   } catch {
     return { wakes: rows.map(({ id }) => id), moves: [] };
   }
-  const wakes: number[] = [];
+  const wakes: Wake[] = [];
   const moves: Move[] = [];
+  const pending = [];
   for (const row of rows) {
     const { id, runAt, payload } = row;
     const seen =
       payload.source === "slskd"
-        ? checked(row, null, () => observeSlskdPoll(payload, listed, now))
-        : null;
-    if (!seen) wakes.push(id);
-    else if (payload.source === "slskd" && movedWindow(payload, runAt, seen))
+        ? checked(row, { kind: "wake" as const }, () => observeSlskdPoll(payload, listed, now))
+        : { kind: "wake" as const };
+    if (seen.kind === "wake") {
+      wakes.push(seen.patch ? { id, patch: seen.patch } : id);
+    } else if (payload.source === "slskd" && seen.checkEvents) {
+      pending.push({ id, payload, runAt: seen.runAt, patch: seen.patch });
+    } else if (payload.source === "slskd" && movedWindow(payload, runAt, seen)) {
       moves.push({ id, runAt: seen.runAt, patch: seen.patch });
+    }
   }
+  const stale = await checkStaleSlskdPolls(pending, now);
+  wakes.push(...stale.wakes);
+  moves.push(...stale.moves);
   return { wakes, moves };
 }
 
@@ -162,7 +183,7 @@ export async function runPollSweep({ source }: PollSweep) {
     source === "slskd"
       ? isDownloadSourceEnabled(source) && slskdClient.isConfigured()
       : Boolean(native) && isDownloadSourceEnabled(source);
-  const wakes = own.map(({ id }) => id);
+  const wakes: Wake[] = own.map(({ id }) => id);
   const moves: Move[] = [];
   if (!ready) wakes.push(...waiting.map(({ id }) => id));
   else if (source === "slskd") {

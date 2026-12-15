@@ -10,62 +10,54 @@ import {
   normalizeCandidate,
   splitSceneArtistTitle,
   getFileBaseName,
-  getFileExtension,
   type CandidateTrack,
   type RawCandidate,
 } from "../candidateNormalizer.ts";
 import type { SearchTrackRequest } from "../trackIdentity.ts";
 import { getNormalizedText } from "../../providers/metadataRanking.ts";
-import { groupSoulseekSearchResults } from "../../downloadJobs/trackSearchQueries.ts";
+import {
+  groupSoulseekSearchResults,
+  stripReleaseTypeSuffix,
+} from "../../downloadJobs/trackSearchQueries.ts";
 import { isVariousArtistsCredit } from "../../../../lib/artistCredit.ts";
 
 type SlskdFile = RawCandidate & { file?: string | null; size?: unknown };
 
-type SoulseekGroup = {
+type SoulseekGroup<File extends SlskdFile = SlskdFile> = {
   user: string;
   directoryPath: string;
   parts: string[];
-  audioFiles: SlskdFile[];
+  audioFiles: File[];
 };
 
-type SoulseekOptions = { isUserBlacklisted?: (user: string) => boolean };
+type SoulseekOptions = {
+  isUserBlacklisted?: (user: string) => boolean;
+  plausibleOnly?: boolean;
+  upgrade?: boolean;
+};
 
-const AUDIO_EXTENSIONS = new Set([
-  ".flac",
-  ".mp3",
-  ".m4a",
-  ".ogg",
-  ".wav",
-  ".aac",
-  ".opus",
-  ".alac",
-  ".ape",
-  ".wma",
-]);
-
-function isSoulseekAudioFile(filePath: string) {
-  return AUDIO_EXTENSIONS.has(getFileExtension(filePath));
-}
-
-function readComparableAlbumName(request: SearchTrackRequest) {
-  return String(request.albumName || "")
-    .replace(/\s+(?:-|–|—)\s+(?:single|ep|album)\s*$/i, "")
-    .replace(/\s+[[(](?:single|ep|album)[)\]]\s*$/i, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
+type PreparedSoulseekRequest = {
+  normalizedAlbumName: string;
+  hasAlbumContext: boolean;
+  ambiguousTitleAlbum: boolean;
+  titleIsAlbum: boolean;
+  artistNames: string[];
+  normalizedArtistNames: string[];
+  normalizedArtistSet: Set<string>;
+  expectedYear: string | null;
+  expectedTrackCount: number;
+  normalizedAlbumTrackTitles: string[];
+};
 
 // A self-titled single ("Song - Single"): the folder proves nothing except
 // the artist, so a folder that does not name the requested artist is a
 // different artist's same-titled single.
-function isAmbiguousTitleAlbumContext(request: SearchTrackRequest) {
-  const albumName = String(request.albumName || "");
-  const hasSingleSuffix =
-    /\s+(?:-|–|—)\s+(?:single|ep)\s*$/i.test(albumName) ||
-    /\s+[[(](?:single|ep)[)\]]\s*$/i.test(albumName);
-  const albumKey = getNormalizedText(readComparableAlbumName(request));
-  const trackKey = getNormalizedText(request.trackName);
-  return hasSingleSuffix && Boolean(albumKey) && Boolean(trackKey) && albumKey === trackKey;
+function hasSingleSuffix(request: SearchTrackRequest) {
+  const rawAlbum = String(request.albumName || "");
+  return (
+    /\s+(?:-|–|—)\s+(?:single|ep)\s*$/i.test(rawAlbum) ||
+    /\s+[[(](?:single|ep)[)\]]\s*$/i.test(rawAlbum)
+  );
 }
 
 function extractYears(value: string | null | undefined) {
@@ -78,27 +70,47 @@ function artistNames(request: SearchTrackRequest) {
     .filter((name) => name && !isVariousArtistsCredit(name));
 }
 
-function pathContainsLabel(text: string | null | undefined, target: string | null | undefined) {
-  const label = getNormalizedText(target);
+const artistLabel = (name: string) => getNormalizedText(name) || name.trim();
+
+function prepareSoulseekRequest(request: SearchTrackRequest): PreparedSoulseekRequest {
+  const albumName = stripReleaseTypeSuffix(request.albumName);
+  const normalizedAlbumName = getNormalizedText(albumName);
+  const titleIsAlbum =
+    Boolean(normalizedAlbumName) && normalizedAlbumName === getNormalizedText(request.trackName);
+  const names = artistNames(request);
+  const normalizedArtistNames = names.map(getNormalizedText).filter(Boolean);
+  const titles = Array.isArray(request.albumTrackTitles) ? request.albumTrackTitles : [];
+  return {
+    normalizedAlbumName,
+    titleIsAlbum,
+    hasAlbumContext: Boolean(albumName),
+    ambiguousTitleAlbum: titleIsAlbum && hasSingleSuffix(request),
+    artistNames: names,
+    normalizedArtistNames,
+    normalizedArtistSet: new Set(names.map(artistLabel)),
+    expectedYear: request.releaseYear ? String(request.releaseYear) : null,
+    expectedTrackCount: Number(request.albumTrackCount),
+    normalizedAlbumTrackTitles: titles.map(getNormalizedText),
+  };
+}
+
+function normalizedSegmentsContain(segments: string[], label: string) {
   if (!label) return false;
-  return String(text || "")
-    .split(/[\\/]+/)
-    .some((segment) => {
-      const normalized = getNormalizedText(segment);
-      return normalized === label || normalized.includes(label);
-    });
+  for (const segment of segments) {
+    if (segment === label || segment.includes(label)) return true;
+  }
+  return false;
 }
 
-function bestArtistScore(request: SearchTrackRequest, text: string) {
-  return artistNames(request).reduce(
-    (best, entry) => Math.max(best, pathContainsLabel(text, entry) ? 100 : 0),
-    0,
-  );
+function bestArtistScore(normalizedArtistNames: string[], segments: string[]) {
+  for (const label of normalizedArtistNames) {
+    if (normalizedSegmentsContain(segments, label)) return 100;
+  }
+  return 0;
 }
 
-function comparableTrackTitle(fileName: string, request: SearchTrackRequest) {
-  const parsed = parseFilenameArtistTitle(fileName, request);
-  const title = parsed?.title || String(fileName || "");
+function comparableTrackTitle(baseName: string, parsed: ParsedSoulseekFilename) {
+  const title = parsed?.title || baseName;
   return getNormalizedText(
     title.replace(/\s*[[(]?(?:flac|mp3|m4a|aac|alac|wav|ogg|opus)[)\]]?\s*$/i, ""),
   );
@@ -112,86 +124,40 @@ function tracklistScoreForRatio(ratio: number) {
   return 0;
 }
 
-function findUnusedNormalizedTitleIndex(
-  fileNames: string[],
-  normalizedTitle: string,
-  usedFiles: Set<number>,
+function scoreTracklistMatch(
+  parsedFiles: { baseName: string; parsed: ParsedSoulseekFilename }[],
+  normalizedTitles: string[],
 ) {
-  for (let index = 0; index < fileNames.length; index += 1) {
-    if (!usedFiles.has(index) && fileNames[index] === normalizedTitle) return index;
+  if (normalizedTitles.length === 0 || parsedFiles.length === 0) {
+    return { score: 0, matchedCount: 0, ratio: 0 };
   }
-  return -1;
-}
-
-function scoreTracklistMatch(audioFiles: SlskdFile[], request: SearchTrackRequest) {
-  const titles = Array.isArray(request.albumTrackTitles) ? request.albumTrackTitles : [];
-  if (titles.length === 0) return { score: 0, matchedCount: 0, ratio: 0 };
-  const fileNames = audioFiles.map((item) =>
-    comparableTrackTitle(getFileBaseName(String(item.file || "")), request),
-  );
-  if (fileNames.length === 0) return { score: 0, matchedCount: 0, ratio: 0 };
-  const usedFiles = new Set<number>();
+  const available = new Map<string, number>();
+  for (const entry of parsedFiles) {
+    const key = comparableTrackTitle(entry.baseName, entry.parsed);
+    available.set(key, (available.get(key) ?? 0) + 1);
+  }
   let matchedCount = 0;
-  for (const title of titles) {
-    const bestIndex = findUnusedNormalizedTitleIndex(
-      fileNames,
-      getNormalizedText(title),
-      usedFiles,
-    );
-    if (bestIndex >= 0) {
+  for (const title of normalizedTitles) {
+    const count = available.get(title) ?? 0;
+    if (count > 0) {
       matchedCount += 1;
-      usedFiles.add(bestIndex);
+      available.set(title, count - 1);
     }
   }
-  const ratio = matchedCount / titles.length;
+  const ratio = matchedCount / normalizedTitles.length;
   return { score: tracklistScoreForRatio(ratio), matchedCount, ratio };
 }
 
-function hasAcceptableTrackCountDelta(
-  expectedCount: number,
-  actualCount: number,
-  folder: ReturnType<typeof buildFolderEvidence>,
-) {
-  if (!Number.isFinite(expectedCount) || expectedCount <= 0 || actualCount <= 0) return true;
-  const diff = Math.abs(actualCount - expectedCount);
-  if (diff > 5) return false;
-  return !(diff > 3 && folder.albumScore < 35 && folder.tracklistScore < 14);
+function trackCountDelta(expected: number, actual: number) {
+  return Number.isFinite(expected) && expected > 0 && actual > 0 ? Math.abs(actual - expected) : 0;
 }
 
-function hasWeakAlbumFolderSignals(
-  folder: ReturnType<typeof buildFolderEvidence>,
-  expectedTitles: number,
-) {
-  if (folder.albumScore < 18 && folder.tracklistScore < 14) {
-    if (folder.trackCountScore < 18 || folder.artistScore < 45) return true;
-  }
-  if (
-    expectedTitles >= 4 &&
-    folder.tracklistScore < 4 &&
-    folder.albumScore < 35 &&
-    folder.trackCountScore < 18
-  ) {
-    return true;
-  }
-  return folder.artistScore < 35 && folder.albumScore < 50 && folder.tracklistScore < 14;
-}
-
-// Release-context plausibility: is this folder plausibly a copy of the
-// requested release at all? This is acquisition context, not identity —
-// identity is decided by the shared engine per file.
-export function isReleaseFolderPlausible(
-  group: SoulseekGroup,
-  request: SearchTrackRequest,
-  folder: ReturnType<typeof buildFolderEvidence>,
-) {
-  if (!readComparableAlbumName(request)) return true;
-  const expectedCount = Number(request.albumTrackCount);
-  const actualCount = group.audioFiles.length || 0;
-  const expectedTitles = Array.isArray(request.albumTrackTitles)
-    ? request.albumTrackTitles.length
-    : 0;
-  if (!hasAcceptableTrackCountDelta(expectedCount, actualCount, folder)) return false;
-  return !hasWeakAlbumFolderSignals(folder, expectedTitles);
+function hasAlbumEvidence(folder: ReturnType<typeof buildFolderEvidence>) {
+  return (
+    folder.albumScore > 0 ||
+    folder.tracklistScore >= 14 ||
+    (folder.artistScore > 0 && folder.trackCountScore >= 18)
+  );
 }
 
 function scoreFolderTrackCount(actualCount: number, expectedCount: number) {
@@ -203,20 +169,32 @@ function scoreFolderTrackCount(actualCount: number, expectedCount: number) {
   return 0;
 }
 
+function matchesAlbumFolder(folder: string | undefined, title: string) {
+  return folder === title || folder?.replace(/^(?:19|20)\d{2} | (?:19|20)\d{2}$/u, "") === title;
+}
+
 function buildFolderEvidence(
   group: SoulseekGroup,
-  request: SearchTrackRequest,
-  options: SoulseekOptions = {},
+  prepared: PreparedSoulseekRequest,
+  parsedFiles: { baseName: string; parsed: ParsedSoulseekFilename }[],
 ) {
   const directoryText = String(group.directoryPath || "");
-  const albumName = readComparableAlbumName(request);
-  const artistScore = bestArtistScore(request, directoryText);
-  const albumScore = albumName && pathContainsLabel(directoryText, albumName) ? 100 : 0;
+  const normalizedSegments = directoryText
+    ? directoryText.split(/[\\/]+/).map(getNormalizedText)
+    : [];
+  const artistScore = bestArtistScore(prepared.normalizedArtistNames, normalizedSegments);
+  const albumScore =
+    prepared.normalizedAlbumName &&
+    normalizedSegmentsContain(normalizedSegments, prepared.normalizedAlbumName)
+      ? 100
+      : 0;
   const years = extractYears(directoryText);
-  const expectedYear = request.releaseYear ? String(request.releaseYear) : null;
-  const audioFiles = group.audioFiles;
-  const trackCountScore = scoreFolderTrackCount(audioFiles.length, Number(request.albumTrackCount));
-  const tracklist = scoreTracklistMatch(audioFiles, request);
+  const expectedYear = prepared.expectedYear;
+  const trackCountScore = scoreFolderTrackCount(
+    group.audioFiles.length,
+    prepared.expectedTrackCount,
+  );
+  const tracklist = scoreTracklistMatch(parsedFiles, prepared.normalizedAlbumTrackTitles);
   return {
     directoryPath: directoryText,
     artistScore,
@@ -226,13 +204,15 @@ function buildFolderEvidence(
     yearConflicting: expectedYear ? years.length > 0 && !years.includes(expectedYear) : false,
     trackCountScore,
     tracklistScore: tracklist.score,
+    releaseEvidence:
+      tracklist.matchedCount >= 2 ||
+      (albumScore > 0 &&
+        (!prepared.titleIsAlbum ||
+          matchesAlbumFolder(normalizedSegments.at(-1), prepared.normalizedAlbumName))),
     tracklistMatchedCount: tracklist.matchedCount,
     tracklistRatio: tracklist.ratio,
     user: group.user,
-    blacklisted:
-      typeof options.isUserBlacklisted === "function"
-        ? options.isUserBlacklisted(group.user)
-        : false,
+    blacklisted: false,
     plausible: true,
   };
 }
@@ -263,17 +243,15 @@ function extractLeadingTrackPrefix(raw: string) {
 // number. A parsed artist that does not match the request is kept as
 // contradicted evidence (negative evidence, not missing evidence), while a
 // purely numeric leading segment is a track number, never an artist.
-function parseFilenameArtistTitle(baseName: string, request: SearchTrackRequest) {
+function parseFilenameArtistTitle(baseName: string, prepared: PreparedSoulseekRequest) {
   const raw = baseName.trim();
   const { leadingTrackNumber, withoutNumber } = extractLeadingTrackPrefix(raw);
-  const names = artistNames(request);
-  const scene = splitSceneArtistTitle(withoutNumber, names);
+  const scene = splitSceneArtistTitle(withoutNumber, prepared.artistNames);
   if (scene) return { ...scene, matched: true, trackNumber: leadingTrackNumber };
-  const normalizedKnown = names.map(getNormalizedText);
   const isKnownArtist = (name: string) =>
-    normalizedKnown.length === 0
+    prepared.normalizedArtistSet.size === 0
       ? !isNumericSegment(name)
-      : normalizedKnown.includes(getNormalizedText(name));
+      : prepared.normalizedArtistSet.has(artistLabel(name));
   const withoutNumberParse = withoutNumber !== raw ? splitArtistTitlePair(withoutNumber) : null;
   if (withoutNumberParse && isKnownArtist(withoutNumberParse.artist)) {
     return { ...withoutNumberParse, matched: true, trackNumber: leadingTrackNumber };
@@ -330,7 +308,7 @@ function resolveSoulseekArtistFlags(
   folder: ReturnType<typeof buildFolderEvidence>,
   parsed: ParsedSoulseekFilename,
   hasCandidateArtist: boolean,
-  request: SearchTrackRequest,
+  ambiguousTitleAlbum: boolean,
 ) {
   // Artist evidence: the folder names the artist strongly enough to
   // vouch for guest/featured file names, otherwise an unmatched filename
@@ -339,18 +317,20 @@ function resolveSoulseekArtistFlags(
   const artistContradicted = Boolean(parsed?.artist && !parsed.matched && !folderVouchesForArtist);
   const artistMissing = !parsed?.artist && !hasCandidateArtist && folder.artistScore < 45;
   const ambiguousTitleAlbumArtist =
-    !artistContradicted &&
-    !parsed?.matched &&
-    isAmbiguousTitleAlbumContext(request) &&
-    folder.artistScore < 45;
-  return { artistContradicted, artistMissing, ambiguousTitleAlbumArtist };
+    !artistContradicted && !parsed?.matched && ambiguousTitleAlbum && folder.artistScore < 45;
+  return {
+    artistContradicted,
+    artistMissing,
+    ambiguousTitleAlbumArtist,
+    titleOnly: artistMissing && !folder.releaseEvidence,
+  };
 }
 
 function buildSoulseekFolderEntry(
   folder: ReturnType<typeof buildFolderEvidence>,
   parsed: ParsedSoulseekFilename,
   hasCandidateArtist: boolean,
-  request: SearchTrackRequest,
+  ambiguousTitleAlbum: boolean,
   albumDir: string,
 ) {
   return {
@@ -359,18 +339,17 @@ function buildSoulseekFolderEntry(
     filenameArtistMatched: parsed ? parsed.matched : null,
     filenameTitle: parsed?.title ?? null,
     directoryAlbum: albumDir || null,
-    ...resolveSoulseekArtistFlags(folder, parsed, hasCandidateArtist, request),
+    ...resolveSoulseekArtistFlags(folder, parsed, hasCandidateArtist, ambiguousTitleAlbum),
   };
 }
 
 function buildSoulseekFileEntry<File extends SlskdFile>(
   item: File,
-  request: SearchTrackRequest,
+  parsed: ParsedSoulseekFilename,
+  ambiguousTitleAlbum: boolean,
   folder: ReturnType<typeof buildFolderEvidence>,
   albumDir: string,
 ) {
-  const baseName = getFileBaseName(String(item.file || ""));
-  const parsed = parseFilenameArtistTitle(baseName, request);
   const candidate: CandidateTrack<File> | null = normalizeCandidate("soulseek", item, {
     capabilities: { filename: true },
     parseFilename: false,
@@ -384,42 +363,69 @@ function buildSoulseekFileEntry<File extends SlskdFile>(
       folder,
       parsed,
       candidate.artists.length > 0,
-      request,
+      ambiguousTitleAlbum,
       albumDir,
     ),
     advertisedDurationMs,
   };
 }
 
-// Turns raw slskd search results into canonical candidates enriched with
-// folder evidence. Identity decisions belong to the shared engine; this only
-// gathers what Soulseek can (and cannot) prove about each file.
+function prepareSoulseekFolder<File extends SlskdFile>(
+  group: SoulseekGroup<File>,
+  prepared: PreparedSoulseekRequest,
+  plausibleOnly = false,
+) {
+  const delta = trackCountDelta(prepared.expectedTrackCount, group.audioFiles.length);
+  if (plausibleOnly && prepared.hasAlbumContext && delta > 5) return null;
+  const parsedFiles = group.audioFiles.map((item) => {
+    const baseName = getFileBaseName(String(item.file || ""));
+    return { item, baseName, parsed: parseFilenameArtistTitle(baseName, prepared) };
+  });
+  const folder = buildFolderEvidence(group, prepared, parsedFiles);
+  folder.plausible = !prepared.hasAlbumContext || (delta <= 5 && hasAlbumEvidence(folder));
+  if (plausibleOnly && !folder.plausible) return null;
+  return { folder, parsedFiles };
+}
+
+export function* soulseekEntries<File extends SlskdFile>(
+  results: File[],
+  request: SearchTrackRequest,
+  { isUserBlacklisted, plausibleOnly, upgrade }: SoulseekOptions = {},
+) {
+  const prepared = prepareSoulseekRequest(request);
+  for (const group of groupSoulseekSearchResults(results)) {
+    if (isUserBlacklisted?.(group.user)) continue;
+    const listing = prepareSoulseekFolder(group, prepared, plausibleOnly);
+    if (!listing) continue;
+    const { folder, parsedFiles } = listing;
+    const albumDir = group.parts.at(-2) || "";
+    for (const { item, parsed } of parsedFiles) {
+      const entry = buildSoulseekFileEntry(
+        item,
+        parsed,
+        prepared.ambiguousTitleAlbum,
+        folder,
+        albumDir,
+      );
+      if (entry && !(upgrade && entry.folder.titleOnly)) yield entry;
+    }
+  }
+}
+
 export function buildSoulseekCandidates<File extends SlskdFile>(
   results: File[],
   request: SearchTrackRequest,
   options: SoulseekOptions = {},
 ) {
-  const groups = groupSoulseekSearchResults(results, { isAudioFile: isSoulseekAudioFile });
-  const entries: NonNullable<ReturnType<typeof buildSoulseekFileEntry<File>>>[] = [];
-  const hasAlbumContext = Boolean(readComparableAlbumName(request));
-
-  for (const group of groups) {
-    const folder = buildFolderEvidence(group, request, options);
-    if (folder.blacklisted) continue;
-    folder.plausible = !hasAlbumContext || isReleaseFolderPlausible(group, request, folder);
-    const albumDir = group.parts.at(-2) || "";
-    for (const item of group.audioFiles) {
-      const entry = buildSoulseekFileEntry(item, request, folder, albumDir);
-      if (entry) entries.push(entry);
-    }
+  const candidates = [];
+  const providerEvidence = [];
+  for (const { candidate, folder, advertisedDurationMs } of soulseekEntries(
+    results,
+    request,
+    options,
+  )) {
+    candidates.push(candidate);
+    providerEvidence.push({ folder, advertisedDurationMs });
   }
-
-  return {
-    candidates: entries.map((entry) => entry.candidate),
-    providerEvidence: entries.map((entry) => ({
-      folder: entry.folder,
-      advertisedDurationMs: entry.advertisedDurationMs,
-    })),
-    groups,
-  };
+  return { candidates, providerEvidence };
 }

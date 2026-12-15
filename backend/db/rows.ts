@@ -147,6 +147,7 @@ export interface DownloadJobsRow {
   retry_cycle: number;
   active_attempt_id: string | null;
   cancelled_at: number | null;
+  quality_upgrade_misses: number;
 }
 
 export interface DownloadJobsRevisionRow {

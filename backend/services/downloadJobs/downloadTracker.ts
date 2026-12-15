@@ -118,6 +118,7 @@ type QualityUpdate = {
   bitDepth?: number | null;
   checkedAt?: number | null;
   upgradeCheckedAt?: number | null;
+  upgradeMisses?: number;
 };
 type AddJobOptions = {
   playlistId?: string;
@@ -365,9 +366,9 @@ const updateQualityByPathStmt = db.prepare<
        quality_sample_rate_hz = ?, quality_bit_depth = ?, quality_checked_at = ?
    WHERE status = 'done' AND final_path = ?`,
 );
-const markQualityUpgradeCheckedByPathStmt = db.prepare<[number | null, string]>(
+const markQualityUpgradeCheckedByPathStmt = db.prepare<[number | null, number, string]>(
   `UPDATE ${JOBS_TABLE}
-   SET quality_upgrade_checked_at = ?
+   SET quality_upgrade_checked_at = ?, quality_upgrade_misses = ?
    WHERE status = 'done' AND final_path = ?`,
 );
 const selectActiveUpgradeTargetsStmt = db.prepare<
@@ -700,6 +701,7 @@ class StoredDownloadJob {
   qualityBitDepth: number | null;
   qualityCheckedAt: number | null;
   qualityUpgradeCheckedAt: number | null;
+  qualityUpgradeMisses: number;
   upgradeForJobId: string | null;
   manualReplacementSearch: boolean;
   retryCycle: boolean;
@@ -757,6 +759,7 @@ class StoredDownloadJob {
     this.qualityBitDepth = row.quality_bit_depth ?? null;
     this.qualityCheckedAt = row.quality_checked_at ?? null;
     this.qualityUpgradeCheckedAt = row.quality_upgrade_checked_at ?? null;
+    this.qualityUpgradeMisses = row.quality_upgrade_misses;
     this.upgradeForJobId = textOrNull(row.upgrade_for_job_id);
     this.manualReplacementSearch = row.manual_replacement_search === 1;
     this.retryCycle = row.status === "pending" && row.retry_cycle === 1;
@@ -800,6 +803,7 @@ type RowOnlyJobKey =
   | "qualityBitDepth"
   | "qualityCheckedAt"
   | "qualityUpgradeCheckedAt"
+  | "qualityUpgradeMisses"
   | "upgradeForJobId"
   | "manualReplacementSearch";
 export type DownloadJob = Omit<RowJob, RowOnlyJobKey | keyof DownloadJobState> &
@@ -844,6 +848,7 @@ const insertStmt = db.prepare(`
     quality_bit_depth,
     quality_checked_at,
     quality_upgrade_checked_at,
+    quality_upgrade_misses,
     upgrade_for_job_id,
     manual_replacement_search,
     request_kind,
@@ -854,7 +859,7 @@ const insertStmt = db.prepare(`
     queue_rank,
     retry_cycle
   )
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN (${NEXT_PENDING_RANK_SQL}) ELSE 0 END, 0)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN (${NEXT_PENDING_RANK_SQL}) ELSE 0 END, 0)
 `);
 
 const updateStmt = db.prepare(`
@@ -886,6 +891,7 @@ const updateStmt = db.prepare(`
       quality_bit_depth = ?,
       quality_checked_at = ?,
       quality_upgrade_checked_at = ?,
+      quality_upgrade_misses = ?,
       upgrade_for_job_id = ?,
       manual_replacement_search = ?,
       reused_library_file = ?,
@@ -1788,6 +1794,7 @@ export class DownloadTracker {
       job.qualityBitDepth ?? null,
       job.qualityCheckedAt ?? null,
       job.qualityUpgradeCheckedAt ?? null,
+      job.qualityUpgradeMisses ?? 0,
       job.upgradeForJobId ?? null,
       job.manualReplacementSearch ? 1 : 0,
     ];
@@ -2028,6 +2035,7 @@ export class DownloadTracker {
     job.qualityCheckedAt = quality.checkedAt ?? Date.now();
     if (quality.upgradeCheckedAt !== undefined) {
       job.qualityUpgradeCheckedAt = quality.upgradeCheckedAt;
+      job.qualityUpgradeMisses = quality.upgradeMisses ?? 0;
     }
   }
 
@@ -2056,7 +2064,11 @@ export class DownloadTracker {
         resolved,
       );
       if (quality.upgradeCheckedAt !== undefined) {
-        markQualityUpgradeCheckedByPathStmt.run(quality.upgradeCheckedAt, resolved);
+        markQualityUpgradeCheckedByPathStmt.run(
+          quality.upgradeCheckedAt,
+          quality.upgradeMisses ?? 0,
+          resolved,
+        );
       }
       return Number(result.changes || 0);
     })();
@@ -2101,6 +2113,7 @@ export class DownloadTracker {
       checkedAt: latestSibling.qualityCheckedAt,
       ...(latestSibling.qualityUpgradeCheckedAt != null && {
         upgradeCheckedAt: latestSibling.qualityUpgradeCheckedAt,
+        upgradeMisses: latestSibling.qualityUpgradeMisses,
       }),
     };
   }
@@ -2132,18 +2145,19 @@ export class DownloadTracker {
     return { ...classified, checkedAt: Date.now() };
   }
 
-  markQualityUpgradeChecked(id: string, checkedAt = Date.now()) {
+  markQualityUpgradeChecked(id: string, { missed = false } = {}) {
     const job = this.getJob(id);
     if (!job) return false;
+    const checkedAt = Date.now();
+    const misses = (job.qualityUpgradeMisses ?? 0) + Number(missed);
     if (job.status === "done" && job.finalPath) {
       return (
-        Number(
-          markQualityUpgradeCheckedByPathStmt.run(checkedAt, path.resolve(job.finalPath)).changes ||
-            0,
-        ) > 0
+        markQualityUpgradeCheckedByPathStmt.run(checkedAt, misses, path.resolve(job.finalPath))
+          .changes > 0
       );
     }
     job.qualityUpgradeCheckedAt = checkedAt;
+    job.qualityUpgradeMisses = misses;
     this._store(job);
     return true;
   }

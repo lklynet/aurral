@@ -114,13 +114,19 @@ export function readDurationMsFromParsed(parsed: IAudioMetadata) {
   return seconds > 0 ? Math.round(seconds * 1000) : null;
 }
 
+function evidencePath(filePath: string, source?: string) {
+  // slskd appends .NET ticks before the extension when the original name is taken.
+  return source === "soulseek" ? filePath.replace(/_6\d{17}(?=\.[^./\\]+$)/u, "") : filePath;
+}
+
 // A downloaded file as the release judge reads a listing entry.
 export function downloadedFileEvidence(
   filePath: string,
   parsed: IAudioMetadata,
-  { album = null }: { album?: string | null } = {},
+  { album = null, source }: { album?: string | null; source?: string } = {},
 ) {
-  const listing = parseListingTitle(filePath, { album });
+  const listedPath = evidencePath(filePath, source);
+  const listing = parseListingTitle(listedPath, { album });
   return {
     title: String(parsed.common.title || listing.title || "").trim(),
     artists: [...new Set([parsed.common.artist, ...(parsed.common.artists ?? [])].filter(Boolean))],
@@ -130,7 +136,7 @@ export function downloadedFileEvidence(
     recordingMbid: readRecordingMbid(parsed.common.mbRecordingId),
     isrc: readIsrc(parsed.common.isrcs),
     album: String(parsed.common.album || "").trim() || null,
-    filename: path.basename(filePath),
+    filename: path.basename(listedPath),
     path: filePath,
   };
 }
@@ -183,7 +189,7 @@ export function buildActualFileCandidate(
         .filter((entry) => entry !== null),
     ),
   ];
-  const fileName = getFileName(filePath);
+  const fileName = getFileName(evidencePath(filePath, source));
   const baseName = getFileBaseName(fileName);
   const taggedTitle = readTagText(common.title);
   const filenameTitle = taggedTitle ? null : stripLeadingTrackNumber(baseName);

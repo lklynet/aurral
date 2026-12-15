@@ -147,7 +147,7 @@ test("an slskd download-complete event for the candidate finishes polling with i
   assert.equal(stepFrom(next, "slskd").eventOffset, 12);
 });
 
-test("an slskd download-complete event passes on the path slskd saved the file to", async () => {
+test("without a transfer ID the latest matching file wins over older copies and directory events", async () => {
   dbOps.updateSettings({
     ...dbOps.getSettings(),
     integrations: {
@@ -164,14 +164,21 @@ test("an slskd download-complete event passes on the path slskd saved the file t
   const localFilename = "/downloads/Album/01 First_639268025041726158.flac";
   vi.spyOn(client, "getEvents").mockImplementation(async () => ({
     events: [
+      {
+        type: "DownloadFileComplete",
+        data: {
+          transfer: { ...done, id: "older" },
+          localFilename: "/downloads/Album/01 First.flac",
+        },
+      },
       { type: "DownloadFileComplete", data: { transfer: done, localFilename } },
       {
         type: "DownloadDirectoryComplete",
         data: { username: "Peer", remoteDirectoryName: "Music\\Album" },
       },
     ],
-    count: 2,
-    totalCount: 2,
+    count: 3,
+    totalCount: 3,
   }));
   const jobId = addJob();
 
@@ -186,6 +193,126 @@ test("an slskd download-complete event passes on the path slskd saved the file t
 
   assert.equal(next?.phase, "finalize");
   assert.deepEqual(stepFrom(next, "slskd").batch, { transfers: [done], localFilename });
+});
+
+test("slskd puts new events at the front even when the download started after a long history", async () => {
+  dbOps.updateSettings({ integrations: { slskd: { enabled: true, url: "http://127.0.0.1:9" } } });
+  const client = getDownloadClient("slskd");
+  const done = {
+    id: "new",
+    username: "peer",
+    filename: "Album/First.flac",
+    state: "Completed, Succeeded",
+  };
+  const events = ["new", "old"].map((id, index) => ({
+    type: "DownloadFileComplete" as const,
+    timestamp: new Date(2000 - index * 1000).toISOString(),
+    data: { transfer: { ...done, id }, localFilename: id + ".flac" },
+  }));
+  const read = vi.spyOn(client, "getEvents").mockImplementation(async (offset = 0) => ({
+    events: offset === 0 ? events : [],
+    count: 2,
+    totalCount: 1002,
+  }));
+  const next = await processPipelinePayload({
+    phase: "poll",
+    source: "slskd",
+    jobId: addJob(),
+    eventOffset: 1000,
+    candidates: [{ raw: { user: "peer", file: done.filename } }],
+  });
+  assert.deepEqual(stepFrom(next, "slskd").batch, { transfers: [done], localFilename: "new.flac" });
+  assert.equal(read.mock.calls.length, 1);
+});
+
+for (const status of ["times out", "still says InProgress"]) {
+  test(`a manual slskd download uses its completion event when status ${status}`, async () => {
+    dbOps.updateSettings({ integrations: { slskd: { enabled: true, url: "http://127.0.0.1:9" } } });
+    const client = getDownloadClient("slskd");
+    const done = {
+      id: "current",
+      username: "peer",
+      filename: "Album/First.flac",
+      state: "Completed, Succeeded",
+    };
+    const localFilename = "/downloads/Album/First_renamed.flac";
+    const getTransfer = vi.spyOn(client, "getTransfer").mockImplementation(async () => {
+      if (status === "times out") throw new Error("transfer endpoint timeout");
+      return { ...done, state: "InProgress" };
+    });
+    vi.spyOn(client, "getEvents").mockResolvedValue({
+      events: [{ type: "DownloadFileComplete", data: { transfer: done, localFilename } }],
+      count: 1,
+      totalCount: 1,
+    });
+    const next = await processPipelinePayload({
+      phase: "poll",
+      source: "slskd",
+      jobId: addJob(),
+      manualSelection: true,
+      eventOffset: 0,
+      legacyTransfer: done,
+      candidateIndex: 0,
+      candidates: [{ raw: { user: "peer", file: done.filename } }],
+    });
+    assert.equal(next?.phase, "finalize");
+    assert.deepEqual(stepFrom(next, "slskd").batch, { transfers: [done], localFilename });
+    assert.equal(getTransfer.mock.calls.length, 0);
+  });
+}
+
+test("slskd event polling paginates when more than one page of events arrived", async () => {
+  dbOps.updateSettings({
+    ...dbOps.getSettings(),
+    integrations: {
+      slskd: { enabled: true, url: "http://127.0.0.1:9" },
+    },
+  });
+  const client = getDownloadClient("slskd");
+  const done = {
+    id: "transfer-paged",
+    username: "Peer",
+    filename: "Music\\Album\\03 Third.flac",
+    state: "Completed, Succeeded",
+  };
+  const localFilename = "/downloads/Album/03 Third_renamed.flac";
+  const getEvents = vi.spyOn(client, "getEvents").mockImplementation(async (offset = 0) => {
+    if (offset === 0) {
+      return {
+        events: [
+          {
+            type: "DownloadFileComplete",
+            data: { transfer: { ...done, id: "old" }, localFilename: "old.flac" },
+          },
+        ],
+        count: 100,
+        totalCount: 120,
+      };
+    }
+    return {
+      events: [{ type: "DownloadFileComplete", data: { transfer: done, localFilename } }],
+      count: 20,
+      totalCount: 120,
+    };
+  });
+  const jobId = addJob();
+
+  const next = await processPipelinePayload({
+    phase: "poll",
+    source: "slskd" as const,
+    jobId,
+    eventOffset: 0,
+    candidateIndex: 0,
+    candidates: [{ raw: { user: "peer", file: "Music/Album/03 Third.flac" } }],
+  });
+
+  assert.equal(next?.phase, "finalize");
+  assert.deepEqual(stepFrom(next, "slskd").batch, { transfers: [done], localFilename });
+  assert.equal(stepFrom(next, "slskd").eventOffset, 120);
+  assert.deepEqual(
+    getEvents.mock.calls.map(([offset]) => offset),
+    [0, 100],
+  );
 });
 
 test("a rejected slskd transfer moves to the next user instead of retrying the same one", async () => {
@@ -338,4 +465,75 @@ test("an NZBGet download that failed is removed from the client", async () => {
     [fromQueue, fromHistory].map((mock) => mock.mock.calls.map((call) => call[0])),
     [["7"], ["7"]],
   );
+});
+
+test("a missing initial event offset recovers the current transfer after slskd removes it", async () => {
+  dbOps.updateSettings({ integrations: { slskd: { enabled: true, url: "http://127.0.0.1:9" } } });
+  const client = getDownloadClient("slskd");
+  const done = {
+    id: "current",
+    username: "peer",
+    filename: "Album/First.flac",
+    state: "Completed, Succeeded",
+  };
+  vi.spyOn(client, "getTransfer").mockResolvedValue(null);
+  vi.spyOn(client, "enqueueBatch").mockResolvedValue({
+    transferId: done.id,
+    username: "peer",
+    transfers: [done],
+  });
+  vi.spyOn(client, "getEvents")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue({
+      count: 2,
+      totalCount: 2,
+      events: [{ ...done, id: "previous" }, done].map((transfer) => ({
+        type: "DownloadFileComplete" as const,
+        data: { transfer, localFilename: transfer.id + ".flac" },
+      })),
+    });
+  const next = await processPipelinePayload({
+    phase: "download",
+    source: "slskd",
+    jobId: addJob(),
+    candidateIndex: 0,
+    candidates: [{ raw: { user: "peer", file: done.filename } }],
+  });
+  const completed = await processPipelinePayload(stepFrom(next, "slskd"));
+  assert.deepEqual(stepFrom(completed, "slskd").batch, {
+    transfers: [done],
+    localFilename: "current.flac",
+  });
+});
+
+test("a succeeded transfer waits for its renamed file past 500 unrelated events", async () => {
+  dbOps.updateSettings({ integrations: { slskd: { enabled: true, url: "http://127.0.0.1:9" } } });
+  const client = getDownloadClient("slskd");
+  const done = {
+    id: "current",
+    username: "peer",
+    filename: "Album/First.flac",
+    state: "Completed, Succeeded",
+  };
+  vi.spyOn(client, "getTransfer").mockResolvedValue(done);
+  const localFilename = "First_renamed.flac";
+  vi.spyOn(client, "getEvents").mockImplementation(async (offset = 0, limit = 50) => ({
+    count: Math.min(limit, 501 - offset),
+    totalCount: 501,
+    events:
+      offset + limit > 500
+        ? [{ type: "DownloadFileComplete", data: { transfer: done, localFilename } }]
+        : [],
+  }));
+  let next = await processPipelinePayload({
+    phase: "poll",
+    source: "slskd",
+    jobId: addJob(),
+    eventOffset: 0,
+    legacyTransfer: done,
+    candidateIndex: 0,
+    candidates: [{ raw: { user: "peer", file: done.filename } }],
+  });
+  if (next?.phase === "poll") next = await processPipelinePayload(next);
+  assert.deepEqual(stepFrom(next, "slskd").batch, { transfers: [done], localFilename });
 });

@@ -7,12 +7,20 @@ import {
   resetDatabase,
 } from "../helpers/backendTestHarness.ts";
 
-const [isolatedState, { buildSlskdRankingHistoryOptions, recordSlskdTransferOutcome }, { db }] =
-  await setupIsolatedBackend(
-    "slskd-transfer-history",
-    () => import("../../backend/services/slskdTransferHistory.ts"),
-    () => import("../../backend/config/db-sqlite.ts"),
-  );
+const [
+  isolatedState,
+  {
+    buildSlskdRankingHistoryOptions,
+    getSlskdCleanupTargets,
+    markSlskdHistoryRowCleaned,
+    recordSlskdTransferOutcome,
+  },
+  { db },
+] = await setupIsolatedBackend(
+  "slskd-transfer-history",
+  () => import("../../backend/services/slskdTransferHistory.ts"),
+  () => import("../../backend/config/db-sqlite.ts"),
+);
 
 beforeEach(() => {
   resetDatabase(db);
@@ -109,8 +117,18 @@ test("quality-profile rejections never blacklist a peer or penalize its queue po
   assert.equal(options.getUserQueuePenalty("siblingEditionPeer"), 0);
 });
 
-test("unreadable and mismatched files still count against a peer", () => {
+test("only damaged audio counts against the peer during validation", () => {
   for (let index = 0; index < 5; index += 1) {
+    recordOutcome(
+      "corruptPeer",
+      "validation_failed",
+      "downloaded file does not decode cleanly: invalid sync code",
+    );
+    recordOutcome(
+      "wrongRecordingPeer",
+      "validation_failed",
+      "downloaded file contradicts the requested recording: artist",
+    );
     recordOutcome("brokenFilesPeer", "validation_failed", "downloaded file is not readable audio");
   }
   for (let index = 0; index < 3; index += 1) {
@@ -124,5 +142,34 @@ test("unreadable and mismatched files still count against a peer", () => {
   const options = buildSlskdRankingHistoryOptions();
 
   assert.equal(options.isUserBlacklisted("brokenFilesPeer"), true);
-  assert.equal(options.isUserBlacklisted("wrongRecordingPeer"), true);
+  assert.equal(options.isUserBlacklisted("wrongRecordingPeer"), false);
+  assert.equal(options.getUserQueuePenalty("wrongRecordingPeer"), 0);
+  assert.equal(options.isUserBlacklisted("corruptPeer"), true);
+});
+
+test("already-cleaned transfer history rows are omitted from deferred cleanup targets", () => {
+  recordSlskdTransferOutcome({
+    job: { id: "cleaned-at-record", artistName: "Artist", trackName: "Track" },
+    candidate: { raw: { user: "peerA", file: "Artist/Album/01.flac" } },
+    status: "transfer_failed",
+    transferId: "t-cleaned",
+    searchIds: ["s-cleaned"],
+    cleaned: true,
+  });
+  const rowId = recordSlskdTransferOutcome({
+    job: { id: "cleaned-after", artistName: "Artist", trackName: "Track 2" },
+    candidate: { raw: { user: "peerB", file: "Artist/Album/02.flac" } },
+    status: "success",
+    transferId: "t-later",
+    searchIds: ["s-later"],
+  });
+  assert.ok(rowId != null);
+  assert.deepEqual(getSlskdCleanupTargets().searchIds, ["s-later"]);
+  assert.deepEqual(getSlskdCleanupTargets().transfers, [
+    { username: "peerB", transferId: "t-later", remoteFilename: "Artist/Album/02.flac" },
+  ]);
+
+  markSlskdHistoryRowCleaned(rowId);
+  assert.deepEqual(getSlskdCleanupTargets().searchIds, []);
+  assert.deepEqual(getSlskdCleanupTargets().transfers, []);
 });

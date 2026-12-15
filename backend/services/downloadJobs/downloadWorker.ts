@@ -70,11 +70,18 @@ const REUSE_REPAIR_INTERVAL_MS = 30 * 60 * 1000;
 const WORKER_STOPPED_CODE = "WORKER_STOPPED";
 const PLAYLIST_MUTATION_CODE = "PLAYLIST_MUTATION_IN_PROGRESS";
 const RELEASE_WAIT_REASON = "Waiting for metadata to read the album release";
+const countSearchingPipelineJobsStmt = db.prepare<[string], { count: number }>(`
+  SELECT COUNT(*) AS count FROM jobs
+  WHERE queue = ?
+    AND state IN ('pending', 'running')
+    AND json_extract(payload, '$.phase') = 'search'
+`);
+
 // The worker hands a job to the pipeline only while fewer jobs than its
 // concurrency are searching, so a large playlist does not start every
 // provider search at once.
 function countSearchingPipelineJobs() {
-  return downloadPipelineQueue.list().filter((entry) => entry.payload?.phase === "search").length;
+  return countSearchingPipelineJobsStmt.get(downloadPipelineQueue.name)?.count ?? 0;
 }
 
 type WorkerSettings = ReturnType<DownloadWorker["getWorkerSettings"]>;

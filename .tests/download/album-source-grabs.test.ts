@@ -16,7 +16,11 @@ import assert from "node:assert/strict";
 import { basename, dirname, join } from "node:path";
 import { cp, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { parseFile } from "music-metadata";
-import { setupIsolatedBackend, cleanupIsolatedState } from "../helpers/backendTestHarness.ts";
+import {
+  setupIsolatedBackend,
+  cleanupIsolatedState,
+  resetDatabase,
+} from "../helpers/backendTestHarness.ts";
 import { writeAudioFixture } from "../helpers/flacFixture.ts";
 import { brainzmashGroup, serveGroups } from "../helpers/releaseFixture.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
@@ -2843,4 +2847,39 @@ test("album Re-search with only a track source finishes without falling back to 
     false,
   );
   assert.ok(fixture.sourceIds.every((id) => trackedJob(downloadTracker, id).status === "done"));
+});
+
+test("unchanged upgrades wait longer after repeated misses, while explicit checks still run", async (t) => {
+  const { finalizeQualityUpgradeFailure } =
+    await import("../../backend/services/qualityUpgradeOutcome.ts");
+  resetDatabase(db);
+  const { sourceIds } = await releaseUpgrades(t, "upgrade-backoff");
+  const settings = dbOps.getSettings();
+  t.onTestFinished(() => {
+    dbOps.updateSettings(settings);
+  });
+  dbOps.updateSettings({
+    ...settings,
+    qualityProfile: { automaticUpgrades: true, intervalDays: 2 },
+  });
+  await holdDownloadWorker();
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+  const day = 86400000;
+  const miss = async () => {
+    const attempts = downloadTracker.getAll().filter((job) => job.upgradeForJobId);
+    assert.equal(attempts.length, 2);
+    for (const job of attempts) await finalizeQualityUpgradeFailure(job, "No upgrade available");
+  };
+  assert.equal(await runQualityUpgradeCheck(), 2);
+  await miss();
+  vi.advanceTimersByTime(2 * day);
+  assert.equal(await runQualityUpgradeCheck(), 2);
+  await miss();
+  vi.advanceTimersByTime(2 * day);
+  assert.equal(await runQualityUpgradeCheck(), 0);
+  vi.advanceTimersByTime(2 * day);
+  assert.equal(await runQualityUpgradeCheck(), 2);
+  await miss();
+  assert.equal(await runQualityUpgradeCheck({ force: true }), 2);
+  assert.ok(sourceIds.every((id) => downloadTracker.getJob(id)?.status === "done"));
 });

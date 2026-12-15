@@ -1481,7 +1481,8 @@ test("finalizes an upgrade when optional quality metadata is absent, giving the 
     const activity = activityIds.map((id) => dbOps.getAurralHistoryById(id));
     assert.ok(activity.every(Boolean), name);
     tracker.updateQuality(sourceId, { tier: "mp3-128", format: "mp3" });
-    tracker.markQualityUpgradeChecked(sourceId);
+    tracker.markQualityUpgradeChecked(sourceId, { missed: true });
+    assert.equal(tracker.getJob(sourceId)?.qualityUpgradeMisses, 1);
     assert.deepEqual(
       activityIds.map((id) => dbOps.getAurralHistoryById(id)),
       activity,
@@ -1497,6 +1498,7 @@ test("finalizes an upgrade when optional quality metadata is absent, giving the 
     assert.equal(tracker.getJob(upgradeId), null, name);
     assert.equal(tracker.getJob(sourceId)?.finalPath, finalPath, name);
     const reloaded = trackedJob(new DownloadTracker(), sourceId);
+    assert.equal(reloaded.qualityUpgradeMisses, 0);
     assert.deepEqual(
       {
         downloadSource: reloaded.downloadSource,
