@@ -199,7 +199,7 @@ test.skipIf(!has("sso"))(
 test("Shows finds the same tour date as the artist page after choosing a location", async () => {
   const listener = new AurralApi(ports);
   await listener.login(LISTENER);
-  const artist = CATALOGUE_ARTISTS.find(([, name]) => name === "The Beatles");
+  const artist = CATALOGUE_ARTISTS.find(([, name]) => name === "Radiohead");
   assert.ok(artist);
   const tour = v.object({ shows: v.array(v.object({ url: v.string(), near: v.boolean() })) });
   const dates = async () => v.parse(tour, await listener.get(`/artists/${artist[0]}/shows`)).shows;
