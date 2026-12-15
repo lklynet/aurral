@@ -52,16 +52,17 @@ const TOUR = [
   },
 ];
 
-export const tourFor = (artist: Artist) =>
-  TOUR.map((stop, index) => {
+export function tourFor(artist: Artist) {
+  if (artist.ended) return [];
+  return TOUR.map((stop, index) => {
     const date = new Date(
-      Date.now() + (30 + (artist.number % 7) + index * 3) * 86_400_000,
+      Date.now() + (30 + (artist.number % 60) + index * 3) * 86_400_000,
     ).toISOString();
     const id = `eden-tour-${artist.number}-${index}`;
     return {
       id,
       eventName: `${artist.name} Live`,
-      image: null,
+      image: artist.image,
       url: `https://www.ticketmaster.com/event/${id}`,
       date: date.slice(0, 10),
       time: index === 5 ? null : "20:00:00",
@@ -74,3 +75,4 @@ export const tourFor = (artist: Artist) =>
       artists: [{ name: artist.name, mbid: artist.id }],
     };
   });
+}

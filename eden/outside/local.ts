@@ -11,6 +11,14 @@ const HOME = {
   latitude: 45.5152,
   longitude: -122.6784,
 };
+const SAN_FRANCISCO = {
+  city: "San Francisco",
+  state: "California",
+  stateCode: "CA",
+  postal: "94103",
+  latitude: 37.77,
+  longitude: -122.41,
+};
 const LYRIC_LINE_SECONDS = 12;
 const stamp = (seconds: number) =>
   `[${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}.00]`;
@@ -43,16 +51,17 @@ export const places: Outside = {
   hosts: ["api.zippopotam.us", "ipapi.co", "ipwho.is", "nominatim.openstreetmap.org"],
   respond({ url }) {
     if (url.hostname === "api.zippopotam.us") {
+      const place = url.pathname === `/us/${SAN_FRANCISCO.postal}` ? SAN_FRANCISCO : HOME;
       return {
-        "post code": HOME.postal,
+        "post code": place.postal,
         country: "United States",
         places: [
           {
-            "place name": HOME.city,
-            state: HOME.state,
-            "state abbreviation": HOME.stateCode,
-            latitude: String(HOME.latitude),
-            longitude: String(HOME.longitude),
+            "place name": place.city,
+            state: place.state,
+            "state abbreviation": place.stateCode,
+            latitude: String(place.latitude),
+            longitude: String(place.longitude),
           },
         ],
       };

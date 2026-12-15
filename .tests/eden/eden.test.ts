@@ -115,11 +115,19 @@ test("the certificate authority issues a certificate for the host a client asks 
 });
 
 test("the outside stand-ins answer in the shapes Aurral's clients read", async () => {
-  const artist = music.popular[0];
+  const artist = music.popular.find((entry) => entry.name === "Radiohead");
   assert.ok(artist);
   assert.ok(
     tourFor(artist).some((show) => show.city === "Portland" && show.artists[0]?.mbid === artist.id),
   );
+  const retired = music.popular.find((entry) => entry.name === "The Beatles");
+  assert.ok(retired);
+  assert.deepEqual(tourFor(retired), []);
+  assert.ok(artist.image);
+  assert.ok(tourFor(artist).every((show) => show.image === artist.image));
+  assert.partialDeepStrictEqual(ask("https://api.zippopotam.us/us/94103"), {
+    places: [{ "place name": "San Francisco", "state abbreviation": "CA" }],
+  });
   const documents = buildPlaylistPools(music, () => null);
   const { pools, editions, membership } = documents;
   const index = v.parse(playlistIndexSchema, documents);
