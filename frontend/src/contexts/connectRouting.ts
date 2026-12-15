@@ -50,7 +50,7 @@ type RoutingInput = {
     duration: number;
     isShuffleEnabled: boolean;
     repeatMode: AudioQueueValue["repeatMode"];
-    smartRepeatReady: boolean;
+    smartRepeat: AudioQueueValue["smartRepeat"];
     autoplayEnabled: boolean;
     levelingEnabled: boolean;
     queueElsewhere: AudioQueueValue["queueElsewhere"];
@@ -163,7 +163,7 @@ function buildRemoteAudioQueueValue(
     ...actionsValue,
     isShuffleEnabled: view.isShuffleEnabled,
     repeatMode: view.repeatMode,
-    smartRepeatReady: false,
+    smartRepeat: null,
     autoplayEnabled: view.autoplayEnabled,
     levelingEnabled: localState.levelingEnabled,
     matchesSource,

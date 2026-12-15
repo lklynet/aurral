@@ -13,8 +13,8 @@ export const repeatLabels = {
 const icons = { off: Repeat, all: Repeat, one: Repeat1 };
 
 function SmartRepeatIcon({ className }: { className?: string }) {
-  const { smartRepeatReady } = useAudioQueue();
-  return <SmartPlaybackIcon mode="repeat" className={className} ready={smartRepeatReady} />;
+  const { smartRepeat } = useAudioQueue();
+  return <SmartPlaybackIcon mode="repeat" className={className} ready={Boolean(smartRepeat)} />;
 }
 
 export function RepeatIcon({ mode, className }: { mode: RepeatMode; className?: string }) {

@@ -605,13 +605,20 @@ test("smart repeat keeps the playing entry while preparing and hands off without
   engine.setSmartRepeat(true);
   assert.equal(analyze.mock.calls.length, 1);
   assert.equal(engine.getPosition(), 60);
-  assert.equal(engine.getSnapshot().smartRepeatReady, false);
+  assert.equal(engine.getSnapshot().smartRepeat, null);
   assert.equal(original.playCalls, 1);
   assert.equal(original.paused, false);
   const fixture = repeatFixture();
   pending.resolve(fixture.track);
   await flushPromises();
-  assert.equal(engine.getSnapshot().smartRepeatReady, true);
+  const repeat = engine.getSnapshot().smartRepeat;
+  assert.ok(repeat);
+  assert.equal(repeat.beats, fixture.track.graph.beats);
+  assert.deepEqual(repeat.getJumps(), {
+    count: 0,
+    next: { exit: 61, enter: 30, time: 1 },
+    last: undefined,
+  });
   assert.equal(nodes.length, 1);
   assert.ok(original.paused);
   assert.deepEqual(fixture.starts.mock.calls, [
@@ -621,9 +628,16 @@ test("smart repeat keeps the playing entry while preparing and hands off without
   assert.deepEqual(fixture.stops.mock.calls, [[1]]);
   fixture.clock.currentTime = 0.9;
   assert.equal(engine.getPosition(), 60.9);
+  fixture.clock.currentTime = 1;
+  assert.deepEqual(repeat.getJumps(), {
+    count: 1,
+    last: { exit: 61, enter: 30, time: 0 },
+    next: undefined,
+  });
   fixture.clock.currentTime = 1.1;
   vi.advanceTimersByTime(200);
   assert.equal(engine.getPosition(), 30.1);
+  assert.equal(repeat.getJumps().count, 1);
   engine.setMuted(true);
   assert.equal(fixture.gain.value, 0);
   engine.setVolume(0.6);
@@ -631,14 +645,26 @@ test("smart repeat keeps the playing entry while preparing and hands off without
   assert.equal(fixture.gain.value, 0.6);
   engine.seek(50);
   assert.equal(engine.getPosition(), 50);
+  assert.equal(repeat.getJumps().count, 1);
+  assert.equal(repeat.getJumps().last, undefined);
   fixture.clock.currentTime = 2.1;
   assert.equal(starts, 1);
   assert.equal(ends, 0);
   assert.equal(state(engine), "playing");
-  assert.equal(engine.getSnapshot().smartRepeatReady, true);
+  assert.equal(engine.getSnapshot().smartRepeat, repeat);
+  const jumped = vi.fn();
+  engine.subscribeSeek(jumped);
+  fixture.clock.currentTime = 11;
+  vi.advanceTimersByTime(200);
+  assert.ok(repeat.getJumps().next);
+  assert.equal(jumped.mock.calls.length, 0);
+  fixture.clock.currentTime = 12.2;
+  vi.advanceTimersByTime(200);
+  assert.equal(jumped.mock.calls.length, 1);
+  assert.equal(repeat.getJumps().count, 2);
   engine.setSmartRepeat(false);
-  assert.equal(engine.getSnapshot().smartRepeatReady, false);
-  assert.equal(original.currentTime, 51);
+  assert.equal(engine.getSnapshot().smartRepeat, null);
+  assert.equal(original.currentTime, 30.1);
   assert.equal(original.paused, false);
   engine.unload();
 });
@@ -660,7 +686,7 @@ test("a late analysis cannot take over another track or an interrupted repeat", 
   active.start();
   pending.resolve(repeatFixture().track);
   await flushPromises();
-  assert.equal(engine.getSnapshot().smartRepeatReady, false);
+  assert.equal(engine.getSnapshot().smartRepeat, null);
   active.dispatchEvent(new Event("timeupdate"));
   active.currentTime = 87;
   active.dispatchEvent(new Event("timeupdate"));
@@ -689,7 +715,7 @@ test("switching to AirPlay during analysis keeps playback on the selected output
   pending.resolve(fixture.track);
   await flushPromises();
   assert.equal(node.paused, false);
-  assert.equal(engine.getSnapshot().smartRepeatReady, false);
+  assert.equal(engine.getSnapshot().smartRepeat, null);
   assert.equal(fixture.starts.mock.calls.length, 0);
   engine.unload();
 });
