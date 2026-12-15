@@ -6,6 +6,7 @@ import {
   getUpcomingTracks,
   initialQueueState,
   findPlaybackTrack,
+  isPlayingFullTrack,
   playlistPlaybackSource,
   normalizePlaylistQueueTrack,
   normalizeQueueTrack,
@@ -64,6 +65,24 @@ test("sync keeps the playing song attached to its playlist across the change of 
   assert.equal(findPlaybackTrack([sample], clip), sample);
   assert.equal(findPlaybackTrack([row], clip), undefined);
   assert.equal(findPlaybackTrack([{ ...sample, artistName: "Someone else" }], clip), undefined);
+});
+
+test("a download's play action expires only when its full recording plays", () => {
+  const download = { ...track, trackMbid: "recording" };
+  const currentTrack = normalizeQueueTrack({ ...download, id: "library" });
+  const playing = { currentTrack, isPlaying: true };
+  assert.equal(isPlayingFullTrack(download, playing), true);
+  assert.equal(isPlayingFullTrack(download, { ...playing, isPlaying: false }), false);
+  assert.equal(
+    isPlayingFullTrack(download, {
+      ...playing,
+      currentTrack: { ...currentTrack, isPreview: true },
+    }),
+    false,
+  );
+  assert.equal(isPlayingFullTrack({ ...download, trackMbid: "other" }, playing), false);
+  assert.equal(isPlayingFullTrack(track, playing), true);
+  assert.equal(isPlayingFullTrack({ ...track, artistName: "Another artist" }, playing), false);
 });
 
 test("previews and playlist tracks keep their cover so the player and album-art theme can show it", () => {
