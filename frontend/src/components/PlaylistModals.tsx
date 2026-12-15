@@ -1,5 +1,5 @@
-import { useId, type ReactNode, type RefObject } from "react";
-import { X } from "./icons";
+import { useId, useState, type ReactNode, type RefObject } from "react";
+import { Plus, X } from "./icons";
 import { useModalDialog } from "../hooks/useModalDialog.ts";
 import TooltipButton from "./TooltipButton";
 import { ModalBackdrop } from "./ModalBackdrop";
@@ -78,6 +78,7 @@ export function ModalShell({
 }
 
 export function PlaylistFields({
+  creating = false,
   nameRef,
   name,
   description,
@@ -86,6 +87,7 @@ export function PlaylistFields({
   onSubmit,
   disabled,
 }: {
+  creating?: boolean;
   nameRef: RefObject<HTMLInputElement | null>;
   name: string;
   description: string;
@@ -95,11 +97,12 @@ export function PlaylistFields({
   disabled: boolean;
 }) {
   const id = useId();
+  const [showDescription, setShowDescription] = useState(!creating);
   return (
     <>
       <div>
         <label className="playlist-field__label" htmlFor={id}>
-          Playlist name
+          {creating ? "Name" : "Playlist name"}
         </label>
         <input
           id={id}
@@ -117,19 +120,32 @@ export function PlaylistFields({
           disabled={disabled}
         />
       </div>
-      <div>
-        <label className="playlist-field__label" htmlFor={`${id}-description`}>
-          Description <span className="playlist-field__optional">(optional)</span>
-        </label>
-        <textarea
-          id={`${id}-description`}
-          rows={3}
-          className="input playlist-field__description"
-          value={description}
-          onChange={(event) => onDescriptionChange(event.target.value)}
+      {showDescription ? (
+        <div>
+          <label className="playlist-field__label" htmlFor={`${id}-description`}>
+            Description <span className="playlist-field__optional">(optional)</span>
+          </label>
+          <textarea
+            id={`${id}-description`}
+            autoFocus={creating}
+            rows={creating ? 2 : 3}
+            className="input playlist-field__description"
+            value={description}
+            onChange={(event) => onDescriptionChange(event.target.value)}
+            disabled={disabled}
+          />
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm playlist-field__add-description"
+          onClick={() => setShowDescription(true)}
           disabled={disabled}
-        />
-      </div>
+        >
+          <Plus aria-hidden="true" />
+          Add description
+        </button>
+      )}
     </>
   );
 }

@@ -1,9 +1,19 @@
 import { Hono } from "hono";
 import * as v from "valibot";
-import { smartRecipeSchema } from "../../../../lib/smartPlaylist.ts";
+import {
+  smartRecipeSchema,
+  smartGroups,
+  isTextField,
+  creditRoles,
+} from "../../../../lib/smartPlaylist.ts";
 import type { AppEnv } from "../../../middleware/requestUser.ts";
 import { validate } from "../../../middleware/validate.ts";
-import { smartOptions, seedTracks, smartTracks } from "../../../services/smartPlaylists/query.ts";
+import {
+  smartOptions,
+  seedTracks,
+  smartTracks,
+  smartValues,
+} from "../../../services/smartPlaylists/query.ts";
 import { ownedSmartPlaylist, saveSmartPlaylist } from "../../../services/smartPlaylists/save.ts";
 import { requirePlaylistAccess } from "./utils.ts";
 
@@ -29,6 +39,20 @@ export const smartPlaylistRoutes = new Hono<AppEnv>()
       200,
     );
   })
+  .get(
+    "/values",
+    requirePlaylistAccess,
+    validate(
+      "query",
+      v.object({
+        field: v.picklist(Object.values(smartGroups).flat().filter(isTextField)),
+        q: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(180))),
+        role: v.optional(v.picklist(creditRoles)),
+        offset: v.optional(v.pipe(v.string(), v.toNumber(), v.safeInteger(), v.minValue(0))),
+      }),
+    ),
+    (c) => c.json(smartValues(c.req.valid("query")), 200),
+  )
   .get(
     "/songs",
     requirePlaylistAccess,

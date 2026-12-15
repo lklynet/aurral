@@ -1,7 +1,6 @@
-import { lazy, Suspense, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
-import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
 import { useStaticPlaylists } from "../hooks/useStaticPlaylists";
 import { staticPlaylistsClient } from "../utils/api/clients/staticPlaylists.ts";
@@ -11,24 +10,17 @@ import {
   reserveUniquePlaylistName,
 } from "../utils/staticPlaylists.ts";
 import { DotLoader } from "./DotLoader";
-import { Plus, SlidersHorizontal } from "./icons";
 import { ModalShell, PlaylistFields } from "./PlaylistModals";
-
-const SmartPlaylistEditor = lazy(() => import("../pages/playlists/smart/SmartPlaylistEditor"));
 
 export default function CreatePlaylistModal({
   tracks,
-  offerSmart,
   onCreated,
   onClose,
 }: {
   tracks?: NonNullable<ReturnType<typeof normalizePlaylistTrackEntry>>[];
-  offerSmart?: boolean;
   onCreated?: (id: string) => void;
   onClose: () => void;
 }) {
-  const { hasFeature } = useAuth();
-  const [smart, setSmart] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
   const { showSuccess } = useToast();
   const { staticPlaylists, loadStaticPlaylists } = useStaticPlaylists();
@@ -54,12 +46,6 @@ export default function CreatePlaylistModal({
   const create = () => {
     if (canSave) mutate();
   };
-  if (smart)
-    return (
-      <Suspense fallback={null}>
-        <SmartPlaylistEditor onClose={onClose} onSaved={(id) => onCreated?.(id)} />
-      </Suspense>
-    );
   return (
     <ModalShell
       open
@@ -70,17 +56,6 @@ export default function CreatePlaylistModal({
       disableClose={isPending}
       footer={
         <>
-          {offerSmart && hasFeature("smartPlaylists") && (
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={isPending}
-              onClick={() => setSmart(true)}
-            >
-              <SlidersHorizontal />
-              Smart playlist
-            </button>
-          )}
           <button
             type="button"
             onClick={onClose}
@@ -90,14 +65,14 @@ export default function CreatePlaylistModal({
             Cancel
           </button>
           <button type="button" onClick={create} className="btn btn-primary" disabled={!canSave}>
-            {isPending ? <DotLoader size="sm" label={null} /> : <Plus className="artist-icon-sm" />}
-            Create playlist
+            {isPending ? <DotLoader label="Creating playlist" /> : "Create"}
           </button>
         </>
       }
     >
       <div className="playlist-modal__fields">
         <PlaylistFields
+          creating
           nameRef={nameRef}
           name={name}
           description={description}

@@ -783,6 +783,14 @@
     "bytes": 6792,
     "scans": []
   },
+  "smart playlist rule values": {
+    "queries": {
+      "cold": 5,
+      "warm": 3
+    },
+    "bytes": 1433,
+    "scans": []
+  },
   "smart playlist preview": {
     "queries": {
       "cold": 11,

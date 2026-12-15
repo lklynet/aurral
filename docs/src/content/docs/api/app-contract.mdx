@@ -112,6 +112,12 @@ The shared schema is in `lib/smartPlaylist.ts`. Playlist status reports a
 synced static playlist with provider `smart`. Clients can use the existing
 playlist sync endpoint to refresh it.
 
+With `smartPlaylistValues`, `GET /api/playlists/smart-playlists/values?field=artist&q=radio`
+returns up to 40 distinct local Library `values` and a `more` flag. Use a text rule
+field, an optional search `q`, and an optional `offset` for the next page. For
+credits, `role` defaults to `producers`. Store the returned value in the rule,
+even when displaying a country or language by name.
+
 The registry is `lib/apiContract.ts`. A capability change updates that
 registry and this reference. The response checks in `.tests/api/` pin the fields
 below through HTTP requests.

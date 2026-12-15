@@ -12,11 +12,11 @@ import { applyCustomOrder } from "../utils/playlistOrder.ts";
 import { playlistOrderQueryOptions } from "../utils/playlistOrderQuery.ts";
 import { usersClient } from "../utils/api/clients/users.ts";
 import type { SidebarMenuTarget } from "./SidebarPlaylistMenu";
+import { usePlaylistCreation } from "../hooks/usePlaylistCreation";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
 
 const SidebarSortablePlaylists = lazy(() => import("./SidebarSortablePlaylists"));
-const CreatePlaylistModal = lazy(() => import("./CreatePlaylistModal"));
 const SidebarPlaylistMenu = lazy(() => import("./SidebarPlaylistMenu"));
 
 type SidebarPlaylistsProps = {
@@ -54,7 +54,7 @@ function usePlaylistOrder() {
 function SidebarPlaylists({ status, iconsOnly, onTooltip }: SidebarPlaylistsProps) {
   const active = useLocation().pathname === "/library/playlists";
   const { order, isLoading, saveOrder } = usePlaylistOrder();
-  const [creating, setCreating] = useState(false);
+  const creation = usePlaylistCreation();
   const [menu, setMenu] = useState<SidebarMenuTarget | null>(null);
   const entries =
     status && !isLoading
@@ -110,20 +110,28 @@ function SidebarPlaylists({ status, iconsOnly, onTooltip }: SidebarPlaylistsProp
               ]}
             />
           ) : null}
-          <TooltipButton
-            label="New playlist"
-            className="btn btn-ghost btn-icon sidebar-playlists__create"
-            onClick={() => setCreating(true)}
-          >
-            <Plus aria-hidden="true" />
-          </TooltipButton>
+          {creation.items.length > 1 ? (
+            <LibraryItemMenu
+              label="Playlist"
+              triggerLabel="New playlist"
+              triggerClassName="btn btn-ghost btn-icon sidebar-playlists__create"
+              triggerIcon={<Plus aria-hidden="true" />}
+              contextMenu={false}
+              menuLabel="Create playlist"
+              items={creation.items}
+            />
+          ) : (
+            <TooltipButton
+              label="New playlist"
+              className="btn btn-ghost btn-icon sidebar-playlists__create"
+              onClick={creation.openCreate}
+            >
+              <Plus aria-hidden="true" />
+            </TooltipButton>
+          )}
         </div>
       )}
-      {creating ? (
-        <Suspense fallback={null}>
-          <CreatePlaylistModal offerSmart onClose={() => setCreating(false)} />
-        </Suspense>
-      ) : null}
+      {creation.dialog}
       <div className="sidebar-playlists__list">
         {entries.length > 0 ? (
           <Suspense fallback={null}>

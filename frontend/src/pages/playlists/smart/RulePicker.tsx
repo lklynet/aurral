@@ -1,4 +1,7 @@
 import { isOwnKey } from "../../../../../lib/ownKey.ts";
+import * as v from "valibot";
+import { condition, creditLabel, hints, summary } from "./ruleDetails.ts";
+import { LibraryValues, NumericValues } from "./RuleValues.tsx";
 import { useState } from "react";
 import {
   Activity,
@@ -12,6 +15,7 @@ import {
   Search,
   Share,
   Tag,
+  Trash2,
   X,
 } from "../../../components/icons";
 import { Select } from "../../../components/Select";
@@ -21,7 +25,10 @@ import {
   smartFields,
   smartGroups,
   creditRoles,
-  numericField,
+  isTextField,
+  smartRuleSchema,
+  ruleMinimum,
+  ruleMaximum,
   type SmartRule,
   type SmartField,
 } from "../../../../../lib/smartPlaylist.ts";
@@ -65,15 +72,22 @@ export function RulePicker({
       fields: smartGroups[name].filter((field) => !options.hidden.includes(field)),
     }))
     .filter((entry) => entry.fields.length);
-  const results = categories.flatMap(({ fields, name }) => {
-    if (!search) return group === name ? fields : [];
-    return fields.filter((field) =>
-      [name, field, smartFields[field][0], smartFields[field][2]]
-        .join(" ")
-        .toLowerCase()
-        .includes(search),
-    );
-  });
+  const common: SmartField[] = ["genre", "artist", "year", "lastPlayed", "favorite", "added"];
+  const browsing = !search && !group;
+  const results = browsing
+    ? common.filter((field) => !options.hidden.includes(field))
+    : categories.flatMap(({ fields, name }) => {
+        if (!search) return group === name ? fields : [];
+        return fields.filter((field) =>
+          [name, field, smartFields[field][0], smartFields[field][2], hints[field]]
+            .join(" ")
+            .toLowerCase()
+            .includes(search),
+        );
+      });
+  const startsWithQuery = (field: SmartField) =>
+    smartFields[field][0].toLowerCase().startsWith(search);
+  if (search) results.sort((a, b) => Number(startsWithQuery(b)) - Number(startsWithQuery(a)));
   function add(field: SmartField) {
     const op = field === "year" ? "between" : (smartFields[field][1][0] ?? "is");
     onPick({ field, op, value: initialValue(field, options) });
@@ -97,7 +111,7 @@ export function RulePicker({
           <X />
         </TooltipButton>
       </div>
-      <div className="smart-group">
+      <div className="smart-picker">
         <label className="smart-search">
           <Search />
           <input
@@ -109,16 +123,26 @@ export function RulePicker({
           />
         </label>
         {results.map((field) => (
-          <button type="button" key={field} className="smart-option" onClick={() => add(field)}>
-            {smartFields[field][0]}
+          <button
+            type="button"
+            key={field}
+            className="smart-option"
+            aria-label={smartFields[field][0]}
+            aria-description={hints[field]}
+            onClick={() => add(field)}
+          >
+            <div>
+              {smartFields[field][0]}
+              {!browsing && hints[field] && <small>{hints[field]}</small>}
+            </div>
             <ChevronRight />
           </button>
         ))}
-        {(search || group) && !results.length && (
+        {!browsing && !results.length && (
           <StatePanel title="No matching rules" message="Try another search." />
         )}
-        {!search &&
-          !group &&
+        {browsing && <h4>All rules</h4>}
+        {browsing &&
           categories.map(({ name, fields }) => {
             const Icon = icons[name];
             return (
@@ -161,13 +185,27 @@ export function Choice<T extends string>({
   );
 }
 
+function invalidMessage(rule: SmartRule) {
+  const { field, op, value, to } = rule;
+  if (isTextField(field)) return "Choose a value or remove this rule.";
+  if (op === "between" && (!value || !to)) return "Choose a range or enter both values.";
+  const min = ruleMinimum[field] ?? 0;
+  const max = ruleMaximum[field];
+  if (Number(to) < Number(value)) return "The end of the range must be at least the start.";
+  return max ? `Enter a value from ${min} to ${max}.` : `Enter a number of ${min} or more.`;
+}
+
 export function RuleRow({
   rule,
+  open,
+  onToggle,
   onChange,
   onRemove,
   options,
 }: {
   rule: SmartRule;
+  open: boolean;
+  onToggle: () => void;
   onChange: (value: SmartRule) => void;
   onRemove: () => void;
   options: Choices;
@@ -175,58 +213,68 @@ export function RuleRow({
   const { field, op } = rule;
   const [name, ops] = smartFields[field];
   const update = (patch: Partial<SmartRule>) => onChange({ ...rule, ...patch });
-  const isCount = field === "plays" || field === "artistPlays";
+  const valid = v.is(smartRuleSchema, rule);
+  if (!open)
+    return (
+      <button type="button" className="smart-summary" aria-expanded={false} onClick={onToggle}>
+        <span>{name}</span>
+        <strong>{valid ? summary(rule, options.playlists) : "Finish rule"}</strong>
+        <ChevronRight aria-hidden="true" />
+      </button>
+    );
   return (
     <div className="smart-rule">
       <div className="smart-heading">
         <strong>{name}</strong>
+        <Select
+          className="smart-condition"
+          aria-label={name + " condition"}
+          value={op}
+          options={ops.map((item) => ({ value: item, label: condition(field, item) }))}
+          onChange={(next) => update({ op: next, to: undefined })}
+        />
+        <button
+          type="button"
+          className="btn btn-ghost smart-add"
+          disabled={!valid}
+          onClick={onToggle}
+        >
+          Done
+        </button>
         <TooltipButton
           className="btn btn-ghost btn-icon btn-sm"
           label={`Remove ${name} rule`}
           onClick={onRemove}
         >
-          <X />
+          <Trash2 />
         </TooltipButton>
       </div>
-      <div className="smart-values">
-        {field === "credits" && (
-          <Choice
-            label="Credit role"
-            values={creditRoles}
-            value={rule.role ?? "producers"}
-            onChange={(role) => update({ role })}
-          />
-        )}
-        <Choice
-          label={name + " condition"}
-          value={op}
-          values={ops}
-          onChange={(next) => update({ op: next, to: undefined })}
+      {hints[field] && <small>{hints[field]}</small>}
+      {field === "credits" && (
+        <Select
+          aria-label="Credit role"
+          options={creditRoles.map((role) => ({ value: role, label: creditLabel(role) }))}
+          value={rule.role ?? "producers"}
+          onChange={(role) => update({ role, value: "" })}
         />
-        <RuleValue rule={rule} options={options} update={update} />
-        {isCount && (
-          <Select
-            aria-label={name + " period"}
-            value={rule.days ?? 0}
-            options={[0, 7, 30, 90, 365].map((days) => ({
-              value: days,
-              label: days ? `Last ${days} days` : "All time",
-            }))}
-            onChange={(days) => update({ days: days || undefined })}
-          />
-        )}
-      </div>
+      )}
+      <RuleValue rule={rule} options={options} update={update} />
+      {(field === "plays" || field === "artistPlays") && (
+        <Select
+          aria-label={name + " period"}
+          value={rule.days ?? 0}
+          options={[0, 7, 30, 90, 365].map((days) => ({
+            value: days,
+            label: days ? `Last ${days} days` : "All time",
+          }))}
+          onChange={(days) => update({ days: days || undefined })}
+        />
+      )}
+      {!valid && <small role="status">{invalidMessage(rule)}</small>}
     </div>
   );
 }
 
-function hint(field: SmartField, name: string) {
-  if (["genre", "format", "version", "releaseType"].includes(field)) return "Separate with commas";
-  if (field === "year") return "Year";
-  if (field === "country") return "GB";
-  if (field === "playHour") return "0–23";
-  return name;
-}
 function RuleValue({
   rule,
   options,
@@ -234,11 +282,10 @@ function RuleValue({
 }: {
   rule: SmartRule;
   options: Choices;
-  update: (values: Partial<SmartRule>) => void;
+  update: (patch: Partial<SmartRule>) => void;
 }) {
   const { field, op, value } = rule;
   const [name, , detail] = smartFields[field];
-  const numeric = numericField(field);
   if (op === "never") return null;
   if (field === "playlist")
     return (
@@ -259,37 +306,7 @@ function RuleValue({
         onChange={(next) => update({ value: next })}
       />
     );
-  const unit = detail === "year" ? "" : detail;
-  return (
-    <>
-      <input
-        className="input"
-        type={numeric ? "number" : "text"}
-        maxLength={180}
-        aria-label={name}
-        value={value}
-        placeholder={hint(field, name)}
-        onChange={(event) => update({ value: event.target.value })}
-      />
-      {op === "between" && (
-        <>
-          to
-          <input
-            type="number"
-            className="input"
-            aria-label={name + " upper bound"}
-            value={rule.to ?? ""}
-            placeholder="To"
-            onChange={(event) => update({ to: event.target.value })}
-          />
-        </>
-      )}
-      {unit && (
-        <span>
-          {unit}
-          {op === "over" && unit === "days" ? " ago" : ""}
-        </span>
-      )}
-    </>
-  );
+  if (isTextField(field))
+    return <LibraryValues key={rule.role} field={field} rule={rule} update={update} />;
+  return <NumericValues rule={rule} update={update} />;
 }
