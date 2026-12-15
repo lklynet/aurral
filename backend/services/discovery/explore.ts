@@ -3,6 +3,7 @@ import { shuffle } from "../../../lib/shuffle.ts";
 import { genreKey } from "../../../lib/genreKey.ts";
 import { buildImageProxyUrl } from "../imageProxyService.ts";
 import { buildLibraryArtworkUrl } from "../libraryArtwork.ts";
+import { queueTrackLookup } from "../queueTracks.ts";
 import { selectBestArtistImage } from "../imageRanking.ts";
 import type { PlaylistEdition, PlaylistGenre } from "../providers/metadataMappers.ts";
 import { getCachedArtistsByMbid } from "../providers/metadataProvider.ts";
@@ -55,14 +56,13 @@ function varied(entries: PlaylistEdition[]) {
 
 type Selection = NonNullable<Awaited<ReturnType<typeof catalogSelection>>>;
 type Topic = { id: string; name: string; image: string | null };
-type Song = { artist: string; title: string; image: string; topic: Topic; editionId?: string };
 type Channel = {
   name: string;
   genres: Topic[];
   genre?: string;
   decade?: number;
   sample?: PlaylistEdition;
-  songs?: Song[];
+  songs?: ReturnType<typeof songPicks>;
 };
 
 function yearDecade(entry: PlaylistEdition) {
@@ -136,25 +136,33 @@ function exploreCatalog(selection: Selection, section?: string) {
 type Catalog = ReturnType<typeof exploreCatalog>;
 
 function songPicks({ taste, ranked, topic, forGenre }: Catalog) {
-  const songs: Song[] = [];
+  if (!taste) return [];
+  const picks = [];
   const seen = new Set<string>();
-  if (!taste) return songs;
   for (const genre of ranked) {
     const song = taste.inspiration.get(genreKey(genre.name));
     if (!song || seen.has(song.artist)) continue;
     seen.add(song.artist);
-    songs.push({
-      title: song.title,
-      artist: song.artist,
-      image: buildLibraryArtworkUrl("album", song.albumId, undefined),
-      topic: topic(genre),
-      editionId: song.decade
-        ? forGenre(genre.key).find((p) => p.decade === song.decade)?.id
-        : undefined,
-    });
-    if (songs.length === 6) break;
+    picks.push({ genre, song });
+    if (picks.length === 6) break;
   }
-  return songs;
+  const lookup = queueTrackLookup(picks.map(({ song }) => song.trackId));
+  return picks.flatMap(({ song, genre }) => {
+    const track = lookup(song.trackId, song.albumId);
+    if (!track) return [];
+    return [
+      {
+        track,
+        title: track.title,
+        artist: track.artist,
+        image: track.artworkUrl ?? buildLibraryArtworkUrl("album", track.libraryAlbumId, undefined),
+        topic: topic(genre),
+        editionId: song.decade
+          ? forGenre(genre.key).find((p) => p.decade === song.decade)?.id
+          : undefined,
+      },
+    ];
+  });
 }
 
 function exploreHome(catalog: Catalog, userId: number): Channel {

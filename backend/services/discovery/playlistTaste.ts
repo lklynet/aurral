@@ -30,6 +30,7 @@ const recent = db.prepare<
     genre: string | null;
     date: string | null;
     played_at: number;
+    trackId: number | null;
     albumId: number | null;
   }
 >(`
@@ -39,7 +40,7 @@ const recent = db.prepare<
     ORDER BY played_at DESC LIMIT 500
   )
   SELECT plays.artist, coalesce(plays.artist_mbid, track.artist_mbid, artist.mbid) AS mbid,
-    plays.title, plays.played_at, album.id AS albumId, album.release_date AS date,
+    plays.title, plays.played_at, track.id AS trackId, album.id AS albumId, album.release_date AS date,
     coalesce(songGenre.name, albumGenre.name, artistGenre.name) AS genre
   FROM plays
   LEFT JOIN library_tracks AS track ON track.id = coalesce(
@@ -147,16 +148,16 @@ export function recentListening(
   const seeds = new Map<string, string>();
   const inspiration = new Map<
     string,
-    { artist: string; title: string; albumId: number; decade: number | null }
+    { artist: string; trackId: number; albumId: number; decade: number | null }
   >();
   const currentYear = new Date(now).getUTCFullYear();
   function remember(key: string, play: ReturnType<typeof recent.all>[number]) {
     const year = Number(play.date?.slice(0, 4));
     const decade = year >= 1900 && year <= currentYear ? Math.floor(year / 10) * 10 : null;
-    if (play.albumId && play.title && !inspiration.has(key))
+    if (play.trackId && play.albumId && !inspiration.has(key))
       inspiration.set(key, {
         artist: play.artist,
-        title: play.title,
+        trackId: play.trackId,
         albumId: play.albumId,
         decade,
       });
