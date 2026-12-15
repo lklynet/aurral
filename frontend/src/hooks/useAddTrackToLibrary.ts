@@ -33,8 +33,8 @@ export function useSubmittingTrack() {
 }
 
 export function useAddTrackToLibrary() {
-  const { showError, showSuccess, removeToast } = useToast();
-  const playWhenReady = useContext(DownloadPlaybackContext);
+  const { showError, showSuccess } = useToast();
+  const offerPlayback = useContext(DownloadPlaybackContext);
   const { mutateAsync: downloadTrack } = useMutation({
     mutationKey: pending.mutationKey,
     mutationFn: downloadTrackToLibrary,
@@ -54,18 +54,8 @@ export function useAddTrackToLibrary() {
       const result = await downloadTrack(payload);
       if (!result.queued) refreshTrackAvailability();
       const message = formatTrackDownloadMessage(payload.trackName, result);
-      if (playWhenReady && (result.queued || result.alreadyOwned || "reused" in result)) {
-        const id = showSuccess({
-          message,
-          duration: 8000,
-          action: {
-            label: result.queued ? "Play when ready" : "Play",
-            onClick: () => {
-              removeToast(id);
-              playWhenReady(payload);
-            },
-          },
-        });
+      if (offerPlayback && (result.queued || result.alreadyOwned || "reused" in result)) {
+        offerPlayback(payload, message, result.queued);
       } else showSuccess(message);
       return result;
     } catch (err) {

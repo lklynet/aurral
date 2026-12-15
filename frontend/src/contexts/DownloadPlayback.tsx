@@ -1,13 +1,15 @@
 import { createContext, useCallback, useEffect, useState, type ReactNode } from "react";
 import { useActiveDownloads } from "../hooks/useActiveDownloads";
 import { useTrackOwnership, type DownloadTrack } from "../hooks/useTrackOwnership";
-import { normalizeStreamQueueTrack } from "../utils/audioQueue";
+import { isPlayingFullTrack, normalizeStreamQueueTrack } from "../utils/audioQueue";
 import { useAudioConnect, useAudioQueue } from "./audioQueueContext";
 import { useAuth } from "./AuthContext";
 import { useLounge } from "./LoungeContext";
 import { useToast } from "./ToastContext";
 
-export const DownloadPlaybackContext = createContext<((track: DownloadTrack) => void) | null>(null);
+type OfferPlayback = (track: DownloadTrack, message: string, queued: boolean) => void;
+
+export const DownloadPlaybackContext = createContext<OfferPlayback | null>(null);
 
 type Request = { track: DownloadTrack; id: string; userId?: number };
 
@@ -63,7 +65,9 @@ export function DownloadPlaybackProvider({ children }: { children: ReactNode }) 
   const { user, hasPermission } = useAuth();
   const { lounge } = useLounge();
   const { isControllingRemote } = useAudioConnect();
-  const { showInfo, removeToast } = useToast();
+  const { currentTrack, isPlaying } = useAudioQueue();
+  const { showInfo, showSuccess, removeToast } = useToast();
+  const [offers, setOffers] = useState<Request[]>([]);
   const [request, setRequest] = useState<Request | null>(null);
   const userId = user?.id;
   const available = hasPermission("addAlbum") && !lounge && !isControllingRemote;
@@ -81,12 +85,43 @@ export function DownloadPlaybackProvider({ children }: { children: ReactNode }) 
     [removeToast, showInfo, userId],
   );
 
+  const offerPlayback = useCallback<OfferPlayback>(
+    (track, message, queued) => {
+      const id = showSuccess({
+        message,
+        duration: 8000,
+        action: {
+          label: queued ? "Play when ready" : "Play",
+          onClick: () => {
+            removeToast(id);
+            play(track);
+          },
+        },
+        onClose: () => setOffers((current) => current.filter((offer) => offer.id !== id)),
+      });
+      setOffers((current) => [...current, { id, userId, track }]);
+    },
+    [play, removeToast, showSuccess, userId],
+  );
+
+  useEffect(() => {
+    for (const offer of offers) {
+      if (
+        !available ||
+        offer.userId !== userId ||
+        isPlayingFullTrack(offer.track, { currentTrack, isPlaying })
+      ) {
+        removeToast(offer.id);
+      }
+    }
+  }, [available, currentTrack, isPlaying, offers, removeToast, userId]);
+
   useEffect(() => {
     if (request) return () => removeToast(request.id);
   }, [request, removeToast]);
 
   return (
-    <DownloadPlaybackContext.Provider value={available ? play : null}>
+    <DownloadPlaybackContext.Provider value={available ? offerPlayback : null}>
       {children}
       {request && (
         <PlayWhenReady
