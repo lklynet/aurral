@@ -30,7 +30,7 @@
   <img src="web/screenshots/discover.webp" width="900" alt="Aurral Discover page" />
 </p>
 
-- **Discover** artists you'll like, with a real reason for every pick. Bootstrap straight from your Spotify history.
+- **Discover** artists based on what you play and favorite. Bring your Spotify or YouTube Music history to get started.
 - **Flows** turn your taste into scheduled playlists that grab their own tracks and rotate on autopilot. Daily mixes build from what you play.
 - **Import** playlists from Spotify, YouTube Music, Last.fm, ListenBrainz, and M3U files.
 - **Library** managed for you, with real audio verification, automatic tagging, and read-only folder support for music you don't want touched.
