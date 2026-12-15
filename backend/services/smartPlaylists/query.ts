@@ -1,9 +1,14 @@
 import {
   smartGroups,
+  smartValueLabel,
+  type SmartTextField,
+  type SmartRule,
   creditRoles,
   type SmartField,
   type SmartRecipe,
 } from "../../../lib/smartPlaylist.ts";
+import { searchKey } from "../../../lib/searchText.ts";
+import { getLibraryGenreStats } from "../libraryQuery/genres.ts";
 import { db } from "../../config/db-sqlite.ts";
 import { audioAnalysisEnabled } from "../../config/constants.ts";
 import type { AudioProfilesRow, LibraryTracksRow } from "../../db/rows.ts";
@@ -11,7 +16,7 @@ import { getMetadataBaseUrl } from "../providers/metadataProvider.ts";
 import { queueTrackLookup } from "../queueTracks.ts";
 import { profileBytes, readFeatures } from "../audioProfiles/profile.ts";
 import { distance, profileNormalizer } from "../soundGroups/profile.ts";
-import { columns, owned, performer, ruleSql, type Bindings } from "./rules.ts";
+import { columns, fieldSql, owned, performer, ruleSql, type Bindings } from "./rules.ts";
 
 type Selection = Pick<LibraryTracksRow, "id"> & { album: number };
 const sources = `FROM library_media_files f JOIN library_tracks t ON t.id=f.track_id
@@ -118,6 +123,68 @@ export function seedTracks(search: string, ids: number[]) {
   return hydrate(
     db.prepare<[string], Selection>(sql).all(ids.length ? JSON.stringify(ids) : search),
   );
+}
+
+const pageSize = 40;
+db.function("smart_value_key", { deterministic: true }, (field: unknown, value: unknown) => {
+  if (typeof value !== "string") return "";
+  const label = field === "country" || field === "language" ? smartValueLabel(field, value) : value;
+  return searchKey(label);
+});
+
+export function smartValues({
+  field,
+  role,
+  q = "",
+  offset = 0,
+}: {
+  field: SmartTextField;
+  role?: SmartRule["role"];
+  q?: string;
+  offset?: number;
+}) {
+  const key = searchKey(q);
+  if (field === "genre") {
+    const genres = getLibraryGenreStats({ sourceFilter: "local", availableOnly: true })
+      .map(({ name }) => name)
+      .filter((name) => searchKey(name).includes(key));
+    return {
+      values: genres.slice(offset, offset + pageSize),
+      more: genres.length > offset + pageSize,
+    };
+  }
+
+  const expr = fieldSql(field, role);
+  const packed = [
+    "releaseType",
+    "version",
+    "label",
+    "country",
+    "similar",
+    "credits",
+    "medium",
+    "catalog",
+  ].includes(field);
+  const split = packed
+    ? `SELECT part.value AS value FROM raw, json_each('['||replace(json_quote(raw.val),'|','","')||']') part`
+    : "SELECT val AS value FROM raw";
+  const sql = `WITH raw AS (
+    SELECT DISTINCT CAST(${expr} AS TEXT) AS val ${sources} ${joinFor(expr)} WHERE ${owned}
+  ), choices AS (${split})
+  SELECT DISTINCT value COLLATE NOCASE AS value FROM choices
+  WHERE length(trim(value)) BETWEEN 1 AND 180
+    AND (@q='' OR instr(lower(value),lower(@q)) OR (@key<>'' AND instr(smart_value_key(@field,value),@key)))
+  ORDER BY value COLLATE NOCASE LIMIT @limit OFFSET @offset`;
+  const rows = db.prepare<Bindings, { value: string }>(sql).all({
+    base: getMetadataBaseUrl(),
+    now: Date.now(),
+    field,
+    q,
+    key,
+    offset,
+    limit: pageSize + 1,
+  });
+  return { values: rows.slice(0, pageSize).map((row) => row.value), more: rows.length > pageSize };
 }
 
 function prepareAvailability() {

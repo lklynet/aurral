@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
 import * as v from "valibot";
 import {
@@ -17,14 +17,15 @@ import { useAudioQueue } from "../../../contexts/audioQueueContext";
 import { useToast } from "../../../contexts/ToastContext";
 import { useDebouncedValue } from "../../../hooks/useDebouncedValue";
 import { useStaticPlaylists } from "../../../hooks/useStaticPlaylists";
-import { usePlaylistArtwork } from "../../../hooks/usePlaylistArtwork";
+import { useMediaQuery } from "../../../hooks/useMediaQuery";
+import { Select } from "../../../components/Select";
 import { TrackList } from "../../../components/TrackList";
 import { useSongMenu, useSongSelectionMenu } from "../../../components/TrackActions";
 import { PlaylistArtworkThumb } from "../../../components/PlaylistArtworkThumb";
 import TooltipButton from "../../../components/TooltipButton";
 import StatePanel from "../../../components/StatePanel";
 import { DotLoader } from "../../../components/DotLoader";
-import { Plus, X, Search, Play, Pause } from "../../../components/icons";
+import { Plus, X, Search, Play, Pause, ChevronRight } from "../../../components/icons";
 import { SettingsPane, SettingsShell } from "../../Settings/SettingsLayout";
 import { formatAlbumDuration, formatDuration } from "../../library/libraryShared";
 import { Choice, RulePicker, RuleRow } from "./RulePicker.tsx";
@@ -46,13 +47,21 @@ const initial: SmartRecipe = {
   limit: 25,
 };
 
-function Preview({ tracks, name }: { tracks: Song[]; name: string }) {
+function previewLength(tracks: Song[], mobile: boolean) {
+  const count = formatTrackTotal(tracks.length);
+  if (mobile) return count;
+  const duration = formatAlbumDuration(tracks.reduce((total, t) => total + (t.durationMs ?? 0), 0));
+  return [count, duration].filter(Boolean).join(" · ");
+}
+
+function Preview({ tracks, name, status }: { tracks: Song[]; name: string; status: string }) {
+  const mobile = useMediaQuery("(max-width: 767px)");
+  const [expanded, setExpanded] = useState(false);
   const [all, setAll] = useState(false);
   const { playTrack, togglePlayPause, matchesSource, currentTrack, isPlaying } = useAudioQueue();
   const menu = useSongMenu();
   const selection = useSongSelectionMenu();
-  if (!tracks.length)
-    return <StatePanel title="No matching tracks" message="Try a wider range or remove a rule." />;
+
   const picks = tracks.map((t) => ({
     key: t.id,
     song: { ...t, artistName: t.artist, trackName: t.title, albumName: t.album },
@@ -61,16 +70,25 @@ function Preview({ tracks, name }: { tracks: Song[]; name: string }) {
   const queue = picks.map((p) => p.queueTrack);
   const source = { type: "smart-preview", id: tracks.map((t) => t.id).join(","), label: name };
   const active = matchesSource(source);
-  const duration = formatAlbumDuration(tracks.reduce((total, t) => total + (t.durationMs ?? 0), 0));
+
   const first = queue[0];
   const playing = active && isPlaying;
   return (
     <>
       <div className="smart-heading">
-        <div>
+        {mobile ? (
+          <button
+            type="button"
+            className="btn btn-ghost smart-preview-toggle"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            Preview <ChevronRight />
+          </button>
+        ) : (
           <h3>Preview</h3>
-          <small>{[formatTrackTotal(tracks.length), duration].filter(Boolean).join(" · ")}</small>
-        </div>
+        )}
+        <small role="status">{status || previewLength(tracks, mobile)}</small>
         <TooltipButton
           className="btn btn-primary btn-round-lg"
           label={playing ? "Pause preview" : "Play preview"}
@@ -81,31 +99,36 @@ function Preview({ tracks, name }: { tracks: Song[]; name: string }) {
           {playing ? <Pause /> : <Play />}
         </TooltipButton>
       </div>
-      <TrackList
-        variant="compact"
-        label="Matching tracks"
-        selectionMenu={selection(picks, source)}
-        rows={picks.slice(0, all ? undefined : 5).map(({ key, song, queueTrack }, index) => {
-          const current = active && currentTrack?.id === queueTrack.id;
-          return {
-            key,
-            number: index + 1,
-            title: song.title,
-            subtitle: song.artist,
-            cover: { src: resolveAuthenticatedApiAssetUrl(song.artworkUrl), label: song.album },
-            time: formatDuration(song.durationMs),
-            active: current,
-            playing: current && isPlaying,
-            onPlay: () => (current ? togglePlayPause() : playTrack(queueTrack, { source, queue })),
-            libraryTrackId: song.libraryTrackId,
-            ...menu(song, queueTrack, source),
-          };
-        })}
-      />
-      {tracks.length > 5 && (
-        <button type="button" className="btn btn-ghost" onClick={() => setAll(!all)}>
-          {all ? "Show less" : `Show all ${tracks.length}`}
-        </button>
+      {(!mobile || expanded) && (
+        <>
+          <TrackList
+            variant="compact"
+            label="Matching tracks"
+            selectionMenu={selection(picks, source)}
+            rows={picks.slice(0, all ? undefined : 5).map(({ key, song, queueTrack }, index) => {
+              const current = active && currentTrack?.id === queueTrack.id;
+              return {
+                key,
+                number: index + 1,
+                title: song.title,
+                subtitle: song.artist,
+                cover: { src: resolveAuthenticatedApiAssetUrl(song.artworkUrl), label: song.album },
+                time: formatDuration(song.durationMs),
+                active: current,
+                playing: current && isPlaying,
+                onPlay: () =>
+                  current ? togglePlayPause() : playTrack(queueTrack, { source, queue }),
+                libraryTrackId: song.libraryTrackId,
+                ...menu(song, queueTrack, source),
+              };
+            })}
+          />
+          {tracks.length > 5 && (
+            <button type="button" className="btn btn-ghost" onClick={() => setAll(!all)}>
+              {all ? "Show less" : `Show all ${tracks.length}`}
+            </button>
+          )}
+        </>
       )}
     </>
   );
@@ -165,11 +188,20 @@ function SongLabel({ song }: { song: Song }) {
 
 function PreviewResult({ state, name }: { state: ReturnType<typeof usePreview>; name: string }) {
   const { valid, preview, ready } = state;
-  if (!valid) return null;
+
   if (preview.isError)
     return <StatePanel role="alert" title="Couldn’t preview tracks" onRetry={preview.refetch} />;
-  if (!ready || !preview.data) return <DotLoader label="Finding tracks" />;
-  return <Preview tracks={preview.data.tracks} name={name} />;
+  if (!valid && !preview.data) return <StatePanel title="Finish the rule to preview tracks" />;
+  if (!preview.data) return <DotLoader label="Finding tracks" />;
+  const pending = valid ? "Updating…" : "Last preview";
+  if (!preview.data.tracks.length)
+    return (
+      <StatePanel
+        title="No matching tracks"
+        message={ready ? "Try a wider range or remove a rule." : pending}
+      />
+    );
+  return <Preview tracks={preview.data.tracks} name={name} status={ready ? "" : pending} />;
 }
 
 function Editor({ options, onClose, onSaved, playlist }: { options: Options } & Props) {
@@ -180,7 +212,7 @@ function Editor({ options, onClose, onSaved, playlist }: { options: Options } & 
 
   const patch = (values: Partial<SmartRecipe>) => setRecipe({ ...recipe, ...values });
   const state = usePreview(recipe);
-  const { valid, ready, preview } = state;
+  const { ready } = state;
   const save = useMutation({
     mutationFn: () =>
       parseResponse(client.$post({ json: { id: playlist?.id, name: name.trim(), recipe } })),
@@ -206,7 +238,7 @@ function Editor({ options, onClose, onSaved, playlist }: { options: Options } & 
       closeDisabled={save.isPending}
     >
       <SettingsPane
-        crumbs={[{ label: "Playlists" }]}
+        crumbs={[]}
         title={title}
         backLabel="Back to playlists"
         onBack={close}
@@ -226,16 +258,23 @@ function Editor({ options, onClose, onSaved, playlist }: { options: Options } & 
       >
         <div className="smart-editor">
           <div className="smart-controls">
-            <EditorName
-              name={name}
-              setName={setName}
-              playlist={playlist}
-              artwork={preview.data?.tracks[0]?.artworkUrl}
-              error={save.error}
-            />
-            <Rules recipe={recipe} patch={patch} options={options} valid={valid} />
-            <Seeds recipe={recipe} patch={patch} options={options} />
-            <Limits recipe={recipe} patch={patch} />
+            <div className="smart-name">
+              <input
+                aria-label="Playlist name"
+                placeholder="Playlist name"
+                value={name}
+                maxLength={200}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </div>
+            {save.error && (
+              <StatePanel
+                role="alert"
+                title={getApiErrorMessage(save.error, "Couldn’t save playlist")}
+              />
+            )}
+            <Rules recipe={recipe} patch={patch} options={options} />
+            <Limits recipe={recipe} patch={patch} options={options} />
           </div>
           <div className="smart-preview">
             <PreviewResult state={state} name={name || title} />
@@ -283,98 +322,67 @@ function usePreview(recipe: SmartRecipe) {
     queryFn: ({ signal }) =>
       parseResponse(client.preview.$post({ json: draft }, { init: { signal } })),
     enabled: valid && draft === recipe,
+    placeholderData: keepPreviousData,
     gcTime: 0,
     retry: false,
   });
-  return { valid, preview, ready: valid && draft === recipe && preview.isSuccess };
+  return {
+    valid,
+    preview,
+    ready: valid && draft === recipe && preview.isSuccess && !preview.isPlaceholderData,
+  };
 }
 type Controls = { recipe: SmartRecipe; patch: (values: Partial<SmartRecipe>) => void };
-function EditorName({
-  name,
-  setName,
-  playlist,
-  artwork,
-  error,
-}: {
-  name: string;
-  setName: (value: string) => void;
-  playlist: Props["playlist"];
-  artwork?: string | null;
-  error: Error | null;
-}) {
-  const { artworkUrlFor } = usePlaylistArtwork();
+function Rules({ recipe, patch, options }: Controls & { options: Options }) {
+  const [active, setActive] = useState<number | "picker" | null>(options.recipe ? null : "picker");
   return (
     <>
-      <div className="smart-name">
-        <PlaylistArtworkThumb
-          sizes="56px"
-          name={name || "Smart playlist"}
-          artworkUrl={
-            playlist ? artworkUrlFor(playlist.id) : resolveAuthenticatedApiAssetUrl(artwork)
-          }
+      {recipe.rules.length > 1 && (
+        <Select
+          className="smart-condition smart-match"
+          aria-label="Match rules"
+          value={recipe.match}
+          options={[
+            { value: "all", label: "Match all rules" },
+            { value: "any", label: "Match any rule" },
+          ]}
+          onChange={(match) => patch({ match })}
         />
-        <div>
-          <input
-            aria-label="Playlist name"
-            placeholder="Playlist name"
-            value={name}
-            maxLength={200}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <small>Updates with your Library</small>
-        </div>
-      </div>
-      {error && (
-        <StatePanel role="alert" title={getApiErrorMessage(error, "Couldn’t save playlist")} />
       )}
-    </>
-  );
-}
-function Rules({ recipe, patch, options, valid }: Controls & { options: Options; valid: boolean }) {
-  const [openRules, setOpen] = useState(false);
-  return (
-    <>
-      <div className="smart-heading">
-        <h3>Rules</h3>
-        <label>
-          Match{" "}
-          <Choice
-            label="Match rules"
-            values={["all", "any"] as const}
-            value={recipe.match}
-            onChange={(match) => patch({ match })}
-          />
-        </label>
-      </div>
-      <div className="smart-group">
-        {recipe.rules.map((rule, i) => (
-          <RuleRow
-            key={i}
-            rule={rule}
-            options={options}
-            onRemove={() => patch({ rules: recipe.rules.filter((_, j) => j !== i) })}
-            onChange={(value) => patch({ rules: recipe.rules.with(i, value) })}
-          />
-        ))}
-        {!openRules && recipe.rules.length < 32 && (
-          <button className="btn btn-ghost smart-add" type="button" onClick={() => setOpen(true)}>
+      {recipe.rules.map((rule, i) => (
+        <RuleRow
+          key={i}
+          rule={rule}
+          options={options}
+          open={active === i}
+          onToggle={() => setActive(active === i ? null : i)}
+          onRemove={() => {
+            setActive(null);
+            patch({ rules: recipe.rules.filter((_, j) => j !== i) });
+          }}
+          onChange={(value) => patch({ rules: recipe.rules.with(i, value) })}
+        />
+      ))}
+      {active === "picker" ? (
+        <RulePicker
+          options={options}
+          onClose={() => setActive(null)}
+          onPick={(rule) => {
+            setActive(recipe.rules.length);
+            patch({ rules: [...recipe.rules, rule] });
+          }}
+        />
+      ) : (
+        recipe.rules.length < 32 && (
+          <button
+            className="btn btn-ghost smart-add"
+            type="button"
+            onClick={() => setActive("picker")}
+          >
             <Plus />
             Add rule
           </button>
-        )}
-      </div>
-      {openRules && (
-        <RulePicker
-          options={options}
-          onClose={() => setOpen(false)}
-          onPick={(rule) => {
-            patch({ rules: [...recipe.rules, rule] });
-            setOpen(false);
-          }}
-        />
-      )}
-      {!valid && (
-        <small role="status">Finish each rule and check the ranges. Choose 1 to 500 tracks.</small>
+        )
       )}
     </>
   );
@@ -437,46 +445,74 @@ function Seeds({ recipe, patch, options }: Controls & { options: Options }) {
     </>
   );
 }
-function Limits({ recipe, patch }: Controls) {
+function Limits({ recipe, patch, options }: Controls & { options: Options }) {
+  const [open, setOpen] = useState(false);
+  const valid = [recipe.limit, recipe.perArtist ?? 1].every(
+    (n) => Number.isInteger(n) && n >= 1 && n <= 500,
+  );
   return (
-    <div className="smart-limits">
-      {!recipe.seeds.length && (
-        <div className="smart-heading">
-          Sort by
-          <Choice
-            label="Sort by"
-            value={recipe.sort}
-            values={smartSorts}
-            onChange={(sort) => patch({ sort })}
+    <>
+      <button
+        type="button"
+        className="smart-summary smart-order"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <span>Order &amp; limits</span>
+        <strong>
+          {valid
+            ? [
+                recipe.seeds.length ? "Closest sound" : recipe.sort,
+                formatTrackTotal(recipe.limit),
+                recipe.perArtist && recipe.perArtist + " per artist",
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : "Check limits"}
+        </strong>
+        <ChevronRight aria-hidden="true" />
+      </button>
+      <div className="smart-limits" hidden={!open}>
+        {!recipe.seeds.length && (
+          <div className="smart-heading">
+            Sort by
+            <Choice
+              label="Sort by"
+              value={recipe.sort}
+              values={smartSorts}
+              onChange={(sort) => patch({ sort })}
+            />
+          </div>
+        )}
+        <label className="smart-heading">
+          {recipe.seeds.length ? "Keep the closest" : "Track limit"}
+          <input
+            className="input"
+            type="number"
+            aria-label="Track limit"
+            min={1}
+            max={500}
+            value={recipe.limit || ""}
+            onChange={(e) => patch({ limit: Number(e.target.value) })}
           />
-        </div>
-      )}
-      <label className="smart-heading">
-        {recipe.seeds.length ? "Keep the closest" : "Track limit"}
-        <input
-          className="input"
-          type="number"
-          aria-label="Track limit"
-          min={1}
-          max={500}
-          value={recipe.limit || ""}
-          onChange={(e) => patch({ limit: Number(e.target.value) })}
-        />
-      </label>
-      <label className="smart-heading">
-        Per artist
-        <input
-          className="input"
-          type="number"
-          min={1}
-          max={500}
-          placeholder="No limit"
-          value={recipe.perArtist ?? ""}
-          onChange={(e) =>
-            patch({ perArtist: e.target.value ? Number(e.target.value) : undefined })
-          }
-        />
-      </label>
-    </div>
+        </label>
+        <label className="smart-heading">
+          Per artist
+          <input
+            className="input"
+            type="number"
+            min={1}
+            max={500}
+            placeholder="No limit"
+            value={recipe.perArtist ?? ""}
+            onChange={(e) =>
+              patch({ perArtist: e.target.value ? Number(e.target.value) : undefined })
+            }
+          />
+        </label>
+        {!valid && <small role="status">Choose a whole number from 1 to 500.</small>}
+        <Seeds recipe={recipe} patch={patch} options={options} />
+      </div>
+    </>
   );
 }

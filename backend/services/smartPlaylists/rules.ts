@@ -1,5 +1,6 @@
 import {
   numericField,
+  ruleValues,
   smartFields,
   type SmartField,
   type SmartRule,
@@ -100,7 +101,10 @@ const comparisons: Partial<Record<SmartRule["op"], string>> = {
 const negative = ["is not", "excludes", "not similar to"];
 export type Bindings = Record<string, string | number>;
 
-function fieldSql(field: keyof typeof columns | "credits", role = "producers") {
+export function fieldSql(
+  field: keyof typeof columns | "credits",
+  role: SmartRule["role"] = "producers",
+) {
   return field === "credits" ? tags(role) : columns[field];
 }
 
@@ -165,12 +169,7 @@ function textSql(
   { field, op, value }: SmartRule,
   bind: (key: string, input: string) => string,
 ) {
-  const choices = ["genre", "format", "releaseType", "version"].includes(field)
-    ? value
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : [value];
+  const choices = ruleValues(field, value);
   const tests = choices.map((item, i) => {
     const input = bind("t" + i, item);
     const target = field === "genre" ? genreKeySql(input) : input;

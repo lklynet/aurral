@@ -15,7 +15,7 @@ const [
   store,
   { dbOps, userOps },
   { flowPlaylistConfig: config, invalidateFlowPlaylistConfigCache },
-  { smartTracks, smartOptions },
+  { smartTracks, smartOptions, smartValues },
   { getMetadataBaseUrl },
   { api },
   { syncStaticPlaylistImportHere },
@@ -141,6 +141,8 @@ test("rules intersect indexed tags, local catalog data, measured audio and this 
       staleUntil: Date.now() + 20000,
     });
   const { hidden } = smartOptions(user.id);
+  assert.deepEqual(smartValues({ field: "similar" }).values, ["Muse"]);
+  assert.deepEqual(smartValues({ field: "label" }).values, ["XL"]);
   assert(!hidden.includes("mood"));
   assert(hidden.includes("key"));
   assert.deepEqual(
@@ -166,6 +168,55 @@ test("rules intersect indexed tags, local catalog data, measured audio and this 
       { field: "rate", op: "at least", value: "48" },
     ).sort(),
     ["Everything", "Idioteque"],
+  );
+});
+
+test("rule choices search local values, split individual credits and respect playlist access", async () => {
+  const id = song("Everything");
+  song("Idioteque");
+  song("Shared", "friend", "Remote");
+  song("Unavailable", "readonly", "Offline");
+  db.prepare(
+    "UPDATE library_media_files SET available=0 WHERE path='/music/Unavailable.flac'",
+  ).run();
+  db.prepare("UPDATE library_tracks SET metadata_json=? WHERE id=?").run(
+    JSON.stringify({ tags: { producers: ["Nigel Godrich", "Radiohead"], releaseCountry: "GB" } }),
+    id,
+  );
+  const values = async (query: string) => {
+    const response = await route().request(base + "/values?" + query);
+    assert.equal(response.status, 200);
+    return (await response.json()).values;
+  };
+  assert.deepEqual(await values("field=artist"), ["Radiohead"]);
+  assert.deepEqual(await values("field=title&q=THIN"), ["Everything"]);
+  assert.deepEqual(await values("field=genre&q=rock"), ["Art rock"]);
+  assert.deepEqual(await values("field=credits&role=producers"), ["Nigel Godrich", "Radiohead"]);
+  assert.deepEqual(await values("field=credits&role=lyricists"), []);
+  assert.deepEqual(await values("field=country&q=kingdom"), ["GB"]);
+  assert.deepEqual(await values("field=artist&q=zz"), []);
+  assert.equal((await route().request(base + "/values?field=plays")).status, 400);
+  assert.equal((await route().request(base + "/values?field=credits&role=unknown")).status, 400);
+  assert.equal(
+    (await route(listener("blocked", false)).request(base + "/values?field=artist")).status,
+    403,
+  );
+});
+
+test("value pages preserve names and only split fields that support multiple selections", () => {
+  song("Bachelorette", "readonly", "Björk");
+  song("Let's Eat Grandma", "aurral", "Tyler, The Creator");
+  assert.deepEqual(smartValues({ field: "artist", q: "bjork" }).values, ["Björk"]);
+  assert.deepEqual(smartValues({ field: "artist", offset: 1 }), {
+    values: ["Tyler, The Creator"],
+    more: false,
+  });
+  assert.deepEqual(
+    list(
+      { field: "artist", op: "is", value: "Tyler, The Creator" },
+      { field: "format", op: "is", value: "mp3, flac" },
+    ),
+    ["Let's Eat Grandma"],
   );
 });
 

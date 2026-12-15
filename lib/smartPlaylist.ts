@@ -99,6 +99,38 @@ export const smartGroups = {
   "Track & edition": ["trackNumber", "discNumber", "medium", "catalog", "matched"],
 } as const satisfies Record<string, readonly SmartField[]>;
 
+export type SmartTextField =
+  | {
+      [K in SmartField]: (typeof fields)[K][1] extends typeof text ? K : never;
+    }[SmartField]
+  | "similar";
+
+export function isTextField(field: SmartField): field is SmartTextField {
+  return smartFields[field][1] === text || field === "similar";
+}
+
+export const multipleValues = (field: SmartField) =>
+  ["genre", "format", "releaseType", "version"].includes(field);
+
+export const ruleValues = (field: SmartField, value: string) =>
+  multipleValues(field)
+    ? value
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [value];
+
+const regions = new Intl.DisplayNames("en", { type: "region", fallback: "none" });
+const languages = new Intl.DisplayNames("en", { type: "language", fallback: "none" });
+
+export function smartValueLabel(field: SmartField, value: string) {
+  if (field === "country" && /^[a-z]{2}$/i.test(value))
+    return regions.of(value.toUpperCase()) ?? value;
+  if (field === "language" && /^[a-z]{2,3}$/i.test(value))
+    return languages.of(value.toLowerCase()) ?? value;
+  return field === "format" ? value.toUpperCase() : value;
+}
+
 export const smartSorts = [
   "Recently added",
   "Recently released",
@@ -149,32 +181,30 @@ function validRule(rule: SmartRule) {
   return validNumber(field, value, op === "between" ? (to ?? "") : value);
 }
 
-const maximum: Partial<Record<SmartField, number>> = {
+export const ruleMaximum: Partial<Record<SmartField, number>> = {
   playHour: 23,
   rating: 5,
   top: 20,
   albumRating: 10,
   artistRating: 10,
 };
-const minimum: Partial<Record<SmartField, number>> = { loudness: -200, top: 1 };
+export const ruleMinimum: Partial<Record<SmartField, number>> = { loudness: -200, top: 1 };
 function validNumber(field: SmartField, start: string, end: string) {
   return (
     v.is(numberText, start) &&
     v.is(numberText, end) &&
-    Number(start) >= (minimum[field] ?? 0) &&
+    Number(start) >= (ruleMinimum[field] ?? 0) &&
     Number(end) >= Number(start) &&
-    Number(end) <= (maximum[field] ?? 9999999999)
+    Number(end) <= (ruleMaximum[field] ?? 9999999999)
   );
 }
 
 export type SmartRule = v.InferOutput<typeof ruleSchema>;
+export const smartRuleSchema = v.pipe(ruleSchema, v.check(validRule, "Invalid playlist rule"));
 export const smartRecipeSchema = v.pipe(
   v.object({
     match: v.picklist(["all", "any"]),
-    rules: v.pipe(
-      v.array(v.pipe(ruleSchema, v.check(validRule, "Invalid playlist rule"))),
-      v.maxLength(32),
-    ),
+    rules: v.pipe(v.array(smartRuleSchema), v.maxLength(32)),
     seeds: v.pipe(v.array(integer(Number.MAX_SAFE_INTEGER)), v.maxLength(5)),
     sort: v.picklist(smartSorts),
     limit: integer(500),

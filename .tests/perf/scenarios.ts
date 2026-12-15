@@ -405,6 +405,13 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
+    name: "smart playlist rule values",
+    requests: () => [
+      "/api/playlists/smart-playlists/values?field=genre",
+      "/api/playlists/smart-playlists/values?field=artist&q=perf",
+    ],
+  },
+  {
     name: "smart playlist preview",
     method: "POST",
     json: {
