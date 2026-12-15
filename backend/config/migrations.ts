@@ -1616,6 +1616,41 @@ const repairMovedLibraryFiles: Migration = (db) => {
   }
 };
 
+const indexSoundGroups: Migration = (db) =>
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sound_profiles (
+      file_id INTEGER PRIMARY KEY REFERENCES shuffle_songs(file_id) ON DELETE CASCADE,
+      features BLOB NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sound_groups (
+      id TEXT PRIMARY KEY NOT NULL,
+      title TEXT,
+      members TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sound_index (
+      id INTEGER PRIMARY KEY CHECK(id=1),
+      changes INTEGER NOT NULL,
+      indexed INTEGER NOT NULL
+    );
+    INSERT OR IGNORE INTO sound_index SELECT 1, count(*), 0 FROM shuffle_songs WHERE bpm>0;
+    CREATE TRIGGER IF NOT EXISTS sound_analyzed AFTER UPDATE OF bpm ON shuffle_songs WHEN NEW.bpm>0
+    BEGIN
+      UPDATE sound_index SET changes=changes+1
+      WHERE changes>0 OR indexed<10000 OR NOT EXISTS (
+        SELECT 1 FROM shuffle_songs INDEXED BY shuffle_sample
+        WHERE bpm>0 AND sample<NEW.sample LIMIT 1 OFFSET 9999
+      );
+    END;
+    CREATE TRIGGER IF NOT EXISTS sound_removed AFTER DELETE ON shuffle_songs WHEN OLD.bpm>0
+    BEGIN
+      UPDATE sound_index SET changes=changes+1
+      WHERE changes>0 OR indexed<10000 OR NOT EXISTS (
+        SELECT 1 FROM shuffle_songs INDEXED BY shuffle_sample
+        WHERE bpm>0 AND sample<OLD.sample LIMIT 1 OFFSET 9999
+      );
+    END;
+  `);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1685,6 +1720,7 @@ export const migrations: Migration[] = [
   indexSmartShuffle,
   indexQueueReferences,
   repairMovedLibraryFiles,
+  indexSoundGroups,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {
