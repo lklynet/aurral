@@ -155,6 +155,51 @@ test("large originals that are on pace for the cue stay lossless", async () => {
   assert.ok(await result);
 });
 
+function stationTracks(...ids: number[]) {
+  return ids.map((id) => ({
+    id: String(id),
+    title: "Song",
+    artist: "Artist",
+    album: "Album",
+    streamPath: "/library/stream/1/" + id,
+    streamFormat: "flac",
+    quality: null,
+    durationMs: 300000,
+    artistMbid: null,
+    albumMbid: null,
+    trackMbid: null,
+    libraryTrackId: id,
+    libraryAlbumId: 1,
+    libraryArtistId: 1,
+    artworkUrl: null,
+    artworkSource: "album" as const,
+  }));
+}
+
+test("Smart Shuffle prefers stronger openings and exits but can cross a weaker bridge", () => {
+  audio();
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  const cue = { exit: 80, enter: 20, overlap: 2 };
+  const station = {
+    remaining: 0,
+    tracks: stationTracks(1, 2, 3, 4),
+    links: [
+      { ...cue, source: 2, target: 4, score: 0.75, next: [4] },
+      { ...cue, source: 1, target: 2, score: 0.8, next: [0, 2] },
+      { ...cue, source: 2, target: 3, score: 0.76, next: [3] },
+      { ...cue, source: 3, target: 1, score: 0.73, next: [1] },
+      { ...cue, source: 4, target: 1, score: 0.78, next: [1] },
+    ],
+  };
+  const mix = createShuffleSession(station);
+  assert.deepEqual(
+    mix.take(4).map((t) => t.libraryTrackId),
+    [1, 2, 3, 1],
+  );
+  const links = station.links.map((link) => ({ ...link, score: 0.74 }));
+  assert.equal(createShuffleSession({ ...station, links }).take(10).length, 10);
+});
+
 test("a late next track takes the next compatible match and seeking back keeps the original cue", async () => {
   const { clock, starts } = audio();
   const late = Promise.withResolvers<Response>();
@@ -166,29 +211,13 @@ test("a late next track takes the next compatible match and seeking back keeps t
   const first = { source: 1, target: 2, exit: 100, enter: 30, overlap: 2, score: 1, next: [1] };
   const mix = createShuffleSession({
     remaining: 0,
-    tracks: [1, 2].map((id) => ({
-      id: String(id),
-      title: "Song",
-      artist: "Artist",
-      album: "Album",
-      streamPath: "/library/stream/1/" + id,
-      streamFormat: "flac",
-      quality: null,
-      durationMs: 300000,
-      artistMbid: null,
-      albumMbid: null,
-      trackMbid: null,
-      libraryTrackId: id,
-      libraryAlbumId: 1,
-      libraryArtistId: 1,
-      artworkUrl: null,
-      artworkSource: "album",
-    })),
+    tracks: stationTracks(1, 2),
     links: [
       first,
       { ...first, source: 2, target: 3, exit: 80, next: [] },
       { ...first, exit: 110, enter: 90, next: [] },
-      { ...first, exit: 135 },
+      { ...first, exit: 115, score: 0.74 },
+      { ...first, exit: 135, score: 0.73 },
       { ...first, exit: 120, enter: 40 },
     ],
   });
@@ -213,6 +242,12 @@ test("a late next track takes the next compatible match and seeking back keeps t
       [0, 45],
       [75, 0],
       [77, 42],
+    ]);
+    player.seek(125);
+    assert.deepEqual(starts.mock.calls.slice(-3), [
+      [64, 125],
+      [74, 0],
+      [76, 32],
     ]);
     player.seek(90);
     assert.deepEqual(starts.mock.calls.slice(-3), [

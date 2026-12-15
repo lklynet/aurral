@@ -5,18 +5,26 @@ import { normalizeStreamQueueTrack, type QueueEntry, type QueueTrack } from "./a
 type Station = InferResponseType<(typeof libraryRadioClient)["smart-shuffle"]["$get"], 200>;
 type Link = Station["links"][number];
 
+const preferred = (link: Link) => link.score >= 0.76;
+
+function preferredLinks(links: Link[]) {
+  const stronger = links.filter(preferred);
+  return stronger.length ? stronger : links;
+}
+
 export function createShuffleSession(station: Station) {
   const tracks = new Map(station.tracks.map((t) => [t.libraryTrackId, t]));
   const visits = new Map<Link, number>();
   const recent: number[] = [];
   const passages = new Map<string, { cues: Link[]; start: number; next: string }>();
-  let link = station.links[Math.floor(Math.random() * station.links.length)];
+  const openings = preferredLinks(station.links);
+  let link = openings[Math.floor(Math.random() * openings.length)];
   let start = Math.max(0, (link?.exit ?? 0) - 55);
   const id = crypto.randomUUID();
   let serial = 0;
 
   function choose(previous: Link) {
-    const options = previous.next.flatMap((i) => station.links[i] ?? []);
+    const options = preferredLinks(previous.next.flatMap((i) => station.links[i] ?? []));
     const choices = options.map((option) => {
       const length = option.exit - previous.enter;
       const weight =
@@ -72,7 +80,7 @@ export function createShuffleSession(station: Station) {
             other.exit > current.exit &&
             other.next.includes(continuation),
         )
-        .sort((a, b) => a.exit - b.exit);
+        .sort((a, b) => Number(preferred(b)) - Number(preferred(a)) || a.exit - b.exit);
       passages.set(entryId, { cues: [current, ...later], start, next: id + "-" + serial });
       passages.delete(id + "-" + (serial - 60));
       start = current.enter;

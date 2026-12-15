@@ -55,6 +55,16 @@ export function withTrackParam(href: string, trackId: string | number) {
 
 export type RepeatMode = ConnectRepeatMode;
 
+export function shuffleMode(state: Pick<QueueState, "source" | "isShuffleEnabled" | "repeatMode">) {
+  if (state.isShuffleEnabled) return "on";
+  return state.source?.type === "smart-shuffle" && state.repeatMode === "off" ? "smart" : "off";
+}
+
+export function withoutSmartShuffle(source: QueueSource | null) {
+  if (source?.type !== "smart-shuffle") return source;
+  return source.href ? withOrigin(null, source.href) : null;
+}
+
 export function repeatsTrack(mode: RepeatMode) {
   return mode === "one" || mode === "smart";
 }
@@ -583,10 +593,13 @@ function playAt(
 }
 
 function shuffleFrom(state: QueueState, enabled: boolean): QueueState {
+  const source = withoutSmartShuffle(state.source);
   const currentQueueIndex = state.playbackOrder[state.currentIndex];
-  if (currentQueueIndex === undefined) return { ...state, isShuffleEnabled: enabled };
+  if (currentQueueIndex === undefined || (!enabled && !state.isShuffleEnabled))
+    return { ...state, source, isShuffleEnabled: enabled };
   return {
     ...state,
+    source,
     isShuffleEnabled: enabled,
     playbackOrder: buildPlaybackOrder(state.queue.length, enabled, currentQueueIndex),
     currentIndex: enabled ? 0 : currentQueueIndex,
@@ -1019,9 +1032,7 @@ const QUEUE_ACTION_HANDLERS: QueueActionHandlers = {
   SET_ERROR: (state, action) => ({ ...state, error: action.error }),
   CLEAR_ERROR: (state) => ({ ...state, error: null, missingStreak: 0 }),
   SET_SHUFFLE: (state, action) =>
-    state.queue.length === 0 || state.currentIndex < 0
-      ? { ...state, isShuffleEnabled: action.enabled }
-      : shuffleFrom(withoutUpcoming(state, isAutoplayEntry), action.enabled),
+    shuffleFrom(withoutUpcoming(state, isAutoplayEntry), action.enabled),
   TOGGLE_REPEAT: (state) => {
     const repeatMode = REPEAT_MODES[REPEAT_MODES.indexOf(state.repeatMode) + 1] ?? "off";
     const next = repeatMode === "off" ? state : withoutUpcoming(state, isAutoplayEntry);
