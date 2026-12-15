@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "vite-plus/test";
+import { packBeats } from "../../backend/services/smartShuffle/fingerprint.ts";
 import { resetDatabase, setupIsolatedBackend } from "../helpers/backendTestHarness.ts";
 
 const [
@@ -92,6 +93,85 @@ beforeEach(() => {
     )
     .get()!.id;
   dbOps.invalidateDiscoveryCache(`user:${userId}`);
+});
+
+function analyze(trackId: number, bright: boolean, bpm = 120) {
+  const beats = packBeats(
+    Array.from({ length: 64 }, (_, i) => ({
+      time: (i * 60) / bpm,
+      level: -6,
+      band: Array.from({ length: 13 }, (_, j) => (bright ? j : 12 - j) * 2 - 32),
+      tone: Array.from({ length: 12 }, (_, j) => Number(j === 4)),
+      pulse: bright ? [1, 0, 1, 0] : [1, 0, 0, 0],
+      contour: [-6, -9, -8, -9],
+    })),
+  );
+  assert.ok(beats);
+  db.prepare(
+    "UPDATE shuffle_songs SET bpm=?, beats=? WHERE file_id IN (SELECT id FROM library_media_files WHERE track_id=?)",
+  ).run(beats.bpm, beats.data, trackId);
+}
+
+test("song radio gently favors similar sound at the same tempo without requiring shuffle links", async () => {
+  const seed = addArtist("Seed", 1).tracks[0]!;
+  const [dark, bright] = addArtist("Similar", 2).tracks;
+  const radio = (first = 0.5) => {
+    const draws = [first, 0.5];
+    return buildRadio({
+      userId,
+      seed: { trackIds: [seed.identity_key] },
+      limit: 1,
+      fill: "none",
+      random: () => draws.shift() ?? 0.5,
+      similarArtists: async () => [{ mbid: null, name: "Similar", match: 1 }],
+    });
+  };
+  analyze(dark!.id, false);
+  analyze(bright!.id, true);
+  assert.deepEqual(await radio(), [dark!.id]);
+  analyze(seed.id, true);
+  assert.deepEqual(await radio(), [bright!.id]);
+  assert.deepEqual(await radio(0.99), [dark!.id]);
+});
+
+test("radio spaces out artists even when the seed artist has the closest match", async () => {
+  const [seed, match] = addArtist("Seed", 2).tracks;
+  const close = addArtist("Close", 1).tracks[0]!;
+  const far = addArtist("Far", 1).tracks[0]!;
+  for (const track of [seed!, match!, close]) analyze(track.id, true);
+  analyze(far.id, false);
+  const picks = await buildRadio({
+    userId,
+    seed: { trackIds: [String(seed!.id)] },
+    limit: 3,
+    fill: "none",
+    random: () => 0.5,
+    similarArtists: async () => ["Far", "Close"].map((name) => ({ name, mbid: null, match: 1 })),
+  });
+  assert.deepEqual(picks, [close.id, match!.id, far.id]);
+});
+
+test("autoplay follows the most recent track first and keeps unanalyzed songs playable", async () => {
+  const slow = addArtist("Slow", 1).tracks[0]!.id;
+  const fast = addArtist("Fast", 1).tracks[0]!.id;
+  const a = addArtist("A", 1).tracks[0]!.id;
+  const b = addArtist("B", 1).tracks[0]!.id;
+  const unknown = addArtist("C", 1).tracks[0]!.id;
+  for (const trackId of [slow, a]) analyze(trackId, false, 90);
+  for (const trackId of [fast, b]) analyze(trackId, true, 128);
+  const play = (ids: number[]) =>
+    buildRadio({
+      userId,
+      seed: { trackIds: ids.map(String) },
+      limit: 3,
+      fill: "none",
+      random: () => 0.5,
+      similarArtists: async () => ["A", "B", "C"].map((name) => ({ name, mbid: null, match: 1 })),
+    });
+  const fastFirst = await play([fast, slow]);
+  assert.deepEqual(new Set(fastFirst), new Set([a, b, unknown]));
+  assert.equal(fastFirst[0], b);
+  assert.equal((await play([slow, fast]))[0], a);
 });
 
 test("a track radio mixes the seed artist with similar and same-genre artists, never blocked ones", async () => {
