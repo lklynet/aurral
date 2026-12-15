@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { test, beforeAll, afterAll } from "vite-plus/test";
+import { setImmediate } from "node:timers/promises";
+import { test, beforeAll, afterAll, vi, type TestContext } from "vite-plus/test";
 import type { hc, InferResponseType } from "hono/client";
 import type libraryIndex from "../../backend/routes/library/handlers/libraryIndex.ts";
 import type { RequestUser } from "../../backend/middleware/requestUser.ts";
@@ -17,15 +18,25 @@ import {
 } from "../helpers/backendTestHarness.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
 
-const [isolatedState, { db }, { userOps }, libraryService, libraryStore, { api }] =
-  await setupIsolatedBackend(
-    "canonical-favorites-route",
-    () => import("../../backend/config/db-sqlite.ts"),
-    () => import("../../backend/db/helpers/index.ts"),
-    () => import("../../backend/services/subsonicLibraryService.ts"),
-    () => import("../../backend/services/libraryMediaStore.ts"),
-    () => import("../../backend/routes/api.ts"),
-  );
+const [
+  isolatedState,
+  { db },
+  { userOps },
+  libraryService,
+  libraryStore,
+  { api },
+  { scrobbleConnectionStore },
+  { logger },
+] = await setupIsolatedBackend(
+  "canonical-favorites-route",
+  () => import("../../backend/config/db-sqlite.ts"),
+  () => import("../../backend/db/helpers/index.ts"),
+  () => import("../../backend/services/subsonicLibraryService.ts"),
+  () => import("../../backend/services/libraryMediaStore.ts"),
+  () => import("../../backend/routes/api.ts"),
+  () => import("../../backend/services/scrobbleConnectionStore.ts"),
+  () => import("../../backend/services/logger.ts"),
+);
 
 const {
   linkLibraryAlbumTrack,
@@ -137,12 +148,119 @@ const getFavorites = async () => {
 
 const getPage = (query: Record<string, string>) => library(user).request(pagePath(query));
 
-const postLibrary = (path: string, body: unknown) =>
-  library(user).request(`/library${path}`, {
+const postLibrary = (path: string, body: unknown, signedIn: RequestUser = user) =>
+  library(signedIn).request(`/library${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+
+function setupFeedback(t: TestContext, provider: "listenbrainz" | "koito" = "listenbrainz") {
+  const created = userOps.createUser(`feedback-${crypto.randomUUID()}`, "hash");
+  assert.ok(created);
+  const listener = userOps.getUserById(created.id);
+  assert.ok(listener);
+  scrobbleConnectionStore.saveConnection(listener.id, provider, {
+    token: "favorite-token",
+    baseUrl: "https://listenbrainz.invalid/1/",
+  });
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({}));
+  t.onTestFinished(() => {
+    fetch.mockRestore();
+    scrobbleConnectionStore.deleteConnection(listener.id, provider);
+  });
+  return {
+    fetch,
+    listener,
+    post: (starred: boolean, ids = ["song:favorite-track"]) =>
+      postLibrary("/favorites", { ids, starred }, listener),
+  };
+}
+
+test("starring a song sends love to ListenBrainz", async (t) => {
+  const { fetch, post } = setupFeedback(t);
+  const response = await post(true);
+  assert.equal(response.status, 200);
+  await vi.waitFor(() => expectFeedback(fetch.mock.calls[0], 1));
+});
+
+function expectFeedback(call: Parameters<typeof fetch> | undefined, score: 0 | 1) {
+  assert.ok(call, "Expected a recording feedback request");
+  const [url, options] = call;
+  assert.equal(String(url), "https://listenbrainz.invalid/1/feedback/recording-feedback");
+  assert.equal(options?.method, "POST");
+  assert.equal(new Headers(options?.headers).get("authorization"), "Token favorite-token");
+  const body: unknown = JSON.parse(String(options?.body));
+  assert.deepEqual(body, { recording_mbid: track.mbid, score });
+}
+
+test("unstarring a song clears its ListenBrainz feedback", async (t) => {
+  const { fetch, post } = setupFeedback(t);
+  assert.equal((await post(true)).status, 200);
+  await vi.waitFor(() => expectFeedback(fetch.mock.calls[0], 1));
+
+  const response = await post(false);
+  assert.equal(response.status, 200);
+  await vi.waitFor(() => expectFeedback(fetch.mock.calls[1], 0));
+});
+
+test.for([
+  { label: "a song without a recording MBID", ids: ["song:other-track"], provider: "listenbrainz" },
+  {
+    label: "an album or artist",
+    ids: ["album:favorite-album", "artist:favorite-artist"],
+    provider: "listenbrainz",
+  },
+  { label: "a Koito-only listener", ids: ["song:favorite-track"], provider: "koito" },
+] as const)("skips feedback silently for $label", async ({ ids, provider }, t) => {
+  const { fetch, post } = setupFeedback(t, provider);
+  const warn = vi.spyOn(logger, "warn");
+  t.onTestFinished(() => warn.mockRestore());
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+
+  assert.equal((await post(true, [...ids])).status, 200);
+  await setImmediate();
+  await vi.runAllTimersAsync();
+  assert.equal(fetch.mock.calls.length, 0);
+  assert.equal(warn.mock.calls.length, 0);
+});
+
+test("favorites still succeed when ListenBrainz rejects the feedback", async (t) => {
+  const { fetch, listener, post } = setupFeedback(t);
+  fetch.mockImplementation(async () =>
+    Response.json({ error: "invalid feedback" }, { status: 400 }),
+  );
+  const warn = vi.spyOn(logger, "warn");
+  t.onTestFinished(() => warn.mockRestore());
+
+  assert.equal((await post(true)).status, 200);
+  await vi.waitFor(() =>
+    assert.deepEqual(warn.mock.calls, [
+      [
+        "scrobbling",
+        "ListenBrainz did not take recording feedback",
+        { userId: listener.id, status: 400 },
+      ],
+    ]),
+  );
+});
+
+test("the favorite response does not wait for ListenBrainz", async (t) => {
+  const { fetch, post } = setupFeedback(t);
+  const pending = Promise.withResolvers<Response>();
+  fetch.mockImplementation(() => pending.promise);
+  let status: number | undefined;
+  const posted = Promise.resolve(post(true)).then((response) => {
+    status = response.status;
+  });
+  try {
+    await vi.waitFor(() => expectFeedback(fetch.mock.calls[0], 1));
+    await vi.waitFor(() => assert.equal(status, 200));
+  } finally {
+    pending.resolve(Response.json({}));
+    await posted;
+  }
+});
 
 test("native favorites return changed identities and reuse Subsonic star identity", async () => {
   const target = `artist:${encodeURIComponent(artist.identity_key)}`;
