@@ -118,6 +118,14 @@ field, an optional search `q`, and an optional `offset` for the next page. For
 credits, `role` defaults to `producers`. Store the returned value in the rule,
 even when displaying a country or language by name.
 
+With `smartPlaylistFacets`, `GET /api/playlists/smart-playlists` also returns a
+`library` summary for the signed-in listener: total local playable tracks (`total`),
+top Library genres with track counts (`genres`) and total distinct genres (`genreTotal`),
+present release decades (`decades`) and `yearRange`, plus `listening` track counts
+(`favorites`, `notPlayedRecently`, `neverPlayed`, `addedRecently`). Under `match: "all"`,
+multiple positive `artist` (`is`) rules or multiple `year` (`between`) rules combine with
+`OR` inside their own group while staying `AND`-ed with other rules.
+
 The registry is `lib/apiContract.ts`. A capability change updates that
 registry and this reference. The response checks in `.tests/api/` pin the fields
 below through HTTP requests.
