@@ -1,3 +1,4 @@
+import { playedSongKey } from "../playedSongKey.ts";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { db } from "../../config/db-sqlite.ts";
 import type { LibraryArtistsRow } from "../../db/rows.ts";
@@ -9,7 +10,7 @@ import { matchesArtistKeys } from "../../../lib/artistMatch.ts";
 import { soundMix, soundMixes } from "./soundMixes.ts";
 import { getBlockedArtistKeys } from "./feedback.ts";
 import { getBlockedTagKeys } from "./blockedTags.ts";
-import { listeningClock, playedSongKey, recentListening, trackGenres } from "./playlistTaste.ts";
+import { listeningClock, recentListening, trackGenres } from "./playlistTaste.ts";
 import { genreNameSql } from "../../config/library-genre-index.ts";
 import { favoritePlaylistIds } from "../catalogFavorites.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";

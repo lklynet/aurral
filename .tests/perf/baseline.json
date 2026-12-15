@@ -4,7 +4,7 @@
       "cold": 3,
       "warm": 3
     },
-    "bytes": 1886,
+    "bytes": 1905,
     "scans": []
   },
   "library home": {
@@ -463,10 +463,10 @@
   },
   "person profile": {
     "queries": {
-      "cold": 35,
-      "warm": 31
+      "cold": 36,
+      "warm": 32
     },
-    "bytes": 10954,
+    "bytes": 13093,
     "scans": []
   },
   "community playlists": {

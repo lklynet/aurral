@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { ArtistCard } from "../components/ArtistCard";
 import { useArtistLibraryLookup } from "../hooks/useArtistLibraryLookup";
@@ -116,7 +117,8 @@ type ChartAlbum = ChartItem & {
   releaseDate?: string | null;
   artworkUrl?: string | null;
   position?: number;
-  detail?: string;
+  detail?: ReactNode;
+  libraryKey?: string;
 };
 
 function useChartAlbums(ids: string[]) {
@@ -141,7 +143,8 @@ function albumArt(album: ChartAlbum, libraryId?: string) {
   return { coverUrl };
 }
 
-function chartAlbumLink({ mbid, artistName, name }: ChartAlbum) {
+function chartAlbumLink({ mbid, artistName, name }: ChartAlbum, libraryId?: string) {
+  if (!mbid && libraryId) return { to: albumPath(libraryId) };
   const to = mbid ? albumPath(mbid) : resolveAlbumPath({ artistName, albumName: name });
   return to ? { to } : null;
 }
@@ -167,6 +170,12 @@ function useChartAlbumAction(
   };
 }
 
+function lookupAlbum(album: ChartAlbum, lookup: ReturnType<typeof useChartAlbums>) {
+  const id = album.libraryKey || album.mbid;
+  const found = id && lookup.data?.[id];
+  return found && found.trackFileCount > 0 ? found : null;
+}
+
 function ChartAlbumCard({
   album,
   playbackFor,
@@ -178,8 +187,7 @@ function ChartAlbumCard({
   unresolved?: ReturnType<typeof useChartMatch>["unresolved"];
 }) {
   const { mbid, artistMbid, artistName, name } = album;
-  const found = mbid && lookup.data?.[mbid];
-  const entry = found && found.trackFileCount > 0 ? found : null;
+  const entry = lookupAlbum(album, lookup);
   const download = useChartAlbumAction(album, action, lookup.isSuccess);
   const libraryId = entry?.libraryAlbumId;
   return (
@@ -190,7 +198,7 @@ function ChartAlbumCard({
       mbid={mbid}
       libraryId={libraryId}
       partial={entry?.status === "partial"}
-      link={chartAlbumLink(album)}
+      link={chartAlbumLink(album, libraryId)}
       {...albumArt(album, libraryId)}
       releaseDate={album.releaseDate}
       detail={album.detail}
@@ -229,7 +237,7 @@ function savedChartAlbums(albums: ChartAlbum[], favorites: CatalogFavorite[]) {
     saved.set(identity, saved.has(identity) ? null : item);
   }
   return albums.map((album) => {
-    if (album.mbid) return album;
+    if (album.mbid || album.libraryKey) return album;
     const match = saved.get(key(album.artistName, album.name));
     return match ? { ...album, mbid: match.id, artistMbid: match.artistId } : album;
   });
@@ -238,22 +246,24 @@ function savedChartAlbums(albums: ChartAlbum[], favorites: CatalogFavorite[]) {
 export function ChartAlbumsRail({
   title = "Top albums",
   albums,
+  headerActions,
   className,
 }: {
   title?: string;
   albums: ChartAlbum[];
+  headerActions?: ReactNode;
   className?: string;
 }) {
   const playbackFor = useCatalogPlayback();
   const action = useReleaseAlbumAction();
   const { data } = useCatalogFavorites();
   const ranked = savedChartAlbums(albums, data?.favorites ?? []);
-  const lookup = useChartAlbums(ranked.flatMap((album) => (album.mbid ? [album.mbid] : [])));
+  const lookup = useChartAlbums(ranked.flatMap(({ libraryKey, mbid }) => libraryKey || mbid || []));
   if (!ranked.length) return null;
   return (
-    <DiscoverRail title={title} className={className}>
+    <DiscoverRail title={title} className={className} headerActions={headerActions}>
       {ranked.map((album) =>
-        album.mbid ? (
+        album.libraryKey || album.mbid ? (
           <ChartAlbumCard
             key={album.key}
             album={album}

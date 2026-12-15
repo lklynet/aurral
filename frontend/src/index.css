@@ -10584,6 +10584,7 @@ button.playlist-detail__cover {
 }
 
 .friend-page__section {
+  margin-bottom: 0;
   min-width: 0;
 }
 
@@ -10608,14 +10609,102 @@ button.playlist-detail__cover {
   font-variant-numeric: tabular-nums;
 }
 
-.friend-page__top-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem 1.5rem;
+@container (min-width: 45rem) {
+  .friend-page__section .artist-discover-rail__content {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
 }
 
+.friend-page__header {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  container-type: inline-size;
+  margin-bottom: 1.5rem;
+  padding-top: 0.875rem;
+}
+.friend-page__banner {
+  position: absolute;
+  z-index: var(--aurral-z-below);
+  right: calc(-1 * var(--page-gutter, 0px));
+  top: calc(-1 * var(--page-gutter, 0px));
+  width: 70%;
+  height: calc(100% + var(--page-gutter, 0px));
+  object-fit: cover;
+  object-position: 50% 25%;
+  mask-image:
+    linear-gradient(to right, transparent, black 75%),
+    linear-gradient(to top, transparent 3%, black 78%);
+  mask-composite: intersect;
+  pointer-events: none;
+}
+.friend-page__title {
+  max-width: 100%;
+}
+.friend-page__title .page-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: min(var(--aurral-font-display), 3.625rem);
+  line-height: 1;
+  font-weight: var(--aurral-weight-display);
+  letter-spacing: var(--aurral-tracking-hero);
+  overflow-wrap: anywhere;
+}
+.friend-page__header :is(.profile-range-tabs, .profile-period-label) {
+  margin-top: 1.5rem;
+}
+.profile-sort,
+.profile-play-all {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+}
+.profile-play-all {
+  gap: 0.375rem;
+}
+.profile-play-all svg {
+  width: var(--aurral-icon-xs);
+  height: var(--aurral-icon-xs);
+}
+.profile-sort [aria-pressed="true"] {
+  color: var(--aurral-text);
+}
+.profile-album-artist {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 0.125rem;
+}
+.profile-playlists {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  gap: 0.75rem 1.25rem;
+}
+.friend-page__section--tracks .native-library-track__time {
+  font-size: var(--aurral-font-xs);
+}
+@container (min-width:45rem) {
+  .friend-page__section--tracks [role="rowgroup"] {
+    column-count: 2;
+    column-gap: 2rem;
+  }
+  .friend-page__section--tracks .native-library-track {
+    break-inside: avoid;
+  }
+}
+@container track-list (max-width:38rem) {
+  .friend-page__section--tracks .native-library-track__number,
+  .friend-page__section--tracks .native-library-track__time {
+    display: block;
+    flex: none;
+  }
+  .friend-page__section--tracks .native-library-track__number {
+    width: 1.25rem;
+    text-align: center;
+  }
+}
 .friend-stats__hours {
   display: flex;
   height: 4rem;
