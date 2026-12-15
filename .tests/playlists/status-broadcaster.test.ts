@@ -258,7 +258,6 @@ test("saved cover changes reach connected clients through playlist status", (t) 
     artistKey: "artist",
     color: 1,
     sourceUrl: null,
-    fallbackSignature: null,
   } as const;
   setPlaylistArtworkState(flow.id, cover);
   vi.advanceTimersByTime(4000);

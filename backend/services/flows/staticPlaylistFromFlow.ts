@@ -71,7 +71,7 @@ export async function saveFlowAsStaticPlaylist(
     throw error;
   }
   try {
-    await playlistManager.ensurePlaylistArtwork(playlist.id);
+    await playlistManager.ensurePlaylistArtwork(playlist.id, { flowId: flow.id });
     playlistManager.requestPlaylistSync([playlist.id]);
     await playlistManager.scheduleScanLibrary(true);
     schedulePlaylistMbidEnrichment(playlist.id, { reason: "flow-static-playlist", priority: 5 });

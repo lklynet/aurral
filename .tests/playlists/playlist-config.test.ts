@@ -267,7 +267,7 @@ test("keeps flow tracks out of the library until a flow opts in", async () => {
   clearScheduledLibraryScan();
 });
 
-test("saving a flow as a playlist keeps each track's release and disc", async () => {
+test("saving a flow keeps its cover design and each track's release and disc", async () => {
   vi.spyOn(playlistManager, "requestPlaylistSync").mockImplementation(() => null);
   vi.spyOn(playlistManager, "scheduleScanLibrary").mockImplementation(() => 1);
   const flow = flowPlaylistConfig.createFlow({
@@ -299,6 +299,7 @@ test("saving a flow as a playlist keeps each track's release and disc", async ()
   );
   assert.ok(flowJobId != null);
   downloadTracker.setDone(flowJobId, file);
+  await playlistManager.generateArtwork(flow.id, "simple");
   const response = await sendAs(
     testUser(1, { role: "admin" }),
     "POST",
@@ -308,6 +309,13 @@ test("saving a flow as a playlist keeps each track's release and disc", async ()
 
   assert.equal(response.status, 200);
   const playlistId = (await response.json()).playlist.id;
+  const pick = requireFixture(playlistManager.getArtworkPick(flow.id));
+  assert.deepEqual(playlistManager.getArtworkPick(playlistId), pick);
+  const artwork = requireFixture(await playlistManager.resolveArtworkFile(playlistId));
+  assert.deepEqual(
+    await fs.readFile(artwork.safePath),
+    await playlistManager.previewArtwork(playlistId, "Kept Mix", pick),
+  );
   const [track] = requireFixture(flowPlaylistConfig.getStaticPlaylist(playlistId)).tracks;
   assert.ok(track);
   assert.deepEqual(

@@ -13,6 +13,7 @@ import {
 } from "./youtubeMusicPlaylists.ts";
 import { requestMediaWorker, shouldOffloadMedia } from "../mediaWorkerClient.ts";
 import { getDeezerPlaylist } from "./deezerPlaylists.ts";
+import type { BrowseCover } from "../discovery/browseCovers.ts";
 import { importAurralPlaylist } from "../discovery/aurralPlaylists.ts";
 import { normalizeImportSource } from "../playlists/flowPlaylistConfig.ts";
 import { normalizePlaylistTrack, type PlaylistTrack } from "../playlists/playlistTracks.ts";
@@ -214,6 +215,7 @@ export async function enqueueImportedPlaylist({
   sourceName,
   description = null,
   artworkUrl = null,
+  browseCover,
   provider,
   externalId,
   externalUsername,
@@ -229,6 +231,7 @@ export async function enqueueImportedPlaylist({
   sourceName: string;
   description?: string | null;
   artworkUrl?: string | null;
+  browseCover?: BrowseCover;
   provider: string;
   externalId: string;
   externalUsername?: string | null;
@@ -267,6 +270,7 @@ export async function enqueueImportedPlaylist({
       tracks,
       ownerUserId,
       importSource,
+      browseCover,
       ...(!importSource && { importProvider: provider }),
       ...(!importSource && artworkUrl && { artworkUrl }),
     },
