@@ -1,5 +1,13 @@
 import { useId } from "react";
 
+export const smartPlaybackColors = [
+  [0, "#45f4c3"],
+  [0.27, "#47d2ff"],
+  [0.5, "#9782ff"],
+  [0.74, "#ff7fd2"],
+  [1, "#ffc267"],
+] as const;
+
 const paths = {
   shuffle:
     "M3 6h2.4q2.2 0 3.6 2.1l.4.6M3 18h2.4q2.2 0 3.6-2.1l5-7.8Q15.4 6 17.6 6H21m-3-3 3 3-3 3m-4.4 6.3.4.6q1.4 2.1 3.6 2.1H21m-3-3 3 3-3 3",
@@ -21,11 +29,9 @@ export function SmartPlaybackIcon({
     <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none">
       <defs>
         <linearGradient id={`${id}-color`}>
-          <stop stopColor="#45f4c3" />
-          <stop offset=".27" stopColor="#47d2ff" />
-          <stop offset=".5" stopColor="#9782ff" />
-          <stop offset=".74" stopColor="#ff7fd2" />
-          <stop offset="1" stopColor="#ffc267" />
+          {smartPlaybackColors.map(([offset, color]) => (
+            <stop key={offset} offset={offset} stopColor={color} />
+          ))}
         </linearGradient>
         <path
           id={`${id}-path`}

@@ -1,6 +1,6 @@
 import { createShufflePlayback } from "./shufflePlayback.ts";
 import type { Transition } from "./smartShuffle.ts";
-import { createSmartRepeat } from "./smartRepeat/player.ts";
+import { createSmartRepeat, type SmartRepeatView } from "./smartRepeat/player.ts";
 import { createPlayTracker } from "./playTracker.ts";
 import { API_BASE_URL } from "./api/core.ts";
 
@@ -8,7 +8,7 @@ type AudioSnapshot = {
   isLoading: boolean;
   isPlaying: boolean;
   isStarting: boolean;
-  smartRepeatReady: boolean;
+  smartRepeat: SmartRepeatView | null;
   duration: number;
 };
 
@@ -69,7 +69,7 @@ const IDLE_SNAPSHOT: AudioSnapshot = {
   isLoading: false,
   isPlaying: false,
   isStarting: false,
-  smartRepeatReady: false,
+  smartRepeat: null,
   duration: 0,
 };
 
@@ -168,7 +168,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       isLoading: current.loading,
       isPlaying: current.playing,
       isStarting: current.wantsPlay && !current.playing,
-      smartRepeatReady: smart.ready,
+      smartRepeat: smart.view,
       duration: Number.isFinite(duration) ? duration : current.duration,
     };
   };
