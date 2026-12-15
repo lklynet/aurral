@@ -1742,6 +1742,19 @@ const storeAudioProfiles: Migration = (db) => {
   `);
 };
 
+const smartOrganizePlaylists: Migration = (db) => {
+  if (
+    db.prepare("SELECT 1 FROM pragma_table_info('playlists') WHERE name = 'smart_organize'").get()
+  )
+    return;
+  db.exec(`
+    ALTER TABLE playlists ADD COLUMN smart_organize INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE playlist_tracks ADD COLUMN smart_pending INTEGER NOT NULL DEFAULT 0;
+    CREATE INDEX playlist_tracks_pending_audio ON playlist_tracks(library_track_id, playlist_id)
+      WHERE smart_pending = 1;
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1814,6 +1827,7 @@ export const migrations: Migration[] = [
   indexSoundGroups,
   separateUserPermissions,
   storeAudioProfiles,
+  smartOrganizePlaylists,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

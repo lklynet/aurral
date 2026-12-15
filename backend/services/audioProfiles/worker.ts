@@ -11,6 +11,7 @@ import { audioAnalysisQueue } from "../jobs/queues.ts";
 import { createJobWorker, registerShutdownHandler } from "../jobs/worker.ts";
 import { playbackSignal } from "../playbackActivity.ts";
 import { resolveRuntimeEntry } from "../runtimeEntry.ts";
+import { playlistsAwaitingAudio } from "../playlists/smartOrganize.ts";
 import { pendingGroups } from "../soundGroups/store.ts";
 import { scheduleAudioAnalysis, type AnalysisSchedule } from "./index.ts";
 
@@ -200,10 +201,17 @@ function parkWorker(worker: Worker) {
 
 registerShutdownHandler(() => closeAudioAnalysisWorker(true));
 
-function flushPending(pending: PendingUpdate[]) {
+async function flushPending(pending: PendingUpdate[]) {
   if (pending.length === 0) return;
   commitUpdates(pending);
+  const ids = playlistsAwaitingAudio(
+    pending.flatMap(({ file, bpm }) => (bpm > 0 ? [file.id] : [])),
+  );
   pending.length = 0;
+  if (ids.length) {
+    const { playlistManager } = await import("../playlists/playlistManager.ts");
+    playlistManager.requestPlaylistSync(ids);
+  }
 }
 
 async function waitForCooldown(
@@ -224,11 +232,11 @@ type BatchOutcome = {
   keepWorker: boolean;
 };
 
-function maybeFlush(pending: PendingUpdate[], now: number, lastCommitAt: number) {
+async function maybeFlush(pending: PendingUpdate[], now: number, lastCommitAt: number) {
   if (pending.length < COMMIT_BATCH_SIZE && now - lastCommitAt < COMMIT_MAX_AGE_MS) {
     return lastCommitAt;
   }
-  flushPending(pending);
+  await flushPending(pending);
   return now;
 }
 
@@ -257,7 +265,7 @@ async function analyzeBatch(
         file,
       });
       const now = performance.now();
-      lastCommitAt = maybeFlush(pending, now, lastCommitAt);
+      lastCommitAt = await maybeFlush(pending, now, lastCommitAt);
       pendingDelayMs += cooldown(cpuMs);
       const next = files.next().value;
       if (!next || pendingDelayMs > 30_000 || now + pendingDelayMs >= deadline) {
@@ -272,7 +280,7 @@ async function analyzeBatch(
     }
     throw new Error("Audio analyzer exited early");
   } finally {
-    flushPending(pending);
+    await flushPending(pending);
   }
 }
 

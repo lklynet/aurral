@@ -872,9 +872,41 @@ async function deleteStaticPlaylistTrack({ playlistId, jobId }: OperationPayload
   return { success: true, playlist, removedJobId: safeJobId };
 }
 
+export async function setSmartOrganize(
+  playlistId: string,
+  enabled: boolean,
+  undo?: { updatedAt: number; membershipIds: string[] },
+) {
+  return withPlaylistMutationLock(playlistId, () => {
+    const current = flowPlaylistConfig.getStaticPlaylist(playlistId, true);
+    if (!current) return null;
+    if (
+      isSyncedStaticPlaylist(current) ||
+      (undo && (enabled || !current.smartOrganize || current.updatedAt !== undo.updatedAt))
+    ) {
+      return { conflict: true } as const;
+    }
+    if (current.smartOrganize === enabled) return { success: true } as const;
+    const tracks = undo
+      ? reorderInPlace(current.tracks, (track) => track.membershipId, undo.membershipIds)
+      : current.tracks;
+    const saved = flowPlaylistConfig.savePlaylistOrder(current, enabled, tracks);
+    playlistManager.requestPlaylistSync([playlistId]);
+    return {
+      success: true,
+      ...(enabled && {
+        undo: {
+          updatedAt: saved.updatedAt,
+          membershipIds: current.tracks.map((track) => track.membershipId),
+        },
+      }),
+    } as const;
+  });
+}
+
 export async function reorderStaticPlaylistTracks(playlistId: string, jobIds: string[]) {
   const playlist = await withPlaylistMutationLock(playlistId, () => {
-    const current = flowPlaylistConfig.getStaticPlaylist(playlistId);
+    const current = flowPlaylistConfig.getStaticPlaylist(playlistId, true);
     if (!current) return null;
     if (isSyncedStaticPlaylist(current)) {
       throw new Error("This playlist is synced. Stop syncing to edit its tracks.");
@@ -885,7 +917,7 @@ export async function reorderStaticPlaylistTracks(playlistId: string, jobIds: st
       jobIds,
     );
     if (tracks.every((track, index) => track === current.tracks[index])) return current;
-    return flowPlaylistConfig.updateStaticPlaylist(playlistId, { tracks });
+    return flowPlaylistConfig.savePlaylistOrder(current, current.smartOrganize, tracks);
   });
   if (playlist) playlistManager.requestPlaylistSync([playlistId]);
   return playlist;

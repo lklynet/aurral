@@ -560,6 +560,7 @@ export interface PlaylistTracksRow {
   artist_aliases_json: string;
   reason: string | null;
   added_by_user_id: number | null;
+  smart_pending: number;
 }
 
 export interface PlaylistsRow {
@@ -577,6 +578,7 @@ export interface PlaylistsRow {
   created_at: number;
   updated_at: number;
   position: number;
+  smart_organize: number;
 }
 
 export interface PlaylistsRevisionRow {
