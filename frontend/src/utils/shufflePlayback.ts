@@ -1,4 +1,4 @@
-import { decodeTrack } from "./smartRepeat/prepare.ts";
+import { createPlaybackContext, decodeTrack } from "./smartRepeat/prepare.ts";
 import type { Transition } from "./smartShuffle.ts";
 
 function blend(
@@ -53,7 +53,7 @@ export function createShufflePlayback(
   onEnd: () => void,
   canTranscode = false,
 ) {
-  const context = new AudioContext();
+  const context = createPlaybackContext();
   const master = context.createGain();
   master.connect(context.destination);
   const sources = new Set<AudioBufferSourceNode>();
