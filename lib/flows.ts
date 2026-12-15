@@ -56,6 +56,42 @@ export const normalizeFlowMix = (mix: Partial<Record<FlowSource, unknown>> | nul
   return percents;
 };
 
+export type PluginCounts = Record<string, number>;
+
+// Per-plugin track selections from the flow editor: keys are plugin ids,
+// values are positive whole numbers capped like the native steppers.
+export const normalizePluginCounts = (value: unknown): PluginCounts => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: PluginCounts = {};
+  for (const [key, raw] of Object.entries(value)) {
+    const id = key.trim();
+    if (!id) continue;
+    const number = Math.round(Number(raw ?? 0));
+    if (!Number.isFinite(number) || number <= 0) continue;
+    out[id] = Math.min(number, 100);
+  }
+  return out;
+};
+
+export const sumPluginCounts = (counts: Partial<PluginCounts> | null | undefined) =>
+  Object.values(counts ?? {}).reduce((total: number, value) => {
+    const number = Number(value);
+    return Number.isFinite(number) && number > 0 ? total + number : total;
+  }, 0);
+
+// Even split with the remainder spread one track at a time — shared by the
+// backend's plugin budgets and the flow editor's legacy-flow migration.
+export const splitEvenly = (total: number, parts: number): number[] => {
+  if (!(total > 0) || !(parts > 0)) return [];
+  const share = Math.floor(total / parts);
+  let left = total - share * parts;
+  return Array.from({ length: parts }, () => {
+    const extra = left > 0 ? 1 : 0;
+    left -= extra;
+    return share + extra;
+  });
+};
+
 export const DEFAULT_FLOW_SIZE = 30;
 export const DEFAULT_SCHEDULE_TIME = "00:00";
 

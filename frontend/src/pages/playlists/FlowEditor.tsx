@@ -28,7 +28,7 @@ import type { Flow } from "../../utils/playlistStats.ts";
 import { PlaylistEditModal } from "./PlaylistEditModal.tsx";
 import { formatTrackTotal, usePlaylistTracks } from "./playlistPageUtils.ts";
 import { usePlaylistStatus } from "./usePlaylistStatus.ts";
-import { useHasPluginFlowSource } from "../../hooks/usePluginActions.ts";
+import { useFlowSourcePlugins } from "../../hooks/usePluginActions.ts";
 
 const flowParam = (flowId: string) => ({ flowId: encodeURIComponent(flowId) });
 
@@ -183,11 +183,15 @@ export default function FlowEditor({ flowId, onClose }: { flowId: string; onClos
   const navigate = useNavigate();
   const { showSuccess, showError } = useToast();
   const { flows, fetchStatus } = usePlaylistStatus();
-  const pluginSourcesAvailable = useHasPluginFlowSource();
+  const pluginSources = useFlowSourcePlugins();
+  const pluginIds = pluginSources.map((plugin) => plugin.id);
   const { artworkUrlFor } = usePlaylistArtwork();
   const [selection, setSelection] = useState<{ id: string; draft: FlowDraft }>(() => ({
     id: flowId,
-    draft: flowToForm(flows.find((entry) => entry.id === flowId)),
+    draft: flowToForm(
+      flows.find((entry) => entry.id === flowId),
+      pluginIds,
+    ),
   }));
   const [view, setView] = useState<"nav" | "pane">("pane");
   const [error, setError] = useState("");
@@ -210,7 +214,7 @@ export default function FlowEditor({ flowId, onClose }: { flowId: string; onClos
 
   const flow = flows.find((entry) => entry.id === selection.id) ?? null;
   const { draft } = selection;
-  const dirty = flow !== null && isFlowDirty(flow, draft);
+  const dirty = flow !== null && isFlowDirty(flow, draft, pluginIds);
   const savedCount = tracks.filter((track) => track.status === "saved").length;
 
   const open = (id: string, nextDraft: FlowDraft) => {
@@ -232,7 +236,15 @@ export default function FlowEditor({ flowId, onClose }: { flowId: string; onClos
 
   const select = (id: string) => {
     if (id === selection.id) return setView("pane");
-    leave(() => open(id, flowToForm(flows.find((entry) => entry.id === id))));
+    leave(() =>
+      open(
+        id,
+        flowToForm(
+          flows.find((entry) => entry.id === id),
+          pluginIds,
+        ),
+      ),
+    );
   };
 
   const create = () =>
@@ -243,7 +255,7 @@ export default function FlowEditor({ flowId, onClose }: { flowId: string; onClos
           flowsClient.flows.$post({ json: newBlankFlow(flows) }),
         );
         await fetchStatus();
-        open(created.id, flowToForm(created));
+        open(created.id, flowToForm(created, pluginIds));
         showSuccess(`Created ${created.name}`);
       } catch (err) {
         showError(getApiErrorMessage(err, "Failed to create flow"));
@@ -272,7 +284,9 @@ export default function FlowEditor({ flowId, onClose }: { flowId: string; onClos
         }),
       );
       setSelection((current) =>
-        current.draft === submitted ? { id: target.id, draft: flowToForm(saved) } : current,
+        current.draft === submitted
+          ? { id: target.id, draft: flowToForm(saved, pluginIds) }
+          : current,
       );
       if (selectedIdRef.current === target.id) setError("");
       await fetchStatus();
@@ -294,10 +308,30 @@ export default function FlowEditor({ flowId, onClose }: { flowId: string; onClos
     }
   };
 
+  // Cold-cache migration: when the plugin list arrives after the first
+  // render, re-derive a legacy draft (aggregate-only plugin weight) so the
+  // per-plugin rows show what the runtime actually plays.
+  const migratedPluginsFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pluginSources.length || migratedPluginsFor.current === selection.id) return;
+    const ids = pluginSources.map((plugin) => plugin.id);
+    const source = flows.find((entry) => entry.id === selection.id);
+    if (!source) return;
+    setSelection((current) => {
+      if (current.id !== selection.id) return current;
+      const legacy =
+        Object.keys(current.draft.pluginCounts ?? {}).length === 0 &&
+        current.draft.counts.plugins > 0;
+      if (!legacy) return current;
+      migratedPluginsFor.current = selection.id;
+      return { ...current, draft: flowToForm(source, ids) };
+    });
+  }, [pluginSources, selection.id, flows]);
+
   useEffect(() => {
     selectedIdRef.current = selection.id;
     saveRef.current = () => {
-      if (flow && isFlowDirty(flow, draft)) void runSave({ flow, draft, savedCount });
+      if (flow && isFlowDirty(flow, draft, pluginIds)) void runSave({ flow, draft, savedCount });
     };
   });
   useEffect(() => afterTextEntry(flush), [draft, flush]);
@@ -405,7 +439,7 @@ export default function FlowEditor({ flowId, onClose }: { flowId: string; onClos
                 setSelection((current) => ({ ...current, draft: updater(current.draft) }));
                 setError("");
               }}
-              pluginSourcesAvailable={pluginSourcesAvailable}
+              pluginSources={pluginSources}
             />
             <div className="flow-editor__footer">
               <button

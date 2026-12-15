@@ -106,17 +106,22 @@ export function FlowFormFields({
   enabled,
   enabledSwitch,
   onDraftChange,
-  pluginSourcesAvailable = false,
+  pluginSources = [],
 }: {
   draft: FlowDraft;
   enabled: boolean;
   enabledSwitch: ReactNode;
   onDraftChange: FlowDraftUpdater;
-  pluginSourcesAvailable?: boolean;
+  pluginSources?: { id: string; name: string }[];
 }) {
   const { hasPermission } = useAuth();
   const setCount = (source: FlowSource, count: number) =>
     onDraftChange((prev) => ({ ...prev, counts: { ...prev.counts, [source]: count } }));
+  const setPluginCount = (id: string, count: number) =>
+    onDraftChange((prev) => ({
+      ...prev,
+      pluginCounts: { ...prev.pluginCounts, [id]: count },
+    }));
   const toggle = (
     key: "recentListening" | "deepDive" | "autoDownload" | "recordHistory" | "showInLibrary",
     label: string,
@@ -168,55 +173,74 @@ export function FlowFormFields({
           <span className="settings-group__meta">{formatTrackTotal(flowDraftTotal(draft))}</span>
         }
       >
-        {FLOW_SOURCES.filter((source) => source !== "plugins" || pluginSourcesAvailable).map(
-          (source) => {
-            const { label, description } = SOURCES[source];
-            const countId = `${idPrefix}-${source}`;
-            const count = draft.counts[source];
-            return (
-              <Fragment key={source}>
-                <SettingsRow
-                  label={
-                    <span className={count === 0 ? "flow-editor__off" : undefined}>{label}</span>
-                  }
-                  htmlFor={countId}
-                  help={description}
-                >
-                  <TrackCountStepper
-                    id={countId}
-                    label={label}
-                    value={count}
-                    onChange={(next) => setCount(source, next)}
-                  />
-                </SettingsRow>
-                {source === "focus" && count > 0 ? (
-                  <div className="flow-editor__nested">
-                    <SettingsRow label="Similar to" stack>
-                      <CommaTokenInput
-                        value={draft.includeRelatedArtists}
-                        placeholder="Add an artist"
-                        fetchSuggestions={fetchFlowArtistSuggestions}
-                        suggestionLabel="Similar artist suggestions"
-                        onChange={(includeRelatedArtists) =>
-                          onDraftChange((prev) => ({ ...prev, includeRelatedArtists }))
-                        }
-                      />
-                    </SettingsRow>
-                    <SettingsRow label="Also use my recent listening">
-                      {toggle("recentListening", "Also use my recent listening")}
-                    </SettingsRow>
-                    {focusNeedsSeeds(draft) ? (
-                      <SettingsNote tone="warning">
-                        Add an artist, turn on recent listening, or add a tag under Filters. Until
-                        then this flow can&apos;t save.
-                      </SettingsNote>
-                    ) : null}
-                  </div>
-                ) : null}
-              </Fragment>
-            );
-          },
-        )}
+        {FLOW_SOURCES.filter((source) => source !== "plugins").map((source) => {
+          const { label, description } = SOURCES[source];
+          const countId = `${idPrefix}-${source}`;
+          const count = draft.counts[source];
+          return (
+            <Fragment key={source}>
+              <SettingsRow
+                label={
+                  <span className={count === 0 ? "flow-editor__off" : undefined}>{label}</span>
+                }
+                htmlFor={countId}
+                help={description}
+              >
+                <TrackCountStepper
+                  id={countId}
+                  label={label}
+                  value={count}
+                  onChange={(next) => setCount(source, next)}
+                />
+              </SettingsRow>
+              {source === "focus" && count > 0 ? (
+                <div className="flow-editor__nested">
+                  <SettingsRow label="Similar to" stack>
+                    <CommaTokenInput
+                      value={draft.includeRelatedArtists}
+                      placeholder="Add an artist"
+                      fetchSuggestions={fetchFlowArtistSuggestions}
+                      suggestionLabel="Similar artist suggestions"
+                      onChange={(includeRelatedArtists) =>
+                        onDraftChange((prev) => ({ ...prev, includeRelatedArtists }))
+                      }
+                    />
+                  </SettingsRow>
+                  <SettingsRow label="Also use my recent listening">
+                    {toggle("recentListening", "Also use my recent listening")}
+                  </SettingsRow>
+                  {focusNeedsSeeds(draft) ? (
+                    <SettingsNote tone="warning">
+                      Add an artist, turn on recent listening, or add a tag under Filters. Until
+                      then this flow can&apos;t save.
+                    </SettingsNote>
+                  ) : null}
+                </div>
+              ) : null}
+            </Fragment>
+          );
+        })}
+        {pluginSources.map((plugin) => {
+          const countId = `${idPrefix}-plugin-${plugin.id}`;
+          const count = draft.pluginCounts?.[plugin.id] ?? 0;
+          return (
+            <SettingsRow
+              key={plugin.id}
+              label={
+                <span className={count === 0 ? "flow-editor__off" : undefined}>{plugin.name}</span>
+              }
+              htmlFor={countId}
+              help="Plugin recommendations"
+            >
+              <TrackCountStepper
+                id={countId}
+                label={plugin.name}
+                value={count}
+                onChange={(next) => setPluginCount(plugin.id, next)}
+              />
+            </SettingsRow>
+          );
+        })}
         <SettingsRow
           label="Deeper cuts"
           help="Prefers less popular tracks from Discover, Library, and Artists and tags"

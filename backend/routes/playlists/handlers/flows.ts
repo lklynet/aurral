@@ -54,6 +54,7 @@ const flowFields = {
       plugins: v.nullish(count),
     }),
   ),
+  pluginCounts: v.nullish(v.record(v.string(), count)),
   size: v.nullish(count),
   deepDive: v.nullish(v.boolean()),
   recentListening: v.optional(v.boolean()),

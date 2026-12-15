@@ -5,11 +5,14 @@ import {
   DEFAULT_FLOW_MIX,
   DEFAULT_FLOW_SIZE,
   FLOW_SOURCES,
+  normalizePluginCounts,
   normalizeScheduleDays,
   normalizeScheduleTime,
   normalizeTextList,
   normalizeYearRange,
+  splitEvenly,
   splitFlowTotal,
+  sumPluginCounts,
   type FlowMix,
   type FlowSource,
 } from "../../../../lib/flows.ts";
@@ -17,6 +20,7 @@ import {
 export interface FlowDraft {
   name?: string;
   counts: FlowMix;
+  pluginCounts?: Record<string, number>;
   includeTags?: string;
   excludeTags?: string;
   includeRelatedArtists?: string;
@@ -95,15 +99,45 @@ const flowListsFromSource = (flow: Partial<Flow> | null | undefined) => ({
   includeRelatedArtists: normalizeTextList(flow?.relatedArtists).join(", "),
 });
 
-export const flowToForm = (flow: Partial<Flow> | null | undefined) => {
+// Per-plugin rows own the plugin share. A legacy flow (aggregate weight
+// only, no stored per-plugin data) migrates to an even split across the
+// installed plugins, so the rows show what the runtime actually plays.
+// Either way the aggregate slot is zeroed so flowDraftTotal cannot
+// double-count the plugin share.
+const pluginCountsForForm = (
+  flow: Partial<Flow> | null | undefined,
+  counts: FlowMix,
+  pluginIds: string[],
+) => {
+  const stored = normalizePluginCounts(flow?.pluginCounts);
+  if (Object.keys(stored).length > 0) {
+    counts.plugins = 0;
+    return stored;
+  }
+  if (pluginIds.length > 0 && counts.plugins > 0) {
+    const even = splitEvenly(counts.plugins, pluginIds.length);
+    const migrated: Record<string, number> = {};
+    pluginIds.forEach((id, index) => {
+      migrated[id] = even[index] ?? 0;
+    });
+    counts.plugins = 0;
+    return migrated;
+  }
+  return {};
+};
+
+export const flowToForm = (flow: Partial<Flow> | null | undefined, pluginIds: string[] = []) => {
   const scheduleDays = normalizeScheduleDays(flow?.scheduleDays);
   const size = resolveFlowSize(flow?.size);
   const { yearFrom, yearTo } = normalizeYearRange(flow?.yearFrom, flow?.yearTo);
+  const counts = splitFlowTotal(flow?.mix, size) ?? { ...NO_TRACKS };
+  const pluginCounts = pluginCountsForForm(flow, counts, pluginIds);
   return {
     ...flowFlagsFromSource(flow),
     ...flowListsFromSource(flow),
     name: flow?.name || "",
-    counts: splitFlowTotal(flow?.mix, size) ?? { ...NO_TRACKS },
+    counts,
+    pluginCounts,
     yearFrom: formatYearField(yearFrom),
     yearTo: formatYearField(yearTo),
     scheduleDays: scheduleDays.length > 0 ? scheduleDays : [new Date().getDay()],
@@ -112,7 +146,8 @@ export const flowToForm = (flow: Partial<Flow> | null | undefined) => {
 };
 
 export const flowDraftTotal = (draft: FlowDraft) =>
-  FLOW_SOURCES.reduce((total, source) => total + draft.counts[source], 0);
+  FLOW_SOURCES.reduce((total, source) => total + draft.counts[source], 0) +
+  sumPluginCounts(draft.pluginCounts);
 
 export const FOCUS_NEEDS_SEEDS =
   "Artists and tags needs an artist, a tag under Filters, or recent listening.";
@@ -143,10 +178,17 @@ export const buildFlowFromForm = (draft: FlowDraft) => {
     throw new Error(YEAR_INPUT_ERROR);
   }
   const { yearFrom, yearTo } = normalizeYearRange(draft.yearFrom, draft.yearTo);
+  const pluginCounts = normalizePluginCounts(draft.pluginCounts);
+  const pluginTotal = sumPluginCounts(pluginCounts);
+  // The per-plugin rows own the plugin share; with none set, a legacy
+  // aggregate (untouched rows) is preserved as-is.
+  const mix = { ...draft.counts };
+  if (pluginTotal > 0) mix.plugins = pluginTotal;
   return {
     name,
     size,
-    mix: draft.counts,
+    mix,
+    pluginCounts,
     tags: parseListInput(draft.includeTags),
     excludeTags: parseListInput(draft.excludeTags),
     relatedArtists: parseListInput(draft.includeRelatedArtists),
@@ -170,6 +212,13 @@ const normalizeDraftForCompare = (draft: FlowDraft) => {
   return {
     name: String(draft.name ?? "").trim(),
     counts: FLOW_SOURCES.map((source) => draft.counts[source]),
+    plugins: [
+      draft.counts.plugins + sumPluginCounts(draft.pluginCounts),
+      ...Object.entries(draft.pluginCounts ?? {})
+        .filter(([, value]) => Number(value) > 0)
+        .map(([id, value]) => `${id}=${Math.round(Number(value))}`)
+        .sort(),
+    ],
     includeTags: normalizeList(draft.includeTags),
     excludeTags: normalizeList(draft.excludeTags),
     includeRelatedArtists: normalizeList(draft.includeRelatedArtists),
@@ -185,8 +234,12 @@ const normalizeDraftForCompare = (draft: FlowDraft) => {
   };
 };
 
-export const isFlowDirty = (flow: Partial<Flow> | null | undefined, draft: FlowDraft) => {
-  const base = normalizeDraftForCompare(flowToForm(flow));
+export const isFlowDirty = (
+  flow: Partial<Flow> | null | undefined,
+  draft: FlowDraft,
+  pluginIds: string[] = [],
+) => {
+  const base = normalizeDraftForCompare(flowToForm(flow, pluginIds));
   const next = normalizeDraftForCompare(draft);
   return JSON.stringify(base) !== JSON.stringify(next);
 };
@@ -226,7 +279,11 @@ const SOURCE_SHORT: Record<FlowSource, string> = {
 };
 
 export const draftRecipe = (draft: FlowDraft): FlowRecipe => ({
-  mix: draft.counts,
+  // The recipe line reads the aggregate: native counts plus per-plugin picks.
+  mix: {
+    ...draft.counts,
+    plugins: draft.counts.plugins + sumPluginCounts(draft.pluginCounts),
+  },
   relatedArtists: parseListInput(draft.includeRelatedArtists),
   recentListening: draft.recentListening,
   tags: parseListInput(draft.includeTags),

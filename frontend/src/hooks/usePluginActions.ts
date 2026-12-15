@@ -101,6 +101,12 @@ export function useHasPluginFlowSource() {
   return Boolean(usePluginActionsQuery().data?.flowSource);
 }
 
+export type FlowSourcePlugin = { id: string; name: string };
+
+export function useFlowSourcePlugins(): FlowSourcePlugin[] {
+  return usePluginActionsQuery().data?.flowSourcePlugins ?? [];
+}
+
 export function usePluginActions() {
   const showResult = useShowPluginActionResult();
   const { showError } = useToast();

@@ -16,6 +16,7 @@ import {
   DEFAULT_FLOW_SIZE,
   DEFAULT_SCHEDULE_TIME,
   normalizeFlowMix,
+  normalizePluginCounts,
   normalizeScheduleDays,
   normalizeScheduleTime,
   normalizeTextList,
@@ -67,6 +68,7 @@ export interface StoredFlow {
   lastRunAt?: unknown;
   size?: unknown;
   mix?: FlowMixInput | null;
+  pluginCounts?: unknown;
   tags?: unknown;
   excludeTags?: unknown;
   relatedArtists?: unknown;
@@ -82,6 +84,7 @@ interface FlowUpdates {
   name?: string;
   size?: unknown;
   mix?: unknown;
+  pluginCounts?: unknown;
   tags?: unknown;
   excludeTags?: unknown;
   relatedArtists?: unknown;
@@ -287,6 +290,7 @@ const normalizeFlow = (flow: StoredFlow) => {
     lastRunAt: finiteNumberOrNull(flow.lastRunAt),
     size: clampSize(flow.size),
     mix: normalizeFlowMix(flow.mix),
+    pluginCounts: normalizePluginCounts(flow.pluginCounts),
     tags: normalizeTextList(flow.tags),
     excludeTags: normalizeTextList(flow.excludeTags),
     relatedArtists: normalizeTextList(flow.relatedArtists),
@@ -606,6 +610,7 @@ const reconcileUnlinkedLibraryTracksStmt = db.prepare(`
 
 function rowToFlow(row: FlowsRow): FlowConfig {
   const rawMix = parseJson(row.mix_json);
+  const mixRecord = isRecord(rawMix) ? rawMix : null;
   return {
     id: row.id || "",
     name: row.name,
@@ -623,7 +628,8 @@ function rowToFlow(row: FlowsRow): FlowConfig {
     nextRunAt: row.next_run_at,
     lastRunAt: row.last_run_at,
     size: row.size,
-    mix: normalizeFlowMix(isRecord(rawMix) ? rawMix : null),
+    mix: normalizeFlowMix(mixRecord),
+    pluginCounts: normalizePluginCounts(mixRecord?.pluginCounts),
     tags: normalizeTextList(parseJson(row.tags_json)),
     excludeTags: normalizeTextList(parseJson(row.exclude_tags_json)),
     relatedArtists: normalizeTextList(parseJson(row.related_artists_json)),
@@ -722,7 +728,7 @@ function writeFlowRow(flow: FlowConfig, position: number) {
     flow.nextRunAt,
     flow.lastRunAt,
     flow.size,
-    JSON.stringify(flow.mix),
+    mixJson(flow),
     JSON.stringify(flow.tags),
     JSON.stringify(flow.excludeTags),
     JSON.stringify(flow.relatedArtists),
@@ -907,6 +913,15 @@ const canUserAccessOwnerScopedEntity = (user: AccessUser, ownerUserId: number | 
 const addedBy = (playlist: StaticPlaylist, actorUserId: number | null | undefined) =>
   actorUserId != null && actorUserId !== playlist.ownerUserId ? actorUserId : null;
 
+// pluginCounts rides inside mix_json (a free-form blob) so legacy rows need
+// no schema migration; the native keys stay exactly FlowMix.
+function mixJson(flow: FlowConfig) {
+  const counts = normalizePluginCounts(flow.pluginCounts);
+  return Object.keys(counts).length > 0
+    ? JSON.stringify({ ...flow.mix, pluginCounts: counts })
+    : JSON.stringify(flow.mix);
+}
+
 const isOwnedByUser = (entity: OwnedEntity | null | undefined, userId: number | null) =>
   Number(entity?.ownerUserId) === Number(userId);
 
@@ -918,6 +933,7 @@ function mergeFlowPatch(current: FlowConfig, patch: FlowUpdates) {
     name: patch.name ?? current.name,
     size: patch.size ?? current.size,
     mix: patch.mix ?? current.mix,
+    pluginCounts: normalizePluginCounts(patch.pluginCounts ?? current.pluginCounts),
     tags: patch.tags ?? current.tags,
     excludeTags: patch.excludeTags ?? current.excludeTags,
     relatedArtists: patch.relatedArtists ?? current.relatedArtists,
@@ -1100,6 +1116,7 @@ export const flowPlaylistConfig = {
   createFlow({
     name,
     mix,
+    pluginCounts,
     size,
     deepDive,
     recentListening,
@@ -1121,6 +1138,7 @@ export const flowPlaylistConfig = {
       id: randomUUID(),
       name,
       mix,
+      pluginCounts,
       size,
       deepDive,
       recentListening,

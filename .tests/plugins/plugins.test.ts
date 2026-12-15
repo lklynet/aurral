@@ -1134,6 +1134,60 @@ test("flows never call a plugin whose capability is off, in safe mode, or with a
   assert.equal(lastError(), null);
 });
 
+test("splitPluginBudgets honors per-plugin selections and falls back to even", async () => {
+  const { splitPluginBudgets } = await import("../../backend/services/plugins/pluginFlowSource.ts");
+  const fake = (id: string) => ({ manifest: { id, name: id } }) as never;
+  const plugins = [fake("alpha"), fake("beta")];
+  assert.deepEqual(splitPluginBudgets(5, plugins, { alpha: 3, beta: 2 }), [3, 2]);
+  // No stored per-plugin data (legacy flows): the old even split.
+  assert.deepEqual(splitPluginBudgets(5, plugins, null), [3, 2]);
+  assert.deepEqual(splitPluginBudgets(5, plugins, { alpha: 0, beta: 0 }), [3, 2]);
+  // A plugin with no weight gets none of the share.
+  assert.deepEqual(splitPluginBudgets(5, plugins, { alpha: 1, beta: 0 }), [5, 0]);
+  // Largest-remainder: 4 tracks across three equally weighted plugins.
+  assert.deepEqual(
+    splitPluginBudgets(4, [fake("a"), fake("b"), fake("c")], { a: 1, b: 1, c: 1 }),
+    [2, 1, 1],
+  );
+  assert.deepEqual(splitPluginBudgets(0, plugins, { alpha: 1 }), []);
+});
+
+test("per-plugin selections decide each plugin's share, not an even split", async () => {
+  seedFlowOwner();
+  const idsOf = (names: string[]) => names.flatMap((name) => libraryTracks(name, 1));
+  const alphaIds = idsOf(["Alpha One", "Alpha Two", "Alpha Three"]);
+  const betaIds = idsOf(["Beta One", "Beta Two"]);
+  await install(
+    "alpha",
+    { flowSource: true },
+    flowSourceReturning(`input.count === 3 ? { trackIds: ${JSON.stringify(alphaIds)} } : null`),
+  );
+  await install(
+    "beta",
+    { flowSource: true },
+    flowSourceReturning(`input.count === 2 ? { trackIds: ${JSON.stringify(betaIds)} } : null`),
+  );
+  await turnOn("alpha");
+  await turnOn("beta");
+
+  const tracks = await new FlowTrackSource().getPluginSourceTracks(
+    5,
+    { pluginCounts: { alpha: 3, beta: 2 } },
+    { ownerUserId: owner.id },
+  );
+
+  assert.deepEqual(
+    tracks.map((track) => [track.artistName, track.reason]),
+    [
+      ["Alpha One", "From Plugin alpha"],
+      ["Beta One", "From Plugin beta"],
+      ["Alpha Two", "From Plugin alpha"],
+      ["Beta Two", "From Plugin beta"],
+      ["Alpha Three", "From Plugin alpha"],
+    ],
+  );
+});
+
 test("every flow-source plugin gets an even share of the plugin tracks", async () => {
   seedFlowOwner();
   const idsOf = (names: string[]) => names.flatMap((name) => libraryTracks(name, 1));

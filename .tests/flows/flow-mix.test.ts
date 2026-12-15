@@ -1,6 +1,33 @@
 import assert from "node:assert/strict";
 import { test } from "vite-plus/test";
-import { normalizeFlowMix, splitFlowTotal } from "../../lib/flows.ts";
+import {
+  normalizeFlowMix,
+  normalizePluginCounts,
+  splitEvenly,
+  splitFlowTotal,
+  sumPluginCounts,
+} from "../../lib/flows.ts";
+
+test("plugin counts keep positive whole numbers, capped like the native steppers", () => {
+  assert.deepEqual(normalizePluginCounts({ alpha: 12.6, off: 0, negative: -4, junk: "x", "": 5 }), {
+    alpha: 13,
+  });
+  assert.deepEqual(normalizePluginCounts(null), {});
+  assert.deepEqual(normalizePluginCounts([1, 2]), {});
+  assert.deepEqual(normalizePluginCounts({ alpha: 250 }), { alpha: 100 });
+});
+
+test("sumPluginCounts adds only positive entries", () => {
+  assert.equal(sumPluginCounts({ alpha: 3, zero: 0, negative: -2 }), 3);
+  assert.equal(sumPluginCounts(undefined), 0);
+});
+
+test("splitEvenly spreads the remainder one track at a time", () => {
+  assert.deepEqual(splitEvenly(5, 2), [3, 2]);
+  assert.deepEqual(splitEvenly(4, 4), [1, 1, 1, 1]);
+  assert.deepEqual(splitEvenly(1, 3), [1, 0, 0]);
+  assert.deepEqual(splitEvenly(0, 3), []);
+});
 
 test("saved source counts read back the same, including a one-track source", () => {
   const cases = [

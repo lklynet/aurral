@@ -5,13 +5,80 @@ import {
   FOCUS_NEEDS_SEEDS,
   buildFlowFromForm,
   describeFlowRecipe,
+  flowDraftTotal,
   flowToForm,
   formatFlowFreshness,
   formatFlowSchedule,
   formatNextRefresh,
+  isFlowDirty,
 } from "../../frontend/src/pages/playlists/flowPageUtils.ts";
 
 const only = (source: string) => ({ mix: { [source]: 100 } });
+
+const legacyPlugins = {
+  size: 10,
+  mix: { discover: 0, mix: 0, trending: 0, focus: 0, newReleases: 0, plugins: 10 },
+};
+
+test("a legacy plugin weight migrates to an even split across the installed plugins", () => {
+  const draft = flowToForm(legacyPlugins, ["alpha", "beta"]);
+  assert.deepEqual(draft.pluginCounts, { alpha: 5, beta: 5 });
+  assert.equal(draft.counts.plugins, 0);
+});
+
+test("stored per-plugin selections survive and zero the aggregate", () => {
+  const draft = flowToForm({ ...legacyPlugins, pluginCounts: { alpha: 6, beta: 4 } }, [
+    "alpha",
+    "beta",
+  ]);
+  assert.deepEqual(draft.pluginCounts, { alpha: 6, beta: 4 });
+  assert.equal(draft.counts.plugins, 0);
+});
+
+test("a legacy weight stays put when no plugin is installed", () => {
+  const draft = flowToForm(legacyPlugins);
+  assert.deepEqual(draft.pluginCounts, {});
+  assert.equal(draft.counts.plugins, 10);
+});
+
+const fullMix = (overrides: Partial<Record<string, number>>) => ({
+  discover: 0,
+  mix: 0,
+  trending: 0,
+  focus: 0,
+  newReleases: 0,
+  plugins: 0,
+  ...overrides,
+});
+
+test("the draft total counts every plugin row", () => {
+  const draft = flowToForm({ size: 10, mix: fullMix({ discover: 10 }) }, ["alpha"]);
+  draft.pluginCounts = { alpha: 4 };
+  assert.equal(flowDraftTotal(draft), 14);
+});
+
+test("saving re-aggregates the plugin rows into the mix", () => {
+  const draft = flowToForm({ size: 10, mix: fullMix({ discover: 10 }) }, ["alpha", "beta"]);
+  draft.pluginCounts = { alpha: 6, beta: 4 };
+  const payload = buildFlowFromForm({ ...draft, name: "Test", scheduleDays: [1] });
+  assert.equal(payload.mix.plugins, 10);
+  assert.deepEqual(payload.pluginCounts, { alpha: 6, beta: 4 });
+  assert.equal(payload.size, 20);
+});
+
+test("an untouched legacy draft saves back unchanged", () => {
+  const draft = flowToForm(legacyPlugins);
+  const payload = buildFlowFromForm({ ...draft, name: "Test", scheduleDays: [1] });
+  assert.equal(payload.mix.plugins, 10);
+  assert.deepEqual(payload.pluginCounts, {});
+});
+
+test("a migrated legacy draft is not dirty against its own flow", () => {
+  const draft = flowToForm(legacyPlugins, ["alpha", "beta"]);
+  assert.equal(isFlowDirty(legacyPlugins, draft, ["alpha", "beta"]), false);
+  draft.pluginCounts = { alpha: 6, beta: 5 };
+  assert.equal(isFlowDirty(legacyPlugins, draft, ["alpha", "beta"]), true);
+});
 
 test("the recipe line names what a flow is built from", () => {
   const cases: [Parameters<typeof describeFlowRecipe>[0], string][] = [

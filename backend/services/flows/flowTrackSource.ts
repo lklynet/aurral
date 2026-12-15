@@ -32,7 +32,7 @@ import { getRecentListeningArtists } from "./flowTemplates.ts";
 import {
   flowSourcePlugins,
   pluginFlowSourceTrackIds,
-  splitFlowSourceBudget,
+  splitPluginBudgets,
 } from "../plugins/pluginFlowSource.ts";
 import BoundedMap from "../boundedMap.ts";
 import type { NormalizedTrack } from "../providers/metadataMappers.ts";
@@ -77,6 +77,7 @@ export const flowRunSpec = ({
   yearFrom,
   yearTo,
   mix,
+  pluginCounts,
 }: FlowConfig) => ({
   id,
   ownerUserId,
@@ -89,6 +90,7 @@ export const flowRunSpec = ({
   yearFrom,
   yearTo,
   mix,
+  pluginCounts,
 });
 
 export type FlowRunSpec = Partial<Omit<ReturnType<typeof flowRunSpec>, "mix">> & {
@@ -1044,7 +1046,7 @@ export class FlowTrackSource {
     const user = this._pluginSourceUser(ownerUserId);
     if (!user) return [];
     const artists = this._pluginSourceSeeds(flow, ownerUserId);
-    const budgets = splitFlowSourceBudget(limit, plugins.length);
+    const budgets = splitPluginBudgets(limit, plugins, flow.pluginCounts);
     const answers = await Promise.all(
       plugins.map(async (plugin, index) => {
         const budget = budgets[index] ?? 0;
