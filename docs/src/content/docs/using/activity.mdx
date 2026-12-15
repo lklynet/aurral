@@ -7,6 +7,14 @@ Select **Activity** next to search to see what Aurral is downloading. Select the
 
 **In progress** groups tracks by album, playlist or Flow. Open a group to see what’s left, or search Activity for a track, artist or album. **Recent** shows what finished. Select a track to see its source and details.
 
+## Audio analysis
+
+**Audio analysis** under **In progress** counts local files Aurral has checked for [Smart Shuffle](/using/player/#smart-shuffle-and-smart-repeat). It can appear after an update or when you add music. Your tracks are playable while analysis runs.
+
+**Paused during playback** means Aurral is giving the player priority. **Waiting for system resources** means it will try again when the server has capacity. Both resume automatically. The row disappears when the work is done.
+
+Admins can [disable background analysis](/admin/environment/#resource-tuning) with `AURRAL_AUDIO_ANALYSIS=0`. This also hides Smart Shuffle and keeps existing matches.
+
 ## Review a download
 
 A dot on Activity means a track needs your decision. If the length or artist credit looks off, Aurral tries other results first. When it can’t find a closer match, you can **Preview** the file.
