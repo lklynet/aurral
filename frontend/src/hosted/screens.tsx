@@ -10,7 +10,7 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/plus-jakarta-sans";
-import "@fontsource-variable/mona-sans";
+import "@fontsource-variable/archivo";
 import "../index.css";
 import { API_VERSION } from "../../../lib/apiContract.ts";
 import {

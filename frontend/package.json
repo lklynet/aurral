@@ -15,7 +15,6 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@fontsource-variable/archivo": "^5.3.1",
-    "@fontsource-variable/mona-sans": "^5.3.1",
     "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
     "@tanstack/react-query": "^5.108.7",
     "@tanstack/react-virtual": "^3.14.34",

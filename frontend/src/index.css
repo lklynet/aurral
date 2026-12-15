@@ -3,7 +3,7 @@
   --font-sans:
     "Plus Jakarta Sans Variable", ui-sans-serif, system-ui, -apple-system, blinkmacsystemfont,
     "Segoe UI", sans-serif;
-  --font-display: "Mona Sans Variable", var(--font-sans);
+  --font-display: "Archivo Variable", var(--font-sans);
   --font-mono: ui-monospace, sfmono-regular, menlo, monaco, consolas, monospace;
   --aurral-font-2xs: 0.6875rem;
   --aurral-font-xs: 0.75rem;
@@ -16,6 +16,9 @@
   --aurral-font-3xl: 2rem;
   --aurral-font-title: clamp(1.75rem, 1.25rem + 1.5vw, 2.25rem);
   --aurral-font-display: clamp(2.5rem, 1rem + 6vw, 5.5rem);
+  --aurral-weight-title: 800;
+  --aurral-weight-display: 900;
+  --aurral-tracking-hero: -0.05em;
   --aurral-tracking-title: -0.02em;
   --aurral-tracking-display: -0.035em;
   --aurral-icon-xs: 0.875rem;
@@ -5234,13 +5237,21 @@ textarea:disabled {
   margin-bottom: 1.5rem;
 }
 
-.search-page__title {
+.page-title,
+.search-page__title,
+.native-library-detail h2,
+.collection-header__title {
   margin: 0;
   color: var(--aurral-text);
   font-size: var(--aurral-font-title);
-  font-weight: 700;
-  line-height: 1.15;
+  font-family: var(--font-display);
+  font-weight: var(--aurral-weight-title);
   letter-spacing: var(--aurral-tracking-display);
+  line-height: 1.1;
+}
+
+.search-page__title {
+  line-height: 1.15;
 }
 
 .search-page__title-row {
@@ -5627,15 +5638,6 @@ textarea:disabled {
   animation: fade-in var(--aurral-duration-base) var(--aurral-ease-out);
 }
 
-.page-title {
-  margin: 0;
-  color: var(--aurral-text);
-  font-size: var(--aurral-font-title);
-  font-weight: 700;
-  line-height: 1.1;
-  letter-spacing: var(--aurral-tracking-title);
-}
-
 .library-page__toolbar {
   position: relative;
   width: 100%;
@@ -5814,6 +5816,7 @@ textarea:disabled {
 }
 
 .native-library-count {
+  font-family: var(--font-sans);
   display: inline-block;
   min-width: 1.5rem;
   padding-top: 0.15rem;
@@ -7336,13 +7339,6 @@ button.native-library-genre-row:focus-visible {
 
 .native-library-detail h2,
 .collection-header__title {
-  margin: 0;
-  color: var(--aurral-text);
-  font-family: var(--font-display);
-  font-size: var(--aurral-font-title);
-  font-weight: 700;
-  line-height: 1.1;
-  letter-spacing: var(--aurral-tracking-display);
   overflow-wrap: anywhere;
 }
 

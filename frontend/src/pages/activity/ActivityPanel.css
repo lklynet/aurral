@@ -55,7 +55,6 @@
   margin-right: 0.625rem;
 }
 .activity-heading h2 {
-  font-family: var(--font-display);
   font-size: var(--aurral-font-xl);
   font-weight: 700;
   letter-spacing: var(--aurral-tracking-title);
