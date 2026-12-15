@@ -2,6 +2,8 @@ import path from "path";
 import fs from "fs/promises";
 import { constants as fsConstants } from "fs";
 import { asAppError } from "../../../lib/errors.ts";
+import { withPlaylistMutationLock } from "../downloadJobs/downloadLocks.ts";
+import { hasNewPlaylistAudio } from "./smartOrganize.ts";
 import { flowPlaylistConfig } from "./flowPlaylistConfig.ts";
 import { downloadTracker } from "../downloadJobs/downloadTracker.ts";
 import { writePlaylistArtworkWebpFromBuffer } from "../playlistArtwork.ts";
@@ -60,6 +62,14 @@ const stringList = (value: unknown) =>
 function mergeEntityIds(left: string[] | null | undefined, right: string[] | null | undefined) {
   if (left == null || right == null) return null;
   return [...new Set([...left, ...right])];
+}
+
+async function placeAnalyzedTracks({ id, smartOrganize }: { id: string; smartOrganize: boolean }) {
+  if (!smartOrganize || !hasNewPlaylistAudio(id)) return;
+  await withPlaylistMutationLock(id, () => {
+    const playlist = flowPlaylistConfig.getStaticPlaylist(id, true);
+    if (playlist?.smartOrganize) flowPlaylistConfig.savePlaylistOrder(playlist, true);
+  });
 }
 
 export class PlaylistManager {
@@ -148,6 +158,7 @@ export class PlaylistManager {
     }
     if (!entity || !fileName) return null;
     await this._ensureFlowArtwork(id, names.get(id) ?? entity.name, flow ? "Flow" : "Playlist");
+    if ("smartOrganize" in entity) await placeAnalyzedTracks(entity);
     const tracks = await collectPlaylistFileTracks(id);
     const filePath = path.join(this.libraryRoot, fileName);
     const content = buildPlaylistFile(tracks, {

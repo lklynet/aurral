@@ -23,6 +23,7 @@ export const API_FEATURES = [
   "friends",
   "playlistMembers",
   "playlistDetails",
+  "smartOrganize",
   "blends",
   "localPeople",
   "friendProfiles",

@@ -1,3 +1,4 @@
+import { organizeTracks } from "./smartOrganize.ts";
 import { randomBytes, randomUUID } from "crypto";
 import { db } from "../../config/db-sqlite.ts";
 import { getDiscoverPlaylistPreset } from "../../config/discoverPlaylistPresets.ts";
@@ -121,6 +122,7 @@ export interface StoredStaticPlaylist {
   importSource?: StoredImportSource | null;
   recordHistory?: unknown;
   showTrackAvailability?: unknown;
+  smartOrganize?: boolean;
   importedAt?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -348,6 +350,7 @@ const assignUniqueMembershipIds = (rawTracks: PlaylistTrackInput[] | undefined) 
 const normalizeStaticPlaylist = (playlist: StoredStaticPlaylist | null | undefined) => {
   const source = playlist ?? {};
   const tracks = assignUniqueMembershipIds(source.tracks);
+  const importSource = normalizeImportSource(source.importSource);
   const ownerUserId = normalizeOwnerUserId(source.ownerUserId);
   const memberUserIds = normalizeMemberUserIds(source.memberUserIds, ownerUserId);
   const createdAt = finiteNumberOrNull(source.createdAt) ?? Date.now();
@@ -360,7 +363,8 @@ const normalizeStaticPlaylist = (playlist: StoredStaticPlaylist | null | undefin
     sourceFlowId: trimmedOrNull(source.sourceFlowId),
     discoverPresetId: trimmedOrNull(source.discoverPresetId),
     description: trimmedOrNull(source.description),
-    importSource: normalizeImportSource(source.importSource),
+    importSource,
+    smartOrganize: source.smartOrganize === true && !importSource?.syncEnabled,
     recordHistory: source.recordHistory !== false,
     showTrackAvailability: source.showTrackAvailability === true,
     importedAt: finiteNumberOrNull(source.importedAt) ?? Date.now(),
@@ -375,6 +379,7 @@ export type FlowConfig = ReturnType<typeof normalizeFlow>;
 export type StaticPlaylist = ReturnType<typeof normalizeStaticPlaylist>;
 
 const isSameEdit = (left: StaticPlaylist, right: StaticPlaylist) =>
+  left.smartOrganize === right.smartOrganize &&
   left.name === right.name &&
   left.description === right.description &&
   left.tracks.length === right.tracks.length &&
@@ -471,8 +476,8 @@ const upsertPlaylistStmt = db.prepare(`
   INSERT INTO playlists (
     id, name, owner_user_id, source_name, source_flow_id, discover_preset_id,
     description, import_source_json, record_history, show_track_availability,
-    imported_at, created_at, updated_at, position
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    imported_at, created_at, updated_at, position, smart_organize
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(id) DO UPDATE SET
     name = excluded.name,
     owner_user_id = excluded.owner_user_id,
@@ -483,6 +488,7 @@ const upsertPlaylistStmt = db.prepare(`
     import_source_json = excluded.import_source_json,
     record_history = excluded.record_history,
     show_track_availability = excluded.show_track_availability,
+    smart_organize = excluded.smart_organize,
     imported_at = excluded.imported_at,
     created_at = excluded.created_at,
     updated_at = excluded.updated_at
@@ -502,7 +508,7 @@ const insertTracksBatchStmt = db.prepare<[string, string]>(`
     membership_id, playlist_id, position, library_track_id, library_album_id,
     canonical_job_id, artist_name, track_name, album_name, artist_mbid, album_mbid,
     track_mbid, release_mbid, release_year, duration_ms, track_number, disc_number,
-    artist_aliases_json, reason, added_by_user_id
+    artist_aliases_json, reason, added_by_user_id, smart_pending
   )
   SELECT
     json_extract(value, '$.membershipId'),
@@ -524,7 +530,8 @@ const insertTracksBatchStmt = db.prepare<[string, string]>(`
     json_extract(value, '$.discNumber'),
     json_extract(value, '$.artistAliasesJson'),
     json_extract(value, '$.reason'),
-    json_extract(value, '$.addedByUserId')
+    json_extract(value, '$.addedByUserId'),
+    json_extract(value, '$.smartPending')
   FROM json_each(?)
 `);
 const deletePlaylistStmt = db.prepare<[string]>("DELETE FROM playlists WHERE id = ?");
@@ -670,6 +677,7 @@ function playlistDetails(row: PlaylistWithMembersRow) {
     importSource,
     recordHistory: row.record_history === 1,
     showTrackAvailability: row.show_track_availability === 1,
+    smartOrganize: row.smart_organize === 1,
     importedAt: row.imported_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -717,7 +725,7 @@ function writeFlowRow(flow: FlowConfig, position: number) {
   );
 }
 
-function resolveLibraryLinks(tracks: readonly PlaylistTrack[]) {
+function resolveLibraryLinks(tracks: StaticPlaylist["tracks"]) {
   const explicitTrackIds = [
     ...new Set(
       tracks.map((track) => track.libraryTrackId).filter((id): id is number => id != null),
@@ -768,11 +776,27 @@ function resolveLibraryLinks(tracks: readonly PlaylistTrack[]) {
         libraryAlbumId = linked.albumId;
       }
     }
-    return { libraryTrackId, libraryAlbumId };
+    const linked = { ...track };
+    if (libraryTrackId != null) linked.libraryTrackId = libraryTrackId;
+    else delete linked.libraryTrackId;
+    if (libraryAlbumId != null) linked.libraryAlbumId = libraryAlbumId;
+    else delete linked.libraryAlbumId;
+    return linked;
   });
 }
 
-function writeStaticPlaylistRow(playlist: StaticPlaylist, position: number) {
+function preparePlaylistOrder(playlist: StaticPlaylist, wasEnabled: boolean) {
+  const linked = resolveLibraryLinks(playlist.tracks);
+  const organized = playlist.smartOrganize ? organizeTracks(playlist.id, linked, wasEnabled) : null;
+  const savedTracks = organized?.tracks ?? linked;
+  const updatedAt = savedTracks.some((track, i) => track !== linked[i])
+    ? Date.now()
+    : playlist.updatedAt;
+  return { savedTracks, updatedAt, pending: organized?.pending };
+}
+
+function writeStaticPlaylistRow(playlist: StaticPlaylist, position: number, wasEnabled = false) {
+  const { savedTracks, updatedAt, pending } = preparePlaylistOrder(playlist, wasEnabled);
   upsertPlaylistStmt.run(
     playlist.id,
     playlist.name,
@@ -786,32 +810,23 @@ function writeStaticPlaylistRow(playlist: StaticPlaylist, position: number) {
     playlist.showTrackAvailability ? 1 : 0,
     playlist.importedAt,
     playlist.createdAt,
-    playlist.updatedAt,
+    updatedAt,
     position,
+    Number(playlist.smartOrganize),
   );
   deleteMembersForPlaylistStmt.run(playlist.id);
   if (playlist.memberUserIds?.length) {
     insertMembersBatchStmt.run(playlist.id, JSON.stringify(playlist.memberUserIds));
   }
   deleteTracksForPlaylistStmt.run(playlist.id);
-  const links = resolveLibraryLinks(playlist.tracks);
-  const savedTracks: (PlaylistTrack & { membershipId: string })[] = [];
-  if (playlist.tracks.length) {
-    const batch = playlist.tracks.map((track, trackPosition) => {
-      const { libraryTrackId, libraryAlbumId } = links[trackPosition] ?? {
-        libraryTrackId: null,
-        libraryAlbumId: null,
-      };
-      savedTracks.push({
-        ...track,
-        ...(libraryTrackId != null && { libraryTrackId }),
-        ...(libraryAlbumId != null && { libraryAlbumId }),
-      });
+  if (savedTracks.length) {
+    const batch = savedTracks.map((track, trackPosition) => {
       return {
         membershipId: track.membershipId,
+        smartPending: Number(pending?.has(track.membershipId) ?? false),
         position: trackPosition,
-        libraryTrackId,
-        libraryAlbumId,
+        libraryTrackId: track.libraryTrackId ?? null,
+        libraryAlbumId: track.libraryAlbumId ?? null,
         canonicalJobId: track.canonicalJobId ?? null,
         artistName: track.artistName,
         trackName: track.trackName,
@@ -831,7 +846,7 @@ function writeStaticPlaylistRow(playlist: StaticPlaylist, position: number) {
     });
     insertTracksBatchStmt.run(playlist.id, JSON.stringify(batch));
   }
-  return { ...playlist, tracks: savedTracks, trackCount: savedTracks.length };
+  return { ...playlist, updatedAt, tracks: savedTracks, trackCount: savedTracks.length };
 }
 
 const saveFlowTx = db.transaction((flow: FlowConfig) => {
@@ -852,7 +867,7 @@ const replaceFlowsTx = db.transaction((rawFlows: readonly StoredFlow[]) => {
 const saveStaticPlaylistTx = db.transaction((playlist: StaticPlaylist) => {
   const existing = selectPlaylistByIdStmt.get(playlist.id);
   const position = existing ? existing.position : (nextPlaylistPositionStmt.get()?.next_pos ?? 0);
-  const saved = writeStaticPlaylistRow(playlist, position);
+  const saved = writeStaticPlaylistRow(playlist, position, existing?.smart_organize === 1);
   bumpRevisionStmt.run();
   if (cachedStaticPlaylists) {
     const idx = cachedStaticPlaylists.findIndex((entry) => entry.id === saved.id);
@@ -1280,10 +1295,10 @@ export const flowPlaylistConfig = {
     return row ? playlistDetails(row) : null;
   },
 
-  getStaticPlaylist(playlistId: string) {
+  getStaticPlaylist(playlistId: string, fresh = false) {
     const id = String(playlistId || "").trim();
     if (!id) return null;
-    if (cachedStaticPlaylists && !childCacheExpired(staticPlaylistsCachedAt)) {
+    if (!fresh && cachedStaticPlaylists && !childCacheExpired(staticPlaylistsCachedAt)) {
       return cachedStaticPlaylists.find((playlist) => playlist.id === id) ?? null;
     }
     const row = selectPlaylistByIdStmt.get(id);
@@ -1360,6 +1375,10 @@ export const flowPlaylistConfig = {
       }),
     );
     return saveStaticPlaylistTx(next);
+  },
+
+  savePlaylistOrder(current: StaticPlaylist, smartOrganize: boolean, tracks = current.tracks) {
+    return saveStaticPlaylistTx(stampEdit(current, { ...current, smartOrganize, tracks }));
   },
 
   updateStaticPlaylist(playlistId: string, updates?: StaticPlaylistUpdates) {

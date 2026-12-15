@@ -1,3 +1,4 @@
+import { audioAnalysisEnabled } from "../../config/constants.ts";
 import { hasPermission } from "../../../lib/permissions.ts";
 import { getPlaylistArtworkRevisions } from "../playlistArtworkState.ts";
 import { staticPlaylistJobs, staticPlaylistStatusCounts } from "./playlistJobs.ts";
@@ -274,6 +275,9 @@ function summarizeStaticPlaylist(
     trackCount: Math.max(jobTotal, Number(playlist.trackCount || 0)),
     recordHistory: playlist.recordHistory !== false,
     showTrackAvailability: playlist.showTrackAvailability === true,
+    ...((audioAnalysisEnabled || playlist.smartOrganize) && {
+      smartOrganize: playlist.smartOrganize,
+    }),
     importSource: formatStaticPlaylistImportSource(playlist.importSource),
   };
 }

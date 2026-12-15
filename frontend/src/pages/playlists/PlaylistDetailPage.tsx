@@ -1,5 +1,5 @@
 import { usePlaylistArtwork } from "../../hooks/usePlaylistArtwork.ts";
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import {
@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Share,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Unlink,
   Users,
@@ -220,6 +221,7 @@ function resolveImportMeta(
 }
 
 function buildManageMenuItems(params: {
+  smartOrganize: LibraryMenuItem | null;
   playlist: StaticPlaylist;
   publicMenuItem: ReturnType<typeof usePublicPlaylist>["menuItem"];
   isSynced: boolean;
@@ -276,6 +278,7 @@ function buildManageMenuItems(params: {
 
   return groupMenuItems(
     [
+      params.smartOrganize,
       params.publicMenuItem,
       { id: "edit", label: "Edit details", icon: Pencil, onSelect: params.onEdit },
       !params.isSynced
@@ -528,6 +531,7 @@ function buildPlaylistMetaNode(params: {
 }
 
 function buildDetailActionMenuItems(params: {
+  smartOrganize: LibraryMenuItem | null;
   canManage: boolean;
   playlist: StaticPlaylist;
   publicMenuItem: ReturnType<typeof usePublicPlaylist>["menuItem"];
@@ -554,6 +558,7 @@ function buildDetailActionMenuItems(params: {
     ]);
   }
   return buildManageMenuItems({
+    smartOrganize: params.smartOrganize,
     playlist: params.playlist,
     publicMenuItem: params.publicMenuItem,
     isSynced: params.importMeta.isSynced,
@@ -578,6 +583,63 @@ function canUserManagePlaylist(
   return user?.role === "admin" || ownerUserId === user?.id;
 }
 
+function useSmartOrganize(
+  playlist: StaticPlaylist,
+  refresh: () => Promise<unknown>,
+  fetchStatus: () => Promise<unknown>,
+) {
+  const { hasFeature } = useAuth();
+  const { showSuccess, showError } = useToast();
+  const [busy, setBusy] = useState(false);
+  const lastEdit = useRef(playlist.updatedAt);
+  useEffect(() => {
+    if (playlist.smartOrganize && !busy && lastEdit.current !== playlist.updatedAt) void refresh();
+    lastEdit.current = playlist.updatedAt;
+  }, [busy, playlist.smartOrganize, playlist.updatedAt, refresh]);
+  if (
+    !hasFeature("smartOrganize") ||
+    playlist.smartOrganize == null ||
+    playlist.importSource?.syncEnabled
+  )
+    return null;
+  const order = sharedPlaylist["track-order"].$put;
+  type Change = Exclude<InferRequestType<typeof order>["json"], { jobIds: string[] }>;
+  const save = async (json: Change) => {
+    setBusy(true);
+    try {
+      const result = await parseResponse(
+        order({ param: { playlistId: encodeURIComponent(playlist.id) }, json }),
+      );
+      await Promise.all([refresh(), fetchStatus()]);
+      const undo = "undo" in result ? result.undo : undefined;
+      if (undo) {
+        showSuccess({
+          message: "Smart organize is on",
+          action: { label: "Undo", onClick: () => save({ smartOrganize: false, undo }) },
+          duration: 8000,
+        });
+      } else if (json.smartOrganize) {
+        showSuccess("Smart organize is on");
+      } else {
+        showSuccess(json.undo ? "Previous order restored" : "Smart organize is off");
+      }
+    } catch (err) {
+      showError(getApiErrorMessage(err, "Could not update Smart organize"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return {
+    id: "smart-organize",
+    label: "Smart organize",
+    description: "Arrange current and new tracks by sound and tempo.",
+    icon: Sparkles,
+    checked: playlist.smartOrganize,
+    disabled: busy,
+    onSelect: () => save({ smartOrganize: !playlist.smartOrganize }),
+  } satisfies LibraryMenuItem;
+}
+
 function PlaylistDetail({
   playlist,
   playlistTracks,
@@ -592,6 +654,7 @@ function PlaylistDetail({
   const share = useShareAction();
   const pluginActions = usePlaylistPluginActions(playlist.id);
   const { tracks: savedTracks, loading, error, refresh } = playlistTracks;
+  const smartOrganize = useSmartOrganize(playlist, refresh, fetchStatus);
   const hiddenTrackIds = useHiddenPlaylistTracks().get(playlist.id);
   const source = browsePlaylistSource(playlist.importSource);
   const hasSource = Boolean(source);
@@ -760,6 +823,7 @@ function PlaylistDetail({
     );
 
   const menuItems = buildDetailActionMenuItems({
+    smartOrganize,
     canManage,
     playlist,
     publicMenuItem: publicPlaylist.menuItem,
