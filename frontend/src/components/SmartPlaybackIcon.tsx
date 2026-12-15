@@ -1,6 +1,6 @@
 import { useId } from "react";
 
-export const smartPlaybackColors = [
+const smartPlaybackColors = [
   [0, "#45f4c3"],
   [0.27, "#47d2ff"],
   [0.5, "#9782ff"],
