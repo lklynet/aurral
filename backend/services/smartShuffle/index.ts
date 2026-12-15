@@ -3,6 +3,7 @@ import { audioAnalysisEnabled } from "../../config/apiContract.ts";
 import { db } from "../../config/db-sqlite.ts";
 import type { ShuffleLinksRow, LibraryMediaFilesRow } from "../../db/rows.ts";
 import { smartShuffleQueue } from "../jobs/queues.ts";
+import { pendingGroups } from "../soundGroups/store.ts";
 import { toQueueTracks } from "../queueTracks.ts";
 
 const pending = db.prepare<[], { count: number }>(
@@ -15,7 +16,7 @@ export type AnalysisSchedule = { delayMs: number; waitingForResources?: boolean 
 export function scheduleShuffleIndex(
   { delayMs, waitingForResources }: AnalysisSchedule = { delayMs: 60_000 },
 ) {
-  if (audioAnalysisEnabled && hasPending.get()) {
+  if (audioAnalysisEnabled && (hasPending.get() || pendingGroups(false))) {
     smartShuffleQueue.enqueue(
       { batch: 32, waitingForResources },
       { dedupeKey: "analyze", delayMs, priority: -10 },

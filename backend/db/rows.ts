@@ -702,6 +702,23 @@ export interface SmartRepeatPlansRow {
   plan: string;
 }
 
+export interface SoundGroupsRow {
+  id: string;
+  title: string | null;
+  members: string;
+}
+
+export interface SoundIndexRow {
+  id: number;
+  changes: number;
+  indexed: number;
+}
+
+export interface SoundProfilesRow {
+  file_id: number;
+  features: Buffer;
+}
+
 export interface SpotifyImportArtistsRow {
   user_id: number;
   artist: string;

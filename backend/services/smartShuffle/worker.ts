@@ -11,6 +11,7 @@ import { smartShuffleQueue } from "../jobs/queues.ts";
 import { createJobWorker } from "../jobs/worker.ts";
 import { playbackSignal } from "../playbackActivity.ts";
 import { resolveRuntimeEntry } from "../runtimeEntry.ts";
+import { pendingGroups } from "../soundGroups/store.ts";
 import { matchSongs, readBeats } from "./fingerprint.ts";
 import { sampleSongs, scheduleShuffleIndex, type AnalysisSchedule } from "./index.ts";
 
@@ -216,6 +217,33 @@ async function analyzeBatch(
   throw new Error("Smart Shuffle analyzer exited early");
 }
 
+async function updateGroups(
+  changes: number,
+  share: number,
+  signal: AbortSignal,
+  budget: () => number | null,
+) {
+  const { refreshGroups } = await import("../soundGroups/indexer.ts");
+  let start = performance.now();
+  const busyError = new Error("Background work paused");
+  try {
+    await refreshGroups(changes, async () => {
+      signal.throwIfAborted();
+      const elapsed = performance.now() - start;
+      if (elapsed < 8) return;
+      await setTimeout(elapsed * (1 / share - 1), undefined, { signal });
+      const next = budget();
+      if (next === null) throw busyError;
+      share = next;
+      start = performance.now();
+    });
+    return { delayMs: 1000 };
+  } catch (error) {
+    if (error === busyError) return resourceRetry;
+    throw error;
+  }
+}
+
 export async function indexBatch(
   count: number,
   signal: AbortSignal,
@@ -228,20 +256,23 @@ export async function indexBatch(
   if (share === null) return resourceRetry;
   const files = batch.all(count, count).values();
   const first = files.next().value;
-  if (!first) return retryLater;
-  // Node --watch otherwise posts dependency reports on the analyzer's result channel.
-  const worker = new Worker(analyzerPath, {
-    env: { ...process.env, WATCH_REPORT_DEPENDENCIES: "" },
-  });
+  const refresh = pendingGroups(!!first);
   const stop = AbortSignal.any([signal, playback]);
+  let worker: Worker | undefined;
   try {
+    if (refresh) return await updateGroups(refresh.changes, share, stop, budget);
+    if (!first) return retryLater;
+    // Node --watch otherwise posts dependency reports on the analyzer's result channel.
+    worker = new Worker(analyzerPath, {
+      env: { ...process.env, WATCH_REPORT_DEPENDENCIES: "" },
+    });
     return await analyzeBatch(worker, files, first, share, budget, stop);
   } catch (error) {
     signal.throwIfAborted();
     if (stop.aborted) return retryLater;
     throw error;
   } finally {
-    await stopAnalyzer(worker, stop.aborted);
+    if (worker) await stopAnalyzer(worker, stop.aborted);
   }
 }
 

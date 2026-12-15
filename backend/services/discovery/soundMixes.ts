@@ -1,0 +1,75 @@
+import { matchesArtistKeys } from "../../../lib/artistMatch.ts";
+import { shuffle } from "../../../lib/shuffle.ts";
+import { audioAnalysisEnabled } from "../../config/apiContract.ts";
+import { db } from "../../config/db-sqlite.ts";
+import type { LibraryTracksRow, SoundGroupsRow } from "../../db/rows.ts";
+import { groups, groupById, tagsSql } from "../soundGroups/store.ts";
+import { getBlockedArtistKeys } from "./feedback.ts";
+import { getBlockedTagKeys } from "./blockedTags.ts";
+import type { Mix } from "./mixes.ts";
+
+type Member = Pick<LibraryTracksRow, "id"> & {
+  name: string;
+  mbid: string | null;
+  artistId: number | null;
+  genres: string | null;
+};
+
+const members = db.prepare<[number, string], Member>(`
+  SELECT t.id, coalesce(t.artist_name,f.artist_tag,ar.name,'') AS name,
+    coalesce(t.artist_mbid,ar.mbid) AS mbid,ar.id AS artistId,
+    CASE WHEN ? THEN concat_ws('|',${tagsSql("tracks", "t.id")},${tagsSql("albums", "a.id")},${tagsSql("artists", "ar.id")}) END AS genres
+  FROM json_each(?) ids CROSS JOIN library_tracks t ON t.id=ids.value
+  CROSS JOIN library_media_files f ON f.id=(
+    SELECT min(m.id) FROM library_media_files m CROSS JOIN sound_profiles p ON m.id=p.file_id
+    WHERE m.track_id=t.id AND m.available=1 AND length(p.features)>0
+  )
+  LEFT JOIN library_albums a ON a.id=f.album_id LEFT JOIN library_artists ar ON ar.id=a.artist_id
+  ORDER BY ids.key`);
+
+function visibleMix(userId: number) {
+  const blocked = getBlockedArtistKeys(userId);
+  const tags = getBlockedTagKeys(userId);
+  return (group: SoundGroupsRow): Mix | null => {
+    const songs = members
+      .all(Number(tags.size > 0), group.members)
+      .filter(
+        (song) =>
+          !matchesArtistKeys({ name: song.name, mbid: song.mbid, id: song.artistId }, blocked) &&
+          !song.genres?.split("|").some((key) => tags.has(key)),
+      );
+    if (songs.length < 10) return null;
+    const artists = songs.slice(0, 3).map((s) => s.name);
+    return {
+      id: group.id,
+      name: group.title ?? artists.slice(0, 2).join(" + "),
+      description: artists.join(", "),
+      trackIds: songs.map((s) => s.id),
+    };
+  };
+}
+
+export function soundMix(userId: number, id: string) {
+  const row = audioAnalysisEnabled && groupById.get(id);
+  return row ? visibleMix(userId)(row) : null;
+}
+
+const MIXES_PER_WEEK = 6;
+
+export function soundMixes(userId: number, week: number, random: () => number) {
+  const rows = audioAnalysisEnabled ? groups.all() : [];
+  if (!rows.length) return [];
+  const order = shuffle(rows, (size) => Math.floor(random() * size));
+  if (order.length > MIXES_PER_WEEK) {
+    const offset = (week * MIXES_PER_WEEK) % order.length;
+    order.push(...order.splice(0, offset));
+  }
+  const visible = visibleMix(userId);
+  const result: Mix[] = [];
+  for (const row of order) {
+    const mix = visible(row);
+    if (mix) result.push(mix);
+    if (result.length === MIXES_PER_WEEK) break;
+  }
+  return result;
+}

@@ -3,8 +3,8 @@ import { audioAnalysisEnabled } from "../config/apiContract.ts";
 import { db } from "../config/db-sqlite.ts";
 import type { LibraryMediaFilesRow, ShuffleSongsRow } from "../db/rows.ts";
 import { summarizeBeats } from "./smartShuffle/fingerprint.ts";
+import { distance, normalize, type Profile } from "./soundGroups/profile.ts";
 
-type Profile = { bpm: number; features: number[] };
 type Recording = Pick<LibraryMediaFilesRow, "track_id"> & Pick<ShuffleSongsRow, "bpm" | "beats">;
 
 const recordings = db.prepare<[string], Recording>(`
@@ -20,33 +20,6 @@ function readProfiles(ids: number[], profiles: Map<number, Profile>) {
     const features = summarizeBeats(beats);
     if (features) profiles.set(track_id, { bpm, features });
   }
-}
-
-function normalize(profiles: Profile[]) {
-  const dimensions = profiles[0]?.features.length ?? 0;
-  for (let i = 0; i < dimensions; i++) {
-    let sum = 0;
-    let squares = 0;
-    for (const { features } of profiles) {
-      const value = features[i] ?? 0;
-      sum += value;
-      squares += value * value;
-    }
-    const mean = sum / profiles.length;
-    const scale = Math.sqrt(Math.max(1e-8, squares / profiles.length - mean * mean));
-    for (const { features } of profiles) {
-      const z = ((features[i] ?? 0) - mean) / scale;
-      features[i] = Math.max(-3, Math.min(3, z));
-    }
-  }
-}
-
-function distance(a: Profile, b: Profile) {
-  let difference = 0;
-  for (let i = 0; i < a.features.length; i++)
-    difference += Math.abs((a.features[i] ?? 0) - (b.features[i] ?? 0));
-  const gap = Math.abs(Math.log2(a.bpm / b.bpm));
-  return difference / a.features.length + Math.min(gap, 0.07 + Math.abs(1 - gap));
 }
 
 export async function radioAudio(
