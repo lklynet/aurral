@@ -20,7 +20,14 @@ import {
 } from "../../lib/artistCredit.ts";
 import { yearFirstReleaseDate } from "../../lib/releaseDate.ts";
 import { dedupePlaylistTracks } from "../services/playlists/playlistTracks.ts";
-import type { LibraryAlbumsRow, LibraryTracksRow, SettingsRow, UsersRow } from "../db/rows.ts";
+import type {
+  LibraryAlbumsRow,
+  LibraryFileOperationItemsRow,
+  LibraryMediaFilesRow,
+  LibraryTracksRow,
+  SettingsRow,
+  UsersRow,
+} from "../db/rows.ts";
 
 type Migration = (db: Database.Database) => void;
 
@@ -1559,6 +1566,56 @@ const indexQueueReferences: Migration = (db) =>
     CREATE INDEX IF NOT EXISTS idx_library_tracks_recording ON library_tracks(mbid COLLATE NOCASE);
   `);
 
+const repairMovedLibraryFiles: Migration = (db) => {
+  type Move = Pick<LibraryFileOperationItemsRow, "source_path"> &
+    Pick<LibraryMediaFilesRow, "track_id" | "album_id"> & { target_path: string };
+  const moves = db
+    .prepare<[], Move>(`
+    WITH moves AS (
+      SELECT item.source_path, item.target_path, item.updated_at
+      FROM library_file_operations AS op
+      CROSS JOIN library_file_operation_items AS item ON item.operation_id = op.id
+      WHERE op.kind = 'ingest' AND op.status = 'complete'
+        AND json_extract(CASE WHEN json_valid(op.options_json) THEN op.options_json END, '$.mode') = 'move'
+        AND item.target_path IS NOT NULL AND item.source_path <> item.target_path
+        AND (item.status = 'done' OR (item.status = 'duplicate' AND CASE WHEN json_valid(item.details_json)
+          THEN json_extract(item.details_json, '$.action') = 'remove-duplicate'
+            OR json_extract(item.details_json, '$.sourceRemoved') = 1 END))
+      GROUP BY item.source_path HAVING count(*) = 1
+    )
+    SELECT moves.source_path, moves.target_path, old.track_id, old.album_id
+    FROM moves CROSS JOIN library_media_files AS old ON old.source = 'aurral' AND old.path = moves.source_path
+    WHERE old.created_at <= moves.updated_at AND (old.available = 0 OR old.updated_at <= moves.updated_at)
+      AND NOT EXISTS (
+        SELECT 1 FROM download_jobs AS job INDEXED BY idx_download_jobs_final_path
+        WHERE job.final_path = moves.source_path AND job.status = 'done'
+          AND (job.owner_type IS NOT 'library' OR coalesce(job.completed_at, job.created_at) > moves.updated_at)
+      )
+    ORDER BY moves.updated_at DESC
+  `)
+    .all();
+  const target = db.prepare<[string, number, number | null]>(`
+    SELECT 1 FROM library_media_files
+    WHERE source = 'aurral' AND path = ? AND track_id = ? AND album_id IS ? AND available = 1
+  `);
+  const relink = db.prepare<[string, string]>(`
+    UPDATE download_jobs INDEXED BY idx_download_jobs_final_path SET final_path = ?
+    WHERE final_path = ? AND status = 'done' AND owner_type = 'library'
+  `);
+  const forget = db.prepare<[string]>(
+    "DELETE FROM library_media_files WHERE source = 'aurral' AND path = ?",
+  );
+  // Work backwards so a second Move carries earlier playlist links to the final file.
+  const destinations = new Map<string, string>();
+  for (const move of moves) {
+    const kept = destinations.get(move.target_path) ?? move.target_path;
+    if (kept === move.source_path || !target.get(kept, move.track_id, move.album_id)) continue;
+    relink.run(kept, move.source_path);
+    forget.run(move.source_path);
+    destinations.set(move.source_path, kept);
+  }
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1627,6 +1684,7 @@ export const migrations: Migration[] = [
   resetSmartRepeatPlansForBeatGraph,
   indexSmartShuffle,
   indexQueueReferences,
+  repairMovedLibraryFiles,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {
