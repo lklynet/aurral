@@ -144,8 +144,10 @@ function buildQueueTrackFromLibraryEntry(
   });
 }
 
-export function queueTrackLookup(trackIds: number[]) {
-  const library = buildPublicLibrary(getLibraryForTrackIds({ ids: trackIds, availableOnly: true }));
+export function queueTrackLookup(trackIds: number[], source?: "local") {
+  const library = buildPublicLibrary(
+    getLibraryForTrackIds({ ids: trackIds, availableOnly: true, source }),
+  );
   const artists = new Map(library.artists.map((artist) => [artist.id, artist]));
   const albums = new Map(library.albums.map((album) => [album.id, album]));
   const tracks = new Map(library.tracks.map((track) => [track.id, track]));

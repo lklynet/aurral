@@ -7,6 +7,7 @@ import {
   ListMusic,
   MoreVertical,
   Plus,
+  SlidersHorizontal,
   Upload,
 } from "../../components/icons";
 import { Select } from "../../components/Select";
@@ -34,6 +35,7 @@ import {
 
 type ImportRequest = Pick<ComponentProps<typeof PlaylistImportModal>, "initialShareUrl">;
 
+const SmartPlaylistEditor = lazy(() => import("./smart/SmartPlaylistEditor"));
 const CreatePlaylistModal = lazy(() => import("../../components/CreatePlaylistModal"));
 const PlaylistImportModal = lazy(() =>
   import("./import/PlaylistImportModal.tsx").then((m) => ({ default: m.PlaylistImportModal })),
@@ -44,7 +46,9 @@ export default function PlaylistsPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { user } = useAuth();
+  const { user, hasFeature } = useAuth();
+  const [smart, setSmart] = useState(false);
+  const canCreateSmart = hasFeature("smartPlaylists");
   const { showSuccess, showError } = useToast();
   const pluginActions = usePluginActions()("playlists", {});
   const { status, loading, error, fetchStatus, getPlaylistStats, staticPlaylists } =
@@ -87,6 +91,7 @@ export default function PlaylistsPage() {
   const describePlaylist = (playlist: StaticPlaylist) => {
     const hiddenCount = hiddenTracks.get(playlist.id)?.size || 0;
     const parts = [
+      ...(playlist.importSource?.provider === "smart" ? ["Smart playlist"] : []),
       formatTrackTotal(
         Math.max(
           0,
@@ -131,6 +136,12 @@ export default function PlaylistsPage() {
               <ListMusic aria-hidden="true" />
               New playlist
             </button>
+            {canCreateSmart && (
+              <button type="button" className="btn btn-secondary" onClick={() => setSmart(true)}>
+                <SlidersHorizontal />
+                New smart playlist
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-secondary"
@@ -181,6 +192,16 @@ export default function PlaylistsPage() {
               menuLabel="Create playlist"
               items={[
                 { id: "new", label: "New playlist", icon: ListMusic, onSelect: openCreate },
+                ...(canCreateSmart
+                  ? [
+                      {
+                        id: "smart",
+                        label: "New smart playlist",
+                        icon: SlidersHorizontal,
+                        onSelect: () => setSmart(true),
+                      },
+                    ]
+                  : []),
                 {
                   id: "import",
                   label: "Import playlist",
@@ -220,6 +241,14 @@ export default function PlaylistsPage() {
         ) : null}
       </header>
       <div className="native-library-content">{renderContent()}</div>
+      {smart && (
+        <Suspense fallback={null}>
+          <SmartPlaylistEditor
+            onClose={() => setSmart(false)}
+            onSaved={(id) => navigate(playlistPath(id), { state: { created: true } })}
+          />
+        </Suspense>
+      )}
       {createOpen ? (
         <Suspense fallback={null}>
           <CreatePlaylistModal

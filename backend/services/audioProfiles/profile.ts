@@ -25,6 +25,7 @@ function normalize(values: number[]) {
 const stride = 39;
 const dimensions = 24;
 const featureCount = dimensions * 2;
+export const profileBytes = featureCount * 4;
 const byte = (x: number) => Math.min(255, Math.max(0, Math.round(x)));
 const decibels = (x: number) => (x - 200) / 2;
 
@@ -91,13 +92,13 @@ export function summarizeBeats(data: Buffer) {
   if (count < 12) return null;
   const mean = sums.map((sum) => sum / count);
   const spread = squares.map((sum, j) => Math.sqrt(Math.max(0, sum / count - at(mean, j) ** 2)));
-  const features = Buffer.alloc(featureCount * 4);
+  const features = Buffer.alloc(profileBytes);
   [...mean, ...spread].forEach((value, i) => features.writeFloatLE(value, i * 4));
   return features;
 }
 
 export function readFeatures(data: Buffer) {
-  if (data.length !== featureCount * 4) return null;
+  if (data.length !== profileBytes) return null;
   return Array.from({ length: featureCount }, (_, i) => data.readFloatLE(i * 4));
 }
 
@@ -197,7 +198,7 @@ export function profileFromRawBeats(buf: RawBeatBuffers) {
   const bpm = medianBpm(times, beats, sortScratch);
   if (!Number.isFinite(bpm)) return null;
 
-  const features = Buffer.allocUnsafe(featureCount * 4);
+  const features = Buffer.allocUnsafe(profileBytes);
   for (let j = 0; j < dimensions; j++) {
     const mean = f64(sums, j) / used;
     const spread = Math.sqrt(Math.max(0, f64(squares, j) / used - mean * mean));

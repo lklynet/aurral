@@ -45,6 +45,7 @@ import { PlaylistRecommendedSection } from "./PlaylistRecommendedSection.tsx";
 const ConfirmModal = lazy(() =>
   import("../../components/ConfirmModal.tsx").then((m) => ({ default: m.ConfirmModal })),
 );
+const SmartPlaylistEditor = lazy(() => import("./smart/SmartPlaylistEditor"));
 const PlaylistEditModal = lazy(() =>
   import("./PlaylistEditModal.tsx").then((m) => ({ default: m.PlaylistEditModal })),
 );
@@ -168,6 +169,7 @@ function resolveImportSourceSummary(
   isSynced: boolean,
   providerLabel: string,
 ) {
+  if (importSource?.provider === "smart") return "Smart playlist";
   if (isSynced) return `Synced from ${providerLabel || "another service"}`;
   if (importSource?.provider === "aurral-community" && importSource.lastSyncError) {
     return "No longer public";
@@ -648,7 +650,9 @@ function PlaylistDetail({
   fetchStatus,
 }: PlaylistDetailProps) {
   const navigate = useNavigate();
-  const { user, hasPermission } = useAuth();
+  const { user, hasPermission, hasFeature } = useAuth();
+  const [editingRules, setEditingRules] = useState(false);
+  const smart = isSmartPlaylist(playlist);
   const { showSuccess, showError } = useToast();
   const { artworkUrlFor } = usePlaylistArtwork();
   const share = useShareAction();
@@ -679,7 +683,7 @@ function PlaylistDetail({
   const canManage = canUserManagePlaylist(user, playlist.ownerUserId);
   const canDeleteTracks = hasPermission("deleteTrack") || hasPermission("deleteAlbum");
 
-  const fromPlugin = playlist.importSource?.provider.startsWith("plugin:") === true;
+  const fromPlugin = isPluginPlaylist(playlist);
   const pluginImportLists = useQuery(pluginImportListsQueryOptions(fromPlugin));
   const importMeta = resolveImportMeta(playlist, pluginImportLists.data?.importLists);
   const totalTracks = Math.max(
@@ -752,7 +756,9 @@ function PlaylistDetail({
           { fetch: syncFetch },
         ),
       );
-      if (!("tracksQueued" in result)) {
+      if (smart) {
+        showSuccess("Smart playlist refreshed");
+      } else if (!("tracksQueued" in result)) {
         showSuccess("Playlist is already up to date");
       } else {
         const queued = result.tracksQueued;
@@ -883,6 +889,14 @@ function PlaylistDetail({
                 playlist.name,
               ),
           },
+          ...smartActions(
+            playlist,
+            currentUserId,
+            hasFeature("smartPlaylists"),
+            () => setEditingRules(true),
+            syncing,
+            handleSync,
+          ),
           ...menuItems,
         ]}
       >
@@ -902,7 +916,7 @@ function PlaylistDetail({
         refresh={refresh}
         staticPlaylists={staticPlaylists}
         fetchStatus={fetchStatus}
-        emptyMessage="No tracks yet."
+        emptyMessage={emptyPlaylistText(playlist)}
         playbackSource={playbackSource}
       />
       {!importMeta.isSynced ? (
@@ -914,12 +928,24 @@ function PlaylistDetail({
           }}
         />
       ) : null}
+      {editingRules && (
+        <Suspense fallback={null}>
+          <SmartPlaylistEditor
+            playlist={playlist}
+            onClose={() => setEditingRules(false)}
+            onSaved={() => {
+              void fetchStatus();
+              void refresh();
+            }}
+          />
+        </Suspense>
+      )}
       <PlaylistDetailModals
         playlist={playlist}
         userId={currentUserId}
         owner={owner}
         canManage={canManage}
-        canDeleteTracks={canDeleteTracks}
+        canDeleteTracks={allowFileRemoval(playlist, canDeleteTracks)}
         totalTracks={totalTracks}
         editOpen={editOpen}
         membersOpen={membersOpen}
@@ -953,4 +979,32 @@ function PlaylistDetail({
       />
     </CollectionPage>
   );
+}
+
+const isSmartPlaylist = (playlist: StaticPlaylist) => playlist.importSource?.provider === "smart";
+const isPluginPlaylist = (playlist: StaticPlaylist) =>
+  playlist.importSource?.provider.startsWith("plugin:") === true;
+const emptyPlaylistText = (playlist: StaticPlaylist) =>
+  isSmartPlaylist(playlist) ? "No tracks match your rules yet." : "No tracks yet.";
+const allowFileRemoval = (playlist: StaticPlaylist, allowed: boolean) =>
+  !isSmartPlaylist(playlist) && allowed;
+function smartActions(
+  playlist: StaticPlaylist,
+  userId: number | null,
+  enabled: boolean,
+  edit: () => void,
+  syncing: boolean,
+  sync: () => void,
+): LibraryMenuItem[] {
+  if (!enabled || !isSmartPlaylist(playlist) || playlist.ownerUserId !== userId) return [];
+  return [
+    { id: "rules", label: "Edit rules", icon: SlidersHorizontal, onSelect: edit },
+    {
+      id: "refresh",
+      label: syncing ? "Refreshing…" : "Refresh now",
+      icon: RefreshCw,
+      disabled: syncing,
+      onSelect: sync,
+    },
+  ];
 }

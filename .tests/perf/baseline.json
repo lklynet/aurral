@@ -774,5 +774,29 @@
         "warm": 0
       }
     }
+  },
+  "smart playlist editor": {
+    "queries": {
+      "cold": 14,
+      "warm": 14
+    },
+    "bytes": 6792,
+    "scans": []
+  },
+  "smart playlist preview": {
+    "queries": {
+      "cold": 11,
+      "warm": 11
+    },
+    "bytes": 12124,
+    "scans": []
+  },
+  "smart playlist create": {
+    "queries": {
+      "cold": 30,
+      "warm": 30
+    },
+    "bytes": 69,
+    "scans": []
   }
 }

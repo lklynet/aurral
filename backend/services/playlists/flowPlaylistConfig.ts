@@ -1,4 +1,6 @@
 import { organizeTracks } from "./smartOrganize.ts";
+import * as v from "valibot";
+import { smartRecipeSchema } from "../../../lib/smartPlaylist.ts";
 import { randomBytes, randomUUID } from "crypto";
 import { db } from "../../config/db-sqlite.ts";
 import { getDiscoverPlaylistPreset } from "../../config/discoverPlaylistPresets.ts";
@@ -95,6 +97,7 @@ interface FlowUpdates {
 }
 
 interface StoredImportSource {
+  recipe?: unknown;
   syncDescription?: unknown;
   artworkUrl?: unknown;
   provider?: unknown;
@@ -309,10 +312,15 @@ export function isSyncedStaticPlaylist(
   return playlist?.importSource?.syncEnabled === true;
 }
 
+function sourceRecipe(provider: string, recipe: unknown) {
+  return provider === "smart" && v.is(smartRecipeSchema, recipe) ? recipe : undefined;
+}
+
 export function normalizeImportSource(value: StoredImportSource | null | undefined) {
   if (!value || typeof value !== "object") return null;
   const provider = String(value.provider || "").trim();
-  if (!isImportProvider(provider)) return null;
+  const recipe = sourceRecipe(provider, value.recipe);
+  if (!recipe && !isImportProvider(provider)) return null;
   const externalUsername = trimmedOrNull(value.externalUsername);
   const externalId = trimmedOrNull(value.externalId);
   const syncIntervalHours = Number(value.syncIntervalHours);
@@ -320,6 +328,7 @@ export function normalizeImportSource(value: StoredImportSource | null | undefin
     value.syncEnabled !== false && Number.isFinite(syncIntervalHours) && syncIntervalHours > 0;
   return {
     provider,
+    ...(recipe && { recipe }),
     externalId,
     ...(externalUsername && { externalUsername }),
     externalName: trimmedOrNull(value.externalName),
@@ -1379,6 +1388,13 @@ export const flowPlaylistConfig = {
 
   savePlaylistOrder(current: StaticPlaylist, smartOrganize: boolean, tracks = current.tracks) {
     return saveStaticPlaylistTx(stampEdit(current, { ...current, smartOrganize, tracks }));
+  },
+
+  recordUnchangedSync(playlistId: string, now: number) {
+    db.prepare(`UPDATE playlists SET import_source_json=json_set(import_source_json,
+        '$.lastSyncAt',?,'$.lastSyncFailedAt',NULL,'$.lastSyncError',NULL)
+      WHERE id=? AND import_source_json IS NOT NULL`).run(now, playlistId);
+    cachedStaticPlaylists = null;
   },
 
   updateStaticPlaylist(playlistId: string, updates?: StaticPlaylistUpdates) {

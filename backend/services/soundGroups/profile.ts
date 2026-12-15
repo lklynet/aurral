@@ -1,6 +1,8 @@
 export type Profile = { bpm: number; features: number[] };
 
-export function normalize(profiles: Profile[]) {
+export function profileNormalizer(profiles: Profile[]) {
+  const means: number[] = [];
+  const scales: number[] = [];
   const dimensions = profiles[0]?.features.length ?? 0;
   for (let i = 0; i < dimensions; i++) {
     let sum = 0;
@@ -12,11 +14,19 @@ export function normalize(profiles: Profile[]) {
     }
     const mean = sum / profiles.length;
     const scale = Math.sqrt(Math.max(1e-8, squares / profiles.length - mean * mean));
-    for (const { features } of profiles) {
-      const z = ((features[i] ?? 0) - mean) / scale;
+    means.push(mean);
+    scales.push(scale);
+  }
+  return ({ features }: Profile) => {
+    for (let i = 0; i < dimensions; i++) {
+      const z = ((features[i] ?? 0) - (means[i] ?? 0)) / (scales[i] ?? 1);
       features[i] = Math.max(-3, Math.min(3, z));
     }
-  }
+  };
+}
+
+export function normalize(profiles: Profile[]) {
+  profiles.forEach(profileNormalizer(profiles));
 }
 
 export function tempoCost(gap: number) {

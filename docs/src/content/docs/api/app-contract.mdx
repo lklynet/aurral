@@ -102,6 +102,16 @@ The `artistReleaseArchive` feature adds the opt-in artist discography mode and
 the paged archive. `artistArchivePageSize` lets clients request a page size
 other than 24. See [Artist metadata endpoints](/api/endpoints/#artist-metadata).
 
+The `smartPlaylists` feature adds Library-only playlists. Under
+`/api/playlists/smart-playlists`, `GET` returns available choices, hidden rule
+fields and, with `?id=`, the owner's saved recipe and seed tracks.
+`GET /songs?q=` searches analyzed Library tracks. `POST /preview` takes a
+recipe and returns playable `tracks`. `POST` at the base path takes `name`,
+`recipe` and an optional existing `id`, and returns `playlistId` and `trackCount`.
+The shared schema is in `lib/smartPlaylist.ts`. Playlist status reports a
+synced static playlist with provider `smart`. Clients can use the existing
+playlist sync endpoint to refresh it.
+
 The registry is `lib/apiContract.ts`. A capability change updates that
 registry and this reference. The response checks in `.tests/api/` pin the fields
 below through HTTP requests.
