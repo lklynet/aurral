@@ -244,10 +244,10 @@ export const playEventQueue = defineQueue<v.InferOutput<typeof playEventDelivery
     import("../playEventOutboxWorker.ts").then((m) => m.startPlayEventOutboxWorker()),
 });
 
-export const smartShuffleQueue = defineQueue<{ batch: number; waitingForResources?: boolean }>({
-  name: "smart-shuffle",
-  label: "Smart Shuffle",
-  description: "Finds beat-matched transitions between local tracks.",
+export const audioAnalysisQueue = defineQueue<{ waitingForResources?: boolean }>({
+  name: "audio-analysis",
+  label: "Audio analysis",
+  description: "Analyzes tempo and sound for Library mixes, song radio and Autoplay.",
   group: WORKER_GROUP,
   leaseMs: HOUR,
   maxAttempts: 3,
@@ -255,5 +255,5 @@ export const smartShuffleQueue = defineQueue<{ batch: number; waitingForResource
   timeoutMs: 20 * MINUTE,
   skipInTest: true,
   start: (): Promise<unknown> =>
-    import("../smartShuffle/worker.ts").then((m) => m.startSmartShuffleWorker()),
+    import("../audioProfiles/worker.ts").then((m) => m.startAudioAnalysisWorker()),
 });

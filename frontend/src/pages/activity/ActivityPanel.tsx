@@ -8,10 +8,10 @@ import {
   Music,
   Search,
   SlidersHorizontal,
+  SoundWave,
   X,
 } from "../../components/icons";
 import TooltipButton from "../../components/TooltipButton";
-import { SmartPlaybackIcon } from "../../components/SmartPlaybackIcon.tsx";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { Select } from "../../components/Select";
 import { useAuth } from "../../contexts/AuthContext";
@@ -65,7 +65,7 @@ function AudioAnalysisRow({
   return (
     <div className="activity-item">
       <span className="activity-cover activity-analysis">
-        <SmartPlaybackIcon mode="shuffle" />
+        <SoundWave aria-hidden="true" />
       </span>
       <span className="activity-label">
         <strong>Audio analysis</strong>

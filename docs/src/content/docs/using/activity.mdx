@@ -9,11 +9,11 @@ Select **Activity** next to search to see what Aurral is downloading. Select the
 
 ## Audio analysis
 
-**Audio analysis** under **In progress** counts local files Aurral has checked for [Library mixes](/using/discover/#from-your-library), [Smart Shuffle](/using/player/#smart-shuffle-and-smart-repeat), [song radio and Autoplay](/using/player/#radio-and-autoplay). It can appear after an update or when you add music. Your tracks are playable while analysis runs.
+**Audio analysis** under **In progress** counts local files Aurral has checked for [Library mixes](/using/discover/#from-your-library) and [song radio and Autoplay](/using/player/#radio-and-autoplay). Aurral samples up to 16 seconds per file to estimate tempo and sound. It can appear after an update or when you add music. Your tracks are playable while analysis runs.
 
 **Paused during playback** means Aurral is giving the player priority. **Waiting for system resources** means it will try again when the server has capacity. Both resume automatically. The row disappears when the work is done.
 
-Admins can [disable background analysis](/admin/environment/#resource-tuning) with `AURRAL_AUDIO_ANALYSIS=0`. This hides Smart Shuffle and mixes based on audio analysis. Aurral keeps existing matches. Radio and Autoplay keep working without using audio analysis.
+Admins can [disable background analysis](/admin/environment/#resource-tuning) with `AURRAL_AUDIO_ANALYSIS=0`. This hides sound-based mixes. Aurral keeps saved profiles. Radio and Autoplay still work without using them.
 
 ## Review a download
 

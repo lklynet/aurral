@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterAll, beforeEach, test } from "vite-plus/test";
-import { packBeats } from "../../backend/services/smartShuffle/fingerprint.ts";
+import { profileFromBeats } from "../../backend/services/audioProfiles/profile.ts";
 import {
   cleanupIsolatedState,
   resetDatabase,
@@ -21,7 +21,7 @@ const [
   "sound-mixes",
   () => import("../../backend/config/db-sqlite.ts"),
   () => import("../../backend/services/libraryMediaStore.ts"),
-  () => import("../../backend/services/smartShuffle/worker.ts"),
+  () => import("../../backend/services/audioProfiles/worker.ts"),
   () => import("../../backend/services/discovery/mixes.ts"),
   () => import("../../backend/services/discovery/aurralPlaylists.ts"),
   () => import("../../backend/services/discovery/blockedTags.ts"),
@@ -36,7 +36,7 @@ beforeEach(() => {
 });
 
 function addSongs(prefix: string, count: number, bpm: number, genre: string) {
-  const beats = packBeats(
+  const beats = profileFromBeats(
     Array.from({ length: 64 }, (_, i) => ({
       time: (i * 60) / bpm,
       level: -6,
@@ -48,7 +48,7 @@ function addSongs(prefix: string, count: number, bpm: number, genre: string) {
   );
   assert.ok(beats);
   const update = db.prepare(
-    "UPDATE shuffle_songs SET bpm=?,beats=? WHERE file_id IN (SELECT id FROM library_media_files WHERE track_id=?)",
+    "UPDATE audio_profiles SET bpm=?,features=? WHERE file_id IN (SELECT id FROM library_media_files WHERE track_id=?)",
   );
   return Array.from({ length: count }, (_, index) => {
     const name = prefix + index;
@@ -82,7 +82,7 @@ const refresh = () => indexBatch(32, new AbortController().signal, () => 1);
 const soundMixes = async (id = 1, now?: number) =>
   (await getUserMixes(id, now)).filter((m) => m.id.startsWith("sound-"));
 
-test("completed analysis builds named, playable mixes without listening history or shuffle links", async () => {
+test("completed analysis builds named, playable mixes without listening history", async () => {
   const metal = addSongs("A", 11, 102, "metal");
   const indie = addSongs("B", 10, 136, "indie rock");
   assert.deepEqual(await soundMixes(), []);

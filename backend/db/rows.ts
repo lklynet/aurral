@@ -15,6 +15,13 @@ export interface AudioLoudnessRow {
   measured_at: number;
 }
 
+export interface AudioProfilesRow {
+  file_id: number;
+  bpm: number | null;
+  features: Buffer | null;
+  sample: number;
+}
+
 export interface AurralHistoryRow {
   id: string | null;
   kind: string;
@@ -658,22 +665,6 @@ export interface ShareLinksRow {
   share_files: number;
 }
 
-export interface ShuffleLinksRow {
-  source: number;
-  target: number;
-  exit: number;
-  enter: number;
-  overlap: number;
-  score: number;
-}
-
-export interface ShuffleSongsRow {
-  file_id: number;
-  sample: number;
-  bpm: number | null;
-  beats: Buffer | null;
-}
-
 export interface SlskdTransferHistoryRow {
   id: string | null;
   job_id: string | null;
@@ -712,11 +703,6 @@ export interface SoundIndexRow {
   id: number;
   changes: number;
   indexed: number;
-}
-
-export interface SoundProfilesRow {
-  file_id: number;
-  features: Buffer;
 }
 
 export interface SpotifyImportArtistsRow {

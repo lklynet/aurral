@@ -52,7 +52,7 @@ const LAYOUTS = [
 ] as const satisfies readonly StageOption<VisualizerScene>[];
 
 function OrbitIcon({ className }: { className?: string }) {
-  return <SmartPlaybackIcon mode="repeat" className={className} />;
+  return <SmartPlaybackIcon className={className} />;
 }
 
 const NO_VISUALIZER = { id: "off", label: "No visualizer", icon: Ban } as const;

@@ -8,19 +8,10 @@ export const smartPlaybackColors = [
   [1, "#ffc267"],
 ] as const;
 
-const paths = {
-  shuffle:
-    "M3 6h2.4q2.2 0 3.6 2.1l.4.6M3 18h2.4q2.2 0 3.6-2.1l5-7.8Q15.4 6 17.6 6H21m-3-3 3 3-3 3m-4.4 6.3.4.6q1.4 2.1 3.6 2.1H21m-3-3 3 3-3 3",
-  repeat:
-    "M12 12C10.1 9.25 8.65 7 6.1 7 3.4 7 1.8 9.3 1.8 12s1.6 5 4.3 5c2.55 0 4-2.25 5.9-5s3.35-5 5.9-5c2.7 0 4.3 2.3 4.3 5s-1.6 5-4.3 5c-2.55 0-4-2.25-5.9-5Z",
-};
-
 export function SmartPlaybackIcon({
-  mode,
   ready = false,
   className,
 }: {
-  mode: keyof typeof paths;
   ready?: boolean;
   className?: string;
 }) {
@@ -35,7 +26,7 @@ export function SmartPlaybackIcon({
         </linearGradient>
         <path
           id={`${id}-path`}
-          d={paths[mode]}
+          d="M12 12C10.1 9.25 8.65 7 6.1 7 3.4 7 1.8 9.3 1.8 12s1.6 5 4.3 5c2.55 0 4-2.25 5.9-5s3.35-5 5.9-5c2.7 0 4.3 2.3 4.3 5s-1.6 5-4.3 5c-2.55 0-4-2.25-5.9-5Z"
           strokeWidth="2.85"
           fill="none"
           strokeLinecap="round"

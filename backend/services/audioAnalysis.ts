@@ -28,9 +28,9 @@ export async function decodeAudio<T>(
   channels: number,
   rate: number,
   analyze: (stream: Readable) => Promise<T>,
-  background?: { seconds: number; signal: AbortSignal; format?: "f32le" | "s16le" },
+  background?: { start: number; seconds: number; signal: AbortSignal },
 ) {
-  const format = background?.format ?? "f32le";
+  const format = background ? "s16le" : "f32le";
   const resampleArgs = background
     ? ["-af", `asetnsamples=32768:pad=0,aresample=${rate}:filter_size=8:phase_shift=6`]
     : ["-ar", String(rate)];
@@ -45,11 +45,14 @@ export async function decodeAudio<T>(
         : []),
       "-protocol_whitelist",
       "file,pipe",
+      ...(background?.start ? ["-ss", String(background.start)] : []),
       "-i",
       filePath,
       "-map",
       "0:a:0",
-      ...(background ? ["-t", String(background.seconds), "-threads:a", "1"] : []),
+      ...(background
+        ? ["-vn", "-sn", "-dn", "-t", String(background.seconds), "-threads:a", "1"]
+        : []),
       "-ac",
       String(channels),
       ...resampleArgs,

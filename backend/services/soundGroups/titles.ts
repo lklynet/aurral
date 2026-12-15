@@ -1,5 +1,5 @@
 import { maximumWeightColumns } from "../maximumWeightColumns.ts";
-import { at } from "../smartShuffle/at.ts";
+import { at } from "../audioProfiles/at.ts";
 import type { Song } from "./group.ts";
 
 const styles = {

@@ -1,6 +1,6 @@
 import { matchesArtistKeys } from "../../../lib/artistMatch.ts";
 import { shuffle } from "../../../lib/shuffle.ts";
-import { audioAnalysisEnabled } from "../../config/apiContract.ts";
+import { audioAnalysisEnabled } from "../../config/constants.ts";
 import { db } from "../../config/db-sqlite.ts";
 import type { LibraryTracksRow, SoundGroupsRow } from "../../db/rows.ts";
 import { groups, groupById, tagsSql } from "../soundGroups/store.ts";
@@ -21,7 +21,7 @@ const members = db.prepare<[number, string], Member>(`
     CASE WHEN ? THEN concat_ws('|',${tagsSql("tracks", "t.id")},${tagsSql("albums", "a.id")},${tagsSql("artists", "ar.id")}) END AS genres
   FROM json_each(?) ids CROSS JOIN library_tracks t ON t.id=ids.value
   CROSS JOIN library_media_files f ON f.id=(
-    SELECT min(m.id) FROM library_media_files m CROSS JOIN sound_profiles p ON m.id=p.file_id
+    SELECT min(m.id) FROM library_media_files m CROSS JOIN audio_profiles p ON m.id=p.file_id
     WHERE m.track_id=t.id AND m.available=1 AND length(p.features)>0
   )
   LEFT JOIN library_albums a ON a.id=f.album_id LEFT JOIN library_artists ar ON ar.id=a.artist_id

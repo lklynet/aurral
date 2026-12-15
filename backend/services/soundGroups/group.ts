@@ -1,4 +1,4 @@
-import { at } from "../smartShuffle/at.ts";
+import { at } from "../audioProfiles/at.ts";
 import { distance, featureDistance, tempoCost, normalize, type Profile } from "./profile.ts";
 
 export type Song = Profile & {

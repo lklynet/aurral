@@ -14,7 +14,7 @@ const icons = { off: Repeat, all: Repeat, one: Repeat1 };
 
 function SmartRepeatIcon({ className }: { className?: string }) {
   const { smartRepeat } = useAudioQueue();
-  return <SmartPlaybackIcon mode="repeat" className={className} ready={Boolean(smartRepeat)} />;
+  return <SmartPlaybackIcon className={className} ready={Boolean(smartRepeat)} />;
 }
 
 export function RepeatIcon({ mode, className }: { mode: RepeatMode; className?: string }) {

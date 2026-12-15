@@ -842,8 +842,8 @@ const {
     );
     progress.step();
     finishLibraryScanAttempt({ force, complete });
-    const { scheduleShuffleIndex } = await import("./smartShuffle/index.ts");
-    scheduleShuffleIndex();
+    const { scheduleAudioAnalysis } = await import("./audioProfiles/index.ts");
+    scheduleAudioAnalysis();
     websocketService.broadcast("library", {
       type: "library_scan_completed",
       ...changedFileMbids(changedFiles, { metadataResolved, resumed }),

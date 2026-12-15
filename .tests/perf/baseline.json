@@ -4,7 +4,7 @@
       "cold": 3,
       "warm": 3
     },
-    "bytes": 1901,
+    "bytes": 1886,
     "scans": []
   },
   "library home": {
@@ -53,22 +53,6 @@
       "warm": 6
     },
     "bytes": 68,
-    "scans": []
-  },
-  "start smart shuffle": {
-    "queries": {
-      "cold": 4,
-      "warm": 4
-    },
-    "bytes": 41,
-    "scans": []
-  },
-  "smart shuffle": {
-    "queries": {
-      "cold": 4,
-      "warm": 4
-    },
-    "bytes": 41,
     "scans": []
   },
   "library artist list": {
@@ -378,7 +362,7 @@
       "cold": 5,
       "warm": 5
     },
-    "bytes": 167,
+    "bytes": 170,
     "scans": []
   },
   "activity search": {
@@ -665,10 +649,10 @@
   },
   "subsonic getSimilarSongs": {
     "queries": {
-      "cold": 25,
-      "warm": 23
+      "cold": 26,
+      "warm": 24
     },
-    "bytes": 44222,
+    "bytes": 44210,
     "scans": []
   },
   "discover recently added albums": {
@@ -776,5 +760,19 @@
     },
     "bytes": 1413,
     "scans": []
+  },
+  "song radio": {
+    "queries": {
+      "cold": 28,
+      "warm": 24
+    },
+    "bytes": 12407,
+    "scans": [],
+    "calls": {
+      "metadata": {
+        "cold": 1,
+        "warm": 0
+      }
+    }
   }
 }

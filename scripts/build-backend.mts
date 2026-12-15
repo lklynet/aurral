@@ -30,12 +30,12 @@ await build({
           "services",
           "libraryWatchProcessChild.ts",
         ),
-        shuffleAnalyzer: path.join(
+        profileAnalyzer: path.join(
           repoRoot,
           "backend",
           "services",
-          "smartShuffle",
-          "shuffleAnalyzer.ts",
+          "audioProfiles",
+          "profileAnalyzer.ts",
         ),
         pluginRunner: path.join(repoRoot, "backend", "services", "plugins", "pluginRunner.ts"),
       },

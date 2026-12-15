@@ -5,7 +5,6 @@ import {
   initialQueueState,
   queueReducer,
   normalizeQueueTrack,
-  shuffleMode,
 } from "../../frontend/src/utils/audioQueue.ts";
 import {
   deviceName,
@@ -49,13 +48,14 @@ const restore = (
 const titles = (state: import("../../frontend/src/utils/audioQueue.ts").QueueState) =>
   state.playbackOrder.map((index) => requireFixture(state.queue[index]).title);
 
-test("reloading a Smart Shuffle queue keeps the songs and Library link without a live mix", () => {
+test("reloading an old Smart Shuffle queue keeps the songs and Library link", () => {
   const state = playing(makeTracks(4), {
     source: { type: "smart-shuffle", id: "mix", href: "/library" },
   });
   const restored = restore(state, { owner: "u1", position: 42 });
   assert.ok(restored);
-  assert.equal(shuffleMode(restored), "off");
+  assert.equal(restored.isShuffleEnabled, false);
+  assert.equal(restored.source?.type, "page");
   assert.equal(restored.source?.href, "/library");
   assert.deepEqual(titles(restored), titles(state));
 });

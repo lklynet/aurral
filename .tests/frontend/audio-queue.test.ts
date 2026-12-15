@@ -14,7 +14,6 @@ import {
   normalizePreviewTrack,
   queueReducer,
   resolveTrackStreamFormat,
-  shuffleMode,
   shouldRestartTrack,
   trackEnded,
   withOrigin,
@@ -985,35 +984,4 @@ test("smart repeat follows repeat one, holds the same track on end and allows ma
     assert.equal(currentId(ended), mode === "one" || mode === "smart" ? "t3" : "t4");
     assert.equal(currentId(queueReducer(state, { type: "NEXT" })), "t4");
   }
-});
-
-test("Smart Shuffle takes over in match order and keeps a bounded playback history", () => {
-  const entry = normalizeQueueTrack(track);
-  let state = queueReducer(
-    { ...initialQueueState, isShuffleEnabled: true, repeatMode: "smart" },
-    {
-      type: "PLAY_QUEUE",
-      tracks: [entry, entry, entry],
-      source: { type: "smart-shuffle", id: "mix", href: "/library" },
-    },
-  );
-  assert.equal(state.repeatMode, "off");
-  assert.equal(state.isShuffleEnabled, false);
-  assert.equal(shuffleMode(state), "smart");
-  assert.deepEqual(state.playbackOrder, [0, 1, 2]);
-  for (let i = 0; i < 80; i++) {
-    state = queueReducer(state, { type: "NEXT" });
-    const current = state.queue[state.currentIndex]?.entryId;
-    state = queueReducer(state, { type: "EXTEND_QUEUE", tracks: [entry] });
-    assert.equal(state.queue[state.currentIndex]?.entryId, current);
-    assert.equal(getUpcomingTracks(state).length, 2);
-  }
-  assert.ok(state.queue.length < 50);
-  const stopped = queueReducer(state, { type: "SET_SHUFFLE", enabled: false });
-  assert.equal(shuffleMode(stopped), "off");
-  assert.equal(stopped.source?.href, "/library");
-  assert.equal(stopped.queueRevision, state.queueRevision);
-  assert.equal(stopped.currentIndex, state.currentIndex);
-  assert.deepEqual(stopped.playbackOrder, state.playbackOrder);
-  assert.equal(shuffleMode(queueReducer(stopped, { type: "SET_SHUFFLE", enabled: true })), "on");
 });

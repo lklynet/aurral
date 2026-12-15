@@ -1,40 +1,37 @@
-import { setImmediate } from "node:timers/promises";
-import { audioAnalysisEnabled } from "../config/apiContract.ts";
+import { audioAnalysisEnabled } from "../config/constants.ts";
 import { db } from "../config/db-sqlite.ts";
-import type { LibraryMediaFilesRow, ShuffleSongsRow } from "../db/rows.ts";
-import { summarizeBeats } from "./smartShuffle/fingerprint.ts";
+import type { LibraryMediaFilesRow, AudioProfilesRow } from "../db/rows.ts";
+import { readFeatures } from "./audioProfiles/profile.ts";
 import { distance, normalize, type Profile } from "./soundGroups/profile.ts";
 
-type Recording = Pick<LibraryMediaFilesRow, "track_id"> & Pick<ShuffleSongsRow, "bpm" | "beats">;
+type Recording = Pick<LibraryMediaFilesRow, "track_id"> &
+  Pick<AudioProfilesRow, "bpm" | "features">;
 
 const recordings = db.prepare<[string], Recording>(`
-  SELECT ids.value AS track_id, s.bpm, s.beats
-  FROM json_each(?) ids CROSS JOIN shuffle_songs s ON s.file_id = (
-    SELECT min(f.id) FROM library_media_files f CROSS JOIN shuffle_songs a ON a.file_id=f.id
-    WHERE f.track_id=ids.value AND f.available=1 AND a.bpm>0 AND a.beats IS NOT NULL
+  SELECT ids.value AS track_id, s.bpm, s.features
+  FROM json_each(?) ids CROSS JOIN audio_profiles s ON s.file_id = (
+    SELECT min(f.id) FROM library_media_files f CROSS JOIN audio_profiles a ON a.file_id=f.id
+    WHERE f.track_id=ids.value AND f.available=1 AND a.bpm>0 AND a.features IS NOT NULL
   )`);
 
-function readProfiles(ids: number[], profiles: Map<number, Profile>) {
-  for (const { track_id, bpm, beats } of recordings.all(JSON.stringify(ids))) {
-    if (!beats || !bpm) continue;
-    const features = summarizeBeats(beats);
+function readProfiles(ids: number[]) {
+  const profiles = new Map<number, Profile>();
+  for (const { track_id, bpm, features: data } of recordings.all(JSON.stringify(ids))) {
+    if (!data || !bpm) continue;
+    const features = readFeatures(data);
     if (features) profiles.set(track_id, { bpm, features });
   }
+  return profiles;
 }
 
-export async function radioAudio(
+export function radioAudio(
   { trackIds, lastArtistId }: { trackIds: number[]; lastArtistId: number | undefined },
   candidates: number[],
 ) {
   if (!audioAnalysisEnabled || !trackIds.length || !candidates.length) return null;
-  const profiles = new Map<number, Profile>();
   const recent = trackIds.slice(0, 5);
-  readProfiles(recent, profiles);
-  if (!profiles.size) return null;
-  for (let i = 0; i < candidates.length; i += 16) {
-    if (i) await setImmediate();
-    readProfiles(candidates.slice(i, i + 16), profiles);
-  }
+  const profiles = readProfiles([...recent, ...candidates]);
+  if (!recent.some((id) => profiles.has(id))) return null;
   return scoreAudio(recent, profiles, lastArtistId);
 }
 
@@ -75,4 +72,4 @@ function scoreAudio(
   };
 }
 
-export type RadioAudio = NonNullable<Awaited<ReturnType<typeof radioAudio>>>;
+export type RadioAudio = NonNullable<ReturnType<typeof radioAudio>>;
