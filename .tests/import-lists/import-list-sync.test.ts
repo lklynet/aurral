@@ -1,3 +1,4 @@
+import { seedPlaylistOwner } from "../helpers/userFixtures.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
 import { test, beforeEach, afterAll, afterEach, vi, type MockInstance } from "vite-plus/test";
 import assert from "node:assert/strict";
@@ -117,6 +118,8 @@ const playlistItemsId = (url: string) => url.match(/\/playlists\/([^/]+)\/items/
 
 beforeEach(() => {
   resetDatabase(db);
+  seedPlaylistOwner(db, 7);
+  seedPlaylistOwner(db, 8);
   dbOps.updateSettings({
     integrations: {},
     onboardingComplete: true,

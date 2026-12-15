@@ -1651,6 +1651,41 @@ const indexSoundGroups: Migration = (db) =>
     END;
   `);
 
+function migratePermissions(previous: unknown) {
+  const old = isRecord(previous) ? previous : {};
+  return {
+    ...old,
+    accessPlaylists: old.accessPlaylists === true,
+    accessFlows: old.accessPlaylists === true,
+    editArtistMetadata: old.addArtist === undefined || old.addArtist === true,
+    editAlbumMetadata: old.addAlbum === undefined || old.addAlbum === true,
+    shareFiles: true,
+  };
+}
+
+const separateUserPermissions: Migration = (db) => {
+  const users = db
+    .prepare<[], Pick<UsersRow, "id" | "permissions">>(
+      "SELECT id, CASE WHEN json_valid(permissions) THEN permissions END AS permissions FROM users",
+    )
+    .all();
+  const update = db.prepare<[string, number]>("UPDATE users SET permissions=? WHERE id=?");
+  for (const user of users) {
+    const old: unknown = user.permissions ? JSON.parse(user.permissions) : {};
+    update.run(JSON.stringify(migratePermissions(old)), user.id);
+  }
+  const row = db
+    .prepare<[], Pick<SettingsRow, "value">>(
+      "SELECT value FROM settings WHERE key='security' AND json_valid(value)",
+    )
+    .get();
+  if (!row?.value) return;
+  const security: unknown = JSON.parse(row.value);
+  if (!isRecord(security) || !isRecord(security.defaultPermissions)) return;
+  security.defaultPermissions = migratePermissions(security.defaultPermissions);
+  db.prepare("UPDATE settings SET value=? WHERE key='security'").run(JSON.stringify(security));
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1721,6 +1756,7 @@ export const migrations: Migration[] = [
   indexQueueReferences,
   repairMovedLibraryFiles,
   indexSoundGroups,
+  separateUserPermissions,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

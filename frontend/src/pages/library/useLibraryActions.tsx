@@ -382,7 +382,7 @@ export function useLibraryActions({
   onRemoved?: (removal: LibraryRemoval) => void;
 }) {
   const previewQuery = forcePreview ? "?preview=1" : "";
-  const { hasPermission } = useAuth();
+  const { hasPermission, hasFeature } = useAuth();
   const shareLibrary = useLibraryShareAction();
   const pluginActions = usePluginActions();
   const pluginMenuItems: typeof pluginActions = (target, input) =>
@@ -641,14 +641,15 @@ export function useLibraryActions({
   const canDeleteAlbum = hasPermission("deleteAlbum");
   const canDeleteTrack = hasPermission("deleteTrack") || canDeleteAlbum;
   const canAddTracks = hasPermission("addAlbum");
-  const canSearchManually = canAddTracks && canUsePlaylists;
+  const canSearchManually = canAddTracks && (canUsePlaylists || hasFeature("userPermissions"));
   const canChangeMonitoring = hasPermission("changeMonitoring");
-  const canEditArtwork = !isPreviewLibrary && (canAddTracks || canChangeMonitoring);
+  const canEditArtwork =
+    !isPreviewLibrary && (hasPermission("editAlbumMetadata") || canChangeMonitoring);
   const { isAlbumDownloading } = useActiveDownloads();
   const getDownload = useTrackDownload();
   const addTrackToLibrary = useAddTrackToLibrary();
-  const canEditArtistMbid = hasPermission("addArtist");
-  const canMatchAlbum = !isPreviewLibrary && canAddTracks;
+  const canEditArtistMbid = hasPermission("editArtistMetadata");
+  const canMatchAlbum = !isPreviewLibrary && hasPermission("editAlbumMetadata");
 
   const openArtworkEditor = useCallback(
     (
@@ -826,7 +827,7 @@ export function useLibraryActions({
   };
 
   const handleRefreshAlbumTags = async (album: LibraryAlbum) => {
-    if (isPreviewLibrary || !canAddTracks || !album.releaseGroupMbid) return;
+    if (!canMatchAlbum || !album.releaseGroupMbid) return;
     await runBusyAction(`album-tags:${album.id}`, "Failed to refresh album tags", async () => {
       const result = await refreshLibraryAlbumTags(album.id);
       invalidateAfterTagRefresh();
@@ -1344,10 +1345,7 @@ export function useLibraryActions({
             },
           ]
         : []),
-      ...(canAddTracks &&
-      !isPreviewLibrary &&
-      album.sources.includes("aurral") &&
-      Boolean(album.releaseGroupMbid)
+      ...(canMatchAlbum && album.sources.includes("aurral") && Boolean(album.releaseGroupMbid)
         ? [
             {
               id: "refresh-tags",

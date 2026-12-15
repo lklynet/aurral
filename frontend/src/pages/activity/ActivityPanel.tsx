@@ -368,7 +368,7 @@ function useActivityQuery(
   filter: Filter,
 ) {
   const { view } = screen;
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
   const key = [...queryKeys.activityRequests(user?.id), "panel"];
   const { isConnected } = useWebSocketChannel(
     "playlists",
@@ -380,7 +380,13 @@ function useActivityQuery(
         );
       }
     },
-    { enabled: access && view !== "manage" && view !== "upgrades" && view !== "missing" },
+    {
+      enabled:
+        (hasPermission("accessFlows") || hasPermission("accessPlaylists")) &&
+        view !== "manage" &&
+        view !== "upgrades" &&
+        view !== "missing",
+    },
   );
   return useQuery({
     queryKey: [...key, screen, access, page, q, filter],
@@ -497,10 +503,12 @@ export default function ActivityPanel({
   initial: ActivityView;
   close: () => void;
 }) {
-  const { hasPermission } = useAuth();
-  const access = hasPermission("accessPlaylists");
+  const { hasPermission, user } = useAuth();
+  const access = user?.role === "admin";
   const [stack, setStack] = useState<Screen[]>(() =>
-    initial === "overview" || (!access && ["missing", "upgrades", "review"].includes(initial))
+    initial === "overview" ||
+    (!access && ["missing", "upgrades"].includes(initial)) ||
+    (initial === "review" && !hasPermission("addAlbum"))
       ? []
       : [{ view: initial }],
   );

@@ -2,6 +2,7 @@ import crypto from "crypto";
 import fs from "fs";
 import net from "net";
 import os from "os";
+import { ADMIN_PERMISSIONS, hasPermission } from "../../lib/permissions.ts";
 import { dbOps, userOps } from "../db/helpers/index.ts";
 import { createSession, getSessionByToken } from "../config/session-helpers.ts";
 import { hashPassword, verifyPassword, needsRehash } from "./passwordHash.ts";
@@ -266,19 +267,13 @@ function isTrustedProxy(req: ClientRequest) {
 }
 
 export function buildPermissions(role: string, permissions?: UserPermissions) {
-  if (role === "admin") {
-    return {
-      accessSettings: true,
-      accessPlaylists: true,
-      addArtist: true,
-      addAlbum: true,
-      changeMonitoring: true,
-      deleteArtist: true,
-      deleteAlbum: true,
-      deleteTrack: true,
-    };
-  }
-  const resolved = { ...userOps.getDefaultPermissions(), ...permissions };
+  if (role === "admin") return { ...ADMIN_PERMISSIONS };
+  const resolved = {
+    ...userOps.getDefaultPermissions(),
+    accessPlaylists: permissions?.accessPlaylists === true,
+    accessFlows: hasPermission({ permissions }, "accessFlows"),
+    ...permissions,
+  };
   return { ...resolved, accessSettings: false };
 }
 
@@ -680,14 +675,7 @@ export const resolveTokenAuth = (req: CredentialRequest): ResolvedRequestAuth | 
 
 export const resolveTokenUser = (req: CredentialRequest) => resolveTokenAuth(req)?.user ?? null;
 
-export function hasPermission(
-  user: Pick<RequestUser, "role" | "permissions"> | null | undefined,
-  permission: string,
-) {
-  if (!user) return false;
-  if (user.role === "admin") return true;
-  return !!user.permissions[permission];
-}
+export { hasPermission };
 
 export const requirePasswordStrength = (password: unknown) => {
   const raw = String(password || "");

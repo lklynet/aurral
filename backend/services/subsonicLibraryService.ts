@@ -304,7 +304,7 @@ const entityGenres = (entity: GenreEntity) => {
 };
 
 const visibleFlows = (user: SubsonicUser) =>
-  user && hasPermission(user, "accessPlaylists")
+  user && hasPermission(user, "accessFlows")
     ? flowPlaylistConfig.getFlowsForUser(user).filter((flow) => flow.enabled)
     : [];
 
@@ -1739,7 +1739,7 @@ const replaceSubsonicPlaylistTracks = async (
   if (!flowPlaylistConfig.canUserAccessStaticPlaylist(user, playlist)) return null;
   const linked = await linkTracksToLibrary(
     tracks.map(normalizePlaylistTrack).filter((track) => track !== null),
-    { startedByPlaylist: playlist.id },
+    { startedByPlaylist: playlist.id, download: hasPermission(user, "addAlbum"), requester: user },
   );
   let removedJobIds: (string | undefined)[] = [];
   const updated = await withPlaylistMutationLock(playlist.id, () => {
@@ -1992,7 +1992,7 @@ export async function starMany(
   const { parsed, playlistSongs, userId } = resolved;
   const linked = await linkTracksToLibrary(
     playlistSongs.flatMap((song) => (song ? [song.track] : [])),
-    { startedByPlaylist: null },
+    { startedByPlaylist: null, download: hasPermission(user, "addAlbum"), requester: user },
   );
   if (linked.tracks.some((track) => !track.canonicalJobId && !track.libraryTrackId)) {
     await discardLibraryJobs(linked.createdJobIds);

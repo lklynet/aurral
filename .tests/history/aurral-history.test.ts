@@ -1005,7 +1005,7 @@ test("activity tells each viewer which downloads they can control and review", a
 
   const both = { canControl: true, canReview: true };
   const neither = { canControl: false, canReview: false };
-  const access = { accessPlaylists: true };
+  const access = { accessPlaylists: true, addAlbum: true };
   const panelUser = { ...requester, permissions: access };
   assert.deepEqual(
     activityItems(panelUser, { view: "review" }).items.map((item) => item.jobId),
@@ -1037,7 +1037,6 @@ test("activity tells each viewer which downloads they can control and review", a
   assert.deepEqual(await actionsFor(requester), {
     [pending]: { canControl: true, canReview: false },
     [held]: { canControl: true, canReview: false },
-    [inFlow]: neither,
     [removed]: neither,
   });
   assert.deepEqual(await actionsFor({ ...requester, id: 4, permissions: access }), {

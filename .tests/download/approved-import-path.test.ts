@@ -267,7 +267,7 @@ test("playlist job file paths are only returned to admins", async (t: import("vi
     id: 2,
     username: "listener",
     role: "user",
-    permissions: { accessPlaylists: true },
+    permissions: { accessPlaylists: true, addAlbum: true },
   };
   const userResponse = await fetch(`${baseUrl}/jobs/${jobId}/files`);
   assert.equal(userResponse.status, 403);
@@ -894,7 +894,7 @@ test("search all stays within the requesting user's playlist access", async () =
     id: owner.id,
     username: "owner",
     role: "user",
-    permissions: { accessPlaylists: true },
+    permissions: { accessPlaylists: true, addAlbum: true },
   };
   try {
     assert.equal(await searchAllMissing(), 1);
@@ -971,7 +971,7 @@ test("wanted covers every library job regardless of playlist access", async () =
     id: 9,
     username: "listener",
     role: "user",
-    permissions: { accessPlaylists: true },
+    permissions: { accessPlaylists: true, addAlbum: true },
   };
   try {
     const jobsPayload: ListedJob[] = await (await fetch(`${baseUrl}/jobs`)).json();
@@ -980,6 +980,20 @@ test("wanted covers every library job regardless of playlist access", async () =
     assert.equal(listed.get(lowQualityJobId)?.qualityOwned, true);
     assert.notEqual(listed.get(lowQualityJobId)?.qualityState, "preferred");
 
+    assert.equal(await searchAllMissing(), 0);
+    assert.equal(downloadTracker.getJob(missingJobId)?.status, "failed");
+    const denied = await fetch(`${baseUrl}/quality-upgrades/library/${lowQualityJobId}`, {
+      method: "POST",
+    });
+    assert.equal(denied.status, 403);
+    const manual = await fetch(`${baseUrl}/jobs/${missingJobId}/manual-search/sources`);
+    assert.equal(manual.status, 404);
+    const { recordTrackJobQueued } = await import("../../backend/services/aurralHistoryService.ts");
+    recordTrackJobQueued(downloadTracker.getJob(missingJobId), requestUser);
+    requestUser = { ...requestUser, permissions: { addAlbum: true } };
+    const own = await fetch(`${baseUrl}/jobs/${missingJobId}/manual-search/sources`);
+    assert.equal(own.status, 200);
+    requestUser = admin;
     assert.equal(await searchAllMissing(), 1);
     assert.equal(downloadTracker.getJob(missingJobId)?.status, "pending");
 

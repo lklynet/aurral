@@ -191,6 +191,7 @@ function ShareModalFooter({
 function ShareFormFields({
   kind,
   hasAccount,
+  showFileOption,
   hasManifest,
   availability,
   canListen,
@@ -206,6 +207,7 @@ function ShareFormFields({
 }: {
   kind: ShareKind;
   hasAccount: boolean;
+  showFileOption: boolean;
   hasManifest: boolean;
   availability: UseQueryResult<ShareAvailability>;
   canListen: boolean;
@@ -226,27 +228,29 @@ function ShareFormFields({
           This {KIND_LABELS[kind]} is missing the name needed to share it.
         </p>
       ) : null}
-      <div className="share-modal__option">
-        <label className="share-modal__label" htmlFor={ids.listen}>
-          Share my files
-        </label>
-        <PillToggle
-          id={ids.listen}
-          checked={listen && canListen}
-          disabled={!canListen || busy}
-          onChange={(event) => onListenChange(event.target.checked)}
-          aria-label="Share my files"
-        />
-        {hasAccount ? (
-          <ListenHint
-            kind={kind}
-            availability={availability}
-            onRetry={() => availability.refetch()}
+      {showFileOption && (
+        <div className="share-modal__option">
+          <label className="share-modal__label" htmlFor={ids.listen}>
+            Share my files
+          </label>
+          <PillToggle
+            id={ids.listen}
+            checked={listen && canListen}
+            disabled={!canListen || busy}
+            onChange={(event) => onListenChange(event.target.checked)}
+            aria-label="Share my files"
           />
-        ) : (
-          <p className="settings-page__hint">Sign in to share files or playlists.</p>
-        )}
-      </div>
+          {hasAccount ? (
+            <ListenHint
+              kind={kind}
+              availability={availability}
+              onRetry={() => availability.refetch()}
+            />
+          ) : (
+            <p className="settings-page__hint">Sign in to share files or playlists.</p>
+          )}
+        </div>
+      )}
       {listen && canListen ? (
         <>
           <div className="share-modal__option">
@@ -327,6 +331,27 @@ function useResetOnOpen<T>(open: boolean, value: T, onReset: () => void) {
   }
 }
 
+function useShareAvailability(
+  open: boolean,
+  hasAccount: boolean,
+  refs: ReturnType<typeof libraryRefs>,
+) {
+  const { hasPermission } = useAuth();
+  const canShareFiles = hasPermission("shareFiles");
+  const availability = useQuery({
+    queryKey: ["share-links", "availability", refs],
+    queryFn: ({ signal }) =>
+      parseResponse(shareLinksClient.availability.$get({ query: refs }, { init: { signal } })),
+    enabled: open && hasAccount && canShareFiles,
+    staleTime: 0,
+  });
+  return {
+    availability,
+    canListen: canShareFiles && canListenToShare(hasAccount, availability.data),
+    showFileOption: !hasAccount || canShareFiles,
+  };
+}
+
 export function ShareModal({
   request,
   onClose,
@@ -350,14 +375,7 @@ export function ShareModal({
   const refs = libraryRefs(item);
   const metadata = buildShareManifest(item);
 
-  const availability = useQuery({
-    queryKey: ["share-links", "availability", refs],
-    queryFn: ({ signal }) =>
-      parseResponse(shareLinksClient.availability.$get({ query: refs }, { init: { signal } })),
-    enabled: open && hasAccount,
-    staleTime: 0,
-  });
-  const canListen = canListenToShare(hasAccount, availability.data);
+  const { availability, canListen, showFileOption } = useShareAvailability(open, hasAccount, refs);
 
   const create = useMutation({
     mutationFn: async () => {
@@ -463,6 +481,7 @@ export function ShareModal({
         <ShareFormFields
           kind={kind}
           hasAccount={hasAccount}
+          showFileOption={showFileOption}
           hasManifest={Boolean(metadata)}
           availability={availability}
           canListen={canListen}

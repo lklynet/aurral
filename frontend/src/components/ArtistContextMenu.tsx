@@ -31,7 +31,7 @@ export function useArtistMenu({
   const canAdd = hasPermission("addArtist");
   const canChange = hasPermission("changeMonitoring");
   const monitoring = useArtistMonitoring({
-    mbid: opened && (canAdd || canChange) ? mbid : null,
+    mbid: opened && canChange ? mbid : null,
     artistName: name,
     canAdd,
     canChange,

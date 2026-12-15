@@ -4,6 +4,7 @@ import {
   isSyncedStaticPlaylist,
   type StaticPlaylist,
 } from "../playlists/flowPlaylistConfig.ts";
+import { ownerCan } from "../downloadJobs/playlistOwnerStatus.ts";
 import { withPlaylistMutationLock } from "../downloadJobs/downloadLocks.ts";
 import { importListFor, requireImportList } from "./importPlaylist.ts";
 import { updateStaticPlaylist } from "../playlists/playlistOperations.ts";
@@ -358,6 +359,7 @@ function getDuePlaylistsToSync() {
     if (!importSource?.syncEnabled || !isImportSourceDue(importSource) || ownerUserId == null) {
       return [];
     }
+    if (!ownerCan(ownerUserId, "accessPlaylists")) return [];
     return [{ playlist, importSource, ownerUserId }];
   });
 }

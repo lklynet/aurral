@@ -226,7 +226,9 @@ export function AlbumDownloadStatus({
     <AlbumDownloadStatusCard
       state={state}
       edition={edition}
-      actions={canManage ? state.actions : []}
+      actions={state.actions.filter((action) =>
+        action.id === "cancel" ? (statusQuery.data?.canCancel ?? canManage) : canManage,
+      )}
       pendingAction={pendingAction}
       onRunAction={runAction}
     />
