@@ -654,6 +654,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         src,
         duration: (track.durationMs ?? 0) / 1000,
         transition,
+        canTranscode: hasFeature("streamTranscoding"),
         isPreview: track.isPreview,
         autoplay,
         startAt,
@@ -695,7 +696,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         },
       });
     },
-    [consumeResumePosition, dispatch, engine, showInfo],
+    [consumeResumePosition, dispatch, engine, hasFeature, showInfo],
   );
 
   const loadTrackAtIndex = useCallback(

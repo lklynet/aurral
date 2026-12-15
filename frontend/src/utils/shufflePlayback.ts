@@ -5,7 +5,7 @@ function blend(
   context: AudioContext,
   a: AudioBuffer,
   b: AudioBuffer,
-  cue: Transition,
+  cue: Transition["cues"][number],
   gainA: number,
   gainB: number,
 ) {
@@ -48,7 +48,11 @@ type Deck = {
   source: AudioBufferSourceNode;
 };
 
-export function createShufflePlayback(onTime: (time: number) => void, onEnd: () => void) {
+export function createShufflePlayback(
+  onTime: (time: number) => void,
+  onEnd: () => void,
+  canTranscode = false,
+) {
   const context = new AudioContext();
   const master = context.createGain();
   master.connect(context.destination);
@@ -89,30 +93,34 @@ export function createShufflePlayback(onTime: (time: number) => void, onEnd: () 
   }
 
   function prepareOverlap() {
-    if (!current || !planned || !following || position() >= planned.exit - 0.1) return;
-    const mix = blend(
-      context,
-      current.buffer,
-      following.buffer,
-      planned,
-      current.gain,
-      following.gain,
-    );
-    if (!mix || position() >= planned.exit) return;
-    const at = current.origin + planned.exit;
-    current.source.stop(at);
-    schedule(mix, at, 0, 1);
-    incoming = {
-      ...following,
-      origin: at - planned.enter,
-      source: schedule(
+    if (!current || !planned || !following) return;
+    for (const cue of planned.cues) {
+      if (position() >= cue.exit - 0.1) continue;
+      const mix = blend(
+        context,
+        current.buffer,
         following.buffer,
-        at + mix.duration,
-        planned.enter + mix.duration,
+        cue,
+        current.gain,
         following.gain,
-      ),
-    };
-    midpoint = at + mix.duration / 2;
+      );
+      if (!mix || position() >= cue.exit) continue;
+      const at = current.origin + cue.exit;
+      current.source.stop(at);
+      schedule(mix, at, 0, 1);
+      incoming = {
+        ...following,
+        origin: at - cue.enter,
+        source: schedule(
+          following.buffer,
+          at + mix.duration,
+          cue.enter + mix.duration,
+          following.gain,
+        ),
+      };
+      midpoint = at + mix.duration / 2;
+      return;
+    }
   }
 
   const timer = window.setInterval(() => {
@@ -125,8 +133,16 @@ export function createShufflePlayback(onTime: (time: number) => void, onEnd: () 
     } else onTime(position());
   }, 100);
 
-  async function decode(src: string, signal: AbortSignal, level: Promise<number>) {
-    const [buffer, gain] = await Promise.all([decodeTrack(context, src, signal), level]);
+  async function decode(
+    src: string,
+    signal: AbortSignal,
+    level: Promise<number>,
+    budgetSeconds?: number,
+  ) {
+    const [buffer, gain] = await Promise.all([
+      decodeTrack(context, src, signal, canTranscode, budgetSeconds),
+      level,
+    ]);
     signal.throwIfAborted();
     if (!buffer) throw new Error("Could not decode track");
     return { src, gain, buffer };
@@ -169,7 +185,9 @@ export function createShufflePlayback(onTime: (time: number) => void, onEnd: () 
           source: schedule(track.buffer, at, offset, track.gain),
         };
       }
-      void decode(cue.src, signal, nextLevel)
+      const first = cue.cues[0];
+      const budget = first ? first.exit - position() - 1 : undefined;
+      void decode(cue.src, signal, nextLevel, budget)
         .then((track) => {
           if (signal.aborted) return;
           following = track;
