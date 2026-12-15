@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vite-plus/test";
+import { jumpTrail, orbitCurve } from "../../frontend/src/utils/smartRepeat/orbit.ts";
 import { InfiniteBeats } from "../../frontend/src/utils/smartRepeat/plan.ts";
 
 const plan = {
@@ -30,4 +31,14 @@ test("adjacent branches rotate through the original matches without a minimum ga
   assert.equal(graph.getNextBeat(first)?.start, 2);
   assert.equal(graph.getNextBeat(first)?.start, 1.5);
   assert.equal(plan.jumps[0]?.enter, 1.5);
+});
+
+test("the Smart Repeat dot leaves the playing beat and reaches the destination on the jump", () => {
+  const curve = orbitCurve(2, -0.5, 100);
+  assert.deepEqual(jumpTrail(curve, 0.36)?.end, curve.start);
+  const halfway = jumpTrail(curve, 0.18)?.end;
+  assert.ok(halfway);
+  assert.ok(halfway.x > curve.start.x && halfway.x < curve.end.x);
+  assert.deepEqual(jumpTrail(curve, 0)?.end, curve.end);
+  assert.deepEqual(jumpTrail(curve, 0.25, 0)?.end, curve.start);
 });
