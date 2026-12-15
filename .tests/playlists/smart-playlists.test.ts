@@ -330,3 +330,107 @@ test("preview, save, edit and refresh only reference local files and never queue
   assert.equal(saved().tracks.length, 0);
   assert.deepEqual(db.prepare("SELECT id FROM download_jobs").all(), []);
 });
+
+test("library facets summarize genres, decades and listener history and group multiple artists or decades", () => {
+  const now = Date.now();
+  const old = now - 60 * 86400000;
+  function addTrack(
+    title: string,
+    artistName: string,
+    genre: string,
+    releaseDate: string,
+    createdAt: number,
+  ) {
+    const artist = store.upsertLibraryArtist({
+      identityKey: artistName,
+      name: artistName,
+      mbid: artistName,
+      metadata: { genres: [genre] },
+    });
+    const album = store.upsertLibraryAlbum({
+      identityKey: artistName + releaseDate,
+      artistId: artist.id,
+      title: artistName + " LP",
+      releaseDate,
+    });
+    const track = store.upsertLibraryTrack({
+      identityKey: title,
+      title,
+      artistName,
+    });
+    store.linkLibraryAlbumTrack({ trackId: track.id, albumId: album.id, trackNumber: 1 });
+    store.upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: album.id,
+      source: "aurral",
+      path: "/music/" + title + ".flac",
+      format: "flac",
+      durationMs: 210000,
+    });
+    db.prepare("UPDATE library_media_files SET created_at=? WHERE track_id=?").run(
+      createdAt,
+      track.id,
+    );
+    return track.id;
+  }
+
+  addTrack("Disorder", "Joy Division", "Post-Punk", "1980-05-01", old);
+  addTrack("Alison", "Slowdive", "Shoegaze", "1993-06-01", old);
+  addTrack("Souvlaki", "Slowdive", "Shoegaze", "1993-06-01", now);
+  addTrack("Archangel", "Burial", "Electronic", "2007-11-05", now);
+  song("FriendSong", "friend", "Remote");
+
+  db.prepare(
+    "INSERT INTO subsonic_stars(user_id,entity_kind,entity_key,created_at) VALUES(?,'song','Alison',?)",
+  ).run(user.id, now);
+  db.prepare(
+    "INSERT INTO play_events(user_id,track_id,title,artist,played_at,source,created_at) VALUES(?,?,?,'Slowdive',?,'test',0)",
+  ).run(user.id, "1", "Alison", now);
+  db.prepare(
+    "INSERT INTO play_events(user_id,track_id,title,artist,played_at,source,created_at) VALUES(?,?,?,'Joy Division',?,'test',0)",
+  ).run(user.id, "2", "Disorder", old);
+
+  const { library } = smartOptions(user.id, now);
+  assert.equal(library.total, 4);
+  assert.deepEqual(library.genres, [
+    { name: "Shoegaze", count: 2 },
+    { name: "Electronic", count: 1 },
+    { name: "Post-Punk", count: 1 },
+  ]);
+  assert.equal(library.genreTotal, 3);
+  assert.deepEqual(library.decades, [
+    { decade: 1980, count: 1 },
+    { decade: 1990, count: 2 },
+    { decade: 2000, count: 1 },
+  ]);
+  assert.deepEqual(library.yearRange, [1980, 2007]);
+  assert.deepEqual(library.listening, {
+    favorites: 1,
+    notPlayedRecently: 3,
+    neverPlayed: 2,
+    addedRecently: 2,
+  });
+
+  assert.deepEqual(
+    list(
+      { field: "year", op: "between", value: "1980", to: "1989" },
+      { field: "year", op: "between", value: "2000", to: "2009" },
+    ).sort(),
+    ["Archangel", "Disorder"],
+  );
+  assert.deepEqual(
+    list(
+      { field: "artist", op: "is", value: "Joy Division" },
+      { field: "artist", op: "is", value: "Burial" },
+    ).sort(),
+    ["Archangel", "Disorder"],
+  );
+  assert.deepEqual(
+    list(
+      { field: "artist", op: "is", value: "Slowdive" },
+      { field: "artist", op: "is", value: "Burial" },
+      { field: "year", op: "between", value: "1990", to: "1999" },
+    ).sort(),
+    ["Alison", "Souvlaki"],
+  );
+});

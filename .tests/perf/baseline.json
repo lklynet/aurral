@@ -4,7 +4,7 @@
       "cold": 3,
       "warm": 3
     },
-    "bytes": 1905,
+    "bytes": 2002,
     "scans": []
   },
   "library home": {
@@ -777,10 +777,10 @@
   },
   "smart playlist editor": {
     "queries": {
-      "cold": 14,
-      "warm": 14
+      "cold": 17,
+      "warm": 15
     },
-    "bytes": 6792,
+    "bytes": 7514,
     "scans": []
   },
   "smart playlist rule values": {
