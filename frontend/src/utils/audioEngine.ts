@@ -418,7 +418,11 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     return level == null ? 1 : levelingGain(level);
   }
 
-  async function playMix(entry: AudioEntry, cue: Transition): Promise<AudioPlayAttemptResult> {
+  async function playMix(
+    entry: AudioEntry,
+    cue: Transition,
+    canTranscode: boolean,
+  ): Promise<AudioPlayAttemptResult> {
     try {
       if (!mix) {
         mix = createShufflePlayback(
@@ -431,6 +435,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
               advancing = false;
             }
           },
+          canTranscode,
         );
         node.pause();
         node.removeAttribute("src");
@@ -508,6 +513,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
         duration?: number;
         startAt?: number;
         transition?: Transition | null;
+        canTranscode?: boolean;
       },
     ) {
       const { src, onEnd, onStart, onPlayed, onLoadError, onPlayBlocked } = options;
@@ -529,12 +535,13 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
         loudness,
         tracker: createPlayTracker(),
       };
-      smart.setTrack(!options.isPreview && isOwnStream(src) ? src : null);
+      const canTranscode = options.canTranscode ?? false;
+      smart.setTrack(!options.isPreview && isOwnStream(src) ? src : null, canTranscode);
       current = entry;
       requestLoudness(entry);
       levelWhenKnown(entry);
       if (options.transition && autoplay && canMix()) {
-        lastPlayPromise = playMix(entry, options.transition);
+        lastPlayPromise = playMix(entry, options.transition, canTranscode);
         emit();
       } else loadStream(entry);
     },

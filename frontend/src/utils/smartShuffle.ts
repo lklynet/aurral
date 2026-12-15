@@ -9,7 +9,7 @@ export function createShuffleSession(station: Station) {
   const tracks = new Map(station.tracks.map((t) => [t.libraryTrackId, t]));
   const visits = new Map<Link, number>();
   const recent: number[] = [];
-  const passages = new Map<string, { link: Link; start: number; next: string }>();
+  const passages = new Map<string, { cues: Link[]; start: number; next: string }>();
   let link = station.links[Math.floor(Math.random() * station.links.length)];
   let start = Math.max(0, (link?.exit ?? 0) - 55);
   const id = crypto.randomUUID();
@@ -57,14 +57,25 @@ export function createShuffleSession(station: Station) {
       const track = tracks.get(link.source);
       if (!track) break;
       const entryId = id + "-" + serial++;
-      passages.set(entryId, { link, start, next: id + "-" + serial });
-      passages.delete(id + "-" + (serial - 60));
       queue.push({ ...normalizeStreamQueueTrack(track), entryId });
       visits.set(link, (visits.get(link) ?? 0) + 1);
       recent.push(link.source);
       if (recent.length > 6) recent.shift();
-      start = link.enter;
-      link = choose(link);
+      const current = link;
+      link = choose(current);
+      const continuation = link ? station.links.indexOf(link) : -1;
+      const later = station.links
+        .filter(
+          (other) =>
+            other.source === current.source &&
+            other.target === current.target &&
+            other.exit > current.exit &&
+            other.next.includes(continuation),
+        )
+        .sort((a, b) => a.exit - b.exit);
+      passages.set(entryId, { cues: [current, ...later], start, next: id + "-" + serial });
+      passages.delete(id + "-" + (serial - 60));
+      start = current.enter;
     }
     if (serial > count && (station.remaining || station.tracks.length >= 40))
       void refresh().catch(() => {});
@@ -77,7 +88,7 @@ export function createShuffleSession(station: Station) {
     transition(current: QueueEntry | undefined, next: QueueEntry | undefined) {
       const passage = current && passages.get(current.entryId);
       if (!passage || !next?.src || passage.next !== next.entryId) return null;
-      return { ...passage.link, src: next.src };
+      return { cues: passage.cues, src: next.src };
     },
   };
 }

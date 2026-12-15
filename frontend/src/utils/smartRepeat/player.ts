@@ -11,7 +11,7 @@ export function createSmartRepeat(
   resumeStream: () => void,
 ) {
   let enabled = false;
-  let source: string | null = null;
+  let source: { src: string; canTranscode: boolean } | null = null;
   let controller: AbortController | undefined;
   let prepared: Prepared | null | undefined;
   let playback: ReturnType<typeof playJukebox> | undefined;
@@ -53,10 +53,10 @@ export function createSmartRepeat(
     node.pause();
   }
 
-  async function prepare(src: string) {
+  async function prepare(src: string, canTranscode: boolean) {
     const task = new AbortController();
     controller = task;
-    const result = await prepareRepeat(src, task.signal);
+    const result = await prepareRepeat(src, task.signal, canTranscode);
     if (task.signal.aborted) return;
     prepared = result;
     if (!result) {
@@ -75,7 +75,7 @@ export function createSmartRepeat(
 
   function update() {
     if (!enabled || !source || playback || node.paused || node.seeking) return;
-    if (prepared === undefined && !controller) void prepare(source);
+    if (prepared === undefined && !controller) void prepare(source.src, source.canTranscode);
     if (prepared && node.currentTime < prepared.buffer.duration) start(prepared, node.currentTime);
   }
 
@@ -89,9 +89,9 @@ export function createSmartRepeat(
     get position() {
       return playback?.position();
     },
-    setTrack(src: string | null) {
+    setTrack(src: string | null, canTranscode = false) {
       release();
-      source = src;
+      source = src ? { src, canTranscode } : null;
     },
     setVolume,
     restore,
