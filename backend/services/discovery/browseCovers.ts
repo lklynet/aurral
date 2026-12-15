@@ -1,15 +1,13 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import * as v from "valibot";
+import type { BrowseCover } from "./browseCoverSchema.ts";
 import PQueue from "p-queue";
 import { resolveAurralDataDir } from "../../config/data-dir.ts";
 import { writePlaylistArtworkBuffer } from "../playlistArtwork.ts";
 import { readPlaylistImageBuffer, renderPickedPlaylistCover } from "../playlistArtworkGenerator.ts";
 import {
   PLAYLIST_COVER_FONT,
-  PLAYLIST_COVER_LAYOUTS,
-  isPlaylistCoverColor,
   playlistCoverColorFor,
   playlistLayoutForMixId,
   renderPlaylistCover,
@@ -21,17 +19,7 @@ import type { BrowseProvider } from "../../../lib/browsePlaylists.ts";
 const COVER_DIR = path.join(resolveAurralDataDir(), "browse-covers");
 const MAX_COVERS = 500;
 
-export const browseCoverSchema = v.object({
-  title: v.string(),
-  layout: v.picklist(PLAYLIST_COVER_LAYOUTS),
-  color: v.pipe(
-    v.number(),
-    v.check((color) => isPlaylistCoverColor(color)),
-  ),
-  artist: v.nullable(v.object({ artistName: v.string(), artistMbid: v.nullish(v.string()) })),
-  image: v.nullish(v.string()),
-});
-export type BrowseCover = v.InferOutput<typeof browseCoverSchema>;
+export type { BrowseCover } from "./browseCoverSchema.ts";
 
 const renders = new Map<string, Promise<string>>();
 const queue = new PQueue({ concurrency: 2 });

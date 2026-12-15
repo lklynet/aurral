@@ -1,4 +1,4 @@
-import { browseCoverSchema } from "../discovery/browseCovers.ts";
+import { browseCoverSchema } from "../discovery/browseCoverSchema.ts";
 import { researchLibraryAlbum } from "../libraryAlbumResearchService.ts";
 import { db } from "../../config/db-sqlite.ts";
 import { DEFAULT_FLOW_SIZE } from "../../../lib/flows.ts";

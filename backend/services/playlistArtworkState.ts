@@ -1,7 +1,7 @@
 import * as v from "valibot";
 import { db } from "../config/db-sqlite.ts";
 import { isPlaylistCoverColor } from "./playlistCoverTemplates.ts";
-import { browseCoverSchema, type BrowseCover } from "./discovery/browseCovers.ts";
+import { browseCoverSchema, type BrowseCover } from "./discovery/browseCoverSchema.ts";
 import type { SettingsRow } from "../db/rows.ts";
 
 export type PlaylistArtworkStyle = "artist" | "simple";
