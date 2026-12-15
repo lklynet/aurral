@@ -53,6 +53,44 @@ export function packBeats(beats: Beat[]) {
   return Number.isFinite(bpm) ? { bpm, data } : null;
 }
 
+function beatFeatures(data: Buffer, offset: number, level: number, values: Float64Array) {
+  for (let j = 0; j < 13; j++) values[j] = Math.max(-80, (data[offset + 6 + j] ?? 0) - level);
+  values[13] = level - 200;
+  values[14] = data[offset + 4] ?? 0;
+  let tone = 0;
+  for (let j = 0; j < 12; j++) tone += data[offset + 23 + j] ?? 0;
+  values[15] = tone;
+  for (let j = 0; j < 4; j++) {
+    values[16 + j] = data[offset + 35 + j] ?? 0;
+    values[20 + j] = (data[offset + 19 + j] ?? 0) - level;
+  }
+}
+
+export function summarizeBeats(data: Buffer) {
+  const beats = data.length / stride;
+  if (!Number.isInteger(beats) || beats < 12) return null;
+  const values = new Float64Array(24);
+  const sums = new Float64Array(values.length);
+  const squares = new Float64Array(values.length);
+  let count = 0;
+  for (let i = Math.ceil(beats * 0.04); i <= beats * 0.96; i++) {
+    const offset = i * stride;
+    const level = data[offset + 5] ?? 0;
+    if (decibels(level) < -24) continue;
+    beatFeatures(data, offset, level, values);
+    for (let j = 0; j < values.length; j++) {
+      const value = values[j] ?? 0;
+      sums[j] = (sums[j] ?? 0) + value;
+      squares[j] = (squares[j] ?? 0) + value * value;
+    }
+    count++;
+  }
+  if (count < 12) return null;
+  const mean = sums.map((sum) => sum / count);
+  const spread = squares.map((sum, j) => Math.sqrt(Math.max(0, sum / count - at(mean, j) ** 2)));
+  return [...mean, ...spread];
+}
+
 const pitchWeight = 0.38;
 const pitchSqrt = Math.sqrt(pitchWeight);
 const pulseSqrt = Math.sqrt(0.3);
