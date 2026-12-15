@@ -76,7 +76,7 @@ Aurral can upgrade tracks it manages in the Library folder (never in read-only f
 
 - **Upgrade one track:** Choose **Search for upgrade** in its menu.
 - **Upgrade everything below cutoff:** Select **Search all** in **Activity > Manage downloads > Quality upgrades**.
-- Turn on **Automatic upgrades** in **Settings > Downloads > Quality**. This is off by default. Set the time between checks in **Advanced quality**. The default is two days.
+- Turn on **Automatic upgrades** in **Settings > Downloads > Quality**. This is off by default. Set the starting interval in **Advanced quality**. The default is two days. After repeated misses, Aurral waits longer between checks for that track, up to 14 days. If you set a longer interval, Aurral keeps it. A successful upgrade resets the wait. You can still start a search at any time.
 
 Upgrades wait behind missing-track downloads, use your configured sources (slskd, Usenet, deemix, qBittorrent — never yt-dlp), and never stop in the review queue. If Aurral can't verify a better file, it quietly keeps the one you have.
 

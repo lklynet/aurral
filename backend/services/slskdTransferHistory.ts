@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { db } from "../config/db-sqlite.ts";
+import { db, getDatabaseDataVersion } from "../config/db-sqlite.ts";
 import type { SlskdTransferHistoryRow } from "../db/rows.ts";
 
 type OutcomeRow = SlskdTransferHistoryRow;
@@ -20,16 +20,16 @@ type TransferCandidate = {
   resolvedAlbumName?: unknown;
 } | null;
 type TransferLike = { id?: unknown } | null;
-type PeerStats = {
+type RecentPeerStats = {
   successes: number;
   failures: number;
   validationFailures: number;
-  banned?: boolean;
-  active: number;
+  banned: boolean;
 };
 
 const RECENT_HISTORY_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 const CLEANUP_HISTORY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const PEER_STATS_CACHE_TTL_MS = 30_000;
 
 const insertOutcomeStmt = db.prepare<
   [
@@ -50,6 +50,7 @@ const insertOutcomeStmt = db.prepare<
     OutcomeRow["final_path"],
     OutcomeRow["actual_duration_ms"],
     OutcomeRow["created_at"],
+    OutcomeRow["cleaned_at"],
   ]
 >(`
   INSERT INTO slskd_transfer_history (
@@ -72,7 +73,7 @@ const insertOutcomeStmt = db.prepare<
     created_at,
     cleaned_at
   )
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
 
 const recentPeerRowsStmt = db.prepare<
@@ -92,35 +93,19 @@ const recentPeerRowsStmt = db.prepare<
     LOWER(username) AS user_key,
     username,
     SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS successes,
-    SUM(CASE
-      WHEN status IN (
-        'batch_empty',
-        'enqueue_failed',
-        'missing_file',
-        'transfer_failed',
-        'transfer_timeout',
-        'validation_failed'
-      )
-      AND NOT (
-        status = 'validation_failed'
-        AND (
-          LOWER(COALESCE(reason, '')) LIKE 'quality-below-floor%'
-          OR LOWER(COALESCE(reason, '')) LIKE 'quality-not-an-upgrade%'
-          OR LOWER(COALESCE(reason, '')) LIKE 'edition-mismatch%'
-        )
-      )
-      THEN 1 ELSE 0 END) AS failures,
-    SUM(CASE
-      WHEN status = 'validation_failed'
-        AND LOWER(COALESCE(reason, '')) NOT LIKE 'quality-below-floor%'
-        AND LOWER(COALESCE(reason, '')) NOT LIKE 'quality-not-an-upgrade%'
-        AND LOWER(COALESCE(reason, '')) NOT LIKE 'edition-mismatch%'
-      THEN 1 ELSE 0 END) AS validation_failures,
+    COUNT(*) FILTER (WHERE status IN (
+      'batch_empty', 'enqueue_failed', 'missing_file', 'transfer_failed', 'transfer_timeout', 'validation_failed'
+    )) AS failures,
+    COUNT(*) FILTER (WHERE status = 'validation_failed') AS validation_failures,
     MAX(CASE WHEN LOWER(reason) LIKE '%banned%' THEN created_at END) AS latest_ban_at,
     MAX(CASE WHEN status = 'success' THEN created_at END) AS latest_success_at,
     MAX(created_at) AS latest_at
   FROM slskd_transfer_history
   WHERE created_at >= ?
+    AND (status != 'validation_failed'
+      OR reason LIKE 'downloaded file is not readable audio%'
+      OR reason LIKE 'downloaded file does not decode cleanly%'
+      OR reason LIKE 'downloaded file is % kbit/s, too small%')
   GROUP BY LOWER(username)
 `);
 
@@ -153,12 +138,23 @@ const cleanupRowsStmt = db.prepare<
   ORDER BY created_at ASC
 `);
 
-const markCleanedStmt = db.prepare<[number, number]>(`
+const markRowCleanedStmt = db.prepare<[number, string]>(`
   UPDATE slskd_transfer_history
   SET cleaned_at = ?
-  WHERE cleaned_at IS NULL
-    AND created_at >= ?
+  WHERE id = ?
+    AND cleaned_at IS NULL
 `);
+
+const latestHistoryRowStmt = db.prepare<[], { id: string }>(
+  "SELECT id FROM slskd_transfer_history ORDER BY rowid DESC LIMIT 1",
+);
+
+let recentPeerStatsCache: {
+  data: Map<string, RecentPeerStats>;
+  cachedAt: number;
+  latestRowId: string | null;
+  dataVersion: number;
+} | null = null;
 
 function normalizeText(value: unknown) {
   return String(value || "").trim();
@@ -217,6 +213,7 @@ type RecordSlskdTransferOutcomeOptions = {
   sourcePath?: unknown;
   finalPath?: unknown;
   validation?: { actualDurationMs?: unknown } | null;
+  cleaned?: boolean;
 };
 
 const firstOptionalText = (...values: unknown[]) => {
@@ -262,6 +259,7 @@ export function recordSlskdTransferOutcome(options: RecordSlskdTransferOutcomeOp
   const row = buildSlskdOutcomeRow(options);
   if (!row) return null;
   const rowId = randomUUID();
+  const now = Date.now();
   insertOutcomeStmt.run(
     rowId,
     row.jobId,
@@ -279,16 +277,36 @@ export function recordSlskdTransferOutcome(options: RecordSlskdTransferOutcomeOp
     row.sourcePath,
     row.finalPath,
     row.actualDurationMs,
-    Date.now(),
+    now,
+    options.cleaned === true ? now : null,
   );
+  recentPeerStatsCache = null;
   return rowId;
+}
+
+export function markSlskdHistoryRowCleaned(rowId: string | null | undefined) {
+  const id = normalizeText(rowId);
+  if (!id) return;
+  markRowCleanedStmt.run(Date.now(), id);
 }
 
 const numberOrZero = (value: number | null | undefined) => Number(value || 0);
 
-function loadPeerStats() {
-  const cutoff = Date.now() - RECENT_HISTORY_WINDOW_MS;
-  const peerStats = new Map<string, PeerStats>();
+function loadRecentPeerStats() {
+  const now = Date.now();
+  const dataVersion = getDatabaseDataVersion();
+  const latestRowId = latestHistoryRowStmt.get()?.id ?? null;
+  if (
+    recentPeerStatsCache &&
+    recentPeerStatsCache.dataVersion === dataVersion &&
+    recentPeerStatsCache.latestRowId === latestRowId &&
+    now >= recentPeerStatsCache.cachedAt &&
+    now - recentPeerStatsCache.cachedAt < PEER_STATS_CACHE_TTL_MS
+  ) {
+    return recentPeerStatsCache.data;
+  }
+  const cutoff = now - RECENT_HISTORY_WINDOW_MS;
+  const peerStats = new Map<string, RecentPeerStats>();
   for (const row of recentPeerRowsStmt.all(cutoff)) {
     const key = normalizeUsername(row.user_key || row.username);
     if (!key) continue;
@@ -297,45 +315,53 @@ function loadPeerStats() {
       failures: numberOrZero(row.failures),
       validationFailures: numberOrZero(row.validation_failures),
       banned: numberOrZero(row.latest_ban_at) > numberOrZero(row.latest_success_at),
-      active: 0,
     });
   }
-  for (const row of activePeerRowsStmt.all()) {
-    const key = normalizeUsername(row.user_key || row.username);
-    if (!key) continue;
-    const stats = peerStats.get(key) || {
-      successes: 0,
-      failures: 0,
-      validationFailures: 0,
-      active: 0,
-    };
-    stats.active = numberOrZero(row.active);
-    peerStats.set(key, stats);
-  }
+  recentPeerStatsCache = {
+    data: peerStats,
+    cachedAt: now,
+    latestRowId,
+    dataVersion,
+  };
   return peerStats;
 }
 
+function loadActivePeerCounts() {
+  const counts = new Map<string, number>();
+  for (const row of activePeerRowsStmt.all()) {
+    const key = normalizeUsername(row.user_key || row.username);
+    if (!key) continue;
+    counts.set(key, numberOrZero(row.active));
+  }
+  return counts;
+}
+
 export function buildSlskdRankingHistoryOptions() {
-  let peerStats: Map<string, PeerStats> | null = null;
-  const statsFor = (username: unknown) =>
-    (peerStats ??= loadPeerStats()).get(normalizeUsername(username));
+  let recentStats: Map<string, RecentPeerStats> | null = null;
+  let activeCounts: Map<string, number> | null = null;
+  const recentFor = (key: string) => (recentStats ??= loadRecentPeerStats()).get(key);
+  const activeFor = (key: string) => (activeCounts ??= loadActivePeerCounts()).get(key) ?? 0;
   return {
     isUserBlacklisted: (username: unknown) => {
-      const stats = statsFor(username);
+      const key = normalizeUsername(username);
+      if (!key) return false;
+      const stats = recentFor(key);
       if (!stats) return false;
-      // A user who banned Aurral rejects every transfer until it lifts the ban.
       if (stats.banned) return true;
       if (stats.successes > 0) return false;
       return stats.failures >= 5 || stats.validationFailures >= 3;
     },
     getUserQueuePenalty: (username: unknown) => {
-      const stats = statsFor(username);
-      if (!stats) return 0;
+      const key = normalizeUsername(username);
+      if (!key) return 0;
+      const stats = recentFor(key);
+      const active = activeFor(key);
+      if (!stats && active === 0) return 0;
       const penalty =
-        stats.active * 80 +
-        stats.failures * 25 +
-        stats.validationFailures * 20 -
-        stats.successes * 8;
+        active * 80 +
+        (stats?.failures ?? 0) * 25 +
+        (stats?.validationFailures ?? 0) * 20 -
+        (stats?.successes ?? 0) * 8;
       return Math.max(0, Math.min(220, penalty));
     },
   };
@@ -345,35 +371,36 @@ export function getSlskdCleanupTargets() {
   const cutoff = Date.now() - CLEANUP_HISTORY_WINDOW_MS;
   const rows = cleanupRowsStmt.all(cutoff);
   const searchIds = new Set<string>();
-  const transfers = [];
-  const seenTransfers = new Set<string>();
-
-  for (const row of rows) {
-    for (const searchId of deserializeSearchIds(row.search_id)) {
-      searchIds.add(searchId);
-    }
+  const transfers = new Map<
+    string,
+    { username: string; transferId: string; remoteFilename: string | null }
+  >();
+  const targets = rows.map((row) => {
+    const searches = deserializeSearchIds(row.search_id);
+    for (const id of searches) searchIds.add(id);
     const username = normalizeText(row.username);
     const transferId = normalizeText(row.transfer_id);
-    if (username && transferId) {
-      const key = `${username}\0${transferId}`;
-      if (!seenTransfers.has(key)) {
-        seenTransfers.add(key);
-        transfers.push({
-          username,
-          transferId,
-          remoteFilename: normalizeText(row.remote_filename) || null,
-        });
-      }
-    }
-  }
-
+    const key = username && transferId ? transferKey(username, transferId) : null;
+    if (key)
+      transfers.set(key, {
+        username,
+        transferId,
+        remoteFilename: optionalText(row.remote_filename),
+      });
+    return { id: row.id, searches, key };
+  });
   return {
     searchIds: [...searchIds],
-    transfers,
+    transfers: [...transfers.values()],
+    markCleaned: db.transaction((removedSearches: Set<string>, removedTransfers: Set<string>) => {
+      for (const { id, searches, key } of targets) {
+        if (key && !removedTransfers.has(key)) continue;
+        if (searches.every((search) => removedSearches.has(search))) markSlskdHistoryRowCleaned(id);
+      }
+    }),
   };
 }
 
-export function markSlskdCleanupTargetsCleaned() {
-  const cutoff = Date.now() - CLEANUP_HISTORY_WINDOW_MS;
-  markCleanedStmt.run(Date.now(), cutoff);
+export function transferKey(username: string, transferId: string) {
+  return username + "\0" + transferId;
 }

@@ -987,3 +987,162 @@ test("Soulseek reports closest found length vs expected length when results are 
     "No suitable search results (closest length 03:09, expected 04:00)",
   );
 });
+
+test("tied Soulseek track candidates rank peers by free slot, queue length, and upload speed", async (t) => {
+  const file = {
+    filename: "Music\\Rank Band\\Rank Album\\01 - Rank Song.flac",
+    size: 30_000_000,
+    length: 200,
+  };
+  mockSearch(t, [
+    {
+      state: "Completed, Succeeded",
+      fileCount: 4,
+      responses: [
+        {
+          username: "busy-peer",
+          hasFreeUploadSlot: false,
+          queueLength: 25,
+          uploadSpeed: 900_000,
+          files: [file],
+        },
+        {
+          username: "queued-free",
+          hasFreeUploadSlot: true,
+          queueLength: 5,
+          uploadSpeed: 900_000,
+          files: [file],
+        },
+        {
+          username: "slow-free",
+          hasFreeUploadSlot: true,
+          queueLength: 0,
+          uploadSpeed: 100_000,
+          files: [file],
+        },
+        {
+          username: "fast-free",
+          hasFreeUploadSlot: true,
+          queueLength: 0,
+          uploadSpeed: 800_000,
+          files: [file],
+        },
+      ],
+    },
+  ]);
+  const jobId = createTrackedJob(
+    downloadTracker,
+    {
+      artistName: "Rank Band",
+      trackName: "Rank Song",
+      albumName: "Rank Album",
+      durationMs: 200000,
+    },
+    "library",
+  );
+  const started = await processPipelinePayload({ phase: "search", source: "slskd", jobId });
+  assert.ok(isStepFrom(started, "slskd"));
+  const finalized = await processPipelinePayload(started);
+  assert.ok(isStepFrom(finalized, "slskd"));
+  assert.equal(finalized.phase, "download");
+  assert.deepEqual(
+    finalized.candidates?.map((candidate) => candidate.raw.user),
+    ["fast-free", "slow-free", "queued-free", "busy-peer"],
+  );
+  assert.deepEqual(finalized.searchIds, []);
+});
+
+test("concurrent tracks sharing a Soulseek query wait for the in-flight search instead of duplicating it", async (t) => {
+  const albumTrackTitles = ["Track One", "Track Two"];
+  const responses = folderResponses("Inflight Band", "Inflight Album", albumTrackTitles);
+  const { created } = mockSearch(t, [
+    { state: "InProgress", fileCount: 0, responses: [] },
+    { state: "Completed, Succeeded", fileCount: 6, responses },
+  ]);
+  const [firstJob, secondJob] = albumTrackTitles.map((trackName, index) =>
+    createTrackedJob(
+      downloadTracker,
+      {
+        artistName: "Inflight Band",
+        trackName,
+        albumName: "Inflight Album",
+        trackNumber: index + 1,
+        durationMs: 200000,
+        albumTrackTitles,
+      },
+      "library",
+    ),
+  );
+
+  const firstStarted = await processPipelinePayload({
+    phase: "search",
+    source: "slskd",
+    jobId: requireFixture(firstJob),
+  });
+  assert.ok(isStepFrom(firstStarted, "slskd"));
+  assert.equal(created.mock.calls.length, 1);
+
+  const secondWaiting = await processPipelinePayload({
+    phase: "search",
+    source: "slskd",
+    jobId: requireFixture(secondJob),
+  });
+  assert.ok(isStepFrom(secondWaiting, "slskd"));
+  assert.equal(secondWaiting.phase, "search");
+  assert.equal(secondWaiting.activeSearch, null);
+  assert.equal(created.mock.calls.length, 1);
+
+  const firstPolling = await processPipelinePayload(firstStarted);
+  assert.ok(isStepFrom(firstPolling, "slskd"));
+  assert.equal(firstPolling.phase, "search");
+  const firstDone = await processPipelinePayload(firstPolling);
+  assert.ok(isStepFrom(firstDone, "slskd"));
+  assert.equal(firstDone.phase, "download");
+
+  const secondDone = await processPipelinePayload(secondWaiting);
+  assert.ok(isStepFrom(secondDone, "slskd"));
+  assert.equal(secondDone.phase, "download");
+  assert.equal(created.mock.calls.length, 1);
+});
+
+test("a confident track match comes before a speculative lossless copy", async (t) => {
+  const responses = folderResponses("Certain Artist", "Certain Album", ["Exact Song"]);
+  for (const response of responses) {
+    response.files = [
+      {
+        filename: "Music\\Certain Artist\\Certain Album\\01 - Exact Song.mp3",
+        size: 8000000,
+        length: 200,
+      },
+    ];
+  }
+  responses.unshift({
+    username: "unrelated",
+    hasFreeUploadSlot: true,
+    uploadSpeed: 900000,
+    files: [
+      {
+        filename: "Music\\Other Band\\Other Album\\01 - Exact Song.flac",
+        size: 30000000,
+        length: 200,
+      },
+    ],
+  });
+  mockSearch(t, [{ state: "Completed, Succeeded", fileCount: 4, responses }]);
+  const jobId = createTrackedJob(
+    downloadTracker,
+    {
+      artistName: "Certain Artist",
+      albumName: "Certain Album",
+      trackName: "Exact Song",
+      durationMs: 200000,
+    },
+    "library",
+  );
+  const { next } = await runToDownload({ phase: "search", source: "slskd", jobId });
+  assert.ok(isStepFrom(next, "slskd"));
+  assert.deepEqual(
+    next.candidates?.map((c) => c.raw.user),
+    ["one", "two", "three", "unrelated"],
+  );
+});

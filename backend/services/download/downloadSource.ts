@@ -66,9 +66,11 @@ export class DownloadFailedError extends DownloadSourceError {}
 // only use up more of what it allows.
 export class SourceBusyError extends Error {
   readonly retryAt: number;
-  constructor(message: string, retryAt: number) {
+  readonly waitLimitMs: number;
+  constructor(message: string, retryAt: number, waitLimitMs = 6 * 60 * 60 * 1000) {
     super(message);
     this.retryAt = retryAt;
+    this.waitLimitMs = waitLimitMs;
   }
 }
 

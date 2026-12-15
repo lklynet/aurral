@@ -117,7 +117,18 @@ export function getPathParts(filePath: unknown) {
 }
 
 export function getFileName(filePath: unknown) {
-  return getPathParts(filePath).at(-1) ?? "";
+  const text = String(filePath || "");
+  let end = text.length;
+  while (end > 0) {
+    while (end > 0 && (text[end - 1] === "/" || text[end - 1] === "\\")) end -= 1;
+    if (end === 0) return "";
+    let start = end;
+    while (start > 0 && text[start - 1] !== "/" && text[start - 1] !== "\\") start -= 1;
+    const segment = text.slice(start, end).trim();
+    if (segment) return segment;
+    end = start;
+  }
+  return "";
 }
 
 export function getFileExtension(filePath: unknown) {
@@ -129,8 +140,8 @@ export function getFileExtension(filePath: unknown) {
 
 export function getFileBaseName(filePath: unknown) {
   const fileName = getFileName(filePath);
-  const ext = getFileExtension(filePath);
-  return ext ? fileName.slice(0, -ext.length) : fileName;
+  const dot = fileName.lastIndexOf(".");
+  return dot > 0 ? fileName.slice(0, dot) : fileName;
 }
 
 export type RawCandidate = {
@@ -270,10 +281,16 @@ function readArtists(raw: RawCandidate, capabilities: Partial<SourceCapabilities
   return artist ? [artist] : [];
 }
 
-function readQuality(raw: RawCandidate, capabilities: Partial<SourceCapabilities>) {
-  const format =
-    cleanText(raw.format || raw.ext || getFileExtension(raw.file || raw.path || "").slice(1)) ||
-    null;
+function readQuality(
+  raw: RawCandidate,
+  capabilities: Partial<SourceCapabilities>,
+  fileExtension?: string,
+) {
+  const extFallback =
+    fileExtension !== undefined
+      ? fileExtension.slice(1)
+      : getFileExtension(raw.file || raw.path || "").slice(1);
+  const format = cleanText(raw.format || raw.ext || extFallback) || null;
   const bitrate = positiveNumber(raw.bitrate ?? raw.bitRate);
   return {
     format: format ? format.toLowerCase() : null,
@@ -302,7 +319,7 @@ function readCandidateProvider(raw: RawCandidate) {
     uploader: cleanText(raw.user || raw.channel || raw.uploader || raw.uploaderId),
     speed: positiveNumber(raw.speed),
     url: cleanText(raw.url || raw.downloadUrl),
-    slots: raw.slots === true,
+    slots: raw.slots === true || Number(raw.slots) > 0,
     locked: raw.locked === true || raw.isLocked === true,
   };
 }
@@ -333,12 +350,23 @@ function readCandidateMetadataFields(raw: RawCandidate) {
 
 function readPathComponents(raw: RawCandidate) {
   const filePath = cleanText(raw.file || raw.path || raw.filename);
-  const fileName = filePath ? getFileName(filePath) : null;
+  if (!filePath) {
+    return { filePath: null, fileName: null, baseName: null, directoryPath: null, extension: "" };
+  }
+  const parts = getPathParts(filePath);
+  const fileName = parts.at(-1) ?? null;
+  const dot = fileName ? fileName.lastIndexOf(".") : -1;
+  const extension = fileName && dot > 0 ? fileName.slice(dot).toLowerCase() : "";
+  let baseName: string | null = null;
+  if (fileName) {
+    baseName = dot > 0 ? fileName.slice(0, dot) : fileName;
+  }
   return {
     filePath,
     fileName,
-    baseName: fileName ? getFileBaseName(fileName) : null,
-    directoryPath: filePath ? getPathParts(filePath).slice(0, -1).join("/") : null,
+    baseName,
+    directoryPath: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
+    extension,
   };
 }
 
@@ -348,7 +376,7 @@ export function normalizeCandidate<Raw extends RawCandidate = RawCandidate>(
   options: NormalizeOptions = {},
 ) {
   const capabilities = options.capabilities || getCapabilities(source);
-  const { filePath, fileName, baseName, directoryPath } = readPathComponents(raw);
+  const { filePath, fileName, baseName, directoryPath, extension } = readPathComponents(raw);
   const title = cleanText(raw.title) || baseName;
   if (!title) return null;
 
@@ -366,7 +394,7 @@ export function normalizeCandidate<Raw extends RawCandidate = RawCandidate>(
     ...readCandidateMetadataFields(raw),
     filename: fileName,
     path: filePath,
-    quality: readQuality(raw, capabilities),
+    quality: readQuality(raw, capabilities, raw.file || raw.path ? extension : undefined),
     provider: readCandidateProvider(raw),
     directoryPath,
     raw,

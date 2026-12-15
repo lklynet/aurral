@@ -125,6 +125,7 @@ async function searchTrack(
   const searchOnce = async <Result extends YtdlpResult>(
     query: string,
     search: (query: string) => Promise<Result[]>,
+    retryRefused = false,
   ) => {
     try {
       return (await search(query)).filter((result) => !denied.has(result.id));
@@ -132,6 +133,9 @@ async function searchTrack(
       if (error instanceof SourceBusyError) throw error;
       lastError = asAppError(error)?.message || String(error);
       logger.warn("ytdlp", "yt-dlp search failed", { query, error: lastError });
+      if (retryRefused && /connection refused|ECONNREFUSED/i.test(lastError)) {
+        throw new SourceBusyError("YouTube refused the connection", Date.now() + 60_000, 120_000);
+      }
       return [];
     }
   };
@@ -155,8 +159,10 @@ async function searchTrack(
     )) {
       if (hasEnoughCandidates(videos, track)) break;
       if (query === fallbackQuery && videos.length > 0) break;
-      const found = await searchOnce(query, (text) =>
-        ytdlpClient.search(text, { limit: VIDEO_RESULTS }),
+      const found = await searchOnce(
+        query,
+        (text) => ytdlpClient.search(text, { limit: VIDEO_RESULTS }),
+        videos.length + songs.length === 0,
       );
       mergeSearchResults(videos, seen, found, resultKey);
     }

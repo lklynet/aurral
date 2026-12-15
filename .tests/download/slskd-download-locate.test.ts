@@ -45,10 +45,11 @@ test("locateCompletedDownload finds predicted slskd paths before recursive fallb
 
   const decoyPath = path.join(root, "Other Album", "03. Eir Aoi - IGNITE.flac");
   await fs.mkdir(path.dirname(decoyPath), { recursive: true });
-  await fs.writeFile(decoyPath, "decoy", "utf8");
+  await fs.writeFile(decoyPath, "another-audio", "utf8");
 
   const resolved = await locateCompletedDownload(root, null, remote, {
     expectedSizeBytes: Buffer.byteLength("audio-by-size"),
+    hintDir: path.dirname(decoyPath),
   });
 
   assert.equal(resolved, expectedPath);
@@ -105,6 +106,15 @@ test("locateCompletedDownload uses the file slskd saved when it renamed a duplic
       localFilename: savedPath,
     }),
     savedPath,
+  );
+  await fs.unlink(savedPath);
+  assert.equal(
+    await locateCompletedDownload(root, null, remote, {
+      expectedSizeBytes,
+      localFilename: savedPath,
+      transfer: { filename: olderPath },
+    }),
+    null,
   );
   await fs.rm(root, { recursive: true, force: true });
 });

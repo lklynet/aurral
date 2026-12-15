@@ -1786,6 +1786,17 @@ const indexSmartPlaylists: Migration = (db) => {
   `);
 };
 
+const trackMissedUpgrades: Migration = (db) => {
+  const hasColumn = db
+    .prepare<[string]>("SELECT 1 FROM pragma_table_info('download_jobs') WHERE name = ?")
+    .get("quality_upgrade_misses");
+  if (!hasColumn) {
+    db.exec(
+      "ALTER TABLE download_jobs ADD COLUMN quality_upgrade_misses INTEGER NOT NULL DEFAULT 0",
+    );
+  }
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1860,6 +1871,7 @@ export const migrations: Migration[] = [
   storeAudioProfiles,
   smartOrganizePlaylists,
   indexSmartPlaylists,
+  trackMissedUpgrades,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

@@ -182,6 +182,21 @@ test("original non-Latin tag contradictions block import even with matching file
   }
 });
 
+test("only slskd's duplicate suffix is ignored when checking the downloaded title", async () => {
+  const validate = (title: string, source = "soulseek") =>
+    validateDownloadedTrackFile({
+      request: GET_LUCKY,
+      filePath: `/staging/08 - ${title}_639329640416149399.flac`,
+      source,
+      options: {
+        parseFile: stubParseFile(stubParsed({ title: "Get Lucky", artist: "Daft Punk" }, 248)),
+      },
+    });
+  assert.equal((await validate("Get Lucky")).valid, true);
+  assert.ok((await validate("Lose Yourself to Dance")).contradictions?.includes("filename-title"));
+  assert.ok((await validate("Get Lucky", "deemix")).contradictions?.includes("filename-title"));
+});
+
 test("a non-Latin filename contradiction blocks matching original tags", async () => {
   const outcome = await validateDownloadedTrackFile({
     request: { artistName: "X", trackName: "Мой любимый город", durationMs: 200000 },

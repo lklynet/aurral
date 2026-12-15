@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdir } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import * as v from "valibot";
 import { afterAll, test } from "vite-plus/test";
@@ -170,23 +170,48 @@ test("a playlist track lands on the album that lists its recording when the sour
   }
 });
 
+async function finishedPlaylistJob(track: Awaited<ReturnType<typeof requestPlaylistTrack>>) {
+  return until(
+    `${track.title} to finish downloading`,
+    async () => {
+      const [found] = aurralRows(
+        "SELECT status, download_source FROM download_jobs WHERE track_mbid = ?",
+        track.mbid,
+      );
+      return found && FINISHED.includes(String(found.status)) && found;
+    },
+    280_000,
+  );
+}
+
+test.skipIf(!available("slskd"))(
+  "a playlist track imports the renamed slskd download and leaves the same-sized original alone",
+  async () => {
+    const release = worldRelease(JOURNEYS.length + 1);
+    const [file] = release.files;
+    assert.ok(file);
+    const folder = path.join(paths.downloads, "slskd", "complete", release.name);
+    const original = path.join(folder, file.name);
+    const decoy = Buffer.alloc(file.size);
+    await mkdir(folder, { recursive: true });
+    await writeFile(original, decoy, { flag: "wx" });
+    await leaveOn((source) => source === "slskd");
+    const track = await requestPlaylistTrack(release, release.album);
+    assert.equal(track.title, file.title);
+    const job = await finishedPlaylistJob(track);
+    assert.deepEqual(job, { status: "done", download_source: "slskd" });
+    assert.deepEqual(await readdir(folder), [file.name]);
+    assert.deepEqual(await readFile(original), decoy);
+  },
+);
+
 test.skipIf(!available("qbittorrent"))(
   "a playlist track downloads only its file from a scene release",
   async () => {
     const release = worldAlbum("Get Ready");
     await leaveOn((source) => source === "qbittorrent");
     const track = await requestPlaylistTrack(release, release.album, 5);
-    const job = await until(
-      `${track.title} to finish downloading`,
-      async () => {
-        const [found] = aurralRows(
-          "SELECT status, download_source FROM download_jobs WHERE track_mbid = ?",
-          track.mbid,
-        );
-        return found && FINISHED.includes(String(found.status)) && found;
-      },
-      280_000,
-    );
+    const job = await finishedPlaylistJob(track);
     assert.deepEqual(job, { status: "done", download_source: "qbittorrent" });
     const files = await readdir(path.join(paths.downloads, "qbittorrent", release.name));
     assert.deepEqual(

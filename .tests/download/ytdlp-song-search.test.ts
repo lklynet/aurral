@@ -48,6 +48,7 @@ type Fixtures = {
   songs: Record<string, SongFixture>;
   videos: Record<string, { id: string; title: string; channel: string; duration: number }[]>;
   limited?: boolean;
+  refused?: boolean;
 };
 
 const recorded: Fixtures = JSON.parse(
@@ -89,6 +90,7 @@ await writeFile(
     "const target = args.at(-1);",
     `fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify(target) + '\\n');`,
     "if (target.startsWith('ytsearch')) {",
+    "  if (fixtures.refused) { process.stderr.write('ERROR: Unable to download API page: [Errno 111] Connection refused'); process.exit(1); }",
     "  const videos = fixtures.videos[target.slice(target.indexOf(':') + 1)] || [];",
     "  process.stdout.write(videos.map((entry) => JSON.stringify(entry)).join('\\n'));",
     "  process.exit(0);",
@@ -699,6 +701,22 @@ const activity = (jobId: string) =>
       "SELECT status_label, subtitle FROM aurral_history WHERE id = 'aurral-track_download-' || ?",
     )
     .get(jobId);
+
+test("a refused video search waits before trying again instead of firing more queries", async () => {
+  const at = usePastClock();
+  await useFixtures((fixtures) => {
+    fixtures.songLists = {};
+    fixtures.refused = true;
+  });
+  const jobId = downloadTracker.addJob(dreams, "ytdlp-offline");
+  assert.ok(jobId);
+  const waiting = await step({ phase: "search", source: "ytdlp", jobId });
+  assert.equal(waiting?.delaySeconds, 60);
+  assert.equal((await calls()).filter((call) => call.startsWith("video search")).length, 1);
+  at(1);
+  await useFixtures(() => {});
+  assert.equal((await step(waiting))?.phase, "download");
+});
 
 test("yt-dlp waits out YouTube's limit without asking YouTube again and then finishes the track", async () => {
   const at = usePastClock();

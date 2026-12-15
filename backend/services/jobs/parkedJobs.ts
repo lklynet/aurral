@@ -21,6 +21,7 @@ const settleStatement = db.prepare<{ id: number; runAt: number; patch: string }>
 
 export type ParkedJob = { id: number; runAt: number; payload: JsonObject };
 export type Move = { id: number; runAt: number; patch: JsonObject };
+export type Wake = number | { id: number; patch?: JsonObject };
 
 export function listParkedJobs(queue: string, source: string) {
   return listStatement.all(queue, source).flatMap((row): ParkedJob[] => {
@@ -39,12 +40,16 @@ const settle = (id: number, runAt: number, patch: JsonObject) =>
 // once the transaction has committed.
 export function settleParkedJobs(
   queue: string,
-  { moves, wakes }: { moves: Move[]; wakes: number[] },
+  { moves, wakes }: { moves: Move[]; wakes: Wake[] },
   now: number,
 ) {
   const woken = db.transaction(() => {
     for (const { id, runAt, patch } of moves) settle(id, runAt, patch);
-    return wakes.filter((id) => settle(id, now, { parked: null }));
+    return wakes.filter((wake) =>
+      typeof wake === "number"
+        ? settle(wake, now, { parked: null })
+        : settle(wake.id, now, { ...wake.patch, parked: null }),
+    );
   })();
   if (woken.length > 0) wakeQueue(queue);
   return woken.length;
