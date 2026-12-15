@@ -48,6 +48,23 @@ function audio() {
   return { clock, starts, decode, context: new globalThis.AudioContext() };
 }
 
+test("Smart Shuffle and Smart Repeat request a playback session so iOS can keep playing when locked", async () => {
+  audio();
+  const audioSession = { type: "auto" };
+  vi.stubGlobal("navigator", { audioSession });
+  vi.stubGlobal("fetch", async () => Response.json({ plan: null }));
+
+  const shuffle = createShufflePlayback(vi.fn(), vi.fn());
+  shuffle.close();
+  assert.equal(audioSession.type, "playback");
+
+  audioSession.type = "auto";
+  const task = new AbortController();
+  await prepareRepeat(src, task.signal);
+  task.abort();
+  assert.equal(audioSession.type, "playback");
+});
+
 test("Smart Repeat retries undecodable audio as MP3 without changing the analysis URL", async () => {
   const { decode } = audio();
   decode.mockRejectedValueOnce(new DOMException("Bad audio", "EncodingError"));
