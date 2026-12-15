@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { isDeezerHost } from "../../../lib/deezer.ts";
 import { useThemeDocument } from "../hooks/useThemeDocument.ts";
 import { cacheImageLocally } from "./api/endpoints/images.ts";
 import { normalizeMediaUrl } from "./normalizeMediaUrl.ts";
@@ -44,15 +45,6 @@ function pickArtworkWash(data: Uint8ClampedArray) {
   return { dark: tone(WASH_LIGHTNESS.dark), light: tone(WASH_LIGHTNESS.light) };
 }
 
-function isCrossOrigin(src: string) {
-  try {
-    const url = new URL(src, window.location.href);
-    return /^https?:$/.test(url.protocol) && url.origin !== window.location.origin;
-  } catch {
-    return false;
-  }
-}
-
 function evictOldestEntry<K, V>(cache: Map<K, V>, maxSize = 200) {
   if (cache.size < maxSize) return;
   const oldest = cache.keys().next();
@@ -64,39 +56,49 @@ function sameOriginCopy(src: string) {
   if (cached) return cached;
   evictOldestEntry(localCopyCache);
   const request = cacheImageLocally(src)
-    .then((url) => url || src)
-    .catch(() => {
+    .then((url) => {
+      if (!url) throw new Error("No local image");
+      return url;
+    })
+    .catch((error) => {
       localCopyCache.delete(src);
-      return src;
+      throw error;
     });
   localCopyCache.set(src, request);
   return request;
 }
 
-function readPixels(src: string) {
+function loadImage(src: string) {
   return new Promise<HTMLImageElement>((ok, err) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => ok(img);
     img.onerror = err;
     img.src = src;
-  }).then((img) => {
+  });
+}
+
+export async function loadCanvasImage(src: string) {
+  const url = new URL(src, window.location.href);
+  if (isDeezerHost(url.hostname)) {
+    return loadImage(await sameOriginCopy(src));
+  }
+  try {
+    return await loadImage(src);
+  } catch (error) {
+    if (!/^https?:$/.test(url.protocol) || url.origin === window.location.origin) throw error;
+    return loadImage(await sameOriginCopy(src));
+  }
+}
+
+function readImagePixels(src: string) {
+  return loadCanvasImage(normalizeMediaUrl(src)).then((img) => {
     const c = Object.assign(document.createElement("canvas"), { width: N, height: N });
     const ctx = c.getContext("2d");
     if (!ctx) return null;
     ctx.drawImage(img, 0, 0, N, N);
     return ctx.getImageData(0, 0, N, N).data;
   });
-}
-
-async function readImagePixels(src: string) {
-  const normalized = normalizeMediaUrl(src);
-  try {
-    return await readPixels(normalized);
-  } catch (error) {
-    if (!isCrossOrigin(normalized)) throw error;
-    return readPixels(await sameOriginCopy(normalized));
-  }
 }
 
 export function extractArtworkAccent(src: string | null | undefined) {

@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import { test } from "vite-plus/test";
+import { test, vi } from "vite-plus/test";
 
 import type { WrappedRecap } from "../../frontend/src/hooks/useWrapped.ts";
-import { wrappedSoundtrack } from "../../frontend/src/utils/wrappedSoundtrack.ts";
+import {
+  wrappedSongSource,
+  wrappedSoundtrack,
+} from "../../frontend/src/utils/wrappedSoundtrack.ts";
 
 const song = (name: string, artist: string, album: string, source: "preview" | "file" | null) => ({
   key: name,
@@ -10,7 +13,8 @@ const song = (name: string, artist: string, album: string, source: "preview" | "
   artist,
   album,
   plays: 1,
-  minutes: null,
+  minutes: 1,
+  beats: null,
   firstPlayedAt: 0,
   artwork: null,
   color: null,
@@ -49,6 +53,14 @@ const kinds = [
   "hour",
   "share",
 ];
+
+test("Wrapped keeps preview playback on the server even when the clip was not preloaded", () => {
+  vi.stubGlobal("window", { location: { href: "https://music.example/wrapped" } });
+  const preview = song("17", "Artist", "Album", "preview");
+  const url = new URL(wrappedSongSource(preview));
+  assert.equal(url.pathname, "/api/deezer/preview/17.mp3");
+  assert.ok(url.searchParams.has("download"));
+});
 
 test("each song covers two slides, the opening keeps its own, and nothing repeats early", () => {
   const names = wrappedSoundtrack(summary, kinds).map((cue) => cue?.song.name);

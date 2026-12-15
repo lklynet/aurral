@@ -1,4 +1,4 @@
-import { test } from "vite-plus/test";
+import { test, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { createServer, type IncomingHttpHeaders, type RequestListener } from "node:http";
 import { createServer as createTcpServer, type AddressInfo } from "node:net";
@@ -57,6 +57,21 @@ test("cross-origin redirects drop credential headers but same-origin redirects k
   assert.equal(crossOrigin["x-plex-token"], undefined);
   assert.equal(crossOrigin.authorization, undefined);
   assert.equal(crossOrigin.accept, "text/plain");
+});
+
+test("only Deezer hops omit the app user agent", async () => {
+  const agents: (string | null)[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
+    agents.push(new Headers(init?.headers).get("user-agent"));
+    return agents.length === 1
+      ? Response.redirect("https://cdnt-preview.dzcdn.net/track.mp3")
+      : new Response("ok");
+  });
+
+  await http.get("https://otherdeezer.com/clip");
+  await http.get("https://api.deezer.com/track/1");
+  assert.match(agents[0] ?? "", /^Aurral\//);
+  assert.deepEqual(agents.slice(1), [null, null]);
 });
 
 test.each([

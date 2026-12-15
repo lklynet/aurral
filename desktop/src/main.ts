@@ -34,6 +34,7 @@ import {
   type NowPlaying,
   type ServerProbe,
 } from "../../lib/desktop.ts";
+import { DEEZER_DOMAINS, headersForHost } from "../../lib/deezer.ts";
 import { isRecord } from "../../lib/isRecord.ts";
 import { releaseChannel, versionLabel } from "../../lib/release-version.ts";
 import { APP_URL, handleAppProtocol, registerAppScheme } from "./appProtocol.ts";
@@ -857,6 +858,12 @@ function start() {
     if (!sameNowPlaying(previous, next)) refreshTray();
     refreshDiscord();
   });
+
+  session.defaultSession.webRequest.onBeforeSendHeaders(
+    { urls: DEEZER_DOMAINS.map((domain) => `*://*.${domain}/*`) },
+    ({ url, requestHeaders }, callback) =>
+      callback({ requestHeaders: headersForHost(new URL(url).hostname, requestHeaders) }),
+  );
 
   session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) =>
     callback(ALLOWED_PERMISSIONS.has(permission)),

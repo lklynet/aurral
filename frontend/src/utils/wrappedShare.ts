@@ -2,6 +2,7 @@ import latin from "@fontsource-variable/archivo/files/archivo-latin-wdth-normal.
 import latinExt from "@fontsource-variable/archivo/files/archivo-latin-ext-wdth-normal.woff2?url";
 import type { WrappedRecap } from "../hooks/useWrapped.ts";
 import { resolveApiPath } from "./api/core.ts";
+import { loadCanvasImage } from "./imageColors.ts";
 
 export const WRAPPED_DISPLAY = '"Wrapped Display", sans-serif';
 export const WRAPPED_TEXT = '"Wrapped Text", ui-sans-serif, system-ui, sans-serif';
@@ -73,14 +74,6 @@ export function wrappedCovers(summary: WrappedRecap, count = 4) {
     .flatMap((row) => (row.artwork ? [row.artwork] : []))
     .filter((url, index, urls) => urls.indexOf(url) === index)
     .slice(0, count);
-}
-
-async function loadWrappedImage(url: string) {
-  const image = new Image();
-  image.crossOrigin = "anonymous";
-  image.src = wrappedImageUrl(url);
-  await image.decode();
-  return image;
 }
 
 let logo: Promise<{ path: Path2D; length: number } | null> | null = null;
@@ -155,7 +148,9 @@ function wrappedTexture(width: number, height: number, ink: string) {
 export async function prepareWrappedCard(summary: WrappedRecap, field: string, username: string) {
   const names = summary.topArtists.map((artist) => artist.name);
   const [covers, mark] = await Promise.all([
-    Promise.all(wrappedCovers(summary).map((url) => loadWrappedImage(url).catch(() => null))),
+    Promise.all(
+      wrappedCovers(summary).map((url) => loadCanvasImage(wrappedImageUrl(url)).catch(() => null)),
+    ),
     loadWrappedLogo(),
     loadWrappedFonts(`${summary.year}0123456789,.${names.join("")}${username}`),
   ]);

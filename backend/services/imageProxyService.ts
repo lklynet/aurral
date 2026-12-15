@@ -13,6 +13,7 @@ import BoundedMap from "./boundedMap.ts";
 import { resolveAurralDataDir } from "../config/data-dir.ts";
 import { dbHelpers } from "../config/db-sqlite.ts";
 import { lenient } from "../db/helpers/storedSchemas.ts";
+import { headersForHost } from "../../lib/deezer.ts";
 import { isOwnKey } from "../../lib/ownKey.ts";
 import { isPrivateAddress, isPrivateHostname } from "../../lib/publicUrl.ts";
 
@@ -648,12 +649,13 @@ const fetchRemoteImageOnce = async (sourceUrl: string) => {
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
   try {
-    const requestHeaders = {
+    const headers = {
       Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/png,image/jpeg,image/gif",
       "Accept-Encoding": "identity",
       "User-Agent": "Aurral Local Image Cache",
     };
     for (let redirectCount = 0; redirectCount <= MAX_REDIRECTS; redirectCount += 1) {
+      const requestHeaders = headersForHost(currentUrl.hostname, headers);
       let response: RemoteImageResponse;
       if (usesNativeFetch()) {
         response = await fetchImageHopViaNode(currentUrl, requestHeaders, controller.signal);
