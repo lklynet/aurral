@@ -21,6 +21,6 @@ export function formatTrackDownloadMessage(
   result: Awaited<ReturnType<typeof downloadTrackToLibrary>>,
 ) {
   if (result.alreadyOwned) return `${trackName} is already in your Library`;
-  if (result.queued) return `${trackName} queued`;
+  if (result.queued) return `Download queued for ${trackName}`;
   return `Added ${trackName} to your Library`;
 }

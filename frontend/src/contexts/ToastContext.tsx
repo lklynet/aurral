@@ -17,6 +17,7 @@ type ToastInput = string | ToastContent;
 type ToastApi = {
   addToast: (input: ToastInput, type?: ToastType) => string;
   removeToast: (id: string) => void;
+  setToastAction: (id: string, action: ToastContent["action"]) => void;
   showSuccess: (input: ToastInput) => string;
   showError: (input: ToastInput) => string;
   showInfo: (input: ToastInput) => string;
@@ -64,11 +65,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     () => ({
       addToast,
       removeToast,
+      setToastAction: (id: string, action: ToastContent["action"]) => {
+        replaceToasts(
+          toastsRef.current.map((toast) => (toast.id === id ? { ...toast, action } : toast)),
+        );
+      },
       showSuccess: (input: ToastInput) => addToast(input, "success"),
       showError: (input: ToastInput) => addToast(input, "error"),
       showInfo: (input: ToastInput) => addToast(input, "info"),
     }),
-    [addToast, removeToast],
+    [addToast, removeToast, replaceToasts],
   );
 
   return (

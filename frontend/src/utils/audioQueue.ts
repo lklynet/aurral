@@ -280,12 +280,31 @@ function sameRecording(track: QueueTrackInput, current: QueueTrack) {
   );
 }
 
-export function isPlayingFullTrack(
-  track: QueueTrackInput,
-  { currentTrack, isPlaying }: { currentTrack: QueueTrack | null; isPlaying: boolean },
+type DownloadPlayer = {
+  currentTrack: QueueTrack | null;
+  currentIndex: number;
+  isPlaying: boolean;
+  isStarting: boolean;
+};
+
+export function downloadPlaybackAction(track: QueueTrackInput, player: DownloadPlayer) {
+  const { currentTrack, currentIndex, isPlaying, isStarting } = player;
+  if (!currentTrack || currentIndex < 0 || !(isPlaying || isStarting)) return "play";
+  if (!sameRecording(track, currentTrack)) return "queue";
+  return currentTrack.isPreview ? "play" : null;
+}
+
+export function canFinishDownloadPlayback(
+  request: { mode: "play" | "queue"; track: QueueTrackInput },
+  start: { entryId: string | null; playing: boolean },
+  player: DownloadPlayer,
 ) {
+  if (request.mode === "queue") {
+    return player.currentIndex >= 0 && downloadPlaybackAction(request.track, player) !== null;
+  }
   return (
-    isPlaying && !!currentTrack && !currentTrack.isPreview && sameRecording(track, currentTrack)
+    start.entryId === (player.currentTrack?.entryId ?? null) &&
+    start.playing === (player.isPlaying || player.isStarting)
   );
 }
 
