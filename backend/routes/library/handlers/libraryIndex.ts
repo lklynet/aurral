@@ -1,5 +1,6 @@
 import { FAVORITE_FILTERS } from "../../../../lib/favoriteFilter.ts";
 import { favoritePage } from "../../../services/favoritePage.ts";
+import { forwardFavoriteFeedback } from "../../../services/favoriteFeedback.ts";
 import { Hono, type Context } from "hono";
 import { createFactory } from "hono/factory";
 import * as v from "valibot";
@@ -323,6 +324,7 @@ export default new Hono<AppEnv>()
       }
       const removed = starred ? undefined : unstarMany(user, ids);
       if (removed === false) return c.json({ error: "Invalid favorite target" }, 400);
+      void forwardFavoriteFeedback(user.id, ids, starred ? 1 : 0);
       return c.json({ changedIds: ids, removed }, 200);
     },
   )
