@@ -39,7 +39,6 @@ import {
   MAX_TRACK_FILENAME_BYTES,
   normalizePositiveInteger,
   sanitizePathPart,
-  writeImportedFileMetadata,
 } from "../downloadUtils.ts";
 import {
   AURRAL_FLOWS_DIR,
@@ -75,7 +74,7 @@ type ReuseSource = {
   sourcePath: string;
   sourceJob?: DownloadJob | null;
   externalPath?: string;
-  crossReleaseCopy?: boolean;
+  crossReleaseMatch?: boolean;
   albumName: string | null;
   albumMetadata?: DownloadTrackInput;
 };
@@ -850,10 +849,10 @@ const CROSS_RELEASE_DURATION_TOLERANCE_MS = 10_000;
 function matchesCrossReleaseRecording(
   candidate: LibraryCopyCandidate,
   requestedTrackMbid: string,
-  allowCrossReleaseCopy: boolean,
+  allowCrossReleaseRecording: boolean,
 ) {
   return (
-    allowCrossReleaseCopy &&
+    allowCrossReleaseRecording &&
     Boolean(requestedTrackMbid) &&
     candidate.sameRecording &&
     Number.isFinite(candidate.lengthGap) &&
@@ -868,12 +867,12 @@ function matchesCopyPositionConstraint(
   requestedTrackMbid: string,
   requestedTrackNumber: number | null,
   requestedDiscNumber: number,
-  allowCrossReleaseCopy: boolean,
+  allowCrossReleaseRecording: boolean,
 ) {
   if (
     sameAlbumOnly &&
     !matchesAlbum &&
-    !matchesCrossReleaseRecording(candidate, requestedTrackMbid, allowCrossReleaseCopy)
+    !matchesCrossReleaseRecording(candidate, requestedTrackMbid, allowCrossReleaseRecording)
   ) {
     return false;
   }
@@ -929,15 +928,15 @@ function buildCopyReuseSource(
   sourcePath: string,
   external: boolean,
   needsAlbumMetadata: boolean,
-  crossReleaseCopy = false,
+  crossReleaseMatch: boolean,
 ): ReuseSource {
   const { file, album } = candidate;
   return {
     sourceType: file.source,
     sourcePath,
-    ...(external && !crossReleaseCopy && { externalPath: file.path }),
-    ...(crossReleaseCopy && { crossReleaseCopy: true }),
-    albumName: crossReleaseCopy ? null : album.title,
+    ...(external && !crossReleaseMatch && { externalPath: file.path }),
+    ...(crossReleaseMatch && { crossReleaseMatch: true }),
+    albumName: crossReleaseMatch ? null : album.title,
     ...(needsAlbumMetadata && {
       albumMetadata: buildCrossAlbumMetadata(candidate, sourcePath),
     }),
@@ -956,7 +955,7 @@ async function evaluateCopyCandidate(
   ctx: ReturnType<typeof resolveCopyQueryContext>,
   sameAlbumOnly: boolean,
   crossAlbumMetadata: boolean,
-  allowCrossReleaseCopy: boolean,
+  allowCrossReleaseRecording: boolean,
 ): Promise<ReuseSource | null> {
   const matchesAlbum = albumMatchesRequested(candidate.album, track);
   if (
@@ -967,7 +966,7 @@ async function evaluateCopyCandidate(
       ctx.requestedTrackMbid,
       ctx.requestedTrackNumber,
       ctx.requestedDiscNumber,
-      allowCrossReleaseCopy,
+      allowCrossReleaseRecording,
     )
   ) {
     return null;
@@ -977,19 +976,19 @@ async function evaluateCopyCandidate(
   if (external && !ctx.readOnlyFolders.some((folder) => isPathWithin(folder, sourcePath))) {
     return null;
   }
-  const crossReleaseCopy = sameAlbumOnly && !matchesAlbum;
-  if (crossReleaseCopy && !meetsQualityProfileForCopy(sourcePath)) {
+  const crossReleaseMatch = sameAlbumOnly && !matchesAlbum;
+  if (crossReleaseMatch && !meetsQualityProfileForCopy(sourcePath)) {
     return null;
   }
   if (!(await fileExists(sourcePath))) return null;
   const needsAlbumMetadata =
-    crossAlbumMetadata && !crossReleaseCopy && !(ctx.albumSpecified && matchesAlbum);
+    crossAlbumMetadata && !crossReleaseMatch && !(ctx.albumSpecified && matchesAlbum);
   return buildCopyReuseSource(
     candidate,
     sourcePath,
     external,
     needsAlbumMetadata,
-    crossReleaseCopy,
+    crossReleaseMatch,
   );
 }
 
@@ -998,12 +997,12 @@ async function findCopySource(
   {
     sameAlbumOnly = false,
     crossAlbumMetadata = false,
-    allowCrossReleaseCopy = false,
+    allowCrossReleaseRecording = false,
     readOnlyFolders: cachedReadOnlyFolders,
   }: {
     sameAlbumOnly?: boolean;
     crossAlbumMetadata?: boolean;
-    allowCrossReleaseCopy?: boolean;
+    allowCrossReleaseRecording?: boolean;
     readOnlyFolders?: string[];
   } = {},
 ): Promise<ReuseSource | null> {
@@ -1015,7 +1014,7 @@ async function findCopySource(
       ctx,
       sameAlbumOnly,
       crossAlbumMetadata,
-      allowCrossReleaseCopy,
+      allowCrossReleaseRecording,
     );
     if (source) return source;
   }
@@ -1031,10 +1030,11 @@ export async function resolveReusableTrackSource(
 
   const aurralSource = await findAurralSource(track, options);
   if (aurralSource) return { source: aurralSource, reason: null };
+  const targetPlaylistType = trimmedString(options.targetPlaylistType);
   const copySource = await findCopySource(track, {
     sameAlbumOnly: requiresSameAlbum(options),
     crossAlbumMetadata: Boolean(options.anyAlbum),
-    allowCrossReleaseCopy: true,
+    allowCrossReleaseRecording: Boolean(targetPlaylistType && targetPlaylistType !== "library"),
   });
   if (copySource) return { source: copySource, reason: null };
   return {
@@ -1554,7 +1554,7 @@ function knownIds(
 ) {
   return Object.fromEntries(
     ID_KEYS.flatMap((key) => {
-      if (source.crossReleaseCopy && key === "albumMbid") return [];
+      if (source.crossReleaseMatch && key === "albumMbid") return [];
       const known = library?.[key] || source.sourceJob?.[key];
       return track[key] || !known ? [] : [[key, known]];
     }),
@@ -1594,40 +1594,12 @@ function findActiveLibraryAcquisitionConflict(
   ).find((job) => !excluded.has(job.id) && tracksShareLibraryMembership(track, job));
 }
 
-async function copyCrossReleaseTrack(
-  sourcePath: string,
-  downloadRoot: string,
-  track: DownloadTrackInput,
-) {
-  const root = path.resolve(downloadRoot || resolveDownloadRoot());
-  const resolvedSource = path.resolve(sourcePath);
-  if (!(await fileExists(resolvedSource))) return null;
-  const artistDir = sanitizePathPart(track.artistName, "Unknown Artist");
-  const albumDir = sanitizePathPart(track.albumName, "Unknown Album");
-  const ext = path.extname(resolvedSource) || ".mp3";
-  const destPath = joinUnderRoot(
-    root,
-    buildTrackDestination(null, artistDir, albumDir, {
-      root,
-      album: track,
-    }),
-    buildTrackFileName(track, ext),
-  );
-  const committed = await commitDownloadedFile(resolvedSource, destPath, {
-    preserveSource: true,
-  });
-  return path.resolve(committed);
-}
-
 async function resolveAdoptedReusePath(
   source: ReuseSource,
   targetPlaylistType: string,
   downloadRoot: string,
   track: DownloadTrackInput,
 ) {
-  if (source.crossReleaseCopy && targetPlaylistType === "library") {
-    return copyCrossReleaseTrack(source.sourcePath, downloadRoot, track);
-  }
   if (source.sourceType === "aurral" && targetPlaylistType === "library") {
     return adoptFileIntoPlaylist(source.sourcePath, targetPlaylistType, downloadRoot, { track });
   }
@@ -1758,20 +1730,6 @@ function checkLibraryReuseDeferral(
   };
 }
 
-async function writeCrossReleaseTagsIfNeeded(
-  source: ReuseSource,
-  finalPath: string,
-  track: DownloadTrackInput,
-  jobId: string,
-) {
-  if (source.crossReleaseCopy) {
-    await writeImportedFileMetadata(finalPath, track, {
-      source: "fileReuse",
-      jobId,
-    });
-  }
-}
-
 export async function reuseTrackForPlaylist(
   track: DownloadTrackInput,
   playlistType: string,
@@ -1796,7 +1754,6 @@ export async function reuseTrackForPlaylist(
   }
   const jobId = ensureReuseJobId(track, playlistType, options);
   if (!jobId) return { reused: false, reason: "Failed to create reuse job" };
-  await writeCrossReleaseTagsIfNeeded(source, finalPath, track, jobId);
   if (
     !commitReusedJobCompletion({
       jobId,
