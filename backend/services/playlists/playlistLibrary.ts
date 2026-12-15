@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import { db } from "../../config/db-sqlite.ts";
 import { asAppError } from "../../../lib/errors.ts";
-import { recordTrackJobQueued } from "../aurralHistoryService.ts";
+import { recordTrackJobQueued, type RequesterUser } from "../aurralHistoryService.ts";
 import { cancelTrackDownload, cancelTrackDownloads } from "../albumJobs.ts";
 import {
   downloadTracker,
@@ -370,7 +370,11 @@ function linkSingleTrackInTransaction(params: {
 // attempt that dies first leaves saved jobs a retry reuses.
 export async function linkTracksToLibrary(
   tracks: PlaylistTrack[],
-  { startedByPlaylist, download = true }: { startedByPlaylist: string | null; download?: boolean },
+  {
+    startedByPlaylist,
+    download,
+    requester,
+  }: { startedByPlaylist: string | null; download: boolean; requester?: RequesterUser | null },
 ) {
   const cause: JobCause = startedByPlaylist
     ? { kind: "playlist", playlistId: startedByPlaylist }
@@ -426,7 +430,8 @@ export async function linkTracksToLibrary(
           if (saved === null) return saved;
           for (const id of queuedJobIds) {
             const job = downloadTracker.getJob(id);
-            if (job && requeue(job, cause)) recordTrackJobQueued(downloadTracker.getJob(id));
+            if (job && requeue(job, cause))
+              recordTrackJobQueued(downloadTracker.getJob(id), requester);
           }
           return saved;
         })();

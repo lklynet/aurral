@@ -1571,7 +1571,7 @@ function AlbumPage() {
     routeReleaseGroupMbid: lib.routeReleaseGroupMbid,
     locationState,
     afterPaint,
-    canAddAlbum,
+    canAddAlbum: lib.libraryAlbum ? hasPermission("editAlbumMetadata") : canAddAlbum,
     libraryQueryKey: lib.libraryQueryOptions.queryKey,
     reloadLibraryAlbumTracks: lib.albumState.reloadLibraryAlbumTracks,
   });

@@ -12,10 +12,11 @@ import {
 import { splitFlowTotal } from "../../../../lib/flows.ts";
 import { logger } from "../../../services/logger.ts";
 import { isDownloadJobCancelled } from "../../../services/downloadJobs/downloadCancellation.ts";
-import { hasPermission } from "../../../services/auth.ts";
+import { canAccessCollections } from "../../../../lib/permissions.ts";
 import {
   canAccessJob,
   canAccessJobType,
+  canControlJob,
   canAccessPlaylistType,
 } from "../../../services/downloadJobs/jobAccess.ts";
 import { requirePermission } from "../../../middleware/guards.ts";
@@ -25,11 +26,14 @@ import type { Context } from "hono";
 import type { DownloadJob } from "../../../services/downloadJobs/downloadTracker.ts";
 import type { AppEnv, RequestUser } from "../../../middleware/requestUser.ts";
 
+export const requireFlowAccess = requirePermission("accessFlows");
+export const requireCollectionAccess = requirePermission("accessPlaylists", "accessFlows");
+export const requireDownload = requirePermission("addAlbum");
 export const requirePlaylistAccess = requirePermission("accessPlaylists");
 
 export const requirePlaylistAccessIfSignedIn = createMiddleware<AppEnv>(async (c, next) => {
   const user = c.get("user");
-  if (user && !hasPermission(user, "accessPlaylists")) {
+  if (user && !canAccessCollections(user)) {
     return c.json({ error: "Forbidden", message: "Permission required: accessPlaylists" }, 403);
   }
   await next();
@@ -188,6 +192,17 @@ export function canAccessJobThroughPlaylist(
   );
 }
 
+export function canChangeJobThroughPlaylist(
+  user: RequestUser,
+  job: DownloadJob,
+  playlistId: unknown,
+) {
+  return (
+    (job.playlistType !== "library" || canControlJob(user, job)) &&
+    canAccessJobThroughPlaylist(user, job, playlistId)
+  );
+}
+
 export const enqueueResearchTrack = async <E extends AppEnv>(
   c: Context<E>,
   user: RequestUser,
@@ -200,7 +215,7 @@ export const enqueueResearchTrack = async <E extends AppEnv>(
   }
 
   const job = downloadTracker.getJob(jobId);
-  if (!job || !canAccessJobThroughPlaylist(user, job, playlistId)) {
+  if (!job || !canChangeJobThroughPlaylist(user, job, playlistId)) {
     return c.json({ error: "Track not found" }, 404);
   }
 

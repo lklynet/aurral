@@ -1,26 +1,19 @@
 import { asAppError } from "../../../lib/errors.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
-import type { FlowConfig } from "../playlists/flowPlaylistConfig.ts";
+
 import { playlistOperationQueue } from "../playlists/playlistOperationQueue.ts";
-import { userOps } from "../../db/helpers/index.ts";
+import { ownerCan } from "../downloadJobs/playlistOwnerStatus.ts";
 import {
   createPlaylistOperationToken,
   markLatestPlaylistOperationToken,
 } from "../playlists/playlistOperations.ts";
-
-function isFlowOwnerActive(flow: FlowConfig) {
-  const ownerUserId = Number(flow.ownerUserId);
-  if (!Number.isFinite(ownerUserId)) return true;
-  const owner = userOps.getUserById(ownerUserId);
-  return !owner || owner.status === "active";
-}
 
 export async function runScheduledFlowRefresh() {
   const due = flowPlaylistConfig.getDueForRefresh();
   if (due.length === 0) return;
 
   for (const flow of due) {
-    if (!isFlowOwnerActive(flow)) continue;
+    if (!ownerCan(flow.ownerUserId, "accessFlows")) continue;
     try {
       const token = createPlaylistOperationToken();
       const tokenScope = `flow:${flow.id}:scheduled`;

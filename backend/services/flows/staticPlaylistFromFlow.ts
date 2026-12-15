@@ -52,7 +52,7 @@ export async function saveFlowAsStaticPlaylist(
 
   const linked = await linkTracksToLibrary(
     [...saved.values()].flatMap(({ job }) => normalizePlaylistTrack(trackFromJob(job)) ?? []),
-    { startedByPlaylist: null },
+    { startedByPlaylist: null, download: false },
   );
   let playlist;
   try {

@@ -164,9 +164,15 @@ const ProtectedRoute = ({ children }: { children: ReactNode }) => {
   return children;
 };
 
-const PermissionRoute = ({ children, permission }: { children: ReactNode; permission: string }) => {
+const PermissionRoute = ({
+  children,
+  permission,
+}: {
+  children: ReactNode;
+  permission: import("../../lib/permissions.ts").Permission;
+}) => {
   const { hasPermission } = useAuth();
-  if (permission && !hasPermission(permission)) {
+  if (!hasPermission(permission)) {
     return <Navigate to="/" replace />;
   }
   return children;
@@ -482,7 +488,7 @@ const appRoutes = createRoutesFromElements(
         <Route
           path="/flows"
           element={
-            <PermissionRoute permission="accessPlaylists">
+            <PermissionRoute permission="accessFlows">
               <FlowsPage />
             </PermissionRoute>
           }
@@ -490,7 +496,7 @@ const appRoutes = createRoutesFromElements(
         <Route
           path="/flows/:flowId"
           element={
-            <PermissionRoute permission="accessPlaylists">
+            <PermissionRoute permission="accessFlows">
               <FlowDetailPage />
             </PermissionRoute>
           }

@@ -575,7 +575,7 @@ test("a saved sidebar order keeps only playlists and flows the user can see", as
   const mine = flowPlaylistConfig.createStaticPlaylist({ name: "Mine", ownerUserId: owner.id });
   const theirs = flowPlaylistConfig.createStaticPlaylist({ name: "Theirs", ownerUserId: other.id });
   const flow = flowPlaylistConfig.createFlow({ name: "Weekly", ownerUserId: owner.id });
-  const app = signedInAs(testUser(owner.id)).route("/", api);
+  const app = signedInAs(owner).route("/", api);
 
   const saved = await app.request("/users/me/playlist-order", {
     method: "PUT",

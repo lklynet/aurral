@@ -1377,3 +1377,48 @@ test("upgrading follows completed Library moves without guessing at other copies
   ]);
   db.close();
 });
+
+test("separate Flow, editing and sharing permissions preserve legacy users and custom defaults", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  migrate(db, migrations.slice(0, 69));
+  const insert = db.prepare(
+    "INSERT INTO users(username,password_hash,permissions) VALUES (?, 'hash', ?)",
+  );
+  const old = { accessPlaylists: true, addAlbum: false, addArtist: true, deleteTrack: true };
+  insert.run("member", JSON.stringify(old));
+  insert.run("legacy", null);
+  db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('security',?)").run(
+    JSON.stringify({ defaultPermissions: old, aurralAccounts: false }),
+  );
+  migrate(db);
+  const expected = {
+    ...old,
+    accessFlows: true,
+    editAlbumMetadata: false,
+    editArtistMetadata: true,
+    shareFiles: true,
+  };
+  const users = db
+    .prepare<[], { permissions: string }>("SELECT permissions FROM users ORDER BY id")
+    .all();
+  assert.deepEqual(
+    users.map((row) => JSON.parse(row.permissions)),
+    [
+      expected,
+      {
+        accessPlaylists: false,
+        accessFlows: false,
+        editAlbumMetadata: true,
+        editArtistMetadata: true,
+        shareFiles: true,
+      },
+    ],
+  );
+  const row = db
+    .prepare<[], { value: string }>("SELECT value FROM settings WHERE key='security'")
+    .get();
+  assert.ok(row);
+  assert.deepEqual(JSON.parse(row.value), { defaultPermissions: expected, aurralAccounts: false });
+  db.close();
+});

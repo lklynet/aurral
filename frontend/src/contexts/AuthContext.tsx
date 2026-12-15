@@ -24,18 +24,13 @@ import { onThisComputer } from "../utils/desktop.ts";
 import { forgetActiveServer, HOSTED, updateActiveServer } from "../utils/server.ts";
 import { peekBootBootstrap } from "../utils/bootPrefetch.ts";
 
-const clearFavoritesCache = bumpLibraryFavoritesGeneration;
+import {
+  ADMIN_PERMISSIONS,
+  hasPermission as allowed,
+  type Permission,
+} from "../../../lib/permissions.ts";
 
-const DEFAULT_ADMIN_PERMISSIONS: Record<string, unknown> = {
-  accessSettings: true,
-  accessPlaylists: true,
-  addArtist: true,
-  addAlbum: true,
-  changeMonitoring: true,
-  deleteArtist: true,
-  deleteAlbum: true,
-  deleteTrack: true,
-};
+const clearFavoritesCache = bumpLibraryFavoritesGeneration;
 
 function resolveInitialAuth(): {
   resolved: boolean;
@@ -88,7 +83,7 @@ function resolveInitialAuth(): {
     return {
       resolved: true,
       bootstrap: boot,
-      user: boot.user || { role: "admin", permissions: DEFAULT_ADMIN_PERMISSIONS },
+      user: boot.user || { role: "admin", permissions: ADMIN_PERMISSIONS },
       isAuthenticated: true,
       authRequired: false,
       onboardingRequired: false,
@@ -134,7 +129,7 @@ type AuthContextValue = {
   authRequired: boolean;
   onboardingRequired: boolean;
   refreshAuth: () => Promise<boolean>;
-  hasPermission: (perm: string) => boolean;
+  hasPermission: (perm: Permission) => boolean;
   hasFeature: (feature: ApiFeature) => boolean;
 };
 
@@ -182,16 +177,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         setUser(
           bootstrap.user || {
             role: "admin",
-            permissions: {
-              accessSettings: true,
-              accessPlaylists: true,
-              addArtist: true,
-              addAlbum: true,
-              changeMonitoring: true,
-              deleteArtist: true,
-              deleteAlbum: true,
-              deleteTrack: true,
-            },
+            permissions: ADMIN_PERMISSIONS,
           },
         );
         setIsAuthenticated(true);
@@ -288,15 +274,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setUser(null);
   }, [bootstrap]);
 
-  const hasPermission = useCallback(
-    (perm: string) => {
-      if (!user) return false;
-      if (user.role === "admin") return true;
-      return !!user.permissions[perm];
-    },
-    [user],
-  );
-
   const serverFeatures = useMemo(
     () => new Set(bootstrap?.api.features ?? []),
     [bootstrap?.api.features],
@@ -305,6 +282,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const hasFeature = useCallback(
     (feature: ApiFeature) => !HOSTED || serverFeatures.has(feature),
     [serverFeatures],
+  );
+
+  const hasPermission = useCallback(
+    (perm: Permission) => {
+      if (!hasFeature("userPermissions")) {
+        if (perm === "shareFiles") return !!user;
+        if (perm === "editAlbumMetadata") return allowed(user, "addAlbum");
+        if (perm === "editArtistMetadata") return allowed(user, "addArtist");
+      }
+      return allowed(user, perm);
+    },
+    [user, hasFeature],
   );
 
   const canLogOut = HOSTED || !bootstrap?.proxyAuthEnabled || !!bootstrap.proxyLogoutUrl;

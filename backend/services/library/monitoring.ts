@@ -430,6 +430,13 @@ export async function addArtist(
   options: ArtistAddOptions = {},
   applyMonitoring: typeof applyArtistMonitoring = applyArtistMonitoring,
 ) {
+  if (
+    options.monitoring?.monitored &&
+    options.user &&
+    !hasPermission(options.user, "changeMonitoring")
+  ) {
+    return { error: "Permission required: changeMonitoring", statusCode: 403, code: "forbidden" };
+  }
   const artist = await addArtistCore(mbid, artistName, options);
   if (isLibraryFailure(artist) || options.albumOnly) return artist;
   const resolved = resolveMonitoringRequest(options.monitoring);

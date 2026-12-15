@@ -1,3 +1,4 @@
+import { DEFAULT_PERMISSIONS } from "../../lib/permissions.ts";
 import { requireFixture } from "./fixtures.ts";
 import type { RequestUser } from "../../backend/middleware/requestUser.ts";
 import { signedInAs } from "../helpers/honoApp.ts";
@@ -122,7 +123,7 @@ test("availability is opt-in, persists per playlist, and does not queue playback
     true,
   );
   const snapshot = getPlaylistStatusSnapshot({
-    user: { id: 1, role: "user", username: "test", permissions: {} },
+    user: { id: 1, role: "user", username: "test", permissions: DEFAULT_PERMISSIONS },
   });
   assert.equal(
     requireFixture(snapshot.staticPlaylists.find((p) => p.id === first.id)).showTrackAvailability,
@@ -180,7 +181,7 @@ test("history is enabled by default, persists per playlist, and does not queue p
   assert.equal(requireFixture(reloaded.getStaticPlaylist(first.id)).recordHistory, false);
   assert.equal(requireFixture(reloaded.getStaticPlaylist(second.id)).recordHistory, false);
   const snapshot = getPlaylistStatusSnapshot({
-    user: { id: 1, role: "user", username: "test", permissions: {} },
+    user: { id: 1, role: "user", username: "test", permissions: DEFAULT_PERMISSIONS },
   });
   assert.equal(
     requireFixture(snapshot.staticPlaylists.find((p) => p.id === first.id)).recordHistory,

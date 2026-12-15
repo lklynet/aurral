@@ -265,6 +265,8 @@ function buildFlowMenuItems(params: {
   pluginActions: ReturnType<typeof usePlaylistPluginActions>;
   onDownloadSaved: () => void;
   onConvertToStatic: () => void;
+  canDownload: boolean;
+  canSave: boolean;
   onCopyLidarrUrl: () => void;
   onTurnOff: () => void;
   onDelete: () => void;
@@ -290,7 +292,7 @@ function buildFlowMenuItems(params: {
   return groupMenuItems(
     showQueue ? params.queueMenuItems : [],
     [
-      params.savedCount > 0
+      params.canDownload && params.savedCount > 0
         ? {
             id: "download",
             label: `Download ${formatTrackTotal(params.savedCount)}`,
@@ -298,7 +300,7 @@ function buildFlowMenuItems(params: {
             onSelect: params.onDownloadSaved,
           }
         : null,
-      {
+      params.canSave && {
         id: "convert",
         label: "Save as playlist",
         icon: FilePlus2,
@@ -470,7 +472,7 @@ function buildFlowPlaybackSource(flow: Flow) {
 function FlowDetail({ flow }: { flow: Flow }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
   const { showSuccess, showError } = useToast();
   const { status, fetchStatus, getPlaylistStats, countdownNow, staticPlaylists } =
     usePlaylistStatus();
@@ -605,6 +607,8 @@ function FlowDetail({ flow }: { flow: Flow }) {
     enabled,
     hasTracks: tracks.length > 0,
     savedCount,
+    canDownload: hasPermission("addAlbum"),
+    canSave: hasPermission("accessPlaylists"),
     doneCount: Number(stats.done || 0),
     onOffPending: onOff.pending,
     queueMenuItems: playback.queueMenuItems,

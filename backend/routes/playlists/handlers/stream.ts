@@ -1,6 +1,9 @@
 import { Hono } from "hono";
 import { downloadTracker } from "../../../services/downloadJobs/downloadTracker.ts";
-import { canAccessStaticPlaylist } from "../../../services/downloadJobs/jobAccess.ts";
+import {
+  canAccessStaticPlaylist,
+  jobActionsFor,
+} from "../../../services/downloadJobs/jobAccess.ts";
 import { resolveDirectLibraryPlaylistTrack } from "../../../services/playlists/playlistJobs.ts";
 import { requireStreamAuth } from "../../../middleware/guards.ts";
 import { noCache } from "../../../middleware/cacheHeaders.ts";
@@ -52,11 +55,16 @@ export default new Hono<AppEnv>()
     "/staging-stream/:jobId",
     noCache,
     requireStreamAuth,
-    requirePlaylistAccessIfSignedIn,
     validate("query", streamQuery),
     async (c) => {
       const job = downloadTracker.getJob(c.req.param("jobId"));
-      if (!job || job.status !== "blocked" || !job.stagingPath) {
+      const user = c.get("user");
+      if (
+        !job ||
+        job.status !== "blocked" ||
+        !job.stagingPath ||
+        (user && !jobActionsFor(user, job).canReview)
+      ) {
         return c.json({ error: "Staging file not found" }, 404);
       }
       const sent = await sendViaNode(c, streamSubsonicAudio, job.stagingPath, c.req.valid("query"));

@@ -1,6 +1,6 @@
 import { db } from "../../config/db-sqlite.ts";
 import type { PlaylistTracksRow } from "../../db/rows.ts";
-import { hasPermission } from "../auth.ts";
+import { canAccessCollections, hasPermission } from "../../../lib/permissions.ts";
 import { getTrackJobRequesterId } from "../aurralHistoryService.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import type { RequestUser } from "../../middleware/requestUser.ts";
@@ -86,9 +86,7 @@ export const canControlJob = (
   if (job.playlistType === LIBRARY_JOB_TYPE && String(getRequesterId()) === String(user.id)) {
     return true;
   }
-  return (
-    jobType !== LIBRARY_JOB_TYPE && hasPermission(user, "accessPlaylists") && canAccess(jobType)
-  );
+  return jobType !== LIBRARY_JOB_TYPE && canAccessCollections(user) && canAccess(jobType);
 };
 
 export const jobActionsFor = (
@@ -100,6 +98,6 @@ export const jobActionsFor = (
   const canControl = canControlJob(user, job, getRequesterId, canAccess);
   return {
     canControl,
-    canReview: user.role === "admin" || (canControl && hasPermission(user, "accessPlaylists")),
+    canReview: user.role === "admin" || (canControl && hasPermission(user, "addAlbum")),
   };
 };

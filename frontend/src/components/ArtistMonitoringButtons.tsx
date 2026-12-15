@@ -55,7 +55,7 @@ const optimisticState = (existing: MonitoringData | undefined, request: Monitori
 
 const canMonitorArtist = (state: MonitoringData | null, canChange: boolean, canAdd: boolean) => {
   if (!state) return false;
-  return state.added ? canChange : canAdd;
+  return canChange && (state.added || canAdd);
 };
 
 const inFlightArtistMbids = new Set<string>();

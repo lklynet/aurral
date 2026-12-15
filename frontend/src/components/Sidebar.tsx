@@ -21,7 +21,7 @@ type SidebarNavItem = {
   label: string;
   icon: IconComponent;
   section?: string;
-  permission?: string;
+  permission?: "accessFlows";
 };
 
 function SidebarBrand({
@@ -113,18 +113,15 @@ function useSidebarDesktop() {
   return isDesktop;
 }
 
-function buildSidebarNavItems(user: ReturnType<typeof useAuth>["user"]) {
+function buildSidebarNavItems(hasPermission: ReturnType<typeof useAuth>["hasPermission"]) {
   const items: SidebarNavItem[] = [
     { path: "/", label: "Discover", icon: Sparkles, section: "discover" },
     { path: "/favorites", label: "Favorites", icon: Heart, section: "favorites" },
     { path: "/library", label: "Library", icon: Library, section: "library" },
-    { path: "/flows", label: "Flows", icon: AudioWaveform, permission: "accessPlaylists" },
+    { path: "/flows", label: "Flows", icon: AudioWaveform, permission: "accessFlows" },
     { path: `/shows/${DEFAULT_SHOWS_FILTER}`, label: "Shows", icon: Ticket, section: "shows" },
   ];
-  return items.filter(
-    (item) =>
-      !item.permission || user?.role === "admin" || Boolean(user?.permissions[item.permission]),
-  );
+  return items.filter((item) => !item.permission || hasPermission(item.permission));
 }
 
 function isSidebarItemActive(
@@ -138,12 +135,12 @@ function isSidebarItemActive(
 
 function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
   const location = useLocation();
-  const { user, hasPermission } = useAuth();
+  const { hasPermission } = useAuth();
   const logo = useSiteLogo();
   const sectionId = useSectionNav()?.id;
-  const hasFlowAccess = hasPermission("accessPlaylists");
+  const hasPlaylistAccess = hasPermission("accessPlaylists");
   const { data: playlistStatus } = usePlaylistStatusQuery({
-    enabled: hasFlowAccess,
+    enabled: hasPlaylistAccess,
   });
   const isDesktop = useSidebarDesktop();
   const isIcons = mode === "icons" && isDesktop;
@@ -157,7 +154,7 @@ function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
   const isNavItemActive = (item: SidebarNavItem) =>
     isSidebarItemActive(item, sectionId, location.pathname);
 
-  const navItems = useMemo(() => buildSidebarNavItems(user), [user]);
+  const navItems = useMemo(() => buildSidebarNavItems(hasPermission), [hasPermission]);
 
   const translateClass = mode === "hidden" ? "-translate-x-full" : "translate-x-0";
   const tooltipHandler = isIcons ? positionSidebarTooltip : undefined;
@@ -185,7 +182,7 @@ function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
             />
           </div>
 
-          {hasFlowAccess && (
+          {hasPlaylistAccess && (
             <SidebarPlaylists
               status={playlistStatus}
               iconsOnly={isIcons}

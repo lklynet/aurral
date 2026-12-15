@@ -144,8 +144,9 @@ function result(item: ActivityRequest) {
 type Modal = "info" | "manual" | null;
 function jobOptions(item: ActivityRequest, access: boolean) {
   const cancel = item.canControl && isCancelableDownload(item);
-  const retry = item.canControl && (cancel || ["failed", "cancelled"].includes(item.status));
-  const manual = access && item.status === "failed" && !item.upgrade;
+  const retry =
+    access && item.canControl && (cancel || ["failed", "cancelled"].includes(item.status));
+  const manual = access && item.canControl && item.status === "failed" && !item.upgrade;
   return { cancel, retry, manual };
 }
 
@@ -161,7 +162,7 @@ function JobActions({
   const jobId = item.jobId;
   const { hasPermission } = useAuth();
   const { showError } = useToast();
-  const { cancel, retry, manual } = jobOptions(item, hasPermission("accessPlaylists"));
+  const { cancel, retry, manual } = jobOptions(item, hasPermission("addAlbum"));
   const action = useMutation({
     mutationFn: async (key: "cancel" | "retry") => {
       if (!jobId) return;

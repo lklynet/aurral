@@ -67,6 +67,12 @@ beforeEach(() => {
 });
 
 test("admins cannot store permission values other than true or false", async () => {
+  dbOps.updateSettings({
+    security: {
+      localNetworkBypass: { enabled: false },
+      defaultPermissions: { accessPlaylists: false, accessFlows: false },
+    },
+  });
   createUser("admin", "admin");
   const member = createUser("member");
   assert.ok(member != null);
@@ -110,4 +116,20 @@ test("a permission already stored as a string does not grant access", async () =
 
   assert.equal(userOps.getUserById(member.id)?.permissions.accessPlaylists, false);
   assert.equal(await flowAccessStatus(await login("member")), 403);
+});
+
+test("a signed-in user can have Flows or playlists independently of Library edits", async () => {
+  const user = createUser("listener");
+  assert.ok(user);
+  const token = await login("listener");
+  const templates = "/api/playlists/flow-templates";
+  const suggestions = "/api/playlists/static-playlists/unknown/recommendations";
+  userOps.updateUser(user.id, { permissions: { accessPlaylists: false } });
+  assert.equal(await apiFetch(token, templates), 200);
+  assert.equal(await apiFetch(token, suggestions), 403);
+  assert.equal(await apiFetch(token, "/api/library/artists/1/matches"), 403);
+  userOps.updateUser(user.id, { permissions: { accessPlaylists: true, accessFlows: false } });
+  assert.equal(await apiFetch(token, templates), 403);
+  assert.equal(await apiFetch(token, suggestions), 404);
+  assert.equal(await flowAccessStatus(token), 200);
 });

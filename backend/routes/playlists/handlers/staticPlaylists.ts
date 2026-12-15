@@ -31,6 +31,7 @@ import {
   getAccessibleStaticPlaylist,
   ownerOnly,
   requirePlaylistAccess,
+  requireDownload,
 } from "./utils.ts";
 import { asAppError } from "../../../../lib/errors.ts";
 import { hasPermission } from "../../../services/auth.ts";
@@ -650,22 +651,27 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
       );
     }
   })
-  .post("/:playlistId/tracks/:jobId/research", requirePlaylistAccess, async (c) => {
-    try {
-      return await enqueueResearchTrack(
-        c,
-        c.var.user,
-        c.req.param("playlistId"),
-        c.req.param("jobId"),
-        "static-playlist",
-      );
-    } catch (error) {
-      return c.json(
-        { error: "Failed to re-search playlist track", message: asAppError(error)?.message },
-        500,
-      );
-    }
-  })
+  .post(
+    "/:playlistId/tracks/:jobId/research",
+    requirePlaylistAccess,
+    requireDownload,
+    async (c) => {
+      try {
+        return await enqueueResearchTrack(
+          c,
+          c.var.user,
+          c.req.param("playlistId"),
+          c.req.param("jobId"),
+          "static-playlist",
+        );
+      } catch (error) {
+        return c.json(
+          { error: "Failed to re-search playlist track", message: asAppError(error)?.message },
+          500,
+        );
+      }
+    },
+  )
   .delete(
     "/:playlistId",
     requirePlaylistAccess,

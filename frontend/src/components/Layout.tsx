@@ -136,7 +136,7 @@ function ActivityToggle() {
   const { dialogRef, handleBackdropClick } = useModalDialog({ open: !!view, onClose: toggle });
   const { data: needsReview } = useQuery({
     ...playlistStatusQueryOptions(),
-    enabled: hasPermission("accessPlaylists"),
+    enabled: hasPermission("accessPlaylists") || hasPermission("accessFlows"),
     select: hasReviewActivity,
   });
   return (
@@ -255,7 +255,7 @@ function useMobileNavigation(sectionRoot: ReturnType<typeof useSectionNav>) {
       : []),
   ];
   const mobileOverflowItems: MobileNavItem[] = [
-    ...(canUsePlaylists ? [{ path: "/flows", label: "Flows", icon: Workflow }] : []),
+    ...(hasPermission("accessFlows") ? [{ path: "/flows", label: "Flows", icon: Workflow }] : []),
     { path: "/shows/all", label: "Shows", icon: Ticket },
   ];
   const isMobileRoot =

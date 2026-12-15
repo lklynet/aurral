@@ -7,6 +7,7 @@ import { isNewRelease, isUnreleased, releasedSince } from "../../../lib/releaseD
 import { db } from "../../config/db-sqlite.ts";
 import {
   cancelAlbumJobs,
+  cancellableAlbumJobs,
   cancelFileUpgradeJobs,
   cancelLibraryTrackJobs,
   cancelTrackJobs,
@@ -152,13 +153,16 @@ function summarizeAlbumRecord(
   album: LibraryAlbumRecord,
   tracks: LibraryTrackRecord[],
   jobsForAlbum: typeof findAlbumJobs = findAlbumJobs,
+  user?: LibraryUser,
 ) {
+  const jobs = jobsForAlbum(albumJobKeys(album));
   const sourceConfigured = isAnyDownloadSourceConfigured();
   return {
     releaseDate: album.releaseDate || null,
+    ...(user && { canCancel: cancellableAlbumJobs(jobs, user).length > 0 }),
     ...summarizeAlbum({
       tracks: tracks.filter((track) => album.trackIds.includes(track.id)),
-      jobs: jobsForAlbum(albumJobKeys(album)),
+      jobs,
       unreleased: isUnreleased(album.releaseDate),
       sourceConfigured,
       sourceMessage: sourceConfigured ? null : getDownloadSourceNotConfiguredMessage(),
@@ -166,7 +170,7 @@ function summarizeAlbumRecord(
   };
 }
 
-export function getAlbumStatuses(albumIds: (string | number)[]) {
+export function getAlbumStatuses(albumIds: (string | number)[], user?: LibraryUser) {
   const resolved = albumIds.map((albumId) => resolveManagedAlbum(albumId));
   const jobsForAlbum = indexAlbumJobs(
     resolved.flatMap((entry) => (isLibraryFailure(entry) ? [] : albumJobKeys(entry.album))),
@@ -176,13 +180,13 @@ export function getAlbumStatuses(albumIds: (string | number)[]) {
       ? entry
       : {
           libraryId: entry.mappedAlbum.id,
-          ...summarizeAlbumRecord(entry.album, entry.library.tracks, jobsForAlbum),
+          ...summarizeAlbumRecord(entry.album, entry.library.tracks, jobsForAlbum, user),
         },
   );
 }
 
-export function getAlbumStatus(albumId: string | number) {
-  const [status] = getAlbumStatuses([albumId]);
+export function getAlbumStatus(albumId: string | number, user?: LibraryUser) {
+  const [status] = getAlbumStatuses([albumId], user);
   return status ?? { error: "Album was not found in the library", statusCode: 404 };
 }
 
@@ -1562,10 +1566,11 @@ export async function searchAlbumMissingTracks(albumId: string | number) {
   });
 }
 
-export async function cancelAlbum(albumId: unknown) {
+export async function cancelAlbum(albumId: unknown, user: NonNullable<LibraryUser>) {
   const resolved = resolveManagedAlbum(albumId);
   if (isLibraryFailure(resolved)) return resolved;
-  const result = await cancelAlbumJobs(albumJobKeys(resolved.album));
+  const result = await cancelAlbumJobs(albumJobKeys(resolved.album), user);
+  if (!result) return { error: "You can only cancel your own downloads", statusCode: 403 };
   return { libraryId: resolved.mappedAlbum.id, ...result };
 }
 

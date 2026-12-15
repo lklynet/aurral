@@ -2,7 +2,7 @@ import "../helpers/unpacedMetadata.ts";
 import * as v from "valibot";
 import { test, beforeEach, afterAll, afterEach, vi, type TestContext } from "vite-plus/test";
 import assert from "node:assert/strict";
-import { testUser } from "../helpers/userFixtures.ts";
+import { seedPlaylistOwner, testUser } from "../helpers/userFixtures.ts";
 import { jazzPool, poolIndex, sixties, version } from "../helpers/playlistPools.ts";
 import { creditKey } from "../../lib/publicPlaylist.ts";
 import { artistProbeKeys } from "../../lib/artistMatch.ts";
@@ -84,7 +84,7 @@ const {
 const { synchronizeDiscoveryCacheFromWorker } = persistenceModule;
 const { buildFlowFromTemplate, listFlowTemplates } = flowTemplatesModule;
 
-const OWNER = testUser(7);
+const OWNER = testUser(7, { permissions: { accessPlaylists: true, addAlbum: true } });
 const summary = (id: number, title: string, curator: string = "Rod - Deezer Rock Editor") => ({
   id,
   title,
@@ -180,6 +180,7 @@ afterAll(async () => {
 });
 
 test("native browsing, covers, opening and saving share one index and one published edition", async (t) => {
+  seedPlaylistOwner(db, 7);
   clearMetadataProviderCaches();
   t.onTestFinished(clearMetadataProviderCaches);
   dbOps.updateDiscoveryCache(
@@ -841,6 +842,7 @@ test("adding fails without creating anything when Deezer is unavailable", async 
 });
 
 test("syncing a Deezer library playlist follows the editor's changes", async (t: import("vite-plus/test").TestContext) => {
+  seedPlaylistOwner(db, 7);
   vi.spyOn(downloadWorker, "start").mockImplementation(async () => {});
   const catalogue = rockEssentials([deezerTrack("Thunderstruck", "AC/DC")]);
   stubPlaylistSources(t, catalogue);

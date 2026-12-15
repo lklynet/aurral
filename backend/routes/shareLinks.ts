@@ -20,7 +20,7 @@ import {
   publishDetailsShare,
   publishShareManifest,
 } from "../services/shareLinks/hosting.ts";
-import { findShareLocalFiles } from "../services/shareLinks/import.ts";
+import { findShareLocalFiles, shareImportPermission } from "../services/shareLinks/import.ts";
 import { resolveShareTarget } from "../services/shareLinks/library.ts";
 import { resolveShareManifest } from "../services/shareLinks/metadata.ts";
 import { shareDestination } from "../services/shareLinks/open.ts";
@@ -159,14 +159,8 @@ const canSharePlaylist = (user: RequestUser, playlistId: string) =>
   hasPermission(user, "accessPlaylists") &&
   Boolean(flowPlaylistConfig.getStaticPlaylistForUser(user, playlistId));
 
-const importPermissionFor = (kind: string) => {
-  if (kind === "playlist") return "accessPlaylists";
-  if (kind === "artist") return "addArtist";
-  return "addAlbum";
-};
-
 const canImport = (user: RequestUser, kind: string) =>
-  hasPermission(user, importPermissionFor(kind));
+  hasPermission(user, shareImportPermission(kind));
 
 async function previewImport(url: unknown) {
   const share = await loadRemoteShare(url);
@@ -339,7 +333,15 @@ function validateCreateShareTarget(
   if (target.kind === "playlist" && !canSharePlaylist(user, target.targetRef)) {
     return { kind: "playlist_not_found" as const };
   }
-  return { kind: "ok" as const, target, payload };
+  const shareFiles = !hosted || input.shareFiles === true;
+  if (shareFiles && !hasPermission(user, "shareFiles")) {
+    return {
+      kind: "error" as const,
+      status: 403 as const,
+      body: { error: "Forbidden", message: "Permission required: shareFiles" },
+    };
+  }
+  return { kind: "ok" as const, target, payload, shareFiles };
 }
 
 function shareTargetRejection<E extends AppEnv>(
@@ -375,7 +377,10 @@ export default new Hono<AppEnv>()
     try {
       const preview = await previewImport(c.req.valid("json").url);
       if (!canImport(c.var.user, preview.manifest.kind)) return cannotImport(c);
-      return c.json(preview, 200);
+      return c.json(
+        { ...preview, canDownload: preview.canDownload && hasPermission(c.var.user, "addAlbum") },
+        200,
+      );
     } catch (error) {
       return shareUnavailable(c, error, "Could not load the share. Try again.");
     }
@@ -399,10 +404,7 @@ export default new Hono<AppEnv>()
         const { kind, title } = preview.manifest;
         const includeFiles = input.includeFiles === true;
         const name = text(input.name) || title;
-        if (
-          !canImport(user, kind) ||
-          (includeFiles && kind !== "playlist" && !hasPermission(user, "addAlbum"))
-        ) {
+        if (!canImport(user, kind) || (includeFiles && !hasPermission(user, "addAlbum"))) {
           return cannotImport(c);
         }
         if (input.sync === true) {
@@ -498,9 +500,8 @@ export default new Hono<AppEnv>()
     const hosted = input.manifest !== undefined;
     const checked = validateCreateShareTarget(c.var.user, input, hosted);
     if (checked.kind !== "ok") return shareTargetRejection(c, checked) ?? invalidTarget(c);
-    const { target, payload } = checked;
+    const { target, payload, shareFiles } = checked;
 
-    const shareFiles = !hosted || input.shareFiles === true;
     const prepared = prepareShareManifest(target, input, hosted, shareFiles);
     if ("error" in prepared) {
       return c.json({ error: prepared.error, message: prepared.message }, 400);

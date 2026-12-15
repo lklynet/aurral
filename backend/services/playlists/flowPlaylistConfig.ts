@@ -28,6 +28,7 @@ import {
   type PlaylistTrack,
   type PlaylistTrackInput,
 } from "./playlistTracks.ts";
+import { hasPermission } from "../../../lib/permissions.ts";
 import type { RequestUser } from "../../middleware/requestUser.ts";
 import type {
   FlowsRow,
@@ -36,7 +37,10 @@ import type {
   PlaylistTracksRow,
 } from "../../db/rows.ts";
 
-type AccessUser = (Pick<RequestUser, "id"> & Partial<Pick<RequestUser, "role">>) | null | undefined;
+type AccessUser =
+  | (Pick<RequestUser, "id"> & Partial<Pick<RequestUser, "role" | "permissions">>)
+  | null
+  | undefined;
 type OwnedEntity = { ownerUserId?: number | null };
 type SharedEntity = OwnedEntity & { memberUserIds?: readonly number[] };
 
@@ -1005,15 +1009,18 @@ export const flowPlaylistConfig = {
   },
 
   canUserAccessFlow<T extends OwnedEntity>(user: AccessUser, flow: T | null | undefined) {
+    if (user?.permissions && !hasPermission(user, "accessFlows")) return false;
     return canUserAccessOwnerScopedEntity(user, flow?.ownerUserId ?? null);
   },
 
   canUserAccessStaticPlaylist(user: AccessUser, playlist: SharedEntity | null | undefined) {
+    if (user?.permissions && !hasPermission(user, "accessPlaylists")) return false;
     if (canUserAccessOwnerScopedEntity(user, playlist?.ownerUserId ?? null)) return true;
     return !!user && !!playlist?.memberUserIds?.includes(Number(user.id));
   },
 
   canUserManageStaticPlaylist(user: AccessUser, playlist: OwnedEntity | null | undefined) {
+    if (user?.permissions && !hasPermission(user, "accessPlaylists")) return false;
     return canUserAccessOwnerScopedEntity(user, playlist?.ownerUserId ?? null);
   },
 

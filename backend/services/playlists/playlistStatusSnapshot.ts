@@ -1,3 +1,4 @@
+import { hasPermission } from "../../../lib/permissions.ts";
 import { getPlaylistArtworkRevisions } from "../playlistArtworkState.ts";
 import { staticPlaylistJobs, staticPlaylistStatusCounts } from "./playlistJobs.ts";
 import { downloadTracker } from "../downloadJobs/downloadTracker.ts";
@@ -382,6 +383,7 @@ const libraryReviews = db.prepare<[number], { count: number }>(`
 
 function reviewCounts(user: RequestUser | null, blocked: number, library: number) {
   const reviewCount = blocked + library;
+  if (user && !hasPermission(user, "addAlbum")) return { reviewCount, reviewableCount: 0 };
   const reviewableCount =
     user && user.role !== "admin" && library
       ? blocked + (libraryReviews.get(user.id)?.count ?? 0)

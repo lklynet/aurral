@@ -124,7 +124,7 @@ export default new Hono<AppEnv>()
     "/artists/:id/matches",
     noCache,
     requireAuth,
-    requirePermission("addArtist"),
+    requirePermission("editArtistMetadata"),
     validate("query", matchQuery),
     async (c) => {
       const artist = db
@@ -141,7 +141,7 @@ export default new Hono<AppEnv>()
   .put(
     "/artists/:id/mbid",
     requireAuth,
-    requirePermission("addArtist"),
+    requirePermission("editArtistMetadata"),
     validate("json", mbidInput),
     async (c) => {
       const artistId = Number(c.req.param("id"));
@@ -179,7 +179,7 @@ export default new Hono<AppEnv>()
     "/albums/:id/matches",
     noCache,
     requireAuth,
-    requirePermission("addAlbum"),
+    requirePermission("editAlbumMetadata"),
     validate("query", matchQuery),
     async (c) => {
       const album = db
@@ -202,7 +202,7 @@ export default new Hono<AppEnv>()
   .put(
     "/albums/:id/release-group",
     requireAuth,
-    requirePermission("addAlbum"),
+    requirePermission("editAlbumMetadata"),
     validate("json", mbidInput),
     async (c) => {
       const albumId = Number(c.req.param("id"));
@@ -246,17 +246,23 @@ export default new Hono<AppEnv>()
       );
     },
   )
-  .get("/tracks/:id/matches", noCache, requireAuth, requirePermission("addAlbum"), async (c) => {
-    const trackId = Number(c.req.param("id"));
-    if (!Number.isSafeInteger(trackId)) return c.json({ error: "Track not found" }, 404);
-    const result = await listTrackMatches(trackId);
-    if ("error" in result) return c.json({ error: result.error }, result.status);
-    return c.json(result, 200);
-  })
+  .get(
+    "/tracks/:id/matches",
+    noCache,
+    requireAuth,
+    requirePermission("editAlbumMetadata"),
+    async (c) => {
+      const trackId = Number(c.req.param("id"));
+      if (!Number.isSafeInteger(trackId)) return c.json({ error: "Track not found" }, 404);
+      const result = await listTrackMatches(trackId);
+      if ("error" in result) return c.json({ error: result.error }, result.status);
+      return c.json(result, 200);
+    },
+  )
   .put(
     "/tracks/:id/recording",
     requireAuth,
-    requirePermission("addAlbum"),
+    requirePermission("editAlbumMetadata"),
     validate("json", mbidInput),
     async (c) => {
       const trackId = Number(c.req.param("id"));
