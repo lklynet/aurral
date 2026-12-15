@@ -1,5 +1,7 @@
+import type { profileListening } from "./wrapped/profileListening.ts";
 import * as v from "valibot";
 import { db } from "../config/db-sqlite.ts";
+import type { LibraryAlbumsRow } from "../db/rows.ts";
 import { dbOps } from "../db/helpers/index.ts";
 import { findDeezerAlbumCover } from "./apiClients/deezer.ts";
 import { guessArtistMbid } from "./artistMatch.ts";
@@ -213,9 +215,51 @@ export const topPlaysSchema = v.object({
 
 export type TopPlays = v.InferOutput<typeof topPlaysSchema>;
 
-export const topPlaysWithArt = (top: TopPlays) => {
+const namedAlbumGroups = db.prepare<
+  [string],
+  Pick<LibraryAlbumsRow, "release_group_mbid" | "identity_key"> & { position: number }
+>(
+  `SELECT wanted.key AS position, album.release_group_mbid, album.identity_key
+   FROM json_each(?) AS wanted
+   CROSS JOIN library_albums AS album ON album.title = (wanted.value ->> 'title') COLLATE NOCASE
+   JOIN library_artists AS artist ON artist.id = album.artist_id
+   WHERE artist.name = (wanted.value ->> 'artist') COLLATE NOCASE AND (wanted.value ->> 'mbid') IS NULL
+   GROUP BY wanted.key HAVING count(*) = 1`,
+);
+
+function profileAlbums(
+  albums: TopPlays["albums"],
+  local?: ReturnType<typeof profileListening>["albums"],
+) {
+  const matches = albums.some((album, index) => !album.mbid && !local?.[index]?.libraryKey)
+    ? namedAlbumGroups.all(JSON.stringify(albums))
+    : [];
+  const groups = new Map(matches.map((row) => [row.position, row]));
+  return albums.map((album, index) => {
+    const known = local?.[index];
+    const match = known?.libraryKey ? undefined : groups.get(index);
+    const mbid = album.mbid || match?.release_group_mbid || null;
+    return {
+      ...album,
+      mbid,
+      libraryKey: known?.libraryKey ?? (!mbid ? match?.identity_key : undefined),
+      bpm: known?.bpm,
+      artworkUrl: friendArtUrl({ artist: album.artist, album: album.title, mbid }),
+    };
+  });
+}
+
+export const topPlaysWithArt = (
+  top: TopPlays,
+  local?: ReturnType<typeof profileListening> & {
+    songs: { album: string | null; durationMs?: number | null }[];
+  },
+) => {
+  const songs = local?.songs ?? [];
   const ownedTracks = withOwnedTracks(
-    top.tracks.map((track) => ({
+    top.tracks.map((track, index) => ({
+      albumName: songs[index]?.album,
+      durationMs: songs[index]?.durationMs,
       artistName: track.artist,
       trackName: track.title,
       trackMbid: track.mbid,
@@ -228,13 +272,28 @@ export const topPlaysWithArt = (top: TopPlays) => {
       ...artist,
       artworkUrl: friendArtUrl({ artist: artist.name, mbid: artist.mbid }),
     })),
-    albums: top.albums.map((album) => ({
-      ...album,
-      artworkUrl: friendArtUrl({ artist: album.artist, album: album.title, mbid: album.mbid }),
-    })),
+    albums: profileAlbums(top.albums, local?.albums),
+    ...(local && {
+      listening: {
+        ...local.listening,
+        periods: local.listening.periods.map(({ album, ...period }) => ({
+          ...period,
+          album: album && { ...album, artworkUrl: friendArtUrl({ ...album, album: album.title }) },
+        })),
+      },
+    }),
     tracks: top.tracks.map((track, index) => ({
       ...track,
       owned: ownedTracks[index]?.owned ?? null,
+      ...(!ownedTracks[index]?.owned &&
+        songs[index]?.album && {
+          artworkUrl: friendArtUrl({
+            artist: track.artist,
+            album: songs[index].album,
+            track: track.title,
+            mbid: track.albumMbid,
+          }),
+        }),
     })),
     ...(top.stats?.genres && {
       stats: {

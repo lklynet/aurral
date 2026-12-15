@@ -1,3 +1,4 @@
+import { playedSongKey } from "../playedSongKey.ts";
 import { db } from "../../config/db-sqlite.ts";
 import { dbOps } from "../../db/helpers/index.ts";
 import type { DiscoveryBasedOn } from "../../db/helpers/discovery.ts";
@@ -8,17 +9,6 @@ import { hasPersonalSeeds } from "./recommendationPipeline.ts";
 import { getUserDiscoveryNamespace } from "./userRefreshRequests.ts";
 import { getBlockedArtistKeys } from "./feedback.ts";
 import { getBlockedTagKeys } from "./blockedTags.ts";
-
-export function playedSongKey(value: unknown) {
-  if (typeof value !== "string") return null;
-  const encoded = /^(?:song:|album-song:\d+:)(.+)$/.exec(value)?.[1];
-  if (!encoded) return null;
-  try {
-    return decodeURIComponent(encoded);
-  } catch {
-    return null;
-  }
-}
 
 db.function("aurral_song_key", { deterministic: true }, playedSongKey);
 

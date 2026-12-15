@@ -27,6 +27,7 @@ export const API_FEATURES = [
   "blends",
   "localPeople",
   "friendProfiles",
+  "profileListening",
   "friendBlends",
   "pairing",
   "oidcAppRedirect",
