@@ -6,7 +6,8 @@ import {
   getUpcomingTracks,
   initialQueueState,
   findPlaybackTrack,
-  isPlayingFullTrack,
+  canFinishDownloadPlayback,
+  downloadPlaybackAction,
   playlistPlaybackSource,
   normalizePlaylistQueueTrack,
   normalizeQueueTrack,
@@ -68,22 +69,34 @@ test("sync keeps the playing song attached to its playlist across the change of 
   assert.equal(findPlaybackTrack([{ ...sample, artistName: "Someone else" }], clip), undefined);
 });
 
-test("a download's play action expires only when its full recording plays", () => {
+test("download offers play while idle or previewing the song, and queue during music", () => {
   const download = { ...track, trackMbid: "recording" };
   const currentTrack = normalizeQueueTrack({ ...download, id: "library" });
-  const playing = { currentTrack, isPlaying: true };
-  assert.equal(isPlayingFullTrack(download, playing), true);
-  assert.equal(isPlayingFullTrack(download, { ...playing, isPlaying: false }), false);
+  const playing = { currentTrack, currentIndex: 0, isPlaying: true, isStarting: false };
   assert.equal(
-    isPlayingFullTrack(download, {
+    downloadPlaybackAction(download, {
+      ...playing,
+      currentTrack: null,
+      currentIndex: -1,
+      isPlaying: false,
+    }),
+    "play",
+  );
+  assert.equal(downloadPlaybackAction(download, { ...playing, isPlaying: false }), "play");
+  assert.equal(
+    downloadPlaybackAction(download, {
       ...playing,
       currentTrack: { ...currentTrack, isPreview: true },
     }),
-    false,
+    "play",
   );
-  assert.equal(isPlayingFullTrack({ ...download, trackMbid: "other" }, playing), false);
-  assert.equal(isPlayingFullTrack(track, playing), true);
-  assert.equal(isPlayingFullTrack({ ...track, artistName: "Another artist" }, playing), false);
+  assert.equal(downloadPlaybackAction({ ...download, trackMbid: "other" }, playing), "queue");
+  assert.equal(
+    downloadPlaybackAction({ ...track, artistName: "Another artist" }, playing),
+    "queue",
+  );
+  assert.equal(downloadPlaybackAction(download, playing), null);
+  assert.equal(downloadPlaybackAction(track, playing), null);
 });
 
 test("previews and playlist tracks keep their cover so the player and album-art theme can show it", () => {
@@ -858,6 +871,36 @@ test("if the current song and earlier songs disappear, resume with the next surv
   });
   assert.equal(currentId(result), "t0");
   assert.equal(result.currentIndex, 1);
+});
+
+test("a queue request follows playback until the queue is cleared or the download plays", () => {
+  const track = { artistName: "Artist", trackName: "New song" };
+  const request = { mode: "queue", track } as const;
+  const start = { entryId: "first", playing: true };
+  const advanced = {
+    currentTrack: normalizeQueueTrack({ ...track, trackName: "Other", entryId: "second" }),
+    currentIndex: 1,
+    isPlaying: true,
+    isStarting: false,
+  };
+  assert.equal(canFinishDownloadPlayback(request, start, advanced), true);
+  assert.equal(canFinishDownloadPlayback(request, start, { ...advanced, isPlaying: false }), true);
+  assert.equal(canFinishDownloadPlayback({ ...request, mode: "play" }, start, advanced), false);
+  assert.equal(
+    canFinishDownloadPlayback(request, start, {
+      ...advanced,
+      currentTrack: null,
+      currentIndex: -1,
+    }),
+    false,
+  );
+  assert.equal(
+    canFinishDownloadPlayback(request, start, {
+      ...advanced,
+      currentTrack: normalizeQueueTrack(track),
+    }),
+    false,
+  );
 });
 
 test("a requested download can start once in the same listening session without losing upcoming songs", () => {

@@ -82,6 +82,7 @@ test("undoing an unfavorite sends the removed stars back and reverts if the rest
     showError: (message) => capture(message, true),
     showInfo: (message) => capture(message),
     removeToast: () => {},
+    setToastAction: vi.fn(),
   };
   let starred = false;
   const removed = [{ id: "song:favorite-track", starredAt: 1000 }];
