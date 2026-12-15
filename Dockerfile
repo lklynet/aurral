@@ -63,8 +63,8 @@ RUN --mount=from=cloudflared,target=/src \
     cp /src/usr/local/bin/cloudflared /cloudflared/usr/local/bin/ && \
     find /cloudflared -exec touch -d @0 {} +
 
-ADD --chmod=755 --checksum=sha256:72dc239eb5d7706361f166198753981d5353ef2d44672d0a5034a57ce595b26d \
-    https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/yt-dlp \
+ADD --chmod=755 --checksum=sha256:64dc23fcd1838b1c085d20b4e60c63add7d8847f93348f58f28dc91ddf9a07cf \
+    https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp \
     /yt-dlp/usr/local/bin/yt-dlp
 RUN find /yt-dlp -exec touch -d @0 {} +
 
