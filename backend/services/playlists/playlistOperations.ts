@@ -1,3 +1,4 @@
+import { browseCoverSchema } from "../discovery/browseCovers.ts";
 import { researchLibraryAlbum } from "../libraryAlbumResearchService.ts";
 import { db } from "../../config/db-sqlite.ts";
 import { DEFAULT_FLOW_SIZE } from "../../../lib/flows.ts";
@@ -500,8 +501,10 @@ async function createStaticPlaylist(payload: OperationPayload = {}) {
     await discardLibraryJobs(linked.createdJobIds);
     throw error;
   }
-  const initialArtworkUrl = typeof payload.artworkUrl === "string" ? payload.artworkUrl : null;
-  await playlistManager.ensurePlaylistArtwork(safePlaylistId, initialArtworkUrl);
+  await playlistManager.ensurePlaylistArtwork(safePlaylistId, {
+    artworkUrl: typeof payload.artworkUrl === "string" ? payload.artworkUrl : null,
+    browseCover: v.is(browseCoverSchema, payload.browseCover) ? payload.browseCover : undefined,
+  });
   if (linked.tracks.length > 0) afterTracksLinked(safePlaylistId, linked, "static-playlist-create");
   else playlistManager.requestPlaylistSync([safePlaylistId]);
   return {

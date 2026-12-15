@@ -165,7 +165,8 @@ test("listening mixes rank Library tracks by when and how often they were played
     layout: "radio",
     artist: { artistName: "Boards", artistMbid: null },
   });
-  assert.equal((await browse.getBrowseCover(testUser(userId), "mix", "on-repeat"))?.layout, "mix");
+  const artistMatch = await import("../../backend/services/artistMatch.ts");
+  vi.spyOn(artistMatch, "guessArtistMbid").mockResolvedValue(null);
   const [drawn, reused] = await Promise.all([
     covers.browseCoverFile(cover),
     covers.browseCoverFile(cover),
@@ -174,7 +175,11 @@ test("listening mixes rank Library tracks by when and how often they were played
   assert.ok((await fs.stat(drawn)).size > 0);
 
   const enqueue = vi.spyOn(operations.playlistOperationQueue, "enqueuePayload");
-  await browse.saveBrowsePlaylist(testUser(userId), "mix", "on-repeat");
+  const original = await browse.getBrowseCover(testUser(userId), "mix", "on-repeat");
+  assert.ok(original);
+  assert.equal(original.layout, "mix");
+  const originalFile = await covers.browseCoverFile(original);
+  const added = await browse.saveBrowsePlaylist(testUser(userId), "mix", "on-repeat");
   assert.partialDeepStrictEqual(enqueue.mock.calls[0]?.[0], {
     importSource: {
       provider: "aurral-mix",
@@ -183,6 +188,13 @@ test("listening mixes rank Library tracks by when and how often they were played
       keepRemovedTracks: true,
     },
   });
+  const { processPlaylistOperation } =
+    await import("../../backend/services/playlists/playlistOperations.ts");
+  const { playlistManager } = await import("../../backend/services/playlists/playlistManager.ts");
+  await processPlaylistOperation(enqueue.mock.calls[0]![0]);
+  const file = await playlistManager.resolveArtworkFile(added.playlistId);
+  assert.ok(file);
+  assert.ok((await fs.readFile(file.safePath)).equals(await fs.readFile(originalFile)));
   const saved = enqueue.mock.calls[0]?.[0]?.tracks;
   assert.ok(Array.isArray(saved));
   assert.deepEqual(
@@ -196,6 +208,16 @@ test("listening mixes rank Library tracks by when and how often they were played
   clearUserMixes();
   const synced = await requireImportList("aurral-mix").fetch({ userId, externalId: "on-repeat" });
   assert.equal(synced.tracks[0]?.artistName, "Caribou");
+  flowPlaylistConfig.updateStaticPlaylist(added.playlistId, { tracks: synced.tracks });
+  await playlistManager.syncPlaylists();
+  assert.ok((await fs.readFile(file.safePath)).equals(await fs.readFile(originalFile)));
+
+  flowPlaylistConfig.updateStaticPlaylist(added.playlistId, { name: "Repeat Later" });
+  await playlistManager.syncPlaylists();
+  const renamed = await playlistManager.resolveArtworkFile(added.playlistId);
+  assert.ok(renamed);
+  const expected = await covers.browseCoverFile({ ...original, title: "Repeat Later" });
+  assert.ok((await fs.readFile(renamed.safePath)).equals(await fs.readFile(expected)));
 });
 
 test("Best of leads with Popular songs whatever was played, and ranks by plays without a Popular list", async () => {

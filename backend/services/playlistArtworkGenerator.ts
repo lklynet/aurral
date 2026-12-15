@@ -1,4 +1,4 @@
-import { createHash, randomInt } from "node:crypto";
+import { randomInt } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { guessArtistMbid } from "./artistMatch.ts";
@@ -27,22 +27,6 @@ export async function readPlaylistImageBuffer(url: string) {
   if (/^https?:\/\//i.test(source)) return (await fetchRemoteImage(source)).buffer;
   const entry = await warmImageProxy(source);
   return fs.readFile(entry.imagePath);
-}
-
-export function playlistArtistSignature(artists: PlaylistArtworkArtist[]) {
-  return createHash("sha256")
-    .update(
-      JSON.stringify(
-        [
-          ...new Set(
-            artists.map(
-              (artist) => `${artist.artistName.trim().toLowerCase()}:${artist.artistMbid || ""}`,
-            ),
-          ),
-        ].sort(),
-      ),
-    )
-    .digest("hex");
 }
 
 export type PlaylistCoverPick = {
@@ -200,8 +184,6 @@ export async function writeGeneratedPlaylistArtwork(options: {
       artistKey: chosen.imageBuffer ? chosen.pick.artistKey : null,
       color: chosen.pick.color,
       sourceUrl: null,
-      fallbackSignature:
-        mode === "artist" && !chosen.imageBuffer ? playlistArtistSignature(artists) : null,
     } satisfies PlaylistArtworkState,
   };
 }

@@ -57,7 +57,11 @@ export async function importAurralPlaylist(
   id: string,
 ) {
   if (userId === undefined) throw notFound("This playlist has no owner");
-  const playlist = await getAurralPlaylist(provider, userId, id);
+  return toImportedAurralPlaylist(await getAurralPlaylist(provider, userId, id));
+}
+
+export function toImportedAurralPlaylist(playlist: Awaited<ReturnType<typeof getAurralPlaylist>>) {
+  const { provider, id } = playlist;
   const tracks = playlist.tracks.flatMap((track) => {
     const normalized = normalizePlaylistTrack({ ...track, reason: null });
     if (!normalized) return [];

@@ -90,7 +90,7 @@ test("writes WebP artwork for flows and playlists", async () => {
   assert.equal(playlistMeta.format, "webp");
 });
 
-test("imports original covers, refreshes them on sync, and preserves user replacements", async () => {
+test("sync preserves the imported cover until the user restores the latest original", async () => {
   const source = await sharp({
     create: { width: 48, height: 48, channels: 3, background: "#284466" },
   })
@@ -119,25 +119,28 @@ test("imports original covers, refreshes them on sync, and preserves user replac
     importSource: { ...playlist.importSource, artworkUrl: "https://images.example.test/two.png" },
   });
   await manager.syncPlaylists();
-  assert.equal(remote.mock.calls.length, 2);
+  assert.equal(remote.mock.calls.length, 1);
   assert.equal(
     artworkState.getPlaylistArtworkState(playlist.id)?.sourceUrl,
-    "https://images.example.test/two.png",
+    "https://images.example.test/one.png",
   );
   await manager.generateArtwork(playlist.id, "simple");
   const artwork = (await manager.resolveArtworkFile(playlist.id))!;
   const generated = await fs.readFile(artwork.safePath);
   await manager.syncPlaylists();
   assert.deepEqual(await fs.readFile(artwork.safePath), generated);
-  assert.equal(remote.mock.calls.length, 2);
+  assert.equal(remote.mock.calls.length, 1);
   await manager.restoreOriginalArtwork(playlist.id);
-  assert.equal(remote.mock.calls.length, 3);
-  assert.equal(artworkState.getPlaylistArtworkState(playlist.id)?.mode, "original");
+  assert.equal(remote.mock.calls.length, 2);
+  assert.equal(
+    artworkState.getPlaylistArtworkState(playlist.id)?.sourceUrl,
+    "https://images.example.test/two.png",
+  );
   await manager.saveArtworkUpload(playlist.id, source);
   const uploaded = await fs.readFile(artwork.safePath);
   await manager.syncPlaylists();
   assert.deepEqual(await fs.readFile(artwork.safePath), uploaded);
-  assert.equal(remote.mock.calls.length, 3);
+  assert.equal(remote.mock.calls.length, 2);
 });
 
 test("an unavailable source preserves the current original cover and restore can be retried", async () => {
@@ -317,6 +320,26 @@ test("renaming redraws a generated cover with its new title and the same design"
   if (newFile.safePath !== oldFile.safePath) await assert.rejects(fs.access(oldFile.safePath));
 });
 
+test("an unavailable artist photo on rename keeps the file without retrying on every sync", async () => {
+  const source = await useArtistPhotos();
+  const playlist = flowPlaylistConfig.createStaticPlaylist({
+    name: "Old songs",
+    tracks: [{ artistName: "Original", trackName: "Track" }],
+  });
+  const manager = makeManager();
+  const before = await fs.readFile(await manager.generateArtwork(playlist.id));
+  source.mockRejectedValue(new Error("offline"));
+  flowPlaylistConfig.updateStaticPlaylist(playlist.id, { name: "New songs", tracks: [] });
+  await manager.syncPlaylists();
+  const renamed = (await manager.resolveArtworkFile(playlist.id))!;
+  assert.deepEqual(await fs.readFile(renamed.safePath), before);
+  const revision = artworkState.getPlaylistArtworkState(playlist.id)?.revision;
+  const requests = source.mock.calls.length;
+  await manager.syncPlaylists();
+  assert.equal(source.mock.calls.length, requests);
+  assert.equal(artworkState.getPlaylistArtworkState(playlist.id)?.revision, revision);
+});
+
 test("renaming an imported playlist preserves its uploaded cover", async () => {
   const playlist = flowPlaylistConfig.createStaticPlaylist({
     name: "Before rename",
@@ -363,30 +386,56 @@ test("renaming onto another playlist's file name keeps that playlist's cover", a
   assert.deepEqual(await fs.readFile(existingFile.safePath), before);
 });
 
-test("an empty flow gains an artist cover after its tracklist is generated", async () => {
-  const flow = flowPlaylistConfig.createFlow({ name: "New flow", enabled: false });
+test("the first track replaces an automatic empty cover only once, even after a rename", async () => {
+  const playlist = flowPlaylistConfig.createStaticPlaylist({ name: "No tracks" });
   const manager = makeManager();
-  await manager.ensurePlaylistArtwork(flow.id);
-  assert.ok(artworkState.getPlaylistArtworkState(flow.id)?.fallbackSignature);
-  const source = await sharp({
-    create: { width: 48, height: 48, channels: 3, background: "#284466" },
-  })
-    .png()
-    .toBuffer();
-  vi.mocked(artistMatch.guessArtistMbid).mockResolvedValue("flow-artist-mbid");
-  vi.mocked(imageService.getArtistImage).mockResolvedValue({
-    url: "https://images.example.test/artist.jpg",
-    images: [{ image: "https://images.example.test/artist.jpg", front: true, types: ["Artist"] }],
+  await manager.ensurePlaylistArtwork(playlist.id);
+  flowPlaylistConfig.updateStaticPlaylist(playlist.id, { name: "First tracks" });
+  await manager.syncPlaylists();
+  const before = artworkState.getPlaylistArtworkState(playlist.id)!;
+  await manager.syncPlaylists();
+  assert.deepEqual(artworkState.getPlaylistArtworkState(playlist.id), before);
+
+  const source = await useArtistPhotos();
+  flowPlaylistConfig.updateStaticPlaylist(playlist.id, {
+    tracks: [{ artistName: "First", trackName: "One" }],
   });
-  vi.spyOn(imageProxy, "fetchRemoteImage").mockResolvedValue({
-    buffer: source,
-    contentType: "image/png",
-    metadata: await sharp(source).metadata(),
+  await manager.syncPlaylists();
+  const saved = artworkState.getPlaylistArtworkState(playlist.id)!;
+  assert.equal(saved.artistKey, "first");
+  assert.ok(saved.revision! > before.revision!);
+
+  flowPlaylistConfig.updateStaticPlaylist(playlist.id, { tracks: [] });
+  await manager.syncPlaylists();
+  flowPlaylistConfig.updateStaticPlaylist(playlist.id, {
+    tracks: [{ artistName: "Second", trackName: "Two" }],
   });
-  downloadTracker.addJob({ artistName: "Flow artist", trackName: "Track" }, flow.id);
-  await manager.ensurePlaylistArtwork(flow.id);
-  assert.equal(artworkState.getPlaylistArtworkState(flow.id)?.artistKey, "flow artist");
-  assert.equal(artworkState.getPlaylistArtworkState(flow.id)?.fallbackSignature, null);
+  await manager.syncPlaylists();
+  assert.deepEqual(artworkState.getPlaylistArtworkState(playlist.id), saved);
+  assert.equal(source.mock.calls.length, 1);
+});
+
+test("a playlist created with tracks keeps its color cover until the file goes missing", async () => {
+  const playlist = flowPlaylistConfig.createStaticPlaylist({
+    name: "Missing photo",
+    tracks: [{ artistName: "First", trackName: "One" }],
+  });
+  const manager = makeManager();
+  await manager.ensurePlaylistArtwork(playlist.id);
+  const cover = (await manager.resolveArtworkFile(playlist.id))!;
+  const before = artworkState.getPlaylistArtworkState(playlist.id);
+  const source = await useArtistPhotos();
+  flowPlaylistConfig.updateStaticPlaylist(playlist.id, {
+    tracks: [{ artistName: "New artist", trackName: "Track" }],
+  });
+  await manager.syncPlaylists();
+  assert.deepEqual(artworkState.getPlaylistArtworkState(playlist.id), before);
+  assert.equal(source.mock.calls.length, 0);
+
+  await fs.unlink(cover.safePath);
+  await manager.syncPlaylists();
+  assert.equal(artworkState.getPlaylistArtworkState(playlist.id)?.artistKey, "new artist");
+  await fs.access(cover.safePath);
 });
 
 async function useArtistPhotos() {
@@ -409,48 +458,34 @@ async function useArtistPhotos() {
   });
 }
 
-test("each flow run refreshes its generated cover once, even with the same artists", async () => {
+test("a Flow gets its first artist cover once and keeps it on later runs", async () => {
   const source = await useArtistPhotos();
-  const flow = flowPlaylistConfig.createFlow({ name: "Rotating flow", enabled: false });
+  const flow = flowPlaylistConfig.createFlow({ name: "Rotating", enabled: false });
   const manager = makeManager();
-  const tracks = [
-    { artistName: "First", trackName: "One" },
-    { artistName: "Second", trackName: "Two" },
-  ];
-  downloadTracker.addJobs(tracks, flow.id);
+  await manager.ensurePlaylistArtwork(flow.id);
+  downloadTracker.addJob({ artistName: "First", trackName: "One" }, flow.id);
   flowPlaylistConfig.markLastRunAt(flow.id, 1000);
-  await manager.ensurePlaylistArtwork(flow.id);
-  const before = artworkState.getPlaylistArtworkState(flow.id)!;
+  await manager.syncPlaylists();
+  const saved = artworkState.getPlaylistArtworkState(flow.id);
+  assert.equal(saved?.artistKey, "first");
+
   downloadTracker.clearByPlaylistId(flow.id);
-  downloadTracker.addJobs(tracks, flow.id);
-  flowPlaylistConfig.markLastRunAt(flow.id, 1000);
-  await manager.ensurePlaylistArtwork(flow.id);
-  const refreshed = artworkState.getPlaylistArtworkState(flow.id)!;
-  assert.notEqual(refreshed.artistKey, before.artistKey);
-  assert.equal(refreshed.flowRunAt, 1001);
-  assert.ok(refreshed.revision! > before.revision!);
-  const requests = source.mock.calls.length;
-  await manager.ensurePlaylistArtwork(flow.id);
-  assert.deepEqual(artworkState.getPlaylistArtworkState(flow.id), refreshed);
-  assert.equal(source.mock.calls.length, requests);
-  downloadTracker.clearByPlaylistId(flow.id);
-  downloadTracker.addJob({ artistName: "New artist", trackName: "New track" }, flow.id);
-  flowPlaylistConfig.markLastRunAt(flow.id, 3000);
-  await manager.ensurePlaylistArtwork(flow.id);
-  assert.equal(artworkState.getPlaylistArtworkState(flow.id)?.artistKey, "new artist");
+  downloadTracker.addJob({ artistName: "Second", trackName: "Two" }, flow.id);
+  flowPlaylistConfig.markLastRunAt(flow.id, 2000);
+  await manager.syncPlaylists();
+  assert.deepEqual(artworkState.getPlaylistArtworkState(flow.id), saved);
+  assert.equal(source.mock.calls.length, 1);
 });
 
-for (const choice of ["simple", "upload", "removed"] as const) {
-  test(`flow refresh preserves an explicit ${choice} cover choice`, async () => {
+for (const choice of ["artist", "simple", "upload", "removed"] as const) {
+  test(`the first Flow run preserves a manual ${choice} cover choice`, async () => {
     const source = await useArtistPhotos();
     const flow = flowPlaylistConfig.createFlow({ name: `Preserve ${choice}`, enabled: false });
-    downloadTracker.addJob({ artistName: "First", trackName: "One" }, flow.id);
-    flowPlaylistConfig.markLastRunAt(flow.id, 1000);
     const manager = makeManager();
     await manager.ensurePlaylistArtwork(flow.id);
-    if (choice === "simple") await manager.generateArtwork(flow.id, "simple");
+    if (choice === "simple" || choice === "artist") await manager.generateArtwork(flow.id, choice);
     else if (choice === "removed") await manager.removeArtwork(flow.id);
-    else
+    else if (choice === "upload")
       await manager.saveArtworkUpload(
         flow.id,
         await sharp({ create: { width: 48, height: 48, channels: 3, background: "#ff0000" } })
@@ -461,8 +496,7 @@ for (const choice of ["simple", "upload", "removed"] as const) {
     const cover = await manager.resolveArtworkFile(flow.id);
     const bytes = cover ? await fs.readFile(cover.safePath) : null;
     const requests = source.mock.calls.length;
-    downloadTracker.clearByPlaylistId(flow.id);
-    downloadTracker.addJob({ artistName: "Second", trackName: "Two" }, flow.id);
+    downloadTracker.addJob({ artistName: "First", trackName: "One" }, flow.id);
     flowPlaylistConfig.markLastRunAt(flow.id, 2000);
     await manager.ensurePlaylistArtwork(flow.id);
     assert.deepEqual(artworkState.getPlaylistArtworkState(flow.id), state);
