@@ -1101,7 +1101,7 @@ export async function radioPicks(options: RadioOptions) {
   if (!resolved.trackIds.length) return selectTracks(selection);
   const draw = drawTracks(selection);
   const shortlist = draw.slice(0, 64);
-  const audio = await radioAudio(
+  const audio = radioAudio(
     resolved,
     shortlist.map(({ candidate }) => candidate.trackId),
   );

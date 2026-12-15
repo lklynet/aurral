@@ -19,6 +19,7 @@ import {
   VARIOUS_ARTISTS_MBID,
 } from "../../lib/artistCredit.ts";
 import { yearFirstReleaseDate } from "../../lib/releaseDate.ts";
+import { summarizeBeats } from "../services/audioProfiles/profile.ts";
 import { dedupePlaylistTracks } from "../services/playlists/playlistTracks.ts";
 import type {
   LibraryAlbumsRow,
@@ -1686,6 +1687,61 @@ const separateUserPermissions: Migration = (db) => {
   db.prepare("UPDATE settings SET value=? WHERE key='security'").run(JSON.stringify(security));
 };
 
+const storeAudioProfiles: Migration = (db) => {
+  db.function("audio_profile", (beats: unknown) =>
+    Buffer.isBuffer(beats) ? summarizeBeats(beats) : null,
+  );
+  db.exec(`
+    DROP TRIGGER queue_shuffle;
+    DROP TRIGGER invalidate_shuffle;
+    DROP TABLE sound_profiles;
+    DROP TABLE shuffle_links;
+    CREATE TABLE IF NOT EXISTS audio_profiles (
+      file_id INTEGER PRIMARY KEY REFERENCES library_media_files(id) ON DELETE CASCADE,
+      bpm REAL,
+      features BLOB,
+      sample INTEGER NOT NULL DEFAULT (random() & 0x7fffffff)
+    );
+    INSERT OR IGNORE INTO audio_profiles(file_id, sample, bpm, features)
+      SELECT file_id, sample, bpm, CASE WHEN bpm>0 THEN audio_profile(beats) END FROM shuffle_songs;
+    DROP TABLE shuffle_songs;
+    CREATE INDEX IF NOT EXISTS audio_sample ON audio_profiles(sample, bpm) WHERE bpm>0;
+    CREATE TRIGGER IF NOT EXISTS sound_analyzed AFTER UPDATE OF bpm ON audio_profiles WHEN NEW.bpm>0
+    BEGIN
+      UPDATE sound_index SET changes=changes+1
+      WHERE changes>0 OR indexed<10000 OR NOT EXISTS (
+        SELECT 1 FROM audio_profiles INDEXED BY audio_sample
+        WHERE bpm>0 AND sample<NEW.sample LIMIT 1 OFFSET 9999
+      );
+    END;
+    CREATE TRIGGER IF NOT EXISTS sound_removed AFTER DELETE ON audio_profiles WHEN OLD.bpm>0
+    BEGIN
+      UPDATE sound_index SET changes=changes+1
+      WHERE changes>0 OR indexed<10000 OR NOT EXISTS (
+        SELECT 1 FROM audio_profiles INDEXED BY audio_sample
+        WHERE bpm>0 AND sample<OLD.sample LIMIT 1 OFFSET 9999
+      );
+    END;
+    CREATE INDEX IF NOT EXISTS audio_pending ON audio_profiles(file_id) WHERE bpm IS NULL;
+    CREATE TRIGGER IF NOT EXISTS queue_audio_profile AFTER INSERT ON library_media_files
+    WHEN NEW.available=1 AND NEW.source IN ('aurral','readonly','flow')
+    BEGIN
+      INSERT INTO audio_profiles(file_id) VALUES (NEW.id);
+    END;
+    CREATE TRIGGER IF NOT EXISTS invalidate_audio_profile
+    AFTER UPDATE OF path, size, mtime_ms, track_id, available, source ON library_media_files
+    WHEN NEW.path IS NOT OLD.path OR NEW.size IS NOT OLD.size
+      OR NEW.mtime_ms IS NOT OLD.mtime_ms OR NEW.track_id IS NOT OLD.track_id
+      OR NEW.available IS NOT OLD.available OR NEW.source IS NOT OLD.source
+    BEGIN
+      DELETE FROM audio_profiles WHERE file_id = OLD.id;
+      INSERT INTO audio_profiles(file_id)
+        SELECT NEW.id WHERE NEW.available=1 AND NEW.source IN ('aurral','readonly','flow');
+    END;
+    UPDATE jobs SET queue='audio-analysis', kind='audio-analysis' WHERE queue='smart-shuffle';
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1757,6 +1813,7 @@ export const migrations: Migration[] = [
   repairMovedLibraryFiles,
   indexSoundGroups,
   separateUserPermissions,
+  storeAudioProfiles,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

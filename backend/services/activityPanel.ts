@@ -2,7 +2,7 @@ import { db } from "../config/db-sqlite.ts";
 import { dbOps } from "../db/helpers/index.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
 import { hasPermission } from "../../lib/permissions.ts";
-import { audioAnalysisEnabled } from "../config/apiContract.ts";
+import { audioAnalysisEnabled } from "../config/constants.ts";
 import { playbackSignal } from "./playbackActivity.ts";
 import { MAX_AGE_MS } from "./aurralHistoryService.ts";
 import {
@@ -200,11 +200,11 @@ export function activityItems(user: RequestUser, page: ItemPage, limit = 25) {
 }
 
 const analysisCounts = db.prepare<[], { total: number; remaining: number; waiting: number }>(`
-  SELECT (SELECT count(*) FROM shuffle_songs) AS total,
-         (SELECT count(*) FROM shuffle_songs WHERE bpm IS NULL) AS remaining,
-         EXISTS (SELECT 1 FROM jobs WHERE queue='smart-shuffle' AND state='pending'
+  SELECT (SELECT count(*) FROM audio_profiles) AS total,
+         (SELECT count(*) FROM audio_profiles WHERE bpm IS NULL) AS remaining,
+         EXISTS (SELECT 1 FROM jobs WHERE queue='audio-analysis' AND state='pending'
            AND payload->>'$.waitingForResources'=1) AS waiting
-  WHERE EXISTS (SELECT 1 FROM shuffle_songs WHERE bpm IS NULL)`);
+  WHERE EXISTS (SELECT 1 FROM audio_profiles WHERE bpm IS NULL)`);
 
 function audioAnalysisProgress() {
   const counts = audioAnalysisEnabled && analysisCounts.get();

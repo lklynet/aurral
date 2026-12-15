@@ -21,7 +21,7 @@
       "entry": [
         "services/backgroundWorkerProcess.ts",
         "services/plugins/pluginRunner.ts",
-        "services/smartShuffle/shuffleAnalyzer.ts"
+        "services/audioProfiles/profileAnalyzer.ts"
       ]
     },
     "frontend": {

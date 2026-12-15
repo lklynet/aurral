@@ -5,7 +5,7 @@ declare const navigator: Navigator & { audioSession?: { type: string } };
 
 const trackStream = /\/(?:library\/(?:file-)?stream|playlists\/stream)\//;
 
-export function createPlaybackContext() {
+function createPlaybackContext() {
   const session = navigator.audioSession;
   if (session?.type === "auto") session.type = "playback";
   return new AudioContext();

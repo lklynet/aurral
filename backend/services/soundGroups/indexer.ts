@@ -4,21 +4,19 @@ import { db } from "../../config/db-sqlite.ts";
 import type {
   LibraryTracksRow,
   LibraryMediaFilesRow,
-  ShuffleSongsRow,
+  AudioProfilesRow,
   SoundGroupsRow,
-  SoundProfilesRow,
 } from "../../db/rows.ts";
-import { summarizeBeats } from "../smartShuffle/fingerprint.ts";
+import { readFeatures } from "../audioProfiles/profile.ts";
 import { groupSongs, type Song } from "./group.ts";
 import { assignTitles, titlePicker } from "./titles.ts";
 import { groups, replaceGroups, tagsSql } from "./store.ts";
 
-const sample = db.prepare<[], Pick<ShuffleSongsRow, "file_id">>(`
-  SELECT file_id FROM shuffle_songs INDEXED BY shuffle_sample WHERE bpm>0 ORDER BY sample LIMIT 10000`);
+const sample = db.prepare<[], Pick<AudioProfilesRow, "file_id">>(`
+  SELECT file_id FROM audio_profiles INDEXED BY audio_sample WHERE bpm>0 ORDER BY sample LIMIT 10000`);
 type Source = Pick<LibraryTracksRow, "id"> &
   Pick<LibraryMediaFilesRow, "duration_ms"> &
-  Pick<ShuffleSongsRow, "file_id" | "bpm" | "beats"> & {
-    features: Buffer | null;
+  Pick<AudioProfilesRow, "file_id" | "bpm" | "features"> & {
     artist: string;
     year: number | null;
     trackTags: string | null;
@@ -26,25 +24,16 @@ type Source = Pick<LibraryTracksRow, "id"> &
     artistTags: string | null;
   };
 const inputs = db.prepare<[string], Source>(`
-  SELECT t.id,f.duration_ms,s.file_id,s.bpm,p.features, CASE WHEN p.features IS NULL THEN s.beats END AS beats,
+  SELECT t.id,f.duration_ms,s.file_id,s.bpm,s.features,
     coalesce(t.artist_name,f.artist_tag,ar.name,'') AS artist,
     CAST(substr(a.release_date,1,4) AS INTEGER) AS year,
     ${tagsSql("tracks", "t.id")} AS trackTags,
     ${tagsSql("albums", "a.id")} AS albumTags,
     ${tagsSql("artists", "a.artist_id")} AS artistTags
   FROM json_each(?) ids CROSS JOIN library_media_files f ON f.id=ids.value
-  CROSS JOIN shuffle_songs s ON s.file_id=f.id CROSS JOIN library_tracks t ON t.id=f.track_id
-  LEFT JOIN sound_profiles p ON p.file_id=f.id
+  CROSS JOIN audio_profiles s ON s.file_id=f.id CROSS JOIN library_tracks t ON t.id=f.track_id
   LEFT JOIN library_albums a ON a.id=f.album_id LEFT JOIN library_artists ar ON ar.id=a.artist_id
   WHERE s.bpm>0 AND f.available=1`);
-const saveProfile = db.prepare<SoundProfilesRow>(
-  `INSERT OR IGNORE INTO sound_profiles(file_id,features)
-   SELECT file_id,@features FROM shuffle_songs WHERE file_id=@file_id AND bpm>0`,
-);
-const savePage = db.transaction((page: SoundProfilesRow[]) => {
-  for (const profile of page) saveProfile.run(profile);
-});
-
 function tags(row: Source) {
   const weights = new Map<string, number>();
   function add(source: string | null, weight: number) {
@@ -59,28 +48,14 @@ function tags(row: Source) {
   return weights;
 }
 
-function features(row: Source, pending: SoundProfilesRow[]) {
-  if (row.features)
-    return Array.from(
-      new Float64Array(row.features.buffer, row.features.byteOffset, row.features.byteLength / 8),
-    );
-  const values = row.beats && summarizeBeats(row.beats);
-  pending.push({
-    file_id: row.file_id,
-    features: Buffer.from(new Float64Array(values ?? []).buffer),
-  });
-  return values;
-}
-
 function loadPage(files: number[], songs: Map<number, Song>) {
-  const pending: SoundProfilesRow[] = [];
   for (const row of inputs.all(JSON.stringify(files))) {
     const artist = row.artist
       .toLowerCase()
       .replace(/^the | (?:feat[.․]?|ft\.|featuring) .*/g, "")
       .normalize("NFKD")
       .replace(/[^\p{L}\p{N}]/gu, "");
-    const values = features(row, pending);
+    const values = row.features && readFeatures(row.features);
     if (!row.bpm || !values?.length || !artist || songs.has(row.id)) continue;
     songs.set(row.id, {
       id: row.id,
@@ -92,7 +67,6 @@ function loadPage(files: number[], songs: Map<number, Song>) {
       tags: tags(row),
     });
   }
-  if (pending.length) savePage(pending);
 }
 
 function identify(

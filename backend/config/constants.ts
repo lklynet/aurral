@@ -9,6 +9,7 @@ export const isVerboseConsoleEnabled = (env = process.env) =>
       .toLowerCase(),
   );
 
+export const audioAnalysisEnabled = process.env.AURRAL_AUDIO_ANALYSIS !== "0";
 export const MUSICBRAINZ_API = "https://musicbrainz.org/ws/2";
 export const DEFAULT_METADATA_BASE_URL = "https://data.aurral.org";
 export const LISTENBRAINZ_API = "https://api.listenbrainz.org";

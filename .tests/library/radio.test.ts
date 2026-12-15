@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "vite-plus/test";
-import { packBeats } from "../../backend/services/smartShuffle/fingerprint.ts";
+import { profileFromBeats } from "../../backend/services/audioProfiles/profile.ts";
 import { resetDatabase, setupIsolatedBackend } from "../helpers/backendTestHarness.ts";
 
 const [
@@ -96,7 +96,7 @@ beforeEach(() => {
 });
 
 function analyze(trackId: number, bright: boolean, bpm = 120) {
-  const beats = packBeats(
+  const beats = profileFromBeats(
     Array.from({ length: 64 }, (_, i) => ({
       time: (i * 60) / bpm,
       level: -6,
@@ -108,11 +108,11 @@ function analyze(trackId: number, bright: boolean, bpm = 120) {
   );
   assert.ok(beats);
   db.prepare(
-    "UPDATE shuffle_songs SET bpm=?, beats=? WHERE file_id IN (SELECT id FROM library_media_files WHERE track_id=?)",
+    "UPDATE audio_profiles SET bpm=?, features=? WHERE file_id IN (SELECT id FROM library_media_files WHERE track_id=?)",
   ).run(beats.bpm, beats.data, trackId);
 }
 
-test("song radio gently favors similar sound at the same tempo without requiring shuffle links", async () => {
+test("song radio gently favors similar sound at the same tempo", async () => {
   const seed = addArtist("Seed", 1).tracks[0]!;
   const [dark, bright] = addArtist("Similar", 2).tracks;
   const radio = (first = 0.5) => {

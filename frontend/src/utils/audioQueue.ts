@@ -55,11 +55,6 @@ export function withTrackParam(href: string, trackId: string | number) {
 
 export type RepeatMode = ConnectRepeatMode;
 
-export function shuffleMode(state: Pick<QueueState, "source" | "isShuffleEnabled" | "repeatMode">) {
-  if (state.isShuffleEnabled) return "on";
-  return state.source?.type === "smart-shuffle" && state.repeatMode === "off" ? "smart" : "off";
-}
-
 export function withoutSmartShuffle(source: QueueSource | null) {
   if (source?.type !== "smart-shuffle") return source;
   return source.href ? withOrigin(null, source.href) : null;
@@ -612,13 +607,10 @@ function playAt(
 }
 
 function shuffleFrom(state: QueueState, enabled: boolean): QueueState {
-  const source = withoutSmartShuffle(state.source);
   const currentQueueIndex = state.playbackOrder[state.currentIndex];
-  if (currentQueueIndex === undefined || (!enabled && !state.isShuffleEnabled))
-    return { ...state, source, isShuffleEnabled: enabled };
+  if (currentQueueIndex === undefined) return { ...state, isShuffleEnabled: enabled };
   return {
     ...state,
-    source,
     isShuffleEnabled: enabled,
     playbackOrder: buildPlaybackOrder(state.queue.length, enabled, currentQueueIndex),
     currentIndex: enabled ? 0 : currentQueueIndex,
@@ -667,8 +659,7 @@ function reducePlayQueue(
   if (!Array.isArray(action.tracks) || action.tracks.length === 0) return state;
   const full = fullQueueTracks(action.tracks);
   const tracks = full.length ? full : action.tracks;
-  const mixing = source?.type === "smart-shuffle";
-  const shuffle = !mixing && (action.shuffle === true || state.isShuffleEnabled);
+  const shuffle = action.shuffle === true || state.isShuffleEnabled;
   const firstQueueIndex = firstTrackIndex(tracks, startTrackId, action.shuffle);
   const playbackOrder = buildPlaybackOrder(tracks.length, shuffle, firstQueueIndex);
   const [queue, nextEntryId] = withEntryIds(state, tracks);
@@ -679,7 +670,6 @@ function reducePlayQueue(
       nextEntryId,
       playbackOrder,
       source: source ?? null,
-      repeatMode: mixing ? "off" : state.repeatMode,
       isShuffleEnabled: shuffle,
     },
     shuffle ? 0 : (firstQueueIndex ?? 0),
@@ -786,16 +776,8 @@ function reduceExtendQueue(
       : action.tracks.filter((track) => !isAutoplayEntry(track));
   if (tracks.length === 0 || state.currentIndex < 0) return state;
   const [entries, nextEntryId] = withEntryIds(state, tracks);
-  const history = playbackEntries(state);
-  if (
-    state.source?.type === "smart-shuffle" &&
-    !state.isShuffleEnabled &&
-    state.currentIndex > 40
-  ) {
-    history.splice(0, state.currentIndex - 40);
-  }
   return {
-    ...arrange(state, [...state.queue, ...entries], [...history, ...entries]),
+    ...arrange(state, [...state.queue, ...entries], [...playbackEntries(state), ...entries]),
     ...(action.source !== undefined && { source: action.source }),
     nextEntryId,
   };

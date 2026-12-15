@@ -132,8 +132,8 @@ WebSocket connections.
 | `GET`    | `/api/library/playback-queue`                            | Build one page of a playback queue. Optional `page`, and `pageSize` from 1 to 100                                                                                                                                                                      |
 | `POST`   | `/api/library/tracks/queue`                              | Build a filtered or shuffled Library queue. Returns `tracks` and `hasMore`                                                                                                                                                                             |
 | `POST`   | `/api/library/radio`                                     | Build a radio queue from a seed, optionally excluding tracks                                                                                                                                                                                           |
-| `GET`    | `/api/library/smart-shuffle`                             | Get beat-matched tracks, transition links and analysis progress. Optional `trackId`                                                                                                                                                                    |
-| `POST`   | `/api/library/smart-shuffle`                             | Build a station from existing beat matches                                                                                                                                                                                                             |
+| `GET`    | `/api/library/smart-shuffle`                             | Retired. Returns an empty station for older clients                                                                                                                                                                                                    |
+| `POST`   | `/api/library/smart-shuffle`                             | Retired. Returns an empty station for older clients                                                                                                                                                                                                    |
 | `GET`    | `/api/library/stream/:albumId/:trackId`                  | Stream a Library track. Optional `format`, `maxBitRate`, and `timeOffset` convert it, as in Subsonic `stream`                                                                                                                                          |
 | `GET`    | `/api/library/file-stream/:albumId/:trackId`             | Stream an album track file. Optional `format`, `maxBitRate`, and `timeOffset` convert it, as in Subsonic `stream`                                                                                                                                      |
 | `GET`    | `/api/library/lookup/:mbid`                              | Check whether an artist is in the library                                                                                                                                                                                                              |
@@ -289,7 +289,7 @@ include `albumGrab.libraryAlbumId`.
 
 ## Playback queue
 
-These routes require a signed-in user. The [app API contract](/api/app-contract/) describes queue resolution, Smart Shuffle and Smart Repeat.
+These routes require a signed-in user. The [app API contract](/api/app-contract/) describes queue resolution and Smart Repeat.
 
 | Method   | Path                      | Purpose                                                                                  |
 | -------- | ------------------------- | ---------------------------------------------------------------------------------------- |

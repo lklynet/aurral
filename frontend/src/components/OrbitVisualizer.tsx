@@ -240,7 +240,7 @@ export default function OrbitVisualizer({ view }: { view: SmartRepeatView }) {
         <canvas ref={overlay} />
       </div>
       <div className="fullscreen-player__jumps">
-        <SmartPlaybackIcon mode="repeat" />
+        <SmartPlaybackIcon />
         {count} {count === 1 ? "jump" : "jumps"}
       </div>
     </>

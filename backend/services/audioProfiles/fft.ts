@@ -42,133 +42,145 @@ function getTables(size: number): FftTables {
   return tables;
 }
 
-function stage2(re: Float64Array, im: Float64Array, half: number) {
-  for (let i = 0; i < half; i += 2) {
-    const r0 = re[i] ?? 0;
-    const i0 = im[i] ?? 0;
-    const r1 = re[i + 1] ?? 0;
-    const i1 = im[i + 1] ?? 0;
-    re[i] = r0 + r1;
-    im[i] = i0 + i1;
-    re[i + 1] = r0 - r1;
-    im[i + 1] = i0 - i1;
+function stage2And4(re: Float64Array, im: Float64Array, half: number) {
+  for (let i = 0; i < half; i += 4) {
+    const a0 = re[i] ?? 0;
+    const b0 = im[i] ?? 0;
+    const a1 = re[i + 1] ?? 0;
+    const b1 = im[i + 1] ?? 0;
+    const a2 = re[i + 2] ?? 0;
+    const b2 = im[i + 2] ?? 0;
+    const a3 = re[i + 3] ?? 0;
+    const b3 = im[i + 3] ?? 0;
+    const t0r = a0 + a1;
+    const t0i = b0 + b1;
+    const t1r = a0 - a1;
+    const t1i = b0 - b1;
+    const t2r = a2 + a3;
+    const t2i = b2 + b3;
+    const t3r = a2 - a3;
+    const t3i = b2 - b3;
+    re[i] = t0r + t2r;
+    im[i] = t0i + t2i;
+    re[i + 2] = t0r - t2r;
+    im[i + 2] = t0i - t2i;
+    re[i + 1] = t1r + t3i;
+    im[i + 1] = t1i - t3r;
+    re[i + 3] = t1r - t3i;
+    im[i + 3] = t1i + t3r;
   }
 }
 
-function stage4(re: Float64Array, im: Float64Array, half: number) {
-  for (let i = 0; i < half; i += 4) {
-    const r0 = re[i] ?? 0;
-    const i0 = im[i] ?? 0;
-    const r2 = re[i + 2] ?? 0;
-    const i2 = im[i + 2] ?? 0;
+const INV_SQRT2 = Math.SQRT1_2;
+const f64 = (a: Float64Array, i: number) => a[i] ?? 0;
+
+function stage8(re: Float64Array, im: Float64Array, half: number) {
+  for (let i = 0; i < half; i += 8) {
+    let r0 = f64(re, i);
+    let i0 = f64(im, i);
+    let r2 = f64(re, i + 4);
+    let i2 = f64(im, i + 4);
     re[i] = r0 + r2;
     im[i] = i0 + i2;
-    re[i + 2] = r0 - r2;
-    im[i + 2] = i0 - i2;
+    re[i + 4] = r0 - r2;
+    im[i + 4] = i0 - i2;
 
-    const r1 = re[i + 1] ?? 0;
-    const i1 = im[i + 1] ?? 0;
-    const r3 = re[i + 3] ?? 0;
-    const i3 = im[i + 3] ?? 0;
-    re[i + 1] = r1 + i3;
-    im[i + 1] = i1 - r3;
-    re[i + 3] = r1 - i3;
-    im[i + 3] = i1 + r3;
+    r0 = f64(re, i + 1);
+    i0 = f64(im, i + 1);
+    r2 = f64(re, i + 5);
+    i2 = f64(im, i + 5);
+    let tr = (r2 + i2) * INV_SQRT2;
+    let ti = (i2 - r2) * INV_SQRT2;
+    re[i + 1] = r0 + tr;
+    im[i + 1] = i0 + ti;
+    re[i + 5] = r0 - tr;
+    im[i + 5] = i0 - ti;
+
+    r0 = f64(re, i + 2);
+    i0 = f64(im, i + 2);
+    r2 = f64(re, i + 6);
+    i2 = f64(im, i + 6);
+    re[i + 2] = r0 + i2;
+    im[i + 2] = i0 - r2;
+    re[i + 6] = r0 - i2;
+    im[i + 6] = i0 + r2;
+
+    r0 = f64(re, i + 3);
+    i0 = f64(im, i + 3);
+    r2 = f64(re, i + 7);
+    i2 = f64(im, i + 7);
+    tr = (i2 - r2) * INV_SQRT2;
+    ti = (-r2 - i2) * INV_SQRT2;
+    re[i + 3] = r0 + tr;
+    im[i + 3] = i0 + ti;
+    re[i + 7] = r0 - tr;
+    im[i + 7] = i0 - ti;
   }
-}
-
-function stage8(re: Float64Array, im: Float64Array, tables: FftTables) {
-  const { half, cos, sin } = tables;
-  const step = half >>> 3;
-  for (let i = 0; i < half; i += 8) {
-    for (let k = 0; k < 4; k++) {
-      const wr = cos[k * step] ?? 0;
-      const wi = sin[k * step] ?? 0;
-      const j = i + k;
-      const j2 = j + 4;
-      const r2 = re[j2] ?? 0;
-      const i2 = im[j2] ?? 0;
-      const tr = r2 * wr - i2 * wi;
-      const ti = r2 * wi + i2 * wr;
-      const r0 = re[j] ?? 0;
-      const i0 = im[j] ?? 0;
-      re[j2] = r0 - tr;
-      im[j2] = i0 - ti;
-      re[j] = r0 + tr;
-      im[j] = i0 + ti;
-    }
-  }
-}
-
-function rotateTwiddle(
-  re: Float64Array,
-  im: Float64Array,
-  cos: Float64Array,
-  sin: Float64Array,
-  j: number,
-  k: number,
-) {
-  const r = re[j] ?? 0;
-  const i = im[j] ?? 0;
-  const wr = cos[k] ?? 0;
-  const wi = sin[k] ?? 0;
-  re[j] = r * wr - i * wi;
-  im[j] = r * wi + i * wr;
-}
-
-function butterfly4(re: Float64Array, im: Float64Array, j0: number, q: number) {
-  const j1 = j0 + q;
-  const j2 = j1 + q;
-  const j3 = j2 + q;
-
-  const ar = re[j0] ?? 0;
-  const ai = im[j0] ?? 0;
-  const br = re[j1] ?? 0;
-  const bi = im[j1] ?? 0;
-  const cr = re[j2] ?? 0;
-  const ci = im[j2] ?? 0;
-  const dr = re[j3] ?? 0;
-  const di = im[j3] ?? 0;
-
-  const t0r = ar + br;
-  const t0i = ai + bi;
-  const t1r = ar - br;
-  const t1i = ai - bi;
-  const t2r = cr + dr;
-  const t2i = ci + di;
-  const t3r = cr - dr;
-  const t3i = ci - di;
-
-  re[j0] = t0r + t2r;
-  im[j0] = t0i + t2i;
-  re[j2] = t0r - t2r;
-  im[j2] = t0i - t2i;
-  re[j1] = t1r + t3i;
-  im[j1] = t1i - t3r;
-  re[j3] = t1r - t3i;
-  im[j3] = t1i + t3r;
 }
 
 function complexFft(re: Float64Array, im: Float64Array, tables: FftTables) {
   const { half, bits, cos, sin } = tables;
-  stage2(re, im, half);
-  stage4(re, im, half);
+  stage2And4(re, im, half);
   let len = 4;
   if ((bits & 1) === 1 && half >= 8) {
-    stage8(re, im, tables);
+    stage8(re, im, half);
     len = 8;
   }
   for (; len < half; len <<= 2) {
     const step4 = len << 2;
     const twStep = half / step4;
+    const len2 = len << 1;
+    const len3 = len2 + len;
     for (let i = 0; i < half; i += step4) {
       for (let k = 0; k < len; k++) {
         const j0 = i + k;
+        const j1 = j0 + len;
+        const j2 = j0 + len2;
+        const j3 = j0 + len3;
         const k1 = k * twStep;
-        rotateTwiddle(re, im, cos, sin, j0 + len, k1 << 1);
-        rotateTwiddle(re, im, cos, sin, j0 + (len << 1), k1);
-        rotateTwiddle(re, im, cos, sin, j0 + len * 3, k1 * 3);
-        butterfly4(re, im, j0, len);
+        const k2 = k1 << 1;
+        const k3 = k2 + k1;
+
+        const ar = f64(re, j0);
+        const ai = f64(im, j0);
+        const b0r = f64(re, j1);
+        const b0i = f64(im, j1);
+        const w1r = f64(cos, k2);
+        const w1i = f64(sin, k2);
+        const br = b0r * w1r - b0i * w1i;
+        const bi = b0r * w1i + b0i * w1r;
+
+        const c0r = f64(re, j2);
+        const c0i = f64(im, j2);
+        const w2r = f64(cos, k1);
+        const w2i = f64(sin, k1);
+        const cr = c0r * w2r - c0i * w2i;
+        const ci = c0r * w2i + c0i * w2r;
+
+        const d0r = f64(re, j3);
+        const d0i = f64(im, j3);
+        const w3r = f64(cos, k3);
+        const w3i = f64(sin, k3);
+        const dr = d0r * w3r - d0i * w3i;
+        const di = d0r * w3i + d0i * w3r;
+
+        const t0r = ar + br;
+        const t0i = ai + bi;
+        const t1r = ar - br;
+        const t1i = ai - bi;
+        const t2r = cr + dr;
+        const t2i = ci + di;
+        const t3r = cr - dr;
+        const t3i = ci - di;
+
+        re[j0] = t0r + t2r;
+        im[j0] = t0i + t2i;
+        re[j2] = t0r - t2r;
+        im[j2] = t0i - t2i;
+        re[j1] = t1r + t3i;
+        im[j1] = t1i - t3r;
+        re[j3] = t1r - t3i;
+        im[j3] = t1i + t3r;
       }
     }
   }
