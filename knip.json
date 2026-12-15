@@ -12,8 +12,7 @@
         "eden/metadata/server.ts",
         "eden/standins/*.ts",
         "eden/plugins/**/*.js",
-        "web/share-page.js",
-        "web/lounge-page.js",
+        "web/*.js",
         "web/functions/l/[[path]].js",
         ".tests/track-matching/native-evaluation.mts"
       ]
