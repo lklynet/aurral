@@ -452,15 +452,37 @@ test("More Like draws related artists from one pool for a listener who plays the
     title: "LP",
     releaseDate: "1964-05",
   });
+  const track = libraryStore.upsertLibraryTrack({
+    identityKey: "track:jazz",
+    artistName: seed.name,
+    title: seed.tracks[0]!.title,
+  });
+  libraryStore.linkLibraryAlbumTrack({ albumId: record.id, trackId: track.id, trackNumber: 1 });
   const insert = db.prepare(
-    "INSERT INTO play_events(user_id, track_id, artist, artist_mbid, title, album_key, played_at, source, created_at) VALUES(7,'1',?,?,?,?,?,'test',0)",
+    "INSERT INTO play_events(user_id, track_id, artist, artist_mbid, title, album_key, played_at, source, created_at) VALUES(7,?,?,?,?,?,?,'test',0)",
   );
-  for (const track of seed.tracks)
-    insert.run(seed.name, seed.id, track.title, record.identity_key, now);
+  for (const [index, song] of seed.tracks.entries())
+    insert.run(
+      index ? String(index + 1) : "song:track%3Ajazz",
+      seed.name,
+      seed.id,
+      song.title,
+      record.identity_key,
+      now - index,
+    );
   const id = `more-like-${seed.id}`;
   assert.ok((await getCatalogShelf(7)).forYou.some((entry) => entry.id === id));
   assert.ok(!(await getCatalogShelf(8)).forYou.some((entry) => entry.id === id));
+  assert.deepEqual((await getExplorePage(7))?.songs, []);
+  libraryStore.upsertLibraryMediaFile({
+    trackId: track.id,
+    albumId: record.id,
+    source: "aurral",
+    path: "/music/jazz.flac",
+    format: "flac",
+  });
   const songs = (await getExplorePage(7))?.songs;
+  assert.equal(songs?.[0]?.track.streamPath, `/library/stream/${record.id}/${track.id}`);
   assert.deepEqual(
     songs?.map((song) => [song.artist, song.topic.id, song.editionId]),
     [[seed.name, "genre-jazz", "1960s-jazz"]],
