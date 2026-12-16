@@ -34,11 +34,15 @@ test("concurrent listeners reuse the prepared URL and audio, refresh a stale URL
     url: "https://audio.googlevideo.com/" + ++version,
   }));
   const ranges: string[] = [];
+  let destination = "https://audio.googlevideo.com/1";
   const started = Promise.withResolvers<AbortSignal>();
   let stall = true;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     if (!String(input).includes(".googlevideo.com")) return Response.json(page);
-    assert.equal(init?.redirect, "error");
+    assert.equal(init?.redirect, "manual");
+    if (String(input) === "https://audio.googlevideo.com/1") {
+      return Response.redirect(destination, 302);
+    }
     const range = new Headers(init?.headers).get("range") || "";
     ranges.push(range);
     const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(range) ?? [];
@@ -59,6 +63,11 @@ test("concurrent listeners reuse the prepared URL and audio, refresh a stale URL
   });
   assert.equal((await previewStream(track, request(), "resolve"))?.status, 204);
   assert.deepEqual(ranges, []);
+  await assert.rejects(previewStream(track, request()), /Invalid preview redirect/);
+  destination = "https://edge.googlevideo.com.example.org/audio";
+  await assert.rejects(previewStream(track, request()), /Unexpected preview source/);
+  assert.deepEqual(ranges, []);
+  destination = "https://edge.googlevideo.com/audio";
   const [prepared, first] = await Promise.all([
     previewStream(track, request(), "buffer"),
     previewStream(track, request("bytes=0-3")),

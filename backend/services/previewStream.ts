@@ -11,6 +11,7 @@ import { resolvePreviewHere, type FastYtdlpPrepareTrack } from "./ytdlpPrepare.t
 
 const HEAD = 64 * 1024;
 const BLOCK = 1024 * 1024;
+const MAX_REDIRECTS = 3;
 const resolutions = createCache<Promise<ExtractedDirectAudio | null>>(300, 64);
 const blocks = createCache<Uint8Array<ArrayBuffer>>(300, 32);
 type Transfer = {
@@ -47,6 +48,26 @@ function rangeFor(header: string | undefined, size: number) {
   return start <= end ? { start, end } : null;
 }
 
+async function fetchPreviewRange(source: string, init: RequestInit) {
+  let url = new URL(source);
+  for (let redirects = 0; ; redirects++) {
+    if (
+      url.protocol !== "https:" ||
+      !url.hostname.endsWith(".googlevideo.com") ||
+      url.port ||
+      url.username ||
+      url.password
+    )
+      throw new Error("Unexpected preview source");
+    const response = await fetch(url, { ...init, redirect: "manual" });
+    if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+    await response.body?.cancel();
+    const location = response.headers.get("location");
+    if (!location || redirects >= MAX_REDIRECTS) throw new Error("Invalid preview redirect");
+    url = new URL(location, url);
+  }
+}
+
 async function downloadBlock(
   track: FastYtdlpPrepareTrack,
   audio: ExtractedDirectAudio,
@@ -54,12 +75,8 @@ async function downloadBlock(
   signal: AbortSignal,
 ) {
   const data = Buffer.alloc(Math.min(offset === 0 ? HEAD : BLOCK, audio.filesize - offset));
-  const load = (source: ExtractedDirectAudio) => {
-    const url = new URL(source.url);
-    if (url.protocol !== "https:" || !url.hostname.endsWith(".googlevideo.com") || url.port)
-      throw new Error("Unexpected preview source");
-    return fetchAudioRange(source, offset, data, signal, "error");
-  };
+  const load = (source: ExtractedDirectAudio) =>
+    fetchAudioRange(source, offset, data, signal, fetchPreviewRange);
   try {
     await load(audio);
   } catch (error) {
