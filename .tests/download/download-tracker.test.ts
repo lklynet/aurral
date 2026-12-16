@@ -1854,3 +1854,42 @@ test("newly added pending jobs queue behind a deferred job across connections", 
     otherDb.close();
   }
 });
+
+test("album upgrade fallback keeps siblings ahead of later albums and behind an explicit request", async () => {
+  dbOps.updateSettings({ integrations: { slskd: { enabled: true, url: "http://127.0.0.1:9" } } });
+  const tracker = new DownloadTracker({ enqueuePipeline: () => {} });
+  const upgrade = (trackName: string, trackNumber: number, albumMbid: string) => {
+    const id = requireFixture(
+      createTrackedJob(
+        tracker,
+        {
+          artistName: "The Band",
+          albumName: "Album",
+          albumMbid,
+          releaseMbid: albumMbid + "-release",
+          trackName,
+          trackNumber,
+        },
+        "library",
+      ),
+    );
+    tracker.setDone(id, "/library/" + albumMbid + "/" + trackName + ".mp3");
+    return requireFixture(tracker.addUpgradeJob(trackedJob(tracker, id)));
+  };
+  const first = upgrade("First", 1, "album-a");
+  const second = upgrade("Second", 2, "album-a");
+  const later = upgrade("Third", 1, "album-b");
+  const release = await albumRelease("album-a", ["First", "Second"]);
+  assert.equal(tracker.enqueueDownloadPipeline(first, { release }), true);
+  assert.equal(trackedJob(tracker, second).status, "downloading");
+  tracker.setDownloading(first);
+  const manual = upgrade("Fourth", 1, "album-c");
+  tracker.queueFirst([manual]);
+  tracker.releaseFromAlbumGrab(second);
+  assert.deepEqual(takeJobs(tracker, 3), [
+    "quality-upgrade:Fourth",
+    "quality-upgrade:Second",
+    "quality-upgrade:Third",
+  ]);
+  assert.equal(trackedJob(tracker, later).status, "downloading");
+});

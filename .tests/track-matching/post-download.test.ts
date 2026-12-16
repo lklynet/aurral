@@ -1635,3 +1635,35 @@ test("one track of an album verifies from its ISRC without a whole-album import"
   });
   assert.equal(imported.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(imported));
 });
+
+test("a romanized artist's reversed credit needs a native alias and cannot override a recording conflict", async () => {
+  const validate = (artistAliases: string[], mbid?: string, album = "Harbor") =>
+    validateDownloadedTrackFile({
+      request: {
+        artistName: "Minato Yui",
+        artistAliases,
+        albumName: "Harbor",
+        trackName: "Lantern",
+        durationMs: 284040,
+        trackNumber: 2,
+        recordingMbid: ISRC_FIRST,
+      },
+      filePath: "/staging/02 Lantern.flac",
+      source: "soulseek",
+      options: {
+        parseFile: stubParseFile(
+          stubParsed({ title: "Lantern", artist: "Yui Minato", album, track: 2, mbid }, 283.867),
+        ),
+      },
+    });
+  assert.equal((await validate([])).decision, POST_DOWNLOAD_DECISIONS.CONFLICTED);
+  assert.equal(
+    (await validate(["湊結衣"], ISRC_SECOND)).decision,
+    POST_DOWNLOAD_DECISIONS.CONFLICTED,
+  );
+  assert.equal(
+    (await validate(["湊結衣"], undefined, "Other")).decision,
+    POST_DOWNLOAD_DECISIONS.CONFLICTED,
+  );
+  assert.equal((await validate(["湊結衣"])).decision, POST_DOWNLOAD_DECISIONS.VERIFIED);
+});

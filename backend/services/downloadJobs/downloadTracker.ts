@@ -109,7 +109,7 @@ const mediaForCompletedPathStmt = db.prepare<
   LIMIT 1
 `);
 
-type PendingOptions = { asRetryCycle?: boolean; cause?: JobCause };
+type PendingOptions = { asRetryCycle?: boolean; cause?: JobCause; fromAlbumGrab?: boolean };
 type QualityUpdate = {
   tier?: string | null;
   format?: string | null;
@@ -1006,6 +1006,8 @@ function orderUpgradeAttempt(attemptId: string | null | undefined) {
 
 // A job that ended and is asked for again searches its quick sources again.
 const ENDED_STATUSES = new Set<JobStatus>(["done", "failed", "cancelled", "blocked"]);
+const isHeldUpgrade = (job: DownloadJob) =>
+  job.status === "downloading" && job.upgradeForJobId && job.albumGrabAttempted;
 const triesRelease = (job: DownloadJob) => !job.manualReplacementSearch && !job.albumGrabAttempted;
 const searchesByRelease = (job: DownloadJob) => Boolean(job.albumMbid) && triesRelease(job);
 
@@ -1355,7 +1357,7 @@ export class DownloadTracker {
 
   releaseFromAlbumGrab(id: string, reason: string | null = null, options: PendingOptions = {}) {
     setActiveDownloadAttemptId(id, null);
-    return this.setPending(id, reason, options);
+    return this.setPending(id, reason, { ...options, fromAlbumGrab: true });
   }
 
   // Album attempts that ended on a step that failed every retry since the
@@ -1856,7 +1858,7 @@ export class DownloadTracker {
       job.cause?.kind ?? null,
       job.cause?.playlistId ?? null,
       keepQueueOrder,
-      keepQueueOrder,
+      isHeldUpgrade(job) ? 1 : keepQueueOrder,
       job.status === "done" ? 1 : 0,
       job.id,
     );
@@ -2002,7 +2004,7 @@ export class DownloadTracker {
   queueFirst(ids: string[]) {
     if (ids.length === 0) return;
     db.transaction(() => {
-      let rank = selectMinPendingRankStmt.get()?.minRank ?? 0;
+      let rank = Math.min(0, selectMinPendingRankStmt.get()?.minRank ?? 0);
       for (const id of [...ids].reverse()) {
         rank -= 1;
         setQueueOrderStmt.run(0, rank, id);
@@ -2413,6 +2415,7 @@ export class DownloadTracker {
     if (!job || this._isCancelledAlbumJob(job)) return false;
     const previousStatus = job.status;
     const asRetryCycle = options.asRetryCycle === true;
+    const resumeUpgrade = options.fromAlbumGrab && isHeldUpgrade(job) && !asRetryCycle;
     if (asRetryCycle) this.setAlbumGrabAttempted(id, false);
     if (ENDED_STATUSES.has(previousStatus)) this._setQuickSearchedSources(job, []);
     this.clearSlskdPipelineState(id);
@@ -2427,7 +2430,7 @@ export class DownloadTracker {
     if (options.cause) job.cause = options.cause;
     db.transaction(() => {
       this._store(job);
-      pushPendingToBackStmt.run(asRetryCycle ? 1 : 0, id);
+      if (!resumeUpgrade) pushPendingToBackStmt.run(asRetryCycle ? 1 : 0, id);
     })();
     recordAlbumTrackState(job);
     this._announcePendingWork();

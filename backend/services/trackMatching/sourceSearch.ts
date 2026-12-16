@@ -9,7 +9,11 @@
 // `hasUsableSearchCandidates` is the cheap early-exit used while queries are
 // still running. `buildSourceCandidates` evaluates the complete search pool.
 
-import { buildTrackRequest, type SearchTrackRequest } from "./trackIdentity.ts";
+import {
+  buildTrackRequest,
+  withRomanizedArtistAlias,
+  type SearchTrackRequest,
+} from "./trackIdentity.ts";
 import {
   prefilterCandidates,
   evaluateTrackCandidates,
@@ -38,9 +42,10 @@ export async function buildSourceCandidates<Raw extends RawSearchResult = RawSea
   const trackRequest = request || buildTrackRequest(context);
   const rawResults = results ?? candidates ?? [];
   if (source === "soulseek") {
-    const built = buildSoulseekCandidates(rawResults, trackRequest, options);
+    const listing = withRomanizedArtistAlias(trackRequest);
+    const built = buildSoulseekCandidates(rawResults, listing, options);
     return evaluateTrackCandidates({
-      request: trackRequest,
+      request: listing,
       source,
       candidates: built.candidates,
       providerEvidence: built.providerEvidence,
