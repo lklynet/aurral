@@ -72,6 +72,59 @@ const JOURNEYS: { source: Source; recordedAs: string }[] = [
   { source: "eden-fixture", recordedAs: "plugin:eden-fixture" },
 ];
 
+test("preparing a track searches YouTube once without starting a download", async () => {
+  await leaveOn((source) => source === "ytdlp");
+  const release = worldRelease(JOURNEYS.length + 2);
+  const [track] = v.parse(
+    v.array(v.object({ mbid: v.string(), title: v.string() })),
+    await api.get(`/artists/release-group/${release.id}/tracks`),
+  );
+  assert.ok(track);
+  const request = {
+    artistName: release.artist,
+    artistMbid: release.artistId,
+    albumName: release.album,
+    albumMbid: release.id,
+    trackName: track.title,
+    trackMbid: track.mbid,
+  };
+  await api.post("/library/downloads/track/prepare", request);
+  const searches = async () => {
+    const sent = v.parse(
+      v.array(v.object({ host: v.string(), body: v.string() })),
+      await getJson(`${local(ports.outside)}/requests`),
+    );
+    return sent.filter(
+      ({ host, body }) =>
+        host === "www.youtube.com" &&
+        body.includes("WEB_REMIX") &&
+        body.includes(JSON.stringify(`${release.artist} ${track.title}`)),
+    );
+  };
+  await until(
+    "YouTube Music to receive the preparation",
+    async () => (await searches()).length > 0,
+  );
+  assert.deepEqual(aurralRows("SELECT id FROM download_jobs WHERE track_mbid = ?", track.mbid), []);
+  await api.post("/library/downloads/track", request);
+  const job = await finishedPlaylistJob(track);
+  assert.equal(job.status, "done");
+  assert.equal(job.download_source, "ytdlp");
+  assert.equal((await searches()).length, 1);
+  const streamPath = await until("the saved track to be playable", async () => {
+    const { owned } = v.parse(
+      v.object({ owned: v.nullable(v.object({ streamPath: v.string() })) }),
+      await api.get(`/library/downloads/track?${new URLSearchParams(request)}`),
+    );
+    return owned?.streamPath;
+  });
+  const stream = await fetch(`${api.base}/api${streamPath}`, {
+    headers: { authorization: `Bearer ${api.token}`, range: "bytes=0-3" },
+  });
+  assert.equal(stream.status, 206);
+  assert.equal(await stream.text(), "fLaC");
+});
+
 test("a failed standalone request can stop daily searches from Activity", async () => {
   await leaveOn((source) => source === "ytdlp");
   const { jobId } = v.parse(

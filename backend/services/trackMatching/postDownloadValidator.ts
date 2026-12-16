@@ -20,7 +20,9 @@
 
 import path from "node:path";
 import { stat } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import type { IAudioMetadata } from "music-metadata";
+import { mapWithConcurrency } from "../discovery/helpers.ts";
 import { parseFile } from "../musicMetadata.ts";
 import { normalizeAlbumKey } from "./titleText.ts";
 import { buildTrackRequest, recordingRequest, withRomanizedArtistAlias } from "./trackIdentity.ts";
@@ -62,6 +64,7 @@ type ValidationRequest = NonNullable<Parameters<typeof buildTrackRequest>[0]> & 
 
 type ValidationOptions = {
   parseFile?: typeof parseFile;
+  parsed?: IAudioMetadata;
   strict?: boolean;
   manualSelection?: boolean;
   albumImport?: boolean;
@@ -684,11 +687,64 @@ async function checkImplausibleDownloadedBitrate(
 async function audioIntegrityOf(
   filePath: string,
   parseFn: typeof parseFile,
+  durationMs: number | null,
+  allowSplit: boolean,
 ): Promise<AudioIntegrity> {
   if (parseFn !== parseFile) {
     return { status: "unchecked", reason: "the caller supplied the file's metadata" };
   }
-  return checkAudioIntegrity(filePath);
+  return checkAudioIntegrity(filePath, { durationMs, allowSplit });
+}
+
+async function loadParsedMetadata(
+  filePath: string,
+  parseFn: typeof parseFile,
+  preParsed: IAudioMetadata | undefined,
+) {
+  if (preParsed) return preParsed;
+  try {
+    return await parseFn(filePath, { duration: true });
+  } catch {
+    return null;
+  }
+}
+
+function evaluateAutomaticIdentity(params: {
+  manualSelection: boolean;
+  parsed: IAudioMetadata;
+  actual: ReturnType<typeof buildActualFileCandidate>;
+  trackRequest: ReturnType<typeof normalizeValidationRequest>;
+  source: string | undefined;
+  options: ValidationOptions;
+  strict: boolean;
+}) {
+  if (params.manualSelection) return null;
+  return evaluateDownloadedRecordingIdentity({
+    ...params,
+    isrcRecordingMbid: params.options.isrcRecordingMbid ?? null,
+  });
+}
+
+async function checkDownloadedAudioCorruption(
+  filePath: string,
+  parseFn: typeof parseFile,
+  durationMs: number | null,
+  options: ValidationOptions,
+  identity: ReturnType<typeof evaluateDownloadedRecordingIdentity> | null,
+) {
+  // Damage inside the audio frames survives header and tag checks, so any file
+  // that would be imported, manually kept, or held for review must decode
+  // cleanly first. Files already rejected as the wrong track skip decoding.
+  if (identity?.decision === POST_DOWNLOAD_DECISIONS.CONFLICTED) return null;
+  const integrity = await audioIntegrityOf(
+    filePath,
+    parseFn,
+    durationMs,
+    options.albumImport !== true,
+  );
+  return integrity.status === "corrupt"
+    ? `downloaded file does not decode cleanly: ${integrity.reason}`
+    : null;
 }
 
 export async function validateDownloadedTrackFile({
@@ -709,11 +765,8 @@ export async function validateDownloadedTrackFile({
   const trackRequest = normalizeValidationRequest(request, context);
   const strict = options.strict === true;
   const parseFn = options.parseFile || parseFile;
-
-  let parsed = null;
-  try {
-    parsed = await parseFn(filePath, { duration: true });
-  } catch {
+  const parsed = await loadParsedMetadata(filePath, parseFn, options.parsed);
+  if (!parsed) {
     return {
       decision: POST_DOWNLOAD_DECISIONS.FAILED,
       valid: false,
@@ -765,17 +818,31 @@ export async function validateDownloadedTrackFile({
     };
   }
 
-  // Damage inside the audio frames survives every check above: the headers and
-  // tags of a corrupt Soulseek copy are the ones its uploader had. It is a
-  // technical failure like the quality floor, so it fails before a manual
-  // selection can keep it.
-  const integrity = await audioIntegrityOf(filePath, parseFn);
-  if (integrity.status === "corrupt") {
+  // The caller resolves a folder's ISRCs once and passes each file's recording
+  // here. A file without a resolved ISRC validates exactly as before.
+  const identity = evaluateAutomaticIdentity({
+    manualSelection,
+    parsed,
+    actual,
+    trackRequest,
+    source,
+    options,
+    strict,
+  });
+
+  const corruptionReason = await checkDownloadedAudioCorruption(
+    filePath,
+    parseFn,
+    actualDurationMs,
+    options,
+    identity,
+  );
+  if (corruptionReason) {
     return {
       decision: POST_DOWNLOAD_DECISIONS.FAILED,
       valid: false,
       blocked: false,
-      reason: `downloaded file does not decode cleanly: ${integrity.reason}`,
+      reason: corruptionReason,
       filePath,
       quality: quality.quality,
       actual: { tags: actual, durationMs: actualDurationMs },
@@ -784,10 +851,7 @@ export async function validateDownloadedTrackFile({
     };
   }
 
-  // A manual search is an explicit identity decision by the user. Keep the
-  // technical audio checks above, but do not let automatic title, artist,
-  // album, duration, variant, or matcher policy overrule that choice.
-  if (manualSelection) {
+  if (!identity) {
     return {
       decision: POST_DOWNLOAD_DECISIONS.VERIFIED,
       valid: true,
@@ -804,17 +868,7 @@ export async function validateDownloadedTrackFile({
     };
   }
 
-  // The caller resolves a folder's ISRCs once and passes each file's recording
-  // here. A file without a resolved ISRC validates exactly as before.
-  const { decision, reason, contradictions, verification } = evaluateDownloadedRecordingIdentity({
-    parsed,
-    actual,
-    trackRequest,
-    source,
-    options,
-    strict,
-    isrcRecordingMbid: options.isrcRecordingMbid ?? null,
-  });
+  const { decision, reason, contradictions, verification } = identity;
   logger.debug("matcher", "post-download validation", {
     source,
     stage: "post-download",
@@ -842,22 +896,24 @@ export async function validateDownloadedTrackFile({
   };
 }
 
+const POOL_PARSE_CONCURRENCY = 4;
+const poolValidationConcurrency = () => Math.min(4, Math.max(1, availableParallelism()));
+
 async function parseDownloadedCandidateFiles(
   filePaths: string[],
   parseFn: typeof parseFile,
 ): Promise<ParsedFile[]> {
-  const parsedFiles: ParsedFile[] = [];
-  for (const filePath of filePaths) {
+  const results = await mapWithConcurrency(filePaths, POOL_PARSE_CONCURRENCY, async (filePath) => {
     try {
-      parsedFiles.push({
+      return {
         filePath,
         parsed: await parseFn(filePath, { duration: true }),
-      });
+      };
     } catch {
-      // Unreadable files simply do not become assignment candidates.
+      return null;
     }
-  }
-  return parsedFiles;
+  });
+  return results.filter((entry): entry is ParsedFile => entry !== null);
 }
 
 async function resolveReleaseCandidatePool(
@@ -921,7 +977,10 @@ async function selectManualReleaseFile(params: {
       candidate,
       filePath: selected.entry.filePath,
       source,
-      options: optionsForFile(selected.entry.filePath, options),
+      options: {
+        ...optionsForFile(selected.entry.filePath, options),
+        parsed: selected.entry.parsed,
+      },
     });
     if (validation.valid) {
       return {
@@ -975,16 +1034,23 @@ async function selectBestVerifiedFromPool(params: {
   optionsForFile: (filePath: string, base?: ValidationOptions) => ValidationOptions;
 }) {
   const { pool, trackRequest, candidate, source, isrcByPath, optionsForFile } = params;
+  const validations = await mapWithConcurrency(
+    pool,
+    poolValidationConcurrency(),
+    async ({ filePath, parsed }) => ({
+      filePath,
+      validation: await validateDownloadedTrackFile({
+        request: trackRequest,
+        candidate,
+        filePath,
+        source,
+        options: { ...optionsForFile(filePath), parsed },
+      }),
+    }),
+  );
   let best: { filePath: string; validation: ValidationOutcome; rank: number } | null = null;
   let strongestRejected: ValidationOutcome | null = null;
-  for (const { filePath } of pool) {
-    const validation = await validateDownloadedTrackFile({
-      request: trackRequest,
-      candidate,
-      filePath,
-      source,
-      options: optionsForFile(filePath),
-    });
+  for (const { filePath, validation } of validations) {
     // Conflicted files are never import candidates: only verified files and
     // genuinely ambiguous ones (review-worthy) come back from here.
     if (

@@ -975,7 +975,7 @@ function generateTaggedAudio(
       "-metadata",
       `artist=${artist}`,
       "-b:a",
-      "128k",
+      "192k",
       filePath,
     ],
     { stdio: "ignore" },
@@ -998,30 +998,88 @@ test("real tagged audio: correct recording verifies end to end", { skip: !hasFfm
   assert.deepEqual(outcome.parsedTags?.artists, ["Daft Punk"]);
 });
 
+for (const [source, ext] of [
+  ["soulseek", "flac"],
+  ["ytdlp", "m4a"],
+] as const) {
+  test(
+    `a ${source} download whose frame data is damaged fails before its tags are trusted`,
+    { skip: !hasFfmpeg },
+    async () => {
+      const filePath = generateTaggedAudio(`damaged.${ext}`, {
+        title: "Get Lucky",
+        artist: "Daft Punk",
+        signal: "anoisesrc=d=4:c=pink:r=44100:seed=234",
+      });
+      const bytes = readFileSync(filePath);
+      const start = Math.floor(bytes.length / 2);
+      for (let index = start; index < start + 1024 && index < bytes.length; index += 1) {
+        bytes[index] = (bytes[index] ?? 0) ^ 0xff;
+      }
+      writeFileSync(filePath, bytes);
+
+      const outcome = await validateDownloadedTrackFile({
+        request: { ...GET_LUCKY, durationMs: 4000 },
+        filePath,
+        source,
+      });
+
+      assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.FAILED);
+      assert.match(String(outcome.reason), /does not decode cleanly/);
+    },
+  );
+}
+
 test(
-  "a download whose frame data is damaged fails before its tags are trusted",
+  "wrong-identity files reject before audio decoding while manual and reviewable files still decode",
   { skip: !hasFfmpeg },
   async () => {
-    const filePath = generateTaggedAudio("damaged.flac", {
+    const damageMiddle = (filePath: string) => {
+      const bytes = readFileSync(filePath);
+      const start = Math.floor(bytes.length / 2);
+      for (let index = start; index < start + 1024 && index < bytes.length; index += 1) {
+        bytes[index] = (bytes[index] ?? 0) ^ 0xff;
+      }
+      writeFileSync(filePath, bytes);
+    };
+
+    const wrongTrack = generateTaggedAudio("damaged-wrong-track.m4a", {
+      title: "Completely Different Song",
+      artist: "Another Artist",
+      signal: "anoisesrc=d=4:c=pink:r=44100:seed=234",
+    });
+    damageMiddle(wrongTrack);
+
+    const conflicted = await validateDownloadedTrackFile({
+      request: { ...GET_LUCKY, durationMs: 4000 },
+      filePath: wrongTrack,
+      source: "ytdlp",
+    });
+    assert.equal(conflicted.decision, POST_DOWNLOAD_DECISIONS.CONFLICTED);
+
+    const manual = await validateDownloadedTrackFile({
+      request: { ...GET_LUCKY, durationMs: 4000 },
+      filePath: wrongTrack,
+      source: "ytdlp",
+      options: { manualSelection: true },
+    });
+    assert.equal(manual.decision, POST_DOWNLOAD_DECISIONS.FAILED);
+    assert.match(String(manual.reason), /does not decode cleanly/);
+
+    const ambiguousTrack = generateTaggedAudio("damaged-ambiguous.m4a", {
       title: "Get Lucky",
       artist: "Daft Punk",
-      signal: "anoisesrc=d=4:c=pink:r=44100",
+      signal: "anoisesrc=d=4:c=pink:r=44100:seed=234",
     });
-    const bytes = readFileSync(filePath);
-    const start = Math.floor(bytes.length / 2);
-    for (let index = start; index < start + 1024 && index < bytes.length; index += 1) {
-      bytes[index] = (bytes[index] ?? 0) ^ 0xff;
-    }
-    writeFileSync(filePath, bytes);
+    damageMiddle(ambiguousTrack);
 
-    const outcome = await validateDownloadedTrackFile({
-      request: { ...GET_LUCKY, durationMs: 4000 },
-      filePath,
+    const ambiguous = await validateDownloadedTrackFile({
+      request: { ...GET_LUCKY, durationMs: 20_000 },
+      filePath: ambiguousTrack,
       source: "soulseek",
     });
-
-    assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.FAILED);
-    assert.match(String(outcome.reason), /does not decode cleanly/);
+    assert.equal(ambiguous.decision, POST_DOWNLOAD_DECISIONS.FAILED);
+    assert.match(String(ambiguous.reason), /does not decode cleanly/);
   },
 );
 

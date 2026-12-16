@@ -13,6 +13,11 @@ import { approveBlockedJob, denyBlockedJob } from "./blockedJobReview.ts";
 import { downloadTracker } from "./downloadTracker.ts";
 import { followChangedLibraryFiles } from "./fileReuse.ts";
 import { DownloadWorker, downloadWorker, startWorkerIfPending } from "./downloadWorker.ts";
+import {
+  prepareFastYtdlpTrackHere,
+  warmUpFastYtdlpHere,
+  type FastYtdlpPrepareTrack,
+} from "../ytdlpPrepare.ts";
 
 type Worker = DownloadWorker;
 
@@ -62,6 +67,8 @@ export const downloadOwnerCommands = {
     ...args: Parameters<typeof downloadTracker.enqueueManualReplacementSelection>
   ) => downloadTracker.enqueueManualReplacementSelection(...args),
   followChangedLibraryFiles,
+  warmUpYtdlp: () => warmUpFastYtdlpHere(),
+  prepareFastYtdlpTrack: (track: FastYtdlpPrepareTrack) => prepareFastYtdlpTrackHere(track),
   approveBlockedJob,
   denyBlockedJob,
   cancelTrackDownload,

@@ -20,6 +20,7 @@ import { deferForInactiveOwner } from "../downloadJobs/playlistOwnerStatus.ts";
 import { AURRAL_FLOWS_DIR, resolveDownloadRoot } from "../downloadPaths.ts";
 import { readOnlyFolderPaths } from "../libraryFolders.ts";
 import { isLibraryScanActive, scheduleLibraryScan } from "../libraryScanWorker.ts";
+import { writeAudioCover } from "../audioTags.ts";
 import {
   buildResolvedJobTrack as buildResolvedTrack,
   buildTrackFileName,
@@ -1044,6 +1045,16 @@ function filedAlbumFiles(job: DownloadJob) {
   return [...new Set(files.map((file) => file.path))];
 }
 
+function resolveTrackCover(
+  source: DownloadSource,
+  candidate: NonNullable<SourcePayload["candidates"]>[number] | null,
+) {
+  if (!source.tracks?.cover || !candidate || !v.is(trackResult, candidate.raw)) {
+    return Promise.resolve(null);
+  }
+  return source.tracks.cover(candidate.raw);
+}
+
 async function handleRejectedFinalizedFile({
   payload,
   source,
@@ -1071,6 +1082,14 @@ async function handleRejectedFinalizedFile({
     const heldPath = path.join(path.dirname(directory), `${job.id}-held${path.extname(filePath)}`);
     if (shared()) await fs.link(filePath, heldPath).catch(() => fs.copyFile(filePath, heldPath));
     else await fs.rename(filePath, heldPath);
+    const cover = await resolveTrackCover(source, candidate);
+    if (cover) {
+      await writeAudioCover(heldPath, cover.data, cover.format).catch((error: unknown) => {
+        logger.info(source.id, "Could not add the cover to a held file", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    }
     await discardSourceWork(payload, source);
     const heldPayload = {
       ...payload,
@@ -1123,9 +1142,10 @@ async function commitValidatedDownload({
     finalDir,
     buildTrackFileName(job, path.extname(filePath).toLowerCase() || ".flac"),
   );
+  const cover = inPlace ? null : await resolveTrackCover(source, candidate);
   const committed = await withPipelineCommitLock(payload, async () => {
     if (!inPlace) {
-      await writeAudioMetadata(filePath, resolvedTrack);
+      await writeAudioMetadata(filePath, resolvedTrack, { cover });
       recordTrackJobMoving(job);
     }
     const committedFinalPath = inPlace
