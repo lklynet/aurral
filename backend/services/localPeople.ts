@@ -2,7 +2,7 @@ import type { ProfileRange } from "../../lib/profileTelemetry.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
 import { getPersonPlaylists } from "./discovery/browsePlaylists.ts";
 import { sharesListening, visiblePeople } from "./discovery/mixes.ts";
-import { topPlaysWithArt, withArt } from "./friendArt.ts";
+import { withArt } from "./friendArt.ts";
 import { allLocalNowPlaying, localNowPlaying } from "./localNowPlaying.ts";
 import { getSong, songIdsForQueueEntries } from "./subsonicLibraryService.ts";
 import { profileTopPlaysOf } from "./wrapped/topPlays.ts";
@@ -41,7 +41,7 @@ export async function personProfile(
     return {
       id: user.id,
       username: user.username,
-      topPlays: topPlaysWithArt(await profileTopPlaysOf(user.id, now, range)),
+      topPlays: await profileTopPlaysOf(user.id, now, range),
       playlists: [],
     };
   }
@@ -50,7 +50,7 @@ export async function personProfile(
   return {
     id: person.id,
     username: person.username,
-    topPlays: topPlaysWithArt(await profileTopPlaysOf(person.id, now, range)),
+    topPlays: await profileTopPlaysOf(person.id, now, range),
     playlists: await getPersonPlaylists(user, person, now),
   };
 }

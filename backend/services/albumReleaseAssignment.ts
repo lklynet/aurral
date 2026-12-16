@@ -15,6 +15,7 @@ type AlbumJob = ManifestJob & { upgradeForJobId?: string | null };
 async function parseReadableAlbumFiles(
   filePaths: string[] | null | undefined,
   manifestTitle: string,
+  source: string,
   parseAudio: typeof parseFile,
 ) {
   const readable: { filePath: string; evidence: ReturnType<typeof downloadedFileEvidence> }[] = [];
@@ -29,7 +30,7 @@ async function parseReadableAlbumFiles(
       const parsed = await parseAudio(resolved, { duration: true });
       readable.push({
         filePath: resolved,
-        evidence: downloadedFileEvidence(resolved, parsed, { album: manifestTitle }),
+        evidence: downloadedFileEvidence(resolved, parsed, { album: manifestTitle, source }),
       });
     } catch {
       // An unreadable file cannot be imported.
@@ -141,7 +142,7 @@ export async function assignDownloadedAlbumFiles({
   verified?: boolean;
   parseAudio?: typeof parseFile;
 }) {
-  const readable = await parseReadableAlbumFiles(filePaths, manifest.title, parseAudio);
+  const readable = await parseReadableAlbumFiles(filePaths, manifest.title, source, parseAudio);
   const unreadableCount = (filePaths || []).length - readable.length;
   const failedRelease = (reason: string) => ({
     accepted: [],

@@ -243,3 +243,17 @@ export const playEventQueue = defineQueue<v.InferOutput<typeof playEventDelivery
   start: (): Promise<unknown> =>
     import("../playEventOutboxWorker.ts").then((m) => m.startPlayEventOutboxWorker()),
 });
+
+export const audioAnalysisQueue = defineQueue<{ waitingForResources?: boolean }>({
+  name: "audio-analysis",
+  label: "Audio analysis",
+  description: "Analyzes tempo and sound for Library mixes, song radio and Autoplay.",
+  group: WORKER_GROUP,
+  leaseMs: HOUR,
+  maxAttempts: 3,
+  retryDelayMs: MINUTE,
+  timeoutMs: 20 * MINUTE,
+  skipInTest: true,
+  start: (): Promise<unknown> =>
+    import("../audioProfiles/worker.ts").then((m) => m.startAudioAnalysisWorker()),
+});

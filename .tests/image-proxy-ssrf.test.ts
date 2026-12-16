@@ -88,8 +88,14 @@ test("image proxy validates every hop and bounds untrusted image data", async ()
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
       "base64",
     );
-    global.fetch = async () => new Response(png, { headers: { "content-type": "image/png" } });
+    const agents: (string | null)[] = [];
+    global.fetch = async (_, init) => {
+      agents.push(new Headers(init?.headers).get("user-agent"));
+      if (agents.length === 1) return Response.redirect("https://cdn-images.dzcdn.net/cover.jpg");
+      return new Response(png, { headers: { "content-type": "image/png" } });
+    };
     const cached = await warmImageProxy("https://images.example/valid.png");
+    assert.deepEqual(agents, ["Aurral Local Image Cache", null]);
     assert.equal(cached.meta.contentType, "image/webp");
     assert.match(cached.localUrl, /^\/api\/image-proxy\/[a-f0-9]{64}\.webp$/);
 

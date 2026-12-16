@@ -1,3 +1,6 @@
+import PlayerShuffleButton from "./PlayerShuffleButton.tsx";
+import { RepeatIcon, repeatLabels } from "./RepeatIcon.tsx";
+import type { RepeatMode } from "../utils/audioQueue.ts";
 import { favoriteActionLabel } from "./FavoriteButton";
 import {
   useCallback,
@@ -33,10 +36,7 @@ import {
   Play,
   Plus,
   Radio,
-  Repeat,
-  Repeat1,
   Share,
-  Shuffle,
   SkipBack,
   SkipForward,
   Stop,
@@ -205,12 +205,6 @@ function PlayerVolumeControl() {
     </>
   );
 }
-
-const REPEAT_LABELS = {
-  one: "Repeat one track",
-  all: "Repeat all tracks",
-  off: "Enable repeat",
-} as const;
 
 type QueueTrack = NonNullable<ReturnType<typeof useAudioQueue>["currentTrack"]>;
 type PlayerFavoriteState = ReturnType<typeof usePlayerFavorite>;
@@ -675,9 +669,7 @@ function NowPlayingSheetControls({
   isPlaying,
   isStarting,
   isLoading,
-  isShuffleEnabled,
   repeatMode,
-  onToggleShuffle,
   onPlayPrevious,
   onTogglePlayPause,
   onPlayNext,
@@ -686,9 +678,7 @@ function NowPlayingSheetControls({
   isPlaying: boolean;
   isStarting: boolean;
   isLoading: boolean;
-  isShuffleEnabled: boolean;
-  repeatMode: "off" | "one" | "all";
-  onToggleShuffle: () => void;
+  repeatMode: RepeatMode;
   onPlayPrevious: () => void;
   onTogglePlayPause: () => void;
   onPlayNext: () => void;
@@ -698,15 +688,7 @@ function NowPlayingSheetControls({
   const PlayPauseIcon = playing ? Pause : Play;
   return (
     <div className="now-playing__controls">
-      <button
-        type="button"
-        className={`now-playing__control now-playing__control--toggle${isShuffleEnabled ? " is-active" : ""}`}
-        onClick={onToggleShuffle}
-        aria-pressed={isShuffleEnabled}
-        aria-label={isShuffleEnabled ? "Disable shuffle" : "Enable shuffle"}
-      >
-        <Shuffle aria-hidden="true" />
-      </button>
+      <PlayerShuffleButton />
       <button
         type="button"
         className="now-playing__control"
@@ -737,9 +719,9 @@ function NowPlayingSheetControls({
         className={`now-playing__control now-playing__control--toggle${repeatMode !== "off" ? " is-active" : ""}`}
         onClick={onToggleRepeat}
         aria-pressed={repeatMode !== "off"}
-        aria-label={REPEAT_LABELS[repeatMode]}
+        aria-label={repeatLabels[repeatMode]}
       >
-        {repeatMode === "one" ? <Repeat1 aria-hidden="true" /> : <Repeat aria-hidden="true" />}
+        <RepeatIcon mode={repeatMode} />
       </button>
     </div>
   );
@@ -885,7 +867,6 @@ function NowPlayingSheet({
   isPlaying,
   isStarting,
   isLoading,
-  isShuffleEnabled,
   repeatMode,
   canStartRadio,
   playerMenuItems,
@@ -900,7 +881,6 @@ function NowPlayingSheet({
   onToggleSheetView,
   onManageFriends,
   onJoinedLounge,
-  onToggleShuffle,
   onPlayPrevious,
   onTogglePlayPause,
   onPlayNext,
@@ -926,8 +906,7 @@ function NowPlayingSheet({
   isPlaying: boolean;
   isStarting: boolean;
   isLoading: boolean;
-  isShuffleEnabled: boolean;
-  repeatMode: "off" | "one" | "all";
+  repeatMode: RepeatMode;
   canStartRadio: boolean;
   playerMenuItems: LibraryMenuItem[];
   artworkNode: ReactNode;
@@ -941,7 +920,6 @@ function NowPlayingSheet({
   onToggleSheetView: (next: "lyrics" | "friends") => void;
   onManageFriends: () => void;
   onJoinedLounge: () => void;
-  onToggleShuffle: () => void;
   onPlayPrevious: () => void;
   onTogglePlayPause: () => void;
   onPlayNext: () => void;
@@ -1024,9 +1002,7 @@ function NowPlayingSheet({
         isPlaying={isPlaying}
         isStarting={isStarting}
         isLoading={isLoading}
-        isShuffleEnabled={isShuffleEnabled}
         repeatMode={repeatMode}
-        onToggleShuffle={onToggleShuffle}
         onPlayPrevious={onPlayPrevious}
         onTogglePlayPause={onTogglePlayPause}
         onPlayNext={onPlayNext}
@@ -1225,21 +1201,17 @@ function DesktopTransport({ compact = false }: { compact?: boolean }) {
 
 function DesktopPlayerControls({
   isPreview,
-  isShuffleEnabled,
   repeatMode,
   favorite,
   downloadAction,
   onStop,
-  onToggleShuffle,
   onToggleRepeat,
 }: {
   isPreview: boolean;
-  isShuffleEnabled: boolean;
-  repeatMode: "off" | "one" | "all";
+  repeatMode: RepeatMode;
   favorite: PlayerFavoriteState;
   downloadAction: DownloadAction | null;
   onStop: () => void;
-  onToggleShuffle: () => void;
   onToggleRepeat: () => void;
 }) {
   const { preview } = useAudioQueue();
@@ -1253,26 +1225,15 @@ function DesktopPlayerControls({
       >
         <Stop className="artist-icon-sm" />
       </TooltipButton>
-      <TooltipButton
-        tooltipPlacement="top"
-        label={isShuffleEnabled ? "Disable shuffle" : "Enable shuffle"}
-        onClick={onToggleShuffle}
-        className={`btn btn-secondary btn-sm btn-icon global-player__control global-player__shuffle${isShuffleEnabled ? " is-active" : ""}`}
-      >
-        <Shuffle className="artist-icon-sm" />
-      </TooltipButton>
+      <PlayerShuffleButton desktop />
       <DesktopTransport />
       <TooltipButton
         tooltipPlacement="top"
-        label={REPEAT_LABELS[repeatMode]}
+        label={repeatLabels[repeatMode]}
         onClick={onToggleRepeat}
         className={`btn btn-secondary btn-sm btn-icon global-player__control global-player__repeat${repeatMode !== "off" ? " is-active" : ""}`}
       >
-        {repeatMode === "one" ? (
-          <Repeat1 className="artist-icon-sm" />
-        ) : (
-          <Repeat className="artist-icon-sm" />
-        )}
+        <RepeatIcon mode={repeatMode} className="artist-icon-sm" />
       </TooltipButton>
       <span className="global-player__save-slot">
         <DesktopPlayerSaveOrFavorite
@@ -1292,14 +1253,12 @@ function DesktopPlayerBar({
   artistPath,
   albumLink,
   playbackError,
-  isShuffleEnabled,
   repeatMode,
   favorite,
   downloadAction,
   playerMenuItems,
   artworkNode,
   onStop,
-  onToggleShuffle,
   onToggleRepeat,
   onOpenStage,
 }: {
@@ -1309,14 +1268,12 @@ function DesktopPlayerBar({
   artistPath: string;
   albumLink: string;
   playbackError: string | null;
-  isShuffleEnabled: boolean;
-  repeatMode: "off" | "one" | "all";
+  repeatMode: RepeatMode;
   favorite: PlayerFavoriteState;
   downloadAction: DownloadAction | null;
   playerMenuItems: LibraryMenuItem[];
   artworkNode: ReactNode;
   onStop: () => void;
-  onToggleShuffle: () => void;
   onToggleRepeat: () => void;
   onOpenStage: () => void;
 }) {
@@ -1335,12 +1292,10 @@ function DesktopPlayerBar({
       <div className="global-player__main">
         <DesktopPlayerControls
           isPreview={Boolean(currentTrack.isPreview)}
-          isShuffleEnabled={isShuffleEnabled}
           repeatMode={repeatMode}
           favorite={favorite}
           downloadAction={downloadAction}
           onStop={onStop}
-          onToggleShuffle={onToggleShuffle}
           onToggleRepeat={onToggleRepeat}
         />
 
@@ -1757,7 +1712,6 @@ function GlobalPlayerBar({
           artistPath={meta.artistPath}
           albumLink={meta.albumLink}
           playbackError={playbackError}
-          isShuffleEnabled={audio.isShuffleEnabled}
           repeatMode={audio.repeatMode}
           favorite={favorite}
           downloadAction={downloadAction}
@@ -1780,7 +1734,6 @@ function GlobalPlayerBar({
             </TooltipButton>
           }
           onStop={stop}
-          onToggleShuffle={audio.toggleShuffle}
           onToggleRepeat={audio.toggleRepeat}
           onOpenStage={openStage}
         />
@@ -1826,7 +1779,6 @@ function GlobalPlayerBar({
           isPlaying={isPlaying}
           isStarting={isStarting}
           isLoading={isLoading}
-          isShuffleEnabled={audio.isShuffleEnabled}
           repeatMode={audio.repeatMode}
           canStartRadio={!currentTrack.isPreview}
           playerMenuItems={playerMenuItems}
@@ -1851,7 +1803,6 @@ function GlobalPlayerBar({
           }
           onManageFriends={() => sheet.setSheetFriendsDialog(true)}
           onJoinedLounge={openLoungeQueue}
-          onToggleShuffle={audio.toggleShuffle}
           onPlayPrevious={audio.playPrevious}
           onTogglePlayPause={audio.togglePlayPause}
           onPlayNext={audio.playNext}

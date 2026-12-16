@@ -27,10 +27,9 @@ curl -H "X-Api-Key: YOUR_API_KEY" -o aurral-logs.txt \
 ## Discover is empty
 
 - Try playing a few artists you like or adding them to Favorites. Discover uses the shared Library or charts only until it has artists of your own to go on.
-- Add your listening history in **Settings > Listening**.
-- Aurral finds similar artists only for seed artists that Deezer or ListenBrainz knows.
-- If the status next to the **Discover** title shows a refresh step, wait a minute. A user's first set can take a minute or two while Aurral matches new artists to MusicBrainz.
-- Start a refresh in **Settings > System > Cache**. It refreshes trending artists and then rebuilds every user's recommendations. Discover and **Settings > System > Cache** keep showing the refresh until your own recommendations are rebuilt, and they show **Refresh failed** if it stops.
+- Add your listening history in **Settings > Listening > Bring your own history**.
+- Give **Discover > For you** a minute or two to find your first recommendations. If a later refresh fails, Aurral keeps showing your last picks.
+- Admins can check **Discovery refresh** in **Settings > System > Cache**. Select **Refresh discovery** to update trending artists and rebuild recommendations for everyone on the server.
 
 ## Playlists do not download
 
@@ -53,9 +52,15 @@ If a download client still shows work after the removal, check that client's que
 
 ## Albums are missing from the Library
 
-The Library lists albums that have a file you can play, plus albums that Aurral is downloading. Follow a download on the album page and in **Activity**. Albums of an artist's discography that you don't have are on the artist's Discover page.
+The Library lists albums with playable files and albums Aurral is downloading. Check the album page and [Activity](/using/activity/) for progress. To browse the full catalog, open the artist and switch from **In Library** to **Albums**.
 
-An album whose files all went missing from disk leaves the list. If that happened to many albums at once, check the folders in **Settings > System > Storage**, then select **Refresh** in Library.
+An album whose files all went missing from disk leaves the list. If that happened to many albums at once, check the folders in **Settings > System > Storage**, then choose **Quick scan** in the three-dot menu beside the Library title.
+
+## A playlist lost tracks after a Library move
+
+Check **Settings > Library > Library folder > Path**. Changing `LIBRARY_FOLDER` after setup doesn't change your saved path. Run **Settings > System > Storage > Run checks** and make sure Aurral can see the destination.
+
+If a track is still missing, find it under **Activity > Manage downloads > Missing tracks**. Select **Choose a download > Library** to link a file you already have.
 
 ## Browse folders does not show my media folder
 
@@ -113,7 +118,7 @@ This section applies only when `AUTH_PROXY_ENABLED` or `AUTH_PROXY_HEADER` is se
 
 ## Listening history from a media server is missing
 
-- Open **Settings > Listening** and select the server. The page shows the last sync and any error.
+- Open **Settings > Listening > Bring your own history** and select the server. The page shows the last sync and any error.
 - For Jellyfin, install the Playback Reporting plugin. It records plays only from the day it is installed.
 - Select **Sync now** to import new plays at once. Aurral also checks every hour.
 
@@ -176,7 +181,7 @@ docker stats --no-stream <container>
 
 ## Aurral 3 says it can't open the database
 
-Aurral 3 opens a database only after Aurral 2 has finished upgrading it. Aurral 3 stops before it changes anything.
+These steps apply only to an unfinished upgrade from Aurral 2. Aurral 3 stops before changing a database that still needs Aurral 2 to finish upgrading it.
 
 1. Change the image to `ghcr.io/lklynet/aurral:2` and start it with the same `./config`.
 2. Wait a few minutes after it starts.
@@ -184,10 +189,10 @@ Aurral 3 opens a database only after Aurral 2 has finished upgrading it. Aurral 
 
 ## Roll back to Aurral 2
 
-On its first start, Aurral 3 saves the database as `aurral.pre-job-queue.db` in `./config`. To go back to Aurral 2:
+Only use this procedure for an upgrade from Aurral 2. First check that the original `aurral.pre-job-queue.db` snapshot exists in your config folder. If it is missing, stop here and locate your pre-upgrade backup.
 
 1. Stop Aurral.
-2. Delete `aurral.db`, `aurral.db-wal`, and `aurral.db-shm`, then rename `aurral.pre-job-queue.db` to `aurral.db`.
+2. Save a separate copy of the entire config folder. Move `aurral.db` and any `aurral.db-wal` and `aurral.db-shm` files out of the original folder. Copy `aurral.pre-job-queue.db` to `aurral.db` there.
 3. Start a `2` image.
 
 Changes made in Aurral 3 are lost.

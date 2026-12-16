@@ -1,7 +1,7 @@
 import * as v from "valibot";
 import { playlistTrack, requireFixture } from "./fixtures.ts";
 import { signedInAs } from "../helpers/honoApp.ts";
-import { testUser } from "../helpers/userFixtures.ts";
+import { seedPlaylistOwner, testUser } from "../helpers/userFixtures.ts";
 import { test, beforeEach, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import fs from "fs/promises";
@@ -232,6 +232,7 @@ async function writeReusableTrack(
 
 beforeEach(async () => {
   await resetDatabase(db);
+  seedPlaylistOwner(db, 7);
   dbOps.updateSettings({
     integrations: {},
     onboardingComplete: true,
@@ -678,6 +679,7 @@ test("mixed reuse seeding keeps import job order", async () => {
 
     const playlist = flowPlaylistConfig.createStaticPlaylist({
       name: "Import Order",
+      ownerUserId: 7,
       tracks: [],
     });
     const imported = [reusableA, missingB, reusableC, missingD];
@@ -688,6 +690,9 @@ test("mixed reuse seeding keeps import job order", async () => {
     assert.equal(result.tracksQueued, 2);
 
     const jobs = playlistJobs(playlist.id);
+    const { getTrackJobRequesterId } =
+      await import("../../backend/services/aurralHistoryService.ts");
+    assert.equal(getTrackJobRequesterId(requireFixture(jobs[1]).id), 7);
     assert.deepEqual(
       jobs.map((job) => `${job.artistName}:${job.trackName}:${job.status}`),
       [

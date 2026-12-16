@@ -2,14 +2,17 @@ import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
 import { parseResponse, type InferResponseType } from "hono/client";
-import { AlertCircle, ListMusic, Users } from "../components/icons";
+import { AlertCircle, ListMusic, Play, Users } from "../components/icons";
 import { BrowsePlaylistCard } from "./DiscoverPlaylistSection";
 import { DiscoverRail } from "../components/DiscoverRail";
 import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
 import RelativeTime from "../components/RelativeTime";
 import RouteLink from "../components/RouteLink";
 import StatePanel from "../components/StatePanel";
-import { useCollectionTint } from "../hooks/useCollectionTint.ts";
+import ArtworkImage from "../components/ArtworkImage";
+import { useAudioQueue, useAudioQueueActions } from "../contexts/audioQueueContext";
+import { LibraryPlaylistCard } from "../components/PlaylistCard";
+import { getStaticPlaylistTrackCount } from "../utils/playlistStats";
 import { FriendButton } from "../components/FriendButton";
 import { FriendArt, friendArtSrc, useFriends, useHubLink } from "../components/PlayerFriends";
 import { TrackList, type TrackListRow } from "../components/TrackList";
@@ -42,7 +45,7 @@ import {
   ProfileOverlapStrip,
   ProfileRangeTabs,
   ProfileTelemetry,
-  usePoolStats,
+  ProfileTotals,
 } from "./ProfileTelemetry";
 
 const plays = (count: number) => `${count} ${count === 1 ? "play" : "plays"}`;
@@ -68,13 +71,49 @@ function resolveListeningTrackPath(track: {
   );
 }
 
+function SelfListening() {
+  const { currentTrack, isPlaying } = useAudioQueue();
+  if (!currentTrack?.title || !isPlaying || currentTrack.isPreview) return null;
+  return (
+    <ListeningTrack
+      track={{
+        title: currentTrack.title,
+        album: currentTrack.album,
+        artist: currentTrack.artist ?? "",
+      }}
+      art={
+        <span className="player-queue__art">
+          {currentTrack.artwork && <ArtworkImage src={currentTrack.artwork} alt="" />}
+        </span>
+      }
+    />
+  );
+}
+
 function FriendListening({ listener }: { listener: Listener | null | undefined }) {
   const track = listener?.nowPlaying ?? listener?.lastPlayed;
   if (!track) return null;
-  const playedAt = listener?.nowPlaying ? null : listener?.lastPlayed?.at;
+  return (
+    <ListeningTrack
+      track={track}
+      playedAt={listener?.nowPlaying ? undefined : listener?.lastPlayed?.at}
+      art={<FriendArt src={track.artworkUrl} />}
+    />
+  );
+}
+
+function ListeningTrack({
+  track,
+  playedAt,
+  art,
+}: {
+  track: Parameters<typeof resolveListeningTrackPath>[0];
+  playedAt?: number;
+  art: ReactNode;
+}) {
   return (
     <Link className="friend-page__row friend-page__now" to={resolveListeningTrackPath(track)}>
-      <FriendArt src={track.artworkUrl} />
+      {art}
       <span className="player-queue__copy">
         <span className="player-queue__name">
           {playedAt ? null : (
@@ -128,6 +167,45 @@ export function ProfileBlendButton({ playlist }: { playlist: BrowseShelfPlaylist
   );
 }
 
+function PlaylistRows({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="friend-page__section">
+      <div className="native-library-section-heading">
+        <h2>{title}</h2>
+      </div>
+      <div className="profile-playlists">{children}</div>
+    </section>
+  );
+}
+
+export function OwnProfilePlaylists() {
+  const { user } = useAuth();
+  const { library, artworkUrlFor } = useSyncedPlaylists();
+  const playbackFor = useCatalogPlayback();
+  const playlists = library?.staticPlaylists.filter(
+    (playlist) => playlist.ownerUserId === user?.id,
+  );
+  if (!playlists?.length) return null;
+  return (
+    <PlaylistRows title="Playlists">
+      {playlists.map((playlist) => {
+        const stats = library?.staticPlaylistStats[playlist.id];
+        return (
+          <LibraryPlaylistCard
+            row
+            key={playlist.id}
+            playlist={playlist}
+            stats={stats}
+            artworkUrl={artworkUrlFor(playlist.id)}
+            playbackFor={playbackFor}
+            detail={formatTrackTotal(getStaticPlaylistTrackCount(playlist, stats))}
+          />
+        );
+      })}
+    </PlaylistRows>
+  );
+}
+
 export function ProfilePlaylists({
   title,
   name,
@@ -141,9 +219,10 @@ export function ProfilePlaylists({
   const playbackFor = useCatalogPlayback();
   if (!playlists.length) return null;
   return (
-    <DiscoverRail title={title} className="friend-page__section">
+    <PlaylistRows title={title}>
       {playlists.map((playlist) => (
         <BrowsePlaylistCard
+          row
           key={`${playlist.provider}:${playlist.id}`}
           playlist={playlist}
           playbackFor={playbackFor}
@@ -155,7 +234,7 @@ export function ProfilePlaylists({
           }
         />
       ))}
-    </DiscoverRail>
+    </PlaylistRows>
   );
 }
 
@@ -180,8 +259,8 @@ function profileSong(track: TopPlays["tracks"][number], id: string) {
     artistName: track.artist,
     trackName: track.title,
     albumName: track.owned?.album,
-    albumMbid: track.albumMbid || track.owned?.albumMbid,
-    trackMbid: track.mbid || track.owned?.trackMbid,
+    albumMbid: track.owned?.albumMbid || track.albumMbid,
+    trackMbid: track.owned?.trackMbid || track.mbid,
   };
 }
 
@@ -200,13 +279,18 @@ function ProfileTracks({
   const queueTracks = tracks.map((track) => {
     const rowId = `friend-top:${JSON.stringify([id, track.artist, track.title])}`;
     if (track.owned) {
-      return normalizeStreamQueueTrack({ ...track.owned, id: rowId });
+      return normalizeStreamQueueTrack(track.owned);
     }
     return track.artist.trim() && track.title.trim()
       ? normalizePreviewTrack(
           {
             id: rowId,
             title: track.title,
+            artworkUrl:
+              track.artworkUrl ??
+              (track.albumMbid
+                ? `/api/artists/release-group/${track.albumMbid}/cover/image`
+                : null),
             preview_url: deezerPreviewSearchPath(track.artist, track.title),
             albumMbid: track.albumMbid,
             trackMbid: track.mbid,
@@ -215,9 +299,9 @@ function ProfileTracks({
         )
       : null;
   });
-  const { playback } = useTrackPlayback(source, () =>
-    fullQueueTracks(queueTracks.filter((track) => track !== null)),
-  );
+  const queue = fullQueueTracks(queueTracks.filter((track) => track !== null));
+  const { playQueue } = useAudioQueueActions();
+  const { playback } = useTrackPlayback(source, () => queue);
   const picks = tracks.map((track, index) => {
     const playable = queueTracks[index];
     const key = JSON.stringify([track.artist, track.title]);
@@ -229,14 +313,18 @@ function ProfileTracks({
     };
   });
   const rows = picks.map(({ key, track, song, queueTrack: playable }, index): TrackListRow => {
+    const albumId = song.libraryAlbumId || song.albumMbid;
     return {
       key,
       number: index + 1,
       title: track.title,
-      subtitle: track.artist + " · " + plays(track.plays),
+      subtitle: track.owned ? track.artist : track.artist + " · " + plays(track.plays),
+      time: plays(track.plays),
       titleLink: {
-        to: song.albumMbid
-          ? albumPath(song.albumMbid, { track: song.trackMbid })
+        to: albumId
+          ? albumPath(albumId, {
+              track: song.libraryTrackId || song.trackMbid,
+            })
           : searchPath(`${track.artist} ${track.title}`),
       },
       cover: { src: playable?.artwork, label: track.title },
@@ -250,6 +338,15 @@ function ProfileTracks({
     <section className="friend-page__section friend-page__section--tracks">
       <div className="native-library-section-heading">
         <h2>Top tracks</h2>
+        {queue.length > 0 && (
+          <button
+            type="button"
+            className="section-show-all profile-play-all"
+            onClick={() => playQueue(queue, { source })}
+          >
+            <Play aria-hidden="true" /> Play all
+          </button>
+        )}
       </div>
       <TrackList
         label="Top tracks"
@@ -258,6 +355,57 @@ function ProfileTracks({
         selectionMenu={selectSongs(picks, source)}
       />
     </section>
+  );
+}
+
+function ProfileAlbums({ albums }: { albums: TopPlays["albums"] }) {
+  const [byTempo, setByTempo] = useState(false);
+  const canSort = albums.length > 1 && albums.some((album) => album.bpm);
+  const ranked =
+    byTempo && canSort
+      ? [...albums].sort((a, b) => (a.bpm ?? Infinity) - (b.bpm ?? Infinity))
+      : albums;
+  return (
+    <ChartAlbumsRail
+      className="friend-page__section"
+      headerActions={
+        canSort && (
+          <div className="profile-sort" role="group" aria-label="Sort top albums">
+            <button
+              type="button"
+              className="section-show-all"
+              aria-pressed={!byTempo}
+              onClick={() => setByTempo(false)}
+            >
+              Plays
+            </button>
+            <button
+              type="button"
+              className="section-show-all"
+              aria-pressed={byTempo}
+              onClick={() => setByTempo(true)}
+            >
+              Tempo
+            </button>
+          </div>
+        )
+      }
+      albums={ranked.map((album) => ({
+        key: album.libraryKey || album.mbid || JSON.stringify([album.artist, album.title]),
+        mbid: album.mbid,
+        libraryKey: album.libraryKey,
+        name: album.title,
+        artistName: album.artist,
+        artworkUrl: album.artworkUrl && friendArtSrc(album.artworkUrl, 512),
+        detail: (
+          <>
+            <span className="profile-album-artist">{album.artist}</span>
+            {plays(album.plays)}
+            {album.bpm && ` · ${album.bpm} BPM`}
+          </>
+        ),
+      }))}
+    />
   );
 }
 
@@ -286,19 +434,7 @@ export function TopPlayLists({ id, name, top }: { id: string; name: string; top:
           ))}
         </DiscoverRail>
       )}
-      {top.albums.length > 0 && (
-        <ChartAlbumsRail
-          className="friend-page__section"
-          albums={top.albums.map((album) => ({
-            key: JSON.stringify([album.artist, album.title]),
-            mbid: album.mbid,
-            name: album.title,
-            artistName: album.artist,
-            artworkUrl: album.artworkUrl && friendArtSrc(album.artworkUrl, 512),
-            detail: album.artist + " · " + plays(album.plays),
-          }))}
-        />
-      )}
+      {top.albums.length > 0 && <ProfileAlbums albums={top.albums} />}
       {top.tracks.length > 0 && <ProfileTracks id={id} name={name} tracks={top.tracks} />}
     </>
   );
@@ -312,18 +448,38 @@ export function ProfileStatsSection({
   subjectLabel: string;
 }) {
   const stats = top?.stats;
-  const poolStats = usePoolStats(Boolean(stats?.plays));
+  const { hasFeature } = useAuth();
   if (!stats?.plays) return null;
   return (
     <ProfileTelemetry
       stats={stats}
-      pool={poolStats.data?.pool ?? null}
+      listening={hasFeature("profileListening") ? top?.listening : undefined}
       subjectLabel={subjectLabel}
     />
   );
 }
 
+function ProfileBanner({ listener, top }: { listener?: Listener | null; top?: TopPlays | null }) {
+  const track = listener?.nowPlaying ?? listener?.lastPlayed;
+  const art = top?.artists[0]?.artworkUrl ?? track?.artworkUrl;
+  const banner = art && friendArtSrc(art, 1024);
+  return banner ? (
+    <ArtworkImage
+      key={banner}
+      className="friend-page__banner"
+      src={banner}
+      loading="eager"
+      thumbnail={false}
+      alt=""
+      onError={(event) => {
+        event.currentTarget.hidden = true;
+      }}
+    />
+  ) : null;
+}
+
 export function ProfilePage({
+  self,
   title,
   action,
   headerRight,
@@ -333,6 +489,7 @@ export function ProfilePage({
   busy,
   children,
 }: {
+  self: boolean;
   title: string;
   action: ReactNode;
   headerRight?: ReactNode;
@@ -342,24 +499,19 @@ export function ProfilePage({
   busy: boolean;
   children: ReactNode;
 }) {
-  const track = listener?.nowPlaying ?? listener?.lastPlayed;
-  const art = top?.artists[0]?.artworkUrl ?? track?.artworkUrl;
-  const tint = useCollectionTint(art && friendArtSrc(art));
   return (
-    <div
-      className="library-page native-library-page collection-page"
-      style={tint ? { "--collection-tint": tint } : undefined}
-      aria-busy={busy}
-    >
+    <div className="library-page native-library-page friend-page" aria-busy={busy}>
       <header className="native-library-header friend-page__header">
-        <div className="friend-page__top-bar">
-          <div className="native-library-title-row friend-page__title">
-            <h1 className="page-title">{title}</h1>
-            {action}
-          </div>
-          {headerRight}
+        <ProfileBanner listener={listener} top={top} />
+        <div className="native-library-title-row friend-page__title">
+          <h1 className="page-title">{title}</h1>
+          {action}
         </div>
-        <FriendListening listener={listener} />
+        {self ? <SelfListening /> : <FriendListening listener={listener} />}
+        {headerRight}
+        {top?.stats?.plays ? (
+          <ProfileTotals stats={top.stats} medianBpm={top.listening?.medianBpm} />
+        ) : null}
         {headerNote ? (
           <p className="friend-page__empty friend-page__header-note">{headerNote}</p>
         ) : null}
@@ -511,8 +663,8 @@ function FriendProfileContent({
         />
       ) : null}
       {showListening ? <TopPlayLists id={`hub:${handle}`} name={name} top={top} /> : null}
-      <ProfilePlaylists title={shelf.title} name={name} playlists={shelf.playlists} />
       {showListening ? <ProfileStatsSection top={top} subjectLabel={self ? "You" : name} /> : null}
+      <ProfilePlaylists title={shelf.title} name={name} playlists={shelf.playlists} />
       <ProfileNotes
         notes={buildFriendProfileNotes({
           hasFriend,
@@ -643,6 +795,7 @@ export default function FriendPage() {
 
   return (
     <ProfilePage
+      self={self}
       title={name}
       action={profile.data ? <FriendButton handle={handle} /> : null}
       headerRight={headerRight}

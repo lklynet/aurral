@@ -4,7 +4,7 @@ import type { IDToken, UserInfoResponse } from "openid-client";
 let openidClientReady: Promise<typeof OpenIdClient> | undefined;
 const loadOpenIdClient = () => (openidClientReady ??= import("openid-client"));
 import { createSession } from "../config/session-helpers.ts";
-import { toResolvedUser, pruneExpired } from "./auth.ts";
+import { toResolvedUser, pruneExpired, buildAuthCallbackUrl } from "./auth.ts";
 import type { ExchangeRequest } from "./oidcAuth.ts";
 import { dbOps, userOps, userIdentityOps } from "../db/helpers/index.ts";
 
@@ -106,12 +106,6 @@ async function getDiscoveryConfig(config: { clientId: string; clientSecret: stri
   return discoveryConfig;
 }
 
-function buildCallbackUrl(query: Record<string, string>, redirectUri: string) {
-  const url = new URL(redirectUri);
-  for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
-  return url;
-}
-
 export async function startGoogleAuth(mode: {
   mode: "login" | "link";
   linkUserId?: number | null;
@@ -207,7 +201,7 @@ function consumePendingGoogleLogin(state: string, transactionId: string | null) 
 }
 
 export async function handleGoogleCallback(
-  query: Record<string, string>,
+  query: Record<string, string | undefined>,
   cookie: string | undefined,
 ) {
   const config = getGoogleConfig();
@@ -223,7 +217,7 @@ export async function handleGoogleCallback(
   const oidc = await getDiscoveryConfig(config);
   const tokens = await client.authorizationCodeGrant(
     oidc,
-    buildCallbackUrl(query, config.redirectUri),
+    buildAuthCallbackUrl(config.redirectUri, query),
     {
       pkceCodeVerifier: pending.codeVerifier,
       expectedState: state,

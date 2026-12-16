@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import * as v from "valibot";
 import { afterAll, test } from "vite-plus/test";
+import { AurralApi } from "../aurral.ts";
 import type { ServiceName } from "../services/index.ts";
 import { local } from "../services/service.ts";
-import { LOGIN } from "../state.ts";
+import { LISTENER, LOGIN, paths } from "../state.ts";
 import {
   api,
   aurralRows,
@@ -45,6 +48,18 @@ async function leaveOn(chosen: (source: Source) => boolean) {
 
 afterAll(() => leaveOn(() => true));
 
+test.skipIf(!has("slskd"))(
+  "only admins can request rotation and external slskd keeps its key",
+  async () => {
+    const route = "/settings/slskd/managed/api-key/rotate";
+    const listener = new AurralApi(ports);
+    await listener.login(LISTENER);
+    await assert.rejects(listener.post(route), /answered 403/);
+    await assert.rejects(api.post(route), /answered 400/);
+    await api.post("/settings/slskd/test");
+  },
+);
+
 const FINISHED = ["done", "failed", "blocked", "cancelled"];
 
 const JOURNEYS: { source: Source; recordedAs: string }[] = [
@@ -56,6 +71,31 @@ const JOURNEYS: { source: Source; recordedAs: string }[] = [
   { source: "lidarr", recordedAs: "plugin:lidarr" },
   { source: "eden-fixture", recordedAs: "plugin:eden-fixture" },
 ];
+
+test("a failed standalone request can stop daily searches from Activity", async () => {
+  await leaveOn((source) => source === "ytdlp");
+  const { jobId } = v.parse(
+    v.object({ jobId: v.string() }),
+    await api.post("/library/downloads/track", {
+      artistName: "Slowdive",
+      trackName: "Beyond Eden",
+    }),
+  );
+  const status = () =>
+    aurralRows("SELECT status FROM download_jobs WHERE id = ?", jobId)[0]?.status;
+  await until("the track to fail", async () => status() === "failed");
+  const { items } = v.parse(
+    v.object({
+      items: v.array(
+        v.object({ jobId: v.nullable(v.string()), canStopWatching: v.optional(v.boolean()) }),
+      ),
+    }),
+    await api.get("/requests/items?view=recent&q=Beyond%20Eden"),
+  );
+  assert.equal(items.find((item) => item.jobId === jobId)?.canStopWatching, true);
+  await api.post(`/playlists/jobs/${jobId}/cancel`);
+  assert.equal(status(), "cancelled");
+});
 
 async function downloadsThrough(
   source: Source,
@@ -101,27 +141,37 @@ test.skipIf(!available("lidarr"))("an album titled only in a symbol downloads th
   downloadsThrough("lidarr", "plugin:lidarr", worldAlbum("✝")),
 );
 
-test("a playlist track lands on the album that lists its recording when the source names another", async () => {
-  const release = worldRelease(JOURNEYS.length);
-  await leaveOn((source) => source === "ytdlp");
-  const [track] = v.parse(
+async function requestPlaylistTrack(
+  release: ReturnType<typeof worldRelease>,
+  albumName: string,
+  index = 0,
+) {
+  const tracks = v.parse(
     v.array(v.object({ mbid: v.string(), title: v.string() })),
     await api.get(`/artists/release-group/${release.id}/tracks`),
   );
+  const track = tracks[index];
   assert.ok(track);
   await api.post("/playlists/static-playlists", {
-    name: "Named after another release",
+    name: track.title,
     tracks: [
       {
         artistName: release.artist,
         artistMbid: release.artistId,
         trackName: track.title,
         trackMbid: track.mbid,
-        albumName: "A sampler nobody pressed",
+        albumName,
         albumMbid: release.id,
       },
     ],
   });
+  return track;
+}
+
+test("a playlist track lands on the album that lists its recording when the source names another", async () => {
+  const release = worldRelease(JOURNEYS.length);
+  await leaveOn((source) => source === "ytdlp");
+  const track = await requestPlaylistTrack(release, "A sampler nobody pressed");
   const jobs = await until(
     `${track.title} to finish downloading`,
     async () => {
@@ -144,6 +194,57 @@ test("a playlist track lands on the album that lists its recording when the sour
     });
   }
 });
+
+async function finishedPlaylistJob(track: Awaited<ReturnType<typeof requestPlaylistTrack>>) {
+  return until(
+    `${track.title} to finish downloading`,
+    async () => {
+      const [found] = aurralRows(
+        "SELECT status, download_source FROM download_jobs WHERE track_mbid = ?",
+        track.mbid,
+      );
+      return found && FINISHED.includes(String(found.status)) && found;
+    },
+    280_000,
+  );
+}
+
+test.skipIf(!available("slskd"))(
+  "a playlist track imports the renamed slskd download and leaves the same-sized original alone",
+  async () => {
+    const release = worldRelease(JOURNEYS.length + 1);
+    const [file] = release.files;
+    assert.ok(file);
+    const folder = path.join(paths.downloads, "slskd", "complete", release.name);
+    const original = path.join(folder, file.name);
+    const decoy = Buffer.alloc(file.size);
+    await mkdir(folder, { recursive: true });
+    await writeFile(original, decoy, { flag: "wx" });
+    await leaveOn((source) => source === "slskd");
+    const track = await requestPlaylistTrack(release, release.album);
+    assert.equal(track.title, file.title);
+    const job = await finishedPlaylistJob(track);
+    assert.deepEqual(job, { status: "done", download_source: "slskd" });
+    assert.deepEqual(await readdir(folder), [file.name]);
+    assert.deepEqual(await readFile(original), decoy);
+  },
+);
+
+test.skipIf(!available("qbittorrent"))(
+  "a playlist track downloads only its file from a scene release",
+  async () => {
+    const release = worldAlbum("Get Ready");
+    await leaveOn((source) => source === "qbittorrent");
+    const track = await requestPlaylistTrack(release, release.album, 5);
+    const job = await finishedPlaylistJob(track);
+    assert.deepEqual(job, { status: "done", download_source: "qbittorrent" });
+    const files = await readdir(path.join(paths.downloads, "qbittorrent", release.name));
+    assert.deepEqual(
+      files.filter((file) => file.endsWith(".flac")),
+      ["06-new_order-slow_jam.flac"],
+    );
+  },
+);
 
 test.skipIf(!available("qbittorrent"))(
   "a release labelled MP3 is never grabbed for a profile without MP3",

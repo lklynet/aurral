@@ -7,6 +7,16 @@ Select **Activity** next to search to see what Aurral is downloading. Select the
 
 **In progress** groups tracks by album, playlist or Flow. Open a group to see what’s left, or search Activity for a track, artist or album. **Recent** shows what finished. Select a track to see its source and details.
 
+If a track you requested on its own fails, Aurral tries again daily. Select it in **Recent** and choose **Stop watching track** to stop those searches. **Retry** starts them again.
+
+## Audio analysis
+
+**Audio analysis** under **In progress** counts local files Aurral has checked for [Library mixes](/using/discover/#from-your-library) and [song radio and Autoplay](/using/player/#radio-and-autoplay). Aurral samples up to 16 seconds per file to estimate tempo and sound. It can appear after an update or when you add music. Your tracks are playable while analysis runs.
+
+**Paused during playback** means Aurral is giving the player priority. **Waiting for system resources** means it will try again when the server has capacity. Both resume automatically. The row disappears when the work is done.
+
+Admins can [disable background analysis](/admin/environment/#resource-tuning) with `AURRAL_AUDIO_ANALYSIS=0`. This hides sound-based mixes. Aurral keeps saved profiles. Radio and Autoplay still work without using them.
+
 ## Review a download
 
 A dot on Activity means a track needs your decision. If the length or artist credit looks off, Aurral tries other results first. When it can’t find a closer match, you can **Preview** the file.
@@ -18,7 +28,7 @@ After three days Aurral discards unreviewed files and retries. Flows and automat
 
 ## Manage downloads
 
-Open **Manage downloads** to search again for **Missing tracks** or find **Quality upgrades** for music you can already play. Your existing file stays playable until its upgrade finishes. Both lists skip [unmonitored tracks](/using/library/#albums-and-tracks).
+Open **Manage downloads** to search again for **Missing tracks** or find **Quality upgrades** for music you can already play. Your existing file stays playable until its upgrade finishes. Both lists skip [tracks you stopped watching](/using/library/#albums-and-tracks).
 
 Select a track to start a search for it, or use **Search all** to search for the entire list in the background.
 

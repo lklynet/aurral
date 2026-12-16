@@ -4,7 +4,7 @@ import type { AppSettings } from "../db/helpers/settings.ts";
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
-import { API_CONTRACT } from "../config/apiContract.ts";
+import { API_CONTRACT } from "../../lib/apiContract.ts";
 import { APP_VERSION } from "../config/constants.ts";
 import { wrappedSeason } from "../../lib/wrapped.ts";
 import {

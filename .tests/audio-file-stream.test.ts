@@ -99,6 +99,20 @@ test("a missing file or a directory is left for the caller to answer", async () 
   assert.equal((await get("")).response.status, 404);
 });
 
+test("a loudness request settles if the client disconnects during measurement", async () => {
+  const sent = Promise.withResolvers<boolean>();
+  const site = await createMockHttpServer((req, res) => {
+    sent.resolve(sendAudioFile(req, res, path.join(dir, "loud.wav")));
+    res.destroy();
+  });
+  try {
+    await assert.rejects(fetch(site.url, { method: "HEAD" }));
+    assert.equal(await sent.promise, true);
+  } finally {
+    await site.close();
+  }
+});
+
 test("a HEAD request reports the file's measured loudness, and a changed file is measured again", async () => {
   const loudness = async (file: string) =>
     Number((await get(file, { method: "HEAD" })).response.headers.get("x-aurral-loudness"));

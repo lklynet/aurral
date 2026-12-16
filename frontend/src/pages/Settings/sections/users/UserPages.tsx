@@ -4,7 +4,9 @@ import { DotLoader } from "../../../../components/DotLoader";
 import { isReauthRequiredError, promptReauth } from "../../../../utils/reauth.ts";
 import { SettingsInput } from "../../components/SettingsField";
 import { Select } from "../../../../components/Select";
-import { GRANULAR_PERMISSIONS, granularPerms } from "../../constants";
+import { permissionEditor, permissionSections } from "../../constants";
+import type { Permissions } from "../../../../../../lib/permissions.ts";
+import { useAuth } from "../../../../contexts/AuthContext";
 import {
   createUser,
   deleteUser,
@@ -16,8 +18,6 @@ import { useServerSettings } from "../../SettingsProviders";
 import { useSettingsRoute } from "../../../../navigation/settingsRoute";
 import { SettingsActions, SettingsGroup, SettingsPage, SettingsRow } from "../../SettingsLayout";
 import { readApiError } from "../../../../utils/api/errors.ts";
-
-type Permissions = typeof GRANULAR_PERMISSIONS;
 
 const USER_STATUSES = {
   active: "Active",
@@ -45,33 +45,47 @@ function formatListenHistory({ listenHistory: { listenbrainz, koito } }: Setting
 }
 
 export function PermissionsGroup({
-  title = "Permissions",
   note,
+  admin = false,
   permissions,
   onChange,
   children,
 }: {
-  title?: string;
   note?: ReactNode;
+  admin?: boolean;
   permissions: Permissions;
   onChange: (permissions: Permissions) => void;
   children?: ReactNode;
 }) {
   const id = useId();
+  const { hasFeature } = useAuth();
+  if (admin) return <SettingsGroup>{children}</SettingsGroup>;
+  const sections = permissionSections(permissions, hasFeature("userPermissions"));
   return (
-    <SettingsGroup title={title} note={note}>
-      {granularPerms.map(({ key, label }) => (
-        <SettingsRow key={key} label={label} htmlFor={`${id}-${key}`}>
-          <PillToggle
-            id={`${id}-${key}`}
-            checked={permissions[key]}
-            aria-label={label}
-            onChange={(event) => onChange({ ...permissions, [key]: event.target.checked })}
-          />
-        </SettingsRow>
+    <>
+      {sections.map(({ title, rows }, index) => (
+        <SettingsGroup key={title} title={title} note={index === 0 ? note : undefined}>
+          {rows.map(({ keys, label, help }) => {
+            const [key] = keys;
+            return (
+              <SettingsRow key={key} label={label} help={help} htmlFor={`${id}-${key}`}>
+                <PillToggle
+                  id={`${id}-${key}`}
+                  checked={permissions[key]}
+                  aria-label={label}
+                  onChange={(event) => {
+                    const next = { ...permissions };
+                    for (const field of keys) next[field] = event.target.checked;
+                    onChange(next);
+                  }}
+                />
+              </SettingsRow>
+            );
+          })}
+          {index === sections.length - 1 && children}
+        </SettingsGroup>
       ))}
-      {children}
-    </SettingsGroup>
+    </>
   );
 }
 
@@ -82,8 +96,10 @@ export function NewUserPage() {
   const route = useSettingsRoute();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const { hasFeature } = useAuth();
+  const editor = permissionEditor(hasFeature("userPermissions"));
   const [permissions, setPermissions] = useState<Permissions>(() => ({
-    ...GRANULAR_PERMISSIONS,
+    ...editor.defaults,
     ...settings.security.defaultPermissions,
   }));
   const [creating, setCreating] = useState(false);
@@ -96,7 +112,12 @@ export function NewUserPage() {
       health?.localNetworkBypass?.enabled === true && users.data?.length === 1;
     setCreating(true);
     try {
-      await createUser({ username: username.trim(), password, role: "user", permissions });
+      await createUser({
+        username: username.trim(),
+        password,
+        role: "user",
+        permissions: editor.payload(permissions),
+      });
       showSuccess(
         disablesAutoLogin ? "User created. Local-network auto-login was disabled." : "User created",
       );
@@ -151,8 +172,10 @@ export function EditUserPage({ user }: { user: SettingsUser }) {
   const { fetchSettings, showSuccess, showError } = useServerSettings();
   const route = useSettingsRoute();
   const [password, setPassword] = useState("");
+  const { hasFeature } = useAuth();
+  const editor = permissionEditor(hasFeature("userPermissions"));
   const [permissions, setPermissions] = useState<Permissions>(() => ({
-    ...GRANULAR_PERMISSIONS,
+    ...editor.defaults,
     ...user.permissions,
   }));
   const [status, setStatus] = useState(user.status);
@@ -166,7 +189,7 @@ export function EditUserPage({ user }: { user: SettingsUser }) {
     const apply = () =>
       updateUser(user.id, {
         ...(password && { password }),
-        permissions,
+        ...(user.role !== "admin" && { permissions: editor.payload(permissions) }),
         status: isUserStatus(status) ? status : undefined,
       });
     try {
@@ -249,7 +272,11 @@ export function EditUserPage({ user }: { user: SettingsUser }) {
             </SettingsRow>
           ) : null}
         </SettingsGroup>
-        <PermissionsGroup permissions={permissions} onChange={setPermissions}>
+        <PermissionsGroup
+          admin={user.role === "admin"}
+          permissions={permissions}
+          onChange={setPermissions}
+        >
           <SettingsActions>
             <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
               {saving ? <DotLoader size="xs" label={null} /> : null}

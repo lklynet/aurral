@@ -28,8 +28,13 @@ const radioInput = v.object({
   limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100))),
 });
 
+// Older players may still have the retired feature cached.
+const emptyStation = { tracks: [], links: [], remaining: 0 };
+
 export default new Hono<AppEnv>()
   .basePath("/library")
+  .post("/smart-shuffle", requireAuth, noCache, (c) => c.json(emptyStation))
+  .get("/smart-shuffle", requireAuth, noCache, (c) => c.json(emptyStation))
   .post("/radio", requireAuth, noCache, validate("json", radioInput), async (c) => {
     const { exclude, limit, ...seed } = c.req.valid("json");
     const userId = c.var.user.id > 0 ? c.var.user.id : null;

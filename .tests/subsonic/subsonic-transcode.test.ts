@@ -6,6 +6,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { afterAll, test } from "vite-plus/test";
 import { flacCopy } from "../../backend/services/flacCache.ts";
+import { playbackSignal } from "../../backend/services/playbackActivity.ts";
 import { streamSubsonicAudio } from "../../backend/services/subsonicTranscodeService.ts";
 import { createMockHttpServer } from "../helpers/backendTestHarness.ts";
 import { writeFlacFixture } from "../helpers/flacFixture.ts";
@@ -33,6 +34,27 @@ async function audioHashes(filePath: string) {
     pcm: await md5(["-f", "md5", "-"]),
   };
 }
+
+test("only sending audio pauses analysis, not loudness checks or unsatisfied ranges", async () => {
+  const filePath = await writeFlacFixture(path.join(dir, "playback.flac"), {}, { seconds: 2 });
+  const server = await createMockHttpServer((req, res) =>
+    streamSubsonicAudio(req, res, filePath, { format: "raw", maxBitRate: 0 }),
+  );
+  try {
+    const head = await fetch(server.url, { method: "HEAD" });
+    assert.equal(head.status, 200);
+    assert.equal(playbackSignal().aborted, false);
+    const invalid = await fetch(server.url, { headers: { Range: "bytes=99999999-" } });
+    assert.equal(invalid.status, 416);
+    assert.equal(playbackSignal().aborted, false);
+    const audio = await fetch(server.url, { headers: { Range: "bytes=0-8191" } });
+    assert.equal(audio.status, 206);
+    await audio.arrayBuffer();
+    assert.equal(playbackSignal().aborted, true);
+  } finally {
+    await server.close();
+  }
+});
 
 test("an Opus file under the bitrate limit streams as is", async () => {
   const filePath = path.join(dir, "track.opus");

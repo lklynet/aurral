@@ -1,11 +1,12 @@
 ---
 title: Playlists overview
-description: Flows, static playlists, collaborative playlists, quality settings, and automatic upgrades.
+description: Flows, smart playlists, static playlists, collaborative playlists, quality settings, and automatic upgrades.
 ---
 
-Aurral has two kinds of playlists:
+Aurral has three kinds of playlists.
 
 - **Flows** (**Flows** in the sidebar) build a fresh tracklist on a schedule — great for Discover Weekly, Release Radar, or genre mixes. Their files are temporary until you save or favorite a track.
+- **Smart playlists** pick tracks from your Library using rules you choose. They never start downloads.
 - **Static playlists** keep a fixed tracklist or stay in sync with an Aurral playlist, mix, community playlist, or an import from Spotify, YouTube Music, Deezer, Last.fm, or ListenBrainz.
 
 For a new Deezer import, enable the optional **Deezer playlists** plugin in **Settings > Plugins**. Choose **Deezer** in the playlist importer and paste a public link. Existing Deezer syncs continue to work without the plugin.
@@ -16,11 +17,21 @@ Use **Edit details** to change the name, description, cover, or listening histor
 
 ![Aurral playlists](../../../../../web/screenshots/playlists.webp)
 
-|                  | Flows                              | Static playlists                      |
-| ---------------- | ---------------------------------- | ------------------------------------- |
-| Tracklist        | Refreshes on a schedule            | Fixed, or synced from another service |
-| Files            | Temporary (rotated out on refresh) | Permanent in your Library             |
-| Failed downloads | Replaced with other tracks         | Stay failed until you re-search       |
+## Smart playlists
+
+Choose **Playlists > + > New smart playlist** and give it a name. The editor shows what is actually in your Library: your top genres with track counts, the decades you own, and listening filters such as **Favorites**, **Not heard in 30d**, **Never played**, and **Added recently**.
+
+Select as many genres, decades, or artists as you like. Selections inside the same group broaden the list (for example, choosing two genres matches tracks from either one), while selections across different groups narrow it down. When you have more genres than fit on screen, choose **Search all** to find any genre in your Library.
+
+When audio analysis is available, pick up to five songs under **Sounds like** to rank matches by how close they sound to those tracks (leaving the seed songs out). Use the bottom row to choose how tracks are sorted, how many to keep (up to 500), and an optional limit per artist. Play the live preview to check the result before you save. On a phone, tap **Preview** to expand the tracks.
+
+Smart playlists refresh about once an hour. Open the playlist’s menu to **Edit rules** or **Refresh now**. Choose **Manage > Stop syncing** to keep the current tracks as a regular playlist and discard the rules.
+
+## Favorite or sync a playlist
+
+On a [Discover playlist](/using/discover/#discover-playlists), choose **Favorite** to bookmark it without starting downloads. To keep a copy that updates daily, choose **Sync**. Check how many songs Aurral can reuse from your Library and how many it will try to download before you select **Sync playlist**.
+
+If a playlist has both full songs and previews, **Play** and **Shuffle** use the full songs. Choose **In Library** to see just those tracks. You can still hear a clip from a song's row in **All tracks**.
 
 ## Useful playlist tricks
 
@@ -28,6 +39,7 @@ Use **Edit details** to change the name, description, cover, or listening histor
 - **Keep guilty pleasures out of recommendations:** Turn off **Include in listening history** in **Edit details** or **Scrobble plays** (in a flow's editor) so plays from that playlist don't affect your listening history, Discover picks, or scrobbling.
 - **See download status inline:** Tracks that can’t play yet show their status automatically. Open **Activity > Manage downloads > Missing tracks** to retry failed downloads in bulk.
 - **Select several tracks** with **Shift** for a range or **Ctrl** (**Cmd** on Mac) for individual tracks. On touch screens, long-press a track, then tap others. Use the actions above the list or open **More** on a selected track.
+- **Smart organize** in **More** arranges tracks by sound and tempo. New tracks slip into the order as their [audio analysis](/using/activity/#audio-analysis) finishes. You can still drag tracks. Turn it off to keep the current order, or choose **Undo** just after turning it on to restore the previous order. Owners and admins can use it on playlists that aren’t syncing.
 - **Reorder tracks** by dragging a track’s handle, or choose **Move to top** or **Move to bottom** in its menu. Clear search and return to playlist order first.
 - **Collaborate on your server:** Choose **Invite collaborators** in a playlist’s menu to let other people on your server add, remove, and reorder tracks (each track shows who added it). Choose **Stop syncing** before inviting collaborators to a synced playlist.
 - **Replace or retry a track:** Right-click any track and choose **Re-search > Automatic** or **Manual**. Your existing file stays playable until the replacement passes Aurral's checks.
@@ -62,7 +74,7 @@ Aurral can upgrade tracks it manages in the Library folder (never in read-only f
 
 - **Upgrade one track:** Choose **Search for upgrade** in its menu.
 - **Upgrade everything below cutoff:** Select **Search all** in **Activity > Manage downloads > Quality upgrades**.
-- Turn on **Automatic upgrades** in **Settings > Downloads > Quality**. This is off by default. Set the time between checks in **Advanced quality**. The default is two days.
+- Turn on **Automatic upgrades** in **Settings > Downloads > Quality**. This is off by default. Set the starting interval in **Advanced quality**. The default is two days. After repeated misses, Aurral waits longer between checks for that track, up to 14 days. If you set a longer interval, Aurral keeps it. A successful upgrade resets the wait. You can still start a search at any time.
 
 Upgrades wait behind missing-track downloads, use your configured sources (slskd, Usenet, deemix, qBittorrent — never yt-dlp), and never stop in the review queue. If Aurral can't verify a better file, it quietly keeps the one you have.
 

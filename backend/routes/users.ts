@@ -236,6 +236,8 @@ function executeAdminUserPatch(
   const updated = userOps.updateUser(id, built.updates);
   if (built.updates.status && built.updates.status !== "active") {
     deleteSessionsByUserId(id);
+  }
+  if (built.updates.permissions || built.updates.role || built.updates.status) {
     websocketService.disconnectUser(id);
   }
   reconcileLocalBypassAfterUserMutation();

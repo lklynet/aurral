@@ -16,25 +16,30 @@
     "auth:reset-admin-password": "node --env-file=.env scripts/resetAdminPassword.ts"
   },
   "dependencies": {
+    "@audio/beat-track": "^1.1.0",
     "@hono/node-server": "^2.1.11",
     "@hono/standard-validator": "^0.4.1",
+    "@wasm-audio-decoders/ogg-vorbis": "^0.1.20",
     "bcrypt": "^6.0.0",
     "better-sqlite3": "^13.2.0",
     "content-disposition": "^3.1.0",
     "fast-xml-parser": "^5.12.1",
     "fastest-levenshtein": "^1.0.16",
-    "hono": "^4.13.23",
+    "hono": "^5.0.1",
     "html-entities": "^2.6.0",
     "ipaddr.js": "^2.5.0",
+    "meyda": "^5.6.3",
+    "mpg123-decoder": "^1.0.3",
     "music-metadata": "^13.4.0",
     "openid-client": "^6.9.1",
-    "p-map": "^7.1.1",
+    "opus-decoder": "^0.7.12",
+    "p-map": "^7.1.2",
     "p-queue": "^10.0.0",
     "proxy-addr": "^2.0.8",
     "send": "^1.2.1",
     "sharp": "^0.35.6",
     "valibot": "^1.6.0",
-    "ws": "^8.23.1",
+    "ws": "^8.23.2",
     "youtubei.js": "~18.3.0"
   }
 }

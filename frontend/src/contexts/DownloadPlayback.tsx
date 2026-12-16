@@ -1,27 +1,43 @@
-import { createContext, useCallback, useEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import { useActiveDownloads } from "../hooks/useActiveDownloads";
 import { useTrackOwnership, type DownloadTrack } from "../hooks/useTrackOwnership";
-import { normalizeStreamQueueTrack } from "../utils/audioQueue";
+import {
+  canFinishDownloadPlayback,
+  downloadPlaybackAction,
+  normalizeStreamQueueTrack,
+} from "../utils/audioQueue";
 import { useAudioConnect, useAudioQueue } from "./audioQueueContext";
 import { useAuth } from "./AuthContext";
 import { useLounge } from "./LoungeContext";
 import { useToast } from "./ToastContext";
 
-export const DownloadPlaybackContext = createContext<((track: DownloadTrack) => void) | null>(null);
+type OfferPlayback = (track: DownloadTrack, message: string, queued: boolean) => void;
 
-type Request = { track: DownloadTrack; id: string; userId?: number };
+export const DownloadPlaybackContext = createContext<OfferPlayback | null>(null);
 
-function PlayWhenReady({ request, enabled }: { request: Request; enabled: boolean }) {
-  const { track, id } = request;
-  const { currentTrack, isPlaying, isStarting, playDownloaded } = useAudioQueue();
-  const entryId = currentTrack?.entryId ?? null;
-  const playing = isPlaying || isStarting;
-  const [start] = useState({ entryId, playing });
+type Offer = { track: DownloadTrack; id: string; userId?: number; queued: boolean };
+type Request = { track: DownloadTrack; id: string; userId?: number; mode: "play" | "queue" };
+
+function DownloadWhenReady({ request, enabled }: { request: Request; enabled: boolean }) {
+  const { track, id, mode } = request;
+  const player = useAudioQueue();
+  const { playDownloaded, queueNext } = player;
+  const [start] = useState(() => ({
+    entryId: player.currentTrack?.entryId ?? null,
+    playing: player.isPlaying || player.isStarting,
+  }));
   const { removeToast, showInfo } = useToast();
   const { trackDownload } = useActiveDownloads();
   const status = trackDownload(track)?.status;
   const downloading = status === "pending" || status === "downloading";
-  const cancelled = !enabled || start.entryId !== entryId || start.playing !== playing;
+  const cancelled = !enabled || !canFinishDownloadPlayback(request, start, player);
   const { data, isFetchedAfterMount, isFetching, isError } = useTrackOwnership(track, {
     enabled: !status && !cancelled,
     staleTime: 0,
@@ -41,15 +57,22 @@ function PlayWhenReady({ request, enabled }: { request: Request; enabled: boolea
     }
     if (isFetching || (downloading && !owned)) return;
     removeToast(id);
-    if (owned) playDownloaded(normalizeStreamQueueTrack(owned), start.entryId);
-    else showInfo(`${track.trackName} isn’t available to play`);
+    if (!owned) {
+      showInfo(`${track.trackName} isn’t available to play`);
+      return;
+    }
+    const full = normalizeStreamQueueTrack(owned);
+    if (mode === "queue") queueNext(full);
+    else playDownloaded(full, start.entryId);
   }, [
     cancelled,
     downloading,
     id,
     isFetching,
+    mode,
     owned,
     playDownloaded,
+    queueNext,
     removeToast,
     showInfo,
     start,
@@ -63,33 +86,86 @@ export function DownloadPlaybackProvider({ children }: { children: ReactNode }) 
   const { user, hasPermission } = useAuth();
   const { lounge } = useLounge();
   const { isControllingRemote } = useAudioConnect();
-  const { showInfo, removeToast } = useToast();
+  const { currentTrack, currentIndex, isPlaying, isStarting } = useAudioQueue();
+  const { showInfo, showSuccess, removeToast, setToastAction } = useToast();
+  const [offers, setOffers] = useState<Offer[]>([]);
   const [request, setRequest] = useState<Request | null>(null);
   const userId = user?.id;
   const available = hasPermission("addAlbum") && !lounge && !isControllingRemote;
 
-  const play = useCallback(
-    (track: DownloadTrack) => {
+  const requestPlayback = useCallback(
+    (track: DownloadTrack, mode: Request["mode"]) => {
       const id = showInfo({
-        message: `${track.trackName} will play when ready`,
+        message:
+          mode === "queue"
+            ? `${track.trackName} will be queued next when ready`
+            : `${track.trackName} will play when ready`,
         duration: Infinity,
         action: { label: "Save only", onClick: () => removeToast(id) },
         onClose: () => setRequest((current) => (current?.id === id ? null : current)),
       });
-      setRequest({ id, userId, track });
+      setRequest({ id, userId, track, mode });
     },
     [removeToast, showInfo, userId],
   );
+
+  const offerPlayback = useCallback<OfferPlayback>(
+    (track, message, queued) => {
+      const id = showSuccess({
+        message,
+        duration: 8000,
+        onClose: () => setOffers((current) => current.filter((offer) => offer.id !== id)),
+      });
+      setOffers((current) => [...current, { id, userId, track, queued }]);
+    },
+    [showSuccess, userId],
+  );
+
+  useLayoutEffect(() => {
+    for (const { id, userId: owner, track, queued } of offers) {
+      const mode = downloadPlaybackAction(track, {
+        currentTrack,
+        currentIndex,
+        isPlaying,
+        isStarting,
+      });
+      if (!available || owner !== userId || !mode) {
+        removeToast(id);
+        continue;
+      }
+      const labels = queued
+        ? { play: "Play when ready", queue: "Queue when ready" }
+        : { play: "Play", queue: "Play next" };
+      setToastAction(id, {
+        label: labels[mode],
+        onClick: () => {
+          removeToast(id);
+          requestPlayback(track, mode);
+        },
+      });
+    }
+  }, [
+    available,
+    currentTrack,
+    currentIndex,
+    isPlaying,
+    isStarting,
+    offers,
+    removeToast,
+    requestPlayback,
+    setToastAction,
+    userId,
+  ]);
 
   useEffect(() => {
     if (request) return () => removeToast(request.id);
   }, [request, removeToast]);
 
   return (
-    <DownloadPlaybackContext.Provider value={available ? play : null}>
+    <DownloadPlaybackContext.Provider value={available ? offerPlayback : null}>
       {children}
       {request && (
-        <PlayWhenReady
+        <DownloadWhenReady
           key={request.id}
           request={request}
           enabled={available && request.userId === userId}

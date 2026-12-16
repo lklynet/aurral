@@ -1,7 +1,7 @@
 import { tourFor } from "./shows.ts";
 import { createHash } from "node:crypto";
 import { createServer, type ServerResponse } from "node:http";
-import { selectAlbumCover, selectBestArtistImage } from "../../backend/services/imageRanking.ts";
+import { selectAlbumCover } from "../../backend/services/imageRanking.ts";
 import { genreSlug } from "../../backend/services/providers/metadataMappers.ts";
 import {
   loadCatalogue,
@@ -263,11 +263,6 @@ function buildAppearsOn(catalogueData: typeof catalogue, indexed: Music) {
 
 const appearsOnByArtist = buildAppearsOn(catalogue, music);
 
-function artistBestImage(artist: CatalogueArtist | undefined) {
-  if (!artist) return null;
-  return selectBestArtistImage(toV1Images(artist.images))?.url ?? null;
-}
-
 function buildV1ArtistAlbumRef(ref: NonNullable<CatalogueArtist["Albums"]>[number]) {
   const rawAlbum = catalogue.albums.get(ref.Id);
   const album = rawAlbum ? withFreshDate(rawAlbum) : null;
@@ -301,7 +296,7 @@ function buildV1Artist(artist: CatalogueArtist) {
     id: entry.id,
     name: entry.name,
     score: Number((1.5 - index * 0.12).toFixed(4)),
-    image: artistBestImage(catalogue.artists.get(entry.id)),
+    image: entry.image,
     genres: catalogue.artists.get(entry.id)?.genres ?? [],
   }));
   return {
@@ -342,7 +337,7 @@ function buildGenres() {
       .map((artist) => ({
         id: artist.id,
         name: artist.name,
-        image: artistBestImage(catalogue.artists.get(artist.id)),
+        image: artist.image,
         listeners: artist.votes * 300,
       }));
     bySlug.set(key, { name, artists: members });
@@ -354,7 +349,7 @@ function buildGenres() {
 }
 
 const genres = buildGenres();
-const playlistPools = buildPlaylistPools(music, (id) => artistBestImage(catalogue.artists.get(id)));
+const playlistPools = buildPlaylistPools(music, (id) => music.artistById.get(id)?.image ?? null);
 const port = Number(process.env.PORT || 5002);
 
 function send(response: ServerResponse, status: number, body: unknown) {

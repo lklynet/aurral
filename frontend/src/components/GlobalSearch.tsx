@@ -68,7 +68,7 @@ function useMusicSuggestions(text: string, settled: string, highlightedKey: stri
             query: text,
             library: library.data,
             catalog: catalog.data,
-          }).ranked
+          }).ranked.filter((item) => item.type !== "label")
         : [],
     [text, library.data, catalog.data],
   );

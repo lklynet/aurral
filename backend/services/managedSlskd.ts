@@ -11,6 +11,7 @@ import { db } from "../config/db-sqlite.ts";
 import { dbOps } from "../db/helpers/index.ts";
 import type { LibraryMediaFilesRow } from "../db/rows.ts";
 import { downloadClientRegistry } from "./download/downloadClientSettings.ts";
+import { mapWithConcurrency } from "./discovery/helpers.ts";
 import { resolveDownloadRoot } from "./downloadPaths.ts";
 import { AUDIO_EXTENSIONS, isLibraryScanExcludedDirectory } from "./libraryFileScanner.ts";
 import { isPathWithin, readOnlyFolderPaths } from "./libraryFolders.ts";
@@ -114,6 +115,7 @@ const VOLUME_SHARE_DIR_NAME = ".aurral-slskd-shared";
 const VOLUME_SHARE_FILES_SUBDIR = "files";
 const MIRROR_OWNER_FILE = "owner.json";
 const MIRROR_OWNER_PAYLOAD = JSON.stringify({ owner: "aurral-managed-slskd", version: 1 });
+const MIRROR_LINK_CONCURRENCY = 16;
 
 const listAvailableLibraryAudioPathsStmt = db.prepare<[], Pick<LibraryMediaFilesRow, "path">>(
   "SELECT DISTINCT path FROM library_media_files WHERE available = 1",
@@ -177,10 +179,6 @@ const applicationResponseSchema = v.looseObject({
       cancelled: v.optional(v.boolean()),
     }),
   ),
-});
-
-const sharesResponseSchema = v.looseObject({
-  local: v.optional(v.array(v.looseObject({ localPath: v.optional(v.string()) }))),
 });
 
 interface RunningProcess {
@@ -683,12 +681,8 @@ function parseAppSharesProbe(shares: v.InferOutput<typeof applicationResponseSch
 }
 
 async function probeLive(url: string, apiKey: string) {
-  const [appRaw, sharesRaw] = await Promise.all([
-    fetchSlskdJson(url, apiKey, "/api/v0/application").catch(() => null),
-    fetchSlskdJson(url, apiKey, "/api/v0/shares").catch(() => null),
-  ]);
+  const appRaw = await fetchSlskdJson(url, apiKey, "/api/v0/application").catch(() => null);
   const app = v.safeParse(applicationResponseSchema, appRaw);
-  const shares = v.safeParse(sharesResponseSchema, sharesRaw);
   if (!app.success) return null;
   const rawVersion = app.output.version?.current;
   return {
@@ -696,7 +690,6 @@ async function probeLive(url: string, apiKey: string) {
     connected: app.output.server?.isConnected === true,
     loggedIn: app.output.server?.isLoggedIn === true,
     serverState: app.output.server?.state ?? null,
-    sharedFolders: shares.success ? (shares.output.local?.length ?? null) : null,
     ...parseAppSharesProbe(app.output.shares),
   };
 }
@@ -910,10 +903,33 @@ async function ensureSingleRealDirectory(dirPath: string) {
   }
 }
 
-async function ensureRealDirectoryPath(root: string, targetDir: string, signal?: AbortSignal) {
-  assertNotAborted(signal);
+async function isValidMirrorRoot(root: string, mirrorDirCache: Map<string, boolean>) {
+  const cached = mirrorDirCache.get(root);
+  if (cached !== undefined) return cached;
   const rootStat = await fsPromises.lstat(root).catch(() => null);
-  if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return false;
+  const valid = Boolean(rootStat && !rootStat.isSymbolicLink() && rootStat.isDirectory());
+  mirrorDirCache.set(root, valid);
+  return valid;
+}
+
+async function ensureCachedDirectory(dirPath: string, mirrorDirCache: Map<string, boolean>) {
+  const cached = mirrorDirCache.get(dirPath);
+  if (cached !== undefined) return cached;
+  const ok = await ensureSingleRealDirectory(dirPath);
+  mirrorDirCache.set(dirPath, ok);
+  return ok;
+}
+
+async function ensureRealDirectoryPath(
+  root: string,
+  targetDir: string,
+  mirrorDirCache: Map<string, boolean>,
+  signal?: AbortSignal,
+) {
+  assertNotAborted(signal);
+  const cachedTarget = mirrorDirCache.get(targetDir);
+  if (cachedTarget !== undefined) return cachedTarget;
+  if (!(await isValidMirrorRoot(root, mirrorDirCache))) return false;
   if (targetDir === root) return true;
 
   const rel = path.relative(root, targetDir);
@@ -923,7 +939,10 @@ async function ensureRealDirectoryPath(root: string, targetDir: string, signal?:
   for (const segment of rel.split(path.sep)) {
     assertNotAborted(signal);
     current = path.join(current, segment);
-    if (!(await ensureSingleRealDirectory(current))) return false;
+    if (!(await ensureCachedDirectory(current, mirrorDirCache))) {
+      mirrorDirCache.set(targetDir, false);
+      return false;
+    }
   }
   return true;
 }
@@ -1197,6 +1216,7 @@ async function linkSingleMirroredAudioFile(params: {
   linkedByMirror: Map<string, number>;
   rootLabels: Map<string, string>;
   dirCache: Map<string, boolean>;
+  mirrorDirCache: Map<string, boolean>;
   manifestEntries: string[];
   getVolumeId: (targetPath: string, stat: fs.Stats) => number | bigint;
   signal?: AbortSignal;
@@ -1214,7 +1234,14 @@ async function linkSingleMirroredAudioFile(params: {
   if (!mirrorDir || !desired) return "skipped";
   const label = params.rootLabels.get(root.path) || "";
   const target = label ? path.join(mirrorDir, label, rel) : path.join(mirrorDir, rel);
-  if (!(await ensureRealDirectoryPath(mirrorDir, path.dirname(target), params.signal))) {
+  if (
+    !(await ensureRealDirectoryPath(
+      mirrorDir,
+      path.dirname(target),
+      params.mirrorDirCache,
+      params.signal,
+    ))
+  ) {
     return "skipped";
   }
   const key = process.platform === "win32" ? target.toLowerCase() : target;
@@ -1287,29 +1314,37 @@ export async function syncManagedShareMirror(options?: {
   }
 
   const dirCache = new Map<string, boolean>();
+  const mirrorDirCache = new Map<string, boolean>();
   const manifestEntries: string[] = [];
   let skippedFiles = 0;
   let linked = 0;
   let changed = false;
 
-  for (const row of listAvailableLibraryAudioPathsStmt.all()) {
-    assertNotAborted(signal);
-    const outcome = await linkSingleMirroredAudioFile({
-      rawPath: row.path,
-      rootsBySpecificity,
-      volumeMirrors,
-      desiredByMirror,
-      linkedByMirror,
-      rootLabels,
-      dirCache,
-      manifestEntries,
-      getVolumeId,
-      signal,
-    });
-    if (outcome === "skipped") skippedFiles += 1;
-    if (outcome === "unchanged" || outcome === "linked") linked += 1;
-    if (outcome === "linked") changed = true;
-  }
+  const rows = listAvailableLibraryAudioPathsStmt.all();
+  await mapWithConcurrency(
+    rows,
+    MIRROR_LINK_CONCURRENCY,
+    async (row) => {
+      assertNotAborted(signal);
+      const outcome = await linkSingleMirroredAudioFile({
+        rawPath: row.path,
+        rootsBySpecificity,
+        volumeMirrors,
+        desiredByMirror,
+        linkedByMirror,
+        rootLabels,
+        dirCache,
+        mirrorDirCache,
+        manifestEntries,
+        getVolumeId,
+        signal,
+      });
+      if (outcome === "skipped") skippedFiles += 1;
+      if (outcome === "unchanged" || outcome === "linked") linked += 1;
+      if (outcome === "linked") changed = true;
+    },
+    { stopOnError: true },
+  );
 
   lastSkippedShareFiles = skippedFiles;
   if (skippedFiles > 0) {
@@ -1509,7 +1544,11 @@ async function commitManagedLaunchSettings(
       return false;
     }
     if (latest.enabled !== true) {
-      updateStoredSlskd({ username: config.username, password: config.password });
+      updateStoredSlskd({
+        username: config.username,
+        password: config.password,
+        apiKey: config.apiKey,
+      });
       await stopCurrentProcess();
       return false;
     }
@@ -1688,11 +1727,13 @@ function sameStringList(left: readonly string[], right: readonly string[]) {
   return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
+const generateManagedApiKey = () => crypto.randomBytes(32).toString("hex");
+
 function resolveManagedApiKeyAndPort(
   slskd: ReturnType<typeof dbOps.getSettings>["integrations"]["slskd"],
 ) {
-  const rawApiKey = String(slskd?.apiKey || "").trim();
-  const apiKey = rawApiKey.length >= 16 ? rawApiKey : crypto.randomBytes(32).toString("hex");
+  const rawApiKey = slskd?.mode === "managed" ? slskd.apiKey?.trim() : undefined;
+  const apiKey = rawApiKey && rawApiKey.length >= 16 ? rawApiKey : generateManagedApiKey();
   const preferredPort =
     typeof slskd?.managedPort === "number" && Number.isInteger(slskd.managedPort)
       ? slskd.managedPort
@@ -1839,6 +1880,30 @@ function assertManagedModeForMutation() {
   if (existing?.mode !== "managed") {
     throw new ManagedSlskdError(400, "slskd is not configured in managed mode.");
   }
+  return existing;
+}
+
+export function rotateManagedSlskdApiKey() {
+  return serialize(async () => {
+    const slskd = assertManagedModeForMutation();
+    if (isStopping()) throw new ManagedSlskdError(503, "Aurral is shutting down.");
+    const apiKey = generateManagedApiKey();
+    if (!running || !slskd.enabled) {
+      if (running) await stopCurrentProcess();
+      updateStoredSlskd({ apiKey });
+    } else {
+      const { username, password, port } = running;
+      await stopCurrentProcess();
+      await launchManagedProcess({
+        username,
+        password,
+        apiKey,
+        preferredPort: port,
+        commitMode: "updateCredentials",
+      });
+    }
+    return getManagedSlskdStatus();
+  });
 }
 
 async function removePendingVersionDir(pendingBinary: string, pendingDir: string) {

@@ -20,7 +20,10 @@ import {
   playbackSubtitle,
   queueReducer,
   shouldRestartTrack,
+  repeatsTrack,
+  trackEnded,
   withOrigin,
+  withoutSmartShuffle,
 } from "../utils/audioQueue";
 import type {
   ArtworkTarget,
@@ -55,6 +58,7 @@ import {
   remoteQueueFor,
   remoteQueueStep,
   serializeQueue,
+  stableQueueRef,
 } from "../utils/queueStorage";
 import { parseResponse } from "hono/client";
 import { playQueueClient } from "../utils/api/clients/playQueue.ts";
@@ -348,6 +352,39 @@ function readStoredQueue(owner: string | null) {
   }
 }
 
+function resumePosition(restored: QueueState, track: QueueEntry | null, position: number) {
+  return track && track.entryId === trackAt(restored, restored.currentIndex)?.entryId
+    ? position
+    : 0;
+}
+
+async function resolveSavedQueue(
+  saved: NonNullable<ReturnType<typeof readStoredQueue>>,
+  signal: AbortSignal,
+): Promise<QueueAction | null> {
+  if (signal.aborted) return null;
+  const refs = saved.queue.map(stableQueueRef);
+  if (!refs.some(Boolean)) return null;
+  try {
+    const { tracks } = await parseResponse(
+      playQueueClient.resolve.$post(
+        { json: { refs } },
+        { init: { signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]) } },
+      ),
+    );
+    if (tracks.length !== refs.length) return null;
+    return {
+      type: "RESOLVE_QUEUE",
+      tracks: tracks.map((track, index) => {
+        if (!refs[index]) return undefined;
+        return track ? normalizeStreamQueueTrack(track) : null;
+      }),
+    };
+  } catch {
+    return null;
+  }
+}
+
 function writeStoredQueue(value: string | null) {
   try {
     if (value) window.localStorage.setItem(QUEUE_STORAGE_KEY, value);
@@ -369,7 +406,7 @@ function buildBaseLibraryQueueSpec(
 }
 
 function resolveRefillableLibrarySpec(state: QueueState, exhausted: boolean) {
-  if (exhausted || state.repeatMode === "one") return null;
+  if (exhausted || repeatsTrack(state.repeatMode)) return null;
   const librarySource = state.source?.libraryQueue ? state.source : null;
   const librarySpec = librarySource?.libraryQueue;
   if (!librarySource || !librarySpec || librarySpec.hasMore !== true) return null;
@@ -497,7 +534,7 @@ function shouldShowPlayerBar(
 export function AudioQueueProvider({ children }: { children: ReactNode }) {
   const [engine] = useState(createAudioEngine);
   const playback = useSyncExternalStore(engine.subscribe, engine.getSnapshot, engine.getSnapshot);
-  const { user } = useAuth();
+  const { user, hasFeature } = useAuth();
   const { showInfo, showError } = useToast();
   const outputValue = useAudioOutputController(engine, showError);
   const owner = ownerKeyForUser(user);
@@ -584,9 +621,11 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       if (loadedSignatureRef.current === signature) return;
       loadedSignatureRef.current = signature;
       const startAt = consumeResumePosition(track.entryId);
-
       engine.load({
         src,
+        duration: (track.durationMs ?? 0) / 1000,
+        canTranscode: hasFeature("streamTranscoding"),
+        isPreview: track.isPreview,
         autoplay,
         startAt,
         onLoadError: async (error) => {
@@ -620,14 +659,14 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         onEnd: () => {
           const cur = stateRef.current;
           if (cur.currentIndex < 0) return;
-          const action: QueueAction = { type: cur.repeatMode === "one" ? "REPLAY" : "NEXT" };
+          const action: QueueAction = { type: trackEnded(cur.repeatMode) };
           const next = queueReducer(cur, action);
           if (next.autoplay) loadTrackRef.current(next, next.currentIndex);
           dispatch(action);
         },
       });
     },
-    [consumeResumePosition, dispatch, engine, showInfo],
+    [consumeResumePosition, dispatch, engine, hasFeature, showInfo],
   );
 
   const loadTrackAtIndex = useCallback(
@@ -654,6 +693,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     loadedSignatureRef.current = null;
     engine.load({
       src: preview.track.src,
+      isPreview: true,
       autoplay: true,
       onEnd: endPreview,
       onLoadError: () => {
@@ -693,7 +733,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       const { duration } = engine.getSnapshot();
       if (!duration || duration - engine.getPosition() > PRELOAD_LEAD_SECONDS) return;
       window.clearInterval(interval);
-      const next = queueReducer(s, { type: s.repeatMode === "one" ? "REPLAY" : "NEXT" });
+      const next = queueReducer(s, { type: trackEnded(s.repeatMode) });
       const track = next.autoplay ? trackAt(next, next.currentIndex) : null;
       if (!track?.src) {
         engine.discardPreload();
@@ -712,6 +752,15 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     state.playbackOrder,
     state.repeatMode,
   ]);
+
+  useEffect(() => {
+    engine.setSmartRepeat(
+      hasFeature("smartRepeat") &&
+        state.repeatMode === "smart" &&
+        !state.preview &&
+        state.source?.type !== "lounge",
+    );
+  }, [engine, hasFeature, state.repeatMode, state.preview, state.source?.type]);
 
   useEffect(() => () => engine.unload(), [engine]);
 
@@ -1139,19 +1188,32 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         const moved = Math.abs(sent.positionMs - remote.positionMs) >= 1000;
         if (!moved || (isRunning() && now - sent.at < REMOTE_SAVE_MS)) return;
       }
-      remoteSentRef.current = { key, positionMs: remote.positionMs, at: now };
+      const pending = { key, positionMs: remote.positionMs, at: now };
+      remoteSentRef.current = pending;
       const sentFor = restoredOwnerRef.current;
       parseResponse(
         playQueueClient.$put({ json: { ...remote, device } }, { init: { keepalive: true } }),
       )
         .then(({ changed }) => {
-          if (changed && restoredOwnerRef.current === sentFor) markSaved(changed);
+          if (!changed || restoredOwnerRef.current !== sentFor) return;
+          markSaved(changed);
+          if (
+            remoteSentRef.current !== pending ||
+            !ownsQueueRef.current ||
+            isControllingRemoteRef.current
+          )
+            return;
+          const current = stateRef.current;
+          const position = positionOf(current, trackAt(current, current.currentIndex));
+          writeStoredQueue(
+            serializeQueue(current, { owner: sentFor, position, seen: remoteSeenRef.current }),
+          );
         })
         .catch(() => {
-          if (remoteSentRef.current?.key === key) remoteSentRef.current = null;
+          if (remoteSentRef.current === pending) remoteSentRef.current = null;
         });
     },
-    [device, isRunning, markSaved],
+    [device, isRunning, markSaved, positionOf],
   );
 
   const saveQueue = useCallback(() => {
@@ -1220,7 +1282,8 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   );
 
   const pullRemote = useCallback(async () => {
-    if (!owner || restoredOwnerRef.current !== owner || isRunning()) return;
+    if (!owner || hydratedOwner !== owner || restoredOwnerRef.current !== owner || isRunning())
+      return;
     const actions = userActionsRef.current;
     const pull = ++pullsRef.current;
     const queue = await fetchRemoteQueue();
@@ -1232,7 +1295,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       isRunning();
     if (stale) return;
     applyPulledRemote(queue);
-  }, [applyPulledRemote, isRunning, owner]);
+  }, [applyPulledRemote, hydratedOwner, isRunning, owner]);
 
   const pickUpRemote = useCallback(() => {
     if (!remoteOffer) return;
@@ -1240,12 +1303,12 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     takeRemote(remoteOffer, true);
   }, [remoteOffer, takeRemote]);
 
+  const canResolveQueue = hasFeature("queueResolution");
   useEffect(() => {
-    if (restoredOwnerRef.current === owner) return;
     const previousOwner = restoredOwnerRef.current;
     restoredOwnerRef.current = owner;
     let cur = stateRef.current;
-    if (previousOwner != null) {
+    if (previousOwner != null && previousOwner !== owner) {
       ownsQueueRef.current = false;
       remoteSentRef.current = null;
       remoteSeenRef.current = 0;
@@ -1256,20 +1319,38 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       cur = queueReducer(cur, { type: "CLEAR_QUEUE" });
       applyAction({ type: "CLEAR_QUEUE" });
     }
-    if (owner && cur.currentIndex < 0) {
-      const saved = readStoredQueue(owner);
-      if (saved) {
-        const action: QueueAction = { type: "RESTORE_QUEUE", ...saved };
-        const restored = queueReducer(cur, action);
-        const track = trackAt(restored, restored.currentIndex);
-        remoteSeenRef.current = saved.seen;
-        resumeAtRef.current = track ? { entryId: track.entryId, position: saved.position } : null;
-        applyAction(action);
+    const controller = new AbortController();
+    const actions = userActionsRef.current;
+    const saved = owner && cur.currentIndex < 0 ? readStoredQueue(owner) : null;
+    const restore = async () => {
+      if (!saved) return;
+      remoteSeenRef.current = saved.seen;
+      const resolution = canResolveQueue ? await resolveSavedQueue(saved, controller.signal) : null;
+      if (controller.signal.aborted || userActionsRef.current !== actions) return;
+
+      const action: QueueAction = { type: "RESTORE_QUEUE", ...saved };
+      const restored = queueReducer(cur, action);
+      const next = resolution ? queueReducer(restored, resolution) : restored;
+      const track = trackAt(next, next.currentIndex);
+      const position = resumePosition(restored, track, saved.position);
+      resumeAtRef.current = track ? { entryId: track.entryId, position } : null;
+      applyAction(action);
+      if (resolution) {
+        applyAction(resolution);
+        writeStoredQueue(serializeQueue(next, { owner, position, seen: remoteSeenRef.current }));
+        const removed = restored.queue.length - next.queue.length;
+        if (removed > 0)
+          showInfo(
+            `Removed ${removed} unavailable track${removed === 1 ? "" : "s"} from the queue`,
+          );
       }
-    }
-    const doneOwner = owner;
-    queueMicrotask(() => setHydratedOwner(doneOwner));
-  }, [engine, owner]);
+    };
+    queueMicrotask(async () => {
+      await restore();
+      if (!controller.signal.aborted) setHydratedOwner(owner);
+    });
+    return () => controller.abort();
+  }, [canResolveQueue, engine, owner, showInfo]);
 
   useEffect(() => {
     if (!owner) return undefined;
@@ -1375,7 +1456,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         .then(({ tracks, hasMore }) => {
           const latest = stateRef.current;
           if (!ownsQueueRef.current || latest.queue !== queue) return;
-          if (latest.isShuffleEnabled !== shuffle || latest.repeatMode === "one") return;
+          if (latest.isShuffleEnabled !== shuffle || repeatsTrack(latest.repeatMode)) return;
           if (tracks.length === 0) {
             libraryExhaustedRef.current = true;
             return;
@@ -1615,7 +1696,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         queue: restored.queue,
         playbackOrder: restored.playbackOrder,
         currentIndex: restored.currentIndex,
-        source: restored.source,
+        source: withoutSmartShuffle(restored.source),
         isShuffleEnabled: restored.isShuffleEnabled,
         repeatMode: restored.repeatMode,
         autoplay: restored.autoplay,
@@ -1769,6 +1850,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
           isLoading: false,
           isPlaying: false,
           isStarting: false,
+          smartRepeat: null,
           duration: (interrupted?.durationMs ?? 0) / 1000,
         }
       : playback,
@@ -1903,6 +1985,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       isPlaying: playback.isPlaying,
       isLoading: playback.isLoading,
       isStarting: playback.isStarting,
+      smartRepeat: playback.smartRepeat,
       duration: playback.duration,
       isShuffleEnabled: state.isShuffleEnabled,
       repeatMode: state.repeatMode,
@@ -1927,6 +2010,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       playback.isLoading,
       playback.isPlaying,
       playback.isStarting,
+      playback.smartRepeat,
       queueElsewhere,
       state.currentIndex,
       state.error,

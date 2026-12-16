@@ -360,7 +360,7 @@ type LibraryItemMenuProps = {
   menuLabel?: string;
   disabled?: boolean;
   contextMenu?: boolean;
-  trigger?: boolean;
+  externalTrigger?: HTMLElement;
   onLongPress?: () => void;
   content?: LibraryMenuItem["submenuContent"];
   align?: "start" | "end";
@@ -578,7 +578,6 @@ const LIBRARY_MENU_DEFAULTS = {
   triggerClassName: "native-library-item-menu__trigger",
   disabled: false,
   contextMenu: true,
-  trigger: true,
   align: "end" as "start" | "end",
 };
 
@@ -597,7 +596,7 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
     menuLabel = `${label} actions`,
     disabled,
     contextMenu,
-    trigger,
+    externalTrigger,
     onLongPress,
     content,
     align,
@@ -641,23 +640,30 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
     });
   }, [activeMobileSubmenu?.id, isMobile, open]);
 
-  const closeMenu = useCallback((restoreFocus = true) => {
-    const registeredCloser = registeredCloserRef.current;
-    const ownsActiveMenu = registeredCloser !== null && activeMenuCloser === registeredCloser;
-    setOpen(false);
-    setOpenSubmenuId(null);
-    setAnchor(null);
-    setPosition(null);
-    setSubmenuSide("right");
-    setPendingAction("");
-    if (ownsActiveMenu) {
-      activeMenuCloser = null;
-      registeredCloserRef.current = null;
-    }
-    if (restoreFocus && ownsActiveMenu) {
-      window.requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
-    }
-  }, []);
+  const focusTrigger = useCallback(() => {
+    (externalTrigger ?? triggerRef.current)?.focus({ preventScroll: true });
+  }, [externalTrigger]);
+
+  const closeMenu = useCallback(
+    (restoreFocus = true) => {
+      const registeredCloser = registeredCloserRef.current;
+      const ownsActiveMenu = registeredCloser !== null && activeMenuCloser === registeredCloser;
+      setOpen(false);
+      setOpenSubmenuId(null);
+      setAnchor(null);
+      setPosition(null);
+      setSubmenuSide("right");
+      setPendingAction("");
+      if (ownsActiveMenu) {
+        activeMenuCloser = null;
+        registeredCloserRef.current = null;
+      }
+      if (restoreFocus && ownsActiveMenu) {
+        window.requestAnimationFrame(focusTrigger);
+      }
+    },
+    [focusTrigger],
+  );
 
   const openMenu = useCallback(
     (nextAnchor: MenuAnchor) => {
@@ -882,7 +888,7 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
     try {
       if (item.closeBeforeSelect) {
         closeMenu(false);
-        triggerRef.current?.focus({ preventScroll: true });
+        focusTrigger();
         await item.onSelect?.(event);
         return;
       }
@@ -940,7 +946,7 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
 
   return (
     <div className="native-library-item-menu" ref={menuRootRef}>
-      {trigger ? (
+      {!externalTrigger ? (
         <MenuTrigger
           ref={triggerRef}
           className={`${triggerClassName}${open ? " is-open" : ""}`}

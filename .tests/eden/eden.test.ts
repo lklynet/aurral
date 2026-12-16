@@ -22,7 +22,13 @@ import {
 import { implausibleBitrateKbps } from "../../backend/services/trackMatching/candidateNormalizer.ts";
 import { loadCatalogue } from "../../eden/catalogue/catalogue.ts";
 import { writeSilentFlac } from "../../eden/library/flac.ts";
-import { LOSSY_LABEL, planLibrary, planWorld, worldSongId } from "../../eden/library/generate.ts";
+import {
+  LOSSY_LABEL,
+  planLibrary,
+  planWorld,
+  trackFileName,
+  worldSongId,
+} from "../../eden/library/generate.ts";
 import { createAuthority, hostIssuer } from "../../eden/outside/certificates.ts";
 import {
   LARGE_PLAYLIST_ID,
@@ -85,6 +91,10 @@ test("the world offers only albums the Library lacks, the same ones on every run
     planWorld(catalogue).map((release) => release.name),
     world.map((release) => release.name),
   );
+  const scene = world.find((release) => release.tracks[0]?.album.title === "Get Ready");
+  const song = scene?.tracks.find(({ track }) => track.trackname === "Slow Jam");
+  assert.ok(song);
+  assert.equal(trackFileName(song, "flac"), "06-new_order-slow_jam.flac");
   const lossy = world.filter((release) => release.name.endsWith(LOSSY_LABEL));
   assert.equal(lossy.length, 1);
   assert.equal(world.at(-1), lossy[0]);
@@ -105,11 +115,19 @@ test("the certificate authority issues a certificate for the host a client asks 
 });
 
 test("the outside stand-ins answer in the shapes Aurral's clients read", async () => {
-  const artist = music.popular[0];
+  const artist = music.popular.find((entry) => entry.name === "Radiohead");
   assert.ok(artist);
   assert.ok(
     tourFor(artist).some((show) => show.city === "Portland" && show.artists[0]?.mbid === artist.id),
   );
+  const retired = music.popular.find((entry) => entry.name === "The Beatles");
+  assert.ok(retired);
+  assert.deepEqual(tourFor(retired), []);
+  assert.ok(artist.image);
+  assert.ok(tourFor(artist).every((show) => show.image === artist.image));
+  assert.partialDeepStrictEqual(ask("https://api.zippopotam.us/us/94103"), {
+    places: [{ "place name": "San Francisco", "state abbreviation": "CA" }],
+  });
   const documents = buildPlaylistPools(music, () => null);
   const { pools, editions, membership } = documents;
   const index = v.parse(playlistIndexSchema, documents);

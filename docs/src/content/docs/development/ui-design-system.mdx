@@ -15,7 +15,7 @@ Aurral's interface puts the music first. Surfaces and chrome stay monochrome so 
 
 ## Type
 
-Aurral uses Plus Jakarta Sans Variable (`@fontsource-variable/plus-jakarta-sans`) for interface text and Mona Sans Variable (`@fontsource-variable/mona-sans`) for hero and collection titles. Use `var(--font-sans)` for text, `var(--font-display)` for artist, album, playlist, and fullscreen lyric heroes, and `var(--font-mono)` for paths, versions, and other machine values.
+Aurral uses Plus Jakarta Sans (`--font-sans`) for interface text and Archivo (`--font-display`) for prominent titles. Use `--font-mono` for paths, versions, and other machine values.
 
 Every `font-size` uses a `--aurral-font-*` token:
 
@@ -33,9 +33,11 @@ Every `font-size` uses a `--aurral-font-*` token:
 | `--aurral-font-xs`      | 12px              | Metadata under a title              |
 | `--aurral-font-2xs`     | 11px              | Table headings, counts              |
 
-Use weights 400, 500, 600, and 700 only. Titles and section headings use 700. Buttons, tabs, and row titles that need emphasis use 600.
+- Use Plus Jakarta Sans at 400, 500, 600, or 700 for everyday text. Buttons, tabs, and row titles that need emphasis use 600. Section headings use 700 with `--aurral-tracking-title`.
+- Page, album, and playlist titles use Archivo at `--aurral-weight-title` (800) with `--aurral-tracking-display`.
+- Artist names in the hero and the current fullscreen lyric use Archivo at `--aurral-weight-display` (900) with `--aurral-tracking-hero`. Generated playlist covers use the same weight from the bundled Archivo Black font.
 
-Titles tighten with `--aurral-tracking-title`, and the display size uses `--aurral-tracking-display`. All other text uses normal tracking. Write labels in sentence case. Do not add uppercase labels, wide tracking, or a small eyebrow above a title.
+Keep normal tracking on other text. Write labels in sentence case. Do not add uppercase labels, wide tracking, or a small eyebrow above a title.
 
 Wrapped's story cards are posters, not interface. They set their own type in `frontend/src/pages/wrapped.css`, which the checker exempts from the type and radius rules.
 
@@ -164,7 +166,7 @@ Show only actions the listener can use. Check playlist access separately from pe
 
 - **Favorite** (heart) bookmarks an artist, album or catalog playlist without downloading music or starting a sync. Library tracks share their favorite state with the player and Subsonic. Use the favorite ID on saved playlist and Flow songs, including saved samples. Offer **Favorite** in **More** on browse cards and rows. Keep the heart directly available on detail pages and in the player. Omit the action for standalone catalog samples and local playlists. Disable only the item being saved. Confirm saves from the menu with a toast and offer **Undo** after removal.
 - **Add to Library** (download icon) queues a missing track. Show **Queued**, **Downloading**, **Needs review** or **Download failed** beside the artist. Use `useTrackDownload` for the action in **More** and in the player. Retry the existing job. Offer review only to listeners who can act on it. **Add to playlist** (plus) chooses a destination.
-- **Add to Library** never interrupts playback. Offer **Play when ready** in the single-song confirmation on the local player. **Save only** cancels automatic playback and keeps the download. Only the most recent opt-in applies. Cancel it if the listener changes playback or leaves the player session.
+- **Add to Library** never interrupts playback. In the local single-song confirmation, offer **Queue when ready** during music and **Play when ready** while idle or previewing that song. Queue the file first in **Up next** when it becomes playable, even if playback has advanced. Clearing the queue cancels a pending insertion. Changing playback cancels an automatic start. Only the latest choice applies. **Save only** or leaving the player session cancels either action and keeps the download.
 - A playable Library file changes the row to **Play** and updates the collection counts. Keep a running clip labeled **Preview** with its own clock. Both **Play full song** and **Play when ready** start the Library file from the beginning and preserve upcoming full songs.
 - **Sync playlist** (circular arrows) confirms how many tracks the Library can supply, how many Aurral will try to download and how often the list updates. Show **Synced from Deezer** with the source in the header. Keep **Sync now** and **Auto-sync** in **More**. Reserve **Save as playlist** for a one-time copy.
 - **Delete playlist** keeps music by default, including on synced playlists. Removing files downloaded for the playlist requires a separate opt-in.
@@ -195,6 +197,8 @@ Build every section from the primitives in `pages/Settings/SettingsLayout.tsx`:
 - `SettingsServiceRow` shows a service name, a short status (**On**, **Off**, **Not set up**, or **Needs setup**), and a chevron. It opens the service's detail in the same pane. Do not add card grids or a modal per service.
 - Use a table only for a few short columns. When each item has a description or several values, use two-line rows like **Status > Tasks**: name and description on the left, schedule and result on the right.
 
+In Library settings, group managed and read-only paths under **Folders**. Use labeled radio rows for the release window and for keeping or moving originals. Keep the active filters visible when **Advanced** is closed. Show the effect of changing artist defaults and the source and destination of a folder import before applying changes.
+
 Larger editors that are not settings use the same frame: `SettingsShell` for the modal and its list, and `SettingsPane` for the bar and content column. The flow editor lists flows, and playlist import lists sources. An action that moves forward, such as **Import**, sits in the bar.
 
 Account sections show for everyone. Server sections show only to people who can manage the server, and their data never loads for anyone else. Changes save automatically. Toggles, selects, and actions save at once. A text field saves when focus leaves it, so a half-typed value never saves. Queue a save through `afterTextEntry` in `utils/afterTextEntry.ts` to get this rule. A detail that edits a draft, such as a webhook, saves with its own button.
@@ -224,6 +228,8 @@ Artwork can use colors extracted from the artwork. Keep those values tied to art
 The stylesheet owns Aurral's own light and dark colors. Other themes are stored as a few input colors, and `frontend/src/utils/theme.ts` generates the color roles from them with contrast targets and writes them over the stylesheet values. A token outside those roles keeps Aurral's value in every theme, so derive a new color token from a role token when it should follow the theme. The **Immersive mode** setting, on by default, is the one exception to the artwork rule above. It feeds the cover color through the same contrast checks, so components should not apply artwork colors to controls themselves.
 
 Immersive mode also controls artwork washes at the top of Trending, detail pages, and profiles and in Now playing, plus decorative artwork backdrops in search. Use `useArtworkWash` for extracted background colors so they follow this preference. To tint a card's hover from its artwork, spread `artworkHoverTint` on the card and read `--card-tint-surface` and `--card-tint-text` in its CSS with a neutral fallback. The theme document keeps the stored `matchArtwork` field so existing account and browser preferences carry over.
+
+In Appearance, place the System, Light and Dark controls above the theme circles. Show built-in and custom themes together, mark the selection with a ring and check, and apply each choice immediately. Keep Immersive mode below the circles. Put creation, editing and import in **Appearance > Manage**. Show the same sample track and cover for each preset so the colors are easy to compare. Use the preset palette for the current light or dark mode and keep the preview independent of the playing track.
 
 ## Reuse shared controls
 

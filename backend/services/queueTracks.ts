@@ -99,9 +99,15 @@ type PublicTrack = PublicLibrary["tracks"][number];
 function selectPlayableQueueTrack(
   track: PublicTrack | undefined,
   albums: Map<number, PublicAlbum>,
+  preferredAlbum?: number | null,
 ) {
   if (!track) return null;
-  for (const { albumId } of track.albums) {
+  const copies = preferredAlbum
+    ? track.albums.toSorted(
+        (a, b) => Number(b.albumId === preferredAlbum) - Number(a.albumId === preferredAlbum),
+      )
+    : track.albums;
+  for (const { albumId } of copies) {
     const album = albums.get(albumId);
     const file = album && selectCanonicalFile(track.files, album.id, Boolean(album.managed));
     if (album && file?.available) return { album, file };
@@ -138,23 +144,33 @@ function buildQueueTrackFromLibraryEntry(
   });
 }
 
-export function toQueueTracks(trackIds: number[]) {
-  const library = buildPublicLibrary(getLibraryForTrackIds({ ids: trackIds, availableOnly: true }));
+export function queueTrackLookup(trackIds: number[], source?: "local") {
+  const library = buildPublicLibrary(
+    getLibraryForTrackIds({ ids: trackIds, availableOnly: true, source }),
+  );
   const artists = new Map(library.artists.map((artist) => [artist.id, artist]));
   const albums = new Map(library.albums.map((album) => [album.id, album]));
   const tracks = new Map(library.tracks.map((track) => [track.id, track]));
-  return trackIds.flatMap((trackId) => {
+  return (trackId: number, preferredAlbum?: number | null, fileId?: number) => {
     const track = tracks.get(trackId);
-    const match = selectPlayableQueueTrack(track, albums);
-    if (!track || !match) return [];
-    return [
-      buildQueueTrackFromLibraryEntry(
-        track,
-        match.album,
-        match.file,
-        artists.get(match.album.artistId),
-      ),
-    ];
+    const match = selectPlayableQueueTrack(track, albums, preferredAlbum);
+    if (!track || !match || (fileId !== undefined && fileId !== match.file.id)) return null;
+    return buildQueueTrackFromLibraryEntry(
+      track,
+      match.album,
+      match.file,
+      artists.get(match.album.artistId),
+    );
+  };
+}
+
+export function toQueueTracks(trackIds: number[], fileIds?: Map<number, number>) {
+  const lookup = queueTrackLookup(trackIds);
+  return trackIds.flatMap((trackId) => {
+    const fileId = fileIds?.get(trackId);
+    if (fileIds && fileId === undefined) return [];
+    const track = lookup(trackId, null, fileId);
+    return track ? [track] : [];
   });
 }
 

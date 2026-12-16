@@ -179,6 +179,9 @@ export function seedPerfLibrary(
         }
       }
     }
+    db.exec(
+      "UPDATE audio_profiles SET bpm=80 + file_id % 72, features=zeroblob(192) WHERE file_id%4<>0",
+    );
   })();
 
   return {

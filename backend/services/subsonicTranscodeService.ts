@@ -1,3 +1,4 @@
+import { trackAudioTransfer } from "./playbackActivity.ts";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -125,8 +126,10 @@ export async function streamSubsonicAudio(
   options: StreamOptions,
 ) {
   const plan = await planAudio(filePath, options);
-  if (plan === "raw") return sendAudioFile(req, res, filePath);
+  if (res.destroyed) return true;
   if (plan === "missing") return false;
+  trackAudioTransfer(res);
+  if (plan === "raw") return sendAudioFile(req, res, filePath);
   if (plan === "flac" || plan === "mp4") {
     const copy = await flacCopy(filePath, plan).catch((error: unknown) => error);
     if (typeof copy !== "string") {
@@ -143,6 +146,10 @@ export async function streamSubsonicAudio(
     res.writeHead(200, { "Content-Type": plan.contentType }).end();
     return true;
   }
+  return streamTranscode(res, plan);
+}
+
+async function streamTranscode(res: ServerResponse, plan: ReturnType<typeof buildFfmpegPlan>) {
   const child = spawn("ffmpeg", plan.args, { stdio: ["ignore", "pipe", "pipe"] });
   let spawnError: NodeJS.ErrnoException | undefined;
   child.on("error", (error) => {

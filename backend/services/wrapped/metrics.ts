@@ -22,6 +22,7 @@ export type WrappedPlay = {
   albumArtist?: string | null;
   album?: string | null;
   albumKey?: string | null;
+  eventTrackId?: string;
   trackMbid?: string | null;
   artistMbid?: string | null;
   albumMbid?: string | null;
@@ -160,6 +161,7 @@ type Tally = {
   artist: string;
   album: string | null;
   plays: number;
+  durationMs?: number | null;
   timedMs: number;
   untimedPlays: number;
   firstPlayedAt: number;
@@ -219,6 +221,7 @@ function tallyWrappedEntity(
   else row.untimedPlays++;
   mergeTallyIdentity(row, play, mbid);
   target.set(key, row);
+  return row;
 }
 
 function albumKeyRank(key: string) {
@@ -235,7 +238,7 @@ function playAlbumKeys(play: WrappedPlay) {
   return keys;
 }
 
-function buildWrappedAlbumIndex(plays: WrappedPlay[]) {
+export function buildWrappedAlbumIndex(plays: WrappedPlay[]) {
   const albumParent = new Map<string, string>();
   const findAlbumRoot = (key: string): string => {
     let root = key;
@@ -271,18 +274,21 @@ function buildWrappedAlbumIndex(plays: WrappedPlay[]) {
     const [first] = playAlbumKeys(play);
     if (!first) continue;
     const canonical = findAlbumRoot(first);
-    const albumArtist = play.albumArtist || play.artist;
-    const nameKey = `${wrappedKey(albumArtist)}\u0000${wrappedKey(play.album)}`;
+    const nameKey = albumNameKey(play);
     albumIdsByName.set(nameKey, (albumIdsByName.get(nameKey) ?? new Set()).add(canonical));
   }
   return { findAlbumRoot, albumIdsByName };
 }
 
-function resolveCanonicalAlbumKey(
+function albumNameKey(play: WrappedPlay) {
+  return `${wrappedKey(play.albumArtist || play.artist)}\u0000${wrappedKey(play.album || "")}`;
+}
+
+export function resolveCanonicalAlbumKey(
   play: WrappedPlay,
-  nameKey: string,
   albumIndex: ReturnType<typeof buildWrappedAlbumIndex>,
 ) {
+  const nameKey = albumNameKey(play);
   const knownIds = albumIndex.albumIdsByName.get(nameKey);
   const [first] = playAlbumKeys(play);
   const canonical = first ? albumIndex.findAlbumRoot(first) : null;
@@ -354,8 +360,7 @@ function recordWrappedPlayAlbum(params: {
   const { play, duration, albumIndex, albums, albumSongs } = params;
   if (!play.album) return;
   const albumArtist = play.albumArtist || play.artist;
-  const nameKey = `${wrappedKey(albumArtist)}\u0000${wrappedKey(play.album)}`;
-  const albumKey = resolveCanonicalAlbumKey(play, nameKey, albumIndex);
+  const albumKey = resolveCanonicalAlbumKey(play, albumIndex);
   const existingAlbum = albums.get(albumKey);
   tallyWrappedEntity(
     albums,
@@ -421,7 +426,15 @@ function aggregateWrappedPlays(
     if (!isCompilationArtist) {
       tallyWrappedEntity(artists, artistKey, play.artist, play, duration, play.artistMbid);
     }
-    tallyWrappedEntity(songs, songKey(play), play.title, play, duration, play.trackMbid);
+    const song = tallyWrappedEntity(
+      songs,
+      songKey(play),
+      play.title,
+      play,
+      duration,
+      play.trackMbid,
+    );
+    if (song.album === play.album) song.durationMs ??= play.durationMs;
     recordWrappedPlayAlbum({ play, duration, albumIndex, albums, albumSongs });
     recordWrappedPlayTimeBuckets({
       play,

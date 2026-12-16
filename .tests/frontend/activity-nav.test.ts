@@ -13,6 +13,7 @@ import {
   normalizeActivityStatus,
   matchesActivityView,
 } from "../../lib/activity.ts";
+import { getActivityPollIntervalMs } from "../../frontend/src/utils/requestScheduling.ts";
 import { activityRequest } from "./fixtures.ts";
 
 test("old Activity links open the corresponding panel without dropping the underlying page filters", () => {
@@ -41,6 +42,25 @@ test("processing items appear in queue not history", () => {
   assert.equal(matchesActivityView(active, "queue"), true);
   assert.equal(matchesActivityView(active, "review"), false);
   assert.equal(matchesActivityView(active, "history"), false);
+});
+
+test("Activity refreshes pending analysis even with the playlist socket connected", () => {
+  const overview = { isConnected: true, isListLikeView: true };
+  assert.equal(getActivityPollIntervalMs({ ...overview, hasPendingAnalysis: true }), 15_000);
+  assert.equal(getActivityPollIntervalMs({ ...overview, hasPendingAnalysis: false }), 60_000);
+});
+
+test("Activity polls a downloading track before its first percentage arrives", () => {
+  const interval = (status: string, progress: number | null) =>
+    getActivityPollIntervalMs({
+      isConnected: true,
+      isListLikeView: true,
+      items: [activityRequest({ status, progress })],
+    });
+  assert.equal(interval("processing", null), 5_000);
+  assert.equal(interval("processing", 0), 5_000);
+  assert.equal(interval("pending", 40), 60_000);
+  assert.equal(interval("completed", null), 60_000);
 });
 
 test("completed items appear in history", () => {

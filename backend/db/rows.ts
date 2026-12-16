@@ -15,6 +15,13 @@ export interface AudioLoudnessRow {
   measured_at: number;
 }
 
+export interface AudioProfilesRow {
+  file_id: number;
+  bpm: number | null;
+  features: Buffer | null;
+  sample: number;
+}
+
 export interface AurralHistoryRow {
   id: string | null;
   kind: string;
@@ -140,6 +147,7 @@ export interface DownloadJobsRow {
   retry_cycle: number;
   active_attempt_id: string | null;
   cancelled_at: number | null;
+  quality_upgrade_misses: number;
 }
 
 export interface DownloadJobsRevisionRow {
@@ -494,6 +502,7 @@ export interface MetadataResponseCacheRow {
   response: Buffer;
   fresh_until: number;
   stale_until: number;
+  fields_json: string | null;
 }
 
 export interface MusicbrainzArtistMbidCacheRow {
@@ -553,6 +562,7 @@ export interface PlaylistTracksRow {
   artist_aliases_json: string;
   reason: string | null;
   added_by_user_id: number | null;
+  smart_pending: number;
 }
 
 export interface PlaylistsRow {
@@ -570,6 +580,7 @@ export interface PlaylistsRow {
   created_at: number;
   updated_at: number;
   position: number;
+  smart_organize: number;
 }
 
 export interface PlaylistsRevisionRow {
@@ -677,6 +688,25 @@ export interface SlskdTransferHistoryRow {
   actual_duration_ms: number | null;
   created_at: number;
   cleaned_at: number | null;
+}
+
+export interface SmartRepeatPlansRow {
+  path: string;
+  size: number;
+  mtime_ms: number;
+  plan: string;
+}
+
+export interface SoundGroupsRow {
+  id: string;
+  title: string | null;
+  members: string;
+}
+
+export interface SoundIndexRow {
+  id: number;
+  changes: number;
+  indexed: number;
 }
 
 export interface SpotifyImportArtistsRow {

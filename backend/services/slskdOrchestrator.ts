@@ -16,14 +16,16 @@ import {
   buildAlbumSearchTiers,
   buildTrackSearchTiers,
   collectBypassQueries,
+  compareSoulseekPeers,
   selectRankedMatchAttempts,
   shouldTryBypassQuery,
 } from "./downloadJobs/trackSearchQueries.ts";
 import {
   buildSourceCandidates,
-  buildSoulseekCandidates,
+  DECISION_RANK,
+  soulseekEntries,
   formatNoSuitableResultsReason,
-  prefilterCandidates,
+  hasSoulseekMatches,
   toPipelineCandidate,
   usableEvaluationEntries,
   validateDownloadedTrackFile,
@@ -32,8 +34,11 @@ import { resolveDownloadRoot } from "./downloadPaths.ts";
 import { getPathMappings, resolveLocalPath } from "./pathMappings.ts";
 import {
   buildSlskdRankingHistoryOptions,
+  markSlskdHistoryRowCleaned,
   recordSlskdTransferOutcome,
 } from "./slskdTransferHistory.ts";
+import type { JsonObject } from "./jobs/queue.ts";
+import type { Move, Wake } from "./jobs/parkedJobs.ts";
 import {
   isSoulseekLoggedOutError,
   SOULSEEK_LOGGED_OUT_MESSAGE,
@@ -72,10 +77,13 @@ import {
   withPipelineCommitLock,
 } from "./downloadJobs/downloadCancellation.ts";
 import { deferForInactiveOwner } from "./downloadJobs/playlistOwnerStatus.ts";
-import { createSearchResultCache } from "./downloadJobs/searchResultCache.ts";
+import { createSearchResultCache, searchQueryKey } from "./downloadJobs/searchResultCache.ts";
 import createCache from "./apiClients/simpleCache.ts";
-import type { SoulseekSearchItem, TrackSearchContext } from "./downloadJobs/trackSearchQueries.ts";
-import type { SearchTrackRequest } from "./trackMatching/trackIdentity.ts";
+import type { SoulseekSearchItem } from "./downloadJobs/trackSearchQueries.ts";
+import {
+  withRomanizedArtistAlias,
+  type SearchTrackRequest,
+} from "./trackMatching/trackIdentity.ts";
 import {
   recordTrackJobMoving,
   recordTrackJobWaiting,
@@ -105,6 +113,7 @@ type SlskdCandidate = {
 type SlskdPayload = PipelineStep & {
   source: "slskd";
   albumTransfers?: (SlskdTransfer | null)[] | null;
+  albumFilenames?: Record<string, string> | null;
   searchQueries?: string[] | null;
   searchQueryIndex?: number;
   searchIds?: string[];
@@ -117,11 +126,14 @@ type SlskdPayload = PipelineStep & {
   pollAttempts?: number;
   delaySeconds?: number;
   eventOffset?: number | null;
+  eventScan?: { offset: number; total: number } | null;
+  eventCheckedAt?: number | null;
   legacyTransfer?: { id?: string; username?: string } | null;
   lastProgress?: string | null;
   lastProgressAt?: number | null;
   tailSince?: number | null;
   deadlineAt?: number | null;
+  sweptTransfers?: SlskdTransfer[] | null;
   batch?: SlskdBatch | null;
   batchId?: string | null;
 };
@@ -163,7 +175,7 @@ type SlskdSearchStep =
     }>;
 type FileMatch = { path: string; size: number; mtimeMs: number };
 
-type SlskdSearchOptions = Awaited<ReturnType<typeof getWorkerSearchOptions>> & {
+type SlskdSearchOptions = ReturnType<typeof buildSlskdRankingHistoryOptions> & {
   deniedSourceKeys: Set<string>;
   qualityProfile: ReturnType<typeof getQualityProfile>;
   currentTier: string | null | undefined;
@@ -180,13 +192,15 @@ type PayloadOutcomeDetails = {
   sourcePath?: string | null;
   finalPath?: string | null;
   validation?: unknown;
+  cleaned?: boolean;
 };
 
 import { getQualityProfile } from "./qualityProfile.ts";
 import {
-  getAdvertisedQualityRank,
-  getQualityTier,
-  orderAdvertisedQualityCandidates,
+  classifyAdvertisedQuality,
+  isAdvertisedQualityEligible,
+  isQualityUpgrade,
+  normalizeQualityProfile,
 } from "./qualityProfileModel.ts";
 
 const searchResults = createSearchResultCache<SoulseekSearchItem>();
@@ -201,11 +215,10 @@ const updateSlskdMetaStmt = db.prepare(`
   WHERE id = ?
 `);
 
-const DECISION_RANKS: Partial<
-  Record<ReturnType<typeof usableEvaluationEntries>[number]["decision"], number>
-> = { accept: 0, verify: 1, review: 2 };
-
 const TRANSFER_RESET = Object.freeze({
+  batch: null,
+  eventScan: null,
+  eventCheckedAt: null,
   batchId: null,
   legacyTransfer: null,
   lastProgress: null,
@@ -213,15 +226,26 @@ const TRANSFER_RESET = Object.freeze({
   progress: null,
   tailSince: null,
   deadlineAt: null,
+  sweptTransfers: null,
 });
-const ALBUM_TRANSFER_RESET = Object.freeze({ ...TRANSFER_RESET, albumTransfers: null });
+const ALBUM_TRANSFER_RESET = Object.freeze({
+  ...TRANSFER_RESET,
+  albumTransfers: null,
+  albumFilenames: null,
+});
 const STALLED_TRANSFER_MS = 30 * 60 * 1000;
 const QUEUED_TRANSFER_MS = 10 * 60 * 1000;
 const TAIL_ALBUM_TRANSFER_MS = 20 * 60 * 1000;
-const searchMonitors = createCache<ReturnType<typeof slskdClient.monitorSearch>>(10 * 60, 100);
+const searchMonitors = createCache<ReturnType<typeof slskdClient.monitorSearch>>(20 * 60, 100);
 const MIN_SEARCH_CANDIDATES = 3;
 const MAX_DOWNLOAD_CANDIDATES = 7;
 const MAX_TRANSFER_RETRIES_PER_CANDIDATE = 1;
+const MAX_EVENT_POLL_PAGES = 5;
+const EVENT_POLL_PAGE_SIZE = 100;
+const STALE_EVENT_CHECK_MS = 30_000;
+const IN_FLIGHT_QUERY_TTL_SECONDS = 120;
+const IN_FLIGHT_WAIT_DELAY_SECONDS = 2;
+const SKIPPED_SCAN_DIRS = new Set([".aurral-slskd-shared", ".git", "node_modules"]);
 export const POLL_DELAY_SECONDS = 3;
 const SOULSEEK_LOGIN_RECHECK_SECONDS = 60;
 const SOULSEEK_LOGIN_WAIT_LIMIT_MS = 45 * 60 * 1000;
@@ -232,10 +256,6 @@ const SOULSEEK_LOGIN_WAIT_LIMIT_MS = 45 * 60 * 1000;
 const SLSKD_QUEUED_SEARCH_LIMIT_MS = 15 * 60 * 1000;
 export const SLSKD_NOT_CONFIGURED_MESSAGE =
   "slskd is not configured. Enable slskd and add its Server URL in Settings → Downloads to enable Soulseek downloads for flows and playlists.";
-
-export function buildSlskdSearchTierGroups(resolvedTrack: TrackSearchContext) {
-  return buildTrackSearchTiers(resolvedTrack);
-}
 
 function isDeniedSoulseekFile(
   raw: { user?: unknown; file?: unknown } | null | undefined,
@@ -264,6 +284,7 @@ function selectAlbumFolders(
     {
       manifest: searchOptions.manifest,
       profile: searchOptions.qualityProfile || getQualityProfile(),
+      getUserQueuePenalty: searchOptions.getUserQueuePenalty,
       currentTiers: searchOptions.upgrade
         ? new Map(
             (searchOptions.albumJobs ?? []).map((job) => [
@@ -276,53 +297,66 @@ function selectAlbumFolders(
   );
 }
 
+type QualityCandidateRaw = {
+  file?: unknown;
+  bitrate?: unknown;
+  bitRate?: unknown;
+  bitDepth?: unknown;
+  sampleRate?: unknown;
+};
+
+function createQualityRanker(
+  profile: unknown,
+  currentTier: string | null | undefined,
+  upgrade: boolean,
+) {
+  const normalized = normalizeQualityProfile(profile);
+  const rankByTier = new Map<string, number>();
+  for (const [index, tier] of normalized.order.entries()) {
+    if (!normalized.enabled.includes(tier)) continue;
+    if (upgrade && !isQualityUpgrade({ tier }, currentTier, normalized)) continue;
+    rankByTier.set(tier, index);
+  }
+  return (raw: QualityCandidateRaw) => {
+    const bitrate = raw.bitrate ?? raw.bitRate;
+    const tier = classifyAdvertisedQuality(raw.file, bitrate, raw);
+    if (tier !== null) return rankByTier.get(tier) ?? null;
+    return isAdvertisedQualityEligible(raw.file, bitrate, {
+      profile: normalized,
+      currentTier: currentTier || null,
+      upgrade,
+      advertised: raw,
+    })
+      ? Number.MAX_SAFE_INTEGER
+      : null;
+  };
+}
+
 export function hasSlskdSearchCandidates(
   aggregated: SoulseekSearchItem[],
   resolvedTrack: SearchTrackRequest,
-  searchOptions: Partial<SlskdSearchOptions> | undefined,
+  searchOptions: Partial<SlskdSearchOptions> = {},
 ) {
-  if (searchOptions?.albumJobs) {
+  if (searchOptions.albumJobs) {
     return (
       selectAlbumFolders(aggregated, { ...searchOptions, albumJobs: searchOptions.albumJobs })
         .decision === "selectable"
     );
   }
-  // Node-only pre-filter: no matcher process is spawned during searches.
-  // Soulseek folder plausibility is source evidence, not a fuzzy identity
-  // score; use it here so an early exit cannot be triggered by unrelated
-  // same-format files before the shared title and artist matcher runs.
-  const built = buildSoulseekCandidates(aggregated, resolvedTrack, searchOptions);
-  const prefiltered = prefilterCandidates({
-    request: resolvedTrack,
-    source: "soulseek",
-    candidates: built.candidates,
-  })
-    .filter(
-      (entry, index) =>
-        !entry.rejected &&
-        built.providerEvidence[index]?.folder.plausible &&
-        !isDeniedSoulseekFile(entry.candidate.raw, searchOptions?.deniedSourceKeys),
-    )
-    .map((entry) => entry.candidate);
-  const eligible = orderAdvertisedQualityCandidates(prefiltered, {
-    profile: searchOptions?.qualityProfile || getQualityProfile(),
-    currentTier: searchOptions?.currentTier || null,
-    upgrade: searchOptions?.upgrade === true,
-    readName: (entry) => entry.raw.file,
-    readBitrate: (entry) => entry.raw.bitrate ?? entry.raw.bitRate,
-    readAdvertised: (entry) => entry.raw,
-  });
-  return eligible.length >= MIN_SEARCH_CANDIDATES;
-}
-
-async function getWorkerSearchOptions() {
-  const profile = getQualityProfile();
-  const firstEnabled = profile.order.find((id) => profile.enabled.includes(id));
-  return {
-    preferredFormat: getQualityTier(firstEnabled)?.family || "flac",
-    strictFormat: false,
-    ...buildSlskdRankingHistoryOptions(),
-  };
+  if (aggregated.length < MIN_SEARCH_CANDIDATES) return false;
+  const rankQuality = createQualityRanker(
+    searchOptions.qualityProfile || getQualityProfile(),
+    searchOptions.currentTier || null,
+    searchOptions.upgrade === true,
+  );
+  const listing = withRomanizedArtistAlias(resolvedTrack);
+  return hasSoulseekMatches(
+    listing,
+    soulseekEntries(aggregated, listing, { ...searchOptions, plausibleOnly: true }),
+    (raw) =>
+      rankQuality(raw) !== null && !isDeniedSoulseekFile(raw, searchOptions.deniedSourceKeys),
+    MIN_SEARCH_CANDIDATES,
+  );
 }
 
 function classifyTransferState(state: string | null | undefined) {
@@ -365,43 +399,6 @@ function getPayloadSearchIds(payload: SlskdPayload) {
   return [...new Set(ids.map((entry) => String(entry || "").trim()).filter(Boolean))];
 }
 
-function getCandidateRetryCount(payload: SlskdPayload, candidateIndex: number | null = null) {
-  const index =
-    candidateIndex == null ? Number(payload.candidateIndex || 0) : Number(candidateIndex || 0);
-  const counts: Record<number, number> =
-    payload.candidateRetryCounts && typeof payload.candidateRetryCounts === "object"
-      ? payload.candidateRetryCounts
-      : {};
-  return Number(counts[index] || 0);
-}
-
-function withCandidateRetryCount(
-  payload: SlskdPayload,
-  candidateIndex: number,
-  retryCount: number,
-) {
-  return {
-    ...payload,
-    candidateRetryCounts: {
-      ...(payload.candidateRetryCounts || {}),
-      [Number(candidateIndex || 0)]: Number(retryCount || 0),
-    },
-  };
-}
-
-function buildRetrySameCandidatePayload(payload: SlskdPayload, delaySeconds = 5) {
-  const candidateIndex = Number(payload.candidateIndex || 0);
-  const retryCount = getCandidateRetryCount(payload, candidateIndex) + 1;
-  return {
-    ...withCandidateRetryCount(payload, candidateIndex, retryCount),
-    ...TRANSFER_RESET,
-    phase: "download",
-    candidate: null,
-    pollAttempts: 0,
-    delaySeconds,
-  };
-}
-
 function normalizeRemotePath(value: unknown) {
   return String(value || "")
     .replace(/\\/g, "/")
@@ -429,27 +426,57 @@ function eventMatchesCandidate(event: SlskdDownloadEvent, candidate: SlskdCandid
   return !!eventDir && !!expectedParent && eventDir.endsWith(expectedParent);
 }
 
-async function pollSlskdEventsForCandidate(payload: SlskdPayload) {
-  const offset = Number(payload.eventOffset);
-  if (!Number.isFinite(offset) || offset < 0) {
-    return { eventOffset: payload.eventOffset ?? null, completion: null };
-  }
-  const candidate = getPayloadCandidate(payload);
-  if (!candidate) {
-    return { eventOffset: offset, completion: null };
-  }
-  const result = await slskdClient.getEvents(offset, 50);
-  const nextOffset = Math.max(offset + result.count, result.totalCount);
-  let completion: { transfer: SlskdTransfer | null; localFilename?: string } | null = null;
-  for (const event of result.events) {
-    if (!eventMatchesCandidate(event, candidate)) continue;
-    if (event.type === "DownloadFileComplete") {
-      completion = { transfer: event.data.transfer, localFilename: event.data.localFilename };
-    } else if (!completion?.transfer) {
-      completion = { transfer: null };
+type FileCompletion = Extract<SlskdDownloadEvent, { type: "DownloadFileComplete" }>;
+
+function fileBatch({ transfer, localFilename }: FileCompletion["data"]) {
+  return { transfers: [toCompactTransfer(transfer)], ...(localFilename && { localFilename }) };
+}
+
+async function readCompletionPages(
+  payload: SlskdPayload,
+  collect: (events: SlskdDownloadEvent[]) => boolean,
+  excludeHistory = false,
+) {
+  const since = payload.eventOffset ?? 0;
+  let { offset = 0, total } = payload.eventScan ?? {};
+  for (let page = 0; page < MAX_EVENT_POLL_PAGES; page++) {
+    const result = await slskdClient.getEvents(
+      offset,
+      EVENT_POLL_PAGE_SIZE,
+      excludeHistory ? since : 0,
+    );
+    total ??= result.totalCount;
+    offset += result.count;
+    if (collect(result.events) || !result.count || offset >= result.totalCount - since) {
+      return { eventOffset: total, eventScan: null };
     }
   }
-  return { eventOffset: nextOffset, completion };
+  return { eventOffset: since, eventScan: { offset, total: total ?? since } };
+}
+
+async function pollSlskdEventsForCandidate(payload: SlskdPayload) {
+  const candidate = getPayloadCandidate(payload);
+  if (!candidate) return null;
+  const id = readTransferId(payload.legacyTransfer);
+  let batch = payload.eventScan ? payload.batch : null;
+  const cursor = await readCompletionPages(
+    payload,
+    (events) => {
+      for (const event of events) {
+        if (!eventMatchesCandidate(event, candidate)) continue;
+        if (event.type === "DownloadDirectoryComplete") {
+          if (!id) batch ??= { transfers: [] };
+          continue;
+        }
+        if (id && event.data.transfer.id !== id) continue;
+        batch = fileBatch(event.data);
+        if (id || event.timestamp) return true;
+      }
+      return false;
+    },
+    !id,
+  );
+  return { ...cursor, batch };
 }
 
 async function readCurrentEventOffset() {
@@ -552,6 +579,9 @@ async function collectDirectFileMatches(
   }
 }
 
+const isScannableSubdir = (entry: Dirent) =>
+  entry.isDirectory() && !SKIPPED_SCAN_DIRS.has(entry.name);
+
 async function findFileRecursive(
   dir: string,
   fileName: string,
@@ -569,7 +599,7 @@ async function findFileRecursive(
   }
   await collectDirectFileMatches(dir, entries, fileName, collected);
   for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
+    if (!isScannableSubdir(entry)) continue;
     await findFileRecursive(
       path.join(dir, entry.name),
       fileName,
@@ -611,6 +641,7 @@ async function locateInRoots(
   searchRoots: string[],
   remoteFile: string | null | undefined,
   expectedSizeBytes: number,
+  hintDir?: string | null,
 ) {
   for (const root of searchRoots) {
     for (const candidate of predictSlskdLocalPathCandidates(root, remoteFile)) {
@@ -619,6 +650,10 @@ async function locateInRoots(
     }
   }
   const { fileName } = parseSlskdRemoteFile(remoteFile);
+  if (hintDir && fileName) {
+    const hinted = await statMatchingFile(path.join(hintDir, fileName), expectedSizeBytes);
+    if (hinted) return hinted;
+  }
   for (const root of searchRoots) {
     const found = await findFileRecursive(root, fileName, expectedSizeBytes);
     if (typeof found === "string" && found) return found;
@@ -634,22 +669,29 @@ export async function locateCompletedDownload(
     expectedSizeBytes?: number | null;
     transfer?: Pick<SlskdTransfer, "filename"> | null;
     localFilename?: string | null;
+    hintDir?: string | null;
   } = {},
 ) {
   const expectedSizeBytes = Number(options.expectedSizeBytes || 0);
-  const directPaths = [
-    resolveTransferLocalPath(options.localFilename, slskdRoot),
-    resolveTransferLocalPath(readTransferFilename(options.transfer), slskdRoot),
-  ];
-  for (const candidatePath of directPaths) {
-    if (!candidatePath) continue;
-    const matched = await statMatchingFile(candidatePath, expectedSizeBytes);
+  const saved = resolveTransferLocalPath(options.localFilename, slskdRoot);
+  if (saved) {
+    const matched = await statMatchingFile(saved, expectedSizeBytes);
+    if (matched) return matched;
+  }
+  const renamed =
+    options.localFilename &&
+    parseSlskdRemoteFile(options.localFilename).fileName !==
+      parseSlskdRemoteFile(remoteFile).fileName;
+  if (!renamed) {
+    const reported = resolveTransferLocalPath(readTransferFilename(options.transfer), slskdRoot);
+    const matched = reported && (await statMatchingFile(reported, expectedSizeBytes));
     if (matched) return matched;
   }
   return locateInRoots(
     buildDownloadSearchRoots(slskdRoot, playlistRoot),
-    remoteFile,
+    renamed ? options.localFilename : remoteFile,
     expectedSizeBytes,
+    options.hintDir,
   );
 }
 
@@ -693,31 +735,37 @@ async function cleanupRejectedDownload({
 } = {}) {
   const transferId = readTransferId(transfer);
   const transferUser = String(username || transfer?.username || "").trim();
+  let transferCleaned = true;
   if (transferUser && transferId) {
-    await slskdClient
+    transferCleaned = await slskdClient
       .deleteTransfer(transferUser, transferId, { remove: true })
       .catch((err: unknown) => {
         logger.warn("slskd", "Failed to clean up transfer", {
           transferId,
           error: asAppError(err)?.message || String(err),
         });
+        return false;
       });
   }
   await removeRejectedSourceFile(sourcePath, slskdRoot, playlistRoot);
+  return transferCleaned;
 }
 
 async function cleanupTransferForPayload(payload: SlskdPayload, transfer: SlskdTransferRef) {
   const transferId = readTransferId(transfer);
-  if (!transferId) return;
+  if (!transferId) return true;
   const candidate = getPayloadCandidate(payload);
   const username = String(transfer?.username || candidate?.raw.user || "").trim();
-  if (!username) return;
-  await slskdClient.deleteTransfer(username, transferId, { remove: true }).catch((err: unknown) => {
-    logger.warn("slskd", "Failed to clean up transfer for payload", {
-      transferId,
-      error: asAppError(err)?.message || String(err),
+  if (!username) return false;
+  return slskdClient
+    .deleteTransfer(username, transferId, { remove: true })
+    .catch((err: unknown) => {
+      logger.warn("slskd", "Failed to clean up transfer for payload", {
+        transferId,
+        error: asAppError(err)?.message || String(err),
+      });
+      return false;
     });
-  });
 }
 
 function clearTrackedSearches(searchIds: string[] | null | undefined = []) {
@@ -727,31 +775,31 @@ function clearTrackedSearches(searchIds: string[] | null | undefined = []) {
   }
 }
 
-function resolveSuccessfulRunTransfers(
+async function cleanupRunArtifacts(
   payload: SlskdPayload,
-  transfer: SlskdTransfer | null | undefined,
-) {
-  const transferId = readTransferId(transfer);
-  const candidate = getPayloadCandidate(payload);
-  const username = String(transfer?.username || candidate?.raw.user || "").trim();
-  return username && transferId ? [{ username, transferId }] : [];
-}
-
-async function cleanupSuccessfulRunArtifacts(
-  payload: SlskdPayload,
-  transfer: SlskdTransfer | null | undefined,
+  completed: SlskdTransferRef[],
+  historyRowIds: (string | null)[],
 ) {
   const searchIds = getPayloadSearchIds(payload);
-  const transfers = resolveSuccessfulRunTransfers(payload, transfer);
-  if (searchIds.length === 0 && transfers.length === 0) return;
+  const peer = getPayloadCandidate(payload)?.raw.user;
+  const transfers = completed.flatMap((transfer) => {
+    const transferId = readTransferId(transfer);
+    const username = (transfer?.username || peer)?.trim();
+    return username && transferId ? [{ username, transferId }] : [];
+  });
   try {
-    const result = await slskdClient.cleanupAfterRun({ searchIds, transfers });
-    clearTrackedSearches("cleanedSearchIds" in result ? result.cleanedSearchIds : undefined);
+    if (searchIds.length || transfers.length) {
+      const result = await slskdClient.cleanupAfterRun({ searchIds, transfers });
+      if (!("cleanedSearchIds" in result)) return;
+      clearTrackedSearches(result.cleanedSearchIds);
+      if (result.searchesRemoved < searchIds.length || result.transfersRemoved < transfers.length)
+        return;
+    }
+    for (const id of historyRowIds) markSlskdHistoryRowCleaned(id);
   } catch (error) {
-    logger.warn("slskd", "Failed to clean up successful slskd run", {
-      error: asAppError(error)?.message || String(error),
-      searchIds,
-      transferCount: transfers.length,
+    logger.warn("slskd", "Failed to clean up slskd run", {
+      jobId: payload.jobId,
+      reason: safeLogDiagnostic(error),
     });
   }
 }
@@ -781,7 +829,7 @@ function recordPayloadOutcome(
   reason: string | null,
   details: PayloadOutcomeDetails = {},
 ) {
-  recordSlskdTransferOutcome({
+  return recordSlskdTransferOutcome({
     job,
     candidate: details.candidate || getPayloadCandidate(payload),
     status,
@@ -793,15 +841,8 @@ function recordPayloadOutcome(
     sourcePath: details.sourcePath || null,
     finalPath: details.finalPath || null,
     validation: details.validation || null,
+    cleaned: details.cleaned,
   });
-}
-
-function retrySameCandidateAllowed(payload: SlskdPayload) {
-  if (payload.manualSelection === true) return false;
-  return (
-    getCandidateRetryCount(payload, Number(payload.candidateIndex || 0)) <
-    MAX_TRANSFER_RETRIES_PER_CANDIDATE
-  );
 }
 
 function retrySameCandidateOrNext(
@@ -812,8 +853,18 @@ function retrySameCandidateOrNext(
   details: PayloadOutcomeDetails = {},
 ) {
   recordPayloadOutcome(job, payload, status, reason, details);
-  if (retrySameCandidateAllowed(payload)) {
-    return buildRetrySameCandidatePayload(payload, 5);
+  const index = payload.candidateIndex ?? 0;
+  const retries = Number(payload.candidateRetryCounts?.[index] ?? 0);
+  if (!payload.manualSelection && retries < MAX_TRANSFER_RETRIES_PER_CANDIDATE) {
+    return {
+      ...payload,
+      ...TRANSFER_RESET,
+      candidateRetryCounts: { ...payload.candidateRetryCounts, [index]: retries + 1 },
+      phase: "download",
+      candidate: null,
+      pollAttempts: 0,
+      delaySeconds: 5,
+    };
   }
   if (hasNextCandidate(payload)) {
     return buildNextCandidatePayload(payload, TRANSFER_RESET);
@@ -822,7 +873,7 @@ function retrySameCandidateOrNext(
 }
 
 async function isLoggedOut(options?: { force?: boolean }) {
-  const status = await slskdClient.testConnection(options);
+  const status = await slskdClient.checkSoulseekLogin(options);
   return status.ok === true && status.connected !== true;
 }
 
@@ -923,29 +974,159 @@ function searchMonitorFor(
 async function stopSearch(searchId: string) {
   const deleted = await slskdClient.deleteSearch(searchId, { timeoutMs: 20000 }).catch(() => false);
   if (deleted) clearDownloadProviderWork({ provider: "slskd-search", workId: searchId });
+  return deleted;
+}
+
+type QueryOwner = Pick<
+  SlskdPayload,
+  "jobId" | "downloadAttemptId" | "playlistId" | "playlistGeneration"
+>;
+const inFlightQueries = createCache<QueryOwner & { searchId: string }>(IN_FLIGHT_QUERY_TTL_SECONDS);
+
+function markQueryInFlight(
+  query: string,
+  searchId: string,
+  { jobId, downloadAttemptId, playlistId, playlistGeneration }: QueryOwner,
+) {
+  inFlightQueries.set(searchQueryKey(query), {
+    searchId,
+    jobId,
+    downloadAttemptId,
+    playlistId,
+    playlistGeneration,
+  });
+}
+
+function clearQueryInFlight(query: string, searchId: string) {
+  const key = searchQueryKey(query);
+  if (inFlightQueries.get(key)?.searchId === searchId) inFlightQueries.delete(key);
+}
+
+function isQueryInFlightByOther(query: string, payload: SlskdPayload) {
+  const owner = inFlightQueries.get(searchQueryKey(query));
+  if (!owner || owner.jobId === payload.jobId) return false;
+  const job = downloadTracker.getJob(owner.jobId);
+  return job && job.status !== "failed" && job.status !== "done" && isPipelinePayloadActive(owner);
+}
+
+function removeSearchId(searchIds: string[] | undefined, targetId: string) {
+  return (searchIds || []).filter((id) => id !== targetId);
 }
 
 const searchResultKey = (result: SoulseekSearchItem) => `${result.user}\0${result.file}`;
+
+function loadAggregatedPriorQueries(queries: string[], endIndex: number) {
+  const aggregated: SoulseekSearchItem[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < endIndex; i += 1) {
+    const query = queries[i];
+    if (query === undefined) continue;
+    const cached = searchResults.get(query);
+    if (cached) mergeSearchResults(aggregated, seen, cached, searchResultKey);
+  }
+  return { aggregated, seen };
+}
+
+type SearchContext = Awaited<ReturnType<typeof prepareSlskdSearchContext>>;
+
+async function buildQueuedSearchTimeoutStep(params: {
+  payload: SlskdPayload;
+  activeSearch: NonNullable<SlskdPayload["activeSearch"]>;
+  activeIndex: number;
+  ensurePrior: () => { aggregated: SoulseekSearchItem[]; seen: Set<string> };
+}): Promise<{ step: SlskdSearchStep }> {
+  const { payload, activeSearch, activeIndex, ensurePrior } = params;
+  const failure = `slskd didn't start the search within ${SLSKD_QUEUED_SEARCH_LIMIT_MS / 60000} minutes`;
+  logger.warn("slskd", `${failure}; deleting it and moving to the next source`, {
+    jobId: payload.jobId,
+    searchId: activeSearch.id,
+    query: activeSearch.query,
+  });
+  searchMonitors.delete(activeSearch.id);
+  clearQueryInFlight(activeSearch.query, activeSearch.id);
+  const deleted = await stopSearch(activeSearch.id);
+  const prior = ensurePrior();
+  return {
+    step: {
+      aggregated: prior.aggregated,
+      searchIds: deleted
+        ? removeSearchId(payload.searchIds, activeSearch.id)
+        : [...(payload.searchIds || [])],
+      queryCount: activeIndex + 1,
+      failure,
+    },
+  };
+}
+
+function finishPolledSlskdSearch(params: {
+  payload: SlskdPayload;
+  activeSearch: NonNullable<SlskdPayload["activeSearch"]>;
+  activeIndex: number;
+  index: number;
+  deleted: boolean;
+  data: Parameters<typeof slskdClient.flattenSearchResults>[0];
+  ensurePrior: () => { aggregated: SoulseekSearchItem[]; seen: Set<string> };
+}) {
+  const { payload, activeSearch, activeIndex, index, deleted, data, ensurePrior } = params;
+  searchMonitors.delete(activeSearch.id);
+  const results = slskdClient.flattenSearchResults(data);
+  searchResults.set(activeSearch.query, results);
+  clearQueryInFlight(activeSearch.query, activeSearch.id);
+  const prior = ensurePrior();
+  mergeSearchResults(prior.aggregated, prior.seen, results, searchResultKey);
+  return {
+    step: null,
+    nextIndex: activeIndex === index ? index + 1 : index,
+    searchIds: deleted
+      ? removeSearchId(payload.searchIds, activeSearch.id)
+      : [...(payload.searchIds || [])],
+    searchId: deleted && payload.searchId === activeSearch.id ? null : (payload.searchId ?? null),
+    aggregated: prior.aggregated,
+    seen: prior.seen,
+  };
+}
 
 async function pollActiveSlskdSearch(params: {
   payload: SlskdPayload;
   activeSearch: NonNullable<SlskdPayload["activeSearch"]>;
   activeIndex: number;
   index: number;
-  aggregated: SoulseekSearchItem[];
-  seen: Set<string>;
+  queries: string[];
+  getContext: () => Promise<SearchContext>;
   isCancelled: () => boolean;
-  enough: (results: SoulseekSearchItem[]) => boolean;
-}): Promise<{ step: SlskdSearchStep } | { step: null; nextIndex: number }> {
-  const { payload, activeSearch, activeIndex, index, aggregated, seen, isCancelled, enough } =
-    params;
+}): Promise<
+  | { step: SlskdSearchStep }
+  | {
+      step: null;
+      nextIndex: number;
+      searchIds: string[];
+      searchId: string | null;
+      aggregated: SoulseekSearchItem[];
+      seen: Set<string>;
+    }
+> {
+  const { payload, activeSearch, activeIndex, index, queries, getContext, isCancelled } = params;
   const monitor = searchMonitorFor(payload, activeSearch);
+  let priorLoaded: { aggregated: SoulseekSearchItem[]; seen: Set<string> } | null = null;
+  const ensurePrior = () => {
+    if (!priorLoaded) priorLoaded = loadAggregatedPriorQueries(queries, index);
+    return priorLoaded;
+  };
   let result;
   try {
     result = await monitor.poll({
       shouldCancel: isCancelled,
-      earlyExitWhen: (data) =>
-        enough(probeAggregatedResults(aggregated, slskdClient.flattenSearchResults(data), seen)),
+      earlyExitWhen: async (data) => {
+        const flattened = slskdClient.flattenSearchResults(data);
+        if (flattened.length === 0) return false;
+        const ctx = await getContext();
+        const prior = ensurePrior();
+        return hasSlskdSearchCandidates(
+          probeAggregatedResults(prior.aggregated, flattened, prior.seen),
+          ctx.resolvedTrack,
+          ctx.searchOptions,
+        );
+      },
     });
   } catch (error) {
     logger.warn("slskd", "slskd search poll failed; moving to the next query", {
@@ -957,29 +1138,19 @@ async function pollActiveSlskdSearch(params: {
   }
   if (isCancelled()) {
     searchMonitors.delete(activeSearch.id);
+    clearQueryInFlight(activeSearch.query, activeSearch.id);
     return { step: { cancelled: true } };
   }
   // While a search is queued, monitor.startedAt is when it was created.
-  const queuedMs = Date.now() - monitor.startedAt;
-  if (!result.done && monitor.queued && queuedMs >= SLSKD_QUEUED_SEARCH_LIMIT_MS) {
-    const failure = `slskd didn't start the search within ${SLSKD_QUEUED_SEARCH_LIMIT_MS / 60000} minutes`;
-    logger.warn("slskd", `${failure}; deleting it and moving to the next source`, {
-      jobId: payload.jobId,
-      searchId: activeSearch.id,
-      query: activeSearch.query,
-    });
-    searchMonitors.delete(activeSearch.id);
-    await stopSearch(activeSearch.id);
-    return {
-      step: {
-        aggregated,
-        searchIds: [...(payload.searchIds || [])],
-        queryCount: activeIndex + 1,
-        failure,
-      },
-    };
+  if (
+    !result.done &&
+    monitor.queued &&
+    Date.now() - monitor.startedAt >= SLSKD_QUEUED_SEARCH_LIMIT_MS
+  ) {
+    return buildQueuedSearchTimeoutStep({ payload, activeSearch, activeIndex, ensurePrior });
   }
   if (!result.done) {
+    markQueryInFlight(activeSearch.query, activeSearch.id, payload);
     return {
       step: {
         payload: {
@@ -991,11 +1162,15 @@ async function pollActiveSlskdSearch(params: {
       },
     };
   }
-  searchMonitors.delete(activeSearch.id);
-  const results = slskdClient.flattenSearchResults(result.data);
-  searchResults.set(activeSearch.query, results);
-  mergeSearchResults(aggregated, seen, results, searchResultKey);
-  return { step: null, nextIndex: activeIndex === index ? index + 1 : index };
+  return finishPolledSlskdSearch({
+    payload,
+    activeSearch,
+    activeIndex,
+    index,
+    deleted: monitor.deleted,
+    data: result.data,
+    ensurePrior,
+  });
 }
 
 async function startNextSlskdQuery(params: {
@@ -1004,13 +1179,15 @@ async function startNextSlskdQuery(params: {
   queries: string[];
   bypassQueries: ReadonlySet<string>;
   startIndex: number;
+  searchIds: string[];
+  searchId: string | null;
   aggregated: SoulseekSearchItem[];
   seen: Set<string>;
   isCancelled: () => boolean;
   enough: (results: SoulseekSearchItem[]) => boolean;
 }): Promise<SlskdSearchStep> {
   const { payload, job, queries, bypassQueries, aggregated, seen, isCancelled, enough } = params;
-  const searchIds = [...(payload.searchIds || [])];
+  const searchIds = [...params.searchIds];
   let index = params.startIndex;
   const plainResultCount = () =>
     queries
@@ -1031,6 +1208,20 @@ async function startNextSlskdQuery(params: {
       index += 1;
       continue;
     }
+    if (isQueryInFlightByOther(query, payload)) {
+      return {
+        payload: {
+          ...payload,
+          searchQueryIndex: index,
+          searchIds,
+          searchId: params.searchId,
+          activeSearch: null,
+          delaySeconds: IN_FLIGHT_WAIT_DELAY_SECONDS,
+        },
+      };
+    }
+    const pendingToken = `pending:${payload.jobId}`;
+    markQueryInFlight(query, pendingToken, payload);
     let created;
     try {
       created = await slskdClient.createSearch(query, {
@@ -1038,18 +1229,27 @@ async function startNextSlskdQuery(params: {
         ...trackSearchWork(payload),
       });
     } catch (error) {
+      clearQueryInFlight(query, pendingToken);
       if (!isSoulseekLoggedOutError(error)) throw error;
       return {
         loggedOut: error,
-        payload: { ...payload, searchQueryIndex: index, searchIds, activeSearch: null },
+        payload: {
+          ...payload,
+          searchQueryIndex: index,
+          searchIds,
+          searchId: params.searchId,
+          activeSearch: null,
+        },
       };
     }
+    markQueryInFlight(query, created.id, payload);
     searchIds.push(created.id);
     if (!job.slskdSearchId) {
       updateSlskdMetaStmt.run(created.id, null, null, null, job.id);
       job.slskdSearchId = created.id;
     }
     if (isCancelled()) {
+      clearQueryInFlight(query, created.id);
       await stopSearch(created.id);
       return { cancelled: true };
     }
@@ -1058,13 +1258,37 @@ async function startNextSlskdQuery(params: {
         ...payload,
         searchQueryIndex: index,
         searchIds,
-        searchId: payload.searchId || created.id,
+        searchId: params.searchId || created.id,
         activeSearch: { id: created.id, query, startedAt: Date.now() },
         delaySeconds: 1,
       },
     };
   }
   return { aggregated, searchIds, queryCount: index };
+}
+
+async function discardStaleActiveSearch(
+  stale: NonNullable<SlskdPayload["activeSearch"]>,
+  searchIds: string[],
+  searchId: string | null,
+) {
+  searchMonitors.delete(stale.id);
+  clearQueryInFlight(stale.query, stale.id);
+  const deleted = await stopSearch(stale.id);
+  if (!deleted) return { searchIds, searchId };
+  return {
+    searchIds: removeSearchId(searchIds, stale.id),
+    searchId: searchId === stale.id ? null : searchId,
+  };
+}
+
+function resolveActiveSearchMatch(payload: SlskdPayload, queries: string[], index: number) {
+  const candidate = payload.activeSearch;
+  if (!candidate) return { activeSearch: null, activeIndex: -1, stale: null };
+  const activeIndex = queries.indexOf(candidate.query, index);
+  return activeIndex >= 0
+    ? { activeSearch: candidate, activeIndex, stale: null }
+    : { activeSearch: null, activeIndex: -1, stale: candidate };
 }
 
 // One step of a search: either one poll of the running slskd search, or the
@@ -1076,49 +1300,51 @@ async function startNextSlskdQuery(params: {
 async function advanceSlskdSearch(
   payload: SlskdPayload,
   job: SlskdJob,
-  queries: string[],
-  bypassQueries: ReadonlySet<string>,
-  resolvedTrack: SearchTrackRequest,
-  searchOptions: SlskdSearchOptions,
+  getContext: () => Promise<SearchContext>,
 ): Promise<SlskdSearchStep> {
-  const aggregated: SoulseekSearchItem[] = [];
-  const seen = new Set<string>();
-  let index = Number(payload.searchQueryIndex || 0);
-  for (const query of queries.slice(0, index)) {
-    const cached = searchResults.get(query);
-    if (cached) mergeSearchResults(aggregated, seen, cached, searchResultKey);
-  }
   const isCancelled = () => !isPipelinePayloadActive(payload);
-  const enough = (results: SoulseekSearchItem[]) =>
-    hasSlskdSearchCandidates(results, resolvedTrack, searchOptions);
-  const activeIndex = payload.activeSearch
-    ? queries.indexOf(payload.activeSearch.query, index)
-    : -1;
-  const activeSearch = activeIndex >= 0 ? payload.activeSearch : null;
-  if (payload.activeSearch && !activeSearch) {
-    searchMonitors.delete(payload.activeSearch.id);
-    await stopSearch(payload.activeSearch.id);
-  }
+  let index = Number(payload.searchQueryIndex || 0);
+  let searchIds = [...(payload.searchIds || [])];
+  let searchId = payload.searchId ?? null;
+  const queries = Array.isArray(payload.searchQueries)
+    ? payload.searchQueries
+    : (await getContext()).queries;
+  const activePayload = payload.searchQueries ? payload : { ...payload, searchQueries: queries };
+  const { activeSearch, activeIndex, stale } = resolveActiveSearchMatch(
+    activePayload,
+    queries,
+    index,
+  );
+  if (stale) ({ searchIds, searchId } = await discardStaleActiveSearch(stale, searchIds, searchId));
+  let prior: { aggregated: SoulseekSearchItem[]; seen: Set<string> } | null = null;
   if (activeSearch) {
     const polled = await pollActiveSlskdSearch({
-      payload,
+      payload: activePayload,
       activeSearch,
       activeIndex,
       index,
-      aggregated,
-      seen,
+      queries,
+      getContext,
       isCancelled,
-      enough,
     });
     if (polled.step) return polled.step;
     index = polled.nextIndex;
+    searchIds = polled.searchIds;
+    searchId = polled.searchId;
+    prior = { aggregated: polled.aggregated, seen: polled.seen };
   }
+  const context = await getContext();
+  const { aggregated, seen } = prior ?? loadAggregatedPriorQueries(queries, index);
+  const enough = (results: SoulseekSearchItem[]) =>
+    hasSlskdSearchCandidates(results, context.resolvedTrack, context.searchOptions);
   return startNextSlskdQuery({
-    payload,
+    payload: activePayload,
     job,
     queries,
-    bypassQueries,
+    bypassQueries: context.bypassQueries,
     startIndex: index,
+    searchIds,
+    searchId,
     aggregated,
     seen,
     isCancelled,
@@ -1132,7 +1358,7 @@ async function prepareSlskdSearchContext(payload: SlskdPayload, job: SlskdJob) {
   const albumJobs = payload.albumGrab === true ? albumGrabJobs(payload) : null;
   const tiers = albumJobs
     ? buildAlbumSearchTiers({ ...resolvedTrack, compilation: release?.compilation === true })
-    : buildSlskdSearchTierGroups(resolvedTrack);
+    : buildTrackSearchTiers(resolvedTrack);
   const queries = payload.searchQueries || tiers.flatMap((tier) => tier.queries);
   const currentTier = payload.upgradeForJobId
     ? downloadTracker.getJob(payload.upgradeForJobId)?.qualityTier
@@ -1151,7 +1377,7 @@ async function prepareSlskdSearchContext(payload: SlskdPayload, job: SlskdJob) {
       );
   const searchOptions = {
     deniedSourceKeys,
-    ...(await getWorkerSearchOptions()),
+    ...buildSlskdRankingHistoryOptions(),
     qualityProfile: getQualityProfile(),
     currentTier,
     upgrade: payload.upgrade === true,
@@ -1206,6 +1432,52 @@ function finalizeAlbumSearchStep(
   };
 }
 
+type UsableTrackEntry = ReturnType<typeof usableEvaluationEntries<SoulseekSearchItem>>[number];
+type RankedTrackItem = {
+  entry: UsableTrackEntry;
+  tierRank: number;
+  decisionRank: number;
+  queuePenalty: number;
+  key: string;
+};
+
+function collectTiedReleaseCopies(
+  activePool: RankedTrackItem[],
+  aggregated: SoulseekSearchItem[],
+  release: SearchContext["release"],
+  job: SlskdJob,
+): ReadonlySet<string> {
+  if (!release || activePool.length <= 1) return new Set();
+  const groups = Map.groupBy(activePool, (item) => `${item.tierRank}:${item.decisionRank}`);
+  const tiedUsers = new Set<string>();
+  const tiedKeys = new Set<string>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    for (const { entry, key } of group) {
+      const { user } = entry.candidate.raw;
+      if (user) tiedUsers.add(user);
+      tiedKeys.add(key);
+    }
+  }
+  if (tiedUsers.size === 0) return new Set();
+  const scoped = aggregated.filter((item) => Boolean(item.user && tiedUsers.has(item.user)));
+  return soulseekReleaseCopies(scoped, release, job, tiedKeys);
+}
+
+function rankTrackCandidatePool(pool: RankedTrackItem[], releaseCopies: ReadonlySet<string>) {
+  return pool
+    .sort(
+      (left, right) =>
+        left.decisionRank - right.decisionRank ||
+        left.tierRank - right.tierRank ||
+        Number(releaseCopies.has(right.key)) - Number(releaseCopies.has(left.key)) ||
+        left.entry.distance - right.entry.distance ||
+        left.queuePenalty - right.queuePenalty ||
+        compareSoulseekPeers(left.entry.candidate.raw, right.entry.candidate.raw),
+    )
+    .map(({ entry }) => toPipelineCandidate(entry));
+}
+
 async function finalizeTrackSearchStep(params: {
   payload: SlskdPayload;
   job: SlskdJob;
@@ -1224,55 +1496,32 @@ async function finalizeTrackSearchStep(params: {
     source: "soulseek",
     results: aggregated,
     request: resolvedTrack,
-    options: { ...searchOptions },
+    options: searchOptions,
   });
-  // Quality profile preference is primary here. Preserve the matcher decision
-  // and distance order within each quality tier; queue history only breaks a
-  // true identity tie and must never move review candidates ahead of accepts.
-  const qualityOrdered = orderAdvertisedQualityCandidates(usableEvaluationEntries(evaluation), {
-    profile: getQualityProfile(),
+  const rankQuality = createQualityRanker(
+    searchOptions.qualityProfile,
     currentTier,
-    upgrade: payload.upgrade === true,
-    readName: (entry) => entry.candidate.raw.file,
-    readBitrate: (entry) => entry.candidate.raw.bitrate ?? entry.candidate.raw.bitRate,
-    readAdvertised: (entry) => entry.candidate.raw,
-  });
-  const profile = getQualityProfile();
-  // A copy from a folder of the pinned release is that recording, so it goes
-  // ahead of an equally good copy from anywhere else.
-  const releaseCopies = soulseekReleaseCopies(aggregated, release, job);
-  const ordered = qualityOrdered
-    .map((entry, index) => ({
+    payload.upgrade === true,
+  );
+  const pool: RankedTrackItem[] = [];
+  let eligibleCount = 0;
+  for (const entry of usableEvaluationEntries(evaluation)) {
+    const raw = entry.candidate.raw;
+    const tierRank = rankQuality(raw);
+    if (tierRank === null) continue;
+    eligibleCount++;
+    if (deniedSourceKeys.size && isDeniedSoulseekFile(raw, deniedSourceKeys)) continue;
+    pool.push({
       entry,
-      originalOrder: index,
-      tierRank: getAdvertisedQualityRank(
-        entry.candidate.raw.file,
-        entry.candidate.raw.bitrate ?? entry.candidate.raw.bitRate,
-        { profile, advertised: entry.candidate.raw },
-      ),
-      decisionRank: DECISION_RANKS[entry.decision] ?? 3,
-      releaseRank: releaseCopies.has(`${entry.candidate.raw.user}\0${entry.candidate.raw.file}`)
-        ? 0
-        : 1,
-      distance: Number.isFinite(entry.distance) ? entry.distance : Number.POSITIVE_INFINITY,
-      queuePenalty: Number(searchOptions.getUserQueuePenalty(entry.candidate.raw.user) || 0),
-    }))
-    .sort(
-      (left, right) =>
-        left.tierRank - right.tierRank ||
-        left.decisionRank - right.decisionRank ||
-        left.releaseRank - right.releaseRank ||
-        left.distance - right.distance ||
-        left.queuePenalty - right.queuePenalty ||
-        left.originalOrder - right.originalOrder,
-    )
-    .map(({ entry }) => entry);
-  const filteredPool =
-    deniedSourceKeys.size > 0
-      ? ordered.filter((entry) => !isDeniedSoulseekFile(entry.candidate.raw, deniedSourceKeys))
-      : ordered;
+      tierRank,
+      decisionRank: DECISION_RANK[entry.decision],
+      queuePenalty: searchOptions.getUserQueuePenalty(raw.user),
+      key: `${raw.user}\0${raw.file}`,
+    });
+  }
+  const releaseCopies = collectTiedReleaseCopies(pool, aggregated, release, job);
   const candidates = selectRankedMatchAttempts(
-    filteredPool.map(toPipelineCandidate),
+    rankTrackCandidatePool(pool, releaseCopies),
     MAX_DOWNLOAD_CANDIDATES,
   );
   if (candidates.length === 0) {
@@ -1283,7 +1532,7 @@ async function finalizeTrackSearchStep(params: {
       queryCount,
       rawResultCount: aggregated.length,
       rankedCount: evaluation.evaluations.length,
-      eligibleCount: ordered.length,
+      eligibleCount,
     });
     return helpers.failOrTryNextSource(
       payload,
@@ -1301,7 +1550,7 @@ async function finalizeTrackSearchStep(params: {
         queryCount,
         rawResultCount: aggregated.length,
         rankedCount: evaluation.evaluations.length,
-        eligibleCount: ordered.length,
+        eligibleCount,
       },
     );
   }
@@ -1338,20 +1587,21 @@ async function beginSlskdSearchPayload(
   return { handled: false as const, payload: current };
 }
 
-function dispatchSearchStepResult(params: {
+async function dispatchSearchStepResult(params: {
   payload: SlskdPayload;
   job: SlskdJob;
   helpers: SlskdHelpers;
   step: Awaited<ReturnType<typeof advanceSlskdSearch>>;
-  context: Awaited<ReturnType<typeof prepareSlskdSearchContext>>;
+  getContext: () => Promise<SearchContext>;
 }) {
-  const { payload, job, helpers, step, context } = params;
+  const { payload, job, helpers, step, getContext } = params;
   if (step.cancelled || !isPipelinePayloadActive(payload)) return null;
   if (step.loggedOut && step.payload) {
     return waitForSoulseekLogin(step.payload, job, helpers, asAppError(step.loggedOut)?.message);
   }
   if (step.payload) return step.payload;
-  const searchId = payload.searchId || step.searchIds[0] || null;
+  const context = await getContext();
+  const searchId = step.searchIds[0] || null;
   if (context.albumJobs) {
     return finalizeAlbumSearchStep(
       payload,
@@ -1383,16 +1633,13 @@ async function handleSearch(payload: SlskdPayload, helpers: SlskdHelpers) {
   const started = await beginSlskdSearchPayload(payload, job, helpers);
   if (started.handled) return started.next;
   const activePayload = started.payload;
-  const context = await prepareSlskdSearchContext(activePayload, job);
-  const step = await advanceSlskdSearch(
-    { ...activePayload, searchQueries: context.queries },
-    job,
-    context.queries,
-    context.bypassQueries,
-    context.resolvedTrack,
-    context.searchOptions,
-  );
-  return dispatchSearchStepResult({ payload: activePayload, job, helpers, step, context });
+  let cachedContext: SearchContext | null = null;
+  const getContext = async () => {
+    if (!cachedContext) cachedContext = await prepareSlskdSearchContext(activePayload, job);
+    return cachedContext;
+  };
+  const step = await advanceSlskdSearch(activePayload, job, getContext);
+  return dispatchSearchStepResult({ payload: activePayload, job, helpers, step, getContext });
 }
 
 async function enqueueAlbumTransfers(
@@ -1463,6 +1710,7 @@ async function handleAlbumDownload(
   if (!candidate?.raw.user || files.length === 0) {
     return failOrContinueAlbumDownload(payload, job, helpers, "No Soulseek album files available");
   }
+  const eventOffset = await readCurrentEventOffset();
   let submission;
   try {
     submission = await enqueueAlbumTransfers(payload, job, candidate.raw.user, files);
@@ -1478,6 +1726,7 @@ async function handleAlbumDownload(
     phase: "poll",
     candidate: { ...candidate, raw: { ...candidate.raw, files } },
     albumTransfers: submission.result,
+    eventOffset,
     deadlineAt: null,
     pollAttempts: 0,
   };
@@ -1500,7 +1749,10 @@ function handleSingleEnqueueError(params: {
     return waitForSoulseekLogin(payload, job, helpers, asAppError(error)?.message);
   }
   const message = asAppError(error)?.message || String(error);
-  recordPayloadOutcome(job, { ...payload, candidate }, "enqueue_failed", message, { candidate });
+  recordPayloadOutcome(job, { ...payload, candidate }, "enqueue_failed", message, {
+    candidate,
+    cleaned: getPayloadSearchIds(payload).length === 0,
+  });
   logger.info("slskd", "slskd batch enqueue failed for candidate", {
     jobId: job.id,
     username,
@@ -1528,7 +1780,11 @@ async function handleSingleTrackDownload(
   }
   const username = candidate.raw.user;
   const remoteFile = candidate.raw.file;
-  updateSlskdMetaStmt.run(payload.searchId || null, null, username, remoteFile, job.id);
+  const eventOffset = payload.eventOffset ?? (await readCurrentEventOffset());
+  if (payload.searchId && !job.slskdSearchId) {
+    updateSlskdMetaStmt.run(payload.searchId, null, null, null, job.id);
+    job.slskdSearchId = payload.searchId;
+  }
   downloadTracker.updateDownloadMetadata(job.id, {
     downloadSource: "slskd",
     downloadClient: "slskd",
@@ -1569,8 +1825,6 @@ async function handleSingleTrackDownload(
   }
   if (submission.cancelled || !isPipelinePayloadActive(payload)) return null;
   const result = submission.result;
-  const eventOffset =
-    payload.eventOffset != null ? payload.eventOffset : await readCurrentEventOffset();
   return {
     ...payload,
     phase: "poll",
@@ -1674,23 +1928,86 @@ function transferWindow(payload: SlskdPayload, transfers: (SlskdTransfer | null)
 const isPending = (transfer: SlskdTransfer | null) =>
   !transfer || classifyTransferState(readTransferState(transfer)) === "pending";
 
-// A transfer that has settled, is missing from the list, or has run out its
-// window needs its own poll, and the answer is null. Any other lets its poll
-// wait, with the progress to record and the time its window runs out.
+function toCompactTransfer(transfer: SlskdTransfer): SlskdTransfer & JsonObject {
+  const compact: SlskdTransfer & JsonObject = { id: transfer.id };
+  if (transfer.username !== undefined) compact.username = transfer.username;
+  if (transfer.filename !== undefined) compact.filename = transfer.filename;
+  if (transfer.state !== undefined) compact.state = transfer.state;
+  if (transfer.exception !== undefined) compact.exception = transfer.exception;
+  if (transfer.size !== undefined) compact.size = transfer.size;
+  if (transfer.bytesTransferred !== undefined) compact.bytesTransferred = transfer.bytesTransferred;
+  if (transfer.placeInQueue !== undefined) compact.placeInQueue = transfer.placeInQueue;
+  return compact;
+}
+
+export async function checkStaleSlskdPolls(
+  pending: (Move & { payload: SlskdPayload })[],
+  now: number,
+) {
+  const moves: Move[] = [];
+  const wakes: Wake[] = [];
+  if (!pending.length) return { moves, wakes };
+  const page = await slskdClient
+    .getEvents(0, EVENT_POLL_PAGE_SIZE)
+    .catch(() => ({ events: [], count: 0, totalCount: 0 }));
+  const completions = new Map<string, FileCompletion>();
+  for (const event of page.events) {
+    if (event.type === "DownloadFileComplete") completions.set(event.data.transfer.id, event);
+  }
+  for (const { id, payload, runAt, patch } of pending) {
+    const event = completions.get(readTransferId(payload.legacyTransfer));
+    const candidate = getPayloadCandidate(payload);
+    if (event && candidate && eventMatchesCandidate(event, candidate)) {
+      wakes.push({ id, patch: { phase: "finalize", batch: fileBatch(event.data) } });
+      continue;
+    }
+    if (page.count && page.count < page.totalCount - (payload.eventOffset ?? 0)) {
+      wakes.push({ id, patch: { eventScan: { offset: page.count, total: page.totalCount } } });
+      continue;
+    }
+    if (page.totalCount) patch.eventOffset = page.totalCount;
+    patch.eventCheckedAt = now;
+    moves.push({ id, runAt, patch });
+  }
+  return { moves, wakes };
+}
+
+export type SlskdSweepObservation =
+  | {
+      kind: "wait";
+      checkEvents: boolean;
+      patch: {
+        lastProgress: string;
+        lastProgressAt: number;
+        progress: number | null;
+        tailSince: number | null;
+      };
+      runAt: number;
+    }
+  | { kind: "wake"; patch?: { sweptTransfers: (SlskdTransfer & JsonObject)[] } };
+
 export function observeSlskdPoll(
   payload: SlskdPayload,
   listed: ReadonlyMap<string, SlskdTransfer>,
   now: number,
-) {
+): SlskdSweepObservation {
   const ids =
     payload.albumGrab === true
       ? (payload.albumTransfers ?? []).map(readTransferId)
       : [readTransferId(payload.legacyTransfer)];
   const transfers = ids.flatMap((id) => listed.get(id) ?? []);
-  if (transfers.length < ids.length || !transfers.some(isPending)) return null;
+  if (transfers.length < ids.length) return { kind: "wake" };
+  if (!transfers.some(isPending)) {
+    return { kind: "wake", patch: { sweptTransfers: transfers.map(toCompactTransfer) } };
+  }
   const window = transferWindow(payload, transfers, now);
-  if (window.timedOut) return null;
+  if (window.timedOut) return { kind: "wake" };
   return {
+    kind: "wait",
+    checkEvents:
+      payload.albumGrab !== true &&
+      now - Math.max(window.progress.lastProgressAt, payload.eventCheckedAt ?? 0) >=
+        STALE_EVENT_CHECK_MS,
     patch: {
       lastProgress: window.progress.lastProgress,
       lastProgressAt: window.progress.lastProgressAt,
@@ -1710,7 +2027,7 @@ const watchesTransfers = (payload: SlskdPayload) =>
 // is none, so the first park uses the earliest a window can run out, and a
 // sweep makes it exact.
 export function slskdPollDeadline(payload: SlskdPayload, now = Date.now()) {
-  if (payload.phase !== "poll" || !watchesTransfers(payload)) return null;
+  if (payload.phase !== "poll" || payload.eventScan || !watchesTransfers(payload)) return null;
   const stored = Number(payload.deadlineAt);
   if (stored > now) return stored;
   const progressAt = Number(payload.lastProgressAt) || now;
@@ -1748,21 +2065,52 @@ async function cancelPendingAlbumTransfers(
   username: string | null | undefined,
   jobId: string,
 ) {
-  for (const transfer of settled) {
-    if (classifyTransferState(readTransferState(transfer)) !== "pending") continue;
+  const pendingIds = settled.flatMap((transfer) => {
+    if (classifyTransferState(readTransferState(transfer)) !== "pending") return [];
     const id = readTransferId(transfer);
-    if (!id) continue;
-    await slskdClient.deleteTransfer(username, id, { remove: true }).catch((error: unknown) =>
-      logger.warn("slskd", "Stalled album transfer cleanup failed", {
-        jobId,
-        transferId: id,
-        reason: safeLogDiagnostic(error),
-      }),
-    );
+    return id ? [id] : [];
+  });
+  if (pendingIds.length === 0) return;
+  await Promise.all(
+    pendingIds.map((id) =>
+      slskdClient.deleteTransfer(username, id, { remove: true }).catch((error: unknown) =>
+        logger.warn("slskd", "Stalled album transfer cleanup failed", {
+          jobId,
+          transferId: id,
+          reason: safeLogDiagnostic(error),
+        }),
+      ),
+    ),
+  );
+}
+
+function matchSweptAlbumTransfers(payload: SlskdPayload): SlskdTransfer[] | null {
+  const swept = payload.sweptTransfers;
+  const previous = payload.albumTransfers;
+  if (!Array.isArray(swept) || !Array.isArray(previous) || previous.length === 0) return null;
+  const byId = new Map(swept.map((transfer) => [readTransferId(transfer), transfer]));
+  const matched: SlskdTransfer[] = [];
+  for (const transfer of previous) {
+    const found = byId.get(readTransferId(transfer));
+    if (!found) return null;
+    matched.push(found);
   }
+  return matched.some(isPending) ? null : matched;
+}
+
+function matchSweptSingleTransfer(payload: SlskdPayload): SlskdTransfer | null {
+  const id = readTransferId(payload.legacyTransfer);
+  if (!id || !Array.isArray(payload.sweptTransfers)) return null;
+  const found = payload.sweptTransfers.find((transfer) => readTransferId(transfer) === id) ?? null;
+  return found && !isPending(found) ? found : null;
 }
 
 async function handleAlbumPoll(payload: SlskdPayload, job: SlskdJob, pollAttempts: number) {
+  const cleanPayload = { ...payload, sweptTransfers: null };
+  const swept = matchSweptAlbumTransfers(payload);
+  if (swept) {
+    return { ...cleanPayload, phase: "finalize", pollAttempts, albumTransfers: swept };
+  }
   const username = payload.candidate?.raw.user;
   const previous = payload.albumTransfers || [];
   const transfers: (SlskdTransfer | null)[] = await Promise.all(
@@ -1771,12 +2119,12 @@ async function handleAlbumPoll(payload: SlskdPayload, job: SlskdJob, pollAttempt
     ),
   );
   if (!transfers.some(isPending)) {
-    return { ...payload, phase: "finalize", pollAttempts, albumTransfers: transfers };
+    return { ...cleanPayload, phase: "finalize", pollAttempts, albumTransfers: transfers };
   }
-  const window = transferWindow(payload, transfers, Date.now());
+  const window = transferWindow(cleanPayload, transfers, Date.now());
   if (!window.timedOut) {
     return {
-      ...payload,
+      ...cleanPayload,
       phase: "poll",
       pollAttempts,
       delaySeconds: POLL_DELAY_SECONDS,
@@ -1790,7 +2138,7 @@ async function handleAlbumPoll(payload: SlskdPayload, job: SlskdJob, pollAttempt
   // Keep the files that finished. The album attempt continues for the rest.
   const settled = transfers.map((transfer, index) => transfer || previous[index] || null);
   await cancelPendingAlbumTransfers(settled, username, job.id);
-  return { ...payload, phase: "finalize", pollAttempts, albumTransfers: settled };
+  return { ...cleanPayload, phase: "finalize", pollAttempts, albumTransfers: settled };
 }
 
 function resolveFailedTransferNextPayload(
@@ -1798,14 +2146,18 @@ function resolveFailedTransferNextPayload(
   job: SlskdJob,
   transfer: SlskdTransfer | null,
   reason: string,
+  cleaned: boolean,
 ) {
   // A rejection, such as a ban or a file no longer shared, fails again on
   // a retry, so the next user is tried at once.
   const rejected = /rejected/i.test(readTransferState(transfer));
   if (!rejected) {
-    return retrySameCandidateOrNext(basePayload, job, "transfer_failed", reason, { transfer });
+    return retrySameCandidateOrNext(basePayload, job, "transfer_failed", reason, {
+      transfer,
+      cleaned,
+    });
   }
-  recordPayloadOutcome(job, basePayload, "transfer_failed", reason, { transfer });
+  recordPayloadOutcome(job, basePayload, "transfer_failed", reason, { transfer, cleaned });
   return hasNextCandidate(basePayload)
     ? buildNextCandidatePayload(basePayload, TRANSFER_RESET)
     : null;
@@ -1817,28 +2169,26 @@ async function handleFailedLegacyTransfer(
   transfer: SlskdTransfer | null,
   helpers: SlskdHelpers,
 ) {
-  await cleanupTransferForPayload(basePayload, transfer);
+  const transferCleaned = await cleanupTransferForPayload(basePayload, transfer);
   const reason = describeTransferFailure(transfer);
   const waiting = await waitToRetryAfterLogin(basePayload, job, helpers, reason);
   if (waiting) return waiting;
-  const nextPayload = resolveFailedTransferNextPayload(basePayload, job, transfer, reason);
+  const cleaned = transferCleaned && getPayloadSearchIds(basePayload).length === 0;
+  const nextPayload = resolveFailedTransferNextPayload(basePayload, job, transfer, reason, cleaned);
   return nextPayload ?? helpers.failOrTryNextSource(basePayload, job, reason);
 }
 
 async function handleStalledLegacyTransfer(
-  payload: SlskdPayload,
   basePayload: SlskdPayload,
   job: SlskdJob,
   transfer: SlskdTransfer | null,
   stalled: boolean,
   helpers: SlskdHelpers,
 ) {
-  if (transfer) await cleanupTransferForPayload(basePayload, transfer);
-  else if (payload.legacyTransfer?.id) {
-    await slskdClient
-      .deleteTransfer(payload.legacyTransfer.username, payload.legacyTransfer.id, { remove: true })
-      .catch(() => false);
-  }
+  const transferCleaned = await cleanupTransferForPayload(
+    basePayload,
+    transfer ?? basePayload.legacyTransfer,
+  );
   const waiting = await waitToRetryAfterLogin(basePayload, job, helpers, "slskd transfer stalled");
   if (waiting) return waiting;
   recordPayloadOutcome(
@@ -1846,7 +2196,11 @@ async function handleStalledLegacyTransfer(
     basePayload,
     "transfer_timeout",
     stalled ? "slskd transfer stalled" : "slskd transfer stayed in the uploader's queue",
-    { transfer },
+    {
+      transfer,
+      transferId: basePayload.legacyTransfer?.id,
+      cleaned: transferCleaned && getPayloadSearchIds(basePayload).length === 0,
+    },
   );
   if (hasNextCandidate(basePayload)) {
     return buildNextCandidatePayload(basePayload, TRANSFER_RESET);
@@ -1854,97 +2208,63 @@ async function handleStalledLegacyTransfer(
   return helpers.failOrTryNextSource(basePayload, job, "slskd transfer stalled");
 }
 
-async function pollLegacyTransferStatus(
-  payload: SlskdPayload,
-  basePayload: SlskdPayload,
-  job: SlskdJob,
-  pollAttempts: number,
-  helpers: SlskdHelpers,
-) {
-  if (!payload.legacyTransfer?.id || !payload.legacyTransfer.username) {
-    return { settled: false as const, transfer: null as SlskdTransfer | null };
-  }
-  const transfer = await slskdClient.getTransfer(
-    payload.legacyTransfer.username,
-    payload.legacyTransfer.id,
-  );
-  const state = transfer ? classifyTransferState(readTransferState(transfer)) : "pending";
-  if (state === "failed") {
-    return {
-      settled: true as const,
-      next: await handleFailedLegacyTransfer(basePayload, job, transfer, helpers),
-    };
-  }
-  if (transfer && state === "success") {
-    return {
-      settled: true as const,
-      next: {
-        ...basePayload,
-        phase: "finalize",
-        batch: { transfers: [transfer] },
-        pollAttempts,
-        candidate: getPayloadCandidate(basePayload),
-      },
-    };
-  }
-  return { settled: false as const, transfer };
+async function readSingleTransfer({ legacyTransfer }: SlskdPayload) {
+  const { id, username } = legacyTransfer ?? {};
+  return id && username ? slskdClient.getTransfer(username, id) : null;
 }
 
-function buildEventCompletionFinalizePayload(
-  basePayload: SlskdPayload,
-  completion: { transfer?: SlskdTransfer | null; localFilename?: string | null },
-  pollAttempts: number,
+async function pollSingleTransfer(payload: SlskdPayload, job: SlskdJob, helpers: SlskdHelpers) {
+  const swept = matchSweptSingleTransfer(payload);
+  const base = { ...payload, sweptTransfers: null };
+  if (swept && classifyTransferState(readTransferState(swept)) === "failed")
+    return handleFailedLegacyTransfer(base, job, swept, helpers);
+
+  const events = await pollSlskdEventsForCandidate(payload).catch(() => null);
+  if (events?.eventScan) return { ...payload, ...events, delaySeconds: 1 };
+  const current = { ...base, ...events };
+  if (events?.batch)
+    return { ...current, phase: "finalize", candidate: getPayloadCandidate(payload) };
+
+  const transfer = swept ?? (await readSingleTransfer(payload));
+  const state = classifyTransferState(readTransferState(transfer));
+  if (state === "failed") return handleFailedLegacyTransfer(current, job, transfer, helpers);
+  if (transfer && state === "success")
+    return {
+      ...current,
+      phase: "finalize",
+      batch: { transfers: [transfer] },
+      candidate: getPayloadCandidate(payload),
+    };
+  return waitForSingleTransfer(current, job, transfer, helpers);
+}
+
+function waitForSingleTransfer(
+  base: SlskdPayload,
+  job: SlskdJob,
+  transfer: SlskdTransfer | null,
+  helpers: SlskdHelpers,
 ) {
-  const { transfer, localFilename } = completion;
+  const window = transferWindow(base, [transfer], Date.now());
+  if (window.timedOut)
+    return handleStalledLegacyTransfer(base, job, transfer, window.progress.stalled, helpers);
   return {
-    ...basePayload,
-    phase: "finalize",
-    batch: { transfers: transfer ? [transfer] : [], ...(localFilename && { localFilename }) },
-    pollAttempts,
-    candidate: getPayloadCandidate(basePayload),
+    ...base,
+    phase: "poll",
+    delaySeconds: POLL_DELAY_SECONDS,
+    lastProgress: window.progress.lastProgress,
+    lastProgressAt: window.progress.lastProgressAt,
+    progress: window.percent,
+    deadlineAt: window.deadline + 1,
   };
 }
 
 async function handlePoll(payload: SlskdPayload, helpers: SlskdHelpers) {
-  const job: SlskdJob | null = downloadTracker.getJob(payload.jobId);
+  const job = downloadTracker.getJob(payload.jobId);
   if (!job || job.status === "failed" || job.status === "done") return null;
   const pollAttempts = Number(payload.pollAttempts || 0) + 1;
   if (payload.albumGrab === true) return handleAlbumPoll(payload, job, pollAttempts);
-  const eventSignal = await pollSlskdEventsForCandidate(payload).catch(() => ({
-    eventOffset: payload.eventOffset ?? null,
-    completion: null,
-  }));
-  const basePayload = {
-    ...payload,
-    eventOffset: eventSignal.eventOffset ?? payload.eventOffset,
-  };
-  if (eventSignal.completion) {
-    return buildEventCompletionFinalizePayload(basePayload, eventSignal.completion, pollAttempts);
-  }
-  const polled = await pollLegacyTransferStatus(payload, basePayload, job, pollAttempts, helpers);
-  if (polled.settled) return polled.next;
-  // A file another user also has waits only 10 minutes in an uploader's queue.
-  const window = transferWindow(basePayload, [polled.transfer], Date.now());
-  if (!window.timedOut) {
-    return {
-      ...basePayload,
-      phase: "poll",
-      delaySeconds: POLL_DELAY_SECONDS,
-      pollAttempts,
-      lastProgress: window.progress.lastProgress,
-      lastProgressAt: window.progress.lastProgressAt,
-      progress: window.percent,
-      deadlineAt: window.deadline + 1,
-    };
-  }
-  return handleStalledLegacyTransfer(
-    payload,
-    basePayload,
-    job,
-    polled.transfer,
-    window.progress.stalled,
-    helpers,
-  );
+
+  return pollSingleTransfer({ ...payload, pollAttempts }, job, helpers);
 }
 
 const isPeerTransferFailure = (transfer: SlskdTransfer | null | undefined) => {
@@ -1958,7 +2278,7 @@ function recordAlbumPeerFailure(
   transfer: SlskdTransfer | null,
   remote: { jobId?: string | null; file?: string | null } | undefined,
 ) {
-  recordPayloadOutcome(
+  return recordPayloadOutcome(
     downloadTracker.getJob(remote?.jobId) || job,
     payload,
     "transfer_failed",
@@ -1975,11 +2295,15 @@ async function resolveCompletedAlbumTransferPath(
   remote: { file?: string | null; size?: number | null } | undefined,
   slskdRoot: string | null | undefined,
   playlistRoot: string,
+  hintDir: string | null,
+  filenames: SlskdPayload["albumFilenames"],
 ) {
   if (classifyTransferState(readTransferState(transfer)) !== "success") return null;
   return locateCompletedDownload(slskdRoot, playlistRoot, remote?.file, {
     expectedSizeBytes: Number(remote?.size || 0),
     transfer,
+    localFilename: filenames?.[readTransferId(transfer)],
+    hintDir,
   });
 }
 
@@ -1994,29 +2318,65 @@ async function collectCompletedAlbumPaths(
   const blamePeer =
     albumTransfers.some(isPeerTransferFailure) && !(await isLoggedOut({ force: true }));
   const paths: string[] = [];
+  const historyRowIds: string[] = [];
+  const directories = new Map<string, string>();
   for (const [index, transfer] of albumTransfers.entries()) {
     const remote = remoteFiles[index];
     if (blamePeer && isPeerTransferFailure(transfer)) {
-      recordAlbumPeerFailure(payload, job, transfer, remote);
+      const rowId = recordAlbumPeerFailure(payload, job, transfer, remote);
+      if (rowId != null) historyRowIds.push(rowId);
     }
+    const remoteDir = path.posix.dirname(normalizeRemotePath(remote?.file));
     const local = await resolveCompletedAlbumTransferPath(
       transfer,
       remote,
       slskdRoot,
       playlistRoot,
+      directories.get(remoteDir) ?? null,
+      payload.albumFilenames,
     );
-    if (local) paths.push(local);
+    if (local) {
+      directories.set(remoteDir, path.dirname(local));
+      paths.push(local);
+    }
   }
-  return paths;
+  return { paths, historyRowIds };
+}
+
+async function readAlbumFilenames(payload: SlskdPayload) {
+  const albumFilenames = { ...payload.albumFilenames };
+  const wanted = new Set(
+    (payload.albumTransfers ?? [])
+      .filter((transfer) => classifyTransferState(readTransferState(transfer)) === "success")
+      .map(readTransferId)
+      .filter((id) => id && !albumFilenames[id]),
+  );
+  if (!wanted.size) return null;
+  const cursor = await readCompletionPages(payload, (events) => {
+    for (const event of events) {
+      if (event.type !== "DownloadFileComplete") continue;
+      const { transfer, localFilename } = event.data;
+      if (wanted.delete(transfer.id) && localFilename) albumFilenames[transfer.id] = localFilename;
+    }
+    return !wanted.size;
+  });
+  return { ...cursor, albumFilenames };
 }
 
 async function handleAlbumFinalize(payload: SlskdPayload, job: SlskdJob) {
+  const events = await readAlbumFilenames(payload).catch(() => null);
+  if (events?.eventScan) return { ...payload, ...events, delaySeconds: 1 };
   const slskdRoot = resolveLocalPath(
     await slskdClient.getDownloadDirectory(),
     getPathMappings("slskd"),
   );
   const playlistRoot = resolveDownloadRoot();
-  const paths = await collectCompletedAlbumPaths(payload, job, slskdRoot, playlistRoot);
+  const { paths, historyRowIds } = await collectCompletedAlbumPaths(
+    { ...payload, ...events },
+    job,
+    slskdRoot,
+    playlistRoot,
+  );
   const next = await finishAlbumGrab(payload, {
     filePaths: paths,
     source: "soulseek",
@@ -2026,27 +2386,20 @@ async function handleAlbumFinalize(payload: SlskdPayload, job: SlskdJob) {
   // A file the album did not import, because it failed its check or no
   // track needed it, and the folders the imports emptied would otherwise
   // stay in slskd's download folder.
+  const emptyDirsToClean = new Set<string>();
   for (const filePath of paths) {
     if (await fs.stat(filePath).catch(() => null)) {
       await cleanupRejectedDownload({ sourcePath: filePath, slskdRoot, playlistRoot });
     } else if (slskdRoot) {
-      await cleanupEmptyAncestors(path.dirname(filePath), slskdRoot).catch(() => {});
+      emptyDirsToClean.add(path.dirname(filePath));
     }
   }
-  const transfers = (payload.albumTransfers || [])
-    .map((transfer) => ({
-      username: payload.candidate?.raw.user,
-      transferId: readTransferId(transfer),
-    }))
-    .filter((entry) => entry.username && entry.transferId);
-  await slskdClient
-    .cleanupAfterRun({ searchIds: getPayloadSearchIds(payload), transfers })
-    .catch((error: unknown) =>
-      logger.warn("slskd", "Album transfer cleanup failed", {
-        jobId: job.id,
-        reason: safeLogDiagnostic(error),
-      }),
-    );
+  if (slskdRoot) {
+    for (const dir of emptyDirsToClean) {
+      await cleanupEmptyAncestors(dir, slskdRoot).catch(() => {});
+    }
+  }
+  await cleanupRunArtifacts(payload, payload.albumTransfers ?? [], historyRowIds);
   return next;
 }
 
@@ -2078,6 +2431,48 @@ function holdBlockedSlskdFile(params: {
   return hasNextCandidate(payload)
     ? buildNextCandidatePayload(heldPayload, TRANSFER_RESET)
     : helpers.failOrTryNextSource(heldPayload, job, heldPayload.heldForReview.reason);
+}
+
+async function recordAndCleanupRejectedSlskdFile(params: {
+  payload: SlskdPayload;
+  job: SlskdJob;
+  candidate: SlskdCandidate | null;
+  validation: Awaited<ReturnType<typeof validateDownloadedTrackFile>>;
+  remoteFile: string;
+  sourcePath: string;
+  slskdRoot: string | null | undefined;
+  playlistRoot: string;
+  transfer: SlskdTransfer | null;
+  reason: string;
+}) {
+  const {
+    payload,
+    job,
+    candidate,
+    validation,
+    remoteFile,
+    sourcePath,
+    slskdRoot,
+    playlistRoot,
+    transfer,
+    reason,
+  } = params;
+  const historyRowId = recordPayloadOutcome(job, payload, "validation_failed", reason, {
+    transfer,
+    sourcePath,
+    validation,
+  });
+  downloadTracker.recordDeniedSource(job.id, "slskd", `${candidate?.raw.user}\0${remoteFile}`);
+  const transferCleaned = await cleanupRejectedDownload({
+    sourcePath,
+    slskdRoot,
+    playlistRoot,
+    transfer,
+    username: candidate?.raw.user,
+  });
+  if (historyRowId && transferCleaned && getPayloadSearchIds(payload).length === 0) {
+    markSlskdHistoryRowCleaned(historyRowId);
+  }
 }
 
 async function handleRejectedSlskdFile(params: {
@@ -2132,21 +2527,21 @@ async function handleRejectedSlskdFile(params: {
     });
   }
   const reason = validation.reason || "Download validation failed";
-  recordPayloadOutcome(job, payload, "validation_failed", reason, {
-    transfer,
-    sourcePath,
+  await recordAndCleanupRejectedSlskdFile({
+    payload,
+    job,
+    candidate,
     validation,
-  });
-  downloadTracker.recordDeniedSource(job.id, "slskd", `${candidate?.raw.user}\0${remoteFile}`);
-  await cleanupRejectedDownload({
+    remoteFile,
     sourcePath,
     slskdRoot,
     playlistRoot,
     transfer,
-    username: candidate?.raw.user,
+    reason,
   });
-  if (hasNextCandidate(payload)) return buildNextCandidatePayload(payload, TRANSFER_RESET);
-  return helpers.failOrTryNextSource(payload, job, reason);
+  return hasNextCandidate(payload)
+    ? buildNextCandidatePayload(payload, TRANSFER_RESET)
+    : helpers.failOrTryNextSource(payload, job, reason);
 }
 
 async function commitValidatedSlskdFile(params: {
@@ -2183,7 +2578,7 @@ async function commitValidatedSlskdFile(params: {
     if (slskdRoot) {
       await cleanupEmptyAncestors(path.dirname(sourcePath), slskdRoot).catch(() => {});
     }
-    recordPayloadOutcome(job, payload, "success", null, {
+    const historyRowId = recordPayloadOutcome(job, payload, "success", null, {
       transfer,
       sourcePath,
       finalPath: committedFinalPath,
@@ -2195,7 +2590,7 @@ async function commitValidatedSlskdFile(params: {
       committedFinalPath,
       album: candidate?.resolvedAlbumName,
       quality: validation.quality,
-      onSuccess: () => cleanupSuccessfulRunArtifacts(payload, transfer),
+      onSuccess: () => cleanupRunArtifacts(payload, [transfer], [historyRowId]),
     });
   });
   if (committed.cancelled) {
@@ -2358,6 +2753,7 @@ async function handleFinalize(payload: SlskdPayload, helpers: SlskdHelpers) {
 export async function discardSlskdSearch(payload: Pick<SlskdPayload, "jobId" | "activeSearch">) {
   if (!payload.activeSearch?.id || !slskdClient.isConfigured()) return;
   searchMonitors.delete(payload.activeSearch.id);
+  clearQueryInFlight(payload.activeSearch.query, payload.activeSearch.id);
   await stopSearch(payload.activeSearch.id);
 }
 

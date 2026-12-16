@@ -1,3 +1,4 @@
+import { playedSongKey } from "../playedSongKey.ts";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { db } from "../../config/db-sqlite.ts";
 import type { LibraryArtistsRow } from "../../db/rows.ts";
@@ -6,9 +7,10 @@ import { PLAY_HALF_LIFE_MS } from "../../../lib/spotifyExport.ts";
 import { getSpotifyImportPlayWeights } from "../spotify/spotifyImport.ts";
 import { radioPicks, selectTracks, type RadioFill } from "../radio.ts";
 import { matchesArtistKeys } from "../../../lib/artistMatch.ts";
+import { soundMix, soundMixes } from "./soundMixes.ts";
 import { getBlockedArtistKeys } from "./feedback.ts";
 import { getBlockedTagKeys } from "./blockedTags.ts";
-import { listeningClock, playedSongKey, recentListening, trackGenres } from "./playlistTaste.ts";
+import { listeningClock, recentListening, trackGenres } from "./playlistTaste.ts";
 import { genreNameSql } from "../../config/library-genre-index.ts";
 import { favoritePlaylistIds } from "../catalogFavorites.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
@@ -1053,7 +1055,9 @@ export async function getUserMixes(userId: number, now = Date.now(), timeZone?: 
     getUserBlends(userId, now),
     getOwnMixes(userId, now, timeZone),
   ]);
-  return blends.mixes.length ? [...mixes, ...blends.mixes] : mixes;
+  const sounds = soundMixes(userId, Math.floor(now / WEEK_MS), seededRandom(`sound:${userId}`));
+  if (!sounds.length && !blends.mixes.length) return mixes;
+  return [...sounds, ...mixes, ...blends.mixes];
 }
 
 function resolveTimeZone(zone: string | undefined, prior: CachedMixes | undefined) {
@@ -1101,6 +1105,7 @@ export async function getPersonMix(
 }
 
 export async function getUserMix(userId: number, id: string, now = Date.now()) {
+  if (id.startsWith("sound-")) return soundMix(userId, id);
   if (id.startsWith(FRIEND_BLEND_MIX_PREFIX)) {
     const handle = id.slice(FRIEND_BLEND_MIX_PREFIX.length);
     const friend = sharedFriendTracks(userId).find((each) => each.handle === handle);

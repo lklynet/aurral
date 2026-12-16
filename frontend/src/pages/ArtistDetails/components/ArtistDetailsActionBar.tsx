@@ -174,8 +174,8 @@ export function ArtistDetailsActionBar(props: ArtistActions) {
       {showAdd && monitoring.monitoringItems.length ? (
         <LibraryItemMenu
           label={artistName}
-          menuLabel="Monitoring"
-          triggerLabel="Monitor artist"
+          menuLabel="Artist downloads"
+          triggerLabel="Follow artist"
           triggerClassName="btn btn-ghost btn-icon-square"
           triggerIcon={<Plus aria-hidden="true" />}
           contextMenu={false}

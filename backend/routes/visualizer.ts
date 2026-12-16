@@ -3,7 +3,7 @@ import * as v from "valibot";
 import { requireAuth } from "../middleware/guards.ts";
 import type { AppEnv, RequestUser } from "../middleware/requestUser.ts";
 import { validate } from "../middleware/validate.ts";
-import { hasPermission } from "../services/auth.ts";
+import { canAccessCollections } from "../../lib/permissions.ts";
 import { downloadTracker } from "../services/downloadJobs/downloadTracker.ts";
 import { entryForStreamPath } from "../services/queueEntry.ts";
 import { pathPulse, trackPulse } from "../services/trackPulse.ts";
@@ -17,7 +17,7 @@ const pulseQuery = v.union([
 function playlistTrackPulse(user: RequestUser | undefined, streamPath: string) {
   const entry = entryForStreamPath(streamPath);
   const job = entry && "jobId" in entry ? downloadTracker.getJob(entry.jobId) : null;
-  if (job?.status !== "done" || !hasPermission(user, "accessPlaylists")) return null;
+  if (job?.status !== "done" || !canAccessCollections(user)) return null;
   return canAccessJob(user, job) ? pathPulse(job.finalPath) : null;
 }
 

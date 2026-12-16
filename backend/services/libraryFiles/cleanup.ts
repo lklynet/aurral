@@ -14,16 +14,15 @@ import {
   resolveDownloadRoot,
 } from "../downloadPaths.ts";
 import { withExclusivePublish } from "../downloadUtils.ts";
-import { downloadTracker } from "../downloadJobs/downloadTracker.ts";
 import { writeAudioTags } from "../audioTags.ts";
 import { AUDIO_EXTENSIONS, buildMetadataRecord } from "../libraryFileScanner.ts";
 import { libraryFolderOwner, readOnlyFolderPaths } from "../libraryFolders.ts";
+import { getLibraryMediaFile } from "../libraryMediaStore.ts";
 import {
-  getLibraryMediaFile,
-  moveLibraryMediaFilePath,
-  removeLibraryMediaFiles,
-} from "../libraryMediaStore.ts";
-import { adoptLibraryFileIdentity } from "./fileIdentity.ts";
+  adoptLibraryFileIdentity,
+  commitDuplicateRemoval,
+  commitLibraryMove,
+} from "./fileIdentity.ts";
 import {
   ALBUM_IMAGE_EXTENSIONS,
   LINKED_FOLDER_REASON,
@@ -521,21 +520,8 @@ async function renameLibraryFile(from: string, to: string) {
       }
     }
   }
-  commitRename(from, to);
+  commitLibraryMove(from, to);
   await transferSidecars(from, to, "move").catch(() => {});
-}
-
-function moveJobs(from: string, to: string) {
-  for (const job of downloadTracker.getDoneByFinalPath(from)) {
-    downloadTracker.updateFinalPath(job.id, to);
-  }
-}
-
-// The Library row and every download job follow the file, so playlists and
-// favorites keep finding it.
-function commitRename(from: string, to: string) {
-  moveLibraryMediaFilePath("aurral", from, to);
-  moveJobs(from, to);
 }
 
 export function createCleanupContext() {
@@ -606,8 +592,7 @@ async function removeDuplicate(item: LibraryFileItem) {
     await transferSidecars(extra, kept, "move").catch(() => {});
     await fs.unlink(extra);
   }
-  removeLibraryMediaFiles("aurral", [extra]);
-  moveJobs(extra, kept);
+  commitDuplicateRemoval(extra, kept);
   const removed = { ...details, sourceRemoved: true };
   const done = onDisk ? "Removed this copy" : "This copy is already gone";
   if (!details.takesName) {
@@ -633,7 +618,7 @@ async function recoverAlreadyPlacedCleanupFile(
   if (!placedTarget) return null;
   const placed = await fs.stat(placedTarget).catch(() => null);
   if (!placed || !matchesExpected(placed)) return null;
-  commitRename(current, placedTarget);
+  commitLibraryMove(current, placedTarget);
   await transferSidecars(current, placedTarget, "move").catch(() => {});
   details.results.rename = "done";
   return { current: placedTarget, stat: await fs.stat(placedTarget) };

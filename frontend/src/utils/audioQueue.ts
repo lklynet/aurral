@@ -1,3 +1,4 @@
+import { REPEAT_MODES, type ConnectRepeatMode } from "../../../lib/playerConnect.ts";
 import type { BrowseProvider } from "../../../lib/browsePlaylists.ts";
 import type { InferRequestType } from "hono/client";
 import {
@@ -52,7 +53,20 @@ export function withTrackParam(href: string, trackId: string | number) {
   return url.pathname + url.search;
 }
 
-export type RepeatMode = "off" | "all" | "one";
+export type RepeatMode = ConnectRepeatMode;
+
+export function withoutSmartShuffle(source: QueueSource | null) {
+  if (source?.type !== "smart-shuffle") return source;
+  return source.href ? withOrigin(null, source.href) : null;
+}
+
+export function repeatsTrack(mode: RepeatMode) {
+  return mode === "one" || mode === "smart";
+}
+
+export function trackEnded(mode: RepeatMode) {
+  return repeatsTrack(mode) ? "REPLAY" : "NEXT";
+}
 
 export type QueueTrackInput = {
   entryId?: string | null;
@@ -251,13 +265,41 @@ export function playlistPlaybackSource(
   };
 }
 
-function samePreview(track: QueueTrackInput, current: QueueTrack) {
+function sameRecording(track: QueueTrackInput, current: QueueTrack) {
   if (track.trackMbid && current.trackMbid) return track.trackMbid === current.trackMbid;
   return (
     current.artist !== "" &&
     (track.artist ?? track.artistName) === current.artist &&
     (track.title ?? track.trackName) === current.title &&
     (track.album ?? track.albumName ?? "") === current.album
+  );
+}
+
+type DownloadPlayer = {
+  currentTrack: QueueTrack | null;
+  currentIndex: number;
+  isPlaying: boolean;
+  isStarting: boolean;
+};
+
+export function downloadPlaybackAction(track: QueueTrackInput, player: DownloadPlayer) {
+  const { currentTrack, currentIndex, isPlaying, isStarting } = player;
+  if (!currentTrack || currentIndex < 0 || !(isPlaying || isStarting)) return "play";
+  if (!sameRecording(track, currentTrack)) return "queue";
+  return currentTrack.isPreview ? "play" : null;
+}
+
+export function canFinishDownloadPlayback(
+  request: { mode: "play" | "queue"; track: QueueTrackInput },
+  start: { entryId: string | null; playing: boolean },
+  player: DownloadPlayer,
+) {
+  if (request.mode === "queue") {
+    return player.currentIndex >= 0 && downloadPlaybackAction(request.track, player) !== null;
+  }
+  return (
+    start.entryId === (player.currentTrack?.entryId ?? null) &&
+    start.playing === (player.isPlaying || player.isStarting)
   );
 }
 
@@ -269,7 +311,7 @@ export function findPlaybackTrack<T extends QueueTrackInput & { status?: Playlis
   const exact = tracks.find((track) => String(track.id) === current.id);
   if (exact) return isPlaylistPreview(exact) === current.isPreview ? exact : undefined;
   if (current.isPreview)
-    return tracks.find((track) => isPlaylistPreview(track) && samePreview(track, current));
+    return tracks.find((track) => isPlaylistPreview(track) && sameRecording(track, current));
   if (current.libraryTrackId == null) return;
   const libraryId = String(current.libraryTrackId);
   return tracks.find(
@@ -439,6 +481,10 @@ export type QueueAction =
       repeatMode?: RepeatMode;
       autoplay?: boolean;
     }
+  | {
+      type: "RESOLVE_QUEUE";
+      tracks: (QueueTrack | null | undefined)[];
+    }
   | { type: "SET_ERROR"; error: string }
   | { type: "CLEAR_ERROR" }
   | { type: "SET_SHUFFLE"; enabled: boolean }
@@ -446,7 +492,6 @@ export type QueueAction =
   | { type: "CLEAR_QUEUE" };
 
 const RESTART_THRESHOLD_SECONDS = 3;
-const NEXT_REPEAT_MODE: Record<RepeatMode, RepeatMode> = { off: "all", all: "one", one: "off" };
 
 function buildPlaybackOrder(
   trackCount: number,
@@ -596,6 +641,16 @@ export function shouldRestartTrack(
   );
 }
 
+function firstTrackIndex(
+  tracks: QueueTrack[],
+  id: string | number | null | undefined,
+  shuffle: boolean | undefined,
+) {
+  const index = id == null ? -1 : tracks.findIndex((track) => String(track.id) === String(id));
+  if (index >= 0) return index;
+  return shuffle ? null : 0;
+}
+
 function reducePlayQueue(
   state: QueueState,
   action: Extract<QueueAction, { type: "PLAY_QUEUE" }>,
@@ -605,13 +660,7 @@ function reducePlayQueue(
   const full = fullQueueTracks(action.tracks);
   const tracks = full.length ? full : action.tracks;
   const shuffle = action.shuffle === true || state.isShuffleEnabled;
-  const startQueueIndex =
-    startTrackId == null
-      ? -1
-      : tracks.findIndex((track) => String(track.id) === String(startTrackId));
-  let firstQueueIndex: number | null = 0;
-  if (startQueueIndex >= 0) firstQueueIndex = startQueueIndex;
-  else if (action.shuffle === true) firstQueueIndex = null;
+  const firstQueueIndex = firstTrackIndex(tracks, startTrackId, action.shuffle);
   const playbackOrder = buildPlaybackOrder(tracks.length, shuffle, firstQueueIndex);
   const [queue, nextEntryId] = withEntryIds(state, tracks);
   return playAt(
@@ -868,6 +917,54 @@ function reduceRestoreQueue(
   );
 }
 
+function resolvedEntry(entry: QueueEntry, track: QueueTrack): QueueEntry {
+  return {
+    ...track,
+    entryId: entry.entryId,
+    queueSource: entry.queueSource,
+    recordHistory: entry.recordHistory,
+    isPreview: entry.isPreview,
+    artwork: track.artwork ?? entry.artwork,
+    download: track.download ?? entry.download,
+    trackMbid: track.trackMbid ?? entry.trackMbid,
+    favoriteId: entry.favoriteId,
+  };
+}
+
+function reduceResolveQueue(
+  state: QueueState,
+  action: Extract<QueueAction, { type: "RESOLVE_QUEUE" }>,
+): QueueState {
+  if (action.tracks.length !== state.queue.length) return state;
+  if (action.tracks.every((track) => track === undefined)) return state;
+  const queue: QueueEntry[] = [];
+  const moved = new Map<number, number>();
+  state.queue.forEach((entry, index) => {
+    const track = action.tracks[index];
+    if (track === null) return;
+    moved.set(index, queue.length);
+    queue.push(track === undefined ? entry : resolvedEntry(entry, track));
+  });
+  if (queue.length === 0) return reduceClearQueue(state);
+  const playbackOrder = state.playbackOrder.flatMap((index) => {
+    const next = moved.get(index);
+    return next === undefined ? [] : [next];
+  });
+  const retainedBefore = state.playbackOrder
+    .slice(0, state.currentIndex)
+    .filter((index) => moved.has(index));
+  const currentIndex = Math.min(retainedBefore.length, playbackOrder.length - 1);
+  return {
+    ...state,
+    queue,
+    playbackOrder,
+    currentIndex,
+    missingStreak: 0,
+    error: null,
+    queueRevision: state.queueRevision + 1,
+  };
+}
+
 function reduceClearQueue(state: QueueState): QueueState {
   return {
     ...initialQueueState,
@@ -932,14 +1029,13 @@ const QUEUE_ACTION_HANDLERS: QueueActionHandlers = {
   CLEAR_UPCOMING: reduceClearUpcoming,
   RESTORE_ORDER: reduceRestoreOrder,
   RESTORE_QUEUE: reduceRestoreQueue,
+  RESOLVE_QUEUE: reduceResolveQueue,
   SET_ERROR: (state, action) => ({ ...state, error: action.error }),
   CLEAR_ERROR: (state) => ({ ...state, error: null, missingStreak: 0 }),
   SET_SHUFFLE: (state, action) =>
-    state.queue.length === 0 || state.currentIndex < 0
-      ? { ...state, isShuffleEnabled: action.enabled }
-      : shuffleFrom(withoutUpcoming(state, isAutoplayEntry), action.enabled),
+    shuffleFrom(withoutUpcoming(state, isAutoplayEntry), action.enabled),
   TOGGLE_REPEAT: (state) => {
-    const repeatMode = NEXT_REPEAT_MODE[state.repeatMode];
+    const repeatMode = REPEAT_MODES[REPEAT_MODES.indexOf(state.repeatMode) + 1] ?? "off";
     const next = repeatMode === "off" ? state : withoutUpcoming(state, isAutoplayEntry);
     return { ...next, repeatMode };
   },

@@ -62,13 +62,13 @@ import {
 
 import { LIBRARY_VIEWS } from "../navigation/libraryNavConfig";
 import {
+  LIBRARY_PAGE_SIZE,
   LIBRARY_PAGE_SIZES,
-  LIBRARY_STATUS_LABELS,
-  LIBRARY_STATUS_OPTIONS,
+  libraryStatusLabel,
+  libraryStatusOptions,
   libraryDefaultSort,
   libraryListParams,
   librarySortOptions,
-  pageSizeParams,
   libraryViewQueryOptions,
   libraryViewMode,
   readLibraryChoice,
@@ -77,6 +77,7 @@ import {
   type LibraryViewData,
   type LibraryViewLibrary,
 } from "../utils/libraryViewQuery.ts";
+import { pageSizeParams } from "../utils/pagination.ts";
 
 import { DiscoverRail } from "../components/DiscoverRail";
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
@@ -648,7 +649,7 @@ function LibraryFilterPanel({
         value={selectedStatus ?? ""}
         onChange={(status) => updateViewParams({ status, page: null })}
         aria-label={section === "artists" ? "Filter artists by status" : "Filter by status"}
-        options={LIBRARY_STATUS_OPTIONS}
+        options={libraryStatusOptions(section)}
       />
       {hasActiveFilters && (
         <button
@@ -1428,7 +1429,7 @@ function LibraryMainHeader({
   const appliedFilters = [
     route.albumArtists && "Album artists",
     route.selectedGenre,
-    route.selectedStatus && LIBRARY_STATUS_LABELS[route.selectedStatus],
+    route.selectedStatus && libraryStatusLabel(route.section, route.selectedStatus),
     filterArtistName,
   ].filter((entry): entry is string => Boolean(entry));
   return (
@@ -1539,7 +1540,9 @@ function LibraryMainBody({
               pageSize: route.listPageSize,
               pageSizes: LIBRARY_PAGE_SIZES,
               onPageSize: (size) =>
-                route.updateViewParams(pageSizeParams(route.pageIndex, route.listPageSize, size)),
+                route.updateViewParams(
+                  pageSizeParams(route.pageIndex, route.listPageSize, size, LIBRARY_PAGE_SIZE),
+                ),
             }}
           />
         </Suspense>

@@ -42,9 +42,34 @@ test("changing the defaults leaves existing users alone", () => {
   const existing = userOps.createUser("existing", "hash");
   assert.ok(existing);
 
-  setDefaults({ accessPlaylists: true, deleteTrack: true });
+  setDefaults({ accessPlaylists: false, deleteTrack: true });
 
   const stored = userOps.getUserById(existing.id);
-  assert.equal(stored?.permissions.accessPlaylists, false);
+  assert.equal(stored?.permissions.accessPlaylists, true);
   assert.equal(stored?.permissions.deleteTrack, false);
+});
+
+test("listeners can collect music without changing the shared Library", () => {
+  const user = userOps.createUser("listener", "hash");
+  assert.ok(user);
+  assert.equal(user.permissions.accessPlaylists, true);
+  assert.equal(user.permissions.accessFlows, true);
+  assert.equal(user.permissions.addAlbum, true);
+  assert.equal(user.permissions.editAlbumMetadata, false);
+  assert.equal(user.permissions.editArtistMetadata, false);
+  assert.equal(user.permissions.changeMonitoring, false);
+  assert.equal(user.permissions.shareFiles, false);
+});
+
+test("a partial update preserves explicit restrictions and grants", () => {
+  const user = userOps.createUser("restricted", "hash", "user", {
+    addAlbum: false,
+    addArtist: false,
+    deleteTrack: true,
+  });
+  assert.ok(user);
+  const updated = userOps.updateUser(user.id, { permissions: { accessPlaylists: true } });
+  assert.equal(updated?.permissions.addAlbum, false);
+  assert.equal(updated?.permissions.addArtist, false);
+  assert.equal(updated?.permissions.deleteTrack, true);
 });

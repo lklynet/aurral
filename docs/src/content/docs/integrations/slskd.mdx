@@ -5,9 +5,15 @@ description: Download tracks and albums from Soulseek through slskd.
 
 [slskd](https://github.com/slskd/slskd) connects Aurral to Soulseek for missing tracks, full albums, playlists, flows, and quality upgrades.
 
-![Aurral history with slskd downloads](../../../../../web/screenshots/history.webp)
+Follow downloads in [Activity](/using/activity/) next to search. Open a track in **Recent** to check which source supplied it.
 
-## Setup
+## Aurral Desktop
+
+If Aurral installed slskd, open **Settings > Downloads > slskd > Advanced** to copy the server URL and API key. You can copy the key while it’s hidden. Only apps and plugins running on the same computer can connect.
+
+**Rotate key** replaces the key and restarts slskd if it’s running. Aurral uses the new key automatically. Update any plugins or apps that used the old key.
+
+## Manual setup
 
 1. Mount the same media root in Aurral and slskd at the same container path. See [Filesystem and mounts](/getting-started/storage/).
 2. Open **Settings > Downloads > Add source > slskd**. Choose **Connect manually** if prompted. Enter your **Server URL** and **API key**.

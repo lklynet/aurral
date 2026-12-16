@@ -1,3 +1,4 @@
+import type { SmartRepeatView } from "../utils/smartRepeat/player.ts";
 import { createContext, useContext } from "react";
 import type {
   ArtworkTarget,
@@ -119,6 +120,7 @@ export type AudioQueueValue = {
   isShuffleEnabled: boolean;
   setShuffleEnabled: (enabled: boolean) => void;
   repeatMode: RepeatMode;
+  smartRepeat: SmartRepeatView | null;
   toggleRepeat: () => void;
   autoplayEnabled: boolean;
   setAutoplayEnabled: (enabled: boolean) => void;

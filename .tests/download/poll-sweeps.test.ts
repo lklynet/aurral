@@ -319,6 +319,38 @@ test("a magnet waiting for its metadata stays parked until qBittorrent stops it,
   assert.equal(torrents.get(waiting.pendingId), "downloading");
 });
 
+test("a shared event lookup rescues parked downloads when slskd keeps reporting stale progress", async () => {
+  const names = ["first", "second"];
+  const events = names.map((id) => ({
+    type: "DownloadFileComplete" as const,
+    data: {
+      transfer: { id, username: "peer0", filename: id + ".flac", state: "Completed, Succeeded" },
+      localFilename: id + "_renamed.flac",
+    },
+  }));
+  for (const name of names) await continuePipeline(slskdPoll(name));
+  vi.mocked(slskd.listDownloads).mockResolvedValue(
+    names.map((id) => ({ id, state: "InProgress", bytesTransferred: 128 })),
+  );
+  vi.mocked(slskd.getEvents).mockResolvedValue({ events, count: 2, totalCount: 2 });
+  await run(origin + SWEEP_MS);
+  assert.equal(vi.mocked(slskd.getEvents).mock.calls.length, 0);
+  vi.setSystemTime(origin + MINUTE);
+  assert.equal((await step())?.phase, "sweep");
+  const ready = downloadPipelineQueue
+    .list()
+    .flatMap(({ payload }) => (payload?.phase === "finalize" ? [payload.batch] : []));
+  assert.deepEqual(
+    ready,
+    events.map(({ data }) => ({
+      transfers: [data.transfer],
+      localFilename: data.localFilename,
+    })),
+  );
+  assert.equal(vi.mocked(slskd.getTransfer).mock.calls.length, 0);
+  assert.equal(vi.mocked(slskd.getEvents).mock.calls.length, 1);
+});
+
 test("a stalled slskd transfer moves to the next candidate 30 minutes after its last progress", async () => {
   const payload = slskdPoll("stalled", 2);
   const stuck = { id: "stalled", state: "InProgress", bytesTransferred: 100, size: 400 };
@@ -650,4 +682,24 @@ test("starting the pipeline worker arms a sweep for each source with parked down
     sweeps.map((row) => row.payload?.source),
     ["qbittorrent"],
   );
+});
+
+test("a rejected transfer from a sweep needs no status or event lookup", async () => {
+  const single = slskdPoll("swept-fail", 2);
+  setTransfer(single.legacyTransfer.id, "Completed, Rejected");
+  await continuePipeline(single);
+  const steps = await run(origin + SWEEP_MS);
+  assert.equal(count(steps, "poll", "slskd"), 1);
+  assert.equal(vi.mocked(slskd.getTransfer).mock.calls.length, 0);
+  assert.equal(vi.mocked(slskd.getEvents).mock.calls.length, 0);
+});
+
+test("a settled album reads saved filenames once without repeating status lookups", async () => {
+  const album = slskdAlbumPoll("swept-album", 3);
+  for (const transfer of album.albumTransfers) setTransfer(transfer.id, "Completed, Succeeded");
+  await continuePipeline(album);
+  const steps = await run(origin + SWEEP_MS);
+  assert.equal(count(steps, "poll", "slskd"), 1);
+  assert.equal(vi.mocked(slskd.getTransfer).mock.calls.length, 0);
+  assert.equal(vi.mocked(slskd.getEvents).mock.calls.length, 1);
 });

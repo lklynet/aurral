@@ -97,15 +97,17 @@ export function favoriteListParams(params: URLSearchParams, userId: number | und
 export const libraryViewMode = (searchParams: URLSearchParams, rememberedView: string | null) =>
   (searchParams.get("view") ?? rememberedView) === "list" ? "list" : "grid";
 
-export const LIBRARY_STATUS_LABELS = {
-  monitored: "Monitored",
-  unmonitored: "Not monitored",
-  missing: "Missing tracks",
-} satisfies Record<LibraryStatus, string>;
+export function libraryStatusLabel(section: LibraryViewId, status: LibraryStatus) {
+  if (status === "missing") return "Missing tracks";
+  if (section === "artists") return status === "monitored" ? "Following" : "Not following";
+  return status === "monitored" ? "Watching" : "Not watching";
+}
 
-export const LIBRARY_STATUS_OPTIONS: SelectOption<"" | LibraryStatus>[] = [
+export const libraryStatusOptions = (
+  section: LibraryViewId,
+): SelectOption<"" | LibraryStatus>[] => [
   { value: "", label: "All statuses" },
-  ...LIBRARY_STATUSES.map((value) => ({ value, label: LIBRARY_STATUS_LABELS[value] })),
+  ...LIBRARY_STATUSES.map((value) => ({ value, label: libraryStatusLabel(section, value) })),
 ];
 
 const HOME_RAIL_SIZE = 20;
@@ -196,16 +198,6 @@ export const favoriteIdsFromPages = (pages: LibraryPage[]) =>
         .map((entity) => favoriteId(FAVORITE_KIND_MAP[kind], entity)),
     ),
   );
-
-// The address for a new page size: the page that keeps the first item of the
-// current page in view.
-export const pageSizeParams = (pageIndex: number, pageSize: number, nextSize: number) => {
-  const nextPage = Math.floor(((pageIndex - 1) * pageSize) / nextSize) + 1;
-  return {
-    size: nextSize === LIBRARY_PAGE_SIZE ? null : nextSize,
-    page: nextPage > 1 ? nextPage : null,
-  };
-};
 
 type LibraryViewRequest = {
   section?: LibraryViewId;

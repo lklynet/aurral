@@ -85,7 +85,6 @@ export type SettingsSearchContext = {
   desktop: boolean;
   signInMethods: boolean;
   googleOAuth: boolean;
-  sidebarArt: boolean;
   friendLibraries: boolean;
   pluginsInstalled: boolean;
   connectEnabled: boolean;
@@ -124,16 +123,18 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
   },
   listening: {
     Playback: "volume leveling replaygain loudness",
-    Services: "scrobbling listening history recommendations",
-    "Discovery tastes": "safer balanced deeper reset more like this less like this",
-    Mode: { group: "Discovery tastes", keywords: "discovery" },
+    Recommendations: "discovery tastes reset more like this less like this",
+    "Bring your own history": {
+      item: "history",
+      keywords: "listening history services import plays",
+    },
+    Scrobbling: { item: "scrobbling", keywords: "send new plays services" },
     Blocklist: { item: "blocklist", keywords: "block unblock blocked artists genres hide" },
     ListenBrainz: { item: "listenbrainz", keywords: "scrobbling user token listening history" },
     Koito: { item: "koito", keywords: "scrobbling API key URL listening history" },
-    "Imported history": {
+    "Spotify or YouTube Music": {
       item: "spotify",
-      keywords:
-        "bring your own history spotify streaming history data export import zip google takeout youtube music",
+      keywords: "imported history streaming history data export import zip google takeout",
     },
     Navidrome: {
       item: "navidrome",
@@ -153,9 +154,9 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
   },
   appearance: {
     "Color scheme": "dark light system mode",
-    Theme: "presets custom colors import immersive mode artwork tint",
-    "Artist pages": "YouTube music videos hide",
-    Sidebar: { keywords: "environment art backdrop", when: (context) => context.sidebarArt },
+    Theme: "themes presets colors",
+    "Manage themes": { item: "themes", keywords: "custom create edit import export" },
+    "Immersive mode": { group: "Theme", keywords: "artwork tint player album colors" },
   },
   desktop: {
     App: "open at login startup run Aurral on this computer discord rich presence",
@@ -164,27 +165,34 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
       "share on your network LAN address phone Subsonic server data folder",
   },
   library: {
-    "Library folder": "downloads path media root",
-    "Playlist files": "M3U Navidrome Plex Jellyfin media server playlists owner",
-    "Read-only folders": "existing music never changes add a folder",
+    Folders: "music",
+    "Library folder": { item: "folder", keywords: "downloads path media root" },
+    "Playlist files": {
+      item: "playlist-files",
+      keywords: "M3U Navidrome Plex Jellyfin media server playlists owner",
+    },
+    "Read-only folders": { group: "Folders", keywords: "existing music never changes remove" },
+    "Add read-only folder": { item: "add-folder", keywords: "add a folder" },
     "Friend libraries": {
+      item: "friends",
       keywords: "friends share connect",
       when: (context) => context.friendLibraries,
     },
     Tools: "",
-    Monitoring: "monitor artists releases exclusions",
+    "Followed artists": "monitor monitoring follow artists downloads releases exclusions",
     "Default rules": {
       item: "monitoring",
       keywords:
-        "monitor artists back catalogue discography new releases latest since year albums EPs singles live compilations soundtracks remixes demos DJ mixes mixtapes edition deluxe expanded top tracks popular",
+        "follow download rules monitor artists back catalogue discography existing and new releases only advanced latest since year albums EPs singles live compilations soundtracks remixes demos DJ mixes mixtapes edition deluxe expanded top tracks popular",
     },
-    "Removed from monitoring": {
+    "Excluded music": {
       item: "excluded",
-      keywords: "excluded deleted albums tracks allow again exclusions",
+      keywords: "removed from monitoring excluded deleted albums tracks allow again exclusions",
     },
     "Import a folder": {
       item: "import",
-      keywords: "ingest existing music move copy hardlink keep originals fill in missing tags",
+      keywords:
+        "watch tracks albums monitor ingest existing music move copy hardlink keep originals fill in missing tags",
     },
     "Clean up Library": {
       item: "cleanup",

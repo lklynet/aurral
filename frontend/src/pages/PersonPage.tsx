@@ -16,6 +16,7 @@ import {
   hasTopPlays,
   ProfileBlendButton,
   ProfileNotes,
+  OwnProfilePlaylists,
   ProfilePage,
   ProfilePlaylists,
   ProfileStatsSection,
@@ -85,10 +86,14 @@ function PersonProfileContent({
       {topAvailable ? (
         <TopPlayLists id={`local:${person.username}`} name={name} top={person.topPlays} />
       ) : null}
-      <ProfilePlaylists title="Playlists" name={name} playlists={shelfPlaylists} />
       {topAvailable ? (
         <ProfileStatsSection top={person.topPlays} subjectLabel={self ? "You" : name} />
       ) : null}
+      {self ? (
+        <OwnProfilePlaylists />
+      ) : (
+        <ProfilePlaylists title="Playlists" name={name} playlists={shelfPlaylists} />
+      )}
       <ProfileNotes notes={[note, !topAvailable && `No top plays from ${name} yet.`]} />
     </>
   );
@@ -220,6 +225,7 @@ export default function PersonPage() {
 
   return (
     <ProfilePage
+      self={self}
       title={name}
       action={listed?.handle ? <FriendButton handle={listed.handle} local /> : null}
       headerRight={person ? <ProfileRangeTabs value={range} onChange={setRange} /> : null}

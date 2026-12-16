@@ -57,7 +57,7 @@ export function Label({ title, subtitle }: { title: string; subtitle?: string | 
   );
 }
 
-function Line({ percent }: { percent: number }) {
+export function Line({ percent }: { percent: number }) {
   return (
     <span className="activity-line">
       <span style={{ width: percent + "%" }} />
@@ -142,11 +142,14 @@ function result(item: ActivityRequest) {
 }
 
 type Modal = "info" | "manual" | null;
-function jobOptions(item: ActivityRequest, access: boolean) {
+function jobOptions(item: ActivityRequest, access: boolean, trackRetries: boolean) {
   const cancel = item.canControl && isCancelableDownload(item);
-  const retry = item.canControl && (cancel || ["failed", "cancelled"].includes(item.status));
-  const manual = access && item.status === "failed" && !item.upgrade;
-  return { cancel, retry, manual };
+  const retry =
+    access && item.canControl && (cancel || ["failed", "cancelled"].includes(item.status));
+  const manual = access && item.canControl && item.status === "failed" && !item.upgrade;
+  const stopWatching = trackRetries && item.canStopWatching;
+  const stopLabel = cancel ? "Cancel download" : "Stop watching track";
+  return { cancel, retry, manual, stopLabel: cancel || stopWatching ? stopLabel : null };
 }
 
 function JobActions({
@@ -159,9 +162,13 @@ function JobActions({
   setModal: (value: Modal) => void;
 }) {
   const jobId = item.jobId;
-  const { hasPermission } = useAuth();
+  const { hasPermission, hasFeature } = useAuth();
   const { showError } = useToast();
-  const { cancel, retry, manual } = jobOptions(item, hasPermission("accessPlaylists"));
+  const { cancel, retry, manual, stopLabel } = jobOptions(
+    item,
+    hasPermission("addAlbum"),
+    hasFeature("trackRetries"),
+  );
   const action = useMutation({
     mutationFn: async (key: "cancel" | "retry") => {
       if (!jobId) return;
@@ -202,13 +209,13 @@ function JobActions({
                     Choose a download
                   </button>
                 )}
-                {cancel && (
+                {stopLabel && (
                   <button
                     className="btn btn-ghost"
                     disabled={action.isPending}
                     onClick={() => action.mutate("cancel")}
                   >
-                    Cancel download
+                    {stopLabel}
                   </button>
                 )}
               </>

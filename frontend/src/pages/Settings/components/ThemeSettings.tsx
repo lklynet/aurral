@@ -1,26 +1,14 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import {
-  Check,
-  Download,
-  Upload,
-  Monitor,
-  Moon,
-  Pencil,
-  Plus,
-  Sun,
-  Trash2,
-} from "../../../components/icons";
-import PillToggle from "../../../components/PillToggle";
-import { SettingsGroup, SettingsRow } from "../SettingsLayout";
+import { Check, Download, Upload, Pencil, Plus, Trash2 } from "../../../components/icons";
+import cover from "./theme-cover.svg";
+import { SettingsGroup, SettingsPage } from "../SettingsLayout";
 import TooltipButton from "../../../components/TooltipButton.tsx";
 import { ModalShell } from "../../../components/PlaylistModals.tsx";
 import { useToast } from "../../../contexts/ToastContext";
-import { useThemeDocument } from "../../../hooks/useThemeDocument.ts";
 import { asApiError } from "../../../utils/api/core.ts";
 import { normalizeHexColor, type HexColor } from "../../../utils/themeColor.ts";
 import {
   BUILT_IN_THEMES,
-  findTheme,
   getThemePalette,
   getThemeSeed,
   isCustomTheme,
@@ -31,8 +19,6 @@ import {
   restoreCustomTheme,
   saveCustomTheme,
   selectTheme,
-  setImmersiveMode,
-  setThemeAppearance,
   THEME_MODES,
 } from "../../../utils/theme.ts";
 import {
@@ -50,12 +36,6 @@ type RemovedTheme = NonNullable<ReturnType<typeof removeCustomTheme>>;
 type ThemeDraft = { id?: string; name: string; light?: ThemeSeed; dark?: ThemeSeed };
 type ThemeDialog = { type: "import" } | { type: "editor"; title: string; draft: ThemeDraft };
 
-const APPEARANCE_OPTIONS = [
-  { id: "system", label: "System", Icon: Monitor },
-  { id: "light", label: "Light", Icon: Sun },
-  { id: "dark", label: "Dark", Icon: Moon },
-] as const;
-
 const MODE_LABELS = { light: "Light", dark: "Dark" };
 
 const SEED_FIELDS = [
@@ -64,111 +44,45 @@ const SEED_FIELDS = [
   { role: "accent", label: "Accent" },
 ] as const;
 
-function MiniWindow({ palette, className = "" }: { palette: ThemePalette; className?: string }) {
-  return (
-    <span
-      className={`theme-settings__window${className ? ` ${className}` : ""}`}
-      style={{
-        "--window-chrome": palette.chrome,
-        "--window-surface": palette.surface,
-        "--window-border": palette.border,
-        "--window-text": palette.text,
-        "--window-muted": palette.textMuted,
-        "--window-accent": palette.accent,
-      }}
-    >
-      <span className="theme-settings__window-sidebar">
-        <span className="is-active" />
-        <span />
-        <span />
-      </span>
-      <span className="theme-settings__window-main">
-        <span className="is-title" />
-        <span />
-        <span className="is-short" />
-        <span className="is-accent" />
-      </span>
-    </span>
-  );
-}
-
-function ModePreview({
-  theme,
-  appearance,
-}: {
-  theme: Theme;
-  appearance: (typeof APPEARANCE_OPTIONS)[number]["id"];
-}) {
-  const light = getThemePalette(theme, "light");
-  const dark = getThemePalette(theme, "dark");
-  return (
-    <span className="theme-settings__mode-preview" aria-hidden="true">
-      <MiniWindow palette={appearance === "light" ? light : dark} />
-      {appearance === "system" ? <MiniWindow palette={light} className="is-system-light" /> : null}
-    </span>
-  );
-}
-
 function ThemeSwatch({ palette }: { palette: ThemePalette }) {
   return (
-    <span
-      className="theme-settings__swatch"
-      style={{ background: palette.surface, borderColor: palette.border }}
-      aria-hidden="true"
-    >
-      <span className="theme-settings__swatch-bar" style={{ background: palette.chrome }} />
-      <span className="theme-settings__swatch-line" style={{ background: palette.text }} />
-      <span
-        className="theme-settings__swatch-line is-short"
-        style={{ background: palette.textMuted }}
-      />
-      <span className="theme-settings__swatch-accent" style={{ background: palette.accent }} />
+    <span className="theme-settings__swatch" aria-hidden="true">
+      {[palette.surface, palette.textMuted, palette.accent].map((background, index) => (
+        <span key={index} style={{ background }} />
+      ))}
     </span>
   );
 }
 
-function ThemeCard({
-  theme,
-  mode,
-  active,
-  onSelect,
-  onEdit,
-}: {
-  theme: Theme;
-  mode: ThemeMode;
-  active: boolean;
-  onSelect: () => void;
-  onEdit: () => void;
-}) {
-  const custom = isCustomTheme(theme);
+function ThemeOption({ theme, mode, active }: { theme: Theme; mode: ThemeMode; active: boolean }) {
+  const palette = getThemePalette(theme, mode);
   return (
-    <div
-      className={`theme-settings__card${active ? " is-active" : ""}${custom ? " is-custom" : ""}`}
+    <button
+      type="button"
+      className="theme-settings__option"
+      aria-pressed={active}
+      onClick={() => selectTheme(theme.id)}
     >
-      <button
-        type="button"
-        className="theme-settings__card-select"
-        aria-pressed={active}
-        onClick={onSelect}
+      <span
+        aria-hidden="true"
+        className="theme-settings__sample"
+        style={{
+          background: palette.chrome,
+          color: palette.text,
+          "--sample-accent": palette.accent,
+        }}
       >
-        <ThemeSwatch palette={getThemePalette(theme, mode)} />
-        <span className="theme-settings__card-copy">
-          <span className="theme-settings__card-label">{theme.name}</span>
-          <span className="theme-settings__card-meta">{custom ? "Yours" : "Built in"}</span>
+        <img src={cover} alt="" width="36" height="36" />
+        <span className="theme-settings__track">
+          Golden Hour
+          <span style={{ color: palette.textMuted }}>Juniper Vale</span>
         </span>
-        {active ? <Check className="theme-settings__active-icon" aria-hidden="true" /> : null}
-      </button>
-      {custom ? (
-        <TooltipButton
-          type="button"
-          className="btn btn-icon btn-xs btn-ghost theme-settings__edit"
-          onClick={onEdit}
-          label={`Edit ${theme.name}`}
-        >
-          <Pencil aria-hidden="true" />
-        </TooltipButton>
-      ) : null}
-    </div>
+      </span>
+      <span className="theme-settings__label">
+        {theme.name}
+        {active ? <Check aria-hidden="true" /> : null}
+      </span>
+    </button>
   );
 }
 
@@ -575,18 +489,17 @@ function ThemeImport({
   );
 }
 
-export function ThemeSettings({
-  showSuccess,
-  showError,
+export function ThemePicker({
+  selected,
+  mode,
+  themes,
 }: {
-  showSuccess: (message: string) => void;
-  showError: (message: string) => void;
+  selected: Theme;
+  mode: ThemeMode;
+  themes: Theme[];
 }) {
-  const themeDocument = useThemeDocument();
   const [dialog, setDialog] = useState<ThemeDialog | null>(null);
-  const mode = resolveThemeMode(themeDocument.appearance);
-  const selected = findTheme(themeDocument.themeId, themeDocument) || BUILT_IN_THEMES[0];
-  const { addToast } = useToast();
+  const { addToast, showSuccess, showError } = useToast();
 
   const openCreate = () => {
     let draftName = `My ${selected.name}`;
@@ -631,68 +544,55 @@ export function ThemeSettings({
   };
 
   return (
-    <>
-      <SettingsGroup title="Color scheme">
-        <div className="theme-settings__mode-grid" role="group" aria-label="Color scheme">
-          {APPEARANCE_OPTIONS.map(({ id, label, Icon }) => (
-            <button
-              key={id}
-              type="button"
-              className={`theme-settings__mode-card${themeDocument.appearance === id ? " is-active" : ""}`}
-              aria-pressed={themeDocument.appearance === id}
-              onClick={() => setThemeAppearance(id)}
-            >
-              <ModePreview theme={selected} appearance={id} />
-              <span className="theme-settings__mode-card-label">
-                <Icon aria-hidden="true" />
-                {label}
-              </span>
-            </button>
-          ))}
-        </div>
-      </SettingsGroup>
-
+    <SettingsPage title="Themes" back="Appearance">
       <SettingsGroup
-        title="Theme"
+        title="Your themes"
         actions={
-          <>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => setDialog({ type: "import" })}
-            >
-              <Upload aria-hidden="true" /> Import
-            </button>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={openCreate}>
-              <Plus aria-hidden="true" /> Create theme
-            </button>
-          </>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={openCreate}>
+            <Plus aria-hidden="true" /> Create theme
+          </button>
         }
       >
-        <div className="theme-settings__grid" role="group" aria-label="Themes">
-          {[...BUILT_IN_THEMES, ...themeDocument.themes].map((theme) => (
-            <ThemeCard
+        {themes.map((theme) => (
+          <div className="theme-settings__custom" key={theme.id}>
+            <button
+              type="button"
+              aria-pressed={selected.id === theme.id}
+              className="theme-settings__select"
+              onClick={() => selectTheme(theme.id)}
+            >
+              <ThemeSwatch palette={getThemePalette(theme, mode)} />
+              <span>{theme.name}</span>
+              {selected.id === theme.id ? <Check aria-hidden="true" /> : null}
+            </button>
+            <TooltipButton
+              className="btn btn-icon btn-ghost"
+              label={`Edit ${theme.name}`}
+              onClick={() => setDialog({ type: "editor", title: "Edit theme", draft: theme })}
+            >
+              <Pencil aria-hidden="true" />
+            </TooltipButton>
+          </div>
+        ))}
+        <button
+          type="button"
+          className="theme-settings__select"
+          onClick={() => setDialog({ type: "import" })}
+        >
+          <Upload aria-hidden="true" /> Import theme
+        </button>
+      </SettingsGroup>
+      <SettingsGroup title="Built in" bare>
+        <div className="theme-settings__grid">
+          {BUILT_IN_THEMES.map((theme) => (
+            <ThemeOption
               key={theme.id}
               theme={theme}
               mode={mode}
               active={selected.id === theme.id}
-              onSelect={() => selectTheme(theme.id)}
-              onEdit={() => setDialog({ type: "editor", title: "Edit theme", draft: theme })}
             />
           ))}
         </div>
-        <SettingsRow
-          label="Immersive mode"
-          htmlFor="theme-immersive-mode"
-          help="Use artwork colors for accents, backgrounds, and the player."
-        >
-          <PillToggle
-            id="theme-immersive-mode"
-            checked={themeDocument.matchArtwork}
-            aria-label="Immersive mode"
-            onChange={(event) => setImmersiveMode(event.target.checked)}
-          />
-        </SettingsRow>
       </SettingsGroup>
 
       {dialog?.type === "import" ? (
@@ -715,6 +615,6 @@ export function ThemeSettings({
           onRemoved={handleRemoved}
         />
       ) : null}
-    </>
+    </SettingsPage>
   );
 }

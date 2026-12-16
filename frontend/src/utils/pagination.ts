@@ -24,3 +24,18 @@ export function paginationRange(page: number, pageSize: number, total: number) {
   const format = (value: number) => value.toLocaleString();
   return `${format(first)}–${format(last)} of ${format(total)}`;
 }
+
+// The address for a new page size: the page that keeps the first item of the
+// current page in view. The default size is left out of the address.
+export function pageSizeParams(
+  pageIndex: number,
+  pageSize: number,
+  nextSize: number,
+  defaultSize: number,
+) {
+  const nextPage = Math.floor(((pageIndex - 1) * pageSize) / nextSize) + 1;
+  return {
+    size: nextSize === defaultSize ? null : nextSize,
+    page: nextPage > 1 ? nextPage : null,
+  };
+}

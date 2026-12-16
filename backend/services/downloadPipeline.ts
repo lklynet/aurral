@@ -70,7 +70,6 @@ import { fillJobFromLibrary } from "./downloadJobs/fileReuse.ts";
 // priority order and hands the step to that source's adapter. Every source
 // shares the download-pipeline queue.
 const slskdClient = getDownloadClient("slskd");
-const BUSY_SOURCE_WAIT_LIMIT_MS = 6 * 60 * 60 * 1000;
 
 type SlskdStepPayload = Parameters<typeof processSlskdPipelinePayload>[0];
 type SourceError = { source: string; message: string };
@@ -447,11 +446,11 @@ async function waitForBusySource(
     return searchByReleaseAfterQuickSearch({ ...exhausted, source: null }, job, null);
   }
   const since = payload.busySince || Date.now();
-  if (!next || Date.now() - since >= BUSY_SOURCE_WAIT_LIMIT_MS) {
+  if (!next || Date.now() - since >= error.waitLimitMs) {
     return failOrTryNextSource(
       { ...payload, busySince: null },
       job,
-      `${error.message}. Aurral stopped waiting after ${BUSY_SOURCE_WAIT_LIMIT_MS / 3_600_000} hours`,
+      `${error.message}. Aurral stopped waiting after ${error.waitLimitMs / 60_000} minutes`,
     );
   }
   return scheduleBusyWaitStep(payload, next, job, source.id, error, since);

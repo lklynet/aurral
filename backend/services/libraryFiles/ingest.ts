@@ -37,6 +37,8 @@ import {
 } from "./fileTransfer.ts";
 import { writeAudioTags } from "../audioTags.ts";
 import { rekeyLibraryAlbum } from "../libraryMediaStore.ts";
+import { playlistManager } from "../playlists/playlistManager.ts";
+import { commitDuplicateRemoval, commitLibraryMove } from "./fileIdentity.ts";
 import { findLibraryTrackAtPath, matchLibraryRecord } from "./libraryMatch.ts";
 import {
   SAME_LENGTH_MS,
@@ -519,14 +521,16 @@ async function placeRecord(
   albums: TagFillAlbums,
   recording: Recording,
   {
-    allowTrackLookup = false,
-    fillTags = false,
-  }: { allowTrackLookup?: boolean; fillTags?: boolean } = {},
+    root,
+    allowTrackLookup,
+    fillTags,
+  }: { root: string; allowTrackLookup: boolean; fillTags: boolean },
 ) {
   const sameTrack = async (found: LibraryMatch) => {
     const files = [];
     for (const file of found.files)
-      if (!differentTracks(recording, await readRecording(file))) files.push(file);
+      if (isPathInsideRoot(file, root) && !differentTracks(recording, await readRecording(file)))
+        files.push(file);
     return { ...found, files };
   };
   const match = await sameTrack(matchLibraryRecord(record));
@@ -817,6 +821,7 @@ async function planItem(
   }
   const recording = await readRecording(item.sourcePath, read.metadata);
   const { match, fill } = await placeRecord(item, record, read.metadata, albums, recording, {
+    root,
     allowTrackLookup: canLookupMissingAlbum,
     fillTags: operation.options.fillTags === true,
   });
@@ -1057,7 +1062,7 @@ async function validateIngestItemSafety(item: FiledItem) {
   return null;
 }
 
-export async function applyIngestItem(operation: LibraryFileOperation, item: FiledItem) {
+async function fileIngestItem(operation: LibraryFileOperation, item: FiledItem) {
   const blocked = await validateIngestItemSafety(item);
   if (blocked) return blocked;
   if (item.details.action === "remove-duplicate") return removeDuplicateSource(item);
@@ -1078,6 +1083,23 @@ export async function applyIngestItem(operation: LibraryFileOperation, item: Fil
     : result;
 }
 
+export async function applyIngestItem(operation: LibraryFileOperation, item: FiledItem) {
+  const result = await fileIngestItem(operation, item);
+  if (
+    operation.options.mode !== "move" ||
+    (result.status !== "done" && result.status !== "duplicate")
+  )
+    return result;
+  if (!getLibraryMediaFile({ source: "aurral", path: item.sourcePath })) return result;
+  if (getLibraryMediaFile({ source: "aurral", path: item.targetPath })) {
+    commitDuplicateRemoval(item.sourcePath, item.targetPath);
+  } else {
+    commitLibraryMove(item.sourcePath, item.targetPath);
+  }
+  const details = ("details" in result && result.details) || item.details;
+  return { ...result, details: { ...details, relocated: true } };
+}
+
 export function ingestScanRequest(
   operation: LibraryFileOperation,
   items: { status: string; sourcePath: string; targetPath?: string | null }[],
@@ -1094,27 +1116,34 @@ type FinishIngestRow = Pick<
   "position" | "source_path" | "target_path" | "status" | "details_json"
 >;
 
+function keptInSource(details: ReturnType<typeof readItemDetails>) {
+  return details === null || details.removable === true;
+}
+
 function collectIngestFolderSummary(items: FinishIngestRow[], mode: TransferMode) {
   const folders = new Map<string, Set<string>>();
   const unfiled = new Set<string>();
   const filedFrom = new Map<string, FinishIngestRow[]>();
+  let relocated = false;
   for (const item of items) {
     const folder = path.dirname(item.source_path);
-    if (item.status === "done") filedFrom.set(folder, [...(filedFrom.get(folder) || []), item]);
+    if (item.status === "done") {
+      const filed = filedFrom.get(folder) ?? [];
+      filed.push(item);
+      filedFrom.set(folder, filed);
+    }
     const details = readItemDetails(item.details_json);
-    const kept =
-      mode === "move" &&
-      item.status === "duplicate" &&
-      (details === null || details.removable === true);
-    if (!["done", "duplicate"].includes(item.status) || !item.target_path || kept) {
+    const kept = mode === "move" && item.status === "duplicate" && keptInSource(details);
+    if (!item.target_path || kept || !["done", "duplicate"].includes(item.status)) {
       unfiled.add(folder);
       continue;
     }
-    const targets = folders.get(folder) || new Set<string>();
+    if (details?.relocated === true) relocated = true;
+    const targets = folders.get(folder) ?? new Set<string>();
     targets.add(path.dirname(item.target_path));
     folders.set(folder, targets);
   }
-  return { folders, unfiled, filedFrom };
+  return { folders, unfiled, filedFrom, relocated };
 }
 
 async function transferFolderAlbumArt(
@@ -1179,13 +1208,14 @@ export async function finishIngest(operation: LibraryFileOperation) {
       "SELECT position, source_path, target_path, status, details_json FROM library_file_operation_items WHERE operation_id = ?",
     )
     .all(operation.id);
-  const { folders, unfiled, filedFrom } = collectIngestFolderSummary(items, mode);
+  const { folders, unfiled, filedFrom, relocated } = collectIngestFolderSummary(items, mode);
   for (const [folder, targets] of folders) {
     const [target] = targets;
     if (!target || targets.size !== 1 || unfiled.has(folder)) continue;
     await transferFolderAlbumArt(operation.id, folder, target, mode, filedFrom.get(folder) || []);
   }
   if (mode === "move") {
+    if (relocated) playlistManager.requestPlaylistSync();
     const deepestFirst = [...folders.keys()].sort((left, right) => right.length - left.length);
     for (const folder of deepestFirst) await removeEmptyDirectories(folder, sourceRoot);
   }
@@ -1274,6 +1304,7 @@ async function takeBackDouble(
   media: LibraryMediaFilesRow,
   removed: Set<string>,
 ) {
+  const root = resolveDownloadRoot();
   const others = db
     .prepare<[number, number | null, string], string>(
       `SELECT path FROM library_media_files
@@ -1282,7 +1313,7 @@ async function takeBackDouble(
     )
     .pluck()
     .all(media.track_id, media.album_id, item.target_path)
-    .filter((other) => !removed.has(other));
+    .filter((other) => !removed.has(other) && isPathInsideRoot(other, root));
   const filed = await readRecording(item.target_path);
   const kept = [];
   for (const other of others) {
@@ -1298,7 +1329,7 @@ async function takeBackDouble(
       .pluck()
       .get(media.track_id) || details.title;
   const verdict = await compareWithLibrary(filed, kept, title);
-  if (verdict.reason) return null;
+  if (verdict.reason || !verdict.targetPath) return null;
   const sidecars = (details.sidecars || []).map(
     (extension: string) =>
       [
@@ -1313,7 +1344,12 @@ async function takeBackDouble(
     details,
     sidecars,
   );
-  if (reverted) removed.add(item.target_path);
+  if (reverted) {
+    removed.add(item.target_path);
+    if (details.relocated === true) {
+      commitDuplicateRemoval(item.target_path, verdict.targetPath);
+    }
+  }
   return reverted;
 }
 
@@ -1344,6 +1380,7 @@ async function settleIngestDoubles(operation: LibraryFileOperation, placed: Plac
   const removed = new Set<string>();
   const changed: string[] = [];
   const art = new Map<string, Map<string, string>>();
+  let relocated = false;
   for (const entry of placed) {
     try {
       const taken = await takeBackDouble(operation, entry.item, entry.media, removed);
@@ -1351,7 +1388,9 @@ async function settleIngestDoubles(operation: LibraryFileOperation, placed: Plac
       changed.push(...taken);
       const folder = path.dirname(entry.item.target_path);
       const images = art.get(folder) || new Map<string, string>();
-      for (const name of readItemDetails(entry.item.details_json)?.art || []) {
+      const details = readItemDetails(entry.item.details_json);
+      if (details?.relocated === true) relocated = true;
+      for (const name of details?.art || []) {
         images.set(name, path.dirname(entry.item.source_path));
       }
       art.set(folder, images);
@@ -1363,6 +1402,7 @@ async function settleIngestDoubles(operation: LibraryFileOperation, placed: Plac
       });
     }
   }
+  if (relocated) playlistManager.requestPlaylistSync();
   for (const [folder, images] of art) {
     await takeBackAlbumArt(folder, images, operation.options.mode);
   }

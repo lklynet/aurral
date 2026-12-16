@@ -55,6 +55,7 @@ export function sendFrom(
   pathname: string,
   { contentType, ...options }: send.SendOptions & { contentType?: string } = {},
 ) {
+  if (res.destroyed) return Promise.resolve(true);
   return new Promise<boolean>((resolve, reject) => {
     res.once("close", () => resolve(true));
     send(req, pathname, { ...options, root })

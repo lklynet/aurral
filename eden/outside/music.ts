@@ -1,6 +1,12 @@
+import { selectBestArtistImage } from "../../backend/services/imageRanking.ts";
 import { getLinkedDeezerArtistId } from "../../backend/services/providers/metadataMappers.ts";
 import { CATALOGUE_ARTISTS, VARIOUS_ARTISTS_ID } from "../catalogue/artists.ts";
-import { albumEdition, type Catalogue, type CatalogueArtist } from "../catalogue/catalogue.ts";
+import {
+  albumEdition,
+  toV1Images,
+  type Catalogue,
+  type CatalogueArtist,
+} from "../catalogue/catalogue.ts";
 import { planWorld, worldSongId } from "../library/generate.ts";
 import { searchKey } from "../metadata/search.ts";
 
@@ -12,6 +18,8 @@ export type Artist = {
   number: number;
   id: string;
   name: string;
+  image: string | null;
+  ended: boolean;
   genres: string[];
   votes: number;
   albums: Album[];
@@ -149,6 +157,8 @@ export function indexMusic(catalogue: Catalogue) {
         number: numberOf(artist.links, index),
         id,
         name: artist.artistname,
+        image: selectBestArtistImage(toV1Images(artist.images))?.url ?? null,
+        ended: artist.status === "ended",
         genres: artist.genres ?? [],
         votes: artist.rating?.Count ?? 0,
         albums: [],

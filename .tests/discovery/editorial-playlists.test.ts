@@ -2,7 +2,7 @@ import "../helpers/unpacedMetadata.ts";
 import * as v from "valibot";
 import { test, beforeEach, afterAll, afterEach, vi, type TestContext } from "vite-plus/test";
 import assert from "node:assert/strict";
-import { testUser } from "../helpers/userFixtures.ts";
+import { seedPlaylistOwner, testUser } from "../helpers/userFixtures.ts";
 import { jazzPool, poolIndex, sixties, version } from "../helpers/playlistPools.ts";
 import { creditKey } from "../../lib/publicPlaylist.ts";
 import { artistProbeKeys } from "../../lib/artistMatch.ts";
@@ -84,7 +84,7 @@ const {
 const { synchronizeDiscoveryCacheFromWorker } = persistenceModule;
 const { buildFlowFromTemplate, listFlowTemplates } = flowTemplatesModule;
 
-const OWNER = testUser(7);
+const OWNER = testUser(7, { permissions: { accessPlaylists: true, addAlbum: true } });
 const summary = (id: number, title: string, curator: string = "Rod - Deezer Rock Editor") => ({
   id,
   title,
@@ -180,6 +180,7 @@ afterAll(async () => {
 });
 
 test("native browsing, covers, opening and saving share one index and one published edition", async (t) => {
+  seedPlaylistOwner(db, 7);
   clearMetadataProviderCaches();
   t.onTestFinished(clearMetadataProviderCaches);
   dbOps.updateDiscoveryCache(
@@ -451,15 +452,37 @@ test("More Like draws related artists from one pool for a listener who plays the
     title: "LP",
     releaseDate: "1964-05",
   });
+  const track = libraryStore.upsertLibraryTrack({
+    identityKey: "track:jazz",
+    artistName: seed.name,
+    title: seed.tracks[0]!.title,
+  });
+  libraryStore.linkLibraryAlbumTrack({ albumId: record.id, trackId: track.id, trackNumber: 1 });
   const insert = db.prepare(
-    "INSERT INTO play_events(user_id, track_id, artist, artist_mbid, title, album_key, played_at, source, created_at) VALUES(7,'1',?,?,?,?,?,'test',0)",
+    "INSERT INTO play_events(user_id, track_id, artist, artist_mbid, title, album_key, played_at, source, created_at) VALUES(7,?,?,?,?,?,?,'test',0)",
   );
-  for (const track of seed.tracks)
-    insert.run(seed.name, seed.id, track.title, record.identity_key, now);
+  for (const [index, song] of seed.tracks.entries())
+    insert.run(
+      index ? String(index + 1) : "song:track%3Ajazz",
+      seed.name,
+      seed.id,
+      song.title,
+      record.identity_key,
+      now - index,
+    );
   const id = `more-like-${seed.id}`;
   assert.ok((await getCatalogShelf(7)).forYou.some((entry) => entry.id === id));
   assert.ok(!(await getCatalogShelf(8)).forYou.some((entry) => entry.id === id));
+  assert.deepEqual((await getExplorePage(7))?.songs, []);
+  libraryStore.upsertLibraryMediaFile({
+    trackId: track.id,
+    albumId: record.id,
+    source: "aurral",
+    path: "/music/jazz.flac",
+    format: "flac",
+  });
   const songs = (await getExplorePage(7))?.songs;
+  assert.equal(songs?.[0]?.track.streamPath, `/library/stream/${record.id}/${track.id}`);
   assert.deepEqual(
     songs?.map((song) => [song.artist, song.topic.id, song.editionId]),
     [[seed.name, "genre-jazz", "1960s-jazz"]],
@@ -841,6 +864,7 @@ test("adding fails without creating anything when Deezer is unavailable", async 
 });
 
 test("syncing a Deezer library playlist follows the editor's changes", async (t: import("vite-plus/test").TestContext) => {
+  seedPlaylistOwner(db, 7);
   vi.spyOn(downloadWorker, "start").mockImplementation(async () => {});
   const catalogue = rockEssentials([deezerTrack("Thunderstruck", "AC/DC")]);
   stubPlaylistSources(t, catalogue);

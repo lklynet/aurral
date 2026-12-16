@@ -188,6 +188,12 @@ function normalizeSlskdPatch(
   if (!slskd) return null;
   const existingSlskd = currentSettings.integrations.slskd || {};
   const nextSlskd = { ...existingSlskd, ...slskd };
+  if (existingSlskd.mode === "managed") {
+    nextSlskd.mode = existingSlskd.mode;
+    nextSlskd.url = existingSlskd.url;
+    nextSlskd.managedPort = existingSlskd.managedPort;
+    nextSlskd.apiKey = existingSlskd.apiKey;
+  }
   const url = normalizeOptionalExternalUrl(nextSlskd.url, "slskd URL");
   if (!url.ok) return url.error;
   nextSlskd.url = url.url;

@@ -1,3 +1,4 @@
+import { playbackActivity, playbackSignal } from "./playbackActivity.ts";
 import { fork, type ChildProcess, type ForkOptions } from "node:child_process";
 import v8 from "node:v8";
 import { MEDIA_WORKER_GROUP, WORKER_GROUP, WORKER_GROUPS } from "./jobs/groups.ts";
@@ -206,7 +207,11 @@ export function createBackgroundProcessSupervisor({
     let child: ChildProcess;
     try {
       child = forkProcess(ENTRY, [], {
-        env: { ...process.env, AURRAL_BACKGROUND_WORKER_GROUP: group },
+        env: {
+          ...process.env,
+          AURRAL_BACKGROUND_WORKER_GROUP: group,
+          AURRAL_PLAYBACK_ACTIVE: playbackSignal().aborted ? "1" : "0",
+        },
         stdio: ["inherit", "inherit", "inherit", "ipc"],
         execArgv: workerExecArgv(group),
       });
@@ -216,6 +221,10 @@ export function createBackgroundProcessSupervisor({
       return;
     }
     children.set(group, child);
+    const playbackChanged = (active: boolean) => {
+      if (child.connected) child.send({ type: "playback", active });
+    };
+    if (group === WORKER_GROUP) playbackActivity.on("change", playbackChanged);
     startWatchdog();
     lastSeen.set(group, Date.now());
     const startedAt = Date.now();
@@ -299,6 +308,7 @@ export function createBackgroundProcessSupervisor({
       logger.error(`[BackgroundWorkers] ${group} process error:`, error);
     });
     const clearExitedChildState = () => {
+      playbackActivity.off("change", playbackChanged);
       if (children.get(group) === child) children.delete(group);
       if (!children.size) {
         if (watchdogInterval) clearInterval(watchdogInterval);

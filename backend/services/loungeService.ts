@@ -31,7 +31,8 @@ import {
   type LoungeSummary,
   type LoungeTrack,
 } from "../../lib/lounge.ts";
-import { hasPermission, toResolvedUser } from "./auth.ts";
+import { canAccessCollections } from "../../lib/permissions.ts";
+import { toResolvedUser } from "./auth.ts";
 import { downloadTracker } from "./downloadJobs/downloadTracker.ts";
 import { canAccessJob } from "./downloadJobs/jobAccess.ts";
 import { hasPeerLocalAlbum, resolvePeerStreamFile } from "./friendLibraries/peerExport.ts";
@@ -184,7 +185,7 @@ function defaultResolvePlaylistJobFile(
   const job = downloadTracker.getJob(jobId);
   if (!job || job.status !== "done" || !job.finalPath) return null;
   const hostUser = hostUserId > 0 ? toResolvedUser(userOps.getUserById(hostUserId)) : undefined;
-  if (hostUserId > 0 && (!hostUser || !hasPermission(hostUser, "accessPlaylists"))) return null;
+  if (hostUserId > 0 && (!hostUser || !canAccessCollections(hostUser))) return null;
   if (!canAccessJob(hostUser ?? undefined, job)) return null;
   return {
     path: job.finalPath,

@@ -5,6 +5,7 @@ import {
   matchesReleaseGroupSearch,
   matchesReleaseGroupTab,
   matchesDiscographyTab,
+  releasePageOptions,
 } from "../../frontend/src/pages/ArtistDetails/releaseFilters.ts";
 
 const release = (
@@ -62,4 +63,10 @@ test("release search matches titles without case or surrounding whitespace", () 
 
   assert.equal(matchesReleaseGroupSearch(item, "  LEEDS "), true);
   assert.equal(matchesReleaseGroupSearch(item, "studio"), false);
+});
+
+test("a saved page size only applies when the release list supports it", () => {
+  assert.deepEqual(releasePageOptions(48, false), { pageSize: 24, pageSizes: [24] });
+  assert.deepEqual(releasePageOptions(48, true), { pageSize: 48, pageSizes: [24, 48, 96] });
+  assert.equal(releasePageOptions(50, true).pageSize, 24);
 });

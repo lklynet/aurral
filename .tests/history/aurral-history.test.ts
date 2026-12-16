@@ -958,6 +958,36 @@ test.each([null, "deemix"])(
   },
 );
 
+test("Activity checks playlist access once per viewer and playlist, regardless of queue size", async () => {
+  const tracks = Array.from({ length: 20 }, (_, i) => ({
+    artistName: "Artist",
+    trackName: `Song ${i}`,
+  }));
+  const playlist = flowPlaylistConfig.createStaticPlaylist({
+    name: "Shared queue",
+    ownerUserId: 42,
+    tracks,
+  });
+  flowPlaylistConfig.updateStaticPlaylist(playlist.id, { memberUserIds: [7] });
+  for (const track of tracks) downloadTracker.addJob(track, playlist.id);
+  const lookup = vi.spyOn(flowPlaylistConfig, "getStaticPlaylist");
+  const access = vi.spyOn(flowPlaylistConfig, "canUserAccessStaticPlaylist");
+  for (const id of [42, 7, 8]) {
+    lookup.mockClear();
+    access.mockClear();
+    const rows = await getAurralHistoryRequests({
+      id,
+      username: "listener",
+      role: "user",
+      permissions: { accessPlaylists: true },
+    });
+    assert.equal(rows.length, id === 8 ? 0 : tracks.length);
+    assert.ok(rows.every((row) => row.canControl && row.subtitle === "Artist · Shared queue"));
+    assert.equal(lookup.mock.calls.length, 0);
+    assert.equal(access.mock.calls.length, 1);
+  }
+});
+
 test("activity tells each viewer which downloads they can control and review", async () => {
   const requester = { id: 3, username: "requester", role: "user", permissions: {} };
   const flow = flowPlaylistConfig.createFlow({ name: "Requester Flow", ownerUserId: requester.id });
@@ -975,7 +1005,7 @@ test("activity tells each viewer which downloads they can control and review", a
 
   const both = { canControl: true, canReview: true };
   const neither = { canControl: false, canReview: false };
-  const access = { accessPlaylists: true };
+  const access = { accessPlaylists: true, addAlbum: true };
   const panelUser = { ...requester, permissions: access };
   assert.deepEqual(
     activityItems(panelUser, { view: "review" }).items.map((item) => item.jobId),
@@ -1007,7 +1037,6 @@ test("activity tells each viewer which downloads they can control and review", a
   assert.deepEqual(await actionsFor(requester), {
     [pending]: { canControl: true, canReview: false },
     [held]: { canControl: true, canReview: false },
-    [inFlow]: neither,
     [removed]: neither,
   });
   assert.deepEqual(await actionsFor({ ...requester, id: 4, permissions: access }), {

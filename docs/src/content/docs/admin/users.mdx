@@ -9,19 +9,18 @@ Aurral supports several users. Each user has their own permissions, playlists, l
 
 ## Permissions
 
-An admin can give each user these permissions:
+| Permission               | Built-in default | What it allows                                                                               |
+| ------------------------ | ---------------- | -------------------------------------------------------------------------------------------- |
+| **Manage playlists**     | On               | Create, import and edit personal playlists.                                                  |
+| **Create and run Flows** | On               | Build and schedule Flows.                                                                    |
+| **Download music**       | On               | Request artists, albums and tracks, including missing songs in playlists and Flows.          |
+| **Manage the Library**   | Off              | Edit matches, tags, artwork and download rules for everyone.                                 |
+| **Share files by link**  | Off              | Let anyone with the link listen to or download files. Sharing details alone stays available. |
+| **Delete files**         | Off              | Remove artists, albums and tracks from disk for everyone.                                    |
 
-| Permission                   | Built-in default |
-| ---------------------------- | ---------------- |
-| **Access playlists**         | Off              |
-| **Add artist**               | On               |
-| **Add album**                | On               |
-| **Change artist monitoring** | Off              |
-| **Delete artists**           | Off              |
-| **Delete albums**            | Off              |
-| **Delete tracks**            | Off              |
+Without **Download music**, users can still save missing songs to their playlists. Admins have every permission. Only admins can control another user's Library requests. Users can cancel their own requests even after losing download access.
 
-Admins have every permission. Only admins can cancel, retry, approve, or deny downloads that other users requested. Every user can still cancel their own requests.
+Upgrading preserves existing accounts and any defaults you set. If an older account has different permissions for artists, albums or tracks, Settings shows the individual switches.
 
 To change what new users start with, open **Settings > Users > Default permissions**. The defaults apply to every account created afterwards, including accounts made by SSO or proxy sign-in. Existing users keep their permissions.
 
@@ -57,7 +56,7 @@ services:
       - ./music-main:/shared-music:ro
 ```
 
-In the second instance, add `/shared-music` under **Settings > Library > Read-only folders**. Its users can browse, play, and build playlists from the shared music with no duplicate files on disk, while anything they download lands in `./music-second` and never appears in the main instance. Repeat the `:ro` mount in the other direction if you want two-way read-only access.
+In the second instance, add `/shared-music` under **Settings > Library > Add read-only**. Its users can browse, play, and build playlists from the shared music with no duplicate files on disk, while anything they download lands in `./music-second` and never appears in the main instance. Repeat the `:ro` mount in the other direction if you want two-way read-only access.
 
 ### Separate servers with Friend libraries
 

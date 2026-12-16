@@ -887,6 +887,9 @@ test("playlist entries resolve a featured library track by its performer or albu
     subsonic.getTrackFavorites(viewer, [libraryTrack.id])[libraryTrack.id];
   assert.deepEqual(favorite(user), { id: idFor("song", libraryTrack.identityKey), active: true });
   assert.equal(favorite(createTestUser("subsonic-other-listener"))?.active, false);
+  const { getTrackUsage } = await import("../../backend/services/library/read.ts");
+  const usage = () => getTrackUsage(String(libraryTrack.id), user.id);
+  assert.equal(usage()?.favoritedByMe, true);
   assert.deepEqual(
     subsonic.getStarredWithLibrary(user).songIds.sort(),
     [idFor("song", libraryTrack.identityKey), storedId].sort(),
@@ -894,6 +897,7 @@ test("playlist entries resolve a featured library track by its performer or albu
 
   const { playlistManager } = await import("../../backend/services/playlists/playlistManager.ts");
   await playlistManager.weeklyReset([playlistId]);
+  assert.equal(usage()?.favoritedByMe, true);
   assert.deepEqual(subsonic.getStarredWithLibrary(user).songIds, [
     idFor("song", libraryTrack.identityKey),
   ]);

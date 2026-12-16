@@ -1,6 +1,7 @@
 import { requireFixture } from "./playlists/fixtures.ts";
 import assert from "node:assert/strict";
 import { execFileSync, fork, ChildProcess, type ForkOptions } from "node:child_process";
+import { PassThrough } from "node:stream";
 import { test, vi } from "vite-plus/test";
 import { fileURLToPath } from "node:url";
 import v8 from "node:v8";
@@ -11,6 +12,7 @@ import {
 } from "./helpers/backendTestHarness.ts";
 import { insertJob } from "./helpers/jobs.ts";
 import { createBackgroundProcessSupervisor } from "../backend/services/backgroundProcessSupervisor.ts";
+import { trackAudioTransfer } from "../backend/services/playbackActivity.ts";
 import { createMediaWorkerRelay } from "../backend/services/mediaWorkerRelay.ts";
 const quietLogger = { warn() {}, error() {} };
 const heapFixture = fileURLToPath(
@@ -81,6 +83,46 @@ function reply(child: ReturnType<typeof fakeChild>, result: string | boolean) {
   child.emit("message", { type: "download-owner-response", requestId: command.requestId, result });
   return command.method;
 }
+
+test("audio traffic suspends analysis across streams but an idle connection lets it resume", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { launches, forkProcess } = createFakeFork();
+  const supervisor = createBackgroundProcessSupervisor({
+    groups: ["worker", "media"],
+    findGroupsWithWork: () => ["worker"],
+    forkProcess,
+  });
+  supervisor.start();
+  try {
+    const child = requireFixture(launches[0]);
+    function stream() {
+      const source = new PassThrough();
+      const response = new PassThrough();
+      trackAudioTransfer(response);
+      source.pipe(response);
+      return source;
+    }
+    const first = stream();
+    const second = stream();
+    assert.deepEqual(child.sent, []);
+    first.write("audio");
+    vi.advanceTimersByTime(10_000);
+    second.end("audio");
+    assert.deepEqual(child.sent, [{ type: "playback", active: true }]);
+    vi.advanceTimersByTime(14_999);
+    assert.equal(child.sent.length, 1);
+    vi.advanceTimersByTime(1);
+    assert.deepEqual(child.sent.at(-1), { type: "playback", active: false });
+    first.end("resumed");
+    assert.deepEqual(child.sent.at(-1), { type: "playback", active: true });
+    vi.advanceTimersByTime(15_000);
+    assert.deepEqual(child.sent.at(-1), { type: "playback", active: false });
+    assert.equal(launches.length, 1);
+  } finally {
+    vi.useRealTimers();
+    await supervisor.stop();
+  }
+});
 
 test("supervisor launches only groups with work, forwards messages, and stops without respawning", async () => {
   const { launches, forkProcess } = createFakeFork();

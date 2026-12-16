@@ -74,6 +74,7 @@ import type {
   LibraryTracksRow,
   SubsonicRatingsRow,
   SubsonicStarsRow,
+  UsersRow,
 } from "../db/rows.ts";
 import { libraryNameKey, subsonicId as idFor } from "./libraryMediaStore.ts";
 import { buildRadio, type RadioSeed } from "./radio.ts";
@@ -100,6 +101,7 @@ import {
 const LIBRARY_IMAGE_PROFILE = "library";
 
 type SubsonicUser = RequestUser | null | undefined;
+type PlaylistViewer = Pick<RequestUser, "id" | "role"> | null | undefined;
 type PlaylistOwner = { id: string; tracks?: PlaylistTrack[] };
 type StarRow = Pick<SubsonicStarsRow, "entity_kind" | "entity_key" | "created_at">;
 type StarKey = Pick<StarRow, "entity_kind" | "entity_key">;
@@ -302,7 +304,7 @@ const entityGenres = (entity: GenreEntity) => {
 };
 
 const visibleFlows = (user: SubsonicUser) =>
-  user && hasPermission(user, "accessPlaylists")
+  user && hasPermission(user, "accessFlows")
     ? flowPlaylistConfig.getFlowsForUser(user).filter((flow) => flow.enabled)
     : [];
 
@@ -917,7 +919,7 @@ function findLibraryEntry(library: IndexedLibrary, parsed: ParsedId | null) {
   return null;
 }
 
-function playlistFromId(user: SubsonicUser, value: unknown) {
+function playlistFromId(user: PlaylistViewer, value: unknown) {
   const parsed = parseId(value);
   if (!parsed || !["flow", "shared"].includes(parsed.kind)) return null;
   if (parsed.kind === "flow") return flowPlaylistConfig.getFlowForUser(user, parsed.key);
@@ -1573,7 +1575,7 @@ const trackFromJob = (job: DownloadJob | null | undefined) => {
   );
 };
 
-const resolvePlaylistSong = (user: SubsonicUser, value: string) => {
+const resolvePlaylistSong = (user: PlaylistViewer, value: string) => {
   const parsed = parseId(value);
   if (!parsed || !["flow-song", "shared-song"].includes(parsed.kind)) return null;
   const separator = parsed.key.indexOf(":");
@@ -1697,10 +1699,16 @@ const findAvailableLibraryTrack = (track: ReturnType<typeof trackFromJob>) =>
   resolveLibraryTracks([track])[0];
 
 // Map playlist-song star rows to their library song row when the entry is a library track.
-const libraryStarRows = <T extends StarKey>(user: SubsonicUser, rows: T[]) => {
+const libraryStarRows = <T extends StarKey>(
+  user: PlaylistViewer | ((row: T) => PlaylistViewer),
+  rows: T[],
+) => {
   const playlistSongs = rows.map((row) =>
     ["flow-song", "shared-song"].includes(row.entity_kind)
-      ? resolvePlaylistSong(user, idFor(row.entity_kind, row.entity_key))
+      ? resolvePlaylistSong(
+          typeof user === "function" ? user(row) : user,
+          idFor(row.entity_kind, row.entity_key),
+        )
       : null,
   );
   const resolved = resolveLibraryTracks(playlistSongs.map((song) => song?.track || null));
@@ -1731,7 +1739,7 @@ const replaceSubsonicPlaylistTracks = async (
   if (!flowPlaylistConfig.canUserAccessStaticPlaylist(user, playlist)) return null;
   const linked = await linkTracksToLibrary(
     tracks.map(normalizePlaylistTrack).filter((track) => track !== null),
-    { startedByPlaylist: playlist.id },
+    { startedByPlaylist: playlist.id, download: hasPermission(user, "addAlbum"), requester: user },
   );
   let removedJobIds: (string | undefined)[] = [];
   const updated = await withPlaylistMutationLock(playlist.id, () => {
@@ -1984,7 +1992,7 @@ export async function starMany(
   const { parsed, playlistSongs, userId } = resolved;
   const linked = await linkTracksToLibrary(
     playlistSongs.flatMap((song) => (song ? [song.track] : [])),
-    { startedByPlaylist: null },
+    { startedByPlaylist: null, download: hasPermission(user, "addAlbum"), requester: user },
   );
   if (linked.tracks.some((track) => !track.canonicalJobId && !track.libraryTrackId)) {
     await discardLibraryJobs(linked.createdJobIds);
@@ -2256,6 +2264,27 @@ const favoriteTrackKeys = db.prepare<
 const playlistSongStars = db.prepare<[number], StarKey>(
   "SELECT entity_kind, entity_key FROM subsonic_stars WHERE user_id=? AND entity_kind IN ('flow-song', 'shared-song')",
 );
+
+const trackStars = db.prepare<[string], Pick<UsersRow, "id" | "role"> & StarKey>(`
+  SELECT u.id, u.role, s.entity_kind, s.entity_key
+  FROM users u CROSS JOIN subsonic_stars s ON s.user_id = u.id
+  WHERE s.entity_kind = 'song' AND s.entity_key = ?
+  UNION ALL
+  SELECT u.id, u.role, s.entity_kind, s.entity_key
+  FROM users u CROSS JOIN subsonic_stars s ON s.user_id = u.id
+  WHERE s.entity_kind IN ('flow-song', 'shared-song')
+`);
+
+export function getTrackFavoriteCounts(identityKey: string, userId: number) {
+  const stars = libraryStarRows((row) => row, trackStars.all(identityKey));
+  const users = new Set(
+    stars
+      .filter((star) => star.entity_kind === "song" && star.entity_key === identityKey)
+      .map((star) => star.id),
+  );
+  const favoritedByMe = users.delete(userId);
+  return { favoritedByMe, otherFavorites: users.size };
+}
 
 export function getTrackFavorites(user: RequestUser, ids: number[]) {
   const playlistStars = libraryStarRows(user, playlistSongStars.all(user.id));

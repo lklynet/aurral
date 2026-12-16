@@ -1,6 +1,8 @@
+import { REPEAT_MODES } from "../../../lib/playerConnect.ts";
 import { apiPathOf } from "./api/core.ts";
 import {
   normalizeQueueTrack,
+  withoutSmartShuffle,
   type QueueAction,
   type QueueSource,
   type QueueTrackInput,
@@ -15,11 +17,11 @@ export const QUEUE_STORAGE_KEY = serverScoped("aurral.player.queue.v1");
 const VERSION = 1;
 const MAX_STORED_TRACKS = 200;
 const HISTORY_KEPT = 20;
-const REPEAT_MODES = new Set<unknown>(["off", "all", "one"]);
 
 type RestoreQueueAction = Extract<QueueAction, { type: "RESTORE_QUEUE" }>;
 
-const isRepeatMode = (value: unknown): value is RepeatMode => REPEAT_MODES.has(value);
+const isRepeatMode = (value: unknown): value is RepeatMode =>
+  REPEAT_MODES.some((mode) => mode === value);
 
 type QueueTrack = { entryId?: unknown } & Record<string, unknown>;
 
@@ -161,6 +163,36 @@ function restoredTrack(
 const positionOrZero = (position: number) =>
   Number.isFinite(position) && position > 0 ? position : 0;
 
+type SavedTrack = {
+  src?: string | null;
+  trackMbid?: string | null;
+  download?: { trackMbid?: string | null } | null;
+  isPreview?: boolean;
+};
+
+function recordingRef(track: SavedTrack) {
+  const mbid = (track.trackMbid?.trim() || track.download?.trackMbid?.trim())?.toLowerCase();
+  return mbid ? { songId: `song:recording:${mbid}` } : {};
+}
+
+export function stableQueueRef(track: SavedTrack) {
+  if (track.isPreview) return null;
+  const path = apiPathOf(track.src ?? "");
+  if (!path) return null;
+  const recording = recordingRef(track);
+  const jobId = /^\/playlists\/stream\/([^/]+)$/.exec(path)?.[1];
+  if (jobId) {
+    try {
+      return { jobId: decodeURIComponent(jobId), ...recording };
+    } catch {
+      return null;
+    }
+  }
+  const library = /^\/library\/stream\/(\d+)\/(\d+)$/.exec(path);
+  if (!library) return null;
+  return { trackId: Number(library[2]), albumId: Number(library[1]), ...recording };
+}
+
 function storedWindow(state: Pick<QueueSnapshot, "currentIndex" | "playbackOrder">) {
   const start = Math.max(
     0,
@@ -259,7 +291,7 @@ function parseStoredQueueMetadata(stored: Record<string, unknown>) {
   return {
     isShuffleEnabled: stored.isShuffleEnabled === true,
     repeatMode: isRepeatMode(stored.repeatMode) ? stored.repeatMode : ("off" as const),
-    source: isQueueSource(stored.source) ? stored.source : null,
+    source: isQueueSource(stored.source) ? withoutSmartShuffle(stored.source) : null,
     position: typeof stored.position === "number" ? positionOrZero(stored.position) : 0,
     seen: typeof stored.seen === "number" && Number.isFinite(stored.seen) ? stored.seen : 0,
   };

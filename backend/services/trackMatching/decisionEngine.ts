@@ -6,18 +6,21 @@ import {
   type RawCandidate,
 } from "./candidateNormalizer.ts";
 import {
+  bestTitleSimilarity,
+  compareRecording,
   decideRecording,
   isSameAlbumTitle,
   isSiblingTrackPosition,
   MATCH_POLICY,
   parseListingTitle,
+  prepareRecordingRequest,
 } from "./nativeMatcher.ts";
 import {
   isRequestedYoutubeAlbum,
   parseYoutubeTitle,
   readYoutubeUpload,
 } from "./youtubeEvidence.ts";
-import type { buildSoulseekCandidates } from "./providers/soulseekProvider.ts";
+import type { buildSoulseekCandidates, soulseekEntries } from "./providers/soulseekProvider.ts";
 import { isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
 
 export type RawSearchResult = RawCandidate & {
@@ -37,7 +40,7 @@ type EvidenceSource<Raw extends RawSearchResult = RawSearchResult> =
   | ((candidate: NormalizedCandidate<Raw>, index: number) => ProviderEvidence | null)
   | null;
 
-const DECISION_RANK = { accept: 0, verify: 1, review: 2, reject: 3 } as const;
+export const DECISION_RANK = { accept: 0, verify: 1, review: 2, reject: 3 } as const;
 type Decision = keyof typeof DECISION_RANK;
 
 // A YouTube Music song names its artists, album, and length the way a store
@@ -114,10 +117,14 @@ function matcherCandidate(
 ) {
   if (candidate.source === "ytdlp" && !isYoutubeSong(candidate))
     return youtubeMatcherCandidate(candidate, request);
-  const parsed = candidate.path ? parseListingTitle(candidate.path) : null;
+  const title =
+    candidate.filenameTitle ||
+    (candidate.path ? parseListingTitle(candidate.path).title : null) ||
+    candidate.cleanedTitle ||
+    candidate.title;
   return {
     ...candidate,
-    title: candidate.filenameTitle || parsed?.title || candidate.cleanedTitle || candidate.title,
+    title,
     artists: resolveCandidateArtists(candidate, request, evidence),
     durationMs: candidate.durationMs,
     recordingMbid: candidate.recordingMbid,
@@ -184,6 +191,7 @@ function resolveCandidateDecision(params: {
   ) {
     return "reject";
   }
+  if (evidence?.folder.titleOnly) return "review";
   if (exactSong) return songOnRequestedAlbum ? "accept" : "verify";
   if (selectedIndex === index && !evidence?.folder.yearConflicting) return "accept";
   const verifiable =
@@ -258,7 +266,7 @@ function assessYoutubeSongMatch(
 }
 
 function collectCandidateContradictions(
-  match: AssessedCandidate,
+  match: ReturnType<typeof compareRecording>,
   evidence: ProviderEvidence | null,
   siblingConflict: boolean,
 ) {
@@ -417,6 +425,33 @@ function evaluate<Raw extends RawSearchResult>(
       runnerUpCandidateIndex: evaluations[1]?.candidateIndex ?? null,
     },
   };
+}
+
+export function hasSoulseekMatches<Raw extends RawSearchResult>(
+  request: SearchTrackRequest,
+  entries: ReturnType<typeof soulseekEntries<Raw>>,
+  eligible: (raw: Raw) => boolean,
+  minimum: number,
+) {
+  const recording = recordingRequest(request);
+  const prepared = prepareRecordingRequest(recording);
+  const labels = new Map<string, string[][] | null>();
+  let passing = 0;
+  for (const evidence of entries) {
+    const { candidate } = evidence;
+    if (candidate.provider.locked) continue;
+    const input = matcherCandidate(candidate, request, evidence);
+    if (
+      bestTitleSimilarity(prepared, input.title) < MATCH_POLICY.minTitleSimilarity ||
+      !eligible(candidate.raw)
+    )
+      continue;
+    const match = compareRecording(recording, input, MATCH_POLICY, prepared, labels);
+    const { siblingConflict } = assessCandidateTrackPosition(request, candidate, evidence);
+    if (collectCandidateContradictions(match, evidence, siblingConflict).length) continue;
+    if (++passing >= minimum) return true;
+  }
+  return false;
 }
 
 export function prefilterCandidates<Raw extends RawSearchResult = RawSearchResult>({

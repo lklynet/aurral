@@ -1,7 +1,7 @@
 import { blockedHosts } from "../offline-guard.ts";
 import { performance } from "node:perf_hooks";
 import type { Server } from "node:http";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type Database from "better-sqlite3";
 import {
@@ -303,6 +303,16 @@ export async function startPerfApp({ artists }: { artists: number }) {
       });
       playlistId = `shared:${playlist.id}`;
     }
+    const repeatPath = playlistTracks[0]![0]!.path;
+    const file = await stat(repeatPath);
+    db.prepare(
+      "INSERT INTO smart_repeat_plans (path, size, mtime_ms, plan) VALUES (?, ?, ?, ?)",
+    ).run(
+      repeatPath,
+      file.size,
+      file.mtimeMs,
+      JSON.stringify({ plan: { overlap: 2, jumps: [{ exit: 120, enter: 30, score: 0.9 }] } }),
+    );
     for (const { path } of editSongs.flat()) {
       await mkdir(dirname(path), { recursive: true });
       await writeFile(path, "perf");
@@ -348,7 +358,12 @@ export async function startPerfApp({ artists }: { artists: number }) {
       } else {
         headers.authorization = `Bearer ${token}`;
       }
-      const response = await fetch(url, { headers, method: scenario.method });
+      if (scenario.json !== undefined) headers["content-type"] = "application/json";
+      const response = await fetch(url, {
+        headers,
+        method: scenario.method,
+        body: JSON.stringify(scenario.json),
+      });
       const body = await response.text();
       if (
         (!response.ok && response.status !== scenario.expectedStatus) ||
@@ -356,7 +371,7 @@ export async function startPerfApp({ artists }: { artists: number }) {
       ) {
         throw new Error(`${path} returned ${response.status}: ${body.slice(0, 300)}`);
       }
-      return Buffer.byteLength(body);
+      return Buffer.byteLength(body.replaceAll(paths.baseDir, "/fixture"));
     }
 
     const insertActiveJob = db.prepare(

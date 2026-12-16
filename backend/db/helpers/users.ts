@@ -1,3 +1,5 @@
+import { DEFAULT_PERMISSIONS } from "../../../lib/permissions.ts";
+export type { Permission } from "../../../lib/permissions.ts";
 import crypto from "crypto";
 import * as v from "valibot";
 import { db, dbHelpers } from "../../config/db-sqlite.ts";
@@ -74,18 +76,6 @@ const getUserAuthByApiKeyHashStmt = db.prepare<[string], UserAuthRow>(
   "SELECT id, username, role, permissions, status, is_protected, role_source FROM users WHERE api_key_hash = ?",
 );
 const deleteUserStmt = db.prepare("DELETE FROM users WHERE id = ?");
-
-const DEFAULT_PERMISSIONS = {
-  accessPlaylists: false,
-  addArtist: true,
-  addAlbum: true,
-  changeMonitoring: false,
-  deleteArtist: false,
-  deleteAlbum: false,
-  deleteTrack: false,
-};
-
-export type Permission = keyof typeof DEFAULT_PERMISSIONS | "accessSettings";
 
 function newUserPermissions() {
   const configured = dbOps.getSettings().security.defaultPermissions ?? {};
@@ -305,7 +295,7 @@ export const userOps = {
     const subsonicPassword = resolveSubsonicPassword();
     const role = data.role ?? existing.role;
     const permissions = data.permissions
-      ? { ...DEFAULT_PERMISSIONS, ...data.permissions }
+      ? { ...existing.permissions, ...data.permissions }
       : existing.permissions;
     const status = data.status ?? existing.status;
     const roleSource = data.roleSource ?? existing.roleSource;

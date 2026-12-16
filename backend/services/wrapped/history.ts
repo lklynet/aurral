@@ -74,6 +74,7 @@ export function readLocalWrappedHistory(userId: number, period: Period) {
         resolved_album_artist: string | null;
         resolved_release_date: string | null;
         resolved_album_id: number | null;
+        resolved_group_mbid: string | null;
         resolved_artist_id: number | null;
         resolved_artist_mbid: string | null;
       }
@@ -82,6 +83,7 @@ export function readLocalWrappedHistory(userId: number, period: Period) {
          COALESCE(album_artist.name, album.album_artist) AS resolved_album_artist,
          album.release_date AS resolved_release_date,
          album.id AS resolved_album_id,
+         album.release_group_mbid AS resolved_group_mbid,
          album.artist_id AS resolved_artist_id,
          album_artist.mbid AS resolved_artist_mbid
        FROM play_events AS play
@@ -102,9 +104,10 @@ export function readLocalWrappedHistory(userId: number, period: Period) {
       albumArtist: row.resolved_album_artist,
       album: row.album,
       albumKey: row.album_key,
+      eventTrackId: row.track_id,
       trackMbid: row.track_mbid,
       artistMbid: row.artist_mbid ?? row.resolved_artist_mbid,
-      albumMbid: row.album_mbid,
+      albumMbid: row.resolved_group_mbid || row.album_mbid,
       durationMs: row.duration_ms,
       releaseDate: row.resolved_release_date,
       libraryAlbumId: row.resolved_album_id ?? undefined,

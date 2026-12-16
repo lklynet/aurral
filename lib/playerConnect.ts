@@ -6,7 +6,8 @@ export const CONNECT_COMMAND_RATE_WINDOW_MS = 2000;
 export const CONNECT_COMMAND_RATE_MAX = 40;
 
 export type ConnectDeviceKind = "desktop" | "mobile" | "web";
-export type ConnectRepeatMode = "off" | "all" | "one";
+export const REPEAT_MODES = ["off", "all", "one", "smart"] as const;
+export type ConnectRepeatMode = (typeof REPEAT_MODES)[number];
 
 export type ConnectQueueSource = {
   type: string;

@@ -1,7 +1,9 @@
 import { db } from "../config/db-sqlite.ts";
 import { dbOps } from "../db/helpers/index.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
-import { hasPermission } from "./auth.ts";
+import { hasPermission } from "../../lib/permissions.ts";
+import { audioAnalysisEnabled } from "../config/constants.ts";
+import { playbackSignal } from "./playbackActivity.ts";
 import { MAX_AGE_MS } from "./aurralHistoryService.ts";
 import {
   ACTIVITY_HIDDEN_KINDS,
@@ -11,11 +13,11 @@ import {
 
 const sources = `sources AS (
   SELECT id, name, 'playlist' AS kind FROM playlists p
-  WHERE @admin OR owner_user_id=@user OR EXISTS (
+  WHERE @admin OR (@playlists AND (owner_user_id=@user OR EXISTS (
     SELECT 1 FROM playlist_members WHERE playlist_id=p.id AND user_id=@user
-  )
+  )))
   UNION ALL
-  SELECT id, name, 'flow' FROM flows WHERE @admin OR owner_user_id=@user
+  SELECT id, name, 'flow' FROM flows WHERE @admin OR (@flows AND owner_user_id=@user)
 )`;
 const active = "('pending','downloading','cancel_requested')";
 const groupKey = `CASE
@@ -48,9 +50,14 @@ type Group = {
   playlistId: string | null;
 };
 
-const params = (user: RequestUser, page: Page, limit: number) => ({
+const viewer = (user: RequestUser) => ({
+  playlists: Number(hasPermission(user, "accessPlaylists")),
+  flows: Number(hasPermission(user, "accessFlows")),
   user: user.id,
   admin: Number(user.role === "admin"),
+});
+const params = (user: RequestUser, page: Page, limit: number) => ({
+  ...viewer(user),
   q: page.q?.trim().toLowerCase() ?? "",
   offset: page.offset ?? 0,
   limit,
@@ -169,7 +176,7 @@ export function activityItems(user: RequestUser, page: ItemPage, limit = 25) {
     failedSince: now - FAILED_RETENTION_MS,
     hidden: JSON.stringify([...ACTIVITY_HIDDEN_KINDS]),
     status: page.status ?? "",
-    review: Number(hasPermission(user, "accessPlaylists")),
+    review: Number(hasPermission(user, "addAlbum")),
   };
   const select = itemSelection(view, group, page.remaining === "1");
   const order = view === "group" ? "disc,track,stamp DESC,id" : "stamp DESC,id";
@@ -192,19 +199,41 @@ export function activityItems(user: RequestUser, page: ItemPage, limit = 25) {
   };
 }
 
+const analysisCounts = db.prepare<[], { total: number; remaining: number; waiting: number }>(`
+  SELECT (SELECT count(*) FROM audio_profiles) AS total,
+         (SELECT count(*) FROM audio_profiles WHERE bpm IS NULL) AS remaining,
+         EXISTS (SELECT 1 FROM jobs WHERE queue='audio-analysis' AND state='pending'
+           AND payload->>'$.waitingForResources'=1) AS waiting
+  WHERE EXISTS (SELECT 1 FROM audio_profiles WHERE bpm IS NULL)`);
+
+function audioAnalysisProgress() {
+  const counts = audioAnalysisEnabled && analysisCounts.get();
+  if (!counts) return null;
+  const paused = playbackSignal().aborted;
+  return {
+    completed: counts.total - counts.remaining,
+    total: counts.total,
+    paused,
+    ...(counts.waiting && !paused && { waitingForResources: true }),
+  };
+}
+
 export function activityOverview(user: RequestUser) {
   const groups = activityGroups(user, {}, 2);
   const review = activityItems(user, { view: "review" }, 3);
   const recent = activityItems(user, { view: "recent" }, groups.total || review.total ? 2 : 5);
-  return { groups, review, recent, paused: dbOps.getSettings().playlistWorker.paused };
+  return {
+    groups,
+    review,
+    recent,
+    paused: dbOps.getSettings().playlistWorker.paused,
+    analysis: audioAnalysisProgress(),
+  };
 }
 
 export function downloadControls(user: RequestUser) {
   const counts = db
-    .prepare<
-      { admin: number; user: number; access: number },
-      { cancelable: number; retryable: number }
-    >(`
+    .prepare<ReturnType<typeof viewer>, { cancelable: number; retryable: number }>(`
     WITH ${sources}
     SELECT count(*) FILTER (WHERE status IN ('pending','downloading')) AS cancelable,
       count(*) FILTER (WHERE status='cancelled') AS retryable
@@ -212,16 +241,12 @@ export function downloadControls(user: RequestUser) {
     WHERE status IN ('pending','downloading','cancelled') AND (
       (owner_id='library' AND (@admin OR EXISTS (
         SELECT 1 FROM aurral_history WHERE id='aurral-track_download-'||j.id AND metadata->>'$.userId'=@user
-      ))) OR (@access AND owner_id IN (SELECT id FROM sources))
+      ))) OR owner_id IN (SELECT id FROM sources)
     )`)
-    .get({
-      admin: Number(user.role === "admin"),
-      user: user.id,
-      access: Number(hasPermission(user, "accessPlaylists")),
-    });
+    .get(viewer(user));
   return {
     cancelable: counts?.cancelable ?? 0,
-    retryable: counts?.retryable ?? 0,
+    retryable: hasPermission(user, "addAlbum") ? (counts?.retryable ?? 0) : 0,
     paused: dbOps.getSettings().playlistWorker.paused,
   };
 }

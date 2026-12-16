@@ -15,7 +15,6 @@ const everything: SettingsSearchContext = {
   desktop: true,
   signInMethods: true,
   googleOAuth: true,
-  sidebarArt: true,
   friendLibraries: true,
   pluginsInstalled: true,
   connectEnabled: true,
@@ -48,14 +47,11 @@ test("settings search opens services on their own page and groups on their secti
   assert.deepEqual(paths("soulseek"), ["downloads/slskd"]);
   assert.ok(paths("sso").includes("users/google"));
   assert.ok(paths("billing").includes("profile/aurral-account"));
-  assert.equal(
-    searchSettings("library folder", everything).find((result) => result.path === "library")?.group,
-    "Library folder",
-  );
+  assert.equal(searchSettings("read-only folders", everything)[0]?.group, "Folders");
 });
 
 test("settings search lists page names, then other names, then keyword matches", () => {
-  assert.deepEqual(paths("plex"), ["listening/plex", "library"]);
+  assert.deepEqual(paths("plex"), ["listening/plex", "library/playlist-files"]);
   assert.equal(paths("system")[0], "system");
 });
 
@@ -98,19 +94,34 @@ test("settings paths fall back to profile and resolve legacy aliases", () => {
 
 test("visible labels and import sources lead to their actual settings", () => {
   const targets = {
+    "color scheme": "appearance",
+    "immersive mode": "appearance",
+    "artwork tint": "appearance",
+    theme: "appearance",
+    "manage themes": "appearance/themes",
+    "create theme": "appearance/themes",
+    "import theme": "appearance/themes",
     "imported history": "listening/spotify",
-    "bring your own history": "listening/spotify",
+    "bring your own history": "listening/history",
     "google takeout": "listening/spotify",
     "youtube music": "listening/spotify",
-    "friend libraries": "library",
-    "add a folder": "library",
+    "friend libraries": "library/friends",
+    "library folder": "library/folder",
+    "playlist files": "library/playlist-files",
+    "add a folder": "library/add-folder",
+    "add read-only": "library/add-folder",
+    "new releases only": "library/monitoring",
+    "removed from monitoring": "library/excluded",
+    "excluded music": "library/excluded",
+    "keep originals": "library/import",
     tools: "library",
     "share listening on this server": "profile",
     "allow aurral accounts": "users",
     "cached data": "system",
     "set up Aurral Connect": "connect",
     date: "system",
-    mode: "listening",
+    recommendations: "listening",
+    scrobbling: "listening/scrobbling",
     gain: "listening",
     "discord rich presence": "desktop",
     "download clients": "downloads",

@@ -1,3 +1,5 @@
+import { gunzipSync } from "node:zlib";
+import { catalogFields } from "../services/providers/catalogFields.ts";
 import type Database from "better-sqlite3";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
@@ -19,8 +21,16 @@ import {
   VARIOUS_ARTISTS_MBID,
 } from "../../lib/artistCredit.ts";
 import { yearFirstReleaseDate } from "../../lib/releaseDate.ts";
+import { summarizeBeats } from "../services/audioProfiles/profile.ts";
 import { dedupePlaylistTracks } from "../services/playlists/playlistTracks.ts";
-import type { LibraryAlbumsRow, LibraryTracksRow, SettingsRow, UsersRow } from "../db/rows.ts";
+import type {
+  LibraryAlbumsRow,
+  LibraryFileOperationItemsRow,
+  LibraryMediaFilesRow,
+  LibraryTracksRow,
+  SettingsRow,
+  UsersRow,
+} from "../db/rows.ts";
 
 type Migration = (db: Database.Database) => void;
 
@@ -1501,6 +1511,292 @@ const retireTicketmasterSettings: Migration = (db) =>
     DELETE FROM settings WHERE key GLOB 'user:*:nearbyLocation';
   `);
 
+const cacheSmartRepeatPlans: Migration = (db) =>
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS smart_repeat_plans (
+      path TEXT PRIMARY KEY NOT NULL,
+      size INTEGER NOT NULL,
+      mtime_ms REAL NOT NULL,
+      plan TEXT NOT NULL
+    );
+  `);
+
+const resetSmartRepeatPlansForBeatGraph: Migration = (db) =>
+  db.exec(`DELETE FROM smart_repeat_plans`);
+
+const indexSmartShuffle: Migration = (db) =>
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS shuffle_songs (
+      file_id INTEGER PRIMARY KEY REFERENCES library_media_files(id) ON DELETE CASCADE,
+      sample INTEGER NOT NULL DEFAULT (random() & 0x7fffffff),
+      bpm REAL,
+      beats BLOB
+    );
+    CREATE INDEX IF NOT EXISTS shuffle_tempo ON shuffle_songs(bpm);
+    CREATE INDEX IF NOT EXISTS shuffle_sample ON shuffle_songs(sample, bpm) WHERE bpm > 0;
+    INSERT OR IGNORE INTO shuffle_songs(file_id)
+      SELECT id FROM library_media_files WHERE available=1 AND source IN ('aurral','readonly','flow');
+    CREATE TRIGGER IF NOT EXISTS queue_shuffle AFTER INSERT ON library_media_files
+    WHEN NEW.available=1 AND NEW.source IN ('aurral','readonly','flow')
+    BEGIN
+      INSERT INTO shuffle_songs(file_id) VALUES (NEW.id);
+    END;
+    CREATE TABLE IF NOT EXISTS shuffle_links (
+      source INTEGER NOT NULL REFERENCES shuffle_songs(file_id) ON DELETE CASCADE,
+      target INTEGER NOT NULL REFERENCES shuffle_songs(file_id) ON DELETE CASCADE,
+      exit REAL NOT NULL,
+      enter REAL NOT NULL,
+      overlap REAL NOT NULL,
+      score REAL NOT NULL,
+      PRIMARY KEY(source, target, exit, enter)
+    );
+    CREATE INDEX IF NOT EXISTS shuffle_target ON shuffle_links(target);
+    CREATE INDEX IF NOT EXISTS shuffle_best ON shuffle_links(source, score DESC);
+    CREATE TRIGGER IF NOT EXISTS invalidate_shuffle AFTER UPDATE OF path, size, mtime_ms, track_id, available, source
+    ON library_media_files WHEN NEW.path IS NOT OLD.path OR NEW.size IS NOT OLD.size
+      OR NEW.mtime_ms IS NOT OLD.mtime_ms OR NEW.track_id IS NOT OLD.track_id
+      OR NEW.available IS NOT OLD.available OR NEW.source IS NOT OLD.source
+    BEGIN
+      DELETE FROM shuffle_songs WHERE file_id = OLD.id;
+      INSERT INTO shuffle_songs(file_id)
+        SELECT NEW.id WHERE NEW.available=1 AND NEW.source IN ('aurral','readonly','flow');
+    END;
+  `);
+
+const indexQueueReferences: Migration = (db) =>
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_playlist_tracks_membership ON playlist_tracks(membership_id);
+    CREATE INDEX IF NOT EXISTS idx_library_tracks_recording ON library_tracks(mbid COLLATE NOCASE);
+  `);
+
+const repairMovedLibraryFiles: Migration = (db) => {
+  type Move = Pick<LibraryFileOperationItemsRow, "source_path"> &
+    Pick<LibraryMediaFilesRow, "track_id" | "album_id"> & { target_path: string };
+  const moves = db
+    .prepare<[], Move>(`
+    WITH moves AS (
+      SELECT item.source_path, item.target_path, item.updated_at
+      FROM library_file_operations AS op
+      CROSS JOIN library_file_operation_items AS item ON item.operation_id = op.id
+      WHERE op.kind = 'ingest' AND op.status = 'complete'
+        AND json_extract(CASE WHEN json_valid(op.options_json) THEN op.options_json END, '$.mode') = 'move'
+        AND item.target_path IS NOT NULL AND item.source_path <> item.target_path
+        AND (item.status = 'done' OR (item.status = 'duplicate' AND CASE WHEN json_valid(item.details_json)
+          THEN json_extract(item.details_json, '$.action') = 'remove-duplicate'
+            OR json_extract(item.details_json, '$.sourceRemoved') = 1 END))
+      GROUP BY item.source_path HAVING count(*) = 1
+    )
+    SELECT moves.source_path, moves.target_path, old.track_id, old.album_id
+    FROM moves CROSS JOIN library_media_files AS old ON old.source = 'aurral' AND old.path = moves.source_path
+    WHERE old.created_at <= moves.updated_at AND (old.available = 0 OR old.updated_at <= moves.updated_at)
+      AND NOT EXISTS (
+        SELECT 1 FROM download_jobs AS job INDEXED BY idx_download_jobs_final_path
+        WHERE job.final_path = moves.source_path AND job.status = 'done'
+          AND (job.owner_type IS NOT 'library' OR coalesce(job.completed_at, job.created_at) > moves.updated_at)
+      )
+    ORDER BY moves.updated_at DESC
+  `)
+    .all();
+  const target = db.prepare<[string, number, number | null]>(`
+    SELECT 1 FROM library_media_files
+    WHERE source = 'aurral' AND path = ? AND track_id = ? AND album_id IS ? AND available = 1
+  `);
+  const relink = db.prepare<[string, string]>(`
+    UPDATE download_jobs INDEXED BY idx_download_jobs_final_path SET final_path = ?
+    WHERE final_path = ? AND status = 'done' AND owner_type = 'library'
+  `);
+  const forget = db.prepare<[string]>(
+    "DELETE FROM library_media_files WHERE source = 'aurral' AND path = ?",
+  );
+  // Work backwards so a second Move carries earlier playlist links to the final file.
+  const destinations = new Map<string, string>();
+  for (const move of moves) {
+    const kept = destinations.get(move.target_path) ?? move.target_path;
+    if (kept === move.source_path || !target.get(kept, move.track_id, move.album_id)) continue;
+    relink.run(kept, move.source_path);
+    forget.run(move.source_path);
+    destinations.set(move.source_path, kept);
+  }
+};
+
+const indexSoundGroups: Migration = (db) =>
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sound_profiles (
+      file_id INTEGER PRIMARY KEY REFERENCES shuffle_songs(file_id) ON DELETE CASCADE,
+      features BLOB NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sound_groups (
+      id TEXT PRIMARY KEY NOT NULL,
+      title TEXT,
+      members TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sound_index (
+      id INTEGER PRIMARY KEY CHECK(id=1),
+      changes INTEGER NOT NULL,
+      indexed INTEGER NOT NULL
+    );
+    INSERT OR IGNORE INTO sound_index SELECT 1, count(*), 0 FROM shuffle_songs WHERE bpm>0;
+    CREATE TRIGGER IF NOT EXISTS sound_analyzed AFTER UPDATE OF bpm ON shuffle_songs WHEN NEW.bpm>0
+    BEGIN
+      UPDATE sound_index SET changes=changes+1
+      WHERE changes>0 OR indexed<10000 OR NOT EXISTS (
+        SELECT 1 FROM shuffle_songs INDEXED BY shuffle_sample
+        WHERE bpm>0 AND sample<NEW.sample LIMIT 1 OFFSET 9999
+      );
+    END;
+    CREATE TRIGGER IF NOT EXISTS sound_removed AFTER DELETE ON shuffle_songs WHEN OLD.bpm>0
+    BEGIN
+      UPDATE sound_index SET changes=changes+1
+      WHERE changes>0 OR indexed<10000 OR NOT EXISTS (
+        SELECT 1 FROM shuffle_songs INDEXED BY shuffle_sample
+        WHERE bpm>0 AND sample<OLD.sample LIMIT 1 OFFSET 9999
+      );
+    END;
+  `);
+
+function migratePermissions(previous: unknown) {
+  const old = isRecord(previous) ? previous : {};
+  return {
+    ...old,
+    accessPlaylists: old.accessPlaylists === true,
+    accessFlows: old.accessPlaylists === true,
+    editArtistMetadata: old.addArtist === undefined || old.addArtist === true,
+    editAlbumMetadata: old.addAlbum === undefined || old.addAlbum === true,
+    shareFiles: true,
+  };
+}
+
+const separateUserPermissions: Migration = (db) => {
+  const users = db
+    .prepare<[], Pick<UsersRow, "id" | "permissions">>(
+      "SELECT id, CASE WHEN json_valid(permissions) THEN permissions END AS permissions FROM users",
+    )
+    .all();
+  const update = db.prepare<[string, number]>("UPDATE users SET permissions=? WHERE id=?");
+  for (const user of users) {
+    const old: unknown = user.permissions ? JSON.parse(user.permissions) : {};
+    update.run(JSON.stringify(migratePermissions(old)), user.id);
+  }
+  const row = db
+    .prepare<[], Pick<SettingsRow, "value">>(
+      "SELECT value FROM settings WHERE key='security' AND json_valid(value)",
+    )
+    .get();
+  if (!row?.value) return;
+  const security: unknown = JSON.parse(row.value);
+  if (!isRecord(security) || !isRecord(security.defaultPermissions)) return;
+  security.defaultPermissions = migratePermissions(security.defaultPermissions);
+  db.prepare("UPDATE settings SET value=? WHERE key='security'").run(JSON.stringify(security));
+};
+
+const storeAudioProfiles: Migration = (db) => {
+  db.function("audio_profile", (beats: unknown) =>
+    Buffer.isBuffer(beats) ? summarizeBeats(beats) : null,
+  );
+  db.exec(`
+    DROP TRIGGER queue_shuffle;
+    DROP TRIGGER invalidate_shuffle;
+    DROP TABLE sound_profiles;
+    DROP TABLE shuffle_links;
+    CREATE TABLE IF NOT EXISTS audio_profiles (
+      file_id INTEGER PRIMARY KEY REFERENCES library_media_files(id) ON DELETE CASCADE,
+      bpm REAL,
+      features BLOB,
+      sample INTEGER NOT NULL DEFAULT (random() & 0x7fffffff)
+    );
+    INSERT OR IGNORE INTO audio_profiles(file_id, sample, bpm, features)
+      SELECT file_id, sample, bpm, CASE WHEN bpm>0 THEN audio_profile(beats) END FROM shuffle_songs;
+    DROP TABLE shuffle_songs;
+    CREATE INDEX IF NOT EXISTS audio_sample ON audio_profiles(sample, bpm) WHERE bpm>0;
+    CREATE TRIGGER IF NOT EXISTS sound_analyzed AFTER UPDATE OF bpm ON audio_profiles WHEN NEW.bpm>0
+    BEGIN
+      UPDATE sound_index SET changes=changes+1
+      WHERE changes>0 OR indexed<10000 OR NOT EXISTS (
+        SELECT 1 FROM audio_profiles INDEXED BY audio_sample
+        WHERE bpm>0 AND sample<NEW.sample LIMIT 1 OFFSET 9999
+      );
+    END;
+    CREATE TRIGGER IF NOT EXISTS sound_removed AFTER DELETE ON audio_profiles WHEN OLD.bpm>0
+    BEGIN
+      UPDATE sound_index SET changes=changes+1
+      WHERE changes>0 OR indexed<10000 OR NOT EXISTS (
+        SELECT 1 FROM audio_profiles INDEXED BY audio_sample
+        WHERE bpm>0 AND sample<OLD.sample LIMIT 1 OFFSET 9999
+      );
+    END;
+    CREATE INDEX IF NOT EXISTS audio_pending ON audio_profiles(file_id) WHERE bpm IS NULL;
+    CREATE TRIGGER IF NOT EXISTS queue_audio_profile AFTER INSERT ON library_media_files
+    WHEN NEW.available=1 AND NEW.source IN ('aurral','readonly','flow')
+    BEGIN
+      INSERT INTO audio_profiles(file_id) VALUES (NEW.id);
+    END;
+    CREATE TRIGGER IF NOT EXISTS invalidate_audio_profile
+    AFTER UPDATE OF path, size, mtime_ms, track_id, available, source ON library_media_files
+    WHEN NEW.path IS NOT OLD.path OR NEW.size IS NOT OLD.size
+      OR NEW.mtime_ms IS NOT OLD.mtime_ms OR NEW.track_id IS NOT OLD.track_id
+      OR NEW.available IS NOT OLD.available OR NEW.source IS NOT OLD.source
+    BEGIN
+      DELETE FROM audio_profiles WHERE file_id = OLD.id;
+      INSERT INTO audio_profiles(file_id)
+        SELECT NEW.id WHERE NEW.available=1 AND NEW.source IN ('aurral','readonly','flow');
+    END;
+    UPDATE jobs SET queue='audio-analysis', kind='audio-analysis' WHERE queue='smart-shuffle';
+  `);
+};
+
+const smartOrganizePlaylists: Migration = (db) => {
+  if (
+    db.prepare("SELECT 1 FROM pragma_table_info('playlists') WHERE name = 'smart_organize'").get()
+  )
+    return;
+  db.exec(`
+    ALTER TABLE playlists ADD COLUMN smart_organize INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE playlist_tracks ADD COLUMN smart_pending INTEGER NOT NULL DEFAULT 0;
+    CREATE INDEX playlist_tracks_pending_audio ON playlist_tracks(library_track_id, playlist_id)
+      WHERE smart_pending = 1;
+  `);
+};
+
+const indexSmartPlaylists: Migration = (db) => {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_play_events_song_history
+      ON play_events(user_id, artist COLLATE NOCASE, title COLLATE NOCASE, played_at DESC);
+    DROP INDEX IF EXISTS idx_play_events_user_artist;
+  `);
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM pragma_table_info('metadata_response_cache') WHERE name='fields_json'",
+      )
+      .get()
+  )
+    return;
+  db.function("catalog_fields", (key: unknown, response: unknown) => {
+    if (typeof key !== "string" || !Buffer.isBuffer(response)) return null;
+    try {
+      return catalogFields(key, JSON.parse(gunzipSync(response).toString("utf8")));
+    } catch {
+      return null;
+    }
+  });
+  db.exec(`
+    ALTER TABLE metadata_response_cache ADD COLUMN fields_json TEXT;
+    UPDATE metadata_response_cache SET fields_json=catalog_fields(cache_key,response)
+    WHERE stale_until >= unixepoch()*1000 AND (cache_key GLOB '*/v1/artist/*' OR cache_key GLOB '*/v1/album/*');
+  `);
+};
+
+const trackMissedUpgrades: Migration = (db) => {
+  const hasColumn = db
+    .prepare<[string]>("SELECT 1 FROM pragma_table_info('download_jobs') WHERE name = ?")
+    .get("quality_upgrade_misses");
+  if (!hasColumn) {
+    db.exec(
+      "ALTER TABLE download_jobs ADD COLUMN quality_upgrade_misses INTEGER NOT NULL DEFAULT 0",
+    );
+  }
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1565,6 +1861,17 @@ export const migrations: Migration[] = [
   indexActiveJobs,
   markAlbumsWithChangedFiles,
   retireTicketmasterSettings,
+  cacheSmartRepeatPlans,
+  resetSmartRepeatPlansForBeatGraph,
+  indexSmartShuffle,
+  indexQueueReferences,
+  repairMovedLibraryFiles,
+  indexSoundGroups,
+  separateUserPermissions,
+  storeAudioProfiles,
+  smartOrganizePlaylists,
+  indexSmartPlaylists,
+  trackMissedUpgrades,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

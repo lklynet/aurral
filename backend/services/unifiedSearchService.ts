@@ -1,7 +1,7 @@
 import { db } from "../config/db-sqlite.ts";
 import type { PlayEventsRow } from "../db/rows.ts";
 import { resolveTrackPerformer } from "../../lib/artistCredit.ts";
-import { hasPermission } from "./auth.ts";
+import { canAccessCollections } from "../../lib/permissions.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
 import createCache from "./apiClients/simpleCache.ts";
 import { searchDeezerPlaylists } from "./importLists/deezerPlaylists.ts";
@@ -428,7 +428,7 @@ function searchPlaylists(
   limit: number,
 ): PlaylistSearchResult[] {
   const query = parseSearchQuery(text);
-  if (!query || !hasPermission(user, "accessPlaylists")) return [];
+  if (!query || !canAccessCollections(user)) return [];
   const minimum = query.key.length < 3 ? MATCH.prefix : MATCH.words;
   const hits: { quality: MatchQuality; item: PlaylistSearchResult }[] = [];
   for (const flow of flowPlaylistConfig.getFlowsForUser(user)) {

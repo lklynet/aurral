@@ -1,3 +1,4 @@
+import { hasPermission } from "../../../lib/permissions.ts";
 import { randomUUID } from "node:crypto";
 import { staticPlaylistJobs } from "../playlists/playlistJobs.ts";
 import { db } from "../../config/db-sqlite.ts";
@@ -389,11 +390,19 @@ async function loadRemoteShareIfNeeded(includeFiles: boolean, url: unknown) {
   return remote;
 }
 
+export function shareImportPermission(kind: string) {
+  if (kind === "playlist") return "accessPlaylists";
+  if (kind === "artist") return "addArtist";
+  return "addAlbum";
+}
+
 export async function importShare(payload: Record<string, unknown>) {
   const manifest = parseShareManifest(payload.manifest);
   const owner = userOps.getUserById(Number(payload.ownerUserId));
   if (!manifest || owner?.status !== "active") return { skipped: true };
   const includeFiles = payload.includeFiles === true;
+  if (includeFiles && !hasPermission(owner, "addAlbum")) return { skipped: true };
+  if (!hasPermission(owner, shareImportPermission(manifest.kind))) return { skipped: true };
   const remote = await loadRemoteShareIfNeeded(includeFiles, payload.url);
   const playlistId = manifest.kind === "playlist" ? String(payload.playlistId) : null;
   const existingPlaylist = playlistId ? flowPlaylistConfig.getStaticPlaylist(playlistId) : null;

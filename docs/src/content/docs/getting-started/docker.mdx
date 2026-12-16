@@ -44,16 +44,14 @@ Open `http://localhost:3001`, create the admin account, and continue with [First
 | Tag                 | Contents                                             | Use it when                                            |
 | ------------------- | ---------------------------------------------------- | ------------------------------------------------------ |
 | `latest`            | The newest stable release                            | You want a tested release.                             |
-| `3.3.0`, `3.3`, `3` | An exact version, or the newest release in that line | You pin versions or need to roll back.                 |
+| `3.4.0`, `3.4`, `3` | An exact version, or the newest release in that line | You want to stay on a particular release or line.      |
 | `nightly`           | The newest published nightly build                   | You want fixes and features early and can report bugs. |
 | `pr-<number>`       | The preview image for an open pull request           | A maintainer asked you to test a proposed change.      |
 
 Aurral checks aurral.org once an hour for a newer build in your channel (sending only its version). When an update is ready, an icon appears in the top-right corner so you can see what changed.
 
-On nightly or preview builds, the sidebar shows channel artwork. You can hide it in **Settings > Appearance > Environment art**.
-
 :::caution
-`nightly` is not a stable release. Back up `./config` before you switch to it.
+Nightly and preview builds can upgrade the database. [Back up your config](/admin/storage/#back-up-your-data) before switching. An older image may be unable to use the upgraded database.
 
 Nightly and preview images support `linux/amd64` only. On ARM, use `latest` or a version tag.
 :::
@@ -66,8 +64,8 @@ These docs match the latest stable release. Docs for nightly are at [nightly.doc
 
 The pull request conversation on GitHub gives the `pr-<number>` tag and the test steps.
 
-1. Back up `./config`.
+1. Stop Aurral and save a separate copy of the entire folder mounted at `/config`. [Back up your music](/admin/storage/#back-up-your-data) separately.
 2. Change the Aurral image to the preview tag.
 3. Run `docker compose pull aurral && docker compose up -d aurral`.
 4. Test the behavior that the pull request changes.
-5. Change the image back to the tag that you used before.
+5. To return to the previous version, stop the preview, set its config aside and restore the saved folder. Set the image to the matching version and run `docker compose up -d aurral`. Changes made in the preview will be absent from the restored database.

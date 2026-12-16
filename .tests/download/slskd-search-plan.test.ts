@@ -1,10 +1,8 @@
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 
-import {
-  buildSlskdSearchTierGroups,
-  hasSlskdSearchCandidates,
-} from "../../backend/services/slskdOrchestrator.ts";
+import { buildTrackSearchTiers } from "../../backend/services/downloadJobs/trackSearchQueries.ts";
+import { hasSlskdSearchCandidates } from "../../backend/services/slskdOrchestrator.ts";
 
 const fataTrack = {
   artistName: "From Autumn to Ashes",
@@ -14,8 +12,8 @@ const fataTrack = {
   artistAliases: [],
 };
 
-test("buildSlskdSearchTierGroups uses a short album-first search plan", () => {
-  const tiers = buildSlskdSearchTierGroups(fataTrack);
+test("buildTrackSearchTiers uses a short album-first search plan", () => {
+  const tiers = buildTrackSearchTiers(fataTrack);
 
   assert.equal(tiers[0]?.name, "base_album");
   assert.deepEqual(tiers[0].queries, ["From Autumn to Ashes The Fiction We Live"]);
@@ -46,7 +44,7 @@ test("hasSlskdSearchCandidates is false when no results are valid candidates", (
     file: `music\\Artist\\Album\\Track ${index}.flac`,
   }));
 
-  assert.equal(hasSlskdSearchCandidates(rawResults, fataTrack, { preferredFormat: "flac" }), false);
+  assert.equal(hasSlskdSearchCandidates(rawResults, fataTrack), false);
 });
 
 test("hasSlskdSearchCandidates waits for a small floor of valid candidates", () => {
@@ -57,20 +55,10 @@ test("hasSlskdSearchCandidates waits for a small floor of valid candidates", () 
     speed: 700000,
   }));
 
-  assert.equal(
-    hasSlskdSearchCandidates(validResults.slice(0, 1), fataTrack, {
-      preferredFormat: "flac",
-    }),
-    false,
-  );
-  assert.equal(
-    hasSlskdSearchCandidates(validResults, fataTrack, {
-      preferredFormat: "flac",
-    }),
-    true,
-  );
+  assert.equal(hasSlskdSearchCandidates(validResults.slice(0, 1), fataTrack), false);
+  assert.equal(hasSlskdSearchCandidates(validResults, fataTrack), true);
   const silent = validResults.map((entry) => ({ ...entry, length: 240, size: 50000 }));
-  assert.equal(hasSlskdSearchCandidates(silent, fataTrack, { preferredFormat: "flac" }), false);
+  assert.equal(hasSlskdSearchCandidates(silent, fataTrack), false);
 });
 
 test("Soulseek early exit ignores denied files and blacklisted peers", () => {
@@ -92,4 +80,38 @@ test("Soulseek early exit ignores denied files and blacklisted peers", () => {
   );
   const permitted = results.map((entry) => ({ ...entry, user: `allowed-${entry.user}` }));
   assert.equal(hasSlskdSearchCandidates([...results, ...permitted], fataTrack, options), true);
+});
+
+test("three peers naming another artist cannot end a Soulseek search", () => {
+  const results = ["a", "b", "c"].map((user) => ({
+    user,
+    file: "Music/The Fiction We Live/01 - Different Band - The After Dinner Payback.flac",
+  }));
+  assert.equal(hasSlskdSearchCandidates(results, fataTrack, {}), false);
+});
+
+test("a single keeps one title search without doubling its title", () => {
+  const queries = buildTrackSearchTiers({
+    artistName: "Amber Coast",
+    albumName: "The 12th - Single",
+    trackName: "The 12th",
+  }).flatMap((tier) => tier.queries);
+  assert.deepEqual(queries, ["Amber Coast The 12th", "*mber *oast The 12th", "The 12th"]);
+});
+
+test("three title matches from a different artist cannot end an upgrade search", () => {
+  const files = ["a", "b", "c"].map((user) => ({
+    user,
+    file: "Music/Other Band - 2023 - Back to the Harbour/11 Back to the Harbour.flac",
+  }));
+  const request = {
+    artistName: "Echo Hills",
+    trackName: "Back to the Harbour",
+    albumName: "Back to the Harbour",
+  };
+  assert.equal(
+    hasSlskdSearchCandidates(files, request, { upgrade: true, currentTier: "mp3-320" }),
+    false,
+  );
+  assert.equal(hasSlskdSearchCandidates(files, request), true);
 });

@@ -1,3 +1,4 @@
+import { catalogFields } from "../../services/providers/catalogFields.ts";
 import type Database from "better-sqlite3";
 import { gunzip, gunzipSync, gzip } from "node:zlib";
 import { promisify } from "node:util";
@@ -119,8 +120,8 @@ const getMetadataResponseStmt = db.prepare<
   [string],
   Pick<MetadataResponseCacheRow, "response" | "fresh_until" | "stale_until">
 >("SELECT response, fresh_until, stale_until FROM metadata_response_cache WHERE cache_key = ?");
-const setMetadataResponseStmt = db.prepare<[string, Buffer, number, number]>(
-  "INSERT OR REPLACE INTO metadata_response_cache (cache_key, response, fresh_until, stale_until) VALUES (?, ?, ?, ?)",
+const setMetadataResponseStmt = db.prepare<[string, Buffer, number, number, string | null]>(
+  "INSERT OR REPLACE INTO metadata_response_cache (cache_key, response, fresh_until, stale_until, fields_json) VALUES (?, ?, ?, ?, ?)",
 );
 const deleteMetadataResponseStmt = db.prepare<[string]>(
   "DELETE FROM metadata_response_cache WHERE cache_key = ?",
@@ -310,7 +311,13 @@ export const cacheOps: CacheOps = {
 
   async setMetadataResponseAsync(cacheKey, { value, freshUntil, staleUntil }) {
     const compressed = await gzipAsync(JSON.stringify(value));
-    setMetadataResponseStmt.run(cacheKey, compressed, freshUntil, staleUntil);
+    setMetadataResponseStmt.run(
+      cacheKey,
+      compressed,
+      freshUntil,
+      staleUntil,
+      catalogFields(cacheKey, value),
+    );
   },
 
   deleteMetadataResponse(cacheKey) {

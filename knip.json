@@ -12,14 +12,17 @@
         "eden/metadata/server.ts",
         "eden/standins/*.ts",
         "eden/plugins/**/*.js",
-        "web/share-page.js",
-        "web/lounge-page.js",
+        "web/*.js",
         "web/functions/l/[[path]].js",
         ".tests/track-matching/native-evaluation.mts"
       ]
     },
     "backend": {
-      "entry": ["services/backgroundWorkerProcess.ts", "services/plugins/pluginRunner.ts"]
+      "entry": [
+        "services/backgroundWorkerProcess.ts",
+        "services/plugins/pluginRunner.ts",
+        "services/audioProfiles/profileAnalyzer.ts"
+      ]
     },
     "frontend": {
       "entry": ["src/hosted/entry.ts", "public/*.js"]

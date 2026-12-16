@@ -120,6 +120,10 @@ const SYSTEM_TASKS = {
         (folder) => fs.existsSync(folder) && !hasCompletedLibraryScan("readonly", folder),
       );
       if (!hasCompletedLibraryScan() || unscannedReadOnly) scheduleLibraryScan();
+      else {
+        const { scheduleAudioAnalysis } = await import("../audioProfiles/index.ts");
+        scheduleAudioAnalysis();
+      }
     },
   },
   "release-metadata-refresh": {

@@ -1,3 +1,5 @@
+export const RELEASE_PAGE_SIZE = 24;
+
 type DiscographyKind = "albums" | "singles" | "compilations" | "archive";
 
 export function artistReleaseKind({

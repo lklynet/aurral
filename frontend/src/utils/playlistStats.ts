@@ -21,6 +21,7 @@ export interface StaticPlaylist {
   createdAt: number;
   updatedAt: number;
   recordHistory: boolean;
+  smartOrganize?: boolean;
   importSource: PlaylistStatusSnapshot["staticPlaylists"][number]["importSource"];
 }
 

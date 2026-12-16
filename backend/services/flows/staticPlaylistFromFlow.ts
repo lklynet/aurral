@@ -52,7 +52,7 @@ export async function saveFlowAsStaticPlaylist(
 
   const linked = await linkTracksToLibrary(
     [...saved.values()].flatMap(({ job }) => normalizePlaylistTrack(trackFromJob(job)) ?? []),
-    { startedByPlaylist: null },
+    { startedByPlaylist: null, download: false },
   );
   let playlist;
   try {
@@ -71,7 +71,7 @@ export async function saveFlowAsStaticPlaylist(
     throw error;
   }
   try {
-    await playlistManager.ensurePlaylistArtwork(playlist.id);
+    await playlistManager.ensurePlaylistArtwork(playlist.id, { flowId: flow.id });
     playlistManager.requestPlaylistSync([playlist.id]);
     await playlistManager.scheduleScanLibrary(true);
     schedulePlaylistMbidEnrichment(playlist.id, { reason: "flow-static-playlist", priority: 5 });

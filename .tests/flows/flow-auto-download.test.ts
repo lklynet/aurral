@@ -14,7 +14,7 @@ import {
 const [
   isolatedState,
   { db },
-  { dbOps },
+  { dbOps, userOps },
   { downloadTracker },
   { flowPlaylistConfig, invalidateFlowPlaylistConfigCache },
   { processPlaylistOperation },
@@ -238,4 +238,23 @@ test("a track that is not downloaded plays its Deezer preview", async () => {
 
   assert.equal(response.status, 302);
   assert.equal(response.headers.get("location"), clip);
+});
+
+test("scheduled Flows recheck the owner's Flow and download permissions", async () => {
+  useIntegrations(slskd);
+  const owner = userOps.createUser("listener", "hash", "user", {
+    accessPlaylists: true,
+    accessFlows: true,
+    addAlbum: false,
+  });
+  assert.ok(owner);
+  const flow = flowPlaylistConfig.createFlow({ name: "Weekly", size: 2, ownerUserId: owner.id });
+  flowPlaylistConfig.setEnabled(flow.id, true);
+  const refresh = () =>
+    processPlaylistOperation({ kind: "scheduled-flow-refresh", flowId: flow.id });
+  await refresh();
+  assert.deepEqual(flowStatuses(flow.id), ["New Track:saved", "Owned Track:saved"]);
+  userOps.updateUser(owner.id, { permissions: { accessFlows: false } });
+  await refresh();
+  assert.equal(vi.mocked(flowTrackSource.buildFlowRunPlan).mock.calls.length, 1);
 });

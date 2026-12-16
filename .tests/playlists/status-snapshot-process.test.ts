@@ -1,3 +1,4 @@
+import { DEFAULT_PERMISSIONS } from "../../lib/permissions.ts";
 import { requireFixture } from "./fixtures.ts";
 import { test, afterAll } from "vite-plus/test";
 import assert from "node:assert/strict";
@@ -51,7 +52,7 @@ test("production snapshots refresh persisted membership and access changes witho
   const previousMode = process.env.NODE_ENV;
   process.env.NODE_ENV = "development";
   try {
-    const user = { id: 1, role: "user", username: "test", permissions: {} };
+    const user = { id: 1, role: "user", username: "test", permissions: DEFAULT_PERMISSIONS };
     const read = () => getPlaylistStatusSnapshot({ user });
     const containing = (trackName: string, artistName = "Artist") =>
       getPlaylistsContainingTrack(user, { artistName, trackName });

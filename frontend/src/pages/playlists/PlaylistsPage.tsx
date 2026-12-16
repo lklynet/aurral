@@ -1,20 +1,14 @@
 import { usePlaylistArtwork } from "../../hooks/usePlaylistArtwork.ts";
 import { lazy, Suspense, useEffect, useState, type ComponentProps } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
-import {
-  ArrowDownAZ,
-  ArrowUpZA,
-  ListMusic,
-  MoreVertical,
-  Plus,
-  Upload,
-} from "../../components/icons";
+import { ArrowDownAZ, ArrowUpZA, MoreVertical, Plus, Upload } from "../../components/icons";
 import { Select } from "../../components/Select";
 import TooltipButton from "../../components/TooltipButton";
 import { SkeletonLibraryGrid, SkeletonStatus } from "../../components/Skeletons";
 import { LibraryItemMenu } from "../../components/LibraryItemMenu";
 import { useAuth } from "../../contexts/AuthContext";
 import { useToast } from "../../contexts/ToastContext";
+import { usePlaylistCreation } from "../../hooks/usePlaylistCreation";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { usePluginActions } from "../../hooks/usePluginActions.ts";
 import { LibraryPlaylistCard } from "../../components/PlaylistCard";
@@ -34,7 +28,6 @@ import {
 
 type ImportRequest = Pick<ComponentProps<typeof PlaylistImportModal>, "initialShareUrl">;
 
-const CreatePlaylistModal = lazy(() => import("../../components/CreatePlaylistModal"));
 const PlaylistImportModal = lazy(() =>
   import("./import/PlaylistImportModal.tsx").then((m) => ({ default: m.PlaylistImportModal })),
 );
@@ -45,6 +38,9 @@ export default function PlaylistsPage() {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
+  const creation = usePlaylistCreation((id) =>
+    navigate(playlistPath(id), { state: { created: true } }),
+  );
   const { showSuccess, showError } = useToast();
   const pluginActions = usePluginActions()("playlists", {});
   const { status, loading, error, fetchStatus, getPlaylistStats, staticPlaylists } =
@@ -53,7 +49,6 @@ export default function PlaylistsPage() {
   const playbackFor = useCatalogPlayback();
   const { artworkUrlFor } = usePlaylistArtwork();
   const [importRequest, setImportRequest] = useState<ImportRequest | null>(null);
-  const [createOpen, setCreateOpen] = useState(false);
   const { sort, direction } = readPlaylistSort(searchParams);
   const sortedPlaylists = sortPlaylists(staticPlaylists, sort, direction);
 
@@ -82,11 +77,10 @@ export default function PlaylistsPage() {
     navigate(location.pathname, { replace: true, state: {} });
   }, [location.pathname, openImport, navigate]);
 
-  const openCreate = () => setCreateOpen(true);
-
   const describePlaylist = (playlist: StaticPlaylist) => {
     const hiddenCount = hiddenTracks.get(playlist.id)?.size || 0;
     const parts = [
+      ...(playlist.importSource?.provider === "smart" ? ["Smart playlist"] : []),
       formatTrackTotal(
         Math.max(
           0,
@@ -127,10 +121,17 @@ export default function PlaylistsPage() {
           <strong>No playlists yet</strong>
           <span>Create or import a playlist.</span>
           <div className="playlists-page__empty-actions">
-            <button type="button" className="btn btn-primary" onClick={openCreate}>
-              <ListMusic aria-hidden="true" />
-              New playlist
-            </button>
+            {creation.items.map(({ id, label, icon: Icon, onSelect }) => (
+              <button
+                key={id}
+                type="button"
+                className={id === "new" ? "btn btn-primary" : "btn btn-secondary"}
+                onClick={onSelect}
+              >
+                <Icon aria-hidden="true" />
+                {label}
+              </button>
+            ))}
             <button
               type="button"
               className="btn btn-secondary"
@@ -180,7 +181,7 @@ export default function PlaylistsPage() {
               }
               menuLabel="Create playlist"
               items={[
-                { id: "new", label: "New playlist", icon: ListMusic, onSelect: openCreate },
+                ...creation.items,
                 {
                   id: "import",
                   label: "Import playlist",
@@ -220,14 +221,7 @@ export default function PlaylistsPage() {
         ) : null}
       </header>
       <div className="native-library-content">{renderContent()}</div>
-      {createOpen ? (
-        <Suspense fallback={null}>
-          <CreatePlaylistModal
-            onClose={() => setCreateOpen(false)}
-            onCreated={(id) => navigate(playlistPath(id), { state: { created: true } })}
-          />
-        </Suspense>
-      ) : null}
+      {creation.dialog}
       {importRequest ? (
         <Suspense fallback={null}>
           <PlaylistImportModal

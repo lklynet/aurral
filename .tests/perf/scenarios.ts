@@ -17,6 +17,7 @@ export type Scenario = {
   writes?: true;
   activeJobs?: number;
   method?: "POST";
+  json?: unknown;
   expectedStatus?: number;
   requests: (context: PerfContext) => string[];
 };
@@ -51,6 +52,10 @@ export const scenarios: Scenario[] = [
   {
     name: "library artists",
     requests: () => [library({ kind: "artists", page: 1, pageSize: 100, sort: "name" })],
+  },
+  {
+    name: "smart repeat",
+    requests: () => ["/api/library/stream/perf:album:0/perf:track:0?smartRepeat=1"],
   },
   { name: "library artist list", requests: () => ["/api/library/artists"] },
   {
@@ -182,6 +187,20 @@ export const scenarios: Scenario[] = [
     name: "playlist tracks",
     requests: ({ playlistId }) => [`/api/playlists/jobs/${playlistId.slice("shared:".length)}`],
   },
+  {
+    name: "restore play queue",
+    method: "POST",
+    requests: () => ["/api/play-queue/resolve"],
+    json: {
+      refs: [
+        ...Array.from({ length: 100 }, (_, i) => ({
+          songId: `song:recording:40000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+        })),
+        ...Array.from({ length: 50 }, (_, i) => ({ jobId: `perf-job-${i + 1}` })),
+        ...Array.from({ length: 50 }, (_, i) => ({ jobId: `missing-${i}` })),
+      ],
+    },
+  },
   { name: "activity panel", requests: () => ["/api/requests/overview"] },
   {
     name: "activity search",
@@ -208,6 +227,24 @@ export const scenarios: Scenario[] = [
   },
   { name: "listening history", requests: () => ["/api/users/me/listening-history"] },
   { name: "aurral.org account", requests: () => ["/api/hub-link"] },
+  {
+    name: "library settings",
+    requests: () => [
+      "/api/library/files",
+      "/api/library/files/read-only-folders",
+      "/api/library/monitoring/defaults",
+      "/api/library/monitoring/exclusions",
+      "/api/friend-libraries",
+    ],
+  },
+  { name: "friend library settings", requests: () => ["/api/friend-libraries"] },
+  { name: "playlist file settings", requests: () => ["/api/settings/playlist-files"] },
+  {
+    name: "slskd key rotation outside Desktop",
+    method: "POST",
+    expectedStatus: 400,
+    requests: () => ["/api/settings/slskd/managed/api-key/rotate"],
+  },
   { name: "friends", requests: () => ["/api/hub-link/friends"] },
   { name: "people on this server", requests: () => ["/api/people"] },
   { name: "person profile", requests: () => ["/api/people/mia"] },
@@ -276,6 +313,10 @@ export const scenarios: Scenario[] = [
   {
     name: "album match",
     requests: ({ albumId }) => [`/api/library/albums/${albumId}/matches`],
+  },
+  {
+    name: "track usage",
+    requests: ({ trackId }) => [`/api/library/tracks/${trackId}/usage`],
   },
   {
     name: "track match",
@@ -348,5 +389,48 @@ export const scenarios: Scenario[] = [
   {
     name: "native playlist search",
     requests: () => ["/api/search/playlists?catalog=aurral&q=jazz"],
+  },
+  {
+    name: "song radio",
+    method: "POST",
+    random: true,
+    requests: () => ["/api/library/radio"],
+    json: { trackIds: ["perf:track:1"] },
+  },
+  {
+    name: "smart playlist editor",
+    requests: () => [
+      "/api/playlists/smart-playlists",
+      "/api/playlists/smart-playlists/songs?q=track",
+    ],
+  },
+  {
+    name: "smart playlist rule values",
+    requests: () => [
+      "/api/playlists/smart-playlists/values?field=genre",
+      "/api/playlists/smart-playlists/values?field=artist&q=perf",
+    ],
+  },
+  {
+    name: "smart playlist preview",
+    method: "POST",
+    json: {
+      match: "all",
+      rules: [{ field: "lastPlayed", op: "not in the last", value: "30" }],
+      sort: "Recently added",
+      seeds: [],
+      limit: 25,
+    },
+    requests: () => ["/api/playlists/smart-playlists/preview"],
+  },
+  {
+    name: "smart playlist create",
+    writes: true,
+    method: "POST",
+    json: {
+      name: "Smart",
+      recipe: { match: "all", rules: [], sort: "Recently added", seeds: [], limit: 25 },
+    },
+    requests: () => ["/api/playlists/smart-playlists"],
   },
 ];
