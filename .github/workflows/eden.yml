@@ -73,13 +73,13 @@ jobs:
           services=()
           changed() { ! git diff --quiet HEAD^1 HEAD -- "$@"; }
           if changed backend/routes/{auth,sso}.ts backend/services/'*[Aa]uth*'; then services+=(--with sso); fi
-          if changed backend/routes/plugins.ts backend/services/plugins 'backend/services/lidarr*'; then services+=(--with plugins,lidarr); fi
-          if changed backend/{routes,services}/historyServers.ts; then services+=(--with navidrome,jellyfin); fi
+          if changed backend/routes/plugins.ts backend/services/plugins 'backend/services/lidarr*'; then services+=(--with "plugins,lidarr"); fi
+          if changed backend/{routes,services}/historyServers.ts; then services+=(--with "navidrome,jellyfin"); fi
           if changed backend/routes/scrobbling.ts backend/services/{playEventService,koitoClient,scrobbleConnectionStore,apiClients/listenbrainz}.ts; then services+=(--with koito); fi
-          if changed 'backend/services/notification*'; then services+=(--with webhooks,gotify); fi
-          if changed 'backend/services/usenet*'; then services+=(--with nzbget,sabnzbd); fi
+          if changed 'backend/services/notification*'; then services+=(--with "webhooks,gotify"); fi
+          if changed 'backend/services/usenet*'; then services+=(--with "nzbget,sabnzbd"); fi
           if changed backend/routes/settings backend/services/{download,prowlarr}'*'; then
-            services+=(--with slskd,qbittorrent,nzbget,sabnzbd,plugins,webhooks,gotify,lidarr)
+            services+=(--with "slskd,qbittorrent,nzbget,sabnzbd,plugins,webhooks,gotify,lidarr")
           else
             for client in slskd qbittorrent nzbget sabnzbd; do
               if changed "backend/services/$client*"; then services+=(--with "$client"); fi
