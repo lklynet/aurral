@@ -49,6 +49,7 @@ const LEGACY_SECTION_ALIASES: Record<string, (item: string) => string> = {
 
 export function normalizeSettingsPath(path: string | null) {
   if (!path) return path;
+  if (path === "appearance/themes") return "appearance";
   const [sectionId = "", item = ""] = path.split("/");
   const alias = Object.hasOwn(LEGACY_SECTION_ALIASES, sectionId)
     ? LEGACY_SECTION_ALIASES[sectionId]
@@ -154,8 +155,7 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
   },
   appearance: {
     "Color scheme": "dark light system mode",
-    Theme: "themes presets colors",
-    "Manage themes": { item: "themes", keywords: "custom create edit import export" },
+    Theme: "themes presets colors custom create edit",
     "Immersive mode": { group: "Theme", keywords: "artwork tint player album colors" },
   },
   desktop: {
