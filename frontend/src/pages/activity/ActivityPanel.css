@@ -7,7 +7,7 @@
   display: flex;
   flex-direction: column;
   width: min(24.375rem, 100vw - 1rem);
-  max-height: min(42rem, 100dvh - 5rem);
+  max-height: min(42rem, 100dvh - 5rem - var(--mini-clearance, var(--app-bottom)));
   padding-block: 0.625rem;
   border: 1px solid var(--aurral-border-overlay);
   border-radius: var(--aurral-radius-lg);
@@ -310,7 +310,7 @@
     right: 0;
     width: 100%;
     max-height: none;
-    height: calc(100dvh - 100%);
+    height: calc(100dvh - 100% - var(--app-bottom, 0px));
     padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
     border: 0;
     border-radius: 0;

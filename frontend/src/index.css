@@ -1251,6 +1251,10 @@ textarea:disabled {
   background: color-mix(in srgb, var(--aurral-scrim) 30%, transparent);
 }
 
+.app-topbar:has(.app-activity__backdrop) ~ .global-player {
+  z-index: calc(var(--aurral-z-overlay) + 1);
+}
+
 .app-activity-link[aria-expanded="true"] {
   z-index: calc(var(--aurral-z-overlay) + 1);
   color: var(--aurral-text);
@@ -1510,7 +1514,7 @@ textarea:disabled {
 
 .app-mobile-nav__item {
   display: flex;
-  min-height: 3.25rem;
+  min-height: var(--mobile-nav-height);
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -1615,6 +1619,15 @@ textarea:disabled {
   label,
   summary {
     -webkit-tap-highlight-color: transparent;
+  }
+
+  .app-shell {
+    --mobile-nav-height: 3.25rem;
+    --global-player-height: 3.75rem;
+  }
+
+  .app-shell[data-player="mobile"] {
+    --app-bottom: calc(var(--mobile-nav-height) + var(--global-player-height) + var(--safe-bottom));
   }
 
   .app-content {
@@ -6270,7 +6283,7 @@ textarea:disabled {
   padding: 0.25rem;
 }
 
-.native-library-item-menu__panel:has(.artist-menu-item__description) {
+.native-library-item-menu__panel:has(> div > .artist-menu-item .artist-menu-item__description) {
   width: min(20rem, calc(100vw - 1rem));
 }
 
@@ -11897,7 +11910,8 @@ button.playlist-detail__cover {
   }
 
   .global-player__mini {
-    padding: 0.5rem calc(0.375rem + var(--safe-right)) 0.5rem calc(0.75rem + var(--safe-left));
+    min-height: var(--global-player-height);
+    padding: 0 calc(0.375rem + var(--safe-right)) 0 calc(0.75rem + var(--safe-left));
   }
 
   .now-playing-backdrop {

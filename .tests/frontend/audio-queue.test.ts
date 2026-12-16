@@ -19,6 +19,7 @@ import {
   withOrigin,
   withTrackParam,
 } from "../../frontend/src/utils/audioQueue.ts";
+import { getPlaylistTrackStreamUrl } from "../../frontend/src/utils/api/playlistUrls.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
 
 const track = {
@@ -46,6 +47,20 @@ test("playlist and saved Flow previews stay marked and out of listening history"
     assert.equal(findPlaybackTrack([queued], normalizePlaylistQueueTrack(track)), undefined);
   }
   assert.equal(normalizePlaylistQueueTrack(track).isPreview, false);
+});
+
+test("playlist playback uses the Library file even if a refresh replaces the playlist entry", () => {
+  const job = { id: "membership", status: "done", libraryAlbumId: 7, libraryTrackId: 42 } as const;
+  assert.equal(getPlaylistTrackStreamUrl(job), "/api/library/stream/7/42");
+  assert.equal(
+    getPlaylistTrackStreamUrl({ ...job, status: "saved" }),
+    "/api/playlists/stream/membership",
+  );
+  assert.equal(
+    getPlaylistTrackStreamUrl({ id: "flow", status: "done" }),
+    "/api/playlists/stream/flow",
+  );
+  assert.equal(getPlaylistTrackStreamUrl({ ...job, status: "pending" }), null);
 });
 
 test("sync keeps the playing song attached to its playlist across the change of row IDs", () => {
