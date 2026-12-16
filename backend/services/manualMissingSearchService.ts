@@ -5,11 +5,7 @@ import {
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { getDownloadClient } from "./download/downloadClientSettings.ts";
-import {
-  getDownloadSourceStatus,
-  getEnabledDownloadSources,
-  servesRequest,
-} from "./downloadSourceService.ts";
+import { sourcesFor } from "./downloadSourceService.ts";
 import { downloadTracker, type DownloadJob } from "./downloadJobs/downloadTracker.ts";
 import { withCompilationCredit } from "./downloadJobs/compilationCredit.ts";
 import { fetchArtistAliases } from "./downloadJobs/trackSearchContext.ts";
@@ -202,13 +198,14 @@ async function searchSource(
 }
 
 export function getManualDownloadSources(job: ManualSearchJob, mode: ManualSearchMode) {
-  const status = getDownloadSourceStatus();
   const sources: ManualSource[] = [];
-  if (status.slskd.configured)
-    sources.push({ id: "slskd", label: "Soulseek", source: "slskd", input: null });
-  for (const source of getEnabledDownloadSources()) {
+  for (const source of sourcesFor(mode === "missing" ? job : null)) {
+    if (source.id === "slskd") {
+      sources.unshift({ id: source.id, label: source.label, source: source.id, input: null });
+      continue;
+    }
     const contract = contractSource(source.id);
-    if (contract && servesRequest(source, mode === "missing" ? job : null))
+    if (contract)
       sources.push({
         id: source.id,
         label: source.label,
