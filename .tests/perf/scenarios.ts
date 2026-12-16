@@ -440,6 +440,13 @@ export const scenarios: Scenario[] = [
     requests: () => ["/api/playlists/smart-playlists"],
   },
   {
+    name: "track preview",
+    expectedStatus: 404,
+    requests: () => [
+      "/api/previews?artistName=Oasis&trackName=Wonderwall&durationMs=258000&prepare=resolve",
+    ],
+  },
+  {
     name: "track download prepare",
     method: "POST",
     expectedStatus: 202,

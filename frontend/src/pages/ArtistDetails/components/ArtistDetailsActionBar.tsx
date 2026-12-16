@@ -42,11 +42,12 @@ type ArtistActions = {
 };
 
 function artistPlayControls({ local, player }: ArtistActions) {
-  if (!local?.playback) {
+  if (!local?.playback || player.hasPreviews) {
     return {
       previewOnly: player.previewOnly,
       disabled: !player.canPlayPreviews,
       isPlaying: player.isPlayAllActive,
+      firstTrack: player.firstTrack,
       onPlay: player.handlePreviewPlayAll,
       onShuffle: player.previewOnly ? undefined : player.handlePreviewShuffle,
     };

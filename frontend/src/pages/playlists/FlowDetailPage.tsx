@@ -363,6 +363,7 @@ function FlowHeaderActions({
             disabled={playback.disabled}
             isPlaying={playback.isListPlaying}
             isShuffleEnabled={playback.isShuffleEnabled}
+            firstTrack={playback.firstTrack}
             onPlay={playback.handlePlayAll}
             onShuffle={playback.handleShufflePlay}
           />

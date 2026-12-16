@@ -158,7 +158,7 @@ export function usePreviewPlayer(
       }),
     [artistName, loadingLibraryLookup, mbid, ownedTracks, previewTracks],
   );
-  const { playAll: playbackQueue } = useMemo(
+  const { playAll: playbackQueue, previews } = useMemo(
     () => artistPlayback(resolvedTracks, ownedTracks),
     [resolvedTracks, ownedTracks],
   );
@@ -184,9 +184,11 @@ export function usePreviewPlayer(
     resolvedTracks,
     setPreviewTracks,
     loadingPreview,
+    hasPreviews: previews.length > 0,
     previewOnly: playbackQueue.every((track) => track.isPreview),
     setLoadingPreview,
     playback,
+    firstTrack: currentMatchesQueue ? undefined : playbackQueue.find((track) => track.src),
     isPlayAllActive: currentMatchesQueue && (isPlaying || isLoading),
     handlePreviewPlayAll,
     handlePreviewShuffle,

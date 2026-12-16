@@ -670,13 +670,14 @@ function PlaylistDetail({
   const smartOrganize = useSmartOrganize(playlist, refresh, fetchStatus);
   const hiddenTrackIds = useHiddenPlaylistTracks().get(playlist.id);
   const source = browsePlaylistSource(playlist.importSource);
-  const hasSource = Boolean(source);
   const tracks = useMemo(() => {
     const visible = hiddenTrackIds
       ? savedTracks.filter((track) => !hiddenTrackIds.has(track.id))
       : savedTracks;
-    return hasSource ? withSyncedPreviews(visible, resolveAuthenticatedApiAssetUrl) : visible;
-  }, [hiddenTrackIds, savedTracks, hasSource]);
+    return playlist.importSource
+      ? withSyncedPreviews(visible, resolveAuthenticatedApiAssetUrl)
+      : visible;
+  }, [hiddenTrackIds, savedTracks, playlist.importSource]);
   const playbackSource = playlistPlaybackSource(playlist, source);
   const playback = usePlaylistTrackPlayback({ tracks, playbackSource });
   const [editOpen, setEditOpen] = useState(false);

@@ -1063,7 +1063,7 @@ async function runFastCliDownload({
   });
 }
 
-type ExtractedDirectAudio = {
+export type ExtractedDirectAudio = {
   url: string;
   filesize: number;
   httpHeaders: Record<string, string>;
@@ -1130,14 +1130,16 @@ function buildRangeSignal(timeoutMs: number, signal?: AbortSignal) {
   return signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 }
 
-async function fetchAudioRange(
+export async function fetchAudioRange(
   direct: ExtractedDirectAudio,
   start: number,
   chunk: Buffer,
   signal: AbortSignal,
+  redirect: RequestRedirect = "follow",
 ) {
   const end = start + chunk.length - 1;
   const response = await fetch(direct.url, {
+    redirect,
     headers: { ...direct.httpHeaders, Range: `bytes=${start}-${end}` },
     signal,
   });
@@ -1274,6 +1276,10 @@ function pruneExtractedCache() {
     if (!oldest) break;
     extractedAudioCache.delete(oldest);
   }
+}
+
+export function forgetYtdlpExtraction(videoId: string) {
+  extractedAudioCache.delete(videoId);
 }
 
 export function prefetchYtdlpExtract(
