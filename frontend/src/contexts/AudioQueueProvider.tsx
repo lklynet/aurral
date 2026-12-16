@@ -634,6 +634,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         src,
         duration: (track.durationMs ?? 0) / 1000,
         canTranscode: hasFeature("streamTranscoding"),
+        gapless: hasFeature("gaplessStreams"),
         isPreview: track.isPreview,
         fullPreviewSrc: fullPreviews ? fullPreviewUrl(track) : undefined,
         autoplay,
@@ -767,12 +768,16 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       const { duration } = engine.getSnapshot();
       if (!duration || duration - engine.getPosition() > PRELOAD_LEAD_SECONDS) return;
       window.clearInterval(interval);
-      engine.preload(src);
+      engine.preload(src, {
+        gapless: hasFeature("gaplessStreams") && !upcomingTrack.isPreview,
+        duration: (upcomingTrack.durationMs ?? 0) / 1000,
+        canTranscode: hasFeature("streamTranscoding"),
+      });
     };
     const interval = window.setInterval(preloadUpcoming, 1000);
     preloadUpcoming();
     return () => window.clearInterval(interval);
-  }, [engine, fullPreviews, playback.isPlaying, upcomingTrack, state.queueRevision]);
+  }, [engine, fullPreviews, hasFeature, playback.isPlaying, upcomingTrack, state.queueRevision]);
 
   useEffect(() => {
     engine.setSmartRepeat(

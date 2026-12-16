@@ -1,6 +1,10 @@
 import { InfiniteBeats } from "../../frontend/src/utils/smartRepeat/plan.ts";
 import * as preparation from "../../frontend/src/utils/smartRepeat/prepare.ts";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test, vi } from "vite-plus/test";
 import {
   createAudioEngine,
@@ -813,4 +817,486 @@ test("full previews count at the listening threshold and clip fallback never cou
     node.dispatchEvent(new Event("error"));
     assert.equal(error.mock.calls.length, 1);
   }
+});
+
+const RATE = 44100;
+const HALF_SAMPLE = 0.5 / RATE;
+const FIRST = "/api/library/stream/1/1";
+const SECOND = "/api/library/stream/1/2";
+const THIRD = "/api/library/stream/1/3";
+const FIRST_SAMPLES = 132337;
+const SECOND_SAMPLES = 132263;
+const FIRST_END = HALF_SAMPLE + FIRST_SAMPLES / RATE;
+
+type Served = {
+  info?: { codec: string; sampleRate: number; delay: number; samples: number } | null;
+  bytes?: Uint8Array;
+  fragmented?: Uint8Array;
+  fragmentedStatus?: number;
+  infoStatus?: number;
+  lufs?: number;
+};
+
+class FakeSourceBuffer extends EventTarget {
+  updating = false;
+  timestampOffset = 0;
+  appendWindowStart = 0;
+  appendWindowEnd = Number.POSITIVE_INFINITY;
+  appends: { bytes: Uint8Array; timestampOffset: number; window: [number, number] }[] = [];
+  readonly mime: string;
+  private readonly source: FakeMediaSource;
+
+  constructor(mime: string, source: FakeMediaSource) {
+    super();
+    this.mime = mime;
+    this.source = source;
+  }
+
+  get buffered() {
+    return emptyRanges;
+  }
+
+  private settle() {
+    this.updating = true;
+    setTimeout(() => {
+      this.updating = false;
+      this.dispatchEvent(new Event("updateend"));
+    });
+  }
+
+  appendBuffer(data: ArrayBuffer) {
+    if (this.source.readyState === "ended") this.source.readyState = "open";
+    this.appends.push({
+      bytes: new Uint8Array(data),
+      timestampOffset: this.timestampOffset,
+      window: [this.appendWindowStart, this.appendWindowEnd],
+    });
+    this.settle();
+  }
+
+  remove() {
+    this.settle();
+  }
+
+  abort() {
+    this.appendWindowStart = 0;
+    this.appendWindowEnd = Number.POSITIVE_INFINITY;
+  }
+}
+
+class FakeMediaSource extends EventTarget {
+  static supported = new Set<string>();
+  static created: FakeMediaSource[] = [];
+  static isTypeSupported(mime: string) {
+    return FakeMediaSource.supported.has(mime);
+  }
+
+  readyState: "closed" | "open" | "ended" = "closed";
+  duration = Number.NaN;
+  buffers: FakeSourceBuffer[] = [];
+
+  constructor() {
+    super();
+    FakeMediaSource.created.push(this);
+  }
+
+  addSourceBuffer(mime: string) {
+    const buffer = new FakeSourceBuffer(mime, this);
+    this.buffers.push(buffer);
+    return buffer;
+  }
+
+  endOfStream() {
+    this.readyState = "ended";
+  }
+}
+
+function serveTracks(t: import("vite-plus/test").TestContext, files: Record<string, Served>) {
+  const requests: { path: string; format: string | null; range: string | null }[] = [];
+  vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) => {
+    const url = new URL(input, "https://aurral.test/");
+    const file = files[url.pathname];
+    if (!file) return new Response(null, { status: 404 });
+    if (init.method === "HEAD") {
+      const headers = file.lufs === undefined ? undefined : { "X-Aurral-Loudness": `${file.lufs}` };
+      return new Response(null, { headers });
+    }
+    if (url.searchParams.get("gapless") === "1") {
+      if (file.infoStatus) return new Response(null, { status: file.infoStatus });
+      return Response.json({ gapless: file.info });
+    }
+    const format = url.searchParams.get("format");
+    const range = new Headers(init.headers).get("Range");
+    requests.push({ path: url.pathname, format, range });
+    if (format === "fmp4" && file.fragmentedStatus) {
+      return new Response(null, { status: file.fragmentedStatus });
+    }
+    const bytes = new Uint8Array((format === "fmp4" ? file.fragmented : file.bytes) ?? []);
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range ?? "");
+    if (!match) return new Response(bytes);
+    const start = match[1] ? Number(match[1]) : bytes.length - Number(match[2]);
+    const end =
+      match[1] && match[2] ? Math.min(bytes.length - 1, Number(match[2])) : bytes.length - 1;
+    return new Response(bytes.slice(start, end + 1), {
+      status: 206,
+      headers: { "Content-Range": `bytes ${start}-${end}/${bytes.length}` },
+    });
+  });
+  t.onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  return requests;
+}
+
+function setupGapless(
+  t: import("vite-plus/test").TestContext,
+  options: { supported: string[]; webkit?: boolean },
+) {
+  FakeMediaSource.supported = new Set(options.supported);
+  FakeMediaSource.created = [];
+  vi.stubGlobal("window", {
+    location: { href: "https://aurral.test/", origin: "https://aurral.test" },
+    MediaSource: FakeMediaSource,
+  });
+  let runs = 0;
+  const create = vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:run-${++runs}`);
+  const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  const node = new FakeAudio();
+  if (options.webkit) Object.assign(node, { webkitShowPlaybackTargetPicker: () => {} });
+  const engine = createAudioEngine(() => node as unknown as HTMLAudioElement);
+  engine.setLeveling(false);
+  t.onTestFinished(() => {
+    engine.unload();
+    create.mockRestore();
+    revoke.mockRestore();
+    vi.unstubAllGlobals();
+  });
+  return { engine, node };
+}
+
+async function openedSource(index = 0) {
+  const source = await vi.waitFor(() => {
+    const created = FakeMediaSource.created[index];
+    assert.ok(created);
+    return created;
+  });
+  source.readyState = "open";
+  source.dispatchEvent(new Event("sourceopen"));
+  const buffer = source.buffers[0];
+  assert.ok(buffer);
+  return { source, buffer };
+}
+
+const near = (actual: number | undefined, expected: number) =>
+  assert.ok(Math.abs((actual ?? Number.NaN) - expected) < 1e-9, `${actual} != ${expected}`);
+
+const twoTracks = (codec: string, delay: number): Record<string, Served> => ({
+  [FIRST]: {
+    info: { codec, sampleRate: RATE, delay, samples: FIRST_SAMPLES },
+    bytes: new Uint8Array(100).fill(1),
+    fragmented: new Uint8Array(120).fill(1),
+  },
+  [SECOND]: {
+    info: { codec, sampleRate: RATE, delay, samples: SECOND_SAMPLES },
+    bytes: new Uint8Array(100).fill(2),
+    fragmented: new Uint8Array(120).fill(2),
+  },
+});
+
+const placements = [
+  {
+    name: "AAC tracks are trimmed to their priming and joined end to end",
+    codec: "mp4a.40.2",
+    delay: 2112,
+    mime: 'audio/mp4; codecs="mp4a.40.2"',
+    format: "fmp4",
+    trim: 2112,
+    windowed: true,
+  },
+  {
+    name: "AAC in Safari keeps the frame that holds each track's first sample",
+    codec: "mp4a.40.2",
+    delay: 2112,
+    mime: 'audio/mp4; codecs="mp4a.40.2"',
+    format: "fmp4",
+    // WebKit drops whole frames outside the window, so the track moves 64 samples
+    // (2112 mod 1024) later and its first real frame starts on the window.
+    trim: 2112 - 64,
+    windowed: true,
+    webkit: true,
+  },
+  {
+    name: "FLAC tracks are joined by offset alone, with no append window to drop frames",
+    codec: "fLaC",
+    delay: 0,
+    mime: 'audio/mp4; codecs="fLaC"',
+    format: "fmp4",
+    trim: 0,
+    windowed: false,
+  },
+  {
+    name: "MP3 in Chromium plays as is and trims only the encoder delay",
+    codec: "mp3",
+    delay: 576 + 529,
+    mime: "audio/mpeg",
+    format: null,
+    trim: 576,
+    windowed: true,
+  },
+];
+
+for (const placement of placements) {
+  test(placement.name, async (t) => {
+    const requests = serveTracks(t, twoTracks(placement.codec, placement.delay));
+    const { engine } = setupGapless(t, {
+      supported: [placement.mime],
+      webkit: placement.webkit ?? false,
+    });
+    engine.load({ src: FIRST, gapless: true });
+    const { buffer } = await openedSource();
+    engine.preload(SECOND, { gapless: true });
+    await vi.waitFor(() => assert.equal(buffer.appends.length, 2));
+
+    assert.equal(buffer.mime, placement.mime);
+    assert.deepEqual(
+      requests.map(({ path, format }) => [path, format]),
+      [
+        [FIRST, placement.format],
+        [SECOND, placement.format],
+      ],
+    );
+    const [first, second] = buffer.appends;
+    const trim = placement.trim / RATE;
+    near(first?.timestampOffset, HALF_SAMPLE - trim);
+    near(second?.timestampOffset, FIRST_END - trim);
+    if (placement.windowed) {
+      const early = placement.webkit ? HALF_SAMPLE : 0;
+      near(first?.window[0], HALF_SAMPLE - early);
+      near(first?.window[1], FIRST_END);
+      near(second?.window[0], FIRST_END - early);
+      near(second?.window[1], FIRST_END + SECOND_SAMPLES / RATE);
+    } else {
+      assert.deepEqual(second?.window, [0, Number.POSITIVE_INFINITY]);
+    }
+  });
+}
+
+test("Safari plays MP3 from its file, since its MSE drops frames placed before zero", async (t) => {
+  serveTracks(t, twoTracks("mp3", 1105));
+  const { engine, node } = setupGapless(t, { supported: ["audio/mpeg"], webkit: true });
+  engine.load({ src: FIRST, gapless: true });
+  await vi.waitFor(() => assert.equal(node.src, FIRST));
+  assert.equal(FakeMediaSource.created.length, 0);
+});
+
+test("crossing into the queued track keeps the source, hands over and holds the leveling", async (t) => {
+  const files = twoTracks("fLaC", 0);
+  Object.assign(files[FIRST] ?? {}, { lufs: -6 });
+  Object.assign(files[SECOND] ?? {}, { lufs: -2 });
+  serveTracks(t, files);
+  const { engine, node } = setupGapless(t, { supported: ['audio/mp4; codecs="fLaC"'] });
+  engine.setLeveling(true);
+  const events: string[] = [];
+  const play = (src: string, label: string, next?: () => void) =>
+    engine.load({
+      src,
+      gapless: true,
+      onStart: () => events.push(`start ${label}`),
+      onEnd: () => {
+        events.push(`end ${label}`);
+        next?.();
+      },
+    });
+  play(FIRST, "first", () => play(SECOND, "second"));
+  const { buffer } = await openedSource();
+  await vi.waitFor(() => assert.equal(node.volume, levelingGain(-6)));
+  node.start();
+  engine.preload(SECOND, { gapless: true });
+  await vi.waitFor(() => assert.equal(buffer.appends.length, 2));
+  const source = node.src;
+
+  node.currentTime = FIRST_END + 0.25;
+  node.dispatchEvent(new Event("timeupdate"));
+
+  assert.deepEqual(events, ["start first", "end first", "start second"]);
+  assert.equal(node.src, source);
+  assert.equal(node.playCalls, 1);
+  near(engine.getPosition(), 0.25);
+  near(engine.getSnapshot().duration, SECOND_SAMPLES / RATE);
+  engine.setVolume(0.5);
+  assert.equal(node.volume, 0.5 * levelingGain(-6));
+});
+
+test("a track played from its file after a skip isn't ended by the old run", async (t) => {
+  const files = twoTracks("fLaC", 0);
+  serveTracks(t, { ...files, [THIRD]: { info: null, bytes: new Uint8Array(100) } });
+  const { engine, node } = setupGapless(t, { supported: ['audio/mp4; codecs="fLaC"'] });
+  const ended: string[] = [];
+  engine.load({ src: FIRST, gapless: true, onEnd: () => ended.push("first") });
+  const { source, buffer } = await openedSource();
+  node.start();
+  await vi.waitFor(() => assert.equal(buffer.appends.length, 1));
+  node.currentTime = FIRST_END - 1;
+  node.dispatchEvent(new Event("timeupdate"));
+  await vi.waitFor(() => assert.equal(source.readyState, "ended"));
+
+  engine.load({ src: THIRD, gapless: true, onEnd: () => ended.push("third") });
+  await vi.waitFor(() => assert.equal(node.src, THIRD));
+  node.start();
+  node.currentTime = FIRST_END;
+  await new Promise((resolve) => setTimeout(resolve, 900));
+
+  assert.deepEqual(ended, []);
+});
+
+test("a track whose stream fails keeps playing from its file", async (t) => {
+  const files = twoTracks("mp4a.40.2", 2112);
+  Object.assign(files[FIRST] ?? {}, { fragmentedStatus: 500 });
+  serveTracks(t, files);
+  const { engine, node } = setupGapless(t, { supported: ['audio/mp4; codecs="mp4a.40.2"'] });
+  engine.load({ src: FIRST, gapless: true });
+  await openedSource();
+  await vi.waitFor(() => assert.equal(node.src, FIRST));
+
+  engine.load({ src: FIRST, gapless: true });
+  await vi.waitFor(() => assert.equal(node.playCalls, 3));
+  assert.equal(FakeMediaSource.created.length, 1);
+  assert.equal(node.src, FIRST);
+});
+
+test("a track queued after the run ended its stream plays next instead of joining", async (t) => {
+  serveTracks(t, twoTracks("fLaC", 0));
+  const { engine, node } = setupGapless(t, { supported: ['audio/mp4; codecs="fLaC"'] });
+  let ends = 0;
+  engine.load({ src: FIRST, gapless: true, onEnd: () => (ends += 1) });
+  const { source, buffer } = await openedSource();
+  node.start();
+  await vi.waitFor(() => assert.equal(buffer.appends.length, 1));
+  node.currentTime = FIRST_END - 1;
+  node.dispatchEvent(new Event("timeupdate"));
+  await vi.waitFor(() => assert.equal(source.readyState, "ended"));
+
+  engine.preload(SECOND, { gapless: true });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  node.currentTime = FIRST_END;
+  node.finish();
+
+  assert.equal(ends, 1);
+  assert.equal(buffer.appends.length, 1);
+});
+
+test("a decode error with the next track appended keeps both tracks off gapless", async (t) => {
+  serveTracks(t, twoTracks("fLaC", 0));
+  const { engine, node } = setupGapless(t, { supported: ['audio/mp4; codecs="fLaC"'] });
+  engine.load({ src: FIRST, gapless: true });
+  const { buffer } = await openedSource();
+  node.start();
+  engine.preload(SECOND, { gapless: true });
+  await vi.waitFor(() => assert.equal(buffer.appends.length, 2));
+
+  node.dispatchEvent(new Event("error"));
+  assert.equal(node.src, FIRST);
+  engine.load({ src: SECOND, gapless: true });
+  await vi.waitFor(() => assert.equal(node.src, SECOND));
+
+  assert.equal(FakeMediaSource.created.length, 1);
+});
+
+test("a failed gapless lookup is asked again the next time the track plays", async (t) => {
+  const files = twoTracks("fLaC", 0);
+  Object.assign(files[FIRST] ?? {}, { infoStatus: 503 });
+  serveTracks(t, files);
+  const { engine, node } = setupGapless(t, { supported: ['audio/mp4; codecs="fLaC"'] });
+  engine.load({ src: FIRST, gapless: true });
+  await vi.waitFor(() => assert.equal(node.src, FIRST));
+  assert.equal(FakeMediaSource.created.length, 0);
+
+  Object.assign(files[FIRST] ?? {}, { infoStatus: undefined });
+  engine.load({ src: FIRST, gapless: true });
+
+  await openedSource();
+});
+
+test("the run ends a track when the browser never fires ended", async (t) => {
+  serveTracks(t, twoTracks("fLaC", 0));
+  const { engine, node } = setupGapless(t, { supported: ['audio/mp4; codecs="fLaC"'] });
+  let ends = 0;
+  engine.load({ src: FIRST, gapless: true, onEnd: () => (ends += 1) });
+  const { source, buffer } = await openedSource();
+  node.start();
+  await vi.waitFor(() => assert.equal(buffer.appends.length, 1));
+
+  node.currentTime = FIRST_END - 1;
+  node.dispatchEvent(new Event("timeupdate"));
+  await vi.waitFor(() => assert.equal(source.readyState, "ended"));
+  node.currentTime = FIRST_END;
+  await vi.waitFor(() => assert.equal(ends, 1), { timeout: 2000 });
+
+  node.dispatchEvent(new Event("ended"));
+  assert.equal(ends, 1);
+});
+
+function fragmentedFlac(seconds: number) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aurral-gapless-"));
+  const file = path.join(dir, "track.mp4");
+  const result = spawnSync("ffmpeg", [
+    ...["-hide_banner", "-loglevel", "error", "-f", "lavfi"],
+    ...["-i", `sine=frequency=440:sample_rate=${RATE}:duration=${seconds}`],
+    ...["-c:a", "flac", "-strict", "experimental", "-f", "mp4"],
+    ...["-movflags", "frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "2000000"],
+    file,
+  ]);
+  assert.equal(result.status, 0, String(result.stderr));
+  const bytes = new Uint8Array(fs.readFileSync(file));
+  fs.rmSync(dir, { recursive: true, force: true });
+  return bytes;
+}
+
+// Walks the file's top-level boxes and reads each fragment's start time from its own
+// tfdt, independently of the mfra index the player uses.
+function fragmentStarts(bytes: Uint8Array) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const type = (at: number) => String.fromCharCode(...bytes.subarray(at + 4, at + 8));
+  const starts: { offset: number; time: number }[] = [];
+  for (let at = 0; at + 8 <= bytes.length; at += view.getUint32(at)) {
+    if (type(at) !== "moof") continue;
+    for (let inner = at + 8; inner < at + view.getUint32(at); inner += 1) {
+      if (type(inner) !== "tfdt") continue;
+      const wide = bytes[inner + 8] === 1;
+      const time = wide ? Number(view.getBigUint64(inner + 12)) : view.getUint32(inner + 12);
+      starts.push({ offset: at, time });
+      break;
+    }
+  }
+  return starts;
+}
+
+test("seeking past what's buffered appends the fragment that holds the target", async (t) => {
+  const fragmented = fragmentedFlac(10);
+  serveTracks(t, {
+    [FIRST]: {
+      info: { codec: "fLaC", sampleRate: RATE, delay: 0, samples: 10 * RATE },
+      fragmented,
+    },
+  });
+  const { engine, node } = setupGapless(t, { supported: ['audio/mp4; codecs="fLaC"'] });
+  engine.load({ src: FIRST, gapless: true });
+  const { buffer } = await openedSource();
+  node.start();
+  await vi.waitFor(() => assert.ok(buffer.appends.length > 0));
+  const before = buffer.appends.length;
+
+  engine.seek(7);
+  await vi.waitFor(() => assert.ok(buffer.appends.length >= before + 2));
+
+  const starts = fragmentStarts(fragmented);
+  const holder = starts.findLast(({ time }) => time <= 7 * RATE);
+  assert.ok(holder && holder.offset > 0);
+  const [init, media] = buffer.appends.slice(before);
+  assert.deepEqual(init?.bytes, fragmented.subarray(0, starts[0]?.offset));
+  assert.deepEqual(
+    media?.bytes.subarray(0, 64),
+    fragmented.subarray(holder.offset, holder.offset + 64),
+  );
+  near(node.currentTime, HALF_SAMPLE + 7);
 });
