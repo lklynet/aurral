@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
+import { queryKeys } from "../../queryClient.ts";
 import { DotLoader } from "../../components/DotLoader";
 import { AlertCircle, RefreshCw } from "../../components/icons";
 import RouteLink from "../../components/RouteLink";
@@ -10,6 +11,7 @@ import { songLinks, useSongMenu, useSongSelectionMenu } from "../../components/T
 import { formatDuration } from "../library/libraryShared";
 import { useTrackPlayback } from "../../hooks/useTrackPlayback";
 import { playlistQueue } from "../../utils/trackAvailability";
+import { MainScrollContext } from "../../contexts/mainScrollContext.ts";
 import { useToast } from "../../contexts/ToastContext";
 import { staticPlaylistsClient } from "../../utils/api/clients/staticPlaylists.ts";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
@@ -36,14 +38,6 @@ function recommendedTrackText(track: PreviewTrack) {
       track.artistName
     );
   return { titleLink: albumLink, subtitle };
-}
-
-function sliceVisibleTracks(tracks: PreviewTrack[], offset: number) {
-  if (tracks.length <= VISIBLE_COUNT) return tracks;
-  const safeOffset = offset % tracks.length;
-  const slice = tracks.slice(safeOffset, safeOffset + VISIBLE_COUNT);
-  if (slice.length === VISIBLE_COUNT) return slice;
-  return [...slice, ...tracks.slice(0, VISIBLE_COUNT - slice.length)];
 }
 
 function resolveSubtitle(source: string | undefined, existingCount: number) {
@@ -86,6 +80,18 @@ export function PlaylistRecommendedSection({
   onTrackAdded: () => Promise<unknown>;
 }) {
   const { ref: containerRef, inView } = useSectionInView();
+  const scroller = use(MainScrollContext);
+  const anchor = useRef<{ top: number; scrollTop: number } | null>(null);
+  useLayoutEffect(() => {
+    const main = scroller?.current;
+    const section = containerRef.current;
+    const before = anchor.current;
+    anchor.current = null;
+    if (main && section && before && main.scrollTop === before.scrollTop) {
+      main.scrollBy({ top: section.getBoundingClientRect().top - before.top, behavior: "instant" });
+    }
+  }, [existingTracks.length, containerRef, scroller]);
+
   const [refreshCount, setRefreshCount] = useState(0);
   const [windowOffset, setWindowOffset] = useState(0);
   const [addedKeys, setAddedKeys] = useState<Set<string>>(() => new Set());
@@ -94,37 +100,38 @@ export function PlaylistRecommendedSection({
   const selectSongs = useSongSelectionMenu([playlist.id]);
   const { showSuccess, showError } = useToast();
 
-  const query = useQuery({
-    queryKey: ["playlist-recommendations", playlist.id, refreshCount],
+  const query = useInfiniteQuery({
+    queryKey: [...queryKeys.playlistRecommendations, playlist.id, refreshCount],
     enabled: inView,
     staleTime: STALE_TIME_MS,
-    queryFn: async () =>
+    initialPageParam: refreshCount > 0,
+    queryFn: ({ pageParam: refresh }) =>
       parseResponse(
         sharedPlaylist.recommendations.$get({
           param: { playlistId: encodeURIComponent(playlist.id) },
           query: {
             limit: String(POOL_LIMIT),
-            ...(refreshCount > 0 && { refresh: "1" }),
+            ...(refresh && { refresh: "1" }),
           },
         }),
       ),
+    getNextPageParam: () => true,
   });
 
-  const existingKeys = useMemo(() => {
-    const keys = new Set<string>(addedKeys);
-    for (const track of existingTracks) {
-      keys.add(trackKeyOf(track));
-    }
-    return keys;
-  }, [addedKeys, existingTracks]);
-
   const availableTracks = useMemo(() => {
-    const mapped = mapPreviewTracks(query.data?.tracks, `rec-${playlist.id}-${refreshCount}`);
-    return mapped.filter((track) => !existingKeys.has(trackKeyOf(track)));
-  }, [existingKeys, playlist.id, query.data?.tracks, refreshCount]);
+    const seen = new Set(addedKeys);
+    for (const track of existingTracks) seen.add(trackKeyOf(track));
+    const tracks = query.data?.pages.flatMap((page) => page.tracks);
+    return mapPreviewTracks(tracks, `rec-${playlist.id}-${refreshCount}`).filter((track) => {
+      const key = trackKeyOf(track);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [addedKeys, existingTracks, playlist.id, query.data, refreshCount]);
 
   const visibleTracks = useMemo(
-    () => sliceVisibleTracks(availableTracks, windowOffset),
+    () => availableTracks.slice(windowOffset, windowOffset + VISIBLE_COUNT),
     [availableTracks, windowOffset],
   );
 
@@ -150,7 +157,7 @@ export function PlaylistRecommendedSection({
   );
 
   const handleRefresh = useCallback(() => {
-    if (windowOffset + VISIBLE_COUNT < availableTracks.length) {
+    if (windowOffset + 2 * VISIBLE_COUNT <= availableTracks.length) {
       setWindowOffset((current) => current + VISIBLE_COUNT);
       return;
     }
@@ -158,51 +165,53 @@ export function PlaylistRecommendedSection({
     setRefreshCount((current) => current + 1);
   }, [availableTracks.length, windowOffset]);
 
-  const handleAdd = useCallback(
-    async (track: PreviewTrack) => {
-      const key = trackKeyOf(track);
-      setAddingKey(key);
-      try {
-        await parseResponse(
-          sharedPlaylist.tracks.$post({
-            param: { playlistId: encodeURIComponent(playlist.id) },
-            json: {
-              tracks: [
-                {
-                  artistName: track.artistName,
-                  trackName: track.trackName,
-                  albumName: track.albumName,
-                  artistMbid: track.artistMbid,
-                  albumMbid: track.albumMbid,
-                  trackMbid: track.trackMbid,
-                  durationMs: track.durationMs,
-                  libraryTrackId: track.libraryTrackId,
-                  libraryAlbumId: track.libraryAlbumId,
-                },
-              ],
-            },
-          }),
-        );
-        setAddedKeys((current) => {
-          const next = new Set(current);
-          next.add(key);
-          return next;
-        });
-        showSuccess(`Added ${track.trackName} to ${playlist.name}`);
-        await onTrackAdded();
-      } catch (error) {
-        showError(getApiErrorMessage(error, `Failed to add ${track.trackName}`));
-      } finally {
-        setAddingKey((current) => (current === key ? null : current));
+  async function handleAdd(track: PreviewTrack) {
+    const key = trackKeyOf(track);
+    const main = scroller?.current;
+    const section = containerRef.current;
+    if (main && section) {
+      anchor.current = { top: section.getBoundingClientRect().top, scrollTop: main.scrollTop };
+    }
+    setAddingKey(key);
+    try {
+      await parseResponse(
+        sharedPlaylist.tracks.$post({
+          param: { playlistId: encodeURIComponent(playlist.id) },
+          json: {
+            tracks: [
+              {
+                artistName: track.artistName,
+                trackName: track.trackName,
+                albumName: track.albumName,
+                artistMbid: track.artistMbid,
+                albumMbid: track.albumMbid,
+                trackMbid: track.trackMbid,
+                durationMs: track.durationMs,
+                libraryTrackId: track.libraryTrackId,
+                libraryAlbumId: track.libraryAlbumId,
+              },
+            ],
+          },
+        }),
+      );
+      if (availableTracks.length <= windowOffset + VISIBLE_COUNT) {
+        await query.fetchNextPage({ cancelRefetch: false });
       }
-    },
-    [onTrackAdded, playlist.id, playlist.name, showError, showSuccess],
-  );
+      setAddedKeys((current) => new Set(current).add(key));
+      showSuccess(`Added ${track.trackName} to ${playlist.name}`);
+      await onTrackAdded();
+    } catch (error) {
+      anchor.current = null;
+      showError(getApiErrorMessage(error, `Failed to add ${track.trackName}`));
+    } finally {
+      setAddingKey((current) => (current === key ? null : current));
+    }
+  }
 
-  const subtitle = resolveSubtitle(query.data?.source, existingTracks.length);
+  const subtitle = resolveSubtitle(query.data?.pages[0]?.source, existingTracks.length);
 
   const status = inView ? query.status : "pending";
-  if (status === "success" && visibleTracks.length === 0) return null;
+  if (status === "success" && visibleTracks.length === 0 && !addedKeys.size) return null;
 
   const rows = visibleTracks.map((track, index) => {
     const queueTrack = track.streamUrl ? toQueueInput(track) : null;
@@ -261,7 +270,7 @@ export function PlaylistRecommendedSection({
           <SkeletonTrackList count={VISIBLE_COUNT} variant="compact" />
         </SkeletonStatus>
       )}
-      {status === "error" && (
+      {status === "error" && !visibleTracks.length && (
         <div className="playlist-recommended__error" role="alert">
           <AlertCircle className="artist-icon-sm" aria-hidden="true" />
           <span>Couldn’t load recommendations.</span>
@@ -274,7 +283,7 @@ export function PlaylistRecommendedSection({
           </button>
         </div>
       )}
-      {status === "success" && (
+      {inView && visibleTracks.length > 0 && (
         <TrackList
           rows={rows}
           label="Recommended"

@@ -157,6 +157,7 @@ export const queryKeys = {
     userId || null,
   ],
   playlistStatus: ["playlists", "status"],
+  playlistRecommendations: ["playlist-recommendations"],
   playlistsContaining: (track: object | null): QueryKey => ["playlists", "containing", track],
   flowTemplates: (userId: MaybeId): QueryKey => ["playlists", "flow-templates", userId || null],
   playlistJobs: (flowId?: MaybeId): QueryKey => ["playlists", "jobs", flowId || "all"],

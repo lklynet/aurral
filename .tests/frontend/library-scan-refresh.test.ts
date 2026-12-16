@@ -152,3 +152,21 @@ test("a late ownership response cannot undo a ready recording", async (t) => {
   assert.equal(queryClient.getQueryState(previewKey)?.isInvalidated, false);
   assert.deepEqual(queryClient.getQueryData(queryKeys.readyDownload("requested")), ready);
 });
+
+test("a download updates a recommended song without asking for a new list", async (t) => {
+  const { queryClient } = await import("../../frontend/src/queryClient.ts");
+  const { handleScanMessage } = await import("../../frontend/src/utils/libraryScanRefresh.ts");
+  t.onTestFinished(() => queryClient.clear());
+  const key = ["playlist-recommendations", "mix", 0];
+  const song = { trackMbid: readyTrack.trackMbid, albumMbid: readyTrack.albumMbid, owned: null };
+  const other = { ...song, albumMbid: "another-album" };
+  const batch = { source: "playlist", tracks: [other, song] };
+  queryClient.setQueryData(key, { pages: [batch], pageParams: [false] });
+  handleScanMessage({ ...scan, readyTracks: [{ ...readyTrack, jobId: "requested" }] });
+  handleScanMessage(scan);
+  assert.equal(queryClient.getQueryState(key)?.isInvalidated, false);
+  assert.deepEqual(queryClient.getQueryData(key), {
+    pages: [{ ...batch, tracks: [other, { ...song, owned: readyTrack }] }],
+    pageParams: [false],
+  });
+});
