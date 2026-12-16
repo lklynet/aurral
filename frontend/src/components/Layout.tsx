@@ -133,7 +133,11 @@ function ActivityToggle() {
       { replace: !!view, state: view ? state : { ...state, activityOpen: true } },
     );
   };
-  const { dialogRef, handleBackdropClick } = useModalDialog({ open: !!view, onClose: toggle });
+  const { dialogRef, handleBackdropClick } = useModalDialog({
+    open: !!view,
+    onClose: toggle,
+    include: ".global-player",
+  });
   const { data: needsReview } = useQuery({
     ...playlistStatusQueryOptions(),
     enabled: hasPermission("accessPlaylists") || hasPermission("accessFlows"),
@@ -144,7 +148,6 @@ function ActivityToggle() {
       className="app-activity"
       ref={dialogRef}
       role={view ? "dialog" : undefined}
-      aria-modal={view ? true : undefined}
       aria-label={view ? "Activity" : undefined}
     >
       <TooltipButton
