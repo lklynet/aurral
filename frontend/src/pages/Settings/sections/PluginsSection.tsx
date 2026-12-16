@@ -1,5 +1,11 @@
 import { useState, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+  type MutationState,
+} from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { ConfirmModal } from "../../../components/ConfirmModal";
 import { DotLoader } from "../../../components/DotLoader";
@@ -58,14 +64,32 @@ function useRefreshPlugins() {
     ]);
 }
 
-function useSavePlugin(id: string) {
+export function pluginSettings(
+  saved: Plugin["settings"],
+  pending: { variables: Patch | undefined }[],
+) {
+  return pending.reduce(
+    (settings, { variables }) => ({ ...settings, ...variables?.settings }),
+    saved,
+  );
+}
+
+function useSavePlugin(plugin: Plugin) {
+  const { id } = plugin;
   const refresh = useRefreshPlugins();
   const { showError } = useToast();
-  return useMutation({
+  const mutationKey = [...queryKeys.plugins, id];
+  const pending = useMutationState<MutationState<unknown, Error, Patch>>({
+    filters: { mutationKey, status: "pending" },
+  });
+  const { mutate } = useMutation({
+    mutationKey,
+    scope: { id: `plugin:${id}` },
     mutationFn: (json: Patch) => parseResponse(pluginsClient[":id"].$put({ param: { id }, json })),
     onSettled: refresh,
     onError: (error) => showError(errorText(error, "Couldn't save the plugin")),
   });
+  return { mutate, settings: pluginSettings(plugin.settings, pending) };
 }
 
 export function pluginStatus(plugin: Plugin): ServiceStatus {
@@ -121,16 +145,17 @@ function TagsField({
 }
 
 function SettingField({
-  plugin,
+  pluginId,
+  value,
   setting,
   save,
 }: {
-  plugin: Plugin;
+  pluginId: string;
+  value: Plugin["settings"][string] | undefined;
   setting: Manifest["settings"][number];
   save: (value: string | number | boolean) => void;
 }) {
-  const id = `plugin-${plugin.id}-${setting.key}`;
-  const value = plugin.settings[setting.key];
+  const id = `plugin-${pluginId}-${setting.key}`;
   if (setting.type === "boolean")
     return (
       <SettingsRow label={setting.label} htmlFor={id} help={setting.help}>
@@ -276,7 +301,7 @@ function PluginManage({ plugin }: { plugin: Plugin }) {
 }
 
 function PluginDetail({ plugin }: { plugin: Plugin }) {
-  const save = useSavePlugin(plugin.id);
+  const save = useSavePlugin(plugin);
   const { manifest } = plugin;
   if (!manifest)
     return (
@@ -364,7 +389,8 @@ function PluginDetail({ plugin }: { plugin: Plugin }) {
           {manifest.settings.map((setting) => (
             <SettingField
               key={setting.key}
-              plugin={plugin}
+              pluginId={plugin.id}
+              value={save.settings[setting.key]}
               setting={setting}
               save={(value) => save.mutate({ settings: { [setting.key]: value } })}
             />
