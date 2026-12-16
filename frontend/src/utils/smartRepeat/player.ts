@@ -1,9 +1,10 @@
 import { playJukebox } from "./playback.ts";
 import { prepareRepeat } from "./prepare.ts";
 
-type Prepared = NonNullable<Awaited<ReturnType<typeof prepareRepeat>>>;
+type Prepared = NonNullable<Awaited<ReturnType<typeof prepareRepeat>>> & { view: SmartRepeatView };
 
 export type SmartRepeatView = {
+  output: GainNode;
   duration: number;
   beats: readonly { start: number; neighbors: readonly { start: number }[] }[];
   getJumps: ReturnType<typeof playJukebox>["getJumps"];
@@ -19,7 +20,7 @@ export function createSmartRepeat(
   let enabled = false;
   let source: { src: string; canTranscode: boolean } | null = null;
   let controller: AbortController | undefined;
-  let prepared: (Prepared & { view: SmartRepeatView }) | null | undefined;
+  let prepared: Prepared | null | undefined;
   let count = 0;
   let playback: ReturnType<typeof playJukebox> | undefined;
   let volume = 1;
@@ -27,7 +28,7 @@ export function createSmartRepeat(
   function setVolume(level: number) {
     volume = level;
     node.volume = level;
-    if (playback) playback.gain.value = node.muted ? 0 : level;
+    if (prepared) prepared.view.output.gain.value = node.muted ? 0 : level;
   }
 
   function stop() {
@@ -56,7 +57,7 @@ export function createSmartRepeat(
   function start(track: Prepared, position: number) {
     stop();
     playback = playJukebox(
-      track.context,
+      track.view.output,
       track.buffer,
       track.graph,
       position,
@@ -81,9 +82,12 @@ export function createSmartRepeat(
       task.abort();
       return;
     }
+    const output = result.context.createGain();
+    output.connect(result.context.destination);
     prepared = {
       ...result,
       view: {
+        output,
         duration: result.buffer.duration,
         beats: result.graph.beats,
         getJumps: () => playback?.getJumps() ?? { count, last: undefined, next: undefined },

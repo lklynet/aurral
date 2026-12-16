@@ -4,7 +4,7 @@ import path from "node:path";
 import { DEFAULT_HOSTED_CHANNEL, isHostedChannel } from "../lib/hostedChannel.ts";
 
 const HEADERS = `/*
-  Content-Security-Policy: script-src 'self'; frame-ancestors 'none'
+  Content-Security-Policy: script-src 'self' 'wasm-unsafe-eval'; frame-ancestors 'none'
   X-Robots-Tag: noindex, nofollow
 /assets/*
   Cache-Control: public, max-age=31536000, immutable

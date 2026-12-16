@@ -18,6 +18,7 @@ export type AudioOutputEngineSnapshot = {
 };
 
 type OutputCapableAudio = HTMLAudioElement & {
+  mozCaptureStream?: () => MediaStream;
   sinkId?: string;
   setSinkId?: (sinkId: string) => Promise<void>;
   webkitShowPlaybackTargetPicker?: () => void;
@@ -374,6 +375,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
   function loadStream(entry: AudioEntry) {
     if (!node.isConnected) document.body.append(node);
     node.muted = muted;
+    node.crossOrigin = isOwnStream(entry.src) ? "anonymous" : null;
     if (entry.wantsPlay) node.src = entry.src;
     else node.removeAttribute("src");
     node.load();
@@ -509,6 +511,16 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
         node.currentTime = target;
       } catch {}
       emitSeek();
+    },
+    capturePlayback() {
+      if (!current || smart.active || outputSnapshot.airplayWireless) return null;
+      const capture =
+        typeof node.captureStream === "function" ? node.captureStream : outputNode.mozCaptureStream;
+      try {
+        return capture?.call(node) ?? null;
+      } catch {
+        return null;
+      }
     },
     getPosition() {
       if (!current) return 0;
