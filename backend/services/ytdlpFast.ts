@@ -1135,11 +1135,10 @@ export async function fetchAudioRange(
   start: number,
   chunk: Buffer,
   signal: AbortSignal,
-  redirect: RequestRedirect = "follow",
+  fetchRange: (url: string, init: RequestInit) => Promise<Response> = fetch,
 ) {
   const end = start + chunk.length - 1;
-  const response = await fetch(direct.url, {
-    redirect,
+  const response = await fetchRange(direct.url, {
     headers: { ...direct.httpHeaders, Range: `bytes=${start}-${end}` },
     signal,
   });

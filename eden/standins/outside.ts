@@ -47,7 +47,12 @@ async function answer(url: URL, request: IncomingMessage, response: ServerRespon
   const body = await text(request);
   requests.push({ host: url.hostname, method, path: `${url.pathname}${url.search}`, body });
   if (requests.length > KEPT_REQUESTS) requests.shift();
-  if (url.hostname === "eden.googlevideo.com") return sendAudio(request, response);
+  if (url.hostname === "eden.googlevideo.com") {
+    response.writeHead(302, { location: `https://edge.googlevideo.com${url.pathname}` });
+    response.end();
+    return;
+  }
+  if (url.hostname === "edge.googlevideo.com") return sendAudio(request, response);
   const service = outsideByHost.get(url.hostname);
   const found = service?.respond({ url, method, body }, music);
   if (found !== undefined) return send(response, 200, found);
