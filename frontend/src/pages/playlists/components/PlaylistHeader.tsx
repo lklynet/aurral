@@ -41,6 +41,7 @@ export function PlaylistHeader({
         onSelect: preview.toggle,
       },
       ...playback.queueMenuItems,
+      playback.tasteItem,
     ],
     items,
   );

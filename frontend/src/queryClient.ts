@@ -295,6 +295,7 @@ export const queryKeys = {
   connectStatus: ["settings", "connect"],
   connectAccount: (userId: MaybeId): QueryKey => ["settings", "connect", "account", userId || null],
   publicPlaylists: (userId: MaybeId): QueryKey => ["hub-link", "public", userId || null],
+  tasteExclusions: (userId: MaybeId): QueryKey => ["taste-exclusions", userId || null],
   friends: (userId: MaybeId): QueryKey => ["hub-link", "friends", userId || null],
   hubProfiles: (userId: MaybeId): QueryKey => ["hub-link", "profiles", userId || null],
   hubProfile: (userId: MaybeId, handle: string): QueryKey => [

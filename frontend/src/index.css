@@ -9403,8 +9403,7 @@ button.playlist-detail__cover {
 }
 
 @media (pointer: coarse) {
-  .playlist-modal:is(.playlist-modal--create, .playlist-modal--edit) .btn,
-  .playlist-edit__history {
+  .playlist-modal:is(.playlist-modal--create, .playlist-modal--edit) .btn {
     min-height: 2.75rem;
   }
 
@@ -9430,14 +9429,6 @@ button.playlist-detail__cover {
   display: block;
   height: auto;
   resize: vertical;
-}
-
-.playlist-edit__history {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  font-size: var(--aurral-font-base);
 }
 
 .share-modal__option {

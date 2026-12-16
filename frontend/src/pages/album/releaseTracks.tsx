@@ -1,3 +1,5 @@
+import { useTasteMenuItem } from "../../hooks/useTasteMenuItem";
+import { trackTasteKey } from "../../../../lib/tasteProfile.ts";
 import { TrackDownloadButton, downloadMenuItem } from "../../components/TrackDownloadStatus";
 import { useCallback, useMemo } from "react";
 import { Plus } from "../../components/icons";
@@ -184,6 +186,7 @@ export function useReleaseTracks({
   const { awaitingRelease, isOwned: isOwnedReleaseTrack } = preview;
   const { showError } = useToast();
   const getDownload = useTrackDownload();
+  const tasteItem = useTasteMenuItem();
   const getQueueItems = useQueueTrackActions();
   const addTrackToLibrary = useAddTrackToLibrary();
 
@@ -257,6 +260,7 @@ export function useReleaseTracks({
     groupMenuItems(previewQueueItems([params]), [
       addToPlaylistItem([params.playlistTrack], { key: params.id, label: "Track" }),
       downloadMenuItem(params.download),
+      tasteItem(trackTasteKey(params.playlistTrack.artistName, params.playlistTrack.trackName)),
     ]);
 
   const selectionMenu =

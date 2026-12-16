@@ -1797,6 +1797,33 @@ const trackMissedUpgrades: Migration = (db) => {
   }
 };
 
+const separateTasteFromHistory: Migration = (db) => {
+  const hasColumn = db
+    .prepare("SELECT 1 FROM pragma_table_info('play_events') WHERE name = 'include_in_taste'")
+    .get();
+  if (!hasColumn)
+    db.exec("ALTER TABLE play_events ADD COLUMN include_in_taste INTEGER NOT NULL DEFAULT 1");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS taste_exclusions (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      item_key TEXT NOT NULL,
+      PRIMARY KEY (user_id, item_key)
+    ) WITHOUT ROWID;
+    CREATE VIEW IF NOT EXISTS taste_plays AS SELECT * FROM play_events WHERE include_in_taste = 1;
+  `);
+};
+
+const rememberExcludedScrobbles: Migration = (db) => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS excluded_scrobbles (
+      event_id INTEGER NOT NULL REFERENCES play_events(id) ON DELETE CASCADE,
+      provider TEXT NOT NULL,
+      account TEXT NOT NULL,
+      PRIMARY KEY (event_id, provider)
+    ) WITHOUT ROWID;
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1872,6 +1899,8 @@ export const migrations: Migration[] = [
   smartOrganizePlaylists,
   indexSmartPlaylists,
   trackMissedUpgrades,
+  separateTasteFromHistory,
+  rememberExcludedScrobbles,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

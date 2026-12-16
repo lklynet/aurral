@@ -35,7 +35,7 @@ const recent = db.prepare<
   }
 >(`
   WITH plays AS (
-    SELECT artist, artist_mbid, title, album_key, track_id, played_at FROM play_events
+    SELECT artist, artist_mbid, title, album_key, track_id, played_at FROM taste_plays
     WHERE user_id = ? AND played_at BETWEEN ? AND ?
     ORDER BY played_at DESC LIMIT 500
   )

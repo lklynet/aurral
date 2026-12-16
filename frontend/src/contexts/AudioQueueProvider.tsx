@@ -1,3 +1,4 @@
+import { playlistTasteKey } from "../../../lib/tasteProfile.ts";
 import {
   useCallback,
   useEffect,
@@ -298,11 +299,16 @@ function sendNowPlaying(track: QueueEntry) {
     .catch(() => {});
 }
 
-function recordPlay(track: QueueEntry) {
+function recordPlay(track: QueueEntry, source: QueueSource | null) {
   if (!track.recordHistory) return;
   parseResponse(
     playEventsClient.$post({
-      json: { ...playEventFields(track), playedAt: Date.now(), source: "native-player" },
+      json: {
+        ...playEventFields(track),
+        playedAt: Date.now(),
+        source: "native-player",
+        playlistKey: playlistTasteKey(source),
+      },
     }),
   ).catch(() => {});
 }
@@ -655,7 +661,8 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
           if (stateRef.current.missingStreak > 0) dispatch({ type: "CLEAR_ERROR" });
           sendNowPlaying(track);
         },
-        onPlayed: () => recordPlay(track),
+        onPlayed: () =>
+          recordPlay(track, track.queueSource === undefined ? s.source : track.queueSource),
         onEnd: () => {
           const cur = stateRef.current;
           if (cur.currentIndex < 0) return;

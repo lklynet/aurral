@@ -12,6 +12,16 @@ export const BROWSE_IMPORT_PROVIDERS = {
   community: "aurral-community",
 } as const satisfies Record<BrowseProvider, NativeImportProvider>;
 
+export function playlistSourceIdentity({
+  id,
+  provider,
+}: {
+  id: string;
+  provider?: BrowseProvider;
+}) {
+  return { type: provider ? provider + "-playlist" : "playlist", id };
+}
+
 export function browsePlaylistSource(
   source?: {
     provider: string;
