@@ -1,3 +1,5 @@
+import { browsePlaylistSource, playlistSourceIdentity } from "../../lib/browsePlaylists.ts";
+import { playlistTasteKey } from "../../lib/tasteProfile.ts";
 import { getStarsChangedStmt, touchStars } from "./starChanges.ts";
 import * as v from "valibot";
 import { lenientCount, lenientText } from "./integrationData.ts";
@@ -1264,6 +1266,13 @@ function resolvePlaylistSongEntry(
   );
   return {
     song,
+    playlistKey: playlistTasteKey(
+      kind === "flow"
+        ? { type: "flow", id: playlist.id }
+        : playlistSourceIdentity(
+            ("importSource" in playlist && browsePlaylistSource(playlist.importSource)) || playlist,
+          ),
+    ),
     trackId: owned ? idFor("song", owned.track.identityKey) : song.id,
     entry: owned ? { trackId: owned.track.id } : { jobId: job.id },
     albumMbid: owned ? playlistCopyAlbum(owned, job)?.releaseGroupMbid : job.albumMbid,

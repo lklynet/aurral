@@ -1,4 +1,6 @@
-import { browsePlaylistSource } from "../../../lib/browsePlaylists.ts";
+import { useTasteMenuItem } from "../hooks/useTasteMenuItem";
+import { playlistTasteKey } from "../../../lib/tasteProfile.ts";
+import { browsePlaylistSource, playlistSourceIdentity } from "../../../lib/browsePlaylists.ts";
 import { useCatalogFavorite, type CatalogFavorite } from "../hooks/useCatalogFavorites";
 import type { ComponentProps, ReactNode } from "react";
 import { useShareMenuItem } from "../hooks/useShareAction";
@@ -88,10 +90,22 @@ export function playlistMenuItems({
 type LibraryPlaylist = Pick<StaticPlaylist, "id" | "name"> &
   Partial<Pick<StaticPlaylist, "importSource" | "recordHistory" | "trackCount">>;
 
-export function useLibraryPlaylistItems({ id, name }: LibraryPlaylist) {
+export function useFlowItems(id: string) {
+  const tasteItem = useTasteMenuItem();
+  const plugins = usePlaylistPluginActions(id);
+  return groupMenuItems([tasteItem(playlistTasteKey({ type: "flow", id })), ...plugins]);
+}
+
+export function useLibraryPlaylistItems({ id, name, importSource }: LibraryPlaylist) {
+  const tasteItem = useTasteMenuItem();
+  const source = playlistSourceIdentity(browsePlaylistSource(importSource) ?? { id });
   const plugins = usePlaylistPluginActions(id);
   const share = useShareMenuItem();
-  return [share({ kind: "playlist", playlistId: id, title: name }, name), ...plugins];
+  return groupMenuItems([
+    tasteItem(playlistTasteKey(source)),
+    share({ kind: "playlist", playlistId: id, title: name }, name),
+    ...plugins,
+  ]);
 }
 
 export function libraryPlaylistMenu({
@@ -224,7 +238,7 @@ export function FlowPlaylistCard({
   artworkUrl?: string | null;
   playbackFor: CatalogPlayback;
 }) {
-  const plugins = usePlaylistPluginActions(flow.id);
+  const items = useFlowItems(flow.id);
   const { counts, ...menu } = flowMenu({ flow, stats, playbackFor });
   const summary = counts && playlistPlaybackDetail(counts, true);
   const detail = context ? (
@@ -243,7 +257,7 @@ export function FlowPlaylistCard({
       row={row || Boolean(context)}
       artworkUrl={artworkUrl}
       detail={detail}
-      items={plugins}
+      items={items}
     />
   );
 }

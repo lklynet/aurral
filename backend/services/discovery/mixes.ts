@@ -124,7 +124,7 @@ const playsStmt = db.prepare<
          SUM(played_at >= ? AND played_at < ?) AS rewind,
          SUM(played_at >= ?) AS season,
          MAX(played_at) AS lastPlayedAt
-  FROM play_events
+  FROM taste_plays
   WHERE user_id = ? AND played_at <= ?
   GROUP BY lower(artist), lower(title)
 `);
@@ -145,7 +145,7 @@ const trackPlays = (userId: number, now: number) =>
   );
 
 const latestPlayStmt = db.prepare<[number], { id: number | null }>(
-  "SELECT MAX(id) AS id FROM play_events WHERE user_id = ?",
+  "SELECT MAX(id) AS id FROM taste_plays WHERE user_id = ?",
 );
 
 const decadesStmt = db.prepare<[number, number], { decade: number; tracks: number }>(`
@@ -740,7 +740,7 @@ export const visiblePeople = (userId: number, now = Date.now()) =>
   visiblePeopleStmt.all(userId, now - REWIND_MS);
 
 const recentArtistsStmt = db.prepare<[number, number], { artist: string }>(
-  "SELECT DISTINCT lower(artist) AS artist FROM play_events WHERE user_id = ? AND played_at >= ?",
+  "SELECT DISTINCT lower(artist) AS artist FROM taste_plays WHERE user_id = ? AND played_at >= ?",
 );
 
 const artistSets = new BoundedMap<number, { day: number; artists: Set<string> }>(500);

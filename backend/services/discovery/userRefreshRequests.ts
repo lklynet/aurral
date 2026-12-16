@@ -72,7 +72,7 @@ const LISTENING_BATCH = 8;
 const LISTENING_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 const recentPlays = db.prepare<[number, number, number, number], { plays: number }>(`
   SELECT COUNT(*) AS plays FROM (
-    SELECT 1 FROM play_events WHERE user_id = ? AND played_at > ? AND played_at <= ? LIMIT ?
+    SELECT 1 FROM taste_plays WHERE user_id = ? AND played_at > ? AND played_at <= ? LIMIT ?
   )
 `);
 

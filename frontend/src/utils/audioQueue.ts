@@ -1,5 +1,5 @@
 import { REPEAT_MODES, type ConnectRepeatMode } from "../../../lib/playerConnect.ts";
-import type { BrowseProvider } from "../../../lib/browsePlaylists.ts";
+import { playlistSourceIdentity, type BrowseProvider } from "../../../lib/browsePlaylists.ts";
 import type { InferRequestType } from "hono/client";
 import {
   buildAuthenticatedApiUrl,
@@ -256,10 +256,8 @@ export function playlistPlaybackSource(
   playlist: { id: string; name: string; provider?: BrowseProvider; recordHistory?: boolean },
   catalog?: PlaylistOrigin | null,
 ) {
-  const { id, provider } = catalog ?? playlist;
   return {
-    type: provider ? provider + "-playlist" : "playlist",
-    id,
+    ...playlistSourceIdentity(catalog ?? playlist),
     label: playlist.name,
     recordHistory: playlist.recordHistory !== false,
   };

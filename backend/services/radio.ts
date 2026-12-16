@@ -505,7 +505,7 @@ function listeningSignals(userId: number | null, now: number) {
   }
   const played = db
     .prepare<[number, number], { trackId: string }>(
-      "SELECT DISTINCT track_id AS trackId FROM play_events WHERE user_id = ? AND played_at >= ?",
+      "SELECT DISTINCT track_id AS trackId FROM taste_plays WHERE user_id = ? AND played_at >= ?",
     )
     .all(userId, now - RECENT_PLAY_MS)
     .map((row) => row.trackId);

@@ -1,3 +1,5 @@
+import { useTasteMenuItem } from "../../../hooks/useTasteMenuItem";
+import { playlistTasteKey } from "../../../../../lib/tasteProfile.ts";
 import { CollectionSectionHeading } from "../../../components/CollectionSectionHeading";
 import { useMemo, useState, useCallback, type ReactNode } from "react";
 import type { IconComponent } from "../../../components/icons";
@@ -215,11 +217,13 @@ function buildPlaylistTrackCurateItems<T extends PlaylistPanelTrack>(
   >,
   playlistMenuProps: PlaylistTrackMenuProps<T> | null,
   share: ReturnType<typeof useShareMenuItem>,
+  tasteItem: ReturnType<typeof useTasteMenuItem>,
 ) {
   return [
     ...trackMenuItems({
       track: props.track,
       share,
+      tasteItem,
       picker: playlistMenuProps,
       artistLink: props.artistLink,
       albumLink: props.albumLink,
@@ -244,9 +248,10 @@ function PlaylistTrackKebabMenu<T extends PlaylistPanelTrack>(
   const playlistMenuProps = rawProps.playlistMenuProps ?? null;
   const pluginItems = usePluginActions();
   const share = useShareMenuItem();
+  const tasteItem = useTasteMenuItem();
   const trackId = props.track.libraryTrackId;
   const manageItems = buildPlaylistTrackManageItems(props);
-  const curateItems = buildPlaylistTrackCurateItems(props, playlistMenuProps, share);
+  const curateItems = buildPlaylistTrackCurateItems(props, playlistMenuProps, share, tasteItem);
   const items = groupMenuItems(props.queueItems, curateItems, [
     manageItems.length > 0
       ? {
@@ -338,6 +343,7 @@ export function usePlaylistTrackPlayback<T extends PlaylistPanelTrack>({
       ),
     [previewOnly, recordHistory, tracks],
   );
+  const tasteItem = useTasteMenuItem();
   const toolbar = useAlbumTrackListToolbar({ getQueueTracks, playbackSource });
   const { playQueue, togglePlayPause, currentTrack, matchesSource, isPlaying, isLoading } =
     useAudioQueue();
@@ -359,6 +365,7 @@ export function usePlaylistTrackPlayback<T extends PlaylistPanelTrack>({
       : undefined;
   return {
     ...toolbar,
+    tasteItem: tasteItem(playlistTasteKey(playbackSource)),
     counts,
     previewOnly,
     preview,

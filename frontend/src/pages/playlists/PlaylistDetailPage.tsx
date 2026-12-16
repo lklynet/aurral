@@ -236,6 +236,7 @@ function buildManageMenuItems(params: {
   syncNow: LibraryMenuItem;
   onUpdateSyncInterval: (hours: number) => void;
   onUpdateKeepRemoved: (keep: boolean) => void;
+  onRestoreHistory: () => void;
   onOpenDetach: () => void;
   onOpenDelete: () => void;
 }) {
@@ -282,6 +283,12 @@ function buildManageMenuItems(params: {
     [
       params.smartOrganize,
       params.publicMenuItem,
+      params.playlist.recordHistory === false && {
+        id: "restore-history",
+        label: "Include in listening history",
+        icon: Clock,
+        onSelect: params.onRestoreHistory,
+      },
       { id: "edit", label: "Edit details", icon: Pencil, onSelect: params.onEdit },
       !params.isSynced
         ? {
@@ -544,6 +551,7 @@ function buildDetailActionMenuItems(params: {
   syncNow: LibraryMenuItem;
   onUpdateSyncInterval: (hours: number) => void;
   onUpdateKeepRemoved: (keep: boolean) => void;
+  onRestoreHistory: () => void;
   onOpenDetach: () => void;
   onOpenDelete: () => void;
   onOpenLeave: () => void;
@@ -573,6 +581,7 @@ function buildDetailActionMenuItems(params: {
     syncNow: params.syncNow,
     onUpdateSyncInterval: params.onUpdateSyncInterval,
     onUpdateKeepRemoved: params.onUpdateKeepRemoved,
+    onRestoreHistory: params.onRestoreHistory,
     onOpenDetach: params.onOpenDetach,
     onOpenDelete: params.onOpenDelete,
   });
@@ -695,13 +704,10 @@ function PlaylistDetail({
   const publicPlaylist = usePublicPlaylist(playlist, () => setEditOpen(true));
   const currentUserId = user?.id ?? null;
 
-  const updatePlaylist = (json: InferRequestType<typeof sharedPlaylist.$put>["json"]) =>
-    parseResponse(
+  const updatePlaylist = async (json: InferRequestType<typeof sharedPlaylist.$put>["json"]) => {
+    await parseResponse(
       sharedPlaylist.$put({ param: { playlistId: encodeURIComponent(playlist.id) }, json }),
     );
-
-  const handleSaveDetails = async (changes: PlaylistEdits) => {
-    await updatePlaylist(changes);
     await fetchStatus();
   };
 
@@ -794,7 +800,6 @@ function PlaylistDetail({
     setDetaching(true);
     try {
       await updatePlaylist({ importSource: null });
-      await fetchStatus();
       showSuccess("Stopped syncing. You can now edit this playlist.");
       setConfirmDetach(false);
     } catch (err) {
@@ -806,22 +811,14 @@ function PlaylistDetail({
 
   const updateSyncInterval = (hours: number) =>
     saveSetting(
-      async () => {
-        await updatePlaylist({
-          importSource: { syncIntervalHours: hours, syncEnabled: true },
-        });
-        await fetchStatus();
-      },
+      () => updatePlaylist({ importSource: { syncIntervalHours: hours, syncEnabled: true } }),
       "Sync schedule updated",
       "Failed to update sync schedule",
     );
 
   const updateKeepRemoved = (keepRemovedTracks: boolean) =>
     saveSetting(
-      async () => {
-        await updatePlaylist({ importSource: { keepRemovedTracks } });
-        await fetchStatus();
-      },
+      () => updatePlaylist({ importSource: { keepRemovedTracks } }),
       keepRemovedTracks
         ? "Tracks removed on sync will stay in the library"
         : "Tracks removed on sync will be deleted when unshared",
@@ -846,6 +843,12 @@ function PlaylistDetail({
     },
     onUpdateSyncInterval: (hours) => void updateSyncInterval(hours),
     onUpdateKeepRemoved: (keep) => void updateKeepRemoved(keep),
+    onRestoreHistory: () =>
+      saveSetting(
+        () => updatePlaylist({ recordHistory: true }),
+        "Listening history enabled",
+        "Failed to enable listening history",
+      ),
     onOpenDetach: () => setConfirmDetach(true),
     onOpenDelete: () => {
       setDeleteTracks(false);
@@ -959,7 +962,7 @@ function PlaylistDetail({
         deleting={deleting}
         publicModal={publicPlaylist.modal}
         onCloseEdit={() => setEditOpen(false)}
-        onSaveDetails={handleSaveDetails}
+        onSaveDetails={updatePlaylist}
         onChanged={fetchStatus}
         onOpenLeaveFromMembers={() => {
           setMembersOpen(false);

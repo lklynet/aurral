@@ -1,3 +1,5 @@
+import { useTasteMenuItem } from "../../hooks/useTasteMenuItem";
+import { trackTasteKey } from "../../../../lib/tasteProfile.ts";
 import { TrackDownloadButton, downloadMenuItem } from "../../components/TrackDownloadStatus";
 import { trackLibraryRescan } from "./libraryRescans.ts";
 import { lazy, Suspense, useCallback, useMemo, useState } from "react";
@@ -381,6 +383,7 @@ export function useLibraryActions({
   const previewQuery = forcePreview ? "?preview=1" : "";
   const { hasPermission, hasFeature } = useAuth();
   const shareLibrary = useLibraryShareAction();
+  const tasteItem = useTasteMenuItem();
   const pluginActions = usePluginActions();
   const pluginMenuItems: typeof pluginActions = (target, input) =>
     isPreviewLibrary ? [] : pluginActions(target, input);
@@ -1773,6 +1776,7 @@ export function useLibraryActions({
               to: albumPath,
             }
           : null,
+        tasteItem(trackTasteKey(track.artistName || artist?.name, track.title)),
         !trackFriend ? shareMenuItem({ kind: "track", entity: track }, { artist, album }) : null,
       ],
       [managementItem(manageItems), ...pluginMenuItems("track", { trackIds: [track.id] })],

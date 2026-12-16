@@ -261,6 +261,7 @@ function buildFlowMenuItems(params: {
   savedCount: number;
   doneCount: number;
   onOffPending: boolean;
+  tasteItem: ReturnType<typeof usePlaylistTrackPlayback>["tasteItem"];
   queueMenuItems: ReturnType<typeof usePlaylistTrackPlayback>["queueMenuItems"];
   pluginActions: ReturnType<typeof usePlaylistPluginActions>;
   onDownloadSaved: () => void;
@@ -292,6 +293,7 @@ function buildFlowMenuItems(params: {
   return groupMenuItems(
     showQueue ? params.queueMenuItems : [],
     [
+      params.tasteItem,
       params.canDownload && params.savedCount > 0
         ? {
             id: "download",
@@ -612,6 +614,7 @@ function FlowDetail({ flow }: { flow: Flow }) {
     doneCount: Number(stats.done || 0),
     onOffPending: onOff.pending,
     queueMenuItems: playback.queueMenuItems,
+    tasteItem: playback.tasteItem,
     pluginActions,
     onDownloadSaved: () => void handleDownloadSaved(),
     onConvertToStatic: () => void handleConvertToStatic(),

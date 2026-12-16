@@ -1,3 +1,5 @@
+import { useTasteMenuItem } from "../hooks/useTasteMenuItem";
+import { trackTasteKey } from "../../../lib/tasteProfile.ts";
 import type { ComponentProps } from "react";
 import type { PlaybackSource } from "../hooks/useAlbumTrackListToolbar";
 import { useTrackDownload, type TrackDownloadAction } from "../hooks/useTrackDownload";
@@ -63,6 +65,7 @@ export function playlistMenuItems(picker: Picker) {
 export function trackMenuItems({
   track,
   share,
+  tasteItem,
   picker,
   download,
   artistLink,
@@ -73,6 +76,7 @@ export function trackMenuItems({
     libraryAlbumId?: string | number | null;
   };
   share: ReturnType<typeof useShareMenuItem>;
+  tasteItem: ReturnType<typeof useTasteMenuItem>;
   picker?: Picker | null;
   download?: TrackDownloadAction;
   artistLink?: Link | null;
@@ -83,6 +87,7 @@ export function trackMenuItems({
     downloadMenuItem(download),
     openItem("artist", artistLink),
     openItem("album", albumLink),
+    tasteItem(trackTasteKey(track.artistName, track.trackName)),
     track.trackName && track.artistName
       ? share(
           {
@@ -132,6 +137,7 @@ export function songLinks(track: Song) {
 export function useSongMenu(excludedPlaylistIds?: string[]) {
   const save = useTrackSaveActions();
   const share = useShareMenuItem();
+  const tasteItem = useTasteMenuItem();
   const queueItems = useQueueTrackActions();
   const getDownload = useTrackDownload();
   const pluginItems = usePluginActions();
@@ -147,6 +153,7 @@ export function useSongMenu(excludedPlaylistIds?: string[]) {
     const actions = trackMenuItems({
       track,
       share,
+      tasteItem,
       ...songLinks(track),
       picker: addToPlaylist && {
         track,

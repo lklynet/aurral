@@ -1,3 +1,5 @@
+import { playlistTasteKey } from "../../../lib/tasteProfile.ts";
+import { useTasteMenuItem } from "../hooks/useTasteMenuItem";
 import { useCatalogFavorite } from "../hooks/useCatalogFavorites";
 import { Link } from "react-router";
 import { DiscoverRail } from "../components/DiscoverRail";
@@ -13,7 +15,11 @@ import { usePlaylistSync, type LoadedBrowsePlaylist } from "./PlaylistSync";
 import { browsePlaylistPath } from "../navigation/playlistPaths.ts";
 import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
 import { formatTrackTotal } from "./playlists/playlistPageUtils";
-import { playlistSourceLabel, type BrowseProvider } from "../../../lib/browsePlaylists.ts";
+import {
+  playlistSourceIdentity,
+  playlistSourceLabel,
+  type BrowseProvider,
+} from "../../../lib/browsePlaylists.ts";
 import { useSyncedPlaylists, type SyncedPlaylist } from "./usePlaylistShelf";
 import { friendPath } from "../../../lib/profilePaths.ts";
 
@@ -96,6 +102,8 @@ function CatalogPlaylistCard({ playlist, playbackFor, row, detail }: BrowseCardP
     trackCount,
   };
   const favorite = useCatalogFavorite(item);
+  const tasteItem = useTasteMenuItem();
+  const taste = tasteItem(playlistTasteKey(playlistSourceIdentity(item)));
   const playable = counts ? counts.full + counts.previews > 0 : trackCount !== 0;
   const sync = {
     id: "sync",
@@ -118,6 +126,7 @@ function CatalogPlaylistCard({ playlist, playbackFor, row, detail }: BrowseCardP
         favorite={favorite}
         playback={playable ? playbackFor({ ...item, fullTrackCount: counts?.full }) : null}
         sync={canSync ? sync : undefined}
+        items={taste ? [taste] : []}
       />
       {dialog}
     </>

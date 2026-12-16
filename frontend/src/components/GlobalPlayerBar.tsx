@@ -1,3 +1,5 @@
+import { useTasteMenuItem } from "../hooks/useTasteMenuItem";
+import { trackTasteKey } from "../../../lib/tasteProfile.ts";
 import PlayerShuffleButton from "./PlayerShuffleButton.tsx";
 import { RepeatIcon, repeatLabels } from "./RepeatIcon.tsx";
 import type { RepeatMode } from "../utils/audioQueue.ts";
@@ -1465,6 +1467,7 @@ export function buildPlayerMenuItems({
   canAddToPlaylist,
   onStartRadio,
   onShareTrack,
+  tasteItem,
   onViewInfo,
   loungeActive,
   onLoungeAction,
@@ -1476,6 +1479,7 @@ export function buildPlayerMenuItems({
   canAddToPlaylist: boolean;
   onStartRadio: () => void;
   onShareTrack: () => void;
+  tasteItem?: LibraryMenuItem | null;
   onViewInfo: () => void;
   loungeActive: boolean;
   onLoungeAction: () => void;
@@ -1510,6 +1514,7 @@ export function buildPlayerMenuItems({
       downloadAction
         ? { id: "add-to-library", icon: downloadIcon(downloadAction), ...downloadAction }
         : null,
+      tasteItem,
       canShareTrack ? { id: "share", label: "Share", icon: Share, onSelect: onShareTrack } : null,
       !currentTrack.isPreview
         ? {
@@ -1591,6 +1596,7 @@ function GlobalPlayerBar({
   const shareLibrary = useLibraryShareAction();
   const startRadio = useStartRadio();
   const pluginItems = usePluginActions();
+  const tasteItem = useTasteMenuItem();
   const { addToast } = useToast();
   const { currentTrack, meta } = activePlayerTrack(audio);
   const favorite = usePlayerFavorite(currentTrack);
@@ -1708,6 +1714,7 @@ function GlobalPlayerBar({
     canAddToPlaylist: hasPermission("accessPlaylists"),
     onStartRadio: startTrackRadio,
     onShareTrack: shareTrack,
+    tasteItem: tasteItem(trackTasteKey(currentTrack.artist, currentTrack.title)),
     onViewInfo: () => setTrackInfo({ entry: currentTrack }),
     loungeActive: Boolean(lounge),
     onLoungeAction: handleLoungeMenuAction,
