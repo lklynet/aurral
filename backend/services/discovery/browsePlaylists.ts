@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { db } from "../../config/db-sqlite.ts";
+import { canBridge } from "../songBridge.ts";
 import { toQueueTracks } from "../queueTracks.ts";
 import {
   getDiscoveryPlaylist,
@@ -177,7 +178,7 @@ export async function getMadeForYou(user: RequestUser, timeZone?: string) {
     artworkUrl: browseCoverUrl("discovery", playlist.id, discoveryCover(playlist)),
     trackCount: playlist.tracks.length,
   }));
-  return { discovery, mixes };
+  return { discovery, mixes, canBridge: canBridge() };
 }
 
 const deezer = (playlist: Omit<BrowsePlaylist, "provider">): BrowsePlaylist => ({

@@ -234,6 +234,7 @@ function seedOwnedTrack(
     source: "aurral",
     format: "flac",
   });
+  return trackRow.id;
 }
 
 beforeEach(() => {
@@ -513,5 +514,31 @@ test("fills thin recording lists from artists while sharing the two-song playlis
       playlist.tracks.some((seed) => seed.artistMbid === track.artistMbid),
     ).length,
     2,
+  );
+});
+
+test("an analyzed playlist suggests playable Library matches alongside catalog picks", async () => {
+  stubMetadata();
+  const seed = seedOwnedTrack(THIRD_EYE_BLIND, "Third Eye Blind", "Never Let You Go");
+  const match = seedOwnedTrack({ name: "Elsewhere", mbid: ALBUM_MBID(8) }, "Sky", "Unrelated");
+  seedOwnedTrack(BLOCKED_ARTIST, "Blocked", "Skip Me");
+  addDiscoveryFeedback(1, { action: "block_artist", artistName: BLOCKED_ARTIST.name });
+  db.exec("UPDATE audio_profiles SET bpm=104,features=zeroblob(192)");
+  const result = await getStaticPlaylistRecommendations(1, {
+    id: "sound",
+    tracks: [
+      {
+        artistName: THIRD_EYE_BLIND.name,
+        artistMbid: THIRD_EYE_BLIND.mbid,
+        trackName: "Never Let You Go",
+        trackMbid: null,
+        libraryTrackId: seed,
+      },
+    ],
+  });
+  assert.equal(result.tracks[0]?.owned?.libraryTrackId, match);
+  assert.ok(result.tracks.some((track) => track.trackName === "No Rain"));
+  assert.ok(
+    !result.tracks.some((track) => ["Skip Me", "Never Let You Go"].includes(track.trackName)),
   );
 });

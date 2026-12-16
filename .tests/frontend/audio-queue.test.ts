@@ -1022,3 +1022,16 @@ test("smart repeat follows repeat one, holds the same track on end and allows ma
     assert.equal(currentId(queueReducer(state, { type: "NEXT" })), "t4");
   }
 });
+
+test("a bridge starts in the chosen order even after a shuffled queue", () => {
+  const shuffled = queueReducer(startQueue(), { type: "SET_SHUFFLE", enabled: true });
+  const mix = queueReducer(shuffled, {
+    type: "PLAY_QUEUE",
+    tracks: queueTracks,
+    startTrackId: null,
+    shuffle: false,
+    source: { type: "song-bridge", id: "one" },
+  });
+  assert.equal(mix.isShuffleEnabled, false);
+  assert.deepEqual(remainingIds(mix), allIds);
+});

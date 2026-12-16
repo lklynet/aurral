@@ -669,7 +669,8 @@ function reducePlayQueue(
   const { startTrackId, source } = action;
   if (!Array.isArray(action.tracks) || action.tracks.length === 0) return state;
   const tracks = action.tracks;
-  const shuffle = action.shuffle === true || state.isShuffleEnabled;
+  const shuffle =
+    action.shuffle === true || (state.isShuffleEnabled && source?.type !== "song-bridge");
   const firstQueueIndex = firstTrackIndex(tracks, startTrackId, action.shuffle);
   const playbackOrder = buildPlaybackOrder(tracks.length, shuffle, firstQueueIndex);
   const [queue, nextEntryId] = withEntryIds(state, tracks);
