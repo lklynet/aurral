@@ -643,7 +643,6 @@ function useSmartOrganize(
   return {
     id: "smart-organize",
     label: "Smart organize",
-    description: "Arrange current and new tracks by sound and tempo.",
     icon: Sparkles,
     checked: playlist.smartOrganize,
     disabled: busy,
