@@ -31,6 +31,7 @@ import { useAuth } from "../../contexts/AuthContext";
 import { useAudioQueue } from "../../contexts/audioQueueContext";
 import type { LibraryQueueSpec } from "../../utils/audioQueue";
 import { useToast } from "../../contexts/ToastContext";
+import { useDeviceDownload } from "../../hooks/useDeviceDownload";
 import { useLibraryShareAction } from "../../hooks/useShareAction";
 import { useStaticPlaylists } from "../../hooks/useStaticPlaylists";
 import { useActiveDownloads } from "../../hooks/useActiveDownloads";
@@ -380,6 +381,7 @@ export function useLibraryActions({
 }) {
   const previewQuery = forcePreview ? "?preview=1" : "";
   const { hasPermission, hasFeature } = useAuth();
+  const { albumDownloadMenuItem, trackDownloadMenuItem } = useDeviceDownload();
   const shareLibrary = useLibraryShareAction();
   const pluginActions = usePluginActions();
   const pluginMenuItems: typeof pluginActions = (target, input) =>
@@ -1348,6 +1350,7 @@ export function useLibraryActions({
         ...buildAlbumFriendCopyItems(album),
         ...extra,
         !friendOnly ? shareMenuItem({ kind: "album", entity: album }, { artist }) : null,
+        !isPreviewLibrary && !friendOnly && album.available ? albumDownloadMenuItem(album.id) : null,
       ],
       [managementItem(manageItems), ...pluginMenuItems("album", { albumId: album.id })],
     );
@@ -1703,6 +1706,20 @@ export function useLibraryActions({
     return item ? [item] : [];
   };
 
+  const localTrackDownloadItem = (
+    track: LibraryPageTrack,
+    album: LibraryAlbum | null | undefined,
+  ) => {
+    if (isPreviewLibrary || !album) return null;
+    const local = track.files.some(
+      (item) =>
+        item.available &&
+        item.source !== "friend" &&
+        (item.albumId == null || item.albumId === album.id),
+    );
+    return local ? trackDownloadMenuItem(album.id, track.id) : null;
+  };
+
   const buildTrackRowMenuItems = ({
     track,
     album,
@@ -1774,6 +1791,7 @@ export function useLibraryActions({
             }
           : null,
         !trackFriend ? shareMenuItem({ kind: "track", entity: track }, { artist, album }) : null,
+        localTrackDownloadItem(track, album),
       ],
       [managementItem(manageItems), ...pluginMenuItems("track", { trackIds: [track.id] })],
     );

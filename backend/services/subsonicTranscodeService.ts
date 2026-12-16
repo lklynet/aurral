@@ -10,7 +10,7 @@ import { sendAudioFile } from "./audioFileStream.ts";
 import { flacCopy } from "./flacCache.ts";
 import { logger } from "./logger.ts";
 
-const OUTPUT_FORMATS = {
+export const OUTPUT_FORMATS = {
   mp3: { codec: "libmp3lame", container: "mp3", contentType: "audio/mpeg", maxBitrate: 320 },
   opus: { codec: "libopus", container: "ogg", contentType: "audio/ogg", maxBitrate: 510 },
   aac: { codec: "aac", container: "adts", contentType: "audio/aac", maxBitrate: 512 },
@@ -50,7 +50,7 @@ const isMissing = (error: unknown) => {
   return code === "ENOENT" || code === "ENOTDIR";
 };
 
-async function shouldStreamRawForBitrate(
+export async function shouldStreamRawForBitrate(
   filePath: string,
   maxBitRate: number,
 ): Promise<"raw" | "missing" | "transcode"> {
@@ -73,7 +73,7 @@ async function isRegularAudioFile(filePath: string): Promise<boolean> {
   }
 }
 
-function buildFfmpegPlan(
+export function buildFfmpegPlan(
   filePath: string,
   format: keyof typeof OUTPUT_FORMATS,
   maxBitRate: number,

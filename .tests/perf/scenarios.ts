@@ -16,7 +16,7 @@ export type Scenario = {
   random?: true;
   writes?: true;
   activeJobs?: number;
-  method?: "POST";
+  method?: "POST" | "HEAD";
   json?: unknown;
   expectedStatus?: number;
   requests: (context: PerfContext) => string[];
@@ -56,6 +56,14 @@ export const scenarios: Scenario[] = [
   {
     name: "smart repeat",
     requests: () => ["/api/library/stream/perf:album:0/perf:track:0?smartRepeat=1"],
+  },
+  {
+    name: "library file downloads",
+    method: "HEAD",
+    requests: () => [
+      "/api/library/file-downloads/album/perf:album:0",
+      "/api/library/file-downloads/track/perf:album:0/perf:track:0",
+    ],
   },
   { name: "library artist list", requests: () => ["/api/library/artists"] },
   {

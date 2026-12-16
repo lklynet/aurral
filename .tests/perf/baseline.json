@@ -4,7 +4,7 @@
       "cold": 3,
       "warm": 3
     },
-    "bytes": 2002,
+    "bytes": 2018,
     "scans": []
   },
   "library home": {
@@ -53,6 +53,14 @@
       "warm": 6
     },
     "bytes": 68,
+    "scans": []
+  },
+  "library file downloads": {
+    "queries": {
+      "cold": 16,
+      "warm": 16
+    },
+    "bytes": 0,
     "scans": []
   },
   "library artist list": {

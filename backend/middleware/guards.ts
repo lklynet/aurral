@@ -121,6 +121,8 @@ const isConnectOpen = (method: string, path: string) =>
     (path.startsWith("/api/image-proxy/") || path.startsWith("/api/deezer/preview/")));
 
 const tokenPaths = [
+  /^\/api\/library\/file-downloads\/track\/[^/]+\/[^/]+$/i,
+  /^\/api\/library\/file-downloads\/album\/[^/]+$/i,
   /^\/api\/library\/stream\/[^/]+\/[^/]+$/i,
   /^\/api\/library\/file-stream\/[^/]+\/[^/]+$/i,
   /^\/api\/lounge\/[^/]+\/stream\/[^/]+$/i,

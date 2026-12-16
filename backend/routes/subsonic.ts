@@ -474,7 +474,7 @@ function handleGetUser({ user, ok }: SubsonicDispatchContext) {
       adminRole: isAdmin,
       commentRole: false,
       coverArtRole: true,
-      downloadRole: true,
+      downloadRole: hasPermission(user, "downloadFiles"),
       folder: [1],
       jukeboxRole: false,
       playlistRole: hasPermission(user, "accessPlaylists"),
@@ -897,6 +897,7 @@ const SUBSONIC_HANDLERS: Partial<Record<string, SubsonicHandler>> = {
     }
   },
   download: async ({ c, params, user, fail }) => {
+    if (!hasPermission(user, "downloadFiles")) return fail(50, "Downloads are disabled");
     const filePath = resolveStreamPath(getParameter(params, "id"), user);
     if (parseFriendMediaPath(filePath)) {
       return fail(50, "Friend library tracks cannot be downloaded via Subsonic");

@@ -6,6 +6,7 @@ export const DEFAULT_PERMISSIONS = {
   changeMonitoring: false,
   editArtistMetadata: false,
   editAlbumMetadata: false,
+  downloadFiles: true,
   shareFiles: false,
   deleteArtist: false,
   deleteAlbum: false,
@@ -28,6 +29,7 @@ export function hasPermission(user: Viewer | null | undefined, key: Permission) 
   if (user.role === "admin") return true;
   const permissions = user.permissions;
   if (!permissions) return false;
+  if (key === "downloadFiles" && permissions.downloadFiles === undefined) return true;
   if (key === "accessFlows" && permissions.accessFlows === undefined) {
     return permissions.accessPlaylists === true;
   }
