@@ -154,7 +154,7 @@ export function pluginInput(plugin: InstalledPlugin) {
     settings: {
       ...Object.fromEntries(
         plugin.manifest.settings.flatMap((setting) =>
-          setting.type === "boolean" ? [[setting.key, false]] : [],
+          setting.type === "boolean" ? [[setting.key, setting.default === true]] : [],
         ),
       ),
       ...plugin.settings,

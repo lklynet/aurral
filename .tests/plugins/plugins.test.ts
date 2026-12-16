@@ -319,6 +319,31 @@ test("saving one setting keeps the others, and an empty value clears it", async 
   assert.equal((await save({ genres: "x".repeat(2001) })).status, 400);
 });
 
+test("a boolean setting arrives at the default its manifest asks for, and a saved choice wins", async () => {
+  await install(
+    "defaults",
+    {
+      settings: [
+        { key: "on", label: "On", type: "boolean", default: true },
+        { key: "off", label: "Off", type: "boolean", default: false },
+        { key: "bare", label: "Bare", type: "boolean" },
+        { key: "num", label: "Num", type: "number", default: 5 },
+      ],
+    },
+    "export default {};",
+  );
+  await turnOn("defaults");
+  const seen = () => {
+    const plugin = activePlugin("defaults");
+    assert.ok(plugin);
+    return pluginInput(plugin).settings;
+  };
+  assert.deepEqual(seen(), { on: true, off: false, bare: false });
+
+  await turnOn("defaults", { settings: { on: false } });
+  assert.deepEqual(seen(), { on: false, off: false, bare: false });
+});
+
 test("a new plugin starts at the priority its manifest asks for, and an admin's choice outlasts an update", async () => {
   const priorityOf = async (id: string) =>
     (await listPlugins()).plugins.find((plugin) => plugin.id === id)?.priority;

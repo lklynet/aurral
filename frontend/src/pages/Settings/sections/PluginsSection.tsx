@@ -137,7 +137,7 @@ function SettingField({
         <PillToggle
           id={id}
           aria-label={setting.label}
-          checked={value === true}
+          checked={(value ?? setting.default) === true}
           onChange={(event) => save(event.target.checked)}
         />
       </SettingsRow>

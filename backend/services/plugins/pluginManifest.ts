@@ -35,6 +35,7 @@ const settingSchema = v.object({
   required: v.optional(v.boolean(), false),
   help: v.optional(text(300)),
   placeholder: v.optional(text(60)),
+  default: v.optional(v.union([v.boolean(), v.number(), v.string()])),
 });
 
 const inputFields = { label: text(40), placeholder: v.optional(text(60)) };
