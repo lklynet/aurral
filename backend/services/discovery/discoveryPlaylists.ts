@@ -21,7 +21,7 @@ import { seededRandom } from "./mixes.ts";
 import { isChartPick } from "./recommendationPipeline.ts";
 import { getUserDiscovery } from "./userDiscovery.ts";
 import type { DiscoveryPlaylistsRow } from "../../db/rows.ts";
-import type { NormalizedArtist } from "../providers/metadataMappers.ts";
+import type { NormalizedArtist, RelatedTrack } from "../providers/metadataMappers.ts";
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const PLAYLIST_SIZE = 30;
@@ -48,6 +48,21 @@ export const catalogTrackSchema = v.object({
 });
 
 export type CatalogTrack = v.InferOutput<typeof catalogTrackSchema>;
+
+export function toCatalogTrack(track: RelatedTrack): CatalogTrack {
+  return {
+    artistName: track.artistName,
+    artistMbid: track.artistId,
+    trackName: track.title,
+    trackMbid: track.recordingId,
+    albumMbid: track.albumId,
+    albumName: track.albumTitle,
+    durationMs: track.durationMs,
+    artworkUrl: buildImageProxyUrl(track.cover),
+    preview_url: deezerPreviewSearchPath(track.artistName, track.title, track.durationMs),
+    deezerAlbumId: null,
+  };
+}
 
 const tracksSchema = listOf(catalogTrackSchema);
 
