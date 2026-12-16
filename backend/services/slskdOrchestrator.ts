@@ -80,7 +80,10 @@ import { deferForInactiveOwner } from "./downloadJobs/playlistOwnerStatus.ts";
 import { createSearchResultCache, searchQueryKey } from "./downloadJobs/searchResultCache.ts";
 import createCache from "./apiClients/simpleCache.ts";
 import type { SoulseekSearchItem } from "./downloadJobs/trackSearchQueries.ts";
-import type { SearchTrackRequest } from "./trackMatching/trackIdentity.ts";
+import {
+  withRomanizedArtistAlias,
+  type SearchTrackRequest,
+} from "./trackMatching/trackIdentity.ts";
 import {
   recordTrackJobMoving,
   recordTrackJobWaiting,
@@ -346,9 +349,10 @@ export function hasSlskdSearchCandidates(
     searchOptions.currentTier || null,
     searchOptions.upgrade === true,
   );
+  const listing = withRomanizedArtistAlias(resolvedTrack);
   return hasSoulseekMatches(
-    resolvedTrack,
-    soulseekEntries(aggregated, resolvedTrack, { ...searchOptions, plausibleOnly: true }),
+    listing,
+    soulseekEntries(aggregated, listing, { ...searchOptions, plausibleOnly: true }),
     (raw) =>
       rankQuality(raw) !== null && !isDeniedSoulseekFile(raw, searchOptions.deniedSourceKeys),
     MIN_SEARCH_CANDIDATES,

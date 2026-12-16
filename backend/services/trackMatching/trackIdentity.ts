@@ -90,6 +90,20 @@ export function buildTrackRequest(context: TrackContext = {}) {
   };
 }
 
+const EAST_ASIAN_SCRIPT =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+export function withRomanizedArtistAlias<T extends SearchTrackRequest>(request: T) {
+  const aliases = request.artistAliases;
+  if (!aliases?.some((name) => EAST_ASIAN_SCRIPT.test(name))) return request;
+  const pair = /^(\p{Script=Latin}+)\s+(\p{Script=Latin}+)$/u.exec(request.artistName || "");
+  if (!pair) return request;
+  const reversed = pair[2] + " " + pair[1];
+  return aliases.includes(reversed)
+    ? request
+    : { ...request, artistAliases: [...aliases, reversed] };
+}
+
 // The request the matcher compares with, the same for an offered candidate
 // and a downloaded file, so a file is held to the lengths and names its
 // listing was. A file imported with the whole `importedRelease` may sit in a

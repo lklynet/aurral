@@ -41,6 +41,7 @@ type PreparedSoulseekRequest = {
   hasAlbumContext: boolean;
   ambiguousTitleAlbum: boolean;
   titleIsAlbum: boolean;
+  upgrade: boolean;
   artistNames: string[];
   normalizedArtistNames: string[];
   normalizedArtistSet: Set<string>;
@@ -72,7 +73,10 @@ function artistNames(request: SearchTrackRequest) {
 
 const artistLabel = (name: string) => getNormalizedText(name) || name.trim();
 
-function prepareSoulseekRequest(request: SearchTrackRequest): PreparedSoulseekRequest {
+function prepareSoulseekRequest(
+  request: SearchTrackRequest,
+  upgrade: boolean,
+): PreparedSoulseekRequest {
   const albumName = stripReleaseTypeSuffix(request.albumName);
   const normalizedAlbumName = getNormalizedText(albumName);
   const titleIsAlbum =
@@ -83,6 +87,7 @@ function prepareSoulseekRequest(request: SearchTrackRequest): PreparedSoulseekRe
   return {
     normalizedAlbumName,
     titleIsAlbum,
+    upgrade,
     hasAlbumContext: Boolean(albumName),
     ambiguousTitleAlbum: titleIsAlbum && hasSingleSuffix(request),
     artistNames: names,
@@ -169,8 +174,21 @@ function scoreFolderTrackCount(actualCount: number, expectedCount: number) {
   return 0;
 }
 
-function matchesAlbumFolder(folder: string | undefined, title: string) {
-  return folder === title || folder?.replace(/^(?:19|20)\d{2} | (?:19|20)\d{2}$/u, "") === title;
+function matchesTitleFolder(segments: string[], prepared: PreparedSoulseekRequest) {
+  const folder = segments.at(-1);
+  const title = prepared.normalizedAlbumName;
+  if (folder !== title && folder?.replace(/^(?:19|20)\d{2} | (?:19|20)\d{2}$/u, "") !== title)
+    return false;
+  if (!prepared.upgrade) return true;
+  const parent = segments.at(-2);
+  if (
+    parent?.endsWith(" the") &&
+    prepared.normalizedArtistNames.includes("the " + parent.slice(0, -4))
+  )
+    return true;
+  return segments
+    .slice(0, -1)
+    .every((name) => /^(?:music|shared|albums|flac|lossless)$/u.test(name));
 }
 
 function buildFolderEvidence(
@@ -179,9 +197,8 @@ function buildFolderEvidence(
   parsedFiles: { baseName: string; parsed: ParsedSoulseekFilename }[],
 ) {
   const directoryText = String(group.directoryPath || "");
-  const normalizedSegments = directoryText
-    ? directoryText.split(/[\\/]+/).map(getNormalizedText)
-    : [];
+  const start = group.parts[0]?.startsWith("@@") ? 1 : 0;
+  const normalizedSegments = group.parts.slice(start, -1).map(getNormalizedText);
   const artistScore = bestArtistScore(prepared.normalizedArtistNames, normalizedSegments);
   const albumScore =
     prepared.normalizedAlbumName &&
@@ -207,8 +224,7 @@ function buildFolderEvidence(
     releaseEvidence:
       tracklist.matchedCount >= 2 ||
       (albumScore > 0 &&
-        (!prepared.titleIsAlbum ||
-          matchesAlbumFolder(normalizedSegments.at(-1), prepared.normalizedAlbumName))),
+        (!prepared.titleIsAlbum || matchesTitleFolder(normalizedSegments, prepared))),
     tracklistMatchedCount: tracklist.matchedCount,
     tracklistRatio: tracklist.ratio,
     user: group.user,
@@ -392,7 +408,7 @@ export function* soulseekEntries<File extends SlskdFile>(
   request: SearchTrackRequest,
   { isUserBlacklisted, plausibleOnly, upgrade }: SoulseekOptions = {},
 ) {
-  const prepared = prepareSoulseekRequest(request);
+  const prepared = prepareSoulseekRequest(request, upgrade === true);
   for (const group of groupSoulseekSearchResults(results)) {
     if (isUserBlacklisted?.(group.user)) continue;
     const listing = prepareSoulseekFolder(group, prepared, plausibleOnly);

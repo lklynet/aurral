@@ -22,7 +22,8 @@ import path from "node:path";
 import { stat } from "node:fs/promises";
 import type { IAudioMetadata } from "music-metadata";
 import { parseFile } from "../musicMetadata.ts";
-import { buildTrackRequest, recordingRequest } from "./trackIdentity.ts";
+import { normalizeAlbumKey } from "./titleText.ts";
+import { buildTrackRequest, recordingRequest, withRomanizedArtistAlias } from "./trackIdentity.ts";
 import {
   claimedTitle,
   getFileBaseName,
@@ -597,7 +598,12 @@ function evaluateDownloadedRecordingIdentity(params: {
   strict: boolean;
   isrcRecordingMbid: string | null;
 }) {
-  const { parsed, actual, trackRequest, source, options, strict, isrcRecordingMbid } = params;
+  const { parsed, actual, source, options, strict, isrcRecordingMbid } = params;
+  const album = source === "soulseek" && normalizeAlbumKey(actual.album);
+  const trackRequest =
+    album && album === normalizeAlbumKey(params.trackRequest.albumName)
+      ? withRomanizedArtistAlias(params.trackRequest)
+      : params.trackRequest;
   const releaseDurationGapMs = computeReleaseDurationWindow(trackRequest, isrcRecordingMbid);
   const requestedArtists = [trackRequest.artistName, ...trackRequest.artistAliases].filter(
     (name): name is string => Boolean(name),
