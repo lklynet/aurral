@@ -997,3 +997,99 @@ test("prepareFastYtdlpTrackHere falls back to video prefetch when songs are revi
   assert.equal(await prepareFastYtdlpTrackHere(track), false);
   resetFastYtdlpPrepareState();
 });
+
+test("prepareFastYtdlpTrackHere respects busy downloads by default and bypasses when requested for an active job", async () => {
+  resetFastYtdlpPrepareState();
+  clearPrefetchedYoutubeSongSearches();
+  clearPrefetchedYoutubeWebVideoSearches();
+  const ytdlp = getDownloadClient("ytdlp");
+  const prefetchedUrls: string[] = [];
+  vi.spyOn(ytdlp, "warmUp").mockImplementation(() => {});
+  vi.spyOn(ytdlp, "prefetchAudio").mockImplementation((url: string) => {
+    prefetchedUrls.push(url);
+    return Promise.resolve(null);
+  });
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    Response.json({
+      contents: {
+        tabbedSearchResultsRenderer: {
+          tabs: [
+            {
+              tabRenderer: {
+                selected: true,
+                content: {
+                  sectionListRenderer: {
+                    contents: [
+                      {
+                        musicShelfRenderer: {
+                          title: { runs: [{ text: "Songs" }] },
+                          contents: [
+                            {
+                              musicResponsiveListItemRenderer: {
+                                playlistItemData: { videoId: "a5uQMwRMHcs" },
+                                flexColumns: [
+                                  {
+                                    musicResponsiveListItemFlexColumnRenderer: {
+                                      text: { runs: [{ text: "Instant Crush" }] },
+                                    },
+                                  },
+                                  {
+                                    musicResponsiveListItemFlexColumnRenderer: {
+                                      text: {
+                                        runs: [
+                                          { text: "Daft Punk" },
+                                          { text: " • " },
+                                          {
+                                            text: "Random Access Memories",
+                                            navigationEndpoint: {
+                                              browseEndpoint: { browseId: "MPREb_ram" },
+                                            },
+                                          },
+                                          { text: " • " },
+                                          { text: "5:37" },
+                                        ],
+                                      },
+                                    },
+                                  },
+                                ],
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    }),
+  );
+
+  const job1 = downloadTracker.addJob(
+    { artistName: "Busy Artist 1", trackName: "Busy Track 1" },
+    "library",
+  );
+  const job2 = downloadTracker.addJob(
+    { artistName: "Busy Artist 2", trackName: "Busy Track 2" },
+    "library",
+  );
+  assert.ok(job1 && job2);
+  downloadTracker.setDownloading(job1);
+  downloadTracker.setDownloading(job2);
+
+  const track = {
+    artistName: "Daft Punk",
+    trackName: "Instant Crush",
+    albumName: "Random Access Memories",
+    durationMs: 337_000,
+  };
+  assert.equal(await prepareFastYtdlpTrackHere(track), false);
+  assert.deepEqual(prefetchedUrls, []);
+
+  assert.equal(await prepareFastYtdlpTrackHere(track, { bypassBusyCheck: true }), true);
+  assert.deepEqual(prefetchedUrls, ["https://music.youtube.com/watch?v=a5uQMwRMHcs"]);
+  resetFastYtdlpPrepareState();
+});

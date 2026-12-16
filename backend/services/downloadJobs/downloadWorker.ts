@@ -45,11 +45,9 @@ import {
 import type { DownloadOwnerCommands } from "./downloadOwnerCommands.ts";
 import {
   getDownloadSourceNotConfiguredMessage,
-  getEnabledDownloadSources,
   isAnyDownloadSourceConfigured,
 } from "../downloadSourceService.ts";
-import { prefetchYoutubeSongSearch } from "../apiClients/youtube.ts";
-import { primaryYtdlpSongQuery } from "../ytdlpSource.ts";
+import { prepareFastYtdlpTrackHere } from "../ytdlpPrepare.ts";
 import {
   isPipelinePayloadActive,
   restoreDownloadJobCancellations,
@@ -699,14 +697,20 @@ export class DownloadWorker {
     ) {
       return;
     }
-    if (getEnabledDownloadSources("track")[0]?.id !== "ytdlp") return;
-    const query = primaryYtdlpSongQuery({
-      artistName: job.artistName,
-      trackName: job.trackName,
-      artistAliases: job.artistAliases,
-    });
-    if (query) void prefetchYoutubeSongSearch(query);
-    getDownloadClient("ytdlp").warmUp();
+    void prepareFastYtdlpTrackHere(
+      {
+        artistName: job.artistName,
+        trackName: job.trackName,
+        albumName: job.albumName,
+        albumMbid: job.albumMbid,
+        artistMbid: job.artistMbid,
+        trackMbid: job.trackMbid,
+        releaseMbid: job.releaseMbid,
+        durationMs: job.durationMs,
+        artistAliases: job.artistAliases,
+      },
+      { bypassBusyCheck: true },
+    ).catch(() => undefined);
   }
 
   async _tryHandleShortcutJob(job: DownloadJob, runGeneration: number): Promise<boolean> {

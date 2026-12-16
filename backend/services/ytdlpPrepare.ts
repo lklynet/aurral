@@ -169,10 +169,23 @@ async function pickWinningFallbackVideoUrl(
   return winner && "url" in winner && typeof winner.url === "string" ? winner.url : null;
 }
 
-function claimPrepareSlot(request: ReturnType<typeof toEvalTrack>) {
+type PrepareFastYtdlpOptions = {
+  bypassBusyCheck?: boolean;
+};
+
+function isPreparePoolBusy() {
+  return (
+    activePrepares >= MAX_CONCURRENT_PREPARES ||
+    Boolean(downloadsBusy.get(MAX_CONCURRENT_PREPARES - 1))
+  );
+}
+
+function claimPrepareSlot(
+  request: ReturnType<typeof toEvalTrack>,
+  { bypassBusyCheck = false }: PrepareFastYtdlpOptions = {},
+) {
   if (!request.artistName || !request.trackName) return null;
-  if (activePrepares >= MAX_CONCURRENT_PREPARES) return null;
-  if (downloadsBusy.get(MAX_CONCURRENT_PREPARES - 1)) return null;
+  if (!bypassBusyCheck && isPreparePoolBusy()) return null;
   const now = Date.now();
   prunePreparedHistory(now);
   const key = prepareKey(request);
@@ -185,10 +198,13 @@ function claimPrepareSlot(request: ReturnType<typeof toEvalTrack>) {
   return query;
 }
 
-export async function prepareFastYtdlpTrackHere(track: FastYtdlpPrepareTrack) {
+export async function prepareFastYtdlpTrackHere(
+  track: FastYtdlpPrepareTrack,
+  options: PrepareFastYtdlpOptions = {},
+) {
   if (!canRunFastPrepare()) return false;
   const request = toEvalTrack(track);
-  const query = claimPrepareSlot(request);
+  const query = claimPrepareSlot(request, options);
   if (!query) return false;
   const ytdlp = getDownloadClient("ytdlp");
   ytdlp.warmUp();

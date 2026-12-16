@@ -480,6 +480,7 @@ function TrackPlaylistKebabPanel({
         <button
           type="button"
           className="artist-menu-item"
+          onPointerDown={download.onPrepareNow}
           onMouseEnter={download.onPrepare}
           onMouseLeave={download.onCancelPrepare}
           onFocus={download.onPrepare}

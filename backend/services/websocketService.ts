@@ -24,6 +24,7 @@ import {
   resolveProxyUser,
 } from "./auth.ts";
 import type { getPlaylistStatusSnapshot } from "./playlists/playlistStatusSnapshot.ts";
+import type { ReadyQueueTrack } from "./queueTracks.ts";
 
 type DiscoveryUpdateFields = {
   isUpdating: boolean;
@@ -38,7 +39,12 @@ type DiscoveryUpdateFields = {
 };
 
 export type WebSocketChannelPayload =
-  | { type: "library_scan_completed"; albumMbids?: string[] | null; artistMbids?: string[] | null }
+  | {
+      type: "library_scan_completed";
+      albumMbids?: string[] | null;
+      artistMbids?: string[] | null;
+      readyTracks?: ReadyQueueTrack[];
+    }
   | { type: "library_downloads_changed" }
   | { type: "friend_libraries_updated" }
   | { type: "release_metadata_refreshed" }
