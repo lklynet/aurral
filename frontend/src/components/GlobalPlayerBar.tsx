@@ -72,6 +72,7 @@ import { useTrackDownload, type TrackDownloadAction } from "../hooks/useTrackDow
 import { TrackDownloadStatus } from "./TrackDownloadStatus";
 import { useAddTrackToLibrary } from "../hooks/useAddTrackToLibrary";
 import { useStartRadio } from "../hooks/useQueueTrackActions";
+import { usePluginActions } from "../hooks/usePluginActions";
 import { normalizeStreamQueueTrack, playbackSubtitle, radioSeedFor } from "../utils/audioQueue";
 import { TrackPlaylistPickerContent } from "./TrackPlaylistMenu";
 import { useTrackSaveActions } from "../hooks/useTrackSaveActions.ts";
@@ -1452,7 +1453,7 @@ function usePlayerSheetState(isActive: boolean, pathname: string) {
   };
 }
 
-function buildPlayerMenuItems({
+export function buildPlayerMenuItems({
   currentTrack,
   meta,
   downloadAction,
@@ -1462,6 +1463,7 @@ function buildPlayerMenuItems({
   onViewInfo,
   loungeActive,
   onLoungeAction,
+  pluginItems,
 }: {
   currentTrack: QueueTrack;
   meta: ReturnType<typeof buildTrackMeta>;
@@ -1472,9 +1474,11 @@ function buildPlayerMenuItems({
   onViewInfo: () => void;
   loungeActive: boolean;
   onLoungeAction: () => void;
+  pluginItems: ReturnType<typeof usePluginActions>;
 }): LibraryMenuItem[] {
   const canStartRadio = !currentTrack.isPreview;
   const canShareTrack = Boolean(currentTrack.title && meta.artistLabel);
+  const trackId = currentTrack.libraryTrackId;
   return groupMenuItems(
     [
       canStartRadio
@@ -1511,6 +1515,7 @@ function buildPlayerMenuItems({
           }
         : null,
     ],
+    trackId ? pluginItems("track", { trackIds: [trackId] }) : [],
   );
 }
 
@@ -1580,6 +1585,7 @@ function GlobalPlayerBar({
   const sharePlain = useShareAction();
   const shareLibrary = useLibraryShareAction();
   const startRadio = useStartRadio();
+  const pluginItems = usePluginActions();
   const { addToast } = useToast();
   const { currentTrack, meta } = activePlayerTrack(audio);
   const favorite = usePlayerFavorite(currentTrack);
@@ -1700,6 +1706,7 @@ function GlobalPlayerBar({
     onViewInfo: () => setTrackInfo({ entry: currentTrack }),
     loungeActive: Boolean(lounge),
     onLoungeAction: handleLoungeMenuAction,
+    pluginItems,
   });
 
   return (
