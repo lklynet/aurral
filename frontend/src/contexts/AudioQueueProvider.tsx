@@ -1900,6 +1900,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
 
   const localActions = useMemo(
     () => ({
+      capturePlayback: engine.capturePlayback,
       getPosition: engine.getPosition,
       getBufferedEnd: engine.getBufferedEnd,
       subscribeSeek: engine.subscribeSeek,

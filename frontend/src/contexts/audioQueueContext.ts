@@ -57,6 +57,7 @@ export type AudioVolumeValue = {
 
 export type AudioQueueActionsValue = Pick<
   AudioQueueValue,
+  | "capturePlayback"
   | "getPosition"
   | "getBufferedEnd"
   | "subscribeSeek"
@@ -109,6 +110,7 @@ export type AudioQueueValue = {
   isLoading: boolean;
   isStarting: boolean;
   duration: number;
+  capturePlayback?: () => MediaStream | null;
   getPosition: () => number;
   getBufferedEnd: () => number;
   subscribeSeek: (listener: () => void) => () => void;

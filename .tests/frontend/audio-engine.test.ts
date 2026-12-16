@@ -127,6 +127,33 @@ test("the active audio element stays mounted when the next track starts", () => 
   assert.equal(secondStarted, 1);
 });
 
+test("visualizer capture reads the current player on demand and tolerates blocked capture", (t) => {
+  stubBrowserWindow(t);
+  const stream = {} as MediaStream;
+  const node = Object.assign(new FakeAudio(), {
+    captureStream: vi.fn(() => stream),
+    crossOrigin: null as string | null,
+  });
+  const engine = createAudioEngine(() => node as unknown as HTMLAudioElement);
+  engine.setLeveling(false);
+  assert.equal(engine.capturePlayback(), null);
+  engine.load({ src: "/api/library/stream/1/2" });
+  node.start();
+  assert.equal(node.crossOrigin, "anonymous");
+  assert.equal(node.captureStream.mock.calls.length, 0);
+  assert.equal(engine.capturePlayback(), stream);
+
+  node.captureStream.mockImplementation(() => {
+    throw new DOMException("Cannot capture", "SecurityError");
+  });
+  engine.load({ src: "https://example.com/preview", isPreview: true });
+  node.start();
+  assert.equal(node.crossOrigin, null);
+  assert.equal(engine.capturePlayback(), null);
+  assert.equal(state(engine), "playing");
+  assert.equal(node.playCalls, 2);
+});
+
 test("preloading the next track adds no audio element", () => {
   const { engine, nodes } = setup();
 
@@ -553,6 +580,7 @@ function repeatFixture() {
   const starts = vi.fn();
   const stops = vi.fn();
   const gain = { value: 1 };
+  const connectSource = vi.fn();
   vi.stubGlobal(
     "AudioContext",
     class {
@@ -560,10 +588,10 @@ function repeatFixture() {
         return clock.currentTime;
       }
       createGain() {
-        return { gain, connect() {}, disconnect() {} };
+        return { context: this, gain, connect() {}, disconnect() {} };
       }
       createBufferSource() {
-        return { start: starts, stop: stops, connect() {} };
+        return { start: starts, stop: stops, connect: connectSource };
       }
     },
   );
@@ -584,7 +612,7 @@ function repeatFixture() {
     buffer: new globalThis.AudioBuffer({ length: 1, sampleRate: 44100 }),
     graph,
   };
-  return { track, clock, starts, stops, gain };
+  return { track, clock, starts, stops, gain, connectSource };
 }
 
 test("smart repeat keeps the playing entry while preparing and hands off without another play event", async (t) => {
@@ -614,6 +642,8 @@ test("smart repeat keeps the playing entry while preparing and hands off without
   const repeat = engine.getSnapshot().smartRepeat;
   assert.ok(repeat);
   assert.equal(repeat.beats, fixture.track.graph.beats);
+  assert.equal(repeat.output.context, fixture.track.context);
+  assert.deepEqual(fixture.connectSource.mock.calls, [[repeat.output], [repeat.output]]);
   assert.deepEqual(repeat.getJumps(), {
     count: 0,
     next: { exit: 61, enter: 30, time: 1 },
@@ -644,6 +674,7 @@ test("smart repeat keeps the playing entry while preparing and hands off without
   engine.setMuted(false);
   assert.equal(fixture.gain.value, 0.6);
   engine.seek(50);
+  assert.equal(fixture.connectSource.mock.lastCall?.[0], repeat.output);
   assert.equal(engine.getPosition(), 50);
   assert.equal(repeat.getJumps().count, 1);
   assert.equal(repeat.getJumps().last, undefined);
