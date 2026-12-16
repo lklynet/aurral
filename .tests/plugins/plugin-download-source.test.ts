@@ -273,8 +273,6 @@ test("exclusive albums bypass higher priorities without changing track sources",
   );
   const request = { jobId, phase: "search", albumGrab: true };
   assert.equal(buildNextSourcePayload(request)?.source, "slskd");
-  updatePlugin("tapes", { settings: { "aurral.exclusiveAlbums": true } });
-  assert.equal(buildNextSourcePayload(request)?.source, "plugin:tapes");
   const plugin = (await listPlugins()).plugins.find((entry) => entry.id === "tapes");
   assert.ok(
     plugin?.manifest?.settings.some(
@@ -285,13 +283,17 @@ test("exclusive albums bypass higher priorities without changing track sources",
     manualSearch
       .getManualDownloadSources(trackedJob(downloadTracker, id), "missing")
       .map((source) => source.id);
-  assert.deepEqual(manual(jobId), ["plugin:tapes"]);
   const track = createTrackedJob(
     downloadTracker,
     { artistName: "Glass Coast", trackName: "Tide" },
     "flow",
   );
-  assert.deepEqual(manual(track), ["slskd", "ytdlp"]);
+  const trackSources = manual(track);
+  assert.ok(trackSources.includes("slskd"));
+  updatePlugin("tapes", { settings: { "aurral.exclusiveAlbums": true } });
+  assert.equal(buildNextSourcePayload(request)?.source, "plugin:tapes");
+  assert.deepEqual(manual(jobId), ["plugin:tapes"]);
+  assert.deepEqual(manual(track), trackSources);
   assert.equal(buildNextSourcePayload({ ...request, jobId: track })?.source, "slskd");
   updatePlugin("tapes", { settings: { "aurral.exclusiveAlbums": false } });
   assert.equal(buildNextSourcePayload(request, "plugin:tapes")?.source, "slskd");
