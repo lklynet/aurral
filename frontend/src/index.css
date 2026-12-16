@@ -2508,7 +2508,41 @@ textarea:disabled {
   font-weight: 400;
 }
 
-.sidebar-playlist > .flow-page__artwork.sidebar-playlist__art {
+.sidebar-playlist__link {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: inherit;
+}
+
+.sidebar-playlist__play {
+  position: absolute;
+  z-index: calc(var(--aurral-z-raised) + 1);
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--aurral-overlay-base) 55%, transparent);
+  color: var(--aurral-overlay-foreground);
+  cursor: pointer;
+  opacity: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sidebar-playlist__play:hover {
+    opacity: 1;
+  }
+}
+
+.sidebar-playlist__play:is(:focus-visible, [aria-busy="true"]) {
+  opacity: 1;
+}
+
+.sidebar-playlist__play svg {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.sidebar-playlist__play,
+.sidebar-playlist .flow-page__artwork.sidebar-playlist__art {
   width: 2rem;
   height: 2rem;
   border-radius: var(--aurral-radius-xs);
@@ -12497,7 +12531,8 @@ button.section-show-all {
   min-height: 2.5rem;
 }
 
-.sidebar-link:focus-visible .sidebar-tooltip {
+.sidebar-link:focus-visible .sidebar-tooltip,
+.sidebar-playlist__link:focus-visible .sidebar-tooltip {
   opacity: 1;
   visibility: visible;
 }
