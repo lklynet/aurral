@@ -806,5 +806,19 @@
     },
     "bytes": 69,
     "scans": []
+  },
+  "track download prepare": {
+    "queries": {
+      "cold": 5,
+      "warm": 4
+    },
+    "bytes": 11,
+    "scans": [],
+    "calls": {
+      "www.youtube.com": {
+        "cold": 1,
+        "warm": 0
+      }
+    }
   }
 }

@@ -19,11 +19,14 @@
 
 import { spawn } from "node:child_process";
 import { stat } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import { logger } from "../logger.ts";
 
 const DECODE_TIMEOUT_MS = 120_000;
 const CACHE_LIMIT = 512;
 const MAX_REASON_LENGTH = 200;
+const SPLIT_MIN_DURATION_MS = 90_000;
+const SPLIT_OVERLAP_SEC = 2;
 
 export type AudioIntegrity =
   | { status: "clean" }
@@ -59,9 +62,21 @@ export type DecodeRun = {
   timedOut: boolean;
 };
 
-function maxDecodedUs(stdout: string) {
-  let max = 0;
-  for (const line of stdout.split(/\r?\n/)) {
+export type AudioIntegrityOptions = {
+  durationMs?: number | null;
+  allowSplit?: boolean;
+};
+
+type DecodeSlice = {
+  startSec?: number;
+  durationSec?: number;
+};
+
+let activeDecodes = 0;
+
+function readProgressTimeUs(text: string, currentMax: number) {
+  let max = currentMax;
+  for (const line of text.split(/\r?\n/)) {
     if (!line.startsWith("out_time_us=")) continue;
     const value = Number(line.slice("out_time_us=".length));
     if (Number.isFinite(value) && value > max) max = value;
@@ -69,30 +84,30 @@ function maxDecodedUs(stdout: string) {
   return max;
 }
 
-function decodeWithFfmpeg(filePath: string) {
+function decodeWithFfmpeg(filePath: string, slice?: DecodeSlice) {
   return new Promise<DecodeRun>((resolve) => {
-    const child = spawn(
-      "ffmpeg",
-      [
-        "-nostdin",
-        "-v",
-        "error",
-        "-nostats",
-        "-progress",
-        "pipe:1",
-        "-err_detect",
-        "crccheck",
-        "-i",
-        filePath,
-        "-map",
-        "0:a:0?",
-        "-f",
-        "null",
-        "-",
-      ],
-      { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
-    );
-    let stdout = "";
+    const args = [
+      "-nostdin",
+      "-v",
+      "error",
+      "-nostats",
+      "-progress",
+      "pipe:1",
+      "-err_detect",
+      "crccheck",
+      ...(slice?.startSec != null ? ["-ss", String(slice.startSec)] : []),
+      "-i",
+      filePath,
+      ...(slice?.durationSec != null ? ["-t", String(slice.durationSec)] : []),
+      "-map",
+      "0:a:0?",
+      "-f",
+      "null",
+      "-",
+    ];
+    const child = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    let stdoutBuffer = "";
+    let decodedUs = 0;
     let stderr = "";
     let timer: ReturnType<typeof setTimeout> | undefined;
     let settled = false;
@@ -103,7 +118,11 @@ function decodeWithFfmpeg(filePath: string) {
       resolve(run);
     };
     child.stdout.on("data", (chunk: Buffer) => {
-      if (stdout.length < 4000) stdout += String(chunk);
+      stdoutBuffer += String(chunk);
+      const lastNewline = stdoutBuffer.lastIndexOf("\n");
+      if (lastNewline < 0) return;
+      decodedUs = readProgressTimeUs(stdoutBuffer.slice(0, lastNewline), decodedUs);
+      stdoutBuffer = stdoutBuffer.slice(lastNewline + 1);
     });
     child.stderr.on("data", (chunk: Buffer) => {
       if (stderr.length < 4000) stderr += String(chunk);
@@ -113,7 +132,7 @@ function decodeWithFfmpeg(filePath: string) {
       finish({
         code: null,
         stderr,
-        decodedUs: maxDecodedUs(stdout),
+        decodedUs: readProgressTimeUs(stdoutBuffer, decodedUs),
         unavailable: false,
         timedOut: true,
       });
@@ -125,12 +144,24 @@ function decodeWithFfmpeg(filePath: string) {
       finish({
         code,
         stderr,
-        decodedUs: maxDecodedUs(stdout),
+        decodedUs: readProgressTimeUs(stdoutBuffer, decodedUs),
         unavailable: false,
         timedOut: false,
       }),
     );
   });
+}
+
+export function isCleanSplitDecode(first: DecodeRun, second: DecodeRun, durationMs: number) {
+  if (first.unavailable || second.unavailable || first.timedOut || second.timedOut) return false;
+  if (first.code !== 0 || second.code !== 0) return false;
+  if (first.stderr.trim() || second.stderr.trim()) return false;
+  const durationSec = durationMs / 1000;
+  const midSec = durationSec / 2;
+  return (
+    first.decodedUs >= (midSec + 1) * 1_000_000 &&
+    second.decodedUs >= (durationSec - midSec) * 1_000_000
+  );
 }
 
 export function classifyDecodeRun(run: DecodeRun): AudioIntegrity {
@@ -159,13 +190,57 @@ async function fileCacheKey(filePath: string) {
   return `${filePath}\u0000${info.size}\u0000${info.mtimeMs}`;
 }
 
-export async function checkAudioIntegrity(filePath: string): Promise<AudioIntegrity> {
+function canSplitDecode(durationMs: number | null | undefined, allowSplit: boolean) {
+  return (
+    allowSplit &&
+    typeof durationMs === "number" &&
+    Number.isFinite(durationMs) &&
+    durationMs >= SPLIT_MIN_DURATION_MS &&
+    activeDecodes === 1 &&
+    availableParallelism() > 1
+  );
+}
+
+async function trySplitDecode(
+  filePath: string,
+  durationMs: number,
+): Promise<AudioIntegrity | null> {
+  const midSec = durationMs / 2000;
+  const [first, second] = await Promise.all([
+    decodeWithFfmpeg(filePath, { durationSec: midSec + SPLIT_OVERLAP_SEC }),
+    decodeWithFfmpeg(filePath, { startSec: Math.max(0, midSec - SPLIT_OVERLAP_SEC) }),
+  ]);
+  const aborted = [first, second].find((run) => run.unavailable || run.timedOut);
+  if (aborted) return classifyDecodeRun(aborted);
+  return isCleanSplitDecode(first, second, durationMs) ? { status: "clean" } : null;
+}
+
+async function decodeFile(
+  filePath: string,
+  { durationMs, allowSplit = true }: AudioIntegrityOptions,
+): Promise<AudioIntegrity> {
+  activeDecodes += 1;
+  try {
+    if (canSplitDecode(durationMs, allowSplit) && durationMs != null) {
+      const splitResult = await trySplitDecode(filePath, durationMs);
+      if (splitResult) return splitResult;
+    }
+    return classifyDecodeRun(await decodeWithFfmpeg(filePath));
+  } finally {
+    activeDecodes -= 1;
+  }
+}
+
+export async function checkAudioIntegrity(
+  filePath: string,
+  options: AudioIntegrityOptions = {},
+): Promise<AudioIntegrity> {
   const key = await fileCacheKey(filePath);
   if (!key) return { status: "unchecked", reason: "file is not on disk" };
   const cached = checked.get(key);
   if (cached) return cached;
 
-  const result = classifyDecodeRun(await decodeWithFfmpeg(filePath));
+  const result = await decodeFile(filePath, options);
   if (result.status === "unchecked") {
     logger.debug("matcher", "audio integrity check skipped", { filePath, reason: result.reason });
   }

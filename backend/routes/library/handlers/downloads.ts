@@ -13,6 +13,7 @@ import {
   libraryDownloadIssues,
   requestLibraryTrack,
 } from "../../../services/libraryTrackRequests.ts";
+import { requestFastYtdlpPrepare } from "../../../services/ytdlpPrepare.ts";
 import { resolveAurralOwnedTrackJob } from "../../../services/libraryTrackResearchService.ts";
 import { playlistOperationQueue } from "../../../services/playlists/playlistOperationQueue.ts";
 import { downloadTracker } from "../../../services/downloadJobs/downloadTracker.ts";
@@ -242,6 +243,28 @@ export default new Hono<AppEnv>()
           500,
         );
       }
+    },
+  )
+  .post(
+    "/downloads/track/prepare",
+    requireAuth,
+    requirePermission("addAlbum"),
+    validate("json", trackInput),
+    (c) => {
+      const track = parseTrackDownloadInput(c.req.valid("json"));
+      if (track.artistName && track.trackName) {
+        requestFastYtdlpPrepare({
+          artistName: track.artistName,
+          trackName: track.trackName,
+          albumName: track.albumName,
+          albumMbid: track.albumMbid,
+          artistMbid: track.artistMbid,
+          trackMbid: track.trackMbid,
+          releaseMbid: track.releaseMbid,
+          durationMs: track.durationMs,
+        });
+      }
+      return c.json({ ok: true }, 202);
     },
   )
   .get("/downloads/status", noCache, validate("query", statusQuery), async (c) => {

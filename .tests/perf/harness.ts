@@ -1,8 +1,9 @@
 import { blockedHosts } from "../offline-guard.ts";
 import { performance } from "node:perf_hooks";
 import type { Server } from "node:http";
-import { mkdir, stat, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, stat, writeFile, readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { delimiter, dirname, join } from "node:path";
 import type Database from "better-sqlite3";
 import {
   applyIsolatedBackendEnv,
@@ -206,11 +207,19 @@ const FAKE_ANSWERS = new Map<string, unknown>([
   ["/v1/profiles/mia_k", { handle: "mia_k", playlists: [] }],
 ]);
 
-function fakeListenbrainz() {
+async function fakeExternalApis() {
+  const music = await readFile(
+    new URL("../download/youtube-music-search.fixtures.json", import.meta.url),
+    "utf8",
+  );
   const calls = new Map<string, number>();
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input);
+    if (url.hostname === "www.youtube.com" && url.pathname === "/youtubei/v1/search") {
+      calls.set(url.host, (calls.get(url.host) ?? 0) + 1);
+      return new Response(music, { headers: { "content-type": "application/json" } });
+    }
     if (!url.hostname.endsWith("listenbrainz.org") && url.hostname !== "aurral.org") {
       return realFetch(input, init);
     }
@@ -230,10 +239,10 @@ function fakeListenbrainz() {
   };
 }
 
-function takeCalls(metadata: { take(): number }, listenbrainz: { take(): Record<string, number> }) {
+function takeCalls(metadata: { take(): number }, outside: { take(): Record<string, number> }) {
   const calls: Record<string, number> = {
     ...Object.fromEntries(blockedHosts),
-    ...listenbrainz.take(),
+    ...outside.take(),
   };
   blockedHosts.clear();
   const metadataCalls = metadata.take();
@@ -243,6 +252,9 @@ function takeCalls(metadata: { take(): number }, listenbrainz: { take(): Record<
 
 export async function startPerfApp({ artists }: { artists: number }) {
   const restoreClock = pinPerfClock();
+  const previousPath = process.env.PATH;
+  const standins = fileURLToPath(new URL("../../eden/standins/bin", import.meta.url));
+  process.env.PATH = `${standins}${delimiter}${previousPath ?? ""}`;
   try {
     const paths = await createIsolatedStateDir("perf");
     applyIsolatedBackendEnv(paths);
@@ -260,7 +272,7 @@ export async function startPerfApp({ artists }: { artists: number }) {
 
     const seedStarted = performance.now();
     const metadata = await startFakeMetadata();
-    const listenbrainz = fakeListenbrainz();
+    const outside = await fakeExternalApis();
     dbOps.updateSettings({
       onboardingComplete: true,
       integrations: {
@@ -409,7 +421,7 @@ export async function startPerfApp({ artists }: { artists: number }) {
 
     async function measure(scenario: Scenario): Promise<ScenarioResult> {
       statements.take();
-      takeCalls(metadata, listenbrainz);
+      takeCalls(metadata, outside);
       const started = performance.now();
       const sizes = await Promise.all(
         scenario.requests(context).map((path) => request(path, scenario)),
@@ -420,7 +432,7 @@ export async function startPerfApp({ artists }: { artists: number }) {
         queries: count,
         bytes: sizes.reduce((total, size) => total + size, 0),
         scans: scannedTables(db, executed),
-        calls: takeCalls(metadata, listenbrainz),
+        calls: takeCalls(metadata, outside),
         ms,
       };
     }
@@ -432,14 +444,16 @@ export async function startPerfApp({ artists }: { artists: number }) {
         try {
           await new Promise<void>((resolve) => server.close(() => resolve()));
           await metadata.close();
-          listenbrainz.restore();
+          outside.restore();
           await cleanupIsolatedState(paths);
         } finally {
+          process.env.PATH = previousPath;
           restoreClock();
         }
       },
     };
   } catch (error) {
+    process.env.PATH = previousPath;
     restoreClock();
     throw error;
   }

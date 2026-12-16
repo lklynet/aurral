@@ -429,6 +429,18 @@ function wouldLockOutAdminByDisablingAccounts(
   );
 }
 
+function maybeWarmUpYtdlp(
+  input: v.InferOutput<typeof appSettingsPatch>,
+  updatedSettings: AppSettings,
+) {
+  if (input.integrations?.ytdlp === undefined || !updatedSettings.integrations.ytdlp?.enabled) {
+    return;
+  }
+  void import("./ytdlpPrepare.ts")
+    .then(({ requestFastYtdlpWarmUp }) => requestFastYtdlpWarmUp({ force: true }))
+    .catch(() => undefined);
+}
+
 async function applySavedSettingsSideEffects({
   currentSettings,
   updatedSettings,
@@ -452,6 +464,7 @@ async function applySavedSettingsSideEffects({
     if (!accountsAfter) await synced;
   }
   downloadClientRegistry.updateConfig(updatedSettings.integrations);
+  maybeWarmUpYtdlp(input, updatedSettings);
   const folderChanged = path.resolve(resolveDownloadRoot()) !== libraryFolder;
   if (folderChanged) scheduleLibraryScan();
   if (input.integrations?.slskd !== undefined || folderChanged) {

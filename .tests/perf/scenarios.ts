@@ -433,4 +433,16 @@ export const scenarios: Scenario[] = [
     },
     requests: () => ["/api/playlists/smart-playlists"],
   },
+  {
+    name: "track download prepare",
+    method: "POST",
+    expectedStatus: 202,
+    json: {
+      artistName: "The Used",
+      trackName: "I Caught Fire",
+      albumName: "In Love and Death",
+      durationMs: 205000,
+    },
+    requests: () => ["/api/library/downloads/track/prepare"],
+  },
 ];

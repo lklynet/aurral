@@ -792,6 +792,11 @@ function resolveTargetAlbumArtist(
   return "";
 }
 
+export type AudioCoverPicture = {
+  data: Uint8Array;
+  format: string;
+};
+
 export async function writeAudioTags(
   filePath: string,
   values: Record<string, TagFieldValue> = {},
@@ -799,7 +804,13 @@ export async function writeAudioTags(
     fillOnly = false,
     identity = null,
     clear = [],
-  }: { fillOnly?: boolean; identity?: object | null; clear?: AudioTagField[] } = {},
+    cover = null,
+  }: {
+    fillOnly?: boolean;
+    identity?: object | null;
+    clear?: AudioTagField[];
+    cover?: AudioCoverPicture | null;
+  } = {},
 ) {
   const metadata = await readMetadata(filePath);
   const current = readFields(metadata);
@@ -818,6 +829,9 @@ export async function writeAudioTags(
     changes.albumArtist === null,
   );
   if (identity) applyIdentityTagPatch(metadata, identity, patch);
+  if (cover) {
+    patch.picture = [{ data: cover.data, format: cover.format, type: "Cover (front)" }];
+  }
   if (Object.keys(patch).length) await updateTags(filePath, metadata, patch);
   return changed;
 }

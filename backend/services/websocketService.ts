@@ -213,6 +213,9 @@ class WebSocketService extends EventEmitter {
     this.clientsById.set(clientId, client);
     this.syncHeartbeatTimer();
     logger.info("system", "Client connected", { clientId, totalClients: this.clients.size });
+    void import("./ytdlpPrepare.ts")
+      .then(({ requestFastYtdlpWarmUp }) => requestFastYtdlpWarmUp())
+      .catch(() => undefined);
 
     ws.on("message", (message) => {
       this.handleMessage(client, message);
