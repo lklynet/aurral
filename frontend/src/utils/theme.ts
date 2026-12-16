@@ -371,7 +371,7 @@ function extractLegacySeed(colors: Record<string, unknown>) {
   return { mode, seed };
 }
 
-export function convertLegacyTheme(value: unknown): StoredTheme {
+function convertLegacyTheme(value: unknown): StoredTheme {
   if (!isRecord(value) || !isRecord(value.colors))
     throw new Error("This theme file is unreadable.");
   const variants = isRecord(value.variants) ? Object.values(value.variants) : [];
@@ -481,12 +481,12 @@ export function subscribeToTheme(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
-export function getAllThemes(document = getThemeDocument()): Theme[] {
-  return [...BUILT_IN_THEMES, ...document.themes];
-}
-
 export function findTheme(themeId: string, document = getThemeDocument()) {
-  return getAllThemes(document).find((theme) => theme.id === themeId) || null;
+  return (
+    BUILT_IN_THEMES.find((theme) => theme.id === themeId) ??
+    document.themes.find((theme) => theme.id === themeId) ??
+    null
+  );
 }
 
 export function isCustomTheme(theme: Theme | null) {
