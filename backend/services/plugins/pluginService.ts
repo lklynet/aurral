@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import * as v from "valibot";
+import { normalizeTextList } from "../../../lib/flows.ts";
 import { isPublicUrl } from "../../../lib/publicUrl.ts";
 import type { RequestUser } from "../../middleware/requestUser.ts";
 import { logger } from "../logger.ts";
@@ -163,6 +164,11 @@ const SETTING_VALUE = {
   password: v.pipe(v.string(), v.maxLength(MAX_TEXT_SETTING)),
   number: v.pipe(v.number(), v.finite()),
   boolean: v.boolean(),
+  tags: v.pipe(
+    v.string(),
+    v.transform((value) => normalizeTextList(value.split(",")).join(", ")),
+    v.maxLength(MAX_TEXT_SETTING),
+  ),
 };
 
 function readSettingsInput(manifest: PluginManifest, input: Record<string, unknown>) {

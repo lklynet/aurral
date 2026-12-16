@@ -31,7 +31,7 @@ const unique = <Item>(field: keyof Item & string) =>
 const settingSchema = v.object({
   key,
   label: text(60),
-  type: v.picklist(["text", "password", "number", "boolean"]),
+  type: v.picklist(["text", "password", "number", "boolean", "tags"]),
   required: v.optional(v.boolean(), false),
   help: v.optional(text(300)),
   placeholder: v.optional(text(60)),

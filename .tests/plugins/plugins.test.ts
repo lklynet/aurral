@@ -297,6 +297,7 @@ test("saving one setting keeps the others, and an empty value clears it", async 
       settings: [
         { key: "url", label: "URL", type: "text" },
         { key: "token", label: "Token", type: "password" },
+        { key: "genres", label: "Genres", type: "tags" },
       ],
     },
     "export default {};",
@@ -311,6 +312,11 @@ test("saving one setting keeps the others, and an empty value clears it", async 
   assert.deepEqual(await stored(), { url: "https://box.test", token: "secret" });
   await save({ url: "" });
   assert.deepEqual(await stored(), { token: "secret" });
+  await save({ genres: " Rock,, jazz ,rock, " });
+  assert.deepEqual(await stored(), { token: "secret", genres: "Rock, jazz" });
+  assert.equal((await save({ genres: "rock, ".repeat(500) })).status, 200);
+  assert.deepEqual(await stored(), { token: "secret", genres: "rock" });
+  assert.equal((await save({ genres: "x".repeat(2001) })).status, 400);
 });
 
 test("a new plugin starts at the priority its manifest asks for, and an admin's choice outlasts an update", async () => {

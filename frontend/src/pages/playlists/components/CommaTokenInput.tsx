@@ -1,3 +1,4 @@
+import "./CommaTokenInput.css";
 import { useEffect, useRef, useCallback, useMemo, useState } from "react";
 import { parseResponse } from "hono/client";
 import { discoveryClient } from "../../../utils/api/clients/discovery.ts";
@@ -132,6 +133,15 @@ export async function fetchFlowTagSuggestions(query: string, existingEntries: st
   );
 }
 
+export async function fetchGenreSuggestions(query: string, existingEntries: string[] = []) {
+  const data = await parseResponse(
+    discoveryClient.tags.$get({
+      query: { q: query, limit: String(FLOW_FOCUS_SUGGESTION_LIMIT), genres: "1" },
+    }),
+  );
+  return dedupeFocusSuggestions(data.tags, existingEntries);
+}
+
 export async function fetchFlowArtistSuggestions(query: string, existingEntries: string[] = []) {
   const data = await searchUnified(query, { limit: FLOW_FOCUS_SUGGESTION_LIMIT });
   const artists = [data.top, ...data.artists].filter(
@@ -230,12 +240,14 @@ export function CommaTokenInput({
   value,
   placeholder,
   onChange,
+  onCommit,
   fetchSuggestions,
   suggestionLabel = "suggestions",
 }: {
   value?: string | null;
   placeholder?: string;
   onChange: (value: string) => void;
+  onCommit?: (tags: string[]) => void;
   fetchSuggestions?: (query: string, existingEntries: string[]) => Promise<FocusSuggestion[]>;
   suggestionLabel?: string;
 }) {
@@ -259,7 +271,14 @@ export function CommaTokenInput({
       commitAll: true,
     }).committed;
     onChange(buildCommaTokenInputValue(nextCommitted, ""));
+    return nextCommitted;
   }, [onChange, rawValue]);
+
+  const startEditing = () => {
+    if (isFocused) return;
+    setIsFocused(true);
+    commitNormalizedValue();
+  };
 
   const closeSuggestions = useCallback(() => {
     setSuggestions([]);
@@ -327,7 +346,7 @@ export function CommaTokenInput({
   return (
     <div
       className={`flow-page__token-input${isFocused ? " is-focused" : ""}`}
-      onClick={() => setIsFocused(true)}
+      onClick={startEditing}
     >
       {isFocused ? (
         <input
@@ -354,6 +373,7 @@ export function CommaTokenInput({
             }
             if (event.key === "Escape") {
               event.preventDefault();
+              if (suggestions.length > 0 || loadingSuggestions) event.stopPropagation();
               closeSuggestions();
               return;
             }
@@ -370,7 +390,7 @@ export function CommaTokenInput({
           onBlur={() => {
             setIsFocused(false);
             closeSuggestions();
-            commitNormalizedValue();
+            onCommit?.(commitNormalizedValue());
           }}
         />
       ) : (
