@@ -23,6 +23,7 @@ export type Scenario = {
 };
 
 export const DISCOVER_ARTIST = "90000000-0000-4000-8000-000000000001";
+export const PERF_LABEL = "90000000-0000-4000-8000-000000000020";
 const DISCOVER_ALBUM = "90000000-0000-4000-8000-000000000002";
 const SIMILAR_ARTIST = "90000000-0000-4000-8000-000000000003";
 
@@ -373,6 +374,22 @@ export const scenarios: Scenario[] = [
   {
     name: "explore",
     requests: () => ["/api/discover/playlists/explore"],
+  },
+  {
+    name: "explore moods",
+    requests: () => ["/api/discover/playlists/explore?category=moods"],
+  },
+  {
+    name: "explore scenes",
+    requests: () => ["/api/discover/playlists/explore?category=scenes"],
+  },
+  {
+    name: "explore labels",
+    requests: () => ["/api/discover/playlists/explore?category=labels"],
+  },
+  {
+    name: "label playlist",
+    requests: () => [`/api/discover/playlists/discovery/label-${PERF_LABEL}`],
   },
   {
     name: "genre channel",

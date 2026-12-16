@@ -164,6 +164,15 @@ export interface DownloadProviderWorkRow {
   created_at: number;
 }
 
+export interface EditorialImpressionsRow {
+  user_id: number;
+  playlist_id: string;
+  last_shown_at: number;
+  shown_count: number;
+  last_opened_at: number;
+  last_played_at: number;
+}
+
 export interface ExcludedScrobblesRow {
   event_id: number;
   provider: string;
