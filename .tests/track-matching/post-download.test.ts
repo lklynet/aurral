@@ -975,7 +975,7 @@ function generateTaggedAudio(
       "-metadata",
       `artist=${artist}`,
       "-b:a",
-      "128k",
+      "192k",
       filePath,
     ],
     { stdio: "ignore" },
