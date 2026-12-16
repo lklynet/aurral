@@ -55,6 +55,14 @@
     "bytes": 68,
     "scans": []
   },
+  "gapless info": {
+    "queries": {
+      "cold": 5,
+      "warm": 5
+    },
+    "bytes": 16,
+    "scans": []
+  },
   "library artist list": {
     "queries": {
       "cold": 4,

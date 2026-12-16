@@ -804,6 +804,16 @@ test("transcodes requested formats and bitrate limits while preserving raw strea
     ]) {
       const analysis = await apiFetch(`${streamPath}?smartRepeat=1`);
       assert.deepEqual(await analysis.json(), { plan: null });
+      const gapless = await apiFetch(`${streamPath}?gapless=1`);
+      assert.deepEqual(await gapless.json(), {
+        gapless: { codec: "fLaC", sampleRate: 44100, delay: 0, samples: 4 * 44100 },
+      });
+      const offset = await apiFetch(`${streamPath}?gapless=1&timeOffset=2`);
+      assert.deepEqual(await offset.json(), { gapless: null });
+      const fragmented = await apiFetch(`${streamPath}?format=fmp4`);
+      assert.equal(fragmented.headers.get("content-type"), "audio/mp4");
+      const fmp4 = Buffer.from(await fragmented.arrayBuffer());
+      assert.ok(fmp4.includes("moof") && fmp4.includes("mfra"));
       const original = await apiFetch(streamPath);
       assert.equal(original.headers.get("content-type"), originalType);
       assert.deepEqual(Buffer.from(await original.arrayBuffer()), flac);
@@ -859,6 +869,8 @@ test("transcodes requested formats and bitrate limits while preserving raw strea
     const repeat = await apiFetch(`${libraryStream}?smartRepeat=1`);
     assert.equal(repeat.status, 200);
     assert.deepEqual(await repeat.json(), { plan: null });
+    const unreadable = await apiFetch(`${libraryStream}?gapless=1`);
+    assert.deepEqual(await unreadable.json(), { gapless: null });
     const failed = await request("stream", { id: song.id, format: "mp3" });
     assert.equal(failed.response.status, 500);
     assert.equal(failed.body, "Audio transcoding unavailable");

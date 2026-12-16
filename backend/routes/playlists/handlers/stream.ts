@@ -41,6 +41,7 @@ export default new Hono<AppEnv>()
         return c.json({ error: "Track not found" }, 404);
       }
       if (job.status === "saved") {
+        if (c.req.valid("query").gapless) return c.json({ gapless: null });
         if (c.req.valid("query").smartRepeat) return c.json({ plan: null });
         const link = await deezerPreviewLinkFor(job).catch(() => null);
         return link ? c.redirect(link, 302) : c.json({ error: "No preview for this track" }, 404);

@@ -134,6 +134,62 @@ test("format=mp4 sends a file that is not FLAC as is", async () => {
   }
 });
 
+test("format=fmp4 copies FLAC, MP3 and AAC audio unchanged into fragmented MP4 with byte ranges", async () => {
+  const flac = await writeFlacFixture(path.join(dir, "fragment.flac"), {}, { seconds: 2 });
+  const encode = async (name: string, ...args: string[]) => {
+    const filePath = path.join(dir, name);
+    await promisify(execFile)("ffmpeg", [
+      ...["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", flac, ...args, filePath],
+    ]);
+    return filePath;
+  };
+  const sources = [
+    flac,
+    await encode("fragment.mp3", "-c:a", "libmp3lame"),
+    await encode("fragment.m4a", "-c:a", "aac", "-f", "ipod"),
+  ];
+  for (const filePath of sources) {
+    const server = await createMockHttpServer((req, res) =>
+      streamSubsonicAudio(req, res, filePath, { format: "fmp4", maxBitRate: 0 }),
+    );
+    try {
+      const whole = await fetch(server.url);
+      assert.equal(whole.headers.get("content-type"), "audio/mp4");
+      const bytes = Buffer.from(await whole.arrayBuffer());
+      assert.equal(whole.headers.get("content-length"), String(bytes.length));
+      assert.ok(bytes.indexOf("moov") < bytes.indexOf("moof"), path.basename(filePath));
+      assert.ok(bytes.lastIndexOf("mfra") > bytes.lastIndexOf("mdat"), path.basename(filePath));
+
+      const range = await fetch(server.url, { headers: { Range: "bytes=100-199" } });
+      assert.equal(range.status, 206);
+      assert.ok(Buffer.from(await range.arrayBuffer()).equals(bytes.subarray(100, 200)));
+
+      const copy = path.join(dir, `copy-${path.basename(filePath)}.mp4`);
+      await fs.writeFile(copy, bytes);
+      assert.equal((await audioHashes(copy)).frames, (await audioHashes(filePath)).frames);
+    } finally {
+      await server.close();
+    }
+  }
+});
+
+test("format=fmp4 sends a file it can't fragment as is", async () => {
+  const filePath = path.join(dir, "fragment.opus");
+  await promisify(execFile)("ffmpeg", [
+    ...["-hide_banner", "-loglevel", "error", "-nostdin", "-y"],
+    ...["-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:a", "libopus", filePath],
+  ]);
+  const server = await createMockHttpServer((req, res) =>
+    streamSubsonicAudio(req, res, filePath, { format: "fmp4", maxBitRate: 0 }),
+  );
+  try {
+    const response = await fetch(server.url);
+    assert.ok(Buffer.from(await response.arrayBuffer()).equals(await fs.readFile(filePath)));
+  } finally {
+    await server.close();
+  }
+});
+
 test("concurrent requests for one file share a single FLAC conversion", async () => {
   const source = await alacFile("concurrent.m4a");
   const copies = await Promise.all([flacCopy(source, "flac"), flacCopy(source, "flac")]);

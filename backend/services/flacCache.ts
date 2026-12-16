@@ -12,7 +12,13 @@ const OUTPUT_ARGS = {
   flac: ["-c:a", "flac", "-f", "flac"],
   // Older ffmpeg releases mux FLAC into MP4 only with -strict experimental.
   mp4: ["-c:a", "copy", "-strict", "experimental", "-f", "mp4", "-movflags", "+faststart"],
+  // Fragmented for Media Source Extensions. ffmpeg's trailing mfra box indexes the fragments.
+  fmp4: [
+    ...["-c:a", "copy", "-strict", "experimental", "-f", "mp4"],
+    ...["-movflags", "frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "2000000"],
+  ],
 };
+const EXTENSIONS = { flac: "flac", mp4: "mp4", fmp4: "frag.mp4" };
 export type FlacContainer = keyof typeof OUTPUT_ARGS;
 
 async function convert(source: string, target: string, container: FlacContainer) {
@@ -67,7 +73,7 @@ async function prune(keep: string, maxBytes: number) {
 async function cachedCopy(source: string, container: FlacContainer, maxBytes: number) {
   const stat = await fs.stat(source);
   const key = createHash("sha256").update(`${source}\0${stat.size}\0${stat.mtimeMs}`).digest("hex");
-  const target = path.join(CACHE_DIR, `${key}.${container}`);
+  const target = path.join(CACHE_DIR, `${key}.${EXTENSIONS[container]}`);
   try {
     const cached = await fs.stat(target);
     await fs.utimes(target, new Date(), cached.mtime);

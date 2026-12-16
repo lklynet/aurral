@@ -17,10 +17,12 @@ const OUTPUT_FORMATS = {
   flac: { codec: "flac", container: "flac", contentType: "audio/flac", maxBitrate: 0 },
 };
 
+const FRAGMENTABLE = new Set([".flac", ".mp3", ".m4a", ".mp4", ".m4b"]);
+
 export const streamFormat = v.pipe(
   v.string(),
   v.toLowerCase(),
-  v.picklist(["", "raw", "mp3", "opus", "aac", "flac", "mp4"]),
+  v.picklist(["", "raw", "mp3", "opus", "aac", "flac", "mp4", "fmp4"]),
 );
 export const streamBitRate = v.pipe(
   v.string(),
@@ -106,8 +108,10 @@ async function planAudio(filePath: string, { format, maxBitRate, timeOffset }: S
   const initial = await resolveInitialAudioDisposition(filePath, format, maxBitRate);
   if (initial !== "continue") return initial;
   const offset = timeOffset ?? 0;
-  const isFlac = path.extname(filePath).toLowerCase() === ".flac";
+  const extension = path.extname(filePath).toLowerCase();
+  const isFlac = extension === ".flac";
   if (format === "mp4") return isFlac ? "mp4" : "raw";
+  if (format === "fmp4") return FRAGMENTABLE.has(extension) ? "fmp4" : "raw";
   if (format === "flac" && !offset) return isFlac ? "raw" : "flac";
   return buildFfmpegPlan(filePath, format || "mp3", maxBitRate, offset);
 }
@@ -130,7 +134,7 @@ export async function streamSubsonicAudio(
   if (plan === "missing") return false;
   trackAudioTransfer(res);
   if (plan === "raw") return sendAudioFile(req, res, filePath);
-  if (plan === "flac" || plan === "mp4") {
+  if (plan === "flac" || plan === "mp4" || plan === "fmp4") {
     const copy = await flacCopy(filePath, plan).catch((error: unknown) => error);
     if (typeof copy !== "string") {
       logger.warn("library", "Could not convert a track for playback", {
