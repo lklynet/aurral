@@ -60,7 +60,11 @@ export function PermissionsGroup({
   const id = useId();
   const { hasFeature } = useAuth();
   if (admin) return <SettingsGroup>{children}</SettingsGroup>;
-  const sections = permissionSections(permissions, hasFeature("userPermissions"));
+  const sections = permissionSections(
+    permissions,
+    hasFeature("userPermissions"),
+    hasFeature("fileDownloads"),
+  );
   return (
     <>
       {sections.map(({ title, rows }, index) => (
@@ -97,7 +101,7 @@ export function NewUserPage() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const { hasFeature } = useAuth();
-  const editor = permissionEditor(hasFeature("userPermissions"));
+  const editor = permissionEditor(hasFeature("userPermissions"), hasFeature("fileDownloads"));
   const [permissions, setPermissions] = useState<Permissions>(() => ({
     ...editor.defaults,
     ...settings.security.defaultPermissions,
@@ -173,7 +177,7 @@ export function EditUserPage({ user }: { user: SettingsUser }) {
   const route = useSettingsRoute();
   const [password, setPassword] = useState("");
   const { hasFeature } = useAuth();
-  const editor = permissionEditor(hasFeature("userPermissions"));
+  const editor = permissionEditor(hasFeature("userPermissions"), hasFeature("fileDownloads"));
   const [permissions, setPermissions] = useState<Permissions>(() => ({
     ...editor.defaults,
     ...user.permissions,

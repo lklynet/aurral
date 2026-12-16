@@ -1,5 +1,6 @@
 import type { ComponentProps } from "react";
 import type { PlaybackSource } from "../hooks/useAlbumTrackListToolbar";
+import { useDeviceDownload } from "../hooks/useDeviceDownload";
 import { useTrackDownload, type TrackDownloadAction } from "../hooks/useTrackDownload";
 import { usePluginActions } from "../hooks/usePluginActions";
 import { useQueueTrackActions } from "../hooks/useQueueTrackActions";
@@ -63,6 +64,7 @@ export function playlistMenuItems(picker: Picker) {
 export function trackMenuItems({
   track,
   share,
+  trackDownloadMenuItem,
   picker,
   download,
   artistLink,
@@ -71,8 +73,12 @@ export function trackMenuItems({
   track: PlaylistTrackIdentity & {
     libraryTrackId?: string | number | null;
     libraryAlbumId?: string | number | null;
+    libraryOwned?: boolean;
+    friendLibraryId?: string | null;
+    isPreview?: boolean;
   };
   share: ReturnType<typeof useShareMenuItem>;
+  trackDownloadMenuItem: ReturnType<typeof useDeviceDownload>["trackDownloadMenuItem"];
   picker?: Picker | null;
   download?: TrackDownloadAction;
   artistLink?: Link | null;
@@ -98,6 +104,13 @@ export function trackMenuItems({
           },
           track.trackName,
         )
+      : null,
+    track.libraryAlbumId &&
+    track.libraryTrackId &&
+    track.libraryOwned !== false &&
+    !track.friendLibraryId &&
+    !track.isPreview
+      ? trackDownloadMenuItem(track.libraryAlbumId, track.libraryTrackId)
       : null,
   ];
 }
@@ -132,6 +145,7 @@ export function songLinks(track: Song) {
 export function useSongMenu(excludedPlaylistIds?: string[]) {
   const save = useTrackSaveActions();
   const share = useShareMenuItem();
+  const { trackDownloadMenuItem } = useDeviceDownload();
   const queueItems = useQueueTrackActions();
   const getDownload = useTrackDownload();
   const pluginItems = usePluginActions();
@@ -147,6 +161,7 @@ export function useSongMenu(excludedPlaylistIds?: string[]) {
     const actions = trackMenuItems({
       track,
       share,
+      trackDownloadMenuItem,
       ...songLinks(track),
       picker: addToPlaylist && {
         track,

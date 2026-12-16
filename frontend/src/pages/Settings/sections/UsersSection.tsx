@@ -166,7 +166,7 @@ function GooglePage() {
 
 function DefaultPermissionsPage() {
   const { hasFeature } = useAuth();
-  const editor = permissionEditor(hasFeature("userPermissions"));
+  const editor = permissionEditor(hasFeature("userPermissions"), hasFeature("fileDownloads"));
   const { settings } = useServerSettings();
   const saveSecurity = useSaveSecurity();
 

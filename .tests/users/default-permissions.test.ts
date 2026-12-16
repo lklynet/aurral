@@ -1,5 +1,6 @@
 import { test, beforeEach, afterAll } from "vite-plus/test";
 import assert from "node:assert/strict";
+import { hasPermission } from "../../lib/permissions.ts";
 
 import { setupIsolatedBackend, cleanupIsolatedState } from "../helpers/backendTestHarness.ts";
 
@@ -72,4 +73,17 @@ test("a partial update preserves explicit restrictions and grants", () => {
   assert.equal(updated?.permissions.addAlbum, false);
   assert.equal(updated?.permissions.addArtist, false);
   assert.equal(updated?.permissions.deleteTrack, true);
+});
+
+test("device downloads default on and respect default and individual restrictions", () => {
+  assert.equal(hasPermission({ permissions: {} }, "downloadFiles"), true);
+  assert.equal(userOps.createUser("listener", "hash")?.permissions.downloadFiles, true);
+  const denied = userOps.createUser("denied", "hash", "user", { downloadFiles: false });
+  assert.equal(hasPermission(denied, "downloadFiles"), false);
+  setDefaults({ downloadFiles: false });
+  const user = userOps.createUser("restricted", "hash");
+  assert.ok(user);
+  assert.equal(user.permissions.downloadFiles, false);
+  const updated = userOps.updateUser(user.id, { permissions: { downloadFiles: true } });
+  assert.equal(updated?.permissions.downloadFiles, true);
 });

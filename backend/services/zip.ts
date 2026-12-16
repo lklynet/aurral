@@ -20,6 +20,7 @@ type ZipEntry = {
   time: number;
   date: number;
   crc?: number;
+  descriptor?: boolean;
 };
 
 function dosDateTime(ms: number) {
@@ -82,7 +83,7 @@ function localHeader(entry: ZipEntry) {
   const header = Buffer.alloc(30 + entry.name.length + (entry.localZip64 ? 20 : 0));
   header.writeUInt32LE(0x04034b50, 0);
   header.writeUInt16LE(entry.localZip64 ? 45 : 20, 4);
-  header.writeUInt16LE(UTF8_FLAG, 6);
+  header.writeUInt16LE(UTF8_FLAG | (entry.descriptor ? 0x0008 : 0), 6);
   header.writeUInt16LE(0, 8);
   header.writeUInt16LE(entry.time, 10);
   header.writeUInt16LE(entry.date, 12);
@@ -108,7 +109,7 @@ function centralHeader(entry: ZipEntry) {
   header.writeUInt32LE(0x02014b50, 0);
   header.writeUInt16LE(0x0300 | version, 4);
   header.writeUInt16LE(version, 6);
-  header.writeUInt16LE(UTF8_FLAG, 8);
+  header.writeUInt16LE(UTF8_FLAG | (entry.descriptor ? 0x0008 : 0), 8);
   header.writeUInt16LE(0, 10);
   header.writeUInt16LE(entry.time, 12);
   header.writeUInt16LE(entry.date, 14);
@@ -131,7 +132,7 @@ function centralHeader(entry: ZipEntry) {
   return header;
 }
 
-function endRecords(plan: ZipPlan) {
+function endRecords(plan: Omit<ZipPlan, "totalSize">) {
   const count = plan.entries.length;
   const records = [];
   if (plan.zip64End) {
@@ -179,6 +180,48 @@ async function* zipChunks(plan: ZipPlan) {
 
 export function zipStream(plan: ZipPlan) {
   return Readable.from(zipChunks(plan), { objectMode: false });
+}
+
+// Unknown sizes require ZIP64 local headers and 64-bit data descriptors.
+export async function* streamZip(files: { name: string; open: () => AsyncIterable<Buffer> }[]) {
+  const entries: ZipEntry[] = [];
+  let offset = 0;
+  for (const file of files) {
+    const entry: ZipEntry = {
+      path: "",
+      name: Buffer.from(file.name),
+      size: 0,
+      offset,
+      localZip64: true,
+      centralZip64: true,
+      descriptor: true,
+      ...dosDateTime(Date.now()),
+    };
+    const header = localHeader(entry);
+    yield header;
+    let crc = 0;
+    for await (const chunk of file.open()) {
+      crc = zlib.crc32(chunk, crc);
+      entry.size += chunk.length;
+      yield chunk;
+    }
+    entry.crc = crc;
+    const descriptor = Buffer.alloc(24);
+    descriptor.writeUInt32LE(0x08074b50);
+    descriptor.writeUInt32LE(crc, 4);
+    descriptor.writeBigUInt64LE(BigInt(entry.size), 8);
+    descriptor.writeBigUInt64LE(BigInt(entry.size), 16);
+    yield descriptor;
+    offset += header.length + entry.size + descriptor.length;
+    entries.push(entry);
+  }
+  let centralSize = 0;
+  for (const entry of entries) {
+    const header = centralHeader(entry);
+    centralSize += header.length;
+    yield header;
+  }
+  yield* endRecords({ entries, centralOffset: offset, centralSize, zip64End: true });
 }
 
 export class ZipFormatError extends Error {}

@@ -12,6 +12,7 @@ const labels: Record<Key, string> = {
   changeMonitoring: "Follow artists and watch music",
   editAlbumMetadata: "Edit album and track metadata",
   editArtistMetadata: "Edit artist metadata",
+  downloadFiles: "Download files to device",
   shareFiles: "Share files by link",
   deleteArtist: "Delete artists",
   deleteAlbum: "Delete albums",
@@ -40,6 +41,11 @@ const library: Section = {
       help: "Edit matches, tags, artwork and download rules.",
     },
     {
+      keys: ["downloadFiles"],
+      label: labels.downloadFiles,
+      help: "Save tracks and albums to their own device, including through Subsonic.",
+    },
+    {
       keys: ["shareFiles"],
       label: labels.shareFiles,
       help: "Let anyone with the link listen or download.",
@@ -63,17 +69,26 @@ const previous: Key[] = [
   "deleteTrack",
 ];
 
-export function permissionEditor(current: boolean) {
+export function permissionEditor(current: boolean, downloads = false) {
   return {
     defaults: current ? DEFAULT_PERMISSIONS : { ...DEFAULT_PERMISSIONS, accessPlaylists: false },
-    payload: (value: Permissions) =>
-      current ? value : Object.fromEntries(previous.map((key) => [key, value[key]])),
+    payload: (value: Permissions) => {
+      if (!current) return Object.fromEntries(previous.map((key) => [key, value[key]]));
+      if (downloads) return value;
+      const { downloadFiles: _downloadFiles, ...rest } = value;
+      return rest;
+    },
   };
 }
 
-export function permissionSections(permissions: Permissions, current: boolean): Section[] {
+export function permissionSections(
+  permissions: Permissions,
+  current: boolean,
+  downloads = false,
+): Section[] {
   if (!current) return [{ title: "Permissions", rows: previous.map(individual) }];
-  const rows = library.rows.flatMap((row) =>
+  const visible = library.rows.filter((row) => downloads || !row.keys.includes("downloadFiles"));
+  const rows = visible.flatMap((row) =>
     row.keys.some((key) => permissions[key] !== permissions[row.keys[0]])
       ? row.keys.map(individual)
       : [row],
