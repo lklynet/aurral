@@ -1,9 +1,9 @@
 import { useSubmittingTrack } from "./useAddTrackToLibrary";
 import { parseResponse } from "hono/client";
-import { useLocation, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
-import { activitySearch } from "../navigation/activityNavConfig";
+import { activityPath } from "../navigation/activityNavConfig";
 import { queryClient, queryKeys } from "../queryClient";
 import type { ActiveDownloadTrack, DownloadStatus } from "../utils/activeDownloads";
 import { playlistJobsClient } from "../utils/api/clients/playlistJobs";
@@ -125,7 +125,6 @@ export function useTrackDownload() {
   const isSubmitting = useSubmittingTrack();
   const { showError } = useToast();
   const navigate = useNavigate();
-  const location = useLocation();
   const canPrepare = hasFeature("trackDownloadPrepare");
 
   async function retry(jobId: string) {
@@ -137,15 +136,7 @@ export function useTrackDownload() {
   }
 
   function review(trackName: string | null | undefined) {
-    const { pathname, search, hash } = location;
-    const raw: unknown = location.state;
-    const state = raw && typeof raw === "object" ? raw : {};
-    void navigate(
-      { pathname, search: activitySearch(search, "review"), hash },
-      {
-        state: { ...state, activityOpen: true, reviewTrack: trackName },
-      },
-    );
+    void navigate(activityPath("review"), { state: { reviewTrack: trackName } });
   }
 
   return (track: ActiveDownloadTrack, onAdd: () => void, saving = false): TrackDownloadAction => {

@@ -25,7 +25,7 @@ const {
   recordTrackJobCompleted,
   recordTrackJobQueued,
 } = historyModule;
-const { activityGroups, activityItems, activityOverview } =
+const { activityGroups, activityItems, activityOverview, activitySnapshot } =
   await import("../../backend/services/activityPanel.ts");
 const { downloadTracker } = await import("../../backend/services/downloadJobs/downloadTracker.ts");
 const { upsertLibraryArtist, upsertLibraryAlbum, upsertLibraryTrack, linkLibraryAlbumTrack } =
@@ -438,6 +438,8 @@ test("pending playlist imports appear in activity before the worker starts", asy
   assert.equal(entry?.playlistName, "Pending Playlist");
   const owner = { id: 42, username: "owner", role: "user", permissions: { accessPlaylists: true } };
   assert.equal(activityGroups(owner).items[0]?.title, "Pending Playlist");
+  assert.deepEqual(activitySnapshot(owner).imports, { name: "Pending Playlist", total: 1 });
+  assert.equal(activitySnapshot({ ...owner, id: 43 }).imports, null);
   assert.equal(activityGroups({ ...owner, id: 43 }).total, 0);
   assert.equal(entry?.subtitle, "ListenBrainz · 1 track waiting for download");
 });
@@ -1150,6 +1152,25 @@ test("Activity groups large queues and searches all visible tracks before paging
   assert.equal(activityItems(user, { view: "review" }).total, 0);
   assert.equal(activityItems({ ...user, role: "admin" }, { view: "review" }).total, 1);
   assert.equal(activityGroups({ ...user, id: 8 }, { q: "Road trips" }).total, 0);
+  downloadTracker.setDownloading("t2");
+  const queue = activityItems(user, { view: "queue" });
+  assert.equal(queue.total, 9999);
+  assert.equal(queue.items.length, 25);
+  assert.equal(queue.items[0]?.jobId, "t2");
+  assert.equal(queue.items[0]?.cause?.name, "Road trips");
+  assert.equal(activityItems(user, { view: "queue", q: "road trips" }).total, queue.total);
+  assert.equal(activityItems(user, { view: "queue", q: "song 10000" }).total, 1);
+  recordTrackJobCompleted(requireFixture(downloadTracker.getJob("t1")));
+  const snapshot = activitySnapshot(user);
+  assert.equal(snapshot.added[0]?.cause?.name, "Road trips");
+  assert.equal(activityItems(user, { view: "recent", q: "road trips" }).items[0]?.jobId, "t1");
+  const counts = activitySnapshot(user, true);
+  assert.deepEqual(counts.queue, { total: queue.total, items: [] });
+  assert.deepEqual(counts.added, []);
+  assert.equal(snapshot.queue.total, queue.total);
+  assert.deepEqual(snapshot.queue.items, queue.items.slice(0, 2));
+  assert.equal(snapshot.review.total, 0);
+  assert.equal(activitySnapshot({ ...user, role: "admin" }).review.total, 1);
   db.exec(
     "UPDATE download_jobs SET cause=NULL, cause_playlist_id=NULL, request_group_id='r'||(created_at/10) WHERE owner_id='library'",
   );

@@ -63,6 +63,10 @@ const params = (user: RequestUser, page: Page, limit: number) => ({
   limit,
 });
 
+const pendingImports = `FROM jobs WHERE queue='playlist-operation' AND kind='static-playlist-create'
+        AND state IN ('pending','running') AND NOT cancel_requested
+        AND (@admin OR payload->>'$.ownerUserId'=@user)`;
+
 const knownProgress = `CASE WHEN count(*) FILTER (WHERE d.status NOT IN ('pending','downloading','cancel_requested','done'))=0
   THEN count(*) FILTER (WHERE d.status='done') END`;
 const groupOrder =
@@ -82,9 +86,7 @@ export function activityGroups(user: RequestUser, page: Page = {}, limit = 25) {
       UNION ALL
       SELECT 'import:'||id, coalesce(json_array_length(payload,'$.tracks'),0), created_at,0,
         NULL,NULL,NULL,NULL,NULL,NULL, coalesce(payload->>'$.name','Playlist'), 'import'
-      FROM jobs WHERE queue='playlist-operation' AND kind='static-playlist-create'
-        AND state IN ('pending','running') AND NOT cancel_requested
-        AND (@admin OR payload->>'$.ownerUserId'=@user)
+      ${pendingImports}
         AND (@q='' OR instr(lower(payload->>'$.name'),@q))
     ), page AS (
       SELECT * FROM grouped ORDER BY ${groupOrder}
@@ -115,17 +117,18 @@ export function activityGroups(user: RequestUser, page: Page = {}, limit = 25) {
   };
 }
 
-export const itemViews = ["review", "group", "recent", "search"] as const;
+export const itemViews = ["queue", "review", "group", "recent", "search"] as const;
 type ItemPage = Page & {
-  view: (typeof itemViews)[number];
+  view: (typeof itemViews)[number] | "added";
   group?: string;
   remaining?: string;
   status?: string;
 };
-const historySource = `LEFT JOIN sources s ON s.id=coalesce(h.metadata->>'$.playlistId',h.metadata->>'$.playlistType')`;
-const historyRows = `SELECT h.id, h.metadata->>'$.jobId' AS jobId,s.name,h.created_at AS stamp,0 AS disc,0 AS track
-  FROM aurral_history h ${historySource}
+const historySource = `LEFT JOIN sources s ON s.id=coalesce(j.cause_playlist_id,j.started_by_playlist,h.metadata->>'$.playlistId',h.metadata->>'$.playlistType')`;
+const historyRows = `SELECT h.id, h.metadata->>'$.jobId' AS jobId,s.name,h.created_at AS stamp,0 AS disc,0 AS track,0 AS downloading
+  FROM aurral_history h
   LEFT JOIN download_jobs j ON j.id=h.metadata->>'$.jobId'
+  ${historySource}
   WHERE h.created_at>=@since AND h.kind NOT IN (SELECT value FROM json_each(@hidden))
     AND NOT (h.kind='album_requested' AND EXISTS (
       SELECT 1 FROM download_jobs d WHERE d.request_group_id=h.metadata->>'$.requestGroupId'
@@ -141,10 +144,14 @@ const historyRows = `SELECT h.id, h.metadata->>'$.jobId' AS jobId,s.name,h.creat
       OR instr(lower(h.metadata->>'$.albumName'),@q) OR instr(lower(s.name),@q))`;
 
 const jobSelection = `SELECT 'aurral-track_download-'||j.id AS id,j.id AS jobId,s.name,j.created_at AS stamp,
-  j.disc_number AS disc,j.track_number AS track FROM download_jobs j ${sourceJoin}
+  j.disc_number AS disc,j.track_number AS track,j.status='downloading' AS downloading FROM download_jobs j ${sourceJoin}
   WHERE ${visibleJob} AND ${searchJob}`;
 function itemSelection(view: ItemPage["view"], group: string, remaining: boolean) {
   switch (view) {
+    case "queue":
+      return `${jobSelection} AND j.status IN ${active}`;
+    case "added":
+      return `${historyRows} AND h.kind='track_download' AND h.status='completed'`;
     case "recent":
       return historyRows;
     case "review":
@@ -179,7 +186,17 @@ export function activityItems(user: RequestUser, page: ItemPage, limit = 25) {
     review: Number(hasPermission(user, "addAlbum")),
   };
   const select = itemSelection(view, group, page.remaining === "1");
-  const order = view === "group" ? "disc,track,stamp DESC,id" : "stamp DESC,id";
+  if (!limit) {
+    const row = db
+      .prepare<typeof args, { total: number }>(
+        `WITH ${sources} SELECT count(*) AS total FROM (${select})`,
+      )
+      .get(args);
+    return { total: row?.total ?? 0, items: [] };
+  }
+  let order = "stamp DESC,id";
+  if (view === "queue") order = "downloading DESC,stamp,id";
+  if (view === "group") order = "disc,track,stamp DESC,id";
   const rows = db
     .prepare<
       typeof args,
@@ -226,6 +243,23 @@ export function activityOverview(user: RequestUser) {
     groups,
     review,
     recent,
+    paused: dbOps.getSettings().playlistWorker.paused,
+    analysis: audioAnalysisProgress(),
+  };
+}
+
+export function activitySnapshot(user: RequestUser, countsOnly = false) {
+  const imports = db
+    .prepare<ReturnType<typeof viewer>, { name: string; total: number }>(
+      `SELECT coalesce(payload->>'$.name','Playlist') AS name, count(*) OVER () AS total
+      ${pendingImports} ORDER BY created_at, id LIMIT 1`,
+    )
+    .get(viewer(user));
+  return {
+    queue: activityItems(user, { view: "queue" }, countsOnly ? 0 : 2),
+    review: activityItems(user, { view: "review" }, countsOnly ? 0 : 3),
+    added: countsOnly ? [] : activityItems(user, { view: "added" }, 2).items,
+    imports: imports ?? null,
     paused: dbOps.getSettings().playlistWorker.paused,
     analysis: audioAnalysisProgress(),
   };

@@ -32,6 +32,7 @@ const trackLoad = <T>(load: () => Promise<T>): TrackedModule<T> => {
 };
 
 export const routeModules = {
+  activity: trackLoad(() => import("../pages/activity/ActivityPage")),
   wrapped: trackLoad(() => import("../pages/WrappedPage")),
   friend: trackLoad(() => import("../pages/FriendPage")),
   person: trackLoad(() => import("../pages/PersonPage")),

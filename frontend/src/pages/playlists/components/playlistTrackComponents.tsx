@@ -317,7 +317,7 @@ function FlowTrackStatus({ track, searching }: { track: PlaylistPanelTrack; sear
   }
   return (
     <ActivityLink
-      view={track.status === "blocked" ? "review" : "overview"}
+      view={track.status === "blocked" ? "review" : "queue"}
       className={`flow-track-status is-${tone}`}
       aria-label={`${text}, view activity`}
     >

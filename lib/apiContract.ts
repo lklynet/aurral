@@ -14,6 +14,7 @@ export const API_FEATURES = [
   "artistArchivePageSize",
   "activityCauses",
   "activityPanel",
+  "activityQueue",
   "librarySorts",
   "queueCancelAll",
   "queuePause",

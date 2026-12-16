@@ -161,6 +161,36 @@ test("preparation shares one YouTube search and playback gets the requested jobâ
   assert.equal(await stream.text(), "fLaC");
 });
 
+test("a listener can choose a download while a track is waiting for review", async () => {
+  await leaveOn((source) => source === "ytdlp");
+  const release = worldRelease(13);
+  const track = release.files[9];
+  assert.ok(track);
+  const { jobId } = v.parse(
+    v.object({ jobId: v.string() }),
+    await api.post("/library/downloads/track", {
+      artistName: release.artist,
+      trackName: track.title.replace(/ [^ ]+$/, ""),
+      durationMs: track.durationMs + 4600,
+    }),
+  );
+  const status = () =>
+    aurralRows("SELECT status FROM download_jobs WHERE id = ?", jobId)[0]?.status;
+  await until("a partial title match to reach review", async () => status() === "blocked");
+  const route = `/playlists/jobs/${jobId}/manual-search`;
+  const { sessionId, results } = v.parse(
+    v.object({
+      sessionId: v.string(),
+      results: v.array(v.object({ id: v.string(), title: v.string() })),
+    }),
+    await api.post(route, { mode: "review", sourceId: "ytdlp" }),
+  );
+  const pick = results.find((result) => result.title === track.title);
+  assert.ok(pick);
+  await api.post(route + "/select", { sessionId, resultId: pick.id });
+  await until("the selected file to be imported", async () => status() === "done");
+});
+
 test("a failed standalone request can stop daily searches from Activity", async () => {
   await leaveOn((source) => source === "ytdlp");
   const { jobId } = v.parse(
