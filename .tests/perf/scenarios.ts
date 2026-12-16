@@ -376,20 +376,13 @@ export const scenarios: Scenario[] = [
     requests: () => ["/api/discover/playlists/explore"],
   },
   {
-    name: "explore moods",
-    requests: () => ["/api/discover/playlists/explore?category=moods"],
-  },
-  {
-    name: "explore scenes",
-    requests: () => ["/api/discover/playlists/explore?category=scenes"],
-  },
-  {
-    name: "explore labels",
-    requests: () => ["/api/discover/playlists/explore?category=labels"],
-  },
-  {
-    name: "label playlist",
-    requests: () => [`/api/discover/playlists/discovery/label-${PERF_LABEL}`],
+    name: "explore editorial hubs",
+    requests: () => [
+      "/api/discover/playlists/explore?category=moods",
+      "/api/discover/playlists/explore?category=scenes",
+      "/api/discover/playlists/explore?category=labels",
+      `/api/discover/playlists/discovery/label-${PERF_LABEL}`,
+    ],
   },
   {
     name: "genre channel",
