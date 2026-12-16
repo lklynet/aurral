@@ -35,14 +35,13 @@ import {
 } from "./releaseResolver.ts";
 import {
   getDownloadSourceNotConfiguredMessage,
-  getEnabledDownloadSources,
   isDownloadSourceEnabled,
   isAlbumGrabSource,
   isAlbumGrabSourceId,
   getSourceLabel,
   isAnyDownloadSourceConfigured,
   getNoSourceMessage,
-  servesRequest,
+  sourcesFor,
   type SourceOrder,
 } from "./downloadSourceService.ts";
 import { blockPipelineJobForReview, SEARCH_RESET } from "./pipelineHelpers.ts";
@@ -154,7 +153,7 @@ async function filledFromLibrary(job: DownloadJob) {
   }
 }
 
-async function failJob(job: DownloadJob, message: string) {
+export async function failJob(job: DownloadJob, message: string) {
   if (job.upgradeForJobId) {
     await finalizeQualityUpgradeFailure(job, message);
     return;
@@ -224,11 +223,10 @@ function eligiblePipelineSources(payload: PipelinePayload) {
     ? new Set(payload.allowedSources)
     : null;
   const job = payload.jobId ? downloadTracker.getJob(payload.jobId) : null;
-  return getEnabledDownloadSources(sourceOrder(payload)).filter(
+  return sourcesFor(job, sourceOrder(payload)).filter(
     (source) =>
       (!allowedSources || allowedSources.has(source.id)) &&
-      (payload.albumGrab !== true || isAlbumGrabSource(source)) &&
-      servesRequest(source, job),
+      (payload.albumGrab !== true || isAlbumGrabSource(source)),
   );
 }
 

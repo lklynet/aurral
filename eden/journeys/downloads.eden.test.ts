@@ -6,6 +6,7 @@ import path from "node:path";
 import * as v from "valibot";
 import { afterAll, test } from "vite-plus/test";
 import { AurralApi } from "../aurral.ts";
+import { LIDARR_API_KEY } from "../services/lidarr.ts";
 import type { ServiceName } from "../services/index.ts";
 import { local } from "../services/service.ts";
 import { LISTENER, LOGIN, paths } from "../state.ts";
@@ -227,6 +228,47 @@ JOURNEYS.forEach(({ source, recordedAs }, index) => {
 
 test.skipIf(!available("lidarr"))("an album titled only in a symbol downloads through lidarr", () =>
   downloadsThrough("lidarr", "plugin:lidarr", worldAlbum("✝")),
+);
+
+test.skipIf(!has("lidarr", "slskd"))(
+  "a Lidarr miss leaves an exclusive album monitored without falling back to Soulseek",
+  async () => {
+    await leaveOn((source) => source === "lidarr" || source === "slskd");
+    const exclusive = (enabled: boolean) =>
+      api.put("/plugins/lidarr", { settings: { "aurral.exclusiveAlbums": enabled } });
+    const albumMbid = "6827887f-d53d-3c73-b63f-155379cc005c";
+    await exclusive(true);
+    try {
+      await api.post("/library/albums/request", {
+        albumMbid,
+        albumName: "Mwandishi",
+        artistName: "Herbie Hancock",
+        artistMbid: "27613b78-1b9d-4ec3-9db5-fa0743465fdd",
+      });
+      const jobs = await until("Lidarr to finish searching", async () => {
+        const rows = aurralRows(
+          "SELECT status, error FROM download_jobs WHERE album_mbid = ?",
+          albumMbid,
+        );
+        return (
+          rows.length === 3 && rows.every((row) => FINISHED.includes(String(row.status))) && rows
+        );
+      });
+      for (const job of jobs) {
+        assert.equal(job.status, "failed");
+        assert.match(String(job.error), /Lidarr found nothing/);
+      }
+      const albums = await getJson(
+        `${local(ports.lidarr)}/api/v1/album?foreignAlbumId=${albumMbid}`,
+        { headers: { "x-api-key": LIDARR_API_KEY } },
+      );
+      assert.deepEqual(v.parse(v.array(v.object({ monitored: v.boolean() })), albums), [
+        { monitored: true },
+      ]);
+    } finally {
+      await exclusive(false);
+    }
+  },
 );
 
 async function requestPlaylistTrack(

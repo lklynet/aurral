@@ -21,6 +21,7 @@ import {
   type PluginManifest,
 } from "./pluginManifest.ts";
 import {
+  EXCLUSIVE_ALBUMS,
   activePlugin,
   activePlugins,
   forgetPlugin,
@@ -120,6 +121,20 @@ function summarizeUninstalledPluginFolder(
   };
 }
 
+function pluginSettings(manifest: PluginManifest): PluginManifest["settings"] {
+  if (!manifest.downloadSource?.keeps) return manifest.settings;
+  return [
+    ...manifest.settings,
+    {
+      key: EXCLUSIVE_ALBUMS,
+      label: `Use ${manifest.name} exclusively for albums`,
+      type: "boolean",
+      required: false,
+      help: "Aurral won’t try other sources for missing or incomplete albums. Single tracks, playlists and Flows still use your other sources.",
+    },
+  ];
+}
+
 function summarizePluginFolder(
   folder: Awaited<ReturnType<typeof refreshInstalledPlugins>>[number],
   plugin: ReturnType<typeof readPlugins>[number] | undefined,
@@ -131,7 +146,7 @@ function summarizePluginFolder(
   }
   return {
     id: folder.id,
-    manifest: folder.manifest,
+    manifest: { ...installed.manifest, settings: pluginSettings(installed.manifest) },
     error: folder.error,
     enabled: installed.enabled,
     ready: isPluginReady(installed),
@@ -173,7 +188,7 @@ const SETTING_VALUE = {
 
 function readSettingsInput(manifest: PluginManifest, input: Record<string, unknown>) {
   const values: PluginSettingValues = {};
-  for (const setting of manifest.settings) {
+  for (const setting of pluginSettings(manifest)) {
     const value = input[setting.key];
     if (value === undefined || value === null || value === "") continue;
     const parsed = v.safeParse(SETTING_VALUE[setting.type], value);

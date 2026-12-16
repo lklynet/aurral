@@ -37,6 +37,7 @@ import {
   withPipelineCommitLock,
 } from "./downloadJobs/downloadCancellation.ts";
 import { downloadDestinationForJob } from "./downloadJobs/downloadOwnership.ts";
+import { exclusiveAlbumSource } from "./downloadSourceService.ts";
 import { attemptRelease } from "./releaseResolver.ts";
 
 type AlbumGrabCandidate = { raw?: unknown; releaseVerified?: unknown };
@@ -216,16 +217,26 @@ export async function returnUntriedAlbumGrabJobs(
 
 export async function fallbackAlbumGrabToTracks<Payload extends AlbumGrabPayload>(
   payload: Payload,
-  reason: string | null = null,
+  reason: string,
   reasons = new Map<string, string>(),
 ) {
-  recordAlbumGrabPhase(payload, reason || "Album attempt ended; searching for missing tracks");
   downloadTracker.endUpgradeReleaseDownload(payload.downloadAttemptId);
   if (payload.albumResearch) {
     await giveBack(payload, heldAlbumGrabJobs(payload), reason, reasons);
     return null;
   }
+  const leader = downloadTracker.getJob(payload.jobId);
+  if (!leader) return null;
+  if (leader.requestKind === "album" && exclusiveAlbumSource()) {
+    const { failJob } = await import("./downloadPipeline.ts");
+    for (const job of heldAlbumGrabJobs(payload)) {
+      await failJob(job, reasons.get(job.id) || reason);
+    }
+    return null;
+  }
   await releaseAlbumGrabJobs(payload, reason, reasons);
+  if (leader.status === "done") return null;
+  recordAlbumGrabPhase(payload, reason);
   return {
     ...payload,
     albumGrab: false,
@@ -235,7 +246,7 @@ export async function fallbackAlbumGrabToTracks<Payload extends AlbumGrabPayload
     candidates: [],
     candidate: null,
     candidateIndex: 0,
-    triedSources: [...(downloadTracker.getJob(payload.jobId)?.quickSearchedSources || [])],
+    triedSources: [...leader.quickSearchedSources],
     sourceErrors: [],
     queueUuid: null,
     queueUuids: null,
@@ -395,11 +406,6 @@ async function finalizeAlbumGrabOutcome<Payload extends PipelinePayload>(
 ) {
   const next = continueAlbumGrab(payload, resetFields) || (await nextAlbumSource(payload));
   if (next) return next;
-  const leader = downloadTracker.getJob(payload.jobId);
-  if (leader?.status === "done") {
-    await releaseAlbumGrabJobs(payload, NOT_IN_ALBUM_REASON, reasons);
-    return null;
-  }
   return fallbackAlbumGrabToTracks(payload, NOT_IN_ALBUM_REASON, reasons);
 }
 

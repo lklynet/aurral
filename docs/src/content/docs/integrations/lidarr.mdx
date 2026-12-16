@@ -37,11 +37,13 @@ The Lidarr plugin asks Lidarr for an album when Aurral wants it. Lidarr grabs th
 
 New artists go to Lidarr's first root folder. To use another one, fill in **Root folder for new artists**.
 
-Aurral finds a finished album by its MusicBrainz tags, or by artist and album name when Lidarr didn't tag it. If it can't find the album, the download fails and Aurral tries your next source. Turning on Lidarr's tags avoids this. See [Tag Lidarr's files](#tag-lidarrs-files).
+Aurral finds a finished album by its MusicBrainz tags, or by artist and album name when Lidarr didn't tag it. If it can't find the album, the download fails. By default, Aurral tries your next source. Turning on Lidarr's tags avoids this. See [Tag Lidarr's files](#tag-lidarrs-files).
 
 With version 0.3.0 or later of the plugin, Lidarr gets only the albums you request. Single tracks, playlist tracks, and flow tracks come from your other download sources, because Lidarr would keep and monitor the whole album for one track.
 
-Lidarr joins your other download sources in **Settings > Downloads > Download sources**. It starts after slskd, deemix, Usenet, and Tidarr. To have Lidarr get your albums first, drag it to the top. See [Download source priority and fallback](/integrations/usenet/#download-source-priority-and-fallback).
+To give Lidarr every album request, turn on **Use Lidarr exclusively for albums** in **Settings > Plugins > Lidarr**. While the plugin is active, Aurral skips other sources even if Lidarr finds nothing or only gets part of the album. Albums Lidarr started monitoring stay monitored, so it can still find them later.
+
+With this setting off (the default), Lidarr joins your other download sources in **Settings > Downloads > Download sources**. It starts after slskd, deemix, Usenet, and Tidarr. To have Lidarr get your albums first, drag it to the top. See [Download source priority and fallback](/integrations/usenet/#download-source-priority-and-fallback).
 
 Quality profiles, metadata profiles, and upgrades stay in Lidarr. The plugin's page covers its other settings. See [Plugins](/admin/plugins/).
 

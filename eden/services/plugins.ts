@@ -9,7 +9,7 @@ const INSTALLED = path.join(paths.aurralData, "plugins");
 
 // The official plugins, pinned so every Eden runs the same code.
 const OFFICIAL_REPO = "lklynet/aurral-plugins";
-const OFFICIAL_COMMIT = "7b68882e07b5a414a70d3bef8832d91d635a6b28";
+const OFFICIAL_COMMIT = "9520b40646d7fee8c3641d199b4598841b325a2e";
 
 // Aurral under Eden can't reach GitHub, so Eden fetches the official plugins itself
 // and puts their folders where Aurral looks for plugins.
