@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { ConfirmModal } from "../../../components/ConfirmModal";
@@ -15,6 +15,7 @@ import { SettingsCommitInput, SettingsInput, SettingsTextarea } from "../compone
 import {
   CommaTokenInput,
   fetchGenreSuggestions,
+  suggestFromList,
 } from "../../playlists/components/CommaTokenInput.tsx";
 import { SettingsLink, useSettingsRoute } from "../../../navigation/settingsRoute.tsx";
 import {
@@ -93,23 +94,26 @@ function CapabilityList({ plugin }: { plugin: Inspected["plugins"][number] }) {
 }
 
 function TagsField({
-  label,
-  placeholder,
+  setting,
   value,
   save,
 }: {
-  label: string;
-  placeholder?: string;
+  setting: Manifest["settings"][number];
   value: string;
   save: (value: string) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const { suggestions } = setting;
+  const fetchSuggestions = useMemo(() => {
+    if (!suggestions) return fetchGenreSuggestions;
+    return suggestions.length ? suggestFromList(suggestions) : undefined;
+  }, [suggestions]);
   return (
     <CommaTokenInput
       value={draft ?? value}
-      placeholder={placeholder}
-      fetchSuggestions={fetchGenreSuggestions}
-      suggestionLabel={label}
+      placeholder={setting.placeholder}
+      fetchSuggestions={fetchSuggestions}
+      suggestionLabel={setting.label}
       onChange={setDraft}
       onCommit={(tags) => {
         const next = tags.join(", ");
@@ -145,12 +149,7 @@ function SettingField({
   if (setting.type === "tags")
     return (
       <SettingsRow label={setting.label} help={setting.help} stack>
-        <TagsField
-          label={setting.label}
-          placeholder={setting.placeholder}
-          value={value === undefined ? "" : String(value)}
-          save={save}
-        />
+        <TagsField setting={setting} value={value === undefined ? "" : String(value)} save={save} />
       </SettingsRow>
     );
   return (

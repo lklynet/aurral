@@ -142,6 +142,16 @@ export async function fetchGenreSuggestions(query: string, existingEntries: stri
   return dedupeFocusSuggestions(data.tags, existingEntries);
 }
 
+export function suggestFromList(list: string[]) {
+  return async (query: string, existingEntries: string[] = []) => {
+    const typed = query.trim().toLowerCase();
+    return dedupeFocusSuggestions(
+      list.filter((entry) => entry.toLowerCase().includes(typed)),
+      existingEntries,
+    ).slice(0, FLOW_FOCUS_SUGGESTION_LIMIT);
+  };
+}
+
 export async function fetchFlowArtistSuggestions(query: string, existingEntries: string[] = []) {
   const data = await searchUnified(query, { limit: FLOW_FOCUS_SUGGESTION_LIMIT });
   const artists = [data.top, ...data.artists].filter(
