@@ -15,10 +15,16 @@ import {
 } from "../../hooks/useAlbumTrackListToolbar";
 import { useQueueTrackActions } from "../../hooks/useQueueTrackActions";
 import type { ReleaseGroupTrack } from "../../utils/api/endpoints/artists.ts";
-import { normalizePreviewTrack } from "../../utils/audioQueue";
+import { buildPlayableLibraryTrack } from "../library/albumPlayback.ts";
+import { normalizeQueueTrack, normalizePreviewTrack } from "../../utils/audioQueue";
 import { type ReleaseGroup } from "../ArtistDetails/utils";
 import { formatDuration } from "../library/libraryShared.tsx";
-import { firstAvailableFile, type LibraryTrack } from "../../utils/libraryPageData.ts";
+import {
+  firstAvailableFile,
+  type LibraryAlbum,
+  type LibraryArtist,
+  type LibraryTrack,
+} from "../../utils/libraryPageData.ts";
 import { releaseTrackId, type MergedAlbumTrack } from "./mergeAlbumTracks.ts";
 import type { useLibraryActions } from "../library/useLibraryActions.tsx";
 import {
@@ -87,7 +93,9 @@ function buildPreviewDownloadPayload(params: {
 export function useReleasePreviewQueue({
   release,
   trackKey,
-  tracks,
+  entries,
+  libraryAlbum,
+  libraryArtist,
   artistName,
   artistMbid,
   artwork,
@@ -98,7 +106,9 @@ export function useReleasePreviewQueue({
 }: {
   release: ReleaseGroup | null | undefined;
   trackKey: string | undefined;
-  tracks: ReleaseGroupTrack[];
+  entries: MergedAlbumTrack<LibraryTrack, ReleaseGroupTrack>[];
+  libraryAlbum: LibraryAlbum | null;
+  libraryArtist: LibraryArtist | null;
   artistName: string;
   artistMbid: string | null | undefined;
   artwork: string | null | undefined;
@@ -142,22 +152,35 @@ export function useReleasePreviewQueue({
     },
     [artistMbid, artistName, artwork, awaitingRelease, creditFor, isOwned, release, trackKey],
   );
-  const getQueueTracks = useCallback(
+  const queueTracks = useMemo(
     () =>
-      tracks
-        .map((track, index) => (track.preview_url ? normalizeTrack(track, index) : null))
-        .filter((track) => track !== null),
-    [normalizeTrack, tracks],
+      entries.flatMap(({ libraryTrack, releaseTrack, releaseIndex }) => {
+        if (libraryTrack && firstAvailableFile(libraryTrack)) {
+          return [
+            normalizeQueueTrack(
+              buildPlayableLibraryTrack(libraryTrack, libraryAlbum, libraryArtist),
+            ),
+          ];
+        }
+        return releaseTrack && (releaseTrack.preview_url || !awaitingRelease)
+          ? [normalizeTrack(releaseTrack, releaseIndex)]
+          : [];
+      }),
+    [normalizeTrack, entries, libraryAlbum, libraryArtist, awaitingRelease],
   );
+  const getQueueTracks = useCallback(() => queueTracks, [queueTracks]);
   const toolbar = useAlbumTrackListToolbar({ getQueueTracks, playbackSource });
-  const { current, row } = useTrackPlayback(playbackSource);
+  const { current, row, playback } = useTrackPlayback(playbackSource, getQueueTracks);
   const previewPlayback = (track: ReleaseGroupTrack, index: number) => {
-    if (!track.preview_url) return { onPlay: null, previewOnly: !awaitingRelease };
+    if (awaitingRelease && !track.preview_url) return { onPlay: null, previewOnly: false };
     const active = current?.id === releaseTrackId(track, trackKey, index) && current.isPreview;
     return row({ active, previewOnly: true, resolve: () => normalizeTrack(track, index) });
   };
   return {
     ...toolbar,
+    hasPreviews: queueTracks.some((track) => track.isPreview),
+    libraryPlayback: (track: LibraryTrack) =>
+      playback(normalizeQueueTrack(buildPlayableLibraryTrack(track, libraryAlbum, libraryArtist))),
     trackKey,
     normalizeTrack,
     getQueueTracks,

@@ -338,26 +338,29 @@ export function usePlaylistTrackPlayback<T extends PlaylistPanelTrack>({
   const previewOnly = counts.full === 0 && counts.previews > 0;
   const getQueueTracks = useCallback(
     () =>
-      playlistQueue(tracks, previewOnly).map((track) =>
-        normalizePlaylistQueueTrack(track, { recordHistory }),
-      ),
-    [previewOnly, recordHistory, tracks],
+      playlistQueue(tracks).map((track) => normalizePlaylistQueueTrack(track, { recordHistory })),
+    [recordHistory, tracks],
   );
   const tasteItem = useTasteMenuItem();
   const toolbar = useAlbumTrackListToolbar({ getQueueTracks, playbackSource });
-  const { playQueue, togglePlayPause, currentTrack, matchesSource, isPlaying, isLoading } =
+  const { playQueue, togglePlayPause, queue, currentTrack, matchesSource, isPlaying, isLoading } =
     useAudioQueue();
-  const previewActive = matchesSource(playbackSource) && currentTrack?.isPreview;
+  const previewActive =
+    matchesSource(playbackSource) &&
+    currentTrack?.isPreview &&
+    queue.every((track) => track.isPreview);
   const preview =
     counts.full && counts.previews
       ? {
-          full: counts.full,
+          total: counts.full + counts.previews,
           count: counts.previews,
           playing: Boolean(previewActive && (isPlaying || isLoading)),
           toggle: () => {
             if (previewActive) return togglePlayPause();
             playQueue(
-              playlistQueue(tracks, true).map((track) => normalizePlaylistQueueTrack(track)),
+              playlistQueue(tracks, "previews").map((track) =>
+                normalizePlaylistQueueTrack(track, { recordHistory }),
+              ),
               { source: playbackSource },
             );
           },
@@ -956,7 +959,12 @@ function usePlaylistTrackFiltering<T extends PlaylistPanelTrack>(params: {
   const { tracks, sortKey, sortDirection, query, showReasons, showTrackStatus, libraryOnly } =
     params;
   const sortedTracks = useMemo(
-    () => sortPlaylistTracks(libraryOnly ? playlistQueue(tracks) : tracks, sortKey, sortDirection),
+    () =>
+      sortPlaylistTracks(
+        libraryOnly ? playlistQueue(tracks, "owned") : tracks,
+        sortKey,
+        sortDirection,
+      ),
     [tracks, sortKey, sortDirection, libraryOnly],
   );
   const trackNumbers = useMemo(

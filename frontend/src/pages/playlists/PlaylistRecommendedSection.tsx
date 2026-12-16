@@ -140,7 +140,7 @@ export function PlaylistRecommendedSection({
   const toQueueInput = useCallback(
     (track: PreviewTrack) =>
       normalizePlaylistQueueTrack(track, {
-        recordHistory: playlist.recordHistory !== false && track.libraryOwned,
+        recordHistory: playlist.recordHistory !== false,
       }),
     [playlist.recordHistory],
   );

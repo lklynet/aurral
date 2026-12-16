@@ -120,7 +120,10 @@ export function libraryPlaylistMenu({
   const { id, name, recordHistory, trackCount } = playlist;
   const source = browsePlaylistSource(playlist.importSource);
   const previewOnly = Boolean(
-    source && stats && !stats.done && stats.pending + stats.downloading + stats.failed > 0,
+    playlist.importSource &&
+    stats &&
+    !stats.done &&
+    stats.pending + stats.downloading + stats.failed > 0,
   );
   return {
     name,
@@ -134,6 +137,7 @@ export function libraryPlaylistMenu({
             recordHistory,
             previewOnly,
             catalog: source,
+            imported: Boolean(playlist.importSource),
           })
         : null,
     favoriteItem: source ? ({ kind: "playlist", ...source, name, trackCount } as const) : null,

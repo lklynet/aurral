@@ -75,6 +75,45 @@ const JOURNEYS: { source: Source; recordedAs: string }[] = [
   { source: "eden-fixture", recordedAs: "plugin:eden-fixture" },
 ];
 
+test("a listener can preview and seek without creating a download", async () => {
+  await leaveOn((source) => source === "ytdlp");
+  const listener = new AurralApi(ports);
+  await listener.login(LISTENER);
+  const release = worldRelease(13);
+  const [song] = release.files;
+  assert.ok(song);
+  const query = new URLSearchParams({
+    artistName: release.artist,
+    trackName: song.title,
+    albumName: release.album,
+    durationMs: String(song.durationMs),
+  });
+  assert.ok(listener.token);
+  const endpoint = `${api.base}/api/previews`;
+  assert.equal((await fetch(`${endpoint}?${query}`)).status, 401);
+  const url = `${endpoint}?${query}&token=${listener.token}`;
+  const jobs = () => aurralRows("SELECT id FROM download_jobs WHERE track_name = ?", song.title);
+  const before = jobs();
+  assert.equal((await fetch(url + "&prepare=buffer")).status, 204);
+  for (const start of [0, 1200000]) {
+    const response = await fetch(url, { headers: { range: `bytes=${start}-${start + 15}` } });
+    assert.equal(response.status, 206);
+    assert.equal((await response.arrayBuffer()).byteLength, 16);
+  }
+  assert.deepEqual(jobs(), before);
+  await leaveOn(() => false);
+  assert.equal((await fetch(url)).status, 404);
+  const owned = new URLSearchParams({
+    artistName: "The Beatles",
+    trackName: "Come Together",
+    albumName: "Abbey Road",
+    token: listener.token,
+  });
+  const localTrack = await fetch(`${endpoint}?${owned}`, { headers: { range: "bytes=0-15" } });
+  assert.equal(localTrack.status, 206);
+  assert.equal((await localTrack.arrayBuffer()).byteLength, 16);
+});
+
 test("preparation shares one YouTube search and playback gets the requested job’s stream", async (t) => {
   await leaveOn((source) => source === "ytdlp");
   const release = worldRelease(JOURNEYS.length + 2);

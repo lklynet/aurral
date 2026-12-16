@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { spawn } from "child_process";
 import { randomUUID } from "crypto";
 import fs from "fs";
@@ -16,6 +17,8 @@ import { resolveYtdlpStagingRoot } from "./downloadFolderConfig.ts";
 import { youtubeWebVideoSearch } from "./apiClients/youtube.ts";
 import {
   downloadAudioFast,
+  type ExtractedDirectAudio,
+  isPythonZipapp,
   prefetchYtdlpExtract,
   searchVideosFast,
   warmUpYtdlpFast,
@@ -460,6 +463,42 @@ export class YtdlpClient {
     if (youtubeLimited() || !this.isConfigured()) return null;
     if (String(getSettings(this._config).cookiesPath || "").trim()) return null;
     return prefetchYtdlpExtract(getBinaryPath(), videoUrl);
+  }
+
+  async previewAudio(videoUrl: string): Promise<ExtractedDirectAudio | null> {
+    if (youtubeLimited() || !this.isConfigured()) return null;
+    if (!getSettings(this._config).cookiesPath && isPythonZipapp(getBinaryPath()).zipapp) {
+      return this.prefetchAudio(videoUrl);
+    }
+    const { stdout } = await runYtdlp(
+      [
+        "--no-playlist",
+        "--no-warnings",
+        "--skip-download",
+        "--dump-json",
+        "-f",
+        "140/ba[ext=m4a]/ba",
+        "--",
+        videoUrl,
+      ],
+      { config: this._config, timeoutMs: 5000 },
+    );
+    const info = v.parse(
+      v.object({
+        url: v.string(),
+        id: v.string(),
+        ext: v.string(),
+        filesize: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100 * 1024 * 1024)),
+        http_headers: v.optional(v.record(v.string(), v.string()), {}),
+      }),
+      JSON.parse(stdout),
+    );
+    return {
+      url: info.url,
+      httpHeaders: info.http_headers,
+      filesize: info.filesize,
+      info: { id: info.id, ext: info.ext },
+    };
   }
 
   downloadAudio(videoUrl: string, options: Parameters<typeof downloadAudioFor>[2]) {

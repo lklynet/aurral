@@ -1,3 +1,4 @@
+import type { QueueTrack } from "../utils/audioQueue.ts";
 import { Pause, Play, SoundWave, Stop } from "./icons";
 
 type PlaybackState = {
@@ -8,7 +9,10 @@ type PlaybackState = {
 };
 
 export type PlaybackControl = PlaybackState & { toggle: () => unknown };
-export type TrackPlayback = PlaybackState & { onPlay?: (() => void) | null };
+export type TrackPlayback = PlaybackState & {
+  resolvePreview?: () => QueueTrack;
+  onPlay?: (() => void) | null;
+};
 
 export function playbackAction({ playing, previewOnly, sample }: PlaybackState) {
   if (playing && previewOnly && sample)

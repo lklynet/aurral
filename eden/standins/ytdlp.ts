@@ -1,3 +1,4 @@
+import { previewClip } from "../outside/deezer.ts";
 import { copyFileSync } from "node:fs";
 import path from "node:path";
 import { WORLD_RELEASES, readWorldManifest, worldSongId } from "../library/generate.ts";
@@ -54,7 +55,18 @@ if (args.includes("--flat-playlist")) {
     console.log(JSON.stringify(describe(song)));
 } else if (args.includes("--dump-json")) {
   // Aurral tests yt-dlp with a fixed video that Eden has no song for.
-  console.log(JSON.stringify(found ? describe(found) : { id: "eden", title: "Eden" }));
+  console.log(
+    JSON.stringify(
+      found
+        ? {
+            ...describe(found),
+            ext: "mp3",
+            filesize: previewClip.length * 4,
+            url: `https://eden.googlevideo.com/audio/${found.id}`,
+          }
+        : { id: "eden", title: "Eden" },
+    ),
+  );
 } else if (found && args.includes("-o") && output) {
   copyFileSync(
     path.join(ROOT, WORLD_RELEASES, found.release.name, found.file.name),

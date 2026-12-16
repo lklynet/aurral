@@ -33,11 +33,23 @@ const send = (response: ServerResponse, status: number, body: unknown) => {
   response.end(JSON.stringify(body));
 };
 
+function sendAudio(request: IncomingMessage, response: ServerResponse) {
+  const data = Buffer.concat(Array(4).fill(previewClip));
+  const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(request.headers.range ?? "") ?? [];
+  if (!from || !to || Number(to) >= data.length) return send(response, 416, {});
+  response.writeHead(206, {
+    "Content-Range": `bytes ${from}-${to}/${data.length}`,
+    "Content-Type": "audio/mpeg",
+  });
+  response.end(data.subarray(Number(from), Number(to) + 1));
+}
+
 async function answer(url: URL, request: IncomingMessage, response: ServerResponse) {
   const method = request.method ?? "GET";
   const body = await text(request);
   requests.push({ host: url.hostname, method, path: `${url.pathname}${url.search}`, body });
   if (requests.length > KEPT_REQUESTS) requests.shift();
+  if (url.hostname === "eden.googlevideo.com") return sendAudio(request, response);
   const service = outsideByHost.get(url.hostname);
   const found = service?.respond({ url, method, body }, music);
   if (found !== undefined) return send(response, 200, found);

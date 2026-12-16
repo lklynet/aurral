@@ -34,14 +34,18 @@ test("flow playback can opt out of listening history", () => {
   assert.equal(normalizePlaylistQueueTrack(track, { recordHistory: false }).recordHistory, false);
 });
 
-test("playlist and saved Flow previews stay marked and out of listening history", () => {
+test("playlist and saved Flow previews preserve the listening history preference", () => {
   for (const sample of [
     { ...track, isPreview: true },
     { ...track, status: "saved" as const },
   ]) {
     const queued = normalizePlaylistQueueTrack(sample, { recordHistory: true });
     assert.equal(queued.isPreview, true);
-    assert.equal(queued.recordHistory, false);
+    assert.equal(queued.recordHistory, true);
+    assert.equal(
+      normalizePlaylistQueueTrack(sample, { recordHistory: false }).recordHistory,
+      false,
+    );
     assert.equal(findPlaybackTrack([sample], queued), sample);
     assert.equal(findPlaybackTrack([track], queued), undefined);
     assert.equal(findPlaybackTrack([queued], normalizePlaylistQueueTrack(track)), undefined);
@@ -261,7 +265,7 @@ const remainingIds = (state: ReturnType<typeof queueReducer>) =>
     .map((index) => requireFixture(state.queue[index]).id);
 const allIds = queueTracks.map((track) => track.id);
 
-test("Play and Shuffle keep full songs together while an explicit preview collection advances through clips", () => {
+test("Play and Shuffle preserve mixed queues and advance through previews", () => {
   const clip = normalizePreviewTrack({ id: "clip", preview_url: "/clip" }, "Artist");
   const mixed = [clip, ...queueTracks, { ...clip, id: "other" }];
   for (const shuffle of [false, true]) {
@@ -269,7 +273,7 @@ test("Play and Shuffle keep full songs together while an explicit preview collec
     assert.equal(currentId(state), "t4");
     assert.deepEqual(
       state.queue.map((entry) => entry.id),
-      allIds,
+      mixed.map((entry) => entry.id),
     );
   }
   const previews = startQueue({ tracks: [clip, { ...clip, id: "other" }] });
@@ -690,6 +694,21 @@ test("a missing track leaves the queue and the next one takes its place", () => 
   assert.equal(currentId(secondMissing), "t2");
   assert.equal(secondMissing.autoplay, false);
   assert.equal(secondMissing.queue.length, 2);
+  const mixed = queueReducer(
+    {
+      ...firstMissing,
+      queue: firstMissing.queue.map((track) =>
+        track.id === "t2" ? { ...track, isPreview: false } : track,
+      ),
+    },
+    {
+      type: "REMOVE_MISSING",
+      entryId: entryOf(firstMissing, "t1"),
+      autoplay: true,
+    },
+  );
+  assert.equal(currentId(mixed), "t2");
+  assert.equal(mixed.autoplay, true);
 });
 
 test("clearing up next keeps the current track and undo brings the cleared tracks back", () => {
@@ -951,6 +970,7 @@ test("switching previews preserves the interrupted queue, position and playback 
     const first = queueReducer(original, {
       type: "PREVIEW",
       track: sample,
+      source: { type: "flow", id: "daily", label: "Daily" },
       position: 102.5,
       playing,
     });
@@ -960,6 +980,8 @@ test("switching previews preserves the interrupted queue, position and playback 
       position: 3,
       playing: true,
     });
+    assert.equal(first.preview?.track.queueSource?.id, "daily");
+    assert.equal(second.preview?.track.queueSource, null);
     assert.equal(second.preview?.track.title, "Other");
     assert.equal(second.preview?.position, 102.5);
     const restored = queueReducer(second, { type: "END_PREVIEW" });

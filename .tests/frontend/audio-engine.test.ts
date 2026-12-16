@@ -175,6 +175,39 @@ test("preloading the next track adds no audio element", () => {
   assert.equal(active.playCalls, 2);
 });
 
+test("preparing the next preview waits for five seconds of listening and follows track changes", () => {
+  const { engine, nodes } = setup();
+  const prepare = vi.fn();
+  engine.load({ src: "/first" });
+  const node = nodes[0];
+  assert.ok(node);
+  const progress = (position: number) => {
+    node.currentTime = position;
+    node.dispatchEvent(new Event("timeupdate"));
+  };
+  node.start();
+  const skipped = new AbortController();
+  engine.afterListening(5, prepare, skipped.signal);
+  progress(0);
+  progress(4);
+  skipped.abort();
+  engine.load({ src: "/second" });
+  node.start();
+  engine.afterListening(5, prepare, new AbortController().signal);
+  progress(0);
+  progress(2);
+  node.dispatchEvent(new Event("seeking"));
+  progress(120);
+  progress(122);
+  engine.pause();
+  engine.play();
+  node.start();
+  assert.equal(prepare.mock.calls.length, 0);
+  progress(123);
+  progress(125);
+  assert.equal(prepare.mock.calls.length, 1);
+});
+
 test("the persistent element keeps normal pause, resume, seek, volume, and mute behavior", () => {
   const { engine, nodes } = setup();
   const seenPositions: number[] = [];
@@ -749,4 +782,35 @@ test("switching to AirPlay during analysis keeps playback on the selected output
   assert.equal(engine.getSnapshot().smartRepeat, null);
   assert.equal(fixture.starts.mock.calls.length, 0);
   engine.unload();
+});
+
+test("full previews count at the listening threshold and clip fallback never counts", () => {
+  for (const mode of ["full", "fallback", "clip"]) {
+    const { engine, nodes } = setup();
+    const played = vi.fn();
+    const error = vi.fn();
+    engine.load({
+      src: "/clip",
+      isPreview: true,
+      fullPreviewSrc: mode === "clip" ? undefined : "/full",
+      onPlayed: played,
+      onLoadError: error,
+    });
+    const node = nodes[0];
+    assert.ok(node);
+    if (mode === "fallback") {
+      assert.equal(node.src, "/full");
+      node.dispatchEvent(new Event("error"));
+      assert.equal(node.playCalls, 2);
+    }
+    assert.equal(node.src, mode === "full" ? "/full" : "/clip");
+    node.start();
+    for (const position of [0, 89, 91, 100]) {
+      node.currentTime = position;
+      node.dispatchEvent(new Event("timeupdate"));
+      assert.equal(played.mock.calls.length, mode === "full" && position >= 90 ? 1 : 0);
+    }
+    node.dispatchEvent(new Event("error"));
+    assert.equal(error.mock.calls.length, 1);
+  }
 });

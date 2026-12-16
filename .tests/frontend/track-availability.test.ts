@@ -5,7 +5,6 @@ import {
   withSyncedPreviews,
   getTrackSearchAction,
   playlistPlaybackCounts,
-  playlistCardPlayback,
   playlistQueue,
   flowPlaybackCounts,
 } from "../../frontend/src/utils/trackAvailability.ts";
@@ -36,16 +35,12 @@ test("availability counts playable completed tracks, including tracks reused fro
     { id: "unavailable", status: "done", isPreview: true },
     { id: "pending", status: "pending", streamUrl: "/not-ready" },
   ];
-  assert.deepEqual(playlistQueue(mixed), tracks.slice(0, 2));
+  assert.deepEqual(playlistQueue(mixed), mixed.slice(0, 4));
   assert.deepEqual(
-    playlistQueue(mixed, true).map(({ id }) => id),
+    playlistQueue(mixed, "previews").map(({ id }) => id),
     ["clip", "saved"],
   );
-  assert.deepEqual(playlistQueue(mixed.slice(2)), []);
-  const clips = mixed.slice(2);
-  assert.deepEqual(playlistCardPlayback([...clips, ...mixed]), { tracks: tracks.slice(0, 2) });
-  assert.deepEqual(playlistCardPlayback(clips), { tracks: [], sample: clips[0] });
-  assert.deepEqual(playlistCardPlayback(clips.slice(2)), { tracks: [], sample: undefined });
+  assert.deepEqual(playlistQueue(mixed, "owned"), tracks.slice(0, 2));
   assert.deepEqual(playlistPlaybackCounts(mixed), { full: 2, previews: 2, unavailable: 2 });
   assert.deepEqual(
     tracks.map((track) => getTrackAvailability(track).label),
@@ -64,7 +59,7 @@ test("availability counts playable completed tracks, including tracks reused fro
   assert.deepEqual(playlistPlaybackCounts(tracks), { full: 3, previews: 0, unavailable: 5 });
 });
 
-test("sync keeps samples separate from full songs as downloads finish", () => {
+test("sync mixes previews and finished downloads in playlist order", () => {
   const song = { artistName: "AC/DC", trackName: "Back In Black", durationMs: 255000 };
   const jobs = [
     { ...song, id: "first", status: "pending" },
@@ -74,9 +69,12 @@ test("sync keeps samples separate from full songs as downloads finish", () => {
     { ...song, id: "fifth", status: "failed", trackName: "" },
   ] as const;
   const tracks = withSyncedPreviews(jobs, (path) => path);
-  assert.deepEqual(playlistQueue(tracks), [jobs[1]]);
   assert.deepEqual(
-    playlistQueue(tracks, true).map((track) => track.id),
+    playlistQueue(tracks).map((track) => track.id),
+    ["first", "second", "third"],
+  );
+  assert.deepEqual(
+    playlistQueue(tracks, "previews").map((track) => track.id),
     ["first", "third"],
   );
   assert.equal(tracks[0]?.status, "pending");

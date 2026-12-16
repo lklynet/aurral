@@ -107,7 +107,7 @@ export function artistPlayback(
     queueTrack?.isPreview ? [queueTrack] : [],
   );
   return {
-    playAll: files.length ? files.map((file) => libraryQueueTrack(file)) : previews,
+    playAll: [...files.map((file) => libraryQueueTrack(file)), ...previews],
     previews,
   };
 }
@@ -122,7 +122,7 @@ function buildPopularQueueTrack(
 ) {
   if (libraryPending) return null;
   if (owned) return libraryQueueTrack(owned, track.artworkUrl);
-  if (track.preview_url) {
+  if (track.title && artistName) {
     return normalizePreviewTrack(track, artistName, { id: `${id}:preview`, artistMbid: mbid });
   }
   return null;

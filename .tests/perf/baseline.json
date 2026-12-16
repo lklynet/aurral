@@ -823,6 +823,20 @@
     "bytes": 69,
     "scans": []
   },
+  "track preview": {
+    "queries": {
+      "cold": 3,
+      "warm": 3
+    },
+    "bytes": 0,
+    "scans": [],
+    "calls": {
+      "www.youtube.com": {
+        "cold": 1,
+        "warm": 0
+      }
+    }
+  },
   "track download prepare": {
     "queries": {
       "cold": 5,

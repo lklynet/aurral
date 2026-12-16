@@ -16,6 +16,7 @@ import { getLibraryTrackOwnership } from "./libraryQueryService.ts";
 import { getCachedAlbumByMbidSync } from "./providers/metadataProvider.ts";
 import { selectAlbumRelease } from "./providers/metadataRanking.ts";
 import { buildSourceCandidates, usableEvaluationEntries } from "./trackMatching/index.ts";
+import { forgetYtdlpExtraction } from "./ytdlpFast.ts";
 import { songUrl } from "./ytdlpClient.ts";
 import { primaryYtdlpSongQuery } from "./ytdlpSource.ts";
 
@@ -136,11 +137,9 @@ async function pickWinningSongFromResults(
     results: mapSongsForMatching(songs),
     request,
   });
-  const hasReadySong = evaluation.evaluations.some(
+  const winner = usableEvaluationEntries(evaluation).find(
     ({ decision }) => decision === "accept" || decision === "verify",
-  );
-  if (!hasReadySong) return null;
-  const winner = usableEvaluationEntries(evaluation)[0]?.candidate.raw;
+  )?.candidate.raw;
   return winner && "url" in winner && typeof winner.url === "string" ? winner.url : null;
 }
 
@@ -198,6 +197,32 @@ function claimPrepareSlot(
   return query;
 }
 
+async function findYoutubeSong(request: ReturnType<typeof toEvalTrack>, query: string) {
+  const songs = (await prefetchYoutubeSongSearch(query)) ?? [];
+  return youtubeLimited() ? null : pickWinningSongFromResults(songs, request);
+}
+
+export async function resolvePreviewHere(track: FastYtdlpPrepareTrack, expiredId?: string) {
+  const client = getDownloadClient("ytdlp");
+  if (!client.isConfigured() || youtubeLimited() || activePrepares >= MAX_CONCURRENT_PREPARES)
+    return null;
+  const request = toEvalTrack(track);
+  const query = primaryYtdlpSongQuery(request);
+  if (!query) return null;
+  activePrepares++;
+  try {
+    client.warmUp();
+    const url = await findYoutubeSong(request, query);
+    if (!url) return null;
+    if (expiredId) forgetYtdlpExtraction(expiredId);
+    const audio = await client.previewAudio(url);
+    if (!audio || !audio.info.id || songUrl(audio.info.id) !== url) return null;
+    return { ...audio, info: { id: audio.info.id, ext: audio.info.ext } };
+  } finally {
+    activePrepares--;
+  }
+}
+
 export async function prepareFastYtdlpTrackHere(
   track: FastYtdlpPrepareTrack,
   options: PrepareFastYtdlpOptions = {},
@@ -210,11 +235,9 @@ export async function prepareFastYtdlpTrackHere(
   ytdlp.warmUp();
   activePrepares += 1;
   try {
-    const songs = (await prefetchYoutubeSongSearch(query)) ?? [];
+    const song = await findYoutubeSong(request, query);
     if (youtubeLimited()) return false;
-    const winnerUrl =
-      (await pickWinningSongFromResults(songs, request)) ??
-      (await pickWinningFallbackVideoUrl(query, request));
+    const winnerUrl = song ?? (await pickWinningFallbackVideoUrl(query, request));
     if (winnerUrl) await ytdlp.prefetchAudio(winnerUrl);
     return Boolean(winnerUrl);
   } catch {

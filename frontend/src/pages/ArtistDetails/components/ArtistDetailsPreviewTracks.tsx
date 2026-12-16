@@ -60,6 +60,7 @@ function SongList({
   const selectSongs = useSongSelectionMenu();
   if (!mbid) return null;
   const source = { type: "artist-all", id: mbid, label: artistName };
+  const mixed = props.resolvedTracks.some((entry) => entry.queueTrack?.isPreview);
   const picks = tracks.map((entry) => ({
     key: entry.id,
     entry,
@@ -80,7 +81,7 @@ function SongList({
       time: formatDuration(song.durationMs),
       previewOnly,
       ...playback(queueTrack),
-      ...(owned && props.local?.playback?.track(owned.libraryTrackId)),
+      ...(!mixed && owned && props.local?.playback?.track(owned.libraryTrackId)),
       libraryTrackId: song.libraryTrackId,
       ...songMenu(song, queueTrack, source),
     };
