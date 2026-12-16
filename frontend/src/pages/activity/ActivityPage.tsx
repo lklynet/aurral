@@ -1,23 +1,16 @@
-import { Activity, useState } from "react";
+import { useState } from "react";
 import { Navigate, useLocation } from "react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
-import { ChevronLeft, ChevronRight, Search, SlidersHorizontal } from "../../components/icons";
+import { ChevronLeft, ChevronRight, Pause, Play, Search, X } from "../../components/icons";
 import TooltipButton from "../../components/TooltipButton";
 import { ConfirmModal } from "../../components/ConfirmModal";
-import { ModalShell } from "../../components/PlaylistModals";
 import StatePanel from "../../components/StatePanel";
 import { Select } from "../../components/Select";
 import { useAuth } from "../../contexts/AuthContext";
 import { useToast } from "../../contexts/ToastContext";
 import { useClampPage } from "../../hooks/usePageParam.ts";
-import { useDebouncedValue } from "../../hooks/useDebouncedValue";
-import {
-  activityView,
-  activityViews,
-  activityPath,
-  type ActivityView,
-} from "../../navigation/activityNavConfig";
+import { activityView, activityViews, activityPath } from "../../navigation/activityNavConfig";
 import ActivityLink from "../../navigation/ActivityLink";
 import { queryKeys } from "../../queryClient";
 import { getActivityPollIntervalMs } from "../../utils/requestScheduling";
@@ -30,10 +23,8 @@ import {
   refreshActivity,
   useActivitySnapshot,
   type Filter,
-  type Group,
   type ListData,
   type Screen,
-  type Snapshot,
 } from "./activityData";
 import ActivityRequestRow, { GroupRow, WantedRow } from "./ActivityRequestRow";
 import ActivityRetryAll from "./ActivityRetryAll";
@@ -49,16 +40,14 @@ const titles = {
 };
 const empty = {
   queue: "No downloads in the queue",
-  groups: "No downloads in the queue",
   group: "No tracks remaining",
   review: "No tracks to review",
   history: "No recent activity",
   missing: "No missing tracks",
   upgrades: "No upgrades needed",
-  search: "No results",
 };
 
-function Manage() {
+function QueueControls({ isConnected }: { isConnected: boolean }) {
   const { user } = useAuth();
   const admin = user?.role === "admin";
   const {
@@ -66,9 +55,10 @@ function Manage() {
     isError,
     refetch,
   } = useQuery({
-    queryKey: [...queryKeys.activityRequests(user?.id), "controls"],
+    queryKey: [...queryKeys.activityRequests(user?.id), "live", "controls"],
     queryFn: ({ signal }) =>
       parseResponse(requestsClient.controls.$get(undefined, { init: { signal } })),
+    refetchInterval: getActivityPollIntervalMs({ isConnected, isListLikeView: true }),
     staleTime: 0,
   });
   const [confirm, setConfirm] = useState(false);
@@ -82,27 +72,32 @@ function Manage() {
     onError: (error) => showError(getApiErrorMessage(error, "Couldn’t update downloads.")),
   });
   if (isError) return <StatePanel role="alert" title="Couldn’t load downloads" onRetry={refetch} />;
-  if (!controls) return <p role="status">Loading downloads…</p>;
+  if (!controls) return null;
   return (
     <>
-      {admin && (
+      {admin ? (
         <button
-          className="activity-option"
+          className="btn btn-secondary"
           disabled={change.isPending}
           onClick={() => change.mutate(controls.paused ? "resume" : "pause")}
         >
-          {controls.paused ? "Resume downloads" : "Pause downloads"}
+          {controls.paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
+          {controls.paused ? "Resume" : "Pause"}
         </button>
+      ) : (
+        controls.paused && <span>Downloads paused</span>
       )}
       {controls.cancelable > 0 && (
-        <button className="activity-option" onClick={() => setConfirm(true)}>
-          Cancel all downloads
+        <button
+          className="btn btn-danger"
+          disabled={change.isPending}
+          onClick={() => setConfirm(true)}
+        >
+          <X aria-hidden="true" />
+          Cancel all
         </button>
       )}
       {controls.retryable > 0 && <ActivityRetryAll status="cancelled" count={controls.retryable} />}
-      {!admin && !(controls.cancelable + controls.retryable) && (
-        <p className="activity-empty">No downloads to manage</p>
-      )}
       <ConfirmModal
         open={confirm}
         title="Cancel all downloads?"
@@ -131,7 +126,8 @@ function SearchAll({ view }: { view: "missing" | "upgrades" }) {
     onError: (error) => showError(getApiErrorMessage(error, "Couldn’t start the search.")),
   });
   return (
-    <button className="btn btn-ghost" onClick={() => action.mutate()} disabled={action.isPending}>
+    <button className="btn btn-primary" onClick={() => action.mutate()} disabled={action.isPending}>
+      <Search aria-hidden="true" />
       Search all
     </button>
   );
@@ -139,26 +135,38 @@ function SearchAll({ view }: { view: "missing" | "upgrades" }) {
 
 function Results({
   data,
-  open,
+  screen,
+  isConnected,
   filtered,
 }: {
-  data: ListData;
-  open: (group: Group) => void;
+  data?: ListData;
+  screen: Screen;
+  isConnected: boolean;
   filtered: boolean;
 }) {
+  if (!data)
+    return (
+      <p role="status" className="activity-empty">
+        Loading activity…
+      </p>
+    );
   if (!data.total) return <StatePanel title={filtered ? "No results" : empty[data.view]} />;
-  if (data.view === "groups")
-    return data.items.map((group) => (
-      <GroupRow key={group.key} group={group} open={() => open(group)} />
-    ));
+  if (data.view === "queue")
+    return data.items.map((group) =>
+      group.track ? (
+        <ActivityRequestRow key={group.key} item={group.track} screen={screen} />
+      ) : (
+        <GroupRow key={group.key} group={group}>
+          <ActivityList screen={{ view: "group", group }} isConnected={isConnected} />
+        </GroupRow>
+      ),
+    );
   if ("wanted" in data) return data.items.map((job) => <WantedRow key={job.id} job={job} />);
-  return data.items.map((item) => (
-    <ActivityRequestRow key={item.id} item={item} time={data.view === "history"} />
-  ));
+  return data.items.map((item) => <ActivityRequestRow key={item.id} item={item} screen={screen} />);
 }
 
 const recentFilters = [
-  { value: "all", label: "All activity" },
+  { value: "all", label: "All history" },
   { value: "completed", label: "Completed" },
   { value: "failed", label: "Failed" },
   { value: "cancelled", label: "Cancelled" },
@@ -175,7 +183,6 @@ function PageControls({
   filter,
   setFilter,
   setPage,
-  q,
 }: {
   screen: Screen;
   page: number;
@@ -183,11 +190,11 @@ function PageControls({
   filter: Filter;
   setFilter: (value: Filter) => void;
   setPage: (value: number) => void;
-  q: string;
 }) {
   const { view } = screen;
-  const filters = screen.view === "group" && screen.group.added !== null ? groupFilters : undefined;
+  const filters = screen.view === "group" && screen.group.added ? groupFilters : undefined;
   const options = view === "history" ? recentFilters : filters;
+  if (!options && total <= pageSize && !page) return null;
   return (
     <div className="activity-pages">
       {options && (
@@ -201,7 +208,6 @@ function PageControls({
           }}
         />
       )}
-      {(view === "missing" || view === "upgrades") && total > 0 && !q && <SearchAll view={view} />}
       <span>
         {total > 0 &&
           (page * pageSize + 1).toLocaleString() +
@@ -234,7 +240,7 @@ function PageControls({
   );
 }
 
-function initialSearch(view: Screen["view"], state: unknown) {
+function reviewTrack(view: Screen["view"], state: unknown) {
   if (view !== "review" || !state || typeof state !== "object" || !("reviewTrack" in state))
     return "";
   return typeof state.reviewTrack === "string" ? state.reviewTrack.slice(0, 200) : "";
@@ -242,152 +248,77 @@ function initialSearch(view: Screen["view"], state: unknown) {
 function useActivityList(
   screen: Screen,
   page: number,
-  search: string,
+  q: string,
   filter: Filter,
   isConnected: boolean,
 ) {
   const { user } = useAuth();
   const { view } = screen;
-  const q = useDebouncedValue(search, 200);
-  const settled = q === search;
   const scope = view === "missing" || view === "upgrades" ? "wanted" : "live";
-  const query = useQuery({
-    enabled: settled,
-    queryKey: [...queryKeys.activityRequests(user?.id), scope, screen, page, q, filter],
+  const group = screen.view === "group" ? screen.group.key : undefined;
+  return useQuery({
+    queryKey: [...queryKeys.activityRequests(user?.id), scope, view, group, page, q, filter],
     queryFn: ({ signal }) => loadActivity(screen, page, q, filter, signal),
     refetchInterval: ({ state: { data } }) =>
       getActivityPollIntervalMs({
         isConnected,
         isListLikeView: view !== "history",
-        items: data && data.view !== "groups" && !("wanted" in data) ? data.items : undefined,
+        items: progressItems(data),
       }),
     staleTime: 0,
     gcTime: 30000,
   });
-  return {
-    data: settled ? query.data : undefined,
-    isError: settled && query.isError,
-    refetch: query.refetch,
-  };
+}
+
+function progressItems(data?: ListData) {
+  if (!data || "wanted" in data) return;
+  return data.view === "queue"
+    ? data.items.flatMap((group) => (group.track ? [group.track] : []))
+    : data.items;
 }
 
 function ActivityList({
   screen,
   isConnected,
-  open,
-  controls,
+  header,
 }: {
   screen: Screen;
   isConnected: boolean;
-  open: (group: Group) => void;
-  controls?: React.ReactNode;
+  header?: (total: number) => React.ReactNode;
 }) {
-  const { view } = screen;
   const [page, setPage] = useState(0);
-  const state: unknown = useLocation().state;
-  const [search, setSearch] = useState(() => initialSearch(view, state));
-  const [filter, setFilter] = useState<Filter>(view === "group" ? "remaining" : "all");
-  const q = search.trim();
+  const defaultFilter = screen.view === "group" ? "remaining" : "all";
+  const [filter, setFilter] = useState<Filter>(defaultFilter);
+  const q = reviewTrack(screen.view, useLocation().state);
   const { data, isError, refetch } = useActivityList(screen, page, q, filter, isConnected);
   const total = data?.total ?? 0;
   useClampPage(page, data ? Math.max(0, Math.ceil(total / pageSize) - 1) : undefined, setPage);
   return (
     <>
-      <div className="activity-tools">
-        <label className="activity-find">
-          <Search />
-          <input
-            type="search"
-            maxLength={200}
-            aria-label="Search activity"
-            placeholder="Search activity"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(0);
-            }}
-          />
-        </label>
-        {controls}
-        <PageControls
-          screen={screen}
-          page={page}
-          total={total}
-          filter={filter}
-          setFilter={setFilter}
-          setPage={setPage}
-          q={q}
-        />
-      </div>
-      {isError && <StatePanel role="alert" title="Couldn’t load activity" onRetry={refetch} />}
-      {!isError && !data && (
-        <p role="status" className="activity-empty">
-          Loading activity…
-        </p>
+      {header?.(total)}
+      {q && (
+        <ActivityLink className="btn btn-ghost" view="review" replace>
+          <ChevronLeft />
+          All reviews
+        </ActivityLink>
       )}
-      {!isError && data && (
+      <PageControls
+        screen={screen}
+        page={page}
+        total={total}
+        filter={filter}
+        setFilter={setFilter}
+        setPage={setPage}
+      />
+      {isError ? (
+        <StatePanel role="alert" title="Couldn’t load activity" onRetry={refetch} />
+      ) : (
         <Results
           data={data}
-          open={open}
-          filtered={!!q || (filter !== "remaining" && filter !== "all")}
-        />
-      )}
-    </>
-  );
-}
-
-const queueViews = [
-  { value: "queue", label: "Tracks" },
-  { value: "groups", label: "Groups" },
-  { value: "search", label: "All activity" },
-] as const;
-function ActivityContent({
-  view,
-  isConnected,
-  data,
-}: {
-  view: ActivityView;
-  isConnected: boolean;
-  data?: Snapshot;
-}) {
-  const { hasFeature } = useAuth();
-  const enabled = hasFeature("activityQueue");
-  const [mode, setMode] = useState<"queue" | "groups" | "search">(enabled ? "queue" : "groups");
-  const [group, setGroup] = useState<Group>();
-  const screen = view === "queue" ? mode : view;
-  return (
-    <>
-      {screen === "queue" && data && <BackgroundActivity data={data} />}
-      <Activity mode={group ? "hidden" : "visible"}>
-        <ActivityList
-          key={screen}
-          screen={{ view: screen }}
-          open={setGroup}
+          screen={screen}
           isConnected={isConnected}
-          controls={
-            view === "queue" && (
-              <Select
-                aria-label="Queue view"
-                options={enabled ? queueViews : queueViews.slice(1)}
-                value={mode}
-                onChange={setMode}
-              />
-            )
-          }
+          filtered={!!q || !["remaining", "all"].includes(filter)}
         />
-      </Activity>
-      {group && (
-        <>
-          <button className="btn btn-ghost" onClick={() => setGroup(undefined)}>
-            <ChevronLeft />
-            {group.title}
-          </button>
-          <ActivityList
-            screen={{ view: "group", group }}
-            open={setGroup}
-            isConnected={isConnected}
-          />
-        </>
       )}
     </>
   );
@@ -397,7 +328,6 @@ export default function ActivityPage() {
   const { pathname, search } = useLocation();
   const view = activityView(pathname, search);
   const { user, hasPermission } = useAuth();
-  const [manage, setManage] = useState(false);
   const {
     snapshot: { data },
     isConnected,
@@ -410,41 +340,47 @@ export default function ActivityPage() {
   const counts = { queue: data?.queue?.total, review: data?.review.total };
   return (
     <div className="activity-page">
-      <div className="feed-page__title-row">
-        <h1 className="page-title">Activity</h1>
-        <button className="btn btn-ghost" onClick={() => setManage(true)}>
-          <SlidersHorizontal />
-          Manage downloads
-        </button>
-      </div>
-      <nav className="activity-tabs" aria-label="Activity views">
-        {views.map((tab) => {
-          const count = tab === "queue" || tab === "review" ? counts[tab] : null;
-          return (
-            <ActivityLink
-              key={tab}
-              view={tab}
-              replace
-              aria-current={view === tab ? "page" : undefined}
-            >
-              {titles[tab]}
-              {!!count && <span>{count.toLocaleString()}</span>}
-            </ActivityLink>
-          );
-        })}
-      </nav>
-      {data?.paused && (
-        <button className="btn btn-ghost" onClick={() => setManage(true)}>
-          Downloads paused
-          <ChevronRight />
-        </button>
-      )}
-      <ActivityContent data={data} key={view} view={view} isConnected={isConnected} />
-      {manage && (
-        <ModalShell open title="Manage downloads" onClose={() => setManage(false)}>
-          <Manage />
-        </ModalShell>
-      )}
+      <ActivityList
+        key={view}
+        screen={{ view }}
+        isConnected={isConnected}
+        header={(total) => (
+          <>
+            <div className="feed-page__title-row">
+              <h1 className="page-title">Activity</h1>
+              <div className="activity-actions">
+                {view === "queue" && <QueueControls isConnected={isConnected} />}
+                {(view === "missing" || view === "upgrades") && total > 0 && (
+                  <SearchAll view={view} />
+                )}
+              </div>
+            </div>
+            <nav className="activity-tabs" aria-label="Activity views">
+              {views.map((tab) => {
+                const count = tab === "queue" || tab === "review" ? counts[tab] : null;
+                return (
+                  <ActivityLink
+                    key={tab}
+                    view={tab}
+                    replace
+                    aria-current={view === tab ? "page" : undefined}
+                  >
+                    {titles[tab]}
+                    {!!count && <span>{count.toLocaleString()}</span>}
+                  </ActivityLink>
+                );
+              })}
+            </nav>
+            {data?.paused && view !== "queue" && (
+              <ActivityLink className="btn btn-ghost">
+                Downloads paused
+                <ChevronRight />
+              </ActivityLink>
+            )}
+            {view === "queue" && data && <BackgroundActivity data={data} showImports={false} />}
+          </>
+        )}
+      />
     </div>
   );
 }

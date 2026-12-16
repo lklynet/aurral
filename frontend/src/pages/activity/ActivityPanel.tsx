@@ -4,6 +4,7 @@ import StatePanel from "../../components/StatePanel";
 import ActivityLink from "../../navigation/ActivityLink";
 import { useActivitySnapshot, type Snapshot } from "./activityData";
 import { Cover, Label, BackgroundActivity, activityResult } from "./ActivitySummary";
+import { describeRequestCause } from "./activityListUtils";
 import "./ActivityPanel.css";
 
 function InProgress({ data }: { data: Snapshot }) {
@@ -21,7 +22,10 @@ function InProgress({ data }: { data: Snapshot }) {
       {queue?.items.map((item) => (
         <ActivityLink replace key={item.id} className="activity-item">
           <Cover item={item} />
-          <Label title={item.trackName || item.title} subtitle={item.artistName} />
+          <Label
+            title={item.trackName || item.title}
+            subtitle={[item.artistName, describeRequestCause(item)].filter(Boolean).join(" · ")}
+          />
           <span className="activity-result">{activityResult(item)}</span>
         </ActivityLink>
       ))}

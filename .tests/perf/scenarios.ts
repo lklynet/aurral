@@ -203,6 +203,15 @@ export const scenarios: Scenario[] = [
   },
   { name: "activity snapshot", activeJobs: 600, requests: () => ["/api/requests/snapshot"] },
   {
+    name: "activity groups",
+    activeJobs: 600,
+    requests: () => [
+      "/api/requests/snapshot?counts=1",
+      "/api/requests/groups",
+      "/api/requests/controls",
+    ],
+  },
+  {
     name: "activity page",
     activeJobs: 600,
     requests: () => ["/api/requests/snapshot?counts=1", "/api/requests/items?view=queue"],

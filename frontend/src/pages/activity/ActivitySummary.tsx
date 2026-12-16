@@ -108,11 +108,17 @@ function AudioAnalysisRow({
   );
 }
 
-export function BackgroundActivity({ data }: { data: Snapshot }) {
+export function BackgroundActivity({
+  data,
+  showImports = true,
+}: {
+  data: Snapshot;
+  showImports?: boolean;
+}) {
   const { imports, analysis } = data;
   return (
     <>
-      {imports && (
+      {showImports && imports && (
         <div className="activity-item">
           <Label
             title={imports.name}
