@@ -54,8 +54,8 @@ export function DeleteArtistModal({
         </h3>
         {readOnlyOnly ? (
           <p className="artist-modal__copy">
-            Aurral stops monitoring <strong>{name}</strong> and drops its wanted albums. Its music
-            in read-only folders stays in the Library.
+            Aurral unfollows <strong>{name}</strong> and drops its wanted albums. Its music in
+            read-only folders stays in the Library.
           </p>
         ) : (
           <p className="artist-modal__copy">

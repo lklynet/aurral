@@ -16,7 +16,7 @@ const describeCauseKind = (
   if (cause.kind === "missing") {
     return trackName && albumName ? `Missing from ${albumName}` : "Missing tracks";
   }
-  if (cause.kind === "monitoring") return "Artist monitoring";
+  if (cause.kind === "monitoring") return "Followed artist";
   if (cause.kind === "request") {
     return requestedBy?.username ? `Requested by ${requestedBy.username}` : "Requested";
   }

@@ -10,7 +10,7 @@ import { setAlbumMonitoring, type MonitoringResult } from "../utils/api/endpoint
 import {
   describeAlbumMonitoringResult,
   getAlbumMonitoredState,
-  getMonitoringMenuAction,
+  watchMenuAction,
   shouldConfirmUnmonitor,
   type AlbumMonitoredRef,
 } from "../utils/monitoring.ts";
@@ -73,7 +73,7 @@ export function useAlbumListMonitoring({
       await queryClient.invalidateQueries({ queryKey: queryKeys.albumStatus(target.id) });
     } catch (error) {
       showError(
-        `Could not ${nextMonitored ? "monitor" : "stop monitoring"} ${target.title || "this album"}. Nothing changed. ${getApiErrorMessage(error, "Try again.")}`,
+        `Could not ${nextMonitored ? "watch" : "stop watching"} ${target.title || "this album"}. Nothing changed. ${getApiErrorMessage(error, "Try again.")}`,
       );
     } finally {
       setPending(null);
@@ -117,11 +117,11 @@ export function useAlbumListMonitoring({
     if (!canChange || !album) return null;
     const monitored = getMonitored(album);
     if (monitored === null) return null;
-    const action = getMonitoringMenuAction({ monitored, hasMissing: hasMissingTracks });
+    const action = watchMenuAction("album", monitored, hasMissingTracks);
     if (!action) return null;
     return {
       id: "monitoring",
-      label: monitored ? "Stop monitoring album" : "Monitor album",
+      ...action,
       icon: monitored ? EyeOff : Eye,
       separatorBefore: true,
       disabled: pending !== null || checking || activeConfirming !== null,
@@ -138,11 +138,11 @@ export function useAlbumListMonitoring({
         open={activeConfirming !== null}
         title={
           activeConfirming?.title
-            ? `Stop monitoring ${activeConfirming.title}?`
-            : "Stop monitoring this album?"
+            ? `Stop watching ${activeConfirming.title}?`
+            : "Stop watching this album?"
         }
         body="Stops searches and upgrades for this album, skips it in artist downloads, and cancels unfinished downloads. Library tracks stay."
-        confirmLabel="Stop monitoring"
+        confirmLabel="Stop watching"
         busyLabel="Stopping"
         busy={pending !== null}
         onCancel={() => setConfirming(null)}

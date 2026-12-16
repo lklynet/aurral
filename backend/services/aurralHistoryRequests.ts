@@ -15,6 +15,7 @@ import {
 } from "./jobs/queues.ts";
 import {
   downloadCause,
+  isFailedTrackRequest,
   downloadTracker,
   type DownloadCause,
 } from "./downloadJobs/downloadTracker.ts";
@@ -137,7 +138,13 @@ function activityAccess(user: RequestUser | null) {
   };
   const actions = (entry: AurralHistoryEntry, job: TrackedJob | null) => {
     if (!user || !job || entry.kind !== "track_download") return {};
-    return jobActionsFor(user, job, () => requesterFromMetadata(entry.metadata)?.userId, canAccess);
+    const actions = jobActionsFor(
+      user,
+      job,
+      () => requesterFromMetadata(entry.metadata)?.userId,
+      canAccess,
+    );
+    return { ...actions, canStopWatching: actions.canControl && isFailedTrackRequest(job) };
   };
   return { visible, actions };
 }
@@ -463,6 +470,7 @@ export interface RequestItem {
   jobRemoved: boolean;
   canControl: boolean;
   canReview: boolean;
+  canStopWatching?: boolean;
 }
 
 type HistoryRequestOptions = {
@@ -480,6 +488,7 @@ type HistoryRequestOptions = {
   jobRemoved?: boolean;
   canControl?: boolean;
   canReview?: boolean;
+  canStopWatching?: boolean;
 };
 
 const firstTrimmedText = (primary: unknown, fallback: unknown) =>
@@ -555,6 +564,7 @@ const buildHistoryControlFields = (entry: AurralHistoryEntry, options: HistoryRe
   jobRemoved: options.jobRemoved ?? false,
   canControl: options.canControl ?? false,
   canReview: options.canReview ?? false,
+  ...(options.canStopWatching && { canStopWatching: true }),
   inQueue:
     entry.status === "processing" || entry.status === "pending" || entry.status === "blocked",
 });

@@ -530,6 +530,25 @@ const selectActiveLibraryRefsStmt = db.prepare<
    WHERE owner_type = 'library' AND status IN ('pending', 'downloading')
    ORDER BY created_at ASC, rowid ASC`,
 );
+const selectFailedTrackRequestsStmt = db.prepare<[number], DownloadJobsRow>(`
+  SELECT job.* FROM ${JOBS_TABLE} AS job
+  WHERE job.owner_type = 'library' AND job.status = 'failed'
+    AND job.request_group_id IS NULL AND job.completed_at <= ? AND job.cancelled_at IS NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM library_tracks AS track
+      WHERE track.mbid = job.track_mbid AND track.monitored = 0
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM ${JOBS_TABLE} AS other
+      WHERE other.owner_type = 'library' AND other.upgrade_for_job_id IS NULL
+        AND lower(trim(coalesce(other.track_name, ''))) = lower(trim(coalesce(job.track_name, '')))
+        AND CASE WHEN job.track_mbid IS NOT NULL AND other.track_mbid IS NOT NULL
+          THEN other.track_mbid = job.track_mbid
+          ELSE other.artist_name = job.artist_name COLLATE NOCASE END
+        AND ((other.created_at, other.rowid) > (job.created_at, job.rowid)
+          OR other.status IN ('pending', 'downloading', 'blocked', 'cancel_requested'))
+    )
+`);
 const selectLibraryIssuesStmt = db.prepare<
   [],
   LibraryRef & { id: string; status: "blocked" | "failed" }
@@ -1122,6 +1141,15 @@ function discardReviewFiles(
     });
   });
 }
+
+export const isFailedTrackRequest = (job: DownloadJob) =>
+  job.status === "failed" &&
+  job.playlistType === "library" &&
+  job.requestKind === "track" &&
+  !job.requestGroupId &&
+  !job.upgradeForJobId &&
+  !job.manualReplacementSearch &&
+  (job.cause?.kind === "request" || job.cause?.kind === "missing");
 
 export const downloadCause = (
   job: Pick<DownloadJob, "cause" | "playlistType" | "upgradeForJobId" | "manualReplacementSearch">,
@@ -2474,7 +2502,11 @@ export class DownloadTracker {
 
   setCancelled(id: string) {
     const job = this.getJob(id);
-    if (!job || !["pending", "downloading", "cancel_requested", "blocked"].includes(job.status)) {
+    if (
+      !job ||
+      (!isFailedTrackRequest(job) &&
+        !["pending", "downloading", "cancel_requested", "blocked"].includes(job.status))
+    ) {
       return false;
     }
     this.clearSlskdPipelineState(id, { clearDownloadMetadata: false });
@@ -2713,6 +2745,10 @@ export class DownloadTracker {
       }
     }
     return count;
+  }
+
+  getFailedTrackRequests(dueBefore: number) {
+    return this._toJobs(selectFailedTrackRequestsStmt.all(dueBefore)).filter(isFailedTrackRequest);
   }
 
   getLibraryIssues() {

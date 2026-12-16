@@ -9,7 +9,7 @@ const labels: Record<Key, string> = {
   accessFlows: "Create and run Flows",
   addArtist: "Add artists",
   addAlbum: "Add albums and tracks",
-  changeMonitoring: "Change monitoring",
+  changeMonitoring: "Follow artists and watch music",
   editAlbumMetadata: "Edit album and track metadata",
   editArtistMetadata: "Edit artist metadata",
   shareFiles: "Share files by link",
@@ -37,7 +37,7 @@ const library: Section = {
     {
       keys: ["changeMonitoring", "editArtistMetadata", "editAlbumMetadata"],
       label: "Manage the Library",
-      help: "Edit matches, tags, artwork and monitoring rules.",
+      help: "Edit matches, tags, artwork and download rules.",
     },
     {
       keys: ["shareFiles"],

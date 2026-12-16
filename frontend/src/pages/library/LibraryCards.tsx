@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { useArtistMonitoring } from "../../components/ArtistMonitoringButtons";
+import { isFriendOnlySources } from "../../hooks/useFriendLibraries.ts";
 import { Info, SlidersHorizontal, Trash2, User } from "../../components/icons";
 import { groupMenuItems, type LibraryMenuItem } from "../../components/LibraryItemMenu";
 import { MusicCard } from "../../components/MusicCard";
@@ -71,9 +73,10 @@ function artistItems(
   artist: LibraryArtist,
   actions: LibraryActions,
   matchItems: LibraryMenuItem[],
+  monitoringItems: LibraryMenuItem[],
 ) {
   const items = libraryArtistItems(artist, actions, matchItems, { playable: true, detail: false });
-  const manage = groupMenuItems(items.manage, [actions.artistMonitoringMenuItem(artist)]);
+  const manage = groupMenuItems(items.manage, monitoringItems);
   return groupMenuItems(
     items.queue,
     items.collection,
@@ -114,21 +117,35 @@ export function LibraryArtistCard({
   matchItems?: LibraryMenuItem[];
 }) {
   const name = artist.name || "Unknown artist";
+  const [opened, setOpened] = useState(false);
+  const canChange = actions.canFollowArtist && !isFriendOnlySources(artist.sources);
+  const monitoring = useArtistMonitoring({
+    mbid: opened && canChange ? artist.mbid : null,
+    artistName: name,
+    canChange,
+    onChanged: actions.artistMonitoringChanged,
+  });
   return (
-    <MusicCard
-      kind="artist"
-      row={row}
-      name={name}
-      link={{ to: actions.libraryArtistPath(artist) }}
-      artwork={<ReleaseCoverImage src={artist.coverUrl} alt="" loading="lazy" />}
-      detail={detail}
-      favorite={actions.favoriteFor("artist", artist)}
-      playback={libraryArtistPlayback(artist, actions, playbackFor)}
-      menu={{
-        onMenuOpen: actions.loadStaticPlaylists,
-        items: artistItems(artist, actions, matchItems),
-      }}
-    />
+    <>
+      <MusicCard
+        kind="artist"
+        row={row}
+        name={name}
+        link={{ to: actions.libraryArtistPath(artist) }}
+        artwork={<ReleaseCoverImage src={artist.coverUrl} alt="" loading="lazy" />}
+        detail={detail}
+        favorite={actions.favoriteFor("artist", artist)}
+        playback={libraryArtistPlayback(artist, actions, playbackFor)}
+        menu={{
+          onMenuOpen: () => {
+            setOpened(true);
+            actions.loadStaticPlaylists();
+          },
+          items: artistItems(artist, actions, matchItems, monitoring.monitoringItems),
+        }}
+      />
+      {monitoring.dialog}
+    </>
   );
 }
 

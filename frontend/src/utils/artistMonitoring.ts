@@ -28,23 +28,17 @@ export const buildArtistMonitoringItems = ({
   const monitored = isArtistMonitored(state);
   return [
     {
-      id: "monitor:on",
-      label: "Monitored",
-      radio: true,
-      selected: monitored,
-      onSelect: () => onSelect({ monitoring: { monitored: true } }),
-    },
-    {
-      id: "monitor:off",
-      label: "Not monitored",
-      radio: true,
-      selected: !monitored,
-      onSelect: () => onSelect({ monitoring: { monitored: false } }),
+      id: monitored ? "monitor:off" : "monitor:on",
+      label: monitored ? "Unfollow artist" : "Follow artist",
+      description: monitored
+        ? "Stop automatic artist downloads. Keep your music."
+        : "Download releases using your rules.",
+      closeBeforeSelect: true,
+      onSelect: () => onSelect({ monitoring: { monitored: !monitored } }),
     },
     {
       id: "monitor:rules",
-      label: "Monitoring rules…",
-      separatorBefore: true,
+      label: "Download rules…",
       closeBeforeSelect: true,
       onSelect: onEditRules,
     },
@@ -52,8 +46,8 @@ export const buildArtistMonitoringItems = ({
 };
 
 export const describeArtistMonitoring = (state: ArtistMonitoringState | null | undefined) => {
-  if (!isArtistMonitored(state)) return "Not monitored";
-  return state?.useDefault === false ? "Custom rules" : "Monitored";
+  if (!isArtistMonitored(state)) return "Not following";
+  return state?.useDefault === false ? "Custom rules" : "Following";
 };
 
 export const describeArtistMonitoringChange = ({
@@ -65,9 +59,9 @@ export const describeArtistMonitoringChange = ({
   request: ArtistMonitoringRequest;
   response?: ArtistMonitoringState;
 }) => {
-  if (!request.monitoring.monitored) return `Stopped monitoring ${name}`;
+  if (!request.monitoring.monitored) return `Unfollowed ${name}`;
   const change =
-    response?.useDefault === false ? `Monitoring ${name} with custom rules` : `Monitoring ${name}`;
+    response?.useDefault === false ? `Following ${name} with custom rules` : `Following ${name}`;
   return response?.monitoring
     ? `${change}. ${summarizeMonitoring(response.monitoring, response).message}`
     : change;

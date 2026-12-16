@@ -340,6 +340,19 @@ test("downloading a missing track in a read-only album leaves the download to th
   assert.equal(trackMonitored(requireFixture(tracks[0]).id), 1);
 });
 
+test("only an explicit request starts a standalone track again after Stop watching", async () => {
+  const track = { artistName: "Slowdive", trackName: "Beyond Eden" };
+  const first = await requestLibraryTrack(track);
+  assert.ok("jobId" in first && first.jobId);
+  downloadTracker.setFailed(first.jobId, "No match");
+  assert.ok(downloadTracker.setCancelled(first.jobId));
+  await requestLibraryTrack(track, { automatic: true });
+  assert.equal(downloadTracker.getByStatus("pending").length, 0);
+  await requestLibraryTrack(track);
+  await requestLibraryTrack(track);
+  assert.equal(downloadTracker.getByStatus("pending").length, 1);
+});
+
 test("requesting a guest track retains canonical album ownership for acquisition", async () => {
   const { artist, album, albumMbid, tracks } = await createAlbum();
   const track = requireFixture(tracks[0]);

@@ -34,6 +34,7 @@ export const API_FEATURES = [
   "streamFlac",
   "smartRepeat",
   "activityActions",
+  "trackRetries",
   "friendLibraries",
   "streamMp4",
   "historyRetryAll",

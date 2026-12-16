@@ -819,6 +819,6 @@ export const setTrackMonitoring = async (
       }),
     ),
   );
-  if (!("monitored" in result)) throw new Error("Track monitoring did not change");
+  if (!("monitored" in result)) throw new Error("Could not update whether you watch this track");
   return result;
 };

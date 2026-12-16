@@ -72,6 +72,31 @@ const JOURNEYS: { source: Source; recordedAs: string }[] = [
   { source: "eden-fixture", recordedAs: "plugin:eden-fixture" },
 ];
 
+test("a failed standalone request can stop daily searches from Activity", async () => {
+  await leaveOn((source) => source === "ytdlp");
+  const { jobId } = v.parse(
+    v.object({ jobId: v.string() }),
+    await api.post("/library/downloads/track", {
+      artistName: "Slowdive",
+      trackName: "Beyond Eden",
+    }),
+  );
+  const status = () =>
+    aurralRows("SELECT status FROM download_jobs WHERE id = ?", jobId)[0]?.status;
+  await until("the track to fail", async () => status() === "failed");
+  const { items } = v.parse(
+    v.object({
+      items: v.array(
+        v.object({ jobId: v.nullable(v.string()), canStopWatching: v.optional(v.boolean()) }),
+      ),
+    }),
+    await api.get("/requests/items?view=recent&q=Beyond%20Eden"),
+  );
+  assert.equal(items.find((item) => item.jobId === jobId)?.canStopWatching, true);
+  await api.post(`/playlists/jobs/${jobId}/cancel`);
+  assert.equal(status(), "cancelled");
+});
+
 async function downloadsThrough(
   source: Source,
   recordedAs: string,

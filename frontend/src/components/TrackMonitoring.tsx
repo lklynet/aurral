@@ -4,7 +4,7 @@ import { Eye, EyeOff } from "./icons";
 import { useToast } from "../contexts/ToastContext";
 import { getApiErrorMessage } from "../utils/api/errors.ts";
 import { setTrackMonitoring, type MonitoringResult } from "../utils/api/endpoints/library.ts";
-import { describeTrackMonitoringResult, getMonitoringMenuAction } from "../utils/monitoring.ts";
+import { describeTrackMonitoringResult, watchMenuAction } from "../utils/monitoring.ts";
 import { ConfirmModal } from "./ConfirmModal.tsx";
 
 type TrackId = number | string;
@@ -51,7 +51,7 @@ export function useTrackMonitoring({ canChange, onChanged }: TrackMonitoringOpti
       await onChanged?.(track.id, result);
     } catch (error) {
       showError(
-        `Could not ${nextMonitored ? "monitor" : "stop monitoring"} ${trackTitle(track)}. Nothing changed. ${getApiErrorMessage(error, "Try again.")}`,
+        `Could not ${nextMonitored ? "watch" : "stop watching"} ${trackTitle(track)}. Nothing changed. ${getApiErrorMessage(error, "Try again.")}`,
       );
     } finally {
       setPending(null);
@@ -64,10 +64,11 @@ export function useTrackMonitoring({ canChange, onChanged }: TrackMonitoringOpti
   ) => {
     if (!aurral || !canChange || !Number.isInteger(Number(track.id))) return null;
     const monitored = isMonitored(track);
-    if (!getMonitoringMenuAction({ monitored, hasMissing: !hasFile })) return null;
+    const action = watchMenuAction("track", monitored, !hasFile);
+    if (!action) return null;
     return {
       id: "monitoring",
-      label: monitored ? "Stop monitoring track" : "Monitor track",
+      ...action,
       icon: monitored ? EyeOff : Eye,
       separatorBefore: true,
       disabled: pending !== null,
@@ -85,9 +86,9 @@ export function useTrackMonitoring({ canChange, onChanged }: TrackMonitoringOpti
     dialog: (
       <ConfirmModal
         open={confirming !== null}
-        title="Stop monitoring this track?"
+        title="Stop watching this track?"
         body="Stops searches and upgrades for this track and cancels its unfinished download. The Library file stays."
-        confirmLabel="Stop monitoring"
+        confirmLabel="Stop watching"
         busyLabel="Stopping"
         busy={pending !== null}
         onCancel={() => setConfirming(null)}

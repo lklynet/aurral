@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from "react";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
-import { SlidersHorizontal } from "./icons";
+import { SlidersHorizontal, UserMinus, UserPlus } from "./icons";
 
 const ArtistMonitoringRulesDialog = lazy(() =>
   import("./ArtistMonitoringRulesDialog").then((module) => ({
@@ -105,7 +105,7 @@ export function useArtistMonitoring(options: UseArtistMonitoringOptions) {
       if (queryClient.getQueryData(queryKey) === optimistic)
         queryClient.setQueryData(queryKey, previous);
       showError(
-        `Could not ${adding ? "add" : "change monitoring for"} ${name}. ${adding ? "Nothing was added." : "Nothing changed."} ${describeMonitoringError(error, "Try again.")}`,
+        `Could not ${adding ? "add" : "update download rules for"} ${name}. ${adding ? "Nothing was added." : "Nothing changed."} ${describeMonitoringError(error, "Try again.")}`,
       );
       return false;
     } finally {
@@ -116,12 +116,14 @@ export function useArtistMonitoring(options: UseArtistMonitoringOptions) {
   };
 
   const reason = (() => {
-    if (monitoringQuery.isError) return "Could not check monitoring. Reload the page to try again.";
-    if (!state) return "Checking monitoring";
+    if (monitoringQuery.isError)
+      return "Could not check whether you follow this artist. Reload the page to try again.";
+    if (!state) return "Checking follow status";
     return null;
   })();
 
   const canMonitor = canMonitorArtist(state, canChange, canAdd);
+  const followIcon = isArtistMonitored(state) ? UserMinus : UserPlus;
 
   return {
     pending,
@@ -131,9 +133,11 @@ export function useArtistMonitoring(options: UseArtistMonitoringOptions) {
           state,
           onSelect: choose,
           onEditRules: () => setRulesOpen(true),
-        }).map((item) =>
-          item.id === "monitor:rules" ? { ...item, icon: SlidersHorizontal } : item,
-        )
+        }).map((item) => ({
+          ...item,
+          disabled: pending,
+          icon: item.id === "monitor:rules" ? SlidersHorizontal : followIcon,
+        }))
       : [],
     dialog:
       mbid && rulesOpen ? (
