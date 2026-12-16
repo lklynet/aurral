@@ -4,7 +4,6 @@ import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { parseResponse } from "hono/client";
 import {
   DownloadCloud,
-  Eye,
   EyeOff,
   Fingerprint,
   ImagePlus,
@@ -62,7 +61,6 @@ import {
   refreshLibraryArtistTags,
   reSearchLibraryTrack,
   reSearchLibraryAlbum,
-  updateLibraryArtist,
   type MonitoringResult,
   type CustomArtworkResult,
 } from "../../utils/api/endpoints/library.ts";
@@ -80,8 +78,7 @@ import {
 } from "../../utils/libraryPageData.ts";
 import { groupMenuItems, type LibraryMenuItem } from "../../components/LibraryItemMenu";
 import { isAwaitingRelease } from "../../utils/albumStatus.ts";
-import { describeArtistMonitoringChange } from "../../utils/artistMonitoring.ts";
-import { describeMonitoringError, getAlbumMonitoredState } from "../../utils/monitoring.ts";
+import { getAlbumMonitoredState } from "../../utils/monitoring.ts";
 import { libraryPreviewData, libraryPreviewFavorites } from "../../utils/libraryPreviewData";
 import {
   LIBRARY_PAGE_SIZE,
@@ -926,76 +923,15 @@ export function useLibraryActions({
     canChange: canChangeMonitoring,
     onChanged: updateAlbumMonitoringState,
   });
-  const [pendingArtistMonitoring, setPendingArtistMonitoring] = useState<{
-    id: string | number;
-    monitored: boolean;
-  } | null>(null);
-  const toggleArtistMonitoring = async (artist: LibraryArtist, nextMonitored: boolean) => {
-    if (!artist.mbid || pendingArtistMonitoring) return;
-    const name = artist.name || "this artist";
-    const request = { monitoring: { monitored: nextMonitored } };
-    setPendingArtistMonitoring({ id: artist.id, monitored: nextMonitored });
-    try {
-      const response = await updateLibraryArtist(artist.mbid, { ...request, artistName: name });
-      showSuccess(describeArtistMonitoringChange({ name, request, response }));
-      setLibrary((current) => ({
-        ...current,
-        artists: current.artists.map((entry) =>
-          String(entry.id) === String(artist.id)
-            ? {
-                ...entry,
-                managed: true,
-                monitored: nextMonitored,
-                metadata: { ...(entry.metadata ?? {}), monitored: nextMonitored },
-              }
-            : entry,
-        ),
-      }));
-      clearLibraryPageCache();
-      void queryClient.invalidateQueries({ queryKey: queryKeys.artistMonitoring(artist.mbid) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.libraryArtist(artist.mbid) });
-      void invalidateLibraryViews();
-      void refreshActiveDownloads();
-    } catch (error) {
-      showError(
-        `Could not change monitoring for ${name}. Nothing changed. ${describeMonitoringError(error, "Try again.")}`,
-      );
-    } finally {
-      setPendingArtistMonitoring(null);
-    }
+  const artistMonitoringChanged = () => {
+    clearLibraryPageCache();
+    void invalidateLibraryViews();
+    void refreshActiveDownloads();
   };
   const albumMonitoringMenuItem = (album: LibraryAlbum): LibraryMenuItem | null => {
     if (isFriendOnlySources(album.sources)) return null;
     return albumMonitoring.getMenuItem(album);
   };
-  const artistMonitoringMenuItem = (artist: LibraryArtist): LibraryMenuItem | null => {
-    if (
-      isPreviewLibrary ||
-      !canChangeMonitoring ||
-      !artist.mbid ||
-      isFriendOnlySources(artist.sources)
-    ) {
-      return null;
-    }
-    const savedMonitored = Boolean(
-      artist.managed &&
-      ("monitored" in artist ? artist.monitored === true : artist.metadata?.monitored === true),
-    );
-    const monitored =
-      pendingArtistMonitoring && String(pendingArtistMonitoring.id) === String(artist.id)
-        ? pendingArtistMonitoring.monitored
-        : savedMonitored;
-    return {
-      id: "monitoring",
-      label: monitored ? "Stop monitoring artist" : "Monitor artist",
-      icon: monitored ? EyeOff : Eye,
-      separatorBefore: true,
-      disabled: pendingArtistMonitoring !== null,
-      closeBeforeSelect: true,
-      onSelect: () => void toggleArtistMonitoring(artist, !monitored),
-    };
-  };
-
   const buildPlayableTrack = useCallback(
     (track: LibraryPageTrack, lookup: LibraryLookup | null = null) => {
       const album = getAlbumForTrack(track, lookup?.albumsById);
@@ -1886,7 +1822,7 @@ export function useLibraryActions({
   ) => {
     if (trackFriend || trackMonitoring.isMonitored(track)) return null;
     return (
-      <span className="native-library-track__unmonitored" role="img" aria-label="Not monitored">
+      <span className="native-library-track__unmonitored" role="img" aria-label="Not watching">
         <EyeOff aria-hidden="true" />
       </span>
     );
@@ -2173,7 +2109,8 @@ export function useLibraryActions({
     refreshArtistTagsMenuItem,
     albumMenuItems,
     albumMonitoringMenuItem,
-    artistMonitoringMenuItem,
+    artistMonitoringChanged,
+    canFollowArtist: !isPreviewLibrary && canChangeMonitoring,
     collectionQueueItems,
     collectionAddToPlaylistItem,
     libraryPlaylistTrack,

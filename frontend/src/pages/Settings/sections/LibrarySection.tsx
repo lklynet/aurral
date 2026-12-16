@@ -48,7 +48,7 @@ const MODE_HELP = {
 };
 
 const MONITOR_HELP = {
-  none: "No automatic upgrades. Enable monitoring later in Library.",
+  none: "No automatic upgrades. You can watch tracks later in Library.",
   tracks: "Upgrade tracks if automatic upgrades are on.",
   albums:
     "Download missing album tracks and upgrade imported tracks when automatic upgrades are on.",
@@ -396,7 +396,7 @@ function ImportReview({
       <MoveWarning folder={result.readOnlyFolder} mode={mode} />
       <SettingsRow label={fillTags ? "Fill in missing tags" : "Keep tags as they are"} />
       <SettingsRow
-        label={monitor === "none" ? "No monitoring" : "Monitor " + monitor}
+        label={monitor === "none" ? "Watch nothing" : "Watch " + monitor}
         help={MONITOR_HELP[monitor]}
       />
       <SettingsActions>
@@ -529,7 +529,7 @@ function ImportGroup({ busy, operation }: { busy: boolean; operation: FileOperat
             onChange={(event) => setFillTags(event.target.checked)}
           />
         </SettingsRow>
-        <SettingsRow label="Monitor" htmlFor="library-ingest-monitor" help={MONITOR_HELP[monitor]}>
+        <SettingsRow label="Watch" htmlFor="library-ingest-monitor" help={MONITOR_HELP[monitor]}>
           <Select
             id="library-ingest-monitor"
             value={monitor}
@@ -541,7 +541,7 @@ function ImportGroup({ busy, operation }: { busy: boolean; operation: FileOperat
             ]}
           />
         </SettingsRow>
-        <SettingsNote>Importing never monitors artists.</SettingsNote>
+        <SettingsNote>Importing never follows artists.</SettingsNote>
         <LibraryFileOperation
           operation={operation}
           onChanged={refreshLibraryFiles}

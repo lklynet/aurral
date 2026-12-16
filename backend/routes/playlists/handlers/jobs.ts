@@ -871,7 +871,7 @@ export default new Hono<AppEnv>()
       }
       if (result === "unmonitored") {
         return c.json(
-          { error: "This track is not monitored. Monitor it first.", code: "unmonitored_track" },
+          { error: "Watch this track before requesting an upgrade.", code: "unmonitored_track" },
           409,
         );
       }
@@ -960,9 +960,6 @@ export default new Hono<AppEnv>()
     const access = getControllableJob(c, c.var.user, c.req.param("jobId"));
     if (access.failure) return access.failure;
     const { job } = access;
-    if (!ACTIVE_JOB_STATUSES.has(job.status)) {
-      return c.json({ error: "Track download is already finished", status: job.status }, 409);
-    }
     try {
       const result = isDownloadOwnerProcess()
         ? await cancelTrackDownload(job.id)

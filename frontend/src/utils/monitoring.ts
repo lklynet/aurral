@@ -45,19 +45,19 @@ const SKIPPED_DETAILS: { reason: string; text: (count: number) => string }[] = [
   },
   {
     reason: "unmonitored",
-    text: (count) => `${count} skipped because you unmonitored ${count === 1 ? "it" : "them"}`,
+    text: (count) => `${count} skipped because you stopped watching ${count === 1 ? "it" : "them"}`,
   },
   { reason: "metadata_unavailable", text: (count) => `${count} could not be checked` },
 ];
 
 const summaryHeadline = (plan: MonitoringPlan, { monitored, rules }: MonitoringState = {}) => {
-  if (monitored === false) return "Monitoring turned off";
+  if (monitored === false) return "Artist unfollowed";
   const downloads = describeDownloadCount({
     releases: plan.releaseGroupIds?.length || 0,
     tracks: plan.topTracks?.length || 0,
   });
   if (plan.queued && downloads) return `Queued ${downloads} for download`;
-  if (rules?.newReleases) return "Watching for new releases";
+  if (rules?.newReleases) return "Checking for new releases";
   return "Nothing new to download";
 };
 
@@ -85,11 +85,11 @@ export const summarizeMonitoring = (
 };
 
 const METADATA_UNAVAILABLE_MESSAGE =
-  "Couldn't load this artist's releases from the metadata service, so monitoring was not changed. Try again in a moment.";
+  "Couldn't load this artist's releases from the metadata service, so your download rules stayed the same. Try again in a moment.";
 
 export const describeMonitoringError = (
   error: unknown,
-  fallback = "Failed to update artist monitoring",
+  fallback = "Could not update artist download rules",
 ) => {
   if (
     asApiError(error)?.response?.status === 503 &&
@@ -106,16 +106,21 @@ export const getAlbumMonitoredState = (album: AlbumMonitoredRef | null) => {
   return monitored === true && album.monitorMode !== "unmonitored";
 };
 
-export const getMonitoringMenuAction = ({
-  monitored,
-  hasMissing,
-}: {
-  monitored?: boolean | null;
-  hasMissing?: boolean | null;
-}) => {
-  if (monitored) return "stop";
-  return hasMissing ? null : "monitor";
-};
+export function watchMenuAction(kind: "album" | "track", watching: boolean, hasMissing: boolean) {
+  if (!watching && hasMissing) return null;
+  if (watching)
+    return {
+      label: `Stop watching ${kind}`,
+      description: "Keep your files. Stop searches and upgrades.",
+    };
+  return {
+    label: `Watch ${kind}`,
+    description:
+      kind === "album"
+        ? "Find missing tracks. Upgrade if enabled."
+        : "Retry if missing. Upgrade if enabled.",
+  };
+}
 
 export const canDownloadAlbum = (
   album: AlbumMonitoredRef,
@@ -129,25 +134,25 @@ export const shouldConfirmUnmonitor = (status: AlbumStatus | null | undefined) =
   status == null || shouldPollAlbumStatus(status);
 
 const describeMonitoringResult = (result: MonitoringResult | null | undefined, subject: string) => {
-  if (result?.monitored !== false) return { message: `${subject} monitored`, warning: false };
+  if (result?.monitored !== false) return { message: `Watching this ${subject}`, warning: false };
   const cancelled = result.cancelledJobIds?.length || 0;
   if (result.cleanupFailed) {
     return {
-      message: `${subject} unmonitored. Cancelled ${plural(cancelled, "download")}, but the download client may still hold the work.`,
+      message: `Stopped watching this ${subject}. Cancelled ${plural(cancelled, "download")}, but the download client may still hold the work.`,
       warning: true,
     };
   }
   if (cancelled > 0) {
     return {
-      message: `${subject} unmonitored. Cancelled ${plural(cancelled, "download")}.`,
+      message: `Stopped watching this ${subject}. Cancelled ${plural(cancelled, "download")}.`,
       warning: false,
     };
   }
-  return { message: `${subject} unmonitored`, warning: false };
+  return { message: `Stopped watching this ${subject}`, warning: false };
 };
 
 export const describeAlbumMonitoringResult = (result: MonitoringResult | null | undefined) =>
-  describeMonitoringResult(result, "Album");
+  describeMonitoringResult(result, "album");
 
 export const describeTrackMonitoringResult = (result: MonitoringResult | null | undefined) =>
-  describeMonitoringResult(result, "Track");
+  describeMonitoringResult(result, "track");

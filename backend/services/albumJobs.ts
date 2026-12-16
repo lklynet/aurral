@@ -1,5 +1,6 @@
 import {
   downloadTracker,
+  isFailedTrackRequest,
   type DownloadJob,
   type JobFields,
 } from "./downloadJobs/downloadTracker.ts";
@@ -21,6 +22,7 @@ import type { RequestUser } from "../middleware/requestUser.ts";
 import { canControlJob } from "./downloadJobs/jobAccess.ts";
 import { dbOps } from "../db/helpers/index.ts";
 import {
+  recordTrackJobCancelled,
   recordTrackJobSearching,
   stableId,
   requesterFromMetadata,
@@ -335,6 +337,10 @@ export async function cancelTrackDownload(jobId: string) {
   return withPlaylistMutationLock(job.playlistId || job.playlistType, async () => {
     const current = downloadTracker.getJob(jobId);
     if (!current) return { statusCode: 404, error: "Track not found" };
+    if (isFailedTrackRequest(current) && downloadTracker.setCancelled(jobId)) {
+      recordTrackJobCancelled(downloadTracker.getJob(jobId));
+      return { jobId, status: "cancelled", cleanupFailed: false };
+    }
     if (!ACTIVE_JOB_STATUSES.has(current.status)) {
       return {
         statusCode: 409,

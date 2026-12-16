@@ -179,11 +179,11 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
       when: (context) => context.friendLibraries,
     },
     Tools: "",
-    Monitoring: "monitor artists releases exclusions",
+    "Followed artists": "monitor monitoring follow artists downloads releases exclusions",
     "Default rules": {
       item: "monitoring",
       keywords:
-        "monitor artists back catalogue discography existing and new releases only advanced latest since year albums EPs singles live compilations soundtracks remixes demos DJ mixes mixtapes edition deluxe expanded top tracks popular",
+        "follow download rules monitor artists back catalogue discography existing and new releases only advanced latest since year albums EPs singles live compilations soundtracks remixes demos DJ mixes mixtapes edition deluxe expanded top tracks popular",
     },
     "Excluded music": {
       item: "excluded",
@@ -191,7 +191,8 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
     },
     "Import a folder": {
       item: "import",
-      keywords: "ingest existing music move copy hardlink keep originals fill in missing tags",
+      keywords:
+        "watch tracks albums monitor ingest existing music move copy hardlink keep originals fill in missing tags",
     },
     "Clean up Library": {
       item: "cleanup",

@@ -258,9 +258,9 @@ function MonitoringExclusions({ mbid, onError }: MonitoringExclusionsProps) {
   if (exclusionsQuery.isError) {
     return (
       <section className="monitoring-preview">
-        <h4 className="monitoring-preview__title">Removed from monitoring</h4>
+        <h4 className="monitoring-preview__title">Excluded music</h4>
         <p className="monitoring-preview__status monitoring-preview__status--error" role="alert">
-          Could not load what you removed from monitoring.
+          Could not load excluded music.
         </p>
         <button
           type="button"
@@ -278,8 +278,10 @@ function MonitoringExclusions({ mbid, onError }: MonitoringExclusionsProps) {
 
   return (
     <section className="monitoring-preview">
-      <h4 className="monitoring-preview__title">Removed from monitoring</h4>
-      <p className="monitoring-preview__summary">Deleted items stay out of monitoring.</p>
+      <h4 className="monitoring-preview__title">Excluded music</h4>
+      <p className="monitoring-preview__summary">
+        Aurral skips deleted music when you follow this artist.
+      </p>
       <ul className="monitoring-preview__list">
         {exclusions.map((exclusion) => (
           <li key={exclusion.id} className="monitoring-preview__item monitoring-exclusions__item">
@@ -360,7 +362,7 @@ function RulesDialog({
         <div className="artist-modal__header">
           <div>
             <h3 id={titleId} className="artist-modal__title">
-              Monitoring rules
+              Download rules
             </h3>
             <p className="artist-modal__subcopy">{artistName}</p>
           </div>
@@ -403,7 +405,7 @@ function RulesDialog({
             disabled={saving}
           >
             {saving ? <DotLoader size="sm" label={null} /> : null}
-            {monitored ? "Save rules" : "Monitor artist"}
+            {monitored ? "Save rules" : "Follow artist"}
           </button>
         </div>
       </div>

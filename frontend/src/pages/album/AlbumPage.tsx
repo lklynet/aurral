@@ -1310,12 +1310,12 @@ function collectOwnedTrackMbids(
 
 function AlbumUnmonitoredIcon() {
   return (
-    <Tooltip content="Not monitored">
+    <Tooltip content="Not watching">
       <span
         className="native-library-detail__manager"
         data-unmonitored
         role="img"
-        aria-label="Not monitored"
+        aria-label="Not watching"
       >
         <EyeOff aria-hidden="true" />
       </span>
