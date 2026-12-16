@@ -132,6 +132,7 @@ export const queryKeys = {
   ],
   libraryLookup: (id: string): QueryKey => ["library", "lookup", id],
   libraryLookupBatch: (ids: string[]): QueryKey => ["library", "lookup-batch", [...ids].sort()],
+  readyDownload: (jobId: string | null) => ["library", "ready-download", jobId] as const,
   libraryViewPrefix: LIBRARY_VIEW_QUERY_KEY,
   libraryPagePrefix: LIBRARY_PAGE_QUERY_KEY,
   libraryPage: (options: unknown): QueryKey => [

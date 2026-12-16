@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { on, once } from "node:events";
+import { WebSocket } from "ws";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import * as v from "valibot";
@@ -72,7 +74,7 @@ const JOURNEYS: { source: Source; recordedAs: string }[] = [
   { source: "eden-fixture", recordedAs: "plugin:eden-fixture" },
 ];
 
-test("preparing a track searches YouTube once without starting a download", async () => {
+test("preparation shares one YouTube search and playback gets the requested job’s stream", async (t) => {
   await leaveOn((source) => source === "ytdlp");
   const release = worldRelease(JOURNEYS.length + 2);
   const [track] = v.parse(
@@ -106,11 +108,43 @@ test("preparing a track searches YouTube once without starting a download", asyn
     async () => (await searches()).length > 0,
   );
   assert.deepEqual(aurralRows("SELECT id FROM download_jobs WHERE track_mbid = ?", track.mbid), []);
-  await api.post("/library/downloads/track", request);
+  const socket = new WebSocket(
+    `${api.base.replace("http:", "ws:")}/ws?token=${encodeURIComponent(api.token ?? "")}`,
+  );
+  const messages = on(socket, "message", { signal: AbortSignal.timeout(30_000) });
+  t.onTestFinished(async () => {
+    socket.terminate();
+    await messages.return?.();
+  });
+  const next = async (type: string) => {
+    for (;;) {
+      const { value, done } = await messages.next();
+      assert.ok(!done);
+      const message: unknown = JSON.parse(String(value[0]));
+      if (v.is(v.object({ type: v.literal(type) }), message)) return message;
+    }
+  };
+  await once(socket, "open");
+  socket.send(JSON.stringify({ type: "subscribe", channels: ["library"] }));
+  await next("subscribed");
+  const { jobId } = v.parse(
+    v.object({ jobId: v.string() }),
+    await api.post("/library/downloads/track", request),
+  );
   const job = await finishedPlaylistJob(track);
   assert.equal(job.status, "done");
   assert.equal(job.download_source, "ytdlp");
   assert.equal((await searches()).length, 1);
+  const ready = v.object({ jobId: v.string(), streamPath: v.string(), trackMbid: v.string() });
+  let playback;
+  while (!playback) {
+    const { readyTracks } = v.parse(
+      v.object({ readyTracks: v.optional(v.array(ready)) }),
+      await next("library_scan_completed"),
+    );
+    playback = readyTracks?.find((entry) => entry.jobId === jobId);
+  }
+  assert.equal(playback.trackMbid, track.mbid);
   const streamPath = await until("the saved track to be playable", async () => {
     const { owned } = v.parse(
       v.object({ owned: v.nullable(v.object({ streamPath: v.string() })) }),
@@ -118,7 +152,8 @@ test("preparing a track searches YouTube once without starting a download", asyn
     );
     return owned?.streamPath;
   });
-  const stream = await fetch(`${api.base}/api${streamPath}`, {
+  assert.equal(playback.streamPath, streamPath);
+  const stream = await fetch(`${api.base}/api${playback.streamPath}`, {
     headers: { authorization: `Bearer ${api.token}`, range: "bytes=0-3" },
   });
   assert.equal(stream.status, 206);

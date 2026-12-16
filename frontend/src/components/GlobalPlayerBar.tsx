@@ -134,6 +134,11 @@ function PreviewDownloadButton({
       className={className}
       tooltipPlacement={tooltipPlacement}
       onClick={action.onSelect}
+      onPointerDown={action.onPrepareNow}
+      onMouseEnter={action.onPrepare}
+      onMouseLeave={action.onCancelPrepare}
+      onFocus={action.onPrepare}
+      onBlur={action.onCancelPrepare}
       disabled={action.disabled}
       label={action.label}
       aria-label={`${action.label}: ${action.trackName}`}
