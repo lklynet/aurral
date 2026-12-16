@@ -1009,6 +1009,9 @@ test("activity tells each viewer which downloads they can control and review", a
   const neither = { canControl: false, canReview: false };
   const access = { accessPlaylists: true, addAlbum: true };
   const panelUser = { ...requester, permissions: access };
+  const flowGroup = activityGroups(panelUser).items.find((item) => item.playlistId === flow.id);
+  assert.equal(flowGroup?.title, "Requester Flow");
+  assert.equal(flowGroup?.subtitle, "Flow refresh");
   assert.deepEqual(
     activityItems(panelUser, { view: "review" }).items.map((item) => item.jobId),
     [held],
@@ -1131,6 +1134,15 @@ test("Activity groups large queues and searches all visible tracks before paging
   assert.equal(groups.total, 1);
   const group = requireFixture(groups.items[0]);
   assert.equal(group.title, "Road trips");
+  assert.equal(group.subtitle, "Added to playlist");
+  db.prepare("UPDATE playlists SET import_source_json=? WHERE id='mix'").run(
+    JSON.stringify({ provider: "spotify-playlist", syncEnabled: true, syncIntervalHours: 24 }),
+  );
+  assert.equal(activityGroups(user).items[0]?.subtitle, "Synced from Spotify");
+  assert.equal(
+    activityItems(user, { view: "group", group: group.key }).items[0]?.cause?.syncedFrom,
+    "Spotify",
+  );
   assert.equal(group.remaining, 10000);
   const page = activityItems(user, { view: "group", group: group.key, offset: 25 });
   assert.equal(page.items.length, 25);
@@ -1189,6 +1201,31 @@ test("Activity groups large queues and searches all visible tracks before paging
   });
   assert.equal(activityItems(user, { view: "search", q: "Song 10000" }).total, 0);
   assert.equal(activityGroups(user, { q: "Song 10000" }).total, 0);
+});
+
+test("Activity keeps followed albums together and shows single requests directly", () => {
+  const user = { id: 1, username: "admin", role: "admin", permissions: {} };
+  db.exec(`INSERT INTO download_jobs(id, artist_name, track_name, album_name, owner_id, cause, request_kind, request_group_id, status, created_at)
+    VALUES ('one','Band','First','Record','library','monitoring','album','r','done',1),
+           ('two','Band','Last','Record','library','monitoring','album','r','pending',2),
+           ('three','Band','Intro','Other','library','monitoring','album','s','pending',3),
+           ('four','Band','Hit','Hits','library','request','track','single','pending',4)`);
+  assert.deepEqual(
+    activityGroups(user).items.map(({ title, added, remaining }) => [title, added, remaining]),
+    [
+      ["Hit", null, 1],
+      ["Other", 0, 1],
+      ["Record", 1, 1],
+    ],
+  );
+  const group = requireFixture(activityGroups(user, { q: "last" }).items[0]);
+  assert.equal(group.key, "request:r");
+  assert.equal(group.subtitle, "Band · Followed artist");
+  const single = requireFixture(activityGroups(user).items[0]);
+  assert.equal(single.track?.jobId, "four");
+  assert.equal(single.track?.canControl, true);
+  assert.equal(activityItems(user, { view: "group", group: group.key }).total, 2);
+  assert.equal(activityItems(user, { view: "queue" }).total, 3);
 });
 
 test("Activity counts completed tracks within a request and keeps them out of remaining", async () => {

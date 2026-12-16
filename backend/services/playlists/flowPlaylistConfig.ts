@@ -667,13 +667,17 @@ function rowToTrack(row: PlaylistTracksRow): PlaylistTrack & { membershipId: str
   };
 }
 
+export function parseImportSource(json: string | null) {
+  const raw = parseJson(json);
+  return isRecord(raw) ? normalizeImportSource(raw) : null;
+}
+
 function playlistDetails(row: PlaylistWithMembersRow) {
   const parsedMembers = parseJson(row.members_json);
   const memberUserIds = Array.isArray(parsedMembers)
     ? parsedMembers.filter((id): id is number => typeof id === "number" && Number.isSafeInteger(id))
     : [];
-  const rawImportSource = parseJson(row.import_source_json);
-  const importSource = isRecord(rawImportSource) ? normalizeImportSource(rawImportSource) : null;
+  const importSource = parseImportSource(row.import_source_json);
   return {
     id: row.id || "",
     name: row.name,

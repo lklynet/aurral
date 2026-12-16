@@ -365,6 +365,14 @@
     "bytes": 1718,
     "scans": []
   },
+  "activity groups": {
+    "queries": {
+      "cold": 9,
+      "warm": 9
+    },
+    "bytes": 5572,
+    "scans": []
+  },
   "activity page": {
     "queries": {
       "cold": 11,

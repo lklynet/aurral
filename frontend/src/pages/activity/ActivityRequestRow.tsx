@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { isCancelableDownload, type ActivityRequest } from "../../../../lib/activity.ts";
-import { ChevronRight, MoreHorizontal } from "../../components/icons";
+import { ChevronDown, ChevronRight, MoreHorizontal } from "../../components/icons";
 import { LibraryItemMenu, groupMenuItems } from "../../components/LibraryItemMenu";
 import { playlistPath, flowPath } from "../../navigation/playlistPaths";
 import RouteLink from "../../components/RouteLink";
@@ -21,12 +21,23 @@ import {
 } from "../../utils/api/playlistUrls.ts";
 import { playlistStatusQueryOptions } from "../../utils/playlistOrderQuery.ts";
 import { queryClient } from "../../queryClient.ts";
-import { formatReviewReasonSummary, formatTimelineTime } from "./activityListUtils.ts";
-import { refreshActivity, searchWanted, type Group, type Wanted } from "./activityData.ts";
+import {
+  describeRequestCause,
+  formatReviewReasonSummary,
+  formatTimelineTime,
+} from "./activityListUtils.ts";
+import {
+  refreshActivity,
+  searchWanted,
+  type Group,
+  type Screen,
+  type Wanted,
+} from "./activityData.ts";
 import ActivityInfoModal from "./ActivityInfoModal";
 import ManualMissingSearchModal from "./ManualMissingSearchModal";
 
-export function GroupRow({ group, open }: { group: Group; open: () => void }) {
+export function GroupRow({ group, children }: { group: Group; children: React.ReactNode }) {
+  const [expanded, setExpanded] = useState(false);
   const { added, remaining } = group;
   if (group.key.startsWith("import:"))
     return (
@@ -39,23 +50,31 @@ export function GroupRow({ group, open }: { group: Group; open: () => void }) {
   const left = remaining === 1 ? "1 track left" : remaining.toLocaleString() + " tracks left";
   const total = (added ?? 0) + remaining;
   return (
-    <button type="button" className="activity-item" onClick={open}>
-      <Cover
-        item={group.playlistId ? { artworkUrl: getPlaylistArtworkUrl(group.playlistId) } : group}
-      />
-      <Label title={group.title} subtitle={group.subtitle} />
-      <span className="activity-result">
-        {added !== null && total > 1 ? (
-          <>
-            {added.toLocaleString()} of {total.toLocaleString()}
-            <Line percent={(100 * added) / total} />
-          </>
-        ) : (
-          left
-        )}
-      </span>
-      <ChevronRight aria-hidden="true" />
-    </button>
+    <>
+      <button
+        type="button"
+        className="activity-item"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+      >
+        <Cover
+          item={group.playlistId ? { artworkUrl: getPlaylistArtworkUrl(group.playlistId) } : group}
+        />
+        <Label title={group.title} subtitle={group.subtitle} />
+        <span className="activity-result">
+          {added !== null && total > 1 ? (
+            <>
+              {added.toLocaleString()} of {total.toLocaleString()}
+              <Line percent={(100 * added) / total} />
+            </>
+          ) : (
+            left
+          )}
+        </span>
+        {expanded ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+      </button>
+      {expanded && <div className="activity-tracks">{children}</div>}
+    </>
   );
 }
 
@@ -213,16 +232,13 @@ function Review({ item, id }: { item: ActivityRequest; id: string }) {
   );
 }
 
-function requestSubtitle(item: ActivityRequest, review: boolean, time: boolean) {
-  const source = item.cause;
-  const origin =
-    source?.name && (source.kind === "playlist" || source.kind === "flow")
-      ? "For " + source.name
-      : null;
+function requestSubtitle(item: ActivityRequest, review: boolean, screen: Screen) {
+  if (screen.view === "group")
+    return screen.group.artistName === item.artistName ? null : item.artistName;
   return [
     item.artistName || (!review && item.subtitle),
-    origin,
-    time && formatTimelineTime(item.requestedAt),
+    describeRequestCause(item),
+    screen.view === "history" && formatTimelineTime(item.requestedAt),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -268,10 +284,10 @@ function RequestMenu({
 
 export default function ActivityRequestRow({
   item,
-  time = false,
+  screen,
 }: {
   item: ActivityRequest;
-  time?: boolean;
+  screen: Screen;
 }) {
   const [modal, setModal] = useState<Modal>(null);
   const review = item.status === "blocked" && item.canReview && item.jobId;
@@ -279,10 +295,10 @@ export default function ActivityRequestRow({
   return (
     <div className={review ? "activity-decision" : "activity-row"}>
       <button className="activity-item" type="button" onClick={() => setModal("info")}>
-        <Cover item={item} />
+        {screen.view !== "group" && <Cover item={item} />}
         <Label
           title={title}
-          subtitle={requestSubtitle(item, !!review, time)}
+          subtitle={requestSubtitle(item, !!review, screen)}
           reason={review ? formatReviewReasonSummary(item.subtitle) : undefined}
         />
         {!review && <span className="activity-result">{activityResult(item)}</span>}

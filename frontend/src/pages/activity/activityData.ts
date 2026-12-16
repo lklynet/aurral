@@ -14,7 +14,7 @@ import type { ActivityView } from "../../navigation/activityNavConfig.ts";
 const wanted = playlistJobsClient.wanted.page;
 export type Wanted = InferResponseType<typeof wanted.$get, 200>["items"][number];
 export type Group = InferResponseType<typeof requestsClient.groups.$get, 200>["items"][number];
-export type Screen = { view: ActivityView | "groups" | "search" } | { view: "group"; group: Group };
+export type Screen = { view: ActivityView } | { view: "group"; group: Group };
 export const pageSize = 25;
 export type Filter = "all" | "remaining" | "completed" | "failed" | "cancelled";
 
@@ -80,7 +80,7 @@ export async function loadActivity(
   const options = { init: { signal } };
   const { view } = screen;
   const paging = { offset: String(page * pageSize), q: q || undefined };
-  if (view === "groups")
+  if (view === "queue")
     return {
       view,
       ...(await parseResponse(requestsClient.groups.$get({ query: paging }, options))),

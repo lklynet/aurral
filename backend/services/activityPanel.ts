@@ -9,6 +9,7 @@ import {
   ACTIVITY_HIDDEN_KINDS,
   FAILED_RETENTION_MS,
   activityRows,
+  playlistSyncSources,
 } from "./aurralHistoryRequests.ts";
 
 const sources = `sources AS (
@@ -23,7 +24,8 @@ const active = "('pending','downloading','cancel_requested')";
 const groupKey = `CASE
   WHEN j.upgrade_for_job_id IS NOT NULL AND NOT j.manual_replacement_search THEN 'upgrades'
   WHEN s.id IS NOT NULL THEN s.kind || ':' || s.id
-  WHEN j.cause IN ('monitoring','missing') THEN 'background'
+  WHEN j.cause='missing' THEN 'background'
+  WHEN j.request_kind='track' AND (j.request_group_id IS NULL OR j.cause IS NOT NULL) THEN 'track:' || j.id
   WHEN j.request_group_id IS NOT NULL THEN 'request:' || j.request_group_id
   WHEN j.album_mbid IS NOT NULL THEN 'album:' || j.album_mbid
   WHEN j.album_name IS NOT NULL THEN 'album:' || json_array(j.artist_name,j.album_name)
@@ -46,6 +48,7 @@ type Group = {
   subtitle: string;
   remaining: number;
   added: number | null;
+  artistName: string | null;
   albumMbid: string | null;
   playlistId: string | null;
 };
@@ -77,7 +80,7 @@ export function activityGroups(user: RequestUser, page: Page = {}, limit = 25) {
     .prepare<ReturnType<typeof params>, (Group | { key: null }) & { total: number }>(`
     WITH ${sources}, grouped AS MATERIALIZED (
       SELECT ${groupKey} AS key, count(*) AS remaining, max(j.created_at) AS latest,max(j.status='downloading') AS downloading,
-        j.album_name, j.album_mbid, j.track_name, j.artist_name, j.request_group_id,
+        j.album_name, j.album_mbid, j.track_name, j.artist_name, j.request_group_id, j.cause,
         s.id AS sourceId, s.name, s.kind
       FROM download_jobs j ${sourceJoin}
       WHERE j.status IN ${active} AND ${visibleJob}
@@ -85,7 +88,7 @@ export function activityGroups(user: RequestUser, page: Page = {}, limit = 25) {
       HAVING max(${searchJob})
       UNION ALL
       SELECT 'import:'||id, coalesce(json_array_length(payload,'$.tracks'),0), created_at,0,
-        NULL,NULL,NULL,NULL,NULL,NULL, coalesce(payload->>'$.name','Playlist'), 'import'
+        NULL,NULL,NULL,NULL,NULL,NULL,NULL, coalesce(payload->>'$.name','Playlist'), 'import'
       ${pendingImports}
         AND (@q='' OR instr(lower(payload->>'$.name'),@q))
     ), page AS (
@@ -94,9 +97,13 @@ export function activityGroups(user: RequestUser, page: Page = {}, limit = 25) {
     )
     SELECT key,remaining,total,
       CASE WHEN key='upgrades' THEN 'Quality upgrades' WHEN key='background' THEN 'Missing tracks'
-        ELSE coalesce(name,album_name,track_name) END AS title,
-      CASE WHEN key IN ('upgrades','background') THEN 'In the background'
-        WHEN kind='import' THEN 'Preparing playlist' WHEN kind='flow' THEN 'Flow' WHEN kind='playlist' THEN 'Playlist' ELSE artist_name END AS subtitle,
+        WHEN key LIKE 'track:%' THEN track_name ELSE coalesce(name,album_name,track_name) END AS title,
+      CASE WHEN key='upgrades' THEN 'Below your quality cutoff' WHEN key='background' THEN 'Searching again'
+        WHEN kind='import' THEN 'Preparing playlist' WHEN kind='flow' THEN 'Flow refresh'
+        WHEN kind='playlist' THEN 'Added to playlist'
+        WHEN cause='monitoring' THEN artist_name || ' · Followed artist'
+        WHEN cause='share' THEN artist_name || ' · From a share link'
+        ELSE artist_name END AS subtitle,
       CASE WHEN kind='playlist' AND key LIKE 'playlist:%' THEN (
         SELECT ${knownProgress}
         FROM (SELECT DISTINCT canonical_job_id FROM playlist_tracks WHERE playlist_id=page.sourceId) members
@@ -108,12 +115,32 @@ export function activityGroups(user: RequestUser, page: Page = {}, limit = 25) {
         AND d.owner_id='library' AND d.upgrade_for_job_id IS NULL
       ) END AS added,
       CASE WHEN key NOT IN ('upgrades','background') THEN sourceId END AS playlistId,
+      CASE WHEN key LIKE 'request:%' OR key LIKE 'album:%' THEN artist_name END AS artistName,
       CASE WHEN key NOT IN ('upgrades','background') THEN album_mbid END AS albumMbid
     FROM (SELECT count(*) AS total FROM grouped) LEFT JOIN page ON true ORDER BY ${groupOrder}`)
     .all(params(user, page, limit));
+  const groups = rows.flatMap(({ total: _, ...group }) => (group.key === null ? [] : [group]));
+  const syncSources = playlistSyncSources(
+    groups.flatMap((group) => (group.playlistId ? [group.playlistId] : [])),
+  );
+  const singles = groups.flatMap(({ key }) => {
+    if (!key.startsWith("track:")) return [];
+    const jobId = key.slice("track:".length);
+    return [{ id: "aurral-track_download-" + jobId, jobId, name: null }];
+  });
+  const tracks = new Map(
+    singles.length ? activityRows(user, singles).map((item) => ["track:" + item.jobId, item]) : [],
+  );
   return {
     total: rows[0]?.total ?? 0,
-    items: rows.flatMap(({ total: _, ...group }) => (group.key === null ? [] : [group])),
+    items: groups.map((group) => {
+      const source = group.playlistId && syncSources.get(group.playlistId);
+      return {
+        ...group,
+        subtitle: source ? "Synced from " + source : group.subtitle,
+        track: tracks.get(group.key),
+      };
+    }),
   };
 }
 
