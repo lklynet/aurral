@@ -4,7 +4,7 @@
       "cold": 3,
       "warm": 3
     },
-    "bytes": 2002,
+    "bytes": 2099,
     "scans": []
   },
   "library home": {
@@ -689,10 +689,10 @@
   },
   "discover mixes and artists": {
     "queries": {
-      "cold": 106,
-      "warm": 30
+      "cold": 108,
+      "warm": 32
     },
-    "bytes": 5849,
+    "bytes": 5866,
     "scans": []
   },
   "native playlists": {
@@ -785,12 +785,28 @@
     "bytes": 1413,
     "scans": []
   },
+  "bridge song search": {
+    "queries": {
+      "cold": 14,
+      "warm": 14
+    },
+    "bytes": 5812,
+    "scans": []
+  },
+  "bridge two songs": {
+    "queries": {
+      "cold": 15,
+      "warm": 15
+    },
+    "bytes": 2471,
+    "scans": []
+  },
   "song radio": {
     "queries": {
-      "cold": 28,
-      "warm": 24
+      "cold": 33,
+      "warm": 29
     },
-    "bytes": 12407,
+    "bytes": 12411,
     "scans": [],
     "calls": {
       "metadata": {

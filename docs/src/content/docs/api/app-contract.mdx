@@ -107,6 +107,15 @@ The `artistReleaseArchive` feature adds the opt-in artist discography mode and
 the paged archive. `artistArchivePageSize` lets clients request a page size
 other than 24. See [Artist metadata endpoints](/api/endpoints/#artist-metadata).
 
+With `songBridge`, check `canBridge` on `GET /api/discover/playlists/made-for-you`
+before offering **Bridge two songs**. Signed-in listeners can search analyzed
+Library songs with `GET /api/library/bridge?q=`. Send two numeric Library track
+IDs as `from` and `to` to `POST /api/library/bridge`. Pass up to three previous
+middle track IDs in `avoid` to favor other songs. Both return queue-ready
+`tracks`. A bridge contains five songs in playback order, including both
+endpoints, or an empty list if no mix is possible. Saving uses the existing
+static playlist endpoint and requires `accessPlaylists`.
+
 The `smartPlaylists` feature adds Library-only playlists. Under
 `/api/playlists/smart-playlists`, `GET` returns available choices, hidden rule
 fields and, with `?id=`, the owner's saved recipe and seed tracks.

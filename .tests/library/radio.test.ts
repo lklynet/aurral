@@ -525,3 +525,80 @@ test("selectTracks counts reserved seed tracks once against seedCap and clamps s
 
   assert.equal(clamped.length, 2);
 });
+
+test("song radio can find a close sound outside a full station without bypassing blocks or exclusions", async () => {
+  const seed = addArtist("Seed", 1).tracks[0]!;
+  const peers = ["A", "B", "C", "D"];
+  for (const name of peers)
+    for (const track of addArtist(name, 4).tracks) analyze(track.id, false, 95);
+  const song = (name: string) => addArtist(name, 1).tracks[0]!.id;
+  const match = song("Match");
+  const blocked = song("Blocked");
+  const excluded = song("Excluded");
+  const far = song("Far");
+  for (const id of [seed.id, match, blocked, excluded]) analyze(id, true);
+  analyze(far, false, 95);
+  addDiscoveryFeedback(userId, { action: "block_artist", artistName: "Blocked" });
+  const picks = await buildRadio({
+    userId,
+    seed: { trackIds: [String(seed.id)] },
+    exclude: [String(excluded)],
+    limit: 8,
+    random: () => 0.5,
+    similarArtists: async () => peers.map((name) => ({ name, mbid: null, match: 1 })),
+  });
+  assert.ok(picks.includes(match));
+  assert.ok(!picks.some((id) => [blocked, excluded, far].includes(id)));
+});
+
+test("radio favors a fitting old favorite only from the listener's taste history", async () => {
+  const seed = addArtist("Seed", 1).tracks[0]!.id;
+  const [first, favorite] = addArtist("Similar", 2).tracks;
+  for (const id of [seed, first!.id, favorite!.id]) analyze(id, true);
+  const now = Date.now();
+  const pick = () =>
+    buildRadio({
+      userId,
+      now,
+      seed: { trackIds: [String(seed)] },
+      limit: 1,
+      random: () => 0.5,
+      similarArtists: async () => [{ name: "Similar", mbid: null, match: 1 }],
+    });
+  const play = db.prepare(`INSERT INTO play_events
+    (user_id,track_id,title,artist,played_at,source,created_at,include_in_taste)
+    VALUES (?,?,'Similar 1','Similar',?,'test',0,?)`);
+  for (let i = 0; i < 3; i++) play.run(userId, String(favorite!.id), now - (50 + i) * 86400000, 0);
+  assert.deepEqual(await pick(), [first!.id]);
+  db.exec("UPDATE play_events SET include_in_taste=1");
+  assert.deepEqual(await pick(), [favorite!.id]);
+  play.run(userId, String(favorite!.id), now - 2 * 86400000, 1);
+  assert.deepEqual(await pick(), [first!.id]);
+});
+
+test("a song bridge moves toward the destination and can replace its middle without using blocked artists", async () => {
+  const { songBridge, canBridge, bridgeSongs } =
+    await import("../../backend/services/songBridge.ts");
+  const add = (name: string, bpm: number) => {
+    const id = addArtist(name, 1).tracks[0]!.id;
+    analyze(id, true, bpm);
+    return id;
+  };
+  const first = add("Start", 90);
+  const last = add("End", 130);
+  assert.equal(canBridge(), false);
+  add("Blocked", 99);
+  addDiscoveryFeedback(userId, { action: "block_artist", artistName: "Blocked" });
+  const middle = [100, 110, 120].map((bpm) => add(String(bpm), bpm));
+  assert.equal(canBridge(), true);
+  assert.deepEqual(bridgeSongs(userId, "Blocked"), []);
+  assert.equal(bridgeSongs(userId, "").length, 5);
+  const route = (from: number, to: number, avoid: number[] = []) =>
+    songBridge(userId, { from, to, avoid }).map((track) => track.libraryTrackId);
+  assert.deepEqual(route(first, last), [first, ...middle, last]);
+  assert.deepEqual(route(last, first), [last, ...middle.toReversed(), first]);
+  const alternate = [102, 112, 122].map((bpm) => add(String(bpm), bpm));
+  assert.deepEqual(route(first, last, middle), [first, ...alternate, last]);
+  db.prepare("UPDATE library_media_files SET available=0 WHERE track_id=?").run(last);
+  assert.deepEqual(route(first, last), []);
+});
