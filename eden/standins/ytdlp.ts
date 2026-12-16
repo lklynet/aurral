@@ -1,5 +1,6 @@
 import { previewClip } from "../outside/deezer.ts";
-import { copyFileSync } from "node:fs";
+import { readFault } from "../fault.ts";
+import { copyFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { WORLD_RELEASES, readWorldManifest, worldSongId } from "../library/generate.ts";
 import { searchKey } from "../metadata/search.ts";
@@ -68,6 +69,11 @@ if (args.includes("--flat-playlist")) {
     ),
   );
 } else if (found && args.includes("-o") && output) {
+  if (readFault() === "download") {
+    writeFileSync(output.replace("%(id)s", found.id).replace("%(ext)s", "flac") + ".part", "fLaC");
+    console.error("ERROR: Eden interrupted the transfer");
+    process.exit(1);
+  }
   copyFileSync(
     path.join(ROOT, WORLD_RELEASES, found.release.name, found.file.name),
     output.replace("%(id)s", found.id).replace("%(ext)s", "flac"),

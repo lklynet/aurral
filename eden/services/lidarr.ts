@@ -10,7 +10,7 @@ const ROOT = "/music";
 const profile = v.array(v.looseObject({ id: v.number() }));
 
 export const lidarr: Service = {
-  containers: ["lidarr"],
+  containers: ["metadata", "lidarr"],
   needs: ["nzbget", "plugins"],
   about: (ports) => `${local(ports.lidarr)}  API key ${LIDARR_API_KEY}`,
   async setup({ ports, api }) {

@@ -4,6 +4,17 @@ on:
   pull_request:
     paths:
       - "eden/**"
+      - "backend/routes/historyServers.ts"
+      - "backend/routes/scrobbling.ts"
+      - "backend/services/notification*.ts"
+      - "backend/services/usenet*.ts"
+      - "backend/services/lidarr*.ts"
+      - "backend/services/apiClients/listenbrainz.ts"
+      - "backend/services/scrobbleConnectionStore.ts"
+      - "backend/services/historyServers.ts"
+      - "backend/services/koitoClient.ts"
+      - "backend/services/playEventService.ts"
+      - "backend/services/prowlarrClient.ts"
       - "backend/routes/auth.ts"
       - "backend/routes/sso.ts"
       - "backend/routes/plugins.ts"
@@ -51,6 +62,8 @@ jobs:
           run-install: |
             - args: ["--frozen-lockfile"]
 
+      - run: pnpm exec playwright install --only-shell chromium
+
       - name: Run journeys
         run: |
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]] || ! git diff --quiet HEAD^1 HEAD -- eden .github/workflows/eden.yml; then
@@ -58,16 +71,20 @@ jobs:
             exit 0
           fi
           services=()
-          if ! git diff --quiet HEAD^1 HEAD -- backend/routes backend/services/'*[Aa]uth*' backend/services/plugins; then
-            services+=(--with "sso,plugins,navidrome,jellyfin")
+          changed() { ! git diff --quiet HEAD^1 HEAD -- "$@"; }
+          if changed backend/routes/{auth,sso}.ts backend/services/'*[Aa]uth*'; then services+=(--with sso); fi
+          if changed backend/routes/plugins.ts backend/services/plugins 'backend/services/lidarr*'; then services+=(--with plugins,lidarr); fi
+          if changed backend/{routes,services}/historyServers.ts; then services+=(--with navidrome,jellyfin); fi
+          if changed backend/routes/scrobbling.ts backend/services/{playEventService,koitoClient,scrobbleConnectionStore,apiClients/listenbrainz}.ts; then services+=(--with koito); fi
+          if changed 'backend/services/notification*'; then services+=(--with webhooks,gotify); fi
+          if changed 'backend/services/usenet*'; then services+=(--with nzbget,sabnzbd); fi
+          if changed backend/routes/settings backend/services/{download,prowlarr}'*'; then
+            services+=(--with slskd,qbittorrent,nzbget,sabnzbd,plugins,webhooks,gotify,lidarr)
+          else
+            for client in slskd qbittorrent nzbget sabnzbd; do
+              if changed "backend/services/$client*"; then services+=(--with "$client"); fi
+            done
           fi
-          if ! git diff --quiet HEAD^1 HEAD -- backend/routes/settings backend/services/{download,slskd,qbittorrent,nzbget,sabnzbd,ytdlp}'*'; then
-            services+=(--with "slskd,qbittorrent,nzbget,sabnzbd,plugins,webhooks,gotify,lidarr")
-          fi
-          if ! git diff --quiet HEAD^1 HEAD -- hub; then services+=(--with hub); fi
+          if changed hub; then services+=(--with hub); fi
+          if (( ${#services[@]} == 0 )); then services+=(--core); fi
           vp run eden test "${services[@]}"
-
-      - if: failure()
-        run: |
-          tail -n 200 .eden/aurral/logs/aurral.log || true
-          docker compose ls

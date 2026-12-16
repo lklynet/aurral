@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { closeSync, openSync, writeSync } from "node:fs";
 
 const SAMPLE_RATE = 44_100;
@@ -137,27 +138,57 @@ function picture({ data, mimeType, width, height }: CoverImage) {
   ]);
 }
 
-// Digital silence of an exact length. The padding between the tags and the audio is
+function tone(samples: number, frequency: number) {
+  return execFileSync(
+    "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      `sine=frequency=${frequency}:sample_rate=${SAMPLE_RATE}:beep_factor=4`,
+      "-af",
+      `atrim=end_sample=${samples},tremolo=f=2:d=0.95`,
+      "-ac",
+      String(CHANNELS),
+      "-sample_fmt",
+      "s16",
+      "-frame_size",
+      String(BLOCK_SIZE),
+      "-write_header",
+      "0",
+      "-f",
+      "flac",
+      "pipe:1",
+    ],
+    { maxBuffer: 64 * 1024 * 1024 },
+  );
+}
+
+// Audio of an exact length. The padding between the tags and the audio is
 // never written, so on a file system with sparse files it takes no room on disk.
-export function writeSilentFlac(
+export function writeFlac(
   file: string,
   {
     durationMs,
+    frequency,
     tags,
     cover,
   }: {
     durationMs: number;
+    frequency?: number;
     tags: Record<string, string | readonly string[]>;
     cover?: CoverImage;
   },
 ) {
   const totalSamples = Math.max(1, Math.round((durationMs / 1000) * SAMPLE_RATE));
   const frames: Buffer[] = [];
-  for (let index = 0; index * BLOCK_SIZE < totalSamples; index += 1) {
+  for (let index = 0; !frequency && index * BLOCK_SIZE < totalSamples; index += 1) {
     const samples = Math.min(BLOCK_SIZE, totalSamples - index * BLOCK_SIZE);
     frames.push(samples === BLOCK_SIZE ? fullFrame(index) : silentFrame(index, samples));
   }
-  const audio = Buffer.concat(frames);
+  const audio = frequency ? tone(totalSamples, frequency) : Buffer.concat(frames);
   const start = Buffer.concat([
     Buffer.from("fLaC", "ascii"),
     metadataBlock(STREAMINFO, streamInfo(totalSamples)),

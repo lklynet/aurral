@@ -261,6 +261,7 @@ async function downloadsThrough(
   release: ReturnType<typeof worldRelease>,
 ) {
   await leaveOn((candidate) => candidate === source);
+  assert.deepEqual(aurralRows("SELECT id FROM download_jobs WHERE album_mbid = ?", release.id), []);
   await api.post("/library/albums/request", {
     albumMbid: release.id,
     albumName: release.album,
@@ -271,11 +272,10 @@ async function downloadsThrough(
     `${release.name} to finish downloading`,
     async () => {
       const found = aurralRows(
-        "SELECT status, download_source, error FROM download_jobs WHERE album_name = ? AND artist_name = ?",
-        release.album,
-        release.artist,
+        "SELECT status, download_source, error FROM download_jobs WHERE album_mbid = ?",
+        release.id,
       );
-      const settled = found.every((job) => job.status === "done" || job.status === "failed");
+      const settled = found.every((job) => FINISHED.includes(String(job.status)));
       return found.length >= release.files.length && settled && found;
     },
     280_000,
@@ -314,15 +314,19 @@ test.skipIf(!has("lidarr", "slskd"))(
         artistName: "Herbie Hancock",
         artistMbid: "27613b78-1b9d-4ec3-9db5-fa0743465fdd",
       });
-      const jobs = await until("Lidarr to finish searching", async () => {
-        const rows = aurralRows(
-          "SELECT status, error FROM download_jobs WHERE album_mbid = ?",
-          albumMbid,
-        );
-        return (
-          rows.length === 3 && rows.every((row) => FINISHED.includes(String(row.status))) && rows
-        );
-      });
+      const jobs = await until(
+        "Lidarr to finish searching",
+        async () => {
+          const rows = aurralRows(
+            "SELECT status, error FROM download_jobs WHERE album_mbid = ?",
+            albumMbid,
+          );
+          return (
+            rows.length === 3 && rows.every((row) => FINISHED.includes(String(row.status))) && rows
+          );
+        },
+        280_000,
+      );
       for (const job of jobs) {
         assert.equal(job.status, "failed");
         assert.match(String(job.error), /Lidarr found nothing/);
@@ -490,7 +494,9 @@ test.skipIf(!available("qbittorrent"))(
 test.skipIf(!has("webhooks", "gotify"))(
   "the webhook and Gotify hear a request made and filled",
   async () => {
-    const { album, artist } = worldRelease(0);
+    const release = worldAlbum("Rumours");
+    const { album, artist } = release;
+    await downloadsThrough("ytdlp", "ytdlp", release);
     const notices = [
       `Album requested: ${album} by ${artist}`,
       `Album available: ${album} by ${artist}`,
@@ -515,3 +521,9 @@ test.skipIf(!has("webhooks", "gotify"))(
     });
   },
 );
+
+test("a browser finds a song, downloads it, plays it and records history", async () => {
+  await leaveOn((source) => source === "ytdlp");
+  const { playFromSearch } = await import("./browser.ts");
+  await playFromSearch();
+});

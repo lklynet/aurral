@@ -4,18 +4,17 @@ import https from "node:https";
 import path from "node:path";
 import { text } from "node:stream/consumers";
 import tls from "node:tls";
-import { loadCatalogue } from "../catalogue/catalogue.ts";
+import { music } from "../catalogue/fixtures.ts";
 import { hostIssuer } from "../outside/certificates.ts";
 import { PREVIEW_PATH, previewClip } from "../outside/deezer.ts";
 import { outsideByHost } from "../outside/index.ts";
-import { indexMusic } from "../outside/music.ts";
 
 // The stand-in for the internet. Aurral under Eden sends every outside request through
 // this proxy, which answers for the services it knows and refuses the rest, so
 // nothing a test does reaches a real service. HTTPS works because Aurral trusts
 // Eden's certificate authority, which signs a certificate for whichever host is asked for.
 
-const PORT = Number(process.env.PORT || 8080);
+const PORT = Number(process.env.EDEN_PORT_OUTSIDE || 8080);
 const AUTHORITY_DIR = process.env.EDEN_OUTSIDE || "/outside";
 const KEPT_REQUESTS = 2000;
 
@@ -24,7 +23,6 @@ const issue = hostIssuer({
   key: readFileSync(path.join(AUTHORITY_DIR, "ca-key.pem"), "utf8"),
 });
 const contexts = new Map<string, tls.SecureContext>();
-const music = indexMusic(loadCatalogue());
 const requests: { host: string; method: string; path: string; body: string }[] = [];
 const refused = new Set<string>();
 
@@ -106,4 +104,6 @@ proxy.on("connect", (_request, socket, head) => {
   secure.emit("connection", socket);
 });
 
-proxy.listen(PORT, () => console.log(`Eden outside: ${outsideByHost.size} hosts on :${PORT}`));
+proxy.listen(PORT, "127.0.0.1", () =>
+  console.log(`Eden outside: ${outsideByHost.size} hosts on :${PORT}`),
+);
