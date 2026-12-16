@@ -111,12 +111,16 @@ test("a saved Library song brings its related recordings into the playlist", asy
     await api.post("/playlists/static-playlists", { name: "Related songs", tracks: [seed] }),
   );
   const path = `/playlists/static-playlists/${playlistId}`;
-  try {
-    await until(
-      "the playlist to save its seed",
-      async () =>
-        aurralRows("SELECT 1 FROM playlist_tracks WHERE playlist_id=?", playlistId).length === 1,
+  const status = v.object({
+    staticPlaylists: v.array(v.object({ id: v.string(), trackCount: v.number() })),
+  });
+  await until("the playlist to show its saved song", async () => {
+    const { staticPlaylists } = v.parse(status, await api.get("/playlists/status"));
+    return staticPlaylists.some(
+      (playlist) => playlist.id === playlistId && playlist.trackCount === 1,
     );
+  });
+  try {
     const { tracks } = v.parse(
       v.object({ tracks: v.array(v.object({ trackMbid: v.nullable(v.string()) })) }),
       await api.get(`${path}/recommendations?limit=10`),
