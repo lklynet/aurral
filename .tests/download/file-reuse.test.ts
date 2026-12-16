@@ -2094,7 +2094,11 @@ test.each(["playlist", "Flow"])(
 
     assert.equal(result.reused, true);
     assert.equal(result.finalPath, sourcePath);
-    assert.equal(trackedJob(downloadTracker, jobId).status, "done");
+    const job = trackedJob(downloadTracker, jobId);
+    assert.equal(job.status, "done");
+    assert.equal(job.albumName, "Original EP");
+    assert.equal(job.albumMbid, "original-ep");
+    assert.equal(job.trackNumber, 1);
   },
 );
 
