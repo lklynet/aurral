@@ -283,6 +283,64 @@ afterAll(async () => {
   await cleanupIsolatedState(isolatedState);
 });
 
+test("choosing a download for a review keeps the held file until the manual pick is queued", async (t) => {
+  const { storeManualMissingSearch } =
+    await import("../../backend/services/manualMissingSearchService.ts");
+  const jobId = createTrackedJob(
+    downloadTracker,
+    { artistName: "Artist", trackName: "Song" },
+    "library",
+  );
+  const sourcePath = await writeFlacFixture(
+    path.join(isolatedState.baseDir, "review", "Held.flac"),
+    { TITLE: "Song" },
+  );
+  downloadTracker.setBlocked(jobId, "blocked-title-mismatch", sourcePath);
+  const url = `${baseUrl}/jobs/${jobId}/manual-search`;
+  t.onTestFinished(() => {
+    requestUser = admin;
+  });
+  requestUser = { id: 2, role: "user", username: "other", permissions: { addAlbum: true } };
+  assert.equal((await fetch(url + "/sources?mode=review")).status, 404);
+  requestUser = admin;
+  assert.equal((await fetch(url + "/sources?mode=review")).status, 200);
+  const raw = { id: "picked", title: "Song", artist: "Artist" };
+  const session = storeManualMissingSearch({
+    actorId: admin.id,
+    jobId,
+    mode: "review",
+    blockedAt: trackedJob(downloadTracker, jobId).completedAt,
+    sourceOption: { id: "deemix", source: "deemix", label: "deemix", input: null },
+    query: "Artist Song",
+    found: [{ raw, selection: { source: "deemix", candidate: { raw } } }],
+  });
+  const choose = () =>
+    fetch(url + "/select", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        sessionId: session.sessionId,
+        resultId: requireFixture(session.results[0]).id,
+      }),
+    });
+  const enqueue = vi
+    .spyOn(downloadTracker, "enqueuePipeline")
+    .mockImplementationOnce(() => {
+      throw new Error("unavailable");
+    })
+    .mockReturnValue(true);
+  t.onTestFinished(() => {
+    enqueue.mockRestore();
+  });
+  assert.equal((await choose()).status, 409);
+  assert.equal(trackedJob(downloadTracker, jobId).status, "blocked");
+  await fs.access(sourcePath);
+  assert.equal((await choose()).status, 200);
+  assert.equal(trackedJob(downloadTracker, jobId).status, "pending");
+  assert.equal(enqueue.mock.calls.at(-1)?.[0].manualSelection, true);
+  await assert.rejects(fs.access(sourcePath), { code: "ENOENT" });
+});
+
 test("approving a reviewed download commits it inside the managed playlist library, tagged from its job", async () => {
   const playlistId = "40ae99ad-92b0-48c6-93e7-7b39e76703ea";
   const artistMbid = "baaf92f5-f2b2-4f51-9723-abed41a257f8";

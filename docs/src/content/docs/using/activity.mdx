@@ -3,11 +3,11 @@ title: Activity
 description: Follow downloads, review uncertain matches, fix missing tracks, and trigger quality upgrades.
 ---
 
-Select **Activity** next to search to see what Aurral is downloading. Select the same icon again to get back to your music. Downloads keep running when you close the panel.
+Select **Activity** next to search for a quick look at downloads in progress, tracks waiting for review and recent additions. Downloads keep running when you close the panel.
 
-**In progress** groups tracks by album, playlist or Flow. Open a group to see what’s left, or search Activity for a track, artist or album. **Recent** shows what finished. Select a track to see its source and details.
+Select **Open Activity** to follow the whole queue. Switch **Tracks** to **Groups** to see what’s left in an album, playlist or Flow. Choose **All activity** to search across the queue, reviews and history.
 
-If a track you requested on its own fails, Aurral tries again daily. Select it in **Recent** and choose **Stop watching track** to stop those searches. **Retry** starts them again.
+**History** shows finished downloads and other recent changes. Select a track for details. If a track you requested on its own fails, Aurral tries again daily. Choose **Stop watching track** to stop those searches. **Retry** starts them again.
 
 ## Audio analysis
 
@@ -19,16 +19,19 @@ Admins can [disable background analysis](/admin/environment/#resource-tuning) wi
 
 ## Review a download
 
-A dot on Activity means a track needs your decision. If the length or artist credit looks off, Aurral tries other results first. When it can’t find a closer match, you can **Preview** the file.
+A dot on Activity means a track needs your decision. If the length or artist credit looks off, Aurral tries other results first. Select **Review** to see why each track needs attention and **Preview** the file.
 
 - **Keep** adds the file to your Library.
 - **Find another** discards this file and searches again.
+- To pick a result yourself, open the track’s menu and select **Choose a download**. You can keep previewing the current file until you queue a replacement.
 
 After three days Aurral discards unreviewed files and retries. Flows and automatic upgrades skip uncertain matches.
 
 ## Manage downloads
 
-Open **Manage downloads** to search again for **Missing tracks** or find **Quality upgrades** for music you can already play. Your existing file stays playable until its upgrade finishes. Both lists skip [tracks you stopped watching](/using/library/#albums-and-tracks).
+Open **Manage downloads** to cancel active downloads or retry cancelled ones. Admins can also pause and resume downloads.
+
+Admins can use **Missing** to find tracks without a file and **Upgrades** to find higher quality versions of music you can already play. Your existing file stays playable until its upgrade finishes. Both lists skip [tracks you stopped watching](/using/library/#albums-and-tracks).
 
 Select a track to start a search for it, or use **Search all** to search for the entire list in the background.
 

@@ -34,8 +34,10 @@ type LibraryFileResult = InferResponseType<
   200
 >["files"][number];
 
+type ManualSearchMode = "missing" | "replacement" | "review";
+
 const MODAL_DEFAULTS = {
-  mode: "missing" as "missing" | "replacement",
+  mode: "missing" as ManualSearchMode,
   playlistId: null as string | null,
   localOnly: false,
 };
@@ -403,7 +405,7 @@ function resolveActionOrQueryError(actionError: string, queryError: unknown, fal
 
 function useManualSearchQueries(params: {
   jobId: string;
-  mode: "missing" | "replacement";
+  mode: ManualSearchMode;
   playlistId: string | null;
   selectedSource: ManualSearchSource;
   query: string;
@@ -526,7 +528,7 @@ function isManualSubmitDisabled(params: {
 
 export default function ManualMissingSearchModal(rawProps: {
   job: ManualSearchJob | null;
-  mode?: "missing" | "replacement";
+  mode?: ManualSearchMode;
   playlistId?: string | null;
   onClose: () => void;
   onQueued?: (job: ManualSearchJob) => void;

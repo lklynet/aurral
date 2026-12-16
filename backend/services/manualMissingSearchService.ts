@@ -35,7 +35,7 @@ const AUDIO_EXTENSIONS = new Set([
   ".wma",
 ]);
 
-type ManualSearchMode = "missing" | "replacement";
+type ManualSearchMode = "missing" | "replacement" | "review";
 type ManualSource = {
   id: string;
   label: string;
@@ -44,7 +44,10 @@ type ManualSource = {
 };
 type ManualSearchJob = Pick<DownloadJob, "id"> &
   Partial<
-    Pick<DownloadJob, "artistName" | "artistAliases" | "trackName" | "albumName" | "requestKind">
+    Pick<
+      DownloadJob,
+      "artistName" | "artistAliases" | "trackName" | "albumName" | "requestKind" | "completedAt"
+    >
   >;
 type ManualWorkContext = { jobId: string; playlistId: string | null };
 type RawSearchResult = JsonObject;
@@ -53,6 +56,7 @@ type ManualSearchSession = {
   actorId: string;
   jobId: string;
   mode: ManualSearchMode;
+  blockedAt: number | null;
   playlistId: string;
   sourceId: string | undefined;
   results: Map<string, ManualResult["selection"]>;
@@ -199,7 +203,7 @@ async function searchSource(
 
 export function getManualDownloadSources(job: ManualSearchJob, mode: ManualSearchMode) {
   const sources: ManualSource[] = [];
-  for (const source of sourcesFor(mode === "missing" ? job : null)) {
+  for (const source of sourcesFor(mode === "replacement" ? null : job)) {
     if (source.id === "slskd") {
       sources.unshift({ id: source.id, label: source.label, source: source.id, input: null });
       continue;
@@ -246,6 +250,7 @@ export async function createManualMissingSearch({
   );
   return storeManualMissingSearch({
     jobId: job.id,
+    blockedAt: job.completedAt,
     actorId,
     mode,
     playlistId,
@@ -257,6 +262,7 @@ export async function createManualMissingSearch({
 
 export function storeManualMissingSearch({
   jobId,
+  blockedAt = null,
   actorId,
   mode = "missing",
   playlistId = null,
@@ -265,6 +271,7 @@ export function storeManualMissingSearch({
   found,
 }: {
   jobId: string;
+  blockedAt?: number | null;
   actorId: string | number;
   mode?: ManualSearchMode;
   playlistId?: string | null;
@@ -289,7 +296,8 @@ export function storeManualMissingSearch({
   sessions.set(sessionId, {
     actorId: text(actorId),
     jobId: text(jobId),
-    mode: mode === "replacement" ? "replacement" : "missing",
+    mode,
+    blockedAt,
     playlistId: text(playlistId),
     sourceId: sourceOption.id,
     results: storedResults,
@@ -320,6 +328,7 @@ export function getManualMissingSelection({
     ...selection,
     sourceId: session.sourceId,
     mode: session.mode,
+    blockedAt: session.blockedAt,
     playlistId: session.playlistId || null,
   };
 }

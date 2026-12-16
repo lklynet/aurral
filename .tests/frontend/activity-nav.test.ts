@@ -1,10 +1,7 @@
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 
-import {
-  activitySearch,
-  legacyActivityView,
-} from "../../frontend/src/navigation/activityNavConfig.ts";
+import { activitySearch, activityView } from "../../frontend/src/navigation/activityNavConfig.ts";
 import {
   buildActivityPage,
   getActivityStatus,
@@ -16,10 +13,12 @@ import {
 import { getActivityPollIntervalMs } from "../../frontend/src/utils/requestScheduling.ts";
 import { activityRequest } from "./fixtures.ts";
 
-test("old Activity links open the corresponding panel without dropping the underlying page filters", () => {
-  assert.equal(legacyActivityView("/activity/history", ""), "recent");
-  assert.equal(legacyActivityView("/activity/missing", "?tab=cutoff"), "upgrades");
-  assert.equal(legacyActivityView("/activity/queue", "?status=review"), "review");
+test("old Activity links open the corresponding page without dropping the underlying page filters", () => {
+  assert.equal(activityView("/activity", ""), "queue");
+  assert.equal(activityView("/activity/upgrades", ""), "upgrades");
+  assert.equal(activityView("/activity/history", ""), "history");
+  assert.equal(activityView("/activity/missing", "?tab=cutoff"), "upgrades");
+  assert.equal(activityView("/activity/queue", "?status=review"), "review");
   assert.equal(
     activitySearch(activitySearch("?page=3&tab=albums", "overview"), null),
     "page=3&tab=albums",

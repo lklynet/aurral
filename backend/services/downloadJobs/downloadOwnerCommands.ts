@@ -63,6 +63,9 @@ export const downloadOwnerCommands = {
   enqueueManualMissingSelection: (
     ...args: Parameters<typeof downloadTracker.enqueueManualSelection>
   ) => downloadTracker.enqueueManualSelection(...args),
+  enqueueManualReviewSelection: (
+    ...args: Parameters<typeof downloadTracker.enqueueManualReviewSelection>
+  ) => downloadTracker.enqueueManualReviewSelection(...args),
   enqueueManualReplacementSelection: (
     ...args: Parameters<typeof downloadTracker.enqueueManualReplacementSelection>
   ) => downloadTracker.enqueueManualReplacementSelection(...args),

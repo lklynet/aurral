@@ -357,6 +357,22 @@
     "bytes": 64616,
     "scans": []
   },
+  "activity snapshot": {
+    "queries": {
+      "cold": 10,
+      "warm": 10
+    },
+    "bytes": 1718,
+    "scans": []
+  },
+  "activity page": {
+    "queries": {
+      "cold": 11,
+      "warm": 11
+    },
+    "bytes": 19530,
+    "scans": []
+  },
   "activity panel": {
     "queries": {
       "cold": 5,

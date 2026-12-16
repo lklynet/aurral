@@ -2,14 +2,16 @@ import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { isCancelableDownload, type ActivityRequest } from "../../../../lib/activity.ts";
-import { Check, ChevronRight, Music } from "../../components/icons";
+import { ChevronRight, MoreHorizontal } from "../../components/icons";
+import { LibraryItemMenu, groupMenuItems } from "../../components/LibraryItemMenu";
+import { playlistPath, flowPath } from "../../navigation/playlistPaths";
 import RouteLink from "../../components/RouteLink";
 import { useTrackPlayback } from "../../hooks/useTrackPlayback";
 import { playbackAction } from "../../components/playbackAction";
 import { normalizeQueueTrack } from "../../utils/audioQueue";
 import { useAuth } from "../../contexts/AuthContext";
 import { useToast } from "../../contexts/ToastContext";
-import { buildAuthenticatedApiUrl } from "../../utils/api/core.ts";
+import { Cover, Label, Line, activityResult } from "./ActivitySummary";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
 import { playlistJobsClient } from "../../utils/api/clients/playlistJobs.ts";
 import {
@@ -23,47 +25,6 @@ import { formatReviewReasonSummary, formatTimelineTime } from "./activityListUti
 import { refreshActivity, searchWanted, type Group, type Wanted } from "./activityData.ts";
 import ActivityInfoModal from "./ActivityInfoModal";
 import ManualMissingSearchModal from "./ManualMissingSearchModal";
-
-export function Cover({
-  item,
-}: {
-  item: { albumMbid?: string | null; libraryAlbumId?: string | null; artworkUrl?: string | null };
-}) {
-  const [failed, setFailed] = useState<string>();
-  let src = item.artworkUrl;
-  if (!src && item.albumMbid)
-    src = buildAuthenticatedApiUrl(
-      `/artists/release-group/${encodeURIComponent(item.albumMbid)}/cover/image`,
-    );
-  if (!src && item.libraryAlbumId)
-    src = buildAuthenticatedApiUrl(`/library/albums/${item.libraryAlbumId}/cover`, { w: 96 });
-  return (
-    <span className="activity-cover">
-      {src && failed !== src ? (
-        <img loading="lazy" alt="" src={src} onError={() => setFailed(src)} />
-      ) : (
-        <Music aria-hidden="true" />
-      )}
-    </span>
-  );
-}
-
-export function Label({ title, subtitle }: { title: string; subtitle?: string | null }) {
-  return (
-    <span className="activity-label">
-      <strong>{title}</strong>
-      {subtitle && <small>{subtitle}</small>}
-    </span>
-  );
-}
-
-export function Line({ percent }: { percent: number }) {
-  return (
-    <span className="activity-line">
-      <span style={{ width: percent + "%" }} />
-    </span>
-  );
-}
 
 export function GroupRow({ group, open }: { group: Group; open: () => void }) {
   const { added, remaining } = group;
@@ -114,31 +75,17 @@ function Preview({ item, id }: { item: ActivityRequest; id: string }) {
   if (!control.onPlay) return null;
   const { Icon, label, shortLabel } = playbackAction(control);
   return (
-    <button type="button" className="btn btn-ghost" onClick={control.onPlay} aria-label={label}>
+    <button
+      type="button"
+      className="btn btn-ghost"
+      onClick={control.onPlay}
+      aria-label={label}
+      aria-pressed={control.playing}
+    >
       <Icon />
       {shortLabel ?? label}
     </button>
   );
-}
-
-function result(item: ActivityRequest) {
-  if (item.status === "completed" && item.kind === "track_download")
-    return (
-      <span className="activity-added">
-        <Check />
-        {item.upgrade ? "Upgraded" : "Added"}
-      </span>
-    );
-  if (item.status === "blocked") return "Review";
-  if (item.status === "processing" && item.progress != null)
-    return (
-      <>
-        {item.progress}%
-        <Line percent={item.progress} />
-      </>
-    );
-  if (item.status === "failed") return item.statusLabel === "Not found" ? "Not found" : "Failed";
-  return item.statusLabel || item.status;
 }
 
 type Modal = "info" | "manual" | null;
@@ -228,6 +175,7 @@ function JobActions({
           job={{ id: jobId, trackName: item.trackName, artistName: item.artistName }}
           onClose={() => setModal(null)}
           onQueued={refreshActivity}
+          mode={item.status === "blocked" ? "review" : "missing"}
           onLocalFile={refreshActivity}
         />
       )}
@@ -245,26 +193,76 @@ function Review({ item, id }: { item: ActivityRequest; id: string }) {
     onError: (error) => showError(getApiErrorMessage(error, "Couldn’t review this download.")),
   });
   return (
-    <>
-      <p>{formatReviewReasonSummary(item.subtitle)}</p>
-      <div className="activity-choices">
-        <Preview item={item} id={id} />
-        <button
-          className="btn btn-primary"
-          disabled={action.isPending}
-          onClick={() => action.mutate("approve")}
-        >
-          Keep
-        </button>
-        <button
-          className="btn btn-secondary"
-          disabled={action.isPending}
-          onClick={() => action.mutate("deny")}
-        >
-          Find another
-        </button>
-      </div>
-    </>
+    <div className="activity-choices">
+      <Preview item={item} id={id} />
+      <button
+        className="btn btn-primary"
+        disabled={action.isPending}
+        onClick={() => action.mutate("approve")}
+      >
+        Keep
+      </button>
+      <button
+        className="btn btn-secondary"
+        disabled={action.isPending}
+        onClick={() => action.mutate("deny")}
+      >
+        Find another
+      </button>
+    </div>
+  );
+}
+
+function requestSubtitle(item: ActivityRequest, review: boolean, time: boolean) {
+  const source = item.cause;
+  const origin =
+    source?.name && (source.kind === "playlist" || source.kind === "flow")
+      ? "For " + source.name
+      : null;
+  return [
+    item.artistName || (!review && item.subtitle),
+    origin,
+    time && formatTimelineTime(item.requestedAt),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function RequestMenu({
+  item,
+  title,
+  review,
+  setModal,
+}: {
+  item: ActivityRequest;
+  title: string;
+  review: boolean;
+  setModal: (value: Modal) => void;
+}) {
+  const { hasFeature } = useAuth();
+  const source = item.cause;
+  const collection = source?.kind === "playlist" || source?.kind === "flow";
+  return (
+    <LibraryItemMenu
+      label={title}
+      triggerIcon={<MoreHorizontal />}
+      items={groupMenuItems([
+        { id: "details", label: "View details", onSelect: () => setModal("info") },
+        collection && source.playlistId
+          ? {
+              id: "source",
+              label: source.kind === "playlist" ? "Open playlist" : "Open Flow",
+              to:
+                source.kind === "playlist"
+                  ? playlistPath(source.playlistId)
+                  : flowPath(source.playlistId),
+            }
+          : null,
+        review && !item.upgrade && hasFeature("activityQueue")
+          ? { id: "manual", label: "Choose a download", onSelect: () => setModal("manual") }
+          : null,
+      ])}
+    />
   );
 }
 
@@ -278,22 +276,19 @@ export default function ActivityRequestRow({
   const [modal, setModal] = useState<Modal>(null);
   const review = item.status === "blocked" && item.canReview && item.jobId;
   const title = item.trackName || item.albumName || item.title;
-  const subtitle = item.artistName || item.subtitle;
   return (
-    <div className={review ? "activity-decision" : undefined}>
+    <div className={review ? "activity-decision" : "activity-row"}>
       <button className="activity-item" type="button" onClick={() => setModal("info")}>
         <Cover item={item} />
         <Label
           title={title}
-          subtitle={
-            time
-              ? [subtitle, formatTimelineTime(item.requestedAt)].filter(Boolean).join(" · ")
-              : subtitle
-          }
+          subtitle={requestSubtitle(item, !!review, time)}
+          reason={review ? formatReviewReasonSummary(item.subtitle) : undefined}
         />
-        {review ? <ChevronRight /> : <span className="activity-result">{result(item)}</span>}
+        {!review && <span className="activity-result">{activityResult(item)}</span>}
       </button>
       {review && <Review item={item} id={review} />}
+      <RequestMenu item={item} title={title} review={!!review} setModal={setModal} />
       {modal && <JobActions modal={modal} item={item} setModal={setModal} />}
     </div>
   );
@@ -319,12 +314,32 @@ export function WantedRow({ job }: { job: Wanted }) {
   });
   return (
     <>
-      <button type="button" className="activity-item" onClick={() => setModal("info")}>
-        <Cover item={withAuthenticatedTrackArtwork(job)} />
-        <Label title={job.trackName} subtitle={job.artistName} />
-        <span className="activity-result">{upgrade ? job.qualityLabel : "Missing"}</span>
-        <ChevronRight />
-      </button>
+      <div className="activity-row">
+        <button type="button" className="activity-item" onClick={() => setModal("info")}>
+          <Cover item={withAuthenticatedTrackArtwork(job)} />
+          <Label title={job.trackName} subtitle={job.artistName} />
+          <span className="activity-result">{upgrade ? job.qualityLabel : "Missing"}</span>
+        </button>
+        <button
+          className="btn btn-secondary"
+          disabled={search.isPending}
+          onClick={() => search.mutate()}
+        >
+          {upgrade ? "Find upgrade" : "Search again"}
+        </button>
+        <LibraryItemMenu
+          label={job.trackName}
+          triggerIcon={<MoreHorizontal />}
+          items={groupMenuItems([
+            { id: "details", label: "View details", onSelect: () => setModal("info") },
+            !upgrade && {
+              id: "manual",
+              label: "Choose a download",
+              onSelect: () => setModal("manual"),
+            },
+          ])}
+        />
+      </div>
       {modal === "info" && (
         <ActivityInfoModal item={job} onClose={() => setModal(null)}>
           <div className="activity-choices">
