@@ -1,25 +1,17 @@
+import { childEnv } from "../aurral.ts";
+import { ownedPid, responds, stopProcess } from "../processes.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { paths, REPO_ROOT } from "../state.ts";
+import { freePort, paths, REPO_ROOT } from "../state.ts";
 import { local, until, type Service } from "./service.ts";
 
 const HUB_DIR = path.join(REPO_ROOT, "hub");
 const WRANGLER = path.join(HUB_DIR, "node_modules", "wrangler", "bin", "wrangler.js");
-const wranglerEnv = { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "true" };
+const wranglerEnv = childEnv({ WRANGLER_SEND_METRICS: "false", CI: "true" });
 
-const isLive = async (port: number) => {
-  const response = await fetch(`${local(port)}/v1/health`).catch(() => null);
-  return response?.ok ?? false;
-};
-
-const runningPid = () => {
-  if (!existsSync(paths.hubPid)) return null;
-  const pid = Number(readFileSync(paths.hubPid, "utf8"));
-  const { stdout } = spawnSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8" });
-  return Number.isInteger(pid) && stdout.includes("wrangler") ? pid : null;
-};
+const isLive = (port: number) => responds(`${local(port)}/v1/health`);
 
 // The real hub on wrangler's local Workers and D1 runtime. It runs on the host, not in
 // a container, because workerd is a native binary built for the host's platform.
@@ -30,7 +22,11 @@ export const hub: Service = {
   about: (ports) =>
     `${local(ports.hub)}/account is aurral.org's hub, signing in through Eden's OIDC people`,
   async start(ports) {
-    if (await isLive(ports.hub)) return;
+    if (ownedPid(paths.hubPid, paths.hub)) {
+      await until("the hub", () => isLive(ports.hub), 60_000);
+      return;
+    }
+    await freePort(ports.hub);
     mkdirSync(paths.hub, { recursive: true });
     const migrated = spawnSync(
       process.execPath,
@@ -66,17 +62,11 @@ export const hub: Service = {
       ],
       { cwd: HUB_DIR, env: wranglerEnv, detached: true, stdio: ["ignore", log, log] },
     );
+    closeSync(log);
     child.unref();
     writeFileSync(paths.hubPid, String(child.pid));
     await until("the hub", () => isLive(ports.hub), 60_000);
   },
-  async stop() {
-    const pid = runningPid();
-    if (pid) {
-      process.kill(-pid, "SIGTERM");
-      await until("the hub to stop", async () => runningPid() === null, 30_000);
-    }
-    rmSync(paths.hubPid, { force: true });
-  },
+  stop: () => stopProcess(paths.hubPid, paths.hub, true),
   async setup() {},
 };

@@ -2,7 +2,7 @@ import * as v from "valibot";
 import { LOGIN } from "../state.ts";
 import { json, jsonBody, local, until, type Service } from "./service.ts";
 
-const LISTENS = 40;
+const LISTENS = 8;
 
 const apiKey = v.looseObject({ key: v.string() });
 const songs = v.object({

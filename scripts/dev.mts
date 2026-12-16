@@ -82,12 +82,15 @@ start(
     "run",
     "dev",
     "--host",
-    "0.0.0.0",
+    process.env.AURRAL_HOST || "0.0.0.0",
     "--port",
     webPort,
     "--strictPort",
   ],
-  { ...process.env, AURRAL_API_PROXY_TARGET: `http://localhost:${apiPort}` },
+  {
+    ...process.env,
+    AURRAL_API_PROXY_TARGET: `http://${process.env.AURRAL_HOST === "127.0.0.1" ? "127.0.0.1" : "localhost"}:${apiPort}`,
+  },
 );
 
 await Promise.all(

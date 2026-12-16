@@ -76,7 +76,6 @@ test("search, lyrics, discovery and charts fill from Eden's catalogue", async ()
   assert.ok(lyrics.lines.length > 5);
 
   const page = v.looseObject({ recommendations: v.array(v.unknown()) });
-  await api.post("/discover/refresh");
   await until("discovery to recommend artists", async () => {
     return v.parse(page, await api.get("/discover")).recommendations.length > 0;
   });
