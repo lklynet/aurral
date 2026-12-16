@@ -28,6 +28,7 @@ import {
   playlistIndexSchema,
   playlistArtistsSchema,
   publishedTracksSchema,
+  relatedTrackSchema,
   type PlaylistEdition,
   playlistPoolSchema,
   searchAlbumItemSchema,
@@ -365,6 +366,7 @@ function getUserAgent() {
 
 function isEntityMetadataPath(path: string) {
   return (
+    path.startsWith("/v1/recording/") ||
     path === PLAYLIST_INDEX_PATH ||
     path.startsWith(PLAYLIST_ARTISTS_PATH) ||
     /^\/v1\/(?:(?:album|artist|genre|playlist-pools)\/[^/]+|playlists\/[^/]+\/[0-2])$/.test(path)
@@ -1236,6 +1238,12 @@ export async function getPublishedTracks({ id, version }: PlaylistEdition) {
     if (isMetadataNotFoundError(error)) return null;
     throw error;
   }
+}
+
+export async function getRelatedTracks(recordingId: string) {
+  const endpoint = `/v1/recording/${recordingId}/similar`;
+  const data = await request(trackSearchResponseSchema, endpoint);
+  return readMany(relatedTrackSchema, data.tracks ?? [], { service: "Metadata", endpoint });
 }
 
 export async function getArtistPlaylistMembership(mbid: string) {

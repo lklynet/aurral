@@ -264,6 +264,9 @@ const publishedTrack = v.looseObject({
   genres: v.array(v.string()),
 });
 
+export const relatedTrackSchema = v.omit(publishedTrack, ["year"]);
+export type RelatedTrack = v.InferOutput<typeof relatedTrackSchema>;
+
 export const EDITION_SIZE = 30;
 export const publishedTracksSchema = (version: string) =>
   v.looseObject({

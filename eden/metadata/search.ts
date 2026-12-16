@@ -1,3 +1,4 @@
+import type { Music } from "../outside/music.ts";
 import { selectAlbumCover, selectBestArtistImage } from "../../backend/services/imageRanking.ts";
 import {
   toV1Images,
@@ -224,4 +225,31 @@ export function searchV1Tracks(catalogue: Catalogue, query: string, artist: stri
     )
     .slice(0, limit)
     .map((hit) => hit.track);
+}
+
+export function relatedTracks(music: Music, id: string) {
+  const seed = music.trackByNumber.values().find((track) => track.id === id);
+  if (!seed) return [];
+  return [seed.artist, ...music.related(seed.artist)]
+    .flatMap((artist) => {
+      const tracks = artist === seed.artist ? seed.album.tracks : (artist.albums[0]?.tracks ?? []);
+      const offset = seed.position % Math.max(1, tracks.length);
+      return [...tracks.slice(offset), ...tracks.slice(0, offset)]
+        .filter((track) => track.id !== id)
+        .slice(0, 2)
+        .map((track) => ({
+          recordingId: track.id,
+          title: track.title,
+          artistId: artist.id,
+          artistName: artist.name,
+          genres: artist.genres,
+          albumId: track.album.id,
+          albumTitle: track.album.title,
+          durationMs: track.durationMs,
+          cover: track.album.cover,
+          listeners: track.album.votes,
+        }));
+    })
+    .slice(0, 30)
+    .map((track, rank) => ({ ...track, score: 1 / (rank + 1) }));
 }

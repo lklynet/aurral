@@ -16,6 +16,7 @@ import {
 import { indexMusic, releaseDate, type Music } from "../outside/music.ts";
 import { buildPlaylistPools } from "./playlistPools.ts";
 import {
+  relatedTracks,
   searchAlbums,
   searchArtists,
   searchV1Albums,
@@ -608,6 +609,10 @@ function handleCatalogueInfoRoute(url: URL, response: ServerResponse): boolean {
 
 createServer((request, response) => {
   const url = new URL(request.url ?? "/", "http://eden");
+  const [, recordingId] = /^\/v1\/recording\/([0-9a-f-]{36})\/similar$/.exec(url.pathname) ?? [];
+  if (recordingId) {
+    return send(response, 200, { tracks: relatedTracks(music, recordingId) });
+  }
   if (handleEntityLookup(url, response)) return;
   if (handlePlaylistPools(url, response)) return;
   if (handleCatalogueInfoRoute(url, response)) return;

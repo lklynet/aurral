@@ -1,11 +1,9 @@
 import { artistProbeKeys, matchesArtistKeys, isSameArtist } from "../../../lib/artistMatch.ts";
 import { genreKey } from "../../../lib/genreKey.ts";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
-import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
 import { logger, safeLogDiagnostic } from "../logger.ts";
 import { favoritePlaylistIds } from "../catalogFavorites.ts";
 import { matchQuality, MATCH, type SearchQuery } from "../../../lib/searchText.ts";
-import { buildImageProxyUrl } from "../imageProxyService.ts";
 import { selectBestArtistImage } from "../imageRanking.ts";
 import {
   getArtistByMbid,
@@ -22,10 +20,9 @@ import {
   type PlaylistEdition,
   type PlaylistGenre,
   type PlaylistPool,
-  type PublishedTrack,
 } from "../providers/metadataMappers.ts";
 import { browseCoverStyle, browseCoverUrl } from "./browseCovers.ts";
-import { artistCatalogTracks, type CatalogTrack } from "./discoveryPlaylists.ts";
+import { artistCatalogTracks, toCatalogTrack, type CatalogTrack } from "./discoveryPlaylists.ts";
 import { getBlockedArtistKeys } from "./feedback.ts";
 import { getBlockedTagKeys, hasBlockedTag } from "./blockedTags.ts";
 import { seededRandom } from "./mixes.ts";
@@ -80,21 +77,6 @@ function moreLike(artist: Artist, genres: PlaylistGenre[]) {
 }
 
 type Taste = ReturnType<typeof playlistTaste>;
-
-function toCatalogTrack(track: PublishedTrack): CatalogTrack {
-  return {
-    artistName: track.artistName,
-    artistMbid: track.artistId,
-    trackName: track.title,
-    trackMbid: track.recordingId,
-    albumMbid: track.albumId,
-    albumName: track.albumTitle,
-    durationMs: track.durationMs,
-    artworkUrl: buildImageProxyUrl(track.cover),
-    preview_url: deezerPreviewSearchPath(track.artistName, track.title, track.durationMs),
-    deezerAlbumId: null,
-  };
-}
 
 function drawRelated(pool: PlaylistPool, seed: Artist, taste: Taste, week: number) {
   const neighbors = new Set(seed.similar.map(({ id }) => id));

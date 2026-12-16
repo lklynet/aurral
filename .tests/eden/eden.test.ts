@@ -1,3 +1,4 @@
+import { relatedTracks } from "../../eden/metadata/search.ts";
 import { tourFor } from "../../eden/metadata/shows.ts";
 import assert from "node:assert/strict";
 import { X509Certificate } from "node:crypto";
@@ -42,6 +43,7 @@ import {
   playlistIndexSchema,
   publishedTracksSchema,
   playlistPoolSchema,
+  relatedTrackSchema,
 } from "../../backend/services/providers/metadataMappers.ts";
 
 const folder = mkdtempSync(path.join(tmpdir(), "aurral-eden-"));
@@ -225,4 +227,13 @@ test("Eden serves a paginated Deezer playlist larger than 5,000 tracks", () => {
   const last = v.parse(deezerPageSchema, ask(`${start}&index=5000`));
   assert.equal(last.data.length, 1);
   assert.equal(last.next, undefined);
+});
+
+test("related recordings include album neighbors and other artists in the metadata format", () => {
+  const seed = music.hits[0]!;
+  const tracks = v.parse(v.array(relatedTrackSchema), relatedTracks(music, seed.id));
+  assert.ok(tracks.some((track) => track.albumId === seed.album.id));
+  assert.ok(tracks.some((track) => track.artistId !== seed.artist.id));
+  assert.ok(tracks.every((track) => track.recordingId !== seed.id));
+  assert.deepEqual(relatedTracks(music, "missing"), []);
 });
