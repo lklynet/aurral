@@ -121,6 +121,7 @@ export type DownloadSource = {
       directory: string;
       signal: AbortSignal;
     }) => Promise<v.InferOutput<typeof trackDownloadResult>>;
+    cover?: (result: TrackResult) => Promise<{ data: Uint8Array; format: string } | null>;
   };
   albums?: {
     search: (

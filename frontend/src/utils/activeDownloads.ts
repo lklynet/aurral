@@ -5,6 +5,9 @@ export interface ActiveDownloadTrack {
   recordingId?: string | null;
   foreignRecordingId?: string | null;
   artistName?: string | null;
+  artistMbid?: string | null;
+  releaseMbid?: string | null;
+  durationMs?: number | null;
   artist?: string | null;
   albumMbid?: string | null;
   albumName?: string | null;

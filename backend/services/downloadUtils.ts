@@ -643,7 +643,11 @@ function resolveDownloadEditionFields(
 
 // A compilation's tracks keep their own performer as the artist. The download
 // job knows which track it fetched, so its identity replaces the uploader's.
-export async function writeAudioMetadata(filePath: string, fields: DownloadTrackFields = {}) {
+export async function writeAudioMetadata(
+  filePath: string,
+  fields: DownloadTrackFields = {},
+  { cover = null }: { cover?: { data: Uint8Array; format: string } | null } = {},
+) {
   const metadata = withJobRelease(fields);
   const album = await albumInfo(metadata.albumMbid, {
     withFallbackReleases: Boolean(metadata.releaseMbid && metadata.trackMbid),
@@ -672,6 +676,6 @@ export async function writeAudioMetadata(filePath: string, fields: DownloadTrack
       genres: album?.genres.slice(0, 5),
       ...editionFields.values,
     },
-    { identity: buildAurralIdentity(metadata), clear: editionFields.clear },
+    { identity: buildAurralIdentity(metadata), clear: editionFields.clear, cover },
   );
 }

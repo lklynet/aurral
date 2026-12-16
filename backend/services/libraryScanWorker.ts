@@ -7,9 +7,10 @@ import {
   isDownloadOwnerProcess,
   requestDownloadOwner,
 } from "./downloadJobs/downloadOwnerClient.ts";
+import { flushLibraryDownloadsChanged } from "./downloadJobs/libraryDownloadsChanged.ts";
 import { parseJobPayload } from "./jobs/queue.ts";
 import { libraryScanQueue } from "./jobs/queues.ts";
-import { createJobWorker } from "./jobs/worker.ts";
+import { createJobWorker, registerShutdownHandler } from "./jobs/worker.ts";
 import { resolveLibraryScanChangedPaths, type LibraryScanRequest } from "./libraryScanRequest.ts";
 import type { LibraryMediaFilesRow, SettingsRow } from "../db/rows.ts";
 import { resolveDownloadRoot } from "./downloadPaths.ts";
@@ -795,9 +796,27 @@ async function followChangedJobFiles(changedFiles: Set<string>) {
   }
 }
 
+let pendingArtworkRefresh: Promise<void> = Promise.resolve();
+
+function queueAlbumCoverRefresh(changedFiles: string[]) {
+  if (changedFiles.length === 0) return;
+  pendingArtworkRefresh = pendingArtworkRefresh
+    .then(async () => {
+      const { resolveChangedAlbumCovers } = await import("./libraryArtwork.ts");
+      await resolveChangedAlbumCovers(changedFiles);
+    })
+    .catch((error) =>
+      logger.warn("library", "Could not refresh album artwork after scan", {
+        reason: safeLogDiagnostic(error),
+      }),
+    );
+}
+
+registerShutdownHandler(() => pendingArtworkRefresh);
+
 const {
   start: startLibraryScanWorker,
-  stop: stopLibraryScanWorker,
+  stop: stopScanWorker,
   isRunning: isLibraryScanWorkerRunning,
 } = createJobWorker(libraryScanQueue, {
   schema: libraryScanSchema,
@@ -826,20 +845,11 @@ const {
     });
     const complete = !readOnly.error && !readOnly.rootsMissed;
     if (complete) noteLibraryScanned({ includeReadOnly, changedPaths, startedAt });
-    if (changedPaths) {
-      const { resolveChangedAlbumCovers } = await import("./libraryArtwork.ts");
-      await resolveChangedAlbumCovers(changedFiles);
-    }
     progress.step();
     await followChangedJobFiles(changedFiles);
     progress.step();
     const { settleIngestedMusic } = await import("./libraryFiles/ingest.ts");
     await settleIngestedMusic();
-    progress.step();
-    const { pruneLibraryArtwork } = await import("./libraryArtwork.ts");
-    await pruneLibraryArtwork().catch((error) =>
-      console.error("[libraryScanWorker] Could not prune library artwork:", error),
-    );
     progress.step();
     finishLibraryScanAttempt({ force, complete });
     const { scheduleAudioAnalysis } = await import("./audioProfiles/index.ts");
@@ -848,6 +858,13 @@ const {
       type: "library_scan_completed",
       ...changedFileMbids(changedFiles, { metadataResolved, resumed }),
     });
+    flushLibraryDownloadsChanged();
+    if (changedPaths) queueAlbumCoverRefresh([...changedFiles]);
+    const { pruneLibraryArtwork } = await import("./libraryArtwork.ts");
+    await pruneLibraryArtwork().catch((error) =>
+      console.error("[libraryScanWorker] Could not prune library artwork:", error),
+    );
+    progress.step();
   },
   resolveRetry(error, job) {
     const message = asAppError(error)?.message || String(error);
@@ -860,5 +877,10 @@ const {
   onJobSuccess: onLibraryScanSuccess,
   onFinalFailure: onLibraryScanFinalFailure,
 });
+
+async function stopLibraryScanWorker() {
+  await stopScanWorker();
+  await pendingArtworkRefresh;
+}
 
 export { startLibraryScanWorker, stopLibraryScanWorker, isLibraryScanWorkerRunning };

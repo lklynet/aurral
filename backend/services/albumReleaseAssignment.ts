@@ -1,5 +1,8 @@
 import path from "node:path";
 import fs from "node:fs/promises";
+import { availableParallelism } from "node:os";
+import type { IAudioMetadata } from "music-metadata";
+import { mapWithConcurrency } from "./discovery/helpers.ts";
 import { parseFile } from "./musicMetadata.ts";
 import {
   downloadedFileEvidence,
@@ -12,31 +15,50 @@ import { judgeRelease } from "./trackMatching/releaseJudge.ts";
 type ManifestJob = Parameters<typeof mapRequest>[1][number];
 type AlbumJob = ManifestJob & { upgradeForJobId?: string | null };
 
+const ALBUM_PARSE_CONCURRENCY = 4;
+const albumValidationConcurrency = () => Math.min(4, Math.max(1, availableParallelism()));
+
 async function parseReadableAlbumFiles(
   filePaths: string[] | null | undefined,
   manifestTitle: string,
   source: string,
   parseAudio: typeof parseFile,
 ) {
-  const readable: { filePath: string; evidence: ReturnType<typeof downloadedFileEvidence> }[] = [];
+  const uniquePaths: string[] = [];
   const seen = new Set<string>();
   for (const filePath of filePaths || []) {
     const resolved = path.resolve(String(filePath || ""));
     if (seen.has(resolved)) continue;
     seen.add(resolved);
-    const stat = await fs.stat(resolved).catch(() => null);
-    if (!stat?.isFile()) continue;
-    try {
-      const parsed = await parseAudio(resolved, { duration: true });
-      readable.push({
-        filePath: resolved,
-        evidence: downloadedFileEvidence(resolved, parsed, { album: manifestTitle, source }),
-      });
-    } catch {
-      // An unreadable file cannot be imported.
-    }
+    uniquePaths.push(resolved);
   }
-  return readable;
+  const results = await mapWithConcurrency(
+    uniquePaths,
+    ALBUM_PARSE_CONCURRENCY,
+    async (resolved) => {
+      const stat = await fs.stat(resolved).catch(() => null);
+      if (!stat?.isFile()) return null;
+      try {
+        const parsed = await parseAudio(resolved, { duration: true });
+        return {
+          filePath: resolved,
+          parsed,
+          evidence: downloadedFileEvidence(resolved, parsed, { album: manifestTitle, source }),
+        };
+      } catch {
+        return null;
+      }
+    },
+  );
+  return results.filter(
+    (
+      entry,
+    ): entry is {
+      filePath: string;
+      parsed: IAudioMetadata;
+      evidence: ReturnType<typeof downloadedFileEvidence>;
+    } => entry !== null,
+  );
 }
 
 function trackMatchesRecordingEvidence(
@@ -90,13 +112,11 @@ async function validateAssignedAlbumPairs({
   source: string;
   parseAudio: typeof parseFile;
 }) {
-  const accepted = [];
-  const rejected = [];
-  for (const pair of pairs) {
+  const outcomes = await mapWithConcurrency(pairs, albumValidationConcurrency(), async (pair) => {
     const job = jobs.find((entry) => entry.id === wanted.get(pair.trackIndex));
     const entry = readable[pair.fileIndex];
     const track = manifest.tracks[pair.trackIndex];
-    if (!job || !entry || !track) continue;
+    if (!job || !entry || !track) return null;
     const validation = await validateDownloadedTrackFile({
       request: {
         ...trackRequestFor(job, manifest, pair.trackIndex),
@@ -106,22 +126,29 @@ async function validateAssignedAlbumPairs({
       source,
       options: {
         parseFile: parseAudio,
+        parsed: entry.parsed,
         strict: true,
         release: manifest,
         albumImport: true,
         isrcRecordingMbid: files[pair.fileIndex]?.isrcRecordingMbid ?? null,
       },
     });
-    if (validation.valid) {
+    return { job, entry, track, validation };
+  });
+  const accepted = [];
+  const rejected = [];
+  for (const outcome of outcomes) {
+    if (!outcome) continue;
+    if (outcome.validation.valid) {
       accepted.push({
-        jobId: job.id,
-        filePath: entry.filePath,
-        trackNumber: track.trackNumber,
-        discNumber: track.discNumber,
-        validation,
+        jobId: outcome.job.id,
+        filePath: outcome.entry.filePath,
+        trackNumber: outcome.track.trackNumber,
+        discNumber: outcome.track.discNumber,
+        validation: outcome.validation,
       });
     } else {
-      rejected.push({ jobId: job.id, reason: validation.reason || "no match" });
+      rejected.push({ jobId: outcome.job.id, reason: outcome.validation.reason || "no match" });
     }
   }
   return { accepted, rejected };

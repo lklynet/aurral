@@ -2,7 +2,6 @@ import * as v from "valibot";
 import { asAppError } from "../../lib/errors.ts";
 import { trackSearchArtist } from "./downloadJobs/trackSearchQueries.ts";
 import { youtubeSongSearch } from "./apiClients/youtube.ts";
-import { writeAudioCover } from "./audioTags.ts";
 import {
   DownloadSourceError,
   SourceBusyError,
@@ -15,7 +14,8 @@ import { logger } from "./logger.ts";
 import { mergeSearchResults } from "./pipelineHelpers.ts";
 import { buildSourceCandidates, prefilterCandidates } from "./trackMatching/index.ts";
 import { isRequestedYoutubeAlbum, readYoutubeUpload } from "./trackMatching/youtubeEvidence.ts";
-import { assertYoutubeReady, songUrl, type YtdlpClient } from "./ytdlpClient.ts";
+import { assertYoutubeReady } from "./apiClients/youtubeLimit.ts";
+import { songUrl, type YtdlpClient } from "./ytdlpClient.ts";
 
 const ytdlpClient = getDownloadClient("ytdlp");
 const VIDEO_RESULTS = 5;
@@ -54,17 +54,58 @@ const searchSongs = async (query: string, track: ResolvedTrack, ephemeral: boole
     song: true,
   }));
 
-async function embedCover(file: string, url: string) {
+const COVER_CACHE_TTL_MS = 2 * 60 * 1000;
+const COVER_CACHE_LIMIT = 32;
+
+type CoverAsset = { data: Uint8Array; format: string };
+
+const prefetchedCovers = new Map<
+  string,
+  { expiresAt: number; promise: Promise<CoverAsset | null> }
+>();
+
+export function clearPrefetchedYtdlpCovers() {
+  prefetchedCovers.clear();
+}
+
+async function fetchCover(url: string): Promise<CoverAsset | null> {
   try {
     const { fetchRemoteImage } = await import("./imageProxyService.ts");
     const { buffer, contentType } = await fetchRemoteImage(url);
-    await writeAudioCover(file, buffer, contentType);
+    return { data: buffer, format: contentType };
   } catch (error) {
     logger.info("ytdlp", "Could not add the cover of a YouTube Music song", {
       url,
       error: asAppError(error)?.message || String(error),
     });
+    return null;
   }
+}
+
+function prefetchCover(url: string) {
+  const now = Date.now();
+  const existing = prefetchedCovers.get(url);
+  if (existing && existing.expiresAt > now) return existing.promise;
+  if (prefetchedCovers.size >= COVER_CACHE_LIMIT) {
+    const oldest = prefetchedCovers.keys().next().value;
+    if (oldest !== undefined) prefetchedCovers.delete(oldest);
+  }
+  const promise = fetchCover(url);
+  prefetchedCovers.set(url, { expiresAt: now + COVER_CACHE_TTL_MS, promise });
+  return promise;
+}
+
+function releasePrefetchedCover(url: string, promise: Promise<CoverAsset | null>) {
+  if (prefetchedCovers.get(url)?.promise === promise) {
+    prefetchedCovers.delete(url);
+  }
+}
+
+function consumeCover(url: string) {
+  const entry = prefetchedCovers.get(url);
+  prefetchedCovers.delete(url);
+  if (entry && entry.expiresAt > Date.now()) return entry.promise;
+  return fetchCover(url);
 }
 
 // The release audio on the artist's channel is the copy to download, so the
@@ -101,6 +142,18 @@ const toResults = (results: YtdlpResult[]) =>
       artist: result.channel || result.title,
       durationMs: result.durationSec ? result.durationSec * 1000 : null,
     }));
+
+export function primaryYtdlpSongQuery(
+  track: Pick<ResolvedTrack, "artistName" | "trackName" | "artistAliases">,
+) {
+  const trackName = String(track.trackName || "").trim();
+  if (!trackName) return null;
+  const artistName = trackSearchArtist({
+    artistName: String(track.artistName || "").trim(),
+    artistAliases: track.artistAliases,
+  });
+  return artistName ? `${artistName} ${trackName}` : trackName;
+}
 
 function buildYtdlpSearchQueries(track: ResolvedTrack) {
   const trackName = String(track.trackName || "").trim();
@@ -191,14 +244,20 @@ export const ytdlpSource = {
     },
     async download({ result, directory, signal }) {
       if (!v.is(video, result)) throw new DownloadSourceError("No yt-dlp video URL available");
+      const coverUrl = result.cover ?? null;
+      const prefetched = coverUrl ? prefetchCover(coverUrl) : null;
       try {
         const file = await ytdlpClient.downloadAudio(result.url, { directory, signal });
-        if (result.cover) await embedCover(file, result.cover);
         return { path: file };
       } catch (error) {
+        if (coverUrl && prefetched) releasePrefetchedCover(coverUrl, prefetched);
         if (error instanceof DownloadSourceError || error instanceof SourceBusyError) throw error;
         throw new DownloadSourceError(asAppError(error)?.message || String(error));
       }
+    },
+    async cover(result) {
+      if (!v.is(video, result) || !result.cover) return null;
+      return consumeCover(result.cover);
     },
   },
 } satisfies DownloadSource;

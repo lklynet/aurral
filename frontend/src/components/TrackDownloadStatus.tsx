@@ -79,6 +79,10 @@ export function TrackDownloadButton({
     <TooltipButton
       className="native-library-track__download"
       onClick={download.onSelect}
+      onMouseEnter={download.onPrepare}
+      onMouseLeave={download.onCancelPrepare}
+      onFocus={download.onPrepare}
+      onBlur={download.onCancelPrepare}
       label={download.label}
       aria-label={`${download.label}: ${title}`}
     >
