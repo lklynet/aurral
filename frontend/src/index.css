@@ -2868,7 +2868,11 @@ textarea:disabled {
   background: var(--aurral-danger);
 }
 
-.app-profile-menu__alert--item {
+.app-profile-menu__alert--friends {
+  background: var(--aurral-info);
+}
+
+.app-profile-menu__item .app-profile-menu__alert {
   position: static;
   margin-left: auto;
 }

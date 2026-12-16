@@ -5,7 +5,8 @@ import { useParams } from "react-router";
 import { AlertCircle, Users } from "../components/icons";
 import StatePanel from "../components/StatePanel";
 import { FriendButton } from "../components/FriendButton";
-import { useFriends, useLocalPeople } from "../components/PlayerFriends";
+import { useLocalPeople } from "../components/PlayerFriends";
+import { useFriends } from "../hooks/useFriends";
 import { useAuth } from "../contexts/AuthContext";
 import { SettingsLink } from "../navigation/settingsRoute";
 import { queryKeys } from "../queryClient";
@@ -154,7 +155,7 @@ function PersonProfileBody({
 function usePersonListener(personId: number | undefined) {
   const people = useLocalPeople(true, true);
   const listed = people.data?.people.find((each) => each.id === personId);
-  const friends = useFriends(!!listed?.handle, true);
+  const friends = useFriends(!!listed?.handle);
   const hubFriend =
     friends.data?.state === "linked"
       ? friends.data.friends.find((friend) => friend.handle === listed?.handle)
