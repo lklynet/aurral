@@ -12,7 +12,11 @@ import { resolvePreviewHere, type FastYtdlpPrepareTrack } from "./ytdlpPrepare.t
 const HEAD = 64 * 1024;
 const BLOCK = 1024 * 1024;
 const MAX_REDIRECTS = 3;
-const resolutions = createCache<Promise<ExtractedDirectAudio | null>>(300, 64);
+type Resolution = {
+  purpose: "hover" | "preview";
+  promise: ReturnType<typeof resolvePreviewHere>;
+};
+const resolutions = createCache<Resolution>(300, 64);
 const blocks = createCache<Uint8Array<ArrayBuffer>>(300, 32);
 type Transfer = {
   controller: AbortController;
@@ -21,21 +25,27 @@ type Transfer = {
 };
 const pending = new Map<string, Transfer>();
 
-function resolve(track: FastYtdlpPrepareTrack, expired?: ExtractedDirectAudio) {
+function resolve(
+  track: FastYtdlpPrepareTrack,
+  purpose: Resolution["purpose"],
+  expired?: ExtractedDirectAudio,
+) {
   const key = JSON.stringify(track);
-  const cached = resolutions.get(key);
-  if (!expired && cached) return cached;
+  const cached = expired ? undefined : resolutions.get(key);
+  if (cached && (purpose === "hover" || cached.purpose === "preview")) return cached.promise;
   const id = expired?.info.id ?? undefined;
-  const work = isDownloadOwnerProcess()
-    ? resolvePreviewHere(track, id)
-    : requestDownloadOwner("resolvePreview", [track, id], { timeoutMs: 6000 });
+  const lookup = () =>
+    isDownloadOwnerProcess()
+      ? resolvePreviewHere(track, id, purpose)
+      : requestDownloadOwner("resolvePreview", [track, id, purpose], { timeoutMs: 6000 });
+  const work = cached ? cached.promise.then((audio) => audio ?? lookup()) : lookup();
   const promise = work
     .catch(() => null)
     .then((audio) => {
-      if (!audio && resolutions.get(key) === promise) resolutions.delete(key);
+      if (!audio && resolutions.get(key)?.promise === promise) resolutions.delete(key);
       return audio;
     });
-  resolutions.set(key, promise);
+  resolutions.set(key, { purpose, promise });
   return promise;
 }
 
@@ -82,7 +92,7 @@ async function downloadBlock(
   } catch (error) {
     if (signal.aborted || !(error instanceof Error) || !error.message.includes("HTTP Error 403"))
       throw error;
-    const fresh = await resolve(track, audio);
+    const fresh = await resolve(track, "preview", audio);
     if (
       !fresh ||
       fresh.info.id !== audio.info.id ||
@@ -157,7 +167,7 @@ export async function previewStream(
   prepare?: "resolve" | "buffer",
 ) {
   if (!getDownloadClient("ytdlp").isEnabled() || youtubeLimited()) return null;
-  const audio = await resolve(track);
+  const audio = await resolve(track, prepare === "resolve" ? "hover" : "preview");
   if (
     !audio ||
     !audio.info.id ||

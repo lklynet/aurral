@@ -896,7 +896,7 @@ test("a preview uses the official video when YouTube Music only has a longer ver
     },
   ]);
   const url = "https://www.youtube.com/watch?v=9f06QZCVUHg";
-  vi.spyOn(youtube, "prefetchYoutubeWebVideoSearch").mockResolvedValue([
+  const videos = vi.spyOn(youtube, "prefetchYoutubeWebVideoSearch").mockResolvedValue([
     {
       id: "9f06QZCVUHg",
       title: "Bryan Adams - Summer Of 69 (Official Music Video)",
@@ -919,9 +919,22 @@ test("a preview uses the official video when YouTube Music only has a longer ver
     artistName: "Bryan Adams",
     trackName: "Summer of ’69",
     albumName: "Reckless",
-    durationMs: 214_000,
+    durationMs: 216_373,
   };
-  assert.deepEqual(await resolvePreviewHere(track), audio);
+  const { previewStream } = await import("../../backend/services/previewStream.ts");
+  vi.spyOn(globalThis, "fetch").mockImplementation(
+    async () =>
+      new Response(new Uint8Array(audio.filesize), {
+        status: 206,
+        headers: { "Content-Range": "bytes 0-1233/1234" },
+      }),
+  );
+  const request = new Request("http://localhost/previews", { headers: { range: "bytes=0-3" } });
+  const hover = previewStream(track, request, "resolve");
+  const play = previewStream(track, request);
+  assert.equal(await hover, null);
+  assert.equal((await play)?.status, 206);
+  assert.equal(videos.mock.calls.length, 2);
   assert.deepEqual(preview.mock.calls, [[url]]);
   preview.mockResolvedValue({ ...audio, info: { ...audio.info, id: "IOqXiyqNAnU" } });
   assert.equal(await resolvePreviewHere(track), null);

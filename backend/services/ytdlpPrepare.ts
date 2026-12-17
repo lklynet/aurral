@@ -149,7 +149,7 @@ type YoutubeAudioCandidate =
 async function findYoutubeAudio(
   request: ReturnType<typeof toEvalTrack>,
   query: string,
-  purpose: "preview" | "prefetch",
+  purpose: "hover" | "preview" | "prefetch",
 ) {
   const pick = async (results: YoutubeAudioCandidate[], allowReview = false) => {
     if (!results.length || youtubeLimited()) return null;
@@ -160,7 +160,7 @@ async function findYoutubeAudio(
   };
   const songs = await prefetchYoutubeSongSearch(query);
   const song = await pick(mapSongsForMatching(songs ?? []));
-  if (song || youtubeLimited()) return song;
+  if (song || purpose === "hover" || youtubeLimited()) return song;
   return pick(await fallbackVideos(query), purpose === "prefetch");
 }
 
@@ -193,7 +193,11 @@ function claimPrepareSlot(
   return query;
 }
 
-export async function resolvePreviewHere(track: FastYtdlpPrepareTrack, expiredId?: string) {
+export async function resolvePreviewHere(
+  track: FastYtdlpPrepareTrack,
+  expiredId?: string,
+  purpose: "hover" | "preview" = "preview",
+) {
   const client = getDownloadClient("ytdlp");
   if (!client.isConfigured() || youtubeLimited() || activePrepares >= MAX_CONCURRENT_PREPARES)
     return null;
@@ -203,7 +207,7 @@ export async function resolvePreviewHere(track: FastYtdlpPrepareTrack, expiredId
   activePrepares++;
   try {
     client.warmUp();
-    const match = await findYoutubeAudio(request, query, "preview");
+    const match = await findYoutubeAudio(request, query, purpose);
     if (!match) return null;
     if (expiredId) forgetYtdlpExtraction(expiredId);
     const audio = await client.previewAudio(match.url);
