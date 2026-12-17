@@ -27,6 +27,7 @@ export interface BrowseShelfPlaylist {
   provider: BrowseProvider;
   id: string;
   name: string;
+  description?: string | null;
   artworkUrl: string | null;
   trackCount: number;
   curator: string | null;
@@ -46,7 +47,7 @@ type PlaylistSummary = Omit<BrowseShelfPlaylist, "curator" | "trackCount" | "art
   artworkUrl?: string | null;
 };
 
-function playlistDetail({ provider, curator, trackCount }: PlaylistSummary) {
+function playlistDetail({ provider, curator, trackCount, description }: PlaylistSummary) {
   const source = playlistSourceLabel[provider];
   if (provider === "community" && curator)
     return (
@@ -54,6 +55,8 @@ function playlistDetail({ provider, curator, trackCount }: PlaylistSummary) {
         {source} · <CuratorLink curator={curator} />
       </>
     );
+  const tagline = description?.trim();
+  if (provider === "discovery" && tagline) return tagline;
   return trackCount == null ? source : `${source} · ${formatTrackTotal(trackCount)}`;
 }
 
@@ -118,7 +121,14 @@ function CatalogPlaylistCard({ playlist, playbackFor, row, detail }: BrowseCardP
         row={row}
         link={{
           to: browsePlaylistPath(provider, id),
-          state: { seed: { name, artworkUrl, trackCount: trackCount ?? undefined } },
+          state: {
+            seed: {
+              name,
+              description: playlist.description ?? undefined,
+              artworkUrl,
+              trackCount: trackCount ?? undefined,
+            },
+          },
         }}
         name={name}
         artworkUrl={resolveAuthenticatedApiAssetUrl(artworkUrl)}

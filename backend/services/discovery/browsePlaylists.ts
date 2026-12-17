@@ -16,6 +16,7 @@ import {
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { getAurralPlaylist, toImportedAurralPlaylist, withOwnedTracks } from "./aurralPlaylists.ts";
 import { getCatalogCover } from "./catalogPlaylists.ts";
+import { recordEditorialPlayed } from "./editorialImpressions.ts";
 import {
   getPersonMix,
   getUserMix,
@@ -397,6 +398,7 @@ export async function saveBrowsePlaylist(user: RequestUser, provider: BrowseProv
       },
     });
   }
+  if (provider === "discovery") recordEditorialPlayed(user.id, id);
   return addSyncedPlaylist(user, {
     provider: BROWSE_IMPORT_PROVIDERS[provider],
     externalId: id,
