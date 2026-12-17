@@ -1034,7 +1034,7 @@ function NowPlayingSheet({
       />
 
       <div ref={sheetQueueRef}>
-        <UpNextQueue className="now-playing__queue" />
+        <UpNextQueue className="now-playing__queue" showOrigin onOriginNavigate={onCloseSheet} />
       </div>
     </MobilePlayerSheet>
   );

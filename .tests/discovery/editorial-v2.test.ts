@@ -440,6 +440,8 @@ test("canonical order is preserved for variable-length v2 editions while local b
   assert.equal(opened.tracks[0]?.artistName, "Radiohead");
   assert.equal(opened.tracks[44]?.trackName, "Track 45");
   assert.equal(opened.description, lateNightEdition.description);
+  assert.equal(opened.updatedAt, null);
+  assert.equal(opened.updateCadence, "monthly");
 
   const imp = getUserEditorialImpressions(7).get("late-night-indie-drift");
   assert.ok(imp && imp.lastOpenedAt > 0);
