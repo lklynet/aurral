@@ -368,6 +368,8 @@ Return up to 5 results matching `PluginSearchItem` within **2.5 seconds**:
 | `album`    | `id`, `title`, `artist`, optional `releaseGroupMbid`, `albumId`, `year`, `detail`, `artworkUrl`                                   | Deduplicated against native results by ID/MBID; opens native Album view.                                                                            |
 | `playlist` | `id`, `name`, `url`, optional `detail`, `trackCount`, `artworkUrl`                                                                | Opens the native playlist preview modal via this plugin's `importList` (`url` must match a declared HTTPS host). Browsing never downloads anything. |
 
+Aurral shows each song once, preferring Library and catalog results over plugin results. It matches by Library track ID or recording MBID. When either result lacks a recording MBID, it compares artist, title and duration rounded to the nearest second. Supply `mbid` for distinct recordings of the same song. **Add to Library** passes the album, duration and MusicBrainz IDs you supply to the download request.
+
 Every search result automatically carries plugin provenance (`sourceLabel`). Stale searches are cancelled when the listener keeps typing; cancellation does not count as a failure.
 
 ## Listener API access

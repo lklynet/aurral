@@ -255,6 +255,22 @@ test.skipIf(!has("plugins"))(
         await search.press("Enter");
         await page.getByRole("heading", { name: "From plugins" }).waitFor({ timeout: 15_000 });
         await page.getByText("Eden Works: Radiohead").waitFor();
+        const download = "**/api/library/downloads/track";
+        await page.route(download, (route) => route.fulfill({ json: { queued: true } }));
+        const request = page.waitForRequest(download);
+        await page
+          .getByRole("region", { name: "From plugins" })
+          .getByRole("button", { name: "Add to Library" })
+          .click();
+        assert.partialDeepStrictEqual((await request).postDataJSON(), {
+          trackName: "Radiohead (Rare B-Side)",
+          artistName: "Eden Archive",
+          albumName: "Lost Sessions",
+          durationMs: 213400,
+          trackMbid: "11111111-1111-4111-8111-111111111111",
+          artistMbid: "22222222-2222-4222-8222-222222222222",
+          albumMbid: "33333333-3333-4333-8333-333333333333",
+        });
 
         await desktop.close();
 

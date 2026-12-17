@@ -1355,8 +1355,7 @@ function SearchResults() {
     query: route.trimmedQuery,
     enabled: route.isUnifiedSearch && !route.isLabelTab,
     filter: route.activeFilter,
-    nativeArtists: sections.artists,
-    nativeAlbums: sections.albums,
+    sections,
   });
 
   const tint = useCollectionTint(

@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
+import { searchKey } from "../../../lib/searchText.ts";
 import ArtworkImage from "./ArtworkImage";
 import { ChevronRight, Download, Music, Play } from "./icons";
 import RouteLink from "./RouteLink";
@@ -13,7 +14,7 @@ import {
   type PluginSearchData,
 } from "../hooks/usePluginActions.ts";
 import { useTrackSaveActions } from "../hooks/useTrackSaveActions";
-import type { UnifiedFilter } from "../pages/searchPageUtils";
+import { searchTrackPayload, type UnifiedFilter } from "../pages/searchPageUtils";
 import { queryKeys } from "../queryClient.ts";
 import { normalizeQueueTrack, normalizeStreamQueueTrack } from "../utils/audioQueue.ts";
 import { pluginsClient } from "../utils/api/clients/plugins.ts";
@@ -33,18 +34,88 @@ function matchesFilter(item: PluginSearchResultItem, filter: UnifiedFilter) {
   return false;
 }
 
+type NativeSections = { artists: SearchItem[]; albums: SearchItem[]; songs: SearchItem[] };
+
+function pluginSong(item: Extract<PluginSearchResultItem, { type: "track" }>): SearchItem {
+  return {
+    title: item.title,
+    artistName: item.artist,
+    albumTitle: item.album,
+    durationMs: item.durationMs,
+    trackMbid: item.mbid,
+    artistMbid: item.artistMbid,
+    albumMbid: item.albumMbid,
+    libraryTrackId: item.trackId?.toString(),
+  };
+}
+
+function recordingIdentity(song: SearchItem) {
+  const libraryId = song.libraryTrackId ?? (song.source === "library" ? song.id : null);
+  const artist = searchKey(song.artistName);
+  const title = searchKey(song.title);
+  return {
+    libraryId: libraryId?.toString(),
+    mbid: song.trackMbid?.toLowerCase(),
+    key:
+      artist && title && song.durationMs != null && song.durationMs > 0
+        ? `${artist}|${title}|${Math.round(song.durationMs / 1000)}`
+        : null,
+  };
+}
+
+export function filterPluginSearchResults(
+  raw: PluginSearchResultItem[],
+  filter: UnifiedFilter,
+  sections: NativeSections,
+) {
+  if (!raw.length) return [];
+  const songs = sections.songs.map(recordingIdentity);
+  const artistMbids = new Set(
+    sections.artists.flatMap((artist) =>
+      artist.id && typeof artist.id === "string" ? [artist.id.toLowerCase()] : [],
+    ),
+  );
+  const albumMbids = new Set(
+    sections.albums.flatMap((album) =>
+      album.id && typeof album.id === "string" ? [album.id.toLowerCase()] : [],
+    ),
+  );
+  return raw.filter((item) => {
+    if (!matchesFilter(item, filter)) return false;
+    if (item.type === "track") {
+      const song = recordingIdentity(pluginSong(item));
+      const duplicate = songs.some((seen) => {
+        if (song.libraryId && song.libraryId === seen.libraryId) return true;
+        if (song.mbid && seen.mbid) return song.mbid === seen.mbid;
+        return song.key !== null && song.key === seen.key;
+      });
+      if (duplicate) return false;
+      songs.push(song);
+    }
+    if (item.type === "artist" && item.mbid && artistMbids.has(item.mbid.toLowerCase())) {
+      return false;
+    }
+    if (
+      item.type === "album" &&
+      item.releaseGroupMbid &&
+      albumMbids.has(item.releaseGroupMbid.toLowerCase())
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
+
 export function usePluginSearchResults({
   query,
   enabled,
   filter,
-  nativeArtists,
-  nativeAlbums,
+  sections,
 }: {
   query: string;
   enabled: boolean;
   filter: UnifiedFilter;
-  nativeArtists: SearchItem[];
-  nativeAlbums: SearchItem[];
+  sections: NativeSections;
 }) {
   const { user, hasFeature } = useAuth();
   const placements = usePluginPlacements();
@@ -61,34 +132,11 @@ export function usePluginSearchResults({
       parseResponse(pluginsClient.search.$get({ query: { q: query } }, { init: { signal } })),
   });
 
-  const results = useMemo(() => {
-    const raw = searchQuery.data?.results ?? [];
-    if (!raw.length) return [];
-    const artistMbids = new Set(
-      nativeArtists.flatMap((artist) =>
-        artist.id && typeof artist.id === "string" ? [artist.id.toLowerCase()] : [],
-      ),
-    );
-    const albumMbids = new Set(
-      nativeAlbums.flatMap((album) =>
-        album.id && typeof album.id === "string" ? [album.id.toLowerCase()] : [],
-      ),
-    );
-    return raw.filter((item) => {
-      if (!matchesFilter(item, filter)) return false;
-      if (item.type === "artist" && item.mbid && artistMbids.has(item.mbid.toLowerCase())) {
-        return false;
-      }
-      if (
-        item.type === "album" &&
-        item.releaseGroupMbid &&
-        albumMbids.has(item.releaseGroupMbid.toLowerCase())
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [filter, nativeAlbums, nativeArtists, searchQuery.data?.results]);
+  const results = useMemo(
+    () =>
+      active ? filterPluginSearchResults(searchQuery.data?.results ?? [], filter, sections) : [],
+    [active, filter, sections, searchQuery.data?.results],
+  );
 
   return {
     results,
@@ -184,8 +232,7 @@ function PluginSearchTrackRow({
             onClick={() =>
               void addToLibrary({
                 id: itemKey,
-                trackName: item.title,
-                artistName: item.artist,
+                ...searchTrackPayload(pluginSong(item)),
               })
             }
           >
