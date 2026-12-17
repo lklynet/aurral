@@ -4,6 +4,8 @@ import {
   UnsupportedTagFormatError,
 } from "../audioTags.ts";
 import { isSameLibraryName } from "../libraryMediaStore.ts";
+import { listenbrainzLookupRecording } from "../apiClients/listenbrainz.ts";
+import { lookupAcoustid } from "../acoustid.ts";
 import {
   getAlbumByMbid,
   getRecordingReleases,
@@ -993,6 +995,48 @@ export type TagFillPlan = {
   unmatched?: boolean;
 };
 
+async function lookupMissingRecording(
+  filePath: string,
+  file: TagFillFile,
+  inputs: ReturnType<typeof buildTagFillLookupInputs>,
+): Promise<string | null> {
+  const artistName = inputs.normalizedArtist.name;
+  const mapped =
+    artistName && file.title && !inputs.recordingMbid
+      ? await listenbrainzLookupRecording({
+          artistName,
+          recordingName: file.title,
+          releaseName: inputs.albumTitle || null,
+        }).catch(() => null)
+      : null;
+  if (mapped?.recordingMbid) return mapped.recordingMbid;
+  const match = await lookupAcoustid(filePath).catch(() => null);
+  return match?.recordingMbids.length === 1 ? (match.recordingMbids[0] ?? null) : null;
+}
+
+async function resolveAlbumByRecordingFallback(
+  filePath: string,
+  album: TagFillAlbum,
+  file: TagFillFile,
+  inputs: ReturnType<typeof buildTagFillLookupInputs>,
+): Promise<ResolvedMusicBrainzAlbum | null> {
+  const recordingMbid = await lookupMissingRecording(filePath, file, inputs);
+  if (!recordingMbid) return null;
+  return resolveAlbumFromRecordingMbid(
+    recordingMbid,
+    album,
+    inputs.normalizedArtist,
+    file,
+    inputs.albumTitle,
+    inputs.normalizedArtist.name || "",
+    {
+      releaseTrackMbid: inputs.releaseTrackMbid || null,
+      explicitTrackNumber: inputs.explicitTrackNumber,
+      explicitDiscNumber: inputs.explicitDiscNumber,
+    },
+  );
+}
+
 // Which of a file's empty tags MusicBrainz can fill in. Tags the file already
 // has are never planned, and a file without a confident match gets none.
 export async function planTagFill(
@@ -1020,13 +1064,16 @@ export async function planTagFill(
   const inputs = buildTagFillLookupInputs(loaded.current, album, artist, file, allowTrackLookup);
   const albumResult = await resolveAlbumWithCache(albums, album, file, inputs, allowTrackLookup);
   if (!albumResult.ok) return { reason: albumResult.reason };
-  if (!albumResult.resolved) {
+  const resolved =
+    albumResult.resolved ??
+    (await resolveAlbumByRecordingFallback(filePath, album, file, inputs).catch(() => null));
+  if (!resolved) {
     return {
       reason: `No confident album match in MusicBrainz. Tags unchanged. ${TAG_IT_YOURSELF}`,
       unmatched: true,
     };
   }
-  const matched = await resolveTrackMatchWithRetry(albumResult.resolved, file, inputs);
+  const matched = await resolveTrackMatchWithRetry(resolved, file, inputs);
   if (!matched.ok) return { reason: matched.reason };
   if (!matched.match) {
     return {

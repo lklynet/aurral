@@ -5,7 +5,12 @@ import { HttpError } from "../../lib/http.ts";
 import { deezerErrorSchema, deezerSend } from "./apiClients/deezer.ts";
 import createCache from "./apiClients/simpleCache.ts";
 import { resolveArtistAndAlbumMbids } from "./apiClients/index.ts";
-import { getAlbumTracksByAlbumMbid } from "./providers/metadataProvider.ts";
+import {
+  getAlbumByMbid,
+  getAlbumTracksByAlbumMbid,
+  getArtistByMbid,
+  lookupIds,
+} from "./providers/metadataProvider.ts";
 import { matchTrackByTitle } from "./downloadJobs/trackSearchContext.ts";
 import { lenient, lenientText, readOne } from "./integrationData.ts";
 
@@ -22,8 +27,11 @@ const SERVICE_NAMES = {
   youtubeMusic: "YouTube Music",
   tidal: "TIDAL",
   deezer: "Deezer",
+  bandcamp: "Bandcamp",
   songlink: "song.link",
 };
+
+const BANDCAMP_RESERVED_SUBDOMAINS = new Set(["www", "daily", "bandcamp", "music"]);
 
 const LINK_HOSTS = new Map<string, Source>([
   ["open.spotify.com", "spotify"],
@@ -144,7 +152,7 @@ const linkError = (message: string, statusCode: number, code: string) =>
 
 const unsupportedLink = () =>
   linkError(
-    "Enter a Spotify, Apple Music, YouTube Music, TIDAL, Deezer, or song.link album, track, or artist link",
+    "Enter a Spotify, Apple Music, YouTube Music, TIDAL, Deezer, Bandcamp, or song.link album, track, or artist link",
     400,
     "LINK_UNSUPPORTED",
   );
@@ -198,6 +206,26 @@ const parsers: Record<Source, (url: URL) => ParsedLink | null> = {
       url.pathname.match(/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(album|track|artist)\/(\d+)\/?$/i),
     );
   },
+  bandcamp(url) {
+    const subMatch = url.hostname.toLowerCase().match(/^([a-z0-9][a-z0-9-]{0,62})\.bandcamp\.com$/);
+    const subdomain = subMatch?.[1];
+    if (!subdomain || BANDCAMP_RESERVED_SUBDOMAINS.has(subdomain)) return null;
+    const path = url.pathname.replace(/\/+$/, "");
+    if (!path || path === "/music" || path === "/releases") {
+      return { kind: "artist", id: subdomain, pageUrl: `https://${subdomain}.bandcamp.com` };
+    }
+    const item = path.match(/^\/(album|track)\/([a-z0-9_-]+)$/i);
+    if (!item?.[1] || !item[2]) return null;
+    const kind = linkKind(item[1]);
+    const slug = item[2].toLowerCase();
+    return kind
+      ? {
+          kind,
+          id: `${subdomain}/${slug}`,
+          pageUrl: `https://${subdomain}.bandcamp.com/${kind}/${slug}`,
+        }
+      : null;
+  },
   songlink(url) {
     const match = url.pathname.match(/^\/([A-Za-z0-9_-]{1,64})(?:\/([A-Za-z0-9_-]{1,64}))?\/?$/);
     if (!match) return null;
@@ -206,6 +234,14 @@ const parsers: Record<Source, (url: URL) => ParsedLink | null> = {
   },
 };
 
+function resolveSourceHost(hostname: string): Source | undefined {
+  const lower = hostname.toLowerCase();
+  const direct = LINK_HOSTS.get(lower);
+  if (direct) return direct;
+  if (lower.endsWith(".bandcamp.com")) return "bandcamp";
+  return undefined;
+}
+
 function parseStreamingLink(value: unknown): StreamingLink {
   let url;
   try {
@@ -213,7 +249,7 @@ function parseStreamingLink(value: unknown): StreamingLink {
   } catch {
     throw unsupportedLink();
   }
-  const source = LINK_HOSTS.get(url.hostname.toLowerCase());
+  const source = resolveSourceHost(url.hostname);
   if (
     !source ||
     !["https:", "http:"].includes(url.protocol) ||
@@ -486,17 +522,157 @@ async function lookupYoutubeMusic({ kind, path }: StreamingLink) {
   return { kind, artistName: clean(description), trackTitle: title };
 }
 
+function parseBandcampOgTitle(kind: LinkKind, ogTitle: string): LinkLookup | null {
+  const sep = ogTitle.lastIndexOf(", by ");
+  if (sep <= 0) return null;
+  const title = clean(ogTitle.slice(0, sep));
+  const artist = clean(ogTitle.slice(sep + 5));
+  if (!title || !artist) return null;
+  return kind === "album"
+    ? { kind, artistName: artist, albumTitle: title }
+    : { kind, artistName: artist, trackTitle: title };
+}
+
+function parseBandcampJsonLd(
+  kind: LinkKind,
+  item: v.InferOutput<typeof jsonLdItemSchema> | undefined,
+): LinkLookup | null {
+  const artistName = clean(item?.byArtist?.[0]?.name);
+  const itemName = clean(item?.name);
+  if (!artistName || !itemName) return null;
+  if (kind === "album") return { kind, artistName, albumTitle: itemName };
+  return { kind, artistName, trackTitle: itemName, albumTitle: clean(item?.inAlbum?.name) };
+}
+
+async function lookupBandcamp({ kind, pageUrl }: StreamingLink): Promise<LinkLookup> {
+  if (!kind || !pageUrl) throw notFound("bandcamp");
+  const html = await fetchHtml("bandcamp", pageUrl);
+  const first = readJsonLd(html)[0];
+  if (kind === "artist") {
+    const artistName = clean(first?.name) || clean(readMetaTags(html)["og:title"]);
+    if (!artistName) throw notFound("bandcamp");
+    return { kind, artistName };
+  }
+  const parsed =
+    parseBandcampJsonLd(kind, first) ||
+    parseBandcampOgTitle(kind, readMetaTags(html)["og:title"] || "");
+  if (!parsed) throw notFound("bandcamp");
+  return parsed;
+}
+
 const lookups: Record<Source, (link: StreamingLink) => Promise<LinkLookup>> = {
   spotify: lookupSpotify,
   appleMusic: lookupAppleMusic,
   youtubeMusic: lookupYoutubeMusic,
   tidal: lookupTidal,
   deezer: lookupDeezer,
+  bandcamp: lookupBandcamp,
   songlink: (link) => {
     if (!link.pageUrl) throw notFound("songlink");
     return lookupSonglinkPage("songlink", link.pageUrl);
   },
 };
+
+function catalogIdKeyForStreamingLink(link: StreamingLink): string | null {
+  if (!link.kind) return null;
+  if (link.source === "spotify") return `spotify-${link.kind}:${link.id}`;
+  if (link.source === "appleMusic") return `apple-${link.kind}:${link.id}`;
+  if (link.source === "tidal") return `tidal-${link.kind}:${link.id}`;
+  if (link.source === "deezer") return `deezer-${link.kind}:${link.id}`;
+  if (link.source === "bandcamp") return `bandcamp-${link.kind}:${link.id}`;
+  if (link.source === "youtubeMusic" && (link.kind === "artist" || link.kind === "track")) {
+    return `youtube-${link.kind}:${link.id}`;
+  }
+  return null;
+}
+
+async function resolveAlbumArtist(
+  album: NonNullable<Awaited<ReturnType<typeof getAlbumByMbid>>>,
+  fallbackMbid: string | null,
+) {
+  const artistMbid = fallbackMbid || album.artistId || album.artists[0]?.id || null;
+  const directName = clean(album.artists[0]?.name);
+  if (directName) return { artistMbid, artistName: directName };
+  if (!artistMbid) return { artistMbid: null, artistName: null };
+  const artist = await getArtistByMbid(artistMbid).catch(() => null);
+  return { artistMbid, artistName: clean(artist?.name) };
+}
+
+async function resolveCatalogArtistLink(source: Source, artistMbid: string | null) {
+  if (!artistMbid) return null;
+  const artist = await getArtistByMbid(artistMbid).catch(() => null);
+  const artistName = clean(artist?.name);
+  if (!artistName) return null;
+  return {
+    kind: "artist" as const,
+    artist: { name: artistName, mbid: artistMbid },
+    album: null,
+    track: null,
+    source,
+  };
+}
+
+async function resolveCatalogAlbumLink(
+  source: Source,
+  albumMbid: string | null,
+  fallbackArtistMbid: string | null,
+) {
+  if (!albumMbid) return null;
+  const album = await getAlbumByMbid(albumMbid).catch(() => null);
+  if (!album) return null;
+  const albumTitle = clean(album.title);
+  const { artistMbid, artistName } = await resolveAlbumArtist(album, fallbackArtistMbid);
+  if (!albumTitle || !artistName) return null;
+  return {
+    kind: "album" as const,
+    artist: { name: artistName, mbid: artistMbid },
+    album: { title: albumTitle, mbid: albumMbid },
+    track: null,
+    source,
+  };
+}
+
+async function resolveCatalogTrackLink(
+  source: Source,
+  trackMbid: string | null,
+  albumMbid: string | null,
+  fallbackArtistMbid: string | null,
+) {
+  if (!trackMbid || !albumMbid) return null;
+  const album = await getAlbumByMbid(albumMbid).catch(() => null);
+  if (!album) return null;
+  const albumTitle = clean(album.title);
+  const tracks = await getAlbumTracksByAlbumMbid(albumMbid).catch(() => []);
+  const wanted = trackMbid.toLowerCase();
+  const track = tracks.find(
+    (entry) =>
+      entry.recordingId.toLowerCase() === wanted ||
+      entry.oldRecordingIds.some((oldId) => oldId.toLowerCase() === wanted),
+  );
+  const trackTitle = clean(track?.title);
+  const { artistMbid, artistName } = await resolveAlbumArtist(album, fallbackArtistMbid);
+  if (!trackTitle || !artistName || !albumTitle) return null;
+  return {
+    kind: "track" as const,
+    artist: { name: artistName, mbid: artistMbid },
+    album: { title: albumTitle, mbid: albumMbid },
+    track: { title: trackTitle, mbid: trackMbid },
+    source,
+  };
+}
+
+async function resolveViaCatalogIds(link: StreamingLink) {
+  const key = catalogIdKeyForStreamingLink(link);
+  if (!key || !link.kind) return null;
+  const ids = await lookupIds([key]).catch(() => null);
+  const match = ids?.get(key);
+  if (!match) return null;
+  if (link.kind === "artist") return resolveCatalogArtistLink(link.source, match.artistMbid);
+  if (link.kind === "album") {
+    return resolveCatalogAlbumLink(link.source, match.albumMbid, match.artistMbid);
+  }
+  return resolveCatalogTrackLink(link.source, match.trackMbid, match.albumMbid, match.artistMbid);
+}
 
 async function lookupLink(link: StreamingLink) {
   const cached = lookupCache.get(link.cacheKey);
@@ -525,6 +701,8 @@ async function matchTrackMbid(
 
 export async function resolveStreamingLink(value: unknown) {
   const link = parseStreamingLink(value);
+  const direct = await resolveViaCatalogIds(link);
+  if (direct) return direct;
   const { kind, artistName, albumTitle, trackTitle, deezerAlbumId } = await lookupLink(link);
   const { artistMbid, albumMbid } = await resolveArtistAndAlbumMbids({
     artistName,

@@ -360,4 +360,258 @@ export const listenbrainzTopArtistsSchema = v.fallback(
   {},
 );
 
+const listenbrainzLookupSchema = v.fallback(
+  v.looseObject({
+    artist_credit_name: lenientText,
+    artist_mbids: listenbrainzMbids,
+    recording_mbid: lenient(v.nullable(v.string())),
+    recording_name: lenientText,
+    release_mbid: lenient(v.nullable(v.string())),
+    release_name: lenientText,
+  }),
+  {},
+);
+
+export type ListenBrainzRecordingLookup = {
+  recordingMbid: string | null;
+  releaseMbid: string | null;
+  artistMbids: string[];
+  recordingName: string | null;
+  artistName: string | null;
+  releaseName: string | null;
+};
+
+function parseListenBrainzLookup(payload: unknown): ListenBrainzRecordingLookup | null {
+  const parsed = v.parse(listenbrainzLookupSchema, payload);
+  const recordingMbid = mbid(parsed.recording_mbid) ?? null;
+  const releaseMbid = mbid(parsed.release_mbid) ?? null;
+  if (!recordingMbid && !releaseMbid) return null;
+  return {
+    recordingMbid,
+    releaseMbid,
+    artistMbids: (parsed.artist_mbids ?? []).flatMap((id) => mbid(id) ?? []),
+    recordingName: parsed.recording_name || null,
+    artistName: parsed.artist_credit_name || null,
+    releaseName: parsed.release_name || null,
+  };
+}
+
+export async function listenbrainzLookupRecording(
+  {
+    artistName,
+    recordingName,
+    releaseName,
+  }: {
+    artistName: string;
+    recordingName: string;
+    releaseName?: string | null;
+  },
+  options: { baseUrl?: string; timeoutMs?: number } = {},
+): Promise<ListenBrainzRecordingLookup | null> {
+  const artist = String(artistName || "").trim();
+  const recording = String(recordingName || "").trim();
+  if (!artist || !recording) return null;
+  const release = String(releaseName || "").trim();
+  const payload = await listenbrainzRequest(
+    "/1/metadata/lookup/",
+    {
+      artist_name: artist,
+      recording_name: recording,
+      ...(release && { release_name: release }),
+    },
+    {
+      baseUrl: options.baseUrl,
+      timeoutMs: options.timeoutMs ?? LISTENBRAINZ_TIMEOUT_MS,
+      priority: 1,
+    },
+  );
+  return parseListenBrainzLookup(payload);
+}
+
+export type ListenbrainzFeedbackScore = -1 | 0 | 1;
+
+export type ListenbrainzFeedbackEntry = {
+  recordingMbid: string;
+  score: ListenbrainzFeedbackScore;
+  created: number | null;
+};
+
+const feedbackListSchema = v.fallback(
+  v.looseObject({
+    total_count: lenientCount,
+    feedback: lenient(
+      v.array(
+        v.fallback(
+          v.looseObject({
+            recording_mbid: lenient(v.nullable(v.string())),
+            score: v.optional(v.number()),
+            created: v.optional(v.number()),
+          }),
+          {},
+        ),
+      ),
+    ),
+  }),
+  {},
+);
+
+export const listenbrainzSubmitFeedback = async ({
+  token,
+  baseUrl = LISTENBRAINZ_API,
+  recordingMbid,
+  score,
+}: {
+  token?: string | null;
+  baseUrl?: string | null;
+  recordingMbid: string;
+  score: ListenbrainzFeedbackScore;
+}) => {
+  const validMbid = mbid(recordingMbid.trim());
+  if (!validMbid) return null;
+  const root = normalizeListenbrainzBaseUrl(baseUrl);
+  return listenbrainzWrite(`${root}/1`, "/feedback/recording-feedback", {
+    token,
+    data: { recording_mbid: validMbid, score },
+  });
+};
+
+function parseFeedbackEntry(entry: {
+  recording_mbid?: string | null;
+  score?: number;
+  created?: number;
+}): ListenbrainzFeedbackEntry | null {
+  const recordingMbid = mbid(entry.recording_mbid?.trim());
+  const score = entry.score;
+  if (!recordingMbid || (score !== 1 && score !== 0 && score !== -1)) return null;
+  return {
+    recordingMbid: recordingMbid.toLowerCase(),
+    score,
+    created: typeof entry.created === "number" && entry.created > 0 ? entry.created : null,
+  };
+}
+
+export const listenbrainzGetUserFeedback = async (
+  username: string,
+  options: {
+    score?: ListenbrainzFeedbackScore;
+    count?: number;
+    offset?: number;
+    baseUrl?: string | null;
+    cache?: boolean;
+  } = {},
+): Promise<{ totalCount: number; feedback: ListenbrainzFeedbackEntry[] }> => {
+  const safeUser = String(username || "").trim();
+  if (!safeUser) return { totalCount: 0, feedback: [] };
+  const payload = await listenbrainzRequest(
+    `/1/feedback/user/${encodeURIComponent(safeUser)}/get-feedback`,
+    { score: options.score ?? 1, count: options.count ?? 100, offset: options.offset ?? 0 },
+    { baseUrl: options.baseUrl ?? LISTENBRAINZ_API, cache: options.cache ?? false },
+  );
+  const parsed = v.parse(feedbackListSchema, payload);
+  const feedback = (parsed.feedback ?? [])
+    .map(parseFeedbackEntry)
+    .filter((entry): entry is ListenbrainzFeedbackEntry => entry !== null);
+  const rawTotal = Number(parsed.total_count);
+  return {
+    totalCount: Number.isFinite(rawTotal) ? rawTotal : feedback.length,
+    feedback,
+  };
+};
+
+const JSPF_PLAYLIST_EXTENSION = "https://musicbrainz.org/doc/jspf#playlist";
+
+export type ListenbrainzJspfTrackInput = {
+  recordingMbid: string;
+  title?: string | null;
+  artist?: string | null;
+  album?: string | null;
+  durationMs?: number | null;
+};
+
+const createdPlaylistSchema = v.looseObject({
+  playlist_mbid: v.optional(v.string()),
+});
+
+export function buildListenbrainzJspfPayload({
+  title,
+  description = null,
+  isPublic = false,
+  tracks,
+}: {
+  title: string;
+  description?: string | null;
+  isPublic?: boolean;
+  tracks: readonly ListenbrainzJspfTrackInput[];
+}) {
+  const jspfTracks = tracks.flatMap((track) => {
+    const recordingId = mbid(track.recordingMbid.trim());
+    if (!recordingId) return [];
+    const duration =
+      typeof track.durationMs === "number" &&
+      Number.isFinite(track.durationMs) &&
+      track.durationMs > 0
+        ? Math.round(track.durationMs)
+        : undefined;
+    return [
+      {
+        identifier: [`https://musicbrainz.org/recording/${recordingId.toLowerCase()}`],
+        ...(track.title && { title: track.title }),
+        ...(track.artist && { creator: track.artist }),
+        ...(track.album && { album: track.album }),
+        ...(duration !== undefined && { duration }),
+      },
+    ];
+  });
+  return {
+    playlist: {
+      title: String(title || "").trim() || "Aurral Playlist",
+      ...(description && { annotation: description }),
+      extension: {
+        [JSPF_PLAYLIST_EXTENSION]: {
+          public: isPublic,
+        },
+      },
+      track: jspfTracks,
+    },
+  };
+}
+
+export async function listenbrainzCreatePlaylist({
+  token,
+  baseUrl = LISTENBRAINZ_API,
+  title,
+  description = null,
+  isPublic = false,
+  tracks,
+}: {
+  token: string;
+  baseUrl?: string | null;
+  title: string;
+  description?: string | null;
+  isPublic?: boolean;
+  tracks: readonly ListenbrainzJspfTrackInput[];
+}) {
+  const root = normalizeListenbrainzBaseUrl(baseUrl);
+  const payload = buildListenbrainzJspfPayload({ title, description, isPublic, tracks });
+  const raw = await listenbrainzWrite(`${root}/1`, "/playlist/create", {
+    token,
+    data: payload,
+  });
+  const parsed = readOne(createdPlaylistSchema, raw, {
+    service: "ListenBrainz",
+    endpoint: "/1/playlist/create",
+  });
+  const playlistMbid = mbid(parsed.playlist_mbid?.trim());
+  if (!playlistMbid) {
+    throw new Error("ListenBrainz did not return a valid playlist MBID");
+  }
+  const normalizedId = playlistMbid.toLowerCase();
+  const webRoot =
+    root === normalizeListenbrainzBaseUrl(LISTENBRAINZ_API) ? "https://listenbrainz.org" : root;
+  return {
+    playlistMbid: normalizedId,
+    url: `${webRoot}/playlist/${normalizedId}`,
+  };
+}
+
 export { listenbrainzCache };
