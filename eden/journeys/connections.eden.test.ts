@@ -10,7 +10,7 @@ import { CATALOGUE_ARTISTS } from "../catalogue/artists.ts";
 import { subsonic } from "../seed.ts";
 import { local } from "../services/service.ts";
 import { LISTENER, LOGIN, paths } from "../state.ts";
-import { api, getJson, has, ports, until } from "./eden.ts";
+import { api, aurralRows, getJson, has, ports, until } from "./eden.ts";
 
 const songs = v.object({
   "subsonic-response": v.looseObject({
@@ -281,5 +281,46 @@ test("Shows finds the same tour date as the artist page after choosing a locatio
     assert.ok(nearby.shows.some((show) => show.url === nearest.url));
   } finally {
     await listener.put("/discover/nearby-shows/location", { mode: "none" });
+  }
+});
+
+test("a linked listener exports a private playlist to ListenBrainz", async () => {
+  const listener = new AurralApi(ports);
+  await listener.login(LISTENER);
+  const track = aurralRows(
+    "SELECT id AS libraryTrackId, artist_name AS artistName, title AS trackName, mbid AS trackMbid FROM library_tracks WHERE artist_name='Radiohead' AND title='Idioteque'",
+  )[0];
+  assert.ok(track?.trackMbid);
+  const { playlistId } = v.parse(
+    v.object({ playlistId: v.string() }),
+    await listener.post("/playlists/static-playlists", { name: "Eden export", tracks: [track] }),
+  );
+  const url = `/playlists/static-playlists/${playlistId}`;
+  try {
+    const result = await listener.post(`${url}/publish-listenbrainz`);
+    assert.ok(v.is(v.object({ exportedCount: v.literal(1), skippedCount: v.literal(0) }), result));
+    const sent = v.parse(outsideRequests, await getJson(`${local(ports.outside)}/requests`));
+    const request = sent.find(
+      (req) => req.host === "api.listenbrainz.org" && req.path === "/1/playlist/create",
+    );
+    assert.ok(request);
+    const { playlist } = v.parse(
+      v.object({
+        playlist: v.object({
+          extension: v.object({
+            "https://musicbrainz.org/doc/jspf#playlist": v.object({ public: v.boolean() }),
+          }),
+          track: v.tuple([v.object({ identifier: v.string() })]),
+        }),
+      }),
+      JSON.parse(request.body),
+    );
+    assert.equal(playlist.extension["https://musicbrainz.org/doc/jspf#playlist"].public, false);
+    assert.equal(
+      playlist.track[0].identifier,
+      `https://musicbrainz.org/recording/${track.trackMbid}`,
+    );
+  } finally {
+    await listener.request("DELETE", url);
   }
 });
