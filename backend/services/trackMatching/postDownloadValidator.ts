@@ -48,6 +48,7 @@ import { isRequestedYoutubeAlbum, readYoutubeFile } from "./youtubeEvidence.ts";
 import { scoreTextMatch } from "../providers/metadataRanking.ts";
 import { validateParsedQuality } from "../qualityProfile.ts";
 import { checkAudioIntegrity, type AudioIntegrity } from "./audioIntegrity.ts";
+import { lookupAcoustid, type AcoustidMatch } from "../acoustid.ts";
 import { logger } from "../logger.ts";
 
 export const POST_DOWNLOAD_DECISIONS = {
@@ -70,6 +71,7 @@ type ValidationOptions = {
   albumImport?: boolean;
   release?: ReleaseManifest | null;
   isrcRecordingMbid?: string | null;
+  lookupAcoustid?: (filePath: string) => Promise<AcoustidMatch | null>;
 };
 
 type ParsedFile = { filePath: string; parsed: IAudioMetadata };
@@ -747,6 +749,41 @@ async function checkDownloadedAudioCorruption(
     : null;
 }
 
+const ACOUSTID_VERIFY_SCORE = 0.85;
+const ACOUSTID_REJECT_SCORE = 0.9;
+
+async function resolveAmbiguousWithAcoustid(
+  filePath: string,
+  trackRequest: ReturnType<typeof normalizeValidationRequest>,
+  identity: NonNullable<ReturnType<typeof evaluateAutomaticIdentity>>,
+  lookupFn: (path: string) => Promise<AcoustidMatch | null>,
+) {
+  if (identity.decision !== POST_DOWNLOAD_DECISIONS.AMBIGUOUS) return identity;
+  const expected = [trackRequest.recordingMbid, ...trackRequest.recordingMbidAliases]
+    .filter((id): id is string => Boolean(id))
+    .map((id) => id.toLowerCase());
+  if (expected.length === 0) return identity;
+  const match = await lookupFn(filePath).catch(() => null);
+  if (!match) return identity;
+  const matchedExpected = match.recordingMbids.some((id) => expected.includes(id));
+  if (matchedExpected && match.score >= ACOUSTID_VERIFY_SCORE) {
+    return {
+      ...identity,
+      decision: POST_DOWNLOAD_DECISIONS.VERIFIED,
+      reason: null,
+    };
+  }
+  if (!matchedExpected && match.score >= ACOUSTID_REJECT_SCORE) {
+    return {
+      ...identity,
+      decision: POST_DOWNLOAD_DECISIONS.CONFLICTED,
+      reason: "downloaded file contradicts the requested recording: acoustid-recording-mismatch",
+      contradictions: [...identity.contradictions, "acoustid-recording-mismatch"],
+    };
+  }
+  return identity;
+}
+
 export async function validateDownloadedTrackFile({
   request,
   context,
@@ -868,7 +905,13 @@ export async function validateDownloadedTrackFile({
     };
   }
 
-  const { decision, reason, contradictions, verification } = identity;
+  const resolvedIdentity = await resolveAmbiguousWithAcoustid(
+    filePath,
+    trackRequest,
+    identity,
+    options.lookupAcoustid ?? lookupAcoustid,
+  );
+  const { decision, reason, contradictions, verification } = resolvedIdentity;
   logger.debug("matcher", "post-download validation", {
     source,
     stage: "post-download",
