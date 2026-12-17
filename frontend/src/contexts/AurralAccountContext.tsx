@@ -319,8 +319,12 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
       if (started.done) return started.linked;
       const { pending } = started;
 
-      const { approveConnectLink, hasConnectOnboardingOptOut, normalizeHubOrigin } =
-        await import("../hosted/connectAuth.ts");
+      const {
+        approveConnectLink,
+        approveConnectLinkErrorMessage,
+        hasConnectOnboardingOptOut,
+        normalizeHubOrigin,
+      } = await import("../hosted/connectAuth.ts");
       const origin = normalizeHubOrigin(options.hubOrigin ?? pending.origin);
       const signed = await signIn({
         hubOrigin: origin,
@@ -339,12 +343,8 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
       const approved = await approveConnectLink(signed.token, pending.code, origin);
       if (!approved.ok) {
         await cancelPendingHubLink();
-        if (approved.reason === "unauthorized") {
-          setSession(null);
-          showError("Your Aurral sign-in expired. Try linking again.");
-        } else {
-          showError("Couldn't finish linking your Aurral account. Try again.");
-        }
+        if (approved.reason === "unauthorized") setSession(null);
+        showError(approveConnectLinkErrorMessage(approved.reason));
         return false;
       }
 

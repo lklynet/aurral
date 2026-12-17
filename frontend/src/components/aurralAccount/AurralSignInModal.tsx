@@ -619,10 +619,21 @@ function useKeyedReset(key: string, onReset: () => void) {
   }
 }
 
-function resolveInitialSignInStep(stored: ConnectSession | null, requireHandle: boolean) {
+export function resolveInitialSignInStep(stored: ConnectSession | null, requireHandle: boolean) {
   if (stored?.handle) return "returning" as const;
   if (stored && requireHandle) return "handle" as const;
   return "signin" as const;
+}
+
+export function resolveSignInModalProps(rawProps: AurralSignInModalProps) {
+  return {
+    ...rawProps,
+    title: rawProps.title ?? SIGNIN_MODAL_DEFAULTS.title,
+    subtitle: rawProps.subtitle ?? SIGNIN_MODAL_DEFAULTS.subtitle,
+    confirmLabel: rawProps.confirmLabel ?? SIGNIN_MODAL_DEFAULTS.confirmLabel,
+    forceFresh: rawProps.forceFresh ?? SIGNIN_MODAL_DEFAULTS.forceFresh,
+    requireHandle: rawProps.requireHandle ?? SIGNIN_MODAL_DEFAULTS.requireHandle,
+  };
 }
 
 function resolveHandleInputStatus(normalized: string) {
@@ -643,7 +654,7 @@ export function AurralSignInModal(rawProps: AurralSignInModalProps) {
     onComplete,
     onClose: dismiss,
     inline,
-  } = { ...SIGNIN_MODAL_DEFAULTS, ...rawProps };
+  } = resolveSignInModalProps(rawProps);
   const origin = normalizeHubOrigin(hubOrigin);
   const titleId = useId();
   const emailInputId = useId();

@@ -734,11 +734,21 @@ export async function exchangeServerSession(
   return resolveExchangeResponse(exchangeRes, server.connectUrl);
 }
 
+export type ApproveConnectLinkFailureReason = "unauthorized" | "handle_required" | "failed";
+
+export function approveConnectLinkErrorMessage(reason: ApproveConnectLinkFailureReason) {
+  if (reason === "unauthorized") return "Your Aurral sign-in expired. Try linking again.";
+  if (reason === "handle_required") {
+    return "Pick a handle for your Aurral account before linking this server.";
+  }
+  return "Couldn't finish linking your Aurral account. Try again.";
+}
+
 export async function approveConnectLink(
   clientToken: string,
   code: string,
   hubOrigin?: string | null,
-): Promise<{ ok: true } | { ok: false; reason: "unauthorized" | "handle_required" | "failed" }> {
+): Promise<{ ok: true } | { ok: false; reason: ApproveConnectLinkFailureReason }> {
   const origin = normalizeHubOrigin(hubOrigin);
   const response = await fetch(`${origin}/v1/connect/links/approve`, {
     method: "POST",
