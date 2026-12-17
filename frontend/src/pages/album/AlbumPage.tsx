@@ -35,6 +35,7 @@ import { useAuth } from "../../contexts/AuthContext";
 import { useAudioQueue } from "../../contexts/audioQueueContext";
 import { useDiscoverRecent } from "../../contexts/DiscoverRecentProvider";
 import "../LabelPage.css";
+import { AlbumLinerNotes } from "./AlbumLinerNotes.tsx";
 import { useToast } from "../../contexts/ToastContext";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { useAfterPaint } from "../../hooks/useAfterPaint.ts";
@@ -1741,6 +1742,7 @@ function AlbumPage() {
         loading={lib.libraryLoading || view.tracksLoading}
         selectionMenu={view.selectionMenu}
       />
+      <AlbumLinerNotes details={rel.releaseDetailsQuery.data} />
       <AlbumLabelFooter rel={rel} />
       {lightboxOpen ? (
         <Suspense fallback={null}>

@@ -175,6 +175,8 @@ export default new Hono<AppEnv>()
           labels: extractReleaseLabels(primaryRelease, album.labels),
           overview: album.overview || "",
           coverUrl: resolveReleaseGroupCoverUrl(mbid, album),
+          ...(album.recordingCredits && { recordingCredits: album.recordingCredits }),
+          ...(album.recordingRelations && { recordingRelations: album.recordingRelations }),
         },
         200,
       );

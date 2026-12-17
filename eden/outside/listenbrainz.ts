@@ -181,15 +181,22 @@ function respondPlaylistById(path: string, music: Parameters<Outside["respond"]>
   return [...created, ...own].find((entry) => entry.playlist.identifier.endsWith(playlistId));
 }
 
+function respondPost(path: string, body: string, music: Music) {
+  if (path === "/1/submit-listens") return { status: "ok" };
+  if (path === "/1/feedback/recording-feedback") return { status: "ok" };
+  if (path === "/1/playlist/create") {
+    return { status: "ok", playlist_mbid: "ede00000-0000-4000-8000-0000000000a3" };
+  }
+  if (path === "/1/popularity/release-group") return respondReleaseGroupPopularity(body, music);
+  return undefined;
+}
+
 export const listenbrainz: Outside = {
   hosts: ["api.listenbrainz.org", "labs.api.listenbrainz.org"],
   respond({ url, method, body }, music) {
     const path = url.pathname.replace(/\/$/, "");
     if (path === "/1/validate-token") return { code: 200, valid: true, user_name: "eden" };
-    if (path === "/1/submit-listens" && method === "POST") return { status: "ok" };
-    if (path === "/1/popularity/release-group" && method === "POST") {
-      return respondReleaseGroupPopularity(body, music);
-    }
+    if (method === "POST") return respondPost(path, body, music);
     const direct =
       respondSitewideEndpoint(path, url, music) ?? respondMetadataEndpoint(path, url, music);
     if (direct !== undefined) return direct;
