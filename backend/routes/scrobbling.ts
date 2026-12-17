@@ -141,7 +141,7 @@ export default new Hono<AppEnv>()
     scrobbleConnectionStore.deleteConnection(c.var.user.id, "listenbrainz");
     return c.body(null, 204);
   })
-  .post("/listenbrainz/sync-feedback", requireAuth, async (c) => {
+  .post("/listenbrainz/sync-feedback", requireAuth, requireUserAccount, async (c) => {
     try {
       const result = await syncLovedRecordingsFromListenBrainz(c.var.user.id);
       if (!result) return c.json({ error: "ListenBrainz account is not connected" }, 400);

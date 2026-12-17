@@ -333,6 +333,14 @@
       }
     }
   },
+  "listenbrainz feedback without a connection": {
+    "queries": {
+      "cold": 3,
+      "warm": 3
+    },
+    "bytes": 49,
+    "scans": []
+  },
   "playlists": {
     "queries": {
       "cold": 13,

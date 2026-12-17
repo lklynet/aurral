@@ -109,3 +109,22 @@ test("syncLovedRecordingsFromListenBrainz stars matching library tracks idempote
   const second = await syncLovedRecordingsFromListenBrainz(userId, fetchMock);
   assert.deepEqual(second, { fetched: 2, matched: 1, added: 0 });
 });
+
+test("feedback pages advance past entries without a recording ID", async () => {
+  const userId = createTestUser("lb-paging");
+  scrobbleConnectionStore.saveConnection(userId, "listenbrainz", {
+    token: "lb-secret-token",
+    displayName: "listener",
+  });
+  const offsets: number[] = [];
+  const result = await syncLovedRecordingsFromListenBrainz(userId, async (_, opts) => {
+    offsets.push(opts?.offset ?? 0);
+    const feedback =
+      opts?.offset === 100
+        ? [{ recordingMbid: RECORDING_A, score: 1 as const, created: null }]
+        : [];
+    return { totalCount: 101, feedback };
+  });
+  assert.deepEqual(offsets, [0, 100]);
+  assert.equal(result?.fetched, 1);
+});

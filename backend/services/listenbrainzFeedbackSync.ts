@@ -10,6 +10,7 @@ import { getListenHistory } from "./listeningHistory.ts";
 import { logger } from "./logger.ts";
 import { scrobbleConnectionStore } from "./scrobbleConnectionStore.ts";
 import { touchStars } from "./starChanges.ts";
+import { keepSongsInLibrary } from "./playlists/playlistLibrary.ts";
 
 const FEEDBACK_PAGE_SIZE = 100;
 const FEEDBACK_MAX_IMPORT = 500;
@@ -22,7 +23,7 @@ const libraryTracksByMbidStmt = db.prepare<
   [string],
   Pick<LibraryTracksRow, "identity_key" | "mbid">
 >(
-  "SELECT identity_key, mbid FROM library_tracks WHERE LOWER(mbid) IN (SELECT value FROM json_each(?))",
+  "SELECT identity_key, mbid FROM library_tracks WHERE mbid COLLATE NOCASE IN (SELECT value FROM json_each(?))",
 );
 
 const insertStarStmt = db.prepare<[number, string, string, number]>(
@@ -112,14 +113,14 @@ async function collectLovedRecordings(
       baseUrl,
       cache: false,
     });
-    if (page.feedback.length === 0) break;
+
     for (const entry of page.feedback) {
-      if (!lovedAtByMbid.has(entry.recordingMbid)) {
+      if (entry.score === 1 && !lovedAtByMbid.has(entry.recordingMbid)) {
         lovedAtByMbid.set(entry.recordingMbid, entry.created ? entry.created * 1000 : Date.now());
       }
     }
-    offset += page.feedback.length;
-    if (page.feedback.length < FEEDBACK_PAGE_SIZE || offset >= page.totalCount) break;
+    offset += FEEDBACK_PAGE_SIZE;
+    if (offset >= page.totalCount) break;
   }
   return lovedAtByMbid;
 }
@@ -149,7 +150,10 @@ export async function syncLovedRecordingsFromListenBrainz(
         added += 1;
       }
     }
-    if (added > 0) touchStars(userId);
+    if (added > 0) {
+      keepSongsInLibrary(tracks.map((track) => track.identity_key));
+      touchStars(userId);
+    }
   });
   applyStars();
   return { fetched: lovedAtByMbid.size, matched: tracks.length, added };
