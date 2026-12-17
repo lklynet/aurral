@@ -8,7 +8,8 @@ import { ArrowLeft, ChevronRight } from "../components/icons.tsx";
 import { useAuth } from "../contexts/AuthContext";
 import { useHistoryServers, usePlex } from "../hooks/useHistoryServers.ts";
 import { queryClient, queryKeys } from "../queryClient.ts";
-import { listeningHistoryQueryOptions, spotifyHistoryQueryOptions } from "../queryOptions.ts";
+import { ListenBrainzSetup } from "./Settings/sections/ListeningSection";
+import { spotifyHistoryQueryOptions } from "../queryOptions.ts";
 import { getApiErrorMessage } from "../utils/api/errors.ts";
 import {
   GOOGLE_TAKEOUT_URL,
@@ -18,7 +19,6 @@ import {
   connectHistoryServer,
   historyServerLabel,
   importHistoryFiles,
-  saveListeningHistory,
   signInWithPlex,
   type HistoryServerProvider,
   type LoginHistoryServer,
@@ -39,7 +39,11 @@ const SERVICES = {
     hint: "Google Takeout export",
     icon: <img src={youtube} alt="" />,
   },
-  listenbrainz: { name: "ListenBrainz", hint: "Username", icon: <img src={listenbrainz} alt="" /> },
+  listenbrainz: {
+    name: "ListenBrainz",
+    hint: "Music discovery and optional sharing",
+    icon: <img src={listenbrainz} alt="" />,
+  },
   navidrome: {
     name: historyServerLabel("navidrome"),
     hint: "Server address and login",
@@ -205,34 +209,6 @@ function HistoryField({
   );
 }
 
-function ListenBrainzHistory({ onImported }: { onImported: Imported }) {
-  const { user } = useAuth();
-  const options = listeningHistoryQueryOptions(user?.id);
-  const history = useQuery(options);
-  if (history.isPending) return <p role="status">Loading…</p>;
-  if (history.isError) return <p role="alert">Couldn’t load your ListenBrainz username.</p>;
-  return (
-    <ImportForm
-      action="Use ListenBrainz history"
-      onImported={onImported}
-      submit={async (data) => {
-        const username = String(data.get("username")).trim();
-        if (!username) throw new Error("Enter a ListenBrainz username.");
-        const result = await saveListeningHistory({ listenbrainz: username });
-        queryClient.setQueryData(options.queryKey, result);
-        return "Discover will use your ListenBrainz history.";
-      }}
-    >
-      <p className="onboarding-hint">Use your public ListenBrainz plays to shape Discover.</p>
-      <HistoryField
-        name="username"
-        label="ListenBrainz username"
-        initial={history.data.listenbrainz ?? undefined}
-      />
-    </ImportForm>
-  );
-}
-
 function PlexHistory({ onImported }: { onImported: Imported }) {
   const { user } = useAuth();
   const plex = usePlex();
@@ -360,7 +336,12 @@ function ServerHistory({
 function SourceDetail({ source, onImported }: { source: Source; onImported: Imported }) {
   if (source === "spotify" || source === "youtube")
     return <FileHistory source={source} onImported={onImported} />;
-  if (source === "listenbrainz") return <ListenBrainzHistory onImported={onImported} />;
+  if (source === "listenbrainz")
+    return (
+      <div className="onboarding-fields">
+        <ListenBrainzSetup onDone={onImported} />
+      </div>
+    );
   return <ServerHistory source={source} onImported={onImported} />;
 }
 

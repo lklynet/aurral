@@ -323,6 +323,8 @@ These routes require a signed-in user. The [app API contract](/api/app-contract/
 | `GET`    | `/api/discover/playlists/explore`                       | Browse Explore by category or section                                                                                 |
 | `GET`    | `/api/discover/playlists/directory`                     | List genres and their available decades                                                                               |
 | `GET`    | `/api/discover/playlists/made-for-you`                  | Get personal mixes. Optional `timeZone`                                                                               |
+| `GET`    | `/api/discover/playlists/listenbrainz`                  | Get weekly mixes for the current user’s public ListenBrainz profile                                                   |
+| `GET`    | `/api/discover/music-neighbor`                          | Get a similar ListenBrainz listener and up to 12 tracks missing from the current user’s play history                  |
 | `GET`    | `/api/discover/playlists/community`                     | Get community playlists                                                                                               |
 | `GET`    | `/api/discover/playlists/links`                         | Find artist and album links for a playlist track                                                                      |
 | `GET`    | `/api/discover/playlists/:provider/:playlistId`         | Get playlist details, tracks and Library matches                                                                      |

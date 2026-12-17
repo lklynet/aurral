@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { usePlaylistShelf } from "./usePlaylistShelf";
+import { MusicNeighbor } from "./MusicNeighbor";
 import { SongPicks } from "./ExploreSections";
 import { DiscoverMixes } from "./DiscoverMixes";
 import { useCatalogColumns } from "../hooks/useCatalogColumns";
@@ -193,6 +194,7 @@ function HomeSections() {
       <NewReleases />
       <DiscoverMixes />
       <PlaylistsForYou forYou={forYou} />
+      <MusicNeighbor />
     </>
   );
 }

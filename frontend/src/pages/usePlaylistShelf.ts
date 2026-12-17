@@ -1,3 +1,6 @@
+import { parseResponse } from "hono/client";
+import { discoveryClient } from "../utils/api/clients/discovery";
+import { queryKeys } from "../queryClient";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { BrowseShelfPlaylist } from "./DiscoverPlaylistSection";
@@ -33,7 +36,7 @@ export function useMadeForYou({ enabled = true } = {}) {
 }
 
 export function usePlaylistShelf(categoryId?: string) {
-  const { user } = useAuth();
+  const { user, hasFeature } = useAuth();
 
   const shelf = useQuery({
     ...exploreQueryOptions(user?.id, categoryId),
@@ -42,15 +45,24 @@ export function usePlaylistShelf(categoryId?: string) {
   const featured = !categoryId || categoryId === "for-you";
   const madeForYou = useMadeForYou({ enabled: featured || categoryId === "made-for-you" });
   const community = useCommunityPlaylists(featured || categoryId === "community");
+  const weekly = useQuery({
+    queryKey: [...queryKeys.listenBrainz(user?.id), "weekly"],
+    queryFn: ({ signal }) =>
+      parseResponse(discoveryClient.playlists.listenbrainz.$get({}, { init: { signal } })),
+    enabled: featured && !!user && hasFeature("listenBrainzPicks"),
+    staleTime: 60 * 60 * 1000,
+  });
   const forYou = useMemo(() => {
     const shared = community.data;
     const editorial: BrowseShelfPlaylist[] = [...(shelf.data?.forYou ?? [])];
     for (const [i, playlist] of (madeForYou.data?.discovery ?? []).entries())
       editorial.splice(i * 3, 0, playlist);
+    for (const [i, mix] of (weekly.data?.playlists ?? []).entries())
+      editorial.splice(i * 2, 0, mix);
     return shared && "recommended" in shared
       ? withCommunityPicks(editorial, shared.playlists, shared.recommended)
       : editorial;
-  }, [community.data, shelf.data, madeForYou.data]);
+  }, [community.data, shelf.data, madeForYou.data, weekly.data]);
   return { shelf, madeForYou, community, forYou };
 }
 

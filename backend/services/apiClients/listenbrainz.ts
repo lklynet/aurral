@@ -295,6 +295,7 @@ export async function listenbrainzRequest(
     data?: unknown;
     priority?: number;
     cache?: boolean;
+    ttlSeconds?: number;
   } = {},
 ): Promise<unknown> {
   const root = normalizeListenbrainzBaseUrl(options.baseUrl ?? LISTENBRAINZ_API);
@@ -323,7 +324,7 @@ export async function listenbrainzRequest(
     priority: options.priority ?? 0,
     pause,
   }).then((payload) => {
-    if (cacheKey) listenbrainzCache.set(cacheKey, payload);
+    if (cacheKey) listenbrainzCache.set(cacheKey, payload, options.ttlSeconds);
     return payload;
   });
 

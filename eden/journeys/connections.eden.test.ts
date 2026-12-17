@@ -366,3 +366,48 @@ test("a linked listener exports a private playlist to ListenBrainz", async () =>
     await listener.request("DELETE", url);
   }
 });
+
+test("a public ListenBrainz username adds weekly mixes and a music neighbor without sharing plays", async () => {
+  const account = "/users/me/listening-history";
+  const shelf = "/discover/playlists/listenbrainz";
+  const neighbor = "/discover/music-neighbor";
+  const original = v.parse(
+    v.object({ listenbrainz: v.nullable(v.string()) }),
+    await api.get(account),
+  );
+  try {
+    await api.request("PATCH", account, { listenbrainz: "river" });
+    const { playlists } = v.parse(
+      v.object({ playlists: v.array(v.object({ id: v.string(), name: v.string() })) }),
+      await api.get(shelf),
+    );
+    assert.deepEqual(
+      playlists.map((item) => item.name),
+      ["Weekly Exploration", "Weekly Jams"],
+    );
+    const playlist = playlists[0];
+    assert.ok(playlist);
+    const { tracks } = v.parse(
+      v.object({ tracks: v.array(v.object({ trackName: v.string() })) }),
+      await api.get(shelf + "/" + playlist.id),
+    );
+    assert.equal(tracks.length, 30);
+    const data = v.parse(
+      v.object({
+        neighbor: v.object({
+          username: v.literal("juniper"),
+          tracks: v.array(v.object({ trackName: v.string() })),
+        }),
+      }),
+      await api.get(neighbor),
+    );
+    assert.ok(data.neighbor.tracks.length);
+    assert.partialDeepStrictEqual(await api.get("/scrobbling/status"), {
+      listenbrainz: { connected: false },
+    });
+  } finally {
+    await api.request("PATCH", account, original);
+  }
+  assert.deepEqual(await api.get(shelf), { playlists: [] });
+  assert.deepEqual(await api.get(neighbor), { neighbor: null });
+});

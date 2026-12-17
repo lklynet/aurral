@@ -16,6 +16,7 @@ export type Scenario = {
   random?: true;
   writes?: true;
   activeJobs?: number;
+  listenBrainz?: true;
   method?: "POST";
   json?: unknown;
   expectedStatus?: number;
@@ -384,6 +385,11 @@ export const scenarios: Scenario[] = [
       "/api/discover/favorites",
       "/api/discover/status",
     ],
+  },
+  {
+    name: "ListenBrainz discovery",
+    listenBrainz: true,
+    requests: () => ["/api/discover/playlists/listenbrainz", "/api/discover/music-neighbor"],
   },
   { name: "native playlists", requests: () => ["/api/discover/playlists?catalog=aurral"] },
   {

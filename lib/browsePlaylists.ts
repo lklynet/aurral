@@ -1,6 +1,12 @@
-import { playlistSource, type NativeImportProvider } from "./importProviders.ts";
+import { isProfileMixId, playlistSource, type NativeImportProvider } from "./importProviders.ts";
 
-export const BROWSE_PROVIDERS = ["deezer", "mix", "discovery", "community"] as const;
+export const BROWSE_PROVIDERS = [
+  "deezer",
+  "mix",
+  "discovery",
+  "community",
+  "listenbrainz",
+] as const;
 
 export type BrowseProvider = (typeof BROWSE_PROVIDERS)[number];
 export type ShelfScope = "featured" | "all";
@@ -13,6 +19,7 @@ export const BROWSE_IMPORT_PROVIDERS = {
   mix: "aurral-mix",
   discovery: "aurral-discovery",
   community: "aurral-community",
+  listenbrainz: "listenbrainz-createdfor",
 } as const satisfies Record<BrowseProvider, NativeImportProvider>;
 
 export function playlistSourceIdentity({
@@ -34,6 +41,8 @@ export function browsePlaylistSource(
 ) {
   if (!source?.syncEnabled || !source.externalId) return null;
   const normalized = playlistSource(source.provider, source.externalId);
+  if (normalized.provider === "listenbrainz-createdfor" && !isProfileMixId(normalized.externalId))
+    return null;
   const provider = BROWSE_PROVIDERS.find(
     (key) => BROWSE_IMPORT_PROVIDERS[key] === normalized.provider,
   );
@@ -47,6 +56,7 @@ export const playlistSourceLabel = {
   mix: "Library",
   discovery: "Discover",
   community: "Discover",
+  listenbrainz: "ListenBrainz",
   deezer: "Deezer",
 } satisfies Record<BrowseProvider, string>;
 

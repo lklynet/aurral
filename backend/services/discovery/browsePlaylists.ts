@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { db } from "../../config/db-sqlite.ts";
+import { listenBrainzMix, playableTracks } from "./listenBrainz.ts";
 import { canBridge } from "../songBridge.ts";
 import { toQueueTracks } from "../queueTracks.ts";
 import {
@@ -123,6 +124,7 @@ async function communityCoverOf(
 }
 
 export async function getBrowseCover(user: RequestUser, provider: BrowseProvider, id: string) {
+  if (provider === "listenbrainz") return (await listenBrainzMix(user.id, id)).cover;
   if (provider === "community") return communityCoverOf(id);
   if (provider === "discovery") {
     const playlist = getDiscoveryPlaylist(user.id, id);
@@ -332,6 +334,18 @@ function aurralCover(playlist: Awaited<ReturnType<typeof getAurralPlaylist>>) {
 }
 
 export async function getBrowsePlaylist(user: RequestUser, provider: BrowseProvider, id: string) {
+  const syncedId = () =>
+    flowPlaylistConfig.findSyncedPlaylist(user.id, BROWSE_IMPORT_PROVIDERS[provider], id)?.id ??
+    null;
+  if (provider === "listenbrainz") {
+    const { card, tracks } = await listenBrainzMix(user.id, id);
+    return {
+      ...card,
+      updateCadence: "weekly" as const,
+      tracks: playableTracks(tracks),
+      libraryPlaylistId: syncedId(),
+    };
+  }
   if (provider === "deezer") {
     const playlist = await getEditorialPlaylist(user, id);
     return {
@@ -367,9 +381,7 @@ export async function getBrowsePlaylist(user: RequestUser, provider: BrowseProvi
           deezerAlbumId: null,
         })),
       ),
-      libraryPlaylistId:
-        flowPlaylistConfig.findSyncedPlaylist(user.id, BROWSE_IMPORT_PROVIDERS[provider], id)?.id ??
-        null,
+      libraryPlaylistId: syncedId(),
     };
   }
   const playlist = await getAurralPlaylist(provider, user.id, id);
@@ -381,17 +393,29 @@ export async function getBrowsePlaylist(user: RequestUser, provider: BrowseProvi
     description: playlist.description,
     curator: AURRAL,
     artworkUrl: cover ? browseCoverUrl(provider, playlist.id, cover) : null,
+    ...("listenBrainzSeed" in playlist &&
+      typeof playlist.listenBrainzSeed === "string" && {
+        listenBrainzSeed: playlist.listenBrainzSeed,
+      }),
     updatedAt: playlist.updatedAt,
     updateCadence: playlist.updateCadence,
     tracks: playlist.tracks,
-    libraryPlaylistId:
-      flowPlaylistConfig.findSyncedPlaylist(user.id, BROWSE_IMPORT_PROVIDERS[provider], id)?.id ??
-      null,
+    libraryPlaylistId: syncedId(),
   };
 }
 
 export async function saveBrowsePlaylist(user: RequestUser, provider: BrowseProvider, id: string) {
   if (provider === "deezer") return addEditorialPlaylistToLibrary(user, id);
+  if (provider === "listenbrainz")
+    return addSyncedPlaylist(user, {
+      provider: BROWSE_IMPORT_PROVIDERS[provider],
+      externalId: id,
+      sourceName: "ListenBrainz",
+      load: async () => {
+        const { card, cover, tracks, stats } = await listenBrainzMix(user.id, id);
+        return { name: card.name, description: null, browseCover: cover, tracks, stats };
+      },
+    });
   if (provider === "community") {
     return addSyncedPlaylist(user, {
       provider: BROWSE_IMPORT_PROVIDERS[provider],

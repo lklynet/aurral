@@ -23,6 +23,8 @@ export const isNativeImportProvider = (provider: unknown): provider is NativeImp
 export const isImportProvider = (provider: string) =>
   isNativeImportProvider(provider) || provider.startsWith(PLUGIN_IMPORT_PREFIX);
 
+export const isProfileMixId = (id: string) => /^weekly-[a-z]+\.[0-9a-f]{16}$/.test(id);
+
 export function playlistSource(provider: string, externalId: string) {
   if (provider === "plugin:deezer") {
     const url = URL.parse(externalId);

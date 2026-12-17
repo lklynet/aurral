@@ -60,6 +60,11 @@ export const queryKeys = {
     scope
       ? [...discoveryPlaylists, "shelf", userId || null, scope, ...(category ? [category] : [])]
       : [...discoveryPlaylists, "shelf", userId || null],
+  listenBrainz: (userId: MaybeId): QueryKey => [
+    ...discoveryPlaylists,
+    "listenbrainz",
+    userId || null,
+  ],
   communityPlaylists: (userId: MaybeId): QueryKey => [
     ...discoveryPlaylists,
     "community",

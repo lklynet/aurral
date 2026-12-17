@@ -4,7 +4,7 @@
       "cold": 3,
       "warm": 3
     },
-    "bytes": 2118,
+    "bytes": 2138,
     "scans": []
   },
   "library home": {
@@ -710,6 +710,20 @@
     },
     "bytes": 5866,
     "scans": []
+  },
+  "ListenBrainz discovery": {
+    "queries": {
+      "cold": 16,
+      "warm": 11
+    },
+    "bytes": 638,
+    "scans": [],
+    "calls": {
+      "api.listenbrainz.org": {
+        "cold": 5,
+        "warm": 0
+      }
+    }
   },
   "native playlists": {
     "queries": {

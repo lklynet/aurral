@@ -1009,7 +1009,9 @@ function renderAccountConnectPane(params: {
         <SettingsRow
           label="ListenBrainz account"
           help={
-            params.listenBrainzLoading ? "Checking…" : "Connect ListenBrainz in Settings first."
+            params.listenBrainzLoading
+              ? "Checking…"
+              : "Link your ListenBrainz.org token in Settings first."
           }
         >
           <SettingsLink
@@ -1129,7 +1131,7 @@ function useListenBrainzImportState(source: ImportSource, showError?: (message: 
     staleTime: 0,
   });
   const account = scrobbleStatusQuery.data?.listenbrainz;
-  const isAccountConnected = Boolean(account?.connected);
+  const isAccountConnected = account?.connected === true && !account.baseUrl;
   const playlistsQuery = useQuery({
     queryKey: queryKeys.playlistImportList("listenbrainz"),
     queryFn: () => parseResponse(importApi.listenbrainz.playlists.$get()),
@@ -1146,7 +1148,7 @@ function useListenBrainzImportState(source: ImportSource, showError?: (message: 
       displayName: playlistsQuery.data?.user || account?.displayName || null,
     },
     listenBrainzPlaylistsQuery: playlistsQuery,
-    listenBrainzLoading: scrobbleStatusQuery.isLoading || playlistsQuery.isLoading,
+    listenBrainzLoading: [scrobbleStatusQuery.isLoading, playlistsQuery.isLoading].some(Boolean),
   };
 }
 
