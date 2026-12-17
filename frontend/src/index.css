@@ -6523,6 +6523,11 @@ textarea:disabled {
   overflow-x: auto;
 }
 
+.app-main:has(.native-library-track-list[data-windowed]),
+.native-library-track-list[data-windowed] {
+  overflow-anchor: none;
+}
+
 .native-library-track {
   --native-library-track-columns: 2rem 2rem var(--track-art-size) minmax(12rem, 1.4fr)
     minmax(8rem, 1fr) minmax(8rem, 1fr) var(--native-library-track-reason-column,)
