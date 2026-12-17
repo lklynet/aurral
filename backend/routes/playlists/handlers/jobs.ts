@@ -16,7 +16,7 @@ import {
   pickPinnedLibraryPath,
   pinnedLibraryPaths,
 } from "../../../services/playlists/libraryTrackPin.ts";
-import { orderJobsByPlaylistTracks } from "../../../services/playlists/playlistTracks.ts";
+import { pairJobsWithPlaylistTracks } from "../../../services/playlists/playlistTracks.ts";
 import { trackAdders } from "../../../services/playlists/playlistMembers.ts";
 import {
   getPlaylistStatusSnapshot,
@@ -524,11 +524,14 @@ export default new Hono<AppEnv>()
         return c.json({ error: "Playlist not found" }, 404);
       }
       const limit = parsePositiveLimit(c.req.valid("query").limit);
-      const jobs = staticPlaylist
-        ? orderJobsByPlaylistTracks(
+      const paired = staticPlaylist
+        ? pairJobsWithPlaylistTracks(
             staticPlaylistJobs(staticPlaylist),
             staticPlaylist.tracks,
           ).slice(0, limit ?? undefined)
+        : null;
+      const jobs = paired
+        ? paired.map(({ job }) => job)
         : downloadTracker.getByPlaylistType(playlistId, limit);
       const profile = getQualityProfile();
       const readOnlyRoots = readOnlyFolderPaths();
@@ -539,6 +542,9 @@ export default new Hono<AppEnv>()
       const favoriteIds = playlistTrackFavoriteIds(playlistId, accessibleJobs);
       const trackArtwork = trackArtworkFor(accessibleJobs);
       const addedBy = staticPlaylist?.memberUserIds ? trackAdders(staticPlaylist) : null;
+      const addedAt = paired?.map(
+        ({ trackIndex }) => staticPlaylist?.tracks[trackIndex]?.addedAt ?? null,
+      );
       const playlistOverride = staticPlaylist ? playlistId : undefined;
       return c.json(
         accessibleJobs.map((job, index) => {
@@ -559,6 +565,7 @@ export default new Hono<AppEnv>()
             libraryOwned: Boolean(currentTags) || ownedByIndex.has(index),
             favoriteId: favoriteIds[index],
             ...(addedBy && { addedBy: addedBy.get(job.id) ?? null }),
+            ...(addedAt && { addedAt: addedAt[index] ?? null }),
             ...trackArtwork(job, playlistId),
           };
         }),

@@ -776,3 +776,34 @@ test("tracks keep the date they were added through edits, reorders and rewrites"
     "Added later": undefined,
   });
 });
+
+test("playlist tracks report when they were added, or null before dates were recorded", async () => {
+  const track = (trackName: string, sourceAddedAt: number) => ({
+    artistName: "Artist",
+    trackName,
+    sourceAddedAt,
+    canonicalJobId: requireFixture(
+      downloadTracker.addJob({ artistName: "Artist", trackName }, "library"),
+    ),
+  });
+  const playlist = flowPlaylistConfig.createStaticPlaylist({
+    name: "Dated",
+    tracks: [track("Recorded", 1_000), track("Before upgrade", 2_000)],
+  });
+  db.prepare("UPDATE playlist_tracks SET added_at = NULL WHERE track_name = ?").run(
+    "Before upgrade",
+  );
+  invalidateFlowPlaylistConfigCache();
+
+  const response = await signedInAs(testUser(1, { role: "admin" }))
+    .route("/", api)
+    .request(`/playlists/jobs/${playlist.id}`);
+  const jobs = (await response.json()) as { trackName: string; addedAt: number | null }[];
+  assert.deepEqual(
+    jobs.map((job) => [job.trackName, job.addedAt]),
+    [
+      ["Recorded", 1_000],
+      ["Before upgrade", null],
+    ],
+  );
+});

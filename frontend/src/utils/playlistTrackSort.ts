@@ -12,6 +12,7 @@ interface SortableTrack {
   artistName?: string | null;
   albumName?: string | null;
   releaseYear?: string | null;
+  addedAt?: number | null;
   status?: string | null;
 }
 
@@ -30,6 +31,7 @@ const COMPARATORS: Partial<Record<string, (left: SortableTrack, right: SortableT
     album: (left, right) =>
       compareText(left.albumName || "Unknown Album", right.albumName || "Unknown Album"),
     year: (left, right) => compareText(left.releaseYear, right.releaseYear),
+    added: (left, right) => (left.addedAt ?? 0) - (right.addedAt ?? 0),
     status: (left, right) => statusRank(left.status) - statusRank(right.status),
   };
 

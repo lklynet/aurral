@@ -6527,8 +6527,8 @@ textarea:disabled {
   --native-library-track-columns: 2rem 2rem var(--track-art-size) minmax(12rem, 1.4fr)
     minmax(8rem, 1fr) minmax(8rem, 1fr) var(--native-library-track-reason-column,)
     var(--native-library-track-added-by-column,) var(--native-library-track-year-column,)
-    var(--native-library-track-popular-column,) var(--native-library-track-time-column, 4.5rem)
-    1.7rem var(--track-control-size);
+    var(--native-library-track-added-at-column,) var(--native-library-track-popular-column,)
+    var(--native-library-track-time-column, 4.5rem) 1.7rem var(--track-control-size);
 
   display: grid;
   min-width: 44rem;
@@ -6898,6 +6898,10 @@ textarea:disabled {
   --native-library-track-added-by-column: minmax(5rem, 0.6fr);
 }
 
+.native-library-track-list--added-at {
+  --native-library-track-added-at-column: 7rem;
+}
+
 .native-library-track-list--wide-time {
   --native-library-track-time-column: 7rem;
 }
@@ -6918,7 +6922,8 @@ textarea:disabled {
 }
 
 .native-library-track__reason,
-.native-library-track__added-by {
+.native-library-track__added-by,
+.native-library-track__added-at {
   overflow: hidden;
   color: var(--aurral-text-muted);
   text-overflow: ellipsis;
@@ -8119,8 +8124,8 @@ button.native-library-genre-row:focus-visible {
     --native-library-track-columns: 2.75rem 2.2rem var(--track-art-size) minmax(12rem, 1.4fr)
       minmax(8rem, 1fr) minmax(8rem, 1fr) var(--native-library-track-reason-column,)
       var(--native-library-track-added-by-column,) var(--native-library-track-year-column,)
-      var(--native-library-track-popular-column,) var(--native-library-track-time-column, 4.5rem)
-      2.75rem var(--track-control-size);
+      var(--native-library-track-added-at-column,) var(--native-library-track-popular-column,)
+      var(--native-library-track-time-column, 4.5rem) 2.75rem var(--track-control-size);
   }
 
   .native-library-track-list--release .native-library-track {
@@ -8210,7 +8215,8 @@ button.native-library-genre-row:focus-visible {
   .native-library-track__album,
   .native-library-track__reason,
   .native-library-track__added-by,
-  .native-library-track__year {
+  .native-library-track__year,
+  .native-library-track__added-at {
     display: none;
   }
 
