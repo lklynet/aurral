@@ -166,6 +166,41 @@ accepts `musicbrainz=1` to merge cached MusicBrainz recording and release-group 
 below AurralBrainz results, deduplicated by MusicBrainz ID. MusicBrainz failures degrade
 to AurralBrainz results without failing the search.
 
+With `pluginPages`, `GET /api/plugins/album-groups/:albumId` includes nullable `pluginId`
+and optional `page` keys on groups. `GET /api/plugins/:id/page?key=<page>` returns
+`{ pluginId, pluginName, page, header, sections }` with resolved Library tracks and proxied
+artwork (`404` when absent or disabled, `502` on plugin failure).
+`POST /api/plugins/:id/actions/:action` also accepts `page`, `itemId`, `payload`, and `values`,
+and foreground answers may include `destination`, `playback` (`mode`, `tracks`, `label`), and
+`refresh` alongside `message`, `links`, and `open`. Clients like Pocket check `hasFeature("pluginPages")`
+before rendering group page links or opening `/plugins/:pluginId/:page`.
+
+With `pluginPersonalSettings`, `GET /api/plugins/personal` lists plugins that offer per-listener
+settings, home pages, or hideable placements (secrets are redacted and named in `configuredSecrets`).
+`PUT /api/plugins/:id/personal-settings` saves values, `DELETE /api/plugins/:id/personal-settings`
+clears all personal settings (or one secret with `?key=`), and `PUT /api/plugins/:id/preferences`
+updates `pinned` and `hiddenPlacements` for the signed-in listener.
+
+With `pluginSections`, `GET /api/plugins/actions` adds `placements` (`homes`, `sections` flags for
+`artist`, `album`, `playlist`, and `discover`, plus `search` and `personalSettings`). Check those
+flags before requesting `GET /api/plugins/sections/:placement` with target query parameters
+(`artistId`/`artistMbid`/`artistName`, `albumId`/`releaseGroupMbid`/`albumTitle`, or `playlistId`).
+The response contains `{ groups }` with resolved sections. Failing plugins are omitted silently.
+For a `page` action or suggestion inside one of these sections, send `placement` instead of
+`page`. Include `sectionId` when the section has an ID, plus the row’s `itemId` and action
+`payload` when present. The placement must be enabled and visible to the listener.
+
+With `pluginSearch`, `GET /api/plugins/search?q=<query>` returns `{ results }` with provenance
+(`pluginId`, `pluginName`, `sourceLabel`) and typed items (`page`, `track`, `artist`, `album`,
+`playlist`). `POST /api/playlists/import/preview` accepts optional `previewLimit` and
+`POST /api/playlists/import` accepts optional `maxTracks` to preview and cap tracks before saving.
+
+With `pluginPlayerControl`, `GET /api/player/devices` lists the signed-in listener's active Player
+Connect devices, `GET /api/player/state` returns the current `PlaybackSnapshot`, and
+`POST /api/player/commands` sends transport or track queueing commands (`play_tracks`, `queue_next`,
+`add_to_queue`, `play`, `pause`, `seek`, etc.) to a target or active device. Plugin credentials
+require the `playerControl` capability (`403` otherwise).
+
 The registry is `lib/apiContract.ts`. A capability change updates that
 registry and this reference. The response checks in `.tests/api/` pin the fields
 below through HTTP requests.

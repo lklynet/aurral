@@ -1,4 +1,3 @@
-import crypto from "crypto";
 import * as v from "valibot";
 import { db, dbHelpers, getDatabaseDataVersion } from "../../config/db-sqlite.ts";
 import { decryptIntegrations, encryptIntegrations } from "../../config/encryption.ts";
@@ -20,6 +19,7 @@ import {
   warnUnreadableIntegrationSettings,
   type StoredIntegrations,
 } from "./integrationSettings.ts";
+import { getJSONSetting, getSettingsEncryptionKey, setJSONSetting } from "./rawSettings.ts";
 import { lenient } from "./storedSchemas.ts";
 
 export type { StoredIntegrations } from "./integrationSettings.ts";
@@ -92,9 +92,6 @@ export type DbOps = SettingsOps &
   ArtistOverrideOps &
   AurralHistoryOps;
 
-const getSettingStmt = db.prepare<[string], Pick<SettingsRow, "value">>(
-  "SELECT value FROM settings WHERE key = ?",
-);
 const SETTINGS_KEYS = [
   "_encryptionKey",
   "integrations",
@@ -138,16 +135,6 @@ function normalizePlaylistWorkerSettings(raw: StoredPlaylistWorker | null | unde
   };
 }
 
-function getOrCreateEncryptionKey() {
-  const row = getSettingStmt.get("_encryptionKey");
-  if (row?.value) {
-    return Buffer.from(row.value, "base64");
-  }
-  const key = crypto.randomBytes(32);
-  upsertSettingStmt.run("_encryptionKey", key.toString("base64"));
-  return key;
-}
-
 let settingsCache: AppSettings | null = null;
 let settingsCacheTime = 0;
 let settingsCacheDataVersion = -1;
@@ -167,11 +154,11 @@ export const settingsOps: SettingsOps = {
   },
 
   getJSONSetting(key, schema) {
-    return dbHelpers.readJSON(schema, getSettingStmt.get(key)?.value, key);
+    return getJSONSetting(key, schema);
   },
 
   setJSONSetting(key, value) {
-    upsertSettingStmt.run(key, dbHelpers.stringifyJSON(value));
+    setJSONSetting(key, value);
   },
 
   getUserDiscoverLayout(userId) {
@@ -223,7 +210,7 @@ export const settingsOps: SettingsOps = {
 
     const stored = new Map(getSettingsBatchStmt.all().map((row) => [row.key, row.value]));
     const rawKey = stored.get("_encryptionKey");
-    const encKey = rawKey ? Buffer.from(rawKey, "base64") : getOrCreateEncryptionKey();
+    const encKey = rawKey ? Buffer.from(rawKey, "base64") : getSettingsEncryptionKey();
     const { integrations: decryptedIntegrations, unreadable } = readIntegrationSettings(
       decryptIntegrations(dbHelpers.parseJSON(stored.get("integrations")), encKey),
     );
@@ -303,7 +290,7 @@ export const settingsOps: SettingsOps = {
     };
     const updateFn = db.transaction(() => {
       if (settings.integrations) {
-        const encKey = getOrCreateEncryptionKey();
+        const encKey = getSettingsEncryptionKey();
         const { integrations: savedIntegrations, unreadable } = readIntegrationSettings(
           settings.integrations,
         );
@@ -333,6 +320,4 @@ export const settingsOps: SettingsOps = {
   },
 };
 
-export function getSettingsEncryptionKey() {
-  return getOrCreateEncryptionKey();
-}
+export { getSettingsEncryptionKey };

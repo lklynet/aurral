@@ -216,25 +216,49 @@ async function send(
   request: PluginRequest,
   timeoutMs: number,
   stopOnTimeout: boolean,
+  signal?: AbortSignal,
 ) {
+  if (signal?.aborted) throw new PluginError("cancelled");
   const state = runningPlugin(plugin);
   if (state.idle) clearTimeout(state.idle);
   const id = nextCallId++;
   try {
     const exports = await state.ready;
+    if (signal?.aborted) throw new PluginError("cancelled");
     if (!exports.includes(request.path))
       throw new BrokenPlugin(`${PLUGIN_MAIN} doesn't export ${request.path}`);
     return await new Promise<unknown>((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+      };
+      const onAbort = () => {
+        state.pending.delete(id);
+        cleanup();
+        reject(new PluginError("cancelled"));
+      };
       const timer = setTimeout(() => {
         state.pending.delete(id);
+        signal?.removeEventListener("abort", onAbort);
         reject(new BrokenPlugin(`didn't answer within ${Math.round(timeoutMs / 1000)} seconds`));
         if (stopOnTimeout) stopPlugin(plugin.id);
       }, timeoutMs);
-      state.pending.set(id, { resolve, reject, timer });
+      signal?.addEventListener("abort", onAbort, { once: true });
+      state.pending.set(id, {
+        resolve: (value) => {
+          cleanup();
+          resolve(value);
+        },
+        reject: (error) => {
+          cleanup();
+          reject(error);
+        },
+        timer,
+      });
       state.child.send({ type: "call", id, ...request }, (error) => {
         if (!error) return;
         state.pending.delete(id);
-        clearTimeout(timer);
+        cleanup();
         reject(new BrokenPlugin(`couldn't receive the request: ${error.message}`));
       });
     });
@@ -285,10 +309,22 @@ export async function callPlugin<Schema extends v.GenericSchema>(
   request: PluginRequest,
   output: Schema,
   timeoutMs: number,
-  { countFailures = true, logFailures = true, recordError = true, stopOnTimeout = true } = {},
+  {
+    countFailures = true,
+    logFailures = true,
+    recordError = true,
+    stopOnTimeout = true,
+    signal,
+  }: {
+    countFailures?: boolean;
+    logFailures?: boolean;
+    recordError?: boolean;
+    stopOnTimeout?: boolean;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<v.InferOutput<Schema>> {
   try {
-    const value = await send(plugin, request, timeoutMs, stopOnTimeout);
+    const value = await send(plugin, request, timeoutMs, stopOnTimeout, signal);
     const parsed = v.safeParse(output, value);
     if (!parsed.success) {
       const [issue] = parsed.issues;
@@ -303,6 +339,7 @@ export async function callPlugin<Schema extends v.GenericSchema>(
     });
     return parsed.output;
   } catch (error) {
+    if (signal?.aborted) throw new PluginError("cancelled");
     throw recordFailure(plugin, error, { countFailures, logFailures, recordError });
   }
 }

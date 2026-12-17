@@ -17,6 +17,7 @@ import { RecentlyAdded, PlaylistsForYou, NewReleases, ShowsNearYou } from "./Dis
 import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core";
 import { discoverGenres } from "../utils/discoverUtils";
 import { ArtistCard } from "../components/ArtistCard";
+import PluginContextualSections from "../components/PluginContextualSections";
 import { useDiscoveryRecommendations } from "./useDiscoveryRecommendations";
 import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
 
@@ -195,6 +196,7 @@ function HomeSections() {
       <DiscoverMixes />
       <PlaylistsForYou forYou={forYou} />
       <MusicNeighbor />
+      <PluginContextualSections placement="discover" />
     </>
   );
 }

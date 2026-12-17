@@ -2,7 +2,16 @@
   "id": "eden-fixture",
   "name": "Eden Fixture",
   "version": "1.0.0",
-  "api": 1,
+  "api": 2,
+  "requires": [
+    "pages",
+    "albumGroupPages",
+    "userAccess",
+    "personalSettings",
+    "sections",
+    "homePages",
+    "search"
+  ],
   "description": "Uses every plugin capability and writes down each call it receives, so a test can check what Aurral sent.",
   "repository": "https://github.com/lklynet/aurral",
   "uses": ["Eden's generated releases", "Aurral's API"],
@@ -20,6 +29,15 @@
       "suggestions": ["Calm", "Cheerful", "Dreamy", "Energetic", "Melancholy"]
     }
   ],
+  "personalSettings": [
+    {
+      "key": "note",
+      "label": "Personal note",
+      "type": "text",
+      "placeholder": "Shown on your Eden page"
+    },
+    { "key": "token", "label": "Personal token", "type": "password" }
+  ],
   "test": true,
   "actions": [
     { "id": "playlist", "label": "Eden: note this playlist", "target": "playlist" },
@@ -35,11 +53,32 @@
         "placeholder": "Anything, written to calls.jsonl",
         "suggest": true
       }
+    },
+    { "id": "favorite", "label": "Save as favorite", "target": "page" },
+    { "id": "saveMix", "label": "Save personal mix", "target": "playlists" },
+    {
+      "id": "savePreference",
+      "label": "Save work preference",
+      "target": "page",
+      "fields": [
+        {
+          "key": "edition",
+          "label": "Preferred edition",
+          "type": "select",
+          "required": true,
+          "options": [
+            { "value": "studio", "label": "Studio" },
+            { "value": "live", "label": "Live" }
+          ]
+        }
+      ]
     }
   ],
   "events": [
+    "playlist.created",
     "playlist.changed",
     "playlist.removed",
+    "album.added",
     "track.played",
     "download.finished",
     "notification"
@@ -49,6 +88,17 @@
     "input": { "label": "Eden note", "placeholder": "Anything, written to calls.jsonl" }
   },
   "importList": { "label": "Eden", "hosts": ["eden.test"] },
+  "albumGroups": true,
+  "pages": {
+    "home": {
+      "title": "Eden Works",
+      "page": "home",
+      "description": "Seeded works and personal listener views."
+    }
+  },
+  "sections": ["artist", "album", "playlist", "discover"],
+  "search": { "label": "Eden Works" },
   "schedule": "15m",
-  "apiAccess": true
+  "apiAccess": true,
+  "userAccess": true
 }

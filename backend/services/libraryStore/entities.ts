@@ -1,4 +1,5 @@
 import { db } from "../../config/db-sqlite.ts";
+import { emitPluginEvent } from "../plugins/pluginEvents.ts";
 import {
   clearLibraryManagement,
   invalidateLibraryManagementCache,
@@ -517,6 +518,53 @@ function isAlbumUnchanged(
   );
 }
 
+function emitAlbumAddedEvent(row: LibraryAlbumsRow) {
+  const parsedYear = Number(String(row.release_date ?? "").slice(0, 4));
+  const artistRow = selectArtistByIdStmt.get(row.artist_id);
+  emitPluginEvent("album.added", {
+    album: {
+      id: row.id,
+      title: row.title,
+      artist: row.album_artist ?? artistRow?.name ?? null,
+      mbid: row.mbid,
+      releaseGroupMbid: row.release_group_mbid,
+      year: Number.isInteger(parsedYear) && parsedYear > 0 ? parsedYear : null,
+    },
+  });
+}
+
+function normalizeAlbumUpsertInput(options: {
+  identityKey: string | null;
+  mbid?: string | null;
+  releaseGroupMbid?: string | null;
+  artistId: number | string;
+  title: string;
+  albumArtist?: string | null;
+  releaseDate?: string | null;
+  metadata?: Record<string, unknown> | null;
+  syncSearch?: boolean;
+}) {
+  const key = normalizeText(options.identityKey);
+  const albumTitle = normalizeText(options.title);
+  const numericArtistId = Number(options.artistId);
+  if (!key || !Number.isSafeInteger(numericArtistId) || !albumTitle) {
+    throw new Error("Library album identityKey, artistId, and title are required");
+  }
+  const metadata = options.metadata ?? null;
+  return {
+    key,
+    albumTitle,
+    numericArtistId,
+    albumMbid: options.mbid || null,
+    albumReleaseGroupMbid: options.releaseGroupMbid || null,
+    albumArtistName: options.albumArtist || null,
+    albumReleaseDate: options.releaseDate || null,
+    metadata,
+    syncSearch: options.syncSearch ?? true,
+    metadataText: metadata && stringify(metadata),
+  };
+}
+
 export function upsertLibraryAlbum(options: {
   identityKey: string | null;
   mbid?: string | null;
@@ -529,21 +577,20 @@ export function upsertLibraryAlbum(options: {
   syncSearch?: boolean;
 }) {
   const timestamp = now();
-  const key = normalizeText(options.identityKey);
-  const albumTitle = normalizeText(options.title);
-  const numericArtistId = Number(options.artistId);
-  if (!key || !Number.isSafeInteger(numericArtistId) || !albumTitle) {
-    throw new Error("Library album identityKey, artistId, and title are required");
-  }
-  const albumMbid = options.mbid || null;
-  const albumReleaseGroupMbid = options.releaseGroupMbid || null;
-  const albumArtistName = options.albumArtist || null;
-  const albumReleaseDate = options.releaseDate || null;
-  const metadata = options.metadata ?? null;
-  const syncSearch = options.syncSearch ?? true;
-  const metadataText = metadata && stringify(metadata);
+  const {
+    key,
+    albumTitle,
+    numericArtistId,
+    albumMbid,
+    albumReleaseGroupMbid,
+    albumArtistName,
+    albumReleaseDate,
+    metadata,
+    syncSearch,
+    metadataText,
+  } = normalizeAlbumUpsertInput(options);
 
-  const { row, changed } = db.transaction(() => {
+  const { row, changed, created } = db.transaction(() => {
     const existing = selectAlbumByKeyStmt.get(key);
     const mergedMetadataText =
       existing && metadata
@@ -562,7 +609,7 @@ export function upsertLibraryAlbum(options: {
       })
     ) {
       if (syncSearch) syncLibrarySearchAlbumAndTracks(existing.id);
-      return { row: existing, changed: false };
+      return { row: existing, changed: false, created: false };
     }
     const upserted = upsertLibraryAlbumStmt.get(
       key,
@@ -578,9 +625,10 @@ export function upsertLibraryAlbum(options: {
     );
     if (!upserted) throw new Error(`Failed to upsert library album: ${key}`);
     if (syncSearch) syncLibrarySearchAlbumAndTracks(upserted.id);
-    return { row: upserted, changed: true };
+    return { row: upserted, changed: true, created: !existing };
   })();
   if (changed) invalidateLibraryCache();
+  if (created) emitAlbumAddedEvent(row);
   return row;
 }
 

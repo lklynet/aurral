@@ -1,18 +1,27 @@
 import fs from "node:fs/promises";
 import * as v from "valibot";
 import { normalizeTextList } from "../../../lib/flows.ts";
-import { isPublicUrl } from "../../../lib/publicUrl.ts";
 import type { RequestUser } from "../../middleware/requestUser.ts";
 import { logger } from "../logger.ts";
+import { toQueueTracks } from "../queueTracks.ts";
 import { websocketService } from "../websocketService.ts";
 import {
   actionTarget,
   PluginTargetMissing,
   type PluginActionTargetInput,
 } from "./pluginContext.ts";
+import {
+  PLUGIN_HOST_FEATURES,
+  pluginActionResultSchema,
+  pluginSettingValues,
+  type PluginRefreshTarget,
+} from "./pluginContract.ts";
 import { callPlugin, PluginError, stopPlugin } from "./pluginHost.ts";
 import {
   DEFAULT_PLUGIN_PRIORITY,
+  manifestHomePage,
+  manifestHasPages,
+  manifestSearchConfig,
   pluginCapabilities,
   pluginDataFolder,
   pluginFolder,
@@ -21,10 +30,16 @@ import {
   type PluginManifest,
 } from "./pluginManifest.ts";
 import {
+  canShowPluginSection,
+  resolvePluginDestination,
+  type ResolvedPluginDestination,
+} from "./pluginPages.ts";
+import {
   EXCLUSIVE_ALBUMS,
   activePlugin,
   activePlugins,
   forgetPlugin,
+  hasPersonalSettings,
   isCapabilityOn,
   whilePluginTests,
   isPluginReady,
@@ -36,9 +51,19 @@ import {
   readPlugins,
   recordInstalledPlugins,
   savePlugin,
+  withPluginUserContext,
   type InstalledPlugin,
   type PluginSettingValues,
 } from "./pluginStore.ts";
+import {
+  clearPluginUserSettings,
+  listPluginUserPreferences,
+  readPluginUserSettingsRaw,
+  redactPluginUserSettings,
+  savePluginUserPreference,
+  savePluginUserSettings,
+  validateFieldValues,
+} from "./pluginUserStore.ts";
 
 const ACTION_TIMEOUT_MS = 2 * 60_000;
 const BACKGROUND_ACTION_TIMEOUT_MS = 30 * 60_000;
@@ -50,28 +75,7 @@ export { DEFAULT_PLUGIN_PRIORITY };
 
 const message = v.optional(v.pipe(v.string(), v.maxLength(500)));
 export const messageResult = v.nullish(v.looseObject({ message }));
-const safeUrl = v.pipe(
-  v.string(),
-  v.maxLength(2048),
-  v.check((value) => {
-    if (!isPublicUrl(value)) return false;
-    const url = new URL(value);
-    return !url.username && !url.password;
-  }),
-);
-const link = v.object({
-  title: v.pipe(v.string(), v.trim(), v.nonEmpty(), v.maxLength(300)),
-  url: safeUrl,
-  subtitle: v.optional(v.pipe(v.string(), v.maxLength(100))),
-  timestamp: v.optional(v.pipe(v.number(), v.safeInteger())),
-});
-export const actionResult = v.nullish(
-  v.object({
-    message,
-    links: v.optional(v.pipe(v.array(link), v.maxLength(20))),
-    open: v.optional(safeUrl),
-  }),
-);
+export const actionResult = pluginActionResultSchema;
 
 const MAX_SUGGESTION_LENGTH = 200;
 export const suggestionsResult = v.array(v.string());
@@ -130,6 +134,7 @@ function pluginSettings(manifest: PluginManifest): PluginManifest["settings"] {
       label: `Use ${manifest.name} exclusively for albums`,
       type: "boolean",
       required: false,
+      suggest: false,
       help: "Aurral won’t try other sources for missing or incomplete albums. Single tracks, playlists and Flows still use your other sources.",
     },
   ];
@@ -167,6 +172,7 @@ export async function listPlugins() {
   const stored = new Map(readPlugins().map((plugin) => [plugin.id, plugin]));
   return {
     folder: pluginsDir(),
+    hostFeatures: [...PLUGIN_HOST_FEATURES],
     safeMode: isSafeMode(),
     safeModeForced: isSafeModeForced(),
     updatesCheckedAt: pluginUpdatesCheckedAt(),
@@ -177,6 +183,8 @@ export async function listPlugins() {
 const SETTING_VALUE = {
   text: v.pipe(v.string(), v.maxLength(MAX_TEXT_SETTING)),
   password: v.pipe(v.string(), v.maxLength(MAX_TEXT_SETTING)),
+  folder: v.pipe(v.string(), v.trim(), v.maxLength(MAX_TEXT_SETTING)),
+  select: v.pipe(v.string(), v.maxLength(MAX_TEXT_SETTING)),
   number: v.pipe(v.number(), v.finite()),
   boolean: v.boolean(),
   tags: v.pipe(
@@ -186,6 +194,23 @@ const SETTING_VALUE = {
   ),
 };
 
+function validateSettingConstraints(
+  setting: PluginManifest["settings"][number],
+  output: PluginSettingValues[string],
+) {
+  if (setting.type === "select" && !setting.options?.some((option) => option.value === output)) {
+    throw new PluginRequestError(400, `${setting.label}: choose a valid option`);
+  }
+  if (setting.type === "number" && typeof output === "number") {
+    if (setting.min !== undefined && output < setting.min) {
+      throw new PluginRequestError(400, `${setting.label}: must be at least ${setting.min}`);
+    }
+    if (setting.max !== undefined && output > setting.max) {
+      throw new PluginRequestError(400, `${setting.label}: must be at most ${setting.max}`);
+    }
+  }
+}
+
 function readSettingsInput(manifest: PluginManifest, input: Record<string, unknown>) {
   const values: PluginSettingValues = {};
   for (const setting of pluginSettings(manifest)) {
@@ -194,6 +219,7 @@ function readSettingsInput(manifest: PluginManifest, input: Record<string, unkno
     const parsed = v.safeParse(SETTING_VALUE[setting.type], value);
     if (!parsed.success)
       throw new PluginRequestError(400, `${setting.label}: ${parsed.issues[0].message}`);
+    validateSettingConstraints(setting, parsed.output);
     values[setting.key] = parsed.output;
   }
   return values;
@@ -281,7 +307,12 @@ const canUse = (action: PluginManifest["actions"][number], user: RequestUser) =>
 export function listPluginActions(user: RequestUser, plugins = activePlugins()) {
   return plugins.flatMap((plugin) =>
     plugin.manifest.actions
-      .filter((action) => canUse(action, user) && isCapabilityOn(plugin, `action:${action.id}`))
+      .filter(
+        (action) =>
+          action.target !== "page" &&
+          canUse(action, user) &&
+          isCapabilityOn(plugin, `action:${action.id}`),
+      )
       .map((action) => ({
         pluginId: plugin.id,
         pluginName: plugin.manifest.name,
@@ -289,22 +320,35 @@ export function listPluginActions(user: RequestUser, plugins = activePlugins()) 
         label: action.label,
         target: action.target,
         input: action.input,
+        ...(action.fields.length > 0 && { fields: action.fields }),
+        ...(action.confirm && { confirm: action.confirm }),
       })),
   );
 }
 
 async function invokeAction(
   plugin: InstalledPlugin,
+  user: RequestUser,
   action: PluginManifest["actions"][number],
-  input: object,
+  targetContext: object,
+  extra: object,
   timeoutMs: number,
 ) {
   try {
-    const result = await callPlugin(
+    const result = await withPluginUserContext(
       plugin,
-      { path: `actions.${action.id}`, input },
-      actionResult,
-      timeoutMs,
+      user,
+      { scope: "act", ttlMs: timeoutMs },
+      (userContext) =>
+        callPlugin(
+          plugin,
+          {
+            path: `actions.${action.id}`,
+            input: { ...pluginInput(plugin), ...userContext, ...targetContext, ...extra },
+          },
+          actionResult,
+          timeoutMs,
+        ),
     );
     return { ...result, message: result?.message?.trim() || `${action.label} finished` };
   } catch (error) {
@@ -322,47 +366,141 @@ function usableAction(user: RequestUser, pluginId: string, actionId: string) {
   return { plugin, action };
 }
 
-async function actionInput(
-  user: RequestUser,
+function pageActionContext(
   plugin: InstalledPlugin,
+  user: RequestUser,
+  target: PluginActionTargetInput,
+) {
+  const { page, placement, itemId, sectionId, payload } = target;
+  if (Boolean(page) === Boolean(placement))
+    throw new PluginRequestError(400, "Provide either a page or a section placement");
+  if (placement && !canShowPluginSection(plugin, user, placement))
+    throw new PluginRequestError(404, "Plugin section not found");
+  if (page && (!manifestHasPages(plugin.manifest) || !isCapabilityOn(plugin, "pages")))
+    throw new PluginRequestError(404, "Plugin page not found");
+  return {
+    ...(placement ? { placement } : { page }),
+    ...(itemId && { itemId }),
+    ...(sectionId && { sectionId }),
+    ...(payload && { payload }),
+  };
+}
+
+async function buildActionTargetContext(
+  plugin: InstalledPlugin,
+  user: RequestUser,
   action: PluginManifest["actions"][number],
   target: PluginActionTargetInput,
 ) {
-  let context;
+  if (action.target === "page") return pageActionContext(plugin, user, target);
   try {
-    context = await actionTarget(user, action.target, target);
+    return await actionTarget(user, action.target, target);
   } catch (error) {
     if (error instanceof PluginTargetMissing) throw new PluginRequestError(404, error.message);
     throw error;
   }
-  return {
-    ...pluginInput(plugin),
-    user: { id: user.id, username: user.username, role: user.role },
-    ...context,
-  };
+}
+
+export type RunPluginActionResponse =
+  | { message: string; refresh?: PluginRefreshTarget }
+  | { message: string; open: string; refresh?: PluginRefreshTarget }
+  | {
+      message: string;
+      links: { title: string; url: string; subtitle?: string; timestamp?: number }[];
+      artistMbid?: string | null;
+      refresh?: PluginRefreshTarget;
+    }
+  | {
+      message: string;
+      destination: ResolvedPluginDestination;
+      refresh?: PluginRefreshTarget;
+    }
+  | {
+      message: string;
+      playback: {
+        mode: "play" | "queueNext" | "addToQueue";
+        label?: string;
+        tracks: ReturnType<typeof toQueueTracks>;
+        totalTracks: number;
+        unavailableTracks: number;
+      };
+      refresh?: PluginRefreshTarget;
+    };
+
+function parseActionValues(
+  action: PluginManifest["actions"][number],
+  rawValues: Record<string, unknown> | undefined,
+): PluginSettingValues | undefined {
+  if (action.fields.length) {
+    const check = validateFieldValues(action.fields, rawValues ?? {}, { requireRequired: true });
+    if (!check.ok) throw new PluginRequestError(400, check.message);
+    return check.values;
+  }
+  if (!rawValues || !Object.keys(rawValues).length) return undefined;
+  const parsed = v.safeParse(pluginSettingValues, rawValues);
+  if (!parsed.success) throw new PluginRequestError(400, "Invalid form values");
+  return parsed.output;
+}
+
+function formatForegroundActionResponse(
+  plugin: InstalledPlugin,
+  context: Awaited<ReturnType<typeof buildActionTargetContext>>,
+  answered: Awaited<ReturnType<typeof invokeAction>>,
+): RunPluginActionResponse {
+  const { message, links, open, destination, playback, refresh } = answered;
+  const base = { message, ...(refresh && { refresh }) };
+  if (open) return { ...base, open };
+  if (links?.length) {
+    const artistMbid = "artist" in context ? context.artist?.mbid : undefined;
+    return { ...base, links, artistMbid };
+  }
+  if (destination) {
+    const resolved = resolvePluginDestination(plugin, destination);
+    if (resolved) return { ...base, destination: resolved };
+  }
+  if (playback) {
+    const tracks = toQueueTracks(playback.trackIds);
+    return {
+      ...base,
+      playback: {
+        mode: playback.mode,
+        ...(playback.label && { label: playback.label }),
+        tracks,
+        totalTracks: playback.trackIds.length,
+        unavailableTracks: playback.trackIds.length - tracks.length,
+      },
+    };
+  }
+  return base;
 }
 
 export async function runPluginAction(
   user: RequestUser,
   pluginId: string,
   actionId: string,
-  { input: text, ...target }: PluginActionTargetInput & { input?: string },
-) {
+  {
+    input: text,
+    values: rawValues,
+    ...target
+  }: PluginActionTargetInput & { input?: string; values?: Record<string, unknown> },
+): Promise<RunPluginActionResponse> {
   const { plugin, action } = usableAction(user, pluginId, actionId);
   const typed = text?.trim() ?? "";
   if (action.input && !typed) throw new PluginRequestError(400, `Enter ${action.input.label}`);
-  const input = {
-    ...(await actionInput(user, plugin, action, target)),
+  const validatedValues = parseActionValues(action, rawValues);
+  const context = await buildActionTargetContext(plugin, user, action, target);
+  const extra = {
     ...(action.input && { input: typed }),
+    ...(validatedValues && { values: validatedValues }),
   };
+
   if (!action.background) {
-    const { message, links, open } = await invokeAction(plugin, action, input, ACTION_TIMEOUT_MS);
-    if (open) return { message, open };
-    if (links?.length) return { message, links, artistMbid: input.artist?.mbid };
-    return { message };
+    const answered = await invokeAction(plugin, user, action, context, extra, ACTION_TIMEOUT_MS);
+    return formatForegroundActionResponse(plugin, context, answered);
   }
-  invokeAction(plugin, action, input, BACKGROUND_ACTION_TIMEOUT_MS).then(
-    ({ message }) => finishBackgroundAction(user, true, message),
+
+  invokeAction(plugin, user, action, context, extra, BACKGROUND_ACTION_TIMEOUT_MS).then(
+    ({ message, refresh }) => finishBackgroundAction(user, true, message, refresh),
     (error: unknown) =>
       finishBackgroundAction(
         user,
@@ -377,20 +515,39 @@ export async function suggestPluginActionInput(
   user: RequestUser,
   pluginId: string,
   actionId: string,
-  { query, ...target }: PluginActionTargetInput & { query: string },
+  { query, field, ...target }: PluginActionTargetInput & { query: string; field?: string },
 ) {
   const { plugin, action } = usableAction(user, pluginId, actionId);
-  if (!action.input?.suggest) throw new PluginRequestError(404, "Plugin action not found");
+  const supportsSuggest =
+    Boolean(action.input?.suggest) ||
+    Boolean(field && action.fields.some((entry) => entry.key === field && entry.suggest)) ||
+    action.target === "page";
+  if (!supportsSuggest) throw new PluginRequestError(404, "Plugin action not found");
   const typed = query.trim();
   if (!typed) return { suggestions: [] };
-  const input = { ...(await actionInput(user, plugin, action, target)), query: typed };
+  const context = await buildActionTargetContext(plugin, user, action, target);
   try {
-    const found = await callPlugin(
+    const found = await withPluginUserContext(
       plugin,
-      { path: `suggest.${action.id}`, input },
-      suggestionsResult,
-      SUGGEST_TIMEOUT_MS,
-      { countFailures: false, logFailures: false, recordError: false, stopOnTimeout: false },
+      user,
+      { scope: "read", ttlMs: SUGGEST_TIMEOUT_MS },
+      (userContext) =>
+        callPlugin(
+          plugin,
+          {
+            path: `suggest.${action.id}`,
+            input: {
+              ...pluginInput(plugin),
+              ...userContext,
+              ...context,
+              query: typed,
+              ...(field && { field }),
+            },
+          },
+          suggestionsResult,
+          SUGGEST_TIMEOUT_MS,
+          { countFailures: false, logFailures: false, recordError: false, stopOnTimeout: false },
+        ),
     );
     const names = found
       .map((name) => name.trim())
@@ -402,10 +559,116 @@ export async function suggestPluginActionInput(
   }
 }
 
-function finishBackgroundAction(user: RequestUser, ok: boolean, message: string) {
+function finishBackgroundAction(
+  user: RequestUser,
+  ok: boolean,
+  message: string,
+  refresh?: PluginRefreshTarget,
+) {
   websocketService.broadcast(
     "plugins",
-    { type: "plugin_action_finished", ok, message },
+    { type: "plugin_action_finished", ok, message, ...(refresh && { refresh }) },
     { userId: user.id },
   );
+}
+
+function personalPlacementsFor(plugin: InstalledPlugin) {
+  const home = manifestHomePage(plugin.manifest);
+  const hasHome = Boolean(home && isCapabilityOn(plugin, "pages"));
+  const activeSections = plugin.manifest.sections.filter((placement) =>
+    isCapabilityOn(plugin, `section:${placement}`),
+  );
+  const hasSearch = Boolean(
+    manifestSearchConfig(plugin.manifest) && isCapabilityOn(plugin, "search"),
+  );
+  const placements: { key: string; label: string }[] = [
+    ...(hasHome && home ? [{ key: "home", label: `${home.title} (Library & sidebar)` }] : []),
+    ...activeSections.map((placement) => ({
+      key: placement,
+      label:
+        placement === "discover"
+          ? "Discover"
+          : `${placement.slice(0, 1).toUpperCase()}${placement.slice(1)} pages`,
+    })),
+    ...(hasSearch ? [{ key: "search", label: "Search results" }] : []),
+  ];
+  return { home: hasHome && home ? { title: home.title, page: home.page } : null, placements };
+}
+
+export function listPersonalPlugins(user: RequestUser) {
+  const plugins = activePlugins();
+  const prefs = listPluginUserPreferences(user.id);
+  return plugins.flatMap((plugin) => {
+    const personalOn = hasPersonalSettings(plugin);
+    const { home, placements } = personalPlacementsFor(plugin);
+    if (!personalOn && !placements.length) return [];
+
+    const raw = personalOn ? readPluginUserSettingsRaw(user.id, plugin.id) : {};
+    const { values, configuredSecrets } = personalOn
+      ? redactPluginUserSettings(plugin.manifest.personalSettings, raw)
+      : { values: {}, configuredSecrets: [] };
+    const pref = prefs.get(plugin.id) ?? {
+      pluginId: plugin.id,
+      pinned: false,
+      hiddenPlacements: [],
+    };
+    return [
+      {
+        id: plugin.id,
+        name: plugin.manifest.name,
+        description: plugin.manifest.description ?? null,
+        fields: personalOn ? plugin.manifest.personalSettings : [],
+        values,
+        configuredSecrets,
+        home,
+        pinned: pref.pinned,
+        hiddenPlacements: pref.hiddenPlacements,
+        placements,
+      },
+    ];
+  });
+}
+
+export function updatePersonalPluginSettings(
+  user: RequestUser,
+  pluginId: string,
+  input: { settings?: Record<string, unknown>; clearSecrets?: string[] },
+) {
+  const plugin = activePlugin(pluginId);
+  if (!plugin || !hasPersonalSettings(plugin)) {
+    throw new PluginRequestError(404, "Personal settings are not available for this plugin");
+  }
+  const existing = { ...readPluginUserSettingsRaw(user.id, plugin.id) };
+  for (const key of input.clearSecrets ?? []) delete existing[key];
+  const mergedInput: Record<string, unknown> = { ...existing, ...(input.settings ?? {}) };
+  const check = validateFieldValues(plugin.manifest.personalSettings, mergedInput, {
+    existing,
+  });
+  if (!check.ok) throw new PluginRequestError(400, check.message);
+  savePluginUserSettings(user.id, plugin.id, check.values);
+  return redactPluginUserSettings(plugin.manifest.personalSettings, check.values);
+}
+
+export function disconnectPersonalPluginSettings(user: RequestUser, pluginId: string) {
+  const plugin = readPlugin(pluginId);
+  if (!plugin?.manifest) throw new PluginRequestError(404, "Plugin not found");
+  clearPluginUserSettings(user.id, pluginId);
+  return { ok: true };
+}
+
+export function updateUserPluginPreferences(
+  user: RequestUser,
+  pluginId: string,
+  patch: { pinned?: boolean; hiddenPlacements?: string[] },
+) {
+  const plugin = activePlugin(pluginId);
+  if (!plugin) throw new PluginRequestError(404, "Plugin not found");
+  const allowedPlacements = new Set<string>(["home", "search", ...plugin.manifest.sections]);
+  const hiddenPlacements = patch.hiddenPlacements
+    ? patch.hiddenPlacements.filter((entry) => allowedPlacements.has(entry))
+    : undefined;
+  return savePluginUserPreference(user.id, plugin.id, {
+    ...(patch.pinned !== undefined && { pinned: patch.pinned }),
+    ...(hiddenPlacements !== undefined && { hiddenPlacements }),
+  });
 }

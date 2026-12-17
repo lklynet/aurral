@@ -509,4 +509,24 @@ export const scenarios: Scenario[] = [
     },
     requests: () => ["/api/library/downloads/track/prepare"],
   },
+  {
+    name: "plugin placements and personal settings",
+    requests: () => ["/api/plugins/actions", "/api/plugins/personal"],
+  },
+  {
+    name: "plugin contextual sections",
+    requests: ({ artistId, albumId }) => [
+      `/api/plugins/sections/artist?artistId=${artistId}`,
+      `/api/plugins/sections/album?albumId=${albumId}`,
+      "/api/plugins/sections/discover",
+    ],
+  },
+  {
+    name: "plugin search",
+    requests: () => ["/api/plugins/search?q=perf"],
+  },
+  {
+    name: "player connect state",
+    requests: () => ["/api/player/devices", "/api/player/state"],
+  },
 ];

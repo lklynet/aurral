@@ -54,6 +54,8 @@ const RESET_TABLES = [
   "custom_artwork",
   "library_scan_runs",
   "library_search_documents",
+  "plugin_user_settings",
+  "plugin_user_preferences",
   "plugins",
   "plugin_dev_keys",
   "settings",

@@ -4,7 +4,7 @@
       "cold": 3,
       "warm": 3
     },
-    "bytes": 2138,
+    "bytes": 2335,
     "scans": []
   },
   "library home": {
@@ -912,5 +912,37 @@
         "warm": 0
       }
     }
+  },
+  "plugin placements and personal settings": {
+    "queries": {
+      "cold": 8,
+      "warm": 8
+    },
+    "bytes": 190,
+    "scans": []
+  },
+  "plugin contextual sections": {
+    "queries": {
+      "cold": 9,
+      "warm": 9
+    },
+    "bytes": 39,
+    "scans": []
+  },
+  "plugin search": {
+    "queries": {
+      "cold": 3,
+      "warm": 3
+    },
+    "bytes": 29,
+    "scans": []
+  },
+  "player connect state": {
+    "queries": {
+      "cold": 2,
+      "warm": 2
+    },
+    "bytes": 197,
+    "scans": []
   }
 }

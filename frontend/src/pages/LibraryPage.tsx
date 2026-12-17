@@ -80,6 +80,7 @@ import {
 import { pageSizeParams } from "../utils/pagination.ts";
 
 import { DiscoverRail } from "../components/DiscoverRail";
+import LibraryPluginHomes from "../components/LibraryPluginHomes";
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 
 import type { LibraryQueueSpec } from "../utils/audioQueue.ts";
@@ -282,6 +283,7 @@ function LibraryOverview({
           ))}
         </DiscoverRail>
       ))}
+      <LibraryPluginHomes />
     </div>
   );
 }

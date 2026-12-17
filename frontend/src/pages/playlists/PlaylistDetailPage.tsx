@@ -41,6 +41,7 @@ import { PlaylistArtworkThumb } from "../../components/PlaylistArtworkThumb.tsx"
 import { getStaticPlaylistTrackCount } from "../../utils/playlistStats";
 import { PlaylistTracks } from "./PlaylistTracks.tsx";
 import { PlaylistRecommendedSection } from "./PlaylistRecommendedSection.tsx";
+import PluginContextualSections from "../../components/PluginContextualSections.tsx";
 
 const ConfirmModal = lazy(() =>
   import("../../components/ConfirmModal.tsx").then((m) => ({ default: m.ConfirmModal })),
@@ -931,6 +932,7 @@ function PlaylistDetail({
           }}
         />
       ) : null}
+      <PluginContextualSections placement="playlist" target={{ playlistId: playlist.id }} />
       {editingRules && (
         <Suspense fallback={null}>
           <SmartPlaylistEditor

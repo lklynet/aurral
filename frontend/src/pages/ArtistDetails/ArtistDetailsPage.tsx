@@ -32,6 +32,7 @@ import { useArtistDetailsLibrary } from "./hooks/useArtistDetailsLibrary";
 import { ArtistDetailsHero } from "./components/ArtistDetailsHero";
 import { ArtistDetailsActionBar } from "./components/ArtistDetailsActionBar";
 import { ArtistDetailsVideos } from "./components/ArtistDetailsVideos";
+import PluginContextualSections from "../../components/PluginContextualSections";
 import { useArtistVideos } from "./artistVideosSetting.ts";
 import { artistFiles } from "./popularTracks.ts";
 import "./ArtistDetailsPage.css";
@@ -557,6 +558,19 @@ function ArtistOverview({ mbid, initialLibrary }: { mbid?: string; initialLibrar
   );
 }
 
+function artistPluginTarget(
+  libraryId: string | number | null | undefined,
+  catalogMbid: string | null | undefined,
+  mbid: string | null | undefined,
+  artistDisplayName: string,
+) {
+  return {
+    artistId: libraryId,
+    artistMbid: catalogMbid || mbid,
+    artistName: artistDisplayName,
+  };
+}
+
 function ArtistContent({
   view,
   local,
@@ -737,6 +751,11 @@ function ArtistContent({
           artistFeedbackLookup={artistFeedbackLookup}
         />
       ) : null}
+
+      <PluginContextualSections
+        placement="artist"
+        target={artistPluginTarget(libraryId, catalogMbid, mbid, artistDisplayName)}
+      />
 
       <EditArtistIdsModal
         show={editIds.showEditIdsModal}

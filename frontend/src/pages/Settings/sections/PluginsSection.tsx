@@ -9,8 +9,10 @@ import {
 import { parseResponse, type InferResponseType } from "hono/client";
 import { ConfirmModal } from "../../../components/ConfirmModal";
 import { DotLoader } from "../../../components/DotLoader";
+import DownloadFolderField from "../../../components/DownloadFolderField";
 import { AlertCircle, ExternalLink } from "../../../components/icons";
 import PillToggle from "../../../components/PillToggle";
+import { Select } from "../../../components/Select";
 import { useToast } from "../../../contexts/ToastContext";
 import { queryKeys } from "../../../queryClient.ts";
 import { API_BASE_URL } from "../../../utils/api/core.ts";
@@ -103,11 +105,15 @@ export function pluginStatus(plugin: Plugin): ServiceStatus {
   return { label: "On" };
 }
 
+const SENSITIVE_CAPABILITY_KEYS = new Set(["api", "userAccess", "playerControl", "search"]);
+const isSensitiveCapability = (key: string) =>
+  SENSITIVE_CAPABILITY_KEYS.has(key) || key.startsWith("section:");
+
 function CapabilityList({ plugin }: { plugin: Inspected["plugins"][number] }) {
   const parts = plugin.capabilities.map((capability) => (
     <span
       key={capability.key}
-      className={capability.key === "api" ? "settings-row__warning" : undefined}
+      className={isSensitiveCapability(capability.key) ? "settings-row__warning" : undefined}
     >
       {capability.kind}: {capability.label}
     </span>
@@ -148,6 +154,34 @@ function TagsField({
   );
 }
 
+function SettingTextField({
+  id,
+  setting,
+  value,
+  save,
+}: {
+  id: string;
+  setting: Manifest["settings"][number];
+  value: string | number | boolean | undefined;
+  save: (value: string | number | boolean) => void;
+}) {
+  return (
+    <SettingsRow label={setting.label} htmlFor={id} help={setting.help}>
+      <SettingsCommitInput
+        id={id}
+        type={setting.type === "text" ? "text" : setting.type}
+        autoComplete="off"
+        spellCheck={false}
+        placeholder={setting.placeholder}
+        value={value === undefined ? "" : String(value)}
+        onCommit={(next) =>
+          save(setting.type === "number" && next.trim() !== "" ? Number(next) : next.trim())
+        }
+      />
+    </SettingsRow>
+  );
+}
+
 function SettingField({
   pluginId,
   value,
@@ -171,27 +205,40 @@ function SettingField({
         />
       </SettingsRow>
     );
+  if (setting.type === "select")
+    return (
+      <SettingsRow label={setting.label} htmlFor={id} help={setting.help}>
+        <Select
+          id={id}
+          value={value === undefined ? (setting.options?.[0]?.value ?? "") : String(value)}
+          options={(setting.options ?? []).map((option) => ({
+            value: option.value,
+            label: option.label,
+          }))}
+          onChange={(next) => save(next)}
+        />
+      </SettingsRow>
+    );
+  if (setting.type === "folder")
+    return (
+      <SettingsRow label={setting.label} htmlFor={id} help={setting.help} stack>
+        <DownloadFolderField
+          id={id}
+          value={value === undefined ? "" : String(value)}
+          suggestFolder={false}
+          autoApplySuggestion={false}
+          createOnConfirm={false}
+          onChange={(next) => save(next)}
+        />
+      </SettingsRow>
+    );
   if (setting.type === "tags")
     return (
       <SettingsRow label={setting.label} help={setting.help} stack>
         <TagsField setting={setting} value={value === undefined ? "" : String(value)} save={save} />
       </SettingsRow>
     );
-  return (
-    <SettingsRow label={setting.label} htmlFor={id} help={setting.help}>
-      <SettingsCommitInput
-        id={id}
-        type={setting.type === "text" ? "text" : setting.type}
-        autoComplete="off"
-        spellCheck={false}
-        placeholder={setting.placeholder}
-        value={value === undefined ? "" : String(value)}
-        onCommit={(next) =>
-          save(setting.type === "number" && next.trim() !== "" ? Number(next) : next.trim())
-        }
-      />
-    </SettingsRow>
-  );
+  return <SettingTextField id={id} setting={setting} value={value} save={save} />;
 }
 
 function PluginTest({ plugin }: { plugin: Plugin }) {
@@ -805,16 +852,32 @@ function InstalledPluginTile({
   );
 }
 
+function summarizeBulkUpdateAdds(plugins: Plugin[]) {
+  return plugins
+    .filter((plugin) => (plugin.update?.adds.length ?? 0) > 0)
+    .map((plugin) => {
+      const name = plugin.manifest?.name ?? plugin.id;
+      const adds = (plugin.update?.adds ?? [])
+        .map((capability) => `${capability.kind}: ${capability.label}`)
+        .join(", ");
+      return `${name} (${plugin.update?.version ?? ""}) adds ${adds}`;
+    });
+}
+
 function InstalledGrid({ list }: { list: PluginList }) {
   const refresh = useRefreshPlugins();
   const { showSuccess, showError } = useToast();
+  const [confirmingBulkUpdate, setConfirmingBulkUpdate] = useState(false);
   const pending = list.plugins.filter((plugin) => plugin.update).length;
+  const bulkAdditions = summarizeBulkUpdateAdds(list.plugins);
   const updateAll = useMutation({
     mutationFn: () => parseResponse(pluginsClient.updates.$post()),
-    onSuccess: ({ installed }) =>
+    onSuccess: ({ installed }) => {
+      setConfirmingBulkUpdate(false);
       showSuccess(
         installed.length === 1 ? "Updated 1 plugin" : `Updated ${installed.length} plugins`,
-      ),
+      );
+    },
     onError: (error) => showError(errorText(error, "Couldn't update the plugins")),
     onSettled: refresh,
   });
@@ -830,6 +893,14 @@ function InstalledGrid({ list }: { list: PluginList }) {
       ? `Checked ${formatRelativeTime(new Date(list.updatesCheckedAt))}`
       : null;
 
+  const startBulkUpdate = () => {
+    if (bulkAdditions.length > 0) {
+      setConfirmingBulkUpdate(true);
+      return;
+    }
+    updateAll.mutate();
+  };
+
   return (
     <SettingsGroup
       title="Installed"
@@ -841,7 +912,7 @@ function InstalledGrid({ list }: { list: PluginList }) {
             <button
               type="button"
               className="btn btn-secondary btn-sm plugins-btn-warn"
-              onClick={() => updateAll.mutate()}
+              onClick={startBulkUpdate}
               disabled={updateAll.isPending || updateOne.isPending}
             >
               {updateAll.isPending ? <DotLoader size="xs" label={null} /> : null}
@@ -862,6 +933,16 @@ function InstalledGrid({ list }: { list: PluginList }) {
           />
         ))}
       </div>
+      <ConfirmModal
+        open={confirmingBulkUpdate}
+        title={`Update ${pending} ${pending === 1 ? "plugin" : "plugins"}?`}
+        body={`New capabilities in this update: ${bulkAdditions.join("; ")}.`}
+        confirmLabel={`Update ${pending}`}
+        busyLabel="Updating…"
+        busy={updateAll.isPending}
+        onCancel={() => setConfirmingBulkUpdate(false)}
+        onConfirm={() => updateAll.mutate()}
+      />
     </SettingsGroup>
   );
 }
