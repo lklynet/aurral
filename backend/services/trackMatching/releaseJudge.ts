@@ -100,7 +100,7 @@ type PreparedManifest = {
   tracks: TrackEntry[];
   performers: string[];
   performerWords: string[];
-  performerKeys: string[][];
+  performerKeys: ReturnType<typeof requestedArtistKeys>;
   releaseNames: string[];
   ordered: boolean;
 };
