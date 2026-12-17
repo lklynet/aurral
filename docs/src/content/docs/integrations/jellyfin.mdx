@@ -29,11 +29,10 @@ Jellyfin keeps no play history that Aurral can read on its own. The **Playback R
 
 1. In the Jellyfin dashboard, install **Playback Reporting** from the plugin catalog, then restart Jellyfin.
 2. In the dashboard, open **API Keys** and create a key for Aurral.
-3. In Aurral, open **Settings > Listening > Bring your own history > Jellyfin**.
-4. Enter the **Server URL**, your Jellyfin **Username**, and the **API key**.
-5. Select **Connect Jellyfin**.
+3. In Aurral, an admin opens **Settings > Listening > Bring your own history > Jellyfin**, enters the **Server URL**, and selects **Save server**.
+4. Each Aurral user opens **Settings > Listening > Bring your own history > Jellyfin**, enters their Jellyfin **Username** and **API key**, and selects **Connect Jellyfin**.
 
-Aurral imports the plays that Playback Reporting recorded for that user, then checks for new plays every hour. Playback Reporting starts recording when it is installed, so plays from before then are not imported. Each Aurral user connects their own Jellyfin username. Only admins can connect a server. **Disconnect** stops importing and keeps the plays Aurral imported unless you choose to delete them.
+Aurral imports the plays that Playback Reporting recorded for that user, then checks for new plays every hour. Playback Reporting starts recording when it is installed, so plays from before then are not imported. Only admins can set the server URL; once configured, each Aurral user connects their own Jellyfin username. **Disconnect** stops importing and keeps the plays Aurral imported unless you choose to delete them.
 
 ## Bring a Jellyfin playlist into Aurral
 
