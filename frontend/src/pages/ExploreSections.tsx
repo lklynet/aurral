@@ -118,6 +118,33 @@ function Shortcut({ name, to, images }: { name: string; to: string; images: (str
 }
 
 export function ExploreShortcuts({ data }: { data?: ExploreData | null }) {
+  if (data?.hasEditorialCatalog) {
+    return (
+      <nav aria-label="Browse music" className="explore-shortcuts explore-shortcuts--rich">
+        <Shortcut name="Moods" to={explorePath("moods")} images={data.moods.map((m) => m.image)} />
+        <Shortcut
+          name="Genres"
+          to={explorePath("genres")}
+          images={data.genres.map((g) => g.image)}
+        />
+        <Shortcut
+          name="Scenes"
+          to={explorePath("scenes")}
+          images={data.scenes.map((s) => s.image)}
+        />
+        <Shortcut
+          name="Labels"
+          to={explorePath("labels")}
+          images={data.labels.map((l) => l.image)}
+        />
+        <Shortcut
+          name="Decades"
+          to={explorePath("decades")}
+          images={data.decades.map((d) => d.image)}
+        />
+      </nav>
+    );
+  }
   return (
     <nav aria-label="Browse music" className="explore-shortcuts">
       <Shortcut

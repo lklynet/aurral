@@ -184,6 +184,11 @@ const PYTHON_WORKER_SCRIPT = [
   "        inst.get_info_extractor('Youtube')",
   "    except Exception:",
   "        pass",
+  "    if req.get('warmTls'):",
+  "        try:",
+  "            inst.urlopen(yt_dlp.networking.Request('https://www.youtube.com/generate_204', extensions={'timeout': 3})).close()",
+  "        except Exception:",
+  "            pass",
   "    return {'ok': True}",
   "def handle_extract(req):",
   "    inst = ensure_ydl(req.get('cookiesFile'), req.get('sessionVersion'), req['visitorData'])",
@@ -878,6 +883,7 @@ export function shutdownYtdlpWorkers() {
   warmingWorker = null;
   lastYtdlpActivityAt = 0;
   poolWaiters.length = 0;
+  inFlightDownloads.clear();
   clearPrefetchedYtdlpExtractions();
   for (const worker of [...liveWorkers]) retireWorker(worker);
   idleWorkers.length = 0;
@@ -897,6 +903,7 @@ async function warmPythonWorkerInstance(worker: PythonYtdlpWorker) {
         cookiesFile,
         sessionVersion: session.expiresAt,
         visitorData: session.visitorData,
+        warmTls: process.env.NODE_ENV !== "test" && !process.env.EDEN_WORLD,
       },
       workerWarmReplySchema,
       { timeoutMs: WORKER_READY_TIMEOUT_MS },
@@ -1056,7 +1063,7 @@ async function runFastCliDownload({
   });
 }
 
-type ExtractedDirectAudio = {
+export type ExtractedDirectAudio = {
   url: string;
   filesize: number;
   httpHeaders: Record<string, string>;
@@ -1123,14 +1130,15 @@ function buildRangeSignal(timeoutMs: number, signal?: AbortSignal) {
   return signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 }
 
-async function fetchAudioRange(
+export async function fetchAudioRange(
   direct: ExtractedDirectAudio,
   start: number,
   chunk: Buffer,
   signal: AbortSignal,
+  fetchRange: (url: string, init: RequestInit) => Promise<Response> = fetch,
 ) {
   const end = start + chunk.length - 1;
-  const response = await fetch(direct.url, {
+  const response = await fetchRange(direct.url, {
     headers: { ...direct.httpHeaders, Range: `bytes=${start}-${end}` },
     signal,
   });
@@ -1269,6 +1277,10 @@ function pruneExtractedCache() {
   }
 }
 
+export function forgetYtdlpExtraction(videoId: string) {
+  extractedAudioCache.delete(videoId);
+}
+
 export function prefetchYtdlpExtract(
   binary: string,
   url: string,
@@ -1276,7 +1288,7 @@ export function prefetchYtdlpExtract(
 ) {
   if (youtubeLimited() || !canUseFastDownload(url, allowInTest)) return null;
   const videoId = extractYoutubeVideoId(url);
-  if (!videoId) return null;
+  if (!videoId || inFlightDownloads.has(videoId)) return null;
   const { zipapp, resolved } = isPythonZipapp(binary);
   if (!zipapp || !resolved) return null;
   noteYtdlpActivity();
@@ -1392,6 +1404,8 @@ async function tryRangeDownloadOrFallback(
   }
 }
 
+const inFlightDownloads = new Set<string>();
+
 async function fetchViaPythonWorker(params: {
   binaryPath: string;
   url: string;
@@ -1400,20 +1414,26 @@ async function fetchViaPythonWorker(params: {
   signal?: AbortSignal;
   timeoutMs: number;
 }) {
-  const prefetched = await consumePrefetchedExtraction(params.url);
-  if (prefetched) {
-    try {
-      return await downloadRangesToFile(prefetched, params.directory, {
-        signal: params.signal,
-        timeoutMs: params.timeoutMs,
-      });
-    } catch (error) {
-      if (isFatalFastError(error, params.signal)) throw error;
+  const videoId = extractYoutubeVideoId(params.url);
+  if (videoId) inFlightDownloads.add(videoId);
+  try {
+    const prefetched = await consumePrefetchedExtraction(params.url);
+    if (prefetched) {
+      try {
+        return await downloadRangesToFile(prefetched, params.directory, {
+          signal: params.signal,
+          timeoutMs: params.timeoutMs,
+        });
+      } catch (error) {
+        if (isFatalFastError(error, params.signal)) throw error;
+      }
     }
+    const outcome = await runPythonWorkerDownload({ ...params, preferExternal: true });
+    if (outcome.mode === "file") return { rawPath: outcome.rawPath, info: outcome.info };
+    return tryRangeDownloadOrFallback(outcome.direct, params);
+  } finally {
+    if (videoId) inFlightDownloads.delete(videoId);
   }
-  const outcome = await runPythonWorkerDownload({ ...params, preferExternal: true });
-  if (outcome.mode === "file") return { rawPath: outcome.rawPath, info: outcome.info };
-  return tryRangeDownloadOrFallback(outcome.direct, params);
 }
 
 const isRateLimitMessage = (message: string) =>

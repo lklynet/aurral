@@ -1,16 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { skipToken, useQuery } from "@tanstack/react-query";
-import { parseResponse } from "hono/client";
 import { useAudioQueue } from "../contexts/audioQueueContext";
 import { useMediaQuery } from "../hooks/useMediaQuery.ts";
 import { useThemeDocument } from "../hooks/useThemeDocument.ts";
-import { queryKeys } from "../queryClient";
-import { apiPathOf } from "../utils/api/core.ts";
-import { visualizerClient } from "../utils/api/clients/visualizer.ts";
 import { extractArtworkAccent } from "../utils/imageColors.ts";
 import { hexToOklch, oklchToHex, type HexColor } from "../utils/themeColor.ts";
+import { useTrackPulse } from "../hooks/useTrackPulse.ts";
+import { MilkDropVisualizer } from "./MilkDropVisualizer.tsx";
 
-export type VisualizerMode = "chill" | "beat" | "off";
+export type VisualizerMode = "chill" | "beat" | "milkdrop" | "off";
 export type VisualizerScene = "minimal" | "tabbed" | "split";
 
 type PlayerTrack = NonNullable<ReturnType<typeof useAudioQueue>["currentTrack"]>;
@@ -210,46 +207,18 @@ function useArtworkAccent(src: string | null | undefined) {
   return artwork ? accent : null;
 }
 
-function pulseLookup(track: PlayerTrack) {
-  const { libraryAlbumId, libraryTrackId } = track;
-  if (libraryAlbumId != null && libraryTrackId != null) {
-    return { libraryAlbumId: String(libraryAlbumId), libraryTrackId: String(libraryTrackId) };
-  }
-  const streamPath = apiPathOf(track.src ?? "");
-  return streamPath ? { streamPath } : null;
-}
-
-function useTrackPulse(track: PlayerTrack, enabled: boolean) {
-  const lookup = enabled ? pulseLookup(track) : null;
-  const { data } = useQuery({
-    queryKey: queryKeys.trackPulse(lookup),
-    queryFn: lookup
-      ? async ({ signal }) => {
-          const { pulse } = await parseResponse(
-            visualizerClient.pulse.$get({ query: lookup }, { init: { signal } }),
-          );
-          return (
-            pulse && {
-              fps: pulse.fps,
-              levels: Uint8Array.from(atob(pulse.levels), (char) => char.charCodeAt(0)),
-            }
-          );
-        }
-      : skipToken,
-    staleTime: Infinity,
-  });
-  return lookup ? (data ?? null) : null;
-}
-
-export default function PlayerVisualizer({
-  mode,
-  scene,
-  track,
-}: {
+type VisualizerProps = {
   mode: VisualizerMode;
   scene: VisualizerScene;
   track: PlayerTrack;
-}) {
+};
+
+export default function PlayerVisualizer(props: VisualizerProps) {
+  if (props.mode === "milkdrop") return <MilkDropVisualizer track={props.track} />;
+  return <GooVisualizer {...props} />;
+}
+
+function GooVisualizer({ mode, scene, track }: VisualizerProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const clockRef = useRef(12);
   const glowRef = useRef<Float32Array | null>(null);

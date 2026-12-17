@@ -31,13 +31,15 @@ Smart playlists refresh about once an hour. Open the playlist’s menu to **Edit
 
 On a [Discover playlist](/using/discover/#discover-playlists), choose **Favorite** to bookmark it without starting downloads. To keep a copy that updates daily, choose **Sync**. Check how many songs Aurral can reuse from your Library and how many it will try to download before you select **Sync playlist**.
 
-If a playlist has both full songs and previews, **Play** and **Shuffle** use the full songs. Choose **In Library** to see just those tracks. You can still hear a clip from a song's row in **All tracks**.
+**Play** and **Shuffle** include Library tracks and previews. A preview can play the whole song without saving a file. Choose **In Library** to see just the tracks you have. Preview a single song from **All tracks** to keep your place in the queue.
 
 ## Useful playlist tricks
 
+- Recommendations for a static playlist can include songs from your Library that [sound like](/using/activity/#audio-analysis) tracks already on the playlist.
+
 - **Custom cover art:** Open a playlist's edit dialog to shuffle an **Artist** photo, pick a **Simple** color cover, or upload your own image.
-- **Keep guilty pleasures out of recommendations:** Turn off **Include in listening history** in **Edit details** or **Scrobble plays** (in a flow's editor) so plays from that playlist don't affect your listening history, Discover picks, or scrobbling.
-- **See download status inline:** Tracks that can’t play yet show their status automatically. Open **Activity > Manage downloads > Missing tracks** to retry failed downloads in bulk.
+- Choose **More > Exclude from taste profile** to keep future plays from this playlist out of your recommendations. Playing the same song elsewhere still counts. The choice is yours alone, even on a shared playlist. If you turned off listening history in an earlier version, it stays off until you choose **Include in listening history** from the playlist menu.
+- **See download status inline:** Tracks that can’t play yet show their status automatically. Select **Open Activity > Missing** to retry failed downloads in bulk.
 - **Select several tracks** with **Shift** for a range or **Ctrl** (**Cmd** on Mac) for individual tracks. On touch screens, long-press a track, then tap others. Use the actions above the list or open **More** on a selected track.
 - **Smart organize** in **More** arranges tracks by sound and tempo. New tracks slip into the order as their [audio analysis](/using/activity/#audio-analysis) finishes. You can still drag tracks. Turn it off to keep the current order, or choose **Undo** just after turning it on to restore the previous order. Owners and admins can use it on playlists that aren’t syncing.
 - **Reorder tracks** by dragging a track’s handle, or choose **Move to top** or **Move to bottom** in its menu. Clear search and return to playlist order first.
@@ -73,7 +75,7 @@ Aurral never trusts search-result filenames or claimed bitrates — it inspects 
 Aurral can upgrade tracks it manages in the Library folder (never in read-only folders) whenever a better-quality copy is found. Your existing file stays playable until the replacement is verified.
 
 - **Upgrade one track:** Choose **Search for upgrade** in its menu.
-- **Upgrade everything below cutoff:** Select **Search all** in **Activity > Manage downloads > Quality upgrades**.
+- **Upgrade everything below cutoff:** Select **Search all** in **Open Activity > Upgrades**.
 - Turn on **Automatic upgrades** in **Settings > Downloads > Quality**. This is off by default. Set the starting interval in **Advanced quality**. The default is two days. After repeated misses, Aurral waits longer between checks for that track, up to 14 days. If you set a longer interval, Aurral keeps it. A successful upgrade resets the wait. You can still start a search at any time.
 
 Upgrades wait behind missing-track downloads, use your configured sources (slskd, Usenet, deemix, qBittorrent — never yt-dlp), and never stop in the review queue. If Aurral can't verify a better file, it quietly keeps the one you have.

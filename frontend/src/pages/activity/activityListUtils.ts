@@ -4,15 +4,19 @@ import { formatTime } from "../../utils/dateTime.ts";
 export const downloadClientLabel = (request: ActivityRequest) =>
   request.sourceSummary || lookupLabel(DOWNLOAD_CLIENTS, request.source) || null;
 
+const collectionCause = ({ name, kind, syncedFrom }: NonNullable<ActivityRequest["cause"]>) => {
+  if (!name) return null;
+  if (kind === "flow") return `${name} · Flow refresh`;
+  return syncedFrom ? `${name} · Synced from ${syncedFrom}` : `For ${name}`;
+};
+
 const describeCauseKind = (
   cause: NonNullable<ActivityRequest["cause"]>,
   trackName: string | null | undefined,
   albumName: string | null | undefined,
   requestedBy: ActivityRequest["requestedBy"] | undefined,
 ) => {
-  if (cause.kind === "flow" || cause.kind === "playlist") {
-    return cause.name ? `For ${cause.name}` : null;
-  }
+  if (cause.kind === "flow" || cause.kind === "playlist") return collectionCause(cause);
   if (cause.kind === "missing") {
     return trackName && albumName ? `Missing from ${albumName}` : "Missing tracks";
   }

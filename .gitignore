@@ -10,6 +10,7 @@ hosted/site/
 /data/
 /backend/data/
 /.eden/
+/.eden-tests/
 .env
 
 # Test output

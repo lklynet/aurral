@@ -16,6 +16,7 @@ import { getLibraryTrackOwnership } from "./libraryQueryService.ts";
 import { getCachedAlbumByMbidSync } from "./providers/metadataProvider.ts";
 import { selectAlbumRelease } from "./providers/metadataRanking.ts";
 import { buildSourceCandidates, usableEvaluationEntries } from "./trackMatching/index.ts";
+import { forgetYtdlpExtraction } from "./ytdlpFast.ts";
 import { songUrl } from "./ytdlpClient.ts";
 import { primaryYtdlpSongQuery } from "./ytdlpSource.ts";
 
@@ -126,28 +127,7 @@ function mapVideosForMatching(videos: YoutubeWebVideoResult[]) {
     }));
 }
 
-async function pickWinningSongFromResults(
-  songs: YoutubeSongResult[],
-  request: ReturnType<typeof toEvalTrack>,
-): Promise<string | null> {
-  if (songs.length === 0) return null;
-  const evaluation = await buildSourceCandidates({
-    source: "ytdlp",
-    results: mapSongsForMatching(songs),
-    request,
-  });
-  const hasReadySong = evaluation.evaluations.some(
-    ({ decision }) => decision === "accept" || decision === "verify",
-  );
-  if (!hasReadySong) return null;
-  const winner = usableEvaluationEntries(evaluation)[0]?.candidate.raw;
-  return winner && "url" in winner && typeof winner.url === "string" ? winner.url : null;
-}
-
-async function pickWinningFallbackVideoUrl(
-  query: string,
-  request: ReturnType<typeof toEvalTrack>,
-): Promise<string | null> {
+async function fallbackVideos(query: string) {
   const [first, second] = await Promise.all([
     prefetchYoutubeWebVideoSearch(query, VIDEO_RESULTS),
     prefetchYoutubeWebVideoSearch(`${query} official audio`, VIDEO_RESULTS),
@@ -159,20 +139,48 @@ async function pickWinningFallbackVideoUrl(
     seen.add(entry.id);
     combined.push(entry);
   }
-  if (combined.length === 0) return null;
-  const evaluation = await buildSourceCandidates({
-    source: "ytdlp",
-    results: mapVideosForMatching(combined),
-    request,
-  });
-  const winner = usableEvaluationEntries(evaluation)[0]?.candidate.raw;
-  return winner && "url" in winner && typeof winner.url === "string" ? winner.url : null;
+  return mapVideosForMatching(combined);
 }
 
-function claimPrepareSlot(request: ReturnType<typeof toEvalTrack>) {
+type YoutubeAudioCandidate =
+  | ReturnType<typeof mapSongsForMatching>[number]
+  | ReturnType<typeof mapVideosForMatching>[number];
+
+async function findYoutubeAudio(
+  request: ReturnType<typeof toEvalTrack>,
+  query: string,
+  purpose: "hover" | "preview" | "prefetch",
+) {
+  const pick = async (results: YoutubeAudioCandidate[], allowReview = false) => {
+    if (!results.length || youtubeLimited()) return null;
+    const evaluation = await buildSourceCandidates({ source: "ytdlp", results, request });
+    return usableEvaluationEntries(evaluation).find(
+      ({ decision }) => allowReview || decision !== "review",
+    )?.candidate.raw;
+  };
+  const songs = await prefetchYoutubeSongSearch(query);
+  const song = await pick(mapSongsForMatching(songs ?? []));
+  if (song || purpose === "hover" || youtubeLimited()) return song;
+  return pick(await fallbackVideos(query), purpose === "prefetch");
+}
+
+type PrepareFastYtdlpOptions = {
+  bypassBusyCheck?: boolean;
+};
+
+function isPreparePoolBusy() {
+  return (
+    activePrepares >= MAX_CONCURRENT_PREPARES ||
+    Boolean(downloadsBusy.get(MAX_CONCURRENT_PREPARES - 1))
+  );
+}
+
+function claimPrepareSlot(
+  request: ReturnType<typeof toEvalTrack>,
+  { bypassBusyCheck = false }: PrepareFastYtdlpOptions = {},
+) {
   if (!request.artistName || !request.trackName) return null;
-  if (activePrepares >= MAX_CONCURRENT_PREPARES) return null;
-  if (downloadsBusy.get(MAX_CONCURRENT_PREPARES - 1)) return null;
+  if (!bypassBusyCheck && isPreparePoolBusy()) return null;
   const now = Date.now();
   prunePreparedHistory(now);
   const key = prepareKey(request);
@@ -185,22 +193,47 @@ function claimPrepareSlot(request: ReturnType<typeof toEvalTrack>) {
   return query;
 }
 
-export async function prepareFastYtdlpTrackHere(track: FastYtdlpPrepareTrack) {
+export async function resolvePreviewHere(
+  track: FastYtdlpPrepareTrack,
+  expiredId?: string,
+  purpose: "hover" | "preview" = "preview",
+) {
+  const client = getDownloadClient("ytdlp");
+  if (!client.isConfigured() || youtubeLimited() || activePrepares >= MAX_CONCURRENT_PREPARES)
+    return null;
+  const request = toEvalTrack(track);
+  const query = primaryYtdlpSongQuery(request);
+  if (!query) return null;
+  activePrepares++;
+  try {
+    client.warmUp();
+    const match = await findYoutubeAudio(request, query, purpose);
+    if (!match) return null;
+    if (expiredId) forgetYtdlpExtraction(expiredId);
+    const audio = await client.previewAudio(match.url);
+    if (!audio || !audio.info.id || audio.info.id !== match.id) return null;
+    return { ...audio, info: { id: audio.info.id, ext: audio.info.ext } };
+  } finally {
+    activePrepares--;
+  }
+}
+
+export async function prepareFastYtdlpTrackHere(
+  track: FastYtdlpPrepareTrack,
+  options: PrepareFastYtdlpOptions = {},
+) {
   if (!canRunFastPrepare()) return false;
   const request = toEvalTrack(track);
-  const query = claimPrepareSlot(request);
+  const query = claimPrepareSlot(request, options);
   if (!query) return false;
   const ytdlp = getDownloadClient("ytdlp");
   ytdlp.warmUp();
   activePrepares += 1;
   try {
-    const songs = (await prefetchYoutubeSongSearch(query)) ?? [];
-    if (youtubeLimited()) return false;
-    const winnerUrl =
-      (await pickWinningSongFromResults(songs, request)) ??
-      (await pickWinningFallbackVideoUrl(query, request));
-    if (winnerUrl) await ytdlp.prefetchAudio(winnerUrl);
-    return Boolean(winnerUrl);
+    const match = await findYoutubeAudio(request, query, "prefetch");
+    if (!match) return false;
+    await ytdlp.prefetchAudio(match.url);
+    return true;
   } catch {
     return false;
   } finally {

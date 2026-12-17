@@ -14,9 +14,11 @@ import { ModalShell, PlaylistFields } from "./PlaylistModals";
 
 export default function CreatePlaylistModal({
   tracks,
+  defaultName,
   onCreated,
   onClose,
 }: {
+  defaultName?: string;
   tracks?: NonNullable<ReturnType<typeof normalizePlaylistTrackEntry>>[];
   onCreated?: (id: string) => void;
   onClose: () => void;
@@ -25,7 +27,7 @@ export default function CreatePlaylistModal({
   const { showSuccess } = useToast();
   const { staticPlaylists, loadStaticPlaylists } = useStaticPlaylists();
   const [name, setName] = useState(() =>
-    reserveUniquePlaylistName(staticPlaylists, tracks ? "Queue" : "Playlist"),
+    reserveUniquePlaylistName(staticPlaylists, defaultName ?? (tracks ? "Queue" : "Playlist")),
   );
   const [description, setDescription] = useState("");
   const { mutate, error, isPending } = useMutation({

@@ -1,3 +1,4 @@
+import { clipUrl } from "../utils/previewPlayback.ts";
 import { buildAuthenticatedApiUrl, resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
 
 type OwnedTrack = {
@@ -30,7 +31,7 @@ function resolveOwnedFields(track: DeezerPreviewTrack, owned: OwnedTrack | null)
   return {
     streamUrl: owned
       ? buildAuthenticatedApiUrl(owned.streamPath)
-      : resolveAuthenticatedApiAssetUrl(track.preview_url) || null,
+      : clipUrl(track.preview_url, track.artistName, track.trackName, track.durationMs) || null,
     streamFormat: owned?.streamFormat ?? null,
     artworkUrl: resolveAuthenticatedApiAssetUrl(owned?.artworkUrl || track.artworkUrl) || null,
     libraryTrackId: owned?.libraryTrackId ?? null,

@@ -52,10 +52,13 @@ export async function createLoungeSession(audio: {
     throw new Error("Waiting for server connection. Try again in a moment.");
   }
   const queuedTracks = audio.upcoming
-    .filter(({ track }) => !isAutoplayEntry(track))
+    .filter(({ track }) => !track.isPreview && !isAutoplayEntry(track))
     .slice(0, 100)
     .map(({ track }) => queueEntryToLoungeInput(track));
-  const currentTrack = audio.currentTrack ? queueEntryToLoungeInput(audio.currentTrack) : null;
+  const currentTrack =
+    audio.currentTrack && !audio.currentTrack.isPreview
+      ? queueEntryToLoungeInput(audio.currentTrack)
+      : null;
   const { lounge } = await parseResponse(
     loungeClient.$post({
       json: {

@@ -18,6 +18,7 @@ import { readOnlyFolderPaths } from "./libraryFolders.ts";
 import { scheduleReleaseMetadataRefresh } from "./releaseMetadataSync.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
 import { websocketService } from "./websocketService.ts";
+import { readyQueueTracksForPaths } from "./queueTracks.ts";
 import { createLibraryScanProgress, readLibraryScanProgress } from "./libraryScanProgress.ts";
 import type { ChangedFiles } from "./libraryFileScanner.ts";
 import { unknownList } from "../../lib/unknownList.ts";
@@ -692,10 +693,13 @@ export function getLibraryScanStatus(jobId: string | number) {
   };
 }
 
-const doneJobPathsStmt = db
-  .prepare<[], string>(
-    `SELECT DISTINCT final_path FROM download_jobs
-     WHERE status = 'done' AND final_path IS NOT NULL AND upgrade_for_job_id IS NULL`,
+const doneJobPathsByChangedStmt = db
+  .prepare<[string], string>(
+    `SELECT DISTINCT j.final_path
+     FROM json_each(?) AS changed
+     JOIN download_jobs j INDEXED BY idx_download_jobs_final_path
+       ON j.final_path = changed.value
+     WHERE j.status = 'done' AND j.upgrade_for_job_id IS NULL`,
   )
   .pluck();
 
@@ -774,10 +778,11 @@ function newFileMbids(changedFiles: ChangedFiles) {
 
 async function followChangedJobFiles(changedFiles: Set<string>) {
   if (changedFiles.size === 0) return;
+  const serialized = JSON.stringify([...changedFiles]);
   const paths = [
     ...new Set([
-      ...doneJobPathsStmt.all().filter((filePath) => changedFiles.has(path.resolve(filePath))),
-      ...tracksMissingJobFilesStmt.all(JSON.stringify([...changedFiles])),
+      ...doneJobPathsByChangedStmt.all(serialized),
+      ...tracksMissingJobFilesStmt.all(serialized),
     ]),
   ];
   if (paths.length === 0) return;
@@ -814,6 +819,22 @@ function queueAlbumCoverRefresh(changedFiles: string[]) {
 
 registerShutdownHandler(() => pendingArtworkRefresh);
 
+const MAX_READY_TRACKS_IN_BROADCAST = 5;
+
+function broadcastTargetedScanReady(changedFiles: ChangedFiles) {
+  const paths = [...changedFiles];
+  const readyTracks =
+    paths.length > 0 && paths.length <= MAX_READY_TRACKS_IN_BROADCAST
+      ? readyQueueTracksForPaths(paths)
+      : [];
+  websocketService.broadcast("library", {
+    type: "library_scan_completed",
+    ...changedFileMbids(changedFiles, { metadataResolved: false, resumed: false }),
+    ...(readyTracks.length > 0 && { readyTracks }),
+  });
+  flushLibraryDownloadsChanged();
+}
+
 const {
   start: startLibraryScanWorker,
   stop: stopScanWorker,
@@ -834,6 +855,7 @@ const {
     const changedFiles = new ChangedFiles();
     const startedAt = Date.now();
     const progress = createLibraryScanProgress(job.id, LIBRARY_INDEX_FINISHING_STEPS + 4);
+    const announced = { sent: false, count: 0, restructured: false };
     const { readOnly, metadataResolved } = await scanConfiguredLibrary({
       includeReadOnly,
       changedPaths,
@@ -842,6 +864,15 @@ const {
       resumed,
       changedFiles,
       progress,
+      onFilesIndexed:
+        changedPaths && !resumed
+          ? () => {
+              broadcastTargetedScanReady(changedFiles);
+              announced.sent = true;
+              announced.count = changedFiles.size;
+              announced.restructured = changedFiles.restructured;
+            }
+          : undefined,
     });
     const complete = !readOnly.error && !readOnly.rootsMissed;
     if (complete) noteLibraryScanned({ includeReadOnly, changedPaths, startedAt });
@@ -854,10 +885,18 @@ const {
     finishLibraryScanAttempt({ force, complete });
     const { scheduleAudioAnalysis } = await import("./audioProfiles/index.ts");
     scheduleAudioAnalysis();
-    websocketService.broadcast("library", {
-      type: "library_scan_completed",
-      ...changedFileMbids(changedFiles, { metadataResolved, resumed }),
-    });
+    const needsFinalBroadcast =
+      !announced.sent ||
+      metadataResolved ||
+      resumed ||
+      (changedFiles.restructured && !announced.restructured) ||
+      changedFiles.size !== announced.count;
+    if (needsFinalBroadcast) {
+      websocketService.broadcast("library", {
+        type: "library_scan_completed",
+        ...changedFileMbids(changedFiles, { metadataResolved, resumed }),
+      });
+    }
     flushLibraryDownloadsChanged();
     if (changedPaths) queueAlbumCoverRefresh([...changedFiles]);
     const { pruneLibraryArtwork } = await import("./libraryArtwork.ts");

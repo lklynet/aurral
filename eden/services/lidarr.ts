@@ -4,13 +4,13 @@ import { LOGIN, paths } from "../state.ts";
 import { addFromSchema } from "./servarr.ts";
 import { json, jsonBody, local, until, type Service } from "./service.ts";
 
-const LIDARR_API_KEY = "ede0000000000000000000000000a003";
+export const LIDARR_API_KEY = "ede0000000000000000000000000a003";
 const ROOT = "/music";
 
 const profile = v.array(v.looseObject({ id: v.number() }));
 
 export const lidarr: Service = {
-  containers: ["lidarr"],
+  containers: ["metadata", "lidarr"],
   needs: ["nzbget", "plugins"],
   about: (ports) => `${local(ports.lidarr)}  API key ${LIDARR_API_KEY}`,
   async setup({ ports, api }) {

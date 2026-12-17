@@ -1,21 +1,17 @@
 import { useSyncExternalStore } from "react";
-import { Check, ChevronRight, Monitor, Moon, Sun } from "../../../components/icons";
+import { Monitor, Moon, Sun } from "../../../components/icons";
 import PillToggle from "../../../components/PillToggle";
-import { SettingsLink } from "../../../navigation/settingsRoute";
 import { useThemeDocument } from "../../../hooks/useThemeDocument.ts";
 import {
   AURRAL_THEME,
   findTheme,
-  getAllThemes,
-  getThemePalette,
   resolveThemeMode,
-  selectTheme,
   setImmersiveMode,
   setThemeAppearance,
   subscribeToTheme,
 } from "../../../utils/theme.ts";
 import { ThemePicker } from "../components/ThemeSettings";
-import { SettingsGroup, SettingsPage, SettingsRow, useSettingsItem } from "../SettingsLayout";
+import { SettingsGroup, SettingsPage, SettingsRow } from "../SettingsLayout";
 
 const APPEARANCE_OPTIONS = [
   { id: "system", label: "System", Icon: Monitor },
@@ -27,10 +23,6 @@ export function AppearanceSection() {
   const themeDocument = useThemeDocument();
   const mode = useSyncExternalStore(subscribeToTheme, resolveThemeMode);
   const selected = findTheme(themeDocument.themeId, themeDocument) ?? AURRAL_THEME;
-  const item = useSettingsItem();
-
-  if (item === "themes")
-    return <ThemePicker themes={themeDocument.themes} selected={selected} mode={mode} />;
 
   return (
     <SettingsPage title="Appearance">
@@ -50,40 +42,8 @@ export function AppearanceSection() {
           ))}
         </div>
       </SettingsGroup>
-      <SettingsGroup
-        title="Theme"
-        actions={
-          <SettingsLink to="appearance/themes" className="btn btn-ghost btn-sm">
-            Manage <ChevronRight aria-hidden="true" />
-          </SettingsLink>
-        }
-      >
-        <div className="theme-settings__choices" role="group" aria-label="Theme">
-          {getAllThemes(themeDocument).map((theme) => {
-            const { surface, text, accent } = getThemePalette(theme, mode);
-            const active = theme.id === selected.id;
-            return (
-              <button
-                key={theme.id}
-                type="button"
-                className="theme-settings__choice"
-                aria-pressed={active}
-                onClick={() => selectTheme(theme.id)}
-              >
-                <span
-                  aria-hidden="true"
-                  className="theme-settings__disc"
-                  style={{
-                    background: `linear-gradient(135deg, ${surface} 50%, ${text} 50% 70%, ${accent} 70%)`,
-                  }}
-                >
-                  {active ? <Check /> : null}
-                </span>
-                <span>{theme.name}</span>
-              </button>
-            );
-          })}
-        </div>
+      <SettingsGroup title="Theme">
+        <ThemePicker themes={themeDocument.themes} selected={selected} mode={mode} />
         <SettingsRow
           label="Immersive mode"
           htmlFor="theme-immersive-mode"

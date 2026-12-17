@@ -1,91 +1,155 @@
-import type { MouseEvent, SyntheticEvent } from "react";
+import { useRef, type MouseEvent, type SyntheticEvent } from "react";
 import { useLocation } from "react-router";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
+import { useTouchControls } from "../hooks/useMediaQuery";
+import { applyCustomOrder } from "../utils/playlistOrder";
+import type { PlaylistStatus } from "../utils/playlistStats";
+import { CatalogPlaybackButton } from "./CatalogPlaybackButton";
+import { flowMenu, libraryPlaylistMenu } from "./PlaylistCard";
+import type { PlaybackControl } from "./playbackAction";
 import RouteLink from "./RouteLink";
 import { SortableList } from "./SortableList";
 import { usePlaylistArtwork } from "../hooks/usePlaylistArtwork.ts";
 import { PlaylistArtworkThumb } from "./PlaylistArtworkThumb.tsx";
 import type { SidebarMenuTarget } from "./SidebarPlaylistMenu";
 
-export type SidebarPlaylistEntry = { id: string; name: string; kind: string; path: string };
+type SidebarPlaylistEntry = {
+  id: string;
+  name: string;
+  kind: string;
+  link: { to: string };
+  playback: PlaybackControl | null;
+};
 
 type OnMenu = (target: SidebarMenuTarget) => void;
 
-function openMenuFromMouse(event: MouseEvent<HTMLAnchorElement>, id: string, onMenu: OnMenu) {
-  const { nativeEvent } = event;
-  if (nativeEvent instanceof PointerEvent && ["touch", "pen"].includes(nativeEvent.pointerType)) {
-    return;
-  }
-  event.preventDefault();
-  onMenu({ id, x: event.clientX, y: event.clientY, trigger: event.currentTarget });
-}
-
 function SidebarPlaylistRow({
   entry,
+  artworkUrl,
   iconsOnly,
   onTooltip,
   onMenu,
 }: {
   entry: SidebarPlaylistEntry;
+  artworkUrl: string;
   iconsOnly: boolean;
   onTooltip?: (event: SyntheticEvent<HTMLElement>) => void;
   onMenu: OnMenu;
 }) {
   const { pathname } = useLocation();
-  const { artworkUrlFor } = usePlaylistArtwork();
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({
     id: entry.id,
   });
-  const active = pathname === entry.path;
+  const link = useRef<HTMLAnchorElement>(null);
+  const active = pathname === entry.link.to;
+
+  function openMenuFromMouse(event: MouseEvent) {
+    const { nativeEvent } = event;
+    if (nativeEvent instanceof PointerEvent && ["touch", "pen"].includes(nativeEvent.pointerType)) {
+      return;
+    }
+    if (!link.current) return;
+    event.preventDefault();
+    onMenu({ id: entry.id, x: event.clientX, y: event.clientY, trigger: link.current });
+  }
+
   return (
-    <RouteLink
+    <div
       ref={setNodeRef}
-      to={entry.path}
       style={{ transform: CSS.Transform.toString(transform), transition }}
       className={`sidebar-link sidebar-link--${iconsOnly ? "icons" : "full"} sidebar-playlist${active ? " is-active" : ""}${isDragging ? " is-dragging" : ""}`}
-      aria-current={active ? "page" : undefined}
-      aria-label={iconsOnly ? entry.name : undefined}
-      aria-roledescription={attributes["aria-roledescription"]}
-      aria-describedby={attributes["aria-describedby"]}
-      draggable={false}
-      onDragStart={(event) => event.preventDefault()}
       onMouseEnter={onTooltip}
       onFocus={onTooltip}
-      onContextMenu={(event) => openMenuFromMouse(event, entry.id, onMenu)}
+      onContextMenu={openMenuFromMouse}
       {...listeners}
     >
-      <PlaylistArtworkThumb
-        sizes="2rem"
-        artworkUrl={artworkUrlFor(entry.id)}
+      <RouteLink
+        ref={(node) => {
+          link.current = node;
+          setActivatorNodeRef(node);
+        }}
+        to={entry.link.to}
+        className="card-link sidebar-playlist__link"
+        aria-current={active ? "page" : undefined}
+        aria-label={iconsOnly ? entry.name : undefined}
+        aria-roledescription={attributes["aria-roledescription"]}
+        aria-describedby={attributes["aria-describedby"]}
+        draggable={false}
+        onDragStart={(event) => event.preventDefault()}
+      >
+        <PlaylistArtworkThumb
+          sizes="2rem"
+          artworkUrl={artworkUrl}
+          name={entry.name}
+          className="sidebar-playlist__art"
+        />
+        {iconsOnly ? (
+          <span className="sidebar-tooltip">{entry.name}</span>
+        ) : (
+          <span className="sidebar-playlist__copy">
+            <span className="sidebar-link__label">{entry.name}</span>
+            <small>{entry.kind}</small>
+          </span>
+        )}
+      </RouteLink>
+      <CatalogPlaybackButton
         name={entry.name}
-        className="sidebar-playlist__art"
+        playback={entry.playback}
+        className="sidebar-playlist__play"
       />
-      {iconsOnly ? (
-        <span className="sidebar-tooltip">{entry.name}</span>
-      ) : (
-        <span className="sidebar-playlist__copy">
-          <span className="sidebar-link__label">{entry.name}</span>
-          <small>{entry.kind}</small>
-        </span>
-      )}
-    </RouteLink>
+    </div>
   );
 }
 
 export default function SidebarSortablePlaylists({
-  entries,
+  status,
+  order,
   iconsOnly,
   onTooltip,
   onReorder,
   onMenu,
 }: {
-  entries: SidebarPlaylistEntry[];
+  status: PlaylistStatus;
+  order: string[];
   iconsOnly: boolean;
   onTooltip?: (event: SyntheticEvent<HTMLElement>) => void;
   onReorder: (ids: string[]) => void;
   onMenu: OnMenu;
 }) {
+  const touch = useTouchControls();
+  const { artworkUrlFor } = usePlaylistArtwork();
+  const playback = useCatalogPlayback();
+  const playbackFor = iconsOnly || touch ? () => null : playback;
+  const entries = applyCustomOrder(
+    [
+      ...status.staticPlaylists.map((playlist) => ({
+        id: playlist.id,
+        kind: playlist.importSource?.provider === "smart" ? "Smart playlist" : "Playlist",
+        ...libraryPlaylistMenu({
+          playlist,
+          stats: status.staticPlaylistStats[playlist.id],
+          playbackFor,
+        }),
+      })),
+      ...status.flows.map((flow) => ({
+        id: flow.id,
+        kind: "Flow",
+        ...flowMenu({ flow, stats: status.flowStats[flow.id], playbackFor }),
+      })),
+    ],
+    order,
+  );
+
   return (
     <SortableList
       ids={entries.map(({ id }) => id)}
@@ -96,6 +160,7 @@ export default function SidebarSortablePlaylists({
         <SidebarPlaylistRow
           key={entry.id}
           entry={entry}
+          artworkUrl={artworkUrlFor(entry.id)}
           iconsOnly={iconsOnly}
           onTooltip={onTooltip}
           onMenu={onMenu}

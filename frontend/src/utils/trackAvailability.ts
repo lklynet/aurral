@@ -45,17 +45,14 @@ export function withSyncedPreviews<
   });
 }
 
-export function playlistQueue<T extends PlaylistTrack>(tracks: readonly T[], previews = false) {
-  return tracks.filter((track) => canPlayTrack(track) && isPlaylistPreview(track) === previews);
-}
-
-export function playlistCardPlayback<T extends PlaylistTrack>(tracks: readonly T[]) {
-  const full = playlistQueue(tracks);
-  if (full.length) return { tracks: full };
-  return {
-    tracks: full,
-    sample: tracks.find((track) => canPlayTrack(track) && isPlaylistPreview(track)),
-  };
+export function playlistQueue<T extends PlaylistTrack>(
+  tracks: readonly T[],
+  filter?: "owned" | "previews",
+) {
+  return tracks.filter(
+    (track) =>
+      canPlayTrack(track) && (!filter || isPlaylistPreview(track) === (filter === "previews")),
+  );
 }
 
 export const formatTrackTotal = (count: number) => `${count} ${count === 1 ? "track" : "tracks"}`;

@@ -1,8 +1,9 @@
-import { useState, useEffect, useRef } from "react";
+import { lazy, Suspense, useState, useEffect, useRef } from "react";
 import { Link, useLocation } from "react-router";
 import { SettingsLink } from "../navigation/settingsRoute";
-import { BellRinging, User, Heart, LogOut, ExternalLink, GitHub, Settings } from "./icons";
+import { BellRinging, User, Users, Heart, LogOut, ExternalLink, GitHub, Settings } from "./icons";
 import { useAuth } from "../contexts/AuthContext";
+import { useHasFriendRequests } from "../hooks/useFriends";
 import { useMyProfileLink } from "../hooks/useMyProfileLink.ts";
 import { useWrappedSeason } from "../hooks/useWrapped.ts";
 import { useStorageHealth } from "../hooks/useStorageHealth";
@@ -11,10 +12,15 @@ import TooltipButton from "./TooltipButton";
 import { serverMenuItems } from "./serverMenuItems";
 import { HOSTED } from "../utils/server.ts";
 
+const FriendsDialog = lazy(() =>
+  import("./PlayerFriends").then((module) => ({ default: module.FriendsDialog })),
+);
+
 function UserProfileDropdown({
   wrappedFrom,
   wrappedSeason,
   profileLink,
+  onFriendRequests,
   hasStorageFailure,
   showLogout,
   onClose,
@@ -22,6 +28,7 @@ function UserProfileDropdown({
 }: {
   wrappedFrom: string;
   wrappedSeason: boolean;
+  onFriendRequests?: () => void;
   profileLink: { path: string; label: string } | null;
   hasStorageFailure: boolean;
   showLogout: boolean;
@@ -70,6 +77,23 @@ function UserProfileDropdown({
             </Link>
           </li>
         ) : null}
+        {onFriendRequests && (
+          <li role="none">
+            <button
+              type="button"
+              role="menuitem"
+              className="app-profile-menu__item"
+              onClick={onFriendRequests}
+            >
+              <Users className="app-profile-menu__item-icon" />
+              <span>Friend requests</span>
+              <span
+                className="app-profile-menu__alert app-profile-menu__alert--friends"
+                aria-hidden="true"
+              />
+            </button>
+          </li>
+        )}
         <li role="none">
           <SettingsLink
             to={hasStorageFailure ? "system/storage" : ""}
@@ -81,10 +105,7 @@ function UserProfileDropdown({
             <span>Settings</span>
             {hasStorageFailure ? (
               <>
-                <span
-                  className="app-profile-menu__alert app-profile-menu__alert--item"
-                  aria-hidden="true"
-                />
+                <span className="app-profile-menu__alert" aria-hidden="true" />
                 <span className="sr-only"> (storage issues)</span>
               </>
             ) : null}
@@ -139,19 +160,31 @@ function UserProfileDropdown({
   );
 }
 
+function useProfileAlerts(enabled: boolean) {
+  const { user } = useAuth();
+  const { hasFailure: hasStorageFailure } = useStorageHealth({
+    enabled: enabled && (user?.role === "admin" || !!user?.permissions.accessSettings),
+  });
+  const hasRequests = useHasFriendRequests(enabled);
+  const alerts = [
+    hasStorageFailure && "storage issues",
+    hasRequests && "pending friend requests",
+  ].filter(Boolean);
+  const label = alerts.length ? `User menu (${alerts.join(", ")})` : "User menu";
+  return { hasStorageFailure, hasRequests, label };
+}
+
 function UserProfileMenu() {
   const location = useLocation();
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [open, setOpen] = useState<"menu" | "friends" | null>(null);
+  const menuOpen = open === "menu";
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const { authRequired, canLogOut, logout, user } = useAuth();
+  const { authRequired, canLogOut, logout } = useAuth();
   const afterPaint = useAfterPaint();
   const wrappedSeason = useWrappedSeason();
-  const { hasFailure: hasStorageFailure } = useStorageHealth({
-    enabled:
-      (afterPaint || menuOpen) && (user?.role === "admin" || !!user?.permissions.accessSettings),
-  });
   const profileLink = useMyProfileLink(menuOpen);
+  const { hasStorageFailure, hasRequests, label } = useProfileAlerts(afterPaint || menuOpen);
 
   useEffect(() => {
     if (!menuOpen) return undefined;
@@ -160,12 +193,12 @@ function UserProfileMenu() {
         menuRef.current &&
         !menuRef.current.contains(event.target instanceof Node ? event.target : null)
       ) {
-        setMenuOpen(false);
+        setOpen(null);
       }
     };
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setMenuOpen(false);
+        setOpen(null);
         triggerRef.current?.focus();
       }
     };
@@ -177,21 +210,28 @@ function UserProfileMenu() {
     };
   }, [menuOpen]);
 
-  const closeMenu = () => setMenuOpen(false);
+  const closeMenu = () => setOpen(null);
+  const openRequests = () => {
+    triggerRef.current?.focus();
+    setOpen("friends");
+  };
 
   return (
     <div ref={menuRef} className="app-profile-menu">
       <TooltipButton
         ref={triggerRef}
-        label={hasStorageFailure ? "User menu (storage issues)" : "User menu"}
-        onClick={() => setMenuOpen((open) => !open)}
+        label={label}
+        onClick={() => setOpen(menuOpen ? null : "menu")}
         className={`app-header-link app-profile-menu__trigger${menuOpen ? " is-open" : ""}`}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
       >
         <span className="app-profile-menu__icon" aria-hidden="true">
           <User />
-          {hasStorageFailure ? <span className="app-profile-menu__alert" /> : null}
+          {hasStorageFailure && <span className="app-profile-menu__alert" />}
+          {!hasStorageFailure && hasRequests && (
+            <span className="app-profile-menu__alert app-profile-menu__alert--friends" />
+          )}
         </span>
       </TooltipButton>
 
@@ -200,11 +240,17 @@ function UserProfileMenu() {
           wrappedFrom={`${location.pathname}${location.search}${location.hash}`}
           wrappedSeason={Boolean(wrappedSeason)}
           profileLink={profileLink}
+          onFriendRequests={hasRequests ? openRequests : undefined}
           hasStorageFailure={hasStorageFailure}
           showLogout={authRequired && canLogOut}
           onClose={closeMenu}
           onLogout={logout}
         />
+      )}
+      {open === "friends" && (
+        <Suspense fallback={null}>
+          <FriendsDialog open onClose={closeMenu} />
+        </Suspense>
       )}
     </div>
   );

@@ -1,5 +1,7 @@
+import { clipUrl } from "./previewPlayback.ts";
 import { REPEAT_MODES, type ConnectRepeatMode } from "../../../lib/playerConnect.ts";
-import type { BrowseProvider } from "../../../lib/browsePlaylists.ts";
+import { playlistSourceIdentity, type BrowseProvider } from "../../../lib/browsePlaylists.ts";
+import { browsePlaylistPath, playlistPath } from "../navigation/playlistPaths.ts";
 import type { InferRequestType } from "hono/client";
 import {
   buildAuthenticatedApiUrl,
@@ -44,7 +46,8 @@ export const AUTOPLAY_SOURCE: QueueSource = { type: "autoplay", id: "autoplay", 
 
 export function withOrigin(source: QueueSource | null, href: string): QueueSource | null {
   if (source?.type === "radio" || source?.type === AUTOPLAY_SOURCE.type) return source;
-  return source ? { ...source, href } : { type: "page", id: href, href };
+  if (!source) return { type: "page", id: href, href };
+  return source.href ? source : { ...source, href };
 }
 
 export function withTrackParam(href: string, trackId: string | number) {
@@ -256,11 +259,13 @@ export function playlistPlaybackSource(
   playlist: { id: string; name: string; provider?: BrowseProvider; recordHistory?: boolean },
   catalog?: PlaylistOrigin | null,
 ) {
-  const { id, provider } = catalog ?? playlist;
+  const origin = catalog ?? playlist;
   return {
-    type: provider ? provider + "-playlist" : "playlist",
-    id,
+    ...playlistSourceIdentity(origin),
     label: playlist.name,
+    href: origin.provider
+      ? browsePlaylistPath(origin.provider, origin.id)
+      : playlistPath(playlist.id),
     recordHistory: playlist.recordHistory !== false,
   };
 }
@@ -342,7 +347,7 @@ export function normalizePlaylistQueueTrack(
     libraryAlbumId: track.libraryAlbumId,
     libraryArtistId: track.libraryArtistId,
     favoriteId: track.favoriteId,
-    recordHistory: recordHistory && !isPreview,
+    recordHistory,
     isPreview,
   });
 }
@@ -357,8 +362,14 @@ export function normalizePreviewTrack(
       id: track.id ?? track.mbid,
       title: track.title,
       artist: artistName,
-      src: resolveAuthenticatedApiAssetUrl(track.preview_url),
+      src: clipUrl(
+        track.preview_url,
+        artistName,
+        track.title,
+        track.durationMs ?? track.duration_ms ?? overrides.durationMs,
+      ),
       isPreview: true,
+      recordHistory: true,
       artwork: resolveAuthenticatedApiAssetUrl(track.artwork ?? track.artworkUrl),
       quality: track.quality,
       artistMbid: track.artistMbid ?? track.artistId,
@@ -422,7 +433,13 @@ export type ArtworkTarget = {
 };
 
 export type QueueAction =
-  | { type: "PREVIEW"; track: QueueTrack; position: number; playing: boolean }
+  | {
+      type: "PREVIEW";
+      track: QueueTrack;
+      source?: QueueSource | null;
+      position: number;
+      playing: boolean;
+    }
   | { type: "END_PREVIEW" }
   | { type: "PLAY_DOWNLOADED"; track: QueueTrack; fromEntryId: string | null }
   | {
@@ -657,9 +674,9 @@ function reducePlayQueue(
 ): QueueState {
   const { startTrackId, source } = action;
   if (!Array.isArray(action.tracks) || action.tracks.length === 0) return state;
-  const full = fullQueueTracks(action.tracks);
-  const tracks = full.length ? full : action.tracks;
-  const shuffle = action.shuffle === true || state.isShuffleEnabled;
+  const tracks = action.tracks;
+  const shuffle =
+    action.shuffle === true || (state.isShuffleEnabled && source?.type !== "song-bridge");
   const firstQueueIndex = firstTrackIndex(tracks, startTrackId, action.shuffle);
   const playbackOrder = buildPlaybackOrder(tracks.length, shuffle, firstQueueIndex);
   const [queue, nextEntryId] = withEntryIds(state, tracks);
@@ -830,10 +847,12 @@ function reduceRemoveMissing(
   const playback = order.filter(keep);
   if (playback.length === 0) return reduceClearQueue(state);
   const wraps = at >= playback.length;
-  const missingStreak = current?.isPreview ? state.missingStreak + 1 : 0;
+  const nextIndex = wraps ? 0 : at;
+  const next = playback[nextIndex];
+  const missingStreak = current?.isPreview && next?.isPreview ? state.missingStreak + 1 : 0;
   return playAt(
     arrange(state, state.queue.filter(keep), playback),
-    wraps ? 0 : at,
+    nextIndex,
     action.autoplay && (!wraps || state.repeatMode === "all") && missingStreak < 2,
     missingStreak,
   );
@@ -921,7 +940,7 @@ function resolvedEntry(entry: QueueEntry, track: QueueTrack): QueueEntry {
   return {
     ...track,
     entryId: entry.entryId,
-    queueSource: entry.queueSource,
+    ...(entry.queueSource !== undefined && { queueSource: entry.queueSource }),
     recordHistory: entry.recordHistory,
     isPreview: entry.isPreview,
     artwork: track.artwork ?? entry.artwork,
@@ -1000,7 +1019,11 @@ const QUEUE_ACTION_HANDLERS: QueueActionHandlers = {
   PREVIEW: (state, action) => ({
     ...state,
     preview: {
-      track: { ...action.track, entryId: `preview-${state.nextEntryId}`, queueSource: null },
+      track: {
+        ...action.track,
+        entryId: `preview-${state.nextEntryId}`,
+        queueSource: action.source ?? null,
+      },
       position: state.preview?.position ?? action.position,
       playing: state.preview?.playing ?? action.playing,
     },

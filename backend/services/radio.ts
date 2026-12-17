@@ -7,6 +7,7 @@ import { getBlockedTagKeys, hasBlockedTag } from "./discovery/blockedTags.ts";
 import { discoverLinks } from "./discovery/discoverLinks.ts";
 import { pluginRadioTrackIds, radioPlugin } from "./plugins/pluginRadio.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
+import { soundMatches } from "./soundGroups/neighbors.ts";
 import { radioAudio, type RadioAudio } from "./radioAudio.ts";
 
 export type RadioArtistRef = { id?: string | null; mbid?: string | null; name?: string | null };
@@ -42,6 +43,7 @@ type RadioOptions = {
   artistCap?: number;
   albumCap?: number;
   seedFloor?: number;
+  rotationDay?: number;
 };
 
 type ArtistRow = Pick<LibraryArtistsRow, "id" | "name" | "mbid">;
@@ -489,6 +491,27 @@ function candidateTracks(artistIds: number[], wholeCatalogIds: number[], genres:
     );
 }
 
+function soundCandidates(ids: number[], userId: number | null, limit: number) {
+  if (!ids.length) return [];
+  const blocked = getBlockedArtistKeys(userId ?? "global");
+  const tags = getBlockedTagKeys(userId);
+  const artists = new Set<number>();
+  const picks: Candidate[] = [];
+  for (const row of soundMatches(ids, blocked, tags)) {
+    if (artists.has(row.artistId)) continue;
+    artists.add(row.artistId);
+    picks.push({
+      trackId: row.id,
+      trackKey: row.identity_key,
+      artistId: row.artistId,
+      artistKey: row.artistKey,
+      albumId: row.albumId,
+    });
+    if (picks.length >= limit) break;
+  }
+  return picks;
+}
+
 function fallbackTracks(limit: number, skipArtistIds: Set<number>) {
   const skip = [...skipArtistIds];
   return db
@@ -505,7 +528,7 @@ function listeningSignals(userId: number | null, now: number) {
   }
   const played = db
     .prepare<[number, number], { trackId: string }>(
-      "SELECT DISTINCT track_id AS trackId FROM play_events WHERE user_id = ? AND played_at >= ?",
+      "SELECT DISTINCT track_id AS trackId FROM taste_plays WHERE user_id = ? AND played_at >= ?",
     )
     .all(userId, now - RECENT_PLAY_MS)
     .map((row) => row.trackId);
@@ -978,11 +1001,19 @@ function buildRadioCandidatePool(params: {
   return pool.filter((candidate) => scores.has(candidate.artistId));
 }
 
+function dailyRotationWeight(trackId: number, userId: number | null | undefined, day: number) {
+  const phase = (((trackId + (userId ?? 0) + day) % 3) + 3) % 3;
+  if (phase === 0) return 1;
+  if (phase === 1) return RECENT_PENALTY;
+  return 0.45;
+}
+
 function buildRadioWeightFunction(
   candidates: Candidate[],
   scores: Map<number, number>,
   userId: number | null | undefined,
   now: number,
+  rotationDay?: number,
 ) {
   const tracksPerArtist = new Map<number, number>();
   for (const candidate of candidates) {
@@ -993,7 +1024,8 @@ function buildRadioWeightFunction(
     ((scores.get(candidate.artistId) ?? FALLBACK_SCORE) *
       (signals.songs.has(candidate.trackKey) ? 2 : 1) *
       (signals.artists.has(candidate.artistKey) ? 1.5 : 1) *
-      (signals.recent.has(candidate.trackId) ? RECENT_PENALTY : 1)) /
+      (signals.recent.has(candidate.trackId) ? RECENT_PENALTY : 1) *
+      (rotationDay != null ? dailyRotationWeight(candidate.trackId, userId, rotationDay) : 1)) /
     Math.sqrt(tracksPerArtist.get(candidate.artistId) ?? 1);
 }
 
@@ -1039,6 +1071,7 @@ function normalizeRadioOptions(options: RadioOptions) {
     artistCap: options.artistCap,
     albumCap: options.albumCap,
     seedFloor: options.seedFloor,
+    rotationDay: options.rotationDay,
   };
 }
 
@@ -1057,6 +1090,7 @@ export async function radioPicks(options: RadioOptions) {
     artistCap,
     albumCap,
     seedFloor,
+    rotationDay,
   } = normalizeRadioOptions(options);
   const size = radioSize(limit);
   const useGenres = fill !== "none";
@@ -1089,7 +1123,7 @@ export async function radioPicks(options: RadioOptions) {
 
   const selection = {
     candidates,
-    weightOf: buildRadioWeightFunction(candidates, scores, userId, now),
+    weightOf: buildRadioWeightFunction(candidates, scores, userId, now, rotationDay),
     limit: size,
     random,
     seedArtistIds,
@@ -1104,8 +1138,17 @@ export async function radioPicks(options: RadioOptions) {
   const audio = radioAudio(
     resolved,
     shortlist.map(({ candidate }) => candidate.trackId),
+    { userId, now },
+    fill === "fallback" ? random : undefined,
   );
   if (audio) {
+    const known = new Set([...excluded, ...candidates.map((c) => c.trackId)]);
+    const matches = audio.close.filter((id) => !known.has(id)).slice(0, 32);
+    const extra = soundCandidates(matches, userId, Math.ceil(size / 5));
+    for (const track of extra) scores.set(track.artistId, 0.45);
+    const additions = drawTracks({ ...selection, candidates: extra });
+    draw.push(...additions);
+    shortlist.push(...additions);
     for (const entry of shortlist) entry.key /= audio.weight(entry.candidate.trackId);
     draw.sort((left, right) => right.key - left.key);
   }

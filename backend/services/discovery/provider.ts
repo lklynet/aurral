@@ -60,6 +60,7 @@ import {
 import { buildTagProfile, collectSeedTags, type SourceHealth } from "./tasteProfile.ts";
 import { buildRecommendationsFromSeeds } from "./recommendations.ts";
 import { getLibraryArtistKeys } from "./artistKeys.ts";
+import { adjustScrobbleCounts } from "../tasteExclusions.ts";
 import { getTopPlayedArtists } from "../playEventService.ts";
 import { getTopSpotifyImportArtists } from "../spotify/spotifyImport.ts";
 import { getTopFavoriteArtists } from "./favoriteArtists.ts";
@@ -318,7 +319,10 @@ const collectUserSeeds = async (
       if (!account) return [];
       try {
         const artists = await fetchListenHistoryArtists(provider, account);
-        return artists.map((artist) => ({ ...artist, source: provider }));
+        return adjustScrobbleCounts(user.id, provider, account, artists).map((artist) => ({
+          ...artist,
+          source: provider,
+        }));
       } catch (error) {
         const message = `Failed to fetch ${provider} artists: ${safeLogDiagnostic(error)}`;
         if (

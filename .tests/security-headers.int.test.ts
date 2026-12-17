@@ -28,7 +28,7 @@ afterAll(async () => {
   await cleanupIsolatedState(isolatedState);
 });
 
-test("CSP permits direct HTTPS artwork, generated images, and preview audio", async () => {
+test("CSP permits artwork, preview audio and WebAssembly without JavaScript evaluation", async () => {
   const response = await fetch(`http://127.0.0.1:${server.port}/api/health/live`);
   const policy = response.headers.get("content-security-policy") || "";
   const sources = (name: string) =>
@@ -36,6 +36,7 @@ test("CSP permits direct HTTPS artwork, generated images, and preview audio", as
       .trim()
       .split(/\s+/);
 
+  assert.deepEqual(sources("script-src"), ["script-src", "'self'", "'wasm-unsafe-eval'"]);
   assert.ok(sources("img-src").includes("https:"));
   assert.ok(sources("img-src").includes("blob:"));
   assert.ok(sources("media-src").includes("https:"));

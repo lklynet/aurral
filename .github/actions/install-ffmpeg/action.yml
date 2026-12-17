@@ -11,7 +11,7 @@ runs:
           echo "The Dockerfile has no 'FROM mwader/static-ffmpeg:... AS ffmpeg' stage."
           exit 1
         fi
-        container="$(docker create "$image")"
+        container="$(docker create "mirror.gcr.io/$image" || docker create "$image")"
         sudo docker cp "$container:/ffmpeg" /usr/local/bin/ffmpeg
         docker rm "$container" > /dev/null
-        ffmpeg -version | head -n 1
+        ffmpeg -version | sed -n '1p'

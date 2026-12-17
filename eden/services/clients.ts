@@ -5,6 +5,7 @@ import { local, type Service } from "./service.ts";
 // so they need no setup: sign in with this Eden's Aurral address.
 const client = (container: "feishin" | "airsonic", flavor: string): Service => ({
   containers: [container],
+  manual: true,
   about: (ports) =>
     `${local(ports[container])}  ${flavor}: enter ${local(ports.aurralApi)} and ${LOGIN.username} / ${LOGIN.password}`,
   setup: async () => {},

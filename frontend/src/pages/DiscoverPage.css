@@ -57,3 +57,7 @@
     gap: 1.5rem;
   }
 }
+
+.discover-bridge-header .artist-discover-rail__title-group {
+  flex-basis: auto;
+}

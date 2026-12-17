@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import * as v from "valibot";
+import { trackTasteKey } from "../../lib/tasteProfile.ts";
 import { test, beforeEach, afterAll, vi } from "vite-plus/test";
 
 import {
@@ -17,6 +18,7 @@ const [isolatedState, playEvents, scrobbleStore] = await setupIsolatedBackend(
 );
 const { db } = await import("../../backend/config/db-sqlite.ts");
 const media = await import("../../backend/services/libraryMediaStore.ts");
+const taste = await import("../../backend/services/tasteExclusions.ts");
 const { logger } = await import("../../backend/services/logger.ts");
 
 beforeEach(() => {
@@ -80,6 +82,76 @@ test("records local plays and aggregates artists without provider access", () =>
     playEvents.getTopPlayedArtists(1, { limit: 1, halfLifeMs: month })[0]?.artistName,
     "Artist B",
   );
+});
+
+test("taste exclusions affect only future recommendations for the listener who set them", async () => {
+  const { readLocalWrappedHistory } = await import("../../backend/services/wrapped/history.ts");
+  const { wrappedPeriod } = await import("../../backend/services/wrapped/metrics.ts");
+  const userId = db
+    .prepare<[], { id: number }>("SELECT id FROM users WHERE username = 'listener'")
+    .get()!.id;
+  const other = Number(
+    db.prepare("INSERT INTO users (username, password_hash) VALUES ('other', 'test')").run()
+      .lastInsertRowid,
+  );
+  const song = { trackId: "123", artist: "Artist", title: "Song", playedAt: 1700000000000 };
+  const playlistKey = "playlist:shared";
+  const key = trackTasteKey("ARTIST", "song")!;
+  const play = (from?: string) =>
+    playEvents.recordPlayEvent(userId, { ...song, playlistKey: from });
+  play(playlistKey);
+  taste.setTasteExclusion(userId, playlistKey, true);
+  play(playlistKey);
+  play();
+  assert.equal(playEvents.getTopPlayedArtists(userId)[0]?.playcount, 2);
+  taste.setTasteExclusion(userId, key, true);
+  taste.setTasteExclusion(userId, playlistKey, false);
+  play(playlistKey);
+  playEvents.recordPlayEvent(userId, { ...song, trackId: "song:123", source: "subsonic" });
+  playEvents.recordPlayEvent(other, { ...song, playlistKey });
+  assert.equal(playEvents.getTopPlayedArtists(other)[0]?.playcount, 1);
+  assert.deepEqual(taste.tasteExclusions(userId), [key]);
+  taste.setTasteExclusion(userId, key, false);
+  play();
+  assert.equal(playEvents.getTopPlayedArtists(userId)[0]?.playcount, 3);
+  assert.equal(playEvents.getPlayHistory(userId).length, 6);
+  assert.equal(readLocalWrappedHistory(userId, wrappedPeriod(2023, "UTC")).length, 6);
+});
+
+test("a delivered scrobble cannot feed an excluded play back into Discover", async (t: import("vite-plus/test").TestContext) => {
+  const userId = db
+    .prepare<[], { id: number }>("SELECT id FROM users WHERE username = 'listener'")
+    .get()!.id;
+  const connection = requireFixture(
+    scrobbleStore.scrobbleConnectionStore.saveConnection(userId, "listenbrainz", {
+      token: "session-token",
+      displayName: "listener",
+    }),
+  );
+  taste.setTasteExclusion(userId, "flow:night", true);
+  const event = requireFixture(
+    playEvents.recordPlayEvent(userId, {
+      playlistKey: "flow:night",
+      trackId: "song:one",
+      title: "One",
+      artist: "Artist A",
+    }),
+  );
+  const totals = (account: string, playcount: number) =>
+    taste.adjustScrobbleCounts(userId, "listenbrainz", account, [
+      { artistName: "Artist A", mbid: null, playcount },
+    ]);
+  assert.equal(totals("listener", 1).length, 1);
+  stubFetch(t, () => new Response("{}", { status: 200 }));
+  await playEvents.deliverPlayEvent({
+    eventId: event.id,
+    userId,
+    provider: "listenbrainz",
+    connectionRevision: requireFixture(connection.connectionRevision),
+  });
+  assert.deepEqual(totals("listener", 1), []);
+  assert.equal(totals("listener", 4)[0]?.playcount, 3);
+  assert.equal(totals("other", 4)[0]?.playcount, 4);
 });
 
 test("pins each scrobble delivery to the connection active when the play was recorded", async () => {

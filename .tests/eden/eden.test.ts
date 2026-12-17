@@ -1,5 +1,7 @@
+import { relatedTracks } from "../../eden/metadata/search.ts";
 import { tourFor } from "../../eden/metadata/shows.ts";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { X509Certificate } from "node:crypto";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,7 +23,7 @@ import {
 } from "../../backend/services/apiClients/youtube.ts";
 import { implausibleBitrateKbps } from "../../backend/services/trackMatching/candidateNormalizer.ts";
 import { loadCatalogue } from "../../eden/catalogue/catalogue.ts";
-import { writeSilentFlac } from "../../eden/library/flac.ts";
+import { writeFlac } from "../../eden/library/flac.ts";
 import {
   LOSSY_LABEL,
   planLibrary,
@@ -42,6 +44,7 @@ import {
   playlistIndexSchema,
   publishedTracksSchema,
   playlistPoolSchema,
+  relatedTrackSchema,
 } from "../../backend/services/providers/metadataMappers.ts";
 
 const folder = mkdtempSync(path.join(tmpdir(), "aurral-eden-"));
@@ -58,7 +61,7 @@ const ask = (address: string) => {
 test("a generated track is a FLAC of the exact length that passes the download check", async () => {
   const file = path.join(folder, "track.flac");
   const durationMs = 251_426;
-  writeSilentFlac(file, {
+  writeFlac(file, {
     durationMs,
     tags: {
       TITLE: "Everything in Its Right Place",
@@ -75,6 +78,23 @@ test("a generated track is a FLAC of the exact length that passes the download c
     implausibleBitrateKbps({ path: file, sizeBytes: statSync(file).size, durationMs }),
     null,
   );
+});
+
+test("an audible fixture decodes to the tagged length with non-silent samples", () => {
+  const file = path.join(folder, "tone.flac");
+  writeFlac(file, { durationMs: 1250, frequency: 330, tags: {} });
+  const pcm = execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-xerror",
+    "-i",
+    file,
+    "-f",
+    "s16le",
+    "pipe:1",
+  ]);
+  assert.equal(pcm.length, 44_100 * 1.25 * 2 * 2);
+  assert.ok(pcm.some((sample) => sample !== 0));
 });
 
 test("the world offers only albums the Library lacks, the same ones on every run", () => {
@@ -225,4 +245,13 @@ test("Eden serves a paginated Deezer playlist larger than 5,000 tracks", () => {
   const last = v.parse(deezerPageSchema, ask(`${start}&index=5000`));
   assert.equal(last.data.length, 1);
   assert.equal(last.next, undefined);
+});
+
+test("related recordings include album neighbors and other artists in the metadata format", () => {
+  const seed = music.hits[0]!;
+  const tracks = v.parse(v.array(relatedTrackSchema), relatedTracks(music, seed.id));
+  assert.ok(tracks.some((track) => track.albumId === seed.album.id));
+  assert.ok(tracks.some((track) => track.artistId !== seed.artist.id));
+  assert.ok(tracks.every((track) => track.recordingId !== seed.id));
+  assert.deepEqual(relatedTracks(music, "missing"), []);
 });

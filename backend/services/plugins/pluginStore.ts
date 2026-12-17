@@ -15,6 +15,7 @@ import {
   type PluginManifest,
 } from "./pluginManifest.ts";
 
+export const EXCLUSIVE_ALBUMS = "aurral.exclusiveAlbums";
 const SAFE_MODE_KEY = "pluginSafeMode";
 const UPDATES_CHECKED_KEY = "pluginUpdatesCheckedAt";
 const API_KEY_PREFIX = "aurral_plugin_";
@@ -150,6 +151,7 @@ const hasApiAccess = (plugin: InstalledPlugin) =>
   plugin.manifest.apiAccess && isCapabilityOn(plugin, "api");
 
 export function pluginInput(plugin: InstalledPlugin) {
+  const { [EXCLUSIVE_ALBUMS]: _exclusiveAlbums, ...settings } = plugin.settings;
   return {
     settings: {
       ...Object.fromEntries(
@@ -157,7 +159,7 @@ export function pluginInput(plugin: InstalledPlugin) {
           setting.type === "boolean" ? [[setting.key, false]] : [],
         ),
       ),
-      ...plugin.settings,
+      ...settings,
     },
     libraryFolder: resolveDownloadRoot(),
     dataFolder: pluginDataFolder(plugin.id),
@@ -320,6 +322,9 @@ export function activePluginSources() {
       albums: plugin.manifest.downloadSource?.albums === true,
       upgrades: plugin.manifest.downloadSource?.upgrades === true,
       keeps: plugin.manifest.downloadSource?.keeps === true,
+      exclusiveAlbums:
+        plugin.manifest.downloadSource?.keeps === true &&
+        plugin.settings[EXCLUSIVE_ALBUMS] === true,
     }));
 }
 

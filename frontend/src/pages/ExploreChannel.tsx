@@ -32,7 +32,12 @@ export function PlaylistGrid({ playlists }: { playlists: BrowseShelfPlaylist[] }
   const playbackFor = useCatalogPlayback();
   const [term, setTerm] = useState("");
   const [limit, setLimit] = useState(48);
-  const visible = playlists.filter((p) => p.name.toLowerCase().includes(term.trim().toLowerCase()));
+  const query = term.trim().toLowerCase();
+  const visible = playlists.filter(
+    (p) =>
+      p.name.toLowerCase().includes(query) ||
+      Boolean(p.description && p.description.toLowerCase().includes(query)),
+  );
   return (
     <>
       {playlists.length > 30 && (
@@ -227,6 +232,12 @@ function channelParent(id: string, data: ExploreData, expanded: boolean, pathnam
       : explorePath(id);
     return { parent: data.name, to };
   }
+  if (id === "moods" || id === "scenes" || id === "labels") {
+    return { parent: "Explore", to: explorePath() };
+  }
+  if (id.startsWith("mood-") || id.startsWith("moment-")) {
+    return { parent: "Moods & Moments", to: explorePath("moods") };
+  }
   return data.decade
     ? { parent: "Decades", to: explorePath("decades") }
     : { parent: "Genres", to: explorePath("genres") };
@@ -260,6 +271,35 @@ function ChannelContent({
   );
 }
 
+const HUB_CHANNELS = new Set(["moods", "scenes", "labels"]);
+
+function ChannelLead({
+  id,
+  lead,
+  picks,
+}: {
+  id: string;
+  lead: ExploreData["sections"][number] | undefined;
+  picks: BrowseShelfPlaylist[];
+}) {
+  if (!lead) return null;
+  if (id === "labels") return <PlaylistGrid key={id} playlists={picks} />;
+  return (
+    <DiscoverPlaylistSection
+      title={lead.name}
+      playlists={picks}
+      viewAllTo={explorePath(id, "picks")}
+    />
+  );
+}
+
+function selectedDecadePlaylists(data: ExploreData, year: string | null) {
+  if (!year || !data.genre) return undefined;
+  return data.sections
+    .find((s) => s.id === "decades")
+    ?.playlists.filter((p) => p.id.startsWith(year + "s-"));
+}
+
 function ChannelSections({
   data,
   id,
@@ -272,36 +312,28 @@ function ChannelSections({
   year: string | null;
 }) {
   const lead = data.sections.find((s) => s.id === "picks");
-  const exact =
-    year && data.genre
-      ? data.sections
-          .find((s) => s.id === "decades")
-          ?.playlists.filter((p) => p.id.startsWith(year + "s-"))
-      : undefined;
+  const isHub = HUB_CHANNELS.has(id);
+  const exact = selectedDecadePlaylists(data, year);
+  const remaining = data.sections.filter((s) => s !== lead && !(data.decade && s.id === "years"));
   return (
     <>
+      {id === "moods" && data.moods.length > 0 && <TopicTiles topics={data.moods} />}
       {!!exact?.length && <DiscoverPlaylistSection title="Selected decade" playlists={exact} />}
-      {lead && (
-        <DiscoverPlaylistSection
-          title={lead.name}
-          playlists={picks}
-          viewAllTo={explorePath(id, "picks")}
+      <ChannelLead id={id} lead={lead} picks={picks} />
+      {!isHub && <ChannelArtists data={data} />}
+      {data.decade && <EditorialRail data={data} id="years" category={id} />}
+      {!isHub && <ChannelAlbums data={data} />}
+      {remaining.map((s) => (
+        <EditorialRail key={s.id} id={s.id} data={data} category={id} />
+      ))}
+      {id !== "moods" && (
+        <Topics
+          title="Keep exploring"
+          topics={data.genres}
+          more={explorePath("genres")}
+          label="All genres"
         />
       )}
-      <ChannelArtists data={data} />
-      {data.decade && <EditorialRail data={data} id="years" category={id} />}
-      <ChannelAlbums data={data} />
-      {data.sections
-        .filter((s) => s !== lead && !(data.decade && s.id === "years"))
-        .map((s) => (
-          <EditorialRail key={s.id} id={s.id} data={data} category={id} />
-        ))}
-      <Topics
-        title="Keep exploring"
-        topics={data.genres}
-        more={explorePath("genres")}
-        label="All genres"
-      />
       <Topics
         title={data.decade ? "Other decades" : "Browse decades"}
         topics={data.decades.filter((d) => d.id !== id).slice(0, 6)}

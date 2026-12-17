@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { on, once } from "node:events";
+import { WebSocket } from "ws";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import * as v from "valibot";
 import { afterAll, test } from "vite-plus/test";
 import { AurralApi } from "../aurral.ts";
+import { LIDARR_API_KEY } from "../services/lidarr.ts";
 import type { ServiceName } from "../services/index.ts";
 import { local } from "../services/service.ts";
 import { LISTENER, LOGIN, paths } from "../state.ts";
@@ -72,7 +75,46 @@ const JOURNEYS: { source: Source; recordedAs: string }[] = [
   { source: "eden-fixture", recordedAs: "plugin:eden-fixture" },
 ];
 
-test("preparing a track searches YouTube once without starting a download", async () => {
+test("a listener can preview and seek without creating a download", async () => {
+  await leaveOn((source) => source === "ytdlp");
+  const listener = new AurralApi(ports);
+  await listener.login(LISTENER);
+  const release = worldRelease(13);
+  const [song] = release.files;
+  assert.ok(song);
+  const query = new URLSearchParams({
+    artistName: release.artist,
+    trackName: song.title,
+    albumName: release.album,
+    durationMs: String(song.durationMs),
+  });
+  assert.ok(listener.token);
+  const endpoint = `${api.base}/api/previews`;
+  assert.equal((await fetch(`${endpoint}?${query}`)).status, 401);
+  const url = `${endpoint}?${query}&token=${listener.token}`;
+  const jobs = () => aurralRows("SELECT id FROM download_jobs WHERE track_name = ?", song.title);
+  const before = jobs();
+  assert.equal((await fetch(url + "&prepare=buffer")).status, 204);
+  for (const start of [0, 1200000]) {
+    const response = await fetch(url, { headers: { range: `bytes=${start}-${start + 15}` } });
+    assert.equal(response.status, 206);
+    assert.equal((await response.arrayBuffer()).byteLength, 16);
+  }
+  assert.deepEqual(jobs(), before);
+  await leaveOn(() => false);
+  assert.equal((await fetch(url)).status, 404);
+  const owned = new URLSearchParams({
+    artistName: "The Beatles",
+    trackName: "Come Together",
+    albumName: "Abbey Road",
+    token: listener.token,
+  });
+  const localTrack = await fetch(`${endpoint}?${owned}`, { headers: { range: "bytes=0-15" } });
+  assert.equal(localTrack.status, 206);
+  assert.equal((await localTrack.arrayBuffer()).byteLength, 16);
+});
+
+test("preparation shares one YouTube search and playback gets the requested job’s stream", async (t) => {
   await leaveOn((source) => source === "ytdlp");
   const release = worldRelease(JOURNEYS.length + 2);
   const [track] = v.parse(
@@ -106,11 +148,43 @@ test("preparing a track searches YouTube once without starting a download", asyn
     async () => (await searches()).length > 0,
   );
   assert.deepEqual(aurralRows("SELECT id FROM download_jobs WHERE track_mbid = ?", track.mbid), []);
-  await api.post("/library/downloads/track", request);
+  const socket = new WebSocket(
+    `${api.base.replace("http:", "ws:")}/ws?token=${encodeURIComponent(api.token ?? "")}`,
+  );
+  const messages = on(socket, "message", { signal: AbortSignal.timeout(30_000) });
+  t.onTestFinished(async () => {
+    socket.terminate();
+    await messages.return?.();
+  });
+  const next = async (type: string) => {
+    for (;;) {
+      const { value, done } = await messages.next();
+      assert.ok(!done);
+      const message: unknown = JSON.parse(String(value[0]));
+      if (v.is(v.object({ type: v.literal(type) }), message)) return message;
+    }
+  };
+  await once(socket, "open");
+  socket.send(JSON.stringify({ type: "subscribe", channels: ["library"] }));
+  await next("subscribed");
+  const { jobId } = v.parse(
+    v.object({ jobId: v.string() }),
+    await api.post("/library/downloads/track", request),
+  );
   const job = await finishedPlaylistJob(track);
   assert.equal(job.status, "done");
   assert.equal(job.download_source, "ytdlp");
   assert.equal((await searches()).length, 1);
+  const ready = v.object({ jobId: v.string(), streamPath: v.string(), trackMbid: v.string() });
+  let playback;
+  while (!playback) {
+    const { readyTracks } = v.parse(
+      v.object({ readyTracks: v.optional(v.array(ready)) }),
+      await next("library_scan_completed"),
+    );
+    playback = readyTracks?.find((entry) => entry.jobId === jobId);
+  }
+  assert.equal(playback.trackMbid, track.mbid);
   const streamPath = await until("the saved track to be playable", async () => {
     const { owned } = v.parse(
       v.object({ owned: v.nullable(v.object({ streamPath: v.string() })) }),
@@ -118,11 +192,42 @@ test("preparing a track searches YouTube once without starting a download", asyn
     );
     return owned?.streamPath;
   });
-  const stream = await fetch(`${api.base}/api${streamPath}`, {
+  assert.equal(playback.streamPath, streamPath);
+  const stream = await fetch(`${api.base}/api${playback.streamPath}`, {
     headers: { authorization: `Bearer ${api.token}`, range: "bytes=0-3" },
   });
   assert.equal(stream.status, 206);
   assert.equal(await stream.text(), "fLaC");
+});
+
+test("a listener can choose a download while a track is waiting for review", async () => {
+  await leaveOn((source) => source === "ytdlp");
+  const release = worldRelease(13);
+  const track = release.files[9];
+  assert.ok(track);
+  const { jobId } = v.parse(
+    v.object({ jobId: v.string() }),
+    await api.post("/library/downloads/track", {
+      artistName: release.artist,
+      trackName: track.title.replace(/ [^ ]+$/, ""),
+      durationMs: track.durationMs + 4600,
+    }),
+  );
+  const status = () =>
+    aurralRows("SELECT status FROM download_jobs WHERE id = ?", jobId)[0]?.status;
+  await until("a partial title match to reach review", async () => status() === "blocked");
+  const route = `/playlists/jobs/${jobId}/manual-search`;
+  const { sessionId, results } = v.parse(
+    v.object({
+      sessionId: v.string(),
+      results: v.array(v.object({ id: v.string(), title: v.string() })),
+    }),
+    await api.post(route, { mode: "review", sourceId: "ytdlp" }),
+  );
+  const pick = results.find((result) => result.title === track.title);
+  assert.ok(pick);
+  await api.post(route + "/select", { sessionId, resultId: pick.id });
+  await until("the selected file to be imported", async () => status() === "done");
 });
 
 test("a failed standalone request can stop daily searches from Activity", async () => {
@@ -156,6 +261,7 @@ async function downloadsThrough(
   release: ReturnType<typeof worldRelease>,
 ) {
   await leaveOn((candidate) => candidate === source);
+  assert.deepEqual(aurralRows("SELECT id FROM download_jobs WHERE album_mbid = ?", release.id), []);
   await api.post("/library/albums/request", {
     albumMbid: release.id,
     albumName: release.album,
@@ -166,11 +272,10 @@ async function downloadsThrough(
     `${release.name} to finish downloading`,
     async () => {
       const found = aurralRows(
-        "SELECT status, download_source, error FROM download_jobs WHERE album_name = ? AND artist_name = ?",
-        release.album,
-        release.artist,
+        "SELECT status, download_source, error FROM download_jobs WHERE album_mbid = ?",
+        release.id,
       );
-      const settled = found.every((job) => job.status === "done" || job.status === "failed");
+      const settled = found.every((job) => FINISHED.includes(String(job.status)));
       return found.length >= release.files.length && settled && found;
     },
     280_000,
@@ -192,6 +297,51 @@ JOURNEYS.forEach(({ source, recordedAs }, index) => {
 
 test.skipIf(!available("lidarr"))("an album titled only in a symbol downloads through lidarr", () =>
   downloadsThrough("lidarr", "plugin:lidarr", worldAlbum("✝")),
+);
+
+test.skipIf(!has("lidarr", "slskd"))(
+  "a Lidarr miss leaves an exclusive album monitored without falling back to Soulseek",
+  async () => {
+    await leaveOn((source) => source === "lidarr" || source === "slskd");
+    const exclusive = (enabled: boolean) =>
+      api.put("/plugins/lidarr", { settings: { "aurral.exclusiveAlbums": enabled } });
+    const albumMbid = "6827887f-d53d-3c73-b63f-155379cc005c";
+    await exclusive(true);
+    try {
+      await api.post("/library/albums/request", {
+        albumMbid,
+        albumName: "Mwandishi",
+        artistName: "Herbie Hancock",
+        artistMbid: "27613b78-1b9d-4ec3-9db5-fa0743465fdd",
+      });
+      const jobs = await until(
+        "Lidarr to finish searching",
+        async () => {
+          const rows = aurralRows(
+            "SELECT status, error FROM download_jobs WHERE album_mbid = ?",
+            albumMbid,
+          );
+          return (
+            rows.length === 3 && rows.every((row) => FINISHED.includes(String(row.status))) && rows
+          );
+        },
+        280_000,
+      );
+      for (const job of jobs) {
+        assert.equal(job.status, "failed");
+        assert.match(String(job.error), /Lidarr found nothing/);
+      }
+      const albums = await getJson(
+        `${local(ports.lidarr)}/api/v1/album?foreignAlbumId=${albumMbid}`,
+        { headers: { "x-api-key": LIDARR_API_KEY } },
+      );
+      assert.deepEqual(v.parse(v.array(v.object({ monitored: v.boolean() })), albums), [
+        { monitored: true },
+      ]);
+    } finally {
+      await exclusive(false);
+    }
+  },
 );
 
 async function requestPlaylistTrack(
@@ -344,7 +494,9 @@ test.skipIf(!available("qbittorrent"))(
 test.skipIf(!has("webhooks", "gotify"))(
   "the webhook and Gotify hear a request made and filled",
   async () => {
-    const { album, artist } = worldRelease(0);
+    const release = worldAlbum("Rumours");
+    const { album, artist } = release;
+    await downloadsThrough("ytdlp", "ytdlp", release);
     const notices = [
       `Album requested: ${album} by ${artist}`,
       `Album available: ${album} by ${artist}`,
@@ -369,3 +521,9 @@ test.skipIf(!has("webhooks", "gotify"))(
     });
   },
 );
+
+test("a browser finds a song, downloads it, plays it and records history", async () => {
+  await leaveOn((source) => source === "ytdlp");
+  const { playFromSearch } = await import("./browser.ts");
+  await playFromSearch();
+});

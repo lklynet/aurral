@@ -132,6 +132,7 @@ export const queryKeys = {
   ],
   libraryLookup: (id: string): QueryKey => ["library", "lookup", id],
   libraryLookupBatch: (ids: string[]): QueryKey => ["library", "lookup-batch", [...ids].sort()],
+  readyDownload: (jobId: string | null) => ["library", "ready-download", jobId] as const,
   libraryViewPrefix: LIBRARY_VIEW_QUERY_KEY,
   libraryPagePrefix: LIBRARY_PAGE_QUERY_KEY,
   libraryPage: (options: unknown): QueryKey => [
@@ -156,6 +157,7 @@ export const queryKeys = {
     userId || null,
   ],
   playlistStatus: ["playlists", "status"],
+  playlistRecommendations: ["playlist-recommendations"],
   playlistsContaining: (track: object | null): QueryKey => ["playlists", "containing", track],
   flowTemplates: (userId: MaybeId): QueryKey => ["playlists", "flow-templates", userId || null],
   playlistJobs: (flowId?: MaybeId): QueryKey => ["playlists", "jobs", flowId || "all"],
@@ -294,6 +296,7 @@ export const queryKeys = {
   connectStatus: ["settings", "connect"],
   connectAccount: (userId: MaybeId): QueryKey => ["settings", "connect", "account", userId || null],
   publicPlaylists: (userId: MaybeId): QueryKey => ["hub-link", "public", userId || null],
+  tasteExclusions: (userId: MaybeId): QueryKey => ["taste-exclusions", userId || null],
   friends: (userId: MaybeId): QueryKey => ["hub-link", "friends", userId || null],
   hubProfiles: (userId: MaybeId): QueryKey => ["hub-link", "profiles", userId || null],
   hubProfile: (userId: MaybeId, handle: string): QueryKey => [
