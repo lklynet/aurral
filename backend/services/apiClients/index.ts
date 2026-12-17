@@ -2,6 +2,8 @@ export { musicbrainzGetArtistNameByMbid, musicbrainzSearchArtistsByTag } from ".
 
 export {
   listenbrainzGetUserFeedback,
+  buildListenbrainzJspfPayload,
+  listenbrainzCreatePlaylist,
   listenbrainzRequest,
   listenbrainzSubmit,
   listenbrainzSubmitFeedback,

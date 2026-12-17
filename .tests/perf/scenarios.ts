@@ -189,6 +189,15 @@ export const scenarios: Scenario[] = [
     expectedStatus: 400,
     requests: () => ["/api/scrobbling/listenbrainz/sync-feedback"],
   },
+  {
+    name: "listenbrainz publish without a connection",
+    method: "POST",
+    json: {},
+    expectedStatus: 401,
+    requests: ({ editPlaylist }) => [
+      `/api/playlists/static-playlists/${editPlaylist.id.slice("shared:".length)}/publish-listenbrainz`,
+    ],
+  },
   { name: "playlists", requests: () => ["/api/playlists/status"] },
   {
     name: "playlist tracks",

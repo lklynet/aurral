@@ -518,4 +518,100 @@ export const listenbrainzGetUserFeedback = async (
   };
 };
 
+const JSPF_PLAYLIST_EXTENSION = "https://musicbrainz.org/doc/jspf#playlist";
+
+export type ListenbrainzJspfTrackInput = {
+  recordingMbid: string;
+  title?: string | null;
+  artist?: string | null;
+  album?: string | null;
+  durationMs?: number | null;
+};
+
+const createdPlaylistSchema = v.looseObject({
+  playlist_mbid: v.optional(v.string()),
+});
+
+export function buildListenbrainzJspfPayload({
+  title,
+  description = null,
+  isPublic = false,
+  tracks,
+}: {
+  title: string;
+  description?: string | null;
+  isPublic?: boolean;
+  tracks: readonly ListenbrainzJspfTrackInput[];
+}) {
+  const jspfTracks = tracks.flatMap((track) => {
+    const recordingId = mbid(track.recordingMbid.trim());
+    if (!recordingId) return [];
+    const duration =
+      typeof track.durationMs === "number" &&
+      Number.isFinite(track.durationMs) &&
+      track.durationMs > 0
+        ? Math.round(track.durationMs)
+        : undefined;
+    return [
+      {
+        identifier: [`https://musicbrainz.org/recording/${recordingId.toLowerCase()}`],
+        ...(track.title && { title: track.title }),
+        ...(track.artist && { creator: track.artist }),
+        ...(track.album && { album: track.album }),
+        ...(duration !== undefined && { duration }),
+      },
+    ];
+  });
+  return {
+    playlist: {
+      title: String(title || "").trim() || "Aurral Playlist",
+      ...(description && { annotation: description }),
+      extension: {
+        [JSPF_PLAYLIST_EXTENSION]: {
+          public: isPublic,
+        },
+      },
+      track: jspfTracks,
+    },
+  };
+}
+
+export async function listenbrainzCreatePlaylist({
+  token,
+  baseUrl = LISTENBRAINZ_API,
+  title,
+  description = null,
+  isPublic = false,
+  tracks,
+}: {
+  token: string;
+  baseUrl?: string | null;
+  title: string;
+  description?: string | null;
+  isPublic?: boolean;
+  tracks: readonly ListenbrainzJspfTrackInput[];
+}) {
+  const root = normalizeListenbrainzBaseUrl(baseUrl);
+  const payload = buildListenbrainzJspfPayload({ title, description, isPublic, tracks });
+  const raw = await listenbrainzWrite(`${root}/1`, "/playlist/create", {
+    token,
+    data: payload,
+  });
+  const parsed = readOne(createdPlaylistSchema, raw, {
+    service: "ListenBrainz",
+    endpoint: "/1/playlist/create",
+  });
+  const playlistMbid = mbid(parsed.playlist_mbid?.trim());
+  if (!playlistMbid) {
+    throw new Error("ListenBrainz did not return a valid playlist MBID");
+  }
+  const normalizedId = playlistMbid.toLowerCase();
+  const webRoot =
+    root === normalizeListenbrainzBaseUrl(LISTENBRAINZ_API) ? "https://listenbrainz.org" : root;
+  return {
+    playlistMbid: normalizedId,
+    url: `${webRoot}/playlist/${normalizedId}`,
+  };
+}
+
 export { listenbrainzCache };

@@ -341,6 +341,14 @@
     "bytes": 49,
     "scans": []
   },
+  "listenbrainz publish without a connection": {
+    "queries": {
+      "cold": 2,
+      "warm": 2
+    },
+    "bytes": 96,
+    "scans": []
+  },
   "playlists": {
     "queries": {
       "cold": 13,

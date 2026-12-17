@@ -146,6 +146,11 @@ to the user's connected ListenBrainz account. `POST /api/scrobbling/listenbrainz
 imports up to 500 loved recordings as Library stars and returns `fetched`,
 `matched` and `added` counts. Existing stars stay in place.
 
+With `listenbrainzPlaylistPublish`, `POST /api/playlists/static-playlists/:playlistId/publish-listenbrainz`
+creates a private playlist on the caller's connected ListenBrainz account.
+Send `{"public": true}` to make it public. The response includes `playlistMbid`,
+`url`, `exportedCount` and `skippedCount`. Tracks without recording IDs are skipped.
+
 The registry is `lib/apiContract.ts`. A capability change updates that
 registry and this reference. The response checks in `.tests/api/` pin the fields
 below through HTTP requests.
