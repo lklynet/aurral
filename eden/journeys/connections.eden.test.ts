@@ -10,7 +10,7 @@ import { CATALOGUE_ARTISTS } from "../catalogue/artists.ts";
 import { subsonic } from "../seed.ts";
 import { local } from "../services/service.ts";
 import { LISTENER, LOGIN, paths } from "../state.ts";
-import { api, getJson, has, ports, until } from "./eden.ts";
+import { api, aurralRows, getJson, has, ports, until } from "./eden.ts";
 
 const songs = v.object({
   "subsonic-response": v.looseObject({
@@ -281,5 +281,38 @@ test("Shows finds the same tour date as the artist page after choosing a locatio
     assert.ok(nearby.shows.some((show) => show.url === nearest.url));
   } finally {
     await listener.put("/discover/nearby-shows/location", { mode: "none" });
+  }
+});
+
+test("a listener's Subsonic star reaches ListenBrainz as recording feedback", async () => {
+  const [song] = v.parse(
+    songs,
+    await subsonic(ports, LISTENER, "search3", [
+      ["query", "Idioteque"],
+      ["songCount", "1"],
+    ]),
+  )["subsonic-response"].searchResult3.song;
+  assert.ok(song);
+  const track = aurralRows(
+    "SELECT mbid FROM library_tracks WHERE title=? AND artist_name='Radiohead'",
+    song.title,
+  )[0];
+  assert.ok(track?.mbid);
+  await subsonic(ports, LISTENER, "star", [["id", song.id]]);
+  try {
+    await until("the star to reach ListenBrainz", async () => {
+      const sent = v.parse(outsideRequests, await getJson(`${local(ports.outside)}/requests`));
+      return sent.some(
+        (req) =>
+          req.host === "api.listenbrainz.org" &&
+          req.path === "/1/feedback/recording-feedback" &&
+          v.is(
+            v.object({ recording_mbid: v.literal(String(track.mbid)), score: v.literal(1) }),
+            JSON.parse(req.body),
+          ),
+      );
+    });
+  } finally {
+    await subsonic(ports, LISTENER, "unstar", [["id", song.id]]);
   }
 });
