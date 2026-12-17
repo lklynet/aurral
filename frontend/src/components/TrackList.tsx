@@ -635,6 +635,38 @@ function TrackArtist({ row }: { row: TrackListRow }) {
   );
 }
 
+function TrackRowDetailCells({
+  row,
+  showReason,
+  showAddedBy,
+  showYear,
+}: {
+  row: TrackListRow;
+  showReason: boolean;
+  showAddedBy: boolean;
+  showYear: boolean;
+}) {
+  return (
+    <>
+      {showReason ? (
+        <Cell>
+          <span className="native-library-track__reason">{row.reason}</span>
+        </Cell>
+      ) : null}
+      {showAddedBy ? (
+        <Cell>
+          <span className="native-library-track__added-by">{row.addedBy}</span>
+        </Cell>
+      ) : null}
+      {showYear ? (
+        <Cell>
+          <span className="native-library-track__year">{row.year}</span>
+        </Cell>
+      ) : null}
+    </>
+  );
+}
+
 function TrackRowCells({
   row,
   touchPlayback,
@@ -700,21 +732,12 @@ function TrackRowCells({
           </Cell>
         </>
       ) : null}
-      {showReason ? (
-        <Cell>
-          <span className="native-library-track__reason">{row.reason}</span>
-        </Cell>
-      ) : null}
-      {showAddedBy ? (
-        <Cell>
-          <span className="native-library-track__added-by">{row.addedBy}</span>
-        </Cell>
-      ) : null}
-      {showYear ? (
-        <Cell>
-          <span className="native-library-track__year">{row.year}</span>
-        </Cell>
-      ) : null}
+      <TrackRowDetailCells
+        row={row}
+        showReason={showReason}
+        showAddedBy={showAddedBy}
+        showYear={showYear}
+      />
       {showPopular ? (
         <Cell>
           <TrackRowPopular popular={row.popular} />
