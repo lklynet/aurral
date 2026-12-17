@@ -141,6 +141,11 @@ present release decades (`decades`) and `yearRange`, plus `listening` track coun
 multiple positive `artist` (`is`) rules or multiple `year` (`between`) rules combine with
 `OR` inside their own group while staying `AND`-ed with other rules.
 
+With `listenbrainzFeedback`, starring or unstarring a track sends feedback
+to the user's connected ListenBrainz account. `POST /api/scrobbling/listenbrainz/sync-feedback`
+imports up to 500 loved recordings as Library stars and returns `fetched`,
+`matched` and `added` counts. Existing stars stay in place.
+
 The registry is `lib/apiContract.ts`. A capability change updates that
 registry and this reference. The response checks in `.tests/api/` pin the fields
 below through HTTP requests.

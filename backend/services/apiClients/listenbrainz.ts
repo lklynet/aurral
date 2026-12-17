@@ -428,4 +428,94 @@ export async function listenbrainzLookupRecording(
   return parseListenBrainzLookup(payload);
 }
 
+export type ListenbrainzFeedbackScore = -1 | 0 | 1;
+
+export type ListenbrainzFeedbackEntry = {
+  recordingMbid: string;
+  score: ListenbrainzFeedbackScore;
+  created: number | null;
+};
+
+const feedbackListSchema = v.fallback(
+  v.looseObject({
+    total_count: lenientCount,
+    feedback: lenient(
+      v.array(
+        v.fallback(
+          v.looseObject({
+            recording_mbid: lenient(v.nullable(v.string())),
+            score: v.optional(v.number()),
+            created: v.optional(v.number()),
+          }),
+          {},
+        ),
+      ),
+    ),
+  }),
+  {},
+);
+
+export const listenbrainzSubmitFeedback = async ({
+  token,
+  baseUrl = LISTENBRAINZ_API,
+  recordingMbid,
+  score,
+}: {
+  token?: string | null;
+  baseUrl?: string | null;
+  recordingMbid: string;
+  score: ListenbrainzFeedbackScore;
+}) => {
+  const validMbid = mbid(recordingMbid.trim());
+  if (!validMbid) return null;
+  const root = normalizeListenbrainzBaseUrl(baseUrl);
+  return listenbrainzWrite(`${root}/1`, "/feedback/recording-feedback", {
+    token,
+    data: { recording_mbid: validMbid, score },
+  });
+};
+
+function parseFeedbackEntry(entry: {
+  recording_mbid?: string | null;
+  score?: number;
+  created?: number;
+}): ListenbrainzFeedbackEntry | null {
+  const recordingMbid = mbid(entry.recording_mbid?.trim());
+  const score = entry.score;
+  if (!recordingMbid || (score !== 1 && score !== 0 && score !== -1)) return null;
+  return {
+    recordingMbid: recordingMbid.toLowerCase(),
+    score,
+    created: typeof entry.created === "number" && entry.created > 0 ? entry.created : null,
+  };
+}
+
+export const listenbrainzGetUserFeedback = async (
+  username: string,
+  options: {
+    score?: ListenbrainzFeedbackScore;
+    count?: number;
+    offset?: number;
+    baseUrl?: string | null;
+    cache?: boolean;
+  } = {},
+): Promise<{ totalCount: number; feedback: ListenbrainzFeedbackEntry[] }> => {
+  const safeUser = String(username || "").trim();
+  if (!safeUser) return { totalCount: 0, feedback: [] };
+  const payload = await listenbrainzRequest(
+    `/1/feedback/user/${encodeURIComponent(safeUser)}/get-feedback`,
+    { score: options.score ?? 1, count: options.count ?? 100, offset: options.offset ?? 0 },
+    { baseUrl: options.baseUrl ?? LISTENBRAINZ_API, cache: options.cache ?? false },
+  );
+  const parsed = v.parse(feedbackListSchema, payload);
+  const feedback = (parsed.feedback ?? [])
+    .map(parseFeedbackEntry)
+    .filter((entry): entry is ListenbrainzFeedbackEntry => entry !== null);
+  const rawTotal = Number(parsed.total_count);
+  return {
+    totalCount: Number.isFinite(rawTotal) ? rawTotal : feedback.length,
+    feedback,
+  };
+};
+
 export { listenbrainzCache };
