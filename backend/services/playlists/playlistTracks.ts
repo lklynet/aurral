@@ -45,6 +45,9 @@ type PlaylistJob = PlaylistTrackInput & { id: string; createdAt?: unknown };
 const positiveInteger = (value: unknown) =>
   Number.isInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
 
+/** Reads a source date in Unix ms; a missing, unreadable or epoch (1970-01-01) date is unknown. */
+export const toSourceAddedAt = (date: number): SourceAddedAt => positiveInteger(date) ?? "unknown";
+
 const firstText = (...values: unknown[]) => {
   for (const value of values) {
     if (value != null) return String(value).trim();
