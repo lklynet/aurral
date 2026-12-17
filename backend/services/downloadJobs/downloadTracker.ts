@@ -11,6 +11,7 @@ import type { DownloadSource } from "../download/downloadSource.ts";
 import {
   getQuickSearchSources,
   isAlbumGrabSourceConfigured,
+  isAlbumGrabSourceId,
   isAnyDownloadSourceConfigured,
   upgradeSourceIds,
 } from "../downloadSourceService.ts";
@@ -574,6 +575,11 @@ const selectByAlbumMbidsStmt = db.prepare<[string], DownloadJobsRow>(
 const selectPendingByAlbumMbidStmt = db.prepare<[string], DownloadJobsRow>(
   `SELECT * FROM ${JOBS_TABLE}
    WHERE album_mbid = ? AND status = 'pending'
+   ORDER BY created_at ASC, rowid ASC`,
+);
+const selectFailedByAlbumMbidStmt = db.prepare<[string], DownloadJobsRow>(
+  `SELECT * FROM ${JOBS_TABLE}
+   WHERE album_mbid = ? AND status = 'failed' AND upgrade_for_job_id IS NULL
    ORDER BY created_at ASC, rowid ASC`,
 );
 const selectActiveUpgradesByAlbumMbidStmt = db.prepare<[string], Pick<DownloadJobsRow, "id">>(
@@ -1713,7 +1719,8 @@ export class DownloadTracker {
     return attempt;
   }
 
-  enqueueManualSelection(jobId: string, selection: ManualSelection) {
+  async enqueueManualSelection(jobId: string, selection: ManualSelection) {
+    const release = await this._manualPickRelease(jobId, selection);
     const job = this.getJob(jobId);
     if (!job || !isMissingJobStatus(job.status) || job.upgradeForJobId) return false;
     if (job.status === "cancelled") {
@@ -1721,19 +1728,59 @@ export class DownloadTracker {
       restoreDownloadJobCancellations([jobId]);
     }
     try {
-      return this._queueManualPick(job, selection);
+      return db.transaction(() => this._queueManualPick(job, selection, release))();
     } catch {
       this.setFailed(jobId, "Manual download could not be queued");
       return false;
     }
   }
 
-  _queueManualPick(job: DownloadJob, selection: ManualSelection) {
+  // The release a picked album result downloads for a track of an album
+  // request: the one the manual search searched with.
+  async _manualPickRelease(jobId: string, selection: ManualSelection) {
+    const job = this.getJob(jobId);
+    if (!job?.albumMbid || !job.requestGroupId) return null;
+    if (selection.source === "slskd" || !isAlbumGrabSourceId(selection.source)) return null;
+    const { contractSource } = await import("../download/nativeSources.ts");
+    if (contractSource(selection.source)?.tracks) return null;
+    const { attemptRelease } = await import("../releaseResolver.ts");
+    return attemptRelease({}, job);
+  }
+
+  _queueManualPick(
+    job: DownloadJob,
+    selection: ManualSelection,
+    release: TrackerRelease | null = null,
+  ) {
     const payload = buildManualPayload(job, selection);
     if (!this.setPending(job.id, "Manual download queued", { asRetryCycle: false })) return false;
+    const members = release ? this._holdManualPickAlbum(payload, job, release) : [];
     this.markSlskdDispatched(job.id);
     this.enqueuePipeline(payload);
+    this._recordQueuedAlbumGrabMembers(payload, members);
     return true;
+  }
+
+  // The album's other failed tracks of the request join the picked release's
+  // download when the release lists them. A track that cannot join is failed
+  // again as it was, so it starts no search of its own.
+  _holdManualPickAlbum(payload: PipelinePayload, job: DownloadJob, release: TrackerRelease) {
+    const failed = this._toJobs(selectFailedByAlbumMbidStmt.all(String(job.albumMbid))).filter(
+      (entry) => entry.id !== job.id && entry.requestGroupId === job.requestGroupId,
+    );
+    if (failed.length === 0) return [];
+    for (const entry of failed) this.setPending(entry.id, entry.error);
+    const ids = [job.id, ...failed.map((entry) => entry.id)];
+    const { members, places } = this._releaseMembers(job, release, ids);
+    const joined = new Set(members.map((member) => member.id));
+    for (const entry of failed) {
+      if (joined.has(entry.id)) continue;
+      this.setFailed(entry.id, entry.error);
+      this.updateDownloadMetadata(entry.id, entry);
+    }
+    if (members.length < 2) return [];
+    this._holdForRelease(payload, members, places, release);
+    return members;
   }
 
   async enqueueManualReviewSelection(jobId: string, selection: ManualSelection, blockedAt: number) {

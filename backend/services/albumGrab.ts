@@ -45,6 +45,7 @@ type AlbumGrabCandidate = { raw?: unknown; releaseVerified?: unknown };
 type AlbumGrabPayload = Parameters<typeof recordAlbumGrabPhase>[0] & {
   downloadAttemptId?: string | null;
   albumResearch?: boolean;
+  manualSelection?: boolean;
   heldForReview?: HeldForReviewDraft | null;
   candidate?: AlbumGrabCandidate | null;
   candidates?: AlbumGrabCandidate[];
@@ -167,6 +168,15 @@ export async function nextAlbumSource(payload: PipelinePayload, reason = NO_RELE
   return next ? regroupAlbumGrab(next, remaining) : null;
 }
 
+async function failAlbumGrabJobs(
+  jobs: DownloadJob[],
+  reason: string,
+  reasons = new Map<string, string>(),
+) {
+  const { failJob } = await import("./downloadPipeline.ts");
+  for (const job of jobs) await failJob(job, reasons.get(job.id) || reason);
+}
+
 async function giveBack(
   payload: AlbumGrabPayload,
   jobs: DownloadJob[],
@@ -211,6 +221,7 @@ export async function returnUntriedAlbumGrabJobs(
   reason: string,
   { retry = false } = {},
 ) {
+  if (payload.manualSelection === true) return failAlbumGrabJobs(jobs, reason);
   for (const job of jobs) downloadTracker.setAlbumGrabAttempted(job.id, false);
   await giveBack(payload, jobs, reason, new Map(), { asRetryCycle: retry });
 }
@@ -227,11 +238,11 @@ export async function fallbackAlbumGrabToTracks<Payload extends AlbumGrabPayload
   }
   const leader = downloadTracker.getJob(payload.jobId);
   if (!leader) return null;
-  if (leader.requestKind === "album" && exclusiveAlbumSource()) {
-    const { failJob } = await import("./downloadPipeline.ts");
-    for (const job of heldAlbumGrabJobs(payload)) {
-      await failJob(job, reasons.get(job.id) || reason);
-    }
+  if (
+    payload.manualSelection === true ||
+    (leader.requestKind === "album" && exclusiveAlbumSource())
+  ) {
+    await failAlbumGrabJobs(heldAlbumGrabJobs(payload), reason, reasons);
     return null;
   }
   await releaseAlbumGrabJobs(payload, reason, reasons);
@@ -440,6 +451,7 @@ export async function finishAlbumGrab<Payload extends PipelinePayload>(
     source,
     manifest,
     verified: getPayloadCandidate<AlbumGrabCandidate>(payload)?.releaseVerified === true,
+    pickedJobId: payload.manualSelection === true ? payload.jobId : null,
   });
   if (assigned.rejected.length > 0) {
     logger.info(source, "Album files failed verification", {

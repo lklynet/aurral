@@ -93,6 +93,22 @@ function isAlbumReleaseConfirmed(
   });
 }
 
+// Why the downloaded files do not confirm the release, or null when they do.
+function releaseDoubt(
+  manifest: ReleaseManifest,
+  verdict: ReturnType<typeof judgeRelease>,
+  wanted: Map<number, string>,
+  files: Awaited<ReturnType<typeof resolveListingFileIsrcs>>,
+  unreadableCount: number,
+) {
+  if (unreadableCount) return "The album contains unreadable audio";
+  if (verdict.kind === "exact") return null;
+  const partialExact =
+    verdict.reason === "missing-tracks" &&
+    isAlbumReleaseConfirmed(manifest, verdict, wanted, files);
+  return partialExact ? null : verdict.reason;
+}
+
 async function validateAssignedAlbumPairs({
   jobs,
   wanted,
@@ -102,6 +118,7 @@ async function validateAssignedAlbumPairs({
   manifest,
   source,
   parseAudio,
+  pickedJobId,
 }: {
   jobs: AlbumJob[];
   wanted: Map<number, string>;
@@ -111,6 +128,7 @@ async function validateAssignedAlbumPairs({
   manifest: ReleaseManifest;
   source: string;
   parseAudio: typeof parseFile;
+  pickedJobId: string | null;
 }) {
   const outcomes = await mapWithConcurrency(pairs, albumValidationConcurrency(), async (pair) => {
     const job = jobs.find((entry) => entry.id === wanted.get(pair.trackIndex));
@@ -130,6 +148,7 @@ async function validateAssignedAlbumPairs({
         strict: true,
         release: manifest,
         albumImport: true,
+        manualSelection: job.id === pickedJobId,
         isrcRecordingMbid: files[pair.fileIndex]?.isrcRecordingMbid ?? null,
       },
     });
@@ -160,6 +179,7 @@ export async function assignDownloadedAlbumFiles({
   source,
   manifest,
   verified = false,
+  pickedJobId = null,
   parseAudio = parseFile,
 }: {
   jobs: AlbumJob[];
@@ -167,6 +187,7 @@ export async function assignDownloadedAlbumFiles({
   source: string;
   manifest: ReleaseManifest;
   verified?: boolean;
+  pickedJobId?: string | null;
   parseAudio?: typeof parseFile;
 }) {
   const readable = await parseReadableAlbumFiles(filePaths, manifest.title, source, parseAudio);
@@ -182,22 +203,26 @@ export async function assignDownloadedAlbumFiles({
   );
   const verdict = judgeRelease(manifest, { files });
   const { wanted } = mapRequest(manifest, jobs);
-  if (!verified && unreadableCount) return failedRelease("The album contains unreadable audio");
-  const partialExact =
-    verdict.reason === "missing-tracks" &&
-    isAlbumReleaseConfirmed(manifest, verdict, wanted, files);
-  if (!verified && verdict.kind !== "exact" && !partialExact) {
-    return failedRelease(verdict.reason);
-  }
+  const doubt = verified ? null : releaseDoubt(manifest, verdict, wanted, files, unreadableCount);
+  if (doubt && !pickedJobId) return failedRelease(doubt);
+  // Files that do not confirm the release still give the track picked by
+  // hand its file, as a pick of one track would, and nothing else.
+  const pairs = doubt
+    ? verdict.assignment.pairs.filter((pair) => wanted.get(pair.trackIndex) === pickedJobId)
+    : verdict.assignment.pairs;
   const { accepted, rejected } = await validateAssignedAlbumPairs({
     jobs,
     wanted,
-    pairs: verdict.assignment.pairs,
+    pairs,
     readable,
     files,
     manifest,
     source,
     parseAudio,
+    pickedJobId,
   });
-  return { accepted, rejected, unreadableCount };
+  const unconfirmed = doubt
+    ? jobs.filter((job) => job.id !== pickedJobId).map((job) => ({ jobId: job.id, reason: doubt }))
+    : [];
+  return { accepted, rejected: [...rejected, ...unconfirmed], unreadableCount };
 }

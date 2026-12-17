@@ -132,7 +132,7 @@ test("manual selection queues only the exact selected candidate", async () => {
     },
   };
 
-  assert.equal(tracker.enqueueManualSelection(jobId, { source: "deemix", candidate }), true);
+  assert.equal(await tracker.enqueueManualSelection(jobId, { source: "deemix", candidate }), true);
   const { downloadPipelineQueue } = await import("../../backend/services/jobs/queues.ts");
   const queued = downloadPipelineQueue.list().find((entry) => entry.payload?.jobId === jobId);
   assert.ok(queued?.payload != null);
@@ -143,7 +143,7 @@ test("manual selection queues only the exact selected candidate", async () => {
   assert.deepEqual(queued.payload.candidates, [candidate]);
 });
 
-test("failed manual queue handoff keeps the job failed and available to retry", () => {
+test("failed manual queue handoff keeps the job failed and available to retry", async () => {
   const tracker = new DownloadTracker({
     enqueuePipeline: () => {
       throw new Error("queue unavailable");
@@ -157,7 +157,7 @@ test("failed manual queue handoff keeps the job failed and available to retry", 
   assert.ok(jobId != null);
   tracker.setFailed(jobId, "Automatic search found nothing");
 
-  const queued = tracker.enqueueManualSelection(jobId, {
+  const queued = await tracker.enqueueManualSelection(jobId, {
     source: "deemix" as const,
     candidate: { raw: { id: "chosen", title: "A Song", artist: "An Artist" } },
   });

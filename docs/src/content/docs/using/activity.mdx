@@ -41,7 +41,7 @@ Select a track to start a search for it, or use **Search all** to search for the
 2. Pick a configured download client (Soulseek, Tidarr, deemix, yt-dlp, qBittorrent, Usenet, or a plugin), click **Search**, and choose a result. Usenet and Tidarr also take a search text, such as the album title alone. Left empty, they search the artist and album.
 3. For a missing track, you can also switch to the **Library** tab to link a file Aurral already indexed, or (for admins) **File on disk** to copy an audio file straight into the Library.
 
-Manual picks skip Aurral's title/duration/quality-profile filters (as long as the file is valid audio) and don't fall back to other sources if that specific download fails. Search results expire after 10 minutes.
+Manual picks skip Aurral's title/duration/quality-profile filters (as long as the file is valid audio) and don't fall back to other sources if that specific download fails. Picking an album result for a track of an album request also fills the album's other failed tracks of that request from the same download. Those tracks still pass Aurral's checks, and any the download doesn't fill stay failed. Search results expire after 10 minutes.
 
 ## Download client setup
 
