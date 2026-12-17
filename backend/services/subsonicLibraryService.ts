@@ -1983,19 +1983,6 @@ function resolveStarTargets(user: SubsonicUser, values: string[], skipLibraryVal
   return { parsed, playlistSongs, userId: user.id };
 }
 
-function activeLibrarySongKeys(user: SubsonicUser) {
-  return new Set(
-    libraryStarRows(user, starredRows(user)).flatMap((row) =>
-      row.entity_kind === "song" ? [row.entity_key] : [],
-    ),
-  );
-}
-
-const addedKeys = (before: Set<string>, after: Set<string>) =>
-  [...after].filter((key) => !before.has(key));
-const removedKeys = (before: Set<string>, after: Set<string>) =>
-  [...before].filter((key) => !after.has(key));
-
 export async function starMany(
   user: SubsonicUser,
   values: string[],
@@ -2012,14 +1999,21 @@ export async function starMany(
     await discardLibraryJobs(linked.createdJobIds);
     return false;
   }
-  const before = activeLibrarySongKeys(user);
+  const canonicalTargets = libraryStarRows(
+    user,
+    parsed.map((target) => ({ entity_kind: target.kind, entity_key: target.key })),
+  );
+  const addedSongs = new Set<string>();
   try {
     linked.commit(() => {
       keepSongsInLibrary(parsed.flatMap((target) => (target.kind === "song" ? [target.key] : [])));
       let changed = false;
-      for (const target of parsed) {
-        changed =
-          addStarStmt.run(userId, target.kind, target.key, Date.now()).changes > 0 || changed;
+      for (const [index, target] of parsed.entries()) {
+        if (addStarStmt.run(userId, target.kind, target.key, Date.now()).changes > 0) {
+          changed = true;
+          const canonical = canonicalTargets[index];
+          if (canonical?.entity_kind === "song") addedSongs.add(canonical.entity_key);
+        }
       }
       if (changed) touchStars(userId);
     });
@@ -2027,8 +2021,7 @@ export async function starMany(
     await discardLibraryJobs(linked.createdJobIds);
     throw error;
   }
-  const added = addedKeys(before, activeLibrarySongKeys(user));
-  if (added.length) void forwardFavoriteFeedback(userId, added, 1);
+  if (addedSongs.size) void forwardFavoriteFeedback(userId, [...addedSongs], 1);
   return true;
 }
 
@@ -2048,7 +2041,7 @@ export function unstarMany(user: SubsonicUser, values: string[]) {
   );
   const rows = starredRows(user);
   const libraryRows = libraryStarRows(user, rows);
-  const before = activeLibrarySongKeys(user);
+  const clearedSongs = new Set<string>();
   const removed: { id: string; starredAt: number }[] = [];
   const removeStars = db.transaction(() => {
     rows.forEach((row, index) => {
@@ -2059,6 +2052,8 @@ export function unstarMany(user: SubsonicUser, values: string[]) {
             targetKeys.has(`${libraryRow.entity_kind}:${libraryRow.entity_key}`))) &&
         removeStarStmt.run(user.id, row.entity_kind, row.entity_key).changes > 0
       ) {
+        const canonical = libraryRows[index] ?? row;
+        if (canonical.entity_kind === "song") clearedSongs.add(canonical.entity_key);
         removed.push({
           id: idFor(row.entity_kind, row.entity_key),
           starredAt: Number(row.created_at) || Date.now(),
@@ -2068,8 +2063,7 @@ export function unstarMany(user: SubsonicUser, values: string[]) {
     if (removed.length) touchStars(user.id);
   });
   removeStars();
-  const cleared = removedKeys(before, activeLibrarySongKeys(user));
-  if (cleared.length) void forwardFavoriteFeedback(user.id, cleared, 0);
+  if (clearedSongs.size) void forwardFavoriteFeedback(user.id, [...clearedSongs], 0);
   return removed;
 }
 
@@ -2120,17 +2114,24 @@ export function restoreStars(user: SubsonicUser, entries: unknown) {
   if (!parsed.length || !user?.id || restorable.length !== parsed.length) {
     return false;
   }
-  const before = activeLibrarySongKeys(user);
+  const canonicalTargets = libraryStarRows(
+    user,
+    restorable.map(({ target }) => ({ entity_kind: target.kind, entity_key: target.key })),
+  );
+  const restoredSongs = new Set<string>();
   const addStars = db.transaction(() => {
     let changed = false;
-    for (const { target, starredAt } of restorable) {
-      changed = addStarStmt.run(user.id, target.kind, target.key, starredAt).changes > 0 || changed;
+    for (const [index, { target, starredAt }] of restorable.entries()) {
+      if (addStarStmt.run(user.id, target.kind, target.key, starredAt).changes > 0) {
+        changed = true;
+        const canonical = canonicalTargets[index];
+        if (canonical?.entity_kind === "song") restoredSongs.add(canonical.entity_key);
+      }
     }
     if (changed) touchStars(user.id);
   });
   addStars();
-  const restored = addedKeys(before, activeLibrarySongKeys(user));
-  if (restored.length) void forwardFavoriteFeedback(user.id, restored, 1);
+  if (restoredSongs.size) void forwardFavoriteFeedback(user.id, [...restoredSongs], 1);
   return true;
 }
 
