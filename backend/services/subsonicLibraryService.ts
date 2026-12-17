@@ -1,6 +1,10 @@
 import { browsePlaylistSource, playlistSourceIdentity } from "../../lib/browsePlaylists.ts";
 import { playlistTasteKey } from "../../lib/tasteProfile.ts";
 import { getStarsChangedStmt, touchStars } from "./starChanges.ts";
+import {
+  queueTrackFeedbackToListenBrainz,
+  resolveSongRecordingMbids,
+} from "./listenbrainzFeedbackSync.ts";
 import * as v from "valibot";
 import { lenientCount, lenientText } from "./integrationData.ts";
 import { audioContentType } from "./audioFileStream.ts";
@@ -2019,25 +2023,51 @@ export async function starMany(
     await discardLibraryJobs(linked.createdJobIds);
     return false;
   }
+  let changed: boolean;
   try {
-    linked.commit(() => {
+    changed = linked.commit(() => {
       keepSongsInLibrary(parsed.flatMap((target) => (target.kind === "song" ? [target.key] : [])));
-      let changed = false;
+      let updated = false;
       for (const target of parsed) {
-        changed =
-          addStarStmt.run(userId, target.kind, target.key, Date.now()).changes > 0 || changed;
+        updated =
+          addStarStmt.run(userId, target.kind, target.key, Date.now()).changes > 0 || updated;
       }
-      if (changed) touchStars(userId);
+      if (updated) touchStars(userId);
+      return updated;
     });
   } catch (error) {
     await discardLibraryJobs(linked.createdJobIds);
     throw error;
+  }
+  if (changed) {
+    const songKeys = parsed.flatMap((target) => (target.kind === "song" ? [target.key] : []));
+    const playlistMbids = playlistSongs.map((song) => song?.track.trackMbid);
+    queueTrackFeedbackToListenBrainz(userId, resolveSongRecordingMbids(songKeys, playlistMbids), 1);
   }
   return true;
 }
 
 export function unstar(user: SubsonicUser, value: string) {
   return unstarMany(user, [value]);
+}
+
+function syncRemovedStarsToListenBrainz(
+  user: NonNullable<SubsonicUser>,
+  removed: readonly { id: string }[],
+) {
+  if (removed.length === 0) return;
+  const songKeys: string[] = [];
+  const playlistMbids: (string | null | undefined)[] = [];
+  for (const entry of removed) {
+    const parsed = parseId(entry.id);
+    if (!parsed) continue;
+    if (parsed.kind === "song") {
+      songKeys.push(parsed.key);
+    } else if (parsed.kind === "flow-song" || parsed.kind === "shared-song") {
+      playlistMbids.push(resolvePlaylistSong(user, entry.id)?.track.trackMbid);
+    }
+  }
+  queueTrackFeedbackToListenBrainz(user.id, resolveSongRecordingMbids(songKeys, playlistMbids), 0);
 }
 
 export function unstarMany(user: SubsonicUser, values: string[]) {
@@ -2071,6 +2101,7 @@ export function unstarMany(user: SubsonicUser, values: string[]) {
     if (removed.length) touchStars(user.id);
   });
   removeStars();
+  syncRemovedStarsToListenBrainz(user, removed);
   return removed;
 }
 
