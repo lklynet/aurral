@@ -545,6 +545,40 @@ test("yt-dlp searches videos when no YouTube Music song is the requested recordi
   );
 });
 
+test("yt-dlp tries the title before the artist when every video it found is unsuitable", async () => {
+  await useFixtures((fixtures) => {
+    fixtures.videos["Fallback Artist Fallback Song"] = [
+      {
+        id: "KARAOKE0001",
+        title: "Fallback Song (Karaoke Version)",
+        channel: "Sing King",
+        duration: 200,
+      },
+    ];
+    fixtures.videos["Fallback Song Fallback Artist"] = [
+      {
+        id: "OFFICIAL002",
+        title: "Fallback Artist - Fallback Song",
+        channel: "Fallback Artist - Topic",
+        duration: 200,
+      },
+    ];
+  });
+  const { next } = await search({
+    artistName: "Fallback Artist",
+    trackName: "Fallback Song",
+    albumName: "Fallback Album",
+    durationMs: 200000,
+  });
+  assert.deepEqual(await calls(), [
+    "song search Fallback Artist Fallback Song",
+    "video search Fallback Artist Fallback Song",
+    "video search Fallback Artist Fallback Song official audio",
+    "video search Fallback Song Fallback Artist",
+  ]);
+  assert.equal(next.candidates[0]?.raw.id, "OFFICIAL002");
+});
+
 test("yt-dlp searches videos when the YouTube Music search fails", async () => {
   const { next } = await search({
     artistName: "Nirvana",
@@ -935,7 +969,7 @@ test("a preview uses the official video when YouTube Music only has a longer ver
   assert.equal(await hover, null);
   assert.equal((await play)?.status, 206);
   assert.equal(videos.mock.calls.length, 2);
-  assert.deepEqual(preview.mock.calls, [[url]]);
+  assert.deepEqual(preview.mock.calls, [[url, { refresh: false }]]);
   preview.mockResolvedValue({ ...audio, info: { ...audio.info, id: "IOqXiyqNAnU" } });
   assert.equal(await resolvePreviewHere(track), null);
 });

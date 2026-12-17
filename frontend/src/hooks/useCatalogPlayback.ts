@@ -25,6 +25,9 @@ import { queryClient } from "../queryClient";
 import { browsePlaylistQueryOptions } from "../queryOptions";
 import { useAuth } from "../contexts/AuthContext";
 import { catalogIdentity } from "../../../lib/catalogFavorite.ts";
+import { albumPath } from "../../../lib/albumPath.ts";
+import { UUID_REGEX } from "../../../lib/uuid.ts";
+import { flowPath } from "../navigation/playlistPaths";
 
 const previewId = (item: CatalogFavorite) =>
   item.kind === "artist" ? item.id : "preview:" + catalogIdentity(item);
@@ -69,7 +72,13 @@ async function loadBrowsePlayback(item: BrowseItem, userId: number | undefined) 
 type PlayableItem =
   | SampleItem
   | BrowseItem
-  | { kind: "library-artist"; id: string; name: string; load?: PlayableCollection["load"] }
+  | {
+      kind: "library-artist";
+      id: string;
+      name: string;
+      href?: string;
+      load?: PlayableCollection["load"];
+    }
   | {
       kind: "library-album";
       id: number;
@@ -102,6 +111,13 @@ async function loadPlaylist(
     .map((track) => normalizePlaylistQueueTrack(track, { recordHistory: item.recordHistory }));
 }
 
+function libraryArtistHref(item: Extract<PlayableItem, { kind: "library-artist" }>) {
+  if (item.href) return item.href;
+  return UUID_REGEX.test(item.id)
+    ? `/artist/${encodeURIComponent(item.id)}`
+    : `/library/artist/${encodeURIComponent(item.id)}`;
+}
+
 function collectionFor(
   item: PlayableItem,
   userId: number | undefined,
@@ -111,7 +127,12 @@ function collectionFor(
   switch (item.kind) {
     case "library-artist":
       return {
-        source: { type: "library-artist", id: item.id, label },
+        source: {
+          type: "library-artist",
+          id: item.id,
+          label,
+          href: libraryArtistHref(item),
+        },
         load:
           item.load ??
           (async (signal) => {
@@ -126,13 +147,13 @@ function collectionFor(
       };
     case "library-album":
       return {
-        source: { type: "album", id: item.id, label },
+        source: { type: "album", id: item.id, label, href: albumPath(item.mbid || item.id) },
         load: item.load ?? (() => playableAlbumTracks(item.id, item.mbid)),
       };
     case "library-playlist":
       return {
         source: item.flow
-          ? { type: "flow", id: item.id, label }
+          ? { type: "flow", id: item.id, label, href: flowPath(item.id) }
           : playlistPlaybackSource(item, item.catalog),
         load: () => loadPlaylist(item, hidden.get(item.id)),
       };

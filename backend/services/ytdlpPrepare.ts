@@ -16,7 +16,6 @@ import { getLibraryTrackOwnership } from "./libraryQueryService.ts";
 import { getCachedAlbumByMbidSync } from "./providers/metadataProvider.ts";
 import { selectAlbumRelease } from "./providers/metadataRanking.ts";
 import { buildSourceCandidates, usableEvaluationEntries } from "./trackMatching/index.ts";
-import { forgetYtdlpExtraction } from "./ytdlpFast.ts";
 import { songUrl } from "./ytdlpClient.ts";
 import { primaryYtdlpSongQuery } from "./ytdlpSource.ts";
 
@@ -208,9 +207,8 @@ export async function resolvePreviewHere(
   try {
     client.warmUp();
     const match = await findYoutubeAudio(request, query, purpose);
-    if (!match) return null;
-    if (expiredId) forgetYtdlpExtraction(expiredId);
-    const audio = await client.previewAudio(match.url);
+    if (!match || (expiredId && match.id !== expiredId)) return null;
+    const audio = await client.previewAudio(match.url, { refresh: Boolean(expiredId) });
     if (!audio || !audio.info.id || audio.info.id !== match.id) return null;
     return { ...audio, info: { id: audio.info.id, ext: audio.info.ext } };
   } finally {

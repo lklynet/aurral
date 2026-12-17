@@ -407,7 +407,7 @@ test("Usenet sends Prowlarr a music search where supported, then cleaned text", 
     );
     assert.deepEqual(guids(candidates), ["normal-isnt"]);
     await usenetSource.albums.manualSearch(albumOf(null, puscifer), resolveTrack({}, puscifer));
-    assert.equal(requests.at(-1)?.query, "Puscifer Self Evident Normal Isnt");
+    assert.equal(requests.at(-1)?.query, "Puscifer Normal Isnt");
 
     requests.length = 0;
     const hanumanId = createTrackedJob(
@@ -1818,4 +1818,53 @@ test("a Usenet client that can't be listed names none of its downloads and leave
     new Map([["nzbget:7", null]]),
   );
   assert.deepEqual(warned.mock.calls, []);
+});
+
+const LIGHTHOUSE = {
+  artistName: "Erika Beispiel",
+  trackName: "Nordwind",
+  albumName: "Der Leuchtturm",
+};
+
+function manualSearchOf(
+  source: typeof usenetSource,
+  fields: Record<string, unknown>,
+  track: { artistName?: string } = {},
+) {
+  const job = trackedJob(downloadTracker, createTrackedJob(downloadTracker, fields, "manual"));
+  return (input?: string) =>
+    source.albums.manualSearch(albumOf(null, job), { ...resolveTrack({}, job), ...track }, input);
+}
+
+test("manual Usenet search sends typed text as is, and artist and album without it", async () => {
+  vi.spyOn(prowlarrClient, "getEnabledUsenetIndexers").mockResolvedValue([musicIndexer]);
+  const search = vi.spyOn(prowlarrClient, "search").mockResolvedValue([]);
+  const queries = () => search.mock.calls.map(([query, options]) => [query, options]);
+
+  await manualSearchOf(usenetSource, LIGHTHOUSE)();
+  await manualSearchOf(usenetSource, LIGHTHOUSE)("VA Der Leuchtturm (Live) Übersee");
+  await manualSearchOf(usenetSource, { ...LIGHTHOUSE, albumName: null })();
+  await assert.rejects(manualSearchOf(usenetSource, LIGHTHOUSE, { artistName: "" })(), {
+    message: "Type a search text for this track",
+  });
+
+  assert.deepEqual(queries(), [
+    ["Erika Beispiel Der Leuchtturm", { limit: 100 }],
+    ["VA Der Leuchtturm (Live) Übersee", { limit: 100 }],
+    ["Erika Beispiel Nordwind", { limit: 100 }],
+  ]);
+  search.mockRestore();
+});
+
+test("manual Tidarr search sends typed text as is, and artist and album without it", async () => {
+  const search = vi.spyOn(getDownloadClient("tidarr"), "search").mockResolvedValue([]);
+
+  await manualSearchOf(tidarrSource, LIGHTHOUSE)();
+  await manualSearchOf(tidarrSource, LIGHTHOUSE)("Der Leuchtturm");
+
+  assert.deepEqual(
+    search.mock.calls.map(([query]) => query),
+    ["Erika Beispiel Der Leuchtturm", "Der Leuchtturm"],
+  );
+  search.mockRestore();
 });

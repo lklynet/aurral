@@ -499,6 +499,23 @@ test("plugin folders that can't load are listed with the reason", async () => {
   await install("future", { api: 2 }, "");
   await install("nothing", { downloadSource: { tracks: false } }, "");
   await install("fileless", { downloadSource: { files: true } }, "");
+  await install(
+    "untagged",
+    { settings: [{ key: "a", label: "A", type: "text", suggestions: ["x"] }] },
+    "",
+  );
+  await install(
+    "crowded",
+    { settings: [{ key: "a", label: "A", type: "tags", suggestions: Array(201).fill("x") }] },
+    "",
+  );
+  await install(
+    "cities",
+    {
+      settings: [{ key: "a", label: "A", type: "tags", suggestions: ["Seattle", "Portland, OR"] }],
+    },
+    "",
+  );
   await mkdir(path.join(pluginsDir(), "broken"), { recursive: true });
   await writeFile(path.join(pluginsDir(), "broken", "manifest.json"), "{");
 
@@ -507,7 +524,11 @@ test("plugin folders that can't load are listed with the reason", async () => {
   );
   assert.deepEqual(listed, {
     broken: "manifest.json is not valid JSON",
+    cities: "manifest.json settings.0.suggestions.1: tag suggestions cannot contain commas",
     fileless: "manifest.json downloadSource: files needs albums",
+    untagged: "manifest.json settings.0: suggestions needs type tags",
+    crowded:
+      "manifest.json settings.0.suggestions: Invalid length: Expected <=200 but received 201",
     nothing: "manifest.json downloadSource: needs tracks or albums",
     future: "Needs plugin API 2. This Aurral runs plugin API 1.",
     renamed: "The folder has to be named other",
@@ -519,7 +540,7 @@ test("plugin folders that can't load are listed with the reason", async () => {
   assert.equal((await routes(admin).request("/plugins/broken", { method: "DELETE" })).status, 200);
   assert.deepEqual(
     (await listPlugins()).plugins.map((plugin) => plugin.id),
-    ["fileless", "future", "nothing", "renamed"],
+    ["cities", "crowded", "fileless", "future", "nothing", "renamed", "untagged"],
   );
 });
 

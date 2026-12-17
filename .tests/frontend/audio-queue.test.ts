@@ -74,6 +74,8 @@ test("sync keeps the playing song attached to its playlist across the change of 
   const row = { ...track, id: "job", libraryTrackId: 12 };
   const synced = playlistPlaybackSource(saved, catalog);
   assert.deepEqual(synced, playlistPlaybackSource({ ...catalog, name: "Mix" }));
+  assert.equal(synced.href, "/discover/playlists/deezer/42");
+  assert.equal(playlistPlaybackSource(saved).href, "/library/playlists/local");
   assert.notEqual(synced.type, playlistPlaybackSource(saved).type);
   assert.equal(findPlaybackTrack([row], playing), row);
   assert.equal(findPlaybackTrack([row], { ...playing, libraryTrackId: "12" }), row);
@@ -421,6 +423,23 @@ test("playback remembers the page it started from, except radio and autoplay, an
       id: "p1",
       label: "Mix",
       href: "/library/playlists/p1",
+    },
+  );
+  assert.deepEqual(
+    withOrigin(
+      {
+        type: "mix-playlist",
+        id: "daily-1",
+        label: "Daily Mix 1",
+        href: "/discover/playlists/mix/daily-1",
+      },
+      "/discover",
+    ),
+    {
+      type: "mix-playlist",
+      id: "daily-1",
+      label: "Daily Mix 1",
+      href: "/discover/playlists/mix/daily-1",
     },
   );
   assert.equal(withOrigin(radio, "/library"), radio);
@@ -798,6 +817,7 @@ test("a resolved queue takes fresh streams and keeps its order, entry ids and so
   assert.equal(resolved.repeatMode, state.repeatMode);
   assert.equal(resolved.isShuffleEnabled, true);
   assert.equal(resolved.source, state.source);
+  assert.equal("queueSource" in requireFixture(resolved.queue[0]), false);
   assert.deepEqual(
     resolved.playbackOrder.map((index) => resolved.queue[index]?.entryId),
     state.playbackOrder.map((index) => state.queue[index]?.entryId),

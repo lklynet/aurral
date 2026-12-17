@@ -388,9 +388,42 @@ function savableTracks(
   ];
 }
 
-export function UpNextQueue({ className = "" }: { className?: string }) {
+function PlayingFromSource({
+  label,
+  onNavigate,
+}: {
+  label?: string | null;
+  onNavigate?: () => void;
+}) {
+  if (!label) return null;
+  return (
+    <p className="player-queue__source">
+      Playing from{" "}
+      <PlayerOriginLink className="global-player__link" onClick={onNavigate}>
+        {label}
+      </PlayerOriginLink>
+    </p>
+  );
+}
+
+export function UpNextQueue({
+  className = "",
+  showOrigin = false,
+  onOriginNavigate,
+}: {
+  className?: string;
+  showOrigin?: boolean;
+  onOriginNavigate?: () => void;
+}) {
   const audio = useAudioQueue();
-  const { upcoming, reorderUpcoming, clearUpcoming, autoplayEnabled, setAutoplayEnabled } = audio;
+  const {
+    activeSource,
+    upcoming,
+    reorderUpcoming,
+    clearUpcoming,
+    autoplayEnabled,
+    setAutoplayEnabled,
+  } = audio;
   const { lounge, role } = useLounge();
   const { hasPermission } = useAuth();
   const { addToast } = useToast();
@@ -437,6 +470,9 @@ export function UpNextQueue({ className = "" }: { className?: string }) {
         <Suspense fallback={null}>
           <LoungeQueuePanelHeader />
         </Suspense>
+      ) : null}
+      {showOrigin ? (
+        <PlayingFromSource label={activeSource?.label} onNavigate={onOriginNavigate} />
       ) : null}
       <section className="player-queue__section" aria-labelledby={headingId}>
         <div className="player-queue__section-header">
@@ -628,12 +664,7 @@ function PlayerRailTabPanel({
               <QueueRowArtist artist={playbackSubtitle(currentTrack, currentTrack.artist)} />
             </span>
           </div>
-          {playingFrom ? (
-            <p className="player-queue__source">
-              Playing from{" "}
-              <PlayerOriginLink className="global-player__link">{playingFrom}</PlayerOriginLink>
-            </p>
-          ) : null}
+          <PlayingFromSource label={playingFrom} />
         </section>
       ) : null}
       <UpNextQueue />

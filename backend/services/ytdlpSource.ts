@@ -9,7 +9,6 @@ import {
   type ResolvedTrack,
 } from "./download/downloadSource.ts";
 import { getDownloadClient } from "./download/downloadClientSettings.ts";
-import type { buildResolvedJobTrack } from "./downloadUtils.ts";
 import { logger } from "./logger.ts";
 import { mergeSearchResults } from "./pipelineHelpers.ts";
 import { buildSourceCandidates, prefilterCandidates } from "./trackMatching/index.ts";
@@ -108,16 +107,18 @@ function consumeCover(url: string) {
   return fetchCover(url);
 }
 
+async function searchVideos(query: string, limit: number) {
+  const videos = await ytdlpClient.search(query, { limit });
+  return videos.filter((video) => !isYtdlpLiveResult(video));
+}
+
 // The release audio on the artist's channel is the copy to download, so the
 // next query runs until a usable one turns up.
-export function hasEnoughCandidates(
-  aggregated: YtdlpVideo[],
-  resolvedTrack: ReturnType<typeof buildResolvedJobTrack>,
-) {
+function hasEnoughCandidates(aggregated: YtdlpVideo[], resolvedTrack: ResolvedTrack) {
   const artistNames = [resolvedTrack.artistName, ...resolvedTrack.artistAliases].filter(Boolean);
   return prefilterCandidates({
     source: "ytdlp",
-    candidates: aggregated.filter((result) => !isYtdlpLiveResult(result)),
+    candidates: aggregated,
     request: resolvedTrack,
   }).some(
     (entry) =>
@@ -132,16 +133,12 @@ const resultKey = (entry: YtdlpResult) =>
     .trim()
     .toLowerCase();
 
-// Live streams are not recordings of the requested track. A result keeps
-// the channel, song, and live fields the matcher reads.
 const toResults = (results: YtdlpResult[]) =>
-  results
-    .filter((result) => !("liveStatus" in result && isYtdlpLiveResult(result)))
-    .map((result) => ({
-      ...result,
-      artist: result.channel || result.title,
-      durationMs: result.durationSec ? result.durationSec * 1000 : null,
-    }));
+  results.map((result) => ({
+    ...result,
+    artist: result.channel || result.title,
+    durationMs: result.durationSec ? result.durationSec * 1000 : null,
+  }));
 
 export function primaryYtdlpSongQuery(
   track: Pick<ResolvedTrack, "artistName" | "trackName" | "artistAliases">,
@@ -193,28 +190,29 @@ async function searchTrack(
     }
   };
 
+  const couldBeTrack = async (results: YtdlpResult[]) =>
+    (await buildSourceCandidates({ source: "ytdlp", results, request: track })).evaluations.some(
+      ({ decision }) => decision === "accept" || decision === "verify",
+    );
+
   // YouTube Music lists the release audio with its artists, album, and length,
   // so one request judges every copy. Videos are searched only when none of
-  // its songs could be the track.
+  // its songs could be the track, and the title-first query only when none of
+  // the videos could be either.
   const songs = queries[0]
     ? await searchOnce(queries[0], (query) => searchSongs(query, track, ephemeral))
     : [];
-  const { evaluations } = await buildSourceCandidates({
-    source: "ytdlp",
-    results: songs,
-    request: track,
-  });
   const videos: YtdlpVideo[] = [];
-  if (!evaluations.some(({ decision }) => decision === "accept" || decision === "verify")) {
+  if (!(await couldBeTrack(songs))) {
     const seen = new Set<string>();
     for (const query of [...queries, fallbackQuery].filter((value): value is string =>
       Boolean(value),
     )) {
       if (hasEnoughCandidates(videos, track)) break;
-      if (query === fallbackQuery && videos.length > 0) break;
+      if (query === fallbackQuery && (await couldBeTrack(videos))) break;
       const found = await searchOnce(
         query,
-        (text) => ytdlpClient.search(text, { limit: VIDEO_RESULTS }),
+        (text) => searchVideos(text, VIDEO_RESULTS),
         videos.length + songs.length === 0,
       );
       mergeSearchResults(videos, seen, found, resultKey);
@@ -240,7 +238,7 @@ export const ytdlpSource = {
       const query = [trackSearchArtist(track), track.trackName, track.albumName]
         .filter(Boolean)
         .join(" ");
-      return toResults(await ytdlpClient.search(query, { limit: MANUAL_RESULTS }));
+      return toResults(await searchVideos(query, MANUAL_RESULTS));
     },
     async download({ result, directory, signal }) {
       if (!v.is(video, result)) throw new DownloadSourceError("No yt-dlp video URL available");

@@ -12,7 +12,13 @@
     { "key": "secret", "label": "Secret", "type": "password" },
     { "key": "limit", "label": "Search results", "type": "number" },
     { "key": "fail", "label": "Fail every call", "type": "boolean" },
-    { "key": "genres", "label": "Genres", "type": "tags", "placeholder": "Add a genre" }
+    { "key": "genres", "label": "Genres", "type": "tags", "placeholder": "Add a genre" },
+    {
+      "key": "moods",
+      "label": "Moods",
+      "type": "tags",
+      "suggestions": ["Calm", "Cheerful", "Dreamy", "Energetic", "Melancholy"]
+    }
   ],
   "test": true,
   "actions": [

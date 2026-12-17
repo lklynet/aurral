@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { parseResponse, type InferResponseType } from "hono/client";
-import type { BrowseProvider } from "../../../lib/browsePlaylists.ts";
+import type { BrowseProvider, PlaylistUpdateCadence } from "../../../lib/browsePlaylists.ts";
 import { RefreshCw } from "../components/icons";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { useAuth } from "../contexts/AuthContext";
@@ -16,18 +16,35 @@ export type LoadedBrowsePlaylist = InferResponseType<
   200
 >;
 
-type SyncSource = Pick<LoadedBrowsePlaylist, "name" | "tracks">;
+type SyncSource = Pick<LoadedBrowsePlaylist, "name" | "tracks"> & {
+  updateCadence?: PlaylistUpdateCadence | null;
+};
 
-function syncSummary({ tracks }: SyncSource) {
+const cadenceSentence: Record<PlaylistUpdateCadence, string> = {
+  daily: "The playlist updates daily.",
+  weekly: "The playlist updates weekly.",
+  monthly: "The playlist updates monthly.",
+};
+
+function syncedToast(
+  result: { alreadyAdded?: boolean; name: string },
+  cadence?: PlaylistUpdateCadence | null,
+) {
+  if (result.alreadyAdded) return `${result.name} is already in your playlists`;
+  if (cadence && cadence !== "daily") return `${result.name} will stay in sync`;
+  return `${result.name} will sync daily`;
+}
+
+function syncSummary({ tracks, updateCadence }: SyncSource) {
   const owned = tracks.filter((track) => track.owned).length;
   const missing = tracks.length - owned;
+  const cadence = updateCadence ? cadenceSentence[updateCadence] : "The playlist syncs daily.";
   if (!tracks.length)
-    return "This playlist is empty. It updates daily and new tracks may download.";
-  if (!owned)
-    return `Aurral will try to download ${formatTrackTotal(missing)}. The playlist updates daily.`;
+    return `This playlist is empty. ${cadence} New tracks may download as it changes.`;
+  if (!owned) return `Aurral will try to download ${formatTrackTotal(missing)}. ${cadence}`;
   const remaining = missing === 1 ? "the remaining track" : `the other ${missing}`;
   const downloads = missing ? ` and try to download ${remaining}` : "";
-  return `Aurral will use ${formatTrackTotal(owned)} from your Library${downloads}. The playlist updates daily.`;
+  return `Aurral will use ${formatTrackTotal(owned)} from your Library${downloads}. ${cadence}`;
 }
 
 export function usePlaylistSync(provider: BrowseProvider, playlistId: string) {
@@ -62,12 +79,9 @@ export function usePlaylistSync(provider: BrowseProvider, playlistId: string) {
         }),
       );
       await queryClient.invalidateQueries({ queryKey: queryKeys.playlistStatus });
+      const cadence = source?.updateCadence;
       setSource(null);
-      showSuccess(
-        result.alreadyAdded
-          ? `${result.name} is already in your playlists`
-          : `${result.name} will sync daily`,
-      );
+      showSuccess(syncedToast(result, cadence));
     } catch (err) {
       setError(getApiErrorMessage(err, "Couldn’t sync this playlist. Try again."));
     } finally {

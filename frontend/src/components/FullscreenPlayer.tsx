@@ -376,7 +376,11 @@ function TabbedStage(props: StageContent) {
         {tab === "lyrics" ? (
           <PlayerLyrics key={props.track.entryId} track={props.track} variant="stage" />
         ) : (
-          <UpNextQueue className="fullscreen-player__queue" />
+          <UpNextQueue
+            className="fullscreen-player__queue"
+            showOrigin
+            onOriginNavigate={props.onLeave}
+          />
         )}
       </div>
     </div>
@@ -387,7 +391,11 @@ function SplitStage(props: StageContent) {
   return (
     <div className="fullscreen-player__split">
       <div className="fullscreen-player__column fullscreen-player__chrome">
-        <UpNextQueue className="fullscreen-player__queue" />
+        <UpNextQueue
+          className="fullscreen-player__queue"
+          showOrigin
+          onOriginNavigate={props.onLeave}
+        />
       </div>
       <NowPlaying {...props} />
       <div className="fullscreen-player__column">
