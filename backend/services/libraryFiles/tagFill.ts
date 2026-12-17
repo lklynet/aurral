@@ -4,6 +4,7 @@ import {
   UnsupportedTagFormatError,
 } from "../audioTags.ts";
 import { isSameLibraryName } from "../libraryMediaStore.ts";
+import { listenbrainzLookupRecording } from "../apiClients/listenbrainz.ts";
 import {
   getAlbumByMbid,
   getRecordingReleases,
@@ -443,6 +444,45 @@ type ResolveAlbumOptions = {
 const knownTagValue = (value: string | null | undefined, unknownLabel: string) =>
   value && value !== unknownLabel ? value : "";
 
+async function resolveAlbumFromListenBrainzMapper(
+  album: TagFillAlbum,
+  artist: TagFillArtist,
+  file: TagFillFile,
+  albumTitle: string,
+  artistName: string,
+  hintOptions: {
+    releaseTrackMbid: string | null;
+    explicitTrackNumber: number | null;
+    explicitDiscNumber: number | null;
+  },
+): Promise<ResolvedMusicBrainzAlbum | null> {
+  if (!artistName || !file.title) return null;
+  const mapped = await listenbrainzLookupRecording({
+    artistName,
+    recordingName: file.title,
+    releaseName: albumTitle || null,
+  }).catch(() => null);
+  if (!mapped) return null;
+  if (mapped.releaseMbid) {
+    const byRelease = await resolveAlbumByReleaseMbid(mapped.releaseMbid);
+    if (byRelease && matchesAlbumArtist(byRelease.album, { name: artistName, mbid: artist.mbid })) {
+      return { ...byRelease, recordingMbid: mapped.recordingMbid };
+    }
+  }
+  if (mapped.recordingMbid) {
+    return resolveAlbumFromRecordingMbid(
+      mapped.recordingMbid,
+      album,
+      artist,
+      file,
+      albumTitle,
+      artistName,
+      hintOptions,
+    );
+  }
+  return null;
+}
+
 async function resolveAlbumByHints(
   album: TagFillAlbum,
   artist: TagFillArtist,
@@ -489,7 +529,17 @@ async function resolveMusicBrainzAlbum(
     explicitDiscNumber: options.explicitDiscNumber ?? null,
   };
   const byDirect = await resolveAlbumByDirectMbids(album, hintOptions.releaseTrackMbid);
-  return byDirect ?? resolveAlbumByHints(album, artist, file, options, hintOptions);
+  if (byDirect) return byDirect;
+  const byHints = await resolveAlbumByHints(album, artist, file, options, hintOptions);
+  if (byHints) return byHints;
+  return resolveAlbumFromListenBrainzMapper(
+    album,
+    artist,
+    file,
+    knownTagValue(album.title, "Unknown Album"),
+    knownTagValue(artist.name, "Unknown Artist"),
+    hintOptions,
+  );
 }
 
 const atFilePosition = (file: TagFillFile) => (entry: NormalizedTrack) =>
