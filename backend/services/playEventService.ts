@@ -1,3 +1,4 @@
+import { countsForTaste, rememberExcludedScrobble } from "./tasteExclusions.ts";
 import * as v from "valibot";
 import { db, dbHelpers } from "../config/db-sqlite.ts";
 import { playEventQueue } from "./jobs/queues.ts";
@@ -20,6 +21,7 @@ import {
 } from "../../lib/artistCredit.ts";
 
 type PlayEventInput = {
+  playlistKey?: string;
   trackId?: unknown;
   title?: unknown;
   artist?: unknown;
@@ -74,7 +76,7 @@ const getArtistsStmt = db.prepare<
          SUM(CASE WHEN @halfLifeMs IS NULL THEN 1
                   ELSE power(0.5, max(0, @now - played_at) / @halfLifeMs) END) AS play_count,
          MAX(played_at) AS last_played_at
-  FROM play_events
+  FROM taste_plays
   WHERE user_id = @userId AND played_at > @since AND (@since = 0 OR played_at <= @now)
   GROUP BY artist
   ORDER BY play_count DESC, last_played_at DESC
@@ -226,13 +228,14 @@ const insertEventStmt = db.prepare<
     number,
     string,
     number,
+    number,
   ],
   Pick<PlayEventsRow, "id">
 >(`
   INSERT INTO play_events
     (user_id, track_id, title, artist, album, album_key, artist_mbid, album_mbid,
-     track_mbid, duration_ms, played_at, source, created_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     track_mbid, duration_ms, played_at, source, created_at, include_in_taste)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   RETURNING id
 `);
 
@@ -297,6 +300,7 @@ export const recordPlayEvent = (userId: number, input: PlayEventInput = {}) => {
       normalized.playedAt,
       normalized.source,
       Date.now(),
+      Number(countsForTaste(userId, normalized.artist, normalized.title, input.playlistKey)),
     );
     if (!row) throw new Error("Play event was not saved");
     enqueuePlayEventDeliveries(userId, row.id, connections);
@@ -408,7 +412,8 @@ export const deliverPlayEvent = async ({
   provider,
   connectionRevision,
 }: v.InferOutput<typeof playEventDeliverySchema>) => {
-  const event = toPublicEvent(getEventStmt.get(eventId));
+  const row = getEventStmt.get(eventId);
+  const event = toPublicEvent(row);
   const connection = scrobbleConnectionStore.getConnection(userId, provider);
   const skip = (reason: string) =>
     logger.info("scrobbling", `${provider} play was not sent`, { eventId, userId, reason });
@@ -422,4 +427,9 @@ export const deliverPlayEvent = async ({
     ...libraryListenIds(event.albumKey, event.title),
     listenType: "single",
   });
+  if (row?.include_in_taste === 0) {
+    const account =
+      provider === "koito" ? connection.baseUrl : !connection.baseUrl && connection.displayName;
+    if (account) rememberExcludedScrobble(eventId, provider, account);
+  }
 };

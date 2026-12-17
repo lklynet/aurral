@@ -3,9 +3,13 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
+import { skipToken, useQuery } from "@tanstack/react-query";
+import { queryKeys } from "../queryClient";
+import type { ReadyQueueTrack } from "../../../backend/services/queueTracks";
 import { useActiveDownloads } from "../hooks/useActiveDownloads";
 import { useTrackOwnership, type DownloadTrack } from "../hooks/useTrackOwnership";
 import {
@@ -18,44 +22,60 @@ import { useAuth } from "./AuthContext";
 import { useLounge } from "./LoungeContext";
 import { useToast } from "./ToastContext";
 
-type OfferPlayback = (track: DownloadTrack, message: string, queued: boolean) => void;
+type Download = { track: DownloadTrack; jobId: string | null; requestedAt: number };
+type OfferPlayback = (download: Download, message: string, queued: boolean) => void;
 
 export const DownloadPlaybackContext = createContext<OfferPlayback | null>(null);
 
-type Offer = { track: DownloadTrack; id: string; userId?: number; queued: boolean };
-type Request = { track: DownloadTrack; id: string; userId?: number; mode: "play" | "queue" };
+type Offer = Download & { id: string; userId?: number; queued: boolean };
+type Request = Download & { id: string; userId?: number; mode: "play" | "queue" };
+
+function downloadFailureNotice(status: string | undefined, trackName: string | null | undefined) {
+  if (status === "blocked") return `${trackName} needs review`;
+  if (status === "failed") return `Couldn’t download ${trackName}`;
+  return null;
+}
 
 function DownloadWhenReady({ request, enabled }: { request: Request; enabled: boolean }) {
-  const { track, id, mode } = request;
+  const { track, id, mode, jobId, requestedAt } = request;
   const player = useAudioQueue();
   const { playDownloaded, queueNext } = player;
   const [start] = useState(() => ({
     entryId: player.currentTrack?.entryId ?? null,
     playing: player.isPlaying || player.isStarting,
   }));
+  const finishedRef = useRef(false);
+  const ready = useQuery<ReadyQueueTrack>({
+    queryKey: queryKeys.readyDownload(jobId),
+    queryFn: skipToken,
+  });
+  const readyOwned = ready.dataUpdatedAt >= requestedAt ? ready.data : undefined;
   const { removeToast, showInfo } = useToast();
   const { trackDownload } = useActiveDownloads();
   const status = trackDownload(track)?.status;
   const downloading = status === "pending" || status === "downloading";
   const cancelled = !enabled || !canFinishDownloadPlayback(request, start, player);
   const { data, isFetchedAfterMount, isFetching, isError } = useTrackOwnership(track, {
-    enabled: !status && !cancelled,
+    enabled: !readyOwned && !status && !cancelled,
     staleTime: 0,
   });
-  const owned = isFetchedAfterMount && !isError ? data?.owned : null;
+  const owned = readyOwned ?? (isFetchedAfterMount && !isError ? data?.owned : null);
 
   useEffect(() => {
-    if (cancelled || !playDownloaded) return removeToast(id);
-    if (status === "blocked" || status === "failed") {
+    if (finishedRef.current) return;
+    if (cancelled || !playDownloaded) {
+      finishedRef.current = true;
+      return removeToast(id);
+    }
+    const failureNotice = readyOwned ? null : downloadFailureNotice(status, track.trackName);
+    if (failureNotice) {
+      finishedRef.current = true;
       removeToast(id);
-      showInfo(
-        status === "blocked"
-          ? `${track.trackName} needs review`
-          : `Couldn’t download ${track.trackName}`,
-      );
+      showInfo(failureNotice);
       return;
     }
-    if (isFetching || (downloading && !owned)) return;
+    if (!readyOwned && (isFetching || downloading)) return;
+    finishedRef.current = true;
     removeToast(id);
     if (!owned) {
       showInfo(`${track.trackName} isn’t available to play`);
@@ -73,6 +93,7 @@ function DownloadWhenReady({ request, enabled }: { request: Request; enabled: bo
     owned,
     playDownloaded,
     queueNext,
+    readyOwned,
     removeToast,
     showInfo,
     start,
@@ -94,7 +115,8 @@ export function DownloadPlaybackProvider({ children }: { children: ReactNode }) 
   const available = hasPermission("addAlbum") && !lounge && !isControllingRemote;
 
   const requestPlayback = useCallback(
-    (track: DownloadTrack, mode: Request["mode"]) => {
+    (download: Download, mode: Request["mode"]) => {
+      const { track } = download;
       const id = showInfo({
         message:
           mode === "queue"
@@ -104,25 +126,26 @@ export function DownloadPlaybackProvider({ children }: { children: ReactNode }) 
         action: { label: "Save only", onClick: () => removeToast(id) },
         onClose: () => setRequest((current) => (current?.id === id ? null : current)),
       });
-      setRequest({ id, userId, track, mode });
+      setRequest({ ...download, id, userId, mode });
     },
     [removeToast, showInfo, userId],
   );
 
   const offerPlayback = useCallback<OfferPlayback>(
-    (track, message, queued) => {
+    (download, message, queued) => {
       const id = showSuccess({
         message,
         duration: 8000,
         onClose: () => setOffers((current) => current.filter((offer) => offer.id !== id)),
       });
-      setOffers((current) => [...current, { id, userId, track, queued }]);
+      setOffers((current) => [...current, { ...download, id, userId, queued }]);
     },
     [showSuccess, userId],
   );
 
   useLayoutEffect(() => {
-    for (const { id, userId: owner, track, queued } of offers) {
+    for (const { id, userId: owner, queued, ...download } of offers) {
+      const { track } = download;
       const mode = downloadPlaybackAction(track, {
         currentTrack,
         currentIndex,
@@ -140,7 +163,7 @@ export function DownloadPlaybackProvider({ children }: { children: ReactNode }) 
         label: labels[mode],
         onClick: () => {
           removeToast(id);
-          requestPlayback(track, mode);
+          requestPlayback(download, mode);
         },
       });
     }

@@ -45,6 +45,9 @@ export type LibraryMenuItem = {
   closeBeforeSelect?: boolean;
   keepOpen?: boolean;
   onSelect?: (event?: ReactMouseEvent<HTMLElement>) => unknown;
+  onPrepare?: () => void;
+  onPrepareNow?: () => void;
+  onCancelPrepare?: () => void;
   submenuItems?: LibraryMenuItem[];
   submenuContent?: (props: { closeMenu: (restoreFocus?: boolean) => void }) => ReactNode;
   to?: To;
@@ -176,7 +179,14 @@ function LibraryMenuActionButton({
       role={role}
       className={`artist-menu-item${item.danger ? " artist-menu-item--danger" : ""}${item.accent === "success" ? " artist-menu-item--success" : ""}${item.selected ? " is-selected" : ""}`}
       onClick={(event) => onAction(event, item)}
-      onPointerEnter={onPointerEnter}
+      onPointerEnter={(event) => {
+        onPointerEnter?.(event);
+        item.onPrepare?.();
+      }}
+      onPointerLeave={item.onCancelPrepare}
+      onPointerDown={item.onPrepareNow}
+      onFocus={item.onPrepare}
+      onBlur={item.onCancelPrepare}
       disabled={item.disabled || Boolean(pendingAction)}
       aria-checked={role === "menuitem" ? undefined : Boolean(item.checked ?? item.selected)}
     >
@@ -664,6 +674,14 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
     },
     [focusTrigger],
   );
+
+  const prepareMenuItems = useEffectEvent(() => {
+    for (const item of items) item.onPrepare?.();
+  });
+
+  useEffect(() => {
+    if (open) prepareMenuItems();
+  }, [open]);
 
   const openMenu = useCallback(
     (nextAnchor: MenuAnchor) => {

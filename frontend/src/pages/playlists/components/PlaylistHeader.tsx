@@ -41,6 +41,7 @@ export function PlaylistHeader({
         onSelect: preview.toggle,
       },
       ...playback.queueMenuItems,
+      playback.tasteItem,
     ],
     items,
   );
@@ -64,10 +65,11 @@ export function PlaylistHeader({
           <CollectionPlayButtons
             label={title}
             previewOnly={playback.previewOnly}
-            playCount={mixed ? counts.full : undefined}
+            playCount={mixed ? counts.full + counts.previews : undefined}
             disabled={playback.disabled}
             isPlaying={playback.isListPlaying}
             isShuffleEnabled={playback.isShuffleEnabled}
+            firstTrack={playback.firstTrack}
             onPlay={playback.handlePlayAll}
             onShuffle={playback.handleShufflePlay}
           />

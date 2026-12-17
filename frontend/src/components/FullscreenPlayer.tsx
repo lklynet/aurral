@@ -11,7 +11,7 @@ import { useMediaQuery } from "../hooks/useMediaQuery.ts";
 import { useModalDialog } from "../hooks/useModalDialog.ts";
 import { usePlayerFavorite } from "../hooks/useTrackFavorites.ts";
 import ArtworkImage from "./ArtworkImage";
-import { LibraryItemMenu } from "./LibraryItemMenu";
+import { groupMenuItems, LibraryItemMenu } from "./LibraryItemMenu";
 import PlayerDevicesButton from "./PlayerDevicesButton";
 import PlayerLyrics, { useTrackLyrics } from "./PlayerLyrics";
 import PlayerOriginLink from "./PlayerOriginLink";
@@ -22,6 +22,7 @@ import PlayerVisualizer, { type VisualizerMode, type VisualizerScene } from "./P
 import TooltipButton from "./TooltipButton";
 import {
   Activity,
+  AudioWaveform,
   Ban,
   Columns3,
   Drop,
@@ -60,13 +61,35 @@ const NO_VISUALIZER = { id: "off", label: "No visualizer", icon: Ban } as const;
 const VISUALIZERS = [
   { id: "chill", label: "Chill", icon: Drop },
   { id: "beat", label: "Beat", icon: Activity },
+  { id: "milkdrop", label: "MilkDrop", icon: AudioWaveform },
   NO_VISUALIZER,
 ] as const satisfies readonly StageOption<VisualizerMode>[];
+
+const ORBIT_VISUALIZERS = [
+  { id: "halo", label: "Halo", icon: Activity },
+  { id: "orbit", label: "Orbit", icon: OrbitIcon },
+  NO_VISUALIZER,
+] as const;
 
 const TABS = [
   { id: "lyrics", label: "Lyrics" },
   { id: "queue", label: "Queue" },
 ] as const;
+
+function choiceItems<T extends string>(
+  choices: readonly StageOption<T>[],
+  selected: T,
+  choose: (id: T) => void,
+) {
+  return choices.map(({ id, label, icon }) => ({
+    id,
+    label,
+    icon,
+    radio: true,
+    selected: selected === id,
+    onSelect: () => choose(id),
+  }));
+}
 
 function useStoredChoice<T extends string>(
   key: string,
@@ -322,7 +345,7 @@ function NowPlaying({ track, onLeave, orbit }: StageContent) {
     <div className="fullscreen-player__now">
       {orbit ?? <StageArt track={track} className="fullscreen-player__art--cover" />}
       <StageMeta track={track} onLeave={onLeave} />
-      <div className="fullscreen-player__chrome">
+      <div className="fullscreen-player__transport fullscreen-player__chrome">
         <PlayerSeek variant="sheet" />
         <StageControls />
       </div>
@@ -388,45 +411,34 @@ export default function FullscreenPlayer({
     VISUALIZERS,
     "chill",
   );
+  const [orbitMode, setOrbitMode] = useStoredChoice(
+    "fullscreen-player:orbit",
+    ORBIT_VISUALIZERS,
+    visualizer === "off" ? "off" : "halo",
+  );
   const wide = useMediaQuery("(min-width: 1024px)");
   const view = layout === "split" && !wide ? "tabbed" : layout;
   const Stage = { minimal: MinimalStage, tabbed: TabbedStage, split: SplitStage }[view];
-  const orbit = smartRepeat && visualizer !== "off" ? <OrbitVisualizer view={smartRepeat} /> : null;
+  const orbit =
+    smartRepeat && orbitMode !== "off" ? (
+      <OrbitVisualizer view={smartRepeat} showHalo={orbitMode === "halo"} />
+    ) : null;
   const idle = useIdle();
   const rootRef = useRef<HTMLDivElement>(null);
   const { dialogRef } = useModalDialog({ open: true, onClose, initialFocusRef: rootRef });
   useScreenWakeLock(isPlaying);
   useDocumentFullscreen(onClose);
 
-  const visualizers = smartRepeat
-    ? [
-        {
-          id: visualizer === "off" ? ("chill" as const) : visualizer,
-          label: "Orbit",
-          icon: OrbitIcon,
-        },
-        NO_VISUALIZER,
-      ]
-    : VISUALIZERS;
-  const settings = [
-    ...LAYOUTS.filter((entry) => wide || entry.id !== "split").map((entry) => ({
-      id: entry.id,
-      label: entry.label,
-      icon: entry.icon,
-      radio: true,
-      selected: view === entry.id,
-      onSelect: () => setLayout(entry.id),
-    })),
-    ...visualizers.map((entry, index) => ({
-      id: entry.id,
-      label: entry.label,
-      icon: entry.icon,
-      radio: true,
-      selected: visualizer === entry.id,
-      separatorBefore: index === 0,
-      onSelect: () => setVisualizer(entry.id),
-    })),
-  ];
+  const settings = groupMenuItems(
+    choiceItems(
+      LAYOUTS.filter((entry) => wide || entry.id !== "split"),
+      view,
+      setLayout,
+    ),
+    smartRepeat
+      ? choiceItems(ORBIT_VISUALIZERS, orbitMode, setOrbitMode)
+      : choiceItems(VISUALIZERS, visualizer, setVisualizer),
+  );
 
   return createPortal(
     <div
@@ -442,7 +454,7 @@ export default function FullscreenPlayer({
       aria-label="Full screen player"
       tabIndex={-1}
     >
-      {orbit ? null : (
+      {smartRepeat ? null : (
         <>
           <PlayerVisualizer mode={visualizer} scene={view} track={track} />
           <div className="fullscreen-player__grain" aria-hidden="true" />

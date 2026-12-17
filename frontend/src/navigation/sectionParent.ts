@@ -16,7 +16,7 @@ function sectionOf(pathname: string): SectionId | "none" | "parent" {
   if (isPlaylistsPath(pathname)) return "none";
   if (/^\/library(\/[^/]+)?$/.test(pathname)) return "library";
   if (pathname.startsWith("/shows")) return "shows";
-  if (pathname.startsWith("/flows")) return "none";
+  if (pathname.startsWith("/flows") || pathname.startsWith("/activity")) return "none";
   return "parent";
 }
 

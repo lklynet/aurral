@@ -51,3 +51,13 @@ export function distance(a: Profile, b: Profile) {
     Infinity,
   );
 }
+
+export const closeDistance = 0.65;
+
+export function nearestDistance(seeds: Profile[], songs: Profile[]) {
+  const nearest = seeds
+    .map((seed) => Math.min(...songs.map((song) => distance(seed, song))))
+    .sort((a, b) => a - b)
+    .slice(0, 3);
+  return nearest.length ? nearest.reduce((sum, gap) => sum + gap, 0) / nearest.length : Infinity;
+}

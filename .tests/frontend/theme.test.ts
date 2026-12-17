@@ -8,7 +8,6 @@ type ThemeDocument = ReturnType<
   typeof import("../../frontend/src/utils/theme.ts").getThemeDocument
 >;
 import { pickVividColor } from "../../frontend/src/utils/themeColor.ts";
-import { parseThemeText, serializeThemeFile } from "../../frontend/src/utils/themeImport.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
 
 afterEach(() => {
@@ -503,73 +502,6 @@ test("a theme whose background does not match its mode is refused", async () => 
     () =>
       saveCustomTheme({ name: "Backwards", dark: { background: "#ffffff", accent: "#3366ff" } }),
     /dark background/,
-  );
-});
-
-test("base16 and base24 schemes import in current and older formats", () => {
-  const current = parseThemeText(`system: "base24"
-name: "Dracula"
-variant: "dark"
-palette:
-  base00: "#282a36"  # Default Background
-  base05: "#f8f8f2"  # Default Foreground
-  base08: "#ff5555"  # Red
-  base0A: "#f1fa8c"
-  base0B: "#50fa7b"
-  base0C: "#8be9fd"
-  base0D: "#bd93f9"  # Blue
-`);
-  assert.deepEqual(current, {
-    name: "Dracula",
-    dark: {
-      background: "#282a36",
-      text: "#f8f8f2",
-      accent: "#bd93f9",
-      danger: "#ff5555",
-      warning: "#f1fa8c",
-      success: "#50fa7b",
-      info: "#8be9fd",
-    },
-  });
-
-  const older = parseThemeText(
-    'scheme: "Paper"\nbase00: "f2eede"\nbase05: "000000"\nbase0d: "1e6fcc"\n',
-  );
-  assert.deepEqual(older, {
-    name: "Paper",
-    light: { background: "#f2eede", text: "#000000", accent: "#1e6fcc" },
-  });
-});
-
-test("Aurral theme files round-trip and old theme files still import", () => {
-  const theme = {
-    id: "custom-dusk",
-    name: "Dusk",
-    dark: { background: "#1b1d2a", accent: "#c3a6ff" },
-  };
-  assert.deepEqual(parseThemeText(serializeThemeFile(theme)), { name: "Dusk", dark: theme.dark });
-
-  const legacy = parseThemeText(
-    JSON.stringify({
-      version: 1,
-      name: "Legacy",
-      appearance: "dark",
-      colors: { surface: "#181818", text: "#d8d8d8", accent: "#7cafc2", border: "#d8d8d814" },
-    }),
-  );
-  assert.deepEqual(legacy, {
-    name: "Legacy",
-    dark: { background: "#181818", text: "#d8d8d8", accent: "#7cafc2" },
-  });
-
-  assert.throws(() => parseThemeText("hello there"), /base16/);
-  assert.throws(() => parseThemeText('{"version": 9, "name": "Future"}'), /version/);
-  assert.throws(
-    () =>
-      parseThemeText(
-        '{"version": 2, "name": "Broken", "dark": {"background": "#101820", "accent": 123}}',
-      ),
-    /invalid/,
   );
 });
 

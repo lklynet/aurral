@@ -3,7 +3,7 @@ import * as v from "valibot";
 import { test } from "vite-plus/test";
 import { subsonic } from "../seed.ts";
 import { LOGIN } from "../state.ts";
-import { api, ports, until } from "./eden.ts";
+import { api, aurralRows, getJson, ports, until } from "./eden.ts";
 
 const answer = <Entries extends v.ObjectEntries>(entries: Entries) =>
   v.object({ "subsonic-response": v.looseObject({ status: v.literal("ok"), ...entries }) });
@@ -76,7 +76,6 @@ test("search, lyrics, discovery and charts fill from Eden's catalogue", async ()
   assert.ok(lyrics.lines.length > 5);
 
   const page = v.looseObject({ recommendations: v.array(v.unknown()) });
-  await api.post("/discover/refresh");
   await until("discovery to recommend artists", async () => {
     return v.parse(page, await api.get("/discover")).recommendations.length > 0;
   });
@@ -93,4 +92,42 @@ test("search, lyrics, discovery and charts fill from Eden's catalogue", async ()
     },
     240_000,
   );
+});
+
+test("a saved Library song brings its related recordings into the playlist", async () => {
+  const seed = aurralRows(
+    `SELECT id AS libraryTrackId, artist_name AS artistName, title AS trackName,
+            mbid AS trackMbid, artist_mbid AS artistMbid
+     FROM library_tracks WHERE artist_name = 'Radiohead' AND title = 'Idioteque'`,
+  )[0];
+  assert.ok(seed?.trackMbid);
+  const related = v.parse(
+    v.object({ tracks: v.array(v.object({ recordingId: v.string() })) }),
+    await getJson(`http://127.0.0.1:${ports.metadata}/v1/recording/${seed.trackMbid}/similar`),
+  );
+  const { playlistId } = v.parse(
+    v.object({ playlistId: v.string() }),
+    await api.post("/playlists/static-playlists", { name: "Related songs", tracks: [seed] }),
+  );
+  const path = `/playlists/static-playlists/${playlistId}`;
+  const status = v.object({
+    staticPlaylists: v.array(v.object({ id: v.string(), trackCount: v.number() })),
+  });
+  await until("the playlist to show its saved song", async () => {
+    const { staticPlaylists } = v.parse(status, await api.get("/playlists/status"));
+    return staticPlaylists.some(
+      (playlist) => playlist.id === playlistId && playlist.trackCount === 1,
+    );
+  });
+  try {
+    const { tracks } = v.parse(
+      v.object({ tracks: v.array(v.object({ trackMbid: v.nullable(v.string()) })) }),
+      await api.get(`${path}/recommendations?limit=10`),
+    );
+    assert.equal(tracks.length, 10);
+    assert.equal(tracks[0]?.trackMbid, related.tracks[0]?.recordingId);
+    assert.ok(tracks.every((track) => track.trackMbid !== seed.trackMbid));
+  } finally {
+    await api.request("DELETE", path);
+  }
 });

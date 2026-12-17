@@ -9,6 +9,12 @@ It searches YouTube Music first (then YouTube), saves YouTube's AAC audio as `.m
 
 The Docker image bundles `yt-dlp`, `ffmpeg`, and Node, and automatically keeps `yt-dlp` updated in `/config/yt-dlp` so YouTube changes don't break it. (Running outside Docker? Install `yt-dlp`, `ffmpeg`, and Node or Deno on your `PATH`.)
 
+## Previews
+
+With yt-dlp enabled, the player can stream a full song before you save it. Download order and quality settings still apply when you save. Turn off yt-dlp to use only Library files and Deezer clips for previews.
+
+Lingering over a preview row or a collection’s main playback button for 350 ms lets your server look up the song on YouTube without fetching audio. For a collection, it only looks up the first playable track, and only if that track needs a preview. After five seconds of listening, it buffers the first 64 KiB of the next song if that song needs a preview. It only looks one track ahead. Audio stays in a small, temporary memory cache. Previews and downloads share YouTube’s rate limits and any cookies you configure.
+
 ## Setup
 
 1. Open **Settings > Downloads > yt-dlp** (**Enable yt-dlp** is on by default).

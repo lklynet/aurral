@@ -6,6 +6,9 @@ export function createPlayTracker() {
   let lastTime: number | null = null;
   let counted = false;
   return {
+    get listened() {
+      return listened;
+    },
     seeking() {
       lastTime = null;
     },

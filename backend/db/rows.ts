@@ -164,6 +164,21 @@ export interface DownloadProviderWorkRow {
   created_at: number;
 }
 
+export interface EditorialImpressionsRow {
+  user_id: number;
+  playlist_id: string;
+  last_shown_at: number;
+  shown_count: number;
+  last_opened_at: number;
+  last_played_at: number;
+}
+
+export interface ExcludedScrobblesRow {
+  event_id: number;
+  provider: string;
+  account: string;
+}
+
 export interface FlowsRow {
   id: string | null;
   name: string;
@@ -534,6 +549,7 @@ export interface PlayEventsRow {
   source: string;
   created_at: number;
   external_id: string | null;
+  include_in_taste: number;
 }
 
 export interface PlaylistMembersRow {
@@ -749,6 +765,11 @@ export interface SubsonicStarsRow {
   entity_key: string;
   created_at: number;
   catalog_json: string | null;
+}
+
+export interface TasteExclusionsRow {
+  user_id: number;
+  item_key: string;
 }
 
 export interface TrendingChartDaysRow {

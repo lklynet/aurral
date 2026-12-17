@@ -516,6 +516,7 @@ function handleScrobble({ params, user, ok, fail }: SubsonicDispatchContext) {
         ...track,
         playedAt: times[index] || undefined,
         source: "subsonic",
+        playlistKey: "playlistKey" in resolved ? resolved.playlistKey : undefined,
       });
       if (event) showScrobbleAsNowPlaying(user.id, event, entry);
     } else {

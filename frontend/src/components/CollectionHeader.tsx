@@ -1,3 +1,5 @@
+import { usePreviewHover } from "../hooks/usePreviewHover";
+import type { QueueTrack } from "../utils/audioQueue.ts";
 import { Shuffle } from "./icons";
 import { playbackAction } from "./playbackAction";
 import { DotLoader } from "./DotLoader";
@@ -42,7 +44,8 @@ interface CollectionPlayButtonsProps {
   previewOnly?: boolean;
   sample?: boolean;
   playCount?: number;
-  preview?: { full: number; count: number; playing: boolean; toggle: () => void };
+  firstTrack?: QueueTrack;
+  preview?: { total: number; count: number; playing: boolean; toggle: () => void };
   loading?: boolean;
   disabled?: boolean;
   isPlaying: boolean;
@@ -81,7 +84,8 @@ export function CollectionPlayButtons({
   previewOnly,
   sample,
   preview,
-  playCount = preview?.full,
+  playCount = preview?.total,
+  firstTrack,
   loading,
   disabled,
   isPlaying,
@@ -95,12 +99,14 @@ export function CollectionPlayButtons({
     shortLabel,
   } = playbackAction({ playing: isPlaying, previewOnly, sample });
   const count = playCount != null && !isPlaying ? ` ${formatTrackTotal(playCount)}` : "";
+  const previewHover = usePreviewHover();
   const shuffleLabel = `Shuffle ${label}`;
   return (
     <>
       <button
         type="button"
         className="native-library-page-play"
+        {...previewHover(firstTrack, { active: isPlaying, disabled, loading })}
         onClick={onPlay}
         disabled={disabled}
         aria-label={count ? `${action}${count} from ${label}` : `${action} ${label}`}
