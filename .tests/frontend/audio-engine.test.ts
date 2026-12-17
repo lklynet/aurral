@@ -785,26 +785,36 @@ test("switching to AirPlay during analysis keeps playback on the selected output
 });
 
 test("full previews count at the listening threshold and clip fallback never counts", () => {
-  for (const mode of ["full", "fallback", "clip"]) {
+  for (const mode of ["full", "fallback", "interrupted", "clip"]) {
     const { engine, nodes } = setup();
     const played = vi.fn();
+    const started = vi.fn();
     const error = vi.fn();
     engine.load({
       src: "/clip",
       isPreview: true,
       fullPreviewSrc: mode === "clip" ? undefined : "/full",
+      onStart: started,
       onPlayed: played,
       onLoadError: error,
     });
     const node = nodes[0];
     assert.ok(node);
-    if (mode === "fallback") {
+    if (mode === "interrupted") {
+      node.start();
+      node.currentTime = 2;
+      node.dispatchEvent(new Event("timeupdate"));
+    }
+    if (mode === "fallback" || mode === "interrupted") {
       assert.equal(node.src, "/full");
       node.dispatchEvent(new Event("error"));
       assert.equal(node.playCalls, 2);
+      assert.equal(state(engine), "starting");
+      assert.equal(error.mock.calls.length, 0);
     }
     assert.equal(node.src, mode === "full" ? "/full" : "/clip");
     node.start();
+    assert.equal(started.mock.calls.length, 1);
     for (const position of [0, 89, 91, 100]) {
       node.currentTime = position;
       node.dispatchEvent(new Event("timeupdate"));
