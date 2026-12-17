@@ -151,6 +151,14 @@ creates a private playlist on the caller's connected ListenBrainz account.
 Send `{"public": true}` to make it public. The response includes `playlistMbid`,
 `url`, `exportedCount` and `skippedCount`. Tracks without recording IDs are skipped.
 
+With `sharedHistoryServers`, admins configure shared Navidrome and Jellyfin server URLs
+with `PUT /api/history-servers/:provider/server` and remove them with
+`DELETE /api/history-servers/:provider/server`. `GET /api/history-servers` adds
+`configured` (`navidrome` and `jellyfin`, each with boolean `configured` and nullable `url`,
+omitted for non-admins). Any signed-in user can connect their own account against a
+configured server with `PUT /api/history-servers/:provider` without sending `url`; sending
+`url` as a non-admin returns `403`.
+
 The registry is `lib/apiContract.ts`. A capability change updates that
 registry and this reference. The response checks in `.tests/api/` pin the fields
 below through HTTP requests.
