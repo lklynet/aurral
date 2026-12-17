@@ -396,7 +396,7 @@ export function buildListenbrainzJspfPayload({
         : undefined;
     return [
       {
-        identifier: `https://musicbrainz.org/recording/${recordingId.toLowerCase()}`,
+        identifier: [`https://musicbrainz.org/recording/${recordingId.toLowerCase()}`],
         ...(track.title && { title: track.title }),
         ...(track.artist && { creator: track.artist }),
         ...(track.album && { album: track.album }),

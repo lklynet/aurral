@@ -319,14 +319,14 @@ test("a linked listener exports a private playlist to ListenBrainz", async () =>
           extension: v.object({
             "https://musicbrainz.org/doc/jspf#playlist": v.object({ public: v.boolean() }),
           }),
-          track: v.tuple([v.object({ identifier: v.string() })]),
+          track: v.tuple([v.object({ identifier: v.tuple([v.string()]) })]),
         }),
       }),
       JSON.parse(request.body),
     );
     assert.equal(playlist.extension["https://musicbrainz.org/doc/jspf#playlist"].public, false);
     assert.equal(
-      playlist.track[0].identifier,
+      playlist.track[0].identifier[0],
       `https://musicbrainz.org/recording/${track.trackMbid}`,
     );
   } finally {

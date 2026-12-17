@@ -63,7 +63,7 @@ test("buildListenbrainzJspfPayload formats standard JSPF tracks and skips invali
       },
       track: [
         {
-          identifier: `https://musicbrainz.org/recording/${RECORDING_A}`,
+          identifier: [`https://musicbrainz.org/recording/${RECORDING_A}`],
           title: "Midnight City",
           creator: "M83",
           album: "Hurry Up, We're Dreaming",
