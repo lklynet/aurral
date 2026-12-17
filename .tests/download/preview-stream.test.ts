@@ -27,12 +27,16 @@ test("concurrent listeners reuse the prepared URL and audio, refresh a stale URL
   vi.spyOn(client, "warmUp").mockImplementation(() => {});
   const size = 2 * 1024 * 1024;
   let version = 0;
-  vi.spyOn(client, "previewAudio").mockImplementation(async () => ({
-    info: { id: "FfaeB0jZAso", ext: "m4a" },
-    filesize: size,
-    httpHeaders: {},
-    url: "https://audio.googlevideo.com/" + ++version,
-  }));
+  let refreshed = false;
+  vi.spyOn(client, "previewAudio").mockImplementation(async (_, { refresh = false } = {}) => {
+    refreshed = refresh;
+    return {
+      info: { id: "FfaeB0jZAso", ext: "m4a" },
+      filesize: size,
+      httpHeaders: {},
+      url: "https://audio.googlevideo.com/" + ++version,
+    };
+  });
   const ranges: string[] = [];
   let destination = "https://audio.googlevideo.com/1";
   const started = Promise.withResolvers<AbortSignal>();
@@ -55,7 +59,7 @@ test("concurrent listeners reuse the prepared URL and audio, refresh a stale URL
         signal.addEventListener("abort", () => reject(new Error("cancelled")), { once: true }),
       );
     }
-    if (start !== "0" && version === 1) return new Response(null, { status: 403 });
+    if (start !== "0" && !refreshed) return new Response(null, { status: 403 });
     return new Response(
       new Uint8Array(Number(end) - Number(start) + 1).fill(Number(start) ? 2 : 1),
       { status: 206, headers: { "Content-Range": `bytes ${start}-${end}/${size}` } },
@@ -77,6 +81,7 @@ test("concurrent listeners reuse the prepared URL and audio, refresh a stale URL
   assert.equal(first.headers.get("content-range"), "bytes 0-3/" + size);
   assert.deepEqual([...(await first.bytes())], [1, 1, 1, 1]);
   assert.equal(version, 1);
+  assert.equal(refreshed, false);
   assert.deepEqual(ranges, ["bytes=0-65535"]);
   const crossing = await previewStream(track, request("bytes=65534-65537"));
   assert.ok(crossing);

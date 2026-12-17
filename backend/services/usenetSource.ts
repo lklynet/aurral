@@ -2,7 +2,6 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import * as v from "valibot";
 import { asAppError } from "../../lib/errors.ts";
-import { trackSearchArtist } from "./downloadJobs/trackSearchQueries.ts";
 import {
   DownloadFailedError,
   DownloadSourceError,
@@ -229,12 +228,12 @@ function nzbSource(id: NzbSourceId) {
   return {
     id,
     staging: id,
+    manualInput: { label: "Search text", placeholder: "Artist and album" },
     albums: {
       search,
-      async manualSearch(album, track) {
-        const query = [trackSearchArtist(track), track.trackName, track.albumName]
-          .filter(Boolean)
-          .join(" ");
+      async manualSearch(album, track, input?: string) {
+        const query = input || buildUsenetSearchQueries(track)[0];
+        if (!query) throw new DownloadSourceError("Type a search text for this track");
         const releases = tidarr
           ? await getDownloadClient("tidarr").search(query)
           : await prowlarrClient.search(query, { limit: MANUAL_RESULTS });
