@@ -224,6 +224,140 @@ export class PlaylistIndex {
   }
 }
 
+export const EDITORIAL_ARCHETYPES = [
+  "scene",
+  "mood",
+  "moment",
+  "seasonal",
+  "label",
+  "city",
+  "producer",
+  "movement",
+  "voices",
+  "craft",
+  "fresh",
+  "now",
+  "rising",
+  "year",
+  "essentials",
+  "deep-cuts",
+  "decade",
+] as const;
+export type EditorialArchetype = (typeof EDITORIAL_ARCHETYPES)[number];
+
+export const EDITORIAL_COVER_STYLES = [
+  "mood",
+  "scene",
+  "label",
+  "era",
+  "chart",
+  "essentials",
+] as const;
+export type EditorialCoverStyle = (typeof EDITORIAL_COVER_STYLES)[number];
+
+const editorialIndexDocument = v.looseObject({
+  version: v.literal(2),
+  channels: v.array(v.looseObject({ key: poolKey, name: poolName })),
+  moods: v.array(poolKey),
+  moments: v.array(poolKey),
+  playlists: v.array(
+    v.looseObject({
+      id: poolKey,
+      name: poolName,
+      description: v.optional(v.string(), ""),
+      archetype: v.picklist(EDITORIAL_ARCHETYPES),
+      tier: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(3)),
+      channels: v.array(poolKey),
+      moods: v.optional(v.array(poolKey), []),
+      moments: v.optional(v.array(poolKey), []),
+      genres: v.array(poolKey),
+      era: v.optional(v.tuple([v.number(), v.number()])),
+      region: v.optional(v.string()),
+      season: v.optional(v.string()),
+      year: v.optional(v.pipe(v.number(), v.integer())),
+      decade: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1900), v.multipleOf(10))),
+      energy: v.optional(v.number()),
+      valence: v.optional(v.number()),
+      sigArtists: v.optional(v.array(v.number()), []),
+      trackCount: v.pipe(v.number(), v.integer(), v.minValue(1)),
+      coverStyle: v.optional(v.picklist(EDITORIAL_COVER_STYLES), "scene"),
+      image: v.nullable(v.string()),
+      spotlight: v.optional(v.boolean()),
+      version: editionVersion,
+    }),
+  ),
+});
+
+type EditorialDocument = v.InferOutput<typeof editorialIndexDocument>;
+export type EditorialChannel = EditorialDocument["channels"][number];
+export type EditorialEntry = EditorialDocument["playlists"][number];
+
+export class EditorialIndex {
+  readonly version = 2 as const;
+  readonly channels;
+  readonly moods;
+  readonly moments;
+  readonly playlists;
+  readonly #byId;
+  readonly #byChannel = new Map<string, EditorialEntry[]>();
+  readonly #byMood = new Map<string, EditorialEntry[]>();
+  readonly #byMoment = new Map<string, EditorialEntry[]>();
+  readonly #byGenre = new Map<string, EditorialEntry[]>();
+  readonly #byArchetype = new Map<EditorialArchetype, EditorialEntry[]>();
+
+  constructor({ channels, moods, moments, playlists }: EditorialDocument) {
+    this.channels = channels;
+    this.moods = moods;
+    this.moments = moments;
+    this.playlists = playlists;
+    this.#byId = new Map(playlists.map((entry) => [entry.id, entry]));
+    const push = <K>(map: Map<K, EditorialEntry[]>, key: K, entry: EditorialEntry) => {
+      const list = map.get(key);
+      if (list) list.push(entry);
+      else map.set(key, [entry]);
+    };
+    for (const entry of playlists) {
+      push(this.#byArchetype, entry.archetype, entry);
+      for (const ch of entry.channels) push(this.#byChannel, ch, entry);
+      for (const mood of entry.moods) push(this.#byMood, mood, entry);
+      for (const moment of entry.moments) push(this.#byMoment, moment, entry);
+      for (const genre of entry.genres) push(this.#byGenre, genre, entry);
+    }
+  }
+
+  get(id: string) {
+    return this.#byId.get(id);
+  }
+
+  forChannel(key: string): readonly EditorialEntry[] {
+    return this.#byChannel.get(key) ?? [];
+  }
+
+  forMood(key: string): readonly EditorialEntry[] {
+    return this.#byMood.get(key) ?? [];
+  }
+
+  forMoment(key: string): readonly EditorialEntry[] {
+    return this.#byMoment.get(key) ?? [];
+  }
+
+  forGenre(key: string): readonly EditorialEntry[] {
+    return this.#byGenre.get(key) ?? [];
+  }
+
+  forArchetype(archetype: EditorialArchetype): readonly EditorialEntry[] {
+    return this.#byArchetype.get(archetype) ?? [];
+  }
+}
+
+export const editorialIndexSchema = v.union([
+  v.instance(EditorialIndex),
+  v.pipe(
+    editorialIndexDocument,
+    v.transform((document) => new EditorialIndex(document)),
+  ),
+]);
+
 export const playlistIndexSchema = v.union([
   v.instance(PlaylistIndex),
   v.pipe(
@@ -278,6 +412,16 @@ export const publishedTracksSchema = (version: string) =>
       v.check((tracks) => new Set(tracks.map((track) => track.artistId)).size === EDITION_SIZE),
     ),
   });
+
+export const editorialTracksSchema = (version: string) =>
+  v.looseObject({
+    version: v.literal(version),
+    description: v.optional(v.string(), ""),
+    relatedIds: v.optional(v.array(poolKey), []),
+    tracks: v.pipe(v.array(publishedTrack), v.minLength(1), v.maxLength(120)),
+  });
+
+export type EditorialTracksDocument = v.InferOutput<ReturnType<typeof editorialTracksSchema>>;
 
 export type PublishedTrack = v.InferOutput<typeof publishedTrack>;
 export type PlaylistPool = v.InferOutput<typeof playlistPoolSchema>;

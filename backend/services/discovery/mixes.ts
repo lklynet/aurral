@@ -59,6 +59,7 @@ export type Mix = {
   trackIds: number[];
   artistId?: number;
   reasons?: Map<number, string>;
+  updatedAt?: number;
 };
 
 type TrackPlays = {
@@ -400,6 +401,7 @@ async function buildDailyMixes(
   random: (id: string) => () => number,
 ) {
   const mixes: Mix[] = [];
+  const day = Math.floor(now / DAY_MS);
   const { similarGroups, similarTo } = await dailyMixGroups(userId, seedable);
   const inDailyMixes = new Set<number>();
   let daily = 0;
@@ -421,16 +423,18 @@ async function buildDailyMixes(
       albumCap: PER_ALBUM,
       // The mix is named after these artists, so they keep a real share of it.
       seedFloor: Math.min(DAILY_SEED_TRACKS, seeds.length * PER_ARTIST),
+      rotationDay: day,
     });
     if (!isDistinctDailyMix(picks, inDailyMixes)) return;
     for (const pick of picks) inDailyMixes.add(pick.artistId);
     daily += 1;
+    const coverSeed = seeds[day % seeds.length] ?? seeds[0];
     mixes.push({
       id,
       name: `Daily Mix ${daily}`,
       description: listNames(seeds.map((artist) => artist.name)),
       trackIds: picks.map((pick) => pick.trackId),
-      artistId: seeds[0]?.id,
+      artistId: coverSeed?.id,
     });
   };
   for (const seeds of similarGroups) await addDailyMix(seeds, "none");
@@ -560,6 +564,7 @@ async function buildMixes(userId: number, now: number, clock: ReturnType<typeof 
         pad: false,
         artistCap: PER_ARTIST,
         albumCap: PER_ALBUM,
+        rotationDay: Math.floor(now / DAY_MS),
       });
       return {
         id,
@@ -975,6 +980,7 @@ function listensOf(userId: number, person: BlendPartner, now: number): Mix | nul
         name: `${person.username}'s tracks`,
         description: `What ${person.username} played most in the last 30 days`,
         trackIds,
+        updatedAt: now,
       }
     : null;
 }
@@ -1014,6 +1020,7 @@ async function blendsWith(userId: number, partners: Partner[], now: number) {
       description: `${viewer} and ${name}`,
       trackIds: [...sources.keys()],
       reasons: new Map([...sources].map(([track, source]) => [track, reasonFor(source)])),
+      updatedAt: now,
     });
   }
   return { mixes, waiting };
@@ -1082,7 +1089,10 @@ function getOwnMixes(userId: number, now: number, zone?: string) {
     cached.expiresAt = now + CACHE_TTL_MS;
     return cached.mixes;
   }
-  const mixes = buildMixes(userId, now, clock);
+  const mixes = buildMixes(userId, now, clock).then((built) => ({
+    ...built,
+    mixes: built.mixes.map((mix) => ({ ...mix, updatedAt: now })),
+  }));
   cache.set(userId, {
     timeZone,
     period,
@@ -1139,13 +1149,14 @@ function savedGenreMix(userId: number, id: string, now: number) {
   const name = eraGenreStmt.get(key)?.name;
   if (!name) return null;
   const blocked = getBlockedArtistKeys(userId);
-  return genreMix(
+  const mix = genreMix(
     { key, name },
     match[2] ?? Number(match[1]),
     blocked,
     recentListening(userId, now, blocked, tags),
     mixRandom(userId, now),
   );
+  return mix ? { ...mix, updatedAt: now } : null;
 }
 
 export function forgetUserMixes(userId: number) {

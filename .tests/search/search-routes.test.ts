@@ -346,7 +346,12 @@ test("native playlist search ranks editions with public matches without opening 
       }),
     );
   });
-  metadataHandler = (_request, response) => {
+  metadataHandler = (request, response) => {
+    if (request.url === "/v1/editorial") {
+      response.writeHead(404, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: "Not found" }));
+      return;
+    }
     response.writeHead(200, { "content-type": "application/json" });
     response.end(JSON.stringify(poolIndex));
   };
@@ -361,7 +366,7 @@ test("native playlist search ranks editions with public matches without opening 
   );
   assert.deepEqual(
     metadataRequests.map(({ url }) => url),
-    ["/v1/playlists"],
+    ["/v1/editorial", "/v1/playlists"],
   );
   assert.deepEqual(sources, ["/v1/playlists"]);
   const era = await fetch(`${app.url}/api/search/playlists?catalog=aurral&q=1960s+jazz`);

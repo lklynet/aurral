@@ -80,13 +80,14 @@ export default new Hono<AppEnv>()
       v.object({
         category: shelfQuery.entries.category,
         section: v.optional(v.pipe(v.string(), v.maxLength(40))),
+        timeZone: v.optional(timeZone),
       }),
     ),
     async (c) => {
       try {
         c.header("Cache-Control", "no-store");
-        const { category, section } = c.req.valid("query");
-        return c.json(await getExplorePage(c.var.user.id, category, section), 200);
+        const { category, section, timeZone: tz } = c.req.valid("query");
+        return c.json(await getExplorePage(c.var.user.id, category, section, tz), 200);
       } catch (error) {
         return sendPlaylistError(c, error, "Failed to load Explore");
       }

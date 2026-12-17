@@ -76,6 +76,7 @@ const IDLE_SNAPSHOT: AudioSnapshot = {
 const LEVELING_TARGET_LUFS = -14;
 const LOUDNESS_HEADER = "X-Aurral-Loudness";
 const HAVE_METADATA = 1;
+const PREVIEW_START_SECONDS = 5;
 
 export function levelingGain(lufs: number) {
   return Math.min(1, 10 ** ((LEVELING_TARGET_LUFS - lufs) / 20));
@@ -270,6 +271,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
   function trackTime(position: number, jumped: boolean) {
     const entry = current;
     if (!entry) return;
+    if (entry.fallbackSrc && position >= PREVIEW_START_SECONDS) entry.fallbackSrc = undefined;
     if (jumped) {
       entry.tracker.seeking();
       emitSeek();
@@ -334,10 +336,13 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     listen("error", () => {
       const entry = current;
       if (!entry) return;
-      if (entry.fallbackSrc && !entry.started) {
+      if (entry.fallbackSrc) {
         entry.src = entry.fallbackSrc;
         entry.fallbackSrc = undefined;
         entry.startAt = 0;
+        entry.loaded = false;
+        entry.playing = false;
+        entry.loading = entry.wantsPlay;
         if (entry.handlers) entry.handlers.onPlayed = undefined;
         loadStream(entry);
         return;

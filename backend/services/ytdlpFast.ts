@@ -1265,7 +1265,8 @@ async function runPythonWorkerExtract(
   }
 }
 
-function pruneExtractedCache() {
+function cachedExtraction(videoId: string, refresh: boolean) {
+  if (refresh) extractedAudioCache.delete(videoId);
   const now = Date.now();
   for (const [key, entry] of extractedAudioCache) {
     if (entry.expiresAt <= now) extractedAudioCache.delete(key);
@@ -1275,16 +1276,13 @@ function pruneExtractedCache() {
     if (!oldest) break;
     extractedAudioCache.delete(oldest);
   }
-}
-
-export function forgetYtdlpExtraction(videoId: string) {
-  extractedAudioCache.delete(videoId);
+  return extractedAudioCache.get(videoId);
 }
 
 export function prefetchYtdlpExtract(
   binary: string,
   url: string,
-  { allowInTest = false, timeoutMs = 15_000 } = {},
+  { allowInTest = false, timeoutMs = 15_000, refresh = false } = {},
 ) {
   if (youtubeLimited() || !canUseFastDownload(url, allowInTest)) return null;
   const videoId = extractYoutubeVideoId(url);
@@ -1292,10 +1290,9 @@ export function prefetchYtdlpExtract(
   const { zipapp, resolved } = isPythonZipapp(binary);
   if (!zipapp || !resolved) return null;
   noteYtdlpActivity();
-  pruneExtractedCache();
-  const existing = extractedAudioCache.get(videoId);
-  if (existing && existing.expiresAt > Date.now()) return existing.promise;
-  const promise = getPrimedYoutubeSession()
+  const existing = cachedExtraction(videoId, refresh);
+  if (existing) return existing.promise;
+  const promise = getPrimedYoutubeSession({ refresh })
     .then((session) => (session ? runPythonWorkerExtract(resolved, url, session, timeoutMs) : null))
     .then((result) => {
       if (!result && extractedAudioCache.get(videoId)?.promise === promise) {

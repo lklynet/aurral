@@ -50,6 +50,13 @@ function Collection({ id }: { id: string }) {
   );
 }
 
+const CHANNEL_IDS = new Set(["moods", "scenes", "labels"]);
+const CHANNEL_PREFIXES = ["genre-", "channel-", "mood-", "moment-", "decade-", "playlist-"];
+
+function isExploreChannel(id: string) {
+  return CHANNEL_IDS.has(id) || CHANNEL_PREFIXES.some((prefix) => id.startsWith(prefix));
+}
+
 export default function DiscoverPlaylistCategoryPage() {
   const id = useParams().categoryId ?? "";
   const { pathname, search } = useLocation();
@@ -58,7 +65,6 @@ export default function DiscoverPlaylistCategoryPage() {
   if (pathname.startsWith("/discover/playlists/"))
     return <Navigate replace to={explorePath(id) + search} />;
   if (id === "genres" || id === "decades") return <ExploreDirectory decades={id === "decades"} />;
-  if (!id.startsWith("genre-") && !id.startsWith("decade-") && !id.startsWith("playlist-"))
-    return <ExploreChannel id="home" section={id} />;
+  if (!isExploreChannel(id)) return <ExploreChannel id="home" section={id} />;
   return <ExploreChannel id={id} section={params.get("section") ?? undefined} />;
 }

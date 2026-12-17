@@ -43,6 +43,7 @@ type RadioOptions = {
   artistCap?: number;
   albumCap?: number;
   seedFloor?: number;
+  rotationDay?: number;
 };
 
 type ArtistRow = Pick<LibraryArtistsRow, "id" | "name" | "mbid">;
@@ -1000,11 +1001,19 @@ function buildRadioCandidatePool(params: {
   return pool.filter((candidate) => scores.has(candidate.artistId));
 }
 
+function dailyRotationWeight(trackId: number, userId: number | null | undefined, day: number) {
+  const phase = (((trackId + (userId ?? 0) + day) % 3) + 3) % 3;
+  if (phase === 0) return 1;
+  if (phase === 1) return RECENT_PENALTY;
+  return 0.45;
+}
+
 function buildRadioWeightFunction(
   candidates: Candidate[],
   scores: Map<number, number>,
   userId: number | null | undefined,
   now: number,
+  rotationDay?: number,
 ) {
   const tracksPerArtist = new Map<number, number>();
   for (const candidate of candidates) {
@@ -1015,7 +1024,8 @@ function buildRadioWeightFunction(
     ((scores.get(candidate.artistId) ?? FALLBACK_SCORE) *
       (signals.songs.has(candidate.trackKey) ? 2 : 1) *
       (signals.artists.has(candidate.artistKey) ? 1.5 : 1) *
-      (signals.recent.has(candidate.trackId) ? RECENT_PENALTY : 1)) /
+      (signals.recent.has(candidate.trackId) ? RECENT_PENALTY : 1) *
+      (rotationDay != null ? dailyRotationWeight(candidate.trackId, userId, rotationDay) : 1)) /
     Math.sqrt(tracksPerArtist.get(candidate.artistId) ?? 1);
 }
 
@@ -1061,6 +1071,7 @@ function normalizeRadioOptions(options: RadioOptions) {
     artistCap: options.artistCap,
     albumCap: options.albumCap,
     seedFloor: options.seedFloor,
+    rotationDay: options.rotationDay,
   };
 }
 
@@ -1079,6 +1090,7 @@ export async function radioPicks(options: RadioOptions) {
     artistCap,
     albumCap,
     seedFloor,
+    rotationDay,
   } = normalizeRadioOptions(options);
   const size = radioSize(limit);
   const useGenres = fill !== "none";
@@ -1111,7 +1123,7 @@ export async function radioPicks(options: RadioOptions) {
 
   const selection = {
     candidates,
-    weightOf: buildRadioWeightFunction(candidates, scores, userId, now),
+    weightOf: buildRadioWeightFunction(candidates, scores, userId, now, rotationDay),
     limit: size,
     random,
     seedArtistIds,

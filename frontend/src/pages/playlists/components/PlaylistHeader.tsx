@@ -7,7 +7,7 @@ import {
 } from "../../../components/LibraryItemMenu";
 import { Pause, SoundWave } from "../../../components/icons";
 import { formatTrackTotal } from "../../../utils/trackAvailability";
-import { PlaylistTrackCount } from "./PlaylistTrackCount";
+import { PlaylistTrackCount, joinMeta } from "./PlaylistTrackCount";
 import type { usePlaylistTrackPlayback } from "./playlistTrackComponents";
 
 export function PlaylistHeader({
@@ -16,6 +16,7 @@ export function PlaylistHeader({
   description,
   source,
   trackTotal,
+  details = [],
   playback,
   children,
   items = [],
@@ -25,6 +26,7 @@ export function PlaylistHeader({
   description?: string | null;
   source: ReactNode;
   trackTotal: number;
+  details?: ReactNode[];
   playback: ReturnType<typeof usePlaylistTrackPlayback>;
   children?: ReactNode;
   items?: LibraryMenuItem[];
@@ -53,11 +55,14 @@ export function PlaylistHeader({
       meta={
         <>
           {source && <span className="playlist-detail__source">{source}</span>}
-          {total ? (
-            <PlaylistTrackCount counts={counts} />
-          ) : (
-            Number.isFinite(trackTotal) && formatTrackTotal(trackTotal)
-          )}
+          {joinMeta([
+            total ? (
+              <PlaylistTrackCount counts={counts} />
+            ) : (
+              Number.isFinite(trackTotal) && formatTrackTotal(trackTotal)
+            ),
+            ...details,
+          ])}
         </>
       }
       actions={
