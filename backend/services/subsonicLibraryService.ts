@@ -1,4 +1,5 @@
 import { getStarsChangedStmt, touchStars } from "./starChanges.ts";
+import { forwardFavoriteFeedback } from "./favoriteFeedback.ts";
 import * as v from "valibot";
 import { lenientCount, lenientText } from "./integrationData.ts";
 import { audioContentType } from "./audioFileStream.ts";
@@ -1982,6 +1983,19 @@ function resolveStarTargets(user: SubsonicUser, values: string[], skipLibraryVal
   return { parsed, playlistSongs, userId: user.id };
 }
 
+function activeLibrarySongKeys(user: SubsonicUser) {
+  return new Set(
+    libraryStarRows(user, starredRows(user)).flatMap((row) =>
+      row.entity_kind === "song" ? [row.entity_key] : [],
+    ),
+  );
+}
+
+const addedKeys = (before: Set<string>, after: Set<string>) =>
+  [...after].filter((key) => !before.has(key));
+const removedKeys = (before: Set<string>, after: Set<string>) =>
+  [...before].filter((key) => !after.has(key));
+
 export async function starMany(
   user: SubsonicUser,
   values: string[],
@@ -1998,6 +2012,7 @@ export async function starMany(
     await discardLibraryJobs(linked.createdJobIds);
     return false;
   }
+  const before = activeLibrarySongKeys(user);
   try {
     linked.commit(() => {
       keepSongsInLibrary(parsed.flatMap((target) => (target.kind === "song" ? [target.key] : [])));
@@ -2012,6 +2027,8 @@ export async function starMany(
     await discardLibraryJobs(linked.createdJobIds);
     throw error;
   }
+  const added = addedKeys(before, activeLibrarySongKeys(user));
+  if (added.length) void forwardFavoriteFeedback(userId, added, 1);
   return true;
 }
 
@@ -2031,6 +2048,7 @@ export function unstarMany(user: SubsonicUser, values: string[]) {
   );
   const rows = starredRows(user);
   const libraryRows = libraryStarRows(user, rows);
+  const before = activeLibrarySongKeys(user);
   const removed: { id: string; starredAt: number }[] = [];
   const removeStars = db.transaction(() => {
     rows.forEach((row, index) => {
@@ -2050,6 +2068,8 @@ export function unstarMany(user: SubsonicUser, values: string[]) {
     if (removed.length) touchStars(user.id);
   });
   removeStars();
+  const cleared = removedKeys(before, activeLibrarySongKeys(user));
+  if (cleared.length) void forwardFavoriteFeedback(user.id, cleared, 0);
   return removed;
 }
 
@@ -2100,6 +2120,7 @@ export function restoreStars(user: SubsonicUser, entries: unknown) {
   if (!parsed.length || !user?.id || restorable.length !== parsed.length) {
     return false;
   }
+  const before = activeLibrarySongKeys(user);
   const addStars = db.transaction(() => {
     let changed = false;
     for (const { target, starredAt } of restorable) {
@@ -2108,6 +2129,8 @@ export function restoreStars(user: SubsonicUser, entries: unknown) {
     if (changed) touchStars(user.id);
   });
   addStars();
+  const restored = addedKeys(before, activeLibrarySongKeys(user));
+  if (restored.length) void forwardFavoriteFeedback(user.id, restored, 1);
   return true;
 }
 
