@@ -58,6 +58,7 @@ const FIELDS = {
   barcode: "barcode",
   catalogNumber: "catalogNumber",
   releaseTrackMbid: "mbReleaseTrackId",
+  acoustidId: "acoustId",
   compilation: "compilation",
   discSubtitle: "discSubtitle",
 } as const;
@@ -164,6 +165,7 @@ const FIELD_NORMALIZERS: Record<AudioTagField, (value: unknown) => TagFieldValue
   media: text,
   barcode: text,
   releaseTrackMbid: text,
+  acoustidId: text,
 };
 
 function normalize(field: AudioTagField, value: unknown) {
@@ -211,6 +213,7 @@ function readFields(metadata: IAudioMetadata) {
     barcode: first(c.barcode),
     catalogNumber: texts(c.catalogNumber),
     releaseTrackMbid: first(c.mbReleaseTrackId),
+    acoustidId: first(c.acoustId),
     compilation: typeof c.compilation === "boolean" ? c.compilation : undefined,
     discSubtitle: texts(c.discSubtitle),
   };
@@ -434,6 +437,7 @@ const PATCH_TXXX_FIELDS: readonly [keyof TagPatch, readonly string[]][] = [
   ["mbReleaseGroupId", ["musicbrainz release group id", "musicbrainz album id"]],
   ["mbReleaseId", ["musicbrainz album id", "musicbrainz release group id"]],
   ["mbReleaseTrackId", ["musicbrainz release track id"]],
+  ["acoustId", ["acoustid id", "acoustid_id"]],
   ["releaseCountry", ["musicbrainz album release country", "releasecountry"]],
   ["barcode", ["barcode"]],
   ["catalogNumber", ["catalognumber"]],
@@ -668,6 +672,9 @@ const PATCH_APPLIERS: Record<AudioTagField, (patch: TagPatch, value: TagFieldVal
   },
   releaseTrackMbid: (patch, value) => {
     patch.mbReleaseTrackId = value === null ? null : text(value);
+  },
+  acoustidId: (patch, value) => {
+    patch.acoustId = value === null ? null : text(value);
   },
   compilation: (patch, value) => {
     patch.compilation = value === null ? null : Boolean(value);
