@@ -284,6 +284,39 @@ test("Shows finds the same tour date as the artist page after choosing a locatio
   }
 });
 
+test("a listener's Subsonic star reaches ListenBrainz as recording feedback", async () => {
+  const [song] = v.parse(
+    songs,
+    await subsonic(ports, LISTENER, "search3", [
+      ["query", "Idioteque"],
+      ["songCount", "1"],
+    ]),
+  )["subsonic-response"].searchResult3.song;
+  assert.ok(song);
+  const track = aurralRows(
+    "SELECT mbid FROM library_tracks WHERE title=? AND artist_name='Radiohead'",
+    song.title,
+  )[0];
+  assert.ok(track?.mbid);
+  await subsonic(ports, LISTENER, "star", [["id", song.id]]);
+  try {
+    await until("the star to reach ListenBrainz", async () => {
+      const sent = v.parse(outsideRequests, await getJson(`${local(ports.outside)}/requests`));
+      return sent.some(
+        (req) =>
+          req.host === "api.listenbrainz.org" &&
+          req.path === "/1/feedback/recording-feedback" &&
+          v.is(
+            v.object({ recording_mbid: v.literal(String(track.mbid)), score: v.literal(1) }),
+            JSON.parse(req.body),
+          ),
+      );
+    });
+  } finally {
+    await subsonic(ports, LISTENER, "unstar", [["id", song.id]]);
+  }
+});
+
 test("a linked listener exports a private playlist to ListenBrainz", async () => {
   const listener = new AurralApi(ports);
   await listener.login(LISTENER);

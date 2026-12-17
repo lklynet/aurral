@@ -262,6 +262,11 @@ const originalSettings = dbOps.getSettings();
 
 beforeEach(async (t) => {
   stubMissingMusicbrainz(t);
+  const client = await import("../../backend/services/apiClients/listenbrainz.ts");
+  const mapper = vi.spyOn(client, "listenbrainzLookupRecording").mockResolvedValue(null);
+  t.onTestFinished(() => {
+    mapper.mockRestore();
+  });
   providerDown = false;
   await rm(root, { recursive: true, force: true });
   await rm(outside, { recursive: true, force: true });
@@ -1356,3 +1361,30 @@ function requireValue<T>(value: T | null | undefined): T {
   assert.ok(value != null);
   return value;
 }
+
+test("unmatched tracks on the same album get independent recording lookups", async () => {
+  const { listenbrainzLookupRecording } =
+    await import("../../backend/services/apiClients/listenbrainz.ts");
+  const { planTagFill } = await import("../../backend/services/libraryFiles/tagFill.ts");
+  const cache = new Map();
+  for (const title of ["First track", "Second track"]) {
+    const filePath = await makeTrack(path.join(outside, title + ".flac"), {
+      artist: "Missing Artist",
+      album: "Missing Album",
+      title,
+    });
+    await planTagFill(
+      {
+        filePath,
+        album: { title: "Missing Album", releaseGroupMbid: null, releaseMbid: null, year: null },
+        artist: { name: "Missing Artist", mbid: null },
+        file: { title, trackNumber: null, discNumber: null, durationMs: null },
+      },
+      cache,
+    );
+  }
+  assert.deepEqual(
+    vi.mocked(listenbrainzLookupRecording).mock.calls.map(([input]) => input.recordingName),
+    ["First track", "Second track"],
+  );
+});

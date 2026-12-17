@@ -1,10 +1,12 @@
 export { musicbrainzGetArtistNameByMbid, musicbrainzSearchArtistsByTag } from "./musicbrainz.ts";
 
 export {
+  listenbrainzGetUserFeedback,
   buildListenbrainzJspfPayload,
   listenbrainzCreatePlaylist,
   listenbrainzRequest,
   listenbrainzSubmit,
+  listenbrainzSubmitFeedback,
   listenbrainzValidateToken,
   normalizeListenbrainzBaseUrl,
 } from "./listenbrainz.ts";

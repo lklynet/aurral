@@ -183,6 +183,7 @@ function respondPlaylistById(path: string, music: Parameters<Outside["respond"]>
 
 function respondPost(path: string, body: string, music: Music) {
   if (path === "/1/submit-listens") return { status: "ok" };
+  if (path === "/1/feedback/recording-feedback") return { status: "ok" };
   if (path === "/1/playlist/create") {
     return { status: "ok", playlist_mbid: "ede00000-0000-4000-8000-0000000000a3" };
   }

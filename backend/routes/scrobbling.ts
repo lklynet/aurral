@@ -11,6 +11,7 @@ import type { AppEnv } from "../middleware/requestUser.ts";
 import { validateExternalUrl } from "../services/urlValidator.ts";
 import { getKoitoListenBrainzBaseUrl, normalizeKoitoBaseUrl } from "../services/koitoClient.ts";
 import { scrobbleConnectionStore } from "../services/scrobbleConnectionStore.ts";
+import { syncLovedRecordingsFromListenBrainz } from "../services/listenbrainzFeedbackSync.ts";
 import { logger } from "../services/logger.ts";
 import { requestUserDiscoveryRefresh } from "../services/discovery/index.ts";
 import {
@@ -139,6 +140,16 @@ export default new Hono<AppEnv>()
   .delete("/listenbrainz/link", requireAuth, (c) => {
     scrobbleConnectionStore.deleteConnection(c.var.user.id, "listenbrainz");
     return c.body(null, 204);
+  })
+  .post("/listenbrainz/sync-feedback", requireAuth, requireUserAccount, async (c) => {
+    try {
+      const result = await syncLovedRecordingsFromListenBrainz(c.var.user.id);
+      if (!result) return c.json({ error: "ListenBrainz account is not connected" }, 400);
+      return c.json({ synced: true as const, ...result }, 200);
+    } catch (error) {
+      const status = providerErrorStatus(error);
+      return c.json({ error: "Could not sync loved recordings from ListenBrainz" }, status);
+    }
   })
   .put("/koito/link", requireAuth, requireUserAccount, validate("json", koitoBody), async (c) => {
     const parsed = parseKoitoLinkInput(c.var.user.id, c.req.valid("json"));
