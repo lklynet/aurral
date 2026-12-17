@@ -3189,6 +3189,46 @@ test("a manual album pick whose step fails for good fails the tracks it held wit
   assert.equal(album.queued.length, 0);
 });
 
+test("a manual album pick imports the picked track even when the release judge cannot place its file", async (t) => {
+  const album = await failedAlbumRequest(t, "manual-album-unplaced");
+  const folder = join(state.baseDir, "manual-album-unplaced");
+  await mkdir(folder, { recursive: true });
+  for (const [index, title] of LIGHTHOUSE.entries()) {
+    await writeAudioFixture(join(folder, `0${index + 1} ${title}.flac`), {
+      seconds: index === 1 ? 20 : 1,
+      tags: { title, artist: "The Band" },
+      overwrite: true,
+    });
+  }
+  mockNzbget(t, folder);
+
+  assert.equal(await album.pick(album.ids[1]!), true);
+  await album.run();
+
+  assert.equal(trackedJob(downloadTracker, album.ids[1]).status, "done");
+  assert.equal(basename(trackedJob(downloadTracker, album.ids[1]).finalPath!), "02 - Ebbe.flac");
+  assert.equal(album.queued.length, 0);
+});
+
+test("a manual album pick still imports the picked track when the release cannot be read at the end", async (t) => {
+  const album = await failedAlbumRequest(t, "manual-album-unread");
+  const folder = join(state.baseDir, "manual-album-unread");
+  await writeTracks(folder, LIGHTHOUSE);
+  mockNzbget(t, folder);
+
+  assert.equal(await album.pick(album.ids[1]!), true);
+  const grab = requireFixture(album.queued.shift());
+  album.queued.push({ ...grab, releaseMbid: null });
+  await album.run();
+
+  assert.deepEqual(statuses(album.ids), [
+    ["Nordwind", "failed"],
+    ["Ebbe", "done"],
+    ["Flut", "failed"],
+  ]);
+  assert.equal(album.queued.length, 0);
+});
+
 test("failed tracks the picked release cannot take stay failed with their own reason", async (t) => {
   const album = await failedAlbumRequest(t, "manual-album-members");
   const [nordwind, ebbe, flut] = album.ids;
@@ -3222,15 +3262,18 @@ test("failed tracks the picked release cannot take stay failed with their own re
     "library",
   );
   downloadTracker.setFailed(otherRequest, "Another request");
+  const untouched = [flut!, bonus, otherRequest];
+  const before = untouched.map((id) => trackedJob(downloadTracker, id));
 
   assert.equal(await album.pick(ebbe!), true);
 
   assert.deepEqual([...(album.queued[0]?.albumGroupJobIds ?? [])].sort(), [ebbe, nordwind].sort());
   assert.deepEqual(
-    [flut!, bonus, otherRequest].map((id) => {
-      const job = trackedJob(downloadTracker, id);
-      return [job.status, job.error];
-    }),
+    untouched.map((id) => trackedJob(downloadTracker, id)),
+    before,
+  );
+  assert.deepEqual(
+    before.map((job) => [job.status, job.error]),
     [
       ["failed", "Pinned elsewhere"],
       ["failed", "Not on this release"],

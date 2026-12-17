@@ -1446,6 +1446,7 @@ export class DownloadTracker {
     job: DownloadJob,
     release: TrackerRelease | null | undefined,
     albumResearchJobIds?: string[],
+    pending = () => this._toJobs(selectPendingByAlbumMbidStmt.all(String(job.albumMbid))),
   ) {
     const none = { members: [] as DownloadJob[], places: new Map<number, string>() };
     if (!release || !job.albumMbid) return none;
@@ -1471,12 +1472,7 @@ export class DownloadTracker {
     if (!fits(job) || (job.upgradeForJobId && !ownerActive(job))) return none;
     const candidates =
       job.requestGroupId || job.upgradeForJobId
-        ? [
-            job,
-            ...this._toJobs(selectPendingByAlbumMbidStmt.all(job.albumMbid)).filter(
-              (entry) => entry.id !== job.id && joins(entry),
-            ),
-          ]
+        ? [job, ...pending().filter((entry) => entry.id !== job.id && joins(entry))]
         : [job];
     const byId = new Map(candidates.map((entry) => [entry.id, entry]));
     const places = mapRequest(release, candidates).wanted;
@@ -1762,23 +1758,23 @@ export class DownloadTracker {
   }
 
   // The album's other failed tracks of the request join the picked release's
-  // download when the release lists them. A track that cannot join is failed
-  // again as it was, so it starts no search of its own.
+  // download when the release lists them, judged as they would be once
+  // pending. A track that cannot join is left as it was.
   _holdManualPickAlbum(payload: PipelinePayload, job: DownloadJob, release: TrackerRelease) {
     const failed = this._toJobs(selectFailedByAlbumMbidStmt.all(String(job.albumMbid))).filter(
       (entry) => entry.id !== job.id && entry.requestGroupId === job.requestGroupId,
     );
-    if (failed.length === 0) return [];
-    for (const entry of failed) this.setPending(entry.id, entry.error);
+    const asPending = failed.map((entry) => ({
+      ...entry,
+      status: "pending" as const,
+      quickSearchedSources: [],
+    }));
     const ids = [job.id, ...failed.map((entry) => entry.id)];
-    const { members, places } = this._releaseMembers(job, release, ids);
-    const joined = new Set(members.map((member) => member.id));
-    for (const entry of failed) {
-      if (joined.has(entry.id)) continue;
-      this.setFailed(entry.id, entry.error);
-      this.updateDownloadMetadata(entry.id, entry);
-    }
+    const { members, places } = this._releaseMembers(job, release, ids, () => asPending);
     if (members.length < 2) return [];
+    for (const member of members) {
+      if (member.id !== job.id) this.setPending(member.id, member.error);
+    }
     this._holdForRelease(payload, members, places, release);
     return members;
   }

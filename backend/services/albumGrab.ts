@@ -39,6 +39,8 @@ import {
 import { downloadDestinationForJob } from "./downloadJobs/downloadOwnership.ts";
 import { exclusiveAlbumSource } from "./downloadSourceService.ts";
 import { attemptRelease } from "./releaseResolver.ts";
+import type { ReleaseManifest } from "./releaseManifest.ts";
+import { selectVerifiedDownloadedFile } from "./trackMatching/postDownloadValidator.ts";
 
 type AlbumGrabCandidate = { raw?: unknown; releaseVerified?: unknown };
 
@@ -410,6 +412,57 @@ async function importAcceptedAlbumTrack({
   }
 }
 
+// The track picked by hand takes its file as a pick of one track does,
+// whatever the release judge makes of the rest of the album.
+async function pickedTrackMatch(
+  payload: PipelinePayload,
+  jobs: DownloadJob[],
+  filePaths: string[] | undefined,
+  manifest: ReleaseManifest | null,
+  source: string,
+): Promise<AssignedAlbumMatch | null> {
+  const job =
+    payload.manualSelection === true ? jobs.find((entry) => entry.id === payload.jobId) : null;
+  if (!job) return null;
+  const found = await selectVerifiedDownloadedFile({
+    request: buildResolvedJobTrack(job, payload.track),
+    filePaths: filePaths ?? [],
+    source,
+    options: { release: manifest, manualSelection: true },
+  });
+  if (!found.filePath) return null;
+  return {
+    jobId: job.id,
+    filePath: found.filePath,
+    trackNumber: job.trackNumber ?? null,
+    discNumber: job.discNumber ?? 1,
+    validation: found.validation,
+  };
+}
+
+// Only a listing the release judge accepted proves the release. A Usenet
+// title never does, and a candidate queued before candidates said so is
+// judged by its files like one.
+async function assignAlbumFiles(
+  payload: PipelinePayload,
+  jobs: DownloadJob[],
+  picked: AssignedAlbumMatch | null,
+  manifest: ReleaseManifest | null,
+  filePaths: string[] | undefined,
+  source: string,
+) {
+  const assigned = manifest
+    ? await assignDownloadedAlbumFiles({
+        jobs: jobs.filter((job) => job.id !== picked?.jobId),
+        filePaths,
+        source,
+        manifest,
+        verified: getPayloadCandidate<AlbumGrabCandidate>(payload)?.releaseVerified === true,
+      })
+    : { accepted: [], rejected: [], unreadableCount: 0 };
+  return { ...assigned, accepted: picked ? [picked, ...assigned.accepted] : assigned.accepted };
+}
+
 async function finalizeAlbumGrabOutcome<Payload extends PipelinePayload>(
   payload: Payload,
   resetFields: Record<string, unknown>,
@@ -441,18 +494,9 @@ export async function finishAlbumGrab<Payload extends PipelinePayload>(
   if (jobs.length === 0) return null;
   recordAlbumGrabQueued(payload, jobs);
   const manifest = await attemptRelease(payload, downloadTracker.getJob(payload.jobId));
-  if (!manifest) return fallbackAlbumGrabToTracks(payload, NO_RELEASE_REASON);
-  // Only a listing the release judge accepted proves the release. A Usenet
-  // title never does, and a candidate queued before candidates said so is
-  // judged by its files like one.
-  const assigned = await assignDownloadedAlbumFiles({
-    jobs,
-    filePaths,
-    source,
-    manifest,
-    verified: getPayloadCandidate<AlbumGrabCandidate>(payload)?.releaseVerified === true,
-    pickedJobId: payload.manualSelection === true ? payload.jobId : null,
-  });
+  const picked = await pickedTrackMatch(payload, jobs, filePaths, manifest, source);
+  if (!manifest && !picked) return fallbackAlbumGrabToTracks(payload, NO_RELEASE_REASON);
+  const assigned = await assignAlbumFiles(payload, jobs, picked, manifest, filePaths, source);
   if (assigned.rejected.length > 0) {
     logger.info(source, "Album files failed verification", {
       jobId: payload.jobId,
@@ -484,6 +528,7 @@ export async function finishAlbumGrab<Payload extends PipelinePayload>(
       reasons,
     });
   }
+  if (!manifest) return fallbackAlbumGrabToTracks(payload, NO_RELEASE_REASON);
   if (assigned.accepted.length === 0 || (filePaths || []).length > assigned.unreadableCount) {
     blockAlbumGrabSource(payload, albumGrabJobs(payload));
   }
