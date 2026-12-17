@@ -28,6 +28,8 @@ const unique = <Item>(field: keyof Item & string) =>
     `each ${field} must be unique`,
   );
 
+const tagSuggestion = v.pipe(text(60), v.excludes(",", "tag suggestions cannot contain commas"));
+
 const settingSchema = v.pipe(
   v.object({
     key,
@@ -36,7 +38,7 @@ const settingSchema = v.pipe(
     required: v.optional(v.boolean(), false),
     help: v.optional(text(300)),
     placeholder: v.optional(text(60)),
-    suggestions: v.optional(v.pipe(v.array(text(60)), v.maxLength(200))),
+    suggestions: v.optional(v.pipe(v.array(tagSuggestion), v.maxLength(200))),
   }),
   v.check(
     (setting) => !setting.suggestions || setting.type === "tags",
