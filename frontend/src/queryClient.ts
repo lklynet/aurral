@@ -250,7 +250,10 @@ export const queryKeys = {
     query,
     options,
   ],
-  searchUnified: (query: string, limit: number): QueryKey => ["search", "unified", query, limit],
+  searchUnified: (query: string, limit: number, musicbrainz?: string): QueryKey =>
+    musicbrainz
+      ? ["search", "unified", query, limit, musicbrainz]
+      : ["search", "unified", query, limit],
   searchLibrary: (query: string, limit: number): QueryKey => ["search", "library", query, limit],
   searchPlaylists: (query: string): QueryKey => [...discoveryPlaylists, "search", query],
   searchLabels: (query: string): QueryKey => ["search", "labels", query],

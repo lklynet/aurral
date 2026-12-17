@@ -913,3 +913,296 @@ test("unified and scoped search report inLibrary and album status from the Libra
     [[artistMbid, true]],
   );
 });
+
+test("unified search merges MusicBrainz recordings and release groups without duplicating AurralBrainz hits (#2580)", async () => {
+  const mainRec = "384b0bb5-0487-4f42-8f7a-111111111111";
+  const remixRec = "a2860000-0000-4000-8000-222222222222";
+  const editRec = "e1430000-0000-4000-8000-333333333333";
+  const scoreAlbum = "11111111-1111-4111-8111-111111111111";
+  const soundtrackAlbum = "581b136d-5e67-3113-9643-7ead267a9ad6";
+  const mbCalls: string[] = [];
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const rawUrl = input instanceof Request ? input.url : String(input);
+    const parsed = new URL(rawUrl);
+    if (parsed.hostname === "musicbrainz.org") {
+      mbCalls.push(`${parsed.pathname}?${parsed.searchParams.get("query") ?? ""}`);
+      if (parsed.pathname === "/ws/2/recording") {
+        const q = (parsed.searchParams.get("query") ?? "").toLowerCase();
+        if (q.includes("sinden")) {
+          return Response.json({
+            recordings: [
+              {
+                id: remixRec,
+                score: 100,
+                title: "More Is Enough (Sinden remix)",
+                length: 220_000,
+                "artist-credit": [
+                  {
+                    name: "Plan B",
+                    joinphrase: " feat. ",
+                    artist: { id: "plan-b", name: "Plan B" },
+                  },
+                  {
+                    name: "Epic Man",
+                    joinphrase: "",
+                    artist: { id: "epic-man", name: "Epic Man" },
+                  },
+                ],
+                releases: [
+                  {
+                    id: "rel-ep",
+                    title: "Epic Man Remixes",
+                    status: "Official",
+                    date: "2006-05-01",
+                    "release-group": {
+                      id: "rg-epic-man",
+                      title: "Epic Man Remixes",
+                      "primary-type": "EP",
+                      "secondary-types": ["Remix"],
+                    },
+                  },
+                ],
+              },
+            ],
+          });
+        }
+        return Response.json({
+          recordings: [
+            {
+              id: mainRec,
+              score: 100,
+              title: "More Is Enough",
+              length: 242_000,
+              "artist-credit": [{ name: "Plan B", artist: { id: "plan-b", name: "Plan B" } }],
+              releases: [
+                {
+                  id: "rel-main",
+                  title: "Who Needs Actions When You Got Words",
+                  status: "Official",
+                  date: "2006-06-26",
+                  "release-group": {
+                    id: "rg-main",
+                    title: "Who Needs Actions When You Got Words",
+                    "primary-type": "Album",
+                    "secondary-types": [],
+                  },
+                },
+              ],
+            },
+            {
+              id: remixRec,
+              score: 100,
+              title: "More Is Enough (Sinden remix)",
+              length: 220_000,
+              "artist-credit": [
+                { name: "Plan B", joinphrase: " feat. ", artist: { id: "plan-b", name: "Plan B" } },
+                { name: "Epic Man", joinphrase: "", artist: { id: "epic-man", name: "Epic Man" } },
+              ],
+              releases: [
+                {
+                  id: "rel-bootleg",
+                  title: "Bootleg Mix",
+                  status: "Bootleg",
+                  date: "2006-01-01",
+                  "release-group": {
+                    id: "rg-bootleg",
+                    title: "Bootleg Mix",
+                    "primary-type": "Album",
+                    "secondary-types": ["Compilation"],
+                  },
+                },
+                {
+                  id: "rel-ep",
+                  title: "Epic Man Remixes",
+                  status: "Official",
+                  date: "2006-05-01",
+                  "release-group": {
+                    id: "rg-epic-man",
+                    title: "Epic Man Remixes",
+                    "primary-type": "EP",
+                    "secondary-types": ["Remix"],
+                  },
+                },
+              ],
+            },
+            {
+              id: editRec,
+              score: 80,
+              title: "More Is Enough",
+              length: 103_000,
+              "artist-credit": [{ name: "Plan B", artist: { id: "plan-b", name: "Plan B" } }],
+              releases: [
+                {
+                  id: "rel-main",
+                  title: "Who Needs Actions When You Got Words",
+                  status: "Official",
+                  date: "2006-06-26",
+                  "release-group": {
+                    id: "rg-main",
+                    title: "Who Needs Actions When You Got Words",
+                    "primary-type": "Album",
+                    "secondary-types": [],
+                  },
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (parsed.pathname === "/ws/2/release-group") {
+        return Response.json({
+          "release-groups": [
+            {
+              id: scoreAlbum,
+              score: 100,
+              title: "Need for Speed: ProStreet (Original Video Game Score)",
+              "primary-type": "Album",
+              "secondary-types": ["Soundtrack"],
+              "first-release-date": "2007-11-13",
+              "artist-credit": [{ name: "Junkie XL", artist: { id: "jxl", name: "Junkie XL" } }],
+            },
+            {
+              id: soundtrackAlbum,
+              score: 100,
+              title: "Need for Speed: ProStreet",
+              "primary-type": "Album",
+              "secondary-types": ["Soundtrack", "Compilation"],
+              "first-release-date": "2007-11-13",
+              "artist-credit": [
+                { name: "Various Artists", artist: { id: "va-mbid", name: "Various Artists" } },
+              ],
+            },
+          ],
+        });
+      }
+    }
+    return originalFetch(input, init);
+  };
+
+  try {
+    serveCatalogSearch({
+      tracks: [
+        {
+          recordingId: mainRec,
+          title: "More Is Enough",
+          artistId: "plan-b",
+          artistName: "Plan B",
+          albumId: "rg-main",
+          albumTitle: "Who Needs Actions When You Got Words",
+          cover: "https://cdn.test/plan-b.jpg",
+          listeners: 4500,
+        },
+      ],
+    });
+
+    const fastRes = await originalFetch(`${app.url}/api/search/unified?q=More+Is+Enough&limit=20`);
+    assert.equal(fastRes.status, 200);
+    assert.equal(mbCalls.length, 0);
+
+    const expandedRes = await originalFetch(
+      `${app.url}/api/search/unified?q=More+Is+Enough&limit=20&musicbrainz=tracks`,
+    );
+    assert.equal(expandedRes.status, 200);
+    const expanded = (await expandedRes.json()) as {
+      top: { trackMbid: string };
+      tracks: {
+        trackMbid: string;
+        title: string;
+        artistName: string;
+        albumMbid: string | null;
+        coverUrl: string | null;
+      }[];
+    };
+    assert.equal(expanded.top.trackMbid, mainRec);
+    assert.deepEqual(
+      expanded.tracks.map((track) => track.trackMbid),
+      [mainRec, editRec, remixRec],
+    );
+    assert.equal(expanded.tracks[0]?.coverUrl, "https://cdn.test/plan-b.jpg");
+    assert.equal(expanded.tracks[2]?.artistName, "Plan B feat. Epic Man");
+    assert.equal(expanded.tracks[2]?.albumMbid, "rg-epic-man");
+
+    const callsAfterCold = mbCalls.length;
+    const warmRes = await originalFetch(
+      `${app.url}/api/search/unified?q=More+Is+Enough&limit=20&musicbrainz=tracks`,
+    );
+    assert.equal(warmRes.status, 200);
+    assert.equal(mbCalls.length, callsAfterCold);
+
+    serveCatalogSearch({ tracks: [] });
+    const sindenRes = await originalFetch(
+      `${app.url}/api/search/unified?q=More+Is+Enough+Sinden&limit=20&musicbrainz=all`,
+    );
+    assert.equal(sindenRes.status, 200);
+    const sinden = (await sindenRes.json()) as {
+      tracks: { trackMbid: string; title: string }[];
+    };
+    assert.deepEqual(
+      sinden.tracks.map((track) => track.trackMbid),
+      [remixRec],
+    );
+
+    serveCatalogSearch({
+      albums: [
+        {
+          id: scoreAlbum,
+          title: "Need for Speed: ProStreet (Original Video Game Score)",
+          type: "Album",
+          artistName: "Junkie XL",
+          listeners: 500,
+        },
+      ],
+    });
+    const nfsRes = await originalFetch(
+      `${app.url}/api/search/unified?q=Need+for+Speed+ProStreet&limit=20&musicbrainz=albums`,
+    );
+    assert.equal(nfsRes.status, 200);
+    const nfs = (await nfsRes.json()) as {
+      albums: { id: string; title: string; artistName: string }[];
+    };
+    assert.deepEqual(
+      nfs.albums.map((album) => album.id),
+      [soundtrackAlbum, scoreAlbum],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("unified search keeps AurralBrainz results when MusicBrainz returns 503 (#2580)", async () => {
+  const mainRec = "384b0bb5-0487-4f42-8f7a-999999999999";
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const rawUrl = input instanceof Request ? input.url : String(input);
+    if (new URL(rawUrl).hostname === "musicbrainz.org") {
+      return new Response("busy", { status: 503 });
+    }
+    return originalFetch(input, init);
+  };
+  try {
+    serveCatalogSearch({
+      tracks: [
+        {
+          recordingId: mainRec,
+          title: "Fallback Resilient Song",
+          artistName: "Plan B",
+          listeners: 1000,
+        },
+      ],
+    });
+    const res = await originalFetch(
+      `${app.url}/api/search/unified?q=Fallback+Resilient+Song&limit=20&musicbrainz=all`,
+    );
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { status: string; tracks: { trackMbid: string }[] };
+    assert.equal(body.status, "ok");
+    assert.deepEqual(
+      body.tracks.map((track) => track.trackMbid),
+      [mainRec],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

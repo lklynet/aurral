@@ -85,6 +85,32 @@ const releaseGroupHitSchema = v.looseObject({
   score: v.optional(v.number()),
 });
 
+const recordingSearchSchema = v.looseObject({ recordings: v.array(v.unknown()) });
+
+const recordingReleaseHitSchema = v.looseObject({
+  id: v.optional(v.string()),
+  title: v.optional(v.string()),
+  status: v.nullish(v.string()),
+  date: v.optional(v.string()),
+  "release-group": v.optional(
+    v.looseObject({
+      id: v.optional(v.string()),
+      title: v.optional(v.string()),
+      "primary-type": v.nullish(v.string()),
+      "secondary-types": v.optional(v.array(v.string())),
+    }),
+  ),
+});
+
+const recordingHitSchema = v.looseObject({
+  id: v.string(),
+  title: v.optional(v.string()),
+  length: v.nullish(v.number()),
+  score: v.optional(v.number()),
+  "artist-credit": artistCreditSchema,
+  releases: v.optional(v.array(recordingReleaseHitSchema)),
+});
+
 const musicbrainzGenreSchema = v.looseObject({
   name: v.optional(v.string()),
   count: v.optional(v.number()),
@@ -269,6 +295,10 @@ const musicbrainzAlbumSearchCache = createCache<v.InferOutput<typeof releaseGrou
   MUSICBRAINZ_FALLBACK_CACHE_TTL_SECONDS,
   500,
 );
+const musicbrainzTrackSearchCache = createCache<v.InferOutput<typeof recordingHitSchema>[]>(
+  MUSICBRAINZ_FALLBACK_CACHE_TTL_SECONDS,
+  500,
+);
 export type RecordingReleasePlacement = {
   releaseMbid: string;
   releaseGroupMbid: string;
@@ -335,6 +365,7 @@ export function clearMetadataProviderCaches() {
   musicbrainzFallbackErrors.flushAll();
   musicbrainzAlbumReleasesCache.flushAll();
   musicbrainzAlbumSearchCache.flushAll();
+  musicbrainzTrackSearchCache.flushAll();
   musicbrainzRecordingReleasesCache.flushAll();
   musicbrainzTrackReleaseCache.flushAll();
   musicbrainzReleaseDetailCache.flushAll();
@@ -1822,14 +1853,34 @@ export async function searchArtists(
   };
 }
 
-function extractPrimaryCredit(
-  credit:
-    | NonNullable<v.InferOutput<typeof releaseGroupHitSchema>["artist-credit"]>[number]
-    | undefined,
+type MusicbrainzArtistCredit = v.InferOutput<typeof artistCreditSchema>;
+type RecordingReleaseHit = v.InferOutput<typeof recordingReleaseHitSchema>;
+
+const escapeLucenePhrase = (value: string) =>
+  String(value || "")
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"');
+
+const escapeLuceneQuery = (value: string) =>
+  String(value || "")
+    .trim()
+    .replace(/[+\-&|!(){}[\]^"~*?:\\/]/g, "\\$&");
+
+function creditPiece(credit: NonNullable<MusicbrainzArtistCredit>[number]) {
+  return `${credit.name ?? credit.artist?.name ?? ""}${credit.joinphrase ?? ""}`;
+}
+
+function formatMusicbrainzArtistCredit(
+  credits: MusicbrainzArtistCredit,
   fallbackArtistName: string,
 ) {
-  const artistName = credit?.name || credit?.artist?.name || fallbackArtistName || "Unknown Artist";
-  return { artistName, artistId: credit?.artist?.id || null };
+  const list = credits ?? [];
+  const joined = list.map(creditPiece).join("").trim();
+  const primary = list[0];
+  return {
+    artistName: joined || fallbackArtistName || "Unknown Artist",
+    artistId: primary?.artist?.id ?? null,
+  };
 }
 
 function toMusicbrainzAlbumSearchItem(
@@ -1837,7 +1888,7 @@ function toMusicbrainzAlbumSearchItem(
   index: number,
   artistName: string,
 ): AlbumSearchItem {
-  const primary = extractPrimaryCredit(entry["artist-credit"]?.[0], artistName);
+  const primary = formatMusicbrainzArtistCredit(entry["artist-credit"], artistName);
   return {
     id: entry.id,
     title: entry.title || "Untitled Release",
@@ -1855,18 +1906,77 @@ function toMusicbrainzAlbumSearchItem(
   };
 }
 
+const RECORDING_PRIMARY_TYPE_RANK: Record<string, number> = { Album: 0, Single: 1, EP: 2 };
+
+function recordingStatusRank(status: string | null | undefined) {
+  const normalized = String(status ?? "").toLowerCase();
+  if (normalized === "official") return 0;
+  if (normalized === "bootleg") return 2;
+  return 1;
+}
+
+function recordingSecondaryRank(secondary: string[] | undefined) {
+  if (!secondary?.length) return 0;
+  return secondary.every((type) => type === "Remix" || type === "Soundtrack") ? 1 : 2;
+}
+
+function recordingReleaseRank(release: RecordingReleaseHit) {
+  const group = release["release-group"];
+  const primaryType = group?.["primary-type"] ?? "";
+  return [
+    group?.id ? 0 : 1,
+    recordingStatusRank(release.status),
+    recordingSecondaryRank(group?.["secondary-types"]),
+    RECORDING_PRIMARY_TYPE_RANK[primaryType] ?? 3,
+    release.date ?? "9999",
+  ] as const;
+}
+
+function compareRecordingReleases(left: RecordingReleaseHit, right: RecordingReleaseHit) {
+  const a = recordingReleaseRank(left);
+  const b = recordingReleaseRank(right);
+  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || a[3] - b[3] || a[4].localeCompare(b[4]);
+}
+
+function pickRecordingAlbum(releases: RecordingReleaseHit[] | undefined) {
+  const best = (releases ?? []).toSorted(compareRecordingReleases)[0];
+  const group = best?.["release-group"];
+  return {
+    albumId: group?.id ?? null,
+    albumTitle: group?.title ?? best?.title ?? null,
+  };
+}
+
+function toMusicbrainzTrackSearchItem(
+  entry: v.InferOutput<typeof recordingHitSchema>,
+  artistName: string,
+): NormalizedSearchTrack {
+  const primary = formatMusicbrainzArtistCredit(entry["artist-credit"], artistName);
+  const { albumId, albumTitle } = pickRecordingAlbum(entry.releases);
+  const durationMs =
+    typeof entry.length === "number" && entry.length > 0 ? Math.round(entry.length) : null;
+  return {
+    recordingId: entry.id,
+    title: entry.title?.trim() || "Untitled Track",
+    artistId: primary.artistId,
+    artistName: primary.artistName,
+    albumId,
+    albumTitle,
+    cover: null,
+    durationMs,
+    listeners: 0,
+  };
+}
+
 async function searchMusicbrainzAlbumsFallback(
   query: string,
   artistName: string,
   signal: AbortSignal | undefined,
 ): Promise<{ items: AlbumSearchItem[]; failure: unknown }> {
-  const escapeLucenePhrase = (value: string) =>
-    String(value || "")
-      .replace(/\\/g, "\\\\")
-      .replace(/"/g, '\\"');
   const mbQuery = artistName
     ? `artist:"${escapeLucenePhrase(artistName)}" AND releasegroup:"${escapeLucenePhrase(query)}"`
-    : String(query || "").trim();
+    : escapeLuceneQuery(query);
+  if (!mbQuery) return { items: [], failure: null };
   const cached = musicbrainzAlbumSearchCache.get(mbQuery);
   let failure: unknown = null;
   const hits =
@@ -1893,6 +2003,70 @@ async function searchMusicbrainzAlbumsFallback(
   return {
     items: hits.map((entry, index) => toMusicbrainzAlbumSearchItem(entry, index, artistName)),
     failure,
+  };
+}
+
+async function searchMusicbrainzTracksFallback(
+  query: string,
+  artistName: string,
+  signal: AbortSignal | undefined,
+): Promise<{ items: NormalizedSearchTrack[]; failure: unknown }> {
+  const mbQuery = artistName
+    ? `artist:"${escapeLucenePhrase(artistName)}" AND recording:"${escapeLucenePhrase(query)}"`
+    : escapeLuceneQuery(query);
+  if (!mbQuery) return { items: [], failure: null };
+  const cached = musicbrainzTrackSearchCache.get(mbQuery);
+  let failure: unknown = null;
+  const hits =
+    cached ??
+    (await musicbrainzGet(
+      recordingSearchSchema,
+      "/recording",
+      { query: mbQuery, limit: SEARCH_WINDOW },
+      { signal },
+    )
+      .then((data) => {
+        const found = readMany(recordingHitSchema, data.recordings, {
+          service: "MusicBrainz",
+          endpoint: "/recording",
+        });
+        musicbrainzTrackSearchCache.set(mbQuery, found);
+        return found;
+      })
+      .catch((error: unknown) => {
+        signal?.throwIfAborted();
+        failure = error;
+        return [];
+      }));
+  return {
+    items: hits.map((entry) => toMusicbrainzTrackSearchItem(entry, artistName)),
+    failure,
+  };
+}
+
+export async function searchMusicbrainzCatalog(
+  query: string,
+  {
+    includeTracks = true,
+    includeAlbums = true,
+    signal,
+  }: { includeTracks?: boolean; includeAlbums?: boolean; signal?: AbortSignal } = {},
+): Promise<{
+  albums: AlbumSearchItem[];
+  tracks: NormalizedSearchTrack[];
+  failed: boolean;
+}> {
+  const tracks = includeTracks
+    ? await searchMusicbrainzTracksFallback(query, "", signal)
+    : { items: [], failure: null };
+  const albums =
+    includeAlbums && !tracks.failure
+      ? await searchMusicbrainzAlbumsFallback(query, "", signal)
+      : { items: [], failure: null };
+  return {
+    albums: albums.items,
+    tracks: tracks.items,
+    failed: Boolean(tracks.failure || albums.failure),
   };
 }
 
@@ -1964,6 +2138,25 @@ async function searchPrimaryAlbums(
   }
 }
 
+async function resolveAlbumSearchItems(
+  query: string,
+  artistName: string,
+  options: { signal?: AbortSignal; musicbrainzFallback?: boolean; includeMusicbrainz?: boolean },
+) {
+  const primary = await searchPrimaryAlbums(query, artistName, options.signal);
+  if (options.musicbrainzFallback === false) return primary;
+  if (options.includeMusicbrainz) {
+    const mb = await searchMusicbrainzAlbumsFallback(query, artistName, options.signal);
+    const seen = new Set(primary.items.map((item) => item.id).filter(Boolean));
+    const items = [...primary.items, ...mb.items.filter((item) => !item.id || !seen.has(item.id))];
+    return { items, failure: items.length > 0 ? null : (mb.failure ?? primary.failure) };
+  }
+  if (primary.items.length === 0) {
+    return searchMusicbrainzAlbumsFallback(query, artistName, options.signal);
+  }
+  return primary;
+}
+
 export async function searchAlbums(
   query: string,
   options: {
@@ -1975,16 +2168,13 @@ export async function searchAlbums(
     signal?: AbortSignal;
     throwOnFailure?: boolean;
     musicbrainzFallback?: boolean;
+    includeMusicbrainz?: boolean;
   } = {},
 ) {
   const artistName = options.artistName ?? "";
   const limit = options.limit ?? 24;
   const offset = options.offset ?? 0;
-  let { items, failure } = await searchPrimaryAlbums(query, artistName, options.signal);
-
-  if (items.length === 0 && options.musicbrainzFallback !== false) {
-    ({ items, failure } = await searchMusicbrainzAlbumsFallback(query, artistName, options.signal));
-  }
+  const { items, failure } = await resolveAlbumSearchItems(query, artistName, options);
 
   if (failure && options.throwOnFailure) throw failure;
   const filtered = sortAlbumSearchItems(
