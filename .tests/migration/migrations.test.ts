@@ -1488,3 +1488,21 @@ test("smart rules can use existing cached metadata without refreshing it", () =>
   );
   db.close();
 });
+
+test("upgrading leaves existing playlist tracks without a date added", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  migrate(db, migrations.slice(0, -1));
+  db.exec(`
+    INSERT INTO playlists (id, name, imported_at, created_at, updated_at)
+      VALUES ('mix', 'Mix', 10, 10, 20);
+    INSERT INTO playlist_tracks (membership_id, playlist_id, position, artist_name, track_name)
+      VALUES ('old', 'mix', 0, 'Artist', 'Song');
+  `);
+
+  migrate(db);
+
+  assert.deepEqual(db.prepare("SELECT membership_id, added_at FROM playlist_tracks").all(), [
+    { membership_id: "old", added_at: null },
+  ]);
+});

@@ -1356,9 +1356,11 @@ test("ListenBrainz sync uses the shared import update path", async () => {
     const syncedTracks = requireFixture(flowPlaylistConfig.getStaticPlaylist(playlist.id)).tracks;
     assert.ok(syncedTracks[0]?.membershipId);
     assert.notEqual(syncedTracks[0].membershipId, requireFixture(playlist.tracks[0]).membershipId);
+    assert.ok(Number(syncedTracks[0].addedAt) >= Number(playlist.createdAt));
     assert.deepEqual(
       syncedTracks.map(
-        ({ membershipId: _membershipId, canonicalJobId: _jobId, ...track }) => track,
+        ({ membershipId: _membershipId, canonicalJobId: _jobId, addedAt: _addedAt, ...track }) =>
+          track,
       ),
       [
         {

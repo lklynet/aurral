@@ -1840,6 +1840,13 @@ const rememberEditorialImpressions: Migration = (db) => {
   `);
 };
 
+const recordPlaylistTrackAddedAt: Migration = (db) => {
+  if (
+    !db.prepare("SELECT 1 FROM pragma_table_info('playlist_tracks') WHERE name = 'added_at'").get()
+  )
+    db.exec("ALTER TABLE playlist_tracks ADD COLUMN added_at INTEGER");
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1918,6 +1925,7 @@ export const migrations: Migration[] = [
   separateTasteFromHistory,
   rememberExcludedScrobbles,
   rememberEditorialImpressions,
+  recordPlaylistTrackAddedAt,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {
