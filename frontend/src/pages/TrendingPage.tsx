@@ -243,7 +243,6 @@ function TrendingSpotlightSection({
           <CollectionPlayButtons
             label={lead.trackName}
             previewOnly={leadTrack.isPreview}
-            sample={playback.sample}
             isPlaying={!!playback.playing}
             onPlay={playback.onPlay ?? undefined}
             disabled={!playback.onPlay}
