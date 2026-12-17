@@ -265,7 +265,7 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
   const [playlistMenuError, setPlaylistMenuError] = useState("");
   const addTrackToLibrary = useAddTrackToLibrary();
   const [bulkActionLoading, setBulkActionLoading] = useState(false);
-  const canEditArtwork = hasPermission("addAlbum") || hasPermission("changeMonitoring");
+  const canEditArtwork = hasPermission("editAlbumMetadata") || hasPermission("changeMonitoring");
 
   const favoriteQuery = useQuery(libraryFavoritesQueryOptions);
   const favoriteTrackIds = useMemo(
@@ -603,7 +603,7 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
 
   return (
     <>
-      <PlaylistTracksPanel
+      <PlaylistTracksPanel<PlaylistTrackRow>
         key={entry.id}
         label={`${entryLabel} tracks`}
         playlistCounts={rawProps.playlistCounts}
@@ -624,10 +624,12 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
         }
         onLoadPlaylists={() => setPlaylistMenuError("")}
         reSearchingTrackIds={reSearchingTrackIds}
-        onReSearchTrack={handleReSearchTrack}
-        onManualReSearchTrack={(track) => track.id && setManualReplacement(track)}
-        onAddTrackToPlaylist={saveTrackToPlaylist}
-        onAddTrackToLibrary={hasPermission("addAlbum") ? handleAddTrackToLibrary : undefined}
+        {...(hasPermission("addAlbum") && {
+          onReSearchTrack: handleReSearchTrack,
+          onManualReSearchTrack: (track) => track.id && setManualReplacement(track),
+          onAddTrackToLibrary: handleAddTrackToLibrary,
+        })}
+        onAddTrackToPlaylist={hasPermission("accessPlaylists") ? saveTrackToPlaylist : undefined}
         onViewTrackInfo={(track) =>
           setTrackInfo({
             kind: "track",

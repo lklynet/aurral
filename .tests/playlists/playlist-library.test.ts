@@ -392,7 +392,7 @@ test("an import queues its downloads only once its playlist is saved, and a retr
   }));
   await linkTracksToLibrary(
     tracks.map((track) => requireFixture(normalizePlaylistTrack(track))),
-    { startedByPlaylist: "retried-import" },
+    { startedByPlaylist: "retried-import", download: true },
   );
   const staged = new Map(downloadTracker.getAll().map((job) => [job.trackName, job.id]));
   const save = config.flowPlaylistConfig.createStaticPlaylist.bind(config.flowPlaylistConfig);

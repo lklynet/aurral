@@ -46,7 +46,6 @@ import {
   usePluginActionPrompt,
   usePluginActionResults,
 } from "./hooks/usePluginActions.ts";
-import { legacyActivityView } from "./navigation/activityNavConfig";
 import { routeModules, type TrackedModule } from "./navigation/routeModules.ts";
 import { LegacyRecommendationsRedirect } from "./navigation/discoverRoute";
 import { LegacyAlbumRedirect } from "./navigation/albumRoute.tsx";
@@ -67,11 +66,7 @@ function eagerLazy<Props extends object>(
   return EagerRoute;
 }
 
-function ActivityRootRedirect() {
-  const { pathname, search } = useLocation();
-  return <Navigate to={"/?activity=" + legacyActivityView(pathname, search)} replace />;
-}
-
+const ActivityPage = eagerLazy(routeModules.activity);
 const Login = lazy(() => import("./pages/Login"));
 const SsoComplete = lazy(() => import("./pages/SsoComplete"));
 const Onboarding = lazy(() => import("./pages/Onboarding"));
@@ -164,9 +159,15 @@ const ProtectedRoute = ({ children }: { children: ReactNode }) => {
   return children;
 };
 
-const PermissionRoute = ({ children, permission }: { children: ReactNode; permission: string }) => {
+const PermissionRoute = ({
+  children,
+  permission,
+}: {
+  children: ReactNode;
+  permission: import("../../lib/permissions.ts").Permission;
+}) => {
   const { hasPermission } = useAuth();
-  if (permission && !hasPermission(permission)) {
+  if (!hasPermission(permission)) {
     return <Navigate to="/" replace />;
   }
   return children;
@@ -482,7 +483,7 @@ const appRoutes = createRoutesFromElements(
         <Route
           path="/flows"
           element={
-            <PermissionRoute permission="accessPlaylists">
+            <PermissionRoute permission="accessFlows">
               <FlowsPage />
             </PermissionRoute>
           }
@@ -490,7 +491,7 @@ const appRoutes = createRoutesFromElements(
         <Route
           path="/flows/:flowId"
           element={
-            <PermissionRoute permission="accessPlaylists">
+            <PermissionRoute permission="accessFlows">
               <FlowDetailPage />
             </PermissionRoute>
           }
@@ -503,8 +504,7 @@ const appRoutes = createRoutesFromElements(
             </PermissionRoute>
           }
         />
-        <Route path="/activity" element={<ActivityRootRedirect />} />
-        <Route path="/activity/:view" element={<ActivityRootRedirect />} />
+        <Route path="/activity/:view?" element={<ActivityPage />} />
         <Route path="/artist/:mbid/albums" element={<ArtistReleaseListPage mode="releases" />} />
         <Route path="/artist/:mbid/release/:ref" element={<LegacyAlbumRedirect />} />
         <Route

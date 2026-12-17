@@ -32,11 +32,11 @@ const canEditArtwork = createMiddleware<AppEnv>(async (c, next) => {
   const user = c.var.user;
   if (
     user?.role !== "admin" &&
-    !hasPermission(user, "addAlbum") &&
+    !hasPermission(user, "editAlbumMetadata") &&
     !hasPermission(user, "changeMonitoring")
   ) {
     return c.json(
-      { error: "Forbidden", message: "Permission required: addAlbum or changeMonitoring" },
+      { error: "Forbidden", message: "Permission required: editAlbumMetadata or changeMonitoring" },
       403,
     );
   }

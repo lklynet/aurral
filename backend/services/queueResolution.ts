@@ -2,7 +2,7 @@ import { extname } from "node:path";
 import { db } from "../config/db-sqlite.ts";
 import type { LibraryTracksRow } from "../db/rows.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
-import { hasPermission } from "./auth.ts";
+import { canAccessCollections } from "../../lib/permissions.ts";
 import { downloadTracker, type DownloadJob } from "./downloadJobs/downloadTracker.ts";
 import { playlistAccessFor } from "./downloadJobs/jobAccess.ts";
 import { libraryTagsByPath } from "./libraryTrackLookup.ts";
@@ -82,7 +82,7 @@ function recordingIds(refs: QueueRef[]) {
 }
 
 export function resolveQueueTracks(user: RequestUser, refs: QueueRef[]) {
-  const playlistAccess = hasPermission(user, "accessPlaylists");
+  const playlistAccess = canAccessCollections(user);
   const jobIds = playlistAccess ? [...new Set(refs.flatMap((ref) => ref?.jobId ?? []))] : [];
   const jobs = downloadTracker.getJobs(jobIds);
   const direct = directLibraryPlaylistTracks(jobIds.filter((id) => !jobs.has(id)));

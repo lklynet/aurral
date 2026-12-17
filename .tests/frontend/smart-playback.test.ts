@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test, vi } from "vite-plus/test";
-import { createShufflePlayback } from "../../frontend/src/utils/shufflePlayback.ts";
 import { decodeTrack, prepareRepeat } from "../../frontend/src/utils/smartRepeat/prepare.ts";
-import { createShuffleSession } from "../../frontend/src/utils/smartShuffle.ts";
 
 const src = "https://music.test/api/library/stream/1/2?token=test";
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -14,8 +12,6 @@ afterEach(() => {
 });
 
 function audio() {
-  const clock = { currentTime: 0 };
-  const starts = vi.fn();
   const buffer = {
     duration: 300,
     length: 3000,
@@ -23,30 +19,29 @@ function audio() {
     getChannelData: () => new Float32Array(3000),
   };
   const decode = vi.fn(async () => buffer);
-  vi.stubGlobal("window", { location: new URL(src), setInterval, clearInterval });
+  vi.stubGlobal("window", { location: new URL(src) });
   vi.stubGlobal(
     "AudioContext",
     class {
-      get currentTime() {
-        return clock.currentTime;
-      }
-      sampleRate = 10;
-      createGain() {
-        return { gain: {}, connect() {} };
-      }
-      createBufferSource() {
-        return { connect: () => this.createGain(), start: starts, stop() {}, disconnect() {} };
-      }
-      createBuffer(_channels: number, frames: number) {
-        return { ...buffer, duration: frames / this.sampleRate };
-      }
       decodeAudioData = decode;
       async resume() {}
       async close() {}
     },
   );
-  return { clock, starts, decode, context: new globalThis.AudioContext() };
+  return { decode, context: new globalThis.AudioContext() };
 }
+
+test("Smart Repeat requests a playback session so iOS can keep playing when locked", async () => {
+  audio();
+  const audioSession = { type: "auto" };
+  vi.stubGlobal("navigator", { audioSession });
+  vi.stubGlobal("fetch", async () => Response.json({ plan: null }));
+
+  const task = new AbortController();
+  await prepareRepeat(src, task.signal);
+  task.abort();
+  assert.equal(audioSession.type, "playback");
+});
 
 test("Smart Repeat retries undecodable audio as MP3 without changing the analysis URL", async () => {
   const { decode } = audio();
@@ -136,74 +131,4 @@ test("large originals that are on pace for the cue stay lossless", async () => {
   await vi.advanceTimersByTimeAsync(4500);
   assert.equal(fetch.mock.calls.length, 1);
   assert.ok(await result);
-});
-
-test("a late next track takes the next compatible match and seeking back keeps the original cue", async () => {
-  const { clock, starts } = audio();
-  const late = Promise.withResolvers<Response>();
-  vi.stubGlobal(
-    "fetch",
-    vi.fn().mockResolvedValueOnce(new Response("one")).mockReturnValueOnce(late.promise),
-  );
-  vi.spyOn(Math, "random").mockReturnValue(0);
-  const first = { source: 1, target: 2, exit: 100, enter: 30, overlap: 2, score: 1, next: [1] };
-  const mix = createShuffleSession({
-    remaining: 0,
-    tracks: [1, 2].map((id) => ({
-      id: String(id),
-      title: "Song",
-      artist: "Artist",
-      album: "Album",
-      streamPath: "/library/stream/1/" + id,
-      streamFormat: "flac",
-      quality: null,
-      durationMs: 300000,
-      artistMbid: null,
-      albumMbid: null,
-      trackMbid: null,
-      libraryTrackId: id,
-      libraryAlbumId: 1,
-      libraryArtistId: 1,
-      artworkUrl: null,
-      artworkSource: "album",
-    })),
-    links: [
-      first,
-      { ...first, source: 2, target: 3, exit: 80, next: [] },
-      { ...first, exit: 110, enter: 90, next: [] },
-      { ...first, exit: 135 },
-      { ...first, exit: 120, enter: 40 },
-    ],
-  });
-  const [a, b] = mix.take(2);
-  assert.ok(a?.entryId && a.src && b?.entryId);
-  const cue = mix.transition({ ...a, entryId: a.entryId }, { ...b, entryId: b.entryId });
-  assert.ok(cue);
-  const player = createShufflePlayback(vi.fn(), vi.fn());
-  try {
-    await player.load(
-      a.src,
-      mix.startAt(a.entryId),
-      cue,
-      Promise.resolve(1),
-      Promise.resolve(1),
-      false,
-    );
-    clock.currentTime = 64;
-    late.resolve(new Response("two"));
-    await flush();
-    assert.deepEqual(starts.mock.calls, [
-      [0, 45],
-      [75, 0],
-      [77, 42],
-    ]);
-    player.seek(90);
-    assert.deepEqual(starts.mock.calls.slice(-3), [
-      [64, 90],
-      [74, 0],
-      [76, 32],
-    ]);
-  } finally {
-    player.close();
-  }
 });

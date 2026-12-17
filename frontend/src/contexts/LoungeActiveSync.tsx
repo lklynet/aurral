@@ -70,10 +70,13 @@ function buildHostStatePayload(
   audio: ReturnType<typeof useAudioQueue>,
 ) {
   const queue = audio.upcoming
-    .filter(({ track }) => !isAutoplayEntry(track))
+    .filter(({ track }) => !track.isPreview && !isAutoplayEntry(track))
     .slice(0, 100)
     .map(({ track }) => queueEntryToLoungeInput(track));
-  const currentTrack = audio.currentTrack ? queueEntryToLoungeInput(audio.currentTrack) : null;
+  const currentTrack =
+    audio.currentTrack && !audio.currentTrack.isPreview
+      ? queueEntryToLoungeInput(audio.currentTrack)
+      : null;
   const fingerprint = JSON.stringify({
     l: loungeId,
     s: wsClientId,
@@ -317,7 +320,7 @@ export default function LoungeActiveSync({
     () =>
       hostSyncReady
         ? audio.upcoming
-            .filter(({ track }) => !isAutoplayEntry(track))
+            .filter(({ track }) => !track.isPreview && !isAutoplayEntry(track))
             .map(({ track }) => track.entryId)
             .join(",")
         : "",

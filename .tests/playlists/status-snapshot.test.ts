@@ -1,3 +1,4 @@
+import { DEFAULT_PERMISSIONS } from "../../lib/permissions.ts";
 import { test, beforeEach, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 
@@ -137,7 +138,7 @@ test("reading more playlists keeps the status of playlists already seen by anoth
   for (let index = 0; index < 128; index++) {
     flowPlaylistConfig.createStaticPlaylist({ name: `Mix ${index}`, ownerUserId: 2 });
   }
-  const user = { id: 1, role: "user", username: "test", permissions: {} };
+  const user = { id: 1, role: "user", username: "test", permissions: DEFAULT_PERMISSIONS };
   assert.equal(getPlaylistStatusSnapshot({ user }).staticPlaylistStats[mine.id]?.pending, 1);
   assert.equal(getPlaylistStatusSnapshot().staticPlaylistStats[mine.id]?.pending, 1);
 });
@@ -174,7 +175,7 @@ test("review count includes Library jobs and respects playlist ownership", async
   });
   assert.ok(held.every((value) => value != null));
   downloadTracker.addJob({ artistName: "Artist", trackName: "Pending" }, "library");
-  const user = { id: 1, role: "user", username: "test", permissions: {} };
+  const user = { id: 1, role: "user", username: "test", permissions: DEFAULT_PERMISSIONS };
   assert.equal(getPlaylistStatusSnapshot({ user }).reviewCount, 2);
   assert.equal(
     getPlaylistStatusSnapshot({ user: { id: 1, role: "admin", username: "test", permissions: {} } })
@@ -182,6 +183,14 @@ test("review count includes Library jobs and respects playlist ownership", async
     3,
   );
   assert.equal(hasReviewActivity(getPlaylistStatusSnapshot({ user })), true);
+  assert.equal(
+    hasReviewActivity(
+      getPlaylistStatusSnapshot({
+        user: { ...user, permissions: { ...user.permissions, addAlbum: false } },
+      }),
+    ),
+    false,
+  );
   downloadTracker.setFailed(requireFixture(held[1]), "Dismissed");
   const libraryOnly = getPlaylistStatusSnapshot({ user });
   assert.equal(libraryOnly.stats.blocked + libraryOnly.staticStats.blocked, 0);
@@ -193,6 +202,14 @@ test("review count includes Library jobs and respects playlist ownership", async
     user,
   );
   assert.equal(hasReviewActivity(getPlaylistStatusSnapshot({ user })), true);
+  assert.equal(
+    hasReviewActivity(
+      getPlaylistStatusSnapshot({
+        user: { ...user, permissions: { ...user.permissions, addAlbum: false } },
+      }),
+    ),
+    false,
+  );
   downloadTracker.setFailed(requireFixture(held[0]), "Dismissed");
   assert.equal(getPlaylistStatusSnapshot({ user }).reviewCount, 0);
   assert.equal(hasReviewActivity(getPlaylistStatusSnapshot({ user })), false);
@@ -210,8 +227,8 @@ test("worker status and hint reflect in-flight pipeline downloads, queued jobs, 
   assert.ok(jobId != null);
 
   const admin = { id: 1, role: "admin", username: "admin", permissions: {} };
-  const owner = { id: 2, role: "user", username: "owner", permissions: {} };
-  const other = { id: 3, role: "user", username: "other", permissions: {} };
+  const owner = { id: 2, role: "user", username: "owner", permissions: DEFAULT_PERMISSIONS };
+  const other = { id: 3, role: "user", username: "other", permissions: DEFAULT_PERMISSIONS };
 
   assert.equal(getPlaylistStatusSnapshot({ user: admin }).hint.phase, "queued");
   assert.equal(getPlaylistStatusSnapshot({ user: owner }).hint.phase, "queued");

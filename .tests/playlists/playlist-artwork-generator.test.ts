@@ -69,13 +69,12 @@ test("simple covers do not request any artist image", async () => {
   assert.equal(lookup.mock.calls.length, 0);
   assert.equal(result.state.mode, "simple");
   assert.equal(result.state.artistKey, null);
-  assert.equal(result.state.fallbackSignature, null);
   const metadata = await sharp(await fs.readFile(outputPath)).metadata();
   assert.equal(metadata.format, "webp");
   assert.equal(metadata.width, 1000);
 });
 
-test("missing artist images produce a simple cover that can be retried", async () => {
+test("missing artist images produce a color cover", async () => {
   vi.mocked(imageService.getArtistImage).mockRejectedValue(new Error("offline"));
   const result = await generator.writeGeneratedPlaylistArtwork({
     outputPath,
@@ -84,7 +83,6 @@ test("missing artist images produce a simple cover that can be retried", async (
   });
   assert.equal(result.state.mode, "artist");
   assert.equal(result.state.artistKey, null);
-  assert.ok(result.state.fallbackSignature);
   assert.equal((await sharp(await fs.readFile(outputPath)).metadata()).width, 1000);
 });
 

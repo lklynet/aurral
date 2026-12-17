@@ -267,7 +267,7 @@ test("playlist job file paths are only returned to admins", async (t: import("vi
     id: 2,
     username: "listener",
     role: "user",
-    permissions: { accessPlaylists: true },
+    permissions: { accessPlaylists: true, addAlbum: true },
   };
   const userResponse = await fetch(`${baseUrl}/jobs/${jobId}/files`);
   assert.equal(userResponse.status, 403);
@@ -281,6 +281,64 @@ afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   db.close();
   await cleanupIsolatedState(isolatedState);
+});
+
+test("choosing a download for a review keeps the held file until the manual pick is queued", async (t) => {
+  const { storeManualMissingSearch } =
+    await import("../../backend/services/manualMissingSearchService.ts");
+  const jobId = createTrackedJob(
+    downloadTracker,
+    { artistName: "Artist", trackName: "Song" },
+    "library",
+  );
+  const sourcePath = await writeFlacFixture(
+    path.join(isolatedState.baseDir, "review", "Held.flac"),
+    { TITLE: "Song" },
+  );
+  downloadTracker.setBlocked(jobId, "blocked-title-mismatch", sourcePath);
+  const url = `${baseUrl}/jobs/${jobId}/manual-search`;
+  t.onTestFinished(() => {
+    requestUser = admin;
+  });
+  requestUser = { id: 2, role: "user", username: "other", permissions: { addAlbum: true } };
+  assert.equal((await fetch(url + "/sources?mode=review")).status, 404);
+  requestUser = admin;
+  assert.equal((await fetch(url + "/sources?mode=review")).status, 200);
+  const raw = { id: "picked", title: "Song", artist: "Artist" };
+  const session = storeManualMissingSearch({
+    actorId: admin.id,
+    jobId,
+    mode: "review",
+    blockedAt: trackedJob(downloadTracker, jobId).completedAt,
+    sourceOption: { id: "deemix", source: "deemix", label: "deemix", input: null },
+    query: "Artist Song",
+    found: [{ raw, selection: { source: "deemix", candidate: { raw } } }],
+  });
+  const choose = () =>
+    fetch(url + "/select", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        sessionId: session.sessionId,
+        resultId: requireFixture(session.results[0]).id,
+      }),
+    });
+  const enqueue = vi
+    .spyOn(downloadTracker, "enqueuePipeline")
+    .mockImplementationOnce(() => {
+      throw new Error("unavailable");
+    })
+    .mockReturnValue(true);
+  t.onTestFinished(() => {
+    enqueue.mockRestore();
+  });
+  assert.equal((await choose()).status, 409);
+  assert.equal(trackedJob(downloadTracker, jobId).status, "blocked");
+  await fs.access(sourcePath);
+  assert.equal((await choose()).status, 200);
+  assert.equal(trackedJob(downloadTracker, jobId).status, "pending");
+  assert.equal(enqueue.mock.calls.at(-1)?.[0].manualSelection, true);
+  await assert.rejects(fs.access(sourcePath), { code: "ENOENT" });
 });
 
 test("approving a reviewed download commits it inside the managed playlist library, tagged from its job", async () => {
@@ -894,7 +952,7 @@ test("search all stays within the requesting user's playlist access", async () =
     id: owner.id,
     username: "owner",
     role: "user",
-    permissions: { accessPlaylists: true },
+    permissions: { accessPlaylists: true, addAlbum: true },
   };
   try {
     assert.equal(await searchAllMissing(), 1);
@@ -971,7 +1029,7 @@ test("wanted covers every library job regardless of playlist access", async () =
     id: 9,
     username: "listener",
     role: "user",
-    permissions: { accessPlaylists: true },
+    permissions: { accessPlaylists: true, addAlbum: true },
   };
   try {
     const jobsPayload: ListedJob[] = await (await fetch(`${baseUrl}/jobs`)).json();
@@ -980,6 +1038,20 @@ test("wanted covers every library job regardless of playlist access", async () =
     assert.equal(listed.get(lowQualityJobId)?.qualityOwned, true);
     assert.notEqual(listed.get(lowQualityJobId)?.qualityState, "preferred");
 
+    assert.equal(await searchAllMissing(), 0);
+    assert.equal(downloadTracker.getJob(missingJobId)?.status, "failed");
+    const denied = await fetch(`${baseUrl}/quality-upgrades/library/${lowQualityJobId}`, {
+      method: "POST",
+    });
+    assert.equal(denied.status, 403);
+    const manual = await fetch(`${baseUrl}/jobs/${missingJobId}/manual-search/sources`);
+    assert.equal(manual.status, 404);
+    const { recordTrackJobQueued } = await import("../../backend/services/aurralHistoryService.ts");
+    recordTrackJobQueued(downloadTracker.getJob(missingJobId), requestUser);
+    requestUser = { ...requestUser, permissions: { addAlbum: true } };
+    const own = await fetch(`${baseUrl}/jobs/${missingJobId}/manual-search/sources`);
+    assert.equal(own.status, 200);
+    requestUser = admin;
     assert.equal(await searchAllMissing(), 1);
     assert.equal(downloadTracker.getJob(missingJobId)?.status, "pending");
 

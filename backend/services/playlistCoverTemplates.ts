@@ -12,6 +12,9 @@ export const PLAYLIST_COVER_LAYOUTS = [
   "plain",
   "poster",
   "portrait",
+  "duotone",
+  "sleeve",
+  "archive",
 ] as const;
 export type PlaylistCoverLayout = (typeof PLAYLIST_COVER_LAYOUTS)[number];
 
@@ -54,8 +57,8 @@ const INSET = 50;
 const SYNC_BADGE_SPACE = 200;
 const LEFT_TITLE_WIDTH = SIZE - INSET - SYNC_BADGE_SPACE;
 const ASSETS = fileURLToPath(new URL("../assets/", import.meta.url));
-const FONT_FILE = path.join(ASSETS, "playlist-fonts/MonaSans-Bold.ttf");
-export const PLAYLIST_COVER_FONT = "Mona Sans, Bold";
+const FONT_FILE = path.join(ASSETS, "playlist-fonts/Archivo-Black.ttf");
+export const PLAYLIST_COVER_FONT = "Archivo, Black";
 const MARK_PATH =
   fs.readFileSync(path.join(ASSETS, "aurral-mark.svg"), "utf8").match(/ d="([^"]+)"/)?.[1] ?? "";
 
@@ -514,6 +517,81 @@ async function drawPoster(
     .toBuffer();
 }
 
+async function drawDuotone(
+  sharp: SharpModule,
+  typeset: Typeset,
+  title: string,
+  image: Buffer,
+  color: number,
+) {
+  const photo = await fitPhoto(sharp, image, SIZE, SIZE, true);
+  const [hue] = toHsl(fromHex(PLAYLIST_COVER_COLORS[color] ?? PLAYLIST_COVER_COLORS[0]));
+  const tint = toHex(fromHsl(hue, 0.72, 0.34));
+  const block = await typeset(title, {
+    size: 164,
+    maxWidth: LEFT_TITLE_WIDTH,
+    maxLines: 2,
+    color: "#ffffff",
+  });
+  const overlay = svg(
+    `<defs><linearGradient id="d" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${tint}" stop-opacity="0.62"/><stop offset="0.55" stop-color="${tint}" stop-opacity="0.38"/><stop offset="1" stop-color="#000000" stop-opacity="0.88"/></linearGradient></defs><rect width="${SIZE}" height="${SIZE}" fill="url(#d)"/>${mark("#ffffff")}`,
+  );
+  const y = SIZE - INSET - blockHeight(block);
+  return sharp(photo)
+    .composite([{ input: overlay }, ...placeLeft(block, INSET, y)])
+    .webp({ quality: 85 })
+    .toBuffer();
+}
+
+async function drawSleeve(
+  sharp: SharpModule,
+  typeset: Typeset,
+  title: string,
+  image: Buffer,
+  color: number,
+) {
+  const [hue] = toHsl(fromHex(PLAYLIST_COVER_COLORS[color] ?? PLAYLIST_COVER_COLORS[0]));
+  const accent = toHex(fromHsl(hue, 0.78, 0.66));
+  const block = await typeset(title, {
+    size: 108,
+    maxWidth: LEFT_TITLE_WIDTH,
+    maxLines: 2,
+    color: "#ffffff",
+  });
+  const top = blockHeight(block) + INSET * 2;
+  const artSize = Math.min(SIZE - INSET * 2, SIZE - top - INSET);
+  const photo = await fitPhoto(sharp, image, artSize, artSize);
+  const artX = Math.round((SIZE - artSize) / 2);
+  const artY = SIZE - INSET - artSize;
+  const art = svg(
+    `<rect width="${SIZE}" height="${SIZE}" fill="#09090b"/><rect x="18" y="18" width="${SIZE - 36}" height="${SIZE - 36}" fill="none" stroke="${accent}" stroke-opacity="0.35" stroke-width="3"/><image href="data:image/jpeg;base64,${photo.toString("base64")}" x="${artX}" y="${artY}" width="${artSize}" height="${artSize}" preserveAspectRatio="xMidYMid slice"/>${mark("#ffffff", 68)}`,
+  );
+  return sharp(art)
+    .composite(placeLeft(block, INSET, INSET))
+    .webp({ quality: 85 })
+    .toBuffer();
+}
+
+async function drawArchive(sharp: SharpModule, typeset: Typeset, title: string, image: Buffer) {
+  const block = await typeset(title, {
+    size: 128,
+    maxWidth: LEFT_TITLE_WIDTH,
+    maxLines: 2,
+    color: "#ffffff",
+  });
+  const top = blockHeight(block) + INSET * 2;
+  const artW = SIZE - INSET * 2;
+  const artH = SIZE - top - INSET;
+  const photo = await fitPhoto(sharp, image, artW, artH, true);
+  const art = svg(
+    `<rect width="${SIZE}" height="${SIZE}" fill="#101012"/><image href="data:image/jpeg;base64,${photo.toString("base64")}" x="${INSET}" y="${top}" width="${artW}" height="${artH}" preserveAspectRatio="xMidYMid slice"/>${mark("#ffffff", 72)}`,
+  );
+  return sharp(art)
+    .composite(placeLeft(block, INSET, INSET))
+    .webp({ quality: 85 })
+    .toBuffer();
+}
+
 async function drawPlain(sharp: SharpModule, typeset: Typeset, title: string, color: number) {
   const fill = fromHex(PLAYLIST_COVER_COLORS[color] ?? PLAYLIST_COVER_COLORS[0]);
   const [hue, saturation, lightness] = toHsl(fill);
@@ -527,6 +605,34 @@ async function drawPlain(sharp: SharpModule, typeset: Typeset, title: string, co
     .composite(placeCentred(block, (SIZE - blockHeight(block)) / 2))
     .webp({ quality: 85 })
     .toBuffer();
+}
+
+function drawArtworkLayout(
+  sharp: SharpModule,
+  typeset: Typeset,
+  text: string,
+  imageBuffer: Buffer,
+  layout: PlaylistCoverLayout,
+  color: number,
+) {
+  switch (layout) {
+    case "duotone":
+      return drawDuotone(sharp, typeset, text, imageBuffer, color);
+    case "sleeve":
+      return drawSleeve(sharp, typeset, text, imageBuffer, color);
+    case "archive":
+      return drawArchive(sharp, typeset, text, imageBuffer);
+    case "poster":
+    case "portrait":
+      return drawPoster(sharp, typeset, text, imageBuffer, color, layout === "portrait");
+    case "mix":
+      return drawMix(sharp, typeset, text, imageBuffer);
+    case "radio":
+      return drawRadio(sharp, typeset, text, imageBuffer);
+    case "cover":
+    case "plain":
+      return drawCover(sharp, typeset, text, imageBuffer);
+  }
 }
 
 export async function renderPlaylistCover({
@@ -550,9 +656,5 @@ export async function renderPlaylistCover({
   const typeset = createTypesetter(sharp);
   const text = title.trim() || "Untitled";
   if (!imageBuffer || layout === "plain") return drawPlain(sharp, typeset, text, color);
-  if (layout === "poster" || layout === "portrait")
-    return drawPoster(sharp, typeset, text, imageBuffer, color, layout === "portrait");
-  if (layout === "mix") return drawMix(sharp, typeset, text, imageBuffer);
-  if (layout === "radio") return drawRadio(sharp, typeset, text, imageBuffer);
-  return drawCover(sharp, typeset, text, imageBuffer);
+  return drawArtworkLayout(sharp, typeset, text, imageBuffer, layout, color);
 }

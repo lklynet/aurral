@@ -2,7 +2,6 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import * as v from "valibot";
 import { createAuthority } from "./outside/certificates.ts";
 import { paths, REPO_ROOT, type Ports } from "./state.ts";
@@ -11,6 +10,8 @@ const START_TIMEOUT_MS = 120_000;
 
 // Everything outside goes through Eden's proxy, and the services Eden runs are local.
 export const aurralEnv = (ports: Ports) => ({
+  AURRAL_DB_PATH: paths.database,
+  AURRAL_HOST: "127.0.0.1",
   AURRAL_DATA_DIR: paths.aurralData,
   AURRAL_DEV_API_PORT: String(ports.aurralApi),
   AURRAL_DEV_WEB_PORT: String(ports.aurralWeb),
@@ -24,6 +25,7 @@ export const aurralEnv = (ports: Ports) => ({
   // Eden's own yt-dlp comes first, so the built-in download source stays inside Eden.
   PATH: `${path.join(REPO_ROOT, "eden", "standins", "bin")}${path.delimiter}${process.env.PATH}`,
   EDEN_WORLD: paths.world,
+  EDEN_FAULT: paths.fault,
 });
 
 export function writeAurralEnv(env: Record<string, string>) {
@@ -49,38 +51,30 @@ export function writeAuthority() {
 
 const apiUrl = (ports: Ports) => `http://127.0.0.1:${ports.aurralApi}`;
 
-async function isLive(ports: Ports) {
-  try {
-    const response = await fetch(`${apiUrl(ports)}/api/health/live`, {
-      signal: AbortSignal.timeout(2000),
-    });
-    return response.ok;
-  } catch {
-    return false;
-  }
-}
+export const childEnv = (env: Record<string, string>) => ({
+  HOME: process.env.HOME,
+  TMPDIR: process.env.TMPDIR,
+  LANG: process.env.LANG,
+  PATH: process.env.PATH,
+  ...env,
+});
 
-// Runs the task against this checkout's Eden Aurral, starting the backend for the
-// duration when the dev server is not already up.
 export async function withAurral<Result>(
   ports: Ports,
   env: Record<string, string>,
   task: () => Promise<Result>,
 ) {
-  if (await isLive(ports)) return task();
-  const backend = spawn(process.execPath, [`--env-file=${paths.aurralEnv}`, "backend/server.ts"], {
+  const backend = spawn(process.execPath, ["backend/server.ts"], {
     cwd: REPO_ROOT,
-    env: { ...process.env, ...env, PORT: String(ports.aurralApi) },
-    stdio: ["ignore", "ignore", "inherit"],
+    env: childEnv({ ...env, PORT: String(ports.aurralApi) }),
+    stdio: ["ignore", "ignore", "inherit", "ipc"],
   });
   const exited = once(backend, "exit");
   try {
-    const deadline = Date.now() + START_TIMEOUT_MS;
-    while (!(await isLive(ports))) {
-      if (backend.exitCode !== null) throw new Error("Aurral exited while starting");
-      if (Date.now() > deadline) throw new Error("Aurral did not start in time");
-      await delay(250);
-    }
+    const ready = once(backend, "message", { signal: AbortSignal.timeout(START_TIMEOUT_MS) });
+    const message: unknown = (await Promise.race([ready, exited]))[0];
+    if (!v.is(v.object({ type: v.literal("aurral:ready") }), message))
+      throw new Error("Eden's Aurral exited before binding its port");
     return await task();
   } finally {
     backend.kill("SIGTERM");
@@ -96,8 +90,9 @@ export class AurralApi {
     this.base = apiUrl(ports);
   }
 
-  async request(method: string, path: string, body?: unknown) {
+  async request(method: string, path: string, body?: unknown, acceptedStatus?: number) {
     const response = await fetch(`${this.base}/api${path}`, {
+      signal: AbortSignal.timeout(60_000),
       method,
       headers: {
         ...(body !== undefined && { "content-type": "application/json" }),
@@ -106,7 +101,8 @@ export class AurralApi {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await response.text();
-    if (!response.ok) throw new Error(`${method} ${path} answered ${response.status}: ${text}`);
+    if (!response.ok && response.status !== acceptedStatus)
+      throw new Error(`${method} ${path} answered ${response.status}: ${text}`);
     const parsed: unknown = text ? JSON.parse(text) : null;
     return parsed;
   }

@@ -1,5 +1,6 @@
 import { resolveTrackPerformer } from "../../lib/artistCredit.ts";
 import { creditNamesArtist } from "../../lib/artistCreditMatch.ts";
+import { db } from "../config/db-sqlite.ts";
 import { selectCanonicalFile } from "./canonicalFileSelector.ts";
 import { buildCustomArtworkUrl } from "./customArtworkService.ts";
 import { buildLibraryArtworkUrl, getLibraryArtworkVersions } from "./libraryArtwork.ts";
@@ -144,8 +145,10 @@ function buildQueueTrackFromLibraryEntry(
   });
 }
 
-export function queueTrackLookup(trackIds: number[]) {
-  const library = buildPublicLibrary(getLibraryForTrackIds({ ids: trackIds, availableOnly: true }));
+export function queueTrackLookup(trackIds: number[], source?: "local") {
+  const library = buildPublicLibrary(
+    getLibraryForTrackIds({ ids: trackIds, availableOnly: true, source }),
+  );
   const artists = new Map(library.artists.map((artist) => [artist.id, artist]));
   const albums = new Map(library.albums.map((album) => [album.id, album]));
   const tracks = new Map(library.tracks.map((track) => [track.id, track]));
@@ -246,6 +249,31 @@ function ownedQueueTrack(
     durationMs: file.durationMs,
     trackArtworkUrl: trackArtworkFor(library, track.id),
     albumCoverUrl: albumCoverFor(library, album.id, albumVersion),
+  });
+}
+
+export type ReadyQueueTrack = ReturnType<typeof buildQueueTrack> & { jobId: string };
+
+const completedDownloadsByPathStmt = db.prepare<
+  [string],
+  { job_id: string; id: number; track_id: number; album_id: number | null }
+>(
+  `SELECT job.id AS job_id, media.id, media.track_id, media.album_id
+   FROM (SELECT DISTINCT value FROM json_each(?)) changed
+   CROSS JOIN library_media_files media ON media.path = changed.value
+   JOIN download_jobs job INDEXED BY idx_download_jobs_final_path ON job.final_path = media.path
+   WHERE media.available = 1 AND media.source IN ('aurral', 'readonly')
+     AND job.owner_type = 'library' AND job.status = 'done' AND job.upgrade_for_job_id IS NULL`,
+);
+
+export function readyQueueTracksForPaths(filePaths: string[]): ReadyQueueTrack[] {
+  if (filePaths.length === 0) return [];
+  const rows = completedDownloadsByPathStmt.all(JSON.stringify(filePaths));
+  if (rows.length === 0) return [];
+  const lookup = queueTrackLookup([...new Set(rows.map((row) => row.track_id))], "local");
+  return rows.flatMap((row) => {
+    const track = lookup(row.track_id, row.album_id, row.id);
+    return track ? [{ ...track, jobId: row.job_id }] : [];
   });
 }
 

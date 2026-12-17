@@ -127,6 +127,33 @@ test("the active audio element stays mounted when the next track starts", () => 
   assert.equal(secondStarted, 1);
 });
 
+test("visualizer capture reads the current player on demand and tolerates blocked capture", (t) => {
+  stubBrowserWindow(t);
+  const stream = {} as MediaStream;
+  const node = Object.assign(new FakeAudio(), {
+    captureStream: vi.fn(() => stream),
+    crossOrigin: null as string | null,
+  });
+  const engine = createAudioEngine(() => node as unknown as HTMLAudioElement);
+  engine.setLeveling(false);
+  assert.equal(engine.capturePlayback(), null);
+  engine.load({ src: "/api/library/stream/1/2" });
+  node.start();
+  assert.equal(node.crossOrigin, "anonymous");
+  assert.equal(node.captureStream.mock.calls.length, 0);
+  assert.equal(engine.capturePlayback(), stream);
+
+  node.captureStream.mockImplementation(() => {
+    throw new DOMException("Cannot capture", "SecurityError");
+  });
+  engine.load({ src: "https://example.com/preview", isPreview: true });
+  node.start();
+  assert.equal(node.crossOrigin, null);
+  assert.equal(engine.capturePlayback(), null);
+  assert.equal(state(engine), "playing");
+  assert.equal(node.playCalls, 2);
+});
+
 test("preloading the next track adds no audio element", () => {
   const { engine, nodes } = setup();
 
@@ -146,6 +173,39 @@ test("preloading the next track adds no audio element", () => {
   assert.equal(nodes.length, 1);
   assert.equal(active.src, "/api/tracks/second");
   assert.equal(active.playCalls, 2);
+});
+
+test("preparing the next preview waits for five seconds of listening and follows track changes", () => {
+  const { engine, nodes } = setup();
+  const prepare = vi.fn();
+  engine.load({ src: "/first" });
+  const node = nodes[0];
+  assert.ok(node);
+  const progress = (position: number) => {
+    node.currentTime = position;
+    node.dispatchEvent(new Event("timeupdate"));
+  };
+  node.start();
+  const skipped = new AbortController();
+  engine.afterListening(5, prepare, skipped.signal);
+  progress(0);
+  progress(4);
+  skipped.abort();
+  engine.load({ src: "/second" });
+  node.start();
+  engine.afterListening(5, prepare, new AbortController().signal);
+  progress(0);
+  progress(2);
+  node.dispatchEvent(new Event("seeking"));
+  progress(120);
+  progress(122);
+  engine.pause();
+  engine.play();
+  node.start();
+  assert.equal(prepare.mock.calls.length, 0);
+  progress(123);
+  progress(125);
+  assert.equal(prepare.mock.calls.length, 1);
 });
 
 test("the persistent element keeps normal pause, resume, seek, volume, and mute behavior", () => {
@@ -553,6 +613,7 @@ function repeatFixture() {
   const starts = vi.fn();
   const stops = vi.fn();
   const gain = { value: 1 };
+  const connectSource = vi.fn();
   vi.stubGlobal(
     "AudioContext",
     class {
@@ -560,10 +621,10 @@ function repeatFixture() {
         return clock.currentTime;
       }
       createGain() {
-        return { gain, connect() {}, disconnect() {} };
+        return { context: this, gain, connect() {}, disconnect() {} };
       }
       createBufferSource() {
-        return { start: starts, stop: stops, connect() {} };
+        return { start: starts, stop: stops, connect: connectSource };
       }
     },
   );
@@ -584,7 +645,7 @@ function repeatFixture() {
     buffer: new globalThis.AudioBuffer({ length: 1, sampleRate: 44100 }),
     graph,
   };
-  return { track, clock, starts, stops, gain };
+  return { track, clock, starts, stops, gain, connectSource };
 }
 
 test("smart repeat keeps the playing entry while preparing and hands off without another play event", async (t) => {
@@ -605,13 +666,22 @@ test("smart repeat keeps the playing entry while preparing and hands off without
   engine.setSmartRepeat(true);
   assert.equal(analyze.mock.calls.length, 1);
   assert.equal(engine.getPosition(), 60);
-  assert.equal(engine.getSnapshot().smartRepeatReady, false);
+  assert.equal(engine.getSnapshot().smartRepeat, null);
   assert.equal(original.playCalls, 1);
   assert.equal(original.paused, false);
   const fixture = repeatFixture();
   pending.resolve(fixture.track);
   await flushPromises();
-  assert.equal(engine.getSnapshot().smartRepeatReady, true);
+  const repeat = engine.getSnapshot().smartRepeat;
+  assert.ok(repeat);
+  assert.equal(repeat.beats, fixture.track.graph.beats);
+  assert.equal(repeat.output.context, fixture.track.context);
+  assert.deepEqual(fixture.connectSource.mock.calls, [[repeat.output], [repeat.output]]);
+  assert.deepEqual(repeat.getJumps(), {
+    count: 0,
+    next: { exit: 61, enter: 30, time: 1 },
+    last: undefined,
+  });
   assert.equal(nodes.length, 1);
   assert.ok(original.paused);
   assert.deepEqual(fixture.starts.mock.calls, [
@@ -621,24 +691,44 @@ test("smart repeat keeps the playing entry while preparing and hands off without
   assert.deepEqual(fixture.stops.mock.calls, [[1]]);
   fixture.clock.currentTime = 0.9;
   assert.equal(engine.getPosition(), 60.9);
+  fixture.clock.currentTime = 1;
+  assert.deepEqual(repeat.getJumps(), {
+    count: 1,
+    last: { exit: 61, enter: 30, time: 0 },
+    next: undefined,
+  });
   fixture.clock.currentTime = 1.1;
   vi.advanceTimersByTime(200);
   assert.equal(engine.getPosition(), 30.1);
+  assert.equal(repeat.getJumps().count, 1);
   engine.setMuted(true);
   assert.equal(fixture.gain.value, 0);
   engine.setVolume(0.6);
   engine.setMuted(false);
   assert.equal(fixture.gain.value, 0.6);
   engine.seek(50);
+  assert.equal(fixture.connectSource.mock.lastCall?.[0], repeat.output);
   assert.equal(engine.getPosition(), 50);
+  assert.equal(repeat.getJumps().count, 1);
+  assert.equal(repeat.getJumps().last, undefined);
   fixture.clock.currentTime = 2.1;
   assert.equal(starts, 1);
   assert.equal(ends, 0);
   assert.equal(state(engine), "playing");
-  assert.equal(engine.getSnapshot().smartRepeatReady, true);
+  assert.equal(engine.getSnapshot().smartRepeat, repeat);
+  const jumped = vi.fn();
+  engine.subscribeSeek(jumped);
+  fixture.clock.currentTime = 11;
+  vi.advanceTimersByTime(200);
+  assert.ok(repeat.getJumps().next);
+  assert.equal(jumped.mock.calls.length, 0);
+  fixture.clock.currentTime = 12.2;
+  vi.advanceTimersByTime(200);
+  assert.equal(jumped.mock.calls.length, 1);
+  assert.equal(repeat.getJumps().count, 2);
   engine.setSmartRepeat(false);
-  assert.equal(engine.getSnapshot().smartRepeatReady, false);
-  assert.equal(original.currentTime, 51);
+  assert.equal(engine.getSnapshot().smartRepeat, null);
+  assert.equal(original.currentTime, 30.1);
   assert.equal(original.paused, false);
   engine.unload();
 });
@@ -660,7 +750,7 @@ test("a late analysis cannot take over another track or an interrupted repeat", 
   active.start();
   pending.resolve(repeatFixture().track);
   await flushPromises();
-  assert.equal(engine.getSnapshot().smartRepeatReady, false);
+  assert.equal(engine.getSnapshot().smartRepeat, null);
   active.dispatchEvent(new Event("timeupdate"));
   active.currentTime = 87;
   active.dispatchEvent(new Event("timeupdate"));
@@ -689,7 +779,48 @@ test("switching to AirPlay during analysis keeps playback on the selected output
   pending.resolve(fixture.track);
   await flushPromises();
   assert.equal(node.paused, false);
-  assert.equal(engine.getSnapshot().smartRepeatReady, false);
+  assert.equal(engine.getSnapshot().smartRepeat, null);
   assert.equal(fixture.starts.mock.calls.length, 0);
   engine.unload();
+});
+
+test("full previews count at the listening threshold and clip fallback never counts", () => {
+  for (const mode of ["full", "fallback", "interrupted", "clip"]) {
+    const { engine, nodes } = setup();
+    const played = vi.fn();
+    const started = vi.fn();
+    const error = vi.fn();
+    engine.load({
+      src: "/clip",
+      isPreview: true,
+      fullPreviewSrc: mode === "clip" ? undefined : "/full",
+      onStart: started,
+      onPlayed: played,
+      onLoadError: error,
+    });
+    const node = nodes[0];
+    assert.ok(node);
+    if (mode === "interrupted") {
+      node.start();
+      node.currentTime = 2;
+      node.dispatchEvent(new Event("timeupdate"));
+    }
+    if (mode === "fallback" || mode === "interrupted") {
+      assert.equal(node.src, "/full");
+      node.dispatchEvent(new Event("error"));
+      assert.equal(node.playCalls, 2);
+      assert.equal(state(engine), "starting");
+      assert.equal(error.mock.calls.length, 0);
+    }
+    assert.equal(node.src, mode === "full" ? "/full" : "/clip");
+    node.start();
+    assert.equal(started.mock.calls.length, 1);
+    for (const position of [0, 89, 91, 100]) {
+      node.currentTime = position;
+      node.dispatchEvent(new Event("timeupdate"));
+      assert.equal(played.mock.calls.length, mode === "full" && position >= 90 ? 1 : 0);
+    }
+    node.dispatchEvent(new Event("error"));
+    assert.equal(error.mock.calls.length, 1);
+  }
 });

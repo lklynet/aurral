@@ -69,14 +69,18 @@ function jobMatchesAlbumScope(
   return true;
 }
 
-export function findQueuedLibraryTrackJob({
-  artistName,
-  trackName,
-  trackMbid = null,
-  albumMbid = null,
-  albumName = null,
-}: Pick<DownloadTrackInput, "artistName" | "trackName" | "trackMbid" | "albumMbid" | "albumName">) {
+export function findQueuedLibraryTrackJob(
+  {
+    artistName,
+    trackName,
+    trackMbid = null,
+    albumMbid = null,
+    albumName = null,
+  }: Pick<DownloadTrackInput, "artistName" | "trackName" | "trackMbid" | "albumMbid" | "albumName">,
+  { includeCancelled = true } = {},
+) {
   const match = downloadTracker.getPlaylistSummaries("library", UNFINISHED_STATUSES).find((job) => {
+    if (!includeCancelled && job.status === "cancelled") return false;
     const sameTrack = trackMbid
       ? job.trackMbid === trackMbid
       : sameText(job.artistName, artistName) && sameText(job.trackName, trackName);
@@ -144,6 +148,7 @@ function reuseOrRecordExistingTrackJob(
     automatic
       ? { artistName: track.artistName, trackName: track.trackName, trackMbid: track.trackMbid }
       : track,
+    { includeCancelled: automatic },
   );
   if (!existingJob) return null;
   if (existingJob.status === "saved") {
@@ -161,6 +166,7 @@ function isTrackAlreadyOwned(track: DownloadTrackInput, automatic: boolean) {
     artistName: track.artistName,
     trackName: track.trackName,
     ...(!automatic && {
+      source: "local",
       albumMbid: track.albumMbid,
       releaseMbid: track.releaseMbid,
       albumName: track.albumName,

@@ -62,6 +62,7 @@
     "knip": "^6.55.0",
     "libxml2-wasm": "^0.7.2",
     "music-metadata": "^13.4.0",
+    "playwright": "1.64.1",
     "react": "^19.3.1",
     "sharp": "^0.35.6",
     "typescript": "^7.0.2",

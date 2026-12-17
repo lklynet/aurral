@@ -1,4 +1,4 @@
-import type { ShuffleSession } from "../utils/smartShuffle.ts";
+import type { SmartRepeatView } from "../utils/smartRepeat/player.ts";
 import { createContext, useContext } from "react";
 import type {
   ArtworkTarget,
@@ -57,6 +57,7 @@ export type AudioVolumeValue = {
 
 export type AudioQueueActionsValue = Pick<
   AudioQueueValue,
+  | "capturePlayback"
   | "getPosition"
   | "getBufferedEnd"
   | "subscribeSeek"
@@ -91,7 +92,7 @@ export type AudioQueueActionsValue = Pick<
 export type AudioQueueValue = {
   playDownloaded?: (track: QueueTrack, fromEntryId: string | null) => void;
   preview?: {
-    start: (track: QueueTrack) => void;
+    start: (track: QueueTrack, source?: QueueSource | null) => void;
     end: () => void;
     active: boolean;
     interrupted: { track: QueueEntry; position: number } | null;
@@ -109,6 +110,7 @@ export type AudioQueueValue = {
   isLoading: boolean;
   isStarting: boolean;
   duration: number;
+  capturePlayback?: () => MediaStream | null;
   getPosition: () => number;
   getBufferedEnd: () => number;
   subscribeSeek: (listener: () => void) => () => void;
@@ -120,7 +122,7 @@ export type AudioQueueValue = {
   isShuffleEnabled: boolean;
   setShuffleEnabled: (enabled: boolean) => void;
   repeatMode: RepeatMode;
-  smartRepeatReady: boolean;
+  smartRepeat: SmartRepeatView | null;
   toggleRepeat: () => void;
   autoplayEnabled: boolean;
   setAutoplayEnabled: (enabled: boolean) => void;
@@ -145,7 +147,6 @@ export type AudioQueueValue = {
     options?: {
       startTrackId?: string | number | null;
       source?: QueueSource | null;
-      session?: ShuffleSession;
       shuffle?: boolean;
     },
   ) => boolean;

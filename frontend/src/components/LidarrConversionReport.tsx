@@ -118,7 +118,7 @@ export default function LidarrConversionReport() {
         </h3>
         <p className="artist-modal__subcopy">
           Lidarr&apos;s folders are read-only folders. Aurral plays their music and never changes
-          it. Lidarr keeps monitoring the artists it had, and Aurral monitors the ones you add.
+          it. Lidarr keeps monitoring the artists it had, and Aurral follows the ones you add.
         </p>
         <LidarrConversionFolders folders={folders} unreadable={unreadable} />
         {setUpError ? (

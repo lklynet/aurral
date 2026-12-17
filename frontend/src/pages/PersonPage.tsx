@@ -5,7 +5,8 @@ import { useParams } from "react-router";
 import { AlertCircle, Users } from "../components/icons";
 import StatePanel from "../components/StatePanel";
 import { FriendButton } from "../components/FriendButton";
-import { useFriends, useLocalPeople } from "../components/PlayerFriends";
+import { useLocalPeople } from "../components/PlayerFriends";
+import { useFriends } from "../hooks/useFriends";
 import { useAuth } from "../contexts/AuthContext";
 import { SettingsLink } from "../navigation/settingsRoute";
 import { queryKeys } from "../queryClient";
@@ -16,6 +17,7 @@ import {
   hasTopPlays,
   ProfileBlendButton,
   ProfileNotes,
+  OwnProfilePlaylists,
   ProfilePage,
   ProfilePlaylists,
   ProfileStatsSection,
@@ -85,10 +87,14 @@ function PersonProfileContent({
       {topAvailable ? (
         <TopPlayLists id={`local:${person.username}`} name={name} top={person.topPlays} />
       ) : null}
-      <ProfilePlaylists title="Playlists" name={name} playlists={shelfPlaylists} />
       {topAvailable ? (
         <ProfileStatsSection top={person.topPlays} subjectLabel={self ? "You" : name} />
       ) : null}
+      {self ? (
+        <OwnProfilePlaylists />
+      ) : (
+        <ProfilePlaylists title="Playlists" name={name} playlists={shelfPlaylists} />
+      )}
       <ProfileNotes notes={[note, !topAvailable && `No top plays from ${name} yet.`]} />
     </>
   );
@@ -149,7 +155,7 @@ function PersonProfileBody({
 function usePersonListener(personId: number | undefined) {
   const people = useLocalPeople(true, true);
   const listed = people.data?.people.find((each) => each.id === personId);
-  const friends = useFriends(!!listed?.handle, true);
+  const friends = useFriends(!!listed?.handle);
   const hubFriend =
     friends.data?.state === "linked"
       ? friends.data.friends.find((friend) => friend.handle === listed?.handle)
@@ -220,6 +226,7 @@ export default function PersonPage() {
 
   return (
     <ProfilePage
+      self={self}
       title={name}
       action={listed?.handle ? <FriendButton handle={listed.handle} local /> : null}
       headerRight={person ? <ProfileRangeTabs value={range} onChange={setRange} /> : null}

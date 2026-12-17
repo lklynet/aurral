@@ -5,12 +5,25 @@ export const BROWSE_PROVIDERS = ["deezer", "mix", "discovery", "community"] as c
 export type BrowseProvider = (typeof BROWSE_PROVIDERS)[number];
 export type ShelfScope = "featured" | "all";
 
+export const PLAYLIST_UPDATE_CADENCES = ["daily", "weekly", "monthly"] as const;
+export type PlaylistUpdateCadence = (typeof PLAYLIST_UPDATE_CADENCES)[number];
+
 export const BROWSE_IMPORT_PROVIDERS = {
   deezer: "deezer-playlist",
   mix: "aurral-mix",
   discovery: "aurral-discovery",
   community: "aurral-community",
 } as const satisfies Record<BrowseProvider, NativeImportProvider>;
+
+export function playlistSourceIdentity({
+  id,
+  provider,
+}: {
+  id: string;
+  provider?: BrowseProvider;
+}) {
+  return { type: provider ? provider + "-playlist" : "playlist", id };
+}
 
 export function browsePlaylistSource(
   source?: {

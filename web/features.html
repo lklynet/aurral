@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#000000" />
+    <title>Features · Aurral</title>
+    <meta
+      name="description"
+      content="Explore personal mixes, artist radio, synced lyrics, shared playlists and more in Aurral, the self-hosted music app."
+    />
+    <link rel="canonical" href="https://aurral.org/features" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://aurral.org/features" />
+    <meta property="og:site_name" content="Aurral" />
+    <meta property="og:title" content="Aurral features" />
+    <meta
+      property="og:description"
+      content="Explore personal mixes, artist radio, synced lyrics, shared playlists and more in Aurral, the self-hosted music app."
+    />
+    <meta property="og:image" content="https://aurral.org/screenshots/discover.webp" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link
+      rel="preload"
+      as="font"
+      type="font/woff2"
+      crossorigin
+      href="/fonts/archivo-latin-wght-normal.woff2"
+    />
+    <link
+      rel="preload"
+      as="font"
+      type="font/woff2"
+      crossorigin
+      href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2"
+    />
+    <link rel="stylesheet" href="/product.css" />
+    <script type="module" src="/product.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header>
+      <a class="brand" href="/" aria-label="Aurral home"
+        ><img src="/suite/aurral-on-dark.svg" alt="Aurral" width="1479" height="390"
+      /></a>
+      <button class="menu" aria-label="Menu" aria-expanded="false" aria-controls="nav">
+        <svg
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+        >
+          <path d="M2 5h20M2 12h20M2 19h20" />
+        </svg>
+      </button>
+      <nav id="nav">
+        <a href="/features" aria-current="page">Features</a><a href="/connect">Connect</a
+        ><a href="https://docs.aurral.org/">Docs</a
+        ><a href="https://github.com/lklynet/aurral">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+      <a class="get" href="/download">Get Aurral</a>
+    </header>
+    <main id="main">
+      <section class="cast">
+        <div>
+          <h1>Sounds<br /><em>like you.</em></h1>
+          <p>Start with the artists you love. See where the next song takes you.</p>
+          <a href="/download" class="go">Get Aurral free</a>
+        </div>
+        <div class="faces">
+          <div>
+            <img src="/art/fred-again.webp" alt="" /><img src="/art/frank-zappa.webp" alt="" /><img
+              src="/art/kendrick-lamar.webp"
+              alt=""
+            /><img src="/art/bad-bunny.webp" alt="" />
+          </div>
+          <div>
+            <img src="/art/sza.webp" alt="" /><img src="/art/madonna.webp" alt="" /><img
+              src="/art/daft-punk.webp"
+              alt=""
+            /><img src="/art/bjork.webp" alt="" />
+          </div>
+        </div>
+      </section>
+      <section class="highlights" aria-label="Highlights">
+        <button class="tile" aria-expanded="false" aria-controls="detail-0">
+          <span>Meet your next<br />favorite artist</span><img src="/art/discover.webp" alt="" />
+        </button>
+        <p hidden id="detail-0">
+          <b>Discover</b> Pick a few favorite artists or bring your listening history. For you
+          starts with close matches and gets more adventurous as you scroll.
+        </p>
+        <button class="tile" aria-expanded="false" aria-controls="detail-1">
+          <span>Pick up where<br />you left off</span><img src="/art/odessa.webp" alt="" />
+        </button>
+        <p hidden id="detail-1">
+          <b>Your devices</b> Move your queue from your computer to your phone. Take it on the road
+          with <a href="/connect">Aurral Connect</a> or your own remote setup.
+        </p>
+        <button class="tile" aria-expanded="false" aria-controls="detail-2">
+          <span>Fresh mixes,<br />just for you</span><img src="/art/mix.webp" alt="" />
+        </button>
+        <p hidden id="detail-2">
+          <b>Personal mixes</b> On Repeat collects this month’s favorites. Rediscover brings back
+          songs you used to love, and Unplayed finds tracks you haven’t heard by artists you love.
+        </p>
+      </section>
+      <section class="split preview">
+        <div class="screens">
+          <img src="/art/spanish-air.webp" alt="" loading="lazy" /><img
+            src="/art/odessa.webp"
+            alt=""
+            loading="lazy"
+          /><img src="/art/garden-song.webp" alt="" loading="lazy" />
+        </div>
+        <div>
+          <h2>From preview <br />to yours.</h2>
+          <p>
+            Hear something you like? Add it to your library. When the download finishes, play the
+            full song and keep the file.
+          </p>
+        </div>
+      </section>
+      <section class="split import">
+        <img src="/art/playlists.webp" alt="" loading="lazy" />
+        <div>
+          <h2>Bring your<br />playlists along.</h2>
+          <p>
+            Import a playlist from Spotify or YouTube Music. Aurral reuses the tracks you own and
+            looks for the rest.
+          </p>
+        </div>
+      </section>
+      <section class="directory">
+        <h2>More to explore.</h2>
+        <div class="topics" role="group" aria-label="Feature categories">
+          <a href="#play">Play</a><a href="#discover">Discover</a><a href="#collect">Collect</a
+          ><a href="#share">Share</a><a href="#customize">Customize</a>
+        </div>
+        <section class="entries" id="play" aria-label="Play">
+          <div>
+            <h3>Smart Repeat</h3>
+            <p>Let one song run on by jumping between similar beats inside it.</p>
+          </div>
+          <div>
+            <h3>Radio & autoplay</h3>
+            <p>
+              Start a station from a favorite song, album or artist. Let autoplay take over when the
+              queue runs out.
+            </p>
+          </div>
+          <div>
+            <h3>Synced lyrics</h3>
+            <p>
+              Follow each line in the player or go full screen with colors from the album cover.
+            </p>
+          </div>
+          <div>
+            <h3>Volume leveling</h3>
+            <p>Keep quieter songs and louder tracks at a similar volume.</p>
+          </div>
+          <div>
+            <h3>Listen across devices</h3>
+            <p>Move your queue between devices and pick up at the same spot.</p>
+          </div>
+        </section>
+        <section class="entries" id="discover" aria-label="Discover">
+          <div>
+            <h3>Wrapped</h3>
+            <p>Revisit the artists, albums and songs that shaped your year.</p>
+          </div>
+          <div>
+            <h3>
+              <a href="https://docs.aurral.org/using/discover/#give-recommendations-a-head-start"
+                >Bring your own history</a
+              >
+            </h3>
+            <p>
+              Import plays from Spotify or YouTube Music to shape recommendations from day one. Your
+              picks evolve as you listen.
+            </p>
+          </div>
+          <div>
+            <h3>New releases</h3>
+            <p>See what just dropped and which albums are coming next.</p>
+          </div>
+          <div>
+            <h3>Charts & genres</h3>
+            <p>See what’s trending by country or go deeper into a genre you love.</p>
+          </div>
+          <div>
+            <h3>Shows near you</h3>
+            <p>Find concerts nearby and check tour dates right on an artist’s page.</p>
+          </div>
+          <div>
+            <h3>Flows</h3>
+            <p>
+              Schedule a playlist to refresh with new releases, personal picks or tracks from the
+              charts.
+            </p>
+          </div>
+        </section>
+        <section class="entries" id="collect" aria-label="Collect">
+          <div>
+            <h3>One search</h3>
+            <p>
+              Search your library and the wider catalog together. Play the tracks you own and
+              preview new finds.
+            </p>
+          </div>
+          <div>
+            <h3>Favorites</h3>
+            <p>Save an artist, album or playlist without downloading it.</p>
+          </div>
+          <div>
+            <h3>Library folders</h3>
+            <p>
+              Play existing files in place or import them into your library. Choose where new
+              downloads go.
+            </p>
+          </div>
+          <div>
+            <h3>Automatic downloads</h3>
+            <p>
+              Follow releases from an artist or fill in the missing tracks on an album. Track
+              progress in Activity.
+            </p>
+          </div>
+          <div>
+            <h3>Playlists</h3>
+            <p>
+              Import and sync playlists, or create your own. Aurral writes M3U files for other
+              players.
+            </p>
+          </div>
+          <div>
+            <h3>Quality upgrades</h3>
+            <p>Choose your preferred quality and let Aurral look for better copies.</p>
+          </div>
+        </section>
+        <section class="entries" id="share" aria-label="Share">
+          <div>
+            <h3>Friends & Blends</h3>
+            <p>
+              See what your friends are playing and get a playlist that brings your tastes together.
+            </p>
+          </div>
+          <div>
+            <h3>Listen links</h3>
+            <p>
+              Send a friend a preview or share the full tracks from your library. They can listen in
+              their browser.
+            </p>
+          </div>
+          <div>
+            <h3>Friend libraries</h3>
+            <p>
+              Let friends browse and play your collection without giving them control of your files.
+            </p>
+          </div>
+          <div>
+            <h3>Lounge</h3>
+            <p>Invite friends to browse your library and add songs to a shared queue.</p>
+          </div>
+          <div>
+            <h3>Collaborative playlists</h3>
+            <p>Invite others on your server to add, remove and reorder songs together.</p>
+          </div>
+          <div>
+            <h3>Household accounts</h3>
+            <p>
+              Share one library while keeping everyone’s favorites, listening history and
+              recommendations separate.
+            </p>
+          </div>
+        </section>
+        <section class="entries" id="customize" aria-label="Customize">
+          <div>
+            <h3>Your look</h3>
+            <p>Pick a theme or let Immersive mode take its colors from the cover art.</p>
+          </div>
+          <div>
+            <h3>Subsonic apps</h3>
+            <p>Play your library through clients like Feishin or Symfonium.</p>
+          </div>
+          <div>
+            <h3>Listening history</h3>
+            <p>Send plays to Last.fm, ListenBrainz or Koito.</p>
+          </div>
+          <div>
+            <h3>Plugins</h3>
+            <p>Add the extras you use, from artist news to more download sources.</p>
+          </div>
+          <div>
+            <h3>Library integrations</h3>
+            <p>Use your existing folders and playlists with Navidrome, Jellyfin or Plex.</p>
+          </div>
+          <div>
+            <h3>Self-hosting</h3>
+            <p>
+              Use the server built into Desktop or run Aurral in Docker. Bring your own address for
+              remote access or use Aurral Connect.
+            </p>
+          </div>
+        </section>
+      </section>
+    </main>
+    <footer>
+      <div>
+        <a class="brand" href="/" aria-label="Aurral home"
+          ><img src="/suite/aurral-on-dark.svg" alt="Aurral" width="1479" height="390" /></a
+        ><small>Music data from <a href="https://metabrainz.org/">MetaBrainz</a></small>
+      </div>
+      <div>
+        <b>Listen</b><a href="/features">Features</a><a href="/connect">Connect</a
+        ><a href="/download">Download</a><a href="https://music.aurral.org/">Web player</a>
+      </div>
+      <div>
+        <b>Get help</b><a href="https://docs.aurral.org/">Guides</a
+        ><a href="https://docs.aurral.org/faq/">FAQ</a
+        ><a href="https://discord.gg/cpPYfgVURJ">Discord</a
+        ><a href="https://github.com/lklynet/aurral/issues">Issues</a>
+      </div>
+      <div>
+        <b>Project</b><a href="https://github.com/lklynet/aurral">GitHub</a
+        ><a href="https://github.com/sponsors/lklynet/">Sponsor</a><a href="/about">About</a
+        ><a href="/privacy">Privacy</a><a href="/terms">Terms</a>
+      </div>
+    </footer>
+  </body>
+</html>

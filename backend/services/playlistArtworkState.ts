@@ -1,18 +1,20 @@
+import * as v from "valibot";
 import { db } from "../config/db-sqlite.ts";
 import { isPlaylistCoverColor } from "./playlistCoverTemplates.ts";
+import { browseCoverSchema, type BrowseCover } from "./discovery/browseCoverSchema.ts";
 import type { SettingsRow } from "../db/rows.ts";
 
 export type PlaylistArtworkStyle = "artist" | "simple";
 export type PlaylistArtworkState = {
   baseName?: string | null;
-  flowRunAt?: number | null;
+  awaitingFirstTrack?: boolean;
+  browseCover?: BrowseCover;
   revision?: number;
   mode: PlaylistArtworkStyle | "original" | "upload" | "removed";
   title?: string | null;
   artistKey: string | null;
   color: number | null;
   sourceUrl: string | null;
-  fallbackSignature: string | null;
 };
 const read = db.prepare<[string], Pick<SettingsRow, "value">>(
   "SELECT value FROM settings WHERE key = ?",
@@ -47,17 +49,18 @@ export function getPlaylistArtworkState(playlistId: string): PlaylistArtworkStat
       const result: unknown = Reflect.get(value, name);
       return typeof result === "string" ? result : null;
     };
+    const browseCover: unknown = Reflect.get(value, "browseCover");
     const color: unknown = Reflect.get(value, "color");
     return {
       mode,
       revision: readFiniteNumber(value, "revision") ?? 0,
       baseName: field("baseName"),
+      awaitingFirstTrack: Reflect.get(value, "awaitingFirstTrack") === true,
       title: field("title"),
-      flowRunAt: readFiniteNumber(value, "flowRunAt"),
+      browseCover: v.is(browseCoverSchema, browseCover) ? browseCover : undefined,
       artistKey: field("artistKey"),
       color: isPlaylistCoverColor(color) ? color : null,
       sourceUrl: field("sourceUrl"),
-      fallbackSignature: field("fallbackSignature"),
     };
   } catch {
     return null;

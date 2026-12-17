@@ -99,6 +99,7 @@ function TrackCountStepper({
   );
 }
 
+import { useAuth } from "../../../contexts/AuthContext";
 export function FlowFormFields({
   draft,
   onDraftChange,
@@ -110,6 +111,7 @@ export function FlowFormFields({
   enabled: boolean;
   enabledSwitch: ReactNode;
 }) {
+  const { hasPermission } = useAuth();
   const setCount = (source: FlowSource, count: number) =>
     onDraftChange((prev) => ({ ...prev, counts: { ...prev.counts, [source]: count } }));
   const toggle = (
@@ -293,15 +295,19 @@ export function FlowFormFields({
         <SettingsRow label="Flow on" help="Turning it off removes its tracks and stops refreshes">
           {enabledSwitch}
         </SettingsRow>
-        <SettingsRow
-          label="Download automatically"
-          help="Off saves new tracks to the flow without downloading them"
-        >
-          {toggle("autoDownload", "Download automatically")}
-        </SettingsRow>
-        <SettingsRow label="Scrobble plays">
-          {toggle("recordHistory", "Scrobble plays")}
-        </SettingsRow>
+        {hasPermission("addAlbum") && (
+          <SettingsRow
+            label="Download automatically"
+            help="Off saves new tracks to the flow without downloading them"
+          >
+            {toggle("autoDownload", "Download automatically")}
+          </SettingsRow>
+        )}
+        {draft.recordHistory === false && (
+          <SettingsRow label="Scrobble plays">
+            {toggle("recordHistory", "Scrobble plays")}
+          </SettingsRow>
+        )}
         <SettingsRow label="Show in Library" help="List it with your playlists">
           {toggle("showInLibrary", "Show in Library")}
         </SettingsRow>

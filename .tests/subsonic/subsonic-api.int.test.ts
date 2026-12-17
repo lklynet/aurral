@@ -1549,7 +1549,6 @@ test("gives a playlist a new cover id when its cover changes", async () => {
     artistKey: null,
     color: null,
     sourceUrl: null,
-    fallbackSignature: null,
   });
   const after = await findFlow();
   assert.notEqual(after.coverArt, before.coverArt);

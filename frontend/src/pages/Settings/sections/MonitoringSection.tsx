@@ -45,7 +45,7 @@ const shortDate = (timestamp: number) => formatDate(new Date(timestamp), { dateS
 function describeDefaults({ artistCount, updatedAt }: MonitoringDefaults) {
   const note = artistCount
     ? plural(artistCount, "artist uses", "artists use") + " these defaults."
-    : "Applies when you monitor an artist.";
+    : "Applies when you follow an artist.";
   return updatedAt ? note + " Changed " + shortDate(updatedAt) + "." : note;
 }
 
@@ -266,7 +266,7 @@ export function MonitoringGroup() {
   const defaults = defaultsQuery.data;
   const exclusions = exclusionsQuery.data;
   return (
-    <SettingsGroup title="Monitoring">
+    <SettingsGroup title="Followed artists">
       <SettingsServiceRow
         to="library/monitoring"
         name="Default rules"

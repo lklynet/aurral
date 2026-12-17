@@ -48,6 +48,18 @@ const restore = (
 const titles = (state: import("../../frontend/src/utils/audioQueue.ts").QueueState) =>
   state.playbackOrder.map((index) => requireFixture(state.queue[index]).title);
 
+test("reloading an old Smart Shuffle queue keeps the songs and Library link", () => {
+  const state = playing(makeTracks(4), {
+    source: { type: "smart-shuffle", id: "mix", href: "/library" },
+  });
+  const restored = restore(state, { owner: "u1", position: 42 });
+  assert.ok(restored);
+  assert.equal(restored.isShuffleEnabled, false);
+  assert.equal(restored.source?.type, "page");
+  assert.equal(restored.source?.href, "/library");
+  assert.deepEqual(titles(restored), titles(state));
+});
+
 test("a reload brings back the same queue, order, and place, paused", () => {
   let state = playing(makeTracks(6), { shuffle: true });
   state = queueReducer(state, { type: "NEXT" });

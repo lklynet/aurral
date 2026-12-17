@@ -14,7 +14,7 @@ import {
 const [
   isolatedState,
   { db },
-  { dbOps },
+  { dbOps, userOps },
   { downloadTracker },
   { flowPlaylistConfig, invalidateFlowPlaylistConfigCache },
   { processPlaylistOperation },
@@ -208,6 +208,42 @@ test("asking for a track another playlist holds reuses its file without handing 
   assert.equal(vi.mocked(downloadWorker.start).mock.calls.length, 0);
 });
 
+test("saving a visible Flow track keeps a permanent copy when the Flow rotates", async () => {
+  const { requestLibraryTrack } = await import("../../backend/services/libraryTrackRequests.ts");
+  const { scanConfiguredLibrary } = await import("../../backend/services/libraryIndexService.ts");
+  const { withOwnedTracks } = await import("../../backend/services/queueTracks.ts");
+  const { writeFlacFixture } = await import("../helpers/flacFixture.ts");
+  const flow = createFlow();
+  flowPlaylistConfig.updateFlow(flow.id, { showInLibrary: true });
+  const file = path.join(
+    downloadRoot,
+    "_flows",
+    flow.id,
+    "Owned Artist",
+    "Album",
+    "Owned Track.flac",
+  );
+  await writeFlacFixture(file, {
+    artist: owned.artistName,
+    album: owned.albumName,
+    title: owned.trackName,
+    track: 1,
+  });
+  const flowJob = downloadTracker.addJob(owned, flow.id);
+  assert.ok(flowJob);
+  downloadTracker.setDone(flowJob, file, owned.albumName);
+  await scanConfiguredLibrary({ musicRoot: downloadRoot, changedPaths: [file] });
+  assert.equal(withOwnedTracks([owned])[0]?.owned, null);
+  const result = await requestLibraryTrack(owned);
+  assert.ok("reused" in result && result.reused, JSON.stringify(result));
+  const saved = downloadTracker.getJob(result.jobId)?.finalPath;
+  assert.ok(saved);
+  assert.equal(saved, path.join(downloadRoot, "Owned Artist", "Album", "Owned Track.flac"));
+  flowPlaylistConfig.updateFlow(flow.id, { showInLibrary: false });
+  await scanConfiguredLibrary({ musicRoot: downloadRoot, changedPaths: [file, saved] });
+  assert.ok(withOwnedTracks([owned])[0]?.owned);
+});
+
 test("downloading a flow without a download source explains what is missing", async () => {
   const flow = createFlow({ autoDownload: false });
 
@@ -238,4 +274,23 @@ test("a track that is not downloaded plays its Deezer preview", async () => {
 
   assert.equal(response.status, 302);
   assert.equal(response.headers.get("location"), clip);
+});
+
+test("scheduled Flows recheck the owner's Flow and download permissions", async () => {
+  useIntegrations(slskd);
+  const owner = userOps.createUser("listener", "hash", "user", {
+    accessPlaylists: true,
+    accessFlows: true,
+    addAlbum: false,
+  });
+  assert.ok(owner);
+  const flow = flowPlaylistConfig.createFlow({ name: "Weekly", size: 2, ownerUserId: owner.id });
+  flowPlaylistConfig.setEnabled(flow.id, true);
+  const refresh = () =>
+    processPlaylistOperation({ kind: "scheduled-flow-refresh", flowId: flow.id });
+  await refresh();
+  assert.deepEqual(flowStatuses(flow.id), ["New Track:saved", "Owned Track:saved"]);
+  userOps.updateUser(owner.id, { permissions: { accessFlows: false } });
+  await refresh();
+  assert.equal(vi.mocked(flowTrackSource.buildFlowRunPlan).mock.calls.length, 1);
 });

@@ -50,11 +50,11 @@ export const requireUserAccount = createMiddleware<SignedIn>(async (c, next) => 
   await next();
 });
 
-export const requirePermission = (permission: Permission) =>
+export const requirePermission = (permission: Permission, alternative?: Permission) =>
   createMiddleware<SignedIn>(async (c, next) => {
     const user = readContextUser(c);
     if (!user) return unauthorized(c);
-    if (!hasPermission(user, permission)) {
+    if (!hasPermission(user, permission) && !(alternative && hasPermission(user, alternative))) {
       return c.json({ error: "Forbidden", message: `Permission required: ${permission}` }, 403);
     }
     await next();
@@ -127,6 +127,7 @@ const tokenPaths = [
   /^\/api\/playlists\/stream\/[^/]+$/i,
   /^\/api\/playlists\/staging-stream\/[^/]+$/i,
   /^\/api\/deezer\/preview$/i,
+  /^\/api\/previews$/i,
 ];
 
 const tokenArtworkPaths = [

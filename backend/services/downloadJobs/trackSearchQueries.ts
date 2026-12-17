@@ -6,7 +6,7 @@
 // engine.
 
 import { getYear } from "../providers/metadataRanking.ts";
-import { getPathParts } from "../trackMatching/candidateNormalizer.ts";
+import { getFileExtension, getPathParts } from "../trackMatching/candidateNormalizer.ts";
 import { coreAlbumTitle } from "../trackMatching/titleText.ts";
 import { isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
 
@@ -51,7 +51,7 @@ export interface SoulseekFolder<Item extends SoulseekListing = SoulseekSearchIte
   directoryPath: string;
   parts: string[];
   files: Item[];
-  audioFiles?: Item[];
+  audioFiles: Item[];
 }
 
 interface SearchTier {
@@ -249,10 +249,7 @@ function readTrackSearchContext(context: TrackSearchContext) {
 }
 
 function joinSearchParts(...parts: Array<string | null | undefined>) {
-  return parts
-    .map((entry) => String(entry || "").trim())
-    .filter(Boolean)
-    .join(" ");
+  return uniqueQueries(parts).join(" ");
 }
 
 // "Artist Album". A self-titled album is "Artist Year" because "Weezer
@@ -431,57 +428,51 @@ export function shouldTryBypassQuery(
   return !bypassQueries.has(query) || plainResultCount === 0;
 }
 
-function getDirectoryKey(item: SoulseekListing) {
-  const parts = getPathParts(item.file);
-  if (parts.length === 0) return null;
-  const directory = parts.slice(0, -1).join("/");
-  const user = String(item.user || "").trim();
-  return `${user}\0${directory}`;
+const AUDIO_EXTENSIONS = new Set([
+  ".flac",
+  ".mp3",
+  ".m4a",
+  ".ogg",
+  ".wav",
+  ".aac",
+  ".opus",
+  ".alac",
+  ".ape",
+  ".wma",
+]);
+
+export function isSoulseekAudioFile(filePath: unknown) {
+  return AUDIO_EXTENSIONS.has(getFileExtension(filePath));
 }
 
-function isLockedSearchResult(item: SoulseekListing) {
-  return item.locked === true || item.isLocked === true;
-}
-
-// Groups raw slskd search results into per-user release folders, attaching
-// the audio files each folder holds. Folder grouping is Soulseek-specific
-// acquisition context that the shared engine never sees.
 export function groupSoulseekSearchResults<Item extends SoulseekListing>(
   results: Item[] | null | undefined,
-  options?: { isAudioFile?: (filePath: string) => boolean },
-): Array<SoulseekFolder<Item> & { audioFiles: Item[] }>;
-export function groupSoulseekSearchResults(
-  results: SoulseekSearchItem[] | null | undefined,
-  options?: { isAudioFile?: (filePath: string) => boolean },
-): Array<SoulseekFolder & { audioFiles: SoulseekSearchItem[] }>;
-export function groupSoulseekSearchResults<Item extends SoulseekListing>(
-  results: Item[] | null | undefined,
-  { isAudioFile }: { isAudioFile?: (filePath: string) => boolean } = {},
 ) {
   const groups = new Map<string, SoulseekFolder<Item>>();
-  for (const item of Array.isArray(results) ? results : []) {
-    const key = getDirectoryKey(item);
-    if (!key) continue;
-    const existing = groups.get(key) || {
-      key,
-      user: String(item.user || "").trim(),
-      directoryPath: getPathParts(item.file).slice(0, -1).join("/"),
-      parts: getPathParts(item.file),
-      files: [],
-    };
-    existing.files.push(item);
-    groups.set(key, existing);
+  for (const item of results ?? []) {
+    const parts = getPathParts(item.file);
+    if (!parts.length) continue;
+    const directoryPath = parts.slice(0, -1).join("/");
+    const user = String(item.user || "").trim();
+    const key = `${user}\0${directoryPath}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = { key, user, directoryPath, parts, files: [], audioFiles: [] };
+      groups.set(key, group);
+    }
+    group.files.push(item);
+    if (item.locked !== true && item.isLocked !== true && isSoulseekAudioFile(item.file))
+      group.audioFiles.push(item);
   }
-  const grouped: Array<SoulseekFolder<Item> & { audioFiles: Item[] }> = [];
-  for (const group of groups.values()) {
-    const audioFiles = group.files.filter(
-      (item) =>
-        !isLockedSearchResult(item) && (isAudioFile ? isAudioFile(String(item.file || "")) : true),
-    );
-    if (audioFiles.length === 0) continue;
-    grouped.push({ ...group, audioFiles });
-  }
-  return grouped;
+  return [...groups.values()].filter((group) => group.audioFiles.length > 0);
+}
+
+export function compareSoulseekPeers(left: SoulseekSearchItem, right: SoulseekSearchItem) {
+  return (
+    Number(Number(right.slots) > 0) - Number(Number(left.slots) > 0) ||
+    (left.queueLength || 0) - (right.queueLength || 0) ||
+    (right.speed || 0) - (left.speed || 0)
+  );
 }
 
 function matchAttemptKey<T extends { raw?: { user?: unknown; file?: unknown } | null }>(match: T) {

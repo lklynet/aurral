@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { db } from "../../config/db-sqlite.ts";
+import { canBridge } from "../songBridge.ts";
 import { toQueueTracks } from "../queueTracks.ts";
 import {
   getDiscoveryPlaylist,
@@ -13,8 +14,9 @@ import {
   getEditorialShelf,
 } from "./editorialPlaylists.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
-import { getAurralPlaylist, importAurralPlaylist, withOwnedTracks } from "./aurralPlaylists.ts";
+import { getAurralPlaylist, toImportedAurralPlaylist, withOwnedTracks } from "./aurralPlaylists.ts";
 import { getCatalogCover } from "./catalogPlaylists.ts";
+import { recordEditorialPlayed } from "./editorialImpressions.ts";
 import {
   getPersonMix,
   getUserMix,
@@ -42,7 +44,6 @@ import { favoritePlaylistIds } from "../catalogFavorites.ts";
 import { searchKey, searchWords } from "../../../lib/searchText.ts";
 import { playlistTaste } from "./playlistTaste.ts";
 import { requireImportList } from "../importLists/importPlaylist.ts";
-import type { ShareManifest } from "../../../lib/shareManifest.ts";
 import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
 import { releaseGroupCoverImageUrl } from "../releaseGroupCoverService.ts";
 
@@ -64,7 +65,7 @@ const artistsByIdsStmt = db.prepare<[string], Pick<LibraryArtistsRow, "id" | "na
   "SELECT id, name, mbid FROM library_artists WHERE id IN (SELECT value FROM json_each(?))",
 );
 
-function mixCovers(mixes: Mix[]) {
+function mixCovers(mixes: Pick<Mix, "id" | "name" | "trackIds" | "artistId">[]) {
   const leads = new Map(
     toQueueTracks(mixes.flatMap((mix) => mix.trackIds.slice(0, 1))).map((track) => [
       track.libraryTrackId,
@@ -111,7 +112,10 @@ const communityCover = (id: string, title: string, artist: string | null | undef
     artist: artist ? { artistName: artist, artistMbid: null } : null,
   }) satisfies BrowseCover;
 
-async function communityCoverOf(id: string, manifest?: Pick<ShareManifest, "title" | "tracks">) {
+async function communityCoverOf(
+  id: string,
+  manifest?: { title: string; tracks: { artistName: string }[] },
+) {
   const listed = (await communityShelf()).find((playlist) => playlist.id === id);
   if (listed) return communityCover(id, listed.title, listed.artist);
   const source = manifest ?? (await communityPlaylist(id)).manifest;
@@ -175,7 +179,7 @@ export async function getMadeForYou(user: RequestUser, timeZone?: string) {
     artworkUrl: browseCoverUrl("discovery", playlist.id, discoveryCover(playlist)),
     trackCount: playlist.tracks.length,
   }));
-  return { discovery, mixes };
+  return { discovery, mixes, canBridge: canBridge() };
 }
 
 const deezer = (playlist: Omit<BrowsePlaylist, "provider">): BrowsePlaylist => ({
@@ -323,10 +327,20 @@ export async function getCommunityProfile(user: RequestUser, handle: string) {
 export const getArtistPlaylists = async (deezerArtistId: string) =>
   (await getDeezerArtistPlaylists(deezerArtistId)).map(deezer);
 
+function aurralCover(playlist: Awaited<ReturnType<typeof getAurralPlaylist>>) {
+  return playlist.provider === "discovery" ? discoveryCover(playlist) : mixCovers([playlist])[0];
+}
+
 export async function getBrowsePlaylist(user: RequestUser, provider: BrowseProvider, id: string) {
   if (provider === "deezer") {
     const playlist = await getEditorialPlaylist(user, id);
-    return { ...playlist, provider, tracks: withOwnedTracks(playlist.tracks) };
+    return {
+      ...playlist,
+      provider,
+      updatedAt: null,
+      updateCadence: null,
+      tracks: withOwnedTracks(playlist.tracks),
+    };
   }
   if (provider === "community") {
     const { handle, manifest } = await communityPlaylist(id);
@@ -337,6 +351,8 @@ export async function getBrowsePlaylist(user: RequestUser, provider: BrowseProvi
       description: null,
       curator: `@${handle}`,
       artworkUrl: browseCoverUrl("community", id, await communityCoverOf(id, manifest)),
+      updatedAt: null,
+      updateCadence: null,
       tracks: withOwnedTracks(
         manifest.tracks.map((track) => ({
           artistName: track.artistName,
@@ -357,8 +373,7 @@ export async function getBrowsePlaylist(user: RequestUser, provider: BrowseProvi
     };
   }
   const playlist = await getAurralPlaylist(provider, user.id, id);
-  const cover =
-    playlist.provider === "discovery" ? discoveryCover(playlist) : mixCovers([playlist])[0];
+  const cover = aurralCover(playlist);
   return {
     provider,
     id: playlist.id,
@@ -366,6 +381,8 @@ export async function getBrowsePlaylist(user: RequestUser, provider: BrowseProvi
     description: playlist.description,
     curator: AURRAL,
     artworkUrl: cover ? browseCoverUrl(provider, playlist.id, cover) : null,
+    updatedAt: playlist.updatedAt,
+    updateCadence: playlist.updateCadence,
     tracks: playlist.tracks,
     libraryPlaylistId:
       flowPlaylistConfig.findSyncedPlaylist(user.id, BROWSE_IMPORT_PROVIDERS[provider], id)?.id ??
@@ -385,14 +402,20 @@ export async function saveBrowsePlaylist(user: RequestUser, provider: BrowseProv
           userId: user.id,
           externalId: id,
         });
-        return { ...playlist, name: playlist.name ?? id, description: null };
+        const name = playlist.name ?? id;
+        const browseCover = await communityCoverOf(id, { title: name, tracks: playlist.tracks });
+        return { ...playlist, name, description: null, browseCover };
       },
     });
   }
+  if (provider === "discovery") recordEditorialPlayed(user.id, id);
   return addSyncedPlaylist(user, {
     provider: BROWSE_IMPORT_PROVIDERS[provider],
     externalId: id,
     sourceName: AURRAL,
-    load: () => importAurralPlaylist(provider, user.id, id),
+    load: async () => {
+      const playlist = await getAurralPlaylist(provider, user.id, id);
+      return { ...toImportedAurralPlaylist(playlist), browseCover: aurralCover(playlist) };
+    },
   });
 }

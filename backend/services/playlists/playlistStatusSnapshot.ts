@@ -1,3 +1,5 @@
+import { audioAnalysisEnabled } from "../../config/constants.ts";
+import { hasPermission } from "../../../lib/permissions.ts";
 import { getPlaylistArtworkRevisions } from "../playlistArtworkState.ts";
 import { staticPlaylistJobs, staticPlaylistStatusCounts } from "./playlistJobs.ts";
 import { downloadTracker } from "../downloadJobs/downloadTracker.ts";
@@ -273,6 +275,9 @@ function summarizeStaticPlaylist(
     trackCount: Math.max(jobTotal, Number(playlist.trackCount || 0)),
     recordHistory: playlist.recordHistory !== false,
     showTrackAvailability: playlist.showTrackAvailability === true,
+    ...((audioAnalysisEnabled || playlist.smartOrganize) && {
+      smartOrganize: playlist.smartOrganize,
+    }),
     importSource: formatStaticPlaylistImportSource(playlist.importSource),
   };
 }
@@ -382,6 +387,7 @@ const libraryReviews = db.prepare<[number], { count: number }>(`
 
 function reviewCounts(user: RequestUser | null, blocked: number, library: number) {
   const reviewCount = blocked + library;
+  if (user && !hasPermission(user, "addAlbum")) return { reviewCount, reviewableCount: 0 };
   const reviewableCount =
     user && user.role !== "admin" && library
       ? blocked + (libraryReviews.get(user.id)?.count ?? 0)

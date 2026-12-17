@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import * as v from "valibot";
+import { normalizeTextList } from "../../../lib/flows.ts";
 import { isPublicUrl } from "../../../lib/publicUrl.ts";
 import type { RequestUser } from "../../middleware/requestUser.ts";
 import { logger } from "../logger.ts";
@@ -20,6 +21,7 @@ import {
   type PluginManifest,
 } from "./pluginManifest.ts";
 import {
+  EXCLUSIVE_ALBUMS,
   activePlugin,
   activePlugins,
   forgetPlugin,
@@ -119,6 +121,20 @@ function summarizeUninstalledPluginFolder(
   };
 }
 
+function pluginSettings(manifest: PluginManifest): PluginManifest["settings"] {
+  if (!manifest.downloadSource?.keeps) return manifest.settings;
+  return [
+    ...manifest.settings,
+    {
+      key: EXCLUSIVE_ALBUMS,
+      label: `Use ${manifest.name} exclusively for albums`,
+      type: "boolean",
+      required: false,
+      help: "Aurral won’t try other sources for missing or incomplete albums. Single tracks, playlists and Flows still use your other sources.",
+    },
+  ];
+}
+
 function summarizePluginFolder(
   folder: Awaited<ReturnType<typeof refreshInstalledPlugins>>[number],
   plugin: ReturnType<typeof readPlugins>[number] | undefined,
@@ -130,7 +146,7 @@ function summarizePluginFolder(
   }
   return {
     id: folder.id,
-    manifest: folder.manifest,
+    manifest: { ...installed.manifest, settings: pluginSettings(installed.manifest) },
     error: folder.error,
     enabled: installed.enabled,
     ready: isPluginReady(installed),
@@ -163,11 +179,16 @@ const SETTING_VALUE = {
   password: v.pipe(v.string(), v.maxLength(MAX_TEXT_SETTING)),
   number: v.pipe(v.number(), v.finite()),
   boolean: v.boolean(),
+  tags: v.pipe(
+    v.string(),
+    v.transform((value) => normalizeTextList(value.split(",")).join(", ")),
+    v.maxLength(MAX_TEXT_SETTING),
+  ),
 };
 
 function readSettingsInput(manifest: PluginManifest, input: Record<string, unknown>) {
   const values: PluginSettingValues = {};
-  for (const setting of manifest.settings) {
+  for (const setting of pluginSettings(manifest)) {
     const value = input[setting.key];
     if (value === undefined || value === null || value === "") continue;
     const parsed = v.safeParse(SETTING_VALUE[setting.type], value);

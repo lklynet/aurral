@@ -121,8 +121,8 @@ const SYSTEM_TASKS = {
       );
       if (!hasCompletedLibraryScan() || unscannedReadOnly) scheduleLibraryScan();
       else {
-        const { scheduleShuffleIndex } = await import("../smartShuffle/index.ts");
-        scheduleShuffleIndex();
+        const { scheduleAudioAnalysis } = await import("../audioProfiles/index.ts");
+        scheduleAudioAnalysis();
       }
     },
   },

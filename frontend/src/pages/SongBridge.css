@@ -1,0 +1,122 @@
+.playlist-modal.bridge-search {
+  max-width: 28rem;
+}
+.bridge-results {
+  margin-top: 0.75rem;
+  max-height: min(22rem, 49dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.bridge-song,
+.bridge-heading {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  min-width: 0;
+  width: 100%;
+  text-align: left;
+}
+.bridge-song {
+  padding: 0.375rem 0;
+  height: auto;
+  white-space: normal;
+}
+.bridge-results .bridge-song {
+  padding-inline: 0.375rem;
+}
+.bridge-song .flow-page__artwork {
+  width: 2.75rem;
+  height: 2.75rem;
+}
+.bridge-song__text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 0.125rem;
+}
+.bridge-song__text strong,
+.bridge-song__text small {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.bridge-song__text strong {
+  font-size: var(--aurral-font-base);
+  font-weight: 600;
+}
+.bridge-song__text small,
+.bridge-middle > small {
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-xs);
+  font-weight: 500;
+}
+.song-bridge .playlist-modal__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 1.5rem;
+}
+.playlist-modal.song-bridge {
+  max-width: 48rem;
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+}
+.song-bridge .playlist-modal__footer {
+  justify-content: flex-start;
+}
+.song-bridge h4 {
+  margin: 0;
+  font-size: var(--aurral-font-base);
+  font-weight: 700;
+}
+.bridge-heading {
+  justify-content: space-between;
+  min-height: 2rem;
+}
+.bridge-middle {
+  min-width: 0;
+  border-left: 1px solid var(--aurral-border);
+  padding-left: 1rem;
+}
+.bridge-middle > small {
+  display: block;
+  margin-top: 0.625rem;
+}
+.bridge-ends {
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.375rem;
+}
+.bridge-ends > button {
+  justify-self: end;
+}
+.bridge-change.btn {
+  color: var(--aurral-info);
+  font-size: var(--aurral-font-sm);
+  padding-inline: 0.375rem;
+}
+.bridge-middle .search-empty-panel,
+.bridge-results .search-empty-panel {
+  min-height: 0;
+  padding: 1.25rem 0;
+}
+@media (max-width: 767px) {
+  .song-bridge .playlist-modal__body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+  .bridge-middle {
+    border: 0;
+    padding: 0;
+  }
+  .bridge-song__text strong {
+    font-size: var(--aurral-font-md);
+  }
+  .bridge-song__text small {
+    font-size: var(--aurral-font-sm);
+  }
+  .bridge-song .flow-page__artwork {
+    width: 3rem;
+    height: 3rem;
+  }
+}

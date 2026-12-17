@@ -126,3 +126,10 @@ test("filename parsing preserves title subtitles after an anchored artist", () =
 test("normalizeCandidate drops results without any title evidence", () => {
   assert.equal(normalizeCandidate("soulseek", { file: "", user: "x" }), null);
 });
+
+test("normalizeCandidate recognizes numeric Soulseek slot flags", () => {
+  const open = normalizeCandidate("soulseek", { file: "Artist/Album/01 - Track.flac", slots: 1 });
+  const full = normalizeCandidate("soulseek", { file: "Artist/Album/01 - Track.flac", slots: 0 });
+  assert.equal(open?.provider.slots, true);
+  assert.equal(full?.provider.slots, false);
+});

@@ -10,14 +10,15 @@ import {
   reserveUniquePlaylistName,
 } from "../utils/staticPlaylists.ts";
 import { DotLoader } from "./DotLoader";
-import { Plus } from "./icons";
 import { ModalShell, PlaylistFields } from "./PlaylistModals";
 
 export default function CreatePlaylistModal({
   tracks,
+  defaultName,
   onCreated,
   onClose,
 }: {
+  defaultName?: string;
   tracks?: NonNullable<ReturnType<typeof normalizePlaylistTrackEntry>>[];
   onCreated?: (id: string) => void;
   onClose: () => void;
@@ -26,7 +27,7 @@ export default function CreatePlaylistModal({
   const { showSuccess } = useToast();
   const { staticPlaylists, loadStaticPlaylists } = useStaticPlaylists();
   const [name, setName] = useState(() =>
-    reserveUniquePlaylistName(staticPlaylists, tracks ? "Queue" : "Playlist"),
+    reserveUniquePlaylistName(staticPlaylists, defaultName ?? (tracks ? "Queue" : "Playlist")),
   );
   const [description, setDescription] = useState("");
   const { mutate, error, isPending } = useMutation({
@@ -66,14 +67,14 @@ export default function CreatePlaylistModal({
             Cancel
           </button>
           <button type="button" onClick={create} className="btn btn-primary" disabled={!canSave}>
-            {isPending ? <DotLoader size="sm" label={null} /> : <Plus className="artist-icon-sm" />}
-            Create playlist
+            {isPending ? <DotLoader label="Creating playlist" /> : "Create"}
           </button>
         </>
       }
     >
       <div className="playlist-modal__fields">
         <PlaylistFields
+          creating
           nameRef={nameRef}
           name={name}
           description={description}

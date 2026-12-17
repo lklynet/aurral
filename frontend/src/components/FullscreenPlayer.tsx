@@ -1,7 +1,9 @@
+import PlayerShuffleButton from "./PlayerShuffleButton.tsx";
+import { SmartPlaybackIcon } from "./SmartPlaybackIcon.tsx";
 import { RepeatIcon, repeatLabels } from "./RepeatIcon.tsx";
 import type { RepeatMode } from "../utils/audioQueue.ts";
 import { favoriteActionLabel } from "./FavoriteButton";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { playbackSubtitle } from "../utils/audioQueue";
 import { useAudioQueue } from "../contexts/audioQueueContext";
@@ -9,16 +11,18 @@ import { useMediaQuery } from "../hooks/useMediaQuery.ts";
 import { useModalDialog } from "../hooks/useModalDialog.ts";
 import { usePlayerFavorite } from "../hooks/useTrackFavorites.ts";
 import ArtworkImage from "./ArtworkImage";
-import { LibraryItemMenu } from "./LibraryItemMenu";
+import { groupMenuItems, LibraryItemMenu } from "./LibraryItemMenu";
 import PlayerDevicesButton from "./PlayerDevicesButton";
 import PlayerLyrics, { useTrackLyrics } from "./PlayerLyrics";
 import PlayerOriginLink from "./PlayerOriginLink";
 import { PlayerMiniProgress, PlayerSeek } from "./PlayerProgress";
 import { UpNextQueue } from "./PlayerQueue";
+import OrbitVisualizer from "./OrbitVisualizer.tsx";
 import PlayerVisualizer, { type VisualizerMode, type VisualizerScene } from "./PlayerVisualizer";
 import TooltipButton from "./TooltipButton";
 import {
   Activity,
+  AudioWaveform,
   Ban,
   Columns3,
   Drop,
@@ -29,7 +33,6 @@ import {
   Music,
   Pause,
   Play,
-  Shuffle,
   SkipBack,
   SkipForward,
   SlidersHorizontal,
@@ -49,16 +52,44 @@ const LAYOUTS = [
   { id: "split", label: "Split", icon: Columns3 },
 ] as const satisfies readonly StageOption<VisualizerScene>[];
 
+function OrbitIcon({ className }: { className?: string }) {
+  return <SmartPlaybackIcon className={className} />;
+}
+
+const NO_VISUALIZER = { id: "off", label: "No visualizer", icon: Ban } as const;
+
 const VISUALIZERS = [
   { id: "chill", label: "Chill", icon: Drop },
   { id: "beat", label: "Beat", icon: Activity },
-  { id: "off", label: "No visualizer", icon: Ban },
+  { id: "milkdrop", label: "MilkDrop", icon: AudioWaveform },
+  NO_VISUALIZER,
 ] as const satisfies readonly StageOption<VisualizerMode>[];
+
+const ORBIT_VISUALIZERS = [
+  { id: "halo", label: "Halo", icon: Activity },
+  { id: "orbit", label: "Orbit", icon: OrbitIcon },
+  NO_VISUALIZER,
+] as const;
 
 const TABS = [
   { id: "lyrics", label: "Lyrics" },
   { id: "queue", label: "Queue" },
 ] as const;
+
+function choiceItems<T extends string>(
+  choices: readonly StageOption<T>[],
+  selected: T,
+  choose: (id: T) => void,
+) {
+  return choices.map(({ id, label, icon }) => ({
+    id,
+    label,
+    icon,
+    radio: true,
+    selected: selected === id,
+    onSelect: () => choose(id),
+  }));
+}
 
 function useStoredChoice<T extends string>(
   key: string,
@@ -228,12 +259,10 @@ function StageControls({ compact = false }: { compact?: boolean }) {
     isPlaying,
     isStarting,
     isLoading,
-    isShuffleEnabled,
     repeatMode,
     togglePlayPause,
     playNext,
     playPrevious,
-    toggleShuffle,
     toggleRepeat,
   } = useAudioQueue();
   const playing = isPlaying || isStarting;
@@ -242,17 +271,7 @@ function StageControls({ compact = false }: { compact?: boolean }) {
     <div
       className={`now-playing__controls fullscreen-player__controls${compact ? " fullscreen-player__controls--compact" : ""}`}
     >
-      {compact ? null : (
-        <button
-          type="button"
-          className={`now-playing__control now-playing__control--toggle${isShuffleEnabled ? " is-active" : ""}`}
-          onClick={toggleShuffle}
-          aria-pressed={isShuffleEnabled}
-          aria-label={isShuffleEnabled ? "Disable shuffle" : "Enable shuffle"}
-        >
-          <Shuffle aria-hidden="true" />
-        </button>
-      )}
+      {compact ? null : <PlayerShuffleButton />}
       <button
         type="button"
         className="now-playing__control"
@@ -303,10 +322,12 @@ function CurrentLyric({ track }: { track: PlayerTrack }) {
   );
 }
 
-function MinimalStage({ track, onLeave }: StageProps) {
+type StageContent = StageProps & { orbit: ReactNode };
+
+function MinimalStage({ track, onLeave, orbit }: StageContent) {
   return (
     <div className="fullscreen-player__minimal">
-      <CurrentLyric key={track.entryId} track={track} />
+      {orbit ?? <CurrentLyric key={track.entryId} track={track} />}
       <div className="fullscreen-player__foot">
         <StageArt track={track} className="fullscreen-player__art--thumb" />
         <StageMeta track={track} onLeave={onLeave} />
@@ -319,12 +340,12 @@ function MinimalStage({ track, onLeave }: StageProps) {
   );
 }
 
-function NowPlaying({ track, onLeave }: StageProps) {
+function NowPlaying({ track, onLeave, orbit }: StageContent) {
   return (
     <div className="fullscreen-player__now">
-      <StageArt track={track} className="fullscreen-player__art--cover" />
+      {orbit ?? <StageArt track={track} className="fullscreen-player__art--cover" />}
       <StageMeta track={track} onLeave={onLeave} />
-      <div className="fullscreen-player__chrome">
+      <div className="fullscreen-player__transport fullscreen-player__chrome">
         <PlayerSeek variant="sheet" />
         <StageControls />
       </div>
@@ -332,11 +353,11 @@ function NowPlaying({ track, onLeave }: StageProps) {
   );
 }
 
-function TabbedStage({ track, onLeave }: StageProps) {
+function TabbedStage(props: StageContent) {
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("lyrics");
   return (
     <div className="fullscreen-player__tabbed">
-      <NowPlaying track={track} onLeave={onLeave} />
+      <NowPlaying {...props} />
       <div className="fullscreen-player__column">
         <div className="player-queue__tabs fullscreen-player__chrome" role="tablist">
           {TABS.map((entry) => (
@@ -353,41 +374,35 @@ function TabbedStage({ track, onLeave }: StageProps) {
           ))}
         </div>
         {tab === "lyrics" ? (
-          <PlayerLyrics key={track.entryId} track={track} variant="stage" />
+          <PlayerLyrics key={props.track.entryId} track={props.track} variant="stage" />
         ) : (
-          <UpNextQueue className="fullscreen-player__queue" />
+          <UpNextQueue
+            className="fullscreen-player__queue"
+            showOrigin
+            onOriginNavigate={props.onLeave}
+          />
         )}
       </div>
     </div>
   );
 }
 
-function SplitStage({ track, onLeave }: StageProps) {
+function SplitStage(props: StageContent) {
   return (
     <div className="fullscreen-player__split">
       <div className="fullscreen-player__column fullscreen-player__chrome">
-        <UpNextQueue className="fullscreen-player__queue" />
+        <UpNextQueue
+          className="fullscreen-player__queue"
+          showOrigin
+          onOriginNavigate={props.onLeave}
+        />
       </div>
-      <NowPlaying track={track} onLeave={onLeave} />
+      <NowPlaying {...props} />
       <div className="fullscreen-player__column">
-        <PlayerLyrics key={track.entryId} track={track} variant="stage" />
+        <PlayerLyrics key={props.track.entryId} track={props.track} variant="stage" />
       </div>
     </div>
   );
-}
-
-function FullscreenStageView({
-  view,
-  track,
-  onLeave,
-}: {
-  view: "minimal" | "tabbed" | "split";
-  track: PlayerTrack;
-  onLeave: () => void;
-}) {
-  if (view === "minimal") return <MinimalStage track={track} onLeave={onLeave} />;
-  if (view === "tabbed") return <TabbedStage track={track} onLeave={onLeave} />;
-  return <SplitStage track={track} onLeave={onLeave} />;
 }
 
 export default function FullscreenPlayer({
@@ -397,40 +412,41 @@ export default function FullscreenPlayer({
   track: PlayerTrack;
   onClose: () => void;
 }) {
-  const { isPlaying } = useAudioQueue();
+  const { isPlaying, smartRepeat } = useAudioQueue();
   const [layout, setLayout] = useStoredChoice("fullscreen-player:layout", LAYOUTS, "minimal");
   const [visualizer, setVisualizer] = useStoredChoice(
     "fullscreen-player:visualizer",
     VISUALIZERS,
     "chill",
   );
+  const [orbitMode, setOrbitMode] = useStoredChoice(
+    "fullscreen-player:orbit",
+    ORBIT_VISUALIZERS,
+    visualizer === "off" ? "off" : "halo",
+  );
   const wide = useMediaQuery("(min-width: 1024px)");
   const view = layout === "split" && !wide ? "tabbed" : layout;
+  const Stage = { minimal: MinimalStage, tabbed: TabbedStage, split: SplitStage }[view];
+  const orbit =
+    smartRepeat && orbitMode !== "off" ? (
+      <OrbitVisualizer view={smartRepeat} showHalo={orbitMode === "halo"} />
+    ) : null;
   const idle = useIdle();
   const rootRef = useRef<HTMLDivElement>(null);
   const { dialogRef } = useModalDialog({ open: true, onClose, initialFocusRef: rootRef });
   useScreenWakeLock(isPlaying);
   useDocumentFullscreen(onClose);
 
-  const settings = [
-    ...LAYOUTS.filter((entry) => wide || entry.id !== "split").map((entry) => ({
-      id: entry.id,
-      label: entry.label,
-      icon: entry.icon,
-      radio: true,
-      selected: view === entry.id,
-      onSelect: () => setLayout(entry.id),
-    })),
-    ...VISUALIZERS.map((entry, index) => ({
-      id: entry.id,
-      label: entry.label,
-      icon: entry.icon,
-      radio: true,
-      selected: visualizer === entry.id,
-      separatorBefore: index === 0,
-      onSelect: () => setVisualizer(entry.id),
-    })),
-  ];
+  const settings = groupMenuItems(
+    choiceItems(
+      LAYOUTS.filter((entry) => wide || entry.id !== "split"),
+      view,
+      setLayout,
+    ),
+    smartRepeat
+      ? choiceItems(ORBIT_VISUALIZERS, orbitMode, setOrbitMode)
+      : choiceItems(VISUALIZERS, visualizer, setVisualizer),
+  );
 
   return createPortal(
     <div
@@ -446,8 +462,12 @@ export default function FullscreenPlayer({
       aria-label="Full screen player"
       tabIndex={-1}
     >
-      <PlayerVisualizer mode={visualizer} scene={view} track={track} />
-      <div className="fullscreen-player__grain" aria-hidden="true" />
+      {smartRepeat ? null : (
+        <>
+          <PlayerVisualizer mode={visualizer} scene={view} track={track} />
+          <div className="fullscreen-player__grain" aria-hidden="true" />
+        </>
+      )}
       <div className="fullscreen-player__corner fullscreen-player__chrome">
         <PlayerDevicesButton className="btn btn-ghost btn-icon" />
         <LibraryItemMenu
@@ -469,7 +489,7 @@ export default function FullscreenPlayer({
           <Minimize aria-hidden="true" />
         </TooltipButton>
       </div>
-      <FullscreenStageView view={view} track={track} onLeave={onClose} />
+      <Stage orbit={orbit} track={track} onLeave={onClose} />
     </div>,
     document.body,
   );

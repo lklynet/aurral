@@ -1,6 +1,4 @@
-import { createShufflePlayback } from "./shufflePlayback.ts";
-import type { Transition } from "./smartShuffle.ts";
-import { createSmartRepeat } from "./smartRepeat/player.ts";
+import { createSmartRepeat, type SmartRepeatView } from "./smartRepeat/player.ts";
 import { createPlayTracker } from "./playTracker.ts";
 import { API_BASE_URL } from "./api/core.ts";
 
@@ -8,7 +6,7 @@ type AudioSnapshot = {
   isLoading: boolean;
   isPlaying: boolean;
   isStarting: boolean;
-  smartRepeatReady: boolean;
+  smartRepeat: SmartRepeatView | null;
   duration: number;
 };
 
@@ -20,6 +18,7 @@ export type AudioOutputEngineSnapshot = {
 };
 
 type OutputCapableAudio = HTMLAudioElement & {
+  mozCaptureStream?: () => MediaStream;
   sinkId?: string;
   setSinkId?: (sinkId: string) => Promise<void>;
   webkitShowPlaybackTargetPicker?: () => void;
@@ -41,6 +40,7 @@ type AudioHandlers = {
 export type AudioPlayAttemptResult = "playing" | "blocked" | "failed" | "paused";
 
 type AudioEntry = {
+  fallbackSrc?: string;
   src: string;
   duration: number;
   wantsPlay: boolean;
@@ -69,13 +69,14 @@ const IDLE_SNAPSHOT: AudioSnapshot = {
   isLoading: false,
   isPlaying: false,
   isStarting: false,
-  smartRepeatReady: false,
+  smartRepeat: null,
   duration: 0,
 };
 
 const LEVELING_TARGET_LUFS = -14;
 const LOUDNESS_HEADER = "X-Aurral-Loudness";
 const HAVE_METADATA = 1;
+const PREVIEW_START_SECONDS = 5;
 
 export function levelingGain(lufs: number) {
   return Math.min(1, 10 ** ((LEVELING_TARGET_LUFS - lufs) / 20));
@@ -86,7 +87,7 @@ function isOwnStream(src: string) {
     const url = new URL(src, window.location.href);
     return (
       url.origin === new URL(API_BASE_URL, window.location.href).origin &&
-      !/\/deezer\/preview(?:\/|$)/i.test(url.pathname)
+      !/\/(?:deezer\/preview|previews)(?:\/|$)/i.test(url.pathname)
     );
   } catch {
     return false;
@@ -133,8 +134,6 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
   let volume = 1;
   let muted = false;
   let smartRepeat = false;
-  let mix: ReturnType<typeof createShufflePlayback> | undefined;
-  let advancing = false;
   let leveling = true;
   let snapshot: AudioSnapshot = IDLE_SNAPSHOT;
   let outputSnapshot: AudioOutputEngineSnapshot = {
@@ -163,12 +162,12 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
 
   const readSnapshot = (): AudioSnapshot => {
     if (!current) return IDLE_SNAPSHOT;
-    const duration = mix?.duration ?? node.duration;
+    const duration = node.duration;
     return {
       isLoading: current.loading,
       isPlaying: current.playing,
       isStarting: current.wantsPlay && !current.playing,
-      smartRepeatReady: smart.ready,
+      smartRepeat: smart.view,
       duration: Number.isFinite(duration) ? duration : current.duration,
     };
   };
@@ -184,7 +183,6 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
 
   const applyVolume = () => {
     smart.setVolume(current ? volumeFor(current) : volume);
-    mix?.setVolume(muted ? 0 : volume);
   };
 
   const rememberLoudness = (src: string, loudness: Loudness) => {
@@ -250,12 +248,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     if (current?.playing) smart.update();
   }
 
-  function canMix() {
-    return !outputSnapshot.airplayWireless && !outputSnapshot.sinkId && node.playbackRate === 1;
-  }
-
   function syncRepeat() {
-    if (mix && (!canMix() || smartRepeat)) restoreStream();
     smart.setEnabled(
       smartRepeat &&
         !outputSnapshot.airplayWireless &&
@@ -278,19 +271,17 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
   function trackTime(position: number, jumped: boolean) {
     const entry = current;
     if (!entry) return;
+    if (entry.fallbackSrc && position >= PREVIEW_START_SECONDS) entry.fallbackSrc = undefined;
     if (jumped) {
       entry.tracker.seeking();
       emitSeek();
     }
-    if (entry.tracker.update(position, mix?.duration ?? node.duration))
-      entry.handlers?.onPlayed?.();
+    if (entry.tracker.update(position, node.duration)) entry.handlers?.onPlayed?.();
   }
 
   function bindAudio() {
     function listen(event: string, handler: (event: Event) => void) {
-      node.addEventListener(event, (e) => {
-        if (!mix || event.startsWith("webkit")) handler(e);
-      });
+      node.addEventListener(event, handler);
     }
     if (typeof outputNode.webkitShowPlaybackTargetPicker === "function") {
       listen("webkitplaybacktargetavailabilitychanged", (event) => {
@@ -345,6 +336,17 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     listen("error", () => {
       const entry = current;
       if (!entry) return;
+      if (entry.fallbackSrc) {
+        entry.src = entry.fallbackSrc;
+        entry.fallbackSrc = undefined;
+        entry.startAt = 0;
+        entry.loaded = false;
+        entry.playing = false;
+        entry.loading = entry.wantsPlay;
+        if (entry.handlers) entry.handlers.onPlayed = undefined;
+        loadStream(entry);
+        return;
+      }
       entry.loading = false;
       smart.restore(false);
       entry.playing = false;
@@ -384,15 +386,10 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     return loudness;
   };
 
-  function stopMix() {
-    mix?.close();
-    mix = undefined;
-  }
-
   function loadStream(entry: AudioEntry) {
-    stopMix();
     if (!node.isConnected) document.body.append(node);
     node.muted = muted;
+    node.crossOrigin = isOwnStream(entry.src) ? "anonymous" : null;
     if (entry.wantsPlay) node.src = entry.src;
     else node.removeAttribute("src");
     node.load();
@@ -401,73 +398,6 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       ? attemptPlay(entry)
       : Promise.resolve<AudioPlayAttemptResult>("paused");
     emit();
-  }
-
-  function restoreStream() {
-    if (!mix || !current) return;
-    if (current.loaded) current.startAt = mix.position();
-    current.loaded = false;
-    current.loading = current.wantsPlay;
-    current.playing = false;
-    loadStream(current);
-  }
-
-  async function mixGain(src: string, loudness: Loudness | null) {
-    if (!leveling) return 1;
-    const level = loudnessCache.get(src) ?? (await loudness?.lufs);
-    return level == null ? 1 : levelingGain(level);
-  }
-
-  async function playMix(
-    entry: AudioEntry,
-    cue: Transition,
-    canTranscode: boolean,
-  ): Promise<AudioPlayAttemptResult> {
-    try {
-      if (!mix) {
-        mix = createShufflePlayback(
-          (position) => trackTime(position, false),
-          () => {
-            advancing = true;
-            try {
-              ended();
-            } finally {
-              advancing = false;
-            }
-          },
-          canTranscode,
-        );
-        node.pause();
-        node.removeAttribute("src");
-        node.load();
-      }
-      applyVolume();
-      preloaded = { src: cue.src, loudness: null };
-      requestLoudness(preloaded);
-      const player = mix;
-      await player.load(
-        entry.src,
-        entry.startAt,
-        cue,
-        mixGain(entry.src, entry.loudness),
-        mixGain(cue.src, preloaded.loudness),
-        advancing,
-      );
-      if (current !== entry || player !== mix) return "failed";
-      entry.loaded = true;
-      entry.loading = false;
-      entry.playing = entry.wantsPlay;
-      entry.started = true;
-      if (entry.playing) entry.handlers?.onStart?.();
-      else mix.pause();
-      emit();
-      return entry.playing ? "playing" : "paused";
-    } catch {
-      if (current !== entry) return "failed";
-      if (entry.loaded) return lastPlayPromise;
-      loadStream(entry);
-      return lastPlayPromise;
-    }
   }
 
   return {
@@ -509,19 +439,22 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       options: AudioHandlers & {
         src: string;
         isPreview?: boolean;
+        fullPreviewSrc?: string;
         autoplay?: boolean;
         duration?: number;
         startAt?: number;
-        transition?: Transition | null;
         canTranscode?: boolean;
       },
     ) {
-      const { src, onEnd, onStart, onPlayed, onLoadError, onPlayBlocked } = options;
+      const { onEnd, onStart, onLoadError, onPlayBlocked } = options;
+      const src = options.fullPreviewSrc ?? options.src;
+      const onPlayed = options.isPreview && !options.fullPreviewSrc ? undefined : options.onPlayed;
       const autoplay = options.autoplay ?? true;
       const startAt = options.startAt ?? 0;
       const loudness = takeLoudnessFor(src);
       const cachedLufs = loudnessCache.get(src);
       const entry: AudioEntry = {
+        fallbackSrc: options.fullPreviewSrc ? options.src : undefined,
         src,
         duration: options.duration ?? 0,
         wantsPlay: autoplay,
@@ -540,17 +473,22 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       current = entry;
       requestLoudness(entry);
       levelWhenKnown(entry);
-      if (options.transition && autoplay && canMix()) {
-        lastPlayPromise = playMix(entry, options.transition, canTranscode);
-        emit();
-      } else loadStream(entry);
-    },
-    checkTransition(src: string | null | undefined) {
-      if (mix && mix.next !== src) restoreStream();
+      loadStream(entry);
     },
     setSmartRepeat(enabled: boolean) {
       smartRepeat = enabled;
       syncRepeat();
+    },
+    afterListening(seconds: number, callback: () => void, signal: AbortSignal) {
+      const entry = current;
+      if (!entry || signal.aborted) return;
+      const check = () => {
+        if (current !== entry || !entry.playing || entry.tracker.listened < seconds) return;
+        node.removeEventListener("timeupdate", check);
+        callback();
+      };
+      node.addEventListener("timeupdate", check, { signal });
+      check();
     },
     preload(src: string) {
       if (!src || current?.src === src || preloaded?.src === src) return;
@@ -570,16 +508,8 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       }
       current.wantsPlay = true;
       current.loading = !current.loaded;
-      if (mix) {
-        const entry = current;
-        lastPlayPromise = mix.play().then(() => {
-          if (current !== entry || !entry.wantsPlay) return "paused" as const;
-          entry.playing = entry.loaded;
-          emit();
-          return "playing" as const;
-        });
-      } else if (!node.src) return loadStream(current);
-      else lastPlayPromise = attemptPlay(current);
+      if (!node.src) return loadStream(current);
+      lastPlayPromise = attemptPlay(current);
       emit();
     },
     waitForPlayResult() {
@@ -590,19 +520,12 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       current.wantsPlay = false;
       current.playing = false;
       smart.restore(false);
-      mix?.pause();
       node.pause();
       emit();
     },
     seek(position: number) {
       if (!current || !Number.isFinite(position)) return;
       const target = Math.max(0, position);
-      if (mix) {
-        mix.seek(target);
-        current.tracker.seeking();
-        emitSeek();
-        return;
-      }
       if (smart.seek(target)) {
         current.tracker.seeking();
         emitSeek();
@@ -618,14 +541,23 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       } catch {}
       emitSeek();
     },
+    capturePlayback() {
+      if (!current || smart.active || outputSnapshot.airplayWireless) return null;
+      const capture =
+        typeof node.captureStream === "function" ? node.captureStream : outputNode.mozCaptureStream;
+      try {
+        return capture?.call(node) ?? null;
+      } catch {
+        return null;
+      }
+    },
     getPosition() {
       if (!current) return 0;
       if (!current.loaded) return current.startAt;
-      return mix?.position() ?? smart.position ?? (node.currentTime || 0);
+      return smart.position ?? (node.currentTime || 0);
     },
     getBufferedEnd() {
       if (!current) return 0;
-      if (mix) return mix.duration;
       if (smart.active) return node.duration;
       const { buffered } = node;
       const position = node.currentTime || 0;
@@ -663,7 +595,6 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       }
     },
     unload() {
-      stopMix();
       smart.setTrack(null);
       discardPreload();
       current?.loudness?.controller.abort();

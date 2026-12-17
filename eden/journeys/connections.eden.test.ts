@@ -14,24 +14,33 @@ import { api, getJson, has, ports, until } from "./eden.ts";
 
 const songs = v.object({
   "subsonic-response": v.looseObject({
-    searchResult3: v.looseObject({ song: v.array(v.looseObject({ id: v.string() })) }),
+    searchResult3: v.looseObject({
+      song: v.array(v.looseObject({ id: v.string(), title: v.string() })),
+    }),
   }),
 });
 
 // Plays one Library track to the end, as a Subsonic client reports it.
-async function play(user: { username: string; password: string }, submission = true) {
+async function play(
+  user: { username: string; password: string },
+  submission = true,
+  query = "Radiohead",
+) {
   const [song] = v.parse(
     songs,
     await subsonic(ports, user, "search3", [
-      ["query", "Radiohead"],
+      ["query", query],
       ["songCount", "1"],
     ]),
   )["subsonic-response"].searchResult3.song;
   assert.ok(song);
+  const playedAt = Date.now();
   await subsonic(ports, user, "scrobble", [
+    ["time", String(playedAt)],
     ["id", song.id],
     ["submission", String(submission)],
   ]);
+  return { title: song.title, playedAt };
 }
 
 const outsideRequests = v.array(v.object({ host: v.string(), path: v.string(), body: v.string() }));
@@ -45,11 +54,43 @@ test("a linked listener's play reaches ListenBrainz", async () => {
   );
   assert.equal(status.listenbrainz.connected, true);
 
-  await play(LISTENER);
+  const { title, playedAt } = await play(LISTENER);
+  const submitted = v.object({
+    listen_type: v.literal("single"),
+    payload: v.tuple([
+      v.object({
+        listened_at: v.literal(Math.floor(playedAt / 1000)),
+        track_metadata: v.object({ track_name: v.literal(title) }),
+      }),
+    ]),
+  });
   await until("the play to reach ListenBrainz", async () => {
     const sent = v.parse(outsideRequests, await getJson(`${local(ports.outside)}/requests`));
-    return sent.some((request) => request.path.startsWith("/1/submit-listens"));
+    return sent.some(
+      (request) =>
+        request.host === "api.listenbrainz.org" &&
+        request.path === "/1/submit-listens" &&
+        v.is(submitted, JSON.parse(request.body)),
+    );
   });
+});
+
+test.skipIf(!has("koito"))("Koito receives the admin's play", async () => {
+  const { title, playedAt } = await play(LOGIN, true, "Airbag");
+  const time = Math.floor(playedAt / 1000);
+  const listens = v.object({
+    items: v.array(v.object({ track: v.object({ title: v.string() }) })),
+  });
+  await until(
+    "the play to reach Koito",
+    async () => {
+      const response = await getJson(
+        `${local(ports.koito)}/apis/web/v1/listens?from=${time - 1}&to=${time + 1}&page=1&limit=10`,
+      );
+      return v.parse(listens, response).items.some(({ track }) => track.title === title);
+    },
+    45_000,
+  );
 });
 
 test("a linked account's now playing reaches a custom ListenBrainz server", async () => {
@@ -98,15 +139,31 @@ test("a linked account's now playing reaches a custom ListenBrainz server", asyn
   }
 });
 
-test.skipIf(!has("navidrome", "jellyfin"))("both media servers are history servers", async () => {
-  const { servers } = v.parse(
-    v.object({ servers: v.array(v.looseObject({ provider: v.string() })) }),
-    await api.get("/history-servers"),
-  );
-  const providers = servers.map((server) => server.provider);
-  assert.ok(providers.includes("navidrome"));
-  assert.ok(providers.includes("jellyfin"));
-});
+for (const provider of ["navidrome", "jellyfin"] as const) {
+  test.skipIf(!has(provider))(`Aurral imports plays from ${provider}`, async () => {
+    const start = Date.now();
+    await api.post(`/history-servers/${provider}/sync`);
+    const status = await until(`${provider} history sync`, async () => {
+      const { servers } = v.parse(
+        v.object({
+          servers: v.array(
+            v.object({
+              provider: v.string(),
+              plays: v.number(),
+              lastSyncedAt: v.nullable(v.number()),
+              lastError: v.nullable(v.string()),
+            }),
+          ),
+        }),
+        await api.get("/history-servers"),
+      );
+      const server = servers.find((entry) => entry.provider === provider);
+      return server?.lastSyncedAt && server.lastSyncedAt >= start ? server : null;
+    });
+    assert.equal(status.lastError, null);
+    assert.ok(status.plays > 0, `No ${provider} plays were imported`);
+  });
+}
 
 test.skipIf(!has("plugins"))(
   "the fixture plugin returns links for a Library artist and hears about a play",
@@ -120,10 +177,18 @@ test.skipIf(!has("plugins"))(
       artistMbid: artistId,
       links: [{ title: name, url: `https://eden.test/artists/${artistId}` }],
     });
-    await play(LOGIN);
+    const { playedAt } = await play(LOGIN);
     const calls = path.join(paths.aurralData, "plugin-data", "eden-fixture", "calls.jsonl");
     await until("the plugin to receive track.played", async () =>
-      readFileSync(calls, "utf8").includes('"call":"event:track.played"'),
+      readFileSync(calls, "utf8")
+        .trim()
+        .split("\n")
+        .some((line) =>
+          v.is(
+            v.object({ call: v.literal("event:track.played"), playedAt: v.literal(playedAt) }),
+            JSON.parse(line),
+          ),
+        ),
     );
   },
 );
@@ -199,7 +264,7 @@ test.skipIf(!has("sso"))(
 test("Shows finds the same tour date as the artist page after choosing a location", async () => {
   const listener = new AurralApi(ports);
   await listener.login(LISTENER);
-  const artist = CATALOGUE_ARTISTS.find(([, name]) => name === "The Beatles");
+  const artist = CATALOGUE_ARTISTS.find(([, name]) => name === "Radiohead");
   assert.ok(artist);
   const tour = v.object({ shows: v.array(v.object({ url: v.string(), near: v.boolean() })) });
   const dates = async () => v.parse(tour, await listener.get(`/artists/${artist[0]}/shows`)).shows;

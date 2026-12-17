@@ -1,3 +1,4 @@
+import { playedSongKey } from "../playedSongKey.ts";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { db } from "../../config/db-sqlite.ts";
 import type { LibraryArtistsRow } from "../../db/rows.ts";
@@ -6,9 +7,10 @@ import { PLAY_HALF_LIFE_MS } from "../../../lib/spotifyExport.ts";
 import { getSpotifyImportPlayWeights } from "../spotify/spotifyImport.ts";
 import { radioPicks, selectTracks, type RadioFill } from "../radio.ts";
 import { matchesArtistKeys } from "../../../lib/artistMatch.ts";
+import { soundMix, soundMixes } from "./soundMixes.ts";
 import { getBlockedArtistKeys } from "./feedback.ts";
 import { getBlockedTagKeys } from "./blockedTags.ts";
-import { listeningClock, playedSongKey, recentListening, trackGenres } from "./playlistTaste.ts";
+import { listeningClock, recentListening, trackGenres } from "./playlistTaste.ts";
 import { genreNameSql } from "../../config/library-genre-index.ts";
 import { favoritePlaylistIds } from "../catalogFavorites.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
@@ -57,6 +59,7 @@ export type Mix = {
   trackIds: number[];
   artistId?: number;
   reasons?: Map<number, string>;
+  updatedAt?: number;
 };
 
 type TrackPlays = {
@@ -122,7 +125,7 @@ const playsStmt = db.prepare<
          SUM(played_at >= ? AND played_at < ?) AS rewind,
          SUM(played_at >= ?) AS season,
          MAX(played_at) AS lastPlayedAt
-  FROM play_events
+  FROM taste_plays
   WHERE user_id = ? AND played_at <= ?
   GROUP BY lower(artist), lower(title)
 `);
@@ -143,7 +146,7 @@ const trackPlays = (userId: number, now: number) =>
   );
 
 const latestPlayStmt = db.prepare<[number], { id: number | null }>(
-  "SELECT MAX(id) AS id FROM play_events WHERE user_id = ?",
+  "SELECT MAX(id) AS id FROM taste_plays WHERE user_id = ?",
 );
 
 const decadesStmt = db.prepare<[number, number], { decade: number; tracks: number }>(`
@@ -398,6 +401,7 @@ async function buildDailyMixes(
   random: (id: string) => () => number,
 ) {
   const mixes: Mix[] = [];
+  const day = Math.floor(now / DAY_MS);
   const { similarGroups, similarTo } = await dailyMixGroups(userId, seedable);
   const inDailyMixes = new Set<number>();
   let daily = 0;
@@ -419,16 +423,18 @@ async function buildDailyMixes(
       albumCap: PER_ALBUM,
       // The mix is named after these artists, so they keep a real share of it.
       seedFloor: Math.min(DAILY_SEED_TRACKS, seeds.length * PER_ARTIST),
+      rotationDay: day,
     });
     if (!isDistinctDailyMix(picks, inDailyMixes)) return;
     for (const pick of picks) inDailyMixes.add(pick.artistId);
     daily += 1;
+    const coverSeed = seeds[day % seeds.length] ?? seeds[0];
     mixes.push({
       id,
       name: `Daily Mix ${daily}`,
       description: listNames(seeds.map((artist) => artist.name)),
       trackIds: picks.map((pick) => pick.trackId),
-      artistId: seeds[0]?.id,
+      artistId: coverSeed?.id,
     });
   };
   for (const seeds of similarGroups) await addDailyMix(seeds, "none");
@@ -514,14 +520,10 @@ function personalMixes(
     for (const id of mix.trackIds) heard.add(id);
     personal.push(mix);
   }
-  return personal;
+  return { personal, soundSeeds: listening.soundSeeds };
 }
 
-async function buildMixes(
-  userId: number,
-  now: number,
-  clock: ReturnType<typeof listeningClock>,
-): Promise<Mix[]> {
+async function buildMixes(userId: number, now: number, clock: ReturnType<typeof listeningClock>) {
   const random = mixRandom(userId, now);
   const plays = trackPlays(userId, now);
   const played = new Map(plays.map((play) => [playKey(play.artist, play.title), play]));
@@ -538,7 +540,8 @@ async function buildMixes(
   const seedable = dailyArtists.filter((artist) => !matchesArtistKeys(artist, blocked));
   const { mixes, similarTo } = await buildDailyMixes(userId, now, seedable, random);
 
-  mixes.unshift(...personalMixes(userId, now, clock, blocked));
+  const { personal, soundSeeds } = personalMixes(userId, now, clock, blocked);
+  mixes.unshift(...personal);
 
   const recentPlays = (artist: LibraryArtist) =>
     playsByArtist.get(nameKey(artist.name))?.recent ?? 0;
@@ -561,6 +564,7 @@ async function buildMixes(
         pad: false,
         artistCap: PER_ARTIST,
         albumCap: PER_ALBUM,
+        rotationDay: Math.floor(now / DAY_MS),
       });
       return {
         id,
@@ -694,7 +698,7 @@ async function buildMixes(
     });
   }
 
-  return mixes.filter((mix) => mix.trackIds.length >= MIN_MIX_TRACKS);
+  return { mixes: mixes.filter((mix) => mix.trackIds.length >= MIN_MIX_TRACKS), soundSeeds };
 }
 
 type BlendSource = "both" | 0 | 1;
@@ -738,7 +742,7 @@ export const visiblePeople = (userId: number, now = Date.now()) =>
   visiblePeopleStmt.all(userId, now - REWIND_MS);
 
 const recentArtistsStmt = db.prepare<[number, number], { artist: string }>(
-  "SELECT DISTINCT lower(artist) AS artist FROM play_events WHERE user_id = ? AND played_at >= ?",
+  "SELECT DISTINCT lower(artist) AS artist FROM taste_plays WHERE user_id = ? AND played_at >= ?",
 );
 
 const artistSets = new BoundedMap<number, { day: number; artists: Set<string> }>(500);
@@ -976,6 +980,7 @@ function listensOf(userId: number, person: BlendPartner, now: number): Mix | nul
         name: `${person.username}'s tracks`,
         description: `What ${person.username} played most in the last 30 days`,
         trackIds,
+        updatedAt: now,
       }
     : null;
 }
@@ -1015,6 +1020,7 @@ async function blendsWith(userId: number, partners: Partner[], now: number) {
       description: `${viewer} and ${name}`,
       trackIds: [...sources.keys()],
       reasons: new Map([...sources].map(([track, source]) => [track, reasonFor(source)])),
+      updatedAt: now,
     });
   }
   return { mixes, waiting };
@@ -1043,17 +1049,24 @@ type CachedMixes = {
   expiresAt: number;
   day: number;
   lastPlayId: number;
-  mixes: Promise<Mix[]>;
+  mixes: ReturnType<typeof buildMixes>;
 };
 
 const cache = new BoundedMap<number, CachedMixes>(500);
 
 export async function getUserMixes(userId: number, now = Date.now(), timeZone?: string) {
-  const [blends, mixes] = await Promise.all([
+  const [blends, { mixes, soundSeeds }] = await Promise.all([
     getUserBlends(userId, now),
     getOwnMixes(userId, now, timeZone),
   ]);
-  return blends.mixes.length ? [...mixes, ...blends.mixes] : mixes;
+  const sounds = soundMixes(
+    userId,
+    Math.floor(now / WEEK_MS),
+    seededRandom(`sound:${userId}`),
+    soundSeeds,
+  );
+  if (!sounds.length && !blends.mixes.length) return mixes;
+  return [...sounds, ...mixes, ...blends.mixes];
 }
 
 function resolveTimeZone(zone: string | undefined, prior: CachedMixes | undefined) {
@@ -1076,7 +1089,10 @@ function getOwnMixes(userId: number, now: number, zone?: string) {
     cached.expiresAt = now + CACHE_TTL_MS;
     return cached.mixes;
   }
-  const mixes = buildMixes(userId, now, clock);
+  const mixes = buildMixes(userId, now, clock).then((built) => ({
+    ...built,
+    mixes: built.mixes.map((mix) => ({ ...mix, updatedAt: now })),
+  }));
   cache.set(userId, {
     timeZone,
     period,
@@ -1101,6 +1117,7 @@ export async function getPersonMix(
 }
 
 export async function getUserMix(userId: number, id: string, now = Date.now()) {
+  if (id.startsWith("sound-")) return soundMix(userId, id);
   if (id.startsWith(FRIEND_BLEND_MIX_PREFIX)) {
     const handle = id.slice(FRIEND_BLEND_MIX_PREFIX.length);
     const friend = sharedFriendTracks(userId).find((each) => each.handle === handle);
@@ -1113,7 +1130,7 @@ export async function getUserMix(userId: number, id: string, now = Date.now()) {
     if (!person) return null;
     return getPersonMix(userId, person, prefix === LISTENS_MIX_PREFIX ? "listens" : "blend", now);
   }
-  const current = (await getOwnMixes(userId, now)).find((mix) => mix.id === id);
+  const current = (await getOwnMixes(userId, now)).mixes.find((mix) => mix.id === id);
   return current ?? savedGenreMix(userId, id, now);
 }
 
@@ -1132,13 +1149,14 @@ function savedGenreMix(userId: number, id: string, now: number) {
   const name = eraGenreStmt.get(key)?.name;
   if (!name) return null;
   const blocked = getBlockedArtistKeys(userId);
-  return genreMix(
+  const mix = genreMix(
     { key, name },
     match[2] ?? Number(match[1]),
     blocked,
     recentListening(userId, now, blocked, tags),
     mixRandom(userId, now),
   );
+  return mix ? { ...mix, updatedAt: now } : null;
 }
 
 export function forgetUserMixes(userId: number) {

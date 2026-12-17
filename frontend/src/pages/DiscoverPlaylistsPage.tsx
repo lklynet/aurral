@@ -54,12 +54,21 @@ function ExploreRows({ data }: { data: ExploreData }) {
   const compact = useMediaQuery("(max-width: 1000px)");
   return (
     <>
+      <EditorialRail data={data} id="now-moment" />
       <EditorialRail data={data} id="fresh" />
+      {data.hasEditorialCatalog && data.moods.length > 0 && (
+        <Topics
+          title="Moods & moments"
+          topics={data.moods.slice(0, compact ? 9 : 10)}
+          more={explorePath("moods")}
+          label="All moods"
+        />
+      )}
       <Topics
         title="Browse genres"
         topics={data.genres.slice(0, compact ? 9 : 10)}
         more={explorePath("genres")}
-        label={`All ${data.genreCount} genres`}
+        label={data.hasEditorialCatalog ? "All genres" : `All ${data.genreCount} genres`}
       />
       <ArtistsToDiscover />
       <Topics
@@ -95,7 +104,7 @@ function PlaylistRows({ explore, data }: { explore: boolean; data?: ExploreData 
       />
       {data &&
         sections
-          .filter((s) => !explore || s.id !== "fresh")
+          .filter((s) => !explore || (s.id !== "fresh" && s.id !== "now-moment"))
           .map((s) => <EditorialRail key={s.id} data={data} id={s.id} exclude={picks} />)}
     </>
   );

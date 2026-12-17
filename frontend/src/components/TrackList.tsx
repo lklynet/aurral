@@ -1,5 +1,6 @@
 import { TrackDownloadDetail, TrackDownloadStatus } from "./TrackDownloadStatus";
 import type { DownloadStatus } from "../utils/activeDownloads";
+import { usePreviewHover } from "../hooks/usePreviewHover";
 import { useTouchControls } from "../hooks/useMediaQuery";
 import { useTrackFavorites } from "../hooks/useTrackFavorites";
 import ArtworkImage from "./ArtworkImage";
@@ -1102,6 +1103,7 @@ export function TrackList(rawProps: TrackListProps) {
   );
   const headerRows = Number(variant !== "compact");
   const rowIndexOf = (index: number) => (windowed ? index + headerRows + 1 : undefined);
+  const previewHover = usePreviewHover();
   const renderRow = (row: TrackListRow, index: number | null, drag: TrackRowDrag | null) => {
     const key = String(row.key);
     const pick = pickRow(row, index);
@@ -1119,6 +1121,7 @@ export function TrackList(rawProps: TrackListProps) {
         style={drag?.style}
         className={buildTrackRowClassName(row, index, drag, flashKey === key)}
         data-library-menu-target
+        {...previewHover(row.resolvePreview, { active: row.active, disabled: !row.onPlay })}
         {...rowRole(index, rowIndexOf)}
         aria-current={row.active ? "true" : undefined}
         {...pick.props}

@@ -64,8 +64,8 @@ import { LIBRARY_VIEWS } from "../navigation/libraryNavConfig";
 import {
   LIBRARY_PAGE_SIZE,
   LIBRARY_PAGE_SIZES,
-  LIBRARY_STATUS_LABELS,
-  LIBRARY_STATUS_OPTIONS,
+  libraryStatusLabel,
+  libraryStatusOptions,
   libraryDefaultSort,
   libraryListParams,
   librarySortOptions,
@@ -83,7 +83,6 @@ import { DiscoverRail } from "../components/DiscoverRail";
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 
 import type { LibraryQueueSpec } from "../utils/audioQueue.ts";
-import { SmartShuffleButton } from "./library/SmartShuffleButton.tsx";
 import { useLibraryActions } from "./library/useLibraryActions.tsx";
 import { useLibraryCards } from "./library/useLibraryCards.tsx";
 
@@ -650,7 +649,7 @@ function LibraryFilterPanel({
         value={selectedStatus ?? ""}
         onChange={(status) => updateViewParams({ status, page: null })}
         aria-label={section === "artists" ? "Filter artists by status" : "Filter by status"}
-        options={LIBRARY_STATUS_OPTIONS}
+        options={libraryStatusOptions(section)}
       />
       {hasActiveFilters && (
         <button
@@ -1401,20 +1400,6 @@ function LibraryPage() {
   );
 }
 
-function ShuffleAction({ route, playable }: { route: LibraryRouteState; playable: boolean }) {
-  const auth = useOptionalAuth();
-  if (
-    !playable ||
-    route.forcePreview ||
-    route.section !== "home" ||
-    route.effectiveSource ||
-    !auth?.hasFeature("smartShuffle") ||
-    typeof AudioContext === "undefined"
-  )
-    return null;
-  return <SmartShuffleButton />;
-}
-
 function LibraryMainHeader({
   route,
   collections,
@@ -1444,7 +1429,7 @@ function LibraryMainHeader({
   const appliedFilters = [
     route.albumArtists && "Album artists",
     route.selectedGenre,
-    route.selectedStatus && LIBRARY_STATUS_LABELS[route.selectedStatus],
+    route.selectedStatus && libraryStatusLabel(route.section, route.selectedStatus),
     filterArtistName,
   ].filter((entry): entry is string => Boolean(entry));
   return (
@@ -1470,7 +1455,6 @@ function LibraryMainHeader({
               Shuffle all
             </button>
           )}
-          <ShuffleAction route={route} playable={libraryPlayable} />
           <LibraryMenu
             selectedGenre={route.selectedGenre}
             refresh={refresh}

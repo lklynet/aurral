@@ -1,3 +1,4 @@
+import { hasPermission } from "../../../lib/permissions.ts";
 import { getRequestListener } from "@hono/node-server";
 import { create as contentDisposition } from "content-disposition";
 import { Hono, type Context } from "hono";
@@ -45,7 +46,7 @@ const notFound = (c: Context<AppEnv>) =>
 
 function isShareOwnerAllowed(link: LiveShareLink) {
   const owner = userOps.getUserById(link.userId);
-  if (owner?.status !== "active") return false;
+  if (owner?.status !== "active" || !hasPermission(owner, "shareFiles")) return false;
   if (link.kind !== "playlist") return true;
   return Boolean(flowPlaylistConfig.getStaticPlaylistForUser(owner, link.targetRef));
 }

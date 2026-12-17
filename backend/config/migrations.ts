@@ -1,3 +1,5 @@
+import { gunzipSync } from "node:zlib";
+import { catalogFields } from "../services/providers/catalogFields.ts";
 import type Database from "better-sqlite3";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
@@ -19,6 +21,7 @@ import {
   VARIOUS_ARTISTS_MBID,
 } from "../../lib/artistCredit.ts";
 import { yearFirstReleaseDate } from "../../lib/releaseDate.ts";
+import { summarizeBeats } from "../services/audioProfiles/profile.ts";
 import { dedupePlaylistTracks } from "../services/playlists/playlistTracks.ts";
 import type {
   LibraryAlbumsRow,
@@ -1616,6 +1619,227 @@ const repairMovedLibraryFiles: Migration = (db) => {
   }
 };
 
+const indexSoundGroups: Migration = (db) =>
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sound_profiles (
+      file_id INTEGER PRIMARY KEY REFERENCES shuffle_songs(file_id) ON DELETE CASCADE,
+      features BLOB NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sound_groups (
+      id TEXT PRIMARY KEY NOT NULL,
+      title TEXT,
+      members TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sound_index (
+      id INTEGER PRIMARY KEY CHECK(id=1),
+      changes INTEGER NOT NULL,
+      indexed INTEGER NOT NULL
+    );
+    INSERT OR IGNORE INTO sound_index SELECT 1, count(*), 0 FROM shuffle_songs WHERE bpm>0;
+    CREATE TRIGGER IF NOT EXISTS sound_analyzed AFTER UPDATE OF bpm ON shuffle_songs WHEN NEW.bpm>0
+    BEGIN
+      UPDATE sound_index SET changes=changes+1
+      WHERE changes>0 OR indexed<10000 OR NOT EXISTS (
+        SELECT 1 FROM shuffle_songs INDEXED BY shuffle_sample
+        WHERE bpm>0 AND sample<NEW.sample LIMIT 1 OFFSET 9999
+      );
+    END;
+    CREATE TRIGGER IF NOT EXISTS sound_removed AFTER DELETE ON shuffle_songs WHEN OLD.bpm>0
+    BEGIN
+      UPDATE sound_index SET changes=changes+1
+      WHERE changes>0 OR indexed<10000 OR NOT EXISTS (
+        SELECT 1 FROM shuffle_songs INDEXED BY shuffle_sample
+        WHERE bpm>0 AND sample<OLD.sample LIMIT 1 OFFSET 9999
+      );
+    END;
+  `);
+
+function migratePermissions(previous: unknown) {
+  const old = isRecord(previous) ? previous : {};
+  return {
+    ...old,
+    accessPlaylists: old.accessPlaylists === true,
+    accessFlows: old.accessPlaylists === true,
+    editArtistMetadata: old.addArtist === undefined || old.addArtist === true,
+    editAlbumMetadata: old.addAlbum === undefined || old.addAlbum === true,
+    shareFiles: true,
+  };
+}
+
+const separateUserPermissions: Migration = (db) => {
+  const users = db
+    .prepare<[], Pick<UsersRow, "id" | "permissions">>(
+      "SELECT id, CASE WHEN json_valid(permissions) THEN permissions END AS permissions FROM users",
+    )
+    .all();
+  const update = db.prepare<[string, number]>("UPDATE users SET permissions=? WHERE id=?");
+  for (const user of users) {
+    const old: unknown = user.permissions ? JSON.parse(user.permissions) : {};
+    update.run(JSON.stringify(migratePermissions(old)), user.id);
+  }
+  const row = db
+    .prepare<[], Pick<SettingsRow, "value">>(
+      "SELECT value FROM settings WHERE key='security' AND json_valid(value)",
+    )
+    .get();
+  if (!row?.value) return;
+  const security: unknown = JSON.parse(row.value);
+  if (!isRecord(security) || !isRecord(security.defaultPermissions)) return;
+  security.defaultPermissions = migratePermissions(security.defaultPermissions);
+  db.prepare("UPDATE settings SET value=? WHERE key='security'").run(JSON.stringify(security));
+};
+
+const storeAudioProfiles: Migration = (db) => {
+  db.function("audio_profile", (beats: unknown) =>
+    Buffer.isBuffer(beats) ? summarizeBeats(beats) : null,
+  );
+  db.exec(`
+    DROP TRIGGER queue_shuffle;
+    DROP TRIGGER invalidate_shuffle;
+    DROP TABLE sound_profiles;
+    DROP TABLE shuffle_links;
+    CREATE TABLE IF NOT EXISTS audio_profiles (
+      file_id INTEGER PRIMARY KEY REFERENCES library_media_files(id) ON DELETE CASCADE,
+      bpm REAL,
+      features BLOB,
+      sample INTEGER NOT NULL DEFAULT (random() & 0x7fffffff)
+    );
+    INSERT OR IGNORE INTO audio_profiles(file_id, sample, bpm, features)
+      SELECT file_id, sample, bpm, CASE WHEN bpm>0 THEN audio_profile(beats) END FROM shuffle_songs;
+    DROP TABLE shuffle_songs;
+    CREATE INDEX IF NOT EXISTS audio_sample ON audio_profiles(sample, bpm) WHERE bpm>0;
+    CREATE TRIGGER IF NOT EXISTS sound_analyzed AFTER UPDATE OF bpm ON audio_profiles WHEN NEW.bpm>0
+    BEGIN
+      UPDATE sound_index SET changes=changes+1
+      WHERE changes>0 OR indexed<10000 OR NOT EXISTS (
+        SELECT 1 FROM audio_profiles INDEXED BY audio_sample
+        WHERE bpm>0 AND sample<NEW.sample LIMIT 1 OFFSET 9999
+      );
+    END;
+    CREATE TRIGGER IF NOT EXISTS sound_removed AFTER DELETE ON audio_profiles WHEN OLD.bpm>0
+    BEGIN
+      UPDATE sound_index SET changes=changes+1
+      WHERE changes>0 OR indexed<10000 OR NOT EXISTS (
+        SELECT 1 FROM audio_profiles INDEXED BY audio_sample
+        WHERE bpm>0 AND sample<OLD.sample LIMIT 1 OFFSET 9999
+      );
+    END;
+    CREATE INDEX IF NOT EXISTS audio_pending ON audio_profiles(file_id) WHERE bpm IS NULL;
+    CREATE TRIGGER IF NOT EXISTS queue_audio_profile AFTER INSERT ON library_media_files
+    WHEN NEW.available=1 AND NEW.source IN ('aurral','readonly','flow')
+    BEGIN
+      INSERT INTO audio_profiles(file_id) VALUES (NEW.id);
+    END;
+    CREATE TRIGGER IF NOT EXISTS invalidate_audio_profile
+    AFTER UPDATE OF path, size, mtime_ms, track_id, available, source ON library_media_files
+    WHEN NEW.path IS NOT OLD.path OR NEW.size IS NOT OLD.size
+      OR NEW.mtime_ms IS NOT OLD.mtime_ms OR NEW.track_id IS NOT OLD.track_id
+      OR NEW.available IS NOT OLD.available OR NEW.source IS NOT OLD.source
+    BEGIN
+      DELETE FROM audio_profiles WHERE file_id = OLD.id;
+      INSERT INTO audio_profiles(file_id)
+        SELECT NEW.id WHERE NEW.available=1 AND NEW.source IN ('aurral','readonly','flow');
+    END;
+    UPDATE jobs SET queue='audio-analysis', kind='audio-analysis' WHERE queue='smart-shuffle';
+  `);
+};
+
+const smartOrganizePlaylists: Migration = (db) => {
+  if (
+    db.prepare("SELECT 1 FROM pragma_table_info('playlists') WHERE name = 'smart_organize'").get()
+  )
+    return;
+  db.exec(`
+    ALTER TABLE playlists ADD COLUMN smart_organize INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE playlist_tracks ADD COLUMN smart_pending INTEGER NOT NULL DEFAULT 0;
+    CREATE INDEX playlist_tracks_pending_audio ON playlist_tracks(library_track_id, playlist_id)
+      WHERE smart_pending = 1;
+  `);
+};
+
+const indexSmartPlaylists: Migration = (db) => {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_play_events_song_history
+      ON play_events(user_id, artist COLLATE NOCASE, title COLLATE NOCASE, played_at DESC);
+    DROP INDEX IF EXISTS idx_play_events_user_artist;
+  `);
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM pragma_table_info('metadata_response_cache') WHERE name='fields_json'",
+      )
+      .get()
+  )
+    return;
+  db.function("catalog_fields", (key: unknown, response: unknown) => {
+    if (typeof key !== "string" || !Buffer.isBuffer(response)) return null;
+    try {
+      return catalogFields(key, JSON.parse(gunzipSync(response).toString("utf8")));
+    } catch {
+      return null;
+    }
+  });
+  db.exec(`
+    ALTER TABLE metadata_response_cache ADD COLUMN fields_json TEXT;
+    UPDATE metadata_response_cache SET fields_json=catalog_fields(cache_key,response)
+    WHERE stale_until >= unixepoch()*1000 AND (cache_key GLOB '*/v1/artist/*' OR cache_key GLOB '*/v1/album/*');
+  `);
+};
+
+const trackMissedUpgrades: Migration = (db) => {
+  const hasColumn = db
+    .prepare<[string]>("SELECT 1 FROM pragma_table_info('download_jobs') WHERE name = ?")
+    .get("quality_upgrade_misses");
+  if (!hasColumn) {
+    db.exec(
+      "ALTER TABLE download_jobs ADD COLUMN quality_upgrade_misses INTEGER NOT NULL DEFAULT 0",
+    );
+  }
+};
+
+const separateTasteFromHistory: Migration = (db) => {
+  const hasColumn = db
+    .prepare("SELECT 1 FROM pragma_table_info('play_events') WHERE name = 'include_in_taste'")
+    .get();
+  if (!hasColumn)
+    db.exec("ALTER TABLE play_events ADD COLUMN include_in_taste INTEGER NOT NULL DEFAULT 1");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS taste_exclusions (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      item_key TEXT NOT NULL,
+      PRIMARY KEY (user_id, item_key)
+    ) WITHOUT ROWID;
+    CREATE VIEW IF NOT EXISTS taste_plays AS SELECT * FROM play_events WHERE include_in_taste = 1;
+  `);
+};
+
+const rememberExcludedScrobbles: Migration = (db) => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS excluded_scrobbles (
+      event_id INTEGER NOT NULL REFERENCES play_events(id) ON DELETE CASCADE,
+      provider TEXT NOT NULL,
+      account TEXT NOT NULL,
+      PRIMARY KEY (event_id, provider)
+    ) WITHOUT ROWID;
+  `);
+};
+
+const rememberEditorialImpressions: Migration = (db) => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS editorial_impressions (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      playlist_id TEXT NOT NULL,
+      last_shown_at INTEGER NOT NULL DEFAULT 0,
+      shown_count INTEGER NOT NULL DEFAULT 0,
+      last_opened_at INTEGER NOT NULL DEFAULT 0,
+      last_played_at INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, playlist_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS idx_editorial_impressions_user_shown
+      ON editorial_impressions(user_id, last_shown_at);
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1685,6 +1909,15 @@ export const migrations: Migration[] = [
   indexSmartShuffle,
   indexQueueReferences,
   repairMovedLibraryFiles,
+  indexSoundGroups,
+  separateUserPermissions,
+  storeAudioProfiles,
+  smartOrganizePlaylists,
+  indexSmartPlaylists,
+  trackMissedUpgrades,
+  separateTasteFromHistory,
+  rememberExcludedScrobbles,
+  rememberEditorialImpressions,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

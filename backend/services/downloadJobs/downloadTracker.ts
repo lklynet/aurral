@@ -50,6 +50,7 @@ import {
   recordRejectedSource,
   type RejectedSourceEntry,
 } from "./rejectedSources.ts";
+import { withPlaylistMutationLock } from "./downloadLocks.ts";
 import { discardReviewFile, discardHeldFile } from "./reviewFiles.ts";
 import { markLibraryDownloadsChanged } from "./libraryDownloadsChanged.ts";
 
@@ -109,7 +110,7 @@ const mediaForCompletedPathStmt = db.prepare<
   LIMIT 1
 `);
 
-type PendingOptions = { asRetryCycle?: boolean; cause?: JobCause };
+type PendingOptions = { asRetryCycle?: boolean; cause?: JobCause; fromAlbumGrab?: boolean };
 type QualityUpdate = {
   tier?: string | null;
   format?: string | null;
@@ -118,6 +119,7 @@ type QualityUpdate = {
   bitDepth?: number | null;
   checkedAt?: number | null;
   upgradeCheckedAt?: number | null;
+  upgradeMisses?: number;
 };
 type AddJobOptions = {
   playlistId?: string;
@@ -365,9 +367,9 @@ const updateQualityByPathStmt = db.prepare<
        quality_sample_rate_hz = ?, quality_bit_depth = ?, quality_checked_at = ?
    WHERE status = 'done' AND final_path = ?`,
 );
-const markQualityUpgradeCheckedByPathStmt = db.prepare<[number | null, string]>(
+const markQualityUpgradeCheckedByPathStmt = db.prepare<[number | null, number, string]>(
   `UPDATE ${JOBS_TABLE}
-   SET quality_upgrade_checked_at = ?
+   SET quality_upgrade_checked_at = ?, quality_upgrade_misses = ?
    WHERE status = 'done' AND final_path = ?`,
 );
 const selectActiveUpgradeTargetsStmt = db.prepare<
@@ -529,6 +531,25 @@ const selectActiveLibraryRefsStmt = db.prepare<
    WHERE owner_type = 'library' AND status IN ('pending', 'downloading')
    ORDER BY created_at ASC, rowid ASC`,
 );
+const selectFailedTrackRequestsStmt = db.prepare<[number], DownloadJobsRow>(`
+  SELECT job.* FROM ${JOBS_TABLE} AS job
+  WHERE job.owner_type = 'library' AND job.status = 'failed'
+    AND job.request_group_id IS NULL AND job.completed_at <= ? AND job.cancelled_at IS NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM library_tracks AS track
+      WHERE track.mbid = job.track_mbid AND track.monitored = 0
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM ${JOBS_TABLE} AS other
+      WHERE other.owner_type = 'library' AND other.upgrade_for_job_id IS NULL
+        AND lower(trim(coalesce(other.track_name, ''))) = lower(trim(coalesce(job.track_name, '')))
+        AND CASE WHEN job.track_mbid IS NOT NULL AND other.track_mbid IS NOT NULL
+          THEN other.track_mbid = job.track_mbid
+          ELSE other.artist_name = job.artist_name COLLATE NOCASE END
+        AND ((other.created_at, other.rowid) > (job.created_at, job.rowid)
+          OR other.status IN ('pending', 'downloading', 'blocked', 'cancel_requested'))
+    )
+`);
 const selectLibraryIssuesStmt = db.prepare<
   [],
   LibraryRef & { id: string; status: "blocked" | "failed" }
@@ -700,6 +721,7 @@ class StoredDownloadJob {
   qualityBitDepth: number | null;
   qualityCheckedAt: number | null;
   qualityUpgradeCheckedAt: number | null;
+  qualityUpgradeMisses: number;
   upgradeForJobId: string | null;
   manualReplacementSearch: boolean;
   retryCycle: boolean;
@@ -757,6 +779,7 @@ class StoredDownloadJob {
     this.qualityBitDepth = row.quality_bit_depth ?? null;
     this.qualityCheckedAt = row.quality_checked_at ?? null;
     this.qualityUpgradeCheckedAt = row.quality_upgrade_checked_at ?? null;
+    this.qualityUpgradeMisses = row.quality_upgrade_misses;
     this.upgradeForJobId = textOrNull(row.upgrade_for_job_id);
     this.manualReplacementSearch = row.manual_replacement_search === 1;
     this.retryCycle = row.status === "pending" && row.retry_cycle === 1;
@@ -800,6 +823,7 @@ type RowOnlyJobKey =
   | "qualityBitDepth"
   | "qualityCheckedAt"
   | "qualityUpgradeCheckedAt"
+  | "qualityUpgradeMisses"
   | "upgradeForJobId"
   | "manualReplacementSearch";
 export type DownloadJob = Omit<RowJob, RowOnlyJobKey | keyof DownloadJobState> &
@@ -844,6 +868,7 @@ const insertStmt = db.prepare(`
     quality_bit_depth,
     quality_checked_at,
     quality_upgrade_checked_at,
+    quality_upgrade_misses,
     upgrade_for_job_id,
     manual_replacement_search,
     request_kind,
@@ -854,7 +879,7 @@ const insertStmt = db.prepare(`
     queue_rank,
     retry_cycle
   )
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN (${NEXT_PENDING_RANK_SQL}) ELSE 0 END, 0)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN (${NEXT_PENDING_RANK_SQL}) ELSE 0 END, 0)
 `);
 
 const updateStmt = db.prepare(`
@@ -886,6 +911,7 @@ const updateStmt = db.prepare(`
       quality_bit_depth = ?,
       quality_checked_at = ?,
       quality_upgrade_checked_at = ?,
+      quality_upgrade_misses = ?,
       upgrade_for_job_id = ?,
       manual_replacement_search = ?,
       reused_library_file = ?,
@@ -1000,6 +1026,8 @@ function orderUpgradeAttempt(attemptId: string | null | undefined) {
 
 // A job that ended and is asked for again searches its quick sources again.
 const ENDED_STATUSES = new Set<JobStatus>(["done", "failed", "cancelled", "blocked"]);
+const isHeldUpgrade = (job: DownloadJob) =>
+  job.status === "downloading" && job.upgradeForJobId && job.albumGrabAttempted;
 const triesRelease = (job: DownloadJob) => !job.manualReplacementSearch && !job.albumGrabAttempted;
 const searchesByRelease = (job: DownloadJob) => Boolean(job.albumMbid) && triesRelease(job);
 
@@ -1114,6 +1142,15 @@ function discardReviewFiles(
     });
   });
 }
+
+export const isFailedTrackRequest = (job: DownloadJob) =>
+  job.status === "failed" &&
+  job.playlistType === "library" &&
+  job.requestKind === "track" &&
+  !job.requestGroupId &&
+  !job.upgradeForJobId &&
+  !job.manualReplacementSearch &&
+  (job.cause?.kind === "request" || job.cause?.kind === "missing");
 
 export const downloadCause = (
   job: Pick<DownloadJob, "cause" | "playlistType" | "upgradeForJobId" | "manualReplacementSearch">,
@@ -1349,7 +1386,7 @@ export class DownloadTracker {
 
   releaseFromAlbumGrab(id: string, reason: string | null = null, options: PendingOptions = {}) {
     setActiveDownloadAttemptId(id, null);
-    return this.setPending(id, reason, options);
+    return this.setPending(id, reason, { ...options, fromAlbumGrab: true });
   }
 
   // Album attempts that ended on a step that failed every retry since the
@@ -1683,20 +1720,45 @@ export class DownloadTracker {
       if (job.requestGroupId) return false;
       restoreDownloadJobCancellations([jobId]);
     }
-    const payload = buildManualPayload(job, selection);
-    if (!this.setPending(jobId, "Manual download queued", { asRetryCycle: false })) return false;
-    // Reserve the job before publishing it so automatic dispatch cannot claim it
-    // during the queue handoff.
-    this.markSlskdDispatched(jobId);
     try {
-      this.enqueuePipeline(payload);
-      return true;
+      return this._queueManualPick(job, selection);
     } catch {
-      // Preserve the manual workflow on failure: the result session remains
-      // available and the job cannot fall through to automatic selection.
       this.setFailed(jobId, "Manual download could not be queued");
       return false;
     }
+  }
+
+  _queueManualPick(job: DownloadJob, selection: ManualSelection) {
+    const payload = buildManualPayload(job, selection);
+    if (!this.setPending(job.id, "Manual download queued", { asRetryCycle: false })) return false;
+    this.markSlskdDispatched(job.id);
+    this.enqueuePipeline(payload);
+    return true;
+  }
+
+  async enqueueManualReviewSelection(jobId: string, selection: ManualSelection, blockedAt: number) {
+    const job = this.getJob(jobId);
+    if (job?.status !== "blocked" || job.upgradeForJobId || job.completedAt !== blockedAt)
+      return false;
+    const playlistId = job.playlistId || job.playlistType;
+    const attempt = {
+      jobId,
+      playlistId,
+      playlistGeneration: job.playlistGeneration,
+      downloadAttemptId: getActiveDownloadAttemptId(jobId),
+    };
+    return withPlaylistMutationLock(playlistId, async () => {
+      if (!isPipelinePayloadActive(attempt) || this.getJob(jobId)?.status !== "blocked")
+        return false;
+      try {
+        if (!db.transaction(() => this._queueManualPick(job, selection))()) return false;
+      } catch {
+        this.clearSlskdDispatched(jobId);
+        return false;
+      }
+      await discardReviewFile(job);
+      return true;
+    });
   }
 
   enqueueManualReplacementSelection(jobId: string, selection: ManualSelection) {
@@ -1788,6 +1850,7 @@ export class DownloadTracker {
       job.qualityBitDepth ?? null,
       job.qualityCheckedAt ?? null,
       job.qualityUpgradeCheckedAt ?? null,
+      job.qualityUpgradeMisses ?? 0,
       job.upgradeForJobId ?? null,
       job.manualReplacementSearch ? 1 : 0,
     ];
@@ -1849,7 +1912,7 @@ export class DownloadTracker {
       job.cause?.kind ?? null,
       job.cause?.playlistId ?? null,
       keepQueueOrder,
-      keepQueueOrder,
+      isHeldUpgrade(job) ? 1 : keepQueueOrder,
       job.status === "done" ? 1 : 0,
       job.id,
     );
@@ -1995,7 +2058,7 @@ export class DownloadTracker {
   queueFirst(ids: string[]) {
     if (ids.length === 0) return;
     db.transaction(() => {
-      let rank = selectMinPendingRankStmt.get()?.minRank ?? 0;
+      let rank = Math.min(0, selectMinPendingRankStmt.get()?.minRank ?? 0);
       for (const id of [...ids].reverse()) {
         rank -= 1;
         setQueueOrderStmt.run(0, rank, id);
@@ -2028,6 +2091,7 @@ export class DownloadTracker {
     job.qualityCheckedAt = quality.checkedAt ?? Date.now();
     if (quality.upgradeCheckedAt !== undefined) {
       job.qualityUpgradeCheckedAt = quality.upgradeCheckedAt;
+      job.qualityUpgradeMisses = quality.upgradeMisses ?? 0;
     }
   }
 
@@ -2056,7 +2120,11 @@ export class DownloadTracker {
         resolved,
       );
       if (quality.upgradeCheckedAt !== undefined) {
-        markQualityUpgradeCheckedByPathStmt.run(quality.upgradeCheckedAt, resolved);
+        markQualityUpgradeCheckedByPathStmt.run(
+          quality.upgradeCheckedAt,
+          quality.upgradeMisses ?? 0,
+          resolved,
+        );
       }
       return Number(result.changes || 0);
     })();
@@ -2101,6 +2169,7 @@ export class DownloadTracker {
       checkedAt: latestSibling.qualityCheckedAt,
       ...(latestSibling.qualityUpgradeCheckedAt != null && {
         upgradeCheckedAt: latestSibling.qualityUpgradeCheckedAt,
+        upgradeMisses: latestSibling.qualityUpgradeMisses,
       }),
     };
   }
@@ -2132,18 +2201,19 @@ export class DownloadTracker {
     return { ...classified, checkedAt: Date.now() };
   }
 
-  markQualityUpgradeChecked(id: string, checkedAt = Date.now()) {
+  markQualityUpgradeChecked(id: string, { missed = false } = {}) {
     const job = this.getJob(id);
     if (!job) return false;
+    const checkedAt = Date.now();
+    const misses = (job.qualityUpgradeMisses ?? 0) + Number(missed);
     if (job.status === "done" && job.finalPath) {
       return (
-        Number(
-          markQualityUpgradeCheckedByPathStmt.run(checkedAt, path.resolve(job.finalPath)).changes ||
-            0,
-        ) > 0
+        markQualityUpgradeCheckedByPathStmt.run(checkedAt, misses, path.resolve(job.finalPath))
+          .changes > 0
       );
     }
     job.qualityUpgradeCheckedAt = checkedAt;
+    job.qualityUpgradeMisses = misses;
     this._store(job);
     return true;
   }
@@ -2399,6 +2469,7 @@ export class DownloadTracker {
     if (!job || this._isCancelledAlbumJob(job)) return false;
     const previousStatus = job.status;
     const asRetryCycle = options.asRetryCycle === true;
+    const resumeUpgrade = options.fromAlbumGrab && isHeldUpgrade(job) && !asRetryCycle;
     if (asRetryCycle) this.setAlbumGrabAttempted(id, false);
     if (ENDED_STATUSES.has(previousStatus)) this._setQuickSearchedSources(job, []);
     this.clearSlskdPipelineState(id);
@@ -2413,7 +2484,7 @@ export class DownloadTracker {
     if (options.cause) job.cause = options.cause;
     db.transaction(() => {
       this._store(job);
-      pushPendingToBackStmt.run(asRetryCycle ? 1 : 0, id);
+      if (!resumeUpgrade) pushPendingToBackStmt.run(asRetryCycle ? 1 : 0, id);
     })();
     recordAlbumTrackState(job);
     this._announcePendingWork();
@@ -2457,7 +2528,11 @@ export class DownloadTracker {
 
   setCancelled(id: string) {
     const job = this.getJob(id);
-    if (!job || !["pending", "downloading", "cancel_requested", "blocked"].includes(job.status)) {
+    if (
+      !job ||
+      (!isFailedTrackRequest(job) &&
+        !["pending", "downloading", "cancel_requested", "blocked"].includes(job.status))
+    ) {
       return false;
     }
     this.clearSlskdPipelineState(id, { clearDownloadMetadata: false });
@@ -2696,6 +2771,10 @@ export class DownloadTracker {
       }
     }
     return count;
+  }
+
+  getFailedTrackRequests(dueBefore: number) {
+    return this._toJobs(selectFailedTrackRequestsStmt.all(dueBefore)).filter(isFailedTrackRequest);
   }
 
   getLibraryIssues() {

@@ -589,6 +589,7 @@ test("Wrapped and topPlays credit Various Artists plays to track performers whil
     period.start + 2000,
     period.start + 2000,
   );
+  assert.equal(history.readLocalWrappedHistory(one.id, period)[0]?.albumMbid, albumMbid);
   const mixedStats = topPlaysOf(one.id, period.start + 5000);
   assert.equal(mixedStats.albums.length, 1);
   assert.equal(mixedStats.albums[0]?.title, "Awesome Mix");

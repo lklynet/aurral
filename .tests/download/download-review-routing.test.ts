@@ -23,8 +23,7 @@ type PipelinePayload = import("../../backend/services/downloadPipeline.ts").Pipe
 const [
   isolatedState,
   { downloadTracker },
-  { buildResolvedJobTrack },
-  { ytdlpSource, isYtdlpLiveResult, hasEnoughCandidates },
+  { ytdlpSource, isYtdlpLiveResult },
   { usenetSource, downloadedAudioFiles },
   { deemixSource },
   { dbOps, userOps },
@@ -37,12 +36,11 @@ const [
   { getDownloadClient },
   { getScheduledLibraryScanJobId, scanRegistrySchema },
   { libraryScanQueue },
-  { processSourcePipelinePayload },
+  { processSourcePipelinePayload, resolveTrack },
   { youtubeSongSearch },
 ] = await setupIsolatedBackend(
   "download-review-routing",
   () => import("../../backend/services/downloadJobs/downloadTracker.ts"),
-  () => import("../../backend/services/downloadUtils.ts"),
   () => import("../../backend/services/ytdlpSource.ts"),
   () => import("../../backend/services/usenetSource.ts"),
   () => import("../../backend/services/deemixSource.ts"),
@@ -73,24 +71,29 @@ test("yt-dlp keeps ordinary not-live results and excludes live statuses", () => 
   assert.equal(isYtdlpLiveResult({ liveStatus: "is_upcoming" }), true);
 });
 
-test("yt-dlp live results cannot satisfy the search early-exit check", () => {
-  const request = buildResolvedJobTrack({
-    artistName: "Artist Name",
-    trackName: "Correct Track",
-    durationMs: 1000,
+test("yt-dlp keeps searching for a recording when only a livestream matches", async () => {
+  const jobId = createTrackedJob(
+    downloadTracker,
+    { artistName: "Artist Name", trackName: "Correct Track", durationMs: 200000 },
+    "library",
+  );
+  const track = resolveTrack({}, trackedJob(downloadTracker, jobId));
+  const recording = ytdlpResult({
+    id: "recording",
+    title: "Artist Name - Correct Track",
+    channel: "Artist Name - Topic",
+    durationSec: 200,
   });
-  assert.equal(
-    hasEnoughCandidates(
-      [
-        ytdlpResult({
-          id: "live-video",
-          title: "Artist Name - Correct Track",
-          liveStatus: "is_live",
-        }),
-      ],
-      request,
-    ),
-    false,
+  vi.spyOn(youtubeSongSearch, "search").mockResolvedValue([]);
+  vi.spyOn(getDownloadClient("ytdlp"), "search").mockImplementation(async (query) =>
+    query === "Correct Track Artist Name"
+      ? [recording]
+      : [{ ...recording, id: "live-video", liveStatus: "is_live" }],
+  );
+  const results = await ytdlpSource.tracks.search(track, { denied: new Set(), upgrade: null });
+  assert.deepEqual(
+    results.map((result) => result.id),
+    ["recording"],
   );
 });
 

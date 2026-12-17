@@ -1481,7 +1481,8 @@ test("finalizes an upgrade when optional quality metadata is absent, giving the 
     const activity = activityIds.map((id) => dbOps.getAurralHistoryById(id));
     assert.ok(activity.every(Boolean), name);
     tracker.updateQuality(sourceId, { tier: "mp3-128", format: "mp3" });
-    tracker.markQualityUpgradeChecked(sourceId);
+    tracker.markQualityUpgradeChecked(sourceId, { missed: true });
+    assert.equal(tracker.getJob(sourceId)?.qualityUpgradeMisses, 1);
     assert.deepEqual(
       activityIds.map((id) => dbOps.getAurralHistoryById(id)),
       activity,
@@ -1497,6 +1498,7 @@ test("finalizes an upgrade when optional quality metadata is absent, giving the 
     assert.equal(tracker.getJob(upgradeId), null, name);
     assert.equal(tracker.getJob(sourceId)?.finalPath, finalPath, name);
     const reloaded = trackedJob(new DownloadTracker(), sourceId);
+    assert.equal(reloaded.qualityUpgradeMisses, 0);
     assert.deepEqual(
       {
         downloadSource: reloaded.downloadSource,
@@ -1850,5 +1852,61 @@ test("newly added pending jobs queue behind a deferred job across connections", 
     );
   } finally {
     otherDb.close();
+  }
+});
+
+test("album upgrade fallback keeps siblings ahead of later albums and behind an explicit request", async () => {
+  dbOps.updateSettings({ integrations: { slskd: { enabled: true, url: "http://127.0.0.1:9" } } });
+  const tracker = new DownloadTracker({ enqueuePipeline: () => {} });
+  const upgrade = (trackName: string, trackNumber: number, albumMbid: string) => {
+    const id = requireFixture(
+      createTrackedJob(
+        tracker,
+        {
+          artistName: "The Band",
+          albumName: "Album",
+          albumMbid,
+          releaseMbid: albumMbid + "-release",
+          trackName,
+          trackNumber,
+        },
+        "library",
+      ),
+    );
+    tracker.setDone(id, "/library/" + albumMbid + "/" + trackName + ".mp3");
+    return requireFixture(tracker.addUpgradeJob(trackedJob(tracker, id)));
+  };
+  const first = upgrade("First", 1, "album-a");
+  const second = upgrade("Second", 2, "album-a");
+  const later = upgrade("Third", 1, "album-b");
+  const release = await albumRelease("album-a", ["First", "Second"]);
+  assert.equal(tracker.enqueueDownloadPipeline(first, { release }), true);
+  assert.equal(trackedJob(tracker, second).status, "downloading");
+  tracker.setDownloading(first);
+  const manual = upgrade("Fourth", 1, "album-c");
+  tracker.queueFirst([manual]);
+  tracker.releaseFromAlbumGrab(second);
+  assert.deepEqual(takeJobs(tracker, 3), [
+    "quality-upgrade:Fourth",
+    "quality-upgrade:Second",
+    "quality-upgrade:Third",
+  ]);
+  assert.equal(trackedJob(tracker, later).status, "downloading");
+});
+
+test("DownloadWorker.wake(0) schedules the loop immediately instead of waiting a cooldown", () => {
+  vi.useFakeTimers();
+  try {
+    const worker = new workerModule.DownloadWorker();
+    let ticks = 0;
+    worker.running = true;
+    worker.processLoop = () => {
+      ticks += 1;
+    };
+    worker.wake(0);
+    vi.advanceTimersByTime(10);
+    assert.equal(ticks, 1);
+  } finally {
+    vi.useRealTimers();
   }
 });

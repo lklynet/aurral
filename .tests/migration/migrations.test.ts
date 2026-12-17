@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import Database from "better-sqlite3";
 import { createHash, randomBytes } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { resolve } from "node:path";
 import { test } from "vite-plus/test";
 import { migrate, migrations } from "../../backend/config/migrations.ts";
@@ -1375,5 +1376,115 @@ test("upgrading follows completed Library moves without guessing at other copies
     "/other",
     "/reused",
   ]);
+  db.close();
+});
+
+test("separate Flow, editing and sharing permissions preserve legacy users and custom defaults", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  migrate(db, migrations.slice(0, 69));
+  const insert = db.prepare(
+    "INSERT INTO users(username,password_hash,permissions) VALUES (?, 'hash', ?)",
+  );
+  const old = { accessPlaylists: true, addAlbum: false, addArtist: true, deleteTrack: true };
+  insert.run("member", JSON.stringify(old));
+  insert.run("legacy", null);
+  db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('security',?)").run(
+    JSON.stringify({ defaultPermissions: old, aurralAccounts: false }),
+  );
+  migrate(db);
+  const expected = {
+    ...old,
+    accessFlows: true,
+    editAlbumMetadata: false,
+    editArtistMetadata: true,
+    shareFiles: true,
+  };
+  const users = db
+    .prepare<[], { permissions: string }>("SELECT permissions FROM users ORDER BY id")
+    .all();
+  assert.deepEqual(
+    users.map((row) => JSON.parse(row.permissions)),
+    [
+      expected,
+      {
+        accessPlaylists: false,
+        accessFlows: false,
+        editAlbumMetadata: true,
+        editArtistMetadata: true,
+        shareFiles: true,
+      },
+    ],
+  );
+  const row = db
+    .prepare<[], { value: string }>("SELECT value FROM settings WHERE key='security'")
+    .get();
+  assert.ok(row);
+  assert.deepEqual(JSON.parse(row.value), { defaultPermissions: expected, aurralAccounts: false });
+  db.close();
+});
+
+test("upgrading keeps radio profiles and only queues files still awaiting analysis", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  const next = migrations.findIndex((step) => step.name === "storeAudioProfiles");
+  migrate(db, migrations.slice(0, next));
+  db.exec(`
+    INSERT INTO library_tracks (id, identity_key, title, created_at, updated_at)
+      VALUES (1, 'song', 'Song', 0, 0);
+    INSERT INTO library_media_files (id, track_id, source, path, created_at, updated_at)
+      VALUES (1, 1, 'readonly', '/1.flac', 0, 0), (2, 1, 'readonly', '/2.flac', 0, 0),
+        (3, 1, 'readonly', '/3.flac', 0, 0);
+    UPDATE shuffle_songs SET bpm=0 WHERE file_id=2;
+  `);
+  const beats = Buffer.alloc(39 * 48, 200);
+  for (let i = 0; i < beats.length; i += 39) beats[i + 6] = 176;
+  db.prepare("UPDATE shuffle_songs SET bpm=118, sample=1234, beats=? WHERE file_id=1").run(beats);
+  db.exec(`
+    INSERT INTO sound_profiles(file_id,features) VALUES (1,zeroblob(384));
+    INSERT INTO sound_groups(id,title,members) VALUES ('mix','Saved','[1]');
+    UPDATE sound_index SET changes=0,indexed=1;
+  `);
+  migrate(db);
+  assert.equal(db.prepare("SELECT sample FROM audio_profiles WHERE file_id=1").pluck().get(), 1234);
+  assert.equal(db.prepare("SELECT members FROM sound_groups WHERE id='mix'").pluck().get(), "[1]");
+  assert.equal(db.prepare("SELECT changes FROM sound_index").pluck().get(), 0);
+  assert.deepEqual(db.pragma("foreign_key_check"), []);
+  const profiles = db
+    .prepare<[], { bpm: number | null; features: Buffer | null }>(
+      "SELECT bpm, features FROM audio_profiles ORDER BY file_id",
+    )
+    .all();
+  assert.deepEqual(
+    profiles.map((p) => p.bpm),
+    [118, 0, null],
+  );
+  assert.equal(profiles[0]?.features?.length, 192);
+  assert.equal(profiles[0]?.features?.readFloatLE(0), -24);
+  assert.equal(profiles[0]?.features?.readFloatLE(24 * 4), 0);
+  db.close();
+});
+
+test("smart rules can use existing cached metadata without refreshing it", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  migrate(db, migrations.slice(0, 72));
+  const put = db.prepare(
+    "INSERT INTO metadata_response_cache(cache_key,response,fresh_until,stale_until) VALUES (?,?,0,?)",
+  );
+  const response = gzipSync(JSON.stringify({ id: "artist", listeners: 123 }));
+  put.run("test/v1/artist/artist:{}", response, Date.now() + 60000);
+  put.run("test/v1/artist/expired:{}", response, 1);
+  put.run("test/v1/artist/corrupt:{}", Buffer.from("bad"), Date.now() + 60000);
+  migrate(db);
+  assert.deepEqual(
+    db
+      .prepare(
+        "SELECT json_extract(fields_json,'$.listeners') FROM metadata_response_cache WHERE fields_json IS NOT NULL",
+      )
+      .pluck()
+      .all(),
+    [123],
+  );
   db.close();
 });

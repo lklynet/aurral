@@ -191,11 +191,15 @@ function listLibraryUpgradeCandidates(profile: QualityProfile) {
   return candidates;
 }
 
+function upgradeInterval(days: number, misses = 0) {
+  return Math.max(days, Math.min(14, days * misses)) * DAY_MS;
+}
+
 function buildCompletedJobUpgradeCandidate({
   job,
   filePath,
   force,
-  dueBefore,
+  now,
   profile,
   isUnmonitored,
   unclassifiedPaths,
@@ -203,7 +207,7 @@ function buildCompletedJobUpgradeCandidate({
   job: ReturnType<typeof listCompletedTracks>[number];
   filePath: string;
   force: boolean;
-  dueBefore: number;
+  now: number;
   profile: QualityProfile;
   isUnmonitored: ReturnType<typeof indexUnmonitoredJobs>;
   unclassifiedPaths: Set<string>;
@@ -220,7 +224,15 @@ function buildCompletedJobUpgradeCandidate({
         unclassifiedPaths.delete(filePath);
       }
       if (getQualityState({ tier: current?.qualityTier }, profile) === "preferred") return {};
-      if (!force && Number(current?.qualityUpgradeCheckedAt || 0) > dueBefore) return {};
+      if (
+        current &&
+        !force &&
+        current.qualityUpgradeCheckedAt &&
+        current.qualityUpgradeCheckedAt +
+          upgradeInterval(profile.intervalDays, current.qualityUpgradeMisses) >
+          now
+      )
+        return {};
       return prepareQualityUpgrade(current, isUnmonitored);
     },
   };
@@ -253,7 +265,7 @@ async function listUpgradeCandidatesByAlbum({
   profile: QualityProfile;
   isUnmonitored: ReturnType<typeof indexUnmonitoredJobs>;
 }) {
-  const dueBefore = Date.now() - profile.intervalDays * DAY_MS;
+  const now = Date.now();
   const albums = new Map<string, UpgradeCandidate[]>();
   const collect = (albumKey: string, candidate: UpgradeCandidate) =>
     albums.set(albumKey, [...(albums.get(albumKey) || []), candidate]);
@@ -271,7 +283,7 @@ async function listUpgradeCandidatesByAlbum({
         job,
         filePath,
         force,
-        dueBefore,
+        now,
         profile,
         isUnmonitored,
         unclassifiedPaths,

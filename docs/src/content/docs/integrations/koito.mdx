@@ -15,8 +15,6 @@ Each user sets up Koito for their own account:
 2. Enter a Koito URL that the Aurral server can reach, for example `https://koito.example.com:4110`.
 3. To send plays to Koito, enter the **API key** and select **Connect Koito**.
 
-![Aurral profile listening history](../../../../../web/screenshots/profile-listening.webp)
-
 Aurral reads your top artists from the Koito chart API. It uses them for recommendations and discover playlists.
 
 Aurral sends finished plays and now playing to Koito through its ListenBrainz-compatible `submit-listens` endpoint, [the same way it sends them to ListenBrainz](/integrations/listenbrainz/#how-aurral-sends-plays). If Koito is down, Aurral keeps the plays in its own history and retries each one for about 17 hours.

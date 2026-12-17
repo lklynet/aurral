@@ -41,6 +41,7 @@ const createToasts = () => {
     toasts,
     addToast: (content: ToastMessage, type: ToastRecord["type"] = "info") => add(type, content),
     removeToast: close,
+    setToastAction: vi.fn(),
     showSuccess: (message: ToastMessage) => add("success", message),
     showError: (message: ToastMessage) => add("error", message),
     showInfo: (message: ToastMessage) => add("info", message),

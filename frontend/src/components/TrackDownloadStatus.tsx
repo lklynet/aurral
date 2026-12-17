@@ -56,12 +56,15 @@ const actionIcons = {
 
 export function downloadMenuItem(download?: TrackDownloadAction | null) {
   if (!download) return null;
-  const { label, status, disabled, onSelect } = download;
+  const { label, status, disabled, onSelect, onPrepare, onPrepareNow, onCancelPrepare } = download;
   return {
     id: "add-library",
     label,
     disabled,
     onSelect,
+    onPrepare,
+    onPrepareNow,
+    onCancelPrepare,
     icon: status ? actionIcons[status] : Download,
   };
 }
@@ -79,6 +82,11 @@ export function TrackDownloadButton({
     <TooltipButton
       className="native-library-track__download"
       onClick={download.onSelect}
+      onPointerDown={download.onPrepareNow}
+      onMouseEnter={download.onPrepare}
+      onMouseLeave={download.onCancelPrepare}
+      onFocus={download.onPrepare}
+      onBlur={download.onCancelPrepare}
       label={download.label}
       aria-label={`${download.label}: ${title}`}
     >

@@ -1,10 +1,10 @@
+import { readFault } from "../fault.ts";
 import { tourFor } from "./shows.ts";
 import { createHash } from "node:crypto";
 import { createServer, type ServerResponse } from "node:http";
-import { selectAlbumCover, selectBestArtistImage } from "../../backend/services/imageRanking.ts";
+import { selectAlbumCover } from "../../backend/services/imageRanking.ts";
 import { genreSlug } from "../../backend/services/providers/metadataMappers.ts";
 import {
-  loadCatalogue,
   toV1Album,
   toV1Images,
   toV1Links,
@@ -13,9 +13,11 @@ import {
   type CatalogueArtist,
   shownListeners,
 } from "../catalogue/catalogue.ts";
-import { indexMusic, releaseDate, type Music } from "../outside/music.ts";
+import { catalogue, music } from "../catalogue/fixtures.ts";
+import { releaseDate, type Music } from "../outside/music.ts";
 import { buildPlaylistPools } from "./playlistPools.ts";
 import {
+  relatedTracks,
   searchAlbums,
   searchArtists,
   searchV1Albums,
@@ -23,8 +25,6 @@ import {
   searchV1Tracks,
 } from "./search.ts";
 
-const catalogue = loadCatalogue();
-const music = indexMusic(catalogue);
 const fresh = new Map(music.fresh.map((album) => [album.id, album]));
 
 function labelUuid(name: string) {
@@ -263,11 +263,6 @@ function buildAppearsOn(catalogueData: typeof catalogue, indexed: Music) {
 
 const appearsOnByArtist = buildAppearsOn(catalogue, music);
 
-function artistBestImage(artist: CatalogueArtist | undefined) {
-  if (!artist) return null;
-  return selectBestArtistImage(toV1Images(artist.images))?.url ?? null;
-}
-
 function buildV1ArtistAlbumRef(ref: NonNullable<CatalogueArtist["Albums"]>[number]) {
   const rawAlbum = catalogue.albums.get(ref.Id);
   const album = rawAlbum ? withFreshDate(rawAlbum) : null;
@@ -301,7 +296,7 @@ function buildV1Artist(artist: CatalogueArtist) {
     id: entry.id,
     name: entry.name,
     score: Number((1.5 - index * 0.12).toFixed(4)),
-    image: artistBestImage(catalogue.artists.get(entry.id)),
+    image: entry.image,
     genres: catalogue.artists.get(entry.id)?.genres ?? [],
   }));
   return {
@@ -342,7 +337,7 @@ function buildGenres() {
       .map((artist) => ({
         id: artist.id,
         name: artist.name,
-        image: artistBestImage(catalogue.artists.get(artist.id)),
+        image: artist.image,
         listeners: artist.votes * 300,
       }));
     bySlug.set(key, { name, artists: members });
@@ -354,8 +349,8 @@ function buildGenres() {
 }
 
 const genres = buildGenres();
-const playlistPools = buildPlaylistPools(music, (id) => artistBestImage(catalogue.artists.get(id)));
-const port = Number(process.env.PORT || 5002);
+const playlistPools = buildPlaylistPools(music, (id) => music.artistById.get(id)?.image ?? null);
+const port = Number(process.env.EDEN_PORT_METADATA || 5002);
 
 function send(response: ServerResponse, status: number, body: unknown) {
   response.writeHead(status, { "content-type": "application/json; charset=utf-8" });
@@ -451,7 +446,8 @@ function handleEntityLookup(url: URL, response: ServerResponse): boolean {
   const album = legacyKind === "album" ? catalogue.albums.get(legacyId) : undefined;
   const entity =
     legacyKind === "artist" ? catalogue.artists.get(legacyId) : album && withFreshDate(album);
-  respondCatalogueEntity(response, legacyKind, legacyId, entity);
+  // Lidarr waits for each remote cover to time out on its private network.
+  respondCatalogueEntity(response, legacyKind, legacyId, entity && { ...entity, images: [] });
   return true;
 }
 
@@ -613,6 +609,18 @@ function handleCatalogueInfoRoute(url: URL, response: ServerResponse): boolean {
 
 createServer((request, response) => {
   const url = new URL(request.url ?? "/", "http://eden");
+  const fault = readFault();
+  if (url.pathname !== "/health") {
+    if (fault === "metadata") return send(response, 503, { error: "Eden metadata is unavailable" });
+    if (fault === "rate-limit") {
+      response.setHeader("Retry-After", "2");
+      return send(response, 429, { error: "Eden rate limit" });
+    }
+  }
+  const [, recordingId] = /^\/v1\/recording\/([0-9a-f-]{36})\/similar$/.exec(url.pathname) ?? [];
+  if (recordingId) {
+    return send(response, 200, { tracks: relatedTracks(music, recordingId) });
+  }
   if (handleEntityLookup(url, response)) return;
   if (handlePlaylistPools(url, response)) return;
   if (handleCatalogueInfoRoute(url, response)) return;
@@ -621,7 +629,7 @@ createServer((request, response) => {
     return send(response, 200, { artists: catalogue.artists.size, albums: catalogue.albums.size });
   }
   send(response, 404, { error: "Unknown path" });
-}).listen(port, () => {
+}).listen(port, process.env.EDEN_PORT_METADATA ? "127.0.0.1" : undefined, () => {
   console.log(
     `Eden metadata: ${catalogue.artists.size} artists, ${catalogue.albums.size} albums on :${port}`,
   );

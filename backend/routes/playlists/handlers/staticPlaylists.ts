@@ -1,3 +1,4 @@
+import { smartPlaylistRoutes } from "./smartPlaylists.ts";
 import { Hono } from "hono";
 import * as v from "valibot";
 import {
@@ -18,7 +19,11 @@ import {
   type PlaylistTrack,
 } from "../../../services/playlists/playlistTracks.ts";
 import { playlistOperationQueue } from "../../../services/playlists/playlistOperationQueue.ts";
-import { reorderStaticPlaylistTracks } from "../../../services/playlists/playlistOperations.ts";
+import { audioAnalysisEnabled } from "../../../config/constants.ts";
+import {
+  reorderStaticPlaylistTracks,
+  setSmartOrganize,
+} from "../../../services/playlists/playlistOperations.ts";
 import { getStaticPlaylistRecommendations } from "../../../services/playlists/playlistRecommendations.ts";
 import { syncStaticPlaylistImport } from "../../../services/importLists/importListSync.ts";
 import {
@@ -31,6 +36,7 @@ import {
   getAccessibleStaticPlaylist,
   ownerOnly,
   requirePlaylistAccess,
+  requireDownload,
 } from "./utils.ts";
 import { asAppError } from "../../../../lib/errors.ts";
 import { hasPermission } from "../../../services/auth.ts";
@@ -94,12 +100,18 @@ const recommendationsQuery = v.object({
 });
 const memberInput = v.object({ username: v.pipe(v.string(), v.trim(), v.nonEmpty()) });
 const bulkInput = v.object({ jobIds: v.array(v.string()) });
-const orderInput = v.object({
-  jobIds: v.pipe(
-    v.array(v.string()),
-    v.check((ids) => new Set(ids).size === ids.length, "jobIds must not repeat"),
-  ),
-});
+const orderInput = v.union([
+  v.object({
+    jobIds: v.pipe(
+      v.array(v.string()),
+      v.check((ids) => new Set(ids).size === ids.length, "jobIds must not repeat"),
+    ),
+  }),
+  v.object({
+    smartOrganize: v.boolean(),
+    undo: v.optional(v.object({ updatedAt: v.number(), membershipIds: v.array(v.string()) })),
+  }),
+]);
 const moveInput = v.object({
   jobIds: v.array(v.string()),
   target: v.nullish(v.object({ playlistId: v.optional(v.string()), name: v.optional(v.string()) })),
@@ -311,6 +323,9 @@ function resolveUpdatedImportSource(
   }
   if (body.importSource == null) {
     return { importSource: null };
+  }
+  if (currentPlaylist.importSource.recipe || body.importSource.provider === "smart") {
+    return { error: "Edit the smart playlist rules instead", status: 409 as const };
   }
   const importSource = normalizeImportSource({
     ...currentPlaylist.importSource,
@@ -535,7 +550,19 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
         return c.json({ error: SYNCED_READ_ONLY_ERROR }, 409);
       }
       try {
-        if (!(await reorderStaticPlaylistTracks(playlistId, c.req.valid("json").jobIds))) {
+        const order = c.req.valid("json");
+        if ("smartOrganize" in order) {
+          if (!flowPlaylistConfig.canUserManageStaticPlaylist(c.var.user, playlist))
+            return ownerOnly(c);
+          if (order.smartOrganize && !audioAnalysisEnabled)
+            return c.json({ error: "Audio analysis is off" }, 409);
+          const result = await setSmartOrganize(playlistId, order.smartOrganize, order.undo);
+          if (!result) return c.json({ error: "Playlist not found" }, 404);
+          if ("conflict" in result)
+            return c.json({ error: "The playlist has changed. Refresh and try again." }, 409);
+          return c.json(result, 200);
+        }
+        if (!(await reorderStaticPlaylistTracks(playlistId, order.jobIds))) {
           return c.json({ error: "Playlist not found" }, 404);
         }
         return c.json({ success: true }, 200);
@@ -650,22 +677,27 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
       );
     }
   })
-  .post("/:playlistId/tracks/:jobId/research", requirePlaylistAccess, async (c) => {
-    try {
-      return await enqueueResearchTrack(
-        c,
-        c.var.user,
-        c.req.param("playlistId"),
-        c.req.param("jobId"),
-        "static-playlist",
-      );
-    } catch (error) {
-      return c.json(
-        { error: "Failed to re-search playlist track", message: asAppError(error)?.message },
-        500,
-      );
-    }
-  })
+  .post(
+    "/:playlistId/tracks/:jobId/research",
+    requirePlaylistAccess,
+    requireDownload,
+    async (c) => {
+      try {
+        return await enqueueResearchTrack(
+          c,
+          c.var.user,
+          c.req.param("playlistId"),
+          c.req.param("jobId"),
+          "static-playlist",
+        );
+      } catch (error) {
+        return c.json(
+          { error: "Failed to re-search playlist track", message: asAppError(error)?.message },
+          500,
+        );
+      }
+    },
+  )
   .delete(
     "/:playlistId",
     requirePlaylistAccess,
@@ -676,7 +708,8 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
         const { playlist, canManage } = getManagedStaticPlaylist(c.var.user, playlistId);
         if (!playlist) return c.json({ error: "Playlist not found" }, 404);
         if (!canManage) return ownerOnly(c);
-        const deleteTracks = c.req.valid("query").deleteTracks === "true";
+        const deleteTracks =
+          !playlist.importSource?.recipe && c.req.valid("query").deleteTracks === "true";
         if (
           deleteTracks &&
           !hasPermission(c.var.user, "deleteTrack") &&
@@ -773,5 +806,6 @@ const memberRoutes = new Hono<AppEnv>()
 
 export default new Hono<AppEnv>()
   .basePath("/playlists")
+  .route("/smart-playlists", smartPlaylistRoutes)
   .route("/static-playlists", memberRoutes)
   .route("/static-playlists", staticPlaylistRoutes);

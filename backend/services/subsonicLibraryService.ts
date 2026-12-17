@@ -1,3 +1,5 @@
+import { browsePlaylistSource, playlistSourceIdentity } from "../../lib/browsePlaylists.ts";
+import { playlistTasteKey } from "../../lib/tasteProfile.ts";
 import { getStarsChangedStmt, touchStars } from "./starChanges.ts";
 import * as v from "valibot";
 import { lenientCount, lenientText } from "./integrationData.ts";
@@ -304,7 +306,7 @@ const entityGenres = (entity: GenreEntity) => {
 };
 
 const visibleFlows = (user: SubsonicUser) =>
-  user && hasPermission(user, "accessPlaylists")
+  user && hasPermission(user, "accessFlows")
     ? flowPlaylistConfig.getFlowsForUser(user).filter((flow) => flow.enabled)
     : [];
 
@@ -1264,6 +1266,13 @@ function resolvePlaylistSongEntry(
   );
   return {
     song,
+    playlistKey: playlistTasteKey(
+      kind === "flow"
+        ? { type: "flow", id: playlist.id }
+        : playlistSourceIdentity(
+            ("importSource" in playlist && browsePlaylistSource(playlist.importSource)) || playlist,
+          ),
+    ),
     trackId: owned ? idFor("song", owned.track.identityKey) : song.id,
     entry: owned ? { trackId: owned.track.id } : { jobId: job.id },
     albumMbid: owned ? playlistCopyAlbum(owned, job)?.releaseGroupMbid : job.albumMbid,
@@ -1575,13 +1584,17 @@ const trackFromJob = (job: DownloadJob | null | undefined) => {
   );
 };
 
-const resolvePlaylistSong = (user: PlaylistViewer, value: string) => {
+const resolvePlaylistSong = (
+  user: PlaylistViewer,
+  value: string,
+  findPlaylist = playlistFromId,
+) => {
   const parsed = parseId(value);
   if (!parsed || !["flow-song", "shared-song"].includes(parsed.kind)) return null;
   const separator = parsed.key.indexOf(":");
   if (separator < 1) return null;
   const kind = parsed.kind === "flow-song" ? "flow" : "shared";
-  const playlist = playlistFromId(user, idFor(kind, parsed.key.slice(0, separator)));
+  const playlist = findPlaylist(user, idFor(kind, parsed.key.slice(0, separator)));
   if (!playlist) return null;
   const job = jobForPlaylistSongKey(playlist, parsed.kind, parsed.key.slice(separator + 1));
   if (!playlistOwnsJob(playlist, job) && job?.playlistType !== "library") return null;
@@ -1703,11 +1716,19 @@ const libraryStarRows = <T extends StarKey>(
   user: PlaylistViewer | ((row: T) => PlaylistViewer),
   rows: T[],
 ) => {
+  // Favorite counts can include multiple viewers with different access to the same playlist.
+  const playlists = new Map<string, ReturnType<typeof playlistFromId>>();
+  const findPlaylist: typeof playlistFromId = (viewer, id) => {
+    const key = `${viewer?.id}:${viewer?.role}:${id}`;
+    if (!playlists.has(key)) playlists.set(key, playlistFromId(viewer, id));
+    return playlists.get(key) ?? null;
+  };
   const playlistSongs = rows.map((row) =>
     ["flow-song", "shared-song"].includes(row.entity_kind)
       ? resolvePlaylistSong(
           typeof user === "function" ? user(row) : user,
           idFor(row.entity_kind, row.entity_key),
+          findPlaylist,
         )
       : null,
   );
@@ -1739,7 +1760,7 @@ const replaceSubsonicPlaylistTracks = async (
   if (!flowPlaylistConfig.canUserAccessStaticPlaylist(user, playlist)) return null;
   const linked = await linkTracksToLibrary(
     tracks.map(normalizePlaylistTrack).filter((track) => track !== null),
-    { startedByPlaylist: playlist.id },
+    { startedByPlaylist: playlist.id, download: hasPermission(user, "addAlbum"), requester: user },
   );
   let removedJobIds: (string | undefined)[] = [];
   const updated = await withPlaylistMutationLock(playlist.id, () => {
@@ -1992,7 +2013,7 @@ export async function starMany(
   const { parsed, playlistSongs, userId } = resolved;
   const linked = await linkTracksToLibrary(
     playlistSongs.flatMap((song) => (song ? [song.track] : [])),
-    { startedByPlaylist: null },
+    { startedByPlaylist: null, download: hasPermission(user, "addAlbum"), requester: user },
   );
   if (linked.tracks.some((track) => !track.canonicalJobId && !track.libraryTrackId)) {
     await discardLibraryJobs(linked.createdJobIds);

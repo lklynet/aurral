@@ -182,7 +182,7 @@ export default new Hono<AppEnv>()
   )
   .get("/albums/:albumId/status", noCache, (c) => {
     try {
-      const result = libraryManager.getAlbumStatus(c.req.param("albumId"));
+      const result = libraryManager.getAlbumStatus(c.req.param("albumId"), c.var.user);
       if (isFailure(result)) return sendFailure(c, result);
       return c.json(result, 200);
     } catch (error) {
@@ -237,7 +237,7 @@ export default new Hono<AppEnv>()
   .put(
     "/albums/:albumId/edition",
     requireAuth,
-    requirePermission("addAlbum"),
+    requirePermission("editAlbumMetadata"),
     validate("json", editionInput),
     async (c) => {
       try {
@@ -255,21 +255,26 @@ export default new Hono<AppEnv>()
       }
     },
   )
-  .post("/albums/:albumId/refresh-tags", requireAuth, requirePermission("addAlbum"), async (c) => {
+  .post(
+    "/albums/:albumId/refresh-tags",
+    requireAuth,
+    requirePermission("editAlbumMetadata"),
+    async (c) => {
+      try {
+        const result = await libraryManager.refreshAlbumTags(c.req.param("albumId"));
+        if (isFailure(result)) return sendFailure(c, result);
+        return c.json(result, 200);
+      } catch (error) {
+        return c.json(
+          { error: "Failed to refresh album tags", message: asAppError(error)?.message },
+          500,
+        );
+      }
+    },
+  )
+  .post("/albums/:albumId/cancel", requireAuth, async (c) => {
     try {
-      const result = await libraryManager.refreshAlbumTags(c.req.param("albumId"));
-      if (isFailure(result)) return sendFailure(c, result);
-      return c.json(result, 200);
-    } catch (error) {
-      return c.json(
-        { error: "Failed to refresh album tags", message: asAppError(error)?.message },
-        500,
-      );
-    }
-  })
-  .post("/albums/:albumId/cancel", requireAuth, requirePermission("addAlbum"), async (c) => {
-    try {
-      const result = await libraryManager.cancelAlbum(c.req.param("albumId"));
+      const result = await libraryManager.cancelAlbum(c.req.param("albumId"), c.var.user);
       if (isFailure(result)) return sendFailure(c, result);
       return c.json(result, 200);
     } catch (error) {

@@ -1,2 +1,6 @@
 /integrations/lastfm /integrations/listenbrainz/ 301
 /integrations/lastfm/ /integrations/listenbrainz/ 301
+/using/inbox /using/overview/ 301
+/using/inbox/ /using/overview/ 301
+/integrations/ticketmaster /using/discover/#nearby-shows 301
+/integrations/ticketmaster/ /using/discover/#nearby-shows 301

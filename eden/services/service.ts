@@ -13,6 +13,7 @@ type EdenContext = {
 
 export type Service = {
   containers: readonly string[];
+  manual?: boolean;
   needs?: readonly string[];
   about: (ports: Ports) => string;
   // Settings Aurral only reads from its environment.
@@ -31,18 +32,25 @@ export async function until<Result>(
   timeoutMs = 120_000,
 ) {
   const deadline = Date.now() + timeoutMs;
+  let cause: unknown;
   for (;;) {
-    const result = await check().catch(() => null);
+    const result = await check().catch((error: unknown) => {
+      cause = error;
+      return null;
+    });
     if (result) return result;
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
-    await delay(500);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error(`Timed out waiting for ${what}`, { cause });
+    await delay(Math.min(500, remaining));
   }
 }
 
 export async function json(url: string, init: RequestInit = {}) {
-  const response = await fetch(url, init).catch((error: unknown) => {
-    throw new Error(`${init.method ?? "GET"} ${url} failed`, { cause: error });
-  });
+  const response = await fetch(url, { signal: AbortSignal.timeout(30_000), ...init }).catch(
+    (error: unknown) => {
+      throw new Error(`${init.method ?? "GET"} ${url} failed`, { cause: error });
+    },
+  );
   const text = await response.text();
   if (!response.ok) {
     throw new Error(`${init.method ?? "GET"} ${url} answered ${response.status}: ${text}`);

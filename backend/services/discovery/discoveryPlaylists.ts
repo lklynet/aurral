@@ -21,13 +21,15 @@ import { seededRandom } from "./mixes.ts";
 import { isChartPick } from "./recommendationPipeline.ts";
 import { getUserDiscovery } from "./userDiscovery.ts";
 import type { DiscoveryPlaylistsRow } from "../../db/rows.ts";
-import type { NormalizedArtist } from "../providers/metadataMappers.ts";
+import type { NormalizedArtist, RelatedTrack } from "../providers/metadataMappers.ts";
 
-const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const PLAYLIST_SIZE = 30;
+const NEW_TO_YOU_POOL = PLAYLIST_SIZE * 4;
 const MIN_TRACKS = 10;
 const CONCURRENCY = 3;
-const NEW_TO_YOU_PICKS = 3;
+const NEW_TO_YOU_PICKS = 5;
+const REPEAT_ARTIST_PENALTY = 4;
 const DEEP_CUT_ARTISTS = 10;
 const DEEP_CUT_SKIP = 5;
 const DEEP_CUTS_PER_ARTIST = 3;
@@ -48,6 +50,21 @@ export const catalogTrackSchema = v.object({
 });
 
 export type CatalogTrack = v.InferOutput<typeof catalogTrackSchema>;
+
+export function toCatalogTrack(track: RelatedTrack): CatalogTrack {
+  return {
+    artistName: track.artistName,
+    artistMbid: track.artistId,
+    trackName: track.title,
+    trackMbid: track.recordingId,
+    albumMbid: track.albumId,
+    albumName: track.albumTitle,
+    durationMs: track.durationMs,
+    artworkUrl: buildImageProxyUrl(track.cover),
+    preview_url: deezerPreviewSearchPath(track.artistName, track.title, track.durationMs),
+    deezerAlbumId: null,
+  };
+}
 
 const tracksSchema = listOf(catalogTrackSchema);
 
@@ -148,19 +165,57 @@ const withoutOwned = (tracks: CatalogTrack[]) => {
   return tracks.filter((_, index) => !owned[index]);
 };
 
-async function newToYou(userId: number, random: () => number) {
+const songIdentity = (track: Pick<CatalogTrack, "artistName" | "trackName" | "trackMbid">) =>
+  track.trackMbid?.trim().toLowerCase() ||
+  `${track.artistName.trim().toLowerCase()}\0${track.trackName.trim().toLowerCase()}`;
+
+function previousKeys(tracks: readonly CatalogTrack[]) {
+  const artists = new Set<string>();
+  const songs = new Set<string>();
+  for (const track of tracks) {
+    if (track.artistMbid?.trim()) artists.add(track.artistMbid.trim().toLowerCase());
+    if (track.artistName.trim()) artists.add(track.artistName.trim().toLowerCase());
+    songs.add(songIdentity(track));
+  }
+  return { artists, songs };
+}
+
+async function newToYou(
+  userId: number,
+  random: () => number,
+  previous: readonly CatalogTrack[] = [],
+) {
   const { body, personalized } = getUserDiscovery(userId, 0);
   if (!personalized) return [];
-  const recommendations = body.recommendations
+  const eligible = body.recommendations
     .filter((artist) => !isChartPick(artist))
-    .slice(0, PLAYLIST_SIZE);
-  if (recommendations.length < MIN_TRACKS) return [];
+    .slice(0, NEW_TO_YOU_POOL);
+  if (eligible.length < MIN_TRACKS) return [];
+  const prev = previousKeys(previous);
+  const recommendations =
+    eligible.length <= PLAYLIST_SIZE
+      ? eligible
+      : eligible
+          .map((artist, rank) => {
+            const seen =
+              (artist.mbid && prev.artists.has(artist.mbid.trim().toLowerCase())) ||
+              prev.artists.has(artist.name.trim().toLowerCase());
+            let score = -Math.log(Math.max(random(), Number.EPSILON)) * (1 + rank / 20);
+            if (seen) score *= REPEAT_ARTIST_PENALTY;
+            return { artist, score };
+          })
+          .sort((left, right) => left.score - right.score)
+          .slice(0, PLAYLIST_SIZE)
+          .map(({ artist }) => artist);
   const picks = await forEachArtist(recommendations, async (artist) => {
     const tracks = await topTracks(
       { name: artist.name, mbid: artist.mbid || null },
       NEW_TO_YOU_PICKS,
     );
-    return tracks.slice(Math.floor(random() * tracks.length)).slice(0, 1);
+    if (!tracks.length) return [];
+    const fresh = tracks.filter((track) => !prev.songs.has(songIdentity(track)));
+    const pool = fresh.length ? fresh : tracks;
+    return pool.slice(Math.floor(random() * pool.length)).slice(0, 1);
   });
   return picks.flat();
 }
@@ -173,11 +228,8 @@ async function newReleases(now: number) {
     .all()
     .map((row) => row.mbid);
   if (!mbids.length) return [];
-  let releases = getFreshReleasesByArtists(mbids);
-  if (!releases.length) {
-    await refreshFreshReleases();
-    releases = getFreshReleasesByArtists(mbids);
-  }
+  await refreshFreshReleases();
+  const releases = getFreshReleasesByArtists(mbids);
   const today = new Date(now).toISOString().slice(0, 10);
   const recent = releases
     .filter((release) => release.releaseDate <= today)
@@ -210,8 +262,13 @@ async function newReleases(now: number) {
   return found;
 }
 
-async function deepCuts(userId: number, random: () => number) {
+async function deepCuts(
+  userId: number,
+  random: () => number,
+  previous: readonly CatalogTrack[] = [],
+) {
   const artists = getTopPlayedArtists(userId, { limit: DEEP_CUT_ARTISTS });
+  const prev = previousKeys(previous);
   const perArtist = await forEachArtist(artists, async (artist) => {
     const cuts = withoutOwned(
       (await topTracks({ name: artist.artistName, mbid: artist.mbid }, DEEP_CUT_TOP_TRACKS)).slice(
@@ -219,8 +276,8 @@ async function deepCuts(userId: number, random: () => number) {
       ),
     );
     return cuts
-      .map((track) => ({ track, key: random() }))
-      .sort((left, right) => left.key - right.key)
+      .map((track) => ({ track, seen: prev.songs.has(songIdentity(track)) ? 1 : 0, key: random() }))
+      .sort((left, right) => left.seen - right.seen || left.key - right.key)
       .slice(0, DEEP_CUTS_PER_ARTIST)
       .map(({ track }) => track);
   });
@@ -267,8 +324,11 @@ const replacePlaylists = db.transaction(
 );
 
 export async function buildDiscoveryPlaylists(userId: number, now = Date.now()) {
-  const week = Math.floor(now / WEEK_MS);
-  const random = (id: PlaylistId) => seededRandom(`${userId}:${week}:${id}`);
+  const day = Math.floor(now / DAY_MS);
+  const random = (id: PlaylistId) => seededRandom(`${userId}:${day}:${id}`);
+  const existing = new Map(
+    selectStmt.all(userId).map((row) => [row.id, readTracks(row.tracks_json)]),
+  );
   const settle = (id: PlaylistId, work: Promise<CatalogTrack[]>) =>
     work.then(
       (tracks): { id: PlaylistId; tracks: CatalogTrack[] | null } => ({ id, tracks }),
@@ -282,9 +342,9 @@ export async function buildDiscoveryPlaylists(userId: number, now = Date.now()) 
       },
     );
   const built = [
-    await settle("new-to-you", newToYou(userId, random("new-to-you"))),
+    await settle("new-to-you", newToYou(userId, random("new-to-you"), existing.get("new-to-you"))),
     await settle("new-releases", newReleases(now)),
-    await settle("deep-cuts", deepCuts(userId, random("deep-cuts"))),
+    await settle("deep-cuts", deepCuts(userId, random("deep-cuts"), existing.get("deep-cuts"))),
   ];
   replacePlaylists(userId, built, now);
 }

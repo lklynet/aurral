@@ -51,11 +51,16 @@ export function useAddTrackToLibrary() {
       if (isTrackDownloading(indexActiveDownloads({ tracks }), payload)) return;
     }
     try {
+      const requestedAt = Date.now();
       const result = await downloadTrack(payload);
       if (!result.queued) refreshTrackAvailability();
       const message = formatTrackDownloadMessage(payload.trackName, result);
       if (offerPlayback && (result.queued || result.alreadyOwned || "reused" in result)) {
-        offerPlayback(payload, message, result.queued);
+        offerPlayback(
+          { track: payload, jobId: result.jobId ?? null, requestedAt },
+          message,
+          result.queued,
+        );
       } else showSuccess(message);
       return result;
     } catch (err) {

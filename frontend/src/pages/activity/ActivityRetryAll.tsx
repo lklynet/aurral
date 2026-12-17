@@ -36,9 +36,9 @@ export default function ActivityRetryAll({
 
   return (
     <>
-      <button type="button" className="activity-option" onClick={() => setConfirming(true)}>
+      <button type="button" className="btn btn-secondary" onClick={() => setConfirming(true)}>
         <RotateCcw aria-hidden="true" />
-        <span>Retry cancelled downloads</span>
+        Retry cancelled
       </button>
       <ConfirmModal
         open={confirming}

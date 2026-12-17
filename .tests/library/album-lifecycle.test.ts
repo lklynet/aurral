@@ -295,6 +295,28 @@ test("cancelling one Library download preserves monitoring and rejects finished 
   assert.equal(getJob(pending).status, "cancelled");
 });
 
+test("a requester can stop watching a failed single in Activity and retry it later", async () => {
+  await downloadWorker.stopAndDrain();
+  vi.spyOn(downloadWorker, "start").mockImplementation(async () => {});
+  const id = addJob({ artistName: "Slowdive", trackName: "Spanish Air" }, "library", {
+    cause: { kind: "request", playlistId: null },
+  });
+  history.recordTrackJobQueued(getJob(id), { id: 3, username: "owner", role: "user" });
+  downloadTracker.setFailed(id, "No match");
+  history.recordTrackJobFailed(getJob(id), "No match");
+  requestUser = testUser(4, "user", { addAlbum: true });
+  assert.equal((await apiRequest(`/api/playlists/jobs/${id}/cancel`, "POST")).status, 403);
+  requestUser = testUser(3, "user", { addAlbum: true });
+  const activity = async () =>
+    activityFor((await apiRequest<ActivityRow[]>("/api/requests?refresh=1")).body, id);
+  assert.equal((await activity()).canStopWatching, true);
+  assert.equal((await apiRequest(`/api/playlists/jobs/${id}/cancel`, "POST")).status, 200);
+  assert.equal((await activity()).status, "cancelled");
+  assert.equal(getJob(id).status, "cancelled");
+  assert.equal((await apiRequest(`/api/playlists/jobs/${id}/retry`, "POST")).status, 200);
+  assert.equal(getJob(id).status, "pending");
+});
+
 test("a Library requester can cancel without flow permission and cannot cancel another requester's song", async () => {
   const fixture = createLibraryAlbum();
   const own = fixture.jobFor(0);
@@ -319,7 +341,7 @@ test("playlist access does not let a user cancel, retry, approve, or deny anothe
   history.recordTrackJobQueued(getJob(other), { id: 4, username: "other", role: "user" });
   history.recordTrackJobQueued(getJob(held), { id: 4, username: "other", role: "user" });
   downloadTracker.setBlocked(held, "blocked-duration-mismatch");
-  requestUser = testUser(3, "user", { accessPlaylists: true });
+  requestUser = testUser(3, "user", { accessPlaylists: true, addAlbum: true });
 
   assert.equal((await apiRequest(`/api/playlists/jobs/${other}/cancel`, "POST")).status, 403);
   assert.equal((await apiRequest(`/api/playlists/jobs/${other}/retry`, "POST")).status, 403);
@@ -344,7 +366,7 @@ test("playlist access does not let a user cancel, retry, approve, or deny anothe
   const ownIssues = await getIssues();
   assert.equal(ownIssues.find((issue) => issue.status === "failed")?.jobId, other);
   assert.equal(ownIssues.find((issue) => issue.status === "blocked")?.jobId, null);
-  requestUser = testUser(4, "user", { accessPlaylists: true });
+  requestUser = testUser(4, "user", { accessPlaylists: false, addAlbum: true });
   assert.deepEqual((await getIssues()).map((issue) => issue.jobId).sort(), [other, held].sort());
 });
 
@@ -396,7 +418,7 @@ test("retrying all downloads requeues only the cancelled jobs the user controls"
   downloadTracker.setCancelled(cancelledOther);
   downloadTracker.setFailed(failed, "Provider lost the request");
   downloadTracker.setDone(finished, "/disposable/finished.flac");
-  requestUser = testUser(3, "user");
+  requestUser = testUser(3, "user", { addAlbum: true });
 
   const retryable = async (query: string) =>
     (await apiRequest<{ retryable?: number }>(`/api/requests/page?${query}&refresh=1`)).body
@@ -448,7 +470,7 @@ test("a Library requester can retry failed and stalled downloads without duplica
   downloadTracker.setDownloading(stalled);
   history.recordTrackJobDownloading(getJob(stalled));
 
-  requestUser = testUser(3, "user");
+  requestUser = testUser(3, "user", { addAlbum: true });
   assert.equal((await apiRequest(`/api/playlists/jobs/${other}/retry`, "POST")).status, 403);
 
   const failedRetry = await apiRequest(`/api/playlists/jobs/${failed}/retry`, "POST");
@@ -1078,7 +1100,7 @@ test("re-requesting an Aurral album waits for a download source and retries canc
 
     downloadTracker.setDownloading(requireFixture(queued.jobIds[0]));
     downloadTracker.setFailed(requireFixture(queued.jobIds[1]), "No matching source result");
-    await libraryManager.cancelAlbum(album.id);
+    await libraryManager.cancelAlbum(album.id, requestUser);
     assert.equal(getJob(requireFixture(queued.jobIds[0])).status, "cancelled");
     assert.equal(getJob(requireFixture(queued.jobIds[1])).status, "failed");
 
@@ -1110,7 +1132,7 @@ test("cancelling an album also cancels the tracks held for review and discards t
   downloadTracker.setBlocked(held, "blocked-duration-mismatch", heldPath);
 
   try {
-    const result = await libraryManager.cancelAlbum(fixture.album.id);
+    const result = await libraryManager.cancelAlbum(fixture.album.id, requestUser);
     if ("error" in result) assert.fail(result.error);
 
     assert.equal(result.cleanupFailed, false);
@@ -2028,6 +2050,7 @@ function getJob(id: string) {
 
 type ApiBody = { status: string; cleanupFailed: boolean };
 type ActivityRow = {
+  canStopWatching?: boolean;
   jobId: string;
   kind: string;
   status: string;
@@ -2048,3 +2071,22 @@ type RouteBody = {
 type AlbumStatuses = Record<string, RouteBody>;
 type RequestedAlbumBody = { album: { id: number }; jobIds: string[] };
 type ActiveDownloadsBody = { albums: string[]; artists: string[]; tracks: { mbid: string }[] };
+
+test("album cancellation leaves another listener's requests alone", async () => {
+  const fixture = createLibraryAlbum();
+  const own = fixture.jobFor(0);
+  const other = fixture.jobFor(1);
+  history.recordTrackJobQueued(getJob(own), { id: 3, username: "owner", role: "user" });
+  history.recordTrackJobQueued(getJob(other), { id: 4, username: "other", role: "user" });
+  requestUser = testUser(3, "user", { addAlbum: true });
+  const path = `/api/library/albums/${fixture.album.id}/cancel`;
+  const status = async () =>
+    (await apiRequest<{ canCancel: boolean }>(`/api/library/albums/${fixture.album.id}/status`))
+      .body;
+  assert.equal((await status()).canCancel, true);
+  assert.equal((await apiRequest(path, "POST")).status, 200);
+  assert.equal(getJob(own).status, "cancelled");
+  assert.equal(getJob(other).status, "pending");
+  assert.equal((await status()).canCancel, false);
+  assert.equal((await apiRequest(path, "POST")).status, 403);
+});

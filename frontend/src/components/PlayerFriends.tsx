@@ -8,6 +8,7 @@ import RelativeTime from "./RelativeTime";
 import StatePanel from "./StatePanel";
 import TooltipButton from "./TooltipButton";
 import { ModalShell } from "./PlaylistModals";
+import { useFriends } from "../hooks/useFriends";
 import { useLounge } from "../contexts/LoungeContext";
 
 const LoungeFriendsBanner = lazy(() =>
@@ -46,17 +47,6 @@ export function useLocalPeople(enabled = true, live = false) {
   return useQuery({
     queryKey: queryKeys.people(user?.id),
     queryFn: ({ signal }) => parseResponse(peopleClient.$get({}, { init: { signal } })),
-    staleTime: 0,
-    refetchInterval: live ? LIVE_MS : false,
-    enabled,
-  });
-}
-
-export function useFriends(enabled = true, live = false) {
-  const { user } = useAuth();
-  return useQuery({
-    queryKey: queryKeys.friends(user?.id),
-    queryFn: ({ signal }) => parseResponse(hubLinkClient.friends.$get({}, { init: { signal } })),
     staleTime: 0,
     refetchInterval: live ? LIVE_MS : false,
     enabled,
@@ -385,7 +375,7 @@ export default function PlayerFriends({
   onManage: () => void;
   onJoinedLounge?: () => void;
 }) {
-  const friends = useFriends(true, true);
+  const friends = useFriends();
   const people = useLocalPeople(true, true);
   const className = `player-friends player-friends--${variant}`;
   const linked = friends.data?.state === "linked" ? friends.data : null;
@@ -458,7 +448,7 @@ export function FriendsDialog({ open, onClose }: { open: boolean; onClose: () =>
             autoComplete="off"
             spellCheck={false}
             maxLength={21}
-            autoFocus
+            autoFocus={!lists?.incoming.length}
           />
           <button type="submit" className="btn btn-primary" disabled={busy || !handle.trim()}>
             Add

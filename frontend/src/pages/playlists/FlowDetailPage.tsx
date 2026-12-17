@@ -1,4 +1,5 @@
 import { usePlaylistArtwork } from "../../hooks/usePlaylistArtwork.ts";
+import { flowPath } from "../../navigation/playlistPaths";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import {
@@ -261,10 +262,13 @@ function buildFlowMenuItems(params: {
   savedCount: number;
   doneCount: number;
   onOffPending: boolean;
+  tasteItem: ReturnType<typeof usePlaylistTrackPlayback>["tasteItem"];
   queueMenuItems: ReturnType<typeof usePlaylistTrackPlayback>["queueMenuItems"];
   pluginActions: ReturnType<typeof usePlaylistPluginActions>;
   onDownloadSaved: () => void;
   onConvertToStatic: () => void;
+  canDownload: boolean;
+  canSave: boolean;
   onCopyLidarrUrl: () => void;
   onTurnOff: () => void;
   onDelete: () => void;
@@ -290,7 +294,8 @@ function buildFlowMenuItems(params: {
   return groupMenuItems(
     showQueue ? params.queueMenuItems : [],
     [
-      params.savedCount > 0
+      params.tasteItem,
+      params.canDownload && params.savedCount > 0
         ? {
             id: "download",
             label: `Download ${formatTrackTotal(params.savedCount)}`,
@@ -298,7 +303,7 @@ function buildFlowMenuItems(params: {
             onSelect: params.onDownloadSaved,
           }
         : null,
-      {
+      params.canSave && {
         id: "convert",
         label: "Save as playlist",
         icon: FilePlus2,
@@ -359,6 +364,7 @@ function FlowHeaderActions({
             disabled={playback.disabled}
             isPlaying={playback.isListPlaying}
             isShuffleEnabled={playback.isShuffleEnabled}
+            firstTrack={playback.firstTrack}
             onPlay={playback.handlePlayAll}
             onShuffle={playback.handleShufflePlay}
           />
@@ -463,6 +469,7 @@ function buildFlowPlaybackSource(flow: Flow) {
     type: "flow",
     id: flow.id,
     label: flow.name || "Flow",
+    href: flowPath(flow.id),
     recordHistory: flow.recordHistory !== false,
   };
 }
@@ -470,7 +477,7 @@ function buildFlowPlaybackSource(flow: Flow) {
 function FlowDetail({ flow }: { flow: Flow }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
   const { showSuccess, showError } = useToast();
   const { status, fetchStatus, getPlaylistStats, countdownNow, staticPlaylists } =
     usePlaylistStatus();
@@ -605,9 +612,12 @@ function FlowDetail({ flow }: { flow: Flow }) {
     enabled,
     hasTracks: tracks.length > 0,
     savedCount,
+    canDownload: hasPermission("addAlbum"),
+    canSave: hasPermission("accessPlaylists"),
     doneCount: Number(stats.done || 0),
     onOffPending: onOff.pending,
     queueMenuItems: playback.queueMenuItems,
+    tasteItem: playback.tasteItem,
     pluginActions,
     onDownloadSaved: () => void handleDownloadSaved(),
     onConvertToStatic: () => void handleConvertToStatic(),

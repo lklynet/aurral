@@ -2,6 +2,7 @@ import { REPEAT_MODES } from "../../../lib/playerConnect.ts";
 import { apiPathOf } from "./api/core.ts";
 import {
   normalizeQueueTrack,
+  withoutSmartShuffle,
   type QueueAction,
   type QueueSource,
   type QueueTrackInput,
@@ -290,7 +291,7 @@ function parseStoredQueueMetadata(stored: Record<string, unknown>) {
   return {
     isShuffleEnabled: stored.isShuffleEnabled === true,
     repeatMode: isRepeatMode(stored.repeatMode) ? stored.repeatMode : ("off" as const),
-    source: isQueueSource(stored.source) ? stored.source : null,
+    source: isQueueSource(stored.source) ? withoutSmartShuffle(stored.source) : null,
     position: typeof stored.position === "number" ? positionOrZero(stored.position) : 0,
     seen: typeof stored.seen === "number" && Number.isFinite(stored.seen) ? stored.seen : 0,
   };

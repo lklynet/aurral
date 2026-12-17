@@ -3,7 +3,8 @@ import { db } from "../config/db-sqlite.ts";
 import { expandAlbumGrabHistory, queuedAlbumGrabs } from "./albumGrabActivity.ts";
 import { dbOps } from "../db/helpers/index.ts";
 import { resolveBlockedJobReleaseTitle, resolveBlockedJobSourceFilename } from "./downloadUtils.ts";
-import { flowPlaylistConfig } from "./playlists/flowPlaylistConfig.ts";
+import type { PlaylistsRow } from "../db/rows.ts";
+import { flowPlaylistConfig, parseImportSource } from "./playlists/flowPlaylistConfig.ts";
 import { getLibraryAlbumIdsByReference } from "./libraryQueryService.ts";
 import type { AurralHistoryEntry, TrackUpgrade } from "../db/helpers/history.ts";
 import type { AnyQueue, JsonObject } from "./jobs/queue.ts";
@@ -15,6 +16,7 @@ import {
 } from "./jobs/queues.ts";
 import {
   downloadCause,
+  isFailedTrackRequest,
   downloadTracker,
   type DownloadCause,
 } from "./downloadJobs/downloadTracker.ts";
@@ -137,7 +139,13 @@ function activityAccess(user: RequestUser | null) {
   };
   const actions = (entry: AurralHistoryEntry, job: TrackedJob | null) => {
     if (!user || !job || entry.kind !== "track_download") return {};
-    return jobActionsFor(user, job, () => requesterFromMetadata(entry.metadata)?.userId, canAccess);
+    const actions = jobActionsFor(
+      user,
+      job,
+      () => requesterFromMetadata(entry.metadata)?.userId,
+      canAccess,
+    );
+    return { ...actions, canStopWatching: actions.canControl && isFailedTrackRequest(job) };
   };
   return { visible, actions };
 }
@@ -392,13 +400,31 @@ export interface AlbumGrab {
 export type ActivityCause = DownloadCause & { name: string | null; syncedFrom: string | null };
 
 const resolvePlaylistSyncedFrom = (
-  playlist: ReturnType<typeof flowPlaylistConfig.getStaticPlaylistDetails>,
+  source: ReturnType<typeof parseImportSource> | undefined,
+  sourceName: string | null | undefined,
 ) => {
-  const source = playlist?.importSource;
   if (!source?.syncEnabled) return null;
   if (isNativeImportProvider(source.provider)) return IMPORT_PROVIDER_LABELS[source.provider];
-  return playlist?.sourceName || null;
+  return sourceName || null;
 };
+
+export function playlistSyncSources(ids: string[]) {
+  const sources = new Map<string, string>();
+  if (!ids.length) return sources;
+  const rows = db
+    .prepare<[string], Pick<PlaylistsRow, "id" | "source_name" | "import_source_json">>(
+      "SELECT id,source_name,import_source_json FROM playlists WHERE id IN (SELECT value FROM json_each(?)) AND import_source_json IS NOT NULL",
+    )
+    .all(JSON.stringify(ids));
+  for (const row of rows) {
+    const label = resolvePlaylistSyncedFrom(
+      parseImportSource(row.import_source_json),
+      row.source_name,
+    );
+    if (row.id && label) sources.set(row.id, label);
+  }
+  return sources;
+}
 
 const playlistDescriptions = () => {
   const playlists = new Map<string, Pick<ActivityCause, "name" | "syncedFrom">>();
@@ -406,7 +432,7 @@ const playlistDescriptions = () => {
     const playlist = flowPlaylistConfig.getStaticPlaylistDetails(id);
     return {
       name: playlist?.name ?? flowPlaylistConfig.getFlow(id)?.name ?? null,
-      syncedFrom: resolvePlaylistSyncedFrom(playlist),
+      syncedFrom: resolvePlaylistSyncedFrom(playlist?.importSource, playlist?.sourceName),
     };
   };
   const lookup = (id: string) => {
@@ -463,6 +489,7 @@ export interface RequestItem {
   jobRemoved: boolean;
   canControl: boolean;
   canReview: boolean;
+  canStopWatching?: boolean;
 }
 
 type HistoryRequestOptions = {
@@ -480,6 +507,7 @@ type HistoryRequestOptions = {
   jobRemoved?: boolean;
   canControl?: boolean;
   canReview?: boolean;
+  canStopWatching?: boolean;
 };
 
 const firstTrimmedText = (primary: unknown, fallback: unknown) =>
@@ -555,6 +583,7 @@ const buildHistoryControlFields = (entry: AurralHistoryEntry, options: HistoryRe
   jobRemoved: options.jobRemoved ?? false,
   canControl: options.canControl ?? false,
   canReview: options.canReview ?? false,
+  ...(options.canStopWatching && { canStopWatching: true }),
   inQueue:
     entry.status === "processing" || entry.status === "pending" || entry.status === "blocked",
 });
@@ -974,9 +1003,11 @@ export function activityRows(
     const albumMbid = historyAlbumMbid(entry, job);
     return [{ entry, job, jobId: jobId ?? "", manifest: undefined, albumMbid }];
   });
+  const sources = playlistSyncSources([...names.keys()]);
   return presentHistory(visible, activityAccess(user).actions, new Map(), (cause) => {
     if (!cause) return null;
     const name = cause.playlistId ? names.get(cause.playlistId) : null;
-    return name === undefined ? null : { ...cause, name, syncedFrom: null };
+    const syncedFrom = cause.playlistId ? (sources.get(cause.playlistId) ?? null) : null;
+    return name === undefined ? null : { ...cause, name, syncedFrom };
   });
 }

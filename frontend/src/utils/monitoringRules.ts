@@ -37,7 +37,7 @@ export const RELEASE_SKIP_REASONS = {
   complete: "Already in your library",
   covered: "Another release has its songs",
   excluded: "You removed it",
-  unmonitored: "You stopped monitoring it",
+  unmonitored: "You stopped watching it",
   metadata_unavailable: "Its tracklist could not be loaded",
 };
 

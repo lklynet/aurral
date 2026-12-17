@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { ConfirmModal } from "../../../components/ConfirmModal";
@@ -12,6 +12,11 @@ import { pluginsClient } from "../../../utils/api/clients/plugins.ts";
 import { formatRelativeTime } from "../../../utils/dateTime.ts";
 import { copyText } from "../../../utils/shareLink.ts";
 import { SettingsCommitInput, SettingsInput, SettingsTextarea } from "../components/SettingsField";
+import {
+  CommaTokenInput,
+  fetchGenreSuggestions,
+  suggestFromList,
+} from "../../playlists/components/CommaTokenInput.tsx";
 import { SettingsLink, useSettingsRoute } from "../../../navigation/settingsRoute.tsx";
 import {
   SettingsActions,
@@ -88,6 +93,37 @@ function CapabilityList({ plugin }: { plugin: Inspected["plugins"][number] }) {
   return parts.flatMap((part, index) => (index ? [", ", part] : [part]));
 }
 
+function TagsField({
+  setting,
+  value,
+  save,
+}: {
+  setting: Manifest["settings"][number];
+  value: string;
+  save: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const { suggestions } = setting;
+  const fetchSuggestions = useMemo(() => {
+    if (!suggestions) return fetchGenreSuggestions;
+    return suggestions.length ? suggestFromList(suggestions) : undefined;
+  }, [suggestions]);
+  return (
+    <CommaTokenInput
+      value={draft ?? value}
+      placeholder={setting.placeholder}
+      fetchSuggestions={fetchSuggestions}
+      suggestionLabel={setting.label}
+      onChange={setDraft}
+      onCommit={(tags) => {
+        const next = tags.join(", ");
+        if (next !== value) save(next);
+        setDraft(null);
+      }}
+    />
+  );
+}
+
 function SettingField({
   plugin,
   setting,
@@ -108,6 +144,12 @@ function SettingField({
           checked={value === true}
           onChange={(event) => save(event.target.checked)}
         />
+      </SettingsRow>
+    );
+  if (setting.type === "tags")
+    return (
+      <SettingsRow label={setting.label} help={setting.help} stack>
+        <TagsField setting={setting} value={value === undefined ? "" : String(value)} save={save} />
       </SettingsRow>
     );
   return (

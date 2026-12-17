@@ -5,9 +5,10 @@ import { parseResponse, type InferResponseType } from "hono/client";
 import { Link } from "react-router";
 import ArtworkImage from "../components/ArtworkImage";
 import { User } from "../components/icons";
-import { friendArtSrc } from "../components/PlayerFriends";
+import { FriendArt, friendArtSrc } from "../components/PlayerFriends";
 import Tooltip from "../components/Tooltip";
-import { resolveArtistPath } from "../navigation/resolveLinks.ts";
+import { albumPath } from "../../../lib/albumPath.ts";
+import { resolveAlbumPath, resolveArtistPath } from "../navigation/resolveLinks.ts";
 import { queryKeys } from "../queryClient";
 import { peopleClient } from "../utils/api/clients/people.ts";
 import {
@@ -44,7 +45,7 @@ const formatLift = (lift: number) => {
 
 const formatPct = (rate: number) => `${Math.round(rate * 100)}%`;
 
-export function usePoolStats(enabled = true) {
+function usePoolStats(enabled: boolean) {
   return useQuery({
     queryKey: queryKeys.poolStats(),
     queryFn: ({ signal }) =>
@@ -249,7 +250,7 @@ function GenreRow({
             </div>
           </div>
         </Tooltip>
-        {!expanded && artists.length ? (
+        {!expanded && row.poolShare !== null && artists.length ? (
           <div className="profile-genres__stack" aria-hidden="true">
             {artists.slice(0, 3).map((artist) => (
               <GenreArtistAvatar key={artist.name} artist={artist} size="sm" />
@@ -285,14 +286,14 @@ function GenreOverIndex({
   subjectLabel: string;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const rows = computeGenreLift(genres, pool, 6);
+  const rows = computeGenreLift(genres, pool, genres.length);
   if (!rows.length) return null;
-  const maxShare = Math.max(0.05, ...rows.flatMap((row) => [row.userShare, row.poolShare ?? 0]));
+  const maxShare = Math.max(0.001, ...rows.flatMap((row) => [row.userShare, row.poolShare ?? 0]));
   const hasPool = rows.some((row) => row.poolShare !== null);
-  const canExpand = rows.length > 3 || rows.some((row) => Boolean(row.artists?.length));
-  const visible = expanded ? rows : rows.slice(0, 3);
+  const canExpand = rows.length > 5 || rows.some((row) => Boolean(row.artists?.length));
+  const visible = expanded ? rows : rows.slice(0, 5);
   return (
-    <section className="profile-chart" aria-label="Genre over-index">
+    <section className="profile-chart" aria-label={hasPool ? "Genre over-index" : "Top genres"}>
       <div className="profile-chart__head">
         <h3>{hasPool ? "Genre over-index" : "Top genres"}</h3>
         <div className="profile-chart__head-right">
@@ -308,7 +309,7 @@ function GenreOverIndex({
           ) : null}
         </div>
       </div>
-      <div className="profile-genres">
+      <div className="profile-genres" data-compact={!hasPool || undefined}>
         {visible.map((row, index) => (
           <GenreRow key={row.key} row={row} index={index} maxShare={maxShare} expanded={expanded} />
         ))}
@@ -490,7 +491,7 @@ function ObscurityCurve({
   const buckets = pool.artists.buckets;
   if (!buckets.length) return null;
   const pct = computeObscurityPercentile(obscurity.medianListeners, pool);
-  const maxShare = Math.max(0.05, ...buckets.map((b) => b.share));
+  const maxShare = Math.max(0.001, ...buckets.map((b) => b.share));
   const left = 6;
   const right = 454;
   const bottom = 84;
@@ -567,9 +568,9 @@ function RhythmHeatmap({ heatmap, streakDays }: { heatmap: number[]; streakDays?
     .join(" · ");
 
   return (
-    <section className="profile-chart" aria-label="Listening rhythm">
+    <section className="profile-chart" aria-label="Listening hours">
       <div className="profile-chart__head">
-        <h3>Listening rhythm</h3>
+        <h3>Listening hours</h3>
         {sub ? <span className="profile-chart__sub">{sub}</span> : null}
       </div>
       <div className="profile-heatmap" role="img" aria-label={sub || "Listening by day and hour"}>
@@ -579,7 +580,15 @@ function RhythmHeatmap({ heatmap, streakDays }: { heatmap: number[]; streakDays?
             {Array.from({ length: 24 }, (_, hour) => {
               const count = heatmap[d * 24 + hour] ?? 0;
               const level = count === 0 ? 0 : Math.min(4, Math.ceil((count / peak) * 4));
-              return <span key={hour} className="profile-heatmap__cell" data-level={level} />;
+              return (
+                <Tooltip
+                  key={hour}
+                  placement="top"
+                  content={`${day} ${hourName(hour)} · ${playsLabel(count)}`}
+                >
+                  <span className="profile-heatmap__cell" data-level={level} />
+                </Tooltip>
+              );
             })}
           </div>
         ))}
@@ -600,7 +609,7 @@ function HourlyFallback({ hours }: { hours: number[] }) {
   return (
     <section className="profile-chart" aria-label="Listening hours">
       <div className="profile-chart__head">
-        <h3>Listening rhythm</h3>
+        <h3>Listening hours</h3>
         {peakHour >= 0 ? (
           <span className="profile-chart__sub">Peak around {hourName(peakHour)}</span>
         ) : null}
@@ -628,46 +637,108 @@ function HourlyFallback({ hours }: { hours: number[] }) {
   );
 }
 
-function buildObscurityOrUniqueKpi(stats: Stats, obscurePct: number | null) {
-  if (obscurePct !== null) {
-    return [
-      {
-        value: obscurePct <= 50 ? `Top ${obscurePct}%` : `Top ${100 - obscurePct}%`,
-        label: obscurePct <= 50 ? "Obscurity" : "Mainstream",
-      },
-    ];
-  }
-  if (stats.uniqueTracks !== undefined) {
-    return [{ value: String(stats.uniqueTracks), label: "Unique tracks" }];
-  }
-  return [];
-}
-
-function buildDiscoveryOrStreakKpi(stats: Stats) {
-  if (stats.discoveryRate !== undefined) {
-    return [{ value: formatPct(stats.discoveryRate), label: "New artists" }];
-  }
-  if (stats.streakDays && stats.streakDays > 1) {
-    return [{ value: `${stats.streakDays}d`, label: "Longest streak" }];
-  }
-  return [];
-}
-
-function buildTelemetryKpis(stats: Stats, pool: PoolStats | null) {
-  const listened = stats.minutes >= 60 ? `${Math.round(stats.minutes / 60)}h` : `${stats.minutes}m`;
-  const obscurePct = stats.obscurity
-    ? computeObscurityPercentile(stats.obscurity.medianListeners, pool)
-    : null;
-  return [
-    { value: String(stats.plays), label: stats.plays === 1 ? "Play" : "Plays" },
-    ...(stats.minutes ? [{ value: listened, label: "Listened" }] : []),
-    { value: String(stats.artists), label: stats.artists === 1 ? "Artist" : "Artists" },
-    ...buildObscurityOrUniqueKpi(stats, obscurePct),
-    ...(stats.albumPlayRate !== undefined
-      ? [{ value: formatPct(stats.albumPlayRate), label: "Album plays" }]
-      : []),
-    ...buildDiscoveryOrStreakKpi(stats),
+export function ProfileTotals({ stats, medianBpm }: { stats: Stats; medianBpm?: number }) {
+  const hours = Math.floor(stats.minutes / 60);
+  const minutes = stats.minutes % 60;
+  const listened = [hours && `${hours.toLocaleString()}h`, minutes && `${minutes}m`]
+    .filter(Boolean)
+    .join(" ");
+  const totals = [
+    { value: listened, label: "Listened" },
+    { value: stats.plays.toLocaleString(), label: "Plays" },
+    { value: stats.uniqueTracks?.toLocaleString(), label: "Tracks" },
+    { value: stats.artists.toLocaleString(), label: "Artists" },
+    { value: medianBpm && `${medianBpm} BPM`, label: "Median tempo", tempo: true },
   ];
+  return (
+    <div className="profile-kpis">
+      {totals.map((item) =>
+        item.value ? (
+          <div key={item.label} className="profile-kpi" data-tempo={item.tempo}>
+            <strong>{item.value}</strong>
+            <span>{item.label}</span>
+          </div>
+        ) : null,
+      )}
+    </div>
+  );
+}
+
+type Listening = NonNullable<TopPlays["listening"]>;
+const dayParts: Record<number, [string, string]> = {
+  6: ["Morning", "6am to noon"],
+  12: ["Afternoon", "Noon to 6pm"],
+  18: ["Evening", "6pm to midnight"],
+  0: ["Overnight", "Midnight to 6am"],
+};
+
+function PeriodAlbum({ album }: { album: Listening["periods"][number]["album"] }) {
+  if (!album) return <span />;
+  const path = album.mbid
+    ? albumPath(album.mbid)
+    : resolveAlbumPath({ artistName: album.artist, albumName: album.title });
+  return (
+    <Link className="profile-period__album" to={path ?? searchPath(album.title)}>
+      <FriendArt src={album.artworkUrl} />
+      <span>
+        <strong>{album.title}</strong>
+        <small>{album.artist}</small>
+      </span>
+    </Link>
+  );
+}
+
+function ThroughTheDay({ listening }: { listening: Listening }) {
+  const { periods, analyzedPlays } = listening;
+  const hasTempo = analyzedPlays > 0;
+  const hasAlbums = periods.some((period) => period.album);
+  if (!periods.length || (!hasAlbums && !hasTempo)) return null;
+  return (
+    <section className="profile-chart profile-periods" data-tempo={hasTempo || undefined}>
+      <div className="profile-chart__head">
+        <h3>Through the day</h3>
+        {hasTempo && (
+          <span className="profile-chart__sub">Tempo from {playsLabel(analyzedPlays)}</span>
+        )}
+      </div>
+      <div className="profile-period profile-period--labels">
+        <span>Time of day</span>
+        <span>{hasAlbums && "Most played album"}</span>
+        {hasTempo && (
+          <span>
+            <span className="profile-period__range">Median tempo</span>
+            <span className="profile-period__mobile">Tempo</span>
+          </span>
+        )}
+        <span>Plays</span>
+      </div>
+      {periods.map(({ startHour, plays, album, medianBpm }) => (
+        <div key={startHour} className="profile-period">
+          <span>
+            <strong>{dayParts[startHour]?.[0]}</strong>
+            <small className="profile-period__range">{dayParts[startHour]?.[1]}</small>
+            <small className="profile-period__mobile">{playsLabel(plays)}</small>
+          </span>
+          <PeriodAlbum album={album} />
+          {hasTempo && (
+            <span className="profile-period__tempo">
+              {medianBpm && (
+                <>
+                  <span className="profile-period__rule">
+                    <i style={{ left: `${Math.max(0, Math.min(100, medianBpm - 70))}%` }} />
+                  </span>
+                  <strong>
+                    {medianBpm} <small>BPM</small>
+                  </strong>
+                </>
+              )}
+            </span>
+          )}
+          <span>{plays.toLocaleString()}</span>
+        </div>
+      ))}
+    </section>
+  );
 }
 
 function resolveTelemetryDecades(stats: Stats, pool: PoolStats | null) {
@@ -685,47 +756,86 @@ function resolveTelemetryCharts(stats: Stats, pool: PoolStats | null) {
   return { genres, decades, obscurityChart, heatmap };
 }
 
+function hasDetailedStats(stats: Stats) {
+  return Boolean(stats.genres?.length || stats.decades?.length || stats.obscurity);
+}
+
+function ProfileFacts({ stats, listening }: { stats: Stats; listening?: Listening }) {
+  const peak = stats.decades?.reduce((a, b) => (a.share >= b.share ? a : b));
+  return (
+    <div className="profile-facts">
+      {listening?.medianBpm && (
+        <span className="profile-period__mobile">
+          <strong>{listening.medianBpm} BPM</strong> median
+        </span>
+      )}
+      {stats.albumPlayRate !== undefined && (
+        <span>
+          <strong>{formatPct(stats.albumPlayRate)}</strong> album plays
+        </span>
+      )}
+      {peak && (
+        <span>
+          <strong>{formatPct(peak.share)}</strong> from the {peak.decade}s
+        </span>
+      )}
+      {stats.discoveryRate !== undefined && (
+        <span>
+          <strong>{formatPct(stats.discoveryRate)}</strong> new artists
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function ProfileTelemetry({
   stats,
-  pool,
-  subjectLabel = "You",
+  listening,
+  subjectLabel,
 }: {
   stats: Stats;
-  pool: PoolStats | null;
-  subjectLabel?: string;
+  listening?: Listening;
+  subjectLabel: string;
 }) {
-  const kpis = buildTelemetryKpis(stats, pool);
+  const [more, setMore] = useState(false);
+  const poolStats = usePoolStats(more);
+  const pool = more ? (poolStats.data?.pool ?? null) : null;
   const { genres, decades, obscurityChart, heatmap } = resolveTelemetryCharts(stats, pool);
 
+  const hasMore = hasDetailedStats(stats);
   return (
     <section className="profile-telemetry" aria-label="Listening stats">
       <div className="native-library-section-heading">
         <h2>Listening stats</h2>
-      </div>
-      <div className="profile-kpis">
-        {kpis.map((item) => (
-          <div key={item.label} className="profile-kpi">
-            <strong>{item.value}</strong>
-            <span>{item.label}</span>
-          </div>
-        ))}
+        {hasMore && (
+          <button
+            type="button"
+            className="section-show-all"
+            aria-expanded={more}
+            onClick={() => setMore(!more)}
+          >
+            {more ? "Show less" : "More stats"}
+          </button>
+        )}
       </div>
       <div className="profile-charts">
-        {genres ? <GenreOverIndex genres={genres} pool={pool} subjectLabel={subjectLabel} /> : null}
-        {decades ? <EraDrift decades={decades} pool={pool} subjectLabel={subjectLabel} /> : null}
-        {obscurityChart ? (
-          <ObscurityCurve
-            obscurity={obscurityChart.obscurity}
-            pool={obscurityChart.pool}
-            subjectLabel={subjectLabel}
-          />
-        ) : null}
         {heatmap ? (
           <RhythmHeatmap heatmap={heatmap} streakDays={stats.streakDays} />
         ) : (
           <HourlyFallback hours={stats.hours} />
         )}
+        {genres && <GenreOverIndex genres={genres} pool={pool} subjectLabel={subjectLabel} />}
+        {more && decades && <EraDrift decades={decades} pool={pool} subjectLabel={subjectLabel} />}
+        {obscurityChart && (
+          <ObscurityCurve
+            obscurity={obscurityChart.obscurity}
+            pool={obscurityChart.pool}
+            subjectLabel={subjectLabel}
+          />
+        )}
       </div>
+      {listening && <ThroughTheDay listening={listening} />}
+      <ProfileFacts stats={stats} listening={listening} />
     </section>
   );
 }

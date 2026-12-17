@@ -45,6 +45,7 @@ const RESET_TABLES = [
   "artist_overrides",
   "library_file_operation_items",
   "library_file_operations",
+  "sound_groups",
   "library_media_files",
   "library_album_tracks",
   "library_tracks",
@@ -114,6 +115,7 @@ export function resetDatabase(db: Database.Database) {
   for (const table of RESET_TABLES) {
     db.prepare(`DELETE FROM ${table}`).run();
   }
+  db.prepare("UPDATE sound_index SET changes=0,indexed=0").run();
   db.prepare("INSERT INTO settings (key, value) VALUES ('schemaVersion', ?)").run(
     String(SCHEMA_VERSION),
   );

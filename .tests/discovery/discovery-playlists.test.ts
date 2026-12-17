@@ -2,6 +2,7 @@ import "../helpers/unpacedMetadata.ts";
 import assert from "node:assert/strict";
 import { beforeEach, test, vi } from "vite-plus/test";
 import { resetDatabase, setupIsolatedBackend } from "../helpers/backendTestHarness.ts";
+import { testUser } from "../helpers/userFixtures.ts";
 
 const ARTISTS = [
   { name: "Mogwai", mbid: "11111111-1111-4111-8111-111111111111" },
@@ -24,15 +25,25 @@ vi.mock("../../backend/services/discovery/freshReleases.ts", () => ({
     })),
 }));
 
-const [, { db }, store, { buildDiscoveryPlaylists, getDiscoveryPlaylist }, metadata, { http }] =
-  await setupIsolatedBackend(
-    "discovery-playlists",
-    () => import("../../backend/config/db-sqlite.ts"),
-    () => import("../../backend/services/libraryMediaStore.ts"),
-    () => import("../../backend/services/discovery/discoveryPlaylists.ts"),
-    () => import("../../backend/services/providers/metadataProvider.ts"),
-    () => import("../../lib/http.ts"),
-  );
+const [
+  ,
+  { db },
+  store,
+  { buildDiscoveryPlaylists, getDiscoveryPlaylist },
+  { hasStaleDiscoveryPlaylists },
+  metadata,
+  { http },
+  browse,
+] = await setupIsolatedBackend(
+  "discovery-playlists",
+  () => import("../../backend/config/db-sqlite.ts"),
+  () => import("../../backend/services/libraryMediaStore.ts"),
+  () => import("../../backend/services/discovery/discoveryPlaylists.ts"),
+  () => import("../../backend/services/discovery/userRefreshRequests.ts"),
+  () => import("../../backend/services/providers/metadataProvider.ts"),
+  () => import("../../lib/http.ts"),
+  () => import("../../backend/services/discovery/browsePlaylists.ts"),
+);
 
 const NOW = Date.UTC(2026, 10, 5, 12);
 
@@ -58,6 +69,16 @@ function stubMetadata(hosts: string[] = []) {
           id: mbid,
           name: "Artist " + mbid,
           topTracks: [{ recordingId: mbid, title: "Song " + mbid }],
+        });
+      }
+      if (mbid.startsWith("bbbb0000")) {
+        return ok({
+          id: mbid,
+          name: "Artist " + mbid,
+          topTracks: Array.from({ length: 5 }, (_, index) => ({
+            recordingId: `${mbid}-${index}`,
+            title: `Song ${mbid.slice(-3)} #${index}`,
+          })),
         });
       }
       if (artist) {
@@ -218,5 +239,54 @@ test("a rebuild that can't reach metadata keeps last week's playlist", async () 
   assert.deepEqual(
     ["deep-cuts", "new-releases"].map((id) => getDiscoveryPlaylist(userId, id)),
     before,
+  );
+});
+
+test("New to You rotates artists and tracks across weekly rebuilds instead of locking to the top 30", async () => {
+  const { dbOps } = await import("../../backend/db/helpers/index.ts");
+  stubMetadata();
+  const poolMbid = (index: number) => `bbbb0000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+  const recommendations = Array.from({ length: 90 }, (_, index) => ({
+    name: "Artist " + poolMbid(index),
+    mbid: poolMbid(index),
+    sourceTypes: ["local"],
+  }));
+  dbOps.updateDiscoveryCache(
+    { basedOn: [{ name: "Seed", source: "local" }], recommendations },
+    "user:" + userId,
+  );
+
+  await buildDiscoveryPlaylists(userId, NOW);
+  const weekOne = getDiscoveryPlaylist(userId, "new-to-you");
+  assert.equal(weekOne?.tracks.length, 30);
+  assert.equal(hasStaleDiscoveryPlaylists(userId, NOW + 6 * 24 * 60 * 60 * 1000), false);
+  assert.equal(hasStaleDiscoveryPlaylists(userId, NOW + 7 * 24 * 60 * 60 * 1000), true);
+
+  const browsed = await browse.getBrowsePlaylist(testUser(userId), "discovery", "new-to-you");
+  assert.equal(browsed.updatedAt, new Date(NOW).toISOString());
+  assert.equal(browsed.updateCadence, "weekly");
+
+  await buildDiscoveryPlaylists(userId, NOW + 7 * 24 * 60 * 60 * 1000);
+  const weekTwo = getDiscoveryPlaylist(userId, "new-to-you");
+  assert.equal(weekTwo?.tracks.length, 30);
+
+  const weekOneArtists = new Set(weekOne.tracks.map((track) => track.artistMbid));
+  const weekTwoArtists = new Set(weekTwo.tracks.map((track) => track.artistMbid));
+  const sharedArtists = [...weekTwoArtists].filter((mbid) => weekOneArtists.has(mbid));
+  assert.ok(
+    sharedArtists.length <= 15,
+    `expected New to You to rotate artists week to week, got ${sharedArtists.length}/30 repeated`,
+  );
+
+  const weekOneSongs = new Set(
+    weekOne.tracks.map((track) => `${track.artistMbid}:${track.trackMbid}`),
+  );
+  const sharedSongs = weekTwo.tracks.filter((track) =>
+    weekOneSongs.has(`${track.artistMbid}:${track.trackMbid}`),
+  );
+  assert.equal(
+    sharedSongs.length,
+    0,
+    `expected repeated artists to pick a fresh track, got ${sharedSongs.length} identical songs`,
   );
 });

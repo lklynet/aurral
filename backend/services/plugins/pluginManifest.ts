@@ -28,14 +28,23 @@ const unique = <Item>(field: keyof Item & string) =>
     `each ${field} must be unique`,
   );
 
-const settingSchema = v.object({
-  key,
-  label: text(60),
-  type: v.picklist(["text", "password", "number", "boolean"]),
-  required: v.optional(v.boolean(), false),
-  help: v.optional(text(300)),
-  placeholder: v.optional(text(60)),
-});
+const tagSuggestion = v.pipe(text(60), v.excludes(",", "tag suggestions cannot contain commas"));
+
+const settingSchema = v.pipe(
+  v.object({
+    key,
+    label: text(60),
+    type: v.picklist(["text", "password", "number", "boolean", "tags"]),
+    required: v.optional(v.boolean(), false),
+    help: v.optional(text(300)),
+    placeholder: v.optional(text(60)),
+    suggestions: v.optional(v.pipe(v.array(tagSuggestion), v.maxLength(200))),
+  }),
+  v.check(
+    (setting) => !setting.suggestions || setting.type === "tags",
+    "suggestions needs type tags",
+  ),
+);
 
 const inputFields = { label: text(40), placeholder: v.optional(text(60)) };
 

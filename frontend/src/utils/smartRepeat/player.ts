@@ -1,7 +1,14 @@
 import { playJukebox } from "./playback.ts";
 import { prepareRepeat } from "./prepare.ts";
 
-type Prepared = NonNullable<Awaited<ReturnType<typeof prepareRepeat>>>;
+type Prepared = NonNullable<Awaited<ReturnType<typeof prepareRepeat>>> & { view: SmartRepeatView };
+
+export type SmartRepeatView = {
+  output: GainNode;
+  duration: number;
+  beats: readonly { start: number; neighbors: readonly { start: number }[] }[];
+  getJumps: ReturnType<typeof playJukebox>["getJumps"];
+};
 
 export function createSmartRepeat(
   node: HTMLAudioElement,
@@ -14,17 +21,20 @@ export function createSmartRepeat(
   let source: { src: string; canTranscode: boolean } | null = null;
   let controller: AbortController | undefined;
   let prepared: Prepared | null | undefined;
+  let count = 0;
   let playback: ReturnType<typeof playJukebox> | undefined;
   let volume = 1;
 
   function setVolume(level: number) {
     volume = level;
     node.volume = level;
-    if (playback) playback.gain.value = node.muted ? 0 : level;
+    if (prepared) prepared.view.output.gain.value = node.muted ? 0 : level;
   }
 
   function stop() {
-    playback?.stop();
+    if (!playback) return;
+    count = playback.getJumps().count;
+    playback.stop();
     playback = undefined;
   }
 
@@ -33,6 +43,7 @@ export function createSmartRepeat(
     controller?.abort();
     controller = undefined;
     prepared = undefined;
+    count = 0;
   }
 
   function restore(resume: boolean) {
@@ -45,10 +56,18 @@ export function createSmartRepeat(
 
   function start(track: Prepared, position: number) {
     stop();
-    playback = playJukebox(track.context, track.buffer, track.graph, position, onTime, () => {
-      stop();
-      onEnd();
-    });
+    playback = playJukebox(
+      track.view.output,
+      track.buffer,
+      track.graph,
+      position,
+      onTime,
+      () => {
+        stop();
+        onEnd();
+      },
+      count,
+    );
     setVolume(volume);
     node.pause();
   }
@@ -58,11 +77,22 @@ export function createSmartRepeat(
     controller = task;
     const result = await prepareRepeat(src, task.signal, canTranscode);
     if (task.signal.aborted) return;
-    prepared = result;
     if (!result) {
+      prepared = null;
       task.abort();
       return;
     }
+    const output = result.context.createGain();
+    output.connect(result.context.destination);
+    prepared = {
+      ...result,
+      view: {
+        output,
+        duration: result.buffer.duration,
+        beats: result.graph.beats,
+        getJumps: () => playback?.getJumps() ?? { count, last: undefined, next: undefined },
+      },
+    };
     result.context.onstatechange = () => {
       if (task.signal.aborted || result.context.state === "running") return;
       restore(true);
@@ -80,8 +110,8 @@ export function createSmartRepeat(
   }
 
   return {
-    get ready() {
-      return Boolean(prepared);
+    get view() {
+      return prepared?.view ?? null;
     },
     get active() {
       return Boolean(playback);

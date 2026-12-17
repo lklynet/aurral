@@ -50,12 +50,15 @@ export async function subsonic(
     ...params,
   ]);
   const response = await fetch(`http://127.0.0.1:${ports.aurralApi}/rest/${method}`, {
+    signal: AbortSignal.timeout(60_000),
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: query,
   });
   if (!response.ok) throw new Error(`Subsonic ${method} answered ${response.status}`);
   const body: unknown = await response.json();
+  if (!v.is(v.object({ "subsonic-response": v.object({ status: v.literal("ok") }) }), body))
+    throw new Error(`Subsonic ${method} failed: ${JSON.stringify(body)}`);
   return body;
 }
 
@@ -138,11 +141,12 @@ export async function seedAurral(api: AurralApi, ports: Ports) {
   });
   await api.login(LOGIN);
   await api.post("/users", { ...LISTENER, role: "user" });
-  await linkAccounts(ports);
   await waitForScan(api);
   const plays =
     (await seedHistory(ports, LOGIN, { seed: 1, sittings: 400 })) +
     (await seedHistory(ports, LISTENER, { seed: 2, sittings: 120 }));
-  await api.post("/discover/refresh");
+  await linkAccounts(ports);
+  await api.post("/settings", { integrations: { ytdlp: { enabled: true } } });
+  await api.request("POST", "/discover/refresh", {}, 409);
   return { plays };
 }

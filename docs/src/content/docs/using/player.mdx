@@ -10,8 +10,11 @@ Aurral plays your Library right in the browser or desktop app. On desktop, use t
 Use the right panel icon next to your profile to show or hide **Now**, **Queue**, **Lyrics**, and **Friends**. The panel remembers the last tab you used.
 
 - **Queue** lets you drag tracks to reorder them, remove individual tracks, or select **Save as playlist** to keep what's playing and up next. **Play next** and **Add to queue** skip previews when you select a mix of full songs and clips.
-- **Preview** a song without losing your place. Choose **Resume** or let the clip finish to return to your music. If it was paused, it stays paused.
-- **Play when ready** appears after you add a single song to your Library. Choose it to start the full song from the beginning and keep the rest of your queue. **Save only**, pausing, switching songs or returning from a preview cancels automatic playback. The download continues.
+- **Preview** a song without losing your place. Choose **Resume** or let the preview finish to return to your music. If it was paused, it stays paused.
+- **Preview** can last the entire song. Aurral checks the Library first, then tries [yt-dlp](/integrations/ytdlp/) when enabled. If it can't start the full song, it tries a short Deezer clip. Full plays count toward listening history and recommendations when history is enabled. Clips never count.
+- When you choose **Add to Library** while music is playing, select **Queue when ready** to put the download first in **Up next** once it finishes. If another song has started by then, it keeps playing.
+- If the player is idle or you’re previewing that song, **Play when ready** starts the full song from the beginning and keeps the rest of your queue. Changing playback cancels the automatic start. Choose **Save only** to cancel either action and keep the download.
+- If a download finishes while you're still previewing the song, choose **Play full song** in the player to switch immediately. The download prompt disappears when the full song starts.
 - **Lyrics:** Press **L** (or tap the cover art on mobile) to follow along. Aurral checks for a `.lrc` file beside the track first, then embedded tags, then [LRCLIB](https://lrclib.net). Click any synced line to jump straight to that spot. When LRCLIB has lyrics for a new download, Aurral saves an `.lrc` file beside it so other players get them too.
 
 ## Select several tracks
@@ -20,7 +23,7 @@ On desktop, click a track in any track list to select it. Double-click it or pre
 
 ## Full screen
 
-Press **F** (or click the full-screen button in the player) for a room-readable Now Playing view that keeps your screen awake while music plays. Use its settings button to switch layouts (just the current lyric, lyrics/queue tabs, or side by side) and pick a visualizer (**Chill** drifts slowly; **Beat** reacts to the bass). With **Immersive mode** on in **Settings > Appearance**, colors adapt to the album cover. Press **Esc** to exit.
+Press **F** (or click the full-screen button in the player) for a room-readable Now Playing view that keeps your screen awake while music plays. Use its settings button to switch layouts (just the current lyric, lyrics/queue tabs, or side by side) and pick a visualizer. **Chill** drifts slowly, **Beat** reacts to the bass, and **MilkDrop** fills the screen with patterns that respond to the music. Use the arrows at the top to change presets. MilkDrop and Halo share your last pick on this device. With **Immersive mode** on in **Settings > Appearance**, colors adapt to the album cover. Press **Esc** to exit.
 
 ## Keyboard shortcuts
 
@@ -33,16 +36,30 @@ Press **F** (or click the full-screen button in the player) for a room-readable 
 | `L`                   | Open lyrics           |
 | `F`                   | Full-screen player    |
 
+## Smart Repeat
+
+To stay **inside one song**, play a Library track and cycle the repeat button past **Repeat one track** to **Smart repeat** (the infinity icon). The player jumps between similar beats in the song. If it can't find a match, the song repeats normally. Press repeat again to turn it off.
+
+Use local playback at normal speed with the default audio output for beat matching. Smart Repeat tries the original audio first. If a large lossless file loads too slowly or the browser can't decode it, Aurral can stream a 192 kbps MP3 instead. Your Library file stays unchanged.
+
+In full screen, **Halo** shows the jumps on a circular map with a ring that reacts to the music. For just the map, choose **Orbit** in the player settings.
+
 ## Radio and autoplay
 
 - **Start radio** (in any track, album, or artist menu, or the radio button in the player) builds an endless station from your Library using similar artists, favoring your favorites and holding back recently played tracks and blocked artists.
 - **Autoplay** keeps music going when your queue ends. You can see upcoming autoplay tracks in **Queue** and toggle Autoplay off there.
 
+When [audio analysis](/using/activity/#audio-analysis) is available, song radio favors tracks that sound like the song you started from. That can bring in artists outside your usual circle and songs you used to play often but haven’t heard in a month. Autoplay follows your last few songs. Both use tempo and sound to order the queue and play each song in full. Tracks that haven't been analyzed can still play.
+
 Subsonic clients get the same stations through their instant mix or similar songs feature.
 
 ## Pick up on another device
 
-Aurral saves your queue and position on the server. Pause on one device and open Aurral on another to pick up right where you left off — a device that's actively playing is never interrupted, and a devices button appears when another device has a newer queue you can pull over. Subsonic clients like Feishin and Symfonium share the same queue.
+When you reopen Aurral, your queue returns paused with your position, shuffle and repeat settings. If a file moved, Aurral looks for the track in your current Library. A single notice tells you how many unavailable tracks were removed. Starting something else takes priority over restoring the queue.
+
+Open **Devices** in the player to move playback to another signed-in device. If that device already has a queue, choosing its name lets you control it. Choose **Move playback to** followed by its name to replace its queue with yours.
+
+If another device saved a newer queue, choose **Pick up from** in the player. Subsonic clients such as Feishin and Symfonium can share the server queue too.
 
 ## Volume leveling
 

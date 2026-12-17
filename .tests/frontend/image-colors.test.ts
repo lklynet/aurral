@@ -29,6 +29,7 @@ async function loadImageColors(
   else process.env.VITE_API_URL = apiBase;
   vi.resetModules();
   const cacheRequests: string[] = [];
+  const sources: string[] = [];
   let loadedImage: FakeImage;
 
   vi.stubGlobal("window", { location: { href: `${APP_ORIGIN}/library`, origin: APP_ORIGIN } });
@@ -56,6 +57,7 @@ async function loadImageColors(
     onload: (() => void) | null = null;
     onerror: ((error: Error) => void) | null = null;
     set src(value: string) {
+      sources.push(value);
       this.currentSrc = value;
       loadedImage = this;
       queueMicrotask(() =>
@@ -86,8 +88,18 @@ async function loadImageColors(
   });
 
   const module = await import("../../frontend/src/utils/imageColors.ts");
-  return { ...module, cacheRequests, loadedImage: () => loadedImage };
+  return { ...module, sources, cacheRequests, loadedImage: () => loadedImage };
 }
+
+test("reading Deezer artwork never sends the browser origin, even if caching fails", async (t) => {
+  const colors = await loadImageColors(t, {
+    cacheImage: async () => ({ status: 502, body: {} }),
+  });
+  const cover = "https://cdn-images.dzcdn.net/images/cover/abc/250x250.jpg";
+  assert.equal(await colors.extractArtworkAccent(cover), null);
+  assert.deepEqual(colors.cacheRequests, [cover]);
+  assert.deepEqual(colors.sources, []);
+});
 
 test("covers from hosts without CORS are read through Aurral's same-origin copy", async (t) => {
   const source = "https://images.example/release/image.jpg";

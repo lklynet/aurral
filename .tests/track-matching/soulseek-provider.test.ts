@@ -1053,3 +1053,119 @@ test("a single's own track number does not reject it for an album track request"
   );
   assert.deepEqual(usableFileNames(misplaced), []);
 });
+
+test("a punctuation-only artist still rules out a different filename artist", async () => {
+  const evaluation = await evaluate(
+    ["!!!", "Other Artist"].map((artist) =>
+      result({ user: "peer", file: `Music/Album/01 - ${artist} - First.flac`, length: 180 }),
+    ),
+    { artistName: "!!!", trackName: "First", albumName: "Album", durationMs: 180000 },
+  );
+  assert.deepEqual(usableFileNames(evaluation), ["Music/Album/01 - !!! - First.flac"]);
+});
+
+test("upgrades need artist or release evidence but a first copy can still rely on tags", async () => {
+  const request = {
+    artistName: "The Waves",
+    trackName: "Another Night at Sea",
+    albumName: "A Different Album",
+  };
+  const other = result({
+    user: "other",
+    file: "Music/Other Artist/First Album/06 Another Night at Sea.flac",
+  });
+  const album = result({
+    user: "album",
+    file: "Music/A Different Album/06 Another Night at Sea.flac",
+  });
+  const artist = result({
+    user: "artist",
+    file: "Music/The Waves/06 Another Night at Sea.flac",
+  });
+  const results = [other, album, artist];
+  assert.ok(usableFileNames(await evaluate(results, request)).includes(requireFixture(other.file)));
+  assert.deepEqual(
+    usableFileNames(await evaluate(results, request, { upgrade: true })).sort(),
+    [album.file, artist.file].sort(),
+  );
+});
+
+test("a release year beside a single title still identifies its folder during upgrades", async () => {
+  const request = {
+    artistName: "River Run",
+    albumName: "Distant Lights",
+    trackName: "Distant Lights",
+  };
+  const copies = [
+    "Distant Lights (2026)",
+    "[2026] Distant Lights",
+    "Different Artist - 2026 - Distant Lights",
+  ].map((folder, i) => result({ user: String(i), file: `Music/${folder}/01 Distant Lights.flac` }));
+  const evaluation = await evaluate(copies, request, { upgrade: true });
+  assert.deepEqual(
+    usableFileNames(evaluation).sort(),
+    copies
+      .slice(0, 2)
+      .map((copy) => copy.file)
+      .sort(),
+  );
+});
+
+test("a title track in another artist's album folder cannot qualify an upgrade by title alone", async () => {
+  const request = {
+    artistName: "The River Run",
+    albumName: "Distant Lights",
+    trackName: "Distant Lights",
+    durationMs: 496000,
+    trackNumber: 1,
+    albumTrackCount: 1,
+    albumTrackTitles: ["Distant Lights"],
+  };
+  const copies = [
+    "Music/Other Band/Distant Lights/01 Distant Lights.flac",
+    "Music/Other Band/Albums/[2023] Distant Lights/11 Distant Lights.flac",
+    "@@virtual/Music/Distant Lights (2026)/01 Distant Lights.flac",
+    "Music/The River Run/Distant Lights (2026)/01 Distant Lights.flac",
+    "Collection/River Run, The/Distant Lights (2026)/01 Distant Lights.flac",
+    "Music/Shared Singles/Distant Lights/01 - The River Run - Distant Lights.flac",
+  ].map((file, i) => result({ user: String(i), file, length: 500 }));
+  const evaluation = await evaluate(copies, request, { upgrade: true });
+  assert.deepEqual(
+    usableFileNames(evaluation).sort(),
+    copies
+      .slice(2)
+      .map((copy) => copy.file)
+      .sort(),
+  );
+});
+
+test("a sorted artist folder alone cannot vouch for a different release during upgrades", async () => {
+  const copy = result({
+    user: "peer",
+    file: "Music/River Run, The/Studio Album/05 Distant Lights.flac",
+  });
+  const request = {
+    artistName: "The River Run",
+    albumName: "Live Sessions",
+    trackName: "Distant Lights",
+  };
+  assert.deepEqual(usableFileNames(await evaluate([copy], request, { upgrade: true })), []);
+});
+
+test("a romanized artist with a native alias can appear in either name order on a listing", async () => {
+  const copy = result({
+    user: "peer",
+    file: "Music/Yui Minato/Harbor/02 - Yui Minato - Lantern.flac",
+    length: 284,
+  });
+  const request = {
+    artistName: "Minato Yui",
+    artistAliases: ["湊結衣"],
+    albumName: "Harbor",
+    trackName: "Lantern",
+    durationMs: 284040,
+  };
+  assert.deepEqual(usableFileNames(await evaluate([copy], request, { upgrade: true })), [
+    copy.file,
+  ]);
+});

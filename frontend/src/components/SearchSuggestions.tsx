@@ -7,7 +7,6 @@ import { useArtistTasteFeedback } from "../hooks/useArtistTasteFeedback";
 import { type SearchItem } from "../utils/searchNavigation";
 import { SearchAlbumCard, isSearchAlbum } from "./SearchAlbumResults";
 import { SearchArtistCard } from "./SearchArtistResults";
-import SearchLabelResults from "./SearchLabelResults";
 import { useSearchSongRow } from "./SearchSongList";
 import { TrackCard } from "./TrackCard";
 import { PreviewChip } from "./TrackList";
@@ -79,7 +78,6 @@ export default function SearchSuggestions({
           <PlaylistCards row playlists={[item]} />
         </Suspense>
       );
-    if (item.type === "label") return <SearchLabelResults labels={[item]} />;
     const track = tracks[index];
     return (
       track && (

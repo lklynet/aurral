@@ -4,7 +4,7 @@ import type { LibraryMenuItem } from "../components/LibraryItemMenu";
 import { useAudioQueue } from "../contexts/audioQueueContext";
 import { useLounge } from "../contexts/LoungeContext";
 import { useToast } from "../contexts/ToastContext";
-import { findPlaybackTrack, type QueueTrackInput } from "../utils/audioQueue.ts";
+import { findPlaybackTrack, type QueueTrack } from "../utils/audioQueue.ts";
 
 export interface PlaybackSource {
   type: string;
@@ -16,7 +16,7 @@ export function useAlbumTrackListToolbar({
   getQueueTracks,
   playbackSource,
 }: {
-  getQueueTracks: () => QueueTrackInput[];
+  getQueueTracks: () => QueueTrack[];
   playbackSource: PlaybackSource | null;
 }) {
   const {
@@ -112,6 +112,7 @@ export function useAlbumTrackListToolbar({
   return {
     disabled,
     isListPlaying,
+    firstTrack: isCurrentListTrack ? undefined : queueTracks.find((track) => track.src),
     isShuffleEnabled,
     handlePlayAll,
     handleShufflePlay,

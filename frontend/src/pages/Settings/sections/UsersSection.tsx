@@ -21,7 +21,7 @@ import {
   SettingsServiceRow,
   useSettingsItem,
 } from "../SettingsLayout";
-import { GRANULAR_PERMISSIONS } from "../constants";
+import { permissionEditor } from "../constants";
 import { EditUserPage, NewUserPage, PermissionsGroup, describeUser } from "./users/UserPages";
 import { serverUrl } from "../../../utils/server.ts";
 
@@ -165,16 +165,19 @@ function GooglePage() {
 }
 
 function DefaultPermissionsPage() {
+  const { hasFeature } = useAuth();
+  const editor = permissionEditor(hasFeature("userPermissions"));
   const { settings } = useServerSettings();
   const saveSecurity = useSaveSecurity();
 
   return (
     <SettingsPage title="Default permissions" back="Users">
       <PermissionsGroup
-        title="New users"
-        note="New accounts start with these, including SSO and proxy sign-ins. Existing users keep theirs."
-        permissions={{ ...GRANULAR_PERMISSIONS, ...settings.security.defaultPermissions }}
-        onChange={(defaultPermissions) => void saveSecurity({ defaultPermissions })}
+        note="Applies to new accounts, including SSO and proxy sign-ins. Existing users keep their permissions."
+        permissions={{ ...editor.defaults, ...settings.security.defaultPermissions }}
+        onChange={(defaultPermissions) =>
+          void saveSecurity({ defaultPermissions: editor.payload(defaultPermissions) })
+        }
       />
     </SettingsPage>
   );
@@ -310,6 +313,7 @@ function SignInAndAccessGroup({ users }: { users: ReturnType<typeof useSettingsU
     if (!saved) return;
     setConfirmOff(false);
     void queryClient.invalidateQueries({ queryKey: queryKeys.connectStatus });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.friends(user?.id) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.mySessions(user?.id) });
   };
 

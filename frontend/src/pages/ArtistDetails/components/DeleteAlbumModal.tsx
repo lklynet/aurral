@@ -46,8 +46,8 @@ export function DeleteAlbumModal({
           Delete album
         </h3>
         <p className="artist-modal__copy">
-          Delete <strong>{title}</strong> from your library? Artist monitoring skips it until you
-          request it again.
+          Delete <strong>{title}</strong> from your library? Aurral skips it until you request it
+          again.
         </p>
 
         <div>

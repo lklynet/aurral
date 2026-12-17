@@ -1,5 +1,4 @@
 import { playlistHighlights } from "../../../lib/browsePlaylists";
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { useAuth } from "../contexts/AuthContext";
@@ -10,7 +9,10 @@ import { ChartAlbumsRail } from "./ChartCards";
 import { useArtistLibraryLookup } from "../hooks/useArtistLibraryLookup";
 import { useArtistTasteFeedback } from "../hooks/useArtistTasteFeedback";
 import { ArtistCard } from "../components/ArtistCard";
-import { ArrowLeft, ChevronRight } from "../components/icons";
+import { ArrowLeft, Play } from "../components/icons";
+import { useLounge } from "../contexts/LoungeContext";
+import { useStartRadio } from "../hooks/useQueueTrackActions";
+import { normalizeStreamQueueTrack, radioSeedFor } from "../utils/audioQueue";
 import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
 import { exploreQueryOptions } from "../queryOptions";
 import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core";
@@ -116,6 +118,33 @@ function Shortcut({ name, to, images }: { name: string; to: string; images: (str
 }
 
 export function ExploreShortcuts({ data }: { data?: ExploreData | null }) {
+  if (data?.hasEditorialCatalog) {
+    return (
+      <nav aria-label="Browse music" className="explore-shortcuts explore-shortcuts--rich">
+        <Shortcut name="Moods" to={explorePath("moods")} images={data.moods.map((m) => m.image)} />
+        <Shortcut
+          name="Genres"
+          to={explorePath("genres")}
+          images={data.genres.map((g) => g.image)}
+        />
+        <Shortcut
+          name="Scenes"
+          to={explorePath("scenes")}
+          images={data.scenes.map((s) => s.image)}
+        />
+        <Shortcut
+          name="Labels"
+          to={explorePath("labels")}
+          images={data.labels.map((l) => l.image)}
+        />
+        <Shortcut
+          name="Decades"
+          to={explorePath("decades")}
+          images={data.decades.map((d) => d.image)}
+        />
+      </nav>
+    );
+  }
   return (
     <nav aria-label="Browse music" className="explore-shortcuts">
       <Shortcut
@@ -206,70 +235,42 @@ export function ChannelArtists({ data }: { data: ExploreData }) {
   );
 }
 
-function InspiredPlaylists({ song }: { song: ExploreData["songs"][number] }) {
-  const { user } = useAuth();
-  const { data, isError, isPending, refetch } = useQuery(
-    exploreQueryOptions(user?.id, song.topic.id),
-  );
-  if (isPending) return <p role="status">Finding playlists…</p>;
-  if (isError)
-    return (
-      <button className="section-show-all" onClick={() => refetch()}>
-        Try again
-      </button>
-    );
-  if (!data) return null;
-  const picks = data.sections.filter((row) => row.id !== "years").flatMap((row) => row.playlists);
-  const match = picks.findIndex((p) => p.id === song.editionId);
-  if (match > 0) picks.unshift(...picks.splice(match, 1));
-  return (
-    <>
-      <DiscoverPlaylistSection
-        title={`Inspired by ${song.title}`}
-        playlists={picks.slice(0, 12)}
-        viewAllTo={explorePath(song.topic.id)}
-      />
-      <Topics title="Explore a related sound" topics={[song.topic, ...data.genres]} />
-      <ChannelArtists data={data} />
-    </>
-  );
-}
-
 export function SongPicks({ data }: { data: ExploreData }) {
-  const [key, select] = useState<string>();
-  if (!data.songs.length) return null;
-  const active = data.songs.find((song) => song.topic.id === key);
+  const { hasFeature } = useAuth();
+  const { role } = useLounge();
+  const startRadio = useStartRadio();
+  if (!hasFeature("discoverSongRadio") || role === "listener" || !data.songs.length) return null;
   return (
-    <>
-      <section>
-        <h2 className="artist-section-title--discover">Start with a song</h2>
-        <div className="explore-songs">
-          {data.songs.map((song) => (
-            <button
-              className="btn btn-secondary"
-              key={song.topic.id}
-              type="button"
-              aria-pressed={active === song}
-              onClick={() => select(active === song ? undefined : song.topic.id)}
-            >
-              <ReleaseCoverImage
-                placeholder={null}
-                src={resolveAuthenticatedApiAssetUrl(song.image)}
-                alt=""
-                thumbnail
-                sizes="48px"
-              />
-              <span>
-                <strong>{song.title}</strong>
-                <small>{song.artist}</small>
-              </span>
-              <ChevronRight aria-hidden="true" />
-            </button>
-          ))}
-        </div>
-      </section>
-      {active && <InspiredPlaylists song={active} />}
-    </>
+    <section>
+      <h2 className="artist-section-title--discover">Start with a song</h2>
+      <div className="explore-songs">
+        {data.songs.map(({ track, image }) => (
+          <button
+            className="btn btn-secondary"
+            key={track.libraryTrackId}
+            type="button"
+            aria-label={`Start radio with ${track.title} by ${track.artist}`}
+            onClick={() => {
+              const first = normalizeStreamQueueTrack(track);
+              void startRadio(radioSeedFor([first]), { label: track.title, first });
+            }}
+          >
+            <ReleaseCoverImage
+              placeholder={null}
+              src={resolveAuthenticatedApiAssetUrl(image)}
+              alt=""
+              thumbnail
+              sizes="48px"
+            />
+            <span>
+              <strong>{track.title}</strong>
+              <small>{track.artist}</small>
+            </span>
+            <Play aria-hidden="true" />
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
 

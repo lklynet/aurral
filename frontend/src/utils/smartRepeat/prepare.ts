@@ -1,7 +1,15 @@
 import { parseSmartRepeat } from "../../../../lib/smartRepeat.ts";
 import { InfiniteBeats } from "./plan.ts";
 
+declare const navigator: Navigator & { audioSession?: { type: string } };
+
 const trackStream = /\/(?:library\/(?:file-)?stream|playlists\/stream)\//;
+
+function createPlaybackContext() {
+  const session = navigator.audioSession;
+  if (session?.type === "auto") session.type = "playback";
+  return new AudioContext();
+}
 
 async function loadGraph(src: URL, signal: AbortSignal) {
   src.searchParams.set("smartRepeat", "1");
@@ -18,7 +26,7 @@ export async function prepareRepeat(src: string, signal: AbortSignal, canTransco
   const url = new URL(src, window.location.href);
   if (!trackStream.test(url.pathname)) return null;
   try {
-    const context = new AudioContext();
+    const context = createPlaybackContext();
     const close = () => {
       void context.close().catch(() => {});
     };

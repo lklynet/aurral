@@ -326,6 +326,7 @@ function buildLibraryAlbumRow(params: {
 
   return {
     ...row,
+    ...(hasFile && params.preview.hasPreviews && params.preview.libraryPlayback(track)),
     ...(overrideTitle && { title: overrideTitle }),
     section: params.section,
     popular: params.popular,
@@ -718,6 +719,15 @@ function buildAlbumPlayButtonProps(params: {
   preview: ReleasePreviewQueue;
 }) {
   if (params.albumPlayable) {
+    if (params.preview.hasPreviews)
+      return {
+        label: params.title || "album",
+        isPlaying: params.preview.isListPlaying,
+        isShuffleEnabled: params.preview.isShuffleEnabled,
+        firstTrack: params.preview.firstTrack,
+        onPlay: params.preview.handlePlayAll,
+        onShuffle: params.preview.handleShufflePlay,
+      };
     return {
       label: params.title || "album",
       isPlaying: params.albumIsCurrent && params.actions.isRunning,
@@ -734,6 +744,7 @@ function buildAlbumPlayButtonProps(params: {
     previewOnly: !params.libraryResolving,
     disabled: params.libraryResolving || params.preview.disabled,
     isPlaying: params.preview.isListPlaying,
+    firstTrack: params.preview.firstTrack,
     onPlay: params.preview.handlePlayAll,
   };
 }
@@ -1310,12 +1321,12 @@ function collectOwnedTrackMbids(
 
 function AlbumUnmonitoredIcon() {
   return (
-    <Tooltip content="Not monitored">
+    <Tooltip content="Not watching">
       <span
         className="native-library-detail__manager"
         data-unmonitored
         role="img"
-        aria-label="Not monitored"
+        aria-label="Not watching"
       >
         <EyeOff aria-hidden="true" />
       </span>
@@ -1416,7 +1427,10 @@ function useAlbumPresentation(params: {
     [albumTracks, lib.libraryAlbum?.id, rel.releaseGroupMbid, releaseTracks],
   );
   const splitEditions = rel.editions.visible && releaseTracks.length > 0;
-  const { listed, entries, hasMissingTracks, sections } = splitMergedEntries(merged, splitEditions);
+  const { listed, entries, hasMissingTracks, sections } = useMemo(
+    () => splitMergedEntries(merged, splitEditions),
+    [merged, splitEditions],
+  );
   const albumGroups = useAlbumGroups(lib.libraryAlbum, entries);
 
   const status = resolveAlbumAvailabilityState({
@@ -1466,7 +1480,9 @@ function useAlbumPresentation(params: {
   const preview = useReleasePreviewQueue({
     release: rel.release,
     trackKey: rel.releaseGroupMbid || undefined,
-    tracks: releaseTracks,
+    entries,
+    libraryAlbum: lib.libraryAlbum,
+    libraryArtist: lib.libraryArtist,
     artistName: rel.artistName,
     artistMbid: rel.artistMbid,
     artwork,
@@ -1571,7 +1587,7 @@ function AlbumPage() {
     routeReleaseGroupMbid: lib.routeReleaseGroupMbid,
     locationState,
     afterPaint,
-    canAddAlbum,
+    canAddAlbum: lib.libraryAlbum ? hasPermission("editAlbumMetadata") : canAddAlbum,
     libraryQueryKey: lib.libraryQueryOptions.queryKey,
     reloadLibraryAlbumTracks: lib.albumState.reloadLibraryAlbumTracks,
   });

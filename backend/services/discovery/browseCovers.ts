@@ -1,14 +1,11 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import type { BrowseCover } from "./browseCoverSchema.ts";
 import PQueue from "p-queue";
 import { resolveAurralDataDir } from "../../config/data-dir.ts";
 import { writePlaylistArtworkBuffer } from "../playlistArtwork.ts";
-import {
-  readPlaylistImageBuffer,
-  renderPickedPlaylistCover,
-  type PlaylistArtworkArtist,
-} from "../playlistArtworkGenerator.ts";
+import { readPlaylistImageBuffer, renderPickedPlaylistCover } from "../playlistArtworkGenerator.ts";
 import {
   PLAYLIST_COVER_FONT,
   playlistCoverColorFor,
@@ -16,30 +13,36 @@ import {
   renderPlaylistCover,
   type PlaylistCoverLayout,
 } from "../playlistCoverTemplates.ts";
-import type { PlaylistEdition } from "../providers/metadataMappers.ts";
+import type { EditorialCoverStyle, PlaylistEdition } from "../providers/metadataMappers.ts";
 import type { BrowseProvider } from "../../../lib/browsePlaylists.ts";
 
 const COVER_DIR = path.join(resolveAurralDataDir(), "browse-covers");
 const MAX_COVERS = 500;
 
-export type BrowseCover = {
-  title: string;
-  layout: PlaylistCoverLayout;
-  color: number;
-  artist: PlaylistArtworkArtist | null;
-  image?: string | null;
-};
+export type { BrowseCover } from "./browseCoverSchema.ts";
 
 const renders = new Map<string, Promise<string>>();
 const queue = new PQueue({ concurrency: 2 });
+
+const EDITORIAL_STYLE_LAYOUT: Record<EditorialCoverStyle, PlaylistCoverLayout> = {
+  mood: "duotone",
+  scene: "poster",
+  label: "sleeve",
+  era: "archive",
+  chart: "cover",
+  essentials: "portrait",
+};
 
 export function browseCoverStyle(
   provider: BrowseProvider,
   id: string,
   kind?: PlaylistEdition["kind"],
+  coverStyle?: EditorialCoverStyle,
 ) {
   let layout: PlaylistCoverLayout = "cover";
   if (provider === "mix") layout = playlistLayoutForMixId(id);
+  else if (coverStyle) layout = EDITORIAL_STYLE_LAYOUT[coverStyle];
+  else if (id.startsWith("label-")) layout = "sleeve";
   else if (kind === "decade" || kind === "year" || kind === "blend") layout = "poster";
   else if (
     kind === "essentials" ||

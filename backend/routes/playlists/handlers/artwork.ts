@@ -23,7 +23,7 @@ import {
   canAccessJobThroughPlaylist,
   canManagePlaylistType,
   ownerOnly,
-  requirePlaylistAccess,
+  requireCollectionAccess,
   requirePlaylistAccessIfSignedIn,
 } from "./utils.ts";
 import type { Context } from "hono";
@@ -67,11 +67,11 @@ const canEditArtwork = createMiddleware<AppEnv>(async (c, next) => {
   const user = c.var.user;
   if (
     user?.role !== "admin" &&
-    !hasPermission(user, "addAlbum") &&
+    !hasPermission(user, "editAlbumMetadata") &&
     !hasPermission(user, "changeMonitoring")
   ) {
     return c.json(
-      { error: "Forbidden", message: "Permission required: addAlbum or changeMonitoring" },
+      { error: "Forbidden", message: "Permission required: editAlbumMetadata or changeMonitoring" },
       403,
     );
   }
@@ -137,7 +137,7 @@ export default new Hono<AppEnv>()
       return sent || c.json({ error: "Playlist artwork not found" }, 404);
     },
   )
-  .put("/artwork/:playlistId", requirePlaylistAccess, limitImageUpload, async (c) => {
+  .put("/artwork/:playlistId", requireCollectionAccess, limitImageUpload, async (c) => {
     const playlistId = c.req.param("playlistId");
     if (!canAccessPlaylistType(c.var.user, playlistId)) {
       return c.json({ error: "Playlist not found" }, 404);
@@ -154,7 +154,7 @@ export default new Hono<AppEnv>()
       return badRequest(c, error, "Failed to save artwork");
     }
   })
-  .delete("/artwork/:playlistId", requirePlaylistAccess, async (c) => {
+  .delete("/artwork/:playlistId", requireCollectionAccess, async (c) => {
     const playlistId = c.req.param("playlistId");
     if (!canAccessPlaylistType(c.var.user, playlistId)) {
       return c.json({ error: "Playlist not found" }, 404);
@@ -196,7 +196,7 @@ export default new Hono<AppEnv>()
       }
     },
   )
-  .get("/artwork/:playlistId/pick", requirePlaylistAccess, (c) => {
+  .get("/artwork/:playlistId/pick", requireCollectionAccess, (c) => {
     const playlistId = c.req.param("playlistId");
     if (!canAccessPlaylistType(c.var.user, playlistId)) {
       return c.json({ error: "Playlist not found" }, 404);
@@ -205,7 +205,7 @@ export default new Hono<AppEnv>()
   })
   .post(
     "/artwork/:playlistId/shuffle",
-    requirePlaylistAccess,
+    requireCollectionAccess,
     validate("json", v.object({ style: coverStyle, previous: v.nullish(v.object(coverPick)) })),
     async (c) => {
       const playlistId = c.req.param("playlistId");
@@ -221,7 +221,7 @@ export default new Hono<AppEnv>()
       }
     },
   )
-  .post("/artwork/:playlistId/restore", requirePlaylistAccess, async (c) => {
+  .post("/artwork/:playlistId/restore", requireCollectionAccess, async (c) => {
     const playlistId = c.req.param("playlistId");
     if (!canAccessPlaylistType(c.var.user, playlistId)) {
       return c.json({ error: "Playlist not found" }, 404);
@@ -236,7 +236,7 @@ export default new Hono<AppEnv>()
   })
   .post(
     "/artwork/:playlistId/generate",
-    requirePlaylistAccess,
+    requireCollectionAccess,
     validate(
       "json",
       v.object({ style: v.optional(coverStyle, "artist"), pick: v.nullish(v.object(coverPick)) }),
@@ -250,10 +250,8 @@ export default new Hono<AppEnv>()
       const { style, pick } = c.req.valid("json");
       try {
         await playlistManager.generateArtwork(playlistId, style, pick ?? null);
-        return c.json(
-          { ok: true, fallback: getPlaylistArtworkState(playlistId)?.fallbackSignature != null },
-          200,
-        );
+        const saved = getPlaylistArtworkState(playlistId);
+        return c.json({ ok: true, fallback: saved?.mode === "artist" && !saved.artistKey }, 200);
       } catch (error) {
         return badRequest(c, error, "Failed to generate artwork");
       }
@@ -279,7 +277,7 @@ export default new Hono<AppEnv>()
   )
   .put(
     "/track-artwork/:jobId",
-    requirePlaylistAccess,
+    requireCollectionAccess,
     canEditArtwork,
     trackArtworkQuery,
     requireAccessibleJob,
@@ -310,7 +308,7 @@ export default new Hono<AppEnv>()
   )
   .put(
     "/track-artwork/:jobId/url",
-    requirePlaylistAccess,
+    requireCollectionAccess,
     canEditArtwork,
     trackArtworkQuery,
     requireAccessibleJob,
@@ -336,7 +334,7 @@ export default new Hono<AppEnv>()
   )
   .delete(
     "/track-artwork/:jobId",
-    requirePlaylistAccess,
+    requireCollectionAccess,
     canEditArtwork,
     trackArtworkQuery,
     requireAccessibleJob,

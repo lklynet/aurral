@@ -7,7 +7,7 @@ import {
   describeAlbumMonitoringResult,
   describeMonitoringError,
   getAlbumMonitoredState,
-  getMonitoringMenuAction,
+  watchMenuAction,
   shouldConfirmUnmonitor,
   summarizeMonitoring,
 } from "../../frontend/src/utils/monitoring.ts";
@@ -44,13 +44,13 @@ test("summary counts queued releases and top tracks", () => {
 
 test("summary says what happens when nothing was queued", () => {
   const empty = { releaseGroupIds: [], topTracks: [], skipped: [], queued: false };
-  assert.equal(summarizeMonitoring(empty, { monitored: false }).headline, "Monitoring turned off");
+  assert.equal(summarizeMonitoring(empty, { monitored: false }).headline, "Artist unfollowed");
   assert.equal(
     summarizeMonitoring(empty, {
       monitored: true,
       rules: { ...FACTORY_MONITOR_RULES, newReleases: true },
     }).headline,
-    "Watching for new releases",
+    "Checking for new releases",
   );
   assert.equal(
     summarizeMonitoring(empty, {
@@ -83,7 +83,7 @@ test("summary lists skipped releases by reason with counts and keeps unknown rea
     "2 already in your library",
     "1 skipped because another release has its songs",
     "1 skipped because you removed it",
-    "1 skipped because you unmonitored it",
+    "1 skipped because you stopped watching it",
     "1 skipped",
     "Top tracks are unavailable right now. Aurral tries again tomorrow",
   ]);
@@ -100,7 +100,7 @@ test("metadata_unavailable explains that monitoring did not change", () => {
       error: "Artist releases are unavailable; monitoring was not changed",
     }),
   );
-  assert.match(message, /monitoring was not changed/i);
+  assert.match(message, /download rules stayed the same/i);
   assert.match(message, /try again/i);
 });
 
@@ -182,11 +182,12 @@ test("albums that Aurral does not manage have no monitored toggle", () => {
   assert.equal(getAlbumMonitoredState(null), null);
 });
 
-test("anything with missing files is monitored by downloading it, so the menu only offers stopping", () => {
-  assert.equal(getMonitoringMenuAction({ monitored: true, hasMissing: true }), "stop");
-  assert.equal(getMonitoringMenuAction({ monitored: true, hasMissing: false }), "stop");
-  assert.equal(getMonitoringMenuAction({ monitored: false, hasMissing: true }), null);
-  assert.equal(getMonitoringMenuAction({ monitored: false, hasMissing: false }), "monitor");
+test("missing music uses the download action to start watching", () => {
+  assert.equal(watchMenuAction("track", false, true), null);
+  assert.equal(watchMenuAction("album", false, true), null);
+  assert.equal(watchMenuAction("track", false, false)?.label, "Watch track");
+  assert.equal(watchMenuAction("album", true, true)?.label, "Stop watching album");
+  assert.equal(watchMenuAction("track", true, false)?.label, "Stop watching track");
 });
 
 test("the album download is offered for unmonitored Aurral albums with missing tracks", () => {
@@ -233,7 +234,7 @@ test("unmonitoring result reports cancelled downloads", () => {
       cancelledJobIds: ["a", "b"],
       cleanupFailed: false,
     }),
-    { message: "Album unmonitored. Cancelled 2 downloads.", warning: false },
+    { message: "Stopped watching this album. Cancelled 2 downloads.", warning: false },
   );
   assert.deepEqual(
     describeAlbumMonitoringResult({
@@ -241,7 +242,7 @@ test("unmonitoring result reports cancelled downloads", () => {
       cancelledJobIds: ["a"],
       cleanupFailed: false,
     }),
-    { message: "Album unmonitored. Cancelled 1 download.", warning: false },
+    { message: "Stopped watching this album. Cancelled 1 download.", warning: false },
   );
 });
 

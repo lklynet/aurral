@@ -1,4 +1,4 @@
-import { setPlaybackActive } from "./playbackActivity.ts";
+import { playbackSignal, setPlaybackActive } from "./playbackActivity.ts";
 import { MEDIA_WORKER_GROUP, WORKER_GROUPS } from "./jobs/groups.ts";
 import { logger, safeLogDiagnostic, startLogSink } from "./logger.ts";
 import { asAppError } from "../../lib/errors.ts";
@@ -37,12 +37,14 @@ const runtime = isMediaWorker
       ...(await import("./appRuntime.ts")),
       ...(await import("./jobs/worker.ts")),
       ...(await import("./jobs/queue.ts")),
+      ...(await import("./ytdlpFast.ts")),
       localDownloadOwner: (
         await import("./downloadJobs/downloadOwnerClient.ts")
       ).getLocalDownloadOwnerState(),
     };
 
 const DEFAULT_IDLE_STOP_MS = isMediaWorker ? 15_000 : 30_000;
+const hasConfiguredIdleStop = Boolean(process.env.AURRAL_WORKER_IDLE_STOP_MS?.trim());
 const IDLE_STOP_MS = (() => {
   const configured = Number(process.env.AURRAL_WORKER_IDLE_STOP_MS);
   if (!Number.isFinite(configured)) return DEFAULT_IDLE_STOP_MS;
@@ -160,9 +162,15 @@ function isBusy() {
   }
 }
 
+function shouldKeepYtdlpWarm() {
+  if (hasConfiguredIdleStop || isMediaWorker || !runtime) return false;
+  if (runtime.isYtdlpWarmActive()) return true;
+  return playbackSignal().aborted && runtime.hasLiveYtdlpWorker();
+}
+
 function isIdle() {
   if (stopping || !IDLE_STOP_MS) return false;
-  if (isBusy()) lastBusyAt = Date.now();
+  if (isBusy() || shouldKeepYtdlpWarm()) lastBusyAt = Date.now();
   return Date.now() - Math.max(lastBusyAt, lastOwnerCommandAt) >= IDLE_STOP_MS;
 }
 

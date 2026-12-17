@@ -102,7 +102,12 @@ export function useSyncedPlaylists() {
       stats: data?.staticPlaylistStats[playlist.id],
     };
   }
-  return { findSynced, loading: enabled && isPending };
+  return {
+    findSynced,
+    loading: enabled && isPending,
+    library: enabled ? data : undefined,
+    artworkUrlFor,
+  };
 }
 
 export const playlistCategoryPath = (id: string) => `/discover/playlists/${encodeURIComponent(id)}`;
