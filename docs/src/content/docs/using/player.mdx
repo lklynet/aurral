@@ -10,11 +10,9 @@ Aurral plays your Library right in the browser or desktop app. On desktop, use t
 Use the right panel icon next to your profile to show or hide **Now**, **Queue**, **Lyrics**, and **Friends**. The panel remembers the last tab you used.
 
 - **Queue** lets you drag tracks to reorder them, remove individual tracks, or select **Save as playlist** to keep what's playing and up next. **Play next** and **Add to queue** skip previews when you select a mix of full songs and clips.
-- **Preview** a song without losing your place. Choose **Resume** or let the preview finish to return to your music. If it was paused, it stays paused.
 - **Preview** can last the entire song. Aurral checks the Library first, then tries [yt-dlp](/integrations/ytdlp/) when enabled. If it can't start the full song, it tries a short Deezer clip. Full plays count toward listening history and recommendations when history is enabled. Clips never count.
 - When you choose **Add to Library** while music is playing, select **Queue when ready** to put the download first in **Up next** once it finishes. If another song has started by then, it keeps playing.
 - If the player is idle or you’re previewing that song, **Play when ready** starts the full song from the beginning and keeps the rest of your queue. Changing playback cancels the automatic start. Choose **Save only** to cancel either action and keep the download.
-- If a download finishes while you're still previewing the song, choose **Play full song** in the player to switch immediately. The download prompt disappears when the full song starts.
 - **Lyrics:** Press **L** (or tap the cover art on mobile) to follow along. Aurral checks for a `.lrc` file beside the track first, then embedded tags, then [LRCLIB](https://lrclib.net). Click any synced line to jump straight to that spot. When LRCLIB has lyrics for a new download, Aurral saves an `.lrc` file beside it so other players get them too.
 
 ## Select several tracks

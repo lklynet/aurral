@@ -377,13 +377,9 @@ function SaveQueueButton({ tracks }: { tracks: QueueTrack[] }) {
   );
 }
 
-function savableTracks(
-  { currentTrack, preview }: ReturnType<typeof useAudioQueue>,
-  queued: QueueEntry[],
-) {
-  const queuedTrack = preview?.active ? preview.interrupted?.track : currentTrack;
+function savableTracks({ currentTrack }: ReturnType<typeof useAudioQueue>, queued: QueueEntry[]) {
   return [
-    ...(queuedTrack && !isAutoplayEntry(queuedTrack) ? [queuedTrack] : []),
+    ...(currentTrack && !isAutoplayEntry(currentTrack) ? [currentTrack] : []),
     ...queued.map(({ track }) => track),
   ];
 }

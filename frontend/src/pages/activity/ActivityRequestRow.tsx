@@ -92,7 +92,7 @@ function Preview({ item, id }: { item: ActivityRequest; id: string }) {
     }),
   );
   if (!control.onPlay) return null;
-  const { Icon, label, shortLabel } = playbackAction(control);
+  const { Icon, label } = playbackAction(control);
   return (
     <button
       type="button"
@@ -102,7 +102,7 @@ function Preview({ item, id }: { item: ActivityRequest; id: string }) {
       aria-pressed={control.playing}
     >
       <Icon />
-      {shortLabel ?? label}
+      {label}
     </button>
   );
 }

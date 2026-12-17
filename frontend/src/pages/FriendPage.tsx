@@ -26,11 +26,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { queryKeys } from "../queryClient";
 import { browsePlaylistPath } from "../navigation/playlistPaths.ts";
 import { SettingsLink } from "../navigation/settingsRoute";
-import {
-  fullQueueTracks,
-  normalizePreviewTrack,
-  normalizeStreamQueueTrack,
-} from "../utils/audioQueue";
+import { normalizePreviewTrack, normalizeStreamQueueTrack } from "../utils/audioQueue";
 import { hubLinkClient } from "../utils/api/clients/hubLink.ts";
 import { peopleClient } from "../utils/api/clients/people.ts";
 import { readApiError } from "../utils/api/errors.ts";
@@ -300,7 +296,7 @@ function ProfileTracks({
         )
       : null;
   });
-  const queue = fullQueueTracks(queueTracks.filter((track) => track !== null));
+  const queue = queueTracks.filter((track) => track !== null);
   const { playQueue } = useAudioQueueActions();
   const { playback } = useTrackPlayback(source, () => queue);
   const picks = tracks.map((track, index) => {
