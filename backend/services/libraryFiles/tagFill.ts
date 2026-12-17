@@ -4,6 +4,7 @@ import {
   UnsupportedTagFormatError,
 } from "../audioTags.ts";
 import { isSameLibraryName } from "../libraryMediaStore.ts";
+import { lookupAcoustid } from "../acoustid.ts";
 import {
   getAlbumByMbid,
   getRecordingReleases,
@@ -995,6 +996,30 @@ export type TagFillPlan = {
 
 // Which of a file's empty tags MusicBrainz can fill in. Tags the file already
 // has are never planned, and a file without a confident match gets none.
+async function resolveAlbumByAcoustidFallback(
+  filePath: string,
+  album: TagFillAlbum,
+  file: TagFillFile,
+  inputs: ReturnType<typeof buildTagFillLookupInputs>,
+): Promise<ResolvedMusicBrainzAlbum | null> {
+  const match = await lookupAcoustid(filePath).catch(() => null);
+  const recordingMbid = match?.recordingMbids.length === 1 ? match.recordingMbids[0] : null;
+  if (!recordingMbid) return null;
+  return resolveAlbumFromRecordingMbid(
+    recordingMbid,
+    album,
+    inputs.normalizedArtist,
+    file,
+    inputs.albumTitle,
+    inputs.normalizedArtist.name || "",
+    {
+      releaseTrackMbid: inputs.releaseTrackMbid || null,
+      explicitTrackNumber: inputs.explicitTrackNumber,
+      explicitDiscNumber: inputs.explicitDiscNumber,
+    },
+  );
+}
+
 export async function planTagFill(
   {
     filePath,
@@ -1020,13 +1045,15 @@ export async function planTagFill(
   const inputs = buildTagFillLookupInputs(loaded.current, album, artist, file, allowTrackLookup);
   const albumResult = await resolveAlbumWithCache(albums, album, file, inputs, allowTrackLookup);
   if (!albumResult.ok) return { reason: albumResult.reason };
-  if (!albumResult.resolved) {
+  const resolved =
+    albumResult.resolved ?? (await resolveAlbumByAcoustidFallback(filePath, album, file, inputs));
+  if (!resolved) {
     return {
       reason: `No confident album match in MusicBrainz. Tags unchanged. ${TAG_IT_YOURSELF}`,
       unmatched: true,
     };
   }
-  const matched = await resolveTrackMatchWithRetry(albumResult.resolved, file, inputs);
+  const matched = await resolveTrackMatchWithRetry(resolved, file, inputs);
   if (!matched.ok) return { reason: matched.reason };
   if (!matched.match) {
     return {
