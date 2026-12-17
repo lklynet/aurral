@@ -55,6 +55,7 @@ export const API_FEATURES = [
   "fullPreviews",
   "songBridge",
   "editorialCatalog",
+  "listenbrainzPlaylistPublish",
   DESKTOP_API_FEATURE,
   DESKTOP_HUB_SIGN_IN_FEATURE,
   DESKTOP_OIDC_SIGN_IN_FEATURE,

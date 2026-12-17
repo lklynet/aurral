@@ -377,7 +377,7 @@ const createdPlaylistSchema = v.looseObject({
 export function buildListenbrainzJspfPayload({
   title,
   description = null,
-  isPublic = true,
+  isPublic = false,
   tracks,
 }: {
   title: string;
@@ -423,7 +423,7 @@ export async function listenbrainzCreatePlaylist({
   baseUrl = LISTENBRAINZ_API,
   title,
   description = null,
-  isPublic = true,
+  isPublic = false,
   tracks,
 }: {
   token: string;

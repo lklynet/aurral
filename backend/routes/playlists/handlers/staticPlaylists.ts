@@ -779,7 +779,7 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
       const body = c.req.valid("json");
       try {
         const result = await publishStaticPlaylistToListenBrainz(c.var.user.id, playlist, {
-          isPublic: body.public ?? true,
+          isPublic: body.public ?? false,
         });
         return c.json({ success: true as const, ...result }, 200);
       } catch (error) {

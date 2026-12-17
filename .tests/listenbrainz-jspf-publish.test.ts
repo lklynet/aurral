@@ -108,7 +108,6 @@ test("publishStaticPlaylistToListenBrainz requires connection and resolves direc
 
   const capturedCalls: Parameters<typeof listenbrainzCreatePlaylist>[0][] = [];
   const result = await publishStaticPlaylistToListenBrainz(userId, playlist, {
-    isPublic: true,
     createFn: async (input) => {
       capturedCalls.push(input);
       return {
@@ -128,6 +127,7 @@ test("publishStaticPlaylistToListenBrainz requires connection and resolves direc
   assert.ok(captured);
   assert.equal(captured.title, "Roadtrip Mix");
   assert.equal(captured.description, "Exported from Aurral");
+  assert.equal(captured.isPublic, false);
   assert.equal(captured.token, "lb-publish-token");
   assert.deepEqual(
     captured.tracks.map((track) => track.recordingMbid),

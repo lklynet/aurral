@@ -103,7 +103,7 @@ export async function publishStaticPlaylistToListenBrainz(
     baseUrl: connection.baseUrl,
     title: playlist.name,
     description: playlist.description,
-    isPublic: options.isPublic ?? true,
+    isPublic: options.isPublic ?? false,
     tracks: publishable,
   });
   return {
