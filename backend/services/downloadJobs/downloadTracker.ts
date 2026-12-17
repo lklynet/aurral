@@ -1738,8 +1738,8 @@ export class DownloadTracker {
 
   async enqueueManualReviewSelection(jobId: string, selection: ManualSelection, blockedAt: number) {
     const job = this.getJob(jobId);
-    if (job?.status !== "blocked" || job.upgradeForJobId || job.completedAt !== blockedAt)
-      return false;
+    if (job?.status !== "blocked" || job.completedAt !== blockedAt) return false;
+    if (job.upgradeForJobId && this.getJob(job.upgradeForJobId)?.status !== "done") return false;
     const playlistId = job.playlistId || job.playlistType;
     const attempt = {
       jobId,
@@ -1748,8 +1748,13 @@ export class DownloadTracker {
       downloadAttemptId: getActiveDownloadAttemptId(jobId),
     };
     return withPlaylistMutationLock(playlistId, async () => {
-      if (!isPipelinePayloadActive(attempt) || this.getJob(jobId)?.status !== "blocked")
+      if (
+        !isPipelinePayloadActive(attempt) ||
+        this.getJob(jobId)?.status !== "blocked" ||
+        (job.upgradeForJobId && this.getJob(job.upgradeForJobId)?.status !== "done")
+      ) {
         return false;
+      }
       try {
         if (!db.transaction(() => this._queueManualPick(job, selection))()) return false;
       } catch {
