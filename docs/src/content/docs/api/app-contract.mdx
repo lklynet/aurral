@@ -141,6 +141,11 @@ present release decades (`decades`) and `yearRange`, plus `listening` track coun
 multiple positive `artist` (`is`) rules or multiple `year` (`between`) rules combine with
 `OR` inside their own group while staying `AND`-ed with other rules.
 
+With `listenbrainzPlaylistPublish`, `POST /api/playlists/static-playlists/:playlistId/publish-listenbrainz`
+creates a private playlist on the caller's connected ListenBrainz account.
+Send `{"public": true}` to make it public. The response includes `playlistMbid`,
+`url`, `exportedCount` and `skippedCount`. Tracks without recording IDs are skipped.
+
 The registry is `lib/apiContract.ts`. A capability change updates that
 registry and this reference. The response checks in `.tests/api/` pin the fields
 below through HTTP requests.
