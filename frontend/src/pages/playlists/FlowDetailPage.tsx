@@ -1,4 +1,5 @@
 import { usePlaylistArtwork } from "../../hooks/usePlaylistArtwork.ts";
+import { flowPath } from "../../navigation/playlistPaths";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import {
@@ -468,6 +469,7 @@ function buildFlowPlaybackSource(flow: Flow) {
     type: "flow",
     id: flow.id,
     label: flow.name || "Flow",
+    href: flowPath(flow.id),
     recordHistory: flow.recordHistory !== false,
   };
 }

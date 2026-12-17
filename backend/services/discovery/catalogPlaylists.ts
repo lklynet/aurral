@@ -45,7 +45,11 @@ import { getBlockedArtistKeys } from "./feedback.ts";
 import { getBlockedTagKeys, hasBlockedTag } from "./blockedTags.ts";
 import { seededRandom } from "./mixes.ts";
 import { playlistTaste } from "./playlistTaste.ts";
-import { decadeLabel, type ShelfScope } from "../../../lib/browsePlaylists.ts";
+import {
+  decadeLabel,
+  type PlaylistUpdateCadence,
+  type ShelfScope,
+} from "../../../lib/browsePlaylists.ts";
 import { buildImageProxyUrl } from "../imageProxyService.ts";
 import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
 
@@ -538,14 +542,20 @@ export async function visibleEditorialTracks(
 
 type ResolvedEdition = NonNullable<Awaited<ReturnType<typeof resolveEdition>>>;
 
+const WEEKLY_ARCHETYPES = new Set(["fresh", "now", "rising", "seasonal"]);
+
+const editionCadence = (kind: string): PlaylistUpdateCadence =>
+  WEEKLY_ARCHETYPES.has(kind) ? "weekly" : "monthly";
+
 function toResolvedPlaylist(
   id: string,
   name: string,
   description: string | null,
   cover: ReturnType<typeof catalogCover>,
   tracks: CatalogTrack[],
+  updateCadence: PlaylistUpdateCadence | null = null,
 ) {
-  return tracks.length ? { id, name, description, cover, tracks } : null;
+  return tracks.length ? { id, name, description, cover, tracks, updateCadence } : null;
 }
 
 async function loadEditorialCatalogPlaylist(
@@ -569,6 +579,7 @@ async function loadEditorialCatalogPlaylist(
     loaded.description || entry.description || null,
     cover,
     loaded.tracks.map(toCatalogTrack),
+    editionCadence(entry.archetype),
   );
 }
 
@@ -583,7 +594,14 @@ async function loadResolvedCatalogPlaylist(
       return loadEditorialCatalogPlaylist(userId, id, tags, resolved.data);
     case "legacy": {
       const tracks = (await visibleEditionTracks(userId, tags, resolved.data)).map(toCatalogTrack);
-      return toResolvedPlaylist(id, resolved.data.name, null, catalogCover(resolved.data), tracks);
+      return toResolvedPlaylist(
+        id,
+        resolved.data.name,
+        null,
+        catalogCover(resolved.data),
+        tracks,
+        editionCadence(resolved.data.kind),
+      );
     }
     case "artist":
       return toResolvedPlaylist(
@@ -616,6 +634,7 @@ async function loadResolvedCatalogPlaylist(
         resolved.data.description,
         catalogCover(resolved.data),
         tracks,
+        "weekly",
       );
     }
   }

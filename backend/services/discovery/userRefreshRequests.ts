@@ -2,7 +2,7 @@ import { db } from "../../config/db-sqlite.ts";
 import { DISCOVERY_REFRESH_MS } from "./helpers.ts";
 import { hasPersonalSeeds } from "./recommendationPipeline.ts";
 import { dbOps, userOps } from "../../db/helpers/index.ts";
-import { discoveryUserRefreshQueue } from "../jobs/queues.ts";
+import { discoveryPlaylistQueue, discoveryUserRefreshQueue } from "../jobs/queues.ts";
 import { websocketService } from "../websocketService.ts";
 import {
   getDiscoveryRefreshState,
@@ -70,6 +70,15 @@ export const requestUserDiscoveryRefresh = (
 
 const LISTENING_BATCH = 8;
 const LISTENING_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+const latestDiscoveryPlaylist = db.prepare<[number], { latest: number | null }>(
+  "SELECT MAX(built_at) AS latest FROM discovery_playlists WHERE user_id = ?",
+);
+
+export function hasStaleDiscoveryPlaylists(userId: number, now = Date.now()) {
+  const latest = latestDiscoveryPlaylist.get(userId)?.latest;
+  return latest != null && now - latest >= DISCOVERY_REFRESH_MS;
+}
+
 const recentPlays = db.prepare<[number, number, number, number], { plays: number }>(`
   SELECT COUNT(*) AS plays FROM (
     SELECT 1 FROM taste_plays WHERE user_id = ? AND played_at > ? AND played_at <= ? LIMIT ?
@@ -104,6 +113,12 @@ export function enqueueUserDiscoveryRefreshes(
     if (reason === "scheduled" && now - state.finishedAt < DISCOVERY_REFRESH_MS) {
       const since = metadata.listeningThrough ?? metadata.lastRunStartedAt;
       if (since) enqueueListeningRefresh(user.id, since, now);
+      if (hasStaleDiscoveryPlaylists(user.id, now)) {
+        discoveryPlaylistQueue.enqueue(
+          { userId: user.id },
+          { mergeInto: (waiting) => (waiting.userId === user.id ? { userId: user.id } : null) },
+        );
+      }
       continue;
     }
     enqueueUserRefreshJob(user.id, {

@@ -711,6 +711,37 @@ test("a Daily Mix keeps its named artists when similar artists have deeper pools
   assert.equal(daily[0]!.trackIds.filter((id) => artistOf(id) === "Anchor").length, 3);
 });
 
+test("Daily Mixes rotate their cover artist and turn over most tracks across consecutive days", async () => {
+  const seeds = ["Khruangbin", "Men I Trust", "Mild High Club", "Hiatus Kaiyote"];
+  for (const [rank, name] of seeds.entries()) {
+    const { tracks } = addArtist(name, 12, ["psychedelic soul"], mbidOf(name));
+    for (const track of tracks.slice(0, 6)) play(String(track.id), track.title, name, 6 - rank, 3);
+  }
+  const neighbors = Array.from({ length: 26 }, (_, index) => `Neighbor ${index}`);
+  for (const name of neighbors) addArtist(name, 12, ["psychedelic soul"], mbidOf(name));
+  await cacheArtist("Khruangbin", [...seeds.slice(1), ...neighbors]);
+
+  const dayOne = (await getUserMixes(userId, NOW)).find((mix) => mix.id === "daily-1");
+  const dayTwo = (await getUserMixes(userId, NOW + DAY)).find((mix) => mix.id === "daily-1");
+  assert.ok(dayOne && dayTwo);
+  assert.equal(dayOne.trackIds.length, 50);
+  assert.equal(dayTwo.trackIds.length, 50);
+  assert.notEqual(dayOne.artistId, dayTwo.artistId);
+
+  const dayOneTracks = new Set(dayOne.trackIds);
+  const overlap = dayTwo.trackIds.filter((id) => dayOneTracks.has(id)).length;
+  assert.ok(
+    overlap <= 15,
+    `expected Daily Mix 1 to turn over most tracks day to day, got ${overlap}/50 repeated`,
+  );
+
+  vi.spyOn(Date, "now").mockReturnValue(NOW);
+  clearUserMixes();
+  const detail = await browse.getBrowsePlaylist(testUser(userId), "mix", "daily-1");
+  assert.equal(detail.updatedAt, new Date(NOW).toISOString());
+  assert.equal(detail.updateCadence, "daily");
+});
+
 test("Blends mix two people's plays with their 3 closest listeners until either turns it off", async () => {
   const { setBlendSetting, getBlendSetting } =
     await import("../../backend/services/discovery/mixes.ts");

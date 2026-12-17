@@ -1,6 +1,7 @@
 import { clipUrl } from "./previewPlayback.ts";
 import { REPEAT_MODES, type ConnectRepeatMode } from "../../../lib/playerConnect.ts";
 import { playlistSourceIdentity, type BrowseProvider } from "../../../lib/browsePlaylists.ts";
+import { browsePlaylistPath, playlistPath } from "../navigation/playlistPaths.ts";
 import type { InferRequestType } from "hono/client";
 import {
   buildAuthenticatedApiUrl,
@@ -45,7 +46,8 @@ export const AUTOPLAY_SOURCE: QueueSource = { type: "autoplay", id: "autoplay", 
 
 export function withOrigin(source: QueueSource | null, href: string): QueueSource | null {
   if (source?.type === "radio" || source?.type === AUTOPLAY_SOURCE.type) return source;
-  return source ? { ...source, href } : { type: "page", id: href, href };
+  if (!source) return { type: "page", id: href, href };
+  return source.href ? source : { ...source, href };
 }
 
 export function withTrackParam(href: string, trackId: string | number) {
@@ -257,9 +259,13 @@ export function playlistPlaybackSource(
   playlist: { id: string; name: string; provider?: BrowseProvider; recordHistory?: boolean },
   catalog?: PlaylistOrigin | null,
 ) {
+  const origin = catalog ?? playlist;
   return {
-    ...playlistSourceIdentity(catalog ?? playlist),
+    ...playlistSourceIdentity(origin),
     label: playlist.name,
+    href: origin.provider
+      ? browsePlaylistPath(origin.provider, origin.id)
+      : playlistPath(playlist.id),
     recordHistory: playlist.recordHistory !== false,
   };
 }
@@ -934,7 +940,7 @@ function resolvedEntry(entry: QueueEntry, track: QueueTrack): QueueEntry {
   return {
     ...track,
     entryId: entry.entryId,
-    queueSource: entry.queueSource,
+    ...(entry.queueSource !== undefined && { queueSource: entry.queueSource }),
     recordHistory: entry.recordHistory,
     isPreview: entry.isPreview,
     artwork: track.artwork ?? entry.artwork,

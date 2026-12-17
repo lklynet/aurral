@@ -515,7 +515,7 @@ function deriveLocalTrackMeta(
   const isPlayingOrStarting = playback.isPlaying || playback.isStarting;
   const missingArtworkMbid = currentTrack && !currentTrack.artwork ? currentTrack.albumMbid : null;
   const activeSource =
-    currentTrack && "queueSource" in currentTrack ? currentTrack.queueSource : state.source;
+    currentTrack?.queueSource !== undefined ? currentTrack.queueSource : state.source;
   return {
     currentTrack,
     isActive,
