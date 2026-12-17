@@ -204,6 +204,55 @@ test("unstarring a song clears its ListenBrainz feedback", async (t) => {
   await vi.waitFor(() => expectFeedback(fetch.mock.calls[1], 0));
 });
 
+async function flushFeedback() {
+  await setImmediate();
+  await setImmediate();
+}
+
+test("a no-op removal sends nothing to ListenBrainz", async (t) => {
+  const { fetch, post } = setupFeedback(t);
+
+  assert.equal((await post(false)).status, 200);
+  await flushFeedback();
+  assert.equal(fetch.mock.calls.length, 0);
+});
+
+test("a no-op favorite sends nothing to ListenBrainz", async (t) => {
+  const { fetch, post } = setupFeedback(t);
+  assert.equal((await post(true)).status, 200);
+  await vi.waitFor(() => expectFeedback(fetch.mock.calls[0], 1));
+
+  assert.equal((await post(true)).status, 200);
+  await flushFeedback();
+  assert.equal(fetch.mock.calls.length, 1);
+});
+
+test("undoing an unfavorite restores ListenBrainz feedback", async (t) => {
+  const { fetch, listener, post } = setupFeedback(t);
+  assert.equal((await post(true)).status, 200);
+  await vi.waitFor(() => expectFeedback(fetch.mock.calls[0], 1));
+  const unstarred = await post(false);
+  assert.equal(unstarred.status, 200);
+  await vi.waitFor(() => expectFeedback(fetch.mock.calls[1], 0));
+  const update: FavoritesUpdate = await unstarred.json();
+  assert.ok(update.removed?.length);
+  fetch.mockClear();
+
+  const restored = await postLibrary("/favorites/restore", { favorites: update.removed }, listener);
+  assert.equal(restored.status, 200);
+  await vi.waitFor(() => expectFeedback(fetch.mock.calls[0], 1));
+});
+
+test("Subsonic star and unstar send ListenBrainz feedback", async (t) => {
+  const { fetch, listener } = setupFeedback(t);
+  const target = "song:favorite-track";
+
+  assert.equal(await libraryService.starMany(listener, [target]), true);
+  await vi.waitFor(() => expectFeedback(fetch.mock.calls[0], 1));
+  assert.notEqual(libraryService.unstarMany(listener, [target]), false);
+  await vi.waitFor(() => expectFeedback(fetch.mock.calls[1], 0));
+});
+
 test.for([
   { label: "a song without a recording MBID", ids: ["song:other-track"], provider: "listenbrainz" },
   {
