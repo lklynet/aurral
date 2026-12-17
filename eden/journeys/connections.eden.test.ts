@@ -297,6 +297,15 @@ test("a linked listener exports a private playlist to ListenBrainz", async () =>
   );
   const url = `/playlists/static-playlists/${playlistId}`;
   try {
+    await until("the playlist to contain the saved song", async () => {
+      const { staticPlaylists } = v.parse(
+        v.object({
+          staticPlaylists: v.array(v.object({ id: v.string(), trackCount: v.number() })),
+        }),
+        await listener.get("/playlists/status"),
+      );
+      return staticPlaylists.some((entry) => entry.id === playlistId && entry.trackCount === 1);
+    });
     const result = await listener.post(`${url}/publish-listenbrainz`);
     assert.ok(v.is(v.object({ exportedCount: v.literal(1), skippedCount: v.literal(0) }), result));
     const sent = v.parse(outsideRequests, await getJson(`${local(ports.outside)}/requests`));
