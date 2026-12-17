@@ -444,6 +444,28 @@ export const idLookupSchema = v.looseObject({
   ids: v.record(v.string(), v.looseObject({ recordingId: text, albumId: text, artistId: text })),
 });
 
+export const recordingAudioHintsSchema = v.looseObject({
+  energy: v.number(),
+  valence: v.number(),
+  danceable: v.number(),
+  acoustic: v.number(),
+  aggressive: v.number(),
+  electronic: v.number(),
+  happy: v.number(),
+  party: v.number(),
+  relaxed: v.number(),
+  sad: v.number(),
+  instrumental: v.number(),
+  bright: v.number(),
+  confidence: v.number(),
+});
+
+export type RecordingAudioHints = v.InferOutput<typeof recordingAudioHintsSchema>;
+
+export const audioHintsLookupSchema = v.looseObject({
+  audio: v.record(v.string(), recordingAudioHintsSchema),
+});
+
 export const searchArtistItemSchema = v.looseObject({
   id: v.string(),
   name: text,

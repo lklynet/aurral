@@ -28,9 +28,11 @@ import { getTopPlayedArtists } from "../playEventService.ts";
 import { getLinkedDeezerArtistId } from "../providers/metadataMappers.ts";
 import {
   getArtistByMbid,
+  getRecordingAudioHints,
   getRelatedTracks,
   isMetadataNotFoundError,
 } from "../providers/metadataProvider.ts";
+import { rerankByCatalogAudioHints } from "../discovery/catalogAudioHints.ts";
 import { readProfiles } from "../audioProfiles/readProfiles.ts";
 import { addLibrarySample, soundMatches } from "../soundGroups/neighbors.ts";
 import { closeDistance, nearestDistance, normalize } from "../soundGroups/profile.ts";
@@ -349,7 +351,11 @@ async function relatedRecommendations(
     }
   }
   const tracks = [...ranked.values()].sort((a, b) => b.score - a.score).map(({ track }) => track);
-  return refresh ? shuffle(tracks) : tracks;
+  if (refresh) return shuffle(tracks);
+  if (tracks.length < 2 || seeds.length === 0) return tracks;
+  const candidateMbids = tracks.flatMap((track) => (track.trackMbid ? [track.trackMbid] : []));
+  const hints = await getRecordingAudioHints([...seeds, ...candidateMbids]).catch(() => new Map());
+  return rerankByCatalogAudioHints(tracks, seeds, hints);
 }
 
 function libraryRecommendations(
