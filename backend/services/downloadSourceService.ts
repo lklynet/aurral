@@ -177,15 +177,21 @@ export const upgradeSourceIds = () => [
     .map((source) => source.id),
 ];
 
-// A source that keeps its downloads in a library of its own, like Lidarr,
-// would keep a whole album there for one track, so it serves only albums.
-export const servesRequest = (
-  source: ReturnType<typeof getEnabledDownloadSources>[number],
-  job: Partial<Pick<DownloadJob, "requestKind">> | null | undefined,
-) => !("keeps" in source && source.keeps) || job?.requestKind === "album";
+type SourceRequest = Partial<Pick<DownloadJob, "requestKind">> | null | undefined;
+type EnabledSource = ReturnType<typeof getEnabledDownloadSources>[number];
 
-const sourcesFor = (job: DownloadJob) =>
-  getEnabledDownloadSources().filter((source) => servesRequest(source, job));
+const servesTracks = (source: EnabledSource) => !("keeps" in source && source.keeps);
+
+export function exclusiveAlbumSource(sources = getEnabledDownloadSources("album")) {
+  return sources.find((source) => "exclusiveAlbums" in source && source.exclusiveAlbums);
+}
+
+export function sourcesFor(job: SourceRequest, order: SourceOrder = "track") {
+  const sources = getEnabledDownloadSources(order);
+  if (job?.requestKind !== "album") return sources.filter(servesTracks);
+  const exclusive = exclusiveAlbumSource(sources);
+  return exclusive ? [exclusive] : sources;
+}
 
 export const isAlbumGrabSource = (source: { id: string; albums?: boolean }) =>
   ALBUM_GRAB_SOURCE_IDS.includes(source.id) || source.albums === true;
@@ -225,7 +231,7 @@ export function getDownloadSourceNotConfiguredMessage() {
 
 export function getNoSourceMessage(job: Partial<Pick<DownloadJob, "requestKind">> | null) {
   const sources = getEnabledDownloadSources();
-  if (sources.length === 0 || sources.some((source) => servesRequest(source, job)))
+  if (sources.length === 0 || job?.requestKind === "album" || sources.some(servesTracks))
     return getDownloadSourceNotConfiguredMessage();
   const labels = sources.map((source) => source.label).join(" and ");
   return `Only requested albums go to ${labels}. Add a download source for single tracks in Settings → Downloads.`;

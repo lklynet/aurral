@@ -4,18 +4,17 @@ import https from "node:https";
 import path from "node:path";
 import { text } from "node:stream/consumers";
 import tls from "node:tls";
-import { loadCatalogue } from "../catalogue/catalogue.ts";
+import { music } from "../catalogue/fixtures.ts";
 import { hostIssuer } from "../outside/certificates.ts";
 import { PREVIEW_PATH, previewClip } from "../outside/deezer.ts";
 import { outsideByHost } from "../outside/index.ts";
-import { indexMusic } from "../outside/music.ts";
 
 // The stand-in for the internet. Aurral under Eden sends every outside request through
 // this proxy, which answers for the services it knows and refuses the rest, so
 // nothing a test does reaches a real service. HTTPS works because Aurral trusts
 // Eden's certificate authority, which signs a certificate for whichever host is asked for.
 
-const PORT = Number(process.env.PORT || 8080);
+const PORT = Number(process.env.EDEN_PORT_OUTSIDE || 8080);
 const AUTHORITY_DIR = process.env.EDEN_OUTSIDE || "/outside";
 const KEPT_REQUESTS = 2000;
 
@@ -24,7 +23,6 @@ const issue = hostIssuer({
   key: readFileSync(path.join(AUTHORITY_DIR, "ca-key.pem"), "utf8"),
 });
 const contexts = new Map<string, tls.SecureContext>();
-const music = indexMusic(loadCatalogue());
 const requests: { host: string; method: string; path: string; body: string }[] = [];
 const refused = new Set<string>();
 
@@ -33,11 +31,28 @@ const send = (response: ServerResponse, status: number, body: unknown) => {
   response.end(JSON.stringify(body));
 };
 
+function sendAudio(request: IncomingMessage, response: ServerResponse) {
+  const data = Buffer.concat(Array(4).fill(previewClip));
+  const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(request.headers.range ?? "") ?? [];
+  if (!from || !to || Number(to) >= data.length) return send(response, 416, {});
+  response.writeHead(206, {
+    "Content-Range": `bytes ${from}-${to}/${data.length}`,
+    "Content-Type": "audio/mpeg",
+  });
+  response.end(data.subarray(Number(from), Number(to) + 1));
+}
+
 async function answer(url: URL, request: IncomingMessage, response: ServerResponse) {
   const method = request.method ?? "GET";
   const body = await text(request);
   requests.push({ host: url.hostname, method, path: `${url.pathname}${url.search}`, body });
   if (requests.length > KEPT_REQUESTS) requests.shift();
+  if (url.hostname === "eden.googlevideo.com") {
+    response.writeHead(302, { location: `https://edge.googlevideo.com${url.pathname}` });
+    response.end();
+    return;
+  }
+  if (url.hostname === "edge.googlevideo.com") return sendAudio(request, response);
   const service = outsideByHost.get(url.hostname);
   const found = service?.respond({ url, method, body }, music);
   if (found !== undefined) return send(response, 200, found);
@@ -94,4 +109,6 @@ proxy.on("connect", (_request, socket, head) => {
   secure.emit("connection", socket);
 });
 
-proxy.listen(PORT, () => console.log(`Eden outside: ${outsideByHost.size} hosts on :${PORT}`));
+proxy.listen(PORT, "127.0.0.1", () =>
+  console.log(`Eden outside: ${outsideByHost.size} hosts on :${PORT}`),
+);

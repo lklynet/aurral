@@ -3,7 +3,6 @@ import { LOGIN, paths } from "../state.ts";
 import { json, jsonBody, local, until, type Service } from "./service.ts";
 
 const API_KEY_NAME = "Aurral";
-const PLAYS = 12;
 
 const client = (token = "") =>
   `MediaBrowser Client="Eden", Device="Eden", DeviceId="eden", Version="1"${token ? `, Token="${token}"` : ""}`;
@@ -13,7 +12,13 @@ const keys = v.looseObject({
   Items: v.array(v.looseObject({ AccessToken: v.string(), AppName: v.string() })),
 });
 const items = v.looseObject({
-  Items: v.array(v.looseObject({ Id: v.string(), RunTimeTicks: v.optional(v.number(), 0) })),
+  Items: v.array(
+    v.looseObject({
+      Id: v.string(),
+      Artists: v.optional(v.array(v.string()), []),
+      RunTimeTicks: v.optional(v.number(), 0),
+    }),
+  ),
 });
 const tasks = v.array(v.looseObject({ Key: v.optional(v.string()), State: v.string() }));
 const plugins = v.array(v.looseObject({ Name: v.string(), Status: v.optional(v.string()) }));
@@ -74,7 +79,7 @@ export const jellyfin: Service = {
         .some((task) => task.Key === "RefreshLibrary" && task.State === "Idle"),
     );
     await post("/Library/Refresh", {}, token);
-    const tracks = await until(
+    const track = await until(
       "Jellyfin to scan the Library",
       async () => {
         const found = v.parse(
@@ -84,26 +89,36 @@ export const jellyfin: Service = {
               userId,
               includeItemTypes: "Audio",
               recursive: "true",
-              sortBy: "SortName",
-              limit: String(PLAYS),
+              limit: "50",
             })}`,
             withToken,
           ),
         );
-        return found.Items.length >= PLAYS && found.Items;
+        return found.Items.find((item) => item.Artists.length > 0 && item.RunTimeTicks > 0);
       },
       300_000,
     );
 
-    // Jellyfin gets plays of its own, so Aurral has history to import.
-    for (const track of tracks) {
-      await post("/Sessions/Playing", { ItemId: track.Id, PlayMethod: "DirectPlay" }, token);
-      await post(
-        "/Sessions/Playing/Stopped",
-        { ItemId: track.Id, PositionTicks: track.RunTimeTicks },
+    // Playback Reporting drops sessions that end before its registration timer fires.
+    await post("/Sessions/Playing", { ItemId: track.Id, PlayMethod: "DirectPlay" }, token);
+    await until("Jellyfin Playback Reporting to record the play", async () => {
+      const report = await post(
+        "/user_usage_stats/submit_custom_query",
+        {
+          CustomQueryString: "SELECT ItemId FROM PlaybackActivity WHERE ItemType = 'Audio'",
+          ReplaceUserId: false,
+        },
         token,
       );
-    }
+      return v
+        .parse(v.object({ results: v.array(v.array(v.string())) }), report)
+        .results.some(([id]) => id === track.Id);
+    });
+    await post(
+      "/Sessions/Playing/Stopped",
+      { ItemId: track.Id, PositionTicks: track.RunTimeTicks },
+      token,
+    );
 
     await post(`/Auth/Keys?app=${API_KEY_NAME}`, {}, token);
     const key = v

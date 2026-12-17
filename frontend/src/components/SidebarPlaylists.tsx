@@ -6,9 +6,7 @@ import RouteLink from "./RouteLink";
 import { LibraryItemMenu } from "./LibraryItemMenu";
 import { ChevronRight, ListMusic, Plus, RotateCcw } from "./icons";
 import TooltipButton from "./TooltipButton";
-import { flowPath, playlistPath } from "../navigation/playlistPaths.ts";
 import type { PlaylistStatus } from "../utils/playlistStats.ts";
-import { applyCustomOrder } from "../utils/playlistOrder.ts";
 import { playlistOrderQueryOptions } from "../utils/playlistOrderQuery.ts";
 import { usersClient } from "../utils/api/clients/users.ts";
 import type { SidebarMenuTarget } from "./SidebarPlaylistMenu";
@@ -56,21 +54,6 @@ function SidebarPlaylists({ status, iconsOnly, onTooltip }: SidebarPlaylistsProp
   const { order, isLoading, saveOrder } = usePlaylistOrder();
   const creation = usePlaylistCreation();
   const [menu, setMenu] = useState<SidebarMenuTarget | null>(null);
-  const entries =
-    status && !isLoading
-      ? applyCustomOrder(
-          [
-            ...status.staticPlaylists.map(({ id, name, importSource }) => ({
-              id,
-              name,
-              kind: importSource?.provider === "smart" ? "Smart playlist" : "Playlist",
-              path: playlistPath(id),
-            })),
-            ...status.flows.map(({ id, name }) => ({ id, name, kind: "Flow", path: flowPath(id) })),
-          ],
-          order,
-        )
-      : [];
 
   return (
     <nav className="sidebar-playlists" aria-label="Your playlists">
@@ -133,10 +116,11 @@ function SidebarPlaylists({ status, iconsOnly, onTooltip }: SidebarPlaylistsProp
       )}
       {creation.dialog}
       <div className="sidebar-playlists__list">
-        {entries.length > 0 ? (
+        {status && !isLoading && status.staticPlaylists.length + status.flows.length > 0 ? (
           <Suspense fallback={null}>
             <SidebarSortablePlaylists
-              entries={entries}
+              status={status}
+              order={order}
               iconsOnly={iconsOnly}
               onTooltip={onTooltip}
               onReorder={saveOrder}

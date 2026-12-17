@@ -9,11 +9,7 @@ Written by the Aurral maintainer to answer the most asked questions and recurrin
 
 ### "Stop calling it a self-hosted Spotify. Spotify streams music I don't own."
 
-If you're streaming music off somebody else's data center, it isn't self-hosted. That's just a streaming service.
-
-The entire point of self-hosting your music is owning the files on your own hardware. Aurral gives you the Spotify-style experience (recommendations that adapt as you listen, daily mixes, auto-refreshing playlists called Flows, synced lyrics, radio, friends and Blends, and a built-in player) backed by your own Library, while also handling the part where the music actually gets onto your disk.
-
-If you want to stream tracks on demand without ever storing a file on your server, Aurral isn't trying to be that. You want a streaming service (or a debrid/proxy setup), not a self-hosted music library.
+Your Library lives on your own hardware. You can also listen before you save. **Preview** plays the full song when [yt-dlp](/integrations/ytdlp/) finds a match, with a short Deezer clip as a fallback. Previewing a playlist leaves your Library alone. Sync it to download missing songs and keep up with changes.
 
 ### "No thanks, I'll stick with Navidrome."
 
@@ -91,13 +87,13 @@ A 24/7 `slskd` server sharing a well-tagged library back to the network gives ma
 
 ### "So it just rips 128kbps MP3s from YouTube with `yt-dlp`?"
 
-No. [yt-dlp](/integrations/ytdlp/) is enabled out of the box as the **lowest-priority fallback** so a fresh install actually works in two minutes without configuring three extra services first.
+No. [yt-dlp](/integrations/ytdlp/) is enabled out of the box as the **lowest-priority download source** so a fresh install actually works in two minutes without configuring three extra services first.
 
 Aurral natively supports [slskd (Soulseek)](/integrations/slskd/), [Usenet (Prowlarr + SABnzbd/NZBGet)](/integrations/usenet/), [qBittorrent (via Prowlarr)](/integrations/qbittorrent/), [Tidarr](/integrations/tidarr/), [deemix](/integrations/deemix/), [Lidarr (via plugin)](/integrations/lidarr/), and custom download plugins.
 
 - The default quality profile is **Lossless** (prefers FLAC, upgrades up to FLAC standard).
 - Aurral never trusts filenames or search-result bitrates. It inspects the actual downloaded audio file's format, bitrate, bit depth, and sample rate before accepting it.
-- You can optionally put `yt-dlp` first for instant single-track playback and let **Automatic upgrades** silently replace those tracks with FLAC (or 320kbps) from your other sources later. `yt-dlp` is never used for upgrades or full-album downloads.
+- You can optionally put `yt-dlp` first for faster single-track downloads and let **Automatic upgrades** silently replace those tracks with FLAC (or 320kbps) from your other sources later. `yt-dlp` is never used for upgrades or full-album downloads.
 - Prefer MP3 or AAC? Choose **Smaller files**. To exclude FLAC entirely, turn off the FLAC tiers in **Settings > Downloads > Advanced quality**. See [Quality](/using/playlists/#quality).
 
 ### "Does it even seed torrents?"

@@ -50,6 +50,7 @@ import {
   recordRejectedSource,
   type RejectedSourceEntry,
 } from "./rejectedSources.ts";
+import { withPlaylistMutationLock } from "./downloadLocks.ts";
 import { discardReviewFile, discardHeldFile } from "./reviewFiles.ts";
 import { markLibraryDownloadsChanged } from "./libraryDownloadsChanged.ts";
 
@@ -1719,20 +1720,45 @@ export class DownloadTracker {
       if (job.requestGroupId) return false;
       restoreDownloadJobCancellations([jobId]);
     }
-    const payload = buildManualPayload(job, selection);
-    if (!this.setPending(jobId, "Manual download queued", { asRetryCycle: false })) return false;
-    // Reserve the job before publishing it so automatic dispatch cannot claim it
-    // during the queue handoff.
-    this.markSlskdDispatched(jobId);
     try {
-      this.enqueuePipeline(payload);
-      return true;
+      return this._queueManualPick(job, selection);
     } catch {
-      // Preserve the manual workflow on failure: the result session remains
-      // available and the job cannot fall through to automatic selection.
       this.setFailed(jobId, "Manual download could not be queued");
       return false;
     }
+  }
+
+  _queueManualPick(job: DownloadJob, selection: ManualSelection) {
+    const payload = buildManualPayload(job, selection);
+    if (!this.setPending(job.id, "Manual download queued", { asRetryCycle: false })) return false;
+    this.markSlskdDispatched(job.id);
+    this.enqueuePipeline(payload);
+    return true;
+  }
+
+  async enqueueManualReviewSelection(jobId: string, selection: ManualSelection, blockedAt: number) {
+    const job = this.getJob(jobId);
+    if (job?.status !== "blocked" || job.upgradeForJobId || job.completedAt !== blockedAt)
+      return false;
+    const playlistId = job.playlistId || job.playlistType;
+    const attempt = {
+      jobId,
+      playlistId,
+      playlistGeneration: job.playlistGeneration,
+      downloadAttemptId: getActiveDownloadAttemptId(jobId),
+    };
+    return withPlaylistMutationLock(playlistId, async () => {
+      if (!isPipelinePayloadActive(attempt) || this.getJob(jobId)?.status !== "blocked")
+        return false;
+      try {
+        if (!db.transaction(() => this._queueManualPick(job, selection))()) return false;
+      } catch {
+        this.clearSlskdDispatched(jobId);
+        return false;
+      }
+      await discardReviewFile(job);
+      return true;
+    });
   }
 
   enqueueManualReplacementSelection(jobId: string, selection: ManualSelection) {

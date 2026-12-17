@@ -22,6 +22,7 @@ import lounge from "./lounge.ts";
 import mcp from "./mcp.ts";
 import onboarding from "./onboarding.ts";
 import lyrics from "./lyrics.ts";
+import previews from "./previews.ts";
 import playEvents from "./playEvents.ts";
 import playQueue from "./playQueue.ts";
 import plex from "./plex.ts";
@@ -75,6 +76,7 @@ export const api = new Hono<AppEnv>()
   .route("/", search)
   .route("/", imageProxy)
   .route("/", deezer)
+  .route("/", previews)
   .route("/", settings)
   .route("/", settingsDownloadClients)
   .route("/", updates)

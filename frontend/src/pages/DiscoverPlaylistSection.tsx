@@ -1,3 +1,5 @@
+import { playlistTasteKey } from "../../../lib/tasteProfile.ts";
+import { useTasteMenuItem } from "../hooks/useTasteMenuItem";
 import { useCatalogFavorite } from "../hooks/useCatalogFavorites";
 import { Link } from "react-router";
 import { DiscoverRail } from "../components/DiscoverRail";
@@ -13,7 +15,11 @@ import { usePlaylistSync, type LoadedBrowsePlaylist } from "./PlaylistSync";
 import { browsePlaylistPath } from "../navigation/playlistPaths.ts";
 import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
 import { formatTrackTotal } from "./playlists/playlistPageUtils";
-import { playlistSourceLabel, type BrowseProvider } from "../../../lib/browsePlaylists.ts";
+import {
+  playlistSourceIdentity,
+  playlistSourceLabel,
+  type BrowseProvider,
+} from "../../../lib/browsePlaylists.ts";
 import { useSyncedPlaylists, type SyncedPlaylist } from "./usePlaylistShelf";
 import { friendPath } from "../../../lib/profilePaths.ts";
 
@@ -21,6 +27,7 @@ export interface BrowseShelfPlaylist {
   provider: BrowseProvider;
   id: string;
   name: string;
+  description?: string | null;
   artworkUrl: string | null;
   trackCount: number;
   curator: string | null;
@@ -40,7 +47,7 @@ type PlaylistSummary = Omit<BrowseShelfPlaylist, "curator" | "trackCount" | "art
   artworkUrl?: string | null;
 };
 
-function playlistDetail({ provider, curator, trackCount }: PlaylistSummary) {
+function playlistDetail({ provider, curator, trackCount, description }: PlaylistSummary) {
   const source = playlistSourceLabel[provider];
   if (provider === "community" && curator)
     return (
@@ -48,6 +55,8 @@ function playlistDetail({ provider, curator, trackCount }: PlaylistSummary) {
         {source} · <CuratorLink curator={curator} />
       </>
     );
+  const tagline = description?.trim();
+  if (provider === "discovery" && tagline) return tagline;
   return trackCount == null ? source : `${source} · ${formatTrackTotal(trackCount)}`;
 }
 
@@ -96,6 +105,8 @@ function CatalogPlaylistCard({ playlist, playbackFor, row, detail }: BrowseCardP
     trackCount,
   };
   const favorite = useCatalogFavorite(item);
+  const tasteItem = useTasteMenuItem();
+  const taste = tasteItem(playlistTasteKey(playlistSourceIdentity(item)));
   const playable = counts ? counts.full + counts.previews > 0 : trackCount !== 0;
   const sync = {
     id: "sync",
@@ -110,7 +121,14 @@ function CatalogPlaylistCard({ playlist, playbackFor, row, detail }: BrowseCardP
         row={row}
         link={{
           to: browsePlaylistPath(provider, id),
-          state: { seed: { name, artworkUrl, trackCount: trackCount ?? undefined } },
+          state: {
+            seed: {
+              name,
+              description: playlist.description ?? undefined,
+              artworkUrl,
+              trackCount: trackCount ?? undefined,
+            },
+          },
         }}
         name={name}
         artworkUrl={resolveAuthenticatedApiAssetUrl(artworkUrl)}
@@ -118,6 +136,7 @@ function CatalogPlaylistCard({ playlist, playbackFor, row, detail }: BrowseCardP
         favorite={favorite}
         playback={playable ? playbackFor({ ...item, fullTrackCount: counts?.full }) : null}
         sync={canSync ? sync : undefined}
+        items={taste ? [taste] : []}
       />
       {dialog}
     </>

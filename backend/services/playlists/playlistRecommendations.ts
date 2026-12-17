@@ -1,22 +1,39 @@
 import { createHash } from "node:crypto";
+import { audioAnalysisEnabled } from "../../config/constants.ts";
 import { db } from "../../config/db-sqlite.ts";
 import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
-import { artistMatchKeys, matchesArtistKeys } from "../../../lib/artistMatch.ts";
+import {
+  artistMatchKeys,
+  buildArtistMatchKeySet,
+  matchesArtistKeys,
+} from "../../../lib/artistMatch.ts";
 import { shuffle } from "../../../lib/shuffle.ts";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
 import { deezerGetArtistTopTrackList, normalizeTitle } from "../apiClients/index.ts";
 import createCache from "../apiClients/simpleCache.ts";
 import { cachedArtistGuess } from "../artistMatch.ts";
 import { getBlockedTagKeys, hasBlockedTag } from "../discovery/blockedTags.ts";
-import { artistCatalogTracks, type CatalogTrack } from "../discovery/discoveryPlaylists.ts";
+import {
+  artistCatalogTracks,
+  toCatalogTrack,
+  type CatalogTrack,
+} from "../discovery/discoveryPlaylists.ts";
 import { getBlockedArtistKeys } from "../discovery/feedback.ts";
 import { interleaveLists, mapWithConcurrency } from "../discovery/helpers.ts";
+import { seededRandom } from "../discovery/mixes.ts";
 import { getUserDiscovery } from "../discovery/userDiscovery.ts";
 import { buildImageProxyUrl } from "../imageProxyService.ts";
 import { getSimilarArtists } from "../musicDataSource/index.ts";
 import { getTopPlayedArtists } from "../playEventService.ts";
 import { getLinkedDeezerArtistId } from "../providers/metadataMappers.ts";
-import { getArtistByMbid, isMetadataNotFoundError } from "../providers/metadataProvider.ts";
+import {
+  getArtistByMbid,
+  getRelatedTracks,
+  isMetadataNotFoundError,
+} from "../providers/metadataProvider.ts";
+import { readProfiles } from "../audioProfiles/readProfiles.ts";
+import { addLibrarySample, soundMatches } from "../soundGroups/neighbors.ts";
+import { closeDistance, nearestDistance, normalize } from "../soundGroups/profile.ts";
 import { withOwnedTracks } from "../queueTracks.ts";
 import type { PlaylistTrack } from "./playlistTracks.ts";
 
@@ -25,6 +42,7 @@ const CACHE_MAX_ENTRIES = 200;
 const DEFAULT_POOL_LIMIT = 30;
 const MAX_POOL_LIMIT = 50;
 const MAX_SEED_ARTISTS = 6;
+const MAX_SEED_RECORDINGS = 3;
 const MAX_CANDIDATE_ARTISTS = 12;
 const SIMILAR_PER_SEED = 10;
 const TOP_TRACKS_PER_ARTIST = 10;
@@ -36,7 +54,10 @@ export type RecommendationSource = "playlist" | "discover";
 
 export type PlaylistRecommendationInput = {
   id: string;
-  tracks: Pick<PlaylistTrack, "artistName" | "trackName" | "artistMbid" | "trackMbid">[];
+  tracks: Pick<
+    PlaylistTrack,
+    "artistName" | "trackName" | "artistMbid" | "trackMbid" | "libraryTrackId"
+  >[];
 };
 
 type ArtistSeed = {
@@ -68,7 +89,9 @@ const sampleLibraryArtistsStmt = db.prepare<[number], { name: string; mbid: stri
 );
 
 const normalizeMbid = (value: string | null | undefined) => {
-  const trimmed = String(value || "").trim();
+  const trimmed = String(value || "")
+    .trim()
+    .toLowerCase();
   return UUID_REGEX.test(trimmed) ? trimmed : null;
 };
 
@@ -94,7 +117,7 @@ function buildPlaylistSignature(
   const trackKeys = playlist.tracks
     .map(
       (track) =>
-        `${trackDedupKey(track.artistName, track.trackName)}:${normalizeMbid(track.trackMbid) ?? ""}`,
+        `${trackDedupKey(track.artistName, track.trackName)}:${normalizeMbid(track.artistMbid) ?? ""}:${normalizeMbid(track.trackMbid) ?? ""}:${track.libraryTrackId ?? ""}`,
     )
     .sort();
   hash.update(String(playlist.tracks.length));
@@ -287,54 +310,116 @@ async function fetchCandidateTopTracks(
   });
 }
 
-function buildExistingTrackSets(tracks: PlaylistRecommendationInput["tracks"]) {
-  const keys = new Set<string>();
-  const mbids = new Set<string>();
-  for (const track of tracks) {
-    const key = trackDedupKey(track.artistName, track.trackName);
-    if (key) keys.add(key);
-    const mbid = normalizeMbid(track.trackMbid);
-    if (mbid) mbids.add(mbid);
+function recordingSeeds(playlist: PlaylistRecommendationInput, refresh: boolean) {
+  const random = refresh ? Math.random : seededRandom(playlist.id);
+  const artists = new Set<string>();
+  const seeds = new Set<string>();
+  const repeats = new Set<string>();
+  for (const track of shuffle(playlist.tracks, (bound) => Math.floor(random() * bound))) {
+    const id = normalizeMbid(track.trackMbid);
+    if (!id || seeds.has(id) || repeats.has(id)) continue;
+    const artist = artistNameKey(track.artistName);
+    if (artists.has(artist)) repeats.add(id);
+    else {
+      artists.add(artist);
+      seeds.add(id);
+      if (seeds.size === MAX_SEED_RECORDINGS) break;
+    }
   }
-  return { keys, mbids };
+  return [...seeds, ...repeats].slice(0, MAX_SEED_RECORDINGS);
 }
 
-function filterAndInterleaveTracks(
-  perArtistLists: CatalogTrack[][],
-  existing: { keys: Set<string>; mbids: Set<string> },
+async function relatedRecommendations(
+  playlist: PlaylistRecommendationInput,
+  blockedTags: ReadonlySet<string>,
+  refresh: boolean,
+) {
+  const seeds = recordingSeeds(playlist, refresh);
+  const lists = await Promise.all(seeds.map((id) => getRelatedTracks(id).catch(() => [])));
+  const ranked = new Map<string, { track: CatalogTrack; score: number }>();
+  for (const list of lists) {
+    const seen = new Set<string>();
+    for (const [rank, song] of list.entries()) {
+      if (seen.has(song.recordingId) || hasBlockedTag(song.genres, blockedTags)) continue;
+      seen.add(song.recordingId);
+      const weight = 1 / (5 + rank);
+      const existing = ranked.get(song.recordingId);
+      if (existing) existing.score += weight;
+      else ranked.set(song.recordingId, { track: toCatalogTrack(song), score: weight });
+    }
+  }
+  const tracks = [...ranked.values()].sort((a, b) => b.score - a.score).map(({ track }) => track);
+  return refresh ? shuffle(tracks) : tracks;
+}
+
+function libraryRecommendations(
+  tracks: PlaylistRecommendationInput["tracks"],
+  blocked: ReadonlySet<string>,
+  tags: ReadonlySet<string>,
+): CatalogTrack[] {
+  if (!audioAnalysisEnabled) return [];
+  const ids = new Set(tracks.flatMap((track) => track.libraryTrackId ?? []));
+  if (!ids.size) return [];
+  const profiles = readProfiles(shuffle([...ids]).slice(0, 12));
+  const seeds = [...profiles.values()];
+  if (!seeds.length) return [];
+  addLibrarySample(profiles, Math.random);
+  normalize([...profiles.values()]);
+  const close = [...profiles]
+    .filter(([id]) => !ids.has(id))
+    .map(([id, profile]) => ({ id, cost: nearestDistance(seeds, [profile]) }))
+    .filter((song) => song.cost <= closeDistance)
+    .sort((a, b) => a.cost - b.cost);
+  return soundMatches(
+    close.slice(0, 32).map((song) => song.id),
+    blocked,
+    tags,
+  ).map((song) => ({
+    artistName: song.artistName,
+    artistMbid: song.artistMbid,
+    trackName: song.title,
+    trackMbid: song.mbid,
+    albumName: song.albumName,
+    albumMbid: song.albumMbid,
+    durationMs: song.durationMs,
+    libraryTrackId: song.id,
+    libraryAlbumId: song.albumId,
+    preview_url: null,
+    artworkUrl: null,
+    deezerAlbumId: null,
+  }));
+}
+
+function recommendationPool(
+  tracks: PlaylistRecommendationInput["tracks"],
   blockedArtists: ReadonlySet<string>,
   limit: number,
-  refresh: boolean,
-): CatalogTrack[] {
-  const seenKeys = new Set(existing.keys);
-  const seenMbids = new Set(existing.mbids);
+) {
+  const playlistArtists = buildArtistMatchKeySet(tracks);
+  const seenKeys = new Set(tracks.map((track) => trackDedupKey(track.artistName, track.trackName)));
+  const seenMbids = new Set(tracks.map((track) => normalizeMbid(track.trackMbid)));
   const artistCounts = new Map<string, number>();
+  const selected: CatalogTrack[] = [];
 
-  const cleanedLists = perArtistLists.map((list) => {
-    const ordered = refresh ? shuffle(list) : list;
-    const picked: CatalogTrack[] = [];
-    for (const track of ordered) {
-      if (matchesArtistKeys({ name: track.artistName, mbid: track.artistMbid }, blockedArtists)) {
-        continue;
-      }
+  function add(candidates: CatalogTrack[]) {
+    for (const track of candidates) {
+      if (selected.length >= limit) break;
+      if (matchesArtistKeys(track, blockedArtists)) continue;
       const key = trackDedupKey(track.artistName, track.trackName);
       const mbid = normalizeMbid(track.trackMbid);
       if (seenKeys.has(key) || (mbid && seenMbids.has(mbid))) continue;
-      const artistKey =
-        artistMatchKeys({ name: track.artistName, mbid: track.artistMbid })[0] ||
-        artistNameKey(track.artistName);
+      const artistKey = matchesArtistKeys(track, playlistArtists)
+        ? "playlist"
+        : artistMatchKeys(track)[0] || artistNameKey(track.artistName);
       const count = artistCounts.get(artistKey) ?? 0;
       if (count >= MAX_TRACKS_PER_ARTIST) continue;
       seenKeys.add(key);
       if (mbid) seenMbids.add(mbid);
       artistCounts.set(artistKey, count + 1);
-      picked.push(track);
-      if (picked.length >= MAX_TRACKS_PER_ARTIST) break;
+      selected.push(track);
     }
-    return picked;
-  });
-
-  return interleaveLists(...cleanedLists).slice(0, limit);
+  }
+  return { selected, add };
 }
 
 export async function getStaticPlaylistRecommendations(
@@ -346,52 +431,42 @@ export async function getStaticPlaylistRecommendations(
   const blockedArtists = getBlockedArtistKeys(userId);
   const blockedTags = getBlockedTagKeys(userId);
   const signature = buildPlaylistSignature(playlist, blockedArtists, blockedTags);
-  const cacheKey = `${userId}:${playlist.id}:${signature}`;
+  const cacheKey = `${userId}:${playlist.id}:${signature}:${safeLimit}`;
 
   if (!refresh) {
     const cached = recommendationCache.get(cacheKey);
-    if (cached) {
-      return {
-        source: cached.source,
-        tracks: cached.tracks.slice(0, safeLimit),
-      };
-    }
+    if (cached) return cached;
   }
 
   const source: RecommendationSource = playlist.tracks.length > 0 ? "playlist" : "discover";
 
-  const candidateArtists =
-    source === "playlist"
-      ? await selectPlaylistCandidateArtists(
-          extractPlaylistArtistSeeds(playlist.tracks, refresh),
-          blockedArtists,
-          refresh,
-        )
-      : selectDiscoverCandidateArtists(userId, blockedArtists, refresh);
-
-  const perArtistTracks = await mapWithConcurrency(candidateArtists, TRACKS_CONCURRENCY, (artist) =>
-    fetchCandidateTopTracks(artist, blockedTags),
-  );
-
-  const existing = buildExistingTrackSets(playlist.tracks);
-  const selected = filterAndInterleaveTracks(
-    perArtistTracks,
-    existing,
-    blockedArtists,
-    MAX_POOL_LIMIT,
-    refresh,
-  );
+  const pool = recommendationPool(playlist.tracks, blockedArtists, safeLimit);
+  if (source === "playlist") {
+    const local = libraryRecommendations(playlist.tracks, blockedArtists, blockedTags);
+    pool.add(interleaveLists(local, await relatedRecommendations(playlist, blockedTags, refresh)));
+  }
+  if (pool.selected.length < safeLimit) {
+    const artists =
+      source === "playlist"
+        ? await selectPlaylistCandidateArtists(
+            extractPlaylistArtistSeeds(playlist.tracks, refresh),
+            blockedArtists,
+            refresh,
+          )
+        : selectDiscoverCandidateArtists(userId, blockedArtists, refresh);
+    const lists = await mapWithConcurrency(artists, TRACKS_CONCURRENCY, (artist) =>
+      fetchCandidateTopTracks(artist, blockedTags),
+    );
+    pool.add(interleaveLists(...lists.map((list) => (refresh ? shuffle(list) : list))));
+  }
 
   const result: RecommendationResult = {
     source,
-    tracks: withOwnedTracks(selected),
+    tracks: withOwnedTracks(pool.selected),
   };
 
   recommendationCache.set(cacheKey, result);
-  return {
-    source: result.source,
-    tracks: result.tracks.slice(0, safeLimit),
-  };
+  return result;
 }
 
 export function clearPlaylistRecommendationsCache() {

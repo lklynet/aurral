@@ -36,7 +36,7 @@ export function useTrackPlayback(source?: QueueSource | null, getQueue?: () => Q
         if (sample) preview?.end();
         else togglePlayPause();
       } else if (sample) {
-        preview?.start(resolve());
+        preview?.start(resolve(), source);
       } else {
         playTrack(resolve(), { source, queue: getQueue?.() });
       }
@@ -47,6 +47,7 @@ export function useTrackPlayback(source?: QueueSource | null, getQueue?: () => Q
       loading: active && isLoading,
       previewOnly,
       sample,
+      resolvePreview: previewOnly ? resolve : undefined,
       onPlay: sample && !canPreview ? null : toggle,
     };
   }

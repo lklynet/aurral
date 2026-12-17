@@ -166,6 +166,7 @@ function isTrackAlreadyOwned(track: DownloadTrackInput, automatic: boolean) {
     artistName: track.artistName,
     trackName: track.trackName,
     ...(!automatic && {
+      source: "local",
       albumMbid: track.albumMbid,
       releaseMbid: track.releaseMbid,
       albumName: track.albumName,

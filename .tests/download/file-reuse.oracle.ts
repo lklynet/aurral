@@ -5,6 +5,7 @@ import fc from "fast-check";
 import { oracleProperty, pass, violation, type Observation } from "@tanstack/oracles";
 import { db } from "../../backend/config/db-sqlite.ts";
 import { dbOps } from "../../backend/db/helpers/index.ts";
+import * as libraryStore from "../../backend/services/libraryMediaStore.ts";
 import { downloadTracker } from "../../backend/services/downloadJobs/downloadTracker.ts";
 import {
   relocateSharedFilesBeforePlaylistRemoval,
@@ -308,6 +309,198 @@ oracleProperty({
           obs.checkpoint === "out"
             ? { ...obs, value: { found: false, kind: "none", insideRoot: true } }
             : obs,
+        ),
+    },
+  ],
+});
+
+type IndexedHistory = {
+  request: "album" | "playlist" | "flow";
+  sameAlbum: boolean;
+  withAlbumId: boolean;
+  readOnly: boolean;
+  gap: number | null;
+  enabled: boolean;
+};
+
+const indexedArb: fc.Arbitrary<IndexedHistory> = fc.record({
+  request: fc.constantFrom("album", "playlist", "flow"),
+  sameAlbum: fc.boolean(),
+  withAlbumId: fc.boolean(),
+  readOnly: fc.boolean(),
+  gap: fc.constantFrom(0, 2_000, 10_000, 10_001, null),
+  enabled: fc.boolean(),
+});
+
+function modelIndexed(h: IndexedHistory) {
+  if (!h.sameAlbum) {
+    if (h.request === "album") return null;
+    if (h.request === "flow" && (!h.enabled || h.gap === null || h.gap > 10_000)) return null;
+  }
+  return {
+    original: true,
+    external: h.readOnly,
+    album: "Original EP",
+    metadata: h.sameAlbum ? null : "Original EP",
+  };
+}
+
+async function indexRecording(root: string, readOnly: boolean) {
+  const folder = path.join(root, readOnly ? "readonly" : "music");
+  const file = path.join(folder, "Band", "Original EP", "01 - Song.flac");
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, "audio");
+  dbOps.setJSONSetting("readOnlyFolders", readOnly ? [folder] : []);
+  const artist = libraryStore.upsertLibraryArtist({ identityKey: "band", name: "Band" });
+  const album = libraryStore.upsertLibraryAlbum({
+    identityKey: "release-group:ep",
+    releaseGroupMbid: "ep",
+    title: "Original EP",
+    artistId: artist.id,
+  });
+  const track = libraryStore.upsertLibraryTrack({
+    identityKey: "recording:rec",
+    mbid: "rec",
+    title: "Song",
+    artistName: "Band",
+  });
+  libraryStore.linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: 1 });
+  libraryStore.upsertLibraryMediaFile({
+    trackId: track.id,
+    albumId: album.id,
+    source: readOnly ? "readonly" : "aurral",
+    path: file,
+    durationMs: 200_000,
+    quality: { format: "FLAC", bitrate: 900_000, sampleRate: 44100, bitsPerSample: 16 },
+  });
+  return file;
+}
+
+const indexedExample: IndexedHistory = {
+  request: "album",
+  sameAlbum: false,
+  withAlbumId: true,
+  readOnly: true,
+  gap: 2_000,
+  enabled: true,
+};
+
+oracleProperty({
+  id: "file-reuse-indexed-recording",
+  owns: ["backend/services/downloadJobs/fileReuse.ts#resolveReusableTrackSource"],
+  law: {
+    statement:
+      "An indexed recording from a different album cannot fill an album request. Static playlists can borrow it, and Flows can borrow it within 10 seconds at enabled quality. Borrowed files keep their path, read-only status and album metadata.",
+    authority:
+      "Lee (lklynet), https://github.com/lklynet/aurral/issues/2870#issuecomment-7703961305, ADR 0003 and the existing Flow duration and quality constraints.",
+    limits:
+      "One indexed FLAC with a matching recording ID, no completed job or local filename match.",
+  },
+  histories: {
+    arbitrary: indexedArb,
+    runs: 40,
+    fixedSeeds: [20261215],
+    states: ["album", "same-album", "playlist", "flow", "too-long", "disabled"],
+    constructed: [
+      { name: "compilation", enters: ["album"], build: () => indexedExample },
+      {
+        name: "same-release",
+        enters: ["same-album"],
+        build: () => ({ ...indexedExample, sameAlbum: true }),
+      },
+      {
+        name: "static",
+        enters: ["playlist"],
+        build: (): IndexedHistory => ({ ...indexedExample, request: "playlist" }),
+      },
+      {
+        name: "boundary",
+        enters: ["flow"],
+        build: (): IndexedHistory => ({ ...indexedExample, request: "flow", gap: 10_000 }),
+      },
+      {
+        name: "outside",
+        enters: ["too-long"],
+        build: (): IndexedHistory => ({ ...indexedExample, request: "flow", gap: 10_001 }),
+      },
+      {
+        name: "disabled-tier",
+        enters: ["disabled"],
+        build: (): IndexedHistory => ({ ...indexedExample, request: "flow", enabled: false }),
+      },
+    ],
+  },
+  model: modelIndexed,
+  reached: (h) => {
+    if (h.sameAlbum) return ["same-album"];
+    if (h.request !== "flow") return [h.request];
+    if (h.gap === null || h.gap > 10_000) return ["too-long"];
+    return [h.enabled ? "flow" : "disabled"];
+  },
+  driver: async (h, observe) => {
+    await withTempRoot(async (root) => {
+      resetReuseState(["flow-a"]);
+      db.exec("SAVEPOINT indexed_reuse");
+      try {
+        dbOps.updateSettings({
+          qualityProfile: { enabled: [h.enabled ? "flac-standard" : "mp3-320"] },
+        });
+        const file = await indexRecording(root, h.readOnly);
+        const { source } = await resolveReusableTrackSource(
+          {
+            artistName: "Band",
+            trackName: "Song",
+            trackMbid: "rec",
+            albumName: h.sameAlbum ? "Original EP" : "Best Of",
+            albumMbid: h.withAlbumId ? (h.sameAlbum ? "ep" : "best") : null,
+            durationMs: h.gap === null ? null : 200_000 + h.gap,
+            requestGroupId: h.request === "album" ? "album-request" : null,
+          },
+          {
+            targetPlaylistType: h.request === "flow" ? "flow-a" : "library",
+            downloadRoot: path.join(root, "music"),
+            anyAlbum: h.request === "playlist",
+          },
+        );
+        observe(
+          "source",
+          source && {
+            original: source.sourcePath === file,
+            external: source.externalPath === file,
+            album: source.albumName,
+            metadata: source.albumMetadata?.albumName ?? null,
+          },
+        );
+      } catch (error) {
+        observe("error", String(error));
+      } finally {
+        db.exec("ROLLBACK TO indexed_reuse; RELEASE indexed_reuse");
+      }
+    });
+  },
+  check: (_h, observations, expected) => {
+    const err = readError(observations);
+    if (err !== null) return violation("error", err, "indexed");
+    return differs("source", "indexed", readObs(observations, "source"), expected) ?? pass;
+  },
+  calibrations: [
+    {
+      name: "borrowed-for-album",
+      law: "indexed",
+      history: { constructed: "compilation" },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === "source"
+            ? {
+                ...o,
+                value: {
+                  original: true,
+                  external: true,
+                  album: "Original EP",
+                  metadata: "Original EP",
+                },
+              }
+            : o,
         ),
     },
   ],

@@ -1,3 +1,5 @@
+import { useTasteMenuItem } from "../../../hooks/useTasteMenuItem";
+import { playlistTasteKey } from "../../../../../lib/tasteProfile.ts";
 import { CollectionSectionHeading } from "../../../components/CollectionSectionHeading";
 import { useMemo, useState, useCallback, type ReactNode } from "react";
 import type { IconComponent } from "../../../components/icons";
@@ -215,11 +217,13 @@ function buildPlaylistTrackCurateItems<T extends PlaylistPanelTrack>(
   >,
   playlistMenuProps: PlaylistTrackMenuProps<T> | null,
   share: ReturnType<typeof useShareMenuItem>,
+  tasteItem: ReturnType<typeof useTasteMenuItem>,
 ) {
   return [
     ...trackMenuItems({
       track: props.track,
       share,
+      tasteItem,
       picker: playlistMenuProps,
       artistLink: props.artistLink,
       albumLink: props.albumLink,
@@ -244,9 +248,10 @@ function PlaylistTrackKebabMenu<T extends PlaylistPanelTrack>(
   const playlistMenuProps = rawProps.playlistMenuProps ?? null;
   const pluginItems = usePluginActions();
   const share = useShareMenuItem();
+  const tasteItem = useTasteMenuItem();
   const trackId = props.track.libraryTrackId;
   const manageItems = buildPlaylistTrackManageItems(props);
-  const curateItems = buildPlaylistTrackCurateItems(props, playlistMenuProps, share);
+  const curateItems = buildPlaylistTrackCurateItems(props, playlistMenuProps, share, tasteItem);
   const items = groupMenuItems(props.queueItems, curateItems, [
     manageItems.length > 0
       ? {
@@ -312,7 +317,7 @@ function FlowTrackStatus({ track, searching }: { track: PlaylistPanelTrack; sear
   }
   return (
     <ActivityLink
-      view={track.status === "blocked" ? "review" : "overview"}
+      view={track.status === "blocked" ? "review" : "queue"}
       className={`flow-track-status is-${tone}`}
       aria-label={`${text}, view activity`}
     >
@@ -333,25 +338,29 @@ export function usePlaylistTrackPlayback<T extends PlaylistPanelTrack>({
   const previewOnly = counts.full === 0 && counts.previews > 0;
   const getQueueTracks = useCallback(
     () =>
-      playlistQueue(tracks, previewOnly).map((track) =>
-        normalizePlaylistQueueTrack(track, { recordHistory }),
-      ),
-    [previewOnly, recordHistory, tracks],
+      playlistQueue(tracks).map((track) => normalizePlaylistQueueTrack(track, { recordHistory })),
+    [recordHistory, tracks],
   );
+  const tasteItem = useTasteMenuItem();
   const toolbar = useAlbumTrackListToolbar({ getQueueTracks, playbackSource });
-  const { playQueue, togglePlayPause, currentTrack, matchesSource, isPlaying, isLoading } =
+  const { playQueue, togglePlayPause, queue, currentTrack, matchesSource, isPlaying, isLoading } =
     useAudioQueue();
-  const previewActive = matchesSource(playbackSource) && currentTrack?.isPreview;
+  const previewActive =
+    matchesSource(playbackSource) &&
+    currentTrack?.isPreview &&
+    queue.every((track) => track.isPreview);
   const preview =
     counts.full && counts.previews
       ? {
-          full: counts.full,
+          total: counts.full + counts.previews,
           count: counts.previews,
           playing: Boolean(previewActive && (isPlaying || isLoading)),
           toggle: () => {
             if (previewActive) return togglePlayPause();
             playQueue(
-              playlistQueue(tracks, true).map((track) => normalizePlaylistQueueTrack(track)),
+              playlistQueue(tracks, "previews").map((track) =>
+                normalizePlaylistQueueTrack(track, { recordHistory }),
+              ),
               { source: playbackSource },
             );
           },
@@ -359,6 +368,7 @@ export function usePlaylistTrackPlayback<T extends PlaylistPanelTrack>({
       : undefined;
   return {
     ...toolbar,
+    tasteItem: tasteItem(playlistTasteKey(playbackSource)),
     counts,
     previewOnly,
     preview,
@@ -949,7 +959,12 @@ function usePlaylistTrackFiltering<T extends PlaylistPanelTrack>(params: {
   const { tracks, sortKey, sortDirection, query, showReasons, showTrackStatus, libraryOnly } =
     params;
   const sortedTracks = useMemo(
-    () => sortPlaylistTracks(libraryOnly ? playlistQueue(tracks) : tracks, sortKey, sortDirection),
+    () =>
+      sortPlaylistTracks(
+        libraryOnly ? playlistQueue(tracks, "owned") : tracks,
+        sortKey,
+        sortDirection,
+      ),
     [tracks, sortKey, sortDirection, libraryOnly],
   );
   const trackNumbers = useMemo(

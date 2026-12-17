@@ -158,15 +158,20 @@ jobs:
         with:
           persist-credentials: false
 
-      - run: docker build --check .
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+
+      - run: docker buildx build --check .
 
       - id: version
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           PR_NUMBER: ${{ github.event.number || github.run_id }}
         run: echo "value=pr.${PR_NUMBER}+${HEAD_SHA:0:7}" >> "${GITHUB_OUTPUT}"
-
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Build image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7

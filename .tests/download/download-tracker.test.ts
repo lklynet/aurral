@@ -1893,3 +1893,20 @@ test("album upgrade fallback keeps siblings ahead of later albums and behind an 
   ]);
   assert.equal(trackedJob(tracker, later).status, "downloading");
 });
+
+test("DownloadWorker.wake(0) schedules the loop immediately instead of waiting a cooldown", () => {
+  vi.useFakeTimers();
+  try {
+    const worker = new workerModule.DownloadWorker();
+    let ticks = 0;
+    worker.running = true;
+    worker.processLoop = () => {
+      ticks += 1;
+    };
+    worker.wake(0);
+    vi.advanceTimersByTime(10);
+    assert.equal(ticks, 1);
+  } finally {
+    vi.useRealTimers();
+  }
+});

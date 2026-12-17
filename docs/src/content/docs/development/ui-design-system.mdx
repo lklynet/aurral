@@ -72,7 +72,7 @@ Use the same artist page from Library, Discover, and Search. Start on owned trac
 
 The entry point only chooses the opening sections. Use the same playback, favorite, queue, playlist and management actions for a matched artist everywhere. Starting a song from the artist card, **Popular** or **Tracks** shares one artist queue. Opening the page or switching sections keeps the current song and position. Respect the listener’s permissions and keep plugin actions available in **More**.
 
-Count playable files and releases with at least one file in the hero. **Play** and **Shuffle** use the full collection, including tracks outside **Popular**. Label samples on each row and keep their queue separate. When there are no files, the primary action is **Preview**. Keep monitoring under **More** for owned artists.
+Count playable files and releases with at least one file in the hero. **Play** and **Shuffle** use the full collection, including tracks outside **Popular**. Include missing Popular tracks as labeled previews. When there are no files, the primary action is **Preview**. Keep monitoring under **More** for owned artists.
 
 ## Color and surfaces
 
@@ -91,7 +91,7 @@ The dark theme uses a true black page. The sidebar and top bar sit one step ligh
 
 On desktop the page is one rounded panel inside a chrome gutter. The top bar, sidebar, full player bar, and side panel share one flat chrome color. An empty edge keeps an 8px gutter.
 
-Put **Activity** after search, with a warning dot only for downloads the user can review. The icon opens and closes a compact panel below the header. On mobile, the panel fills the space below the header. Group active downloads and page the details so the panel stays small even during a large import. On desktop, follow it with the bottom player and side panel controls, then the profile menu. Use unboxed icons with the same color and weight whether the panels are open or closed. Disable the player control while the player is absent so search stays put. The side panel remembers its tab and width. Drag its left edge to resize it up to 40% of the window.
+Put **Activity** after search, with a warning dot only for downloads the user can review. The icon opens and closes a compact panel below the header. Keep the panel compact on mobile too. Show the queue and review counts with a short preview. **Open Activity** leads to a full page with search, groups and paginated lists. On desktop, follow it with the bottom player and side panel controls, then the profile menu. Use unboxed icons with the same color and weight whether the panels are open or closed. Disable the player control while the player is absent so search stays put. The side panel remembers its tab and width. Drag its left edge to resize it up to 40% of the window.
 
 The desktop mini player floats at the bottom center. Keep the cover, title, artist, playback controls, and a thin progress line visible. The cover and text expand the player. The app shell provides clearance for the last row and keyboard focus. Leave player spacing out of individual pages.
 
@@ -140,7 +140,7 @@ Keep adjacent actions the same height. Collection headers share `--native-librar
 
 ## Playback and Library actions
 
-**Play**, **Shuffle**, **Play next** and **Add to queue** use full songs only. In a mixed selection, keep the full songs in order. Omit queue actions when there are none. **Preview** on a song plays one sample. Only an explicit collection **Preview** starts a queue of samples. **Pause** pauses the current queue. In Library, browsing a few albums must never determine what a page action plays.
+**Play** and **Shuffle** include Library tracks and previews. **Play next** and **Add to queue** still use Library tracks only. Omit queue actions when there are none. **Preview** on a song temporarily interrupts the queue. A collection preview plays through its tracks in order. **Pause** pauses the current queue. In Library, browsing a few albums must never determine what a page action plays.
 
 On Library Overview, give **Recently played**, **Recently added**, **Explore**, **Most played** and **Recently released** their own album rails in that order. Skip empty rails. **Explore** samples playable albums at random. On the other rails, **Show all** carries the sort and library source into Albums without changing the listener’s saved sort. Keep mixes in Discover and playlists in Playlists.
 
@@ -150,14 +150,14 @@ Keep playlist creation to a name and optional description. Use the same dialog f
 
 Discover, Favorites, Search and the sidebar open the same synced playlist. Use the saved order, cover, playback settings and management actions. Keep the heart tied to the original catalog playlist. Syncing during playback preserves the queue, playback position, highlighted song and pause control. Stopping sync leaves an editable playlist.
 
-Use the same section heading as the artist page. Open mixed playlists on **All tracks**. **In Library** keeps the original track numbers and limits search and selection to full songs. Show **Tracks** alone when switching would show the same list or an empty one. Keep one primary action. On mixed playlists, **Play 42 tracks** and **Shuffle** play full songs. Offer previews on individual rows and in **More**. For a playlist with only samples, use **Preview**.
+Use the same section heading as the artist page. Open mixed playlists on **All tracks**. **In Library** keeps the original track numbers and limits search and selection to full songs. Show **Tracks** alone when switching would show the same list or an empty one. Keep one primary action. On mixed playlists, **Play** and **Shuffle** include every playable track in the count. Offer previews on individual rows and in **More**. For a playlist with only samples, use **Preview**.
 
 Leave playable tracks unmarked. For unavailable tracks, mute the row and show the reason in the leading slot or beside the artist on narrow screens. Keep previews labeled.
 
-Use `playlistPlaybackCounts` on the resolved tracks. A mixed playlist might read **100 tracks · 42 in Library · 58 previews** with **42 owned · 58 previews** on its card. A card can use the track count until the listener opens or plays the playlist. Avoid fetching track lists just to fill captions. On the first play from a card, queue only full songs if any are available. Otherwise play one standalone preview. For a single source, use **50 tracks in Library** or **30 previews**. Count unavailable tracks separately and skip them in playback. A provider name describes the list's origin. A full track streamed from a friend still belongs to that friend.
+Use `playlistPlaybackCounts` on the resolved tracks. A mixed playlist might read **100 tracks · 42 in Library · 58 previews** with **42 owned · 58 previews** on its card. A card can use the track count until the listener opens or plays the playlist. Avoid fetching track lists just to fill captions. Playing from a card queues the same tracks as the detail page. For a single source, use **50 tracks in Library** or **30 previews**. Count unavailable tracks separately and skip them in playback. A provider name describes the list's origin. A full track streamed from a friend still belongs to that friend.
 
 - **Before playback**, use `PreviewChip` in place of a recording's duration, or before the artist on narrow rows. Use **No preview** for a missing clip. Keep navigation and permitted Library actions available. Resolve unknown sources on play without extra requests for labels. Keep the action busy while it loads. If the request fails, let the listener retry. Only report a missing preview after a successful lookup.
-- **During playback**, read the preview flag from the queue entry. Keep **Preview** first in the subtitle, including the queue, the compact player, Now playing, full screen, system playback controls and spoken labels. Show the clip's own clock. Saved Flow samples follow the same rule.
+- **During playback**, read the preview flag from the queue entry. Keep **Preview** first in the subtitle, including the queue, the compact player, Now playing, full screen, system playback controls and spoken labels. Show the actual stream duration, including for short fallback clips. Saved Flow samples follow the same rule.
 - **After a preview**, return to the interrupted track at its saved position and keep paused music paused. Switching samples preserves that same return point. Use `useTrackPlayback` for song rows, including the featured result. **Stop preview** on the item or in its touch menu and **Resume** in the player both return early. Use **Stop** for the visible button label where space is tight. In a collection preview, advance to the next sample instead.
 
 Use `useCatalogPlayback` and `CatalogPlaybackButton` for card playback, including Search. The waveform means **Preview**. A triangle means **Play**. While checking Library status, keep navigation available and wait to offer playback. The latest selection wins if two requests finish out of order. If playback fails, report the error and keep the current queue.
@@ -229,7 +229,7 @@ The stylesheet owns Aurral's own light and dark colors. Other themes are stored 
 
 Immersive mode also controls artwork washes at the top of Trending, detail pages, and profiles and in Now playing, plus decorative artwork backdrops in search. Use `useArtworkWash` for extracted background colors so they follow this preference. To tint a card's hover from its artwork, spread `artworkHoverTint` on the card and read `--card-tint-surface` and `--card-tint-text` in its CSS with a neutral fallback. The theme document keeps the stored `matchArtwork` field so existing account and browser preferences carry over.
 
-In Appearance, place the System, Light and Dark controls above the theme circles. Show built-in and custom themes together, mark the selection with a ring and check, and apply each choice immediately. Keep Immersive mode below the circles. Put creation, editing and import in **Appearance > Manage**. Show the same sample track and cover for each preset so the colors are easy to compare. Use the preset palette for the current light or dark mode and keep the preview independent of the playing track.
+In Appearance, place the System, Light and Dark controls above the theme circles. Show built-in themes as circles followed by **+ Custom**, which opens **Create theme**. Mark the selected preset with a ring and check. Use the palette for the current light or dark mode, independent of the playing track. List saved themes below the circles with a check for the selection and a pencil to open the editor. Apply each choice immediately. Keep **Immersive mode** below the themes.
 
 ## Reuse shared controls
 

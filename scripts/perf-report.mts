@@ -38,7 +38,7 @@ export function parseRun(value: unknown): RunResult {
     throw new Error("Not a perf run result");
   const { artists, albums, tracks } = value.seed;
   const entries = Object.entries(value.metrics);
-  if (!isAmount(artists) || !isAmount(albums) || !isAmount(tracks) || entries.length > 100)
+  if (!isAmount(artists) || !isAmount(albums) || !isAmount(tracks) || entries.length > 200)
     throw new Error("Not a perf run result");
   return {
     version: 1,

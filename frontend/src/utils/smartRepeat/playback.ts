@@ -9,7 +9,7 @@ type Source = {
 };
 
 export function playJukebox(
-  context: AudioContext,
+  output: GainNode,
   buffer: AudioBuffer,
   engine: InfiniteBeats,
   start: number,
@@ -17,14 +17,13 @@ export function playJukebox(
   onEnd: () => void,
   initialCount: number,
 ) {
-  const audioGain = context.createGain();
-  audioGain.connect(context.destination);
+  const { context } = output;
   const sources: Source[] = [];
 
   function playQuantum(when: number, offset: number, exit?: number) {
     const source = context.createBufferSource();
     source.buffer = buffer;
-    source.connect(audioGain);
+    source.connect(output);
     source.start(when, offset);
     const previous = sources.at(-1);
     if (previous) {
@@ -93,14 +92,12 @@ export function playJukebox(
   return {
     position,
     getJumps,
-    gain: audioGain.gain,
     stop() {
       clearInterval(timer);
       for (const source of sources) {
         source.node.onended = null;
         source.node.stop();
       }
-      audioGain.disconnect();
     },
   };
 }

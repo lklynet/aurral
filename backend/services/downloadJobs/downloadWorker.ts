@@ -47,6 +47,7 @@ import {
   getDownloadSourceNotConfiguredMessage,
   isAnyDownloadSourceConfigured,
 } from "../downloadSourceService.ts";
+import { prepareFastYtdlpTrackHere } from "../ytdlpPrepare.ts";
 import {
   isPipelinePayloadActive,
   restoreDownloadJobCancellations,
@@ -162,7 +163,8 @@ export class DownloadWorker {
   }
 
   _scheduleProcessIn(delayMs = JOB_COOLDOWN_MS) {
-    const waitMs = Math.max(250, Math.floor(Number(delayMs) || JOB_COOLDOWN_MS));
+    const parsed = Number(delayMs);
+    const waitMs = Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : JOB_COOLDOWN_MS;
     if (!this.running || this.processTimer) return;
     this.processTimer = setTimeout(() => {
       this.processTimer = null;
@@ -170,7 +172,7 @@ export class DownloadWorker {
     }, waitMs);
   }
 
-  wake(delayMs = 0) {
+  wake(delayMs = JOB_COOLDOWN_MS) {
     if (!this.running) return;
     if (this.processTimer) {
       clearTimeout(this.processTimer);
@@ -613,7 +615,7 @@ export class DownloadWorker {
               this.currentJob = null;
             }
             this._maybeStopWhenIdle();
-            this.wake(0);
+            this.wake(JOB_COOLDOWN_MS);
           });
         this.activeJobs.set(job.id, {
           playlistType: job.playlistType,
@@ -623,7 +625,7 @@ export class DownloadWorker {
     };
 
     this.processLoop();
-    this.scheduleReuseLinkRepair(true);
+    this.scheduleReuseLinkRepair(false);
   }
 
   _requestStop() {
@@ -685,6 +687,30 @@ export class DownloadWorker {
       cpuTotalMs: Math.round((cpuDelta.user + cpuDelta.system) / 1000),
       timingsMs: { completionCheck: Math.round(completionCheckMs) },
     };
+  }
+
+  _prefetchForFastYtdlp(job: DownloadJob) {
+    if (
+      process.env.NODE_ENV === "test" ||
+      job.cause?.kind !== "request" ||
+      job.requestKind !== "track"
+    ) {
+      return;
+    }
+    void prepareFastYtdlpTrackHere(
+      {
+        artistName: job.artistName,
+        trackName: job.trackName,
+        albumName: job.albumName,
+        albumMbid: job.albumMbid,
+        artistMbid: job.artistMbid,
+        trackMbid: job.trackMbid,
+        releaseMbid: job.releaseMbid,
+        durationMs: job.durationMs,
+        artistAliases: job.artistAliases,
+      },
+      { bypassBusyCheck: true },
+    ).catch(() => undefined);
   }
 
   async _tryHandleShortcutJob(job: DownloadJob, runGeneration: number): Promise<boolean> {
@@ -759,6 +785,7 @@ export class DownloadWorker {
 
     try {
       if (await this._tryHandleShortcutJob(job, runGeneration)) return;
+      this._prefetchForFastYtdlp(job);
       const { metadataUnreachable, ...resolvedTrack } = await resolveTrackSearchContext(job);
       this._assertJobCanContinue(job, runGeneration);
       // A quick search needs no release, so a track that starts with one
@@ -1095,7 +1122,7 @@ export async function startWorkerIfPending() {
   const pending = downloadTracker.getNextPending();
   if (!pending) return;
   if (downloadWorker.running) {
-    downloadWorker.wake();
+    downloadWorker.wake(0);
     return;
   }
   await downloadWorker.start();

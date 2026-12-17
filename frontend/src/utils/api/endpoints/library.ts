@@ -684,6 +684,9 @@ export const updateLibraryArtist = (
 const postTrackDownload = (track: Parameters<typeof requestLibraryTrack>[0]) =>
   parseResponse(libraryDownloadsClient.downloads.track.$post({ json: track }));
 
+export const prepareTrackDownload = (track: Parameters<typeof requestLibraryTrack>[0]) =>
+  libraryDownloadsClient.downloads.track.prepare.$post({ json: track }).catch(() => undefined);
+
 export const downloadTrackToLibrary = async (
   track: Parameters<typeof requestLibraryTrack>[0],
 ): Promise<WithAbsentKeys<Awaited<ReturnType<typeof postTrackDownload>>>> => {

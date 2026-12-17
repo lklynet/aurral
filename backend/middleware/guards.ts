@@ -127,6 +127,7 @@ const tokenPaths = [
   /^\/api\/playlists\/stream\/[^/]+$/i,
   /^\/api\/playlists\/staging-stream\/[^/]+$/i,
   /^\/api\/deezer\/preview$/i,
+  /^\/api\/previews$/i,
 ];
 
 const tokenArtworkPaths = [

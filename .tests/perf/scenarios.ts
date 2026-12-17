@@ -23,6 +23,7 @@ export type Scenario = {
 };
 
 export const DISCOVER_ARTIST = "90000000-0000-4000-8000-000000000001";
+export const PERF_LABEL = "90000000-0000-4000-8000-000000000020";
 const DISCOVER_ALBUM = "90000000-0000-4000-8000-000000000002";
 const SIMILAR_ARTIST = "90000000-0000-4000-8000-000000000003";
 
@@ -201,6 +202,21 @@ export const scenarios: Scenario[] = [
       ],
     },
   },
+  { name: "activity snapshot", activeJobs: 600, requests: () => ["/api/requests/snapshot"] },
+  {
+    name: "activity groups",
+    activeJobs: 600,
+    requests: () => [
+      "/api/requests/snapshot?counts=1",
+      "/api/requests/groups",
+      "/api/requests/controls",
+    ],
+  },
+  {
+    name: "activity page",
+    activeJobs: 600,
+    requests: () => ["/api/requests/snapshot?counts=1", "/api/requests/items?view=queue"],
+  },
   { name: "activity panel", requests: () => ["/api/requests/overview"] },
   {
     name: "activity search",
@@ -360,6 +376,15 @@ export const scenarios: Scenario[] = [
     requests: () => ["/api/discover/playlists/explore"],
   },
   {
+    name: "explore editorial hubs",
+    requests: () => [
+      "/api/discover/playlists/explore?category=moods",
+      "/api/discover/playlists/explore?category=scenes",
+      "/api/discover/playlists/explore?category=labels",
+      `/api/discover/playlists/discovery/label-${PERF_LABEL}`,
+    ],
+  },
+  {
     name: "genre channel",
     requests: () => ["/api/discover/playlists/explore?category=genre-jazz"],
   },
@@ -389,6 +414,17 @@ export const scenarios: Scenario[] = [
   {
     name: "native playlist search",
     requests: () => ["/api/search/playlists?catalog=aurral&q=jazz"],
+  },
+  {
+    name: "bridge song search",
+    requests: () => ["/api/library/bridge?q=track"],
+  },
+  {
+    name: "bridge two songs",
+    random: true,
+    method: "POST",
+    requests: () => ["/api/library/bridge"],
+    json: { from: 1, to: 22 },
   },
   {
     name: "song radio",
@@ -432,5 +468,24 @@ export const scenarios: Scenario[] = [
       recipe: { match: "all", rules: [], sort: "Recently added", seeds: [], limit: 25 },
     },
     requests: () => ["/api/playlists/smart-playlists"],
+  },
+  {
+    name: "track preview",
+    expectedStatus: 404,
+    requests: () => [
+      "/api/previews?artistName=Oasis&trackName=Wonderwall&durationMs=258000&prepare=resolve",
+    ],
+  },
+  {
+    name: "track download prepare",
+    method: "POST",
+    expectedStatus: 202,
+    json: {
+      artistName: "The Used",
+      trackName: "I Caught Fire",
+      albumName: "In Love and Death",
+      durationMs: 205000,
+    },
+    requests: () => ["/api/library/downloads/track/prepare"],
   },
 ];

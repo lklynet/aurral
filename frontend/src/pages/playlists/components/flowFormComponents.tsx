@@ -303,9 +303,11 @@ export function FlowFormFields({
             {toggle("autoDownload", "Download automatically")}
           </SettingsRow>
         )}
-        <SettingsRow label="Scrobble plays">
-          {toggle("recordHistory", "Scrobble plays")}
-        </SettingsRow>
+        {draft.recordHistory === false && (
+          <SettingsRow label="Scrobble plays">
+            {toggle("recordHistory", "Scrobble plays")}
+          </SettingsRow>
+        )}
         <SettingsRow label="Show in Library" help="List it with your playlists">
           {toggle("showInLibrary", "Show in Library")}
         </SettingsRow>

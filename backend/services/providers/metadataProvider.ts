@@ -20,6 +20,8 @@ import {
   albumSearchResponseSchema,
   artistDetailSchema,
   artistSearchResponseSchema,
+  editorialIndexSchema,
+  editorialTracksSchema,
   freshReleasesSchema,
   genreSchema,
   idLookupSchema,
@@ -28,6 +30,8 @@ import {
   playlistIndexSchema,
   playlistArtistsSchema,
   publishedTracksSchema,
+  relatedTrackSchema,
+  type EditorialEntry,
   type PlaylistEdition,
   playlistPoolSchema,
   searchAlbumItemSchema,
@@ -208,6 +212,8 @@ const METADATA_ENTITY_STALE_TTL_SECONDS = 30 * 24 * 60 * 60;
 const METADATA_SEARCH_CACHE_TTL_SECONDS = 24 * 60 * 60;
 const PLAYLIST_INDEX_PATH = "/v1/playlists";
 const PLAYLIST_ARTISTS_PATH = "/v1/playlist-artists/";
+const EDITORIAL_INDEX_PATH = "/v1/editorial";
+const EDITORIAL_ARTISTS_PATH = "/v1/editorial-artists/";
 const SHOWS_PATH = "/v1/shows";
 const FRESH_RELEASES_PATH = "/v1/fresh-releases";
 const FRESH_RELEASES_CACHE_TTL_SECONDS = 60 * 60;
@@ -365,9 +371,14 @@ function getUserAgent() {
 
 function isEntityMetadataPath(path: string) {
   return (
+    path.startsWith("/v1/recording/") ||
     path === PLAYLIST_INDEX_PATH ||
     path.startsWith(PLAYLIST_ARTISTS_PATH) ||
-    /^\/v1\/(?:(?:album|artist|genre|playlist-pools)\/[^/]+|playlists\/[^/]+\/[0-2])$/.test(path)
+    path === EDITORIAL_INDEX_PATH ||
+    path.startsWith(EDITORIAL_ARTISTS_PATH) ||
+    /^\/v1\/(?:(?:album|artist|genre|playlist-pools)\/[^/]+|(?:playlists|editorial)\/[^/]+\/[0-2])$/.test(
+      path,
+    )
   );
 }
 
@@ -409,8 +420,17 @@ function isRetryable(error: unknown) {
   );
 }
 
+function isShortTtlCatalogPath(path: string) {
+  return (
+    path === PLAYLIST_INDEX_PATH ||
+    path.startsWith(PLAYLIST_ARTISTS_PATH) ||
+    path === EDITORIAL_INDEX_PATH ||
+    path.startsWith(EDITORIAL_ARTISTS_PATH)
+  );
+}
+
 function getMetadataCachePolicy(path: string, value?: unknown) {
-  if (path === PLAYLIST_INDEX_PATH || path.startsWith(PLAYLIST_ARTISTS_PATH)) {
+  if (isShortTtlCatalogPath(path)) {
     return { freshTtlSeconds: 60 * 60, staleTtlSeconds: 24 * 60 * 60 };
   }
   if (isEntityMetadataPath(path)) {
@@ -1215,6 +1235,47 @@ export async function getGenreBySlug(slug: string, { signal }: MetadataRequestOp
   }
 }
 
+export async function getEditorialIndex({ signal }: MetadataRequestOptions = {}) {
+  try {
+    return await request(editorialIndexSchema, EDITORIAL_INDEX_PATH, {}, { signal });
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (isMetadataNotFoundError(error)) return null;
+    metadataNotFoundCache.set(`${getMetadataBaseUrl()}${EDITORIAL_INDEX_PATH}:{}`, true, 300);
+    logger.info("metadata", "Editorial catalog unavailable", {
+      error: asAppError(error)?.message ?? String(error),
+    });
+    return null;
+  }
+}
+
+export async function getEditorialEdition({ id, version }: Pick<EditorialEntry, "id" | "version">) {
+  try {
+    return await request(
+      editorialTracksSchema(version),
+      `${EDITORIAL_INDEX_PATH}/${encodeURIComponent(id)}/${version[0]}`,
+      { v: version },
+    );
+  } catch (error) {
+    if (isMetadataNotFoundError(error)) return null;
+    throw error;
+  }
+}
+
+export async function getEditorialArtistMembership(mbid: string) {
+  const id = mbid.toLowerCase();
+  try {
+    const doc = await request(playlistArtistsSchema, EDITORIAL_ARTISTS_PATH + id.slice(0, 2));
+    return doc.artists[id] ?? {};
+  } catch (error) {
+    if (isMetadataNotFoundError(error)) return {};
+    logger.info("metadata", "Editorial artist membership unavailable", {
+      error: asAppError(error)?.message ?? String(error),
+    });
+    return {};
+  }
+}
+
 export async function getPlaylistIndex({ signal }: MetadataRequestOptions = {}) {
   try {
     return await request(playlistIndexSchema, PLAYLIST_INDEX_PATH, {}, { signal });
@@ -1236,6 +1297,12 @@ export async function getPublishedTracks({ id, version }: PlaylistEdition) {
     if (isMetadataNotFoundError(error)) return null;
     throw error;
   }
+}
+
+export async function getRelatedTracks(recordingId: string) {
+  const endpoint = `/v1/recording/${recordingId}/similar`;
+  const data = await request(trackSearchResponseSchema, endpoint);
+  return readMany(relatedTrackSchema, data.tracks ?? [], { service: "Metadata", endpoint });
 }
 
 export async function getArtistPlaylistMembership(mbid: string) {

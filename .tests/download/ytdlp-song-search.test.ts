@@ -20,8 +20,15 @@ const [
   { downloadTracker },
   { processSourcePipelinePayload },
   { ytdlpSource },
-  { youtubeSongSearch },
+  {
+    clearPrefetchedYoutubeSongSearches,
+    clearPrefetchedYoutubeWebVideoSearches,
+    prefetchYoutubeSongSearch,
+    youtubeSongSearch,
+  },
   { processPipelinePayload },
+  { prepareFastYtdlpTrackHere, resetFastYtdlpPrepareState, resolvePreviewHere },
+  { getDownloadClient },
 ] = await setupIsolatedBackend(
   "ytdlp-song-search",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -30,6 +37,8 @@ const [
   () => import("../../backend/services/ytdlpSource.ts"),
   () => import("../../backend/services/apiClients/youtube.ts"),
   () => import("../../backend/services/downloadPipeline.ts"),
+  () => import("../../backend/services/ytdlpPrepare.ts"),
+  () => import("../../backend/services/download/downloadClientSettings.ts"),
 );
 
 type YtdlpPayload = import("../../backend/services/download/sourcePipeline.ts").SourcePayload;
@@ -233,6 +242,31 @@ test("YouTube Music search reads a song's artists, album, length, and cover", as
         "https://yt3.googleusercontent.com/UQNNiLjracajxkNN6U3ggqUwhYY3tJjiuwQcfqcPo8mOEDjmuWPx0BG29Sf-PrNbfLa3ORxLx8coKL39UA=w1200-h1200-l90-rj",
     },
   ]);
+});
+
+test("prefetched YouTube Music song search reuses the in-flight request once and recovers from failure", async () => {
+  const page: unknown = JSON.parse(
+    await readFile(new URL("./youtube-music-search.fixtures.json", import.meta.url), "utf8"),
+  );
+  vi.restoreAllMocks();
+  clearPrefetchedYoutubeSongSearches();
+  let calls = 0;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+    calls += 1;
+    if (calls === 2) return new Response("error", { status: 503 });
+    return Response.json(page);
+  });
+
+  void prefetchYoutubeSongSearch("The Used I Caught Fire");
+  const first = await youtubeSongSearch.search("The Used I Caught Fire");
+  assert.equal(calls, 1);
+  assert.equal(first[0]?.id, "FfaeB0jZAso");
+
+  void prefetchYoutubeSongSearch("Retry Query");
+  const retried = await youtubeSongSearch.search("Retry Query");
+  assert.equal(calls, 3);
+  assert.equal(retried[0]?.id, "FfaeB0jZAso");
+  clearPrefetchedYoutubeSongSearches();
 });
 
 for (const { name, track, chosen } of [
@@ -610,6 +644,39 @@ test("yt-dlp imports a YouTube Music song whose cover cannot be fetched", async 
   assert.equal((await importDreams()).picture, undefined);
 });
 
+test("yt-dlp does not block download on cover fetch and writes cover with tags during finalize", async () => {
+  let releaseCover: ((response: Response) => void) | undefined;
+  const coverReady = new Promise<Response>((resolve) => {
+    releaseCover = resolve;
+  });
+  await useFixtures((fixtures) => {
+    requireFixture(fixtures.songs.swJOIjjW69U).cover = COVER;
+    requireFixture(fixtures.songs["5oWyMakvQew"]).cover = COVER;
+  });
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    assert.equal(String(input), COVER);
+    return coverReady;
+  });
+
+  const { jobId, next } = await search(dreams);
+  const finalize = await runPipeline({ ...next, destination: "ytdlp-cover-async" });
+  assert.ok(
+    finalize && "downloadedPath" in finalize && typeof finalize.downloadedPath === "string",
+  );
+  assert.equal((await parseFile(finalize.downloadedPath)).common.picture, undefined);
+
+  releaseCover?.(new Response(jpeg, { headers: { "content-type": "image/jpeg" } }));
+  await runPipeline(finalize);
+
+  const job = downloadTracker.getJob(jobId);
+  assert.equal(job?.status, "done", job?.error || "");
+  assert.ok(job.finalPath);
+  const { title, picture } = (await parseFile(job.finalPath)).common;
+  assert.equal(title, "Dreams");
+  assert.equal(picture?.length, 1);
+  assert.deepEqual(Buffer.from(picture[0]?.data ?? []), jpeg);
+});
+
 for (const { name, request, kept } of [
   { name: "keeps the cover of a song on the requested album", request: {}, kept: true },
   {
@@ -761,6 +828,22 @@ test("yt-dlp waits out YouTube's limit without asking YouTube again and then fin
   assert.equal(downloadTracker.getJob(jobId)?.status, "done");
 });
 
+test("a rate limit on a prepared song stops fallback searches and further preparations", async () => {
+  const at = usePastClock();
+  const fetchSpy = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () => new Response(null, { status: 429 }));
+  const prepare = (trackName: string) =>
+    prepareFastYtdlpTrackHere({ artistName: "Artist", trackName });
+  await prepare("First");
+  at(5);
+  await prepare("Second");
+  assert.equal(fetchSpy.mock.calls.length, 1);
+  at(16);
+  await prepare("Third");
+  assert.equal(fetchSpy.mock.calls.length, 2);
+});
+
 test("yt-dlp gives up on a track after YouTube limits it for six hours", async () => {
   const at = usePastClock();
   await useFixtures((fixtures) => {
@@ -798,4 +881,272 @@ test("yt-dlp keeps a chosen Manual Search result through YouTube's limit", async
   assert.deepEqual([finalize?.phase, finalize?.delaySeconds], ["finalize", 0]);
   await step(finalize);
   assert.equal(downloadTracker.getJob(jobId)?.status, "done");
+});
+
+test("a preview uses the official video when YouTube Music only has a longer version", async () => {
+  const youtube = await import("../../backend/services/apiClients/youtube.ts");
+  vi.spyOn(youtube, "prefetchYoutubeSongSearch").mockResolvedValue([
+    {
+      id: "IOqXiyqNAnU",
+      title: "Summer of 69 (Classic Version)",
+      artists: ["Bryan Adams"],
+      album: "Classic",
+      durationSec: 249,
+      cover: null,
+    },
+  ]);
+  const url = "https://www.youtube.com/watch?v=9f06QZCVUHg";
+  const videos = vi.spyOn(youtube, "prefetchYoutubeWebVideoSearch").mockResolvedValue([
+    {
+      id: "9f06QZCVUHg",
+      title: "Bryan Adams - Summer Of 69 (Official Music Video)",
+      channel: "Bryan Adams",
+      url,
+      durationSec: 208,
+      liveStatus: "",
+    },
+  ]);
+  const client = getDownloadClient("ytdlp");
+  vi.spyOn(client, "warmUp").mockImplementation(() => {});
+  const audio = {
+    info: { id: "9f06QZCVUHg", ext: "m4a" },
+    url: "https://audio.googlevideo.com/preview",
+    filesize: 1234,
+    httpHeaders: {},
+  };
+  const preview = vi.spyOn(client, "previewAudio").mockResolvedValue(audio);
+  const track = {
+    artistName: "Bryan Adams",
+    trackName: "Summer of ’69",
+    albumName: "Reckless",
+    durationMs: 216_373,
+  };
+  const { previewStream } = await import("../../backend/services/previewStream.ts");
+  vi.spyOn(globalThis, "fetch").mockImplementation(
+    async () =>
+      new Response(new Uint8Array(audio.filesize), {
+        status: 206,
+        headers: { "Content-Range": "bytes 0-1233/1234" },
+      }),
+  );
+  const request = new Request("http://localhost/previews", { headers: { range: "bytes=0-3" } });
+  const hover = previewStream(track, request, "resolve");
+  const play = previewStream(track, request);
+  assert.equal(await hover, null);
+  assert.equal((await play)?.status, 206);
+  assert.equal(videos.mock.calls.length, 2);
+  assert.deepEqual(preview.mock.calls, [[url]]);
+  preview.mockResolvedValue({ ...audio, info: { ...audio.info, id: "IOqXiyqNAnU" } });
+  assert.equal(await resolvePreviewHere(track), null);
+});
+
+test("prepareFastYtdlpTrackHere falls back to video prefetch when songs are review-only and dedupes", async () => {
+  resetFastYtdlpPrepareState();
+  clearPrefetchedYoutubeSongSearches();
+  clearPrefetchedYoutubeWebVideoSearches();
+  const ytdlp = getDownloadClient("ytdlp");
+  const prefetchedUrls: string[] = [];
+  vi.spyOn(ytdlp, "warmUp").mockImplementation(() => {});
+  vi.spyOn(ytdlp, "prefetchAudio").mockImplementation((url: string) => {
+    prefetchedUrls.push(url);
+    return Promise.resolve(null);
+  });
+
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+    const body = JSON.parse(String(init?.body || "{}")) as {
+      context?: { client?: { clientName?: string } };
+      query?: string;
+    };
+    if (body.context?.client?.clientName === "WEB_REMIX") {
+      return Response.json({
+        contents: {
+          tabbedSearchResultsRenderer: {
+            tabs: [
+              {
+                tabRenderer: {
+                  selected: true,
+                  content: {
+                    sectionListRenderer: {
+                      contents: [
+                        {
+                          musicShelfRenderer: {
+                            title: { runs: [{ text: "Songs" }] },
+                            contents: [
+                              {
+                                musicResponsiveListItemRenderer: {
+                                  playlistItemData: { videoId: "rev11111111" },
+                                  flexColumns: [
+                                    {
+                                      musicResponsiveListItemFlexColumnRenderer: {
+                                        text: { runs: [{ text: "Time" }] },
+                                      },
+                                    },
+                                    {
+                                      musicResponsiveListItemFlexColumnRenderer: {
+                                        text: {
+                                          runs: [
+                                            { text: "Pink Floyd" },
+                                            { text: " • " },
+                                            {
+                                              text: "The Dark Side of the Moon",
+                                              navigationEndpoint: {
+                                                browseEndpoint: { browseId: "MPREb_dsotm" },
+                                              },
+                                            },
+                                            { text: " • " },
+                                            { text: "6:54" },
+                                          ],
+                                        },
+                                      },
+                                    },
+                                  ],
+                                },
+                              },
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      });
+    }
+    return Response.json({
+      contents: {
+        twoColumnSearchResultsRenderer: {
+          primaryContents: {
+            sectionListRenderer: {
+              contents: [
+                {
+                  itemSectionRenderer: {
+                    contents: [
+                      {
+                        videoRenderer: {
+                          videoId: "vid22222222",
+                          title: { runs: [{ text: "Pink Floyd - Time (Official Audio)" }] },
+                          ownerText: { runs: [{ text: "Pink Floyd" }] },
+                          lengthText: { simpleText: "7:03" },
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+    });
+  });
+
+  const track = {
+    artistName: "Pink Floyd",
+    trackName: "Time",
+    albumName: "The Dark Side of the Moon",
+    durationMs: 423_000,
+  };
+  assert.equal(await prepareFastYtdlpTrackHere(track), true);
+  assert.deepEqual(prefetchedUrls, ["https://www.youtube.com/watch?v=vid22222222"]);
+  assert.equal(await prepareFastYtdlpTrackHere(track), false);
+  resetFastYtdlpPrepareState();
+});
+
+test("prepareFastYtdlpTrackHere respects busy downloads by default and bypasses when requested for an active job", async () => {
+  resetFastYtdlpPrepareState();
+  clearPrefetchedYoutubeSongSearches();
+  clearPrefetchedYoutubeWebVideoSearches();
+  const ytdlp = getDownloadClient("ytdlp");
+  const prefetchedUrls: string[] = [];
+  vi.spyOn(ytdlp, "warmUp").mockImplementation(() => {});
+  vi.spyOn(ytdlp, "prefetchAudio").mockImplementation((url: string) => {
+    prefetchedUrls.push(url);
+    return Promise.resolve(null);
+  });
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    Response.json({
+      contents: {
+        tabbedSearchResultsRenderer: {
+          tabs: [
+            {
+              tabRenderer: {
+                selected: true,
+                content: {
+                  sectionListRenderer: {
+                    contents: [
+                      {
+                        musicShelfRenderer: {
+                          title: { runs: [{ text: "Songs" }] },
+                          contents: [
+                            {
+                              musicResponsiveListItemRenderer: {
+                                playlistItemData: { videoId: "a5uQMwRMHcs" },
+                                flexColumns: [
+                                  {
+                                    musicResponsiveListItemFlexColumnRenderer: {
+                                      text: { runs: [{ text: "Instant Crush" }] },
+                                    },
+                                  },
+                                  {
+                                    musicResponsiveListItemFlexColumnRenderer: {
+                                      text: {
+                                        runs: [
+                                          { text: "Daft Punk" },
+                                          { text: " • " },
+                                          {
+                                            text: "Random Access Memories",
+                                            navigationEndpoint: {
+                                              browseEndpoint: { browseId: "MPREb_ram" },
+                                            },
+                                          },
+                                          { text: " • " },
+                                          { text: "5:37" },
+                                        ],
+                                      },
+                                    },
+                                  },
+                                ],
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    }),
+  );
+
+  const job1 = downloadTracker.addJob(
+    { artistName: "Busy Artist 1", trackName: "Busy Track 1" },
+    "library",
+  );
+  const job2 = downloadTracker.addJob(
+    { artistName: "Busy Artist 2", trackName: "Busy Track 2" },
+    "library",
+  );
+  assert.ok(job1 && job2);
+  downloadTracker.setDownloading(job1);
+  downloadTracker.setDownloading(job2);
+
+  const track = {
+    artistName: "Daft Punk",
+    trackName: "Instant Crush",
+    albumName: "Random Access Memories",
+    durationMs: 337_000,
+  };
+  assert.equal(await prepareFastYtdlpTrackHere(track), false);
+  assert.deepEqual(prefetchedUrls, []);
+
+  assert.equal(await prepareFastYtdlpTrackHere(track, { bypassBusyCheck: true }), true);
+  assert.deepEqual(prefetchedUrls, ["https://music.youtube.com/watch?v=a5uQMwRMHcs"]);
+  resetFastYtdlpPrepareState();
 });

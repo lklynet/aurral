@@ -1,4 +1,7 @@
+import * as v from "valibot";
+import { assertYoutubeReady, pauseYoutube, youtubeLimited } from "./youtubeLimit.ts";
 import createCache from "./simpleCache.ts";
+import { lenient, lenientText, readOne } from "../integrationData.ts";
 import {
   bestArtistSimilarity,
   compareRecording,
@@ -46,6 +49,527 @@ export const youtubeArtistVideosCache = createCache<CachedArtistVideo[]>(24 * 36
 const inflight = new Map<string, ReturnType<typeof findVideo>>();
 const artistVideosInflight = new Map<string, Promise<CachedArtistVideo[]>>();
 const YOUTUBE_REQUEST_TIMEOUT_MS = 10_000;
+const YOUTUBE_FAST_SEARCH_TIMEOUT_MS = 3_000;
+const YOUTUBE_RETRY_SEARCH_TIMEOUT_MS = 7_000;
+const YTMUSIC_SEARCH_URL = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false";
+const YTMUSIC_SONG_PARAMS = "EgWKAQIIAWoMEAMQBBAJEAoQBRAV";
+const YTMUSIC_CLIENT_VERSION = "1.20260101.01.00";
+const YTWEB_VIDEO_PARAMS = "EgIQAQ%3D%3D";
+const YTWEB_CLIENT_VERSION = "2.20260101.01.00";
+const DURATION_TEXT_PATTERN = /^\d+(?::\d{2})+$/u;
+const SONG_PREFETCH_TTL_MS = 5 * 60_000;
+const SONG_PREFETCH_LIMIT = 64;
+
+export type YoutubeWebVideoResult = {
+  id: string;
+  title: string;
+  url: string;
+  channel: string;
+  durationSec: number | null;
+  liveStatus: string;
+};
+
+const ytRunSchema = v.looseObject({
+  text: lenientText,
+  navigationEndpoint: lenient(
+    v.looseObject({
+      watchEndpoint: lenient(
+        v.looseObject({
+          videoId: lenientText,
+          watchEndpointMusicSupportedConfigs: lenient(
+            v.looseObject({
+              watchEndpointMusicConfig: lenient(
+                v.looseObject({
+                  musicVideoType: lenientText,
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
+      browseEndpoint: lenient(
+        v.looseObject({
+          browseId: lenientText,
+          browseEndpointContextSupportedConfigs: lenient(
+            v.looseObject({
+              browseEndpointContextMusicConfig: lenient(
+                v.looseObject({
+                  pageType: lenientText,
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
+    }),
+  ),
+});
+
+const ytTextRunsSchema = v.looseObject({
+  runs: lenient(v.array(ytRunSchema)),
+});
+
+const ytSongItemSchema = v.looseObject({
+  playlistItemData: lenient(v.looseObject({ videoId: lenientText })),
+  thumbnail: lenient(
+    v.looseObject({
+      musicThumbnailRenderer: lenient(
+        v.looseObject({
+          thumbnail: lenient(
+            v.looseObject({
+              thumbnails: lenient(v.array(v.looseObject({ url: lenientText }))),
+            }),
+          ),
+        }),
+      ),
+    }),
+  ),
+  flexColumns: lenient(
+    v.array(
+      v.looseObject({
+        musicResponsiveListItemFlexColumnRenderer: lenient(
+          v.looseObject({
+            text: lenient(ytTextRunsSchema),
+          }),
+        ),
+      }),
+    ),
+  ),
+});
+
+const ytMusicSearchResponseSchema = v.looseObject({
+  contents: lenient(
+    v.looseObject({
+      tabbedSearchResultsRenderer: lenient(
+        v.looseObject({
+          tabs: lenient(
+            v.array(
+              v.looseObject({
+                tabRenderer: lenient(
+                  v.looseObject({
+                    selected: lenient(v.boolean()),
+                    content: lenient(
+                      v.looseObject({
+                        sectionListRenderer: lenient(
+                          v.looseObject({
+                            contents: lenient(
+                              v.array(
+                                v.looseObject({
+                                  musicShelfRenderer: lenient(
+                                    v.looseObject({
+                                      title: lenient(ytTextRunsSchema),
+                                      contents: lenient(
+                                        v.array(
+                                          v.looseObject({
+                                            musicResponsiveListItemRenderer:
+                                              lenient(ytSongItemSchema),
+                                          }),
+                                        ),
+                                      ),
+                                    }),
+                                  ),
+                                }),
+                              ),
+                            ),
+                          }),
+                        ),
+                      }),
+                    ),
+                  }),
+                ),
+              }),
+            ),
+          ),
+        }),
+      ),
+    }),
+  ),
+});
+
+type YtRun = v.InferOutput<typeof ytRunSchema>;
+type YtSongItem = v.InferOutput<typeof ytSongItemSchema>;
+
+function parseDurationText(details: string[]) {
+  for (let index = details.length - 1; index >= 0; index -= 1) {
+    const value = details[index]?.trim() ?? "";
+    if (!DURATION_TEXT_PATTERN.test(value)) continue;
+    const seconds = value.split(":").reduce((total, part) => total * 60 + Number(part), 0);
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+  }
+  return null;
+}
+
+function isAlbumBrowseRun(run: YtRun) {
+  const endpoint = run.navigationEndpoint?.browseEndpoint;
+  const pageType =
+    endpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType;
+  return pageType === "MUSIC_PAGE_TYPE_ALBUM" || Boolean(endpoint?.browseId?.startsWith("MPREb_"));
+}
+
+function readFlexColumnRuns(item: YtSongItem, index: number): YtRun[] {
+  return item.flexColumns?.[index]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs ?? [];
+}
+
+function readWatchEndpoint(runs: YtRun[]) {
+  return runs.find((run) => run.navigationEndpoint?.watchEndpoint)?.navigationEndpoint
+    ?.watchEndpoint;
+}
+
+function readSongCover(item: YtSongItem): string | null {
+  const thumbs = item.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ?? [];
+  const coverUrl = thumbs.at(-1)?.url || thumbs[0]?.url || "";
+  return coverUrl ? coverUrl.replace(/=w\d+-h\d+/u, "=w1200-h1200") : null;
+}
+
+function readSongArtists(details: string[]) {
+  const bullet = details.indexOf(" • ");
+  return details.slice(0, Math.max(bullet, 0)).filter((name) => name !== ", " && name !== " & ");
+}
+
+function isNonSongWatch(watch: ReturnType<typeof readWatchEndpoint>) {
+  const videoType =
+    watch?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType;
+  return Boolean(videoType && videoType !== "MUSIC_VIDEO_TYPE_ATV");
+}
+
+function joinRunText(runs: YtRun[]) {
+  return runs.map((run) => run.text ?? "").join("");
+}
+
+function parseSongItem(item: YtSongItem): YoutubeSongResult | null {
+  const titleRuns = readFlexColumnRuns(item, 0);
+  const watch = readWatchEndpoint(titleRuns);
+  if (isNonSongWatch(watch)) return null;
+  const id = item.playlistItemData?.videoId || watch?.videoId || "";
+  const title = joinRunText(titleRuns);
+  if (!id || !title) return null;
+  const detailRuns = readFlexColumnRuns(item, 1);
+  const details = detailRuns.map((run) => run.text ?? "");
+  return {
+    id,
+    title,
+    artists: readSongArtists(details),
+    album: detailRuns.find(isAlbumBrowseRun)?.text ?? null,
+    durationSec: parseDurationText(details),
+    cover: readSongCover(item),
+  };
+}
+
+function isSongsShelf(titleRuns: YtRun[] | undefined) {
+  return (
+    joinRunText(titleRuns ?? [])
+      .trim()
+      .toLowerCase() === "songs"
+  );
+}
+
+function readSelectedTabSections(parsed: v.InferOutput<typeof ytMusicSearchResponseSchema>) {
+  const tabs = parsed.contents?.tabbedSearchResultsRenderer?.tabs ?? [];
+  const tab =
+    tabs.find((entry) => entry.tabRenderer?.selected)?.tabRenderer ?? tabs[0]?.tabRenderer;
+  return tab?.content?.sectionListRenderer?.contents ?? [];
+}
+
+function readSongShelfItems(parsed: v.InferOutput<typeof ytMusicSearchResponseSchema>) {
+  const shelves = readSelectedTabSections(parsed)
+    .map((section) => section.musicShelfRenderer)
+    .filter((shelf): shelf is NonNullable<typeof shelf> => Boolean(shelf));
+  const songShelf = shelves.find((shelf) => isSongsShelf(shelf.title?.runs)) ?? shelves[0];
+  return songShelf?.contents ?? [];
+}
+
+async function fetchWithFastTimeoutRetry(
+  url: string,
+  init: Omit<RequestInit, "signal">,
+  timeoutMs = YOUTUBE_REQUEST_TIMEOUT_MS,
+) {
+  const search = async (timeout: number) => {
+    assertYoutubeReady();
+    const response = await fetch(url, { ...init, signal: AbortSignal.timeout(timeout) });
+    if (response.status === 429) {
+      pauseYoutube();
+      assertYoutubeReady();
+    }
+    return response;
+  };
+  const firstTimeout = Math.min(timeoutMs, YOUTUBE_FAST_SEARCH_TIMEOUT_MS);
+  try {
+    return await search(firstTimeout);
+  } catch (error) {
+    const remaining = Math.min(timeoutMs - firstTimeout, YOUTUBE_RETRY_SEARCH_TIMEOUT_MS);
+    if (error instanceof Error && error.name === "TimeoutError" && remaining > 0) {
+      return search(remaining);
+    }
+    throw error;
+  }
+}
+
+async function fetchYoutubeMusicSongs(query: string): Promise<YoutubeSongResult[]> {
+  const response = await fetchWithFastTimeoutRetry(YTMUSIC_SEARCH_URL, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: "https://music.youtube.com",
+    },
+    body: JSON.stringify({
+      context: {
+        client: {
+          clientName: "WEB_REMIX",
+          clientVersion: YTMUSIC_CLIENT_VERSION,
+          hl: "en",
+          gl: "US",
+        },
+      },
+      query,
+      params: YTMUSIC_SONG_PARAMS,
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(`YouTube Music search returned HTTP ${response.status}`);
+  }
+  const parsed = readOne(ytMusicSearchResponseSchema, await response.json(), {
+    service: "YouTube Music",
+    endpoint: "/youtubei/v1/search",
+  });
+  return readSongShelfItems(parsed).flatMap((entry) => {
+    const item = entry.musicResponsiveListItemRenderer;
+    const song = item ? parseSongItem(item) : null;
+    return song ? [song] : [];
+  });
+}
+
+const prefetchedSongSearches = new Map<
+  string,
+  { expiresAt: number; promise: Promise<YoutubeSongResult[] | null> }
+>();
+
+export function clearPrefetchedYoutubeSongSearches() {
+  prefetchedSongSearches.clear();
+}
+
+export function prefetchYoutubeSongSearch(
+  query: string,
+): Promise<YoutubeSongResult[] | null> | null {
+  const trimmed = query.trim();
+  if (!trimmed || youtubeLimited()) return null;
+  const now = Date.now();
+  const existing = prefetchedSongSearches.get(trimmed);
+  if (existing && existing.expiresAt > now) return existing.promise;
+  if (prefetchedSongSearches.size >= SONG_PREFETCH_LIMIT) {
+    const oldest = prefetchedSongSearches.keys().next().value;
+    if (oldest !== undefined) prefetchedSongSearches.delete(oldest);
+  }
+  const promise = fetchYoutubeMusicSongs(trimmed).catch(() => null);
+  prefetchedSongSearches.set(trimmed, { expiresAt: now + SONG_PREFETCH_TTL_MS, promise });
+  return promise;
+}
+
+const ytWebTextSchema = v.looseObject({
+  simpleText: lenientText,
+  runs: lenient(v.array(v.looseObject({ text: lenientText }))),
+});
+
+const ytWebBadgeSchema = v.looseObject({
+  metadataBadgeRenderer: lenient(
+    v.looseObject({
+      label: lenientText,
+      style: lenientText,
+    }),
+  ),
+});
+
+const ytWebVideoRendererSchema = v.looseObject({
+  videoId: lenientText,
+  title: lenient(ytWebTextSchema),
+  ownerText: lenient(ytWebTextSchema),
+  shortBylineText: lenient(ytWebTextSchema),
+  lengthText: lenient(ytWebTextSchema),
+  badges: lenient(v.array(ytWebBadgeSchema)),
+});
+
+const ytWebSectionItemSchema = v.looseObject({
+  videoRenderer: lenient(ytWebVideoRendererSchema),
+});
+
+const ytWebSearchResponseSchema = v.looseObject({
+  contents: lenient(
+    v.looseObject({
+      twoColumnSearchResultsRenderer: lenient(
+        v.looseObject({
+          primaryContents: lenient(
+            v.looseObject({
+              sectionListRenderer: lenient(
+                v.looseObject({
+                  contents: lenient(
+                    v.array(
+                      v.looseObject({
+                        itemSectionRenderer: lenient(
+                          v.looseObject({
+                            contents: lenient(v.array(ytWebSectionItemSchema)),
+                          }),
+                        ),
+                      }),
+                    ),
+                  ),
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
+    }),
+  ),
+});
+
+type YtWebText = v.InferOutput<typeof ytWebTextSchema>;
+type YtWebVideoRenderer = v.InferOutput<typeof ytWebVideoRendererSchema>;
+
+function readWebText(field: YtWebText | undefined) {
+  if (!field) return "";
+  if (field.simpleText) return field.simpleText.trim();
+  return (field.runs ?? [])
+    .map((run) => run.text ?? "")
+    .join("")
+    .trim();
+}
+
+function isWebVideoLive(renderer: YtWebVideoRenderer, durationSec: number | null) {
+  const badges = renderer.badges ?? [];
+  const hasLiveBadge = badges.some((badge) =>
+    /\blive\b/iu.test(
+      `${badge.metadataBadgeRenderer?.label ?? ""} ${badge.metadataBadgeRenderer?.style ?? ""}`,
+    ),
+  );
+  return hasLiveBadge || durationSec === null;
+}
+
+function parseWebVideoRenderer(renderer: YtWebVideoRenderer): YoutubeWebVideoResult | null {
+  const id = renderer.videoId?.trim() ?? "";
+  const title = readWebText(renderer.title);
+  if (!id || !title) return null;
+  const channel = readWebText(renderer.ownerText) || readWebText(renderer.shortBylineText);
+  const lengthText = readWebText(renderer.lengthText);
+  const durationSec = lengthText ? parseDurationText([lengthText]) : null;
+  return {
+    id,
+    title,
+    url: `https://www.youtube.com/watch?v=${id}`,
+    channel,
+    durationSec,
+    liveStatus: isWebVideoLive(renderer, durationSec) ? "is_live" : "",
+  };
+}
+
+function readWebSearchSections(parsed: v.InferOutput<typeof ytWebSearchResponseSchema>) {
+  return (
+    parsed.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer
+      ?.contents ?? []
+  );
+}
+
+function collectWebVideoResults(
+  parsed: v.InferOutput<typeof ytWebSearchResponseSchema>,
+  limit: number,
+) {
+  const results: YoutubeWebVideoResult[] = [];
+  for (const section of readWebSearchSections(parsed)) {
+    for (const entry of section.itemSectionRenderer?.contents ?? []) {
+      const video = entry.videoRenderer ? parseWebVideoRenderer(entry.videoRenderer) : null;
+      if (!video) continue;
+      results.push(video);
+      if (results.length >= limit) return results;
+    }
+  }
+  return results;
+}
+
+async function fetchYoutubeWebVideos(
+  query: string,
+  limit: number,
+  timeoutMs = YOUTUBE_REQUEST_TIMEOUT_MS,
+): Promise<YoutubeWebVideoResult[]> {
+  const response = await fetchWithFastTimeoutRetry(
+    YTMUSIC_SEARCH_URL,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: "https://www.youtube.com",
+        referer: "https://www.youtube.com/",
+      },
+      body: JSON.stringify({
+        context: {
+          client: {
+            clientName: "WEB",
+            clientVersion: YTWEB_CLIENT_VERSION,
+            hl: "en",
+            gl: "US",
+          },
+        },
+        query,
+        params: YTWEB_VIDEO_PARAMS,
+      }),
+    },
+    timeoutMs,
+  );
+  if (!response.ok) {
+    throw new Error(`YouTube video search returned HTTP ${response.status}`);
+  }
+  const parsed = readOne(ytWebSearchResponseSchema, await response.json(), {
+    service: "YouTube",
+    endpoint: "/youtubei/v1/search",
+  });
+  return collectWebVideoResults(parsed, limit);
+}
+
+const prefetchedWebVideoSearches = new Map<
+  string,
+  { expiresAt: number; limit: number; promise: Promise<YoutubeWebVideoResult[] | null> }
+>();
+
+export function clearPrefetchedYoutubeWebVideoSearches() {
+  prefetchedWebVideoSearches.clear();
+}
+
+export function prefetchYoutubeWebVideoSearch(
+  query: string,
+  limit = 5,
+): Promise<YoutubeWebVideoResult[] | null> | null {
+  const trimmed = query.trim();
+  if (!trimmed || youtubeLimited()) return null;
+  const now = Date.now();
+  const existing = prefetchedWebVideoSearches.get(trimmed);
+  if (existing && existing.expiresAt > now && existing.limit >= limit) {
+    return existing.promise.then((items) => (items ? items.slice(0, limit) : null));
+  }
+  if (prefetchedWebVideoSearches.size >= SONG_PREFETCH_LIMIT) {
+    const oldest = prefetchedWebVideoSearches.keys().next().value;
+    if (oldest !== undefined) prefetchedWebVideoSearches.delete(oldest);
+  }
+  const promise = fetchYoutubeWebVideos(trimmed, limit).catch(() => null);
+  prefetchedWebVideoSearches.set(trimmed, {
+    expiresAt: now + SONG_PREFETCH_TTL_MS,
+    limit,
+    promise,
+  });
+  return promise;
+}
+
+export const youtubeWebVideoSearch = {
+  async search(query: string, { limit = 5, timeoutMs = YOUTUBE_REQUEST_TIMEOUT_MS } = {}) {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const prefetched = prefetchedWebVideoSearches.get(trimmed);
+    if (prefetched) {
+      prefetchedWebVideoSearches.delete(trimmed);
+      if (prefetched.expiresAt > Date.now() && prefetched.limit >= limit) {
+        const cached = await prefetched.promise;
+        if (cached !== null) return cached.slice(0, limit);
+      }
+    }
+    return fetchYoutubeWebVideos(trimmed, limit, timeoutMs);
+  },
+};
 
 const createSession = async () => {
   const { Innertube, YTNodes } = await import("youtubei.js");
@@ -189,28 +713,16 @@ export const youtubeArtistVideoSearch = {
 // channel is plain text, so the names come from the row instead of its links.
 export const youtubeSongSearch = {
   async search(query: string): Promise<YoutubeSongResult[]> {
-    if (shouldOffloadMedia()) {
-      return requestMediaWorker("youtubeSongSearch", [query], { timeoutMs: 30_000 });
+    const trimmed = query.trim();
+    const prefetched = trimmed ? prefetchedSongSearches.get(trimmed) : undefined;
+    if (prefetched) {
+      prefetchedSongSearches.delete(trimmed);
+      if (prefetched.expiresAt > Date.now()) {
+        const cached = await prefetched.promise;
+        if (cached !== null) return cached;
+      }
     }
-    const { youtube } = await getSession();
-    const results = await youtube.music.search(query, { type: "song" });
-    return (results.songs?.contents ?? []).flatMap((row) => {
-      if (row.item_type !== "song" || !row.id || !row.title) return [];
-      const details = row.flex_columns[1]?.title.runs?.map((run) => run.text) ?? [];
-      const [cover] = row.thumbnails;
-      return [
-        {
-          id: row.id,
-          title: row.title,
-          artists: details
-            .slice(0, Math.max(details.indexOf(" • "), 0))
-            .filter((name) => name !== ", " && name !== " & "),
-          album: row.album?.name ?? null,
-          durationSec: row.duration?.seconds ?? null,
-          cover: cover ? cover.url.replace(/=w\d+-h\d+/u, "=w1200-h1200") : null,
-        },
-      ];
-    });
+    return fetchYoutubeMusicSongs(query);
   },
 };
 

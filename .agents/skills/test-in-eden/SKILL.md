@@ -14,12 +14,15 @@ it contains. This skill covers how to use it for a change.
 
 Run `pnpm eden status` first. If this checkout's Eden is already up, reuse it.
 
-Otherwise start `pnpm eden dev` with the services the change touches:
+The core lab needs FFmpeg and runs without Docker. Start `pnpm eden dev` for
+manual checks. Stop the dev server before adding services. Container services
+need Docker Compose.
 
 | The change touches                                        | Add                                                                         |
 | --------------------------------------------------------- | --------------------------------------------------------------------------- |
 | The Library, playlists, flows, history, discovery, search | nothing                                                                     |
 | A download source                                         | `--with` that source: `nzbget`, `sabnzbd`, `qbittorrent`, `slskd`, `lidarr` |
+| Sharing and Hub                                           | `--with hub`                                                                |
 | Plugins or plugin events                                  | `--with plugins`                                                            |
 | Notifications                                             | `--with gotify,webhooks`                                                    |
 | Media servers and history servers                         | `--with navidrome,jellyfin,koito`                                           |
@@ -35,6 +38,8 @@ stops it too, then removes the lab. Never stop a process you found by name.
 
 ## Pick test music
 
+Use `pnpm eden music [query]` for examples from a fresh seed. Check the running lab for changes.
+
 - `.eden/library` holds what the Library already has. Every seventh album is
   missing its last tracks.
 - `.eden/world/manifest.json` lists the albums a download can find. Request
@@ -45,8 +50,12 @@ stops it too, then removes the lab. Never stop a process you found by name.
 - One artist in sixteen, Thom Yorke and Slowdive among them, put out its
   least-known release in the last few weeks. Use one to test new releases.
 
-The files are silent FLAC with the right lengths and tags. They prove matching,
-tagging, and import. They prove nothing about audio.
+Airbag, Paranoid Android and the downloadable Beware the Friendly Stranger
+contain generated tones. The other FLACs are silent. All have real lengths and tags.
+
+Use `pnpm eden fault metadata` for a 503 or `pnpm eden fault rate-limit` for a
+429 on uncached metadata requests. `pnpm eden fault download` interrupts the
+yt-dlp stand-in. Restore normal behavior with `pnpm eden fault off`.
 
 ## Prove one path
 
@@ -94,23 +103,21 @@ no existing one would fail without it. Journeys live in `eden/journeys` as
   download the same album.
 - Wait with `until`, and assert on what Aurral recorded.
 
-Iterate against a running `pnpm eden dev --all` with
-`pnpm exec vp test run --project eden <file>`. Before pushing, run
-`pnpm eden test`, which rebuilds the lab with every service and runs them all.
+Install Chromium once with `pnpm exec playwright install --only-shell chromium`.
+Run `pnpm eden test --core` or select services and a test by name, for example
+`pnpm eden test --with webhooks,gotify --grep Gotify`. Each run uses its own
+temporary lab and cleans up on exit. Check the reported jobs, last error and
+logs on failure. Run `pnpm eden test` for all automated journeys before
+pushing integration changes. Feishin and Airsonic are manual clients.
 
-## Grow Eden when it falls short
+## Keep the lab focused
 
-Eden should keep growing until it can test everything Aurral does. When a test
-needs something Eden doesn't do, such as a field Aurral reads that a stand-in
-leaves out, an ID that doesn't line up, or data no seeded artist has, fix Eden in
-the same change. Don't fake responses in the browser or skip the check.
+Prefer a focused unit test or a real SQLite integration test for isolated rules.
+Add a journey when the risk is in how Aurral and another process work together
+or in a user action that needs a real browser. Give it its own input and
+verify the outcome at the destination. Seed data or a previous journey should
+never satisfy the assertion.
 
-- Build the answer from the catalogue in `eden/outside` or `eden/metadata`, so
-  every lab gives the same one.
-- Add an assertion to `.tests/eden/eden.test.ts` that fails without the fix.
-- Say in the PR what Eden gained.
-
-`pnpm eden status` ends with what Eden leaves out, from `eden/coverage.ts`.
-When a gap can't be filled without a real account or service, add it there with
-the reason, and in the PR describe what you checked instead. Never point Eden
-at a real account or a real service to fill the gap.
+Build missing stand-in responses from the catalogue. Keep account-only gaps
+in `eden/coverage.ts` and describe what you checked instead. Never point Eden
+at a real account or service to fill a gap.

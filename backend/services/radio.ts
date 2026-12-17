@@ -7,6 +7,7 @@ import { getBlockedTagKeys, hasBlockedTag } from "./discovery/blockedTags.ts";
 import { discoverLinks } from "./discovery/discoverLinks.ts";
 import { pluginRadioTrackIds, radioPlugin } from "./plugins/pluginRadio.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
+import { soundMatches } from "./soundGroups/neighbors.ts";
 import { radioAudio, type RadioAudio } from "./radioAudio.ts";
 
 export type RadioArtistRef = { id?: string | null; mbid?: string | null; name?: string | null };
@@ -489,6 +490,27 @@ function candidateTracks(artistIds: number[], wholeCatalogIds: number[], genres:
     );
 }
 
+function soundCandidates(ids: number[], userId: number | null, limit: number) {
+  if (!ids.length) return [];
+  const blocked = getBlockedArtistKeys(userId ?? "global");
+  const tags = getBlockedTagKeys(userId);
+  const artists = new Set<number>();
+  const picks: Candidate[] = [];
+  for (const row of soundMatches(ids, blocked, tags)) {
+    if (artists.has(row.artistId)) continue;
+    artists.add(row.artistId);
+    picks.push({
+      trackId: row.id,
+      trackKey: row.identity_key,
+      artistId: row.artistId,
+      artistKey: row.artistKey,
+      albumId: row.albumId,
+    });
+    if (picks.length >= limit) break;
+  }
+  return picks;
+}
+
 function fallbackTracks(limit: number, skipArtistIds: Set<number>) {
   const skip = [...skipArtistIds];
   return db
@@ -505,7 +527,7 @@ function listeningSignals(userId: number | null, now: number) {
   }
   const played = db
     .prepare<[number, number], { trackId: string }>(
-      "SELECT DISTINCT track_id AS trackId FROM play_events WHERE user_id = ? AND played_at >= ?",
+      "SELECT DISTINCT track_id AS trackId FROM taste_plays WHERE user_id = ? AND played_at >= ?",
     )
     .all(userId, now - RECENT_PLAY_MS)
     .map((row) => row.trackId);
@@ -1104,8 +1126,17 @@ export async function radioPicks(options: RadioOptions) {
   const audio = radioAudio(
     resolved,
     shortlist.map(({ candidate }) => candidate.trackId),
+    { userId, now },
+    fill === "fallback" ? random : undefined,
   );
   if (audio) {
+    const known = new Set([...excluded, ...candidates.map((c) => c.trackId)]);
+    const matches = audio.close.filter((id) => !known.has(id)).slice(0, 32);
+    const extra = soundCandidates(matches, userId, Math.ceil(size / 5));
+    for (const track of extra) scores.set(track.artistId, 0.45);
+    const additions = drawTracks({ ...selection, candidates: extra });
+    draw.push(...additions);
+    shortlist.push(...additions);
     for (const entry of shortlist) entry.key /= audio.weight(entry.candidate.trackId);
     draw.sort((left, right) => right.key - left.key);
   }

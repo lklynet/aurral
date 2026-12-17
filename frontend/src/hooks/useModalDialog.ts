@@ -87,32 +87,19 @@ function restoreElement(element: InertableElement) {
   isolatedElementState.delete(element);
 }
 
-function isolateDialogBackground(dialog: HTMLElement) {
+function isolateDialogBackground(dialog: HTMLElement, keepActive: string) {
   const isolated: InertableElement[] = [];
   let branch = dialog;
 
-  while (branch.parentElement && branch.parentElement !== document.body) {
+  while (branch.parentElement) {
     const parent = branch.parentElement;
     for (const sibling of parent.children) {
-      if (sibling === branch || sibling.contains(dialog)) continue;
+      if (sibling === branch || sibling.matches(keepActive)) continue;
       isolateElement(sibling);
       isolated.push(sibling);
     }
+    if (parent === document.body) break;
     branch = parent;
-  }
-
-  if (branch.parentElement === document.body) {
-    for (const sibling of document.body.children) {
-      if (
-        sibling === branch ||
-        sibling.contains(dialog) ||
-        sibling.classList.contains("app-toast-container")
-      ) {
-        continue;
-      }
-      isolateElement(sibling);
-      isolated.push(sibling);
-    }
   }
 
   return () => {
@@ -124,14 +111,14 @@ interface ModalDialogOptions {
   open: boolean;
   onClose?: () => void;
   closeDisabled?: boolean;
+  include?: string;
   initialFocusRef?: RefObject<HTMLElement | null>;
 }
 
-function trapFocusInDialog(dialog: HTMLElement, event: KeyboardEvent) {
-  const toastContainer = document.querySelector<HTMLElement>(".app-toast-container");
+function trapFocusInDialog(dialog: HTMLElement, event: KeyboardEvent, keepActive: string) {
   const focusable = [
     ...getFocusableElements(dialog),
-    ...(toastContainer ? getFocusableElements(toastContainer) : []),
+    ...Array.from(document.querySelectorAll<HTMLElement>(keepActive)).flatMap(getFocusableElements),
   ];
   const first = focusable[0];
   const last = focusable.at(-1);
@@ -157,7 +144,9 @@ export function useModalDialog({
   onClose,
   closeDisabled = false,
   initialFocusRef,
+  include,
 }: ModalDialogOptions) {
+  const keepActive = include ? `.app-toast-container, ${include}` : ".app-toast-container";
   const dialogRef = useRef<HTMLDivElement>(null);
   const dialogIdRef = useRef(Symbol("modal-dialog"));
   const onCloseRef = useRef(onClose);
@@ -188,7 +177,7 @@ export function useModalDialog({
       nextFocus.setAttribute(MODAL_INITIAL_FOCUS_ATTRIBUTE, "");
       nextFocus.focus({ preventScroll: true });
       nextFocus.removeAttribute(MODAL_INITIAL_FOCUS_ATTRIBUTE);
-      restoreBackground = isolateDialogBackground(dialog);
+      restoreBackground = isolateDialogBackground(dialog, keepActive);
     }, 0);
 
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -202,7 +191,7 @@ export function useModalDialog({
         return;
       }
 
-      if (event.key === "Tab") trapFocusInDialog(dialog, event);
+      if (event.key === "Tab") trapFocusInDialog(dialog, event, keepActive);
     };
 
     document.addEventListener("keydown", handleKeyDown);
@@ -217,7 +206,7 @@ export function useModalDialog({
         previouslyFocused.focus({ preventScroll: true });
       }
     };
-  }, [initialFocusRef, open]);
+  }, [initialFocusRef, keepActive, open]);
 
   const handleBackdropClick = (event: ReactMouseEvent) => {
     const isTopmost = openDialogStack[openDialogStack.length - 1] === dialogIdRef.current;

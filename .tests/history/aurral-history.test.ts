@@ -25,7 +25,7 @@ const {
   recordTrackJobCompleted,
   recordTrackJobQueued,
 } = historyModule;
-const { activityGroups, activityItems, activityOverview } =
+const { activityGroups, activityItems, activityOverview, activitySnapshot } =
   await import("../../backend/services/activityPanel.ts");
 const { downloadTracker } = await import("../../backend/services/downloadJobs/downloadTracker.ts");
 const { upsertLibraryArtist, upsertLibraryAlbum, upsertLibraryTrack, linkLibraryAlbumTrack } =
@@ -438,6 +438,8 @@ test("pending playlist imports appear in activity before the worker starts", asy
   assert.equal(entry?.playlistName, "Pending Playlist");
   const owner = { id: 42, username: "owner", role: "user", permissions: { accessPlaylists: true } };
   assert.equal(activityGroups(owner).items[0]?.title, "Pending Playlist");
+  assert.deepEqual(activitySnapshot(owner).imports, { name: "Pending Playlist", total: 1 });
+  assert.equal(activitySnapshot({ ...owner, id: 43 }).imports, null);
   assert.equal(activityGroups({ ...owner, id: 43 }).total, 0);
   assert.equal(entry?.subtitle, "ListenBrainz · 1 track waiting for download");
 });
@@ -1007,6 +1009,9 @@ test("activity tells each viewer which downloads they can control and review", a
   const neither = { canControl: false, canReview: false };
   const access = { accessPlaylists: true, addAlbum: true };
   const panelUser = { ...requester, permissions: access };
+  const flowGroup = activityGroups(panelUser).items.find((item) => item.playlistId === flow.id);
+  assert.equal(flowGroup?.title, "Requester Flow");
+  assert.equal(flowGroup?.subtitle, "Flow refresh");
   assert.deepEqual(
     activityItems(panelUser, { view: "review" }).items.map((item) => item.jobId),
     [held],
@@ -1129,6 +1134,15 @@ test("Activity groups large queues and searches all visible tracks before paging
   assert.equal(groups.total, 1);
   const group = requireFixture(groups.items[0]);
   assert.equal(group.title, "Road trips");
+  assert.equal(group.subtitle, "Added to playlist");
+  db.prepare("UPDATE playlists SET import_source_json=? WHERE id='mix'").run(
+    JSON.stringify({ provider: "spotify-playlist", syncEnabled: true, syncIntervalHours: 24 }),
+  );
+  assert.equal(activityGroups(user).items[0]?.subtitle, "Synced from Spotify");
+  assert.equal(
+    activityItems(user, { view: "group", group: group.key }).items[0]?.cause?.syncedFrom,
+    "Spotify",
+  );
   assert.equal(group.remaining, 10000);
   const page = activityItems(user, { view: "group", group: group.key, offset: 25 });
   assert.equal(page.items.length, 25);
@@ -1150,6 +1164,25 @@ test("Activity groups large queues and searches all visible tracks before paging
   assert.equal(activityItems(user, { view: "review" }).total, 0);
   assert.equal(activityItems({ ...user, role: "admin" }, { view: "review" }).total, 1);
   assert.equal(activityGroups({ ...user, id: 8 }, { q: "Road trips" }).total, 0);
+  downloadTracker.setDownloading("t2");
+  const queue = activityItems(user, { view: "queue" });
+  assert.equal(queue.total, 9999);
+  assert.equal(queue.items.length, 25);
+  assert.equal(queue.items[0]?.jobId, "t2");
+  assert.equal(queue.items[0]?.cause?.name, "Road trips");
+  assert.equal(activityItems(user, { view: "queue", q: "road trips" }).total, queue.total);
+  assert.equal(activityItems(user, { view: "queue", q: "song 10000" }).total, 1);
+  recordTrackJobCompleted(requireFixture(downloadTracker.getJob("t1")));
+  const snapshot = activitySnapshot(user);
+  assert.equal(snapshot.added[0]?.cause?.name, "Road trips");
+  assert.equal(activityItems(user, { view: "recent", q: "road trips" }).items[0]?.jobId, "t1");
+  const counts = activitySnapshot(user, true);
+  assert.deepEqual(counts.queue, { total: queue.total, items: [] });
+  assert.deepEqual(counts.added, []);
+  assert.equal(snapshot.queue.total, queue.total);
+  assert.deepEqual(snapshot.queue.items, queue.items.slice(0, 2));
+  assert.equal(snapshot.review.total, 0);
+  assert.equal(activitySnapshot({ ...user, role: "admin" }).review.total, 1);
   db.exec(
     "UPDATE download_jobs SET cause=NULL, cause_playlist_id=NULL, request_group_id='r'||(created_at/10) WHERE owner_id='library'",
   );
@@ -1168,6 +1201,31 @@ test("Activity groups large queues and searches all visible tracks before paging
   });
   assert.equal(activityItems(user, { view: "search", q: "Song 10000" }).total, 0);
   assert.equal(activityGroups(user, { q: "Song 10000" }).total, 0);
+});
+
+test("Activity keeps followed albums together and shows single requests directly", () => {
+  const user = { id: 1, username: "admin", role: "admin", permissions: {} };
+  db.exec(`INSERT INTO download_jobs(id, artist_name, track_name, album_name, owner_id, cause, request_kind, request_group_id, status, created_at)
+    VALUES ('one','Band','First','Record','library','monitoring','album','r','done',1),
+           ('two','Band','Last','Record','library','monitoring','album','r','pending',2),
+           ('three','Band','Intro','Other','library','monitoring','album','s','pending',3),
+           ('four','Band','Hit','Hits','library','request','track','single','pending',4)`);
+  assert.deepEqual(
+    activityGroups(user).items.map(({ title, added, remaining }) => [title, added, remaining]),
+    [
+      ["Hit", null, 1],
+      ["Other", 0, 1],
+      ["Record", 1, 1],
+    ],
+  );
+  const group = requireFixture(activityGroups(user, { q: "last" }).items[0]);
+  assert.equal(group.key, "request:r");
+  assert.equal(group.subtitle, "Band · Followed artist");
+  const single = requireFixture(activityGroups(user).items[0]);
+  assert.equal(single.track?.jobId, "four");
+  assert.equal(single.track?.canControl, true);
+  assert.equal(activityItems(user, { view: "group", group: group.key }).total, 2);
+  assert.equal(activityItems(user, { view: "queue" }).total, 3);
 });
 
 test("Activity counts completed tracks within a request and keeps them out of remaining", async () => {

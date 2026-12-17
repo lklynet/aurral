@@ -24,6 +24,7 @@ import {
   resolveProxyUser,
 } from "./auth.ts";
 import type { getPlaylistStatusSnapshot } from "./playlists/playlistStatusSnapshot.ts";
+import type { ReadyQueueTrack } from "./queueTracks.ts";
 
 type DiscoveryUpdateFields = {
   isUpdating: boolean;
@@ -38,7 +39,12 @@ type DiscoveryUpdateFields = {
 };
 
 export type WebSocketChannelPayload =
-  | { type: "library_scan_completed"; albumMbids?: string[] | null; artistMbids?: string[] | null }
+  | {
+      type: "library_scan_completed";
+      albumMbids?: string[] | null;
+      artistMbids?: string[] | null;
+      readyTracks?: ReadyQueueTrack[];
+    }
   | { type: "library_downloads_changed" }
   | { type: "friend_libraries_updated" }
   | { type: "release_metadata_refreshed" }
@@ -213,6 +219,9 @@ class WebSocketService extends EventEmitter {
     this.clientsById.set(clientId, client);
     this.syncHeartbeatTimer();
     logger.info("system", "Client connected", { clientId, totalClients: this.clients.size });
+    void import("./ytdlpPrepare.ts")
+      .then(({ requestFastYtdlpWarmUp }) => requestFastYtdlpWarmUp())
+      .catch(() => undefined);
 
     ws.on("message", (message) => {
       this.handleMessage(client, message);

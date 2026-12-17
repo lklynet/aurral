@@ -1,3 +1,5 @@
+import { useTasteMenuItem } from "../hooks/useTasteMenuItem";
+import { trackTasteKey } from "../../../lib/tasteProfile.ts";
 import PlayerShuffleButton from "./PlayerShuffleButton.tsx";
 import { RepeatIcon, repeatLabels } from "./RepeatIcon.tsx";
 import type { RepeatMode } from "../utils/audioQueue.ts";
@@ -72,6 +74,7 @@ import { useTrackDownload, type TrackDownloadAction } from "../hooks/useTrackDow
 import { TrackDownloadStatus } from "./TrackDownloadStatus";
 import { useAddTrackToLibrary } from "../hooks/useAddTrackToLibrary";
 import { useStartRadio } from "../hooks/useQueueTrackActions";
+import { usePluginActions } from "../hooks/usePluginActions";
 import { normalizeStreamQueueTrack, playbackSubtitle, radioSeedFor } from "../utils/audioQueue";
 import { TrackPlaylistPickerContent } from "./TrackPlaylistMenu";
 import { useTrackSaveActions } from "../hooks/useTrackSaveActions.ts";
@@ -133,6 +136,11 @@ function PreviewDownloadButton({
       className={className}
       tooltipPlacement={tooltipPlacement}
       onClick={action.onSelect}
+      onPointerDown={action.onPrepareNow}
+      onMouseEnter={action.onPrepare}
+      onMouseLeave={action.onCancelPrepare}
+      onFocus={action.onPrepare}
+      onBlur={action.onCancelPrepare}
       disabled={action.disabled}
       label={action.label}
       aria-label={`${action.label}: ${action.trackName}`}
@@ -1452,16 +1460,18 @@ function usePlayerSheetState(isActive: boolean, pathname: string) {
   };
 }
 
-function buildPlayerMenuItems({
+export function buildPlayerMenuItems({
   currentTrack,
   meta,
   downloadAction,
   canAddToPlaylist,
   onStartRadio,
   onShareTrack,
+  tasteItem,
   onViewInfo,
   loungeActive,
   onLoungeAction,
+  pluginItems,
 }: {
   currentTrack: QueueTrack;
   meta: ReturnType<typeof buildTrackMeta>;
@@ -1469,12 +1479,15 @@ function buildPlayerMenuItems({
   canAddToPlaylist: boolean;
   onStartRadio: () => void;
   onShareTrack: () => void;
+  tasteItem?: LibraryMenuItem | null;
   onViewInfo: () => void;
   loungeActive: boolean;
   onLoungeAction: () => void;
+  pluginItems: ReturnType<typeof usePluginActions>;
 }): LibraryMenuItem[] {
   const canStartRadio = !currentTrack.isPreview;
   const canShareTrack = Boolean(currentTrack.title && meta.artistLabel);
+  const trackId = currentTrack.libraryTrackId;
   return groupMenuItems(
     [
       canStartRadio
@@ -1501,6 +1514,7 @@ function buildPlayerMenuItems({
       downloadAction
         ? { id: "add-to-library", icon: downloadIcon(downloadAction), ...downloadAction }
         : null,
+      tasteItem,
       canShareTrack ? { id: "share", label: "Share", icon: Share, onSelect: onShareTrack } : null,
       !currentTrack.isPreview
         ? {
@@ -1511,6 +1525,7 @@ function buildPlayerMenuItems({
           }
         : null,
     ],
+    trackId ? pluginItems("track", { trackIds: [trackId] }) : [],
   );
 }
 
@@ -1580,6 +1595,8 @@ function GlobalPlayerBar({
   const sharePlain = useShareAction();
   const shareLibrary = useLibraryShareAction();
   const startRadio = useStartRadio();
+  const pluginItems = usePluginActions();
+  const tasteItem = useTasteMenuItem();
   const { addToast } = useToast();
   const { currentTrack, meta } = activePlayerTrack(audio);
   const favorite = usePlayerFavorite(currentTrack);
@@ -1697,9 +1714,11 @@ function GlobalPlayerBar({
     canAddToPlaylist: hasPermission("accessPlaylists"),
     onStartRadio: startTrackRadio,
     onShareTrack: shareTrack,
+    tasteItem: tasteItem(trackTasteKey(currentTrack.artist, currentTrack.title)),
     onViewInfo: () => setTrackInfo({ entry: currentTrack }),
     loungeActive: Boolean(lounge),
     onLoungeAction: handleLoungeMenuAction,
+    pluginItems,
   });
 
   return (

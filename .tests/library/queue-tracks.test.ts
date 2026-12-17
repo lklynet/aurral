@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vite-plus/test";
 import { setupIsolatedBackend } from "../helpers/backendTestHarness.ts";
 
-const [, store, { toQueueTracks }] = await setupIsolatedBackend(
+const [, store, { readyQueueTracksForPaths, toQueueTracks }] = await setupIsolatedBackend(
   "library-queue-tracks",
   () => import("../../backend/services/libraryMediaStore.ts"),
   () => import("../../backend/services/queueTracks.ts"),
@@ -177,4 +177,90 @@ test("compilation and featured tracks keep their own artist MBID and resolve lib
   assert.equal(readTrack?.artistMbid, cartiMbid);
   assert.deepEqual(readTrack?.artistMbids, [cartiMbid]);
   assert.equal(readTrack?.libraryArtistId, carti.id);
+});
+
+test("only completed Library downloads with available permanent files are ready", async () => {
+  const { downloadTracker } =
+    await import("../../backend/services/downloadJobs/downloadTracker.ts");
+  const artist = store.upsertLibraryArtist({
+    identityKey: "artist:Ready Artist",
+    name: "Ready Artist",
+    mbid: "33333333-3333-4333-8333-333333333333",
+  });
+  const album = store.upsertLibraryAlbum({
+    identityKey: "album:Ready Album",
+    artistId: artist.id,
+    title: "Ready Album",
+    releaseGroupMbid: "44444444-4444-4444-8444-444444444444",
+  });
+  const readyTrack = store.upsertLibraryTrack({
+    identityKey: "track:ready",
+    mbid: "55555555-5555-4555-8555-555555555555",
+    title: "Ready Song",
+    artistName: "Ready Artist",
+  });
+  const missingTrack = store.upsertLibraryTrack({
+    identityKey: "track:missing",
+    title: "Unavailable Song",
+    artistName: "Ready Artist",
+  });
+  store.linkLibraryAlbumTrack({ albumId: album.id, trackId: readyTrack.id, trackNumber: 1 });
+  store.linkLibraryAlbumTrack({ albumId: album.id, trackId: missingTrack.id, trackNumber: 2 });
+  store.upsertLibraryMediaFile({
+    trackId: readyTrack.id,
+    albumId: album.id,
+    source: "aurral",
+    path: "/music/Ready Artist/Ready Album/01.m4a",
+    format: "m4a",
+    available: true,
+  });
+  store.upsertLibraryMediaFile({
+    trackId: missingTrack.id,
+    albumId: album.id,
+    source: "aurral",
+    path: "/music/Ready Artist/Ready Album/02.m4a",
+    format: "m4a",
+    available: false,
+  });
+
+  const readyPath = "/music/Ready Artist/Ready Album/01.m4a";
+  const flowPath = "/flows/Temporary.m4a";
+  const flowTrack = store.upsertLibraryTrack({
+    identityKey: "track:temporary",
+    title: "Temporary",
+    artistName: "Ready Artist",
+  });
+  store.linkLibraryAlbumTrack({ albumId: album.id, trackId: flowTrack.id, trackNumber: 3 });
+  store.upsertLibraryMediaFile({
+    trackId: flowTrack.id,
+    albumId: album.id,
+    source: "flow",
+    path: flowPath,
+    format: "m4a",
+    available: true,
+  });
+  const complete = (trackName: string, path: string) => {
+    const id = downloadTracker.addJob({ artistName: "Ready Artist", trackName }, "library");
+    assert.ok(id);
+    downloadTracker.setDone(id, path, "Ready Album");
+    return id;
+  };
+  complete("Temporary", flowPath);
+  assert.deepEqual(readyQueueTracksForPaths([flowPath]), []);
+  assert.deepEqual(readyQueueTracksForPaths([readyPath]), []);
+  const jobId = complete("Ready Song", readyPath);
+  complete("Unavailable Song", "/music/Ready Artist/Ready Album/02.m4a");
+  const ready = readyQueueTracksForPaths([
+    "/music/Ready Artist/Ready Album/01.m4a",
+    "/music/Ready Artist/Ready Album/01.m4a",
+    "/music/Ready Artist/Ready Album/02.m4a",
+    "/music/Ready Artist/Ready Album/does-not-exist.m4a",
+  ]);
+  assert.equal(ready.length, 1);
+  assert.equal(ready[0]?.jobId, jobId);
+  assert.equal(ready[0]?.libraryTrackId, readyTrack.id);
+  assert.equal(ready[0]?.libraryAlbumId, album.id);
+  assert.equal(ready[0]?.streamPath, `/library/stream/${album.id}/${readyTrack.id}`);
+  assert.equal(ready[0]?.trackMbid, "55555555-5555-4555-8555-555555555555");
+  assert.equal(ready[0]?.albumMbid, "44444444-4444-4444-8444-444444444444");
 });

@@ -265,6 +265,8 @@ Aurral waits until it has indexed that many files for the album, scans the read-
 
 Set `"keeps": true` in `downloadSource` when the client keeps every album Aurral asks for, like Lidarr monitoring it. Aurral then asks it only for albums the user requested, never for a single track, a playlist track, or a flow track, so one track never leaves a whole album behind in the client.
 
+Aurral adds an optional exclusivity switch to the settings of a source with `keeps`. When an admin turns it on, only that source handles album requests, including retries and searches for missing tracks from the request. If several active sources have it on, the first in priority order wins. Aurral handles the setting itself.
+
 ## Import lists
 
 ```json

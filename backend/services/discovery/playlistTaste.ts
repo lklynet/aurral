@@ -35,7 +35,7 @@ const recent = db.prepare<
   }
 >(`
   WITH plays AS (
-    SELECT artist, artist_mbid, title, album_key, track_id, played_at FROM play_events
+    SELECT artist, artist_mbid, title, album_key, track_id, played_at FROM taste_plays
     WHERE user_id = ? AND played_at BETWEEN ? AND ?
     ORDER BY played_at DESC LIMIT 500
   )
@@ -91,6 +91,8 @@ export function listeningClock(now: number, timeZone: string) {
 type Habit = Omit<Interest, "decade"> & { days: Set<string>; period: string };
 
 function timeInterests(clock?: ReturnType<typeof listeningClock>) {
+  const recentTracks = new Set<number>();
+  const thisPeriod = new Set<number>();
   const habits = new Map<string, Habit>();
   function add(
     period: string,
@@ -115,10 +117,17 @@ function timeInterests(clock?: ReturnType<typeof listeningClock>) {
     habits.set(id, habit);
   }
   return {
-    record(time: number, name: string, key: string, artist: string, song: string) {
+    soundSeeds() {
+      return [...(thisPeriod.size >= 3 ? thisPeriod : recentTracks)].slice(0, 24);
+    },
+    record(play: ReturnType<typeof recent.all>[number], key: string, artist: string, song: string) {
       if (!clock) return;
-      const { day, period, weekday } = clock.local(time);
+      if (play.trackId) recentTracks.add(play.trackId);
+      const { day, period, weekday } = clock.local(play.played_at);
       if (period !== clock.period) return;
+      if (play.trackId) thisPeriod.add(play.trackId);
+      const name = play.genre;
+      if (!name) return;
       add(period, day, name, key, artist, song);
       if (weekday && weekday === clock.weekday)
         add(weekday + "-" + period, day, name, key, artist, song);
@@ -171,11 +180,11 @@ export function recentListening(
     const song = `${artist}\0${play.title.trim().toLowerCase()}`;
     const key = genreKey(play.genre);
     if (tags.has(key)) continue;
+    habits.record(play, key, artist, song);
     artists.set(artist, (artists.get(artist) ?? new Set()).add(song));
     if (play.mbid) seeds.set(play.mbid, artist);
     if (!play.genre) continue;
     genres.set(key, (genres.get(key) ?? new Set()).add(song));
-    habits.record(play.played_at, play.genre, key, artist, song);
     const decade = remember(key, play);
     if (!decade) continue;
     const id = `${decade}-${key}`;
@@ -195,6 +204,7 @@ export function recentListening(
     genres,
     seeds,
     inspiration,
+    soundSeeds: habits.soundSeeds(),
     habits: habits.ranked(),
     eras: [...eras.values()]
       .filter((era) => era.artists.size >= 3 && era.songs.size >= 5)
