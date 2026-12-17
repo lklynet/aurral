@@ -61,3 +61,51 @@
 .discover-bridge-header .artist-discover-rail__title-group {
   flex-basis: auto;
 }
+
+.listenbrainz-mark {
+  display: inline;
+  vertical-align: middle;
+}
+.music-neighbor__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-block: 0.875rem 0.375rem;
+}
+.music-neighbor .artist-section-title--discover,
+.music-neighbor p {
+  margin: 0;
+}
+.music-neighbor__row a,
+.music-neighbor p {
+  font-size: var(--aurral-font-sm);
+  color: var(--aurral-text-muted);
+}
+.music-neighbor__row a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+.music-neighbor__profile {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.music-neighbor__avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.625rem;
+  height: 2.625rem;
+
+  border-radius: var(--aurral-radius-round);
+  background: linear-gradient(
+    135deg,
+    var(--aurral-surface-raised),
+    color-mix(in srgb, var(--aurral-accent) 40%, var(--aurral-surface))
+  );
+  color: var(--aurral-text);
+  font-weight: 700;
+}
