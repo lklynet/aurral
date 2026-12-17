@@ -465,10 +465,13 @@ export class YtdlpClient {
     return prefetchYtdlpExtract(getBinaryPath(), videoUrl);
   }
 
-  async previewAudio(videoUrl: string): Promise<ExtractedDirectAudio | null> {
+  async previewAudio(
+    videoUrl: string,
+    { refresh = false } = {},
+  ): Promise<ExtractedDirectAudio | null> {
     if (youtubeLimited() || !this.isConfigured()) return null;
     if (!getSettings(this._config).cookiesPath && isPythonZipapp(getBinaryPath()).zipapp) {
-      return this.prefetchAudio(videoUrl);
+      return prefetchYtdlpExtract(getBinaryPath(), videoUrl, { refresh });
     }
     const { stdout } = await runYtdlp(
       [
