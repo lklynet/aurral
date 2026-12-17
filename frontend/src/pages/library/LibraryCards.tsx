@@ -101,6 +101,7 @@ export function libraryArtistPlayback(
     kind: "library-artist",
     id: artist.mbid || String(artist.id),
     name: artist.name || "Unknown artist",
+    href: actions.libraryArtistPath(artist),
     load: () => actions.loadPlayableCollection(() => actions.loadArtistTracks(artist)),
   });
 }

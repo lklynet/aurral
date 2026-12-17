@@ -116,6 +116,9 @@ function stubPlaylistSources(
     requests.push(`${url.pathname}${url.search}`);
     const route = routes[url.pathname];
     if (!route) {
+      if (url.pathname.startsWith("/v1/")) {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
       return Response.json({ error: { type: "DataException", code: 800 } });
     }
     const { status = 200, body } = typeof route === "function" ? route(url) : route;
@@ -205,7 +208,7 @@ test("native browsing, covers, opening and saving share one index and one publis
   assert.ok(card);
   assert.equal((await getBrowseCover(OWNER, "discovery", id))?.title, card.name);
   await assert.rejects(getBrowsePlaylist(OWNER, "discovery", "1980s-jazz"), { statusCode: 404 });
-  assert.deepEqual(requests, ["/v1/playlists"]);
+  assert.deepEqual(requests, ["/v1/editorial", "/v1/playlists"]);
   const [first, second] = await Promise.all([
     getBrowsePlaylist(OWNER, "discovery", id),
     getBrowsePlaylist(OWNER, "discovery", id),
@@ -264,7 +267,11 @@ test("native browsing, covers, opening and saving share one index and one publis
   });
   assert.equal(skipped.reason, "source-empty");
   assert.equal(flowPlaylistConfig.getStaticPlaylist(added.playlistId)?.tracks.length, 30);
-  assert.deepEqual(requests, ["/v1/playlists", `/v1/playlists/1960s-jazz/0?v=${version}`]);
+  assert.deepEqual(requests, [
+    "/v1/editorial",
+    "/v1/playlists",
+    `/v1/playlists/1960s-jazz/0?v=${version}`,
+  ]);
 });
 
 test("Playlist picks sample each section before filling from other recommendations", () => {
@@ -308,6 +315,7 @@ test("artist pages use current credits without opening every playlist or guessin
   assert.deepEqual(await getArtistEditions(7, artist.id), []);
   assert.deepEqual(requests, [
     `/v1/artist/${artist.id}`,
+    "/v1/editorial",
     "/v1/playlist-artists/ab",
     "/v1/playlists",
   ]);
@@ -401,6 +409,89 @@ test("Discover promotes timely picks while archived years and themed lists stay 
   assert.ok(!ids.includes("blend-test"));
 });
 
+test("Explore ranks fresh, deep cuts, blends and eras by listener taste instead of alphabetical order", async (t) => {
+  clearMetadataProviderCaches();
+  t.onTestFinished(clearMetadataProviderCaches);
+  dbOps.updateDiscoveryCache(
+    { basedOn: [{ name: "Davis", source: "local" }], topGenres: ["Jazz"] },
+    "user:7",
+  );
+  t.onTestFinished(() => dbOps.invalidateDiscoveryCache("user:7"));
+  const base = { version, image: null };
+  const alphaGenres = [
+    { key: "abstract-hip-hop", name: "Abstract Hip Hop", artists: 80, related: [] },
+    { key: "aggrotech", name: "Aggrotech", artists: 80, related: [] },
+    { key: "jazz", name: "Jazz", artists: 80, related: ["bebop"] },
+    { key: "bebop", name: "Bebop", artists: 80, related: ["jazz"] },
+    { key: "rock", name: "Rock", artists: 80, related: [] },
+  ];
+  const playlists = [
+    {
+      ...base,
+      kind: "fresh",
+      id: "fresh-abstract-hip-hop",
+      name: "Fresh Abstract Hip Hop",
+      genres: ["abstract-hip-hop"],
+    },
+    {
+      ...base,
+      kind: "fresh",
+      id: "fresh-aggrotech",
+      name: "Fresh Aggrotech",
+      genres: ["aggrotech"],
+    },
+    { ...base, kind: "fresh", id: "fresh-jazz", name: "Fresh Jazz", genres: ["jazz"] },
+    { ...base, kind: "fresh", id: "chart-fresh", name: "Radar Weekly", genres: [] },
+    {
+      ...base,
+      kind: "deep-cuts",
+      id: "deep-cuts-abstract-hip-hop",
+      name: "Abstract Hip Hop Deep Cuts",
+      genres: ["abstract-hip-hop"],
+    },
+    {
+      ...base,
+      kind: "deep-cuts",
+      id: "deep-cuts-aggrotech",
+      name: "Aggrotech Deep Cuts",
+      genres: ["aggrotech"],
+    },
+    { ...base, kind: "deep-cuts", id: "deep-cuts-jazz", name: "Jazz Deep Cuts", genres: ["jazz"] },
+    {
+      ...base,
+      kind: "blend",
+      id: "blend-0000",
+      name: "Abstract Hip Hop + Aggrotech + Rock",
+      genres: ["abstract-hip-hop", "aggrotech", "rock"],
+    },
+    { ...base, kind: "blend", id: "blend-ffff", name: "Slow Burn", genres: ["jazz", "bebop"] },
+    {
+      ...base,
+      kind: "essentials",
+      id: "essentials-jazz",
+      name: "Jazz Essentials",
+      genres: ["jazz"],
+    },
+    {
+      ...base,
+      kind: "essentials",
+      id: "essentials-aggrotech",
+      name: "Aggrotech Essentials",
+      genres: ["aggrotech"],
+    },
+  ];
+  stubPlaylistSources(t, {
+    "/v1/playlists": { body: { genres: alphaGenres, playlists } },
+  });
+  const explore = await getExplorePage(7);
+  assert.ok(explore);
+  const sectionIds = (id: string) =>
+    explore.sections.find((s) => s.id === id)?.playlists.map((p) => p.id) ?? [];
+  assert.deepEqual(sectionIds("fresh").slice(0, 2), ["chart-fresh", "fresh-jazz"]);
+  assert.equal(sectionIds("cuts")[0], "deep-cuts-jazz");
+  assert.equal(sectionIds("blends")[0], "blend-ffff");
+});
+
 test("a stale or incomplete edition cannot become the source of a saved playlist", async (t) => {
   clearMetadataProviderCaches();
   t.onTestFinished(clearMetadataProviderCaches);
@@ -488,11 +579,11 @@ test("More Like draws related artists from one pool for a listener who plays the
     [[seed.name, "genre-jazz", "1960s-jazz"]],
   );
   assert.deepEqual((await getExplorePage(8))?.songs, []);
-  assert.deepEqual(requests, ["/v1/playlists"]);
+  assert.deepEqual(requests, ["/v1/editorial", "/v1/playlists"]);
   const playlist = await getBrowsePlaylist(OWNER, "discovery", id);
   assert.ok(playlist.tracks.slice(0, 2).some((track) => track.artistName === related.name));
   assert.ok(playlist.tracks.every((track) => track.artistName !== seed.name));
-  assert.deepEqual(requests, ["/v1/playlists", "/v1/playlist-pools/jazz"]);
+  assert.deepEqual(requests, ["/v1/editorial", "/v1/playlists", "/v1/playlist-pools/jazz"]);
   addDiscoveryFeedback(7, { action: "block_artist", artistId: seed.id });
   assert.deepEqual((await getExplorePage(7))?.songs, []);
   await assert.rejects(getBrowsePlaylist(OWNER, "discovery", id), { statusCode: 404 });
@@ -509,7 +600,11 @@ test("a delisted edition behaves like a missing playlist even when the index sti
     statusCode: 404,
     code: "PLAYLIST_NOT_FOUND",
   });
-  assert.deepEqual(requests, ["/v1/playlists", `/v1/playlists/essentials-bebop/0?v=${version}`]);
+  assert.deepEqual(requests, [
+    "/v1/editorial",
+    "/v1/playlists",
+    `/v1/playlists/essentials-bebop/0?v=${version}`,
+  ]);
 });
 
 test("public recommendations use the listener's artists, keep credits and vary creators", async (t) => {

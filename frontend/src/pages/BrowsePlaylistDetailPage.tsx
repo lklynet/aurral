@@ -15,7 +15,9 @@ import {
   playlistSourceLabel,
   isBrowseProvider,
   type BrowseProvider,
+  type PlaylistUpdateCadence,
 } from "../../../lib/browsePlaylists.ts";
+import RelativeTime from "../components/RelativeTime";
 import { CollectionPage } from "../components/CollectionHeader";
 import { PlaylistHeader } from "./playlists/components/PlaylistHeader";
 import { useSyncedPlaylists } from "./usePlaylistShelf";
@@ -188,6 +190,30 @@ function resolveShownPlaylistMeta(
   return { trackTotal, subtitle, curator, titleLabel };
 }
 
+const cadenceLabel = {
+  daily: "Updates daily",
+  weekly: "Updates weekly",
+  monthly: "Updates monthly",
+} satisfies Record<PlaylistUpdateCadence, string>;
+
+function playlistScheduleDetails(
+  playlist: Pick<LoadedBrowsePlaylist, "updatedAt" | "updateCadence"> | undefined,
+): ReactNode[] {
+  if (!playlist) return [];
+  return [
+    playlist.updatedAt ? (
+      <span key="updated" className="native-library-detail__meta-item">
+        Updated <RelativeTime value={playlist.updatedAt} unit="day" />
+      </span>
+    ) : null,
+    playlist.updateCadence ? (
+      <span key="cadence" className="native-library-detail__meta-item">
+        {cadenceLabel[playlist.updateCadence]}
+      </span>
+    ) : null,
+  ];
+}
+
 function BrowsePlaylistLoadedContent({
   provider,
   playlist,
@@ -240,6 +266,7 @@ function BrowsePlaylistLoadedContent({
           )
         }
         trackTotal={trackTotal}
+        details={playlistScheduleDetails(playlist)}
         playback={playback}
       >
         {playlist && (

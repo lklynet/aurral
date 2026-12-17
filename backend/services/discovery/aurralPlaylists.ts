@@ -6,6 +6,7 @@ import { getCatalogPlaylist } from "./catalogPlaylists.ts";
 import { browseCoverUrl } from "./browseCovers.ts";
 import { getUserMix } from "./mixes.ts";
 import type { LibraryMediaFilesRow } from "../../db/rows.ts";
+import type { PlaylistUpdateCadence } from "../../../lib/browsePlaylists.ts";
 
 export { withOwnedTracks };
 
@@ -34,16 +35,35 @@ const fromQueueTrack = (track: QueueTrack) => ({
 
 export async function getAurralPlaylist(provider: AurralProvider, userId: number, id: string) {
   if (provider === "discovery") {
-    const playlist = getDiscoveryPlaylist(userId, id) ?? (await getCatalogPlaylist(userId, id));
-    if (!playlist) throw notFound("This playlist isn't available anymore");
-    return { ...playlist, provider, tracks: withOwnedTracks(playlist.tracks) };
+    const personal = getDiscoveryPlaylist(userId, id);
+    if (personal) {
+      return {
+        ...personal,
+        provider,
+        updatedAt: new Date(personal.builtAt).toISOString(),
+        updateCadence: "weekly" as PlaylistUpdateCadence,
+        tracks: withOwnedTracks(personal.tracks),
+      };
+    }
+    const catalog = await getCatalogPlaylist(userId, id);
+    if (!catalog) throw notFound("This playlist isn't available anymore");
+    return {
+      ...catalog,
+      provider,
+      updatedAt: null,
+      updateCadence: catalog.updateCadence,
+      tracks: withOwnedTracks(catalog.tracks),
+    };
   }
   const mix = await getUserMix(userId, id);
   if (!mix) throw notFound("This mix isn't available anymore");
-  const { reasons, ...details } = mix;
+  const { reasons, updatedAt, ...details } = mix;
+  const updateCadence: PlaylistUpdateCadence = id.startsWith("sound-") ? "weekly" : "daily";
   return {
     ...details,
     provider,
+    updatedAt: updatedAt != null ? new Date(updatedAt).toISOString() : null,
+    updateCadence,
     tracks: toQueueTracks(mix.trackIds).map((track) => ({
       ...fromQueueTrack(track),
       ...(reasons && { reason: reasons.get(track.libraryTrackId) ?? null }),

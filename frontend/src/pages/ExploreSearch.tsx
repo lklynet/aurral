@@ -36,6 +36,64 @@ export function ExploreFilter({
   );
 }
 
+function matchingExploreTopics(
+  query: string,
+  data: ExploreData | null | undefined,
+  directory: { key: string; name: string }[] | undefined,
+) {
+  const lower = query.toLowerCase();
+  const genres = (directory ?? []).map(({ key, name }) => ({ id: "genre-" + key, name }));
+  const pool = [
+    ...(data?.moods ?? []),
+    ...(data?.genres ?? []),
+    ...(data?.decades ?? []),
+    ...genres,
+  ];
+  const seen = new Set<string>();
+  const matches = pool.filter((item) => {
+    if (seen.has(item.id) || !item.name.toLowerCase().includes(lower)) return false;
+    seen.add(item.id);
+    return true;
+  });
+  return matches
+    .sort((a, b) => Number(b.name.toLowerCase() === lower) - Number(a.name.toLowerCase() === lower))
+    .slice(0, 10)
+    .map(
+      (item) =>
+        data?.moods.find((m) => m.id === item.id) ??
+        data?.genres.find((g) => g.id === item.id) ??
+        item,
+    );
+}
+
+function ExploreSearchResults({
+  query,
+  search,
+  topicsTitle,
+  topics,
+  playlists,
+}: {
+  query: string;
+  search: string;
+  topicsTitle: string;
+  topics: ReturnType<typeof matchingExploreTopics>;
+  playlists: Parameters<typeof PlaylistCards>[0]["playlists"] | undefined;
+}) {
+  return (
+    <>
+      <Topics title={topicsTitle} topics={topics} />
+      {playlists && playlists.length > 0 && (
+        <DiscoverRail title="Playlists" viewAllTo={search + "&filter=playlists"}>
+          <PlaylistCards playlists={playlists} />
+        </DiscoverRail>
+      )}
+      <RouteLink className="section-show-all" to={search}>
+        Search all music for “{query}”
+      </RouteLink>
+    </>
+  );
+}
+
 export function ExploreSearch({
   data,
   children,
@@ -58,13 +116,13 @@ export function ExploreSearch({
     enabled: term.length >= 2 && term === query,
   });
   const search = "/search?q=" + encodeURIComponent(query);
-  const lower = query.toLowerCase();
-  const genres = (directory.data ?? []).map(({ key, name }) => ({ id: "genre-" + key, name }));
-  const topics = [...(data?.decades ?? []), ...genres]
-    .filter((item) => item.name.toLowerCase().includes(lower))
-    .sort((a, b) => Number(b.name.toLowerCase() === lower) - Number(a.name.toLowerCase() === lower))
-    .slice(0, 10)
-    .map((item) => data?.genres.find((g) => g.id === item.id) ?? item);
+  const topics = query ? matchingExploreTopics(query, data, directory.data) : [];
+  const editorial = Boolean(data?.hasEditorialCatalog);
+  const filterLabel = editorial
+    ? "Moods, scenes, labels and genres"
+    : "Playlists, genres and decades";
+  const topicsTitle = editorial ? "Moods, genres and decades" : "Genres and decades";
+  const matchingPlaylists = term === query ? playlists.data?.playlists : undefined;
   return (
     <>
       <form
@@ -76,22 +134,18 @@ export function ExploreSearch({
       >
         <ExploreFilter
           value={text}
-          label="Playlists, genres and decades"
+          label={filterLabel}
           onChange={(q) => setParams(q ? { q } : {}, { replace: true, preventScrollReset: true })}
         />
       </form>
       {query ? (
-        <>
-          <Topics title="Genres and decades" topics={topics} />
-          {term === query && playlists.data?.playlists.length ? (
-            <DiscoverRail title="Playlists" viewAllTo={search + "&filter=playlists"}>
-              <PlaylistCards playlists={playlists.data.playlists} />
-            </DiscoverRail>
-          ) : null}
-          <RouteLink className="section-show-all" to={search}>
-            Search all music for “{query}”
-          </RouteLink>
-        </>
+        <ExploreSearchResults
+          query={query}
+          search={search}
+          topicsTitle={topicsTitle}
+          topics={topics}
+          playlists={matchingPlaylists}
+        />
       ) : (
         children
       )}

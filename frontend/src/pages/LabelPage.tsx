@@ -2,8 +2,9 @@ import { useCallback, useMemo, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { useParams, useSearchParams } from "react-router";
-import { AlertCircle, LayoutGrid, List, Music } from "../components/icons";
+import { AlertCircle, LayoutGrid, List, ListMusic, Music } from "../components/icons";
 import { DotLoader } from "../components/DotLoader";
+import RouteLink from "../components/RouteLink";
 import SearchAlbumResults, { type SearchAlbum } from "../components/SearchAlbumResults";
 import { Select } from "../components/Select";
 import { SkeletonSearchResults, SkeletonStatus } from "../components/Skeletons";
@@ -12,6 +13,7 @@ import TooltipButton from "../components/TooltipButton";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
+import { browsePlaylistPath } from "../navigation/playlistPaths";
 import { queryClient, queryKeys } from "../queryClient";
 import { describeAlbumRequestResult } from "../utils/albumAddAction";
 import { labelsClient } from "../utils/api/clients/labels.ts";
@@ -170,6 +172,46 @@ function LabelCatalogueBody({
   );
 }
 
+function LabelHeader({
+  id,
+  name,
+  metaParts,
+  showSoundPlaylist,
+}: {
+  id: string;
+  name: string;
+  metaParts: string[];
+  showSoundPlaylist: boolean;
+}) {
+  return (
+    <header className="label-page__header">
+      <div className="label-page__header-row">
+        <div>
+          <h1 className="page-title">{name}</h1>
+          {metaParts.length > 0 ? (
+            <div className="label-page__meta">{metaParts.join(" · ")}</div>
+          ) : null}
+        </div>
+        {showSoundPlaylist ? (
+          <RouteLink
+            className="btn btn-secondary label-page__playlist-btn"
+            to={browsePlaylistPath("discovery", `label-${id}`)}
+            state={{
+              seed: {
+                name: `Sound of ${name}`,
+                description: `Essential releases from the ${name} catalog.`,
+              },
+            }}
+          >
+            <ListMusic size={16} aria-hidden="true" />
+            Sound of {name}
+          </RouteLink>
+        ) : null}
+      </div>
+    </header>
+  );
+}
+
 export default function LabelPage() {
   const { mbid = "" } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -178,8 +220,9 @@ export default function LabelPage() {
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [pendingAlbumIds, setPendingAlbumIds] = useState<Record<string, boolean>>({});
 
-  const { hasPermission } = useAuth();
+  const { hasPermission, hasFeature } = useAuth();
   const canAddAlbum = hasPermission("addAlbum");
+  const hasEditorialCatalog = hasFeature("editorialCatalog");
   const { showSuccess, showError, showInfo } = useToast();
 
   const labelQuery = useInfiniteQuery<LabelPageResponse>({
@@ -298,16 +341,16 @@ export default function LabelPage() {
   const metaParts = [
     firstPage.country,
     `${firstPage.releaseCount.toLocaleString()} ${firstPage.releaseCount === 1 ? "release" : "releases"}`,
-  ].filter(Boolean);
+  ].filter((part): part is string => Boolean(part));
 
   return (
     <div className="label-page">
-      <header className="label-page__header">
-        <h1 className="page-title">{firstPage.name}</h1>
-        {metaParts.length > 0 ? (
-          <div className="label-page__meta">{metaParts.join(" · ")}</div>
-        ) : null}
-      </header>
+      <LabelHeader
+        id={firstPage.id}
+        name={firstPage.name}
+        metaParts={metaParts}
+        showSoundPlaylist={hasEditorialCatalog && (firstPage.releaseCount > 0 || albums.length > 0)}
+      />
 
       <LabelToolbar
         activeType={activeType}

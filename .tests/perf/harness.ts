@@ -20,7 +20,7 @@ import {
   uuid,
 } from "./seed.ts";
 import type { PerfContext, Scenario } from "./scenarios.ts";
-import { DISCOVER_ARTIST } from "./scenarios.ts";
+import { DISCOVER_ARTIST, PERF_LABEL } from "./scenarios.ts";
 import { poolIndex, sixties, version } from "../helpers/playlistPools.ts";
 
 const SUBSONIC_AUTH = { u: "test", p: "password", v: "1.16.1", c: "perf", f: "json" };
@@ -117,6 +117,163 @@ export type ScenarioResult = {
   ms: number;
 };
 
+const PERF_LABEL_ALBUM = "90000000-0000-4000-8000-000000000021";
+
+const editorialPerfIndex = {
+  version: 2,
+  channels: [
+    { key: "jazz", name: "Jazz" },
+    { key: "rock", name: "Rock" },
+  ],
+  moods: ["nocturnal", "warm"],
+  moments: ["late-night", "morning"],
+  playlists: [
+    {
+      id: "1960s-jazz",
+      version,
+      name: "60s Jazz",
+      description: "Golden-era hard bop and modal sessions from the 1960s.",
+      archetype: "decade",
+      tier: 2,
+      coverStyle: "era",
+      image: null,
+      channels: ["jazz"],
+      genres: ["jazz"],
+      moods: ["warm"],
+      moments: [],
+      decade: 1960,
+      era: [1960, 1969],
+      sigArtists: [],
+      trackCount: 30,
+    },
+    {
+      id: "essentials-rock",
+      version,
+      name: "Rock Essentials",
+      description: "Foundational rock songs across the decades.",
+      archetype: "essentials",
+      tier: 3,
+      coverStyle: "essentials",
+      image: null,
+      channels: ["rock"],
+      genres: ["rock"],
+      moods: [],
+      moments: [],
+      sigArtists: [],
+      trackCount: 30,
+    },
+    {
+      id: "late-night-jazz",
+      version,
+      name: "Midnight Velvet Jazz",
+      description: "Quiet brass and brushed drums for after hours.",
+      archetype: "mood",
+      tier: 1,
+      coverStyle: "mood",
+      image: null,
+      channels: ["jazz"],
+      genres: ["jazz"],
+      moods: ["nocturnal"],
+      moments: ["late-night"],
+      sigArtists: [],
+      trackCount: 30,
+    },
+    {
+      id: "scene-tokyo-jazz",
+      version,
+      name: "Tokyo Vinyl Kissa",
+      description: "Late-night jazz listening bars and deep Tokyo cuts.",
+      archetype: "scene",
+      tier: 1,
+      coverStyle: "scene",
+      image: null,
+      channels: ["jazz"],
+      genres: ["jazz"],
+      moods: ["nocturnal"],
+      moments: ["late-night"],
+      region: "Tokyo",
+      sigArtists: [],
+      trackCount: 30,
+    },
+    {
+      id: "label-blue-note",
+      version,
+      name: "Sound of Blue Note",
+      description: "Classic hard bop and soulful grooves from Blue Note.",
+      archetype: "label",
+      tier: 1,
+      coverStyle: "label",
+      image: null,
+      channels: ["jazz"],
+      genres: ["jazz"],
+      moods: ["warm"],
+      moments: [],
+      sigArtists: [],
+      trackCount: 30,
+    },
+  ],
+};
+
+function fakeEditorialBody(pathname: string) {
+  if (pathname === "/v1/editorial") return editorialPerfIndex;
+  if (pathname.startsWith("/v1/editorial-artists/")) {
+    return { artists: { [DISCOVER_ARTIST]: { "essentials-rock": version } } };
+  }
+  const match = /^\/v1\/editorial\/([^/]+)\/0$/.exec(pathname);
+  if (match) {
+    const entry = editorialPerfIndex.playlists.find((p) => p.id === match[1]);
+    if (entry) {
+      return {
+        id: entry.id,
+        version,
+        name: entry.name,
+        description: entry.description,
+        relatedIds: ["late-night-jazz", "scene-tokyo-jazz"],
+        tracks: sixties.tracks,
+      };
+    }
+  }
+  if (pathname === `/v1/label/${PERF_LABEL}`) {
+    return {
+      id: PERF_LABEL,
+      name: "Perf Records",
+      releases: [
+        {
+          id: PERF_LABEL_ALBUM,
+          title: "Perf Label Album",
+          artistId: DISCOVER_ARTIST,
+          artistName: "Perf Metadata Artist",
+          secondaryTypes: [],
+          cover: null,
+        },
+      ],
+    };
+  }
+  if (pathname === `/v1/album/${PERF_LABEL_ALBUM}`) {
+    return {
+      id: PERF_LABEL_ALBUM,
+      title: "Perf Label Album",
+      artistId: DISCOVER_ARTIST,
+      artists: [{ id: DISCOVER_ARTIST, name: "Perf Metadata Artist" }],
+      genres: ["Rock"],
+      releases: [
+        {
+          id: "perf-rel-1",
+          tracks: [
+            {
+              recordingId: "90000000-0000-4000-8000-000000000031",
+              title: "Perf Label Song",
+              popular: true,
+              durationMs: 210_000,
+            },
+          ],
+        },
+      ],
+    };
+  }
+  return null;
+}
+
 async function startFakeMetadata() {
   let calls = 0;
   const discography = Array.from({ length: 65 }, (_, index) => ({
@@ -131,8 +288,10 @@ async function startFakeMetadata() {
     calls += 1;
     const pathname = new URL(request.url ?? "/", "http://metadata").pathname;
     const [, kind, id] = /^\/v1\/(artist|album|genre)\/([^/]+)$/.exec(pathname) ?? [];
+    const editorialBody = fakeEditorialBody(pathname);
     const body =
-      pathname === "/v1/playlists"
+      editorialBody ??
+      (pathname === "/v1/playlists"
         ? poolIndex
         : pathname.startsWith("/v1/playlist-artists/")
           ? { artists: { [DISCOVER_ARTIST]: { "essentials-rock": version } } }
@@ -171,7 +330,7 @@ async function startFakeMetadata() {
                             ? { name: id, artists: [] }
                             : pathname === "/v1/shows"
                               ? { shows: [] }
-                              : null;
+                              : null);
     response.statusCode = body ? 200 : 404;
     response.setHeader("content-type", "application/json");
     response.end(JSON.stringify(body ?? { error: "Not found" }));
