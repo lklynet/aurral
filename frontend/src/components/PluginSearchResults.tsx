@@ -3,10 +3,11 @@ import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { searchKey } from "../../../lib/searchText.ts";
 import ArtworkImage from "./ArtworkImage";
-import { ChevronRight, Download, Music, Play } from "./icons";
+import { ChevronRight, Download, Music } from "./icons";
 import RouteLink from "./RouteLink";
-import TooltipButton from "./TooltipButton";
-import { useAudioQueue, useAudioQueueActions } from "../contexts/audioQueueContext";
+import { CatalogPlaybackButton } from "./CatalogPlaybackButton";
+import { trackPlayback } from "./playbackAction";
+import { useTrackPlayback } from "../hooks/useTrackPlayback";
 import { useAuth } from "../contexts/AuthContext";
 import {
   openPluginPlaylistPreview,
@@ -16,7 +17,7 @@ import {
 import { useTrackSaveActions } from "../hooks/useTrackSaveActions";
 import { searchTrackPayload, type UnifiedFilter } from "../pages/searchPageUtils";
 import { queryKeys } from "../queryClient.ts";
-import { normalizeQueueTrack, normalizeStreamQueueTrack } from "../utils/audioQueue.ts";
+import { normalizePreviewTrack, normalizeStreamQueueTrack } from "../utils/audioQueue.ts";
 import { pluginsClient } from "../utils/api/clients/plugins.ts";
 import type { SearchItem } from "../utils/searchNavigation";
 import "./PluginSectionList.css";
@@ -157,6 +158,21 @@ function SearchArt({ artworkUrl, fallback }: { artworkUrl: string | null; fallba
   );
 }
 
+function pluginQueueTrack(item: Extract<PluginSearchResultItem, { type: "track" }>) {
+  if (item.owned) return normalizeStreamQueueTrack(item.owned);
+  if (!item.previewUrl) return null;
+  return normalizePreviewTrack(
+    {
+      ...pluginSong(item),
+      id: `plugin-preview:${item.pluginId}:${item.id}`,
+      album: item.album,
+      artworkUrl: item.artworkUrl,
+      preview_url: item.previewUrl,
+    },
+    item.artist,
+  );
+}
+
 function PluginSearchTrackRow({
   item,
   itemKey,
@@ -164,60 +180,25 @@ function PluginSearchTrackRow({
   item: Extract<PluginSearchResultItem, { type: "track" }>;
   itemKey: string;
 }) {
-  const { playQueue } = useAudioQueueActions();
-  const { preview } = useAudioQueue();
-  const save = useTrackSaveActions();
-  const addToLibrary = save.onAddTrackToLibrary;
-
-  let leading: React.ReactNode = <SearchArt artworkUrl={item.artworkUrl} fallback />;
-  if (item.owned) {
-    const owned = item.owned;
-    leading = (
-      <TooltipButton
-        label={`Play ${item.title}`}
-        className="btn btn-secondary plugin-row__play"
-        onClick={() =>
-          playQueue([normalizeStreamQueueTrack(owned)], {
-            source: { type: "plugin", id: `${item.pluginId}:${item.id}`, label: item.sourceLabel },
-          })
-        }
-      >
-        <Play aria-hidden="true" fill="currentColor" />
-      </TooltipButton>
-    );
-  } else if (item.previewUrl && preview) {
-    const previewUrl = item.previewUrl;
-    leading = (
-      <TooltipButton
-        label={`Preview ${item.title}`}
-        className="btn btn-secondary plugin-row__play"
-        onClick={() =>
-          preview.start(
-            normalizeQueueTrack({
-              id: `plugin-preview:${item.pluginId}:${item.id}`,
-              title: item.title,
-              artist: item.artist,
-              album: item.album ?? "",
-              src: previewUrl,
-              artwork: item.artworkUrl,
-              durationMs: item.durationMs,
-              isPreview: true,
-              artistMbid: item.artistMbid,
-              albumMbid: item.albumMbid,
-              trackMbid: item.mbid,
-            }),
-            { type: "plugin", id: `${item.pluginId}:${item.id}`, label: item.sourceLabel },
-          )
-        }
-      >
-        <Play aria-hidden="true" fill="currentColor" />
-      </TooltipButton>
-    );
-  }
+  const { playback } = useTrackPlayback({
+    type: "plugin",
+    id: `${item.pluginId}:${item.id}`,
+    label: item.sourceLabel,
+  });
+  const { onAddTrackToLibrary: addToLibrary } = useTrackSaveActions();
+  const control = trackPlayback(playback(pluginQueueTrack(item)));
 
   return (
     <li className="plugin-row">
-      {leading}
+      {control ? (
+        <CatalogPlaybackButton
+          name={item.title}
+          playback={control}
+          className="btn btn-secondary plugin-row__play"
+        />
+      ) : (
+        <SearchArt artworkUrl={item.artworkUrl} fallback />
+      )}
       <div className="plugin-row__copy">
         <span className="plugin-item__title">{item.title}</span>
         <span className="plugin-item__detail">
