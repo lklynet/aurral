@@ -613,6 +613,21 @@ export interface PluginDevKeysRow {
   last_used_at: number | null;
 }
 
+export interface PluginUserPreferencesRow {
+  user_id: number;
+  plugin_id: string;
+  pinned: number;
+  hidden_placements: string;
+  updated_at: number;
+}
+
+export interface PluginUserSettingsRow {
+  user_id: number;
+  plugin_id: string;
+  settings: string;
+  updated_at: number;
+}
+
 export interface PluginsRow {
   id: string;
   manifest: string | null;

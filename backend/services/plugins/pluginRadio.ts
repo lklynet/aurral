@@ -1,7 +1,12 @@
 import * as v from "valibot";
 import type { RequestUser } from "../../middleware/requestUser.ts";
 import { callPlugin } from "./pluginHost.ts";
-import { activePlugins, isCapabilityOn, pluginInput } from "./pluginStore.ts";
+import {
+  activePlugins,
+  isCapabilityOn,
+  pluginInput,
+  withPluginUserContext,
+} from "./pluginStore.ts";
 
 const RADIO_TIMEOUT_MS = 10_000;
 const MAX_TRACKS = 500;
@@ -25,14 +30,20 @@ export async function pluginRadioTrackIds(
   trackId: number,
   count: number,
 ) {
-  const answer = await callPlugin(
+  const answer = await withPluginUserContext(
     plugin,
-    {
-      path: "radio",
-      input: { ...pluginInput(plugin), user: { id, username, role }, seed: { trackId }, count },
-    },
-    radioResult,
-    RADIO_TIMEOUT_MS,
+    { id, username, role },
+    { scope: "act", ttlMs: RADIO_TIMEOUT_MS },
+    (userContext) =>
+      callPlugin(
+        plugin,
+        {
+          path: "radio",
+          input: { ...pluginInput(plugin), ...userContext, seed: { trackId }, count },
+        },
+        radioResult,
+        RADIO_TIMEOUT_MS,
+      ),
   );
   return answer?.trackIds ?? null;
 }

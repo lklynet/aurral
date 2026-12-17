@@ -1840,6 +1840,26 @@ const rememberEditorialImpressions: Migration = (db) => {
   `);
 };
 
+const addPluginUserTables: Migration = (db) => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS plugin_user_settings (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      plugin_id TEXT NOT NULL REFERENCES plugins(id) ON DELETE CASCADE,
+      settings TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, plugin_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS plugin_user_preferences (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      plugin_id TEXT NOT NULL REFERENCES plugins(id) ON DELETE CASCADE,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      hidden_placements TEXT NOT NULL DEFAULT '[]',
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, plugin_id)
+    ) WITHOUT ROWID;
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1918,6 +1938,7 @@ export const migrations: Migration[] = [
   separateTasteFromHistory,
   rememberExcludedScrobbles,
   rememberEditorialImpressions,
+  addPluginUserTables,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

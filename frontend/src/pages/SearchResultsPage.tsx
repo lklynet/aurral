@@ -66,6 +66,10 @@ import { LibraryItemMenu } from "../components/LibraryItemMenu";
 import TooltipButton from "../components/TooltipButton";
 import Tooltip from "../components/Tooltip";
 import StatePanel from "../components/StatePanel";
+import PluginSearchResults, {
+  usePluginSearchResults,
+  type PluginSearchResultItem,
+} from "../components/PluginSearchResults";
 import "./LabelPage.css";
 
 type CatalogSearchPage = Awaited<ReturnType<typeof searchCatalog>>;
@@ -1104,14 +1108,18 @@ function resolveSearchIsEmpty({
   sections,
   labelCount,
   displayedCount,
+  pluginCount,
 }: {
   route: ReturnType<typeof useSearchRouteParams>;
   sections: ReturnType<typeof buildSearchSections<SearchResultItem>>;
   labelCount: number;
   displayedCount: number;
+  pluginCount: number;
 }) {
   if (route.isLabelTab) return labelCount === 0;
-  if (route.isUnifiedSearch) return !hasUnifiedResults(sections, route.activeFilter);
+  if (route.isUnifiedSearch) {
+    return !hasUnifiedResults(sections, route.activeFilter) && pluginCount === 0;
+  }
   return displayedCount === 0;
 }
 
@@ -1134,12 +1142,14 @@ function deriveSearchStatus({
   sections,
   catalogUnavailable,
   displayedCount,
+  pluginCount,
 }: {
   route: ReturnType<typeof useSearchRouteParams>;
   queries: ReturnType<typeof useSearchQueries>;
   sections: ReturnType<typeof buildSearchSections<SearchResultItem>>;
   catalogUnavailable: boolean;
   displayedCount: number;
+  pluginCount: number;
 }) {
   const searchUpdating = !route.isUnifiedSearch && queries.catalogQuery.isPlaceholderData;
   const waiting = resolveSearchLoading({
@@ -1168,6 +1178,7 @@ function deriveSearchStatus({
     sections,
     labelCount: queries.labelsQuery.data?.items.length ?? 0,
     displayedCount,
+    pluginCount,
   });
   const loading = waiting && (!route.isUnifiedSearch || isEmpty);
   const showContent = !loading && Boolean(route.query) && !(route.isLabelTab && error);
@@ -1204,6 +1215,7 @@ function SearchResultsMain({
   onArtistFeedback,
   artistFeedbackLookup,
   displayedResults,
+  pluginResults,
   sentinelRef,
 }: {
   route: ReturnType<typeof useSearchRouteParams>;
@@ -1221,6 +1233,7 @@ function SearchResultsMain({
   ) => Promise<boolean>;
   artistFeedbackLookup: ReturnType<typeof useArtistTasteFeedback>["lookup"];
   displayedResults: SearchResultItem[];
+  pluginResults: PluginSearchResultItem[];
   sentinelRef: { current: HTMLDivElement | null };
 }) {
   const tagGridCols =
@@ -1286,6 +1299,7 @@ function SearchResultsMain({
             showLoadMore={status.showLoadMore}
             sentinelRef={sentinelRef}
           />
+          {route.isUnifiedSearch ? <PluginSearchResults results={pluginResults} /> : null}
         </div>
       )}
     </>
@@ -1337,6 +1351,14 @@ function SearchResults() {
     [submitFeedback],
   );
 
+  const pluginSearch = usePluginSearchResults({
+    query: route.trimmedQuery,
+    enabled: route.isUnifiedSearch && !route.isLabelTab,
+    filter: route.activeFilter,
+    nativeArtists: sections.artists,
+    nativeAlbums: sections.albums,
+  });
+
   const tint = useCollectionTint(
     route.isUnifiedSearch && sections.top ? topResultArtwork(sections.top) : null,
   );
@@ -1346,6 +1368,7 @@ function SearchResults() {
     sections,
     catalogUnavailable,
     displayedCount: displayedResults.length,
+    pluginCount: pluginSearch.results.length,
   });
 
   useSearchInfiniteScroll({
@@ -1402,6 +1425,7 @@ function SearchResults() {
         onArtistFeedback={handleArtistFeedback}
         artistFeedbackLookup={artistFeedbackLookup}
         displayedResults={displayedResults}
+        pluginResults={pluginSearch.results}
         sentinelRef={sentinelRef}
       />
     </div>

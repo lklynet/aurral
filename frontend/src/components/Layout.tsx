@@ -34,8 +34,10 @@ import {
   ChevronLeft,
   LayoutBottom,
   LayoutRight,
+  Puzzle,
   Search,
 } from "./icons";
+import { usePluginPlacements } from "../hooks/usePluginActions.ts";
 import Sidebar from "./Sidebar";
 import DesktopHistoryButtons from "./DesktopHistoryButtons";
 import { desktop } from "../utils/desktop.ts";
@@ -249,8 +251,12 @@ type MobileNavItem = {
 };
 
 function useMobileNavigation(sectionRoot: ReturnType<typeof useSectionNav>) {
-  const { hasPermission } = useAuth();
+  const { hasPermission, hasFeature } = useAuth();
   const { pathname } = useLocation();
+  const placements = usePluginPlacements();
+  const pinnedHomes = hasFeature("pluginSections")
+    ? placements.homes.filter((home) => home.pinned && !home.hidden)
+    : [];
   const canUsePlaylists = hasPermission("accessPlaylists");
   const mobilePrimaryItems: MobileNavItem[] = [
     { path: "/", label: "Discover", icon: Sparkles },
@@ -260,9 +266,19 @@ function useMobileNavigation(sectionRoot: ReturnType<typeof useSectionNav>) {
       ? [{ path: "/library/playlists", label: "Playlists", icon: ListMusic }]
       : []),
   ];
+  const titleCounts = new Map<string, number>();
+  for (const home of pinnedHomes) {
+    titleCounts.set(home.title, (titleCounts.get(home.title) ?? 0) + 1);
+  }
   const mobileOverflowItems: MobileNavItem[] = [
     ...(hasPermission("accessFlows") ? [{ path: "/flows", label: "Flows", icon: Workflow }] : []),
     { path: "/shows/all", label: "Shows", icon: Ticket },
+    ...pinnedHomes.map((home) => ({
+      path: `/plugins/${encodeURIComponent(home.pluginId)}/${home.page}`,
+      label:
+        (titleCounts.get(home.title) ?? 0) > 1 ? `${home.title} (${home.pluginName})` : home.title,
+      icon: Puzzle,
+    })),
   ];
   const isMobileRoot =
     Boolean(sectionRoot) || mobilePrimaryItems.some((item) => item.path === pathname);

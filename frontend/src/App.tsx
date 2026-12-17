@@ -45,6 +45,7 @@ import {
   type PluginLinks,
   usePluginActionPrompt,
   usePluginActionResults,
+  usePluginPlaylistPreview,
 } from "./hooks/usePluginActions.ts";
 import { routeModules, type TrackedModule } from "./navigation/routeModules.ts";
 import { LegacyRecommendationsRedirect } from "./navigation/discoverRoute";
@@ -118,6 +119,7 @@ const BrowsePlaylistDetailPage = eagerLazy(routeModules.browsePlaylist);
 const ReleasesPage = eagerLazy(routeModules.releases);
 const ResolveLinkPage = eagerLazy(routeModules.resolveLink);
 const ShareImportPage = eagerLazy(routeModules.shareImport);
+const PluginPage = eagerLazy(routeModules.pluginPage);
 
 const PageLoader = () => (
   <div className="skeleton-status" role="status" aria-label="Loading page">
@@ -337,12 +339,16 @@ function ProtectedLayoutBanners({
 }
 
 const PluginLinksDialog = lazy(() => import("./components/PluginLinksDialog"));
+const PluginPlaylistPreviewDialog = lazy(
+  () => import("./components/PluginPlaylistPreviewDialog.tsx"),
+);
 
 function ProtectedLayout() {
   const [links, setLinks] = useState<PluginLinks | null>(null);
   useLanternPreview();
   usePluginActionResults();
   const pluginPrompt = usePluginActionPrompt();
+  const pluginPlaylistPreview = usePluginPlaylistPreview();
   const afterPaint = useAfterPaint();
   const wrappedSeason = useWrappedSeason();
   const { healthIssue, isHealthy, rootFolderConfigured } = useOutletContext<AppOutletContext>();
@@ -398,6 +404,14 @@ function ProtectedLayout() {
             {pluginPrompt.prompt ? (
               <Suspense fallback={null}>
                 <PluginActionPrompt {...pluginPrompt.prompt} onClose={pluginPrompt.close} />
+              </Suspense>
+            ) : null}
+            {pluginPlaylistPreview.preview ? (
+              <Suspense fallback={null}>
+                <PluginPlaylistPreviewDialog
+                  preview={pluginPlaylistPreview.preview}
+                  onClose={pluginPlaylistPreview.close}
+                />
               </Suspense>
             ) : null}
           </Layout>
@@ -522,6 +536,8 @@ const appRoutes = createRoutesFromElements(
         />
         <Route path="/go/:kind" element={<ResolveLinkPage />} />
         <Route path="/share/import" element={<ShareImportPage />} />
+        <Route path="/plugins/:pluginId/*" element={<PluginPage />} />
+        <Route path="/plugins/:pluginId" element={<PluginPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Route>

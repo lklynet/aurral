@@ -15,6 +15,8 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { SortableList } from "./SortableList";
 import { GripVertical, ListMusic, Music, Plus, X } from "./icons";
+import { LibraryItemMenu } from "./LibraryItemMenu";
+import { usePluginActions } from "../hooks/usePluginActions.ts";
 import {
   useAudioQueue,
   useAudioQueueActions,
@@ -135,6 +137,9 @@ const QueueRow = memo(function QueueRow({
     transition,
     isDragging,
   } = useSortable({ id: track.entryId });
+  const pluginItems = usePluginActions();
+  const trackPluginItems =
+    track.libraryTrackId != null ? pluginItems("track", { trackIds: [track.libraryTrackId] }) : [];
   const title = track.title || "Track";
   const setRefs = useCallback(
     (node: HTMLLIElement | null) => {
@@ -178,6 +183,13 @@ const QueueRow = memo(function QueueRow({
           <QueueRowArtist artist={playbackSubtitle(track, track.artist)} addedBy={addedBy} />
         </span>
       </button>
+      {trackPluginItems.length > 0 ? (
+        <LibraryItemMenu
+          items={trackPluginItems}
+          label={`Plugin actions for ${title}`}
+          triggerClassName="player-queue__remove"
+        />
+      ) : null}
       <TooltipButton
         title="Remove from queue"
         aria-label={`Remove ${title} from queue`}

@@ -1,6 +1,6 @@
 ---
 title: Plugins
-description: Add menu actions, events, schedules, download sources, and playlist imports to Aurral with plugins.
+description: Add pages, sections, search results, menu actions, events, schedules, download sources, and playlist imports to Aurral with plugins.
 ---
 
 Plugins add features Aurral doesn't have on its own.
@@ -11,21 +11,22 @@ Plugins are in beta. How they work can change in any Aurral release until plugin
 
 A plugin can add:
 
-- **Actions** to playlist, flow, album, artist, and track menus, such as **Send to Plex**.
-- **Events**, so it hears when a playlist changes, a track is played, a download finishes, or Aurral sends a notification.
-- **A download source** for tracks, or for whole albums.
-- **A playlist import** from links on another site.
-- **Song radio**, so it picks the songs when someone starts radio from a song in the Library. When it fails or is slow, Aurral plays its own radio.
-- **A schedule**, so it runs on its own every 15 minutes, hour, 6 hours, or day.
-- **Admin access to Aurral's API**, so it can do anything an admin can do in Aurral, like creating playlists or requesting albums.
+- **Pages and album groups** rendered with Aurral's native UI, such as classical work pages linked directly from grouped album tracks, plus optional home pages you can open from **Library** or pin to the sidebar.
+- **Contextual sections** on artist, album, playlist, and Discover pages, loading independently so native pages stay fast.
+- **Search results** alongside Aurral's catalog, including plugin pages, songs outside the catalog, and importable playlists with preview before saving.
+- **Actions** in playlist, flow, album, artist, track, queue, player, and page menus, with prompts, forms, confirmations, navigation, and playback queueing.
+- **Personal settings** per listener under **Settings > My plugins**, stored encrypted per user and separate from shared admin configuration.
+- **Events**, including playlist, album, download, play, notification, and coalesced live playback changes.
+- **A download source** for tracks or whole albums, **a playlist import** from links on another site, **song radio**, and **schedules**.
+- **Listener API access** (`userAccess`) scoped to the active listener (non-admin), **player control** (`playerControl`) for connected devices, or **admin API access** (`apiAccess`).
 
-Plugins are app-wide. Only admins install them, turn them on, and set them up. Everyone sees the actions a plugin adds, except actions the plugin marks for admins.
+Installation, turning plugins on or off, shared settings, and capability switches are admin-only. Listeners choose their own **My plugins** preferences, pinned home shortcuts, and which plugin sections they want to hide for their own account.
 
-Each plugin runs in its own process. A plugin that crashes, hangs, or answers with something Aurral can't read fails on its own, and Aurral keeps working. Its errors show on its page in **Settings > Plugins** and in the log under `plugin:<id>`.
+Each plugin runs in its own Node process. A plugin that crashes, hangs, or answers with something Aurral can't read fails on its own, and Aurral keeps working. Its errors show on its page in **Settings > Plugins** and in the log under `plugin:<id>`.
 
-A plugin runs as Aurral, so it can read and change what Aurral can. Install plugins only from people you trust, the same as a Docker image.
+A plugin runs as trusted server code under the Aurral process user, so it can read and change what Aurral can. Capability switches control what Aurral offers a plugin and which API routes accept its tokens, but cannot sandbox local Node code. Install plugins only from people you trust, the same as a Docker image.
 
-## Install a plugin
+## Install and update a plugin
 
 In **Settings > Plugins**, official plugins appear under **Available** for one-click install. For third-party plugins, select **Install from link**, paste a GitHub repo or `.zip` URL, and select **Check**. Aurral installs from the repo's latest release and shows what each plugin uses and adds before you install it. Community plugins tagged with `aurral-plugin` on GitHub are linked from **Community** in the header.
 
@@ -33,7 +34,22 @@ You can also put the plugin's folder in the `plugins` folder of the data folder.
 
 A new plugin is off. Open it, fill in its settings, and turn it on. If it has a **Test** button, use it to check its settings.
 
-Aurral checks plugins installed from a link for a new version once a day. When an update is ready, admins see a dot on **Settings > Plugins**, and the plugin shows **Update to** its new version along with anything the new version adds, such as admin access. Nothing installs until you select **Update** on the plugin or on its settings page. **Remove** deletes the plugin's folder, its settings, and the files it kept.
+Aurral checks plugins installed from a link for a new version once a day. When an update is ready, admins see a dot on **Settings > Plugins**, and the plugin shows **Update to** its new version along with any new capabilities it adds (including on bulk updates). Nothing installs until you confirm the update. **Remove** deletes the plugin's folder, shared settings, personal listener settings, and files.
+
+## Choose what a plugin adds
+
+A plugin's page lists everything it adds under **Adds**. Turn off any capability on its own and the rest keep working. For example, keep manual playlist link imports on while turning off automatic artist-page sections or search lookups.
+
+Capabilities that expose browsing activity (such as contextual sections or search) or grant API/player access are highlighted clearly in **Adds** and in update previews.
+
+## Personal settings and placements
+
+Each listener can open **Settings > My plugins** to:
+
+- Fill in personal credentials or preferences declared by installed plugins (encrypted per user, never visible to other listeners).
+- Disconnect and clear their stored personal settings for a plugin at any time.
+- Pin a plugin's home page into the sidebar and mobile navigation.
+- Hide individual plugin sections (artist, album, playlist, Discover, search, or Library home) for their own account while keeping admin switches authoritative.
 
 ## Artist news
 
@@ -41,36 +57,28 @@ Install [Artist news](https://github.com/lklynet/aurral-plugins/tree/main/news) 
 
 Open an artist in your Library and choose **More > News**. If the menu groups plugin actions, look under **Plugins**. Select a headline to read the original article.
 
-## Choose what a plugin adds
-
-A plugin's page lists everything it adds under **Adds**. Turn off any of them and the rest keep working. For example, keep a plugin's **Send to Plex** action and turn off its download source.
-
 ## Build a plugin with an agent
 
 Under **Build with an agent**, select **Copy prompt** and paste it into an agent that supports MCP, such as Claude Code or Codex. Fill in what you want the plugin to do.
 
-The prompt has a developer key that lets the agent read the plugin API, write a plugin, and test it against your Library. The agent can't turn a plugin on, so you check it and turn it on when it's ready. A key lasts 24 hours. Revoke it on the same page.
+The prompt has a developer key that lets the agent read the plugin API, write a plugin, and test it against your Library (without minting live user tokens). The agent can't turn a plugin on, so you check it and turn it on when it's ready. A key lasts 24 hours. Revoke it on the same page.
 
 To write a plugin yourself, read the [plugin API](/api/plugins/).
 
-## Download sources
+## Download sources and playlist imports
 
-A download source plugin joins the other download sources in **Settings > Downloads > Download sources**. Drag it to where Aurral should try it.
+A download source plugin joins the other download sources in **Settings > Downloads > Download sources**. Drag it to where Aurral should try it. Aurral checks every file a plugin downloads the same way it checks its own downloads.
 
-Aurral checks every file a plugin downloads the same way it checks its own downloads. A file that doesn't match goes to the review queue or is denied.
-
-## Playlist imports
-
-A plugin that imports playlists shows as a source in **Import playlist**. Paste a link to a playlist on its site. Synced imports update on the schedule you choose, the same as other imports.
+A plugin that imports playlists shows as a source in **Import playlist** and can also power playlist previews from plugin pages and Search. Previewing a playlist never downloads files until you explicitly save it.
 
 ## When a plugin fails
 
-When a plugin throws an error, Aurral shows the plugin's name and message, and the plugin's page shows the last error with a link to report it.
+When a plugin throws an error, Aurral shows the plugin's name and message, and the plugin's page shows the last error with a link to report it. Contextual sections fail silently so native pages keep working; standalone plugin pages show an error panel with a **Try again** button.
 
 When a plugin crashes, hangs, or answers in a shape Aurral can't read three times in a row, Aurral turns it off. Its page says why. Turn it on again once it is fixed.
 
 ## Safe mode
 
-Safe mode runs Aurral with every plugin off and keeps each plugin's own setting. Turn it on in **Settings > Plugins**. If Aurral won't start, or the page won't load, set `AURRAL_SAFE_MODE=true` and restart.
+Safe mode runs Aurral with every plugin off, revokes all active plugin tokens immediately, and keeps each plugin's own setting. Turn it on in **Settings > Plugins**. If Aurral won't start, or the page won't load, set `AURRAL_SAFE_MODE=true` and restart.
 
 Before you report a bug in Aurral, check whether it still happens in safe mode. If it doesn't, report it to the plugin.

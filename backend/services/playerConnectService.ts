@@ -280,17 +280,169 @@ function mergeStoredState(
   };
 }
 
+export type ConnectCommand = v.InferOutput<typeof commandSchema>;
+export type ConnectQueueTrack = v.InferOutput<typeof trackSchema>;
+export type ConnectStateChangeListener = (userId: number) => void;
+
+export type PlaybackSnapshot = {
+  status: "playing" | "paused" | "stopped" | "disconnected";
+  device: {
+    id: string;
+    name: string;
+    kind: ConnectDeviceKind;
+    outputLabel: string | null;
+  } | null;
+  track: {
+    entryId: string;
+    id: string;
+    title: string;
+    artist: string;
+    album: string;
+    durationMs: number | null;
+    isPreview: boolean;
+    libraryTrackId: string | number | null;
+    libraryAlbumId: string | number | null;
+    libraryArtistId: string | number | null;
+    artistMbid: string | null;
+    albumMbid: string | null;
+    trackMbid: string | null;
+  } | null;
+  position: number;
+  duration: number;
+  volume: number;
+  muted: boolean;
+  isShuffleEnabled: boolean;
+  repeatMode: ConnectPlayerState["repeatMode"];
+  updatedAt: number;
+};
+
+type ServerPendingCommand = {
+  requestId: string;
+  targetClientId: string;
+  userId: number;
+  timer: ReturnType<typeof setTimeout>;
+  resolve: (result: { ok: boolean; error?: string; result?: unknown; revision?: number }) => void;
+};
+
+function buildSnapshotDevice(
+  active: {
+    clientId: string;
+    baseName: string;
+    kind: ConnectDeviceKind;
+    outputLabel: string | null;
+  },
+  summary: ConnectDeviceSummary | undefined,
+  state: ConnectPlayerState | null,
+): NonNullable<PlaybackSnapshot["device"]> {
+  return {
+    id: active.clientId,
+    name: summary?.name ?? active.baseName,
+    kind: active.kind,
+    outputLabel: state ? state.outputLabel : active.outputLabel,
+  };
+}
+
+function buildSnapshotTransport(state: ConnectPlayerState | null) {
+  if (!state) {
+    return {
+      track: null,
+      position: 0,
+      duration: 0,
+      volume: 1,
+      muted: false,
+      isShuffleEnabled: false,
+      repeatMode: "off" as const,
+      updatedAt: Date.now(),
+    };
+  }
+  return {
+    track: state.currentTrack ? toSnapshotTrack(state.currentTrack) : null,
+    position: state.position,
+    duration: state.duration,
+    volume: state.volume,
+    muted: state.muted,
+    isShuffleEnabled: state.isShuffleEnabled,
+    repeatMode: state.repeatMode,
+    updatedAt: state.updatedAt,
+  };
+}
+
+function resolveSnapshotStatus(state: ConnectPlayerState | null): PlaybackSnapshot["status"] {
+  if (!state?.currentTrack) return "stopped";
+  return state.isPlaying || state.isStarting ? "playing" : "paused";
+}
+
+function toSnapshotTrack(
+  current: NonNullable<ConnectPlayerState["currentTrack"]>,
+): NonNullable<PlaybackSnapshot["track"]> {
+  return {
+    entryId: current.entryId,
+    id: current.id,
+    title: current.title,
+    artist: current.artist,
+    album: current.album,
+    durationMs: current.durationMs ?? null,
+    isPreview: current.isPreview === true,
+    libraryTrackId: current.libraryTrackId ?? null,
+    libraryAlbumId: current.libraryAlbumId ?? null,
+    libraryArtistId: current.libraryArtistId ?? null,
+    artistMbid: current.artistMbid ?? null,
+    albumMbid: current.albumMbid ?? null,
+    trackMbid: current.trackMbid ?? null,
+  };
+}
+
+function disconnectedSnapshot(): PlaybackSnapshot {
+  return {
+    status: "disconnected",
+    device: null,
+    track: null,
+    position: 0,
+    duration: 0,
+    volume: 1,
+    muted: false,
+    isShuffleEnabled: false,
+    repeatMode: "off",
+    updatedAt: Date.now(),
+  };
+}
+
+const SERVER_CLIENT_ID = "__server__";
+
 export class PlayerConnectRegistry {
   declare sessions: Map<string, DeviceSession>;
   declare userSessions: Map<number, Set<string>>;
   declare pendingRequests: Map<string, PendingRequest>;
+  declare serverPendingCommands: Map<string, ServerPendingCommand>;
   declare sendToClient: ConnectSender;
+  declare stateChangeListeners: Set<ConnectStateChangeListener>;
+  declare nextServerRequestId: number;
 
   constructor(sendToClient: ConnectSender) {
     this.sessions = new Map();
     this.userSessions = new Map();
     this.pendingRequests = new Map();
+    this.serverPendingCommands = new Map();
     this.sendToClient = sendToClient;
+    this.stateChangeListeners = new Set();
+    this.nextServerRequestId = 1;
+  }
+
+  onStateChange(listener: ConnectStateChangeListener) {
+    this.stateChangeListeners.add(listener);
+    return () => {
+      this.stateChangeListeners.delete(listener);
+    };
+  }
+
+  private notifyStateChange(userId: number) {
+    for (const listener of this.stateChangeListeners) {
+      try {
+        listener(userId);
+      } catch {
+        // Keep Player Connect independent of observer failures.
+      }
+    }
   }
 
   private getUserSessionList(userId: number): DeviceSession[] {
@@ -411,6 +563,7 @@ export class PlayerConnectRegistry {
     }
     bucket.add(clientId);
     this.broadcastRoster(userId);
+    this.notifyStateChange(userId);
   }
 
   private clearPeerResync(peer: DeviceSession) {
@@ -514,6 +667,7 @@ export class PlayerConnectRegistry {
     if (this.summaryKey(session) !== prevSummaryKey) {
       this.broadcastRoster(userId);
     }
+    this.notifyStateChange(userId);
   }
 
   private summaryKey(session: DeviceSession) {
@@ -627,6 +781,26 @@ export class PlayerConnectRegistry {
     userId: number,
     message: v.InferOutput<typeof playerCommandResultSchema>,
   ) {
+    if (message.toClientId === SERVER_CLIENT_ID) {
+      const serverPending = this.serverPendingCommands.get(message.requestId);
+      if (
+        !serverPending ||
+        serverPending.targetClientId !== clientId ||
+        serverPending.userId !== userId
+      ) {
+        return;
+      }
+      this.serverPendingCommands.delete(message.requestId);
+      clearTimeout(serverPending.timer);
+      serverPending.resolve({
+        ok: message.ok,
+        error: message.error,
+        result: message.result,
+        revision: message.revision,
+      });
+      return;
+    }
+
     const pendingKey = `${message.toClientId}:${message.requestId}`;
     const pending = this.pendingRequests.get(pendingKey);
     if (
@@ -678,6 +852,15 @@ export class PlayerConnectRegistry {
     }
   }
 
+  private failServerCommandsForClient(clientId: string) {
+    for (const [reqId, pending] of this.serverPendingCommands) {
+      if (pending.targetClientId !== clientId) continue;
+      this.serverPendingCommands.delete(reqId);
+      clearTimeout(pending.timer);
+      pending.resolve({ ok: false, error: "Target device disconnected" });
+    }
+  }
+
   handleDisconnect(clientId: string) {
     const session = this.sessions.get(clientId);
     if (!session) return;
@@ -720,16 +903,24 @@ export class PlayerConnectRegistry {
       }
     }
 
+    this.failServerCommandsForClient(clientId);
+
     this.broadcastRoster(userId);
+    this.notifyStateChange(userId);
   }
 
   clear() {
     for (const session of this.sessions.values()) {
       this.clearPeerResync(session);
     }
+    for (const pending of this.serverPendingCommands.values()) {
+      clearTimeout(pending.timer);
+      pending.resolve({ ok: false, error: "Server cleared connections" });
+    }
     this.sessions.clear();
     this.userSessions.clear();
     this.pendingRequests.clear();
+    this.serverPendingCommands.clear();
   }
 
   resendRosterForClient(clientId: string, userId: number | null) {
@@ -745,6 +936,96 @@ export class PlayerConnectRegistry {
 
   getDevicesForUser(userId: number): ConnectDeviceSummary[] {
     return this.buildRoster(userId);
+  }
+
+  private pickActiveSession(
+    userId: number,
+    preferredClientId?: string | null,
+  ): DeviceSession | null {
+    const sessions = this.getUserSessionList(userId);
+    if (!sessions.length) return null;
+    if (preferredClientId) {
+      return sessions.find((session) => session.clientId === preferredClientId) ?? null;
+    }
+    const playing = sessions
+      .filter(
+        (session) =>
+          session.lastState && (session.lastState.isPlaying || session.lastState.isStarting),
+      )
+      .sort((a, b) => (b.lastState?.updatedAt ?? 0) - (a.lastState?.updatedAt ?? 0));
+    if (playing[0]) return playing[0];
+    const withTrack = sessions
+      .filter((session) => session.lastState?.currentTrack != null)
+      .sort((a, b) => (b.lastState?.updatedAt ?? 0) - (a.lastState?.updatedAt ?? 0));
+    if (withTrack[0]) return withTrack[0];
+    return sessions[sessions.length - 1] ?? null;
+  }
+
+  getPlaybackSnapshotForUser(userId: number): PlaybackSnapshot {
+    const active = this.pickActiveSession(userId);
+    if (!active) return disconnectedSnapshot();
+    const summary = this.buildRoster(userId).find((entry) => entry.clientId === active.clientId);
+    const state = active.lastState;
+    return {
+      status: resolveSnapshotStatus(state),
+      device: buildSnapshotDevice(active, summary, state),
+      ...buildSnapshotTransport(state),
+    };
+  }
+
+  dispatchServerCommand(
+    userId: number,
+    targetClientId: string | null,
+    command: ConnectCommand,
+    timeoutMs = 10_000,
+  ): Promise<{
+    ok: boolean;
+    error?: string;
+    result?: unknown;
+    revision?: number;
+    deviceId?: string;
+  }> {
+    const target = this.pickActiveSession(userId, targetClientId);
+    if (!target) {
+      return Promise.resolve({
+        ok: false,
+        error: targetClientId ? "Target device is offline" : "No connected player device",
+      });
+    }
+    const parsed = v.safeParse(commandSchema, command);
+    if (!parsed.success) {
+      return Promise.resolve({ ok: false, error: "Invalid playback command" });
+    }
+    const requestId = `srv-${this.nextServerRequestId++}`;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.serverPendingCommands.delete(requestId);
+        resolve({
+          ok: false,
+          error: "Player device did not respond in time",
+          deviceId: target.clientId,
+        });
+      }, timeoutMs);
+      timer.unref();
+      this.serverPendingCommands.set(requestId, {
+        requestId,
+        targetClientId: target.clientId,
+        userId,
+        timer,
+        resolve: (outcome) => resolve({ ...outcome, deviceId: target.clientId }),
+      });
+      const delivered = this.sendToClient(target.clientId, {
+        type: "player_command",
+        requestId,
+        fromClientId: SERVER_CLIENT_ID,
+        command: parsed.output,
+      });
+      if (!delivered) {
+        clearTimeout(timer);
+        this.serverPendingCommands.delete(requestId);
+        resolve({ ok: false, error: "Target device is unavailable", deviceId: target.clientId });
+      }
+    });
   }
 }
 
