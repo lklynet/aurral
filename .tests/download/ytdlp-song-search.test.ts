@@ -27,7 +27,7 @@ const [
     youtubeSongSearch,
   },
   { processPipelinePayload },
-  { prepareFastYtdlpTrackHere, resetFastYtdlpPrepareState },
+  { prepareFastYtdlpTrackHere, resetFastYtdlpPrepareState, resolvePreviewHere },
   { getDownloadClient },
 ] = await setupIsolatedBackend(
   "ytdlp-song-search",
@@ -881,6 +881,63 @@ test("yt-dlp keeps a chosen Manual Search result through YouTube's limit", async
   assert.deepEqual([finalize?.phase, finalize?.delaySeconds], ["finalize", 0]);
   await step(finalize);
   assert.equal(downloadTracker.getJob(jobId)?.status, "done");
+});
+
+test("a preview uses the official video when YouTube Music only has a longer version", async () => {
+  const youtube = await import("../../backend/services/apiClients/youtube.ts");
+  vi.spyOn(youtube, "prefetchYoutubeSongSearch").mockResolvedValue([
+    {
+      id: "IOqXiyqNAnU",
+      title: "Summer of 69 (Classic Version)",
+      artists: ["Bryan Adams"],
+      album: "Classic",
+      durationSec: 249,
+      cover: null,
+    },
+  ]);
+  const url = "https://www.youtube.com/watch?v=9f06QZCVUHg";
+  const videos = vi.spyOn(youtube, "prefetchYoutubeWebVideoSearch").mockResolvedValue([
+    {
+      id: "9f06QZCVUHg",
+      title: "Bryan Adams - Summer Of 69 (Official Music Video)",
+      channel: "Bryan Adams",
+      url,
+      durationSec: 208,
+      liveStatus: "",
+    },
+  ]);
+  const client = getDownloadClient("ytdlp");
+  vi.spyOn(client, "warmUp").mockImplementation(() => {});
+  const audio = {
+    info: { id: "9f06QZCVUHg", ext: "m4a" },
+    url: "https://audio.googlevideo.com/preview",
+    filesize: 1234,
+    httpHeaders: {},
+  };
+  const preview = vi.spyOn(client, "previewAudio").mockResolvedValue(audio);
+  const track = {
+    artistName: "Bryan Adams",
+    trackName: "Summer of ’69",
+    albumName: "Reckless",
+    durationMs: 216_373,
+  };
+  const { previewStream } = await import("../../backend/services/previewStream.ts");
+  vi.spyOn(globalThis, "fetch").mockImplementation(
+    async () =>
+      new Response(new Uint8Array(audio.filesize), {
+        status: 206,
+        headers: { "Content-Range": "bytes 0-1233/1234" },
+      }),
+  );
+  const request = new Request("http://localhost/previews", { headers: { range: "bytes=0-3" } });
+  const hover = previewStream(track, request, "resolve");
+  const play = previewStream(track, request);
+  assert.equal(await hover, null);
+  assert.equal((await play)?.status, 206);
+  assert.equal(videos.mock.calls.length, 2);
+  assert.deepEqual(preview.mock.calls, [[url]]);
+  preview.mockResolvedValue({ ...audio, info: { ...audio.info, id: "IOqXiyqNAnU" } });
+  assert.equal(await resolvePreviewHere(track), null);
 });
 
 test("prepareFastYtdlpTrackHere falls back to video prefetch when songs are review-only and dedupes", async () => {
