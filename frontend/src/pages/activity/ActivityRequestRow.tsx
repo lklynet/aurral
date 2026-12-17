@@ -108,11 +108,16 @@ function Preview({ item, id }: { item: ActivityRequest; id: string }) {
 }
 
 type Modal = "info" | "manual" | null;
+function canManualPickMissing(item: ActivityRequest) {
+  if (item.upgrade) return false;
+  return item.status === "failed" || (item.status === "cancelled" && !item.requestGroupId);
+}
+
 function jobOptions(item: ActivityRequest, access: boolean, trackRetries: boolean) {
   const cancel = item.canControl && isCancelableDownload(item);
   const retry =
     access && item.canControl && (cancel || ["failed", "cancelled"].includes(item.status));
-  const manual = access && item.canControl && item.status === "failed" && !item.upgrade;
+  const manual = access && item.canControl && canManualPickMissing(item);
   const stopWatching = trackRetries && item.canStopWatching;
   const stopLabel = cancel ? "Cancel download" : "Stop watching track";
   return { cancel, retry, manual, stopLabel: cancel || stopWatching ? stopLabel : null };
@@ -274,7 +279,7 @@ function RequestMenu({
                   : flowPath(source.playlistId),
             }
           : null,
-        review && !item.upgrade && hasFeature("activityQueue")
+        review && hasFeature("activityQueue")
           ? { id: "manual", label: "Choose a download", onSelect: () => setModal("manual") }
           : null,
       ])}
