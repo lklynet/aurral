@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
+import * as v from "valibot";
 import { afterAll, afterEach, beforeEach, test, vi } from "vite-plus/test";
 import type { AppEnv, RequestUser } from "../../backend/middleware/requestUser.ts";
 import { signedInAs } from "../helpers/honoApp.ts";
@@ -34,7 +35,8 @@ const [
   { userOps },
   { callPluginTool },
   { createSession },
-  { notificationQueue },
+  { notificationQueue, playlistOperationQueue },
+  { playlistOperationSchema, processPlaylistOperation },
   { deliverPluginEvent, pluginEventDeliverySchema },
   { PlayerConnectRegistry },
   { handlePlaybackStateChanged, resetPluginPlaybackObserver, waitForPluginPlaybackIdle },
@@ -64,6 +66,7 @@ const [
   () => import("../../backend/services/plugins/pluginMcp.ts"),
   () => import("../../backend/config/session-helpers.ts"),
   () => import("../../backend/services/jobs/queues.ts"),
+  () => import("../../backend/services/playlists/playlistOperations.ts"),
   () => import("../../backend/services/plugins/pluginEvents.ts"),
   () => import("../../backend/services/playerConnectService.ts"),
   () => import("../../backend/services/plugins/pluginPlayback.ts"),
@@ -113,6 +116,18 @@ async function install(id: string, manifest: Record<string, unknown>, code: stri
 
 const turnOn = (id: string, body: Record<string, unknown> = {}) =>
   routes(adminUser).request(`/plugins/${id}`, json("PUT", { enabled: true, ...body }));
+
+async function saveQueuedPlaylist(playlistId: string) {
+  const job = playlistOperationQueue.claim();
+  assert.ok(job);
+  const payload = v.parse(playlistOperationSchema, job.payload);
+  assert.equal(payload.playlistId, playlistId);
+  await processPlaylistOperation(payload);
+  assert.ok(job.ack());
+  const playlist = flowPlaylistConfig.getStaticPlaylist(playlistId);
+  assert.ok(playlist);
+  return playlist;
+}
 
 function seedAccounts() {
   dbOps.updateSettings({ onboardingComplete: true });
@@ -443,6 +458,7 @@ test("Stage 1: album groups expose pluginId and page links, and Classical & Setl
 
 test("Stage 2: userAccess scopes playlists & history to the active listener, blocks admin/secret routes, enforces read-only on pages, revokes immediately, and never leaks into test_plugin", async () => {
   const { admin, alice, bob, adminToken, aliceToken, bobToken } = seedAccounts();
+  vi.spyOn(playlistOperationQueue, "start").mockResolvedValue(undefined);
 
   // Seed distinct play history for alice and bob so read separation is proven.
   const now = Date.now();
@@ -548,11 +564,8 @@ test("Stage 2: userAccess scopes playlists & history to the active listener, blo
   assert.equal(aliceReport.scope, "act");
   assert.equal(aliceReport.createStatus, 200);
   assert.ok(aliceReport.playlistId);
-  await vi.waitFor(() => {
-    const saved = flowPlaylistConfig.getStaticPlaylist(aliceReport.playlistId);
-    assert.ok(saved);
-    assert.equal(saved.ownerUserId, alice.id);
-  });
+  const alicePlaylist = await saveQueuedPlaylist(aliceReport.playlistId);
+  assert.equal(alicePlaylist.ownerUserId, alice.id);
   assert.equal(aliceReport.adminSettingsStatus, 403);
   assert.equal(aliceReport.apiKeyStatus, 403);
   assert.equal(aliceReport.sessionsStatus, 403);
@@ -588,11 +601,8 @@ test("Stage 2: userAccess scopes playlists & history to the active listener, blo
   const adminReport = JSON.parse((await adminRun.json()).message);
   assert.equal(adminReport.createStatus, 200);
   assert.ok(adminReport.playlistId);
-  await vi.waitFor(() => {
-    const saved = flowPlaylistConfig.getStaticPlaylist(adminReport.playlistId);
-    assert.ok(saved);
-    assert.equal(saved.ownerUserId, admin.id);
-  });
+  const adminPlaylist = await saveQueuedPlaylist(adminReport.playlistId);
+  assert.equal(adminPlaylist.ownerUserId, admin.id);
   assert.equal(adminReport.adminSettingsStatus, 403);
   assert.equal(adminReport.apiKeyStatus, 403);
 
@@ -1009,6 +1019,7 @@ test("Stage 5: unified plugin search deduplicates native matches, keeps provenan
   const { tracks } = await seedClassicalAlbum();
   const listener = testUser(2, { username: "sam", permissions: { accessPlaylists: true } });
   const sharedArtistMbid = "11111111-1111-4111-8111-111111111111";
+  vi.spyOn(playlistOperationQueue, "start").mockResolvedValue(undefined);
 
   await install(
     "search-a",
@@ -1113,11 +1124,8 @@ test("Stage 5: unified plugin search deduplicates native matches, keeps provenan
   assert.equal(importRes.status, 200);
   const imported = await importRes.json();
   assert.ok(imported.playlistId);
-  await vi.waitFor(() => {
-    const saved = flowPlaylistConfig.getStaticPlaylist(imported.playlistId);
-    assert.ok(saved);
-    assert.equal(saved.tracks.length, 2);
-  });
+  const saved = await saveQueuedPlaylist(imported.playlistId);
+  assert.equal(saved.tracks.length, 2);
 
   // Stale search cancelled via AbortSignal does not mark plugin failed or turn it off.
   await install(
