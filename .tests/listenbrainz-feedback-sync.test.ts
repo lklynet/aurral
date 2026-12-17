@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { afterAll, test } from "vite-plus/test";
+import { testUser } from "./helpers/userFixtures.ts";
+import { afterAll, test, vi } from "vite-plus/test";
 import {
   applyIsolatedBackendEnv,
   cleanupIsolatedState,
@@ -127,4 +128,24 @@ test("feedback pages advance past entries without a recording ID", async () => {
   });
   assert.deepEqual(offsets, [0, 100]);
   assert.equal(result?.fetched, 1);
+});
+
+test("a mixed batch only sends feedback for newly starred songs", async () => {
+  const { starMany } = await import("../backend/services/subsonicLibraryService.ts");
+  const feedback = await import("../backend/services/listenbrainzFeedbackSync.ts");
+  const user = testUser(createTestUser("lb-batch"));
+  const insert = db.prepare(
+    "INSERT INTO library_tracks (identity_key, mbid, title, artist_name, created_at, updated_at) VALUES (?, ?, ?, 'Artist', 1, 1)",
+  );
+  insert.run("batch-a", RECORDING_A, "A");
+  insert.run("batch-b", RECORDING_B, "B");
+  const options = { skipLibraryValidation: true };
+  await starMany(user, ["song:batch-a"], options);
+  const queued = vi.spyOn(feedback, "queueTrackFeedbackToListenBrainz");
+  try {
+    await starMany(user, ["song:batch-a", "song:batch-b"], options);
+    assert.deepEqual(queued.mock.calls, [[user.id, [RECORDING_B], 1]]);
+  } finally {
+    queued.mockRestore();
+  }
 });

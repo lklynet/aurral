@@ -2023,25 +2023,26 @@ export async function starMany(
     await discardLibraryJobs(linked.createdJobIds);
     return false;
   }
-  let changed: boolean;
+  const songKeys: string[] = [];
+  const playlistMbids: (string | null | undefined)[] = [];
   try {
-    changed = linked.commit(() => {
+    linked.commit(() => {
       keepSongsInLibrary(parsed.flatMap((target) => (target.kind === "song" ? [target.key] : [])));
       let updated = false;
-      for (const target of parsed) {
-        updated =
-          addStarStmt.run(userId, target.kind, target.key, Date.now()).changes > 0 || updated;
+      for (const [index, target] of parsed.entries()) {
+        if (!addStarStmt.run(userId, target.kind, target.key, Date.now()).changes) continue;
+        updated = true;
+        if (target.kind === "song") songKeys.push(target.key);
+        const song = playlistSongs[index];
+        if (song) playlistMbids.push(song.track.trackMbid);
       }
       if (updated) touchStars(userId);
-      return updated;
     });
   } catch (error) {
     await discardLibraryJobs(linked.createdJobIds);
     throw error;
   }
-  if (changed) {
-    const songKeys = parsed.flatMap((target) => (target.kind === "song" ? [target.key] : []));
-    const playlistMbids = playlistSongs.map((song) => song?.track.trackMbid);
+  if (songKeys.length || playlistMbids.length) {
     queueTrackFeedbackToListenBrainz(userId, resolveSongRecordingMbids(songKeys, playlistMbids), 1);
   }
   return true;
