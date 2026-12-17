@@ -26,6 +26,7 @@ import {
 } from "../../../services/playlists/playlistOperations.ts";
 import { getStaticPlaylistRecommendations } from "../../../services/playlists/playlistRecommendations.ts";
 import { syncStaticPlaylistImport } from "../../../services/importLists/importListSync.ts";
+import { publishStaticPlaylistToListenBrainz } from "../../../services/playlists/listenbrainzPublish.ts";
 import {
   addStaticPlaylistMember,
   peopleToAdd,
@@ -767,7 +768,32 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
         errorStatus(failure),
       );
     }
-  });
+  })
+  .post(
+    "/:playlistId/publish-listenbrainz",
+    requirePlaylistAccess,
+    validate("json", v.optional(v.object({ public: v.optional(v.boolean()) }), {})),
+    async (c) => {
+      const playlist = getAccessibleStaticPlaylist(c.var.user, c.req.param("playlistId"));
+      if (!playlist) return c.json({ error: "Playlist not found" }, 404);
+      const body = c.req.valid("json");
+      try {
+        const result = await publishStaticPlaylistToListenBrainz(c.var.user.id, playlist, {
+          isPublic: body.public ?? true,
+        });
+        return c.json({ success: true as const, ...result }, 200);
+      } catch (error) {
+        const failure = asAppError(error);
+        return c.json(
+          {
+            error: "Failed to publish playlist to ListenBrainz",
+            message: failure?.message || "Unknown error",
+          },
+          errorStatus(failure),
+        );
+      }
+    },
+  );
 
 const memberRoutes = new Hono<AppEnv>()
   .get("/:playlistId/people", requirePlaylistAccess, (c) => {
