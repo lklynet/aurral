@@ -109,6 +109,47 @@ describe("buildSearchSections", () => {
     );
   });
 
+  test("keeps distinct MusicBrainz recordings separate even when stripped titles match on the same album", () => {
+    const sections = buildSearchSections<SearchItem>({
+      query: "More Is Enough",
+      catalog: {
+        tracks: [
+          track({
+            id: "rec-main",
+            key: "rec-main",
+            source: "metadata",
+            trackMbid: "rec-main",
+            artistName: "Plan B",
+            title: "More Is Enough",
+            albumTitle: "Who Needs Actions When You Got Words",
+          }),
+          track({
+            id: "rec-remix",
+            key: "rec-remix",
+            source: "metadata",
+            trackMbid: "rec-remix",
+            artistName: "Plan B",
+            title: "More Is Enough (Sinden remix)",
+            albumTitle: "Who Needs Actions When You Got Words",
+          }),
+          track({
+            id: "rec-edit",
+            key: "rec-edit",
+            source: "metadata",
+            trackMbid: "rec-edit",
+            artistName: "Plan B",
+            title: "More Is Enough",
+            albumTitle: "Who Needs Actions When You Got Words",
+          }),
+        ],
+      },
+    });
+    assert.deepEqual(
+      sections.songs.map((song) => song.trackMbid),
+      ["rec-main", "rec-edit", "rec-remix"],
+    );
+  });
+
   test("marks the top result owned when the Library has it", () => {
     const top = {
       type: "artist",

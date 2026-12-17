@@ -420,24 +420,54 @@ function resultIdentities(item: SearchItem) {
   return [`key:${item.key ?? item.id}`];
 }
 
+function hasDistinctTrackMbids(left: SearchItem | undefined, right: SearchItem) {
+  return Boolean(
+    left &&
+    left.type === "track" &&
+    right.type === "track" &&
+    left.trackMbid &&
+    right.trackMbid &&
+    left.trackMbid !== right.trackMbid,
+  );
+}
+
 export function isSameSearchResult(left: SearchItem | null | undefined, right: SearchItem) {
   if (!left || left.type !== right.type) return false;
+  if (hasDistinctTrackMbids(left, right)) return false;
   const keys = new Set(resultIdentities(left));
   return resultIdentities(right).some((key) => keys.has(key));
 }
 
 function mergeResults<Item extends SearchItem>(items: Item[]) {
   const merged: Item[] = [];
-  const positions = new Map<string, number>();
+  const positions = new Map<string, number[]>();
   for (const item of items) {
     const keys = resultIdentities(item).map((key) => item.type + ":" + key);
-    const position = keys.map((key) => positions.get(key)).find((found) => found !== undefined);
+    let position: number | undefined;
+    for (const key of keys) {
+      const match = positions
+        .get(key)
+        ?.find((index) => !hasDistinctTrackMbids(merged[index], item));
+      if (match !== undefined) {
+        position = match;
+        break;
+      }
+    }
     if (position === undefined) {
-      for (const key of keys) positions.set(key, merged.length);
+      const nextIndex = merged.length;
+      for (const key of keys) {
+        const list = positions.get(key);
+        if (list) list.push(nextIndex);
+        else positions.set(key, [nextIndex]);
+      }
       merged.push(item);
       continue;
     }
-    for (const key of keys) positions.set(key, position);
+    for (const key of keys) {
+      const list = positions.get(key);
+      if (!list) positions.set(key, [position]);
+      else if (!list.includes(position)) list.push(position);
+    }
     merged[position] = { ...item, ...merged[position] };
   }
   return merged;

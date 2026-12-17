@@ -333,3 +333,71 @@ test("searchLabels and /labels/:mbid normalize AurralBrainz label responses", as
     },
   );
 });
+
+test("searchAlbums merges MusicBrainz release groups when includeMusicbrainz is set (#2580)", async () => {
+  const scoreMbid = "11111111-1111-4111-8111-111111111111";
+  const soundtrackMbid = "581b136d-5e67-3113-9643-7ead267a9ad6";
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const rawUrl = input instanceof Request ? input.url : String(input);
+    const parsed = new URL(rawUrl);
+    if (parsed.hostname === "musicbrainz.org" && parsed.pathname === "/ws/2/release-group") {
+      return Response.json({
+        "release-groups": [
+          {
+            id: scoreMbid,
+            score: 100,
+            title: "Need for Speed: ProStreet (Original Video Game Score)",
+            "primary-type": "Album",
+            "secondary-types": ["Soundtrack"],
+            "artist-credit": [{ name: "Junkie XL", artist: { id: "jxl", name: "Junkie XL" } }],
+          },
+          {
+            id: soundtrackMbid,
+            score: 100,
+            title: "Need for Speed: ProStreet",
+            "primary-type": "Album",
+            "secondary-types": ["Soundtrack", "Compilation"],
+            "artist-credit": [
+              { name: "Various Artists", artist: { id: "va-mbid", name: "Various Artists" } },
+            ],
+          },
+        ],
+      });
+    }
+    return originalFetch(input, init);
+  };
+  try {
+    await withMetadataServer(
+      (request, response) => {
+        response.setHeader("content-type", "application/json");
+        response.end(
+          JSON.stringify({
+            albums: request.url?.startsWith("/v1/search/album")
+              ? [
+                  {
+                    id: scoreMbid,
+                    title: "Need for Speed: ProStreet (Original Video Game Score)",
+                    artistId: "jxl",
+                    artistName: "Junkie XL",
+                    secondaryTypes: ["Soundtrack"],
+                  },
+                ]
+              : [],
+          }),
+        );
+      },
+      async () => {
+        const result = await searchAlbums("Need for Speed: ProStreet", 10, 0, [], "relevance", {
+          includeMusicbrainz: true,
+        });
+        assert.deepEqual(
+          result.items.map((album) => album.id),
+          [soundtrackMbid, scoreMbid],
+        );
+      },
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

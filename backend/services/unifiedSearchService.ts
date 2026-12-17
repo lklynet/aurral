@@ -19,7 +19,7 @@ import {
 } from "./libraryQueryService.ts";
 import { withOwnedTracks } from "./queueTracks.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
-import { searchUnifiedCatalog } from "./providers/metadataProvider.ts";
+import { searchMusicbrainzCatalog, searchUnifiedCatalog } from "./providers/metadataProvider.ts";
 import { parsePositiveInt } from "./searchService.ts";
 import { withCoverUrls } from "./releaseGroupCoverService.ts";
 import {
@@ -40,7 +40,10 @@ const CATALOG_WINDOW = 30;
 const CATALOG_PLAYLIST_LIMIT = 12;
 const MIN_USER_PLAYLIST_TRACKS = 20;
 
+export type MusicbrainzSearchScope = "all" | "tracks" | "albums";
+
 const catalogCache = createCache<Catalog>(60, 200);
+const rawCatalogCache = createCache<CatalogSearchResult>(60, 200);
 
 type CatalogSearchResult = Awaited<ReturnType<typeof searchUnifiedCatalog>>;
 type ProviderArtist = CatalogSearchResult["artists"][number];
@@ -278,35 +281,53 @@ function pickTop(
   return artist?.item ?? album?.item ?? songs[0]?.item ?? null;
 }
 
-async function searchCatalog(text: string, signal: AbortSignal | undefined) {
-  const query = parseSearchQuery(text);
-  if (!query) return null;
-  let result: CatalogSearchResult | null = null;
-  try {
-    result = await searchUnifiedCatalog(text, { limit: CATALOG_WINDOW, signal });
-  } catch (error) {
-    signal?.throwIfAborted();
-    logger.info("search", "Catalog search failed", { reason: safeLogDiagnostic(error) });
-    return {
-      catalog: { top: null, artists: [], albums: [], tracks: [], labels: [] },
-      complete: false,
-      available: false,
-    };
-  }
-  const artists = rankArtists(query, result.artists);
-  const albums = rankAlbums(query, result.albums);
-  const songs = result.tracks.map((track) => {
+function mergeCatalogAlbums(primary: ProviderAlbum[], fallback: ProviderAlbum[]) {
+  if (!fallback.length) return primary;
+  const seen = new Set(primary.map((album) => album.id).filter(Boolean));
+  return [...primary, ...fallback.filter((album) => !album.id || !seen.has(album.id))];
+}
+
+function rankMergedSongs(query: SearchQuery, primary: ProviderTrack[], fallback: ProviderTrack[]) {
+  const toEntry = (track: ProviderTrack, fromPrimary: boolean, order: number) => {
     const item = toSong(track);
     return {
       item,
       quality: bestMatch(query, ...albumSearchTexts(item)),
       popularity: track.listeners,
+      fromPrimary,
+      order,
     };
-  });
+  };
+  const primaryEntries = primary.map((track, order) => toEntry(track, true, order));
+  if (!fallback.length) return primaryEntries;
+  const seen = new Set(primary.map((track) => track.recordingId).filter(Boolean));
+  const fallbackEntries = fallback
+    .filter((track) => !track.recordingId || !seen.has(track.recordingId))
+    .map((track, order) => toEntry(track, false, primaryEntries.length + order));
+  if (!fallbackEntries.length) return primaryEntries;
+  return [...primaryEntries, ...fallbackEntries].sort(
+    (left, right) =>
+      right.quality - left.quality ||
+      Number(right.fromPrimary) - Number(left.fromPrimary) ||
+      (left.fromPrimary
+        ? left.order - right.order
+        : right.popularity - left.popularity || left.order - right.order),
+  );
+}
+
+function buildCatalogFromRaw(
+  query: SearchQuery,
+  result: CatalogSearchResult,
+  fallbackTracks: ProviderTrack[] = [],
+  fallbackAlbums: ProviderAlbum[] = [],
+): Catalog {
+  const artists = rankArtists(query, result.artists);
+  const albums = rankAlbums(query, mergeCatalogAlbums(result.albums, fallbackAlbums));
+  const songs = rankMergedSongs(query, result.tracks, fallbackTracks);
   const top = pickTop(artists, albums, songs);
   const [lead] = artists;
   const clearArtist = top === lead?.item && lead.quality === MATCH.exact && lead.popularity > 0;
-  const catalog: Catalog = {
+  return {
     top,
     artists: artists
       .filter((entry) => !clearArtist || entry.quality === MATCH.exact || entry.popularity > 0)
@@ -315,9 +336,63 @@ async function searchCatalog(text: string, signal: AbortSignal | undefined) {
     tracks: songs.map(({ item }) => item),
     labels: result.labels.map(toLabel),
   };
+}
+
+async function fetchRawCatalog(text: string, signal: AbortSignal | undefined) {
+  const cached = rawCatalogCache.get(text);
+  if (cached) return { result: cached, available: true };
+  try {
+    const result = await searchUnifiedCatalog(text, { limit: CATALOG_WINDOW, signal });
+    rawCatalogCache.set(text, result);
+    return { result, available: true };
+  } catch (error) {
+    signal?.throwIfAborted();
+    logger.info("search", "Catalog search failed", { reason: safeLogDiagnostic(error) });
+    return {
+      result: { artists: [], albums: [], tracks: [], labels: [] },
+      available: false,
+    };
+  }
+}
+
+async function searchCatalog(
+  text: string,
+  signal: AbortSignal | undefined,
+  musicbrainz: MusicbrainzSearchScope | undefined,
+) {
+  const query = parseSearchQuery(text);
+  if (!query) return null;
+  const primary = await fetchRawCatalog(text, signal);
+  if (!musicbrainz) {
+    if (!primary.available) {
+      return {
+        catalog: { top: null, artists: [], albums: [], tracks: [], labels: [] },
+        complete: false,
+        available: false,
+      };
+    }
+    return {
+      catalog: buildCatalogFromRaw(query, primary.result),
+      complete: true,
+      available: true,
+    };
+  }
+  const mb = await searchMusicbrainzCatalog(text, {
+    includeTracks: musicbrainz !== "albums",
+    includeAlbums: musicbrainz !== "tracks",
+    signal,
+  });
+  const hasMbHits = mb.albums.length > 0 || mb.tracks.length > 0;
+  if (!primary.available && !hasMbHits) {
+    return {
+      catalog: { top: null, artists: [], albums: [], tracks: [], labels: [] },
+      complete: false,
+      available: false,
+    };
+  }
   return {
-    catalog,
-    complete: true,
+    catalog: buildCatalogFromRaw(query, primary.result, mb.tracks, mb.albums),
+    complete: primary.available && !mb.failed,
     available: true,
   };
 }
@@ -384,7 +459,11 @@ function withLibraryState(catalog: Catalog, limit: number): Catalog {
 
 export async function searchUnified(
   rawQuery: unknown,
-  { limit, signal }: { limit?: unknown; signal?: AbortSignal } = {},
+  {
+    limit,
+    signal,
+    musicbrainz,
+  }: { limit?: unknown; signal?: AbortSignal; musicbrainz?: MusicbrainzSearchScope } = {},
 ) {
   const query = providerQuery(String(rawQuery ?? ""));
   const perBucket = bucketLimit(limit);
@@ -393,11 +472,12 @@ export async function searchUnified(
     status,
     ...withLibraryState(catalog, perBucket),
   });
-  const cached = catalogCache.get(query);
+  const cacheKey = musicbrainz ? `${query}\0mb:${musicbrainz}` : query;
+  const cached = catalogCache.get(cacheKey);
   if (cached) return respond(cached);
-  const result = query ? await searchCatalog(query, signal) : null;
+  const result = query ? await searchCatalog(query, signal, musicbrainz) : null;
   if (!result) return respond({ top: null, artists: [], albums: [], tracks: [], labels: [] });
-  if (result.complete) catalogCache.set(query, result.catalog);
+  if (result.complete) catalogCache.set(cacheKey, result.catalog);
   return respond(result.catalog, result.available ? "ok" : "unavailable");
 }
 

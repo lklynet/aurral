@@ -259,7 +259,10 @@ With the `artistReleaseArchive` feature, `GET /api/artists/:mbid?mode=discograph
 
 `GET /api/search` requires `q`. Its optional `scope` is `artist` (default),
 `album`, or `tag`. The route also accepts `limit` and `offset`. Album searches
-accept `releaseTypes` and `sort`. `GET /api/search/link` requires an encoded `url`. It accepts album, track, and
+accept `releaseTypes`, `sort`, and `musicbrainz=1` to merge MusicBrainz release groups.
+`GET /api/search/unified` accepts optional `musicbrainz` (`all`, `tracks`, or `albums`)
+to merge cached MusicBrainz recordings and release groups alongside AurralBrainz results.
+`GET /api/search/link` requires an encoded `url`. It accepts album, track, and
 artist links from `open.spotify.com`, `music.apple.com`, `music.youtube.com`,
 `tidal.com`, `deezer.com`, `song.link`, and `album.link`. It returns:
 
