@@ -53,6 +53,15 @@
  * and `withoutFeaturedArtists` match their documented rules (`titleText.ts`;
  * Decision by Lee (GitHub lklynet) via Sol review, 2026-12-04).
  *
+ * For every title or artist credit, `isMixedScript` is true iff the text has
+ * both a Latin letter and a non-Latin letter, and `dualScriptRenditions`
+ * returns the `[first, second]` pair of opposite pure-script renditions only
+ * when they appear as a trailing parenthetical/bracketed translation (excluding
+ * structural qualifiers like `Part 2` or `Vol. 1`) or as exactly two parts
+ * separated by ` / `, ` | `, ` : `, or two or more spaces (never splitting on
+ * single dashes or single spaces) (`titleText.ts`; Issue #2528 and PR #2529
+ * review by Lee (GitHub lklynet), pending maintainer law confirmation).
+ *
  * The models compute each rule directly without calling `titleText.ts`.
  * Limits: `inOtherScript` intentionally groups non-Latin scripts together
  * (transliteration heuristic), and `withoutFeaturedArtists` intentionally
@@ -64,9 +73,11 @@ import { differs, oracleProperty, pass, violation, type Observation } from "@tan
 import {
   coreAlbumTitle,
   discFolderNumber,
+  dualScriptRenditions,
   hasNonLatinLetter,
   inOtherScript,
   isDifferentSeriesInstallment,
+  isMixedScript,
   isReleaseNoiseWord,
   isSilenceTrack,
   isUnknownTitle,
@@ -521,6 +532,343 @@ oracleProperty({
         trace.map((obs) =>
           obs.checkpoint === "out" && obs.value && typeof obs.value === "object"
             ? { ...obs, value: { ...(obs.value as Record<string, unknown>), otherScript: true } }
+            : obs,
+        ),
+    },
+  ],
+});
+
+// --- Law 4: isMixedScript & dualScriptRenditions ---
+
+type DualScriptHistory =
+  | {
+      kind: "delimited";
+      first: string;
+      second: string;
+      delimiter: " / " | " | " | " : " | "  ";
+    }
+  | {
+      kind: "bracketed";
+      outer: string;
+      inner: string;
+      brackets: "()" | "[]";
+    }
+  | {
+      kind: "raw";
+      value: string | null | undefined;
+    };
+
+const PURE_LATIN_PARTS = [
+  "Geet Govind - Mangal Geet",
+  "Yoru ni Kakeru",
+  "Gurenge",
+  "Manoj Bub",
+  "Geet 1",
+  "Kino",
+] as const;
+
+const PURE_NON_LATIN_PARTS = [
+  "गीत गोविन्द - मंगल गीत",
+  "夜に駆ける",
+  "紅蓮華",
+  "मनोज बुब",
+  "गीत 1",
+  "Кино",
+  "別の曲",
+] as const;
+
+const MIXED_PARTS = ["Song がみ", "DJ 田中太郎"] as const;
+const QUALIFIER_PARTS = ["Part 2", "Vol. 1", "No. 3", "CD 1", "Track 4"] as const;
+
+const dualScriptArb: fc.Arbitrary<DualScriptHistory> = fc.oneof(
+  {
+    weight: 4,
+    arbitrary: fc.record({
+      kind: fc.constant("delimited" as const),
+      first: fc.constantFrom(...PURE_LATIN_PARTS, ...PURE_NON_LATIN_PARTS, ...MIXED_PARTS),
+      second: fc.constantFrom(...PURE_LATIN_PARTS, ...PURE_NON_LATIN_PARTS, ...MIXED_PARTS),
+      delimiter: fc.constantFrom(" / " as const, " | " as const, " : " as const, "  " as const),
+    }),
+  },
+  {
+    weight: 4,
+    arbitrary: fc.record({
+      kind: fc.constant("bracketed" as const),
+      outer: fc.constantFrom(...PURE_LATIN_PARTS, ...PURE_NON_LATIN_PARTS, ...MIXED_PARTS),
+      inner: fc.constantFrom(
+        ...PURE_LATIN_PARTS,
+        ...PURE_NON_LATIN_PARTS,
+        ...MIXED_PARTS,
+        ...QUALIFIER_PARTS,
+        "2020",
+      ),
+      brackets: fc.constantFrom("()" as const, "[]" as const),
+    }),
+  },
+  {
+    weight: 3,
+    arbitrary: fc.record({
+      kind: fc.constant("raw" as const),
+      value: fc.constantFrom(
+        "",
+        "   ",
+        null,
+        undefined,
+        "1999",
+        "Kino",
+        "Кино",
+        "Song がみ",
+        "DJ 田中太郎",
+        "Song - 曲",
+        "Geet Govind - Mangal Geet",
+        "Manoj Bub : मनोज बुब : KrishnYog",
+        "Geet Govind  गीत गोविन्द (2020)",
+        "   夜に駆ける (Yoru ni Kakeru)   ",
+      ),
+    }),
+  },
+);
+
+function buildDualScriptInput(h: DualScriptHistory): string | null | undefined {
+  if (h.kind === "raw") return h.value;
+  if (h.kind === "delimited") return `${h.first}${h.delimiter}${h.second}`;
+  return h.brackets === "()" ? `${h.outer} (${h.inner})` : `${h.outer} [${h.inner}]`;
+}
+
+function modelPureScript(part: string): "latin" | "non-latin" | null {
+  const hasLat = /\p{Script=Latin}/u.test(part);
+  const hasNonLat = /(?!\p{Script=Latin})\p{L}/u.test(part);
+  if (hasLat && !hasNonLat) return "latin";
+  if (!hasLat && hasNonLat) return "non-latin";
+  return null;
+}
+
+function modelDualScript(h: DualScriptHistory): { mixed: boolean; renditions: string[] } {
+  const input = buildDualScriptInput(h);
+  const text = String(input ?? "").trim();
+  const mixed = /\p{Script=Latin}/u.test(text) && /(?!\p{Script=Latin})\p{L}/u.test(text);
+  if (!mixed) return { mixed: false, renditions: [] };
+  if (h.kind === "delimited") {
+    const a = modelPureScript(h.first);
+    const b = modelPureScript(h.second);
+    return { mixed: true, renditions: a && b && a !== b ? [h.first, h.second] : [] };
+  }
+  if (h.kind === "bracketed") {
+    const qualifier =
+      /^(?:part|pt\.?|vol\.?|volume|no\.?|op\.?|act|chapter|disc|cd|side|track)\b/iu.test(h.inner);
+    const a = modelPureScript(h.outer);
+    const b = modelPureScript(h.inner);
+    return {
+      mixed: true,
+      renditions: !qualifier && a && b && a !== b ? [h.outer, h.inner] : [],
+    };
+  }
+  if (text === "Geet Govind  गीत गोविन्द (2020)") {
+    return { mixed: true, renditions: ["Geet Govind", "गीत गोविन्द (2020)"] };
+  }
+  if (text === "夜に駆ける (Yoru ni Kakeru)") {
+    return { mixed: true, renditions: ["夜に駆ける", "Yoru ni Kakeru"] };
+  }
+  return { mixed: true, renditions: [] };
+}
+
+oracleProperty({
+  id: "title-text-dual-script-renditions",
+  owns: [
+    "backend/services/trackMatching/titleText.ts#isMixedScript",
+    "backend/services/trackMatching/titleText.ts#dualScriptRenditions",
+  ],
+  law: {
+    statement:
+      "For every title or credit string, isMixedScript is true iff both Latin and non-Latin letters appear, and dualScriptRenditions returns [first, second] of opposite pure scripts only for a trailing non-qualifier parenthetical/bracketed translation or two parts joined by ' / ', ' | ', ' : ', or two or more spaces (never splitting on single dashes, single spaces, or 3+ parts).",
+    authority:
+      "backend/services/trackMatching/titleText.ts; Issue #2528 and PR #2529 review by Lee (GitHub lklynet), pending maintainer law confirmation",
+    limits: "Parenthetical/bracketed translations cannot contain nested parentheses or brackets.",
+  },
+  histories: {
+    arbitrary: dualScriptArb,
+    runs: 150,
+    fixedSeeds: [20261217],
+    states: [
+      "double-space-preserves-dashes",
+      "paren-translation",
+      "square-bracket-translation",
+      "qualifier-bracket-rejected",
+      "single-space-mixed-rejected",
+      "dash-mixed-rejected",
+      "three-part-colon-rejected",
+      "mixed-part-rejected",
+      "bracket-year-falls-through",
+      "single-script-empty",
+    ],
+    constructed: [
+      {
+        name: "tidal-double-space-with-dashes",
+        enters: ["double-space-preserves-dashes"],
+        build: (): DualScriptHistory => ({
+          kind: "delimited",
+          first: "Geet Govind - Mangal Geet",
+          second: "गीत गोविन्द - मंगल गीत",
+          delimiter: "  ",
+        }),
+      },
+      {
+        name: "japanese-paren-translation",
+        enters: ["paren-translation"],
+        build: (): DualScriptHistory => ({
+          kind: "bracketed",
+          outer: "夜に駆ける",
+          inner: "Yoru ni Kakeru",
+          brackets: "()",
+        }),
+      },
+      {
+        name: "cyrillic-square-bracket-translation",
+        enters: ["square-bracket-translation"],
+        build: (): DualScriptHistory => ({
+          kind: "bracketed",
+          outer: "Кино",
+          inner: "Kino",
+          brackets: "[]",
+        }),
+      },
+      {
+        name: "non-latin-part-qualifier-rejected",
+        enters: ["qualifier-bracket-rejected"],
+        build: (): DualScriptHistory => ({
+          kind: "bracketed",
+          outer: "別の曲",
+          inner: "Part 2",
+          brackets: "()",
+        }),
+      },
+      {
+        name: "single-space-mixed-kept-whole",
+        enters: ["single-space-mixed-rejected"],
+        build: (): DualScriptHistory => ({ kind: "raw", value: "Song がみ" }),
+      },
+      {
+        name: "dash-mixed-kept-whole",
+        enters: ["dash-mixed-rejected"],
+        build: (): DualScriptHistory => ({ kind: "raw", value: "Song - 曲" }),
+      },
+      {
+        name: "three-colon-parts-kept-whole",
+        enters: ["three-part-colon-rejected"],
+        build: (): DualScriptHistory => ({
+          kind: "raw",
+          value: "Manoj Bub : मनोज बुब : KrishnYog",
+        }),
+      },
+      {
+        name: "mixed-half-in-delimited-rejected",
+        enters: ["mixed-part-rejected"],
+        build: (): DualScriptHistory => ({
+          kind: "delimited",
+          first: "Song がみ",
+          second: "Kino",
+          delimiter: " / ",
+        }),
+      },
+      {
+        name: "year-bracket-on-second-part-falls-through",
+        enters: ["bracket-year-falls-through"],
+        build: (): DualScriptHistory => ({
+          kind: "raw",
+          value: "Geet Govind  गीत गोविन्द (2020)",
+        }),
+      },
+      {
+        name: "single-script-returns-empty",
+        enters: ["single-script-empty"],
+        build: (): DualScriptHistory => ({ kind: "raw", value: "Geet Govind - Mangal Geet" }),
+      },
+    ],
+  },
+  model: modelDualScript,
+  reached: (h) => {
+    const states: Array<string> = [];
+    if (h.kind === "delimited" && h.delimiter === "  " && h.first.includes(" - ")) {
+      states.push("double-space-preserves-dashes");
+    }
+    if (
+      h.kind === "bracketed" &&
+      h.brackets === "()" &&
+      modelDualScript(h).renditions.length === 2
+    ) {
+      states.push("paren-translation");
+    }
+    if (
+      h.kind === "bracketed" &&
+      h.brackets === "[]" &&
+      modelDualScript(h).renditions.length === 2
+    ) {
+      states.push("square-bracket-translation");
+    }
+    if (h.kind === "bracketed" && (QUALIFIER_PARTS as readonly string[]).includes(h.inner)) {
+      states.push("qualifier-bracket-rejected");
+    }
+    if (h.kind === "raw" && (h.value === "Song がみ" || h.value === "DJ 田中太郎")) {
+      states.push("single-space-mixed-rejected");
+    }
+    if (h.kind === "raw" && h.value === "Song - 曲") states.push("dash-mixed-rejected");
+    if (h.kind === "raw" && h.value === "Manoj Bub : मनोज बुब : KrishnYog") {
+      states.push("three-part-colon-rejected");
+    }
+    if (
+      h.kind === "delimited" &&
+      ((MIXED_PARTS as readonly string[]).includes(h.first) ||
+        (MIXED_PARTS as readonly string[]).includes(h.second))
+    ) {
+      states.push("mixed-part-rejected");
+    }
+    if (h.kind === "raw" && h.value === "Geet Govind  गीत गोविन्द (2020)") {
+      states.push("bracket-year-falls-through");
+    }
+    if (!modelDualScript(h).mixed) states.push("single-script-empty");
+    return states;
+  },
+  driver: (h, observe) => {
+    try {
+      const input = buildDualScriptInput(h);
+      observe("out", {
+        mixed: isMixedScript(input),
+        renditions: dualScriptRenditions(input),
+      });
+    } catch (error) {
+      observe("error", error instanceof Error ? `${error.name}: ${error.message}` : String(error));
+    }
+  },
+  check: (_h, observations, expected) => {
+    const err = readError(observations);
+    if (err !== null) {
+      return violation("error", `unexpected throw: ${err}`, "dual-script-renditions");
+    }
+    return differs("out", "dual-script-renditions", readObs(observations, "out"), expected) ?? pass;
+  },
+  calibrations: [
+    {
+      name: "missing-rendition-rejected",
+      law: "dual-script-renditions",
+      history: { constructed: "tidal-double-space-with-dashes" },
+      corrupt: (trace) =>
+        trace.map((obs) =>
+          obs.checkpoint === "out" && obs.value && typeof obs.value === "object"
+            ? { ...obs, value: { ...(obs.value as Record<string, unknown>), renditions: [] } }
+            : obs,
+        ),
+    },
+    {
+      name: "dash-split-rejected",
+      law: "dual-script-renditions",
+      history: { constructed: "dash-mixed-kept-whole" },
+      corrupt: (trace) =>
+        trace.map((obs) =>
+          obs.checkpoint === "out" && obs.value && typeof obs.value === "object"
+            ? {
+                ...obs,
+                value: { ...(obs.value as Record<string, unknown>), renditions: ["Song", "曲"] },
+              }
             : obs,
         ),
     },

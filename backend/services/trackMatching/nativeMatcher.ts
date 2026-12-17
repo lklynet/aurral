@@ -4,12 +4,18 @@ import {
   checkVariantCompatibility,
   compareVariantProfiles,
   extractVariants,
+  isPromoGroup,
   prepareVariantRequest,
   RELEASE_MIX_VARIANTS,
-  stripPromoDescriptors,
 } from "./semanticPolicy.ts";
 import { foldDiacritics, hasNonAscii, symbolText } from "../providers/metadataRanking.ts";
-import { discFolderNumber, withoutFeaturedArtists } from "./titleText.ts";
+import {
+  discFolderNumber,
+  dualScriptRenditions,
+  hasNonLatinLetter,
+  isMixedScript,
+  withoutFeaturedArtists,
+} from "./titleText.ts";
 import { isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
 import { implausibleBitrateKbps } from "./candidateNormalizer.ts";
 import type { NameList, ReleaseTrack } from "./semanticPolicy.ts";
@@ -223,7 +229,6 @@ const VARIANT_PATTERNS = [
 ].map((variant) => ({ variant, pattern: new RegExp(`\\b${variant}\\b`, "u") }));
 
 const MIX_VARIANT_PATTERN = /\b(extended|radio|club|dance|single|album) mix\b/u;
-const NON_LATIN_LETTER_PATTERN = /(?!\p{Script=Latin})\p{L}/u;
 
 function variants(title: string | null | undefined) {
   const normalized = normalizeMatchText(title);
@@ -237,9 +242,14 @@ function variants(title: string | null | undefined) {
   return found;
 }
 
-function coreMatchTitle(title: string | null | undefined) {
+function stripMatchTitleNoise(title: string | null | undefined) {
+  const raw = String(title || "").trim();
+  const withoutPromo = raw.replace(/[([]([^)\]]*)[)\]]/gu, (group: string, inner: string) =>
+    isPromoGroup(inner) ? " " : group,
+  );
+  const base = withoutPromo.trim() ? withoutPromo : raw;
   return withoutFeaturedArtists(
-    (stripPromoDescriptors(title) || String(title || ""))
+    base
       .replace(
         /\s*[[(][^\])]*\b(?:live|remix|acoustic|instrumental|demo|edit|karaoke|cover|nightcore|mix|mono|stereo|remaster(?:ed)?|feat\.?|ft\.?|featuring|official audio|official video|visualizer|lyrics|album version|original version|bonus|hidden track)\b[^\])]*[\])]/giu,
         "",
@@ -250,6 +260,10 @@ function coreMatchTitle(title: string | null | undefined) {
       )
       .replace(/\s+[-–—]\s+(?:mono|stereo)(?:\s+(?:version|mix))?\s*$/iu, ""),
   );
+}
+
+function coreMatchTitle(title: string | null | undefined) {
+  return stripMatchTitleNoise(title).replace(/\s+/g, " ").trim();
 }
 
 function coreArtist(name: string | null | undefined) {
@@ -281,15 +295,58 @@ function artistKeys(name: string | null | undefined) {
   return key ? [key, key.replace(/ /g, "")] : [];
 }
 
-export function keyedArtistSimilarity(requestedKeys: string[][], credits: NameList) {
+type ArtistMatchKeys = {
+  keys: string[];
+  mixed: boolean;
+  renditionKeys: string[][];
+};
+
+function toArtistMatchKeys(raw: string | null | undefined): ArtistMatchKeys | null {
+  const whole = coreArtist(raw);
+  const keys = artistKeys(whole);
+  if (!keys.length) return null;
+  const mixed = isMixedScript(whole);
+  const renditionKeys = mixed
+    ? dualScriptRenditions(whole)
+        .map(artistKeys)
+        .filter((entry) => entry.length > 0)
+    : [];
+  return { keys, mixed, renditionKeys };
+}
+
+function pairKeySimilarity(left: string[], right: string[]) {
+  return Math.max(keySimilarity(left[0], right[0]), keySimilarity(left[1], right[1]));
+}
+
+function compareArtistMatchKeys(left: ArtistMatchKeys, right: ArtistMatchKeys) {
+  let best = pairKeySimilarity(left.keys, right.keys);
+  if (best === 1) return 1;
+  if (!right.mixed && left.renditionKeys.length) {
+    for (const rendition of left.renditionKeys) {
+      best = Math.max(best, pairKeySimilarity(rendition, right.keys));
+    }
+  } else if (!left.mixed && right.renditionKeys.length) {
+    for (const rendition of right.renditionKeys) {
+      best = Math.max(best, pairKeySimilarity(left.keys, rendition));
+    }
+  }
+  return best;
+}
+
+export function keyedArtistSimilarity(requestedKeys: ArtistMatchKeys[], credits: NameList) {
   const offered = asNames(credits)
-    .flatMap((credit) => creditedArtists(credit).map(artistKeys))
-    .filter((keys) => keys.length > 0);
+    .flatMap((credit) => {
+      const whole = coreArtist(credit);
+      const renditions = dualScriptRenditions(whole);
+      const names = renditions.length ? [whole] : creditedArtists(credit);
+      return names.map(toArtistMatchKeys);
+    })
+    .filter((entry): entry is ArtistMatchKeys => entry !== null);
   if (!requestedKeys.length || !offered.length) return null;
   let best = 0;
-  for (const [left, leftJoined] of requestedKeys) {
-    for (const [right, rightJoined] of offered) {
-      const score = Math.max(keySimilarity(left, right), keySimilarity(leftJoined, rightJoined));
+  for (const left of requestedKeys) {
+    for (const right of offered) {
+      const score = compareArtistMatchKeys(left, right);
       if (score > best) {
         best = score;
         if (best === 1) return 1;
@@ -302,8 +359,8 @@ export function keyedArtistSimilarity(requestedKeys: string[][], credits: NameLi
 export const requestedArtistKeys = (names: NameList) =>
   asNames(names)
     .filter((name) => !isVariousArtistsCredit(name))
-    .map((name) => artistKeys(coreArtist(name)))
-    .filter((keys) => keys.length > 0);
+    .map((name) => toArtistMatchKeys(name))
+    .filter((entry): entry is ArtistMatchKeys => entry !== null);
 
 export function bestArtistSimilarity(requestedNames: NameList, credits: NameList) {
   return keyedArtistSimilarity(requestedArtistKeys(requestedNames), credits);
@@ -320,6 +377,46 @@ function requestPerformers(request: RecordingRequest) {
   );
 }
 
+type TitleRendition = {
+  core: string;
+  key: string;
+  nonLatin: boolean;
+};
+
+type PreparedTitleVariant = {
+  core: string;
+  key: string;
+  mixed: boolean;
+  nonLatin: boolean;
+  renditions: TitleRendition[];
+};
+
+function toPreparedTitleVariant(raw: string | null | undefined): PreparedTitleVariant | null {
+  const stripped = stripMatchTitleNoise(raw);
+  const core = normalizeMatchText(stripped);
+  const key = core || symbolText(stripped);
+  if (!key) return null;
+  const mixed = isMixedScript(stripped);
+  const renditions = mixed
+    ? dualScriptRenditions(stripped)
+        .map((part) => {
+          const partCore = normalizeMatchText(part);
+          const partKey = partCore || symbolText(part);
+          return partKey
+            ? { core: partCore, key: partKey, nonLatin: hasNonLatinLetter(partCore) }
+            : null;
+        })
+        .filter((entry): entry is TitleRendition => entry !== null)
+    : [];
+  return {
+    core,
+    key,
+    mixed,
+    nonLatin: hasNonLatinLetter(core),
+    renditions,
+  };
+}
+
 // The request side of `compareRecording`, worked out once for every
 // candidate compared with it.
 export function prepareRecordingRequest(request: RecordingRequest) {
@@ -327,17 +424,19 @@ export function prepareRecordingRequest(request: RecordingRequest) {
     request.durationMs ?? request.duration_ms,
     ...asNames(request.pressingDurationsMs),
   ].map(Number);
-  const coreTitles = [request.title, ...asNames(request.titleAliases)]
-    .map((entry) => normalizeMatchText(coreMatchTitle(entry)))
-    .filter(Boolean);
+  const titleVariants = [request.title, ...asNames(request.titleAliases)]
+    .map(toPreparedTitleVariant)
+    .filter((entry): entry is PreparedTitleVariant => entry !== null);
+  const coreTitles = titleVariants.map((entry) => entry.core).filter(Boolean);
   const requestedEditVariants = variants(request.title).filter(
     (variant) => EDIT_VARIANTS.has(variant) || variant.endsWith("-mix"),
   );
   return {
     durations: [...new Set(lengths.filter((length) => Number.isFinite(length) && length > 0))],
     recordingIds: readRequestRecordingIds(request),
+    titleVariants,
     coreTitles,
-    hasNonLatinCoreTitle: coreTitles.some((title) => NON_LATIN_LETTER_PATTERN.test(title)),
+    hasNonLatinCoreTitle: titleVariants.some((entry) => entry.nonLatin),
     requestedEditVariants,
     variants: prepareVariantRequest({
       trackName: request.title,
@@ -348,9 +447,7 @@ export function prepareRecordingRequest(request: RecordingRequest) {
       releaseTracks: request.releaseTracks,
     }),
     titleKey: titleKey(request.title),
-    titleKeys: [
-      ...new Set([request.title, ...asNames(request.titleAliases)].map(titleKey).filter(Boolean)),
-    ],
+    titleKeys: [...new Set(titleVariants.map((entry) => entry.key))],
     performerKeys: requestedArtistKeys(requestPerformers(request)),
   };
 }
@@ -486,32 +583,74 @@ function collectRecordingEvidence(params: {
   return { evidence, score };
 }
 
+function matchesScriptRendition(
+  renditions: TitleRendition[],
+  single: { core: string; key: string; nonLatin: boolean },
+  minTitleSimilarity: number,
+) {
+  return renditions.some((rendition) => {
+    if (rendition.nonLatin !== single.nonLatin) return false;
+    return single.nonLatin
+      ? rendition.core === single.core
+      : keySimilarity(rendition.key, single.key) >= minTitleSimilarity;
+  });
+}
+
+function variantHasNonLatinContradiction(
+  wanted: PreparedTitleVariant,
+  offered: PreparedTitleVariant,
+  minTitleSimilarity: number,
+) {
+  if (!wanted.nonLatin && !offered.nonLatin) return false;
+  if (wanted.core === offered.core) return false;
+  if (!offered.mixed && wanted.renditions.length) {
+    return !matchesScriptRendition(wanted.renditions, offered, minTitleSimilarity);
+  }
+  if (!wanted.mixed && offered.renditions.length) {
+    return !matchesScriptRendition(offered.renditions, wanted, minTitleSimilarity);
+  }
+  return true;
+}
+
 function hasPreparedNonLatinTitleContradiction(
   prepared: ReturnType<typeof prepareRecordingRequest>,
   candidateTitle: string | null | undefined,
+  minTitleSimilarity = MATCH_POLICY.minTitleSimilarity,
 ) {
   if (prepared.coreTitles.length === 0) return false;
   if (!prepared.hasNonLatinCoreTitle && !hasNonAscii(String(candidateTitle || ""))) return false;
-  const offered = normalizeMatchText(coreMatchTitle(candidateTitle));
-  if (!offered) return false;
-  const offeredNonLatin = hasNonAscii(offered) && NON_LATIN_LETTER_PATTERN.test(offered);
-  if (!prepared.hasNonLatinCoreTitle && !offeredNonLatin) return false;
-  return prepared.coreTitles.every(
-    (title) =>
-      title !== offered &&
-      (offeredNonLatin || (hasNonAscii(title) && NON_LATIN_LETTER_PATTERN.test(title))),
-  );
+  const offered = toPreparedTitleVariant(candidateTitle);
+  if (!offered?.core) return false;
+  if (!prepared.hasNonLatinCoreTitle && !offered.nonLatin) return false;
+  return prepared.titleVariants
+    .filter((entry) => Boolean(entry.core))
+    .every((entry) => variantHasNonLatinContradiction(entry, offered, minTitleSimilarity));
+}
+
+function compareTitleVariants(left: PreparedTitleVariant, right: PreparedTitleVariant) {
+  let best = keySimilarity(left.key, right.key);
+  if (best === 1) return 1;
+  if (!right.mixed && left.renditions.length) {
+    for (const rendition of left.renditions) {
+      best = Math.max(best, keySimilarity(rendition.key, right.key));
+    }
+  } else if (!left.mixed && right.renditions.length) {
+    for (const rendition of right.renditions) {
+      best = Math.max(best, keySimilarity(left.key, rendition.key));
+    }
+  }
+  return best;
 }
 
 export function bestTitleSimilarity(
   prepared: ReturnType<typeof prepareRecordingRequest>,
   candidateTitle: string | null | undefined,
 ) {
-  const offered = titleKey(candidateTitle);
-  if (prepared.titleKeys.length === 0) return 0;
+  const offered = toPreparedTitleVariant(candidateTitle);
+  if (!offered || prepared.titleVariants.length === 0) return 0;
   let best = 0;
-  for (const key of prepared.titleKeys) {
-    const score = keySimilarity(key, offered);
+  for (const variant of prepared.titleVariants) {
+    const score = compareTitleVariants(variant, offered);
     if (score > best) {
       best = score;
       if (best === 1) return 1;
@@ -525,8 +664,9 @@ function collectTitleAndVariantContradictions(
   prepared: ReturnType<typeof prepareRecordingRequest>,
   labels: Map<string, string[][] | null>,
   contradictions: string[],
+  policy: MatchPolicy,
 ) {
-  if (hasPreparedNonLatinTitleContradiction(prepared, candidate.title)) {
+  if (hasPreparedNonLatinTitleContradiction(prepared, candidate.title, policy.minTitleSimilarity)) {
     contradictions.push("title");
   }
   const offeredTitle = [candidate.versionTitle || candidate.title, candidate.fileNameTitle]
@@ -556,7 +696,7 @@ export function compareRecording(
     candidate,
     contradictions,
   );
-  collectTitleAndVariantContradictions(candidate, prepared, labels, contradictions);
+  collectTitleAndVariantContradictions(candidate, prepared, labels, contradictions, policy);
   const gap = evaluateRecordingDuration(request, candidate, prepared, policy, contradictions);
 
   const title = bestTitleSimilarity(prepared, candidate.title);
@@ -784,7 +924,13 @@ function hasFilenameTitleContradiction(
   if (!observed.fileNameTitle || result.evidence.includes("isrc")) {
     return false;
   }
-  if (hasPreparedNonLatinTitleContradiction(prepared, observed.fileNameTitle)) {
+  if (
+    hasPreparedNonLatinTitleContradiction(
+      prepared,
+      observed.fileNameTitle,
+      policy.minTitleSimilarity,
+    )
+  ) {
     return true;
   }
   const bestFilenameSimilarity = bestTitleSimilarity(prepared, observed.fileNameTitle);
