@@ -1,5 +1,10 @@
 import * as v from "valibot";
-import { buildPlaylistTrackIdentity, dedupePlaylistTracks } from "../playlists/playlistTracks.ts";
+import {
+  buildPlaylistTrackIdentity,
+  dedupePlaylistTracks,
+  toSourceAddedAt,
+  type SourceAddedAt,
+} from "../playlists/playlistTracks.ts";
 import { lenient, lenientText } from "../integrationData.ts";
 import { catalogueTrackIds, isrcKey, NO_CATALOGUE_IDS } from "./catalogueIds.ts";
 
@@ -18,7 +23,11 @@ const spotifyPlaylistTrackSchema = lenient(
 
 export const spotifyPlaylistItemSchema = v.fallback(
   v.nullable(
-    v.looseObject({ item: spotifyPlaylistTrackSchema, track: spotifyPlaylistTrackSchema }),
+    v.looseObject({
+      added_at: lenientText,
+      item: spotifyPlaylistTrackSchema,
+      track: spotifyPlaylistTrackSchema,
+    }),
   ),
   null,
 );
@@ -42,6 +51,7 @@ type ParsedSpotifyTrack = {
   trackName: string;
   albumName: string | null;
   durationMs: number | null;
+  sourceAddedAt: SourceAddedAt;
 } & ReturnType<typeof catalogueTrackIds>;
 
 const excludedSpotifyEntry = (
@@ -58,6 +68,7 @@ const excludedSpotifyEntry = (
 });
 
 function buildParsedSpotifyTrack(
+  item: SpotifyPlaylistItem,
   track: NonNullable<ReturnType<typeof spotifyTrack>>,
   artistName: string,
   trackName: string,
@@ -69,6 +80,8 @@ function buildParsedSpotifyTrack(
     trackName,
     albumName: String(track.album?.name || "").trim() || null,
     durationMs: durationMs > 0 ? durationMs : null,
+    // Spotify reports 1970-01-01 for tracks added before it recorded dates.
+    sourceAddedAt: toSourceAddedAt(Date.parse(String(item?.added_at))),
     ...catalogueTrackIds(ids, [isrcKey(track.external_ids?.isrc)]),
   };
 }
@@ -94,7 +107,10 @@ function parseSpotifyEntry(
   if (!trackName || !artistName) {
     return excludedSpotifyEntry(position, "incomplete", trackName);
   }
-  return { kind: "track", track: buildParsedSpotifyTrack(track, artistName, trackName, ids) };
+  return {
+    kind: "track",
+    track: buildParsedSpotifyTrack(item, track, artistName, trackName, ids),
+  };
 }
 
 export function parseSpotifyPlaylistItems(

@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import { lenient, lenientCount, lenientText, oneOrMany } from "../integrationData.ts";
-import { dedupePlaylistTracks } from "../playlists/playlistTracks.ts";
+import { dedupePlaylistTracks, toSourceAddedAt } from "../playlists/playlistTracks.ts";
 
 const PLAYLIST_TRACK_EXTENSION = "https://musicbrainz.org/doc/jspf#track";
 const TRACK_URI_PREFIX = "https://musicbrainz.org/recording/";
@@ -21,6 +21,7 @@ const trackSchema = v.looseObject({
         v.looseObject({
           artist_identifiers: lenient(v.array(v.string())),
           release_identifier: lenientText,
+          added_at: lenientText,
         }),
       ),
     }),
@@ -78,6 +79,7 @@ const parseListenBrainzTrack = (track: v.InferOutput<typeof trackSchema>) => {
     artistMbid,
     releaseMbid: getIdentifier(extension.release_identifier, RELEASE_URI_PREFIX),
     durationMs: Number.isFinite(duration) ? duration : null,
+    sourceAddedAt: toSourceAddedAt(Date.parse(String(extension.added_at))),
   };
 };
 

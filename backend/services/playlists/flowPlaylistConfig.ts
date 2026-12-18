@@ -31,6 +31,7 @@ import {
   tracksShareMembership,
   type PlaylistTrack,
   type PlaylistTrackInput,
+  type SourceAddedAt,
 } from "./playlistTracks.ts";
 import { hasPermission } from "../../../lib/permissions.ts";
 import type { RequestUser } from "../../middleware/requestUser.ts";
@@ -518,7 +519,7 @@ const insertTracksBatchStmt = db.prepare<[string, string]>(`
     membership_id, playlist_id, position, library_track_id, library_album_id,
     canonical_job_id, artist_name, track_name, album_name, artist_mbid, album_mbid,
     track_mbid, release_mbid, release_year, duration_ms, track_number, disc_number,
-    artist_aliases_json, reason, added_by_user_id, smart_pending
+    artist_aliases_json, reason, added_by_user_id, smart_pending, added_at
   )
   SELECT
     json_extract(value, '$.membershipId'),
@@ -541,7 +542,8 @@ const insertTracksBatchStmt = db.prepare<[string, string]>(`
     json_extract(value, '$.artistAliasesJson'),
     json_extract(value, '$.reason'),
     json_extract(value, '$.addedByUserId'),
-    json_extract(value, '$.smartPending')
+    json_extract(value, '$.smartPending'),
+    json_extract(value, '$.addedAt')
   FROM json_each(?)
 `);
 const deletePlaylistStmt = db.prepare<[string]>("DELETE FROM playlists WHERE id = ?");
@@ -644,6 +646,7 @@ function rowOptionalTrackFields(row: PlaylistTracksRow) {
     ...(row.library_track_id != null && { libraryTrackId: row.library_track_id }),
     ...(row.library_album_id != null && { libraryAlbumId: row.library_album_id }),
     ...(row.added_by_user_id != null && { addedByUserId: row.added_by_user_id }),
+    ...(row.added_at != null && { addedAt: row.added_at }),
   };
 }
 
@@ -856,6 +859,7 @@ function writeStaticPlaylistRow(playlist: StaticPlaylist, position: number, wasE
         artistAliasesJson: JSON.stringify(track.artistAliases),
         reason: track.reason,
         addedByUserId: track.addedByUserId ?? null,
+        addedAt: track.addedAt ?? null,
       };
     });
     insertTracksBatchStmt.run(playlist.id, JSON.stringify(batch));
@@ -911,6 +915,27 @@ const canUserAccessOwnerScopedEntity = (user: AccessUser, ownerUserId: number | 
 
 const addedBy = (playlist: StaticPlaylist, actorUserId: number | null | undefined) =>
   actorUserId != null && actorUserId !== playlist.ownerUserId ? actorUserId : null;
+
+// Only the store sets addedAt, and it never reads one from its input.
+const addedAtFor = (
+  previous: { addedAt?: number } | undefined,
+  sourceAddedAt: SourceAddedAt | undefined,
+  now: number,
+) => {
+  if (previous?.addedAt) return previous.addedAt;
+  if (typeof sourceAddedAt === "number") return sourceAddedAt;
+  if (sourceAddedAt === "unknown" || previous) return undefined;
+  return now;
+};
+
+const stampAddedAt = <T extends { addedAt?: number; sourceAddedAt?: SourceAddedAt }>(
+  previous: { addedAt?: number } | undefined,
+  { addedAt: _, sourceAddedAt, ...track }: T,
+  now: number,
+) => {
+  const addedAt = addedAtFor(previous, sourceAddedAt, now);
+  return { ...track, ...(addedAt && { addedAt }) };
+};
 
 const isOwnedByUser = (entity: OwnedEntity | null | undefined, userId: number | null) =>
   Number(entity?.ownerUserId) === Number(userId);
@@ -980,19 +1005,25 @@ function mergeStaticPlaylistTracks(
   incomingTracks: PlaylistTrackInput[],
   actorUserId: number | null | undefined,
 ) {
+  const now = Date.now();
   return dedupePlaylistTracks(incomingTracks).map((track) => {
     const previous = current.tracks.find(
       (entry) =>
         entry.canonicalJobId === track.canonicalJobId && tracksShareMembership(entry, track),
     );
-    return {
-      ...track,
-      libraryTrackId: track.libraryTrackId ?? previous?.libraryTrackId,
-      libraryAlbumId: track.libraryAlbumId ?? previous?.libraryAlbumId,
-      membershipId: previous?.membershipId || randomUUID(),
-      addedByUserId:
-        track.addedByUserId ?? (previous ? previous.addedByUserId : addedBy(current, actorUserId)),
-    };
+    return stampAddedAt(
+      previous,
+      {
+        ...track,
+        libraryTrackId: track.libraryTrackId ?? previous?.libraryTrackId,
+        libraryAlbumId: track.libraryAlbumId ?? previous?.libraryAlbumId,
+        membershipId: previous?.membershipId || randomUUID(),
+        addedByUserId:
+          track.addedByUserId ??
+          (previous ? previous.addedByUserId : addedBy(current, actorUserId)),
+      },
+      now,
+    );
   });
 }
 
@@ -1358,6 +1389,7 @@ export const flowPlaylistConfig = {
     recordHistory?: boolean;
   }) {
     const normalizedOwnerUserId = normalizeOwnerUserId(ownerUserId);
+    const now = Date.now();
     const playlist = normalizeStaticPlaylist({
       id: String(id || "").trim() || randomUUID(),
       name,
@@ -1369,10 +1401,13 @@ export const flowPlaylistConfig = {
       description: trimmedOrNull(description) || resolvePresetDescription(discoverPresetId),
       recordHistory,
       tracks: tracks.map((track) => ({ ...track, addedByUserId: null })),
-      importedAt: Date.now(),
-      createdAt: Date.now(),
+      importedAt: now,
+      createdAt: now,
     });
-    const saved = saveStaticPlaylistTx(playlist);
+    const saved = saveStaticPlaylistTx({
+      ...playlist,
+      tracks: playlist.tracks.map((track) => stampAddedAt(undefined, track, now)),
+    });
     emitPluginEvent("playlist.created", {
       playlist: {
         id: saved.id,
@@ -1391,11 +1426,14 @@ export const flowPlaylistConfig = {
   ) {
     const current = this.getStaticPlaylist(playlistId);
     if (!current) return null;
-    const appendedTracks = filterMissingPlaylistTracks(current.tracks, tracks).map((track) => ({
-      ...track,
-      membershipId: randomUUID(),
-      addedByUserId: addedBy(current, actorUserId),
-    }));
+    const now = Date.now();
+    const appendedTracks = filterMissingPlaylistTracks(current.tracks, tracks).map((track) =>
+      stampAddedAt(
+        undefined,
+        { ...track, membershipId: randomUUID(), addedByUserId: addedBy(current, actorUserId) },
+        now,
+      ),
+    );
     const next = stampEdit(
       current,
       normalizeStaticPlaylist({

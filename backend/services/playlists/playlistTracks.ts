@@ -33,12 +33,20 @@ export interface PlaylistTrackInput {
   libraryAlbumId?: unknown;
   membershipId?: unknown;
   addedByUserId?: unknown;
+  addedAt?: unknown;
+  sourceAddedAt?: unknown;
 }
+
+/** Date an import source reports for a track, or "unknown" when the source knows none. */
+export type SourceAddedAt = number | "unknown";
 
 type PlaylistJob = PlaylistTrackInput & { id: string; createdAt?: unknown };
 
 const positiveInteger = (value: unknown) =>
   Number.isInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
+
+/** Reads a source date in Unix ms; a missing, unreadable or epoch (1970-01-01) date is unknown. */
+export const toSourceAddedAt = (date: number): SourceAddedAt => positiveInteger(date) ?? "unknown";
 
 const firstText = (...values: unknown[]) => {
   for (const value of values) {
@@ -51,6 +59,13 @@ const normalizeDurationMs = (value: unknown) => {
   if (value == null) return null;
   const numeric = Number(value);
   return Number.isFinite(numeric) ? Math.max(0, Math.round(numeric)) : null;
+};
+
+const normalizeAddedDates = (track: PlaylistTrackInput) => {
+  const addedAt = positiveInteger(track.addedAt);
+  const sourceAddedAt: SourceAddedAt | null =
+    track.sourceAddedAt === "unknown" ? "unknown" : positiveInteger(track.sourceAddedAt);
+  return { ...(addedAt && { addedAt }), ...(sourceAddedAt && { sourceAddedAt }) };
 };
 
 const normalizeOptionalTrackExtras = (track: PlaylistTrackInput) => {
@@ -71,6 +86,7 @@ const normalizeOptionalTrackExtras = (track: PlaylistTrackInput) => {
     ...(libraryAlbumId && { libraryAlbumId }),
     ...(membershipId && { membershipId }),
     ...(addedByUserId && { addedByUserId }),
+    ...normalizeAddedDates(track),
   };
 };
 

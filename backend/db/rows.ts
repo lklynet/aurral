@@ -590,6 +590,7 @@ export interface PlaylistTracksRow {
   reason: string | null;
   added_by_user_id: number | null;
   smart_pending: number;
+  added_at: number | null;
 }
 
 export interface PlaylistsRow {
