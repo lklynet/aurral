@@ -130,6 +130,16 @@ const changedAlbumsStmt = db.prepare<
   WHERE media.source = 'aurral' AND media.path = wanted.value
     AND media.available = 1 AND media.album_id IS NOT NULL`,
 );
+const changedLocalAlbumsStmt = db.prepare<
+  [string],
+  { album_id: NonNullable<LibraryMediaFilesRow["album_id"]> }
+>(
+  `SELECT DISTINCT media.album_id
+  FROM json_each(?) AS wanted
+  CROSS JOIN library_media_files AS media
+  WHERE media.source IN ('aurral', 'readonly', 'flow') AND media.path = wanted.value
+    AND media.available = 1 AND media.album_id IS NOT NULL`,
+);
 const albumsByPathStmt = db.prepare<
   [string],
   Pick<LibraryMediaFilesRow, "path"> & { album_id: NonNullable<LibraryMediaFilesRow["album_id"]> }
@@ -765,7 +775,7 @@ export async function resolveChangedAlbumCovers(
   options?: { localOnly?: boolean },
 ) {
   const localOnly = options?.localOnly === true;
-  const changedAlbums = localOnly ? albumsByPathStmt : changedAlbumsStmt;
+  const changedAlbums = localOnly ? changedLocalAlbumsStmt : changedAlbumsStmt;
   for (const { album_id } of changedAlbums.all(JSON.stringify([...filePaths]))) {
     if (getCustomArtwork("album", album_id)) await syncAlbumFolderCovers(album_id);
     else {
