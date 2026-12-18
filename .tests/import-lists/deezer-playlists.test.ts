@@ -89,6 +89,7 @@ test("Deezer playlist imports resolve album MBIDs from deezer-album keys without
               id: 1,
               title: "No ISRC Track",
               duration: 210,
+              time_add: 1_700_000_000,
               artist: { id: 2001, name: "Band" },
               album: { id: 1001, title: "Known Album" },
             },
@@ -104,6 +105,7 @@ test("Deezer playlist imports resolve album MBIDs from deezer-album keys without
               id: 3,
               title: "Compilation Track",
               duration: 190,
+              time_add: 0,
               artist: { id: 2001, name: "Band" },
               album: { id: 1002, title: "Mismatched Album" },
             },
@@ -125,6 +127,10 @@ test("Deezer playlist imports resolve album MBIDs from deezer-album keys without
   assert.equal(imported.tracks[1]?.albumMbid, null);
   assert.equal(imported.tracks[2]?.artistMbid, artistMbid);
   assert.equal(imported.tracks[2]?.albumMbid, null);
+  assert.deepEqual(
+    imported.tracks.map((track) => track.sourceAddedAt),
+    [1_700_000_000_000, "unknown", "unknown"],
+  );
 });
 
 test("Deezer import follows all pages past 2,000 tracks", async () => {

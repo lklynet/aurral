@@ -479,7 +479,11 @@ async function moveOnFromFailedAlbumStep(failed: PipelinePayload, message: strin
     0,
     ...held.map((job) => downloadTracker.recordAlbumGrabFailure(job.id)),
   );
-  if (payload.albumResearch || failures >= MAX_FAILED_ALBUM_ATTEMPTS) {
+  if (
+    payload.albumResearch ||
+    payload.manualSelection === true ||
+    failures >= MAX_FAILED_ALBUM_ATTEMPTS
+  ) {
     return fallbackAlbumGrabToTracks(payload, summarizeSourceErrors(payload, message));
   }
   await returnUntriedAlbumGrabJobs(payload, held, `${ALBUM_GRAB_FAILED_REASON}: ${message}`, {

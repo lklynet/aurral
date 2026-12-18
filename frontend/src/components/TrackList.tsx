@@ -6,6 +6,7 @@ import { useTrackFavorites } from "../hooks/useTrackFavorites";
 import ArtworkImage from "./ArtworkImage";
 import {
   lazy,
+  memo,
   Suspense,
   use,
   useCallback,
@@ -49,6 +50,7 @@ import Tooltip from "./Tooltip";
 import TooltipButton from "./TooltipButton";
 import RouteLink from "./RouteLink";
 import { MainScrollContext } from "../contexts/mainScrollContext.ts";
+import { formatDate } from "../utils/dateTime.ts";
 import { groupMenuItems, LibraryItemMenu } from "./LibraryItemMenu";
 import {
   NO_TRACKS_SELECTED,
@@ -65,6 +67,7 @@ const SORTABLE_HEADINGS = {
   artist: "artist",
   album: "album",
   year: "year",
+  addedAt: "added",
 } as const;
 
 export function PreviewChip({
@@ -183,6 +186,7 @@ export type TrackListRow = TrackPlayback & {
   detail?: ReactNode;
   reason?: ReactNode;
   addedBy?: string | null;
+  addedAt?: number | null;
   trailing?: ReactNode;
   active?: boolean;
   missing?: boolean;
@@ -563,6 +567,7 @@ function TrackListHeader({
   showReason,
   showAddedBy,
   showYear,
+  showAddedAt,
   showPopular,
 }: {
   rowIndex: number | undefined;
@@ -571,6 +576,7 @@ function TrackListHeader({
   showReason: boolean;
   showAddedBy: boolean;
   showYear: boolean;
+  showAddedAt: boolean;
   showPopular: boolean;
 }) {
   return (
@@ -607,6 +613,14 @@ function TrackListHeader({
       {showYear ? (
         <HeadingCell id="year" label="Year" sort={sort} className="native-library-track__year" />
       ) : null}
+      {showAddedAt ? (
+        <HeadingCell
+          id="addedAt"
+          label="Date added"
+          sort={sort}
+          className="native-library-track__added-at"
+        />
+      ) : null}
       {showPopular ? <span role="columnheader" /> : null}
       <span role="columnheader" className="native-library-track__time">
         Time
@@ -622,6 +636,7 @@ function buildTrackListClassName({
   showYear,
   showReason,
   showAddedBy,
+  showAddedAt,
   wideTime,
   showPopular,
 }: {
@@ -629,6 +644,7 @@ function buildTrackListClassName({
   showYear: boolean;
   showReason: boolean;
   showAddedBy: boolean;
+  showAddedAt: boolean;
   wideTime: boolean;
   showPopular: boolean;
 }) {
@@ -638,6 +654,7 @@ function buildTrackListClassName({
     showYear ? "native-library-track-list--year" : "",
     showReason ? "native-library-track-list--reason" : "",
     showAddedBy ? "native-library-track-list--added-by" : "",
+    showAddedAt ? "native-library-track-list--added-at" : "",
     wideTime ? "native-library-track-list--wide-time" : "",
     showPopular ? "native-library-track-list--popular" : "",
   ]
@@ -657,6 +674,7 @@ type TrackListProps = {
   showYear?: boolean;
   showReason?: boolean;
   showAddedBy?: boolean;
+  showAddedAt?: boolean;
   wideTime?: boolean;
   variant?: "collection" | "release" | "compact";
   sort?: TrackSort | null;
@@ -670,6 +688,20 @@ function rowCover(row: TrackListRow, playLabel: string) {
   return { ...row.cover, onOpen: row.onPlay, playLabel };
 }
 
+const TrackAddedAt = memo(function TrackAddedAt({
+  addedAt,
+}: {
+  addedAt: number | null | undefined;
+}) {
+  if (addedAt == null) return <span className="native-library-track__added-at">—</span>;
+  const date = new Date(addedAt);
+  return (
+    <time className="native-library-track__added-at" dateTime={date.toISOString()}>
+      {formatDate(date, { year: "numeric", month: "short", day: "numeric" })}
+    </time>
+  );
+});
+
 function TrackArtist({ row }: { row: TrackListRow }) {
   return row.downloadStatus ? (
     <span className="native-library-track__artist track-download-artist">
@@ -678,6 +710,45 @@ function TrackArtist({ row }: { row: TrackListRow }) {
     </span>
   ) : (
     <TrackLink link={row.artist} className="native-library-track__artist" />
+  );
+}
+
+function TrackRowDetailCells({
+  row,
+  showReason,
+  showAddedBy,
+  showYear,
+  showAddedAt,
+}: {
+  row: TrackListRow;
+  showReason: boolean;
+  showAddedBy: boolean;
+  showYear: boolean;
+  showAddedAt: boolean;
+}) {
+  return (
+    <>
+      {showReason ? (
+        <Cell>
+          <span className="native-library-track__reason">{row.reason}</span>
+        </Cell>
+      ) : null}
+      {showAddedBy ? (
+        <Cell>
+          <span className="native-library-track__added-by">{row.addedBy}</span>
+        </Cell>
+      ) : null}
+      {showYear ? (
+        <Cell>
+          <span className="native-library-track__year">{row.year}</span>
+        </Cell>
+      ) : null}
+      {showAddedAt ? (
+        <Cell>
+          <TrackAddedAt addedAt={row.addedAt} />
+        </Cell>
+      ) : null}
+    </>
   );
 }
 
@@ -693,6 +764,7 @@ function TrackRowCells({
   showReason,
   showAddedBy,
   showYear,
+  showAddedAt,
   showPopular,
 }: {
   row: TrackListRow;
@@ -706,6 +778,7 @@ function TrackRowCells({
   showReason: boolean;
   showAddedBy: boolean;
   showYear: boolean;
+  showAddedAt: boolean;
   showPopular: boolean;
 }) {
   const { Icon, label } = playbackAction(row);
@@ -746,21 +819,13 @@ function TrackRowCells({
           </Cell>
         </>
       ) : null}
-      {showReason ? (
-        <Cell>
-          <span className="native-library-track__reason">{row.reason}</span>
-        </Cell>
-      ) : null}
-      {showAddedBy ? (
-        <Cell>
-          <span className="native-library-track__added-by">{row.addedBy}</span>
-        </Cell>
-      ) : null}
-      {showYear ? (
-        <Cell>
-          <span className="native-library-track__year">{row.year}</span>
-        </Cell>
-      ) : null}
+      <TrackRowDetailCells
+        row={row}
+        showReason={showReason}
+        showAddedBy={showAddedBy}
+        showYear={showYear}
+        showAddedAt={showAddedAt}
+      />
       {showPopular ? (
         <Cell>
           <TrackRowPopular popular={row.popular} />
@@ -1025,6 +1090,7 @@ const TRACK_LIST_DEFAULTS = {
   showYear: false,
   showReason: false,
   showAddedBy: false,
+  showAddedAt: false,
   wideTime: false,
   onReorder: null as ((keys: TrackListRow["key"][]) => void) | null,
 };
@@ -1106,6 +1172,7 @@ export function TrackList(rawProps: TrackListProps) {
     showYear,
     showReason,
     showAddedBy,
+    showAddedAt,
     wideTime,
     onReorder,
   } = { ...TRACK_LIST_DEFAULTS, ...rawProps };
@@ -1216,6 +1283,7 @@ export function TrackList(rawProps: TrackListProps) {
           showReason={showReason}
           showAddedBy={showAddedBy}
           showYear={showYear}
+          showAddedAt={showAddedAt}
           showPopular={showPopular}
         />
       </TrackRowElement>
@@ -1322,6 +1390,7 @@ export function TrackList(rawProps: TrackListProps) {
           showYear,
           showReason,
           showAddedBy,
+          showAddedAt,
           wideTime,
           showPopular,
         })}
@@ -1340,6 +1409,7 @@ export function TrackList(rawProps: TrackListProps) {
             showReason={showReason}
             showAddedBy={showAddedBy}
             showYear={showYear}
+            showAddedAt={showAddedAt}
             showPopular={showPopular}
           />
         )}

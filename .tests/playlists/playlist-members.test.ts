@@ -316,6 +316,9 @@ test("tracks remember who added them, and copies start fresh", async () => {
       ["Owner pick", "lee"],
     ],
   );
+  db.prepare("UPDATE playlist_tracks SET added_at = 1 WHERE playlist_id = ?").run(playlist.id);
+  invalidateFlowPlaylistConfigCache();
+  const copiedAt = Date.now();
   const copy = flowPlaylistConfig.createStaticPlaylist({
     name: "Copy",
     ownerUserId: kit.id,
@@ -325,6 +328,7 @@ test("tracks remember who added them, and copies start fresh", async () => {
     copy.tracks.map((track) => track.addedByUserId),
     [undefined, undefined],
   );
+  assert.ok(copy.tracks.every((track) => Number(track.addedAt) >= copiedAt));
 });
 
 test("deleting the owner hands the playlist to its first member", async () => {

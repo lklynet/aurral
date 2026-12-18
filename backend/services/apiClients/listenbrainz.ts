@@ -126,6 +126,29 @@ export const listenbrainzValidateToken = async (
 const mbid = (value: string | null | undefined) =>
   value && MBID_PATTERN.test(value) ? value : undefined;
 
+export const submitRecordingFeedback = async ({
+  token,
+  baseUrl,
+  recordingMbid,
+  score,
+}: {
+  token: string;
+  baseUrl?: string | null;
+  recordingMbid: string | null | undefined;
+  score: 0 | 1;
+}) => {
+  const recording_mbid = mbid(recordingMbid);
+  if (!recording_mbid) return;
+  return listenbrainzWrite(
+    normalizeListenbrainzBaseUrl(baseUrl),
+    "/1/feedback/recording-feedback",
+    {
+      token,
+      data: { recording_mbid, score },
+    },
+  );
+};
+
 const buildListenbrainzAdditionalInfo = (event: ListenbrainzSubmitEvent) => {
   const artistMbids = (event.artistMbids ?? []).flatMap((id) => mbid(id) ?? []);
   return {
