@@ -34,7 +34,8 @@ import { AudioQueueProvider } from "./contexts/AudioQueueProvider";
 import { LoungeProvider } from "./contexts/LoungeContext";
 import { DownloadPlaybackProvider } from "./contexts/DownloadPlayback";
 import { ShareProvider } from "./contexts/ShareContext";
-import { AlertTriangle, XCircle } from "./components/icons";
+import { XCircle } from "./components/icons";
+import StatusWarning from "./components/StatusWarning";
 import { DotLoader } from "./components/DotLoader";
 import { useDiscoveryStatus } from "./hooks/useDiscoveryStatus";
 import { useWebSocketChannel } from "./hooks/useWebSocket";
@@ -99,7 +100,7 @@ const ReloadPrompt = lazy(() => import("./components/ReloadPrompt"));
 const ThemeSync = lazy(() => import("./components/ThemeSync"));
 const UpdateIndicator = lazy(() => import("./components/UpdateIndicator"));
 const SpotifyReconnectNotice = lazy(() => import("./components/SpotifyReconnectNotice"));
-const ServerVersionBanner = lazy(() => import("./components/ServerVersionBanner"));
+const ServerVersionNotice = lazy(() => import("./components/ServerVersionNotice"));
 const StarPrompt = lazy(() => import("./components/StarPrompt"));
 const ArtistDetailsPage = eagerLazy(routeModules.artist);
 const ArtistReleaseListPage = eagerLazy(routeModules.artistReleases);
@@ -179,14 +180,12 @@ type HealthIssue = "degraded" | "backend";
 
 type AppOutletContext = {
   healthIssue: HealthIssue | null;
-  isHealthy: boolean | null;
-  rootFolderConfigured: boolean;
+  health: BootstrapPayload | null;
 };
 
 function AppContent() {
-  const [isHealthy, setIsHealthy] = useState<boolean | null>(null);
   const [healthIssue, setHealthIssue] = useState<HealthIssue | null>(null);
-  const [rootFolderConfigured, setRootFolderConfigured] = useState(false);
+  const [health, setHealth] = useState<BootstrapPayload | null>(null);
   const healthCheckInFlightRef = useRef(false);
   const { isAuthenticated, bootstrap, refreshAuth, user } = useAuth();
   const { showSuccess, showError } = useToast();
@@ -244,8 +243,7 @@ function AppContent() {
   }, [discoveryStatus, showError, showSuccess]);
 
   const applyBootstrapHealth = (payload: BootstrapPayload) => {
-    setIsHealthy(payload.status === "ok");
-    setRootFolderConfigured(payload.rootFolderConfigured || false);
+    setHealth(payload);
     setHealthIssue(null);
   };
 
@@ -269,10 +267,8 @@ function AppContent() {
           await parseResponse(
             healthClient.live.$get({}, { init: { signal: AbortSignal.timeout(5000) } }),
           );
-          setIsHealthy(true);
           setHealthIssue("degraded");
         } catch {
-          setIsHealthy(false);
           setHealthIssue("backend");
         }
         refreshAuth();
@@ -305,12 +301,12 @@ function AppContent() {
 
   return (
     <AurralAccountProvider>
-      <Outlet context={{ healthIssue, isHealthy, rootFolderConfigured }} />
+      <Outlet context={{ healthIssue, health }} />
     </AurralAccountProvider>
   );
 }
 
-function ProtectedLayoutBanners({
+function ProtectedLayoutNotices({
   afterPaint,
   wrappedSeason,
   lidarrConversion,
@@ -319,11 +315,12 @@ function ProtectedLayoutBanners({
   wrappedSeason: boolean;
   lidarrConversion: boolean;
 }) {
+  const { healthIssue, health } = useOutletContext<AppOutletContext>();
   return (
     <>
       {afterPaint ? (
         <Suspense fallback={null}>
-          {HOSTED ? <ServerVersionBanner /> : null}
+          {HOSTED && health ? <ServerVersionNotice bootstrap={health} /> : null}
           <SpotifyReconnectNotice />
           <StarPrompt />
           {wrappedSeason ? <WrappedAnnouncement /> : null}
@@ -333,6 +330,23 @@ function ProtectedLayoutBanners({
         <Suspense fallback={null}>
           <LidarrConversionReport />
         </Suspense>
+      )}
+      {healthIssue === "degraded" && (
+        <StatusWarning title="Aurral is responding slowly" message="Try again in a minute." />
+      )}
+      {healthIssue === "backend" && (
+        <div className="app-status-banner app-status-banner--error">
+          <XCircle className="app-status-banner__icon app-status-banner__icon--error" />
+          <p className="app-status-banner__text app-status-banner__text--error">
+            Cannot reach Aurral. Check the server connection.
+          </p>
+        </div>
+      )}
+      {healthIssue !== "backend" && health?.status === "ok" && !health.rootFolderConfigured && (
+        <StatusWarning
+          title="No Library folder selected"
+          message="Choose a Library folder in Settings → Library."
+        />
       )}
     </>
   );
@@ -351,7 +365,6 @@ function ProtectedLayout() {
   const pluginPlaylistPreview = usePluginPlaylistPreview();
   const afterPaint = useAfterPaint();
   const wrappedSeason = useWrappedSeason();
-  const { healthIssue, isHealthy, rootFolderConfigured } = useOutletContext<AppOutletContext>();
   const { user, bootstrap } = useAuth();
 
   return (
@@ -367,37 +380,11 @@ function ProtectedLayout() {
               ) : null
             }
           >
-            <ProtectedLayoutBanners
+            <ProtectedLayoutNotices
               afterPaint={afterPaint}
               wrappedSeason={Boolean(wrappedSeason)}
               lidarrConversion={Boolean(bootstrap?.lidarrConversion)}
             />
-            {healthIssue === "degraded" && (
-              <div className="app-status-banner app-status-banner--warning">
-                <AlertTriangle className="app-status-banner__icon app-status-banner__icon--warning" />
-                <p className="app-status-banner__text app-status-banner__text--warning">
-                  Aurral is responding slowly. Try again in a minute.
-                </p>
-              </div>
-            )}
-
-            {healthIssue === "backend" && isHealthy === false && (
-              <div className="app-status-banner app-status-banner--error">
-                <XCircle className="app-status-banner__icon app-status-banner__icon--error" />
-                <p className="app-status-banner__text app-status-banner__text--error">
-                  Cannot reach Aurral. Check the server connection.
-                </p>
-              </div>
-            )}
-
-            {isHealthy && !rootFolderConfigured && (
-              <div className="app-status-banner app-status-banner--warning">
-                <AlertTriangle className="app-status-banner__icon app-status-banner__icon--warning" />
-                <p className="app-status-banner__text app-status-banner__text--warning">
-                  Choose a Library folder in Settings → Library.
-                </p>
-              </div>
-            )}
             <Suspense fallback={<PageLoader />}>
               <Outlet />
             </Suspense>
