@@ -1,4 +1,3 @@
-import { setImmediate } from "node:timers/promises";
 import { asAppError } from "../../lib/errors.ts";
 import { db } from "../config/db-sqlite.ts";
 import type { LibraryTracksRow } from "../db/rows.ts";
@@ -13,11 +12,11 @@ const tracksByIdentity = db.prepare<[string], Pick<LibraryTracksRow, "mbid">>(
 export async function forwardFavoriteFeedback(userId: number, keys: string[], score: 0 | 1) {
   const uniqueKeys = [...new Set(keys)].filter(Boolean);
   if (!uniqueKeys.length) return;
-  await setImmediate();
   try {
     const connection = scrobbleConnectionStore.getConnection(userId, "listenbrainz");
     if (!connection) return;
     const tracks = tracksByIdentity.all(JSON.stringify(uniqueKeys));
+    if (!tracks.length) return;
     await Promise.all(
       tracks.map(({ mbid }) =>
         submitRecordingFeedback({
