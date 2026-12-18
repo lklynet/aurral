@@ -874,21 +874,45 @@ export function useLibraryActions({
   );
 
   const patchLibraryTrack = useCallback(
-    (trackId: string | number, patch: Partial<LibraryTrack>) => {
-      const mark = (track: LibraryTrack) =>
-        String(track.id) === String(trackId) ? { ...track, ...patch } : track;
-      setLibrary((current) => ({ ...current, tracks: current.tracks.map(mark) }));
-      queryClient.setQueriesData({ queryKey: queryKeys.libraryAlbumTracksPrefix }, (data) => {
-        if (
-          !data ||
-          typeof data !== "object" ||
-          !("tracks" in data) ||
-          !Array.isArray(data.tracks)
-        ) {
-          return data;
-        }
-        return { ...data, tracks: data.tracks.map(mark) };
-      });
+    (
+      trackId: string | number,
+      patch: Partial<LibraryTrack>,
+      albumId: string | number | null = null,
+    ) => {
+      const patchEntry = (track: LibraryTrack, targetAlbumId: string | number | null) => {
+        if (String(track.id) !== String(trackId)) return track;
+        if (patch.monitored === undefined || !track.albums.length) return { ...track, ...patch };
+        const albums = track.albums.map((entry) =>
+          targetAlbumId == null || String(entry.albumId) === String(targetAlbumId)
+            ? { ...entry, monitored: patch.monitored }
+            : entry,
+        );
+        const monitored =
+          targetAlbumId == null
+            ? patch.monitored
+            : albums.some((entry) => entry.monitored !== false);
+        return { ...track, ...patch, albums, monitored };
+      };
+      setLibrary((current) => ({
+        ...current,
+        tracks: current.tracks.map((track) => patchEntry(track, albumId)),
+      }));
+      const albumCacheKey =
+        albumId != null
+          ? [...queryKeys.libraryAlbumTracksPrefix, String(albumId)]
+          : queryKeys.libraryAlbumTracksPrefix;
+      queryClient.setQueriesData<{ tracks: LibraryTrack[] }>(
+        { queryKey: albumCacheKey },
+        (data) => {
+          if (!data || !Array.isArray(data.tracks)) return data;
+          return {
+            ...data,
+            tracks: data.tracks.map((track) =>
+              String(track.id) === String(trackId) ? { ...track, ...patch } : track,
+            ),
+          };
+        },
+      );
       clearLibraryPageCache();
       void queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewPrefix });
       void refreshActiveDownloads();
@@ -896,8 +920,12 @@ export function useLibraryActions({
     [setLibrary],
   );
   const updateTrackMonitoringState = useCallback(
-    (trackId: string | number, result: MonitoringResult) =>
-      patchLibraryTrack(trackId, { monitored: result.monitored !== false }),
+    (trackId: string | number, result: MonitoringResult, albumId: string | number | null = null) =>
+      patchLibraryTrack(
+        trackId,
+        { monitored: result.monitored !== false },
+        albumId ?? result.albumId ?? null,
+      ),
     [patchLibraryTrack],
   );
   const trackMonitoring = useTrackMonitoring({
@@ -1699,6 +1727,7 @@ export function useLibraryActions({
       hasAurralTrackFile(track) ||
       downloadPending;
     const item = trackMonitoring.getMenuItem(track, {
+      albumId: album?.id ?? null,
       aurral,
       hasFile: Boolean(file),
       downloadPending,
@@ -1783,10 +1812,10 @@ export function useLibraryActions({
     );
   };
 
-  const resolveTrackRowContext = (track: LibraryPageTrack) => {
-    const album = getAlbumForTrack(track);
+  const resolveTrackRowContext = (track: LibraryPageTrack, albumOverride?: LibraryAlbum | null) => {
+    const album = albumOverride ?? getAlbumForTrack(track);
     const artist = getArtistForAlbum(album);
-    const file = firstAvailableFile(track);
+    const file = firstAvailableFile(track, album?.id ?? null);
     const trackFriend = resolveTrackFriend(track, album?.id ?? null, connectedFriendsById);
     const numericTrackId = typeof track.id === "number" ? track.id : Number(track.id);
     const friendCopyBusy =
@@ -1823,8 +1852,9 @@ export function useLibraryActions({
   const buildTrackRowBadge = (
     track: LibraryPageTrack,
     trackFriend: ReturnType<typeof resolveTrackFriend>,
+    album: LibraryAlbum | null | undefined,
   ) => {
-    if (trackFriend || trackMonitoring.isMonitored(track)) return null;
+    if (trackFriend || trackMonitoring.isMonitored(track, album?.id ?? null)) return null;
     return (
       <span className="native-library-track__unmonitored" role="img" aria-label="Not watching">
         <EyeOff aria-hidden="true" />
@@ -1846,7 +1876,7 @@ export function useLibraryActions({
     const download = payload
       ? getDownload(payload, async () => {
           const result = await addTrackToLibrary(payload);
-          if (result?.monitored) updateTrackMonitoringState(track.id, result);
+          if (result?.monitored) updateTrackMonitoringState(track.id, result, album?.id ?? null);
         })
       : null;
     return { awaitingRelease, download };
@@ -1856,10 +1886,10 @@ export function useLibraryActions({
     index: number,
     tracks: LibraryPageTrack[],
     libraryQueue?: { spec: LibraryQueueSpec; label: string },
-    options?: { hideFriendDot?: boolean },
+    options?: { hideFriendDot?: boolean; album?: LibraryAlbum | null },
   ): TrackListRow => {
     const { album, artist, file, trackFriend, numericTrackId, friendCopyBusy } =
-      resolveTrackRowContext(track);
+      resolveTrackRowContext(track, options?.album);
     const { researchFile, researchAlbum, researchDisabled } = resolveTrackResearchContext(track);
     const { awaitingRelease, download } = resolveTrackDownloadContext(track, album, artist, file);
     const display = resolveTrackRowDisplay(track, album, artist, awaitingRelease);
@@ -1888,7 +1918,7 @@ export function useLibraryActions({
       key: track.id,
       number: index + 1,
       title: display.title,
-      badge: buildTrackRowBadge(track, trackFriend),
+      badge: buildTrackRowBadge(track, trackFriend, album),
       downloadStatus: download?.status,
       subtitle: display.artistName,
       artist: { label: display.artistName, to: display.artistLink },

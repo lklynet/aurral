@@ -1,5 +1,5 @@
 import { albumIsBeingFetched, albumIsMonitored } from "../albumOwnership.ts";
-import { monitoredTrackCondition } from "../monitoring.ts";
+import { monitoredTrackAnywhereCondition, monitoredTrackCondition } from "../monitoring.ts";
 import type { LibraryArtistsRow } from "../../db/rows.ts";
 import type { LibraryStatus } from "../../../lib/libraryStatus.ts";
 import { utcDay } from "../../../lib/releaseDate.ts";
@@ -344,22 +344,31 @@ const missingTracksAlbum = (alias: string, sourceFilter: string | null): PageSql
   };
 };
 
+const trackStatusPredicate = (
+  status: LibraryStatus,
+  sourceFilter: string | null,
+  albumScoped: boolean,
+): PageSql => {
+  if (status === "missing") return missingTracksAlbum("album", sourceFilter);
+  const monitored = albumScoped
+    ? monitoredTrackCondition("album_track")
+    : monitoredTrackAnywhereCondition("track");
+  return { sql: status === "monitored" ? monitored : `NOT (${monitored})`, parameters: [] };
+};
+
 export const statusPredicate = (
   kind: string,
   status: LibraryStatus,
   sourceFilter: string | null,
   availableOnly: LibraryAvailability,
+  { albumScoped = false }: { albumScoped?: boolean } = {},
 ): PageSql | null => {
   if (kind === "albums") {
     if (status === "missing") return missingTracksAlbum("album", sourceFilter);
     const monitored = albumIsMonitored("album");
     return { sql: status === "monitored" ? monitored : `NOT ${monitored}`, parameters: [] };
   }
-  if (kind === "tracks") {
-    if (status === "missing") return missingTracksAlbum("album", sourceFilter);
-    const monitored = monitoredTrackCondition("track");
-    return { sql: status === "monitored" ? monitored : `NOT (${monitored})`, parameters: [] };
-  }
+  if (kind === "tracks") return trackStatusPredicate(status, sourceFilter, albumScoped);
   if (kind !== "artists") return null;
   if (status === "monitored") return { sql: AURRAL_MONITORED_ARTIST, parameters: [] };
   if (status === "unmonitored") return { sql: `NOT ${AURRAL_MONITORED_ARTIST}`, parameters: [] };

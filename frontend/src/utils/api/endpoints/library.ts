@@ -77,6 +77,7 @@ export type ArtistsInLibrary = InferResponseType<typeof libraryMiscClient.lookup
 
 export type MonitoringResult = {
   monitored: boolean;
+  albumId?: string;
   cancelledJobIds?: string[];
   cleanupFailed?: boolean;
 };
@@ -813,12 +814,16 @@ export const setAlbumMonitoring = (
 export const setTrackMonitoring = async (
   trackId: string | number,
   monitored: boolean,
+  albumId?: string | number | null,
 ): Promise<MonitoringResult> => {
   const result = await refreshActiveDownloadsAfter(
     parseResponse(
       libraryTracksClient.tracks[":trackId"].$put({
         param: { trackId: encodeURIComponent(trackId) },
-        json: { monitored },
+        json: {
+          monitored,
+          ...(albumId != null && String(albumId).trim() !== "" && { albumId }),
+        },
       }),
     ),
   );

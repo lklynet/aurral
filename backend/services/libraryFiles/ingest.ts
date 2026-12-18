@@ -1481,11 +1481,18 @@ async function takeBackDouble(
 }
 
 async function monitorTracks(operation: LibraryFileOperation, placed: Placed[]) {
-  const trackIds = new Set(placed.map(({ media }) => media.track_id));
   const albumIds = new Set(placed.map(({ media }) => media.album_id).filter(Boolean));
-  const monitorTrack = db.prepare("UPDATE library_tracks SET monitored = 1 WHERE id = ?");
+  const monitorAlbumTrack = db.prepare<[number, number]>(
+    "UPDATE library_album_tracks SET monitored = 1 WHERE album_id = ? AND track_id = ?",
+  );
+  const monitorAllTrackLinks = db.prepare<[number]>(
+    "UPDATE library_album_tracks SET monitored = 1 WHERE track_id = ?",
+  );
   db.transaction(() => {
-    for (const trackId of trackIds) monitorTrack.run(trackId);
+    for (const { media } of placed) {
+      if (media.album_id != null) monitorAlbumTrack.run(media.album_id, media.track_id);
+      else monitorAllTrackLinks.run(media.track_id);
+    }
   })();
   invalidateLibraryQueryCache({ persistedGenres: false });
   if (operation.options.monitor === "albums") {

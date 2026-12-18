@@ -1013,11 +1013,14 @@ function persistIndexedAlbumAndTrack(params: {
     downloadedByAurral: params.downloadedByAurral,
     effectiveSyncSearch: params.effectiveSyncSearch,
   });
+  const monitored =
+    params.source === "readonly" ? false : params.source !== "aurral" || params.downloadedByAurral;
   linkLibraryAlbumTrack({
     albumId: album.id,
     trackId: track.id,
     discNumber: params.record.discNumber,
     trackNumber: params.record.trackNumber,
+    monitored,
     keepPosition: true,
     syncSearch: params.effectiveSyncSearch,
   });

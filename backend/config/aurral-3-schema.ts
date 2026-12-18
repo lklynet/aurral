@@ -461,6 +461,7 @@ export function createAurral3Schema(db: Database.Database) {
     track_id INTEGER NOT NULL,
     disc_number INTEGER NOT NULL DEFAULT 1,
     track_number INTEGER NOT NULL DEFAULT 0,
+    monitored INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL,
     PRIMARY KEY (album_id, track_id, disc_number, track_number),
     FOREIGN KEY (album_id) REFERENCES library_albums(id) ON DELETE CASCADE,

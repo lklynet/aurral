@@ -2,7 +2,7 @@ import path from "path";
 import { db } from "../config/db-sqlite.ts";
 import { isAlbumJob, jobMatchesTrack } from "./albumJobs.ts";
 import type { JobFields } from "./downloadJobs/downloadTracker.ts";
-import { monitoredTrackCondition } from "./monitoring.ts";
+import { monitoredMediaCondition, monitoredTrackCondition } from "./monitoring.ts";
 
 interface UnmonitoredTrack {
   albumMbid: string | null;
@@ -15,9 +15,8 @@ const unmonitoredFilePathsStmt = db
   .prepare<[], string>(`
   SELECT media.path
   FROM library_media_files AS media
-  JOIN library_tracks AS track ON track.id = media.track_id
   WHERE media.source = 'aurral'
-    AND NOT (${monitoredTrackCondition("track")})
+    AND NOT (${monitoredMediaCondition("media")})
 `)
   .pluck();
 
@@ -26,10 +25,9 @@ const unmonitoredFilePathsByListStmt = db
   SELECT media.path
   FROM json_each(?) AS wanted
   CROSS JOIN library_media_files AS media
-  JOIN library_tracks AS track ON track.id = media.track_id
   WHERE media.source = 'aurral'
     AND media.path = wanted.value
-    AND NOT (${monitoredTrackCondition("track")})
+    AND NOT (${monitoredMediaCondition("media")})
 `)
   .pluck();
 
@@ -41,7 +39,7 @@ const unmonitoredTracksStmt = db.prepare<[], UnmonitoredTrack>(`
   JOIN library_tracks AS track ON track.id = link.track_id
   JOIN library_management AS management
     ON management.entity_kind = 'album' AND management.entity_id = album.id
-  WHERE NOT (${monitoredTrackCondition("track")})
+  WHERE NOT (${monitoredTrackCondition("link")})
 `);
 
 const unmonitoredTracksByAlbumMbidsStmt = db.prepare<[string, string], UnmonitoredTrack>(`
@@ -56,7 +54,7 @@ const unmonitoredTracksByAlbumMbidsStmt = db.prepare<[string, string], Unmonitor
       album.mbid IN (SELECT value FROM json_each(?))
       OR album.release_group_mbid IN (SELECT value FROM json_each(?))
     )
-    AND NOT (${monitoredTrackCondition("track")})
+    AND NOT (${monitoredTrackCondition("link")})
 `);
 
 const albumKey = (value: string | null | undefined) =>

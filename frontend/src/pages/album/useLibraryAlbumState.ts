@@ -56,6 +56,16 @@ export function useLibraryAlbumState({
   const updateAlbumMonitoringState = useCallback(
     (albumId: string | number, result: MonitoringResult) => {
       const monitored = result.monitored === true;
+      queryClient.setQueriesData<{ tracks: { monitored?: boolean }[] }>(
+        { queryKey: [...queryKeys.libraryAlbumTracksPrefix, String(albumId)] },
+        (data) => {
+          if (!data || !Array.isArray(data.tracks)) return data;
+          return {
+            ...data,
+            tracks: data.tracks.map((track) => ({ ...track, monitored })),
+          };
+        },
+      );
       patchAlbum(albumId, { monitored, monitorMode: monitored ? "monitored" : "unmonitored" });
     },
     [patchAlbum],

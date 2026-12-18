@@ -1899,6 +1899,24 @@ const scheduleSupporterPrompt: Migration = (db) => {
   db.prepare("UPDATE users SET supporter_prompt_at = ?").run(Date.now() + 14 * 86_400_000);
 };
 
+const scopeTrackMonitoringToAlbum: Migration = (db) => {
+  if (
+    db
+      .prepare("SELECT 1 FROM pragma_table_info('library_album_tracks') WHERE name = 'monitored'")
+      .get()
+  ) {
+    return;
+  }
+  db.exec(`
+    ALTER TABLE library_album_tracks ADD COLUMN monitored INTEGER NOT NULL DEFAULT 1;
+    UPDATE library_album_tracks
+    SET monitored = COALESCE(
+      (SELECT monitored FROM library_tracks WHERE library_tracks.id = library_album_tracks.track_id),
+      1
+    );
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1981,6 +1999,7 @@ export const migrations: Migration[] = [
   storeLibraryCatalogGenres,
   recordPlaylistTrackAddedAt,
   scheduleSupporterPrompt,
+  scopeTrackMonitoringToAlbum,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

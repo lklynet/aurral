@@ -348,7 +348,9 @@ function buildPageQuery(input: PageQueryInput, media = defaultPageMedia(input)) 
   }
   const statusFilter =
     input.status &&
-    statusPredicate(input.kind, input.status, input.sourceFilter, input.availableOnly);
+    statusPredicate(input.kind, input.status, input.sourceFilter, input.availableOnly, {
+      albumScoped: Boolean(input.albumId),
+    });
   if (statusFilter) {
     where.push(statusFilter.sql);
     parameters.push(...statusFilter.parameters);
@@ -424,6 +426,7 @@ type AlbumCardRow = {
 type AlbumTrackPageOptions = {
   query?: string;
   genre?: string;
+  status?: LibraryStatus | null;
   sort?: string;
   direction?: string;
   artistId?: string | number | null;
@@ -474,6 +477,15 @@ function buildAlbumTrackPageQuery(
     const predicate = trackGenrePredicate(options.genre);
     conditions.push(predicate.sql);
     parameters.push(...predicate.parameters);
+  }
+  if (options.status) {
+    const predicate = statusPredicate("tracks", options.status, sourceFilter, false, {
+      albumScoped: true,
+    });
+    if (predicate) {
+      conditions.push(predicate.sql);
+      parameters.push(...predicate.parameters);
+    }
   }
   return {
     from: `FROM library_tracks AS track
@@ -1197,6 +1209,7 @@ export function getLibraryPage(options: LibraryPageOptions = {}): LibraryPage {
     return getAlbumTrackPage(req.albumId, req.sourceFilter, req.currentPage, req.currentPageSize, {
       query: req.query,
       genre: req.genre,
+      status: req.status,
       sort: req.sort,
       direction: req.direction,
       artistId: req.artistId,

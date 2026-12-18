@@ -278,10 +278,10 @@ test("cancelling one Library download preserves monitoring and rejects finished 
   assert.equal(getJob(untouched).status, "pending");
   assert.equal(
     db
-      .prepare<unknown[], Pick<LibraryTracksRow, "monitored">>(
-        "SELECT monitored FROM library_tracks WHERE id = ?",
+      .prepare<unknown[], { monitored: number }>(
+        "SELECT monitored FROM library_album_tracks WHERE album_id = ? AND track_id = ?",
       )
-      .get(requireFixture(fixture.tracks[0]).id)?.monitored,
+      .get(fixture.album.id, requireFixture(fixture.tracks[0]).id)?.monitored,
     1,
   );
   const finished = fixture.jobFor(2);
@@ -537,10 +537,10 @@ test("track cancellation finishes while its download provider is not configured"
   assert.equal(cancelled.body.cleanupFailed, false);
   assert.equal(
     db
-      .prepare<unknown[], Pick<LibraryTracksRow, "monitored">>(
-        "SELECT monitored FROM library_tracks WHERE id = ?",
+      .prepare<unknown[], { monitored: number }>(
+        "SELECT monitored FROM library_album_tracks WHERE album_id = ? AND track_id = ?",
       )
-      .get(requireFixture(fixture.tracks[0]).id)?.monitored,
+      .get(fixture.album.id, requireFixture(fixture.tracks[0]).id)?.monitored,
     1,
   );
 });
@@ -1337,8 +1337,10 @@ test("an album asks for its most common edition and a shorter download leaves it
   );
   assert.equal(
     db
-      .prepare<unknown[], Pick<LibraryTracksRow, "monitored">>(
-        "SELECT monitored FROM library_tracks WHERE mbid = ?",
+      .prepare<unknown[], { monitored: number }>(
+        `SELECT link.monitored FROM library_album_tracks AS link
+         JOIN library_tracks AS track ON track.id = link.track_id
+         WHERE track.mbid = ?`,
       )
       .pluck()
       .get(recording(1)),
@@ -1428,8 +1430,10 @@ test("an album that wants the expanded edition keeps wanting the extra track a d
     ["done", "done", "pending"],
   );
   const missing = db
-    .prepare<unknown[], Pick<LibraryTracksRow, "monitored">>(
-      "SELECT monitored FROM library_tracks WHERE mbid = ?",
+    .prepare<unknown[], { monitored: number }>(
+      `SELECT link.monitored FROM library_album_tracks AS link
+       JOIN library_tracks AS track ON track.id = link.track_id
+       WHERE track.mbid = ?`,
     )
     .get("eeeeeeee-eeee-4eee-8eee-300000000003");
   assert.equal(missing?.monitored, 1);

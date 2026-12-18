@@ -193,13 +193,13 @@ const trackMonitored = (trackId: number) =>
   db
     .prepare<
       unknown[],
-      { monitored: import("../../backend/db/rows.ts").LibraryTracksRow["monitored"] }
-    >("SELECT monitored FROM library_tracks WHERE id = ?")
+      { monitored: import("../../backend/db/rows.ts").LibraryAlbumTracksRow["monitored"] }
+    >("SELECT MAX(monitored) AS monitored FROM library_album_tracks WHERE track_id = ?")
     .get(trackId)?.monitored;
 
 const setTrackMonitored = (trackId: number, monitored: boolean) =>
   db
-    .prepare("UPDATE library_tracks SET monitored = ? WHERE id = ?")
+    .prepare("UPDATE library_album_tracks SET monitored = ? WHERE track_id = ?")
     .run(monitored ? 1 : 0, trackId);
 
 const albumJobs = (albumMbid: string | null) =>

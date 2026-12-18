@@ -539,7 +539,26 @@ const selectFailedTrackRequestsStmt = db.prepare<[number], DownloadJobsRow>(`
     AND job.request_group_id IS NULL AND job.completed_at <= ? AND job.cancelled_at IS NULL
     AND NOT EXISTS (
       SELECT 1 FROM library_tracks AS track
-      WHERE track.mbid = job.track_mbid AND track.monitored = 0
+      JOIN library_album_tracks AS link ON link.track_id = track.id
+      LEFT JOIN library_albums AS album ON album.id = link.album_id
+      WHERE track.mbid = job.track_mbid
+        AND link.monitored = 0
+        AND (
+          (
+            job.album_mbid IS NOT NULL
+            AND (
+              lower(album.release_group_mbid) = lower(job.album_mbid)
+              OR lower(album.mbid) = lower(job.album_mbid)
+            )
+          )
+          OR (
+            job.album_mbid IS NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM library_album_tracks AS other_link
+              WHERE other_link.track_id = track.id AND other_link.monitored = 1
+            )
+          )
+        )
     )
     AND NOT EXISTS (
       SELECT 1 FROM ${JOBS_TABLE} AS other

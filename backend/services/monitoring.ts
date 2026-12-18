@@ -57,7 +57,19 @@ export const FACTORY_MONITOR_RULES: MonitorRules = Object.freeze({
 
 export const AURRAL_ALBUM_CONDITION = `management.entity_kind = 'album'`;
 
-export const monitoredTrackCondition = (trackAlias: string) => `${trackAlias}.monitored = 1`;
+export const monitoredTrackCondition = (linkAlias: string) => `${linkAlias}.monitored = 1`;
+
+export const monitoredTrackAnywhereCondition = (trackAlias: string) => `EXISTS (
+  SELECT 1 FROM library_album_tracks AS monitored_link
+  WHERE monitored_link.track_id = ${trackAlias}.id AND monitored_link.monitored = 1
+)`;
+
+export const monitoredMediaCondition = (mediaAlias: string) => `EXISTS (
+  SELECT 1 FROM library_album_tracks AS monitored_link
+  WHERE monitored_link.track_id = ${mediaAlias}.track_id
+    AND (${mediaAlias}.album_id = monitored_link.album_id OR ${mediaAlias}.album_id IS NULL)
+    AND monitored_link.monitored = 1
+)`;
 
 type InvalidRulesMessage =
   | "Monitoring rules must be an object"

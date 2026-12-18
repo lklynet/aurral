@@ -28,7 +28,7 @@ type CandidateAlbum = Pick<LibraryAlbumsRow, "id" | "title"> & {
 };
 
 const MISSING_TRACK_CONDITION = `
-  ${monitoredTrackCondition("track")}
+  ${monitoredTrackCondition("link")}
   AND NOT EXISTS (
     SELECT 1 FROM library_media_files AS media
     WHERE media.track_id = link.track_id
