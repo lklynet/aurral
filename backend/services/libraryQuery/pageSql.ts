@@ -1,4 +1,5 @@
 import { albumIsBeingFetched, albumIsMonitored } from "../albumOwnership.ts";
+import { monitoredTrackCondition } from "../monitoring.ts";
 import type { LibraryArtistsRow } from "../../db/rows.ts";
 import type { LibraryStatus } from "../../../lib/libraryStatus.ts";
 import { utcDay } from "../../../lib/releaseDate.ts";
@@ -349,10 +350,15 @@ export const statusPredicate = (
   sourceFilter: string | null,
   availableOnly: LibraryAvailability,
 ): PageSql | null => {
-  if (kind === "albums" || kind === "tracks") {
+  if (kind === "albums") {
     if (status === "missing") return missingTracksAlbum("album", sourceFilter);
     const monitored = albumIsMonitored("album");
     return { sql: status === "monitored" ? monitored : `NOT ${monitored}`, parameters: [] };
+  }
+  if (kind === "tracks") {
+    if (status === "missing") return missingTracksAlbum("album", sourceFilter);
+    const monitored = monitoredTrackCondition("track");
+    return { sql: status === "monitored" ? monitored : `NOT (${monitored})`, parameters: [] };
   }
   if (kind !== "artists") return null;
   if (status === "monitored") return { sql: AURRAL_MONITORED_ARTIST, parameters: [] };

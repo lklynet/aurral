@@ -154,7 +154,7 @@ const TRACK_RELATION_SORTS = new Set(["artist", "played", "plays", "released"]);
 
 function trackSourceNeedsRelations(input: PageQueryInput, hasSearchMatch: boolean) {
   return (
-    Boolean(input.artistId || input.albumId || input.genre || input.status) ||
+    Boolean(input.artistId || input.albumId || input.genre || input.status === "missing") ||
     TRACK_RELATION_SORTS.has(input.sort) ||
     Boolean(input.query && !hasSearchMatch)
   );
