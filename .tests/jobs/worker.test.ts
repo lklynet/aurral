@@ -215,3 +215,48 @@ test("a heartbeat that finds the database busy is skipped and the job still fini
   assert.ok(busyBeats >= 2);
   assert.equal(queue.getJob(id)?.state, "done");
 });
+
+test("onJobSuccess runs after ack so follow-up jobs can reuse the dedupe key, and skips lost claims", async () => {
+  const firstId = queue.enqueue({ kind: "chained" }, { dedupeKey: "chained-job" });
+  const done = Promise.withResolvers<{ followUpId: number | null; result: unknown }>();
+  const worker = createJobWorker(queue, {
+    schema,
+    processJob: () => ({ remaining: true }),
+    onJobSuccess: (payload, _job, result) => {
+      if (payload.kind !== "chained") return;
+      done.resolve({
+        followUpId: queue.enqueue(
+          { kind: "chained-next" },
+          { delayMs: 60_000, dedupeKey: "chained-job" },
+        ),
+        result,
+      });
+    },
+  });
+  void worker.start();
+  const { followUpId, result } = await done.promise;
+  await worker.stop();
+  assert.equal(queue.getJob(firstId)?.state, "done");
+  assert.deepEqual(result, { remaining: true });
+  assert.ok(followUpId != null && followUpId !== firstId);
+  assert.equal(queue.getJob(followUpId)?.state, "pending");
+
+  resetDatabase(db);
+  const lostId = queue.enqueue({ kind: "lost-claim" }, { dedupeKey: "lost-job" });
+  let successCalled = false;
+  const processed = Promise.withResolvers<void>();
+  const worker2 = createJobWorker(queue, {
+    schema,
+    processJob: () => {
+      db.prepare("UPDATE jobs SET worker_id = 'other-worker' WHERE id = ?").run(lostId);
+      processed.resolve();
+    },
+    onJobSuccess: () => {
+      successCalled = true;
+    },
+  });
+  void worker2.start();
+  await processed.promise;
+  await worker2.stop();
+  assert.equal(successCalled, false);
+});

@@ -1,5 +1,13 @@
 import { db, getLibraryRevision } from "../config/db-sqlite.ts";
+import { genreKey } from "../../lib/genreKey.ts";
 import type { LibraryArtistsRow } from "../db/rows.ts";
+import {
+  effectiveTrackGenreJoin,
+  effectiveTrackTierCaseSql,
+  loadDirectGenresBatch,
+  resolveEffectiveAlbumGenres,
+  resolveEffectiveTrackGenres,
+} from "./libraryQuery/effectiveGenres.ts";
 import * as musicData from "./musicDataSource/index.ts";
 import { isSameArtist, matchesArtistKeys } from "../../lib/artistMatch.ts";
 import { getBlockedArtistKeys } from "./discovery/feedback.ts";
@@ -107,34 +115,74 @@ async function withinBudget<T>(work: Promise<T>, fallback: T) {
   }
 }
 
-function resolveSeed(seed: RadioSeed, fill: boolean) {
-  const trackRefs = uniqueText(seed.trackIds);
-  const albumRefs = uniqueText(seed.albumIds);
-  const artistRefs = (seed.artists ?? []).filter(
-    (artist) => uniqueText([artist.id, artist.mbid, artist.name]).length > 0,
+function addGenreKeys(target: Set<string>, names: readonly string[] | undefined) {
+  for (const name of names ?? []) {
+    const key = genreKey(name);
+    if (key) target.add(key);
+  }
+}
+
+function addDirectSeedGenres(
+  genreSet: Set<string>,
+  seedTracks: (MixCandidate & { trackKey: string })[],
+  seedAlbums: { albumId: number; artistId: number }[],
+  directGenres: ReturnType<typeof loadDirectGenresBatch>,
+) {
+  for (const track of seedTracks) {
+    addGenreKeys(
+      genreSet,
+      resolveEffectiveTrackGenres(track.albumId, track.artistId, track.trackId, directGenres),
+    );
+  }
+  for (const album of seedAlbums) {
+    addGenreKeys(
+      genreSet,
+      resolveEffectiveAlbumGenres(album.albumId, album.artistId, [], directGenres),
+    );
+  }
+}
+
+function collectSeedGenres(
+  requestedArtistIds: number[],
+  seedTracks: (MixCandidate & { trackKey: string })[],
+  seedAlbums: { albumId: number; artistId: number }[],
+  albumIds: number[],
+  trackIds: number[],
+) {
+  const requestedMain = mainGenres(requestedArtistIds);
+  const missingRequestedArtistIds = requestedArtistIds.filter(
+    (artistId) => !requestedMain.get(artistId)?.size,
   );
+  const needsDirect =
+    seedTracks.length > 0 || seedAlbums.length > 0 || missingRequestedArtistIds.length > 0;
+  const directGenres = needsDirect
+    ? loadDirectGenresBatch(db, {
+        artistIds: [
+          ...missingRequestedArtistIds,
+          ...seedTracks.map((track) => track.artistId),
+          ...seedAlbums.map((album) => album.artistId),
+        ],
+        albumIds,
+        trackIds,
+      })
+    : null;
+  const genreSet = new Set<string>();
+  for (const artistId of requestedArtistIds) {
+    const main = requestedMain.get(artistId);
+    if (main?.size) {
+      for (const genre of main) genreSet.add(genre);
+      continue;
+    }
+    addGenreKeys(
+      genreSet,
+      directGenres?.artists.catalog.get(artistId) ?? directGenres?.artists.file.get(artistId),
+    );
+  }
+  if (directGenres) addDirectSeedGenres(genreSet, seedTracks, seedAlbums, directGenres);
+  return [...genreSet];
+}
 
-  const seedTracks = trackRefs.length
-    ? db
-        .prepare<string[], MixCandidate & { trackKey: string }>(
-          `SELECT track.id AS trackId, track.identity_key AS trackKey, album.id AS albumId, album.artist_id AS artistId
-           FROM library_tracks AS track
-           JOIN library_album_tracks AS link ON link.track_id = track.id
-           JOIN library_albums AS album ON album.id = link.album_id
-           WHERE track.id IN (${placeholders(trackRefs)})
-              OR track.identity_key IN (${placeholders(trackRefs)})`,
-        )
-        .all(...trackRefs, ...trackRefs)
-    : [];
-  const seedAlbums = albumRefs.length
-    ? db
-        .prepare<string[], { albumId: number; artistId: number }>(
-          `SELECT id AS albumId, artist_id AS artistId FROM library_albums
-           WHERE id IN (${placeholders(albumRefs)}) OR identity_key IN (${placeholders(albumRefs)})`,
-        )
-        .all(...albumRefs, ...albumRefs)
-    : [];
-
+function matchSeedArtists(artistRefs: RadioArtistRef[]) {
   const ids = uniqueText(artistRefs.map((artist) => artist.id));
   const mbids = uniqueText(artistRefs.map((artist) => artist.mbid));
   const names = uniqueText(artistRefs.map((artist) => artist.name));
@@ -158,7 +206,36 @@ function resolveSeed(seed: RadioSeed, fill: boolean) {
     (ref) =>
       Boolean(ref.mbid || ref.name) && !matchedArtists.some((artist) => refMatches(ref, artist)),
   );
+  return { matchedArtists, external };
+}
 
+function resolveSeed(seed: RadioSeed, fill: boolean) {
+  const trackRefs = uniqueText(seed.trackIds);
+  const albumRefs = uniqueText(seed.albumIds);
+  const artistRefs = (seed.artists ?? []).filter(
+    (artist) => uniqueText([artist.id, artist.mbid, artist.name]).length > 0,
+  );
+  const seedTracks = trackRefs.length
+    ? db
+        .prepare<string[], MixCandidate & { trackKey: string }>(
+          `SELECT track.id AS trackId, track.identity_key AS trackKey, album.id AS albumId, album.artist_id AS artistId
+           FROM library_tracks AS track
+           JOIN library_album_tracks AS link ON link.track_id = track.id
+           JOIN library_albums AS album ON album.id = link.album_id
+           WHERE track.id IN (${placeholders(trackRefs)})
+              OR track.identity_key IN (${placeholders(trackRefs)})`,
+        )
+        .all(...trackRefs, ...trackRefs)
+    : [];
+  const seedAlbums = albumRefs.length
+    ? db
+        .prepare<string[], { albumId: number; artistId: number }>(
+          `SELECT id AS albumId, artist_id AS artistId FROM library_albums
+           WHERE id IN (${placeholders(albumRefs)}) OR identity_key IN (${placeholders(albumRefs)})`,
+        )
+        .all(...albumRefs, ...albumRefs)
+    : [];
+  const { matchedArtists, external } = matchSeedArtists(artistRefs);
   const artistIds = [
     ...new Set([
       ...seedTracks.map((track) => track.artistId),
@@ -175,7 +252,6 @@ function resolveSeed(seed: RadioSeed, fill: boolean) {
   const trackIds = [...new Set([...requestedTracks, ...seedTracks.map((row) => row.trackId)])];
   const lastArtistId = seedTracks.find((row) => row.trackId === trackIds[0])?.artistId;
   const albumIds = [...new Set([...seedTracks, ...seedAlbums].map((entry) => entry.albumId))];
-  const requestedArtistIds = matchedArtists.map((artist) => artist.id);
   const matchedById = new Map<number, ArtistRow>(
     matchedArtists.map((artist) => [
       artist.id,
@@ -192,35 +268,13 @@ function resolveSeed(seed: RadioSeed, fill: boolean) {
     : [];
   const artists: ArtistRow[] = [...matchedById.values(), ...fetchedArtists];
   if (!fill) return { artists, external, genres: [], trackIds, lastArtistId };
-  const genreRows = db
-    .prepare<number[], { kind: string; id: number; genre: string }>(
-      `SELECT entity_kind AS kind, entity_id AS id, genre_key AS genre FROM library_entity_genres
-       WHERE (entity_kind = 'artists' AND entity_id IN (${placeholders(artistIds)}))
-          OR (entity_kind = 'albums' AND entity_id IN (${placeholders(albumIds)}))
-          OR (entity_kind = 'tracks' AND entity_id IN (${placeholders(trackIds)}))`,
-    )
-    .all(...artistIds, ...albumIds, ...trackIds);
-  const tagged = new Set(genreRows.map((row) => `${row.kind}:${row.id}`));
-  const requestedMain = mainGenres(requestedArtistIds);
-  const artistTagsFor = new Set([
-    ...requestedArtistIds.filter((artistId) => !requestedMain.has(artistId)),
-    ...seedTracks
-      .filter((track) => !tagged.has(`tracks:${track.trackId}`))
-      .filter((track) => !tagged.has(`albums:${track.albumId}`))
-      .map((track) => track.artistId),
-    ...seedAlbums
-      .filter((album) => !tagged.has(`albums:${album.albumId}`))
-      .map((album) => album.artistId),
-  ]);
-  const genres = [
-    ...new Set([
-      ...genreRows
-        .filter((row) => row.kind !== "artists" || artistTagsFor.has(row.id))
-        .map((row) => row.genre),
-      ...[...requestedMain.values()].flatMap((main) => [...main]),
-    ]),
-  ];
-
+  const genres = collectSeedGenres(
+    matchedArtists.map((artist) => artist.id),
+    seedTracks,
+    seedAlbums,
+    albumIds,
+    trackIds,
+  );
   return { artists, external, genres, trackIds, lastArtistId };
 }
 
@@ -262,14 +316,6 @@ async function similarArtistScores(
   return scores;
 }
 
-const untagged = (kind: string, id: string) =>
-  `NOT EXISTS (SELECT 1 FROM library_entity_genres AS own
-    WHERE own.entity_kind = '${kind}' AND own.entity_id = ${id})`;
-
-const taggedWith = (kind: string, genres: string[]) =>
-  `SELECT entity_id FROM library_entity_genres
-   WHERE entity_kind = '${kind}' AND genre_key IN (${placeholders(genres)})`;
-
 // An artist's main genres are the ones on at least MAIN_GENRE_SHARE of its tagged tracks.
 // An artist whose tags are all rarer than that keeps every tag.
 function mainGenres(artistIds: number[]) {
@@ -283,34 +329,47 @@ function mainGenres(artistIds: number[]) {
          JOIN library_album_tracks AS link ON link.album_id = album.id
          WHERE album.artist_id IN (${placeholders(artistIds)})
        ),
-       direct_genres AS MATERIALIZED (
-         -- CROSS JOIN keeps artist_tracks outer so SQLite searches the much larger
-         -- tag table for each track instead of scanning it once per tag row.
-         SELECT DISTINCT own.artistId, own.trackId, genres.genre_key AS genre
+       tiered_tracks AS MATERIALIZED (
+         SELECT own.artistId, own.albumId, own.trackId,
+           ${effectiveTrackTierCaseSql("own.albumId", "own.artistId", "own.trackId")} AS tier
          FROM artist_tracks AS own
-         CROSS JOIN library_entity_genres AS genres
-         WHERE genres.entity_kind = 'tracks' AND genres.entity_id = own.trackId
-       ),
-       untagged_tracks AS MATERIALIZED (
-         SELECT own.artistId, own.albumId, own.trackId
-         FROM artist_tracks AS own
-         WHERE ${untagged("tracks", "own.trackId")}
        ),
        track_genres AS MATERIALIZED (
-         SELECT artistId, trackId, genre FROM direct_genres
-         UNION ALL
-         SELECT artistId, trackId, genre FROM (
-           SELECT own.artistId, own.trackId, genres.genre_key AS genre
-           FROM untagged_tracks AS own
-           CROSS JOIN library_entity_genres AS genres
-           WHERE genres.entity_kind = 'albums' AND genres.entity_id = own.albumId
-           UNION
-           SELECT own.artistId, own.trackId, genres.genre_key
-           FROM untagged_tracks AS own
-           CROSS JOIN library_entity_genres AS genres
-           WHERE genres.entity_kind = 'artists' AND genres.entity_id = own.artistId
-             AND ${untagged("albums", "own.albumId")}
-         )
+         SELECT DISTINCT own.artistId, own.trackId, g.genre_key AS genre
+         FROM tiered_tracks AS own
+         JOIN library_entity_genres AS g
+           ON g.entity_kind = 'albums' AND g.entity_id = own.albumId AND g.source = 'catalog'
+         WHERE own.tier = 1
+         UNION
+         SELECT DISTINCT own.artistId, own.trackId, g.genre_key
+         FROM tiered_tracks AS own
+         JOIN library_entity_genres AS g
+           ON g.entity_kind = 'artists' AND g.entity_id = own.artistId AND g.source = 'catalog'
+         WHERE own.tier = 2
+         UNION
+         SELECT DISTINCT own.artistId, own.trackId, g.genre_key
+         FROM tiered_tracks AS own
+         JOIN library_entity_genres AS g
+           ON g.entity_kind = 'tracks' AND g.entity_id = own.trackId AND g.source = 'catalog'
+         WHERE own.tier = 3
+         UNION
+         SELECT DISTINCT own.artistId, own.trackId, g.genre_key
+         FROM tiered_tracks AS own
+         JOIN library_entity_genres AS g
+           ON g.entity_kind = 'albums' AND g.entity_id = own.albumId AND g.source = 'file'
+         WHERE own.tier = 4
+         UNION
+         SELECT DISTINCT own.artistId, own.trackId, g.genre_key
+         FROM tiered_tracks AS own
+         JOIN library_entity_genres AS g
+           ON g.entity_kind = 'artists' AND g.entity_id = own.artistId AND g.source = 'file'
+         WHERE own.tier = 5
+         UNION
+         SELECT DISTINCT own.artistId, own.trackId, g.genre_key
+         FROM tiered_tracks AS own
+         JOIN library_entity_genres AS g
+           ON g.entity_kind = 'tracks' AND g.entity_id = own.trackId AND g.source = 'file'
+         WHERE own.tier = 6
        )
        SELECT artistId, genre, COUNT(*) AS tracks FROM track_genres GROUP BY artistId, genre
        UNION ALL
@@ -354,27 +413,27 @@ function genreArtistScores(genres: string[]) {
   }
   const rows = db
     .prepare<unknown[], { artistId: number; overlap: number }>(
-      `SELECT artistId, COUNT(*) AS overlap FROM (
-         SELECT album.artist_id AS artistId, genres.genre_key AS genre
+      `SELECT artistId, COUNT(DISTINCT genre) AS overlap,
+         MAX(direct_artist) AS directArtist,
+         COUNT(DISTINCT album_id) AS matchedAlbums
+       FROM (
+         SELECT genres.entity_id AS artistId, genres.genre_key AS genre, 1 AS direct_artist, NULL AS album_id
+         FROM library_entity_genres AS genres
+         WHERE genres.entity_kind = 'artists' AND genres.genre_key IN (${placeholders(genres)})
+         UNION ALL
+         SELECT album.artist_id, genres.genre_key, 0, album.id
+         FROM library_entity_genres AS genres
+         JOIN library_albums AS album ON album.id = genres.entity_id
+         WHERE genres.entity_kind = 'albums' AND genres.genre_key IN (${placeholders(genres)})
+         UNION ALL
+         SELECT album.artist_id, genres.genre_key, 0, album.id
          FROM library_entity_genres AS genres
          JOIN library_album_tracks AS link ON link.track_id = genres.entity_id
          JOIN library_albums AS album ON album.id = link.album_id
          WHERE genres.entity_kind = 'tracks' AND genres.genre_key IN (${placeholders(genres)})
-         UNION
-         SELECT album.artist_id, genres.genre_key FROM library_entity_genres AS genres
-         JOIN library_albums AS album ON album.id = genres.entity_id
-         WHERE genres.entity_kind = 'albums' AND genres.genre_key IN (${placeholders(genres)})
-           AND EXISTS (SELECT 1 FROM library_album_tracks AS link
-             WHERE link.album_id = album.id AND ${untagged("tracks", "link.track_id")})
-         UNION
-         SELECT genres.entity_id, genres.genre_key FROM library_entity_genres AS genres
-         WHERE genres.entity_kind = 'artists' AND genres.genre_key IN (${placeholders(genres)})
-           AND EXISTS (SELECT 1 FROM library_albums AS album
-             JOIN library_album_tracks AS link ON link.album_id = album.id
-             WHERE album.artist_id = genres.entity_id
-               AND ${untagged("albums", "album.id")} AND ${untagged("tracks", "link.track_id")})
        )
-       GROUP BY artistId ORDER BY overlap DESC, artistId`,
+       GROUP BY artistId
+       ORDER BY overlap DESC, directArtist DESC, matchedAlbums DESC, artistId`,
     )
     .all(...genres, ...genres, ...genres);
   const checked = rows.slice(0, MAX_GENRE_ARTISTS * MAX_GENRE_BATCHES);
@@ -470,25 +529,27 @@ function candidateTracks(artistIds: number[], wholeCatalogIds: number[], genres:
   const wholeClause = wholeCatalogIds.length
     ? `album.artist_id IN (${placeholders(wholeCatalogIds)})`
     : "0";
-  const genreClause = genres.length
-    ? `track.id IN (${taggedWith("tracks", genres)})
-       OR (${untagged("tracks", "track.id")}
-         AND (album.id IN (${taggedWith("albums", genres)})
-           OR (${untagged("albums", "album.id")}
-             AND album.artist_id IN (${taggedWith("artists", genres)}))))`
-    : "0";
+  const genreJoin = genres.length
+    ? effectiveTrackGenreJoin("album.id", "album.artist_id", "track.id", "effectiveGenre")
+    : "";
+  const genreClause = genres.length ? `effectiveGenre.genre_key IN (${placeholders(genres)})` : "0";
   return db
     .prepare<unknown[], Candidate>(
-      `SELECT ${CANDIDATE_COLUMNS} ${CANDIDATE_FROM}
-         AND album.artist_id IN (${placeholders(artistIds)})
-         AND (${wholeClause} OR ${genreClause})
-       GROUP BY track.id`,
+      `SELECT ${CANDIDATE_COLUMNS}
+         FROM library_albums AS album
+         JOIN library_artists AS artist ON artist.id = album.artist_id
+         JOIN library_album_tracks AS link ON link.album_id = album.id
+         JOIN library_tracks AS track ON track.id = link.track_id
+         ${genreJoin}
+         WHERE EXISTS (
+           SELECT 1 FROM library_media_files AS media
+           WHERE media.track_id = track.id AND media.available = 1
+         )
+           AND album.artist_id IN (${placeholders(artistIds)})
+           AND (${wholeClause} OR ${genreClause})
+         GROUP BY track.id`,
     )
-    .all(
-      ...artistIds,
-      ...wholeCatalogIds,
-      ...(genres.length ? [...genres, ...genres, ...genres] : []),
-    );
+    .all(...artistIds, ...wholeCatalogIds, ...genres);
 }
 
 function soundCandidates(ids: number[], userId: number | null, limit: number) {

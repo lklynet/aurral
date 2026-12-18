@@ -79,6 +79,10 @@ import type {
   UsersRow,
 } from "../db/rows.ts";
 import { libraryNameKey, subsonicId as idFor } from "./libraryMediaStore.ts";
+import {
+  resolveEffectiveAlbumGenres,
+  resolveEffectiveTrackGenres,
+} from "./libraryQuery/effectiveGenres.ts";
 import { buildRadio, type RadioSeed } from "./radio.ts";
 import { withLock } from "./jobs/queue.ts";
 import { discSubtitle, discTitles } from "../../lib/discTitles.ts";
@@ -287,22 +291,6 @@ const albumReleaseTypes = ({ metadata }: Pick<LibraryAlbum, "metadata">) => {
           readField(readField(metadata, "tags"), "releasetype"),
       ];
   return [...new Set(types.flatMap(tagValues).map((type) => type.toLowerCase()))];
-};
-
-type GenreEntity = { metadata?: object | null } | null | undefined;
-
-const entityGenres = (entity: GenreEntity) => {
-  const metadata = entity?.metadata;
-  return [
-    readField(metadata, "genres"),
-    readField(readField(metadata, "common"), "genres"),
-    readField(readField(metadata, "common"), "genre"),
-    readField(metadata, "genre"),
-    readField(readField(metadata, "tags"), "genres"),
-    readField(readField(metadata, "tags"), "genre"),
-  ]
-    .flatMap(tagValues)
-    .filter((genre, index, values) => values.indexOf(genre) === index);
 };
 
 const visibleFlows = (user: SubsonicUser) =>
@@ -699,9 +687,7 @@ const toSong = (
   const id = songProtocolId(library, track, album);
   const artist = findArtistForAlbum(library, album);
   const file = firstFile(track, album?.id, album?.managed);
-  const genres = [
-    ...new Set([...entityGenres(artist), ...entityGenres(album), ...entityGenres(track)]),
-  ];
+  const genres = resolveEffectiveTrackGenres(album?.id, artist?.id, track.id, library.directGenres);
   const artistValue = protocolArtist(artist, track.artistName || "Unknown Artist");
   const trackArtistValue = resolvePrimaryTrackArtist(library, track, artist, artistValue);
   const multiArtists = resolveMultiTrackArtists(library, track, album);
@@ -741,11 +727,12 @@ const albumData = (library: IndexedLibrary, album: LibraryAlbum) => {
   const artist = findArtistForAlbum(library, album);
   const tracks = albumTracks(library, album);
   const artistValue = protocolArtist(artist, album.albumArtist || "Unknown Artist");
-  const genres = [
-    ...entityGenres(artist),
-    ...entityGenres(album),
-    ...tracks.flatMap((track) => entityGenres(track)),
-  ].filter((genre, index, values) => values.indexOf(genre) === index);
+  const genres = resolveEffectiveAlbumGenres(
+    album.id,
+    artist?.id,
+    tracks.map((track) => track.id),
+    library.directGenres,
+  );
   const value: SubsonicAlbum = {
     id: idFor("album", album.identityKey),
     name: album.title,
@@ -800,11 +787,7 @@ const toSubsonicAlbumSummaries = (
       name: album.artist.name,
       musicBrainzId: album.artist.mbid || "",
     };
-    const genres = [
-      ...entityGenres(album.artist),
-      ...entityGenres(album),
-      ...album.trackMetadataList.flatMap((metadata) => entityGenres({ metadata })),
-    ].filter((genre, index, values) => values.indexOf(genre) === index);
+    const genres = album.genres;
     const updatedAt = customAlbumArtwork.get(String(album.id));
     const value: SubsonicAlbum = {
       id: idFor("album", album.identityKey),

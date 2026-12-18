@@ -1174,7 +1174,7 @@ test("library responses do not expose filesystem paths", () => {
     ],
   });
 
-  assert.deepEqual(response.artists[0]?.metadata, { tags: { genre: "rock" } });
+  assert.deepEqual(response.artists[0]?.metadata, { tags: { genre: ["Rock"] } });
   assert.deepEqual(response.albums[0]?.metadata, {});
   assert.deepEqual(response.tracks[0]?.metadata, { nested: {} });
   assert.deepEqual(response.tracks[0]?.files, [

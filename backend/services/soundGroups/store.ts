@@ -15,9 +15,13 @@ export const groupById = db.prepare<[string], SoundGroupsRow>(
   "SELECT * FROM sound_groups WHERE id=?",
 );
 
-export const tagsSql = (kind: "artists" | "albums" | "tracks", id: string) =>
+export const tagsSql = (
+  kind: "artists" | "albums" | "tracks",
+  id: string,
+  source?: "catalog" | "file",
+) =>
   `(SELECT group_concat(genre_key,'|') FROM library_entity_genres
-    WHERE entity_kind='${kind}' AND entity_id=${id})`;
+    WHERE entity_kind='${kind}' AND entity_id=${id}${source ? ` AND source='${source}'` : ""})`;
 
 const insert = db.prepare<SoundGroupsRow>(
   "INSERT INTO sound_groups(id,title,members) VALUES (@id,@title,@members)",

@@ -202,24 +202,61 @@ test("a track radio mixes the seed artist with similar and same-genre artists, n
   assert.ok(artists.every((name, index) => name !== artists[index - 1]));
 });
 
-test("a radio follows the main genres of tracks, not the broad or stray tags of their artists", async () => {
-  const house = Array.from({ length: 8 }, () => ["house"]);
-  const seed = addArtist("Daft Punk", 8, ["house", "r&b"], ["house"], house);
+test("a radio follows the main genres of releases, not the broad or stray tags of their artists", async () => {
+  const seed = addArtist("Daft Punk", 8, ["house", "r&b"], ["house"]);
   addArtist("Chance the Rapper", 4, ["r&b"]);
-  const kendrick = addArtist(
-    "Kendrick Lamar",
-    6,
-    ["house", "hip hop"],
-    ["hip hop"],
-    [["house"], ["house"], ["rap"], ["rap"], ["rap"], ["rap"]],
-  );
-  addArtist(
-    "Travis Scott",
-    6,
-    ["rap"],
-    ["rap"],
-    [["house"], ...Array.from({ length: 5 }, () => ["rap"])],
-  );
+  const kendrick = addArtist("Kendrick Lamar", 2, ["house", "hip hop"], ["house"]);
+  const kendrickRapAlbum = store.upsertLibraryAlbum({
+    identityKey: "album:Kendrick Lamar:rap",
+    artistId: kendrick.artist.id,
+    title: "Kendrick Lamar Rap LP",
+    metadata: { genres: ["hip hop"] },
+  });
+  for (let index = 0; index < 4; index += 1) {
+    const track = store.upsertLibraryTrack({
+      identityKey: `track:Kendrick Lamar:rap:${index}`,
+      title: `Kendrick Rap ${index}`,
+      artistName: "Kendrick Lamar",
+    });
+    store.linkLibraryAlbumTrack({
+      albumId: kendrickRapAlbum.id,
+      trackId: track.id,
+      trackNumber: index + 1,
+    });
+    store.upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: kendrickRapAlbum.id,
+      source: "aurral",
+      path: `/music/Kendrick Lamar/rap-${index}.flac`,
+      format: "flac",
+    });
+  }
+  const travis = addArtist("Travis Scott", 1, ["hip hop"], ["house"]);
+  const travisRapAlbum = store.upsertLibraryAlbum({
+    identityKey: "album:Travis Scott:rap",
+    artistId: travis.artist.id,
+    title: "Travis Scott Rap LP",
+    metadata: { genres: ["hip hop"] },
+  });
+  for (let index = 0; index < 5; index += 1) {
+    const track = store.upsertLibraryTrack({
+      identityKey: `track:Travis Scott:rap:${index}`,
+      title: `Travis Rap ${index}`,
+      artistName: "Travis Scott",
+    });
+    store.linkLibraryAlbumTrack({
+      albumId: travisRapAlbum.id,
+      trackId: track.id,
+      trackNumber: index + 1,
+    });
+    store.upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: travisRapAlbum.id,
+      source: "aurral",
+      path: `/music/Travis Scott/rap-${index}.flac`,
+      format: "flac",
+    });
+  }
 
   const picks = await buildRadio({
     userId,
@@ -230,7 +267,7 @@ test("a radio follows the main genres of tracks, not the broad or stray tags of 
   });
 
   assert.deepEqual(countByArtist(picks), { "Daft Punk": 2, "Kendrick Lamar": 2 });
-  const houseTracks = kendrick.tracks.slice(0, 2).map((track) => track.id);
+  const houseTracks = kendrick.tracks.map((track) => track.id);
   const shortPool = await buildRadio({
     userId,
     seed: { trackIds: [String(seed.tracks[0]!.id)] },

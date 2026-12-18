@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { isOwnKey } from "../../../lib/ownKey.ts";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
+import { formatCatalogGenres } from "../genrePolicy.ts";
 
 const text = v.nullish(v.string());
 const texts = v.nullish(v.array(v.string()));
@@ -500,6 +501,11 @@ export const audioHintsLookupSchema = v.looseObject({
   audio: v.record(v.string(), recordingAudioHintsSchema),
 });
 
+export const genreLookupSchema = v.looseObject({
+  albums: v.optional(v.record(v.string(), texts), {}),
+  artists: v.optional(v.record(v.string(), texts), {}),
+});
+
 export const searchArtistItemSchema = v.looseObject({
   id: v.string(),
   name: text,
@@ -754,7 +760,7 @@ function toNormalizedSimilarArtist(raw: v.InferOutput<typeof similarArtistSchema
     name: clean(raw.name),
     score: typeof raw.score === "number" && Number.isFinite(raw.score) ? raw.score : 0,
     image: clean(raw.image) || null,
-    genres: raw.genres ? cleanList(raw.genres) : null,
+    genres: raw.genres ? formatCatalogGenres(raw.genres) : null,
   };
 }
 
@@ -878,7 +884,7 @@ export function toNormalizedArtist(raw: v.InferOutput<typeof artistDetailSchema>
     status: clean(raw.status) || null,
     disambiguation: clean(raw.disambiguation),
     overview: clean(raw.overview),
-    genres: cleanList(raw.genres),
+    genres: formatCatalogGenres(raw.genres),
     aliases: cleanList(raw.aliases),
     images: toNormalizedImages(raw.images),
     links: toNormalizedLinks(raw.links),
@@ -903,7 +909,7 @@ export function toNormalizedSearchArtist(raw: v.InferOutput<typeof searchArtistI
     status: null,
     disambiguation: clean(raw.disambiguation),
     overview: "",
-    genres: cleanList(raw.genres),
+    genres: formatCatalogGenres(raw.genres),
     aliases: cleanList(raw.aliases),
     images: image ? [{ kind: "Poster", url: image }] : ([] as MetadataImage[]),
     links: [] as { type: string; target: string }[],
@@ -1046,7 +1052,7 @@ export function toNormalizedAlbum(raw: v.InferOutput<typeof albumSchema>) {
     secondaryTypes: cleanList(raw.secondaryTypes),
     releaseDate: clean(raw.releaseDate) || null,
     disambiguation: clean(raw.disambiguation),
-    genres: cleanList(raw.genres),
+    genres: formatCatalogGenres(raw.genres),
     aliases: cleanList(raw.aliases),
     overview: clean(raw.overview),
     images,

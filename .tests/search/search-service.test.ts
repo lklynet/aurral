@@ -76,7 +76,7 @@ test("searchArtists normalizes v1 metadata artists", async () => {
       assert.equal(result.items[0]?.id, "artist-mbid");
       assert.equal(result.items[0]?.name, "Adele");
       assert.equal(result.items[0]?.artistType, "Person");
-      assert.deepEqual(result.items[0]?.genres, ["pop"]);
+      assert.deepEqual(result.items[0]?.genres, ["Pop"]);
       assert.equal(result.items[0]?.imageUrl, "https://images.example/adele.jpg");
       assert.equal(requests, 2);
     },

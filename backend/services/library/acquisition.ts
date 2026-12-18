@@ -41,6 +41,7 @@ import {
   upsertLibraryTrack,
 } from "../libraryMediaStore.ts";
 import { getLibraryForTrackIds, invalidateLibraryQueryCache } from "../libraryQueryService.ts";
+import { recordCatalogGenres } from "../libraryCatalogGenres.ts";
 import { scheduleLibraryScan } from "../libraryScanWorker.ts";
 import { logger } from "../logger.ts";
 import { clearAlbumMonitoringExclusion } from "../monitoringStore.ts";
@@ -220,6 +221,7 @@ function saveNewArtist(
     },
   });
   setLibraryManagement({ entityKind: "artist", entityId: artist.id, monitorMode: "none" });
+  if (metadata) recordCatalogGenres("artist", mbid, metadata.genres);
   scheduleReleaseMetadataRefresh();
   announceArtistAdded(name, options);
   return (
@@ -1043,6 +1045,7 @@ function saveValidatedAlbum(
     entityId: albumRecord.id,
     monitorMode: resolveAlbumMonitorMode(options, userRequest, existing?.id),
   });
+  recordCatalogGenres("album", normalizedAlbumMbid, metadata.genres);
   return albumRecord;
 }
 
@@ -1666,6 +1669,7 @@ export async function refreshAlbumTags(albumId: string) {
       return { error: "Album was not found in the library", statusCode: 404 };
     }
     const artist = current.artists.find((entry) => entry.id === currentAlbum.artistId) ?? null;
+    recordCatalogGenres("album", currentAlbum.releaseGroupMbid, group.genres);
     if (currentAlbum.metadata?.trackListComplete === true) {
       listAlbumRelease(currentAlbum, group, release, albumEditionForArtist(artist));
     } else {

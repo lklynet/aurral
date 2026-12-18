@@ -5,7 +5,7 @@ import { isKnownGenre } from "../musicGenres.ts";
 import { trackGenres } from "./playlistTaste.ts";
 
 const styles = db.prepare<[string], { song: number; genre: string | null; date: string | null }>(`
-  SELECT DISTINCT item.key AS song, coalesce(songGenre.name, albumGenre.name, artistGenre.name) AS genre,
+  SELECT DISTINCT item.key AS song, effectiveGenre.name AS genre,
     album.release_date AS date FROM json_each(?) AS item
   LEFT JOIN library_tracks AS track ON track.mbid = json_extract(item.value, '$.trackMbid')
   LEFT JOIN library_albums AS album ON album.release_group_mbid = json_extract(item.value, '$.albumMbid')
