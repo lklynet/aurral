@@ -1199,7 +1199,15 @@ test("browses library artists, albums, and songs with stable protocol IDs", asyn
     responseJson(await request("getArtistInfo2", { id: "artist:missing" })).error.code,
     70,
   );
-  assert.deepEqual(responseJson(await request("getAlbumInfo2", { id: album.id })).albumInfo, {});
+  const albumInfo2 = responseJson(await request("getAlbumInfo2", { id: album.id })).albumInfo;
+  assert.equal(albumInfo2.musicBrainzId, "22222222-2222-4222-8222-222222222222");
+  assert.equal(
+    albumInfo2.lastFmUrl,
+    "https://www.last.fm/music/Canonical%20Artist/Canonical%20Album",
+  );
+  assert.match(albumInfo2.smallImageUrl ?? "", /\/rest\/albumImage\?.*size=300.*sig=/);
+  assert.match(albumInfo2.mediumImageUrl ?? "", /\/rest\/albumImage\?.*size=600.*sig=/);
+  assert.match(albumInfo2.largeImageUrl ?? "", /\/rest\/albumImage\?.*sig=/);
   assert.equal(
     responseJson(await request("getAlbumInfo2", { id: "album:missing" })).error.code,
     70,
@@ -2530,5 +2538,172 @@ test("repairs repeated and form-posted IDs in playlists, favorites, and play que
     for (const job of libraryJobs.all()) {
       if (!priorJobs.has(job.id)) downloadTracker.removeJob(job.id);
     }
+  }
+});
+
+test("getScanStatus reports playable track count and startScan triggers a scan", async () => {
+  const { getLibraryTrackCount } = await import("../../backend/services/libraryQueryService.ts");
+  const { clearScheduledLibraryScan } = await import("../../backend/services/libraryScanWorker.ts");
+  const expectedCount = getLibraryTrackCount({ availableOnly: true });
+  assert.ok(expectedCount > 0);
+
+  const artist = db
+    .prepare<[], { id: number }>("SELECT id FROM library_artists ORDER BY id LIMIT 1")
+    .get();
+  const album = db
+    .prepare<[], { id: number }>("SELECT id FROM library_albums ORDER BY id LIMIT 1")
+    .get();
+  assert.ok(artist && album);
+  const metadataOnlyTrack = db
+    .prepare<[string, string, string, number, number], { id: number }>(
+      `INSERT INTO library_tracks (identity_key, title, artist_name, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?) RETURNING id`,
+    )
+    .get("scan-status:metadata-only", "Metadata Only Song", "Canonical Artist", 1, 1);
+  assert.ok(metadataOnlyTrack);
+  db.prepare(
+    `INSERT INTO library_album_tracks (album_id, track_id, disc_number, track_number, created_at)
+     VALUES (?, ?, 1, 99, 1)`,
+  ).run(album.id, metadataOnlyTrack.id);
+
+  clearScheduledLibraryScan();
+  db.prepare("DELETE FROM jobs WHERE queue = 'library-scan'").run();
+
+  try {
+    const idle = responseJson(await request("getScanStatus")).scanStatus;
+    assert.equal(idle.scanning, false);
+    assert.equal(idle.count, expectedCount);
+
+    const idleXml = (await request("getScanStatus", { f: "xml" })).body;
+    assert.match(idleXml, new RegExp(`<scanStatus scanning="false" count="${expectedCount}"/>`));
+
+    const started = responseJson(await request("startScan")).scanStatus;
+    assert.equal(started.scanning, true);
+    assert.equal(typeof started.count, "number");
+    const startedXml = (await request("startScan", { f: "xml" })).body;
+    assert.match(startedXml, /<scanStatus scanning="true" count="\d+"\/>/);
+  } finally {
+    db.prepare("DELETE FROM library_tracks WHERE id = ?").run(metadataOnlyTrack.id);
+    clearScheduledLibraryScan();
+    db.prepare("DELETE FROM jobs WHERE queue = 'library-scan'").run();
+  }
+});
+
+test("getAlbumInfo and getAlbumInfo2 serve cached notes and signed album artwork URLs", async () => {
+  const { getMetadataBaseUrl } =
+    await import("../../backend/services/providers/metadataProvider.ts");
+  const album = requireFixture(
+    responseJson(await request("getAlbumList2", { type: "newest", size: 1 })).albumList2.album[0],
+  );
+  const albumDetail = responseJson(await request("getAlbum", { id: album.id })).album;
+  const song = requireFixture(albumDetail.song[0]);
+  const cover = path.join(path.dirname(fixturePath), "cover.jpg");
+  await writeFile(
+    cover,
+    await sharp({
+      create: { width: 32, height: 32, channels: 3, background: { r: 20, g: 40, b: 80 } },
+    })
+      .jpeg()
+      .toBuffer(),
+  );
+  const rgMbid = "22222222-2222-4222-8222-222222222222";
+  const cacheKey = `${getMetadataBaseUrl()}/v1/album/${rgMbid}:{}`;
+  await dbOps.setMetadataResponseAsync(cacheKey, {
+    value: { id: rgMbid, title: album.name, overview: "Album overview from cache." },
+    freshUntil: Date.now() + 3_600_000,
+    staleUntil: Date.now() + 7_200_000,
+  });
+  try {
+    const info = responseJson(await request("getAlbumInfo", { id: song.id })).albumInfo;
+    const info2 = responseJson(await request("getAlbumInfo2", { id: album.id })).albumInfo;
+    assert.deepEqual(info, info2);
+    assert.equal(info2.notes, "Album overview from cache.");
+    assert.equal(info2.musicBrainzId, "22222222-2222-4222-8222-222222222222");
+    assert.equal(info2.lastFmUrl, "https://www.last.fm/music/Canonical%20Artist/Canonical%20Album");
+
+    const xml = (await request("getAlbumInfo2", { id: album.id, f: "xml" })).body;
+    assert.match(
+      xml,
+      /<albumInfo><notes>Album overview from cache\.<\/notes><musicBrainzId>22222222-2222-4222-8222-222222222222<\/musicBrainzId><lastFmUrl>https:\/\/www\.last\.fm\/music\/Canonical%20Artist\/Canonical%20Album<\/lastFmUrl><smallImageUrl>.*<\/smallImageUrl><mediumImageUrl>.*<\/mediumImageUrl><largeImageUrl>.*<\/largeImageUrl><\/albumInfo>/,
+    );
+
+    assert.ok(info2.largeImageUrl);
+    const signed = await fetch(info2.largeImageUrl);
+    assert.equal(signed.status, 200);
+    assert.match(signed.headers.get("content-type") ?? "", /^image\//);
+    assert.ok((await signed.arrayBuffer()).byteLength > 0);
+
+    const tampered = new URL(info2.largeImageUrl);
+    const sig = tampered.searchParams.get("sig") ?? "";
+    tampered.searchParams.set("sig", `${sig.startsWith("A") ? "B" : "A"}${sig.slice(1)}`);
+    assert.equal((await fetch(tampered)).status, 404);
+  } finally {
+    db.prepare("DELETE FROM metadata_response_cache WHERE cache_key = ?").run(cacheKey);
+    await rm(cover, { force: true });
+  }
+});
+
+test("scrobble updates per-user playCount and played and song responses expose replayGain", async () => {
+  const listener = userOps.createUser("subsonic-play-user", hashPassword("password123"), "user");
+  const other = userOps.createUser("subsonic-other-user", hashPassword("password123"), "user");
+  assert.ok(listener && other);
+  const song = requireFixture(
+    responseJson(await request("search3", { query: "Canonical Song", u: listener.username }))
+      .searchResult3.song[0],
+  );
+  assert.equal(song.playCount, undefined);
+  assert.equal(song.played, undefined);
+
+  const playTime = Date.UTC(2026, 5, 1, 14, 0, 0);
+  const prevMedia = db
+    .prepare<[string], { size: number; mtime_ms: number | null }>(
+      "SELECT size, mtime_ms FROM library_media_files WHERE path = ?",
+    )
+    .get(fixturePath);
+  db.prepare(
+    "INSERT OR REPLACE INTO audio_loudness (path, size, mtime_ms, lufs, measured_at) VALUES (?, ?, ?, ?, ?)",
+  ).run(fixturePath, 0, 0, -14.5, Date.now());
+  db.prepare("UPDATE library_media_files SET size = 0, mtime_ms = NULL WHERE path = ?").run(
+    fixturePath,
+  );
+  try {
+    assert.equal(
+      responseJson(
+        await request("scrobble", {
+          id: song.id,
+          time: String(playTime),
+          submission: "true",
+          u: listener.username,
+        }),
+      ).status,
+      "ok",
+    );
+    const fetched = responseJson(
+      await request("getSong", { id: song.id, u: listener.username }),
+    ).song;
+    assert.equal(fetched.playCount, 1);
+    assert.equal(fetched.played, new Date(playTime).toISOString());
+    assert.deepEqual(fetched.replayGain, { trackGain: -3.5 });
+
+    const xml = (await request("getSong", { id: song.id, u: listener.username, f: "xml" })).body;
+    assert.match(xml, /playCount="1"/);
+    assert.match(xml, /played="2026-06-01T14:00:00\.000Z"/);
+    assert.match(xml, /<replayGain trackGain="-3\.5"\/>/);
+
+    const otherView = responseJson(
+      await request("getSong", { id: song.id, u: other.username }),
+    ).song;
+    assert.equal(otherView.playCount, undefined);
+    assert.equal(otherView.played, undefined);
+  } finally {
+    if (prevMedia) {
+      db.prepare("UPDATE library_media_files SET size = ?, mtime_ms = ? WHERE path = ?").run(
+        prevMedia.size,
+        prevMedia.mtime_ms,
+        fixturePath,
+      );
+    }
+    db.prepare("DELETE FROM audio_loudness WHERE path = ?").run(fixturePath);
+    db.prepare("DELETE FROM play_events WHERE user_id = ?").run(listener.id);
   }
 });

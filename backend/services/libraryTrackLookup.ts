@@ -38,7 +38,13 @@ import { hasLibrarySearchIndex } from "./librarySearchIndex.ts";
 
 export type StarredAt = Map<string, string>;
 export type Rating = { userRating?: number; averageRating: number };
-export type Viewer = { starredAt?: StarredAt | null; ratings?: Map<string, Rating> | null };
+export type TrackPlayStats = { playCount: number; playedAt: number };
+export type Viewer = {
+  userId?: number | null;
+  starredAt?: StarredAt | null;
+  ratings?: Map<string, Rating> | null;
+  playStats?: Map<string, TrackPlayStats> | null;
+};
 export type LibraryInput = Viewer & {
   artists: LibraryArtist[];
   albums: LibraryAlbum[];
@@ -417,8 +423,10 @@ export const indexFocusedLibrary = (
       cachedDirectGenres ??= buildDirectGenresBundle(library);
       return cachedDirectGenres;
     },
+    userId: viewer.userId,
     starredAt: viewer.starredAt,
     ratings: viewer.ratings,
+    playStats: viewer.playStats,
     customAlbumArtwork: customArtwork.albums,
     customTrackArtwork: customArtwork.tracks,
     artistsById: new Map(library.artists.map((artist) => [artist.id, artist])),

@@ -262,6 +262,21 @@ beforeAll(async () => {
   );
   await mkdir(path.dirname(fixturePath), { recursive: true });
   await writeFile(fixturePath, "0123456789");
+  const { getMetadataBaseUrl } =
+    await import("../../backend/services/providers/metadataProvider.ts");
+  await dbOps.setMetadataResponseAsync(
+    `${getMetadataBaseUrl()}/v1/album/22222222-2222-4222-8222-222222222222:{}`,
+    {
+      value: {
+        id: "22222222-2222-4222-8222-222222222222",
+        title: "Schema Album",
+        overview: "Recorded live in Berlin.",
+      },
+      freshUntil: Date.now() + 3_600_000,
+      staleUntil: Date.now() + 7_200_000,
+    },
+  );
+
   await scanMusicRoot({
     rootPath: fixtureRoot,
     source: "lidarr",
@@ -275,8 +290,13 @@ beforeAll(async () => {
         genres: ["Rock"],
         releasetype: ["album", "compilation"],
         mbAlbumArtistId: ["11111111-1111-4111-8111-111111111111"],
+        mbReleaseId: "44444444-4444-4444-8444-444444444444",
         mbReleaseGroupId: "22222222-2222-4222-8222-222222222222",
         mbRecordingId: "33333333-3333-4333-8333-333333333333",
+        replayGainTrackGain: { dB: -6.5, ratio: 0.223872 },
+        replayGainTrackPeak: { dB: -0.09, ratio: 0.98 },
+        replayGainAlbumGain: { dB: -7.25, ratio: 0.188365 },
+        replayGainAlbumPeak: { dB: 0, ratio: 1 },
       },
       format: { duration: 10, codec: "FLAC" },
     }),
@@ -331,7 +351,9 @@ test("system and browsing responses match the Subsonic and OpenSubsonic schemas"
   await assertValid("getLicense");
   await assertValid("getOpenSubsonicExtensions");
   await assertValid("getMusicFolders");
-  await assertValid("getScanStatus");
+  const scanStatus = await assertValid("getScanStatus");
+  assert.equal(scanStatus.scanStatus.count, 1);
+  await assertValid("startScan");
   await assertValid("getNowPlaying");
   await assertValid("getBookmarks");
   await assertValid("getPlayQueue");
@@ -353,7 +375,9 @@ test("system and browsing responses match the Subsonic and OpenSubsonic schemas"
   await assertValid("getMusicDirectory", { id: albumId });
   await assertValid("getArtistInfo", { id: artistId });
   await assertValid("getArtistInfo2", { id: artistId });
-  await assertValid("getAlbumInfo", { id: albumId });
+  const albumInfo = await assertValid("getAlbumInfo", { id: albumId });
+  assert.equal(albumInfo.albumInfo.notes, "Recorded live in Berlin.");
+  assert.equal(albumInfo.albumInfo.musicBrainzId, "44444444-4444-4444-8444-444444444444");
   await assertValid("getAlbumInfo2", { id: albumId });
   await assertValid("getSimilarSongs", { id: songId });
   await assertValid("getSimilarSongs2", { id: songId });
@@ -395,6 +419,15 @@ test("list, search, playlist and annotation responses match the Subsonic and Ope
   await assertValid("getSong", { id: songId });
   await assertValid("unstar", { id: songId, albumId: album.id, artistId });
   await assertValid("scrobble", { id: songId, submission: "true" });
+  const playedSong = await assertValid("getSong", { id: songId });
+  assert.equal(playedSong.song.playCount, 2);
+  assert.ok(typeof playedSong.song.played === "string");
+  assert.deepEqual(playedSong.song.replayGain, {
+    trackGain: -6.5,
+    albumGain: -7.25,
+    trackPeak: 0.98,
+    albumPeak: 1,
+  });
   const nowPlaying: unknown = await assertValid("getNowPlaying");
   assert.ok(JSON.stringify(nowPlaying).includes(`"username":"alice"`));
 

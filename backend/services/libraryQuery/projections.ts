@@ -11,6 +11,7 @@ import {
   buildLibraryFromRows,
   CANONICAL_FROM,
   CANONICAL_SELECT,
+  getPageTotal,
   getScopedLibrary,
   libraryArtistOrder,
   MAX_ARTIST_PROJECTION_PAGE_SIZE,
@@ -825,18 +826,26 @@ export function getLibraryTrackOwnershipBatch(
 
 export function getLibraryTrackCount({ source = null, availableOnly = false }: LibraryScope = {}) {
   const sourceFilter = normalizeSource(source);
+  if (availableOnly === true && sourceFilter === null) {
+    return getPageTotal(
+      `SELECT COUNT(DISTINCT album_track.track_id) AS total
+       FROM library_media_files AS media
+       JOIN library_album_tracks AS album_track
+         ON album_track.track_id = media.track_id
+         AND ${albumMediaCondition("media", "album_track")}
+       WHERE media.available = 1`,
+      [],
+    );
+  }
   const conditions: string[] = [];
   const parameters: unknown[] = [];
   appendMediaScope(conditions, parameters, sourceFilter, availableOnly);
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
-  return Number(
-    db
-      .prepare<unknown[], { total: number }>(
-        `SELECT COUNT(DISTINCT track.id) AS total
+  return getPageTotal(
+    `SELECT COUNT(DISTINCT track.id) AS total
      ${CANONICAL_FROM}
      ${where}`,
-      )
-      .get(...parameters)?.total || 0,
+    parameters,
   );
 }
 
