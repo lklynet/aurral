@@ -17,6 +17,7 @@ import { requireFixture } from "../playlists/fixtures.ts";
 const [
   isolatedState,
   { prowlarrClient },
+  { http },
   { downloadTracker },
   { albumOf, processSourcePipelinePayload, resolveTrack },
   { usenetSource, tidarrSource },
@@ -32,6 +33,7 @@ const [
 ] = await setupIsolatedBackend(
   "usenet-integration",
   () => import("../../backend/services/prowlarrClient.ts"),
+  () => import("../../lib/http.ts"),
   () => import("../../backend/services/downloadJobs/downloadTracker.ts"),
   () => import("../../backend/services/download/sourcePipeline.ts"),
   () => import("../../backend/services/usenetSource.ts"),
@@ -193,6 +195,48 @@ function useProwlarr(url: string) {
     integrations: { prowlarr: { enabled: true, url, apiKey: "prowlarr-key" } },
   });
 }
+
+test("Prowlarr searches wait longer than other Prowlarr calls", async (t) => {
+  t.onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  const timeouts = new Map<string, number | undefined>();
+  const originalRequest = http.request.bind(http);
+  vi.spyOn(http, "request").mockImplementation((url, options) => {
+    timeouts.set(new URL(url).pathname, options?.timeoutMs);
+    return originalRequest(url, options);
+  });
+  const server = await createMockHttpServer((req, res) => {
+    const url = new URL(req.url || "/", "http://mock");
+    if (url.pathname === "/api/v1/system/status") {
+      return sendJson(res, 200, { appName: "Prowlarr", version: "2.0.0" });
+    }
+    if (url.pathname === "/api/v1/indexer") {
+      return sendJson(res, 200, [
+        {
+          id: 1,
+          name: "Torrents",
+          enable: true,
+          protocol: "torrent",
+          supportsSearch: true,
+          capabilities: { categories: [{ id: 3000 }] },
+        },
+      ]);
+    }
+    if (url.pathname === "/api/v1/search") return sendJson(res, 200, []);
+    sendJson(res, 404, {});
+  });
+  try {
+    useProwlarr(server.url);
+    await prowlarrClient.testConnection({ force: true });
+    await prowlarrClient.search("Artist Album", { protocol: "torrent" });
+    assert.equal(timeouts.get("/api/v1/system/status"), 45000);
+    assert.equal(timeouts.get("/api/v1/indexer"), 45000);
+    assert.equal(timeouts.get("/api/v1/search"), 120_000);
+  } finally {
+    await server.close();
+  }
+});
 
 test("Prowlarr search skips a release Aurral can't read and keeps the rest", async () => {
   const server = await createMockHttpServer((req, res) => {

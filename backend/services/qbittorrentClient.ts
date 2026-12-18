@@ -28,6 +28,7 @@ const torrentSchema = v.looseObject({
   name: v.optional(v.string(), ""),
   state: v.optional(v.string(), ""),
   progress: v.optional(v.number(), 0),
+  downloaded: v.optional(v.number(), 0),
   tags: v.optional(v.string(), ""),
   save_path: v.optional(v.string(), ""),
   time_active: v.optional(v.number(), 0),

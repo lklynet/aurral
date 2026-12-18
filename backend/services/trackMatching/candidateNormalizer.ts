@@ -240,14 +240,24 @@ export function implausibleBitrateKbps({
   return kbps < MIN_KBPS[kind] ? kbps : null;
 }
 
+const SCENE_ARTIST_JOINER = /\s+(?:feat|ft|featuring|and|with|x)\s+/u;
+
+function matchesKnownSceneArtist(artist: string, known: string[]) {
+  const normalized = getNormalizedText(artist);
+  if (!normalized) return false;
+  if (known.includes(normalized)) return true;
+  return normalized.split(SCENE_ARTIST_JOINER).some((part) => known.includes(part.trim()));
+}
+
 export function splitSceneArtistTitle(text: string, names: string[]) {
-  if (!text.includes("_") || /\s/u.test(text)) return null;
-  const known = names.map(getNormalizedText);
+  if (!text.includes("-") || /\s/u.test(text)) return null;
+  const known = names.map(getNormalizedText).filter(Boolean);
+  if (known.length === 0) return null;
   const label = text.replaceAll("_", " ");
   for (let dash = label.indexOf("-"); dash !== -1; dash = label.indexOf("-", dash + 1)) {
     const artist = label.slice(0, dash).trim();
     const title = label.slice(dash + 1).trim();
-    if (artist && title && known.includes(getNormalizedText(artist))) return { artist, title };
+    if (artist && title && matchesKnownSceneArtist(artist, known)) return { artist, title };
   }
   return null;
 }

@@ -95,6 +95,7 @@ beforeEach(() => {
     name: tag,
     state,
     progress: 0.5,
+    downloaded: 0,
     tags: tag,
     save_path: "/downloads",
     time_active: 0,
@@ -110,7 +111,7 @@ beforeEach(() => {
     return found ? [torrent(tag, found)] : [];
   });
   vi.spyOn(qbittorrentClient, "torrentFiles").mockImplementation(async () => [
-    { name: "Album/01 Other Song.flac", size: 1000, priority: 1, index: 0 },
+    { name: "Album/Track 1.flac", size: 1000, priority: 1, index: 0 },
   ]);
   vi.spyOn(qbittorrentClient, "skipFiles").mockImplementation(async () => undefined);
   vi.spyOn(qbittorrentClient, "startTorrent").mockImplementation(async (hash) => {

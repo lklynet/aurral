@@ -1169,3 +1169,35 @@ test("a romanized artist with a native alias can appear in either name order on 
     copy.file,
   ]);
 });
+
+test("scene filenames match single-word, underscore-prefixed, multi-disc, and collab releases", async () => {
+  const cases = [
+    {
+      file: "Releases/Adele - 25/01-adele-hello.flac",
+      request: { artistName: "Adele", trackName: "Hello", albumName: "25" },
+    },
+    {
+      file: "Releases/Ella Langley - Dandelion/06_ella_langley_-_be_her.flac",
+      request: { artistName: "Ella Langley", trackName: "Be Her", albumName: "Dandelion" },
+    },
+    {
+      file: "Releases/Ella Langley - Dandelion/1-06-ella_langley-be_her.flac",
+      request: { artistName: "Ella Langley", trackName: "Be Her", albumName: "Dandelion" },
+    },
+    {
+      file: "Releases/Ella Langley - Dandelion/19-ella_langley_and_morgan_wallen-i_cant_love_you_anymore.flac",
+      request: {
+        artistName: "Ella Langley",
+        trackName: "I Can't Love You Anymore",
+        albumName: "Dandelion",
+      },
+    },
+  ];
+  for (const { file, request } of cases) {
+    assert.deepEqual(
+      usableFileNames(await evaluate([result({ user: "peer", file })], request)),
+      [file],
+      file,
+    );
+  }
+});

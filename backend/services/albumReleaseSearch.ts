@@ -22,7 +22,7 @@ import {
   type ReleaseManifest,
   type ReleaseManifestTrack,
 } from "./releaseManifest.ts";
-import { judgeReleaseExact, releaseHolds } from "./trackMatching/releaseJudge.ts";
+import { judgeRelease, judgeReleaseExact, releaseHolds } from "./trackMatching/releaseJudge.ts";
 import {
   coreAlbumTitle,
   discFolderNumber,
@@ -168,6 +168,33 @@ function splitSoulseekTitleArtist(
   return { title, artist };
 }
 
+function parseUnderscoreListingPrefix(rawTitle: string, manifest: ReleaseManifest) {
+  const match = /^(?:(\d{1,2})-)?(\d{1,3})_(.+)$/u.exec(rawTitle);
+  if (!match) return null;
+  const fullKey = normalizeMatchText(rawTitle);
+  if (manifest.tracks.some((track) => normalizeMatchText(track.title) === fullKey)) {
+    return { title: rawTitle, trackNumber: null, discNumber: null };
+  }
+  const trackNumber = Number(match[2]);
+  const discNumber = match[1] ? Number(match[1]) : null;
+  if (!Number.isFinite(trackNumber)) return null;
+  return { title: (match[3] ?? "").trim(), trackNumber, discNumber };
+}
+
+function parseFolderListingTitle(file: string | null | undefined, manifest: ReleaseManifest) {
+  const parsed = parseListingTitle(file, { album: manifest.title });
+  const base = getFileName(file)
+    .replace(/\.[^.]+$/u, "")
+    .trim();
+  const underscore = base ? parseUnderscoreListingPrefix(base, manifest) : null;
+  if (!underscore) return parsed;
+  return {
+    title: underscore.title,
+    trackNumber: underscore.trackNumber,
+    discNumber: underscore.discNumber ?? parsed.discNumber,
+  };
+}
+
 // A folder that names the requested artist vouches for the artist of files
 // whose names carry only a title.
 function soulseekFile(
@@ -176,7 +203,7 @@ function soulseekFile(
   artistFromFolder: string | null,
   manifest: ReleaseManifest,
 ) {
-  const parsed = parseListingTitle(item.file, { album: manifest.title });
+  const parsed = parseFolderListingTitle(item.file, manifest);
   const { title, artist } = splitSoulseekTitleArtist(
     parsed.title || "",
     prepared,
@@ -375,4 +402,60 @@ export function selectSoulseekAlbumFolder(
     candidates,
     policyVersion: MATCH_POLICY.version,
   };
+}
+
+function pickFolderTrackFiles(
+  listing: ReturnType<typeof buildSoulseekReleaseFolders>[number]["listing"],
+  copiesForTrack: number[][],
+  wanted: Map<number, string>,
+  profile: ReturnType<typeof normalizeQualityProfile> | null,
+) {
+  const files: FolderOption["files"] = [];
+  for (const [trackIndex, jobId] of wanted) {
+    const copies = (copiesForTrack[trackIndex] ?? [])
+      .flatMap((index) => listing.files[index]?.raw ?? [])
+      .filter((item) => isSoulseekFolderItemAllowed(item, jobId, profile, null))
+      .map((item) => ({
+        item,
+        rank: profile
+          ? getAdvertisedQualityRank(item.file, item.bitrate ?? item.bitRate, {
+              profile,
+              advertised: item,
+            })
+          : 0,
+      }));
+    if (copies.length > 1) copies.sort((left, right) => left.rank - right.rank);
+    if (copies[0]) files.push({ ...copies[0].item, jobId });
+  }
+  return files;
+}
+
+function matchPartialFolderListing(
+  manifest: ReleaseManifest,
+  listing: ReturnType<typeof buildSoulseekReleaseFolders>[number]["listing"],
+  wanted: Map<number, string>,
+  profile: ReturnType<typeof normalizeQualityProfile> | null,
+) {
+  const verdict = judgeRelease(manifest, listing, MATCH_POLICY);
+  if (verdict.kind !== "exact" && verdict.reason !== "missing-tracks") return null;
+  if (verdict.assignment.pairs.length < Math.min(2, manifest.tracks.length)) return null;
+  const files = pickFolderTrackFiles(listing, verdict.copiesForTrack, wanted, profile);
+  return files.length > 0 ? { files } : null;
+}
+
+export function selectPartialAlbumFolder(
+  results: SoulseekSearchItem[] | null | undefined,
+  jobs: AlbumJob[] | null | undefined,
+  options: { manifest?: ReleaseManifest | null; profile?: unknown } = {},
+) {
+  const manifest = options.manifest;
+  if (!Array.isArray(jobs) || !jobs.length || !manifest?.tracks.length) return null;
+  const { wanted } = mapRequest(manifest, jobs);
+  if (!wanted.size) return null;
+  const profile = options.profile ? normalizeQualityProfile(options.profile) : null;
+  for (const { listing } of buildSoulseekReleaseFolders(results, manifest)) {
+    const matched = matchPartialFolderListing(manifest, listing, wanted, profile);
+    if (matched) return matched;
+  }
+  return null;
 }

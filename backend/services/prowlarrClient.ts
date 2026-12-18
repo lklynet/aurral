@@ -120,6 +120,7 @@ let indexerCache: { key: string | null; at: number; indexers: ProwlarrIndexer[] 
   indexers: [],
 };
 const INDEXER_CACHE_MS = 5 * 60 * 1000;
+const SEARCH_TIMEOUT_MS = 120_000;
 const NZB_LIMIT_FALLBACK_MS = 60 * 60 * 1000;
 const NZB_LIMIT_MAX_MS = 24 * 60 * 60 * 1000;
 const nzbLimitedUntil = new Map<string, number>();
@@ -432,7 +433,7 @@ export class ProwlarrClient {
       offset: normalizeInteger(options.offset, 0),
     });
     const endpoint = `/api/v1/search?${queryString}`;
-    const response = await buildClient().get(endpoint);
+    const response = await buildClient().get(endpoint, { timeoutMs: SEARCH_TIMEOUT_MS });
     if (response.status !== 200) {
       const detail = formatHttpErrorBody(response.data);
       throw new Error(
