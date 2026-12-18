@@ -189,10 +189,13 @@ const ARTIST_PAYLOADS: Record<
   },
 };
 
-function stubMetadata(calls: string[] = []) {
+function stubMetadata(calls: string[] = [], related: Record<string, unknown[]> = {}) {
   vi.spyOn(http, "get").mockImplementation(async (rawUrl) => {
     const url = new URL(String(rawUrl));
     calls.push(url.pathname);
+    const [, recording] = /^\/v1\/recording\/([^/]+)\/similar$/.exec(url.pathname) ?? [];
+    if (recording && related[recording]) return ok({ tracks: related[recording] });
+    if (url.pathname === "/v1/audio") return ok({ audio: {} });
     if (url.hostname === "data.aurral.org" && url.pathname.startsWith("/v1/artist/")) {
       const mbid = url.pathname.slice("/v1/artist/".length);
       const payload = ARTIST_PAYLOADS[mbid];
@@ -232,6 +235,7 @@ function seedOwnedTrack(
     source: "aurral",
     format: "flac",
   });
+  return trackRow.id;
 }
 
 beforeEach(() => {
@@ -401,4 +405,141 @@ test("route enforces playlist access and returns recommendations for the owner",
   const body = (await allowed.json()) as { source: string; tracks: { trackName: string }[] };
   assert.equal(body.source, "playlist");
   assert.ok(body.tracks.some((track) => track.trackName === "Glycerine"));
+});
+
+const recording = (index: number) => `bbbb0000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+
+function relatedSong(index: number, artist: typeof BUSH, title: string) {
+  const details = ARTIST_PAYLOADS[artist.mbid]!;
+  const album = details.albums[0]!;
+  return {
+    recordingId: recording(index),
+    artistId: artist.mbid,
+    artistName: artist.name,
+    albumId: album.id,
+    albumTitle: album.title,
+    title,
+    durationMs: 240000,
+    cover: null,
+    genres: details.genres,
+  };
+}
+
+test("merges recording ranks across distinct seeds, filters blocked tracks and skips artist lookups when full", async () => {
+  const calls: string[] = [];
+  const shared = relatedSong(4, BUSH, "Glycerine");
+  stubMetadata(calls, {
+    [recording(1)]: [
+      relatedSong(7, BLOCKED_ARTIST, "Blocked"),
+      relatedSong(1, THIRD_EYE_BLIND, "Alternate title"),
+      relatedSong(5, BUSH, "Machinehead"),
+      shared,
+    ],
+    [recording(2)]: [
+      relatedSong(8, BLOCKED_TAG_ARTIST, "Noise"),
+      relatedSong(9, BLIND_MELON, "Existing"),
+      relatedSong(6, BLIND_MELON, "No Rain"),
+      shared,
+    ],
+  });
+  seedOwnedTrack(BUSH, "Sixteen Stone", "Glycerine");
+  blockTag(1, "harsh noise");
+  addDiscoveryFeedback(1, {
+    artistId: BLOCKED_ARTIST.mbid,
+    artistName: BLOCKED_ARTIST.name,
+    action: "block_artist",
+  });
+  const playlist = {
+    id: "overlap",
+    tracks: [
+      {
+        artistName: THIRD_EYE_BLIND.name,
+        artistMbid: THIRD_EYE_BLIND.mbid,
+        trackName: "First",
+        trackMbid: recording(1).toUpperCase(),
+      },
+      {
+        artistName: THIRD_EYE_BLIND.name,
+        artistMbid: THIRD_EYE_BLIND.mbid,
+        trackName: "First",
+        trackMbid: recording(1),
+      },
+      {
+        artistName: BLIND_MELON.name,
+        artistMbid: BLIND_MELON.mbid,
+        trackName: "Existing",
+        trackMbid: recording(2),
+      },
+    ],
+  };
+  const result = await getStaticPlaylistRecommendations(1, playlist, { limit: 3 });
+  assert.equal(result.tracks[0]?.trackName, "Glycerine");
+  assert.ok(result.tracks[0]?.owned);
+  assert.deepEqual(result.tracks.map((track) => track.trackName).sort(), [
+    "Glycerine",
+    "Machinehead",
+    "No Rain",
+  ]);
+  assert.deepEqual(calls.sort(), [
+    "/v1/audio",
+    ...[1, 2].map((i) => `/v1/recording/${recording(i)}/similar`),
+  ]);
+  clearPlaylistRecommendationsCache();
+  await getStaticPlaylistRecommendations(1, playlist, { limit: 3 });
+  assert.equal(calls.length, 3);
+});
+
+test("fills thin recording lists from artists while sharing the two-song playlist artist cap", async () => {
+  const calls: string[] = [];
+  stubMetadata(calls, {
+    [recording(1)]: [relatedSong(4, BUSH, "Comedown"), relatedSong(5, THIRD_EYE_BLIND, "Jumper")],
+    [recording(2)]: [],
+  });
+  const playlist = {
+    id: "thin",
+    tracks: [THIRD_EYE_BLIND, BUSH].map((artist, i) => ({
+      artistName: artist.name,
+      artistMbid: artist.mbid,
+      trackName: "Seed",
+      trackMbid: recording(i + 1),
+    })),
+  };
+  const result = await getStaticPlaylistRecommendations(1, playlist);
+  assert.deepEqual(
+    result.tracks.slice(0, 2).map((track) => track.trackName),
+    ["Comedown", "Jumper"],
+  );
+  assert.ok(result.tracks.some((track) => track.trackName === "No Rain"));
+  assert.equal(
+    result.tracks.filter((track) =>
+      playlist.tracks.some((seed) => seed.artistMbid === track.artistMbid),
+    ).length,
+    2,
+  );
+});
+
+test("an analyzed playlist suggests playable Library matches alongside catalog picks", async () => {
+  stubMetadata();
+  const seed = seedOwnedTrack(THIRD_EYE_BLIND, "Third Eye Blind", "Never Let You Go");
+  const match = seedOwnedTrack({ name: "Elsewhere", mbid: ALBUM_MBID(8) }, "Sky", "Unrelated");
+  seedOwnedTrack(BLOCKED_ARTIST, "Blocked", "Skip Me");
+  addDiscoveryFeedback(1, { action: "block_artist", artistName: BLOCKED_ARTIST.name });
+  db.exec("UPDATE audio_profiles SET bpm=104,features=zeroblob(192)");
+  const result = await getStaticPlaylistRecommendations(1, {
+    id: "sound",
+    tracks: [
+      {
+        artistName: THIRD_EYE_BLIND.name,
+        artistMbid: THIRD_EYE_BLIND.mbid,
+        trackName: "Never Let You Go",
+        trackMbid: null,
+        libraryTrackId: seed,
+      },
+    ],
+  });
+  assert.equal(result.tracks[0]?.owned?.libraryTrackId, match);
+  assert.ok(result.tracks.some((track) => track.trackName === "No Rain"));
+  assert.ok(
+    !result.tracks.some((track) => ["Skip Me", "Never Let You Go"].includes(track.trackName)),
+  );
 });

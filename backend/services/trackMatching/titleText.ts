@@ -11,7 +11,13 @@ function plainWords(value: string | null | undefined) {
 }
 
 const ANY_LETTER = /\p{L}/u;
+const LATIN_LETTER = /\p{Script=Latin}/u;
 const NON_LATIN_LETTER = /(?!\p{Script=Latin})\p{L}/u;
+const DUAL_SCRIPT_SEPARATOR = /(?:\s+[/:|]\s+|\s{2,})/u;
+const PAREN_RENDITION = /^(.+?)\s*\(([^()[\]]+)\)$/u;
+const SQUARE_RENDITION = /^(.+?)\s*\[([^()[\]]+)\]$/u;
+const STRUCTURAL_QUALIFIER =
+  /^(?:part|pt\.?|vol\.?|volume|no\.?|op\.?|act|chapter|disc|cd|side|track)\b/iu;
 
 export function hasNonLatinLetter(value: string | null | undefined) {
   return NON_LATIN_LETTER.test(String(value || ""));
@@ -24,6 +30,46 @@ export function inOtherScript(left: string | null | undefined, right: string | n
   const b = String(right || "");
   if (!ANY_LETTER.test(a) || !ANY_LETTER.test(b)) return false;
   return hasNonLatinLetter(a) !== hasNonLatinLetter(b);
+}
+
+export function isMixedScript(value: string | null | undefined) {
+  const text = String(value || "");
+  return LATIN_LETTER.test(text) && NON_LATIN_LETTER.test(text);
+}
+
+function pureScript(value: string) {
+  const latin = LATIN_LETTER.test(value);
+  const nonLatin = NON_LATIN_LETTER.test(value);
+  if (latin === nonLatin) return null;
+  return latin ? "latin" : "non-latin";
+}
+
+function isOppositePureScripts(left: string, right: string) {
+  const a = pureScript(left);
+  const b = pureScript(right);
+  return a !== null && b !== null && a !== b;
+}
+
+export function dualScriptRenditions(value: string | null | undefined): string[] {
+  const text = String(value || "").trim();
+  const bracket = PAREN_RENDITION.exec(text) ?? SQUARE_RENDITION.exec(text);
+  if (bracket) {
+    const [, rawOuter = "", rawInner = ""] = bracket;
+    const outer = rawOuter.trim();
+    const inner = rawInner.trim();
+    if (!STRUCTURAL_QUALIFIER.test(inner) && isOppositePureScripts(outer, inner)) {
+      return [outer, inner];
+    }
+  }
+  const parts = text
+    .split(DUAL_SCRIPT_SEPARATOR)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const [first = "", second = ""] = parts;
+  if (parts.length === 2 && isOppositePureScripts(first, second)) {
+    return [first, second];
+  }
+  return [];
 }
 
 // MusicBrainz titles the gap and pregap tracks of a release "[silence]".

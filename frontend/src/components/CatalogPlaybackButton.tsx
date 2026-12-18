@@ -15,7 +15,7 @@ export function CatalogPlaybackButton({
 }) {
   if (!playback) return null;
   const { playing, loading, toggle } = playback;
-  const { Icon, label, shortLabel } = playbackAction(playback);
+  const { Icon, label } = playbackAction(playback);
   return (
     <TooltipButton
       className={className}
@@ -26,7 +26,7 @@ export function CatalogPlaybackButton({
       onClick={toggle}
     >
       {loading ? <DotLoader size="sm" label={null} /> : <Icon aria-hidden="true" />}
-      {showLabel && (shortLabel ?? label)}
+      {showLabel && label}
     </TooltipButton>
   );
 }

@@ -7,6 +7,7 @@ import {
 } from "../helpers/backendTestHarness.ts";
 import {
   configureLibraryDownloadsBroadcast,
+  flushLibraryDownloadsChanged,
   markLibraryDownloadsChanged,
 } from "../../backend/services/downloadJobs/libraryDownloadsChanged.ts";
 
@@ -79,4 +80,18 @@ test("removing a Library job signals once, after the job is deleted", () => {
   vi.advanceTimersByTime(5_000);
   assert.deepEqual(stillPresentWhenSignaled, [false]);
   assert.deepEqual(sent, [SIGNAL]);
+});
+
+test("flushing Library download changes delivers a queued completion immediately without duplicating", () => {
+  vi.useFakeTimers();
+  markLibraryDownloadsChanged();
+  markLibraryDownloadsChanged();
+  assert.deepEqual(sent, [SIGNAL]);
+
+  flushLibraryDownloadsChanged();
+  assert.deepEqual(sent, [SIGNAL, SIGNAL]);
+
+  flushLibraryDownloadsChanged();
+  vi.advanceTimersByTime(10_000);
+  assert.deepEqual(sent, [SIGNAL, SIGNAL]);
 });

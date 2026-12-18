@@ -154,6 +154,7 @@ export async function searchAlbums(
   offset: unknown = 0,
   releaseTypes: unknown = [],
   sort: unknown = "relevance",
+  options: { includeMusicbrainz?: boolean; signal?: AbortSignal } = {},
 ) {
   const limitInt = parsePositiveInt(limit, 24);
   const offsetInt = Math.max(0, Number.parseInt(String(offset), 10) || 0);
@@ -164,6 +165,8 @@ export async function searchAlbums(
     offset: offsetInt,
     releaseTypes: selectedReleaseTypes,
     sort: normalizedSort,
+    includeMusicbrainz: options.includeMusicbrainz,
+    signal: options.signal,
   });
   const statuses = albumStatusesByReference(
     result.items.map((item) => item.id).filter((id): id is string => Boolean(id)),

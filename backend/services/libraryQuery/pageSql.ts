@@ -1,4 +1,3 @@
-import { genreKeySql } from "../../config/library-genre-index.ts";
 import { albumIsBeingFetched, albumIsMonitored } from "../albumOwnership.ts";
 import type { LibraryArtistsRow } from "../../db/rows.ts";
 import type { LibraryStatus } from "../../../lib/libraryStatus.ts";
@@ -13,6 +12,11 @@ import {
   type LibraryAvailability,
   type PageSql,
 } from "./core.ts";
+import {
+  effectiveAlbumMatchesGenrePredicate,
+  effectiveArtistMatchesGenrePredicate,
+  effectiveTrackMatchesGenrePredicate,
+} from "./effectiveGenres.ts";
 
 export const text = (value: unknown) => String(value || "").trim();
 
@@ -28,6 +32,8 @@ export type LibraryArtistPageRow = {
   artist_name: LibraryArtistsRow["name"];
   artist_sort_name: LibraryArtistsRow["sort_name"];
   artist_metadata_json: LibraryArtistsRow["metadata_json"];
+  artist_catalog_genres?: string | null;
+  artist_file_genres?: string | null;
   album_count: number;
 };
 
@@ -362,18 +368,48 @@ export const statusPredicate = (
   };
 };
 
-export const genrePredicate = (aliases: string[], genre: string): PageSql => {
-  const clauses: string[] = [];
+function genreMediaScope(
+  sourceFilter: string | null = null,
+  availableOnly: LibraryAvailability = false,
+): { sql: string; parameters: unknown[] } {
+  const parts: string[] = [];
   const parameters: unknown[] = [];
-  aliases.forEach((alias) => {
-    clauses.push(`${alias}.id IN (
-      SELECT entity_id FROM library_entity_genres
-      WHERE entity_kind = '${alias}s' AND genre_key = ${genreKeySql("?")}
-    )`);
-    parameters.push(genre);
-  });
-  return { sql: `(${clauses.join(" OR ")})`, parameters };
-};
+  const sourceClause = mediaSourcePredicate(sourceFilter, "genre_media");
+  if (sourceClause.sql) {
+    parts.push(sourceClause.sql);
+    parameters.push(...sourceClause.parameters);
+  }
+  if (availableOnly === true || availableOnly === LIBRARY_VIEW) {
+    parts.push("genre_media.available = 1");
+  }
+  return { sql: parts.length ? parts.join(" AND ") : "1 = 1", parameters };
+}
+
+export const trackGenrePredicate = (genre: string): PageSql =>
+  effectiveTrackMatchesGenrePredicate("album.id", "artist.id", "track.id", genre);
+
+export const albumGenrePredicate = (
+  genre: string,
+  sourceFilter: string | null = null,
+  availableOnly: LibraryAvailability = false,
+): PageSql =>
+  effectiveAlbumMatchesGenrePredicate(
+    "album.id",
+    "artist.id",
+    genre,
+    genreMediaScope(sourceFilter, availableOnly),
+  );
+
+export const artistGenrePredicate = (
+  genre: string,
+  sourceFilter: string | null = null,
+  availableOnly: LibraryAvailability = false,
+): PageSql =>
+  effectiveArtistMatchesGenrePredicate(
+    "artist.id",
+    genre,
+    genreMediaScope(sourceFilter, availableOnly),
+  );
 
 export const pageLimit = (value: string | number | null | undefined, fallback = 10000) => {
   if (value === null || value === undefined || value === "") return fallback;
@@ -382,18 +418,3 @@ export const pageLimit = (value: string | number | null | undefined, fallback = 
 
 export const pageOffset = (value: string | number) =>
   Math.max(0, Number.parseInt(String(value), 10) || 0);
-
-export function albumGenrePredicate(genre: string) {
-  const direct = genrePredicate(["artist", "album"], genre);
-  const tracks = genrePredicate(["track"], genre);
-  return {
-    sql: `(${direct.sql} OR EXISTS (
-      SELECT 1
-      FROM library_album_tracks AS genre_album_track
-      JOIN library_tracks AS track ON track.id = genre_album_track.track_id
-      WHERE genre_album_track.album_id = album.id
-        AND ${tracks.sql}
-    ))`,
-    parameters: [...direct.parameters, ...tracks.parameters],
-  };
-}

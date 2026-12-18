@@ -205,8 +205,8 @@ export function useArtistDetailsLibrary({
     if (isAwaitingRelease({ ...album, trackFileCount: album.statistics.trackFileCount })) {
       return { status: "waiting", label: formatReleaseWait(album.releaseDate) };
     }
-    if (album.monitored) return { status: "monitored", label: "Monitored" };
-    return { status: "unmonitored", label: "Not monitored" };
+    if (album.monitored) return { status: "monitored", label: "Watching" };
+    return { status: "unmonitored", label: "Not watching" };
   };
 
   return {

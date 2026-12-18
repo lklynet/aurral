@@ -3,6 +3,7 @@ import nodeHttps from "node:https";
 import type { LookupFunction } from "node:net";
 import type { Readable, Transform } from "node:stream";
 import zlib from "node:zlib";
+import { headersForHost } from "./deezer.ts";
 import { resolvePublicUrl } from "./publicUrl.ts";
 import { resolveAppVersion } from "./app-version.ts";
 import { DEFAULT_METADATA_BASE_URL, MUSICBRAINZ_API } from "../backend/config/constants.ts";
@@ -678,7 +679,7 @@ async function request(inputUrl: string, options: HttpOptions = {}): Promise<Htt
       response = await sendSingleAttempt(
         state.url,
         state.requestMethod,
-        state.headers,
+        headersForHost(new URL(state.url).hostname, state.headers),
         state.encodedBody,
         abort.controller.signal,
         options,

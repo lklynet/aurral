@@ -18,7 +18,7 @@ Add each Lidarr root folder as a read-only folder in **Settings > Library**. See
 
 Aurral must see the folder on its own disk. In Docker, mount the Lidarr media root in the Aurral container. See [Filesystem and mounts](/getting-started/storage/).
 
-Aurral scans the folder and picks up what Lidarr adds later. The artists and albums start **Not monitored**. When you monitor one of them, Aurral downloads what is missing into the Library folder.
+Aurral scans the folder and picks up what Lidarr adds later. Artists start as **Not following** and albums as **Not watching**. When you follow an artist or watch an album, Aurral downloads missing music into the Library folder.
 
 ### Tag Lidarr's files
 
@@ -37,17 +37,19 @@ The Lidarr plugin asks Lidarr for an album when Aurral wants it. Lidarr grabs th
 
 New artists go to Lidarr's first root folder. To use another one, fill in **Root folder for new artists**.
 
-Aurral finds a finished album by its MusicBrainz tags, or by artist and album name when Lidarr didn't tag it. If it can't find the album, the download fails and Aurral tries your next source. Turning on Lidarr's tags avoids this. See [Tag Lidarr's files](#tag-lidarrs-files).
+Aurral finds a finished album by its MusicBrainz tags, or by artist and album name when Lidarr didn't tag it. If it can't find the album, the download fails. By default, Aurral tries your next source. Turning on Lidarr's tags avoids this. See [Tag Lidarr's files](#tag-lidarrs-files).
 
 With version 0.3.0 or later of the plugin, Lidarr gets only the albums you request. Single tracks, playlist tracks, and flow tracks come from your other download sources, because Lidarr would keep and monitor the whole album for one track.
 
-Lidarr joins your other download sources in **Settings > Downloads > Download sources**. It starts after slskd, deemix, Usenet, and Tidarr. To have Lidarr get your albums first, drag it to the top. See [Download source priority and fallback](/integrations/usenet/#download-source-priority-and-fallback).
+To give Lidarr every album request, turn on **Use Lidarr exclusively for albums** in **Settings > Plugins > Lidarr**. While the plugin is active, Aurral skips other sources even if Lidarr finds nothing or only gets part of the album. Albums Lidarr started monitoring stay monitored, so it can still find them later.
+
+With this setting off (the default), Lidarr joins your other download sources in **Settings > Downloads > Download sources**. It starts after slskd, deemix, Usenet, and Tidarr. To have Lidarr get your albums first, drag it to the top. See [Download source priority and fallback](/integrations/usenet/#download-source-priority-and-fallback).
 
 Quality profiles, metadata profiles, and upgrades stay in Lidarr. The plugin's page covers its other settings. See [Plugins](/admin/plugins/).
 
 ## Upgrade from Aurral 2
 
-Aurral 3 manages artists and albums natively instead of relying on Lidarr. On first start after upgrading from Aurral 2, Aurral automatically backs up your database (`aurral.pre-lidarr-conversion.db`), converts your Lidarr root folders into read-only folders so nothing disappears, and leaves converted artists **Not monitored** so Aurral and Lidarr don't both download the same albums.
+Aurral 3 manages artists and albums natively instead of relying on Lidarr. On first start after upgrading from Aurral 2, Aurral automatically backs up your database (`aurral.pre-lidarr-conversion.db`), converts your Lidarr root folders into read-only folders so nothing disappears, and leaves converted artists set to **Not following** so Aurral and Lidarr don't both download the same albums.
 
 From the upgrade report, click **Set up Lidarr plugin** if you want to keep handing albums off to Lidarr, and remove any old Aurral webhook from **Lidarr > Settings > Connect**.
 

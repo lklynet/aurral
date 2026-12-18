@@ -85,6 +85,7 @@ export const MapPin = createIcon(icons.MarkerPin01);
 export const Maximize = createIcon(icons.Maximize01);
 export const Menu = createIcon(icons.Menu01);
 export const Mic = createIcon(icons.Microphone01);
+export const MinusCircle = createIcon(icons.MinusCircle);
 export const Minus = createIcon(icons.Minus);
 export const Minimize = createIcon(icons.Minimize01);
 export const Monitor = createIcon(icons.Monitor01);
@@ -97,6 +98,7 @@ export function Play(props: IconProps) {
   return <icons.Play strokeWidth={1.5} fill="currentColor" {...props} />;
 }
 export const Puzzle = createIcon(icons.PuzzlePiece01);
+export const PlusCircle = createIcon(icons.PlusCircle);
 export const Plus = createIcon(icons.Plus);
 export const RefreshCw = createIcon(icons.RefreshCw01);
 export const Repeat = createIcon(icons.Repeat01);
@@ -122,6 +124,8 @@ export const TrendUp = createIcon(icons.TrendUp01);
 export const Unlink = createIcon(icons.LinkBroken01);
 export const Upload = createIcon(icons.Upload01);
 export const User = createIcon(icons.User01);
+export const UserPlus = createIcon(icons.UserPlus01);
+export const UserMinus = createIcon(icons.UserMinus01);
 export const Users = createIcon(icons.Users01);
 export const Volume2 = createIcon(icons.VolumeMax);
 export const VolumeX = createIcon(icons.VolumeX);

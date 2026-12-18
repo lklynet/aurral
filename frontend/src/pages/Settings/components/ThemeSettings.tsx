@@ -1,7 +1,5 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { Check, Download, Upload, Pencil, Plus, Trash2 } from "../../../components/icons";
-import cover from "./theme-cover.svg";
-import { SettingsGroup, SettingsPage } from "../SettingsLayout";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { Check, Pencil, Plus, Trash2 } from "../../../components/icons";
 import TooltipButton from "../../../components/TooltipButton.tsx";
 import { ModalShell } from "../../../components/PlaylistModals.tsx";
 import { useToast } from "../../../contexts/ToastContext";
@@ -21,11 +19,6 @@ import {
   selectTheme,
   THEME_MODES,
 } from "../../../utils/theme.ts";
-import {
-  parseThemeText,
-  serializeThemeFile,
-  THEME_GALLERY_URL,
-} from "../../../utils/themeImport.ts";
 import "./themeSettings.css";
 
 type Theme = (typeof BUILT_IN_THEMES)[number];
@@ -34,7 +27,6 @@ type ThemeSeed = ReturnType<typeof getThemeSeed>;
 type ThemePalette = ReturnType<typeof getThemePalette>;
 type RemovedTheme = NonNullable<ReturnType<typeof removeCustomTheme>>;
 type ThemeDraft = { id?: string; name: string; light?: ThemeSeed; dark?: ThemeSeed };
-type ThemeDialog = { type: "import" } | { type: "editor"; title: string; draft: ThemeDraft };
 
 const MODE_LABELS = { light: "Light", dark: "Dark" };
 
@@ -51,38 +43,6 @@ function ThemeSwatch({ palette }: { palette: ThemePalette }) {
         <span key={index} style={{ background }} />
       ))}
     </span>
-  );
-}
-
-function ThemeOption({ theme, mode, active }: { theme: Theme; mode: ThemeMode; active: boolean }) {
-  const palette = getThemePalette(theme, mode);
-  return (
-    <button
-      type="button"
-      className="theme-settings__option"
-      aria-pressed={active}
-      onClick={() => selectTheme(theme.id)}
-    >
-      <span
-        aria-hidden="true"
-        className="theme-settings__sample"
-        style={{
-          background: palette.chrome,
-          color: palette.text,
-          "--sample-accent": palette.accent,
-        }}
-      >
-        <img src={cover} alt="" width="36" height="36" />
-        <span className="theme-settings__track">
-          Golden Hour
-          <span style={{ color: palette.textMuted }}>Juniper Vale</span>
-        </span>
-      </span>
-      <span className="theme-settings__label">
-        {theme.name}
-        {active ? <Check aria-hidden="true" /> : null}
-      </span>
-    </button>
   );
 }
 
@@ -152,14 +112,12 @@ function ColorField({
 
 function ThemeEditor({
   draft,
-  title,
   onClose,
   onSaved,
   onRemoved,
   showError,
 }: {
   draft: ThemeDraft;
-  title: string;
   onClose: () => void;
   onSaved: (theme: Theme) => void;
   onRemoved: (removed: RemovedTheme) => void;
@@ -226,26 +184,6 @@ function ThemeEditor({
     }
   };
 
-  const handleExport = () => {
-    const url = URL.createObjectURL(
-      new Blob([serializeThemeFile({ name: name.trim() || "Untitled", ...seeds })], {
-        type: "application/json",
-      }),
-    );
-    const link = Object.assign(document.createElement("a"), {
-      href: url,
-      download: `${
-        name
-          .trim()
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-|-$/g, "") || "theme"
-      }.aurral-theme.json`,
-    });
-    link.click();
-    URL.revokeObjectURL(url);
-  };
-
   const handleRemove = () => {
     if (!draft.id) return;
     const removed = removeCustomTheme(draft.id);
@@ -256,7 +194,7 @@ function ThemeEditor({
   return (
     <ModalShell
       open
-      title={title}
+      title={draft.id ? "Edit theme" : "Create theme"}
       onClose={onClose}
       className="theme-settings__dialog"
       footer={
@@ -268,16 +206,6 @@ function ThemeEditor({
               onClick={handleRemove}
             >
               <Trash2 aria-hidden="true" /> Remove theme
-            </button>
-          ) : null}
-          {draft.id ? (
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={handleExport}
-              disabled={Boolean(validation.error)}
-            >
-              <Download aria-hidden="true" /> Export
             </button>
           ) : null}
           <button type="button" className="btn btn-secondary" onClick={onClose}>
@@ -383,112 +311,6 @@ function ThemeEditor({
   );
 }
 
-function ThemeImport({
-  onClose,
-  onParsed,
-}: {
-  onClose: () => void;
-  onParsed: (draft: ThemeDraft) => void;
-}) {
-  const [text, setText] = useState("");
-  const [error, setError] = useState("");
-  const fileRef = useRef<HTMLInputElement>(null);
-  const mountedRef = useRef(true);
-  const textId = useId();
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const parse = (source: string) => {
-    try {
-      onParsed(parseThemeText(source));
-    } catch (parseError) {
-      setError(asApiError(parseError)?.message ?? "");
-    }
-  };
-
-  return (
-    <ModalShell
-      open
-      title="Import theme"
-      description="Paste an Aurral theme file or a base16 or base24 scheme."
-      onClose={onClose}
-      className="theme-settings__dialog"
-      footer={
-        <>
-          <button
-            type="button"
-            className="btn btn-ghost theme-settings__footer-start"
-            onClick={() => fileRef.current?.click()}
-          >
-            <Upload aria-hidden="true" /> Choose file
-          </button>
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => parse(text)}
-            disabled={!text.trim()}
-          >
-            Continue
-          </button>
-        </>
-      }
-    >
-      <div className="theme-settings__editor">
-        <label className="artist-field-label" htmlFor={textId}>
-          Theme
-        </label>
-        <textarea
-          id={textId}
-          className="input settings-textarea theme-settings__import-text"
-          value={text}
-          rows={8}
-          spellCheck={false}
-          placeholder={'name: "Nord"\nvariant: "dark"\npalette:\n  base00: "#2E3440"\n  ...'}
-          onChange={(event) => {
-            setText(event.target.value);
-            setError("");
-          }}
-        />
-        <input
-          ref={fileRef}
-          type="file"
-          accept=".json,.yaml,.yml,application/json,text/yaml"
-          hidden
-          onChange={async (event) => {
-            const file = event.target.files?.[0];
-            event.target.value = "";
-            if (!file) return;
-            const contents = await file.text();
-            if (!mountedRef.current) return;
-            setText(contents);
-            parse(contents);
-          }}
-        />
-        <p className="settings-page__hint">
-          Find hundreds of schemes in the{" "}
-          <a href={THEME_GALLERY_URL} target="_blank" rel="noreferrer">
-            Tinted Gallery
-          </a>
-          . Open a scheme&apos;s source file and paste it here.
-        </p>
-        {error ? (
-          <p className="artist-error-text" role="alert">
-            {error}
-          </p>
-        ) : null}
-      </div>
-    </ModalShell>
-  );
-}
-
 export function ThemePicker({
   selected,
   mode,
@@ -498,7 +320,7 @@ export function ThemePicker({
   mode: ThemeMode;
   themes: Theme[];
 }) {
-  const [dialog, setDialog] = useState<ThemeDialog | null>(null);
+  const [draft, setDraft] = useState<ThemeDraft | null>(null);
   const { addToast, showSuccess, showError } = useToast();
 
   const openCreate = () => {
@@ -508,19 +330,11 @@ export function ThemePicker({
     } else if (selected.id === "aurral") {
       draftName = "My theme";
     }
-    setDialog({
-      type: "editor",
-      title: "Create theme",
-      draft: {
-        name: draftName,
-        light: selected.light,
-        dark: selected.dark,
-      },
-    });
+    setDraft({ name: draftName, light: selected.light, dark: selected.dark });
   };
 
   const handleRemoved = (removed: RemovedTheme) => {
-    setDialog(null);
+    setDraft(null);
     addToast(
       {
         message: `${removed.theme.name} removed`,
@@ -544,77 +358,78 @@ export function ThemePicker({
   };
 
   return (
-    <SettingsPage title="Themes" back="Appearance">
-      <SettingsGroup
-        title="Your themes"
-        actions={
-          <button type="button" className="btn btn-secondary btn-sm" onClick={openCreate}>
-            <Plus aria-hidden="true" /> Create theme
-          </button>
-        }
-      >
-        {themes.map((theme) => (
-          <div className="theme-settings__custom" key={theme.id}>
+    <>
+      <div className="theme-settings__choices" role="group" aria-label="Theme">
+        {BUILT_IN_THEMES.map((theme) => {
+          const { surface, text, accent } = getThemePalette(theme, mode);
+          const active = theme.id === selected.id;
+          return (
             <button
+              key={theme.id}
               type="button"
-              aria-pressed={selected.id === theme.id}
-              className="theme-settings__select"
+              className="theme-settings__choice"
+              aria-pressed={active}
               onClick={() => selectTheme(theme.id)}
             >
-              <ThemeSwatch palette={getThemePalette(theme, mode)} />
+              <span
+                aria-hidden="true"
+                className="theme-settings__disc"
+                style={{
+                  background: `linear-gradient(135deg, ${surface} 50%, ${text} 50% 70%, ${accent} 70%)`,
+                }}
+              >
+                {active ? <Check /> : null}
+              </span>
               <span>{theme.name}</span>
-              {selected.id === theme.id ? <Check aria-hidden="true" /> : null}
             </button>
-            <TooltipButton
-              className="btn btn-icon btn-ghost"
-              label={`Edit ${theme.name}`}
-              onClick={() => setDialog({ type: "editor", title: "Edit theme", draft: theme })}
-            >
-              <Pencil aria-hidden="true" />
-            </TooltipButton>
-          </div>
-        ))}
+          );
+        })}
         <button
           type="button"
-          className="theme-settings__select"
-          onClick={() => setDialog({ type: "import" })}
+          className="theme-settings__choice theme-settings__create"
+          aria-label="Create custom theme"
+          aria-haspopup="dialog"
+          onClick={openCreate}
         >
-          <Upload aria-hidden="true" /> Import theme
+          <span aria-hidden="true" className="theme-settings__disc">
+            <Plus />
+          </span>
+          <span>Custom</span>
         </button>
-      </SettingsGroup>
-      <SettingsGroup title="Built in" bare>
-        <div className="theme-settings__grid">
-          {BUILT_IN_THEMES.map((theme) => (
-            <ThemeOption
-              key={theme.id}
-              theme={theme}
-              mode={mode}
-              active={selected.id === theme.id}
-            />
-          ))}
+      </div>
+      {themes.map((theme) => (
+        <div className="theme-settings__custom" key={theme.id}>
+          <button
+            type="button"
+            aria-pressed={selected.id === theme.id}
+            className="theme-settings__select"
+            onClick={() => selectTheme(theme.id)}
+          >
+            <ThemeSwatch palette={getThemePalette(theme, mode)} />
+            <span>{theme.name}</span>
+            {selected.id === theme.id ? <Check aria-hidden="true" /> : null}
+          </button>
+          <TooltipButton
+            className="btn btn-icon btn-ghost"
+            label={`Edit ${theme.name}`}
+            onClick={() => setDraft(theme)}
+          >
+            <Pencil aria-hidden="true" />
+          </TooltipButton>
         </div>
-      </SettingsGroup>
-
-      {dialog?.type === "import" ? (
-        <ThemeImport
-          onClose={() => setDialog(null)}
-          onParsed={(draft) => setDialog({ type: "editor", title: "Review imported theme", draft })}
-        />
-      ) : null}
-      {dialog?.type === "editor" ? (
+      ))}
+      {draft ? (
         <ThemeEditor
-          key={dialog.draft.id || dialog.title}
-          draft={dialog.draft}
-          title={dialog.title}
+          draft={draft}
           showError={showError}
-          onClose={() => setDialog(null)}
+          onClose={() => setDraft(null)}
           onSaved={(theme) => {
-            setDialog(null);
+            setDraft(null);
             showSuccess(`${theme.name} saved`);
           }}
           onRemoved={handleRemoved}
         />
       ) : null}
-    </SettingsPage>
+    </>
   );
 }

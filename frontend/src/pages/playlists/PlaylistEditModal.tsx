@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { usePlaylistArtwork } from "../../hooks/usePlaylistArtwork.ts";
-import PillToggle from "../../components/PillToggle";
 import type { StaticPlaylist } from "../../utils/playlistStats.ts";
 import { ModalShell, PlaylistFields } from "../../components/PlaylistModals";
 import { DotLoader } from "../../components/DotLoader";
@@ -23,7 +22,7 @@ type CoverDraft =
   | { kind: "original" }
   | { kind: "removed" };
 
-export type PlaylistEdits = Partial<Pick<StaticPlaylist, "name" | "description" | "recordHistory">>;
+export type PlaylistEdits = Partial<Pick<StaticPlaylist, "name" | "description">>;
 
 type PlaylistEditModalProps = {
   entry: PlaylistEdits & {
@@ -203,15 +202,13 @@ function usePlaylistEdits(entry: PlaylistEditModalProps["entry"]) {
   const [draftDetails, setDraftDetails] = useState<PlaylistEdits>({});
   const name = draftDetails.name ?? entry.name;
   const description = draftDetails.description ?? entry.description ?? "";
-  const recordHistory = draftDetails.recordHistory ?? entry.recordHistory ?? true;
   const changes: PlaylistEdits = {};
   if (name.trim() !== entry.name) changes.name = name.trim();
   if (description.trim() !== (entry.description ?? ""))
     changes.description = description.trim() || null;
-  if (recordHistory !== (entry.recordHistory ?? true)) changes.recordHistory = recordHistory;
   const setDetails = (fields: PlaylistEdits) =>
     setDraftDetails((current) => ({ ...current, ...fields }));
-  return { name, description, recordHistory, changes, setDetails };
+  return { name, description, changes, setDetails };
 }
 
 export function PlaylistEditModal({
@@ -222,7 +219,7 @@ export function PlaylistEditModal({
 }: PlaylistEditModalProps) {
   const { showSuccess, showError, showInfo } = useToast();
   const { artworkUrlFor, bumpArtwork } = usePlaylistArtwork();
-  const { name, description, recordHistory, changes, setDetails } = usePlaylistEdits(entry);
+  const { name, description, changes, setDetails } = usePlaylistEdits(entry);
   const [previewTitle, setPreviewTitle] = useState(entry.name);
   const [draft, setDraft] = useState<CoverDraft | null>(null);
   const [busy, setBusy] = useState<"shuffle" | "save" | null>(null);
@@ -386,29 +383,18 @@ export function PlaylistEditModal({
           onRemove={() => setDraft({ kind: "removed" })}
         />
         {onSaveDetails ? (
-          <>
-            <PlaylistFields
-              nameRef={nameRef}
-              name={name}
-              description={description}
-              onNameChange={(name) => {
-                setDetails({ name });
-                if (error) setError("");
-              }}
-              onDescriptionChange={(description) => setDetails({ description })}
-              onSubmit={save}
-              disabled={disabled}
-            />
-            <label className="playlist-edit__history">
-              Include in listening history
-              <PillToggle
-                checked={recordHistory}
-                aria-label="Include in listening history"
-                disabled={disabled}
-                onChange={(event) => setDetails({ recordHistory: event.target.checked })}
-              />
-            </label>
-          </>
+          <PlaylistFields
+            nameRef={nameRef}
+            name={name}
+            description={description}
+            onNameChange={(name) => {
+              setDetails({ name });
+              if (error) setError("");
+            }}
+            onDescriptionChange={(description) => setDetails({ description })}
+            onSubmit={save}
+            disabled={disabled}
+          />
         ) : null}
         {error ? <p className="artist-error-text">{error}</p> : null}
       </div>

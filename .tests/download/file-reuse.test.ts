@@ -55,6 +55,12 @@ const {
 
 const downloadRoot = process.env.WEEKLY_FLOW_FOLDER;
 assert.ok(downloadRoot != null);
+const sharedRecordingSourcePath = path.join(
+  downloadRoot,
+  "RaverRose",
+  "Original EP",
+  "01 - Shared Track.flac",
+);
 
 beforeEach(async () => {
   await resetDatabase(db);
@@ -1982,10 +1988,9 @@ test("a stale recording MBID does not hide the Library's copy of a playlist trac
   assert.equal(liveResolved?.file?.path, livePath);
 });
 
-test("library album request copies a cross-release track when recording MBID and duration match (#2640)", async () => {
-  const sourcePath = path.join(downloadRoot, "RaverRose", "Original EP", "01 - Shared Track.flac");
-  await fs.mkdir(path.dirname(sourcePath), { recursive: true });
-  await fs.writeFile(sourcePath, "audio");
+async function seedSharedRecording() {
+  await fs.mkdir(path.dirname(sharedRecordingSourcePath), { recursive: true });
+  await fs.writeFile(sharedRecordingSourcePath, "audio");
   const artist = libraryStore.upsertLibraryArtist({
     identityKey: "mbid:raverrose",
     mbid: "raverrose",
@@ -2012,7 +2017,7 @@ test("library album request copies a cross-release track when recording MBID and
     trackId: libraryTrack.id,
     albumId: sourceAlbum.id,
     source: "aurral",
-    path: sourcePath,
+    path: sharedRecordingSourcePath,
     durationMs: 200_000,
     quality: {
       format: "FLAC",
@@ -2021,51 +2026,81 @@ test("library album request copies a cross-release track when recording MBID and
       bitsPerSample: 16,
     },
   });
+  return sharedRecordingSourcePath;
+}
 
-  const repairCheck = await resolveRepairTrackSource(
-    {
-      artistName: "RaverRose",
-      artistMbid: "raverrose",
-      trackName: "Shared Track",
-      albumName: "Best Of",
-      albumMbid: "best-of",
-      trackMbid: "shared-track",
-      trackNumber: 5,
-      discNumber: 1,
-      durationMs: 202_000,
-      requestGroupId: "req-best-of",
-    },
-    { downloadRoot, targetPlaylistType: "library" },
-  );
-  assert.equal(repairCheck.source, null);
+const sharedRecordingRequest = {
+  artistName: "RaverRose",
+  artistMbid: "raverrose",
+  trackName: "Shared Track",
+  albumName: "Best Of",
+  trackMbid: "shared-track",
+  trackNumber: 5,
+  discNumber: 1,
+  durationMs: 202_000,
+};
 
-  const result = await reuseTrackForPlaylist(
-    {
-      artistName: "RaverRose",
-      artistMbid: "raverrose",
-      trackName: "Shared Track",
-      albumName: "Best Of",
-      albumMbid: null,
-      trackMbid: "shared-track",
-      trackNumber: 5,
-      discNumber: 1,
-      durationMs: 202_000,
-      requestGroupId: "req-best-of",
-    },
-    "library",
-    { downloadRoot, skipHistory: true },
-  );
+test.each(["best-of", null])(
+  "album requests never copy tracks from another release (album MBID: %s)",
+  async (albumMbid) => {
+    const sourcePath = await seedSharedRecording();
+    const track = { ...sharedRecordingRequest, albumMbid, requestGroupId: "req-best-of" };
+    const repairCheck = await resolveRepairTrackSource(track, {
+      downloadRoot,
+      targetPlaylistType: "library",
+    });
+    assert.equal(repairCheck.source, null);
 
-  const expectedPath = path.join(downloadRoot, "RaverRose", "Best Of", "05 - Shared Track.flac");
-  assert.equal(result.reused, true);
-  assert.equal(result.finalPath, expectedPath);
-  assert.equal(await fs.readFile(sourcePath, "utf8"), "audio");
-  assert.equal(await fs.readFile(expectedPath, "utf8"), "audio");
-  const job = trackedJob(downloadTracker, result.jobId);
-  assert.equal(job.albumName, "Best Of");
-  assert.equal(job.albumMbid ?? null, null);
-  assert.equal(job.externalPath ?? null, null);
-});
+    const jobId = createTrackedJob(downloadTracker, track, "library", { requestKind: "album" });
+    const result = await reuseTrackForPlaylist(track, "library", {
+      downloadRoot,
+      existingJobId: jobId,
+      excludeJobIds: [jobId],
+      skipHistory: true,
+    });
+
+    assert.equal(result.reused, false);
+    assert.notEqual(trackedJob(downloadTracker, jobId).status, "done");
+    await assert.rejects(fs.stat(path.join(downloadRoot, "RaverRose", "Best Of")), {
+      code: "ENOENT",
+    });
+    assert.equal(await fs.readFile(sourcePath, "utf8"), "audio");
+  },
+);
+
+test.each(["playlist", "Flow"])(
+  "%s requests still reuse recordings from another release",
+  async (kind) => {
+    const sourcePath = await seedSharedRecording();
+    const track = { ...sharedRecordingRequest, albumMbid: "best-of" };
+    const playlistType =
+      kind === "playlist"
+        ? "library"
+        : flowPlaylistConfig.createFlow({
+            name: "Shared recordings",
+            size: 10,
+          }).id;
+    const jobId = createTrackedJob(downloadTracker, track, playlistType, {
+      saved: true,
+      ...(kind === "playlist" && { cause: { kind: "playlist", playlistId: "static-playlist" } }),
+    });
+
+    const result = await reuseTrackForPlaylist(track, playlistType, {
+      downloadRoot,
+      existingJobId: jobId,
+      excludeJobIds: [jobId],
+      skipHistory: true,
+    });
+
+    assert.equal(result.reused, true);
+    assert.equal(result.finalPath, sourcePath);
+    const job = trackedJob(downloadTracker, jobId);
+    assert.equal(job.status, "done");
+    assert.equal(job.albumName, "Original EP");
+    assert.equal(job.albumMbid, "original-ep");
+    assert.equal(job.trackNumber, 1);
+  },
+);
 
 test("library album request rejects cross-release copy when duration differs beyond tolerance (#2640)", async () => {
   const sourcePath = path.join(downloadRoot, "RaverRose", "Radio Single", "01 - Edit.flac");

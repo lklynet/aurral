@@ -295,6 +295,28 @@ test("cancelling one Library download preserves monitoring and rejects finished 
   assert.equal(getJob(pending).status, "cancelled");
 });
 
+test("a requester can stop watching a failed single in Activity and retry it later", async () => {
+  await downloadWorker.stopAndDrain();
+  vi.spyOn(downloadWorker, "start").mockImplementation(async () => {});
+  const id = addJob({ artistName: "Slowdive", trackName: "Spanish Air" }, "library", {
+    cause: { kind: "request", playlistId: null },
+  });
+  history.recordTrackJobQueued(getJob(id), { id: 3, username: "owner", role: "user" });
+  downloadTracker.setFailed(id, "No match");
+  history.recordTrackJobFailed(getJob(id), "No match");
+  requestUser = testUser(4, "user", { addAlbum: true });
+  assert.equal((await apiRequest(`/api/playlists/jobs/${id}/cancel`, "POST")).status, 403);
+  requestUser = testUser(3, "user", { addAlbum: true });
+  const activity = async () =>
+    activityFor((await apiRequest<ActivityRow[]>("/api/requests?refresh=1")).body, id);
+  assert.equal((await activity()).canStopWatching, true);
+  assert.equal((await apiRequest(`/api/playlists/jobs/${id}/cancel`, "POST")).status, 200);
+  assert.equal((await activity()).status, "cancelled");
+  assert.equal(getJob(id).status, "cancelled");
+  assert.equal((await apiRequest(`/api/playlists/jobs/${id}/retry`, "POST")).status, 200);
+  assert.equal(getJob(id).status, "pending");
+});
+
 test("a Library requester can cancel without flow permission and cannot cancel another requester's song", async () => {
   const fixture = createLibraryAlbum();
   const own = fixture.jobFor(0);
@@ -2028,6 +2050,7 @@ function getJob(id: string) {
 
 type ApiBody = { status: string; cleanupFailed: boolean };
 type ActivityRow = {
+  canStopWatching?: boolean;
   jobId: string;
   kind: string;
   status: string;

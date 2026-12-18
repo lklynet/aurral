@@ -1,3 +1,7 @@
+import { useQuery } from "@tanstack/react-query";
+import { useAuth } from "../../contexts/AuthContext";
+import { useWebSocketChannel } from "../../hooks/useWebSocket";
+import { getActivityPollIntervalMs } from "../../utils/requestScheduling";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { requestsClient } from "../../utils/api/clients/requests.ts";
 import { playlistJobsClient } from "../../utils/api/clients/playlistJobs.ts";
@@ -10,22 +14,64 @@ import type { ActivityView } from "../../navigation/activityNavConfig.ts";
 const wanted = playlistJobsClient.wanted.page;
 export type Wanted = InferResponseType<typeof wanted.$get, 200>["items"][number];
 export type Group = InferResponseType<typeof requestsClient.groups.$get, 200>["items"][number];
-export type Screen =
-  | { view: ActivityView | "groups" | "manage" | "search" }
-  | { view: "group"; group: Group };
+export type Screen = { view: ActivityView } | { view: "group"; group: Group };
 export const pageSize = 25;
 export type Filter = "all" | "remaining" | "completed" | "failed" | "cancelled";
 
-function itemFilters(screen: Screen, filter: Filter) {
+async function loadSnapshot(queue: boolean, counts: boolean, signal: AbortSignal) {
+  const options = { init: { signal } };
+  if (queue) {
+    const data = await parseResponse(
+      requestsClient.snapshot.$get({ query: { counts: counts ? "1" : undefined } }, options),
+    );
+    return { ...data, groups: null };
+  }
+  const data = await parseResponse(requestsClient.overview.$get(undefined, options));
   return {
-    group: screen.view === "group" ? screen.group.key : undefined,
-    remaining: filter === "remaining" ? "1" : undefined,
-    status: filter === "remaining" || filter === "all" ? undefined : filter,
-  } as const;
+    ...data,
+    queue: null,
+    imports: null,
+    added: data.recent.items
+      .filter((item) => item.status === "completed" && item.kind === "track_download")
+      .slice(0, 2),
+  };
 }
+
+export function useActivitySnapshot(surface: "panel" | "page") {
+  const { user, hasFeature, hasPermission } = useAuth();
+  const counts = surface === "page";
+  const queue = hasFeature("activityQueue");
+  const key = queryKeys.activityRequests(user?.id);
+  const { isConnected } = useWebSocketChannel(
+    "playlists",
+    (message) => {
+      if (message.type === "playlist_status" && !document.hidden)
+        void queryClient.refetchQueries(
+          { queryKey: [...key, "live"], type: "active" },
+          { cancelRefetch: false },
+        );
+    },
+    { enabled: hasPermission("accessFlows") || hasPermission("accessPlaylists") },
+  );
+  const snapshot = useQuery({
+    queryKey: [...key, "live", "snapshot", queue, counts],
+    queryFn: ({ signal }) => loadSnapshot(queue, counts, signal),
+    refetchInterval: ({ state: { data } }) =>
+      getActivityPollIntervalMs({
+        isConnected,
+        hasPendingAnalysis: !!data?.analysis,
+        isListLikeView: true,
+        items: data?.queue?.items,
+      }),
+    gcTime: 30000,
+    staleTime: 0,
+  });
+  return { snapshot, isConnected };
+}
+export type Snapshot = Awaited<ReturnType<typeof loadSnapshot>>;
+
 export async function loadActivity(
   screen: Screen,
-  access: boolean,
   page: number,
   q: string,
   filter: Filter,
@@ -34,58 +80,36 @@ export async function loadActivity(
   const options = { init: { signal } };
   const { view } = screen;
   const paging = { offset: String(page * pageSize), q: q || undefined };
-  switch (view) {
-    case "manage": {
-      const count = async (view: "missing" | "upgrades") =>
-        access
-          ? (await parseResponse(wanted.$get({ query: { view, count: "1" } }, options))).total
-          : 0;
-      const [controls, missing, upgrades] = await Promise.all([
-        parseResponse(requestsClient.controls.$get(undefined, options)),
-        count("missing"),
-        count("upgrades"),
-      ]);
-      return { view, controls, missing, upgrades } as const;
-    }
-    case "overview":
-      return {
-        view,
-        ...(await parseResponse(requestsClient.overview.$get(undefined, options))),
-      } as const;
-    case "groups":
-      return {
-        view,
-        ...(await parseResponse(requestsClient.groups.$get({ query: paging }, options))),
-      } as const;
-    case "missing":
-    case "upgrades":
-      return {
-        view,
-        wanted: true,
-        ...(await parseResponse(wanted.$get({ query: { view, ...paging } }, options))),
-      } as const;
-    case "recent":
-    case "review":
-    case "search":
-    case "group":
-      return {
-        view,
-        ...(await parseResponse(
-          requestsClient.items.$get(
-            {
-              query: {
-                view,
-                ...paging,
-                ...itemFilters(screen, filter),
-              },
-            },
-            options,
-          ),
-        )),
-      } as const;
-  }
+  if (view === "queue")
+    return {
+      view,
+      ...(await parseResponse(requestsClient.groups.$get({ query: paging }, options))),
+    } as const;
+  if (view === "missing" || view === "upgrades")
+    return {
+      view,
+      wanted: true,
+      ...(await parseResponse(wanted.$get({ query: { view, ...paging } }, options))),
+    } as const;
+  return {
+    view,
+    ...(await parseResponse(
+      requestsClient.items.$get(
+        {
+          query: {
+            view: view === "history" ? "recent" : view,
+            ...paging,
+            group: screen.view === "group" ? screen.group.key : undefined,
+            remaining: filter === "remaining" ? "1" : undefined,
+            status: filter === "remaining" || filter === "all" ? undefined : filter,
+          },
+        },
+        options,
+      ),
+    )),
+  } as const;
 }
-export type PanelData = Awaited<ReturnType<typeof loadActivity>>;
+export type ListData = Awaited<ReturnType<typeof loadActivity>>;
 
 export function refreshActivity() {
   void queryClient.invalidateQueries({ queryKey: queryKeys.activeDownloads });

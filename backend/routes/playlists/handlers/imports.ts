@@ -108,9 +108,15 @@ export default new Hono<AppEnv>()
   .post(
     "/import/preview",
     requirePlaylistAccess,
-    validate("json", v.object(reference)),
+    validate(
+      "json",
+      v.object({
+        ...reference,
+        previewLimit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100))),
+      }),
+    ),
     async (c) => {
-      const { provider, ...rest } = c.req.valid("json");
+      const { provider, previewLimit = 3, ...rest } = c.req.valid("json");
       try {
         const playlist = await requireImportList(provider).fetch({
           userId: c.var.user.id,
@@ -118,10 +124,13 @@ export default new Hono<AppEnv>()
         });
         return c.json(
           {
-            playlist: { id: playlist.id, name: playlist.name ?? null },
+            playlist: {
+              id: playlist.id,
+              name: playlist.name ?? null,
+            },
             trackCount: playlist.tracks.length,
             skipped: skippedCount(playlist),
-            previewTracks: playlist.tracks.slice(0, 3),
+            previewTracks: playlist.tracks.slice(0, previewLimit),
           },
           200,
         );
@@ -135,10 +144,15 @@ export default new Hono<AppEnv>()
     requirePlaylistAccess,
     validate(
       "json",
-      v.object({ ...reference, ...importSettings, externalName: v.nullish(v.string()) }),
+      v.object({
+        ...reference,
+        ...importSettings,
+        externalName: v.nullish(v.string()),
+        maxTracks: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(5000))),
+      }),
     ),
     async (c) => {
-      const { provider, externalId, externalUsername, ...body } = c.req.valid("json");
+      const { provider, externalId, externalUsername, maxTracks, ...body } = c.req.valid("json");
       const requestedInterval = Number(body.syncIntervalHours ?? 24);
       if (!Number.isFinite(requestedInterval) || requestedInterval < 0) {
         return c.json({ error: "syncIntervalHours must be zero or greater" }, 400);
@@ -146,7 +160,11 @@ export default new Hono<AppEnv>()
       let stage = "fetch";
       try {
         const list = requireImportList(provider);
-        const playlist = await list.fetch({ userId: c.var.user.id, externalId, externalUsername });
+        const fetched = await list.fetch({ userId: c.var.user.id, externalId, externalUsername });
+        const playlist =
+          maxTracks !== undefined && fetched.tracks.length > maxTracks
+            ? { ...fetched, tracks: fetched.tracks.slice(0, maxTracks) }
+            : fetched;
         const name = body.name.trim() || playlist.name || "";
         if (!name) return c.json({ error: "name is required" }, 400);
         stage = "enqueue";

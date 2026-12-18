@@ -43,6 +43,7 @@ const SECTION_COMPONENTS: Record<SettingsSectionId, LazyExoticComponent<Componen
   profile: lazySection(() => import("./sections/ProfileSection"), "ProfileSection"),
   listening: lazySection(() => import("./sections/ListeningSection"), "ListeningSection"),
   appearance: lazySection(() => import("./sections/AppearanceSection"), "AppearanceSection"),
+  "my-plugins": lazySection(() => import("./sections/MyPluginsSection"), "MyPluginsSection"),
   desktop: lazySection(() => import("./sections/DesktopSection"), "DesktopSection"),
   library: lazySection(() => import("./sections/LibrarySection"), "LibrarySection"),
   downloads: lazySection(() => import("./sections/DownloadsSection"), "DownloadsSection"),

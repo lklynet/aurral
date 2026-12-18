@@ -1,8 +1,18 @@
 import { useLocation } from "react-router";
 import RouteLink from "./RouteLink";
 import { useState, useEffect, useCallback, useMemo, type SyntheticEvent } from "react";
-import { AudioWaveform, Heart, Library, Menu, Sparkles, Ticket, type IconComponent } from "./icons";
+import {
+  AudioWaveform,
+  Heart,
+  Library,
+  Menu,
+  Puzzle,
+  Sparkles,
+  Ticket,
+  type IconComponent,
+} from "./icons";
 import { useAuth } from "../contexts/AuthContext";
+import { usePluginPlacements } from "../hooks/usePluginActions.ts";
 import { usePlaylistStatusQuery } from "../hooks/usePlaylistStatusQuery";
 import { DEFAULT_SHOWS_FILTER } from "../navigation/showsNavConfig";
 import { useSiteLogo } from "../hooks/useSiteLogo";
@@ -113,7 +123,10 @@ function useSidebarDesktop() {
   return isDesktop;
 }
 
-function buildSidebarNavItems(hasPermission: ReturnType<typeof useAuth>["hasPermission"]) {
+function buildSidebarNavItems(
+  hasPermission: ReturnType<typeof useAuth>["hasPermission"],
+  pinnedHomes: ReturnType<typeof usePluginPlacements>["homes"],
+) {
   const items: SidebarNavItem[] = [
     { path: "/", label: "Discover", icon: Sparkles, section: "discover" },
     { path: "/favorites", label: "Favorites", icon: Heart, section: "favorites" },
@@ -121,7 +134,18 @@ function buildSidebarNavItems(hasPermission: ReturnType<typeof useAuth>["hasPerm
     { path: "/flows", label: "Flows", icon: AudioWaveform, permission: "accessFlows" },
     { path: `/shows/${DEFAULT_SHOWS_FILTER}`, label: "Shows", icon: Ticket, section: "shows" },
   ];
-  return items.filter((item) => !item.permission || hasPermission(item.permission));
+  const filtered = items.filter((item) => !item.permission || hasPermission(item.permission));
+  const titleCounts = new Map<string, number>();
+  for (const home of pinnedHomes) {
+    titleCounts.set(home.title, (titleCounts.get(home.title) ?? 0) + 1);
+  }
+  const pluginItems: SidebarNavItem[] = pinnedHomes.map((home) => ({
+    path: `/plugins/${encodeURIComponent(home.pluginId)}/${home.page}`,
+    label:
+      (titleCounts.get(home.title) ?? 0) > 1 ? `${home.title} (${home.pluginName})` : home.title,
+    icon: Puzzle,
+  }));
+  return [...filtered, ...pluginItems];
 }
 
 function isSidebarItemActive(
@@ -135,7 +159,15 @@ function isSidebarItemActive(
 
 function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
   const location = useLocation();
-  const { hasPermission } = useAuth();
+  const { hasPermission, hasFeature } = useAuth();
+  const placements = usePluginPlacements();
+  const pinnedHomes = useMemo(
+    () =>
+      hasFeature("pluginSections")
+        ? placements.homes.filter((home) => home.pinned && !home.hidden)
+        : [],
+    [hasFeature, placements.homes],
+  );
   const logo = useSiteLogo();
   const sectionId = useSectionNav()?.id;
   const hasPlaylistAccess = hasPermission("accessPlaylists");
@@ -154,7 +186,10 @@ function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
   const isNavItemActive = (item: SidebarNavItem) =>
     isSidebarItemActive(item, sectionId, location.pathname);
 
-  const navItems = useMemo(() => buildSidebarNavItems(hasPermission), [hasPermission]);
+  const navItems = useMemo(
+    () => buildSidebarNavItems(hasPermission, pinnedHomes),
+    [hasPermission, pinnedHomes],
+  );
 
   const translateClass = mode === "hidden" ? "-translate-x-full" : "translate-x-0";
   const tooltipHandler = isIcons ? positionSidebarTooltip : undefined;

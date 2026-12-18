@@ -1,3 +1,5 @@
+import { browsePlaylistSource, playlistSourceIdentity } from "../../lib/browsePlaylists.ts";
+import { playlistTasteKey } from "../../lib/tasteProfile.ts";
 import { getStarsChangedStmt, touchStars } from "./starChanges.ts";
 import { forwardFavoriteFeedback } from "./favoriteFeedback.ts";
 import * as v from "valibot";
@@ -78,6 +80,10 @@ import type {
   UsersRow,
 } from "../db/rows.ts";
 import { libraryNameKey, subsonicId as idFor } from "./libraryMediaStore.ts";
+import {
+  resolveEffectiveAlbumGenres,
+  resolveEffectiveTrackGenres,
+} from "./libraryQuery/effectiveGenres.ts";
 import { buildRadio, type RadioSeed } from "./radio.ts";
 import { withLock } from "./jobs/queue.ts";
 import { discSubtitle, discTitles } from "../../lib/discTitles.ts";
@@ -286,22 +292,6 @@ const albumReleaseTypes = ({ metadata }: Pick<LibraryAlbum, "metadata">) => {
           readField(readField(metadata, "tags"), "releasetype"),
       ];
   return [...new Set(types.flatMap(tagValues).map((type) => type.toLowerCase()))];
-};
-
-type GenreEntity = { metadata?: object | null } | null | undefined;
-
-const entityGenres = (entity: GenreEntity) => {
-  const metadata = entity?.metadata;
-  return [
-    readField(metadata, "genres"),
-    readField(readField(metadata, "common"), "genres"),
-    readField(readField(metadata, "common"), "genre"),
-    readField(metadata, "genre"),
-    readField(readField(metadata, "tags"), "genres"),
-    readField(readField(metadata, "tags"), "genre"),
-  ]
-    .flatMap(tagValues)
-    .filter((genre, index, values) => values.indexOf(genre) === index);
 };
 
 const visibleFlows = (user: SubsonicUser) =>
@@ -698,9 +688,7 @@ const toSong = (
   const id = songProtocolId(library, track, album);
   const artist = findArtistForAlbum(library, album);
   const file = firstFile(track, album?.id, album?.managed);
-  const genres = [
-    ...new Set([...entityGenres(artist), ...entityGenres(album), ...entityGenres(track)]),
-  ];
+  const genres = resolveEffectiveTrackGenres(album?.id, artist?.id, track.id, library.directGenres);
   const artistValue = protocolArtist(artist, track.artistName || "Unknown Artist");
   const trackArtistValue = resolvePrimaryTrackArtist(library, track, artist, artistValue);
   const multiArtists = resolveMultiTrackArtists(library, track, album);
@@ -740,11 +728,12 @@ const albumData = (library: IndexedLibrary, album: LibraryAlbum) => {
   const artist = findArtistForAlbum(library, album);
   const tracks = albumTracks(library, album);
   const artistValue = protocolArtist(artist, album.albumArtist || "Unknown Artist");
-  const genres = [
-    ...entityGenres(artist),
-    ...entityGenres(album),
-    ...tracks.flatMap((track) => entityGenres(track)),
-  ].filter((genre, index, values) => values.indexOf(genre) === index);
+  const genres = resolveEffectiveAlbumGenres(
+    album.id,
+    artist?.id,
+    tracks.map((track) => track.id),
+    library.directGenres,
+  );
   const value: SubsonicAlbum = {
     id: idFor("album", album.identityKey),
     name: album.title,
@@ -799,11 +788,7 @@ const toSubsonicAlbumSummaries = (
       name: album.artist.name,
       musicBrainzId: album.artist.mbid || "",
     };
-    const genres = [
-      ...entityGenres(album.artist),
-      ...entityGenres(album),
-      ...album.trackMetadataList.flatMap((metadata) => entityGenres({ metadata })),
-    ].filter((genre, index, values) => values.indexOf(genre) === index);
+    const genres = album.genres;
     const updatedAt = customAlbumArtwork.get(String(album.id));
     const value: SubsonicAlbum = {
       id: idFor("album", album.identityKey),
@@ -1265,6 +1250,13 @@ function resolvePlaylistSongEntry(
   );
   return {
     song,
+    playlistKey: playlistTasteKey(
+      kind === "flow"
+        ? { type: "flow", id: playlist.id }
+        : playlistSourceIdentity(
+            ("importSource" in playlist && browsePlaylistSource(playlist.importSource)) || playlist,
+          ),
+    ),
     trackId: owned ? idFor("song", owned.track.identityKey) : song.id,
     entry: owned ? { trackId: owned.track.id } : { jobId: job.id },
     albumMbid: owned ? playlistCopyAlbum(owned, job)?.releaseGroupMbid : job.albumMbid,
@@ -1576,13 +1568,17 @@ const trackFromJob = (job: DownloadJob | null | undefined) => {
   );
 };
 
-const resolvePlaylistSong = (user: PlaylistViewer, value: string) => {
+const resolvePlaylistSong = (
+  user: PlaylistViewer,
+  value: string,
+  findPlaylist = playlistFromId,
+) => {
   const parsed = parseId(value);
   if (!parsed || !["flow-song", "shared-song"].includes(parsed.kind)) return null;
   const separator = parsed.key.indexOf(":");
   if (separator < 1) return null;
   const kind = parsed.kind === "flow-song" ? "flow" : "shared";
-  const playlist = playlistFromId(user, idFor(kind, parsed.key.slice(0, separator)));
+  const playlist = findPlaylist(user, idFor(kind, parsed.key.slice(0, separator)));
   if (!playlist) return null;
   const job = jobForPlaylistSongKey(playlist, parsed.kind, parsed.key.slice(separator + 1));
   if (!playlistOwnsJob(playlist, job) && job?.playlistType !== "library") return null;
@@ -1704,11 +1700,19 @@ const libraryStarRows = <T extends StarKey>(
   user: PlaylistViewer | ((row: T) => PlaylistViewer),
   rows: T[],
 ) => {
+  // Favorite counts can include multiple viewers with different access to the same playlist.
+  const playlists = new Map<string, ReturnType<typeof playlistFromId>>();
+  const findPlaylist: typeof playlistFromId = (viewer, id) => {
+    const key = `${viewer?.id}:${viewer?.role}:${id}`;
+    if (!playlists.has(key)) playlists.set(key, playlistFromId(viewer, id));
+    return playlists.get(key) ?? null;
+  };
   const playlistSongs = rows.map((row) =>
     ["flow-song", "shared-song"].includes(row.entity_kind)
       ? resolvePlaylistSong(
           typeof user === "function" ? user(row) : user,
           idFor(row.entity_kind, row.entity_key),
+          findPlaylist,
         )
       : null,
   );

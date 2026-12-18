@@ -297,6 +297,7 @@ test("saving one setting keeps the others, and an empty value clears it", async 
       settings: [
         { key: "url", label: "URL", type: "text" },
         { key: "token", label: "Token", type: "password" },
+        { key: "genres", label: "Genres", type: "tags" },
       ],
     },
     "export default {};",
@@ -311,6 +312,11 @@ test("saving one setting keeps the others, and an empty value clears it", async 
   assert.deepEqual(await stored(), { url: "https://box.test", token: "secret" });
   await save({ url: "" });
   assert.deepEqual(await stored(), { token: "secret" });
+  await save({ genres: " Rock,, jazz ,rock, " });
+  assert.deepEqual(await stored(), { token: "secret", genres: "Rock, jazz" });
+  assert.equal((await save({ genres: "rock, ".repeat(500) })).status, 200);
+  assert.deepEqual(await stored(), { token: "secret", genres: "rock" });
+  assert.equal((await save({ genres: "x".repeat(2001) })).status, 400);
 });
 
 test("a new plugin starts at the priority its manifest asks for, and an admin's choice outlasts an update", async () => {
@@ -490,9 +496,26 @@ test("safe mode hides plugin actions and refuses to run them", async () => {
 
 test("plugin folders that can't load are listed with the reason", async () => {
   await install("renamed", { id: "other" }, "");
-  await install("future", { api: 2 }, "");
+  await install("future", { api: 3 }, "");
   await install("nothing", { downloadSource: { tracks: false } }, "");
   await install("fileless", { downloadSource: { files: true } }, "");
+  await install(
+    "untagged",
+    { settings: [{ key: "a", label: "A", type: "text", suggestions: ["x"] }] },
+    "",
+  );
+  await install(
+    "crowded",
+    { settings: [{ key: "a", label: "A", type: "tags", suggestions: Array(201).fill("x") }] },
+    "",
+  );
+  await install(
+    "cities",
+    {
+      settings: [{ key: "a", label: "A", type: "tags", suggestions: ["Seattle", "Portland, OR"] }],
+    },
+    "",
+  );
   await mkdir(path.join(pluginsDir(), "broken"), { recursive: true });
   await writeFile(path.join(pluginsDir(), "broken", "manifest.json"), "{");
 
@@ -501,9 +524,13 @@ test("plugin folders that can't load are listed with the reason", async () => {
   );
   assert.deepEqual(listed, {
     broken: "manifest.json is not valid JSON",
+    cities: "manifest.json settings.0.suggestions.1: tag suggestions cannot contain commas",
     fileless: "manifest.json downloadSource: files needs albums",
+    untagged: "manifest.json settings.0: suggestions needs type tags",
+    crowded:
+      "manifest.json settings.0.suggestions: Invalid length: Expected <=200 but received 201",
     nothing: "manifest.json downloadSource: needs tracks or albums",
-    future: "Needs plugin API 2. This Aurral runs plugin API 1.",
+    future: "Needs plugin API 3. This Aurral runs plugin API 2.",
     renamed: "The folder has to be named other",
   });
   assert.equal(
@@ -513,7 +540,7 @@ test("plugin folders that can't load are listed with the reason", async () => {
   assert.equal((await routes(admin).request("/plugins/broken", { method: "DELETE" })).status, 200);
   assert.deepEqual(
     (await listPlugins()).plugins.map((plugin) => plugin.id),
-    ["fileless", "future", "nothing", "renamed"],
+    ["cities", "crowded", "fileless", "future", "nothing", "renamed", "untagged"],
   );
 });
 
@@ -826,26 +853,26 @@ test("a scheduled plugin runs once its interval passes and keeps files in its da
 });
 
 test("a plugin's API key acts as an admin only while the plugin can run", async () => {
-  await install("helper", { apiAccess: true }, "export default {};");
-  await turnOn("helper");
-  const plugin = activePlugin("helper");
+  await install("user", { apiAccess: true }, "export default {};");
+  await turnOn("user");
+  const plugin = activePlugin("user");
   assert.ok(plugin);
   const key = pluginInput(plugin).api?.key ?? "";
   const userFor = (apiKey: string) => resolveRequestUser({ headers: { "x-api-key": apiKey } });
 
   assert.deepEqual(
     { username: userFor(key)?.username, role: userFor(key)?.role },
-    { username: "plugin:helper", role: "admin" },
+    { username: "plugin:user", role: "admin" },
   );
   assert.equal(userFor(`${key}x`), null);
 
-  await routes(admin).request("/plugins/helper", json("PUT", { enabled: false }));
+  await routes(admin).request("/plugins/user", json("PUT", { enabled: false }));
   assert.equal(userFor(key), null);
-  assert.equal((await whilePluginTests("helper", async () => userFor(key)))?.role, "admin");
+  assert.equal((await whilePluginTests("user", async () => userFor(key)))?.role, "admin");
 
-  await turnOn("helper", { capabilities: { api: false } });
+  await turnOn("user", { capabilities: { api: false } });
   assert.equal(userFor(key), null);
-  await turnOn("helper", { capabilities: { api: true } });
+  await turnOn("user", { capabilities: { api: true } });
   setSafeMode(true);
   assert.equal(userFor(key), null);
 });
@@ -920,6 +947,7 @@ test("an album groups plugin gets the user and album, and its groups reach the p
   const response = await albumGroupsFor(albumOf(first!));
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
+    pluginId: "groups",
     tab: "By work",
     groups: [
       {
@@ -943,14 +971,22 @@ test("an album shows no groups when no plugin groups it, and an error when the p
   );
 
   assert.equal((await (await routes(owner).request("/plugins/actions")).json()).albumGroups, false);
-  assert.deepEqual(await (await albumGroupsFor(albumId)).json(), { tab: null, groups: [] });
+  assert.deepEqual(await (await albumGroupsFor(albumId)).json(), {
+    pluginId: null,
+    tab: null,
+    groups: [],
+  });
   await turnOn("groups");
   assert.equal((await (await routes(owner).request("/plugins/actions")).json()).albumGroups, true);
   assert.equal((await albumGroupsFor(albumId)).status, 502);
   assert.equal((await albumGroupsFor(999_999)).status, 404);
   await turnOn("groups", { capabilities: { albumGroups: false } });
   assert.equal((await (await routes(owner).request("/plugins/actions")).json()).albumGroups, false);
-  assert.deepEqual(await (await albumGroupsFor(albumId)).json(), { tab: null, groups: [] });
+  assert.deepEqual(await (await albumGroupsFor(albumId)).json(), {
+    pluginId: null,
+    tab: null,
+    groups: [],
+  });
 
   await install(
     "empty-groups",
@@ -958,7 +994,11 @@ test("an album shows no groups when no plugin groups it, and an error when the p
     `export default { albumGroups: () => ({ tab: "By work", groups: [] }) };`,
   );
   await turnOn("empty-groups");
-  assert.deepEqual(await (await albumGroupsFor(albumId)).json(), { tab: null, groups: [] });
+  assert.deepEqual(await (await albumGroupsFor(albumId)).json(), {
+    pluginId: null,
+    tab: null,
+    groups: [],
+  });
 });
 
 const radioReturning = (body: string) => `export default { radio: (input) => ${body} };`;

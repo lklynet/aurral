@@ -12,6 +12,7 @@ import {
   getPlaylistShelf,
   saveBrowsePlaylist,
 } from "../../../services/discovery/browsePlaylists.ts";
+import { weeklyCards, musicNeighbor } from "../../../services/discovery/listenBrainz.ts";
 import { getExplorePage } from "../../../services/discovery/explore.ts";
 import { browseCoverFile } from "../../../services/discovery/browseCovers.ts";
 import {
@@ -58,6 +59,28 @@ const shelfQuery = v.object({
 const playlistParams = v.object({ provider: browseProviderSchema, playlistId: v.string() });
 
 export default new Hono<AppEnv>()
+  .get("/playlists/listenbrainz", requireAuth, async (c) => {
+    c.header("Cache-Control", "no-store");
+    try {
+      return c.json({ playlists: await weeklyCards(c.var.user.id) }, 200);
+    } catch (error) {
+      logger.warn("discovery", "Failed to load ListenBrainz weekly mixes", {
+        reason: safeLogDiagnostic(error),
+      });
+      return c.json({ playlists: [] }, 200);
+    }
+  })
+  .get("/music-neighbor", requireAuth, async (c) => {
+    c.header("Cache-Control", "no-store");
+    try {
+      return c.json({ neighbor: await musicNeighbor(c.var.user.id) }, 200);
+    } catch (error) {
+      logger.warn("discovery", "Failed to load ListenBrainz music neighbor", {
+        reason: safeLogDiagnostic(error),
+      });
+      return c.json({ neighbor: null }, 200);
+    }
+  })
   .get("/playlists", requireAuth, validate("query", shelfQuery), async (c) => {
     try {
       c.header("Cache-Control", "no-store");
@@ -80,13 +103,14 @@ export default new Hono<AppEnv>()
       v.object({
         category: shelfQuery.entries.category,
         section: v.optional(v.pipe(v.string(), v.maxLength(40))),
+        timeZone: v.optional(timeZone),
       }),
     ),
     async (c) => {
       try {
         c.header("Cache-Control", "no-store");
-        const { category, section } = c.req.valid("query");
-        return c.json(await getExplorePage(c.var.user.id, category, section), 200);
+        const { category, section, timeZone: tz } = c.req.valid("query");
+        return c.json(await getExplorePage(c.var.user.id, category, section, tz), 200);
       } catch (error) {
         return sendPlaylistError(c, error, "Failed to load Explore");
       }

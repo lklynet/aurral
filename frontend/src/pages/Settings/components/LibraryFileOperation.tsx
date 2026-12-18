@@ -154,7 +154,7 @@ function describeFinished(operation: FileOperation) {
 
 function afterScanNote(operation: FileOperation) {
   if (operation.summary.monitor === "pending")
-    return "After scanning, Aurral checks for duplicates and monitors new tracks.";
+    return "After scanning, Aurral checks for duplicates and watches new tracks.";
   if (operation.summary.doubles === "pending")
     return "After scanning, Aurral checks for duplicates.";
   return null;

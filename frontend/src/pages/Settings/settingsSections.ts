@@ -18,6 +18,7 @@ const SETTINGS_SECTIONS = [
   { id: "profile", label: "Profile", icon: User, group: "account" },
   { id: "listening", label: "Listening", icon: Headphones, group: "account" },
   { id: "appearance", label: "Appearance", icon: Monitor, group: "account" },
+  { id: "my-plugins", label: "My plugins", icon: Puzzle, group: "account" },
   { id: "desktop", label: "Desktop", icon: Laptop, group: "account", desktopOnly: true },
   { id: "library", label: "Library", icon: Library, group: "music" },
   { id: "downloads", label: "Downloads", icon: Download, group: "music" },
@@ -49,6 +50,7 @@ const LEGACY_SECTION_ALIASES: Record<string, (item: string) => string> = {
 
 export function normalizeSettingsPath(path: string | null) {
   if (!path) return path;
+  if (path === "appearance/themes") return "appearance";
   const [sectionId = "", item = ""] = path.split("/");
   const alias = Object.hasOwn(LEGACY_SECTION_ALIASES, sectionId)
     ? LEGACY_SECTION_ALIASES[sectionId]
@@ -154,9 +156,11 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
   },
   appearance: {
     "Color scheme": "dark light system mode",
-    Theme: "themes presets colors",
-    "Manage themes": { item: "themes", keywords: "custom create edit import export" },
+    Theme: "themes presets colors custom create edit",
     "Immersive mode": { group: "Theme", keywords: "artwork tint player album colors" },
+  },
+  "my-plugins": {
+    "My plugins": "personal plugin preferences credentials accounts pin sidebar hide sections",
   },
   desktop: {
     App: "open at login startup run Aurral on this computer discord rich presence",
@@ -179,11 +183,11 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
       when: (context) => context.friendLibraries,
     },
     Tools: "",
-    Monitoring: "monitor artists releases exclusions",
+    "Followed artists": "monitor monitoring follow artists downloads releases exclusions",
     "Default rules": {
       item: "monitoring",
       keywords:
-        "monitor artists back catalogue discography existing and new releases only advanced latest since year albums EPs singles live compilations soundtracks remixes demos DJ mixes mixtapes edition deluxe expanded top tracks popular",
+        "follow download rules monitor artists back catalogue discography existing and new releases only advanced latest since year albums EPs singles live compilations soundtracks remixes demos DJ mixes mixtapes edition deluxe expanded top tracks popular",
     },
     "Excluded music": {
       item: "excluded",
@@ -191,7 +195,8 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
     },
     "Import a folder": {
       item: "import",
-      keywords: "ingest existing music move copy hardlink keep originals fill in missing tags",
+      keywords:
+        "watch tracks albums monitor ingest existing music move copy hardlink keep originals fill in missing tags",
     },
     "Clean up Library": {
       item: "cleanup",

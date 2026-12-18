@@ -310,6 +310,22 @@ async function applyOrSkipFetchedImportSource(
   };
 }
 
+const syncRequested = (source: ImportSource, force: boolean) => force || isImportSourceDue(source);
+
+async function syncSmart(playlist: StaticPlaylist) {
+  const { saveSmartPlaylist } = await import("../smartPlaylists/save.ts");
+  const saved =
+    playlist.ownerUserId && (await saveSmartPlaylist(playlist.ownerUserId, playlist.id));
+  return saved
+    ? {
+        skipped: false,
+        trackCount: saved.trackCount,
+        tracksReused: saved.trackCount,
+        tracksQueued: 0,
+      }
+    : { skipped: true, reason: "detached" };
+}
+
 export async function syncStaticPlaylistImportHere({
   playlistId,
   user,
@@ -318,10 +334,11 @@ export async function syncStaticPlaylistImportHere({
   const playlist = flowPlaylistConfig.getStaticPlaylist(playlistId);
   const importSource = isSyncedStaticPlaylist(playlist) ? playlist?.importSource : null;
   if (!playlist || !importSource) return { skipped: true, reason: "no-import-source" };
-  if (!force && !isImportSourceDue(importSource)) return { skipped: true, reason: "not-due" };
+  if (!syncRequested(importSource, force)) return { skipped: true, reason: "not-due" };
   assertSyncPlaylistAccess(user, playlist);
   const ownerUserId = playlist.ownerUserId ?? user?.id;
   try {
+    if (importSource.recipe) return await syncSmart(playlist);
     const externalPlaylistId = String(importSource.externalId || "").trim();
     const source = await fetchImportSourceForSync(importSource, ownerUserId, externalPlaylistId);
     return await applyOrSkipFetchedImportSource(playlist, importSource, externalPlaylistId, source);
@@ -364,6 +381,13 @@ function getDuePlaylistsToSync() {
   });
 }
 
+const syncConnectionKey = (
+  list: ReturnType<typeof importListFor>,
+  provider: string,
+  ownerUserId: number,
+  externalId: string,
+) => `${list?.connectionKey?.(externalId) ?? list?.label ?? provider}:${ownerUserId}`;
+
 export async function runDueImportSourceSyncs() {
   const results = [];
   const disconnected = new Map<
@@ -373,8 +397,12 @@ export async function runDueImportSourceSyncs() {
   const rejected = new Set<string>();
   for (const { playlist, importSource, ownerUserId } of getDuePlaylistsToSync()) {
     const list = importListFor(importSource.provider);
-    const connectionKey = `${list?.label ?? importSource.provider}:${ownerUserId}`;
-    if (list?.isConnected && (rejected.has(connectionKey) || !list.isConnected(ownerUserId))) {
+    const externalId = importSource.externalId ?? "";
+    const connectionKey = syncConnectionKey(list, importSource.provider, ownerUserId, externalId);
+    if (
+      list?.isConnected &&
+      (rejected.has(connectionKey) || !list.isConnected(ownerUserId, externalId))
+    ) {
       const pending = disconnected.get(connectionKey);
       disconnected.set(connectionKey, {
         provider: list.label,

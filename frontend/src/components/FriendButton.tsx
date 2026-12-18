@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { ConfirmModal } from "./ConfirmModal";
 import { Check, Clock, Plus, X } from "./icons";
-import { useFriendActions, useFriends, useHubLink } from "./PlayerFriends";
+import { useFriendActions, useHubLink } from "./PlayerFriends";
+import { useFriends } from "../hooks/useFriends";
 import TooltipButton from "./TooltipButton";
 import { SettingsLink } from "../navigation/settingsRoute";
 

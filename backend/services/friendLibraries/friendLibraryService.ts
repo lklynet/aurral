@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { asAppError } from "../../../lib/errors.ts";
 import { db } from "../../config/db-sqlite.ts";
+import { syncArtistGenreIndex } from "../../config/library-genre-index.ts";
 import type {
   HubLinksRow,
   LibraryAlbumsRow,
@@ -536,7 +537,10 @@ function upsertPeerArtist(
       timestamp,
       timestamp,
     );
-    if (inserted) return inserted;
+    if (inserted) {
+      syncArtistGenreIndex(db, inserted);
+      return inserted;
+    }
   }
   return upsertLibraryArtist({
     identityKey,

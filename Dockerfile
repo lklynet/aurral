@@ -1,4 +1,4 @@
-FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS node-base
+FROM node:26.15.1-trixie-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b AS node-base
 
 FROM ghcr.io/voidzero-dev/vite-plus:1.10.0@sha256:957b6ca9cd859e902b1f7ad41fc280dfeb9b7756f7c994fc7e75474cfa7c69bc AS vite-plus
 
@@ -63,8 +63,8 @@ RUN --mount=from=cloudflared,target=/src \
     cp /src/usr/local/bin/cloudflared /cloudflared/usr/local/bin/ && \
     find /cloudflared -exec touch -d @0 {} +
 
-ADD --chmod=755 --checksum=sha256:72dc239eb5d7706361f166198753981d5353ef2d44672d0a5034a57ce595b26d \
-    https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/yt-dlp \
+ADD --chmod=755 --checksum=sha256:64dc23fcd1838b1c085d20b4e60c63add7d8847f93348f58f28dc91ddf9a07cf \
+    https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp \
     /yt-dlp/usr/local/bin/yt-dlp
 RUN find /yt-dlp -exec touch -d @0 {} +
 

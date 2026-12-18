@@ -393,8 +393,8 @@ test("library pages return bounded collection responses", async () => {
   assert.equal(available.items[0]?.source, "aurral");
   assert.equal(available.items[0]?.available, true);
   assert.equal("trackList" in (available.items[0]?.metadata ?? {}), false);
+  assert.deepEqual(available.items[0]?.metadata?.genres, ["Indie Rock"]);
   assert.deepEqual(available.items[0]?.metadata?.tags, {
-    genre: ["Indie Rock"],
     releasetype: "ep",
   });
   assert.equal(available.items[0]?.releaseTagged, true);

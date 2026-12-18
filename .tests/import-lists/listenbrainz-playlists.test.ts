@@ -178,3 +178,14 @@ test("ListenBrainz playlist imports retain JSPF cover artwork", async () => {
   );
   assert.equal(playlist.artworkUrl, "https://images.example.test/playlist.jpg");
 });
+
+test("playlist imports never send custom server credentials to ListenBrainz.org", async () => {
+  scrobbleConnectionStore.saveConnection(7, "listenbrainz", {
+    token: "local-token",
+    displayName: "river",
+    baseUrl: "https://scrobbler.example.org",
+  });
+  const get = vi.spyOn(http, "get").mockRejectedValue(new Error("Unexpected request"));
+  await assert.rejects(listenbrainzPlaylistClient.listPlaylists(7), { statusCode: 401 });
+  assert.equal(get.mock.calls.length, 0);
+});

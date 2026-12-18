@@ -2,19 +2,34 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import * as v from "valibot";
 import { db, dbHelpers } from "../../config/db-sqlite.ts";
 import { decryptWithKey, encryptWithKey } from "../../config/encryption.ts";
-import { dbOps } from "../../db/helpers/index.ts";
-import { getSettingsEncryptionKey } from "../../db/helpers/settings.ts";
+import {
+  getJSONSetting,
+  getSettingsEncryptionKey,
+  setJSONSetting,
+} from "../../db/helpers/rawSettings.ts";
 import type { PluginsRow } from "../../db/rows.ts";
-import { resolveDownloadRoot } from "../downloadPaths.ts";
+import { resolveDownloadRoot } from "../downloadFolderConfig.ts";
 import {
   DEFAULT_PLUGIN_PRIORITY,
+  PLUGIN_HOST_FEATURES,
   pluginDataFolder,
   pluginManifestSchema,
   type PluginEvent,
   type PluginFolder,
   type PluginManifest,
 } from "./pluginManifest.ts";
+import {
+  clearAllPluginUserTokens,
+  isPluginUserApiKey,
+  issuePluginUserToken,
+  lookupPluginUserToken,
+  revokePluginUserTokensForPlugin,
+  type PluginUserApiScope,
+} from "./pluginUserTokens.ts";
+import { purgePluginUserData, resolvePluginUserSettings } from "./pluginUserStore.ts";
+import type { RequestUser } from "../../middleware/requestUser.ts";
 
+export const EXCLUSIVE_ALBUMS = "aurral.exclusiveAlbums";
 const SAFE_MODE_KEY = "pluginSafeMode";
 const UPDATES_CHECKED_KEY = "pluginUpdatesCheckedAt";
 const API_KEY_PREFIX = "aurral_plugin_";
@@ -101,11 +116,12 @@ export function isSafeModeForced() {
 }
 
 export function isSafeMode() {
-  return isSafeModeForced() || dbOps.getJSONSetting(SAFE_MODE_KEY, v.boolean()) === true;
+  return isSafeModeForced() || getJSONSetting(SAFE_MODE_KEY, v.boolean()) === true;
 }
 
 export function setSafeMode(enabled: boolean) {
-  dbOps.setJSONSetting(SAFE_MODE_KEY, enabled);
+  setJSONSetting(SAFE_MODE_KEY, enabled);
+  if (enabled) clearAllPluginUserTokens();
 }
 
 export function readPlugins() {
@@ -141,6 +157,9 @@ export function activePlugin(id: string) {
 export const isCapabilityOn = (plugin: InstalledPlugin, key: string) =>
   !plugin.disabled.includes(key);
 
+export const hasPersonalSettings = (plugin: InstalledPlugin) =>
+  plugin.manifest.personalSettings.length > 0 && isCapabilityOn(plugin, "personalSettings");
+
 const apiKeyFor = (id: string) =>
   `${API_KEY_PREFIX}${id}_${createHmac("sha256", getSettingsEncryptionKey())
     .update(`plugin-api:${id}`)
@@ -149,28 +168,98 @@ const apiKeyFor = (id: string) =>
 const hasApiAccess = (plugin: InstalledPlugin) =>
   plugin.manifest.apiAccess && isCapabilityOn(plugin, "api");
 
+export const hasUserAccess = (plugin: InstalledPlugin) =>
+  plugin.manifest.userAccess && isCapabilityOn(plugin, "userAccess");
+
+export const pluginLoopbackApiUrl = () => `http://127.0.0.1:${process.env.PORT || 3001}/api`;
+
 export function pluginInput(plugin: InstalledPlugin) {
+  const { [EXCLUSIVE_ALBUMS]: _exclusiveAlbums, ...settings } = plugin.settings;
   return {
     settings: {
       ...Object.fromEntries(
-        plugin.manifest.settings.flatMap((setting) =>
-          setting.type === "boolean" ? [[setting.key, false]] : [],
-        ),
+        plugin.manifest.settings.flatMap((setting) => {
+          if (setting.default !== undefined) return [[setting.key, setting.default]];
+          return setting.type === "boolean" ? [[setting.key, false]] : [];
+        }),
       ),
-      ...plugin.settings,
+      ...settings,
     },
     libraryFolder: resolveDownloadRoot(),
     dataFolder: pluginDataFolder(plugin.id),
+    hostFeatures: [...PLUGIN_HOST_FEATURES],
     ...(hasApiAccess(plugin) && {
       api: {
-        url: `http://127.0.0.1:${process.env.PORT || 3001}/api`,
+        url: pluginLoopbackApiUrl(),
         key: apiKeyFor(plugin.id),
       },
     }),
   };
 }
 
+export async function withPluginUserContext<Result>(
+  plugin: InstalledPlugin,
+  user: Pick<RequestUser, "id" | "username" | "role">,
+  options: { scope: PluginUserApiScope; ttlMs: number; allowUserApi?: boolean },
+  run: (context: {
+    user: { id: number; username: string; role: string };
+    userSettings: PluginSettingValues;
+    userApi?: { url: string; key: string; scope: PluginUserApiScope };
+  }) => Promise<Result>,
+): Promise<Result> {
+  const userSettings = hasPersonalSettings(plugin)
+    ? resolvePluginUserSettings(user.id, plugin)
+    : {};
+  const canIssue =
+    options.allowUserApi !== false &&
+    !isSafeMode() &&
+    hasUserAccess(plugin) &&
+    Number.isSafeInteger(user.id) &&
+    user.id > 0;
+  const grant = canIssue
+    ? issuePluginUserToken({
+        pluginId: plugin.id,
+        userId: user.id,
+        scope: options.scope,
+        ttlMs: options.ttlMs + 2_000,
+      })
+    : null;
+  try {
+    return await run({
+      user: { id: user.id, username: user.username, role: user.role },
+      userSettings,
+      ...(grant && {
+        userApi: {
+          url: pluginLoopbackApiUrl(),
+          key: grant.token,
+          scope: options.scope,
+        },
+      }),
+    });
+  } finally {
+    grant?.revoke();
+  }
+}
+
 export const isPluginApiKey = (key: string) => key.startsWith(API_KEY_PREFIX);
+
+export { isPluginUserApiKey };
+
+export function pluginUserGrantForApiKey(key: string) {
+  if (isSafeMode() || !isPluginUserApiKey(key)) return null;
+  const grant = lookupPluginUserToken(key);
+  if (!grant) return null;
+  const plugin = readPlugin(grant.pluginId);
+  if (
+    !plugin?.manifest ||
+    !plugin.enabled ||
+    !isPluginReady({ ...plugin, manifest: plugin.manifest }) ||
+    !hasUserAccess({ ...plugin, manifest: plugin.manifest })
+  ) {
+    return null;
+  }
+  return grant;
+}
 
 const testing = new Map<string, number>();
 
@@ -257,6 +346,9 @@ export function savePlugin(
     Date.now(),
     plugin.id,
   );
+  if (patch.enabled === false || patch.disabled?.includes("userAccess")) {
+    revokePluginUserTokensForPlugin(plugin.id);
+  }
   if (patch.enabled === undefined) return;
   updateError.run(null, plugin.id);
   clearBroken.run(plugin.id);
@@ -273,6 +365,7 @@ export function recordPluginError(id: string, message: string | null) {
 }
 
 export function disablePlugin(id: string, reason: string) {
+  revokePluginUserTokensForPlugin(id);
   disableRow.run(reason, Date.now(), id);
 }
 
@@ -285,11 +378,11 @@ export function savePluginUpdate(id: string, manifest: PluginManifest | null) {
 }
 
 export function pluginUpdatesCheckedAt() {
-  return dbOps.getJSONSetting(UPDATES_CHECKED_KEY, v.number());
+  return getJSONSetting(UPDATES_CHECKED_KEY, v.number());
 }
 
 export function markPluginUpdatesChecked(at: number) {
-  dbOps.setJSONSetting(UPDATES_CHECKED_KEY, at);
+  setJSONSetting(UPDATES_CHECKED_KEY, at);
 }
 
 export function markPluginScheduled(id: string, at: number) {
@@ -297,6 +390,8 @@ export function markPluginScheduled(id: string, at: number) {
 }
 
 export function forgetPlugin(id: string) {
+  revokePluginUserTokensForPlugin(id);
+  purgePluginUserData(id);
   deleteRow.run(id);
 }
 
@@ -320,6 +415,9 @@ export function activePluginSources() {
       albums: plugin.manifest.downloadSource?.albums === true,
       upgrades: plugin.manifest.downloadSource?.upgrades === true,
       keeps: plugin.manifest.downloadSource?.keeps === true,
+      exclusiveAlbums:
+        plugin.manifest.downloadSource?.keeps === true &&
+        plugin.settings[EXCLUSIVE_ALBUMS] === true,
     }));
 }
 

@@ -1,5 +1,5 @@
 import { getPathParts } from "./candidateNormalizer.ts";
-import { foldDiacritics } from "../providers/metadataRanking.ts";
+import { foldDiacritics, hasNonAscii } from "../providers/metadataRanking.ts";
 import { coreAlbumTitle, discFolderNumber, isReleaseNoiseWord } from "./titleText.ts";
 
 // Aurral-owned semantic variant policy.
@@ -119,7 +119,16 @@ export function sameMixCredit(left: string[] | null, right: string[] | null) {
 }
 
 function normalizeVariantText(value: string | null | undefined) {
-  return String(value || "")
+  const str = String(value || "");
+  if (!str) return "";
+  if (!hasNonAscii(str)) {
+    return str
+      .toLowerCase()
+      .replace(/&/g, " and ")
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+  }
+  return str
     .toLowerCase()
     .replace(/&/g, " and ")
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
@@ -139,10 +148,11 @@ function readContentRating(text: string): "clean" | "explicit" | null {
   return null;
 }
 
-export function extractVariants(value: string | null | undefined) {
-  const rawText = String(value || "");
-  const text = normalizeVariantText(rawText);
-  const variants: VariantFlags = {
+const ANY_EXTRACT_VARIANT_HINT =
+  /live|concert|acoustic|unplugged|instrumental|karaoke|demo|outtake|cover|tribute|re-?recorded|sped|slowed|reverb|nightcore|8d|master|rehearsal|edit|extended|full|long|mix|rework|bootleg|vip|mash|alternat|mono|stereo|clean|censored|explicit/i;
+
+function createEmptyVariantFlags(): VariantFlags {
+  return {
     live: false,
     acoustic: false,
     instrumental: false,
@@ -156,9 +166,28 @@ export function extractVariants(value: string | null | undefined) {
     remaster: false,
     remix: false,
   };
+}
+
+function applyVariantPatterns(variants: VariantFlags, rawText: string, text: string) {
   for (const { value: name, pattern } of VARIANT_PATTERNS) {
     if (pattern.test(rawText) || pattern.test(text)) variants[name] = true;
   }
+}
+
+export function extractVariants(value: string | null | undefined) {
+  const rawText = String(value || "");
+  const variants = createEmptyVariantFlags();
+  if (!rawText || !ANY_EXTRACT_VARIANT_HINT.test(rawText)) {
+    return {
+      ...variants,
+      mixVariant: null,
+      mixCredit: null,
+      monoStereo: null,
+      contentRating: null,
+    };
+  }
+  const text = normalizeVariantText(rawText);
+  applyVariantPatterns(variants, rawText, text);
   // "(Original Mix) [2013]" is not a "Mix 2013". The first group is the
   // song's own name, so only the groups after it can end in a version.
   const groups = rawText.split(/[()[\]{}]|\s[-–—]+\s/u).map(normalizeVariantText);
@@ -415,16 +444,24 @@ const ANY_LABEL_VERSION = new RegExp(
 );
 
 function spacedWords(folded: string) {
-  const words = folded
-    .replace(/&/gu, " and ")
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
+  if (!folded) return " ";
+  const words = !hasNonAscii(folded)
+    ? folded
+        .replace(/&/g, " and ")
+        .replace(/[^a-z0-9]+/g, " ")
+        .trim()
+    : folded
+        .replace(/&/gu, " and ")
+        .replace(/[^\p{L}\p{N}]+/gu, " ")
+        .trim();
   return words ? ` ${words} ` : " ";
 }
 
 // The words of a label: scene names separate words with "_" or ".".
 function labelWords(value: string | null | undefined) {
-  return spacedWords(foldDiacritics(String(value || "")).toLowerCase());
+  const str = String(value || "");
+  if (!str) return " ";
+  return spacedWords(hasNonAscii(str) ? foldDiacritics(str).toLowerCase() : str.toLowerCase());
 }
 
 // The groups of a label that names a version, read once for every request
@@ -433,7 +470,9 @@ function labelWords(value: string | null | undefined) {
 // its dash pieces for names that stand alone. Taking names out only removes
 // words, so a label without a version word names none.
 function readLabel(label: string | null | undefined) {
-  const folded = foldDiacritics(String(label || "")).toLowerCase();
+  const str = String(label || "");
+  if (!str) return null;
+  const folded = hasNonAscii(str) ? foldDiacritics(str).toLowerCase() : str.toLowerCase();
   if (!ANY_LABEL_VERSION.test(spacedWords(folded))) return null;
   return folded
     .replace(/_/gu, " ")

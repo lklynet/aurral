@@ -35,14 +35,13 @@ import {
 } from "./releaseResolver.ts";
 import {
   getDownloadSourceNotConfiguredMessage,
-  getEnabledDownloadSources,
   isDownloadSourceEnabled,
   isAlbumGrabSource,
   isAlbumGrabSourceId,
   getSourceLabel,
   isAnyDownloadSourceConfigured,
   getNoSourceMessage,
-  servesRequest,
+  sourcesFor,
   type SourceOrder,
 } from "./downloadSourceService.ts";
 import { blockPipelineJobForReview, SEARCH_RESET } from "./pipelineHelpers.ts";
@@ -70,7 +69,6 @@ import { fillJobFromLibrary } from "./downloadJobs/fileReuse.ts";
 // priority order and hands the step to that source's adapter. Every source
 // shares the download-pipeline queue.
 const slskdClient = getDownloadClient("slskd");
-const BUSY_SOURCE_WAIT_LIMIT_MS = 6 * 60 * 60 * 1000;
 
 type SlskdStepPayload = Parameters<typeof processSlskdPipelinePayload>[0];
 type SourceError = { source: string; message: string };
@@ -155,7 +153,7 @@ async function filledFromLibrary(job: DownloadJob) {
   }
 }
 
-async function failJob(job: DownloadJob, message: string) {
+export async function failJob(job: DownloadJob, message: string) {
   if (job.upgradeForJobId) {
     await finalizeQualityUpgradeFailure(job, message);
     return;
@@ -225,11 +223,10 @@ function eligiblePipelineSources(payload: PipelinePayload) {
     ? new Set(payload.allowedSources)
     : null;
   const job = payload.jobId ? downloadTracker.getJob(payload.jobId) : null;
-  return getEnabledDownloadSources(sourceOrder(payload)).filter(
+  return sourcesFor(job, sourceOrder(payload)).filter(
     (source) =>
       (!allowedSources || allowedSources.has(source.id)) &&
-      (payload.albumGrab !== true || isAlbumGrabSource(source)) &&
-      servesRequest(source, job),
+      (payload.albumGrab !== true || isAlbumGrabSource(source)),
   );
 }
 
@@ -447,11 +444,11 @@ async function waitForBusySource(
     return searchByReleaseAfterQuickSearch({ ...exhausted, source: null }, job, null);
   }
   const since = payload.busySince || Date.now();
-  if (!next || Date.now() - since >= BUSY_SOURCE_WAIT_LIMIT_MS) {
+  if (!next || Date.now() - since >= error.waitLimitMs) {
     return failOrTryNextSource(
       { ...payload, busySince: null },
       job,
-      `${error.message}. Aurral stopped waiting after ${BUSY_SOURCE_WAIT_LIMIT_MS / 3_600_000} hours`,
+      `${error.message}. Aurral stopped waiting after ${error.waitLimitMs / 60_000} minutes`,
     );
   }
   return scheduleBusyWaitStep(payload, next, job, source.id, error, since);

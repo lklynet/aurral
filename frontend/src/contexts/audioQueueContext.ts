@@ -57,6 +57,7 @@ export type AudioVolumeValue = {
 
 export type AudioQueueActionsValue = Pick<
   AudioQueueValue,
+  | "capturePlayback"
   | "getPosition"
   | "getBufferedEnd"
   | "subscribeSeek"
@@ -90,12 +91,7 @@ export type AudioQueueActionsValue = Pick<
 
 export type AudioQueueValue = {
   playDownloaded?: (track: QueueTrack, fromEntryId: string | null) => void;
-  preview?: {
-    start: (track: QueueTrack) => void;
-    end: () => void;
-    active: boolean;
-    interrupted: { track: QueueEntry; position: number } | null;
-  };
+  promotePreview?: (entryId: string, track: QueueTrack) => void;
   queue: QueueEntry[];
   upcoming: { index: number; track: QueueEntry }[];
   currentTrack: QueueEntry | null;
@@ -109,6 +105,7 @@ export type AudioQueueValue = {
   isLoading: boolean;
   isStarting: boolean;
   duration: number;
+  capturePlayback?: () => MediaStream | null;
   getPosition: () => number;
   getBufferedEnd: () => number;
   subscribeSeek: (listener: () => void) => () => void;

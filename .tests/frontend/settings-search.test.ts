@@ -86,6 +86,10 @@ test("settings paths fall back to profile and resolve legacy aliases", () => {
     section: resolveSettingsPath("library", true).section,
     item: "monitoring",
   });
+  assert.deepEqual(
+    resolveSettingsPath("appearance/themes", false),
+    resolveSettingsPath("appearance", false),
+  );
   assert.equal(resolveSettingsPath("general", true).section.id, "system");
   for (const inherited of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
     assert.equal(resolveSettingsPath(inherited, true).section.id, "profile");
@@ -98,9 +102,9 @@ test("visible labels and import sources lead to their actual settings", () => {
     "immersive mode": "appearance",
     "artwork tint": "appearance",
     theme: "appearance",
-    "manage themes": "appearance/themes",
-    "create theme": "appearance/themes",
-    "import theme": "appearance/themes",
+    "custom theme": "appearance",
+    "create theme": "appearance",
+    "edit theme": "appearance",
     "imported history": "listening/spotify",
     "bring your own history": "listening/history",
     "google takeout": "listening/spotify",

@@ -147,6 +147,7 @@ export interface DownloadJobsRow {
   retry_cycle: number;
   active_attempt_id: string | null;
   cancelled_at: number | null;
+  quality_upgrade_misses: number;
 }
 
 export interface DownloadJobsRevisionRow {
@@ -161,6 +162,21 @@ export interface DownloadProviderWorkRow {
   work_id: string;
   username: string;
   created_at: number;
+}
+
+export interface EditorialImpressionsRow {
+  user_id: number;
+  playlist_id: string;
+  last_shown_at: number;
+  shown_count: number;
+  last_opened_at: number;
+  last_played_at: number;
+}
+
+export interface ExcludedScrobblesRow {
+  event_id: number;
+  provider: string;
+  account: string;
 }
 
 export interface FlowsRow {
@@ -339,11 +355,22 @@ export interface LibraryArtistsRow {
   updated_at: number;
 }
 
+export interface LibraryCatalogGenresRow {
+  entity_kind: string;
+  mbid: string;
+  genres_json: string;
+  status: string;
+  policy_version: number;
+  updated_at: number;
+}
+
 export interface LibraryEntityGenresRow {
   entity_kind: string;
   entity_id: number;
   name: string;
   genre_key: string;
+  rank: number;
+  source: string;
 }
 
 export interface LibraryExportRevisionRow {
@@ -501,6 +528,7 @@ export interface MetadataResponseCacheRow {
   response: Buffer;
   fresh_until: number;
   stale_until: number;
+  fields_json: string | null;
 }
 
 export interface MusicbrainzArtistMbidCacheRow {
@@ -532,6 +560,7 @@ export interface PlayEventsRow {
   source: string;
   created_at: number;
   external_id: string | null;
+  include_in_taste: number;
 }
 
 export interface PlaylistMembersRow {
@@ -593,6 +622,21 @@ export interface PluginDevKeysRow {
   created_at: number;
   expires_at: number;
   last_used_at: number | null;
+}
+
+export interface PluginUserPreferencesRow {
+  user_id: number;
+  plugin_id: string;
+  pinned: number;
+  hidden_placements: string;
+  updated_at: number;
+}
+
+export interface PluginUserSettingsRow {
+  user_id: number;
+  plugin_id: string;
+  settings: string;
+  updated_at: number;
 }
 
 export interface PluginsRow {
@@ -747,6 +791,11 @@ export interface SubsonicStarsRow {
   entity_key: string;
   created_at: number;
   catalog_json: string | null;
+}
+
+export interface TasteExclusionsRow {
+  user_id: number;
+  item_key: string;
 }
 
 export interface TrendingChartDaysRow {

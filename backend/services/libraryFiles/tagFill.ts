@@ -4,8 +4,11 @@ import {
   UnsupportedTagFormatError,
 } from "../audioTags.ts";
 import { isSameLibraryName } from "../libraryMediaStore.ts";
+import { listenbrainzLookupRecording } from "../apiClients/listenbrainz.ts";
 import {
   getAlbumByMbid,
+  getArtistByMbid,
+  getCachedArtistByMbid,
   getRecordingReleases,
   getReleaseByMbid,
   getReleaseByTrackMbid,
@@ -20,6 +23,8 @@ import type {
   NormalizedRelease,
   NormalizedTrack,
 } from "../providers/metadataMappers.ts";
+import { isPlaceholderArtist, normalizeCatalogGenres } from "../genrePolicy.ts";
+import { getStoredCatalogGenres, recordCatalogGenres } from "../libraryCatalogGenres.ts";
 
 interface TagFillAlbum {
   releaseGroupMbid: string | null;
@@ -678,13 +683,61 @@ function matchMusicBrainzTrack(
   return matchByTitleAndPosition(releaseScope, file, hints.softDiscNumber);
 }
 
+function fallbackArtistMbidForAlbum(
+  mbAlbum: NormalizedAlbum,
+  track?: NormalizedTrack | null,
+): string | null {
+  const artists: NormalizedAlbum["artists"] = Array.isArray(mbAlbum.artists) ? mbAlbum.artists : [];
+  const albumArtist = artists.find((entry) => entry.id === mbAlbum.artistId) || artists[0] || null;
+  const candidate = isPlaceholderArtist(albumArtist?.name, mbAlbum.artistId)
+    ? track?.artistId
+    : mbAlbum.artistId || albumArtist?.id;
+  if (!candidate || isPlaceholderArtist(null, candidate)) return null;
+  return candidate;
+}
+
+export async function resolveCatalogGenresForAlbum(
+  mbAlbum: NormalizedAlbum,
+  track?: NormalizedTrack | null,
+  { fetchArtist = false }: { fetchArtist?: boolean } = {},
+): Promise<string[]> {
+  recordCatalogGenres("album", mbAlbum.id, mbAlbum.genres);
+  const albumGenres = normalizeCatalogGenres(mbAlbum.genres);
+  if (albumGenres.length) return albumGenres;
+
+  const fallbackArtistMbid = fallbackArtistMbidForAlbum(mbAlbum, track);
+  if (!fallbackArtistMbid) return [];
+
+  const stored = getStoredCatalogGenres("artist", fallbackArtistMbid);
+  if (stored) return stored.genres;
+
+  const cached = await getCachedArtistByMbid(fallbackArtistMbid).catch(() => null);
+  if (cached) {
+    recordCatalogGenres("artist", fallbackArtistMbid, cached.genres);
+    return normalizeCatalogGenres(cached.genres);
+  }
+  if (!fetchArtist) return [];
+  try {
+    const fetched = await getArtistByMbid(fallbackArtistMbid, {
+      allowMusicBrainzFallback: false,
+    });
+    recordCatalogGenres("artist", fallbackArtistMbid, fetched.genres);
+    return normalizeCatalogGenres(fetched.genres);
+  } catch {
+    return [];
+  }
+}
+
 export function musicBrainzTags(
   mbAlbum: NormalizedAlbum,
   { release, track }: { release: NormalizedRelease; track: NormalizedTrack },
+  fallbackGenres?: readonly string[],
 ) {
   const artists: NormalizedAlbum["artists"] = Array.isArray(mbAlbum.artists) ? mbAlbum.artists : [];
   const albumArtist = artists.find((entry) => entry.id === mbAlbum.artistId) || artists[0] || null;
   const trackArtist = artists.find((entry) => entry.id === track.artistId);
+  const albumGenres = normalizeCatalogGenres(mbAlbum.genres);
+  const genres = albumGenres.length ? albumGenres : normalizeCatalogGenres(fallbackGenres);
   return {
     title: track.title,
     artist: track.artistId ? trackArtist?.name : albumArtist?.name,
@@ -693,7 +746,7 @@ export function musicBrainzTags(
     year: yearOf(mbAlbum.releaseDate),
     trackNumber: track.trackNumber || 0,
     discNumber: track.mediumNumber || 1,
-    genres: mbAlbum.genres.slice(0, 5),
+    genres,
     artistMbid: track.artistId || mbAlbum.artistId,
     albumArtistMbid: mbAlbum.artistId,
     releaseGroupMbid: mbAlbum.id,
@@ -888,6 +941,7 @@ function buildTagFillLookupInputs(
     explicitTrackNumber,
     explicitDiscNumber,
     albumTitle,
+    embeddedTitle: current.title.trim(),
   };
 }
 
@@ -895,9 +949,10 @@ function buildTagFillResponse(
   current: CurrentTagsForPlanning,
   hydratedAlbum: NormalizedAlbum,
   match: NonNullable<ReturnType<typeof matchMusicBrainzTrack>>,
+  fallbackGenres: readonly string[] = [],
 ) {
   const tags = Object.fromEntries(
-    Object.entries(musicBrainzTags(hydratedAlbum, match)).filter(
+    Object.entries(musicBrainzTags(hydratedAlbum, match, fallbackGenres)).filter(
       ([field, value]) => !isEmpty(value) && isMissingAudioTagValue(field, current[field]),
     ),
   );
@@ -993,14 +1048,227 @@ export type TagFillPlan = {
   unmatched?: boolean;
 };
 
+async function resolveAlbumByRecordingFallback(
+  album: TagFillAlbum,
+  file: TagFillFile,
+  inputs: ReturnType<typeof buildTagFillLookupInputs>,
+): Promise<ResolvedMusicBrainzAlbum | null> {
+  const artistName = inputs.normalizedArtist.name;
+  if (!artistName || !file.title || inputs.recordingMbid) return null;
+  const mapped = await listenbrainzLookupRecording({
+    artistName,
+    recordingName: file.title,
+    releaseName: inputs.albumTitle || null,
+  });
+  if (!mapped?.recordingMbid) return null;
+  return resolveAlbumFromRecordingMbid(
+    mapped.recordingMbid,
+    album,
+    inputs.normalizedArtist,
+    file,
+    inputs.albumTitle,
+    artistName,
+    {
+      releaseTrackMbid: inputs.releaseTrackMbid || null,
+      explicitTrackNumber: inputs.explicitTrackNumber,
+      explicitDiscNumber: inputs.explicitDiscNumber,
+    },
+  );
+}
+
 // Which of a file's empty tags MusicBrainz can fill in. Tags the file already
 // has are never planned, and a file without a confident match gets none.
+export type IsrcFillHint = {
+  recordingMbid?: string | null;
+  albumMbid?: string | null;
+};
+
+const GENERIC_TRACK_TITLE =
+  /^(?:(?:track|audio\s*track|song)\s*[-_#]?\s*\d+|\d+|unknown(?:\s+title)?)$/i;
+
+function isValidIsrcTrackMatch(
+  track: NormalizedTrack,
+  file: TagFillFile,
+  embeddedTitle: string,
+): boolean {
+  if (
+    file.durationMs &&
+    track.durationMs &&
+    Math.abs(file.durationMs - track.durationMs) > LENGTH_TOLERANCE_MS
+  ) {
+    return false;
+  }
+  if (
+    embeddedTitle &&
+    !GENERIC_TRACK_TITLE.test(embeddedTitle) &&
+    !isSameLibraryName(track.title, embeddedTitle)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function candidateMatchesAlbumTitle(candidate: NormalizedAlbum, albumTitle: string): boolean {
+  if (!albumTitle) return true;
+  if (isSameLibraryName(candidate.title, albumTitle)) return true;
+  return candidate.releases.some(
+    (release) => Boolean(release.title) && isSameLibraryName(release.title, albumTitle),
+  );
+}
+
+function trackMatchesRecordingArtist(
+  track: NormalizedTrack,
+  recordingMbid: string,
+  normalizedArtist: { name?: string | null; mbid?: string | null },
+) {
+  const sameRecording =
+    normalizeMbid(track.recordingId) === recordingMbid ||
+    track.oldRecordingIds.some((oldId) => normalizeMbid(oldId) === recordingMbid);
+  if (!sameRecording) return false;
+  if (normalizedArtist.mbid && track.artistId === normalizedArtist.mbid) return true;
+  return Boolean(
+    normalizedArtist.name &&
+    track.credits?.some((credit) => isSameLibraryName(credit.name, normalizedArtist.name || "")),
+  );
+}
+
+function candidateMatchesIsrcArtist(
+  candidate: NormalizedAlbum,
+  recordingMbid: string,
+  normalizedArtist: TagFillArtist,
+): boolean {
+  if (!normalizedArtist.name && !normalizedArtist.mbid) return true;
+  if (matchesAlbumArtist(candidate, normalizedArtist)) return true;
+  return candidate.releases.some((release) =>
+    release.tracks.some((track) =>
+      trackMatchesRecordingArtist(track, recordingMbid, normalizedArtist),
+    ),
+  );
+}
+
+async function resolveHintedAlbumCandidate(
+  hintedAlbumMbid: string | null,
+  recordingMbid: string,
+  file: TagFillFile,
+  inputs: ReturnType<typeof buildTagFillLookupInputs>,
+): Promise<ResolvedMusicBrainzAlbum | null> {
+  if (!hintedAlbumMbid) return null;
+  const candidate = await albumOrNone(hintedAlbumMbid).catch(() => null);
+  if (!candidate || !candidateMatchesAlbumTitle(candidate, inputs.albumTitle)) return null;
+  if (!candidateMatchesIsrcArtist(candidate, recordingMbid, inputs.normalizedArtist)) return null;
+  const verifiedMatch = matchMusicBrainzTrack(candidate, file, {
+    recordingMbid,
+    explicitTrackNumber: inputs.explicitTrackNumber,
+    explicitDiscNumber: inputs.explicitDiscNumber,
+  });
+  return verifiedMatch && isValidIsrcTrackMatch(verifiedMatch.track, file, inputs.embeddedTitle)
+    ? { album: candidate, recordingMbid }
+    : null;
+}
+
+function validateIsrcResolvedAlbum(
+  resolved: ResolvedMusicBrainzAlbum | null,
+  recordingMbid: string,
+  file: TagFillFile,
+  inputs: ReturnType<typeof buildTagFillLookupInputs>,
+) {
+  if (!resolved) return null;
+  const verified = matchMusicBrainzTrack(resolved.album, file, {
+    recordingMbid,
+    releaseMbid: normalizeMbid(resolved.releaseMbid) || null,
+    explicitTrackNumber: inputs.explicitTrackNumber,
+    explicitDiscNumber: inputs.explicitDiscNumber,
+    eligibleReleaseMbids: resolved.eligibleReleaseMbids ?? null,
+  });
+  return verified && isValidIsrcTrackMatch(verified.track, file, inputs.embeddedTitle)
+    ? resolved
+    : null;
+}
+
+async function resolveAlbumFromIsrcHint(
+  hint: IsrcFillHint | null | undefined,
+  album: TagFillAlbum,
+  file: TagFillFile,
+  inputs: ReturnType<typeof buildTagFillLookupInputs>,
+): Promise<ResolvedMusicBrainzAlbum | null> {
+  const hasExplicitMbid =
+    inputs.releaseGroupMbid ||
+    inputs.releaseMbid ||
+    inputs.releaseTrackMbid ||
+    inputs.recordingMbid;
+  const recordingMbid = hasExplicitMbid ? null : normalizeMbid(hint?.recordingMbid);
+  if (!recordingMbid) return null;
+  const byRecording = await resolveAlbumFromRecordingMbid(
+    recordingMbid,
+    album,
+    inputs.normalizedArtist,
+    file,
+    inputs.albumTitle,
+    inputs.normalizedArtist.name || "",
+    {
+      releaseTrackMbid: null,
+      explicitTrackNumber: inputs.explicitTrackNumber,
+      explicitDiscNumber: inputs.explicitDiscNumber,
+    },
+  ).catch(() => null);
+  return (
+    validateIsrcResolvedAlbum(byRecording, recordingMbid, file, inputs) ??
+    resolveHintedAlbumCandidate(normalizeMbid(hint?.albumMbid), recordingMbid, file, inputs)
+  );
+}
+
+async function resolveTrackMatchWithIsrcHint(
+  resolved: ResolvedMusicBrainzAlbum,
+  file: TagFillFile,
+  inputs: ReturnType<typeof buildTagFillLookupInputs>,
+  isrcHint: IsrcFillHint | null | undefined,
+) {
+  const hasEmbeddedEvidence = Boolean(
+    inputs.currentReleaseMbid || inputs.currentReleaseTrackMbid || inputs.currentRecordingMbid,
+  );
+  const hintedRecordingMbid =
+    !hasEmbeddedEvidence && !resolved.recordingMbid ? normalizeMbid(isrcHint?.recordingMbid) : null;
+  if (hintedRecordingMbid) {
+    const hintedMatch = matchMusicBrainzTrack(resolved.album, file, {
+      recordingMbid: hintedRecordingMbid,
+      releaseMbid: normalizeMbid(resolved.releaseMbid) || null,
+      explicitReleaseMbid: false,
+      releaseTrackMbid: null,
+      explicitTrackNumber: inputs.explicitTrackNumber,
+      explicitDiscNumber: inputs.explicitDiscNumber,
+      eligibleReleaseMbids: resolved.eligibleReleaseMbids ?? null,
+    });
+    if (hintedMatch && isValidIsrcTrackMatch(hintedMatch.track, file, inputs.embeddedTitle)) {
+      return { ok: true as const, album: resolved.album, match: hintedMatch };
+    }
+  }
+  return resolveTrackMatchWithRetry(resolved, file, inputs);
+}
+
+async function resolveTagFillAlbum(
+  albums: Map<string, Promise<ResolvedMusicBrainzAlbum | null>>,
+  album: TagFillAlbum,
+  file: TagFillFile,
+  inputs: ReturnType<typeof buildTagFillLookupInputs>,
+  allowTrackLookup: boolean,
+  isrcHint: IsrcFillHint | null | undefined,
+) {
+  const albumResult = await resolveAlbumWithCache(albums, album, file, inputs, allowTrackLookup);
+  if (!albumResult.ok) return albumResult;
+  const resolved =
+    albumResult.resolved ??
+    (await resolveAlbumFromIsrcHint(isrcHint, album, file, inputs)) ??
+    (await resolveAlbumByRecordingFallback(album, file, inputs).catch(() => null));
+  return { ok: true as const, resolved };
+}
+
 export async function planTagFill(
   {
     filePath,
     album,
     artist,
     file,
+    isrcHint = null,
     allowTrackLookup = false,
     requireWritable = true,
     probeWritable = requireWritable,
@@ -1009,6 +1277,7 @@ export async function planTagFill(
     album: TagFillAlbum;
     artist: TagFillArtist;
     file: TagFillFile;
+    isrcHint?: IsrcFillHint | null;
     allowTrackLookup?: boolean;
     requireWritable?: boolean;
     probeWritable?: boolean;
@@ -1018,7 +1287,14 @@ export async function planTagFill(
   const loaded = await readPlanningTagsOrReason(filePath, requireWritable, probeWritable);
   if (!loaded.ok) return { reason: loaded.reason };
   const inputs = buildTagFillLookupInputs(loaded.current, album, artist, file, allowTrackLookup);
-  const albumResult = await resolveAlbumWithCache(albums, album, file, inputs, allowTrackLookup);
+  const albumResult = await resolveTagFillAlbum(
+    albums,
+    album,
+    file,
+    inputs,
+    allowTrackLookup,
+    isrcHint,
+  );
   if (!albumResult.ok) return { reason: albumResult.reason };
   if (!albumResult.resolved) {
     return {
@@ -1026,7 +1302,7 @@ export async function planTagFill(
       unmatched: true,
     };
   }
-  const matched = await resolveTrackMatchWithRetry(albumResult.resolved, file, inputs);
+  const matched = await resolveTrackMatchWithIsrcHint(albumResult.resolved, file, inputs, isrcHint);
   if (!matched.ok) return { reason: matched.reason };
   if (!matched.match) {
     return {
@@ -1034,5 +1310,6 @@ export async function planTagFill(
       unmatched: true,
     };
   }
-  return buildTagFillResponse(loaded.current, matched.album, matched.match);
+  const fallbackGenres = await resolveCatalogGenresForAlbum(matched.album, matched.match.track);
+  return buildTagFillResponse(loaded.current, matched.album, matched.match, fallbackGenres);
 }

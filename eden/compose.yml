@@ -3,17 +3,19 @@
 # stand-ins and nothing else. Images are pinned by digest so every Eden runs the same.
 
 x-eden-node: &eden-node
-  image: node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5
+  image: node:26.15.1-trixie-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b
   working_dir: /repo
   volumes:
     - ${EDEN_REPO}:/repo:ro
 
 services:
+  ports:
+    <<: *eden-node
+    networks: [default, host-access]
+
   metadata:
     <<: *eden-node
     command: ["node", "eden/metadata/server.ts"]
-    ports:
-      - "127.0.0.1:${EDEN_PORT_METADATA}:5002"
     healthcheck:
       test:
         [
@@ -21,28 +23,6 @@ services:
           "node",
           "-e",
           "fetch('http://127.0.0.1:5002/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
-        ]
-      interval: 2s
-      timeout: 5s
-      retries: 30
-
-  outside:
-    <<: *eden-node
-    command: ["node", "eden/standins/outside.ts"]
-    environment:
-      EDEN_PORT_OUTSIDE: ${EDEN_PORT_OUTSIDE}
-    ports:
-      - "127.0.0.1:${EDEN_PORT_OUTSIDE}:8080"
-    volumes:
-      - ${EDEN_REPO}:/repo:ro
-      - ${EDEN_OUTSIDE}:/outside:ro
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "node",
-          "-e",
-          "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
         ]
       interval: 2s
       timeout: 5s
@@ -57,8 +37,6 @@ services:
       ND_ENABLEINSIGHTSCOLLECTOR: "false"
       ND_SCANNER_SCANONSTARTUP: "true"
       ND_SCANNER_PURGEMISSING: always
-    ports:
-      - "127.0.0.1:${EDEN_PORT_NAVIDROME}:4533"
     volumes:
       - navidrome:/data
       # Same path as on the host, so the tracks in Aurral's playlist files resolve here too.
@@ -78,8 +56,6 @@ services:
         RUN unzip /plugin.zip -d /plugin
         FROM jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
         COPY --from=plugin /plugin /config/plugins/PlaybackReporting_19.0.0.0
-    ports:
-      - "127.0.0.1:${EDEN_PORT_JELLYFIN}:8096"
     volumes:
       - jellyfin-config:/config
       - jellyfin-cache:/cache
@@ -92,8 +68,6 @@ services:
       KOITO_DEFAULT_USERNAME: test
       KOITO_DEFAULT_PASSWORD: password
       KOITO_ALLOWED_HOSTS: "*"
-    ports:
-      - "127.0.0.1:${EDEN_PORT_KOITO}:4110"
     volumes:
       - koito:/etc/koito
 
@@ -103,24 +77,18 @@ services:
     environment:
       GOTIFY_DEFAULTUSER_NAME: test
       GOTIFY_DEFAULTUSER_PASS: password
-    ports:
-      - "127.0.0.1:${EDEN_PORT_GOTIFY}:80"
     volumes:
       - gotify:/app/data
 
   webhook-sink:
     <<: *eden-node
     command: ["node", "eden/standins/webhook-sink.ts"]
-    ports:
-      - "127.0.0.1:${EDEN_PORT_WEBHOOK_SINK}:8080"
 
   oidc:
     <<: *eden-node
     command: ["node", "eden/standins/oidc.ts"]
     environment:
       EDEN_OIDC_ISSUER: http://127.0.0.1:${EDEN_PORT_OIDC}
-    ports:
-      - "127.0.0.1:${EDEN_PORT_OIDC}:8080"
     healthcheck:
       test:
         [
@@ -138,21 +106,15 @@ services:
     image: ghcr.io/jeffvli/feishin@sha256:6c75a4d3b99065ac245e2eb2b693fde3e5f2a6fe41c9e255da4fcb8948071965
     environment:
       ANALYTICS_DISABLED: "true"
-    ports:
-      - "127.0.0.1:${EDEN_PORT_FEISHIN}:9180"
 
   airsonic:
     image: tamland/airsonic-refix@sha256:b043224ae001c3dae162e5d0ad80d7ff0724525bf44e66f3f3be8c541688e1da
-    ports:
-      - "127.0.0.1:${EDEN_PORT_AIRSONIC}:80"
 
   world:
     <<: *eden-node
     command: ["node", "eden/standins/world.ts"]
     environment:
       EDEN_WORLD_HOST_URL: http://127.0.0.1:${EDEN_PORT_WORLD}
-    ports:
-      - "127.0.0.1:${EDEN_PORT_WORLD}:8080"
     volumes:
       - ${EDEN_REPO}:/repo:ro
       - ${EDEN_WORLD}:/world:ro
@@ -183,8 +145,6 @@ services:
       PGID: ${EDEN_GID}
       PROWLARR__AUTH__APIKEY: ede0000000000000000000000000a001
       PROWLARR__AUTH__METHOD: External
-    ports:
-      - "127.0.0.1:${EDEN_PORT_PROWLARR}:9696"
     volumes:
       - prowlarr:/config
 
@@ -196,8 +156,6 @@ services:
       PGID: ${EDEN_GID}
       LIDARR__AUTH__APIKEY: ede0000000000000000000000000a003
       LIDARR__AUTH__METHOD: External
-    ports:
-      - "127.0.0.1:${EDEN_PORT_LIDARR}:8686"
     volumes:
       - lidarr:/config
       - ${EDEN_LIDARR}:/music
@@ -211,8 +169,6 @@ services:
       PGID: ${EDEN_GID}
       NZBGET_USER: test
       NZBGET_PASS: password
-    ports:
-      - "127.0.0.1:${EDEN_PORT_NZBGET}:6789"
     volumes:
       - nzbget:/config
       - ${EDEN_DOWNLOADS}/nzbget:/downloads
@@ -223,8 +179,6 @@ services:
     environment:
       PUID: ${EDEN_UID}
       PGID: ${EDEN_GID}
-    ports:
-      - "127.0.0.1:${EDEN_PORT_SABNZBD}:8080"
     volumes:
       - sabnzbd:/config
       - ${EDEN_DOWNLOADS}/sabnzbd:/downloads
@@ -238,8 +192,6 @@ services:
       # The WebUI refuses a request whose Host port is not its own, so it listens on
       # the same port inside the container as the one published on the host.
       WEBUI_PORT: ${EDEN_PORT_QBITTORRENT}
-    ports:
-      - "127.0.0.1:${EDEN_PORT_QBITTORRENT}:${EDEN_PORT_QBITTORRENT}"
     volumes:
       - qbittorrent:/config
       - ${EDEN_DOWNLOADS}/qbittorrent:/downloads
@@ -291,14 +243,17 @@ services:
       - --slsk-no-dnet
       - --downloads=/downloads/complete
       - --incomplete=/downloads/incomplete
-    ports:
-      - "127.0.0.1:${EDEN_PORT_SLSKD}:5030"
     tmpfs: *slskd-app
     volumes:
       - ${EDEN_DOWNLOADS}/slskd:/downloads
     depends_on:
       - slskd-peer
     healthcheck: *slskd-health
+
+networks:
+  host-access: {}
+  default:
+    internal: true
 
 volumes:
   navidrome:

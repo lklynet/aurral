@@ -11,6 +11,10 @@ import {
 } from "../../frontend/src/utils/searchNavigation.ts";
 import { dedupeAlbums, getSearchAlbumState } from "../../frontend/src/pages/searchPageUtils.ts";
 import { isSearchAlbum } from "../../frontend/src/components/SearchAlbumResults.tsx";
+import {
+  filterPluginSearchResults,
+  type PluginSearchResultItem,
+} from "../../frontend/src/components/PluginSearchResults.tsx";
 import { hasUnifiedResults } from "../../frontend/src/pages/SearchUnifiedResults.tsx";
 
 const libraryAlbum = {
@@ -40,6 +44,48 @@ const track = (overrides: Record<string, unknown>) => ({
   albumTitle: "Pablo Honey",
   inLibrary: false,
   ...overrides,
+});
+
+test("plugin songs fill gaps in native results without hiding other recordings", () => {
+  const song: Extract<PluginSearchResultItem, { type: "track" }> = {
+    type: "track",
+    id: "live",
+    pluginId: "archive",
+    pluginName: "Archive",
+    sourceLabel: "Archive",
+    title: "Creep",
+    artist: "Radiohead",
+    album: null,
+    durationMs: 245000,
+    mbid: null,
+    artistMbid: null,
+    albumMbid: null,
+    trackId: null,
+    artworkUrl: null,
+    previewUrl: null,
+    owned: null,
+  };
+  const songs = [
+    track({ durationMs: 238000, trackMbid: "studio" }),
+    track({ title: "Airbag", source: "library", id: "42" }),
+  ];
+  const results = filterPluginSearchResults(
+    [
+      { ...song, id: "library", trackId: 42 },
+      { ...song, id: "catalog", mbid: "STUDIO", title: "Alternate spelling" },
+      { ...song, id: "same-length", artist: "RADIOHEAD", durationMs: 238350 },
+      song,
+      { ...song, pluginId: "other", title: "CREEP" },
+      { ...song, id: "different-recording", durationMs: 238000, mbid: "remix" },
+      { ...song, id: "unknown-length", durationMs: null },
+    ],
+    "tracks",
+    { songs, artists: [], albums: [] },
+  );
+  assert.deepEqual(
+    results.map((item) => item.id),
+    ["live", "different-recording", "unknown-length"],
+  );
 });
 
 describe("buildSearchSections", () => {
@@ -106,6 +152,47 @@ describe("buildSearchSections", () => {
     assert.deepEqual(
       sections.songs.map((song) => song.source),
       merged ? ["library"] : ["library", "deezer"],
+    );
+  });
+
+  test("keeps distinct MusicBrainz recordings separate even when stripped titles match on the same album", () => {
+    const sections = buildSearchSections<SearchItem>({
+      query: "More Is Enough",
+      catalog: {
+        tracks: [
+          track({
+            id: "rec-main",
+            key: "rec-main",
+            source: "metadata",
+            trackMbid: "rec-main",
+            artistName: "Plan B",
+            title: "More Is Enough",
+            albumTitle: "Who Needs Actions When You Got Words",
+          }),
+          track({
+            id: "rec-remix",
+            key: "rec-remix",
+            source: "metadata",
+            trackMbid: "rec-remix",
+            artistName: "Plan B",
+            title: "More Is Enough (Sinden remix)",
+            albumTitle: "Who Needs Actions When You Got Words",
+          }),
+          track({
+            id: "rec-edit",
+            key: "rec-edit",
+            source: "metadata",
+            trackMbid: "rec-edit",
+            artistName: "Plan B",
+            title: "More Is Enough",
+            albumTitle: "Who Needs Actions When You Got Words",
+          }),
+        ],
+      },
+    });
+    assert.deepEqual(
+      sections.songs.map((song) => song.trackMbid),
+      ["rec-main", "rec-edit", "rec-remix"],
     );
   });
 

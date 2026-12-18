@@ -16,7 +16,9 @@ export function wrappedSongSource(song: WrappedSong) {
     song.preview === null
       ? buildAuthenticatedApiUrl(`/library/stream/${song.libraryAlbumId}/${song.libraryTrackId}`)
       : resolveApiPath(song.preview);
-  return new URL(path, window.location.href).href;
+  const url = new URL(path, window.location.href);
+  if (song.preview !== null) url.searchParams.set("download", "");
+  return url.href;
 }
 
 export function wrappedArtistSong(summary: WrappedRecap) {

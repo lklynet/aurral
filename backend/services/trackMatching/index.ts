@@ -22,8 +22,10 @@ export {
 } from "./semanticPolicy.ts";
 export { MATCH_POLICY } from "./nativeMatcher.ts";
 export {
+  DECISION_RANK,
   evaluateTrackCandidates,
   formatNoSuitableResultsReason,
+  hasSoulseekMatches,
   prefilterCandidates,
 } from "./decisionEngine.ts";
 export {
@@ -38,4 +40,4 @@ export {
   toPipelineCandidate,
   usableEvaluationEntries,
 } from "./sourceSearch.ts";
-export { buildSoulseekCandidates, isReleaseFolderPlausible } from "./providers/soulseekProvider.ts";
+export { buildSoulseekCandidates, soulseekEntries } from "./providers/soulseekProvider.ts";

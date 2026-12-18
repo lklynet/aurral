@@ -42,6 +42,7 @@ import { flowPlaylistConfig } from "./playlists/flowPlaylistConfig.ts";
 import { removePlaylistTracksWithoutDownloads } from "./playlists/trackRemoval.ts";
 import { rebuildLibrarySearchIndex } from "./librarySearchIndex.ts";
 import { rebuildLibraryGenreStats } from "./libraryQueryService.ts";
+import { recordCatalogGenres } from "./libraryCatalogGenres.ts";
 import type { LibraryScanRequest } from "./libraryScanRequest.ts";
 import { musicbrainzGetArtistNameByMbid } from "./apiClients/index.ts";
 import { matchLibraryArtist } from "./artistMatch.ts";
@@ -75,32 +76,68 @@ type FolderScan = {
   removed?: number;
 };
 
-function getJobMetadataByPath() {
-  const rows = db
-    .prepare<
-      [],
-      Pick<
-        DownloadJobsRow,
-        | "final_path"
-        | "artist_name"
-        | "album_name"
-        | "track_name"
-        | "artist_mbid"
-        | "album_mbid"
-        | "release_mbid"
-        | "track_mbid"
-        | "release_year"
-        | "track_number"
-        | "disc_number"
-      >
-    >(
-      `SELECT final_path, artist_name, album_name, track_name,
-        artist_mbid, album_mbid, release_mbid, track_mbid, release_year, track_number, disc_number
-       FROM download_jobs
-       WHERE status = 'done' AND final_path IS NOT NULL
-       ORDER BY completed_at DESC, created_at DESC`,
-    )
-    .all();
+const MAX_SCOPED_JOB_PATHS = 50;
+const JOB_METADATA_COLUMNS = `final_path, artist_name, album_name, track_name,
+  artist_mbid, album_mbid, release_mbid, track_mbid, release_year, track_number, disc_number`;
+
+type JobMetadataRow = Pick<
+  DownloadJobsRow,
+  | "final_path"
+  | "artist_name"
+  | "album_name"
+  | "track_name"
+  | "artist_mbid"
+  | "album_mbid"
+  | "release_mbid"
+  | "track_mbid"
+  | "release_year"
+  | "track_number"
+  | "disc_number"
+>;
+
+const allDoneJobMetadataStmt = db.prepare<[], JobMetadataRow>(
+  `SELECT ${JOB_METADATA_COLUMNS}
+   FROM download_jobs
+   WHERE status = 'done' AND final_path IS NOT NULL
+   ORDER BY completed_at DESC, created_at DESC`,
+);
+
+const exactDoneJobMetadataStmt = db.prepare<[string], JobMetadataRow>(
+  `SELECT ${JOB_METADATA_COLUMNS}
+   FROM download_jobs INDEXED BY idx_download_jobs_final_path
+   WHERE status = 'done' AND final_path IS NOT NULL
+     AND final_path IN (SELECT value FROM json_each(?))
+   ORDER BY completed_at DESC, created_at DESC`,
+);
+
+const folderDoneJobMetadataStmt = db.prepare<[string, string], JobMetadataRow>(
+  `SELECT ${JOB_METADATA_COLUMNS}
+   FROM download_jobs INDEXED BY idx_download_jobs_final_path
+   WHERE status = 'done' AND final_path IS NOT NULL
+     AND final_path > ? AND final_path < ?
+   ORDER BY completed_at DESC, created_at DESC`,
+);
+
+const hasFlowMediaStmt = db.prepare<[], { found: number }>(
+  "SELECT 1 AS found FROM library_media_files WHERE source = 'flow' LIMIT 1",
+);
+
+function loadDoneJobMetadataRows(changedPaths: string[] | null) {
+  if (!Array.isArray(changedPaths)) return allDoneJobMetadataStmt.all();
+  const normalized = [...new Set(changedPaths.map((entry) => path.resolve(entry)))];
+  if (normalized.length === 0) return [];
+  if (normalized.length > MAX_SCOPED_JOB_PATHS) return allDoneJobMetadataStmt.all();
+  const rows = [...exactDoneJobMetadataStmt.all(JSON.stringify(normalized))];
+  for (const target of normalized) {
+    const prefix = target.endsWith(path.sep) ? target : `${target}${path.sep}`;
+    const upper = `${prefix.slice(0, -1)}${String.fromCharCode(path.sep.charCodeAt(0) + 1)}`;
+    rows.push(...folderDoneJobMetadataStmt.all(prefix, upper));
+  }
+  return rows;
+}
+
+function getJobMetadataByPath(changedPaths: string[] | null = null) {
+  const rows = loadDoneJobMetadataRows(changedPaths);
   const byPath = new Map<string, JobMetadata>();
   for (const row of rows) {
     const filePath = String(row.final_path || "").trim();
@@ -152,6 +189,9 @@ async function syncLibraryFlowFiles(
   const targeted = Array.isArray(changedPaths);
   const matchesScope = targeted ? createPathScopeMatcher(changedPaths) : () => true;
   const flowPaths = pathsWithin(musicRoot, getLibraryFlowPaths()).filter(matchesScope);
+  if (targeted && flowPaths.length === 0 && !hasFlowMediaStmt.get()) {
+    return skippedScan();
+  }
   const scan = await scanMusicRoot({
     rootPath: musicRoot,
     source: "flow",
@@ -295,11 +335,14 @@ function storeAlbumTrackListFromMetadata(
   album: LibraryAlbumToList,
   metadata: NormalizedAlbum | null,
 ) {
-  const chosen =
-    metadata && isLibraryAlbumReleaseGroup(album, metadata)
-      ? chooseLibraryAlbumRelease(album, metadata.releases, selectAlbumRelease(metadata))
-      : null;
-  const release = chosen && { ...chosen, title: chosen.title || metadata?.title };
+  const validMetadata = metadata && isLibraryAlbumReleaseGroup(album, metadata) ? metadata : null;
+  if (validMetadata) {
+    recordCatalogGenres("album", album.releaseGroupMbid, validMetadata.genres);
+  }
+  const chosen = validMetadata
+    ? chooseLibraryAlbumRelease(album, validMetadata.releases, selectAlbumRelease(validMetadata))
+    : null;
+  const release = chosen && { ...chosen, title: chosen.title || validMetadata?.title };
   const artists = new Map<string | null | undefined, string>(
     (metadata?.artists || []).map((artist) => [artist.id, artist.name]),
   );
@@ -549,6 +592,7 @@ type ConfiguredLibraryScanOptions = LibraryScanRequest & {
   // An earlier attempt stopped partway, so its changes may be missing from
   // the search index and genre stats.
   resumed?: boolean;
+  onFilesIndexed?: () => void;
 };
 
 type ResolvedScanContext = {
@@ -587,7 +631,7 @@ function buildScanContext(options: ConfiguredLibraryScanOptions): ResolvedScanCo
     resumed,
     changedFiles: options.changedFiles ?? new ChangedFiles(),
     progress: options.progress ?? untrackedLibraryScan,
-    jobMetadataByPath: getJobMetadataByPath(),
+    jobMetadataByPath: getJobMetadataByPath(changedPaths),
     readOnlyRoots,
     readOnlyWithin: targeted || includeReadOnly ? null : musicRoot,
     libraryExclusion: createLibraryScanExclusion("aurral", folders),
@@ -610,7 +654,7 @@ async function scanLocalAndFlow(ctx: ResolvedScanContext) {
     ctx.progress,
   );
   if (ctx.targeted && ctx.localPaths.length === 0) {
-    return { local, flow: skippedScan(), artistsCanonicalized: false };
+    return { local, flow: skippedScan() };
   }
   const flow = await syncLibraryFlowFiles(
     ctx.musicRoot,
@@ -622,11 +666,7 @@ async function scanLocalAndFlow(ctx: ResolvedScanContext) {
     ctx.searchState,
     ctx.progress,
   );
-  const artistsCanonicalized = await canonicalizeArtistNames(
-    ctx.jobMetadataByPath,
-    ctx.targeted ? ctx.localPaths : null,
-  );
-  return { local, flow, artistsCanonicalized };
+  return { local, flow };
 }
 
 function finalizeLibraryDerivedIndexes(
@@ -652,6 +692,21 @@ function finalizeLibraryDerivedIndexes(
   if (!ctx.targeted) rebuildLibraryGenreStats();
 }
 
+async function reconcileScannedLibrary(ctx: ResolvedScanContext) {
+  let metadataChanged = false;
+  const localPaths = ctx.targeted ? ctx.localPaths : null;
+  if (
+    (!ctx.targeted || ctx.localPaths.length > 0) &&
+    (await canonicalizeArtistNames(ctx.jobMetadataByPath, localPaths))
+  ) {
+    metadataChanged = true;
+  }
+  if (await runPostScanReconciliation(ctx.targeted, ctx.force, ctx.progress)) {
+    metadataChanged = true;
+  }
+  return metadataChanged;
+}
+
 export async function scanConfiguredLibrary(options: ConfiguredLibraryScanOptions = {}) {
   const ctx = buildScanContext(options);
   const state = {
@@ -675,7 +730,6 @@ export async function scanConfiguredLibrary(options: ConfiguredLibraryScanOption
     const localResult = await scanLocalAndFlow(ctx);
     state.local = localResult.local;
     state.flow = localResult.flow;
-    if (localResult.artistsCanonicalized) state.metadataChanged = true;
 
     const readOnlyResult = await scanReadOnlyWithRecovery(ctx.readOnlyRoots, {
       within: ctx.readOnlyWithin,
@@ -689,9 +743,10 @@ export async function scanConfiguredLibrary(options: ConfiguredLibraryScanOption
     });
     state.readOnly = readOnlyResult.scan;
     if (readOnlyResult.failed) state.scanFailed = true;
-    if (await runPostScanReconciliation(ctx.targeted, ctx.force, ctx.progress)) {
-      state.metadataChanged = true;
+    if (ctx.targeted && !state.scanFailed && ctx.changedFiles.size > 0) {
+      options.onFilesIndexed?.();
     }
+    state.metadataChanged = await reconcileScannedLibrary(ctx);
   } catch (error) {
     state.scanFailed = true;
     throw error;

@@ -369,7 +369,7 @@ export const resolveReleaseLibraryDisplay = (
   if (libraryInfo.monitored) {
     return {
       kind: "monitored",
-      label: "Monitored",
+      label: "Watching",
       isComplete: false,
       isInLibrary: true,
     };

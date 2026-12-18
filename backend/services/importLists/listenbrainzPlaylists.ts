@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { getListenHistory } from "../listeningHistory.ts";
 import { listenbrainzRequest } from "../apiClients/listenbrainz.ts";
 import { LISTENBRAINZ_API } from "../../config/constants.ts";
 import { scrobbleConnectionStore } from "../scrobbleConnectionStore.ts";
@@ -35,7 +37,7 @@ const playlistPageSchema = v.fallback(
 
 const getConnection = (userId: number | undefined) => {
   const connection = scrobbleConnectionStore.getConnection(userId, "listenbrainz");
-  if (connection) return connection;
+  if (connection && !connection.baseUrl) return connection;
   const error: CodedError = new Error("ListenBrainz is not connected");
   error.statusCode = 401;
   throw error;
@@ -80,7 +82,7 @@ const fetchPlaylistPages = async ({
   path,
 }: {
   username: string;
-  token: string;
+  token?: string;
   path: string;
 }) => {
   const count = 100;
@@ -93,7 +95,7 @@ const fetchPlaylistPages = async ({
       await listenbrainzRequest(
         `/1/user/${encodeURIComponent(username)}/playlists${path}`,
         { count, offset },
-        { token, baseUrl: LISTENBRAINZ_API },
+        { token, baseUrl: LISTENBRAINZ_API, ttlSeconds: 3600 },
       ),
     );
     const page = payload.playlists ?? [];
@@ -103,7 +105,7 @@ const fetchPlaylistPages = async ({
       payload.playlist_count != null && Number.isFinite(Number(payload.playlist_count))
         ? Number(payload.playlist_count)
         : null;
-    if (!page.length) break;
+    if (!page.length || !token) break;
     if (playlistCount == null && page.length < count) break;
   } while (playlistCount == null || offset < playlistCount);
   return playlists;
@@ -140,7 +142,7 @@ const getLatestGeneratedPlaylists = (entries: ListenBrainzPlaylistEntry[]) => {
     const playlist = unwrapPlaylist(entry);
     const sourceType = getGeneratedPlaylistType(playlist);
     const id = getPlaylistId(playlist);
-    if (!sourceType || !id) continue;
+    if (!sourceType || !PLAYLIST_ID_PATTERN.test(id)) continue;
     const candidate = {
       id,
       name: GENERATED_PLAYLIST_NAMES[sourceType],
@@ -157,8 +159,7 @@ const getLatestGeneratedPlaylists = (entries: ListenBrainzPlaylistEntry[]) => {
   return GENERATED_PLAYLIST_TYPES.flatMap((sourceType) => {
     const playlist = latest.get(sourceType);
     if (!playlist) return [];
-    const { timestamp: _timestamp, ...rest } = playlist;
-    return [rest];
+    return [playlist];
   });
 };
 
@@ -200,6 +201,44 @@ const collectListedPlaylists = (
   return [...normalizedPlaylists.values()];
 };
 
+const unavailable = () =>
+  Object.assign(new Error("No current ListenBrainz mix"), {
+    statusCode: 404,
+    code: "PLAYLIST_NOT_FOUND",
+  });
+
+export async function weeklyEditions(userId: number) {
+  const username = getListenHistory(userId).listenbrainz;
+  if (!username) return [];
+  const profile = createHash("sha256").update(username.toLowerCase()).digest("hex").slice(0, 16);
+  const entries = await fetchPlaylistPages({ username, path: "/createdfor" });
+  return getLatestGeneratedPlaylists(entries).map(({ sourceType, name, timestamp, id }) => ({
+    id: sourceType + "." + profile,
+    name,
+    timestamp,
+    playlistId: id,
+  }));
+}
+
+export async function loadWeeklyEdition(
+  edition: Awaited<ReturnType<typeof weeklyEditions>>[number],
+) {
+  const payload = await listenbrainzRequest(
+    "/1/playlist/" + edition.playlistId,
+    {},
+    { ttlSeconds: 3600 },
+  );
+  const parsed = parseListenBrainzPlaylist(payload);
+  if (!parsed.tracks.length) throw unavailable();
+  return { ...parsed, ...edition };
+}
+
+export async function weeklyMix(userId: number, id: string) {
+  const edition = (await weeklyEditions(userId)).find((item) => item.id === id);
+  if (!edition) throw unavailable();
+  return loadWeeklyEdition(edition);
+}
+
 export const listenbrainzPlaylistClient = {
   async listPlaylists(userId: number | undefined) {
     const connection = getConnection(userId);
@@ -214,7 +253,10 @@ export const listenbrainzPlaylistClient = {
     const generatedPlaylists = getLatestGeneratedPlaylists(
       await fetchPlaylistPages({ username, token: connection.token, path: "/createdfor" }),
     );
-    const merged = collectListedPlaylists(playlists, generatedPlaylists);
+    const merged = collectListedPlaylists(
+      playlists,
+      generatedPlaylists.map(({ timestamp: _timestamp, ...item }) => item),
+    );
     const playlistsWithCounts = await Promise.all(
       merged.map(async (playlist) => {
         if (playlist.trackCount != null) return playlist;
@@ -240,11 +282,7 @@ export const listenbrainzPlaylistClient = {
   async getGeneratedPlaylistTracks(userId: number | undefined, sourceType: string) {
     const connection = getConnection(userId);
     const username = String(connection.displayName || "").trim();
-    if (!username) {
-      const error: CodedError = new Error("ListenBrainz connection has no username");
-      error.statusCode = 502;
-      throw error;
-    }
+    if (!username) throw unavailable();
     const type = getGeneratedPlaylistTypeOrThrow(sourceType);
     const entries = await fetchPlaylistPages({
       username,

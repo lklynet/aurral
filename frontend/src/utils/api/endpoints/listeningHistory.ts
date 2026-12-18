@@ -55,6 +55,14 @@ export const connectHistoryServer = (
   json: InferRequestType<(typeof historyServersClient)[":provider"]["$put"]>["json"],
 ) => parseResponse(historyServersClient[":provider"].$put({ param: { provider }, json }));
 
+export const saveHistoryServerUrl = (provider: LoginHistoryServer, url: string) =>
+  parseResponse(
+    historyServersClient[":provider"].server.$put({ param: { provider }, json: { url } }),
+  );
+
+export const removeHistoryServerUrl = (provider: LoginHistoryServer) =>
+  parseResponse(historyServersClient[":provider"].server.$delete({ param: { provider } }));
+
 const POLL_MS = 2000;
 const SIGN_IN_TIMEOUT_MS = 10 * 60 * 1000;
 

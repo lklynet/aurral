@@ -1,3 +1,4 @@
+import { ListenBrainzCredit, ListenBrainzDetails } from "./ListenBrainzCredit";
 import { RelatedPlaylists } from "./ExploreSections";
 import { PlaylistSyncAction, type LoadedBrowsePlaylist } from "./PlaylistSync";
 import { playlistPlaybackSource } from "../utils/audioQueue";
@@ -15,7 +16,9 @@ import {
   playlistSourceLabel,
   isBrowseProvider,
   type BrowseProvider,
+  type PlaylistUpdateCadence,
 } from "../../../lib/browsePlaylists.ts";
+import RelativeTime from "../components/RelativeTime";
 import { CollectionPage } from "../components/CollectionHeader";
 import { PlaylistHeader } from "./playlists/components/PlaylistHeader";
 import { useSyncedPlaylists } from "./usePlaylistShelf";
@@ -30,14 +33,18 @@ import {
   usePlaylistTrackPlayback,
 } from "./playlists/components/playlistTrackComponents.tsx";
 import { getApiErrorMessage } from "../utils/api/errors.ts";
-import { albumPath } from "../../../lib/albumPath.ts";
 import { readRouteSeed } from "../navigation/routeSeed.ts";
-import { resolveAlbumPath, resolveArtistPath } from "../navigation/resolveLinks.ts";
 import { useTrackSaveActions } from "../hooks/useTrackSaveActions";
-import { mapPreviewTracks, type PreviewTrack } from "./deezerPreviewTracks.ts";
+import {
+  getPreviewAlbumLink,
+  getPreviewArtistLink,
+  mapPreviewTracks,
+  type PreviewTrack,
+} from "./deezerPreviewTracks.ts";
 import { CuratorLink } from "./DiscoverPlaylistSection";
 
 const unavailable = {
+  listenbrainz: "This ListenBrainz mix isn’t available for your current profile.",
   deezer: "Deezer no longer has this playlist.",
   discovery: "This playlist was replaced by a newer one.",
   mix: "This mix was replaced by a newer one.",
@@ -63,37 +70,6 @@ export default function BrowsePlaylistDetailPage() {
       playlistId={playlistId}
     />
   );
-}
-
-function getPreviewArtistLink(track: PreviewTrack) {
-  if (track.artistMbid) {
-    return {
-      to: `/artist/${encodeURIComponent(track.artistMbid)}`,
-      state: { artistName: track.artistName },
-    };
-  }
-  const to = resolveArtistPath({ name: track.artistName });
-  return to ? { to } : null;
-}
-
-function getPreviewAlbumLink(track: PreviewTrack) {
-  if (track.albumMbid) {
-    return {
-      to: albumPath(track.albumMbid),
-      state: {
-        ...(track.artistMbid && { artistMbid: track.artistMbid }),
-        artistName: track.artistName,
-        focusReleaseGroup: { id: track.albumMbid, title: track.albumName || "" },
-      },
-    };
-  }
-  const to = resolveAlbumPath({
-    artistName: track.artistName,
-    albumName: track.albumName,
-    deezerAlbumId: track.deezerAlbumId,
-    trackName: track.trackName,
-  });
-  return to ? { to } : null;
 }
 
 function BrowsePlaylistStateView({ content, role }: { content: ReactNode; role: AriaRole }) {
@@ -188,6 +164,54 @@ function resolveShownPlaylistMeta(
   return { trackTotal, subtitle, curator, titleLabel };
 }
 
+const cadenceLabel = {
+  daily: "Updates daily",
+  weekly: "Updates weekly",
+  monthly: "Updates monthly",
+} satisfies Record<PlaylistUpdateCadence, string>;
+
+function playlistScheduleDetails(
+  playlist: Pick<LoadedBrowsePlaylist, "updatedAt" | "updateCadence"> | undefined,
+): ReactNode[] {
+  if (!playlist) return [];
+  return [
+    playlist.updatedAt ? (
+      <span key="updated" className="native-library-detail__meta-item">
+        Updated <RelativeTime value={playlist.updatedAt} unit="day" />
+      </span>
+    ) : null,
+    playlist.updateCadence ? (
+      <span key="cadence" className="native-library-detail__meta-item">
+        {cadenceLabel[playlist.updateCadence]}
+      </span>
+    ) : null,
+  ];
+}
+
+function usePlaylistCredit(
+  playlist: LoadedBrowsePlaylist | undefined,
+  provider: BrowseProvider,
+  curator: string | null,
+) {
+  const [open, setOpen] = useState(false);
+  if (playlist && "listenBrainzSeed" in playlist && playlist.listenBrainzSeed) {
+    return {
+      source: <ListenBrainzCredit open={open} toggle={() => setOpen(!open)} />,
+      details: open && (
+        <ListenBrainzDetails artist={playlist.listenBrainzSeed} close={() => setOpen(false)} />
+      ),
+    };
+  }
+  return {
+    source:
+      provider === "community" && curator ? (
+        <CuratorLink curator={curator} />
+      ) : (
+        playlistSourceLabel[provider]
+      ),
+  };
+}
+
 function BrowsePlaylistLoadedContent({
   provider,
   playlist,
@@ -220,6 +244,7 @@ function BrowsePlaylistLoadedContent({
     tracks.length,
   );
 
+  const credit = usePlaylistCredit(playlist, provider, curator);
   return (
     <CollectionPage className="playlist-page" tintSrc={showArtwork ? artworkUrl : null}>
       <PlaylistHeader
@@ -232,14 +257,9 @@ function BrowsePlaylistLoadedContent({
         }
         title={titleLabel}
         description={subtitle}
-        source={
-          provider === "community" && curator ? (
-            <CuratorLink curator={curator} />
-          ) : (
-            playlistSourceLabel[provider]
-          )
-        }
+        source={credit.source}
         trackTotal={trackTotal}
+        details={playlistScheduleDetails(playlist)}
         playback={playback}
       >
         {playlist && (
@@ -263,6 +283,7 @@ function BrowsePlaylistLoadedContent({
           </>
         )}
       </PlaylistHeader>
+      {credit.details}
       {playlist ? (
         <PlaylistTracksPanel
           label={`${playlist.name} tracks`}

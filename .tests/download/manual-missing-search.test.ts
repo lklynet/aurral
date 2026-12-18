@@ -20,6 +20,8 @@ const [
   qualityService,
   orchestratorWorker,
   postDownloadValidator,
+  { prowlarrClient },
+  { usenetSource },
 ] = await setupIsolatedBackend(
   "manual-missing-search",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -30,6 +32,8 @@ const [
   () => import("../../backend/services/qualityProfile.ts"),
   () => import("../../backend/services/downloadPipelineWorker.ts"),
   () => import("../../backend/services/trackMatching/postDownloadValidator.ts"),
+  () => import("../../backend/services/prowlarrClient.ts"),
+  () => import("../../backend/services/usenetSource.ts"),
 );
 
 const { DownloadTracker } = trackerModule;
@@ -309,6 +313,29 @@ test("manual selection overrides the automatic quality floor but still requires 
       .valid,
     false,
   );
+
+  const tracker = trackerModule.downloadTracker;
+  const sourceJobId = createTrackedJob(
+    tracker,
+    { artistName: "An Artist", trackName: "Upgraded Song" },
+    "manual-upgrade-test",
+  );
+  tracker.setDone(sourceJobId, "/aurral/upgraded-song.flac", "Album");
+  tracker.updateQuality(sourceJobId, { tier: "flac-standard" });
+  assert.equal(
+    qualityService.validateParsedQuality(parsed, "track.mp3", {
+      upgradeForJobId: sourceJobId,
+      manualSelection: false,
+    }).valid,
+    false,
+  );
+  assert.equal(
+    qualityService.validateParsedQuality(parsed, "track.mp3", {
+      upgradeForJobId: sourceJobId,
+      manualSelection: true,
+    }).valid,
+    true,
+  );
 });
 
 test("manual selection trusts the chosen track identity after technical audio checks", async () => {
@@ -396,6 +423,44 @@ test("manual Usenet release fails when none of its files match the requested tit
   assert.ok(selected.validation != null);
   assert.equal(selected.validation.valid, false);
   assert.match(selected.validation.reason ?? "", /does not contain a file matching/i);
+});
+
+test("manual search offers Usenet a search text and hands the typed text to it", async () => {
+  dbOps.updateSettings({
+    integrations: {
+      prowlarr: { enabled: true, url: "http://prowlarr.local", apiKey: "prowlarr-key" },
+      nzbget: { enabled: true, url: "http://nzbget.local" },
+      ytdlp: { enabled: false },
+    },
+  });
+  const search = vi.spyOn(prowlarrClient, "search").mockResolvedValue([]);
+  const tracker = trackerModule.downloadTracker;
+  const jobId = createTrackedJob(
+    tracker,
+    { artistName: "Erika Beispiel", trackName: "Nordwind", albumName: "Der Leuchtturm" },
+    "manual-test",
+  );
+  tracker.setFailed(jobId, "Automatic search found nothing");
+  const job = trackedJob(tracker, jobId);
+
+  assert.ok(usenetSource.manualInput?.label);
+  assert.deepEqual(
+    searchService.getManualDownloadSources(job, "missing").find(({ id }) => id === "usenet"),
+    { id: "usenet", label: "Usenet", source: "usenet", input: usenetSource.manualInput },
+  );
+  for (const input of ["  Der Leuchtturm  ", "   "]) {
+    await searchService.createManualMissingSearch({
+      job,
+      sourceId: "usenet",
+      actorId: "user",
+      input,
+    });
+  }
+
+  assert.deepEqual(
+    search.mock.calls.map(([query]) => query),
+    ["Der Leuchtturm", "Erika Beispiel Der Leuchtturm"],
+  );
 });
 
 test("manual Soulseek search retains ownership after an uncertain creation response", async () => {

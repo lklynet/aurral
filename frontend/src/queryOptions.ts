@@ -71,7 +71,13 @@ export const exploreQueryOptions = (userId: MaybeId, category = "home", section?
     queryFn: ({ signal }) =>
       parseResponse(
         discoveryClient.playlists.explore.$get(
-          { query: { category, section } },
+          {
+            query: {
+              category,
+              section,
+              timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            },
+          },
           { init: { signal } },
         ),
       ),

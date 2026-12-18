@@ -11,6 +11,7 @@ import { join } from "node:path";
 import {
   checkAudioIntegrity,
   classifyDecodeRun,
+  isCleanSplitDecode,
   type DecodeRun,
 } from "../../backend/services/trackMatching/audioIntegrity.ts";
 
@@ -117,3 +118,73 @@ test("a decoder that never read the file is not evidence of damage", () => {
   assert.equal(classifyDecodeRun(run({ unavailable: true })).status, "unchecked");
   assert.equal(classifyDecodeRun(run({ timedOut: true })).status, "unchecked");
 });
+
+test("split decode accepts only clean overlapping halves that cover the full duration", () => {
+  const run = (overrides: Partial<DecodeRun> = {}): DecodeRun => ({
+    code: 0,
+    stderr: "",
+    decodedUs: 62_000_000,
+    unavailable: false,
+    timedOut: false,
+    ...overrides,
+  });
+
+  assert.equal(isCleanSplitDecode(run(), run(), 120_000), true);
+  assert.equal(isCleanSplitDecode(run({ decodedUs: 58_000_000 }), run(), 120_000), false);
+  assert.equal(isCleanSplitDecode(run(), run({ decodedUs: 55_000_000 }), 120_000), false);
+  assert.equal(isCleanSplitDecode(run(), run({ stderr: "CRC error" }), 120_000), false);
+  assert.equal(isCleanSplitDecode(run({ code: 1 }), run(), 120_000), false);
+  assert.equal(isCleanSplitDecode(run({ timedOut: true }), run(), 120_000), false);
+});
+
+test(
+  "parallel split decode passes clean long M4A and catches damage at start, midpoint, and end",
+  { skip: !hasFfmpeg },
+  async () => {
+    assert.ok(fixtureDir);
+    const seed = join(fixtureDir, "split-seed.m4a");
+    execFileSync(
+      "ffmpeg",
+      [
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "anoisesrc=d=5:c=pink:r=44100:seed=77",
+        "-ac",
+        "2",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        seed,
+      ],
+      { stdio: "ignore" },
+    );
+    const clean = join(fixtureDir, "split-clean.m4a");
+    execFileSync(
+      "ffmpeg",
+      ["-y", "-stream_loop", "19", "-i", seed, "-c", "copy", "-movflags", "+faststart", clean],
+      { stdio: "ignore" },
+    );
+
+    assert.equal((await checkAudioIntegrity(clean, { durationMs: 100_000 })).status, "clean");
+
+    const sourceBytes = readFileSync(clean);
+    for (const [label, fraction] of [
+      ["start", 0.08],
+      ["midpoint", 0.5],
+      ["end", 0.92],
+    ] as const) {
+      const damaged = join(fixtureDir, `split-damaged-${label}.m4a`);
+      const bytes = Buffer.from(sourceBytes);
+      const offset = Math.floor(bytes.length * fraction);
+      for (let index = offset; index < offset + 2048 && index < bytes.length; index += 1) {
+        bytes[index] = (bytes[index] ?? 0) ^ 0xff;
+      }
+      writeFileSync(damaged, bytes);
+      const outcome = await checkAudioIntegrity(damaged, { durationMs: 100_000 });
+      assert.equal(outcome.status, "corrupt", `expected ${label} damage to fail`);
+    }
+  },
+);

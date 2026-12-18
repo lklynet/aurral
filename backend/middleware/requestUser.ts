@@ -16,11 +16,18 @@ export interface RequestSession {
   reauthenticatedAt: number;
 }
 
+export interface PluginRequestAuth {
+  pluginId: string;
+  mode: "admin" | "user";
+  scope: "read" | "act";
+}
+
 export type AppEnv = {
   Bindings: HttpBindings;
   Variables: {
     user?: RequestUser;
     session?: RequestSession;
+    pluginAuth?: PluginRequestAuth;
     clientIp: string;
     peerIp: string;
     protocol: string;

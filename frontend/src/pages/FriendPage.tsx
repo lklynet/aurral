@@ -14,7 +14,8 @@ import { useAudioQueue, useAudioQueueActions } from "../contexts/audioQueueConte
 import { LibraryPlaylistCard } from "../components/PlaylistCard";
 import { getStaticPlaylistTrackCount } from "../utils/playlistStats";
 import { FriendButton } from "../components/FriendButton";
-import { FriendArt, friendArtSrc, useFriends, useHubLink } from "../components/PlayerFriends";
+import { FriendArt, friendArtSrc, useHubLink } from "../components/PlayerFriends";
+import { useFriends } from "../hooks/useFriends";
 import { TrackList, type TrackListRow } from "../components/TrackList";
 import { useSongMenu, useSongSelectionMenu } from "../components/TrackActions";
 import { ChartArtistCard, ChartAlbumsRail } from "./ChartCards";
@@ -25,11 +26,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { queryKeys } from "../queryClient";
 import { browsePlaylistPath } from "../navigation/playlistPaths.ts";
 import { SettingsLink } from "../navigation/settingsRoute";
-import {
-  fullQueueTracks,
-  normalizePreviewTrack,
-  normalizeStreamQueueTrack,
-} from "../utils/audioQueue";
+import { normalizePreviewTrack, normalizeStreamQueueTrack } from "../utils/audioQueue";
 import { hubLinkClient } from "../utils/api/clients/hubLink.ts";
 import { peopleClient } from "../utils/api/clients/people.ts";
 import { readApiError } from "../utils/api/errors.ts";
@@ -299,7 +296,7 @@ function ProfileTracks({
         )
       : null;
   });
-  const queue = fullQueueTracks(queueTracks.filter((track) => track !== null));
+  const queue = queueTracks.filter((track) => track !== null);
   const { playQueue } = useAudioQueueActions();
   const { playback } = useTrackPlayback(source, () => queue);
   const picks = tracks.map((track, index) => {
@@ -742,7 +739,7 @@ function FriendProfileBody({
 }
 
 function useFriendRelationship(handle: string, range: ProfileRange) {
-  const friends = useFriends(true, true);
+  const friends = useFriends();
   const link = useHubLink();
   const linked = friends.data?.state === "linked" ? friends.data : null;
   const friend = linked?.friends.find((row) => row.handle === handle) ?? null;

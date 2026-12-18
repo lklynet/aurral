@@ -159,7 +159,7 @@ export function validateParsedQuality(
   }
   const upgradeReason = upgradeRejectionReason(
     options.upgradeForJobId,
-    options.manualReplacementSearch === true,
+    options.manualReplacementSearch === true || options.manualSelection === true,
     quality,
     profile,
   );

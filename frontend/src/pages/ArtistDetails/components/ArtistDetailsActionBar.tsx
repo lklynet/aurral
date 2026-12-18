@@ -42,11 +42,12 @@ type ArtistActions = {
 };
 
 function artistPlayControls({ local, player }: ArtistActions) {
-  if (!local?.playback) {
+  if (!local?.playback || player.hasPreviews) {
     return {
       previewOnly: player.previewOnly,
       disabled: !player.canPlayPreviews,
       isPlaying: player.isPlayAllActive,
+      firstTrack: player.firstTrack,
       onPlay: player.handlePreviewPlayAll,
       onShuffle: player.previewOnly ? undefined : player.handlePreviewShuffle,
     };
@@ -174,8 +175,8 @@ export function ArtistDetailsActionBar(props: ArtistActions) {
       {showAdd && monitoring.monitoringItems.length ? (
         <LibraryItemMenu
           label={artistName}
-          menuLabel="Monitoring"
-          triggerLabel="Monitor artist"
+          menuLabel="Artist downloads"
+          triggerLabel="Follow artist"
           triggerClassName="btn btn-ghost btn-icon-square"
           triggerIcon={<Plus aria-hidden="true" />}
           contextMenu={false}

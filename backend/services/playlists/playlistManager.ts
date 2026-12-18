@@ -6,20 +6,23 @@ import { withPlaylistMutationLock } from "../downloadJobs/downloadLocks.ts";
 import { hasNewPlaylistAudio } from "./smartOrganize.ts";
 import { flowPlaylistConfig } from "./flowPlaylistConfig.ts";
 import { downloadTracker } from "../downloadJobs/downloadTracker.ts";
-import { writePlaylistArtworkWebpFromBuffer } from "../playlistArtwork.ts";
-import { browseCoverFile } from "../discovery/browseCovers.ts";
+import {
+  writePlaylistArtworkBuffer,
+  writePlaylistArtworkWebpFromBuffer,
+} from "../playlistArtwork.ts";
+import { browseCoverFile, type BrowseCover } from "../discovery/browseCovers.ts";
 import {
   playlistCoverColorFor,
   playlistLayoutForMixId,
   type PlaylistCoverLayout,
 } from "../playlistCoverTemplates.ts";
 import {
-  playlistArtistSignature,
   readPlaylistImageBuffer,
   renderPickedPlaylistCover,
   shufflePlaylistCover,
   writeGeneratedPlaylistArtwork,
   type PlaylistCoverPick,
+  type PlaylistArtworkArtist,
 } from "../playlistArtworkGenerator.ts";
 import {
   getPlaylistArtworkState,
@@ -71,6 +74,17 @@ async function placeAnalyzedTracks({ id, smartOrganize }: { id: string; smartOrg
     if (playlist?.smartOrganize) flowPlaylistConfig.savePlaylistOrder(playlist, true);
   });
 }
+
+async function copyBrowseCover(cover: BrowseCover, outputPath: string) {
+  const file = await browseCoverFile(cover);
+  await writePlaylistArtworkBuffer(await fs.readFile(file), outputPath);
+}
+
+type InitialArtwork = {
+  artworkUrl?: string | null;
+  browseCover?: BrowseCover;
+  flowId?: string;
+};
 
 export class PlaylistManager {
   declare downloadRoot: string;
@@ -147,17 +161,13 @@ export class PlaylistManager {
 
   async _writeSinglePlaylistFile(
     id: string,
-    names: Map<string, string>,
     fileName: string | null,
     rewrite: boolean,
     written: Record<string, string>,
   ) {
     const { flow, entity } = this._resolveSyncEntity(id);
-    if (flow && !flow.enabled) {
-      await this._ensureFlowArtwork(flow.id, names.get(id) ?? flow.name, "Flow");
-    }
+    if (flow || entity) await this.ensurePlaylistArtwork(id);
     if (!entity || !fileName) return null;
-    await this._ensureFlowArtwork(id, names.get(id) ?? entity.name, flow ? "Flow" : "Playlist");
     if ("smartOrganize" in entity) await placeAnalyzedTracks(entity);
     const tracks = await collectPlaylistFileTracks(id);
     const filePath = path.join(this.libraryRoot, fileName);
@@ -204,13 +214,7 @@ export class PlaylistManager {
     const changed: string[] = [];
     const uploads: { title: string; path: string; empty: boolean }[] = [];
     for (const id of ids) {
-      const upload = await this._writeSinglePlaylistFile(
-        id,
-        names,
-        fileNameOf(id),
-        rewrite,
-        written,
-      );
+      const upload = await this._writeSinglePlaylistFile(id, fileNameOf(id), rewrite, written);
       if (upload) {
         changed.push(id);
         uploads.push(upload);
@@ -247,50 +251,37 @@ export class PlaylistManager {
   }
 
   _artworkNeedsRelocation(playlistId: string, state: PlaylistArtworkState | null) {
+    if (!state?.baseName || state.mode === "removed") return null;
     const resolved = this._resolveArtworkBase(playlistId);
-    if (!resolved || !state?.baseName) return null;
-    const relocatableModes = new Set(["original", "upload", "artist", "simple"]);
-    if (!relocatableModes.has(state.mode)) return null;
-    if (state.baseName !== resolved.baseName) return resolved;
-    if (state.mode !== "artist" && state.mode !== "simple") return null;
-    const title = this.getArtworkContextForPlaylistId(playlistId)?.title;
-    return state.title != null && state.title !== title ? resolved : null;
+    if (!resolved) return null;
+    const title = this._artworkTitle(playlistId);
+    const redraw = title && state.title != null && state.title !== title;
+    return state.baseName !== resolved.baseName || redraw ? resolved : null;
   }
 
-  async _redrawRelocatedArtwork(
+  async _redrawArtwork(
     playlistId: string,
-    state: PlaylistArtworkState & { mode: "artist" | "simple" },
-    oldPath: string,
-    newPath: string,
+    state: PlaylistArtworkState,
+    title: string,
+    outputPath: string,
   ) {
-    const title = this.getArtworkContextForPlaylistId(playlistId)?.title;
-    const moved = oldPath !== newPath;
-    if (!title) return;
-    if (
-      moved &&
-      (await fs.access(newPath).then(
-        () => true,
-        () => false,
-      ))
-    ) {
-      return;
+    if (state.browseCover) {
+      const browseCover = { ...state.browseCover, title };
+      await copyBrowseCover(browseCover, outputPath);
+      return { ...state, title, browseCover };
     }
-    try {
-      const generated = await writeGeneratedPlaylistArtwork({
-        outputPath: newPath,
-        title,
-        artists: this._artworkArtists(playlistId),
-        layout: this._artworkLayout(playlistId),
-        pick: this._artworkPick(playlistId, state.mode, state),
-        keepPhoto: true,
-      });
-      if (moved) await fs.unlink(oldPath).catch(() => {});
-      this._rememberArtwork(playlistId, { ...generated.state, flowRunAt: state.flowRunAt });
-    } catch (error) {
-      console.warn(
-        `[PlaylistManager] Cover redraw after rename failed: ${asAppError(error)?.message}`,
-      );
-    }
+    if (state.mode !== "artist" && state.mode !== "simple") return state;
+    const artists = this._artworkArtists(playlistId);
+    if (state.artistKey) artists.push({ artistName: state.artistKey });
+    const generated = await writeGeneratedPlaylistArtwork({
+      outputPath,
+      title,
+      artists,
+      layout: this._artworkLayout(playlistId),
+      pick: this._artworkPick(playlistId, state.mode, state),
+      keepPhoto: true,
+    });
+    return { ...generated.state, awaitingFirstTrack: state.awaitingFirstTrack };
   }
 
   async _relocateArtwork(playlistId: string) {
@@ -302,195 +293,134 @@ export class PlaylistManager {
       const oldPath = path.resolve(resolved.safeRoot, `${state.baseName}.webp`);
       const newPath = path.join(resolved.safeRoot, `${resolved.baseName}.webp`);
       if (path.dirname(oldPath) !== resolved.safeRoot) throw new Error("Invalid artwork path");
-      if (state.mode === "artist" || state.mode === "simple") {
-        await this._redrawRelocatedArtwork(
-          playlistId,
-          { ...state, mode: state.mode },
-          oldPath,
-          newPath,
-        );
-        return;
+      if (oldPath !== newPath) {
+        try {
+          await fs.copyFile(oldPath, newPath, fsConstants.COPYFILE_EXCL);
+          await fs.unlink(oldPath);
+        } catch (error) {
+          const code = asAppError(error)?.code;
+          if (code === "EEXIST") return;
+          if (code !== "ENOENT") throw error;
+        }
       }
-      try {
-        await fs.copyFile(oldPath, newPath, fsConstants.COPYFILE_EXCL);
-        await fs.unlink(oldPath);
-      } catch (error) {
-        const code = asAppError(error)?.code;
-        if (code === "EEXIST") return;
-        if (code !== "ENOENT") throw error;
-      }
-      this._rememberArtwork(playlistId, state);
+      await this._retitleArtwork(playlistId, state, newPath);
     });
   }
 
-  _artworkArtists(playlistId: string) {
+  async _retitleArtwork(playlistId: string, state: PlaylistArtworkState, outputPath: string) {
+    const title = this._artworkTitle(playlistId);
+    if (title && state.title != null && state.title !== title) {
+      try {
+        state = await this._redrawArtwork(playlistId, state, title, outputPath);
+      } catch (error) {
+        state = { ...state, title };
+        console.warn(
+          `[PlaylistManager] Cover redraw after rename failed: ${asAppError(error)?.message}`,
+        );
+      }
+    }
+    this._rememberArtwork(playlistId, state);
+  }
+
+  _artworkArtists(playlistId: string): PlaylistArtworkArtist[] {
     return [
       ...(flowPlaylistConfig.getStaticPlaylist(playlistId)?.tracks || []),
       ...downloadTracker.getByPlaylistId(playlistId),
     ];
   }
 
-  async _trySyncOriginalArtwork(
-    playlistId: string,
-    sourceUrl: string,
-    hasExisting: boolean,
-    state: PlaylistArtworkState | null,
-  ) {
-    if (hasExisting && state?.sourceUrl === sourceUrl) return true;
-    try {
-      await this._saveOriginalArtwork(playlistId, sourceUrl);
+  async _copyFlowArtwork(playlistId: string, flowId: string, outputPath: string) {
+    const state = getPlaylistArtworkState(flowId);
+    if (state?.awaitingFirstTrack) return false;
+    if (state?.mode === "removed") {
+      this._rememberArtwork(playlistId, state);
       return true;
-    } catch (error) {
-      console.warn(`[PlaylistManager] Original artwork unavailable: ${asAppError(error)?.message}`);
-      return hasExisting;
     }
-  }
-
-  _shouldKeepExistingArtwork(
-    hasExisting: boolean,
-    state: PlaylistArtworkState | null,
-    refreshFlow: boolean,
-  ) {
-    if (!hasExisting) return false;
-    if (!state || state.mode === "upload" || state.mode === "simple") return true;
-    return !refreshFlow && !state.fallbackSignature;
-  }
-
-  async _generateFallbackArtwork({
-    playlistId,
-    playlistName,
-    artworkKind,
-    baseName,
-    state,
-    sourceUrl,
-    flowRunAt,
-    artists,
-  }: {
-    playlistId: string;
-    playlistName: string;
-    artworkKind: string;
-    baseName: string;
-    state: PlaylistArtworkState | null;
-    sourceUrl: string | null | undefined;
-    flowRunAt: number | null;
-    artists: ReturnType<PlaylistManager["_artworkArtists"]>;
-  }) {
-    const context = this.getArtworkContextForPlaylistId(playlistId);
-    try {
-      const generated = await writeGeneratedPlaylistArtwork({
-        outputPath: path.join(this.libraryRoot, `${baseName}.webp`),
-        title: context?.title || playlistName,
-        artists,
-        layout: this._artworkLayout(playlistId),
-        previous: state,
-        style: state?.mode === "simple" ? "simple" : "artist",
-      });
-      const nextState =
-        sourceUrl && (!state || state.mode === "original")
-          ? { ...generated.state, mode: "original" as const, flowRunAt }
-          : { ...generated.state, flowRunAt };
-      this._rememberArtwork(playlistId, nextState);
-    } catch (error) {
-      console.warn(
-        `[PlaylistManager] ${artworkKind} artwork generation failed: ${asAppError(error)?.message}`,
-      );
-    }
-  }
-
-  _isFixedExistingArtwork(hasExisting: boolean, state: PlaylistArtworkState | null) {
-    return hasExisting && (!state || state.mode === "upload" || state.mode === "simple");
-  }
-
-  _canReuseExistingArtwork(
-    playlistId: string,
-    hasExisting: boolean,
-    state: PlaylistArtworkState | null,
-    refreshFlow: boolean,
-  ) {
-    if (this._shouldKeepExistingArtwork(hasExisting, state, refreshFlow)) return null;
-    const artists = this._artworkArtists(playlistId);
-    if (
-      hasExisting &&
-      !refreshFlow &&
-      state?.fallbackSignature === playlistArtistSignature(artists)
-    ) {
-      return null;
-    }
-    return artists;
-  }
-
-  async _syncOriginalArtworkIfApplicable(
-    playlistId: string,
-    sourceUrl: string | null | undefined,
-    hasExisting: boolean,
-    state: PlaylistArtworkState | null,
-  ) {
-    if (!sourceUrl || (state && state.mode !== "original")) return false;
-    return this._trySyncOriginalArtwork(playlistId, sourceUrl, hasExisting, state);
-  }
-
-  async _loadArtworkRefreshContext(playlistId: string, initialArtworkUrl?: string | null) {
-    const hasExisting = Boolean(await this.resolveArtworkFile(playlistId));
-    const state = getPlaylistArtworkState(playlistId);
-    const flowRunAt = flowPlaylistConfig.getFlow(playlistId)?.lastRunAt ?? null;
-    const refreshFlow = state?.mode === "artist" && flowRunAt !== (state.flowRunAt ?? null);
-    const persistedSourceUrl =
-      flowPlaylistConfig.getStaticPlaylist(playlistId)?.importSource?.artworkUrl ?? null;
-    const sourceUrl = persistedSourceUrl ?? (initialArtworkUrl || null);
-    return { hasExisting, state, flowRunAt, refreshFlow, sourceUrl, persistedSourceUrl };
-  }
-
-  async _ensureArtworkLocked(
-    playlistId: string,
-    playlistName: string,
-    artworkKind: string,
-    initialArtworkUrl?: string | null,
-  ) {
-    await fs.mkdir(this.libraryRoot, { recursive: true });
-    const baseName = this._getPlaylistBaseName(playlistName);
-    if (await this._isArtworkGenerationSuppressed(path.resolve(this.libraryRoot), baseName)) {
-      return;
-    }
-    const { hasExisting, state, flowRunAt, refreshFlow, sourceUrl, persistedSourceUrl } =
-      await this._loadArtworkRefreshContext(playlistId, initialArtworkUrl);
-    if (state?.mode === "removed" || this._isFixedExistingArtwork(hasExisting, state)) return;
-    if (await this._syncOriginalArtworkIfApplicable(playlistId, sourceUrl, hasExisting, state)) {
-      return;
-    }
-    const artists = this._canReuseExistingArtwork(playlistId, hasExisting, state, refreshFlow);
-    if (!artists) return;
-    await this._generateFallbackArtwork({
+    const file = await this.resolveArtworkFile(flowId);
+    if (!file) return false;
+    const buffer = await fs.readFile(file.safePath);
+    if (file.extension === ".webp") await writePlaylistArtworkBuffer(buffer, outputPath);
+    else await writePlaylistArtworkWebpFromBuffer(buffer, outputPath);
+    await this._retitleArtwork(
       playlistId,
-      playlistName,
-      artworkKind,
-      baseName,
-      state,
-      sourceUrl: persistedSourceUrl,
-      flowRunAt,
+      state ?? { mode: "upload", sourceUrl: null, artistKey: null, color: null },
+      outputPath,
+    );
+    return true;
+  }
+
+  async _copySourceArtwork(
+    playlistId: string,
+    outputPath: string,
+    initial: InitialArtwork,
+    state: PlaylistArtworkState | null,
+  ) {
+    if (initial.flowId) return this._copyFlowArtwork(playlistId, initial.flowId, outputPath);
+    if (state && state.mode !== "original") return false;
+    const browseCover = state?.browseCover ?? initial.browseCover;
+    const sourceUrl =
+      state?.sourceUrl ?? initial.artworkUrl ?? this._originalArtworkUrl(playlistId);
+    if (!sourceUrl && !browseCover) return false;
+    await this._saveOriginalArtwork(playlistId, sourceUrl, browseCover);
+    return true;
+  }
+
+  async _generateAutomaticArtwork(
+    playlistId: string,
+    title: string,
+    outputPath: string,
+    state: PlaylistArtworkState | null,
+    hasCover: boolean,
+  ) {
+    const artists = this._artworkArtists(playlistId);
+    if (hasCover && !artists.length) return;
+    const generated = await writeGeneratedPlaylistArtwork({
+      outputPath,
+      title,
       artists,
+      layout: this._artworkLayout(playlistId),
+      style: state?.mode === "simple" ? "simple" : "artist",
+      previous: state?.awaitingFirstTrack ? state : null,
+    });
+    this._rememberArtwork(playlistId, {
+      ...generated.state,
+      awaitingFirstTrack: artists.length === 0 && (!state || state.awaitingFirstTrack),
     });
   }
 
-  async _ensureFlowArtwork(
-    playlistId: string,
-    playlistName: string,
-    artworkKind: string,
-    initialArtworkUrl?: string | null,
-  ) {
-    return withLock(`playlist-artwork:${playlistId}`, () =>
-      this._ensureArtworkLocked(playlistId, playlistName, artworkKind, initialArtworkUrl),
-    );
-  }
-
-  async ensurePlaylistArtwork(entityId: string, initialArtworkUrl?: string | null) {
-    const context = this.getArtworkContextForPlaylistId(entityId);
-    if (!context) return;
-    await this._ensureFlowArtwork(
-      entityId,
-      this.getPlaylistName(entityId),
-      context.kind,
-      initialArtworkUrl,
-    ).catch((error) => {
+  async ensurePlaylistArtwork(playlistId: string, initial: InitialArtwork = {}) {
+    await withLock(`playlist-artwork:${playlistId}`, async () => {
+      const title = this._artworkTitle(playlistId);
+      if (!title) return;
+      const state = getPlaylistArtworkState(playlistId);
+      if (state?.mode === "removed") return;
+      const existing = await this.resolveArtworkFile(playlistId);
+      if (existing && !state?.awaitingFirstTrack) return;
+      const resolved = existing ?? this._resolveArtworkBase(playlistId);
+      if (
+        !resolved ||
+        (await this._isArtworkGenerationSuppressed(resolved.safeRoot, resolved.baseName))
+      )
+        return;
+      await fs.mkdir(resolved.safeRoot, { recursive: true });
+      const outputPath = path.join(resolved.safeRoot, `${resolved.baseName}.webp`);
+      const copied = await this._copySourceArtwork(playlistId, outputPath, initial, state).catch(
+        (error) => {
+          console.warn(
+            `[PlaylistManager] Original artwork unavailable: ${asAppError(error)?.message}`,
+          );
+          return false;
+        },
+      );
+      if (!copied)
+        await this._generateAutomaticArtwork(
+          playlistId,
+          title,
+          outputPath,
+          state,
+          Boolean(existing),
+        );
+    }).catch((error) => {
       console.warn(`[PlaylistManager] Artwork generation failed: ${asAppError(error)?.message}`);
     });
   }
@@ -535,12 +465,11 @@ export class PlaylistManager {
     return playlistDisplayNames(entities).get(playlistType) ?? playlistType;
   }
 
-  getArtworkContextForPlaylistId(playlistId: string) {
-    const flow = flowPlaylistConfig.getFlow(playlistId);
-    if (flow) return { kind: "Flow", title: flow.name };
-    const playlist = flowPlaylistConfig.getStaticPlaylist(playlistId);
-    if (playlist) return { kind: "Playlist", title: playlist.name };
-    return null;
+  _artworkTitle(playlistId: string) {
+    return (
+      flowPlaylistConfig.getFlow(playlistId)?.name ??
+      flowPlaylistConfig.getStaticPlaylist(playlistId)?.name
+    );
   }
 
   _resolveArtworkBase(playlistId: string) {
@@ -596,12 +525,13 @@ export class PlaylistManager {
     return null;
   }
 
-  async _saveArtworkBuffer(playlistId: string, buffer: Buffer) {
+  async _saveArtwork(playlistId: string, image: Buffer | BrowseCover) {
     const resolved = this._resolveArtworkBase(playlistId);
     if (!resolved) throw new Error("Playlist not found");
     await fs.mkdir(resolved.safeRoot, { recursive: true });
     const webpPath = path.join(resolved.safeRoot, `${resolved.baseName}.webp`);
-    await writePlaylistArtworkWebpFromBuffer(buffer, webpPath);
+    if (Buffer.isBuffer(image)) await writePlaylistArtworkWebpFromBuffer(image, webpPath);
+    else await copyBrowseCover(image, webpPath);
     for (const extension of [".jpg", ".png"]) {
       await fs
         .unlink(path.join(resolved.safeRoot, `${resolved.baseName}${extension}`))
@@ -611,50 +541,58 @@ export class PlaylistManager {
     return webpPath;
   }
 
-  async _readOriginalArtwork(playlistId: string, sourceUrl: string) {
-    if (!sourceUrl.startsWith("/")) return readPlaylistImageBuffer(sourceUrl);
+  async _catalogCover(playlistId: string) {
     const playlist = flowPlaylistConfig.getStaticPlaylist(playlistId);
     const source = playlist?.importSource;
     if (playlist?.ownerUserId && source?.provider === "aurral-discovery" && source.externalId) {
       const { getCatalogCover } = await import("../discovery/catalogPlaylists.ts");
-      const cover = await getCatalogCover(playlist.ownerUserId, source.externalId);
-      if (cover) return fs.readFile(await browseCoverFile(cover));
+      return getCatalogCover(playlist.ownerUserId, source.externalId);
     }
-    throw new Error("Playlist cover unavailable");
+    return null;
   }
 
-  async _saveOriginalArtwork(playlistId: string, sourceUrl: string) {
-    const buffer = await this._readOriginalArtwork(playlistId, sourceUrl);
-    const outputPath = await this._saveArtworkBuffer(playlistId, buffer);
+  async _saveOriginalArtwork(playlistId: string, sourceUrl?: string | null, cover?: BrowseCover) {
+    const browseCover =
+      cover ?? (sourceUrl?.startsWith("/") ? await this._catalogCover(playlistId) : null);
+    const image =
+      browseCover ??
+      (sourceUrl && !sourceUrl.startsWith("/") ? await readPlaylistImageBuffer(sourceUrl) : null);
+    if (!image) throw new Error("Playlist cover unavailable");
+    const outputPath = await this._saveArtwork(playlistId, image);
     this._rememberArtwork(playlistId, {
       mode: "original",
-      sourceUrl,
+      sourceUrl: sourceUrl ?? null,
       artistKey: null,
       color: null,
-      fallbackSignature: null,
+      ...(browseCover && {
+        browseCover,
+        title: this._artworkTitle(playlistId),
+      }),
     });
     return outputPath;
   }
 
+  _originalArtworkUrl(playlistId: string) {
+    return flowPlaylistConfig.getStaticPlaylist(playlistId)?.importSource?.artworkUrl;
+  }
+
   async restoreOriginalArtwork(playlistId: string) {
     return withLock(`playlist-artwork:${playlistId}`, async () => {
-      const sourceUrl = flowPlaylistConfig.getStaticPlaylist(playlistId)?.importSource?.artworkUrl;
+      const sourceUrl = this._originalArtworkUrl(playlistId);
       if (!sourceUrl)
         throw new Error("No original cover is available. Sync the playlist and try again.");
-      const outputPath = await this._saveOriginalArtwork(playlistId, sourceUrl);
-      return outputPath;
+      return this._saveOriginalArtwork(playlistId, sourceUrl);
     });
   }
 
   async saveArtworkUpload(playlistId: string, buffer: Buffer) {
     return withLock(`playlist-artwork:${playlistId}`, async () => {
-      const outputPath = await this._saveArtworkBuffer(playlistId, buffer);
+      const outputPath = await this._saveArtwork(playlistId, buffer);
       this._rememberArtwork(playlistId, {
         mode: "upload",
         sourceUrl: null,
         artistKey: null,
         color: null,
-        fallbackSignature: null,
       });
       return outputPath;
     });
@@ -681,7 +619,6 @@ export class PlaylistManager {
         sourceUrl: null,
         artistKey: null,
         color: null,
-        fallbackSignature: null,
       });
       return removed;
     });
@@ -710,7 +647,7 @@ export class PlaylistManager {
     style: PlaylistArtworkStyle,
     previous: PlaylistCoverPick | null,
   ) {
-    if (!this.getArtworkContextForPlaylistId(playlistId)) throw new Error("Playlist not found");
+    if (!this._artworkTitle(playlistId)) throw new Error("Playlist not found");
     const { pick } = await shufflePlaylistCover({
       artists: this._artworkArtists(playlistId),
       style,
@@ -727,7 +664,7 @@ export class PlaylistManager {
   }
 
   async previewArtwork(playlistId: string, title: string, pick: PlaylistCoverPick) {
-    if (!this.getArtworkContextForPlaylistId(playlistId)) throw new Error("Playlist not found");
+    if (!this._artworkTitle(playlistId)) throw new Error("Playlist not found");
     return renderPickedPlaylistCover({
       title,
       artists: this._artworkArtists(playlistId),
@@ -743,20 +680,19 @@ export class PlaylistManager {
   ) {
     return withLock(`playlist-artwork:${playlistId}`, async () => {
       const resolved = this._resolveArtworkBase(playlistId);
-      const context = this.getArtworkContextForPlaylistId(playlistId);
-      if (!resolved || !context) throw new Error("Playlist not found");
+      const title = this._artworkTitle(playlistId);
+      if (!resolved || !title) throw new Error("Playlist not found");
       await fs.mkdir(resolved.safeRoot, { recursive: true });
-      const flowRunAt = flowPlaylistConfig.getFlow(playlistId)?.lastRunAt ?? null;
       const generated = await writeGeneratedPlaylistArtwork({
         outputPath: path.join(resolved.safeRoot, `${resolved.baseName}.webp`),
-        title: context.title,
+        title,
         artists: this._artworkArtists(playlistId),
         style,
         layout: this._artworkLayout(playlistId),
         pick,
         previous: getPlaylistArtworkState(playlistId),
       });
-      this._rememberArtwork(playlistId, { ...generated.state, flowRunAt });
+      this._rememberArtwork(playlistId, generated.state);
       await this._setArtworkGenerationSuppressed(resolved.safeRoot, resolved.baseName, false);
       return generated.outputPath;
     });

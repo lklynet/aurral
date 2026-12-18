@@ -12,12 +12,12 @@ import {
   type RefObject,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { activitySearch, activityViews } from "../navigation/activityNavConfig";
+import { activitySearch, activityViews, activityPath } from "../navigation/activityNavConfig";
 import { playlistStatusQueryOptions } from "../utils/playlistOrderQuery";
 import { hasReviewActivity } from "../utils/playlistStats";
 import { isPlaylistsPath } from "../navigation/playlistPaths";
 import RouteLink from "./RouteLink";
-import { useLocation, useNavigate, useNavigationType } from "react-router";
+import { Navigate, useLocation, useNavigate, useNavigationType } from "react-router";
 import { useEdgeSwipeBack } from "../hooks/useEdgeSwipeBack.ts";
 import {
   Sparkles,
@@ -34,8 +34,10 @@ import {
   ChevronLeft,
   LayoutBottom,
   LayoutRight,
+  Puzzle,
   Search,
 } from "./icons";
+import { usePluginPlacements } from "../hooks/usePluginActions.ts";
 import Sidebar from "./Sidebar";
 import DesktopHistoryButtons from "./DesktopHistoryButtons";
 import { desktop } from "../utils/desktop.ts";
@@ -125,26 +127,32 @@ function ActivityToggle() {
   const state = raw && typeof raw === "object" ? raw : {};
   const navigate = useNavigate();
   const selected = new URLSearchParams(search).get("activity");
-  const view = activityViews.find((value) => value === selected);
+  const view = selected === "overview";
+  const legacy =
+    selected === "recent" ? "history" : activityViews.find((value) => value === selected);
   const toggle = () => {
     if (view && "activityOpen" in state && state.activityOpen) return navigate(-1);
     return navigate(
       { pathname, search: activitySearch(search, view ? null : "overview"), hash },
-      { replace: !!view, state: view ? state : { ...state, activityOpen: true } },
+      { replace: view, state: view ? state : { ...state, activityOpen: true } },
     );
   };
-  const { dialogRef, handleBackdropClick } = useModalDialog({ open: !!view, onClose: toggle });
+  const { dialogRef, handleBackdropClick } = useModalDialog({
+    open: view,
+    onClose: toggle,
+    include: ".global-player",
+  });
   const { data: needsReview } = useQuery({
     ...playlistStatusQueryOptions(),
     enabled: hasPermission("accessPlaylists") || hasPermission("accessFlows"),
     select: hasReviewActivity,
   });
+  if (legacy) return <Navigate replace to={activityPath(legacy)} state={state} />;
   return (
     <div
       className="app-activity"
       ref={dialogRef}
       role={view ? "dialog" : undefined}
-      aria-modal={view ? true : undefined}
       aria-label={view ? "Activity" : undefined}
     >
       <TooltipButton
@@ -154,7 +162,7 @@ function ActivityToggle() {
         className="app-header-link app-activity-link"
         aria-haspopup="dialog"
         aria-label={needsReview ? "Activity (needs review)" : "Activity"}
-        aria-expanded={!!view}
+        aria-expanded={view}
       >
         <Activity aria-hidden="true" />
         {needsReview && <span className="app-activity-link__alert" aria-hidden="true" />}
@@ -163,7 +171,7 @@ function ActivityToggle() {
         <>
           <div className="app-activity__backdrop" onClick={handleBackdropClick} />
           <Suspense fallback={null}>
-            <ActivityPanel initial={view} close={toggle} />
+            <ActivityPanel close={toggle} />
           </Suspense>
         </>
       )}
@@ -243,8 +251,12 @@ type MobileNavItem = {
 };
 
 function useMobileNavigation(sectionRoot: ReturnType<typeof useSectionNav>) {
-  const { hasPermission } = useAuth();
+  const { hasPermission, hasFeature } = useAuth();
   const { pathname } = useLocation();
+  const placements = usePluginPlacements();
+  const pinnedHomes = hasFeature("pluginSections")
+    ? placements.homes.filter((home) => home.pinned && !home.hidden)
+    : [];
   const canUsePlaylists = hasPermission("accessPlaylists");
   const mobilePrimaryItems: MobileNavItem[] = [
     { path: "/", label: "Discover", icon: Sparkles },
@@ -254,9 +266,19 @@ function useMobileNavigation(sectionRoot: ReturnType<typeof useSectionNav>) {
       ? [{ path: "/library/playlists", label: "Playlists", icon: ListMusic }]
       : []),
   ];
+  const titleCounts = new Map<string, number>();
+  for (const home of pinnedHomes) {
+    titleCounts.set(home.title, (titleCounts.get(home.title) ?? 0) + 1);
+  }
   const mobileOverflowItems: MobileNavItem[] = [
     ...(hasPermission("accessFlows") ? [{ path: "/flows", label: "Flows", icon: Workflow }] : []),
     { path: "/shows/all", label: "Shows", icon: Ticket },
+    ...pinnedHomes.map((home) => ({
+      path: `/plugins/${encodeURIComponent(home.pluginId)}/${home.page}`,
+      label:
+        (titleCounts.get(home.title) ?? 0) > 1 ? `${home.title} (${home.pluginName})` : home.title,
+      icon: Puzzle,
+    })),
   ];
   const isMobileRoot =
     Boolean(sectionRoot) || mobilePrimaryItems.some((item) => item.path === pathname);

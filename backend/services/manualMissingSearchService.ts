@@ -5,11 +5,7 @@ import {
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { getDownloadClient } from "./download/downloadClientSettings.ts";
-import {
-  getDownloadSourceStatus,
-  getEnabledDownloadSources,
-  servesRequest,
-} from "./downloadSourceService.ts";
+import { sourcesFor } from "./downloadSourceService.ts";
 import { downloadTracker, type DownloadJob } from "./downloadJobs/downloadTracker.ts";
 import { withCompilationCredit } from "./downloadJobs/compilationCredit.ts";
 import { fetchArtistAliases } from "./downloadJobs/trackSearchContext.ts";
@@ -39,7 +35,7 @@ const AUDIO_EXTENSIONS = new Set([
   ".wma",
 ]);
 
-type ManualSearchMode = "missing" | "replacement";
+type ManualSearchMode = "missing" | "replacement" | "review";
 type ManualSource = {
   id: string;
   label: string;
@@ -48,7 +44,16 @@ type ManualSource = {
 };
 type ManualSearchJob = Pick<DownloadJob, "id"> &
   Partial<
-    Pick<DownloadJob, "artistName" | "artistAliases" | "trackName" | "albumName" | "requestKind">
+    Pick<
+      DownloadJob,
+      | "artistName"
+      | "artistAliases"
+      | "trackName"
+      | "albumName"
+      | "requestKind"
+      | "completedAt"
+      | "upgradeForJobId"
+    >
   >;
 type ManualWorkContext = { jobId: string; playlistId: string | null };
 type RawSearchResult = JsonObject;
@@ -57,6 +62,7 @@ type ManualSearchSession = {
   actorId: string;
   jobId: string;
   mode: ManualSearchMode;
+  blockedAt: number | null;
   playlistId: string;
   sourceId: string | undefined;
   results: Map<string, ManualResult["selection"]>;
@@ -202,13 +208,14 @@ async function searchSource(
 }
 
 export function getManualDownloadSources(job: ManualSearchJob, mode: ManualSearchMode) {
-  const status = getDownloadSourceStatus();
   const sources: ManualSource[] = [];
-  if (status.slskd.configured)
-    sources.push({ id: "slskd", label: "Soulseek", source: "slskd", input: null });
-  for (const source of getEnabledDownloadSources()) {
+  for (const source of sourcesFor(mode === "replacement" || job.upgradeForJobId ? null : job)) {
+    if (source.id === "slskd") {
+      sources.unshift({ id: source.id, label: source.label, source: source.id, input: null });
+      continue;
+    }
     const contract = contractSource(source.id);
-    if (contract && servesRequest(source, mode === "missing" ? job : null))
+    if (contract)
       sources.push({
         id: source.id,
         label: source.label,
@@ -249,6 +256,7 @@ export async function createManualMissingSearch({
   );
   return storeManualMissingSearch({
     jobId: job.id,
+    blockedAt: job.completedAt,
     actorId,
     mode,
     playlistId,
@@ -260,6 +268,7 @@ export async function createManualMissingSearch({
 
 export function storeManualMissingSearch({
   jobId,
+  blockedAt = null,
   actorId,
   mode = "missing",
   playlistId = null,
@@ -268,6 +277,7 @@ export function storeManualMissingSearch({
   found,
 }: {
   jobId: string;
+  blockedAt?: number | null;
   actorId: string | number;
   mode?: ManualSearchMode;
   playlistId?: string | null;
@@ -292,7 +302,8 @@ export function storeManualMissingSearch({
   sessions.set(sessionId, {
     actorId: text(actorId),
     jobId: text(jobId),
-    mode: mode === "replacement" ? "replacement" : "missing",
+    mode,
+    blockedAt,
     playlistId: text(playlistId),
     sourceId: sourceOption.id,
     results: storedResults,
@@ -323,6 +334,7 @@ export function getManualMissingSelection({
     ...selection,
     sourceId: session.sourceId,
     mode: session.mode,
+    blockedAt: session.blockedAt,
     playlistId: session.playlistId || null,
   };
 }

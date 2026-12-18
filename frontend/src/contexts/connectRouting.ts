@@ -34,7 +34,7 @@ type RoutingInput = {
   localActions: AudioQueueActionsValue;
   localState: {
     playDownloaded: AudioQueueValue["playDownloaded"];
-    preview: AudioQueueValue["preview"];
+    promotePreview: AudioQueueValue["promotePreview"];
     queue: QueueEntry[];
     upcoming: { index: number; track: QueueEntry }[];
     currentTrack: QueueEntry | null;
@@ -530,6 +530,7 @@ export function useRoutedAudioValues(input: RoutingInput) {
 
   const actionsValue = useMemo<AudioQueueActionsValue>(
     () => ({
+      capturePlayback: isControllingRemote ? undefined : localActions.capturePlayback,
       getPosition: isControllingRemote ? getRemotePosition : localActions.getPosition,
       getBufferedEnd: isControllingRemote ? getRemoteBufferedEnd : localActions.getBufferedEnd,
       subscribeSeek: isControllingRemote ? subscribeRemoteSeek : localActions.subscribeSeek,

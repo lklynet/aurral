@@ -313,6 +313,7 @@ function SignInAndAccessGroup({ users }: { users: ReturnType<typeof useSettingsU
     if (!saved) return;
     setConfirmOff(false);
     void queryClient.invalidateQueries({ queryKey: queryKeys.connectStatus });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.friends(user?.id) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.mySessions(user?.id) });
   };
 

@@ -1032,6 +1032,33 @@ test("getEvents reads the download completions slskd stores as JSON text", async
   }
 });
 
+test("getEvents drops history predating the download before filtering out unrelated events", async () => {
+  const { SlskdClient } = await import("../../backend/services/slskdClient.ts");
+  const mock = await createMockHttpServer((_, res) => {
+    res.writeHead(200, { "content-type": "application/json", "x-total-count": "103" });
+    res.end(
+      JSON.stringify([
+        { type: "PrivateMessageReceived" },
+        ...["new", "old"].map((id) => ({
+          type: "DownloadFileComplete",
+          data: JSON.stringify({ transfer: { id } }),
+        })),
+      ]),
+    );
+  });
+  try {
+    const client = new SlskdClient({ url: mock.url });
+    const page = await client.getEvents(0, 100, 101);
+    assert.equal(page.count, 2);
+    assert.deepEqual(
+      page.events.map((event) => event.data),
+      [{ transfer: { id: "new" } }],
+    );
+  } finally {
+    await mock.close();
+  }
+});
+
 test("getEvents reads the numeric transfer state slskd 0.24.4 and older store in events", async () => {
   const { SlskdClient } = await import("../../backend/services/slskdClient.ts");
   const mock = await createMockHttpServer((request, response) => {
@@ -1136,4 +1163,157 @@ test("flattenSearchResults keeps the bit depth and sample rate slskd advertises"
     ],
   });
   assert.deepEqual([results[0]?.bitDepth, results[0]?.sampleRate], [24, 44100]);
+});
+
+test("checkSoulseekLogin and getDownloadDirectory hit only their own endpoint and cache results", async () => {
+  const requests: string[] = [];
+  const server = await createMockHttpServer((req, res) => {
+    requests.push(`${req.method} ${req.url}`);
+    res.setHeader("content-type", "application/json");
+    if (req.url === "/api/v0/application") {
+      res.end(
+        JSON.stringify({ server: { isConnected: true, isLoggedIn: true, state: "LoggedIn" } }),
+      );
+      return;
+    }
+    if (req.url === "/api/v0/options") {
+      res.end(JSON.stringify({ directories: { downloads: "/downloads/slskd" } }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  const { SlskdClient } = await import("../../backend/services/slskdClient.ts");
+  const client = new SlskdClient({ enabled: true, url: server.url });
+  try {
+    const loginFirst = await client.checkSoulseekLogin();
+    const loginSecond = await client.checkSoulseekLogin();
+    assert.equal(loginFirst.connected, true);
+    assert.equal(loginSecond.connected, true);
+    assert.deepEqual(requests, ["GET /api/v0/application"]);
+
+    const dirFirst = await client.getDownloadDirectory();
+    const dirSecond = await client.getDownloadDirectory();
+    assert.equal(dirFirst, "/downloads/slskd");
+    assert.equal(dirSecond, "/downloads/slskd");
+    assert.deepEqual(requests, ["GET /api/v0/application", "GET /api/v0/options"]);
+  } finally {
+    await server.close();
+  }
+});
+
+test("deleteSearch skips stop-and-poll when alreadyEnded succeeds directly", async () => {
+  const requests: string[] = [];
+  let rejectDirectDelete = false;
+  const server = await createMockHttpServer((req, res) => {
+    requests.push(`${req.method} ${req.url}`);
+    if (req.method === "DELETE" && rejectDirectDelete) {
+      rejectDirectDelete = false;
+      res.writeHead(409);
+      res.end();
+      return;
+    }
+    if (req.method === "GET") {
+      res.setHeader("content-type", "application/json");
+      res.end(
+        JSON.stringify({
+          state: "Completed, Cancelled",
+          isComplete: true,
+          endedAt: "2026-01-01T00:00:00Z",
+        }),
+      );
+      return;
+    }
+    res.writeHead(204);
+    res.end();
+  });
+  const { SlskdClient } = await import("../../backend/services/slskdClient.ts");
+  const client = new SlskdClient({ enabled: true, url: server.url });
+  try {
+    assert.equal(await client.deleteSearch("ended-1", { alreadyEnded: true }), true);
+    assert.deepEqual(requests, ["DELETE /api/v0/searches/ended-1"]);
+
+    requests.length = 0;
+    rejectDirectDelete = true;
+    assert.equal(await client.deleteSearch("ended-2", { alreadyEnded: true }), true);
+    assert.deepEqual(requests, [
+      "DELETE /api/v0/searches/ended-2",
+      "PUT /api/v0/searches/ended-2",
+      "GET /api/v0/searches/ended-2?includeResponses=false",
+      "DELETE /api/v0/searches/ended-2",
+    ]);
+  } finally {
+    await server.close();
+  }
+});
+
+test("login and directory refreshes update the same connection status", async () => {
+  let loggedIn = false;
+  let downloads = "/old";
+  const mock = await createMockHttpServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    res.end(
+      JSON.stringify(
+        req.url === "/api/v0/options"
+          ? { directories: { downloads } }
+          : { server: { isConnected: true, isLoggedIn: loggedIn } },
+      ),
+    );
+  });
+  try {
+    const { SlskdClient } = await import("../../backend/services/slskdClient.ts");
+    const client = new SlskdClient({ url: mock.url });
+    assert.equal((await client.testConnection()).warning, true);
+    loggedIn = true;
+    await client.checkSoulseekLogin({ force: true });
+    const status = await client.testConnection();
+    assert.equal(status.warning, false);
+    assert.equal(status.message, "slskd is connected");
+    downloads = "/new";
+    await client.getDownloadDirectory({ force: true });
+    assert.equal(client.getStatus().downloadPath, downloads);
+    assert.equal((await client.testConnection()).downloadPath, downloads);
+  } finally {
+    await mock.close();
+  }
+});
+
+test("deferred cleanup retries only failed transfers and leaves new history alone", async () => {
+  const { SlskdClient } = await import("../../backend/services/slskdClient.ts");
+  const client = new SlskdClient({ url: "http://127.0.0.1:9" });
+  const record = (transferId: string) =>
+    recordSlskdTransferOutcome({
+      candidate: { raw: { user: "peer", file: "song.flac" } },
+      status: "success",
+      transferId,
+    });
+  record("removed");
+  record("failed");
+  vi.spyOn(client, "deleteTransfer").mockImplementation(async (_, id) => {
+    if (id === "removed") record("later");
+    return id === "removed";
+  });
+  await client.cleanupAfterRun();
+  assert.deepEqual(
+    getSlskdCleanupTargets()
+      .transfers.map((t) => t.transferId)
+      .sort(),
+    ["failed", "later"],
+  );
+});
+
+test("a transient options error does not hide the download directory for the cache lifetime", async () => {
+  let calls = 0;
+  const server = await createMockHttpServer((_, res) => {
+    res.writeHead(++calls === 1 ? 503 : 200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ directories: { downloads: "/downloads" } }));
+  });
+  try {
+    const { SlskdClient } = await import("../../backend/services/slskdClient.ts");
+    const client = new SlskdClient({ url: server.url });
+    assert.equal(await client.getDownloadDirectory(), null);
+    assert.equal(await client.getDownloadDirectory(), "/downloads");
+  } finally {
+    await server.close();
+  }
 });

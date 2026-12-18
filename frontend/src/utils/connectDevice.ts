@@ -174,7 +174,9 @@ function serializeTrackRefs(track: QueueEntry) {
     isPreview: track.isPreview || undefined,
     recordHistory: track.recordHistory || undefined,
     ...serializeTrackIds(track),
-    queueSource: serializeQueueSource(track.queueSource),
+    ...(track.queueSource !== undefined && {
+      queueSource: serializeQueueSource(track.queueSource),
+    }),
   };
 }
 

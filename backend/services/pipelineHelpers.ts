@@ -148,7 +148,18 @@ export type PipelineSuccessJob = Parameters<typeof finalizeQualityUpgradeSuccess
   Partial<
     Pick<
       DownloadJob,
-      "trackName" | "artistName" | "trackMbid" | "downloadSource" | "requestGroupId"
+      | "trackName"
+      | "artistName"
+      | "trackMbid"
+      | "artistMbid"
+      | "albumMbid"
+      | "releaseMbid"
+      | "durationMs"
+      | "artistAliases"
+      | "cause"
+      | "requestKind"
+      | "downloadSource"
+      | "requestGroupId"
     >
   >;
 
@@ -168,6 +179,35 @@ async function runCommittedTrackPostActions(
   albumName: string | null | undefined,
 ) {
   if (!committedFinalPath) return;
+  scheduleLibraryScan({
+    includeReadOnly: false,
+    changedPaths: [committedFinalPath],
+  });
+  if (
+    job.downloadSource === "ytdlp" &&
+    job.cause?.kind === "request" &&
+    job.requestKind === "track" &&
+    job.artistName &&
+    job.trackName &&
+    job.albumMbid
+  ) {
+    const { artistName, trackName } = job;
+    void import("./ytdlpPrepare.ts")
+      .then(({ prepareNextAlbumTrackForFastYtdlp }) =>
+        prepareNextAlbumTrackForFastYtdlp({
+          artistName,
+          trackName,
+          albumName,
+          albumMbid: job.albumMbid,
+          artistMbid: job.artistMbid,
+          trackMbid: job.trackMbid,
+          releaseMbid: job.releaseMbid,
+          durationMs: job.durationMs,
+          artistAliases: job.artistAliases,
+        }),
+      )
+      .catch(() => undefined);
+  }
   if (job.trackName && job.artistName) {
     const { saveSidecarLyrics } = await import("./lyricsService.ts");
     void saveSidecarLyrics(committedFinalPath, {
@@ -181,10 +221,6 @@ async function runCommittedTrackPostActions(
       }),
     );
   }
-  scheduleLibraryScan({
-    includeReadOnly: false,
-    changedPaths: [committedFinalPath],
-  });
   void import("./managedSlskd.ts")
     .then(({ scheduleManagedSlskdShareRescan }) => scheduleManagedSlskdShareRescan())
     .catch(() => undefined);

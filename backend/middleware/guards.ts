@@ -13,6 +13,7 @@ import {
   resolveTokenAuth,
 } from "../services/auth.ts";
 import { reauthRequiredPayload } from "../services/authMethods.ts";
+import { isBlockedForPluginUserAccess } from "../services/plugins/pluginUserTokens.ts";
 import type { AppEnv, RequestUser } from "./requestUser.ts";
 
 type SignedIn = AppEnv & { Variables: { user: RequestUser } };
@@ -127,6 +128,7 @@ const tokenPaths = [
   /^\/api\/playlists\/stream\/[^/]+$/i,
   /^\/api\/playlists\/staging-stream\/[^/]+$/i,
   /^\/api\/deezer\/preview$/i,
+  /^\/api\/previews$/i,
 ];
 
 const tokenArtworkPaths = [
@@ -151,7 +153,23 @@ const applyAuth = (
 ) => {
   c.set("user", auth.user);
   if (auth.session) c.set("session", auth.session);
+  if (auth.pluginAuth) c.set("pluginAuth", auth.pluginAuth);
   c.res.headers.set("Cross-Origin-Resource-Policy", "cross-origin");
+};
+
+const pluginUserAccessDenial = (
+  auth: ReturnType<typeof resolveRequestAuth>,
+  method: string,
+  path: string,
+): string | null => {
+  if (auth?.pluginAuth?.mode !== "user") return null;
+  if (isBlockedForPluginUserAccess(path)) {
+    return "Plugin listener access cannot use account security endpoints";
+  }
+  if (auth.pluginAuth.scope === "read" && method !== "GET" && method !== "HEAD") {
+    return "This plugin call only has read access";
+  }
+  return null;
 };
 
 const shouldApplyAuth = (
@@ -160,6 +178,27 @@ const shouldApplyAuth = (
   linkToken: boolean,
 ): auth is NonNullable<ReturnType<typeof resolveRequestAuth>> =>
   Boolean(auth && (auth.user.id > 0 || crossSite || linkToken || isAuthRequiredByConfig()));
+
+const resolveAuthenticatedOrForbid = (
+  c: Context<AppEnv>,
+  auth: ReturnType<typeof resolveRequestAuth>,
+) => {
+  const denied = pluginUserAccessDenial(auth, c.req.method, c.req.path);
+  if (denied) return c.json({ error: "Forbidden", message: denied }, 403);
+  if (auth) applyAuth(c, auth);
+  return null;
+};
+
+function rejectUnauthenticated(
+  c: Context<AppEnv>,
+  sameSiteApi: boolean,
+  crossSite: boolean,
+  linkToken: boolean,
+) {
+  if (sameSiteApi && !isAuthRequiredByConfig()) return null;
+  if (crossSite || !linkToken) return unauthorized(c);
+  return null;
+}
 
 export const authenticate = createMiddleware<AppEnv>(async (c, next) => {
   const { method, path } = c.req;
@@ -170,13 +209,10 @@ export const authenticate = createMiddleware<AppEnv>(async (c, next) => {
   const sameSiteApi = !crossSite && !linkToken;
   if (sameSiteApi && !dbOps.getSettings().onboardingComplete) return next();
   const auth = linkToken ? resolveTokenAuth(credentials) : resolveRequestAuth(credentials);
-  if (shouldApplyAuth(auth, crossSite, linkToken)) {
-    applyAuth(c, auth);
-  } else if (sameSiteApi && !isAuthRequiredByConfig()) {
-    return next();
-  } else if (crossSite || !linkToken) {
-    return unauthorized(c);
-  }
+  const blocked = shouldApplyAuth(auth, crossSite, linkToken)
+    ? resolveAuthenticatedOrForbid(c, auth)
+    : rejectUnauthenticated(c, sameSiteApi, crossSite, linkToken);
+  if (blocked) return blocked;
   return next();
 });
 
@@ -187,6 +223,8 @@ export const authenticateConnect = createMiddleware<AppEnv>(async (c, next) => {
   const linkToken = acceptsLinkToken(method, path);
   const auth = linkToken ? resolveTokenAuth(credentials) : resolveRequestAuth(credentials);
   if (auth) {
+    const denied = pluginUserAccessDenial(auth, method, path);
+    if (denied) return c.json({ error: "Forbidden", message: denied }, 403);
     applyAuth(c, auth);
     return next();
   }

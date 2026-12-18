@@ -132,15 +132,15 @@ test("popular tracks match Library files by recording MBID first, then by normal
         ownedId: null,
         previewOnly: true,
         isPreview: true,
-        recordHistory: false,
+        recordHistory: true,
         src: "/api/deezer/preview?artist=Thunder+Jackson&track=Not%20In%20Library",
       },
       {
         ownedId: null,
         previewOnly: true,
-        isPreview: null,
-        recordHistory: null,
-        src: null,
+        isPreview: true,
+        recordHistory: true,
+        src: "/api/deezer/preview?artist=Thunder+Jackson&track=No+Preview+Either&durationMs=210000",
       },
     ],
   );
@@ -233,7 +233,7 @@ test("duplicate Popular rows get unique playback IDs and wait while the Library 
   );
 });
 
-test("artist playback keeps previews out of the collection, including songs outside Popular", () => {
+test("artist playback keeps deep cuts and includes unowned Popular tracks once", () => {
   const files = artistFiles(
     [
       owned(1, "First"),
@@ -256,16 +256,16 @@ test("artist playback keeps previews out of the collection, including songs outs
   const mixed = artistPlayback(resolvePopularTracks(songs, files, artist), files);
   assert.deepEqual(
     mixed.playAll.map((track) => track.title),
-    ["First", "Deep cut"],
+    ["First", "Deep cut", "Sample", "No clip"],
   );
   assert.deepEqual(
     mixed.previews.map((track) => track.title),
-    ["Sample"],
+    ["Sample", "No clip"],
   );
   const fresh = artistPlayback(resolvePopularTracks(songs, [], artist), []);
   assert.deepEqual(
     fresh.playAll.map((track) => track.title),
-    ["Sample", "First"],
+    ["Sample", "First", "No clip"],
   );
   assert.ok(fresh.playAll.every((track) => track.isPreview));
   assert.deepEqual(

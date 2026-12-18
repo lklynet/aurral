@@ -1,3 +1,6 @@
+import { albumPath } from "../../../lib/albumPath.ts";
+import { resolveAlbumPath, resolveArtistPath } from "../navigation/resolveLinks.ts";
+import { clipUrl } from "../utils/previewPlayback.ts";
 import { buildAuthenticatedApiUrl, resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
 
 type OwnedTrack = {
@@ -30,7 +33,7 @@ function resolveOwnedFields(track: DeezerPreviewTrack, owned: OwnedTrack | null)
   return {
     streamUrl: owned
       ? buildAuthenticatedApiUrl(owned.streamPath)
-      : resolveAuthenticatedApiAssetUrl(track.preview_url) || null,
+      : clipUrl(track.preview_url, track.artistName, track.trackName, track.durationMs) || null,
     streamFormat: owned?.streamFormat ?? null,
     artworkUrl: resolveAuthenticatedApiAssetUrl(owned?.artworkUrl || track.artworkUrl) || null,
     libraryTrackId: owned?.libraryTrackId ?? null,
@@ -86,3 +89,34 @@ export const mapPreviewTracks = (tracks: DeezerPreviewTrack[] | undefined, sourc
 };
 
 export type PreviewTrack = ReturnType<typeof mapPreviewTracks>[number];
+
+export function getPreviewArtistLink(track: PreviewTrack) {
+  if (track.artistMbid) {
+    return {
+      to: `/artist/${encodeURIComponent(track.artistMbid)}`,
+      state: { artistName: track.artistName },
+    };
+  }
+  const to = resolveArtistPath({ name: track.artistName });
+  return to ? { to } : null;
+}
+
+export function getPreviewAlbumLink(track: PreviewTrack) {
+  if (track.albumMbid) {
+    return {
+      to: albumPath(track.albumMbid),
+      state: {
+        ...(track.artistMbid && { artistMbid: track.artistMbid }),
+        artistName: track.artistName,
+        focusReleaseGroup: { id: track.albumMbid, title: track.albumName || "" },
+      },
+    };
+  }
+  const to = resolveAlbumPath({
+    artistName: track.artistName,
+    albumName: track.albumName,
+    deezerAlbumId: track.deezerAlbumId,
+    trackName: track.trackName,
+  });
+  return to ? { to } : null;
+}

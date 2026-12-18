@@ -398,6 +398,7 @@ function buildMetadataRecord(metadata: ScannedMetadata, filePath: string, rootPa
     title,
   });
 
+  const { genres: _ignoredGenres, ...nonGenreTags } = common;
   return {
     ...keys,
     artistMbid: artist.artistMbid,
@@ -417,8 +418,8 @@ function buildMetadataRecord(metadata: ScannedMetadata, filePath: string, rootPa
     discNumber,
     albumArtist: artist.taggedAlbumArtist || artist.artistName,
     releaseDate,
-    artistMetadata: { tags: common },
-    albumMetadata: { tags: common },
+    artistMetadata: { tags: nonGenreTags },
+    albumMetadata: { tags: nonGenreTags },
     trackMetadata: { tags: common },
     ...buildRecordQuality(metadata.format),
   };

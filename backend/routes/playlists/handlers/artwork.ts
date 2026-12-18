@@ -250,10 +250,8 @@ export default new Hono<AppEnv>()
       const { style, pick } = c.req.valid("json");
       try {
         await playlistManager.generateArtwork(playlistId, style, pick ?? null);
-        return c.json(
-          { ok: true, fallback: getPlaylistArtworkState(playlistId)?.fallbackSignature != null },
-          200,
-        );
+        const saved = getPlaylistArtworkState(playlistId);
+        return c.json({ ok: true, fallback: saved?.mode === "artist" && !saved.artistKey }, 200);
       } catch (error) {
         return badRequest(c, error, "Failed to generate artwork");
       }

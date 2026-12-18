@@ -20,7 +20,7 @@ async function requestExistingLibraryAlbum(params: {
   const queued = result.jobIds.length || 0;
   const label = queued === 1 ? "track" : "tracks";
   params.showSuccess(
-    queued > 0 ? `Queued ${queued} ${label} from ${params.title}` : `Monitoring ${params.title}`,
+    queued > 0 ? `Queued ${queued} ${label} from ${params.title}` : `Watching ${params.title}`,
   );
   await params.onLibraryAlbumRequested();
 }

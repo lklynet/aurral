@@ -1,3 +1,4 @@
+import { pauseYoutube } from "../apiClients/youtubeLimit.ts";
 import { runLinkLibraryFile } from "./linkLibraryFile.ts";
 import { importDiskFileToJob } from "./importDiskFile.ts";
 import { asAppError } from "../../../lib/errors.ts";
@@ -13,6 +14,12 @@ import { approveBlockedJob, denyBlockedJob } from "./blockedJobReview.ts";
 import { downloadTracker } from "./downloadTracker.ts";
 import { followChangedLibraryFiles } from "./fileReuse.ts";
 import { DownloadWorker, downloadWorker, startWorkerIfPending } from "./downloadWorker.ts";
+import {
+  prepareFastYtdlpTrackHere,
+  resolvePreviewHere,
+  warmUpFastYtdlpHere,
+  type FastYtdlpPrepareTrack,
+} from "../ytdlpPrepare.ts";
 
 type Worker = DownloadWorker;
 
@@ -58,10 +65,17 @@ export const downloadOwnerCommands = {
   enqueueManualMissingSelection: (
     ...args: Parameters<typeof downloadTracker.enqueueManualSelection>
   ) => downloadTracker.enqueueManualSelection(...args),
+  enqueueManualReviewSelection: (
+    ...args: Parameters<typeof downloadTracker.enqueueManualReviewSelection>
+  ) => downloadTracker.enqueueManualReviewSelection(...args),
   enqueueManualReplacementSelection: (
     ...args: Parameters<typeof downloadTracker.enqueueManualReplacementSelection>
   ) => downloadTracker.enqueueManualReplacementSelection(...args),
   followChangedLibraryFiles,
+  resolvePreview: resolvePreviewHere,
+  pauseYoutube,
+  warmUpYtdlp: () => warmUpFastYtdlpHere(),
+  prepareFastYtdlpTrack: (track: FastYtdlpPrepareTrack) => prepareFastYtdlpTrackHere(track),
   approveBlockedJob,
   denyBlockedJob,
   cancelTrackDownload,

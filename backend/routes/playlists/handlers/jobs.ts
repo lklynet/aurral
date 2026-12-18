@@ -119,6 +119,7 @@ const getActorId = (user: RequestUser | undefined) =>
   String(user?.id || user?.username || "").trim();
 
 function getManualSearchMode(value: unknown) {
+  if (value === "review") return "review";
   return String(value || "").trim() === "replacement" ? "replacement" : "missing";
 }
 
@@ -142,15 +143,22 @@ function canReplaceJob(user: RequestUser, job: DownloadJob, playlistId: unknown)
   return replacesLibraryFile || canChangeJobThroughPlaylist(user, job, playlistId);
 }
 
+function canPickReviewDownload(user: RequestUser, job: DownloadJob) {
+  if (job.status !== "blocked") return false;
+  if (job.upgradeForJobId && downloadTracker.getJob(job.upgradeForJobId)?.status !== "done") {
+    return false;
+  }
+  return user.role === "admin" || canControlJob(user, job);
+}
+
 function getAccessibleManualSearchJob(
   user: RequestUser,
   jobId: string,
-  options: { mode?: ManualSearchMode; playlistId?: unknown } = {},
+  { mode, playlistId }: { mode: ManualSearchMode; playlistId: unknown },
 ) {
-  const mode = options.mode ?? "missing";
-  const playlistId = options.playlistId ?? null;
   const job = downloadTracker.getJob(jobId);
   if (!job) return null;
+  if (mode === "review") return canPickReviewDownload(user, job) ? job : null;
   if (mode === "replacement") return canReplaceJob(user, job, playlistId) ? job : null;
   if (!canChangeJobThroughPlaylist(user, job, playlistId)) return null;
   if (!isMissingJobStatus(job.status) || job.upgradeForJobId) return null;
@@ -464,6 +472,15 @@ async function enqueueManualSelection(
   jobId: string,
   selection: ReturnType<typeof getManualMissingSelection>,
 ) {
+  if (selection.mode === "review") {
+    const { blockedAt } = selection;
+    if (blockedAt == null) return false;
+    return isDownloadOwnerProcess()
+      ? downloadTracker.enqueueManualReviewSelection(jobId, selection, blockedAt)
+      : requestDownloadOwner("enqueueManualReviewSelection", [jobId, selection, blockedAt], {
+          timeoutMs: 30_000,
+        });
+  }
   const replacement = selection.mode === "replacement";
   if (isDownloadOwnerProcess()) {
     return replacement
@@ -871,7 +888,7 @@ export default new Hono<AppEnv>()
       }
       if (result === "unmonitored") {
         return c.json(
-          { error: "This track is not monitored. Monitor it first.", code: "unmonitored_track" },
+          { error: "Watch this track before requesting an upgrade.", code: "unmonitored_track" },
           409,
         );
       }
@@ -960,9 +977,6 @@ export default new Hono<AppEnv>()
     const access = getControllableJob(c, c.var.user, c.req.param("jobId"));
     if (access.failure) return access.failure;
     const { job } = access;
-    if (!ACTIVE_JOB_STATUSES.has(job.status)) {
-      return c.json({ error: "Track download is already finished", status: job.status }, 409);
-    }
     try {
       const result = isDownloadOwnerProcess()
         ? await cancelTrackDownload(job.id)

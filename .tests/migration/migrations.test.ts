@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import Database from "better-sqlite3";
 import { createHash, randomBytes } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { resolve } from "node:path";
 import { test } from "vite-plus/test";
 import { migrate, migrations } from "../../backend/config/migrations.ts";
@@ -1461,5 +1462,29 @@ test("upgrading keeps radio profiles and only queues files still awaiting analys
   assert.equal(profiles[0]?.features?.length, 192);
   assert.equal(profiles[0]?.features?.readFloatLE(0), -24);
   assert.equal(profiles[0]?.features?.readFloatLE(24 * 4), 0);
+  db.close();
+});
+
+test("smart rules can use existing cached metadata without refreshing it", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  migrate(db, migrations.slice(0, 72));
+  const put = db.prepare(
+    "INSERT INTO metadata_response_cache(cache_key,response,fresh_until,stale_until) VALUES (?,?,0,?)",
+  );
+  const response = gzipSync(JSON.stringify({ id: "artist", listeners: 123 }));
+  put.run("test/v1/artist/artist:{}", response, Date.now() + 60000);
+  put.run("test/v1/artist/expired:{}", response, 1);
+  put.run("test/v1/artist/corrupt:{}", Buffer.from("bad"), Date.now() + 60000);
+  migrate(db);
+  assert.deepEqual(
+    db
+      .prepare(
+        "SELECT json_extract(fields_json,'$.listeners') FROM metadata_response_cache WHERE fields_json IS NOT NULL",
+      )
+      .pluck()
+      .all(),
+    [123],
+  );
   db.close();
 });

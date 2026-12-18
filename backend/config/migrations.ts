@@ -1,3 +1,5 @@
+import { gunzipSync } from "node:zlib";
+import { catalogFields } from "../services/providers/catalogFields.ts";
 import type Database from "better-sqlite3";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
@@ -1755,6 +1757,132 @@ const smartOrganizePlaylists: Migration = (db) => {
   `);
 };
 
+const indexSmartPlaylists: Migration = (db) => {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_play_events_song_history
+      ON play_events(user_id, artist COLLATE NOCASE, title COLLATE NOCASE, played_at DESC);
+    DROP INDEX IF EXISTS idx_play_events_user_artist;
+  `);
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM pragma_table_info('metadata_response_cache') WHERE name='fields_json'",
+      )
+      .get()
+  )
+    return;
+  db.function("catalog_fields", (key: unknown, response: unknown) => {
+    if (typeof key !== "string" || !Buffer.isBuffer(response)) return null;
+    try {
+      return catalogFields(key, JSON.parse(gunzipSync(response).toString("utf8")));
+    } catch {
+      return null;
+    }
+  });
+  db.exec(`
+    ALTER TABLE metadata_response_cache ADD COLUMN fields_json TEXT;
+    UPDATE metadata_response_cache SET fields_json=catalog_fields(cache_key,response)
+    WHERE stale_until >= unixepoch()*1000 AND (cache_key GLOB '*/v1/artist/*' OR cache_key GLOB '*/v1/album/*');
+  `);
+};
+
+const trackMissedUpgrades: Migration = (db) => {
+  const hasColumn = db
+    .prepare<[string]>("SELECT 1 FROM pragma_table_info('download_jobs') WHERE name = ?")
+    .get("quality_upgrade_misses");
+  if (!hasColumn) {
+    db.exec(
+      "ALTER TABLE download_jobs ADD COLUMN quality_upgrade_misses INTEGER NOT NULL DEFAULT 0",
+    );
+  }
+};
+
+const separateTasteFromHistory: Migration = (db) => {
+  const hasColumn = db
+    .prepare("SELECT 1 FROM pragma_table_info('play_events') WHERE name = 'include_in_taste'")
+    .get();
+  if (!hasColumn)
+    db.exec("ALTER TABLE play_events ADD COLUMN include_in_taste INTEGER NOT NULL DEFAULT 1");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS taste_exclusions (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      item_key TEXT NOT NULL,
+      PRIMARY KEY (user_id, item_key)
+    ) WITHOUT ROWID;
+    CREATE VIEW IF NOT EXISTS taste_plays AS SELECT * FROM play_events WHERE include_in_taste = 1;
+  `);
+};
+
+const rememberExcludedScrobbles: Migration = (db) => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS excluded_scrobbles (
+      event_id INTEGER NOT NULL REFERENCES play_events(id) ON DELETE CASCADE,
+      provider TEXT NOT NULL,
+      account TEXT NOT NULL,
+      PRIMARY KEY (event_id, provider)
+    ) WITHOUT ROWID;
+  `);
+};
+
+const rememberEditorialImpressions: Migration = (db) => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS editorial_impressions (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      playlist_id TEXT NOT NULL,
+      last_shown_at INTEGER NOT NULL DEFAULT 0,
+      shown_count INTEGER NOT NULL DEFAULT 0,
+      last_opened_at INTEGER NOT NULL DEFAULT 0,
+      last_played_at INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, playlist_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS idx_editorial_impressions_user_shown
+      ON editorial_impressions(user_id, last_shown_at);
+  `);
+};
+
+const addPluginUserTables: Migration = (db) => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS plugin_user_settings (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      plugin_id TEXT NOT NULL REFERENCES plugins(id) ON DELETE CASCADE,
+      settings TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, plugin_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS plugin_user_preferences (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      plugin_id TEXT NOT NULL REFERENCES plugins(id) ON DELETE CASCADE,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      hidden_placements TEXT NOT NULL DEFAULT '[]',
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, plugin_id)
+    ) WITHOUT ROWID;
+  `);
+};
+
+const storeLibraryCatalogGenres: Migration = (db) => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS library_catalog_genres (
+      entity_kind TEXT NOT NULL CHECK (entity_kind IN ('artist', 'album')),
+      mbid TEXT NOT NULL,
+      genres_json TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'ok' CHECK (status IN ('ok', 'empty', 'not_found')),
+      policy_version INTEGER NOT NULL DEFAULT 1,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (entity_kind, mbid)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS idx_library_albums_release_group_mbid_lower
+      ON library_albums (lower(release_group_mbid))
+      WHERE release_group_mbid IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_library_artists_mbid_lower
+      ON library_artists (lower(mbid))
+      WHERE mbid IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_library_tracks_artist_mbid
+      ON library_tracks (lower(artist_mbid))
+      WHERE artist_mbid IS NOT NULL;
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1828,6 +1956,13 @@ export const migrations: Migration[] = [
   separateUserPermissions,
   storeAudioProfiles,
   smartOrganizePlaylists,
+  indexSmartPlaylists,
+  trackMissedUpgrades,
+  separateTasteFromHistory,
+  rememberExcludedScrobbles,
+  rememberEditorialImpressions,
+  addPluginUserTables,
+  storeLibraryCatalogGenres,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

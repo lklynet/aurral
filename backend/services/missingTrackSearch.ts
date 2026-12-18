@@ -1,14 +1,15 @@
 import { db } from "../config/db-sqlite.ts";
 import type { LibraryAlbumsRow, LibraryTracksRow } from "../db/rows.ts";
-import type { DownloadJob } from "./downloadJobs/downloadTracker.ts";
+import { downloadTracker, type DownloadJob } from "./downloadJobs/downloadTracker.ts";
 import { ACTIVE_JOB_STATUSES, indexAlbumJobs, jobMatchesTrack } from "./albumJobs.ts";
-import { recordMissingTrackSearch } from "./aurralHistoryService.ts";
+import { indexUnmonitoredJobs } from "./unmonitoredJobs.ts";
+import { recordMissingTrackSearch, recordTrackJobRequeued } from "./aurralHistoryService.ts";
 import { AURRAL_ALBUM_CONDITION, monitoredTrackCondition } from "./monitoring.ts";
 import { isAnyDownloadSourceConfigured } from "./downloadSourceService.ts";
 import { isLibraryFailure } from "./library/shared.ts";
 import { libraryManager } from "./libraryManager.ts";
 import { albumIsOwned } from "./albumOwnership.ts";
-import { albumMediaCondition } from "./libraryQueryService.ts";
+import { albumMediaCondition, getLibraryTrackOwnershipBatch } from "./libraryQueryService.ts";
 import { logger } from "./logger.ts";
 import { isUnknownTitle } from "./trackMatching/titleText.ts";
 import { asAppError } from "../../lib/errors.ts";
@@ -151,9 +152,30 @@ async function searchAlbumMissingTracks(album: CandidateAlbum) {
   markSearchedStmt.run(Date.now(), album.id);
 }
 
+const retryStandaloneTracks = db.transaction(() => {
+  const jobs = downloadTracker.getFailedTrackRequests(Date.now() - DAY_MS);
+  if (!jobs.length) return 0;
+  const owned = getLibraryTrackOwnershipBatch(jobs);
+  const isUnmonitored = indexUnmonitoredJobs(jobs);
+  let queued = 0;
+  for (const [index, job] of jobs.entries()) {
+    if (owned[index] || isUnmonitored(job) || isUnknownTitle(job.trackName)) continue;
+    if (
+      downloadTracker.setPending(job.id, "Retrying missing track", {
+        asRetryCycle: true,
+        cause: { kind: "missing", playlistId: null },
+      })
+    ) {
+      recordTrackJobRequeued(downloadTracker.getJob(job.id));
+      queued++;
+    }
+  }
+  return queued;
+});
+
 export async function runMissingTrackSearch() {
   if (!isAnyDownloadSourceConfigured()) return 0;
   const dueAlbums = selectDueAlbums();
   for (const album of dueAlbums) await searchAlbumMissingTracks(album);
-  return dueAlbums.length;
+  return dueAlbums.length + retryStandaloneTracks.immediate();
 }

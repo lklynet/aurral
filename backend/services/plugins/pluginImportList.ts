@@ -53,6 +53,15 @@ function acceptsUrl(hosts: string[], url: string) {
   );
 }
 
+export function pluginAcceptsImportUrl(
+  plugin: { manifest: { importList?: { hosts: string[] } | null }; disabled: string[] },
+  url: string,
+) {
+  const importList = plugin.manifest.importList;
+  if (!importList || plugin.disabled.includes("importList")) return false;
+  return acceptsUrl(importList.hosts, url);
+}
+
 export function listPluginImportLists() {
   return activePlugins()
     .filter((plugin) => plugin.manifest.importList && isCapabilityOn(plugin, "importList"))

@@ -1,6 +1,9 @@
 import { organizeTracks } from "./smartOrganize.ts";
+import * as v from "valibot";
+import { smartRecipeSchema } from "../../../lib/smartPlaylist.ts";
 import { randomBytes, randomUUID } from "crypto";
 import { db } from "../../config/db-sqlite.ts";
+import { emitPluginEvent } from "../plugins/pluginEvents.ts";
 import { getDiscoverPlaylistPreset } from "../../config/discoverPlaylistPresets.ts";
 import {
   isImportProvider,
@@ -95,6 +98,7 @@ interface FlowUpdates {
 }
 
 interface StoredImportSource {
+  recipe?: unknown;
   syncDescription?: unknown;
   artworkUrl?: unknown;
   provider?: unknown;
@@ -309,10 +313,15 @@ export function isSyncedStaticPlaylist(
   return playlist?.importSource?.syncEnabled === true;
 }
 
+function sourceRecipe(provider: string, recipe: unknown) {
+  return provider === "smart" && v.is(smartRecipeSchema, recipe) ? recipe : undefined;
+}
+
 export function normalizeImportSource(value: StoredImportSource | null | undefined) {
   if (!value || typeof value !== "object") return null;
   const provider = String(value.provider || "").trim();
-  if (!isImportProvider(provider)) return null;
+  const recipe = sourceRecipe(provider, value.recipe);
+  if (!recipe && !isImportProvider(provider)) return null;
   const externalUsername = trimmedOrNull(value.externalUsername);
   const externalId = trimmedOrNull(value.externalId);
   const syncIntervalHours = Number(value.syncIntervalHours);
@@ -320,6 +329,7 @@ export function normalizeImportSource(value: StoredImportSource | null | undefin
     value.syncEnabled !== false && Number.isFinite(syncIntervalHours) && syncIntervalHours > 0;
   return {
     provider,
+    ...(recipe && { recipe }),
     externalId,
     ...(externalUsername && { externalUsername }),
     externalName: trimmedOrNull(value.externalName),
@@ -658,13 +668,17 @@ function rowToTrack(row: PlaylistTracksRow): PlaylistTrack & { membershipId: str
   };
 }
 
+export function parseImportSource(json: string | null) {
+  const raw = parseJson(json);
+  return isRecord(raw) ? normalizeImportSource(raw) : null;
+}
+
 function playlistDetails(row: PlaylistWithMembersRow) {
   const parsedMembers = parseJson(row.members_json);
   const memberUserIds = Array.isArray(parsedMembers)
     ? parsedMembers.filter((id): id is number => typeof id === "number" && Number.isSafeInteger(id))
     : [];
-  const rawImportSource = parseJson(row.import_source_json);
-  const importSource = isRecord(rawImportSource) ? normalizeImportSource(rawImportSource) : null;
+  const importSource = parseImportSource(row.import_source_json);
   return {
     id: row.id || "",
     name: row.name,
@@ -1132,6 +1146,14 @@ export const flowPlaylistConfig = {
       lastRunAt: null,
     });
     saveFlowTx(flow);
+    emitPluginEvent("playlist.created", {
+      playlist: {
+        id: flow.id,
+        name: flow.name,
+        kind: "flow",
+        ownerUserId: flow.ownerUserId,
+      },
+    });
     return flow;
   },
 
@@ -1350,7 +1372,16 @@ export const flowPlaylistConfig = {
       importedAt: Date.now(),
       createdAt: Date.now(),
     });
-    return saveStaticPlaylistTx(playlist);
+    const saved = saveStaticPlaylistTx(playlist);
+    emitPluginEvent("playlist.created", {
+      playlist: {
+        id: saved.id,
+        name: saved.name,
+        kind: "playlist",
+        ownerUserId: saved.ownerUserId,
+      },
+    });
+    return saved;
   },
 
   appendStaticPlaylistTracks(
@@ -1379,6 +1410,13 @@ export const flowPlaylistConfig = {
 
   savePlaylistOrder(current: StaticPlaylist, smartOrganize: boolean, tracks = current.tracks) {
     return saveStaticPlaylistTx(stampEdit(current, { ...current, smartOrganize, tracks }));
+  },
+
+  recordUnchangedSync(playlistId: string, now: number) {
+    db.prepare(`UPDATE playlists SET import_source_json=json_set(import_source_json,
+        '$.lastSyncAt',?,'$.lastSyncFailedAt',NULL,'$.lastSyncError',NULL)
+      WHERE id=? AND import_source_json IS NOT NULL`).run(now, playlistId);
+    cachedStaticPlaylists = null;
   },
 
   updateStaticPlaylist(playlistId: string, updates?: StaticPlaylistUpdates) {

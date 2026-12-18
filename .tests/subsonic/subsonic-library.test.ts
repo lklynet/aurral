@@ -1620,7 +1620,7 @@ test("reports known file bitrates in kbps and omits unknown ones", () => {
   assert.equal(Object.hasOwn(requireFixture(songs[3]), "bitRate"), false);
 });
 
-test("splits semicolon genre tags into separate Subsonic genres", () => {
+test("splits and resolves ranked Subsonic genres with album-first precedence", () => {
   const artist = upsertLibraryArtist({
     identityKey: "split-genre:artist",
     name: "Split Genre Artist",
@@ -1641,6 +1641,7 @@ test("splits semicolon genre tags into separate Subsonic genres", () => {
   linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: 1 });
   upsertLibraryMediaFile({
     trackId: track.id,
+    albumId: album.id,
     source: "lidarr",
     path: "/test/split-genre.flac",
     format: "flac",
@@ -1649,13 +1650,7 @@ test("splits semicolon genre tags into separate Subsonic genres", () => {
 
   const result = getAlbum(idFor("album", "split-genre:album"));
   assert.ok(result != null);
-  const expected = [
-    "Metalcore",
-    "Melodic Metalcore",
-    "Rock",
-    "Alt/Indie",
-    "Folk, World, & Country",
-  ];
+  const expected = ["Metalcore", "Melodic Metalcore", "Rock"];
   assert.equal(result.genre, "Metalcore");
   assert.deepEqual(
     result.genres,
@@ -1672,6 +1667,36 @@ test("splits semicolon genre tags into separate Subsonic genres", () => {
       .sort((left, right) => left.localeCompare(right))
       .map((value) => ({ value, albumCount: 1, songCount: 1 })),
   );
+
+  const fallbackAlbum = upsertLibraryAlbum({
+    identityKey: "split-genre:fallback-album",
+    artistId: artist.id,
+    title: "Fallback Genre Album",
+    albumArtist: artist.name,
+  });
+  const fallbackTrack = upsertLibraryTrack({
+    identityKey: "split-genre:fallback-track",
+    title: "Fallback Genre Song",
+    artistName: artist.name,
+    metadata: { tags: { genre: ["[Dz] Alt/Indie", "www.junk.example"] } },
+  });
+  linkLibraryAlbumTrack({ albumId: fallbackAlbum.id, trackId: fallbackTrack.id, trackNumber: 1 });
+  upsertLibraryMediaFile({
+    trackId: fallbackTrack.id,
+    albumId: fallbackAlbum.id,
+    source: "lidarr",
+    path: "/test/split-genre-fallback.flac",
+    format: "flac",
+    available: true,
+  });
+  const fallbackResult = getAlbum(idFor("album", "split-genre:fallback-album"));
+  assert.ok(fallbackResult != null);
+  assert.equal(fallbackResult.genre, "Alternative Rock");
+  assert.deepEqual(fallbackResult.genres, [{ name: "Alternative Rock" }, { name: "Indie Rock" }]);
+  assert.deepEqual(fallbackResult.song[0]?.genres, [
+    { name: "Alternative Rock" },
+    { name: "Indie Rock" },
+  ]);
 });
 
 test("albums report the disc titles their files agree on", () => {
@@ -2740,4 +2765,63 @@ test("Subsonic songs expose each credited artist separately with resolvable arti
       db.prepare("DELETE FROM library_artists WHERE id = ?").run(artist.id);
     }
   }
+});
+
+test("loads each playlist once per viewer when resolving library stars", async (t) => {
+  const { downloadTracker } =
+    await import("../../backend/services/downloadJobs/downloadTracker.ts");
+  const { flowPlaylistConfig } =
+    await import("../../backend/services/playlists/flowPlaylistConfig.ts");
+  const owner = createTestUser("star-owner", "admin");
+  const other = createTestUser("star-other");
+  const playlistId = "star-playlist";
+  addAlbum({
+    artist: upsertLibraryArtist({ identityKey: "test-artist:artist-a", name: "Artist A" }),
+    title: "Private Album",
+    trackTitle: "Private Song",
+    releaseDate: "2024-01-01",
+  });
+  const tracks = ["Private Song", "New Song"].map((trackName) => {
+    const track = { artistName: "Artist A", trackName };
+    return { ...track, canonicalJobId: requireFixture(downloadTracker.addJob(track, playlistId)) };
+  });
+  flowPlaylistConfig.createStaticPlaylist({
+    id: playlistId,
+    name: "Star playlist",
+    ownerUserId: owner.id,
+    tracks,
+  });
+  const insert = db.prepare(
+    "INSERT INTO subsonic_stars (user_id, entity_kind, entity_key, created_at) VALUES (?, ?, ?, ?)",
+  );
+  for (const viewer of [owner, other]) {
+    tracks.forEach((track, index) => {
+      insert.run(viewer.id, "shared-song", `${playlistId}:${track.canonicalJobId}`, 100 + index);
+    });
+  }
+  const flow = flowPlaylistConfig.createFlow({ name: "Star flow", size: 1, ownerUserId: owner.id });
+  const job = requireFixture(
+    downloadTracker.addJob({ artistName: "Artist B", trackName: "Other Artist Song" }, flow.id),
+  );
+  insert.run(owner.id, "flow-song", `${flow.id}:${job}`, 102);
+
+  const lookup = vi.spyOn(flowPlaylistConfig, "getStaticPlaylistForUser");
+  t.onTestFinished(() => {
+    lookup.mockRestore();
+  });
+  assert.deepEqual(
+    subsonic.getLibraryStars(owner).favorites.song,
+    new Map([
+      ["test-track:Private Song", 100],
+      ["test-track:New Song", 101],
+      ["test-track:Other Artist Song", 102],
+    ]),
+  );
+  assert.equal(lookup.mock.calls.length, 1);
+  lookup.mockClear();
+  assert.deepEqual(subsonic.getTrackFavoriteCounts("test-track:Private Song", owner.id), {
+    favoritedByMe: true,
+    otherFavorites: 0,
+  });
+  assert.equal(lookup.mock.calls.filter(([, id]) => id === playlistId).length, 2);
 });

@@ -526,9 +526,7 @@ async function prepareStory(summary: WrappedRecap, username: string): Promise<Pr
       ),
       ...[...clips].map((url) =>
         retry(async () => {
-          const download = new URL(url);
-          download.searchParams.set("download", "");
-          const response = await fetch(download);
+          const response = await fetch(url);
           if (!response.ok) throw new Error(`Clip failed with ${response.status}`);
           return URL.createObjectURL(await response.blob());
         }).then(

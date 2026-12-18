@@ -1,3 +1,5 @@
+import { useTasteMenuItem } from "../hooks/useTasteMenuItem";
+import { trackTasteKey } from "../../../lib/tasteProfile.ts";
 import PlayerShuffleButton from "./PlayerShuffleButton.tsx";
 import { RepeatIcon, repeatLabels } from "./RepeatIcon.tsx";
 import type { RepeatMode } from "../utils/audioQueue.ts";
@@ -17,7 +19,6 @@ import { useLocation } from "react-router";
 import { albumPath } from "../../../lib/albumPath.ts";
 import { albumTrackArtist } from "../../../lib/artistCredit.ts";
 import {
-  CornerUpLeft,
   ChevronDown,
   LayoutRight,
   Download,
@@ -65,13 +66,13 @@ import { useNowPlayingTitle } from "../hooks/useDocumentTitle";
 import { useLibraryShareAction, useShareAction } from "../hooks/useShareAction.ts";
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import ArtworkImage from "./ArtworkImage";
-import { formatPlaybackTime } from "../utils/playbackTime";
 import PlayerSubtitle from "./PlayerSubtitle";
 import { useTrackOwnership } from "../hooks/useTrackOwnership";
 import { useTrackDownload, type TrackDownloadAction } from "../hooks/useTrackDownload";
 import { TrackDownloadStatus } from "./TrackDownloadStatus";
 import { useAddTrackToLibrary } from "../hooks/useAddTrackToLibrary";
 import { useStartRadio } from "../hooks/useQueueTrackActions";
+import { usePluginActions } from "../hooks/usePluginActions";
 import { normalizeStreamQueueTrack, playbackSubtitle, radioSeedFor } from "../utils/audioQueue";
 import { TrackPlaylistPickerContent } from "./TrackPlaylistMenu";
 import { useTrackSaveActions } from "../hooks/useTrackSaveActions.ts";
@@ -82,15 +83,13 @@ const SHEET_DISMISS_DISTANCE = 120;
 const SHEET_TAP_DISTANCE = 8;
 const SEEK_SHORTCUT_SECONDS = 5;
 
-type DownloadAction = TrackDownloadAction & { trackName: string; ready?: boolean };
+type DownloadAction = TrackDownloadAction & { trackName: string };
 
 function playerDownloadLabel(action: DownloadAction) {
-  if (action.ready) return action.label;
   return action.status === "failed" ? "Retry" : "Review";
 }
 
 function downloadIcon(action: DownloadAction) {
-  if (action.ready) return Play;
   if (action.status === "failed") return RotateCcw;
   if (action.status === "blocked") return AlertCircle;
   return Download;
@@ -112,16 +111,15 @@ function PreviewDownloadButton({
         <TrackDownloadStatus status={action.status} separator={false} />
       </span>
     );
-  if (action.ready || action.status) {
+  if (action.status) {
     const label = playerDownloadLabel(action);
     return (
       <button
         type="button"
-        className={`btn btn-sm global-player__download ${action.ready ? "btn-primary" : "btn-secondary"}`}
+        className="btn btn-sm btn-secondary global-player__download"
         aria-label={`${label}: ${action.trackName}`}
         onClick={action.onSelect}
       >
-        {action.ready && <Play aria-hidden="true" />}
         {action.status === "failed" && <RotateCcw aria-hidden="true" />}
         {action.status === "blocked" && <AlertCircle aria-hidden="true" />}
         <span>{label}</span>
@@ -133,6 +131,11 @@ function PreviewDownloadButton({
       className={className}
       tooltipPlacement={tooltipPlacement}
       onClick={action.onSelect}
+      onPointerDown={action.onPrepareNow}
+      onMouseEnter={action.onPrepare}
+      onMouseLeave={action.onCancelPrepare}
+      onFocus={action.onPrepare}
+      onBlur={action.onCancelPrepare}
       disabled={action.disabled}
       label={action.label}
       aria-label={`${action.label}: ${action.trackName}`}
@@ -437,32 +440,14 @@ function buildTrackMeta(currentTrack: QueueTrack) {
   };
 }
 
-function ResumeTrackButton() {
-  const { preview } = useAudioQueue();
-  if (!preview?.interrupted) return null;
-  const { track, position } = preview.interrupted;
-  return (
-    <button type="button" className="global-player__resume" onClick={preview.end}>
-      <CornerUpLeft aria-hidden="true" />
-      <span>
-        Resume
-        <small>
-          <span>{track.title}</span> · {formatPlaybackTime(position)}
-        </small>
-      </span>
-    </button>
-  );
-}
-
 function MiniPlayerControls({ floating }: { floating: boolean }) {
-  const { preview, isPlaying, isStarting, isLoading, togglePlayPause, playNext } = useAudioQueue();
-  const canResume = preview?.interrupted;
+  const { isPlaying, isStarting, isLoading, togglePlayPause, playNext } = useAudioQueue();
   const playing = isPlaying || isStarting;
   const PlayPauseIcon = playing ? Pause : Play;
-  if (floating && !canResume) return <DesktopTransport compact />;
+  if (floating) return <DesktopTransport compact />;
   return (
     <>
-      {!canResume && <PlayerDevicesButton className="global-player__mini-control" />}
+      <PlayerDevicesButton className="global-player__mini-control" />
       <button
         type="button"
         className="global-player__mini-control"
@@ -472,24 +457,20 @@ function MiniPlayerControls({ floating }: { floating: boolean }) {
       >
         <PlayPauseIcon aria-hidden="true" />
       </button>
-      {canResume ? (
-        <ResumeTrackButton />
-      ) : (
-        <button
-          type="button"
-          className="global-player__mini-control"
-          onClick={playNext}
-          aria-label="Next track"
-        >
-          <SkipForward aria-hidden="true" />
-        </button>
-      )}
+      <button
+        type="button"
+        className="global-player__mini-control"
+        onClick={playNext}
+        aria-label="Next track"
+      >
+        <SkipForward aria-hidden="true" />
+      </button>
     </>
   );
 }
 
 function showPreviewAction(action: DownloadAction | null) {
-  return !!(action?.status || action?.ready);
+  return Boolean(action?.status);
 }
 
 function MiniPreviewAction({
@@ -928,7 +909,6 @@ function NowPlayingSheet({
 }) {
   const { controlledDevice } = useAudioConnect();
   const { canSetVolume } = useAudioVolume();
-  const { preview } = useAudioQueue();
   return (
     <MobilePlayerSheet
       sheetPresence={sheetPresence}
@@ -960,7 +940,7 @@ function NowPlayingSheet({
               ...playerMenuItems,
               {
                 id: "stop",
-                label: preview?.active ? "Stop preview" : "Stop and clear queue",
+                label: "Stop and clear queue",
                 icon: Stop,
                 danger: true,
                 separatorBefore: true,
@@ -1026,7 +1006,7 @@ function NowPlayingSheet({
       />
 
       <div ref={sheetQueueRef}>
-        <UpNextQueue className="now-playing__queue" />
+        <UpNextQueue className="now-playing__queue" showOrigin onOriginNavigate={onCloseSheet} />
       </div>
     </MobilePlayerSheet>
   );
@@ -1214,12 +1194,11 @@ function DesktopPlayerControls({
   onStop: () => void;
   onToggleRepeat: () => void;
 }) {
-  const { preview } = useAudioQueue();
   return (
     <div className="global-player__controls">
       <TooltipButton
         tooltipPlacement="top"
-        label={preview?.active ? "Stop preview" : "Stop and clear queue"}
+        label="Stop and clear queue"
         onClick={onStop}
         className="btn btn-secondary btn-sm btn-icon global-player__control global-player__stop"
       >
@@ -1303,7 +1282,6 @@ function DesktopPlayerBar({
       </div>
 
       <div className="global-player__side">
-        <ResumeTrackButton />
         <PlayerDevicesButton className="btn btn-ghost btn-icon btn-xs" showControllingLabel />
         <LibraryItemMenu
           label={currentTrack.title || "Track"}
@@ -1452,16 +1430,18 @@ function usePlayerSheetState(isActive: boolean, pathname: string) {
   };
 }
 
-function buildPlayerMenuItems({
+export function buildPlayerMenuItems({
   currentTrack,
   meta,
   downloadAction,
   canAddToPlaylist,
   onStartRadio,
   onShareTrack,
+  tasteItem,
   onViewInfo,
   loungeActive,
   onLoungeAction,
+  pluginItems,
 }: {
   currentTrack: QueueTrack;
   meta: ReturnType<typeof buildTrackMeta>;
@@ -1469,12 +1449,15 @@ function buildPlayerMenuItems({
   canAddToPlaylist: boolean;
   onStartRadio: () => void;
   onShareTrack: () => void;
+  tasteItem?: LibraryMenuItem | null;
   onViewInfo: () => void;
   loungeActive: boolean;
   onLoungeAction: () => void;
+  pluginItems: ReturnType<typeof usePluginActions>;
 }): LibraryMenuItem[] {
   const canStartRadio = !currentTrack.isPreview;
   const canShareTrack = Boolean(currentTrack.title && meta.artistLabel);
+  const trackId = currentTrack.libraryTrackId;
   return groupMenuItems(
     [
       canStartRadio
@@ -1501,6 +1484,7 @@ function buildPlayerMenuItems({
       downloadAction
         ? { id: "add-to-library", icon: downloadIcon(downloadAction), ...downloadAction }
         : null,
+      tasteItem,
       canShareTrack ? { id: "share", label: "Share", icon: Share, onSelect: onShareTrack } : null,
       !currentTrack.isPreview
         ? {
@@ -1511,6 +1495,7 @@ function buildPlayerMenuItems({
           }
         : null,
     ],
+    trackId ? pluginItems("track", { trackIds: [trackId] }) : [],
   );
 }
 
@@ -1529,6 +1514,23 @@ function activePlayerTrack({ currentTrack, isActive }: ReturnType<typeof useAudi
   return { currentTrack, meta: buildTrackMeta(currentTrack) };
 }
 
+function useOwnedPreviewPromotion(
+  audio: ReturnType<typeof useAudioQueue>,
+  track: SavePayload | undefined,
+) {
+  const entryId = audio.currentTrack?.isPreview ? audio.currentTrack.entryId : null;
+  const promotePreview = audio.promotePreview;
+  const owned = useTrackOwnership(entryId ? track : undefined).data?.owned;
+
+  useEffect(() => {
+    if (entryId && owned && promotePreview) {
+      promotePreview(entryId, normalizeStreamQueueTrack(owned));
+    }
+  }, [entryId, owned, promotePreview]);
+
+  return Boolean(owned);
+}
+
 function usePlayerDownload(
   audio: ReturnType<typeof useAudioQueue>,
   meta: ReturnType<typeof buildTrackMeta> | null,
@@ -1538,20 +1540,8 @@ function usePlayerDownload(
   const addTrackToLibrary = useAddTrackToLibrary();
   const getDownload = useTrackDownload();
   const track = meta?.savePayload;
-  const owned = useTrackOwnership(audio.currentTrack?.isPreview ? track : undefined).data?.owned;
-  if (!track?.artistName || !track.trackName) return null;
-  if (owned)
-    return {
-      ready: true,
-      label: "Play full song",
-      trackName: track.trackName,
-      disabled: false,
-      onSelect: () => {
-        const full = normalizeStreamQueueTrack(owned);
-        if (audio.playDownloaded) audio.playDownloaded(full, audio.currentTrack?.entryId ?? null);
-        else audio.playTrack(full);
-      },
-    };
+  const owned = useOwnedPreviewPromotion(audio, track);
+  if (owned || !track?.artistName || !track.trackName) return null;
   if (!hasPermission("addAlbum") || meta?.inLibrary) return null;
   const download = getDownload(track, () => void addTrackToLibrary(track));
   return {
@@ -1580,6 +1570,8 @@ function GlobalPlayerBar({
   const sharePlain = useShareAction();
   const shareLibrary = useLibraryShareAction();
   const startRadio = useStartRadio();
+  const pluginItems = usePluginActions();
+  const tasteItem = useTasteMenuItem();
   const { addToast } = useToast();
   const { currentTrack, meta } = activePlayerTrack(audio);
   const favorite = usePlayerFavorite(currentTrack);
@@ -1627,7 +1619,6 @@ function GlobalPlayerBar({
   useNowPlayingTitle(resolveNowPlayingTitle(isActive, currentTrack, isPlaying, isStarting));
 
   const stop = () => {
-    if (audio.preview?.active) return audio.preview.end();
     const undo = audio.clearQueue();
     addToast(
       { message: "Queue cleared", action: { label: "Undo", onClick: undo }, duration: 8000 },
@@ -1697,9 +1688,11 @@ function GlobalPlayerBar({
     canAddToPlaylist: hasPermission("accessPlaylists"),
     onStartRadio: startTrackRadio,
     onShareTrack: shareTrack,
+    tasteItem: tasteItem(trackTasteKey(currentTrack.artist, currentTrack.title)),
     onViewInfo: () => setTrackInfo({ entry: currentTrack }),
     loungeActive: Boolean(lounge),
     onLoungeAction: handleLoungeMenuAction,
+    pluginItems,
   });
 
   return (

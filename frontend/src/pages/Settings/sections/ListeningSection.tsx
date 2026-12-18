@@ -58,19 +58,21 @@ function useListenHistory() {
   const { showError } = useToast();
   const queryClient = useQueryClient();
   const options = listeningHistoryQueryOptions(user?.id);
-  const { data } = useQuery(options);
-  const { mutate } = useMutation({
+  const { data, isError } = useQuery(options);
+  const { mutate, isPending } = useMutation({
     mutationFn: saveListeningHistory,
-    onMutate: (json) =>
-      queryClient.setQueryData(options.queryKey, (current) => current && { ...current, ...json }),
-    onSuccess: (next) => queryClient.setQueryData(options.queryKey, next),
+    onSuccess: (next, changes) => {
+      queryClient.setQueryData(options.queryKey, next);
+      if ("listenbrainz" in changes)
+        void queryClient.resetQueries({ queryKey: queryKeys.listenBrainz(user?.id) });
+    },
     onError: (error) => {
       void queryClient.invalidateQueries({ queryKey: options.queryKey });
       const failure = readApiError(error);
       showError(failure.error || failure.text || "Couldn't save listening history");
     },
   });
-  return { history: data, save: mutate };
+  return { history: data, save: mutate, isPending, isError };
 }
 
 const connectedLabel = (status: ConnectionStatus) =>
@@ -88,6 +90,7 @@ function useScrobbleActions(provider: ScrobbleProvider) {
   const refresh = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: queryKeys.scrobbleStatus }),
+      queryClient.resetQueries({ queryKey: queryKeys.listenBrainz(user?.id) }),
       queryClient.invalidateQueries({ queryKey: queryKeys.listeningHistory(user?.id) }),
     ]);
 
@@ -122,22 +125,76 @@ function tokenDetailNote(provider: ScrobbleProvider, status: ConnectionStatus) {
   return provider === "koito" ? "Uses the Koito URL above." : undefined;
 }
 
+const disclosure =
+  "ListenBrainz publishes what you play and when under your username. Anyone can download and reuse that history.";
+
+function sharingCopy(status: NonNullable<ConnectionStatus>) {
+  if (!status.connected) return { label: "Share future plays", help: disclosure };
+  if (status.baseUrl) return { label: "Custom scrobbling server", help: status.baseUrl };
+  return {
+    label: status.displayName ? "Sharing plays as @" + status.displayName : "Sharing plays",
+    help: "If you stop, earlier plays stay public on ListenBrainz.",
+  };
+}
+
+function Sharing({ status }: { status: NonNullable<ConnectionStatus> }) {
+  const [editing, setEditing] = useState(false);
+  const { busy, disconnect } = useScrobbleActions("listenbrainz");
+  if (editing)
+    return <TokenDetail provider="listenbrainz" status={status} close={() => setEditing(false)} />;
+  return (
+    <SettingsGroup>
+      <SettingsRow {...sharingCopy(status)}>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditing(true)}>
+          {status.connected ? "Edit" : "Set up sharing"}
+        </button>
+        {status.connected && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={busy}
+            onClick={disconnect}
+          >
+            Stop sharing
+          </button>
+        )}
+      </SettingsRow>
+    </SettingsGroup>
+  );
+}
+
+function tokenLabels(provider: ScrobbleProvider, status: NonNullable<ConnectionStatus>) {
+  if (provider === "koito")
+    return {
+      title: "Scrobbling",
+      note: tokenDetailNote(provider, status),
+      field: "API key",
+      action: "Connect Koito",
+    };
+  return {
+    title: "Share future plays",
+    note: disclosure,
+    field: "User token",
+    action: "Start sharing plays",
+  };
+}
+
 function TokenDetail({
   provider,
   status,
+  close,
 }: {
   provider: ScrobbleProvider;
-  status: ConnectionStatus;
+  status: NonNullable<ConnectionStatus>;
+  close?: () => void;
 }) {
-  const connected = status?.connected === true;
+  const connected = status.connected;
   const isKoito = provider === "koito";
   const { busy, run, disconnect } = useScrobbleActions(provider);
   const [token, setToken] = useState("");
-  const [serverUrl, setServerUrl] = useState(
-    provider === "listenbrainz" ? (status?.baseUrl ?? "") : "",
-  );
+  const [serverUrl, setServerUrl] = useState(status.baseUrl ?? "");
   const label = PROVIDER_LABELS[provider];
-
+  const labels = tokenLabels(provider, status);
   const connect = async () => {
     const linked = await run(
       () =>
@@ -151,11 +208,14 @@ function TokenDetail({
       `${label} connected.`,
       `Couldn't connect ${label}`,
     );
-    if (linked) setToken("");
+    if (linked) {
+      setToken("");
+      close?.();
+    }
   };
 
   return (
-    <SettingsGroup title="Scrobbling" note={tokenDetailNote(provider, status)}>
+    <SettingsGroup title={labels.title} note={labels.note}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -179,9 +239,15 @@ function TokenDetail({
           </SettingsRow>
         )}
         <SettingsRow
-          label={isKoito ? "API key" : "User token"}
+          label={labels.field}
           htmlFor="scrobble-token"
-          help={isKoito ? undefined : "Find it in your ListenBrainz settings."}
+          help={
+            isKoito || serverUrl.trim() ? undefined : (
+              <a href="https://listenbrainz.org/settings/" target="_blank" rel="noreferrer">
+                Get your ListenBrainz token ↗
+              </a>
+            )
+          }
         >
           <SettingsInput
             id="scrobble-token"
@@ -194,9 +260,14 @@ function TokenDetail({
         </SettingsRow>
         <SettingsActions>
           <button type="submit" className="btn btn-secondary btn-sm" disabled={!token || busy}>
-            {connected ? `Update ${label}` : `Connect ${label}`}
+            {connected ? `Update ${label}` : labels.action}
           </button>
-          {connected ? (
+          {close && (
+            <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={close}>
+              Cancel
+            </button>
+          )}
+          {connected && isKoito ? (
             <button
               type="button"
               className="btn btn-ghost btn-sm"
@@ -225,50 +296,172 @@ function ScrobbleStatusSection({
     return <SettingsNote tone="warning">Couldn&apos;t load scrobbling.</SettingsNote>;
   }
   if (!data) return null;
+  if (provider === "listenbrainz") return <Sharing status={data.listenbrainz} />;
   return <TokenDetail provider={provider} status={data[provider]} />;
 }
 
-function ServiceDetail({ provider, section }: { provider: ScrobbleProvider; section: string }) {
-  const { history, save } = useListenHistory();
-  const scrobbleStatus = useScrobbleStatus();
-  const inputId = `listening-history-${provider}`;
+function profileCopy(username?: string | null) {
+  if (username)
+    return {
+      url: "https://listenbrainz.org/user/" + encodeURIComponent(username) + "/",
+      title: "Discovery for @" + username,
+      link: "View profile",
+      intro: "Your top artists shape For you. Mixes and music neighbors appear when available.",
+    };
+  return {
+    url: "https://musicbrainz.org/register",
+    title: "Use a public profile",
+    link: "Create account",
+    intro:
+      "Bring your top artists, weekly mixes and music neighbors into For you. This won’t send plays to ListenBrainz.",
+  };
+}
 
-  const scrobbling = (
-    <ScrobbleStatusSection
-      provider={provider}
-      isError={scrobbleStatus.isError}
-      data={scrobbleStatus.data}
-    />
-  );
-  const sendFirst = section === "scrobbling" && provider === "listenbrainz";
+function ListenBrainzProfile() {
+  const { hasFeature } = useAuth();
+  const { history: data, save, isPending, isError } = useListenHistory();
+  const username = data?.listenbrainz;
+  const [editing, setEditing] = useState(false);
+  const update = (account: string | null) =>
+    save(
+      { listenbrainz: account },
+      {
+        onSuccess: () => {
+          setEditing(false);
+        },
+      },
+    );
+
+  if (isError)
+    return <SettingsNote tone="warning">Couldn’t load your ListenBrainz profile.</SettingsNote>;
+  if (!data) return null;
+  const profile = profileCopy(username);
   return (
-    <SettingsPage title={PROVIDER_LABELS[provider]} back={listeningParent(section)}>
-      {sendFirst ? scrobbling : null}
-      <SettingsGroup
-        title="Listening history"
-        note={`Use your top artists from ${PROVIDER_LABELS[provider]} to shape Discover.`}
+    <SettingsGroup
+      actions={
+        <a href={profile.url} target="_blank" rel="noreferrer">
+          {profile.link} ↗
+        </a>
+      }
+      title={profile.title}
+    >
+      <SettingsRow
+        help={
+          hasFeature("listenBrainzPicks")
+            ? profile.intro
+            : "Use your public top artists to shape Discover."
+        }
       >
-        <SettingsRow
-          label={provider === "koito" ? "Koito URL" : "Username"}
-          htmlFor={inputId}
-          help={
-            provider === "koito"
-              ? undefined
-              : "Enter a public username to use history without scrobbling."
+        {!editing && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setEditing(true)}
+          >
+            {username ? "Change profile" : "Add username"}
+          </button>
+        )}
+      </SettingsRow>
+      {editing && (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            const value = String(new FormData(event.currentTarget).get("username") ?? "").trim();
+            if (value) update(value);
+          }}
+        >
+          <SettingsRow label="ListenBrainz username" htmlFor="listenbrainz-username">
+            <SettingsInput
+              id="listenbrainz-username"
+              name="username"
+              defaultValue={username ?? ""}
+              required
+              pattern=".*\S.*"
+              autoComplete="off"
+            />
+          </SettingsRow>
+          <SettingsActions>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={isPending}>
+              Use profile
+            </button>
+            {username && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={isPending}
+                onClick={() => update(null)}
+              >
+                Remove profile
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setEditing(false)}
+            >
+              Cancel
+            </button>
+          </SettingsActions>
+        </form>
+      )}
+    </SettingsGroup>
+  );
+}
+
+export function ListenBrainzSetup({ onDone }: { onDone?: (message: string) => void }) {
+  const { history } = useListenHistory();
+  const scrobbling = useScrobbleStatus();
+  const connected = scrobbling.data?.listenbrainz.connected === true;
+  const ready = Boolean(history?.listenbrainz || connected);
+  return (
+    <>
+      <ListenBrainzProfile />
+      <ScrobbleStatusSection
+        provider="listenbrainz"
+        isError={scrobbling.isError}
+        data={scrobbling.data}
+      />
+      {onDone && ready && (
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() =>
+            onDone(
+              connected
+                ? "ListenBrainz settings saved."
+                : "Discover will use your ListenBrainz history.",
+            )
           }
         >
+          Done
+        </button>
+      )}
+    </>
+  );
+}
+
+function KoitoDetail({ section }: { section: string }) {
+  const { history, save } = useListenHistory();
+  const status = useScrobbleStatus();
+  return (
+    <SettingsPage title="Koito" back={listeningParent(section)}>
+      <SettingsGroup
+        title="Listening history"
+        note="Use your top artists from Koito to shape Discover."
+      >
+        <SettingsRow label="Koito URL" htmlFor="listening-history-koito">
           <SettingsCommitInput
-            id={inputId}
-            type={provider === "koito" ? "url" : "text"}
-            placeholder={provider === "koito" ? "https://koito.example.com:4110" : undefined}
+            id="listening-history-koito"
+            type="url"
+            placeholder="https://koito.example.com:4110"
             autoComplete="off"
             disabled={!history}
-            value={history?.[provider] ?? ""}
-            onCommit={(value) => save({ [provider]: value.trim() || null })}
+            value={history?.koito ?? ""}
+            onCommit={(value) => save({ koito: value.trim() || null })}
           />
         </SettingsRow>
       </SettingsGroup>
-      {sendFirst ? null : scrobbling}
+      <ScrobbleStatusSection provider="koito" isError={status.isError} data={status.data} />
     </SettingsPage>
   );
 }
@@ -550,6 +743,14 @@ function ListeningOverview() {
       </SettingsGroup>
       <SettingsGroup title="Recommendations" actions={<ResetRecommendations />}>
         <SettingsServiceRow
+          to="listening/listenbrainz"
+          name="ListenBrainz"
+          detail={
+            history?.listenbrainz ? "@" + history.listenbrainz : "Discover music and share plays."
+          }
+          status={scrobbling.data?.listenbrainz.connected ? { label: "Sharing plays" } : null}
+        />
+        <SettingsServiceRow
           to="listening/blocklist"
           name="Blocklist"
           detail="Artists and genres hidden from Discover."
@@ -586,7 +787,13 @@ export function ListeningSection() {
   const item = detail ?? section;
   const back = listeningParent(section);
   const provider = PROVIDERS.find((id) => id === item);
-  if (provider) return <ServiceDetail key={provider} provider={provider} section={section} />;
+  if (provider === "listenbrainz")
+    return (
+      <SettingsPage title="ListenBrainz" back={back}>
+        <ListenBrainzSetup />
+      </SettingsPage>
+    );
+  if (provider === "koito") return <KoitoDetail section={section} />;
   if (item === "spotify") return <ImportedHistoryDetail back={back} />;
   const server = HISTORY_SERVERS.find((id) => id === item);
   if (server === "plex") return <PlexDetail back={back} />;

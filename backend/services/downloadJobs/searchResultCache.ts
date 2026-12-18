@@ -4,7 +4,7 @@ import createCache from "../apiClients/simpleCache.ts";
 // provider search answers all of them for a while.
 const SEARCH_RESULT_TTL_SECONDS = 15 * 60;
 
-const cacheKey = (query: string | undefined) =>
+export const searchQueryKey = (query: string | undefined) =>
   String(query || "")
     .trim()
     .toLowerCase()
@@ -13,7 +13,7 @@ const cacheKey = (query: string | undefined) =>
 export function createSearchResultCache<Item>() {
   const results = createCache<Item[]>(SEARCH_RESULT_TTL_SECONDS, 200);
   return {
-    get: (query: string | undefined) => results.get(cacheKey(query)),
-    set: (query: string | undefined, items: Item[]) => results.set(cacheKey(query), items),
+    get: (query: string | undefined) => results.get(searchQueryKey(query)),
+    set: (query: string | undefined, items: Item[]) => results.set(searchQueryKey(query), items),
   };
 }

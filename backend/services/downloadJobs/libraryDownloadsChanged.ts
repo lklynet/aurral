@@ -37,3 +37,12 @@ export function markLibraryDownloadsChanged() {
   }, COALESCE_MS);
   coalesceTimer.unref();
 }
+
+export function flushLibraryDownloadsChanged() {
+  if (!coalesceTimer) return;
+  clearTimeout(coalesceTimer);
+  coalesceTimer = null;
+  if (!queued) return;
+  queued = false;
+  broadcast("library", { type: "library_downloads_changed" });
+}

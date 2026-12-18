@@ -541,7 +541,7 @@ test("missing artist and album MBIDs fill gaps straight from MusicBrainz", async
       async () => {
         const artist = await getArtistByMbid(missingArtistMbid);
         assert.equal(artist.name, "Brand New Artist");
-        assert.deepEqual(artist.genres, ["shoegaze"]);
+        assert.deepEqual(artist.genres, ["Shoegaze"]);
         assert.equal(artist.albums[0]?.id, missingAlbumMbid);
 
         const album = await getAlbumByMbid(missingAlbumMbid);

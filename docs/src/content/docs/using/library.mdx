@@ -1,13 +1,13 @@
 ---
 title: Library
-description: Browse, play, monitor, import, and organize your music in Aurral.
+description: Browse and organize music, follow artists, and watch albums and tracks in Aurral.
 ---
 
 The Library is Aurral's index of all the music you own — both files in Aurral's Library folder and any [read-only folders](#add-music-aurral-only-reads) you've added.
 
 Open **Library** to pick up where you left off with **Recently played**, revisit favorites in **Most played**, or try a random selection of your albums in **Explore**. **Recently added** shows what you added to your Library last. **Recently released** goes by the album’s release date.
 
-Choose **Show all** beside a shelf to open **Albums** in that order. Opening **Albums** directly restores your last sort and grid or list view. Filter **Albums**, **Artists** or **Tracks** by genre or monitoring status. In **Artists**, choose **Album artists** for artists with playable albums.
+Choose **Show all** beside a shelf to open **Albums** in that order. Opening **Albums** directly restores your last sort and grid or list view. Filter **Albums**, **Artists** or **Tracks** by genre or status. Use **Following** for artists and **Watching** for albums and tracks. In **Artists**, choose **Album artists** for artists with playable albums.
 
 ## Play and browse
 
@@ -21,17 +21,17 @@ On **Albums** or **Tracks**, choose **Shuffle all** or open the three-dot menu b
 
 - **Download an album:** Open any album and select **Download album**.
 - Choose **Add to Library** from a song’s menu to download it in the background. The confirmation offers **Queue when ready** while music is playing, or **Play when ready** if the player is idle or you’re previewing that song.
-- **Follow an artist:** Use **+** on the artist’s page to choose what to monitor. If you already have music by the artist, use **More > Manage**.
+- **Follow an artist:** On the artist’s page, choose **+ > Follow artist**. If you already have music by the artist, use **More > Manage**.
 
 To bring in music you already have on disk, either [add a read-only folder](#add-music-aurral-only-reads) or [import a folder](#bring-your-existing-music).
 
-## Monitor music
+## Follow artists and watch music
 
-Monitoring tells Aurral what to keep up to date automatically — fetching new releases, retrying missing tracks, and upgrading quality when automatic upgrades are enabled. Unmonitoring never deletes files.
+Follow artists to download releases automatically. Aurral watches the albums and tracks you download so it can retry missing music and upgrade files if you enable **Automatic upgrades**.
 
 ### Artists
 
-Every artist starts **Not monitored**. Choose **Monitored** to follow the artist with your default rules. Choose **Monitoring rules…** to customize what Aurral downloads for that artist.
+Choose **Follow artist** to use your default download rules or **Download rules…** to choose what Aurral downloads. **Unfollow artist** stops future artist downloads. Your files stay in the Library, and Aurral keeps watching the music you already added.
 
 - **Back catalogue:** Grab **Everything**, everything **Since a year**, the **Latest releases** (up to 10), or **Nothing**.
 - **New releases:** Automatically download future releases on release day.
@@ -39,22 +39,22 @@ Every artist starts **Not monitored**. Choose **Monitored** to follow the artist
 - **Edition:** Choose **Standard** or **Expanded** (deluxe editions).
 - **Top tracks:** Automatically grab up to 50 of the artist's most popular songs not already covered by their albums.
 
-While editing rules, Aurral previews exactly what it will download and skip before you save. Aurral checks monitored artists daily for new releases.
+While editing rules, Aurral previews exactly what it will download and skip before you save. Aurral checks the artists you follow daily for new releases.
 
 In **Settings > Library > Default rules**, admins can choose **New releases only** or **Existing and new releases**. Both choices keep your release types, editions and top tracks. Open **Advanced** to change those filters, set a starting year or limit the number of past releases. If artists already use the defaults, **Review changes** shows how many releases and tracks will download before you apply the rules. Artists with individual rules keep them.
 
 ### Albums and tracks
 
-Downloading an album monitors the album and all its tracks; downloading a single track monitors just that track.
+When you download an album, Aurral watches the album and all its tracks. Download a single track and Aurral watches just that track. Neither action follows the artist.
 
 - **Missing tracks on an album?** Use the album's download button to get the rest, or choose **Add to Library** for a single missing song.
-- **Keep a copy as-is:** Open an album or track's menu and choose **Stop monitoring**. Unmonitored tracks show a crossed-out eye, stay out of **Missing tracks**, and won't be automatically upgraded.
+- **Keep a copy as-is:** Choose **More > Manage > Stop watching album** or **Stop watching track**. Aurral keeps your files and cancels unfinished downloads. A crossed-out eye marks music you stopped watching. Those tracks stay out of **Missing tracks** and automatic upgrades.
 
-Aurral automatically retries monitored missing tracks once a day until they're found (unless you cancelled the album's downloads, in which case click **Retry** when you want to try again).
+Aurral retries missing tracks on watched albums and failed individual track requests once a day. If you cancel a download, choose **Retry** to start searching again.
 
 ## Follow an Aurral album download
 
-Monitored albums show their status right on the page (**Queued**, **Downloading**, **Partially available**, or **Needs attention**). You can **Cancel downloads** (keeping anything already finished) or **Retry** failed tracks anytime.
+Watched albums show their status right on the page (**Queued**, **Downloading**, **Partially available**, or **Needs attention**). You can **Cancel downloads** (keeping anything already finished) or **Retry** failed tracks anytime.
 
 - **Editions:** If an album has multiple editions (like Standard vs. Deluxe), click the edition label under the artist name to preview other tracklists and switch with **Use this edition**. Aurral updates the tracklist and retags its own files to match.
 - **Fast single tracks:** Prefer instant downloads for single tracks and playlists? Drag **yt-dlp** above your other sources in **Settings > Downloads > Download sources** and turn on [Automatic upgrades](/using/playlists/#track-upgrades) so Aurral upgrades them to FLAC/320kbps in the background later. Full album downloads never start on yt-dlp.
@@ -66,7 +66,7 @@ Got a bad recording or wrong version? Right-click the track and select **Re-sear
 ## Remove tracks, albums, and artists
 
 - **Delete a track file:** Check the confirmation for playlists and Favorites that use the track, including other listeners on this server. **Delete track** permanently deletes the managed file. To keep the file and only change a playlist, [remove the track from that playlist](/using/playlists/#removing-playlists-and-tracks).
-- **Delete an album or artist:** Open its menu and choose **Delete album** or **Delete artist**. Check **Delete files** if you also want the audio files, `.lrc` lyrics, and empty folders removed from disk. Deleting an album tells artist monitoring to skip it in the future (you can re-allow it anytime in **Settings > Library > Excluded music**).
+- **Delete an album or artist:** Open its menu and choose **Delete album** or **Delete artist**. Check **Delete files** if you also want the audio files, `.lrc` lyrics, and empty folders removed from disk. Aurral skips deleted albums when downloading music from artists you follow (you can allow them again in **Settings > Library > Excluded music**).
 - Removing a read-only folder from the Library leaves its files on disk.
 
 ## Where Aurral keeps files
@@ -93,7 +93,7 @@ If an import or cleanup reports **No MusicBrainz match**, you can correct the fi
 
 Want Aurral to play a collection you organize yourself (like a Lidarr folder or hand-curated archive) without touching it? Add it under **Settings > Library > Add read-only**.
 
-Aurral leaves these files in place for playback, playlists and Flows. Monitoring an artist or requesting missing tracks puts new downloads in the Library folder. To keep the source untouched, leave it read-only and skip **Move into Library**. In Docker, [mount the folder read-only](/getting-started/storage/#mount-a-read-only-folder) too.
+Aurral leaves these files in place for playback, playlists and Flows. Following an artist or requesting missing tracks puts new downloads in the Library folder. To keep the source untouched, leave it read-only and skip **Move into Library**. In Docker, [mount the folder read-only](/getting-started/storage/#mount-a-read-only-folder) too.
 
 Open a read-only folder under **Folders** to see its full path. **Remove folder** takes the music out of Aurral and leaves files on disk. Tracks needed by playlists and flows may download again. If the folder is inside the Library folder, **Manage folder** hands those files over to Aurral instead.
 
@@ -104,9 +104,9 @@ To hand an existing folder over to Aurral so it can organize, tag, and upgrade t
 - **Keep originals** leaves the source files in place. Aurral uses hard links when possible and copies the files otherwise. A hard link shares the same file, so keep a separate backup.
 - **Move into Library** moves the files and removes empty source folders. If the Library already has an identical file, Aurral checks it again before removing the source copy.
 - **Fill in missing tags** adds MusicBrainz IDs and missing metadata without overwriting existing tags. It's on by default.
-- **Monitor** defaults to **Tracks**, which allows upgrades when automatic upgrades are on. **Albums** also downloads missing tracks. Choose **None** to leave the files unmonitored. Importing never monitors artists.
+- **Watch** defaults to **Tracks**, which allows upgrades when automatic upgrades are on. **Albums** also downloads missing tracks. Choose **None** to skip watching the imported files. Importing never follows artists.
 
-Choose **Review import** to check the source, destination, file handling and monitoring choices. **Edit choices** takes you back. **Start import** keeps your originals. **Move and import** moves the files, including any in a read-only folder you selected.
+Choose **Review import** to check the source, destination, file handling and what to watch. **Edit choices** takes you back. **Start import** keeps your originals. **Move and import** moves the files, including any in a read-only folder you selected.
 
 Check the import summary for skipped files and duplicates. If you see **Remove source files**, review the list before confirming. This deletes the listed source files after checking them against the Library copies.
 

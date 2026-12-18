@@ -9,17 +9,16 @@ import { hasPersonalSeeds } from "./recommendationPipeline.ts";
 import { getUserDiscoveryNamespace } from "./userRefreshRequests.ts";
 import { getBlockedArtistKeys } from "./feedback.ts";
 import { getBlockedTagKeys } from "./blockedTags.ts";
+import { effectiveTrackGenreJoin } from "../libraryQuery/effectiveGenres.ts";
 
 db.function("aurral_song_key", { deterministic: true }, playedSongKey);
 
-export const trackGenres = `
-  LEFT JOIN library_entity_genres AS songGenre
-    ON songGenre.entity_kind = 'tracks' AND songGenre.entity_id = track.id
-  LEFT JOIN library_entity_genres AS albumGenre
-    ON songGenre.name IS NULL AND albumGenre.entity_kind = 'albums' AND albumGenre.entity_id = album.id
-  LEFT JOIN library_entity_genres AS artistGenre
-    ON songGenre.name IS NULL AND albumGenre.name IS NULL
-    AND artistGenre.entity_kind = 'artists' AND artistGenre.entity_id = album.artist_id`;
+export const trackGenres = effectiveTrackGenreJoin(
+  "album.id",
+  "album.artist_id",
+  "track.id",
+  "effectiveGenre",
+);
 
 const recent = db.prepare<
   [number, number, number],
@@ -30,17 +29,18 @@ const recent = db.prepare<
     genre: string | null;
     date: string | null;
     played_at: number;
+    trackId: number | null;
     albumId: number | null;
   }
 >(`
   WITH plays AS (
-    SELECT artist, artist_mbid, title, album_key, track_id, played_at FROM play_events
+    SELECT artist, artist_mbid, title, album_key, track_id, played_at FROM taste_plays
     WHERE user_id = ? AND played_at BETWEEN ? AND ?
     ORDER BY played_at DESC LIMIT 500
   )
   SELECT plays.artist, coalesce(plays.artist_mbid, track.artist_mbid, artist.mbid) AS mbid,
-    plays.title, plays.played_at, album.id AS albumId, album.release_date AS date,
-    coalesce(songGenre.name, albumGenre.name, artistGenre.name) AS genre
+    plays.title, plays.played_at, track.id AS trackId, album.id AS albumId, album.release_date AS date,
+    effectiveGenre.name AS genre
   FROM plays
   LEFT JOIN library_tracks AS track ON track.id = coalesce(
     (SELECT id FROM library_tracks WHERE identity_key = aurral_song_key(plays.track_id)),
@@ -90,6 +90,8 @@ export function listeningClock(now: number, timeZone: string) {
 type Habit = Omit<Interest, "decade"> & { days: Set<string>; period: string };
 
 function timeInterests(clock?: ReturnType<typeof listeningClock>) {
+  const recentTracks = new Set<number>();
+  const thisPeriod = new Set<number>();
   const habits = new Map<string, Habit>();
   function add(
     period: string,
@@ -114,10 +116,17 @@ function timeInterests(clock?: ReturnType<typeof listeningClock>) {
     habits.set(id, habit);
   }
   return {
-    record(time: number, name: string, key: string, artist: string, song: string) {
+    soundSeeds() {
+      return [...(thisPeriod.size >= 3 ? thisPeriod : recentTracks)].slice(0, 24);
+    },
+    record(play: ReturnType<typeof recent.all>[number], key: string, artist: string, song: string) {
       if (!clock) return;
-      const { day, period, weekday } = clock.local(time);
+      if (play.trackId) recentTracks.add(play.trackId);
+      const { day, period, weekday } = clock.local(play.played_at);
       if (period !== clock.period) return;
+      if (play.trackId) thisPeriod.add(play.trackId);
+      const name = play.genre;
+      if (!name) return;
       add(period, day, name, key, artist, song);
       if (weekday && weekday === clock.weekday)
         add(weekday + "-" + period, day, name, key, artist, song);
@@ -147,16 +156,16 @@ export function recentListening(
   const seeds = new Map<string, string>();
   const inspiration = new Map<
     string,
-    { artist: string; title: string; albumId: number; decade: number | null }
+    { artist: string; trackId: number; albumId: number; decade: number | null }
   >();
   const currentYear = new Date(now).getUTCFullYear();
   function remember(key: string, play: ReturnType<typeof recent.all>[number]) {
     const year = Number(play.date?.slice(0, 4));
     const decade = year >= 1900 && year <= currentYear ? Math.floor(year / 10) * 10 : null;
-    if (play.albumId && play.title && !inspiration.has(key))
+    if (play.trackId && play.albumId && !inspiration.has(key))
       inspiration.set(key, {
         artist: play.artist,
-        title: play.title,
+        trackId: play.trackId,
         albumId: play.albumId,
         decade,
       });
@@ -170,11 +179,11 @@ export function recentListening(
     const song = `${artist}\0${play.title.trim().toLowerCase()}`;
     const key = genreKey(play.genre);
     if (tags.has(key)) continue;
+    habits.record(play, key, artist, song);
     artists.set(artist, (artists.get(artist) ?? new Set()).add(song));
     if (play.mbid) seeds.set(play.mbid, artist);
     if (!play.genre) continue;
     genres.set(key, (genres.get(key) ?? new Set()).add(song));
-    habits.record(play.played_at, play.genre, key, artist, song);
     const decade = remember(key, play);
     if (!decade) continue;
     const id = `${decade}-${key}`;
@@ -194,6 +203,7 @@ export function recentListening(
     genres,
     seeds,
     inspiration,
+    soundSeeds: habits.soundSeeds(),
     habits: habits.ranked(),
     eras: [...eras.values()]
       .filter((era) => era.artists.size >= 3 && era.songs.size >= 5)

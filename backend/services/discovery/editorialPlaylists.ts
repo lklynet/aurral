@@ -11,6 +11,7 @@ import { resolveArtistAndAlbumMbids } from "../apiClients/index.ts";
 import { getUserDiscovery } from "./userDiscovery.ts";
 import type { RequestUser } from "../../middleware/requestUser.ts";
 import type { NativeImportProvider } from "../../../lib/importProviders.ts";
+import type { BrowseCover } from "./browseCovers.ts";
 import type { ShelfScope } from "../../../lib/browsePlaylists.ts";
 
 const PROVIDER = "deezer-playlist";
@@ -128,6 +129,7 @@ type SyncedPlaylistSource = {
     Pick<ImportedPlaylist, "artworkUrl" | "tracks" | "stats"> & {
       name: string;
       description: string | null;
+      browseCover?: BrowseCover;
     }
   >;
 };
@@ -176,6 +178,7 @@ async function addToLibrary(
     tracks: playlist.tracks,
     sourceStats: playlist.stats,
     artworkUrl: playlist.artworkUrl,
+    browseCover: playlist.browseCover,
     syncEnabled: true,
     syncIntervalHours: SYNC_INTERVAL_HOURS,
     keepRemovedTracks: true,

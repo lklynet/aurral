@@ -247,6 +247,57 @@ afterAll(async () => {
   await cleanupIsolatedState(isolatedState);
 });
 
+test("a failed standalone Library request retries the same job a day after each failure", async () => {
+  const track = { artistName: "Slowdive", trackName: "Spanish Air", albumMbid: "just-for-a-day" };
+  const id = requireFixture(
+    downloadTracker.addJob(track, "library", {
+      cause: { kind: "request", playlistId: null },
+    }),
+  );
+  atTime(Date.now() - DAY_MS, () => downloadTracker.setFailed(id, "No match"));
+
+  await runMissingTrackSearch();
+  assert.equal(downloadTracker.getJob(id)?.status, "pending");
+  assert.equal(downloadTracker.getJob(id)?.retryCycle, true);
+  downloadTracker.setFailed(id, "Still missing");
+  await runMissingTrackSearch();
+  assert.equal(downloadTracker.getJob(id)?.status, "failed");
+  assert.equal(downloadTracker.getAll().length, 1);
+});
+
+test("standalone retries respect cancellations, later requests, existing files and opt-outs", async () => {
+  const album = createAlbum({ tracks: ["available", "missing", "missing"], monitored: false });
+  const request = (trackName: string, trackMbid?: string, albumMbid?: string | null) =>
+    requireFixture(
+      downloadTracker.addJob(
+        { artistName: album.artist.name, trackName, trackMbid, albumMbid },
+        "library",
+        { cause: { kind: "request", playlistId: null } },
+      ),
+    );
+  setTrackMonitored(requireFixture(album.tracks[0]).id, true);
+  const due = atTime(Date.now() - 2 * DAY_MS, () => {
+    assert.ok(downloadTracker.setCancelled(request("Cancelled")));
+    const failed = [
+      request("Replaced"),
+      request("Repeated"),
+      request("Track 1", requireFixture(album.tracks[0]).mbid),
+      request("Track 2", undefined, album.albumMbid),
+      request("Track 3", requireFixture(album.tracks[2]).mbid),
+      request("Repeated"),
+    ];
+    for (const id of failed) downloadTracker.setFailed(id, "No match");
+    return failed.at(-1);
+  });
+  assert.ok(downloadTracker.setCancelled(request("Replaced")));
+
+  await runMissingTrackSearch();
+  assert.deepEqual(
+    downloadTracker.getByStatus("pending").map((job) => job.id),
+    [due],
+  );
+});
+
 test("a due album gets its failed and missing tracks queued and an Activity entry", async () => {
   const { album, albumMbid, tracks, jobIds } = createAlbum({
     tracks: ["failed", "missing", "available"],

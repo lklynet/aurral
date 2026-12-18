@@ -318,6 +318,7 @@ export async function listenbrainzRequest(
     data?: unknown;
     priority?: number;
     cache?: boolean;
+    ttlSeconds?: number;
   } = {},
 ): Promise<unknown> {
   const root = normalizeListenbrainzBaseUrl(options.baseUrl ?? LISTENBRAINZ_API);
@@ -346,7 +347,7 @@ export async function listenbrainzRequest(
     priority: options.priority ?? 0,
     pause,
   }).then((payload) => {
-    if (cacheKey) listenbrainzCache.set(cacheKey, payload);
+    if (cacheKey) listenbrainzCache.set(cacheKey, payload, options.ttlSeconds);
     return payload;
   });
 
@@ -382,5 +383,73 @@ export const listenbrainzTopArtistsSchema = v.fallback(
   }),
   {},
 );
+
+const listenbrainzLookupSchema = v.fallback(
+  v.looseObject({
+    artist_credit_name: lenientText,
+    artist_mbids: listenbrainzMbids,
+    recording_mbid: lenient(v.nullable(v.string())),
+    recording_name: lenientText,
+    release_mbid: lenient(v.nullable(v.string())),
+    release_name: lenientText,
+  }),
+  {},
+);
+
+export type ListenBrainzRecordingLookup = {
+  recordingMbid: string | null;
+  releaseMbid: string | null;
+  artistMbids: string[];
+  recordingName: string | null;
+  artistName: string | null;
+  releaseName: string | null;
+};
+
+function parseListenBrainzLookup(payload: unknown): ListenBrainzRecordingLookup | null {
+  const parsed = v.parse(listenbrainzLookupSchema, payload);
+  const recordingMbid = mbid(parsed.recording_mbid) ?? null;
+  const releaseMbid = mbid(parsed.release_mbid) ?? null;
+  if (!recordingMbid && !releaseMbid) return null;
+  return {
+    recordingMbid,
+    releaseMbid,
+    artistMbids: (parsed.artist_mbids ?? []).flatMap((id) => mbid(id) ?? []),
+    recordingName: parsed.recording_name || null,
+    artistName: parsed.artist_credit_name || null,
+    releaseName: parsed.release_name || null,
+  };
+}
+
+export async function listenbrainzLookupRecording(
+  {
+    artistName,
+    recordingName,
+    releaseName,
+  }: {
+    artistName: string;
+    recordingName: string;
+    releaseName?: string | null;
+  },
+  options: { baseUrl?: string; timeoutMs?: number } = {},
+): Promise<ListenBrainzRecordingLookup | null> {
+  const artist = String(artistName || "").trim();
+  const recording = String(recordingName || "").trim();
+  if (!artist || !recording) return null;
+  const release = String(releaseName || "").trim();
+  const payload = await listenbrainzRequest(
+    "/1/metadata/lookup/",
+    {
+      artist_name: artist,
+      recording_name: recording,
+      ...(release && { release_name: release }),
+    },
+    {
+      baseUrl: options.baseUrl,
+      timeoutMs: options.timeoutMs ?? LISTENBRAINZ_TIMEOUT_MS,
+      priority: 1,
+    },
+  );
+  return parseListenBrainzLookup(payload);
+}
 
 export { listenbrainzCache };

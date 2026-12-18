@@ -2,11 +2,7 @@ import { useHiddenPlaylistTracks } from "../contexts/PlaylistBulkActions";
 import { playableAlbumTracks } from "../pages/library/albumPlayback";
 import { mapPreviewTracks } from "../pages/deezerPreviewTracks";
 import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core";
-import {
-  playlistCardPlayback,
-  playlistQueue,
-  withSyncedPreviews,
-} from "../utils/trackAvailability";
+import { playlistQueue, withSyncedPreviews } from "../utils/trackAvailability";
 import { playlistJobsQueryOptions } from "../utils/playlistQueryOptions";
 import { usePluginActions } from "./usePluginActions";
 import { useCatalogCollection, type PlayableCollection } from "./useCatalogCollection";
@@ -21,6 +17,7 @@ import {
   normalizePreviewTrack,
   playlistPlaybackSource,
   type PlaylistOrigin,
+  type QueueSource,
   normalizeStreamQueueTrack,
   normalizePlaylistQueueTrack,
 } from "../utils/audioQueue";
@@ -29,6 +26,9 @@ import { queryClient } from "../queryClient";
 import { browsePlaylistQueryOptions } from "../queryOptions";
 import { useAuth } from "../contexts/AuthContext";
 import { catalogIdentity } from "../../../lib/catalogFavorite.ts";
+import { albumPath } from "../../../lib/albumPath.ts";
+import { UUID_REGEX } from "../../../lib/uuid.ts";
+import { flowPath } from "../navigation/playlistPaths";
 
 const previewId = (item: CatalogFavorite) =>
   item.kind === "artist" ? item.id : "preview:" + catalogIdentity(item);
@@ -36,11 +36,28 @@ const previewId = (item: CatalogFavorite) =>
 type SampleItem = Exclude<CatalogFavorite, { kind: "playlist" }>;
 type BrowseItem = Extract<CatalogFavorite, { kind: "playlist" }> & { fullTrackCount?: number };
 
+function previewSource(item: SampleItem): QueueSource {
+  if (item.kind === "artist") {
+    return {
+      type: "artist-all",
+      id: item.id,
+      label: item.name,
+      href: `/artist/${encodeURIComponent(item.id)}`,
+    };
+  }
+  return {
+    type: "album",
+    id: item.id,
+    label: item.name,
+    href: albumPath(item.id),
+  };
+}
+
 async function loadPreview(item: SampleItem, signal: AbortSignal) {
   const id = previewId(item);
   if (item.kind === "artist") {
     const { tracks } = await getArtistPreview(item.id, item.name, { signal });
-    const track = tracks.find((t) => t.preview_url);
+    const track = tracks.find((t) => t.preview_url) ?? tracks.find((t) => t.title);
     return track && normalizePreviewTrack(track, item.name, { artistMbid: item.id });
   }
   const tracks = await queryClient.fetchQuery(releaseTracksQueryOptions(item.id));
@@ -65,17 +82,21 @@ async function loadBrowsePlayback(item: BrowseItem, userId: number | undefined) 
   const playlist = await queryClient.fetchQuery(
     browsePlaylistQueryOptions(userId, item.provider, item.id),
   );
-  const { tracks, sample } = playlistCardPlayback(mapPreviewTracks(playlist.tracks, item.id));
-  return {
-    tracks: tracks.map((track) => normalizePlaylistQueueTrack(track)),
-    sample: sample && normalizePlaylistQueueTrack({ ...sample, id: previewId(item) }),
-  };
+  return playlistQueue(mapPreviewTracks(playlist.tracks, item.id)).map((track) =>
+    normalizePlaylistQueueTrack(track),
+  );
 }
 
 type PlayableItem =
   | SampleItem
   | BrowseItem
-  | { kind: "library-artist"; id: string; name: string; load?: PlayableCollection["load"] }
+  | {
+      kind: "library-artist";
+      id: string;
+      name: string;
+      href?: string;
+      load?: PlayableCollection["load"];
+    }
   | {
       kind: "library-album";
       id: number;
@@ -90,6 +111,7 @@ type PlayableItem =
       recordHistory?: boolean;
       catalog?: PlaylistOrigin | null;
       flow?: boolean;
+      imported?: boolean;
       previewOnly?: boolean;
     }
   | { kind: "chart"; id: string; name: string; resolve: () => Promise<SampleItem | null> };
@@ -99,13 +121,19 @@ async function loadPlaylist(
   removed?: ReadonlySet<string>,
 ) {
   const tracks = await queryClient.fetchQuery(playlistJobsQueryOptions(item.id));
-  const playable =
-    item.previewOnly && !item.flow
-      ? withSyncedPreviews(tracks, resolveAuthenticatedApiAssetUrl)
-      : tracks;
-  return playlistQueue(playable, item.previewOnly)
+  const playable = item.imported
+    ? withSyncedPreviews(tracks, resolveAuthenticatedApiAssetUrl)
+    : tracks;
+  return playlistQueue(playable)
     .filter((track) => !removed?.has(track.id))
     .map((track) => normalizePlaylistQueueTrack(track, { recordHistory: item.recordHistory }));
+}
+
+function libraryArtistHref(item: Extract<PlayableItem, { kind: "library-artist" }>) {
+  if (item.href) return item.href;
+  return UUID_REGEX.test(item.id)
+    ? `/artist/${encodeURIComponent(item.id)}`
+    : `/library/artist/${encodeURIComponent(item.id)}`;
 }
 
 function collectionFor(
@@ -117,7 +145,12 @@ function collectionFor(
   switch (item.kind) {
     case "library-artist":
       return {
-        source: { type: "library-artist", id: item.id, label },
+        source: {
+          type: "library-artist",
+          id: item.id,
+          label,
+          href: libraryArtistHref(item),
+        },
         load:
           item.load ??
           (async (signal) => {
@@ -132,20 +165,20 @@ function collectionFor(
       };
     case "library-album":
       return {
-        source: { type: "album", id: item.id, label },
+        source: { type: "album", id: item.id, label, href: albumPath(item.mbid || item.id) },
         load: item.load ?? (() => playableAlbumTracks(item.id, item.mbid)),
       };
     case "library-playlist":
       return {
         source: item.flow
-          ? { type: "flow", id: item.id, label }
+          ? { type: "flow", id: item.id, label, href: flowPath(item.id) }
           : playlistPlaybackSource(item, item.catalog),
         load: () => loadPlaylist(item, hidden.get(item.id)),
       };
     case "playlist":
       return {
         source: playlistPlaybackSource(item),
-        load: async () => (await loadBrowsePlayback(item, userId)).tracks,
+        load: () => loadBrowsePlayback(item, userId),
       };
     case "album":
     case "artist":
@@ -158,25 +191,17 @@ function playbackTarget(
   item: PlayableItem,
   userId: number | undefined,
   hidden: ReturnType<typeof useHiddenPlaylistTracks>,
-  active?: string | number | null,
 ) {
-  if (
-    item.kind === "library-album" &&
-    item.mbid &&
-    active === "preview:" + catalogIdentity({ kind: "album", id: item.mbid })
-  ) {
-    return { collection: null, sample: null, id: active, previewOnly: true };
-  }
-  if (item.kind === "playlist" && (item.fullTrackCount === 0 || active === previewId(item))) {
-    return { collection: null, sample: null, id: previewId(item), previewOnly: true };
-  }
   const collection = collectionFor(item, userId, hidden);
   if (collection)
     return {
       collection,
       sample: null,
       id: collection.source.type + ":" + collection.source.id,
-      previewOnly: item.kind === "library-playlist" && item.previewOnly,
+      previewOnly:
+        item.kind === "playlist"
+          ? item.fullTrackCount === 0
+          : item.kind === "library-playlist" && item.previewOnly,
     };
   const sample = item.kind === "artist" || item.kind === "album" ? item : null;
   return {
@@ -222,17 +247,19 @@ export function useCatalogPlayback() {
   const hidden = useHiddenPlaylistTracks();
   const collectionItems = useCatalogCollection();
   const plugins = usePluginActions();
-  const { preview, currentTrack, matchesSource, isPlaying, isLoading, playQueue, togglePlayPause } =
-    useAudioQueue();
+  const {
+    currentTrack,
+    matchesSource,
+    isPlaying,
+    isLoading,
+    playQueue,
+    playTrack,
+    togglePlayPause,
+  } = useAudioQueue();
   const { showInfo, showError } = useToast();
   const owner = useId();
   const pendingId = useSyncExternalStore(subscribe, () => activeRequest?.id);
-  const source =
-    typeof currentTrack?.id === "string" && currentTrack.id.startsWith("preview:")
-      ? currentTrack.id
-      : currentTrack?.artistMbid;
-  const canPreview = Boolean(preview) && !lounge;
-  const previewActive = Boolean(preview?.active);
+  const canPreview = !lounge;
   useEffect(
     () => () => {
       if (activeRequest?.owner !== owner) return;
@@ -243,42 +270,33 @@ export function useCatalogPlayback() {
   );
 
   function isCurrent(
+    item: PlayableItem,
     collection: PlayableCollection | null,
-    id: string | number,
-    previewOnly: boolean,
+    sample: SampleItem | null,
   ) {
-    if (!collection) return previewActive && source === id;
-    return (
-      !previewActive &&
-      Boolean(currentTrack?.isPreview) === previewOnly &&
-      matchesSource(collection.source)
-    );
-  }
-
-  async function startBrowse(item: BrowseItem, signal: AbortSignal, options: PlaybackStart) {
-    const { tracks, sample } = await loadBrowsePlayback(item, user?.id);
-    signal.throwIfAborted();
-    if (tracks.length) playQueue(tracks, { source: playlistPlaybackSource(item), ...options });
-    else if (sample && canPreview) preview?.start(sample);
-    else showInfo(`No playable tracks for ${item.name}`);
+    if (collection) {
+      return (
+        matchesSource(collection.source) ||
+        Boolean(
+          item.kind === "library-album" &&
+          item.mbid &&
+          matchesSource({ type: "album", id: item.mbid }),
+        )
+      );
+    }
+    return sample ? matchesSource(previewSource(sample)) : false;
   }
 
   return function playbackFor(item: PlayableItem) {
     const { name } = item;
-    const { collection, sample, id, previewOnly } = playbackTarget(
-      item,
-      user?.id,
-      hidden,
-      previewActive ? source : null,
-    );
+    const { collection, sample, id, previewOnly } = playbackTarget(item, user?.id, hidden);
     if (!collection && !canPreview) return null;
-    const current = isCurrent(collection, id, Boolean(previewOnly));
-    const playing = Boolean(current && (!collection || isPlaying || isLoading));
+    const current = isCurrent(item, collection, sample);
+    const playing = Boolean(current && (isPlaying || isLoading));
     const loading = pendingId === id;
     const items = collection && canQueue(item) ? collectionItems(collection) : [];
 
     async function start(signal: AbortSignal, options: PlaybackStart) {
-      if (item.kind === "playlist") return startBrowse(item, signal, options);
       if (collection) {
         const tracks = await collection.load(signal);
         signal.throwIfAborted();
@@ -300,7 +318,7 @@ export function useCatalogPlayback() {
         if (!resolved) return;
         const track = await loadPreview(resolved, signal);
         signal.throwIfAborted();
-        if (track) preview?.start(track);
+        if (track) playTrack(track, { source: previewSource(resolved) });
         else showInfo(`No preview found for ${name}`);
       }
     }
@@ -310,8 +328,7 @@ export function useCatalogPlayback() {
       if (!current) return request();
       activeRequest?.controller.abort();
       setRequest(null);
-      if (collection) togglePlayPause();
-      else preview?.end();
+      togglePlayPause();
     }
 
     async function request(options: PlaybackStart = {}) {
@@ -342,7 +359,6 @@ export function useCatalogPlayback() {
           onPlay: () => (active ? toggle() : request({ startTrackId: trackId })),
         };
       },
-      sample: !collection,
       previewOnly,
       items,
       pluginItems: collectionPlugins(item, plugins),

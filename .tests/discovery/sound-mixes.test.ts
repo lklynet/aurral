@@ -152,3 +152,51 @@ test("weekly picks rotate without changing what a saved mix points to", async ()
   assert.ok(saved);
   assert.deepEqual(await getUserMix(1, saved.id, 2 * week), saved);
 });
+
+test("weekly sound mixes follow recent listening at this hour without changing saved tracks", async () => {
+  const metal = addSongs("A", 11, 102, "metal");
+  const indie = addSongs("B", 11, 136, "indie rock");
+  await refresh();
+  const morning = Date.UTC(2026, 4, 12, 8);
+  const evening = morning + 12 * 3600000;
+  const play =
+    db.prepare(`INSERT INTO play_events(user_id,track_id,title,artist,played_at,source,created_at)
+    SELECT 1,id,title,artist_name,?,'test',0 FROM library_tracks WHERE id=?`);
+  for (let i = 0; i < 3; i++) {
+    play.run(morning - (i + 1) * 86400000, metal[i]);
+    play.run(evening - (i + 1) * 86400000, indie[i]);
+  }
+  const at = async (now: number) =>
+    (await getUserMixes(1, now, "UTC")).filter((mix) => mix.id.startsWith("sound-"));
+  const early = await at(morning);
+  const late = await at(evening);
+  assert.ok(metal.includes(early[0]!.trackIds[0]!));
+  assert.ok(indie.includes(late[0]!.trackIds[0]!));
+  assert.deepEqual(early[0], late[1]);
+});
+
+test("a matching mix outside this week's six gets a place while other mixes keep rotating", async () => {
+  const songs = addSongs("A", 120, 130, "rock");
+  const insert = db.prepare("INSERT INTO sound_groups (id, members) VALUES (?, ?)");
+  for (let i = 0; i < songs.length; i += 10)
+    insert.run(`sound-${i}`, JSON.stringify(songs.slice(i, i + 10)));
+  const week = 7 * 86400000;
+  const first = await soundMixes(1, week);
+  const hidden = (await soundMixes(1, week * 2))[0]!;
+  assert.ok(!first.some((mix) => mix.id === hidden.id));
+  const newSongs = addSongs("B", 11, 90, "indie");
+  db.prepare("UPDATE sound_groups SET members=? WHERE id=?").run(
+    JSON.stringify(newSongs),
+    hidden.id,
+  );
+  db.prepare(`INSERT INTO play_events(user_id,track_id,title,artist,played_at,source,created_at)
+    SELECT 1,id,title,artist_name,?,'test',0 FROM library_tracks WHERE artist_name LIKE 'B%'`).run(
+    week - 1000,
+  );
+  clearUserMixes();
+  const now = await soundMixes(1, week);
+  assert.equal(now[0]?.id, hidden.id);
+  assert.equal(now.length, 6);
+  const next = await soundMixes(1, week * 2);
+  assert.ok(next.some((mix) => !now.some((m) => m.id === mix.id)));
+});

@@ -15,6 +15,8 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { SortableList } from "./SortableList";
 import { GripVertical, ListMusic, Music, Plus, X } from "./icons";
+import { LibraryItemMenu } from "./LibraryItemMenu";
+import { usePluginActions } from "../hooks/usePluginActions.ts";
 import {
   useAudioQueue,
   useAudioQueueActions,
@@ -24,7 +26,8 @@ import { useToast } from "../contexts/ToastContext";
 import TooltipButton from "./TooltipButton";
 import PlayerLyrics from "./PlayerLyrics";
 import PlayerNowPlaying from "./PlayerNowPlaying";
-import PlayerFriends, { FriendsDialog, useFriends } from "./PlayerFriends";
+import PlayerFriends, { FriendsDialog } from "./PlayerFriends";
+import { useFriends } from "../hooks/useFriends";
 import PlayerOriginLink from "./PlayerOriginLink";
 import PillToggle from "./PillToggle";
 import { isAutoplayEntry, playbackSubtitle } from "../utils/audioQueue";
@@ -134,6 +137,9 @@ const QueueRow = memo(function QueueRow({
     transition,
     isDragging,
   } = useSortable({ id: track.entryId });
+  const pluginItems = usePluginActions();
+  const trackPluginItems =
+    track.libraryTrackId != null ? pluginItems("track", { trackIds: [track.libraryTrackId] }) : [];
   const title = track.title || "Track";
   const setRefs = useCallback(
     (node: HTMLLIElement | null) => {
@@ -177,6 +183,13 @@ const QueueRow = memo(function QueueRow({
           <QueueRowArtist artist={playbackSubtitle(track, track.artist)} addedBy={addedBy} />
         </span>
       </button>
+      {trackPluginItems.length > 0 ? (
+        <LibraryItemMenu
+          items={trackPluginItems}
+          label={`Plugin actions for ${title}`}
+          triggerClassName="player-queue__remove"
+        />
+      ) : null}
       <TooltipButton
         title="Remove from queue"
         aria-label={`Remove ${title} from queue`}
@@ -376,20 +389,49 @@ function SaveQueueButton({ tracks }: { tracks: QueueTrack[] }) {
   );
 }
 
-function savableTracks(
-  { currentTrack, preview }: ReturnType<typeof useAudioQueue>,
-  queued: QueueEntry[],
-) {
-  const queuedTrack = preview?.active ? preview.interrupted?.track : currentTrack;
+function savableTracks({ currentTrack }: ReturnType<typeof useAudioQueue>, queued: QueueEntry[]) {
   return [
-    ...(queuedTrack && !isAutoplayEntry(queuedTrack) ? [queuedTrack] : []),
+    ...(currentTrack && !isAutoplayEntry(currentTrack) ? [currentTrack] : []),
     ...queued.map(({ track }) => track),
   ];
 }
 
-export function UpNextQueue({ className = "" }: { className?: string }) {
+function PlayingFromSource({
+  label,
+  onNavigate,
+}: {
+  label?: string | null;
+  onNavigate?: () => void;
+}) {
+  if (!label) return null;
+  return (
+    <p className="player-queue__source">
+      Playing from{" "}
+      <PlayerOriginLink className="global-player__link" onClick={onNavigate}>
+        {label}
+      </PlayerOriginLink>
+    </p>
+  );
+}
+
+export function UpNextQueue({
+  className = "",
+  showOrigin = false,
+  onOriginNavigate,
+}: {
+  className?: string;
+  showOrigin?: boolean;
+  onOriginNavigate?: () => void;
+}) {
   const audio = useAudioQueue();
-  const { upcoming, reorderUpcoming, clearUpcoming, autoplayEnabled, setAutoplayEnabled } = audio;
+  const {
+    activeSource,
+    upcoming,
+    reorderUpcoming,
+    clearUpcoming,
+    autoplayEnabled,
+    setAutoplayEnabled,
+  } = audio;
   const { lounge, role } = useLounge();
   const { hasPermission } = useAuth();
   const { addToast } = useToast();
@@ -436,6 +478,9 @@ export function UpNextQueue({ className = "" }: { className?: string }) {
         <Suspense fallback={null}>
           <LoungeQueuePanelHeader />
         </Suspense>
+      ) : null}
+      {showOrigin ? (
+        <PlayingFromSource label={activeSource?.label} onNavigate={onOriginNavigate} />
       ) : null}
       <section className="player-queue__section" aria-labelledby={headingId}>
         <div className="player-queue__section-header">
@@ -627,12 +672,7 @@ function PlayerRailTabPanel({
               <QueueRowArtist artist={playbackSubtitle(currentTrack, currentTrack.artist)} />
             </span>
           </div>
-          {playingFrom ? (
-            <p className="player-queue__source">
-              Playing from{" "}
-              <PlayerOriginLink className="global-player__link">{playingFrom}</PlayerOriginLink>
-            </p>
-          ) : null}
+          <PlayingFromSource label={playingFrom} />
         </section>
       ) : null}
       <UpNextQueue />

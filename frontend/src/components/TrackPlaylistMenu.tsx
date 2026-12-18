@@ -480,6 +480,11 @@ function TrackPlaylistKebabPanel({
         <button
           type="button"
           className="artist-menu-item"
+          onPointerDown={download.onPrepareNow}
+          onMouseEnter={download.onPrepare}
+          onMouseLeave={download.onCancelPrepare}
+          onFocus={download.onPrepare}
+          onBlur={download.onCancelPrepare}
           onClick={() => {
             download.onSelect();
             onClose();
@@ -620,6 +625,7 @@ export const TrackPlaylistMenu = forwardRef<TrackPlaylistMenuHandle, TrackPlayli
       positionMenuFromAnchor(anchorEl || buttonRef.current);
       setOpen(true);
       onOpenChange?.(true);
+      download?.onPrepare?.();
       await onLoadPlaylists?.();
     };
 

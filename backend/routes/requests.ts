@@ -2,6 +2,7 @@ import {
   activityGroups,
   activityItems,
   activityOverview,
+  activitySnapshot,
   downloadControls,
   itemViews,
 } from "../services/activityPanel.ts";
@@ -111,6 +112,13 @@ const pageQuery = v.object({
 export default new Hono<AppEnv>()
   .basePath("/requests")
   .get("/overview", requireAuth, noCache, (c) => c.json(activityOverview(c.var.user), 200))
+  .get(
+    "/snapshot",
+    requireAuth,
+    noCache,
+    validate("query", v.object({ counts: v.optional(v.literal("1")) })),
+    (c) => c.json(activitySnapshot(c.var.user, c.req.valid("query").counts === "1"), 200),
+  )
   .get("/controls", requireAuth, noCache, (c) => c.json(downloadControls(c.var.user), 200))
   .get("/groups", requireAuth, noCache, validate("query", v.object(paging)), (c) =>
     c.json(activityGroups(c.var.user, c.req.valid("query")), 200),

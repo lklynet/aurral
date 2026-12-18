@@ -45,8 +45,8 @@ import {
   type PluginLinks,
   usePluginActionPrompt,
   usePluginActionResults,
+  usePluginPlaylistPreview,
 } from "./hooks/usePluginActions.ts";
-import { legacyActivityView } from "./navigation/activityNavConfig";
 import { routeModules, type TrackedModule } from "./navigation/routeModules.ts";
 import { LegacyRecommendationsRedirect } from "./navigation/discoverRoute";
 import { LegacyAlbumRedirect } from "./navigation/albumRoute.tsx";
@@ -67,11 +67,7 @@ function eagerLazy<Props extends object>(
   return EagerRoute;
 }
 
-function ActivityRootRedirect() {
-  const { pathname, search } = useLocation();
-  return <Navigate to={"/?activity=" + legacyActivityView(pathname, search)} replace />;
-}
-
+const ActivityPage = eagerLazy(routeModules.activity);
 const Login = lazy(() => import("./pages/Login"));
 const SsoComplete = lazy(() => import("./pages/SsoComplete"));
 const Onboarding = lazy(() => import("./pages/Onboarding"));
@@ -123,6 +119,7 @@ const BrowsePlaylistDetailPage = eagerLazy(routeModules.browsePlaylist);
 const ReleasesPage = eagerLazy(routeModules.releases);
 const ResolveLinkPage = eagerLazy(routeModules.resolveLink);
 const ShareImportPage = eagerLazy(routeModules.shareImport);
+const PluginPage = eagerLazy(routeModules.pluginPage);
 
 const PageLoader = () => (
   <div className="skeleton-status" role="status" aria-label="Loading page">
@@ -342,12 +339,16 @@ function ProtectedLayoutBanners({
 }
 
 const PluginLinksDialog = lazy(() => import("./components/PluginLinksDialog"));
+const PluginPlaylistPreviewDialog = lazy(
+  () => import("./components/PluginPlaylistPreviewDialog.tsx"),
+);
 
 function ProtectedLayout() {
   const [links, setLinks] = useState<PluginLinks | null>(null);
   useLanternPreview();
   usePluginActionResults();
   const pluginPrompt = usePluginActionPrompt();
+  const pluginPlaylistPreview = usePluginPlaylistPreview();
   const afterPaint = useAfterPaint();
   const wrappedSeason = useWrappedSeason();
   const { healthIssue, isHealthy, rootFolderConfigured } = useOutletContext<AppOutletContext>();
@@ -403,6 +404,14 @@ function ProtectedLayout() {
             {pluginPrompt.prompt ? (
               <Suspense fallback={null}>
                 <PluginActionPrompt {...pluginPrompt.prompt} onClose={pluginPrompt.close} />
+              </Suspense>
+            ) : null}
+            {pluginPlaylistPreview.preview ? (
+              <Suspense fallback={null}>
+                <PluginPlaylistPreviewDialog
+                  preview={pluginPlaylistPreview.preview}
+                  onClose={pluginPlaylistPreview.close}
+                />
               </Suspense>
             ) : null}
           </Layout>
@@ -509,8 +518,7 @@ const appRoutes = createRoutesFromElements(
             </PermissionRoute>
           }
         />
-        <Route path="/activity" element={<ActivityRootRedirect />} />
-        <Route path="/activity/:view" element={<ActivityRootRedirect />} />
+        <Route path="/activity/:view?" element={<ActivityPage />} />
         <Route path="/artist/:mbid/albums" element={<ArtistReleaseListPage mode="releases" />} />
         <Route path="/artist/:mbid/release/:ref" element={<LegacyAlbumRedirect />} />
         <Route
@@ -528,6 +536,8 @@ const appRoutes = createRoutesFromElements(
         />
         <Route path="/go/:kind" element={<ResolveLinkPage />} />
         <Route path="/share/import" element={<ShareImportPage />} />
+        <Route path="/plugins/:pluginId/*" element={<PluginPage />} />
+        <Route path="/plugins/:pluginId" element={<PluginPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Route>

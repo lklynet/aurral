@@ -1,3 +1,5 @@
+import { usePreviewHover } from "../hooks/usePreviewHover";
+import type { QueueTrack } from "../utils/audioQueue.ts";
 import { Shuffle } from "./icons";
 import { playbackAction } from "./playbackAction";
 import { DotLoader } from "./DotLoader";
@@ -40,9 +42,9 @@ export function CollectionPage({
 interface CollectionPlayButtonsProps {
   label: string;
   previewOnly?: boolean;
-  sample?: boolean;
   playCount?: number;
-  preview?: { full: number; count: number; playing: boolean; toggle: () => void };
+  firstTrack?: QueueTrack;
+  preview?: { total: number; count: number; playing: boolean; toggle: () => void };
   loading?: boolean;
   disabled?: boolean;
   isPlaying: boolean;
@@ -79,9 +81,9 @@ function PreviewButton({
 export function CollectionPlayButtons({
   label,
   previewOnly,
-  sample,
   preview,
-  playCount = preview?.full,
+  playCount = preview?.total,
+  firstTrack,
   loading,
   disabled,
   isPlaying,
@@ -89,18 +91,16 @@ export function CollectionPlayButtons({
   onPlay,
   onShuffle,
 }: CollectionPlayButtonsProps) {
-  const {
-    Icon,
-    label: action,
-    shortLabel,
-  } = playbackAction({ playing: isPlaying, previewOnly, sample });
+  const { Icon, label: action } = playbackAction({ playing: isPlaying, previewOnly });
   const count = playCount != null && !isPlaying ? ` ${formatTrackTotal(playCount)}` : "";
+  const previewHover = usePreviewHover();
   const shuffleLabel = `Shuffle ${label}`;
   return (
     <>
       <button
         type="button"
         className="native-library-page-play"
+        {...previewHover(firstTrack, { active: isPlaying, disabled, loading })}
         onClick={onPlay}
         disabled={disabled}
         aria-label={count ? `${action}${count} from ${label}` : `${action} ${label}`}
@@ -108,7 +108,7 @@ export function CollectionPlayButtons({
       >
         {loading ? <DotLoader size="sm" label={null} /> : <Icon aria-hidden="true" />}
         <span>
-          {shortLabel ?? action}
+          {action}
           <span className="collection-header__play-count">{count}</span>
         </span>
       </button>

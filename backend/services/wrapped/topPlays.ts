@@ -80,12 +80,17 @@ function loadEntityGenres(kind: "artists" | "albums", ids: number[]) {
   for (let i = 0; i < unique.length; i += SQL_CHUNK) {
     const chunk = unique.slice(i, i + SQL_CHUNK);
     const rows = db
-      .prepare<(string | number)[], Pick<LibraryEntityGenresRow, "entity_id" | "name">>(
-        `SELECT entity_id, name FROM library_entity_genres
-         WHERE entity_kind = ? AND entity_id IN (${chunk.map(() => "?").join(",")})`,
+      .prepare<(string | number)[], Pick<LibraryEntityGenresRow, "entity_id" | "name" | "source">>(
+        `SELECT entity_id, name, source FROM library_entity_genres
+         WHERE entity_kind = ? AND entity_id IN (${chunk.map(() => "?").join(",")})
+         ORDER BY entity_id, (source = 'catalog') DESC, rank, name`,
       )
       .all(kind, ...chunk);
+    const hasCatalog = new Set(
+      rows.filter((row) => row.source === "catalog").map((row) => row.entity_id),
+    );
     for (const row of rows) {
+      if (hasCatalog.has(row.entity_id) && row.source !== "catalog") continue;
       const list = map.get(row.entity_id);
       if (list) list.push(row.name);
       else map.set(row.entity_id, [row.name]);

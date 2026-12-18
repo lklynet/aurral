@@ -5,11 +5,12 @@ import { paths, REPO_ROOT } from "../state.ts";
 import type { Service } from "./service.ts";
 
 const FIXTURE = "eden-fixture";
+const SHOWS = "eden-shows";
 const INSTALLED = path.join(paths.aurralData, "plugins");
 
 // The official plugins, pinned so every Eden runs the same code.
 const OFFICIAL_REPO = "lklynet/aurral-plugins";
-const OFFICIAL_COMMIT = "7b68882e07b5a414a70d3bef8832d91d635a6b28";
+const OFFICIAL_COMMIT = "9520b40646d7fee8c3641d199b4598841b325a2e";
 
 // Aurral under Eden can't reach GitHub, so Eden fetches the official plugins itself
 // and puts their folders where Aurral looks for plugins.
@@ -42,6 +43,9 @@ export const plugins: Service = {
     cpSync(path.join(REPO_ROOT, "eden", "plugins", FIXTURE), path.join(INSTALLED, FIXTURE), {
       recursive: true,
     });
+    cpSync(path.join(REPO_ROOT, "eden", "plugins", SHOWS), path.join(INSTALLED, SHOWS), {
+      recursive: true,
+    });
     await installOfficialPlugins();
     await api.get("/plugins");
     // Searched after every real source, so it never takes a download a test meant for one.
@@ -50,5 +54,6 @@ export const plugins: Service = {
       priority: 100,
       settings: { world: paths.world, greeting: "Hello" },
     });
+    await api.put(`/plugins/${SHOWS}`, { enabled: true });
   },
 };

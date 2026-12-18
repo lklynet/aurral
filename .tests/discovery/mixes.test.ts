@@ -165,7 +165,8 @@ test("listening mixes rank Library tracks by when and how often they were played
     layout: "radio",
     artist: { artistName: "Boards", artistMbid: null },
   });
-  assert.equal((await browse.getBrowseCover(testUser(userId), "mix", "on-repeat"))?.layout, "mix");
+  const artistMatch = await import("../../backend/services/artistMatch.ts");
+  vi.spyOn(artistMatch, "guessArtistMbid").mockResolvedValue(null);
   const [drawn, reused] = await Promise.all([
     covers.browseCoverFile(cover),
     covers.browseCoverFile(cover),
@@ -174,7 +175,11 @@ test("listening mixes rank Library tracks by when and how often they were played
   assert.ok((await fs.stat(drawn)).size > 0);
 
   const enqueue = vi.spyOn(operations.playlistOperationQueue, "enqueuePayload");
-  await browse.saveBrowsePlaylist(testUser(userId), "mix", "on-repeat");
+  const original = await browse.getBrowseCover(testUser(userId), "mix", "on-repeat");
+  assert.ok(original);
+  assert.equal(original.layout, "mix");
+  const originalFile = await covers.browseCoverFile(original);
+  const added = await browse.saveBrowsePlaylist(testUser(userId), "mix", "on-repeat");
   assert.partialDeepStrictEqual(enqueue.mock.calls[0]?.[0], {
     importSource: {
       provider: "aurral-mix",
@@ -183,6 +188,13 @@ test("listening mixes rank Library tracks by when and how often they were played
       keepRemovedTracks: true,
     },
   });
+  const { processPlaylistOperation } =
+    await import("../../backend/services/playlists/playlistOperations.ts");
+  const { playlistManager } = await import("../../backend/services/playlists/playlistManager.ts");
+  await processPlaylistOperation(enqueue.mock.calls[0]![0]);
+  const file = await playlistManager.resolveArtworkFile(added.playlistId);
+  assert.ok(file);
+  assert.ok((await fs.readFile(file.safePath)).equals(await fs.readFile(originalFile)));
   const saved = enqueue.mock.calls[0]?.[0]?.tracks;
   assert.ok(Array.isArray(saved));
   assert.deepEqual(
@@ -196,6 +208,16 @@ test("listening mixes rank Library tracks by when and how often they were played
   clearUserMixes();
   const synced = await requireImportList("aurral-mix").fetch({ userId, externalId: "on-repeat" });
   assert.equal(synced.tracks[0]?.artistName, "Caribou");
+  flowPlaylistConfig.updateStaticPlaylist(added.playlistId, { tracks: synced.tracks });
+  await playlistManager.syncPlaylists();
+  assert.ok((await fs.readFile(file.safePath)).equals(await fs.readFile(originalFile)));
+
+  flowPlaylistConfig.updateStaticPlaylist(added.playlistId, { name: "Repeat Later" });
+  await playlistManager.syncPlaylists();
+  const renamed = await playlistManager.resolveArtworkFile(added.playlistId);
+  assert.ok(renamed);
+  const expected = await covers.browseCoverFile({ ...original, title: "Repeat Later" });
+  assert.ok((await fs.readFile(renamed.safePath)).equals(await fs.readFile(expected)));
 });
 
 test("Best of leads with Popular songs whatever was played, and ranks by plays without a Popular list", async () => {
@@ -687,6 +709,37 @@ test("a Daily Mix keeps its named artists when similar artists have deeper pools
   );
   assert.equal(daily[0]!.trackIds.length, 50);
   assert.equal(daily[0]!.trackIds.filter((id) => artistOf(id) === "Anchor").length, 3);
+});
+
+test("Daily Mixes rotate their cover artist and turn over most tracks across consecutive days", async () => {
+  const seeds = ["Khruangbin", "Men I Trust", "Mild High Club", "Hiatus Kaiyote"];
+  for (const [rank, name] of seeds.entries()) {
+    const { tracks } = addArtist(name, 12, ["psychedelic soul"], mbidOf(name));
+    for (const track of tracks.slice(0, 6)) play(String(track.id), track.title, name, 6 - rank, 3);
+  }
+  const neighbors = Array.from({ length: 26 }, (_, index) => `Neighbor ${index}`);
+  for (const name of neighbors) addArtist(name, 12, ["psychedelic soul"], mbidOf(name));
+  await cacheArtist("Khruangbin", [...seeds.slice(1), ...neighbors]);
+
+  const dayOne = (await getUserMixes(userId, NOW)).find((mix) => mix.id === "daily-1");
+  const dayTwo = (await getUserMixes(userId, NOW + DAY)).find((mix) => mix.id === "daily-1");
+  assert.ok(dayOne && dayTwo);
+  assert.equal(dayOne.trackIds.length, 50);
+  assert.equal(dayTwo.trackIds.length, 50);
+  assert.notEqual(dayOne.artistId, dayTwo.artistId);
+
+  const dayOneTracks = new Set(dayOne.trackIds);
+  const overlap = dayTwo.trackIds.filter((id) => dayOneTracks.has(id)).length;
+  assert.ok(
+    overlap <= 15,
+    `expected Daily Mix 1 to turn over most tracks day to day, got ${overlap}/50 repeated`,
+  );
+
+  vi.spyOn(Date, "now").mockReturnValue(NOW);
+  clearUserMixes();
+  const detail = await browse.getBrowsePlaylist(testUser(userId), "mix", "daily-1");
+  assert.equal(detail.updatedAt, new Date(NOW).toISOString());
+  assert.equal(detail.updateCadence, "daily");
 });
 
 test("Blends mix two people's plays with their 3 closest listeners until either turns it off", async () => {

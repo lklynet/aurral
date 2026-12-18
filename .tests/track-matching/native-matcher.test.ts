@@ -548,3 +548,90 @@ test("a punctuation-only artist neither conflicts with nor confirms an artist", 
     "selectable",
   );
 });
+
+test("dual-script requests and files match across single-script renditions without dash-splitting (#2528)", () => {
+  for (const [reqTitle, reqArtist, candTitle, candArtist] of [
+    [
+      "Geet Govind - Mangal Geet  गीत गोविन्द - मंगल गीत",
+      "Manoj Bub : मनोज बुब",
+      "Geet Govind - Mangal Geet",
+      "Manoj Bub",
+    ],
+    [
+      "Geet Govind - Mangal Geet  गीत गोविन्द - मंगल गीत",
+      "Manoj Bub : मनोज बुब",
+      "गीत गोविन्द - मंगल गीत",
+      "मनोज बुब",
+    ],
+    ["夜に駆ける (Yoru ni Kakeru)", "YOASOBI / ヨアソビ", "夜に駆ける", "YOASOBI"],
+    ["夜に駆ける (Yoru ni Kakeru)", "YOASOBI / ヨアソビ", "Yoru ni Kakeru", "ヨアソビ"],
+    ["夜に駆ける", "YOASOBI", "夜に駆ける (Yoru ni Kakeru)", "YOASOBI / ヨアソビ"],
+    ["紅蓮華 / Gurenge", "LiSA", "紅蓮華", "LiSA"],
+    ["紅蓮華 / Gurenge", "LiSA", "Gurenge", "LiSA"],
+    ["Geet 1  गीत 1", "Manoj Bub : मनोज बुब", "Geet 1", "Manoj Bub"],
+    ["Geet 1  गीत 1", "Manoj Bub : मनोज बुब", "गीत 1", "मनोज बुब"],
+  ] satisfies [string, string, string, string][]) {
+    const wanted = { title: reqTitle, artists: [reqArtist], durationMs: 289000 };
+    const candidate = {
+      title: candTitle,
+      artists: [candArtist],
+      durationMs: 289000,
+      fileNameTitle: candTitle,
+    };
+    assert.equal(
+      decideRecording(wanted, [candidate]).decision,
+      "selectable",
+      `decide ${reqTitle} -> ${candTitle}`,
+    );
+    assert.equal(
+      verifyDownloadedRecording(wanted, candidate).decision,
+      "matched",
+      `verify ${reqTitle} -> ${candTitle}`,
+    );
+  }
+
+  for (const [reqTitle, reqArtist, candTitle, candArtist] of [
+    [
+      "Geet Govind - Mangal Geet  गीत गोविन्द - मंगल गीत",
+      "Manoj Bub : मनोज बुब",
+      "Mangal Geet",
+      "Manoj Bub",
+    ],
+    [
+      "Geet Govind - Mangal Geet  गीत गोविन्द - मंगल गीत",
+      "Manoj Bub : मनोज बुब",
+      "गीत गोविन्द - अन्य गीत",
+      "मनोज बुब",
+    ],
+    ["Song がみ", "DJ 田中太郎", "Song", "DJ"],
+    ["Song がみ", "DJ 田中太郎", "Song かみ", "DJ アレックス"],
+    ["Rain (feat. 花)", "The Band", "花", "The Band"],
+    ["別の曲 - Live", "The Band", "Live", "The Band"],
+    ["別の曲 (Part 2)", "The Band", "Part 2", "The Band"],
+    ["Song がみ", "The Band (feat. 山田)", "Song がみ", "山田"],
+    ["Geet 1  गीत 1", "Manoj Bub : मनोज बुब", "गीत 2", "मनोज बुब"],
+  ] satisfies [string, string, string, string][]) {
+    const wanted = {
+      title: reqTitle,
+      artists: [reqArtist],
+      durationMs: 289000,
+      recordingMbid: "ff339055-7335-4a88-8377-55e41514beb0",
+    };
+    const candidate = {
+      ...wanted,
+      title: candTitle,
+      artists: [candArtist],
+      fileNameTitle: candTitle,
+    };
+    assert.equal(
+      decideRecording(wanted, [candidate]).decision,
+      "skip",
+      `reject decide ${reqTitle} -> ${candTitle}`,
+    );
+    assert.equal(
+      verifyDownloadedRecording(wanted, candidate).decision,
+      "no_match",
+      `reject verify ${reqTitle} -> ${candTitle}`,
+    );
+  }
+});

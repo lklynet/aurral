@@ -27,6 +27,7 @@ import {
 import { getLibraryArtistProjection, getLibraryTrack } from "../libraryQueryService.ts";
 import { albumTagCredits } from "../libraryTrackLookup.ts";
 import { logger } from "../logger.ts";
+import { emitPluginEvent } from "../plugins/pluginEvents.ts";
 import { addMonitoringExclusion, clearArtistMonitoringExclusions } from "../monitoringStore.ts";
 import { removePlaylistTracksWithoutDownloads } from "../playlists/trackRemoval.ts";
 import { getArtistByMbid as getMetadataArtistByMbid } from "../providers/metadataProvider.ts";
@@ -236,6 +237,27 @@ async function removeAlbumContents(
   return { ok: true };
 }
 
+function emitAlbumRemovedEvent(
+  album: {
+    id: string | number;
+    title: string;
+    albumArtist?: string | null;
+    mbid?: string | null;
+    releaseGroupMbid?: string | null;
+  },
+  artist: { name?: string | null } | null | undefined,
+) {
+  emitPluginEvent("album.removed", {
+    album: {
+      id: Number(album.id),
+      title: album.title,
+      artist: album.albumArtist ?? artist?.name ?? null,
+      mbid: album.mbid ?? null,
+      releaseGroupMbid: album.releaseGroupMbid ?? null,
+    },
+  });
+}
+
 export async function deleteAlbum(albumId: unknown, deleteFiles = false) {
   const resolved = resolveManagedAlbum(albumId);
   if (isLibraryFailure(resolved)) return resolved;
@@ -243,6 +265,7 @@ export async function deleteAlbum(albumId: unknown, deleteFiles = false) {
   const artistState = getLibraryManagementEntry("artist", Number(album.artistId));
   const result = await removeAlbumContents(album, library, deleteFiles);
   if (isLibraryFailure(result)) return result;
+  emitAlbumRemovedEvent(album, artist);
   const excluded = addMonitoringExclusion({
     kind: "album",
     mbid: album.releaseGroupMbid || album.mbid,
