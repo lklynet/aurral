@@ -9,7 +9,7 @@ const [
   { db },
   { userOps },
   { updateListenHistory },
-  { musicNeighbor, weeklyCards, listenBrainzMix },
+  { musicNeighbor, playableTracks, weeklyCards, listenBrainzMix },
   { addDiscoveryFeedback },
   { requireImportList },
 ] = await setupIsolatedBackend(
@@ -40,6 +40,8 @@ test("neighbors use public data, skip played songs and respect the listener’s 
             artist_name: "Slowdive",
             track_name: "Spanish Air",
             artist_mbids: [null, "a3cb23fc-acd3-4ce0-8f36-1e5aa6a18432"],
+            caa_id: 44218204547,
+            caa_release_mbid: "5c1f1a40-29a4-4b3d-9c3e-0e1f2a3b4c5d",
           },
           { artist_name: "Slowdive", track_name: "Alison" },
           { artist_name: "Hidden", track_name: "Invisible" },
@@ -64,6 +66,10 @@ test("neighbors use public data, skip played songs and respect the listener’s 
     ["Spanish Air"],
   );
   assert.equal(neighbor.tracks[0]?.artistMbid, "a3cb23fc-acd3-4ce0-8f36-1e5aa6a18432");
+  assert.equal(
+    neighbor.tracks[0]?.artworkUrl,
+    "https://coverartarchive.org/release/5c1f1a40-29a4-4b3d-9c3e-0e1f2a3b4c5d/44218204547-500.jpg",
+  );
   play.run(user.id, "Spanish Air");
   assert.equal(await musicNeighbor(user.id), null);
   assert.equal(get.mock.calls.length, 3);
@@ -102,6 +108,7 @@ test("neighbors skip 204 candidates and fall back to all_time artists for shared
     neighbor.tracks.map((t) => t.trackName),
     ["Roygbiv"],
   );
+  assert.equal(neighbor.tracks[0]?.artworkUrl, null);
   get.mockRestore();
 });
 
@@ -130,7 +137,24 @@ test("weekly mixes use the latest public edition and never switch the saved sour
         ],
       });
     assert.ok(url.endsWith("/playlist/" + id));
-    return ok({ playlist: { track: [{ title: "Kyoto", creator: "Phoebe Bridgers" }] } });
+    return ok({
+      playlist: {
+        track: [
+          {
+            title: "Kyoto",
+            creator: "Phoebe Bridgers",
+            extension: {
+              "https://musicbrainz.org/doc/jspf#track": {
+                additional_metadata: {
+                  caa_id: 12345678,
+                  caa_release_mbid: "6c1f1a40-29a4-4b3d-9c3e-0e1f2a3b4c5d",
+                },
+              },
+            },
+          },
+        ],
+      },
+    });
   });
   updateListenHistory(user.id, { listenbrainz: "river" });
   const [card] = await weeklyCards(user.id);
@@ -148,9 +172,11 @@ test("weekly mixes use the latest public edition and never switch the saved sour
   assert.equal(list.connectionKey?.(card.id), "listenbrainz-profile");
   assert.equal(list.connectionKey?.("weekly-jams"), "ListenBrainz");
   assert.equal((await list.fetch(ref)).tracks[0]?.trackName, "Kyoto");
+  const mix = await listenBrainzMix(user.id, card.id);
+  assert.equal(mix.card.updatedAt, "2026-12-14T00:00:00.000Z");
   assert.equal(
-    (await listenBrainzMix(user.id, card.id)).card.updatedAt,
-    "2026-12-14T00:00:00.000Z",
+    playableTracks(mix.tracks)[0]?.artworkUrl,
+    "https://coverartarchive.org/release/6c1f1a40-29a4-4b3d-9c3e-0e1f2a3b4c5d/12345678-500.jpg",
   );
   assert.equal(list.isConnected?.(user.id, "weekly-jams"), false);
   addDiscoveryFeedback(user.id, { action: "block_artist", artistName: "Phoebe Bridgers" });

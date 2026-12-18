@@ -3,14 +3,19 @@ import { db } from "../../config/db-sqlite.ts";
 import { buildArtistMatchKeySet, matchesArtistKeys } from "../../../lib/artistMatch.ts";
 import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
 import { listenbrainzRequest, listenbrainzTopArtistsSchema } from "../apiClients/listenbrainz.ts";
-import { lenient, lenientText, readMany, readOne } from "../integrationData.ts";
+import { lenient, lenientCount, lenientText, readMany, readOne } from "../integrationData.ts";
 import { getListenHistory } from "../listeningHistory.ts";
 import {
   loadWeeklyEdition,
   weeklyEditions,
   weeklyMix,
 } from "../importLists/listenbrainzPlaylists.ts";
-import { dedupePlaylistTracks, type PlaylistTrack } from "../playlists/playlistTracks.ts";
+import {
+  coverArtArchiveUrl,
+  dedupeListenBrainzTracks,
+  type ListenBrainzTrack,
+} from "../importLists/listenbrainzTracks.ts";
+import type { PlaylistTrack } from "../playlists/playlistTracks.ts";
 import { withOwnedTracks } from "../queueTracks.ts";
 import { getBlockedArtistKeys } from "./feedback.ts";
 import { getBlockedTagKeys, hasBlockedTag } from "./blockedTags.ts";
@@ -37,9 +42,11 @@ const recording = v.looseObject({
   recording_mbid: lenientText,
   artist_mbids: lenient(v.array(v.nullable(v.string()))),
   release_mbid: lenientText,
+  caa_id: lenientCount,
+  caa_release_mbid: lenientText,
 });
 
-async function visible(userId: number, tracks: PlaylistTrack[]) {
+async function visible<T extends PlaylistTrack>(userId: number, tracks: T[]) {
   const blocked = getBlockedArtistKeys(userId);
   const tags = getBlockedTagKeys(userId);
   const artists = tags.size
@@ -52,10 +59,19 @@ async function visible(userId: number, tracks: PlaylistTrack[]) {
   );
 }
 
-export function playableTracks(tracks: PlaylistTrack[]) {
+export function playableTracks(tracks: ListenBrainzTrack[]) {
   return withOwnedTracks(
     tracks.map(
-      ({ artistName, artistMbid, trackName, trackMbid, albumName, albumMbid, durationMs }) => ({
+      ({
+        artistName,
+        artistMbid,
+        trackName,
+        trackMbid,
+        albumName,
+        albumMbid,
+        durationMs,
+        artworkUrl,
+      }) => ({
         artistName,
         artistMbid,
         trackName,
@@ -64,7 +80,7 @@ export function playableTracks(tracks: PlaylistTrack[]) {
         albumMbid,
         durationMs,
         preview_url: deezerPreviewSearchPath(artistName, trackName, durationMs),
-        artworkUrl: null,
+        artworkUrl: artworkUrl ?? null,
         deezerAlbumId: null,
       }),
     ),
@@ -81,7 +97,7 @@ async function topRecordings(username: string) {
   );
   if (raw == null) return [];
   const data = readOne(recordings, raw, source);
-  return dedupePlaylistTracks(
+  return dedupeListenBrainzTracks(
     readMany(recording, data.payload.recordings, source).map((row) => ({
       artistName: row.artist_name,
       artistMbid: row.artist_mbids?.find((id): id is string => Boolean(id)),
@@ -89,6 +105,7 @@ async function topRecordings(username: string) {
       trackMbid: row.recording_mbid,
       albumName: row.release_name,
       releaseMbid: row.release_mbid,
+      artworkUrl: coverArtArchiveUrl(row.caa_release_mbid, row.caa_id, row.release_mbid),
     })),
   );
 }
@@ -134,8 +151,11 @@ export async function musicNeighbor(userId: number) {
   const start = Math.floor(Date.now() / 86400000) % matches.length;
   const candidates = [...matches.slice(start), ...matches.slice(0, start)].slice(0, 3);
   const artistsPromise = profileArtists(profile);
-  let chosen: { username: string; allowed: PlaylistTrack[]; unheard: PlaylistTrack[] } | null =
-    null;
+  let chosen: {
+    username: string;
+    allowed: ListenBrainzTrack[];
+    unheard: ListenBrainzTrack[];
+  } | null = null;
   for (const candidate of candidates) {
     const songs = await topRecordings(candidate.user_name).catch((error) => {
       logger.warn("discovery", "Failed to load ListenBrainz neighbor recordings", {
