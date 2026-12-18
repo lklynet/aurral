@@ -3302,3 +3302,30 @@ test("a manual album pick the queue refuses leaves the album's other tracks fail
     ],
   );
 });
+
+test("a joined track does not reuse a file already claimed by the manual pick", async (t) => {
+  const album = await failedAlbumRequest(t, "manual-album-picked-collision");
+  const folder = join(state.baseDir, "manual-album-picked-collision");
+  await mkdir(folder, { recursive: true });
+  await writeAudioFixture(join(folder, "01 Nordwind.flac"), {
+    seconds: 1,
+    tags: { title: "Nordwind", artist: "The Band", trackNumber: 1 },
+    overwrite: true,
+  });
+  await writeAudioFixture(join(folder, "02 Ebbe.flac"), {
+    seconds: 1,
+    tags: { title: "Flut", artist: "The Band", trackNumber: 3 },
+    overwrite: true,
+  });
+  mockNzbget(t, folder);
+
+  assert.equal(await album.pick(album.ids[1]!), true);
+  await album.run();
+
+  const [nordwind, ebbe, flut] = album.ids.map((id) => trackedJob(downloadTracker, id));
+  assert.equal(nordwind!.status, "done");
+  assert.equal(ebbe!.status, "done");
+  assert.equal(flut!.status, "failed");
+  assert.equal(flut!.error, "Track was not in the album download");
+  assert.equal(album.queued.length, 0);
+});
