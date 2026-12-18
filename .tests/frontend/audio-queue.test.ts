@@ -971,63 +971,72 @@ test("a requested download can start once in the same listening session without 
   const skipped = queueReducer(playing, { type: "NEXT" });
   assert.equal(queueReducer(skipped, request), skipped);
 
-  const clip = normalizePreviewTrack({ title: "Clip", preview_url: "/clip" }, "Artist");
-  const previews = startQueue({ tracks: [clip, clip] });
-  const full = queueReducer(previews, {
+  const firstClip = normalizePreviewTrack(
+    { id: "clip-1", title: "Clip 1", preview_url: "/clip-1" },
+    "Artist",
+  );
+  const secondClip = normalizePreviewTrack(
+    { id: "clip-2", title: "Clip 2", preview_url: "/clip-2" },
+    "Artist",
+  );
+  const previews = startQueue({ tracks: [firstClip, secondClip] });
+  const previewRequest = {
     ...ready,
     fromEntryId: requireFixture(previews.queue[0]).entryId,
-  });
-  assert.deepEqual(remainingIds(full), ["full"]);
+  };
+  const full = queueReducer(previews, previewRequest);
+  assert.deepEqual(remainingIds(full), ["full", "clip-2"]);
+  assert.equal(queueReducer(full, previewRequest), full);
 });
 
-test("switching previews preserves the interrupted queue, position and playback intent", () => {
-  const original = queueReducer(initialQueueState, {
-    type: "PLAY_QUEUE",
-    tracks: [normalizeQueueTrack(track), normalizeQueueTrack({ ...track, id: "next" })],
+test("promoting an owned preview updates metadata without restarting playback or duplicating Play when ready", () => {
+  const firstClip = normalizePreviewTrack(
+    { id: "clip-1", title: "Clip 1", preview_url: "/clip-1" },
+    "Artist",
+    { recordHistory: false },
+  );
+  const secondClip = normalizePreviewTrack(
+    { id: "clip-2", title: "Clip 2", preview_url: "/clip-2" },
+    "Artist",
+  );
+  const previews = startQueue({
+    tracks: [firstClip, secondClip],
+    source: { type: "album", id: "alb-1", label: "Album" },
   });
-  const sample = normalizePreviewTrack({ title: "Clip", preview_url: "/clip" }, "Artist");
-  for (const playing of [true, false]) {
-    const first = queueReducer(original, {
-      type: "PREVIEW",
-      track: sample,
-      source: { type: "flow", id: "daily", label: "Daily" },
-      position: 102.5,
-      playing,
-    });
-    const second = queueReducer(first, {
-      type: "PREVIEW",
-      track: { ...sample, title: "Other" },
-      position: 3,
-      playing: true,
-    });
-    assert.equal(first.preview?.track.queueSource?.id, "daily");
-    assert.equal(second.preview?.track.queueSource, null);
-    assert.equal(second.preview?.track.title, "Other");
-    assert.equal(second.preview?.position, 102.5);
-    const restored = queueReducer(second, { type: "END_PREVIEW" });
-    assert.equal(restored.autoplay, playing);
-    assert.equal(restored.queue, original.queue);
-    assert.equal(restored.playbackOrder, original.playbackOrder);
-    assert.equal(restored.currentIndex, original.currentIndex);
-    assert.equal(restored.preview, null);
-    const ready = {
-      type: "PLAY_DOWNLOADED",
-      track: extra("full"),
-      fromEntryId: requireFixture(first.preview).track.entryId,
-    } as const;
-    assert.equal(queueReducer(second, ready), second);
-    assert.equal(queueReducer(restored, ready), restored);
-    const full = queueReducer(first, ready);
-    assert.equal(full.preview, null);
-    assert.equal(full.autoplay, true);
-    assert.deepEqual(remainingIds(full), ["full", "next"]);
-    const replacement = queueReducer(second, {
-      type: "PLAY_QUEUE",
-      tracks: [normalizeQueueTrack(track)],
-    });
-    assert.equal(replacement.preview, null);
-    assert.equal(queueReducer(replacement, { type: "END_PREVIEW" }), replacement);
-  }
+  const entry = requireFixture(previews.queue[0]);
+  const owned = normalizeQueueTrack({
+    id: "lib-9",
+    title: "Clip 1",
+    artist: "Artist",
+    album: "Album",
+    src: "/api/library/stream/3/9",
+    libraryTrackId: 9,
+    libraryAlbumId: 3,
+    libraryArtistId: 1,
+  });
+
+  const promoted = queueReducer(previews, {
+    type: "PROMOTE_PREVIEW",
+    entryId: entry.entryId,
+    track: owned,
+  });
+  assert.equal(promoted.queueRevision, previews.queueRevision);
+  assert.equal(requireFixture(promoted.queue[0]).entryId, entry.entryId);
+  assert.equal(requireFixture(promoted.queue[0]).isPreview, false);
+  assert.equal(requireFixture(promoted.queue[0]).libraryTrackId, 9);
+  assert.equal(requireFixture(promoted.queue[0]).recordHistory, false);
+  assert.equal(
+    queueReducer(promoted, { type: "PROMOTE_PREVIEW", entryId: entry.entryId, track: owned }),
+    promoted,
+  );
+
+  const started = queueReducer(promoted, {
+    type: "PLAY_DOWNLOADED",
+    track: owned,
+    fromEntryId: entry.entryId,
+  });
+  assert.equal(started.queueRevision, promoted.queueRevision + 1);
+  assert.deepEqual(remainingIds(started), ["lib-9", "clip-2"]);
 });
 
 test("smart repeat follows repeat one, holds the same track on end and allows manual skips", () => {

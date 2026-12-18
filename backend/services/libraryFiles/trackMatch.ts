@@ -5,7 +5,7 @@ import { getAlbumByMbid, isMetadataNotFoundError } from "../providers/metadataPr
 import { readLibraryMetadata } from "../libraryMetadata.ts";
 import { albumEdition } from "../releaseResolver.ts";
 import { adoptLibraryFileIdentity } from "./fileIdentity.ts";
-import { musicBrainzTags } from "./tagFill.ts";
+import { musicBrainzTags, resolveCatalogGenresForAlbum } from "./tagFill.ts";
 
 type TrackFile = {
   path: string;
@@ -125,8 +125,14 @@ export async function matchLibraryTrack(trackId: number, mbid: string) {
   if (heldRecordings(loaded.albumId, trackId).has(match.track.recordingId)) {
     return refuse(409, `${match.track.title} already has a file on this album.`);
   }
-  const found = musicBrainzTags(group, match);
-  const tags = Object.fromEntries(TRACK_TAGS.map((field) => [field, found[field]]));
+  const fallbackGenres = await resolveCatalogGenresForAlbum(group, match.track, {
+    fetchArtist: true,
+  });
+  const found = musicBrainzTags(group, match, fallbackGenres);
+  const tags = {
+    ...Object.fromEntries(TRACK_TAGS.map((field) => [field, found[field]])),
+    ...(found.genres.length && { genres: found.genres }),
+  };
   for (const path of paths) {
     try {
       await writeAudioTags(path, tags);

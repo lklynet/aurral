@@ -3,6 +3,7 @@ import * as v from "valibot";
 import { smartRecipeSchema } from "../../../lib/smartPlaylist.ts";
 import { randomBytes, randomUUID } from "crypto";
 import { db } from "../../config/db-sqlite.ts";
+import { emitPluginEvent } from "../plugins/pluginEvents.ts";
 import { getDiscoverPlaylistPreset } from "../../config/discoverPlaylistPresets.ts";
 import {
   isImportProvider,
@@ -1176,6 +1177,14 @@ export const flowPlaylistConfig = {
       lastRunAt: null,
     });
     saveFlowTx(flow);
+    emitPluginEvent("playlist.created", {
+      playlist: {
+        id: flow.id,
+        name: flow.name,
+        kind: "flow",
+        ownerUserId: flow.ownerUserId,
+      },
+    });
     return flow;
   },
 
@@ -1395,10 +1404,19 @@ export const flowPlaylistConfig = {
       importedAt: now,
       createdAt: now,
     });
-    return saveStaticPlaylistTx({
+    const saved = saveStaticPlaylistTx({
       ...playlist,
       tracks: playlist.tracks.map((track) => stampAddedAt(undefined, track, now)),
     });
+    emitPluginEvent("playlist.created", {
+      playlist: {
+        id: saved.id,
+        name: saved.name,
+        kind: "playlist",
+        ownerUserId: saved.ownerUserId,
+      },
+    });
+    return saved;
   },
 
   appendStaticPlaylistTracks(

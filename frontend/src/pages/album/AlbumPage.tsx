@@ -35,6 +35,7 @@ import { useAuth } from "../../contexts/AuthContext";
 import { useAudioQueue } from "../../contexts/audioQueueContext";
 import { useDiscoverRecent } from "../../contexts/DiscoverRecentProvider";
 import "../LabelPage.css";
+import { AlbumLinerNotes } from "./AlbumLinerNotes.tsx";
 import { useToast } from "../../contexts/ToastContext";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { useAfterPaint } from "../../hooks/useAfterPaint.ts";
@@ -90,6 +91,7 @@ import { useLibraryAlbumState } from "./useLibraryAlbumState.ts";
 import { useReleaseCover } from "./useReleaseCover.ts";
 import { useAlbumEditions } from "./useAlbumEditions.tsx";
 import { AlbumGroupTabs, groupAlbumEntries, useAlbumGroups } from "./albumGroups.tsx";
+import PluginContextualSections from "../../components/PluginContextualSections.tsx";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
 import { LibraryScanProgress } from "../library/LibraryScanProgress.tsx";
 import { useLibraryRescan } from "../library/libraryRescans.ts";
@@ -1500,30 +1502,37 @@ function useAlbumPresentation(params: {
     playlists: lib.actions,
   });
   const friendCtx = useAlbumFriendContext(lib.isPreviewLibrary, lib.libraryAlbum, albumTracks);
-  const rows = groupAlbumEntries(entries, sections, albumGroups.groups, computeEntryDurationMs).map(
-    ({ entry, section, override }) => ({
-      ...buildAlbumTrackRow({
-        entry,
-        section,
-        libraryAlbum: lib.libraryAlbum,
-        libraryArtist: lib.libraryArtist,
-        albumTracks,
-        albumFriend: friendCtx.albumFriend,
-        connectedFriendsById: friendCtx.connectedFriendsById,
-        actions: lib.actions,
-        preview,
-        releaseRows,
-        getQueueItems: params.getQueueItems,
-        playbackSource,
-        previewRelease: rel.editions.previewRelease,
-        tracksPlaceholder,
-        splitEditions,
-        hasMissingTracks,
-        creditFor,
-      }),
-      ...override,
+  const rows = groupAlbumEntries(entries, sections, albumGroups.groups, computeEntryDurationMs, {
+    pluginId: albumGroups.pluginId,
+    isPlayable: (entry) => Boolean(entry.libraryTrack && firstAvailableFile(entry.libraryTrack)),
+    onPlayGroup: (groupEntries) => {
+      const tracks = groupEntries.flatMap((entry) =>
+        entry.libraryTrack && firstAvailableFile(entry.libraryTrack) ? [entry.libraryTrack] : [],
+      );
+      if (tracks.length) lib.actions.playTracks(tracks);
+    },
+  }).map(({ entry, section, override }) => ({
+    ...buildAlbumTrackRow({
+      entry,
+      section,
+      libraryAlbum: lib.libraryAlbum,
+      libraryArtist: lib.libraryArtist,
+      albumTracks,
+      albumFriend: friendCtx.albumFriend,
+      connectedFriendsById: friendCtx.connectedFriendsById,
+      actions: lib.actions,
+      preview,
+      releaseRows,
+      getQueueItems: params.getQueueItems,
+      playbackSource,
+      previewRelease: rel.editions.previewRelease,
+      tracksPlaceholder,
+      splitEditions,
+      hasMissingTracks,
+      creditFor,
     }),
-  );
+    ...override,
+  }));
 
   return {
     albumTracks,
@@ -1551,6 +1560,18 @@ function useAlbumPresentation(params: {
     selectionMenu: releaseRows.selectionMenu(entries),
     groupTabs: albumGroups.tabs,
     highlightKey: findHighlightKey(entries, params.trackParam),
+  };
+}
+
+function albumPluginTarget(
+  libraryAlbum: { id?: string | number } | null,
+  rel: { releaseGroupMbid?: string | null; title?: string | null; artistName?: string | null },
+) {
+  return {
+    albumId: libraryAlbum?.id,
+    releaseGroupMbid: rel.releaseGroupMbid,
+    albumTitle: rel.title,
+    artistName: rel.artistName,
   };
 }
 
@@ -1741,7 +1762,12 @@ function AlbumPage() {
         loading={lib.libraryLoading || view.tracksLoading}
         selectionMenu={view.selectionMenu}
       />
+      <AlbumLinerNotes details={rel.releaseDetailsQuery.data} />
       <AlbumLabelFooter rel={rel} />
+      <PluginContextualSections
+        placement="album"
+        target={albumPluginTarget(lib.libraryAlbum, rel)}
+      />
       {lightboxOpen ? (
         <Suspense fallback={null}>
           <ArtworkLightbox

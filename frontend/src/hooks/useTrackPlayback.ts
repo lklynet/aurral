@@ -10,13 +10,12 @@ export function useTrackPlayback(source?: QueueSource | null, getQueue?: () => Q
     isLoading,
     playTrack,
     togglePlayPause,
-    preview,
     matchesSource,
   } = useAudioQueue();
   const { lounge } = useLounge();
-  const canPreview = !!preview && !lounge;
+  const canPreview = !lounge;
   const running = isPlaying || isStarting;
-  const current = preview?.active || !source || matchesSource(source) ? currentTrack : null;
+  const current = !source || matchesSource(source) ? currentTrack : null;
 
   function row({
     active,
@@ -30,25 +29,17 @@ export function useTrackPlayback(source?: QueueSource | null, getQueue?: () => Q
     canPlay?: boolean;
   }) {
     if (!canPlay) return { previewOnly, onPlay: null };
-    const sample = previewOnly && (!active || !!preview?.active);
     function toggle() {
-      if (active) {
-        if (sample) preview?.end();
-        else togglePlayPause();
-      } else if (sample) {
-        preview?.start(resolve(), source);
-      } else {
-        playTrack(resolve(), { source, queue: getQueue?.() });
-      }
+      if (active) togglePlayPause();
+      else playTrack(resolve(), { source, queue: getQueue?.() });
     }
     return {
       active,
-      playing: active && (running || sample),
+      playing: active && running,
       loading: active && isLoading,
       previewOnly,
-      sample,
       resolvePreview: previewOnly ? resolve : undefined,
-      onPlay: sample && !canPreview ? null : toggle,
+      onPlay: previewOnly && !canPreview ? null : toggle,
     };
   }
 

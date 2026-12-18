@@ -355,11 +355,22 @@ export interface LibraryArtistsRow {
   updated_at: number;
 }
 
+export interface LibraryCatalogGenresRow {
+  entity_kind: string;
+  mbid: string;
+  genres_json: string;
+  status: string;
+  policy_version: number;
+  updated_at: number;
+}
+
 export interface LibraryEntityGenresRow {
   entity_kind: string;
   entity_id: number;
   name: string;
   genre_key: string;
+  rank: number;
+  source: string;
 }
 
 export interface LibraryExportRevisionRow {
@@ -612,6 +623,21 @@ export interface PluginDevKeysRow {
   created_at: number;
   expires_at: number;
   last_used_at: number | null;
+}
+
+export interface PluginUserPreferencesRow {
+  user_id: number;
+  plugin_id: string;
+  pinned: number;
+  hidden_placements: string;
+  updated_at: number;
+}
+
+export interface PluginUserSettingsRow {
+  user_id: number;
+  plugin_id: string;
+  settings: string;
+  updated_at: number;
 }
 
 export interface PluginsRow {

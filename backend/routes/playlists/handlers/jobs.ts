@@ -144,11 +144,11 @@ function canReplaceJob(user: RequestUser, job: DownloadJob, playlistId: unknown)
 }
 
 function canPickReviewDownload(user: RequestUser, job: DownloadJob) {
-  return (
-    job.status === "blocked" &&
-    !job.upgradeForJobId &&
-    (user.role === "admin" || canControlJob(user, job))
-  );
+  if (job.status !== "blocked") return false;
+  if (job.upgradeForJobId && downloadTracker.getJob(job.upgradeForJobId)?.status !== "done") {
+    return false;
+  }
+  return user.role === "admin" || canControlJob(user, job);
 }
 
 function getAccessibleManualSearchJob(

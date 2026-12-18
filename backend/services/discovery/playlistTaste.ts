@@ -9,17 +9,16 @@ import { hasPersonalSeeds } from "./recommendationPipeline.ts";
 import { getUserDiscoveryNamespace } from "./userRefreshRequests.ts";
 import { getBlockedArtistKeys } from "./feedback.ts";
 import { getBlockedTagKeys } from "./blockedTags.ts";
+import { effectiveTrackGenreJoin } from "../libraryQuery/effectiveGenres.ts";
 
 db.function("aurral_song_key", { deterministic: true }, playedSongKey);
 
-export const trackGenres = `
-  LEFT JOIN library_entity_genres AS songGenre
-    ON songGenre.entity_kind = 'tracks' AND songGenre.entity_id = track.id
-  LEFT JOIN library_entity_genres AS albumGenre
-    ON songGenre.name IS NULL AND albumGenre.entity_kind = 'albums' AND albumGenre.entity_id = album.id
-  LEFT JOIN library_entity_genres AS artistGenre
-    ON songGenre.name IS NULL AND albumGenre.name IS NULL
-    AND artistGenre.entity_kind = 'artists' AND artistGenre.entity_id = album.artist_id`;
+export const trackGenres = effectiveTrackGenreJoin(
+  "album.id",
+  "album.artist_id",
+  "track.id",
+  "effectiveGenre",
+);
 
 const recent = db.prepare<
   [number, number, number],
@@ -41,7 +40,7 @@ const recent = db.prepare<
   )
   SELECT plays.artist, coalesce(plays.artist_mbid, track.artist_mbid, artist.mbid) AS mbid,
     plays.title, plays.played_at, track.id AS trackId, album.id AS albumId, album.release_date AS date,
-    coalesce(songGenre.name, albumGenre.name, artistGenre.name) AS genre
+    effectiveGenre.name AS genre
   FROM plays
   LEFT JOIN library_tracks AS track ON track.id = coalesce(
     (SELECT id FROM library_tracks WHERE identity_key = aurral_song_key(plays.track_id)),

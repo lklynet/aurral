@@ -9,7 +9,7 @@ import { logger } from "../logger.ts";
 import { extractZipEntry, readZipEntries, ZipFormatError } from "../zip.ts";
 import { stopPlugin } from "./pluginHost.ts";
 import {
-  PLUGIN_API_VERSION,
+  pluginCompatibilityError,
   pluginCapabilities,
   pluginFolder,
   pluginManifestSchema,
@@ -358,7 +358,7 @@ async function loadOfficialCatalog(): Promise<{ plugins: CatalogEntry[] }> {
     throw new PluginRequestError(502, "The official plugin catalog has an unexpected shape");
   return {
     plugins: parsed.output.plugins
-      .filter((manifest) => manifest.api === PLUGIN_API_VERSION)
+      .filter((manifest) => !pluginCompatibilityError(manifest))
       .map((manifest) => ({ manifest, capabilities: pluginCapabilities(manifest) })),
   };
 }

@@ -1,5 +1,7 @@
 import { db } from "../../config/db-sqlite.ts";
+import { genreKey } from "../../../lib/genreKey.ts";
 import { shuffle } from "../../../lib/shuffle.ts";
+import { resolveEffectiveTrackGenresFromIndexed } from "./effectiveGenres.ts";
 import { readLibraryMetadata } from "../libraryMetadata.ts";
 import { isAlbumMonitored } from "../albumOwnership.ts";
 import type { LibraryAlbumsRow, LibraryArtistsRow } from "../../db/rows.ts";
@@ -34,7 +36,8 @@ import {
   type LibraryTrack,
 } from "./core.ts";
 import {
-  genrePredicate,
+  albumGenrePredicate,
+  artistGenrePredicate,
   likeFilter,
   pageMediaExists,
   pageNumber,
@@ -43,8 +46,10 @@ import {
   statusPredicate,
   text,
   TRACK_PLAY_COUNT,
+  trackGenrePredicate,
 } from "./pageSql.ts";
 import { getLibraryGenreStats } from "./genres.ts";
+import { indexedGenresSelectSql, toIndexedEntityGenres } from "./effectiveGenres.ts";
 import { artistAlbumIdsSql, resolveLibraryReferenceIds } from "./scoped.ts";
 import { getLibraryArtistPage, searchTermsSql, type LibraryArtist } from "./subsonicPages.ts";
 
@@ -108,7 +113,6 @@ function buildArtistSource(input: PageQueryInput, isPlayedSort: boolean) {
   return {
     from,
     searchableFields: ["artist.name"],
-    genreAliases: ["artist"],
     groupBy: null as string | null,
     where,
     parameters,
@@ -139,7 +143,6 @@ function buildAlbumSource(input: PageQueryInput, isPlayedSort: boolean) {
   return {
     from,
     searchableFields: ["album.title", "album.album_artist", "artist.name"],
-    genreAliases: ["artist", "album"],
     groupBy: null as string | null,
     where,
     parameters,
@@ -197,7 +200,6 @@ function buildTrackSource(input: PageQueryInput, isPlayedSort: boolean, hasSearc
       "album.album_artist",
       "artist.name",
     ],
-    genreAliases: ["artist", "album", "track"],
     groupBy: needsRelations ? "track.id" : null,
     where,
     parameters,
@@ -283,10 +285,26 @@ function buildPageOrderBy(input: PageQueryInput): { orderBy: string; orderParame
   return { orderBy: buildDefaultOrderBy(kind, sort, orderDirection), orderParameters: [] };
 }
 
-function buildPageQuery(
-  input: PageQueryInput,
-  media = pageMediaExists(input.kind, input.sourceFilter, input.availableOnly),
-) {
+function pageGenrePredicate(input: PageQueryInput) {
+  if (!input.genre) return null;
+  if (input.kind === "artists") {
+    return artistGenrePredicate(input.genre, input.sourceFilter, input.availableOnly);
+  }
+  if (input.kind === "albums") {
+    return albumGenrePredicate(input.genre, input.sourceFilter, input.availableOnly);
+  }
+  return trackGenrePredicate(input.genre);
+}
+
+function defaultPageMedia(input: PageQueryInput) {
+  const mediaKind =
+    input.kind === "tracks" && (input.genre || input.artistId || input.albumId)
+      ? "songs"
+      : input.kind;
+  return pageMediaExists(mediaKind, input.sourceFilter, input.availableOnly);
+}
+
+function buildPageQuery(input: PageQueryInput, media = defaultPageMedia(input)) {
   const search = parseLibrarySearch(input.query);
   const searchMatch = search?.match ? search : null;
   const source = buildEntitySource(input, Boolean(searchMatch));
@@ -323,10 +341,10 @@ function buildPageQuery(
     where.push(filter.sql);
     parameters.push(...filter.parameters);
   }
-  if (input.genre) {
-    const predicate = genrePredicate(source.genreAliases, input.genre);
-    where.push(predicate.sql);
-    parameters.push(...predicate.parameters);
+  const genreFilter = pageGenrePredicate(input);
+  if (genreFilter) {
+    where.push(genreFilter.sql);
+    parameters.push(...genreFilter.parameters);
   }
   const statusFilter =
     input.status &&
@@ -382,6 +400,8 @@ type AlbumCardRow = {
   artist_name: LibraryArtistsRow["name"];
   artist_sort_name: LibraryArtistsRow["sort_name"];
   artist_metadata_json: LibraryArtistsRow["metadata_json"];
+  artist_catalog_genres: string | null;
+  artist_file_genres: string | null;
   album_id: LibraryAlbumsRow["id"];
   album_identity_key: LibraryAlbumsRow["identity_key"];
   album_mbid: LibraryAlbumsRow["mbid"];
@@ -391,6 +411,8 @@ type AlbumCardRow = {
   album_release_date: LibraryAlbumsRow["release_date"];
   album_created_at: LibraryAlbumsRow["created_at"];
   album_metadata_json: LibraryAlbumsRow["metadata_json"];
+  album_catalog_genres: string | null;
+  album_file_genres: string | null;
   sources: string | null;
   friend_library_ids?: string | null;
   available: number | null;
@@ -449,7 +471,7 @@ function buildAlbumTrackPageQuery(
     parameters.push(...filter.parameters);
   }
   if (options.genre) {
-    const predicate = genrePredicate(["artist", "album", "track"], options.genre);
+    const predicate = trackGenrePredicate(options.genre);
     conditions.push(predicate.sql);
     parameters.push(...predicate.parameters);
   }
@@ -969,6 +991,51 @@ function hydrateAlbumPage(
   };
 }
 
+function trackAlbumMatchesFilter(
+  track: LibraryTrack,
+  album: LibraryAlbum | undefined,
+  artistsById: Map<number, LibraryRowArtist>,
+  wantedArtist: string | null,
+  wantedGenreKey: string,
+) {
+  if (!album) return false;
+  if (wantedArtist && String(album.artistId) !== wantedArtist) return false;
+  if (!wantedGenreKey) return true;
+  const artist = artistsById.get(album.artistId);
+  return resolveEffectiveTrackGenresFromIndexed(
+    album.indexedGenres,
+    artist?.indexedGenres,
+    track.indexedGenres,
+  ).some((name) => genreKey(name) === wantedGenreKey);
+}
+
+function prioritizeMatchingTrackAlbums(
+  trackItems: LibraryTrack[],
+  albumsById: Map<number, LibraryAlbum>,
+  artistsById: Map<number, LibraryRowArtist>,
+  artistId: string | number | null,
+  genre: string,
+) {
+  const wantedGenreKey = genreKey(genre);
+  if (!wantedGenreKey && !artistId) return;
+  const wantedArtist = artistId ? String(artistId) : null;
+  for (const track of trackItems) {
+    if (track.albums.length <= 1) continue;
+    const matching = track.albums.filter((entry) =>
+      trackAlbumMatchesFilter(
+        track,
+        albumsById.get(entry.albumId),
+        artistsById,
+        wantedArtist,
+        wantedGenreKey,
+      ),
+    );
+    if (!matching.length || matching.length === track.albums.length) continue;
+    const matchedIds = new Set(matching.map((entry) => entry.albumId));
+    track.albums = [...matching, ...track.albums.filter((entry) => !matchedIds.has(entry.albumId))];
+  }
+}
+
 function hydrateAlbumOrTrackPage(
   kind: "albums" | "tracks",
   ids: number[],
@@ -980,6 +1047,7 @@ function hydrateAlbumOrTrackPage(
   artistId: string | number | null,
   albumId: string | number | null,
   includeGenres: boolean,
+  genre = "",
 ): LibraryPage<"albums" | "tracks"> {
   if (kind === "albums") {
     return hydrateAlbumPage(
@@ -1009,6 +1077,7 @@ function hydrateAlbumOrTrackPage(
     };
   };
   const trackItems = orderByIds(ids, library.tracks);
+  prioritizeMatchingTrackAlbums(trackItems, albumsById, artistsById, artistId, genre);
   const relatedAlbums = [
     ...new Set(trackItems.flatMap((track) => track.albums.map((entry) => entry.albumId))),
   ]
@@ -1223,6 +1292,7 @@ function hydrateEntityPage(
     req.artistId,
     req.albumId,
     req.includeGenres,
+    req.genre,
   );
 }
 
@@ -1417,6 +1487,7 @@ function getOrCreateAlbumCardArtist(
     name: row.artist_name,
     sortName: row.artist_sort_name,
     metadata: artistMeta,
+    indexedGenres: toIndexedEntityGenres(row.artist_catalog_genres, row.artist_file_genres),
     monitored: artistMeta?.monitored === true,
     albumIds: [],
     managed: Boolean(management),
@@ -1472,6 +1543,7 @@ function buildAlbumCard(
     releaseDate: row.album_release_date,
     createdAt: row.album_created_at,
     metadata: albumMeta,
+    indexedGenres: toIndexedEntityGenres(row.album_catalog_genres, row.album_file_genres),
     monitored: isAlbumMonitored(albumMeta, management),
     ...(credits?.length && { creditedArtistMbids: credits }),
     ...(row.release_tagged && { releaseTagged: true as const }),
@@ -1513,6 +1585,8 @@ function hydrateAlbumCards(
        artist.name AS artist_name,
        artist.sort_name AS artist_sort_name,
        artist.metadata_json AS artist_metadata_json,
+       ${indexedGenresSelectSql("artists", "artist.id", "catalog")} AS artist_catalog_genres,
+       ${indexedGenresSelectSql("artists", "artist.id", "file")} AS artist_file_genres,
        album.id AS album_id,
        album.identity_key AS album_identity_key,
        album.mbid AS album_mbid,
@@ -1522,6 +1596,8 @@ function hydrateAlbumCards(
        album.release_date AS album_release_date,
        album.created_at AS album_created_at,
        album.metadata_json AS album_metadata_json,
+       ${indexedGenresSelectSql("albums", "album.id", "catalog")} AS album_catalog_genres,
+       ${indexedGenresSelectSql("albums", "album.id", "file")} AS album_file_genres,
        ${sourcesExpr} AS sources,
        GROUP_CONCAT(DISTINCT CASE WHEN media.available = 1 THEN media.friend_library_id END) AS friend_library_ids,
        MAX(media.available) AS available,

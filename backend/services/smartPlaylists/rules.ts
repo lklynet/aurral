@@ -8,7 +8,7 @@ import {
 import { audioAnalysisEnabled } from "../../config/constants.ts";
 import { genreKeySql } from "../../config/library-genre-index.ts";
 import { mediaSourceLiteral } from "../libraryQuery/core.ts";
-import { tagsSql } from "../soundGroups/store.ts";
+import { effectiveTrackGenreKeysExpr } from "../libraryQuery/effectiveGenres.ts";
 
 const day = 86400000;
 export const performer = "coalesce(t.artist_name,f.artist_tag,ar.name)";
@@ -31,7 +31,7 @@ const values = (json: string, path: string) =>
   `CASE WHEN json_type(${json},'${path}') IS NOT NULL THEN (SELECT group_concat(value,'|') FROM json_each(${json},'${path}')) END`;
 const tags = (key: string) => values("t.metadata_json", "$.tags." + key);
 const optional = (sql: string) => `nullif(${sql},'')`;
-const genres = `concat_ws('|',${tagsSql("tracks", "t.id")},${tagsSql("albums", "a.id")},${tagsSql("artists", "ar.id")})`;
+const genres = effectiveTrackGenreKeysExpr("a.id", "ar.id", "t.id");
 const dayOfWeek = "CAST(strftime('%w',p.played_at/1000,'unixepoch','localtime') AS INTEGER)";
 const hour = "CAST(strftime('%H',p.played_at/1000,'unixepoch','localtime') AS INTEGER)";
 const trackTime = (key: string) => `(SELECT ${key}(played_at) ${songPlay})`;

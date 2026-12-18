@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { afterEach, beforeEach, test } from "vite-plus/test";
 import {
   approveConnectLink,
+  approveConnectLinkErrorMessage,
   completeConnectCallback,
   connectAddressFromHash,
   consumeHostedLoginNotice,
@@ -20,6 +21,10 @@ import {
   findMatchingLanServer,
   resolveServerConnection,
 } from "../../frontend/src/hosted/lanPreference.ts";
+import {
+  resolveInitialSignInStep,
+  resolveSignInModalProps,
+} from "../../frontend/src/components/aurralAccount/AurralSignInModal.tsx";
 import { DESKTOP_API_FEATURE, type ServerProbe } from "../../lib/desktop.ts";
 import { isRecord } from "../../lib/isRecord.ts";
 import { fakeDesktop } from "../helpers/fakeDesktop.ts";
@@ -406,12 +411,72 @@ test("approveConnectLink posts the link code with the client token and clears ex
   assert.deepEqual(seenBody, { code: "ABCD-2345" });
 
   globalThis.fetch = async () =>
+    new Response(JSON.stringify({ error: "handle_required" }), { status: 403 });
+  assert.deepEqual(await approveConnectLink("client-tok", "ABCD-2345"), {
+    ok: false,
+    reason: "handle_required",
+  });
+  assert.equal(
+    approveConnectLinkErrorMessage("handle_required"),
+    "Pick a handle for your Aurral account before linking this server.",
+  );
+  assert.equal(
+    approveConnectLinkErrorMessage("unauthorized"),
+    "Your Aurral sign-in expired. Try linking again.",
+  );
+  assert.equal(
+    approveConnectLinkErrorMessage("failed"),
+    "Couldn't finish linking your Aurral account. Try again.",
+  );
+
+  globalThis.fetch = async () =>
     new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
   assert.deepEqual(await approveConnectLink("client-tok", "ABCD-2345"), {
     ok: false,
     reason: "unauthorized",
   });
   assert.equal(readConnectSession(), null);
+});
+
+test("AurralSignInModal keeps requireHandle and other defaults when callers pass undefined props", () => {
+  const resolved = resolveSignInModalProps({
+    open: true,
+    hubOrigin: "https://aurral.org",
+    title: undefined,
+    subtitle: undefined,
+    confirmLabel: undefined,
+    forceFresh: undefined,
+    requireHandle: undefined,
+    onComplete: () => {},
+    onClose: () => {},
+  });
+
+  assert.equal(resolved.requireHandle, true);
+  assert.equal(resolved.forceFresh, false);
+  assert.equal(resolved.title, "Sign in to Aurral");
+  assert.equal(resolved.confirmLabel("lee"), "Continue as @lee");
+  assert.equal(
+    resolveInitialSignInStep(
+      { token: "client-tok", expiresAt: Date.now() + 60_000, handle: null },
+      resolved.requireHandle,
+    ),
+    "handle",
+  );
+
+  const withoutHandle = resolveSignInModalProps({
+    open: true,
+    requireHandle: false,
+    onComplete: () => {},
+    onClose: () => {},
+  });
+  assert.equal(withoutHandle.requireHandle, false);
+  assert.equal(
+    resolveInitialSignInStep(
+      { token: "client-tok", expiresAt: Date.now() + 60_000, handle: null },
+      withoutHandle.requireHandle,
+    ),
+    "signin",
+  );
 });
 
 test("removeConnectServer sends DELETE with client token and clears session on 401", async () => {

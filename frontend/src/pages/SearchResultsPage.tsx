@@ -18,6 +18,7 @@ import {
   searchCatalog,
   unifiedSearchQuery,
   type LabelSearchItem,
+  type MusicbrainzSearchScope,
 } from "../utils/api/endpoints/search.ts";
 import SearchAlbumResults, { isSearchAlbum } from "../components/SearchAlbumResults";
 import SearchArtistResults from "../components/SearchArtistResults";
@@ -65,6 +66,10 @@ import { LibraryItemMenu } from "../components/LibraryItemMenu";
 import TooltipButton from "../components/TooltipButton";
 import Tooltip from "../components/Tooltip";
 import StatePanel from "../components/StatePanel";
+import PluginSearchResults, {
+  usePluginSearchResults,
+  type PluginSearchResultItem,
+} from "../components/PluginSearchResults";
 import "./LabelPage.css";
 
 type CatalogSearchPage = Awaited<ReturnType<typeof searchCatalog>>;
@@ -273,7 +278,44 @@ function useSearchRouteParams() {
   };
 }
 
+function musicbrainzScopeForFilter(filter: UnifiedFilter): MusicbrainzSearchScope | undefined {
+  if (filter === "all") return "all";
+  if (filter === "tracks") return "tracks";
+  if (filter === "albums" || filter === "singles") return "albums";
+  return undefined;
+}
+
+function useUnifiedSearchQueries(
+  trimmedQuery: string,
+  enabled: boolean,
+  musicbrainzScope: MusicbrainzSearchScope | undefined,
+) {
+  const unifiedQuery = useQuery({
+    ...unifiedSearchQuery(trimmedQuery, UNIFIED_RESULT_LIMIT),
+    placeholderData: () =>
+      queryClient.getQueryData(unifiedSearchQuery(trimmedQuery, SUGGEST_LIMIT).queryKey),
+    enabled,
+  });
+  const expandedUnifiedQuery = useQuery({
+    ...unifiedSearchQuery(trimmedQuery, UNIFIED_RESULT_LIMIT, musicbrainzScope),
+    enabled: Boolean(musicbrainzScope && unifiedQuery.isFetched),
+    retry: false,
+  });
+  const waitingOnUnified =
+    unifiedQuery.isLoading ||
+    unifiedQuery.isPlaceholderData ||
+    Boolean(musicbrainzScope && expandedUnifiedQuery.isLoading);
+  return {
+    unifiedQuery,
+    rawUnifiedResults: enabled ? (expandedUnifiedQuery.data ?? unifiedQuery.data ?? null) : null,
+    waitingOnUnified,
+    unifiedFailed: unifiedQuery.isError && !expandedUnifiedQuery.data,
+  };
+}
+
 function useSearchQueries(route: ReturnType<typeof useSearchRouteParams>) {
+  const { hasFeature } = useAuth();
+  const supportsMusicbrainz = hasFeature("musicbrainzSearchFallback");
   const {
     trimmedQuery,
     normalizedType,
@@ -284,6 +326,9 @@ function useSearchQueries(route: ReturnType<typeof useSearchRouteParams>) {
     activeFilter,
     albumSort,
   } = route;
+  const musicbrainzScope =
+    isUnifiedSearch && supportsMusicbrainz ? musicbrainzScopeForFilter(activeFilter) : undefined;
+  const albumMusicbrainz = isAlbumSearch && supportsMusicbrainz;
   const catalogQueryKey = useMemo(() => {
     const searchTerm = isTagSearch ? trimmedQuery.replace(/^#/, "") : trimmedQuery;
     return queryKeys.searchCatalog(searchTerm, normalizedType, {
@@ -291,15 +336,12 @@ function useSearchQueries(route: ReturnType<typeof useSearchRouteParams>) {
       offset: 0,
       releaseTypes: isAlbumSearch ? allReleaseTypes : [],
       sort: isAlbumSearch ? albumSort : undefined,
+      ...(albumMusicbrainz && { musicbrainz: true }),
     });
-  }, [albumSort, isAlbumSearch, isTagSearch, normalizedType, trimmedQuery]);
+  }, [albumMusicbrainz, albumSort, isAlbumSearch, isTagSearch, normalizedType, trimmedQuery]);
 
-  const unifiedQuery = useQuery({
-    ...unifiedSearchQuery(trimmedQuery, UNIFIED_RESULT_LIMIT),
-    placeholderData: () =>
-      queryClient.getQueryData(unifiedSearchQuery(trimmedQuery, SUGGEST_LIMIT).queryKey),
-    enabled: isUnifiedSearch && !route.isLabelTab,
-  });
+  const { unifiedQuery, rawUnifiedResults, waitingOnUnified, unifiedFailed } =
+    useUnifiedSearchQueries(trimmedQuery, isUnifiedSearch && !route.isLabelTab, musicbrainzScope);
   const catalogQuery = useInfiniteQuery<
     CatalogSearchPage,
     ApiError,
@@ -317,6 +359,7 @@ function useSearchQueries(route: ReturnType<typeof useSearchRouteParams>) {
         offset: pageParam,
         releaseTypes: isAlbumSearch ? allReleaseTypes : [],
         sort: isAlbumSearch ? albumSort : undefined,
+        musicbrainz: albumMusicbrainz,
         signal,
       });
     },
@@ -351,7 +394,6 @@ function useSearchQueries(route: ReturnType<typeof useSearchRouteParams>) {
   });
 
   const searchPages = catalogQuery.data?.pages || EMPTY_SEARCH_PAGES;
-  const rawUnifiedResults = isUnifiedSearch ? unifiedQuery.data || null : null;
   const rawResults = useMemo((): SearchResultItem[] => {
     if (isUnifiedSearch) return [];
     const items: SearchResultItem[] = searchPages.flatMap((page): SearchResultItem[] => page.items);
@@ -368,7 +410,8 @@ function useSearchQueries(route: ReturnType<typeof useSearchRouteParams>) {
   return {
     catalogQueryKey,
     unifiedQuery,
-    waitingOnUnified: unifiedQuery.isLoading || unifiedQuery.isPlaceholderData,
+    waitingOnUnified,
+    unifiedFailed,
     catalogQuery,
     libraryQuery,
     playlistsQuery,
@@ -1065,14 +1108,18 @@ function resolveSearchIsEmpty({
   sections,
   labelCount,
   displayedCount,
+  pluginCount,
 }: {
   route: ReturnType<typeof useSearchRouteParams>;
   sections: ReturnType<typeof buildSearchSections<SearchResultItem>>;
   labelCount: number;
   displayedCount: number;
+  pluginCount: number;
 }) {
   if (route.isLabelTab) return labelCount === 0;
-  if (route.isUnifiedSearch) return !hasUnifiedResults(sections, route.activeFilter);
+  if (route.isUnifiedSearch) {
+    return !hasUnifiedResults(sections, route.activeFilter) && pluginCount === 0;
+  }
   return displayedCount === 0;
 }
 
@@ -1095,12 +1142,14 @@ function deriveSearchStatus({
   sections,
   catalogUnavailable,
   displayedCount,
+  pluginCount,
 }: {
   route: ReturnType<typeof useSearchRouteParams>;
   queries: ReturnType<typeof useSearchQueries>;
   sections: ReturnType<typeof buildSearchSections<SearchResultItem>>;
   catalogUnavailable: boolean;
   displayedCount: number;
+  pluginCount: number;
 }) {
   const searchUpdating = !route.isUnifiedSearch && queries.catalogQuery.isPlaceholderData;
   const waiting = resolveSearchLoading({
@@ -1113,7 +1162,7 @@ function deriveSearchStatus({
     unifiedLoading: queries.waitingOnUnified,
     catalogLoading: queries.catalogQuery.isLoading,
   });
-  const catalogFailed = isCatalogFailed(route, queries.unifiedQuery.isError, catalogUnavailable);
+  const catalogFailed = isCatalogFailed(route, queries.unifiedFailed, catalogUnavailable);
   const error = resolveSearchError({
     isPlaylistTab: route.isPlaylistTab,
     isLabelTab: route.isLabelTab,
@@ -1129,6 +1178,7 @@ function deriveSearchStatus({
     sections,
     labelCount: queries.labelsQuery.data?.items.length ?? 0,
     displayedCount,
+    pluginCount,
   });
   const loading = waiting && (!route.isUnifiedSearch || isEmpty);
   const showContent = !loading && Boolean(route.query) && !(route.isLabelTab && error);
@@ -1165,6 +1215,7 @@ function SearchResultsMain({
   onArtistFeedback,
   artistFeedbackLookup,
   displayedResults,
+  pluginResults,
   sentinelRef,
 }: {
   route: ReturnType<typeof useSearchRouteParams>;
@@ -1182,6 +1233,7 @@ function SearchResultsMain({
   ) => Promise<boolean>;
   artistFeedbackLookup: ReturnType<typeof useArtistTasteFeedback>["lookup"];
   displayedResults: SearchResultItem[];
+  pluginResults: PluginSearchResultItem[];
   sentinelRef: { current: HTMLDivElement | null };
 }) {
   const tagGridCols =
@@ -1247,6 +1299,7 @@ function SearchResultsMain({
             showLoadMore={status.showLoadMore}
             sentinelRef={sentinelRef}
           />
+          {route.isUnifiedSearch ? <PluginSearchResults results={pluginResults} /> : null}
         </div>
       )}
     </>
@@ -1298,6 +1351,13 @@ function SearchResults() {
     [submitFeedback],
   );
 
+  const pluginSearch = usePluginSearchResults({
+    query: route.trimmedQuery,
+    enabled: route.isUnifiedSearch && !route.isLabelTab,
+    filter: route.activeFilter,
+    sections,
+  });
+
   const tint = useCollectionTint(
     route.isUnifiedSearch && sections.top ? topResultArtwork(sections.top) : null,
   );
@@ -1307,6 +1367,7 @@ function SearchResults() {
     sections,
     catalogUnavailable,
     displayedCount: displayedResults.length,
+    pluginCount: pluginSearch.results.length,
   });
 
   useSearchInfiniteScroll({
@@ -1363,6 +1424,7 @@ function SearchResults() {
         onArtistFeedback={handleArtistFeedback}
         artistFeedbackLookup={artistFeedbackLookup}
         displayedResults={displayedResults}
+        pluginResults={pluginSearch.results}
         sentinelRef={sentinelRef}
       />
     </div>

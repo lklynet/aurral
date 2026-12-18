@@ -1,3 +1,4 @@
+import listenBrainz from "../../images/logos/listenbrainz-color.svg";
 import { playlistTasteKey } from "../../../lib/tasteProfile.ts";
 import { useTasteMenuItem } from "../hooks/useTasteMenuItem";
 import { useCatalogFavorite } from "../hooks/useCatalogFavorites";
@@ -27,6 +28,7 @@ export interface BrowseShelfPlaylist {
   provider: BrowseProvider;
   id: string;
   name: string;
+  updatedAt?: string | null;
   description?: string | null;
   artworkUrl: string | null;
   trackCount: number;
@@ -47,8 +49,24 @@ type PlaylistSummary = Omit<BrowseShelfPlaylist, "curator" | "trackCount" | "art
   artworkUrl?: string | null;
 };
 
-function playlistDetail({ provider, curator, trackCount, description }: PlaylistSummary) {
+function playlistDetail({
+  provider,
+  curator,
+  trackCount,
+  description,
+  updatedAt,
+}: PlaylistSummary) {
   const source = playlistSourceLabel[provider];
+  if (provider === "listenbrainz")
+    return (
+      <>
+        <img className="listenbrainz-mark" src={listenBrainz} alt="" width="12" height="13" />{" "}
+        {source}
+        {updatedAt &&
+          " · " +
+            new Date(updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+      </>
+    );
   if (provider === "community" && curator)
     return (
       <>

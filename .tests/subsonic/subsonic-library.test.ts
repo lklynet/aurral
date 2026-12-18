@@ -1620,7 +1620,7 @@ test("reports known file bitrates in kbps and omits unknown ones", () => {
   assert.equal(Object.hasOwn(requireFixture(songs[3]), "bitRate"), false);
 });
 
-test("splits semicolon genre tags into separate Subsonic genres", () => {
+test("splits and resolves ranked Subsonic genres with album-first precedence", () => {
   const artist = upsertLibraryArtist({
     identityKey: "split-genre:artist",
     name: "Split Genre Artist",
@@ -1641,6 +1641,7 @@ test("splits semicolon genre tags into separate Subsonic genres", () => {
   linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: 1 });
   upsertLibraryMediaFile({
     trackId: track.id,
+    albumId: album.id,
     source: "lidarr",
     path: "/test/split-genre.flac",
     format: "flac",
@@ -1649,13 +1650,7 @@ test("splits semicolon genre tags into separate Subsonic genres", () => {
 
   const result = getAlbum(idFor("album", "split-genre:album"));
   assert.ok(result != null);
-  const expected = [
-    "Metalcore",
-    "Melodic Metalcore",
-    "Rock",
-    "Alt/Indie",
-    "Folk, World, & Country",
-  ];
+  const expected = ["Metalcore", "Melodic Metalcore", "Rock"];
   assert.equal(result.genre, "Metalcore");
   assert.deepEqual(
     result.genres,
@@ -1672,6 +1667,36 @@ test("splits semicolon genre tags into separate Subsonic genres", () => {
       .sort((left, right) => left.localeCompare(right))
       .map((value) => ({ value, albumCount: 1, songCount: 1 })),
   );
+
+  const fallbackAlbum = upsertLibraryAlbum({
+    identityKey: "split-genre:fallback-album",
+    artistId: artist.id,
+    title: "Fallback Genre Album",
+    albumArtist: artist.name,
+  });
+  const fallbackTrack = upsertLibraryTrack({
+    identityKey: "split-genre:fallback-track",
+    title: "Fallback Genre Song",
+    artistName: artist.name,
+    metadata: { tags: { genre: ["[Dz] Alt/Indie", "www.junk.example"] } },
+  });
+  linkLibraryAlbumTrack({ albumId: fallbackAlbum.id, trackId: fallbackTrack.id, trackNumber: 1 });
+  upsertLibraryMediaFile({
+    trackId: fallbackTrack.id,
+    albumId: fallbackAlbum.id,
+    source: "lidarr",
+    path: "/test/split-genre-fallback.flac",
+    format: "flac",
+    available: true,
+  });
+  const fallbackResult = getAlbum(idFor("album", "split-genre:fallback-album"));
+  assert.ok(fallbackResult != null);
+  assert.equal(fallbackResult.genre, "Alternative Rock");
+  assert.deepEqual(fallbackResult.genres, [{ name: "Alternative Rock" }, { name: "Indie Rock" }]);
+  assert.deepEqual(fallbackResult.song[0]?.genres, [
+    { name: "Alternative Rock" },
+    { name: "Indie Rock" },
+  ]);
 });
 
 test("albums report the disc titles their files agree on", () => {

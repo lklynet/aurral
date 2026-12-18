@@ -1840,6 +1840,49 @@ const rememberEditorialImpressions: Migration = (db) => {
   `);
 };
 
+const addPluginUserTables: Migration = (db) => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS plugin_user_settings (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      plugin_id TEXT NOT NULL REFERENCES plugins(id) ON DELETE CASCADE,
+      settings TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, plugin_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS plugin_user_preferences (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      plugin_id TEXT NOT NULL REFERENCES plugins(id) ON DELETE CASCADE,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      hidden_placements TEXT NOT NULL DEFAULT '[]',
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, plugin_id)
+    ) WITHOUT ROWID;
+  `);
+};
+
+const storeLibraryCatalogGenres: Migration = (db) => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS library_catalog_genres (
+      entity_kind TEXT NOT NULL CHECK (entity_kind IN ('artist', 'album')),
+      mbid TEXT NOT NULL,
+      genres_json TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'ok' CHECK (status IN ('ok', 'empty', 'not_found')),
+      policy_version INTEGER NOT NULL DEFAULT 1,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (entity_kind, mbid)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS idx_library_albums_release_group_mbid_lower
+      ON library_albums (lower(release_group_mbid))
+      WHERE release_group_mbid IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_library_artists_mbid_lower
+      ON library_artists (lower(mbid))
+      WHERE mbid IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_library_tracks_artist_mbid
+      ON library_tracks (lower(artist_mbid))
+      WHERE artist_mbid IS NOT NULL;
+  `);
+};
+
 const recordPlaylistTrackAddedAt: Migration = (db) => {
   if (
     !db.prepare("SELECT 1 FROM pragma_table_info('playlist_tracks') WHERE name = 'added_at'").get()
@@ -1925,6 +1968,8 @@ export const migrations: Migration[] = [
   separateTasteFromHistory,
   rememberExcludedScrobbles,
   rememberEditorialImpressions,
+  addPluginUserTables,
+  storeLibraryCatalogGenres,
   recordPlaylistTrackAddedAt,
 ];
 

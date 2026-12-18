@@ -1,24 +1,32 @@
 ---
 title: ListenBrainz
-description: Use ListenBrainz for listening history and scrobbling, and bring your Last.fm history with you.
+description: Find weekly mixes and music neighbors with a public username, and choose whether to share plays.
 ---
 
-ListenBrainz is optional. Discover works without it. Connecting your account adds your listening history to your recommendations and sends your plays to ListenBrainz.
+You can use ListenBrainz to discover music, share your plays, or both. Each person on an Aurral server controls their own settings.
 
-## Connect your account
+## Discover music with a username
 
-Each user connects their own account:
+In **Settings > Listening > ListenBrainz**, select **Add username**, enter your public ListenBrainz username and select **Use profile**. You can also do this during setup. Aurral uses your public top artists to shape recommendations. This step doesn't send your plays anywhere.
 
-1. Open **Settings > Listening > Scrobbling > ListenBrainz**.
-2. Leave **Server URL** empty for ListenBrainz, or enter the base URL of a ListenBrainz-compatible server such as multi-scrobbler.
-3. Enter your **User token** from your [ListenBrainz settings](https://listenbrainz.org/settings/), or the token configured on your compatible server.
-4. Select **Connect ListenBrainz**.
+When ListenBrainz has enough data, **Discover > For you** can show two more ways to find music.
 
-Connecting to ListenBrainz fills in your username, and Aurral reads your top artists from it for recommendations. To use public history without scrobbling, open **Settings > Listening > Bring your own history > ListenBrainz** and enter only the username.
+- **Weekly Exploration** and **Weekly Jams** appear alongside other playlists. Select **Sync** on a mix to follow new editions in your Library. The saved mix stays tied to the original profile if you change usernames.
+- **Music neighbors** introduces a listener with similar taste. Try up to 12 of their top songs from the past month that Aurral hasn't recorded you playing. Select the ListenBrainz link to visit their profile.
 
-With a custom server, token validation and scrobbling use that server. Enter a public ListenBrainz username separately if you want history imports. ListenBrainz history, discovery, recommendations, and playlist imports still use the public ListenBrainz API.
+Choose **Change profile > Remove profile** to stop using the profile for discovery. Sharing has its own control.
 
-Each user connects while signed in. The instance API key cannot connect an account, because it does not identify a user.
+## Share future plays
+
+**ListenBrainz makes your plays public.** Anyone can see when you listened and download and reuse your history.
+
+1. Open **Settings > Listening > ListenBrainz > Set up sharing**.
+2. Leave **Server URL** empty and paste the **User token** from your [ListenBrainz settings](https://listenbrainz.org/settings/).
+3. Select **Start sharing plays**. Aurral fills in your discovery username if you haven't already chosen one.
+
+Aurral sends new plays from then on. Select **Stop sharing** to disconnect. Your discovery profile stays in place and earlier plays remain on ListenBrainz.
+
+For a compatible scrobbling server such as multi-scrobbler, enter its **Server URL** and its own token instead. Aurral sends that token and your plays to the server you choose. Discovery still uses the public ListenBrainz API and needs a separate username.
 
 ## How Aurral sends plays
 

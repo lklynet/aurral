@@ -1,0 +1,13 @@
+{
+  "id": "eden-shows",
+  "name": "Eden Setlists",
+  "version": "1.0.0",
+  "api": 2,
+  "requires": ["pages", "sections"],
+  "description": "Setlists tour pages and artist show sections for Eden coexistence tests.",
+  "repository": "https://github.com/lklynet/aurral",
+  "uses": ["shows.eden.test"],
+  "pages": true,
+  "sections": ["artist"],
+  "importList": { "label": "Eden Setlists", "hosts": ["shows.eden.test"], "sync": false }
+}

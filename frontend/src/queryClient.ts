@@ -60,6 +60,11 @@ export const queryKeys = {
     scope
       ? [...discoveryPlaylists, "shelf", userId || null, scope, ...(category ? [category] : [])]
       : [...discoveryPlaylists, "shelf", userId || null],
+  listenBrainz: (userId: MaybeId): QueryKey => [
+    ...discoveryPlaylists,
+    "listenbrainz",
+    userId || null,
+  ],
   communityPlaylists: (userId: MaybeId): QueryKey => [
     ...discoveryPlaylists,
     "community",
@@ -250,7 +255,10 @@ export const queryKeys = {
     query,
     options,
   ],
-  searchUnified: (query: string, limit: number): QueryKey => ["search", "unified", query, limit],
+  searchUnified: (query: string, limit: number, musicbrainz?: string): QueryKey =>
+    musicbrainz
+      ? ["search", "unified", query, limit, musicbrainz]
+      : ["search", "unified", query, limit],
   searchLibrary: (query: string, limit: number): QueryKey => ["search", "library", query, limit],
   searchPlaylists: (query: string): QueryKey => [...discoveryPlaylists, "search", query],
   searchLabels: (query: string): QueryKey => ["search", "labels", query],
@@ -280,6 +288,27 @@ export const queryKeys = {
   pluginImportLists: ["plugins", "import-lists"],
   pluginActions: (userId: MaybeId): QueryKey => ["plugins", "actions", userId || null],
   pluginAlbumGroups: (albumId: MaybeId): QueryKey => ["plugins", "album-groups", albumId || null],
+  pluginPage: (userId: MaybeId, pluginId: string, page: string): QueryKey => [
+    "plugins",
+    "page",
+    userId || null,
+    pluginId,
+    page,
+  ],
+  pluginSections: (userId: MaybeId, placement: string, targetKey: string): QueryKey => [
+    "plugins",
+    "sections",
+    userId || null,
+    placement,
+    targetKey,
+  ],
+  pluginSearch: (userId: MaybeId, query: string): QueryKey => [
+    "plugins",
+    "search",
+    userId || null,
+    query,
+  ],
+  pluginPersonal: (userId: MaybeId): QueryKey => ["plugins", "personal", userId || null],
   apiKey: ["auth", "api-key"],
   myApiKey: (userId: MaybeId): QueryKey => ["users", "me", "api-key", userId || null],
   myBlend: (userId: MaybeId): QueryKey => ["users", "me", "blend", userId || null],
