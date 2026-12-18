@@ -99,6 +99,7 @@ jobs:
         shell: bash
         env:
           AURRAL_VERSION: ${{ inputs.version }}
+          VITE_SUPPORTER_CHECKOUT_URL: ${{ vars.VITE_SUPPORTER_CHECKOUT_URL }}
           CSC_LINK: ${{ inputs.sign && runner.os == 'Windows' && secrets.WIN_CSC_LINK || inputs.sign && runner.os == 'macOS' && secrets.MAC_CSC_LINK || '' }}
           CSC_KEY_PASSWORD: ${{ inputs.sign && runner.os == 'Windows' && secrets.WIN_CSC_KEY_PASSWORD || inputs.sign && runner.os == 'macOS' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
           APPLE_API_KEY_ID: ${{ inputs.sign && runner.os == 'macOS' && secrets.APPLE_API_KEY_ID || '' }}
