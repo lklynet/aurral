@@ -168,6 +168,33 @@ function splitSoulseekTitleArtist(
   return { title, artist };
 }
 
+function parseUnderscoreListingPrefix(rawTitle: string, manifest: ReleaseManifest) {
+  const match = /^(?:(\d{1,2})-)?(\d{1,3})_(.+)$/u.exec(rawTitle);
+  if (!match) return null;
+  const fullKey = normalizeMatchText(rawTitle);
+  if (manifest.tracks.some((track) => normalizeMatchText(track.title) === fullKey)) {
+    return { title: rawTitle, trackNumber: null, discNumber: null };
+  }
+  const trackNumber = Number(match[2]);
+  const discNumber = match[1] ? Number(match[1]) : null;
+  if (!Number.isFinite(trackNumber)) return null;
+  return { title: (match[3] ?? "").trim(), trackNumber, discNumber };
+}
+
+function parseFolderListingTitle(file: string | null | undefined, manifest: ReleaseManifest) {
+  const parsed = parseListingTitle(file, { album: manifest.title });
+  const base = getFileName(file)
+    .replace(/\.[^.]+$/u, "")
+    .trim();
+  const underscore = base ? parseUnderscoreListingPrefix(base, manifest) : null;
+  if (!underscore) return parsed;
+  return {
+    title: underscore.title,
+    trackNumber: underscore.trackNumber,
+    discNumber: underscore.discNumber ?? parsed.discNumber,
+  };
+}
+
 // A folder that names the requested artist vouches for the artist of files
 // whose names carry only a title.
 function soulseekFile(
@@ -176,7 +203,7 @@ function soulseekFile(
   artistFromFolder: string | null,
   manifest: ReleaseManifest,
 ) {
-  const parsed = parseListingTitle(item.file, { album: manifest.title });
+  const parsed = parseFolderListingTitle(item.file, manifest);
   const { title, artist } = splitSoulseekTitleArtist(
     parsed.title || "",
     prepared,

@@ -232,7 +232,7 @@ test("Prowlarr searches wait longer than other Prowlarr calls", async (t) => {
     await prowlarrClient.search("Artist Album", { protocol: "torrent" });
     assert.equal(timeouts.get("/api/v1/system/status"), 45000);
     assert.equal(timeouts.get("/api/v1/indexer"), 45000);
-    assert.ok((timeouts.get("/api/v1/search") ?? 0) > 45000);
+    assert.equal(timeouts.get("/api/v1/search"), 120_000);
   } finally {
     await server.close();
   }

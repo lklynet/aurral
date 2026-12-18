@@ -329,6 +329,22 @@ test("an album search falls back to the plain query when the artist/album query 
     ["flac"],
   );
 
+  fake.unavailable.delete("music");
+  fake.musicReleases = [release("denied-flac", "Glass Coast - Lowlands (2020) [FLAC]", 50)];
+  assert.deepEqual(
+    (
+      await qbittorrentSource.albums.search(ALBUM, {
+        upgrade: null,
+        track: null,
+        denied: new Set(["denied-flac"]),
+        release: null,
+      })
+    ).map((result) => result.id),
+    ["flac"],
+  );
+  fake.musicReleases = null;
+
+  fake.unavailable.add("music");
   fake.unavailable.add("search");
   await assert.rejects(
     search(),
@@ -980,24 +996,34 @@ test("a finished torrent Aurral can't take files from fails with the cause and i
 });
 
 test("a track request downloads the whole album when the file names don't show the track, and picks it by its tags", async () => {
-  await lowlandsTorrent((_title, place) => `Track ${place}`);
-  const jobId = createTrackedJob(
-    downloadTracker,
-    {
-      artistName: "Glass Coast",
-      trackName: "Night Drive",
-      albumName: "Lowlands",
-      durationMs: 1000,
-    },
-    "qbittorrent-source",
-  );
+  for (const name of [
+    (_title: string, place: number) => `Track ${place}`,
+    (_title: string, place: number) => `0${place}_track_0${place}`,
+    (_title: string, place: number) => `0${place}_ae4e0e63aeb${place}`,
+  ]) {
+    await rm(folder, { recursive: true, force: true });
+    await mkdir(folder);
+    fake.torrents = [];
+    fake.added = [];
+    await lowlandsTorrent(name);
+    const jobId = createTrackedJob(
+      downloadTracker,
+      {
+        artistName: "Glass Coast",
+        trackName: "Night Drive",
+        albumName: "Lowlands",
+        durationMs: 1000,
+      },
+      "qbittorrent-source",
+    );
 
-  await runPipeline({ jobId, phase: "search", source: "qbittorrent" });
-  assert.deepEqual(
-    fake.torrents[0]?.files.map((file) => file.priority),
-    [1, 1],
-  );
-  assert.equal(trackedJob(downloadTracker, jobId).status, "done");
+    await runPipeline({ jobId, phase: "search", source: "qbittorrent" });
+    assert.deepEqual(
+      fake.torrents[0]?.files.map((file) => file.priority),
+      [1, 1],
+    );
+    assert.equal(trackedJob(downloadTracker, jobId).status, "done");
+  }
 });
 
 // A request for the second track of Lowlands, whose release has these tracks.
@@ -1030,13 +1056,20 @@ async function lowlandsAlbumJob(t: TestContext, titles: string[]) {
   );
 }
 
-for (const style of ["numbered", "scene"]) {
+for (const style of ["numbered", "scene", "underscored", "multi-disc-underscored"] as const) {
   test(`an album attempt picks just the requested track from ${style} file names`, async (t) => {
-    await lowlandsTorrent(
+    const namer =
       style === "scene"
-        ? (title, place) => `0${place}-glass_coast-${title.toLowerCase().replaceAll(" ", "_")}`
-        : undefined,
-    );
+        ? (title: string, place: number) =>
+            `0${place}-glass_coast-${title.toLowerCase().replaceAll(" ", "_")}`
+        : style === "underscored"
+          ? (title: string, place: number) =>
+              `0${place}_glass_coast_-_${title.toLowerCase().replaceAll(" ", "_")}`
+          : style === "multi-disc-underscored"
+            ? (title: string, place: number) =>
+                `1-0${place}_glass_coast_-_${title.toLowerCase().replaceAll(" ", "_")}`
+            : undefined;
+    await lowlandsTorrent(namer);
     const jobId = await lowlandsAlbumJob(t, ["Tide", "Night Drive"]);
 
     await runPipeline({
@@ -1263,6 +1296,66 @@ test("an album attempt still selects only the requested track when the torrent i
   assert.equal(trackedJob(downloadTracker, jobId).status, "done");
 });
 
+test("an album attempt keeps all files when another requested track might be in an opaque file", async (t) => {
+  const album = path.join(folder, "Glass Coast - Lowlands");
+  await mkdir(album);
+  const files = [
+    ["01 Tide.flac", "Tide", 1],
+    ["02 Night Drive.flac", "Night Drive", 2],
+    ["Track_03.flac", "Afterglow", 3],
+  ] as const;
+  for (const [name, title, track] of files)
+    await writeFlacFixture(
+      path.join(album, name),
+      { title, artist: "Glass Coast", album: "Lowlands", track },
+      { seconds: 1 },
+    );
+  fake.releases = [release("lowlands-opaque", "Glass Coast - Lowlands (2020) [FLAC]", 5)];
+  fake.onAdd = (tags) =>
+    fake.torrents.push({
+      hash: "h-opaque",
+      name: "Glass Coast - Lowlands",
+      state: "stoppedDL",
+      progress: 0,
+      tags,
+      save_path: "/downloads",
+      files: files.map(([name]) => ({
+        name: `Glass Coast - Lowlands/${name}`,
+        size: 30_000_000,
+        priority: 1,
+      })),
+    });
+  const secondId = await lowlandsAlbumJob(t, ["Tide", "Night Drive", "Afterglow"]);
+  const thirdId = createTrackedJob(
+    downloadTracker,
+    {
+      artistName: "Glass Coast",
+      trackName: "Afterglow",
+      albumName: "Lowlands",
+      albumMbid: "lowlands-group",
+      releaseMbid: "lowlands-release",
+      trackNumber: 3,
+      durationMs: 1000,
+    },
+    "qbittorrent-source",
+  );
+
+  await runPipeline({
+    jobId: secondId,
+    phase: "search",
+    source: "qbittorrent",
+    albumGrab: true,
+    albumGroupJobIds: [secondId, thirdId],
+    releaseMbid: "lowlands-release",
+  });
+  assert.deepEqual(
+    fake.torrents[0]?.files.map((file) => file.priority),
+    [1, 1, 1],
+  );
+  assert.equal(trackedJob(downloadTracker, secondId).status, "done");
+  assert.equal(trackedJob(downloadTracker, thirdId).status, "done");
+});
+
 for (const layout of ["album-only", "flat"] as const) {
   for (const albumGrab of [false, true]) {
     test(`${albumGrab ? "an album attempt" : "a track request"} selects only its file from a ${layout} torrent`, async (t) => {
@@ -1288,6 +1381,7 @@ for (const layout of ["album-only", "flat"] as const) {
           files: [
             { name: `${prefix}01 - Tide.flac`, size: 30_000_000, priority: 1 },
             { name: `${prefix}02 - Night Drive.flac`, size: 30_000_000, priority: 1 },
+            ...(layout === "flat" ? [{ name: "Scans/cover.jpg", size: 50_000, priority: 1 }] : []),
           ],
         });
       const jobId = albumGrab
@@ -1317,7 +1411,7 @@ for (const layout of ["album-only", "flat"] as const) {
       );
       assert.deepEqual(
         fake.torrents[0]?.files.map((file) => file.priority),
-        [0, 1],
+        layout === "flat" ? [0, 1, 0] : [0, 1],
       );
       assert.equal(trackedJob(downloadTracker, jobId).status, "done");
     });

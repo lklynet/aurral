@@ -88,11 +88,12 @@ function releaseId(guid: string | null | undefined) {
   return new URLSearchParams(guid.slice(guid.indexOf("?") + 1)).get("xt") || guid;
 }
 
-async function searchReleases(album: AlbumQuery, upgrade: Upgrade) {
+async function searchReleases(album: AlbumQuery, upgrade: Upgrade, denied: ReadonlySet<string>) {
   const indexers = await prowlarrClient.getEnabledTorrentIndexers();
   if (indexers.length === 0)
     throw new DownloadSourceError("Prowlarr has no torrent indexers turned on");
   const musicIndexers = indexers.filter((indexer) => indexer.musicSearch);
+  const deniedIds = new Set([...denied].map((entry) => entry.toLowerCase()));
   const context = {
     artistName: album.artist,
     albumName: album.title,
@@ -133,6 +134,9 @@ async function searchReleases(album: AlbumQuery, upgrade: Upgrade) {
       currentTier: upgrade?.currentTier ?? null,
       upgrade: upgrade !== null,
       readName: (entry) => entry.raw.release.title,
+    }).filter((entry) => {
+      const id = releaseId(entry.raw.release.guid) || String(entry.raw.downloadUrl);
+      return !deniedIds.has(id.toLowerCase());
     });
     if (ordered.length > 0) return ordered;
   }
@@ -266,8 +270,8 @@ export const qbittorrentSource = {
   id: "qbittorrent",
   staging: "qbittorrent",
   albums: {
-    async search(album, { upgrade }) {
-      const ranked = await searchReleases(album, upgrade).catch((error: unknown) => {
+    async search(album, { upgrade, denied }) {
+      const ranked = await searchReleases(album, upgrade, denied).catch((error: unknown) => {
         if (error instanceof DownloadSourceError) throw error;
         throw new DownloadSourceError(`Prowlarr search failed: ${failure(error)}`);
       });
