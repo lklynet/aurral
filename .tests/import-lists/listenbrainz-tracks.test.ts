@@ -82,3 +82,44 @@ test("parseListenBrainzPlaylist uses the primary artist name for a multi-artist 
   assert.equal(tracks[0]?.artistName, "Marshmello");
   assert.equal(tracks[0]?.sourceAddedAt, "unknown");
 });
+
+test("parseListenBrainzPlaylist builds Cover Art Archive URLs from track metadata when valid", () => {
+  const { tracks } = parseListenBrainzPlaylist({
+    playlist: {
+      track: [
+        {
+          creator: "Slowdive",
+          title: "Alison",
+          extension: {
+            "https://musicbrainz.org/doc/jspf#track": {
+              release_identifier:
+                "https://musicbrainz.org/release/11111111-1111-4111-8111-111111111111",
+              additional_metadata: {
+                caa_id: 987654321,
+                caa_release_mbid: "22222222-2222-4222-8222-222222222222",
+              },
+            },
+          },
+        },
+        {
+          creator: "Slowdive",
+          title: "Machine Gun",
+          extension: {
+            "https://musicbrainz.org/doc/jspf#track": {
+              additional_metadata: {
+                caa_id: 0,
+                caa_release_mbid: "22222222-2222-4222-8222-222222222222",
+              },
+            },
+          },
+        },
+      ],
+    },
+  });
+
+  assert.equal(
+    tracks[0]?.artworkUrl,
+    "https://coverartarchive.org/release/22222222-2222-4222-8222-222222222222/987654321-500.jpg",
+  );
+  assert.equal(tracks[1]?.artworkUrl, undefined);
+});

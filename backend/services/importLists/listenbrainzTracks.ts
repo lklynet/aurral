@@ -1,6 +1,14 @@
 import * as v from "valibot";
+import { UUID_REGEX } from "../../../lib/uuid.ts";
 import { lenient, lenientCount, lenientText, oneOrMany } from "../integrationData.ts";
-import { dedupePlaylistTracks, toSourceAddedAt } from "../playlists/playlistTracks.ts";
+import {
+  buildPlaylistTrackIdentity,
+  dedupePlaylistTracks,
+  normalizePlaylistTrack,
+  toSourceAddedAt,
+  type PlaylistTrack,
+  type PlaylistTrackInput,
+} from "../playlists/playlistTracks.ts";
 
 const PLAYLIST_TRACK_EXTENSION = "https://musicbrainz.org/doc/jspf#track";
 const TRACK_URI_PREFIX = "https://musicbrainz.org/recording/";
@@ -22,6 +30,12 @@ const trackSchema = v.looseObject({
           artist_identifiers: lenient(v.array(v.string())),
           release_identifier: lenientText,
           added_at: lenientText,
+          additional_metadata: lenient(
+            v.looseObject({
+              caa_id: lenientCount,
+              caa_release_mbid: lenientText,
+            }),
+          ),
         }),
       ),
     }),
@@ -57,11 +71,58 @@ export const listenbrainzPlaylistEntrySchema = v.fallback(
 
 export type ListenBrainzPlaylist = v.InferOutput<typeof playlistSchema>;
 
+export type ListenBrainzTrack = PlaylistTrack & { artworkUrl?: string };
+
+export function coverArtArchiveUrl(
+  caaReleaseMbid: string | null | undefined,
+  caaId: number | string | null | undefined,
+  fallbackReleaseMbid?: string | null,
+) {
+  const mbid = String(caaReleaseMbid || fallbackReleaseMbid || "")
+    .trim()
+    .toLowerCase();
+  const id = String(caaId ?? "").trim();
+  if (!UUID_REGEX.test(mbid) || !/^[1-9]\d*$/.test(id)) return null;
+  return `https://coverartarchive.org/release/${mbid}/${id}-500.jpg`;
+}
+
+export function dedupeListenBrainzTracks(
+  raw: (PlaylistTrackInput & { artworkUrl?: string | null })[],
+): ListenBrainzTrack[] {
+  const artworkByIdentity = new Map<string, string>();
+  const normalized: PlaylistTrack[] = [];
+  for (const { artworkUrl, ...input } of raw) {
+    const track = normalizePlaylistTrack(input);
+    if (!track) continue;
+    normalized.push(track);
+    if (artworkUrl) {
+      const identity = buildPlaylistTrackIdentity(track);
+      if (!artworkByIdentity.has(identity)) artworkByIdentity.set(identity, artworkUrl);
+    }
+  }
+  return dedupePlaylistTracks(normalized).map((track) => {
+    const artworkUrl = artworkByIdentity.get(buildPlaylistTrackIdentity(track));
+    return artworkUrl ? { ...track, artworkUrl } : track;
+  });
+}
+
 const getIdentifier = (value: string | string[] | undefined, prefix: string) => {
   const candidate = Array.isArray(value) ? value[0] : value;
   const text = String(candidate || "").trim();
   return text.startsWith(prefix) ? text.slice(prefix.length) : text || null;
 };
+
+const trackArtworkUrl = (
+  extension: NonNullable<
+    v.InferOutput<typeof trackSchema>["extension"]
+  >[typeof PLAYLIST_TRACK_EXTENSION],
+  releaseMbid: string | null,
+) =>
+  coverArtArchiveUrl(
+    extension?.additional_metadata?.caa_release_mbid,
+    extension?.additional_metadata?.caa_id,
+    releaseMbid,
+  );
 
 const parseListenBrainzTrack = (track: v.InferOutput<typeof trackSchema>) => {
   const extension = track.extension?.[PLAYLIST_TRACK_EXTENSION] ?? {};
@@ -71,15 +132,17 @@ const parseListenBrainzTrack = (track: v.InferOutput<typeof trackSchema>) => {
   const trackName = String(track.title || "").trim();
   if (!artistName || !trackName) return null;
   const duration = Number(track.duration);
+  const releaseMbid = getIdentifier(extension.release_identifier, RELEASE_URI_PREFIX);
   return {
     artistName,
     trackName,
     albumName: String(track.album || "").trim() || null,
     trackMbid: getIdentifier(track.identifier, TRACK_URI_PREFIX),
     artistMbid,
-    releaseMbid: getIdentifier(extension.release_identifier, RELEASE_URI_PREFIX),
+    releaseMbid,
     durationMs: Number.isFinite(duration) ? duration : null,
     sourceAddedAt: toSourceAddedAt(Date.parse(String(extension.added_at))),
+    artworkUrl: trackArtworkUrl(extension, releaseMbid),
   };
 };
 
@@ -97,7 +160,7 @@ export function parseListenBrainzPlaylist(payload: unknown) {
     raw.push(parsed);
   }
 
-  const normalized = dedupePlaylistTracks(raw);
+  const normalized = dedupeListenBrainzTracks(raw);
   stats.duplicate = Math.max(0, raw.length - normalized.length);
   return { tracks: normalized, stats };
 }
