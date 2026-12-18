@@ -47,6 +47,7 @@ export type WebSocketChannelPayload =
       readyTracks?: ReadyQueueTrack[];
     }
   | { type: "library_downloads_changed" }
+  | { type: "library_genres_updated" }
   | { type: "friend_libraries_updated" }
   | { type: "release_metadata_refreshed" }
   | { type: "playlist_status"; status: ReturnType<typeof getPlaylistStatusSnapshot> }

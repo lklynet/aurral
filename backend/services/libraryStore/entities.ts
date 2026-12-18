@@ -1,4 +1,9 @@
 import { db } from "../../config/db-sqlite.ts";
+import {
+  syncAlbumGenreIndex,
+  syncArtistGenreIndex,
+  syncTrackGenreIndex,
+} from "../../config/library-genre-index.ts";
 import { emitPluginEvent } from "../plugins/pluginEvents.ts";
 import {
   clearLibraryManagement,
@@ -197,7 +202,10 @@ export function assignLibraryArtistMbid(artistId: number, mbid: string) {
       "UPDATE library_artists SET identity_key = ?, mbid = ?, updated_at = ? WHERE id = ?",
     ).run(key, mbid, now(), fallback.id);
     const updated = selectArtistByIdStmt.get(fallback.id);
-    if (updated) indexScanResolvedArtist(updated);
+    if (updated) {
+      indexScanResolvedArtist(updated);
+      syncArtistGenreIndex(db, updated);
+    }
     return fallback;
   })();
   if (artist) invalidateLibraryCache();
@@ -224,7 +232,9 @@ export function setLibraryArtistMbid(artistId: number, mbid: string | null) {
       db.prepare<[string | null, number, number]>(
         "UPDATE library_artists SET metadata_json = ?, updated_at = ? WHERE id = ?",
       ).run(stringify({ ...targetMetadata, mbidSource: "manual" }), now(), target.id);
-      return { artist: selectArtistByIdStmt.get(target.id), mergedArtistId: artist.id };
+      const updatedTarget = selectArtistByIdStmt.get(target.id);
+      if (updatedTarget) syncArtistGenreIndex(db, updatedTarget);
+      return { artist: updatedTarget, mergedArtistId: artist.id };
     }
     moveLibraryArtistMarks(artist.identity_key, key);
     const { id: _addedId, foreignArtistId: _addedMbid, ...kept } = metadata;
@@ -233,7 +243,9 @@ export function setLibraryArtistMbid(artistId: number, mbid: string | null) {
        SET identity_key = ?, mbid = ?, metadata_json = ?, updated_at = ?
        WHERE id = ?`,
     ).run(key, mbid || null, stringify({ ...kept, mbidSource: "manual" }), now(), artist.id);
-    return { artist: selectArtistByIdStmt.get(artist.id) };
+    const updatedArtist = selectArtistByIdStmt.get(artist.id);
+    if (updatedArtist) syncArtistGenreIndex(db, updatedArtist);
+    return { artist: updatedArtist };
   })();
   if (result.artist) {
     bumpResolvedArtistsVersion();
@@ -409,6 +421,7 @@ export function upsertLibraryArtist(options: {
     );
     if (!upserted) throw new Error(`Failed to upsert library artist: ${key}`);
     indexScanResolvedArtist(upserted);
+    syncArtistGenreIndex(db, upserted);
     if (syncSearch) syncLibrarySearchArtist(upserted.id);
     return { row: upserted, changed: true };
   })();
@@ -624,6 +637,7 @@ export function upsertLibraryAlbum(options: {
       timestamp,
     );
     if (!upserted) throw new Error(`Failed to upsert library album: ${key}`);
+    syncAlbumGenreIndex(db, upserted);
     if (syncSearch) syncLibrarySearchAlbumAndTracks(upserted.id);
     return { row: upserted, changed: true, created: !existing };
   })();
@@ -745,6 +759,7 @@ export function upsertLibraryTrack(options: UpsertLibraryTrackOptions) {
       timestamp,
     );
     if (!upserted) throw new Error(`Failed to upsert library track: ${input.key}`);
+    syncTrackGenreIndex(db, upserted);
     if (input.syncSearch) syncLibrarySearchTrack(upserted.id);
     return { row: upserted, changed: true };
   })();
@@ -859,6 +874,7 @@ export function rekeyLibraryTrack(trackId: number, identityKey: string | null) {
         db.prepare<[string, string | null, number]>(
           "UPDATE library_tracks SET artist_mbid = ?, artist_mbids_json = ? WHERE id = ?",
         ).run(track.artist_mbid, track.artist_mbids_json, target.id);
+        syncTrackGenreIndex(db, { ...target, artist_mbid: track.artist_mbid });
       }
       db.prepare<[number]>("DELETE FROM library_album_tracks WHERE track_id = ?").run(id);
       db.prepare<[number]>("DELETE FROM library_tracks WHERE id = ?").run(id);

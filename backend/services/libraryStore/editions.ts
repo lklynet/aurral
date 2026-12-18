@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { db } from "../../config/db-sqlite.ts";
+import { syncAlbumGenreIndex } from "../../config/library-genre-index.ts";
 import { artistMbidsFromTag, isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
 import { inOtherScript, isSilenceTrack, isUnknownTitle } from "../trackMatching/titleText.ts";
@@ -216,6 +217,10 @@ export function assignLibraryAlbumReleaseGroup(albumId: number, releaseGroupMbid
       db.prepare<[string, number]>(
         "UPDATE library_albums SET release_group_mbid = ? WHERE id = ? AND release_group_mbid IS NULL",
       ).run(releaseGroupMbid, kept);
+      const updated = db
+        .prepare<[number], LibraryAlbumsRow>("SELECT * FROM library_albums WHERE id = ?")
+        .get(kept);
+      if (updated) syncAlbumGenreIndex(db, updated);
     }
     return kept;
   })();
@@ -272,6 +277,7 @@ export function setLibraryAlbumReleaseGroup(albumId: number, releaseGroupMbid: s
       .prepare<[number], LibraryAlbumsRow>("SELECT * FROM library_albums WHERE id = ?")
       .get(kept);
     if (!keptAlbum) return { error: "not_found" } as const;
+    syncAlbumGenreIndex(db, keptAlbum);
     return { album: keptAlbum, merged: kept !== album.id };
   })();
   if (result.album) {

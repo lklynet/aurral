@@ -19,17 +19,23 @@ type Source = Pick<LibraryTracksRow, "id"> &
   Pick<AudioProfilesRow, "file_id" | "bpm" | "features"> & {
     artist: string;
     year: number | null;
-    trackTags: string | null;
-    albumTags: string | null;
-    artistTags: string | null;
+    albumCatalogTags: string | null;
+    artistCatalogTags: string | null;
+    trackCatalogTags: string | null;
+    albumFileTags: string | null;
+    artistFileTags: string | null;
+    trackFileTags: string | null;
   };
 const inputs = db.prepare<[string], Source>(`
   SELECT t.id,f.duration_ms,s.file_id,s.bpm,s.features,
     coalesce(t.artist_name,f.artist_tag,ar.name,'') AS artist,
     CAST(substr(a.release_date,1,4) AS INTEGER) AS year,
-    ${tagsSql("tracks", "t.id")} AS trackTags,
-    ${tagsSql("albums", "a.id")} AS albumTags,
-    ${tagsSql("artists", "a.artist_id")} AS artistTags
+    ${tagsSql("albums", "a.id", "catalog")} AS albumCatalogTags,
+    ${tagsSql("artists", "a.artist_id", "catalog")} AS artistCatalogTags,
+    ${tagsSql("tracks", "t.id", "catalog")} AS trackCatalogTags,
+    ${tagsSql("albums", "a.id", "file")} AS albumFileTags,
+    ${tagsSql("artists", "a.artist_id", "file")} AS artistFileTags,
+    ${tagsSql("tracks", "t.id", "file")} AS trackFileTags
   FROM json_each(?) ids CROSS JOIN library_media_files f ON f.id=ids.value
   CROSS JOIN audio_profiles s ON s.file_id=f.id CROSS JOIN library_tracks t ON t.id=f.track_id
   LEFT JOIN library_albums a ON a.id=f.album_id LEFT JOIN library_artists ar ON ar.id=a.artist_id
@@ -42,9 +48,17 @@ function tags(row: Source) {
     for (const key of keys)
       weights.set(key, Math.max(weights.get(key) ?? 0, weight * Math.min(1, 8 / keys.length)));
   }
-  add(row.trackTags, 1);
-  add(row.albumTags, 0.65);
-  add(row.artistTags, 0.38);
+  const hasCatalog = Boolean(row.albumCatalogTags || row.artistCatalogTags || row.trackCatalogTags);
+  add(row.albumCatalogTags, 1);
+  add(row.artistCatalogTags, 0.65);
+  add(row.trackCatalogTags, 0.5);
+  if (hasCatalog) {
+    add(row.trackFileTags, 0.25);
+  } else {
+    add(row.trackFileTags, 1);
+    add(row.albumFileTags, 0.65);
+    add(row.artistFileTags, 0.38);
+  }
   return weights;
 }
 

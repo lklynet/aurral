@@ -24,6 +24,7 @@ import {
   editorialIndexSchema,
   editorialTracksSchema,
   freshReleasesSchema,
+  genreLookupSchema,
   genreSchema,
   idLookupSchema,
   labelDetailSchema,
@@ -60,6 +61,7 @@ import {
   type NormalizedSearchLabel,
   type NormalizedSearchTrack,
 } from "./metadataMappers.ts";
+import { formatCatalogGenres } from "../genrePolicy.ts";
 import {
   coreAlbumTitle,
   isSilenceTrack,
@@ -225,6 +227,7 @@ interface MetadataRequestOptions {
   signal?: AbortSignal;
   forceRefresh?: boolean;
   withFallbackReleases?: boolean | "required";
+  allowMusicBrainzFallback?: boolean;
 }
 
 type MetadataParams = Record<string, string | number>;
@@ -250,6 +253,7 @@ const POOL_STATS_CACHE_TTL_SECONDS = 7 * 24 * 60 * 60;
 const POOL_STATS_STALE_TTL_SECONDS = 30 * 24 * 60 * 60;
 const ID_LOOKUP_PATH = "/v1/ids";
 const AUDIO_HINTS_PATH = "/v1/audio";
+const GENRE_LOOKUP_PATH = "/v1/genre-lookup";
 const ID_LOOKUP_KEYS = 100;
 const METADATA_NOT_FOUND_CACHE_TTL_SECONDS = 24 * 60 * 60;
 const METADATA_CACHE_MAX_ENTRIES = 20_000;
@@ -407,6 +411,7 @@ function isEntityMetadataPath(path: string) {
   return (
     path.startsWith("/v1/recording/") ||
     path === AUDIO_HINTS_PATH ||
+    path === GENRE_LOOKUP_PATH ||
     path === PLAYLIST_INDEX_PATH ||
     path.startsWith(PLAYLIST_ARTISTS_PATH) ||
     path === EDITORIAL_INDEX_PATH ||
@@ -809,10 +814,17 @@ function applyReleaseTypeFilter<T extends { type: string; secondaryTypes?: strin
 }
 
 function toMusicbrainzGenres(genres: v.InferOutput<typeof musicbrainzGenreSchema>[] | undefined) {
-  return [...(genres ?? [])]
-    .sort((left, right) => (right.count ?? 0) - (left.count ?? 0))
-    .map((genre) => String(genre.name || "").trim())
-    .filter(Boolean);
+  return formatCatalogGenres(
+    [...(genres ?? [])]
+      .filter((genre) => (genre.count ?? 1) > 0)
+      .sort(
+        (left, right) =>
+          (right.count ?? 0) - (left.count ?? 0) ||
+          String(left.name || "").localeCompare(String(right.name || "")),
+      )
+      .map((genre) => String(genre.name || "").trim())
+      .filter(Boolean),
+  );
 }
 
 function toMusicbrainzLinks(
@@ -910,9 +922,26 @@ async function getMusicbrainzArtistFallback(
 
 const artistCacheKey = (mbid: string) => `${getMetadataBaseUrl()}/v1/artist/${mbid}:{}`;
 
+async function fallbackArtistFromMusicbrainz(
+  mbid: string,
+  cacheKey: string,
+  error: unknown,
+  { allowMusicBrainzFallback, signal }: { allowMusicBrainzFallback: boolean; signal?: AbortSignal },
+) {
+  if (!allowMusicBrainzFallback || !isMetadataNotFoundError(error) || !UUID_REGEX.test(mbid)) {
+    throw error;
+  }
+  const fallback = await getMusicbrainzArtistFallback(mbid, cacheKey, { signal });
+  if (fallback) return fallback;
+  if (musicbrainzArtistFallbackCache.get(mbid) === null) {
+    metadataNotFoundCache.set(cacheKey, true, MUSICBRAINZ_FALLBACK_RETRY_SECONDS);
+  }
+  throw error;
+}
+
 export async function getArtistByMbid(
   mbid: string,
-  { signal, forceRefresh = false }: MetadataRequestOptions = {},
+  { signal, forceRefresh = false, allowMusicBrainzFallback = true }: MetadataRequestOptions = {},
 ) {
   const filled = forceRefresh ? null : musicbrainzArtistFallbackCache.get(mbid);
   if (filled) return filled;
@@ -927,13 +956,10 @@ export async function getArtistByMbid(
     if (forceRefresh) musicbrainzFallbackErrors.delete(cacheKey);
     return toNormalizedArtist(data);
   } catch (error) {
-    if (!isMetadataNotFoundError(error) || !UUID_REGEX.test(mbid)) throw error;
-    const fallback = await getMusicbrainzArtistFallback(mbid, cacheKey, { signal });
-    if (fallback) return fallback;
-    if (musicbrainzArtistFallbackCache.get(mbid) === null) {
-      metadataNotFoundCache.set(cacheKey, true, MUSICBRAINZ_FALLBACK_RETRY_SECONDS);
-    }
-    throw error;
+    return fallbackArtistFromMusicbrainz(mbid, cacheKey, error, {
+      allowMusicBrainzFallback,
+      signal,
+    });
   }
 }
 
@@ -1544,6 +1570,115 @@ export async function getRecordingAudioHints(
     }
   }
   return found;
+}
+
+export interface CatalogGenreLookupResult {
+  albums: Map<string, string[]>;
+  artists: Map<string, string[]>;
+  requestedAlbums: Set<string>;
+  requestedArtists: Set<string>;
+  unsupported: boolean;
+  stoppedEarly: boolean;
+  retryAfterMs?: number;
+}
+
+function normalizeLookupUuids(ids: readonly string[] | undefined): string[] {
+  return [
+    ...new Set(
+      (ids ?? [])
+        .map((id) =>
+          String(id || "")
+            .trim()
+            .toLowerCase(),
+        )
+        .filter((id) => UUID_REGEX.test(id)),
+    ),
+  ].toSorted();
+}
+
+function buildGenreLookupBatches(albumIds: string[], artistIds: string[]) {
+  const batches: { albums: string[]; artists: string[] }[] = [];
+  let albumOffset = 0;
+  let artistOffset = 0;
+  while (albumOffset < albumIds.length || artistOffset < artistIds.length) {
+    const batchAlbums = albumIds.slice(albumOffset, albumOffset + ID_LOOKUP_KEYS);
+    albumOffset += batchAlbums.length;
+    const remaining = ID_LOOKUP_KEYS - batchAlbums.length;
+    const batchArtists =
+      remaining > 0 ? artistIds.slice(artistOffset, artistOffset + remaining) : [];
+    artistOffset += batchArtists.length;
+    batches.push({ albums: batchAlbums, artists: batchArtists });
+  }
+  return batches;
+}
+
+function mergeGenreLookupResponse(
+  result: CatalogGenreLookupResult,
+  batch: { albums: string[]; artists: string[] },
+  response: v.InferOutput<typeof genreLookupSchema>,
+) {
+  for (const id of batch.albums) result.requestedAlbums.add(id);
+  for (const id of batch.artists) result.requestedArtists.add(id);
+  for (const [id, genres] of Object.entries(response.albums)) {
+    result.albums.set(id.toLowerCase(), formatCatalogGenres(genres));
+  }
+  for (const [id, genres] of Object.entries(response.artists)) {
+    result.artists.set(id.toLowerCase(), formatCatalogGenres(genres));
+  }
+}
+
+function handleGenreLookupBatchError(
+  result: CatalogGenreLookupResult,
+  error: unknown,
+  batchIndex: number,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  if (isMetadataNotFoundError(error)) {
+    result.unsupported = true;
+    return;
+  }
+  const failure = asAppError(error);
+  if (failure?.response?.status === 429) {
+    result.retryAfterMs = retryAfterMs(failure);
+  }
+  if (batchIndex === 0) throw error;
+  result.stoppedEarly = true;
+  logger.info("metadata", "Kept catalog genres from completed batches", {
+    reason: safeLogDiagnostic(error),
+  });
+}
+
+export async function lookupCatalogGenres(
+  { albums = [], artists = [] }: { albums?: readonly string[]; artists?: readonly string[] },
+  { signal }: MetadataRequestOptions = {},
+): Promise<CatalogGenreLookupResult> {
+  const result: CatalogGenreLookupResult = {
+    albums: new Map(),
+    artists: new Map(),
+    requestedAlbums: new Set(),
+    requestedArtists: new Set(),
+    unsupported: false,
+    stoppedEarly: false,
+  };
+  const batches = buildGenreLookupBatches(
+    normalizeLookupUuids(albums),
+    normalizeLookupUuids(artists),
+  );
+  for (const [index, batch] of batches.entries()) {
+    const params: MetadataParams = {
+      ...(batch.albums.length && { albums: batch.albums.join(",") }),
+      ...(batch.artists.length && { artists: batch.artists.join(",") }),
+    };
+    try {
+      const response = await request(genreLookupSchema, GENRE_LOOKUP_PATH, params, { signal });
+      mergeGenreLookupResponse(result, batch, response);
+    } catch (error) {
+      handleGenreLookupBatchError(result, error, index, signal);
+      break;
+    }
+  }
+  return result;
 }
 
 const MUSICBRAINZ_RELEASE_BROWSE_LIMIT = 100;

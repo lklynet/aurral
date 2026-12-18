@@ -53,6 +53,8 @@ const RESET_TABLES = [
   "library_artists",
   "custom_artwork",
   "library_scan_runs",
+  "library_catalog_genres",
+  "library_entity_genres",
   "library_search_documents",
   "plugin_user_settings",
   "plugin_user_preferences",

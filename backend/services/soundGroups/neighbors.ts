@@ -3,8 +3,8 @@ import { db } from "../../config/db-sqlite.ts";
 import type { AudioProfilesRow, LibraryMediaFilesRow, LibraryTracksRow } from "../../db/rows.ts";
 import { readFeatures } from "../audioProfiles/profile.ts";
 import { mediaSourceLiteral } from "../libraryQuery/core.ts";
+import { effectiveTrackGenreKeysExpr } from "../libraryQuery/effectiveGenres.ts";
 import type { Profile } from "./profile.ts";
-import { tagsSql } from "./store.ts";
 
 type Sample = Pick<AudioProfilesRow, "bpm" | "features"> & Pick<LibraryMediaFilesRow, "track_id">;
 const sample = db.prepare<[number, number, number], Sample>(`
@@ -43,7 +43,7 @@ const matches = db.prepare<[number, string], Match>(`
     coalesce(t.artist_name,f.artist_tag,ar.name) AS artistName,coalesce(t.artist_mbid,ar.mbid) AS artistMbid,
     a.id AS albumId,a.title AS albumName,coalesce(a.release_group_mbid,a.mbid) AS albumMbid,
     f.duration_ms AS durationMs,
-    CASE WHEN ? THEN concat_ws('|',${tagsSql("tracks", "t.id")},${tagsSql("albums", "a.id")},${tagsSql("artists", "ar.id")}) END AS genres
+    CASE WHEN ? THEN ${effectiveTrackGenreKeysExpr("a.id", "ar.id", "t.id")} END AS genres
   FROM json_each(?) ids CROSS JOIN library_tracks t ON t.id=ids.value
   CROSS JOIN library_media_files f ON f.id=(
     SELECT min(m.id) FROM library_media_files m

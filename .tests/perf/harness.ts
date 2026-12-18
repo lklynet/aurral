@@ -454,6 +454,8 @@ export async function startPerfApp({ artists }: { artists: number }) {
     const { createSession } = await import("../../backend/config/session-helpers.ts");
     const { rebuildLibrarySearchIndex } =
       await import("../../backend/services/librarySearchIndex.ts");
+    const { rebuildLibraryGenreIndex } =
+      await import("../../backend/config/library-genre-index.ts");
     const { rebuildStoredLibraryGenreStats } =
       await import("../../backend/config/library-search-index.ts");
 
@@ -485,6 +487,7 @@ export async function startPerfApp({ artists }: { artists: number }) {
     if (!neighbor) throw new Error("Couldn't create the perf neighbor");
     seedPerfNeighbor(db, neighbor.id, library);
     rebuildLibrarySearchIndex();
+    rebuildLibraryGenreIndex(db);
     rebuildStoredLibraryGenreStats(db);
     const { playlists: playlistTracks, editSongs } = seedPerfPlaylistJobs(db, library);
     const { flowPlaylistConfig } =

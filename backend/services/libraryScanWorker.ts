@@ -885,6 +885,8 @@ const {
     finishLibraryScanAttempt({ force, complete });
     const { scheduleAudioAnalysis } = await import("./audioProfiles/index.ts");
     scheduleAudioAnalysis();
+    const { scheduleLibraryGenreSync } = await import("./libraryCatalogGenres.ts");
+    await scheduleLibraryGenreSync({ delayMs: 2000 });
     const needsFinalBroadcast =
       !announced.sent ||
       metadataResolved ||

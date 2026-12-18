@@ -504,7 +504,7 @@ test("clean up fills in missing tags, keeps favorites, and leaves unmatched file
   assert.deepEqual(items.map((item) => item.status).sort(), ["done", "unmatched"]);
   const { common } = await parseFile(matched);
   assert.equal(common.mbRecordingId, recording(1));
-  assert.deepEqual(common.genres, ["dream pop", "shoegaze"]);
+  assert.deepEqual(common.genres, ["Dream Pop", "Shoegaze"]);
   assert.deepEqual(await readFile(seed), seedBytes);
   assert.notEqual((await stat(seed)).ino, (await stat(matched)).ino);
   assert.deepEqual(await readFile(unmatched), unmatchedBytes);

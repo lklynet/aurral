@@ -1860,6 +1860,29 @@ const addPluginUserTables: Migration = (db) => {
   `);
 };
 
+const storeLibraryCatalogGenres: Migration = (db) => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS library_catalog_genres (
+      entity_kind TEXT NOT NULL CHECK (entity_kind IN ('artist', 'album')),
+      mbid TEXT NOT NULL,
+      genres_json TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'ok' CHECK (status IN ('ok', 'empty', 'not_found')),
+      policy_version INTEGER NOT NULL DEFAULT 1,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (entity_kind, mbid)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS idx_library_albums_release_group_mbid_lower
+      ON library_albums (lower(release_group_mbid))
+      WHERE release_group_mbid IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_library_artists_mbid_lower
+      ON library_artists (lower(mbid))
+      WHERE mbid IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_library_tracks_artist_mbid
+      ON library_tracks (lower(artist_mbid))
+      WHERE artist_mbid IS NOT NULL;
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1939,6 +1962,7 @@ export const migrations: Migration[] = [
   rememberExcludedScrobbles,
   rememberEditorialImpressions,
   addPluginUserTables,
+  storeLibraryCatalogGenres,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {
