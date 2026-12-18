@@ -1,15 +1,24 @@
+import type { MouseEvent } from "react";
 import { Link } from "react-router";
 
-function PlayerMetaLink({ label, path }: { label: string; path: string }) {
+function PlayerMetaLink({
+  label,
+  path,
+  onContextMenu,
+}: {
+  label: string;
+  path: string;
+  onContextMenu?: (event: MouseEvent<HTMLElement>) => void;
+}) {
   if (!label) return null;
   if (path) {
     return (
-      <Link to={path} className="global-player__link">
+      <Link to={path} className="global-player__link" onContextMenu={onContextMenu}>
         {label}
       </Link>
     );
   }
-  return <>{label}</>;
+  return onContextMenu ? <span onContextMenu={onContextMenu}>{label}</span> : <>{label}</>;
 }
 
 export default function PlayerSubtitle({
@@ -19,6 +28,8 @@ export default function PlayerSubtitle({
   artistPath,
   albumLabel = "",
   albumLink = "",
+  onArtistContextMenu,
+  onAlbumContextMenu,
 }: {
   className: string;
   isPreview: boolean;
@@ -26,15 +37,17 @@ export default function PlayerSubtitle({
   artistPath: string;
   albumLabel?: string;
   albumLink?: string;
+  onArtistContextMenu?: (event: MouseEvent<HTMLElement>) => void;
+  onAlbumContextMenu?: (event: MouseEvent<HTMLElement>) => void;
 }) {
   if (!isPreview && !artistLabel && !albumLabel) return null;
   return (
     <span className={className}>
       {isPreview ? "Preview" : null}
       {isPreview && (artistLabel || albumLabel) ? " · " : null}
-      <PlayerMetaLink label={artistLabel} path={artistPath} />
+      <PlayerMetaLink label={artistLabel} path={artistPath} onContextMenu={onArtistContextMenu} />
       {artistLabel && albumLabel ? " · " : null}
-      <PlayerMetaLink label={albumLabel} path={albumLink} />
+      <PlayerMetaLink label={albumLabel} path={albumLink} onContextMenu={onAlbumContextMenu} />
     </span>
   );
 }

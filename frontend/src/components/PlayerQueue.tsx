@@ -15,8 +15,10 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { SortableList } from "./SortableList";
 import { GripVertical, ListMusic, Music, Plus, X } from "./icons";
-import { LibraryItemMenu } from "./LibraryItemMenu";
-import { usePluginActions } from "../hooks/usePluginActions.ts";
+import { MusicItemMenu, type MusicMenu } from "./MusicItemMenu";
+import { queueEntryToSong, useSongMenu } from "./TrackActions";
+import type { FavoriteControl } from "./FavoriteButton";
+import { useTrackFavorites } from "../hooks/useTrackFavorites";
 import {
   useAudioQueue,
   useAudioQueueActions,
@@ -90,6 +92,8 @@ interface QueueRowProps {
   measureRef?: (node: HTMLElement | null) => void;
   pinnedTop?: number;
   addedBy?: LoungeAddedBy | null;
+  menu: MusicMenu;
+  favorite?: FavoriteControl | null;
   onPlay: (index: number) => void;
   onRemove: (entryId: string) => void;
 }
@@ -125,6 +129,8 @@ const QueueRow = memo(function QueueRow({
   measureRef,
   pinnedTop,
   addedBy,
+  menu,
+  favorite,
   onPlay,
   onRemove,
 }: QueueRowProps) {
@@ -137,9 +143,6 @@ const QueueRow = memo(function QueueRow({
     transition,
     isDragging,
   } = useSortable({ id: track.entryId });
-  const pluginItems = usePluginActions();
-  const trackPluginItems =
-    track.libraryTrackId != null ? pluginItems("track", { trackIds: [track.libraryTrackId] }) : [];
   const title = track.title || "Track";
   const setRefs = useCallback(
     (node: HTMLLIElement | null) => {
@@ -163,12 +166,14 @@ const QueueRow = memo(function QueueRow({
     <li
       ref={setRefs}
       data-index={itemIndex}
+      data-library-menu-target
       className={`player-queue__item${isDragging ? " is-dragging" : ""}`}
       style={style}
     >
       <button
         type="button"
         ref={setActivatorNodeRef}
+        data-drag-handle
         className="player-queue__handle"
         aria-label={`Reorder ${title}`}
         {...attributes}
@@ -183,13 +188,12 @@ const QueueRow = memo(function QueueRow({
           <QueueRowArtist artist={playbackSubtitle(track, track.artist)} addedBy={addedBy} />
         </span>
       </button>
-      {trackPluginItems.length > 0 ? (
-        <LibraryItemMenu
-          items={trackPluginItems}
-          label={`Plugin actions for ${title}`}
-          triggerClassName="player-queue__remove"
-        />
-      ) : null}
+      <MusicItemMenu
+        label={title}
+        {...menu}
+        favorite={favorite}
+        triggerClassName="player-queue__remove"
+      />
       <TooltipButton
         title="Remove from queue"
         aria-label={`Remove ${title} from queue`}
@@ -211,6 +215,7 @@ interface QueueListProps {
 const QueueList = memo(function QueueList({ entries, className = "", onReorder }: QueueListProps) {
   const { skipTo, removeFromQueue } = useAudioQueueActions();
   const { addedByEntryId } = useLounge();
+  const songMenu = useSongMenu();
   const [listNode, setListNode] = useState<HTMLOListElement | null>(null);
   const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
@@ -280,6 +285,10 @@ const QueueList = memo(function QueueList({ entries, className = "", onReorder }
   });
 
   const virtualItems = windowed ? virtualizer.getVirtualItems() : [];
+  const visibleIndexes = windowed ? virtualItems.map((item) => item.index) : undefined;
+  const tracks = useMemo(() => entries.map(({ track }) => track), [entries]);
+  const favoriteFor = useTrackFavorites(tracks, visibleIndexes);
+  const menuFor = (track: QueueTrack) => songMenu(queueEntryToSong(track), track).menu;
   const pinned = virtualItems.find(
     (item) =>
       item.index === pickedIndex &&
@@ -327,6 +336,12 @@ const QueueList = memo(function QueueList({ entries, className = "", onReorder }
                   measureRef={measureRef}
                   pinnedTop={pinned?.index === item.index ? pinned.start - scrollMargin : undefined}
                   addedBy={addedByEntryId.get(entry.track.entryId)}
+                  menu={menuFor(entry.track)}
+                  favorite={
+                    entry.track.isPreview && !entry.track.favoriteId
+                      ? null
+                      : favoriteFor(entry.track)
+                  }
                   onPlay={skipTo}
                   onRemove={removeFromQueue}
                 />
@@ -338,6 +353,10 @@ const QueueList = memo(function QueueList({ entries, className = "", onReorder }
                 track={entry.track}
                 queueIndex={entry.index}
                 addedBy={addedByEntryId.get(entry.track.entryId)}
+                menu={menuFor(entry.track)}
+                favorite={
+                  entry.track.isPreview && !entry.track.favoriteId ? null : favoriteFor(entry.track)
+                }
                 onPlay={skipTo}
                 onRemove={removeFromQueue}
               />

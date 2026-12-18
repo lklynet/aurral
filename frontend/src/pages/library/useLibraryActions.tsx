@@ -1,6 +1,6 @@
 import { useTasteMenuItem } from "../../hooks/useTasteMenuItem";
-import { trackTasteKey } from "../../../../lib/tasteProfile.ts";
-import { TrackDownloadButton, downloadMenuItem } from "../../components/TrackDownloadStatus";
+import { TrackDownloadButton } from "../../components/TrackDownloadStatus";
+import { trackMenuItems } from "../../components/TrackActions";
 import { trackLibraryRescan } from "./libraryRescans.ts";
 import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { parseResponse } from "hono/client";
@@ -10,7 +10,6 @@ import {
   Fingerprint,
   ImagePlus,
   Info,
-  Music,
   Plus,
   RefreshCw,
   ScanSearch,
@@ -19,7 +18,6 @@ import {
   SlidersHorizontal,
   Tag,
   Trash2,
-  User,
 } from "../../components/icons";
 import { useAlbumListMonitoring } from "../../components/AlbumMonitoring";
 import { useTrackMonitoring } from "../../components/TrackMonitoring";
@@ -1788,24 +1786,16 @@ export function useLibraryActions({
       [
         canUsePlaylists && buildTrackAddToPlaylistItem(track),
         ...buildTrackFriendCopyItem(track, album, trackFriend, numericTrackId, friendCopyBusy),
-        downloadMenuItem(download),
-        artistLink
-          ? {
-              id: "go-to-artist",
-              label: "Open artist",
-              icon: User,
-              to: artistLink,
-            }
-          : null,
-        albumPath
-          ? {
-              id: "go-to-album",
-              label: "Open album",
-              icon: Music,
-              to: albumPath,
-            }
-          : null,
-        tasteItem(trackTasteKey(track.artistName || artist?.name, track.title)),
+        ...trackMenuItems({
+          track: {
+            artistName: track.artistName || artist?.name || "",
+            trackName: track.title || "",
+          },
+          tasteItem,
+          download,
+          artistLink: artistLink ? { to: artistLink } : null,
+          albumLink: albumPath ? { to: albumPath } : null,
+        }),
         !trackFriend ? shareMenuItem({ kind: "track", entity: track }, { artist, album }) : null,
       ],
       [managementItem(manageItems), ...pluginMenuItems("track", { trackIds: [track.id] })],
