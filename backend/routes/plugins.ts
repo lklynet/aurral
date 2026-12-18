@@ -5,11 +5,7 @@ import { requireAdmin, requireAuth, requireUserAccount } from "../middleware/gua
 import type { AppEnv } from "../middleware/requestUser.ts";
 import { validate } from "../middleware/validate.ts";
 import { stopAllPlugins } from "../services/plugins/pluginHost.ts";
-import {
-  createPluginDevKey,
-  listPluginDevKeys,
-  revokePluginDevKey,
-} from "../services/plugins/pluginDevKeys.ts";
+import { createScopedKey, listScopedKeys, revokeScopedKey } from "../services/scopedKeys.ts";
 import {
   discardPluginLink,
   fetchOfficialCatalog,
@@ -185,15 +181,17 @@ export default new Hono<AppEnv>()
       return c.json({ ok: true }, 200);
     },
   )
-  .get("/dev-keys", requireAuth, requireAdmin, (c) => c.json({ keys: listPluginDevKeys() }, 200))
-  .post("/dev-keys", requireAuth, requireAdmin, (c) => c.json(createPluginDevKey(), 200))
+  .get("/dev-keys", requireAuth, requireAdmin, (c) =>
+    c.json({ keys: listScopedKeys("plugins") }, 200),
+  )
+  .post("/dev-keys", requireAuth, requireAdmin, (c) => c.json(createScopedKey("plugins"), 200))
   .delete(
     "/dev-keys/:keyId",
     requireAuth,
     requireAdmin,
     validate("param", v.object({ keyId: v.pipe(v.string(), v.toNumber(), v.integer()) })),
     (c) => {
-      revokePluginDevKey(c.req.valid("param").keyId);
+      revokeScopedKey("plugins", c.req.valid("param").keyId);
       return c.json({ ok: true }, 200);
     },
   )

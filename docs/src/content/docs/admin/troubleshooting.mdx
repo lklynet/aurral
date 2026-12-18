@@ -9,11 +9,11 @@ Start with **Settings > System > Storage > Run checks**. Most file problems show
 
 Open **Settings > System > Logs**. **Problems** groups the warnings and errors from the last day, with how often each happened. Select one to see its lines. **Download** saves the last day of the log, and **Copy problems** copies its warnings and errors. Passwords, tokens, and API keys are masked before they are saved, so the log is safe to attach to an issue.
 
-Once you've dealt with the problems listed, **Start fresh** hides them so only new ones show, in the Problems view and the problem counts you copy. Nothing is deleted, and **Show earlier** brings them back.
+Once you've dealt with the problems listed, **Start fresh** hides them so only new ones show, in the Problems view and the agent links. Nothing is deleted, and **Show earlier** brings them back.
 
 To see more detail, turn on **Debug logging**, reproduce the problem, and turn it off again.
 
-**Agent triage** copies a troubleshooting prompt with your Aurral version, counts of error and warning groups, debug status and a link to the public troubleshooting playbook. Describe what went wrong after pasting it. If the agent needs more detail, review the relevant log lines and remove private information before sharing them.
+**Agent triage** creates a temporary key that only reads logs (and starts fresh after you say yes) and copies a prompt with live log links and the public troubleshooting playbook. Describe what went wrong after pasting it. Each key expires after 24 hours, and you can revoke active keys at any time on the same page.
 
 Older prompts included links with your admin API key. Rotate the key in **Settings > System** to revoke those links.
 

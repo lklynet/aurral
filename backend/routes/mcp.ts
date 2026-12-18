@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import * as v from "valibot";
 import type { AppEnv } from "../middleware/requestUser.ts";
-import { verifyPluginDevKey } from "../services/plugins/pluginDevKeys.ts";
+import { extractScopedBearerKey, verifyScopedKey } from "../services/scopedKeys.ts";
 import {
   callPluginTool,
   PLUGIN_MCP_SERVER,
@@ -62,9 +62,8 @@ async function handle(request: RpcRequest) {
 export default new Hono<AppEnv>()
   .basePath("/mcp")
   .use(async (c, next) => {
-    const header = c.req.header("authorization") ?? "";
-    const key = header.startsWith("Bearer ") ? header.slice(7).trim() : null;
-    if (!verifyPluginDevKey(key))
+    const key = extractScopedBearerKey("plugins", c.req.header("authorization"));
+    if (!verifyScopedKey("plugins", key))
       return c.json({ error: "Create a developer key in Settings > Plugins" }, 401);
     await next();
   })

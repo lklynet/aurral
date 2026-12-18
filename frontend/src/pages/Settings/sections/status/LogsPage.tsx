@@ -9,11 +9,14 @@ import PillToggle from "../../../../components/PillToggle";
 import RelativeTime from "../../../../components/RelativeTime";
 import { Select, type SelectOption } from "../../../../components/Select";
 import TooltipButton from "../../../../components/TooltipButton";
+import { useAuth } from "../../../../contexts/AuthContext";
 import { queryClient, queryKeys } from "../../../../queryClient.ts";
 import { logsClient } from "../../../../utils/api/clients/logs.ts";
+import { API_BASE_URL } from "../../../../utils/api/core.ts";
 import { getApiErrorMessage } from "../../../../utils/api/errors.ts";
-import { formatDate, formatTime } from "../../../../utils/dateTime.ts";
+import { formatDate, formatRelativeTime, formatTime } from "../../../../utils/dateTime.ts";
 import { copyText } from "../../../../utils/shareLink.ts";
+import { SettingsTextarea } from "../../components/SettingsField";
 import { useServerSettings } from "../../SettingsProviders";
 import {
   SettingsGroup,
@@ -88,7 +91,24 @@ async function exportText(level: LogLevel) {
   return response.text();
 }
 
-function triagePrompt({ problems, freshSince, debug }: Problems) {
+function triagePrompt(key: string) {
+  const link = (path: string, query?: Record<string, string>) => {
+    const url = new URL(`${API_BASE_URL}/logs/${path}`, window.location.href);
+    if (query) url.search = new URLSearchParams(query).toString();
+    return url.href;
+  };
+  return [
+    `Diagnose problems in my Aurral server by following ${PLAYBOOK_URL}`,
+    `Send the header Authorization: Bearer ${key}`,
+    "This temporary triage key only reads logs (and starts fresh after I say yes), expires in 24 hours, and must never be posted anywhere.",
+    `Problems from the last day, grouped: ${link("problems")}`,
+    `Full log with version and integrations: ${link("export", { level: "warn" })}`,
+    `Start fresh, by POST, only after I say yes: ${link("fresh")}`,
+    "What went wrong: ",
+  ].join("\n");
+}
+
+function legacyTriagePrompt({ problems, freshSince, debug }: Problems) {
   const errors = problems.filter((problem) => problem.level === "error").length;
   const warnings = problems.length - errors;
   return [
@@ -348,6 +368,109 @@ function StreamView({ fp, onClearFp }: { fp: string | null; onClearFp: () => voi
   );
 }
 
+function AgentTriageRows({ problems }: { problems: Problems | undefined }) {
+  const { hasFeature } = useAuth();
+  const { showSuccess, showError } = useServerSettings();
+  const [prompt, setPrompt] = useState<string | null>(null);
+  const supportsTriageKeys = hasFeature("logTriageKeys");
+  const triageKeys = useQuery({
+    queryKey: queryKeys.logTriageKeys,
+    queryFn: ({ signal }) =>
+      parseResponse(logsClient["triage-keys"].$get({}, { init: { signal } })),
+    enabled: supportsTriageKeys,
+  });
+  const refreshTriageKeys = () =>
+    queryClient.invalidateQueries({ queryKey: queryKeys.logTriageKeys });
+  const copyTriage = useMutation({
+    mutationFn: async () => {
+      let text: string | null = null;
+      if (supportsTriageKeys) {
+        const { key } = await parseResponse(logsClient["triage-keys"].$post());
+        text = triagePrompt(key);
+      } else if (problems) {
+        text = legacyTriagePrompt(problems);
+      }
+      if (!text) return null;
+      const copied = await copyText(text);
+      setPrompt(copied ? null : text);
+      return copied;
+    },
+    onSuccess: (copied) => {
+      if (copied) showSuccess("Prompt copied. Paste it into your agent.");
+    },
+    onError: (error) => showError(getApiErrorMessage(error, "Couldn't create a triage key.")),
+    onSettled: () => {
+      if (supportsTriageKeys) void refreshTriageKeys();
+    },
+  });
+  const revokeTriageKey = useMutation({
+    mutationFn: (keyId: number) =>
+      parseResponse(
+        logsClient["triage-keys"][":keyId"].$delete({ param: { keyId: String(keyId) } }),
+      ),
+    onError: (error) => showError(getApiErrorMessage(error, "Couldn't revoke the triage key.")),
+    onSettled: refreshTriageKeys,
+  });
+
+  return (
+    <>
+      <SettingsRow
+        label="Agent triage"
+        help={
+          supportsTriageKeys
+            ? "Copies a prompt with live log links and a temporary key. Expires in 24 hours."
+            : "Includes the version, problem counts and debug status. Logs and credentials stay private."
+        }
+      >
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          onClick={() => copyTriage.mutate()}
+          disabled={copyTriage.isPending || (!supportsTriageKeys && !problems)}
+        >
+          {copyTriage.isPending ? <DotLoader size="xs" label={null} /> : null}
+          Copy prompt
+        </button>
+      </SettingsRow>
+      {prompt ? (
+        <SettingsRow
+          label="Prompt"
+          help="Your browser didn't allow copying. Copy this into your agent."
+          stack
+        >
+          <SettingsTextarea
+            readOnly
+            rows={6}
+            value={prompt}
+            aria-label="Agent triage prompt"
+            onFocus={(event) => event.currentTarget.select()}
+          />
+        </SettingsRow>
+      ) : null}
+      {(triageKeys.data?.keys ?? []).map((key) => (
+        <SettingsRow
+          key={key.id}
+          label={<code className="settings-code">aurral_triage_…{key.hint}</code>}
+          help={
+            key.lastUsedAt
+              ? `Used ${formatRelativeTime(new Date(key.lastUsedAt))}`
+              : `Expires ${formatRelativeTime(new Date(key.expiresAt))}`
+          }
+        >
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => revokeTriageKey.mutate(key.id)}
+            disabled={revokeTriageKey.isPending}
+          >
+            Revoke
+          </button>
+        </SettingsRow>
+      ))}
+    </>
+  );
+}
+
 export function LogsPage() {
   const { showSuccess, showError } = useServerSettings();
   const [tab, setTab] = useState<Tab>("problems");
@@ -368,11 +491,6 @@ export function LogsPage() {
     onSuccess: () => showSuccess("Copied the last day of warnings and errors."),
     onError: (error) => showError(getApiErrorMessage(error, "Couldn't copy the log.")),
   });
-  const copyTriage = async () => {
-    if (!problems.data) return;
-    if (await copyText(triagePrompt(problems.data))) showSuccess("Copied diagnostic prompt.");
-    else showError("Couldn't copy the prompt.");
-  };
   const download = useMutation({
     mutationFn: async () => {
       const url = URL.createObjectURL(new Blob([await exportText("info")]));
@@ -453,19 +571,7 @@ export function LogsPage() {
             aria-label="Debug logging"
           />
         </SettingsRow>
-        <SettingsRow
-          label="Agent triage"
-          help="Includes the version, problem counts and debug status. Logs and credentials stay private."
-        >
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={copyTriage}
-            disabled={!problems.data}
-          >
-            Copy prompt
-          </button>
-        </SettingsRow>
+        <AgentTriageRows problems={problems.data} />
       </SettingsGroup>
     </SettingsPage>
   );

@@ -193,6 +193,11 @@ Connect devices, `GET /api/player/state` returns the current `PlaybackSnapshot`,
 `add_to_queue`, `play`, `pause`, `seek`, etc.) to a target or active device. Plugin credentials
 require the `playerControl` capability (`403` otherwise).
 
+With `logTriageKeys`, admins manage 24-hour scoped triage keys with `GET /api/logs/triage-keys`,
+`POST /api/logs/triage-keys`, and `DELETE /api/logs/triage-keys/:keyId`. Sending
+`Authorization: Bearer <key>` authenticates `GET /api/logs`, `GET /api/logs/problems`,
+`GET /api/logs/export`, and `POST /api/logs/fresh` without granting access to other endpoints.
+
 The registry is `lib/apiContract.ts`. A capability change updates that
 registry and this reference. The response checks in `.tests/api/` pin the fields
 below through HTTP requests.

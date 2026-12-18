@@ -217,3 +217,76 @@ test("starting fresh hides earlier problems until it is undone", async () => {
     "fp-slskd",
   ]);
 });
+
+test("temporary triage keys only read logs and start fresh, stay isolated from plugin keys, and can be revoked", async () => {
+  assert.equal((await fetch(`${baseUrl}/api/logs/triage-keys`)).status, 401);
+  const asMember = signedInAs(member).route("/", api);
+  assert.equal((await asMember.request("/logs/triage-keys")).status, 403);
+  assert.equal((await asMember.request("/logs/triage-keys", { method: "POST" })).status, 403);
+
+  const created = await withKey("/logs/triage-keys", { method: "POST" });
+  assert.equal(created.status, 200);
+  const { key, expiresAt } = await created.json();
+  assert.match(key, /^aurral_triage_/);
+  assert.ok(expiresAt > Date.now() + 23 * 60 * 60_000);
+
+  const withBearer = (path: string, token: string, init: RequestInit = {}) =>
+    fetch(`${baseUrl}/api${path}`, {
+      ...init,
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        ...init.headers,
+      },
+    });
+
+  assert.equal((await withBearer("/logs/problems", "aurral_triage_guess")).status, 401);
+  assert.equal((await withBearer("/logs/problems", key)).status, 200);
+  assert.equal((await withBearer("/logs?level=warn", key)).status, 200);
+  assert.equal((await withBearer("/logs/export?level=warn", key)).status, 200);
+  assert.equal((await withBearer("/logs/fresh", key, { method: "POST" })).status, 200);
+  await withKey("/logs/fresh", { method: "DELETE" });
+
+  assert.equal(
+    (
+      await withBearer("/logs/debug", key, {
+        method: "PUT",
+        body: JSON.stringify({ enabled: true }),
+      })
+    ).status,
+    401,
+  );
+  assert.equal((await withBearer("/logs/fresh", key, { method: "DELETE" })).status, 401);
+  assert.equal((await withBearer("/logs/triage-keys", key)).status, 401);
+  assert.equal((await withBearer("/logs/triage-keys", key, { method: "POST" })).status, 401);
+  assert.equal((await withBearer("/settings", key)).status, 401);
+  assert.equal(
+    (
+      await withBearer("/mcp", key, {
+        method: "POST",
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      })
+    ).status,
+    401,
+  );
+
+  const pluginKeyResponse = await withKey("/plugins/dev-keys", { method: "POST" });
+  assert.equal(pluginKeyResponse.status, 200);
+  const { key: pluginKey } = await pluginKeyResponse.json();
+  assert.equal((await withBearer("/logs/problems", pluginKey)).status, 401);
+
+  const listedTriage = (await (await withKey("/logs/triage-keys")).json()).keys;
+  const listedPlugin = (await (await withKey("/plugins/dev-keys")).json()).keys;
+  assert.equal(listedTriage.length, 1);
+  assert.equal(listedPlugin.length, 1);
+  assert.equal(listedTriage[0].hint, key.slice(-4));
+  assert.equal(typeof listedTriage[0].lastUsedAt, "number");
+
+  await withKey(`/logs/triage-keys/${listedPlugin[0].id}`, { method: "DELETE" });
+  assert.equal((await (await withKey("/plugins/dev-keys")).json()).keys.length, 1);
+
+  await withKey(`/logs/triage-keys/${listedTriage[0].id}`, { method: "DELETE" });
+  assert.equal((await withBearer("/logs/problems", key)).status, 401);
+  assert.equal((await (await withKey("/logs/triage-keys")).json()).keys.length, 0);
+  await withKey(`/plugins/dev-keys/${listedPlugin[0].id}`, { method: "DELETE" });
+});
