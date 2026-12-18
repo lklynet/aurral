@@ -24,7 +24,12 @@ import {
   type SearchItem,
 } from "../utils/searchNavigation";
 import { addRecentSearch, clearRecentSearches, readRecentSearches } from "../utils/recentSearches";
-import { SUGGEST_LIMIT, TAG_SUGGESTIONS_LIMIT, isEditableTarget } from "../utils/globalSearchUtils";
+import {
+  SUGGEST_LIMIT,
+  TAG_SUGGESTIONS_LIMIT,
+  isEditableTarget,
+  isOutsideSearchEvent,
+} from "../utils/globalSearchUtils";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { Clock, Search, ArrowRight, X } from "./icons";
 import { DotLoader } from "./DotLoader";
@@ -280,12 +285,7 @@ function GlobalSearch() {
 
   useEffect(() => {
     const handleOutside = (event: Event) => {
-      if (
-        searchContainerRef.current &&
-        event.target instanceof Element &&
-        !event.composedPath().includes(searchContainerRef.current) &&
-        !event.target.closest('[role="menu"], [role="dialog"]')
-      ) {
+      if (isOutsideSearchEvent(event, searchContainerRef.current)) {
         closeAutocomplete();
       }
     };

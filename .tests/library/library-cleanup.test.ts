@@ -788,7 +788,9 @@ test("automatic upgrades reach monitored Library tracks that Aurral did not down
     mp3,
   );
   await scanMusicRoot({ rootPath: root, source: "aurral" });
-  db.prepare("UPDATE library_tracks SET monitored = 1 WHERE title = 'Low'").run();
+  db.prepare(
+    "UPDATE library_album_tracks SET monitored = 1 WHERE track_id IN (SELECT id FROM library_tracks WHERE title = 'Low')",
+  ).run();
   const queued: string[] = [];
   const originalEnqueue = downloadTracker.enqueueDownloadPipeline;
   downloadTracker.enqueueDownloadPipeline = (id) => queued.push(id) > 0;
@@ -860,7 +862,9 @@ test("an upgrade with MusicBrainz tags keeps the Library track, its favorites, i
   const track = db
     .prepare<unknown[], Rows.LibraryTracksRow>("SELECT * FROM library_tracks WHERE title = 'Low'")
     .get();
-  db.prepare("UPDATE library_tracks SET monitored = 1 WHERE id = ?").run(requireValue(track).id);
+  db.prepare("UPDATE library_album_tracks SET monitored = 1 WHERE track_id = ?").run(
+    requireValue(track).id,
+  );
   db.prepare("INSERT INTO users (id, username, password_hash) VALUES (8, 'listener', 'x')").run();
   db.prepare(
     "INSERT INTO subsonic_stars (user_id, entity_kind, entity_key, created_at) VALUES (8, 'song', ?, 1)",
@@ -907,7 +911,15 @@ test("an upgrade with MusicBrainz tags keeps the Library track, its favorites, i
     .all();
   assert.equal(tracks.length, 1);
   assert.equal(tracks[0]?.identity_key, `recording:${recording}`);
-  assert.equal(tracks[0]?.monitored, 1);
+  assert.equal(
+    db
+      .prepare<[number], Rows.LibraryAlbumTracksRow["monitored"]>(
+        "SELECT monitored FROM library_album_tracks WHERE track_id = ? LIMIT 1",
+      )
+      .pluck()
+      .get(requireValue(tracks[0]).id),
+    1,
+  );
   assert.equal(
     db
       .prepare<unknown[], Rows.SubsonicStarsRow["entity_key"]>(

@@ -223,10 +223,12 @@ test("saving album details does not enable monitoring or acquisition", async () 
   );
   assert.equal(
     db
-      .prepare<[], { monitored: number }>(
-        "SELECT monitored FROM library_tracks WHERE title = 'A new song'",
+      .prepare<[number], { monitored: number }>(
+        `SELECT link.monitored FROM library_album_tracks AS link
+         JOIN library_tracks AS track ON track.id = link.track_id
+         WHERE link.album_id = ? AND track.title = 'A new song'`,
       )
-      .get()?.monitored,
+      .get(album.id)?.monitored,
     0,
   );
   assert.equal(downloadTracker.getAll().length, 0);

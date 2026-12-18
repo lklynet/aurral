@@ -306,7 +306,7 @@ function buildLibraryAlbumRow(params: {
     params.albumTracks.indexOf(track),
     params.albumTracks,
     undefined,
-    { hideFriendDot },
+    { hideFriendDot, album: params.libraryAlbum },
   );
   const hasFile = Boolean(firstAvailableFile(track));
   const releaseTrack = entry.releaseTrack;

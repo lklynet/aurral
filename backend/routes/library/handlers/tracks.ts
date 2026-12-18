@@ -107,7 +107,10 @@ const requireTrackDeletion = createMiddleware<AppEnv>(async (c, next) => {
   await next();
 });
 
-const trackMonitoringInput = v.object({ monitored: v.optional(v.boolean()) });
+const trackMonitoringInput = v.object({
+  monitored: v.optional(v.boolean()),
+  albumId: v.optional(v.union([v.number(), v.string()])),
+});
 
 const queueQuery = v.object({ page: v.optional(v.string()), pageSize: v.optional(v.string()) });
 
@@ -179,10 +182,11 @@ export default new Hono<AppEnv>()
     requirePermission("changeMonitoring"),
     validate("json", trackMonitoringInput),
     async (c) => {
-      const { monitored } = c.req.valid("json");
+      const { monitored, albumId } = c.req.valid("json");
       try {
         const result = await libraryManager.setTrackMonitoring(c.req.param("trackId"), {
           monitored,
+          albumId,
         });
         if (isFailure(result)) {
           const { error, statusCode, ...details } = result;

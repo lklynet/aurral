@@ -54,7 +54,7 @@ type LibraryTrackRecord = {
   libraryArtistId?: number | null;
   metadata: LibraryMetadata | null;
   monitored: boolean;
-  albums: { albumId: number; discNumber: number; trackNumber: number }[];
+  albums: { albumId: number; discNumber: number; trackNumber: number; monitored?: boolean }[];
   files: LibraryTrackFile[];
   sources: string[];
   available: boolean;
@@ -229,7 +229,7 @@ const buildTrack = (track: LibraryTrackRecord, album: ReadAlbum) => {
     addedAt: null,
     managed: Boolean(album.managed),
     monitorMode: album.monitorMode ?? null,
-    monitored: track.monitored !== false,
+    monitored: relation ? relation.monitored !== false : track.monitored !== false,
     sources: track.sources,
     ...trackFileFields(file),
   };

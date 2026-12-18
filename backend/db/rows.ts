@@ -322,6 +322,7 @@ export interface LibraryAlbumTracksRow {
   track_id: number;
   disc_number: number;
   track_number: number;
+  monitored: number;
   created_at: number;
 }
 

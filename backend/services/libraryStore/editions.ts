@@ -888,21 +888,31 @@ function upsertMissingListedTrack(album: LibraryAlbumsRow, track: PlannedRelease
 
 function applyAlbumTrackMoves(albumId: number, moves: TrackPositionMove[]) {
   if (moves.length === 0) return;
+  const readMonitored = db
+    .prepare<[number, number, number, number], number>(
+      `SELECT monitored FROM library_album_tracks
+       WHERE album_id = ? AND track_id = ? AND disc_number = ? AND track_number = ?`,
+    )
+    .pluck();
   const removePos = db.prepare<[number, number, number, number]>(
     `DELETE FROM library_album_tracks
      WHERE album_id = ? AND track_id = ? AND disc_number = ? AND track_number = ?`,
   );
-  const insertPos = db.prepare<[number, number, number, number, number]>(
+  const insertPos = db.prepare<[number, number, number, number, number, number]>(
     `INSERT OR IGNORE INTO library_album_tracks
-     (album_id, track_id, disc_number, track_number, created_at)
-     VALUES (?, ?, ?, ?, ?)`,
+     (album_id, track_id, disc_number, track_number, monitored, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
   );
   const timestamp = now();
-  for (const move of moves) {
+  const preserved = moves.map((move) => ({
+    move,
+    monitored: readMonitored.get(albumId, move.trackId, move.oldDisc, move.oldTrack) ?? 1,
+  }));
+  for (const { move } of preserved) {
     removePos.run(albumId, move.trackId, move.oldDisc, move.oldTrack);
   }
-  for (const move of moves) {
-    insertPos.run(albumId, move.trackId, move.discNumber, move.trackNumber, timestamp);
+  for (const { move, monitored } of preserved) {
+    insertPos.run(albumId, move.trackId, move.discNumber, move.trackNumber, monitored, timestamp);
   }
 }
 

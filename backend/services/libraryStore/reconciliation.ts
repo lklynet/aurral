@@ -458,13 +458,20 @@ export function mergeReleaseKeyedLibraryAlbums() {
   db.transaction(() => {
     for (const pair of pairs) {
       db.prepare<[number, number, number]>(
-        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, created_at)
-         SELECT ?, link.track_id, link.disc_number, link.track_number, link.created_at
+        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, monitored, created_at)
+         SELECT ?, link.track_id, link.disc_number, link.track_number, link.monitored, link.created_at
          FROM library_album_tracks AS link
          WHERE link.album_id = ? AND NOT EXISTS (
            SELECT 1 FROM library_album_tracks AS kept WHERE kept.album_id = ? AND kept.track_id = link.track_id
          )`,
       ).run(pair.albumId, pair.duplicateId, pair.albumId);
+      db.prepare<[number, number]>(
+        `UPDATE library_album_tracks
+         SET monitored = 1
+         WHERE album_id = ? AND track_id IN (
+           SELECT track_id FROM library_album_tracks WHERE album_id = ? AND monitored = 1
+         )`,
+      ).run(pair.albumId, pair.duplicateId);
       db.prepare<[number, number]>(
         "UPDATE library_media_files SET album_id = ? WHERE album_id = ?",
       ).run(pair.albumId, pair.duplicateId);
@@ -766,6 +773,9 @@ function splitLegacyTracks(moves: LegacyKeyedMove[], removedTrackIds: number[]) 
     if (track.monitored === 1) {
       for (const target of targets) {
         db.prepare<[number]>("UPDATE library_tracks SET monitored = 1 WHERE id = ?").run(target.id);
+        db.prepare<[number]>(
+          "UPDATE library_album_tracks SET monitored = 1 WHERE track_id = ?",
+        ).run(target.id);
       }
     }
     const hasFiles = db

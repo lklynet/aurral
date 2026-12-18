@@ -250,4 +250,39 @@ test("track status filters check track monitoring instead of album monitoring", 
     ),
     [watchedOnWatched.id, unwatchedOnWatched.id, sharedWatched.id].sort((a, b) => a - b),
   );
+
+  db.prepare(
+    "UPDATE library_album_tracks SET monitored = 0 WHERE album_id = ? AND track_id = ?",
+  ).run(unwatchedAlbum.id, sharedWatched.id);
+
+  assert.deepEqual(trackTitles("monitored"), [
+    "Shared Watched",
+    "Watched On Unwatched",
+    "Watched On Watched",
+  ]);
+  assert.deepEqual(trackTitles("unmonitored"), ["Unwatched On Unwatched", "Unwatched On Watched"]);
+  assert.deepEqual(
+    getLibraryPage({
+      kind: "tracks",
+      availableOnly: LIBRARY_VIEW,
+      pageSize: 100,
+      albumId: watchedAlbum.id,
+      status: "monitored",
+    })
+      .items.map((track) => track.title)
+      .sort(),
+    ["Shared Watched", "Watched On Watched"],
+  );
+  assert.deepEqual(
+    getLibraryPage({
+      kind: "tracks",
+      availableOnly: LIBRARY_VIEW,
+      pageSize: 100,
+      albumId: unwatchedAlbum.id,
+      status: "unmonitored",
+    })
+      .items.map((track) => track.title)
+      .sort(),
+    ["Missing On Unwatched", "Shared Watched", "Unwatched On Unwatched"],
+  );
 });

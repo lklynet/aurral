@@ -137,6 +137,7 @@ export type LibraryCanonicalRow = {
   track_file_genres?: string | null;
   disc_number: LibraryAlbumTracksRow["disc_number"];
   track_number: LibraryAlbumTracksRow["track_number"];
+  album_track_monitored: LibraryAlbumTracksRow["monitored"];
 } & LibraryCanonicalMedia;
 
 export type LibraryTrackFile = {
@@ -361,6 +362,7 @@ export const CANONICAL_SELECT = `SELECT
   ${indexedGenresSelectSql("tracks", "track.id", "file")} AS track_file_genres,
   album_track.disc_number,
   album_track.track_number,
+  album_track.monitored AS album_track_monitored,
   media.id AS media_id,
   media.album_id AS media_album_id,
   media.source AS media_source,
@@ -390,6 +392,7 @@ export interface LibraryTrackAlbumRef {
   albumId: number;
   discNumber: number;
   trackNumber: number;
+  monitored?: boolean;
 }
 
 export interface LibraryAlbum {
@@ -564,6 +567,7 @@ function upsertRowEntities(
   const artist = upsertArtistEntity(row, artists, artistManagement);
   const album = upsertAlbumEntity(row, albums, albumManagement);
 
+  const relationMonitored = row.album_track_monitored !== 0;
   let track = tracks.get(row.track_id);
   if (!track) {
     const trackArtistMbids = parseTrackArtistMbids(
@@ -581,25 +585,31 @@ function upsertRowEntities(
       createdAt: row.track_created_at,
       metadata: readLibraryMetadata(row.track_metadata_json),
       indexedGenres: toIndexedEntityGenres(row.track_catalog_genres, row.track_file_genres),
-      monitored: row.track_monitored !== 0,
+      monitored: relationMonitored,
       albums: [],
       files: [],
       sources: [],
       available: false,
     };
     tracks.set(row.track_id, track);
+  } else if (relationMonitored) {
+    track.monitored = true;
   }
   track.managed = Boolean(album.managed);
   track.monitorMode = album.monitorMode ?? null;
 
   pushUnique(artist.albumIds, album.id);
   pushUnique(album.trackIds, track.id);
-  if (!track.albums.some((entry) => entry.albumId === album.id)) {
+  const existingRelation = track.albums.find((entry) => entry.albumId === album.id);
+  if (!existingRelation) {
     track.albums.push({
       albumId: album.id,
       discNumber: row.disc_number,
       trackNumber: row.track_number,
+      monitored: relationMonitored,
     });
+  } else if (relationMonitored) {
+    existingRelation.monitored = true;
   }
   return { artist, album, track };
 }

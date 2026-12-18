@@ -773,11 +773,14 @@ const touchLibraryAlbumStmt = db.prepare<[number, number]>(
 const selectAlbumTrackLinkStmt = db.prepare<[number, number], { 1: number }>(
   "SELECT 1 FROM library_album_tracks WHERE album_id = ? AND track_id = ? LIMIT 1",
 );
-const insertAlbumTrackLinkStmt = db.prepare<[number, number, number, number, number]>(
+const insertAlbumTrackLinkStmt = db.prepare<[number, number, number, number, number, number]>(
   `INSERT OR IGNORE INTO library_album_tracks
-    (album_id, track_id, disc_number, track_number, created_at)
-   VALUES (?, ?, ?, ?, ?)`,
+    (album_id, track_id, disc_number, track_number, monitored, created_at)
+   VALUES (?, ?, ?, ?, ?, ?)`,
 );
+const selectTrackDefaultMonitoredStmt = db
+  .prepare<[number], number>("SELECT monitored FROM library_tracks WHERE id = ?")
+  .pluck();
 const findAlbumByReleaseMbidStmt = db.prepare<[string], LibraryAlbumsRow>(
   `SELECT * FROM library_albums
    WHERE mbid = ? AND release_group_mbid IS NOT NULL AND release_group_mbid != mbid
@@ -797,6 +800,7 @@ export function linkLibraryAlbumTrack({
   trackId,
   discNumber = 1,
   trackNumber = 0,
+  monitored,
   keepPosition = false,
   syncSearch = true,
 }: {
@@ -804,6 +808,7 @@ export function linkLibraryAlbumTrack({
   trackId: number;
   discNumber?: number;
   trackNumber?: number;
+  monitored?: boolean;
   keepPosition?: boolean;
   syncSearch?: boolean;
 }) {
@@ -812,11 +817,16 @@ export function linkLibraryAlbumTrack({
       if (syncSearch) syncLibrarySearchTrack(trackId);
       return false;
     }
+    const linkMonitored =
+      typeof monitored === "boolean"
+        ? Number(monitored)
+        : (selectTrackDefaultMonitoredStmt.get(Number(trackId)) ?? 1);
     const result = insertAlbumTrackLinkStmt.run(
       Number(albumId),
       Number(trackId),
       Number(discNumber) || 1,
       Number(trackNumber) || 0,
+      linkMonitored,
       now(),
     );
     if (result.changes > 0) touchLibraryAlbum(albumId);
@@ -857,14 +867,21 @@ export function rekeyLibraryTrack(trackId: number, identityKey: string | null) {
         return { id, changed: true };
       }
       db.prepare<[number, number, number]>(
-        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, created_at)
-       SELECT link.album_id, ?, link.disc_number, link.track_number, link.created_at
+        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, monitored, created_at)
+       SELECT link.album_id, ?, link.disc_number, link.track_number, link.monitored, link.created_at
        FROM library_album_tracks AS link
        WHERE link.track_id = ? AND NOT EXISTS (
          SELECT 1 FROM library_album_tracks AS kept
          WHERE kept.album_id = link.album_id AND kept.track_id = ?
        )`,
       ).run(target.id, id, target.id);
+      db.prepare<[number, number]>(
+        `UPDATE library_album_tracks
+         SET monitored = 1
+         WHERE track_id = ? AND album_id IN (
+           SELECT album_id FROM library_album_tracks WHERE track_id = ? AND monitored = 1
+         )`,
+      ).run(target.id, id);
       db.prepare<[number, number]>(
         "UPDATE library_media_files SET track_id = ? WHERE track_id = ?",
       ).run(target.id, id);
@@ -923,8 +940,8 @@ export function rekeyLibraryAlbum(albumId: number, identityKey: string | null) {
         return { id, changed: true };
       }
       db.prepare<[number, number, number]>(
-        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, created_at)
-       SELECT ?, link.track_id, link.disc_number, link.track_number, link.created_at
+        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, monitored, created_at)
+       SELECT ?, link.track_id, link.disc_number, link.track_number, link.monitored, link.created_at
        FROM library_album_tracks AS link
        WHERE link.album_id = ? AND NOT EXISTS (
          SELECT 1 FROM library_album_tracks AS kept
@@ -932,6 +949,13 @@ export function rekeyLibraryAlbum(albumId: number, identityKey: string | null) {
            AND kept.disc_number = link.disc_number AND kept.track_number = link.track_number
        )`,
       ).run(target.id, id, target.id);
+      db.prepare<[number, number]>(
+        `UPDATE library_album_tracks
+         SET monitored = 1
+         WHERE album_id = ? AND track_id IN (
+           SELECT track_id FROM library_album_tracks WHERE album_id = ? AND monitored = 1
+         )`,
+      ).run(target.id, id);
       db.prepare<[number, number]>(
         "UPDATE library_media_files SET album_id = ? WHERE album_id = ?",
       ).run(target.id, id);

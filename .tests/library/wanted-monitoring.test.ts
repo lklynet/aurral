@@ -102,9 +102,12 @@ async function createLibraryJob({
     title: `Wanted Track ${sequence}`,
     artistName: artist.name,
   });
-  libraryStore.linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: 1 });
-  if (!trackMonitored)
-    db.prepare("UPDATE library_tracks SET monitored = 0 WHERE id = ?").run(track.id);
+  libraryStore.linkLibraryAlbumTrack({
+    albumId: album.id,
+    trackId: track.id,
+    trackNumber: 1,
+    monitored: trackMonitored,
+  });
 
   const jobId = downloadTracker.addJob(
     {

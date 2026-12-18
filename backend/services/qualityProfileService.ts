@@ -4,6 +4,7 @@ import { parseFile } from "./musicMetadata.ts";
 import { db } from "../config/db-sqlite.ts";
 import type { LibraryMediaFilesRow } from "../db/rows.ts";
 import { indexUnmonitoredJobs } from "./unmonitoredJobs.ts";
+import { monitoredMediaCondition } from "./monitoring.ts";
 import { getEnabledDownloadSources, upgradeSourceIds } from "./downloadSourceService.ts";
 import {
   downloadTracker,
@@ -170,10 +171,9 @@ function listLibraryUpgradeCandidates(profile: QualityProfile) {
       `SELECT media.path, media.track_id, media.album_id, media.quality_json,
        COALESCE(album.release_group_mbid, album.mbid) AS album_mbid
      FROM library_media_files AS media
-     JOIN library_tracks AS track ON track.id = media.track_id
      LEFT JOIN library_albums AS album ON album.id = media.album_id
      WHERE media.source = 'aurral' AND media.available = 1
-       AND track.monitored = 1
+       AND ${monitoredMediaCondition("media")}
      ORDER BY media.id`,
     )
     .iterate()) {

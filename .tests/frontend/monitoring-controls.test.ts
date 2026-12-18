@@ -11,6 +11,7 @@ import {
   shouldConfirmUnmonitor,
   summarizeMonitoring,
 } from "../../frontend/src/utils/monitoring.ts";
+import { isTrackMonitoredOnAlbum } from "../../frontend/src/components/TrackMonitoring.tsx";
 
 test("summary counts queued releases and top tracks", () => {
   const monitored = { monitored: true, rules: { ...FACTORY_MONITOR_RULES, newReleases: true } };
@@ -254,4 +255,19 @@ test("unmonitoring result warns when the download client cleanup failed", () => 
   });
   assert.equal(result.warning, true);
   assert.match(result.message, /download client/i);
+});
+
+test("track monitoring reads the viewed album's watch state when a recording is shared across albums", () => {
+  const shared = {
+    id: 42,
+    monitored: true,
+    albums: [
+      { albumId: 10, monitored: true },
+      { albumId: 20, monitored: false },
+    ],
+  };
+
+  assert.equal(isTrackMonitoredOnAlbum(shared, 10), true);
+  assert.equal(isTrackMonitoredOnAlbum(shared, 20), false);
+  assert.equal(isTrackMonitoredOnAlbum(shared, null), true);
 });

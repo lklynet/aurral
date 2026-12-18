@@ -79,6 +79,7 @@ import {
   resolveMonitoringRequest,
   serializeMonitoringUpdate,
   setAlbumTracksMonitoredStmt,
+  setTrackMonitoredOnAlbumStmt,
   setTrackMonitoredStmt,
   storedStringList,
   throwLibraryError,
@@ -162,7 +163,14 @@ function summarizeAlbumRecord(
     releaseDate: album.releaseDate || null,
     ...(user && { canCancel: cancellableAlbumJobs(jobs, user).length > 0 }),
     ...summarizeAlbum({
-      tracks: tracks.filter((track) => album.trackIds.includes(track.id)),
+      tracks: tracks
+        .filter((track) => album.trackIds.includes(track.id))
+        .map((track) => {
+          const relation = track.albums.find((entry) => entry.albumId === album.id);
+          return relation && relation.monitored !== undefined
+            ? { ...track, monitored: relation.monitored }
+            : track;
+        }),
       jobs,
       unreleased: isUnreleased(album.releaseDate),
       sourceConfigured,
@@ -562,7 +570,7 @@ function createFinishContext(
       const result = db
         .transaction((): JobChangeResult<Value> => {
           if (!canChangeJobs()) return { kind: "skipped" };
-          return isMonitoredTrack(trackId)
+          return isMonitoredTrack(trackId, album.id)
             ? { kind: "applied", value: change() }
             : { kind: "trackSkipped" };
         })
@@ -923,6 +931,7 @@ function persistAlbumTrack(
   prepared: ReturnType<typeof prepareTrackForSave>,
   artist: LibraryArtistProjection,
   payload: ValidatedAlbumPayload,
+  monitored: boolean,
 ) {
   const { track, identityKey, durationMs, credits } = prepared;
   const credit = resolveTrackCredits(track, artist, payload);
@@ -950,6 +959,7 @@ function persistAlbumTrack(
     trackId: trackRecord.id,
     discNumber: track.mediumNumber || 1,
     trackNumber,
+    monitored,
   });
 }
 
@@ -1038,7 +1048,7 @@ function saveValidatedAlbum(
   });
 
   for (const prepared of preparedTracks)
-    persistAlbumTrack(albumRecord.id, prepared, artist, payload);
+    persistAlbumTrack(albumRecord.id, prepared, artist, payload, options.monitored !== false);
   if (userRequest && !wasMonitored) setAlbumTracksMonitoredStmt.run(1, albumRecord.id);
   setLibraryManagement({
     entityKind: "album",
@@ -1431,12 +1441,30 @@ async function cancelUnmonitoredTrackJobs(
   library: ReturnType<typeof getLibraryForTrackIds>,
   track: LibraryTrackRecord,
   managedAlbums: LibraryAlbumRecord[],
+  scopedAlbum: LibraryAlbumRecord | null = null,
 ) {
+  const filesToCancel = scopedAlbum
+    ? track.files.filter(
+        (file) =>
+          file.albumId === scopedAlbum.id || (file.albumId == null && library.albums.length === 1),
+      )
+    : track.files;
   const upgrades = await cancelFileUpgradeJobs(
-    track.files.map((file) => file.path).filter(Boolean),
+    filesToCancel.map((file) => file.path).filter(Boolean),
   );
   const cancelledJobIds = [...upgrades.cancelledJobIds];
   let cleanupFailed = upgrades.cleanupFailed;
+  if (scopedAlbum) {
+    const albumCancellation = await cancelTrackJobs(albumJobKeys(scopedAlbum), track);
+    cancelledJobIds.push(...albumCancellation.cancelledJobIds);
+    cleanupFailed ||= albumCancellation.cleanupFailed;
+    if (!scopedAlbum.managed && library.albums.length === 1) {
+      const fallback = await cancelLibraryTrackJobs(track, trackAlbumOwnerNames(library, track));
+      cancelledJobIds.push(...fallback.cancelledJobIds);
+      cleanupFailed ||= fallback.cleanupFailed;
+    }
+    return { cancelledJobIds, cleanupFailed };
+  }
   if (managedAlbums.length === 0) {
     const cancellation = await cancelLibraryTrackJobs(track, trackAlbumOwnerNames(library, track));
     cancelledJobIds.push(...cancellation.cancelledJobIds);
@@ -1450,13 +1478,112 @@ async function cancelUnmonitoredTrackJobs(
   return { cancelledJobIds, cleanupFailed };
 }
 
+function resolveScopedTrackAlbum(
+  albums: readonly LibraryAlbumRecord[],
+  albumId: number | null,
+  albumMbid: string | null,
+  albumName: string | null,
+): LibraryAlbumRecord | null | LibraryFailure {
+  if (albumId != null) {
+    return (
+      albums.find((entry) => entry.id === albumId) ?? {
+        error: "Track was not found on that album",
+        statusCode: 404,
+        code: "not_found" as const,
+      }
+    );
+  }
+  if (albumMbid || albumName) {
+    return pickManagedAlbumForTrack(albums, albumMbid, albumName);
+  }
+  return null;
+}
+
+function resolveTargetAlbumForMonitoring(
+  scopedAlbum: LibraryAlbumRecord | null,
+  managedAlbums: readonly LibraryAlbumRecord[],
+  track: LibraryTrackRecord,
+  albumMbid: string | null,
+  albumName: string | null,
+) {
+  if (scopedAlbum) return scopedAlbum.managed ? scopedAlbum : null;
+  const ownedAlbumIds = new Set(
+    track.files.flatMap((file) => (file.available && file.albumId != null ? [file.albumId] : [])),
+  );
+  return pickManagedAlbumForTrack(managedAlbums, albumMbid, albumName, ownedAlbumIds);
+}
+
+async function applyTrackMonitoringUpdate(
+  trackId: number,
+  monitored: boolean,
+  parsedAlbumId: number | null,
+  albumMbid: string | null,
+  albumName: string | null,
+) {
+  const library = getLibraryForTrackIds({ ids: [trackId] });
+  const track = library.tracks.find((entry) => entry.id === trackId);
+  if (!track) {
+    return {
+      error: "Track was not found in the library",
+      statusCode: 404,
+      code: "not_found" as const,
+    };
+  }
+  const scopedAlbum = resolveScopedTrackAlbum(library.albums, parsedAlbumId, albumMbid, albumName);
+  if (scopedAlbum && isLibraryFailure(scopedAlbum)) return scopedAlbum;
+
+  const managedAlbums = library.albums.filter((album) => album.managed);
+  if (scopedAlbum) setTrackMonitoredOnAlbumStmt.run(Number(monitored), scopedAlbum.id, trackId);
+  else setTrackMonitoredStmt.run(Number(monitored), trackId);
+  invalidateLibraryQueryCache({ persistedGenres: false });
+
+  const targetAlbum = resolveTargetAlbumForMonitoring(
+    scopedAlbum,
+    managedAlbums,
+    track,
+    albumMbid,
+    albumName,
+  );
+  let cancelledJobIds: string[] = [];
+  let queuedJobIds: string[] = [];
+  let cleanupFailed = false;
+  if (!monitored) {
+    ({ cancelledJobIds, cleanupFailed } = await cancelUnmonitoredTrackJobs(
+      library,
+      track,
+      managedAlbums,
+      scopedAlbum,
+    ));
+  } else if (targetAlbum) {
+    const result = await serializeMonitoringUpdate(albumMonitoringUpdates, targetAlbum.id, () =>
+      finishAlbum(targetAlbum.id, { trackIds: [trackId] }),
+    );
+    if (!isLibraryFailure(result)) queuedJobIds = result.jobIds;
+  }
+  return {
+    libraryId: String(trackId),
+    ...(scopedAlbum && { albumId: String(scopedAlbum.id) }),
+    monitored,
+    cancelledJobIds,
+    queuedJobIds,
+    cleanupFailed,
+    ...(!targetAlbum && { albumManaged: false as const }),
+  };
+}
+
 export async function setTrackMonitoring(
   libraryTrackId: unknown,
   {
     monitored,
+    albumId = null,
     albumMbid = null,
     albumName = null,
-  }: { monitored?: unknown; albumMbid?: string | null; albumName?: string | null } = {},
+  }: {
+    monitored?: unknown;
+    albumId?: unknown;
+    albumMbid?: string | null;
+    albumName?: string | null;
+  } = {},
 ) {
   if (typeof monitored !== "boolean") {
     return {
@@ -1468,54 +1595,16 @@ export async function setTrackMonitoring(
   const parsed = parsePositiveIntId(libraryTrackId, "Track ID");
   if (isLibraryFailure(parsed)) return parsed;
   const trackId = parsed.id;
+  let parsedAlbumId: number | null = null;
+  if (albumId != null && String(albumId).trim() !== "") {
+    const resolvedAlbumId = parsePositiveIntId(albumId, "Album ID");
+    if (isLibraryFailure(resolvedAlbumId)) return resolvedAlbumId;
+    parsedAlbumId = resolvedAlbumId.id;
+  }
 
-  return serializeMonitoringUpdate(trackMonitoringUpdates, trackId, async () => {
-    const library = getLibraryForTrackIds({ ids: [trackId] });
-    const track = library.tracks.find((entry) => entry.id === trackId);
-    if (!track) {
-      return {
-        error: "Track was not found in the library",
-        statusCode: 404,
-        code: "not_found" as const,
-      };
-    }
-    const managedAlbums = library.albums.filter((album) => album.managed);
-    setTrackMonitoredStmt.run(monitored ? 1 : 0, trackId);
-    invalidateLibraryQueryCache({ persistedGenres: false });
-
-    const ownedAlbumIds = new Set(
-      track.files.flatMap((file) => (file.available && file.albumId != null ? [file.albumId] : [])),
-    );
-    const targetAlbum = pickManagedAlbumForTrack(
-      managedAlbums,
-      albumMbid,
-      albumName,
-      ownedAlbumIds,
-    );
-    let cancelledJobIds: string[] = [];
-    let queuedJobIds: string[] = [];
-    let cleanupFailed = false;
-    if (!monitored) {
-      ({ cancelledJobIds, cleanupFailed } = await cancelUnmonitoredTrackJobs(
-        library,
-        track,
-        managedAlbums,
-      ));
-    } else if (targetAlbum) {
-      const result = await serializeMonitoringUpdate(albumMonitoringUpdates, targetAlbum.id, () =>
-        finishAlbum(targetAlbum.id, { trackIds: [trackId] }),
-      );
-      if (!isLibraryFailure(result)) queuedJobIds = result.jobIds;
-    }
-    return {
-      libraryId: String(trackId),
-      monitored,
-      cancelledJobIds,
-      queuedJobIds,
-      cleanupFailed,
-      ...(!targetAlbum && { albumManaged: false as const }),
-    };
-  });
+  return serializeMonitoringUpdate(trackMonitoringUpdates, trackId, () =>
+    applyTrackMonitoringUpdate(trackId, monitored, parsedAlbumId, albumMbid, albumName),
+  );
 }
 
 function resolveTrackIdByMbid(mbid: string, albumMbid: string | null, albumName: string | null) {

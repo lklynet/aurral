@@ -114,13 +114,20 @@ async function createAlbum({
   return { artist, album, albumMbid, tracks: albumTracks, jobIds, filePaths };
 }
 
-const trackMonitored = (trackId: number) =>
-  db
-    .prepare<
-      unknown[],
-      { monitored: import("../../backend/db/rows.ts").LibraryTracksRow["monitored"] }
-    >("SELECT monitored FROM library_tracks WHERE id = ?")
-    .get(trackId)?.monitored;
+const trackMonitored = (trackId: number, albumId?: number) =>
+  albumId != null
+    ? db
+        .prepare<
+          [number, number],
+          { monitored: import("../../backend/db/rows.ts").LibraryAlbumTracksRow["monitored"] }
+        >("SELECT monitored FROM library_album_tracks WHERE album_id = ? AND track_id = ? LIMIT 1")
+        .get(albumId, trackId)?.monitored
+    : db
+        .prepare<
+          [number],
+          { monitored: import("../../backend/db/rows.ts").LibraryAlbumTracksRow["monitored"] }
+        >("SELECT MAX(monitored) AS monitored FROM library_album_tracks WHERE track_id = ?")
+        .get(trackId)?.monitored;
 
 const albumJobs = (albumMbid: string) =>
   downloadTracker.getAll().filter((job) => job.albumMbid === albumMbid);
@@ -228,9 +235,9 @@ test("a track unmonitored while its album is turned back on is not queued", asyn
 
   const monitoring = libraryManager.setAlbumMonitoring(album.id, { monitored: true });
   for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
-  db.prepare("UPDATE library_tracks SET monitored = 0 WHERE id = ?").run(
-    requireFixture(tracks[1]).id,
-  );
+  db.prepare(
+    "UPDATE library_album_tracks SET monitored = 0 WHERE album_id = ? AND track_id = ?",
+  ).run(album.id, requireFixture(tracks[1]).id);
   await monitoring;
 
   assert.equal(
@@ -555,6 +562,150 @@ test("requesting a shared recording for another album downloads it instead of re
   const readOnlyJob = getJob(onReadOnlyAlbum.jobId);
   assert.equal(readOnlyJob.albumMbid, readOnlyAlbumMbid);
   assert.equal(readOnlyJob.trackMbid, sharedTrack.mbid);
+});
+
+test("unmonitoring a shared recording on one album leaves the same recording monitored on another album", async () => {
+  const {
+    artist,
+    album: studioAlbum,
+    albumMbid: studioAlbumMbid,
+    tracks,
+    jobIds,
+  } = await createAlbum({
+    tracks: ["pending"],
+  });
+  const sharedTrack = requireFixture(tracks[0]);
+
+  const compilationMbid = "ffffffff-ffff-4fff-8fff-000000000303";
+  const compilation = libraryStore.upsertLibraryAlbum({
+    identityKey: `release-group:${compilationMbid}`,
+    mbid: compilationMbid,
+    releaseGroupMbid: compilationMbid,
+    artistId: artist.id,
+    title: "Greatest Hits",
+    metadata: { monitored: true },
+  });
+  managementStore.setLibraryManagement({
+    entityKind: "album",
+    entityId: compilation.id,
+    monitorMode: "monitored",
+  });
+  libraryStore.linkLibraryAlbumTrack({
+    albumId: compilation.id,
+    trackId: sharedTrack.id,
+    trackNumber: 1,
+  });
+  const compilationJobId = downloadTracker.addJob(
+    {
+      artistName: artist.name,
+      trackName: sharedTrack.title,
+      albumName: compilation.title,
+      albumMbid: compilationMbid,
+      trackMbid: sharedTrack.mbid,
+    },
+    "library",
+  );
+  assert.ok(compilationJobId != null);
+
+  const result = await libraryManager.setTrackMonitoring(sharedTrack.id, {
+    monitored: false,
+    albumId: compilation.id,
+  });
+  assert.ok(!("error" in result), JSON.stringify(result));
+  assert.equal(result.monitored, false);
+  assert.equal(getJob(compilationJobId).status, "cancelled");
+  assert.equal(getJob(jobIds[0]).status, "pending");
+
+  const compilationTracks = libraryManager.getTracks(compilation.id);
+  const studioTracks = libraryManager.getTracks(studioAlbum.id);
+  assert.equal(compilationTracks[0]?.monitored, false);
+  assert.equal(studioTracks[0]?.monitored, true);
+
+  const albumOff = await libraryManager.setAlbumMonitoring(compilation.id, { monitored: false });
+  assert.ok(!("error" in albumOff), JSON.stringify(albumOff));
+  assert.equal(libraryManager.getTracks(studioAlbum.id)[0]?.monitored, true);
+  assert.equal(getJob(jobIds[0]).status, "pending");
+
+  const remonitored = await libraryManager.setTrackMonitoring(sharedTrack.id, {
+    monitored: true,
+    albumId: compilation.id,
+  });
+  assert.ok(!("error" in remonitored), JSON.stringify(remonitored));
+  assert.equal(libraryManager.getTracks(compilation.id)[0]?.monitored, true);
+  assert.equal(libraryManager.getTracks(studioAlbum.id)[0]?.monitored, true);
+  assert.equal(albumJobs(studioAlbumMbid).filter((job) => job.status === "pending").length, 1);
+  assert.equal(albumJobs(compilationMbid).filter((job) => job.status === "pending").length, 1);
+});
+
+test("unmonitoring a shared recording on one album keeps the other album's file eligible for upgrades", async () => {
+  const { indexUnmonitoredJobs } = await import("../../backend/services/unmonitoredJobs.ts");
+  const {
+    artist,
+    album: studioAlbum,
+    tracks,
+    filePaths,
+  } = await createAlbum({
+    tracks: ["available"],
+  });
+  const sharedTrack = requireFixture(tracks[0]);
+  const studioFilePath = requireFixture(filePaths[0]);
+
+  const compilationMbid = "ffffffff-ffff-4fff-8fff-000000000304";
+  const compilation = libraryStore.upsertLibraryAlbum({
+    identityKey: `release-group:${compilationMbid}`,
+    mbid: compilationMbid,
+    releaseGroupMbid: compilationMbid,
+    artistId: artist.id,
+    title: "Compilation",
+    metadata: { monitored: true },
+  });
+  managementStore.setLibraryManagement({
+    entityKind: "album",
+    entityId: compilation.id,
+    monitorMode: "monitored",
+  });
+  libraryStore.linkLibraryAlbumTrack({
+    albumId: compilation.id,
+    trackId: sharedTrack.id,
+    trackNumber: 1,
+  });
+  const compilationFilePath = path.join(isolatedState.dataDir, "compilation-304", "1.flac");
+  await fs.mkdir(path.dirname(compilationFilePath), { recursive: true });
+  await fs.writeFile(compilationFilePath, "audio");
+  libraryStore.upsertLibraryMediaFile({
+    scanId: undefined,
+    trackId: sharedTrack.id,
+    albumId: compilation.id,
+    source: "aurral",
+    path: compilationFilePath,
+  });
+
+  const result = await libraryManager.setTrackMonitoring(sharedTrack.id, {
+    monitored: false,
+    albumId: compilation.id,
+  });
+  assert.ok(!("error" in result), JSON.stringify(result));
+
+  const isUnmonitored = indexUnmonitoredJobs([
+    { finalPath: studioFilePath, albumMbid: studioAlbum.mbid, trackMbid: sharedTrack.mbid },
+    { finalPath: compilationFilePath, albumMbid: compilationMbid, trackMbid: sharedTrack.mbid },
+  ]);
+  assert.equal(
+    isUnmonitored({
+      finalPath: studioFilePath,
+      albumMbid: studioAlbum.mbid,
+      trackMbid: sharedTrack.mbid,
+    }),
+    false,
+  );
+  assert.equal(
+    isUnmonitored({
+      finalPath: compilationFilePath,
+      albumMbid: compilationMbid,
+      trackMbid: sharedTrack.mbid,
+    }),
+    true,
+  );
 });
 
 function getJob(id: Parameters<typeof downloadTracker.getJob>[0]) {

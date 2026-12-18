@@ -94,6 +94,11 @@ function trackFileFields(file: LibraryTrackFile | null) {
   };
 }
 
+const relationMonitored = (
+  track: LibraryTrackRecord,
+  relation: LibraryTrackRecord["albums"][number] | undefined,
+) => (relation ? relation.monitored !== false : track.monitored !== false);
+
 function mapLibraryTrack(track: LibraryTrackRecord, album: LibraryAlbumRecord | undefined) {
   const file = selectCanonicalFile(track.files, album?.id, album?.managed);
   const relation = album ? track.albums.find((entry) => entry.albumId === album.id) : undefined;
@@ -114,7 +119,7 @@ function mapLibraryTrack(track: LibraryTrackRecord, album: LibraryAlbumRecord | 
     length: track.metadata?.durationMs || null,
     trackNumber: relation?.trackNumber ?? 0,
     discNumber: relation?.discNumber || 1,
-    monitored: track.monitored !== false,
+    monitored: relationMonitored(track, relation),
     sources: track.sources,
     addedAt: orNull(track.metadata?.added),
     ...trackFileFields(file),

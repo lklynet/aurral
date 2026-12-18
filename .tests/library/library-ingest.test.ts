@@ -180,8 +180,8 @@ test("copy files music under Aurral's names, keeps the source, and starts unmoni
   assert.equal(JSON.parse(requireValue(requireValue(album).metadata_json)).monitored, false);
   assert.deepEqual(
     db
-      .prepare<unknown[], Rows.LibraryTracksRow["monitored"]>(
-        "SELECT monitored FROM library_tracks",
+      .prepare<unknown[], Rows.LibraryAlbumTracksRow["monitored"]>(
+        "SELECT monitored FROM library_album_tracks",
       )
       .pluck()
       .all(),
@@ -267,8 +267,16 @@ async function ingestBesideExistingTrack(monitor: string) {
       db
         .prepare<
           unknown[],
-          { title: Rows.LibraryTracksRow["title"]; monitored: Rows.LibraryTracksRow["monitored"] }
-        >("SELECT title, monitored FROM library_tracks ORDER BY title")
+          {
+            title: Rows.LibraryTracksRow["title"];
+            monitored: Rows.LibraryAlbumTracksRow["monitored"];
+          }
+        >(
+          `SELECT track.title, link.monitored
+           FROM library_album_tracks AS link
+           JOIN library_tracks AS track ON track.id = link.track_id
+           ORDER BY track.title`,
+        )
         .all()
         .map((row) => [row.title, row.monitored]),
     );
@@ -644,8 +652,11 @@ test("a copy the Library scan files with a track the Library already had is take
   assert.deepEqual(filesOfTrack("Song"), [kept]);
   assert.equal(
     db
-      .prepare<unknown[], Rows.LibraryTracksRow["monitored"]>(
-        "SELECT monitored FROM library_tracks WHERE title = 'Song'",
+      .prepare<unknown[], Rows.LibraryAlbumTracksRow["monitored"]>(
+        `SELECT link.monitored
+         FROM library_album_tracks AS link
+         JOIN library_tracks AS track ON track.id = link.track_id
+         WHERE track.title = 'Song'`,
       )
       .pluck()
       .get(),
@@ -1002,7 +1013,9 @@ test("removing kept sources checks each against the Library again, removes empti
   assert.deepEqual(requireValue(describe(id)).sources, { removable: 2, removed: 0 });
   await scanMusicRoot({ rootPath: root, source: "aurral" });
   await settleIngestedMusic();
-  const unmonitorFour = db.prepare("UPDATE library_tracks SET monitored = 0 WHERE title = 'Four'");
+  const unmonitorFour = db.prepare(
+    "UPDATE library_album_tracks SET monitored = 0 WHERE track_id IN (SELECT id FROM library_tracks WHERE title = 'Four')",
+  );
   assert.equal(unmonitorFour.run().changes, 1);
 
   await operations.removeDuplicateFiles(id);
@@ -1042,8 +1055,11 @@ test("removing kept sources checks each against the Library again, removes empti
   await settleIngestedMusic();
   assert.equal(
     db
-      .prepare<unknown[], Rows.LibraryTracksRow["monitored"]>(
-        "SELECT monitored FROM library_tracks WHERE title = 'Four'",
+      .prepare<unknown[], Rows.LibraryAlbumTracksRow["monitored"]>(
+        `SELECT link.monitored
+         FROM library_album_tracks AS link
+         JOIN library_tracks AS track ON track.id = link.track_id
+         WHERE track.title = 'Four'`,
       )
       .pluck()
       .get(),
