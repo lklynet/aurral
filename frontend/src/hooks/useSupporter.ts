@@ -6,11 +6,11 @@ import { settingsClient } from "../utils/api/clients/settings.ts";
 
 const client = settingsClient.supporter;
 
-export function useSupporter() {
+export function useSupporter(enabled = true) {
   const { user, hasFeature } = useAuth();
   return useQuery({
     queryKey: queryKeys.supporter(user?.id),
-    enabled: hasFeature("supporterKeys"),
+    enabled: enabled && hasFeature("supporterKeys"),
     refetchOnWindowFocus: true,
     queryFn: ({ signal }) => parseResponse(client.$get({}, { init: { signal } })),
   });

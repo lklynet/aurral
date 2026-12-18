@@ -9,20 +9,14 @@ import "./SidebarSupporter.css";
 
 const checkout = import.meta.env.VITE_SUPPORTER_CHECKOUT_URL;
 
-export function SidebarSupporter({
-  compact = false,
-  onClose,
-}: {
-  compact?: boolean;
-  onClose?: () => void;
-}) {
+export function MobileSupporter({ onClose }: { onClose: () => void }) {
   const { data } = useSupporter();
   const { user } = useAuth();
   if (data?.supporter) {
     const label = (
       <>
         <span aria-hidden="true" className="app-profile-menu__record" />
-        <span className={compact ? "sr-only" : undefined}>Aurral Supporter</span>
+        Aurral Supporter
       </>
     );
     return user?.role === "admin" ? (
@@ -33,17 +27,17 @@ export function SidebarSupporter({
       <span className="sidebar-supporter">{label}</span>
     );
   }
-  return data?.showPrompt && checkout?.startsWith("https://") ? (
-    <SupporterPrompt href={checkout} compact={compact} />
-  ) : null;
+  return data?.showPrompt ? <SupporterPrompt /> : null;
 }
 
-function SupporterPrompt({ href, compact }: { href: string; compact: boolean }) {
+export function SupporterPrompt({ compact = false }: { compact?: boolean }) {
   const panelId = useId();
   const panel = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLDivElement>(null);
   const { showError } = useToast();
   const save = useUpdateSupporter();
+
+  if (!checkout?.startsWith("https://")) return null;
 
   function show() {
     const popup = panel.current;
@@ -85,7 +79,12 @@ function SupporterPrompt({ href, compact }: { href: string; compact: boolean }) 
       }}
     >
       {!compact && (
-        <a className="supporter-prompt__link" href={href} target="_blank" rel="noopener noreferrer">
+        <a
+          className="supporter-prompt__link"
+          href={checkout}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           <strong>Support Aurral</strong>
           <span>Lifetime key · $25</span>
         </a>
@@ -127,7 +126,7 @@ function SupporterPrompt({ href, compact }: { href: string; compact: boolean }) 
         <p>Every feature stays free. Your key gives everyone on your server a gold record.</p>
         <a
           className="btn btn-primary btn--full"
-          href={href}
+          href={checkout}
           target="_blank"
           rel="noopener noreferrer"
           onClick={() => panel.current?.hidePopover()}

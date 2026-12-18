@@ -2215,6 +2215,11 @@ textarea:disabled {
   flex-shrink: 0;
 }
 
+.sidebar-logo--gold {
+  border-radius: var(--aurral-radius-round);
+  background: var(--aurral-supporter-gold);
+}
+
 .site-logo--pumpkin {
   scale: 1.4;
 }

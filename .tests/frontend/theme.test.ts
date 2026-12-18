@@ -160,6 +160,7 @@ test("theme choices from the previous version carry over", async () => {
     themeId: "terminal-sexy-1a2b3c4d",
     appearance: "dark",
     matchArtwork: false,
+    goldRecord: true,
     themes: [
       {
         id: "terminal-sexy-1a2b3c4d",
@@ -237,6 +238,7 @@ test("the account's saved theme wins and is never echoed back", async () => {
     themeId: "gruvbox",
     appearance: "light",
     matchArtwork: true,
+    goldRecord: false,
     themes: [],
   };
   const account = fakeAccount(accountDocument);
@@ -260,6 +262,7 @@ test("a device's theme is uploaded only to the account that made it", async () =
   createBrowser();
   const theme = await loadTheme();
   theme.selectTheme("dracula");
+  theme.setGoldRecord(false);
 
   const owner = fakeAccount();
   const ownerSync = theme.startThemeAccountSync({ userId: 3, ...owner });
@@ -267,6 +270,7 @@ test("a device's theme is uploaded only to the account that made it", async () =
   await ownerSync.ready;
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(owner.saves[0]?.themeId, "dracula");
+  assert.equal(owner.saves[0]?.goldRecord, false);
   ownerSync.stop();
 
   const other = fakeAccount();
@@ -275,6 +279,7 @@ test("a device's theme is uploaded only to the account that made it", async () =
   await otherSync.ready;
   assert.equal(other.saves.length, 0);
   assert.equal(theme.getThemeDocument().themeId, "aurral");
+  assert.equal(theme.getThemeDocument().goldRecord, true);
 });
 
 test("a refresh that started before a local change does not undo it", async () => {
@@ -285,6 +290,7 @@ test("a refresh that started before a local change does not undo it", async () =
     themeId: "gruvbox",
     appearance: "dark",
     matchArtwork: false,
+    goldRecord: true,
     themes: [],
   });
   const sync = theme.startThemeAccountSync({ userId: 5, ...account });
@@ -308,6 +314,7 @@ test("saves still queued at sign-out are not sent to the next account", async ()
     themeId: "aurral",
     appearance: "dark",
     matchArtwork: false,
+    goldRecord: true,
     themes: [],
   });
   const { promise: firstSave, resolve: releaseFirstSave } = Promise.withResolvers<void>();

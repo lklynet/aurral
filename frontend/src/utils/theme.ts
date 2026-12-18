@@ -95,6 +95,7 @@ type ThemeDocument = {
   themeId: string;
   appearance: string;
   matchArtwork: boolean;
+  goldRecord: boolean;
   themes: Theme[];
 };
 type StoredThemeDocument = {
@@ -102,6 +103,7 @@ type StoredThemeDocument = {
   themeId?: unknown;
   appearance?: unknown;
   matchArtwork?: unknown;
+  goldRecord?: unknown;
   themes?: unknown;
 };
 
@@ -328,6 +330,7 @@ export function createDefaultThemeDocument(): ThemeDocument {
     themeId: DEFAULT_THEME_ID,
     appearance: "system",
     matchArtwork: true,
+    goldRecord: true,
     themes: [],
   };
 }
@@ -338,6 +341,7 @@ export function normalizeThemeDocument(value: unknown): ThemeDocument {
   if (typeof value.appearance === "string" && THEME_APPEARANCES.includes(value.appearance))
     document.appearance = value.appearance;
   document.matchArtwork = value.matchArtwork === true;
+  document.goldRecord = value.goldRecord !== false;
   const seen = new Set<string>(BUILT_IN_THEME_IDS);
   for (const item of unknownList(value.themes)) {
     if (document.themes.length >= MAX_CUSTOM_THEMES) break;
@@ -519,6 +523,10 @@ export function setThemeAppearance(appearance: string) {
 
 export function setImmersiveMode(enabled: unknown) {
   update({ matchArtwork: Boolean(enabled) });
+}
+
+export function setGoldRecord(goldRecord: boolean) {
+  update({ goldRecord });
 }
 
 export function saveCustomTheme(value: StoredTheme, { select = true }: { select?: boolean } = {}) {

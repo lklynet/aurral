@@ -81,6 +81,7 @@ export function normalizeUserThemeDocument(value: unknown) {
     themeId: value.themeId,
     appearance,
     matchArtwork: value.matchArtwork === true,
+    goldRecord: value.goldRecord !== false,
     themes,
   };
 }

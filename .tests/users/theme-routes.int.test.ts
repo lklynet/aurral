@@ -59,6 +59,7 @@ const putTheme = (
     themeId: string;
     appearance: string;
     matchArtwork: boolean;
+    goldRecord?: boolean;
   },
 ) => apiFetch(token, "/api/users/me/theme", { method: "PUT", body: JSON.stringify({ theme }) });
 
@@ -101,7 +102,7 @@ test("a saved theme follows its own account and no other", async () => {
   const owner = await login("theme-owner");
   const other = await login("theme-other");
 
-  const saved = await putTheme(owner, duskDocument);
+  const saved = await putTheme(owner, { ...duskDocument, goldRecord: false });
   assert.equal(saved.response.status, 200, JSON.stringify(saved.payload));
 
   const ownTheme = await apiFetch(owner, "/api/users/me/theme");
@@ -110,6 +111,7 @@ test("a saved theme follows its own account and no other", async () => {
     themeId: "custom-dusk",
     appearance: "dark",
     matchArtwork: true,
+    goldRecord: false,
     themes: [
       {
         id: "custom-dusk",
@@ -147,6 +149,7 @@ test("an invalid theme is rejected and the saved theme is kept", async () => {
 
   const { payload } = await apiFetch(token, "/api/users/me/theme");
   assert.equal(payload.theme.themeId, "custom-dusk");
+  assert.equal(payload.theme.goldRecord, true);
 });
 
 test("deleting a user removes their saved theme", async () => {

@@ -30,11 +30,6 @@
   background: var(--aurral-surface-raised);
 }
 
-.sidebar-supporter:has(.sr-only) {
-  justify-content: center;
-  padding: 0;
-}
-
 .supporter-prompt__link {
   display: grid;
   flex: 1;
