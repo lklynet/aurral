@@ -1,3 +1,21 @@
+.theme-settings__logo {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border-radius: var(--aurral-radius-popover);
+  background: var(--aurral-surface);
+}
+
+.theme-settings__logo .artist-segmented-button {
+  width: 2.75rem;
+  padding: 0;
+}
+
+.theme-settings__logo .sidebar-logo {
+  width: var(--aurral-icon);
+  height: var(--aurral-icon);
+}
+
 .settings-card > .theme-settings__scheme {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

@@ -1,11 +1,16 @@
 import { useSyncExternalStore } from "react";
 import { Monitor, Moon, Sun } from "../../../components/icons";
 import PillToggle from "../../../components/PillToggle";
+import { SidebarLogo } from "../../../components/SidebarLogo";
+import TooltipButton from "../../../components/TooltipButton";
+import { useAuth } from "../../../contexts/AuthContext";
+import { useSupporter } from "../../../hooks/useSupporter";
 import { useThemeDocument } from "../../../hooks/useThemeDocument.ts";
 import {
   AURRAL_THEME,
   findTheme,
   resolveThemeMode,
+  setGoldRecord,
   setImmersiveMode,
   setThemeAppearance,
   subscribeToTheme,
@@ -19,7 +24,15 @@ const APPEARANCE_OPTIONS = [
   { id: "dark", label: "Dark", Icon: Moon },
 ] as const;
 
+const LOGO_OPTIONS = [
+  { gold: true, label: "Gold record" },
+  { gold: false, label: "Aurral logo" },
+];
+
 export function AppearanceSection() {
+  const { hasFeature } = useAuth();
+  const supportsLogo = hasFeature("supporterLogo");
+  const { data: status } = useSupporter(supportsLogo);
   const themeDocument = useThemeDocument();
   const mode = useSyncExternalStore(subscribeToTheme, resolveThemeMode);
   const selected = findTheme(themeDocument.themeId, themeDocument) ?? AURRAL_THEME;
@@ -56,6 +69,28 @@ export function AppearanceSection() {
             onChange={(event) => setImmersiveMode(event.target.checked)}
           />
         </SettingsRow>
+        {supportsLogo && status?.supporter && (
+          <SettingsRow label="Sidebar logo">
+            <div className="theme-settings__logo" role="group" aria-label="Sidebar logo">
+              {LOGO_OPTIONS.map(({ gold, label }) => {
+                const active = themeDocument.goldRecord === gold;
+                return (
+                  <TooltipButton
+                    key={label}
+                    label={label}
+                    className={`artist-segmented-button${active ? " is-active" : ""}`}
+                    aria-pressed={active}
+                    onClick={() => {
+                      if (!active) setGoldRecord(gold);
+                    }}
+                  >
+                    <SidebarLogo gold={gold} />
+                  </TooltipButton>
+                );
+              })}
+            </div>
+          </SettingsRow>
+        )}
       </SettingsGroup>
     </SettingsPage>
   );

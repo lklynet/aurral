@@ -65,6 +65,7 @@ export const API_FEATURES = [
   "pluginPlayerControl",
   "playlistTrackAddedAt",
   "supporterKeys",
+  "supporterLogo",
   "logTriageKeys",
   "artistAppearsOnTracks",
   DESKTOP_API_FEATURE,
