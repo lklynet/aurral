@@ -1,5 +1,6 @@
-import { db } from "../../config/db-sqlite.ts";
-import type { LibraryMediaFilesRow } from "../../db/rows.ts";
+import { isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
+import { db, getLibraryRevision } from "../../config/db-sqlite.ts";
+import type { LibraryArtistsRow, LibraryMediaFilesRow } from "../../db/rows.ts";
 import { getManagementMaps, refreshLibraryManagementCache } from "../libraryManagementStore.ts";
 import {
   albumMediaCondition,
@@ -13,6 +14,7 @@ import {
   normalizeLookupValues,
   normalizePositiveIds,
   normalizeSource,
+  registerLibraryQueryCache,
   SOURCES,
   type LibraryAlbum,
   type LibraryCanonicalRow,
@@ -157,6 +159,119 @@ export function getLibraryForTrackIds({
     parameters.push(Number(albumId));
   }
   return getScopedLibrary({ source, availableOnly, conditions, parameters });
+}
+
+const libraryArtistIdentityStmt = db.prepare<
+  [number],
+  Pick<LibraryArtistsRow, "id" | "mbid" | "name"> & { revision: number }
+>(
+  `SELECT id, mbid, name, COALESCE((SELECT revision FROM library_revision WHERE id = 1), 0) AS revision
+   FROM library_artists WHERE id = ?`,
+);
+
+export function getLibraryArtistIdentity(artistId: number) {
+  if (!Number.isSafeInteger(artistId) || artistId <= 0) return null;
+  return libraryArtistIdentityStmt.get(artistId) ?? null;
+}
+
+const externalPerformerTrackCache = registerLibraryQueryCache(new Map<string, number[]>());
+let externalPerformerCacheRevision: number | undefined;
+
+function buildPerformerTrackBranches(mbid: string, name: string) {
+  const branches: string[] = [];
+  const parameters: unknown[] = [];
+  if (mbid) {
+    branches.push("SELECT track_id AS id FROM library_track_artists WHERE artist_mbid = ?");
+    parameters.push(mbid);
+  }
+  if (name) {
+    branches.push(
+      mbid
+        ? "SELECT id FROM library_tracks WHERE +artist_mbid IS NULL AND artist_name = ? COLLATE NOCASE"
+        : "SELECT id FROM library_tracks WHERE artist_name = ? COLLATE NOCASE",
+    );
+    parameters.push(name);
+  }
+  return { branches, parameters };
+}
+
+const positiveArtistId = (artistId: number | null) =>
+  artistId != null && Number.isSafeInteger(artistId) && artistId > 0 ? artistId : null;
+
+function queryExternalPerformerTrackIds(
+  branches: readonly string[],
+  parameters: readonly unknown[],
+  ownerId: number | null,
+) {
+  return db
+    .prepare<unknown[], { track_id: number }>(
+      `SELECT DISTINCT album_track.track_id AS track_id
+       FROM (${branches.join(" UNION ")}) AS matched
+       JOIN library_album_tracks AS album_track ON album_track.track_id = matched.id
+       JOIN library_albums AS album ON album.id = album_track.album_id
+       ${ownerId !== null ? "WHERE album.artist_id <> ?" : ""}`,
+    )
+    .all(...parameters, ...(ownerId !== null ? [ownerId] : []))
+    .map((row) => row.track_id);
+}
+
+function cachedExternalPerformerTrackIds(
+  cacheKey: string,
+  revision: number,
+  compute: () => number[],
+) {
+  if (revision !== externalPerformerCacheRevision) {
+    externalPerformerTrackCache.clear();
+    externalPerformerCacheRevision = revision;
+  }
+  const cached = externalPerformerTrackCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const result = compute();
+  if (externalPerformerTrackCache.size >= 128) {
+    const oldest = externalPerformerTrackCache.keys().next().value;
+    if (oldest !== undefined) externalPerformerTrackCache.delete(oldest);
+  }
+  externalPerformerTrackCache.set(cacheKey, result);
+  return result;
+}
+
+export function getExternalPerformerTrackIds(options: {
+  artistId?: number | null;
+  mbid?: string | null;
+  name?: string | null;
+  revision?: number;
+}): number[] {
+  const normalizedMbid = String(options.mbid ?? "")
+    .trim()
+    .toLowerCase();
+  const normalizedName = String(options.name ?? "").trim();
+  if (isVariousArtistsCredit(normalizedName || null, normalizedMbid || null)) return [];
+  const { branches, parameters } = buildPerformerTrackBranches(normalizedMbid, normalizedName);
+  if (!branches.length) return [];
+
+  const ownerId = positiveArtistId(options.artistId ?? null);
+  const run = () => queryExternalPerformerTrackIds(branches, parameters, ownerId);
+  if (db.inTransaction) return run();
+  const cacheKey = `${ownerId ?? ""}:${normalizedMbid}:${normalizedName.toLocaleLowerCase()}`;
+  return cachedExternalPerformerTrackIds(cacheKey, options.revision ?? getLibraryRevision(), run);
+}
+
+export function getLibraryForPerformerTracks({
+  artistId = null,
+  mbid = null,
+  name = null,
+  revision,
+  source = null,
+  availableOnly = false,
+}: LibraryScope & {
+  artistId?: number | null;
+  mbid?: string | null;
+  name?: string | null;
+  revision?: number;
+}) {
+  const ids = getExternalPerformerTrackIds({ artistId, mbid, name, revision });
+  if (!ids.length) return { artists: [], albums: [], tracks: [] };
+  return getLibraryForTrackIds({ ids, source, availableOnly });
 }
 
 // SQLite caps bound parameters per statement; keep each IN list comfortably below it.

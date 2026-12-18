@@ -12,11 +12,13 @@ import { sendFile } from "../../../services/fileResponses.ts";
 import { getLibraryArtwork, type LibraryArtworkKind } from "../../../services/libraryArtwork.ts";
 import { sendViaNode } from "../../shared/sendViaNode.ts";
 import {
+  getLibraryArtistIdentity,
   getLibraryFavoriteTargetKeys,
   getLibraryHome,
   getLibraryPage,
   LIBRARY_VIEW,
 } from "../../../services/libraryQueryService.ts";
+import { getArtistAppearsOnTracks } from "../../../services/queueTracks.ts";
 import {
   getLibraryStars,
   getLibraryFavorites,
@@ -239,6 +241,21 @@ export default new Hono<AppEnv>()
     const plays = getLibraryArtistPlays(c.var.user.id, Number(c.req.param("artistId")));
     if (plays === null) return c.json({ error: "Artist not found" }, 404);
     return c.json({ plays }, 200);
+  })
+  .get("/artists/:artistId/appearances", noCache, (c) => {
+    const artist = getLibraryArtistIdentity(Number(c.req.param("artistId")));
+    if (!artist) return c.json({ error: "Artist not found" }, 404);
+    return c.json(
+      {
+        tracks: getArtistAppearsOnTracks({
+          artistId: artist.id,
+          mbid: artist.mbid,
+          name: artist.name,
+          revision: artist.revision,
+        }),
+      },
+      200,
+    );
   })
   .post("/refresh", requireAuth, validate("json", refreshInput), (c) => {
     const { mode, fresh, albumId, artistId } = c.req.valid("json");

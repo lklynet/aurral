@@ -1,7 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router";
+import RouteLink from "../../components/RouteLink";
 import { TrackList } from "../../components/TrackList";
+import { useAuth } from "../../contexts/AuthContext";
 import { useConnectedFriendLibraries } from "../../hooks/useFriendLibraries.ts";
+import { queryKeys } from "../../queryClient.ts";
+import { fetchLibraryArtistAppearances } from "../../utils/api/endpoints/library.ts";
 import {
   newestReleaseFirst,
   releaseTypeOf,
@@ -32,17 +36,23 @@ function buildArtistSections(artist: LibraryArtist, albums: LibraryAlbum[]) {
   const sections = [
     { title: "Albums", albums: releases, showArtist: false },
     { title: "Singles and EPs", albums: owned.filter(isSingle), showArtist: false },
-    { title: "Appears on", albums: appearsOn, showArtist: true },
   ].filter((section) => section.albums.length);
-  return { owned, sections };
+  return { owned, sections, appearsOn };
 }
 
 function useArtistLibraryData(artistId: string) {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { hasFeature } = useAuth();
   const forcePreview = import.meta.env.DEV && searchParams.get("preview") === "1";
   const options = libraryViewQueryOptions({ artistId, preview: forcePreview });
   const query = useQuery(options);
+  const appearancesQuery = useQuery({
+    queryKey: queryKeys.libraryArtistAppearances(artistId),
+    queryFn: ({ signal }) => fetchLibraryArtistAppearances(artistId, { signal }),
+    enabled: !forcePreview && hasFeature("artistAppearsOnTracks"),
+    staleTime: 15_000,
+  });
   const view = useLibraryViewData(query.data, forcePreview);
   const actions = useLibraryActions({
     ...view,
@@ -75,6 +85,7 @@ function useArtistLibraryData(artistId: string) {
     artist,
     actions,
     artistTracks: query.data?.artistTracks,
+    appearsOnTracks: appearancesQuery.data?.tracks ?? [],
     albums: view.library.albums,
     searchParams,
     playbackFor,
@@ -88,7 +99,7 @@ function useArtistLibraryData(artistId: string) {
 function artistSongs(artist: LibraryArtist, data: ReturnType<typeof useArtistLibraryData>) {
   const { artistTracks, actions, albums, playbackFor } = data;
   const name = artist.name || "Unknown Artist";
-  const { owned, sections } = buildArtistSections(
+  const { owned, sections, appearsOn } = buildArtistSections(
     artist,
     albums.filter((album) => actions.albumAvailability(album).available > 0),
   );
@@ -102,7 +113,7 @@ function artistSongs(artist: LibraryArtist, data: ReturnType<typeof useArtistLib
   const visible = tracks.slice(0, ARTIST_TRACK_LIMIT);
 
   const playback = trackTotal ? libraryArtistPlayback(artist, actions, playbackFor) : null;
-  return { name, owned, sections, mostPlayed, trackTotal, visible, playback };
+  return { name, owned, sections, appearsOn, mostPlayed, trackTotal, visible, playback };
 }
 
 export function useLibraryArtist(artistId: string) {
@@ -116,12 +127,12 @@ export function useLibraryArtist(artistId: string) {
     artistMbidMenuItems,
     modals,
     scanProgress,
+    appearsOnTracks,
   } = data;
   if (!artist) return { ...state, local: undefined };
-  const { name, owned, sections, mostPlayed, trackTotal, visible, playback } = artistSongs(
-    artist,
-    data,
-  );
+  const { name, owned, sections, appearsOn, mostPlayed, trackTotal, visible, playback } =
+    artistSongs(artist, data);
+  const appearsOnShowType = new Set(appearsOn.map(releaseTypeOf)).size > 1;
   return {
     ...state,
     local: {
@@ -139,6 +150,21 @@ export function useLibraryArtist(artistId: string) {
       trackCount: trackTotal,
       visibleCount: visible.length,
       trackLabel: mostPlayed ? "Most played" : "Tracks",
+      appearsOnTracks,
+      hasAppearsOn: appearsOn.length > 0 || appearsOnTracks.length > 0,
+      appearsOnAlbums: appearsOn.length ? (
+        <div className="artist-owned-releases">
+          <div className="native-library-grid">
+            {appearsOn.map((album) =>
+              renderAlbumCard(album, {
+                showArtist: true,
+                showType: appearsOnShowType,
+                showTotal: false,
+              }),
+            )}
+          </div>
+        </div>
+      ) : null,
       songs: visible.length ? (
         <TrackList
           label={mostPlayed ? `${name} most played` : `${name} tracks`}
@@ -147,7 +173,15 @@ export function useLibraryArtist(artistId: string) {
           selectionMenu={actions.trackSelectionMenu(visible)}
           rows={visible.map((track, index) => {
             const row = actions.buildLibraryTrackRow(track, index, visible);
-            return { ...row, ...playback?.track(track.id), subtitle: row.album?.label };
+            return {
+              ...row,
+              ...playback?.track(track.id),
+              subtitle: row.album?.to ? (
+                <RouteLink to={row.album.to}>{row.album.label}</RouteLink>
+              ) : (
+                row.album?.label
+              ),
+            };
           })}
         />
       ) : null,

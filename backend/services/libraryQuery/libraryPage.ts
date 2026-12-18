@@ -50,7 +50,12 @@ import {
 } from "./pageSql.ts";
 import { getLibraryGenreStats } from "./genres.ts";
 import { indexedGenresSelectSql, toIndexedEntityGenres } from "./effectiveGenres.ts";
-import { artistAlbumIdsSql, resolveLibraryReferenceIds } from "./scoped.ts";
+import {
+  artistAlbumIdsSql,
+  getExternalPerformerTrackIds,
+  getLibraryArtistIdentity,
+  resolveLibraryReferenceIds,
+} from "./scoped.ts";
 import { getLibraryArtistPage, searchTermsSql, type LibraryArtist } from "./subsonicPages.ts";
 
 type EntityPageKind = "artists" | "albums" | "tracks";
@@ -172,8 +177,23 @@ function buildTrackSource(input: PageQueryInput, isPlayedSort: boolean, hasSearc
       JOIN library_artists AS artist ON artist.id = album.artist_id`
     : "FROM library_tracks AS track";
   if (input.artistId) {
-    where.push("artist.id = ?");
-    parameters.push(Number(input.artistId));
+    const numericArtistId = Number(input.artistId);
+    const artist = input.albumId ? null : getLibraryArtistIdentity(numericArtistId);
+    const externalTrackIds = artist
+      ? getExternalPerformerTrackIds({
+          artistId: artist.id,
+          mbid: artist.mbid,
+          name: artist.name,
+          revision: artist.revision,
+        })
+      : [];
+    if (externalTrackIds.length) {
+      where.push("(artist.id = ? OR track.id IN (SELECT value FROM json_each(?)))");
+      parameters.push(numericArtistId, JSON.stringify(externalTrackIds));
+    } else {
+      where.push("artist.id = ?");
+      parameters.push(numericArtistId);
+    }
   }
   if (input.albumId) {
     where.push("album.id = ?");

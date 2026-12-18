@@ -69,14 +69,23 @@ function SongList({
   }));
   const rows = picks.map(({ entry, song }, index) => {
     const { track, id, owned, queueTrack, previewOnly } = entry;
+    const albumPath = owned?.libraryAlbumId
+      ? `/library/album/${encodeURIComponent(owned.libraryAlbumId)}`
+      : undefined;
     return {
       key: id,
       number: index + 1,
       title: track.title,
-      subtitle: song.albumName,
+      subtitle:
+        albumPath && song.albumName ? (
+          <RouteLink to={albumPath}>{song.albumName}</RouteLink>
+        ) : (
+          song.albumName
+        ),
       cover: {
         src: resolveAuthenticatedApiAssetUrl(owned?.artworkUrl || track.artworkUrl),
         label: song.albumName,
+        ...(albumPath && { to: albumPath }),
       },
       time: formatDuration(song.durationMs),
       previewOnly,
@@ -106,7 +115,7 @@ function libraryLink(id: string | null | undefined, count: number, visible: numb
   );
 }
 
-function useSongView(props: SongProps) {
+function useSongView(props: SongProps, expanded: boolean) {
   const { local, files, owned, mbid, loadingPreview, resolvedTracks } = props;
   const count = local?.trackCount ?? files.length;
   const hasPopular = Boolean(mbid && (loadingPreview || resolvedTracks.length || owned));
@@ -116,35 +125,65 @@ function useSongView(props: SongProps) {
     hasPopular ? "Popular" : undefined,
     count ? label : undefined,
   );
-  const libraryTracks = useMemo(
-    () => (view.owned && !local ? files.slice(0, ARTIST_TRACK_LIMIT).map(ownedSong) : []),
-    [files, local, view.owned],
-  );
+  const libraryTracks = useMemo(() => {
+    if (!view.owned || local) return [];
+    const slice = expanded ? files : files.slice(0, ARTIST_TRACK_LIMIT);
+    return slice.map(ownedSong);
+  }, [expanded, files, local, view.owned]);
   return { label, count, view, libraryTracks, loading: !view.owned && loadingPreview };
 }
 
+function ExpandTracksButton({ expanded, onToggle }: { expanded: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" className="section-show-all" aria-expanded={expanded} onClick={onToggle}>
+      {expanded ? "Show less" : "Show all"}
+    </button>
+  );
+}
+
+function ownedSectionAction({
+  libraryId,
+  count,
+  visibleCount,
+  canExpand,
+  expanded,
+  onToggle,
+}: {
+  libraryId: string | null | undefined;
+  count: number;
+  visibleCount: number;
+  canExpand: boolean;
+  expanded: boolean;
+  onToggle: () => void;
+}): ReactNode {
+  if (libraryId) return libraryLink(libraryId, count, visibleCount);
+  if (!canExpand) return null;
+  return <ExpandTracksButton expanded={expanded} onToggle={onToggle} />;
+}
+
 export function ArtistDetailsPreviewTracks(props: SongProps) {
-  const { local, libraryId, resolvedTracks, onChange } = props;
+  const { local, libraryId, files, resolvedTracks, onChange } = props;
   const [expanded, setExpanded] = useState(false);
-  const { view, label, count, libraryTracks, loading } = useSongView(props);
+  const { view, label, count, libraryTracks, loading } = useSongView(props, expanded);
   if (view.empty) return null;
+  const toggleExpanded = () => setExpanded((current) => !current);
   const popular = expanded ? resolvedTracks : resolvedTracks.slice(0, ARTIST_TRACK_LIMIT);
   let content = <SongList props={props} tracks={popular} label="Popular tracks" />;
   let action: ReactNode = resolvedTracks.length > ARTIST_TRACK_LIMIT && (
-    <button
-      type="button"
-      className="section-show-all"
-      aria-expanded={expanded}
-      onClick={() => setExpanded(!expanded)}
-    >
-      {expanded ? "Show less" : "Show all"}
-    </button>
+    <ExpandTracksButton expanded={expanded} onToggle={toggleExpanded} />
   );
   if (view.owned) {
     content = (
       <>{local?.songs ?? <SongList props={props} tracks={libraryTracks} label={label} />}</>
     );
-    action = libraryLink(libraryId, count, local?.visibleCount ?? libraryTracks.length);
+    action = ownedSectionAction({
+      libraryId,
+      count,
+      visibleCount: local?.visibleCount ?? libraryTracks.length,
+      canExpand: files.length > ARTIST_TRACK_LIMIT,
+      expanded,
+      onToggle: toggleExpanded,
+    });
   }
   if (loading) {
     content = (

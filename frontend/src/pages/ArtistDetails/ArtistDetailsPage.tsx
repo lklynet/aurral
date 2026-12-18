@@ -202,15 +202,10 @@ function ArtistSecondarySections({
   mbid,
   artistDisplayName,
   resolvedArtistName,
-  artistCoverImage,
-  existsInLibrary,
-  loadingAppearsOn,
   loadingSimilar,
   showVideos,
   afterPaint,
-  canAddAlbum,
   similarArtists,
-  library,
   onArtistFeedback,
   artistFeedbackLookup,
 }: {
@@ -218,15 +213,10 @@ function ArtistSecondarySections({
   mbid: string;
   artistDisplayName: string;
   resolvedArtistName: string;
-  artistCoverImage: string | null | undefined;
-  existsInLibrary: boolean;
-  loadingAppearsOn: boolean;
   loadingSimilar: boolean;
   showVideos: boolean;
   afterPaint: boolean;
-  canAddAlbum: boolean;
   similarArtists: ReturnType<typeof useArtistDetails>["similarArtists"];
-  library: ReturnType<typeof useArtistDetailsLibrary>;
   onArtistFeedback: (
     targetArtist: ArtistFeedbackSource,
     action: keyof ReturnType<ReturnType<typeof useArtistTasteFeedback>["getFeedbackFlags"]>,
@@ -234,28 +224,12 @@ function ArtistSecondarySections({
   ) => Promise<unknown>;
   artistFeedbackLookup: ReturnType<typeof useArtistTasteFeedback>["lookup"];
 }) {
-  const showAppearsOn = loadingAppearsOn || Boolean(artist["appears-on-release-groups"]?.length);
   const showAfterPaintExtras = [afterPaint, Boolean(resolvedArtistName)].every(Boolean);
   const showVideosSection = showVideos && showAfterPaintExtras;
   const showSimilarSection = loadingSimilar || similarArtists.length > 0;
-  const releaseViewState = { artistName: artist.name, inLibrary: existsInLibrary };
 
   return (
     <>
-      {showAppearsOn ? (
-        <ArtistDetailsAppearsOn
-          artist={artist}
-          loadingAppearsOn={loadingAppearsOn}
-          artistCoverImage={artistCoverImage}
-          getAlbumStatus={library.getAlbumStatus}
-          canAddAlbum={canAddAlbum}
-          handleRequestAlbum={library.handleRequestAlbum}
-          requestingAlbum={library.requestingAlbum}
-          artistName={artistDisplayName}
-          viewAllLink={{ to: `/artist/${artist.id}/appears-on`, state: releaseViewState }}
-        />
-      ) : null}
-
       <ArtistAfterPaintBlocks
         enabled={showAfterPaintExtras}
         showVideos={showVideosSection}
@@ -422,29 +396,43 @@ function artistSummary(albums: number, tracks: number) {
   return counts ? counts + " in Library" : undefined;
 }
 
+function isLocalOnlyArtistView(
+  ownedSongs: boolean,
+  ownedAlbums: boolean,
+  ownedAppearsOn: boolean,
+  hasLocalAppearsOn: boolean,
+) {
+  return ownedSongs && ownedAlbums && (ownedAppearsOn || !hasLocalAppearsOn);
+}
+
 function useArtistView(mbid?: string, local?: LocalArtist) {
   const [ownedSongs, setOwnedSongs] = useState(Boolean(local?.trackCount));
   const [ownedAlbums, setOwnedAlbums] = useState(Boolean(local?.albums.length));
-  const localOnly = ownedSongs && ownedAlbums;
+  const [appearsOnChoice, setAppearsOnChoice] = useState<boolean | null>(null);
+  const ownedAppearsOn = appearsOnChoice ?? Boolean(local);
+  const localOnly = isLocalOnlyArtistView(
+    ownedSongs,
+    ownedAlbums,
+    ownedAppearsOn,
+    Boolean(local?.hasAppearsOn),
+  );
   const catalogMbid = localOnly ? undefined : mbid;
-  const {
-    artistName: artistNameFromNav,
-    artistImage: artistImageFromNav,
-    inLibrary,
-  } = useArtistRouteState();
-  const details = useArtistDetails(catalogMbid, local?.name ?? artistNameFromNav, {
-    inLibrary: local ? true : inLibrary,
-    seedImage: local?.coverUrl ?? normalizeSeedImage(artistImageFromNav),
+  const routeState = useArtistRouteState();
+  const details = useArtistDetails(catalogMbid, local?.name ?? routeState.artistName, {
+    inLibrary: local ? true : routeState.inLibrary,
+    seedImage: local?.coverUrl ?? normalizeSeedImage(routeState.artistImage),
     similar: true,
     libraryMbid: mbid,
   });
   return {
     mbid,
-    artistNameFromNav,
+    artistNameFromNav: routeState.artistName,
     ownedSongs,
     setOwnedSongs,
     ownedAlbums,
     setOwnedAlbums,
+    appearsOnChoice,
+    setAppearsOnChoice,
     details,
     catalogMbid,
     showExtras: !localOnly && !details.error,
@@ -571,6 +559,64 @@ function artistPluginTarget(
   };
 }
 
+function appearsOnViewAllLink(
+  catalogMbid: string | undefined,
+  artist: NonNullable<ArtistData["artist"]>,
+  existsInLibrary: boolean,
+) {
+  if (!catalogMbid || !artist.id) return null;
+  return {
+    to: `/artist/${artist.id}/appears-on`,
+    state: { artistName: artist.name, inLibrary: existsInLibrary },
+  };
+}
+
+function resolveArtistSummary(
+  local: LocalArtist | undefined,
+  ownedReleaseCount: number,
+  ownedFileCount: number,
+) {
+  return local
+    ? artistSummary(local.albumCount, local.trackCount)
+    : artistSummary(ownedReleaseCount, ownedFileCount);
+}
+
+function ArtistUnavailableState({ error }: { error: string }) {
+  return (
+    <Suspense fallback={null}>
+      <StatePanel
+        role="alert"
+        icon={<AlertCircle />}
+        title="Couldn’t load this artist"
+        message={error}
+      >
+        <RouteLink to="/search" className="btn btn-secondary">
+          Back to search
+        </RouteLink>
+      </StatePanel>
+    </Suspense>
+  );
+}
+
+function resolveAppearsOnState(
+  local: LocalArtist | undefined,
+  details: ArtistData,
+  appearsOnChoice: boolean | null,
+  catalogMbid: string | undefined,
+) {
+  const tracks = local?.appearsOnTracks ?? details.appearsOnTracks;
+  return {
+    tracks,
+    owned: appearsOnChoice ?? Boolean(local?.hasAppearsOn || tracks.length > 0),
+    loading: Boolean(catalogMbid) && details.loadingAppearsOn,
+    loaded: Boolean(catalogMbid) && !details.loadingAppearsOn,
+  };
+}
+
+function shouldShowAddArtist(local: LocalArtist | undefined, details: ArtistData) {
+  return !local && !details.existsInLibrary && !details.loadingLibraryLookup;
+}
+
 function ArtistContent({
   view,
   local,
@@ -578,8 +624,17 @@ function ArtistContent({
   view: ReturnType<typeof useArtistView>;
   local?: LocalArtist;
 }) {
-  const { mbid, ownedSongs, setOwnedSongs, ownedAlbums, setOwnedAlbums, details, catalogMbid } =
-    view;
+  const {
+    mbid,
+    ownedSongs,
+    setOwnedSongs,
+    ownedAlbums,
+    setOwnedAlbums,
+    appearsOnChoice,
+    setAppearsOnChoice,
+    details,
+    catalogMbid,
+  } = view;
   const {
     unavailable,
     artist,
@@ -596,15 +651,8 @@ function ArtistContent({
   const canAddArtist = hasPermission("addArtist");
   const canAddAlbum = hasPermission("addAlbum");
   const canChangeMonitoring = hasPermission("changeMonitoring");
-  const {
-    refreshCover,
-    similarArtists,
-    error,
-    loadingSimilar,
-    loadingReleases,
-    loadingAppearsOn,
-    existsInLibrary,
-  } = details;
+  const { refreshCover, similarArtists, error, loadingSimilar, loadingReleases, existsInLibrary } =
+    details;
 
   useDocumentTitle(artistDisplayName);
 
@@ -648,26 +696,9 @@ function ArtistContent({
     const ids = new Set(details.ownedAlbums.map(ownedAlbumKey));
     return library.libraryReleaseGroups.filter((release) => ids.has(release.id));
   }, [library.libraryReleaseGroups, details.ownedAlbums]);
-  const summary = local
-    ? artistSummary(local.albumCount, local.trackCount)
-    : artistSummary(ownedReleases.length, files.length);
-  if (error && unavailable) {
-    return (
-      <Suspense fallback={null}>
-        <StatePanel
-          role="alert"
-          icon={<AlertCircle />}
-          title="Couldn’t load this artist"
-          message={error}
-        >
-          <RouteLink to="/search" className="btn btn-secondary">
-            Back to search
-          </RouteLink>
-        </StatePanel>
-      </Suspense>
-    );
-  }
-
+  const appearsOn = resolveAppearsOnState(local, details, appearsOnChoice, catalogMbid);
+  const summary = resolveArtistSummary(local, ownedReleases.length, files.length);
+  if (error && unavailable) return <ArtistUnavailableState error={error} />;
   if (!artist) return null;
 
   return (
@@ -689,7 +720,7 @@ function ArtistContent({
           library={library}
           mbid={mbid}
           artistName={artistDisplayName}
-          showAdd={!local && !files.length && !details.loadingLibraryLookup}
+          showAdd={shouldShowAddArtist(local, details)}
           canChangeMonitoring={canChangeMonitoring}
           canAddArtist={canAddArtist}
           player={preview}
@@ -732,21 +763,34 @@ function ArtistContent({
         onChange={setOwnedAlbums}
       />
 
+      <ArtistDetailsAppearsOn
+        artist={artist}
+        mbid={mbid}
+        local={local}
+        appearsOnTracks={appearsOn.tracks}
+        loadingAppearsOn={appearsOn.loading}
+        catalogLoaded={appearsOn.loaded}
+        artistCoverImage={artistCoverImage}
+        getAlbumStatus={library.getAlbumStatus}
+        canAddAlbum={canAddAlbum}
+        handleRequestAlbum={library.handleRequestAlbum}
+        requestingAlbum={library.requestingAlbum}
+        artistName={artistDisplayName}
+        viewAllLink={appearsOnViewAllLink(catalogMbid, artist, existsInLibrary)}
+        owned={appearsOn.owned}
+        onChange={setAppearsOnChoice}
+      />
+
       {catalogMbid && view.showExtras ? (
         <ArtistSecondarySections
           artist={artist}
           mbid={catalogMbid}
           artistDisplayName={artistDisplayName}
           resolvedArtistName={resolvedArtistName}
-          artistCoverImage={artistCoverImage}
-          existsInLibrary={existsInLibrary}
-          loadingAppearsOn={loadingAppearsOn}
           loadingSimilar={loadingSimilar}
           showVideos={showVideos}
           afterPaint={afterPaint}
-          canAddAlbum={canAddAlbum}
           similarArtists={similarArtists}
-          library={library}
           onArtistFeedback={handleArtistTasteFeedback}
           artistFeedbackLookup={artistFeedbackLookup}
         />

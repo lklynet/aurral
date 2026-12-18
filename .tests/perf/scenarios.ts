@@ -105,6 +105,7 @@ export const scenarios: Scenario[] = [
         availableOnly: true,
       }),
       `/api/library/artists/${artistId}/plays`,
+      `/api/library/artists/${artistId}/appearances`,
     ],
   },
   {
