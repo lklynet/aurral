@@ -832,10 +832,23 @@ textarea:disabled {
   color: var(--aurral-text-subtle);
 }
 
-.select-menu__backdrop {
+.popup-backdrop {
   position: fixed;
   inset: 0;
   z-index: var(--aurral-z-popover);
+  pointer-events: auto;
+}
+
+.app-shell:has(.popup-backdrop) {
+  pointer-events: none;
+}
+
+.app-shell:has(.popup-backdrop) .app-main-scrollbar.is-visible.is-active {
+  pointer-events: none;
+}
+
+.app-shell:has(.popup-backdrop) :is(.popup-backdrop, .popup-backdrop + *) {
+  pointer-events: auto;
 }
 
 .select-menu {
@@ -2024,40 +2037,6 @@ textarea:disabled {
     )
     :is(.app-mobile-nav, .global-player) {
     z-index: var(--aurral-z-base);
-  }
-
-  body:has(
-      :is(
-        .native-library-item-menu__panel,
-        .artist-dropdown,
-        .artist-options-menu,
-        .artist-playlist-menu,
-        .select-menu
-      )
-    )
-    .app-content {
-    pointer-events: none;
-  }
-
-  body:has(
-      :is(
-        .native-library-item-menu__panel,
-        .artist-dropdown,
-        .artist-options-menu,
-        .artist-playlist-menu,
-        .select-menu
-      )
-    )
-    :is(
-      .native-library-item-menu__panel,
-      .artist-dropdown,
-      .artist-options-menu,
-      .artist-playlist-menu,
-      .select-menu,
-      .select-menu__backdrop,
-      .artist-backdrop-button
-    ) {
-    pointer-events: auto;
   }
 }
 
@@ -3747,14 +3726,6 @@ textarea:disabled {
 
 .artist-dropdown--right {
   right: 0;
-}
-
-.artist-backdrop-button {
-  position: fixed;
-  inset: 0;
-  z-index: calc(var(--aurral-z-sticky) + 1);
-  cursor: default;
-  border-radius: 0;
 }
 
 .artist-menu-item__label {

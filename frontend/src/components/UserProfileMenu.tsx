@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect, useRef } from "react";
+import { lazy, Suspense, useState, useRef } from "react";
 import { Link, useLocation } from "react-router";
 import { SettingsLink } from "../navigation/settingsRoute";
 import { BellRinging, User, Users, Heart, LogOut, ExternalLink, GitHub, Settings } from "./icons";
@@ -10,6 +10,7 @@ import { useSupporter } from "../hooks/useSupporter.ts";
 import { useStorageHealth } from "../hooks/useStorageHealth";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import TooltipButton from "./TooltipButton";
+import { PopupBackdrop } from "./PopupBackdrop";
 import { serverMenuItems } from "./serverMenuItems";
 import { HOSTED } from "../utils/server.ts";
 
@@ -211,37 +212,12 @@ function UserProfileMenu() {
   const location = useLocation();
   const [open, setOpen] = useState<"menu" | "friends" | null>(null);
   const menuOpen = open === "menu";
-  const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const { authRequired, canLogOut, logout } = useAuth();
   const afterPaint = useAfterPaint();
   const wrappedSeason = useWrappedSeason();
   const profileLink = useMyProfileLink(menuOpen);
   const { hasStorageFailure, hasRequests, label } = useProfileAlerts(afterPaint || menuOpen);
-
-  useEffect(() => {
-    if (!menuOpen) return undefined;
-    const handleClickOutside = (event: MouseEvent) => {
-      if (
-        menuRef.current &&
-        !menuRef.current.contains(event.target instanceof Node ? event.target : null)
-      ) {
-        setOpen(null);
-      }
-    };
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpen(null);
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    document.addEventListener("keydown", handleEscape);
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleEscape);
-    };
-  }, [menuOpen]);
 
   const closeMenu = () => setOpen(null);
   const openRequests = () => {
@@ -250,7 +226,7 @@ function UserProfileMenu() {
   };
 
   return (
-    <div ref={menuRef} className="app-profile-menu">
+    <div className="app-profile-menu">
       <TooltipButton
         ref={triggerRef}
         label={label}
@@ -269,16 +245,19 @@ function UserProfileMenu() {
       </TooltipButton>
 
       {menuOpen && (
-        <UserProfileDropdown
-          wrappedFrom={`${location.pathname}${location.search}${location.hash}`}
-          wrappedSeason={Boolean(wrappedSeason)}
-          profileLink={profileLink}
-          onFriendRequests={hasRequests ? openRequests : undefined}
-          hasStorageFailure={hasStorageFailure}
-          showLogout={authRequired && canLogOut}
-          onClose={closeMenu}
-          onLogout={logout}
-        />
+        <>
+          <PopupBackdrop onClose={closeMenu} returnFocusTo={triggerRef} />
+          <UserProfileDropdown
+            wrappedFrom={`${location.pathname}${location.search}${location.hash}`}
+            wrappedSeason={Boolean(wrappedSeason)}
+            profileLink={profileLink}
+            onFriendRequests={hasRequests ? openRequests : undefined}
+            hasStorageFailure={hasStorageFailure}
+            showLogout={authRequired && canLogOut}
+            onClose={closeMenu}
+            onLogout={logout}
+          />
+        </>
       )}
       {open === "friends" && (
         <Suspense fallback={null}>
