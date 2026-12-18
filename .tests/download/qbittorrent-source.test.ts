@@ -41,6 +41,7 @@ type Torrent = {
   name: string;
   state: string;
   progress: number;
+  downloaded?: number;
   tags: string;
   save_path: string;
   private?: boolean;
@@ -73,6 +74,7 @@ async function startFake() {
     musicReleases: null as Record<string, unknown>[] | null,
     unavailable: new Set<string>(),
     added: [] as FormData[],
+    started: [] as string[],
     deleted: [] as string[],
     tagList: [] as string[],
     offeredTags: [] as string[],
@@ -123,7 +125,9 @@ async function startFake() {
         return response.end();
       }
       if (url.pathname === "/api/v2/torrents/start") {
-        const torrent = byHash(new URLSearchParams(payload.toString()).get("hashes"));
+        const hash = String(new URLSearchParams(payload.toString()).get("hashes") ?? "");
+        fake.started.push(hash);
+        const torrent = byHash(hash);
         if (torrent) Object.assign(torrent, { state: "stalledUP", progress: 1 });
         return response.end();
       }
@@ -482,20 +486,170 @@ test("status fails a torrent qBittorrent has kept active for an hour without rec
   }
 });
 
-test("discard removes an unfinished torrent and leaves a finished one seeding, marked as rejected", async () => {
+test("discard removes an unfinished public or 0-byte private torrent and leaves a finished or partial private one seeding, marked as rejected", async () => {
   const torrent = { name: "", state: "downloading", save_path: "", files: [] };
   fake.torrents = [
     { ...torrent, hash: "other", progress: 0.1, tags: "" },
-    { ...torrent, hash: "partial", progress: 0.4, tags: "aurral-a" },
+    {
+      ...torrent,
+      hash: "partial",
+      progress: 0.4,
+      downloaded: 1000,
+      private: false,
+      tags: "aurral-a",
+    },
     { ...torrent, hash: "done", state: "uploading", progress: 1, tags: "aurral-b" },
+    {
+      ...torrent,
+      hash: "private-empty",
+      progress: 0,
+      downloaded: 0,
+      private: true,
+      tags: "aurral-c",
+    },
+    {
+      ...torrent,
+      hash: "private-partial",
+      progress: 0.4,
+      downloaded: 5_000_000,
+      private: true,
+      tags: "aurral-d",
+    },
+    {
+      ...torrent,
+      hash: "private-bytes-only",
+      progress: 0,
+      downloaded: 16_384,
+      private: true,
+      tags: "aurral-e",
+    },
   ];
 
   await qbittorrentSource.discard("aurral-a");
   await qbittorrentSource.discard("aurral-b");
+  await qbittorrentSource.discard("aurral-c");
+  await qbittorrentSource.discard("aurral-d");
+  await qbittorrentSource.discard("aurral-e");
 
-  assert.deepEqual(fake.deleted, ["partial"]);
-  assert.deepEqual(fake.deletedTags, ["aurral-a", "aurral-b"]);
+  assert.deepEqual(fake.deleted, ["partial", "private-empty"]);
+  assert.deepEqual(fake.deletedTags, ["aurral-a", "aurral-b", "aurral-c", "aurral-d", "aurral-e"]);
   assert.equal(fake.torrents.find((torrent) => torrent.hash === "done")?.tags, "aurral-rejected");
+  assert.equal(
+    fake.torrents.find((torrent) => torrent.hash === "private-partial")?.tags,
+    "aurral-rejected",
+  );
+  assert.equal(
+    fake.torrents.find((torrent) => torrent.hash === "private-bytes-only")?.tags,
+    "aurral-rejected",
+  );
+});
+
+test("a stalled torrent records the release as tried, tries the next release, and keeps a partial private torrent seeding", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 11, 7, 9, 0, 0) });
+  const now = Date.UTC(2026, 11, 7, 9, 0, 0) / 1000;
+  try {
+    const album = path.join(folder, "Glass Coast - Lowlands");
+    await mkdir(album);
+    await writeFlacFixture(
+      path.join(album, "02 Night Drive.flac"),
+      { title: "Night Drive", artist: "Glass Coast", album: "Lowlands", track: 2 },
+      { seconds: 1 },
+    );
+    fake.releases = [
+      release("stalled-private", "Glass Coast - Lowlands (2020) [FLAC]", 50, "/release.torrent"),
+      release("healthy", "Glass Coast - Lowlands (2020) [FLAC]", 10, "/release.torrent"),
+    ];
+    let adds = 0;
+    fake.onAdd = (tags) => {
+      adds += 1;
+      if (adds === 1) {
+        fake.torrents.push({
+          hash: "h-stalled",
+          name: "Glass Coast - Lowlands",
+          state: "stalledDL",
+          progress: 0.4,
+          downloaded: 4_000_000,
+          private: true,
+          tags,
+          save_path: "/downloads",
+          files: [
+            { name: "Glass Coast - Lowlands/02 Night Drive.flac", size: 30_000_000, priority: 1 },
+          ],
+          ...({ time_active: 3600, last_activity: now - 3600 } as Record<string, unknown>),
+        });
+        return;
+      }
+      fake.torrents.push({
+        hash: "h-healthy",
+        name: "Glass Coast - Lowlands",
+        state: "downloading",
+        progress: 0,
+        tags,
+        save_path: "/downloads",
+        files: [
+          { name: "Glass Coast - Lowlands/02 Night Drive.flac", size: 30_000_000, priority: 1 },
+        ],
+      });
+    };
+    const origStart = fake.started;
+    assert.ok(origStart);
+    const jobId = createTrackedJob(
+      downloadTracker,
+      {
+        artistName: "Glass Coast",
+        trackName: "Night Drive",
+        albumName: "Lowlands",
+        durationMs: 1000,
+      },
+      "qbittorrent-source",
+    );
+    const helpers = {
+      failOrTryNextSource: async (_p: unknown, _j: unknown, message: string) => {
+        throw new Error(message);
+      },
+    };
+    const startSearch: Payload = { jobId, phase: "search", source: "qbittorrent" };
+    const downloadStep = await processSourcePipelinePayload(
+      startSearch,
+      qbittorrentSource,
+      helpers,
+    );
+    assert.ok(
+      downloadStep &&
+        "phase" in downloadStep &&
+        downloadStep.phase === "download" &&
+        downloadStep.source === "qbittorrent",
+    );
+    const pollStep = await processSourcePipelinePayload(downloadStep, qbittorrentSource, helpers);
+    assert.ok(
+      pollStep &&
+        "phase" in pollStep &&
+        pollStep.phase === "poll" &&
+        pollStep.source === "qbittorrent",
+    );
+    Object.assign(fake.torrents[0]!, {
+      state: "stalledDL",
+      progress: 0.4,
+      downloaded: 4_000_000,
+      time_active: 3600,
+      last_activity: now - 3600,
+    });
+    const nextTry = await processSourcePipelinePayload(pollStep, qbittorrentSource, helpers);
+    assert.ok(nextTry && "phase" in nextTry && nextTry.phase === "download");
+    assert.equal(nextTry.candidateIndex, 1);
+    assert.deepEqual(fake.deleted, []);
+    assert.equal(
+      fake.torrents.find((torrent) => torrent.hash === "h-stalled")?.tags,
+      "aurral-rejected",
+    );
+    assert.ok(
+      trackedJob(downloadTracker, jobId).deniedRemoteSources?.some(
+        ([source, key]) => source === "qbittorrent" && key === "album:stalled-private",
+      ),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a tag deletion failure doesn't fail a discard", async () => {
@@ -962,7 +1116,7 @@ test("an album upgrade keeps seeding the torrent it imported from", async (t) =>
 });
 
 test("an album attempt leaves a finished torrent it imported nothing from seeding, marked as rejected", async (t) => {
-  await lowlandsTorrent();
+  await lowlandsTorrent((_title, place) => `Track ${place}`);
   const jobId = await lowlandsAlbumJob(t, ["Harbor", "Pier"]);
 
   await runPipeline(
@@ -982,4 +1136,316 @@ test("an album attempt leaves a finished torrent it imported nothing from seedin
     fake.torrents.find((torrent) => torrent.hash === "h1")?.tags ?? "",
     /aurral-rejected/,
   );
+});
+
+test("an album attempt rejects a release whose named files lack the requested bonus track before downloading and tries the deluxe torrent", async (t) => {
+  const deluxe = path.join(folder, "Glass Coast - Lowlands (Deluxe)");
+  await mkdir(deluxe);
+  for (const [index, title] of ["Tide", "Night Drive", "Afterglow"].entries())
+    await writeFlacFixture(
+      path.join(deluxe, `0${index + 1} ${title}.flac`),
+      { title, artist: "Glass Coast", album: "Lowlands", track: index + 1 },
+      { seconds: 1 },
+    );
+  fake.releases = [
+    release("standard-1", "Glass Coast - Lowlands (2020) [FLAC]", 80),
+    release("standard-2", "Glass Coast - Lowlands (2020) [FLAC]", 50),
+    release("deluxe", "Glass Coast - Lowlands (Deluxe) (2020) [FLAC]", 10),
+  ];
+  let adds = 0;
+  fake.onAdd = (tags) => {
+    adds += 1;
+    if (adds <= 2) {
+      fake.torrents.push({
+        hash: `h-std-${adds}`,
+        name: "Glass Coast - Lowlands",
+        state: "stoppedDL",
+        progress: 0,
+        downloaded: 0,
+        private: true,
+        tags,
+        save_path: "/downloads",
+        files: [
+          { name: "Glass Coast - Lowlands/01 Tide.flac", size: 30_000_000, priority: 1 },
+          { name: "Glass Coast - Lowlands/02 Night Drive.flac", size: 30_000_000, priority: 1 },
+        ],
+      });
+      return;
+    }
+    fake.torrents.push({
+      hash: "h-deluxe",
+      name: "Glass Coast - Lowlands (Deluxe)",
+      state: "stoppedDL",
+      progress: 0,
+      downloaded: 0,
+      tags,
+      save_path: "/downloads",
+      files: [
+        { name: "Glass Coast - Lowlands (Deluxe)/01 Tide.flac", size: 30_000_000, priority: 1 },
+        {
+          name: "Glass Coast - Lowlands (Deluxe)/02 Night Drive.flac",
+          size: 30_000_000,
+          priority: 1,
+        },
+        {
+          name: "Glass Coast - Lowlands (Deluxe)/03 Afterglow.flac",
+          size: 30_000_000,
+          priority: 1,
+        },
+      ],
+    });
+  };
+  await serveGroups(t, [
+    brainzmashGroup({
+      id: "lowlands-group",
+      title: "Lowlands",
+      artist: "Glass Coast",
+      releases: [
+        {
+          id: "lowlands-deluxe",
+          tracks: ["Tide", "Night Drive", "Afterglow"].map((title) => ({
+            title,
+            durationMs: 1000,
+          })),
+        },
+      ],
+    }),
+  ]);
+  const jobId = createTrackedJob(
+    downloadTracker,
+    {
+      artistName: "Glass Coast",
+      trackName: "Afterglow",
+      albumName: "Lowlands",
+      albumMbid: "lowlands-group",
+      releaseMbid: "lowlands-deluxe",
+      trackNumber: 3,
+      durationMs: 1000,
+    },
+    "qbittorrent-source",
+  );
+
+  await runPipeline({
+    jobId,
+    phase: "search",
+    source: "qbittorrent",
+    albumGrab: true,
+    albumGroupJobIds: [jobId],
+    releaseMbid: "lowlands-deluxe",
+  });
+  assert.deepEqual(fake.started, ["h-deluxe"]);
+  assert.deepEqual(fake.deleted, ["h-std-1", "h-std-2"]);
+  assert.deepEqual(
+    fake.torrents
+      .find((torrent) => torrent.hash === "h-deluxe")
+      ?.files.map((file) => file.priority),
+    [0, 0, 1],
+  );
+  assert.equal(trackedJob(downloadTracker, jobId).status, "done");
+});
+
+test("an album attempt still selects only the requested track when the torrent is a shorter edition that includes it", async (t) => {
+  await lowlandsTorrent();
+  const jobId = await lowlandsAlbumJob(t, ["Tide", "Night Drive", "Afterglow"]);
+
+  await runPipeline({
+    jobId,
+    phase: "search",
+    source: "qbittorrent",
+    albumGrab: true,
+    albumGroupJobIds: [jobId],
+    releaseMbid: "lowlands-release",
+  });
+  assert.deepEqual(
+    fake.torrents[0]?.files.map((file) => file.priority),
+    [0, 1],
+  );
+  assert.equal(trackedJob(downloadTracker, jobId).status, "done");
+});
+
+for (const layout of ["album-only", "flat"] as const) {
+  for (const albumGrab of [false, true]) {
+    test(`${albumGrab ? "an album attempt" : "a track request"} selects only its file from a ${layout} torrent`, async (t) => {
+      const prefix = layout === "album-only" ? "Lowlands/" : "";
+      if (prefix) await mkdir(path.join(folder, "Lowlands"));
+      for (const [index, title] of ["Tide", "Night Drive"].entries())
+        await writeFlacFixture(
+          path.join(folder, `${prefix}0${index + 1} - ${title}.flac`),
+          { title, artist: "Glass Coast", album: "Lowlands", track: index + 1 },
+          { seconds: 1 },
+        );
+      fake.releases = [
+        release(`lowlands-${layout}-${albumGrab}`, "Glass Coast - Lowlands (2020) [FLAC]", 5),
+      ];
+      fake.onAdd = (tags) =>
+        fake.torrents.push({
+          hash: `h-${layout}-${albumGrab}`,
+          name: "Lowlands",
+          state: "stoppedDL",
+          progress: 0,
+          tags,
+          save_path: "/downloads",
+          files: [
+            { name: `${prefix}01 - Tide.flac`, size: 30_000_000, priority: 1 },
+            { name: `${prefix}02 - Night Drive.flac`, size: 30_000_000, priority: 1 },
+          ],
+        });
+      const jobId = albumGrab
+        ? await lowlandsAlbumJob(t, ["Tide", "Night Drive"])
+        : createTrackedJob(
+            downloadTracker,
+            {
+              artistName: "Glass Coast",
+              trackName: "Night Drive",
+              albumName: "Lowlands",
+              durationMs: 1000,
+            },
+            "qbittorrent-source",
+          );
+
+      await runPipeline(
+        albumGrab
+          ? {
+              jobId,
+              phase: "search",
+              source: "qbittorrent",
+              albumGrab: true,
+              albumGroupJobIds: [jobId],
+              releaseMbid: "lowlands-release",
+            }
+          : { jobId, phase: "search", source: "qbittorrent" },
+      );
+      assert.deepEqual(
+        fake.torrents[0]?.files.map((file) => file.priority),
+        [0, 1],
+      );
+      assert.equal(trackedJob(downloadTracker, jobId).status, "done");
+    });
+  }
+}
+
+test("a single-track request rejects a torrent whose named files lack the track before downloading and tries the next release", async () => {
+  await lowlandsTorrent();
+  fake.releases = [
+    release("wrong-1", "Glass Coast - Lowlands (2020) [FLAC]", 90),
+    release("wrong-2", "Glass Coast - Lowlands (2020) [FLAC]", 60),
+    release("right", "Glass Coast - Lowlands (2020) [FLAC]", 10),
+  ];
+  let adds = 0;
+  fake.onAdd = (tags) => {
+    adds += 1;
+    fake.torrents.push({
+      hash: `h-${adds}`,
+      name: "Glass Coast - Lowlands",
+      state: "stoppedDL",
+      progress: 0,
+      downloaded: 0,
+      tags,
+      save_path: "/downloads",
+      files:
+        adds <= 2
+          ? [
+              { name: "Glass Coast - Lowlands/01 Tide.flac", size: 30_000_000, priority: 1 },
+              { name: "Glass Coast - Lowlands/02 Harbor.flac", size: 30_000_000, priority: 1 },
+            ]
+          : [
+              { name: "Glass Coast - Lowlands/01 Tide.flac", size: 30_000_000, priority: 1 },
+              { name: "Glass Coast - Lowlands/02 Night Drive.flac", size: 30_000_000, priority: 1 },
+            ],
+    });
+  };
+  const jobId = createTrackedJob(
+    downloadTracker,
+    {
+      artistName: "Glass Coast",
+      trackName: "Night Drive",
+      albumName: "Lowlands",
+      durationMs: 1000,
+    },
+    "qbittorrent-source",
+  );
+
+  await runPipeline({ jobId, phase: "search", source: "qbittorrent" });
+  assert.deepEqual(fake.started, ["h-3"]);
+  assert.deepEqual(fake.deleted, ["h-1", "h-2"]);
+  assert.equal(trackedJob(downloadTracker, jobId).status, "done");
+});
+
+test("a torrent with no audio files is rejected before downloading, while a manual selection still downloads", async () => {
+  await lowlandsTorrent();
+  fake.releases = [
+    release("no-audio", "Glass Coast - Lowlands (2020) [FLAC]", 90),
+    release("has-audio", "Glass Coast - Lowlands (2020) [FLAC]", 10),
+  ];
+  let adds = 0;
+  fake.onAdd = (tags) => {
+    adds += 1;
+    fake.torrents.push({
+      hash: `h-${adds}`,
+      name: "Glass Coast - Lowlands",
+      state: "stoppedDL",
+      progress: 0,
+      downloaded: 0,
+      tags,
+      save_path: "/downloads",
+      files:
+        adds === 1
+          ? [
+              { name: "Glass Coast - Lowlands/album.nfo", size: 1000, priority: 1 },
+              { name: "Glass Coast - Lowlands/album.rar", size: 300_000_000, priority: 1 },
+            ]
+          : [
+              { name: "Glass Coast - Lowlands/01 Tide.flac", size: 30_000_000, priority: 1 },
+              { name: "Glass Coast - Lowlands/02 Night Drive.flac", size: 30_000_000, priority: 1 },
+            ],
+    });
+  };
+  const jobId = createTrackedJob(
+    downloadTracker,
+    {
+      artistName: "Glass Coast",
+      trackName: "Night Drive",
+      albumName: "Lowlands",
+      durationMs: 1000,
+    },
+    "qbittorrent-source",
+  );
+
+  await runPipeline({ jobId, phase: "search", source: "qbittorrent" });
+  assert.deepEqual(fake.started, ["h-2"]);
+  assert.deepEqual(fake.deleted, ["h-1"]);
+  assert.equal(trackedJob(downloadTracker, jobId).status, "done");
+
+  fake.torrents = [];
+  fake.added = [];
+  fake.started = [];
+  fake.deleted = [];
+  fake.releases = [release("manual-mismatch", "Glass Coast - Lowlands (2020) [FLAC]", 50)];
+  fake.onAdd = (tags) =>
+    fake.torrents.push({
+      hash: "h-manual",
+      name: "Glass Coast - Lowlands",
+      state: "stoppedDL",
+      progress: 0,
+      downloaded: 0,
+      tags,
+      save_path: "/downloads",
+      files: [{ name: "Glass Coast - Lowlands/01 Tide.flac", size: 30_000_000, priority: 1 }],
+    });
+  const manualJobId = createTrackedJob(
+    downloadTracker,
+    {
+      artistName: "Glass Coast",
+      trackName: "Afterglow",
+      albumName: "Lowlands",
+      durationMs: 1000,
+    },
+    "qbittorrent-source",
+  );
+  await runPipeline(
+    { jobId: manualJobId, phase: "search", source: "qbittorrent", manualSelection: true },
+    "download",
+  );
+  assert.deepEqual(fake.started, ["h-manual"]);
+  assert.deepEqual(fake.deleted, []);
 });

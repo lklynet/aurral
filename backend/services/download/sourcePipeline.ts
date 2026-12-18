@@ -35,7 +35,7 @@ import {
   deniedAlbumSources,
   finishAlbumGrab,
 } from "../albumGrab.ts";
-import { selectSoulseekAlbumFolder } from "../albumReleaseSearch.ts";
+import { selectPartialAlbumFolder, selectSoulseekAlbumFolder } from "../albumReleaseSearch.ts";
 import { getQualityProfile } from "../qualityProfile.ts";
 import { isAudioFile } from "../downloadJobs/usenetReleaseSearch.ts";
 import { attemptRelease } from "../releaseResolver.ts";
@@ -55,6 +55,12 @@ import {
   usableEvaluationEntries,
   validateDownloadedTrackFile,
 } from "../trackMatching/index.ts";
+import {
+  normalizeMatchText,
+  parseListingTitle,
+  titleMatchText,
+} from "../trackMatching/nativeMatcher.ts";
+import { coreAlbumTitle, inOtherScript } from "../trackMatching/titleText.ts";
 import {
   DownloadFailedError,
   DownloadSourceError,
@@ -154,7 +160,9 @@ const hasNextTry = (payload: SourcePayload, source: DownloadSource) =>
 const NEXT_TRY = {
   downloadedPath: null,
   pendingId: null,
+  pollingSince: null,
   unreadPolls: 0,
+  filesChecked: false,
   isrcRecordingMbid: null,
 };
 
@@ -441,6 +449,120 @@ async function albumTrackDownloaded(
   });
 }
 
+const PLACEHOLDER_TRACK_TITLE = /^(?:(?:audio\s*)?track|disc|cd|side|part)\s*[a-z0-9]{1,3}$/iu;
+const HASH_FILENAME = /^[0-9a-f]{12,}$/iu;
+
+function isOpaqueAudioFilename(
+  filePath: string,
+  requestedTitles: string[],
+  albumName: string | null | undefined,
+) {
+  const parsed = parseListingTitle(filePath, { album: albumName });
+  const rawTitle = parsed.title?.trim() ?? "";
+  if (!rawTitle || PLACEHOLDER_TRACK_TITLE.test(rawTitle)) return true;
+  const normalized = titleMatchText(rawTitle);
+  if (!normalized || /^\d{1,3}$/u.test(normalized) || HASH_FILENAME.test(normalized)) return true;
+  return requestedTitles.some((title) => Boolean(title) && inOtherScript(rawTitle, title));
+}
+
+function hasOpaqueAudioFilenames(
+  audioFiles: { path: string }[],
+  requestedTitles: string[],
+  albumName: string | null | undefined,
+) {
+  return audioFiles.some((file) => isOpaqueAudioFilename(file.path, requestedTitles, albumName));
+}
+
+async function matchRequestedListingFiles(
+  payload: SourcePayload,
+  jobs: DownloadJob[],
+  results: { user: string; file: string; size?: number }[],
+) {
+  const matched = new Set<string>();
+  const unmatchedTitles: string[] = [];
+  for (const target of jobs) {
+    const request =
+      target.id === payload.jobId ? resolveTrack(payload, target) : buildResolvedTrack(target);
+    const evaluation = await buildSourceCandidates({ source: "soulseek", results, request });
+    const file = usableEvaluationEntries(evaluation)[0]?.candidate.raw.file;
+    if (typeof file === "string") matched.add(file);
+    else if (request.trackName) unmatchedTitles.push(request.trackName);
+  }
+  return { matched: [...matched], unmatchedTitles };
+}
+
+async function selectKeptListingPaths(
+  payload: SourcePayload,
+  jobs: DownloadJob[],
+  listed: { path: string; size?: number }[],
+  results: { user: string; file: string; size?: number }[],
+  albumName: string | null | undefined,
+) {
+  const allPaths = listed.map((file) => file.path);
+  if (jobs.length === 0) return allPaths;
+  const audioFiles = listed.filter((file) => isAudioFile(file.path));
+  const manual = payload.manualSelection === true;
+  if (audioFiles.length === 0) {
+    if (!manual) throw new DownloadFailedError("The torrent has no audio files");
+    return allPaths;
+  }
+  const { matched, unmatchedTitles } = await matchRequestedListingFiles(payload, jobs, results);
+  if (matched.length > 0 && unmatchedTitles.length === 0) return matched;
+  const opaque = hasOpaqueAudioFilenames(audioFiles, unmatchedTitles, albumName);
+  if (matched.length > 0 && !opaque) return matched;
+  if (matched.length === 0 && !opaque && !manual) {
+    throw new DownloadFailedError(
+      payload.albumGrab === true
+        ? "torrent doesn't contain the requested tracks"
+        : "torrent doesn't contain the requested track",
+    );
+  }
+  return allPaths;
+}
+
+function folderContextPrefix(listed: { path: string }[], manifest: ReleaseManifest | null) {
+  const artist = manifest?.artistNames[0]?.trim();
+  const album = manifest?.title.trim();
+  if (!artist || !album || listed.length === 0) return null;
+  if (listed.every((file) => !/[\\/]/u.test(file.path))) return `${artist} - ${album}`;
+  const roots = new Set(
+    listed.map((file) => file.path.split(/[\\/]/u)[0]?.trim() ?? "").filter(Boolean),
+  );
+  if (roots.size !== 1) return null;
+  const [root] = roots;
+  const rootAlbum = normalizeMatchText(coreAlbumTitle(root));
+  const expectedAlbum = normalizeMatchText(coreAlbumTitle(album));
+  return rootAlbum && rootAlbum === expectedAlbum ? artist : null;
+}
+
+function selectTorrentAlbumFolder(
+  listed: { path: string; size?: number }[],
+  results: { user: string; file: string; size?: number }[],
+  jobs: DownloadJob[],
+  manifest: ReleaseManifest | null,
+  sourceId: string,
+) {
+  const profile = getQualityProfile();
+  const direct =
+    selectSoulseekAlbumFolder(results, jobs, { manifest, profile }).candidates[0] ??
+    selectPartialAlbumFolder(results, jobs, { manifest, profile });
+  if (direct) return direct.files.flatMap(({ file }) => file ?? []);
+  const prefix = folderContextPrefix(listed, manifest);
+  if (!prefix) return null;
+  const unwrap = new Map<string, string>();
+  const wrapped = listed.map((file) => {
+    const virtual = `${prefix}/${file.path}`;
+    unwrap.set(virtual, file.path);
+    return { user: sourceId, file: virtual, size: file.size };
+  });
+  const matched =
+    selectSoulseekAlbumFolder(wrapped, jobs, { manifest, profile }).candidates[0] ??
+    selectPartialAlbumFolder(wrapped, jobs, { manifest, profile });
+  return matched
+    ? matched.files.flatMap(({ file }) => (file ? (unwrap.get(file) ?? file) : []))
+    : null;
+}
+
 async function keepAlbumFolderFiles(
   payload: SourcePayload,
   checked: SourcePayload,
@@ -450,27 +572,24 @@ async function keepAlbumFolderFiles(
   files: NonNullable<NonNullable<DownloadSource["albums"]>["files"]>,
   listed: { path: string; size?: number }[],
   results: { user: string; file: string; size?: number }[],
+  alone: boolean,
 ) {
-  const [folder] = selectSoulseekAlbumFolder(results, albumGrabJobs(payload), {
-    manifest: await attemptRelease(payload, job),
-    profile: getQualityProfile(),
-  }).candidates;
-  if (!folder) {
-    await files.keep({ id, paths: listed.map((file) => file.path) });
-    return checked;
+  const jobs = albumGrabJobs(payload);
+  const manifest = await attemptRelease(payload, job);
+  const pickedFolder = selectTorrentAlbumFolder(listed, results, jobs, manifest, source.id);
+  if (pickedFolder) {
+    await files.keep({ id, paths: alone ? pickedFolder : listed.map((file) => file.path) });
+    const index = Number(payload.candidateIndex || 0);
+    return {
+      ...checked,
+      candidates: payload.candidates?.map((candidate, at) =>
+        at === index ? { ...candidate, releaseVerified: true } : candidate,
+      ),
+    };
   }
-  const alone = !otherUsers(source.id, id, new Set([job.id]));
-  await files.keep({
-    id,
-    paths: alone ? folder.files.flatMap(({ file }) => file ?? []) : listed.map((file) => file.path),
-  });
-  const index = Number(payload.candidateIndex || 0);
-  return {
-    ...checked,
-    candidates: payload.candidates?.map((candidate, at) =>
-      at === index ? { ...candidate, releaseVerified: true } : candidate,
-    ),
-  };
+  await selectKeptListingPaths(payload, jobs, listed, results, manifest?.title || job.albumName);
+  await files.keep({ id, paths: listed.map((file) => file.path) });
+  return checked;
 }
 
 const needsFileCheck = (payload: SourcePayload, source: DownloadSource) =>
@@ -491,30 +610,28 @@ const pollStartedAt = (payload: SourcePayload) =>
   Number(payload.pollingSince) ||
   Date.now() - Number(payload.pollAttempts || 0) * POLL_SECONDS * 1000;
 // Once an album download lists its files, the source keeps only the ones
-// Aurral wants, matched by name like a Soulseek listing. An album attempt
-// keeps its tracks when the listing holds the whole release, which verifies
-// the release, and a single track keeps its file. Otherwise it keeps every
-// file, and the whole album downloads.
+// Aurral wants, matched by name like a Soulseek listing. When every audio
+// file is clearly named and none matches any requested track, the release is
+// rejected before downloading. Otherwise opaque names keep every file so
+// post-download tag checks can decide.
 async function keepFiles(payload: SourcePayload, source: DownloadSource, job: DownloadJob) {
   const files = source.albums?.files;
   if (!files || !needsFileCheck(payload, source)) return payload;
-  const album = payload.albumGrab === true;
   const id = payload.pendingId;
   const listed = id ? await files.list(id) : null;
   if (!id || !listed) return payload;
   const results = listed.map((file) => ({ user: source.id, file: file.path, size: file.size }));
-  const checked = { ...payload, filesChecked: true };
-  if (album) {
-    return keepAlbumFolderFiles(payload, checked, source, job, id, files, listed, results);
+  const checked: SourcePayload = {
+    ...payload,
+    filesChecked: true,
+    albumDownloads: Number(payload.albumDownloads || 0) + 1,
+  };
+  const alone = !otherUsers(source.id, id, new Set([job.id]));
+  if (payload.albumGrab === true) {
+    return keepAlbumFolderFiles(payload, checked, source, job, id, files, listed, results, alone);
   }
-  const evaluation = await buildSourceCandidates({
-    source: "soulseek",
-    results,
-    request: resolveTrack(payload, job),
-  });
-  const file = usableEvaluationEntries(evaluation)[0]?.candidate.raw.file;
-  const paths = typeof file === "string" ? [file] : listed.map((entry) => entry.path);
-  await files.keep({ id, paths });
+  const picked = await selectKeptListingPaths(payload, [job], listed, results, job.albumName);
+  await files.keep({ id, paths: alone ? picked : listed.map((entry) => entry.path) });
   return checked;
 }
 
@@ -712,6 +829,20 @@ async function handleInactiveDownloadStart(
   return null;
 }
 
+async function keepInitialFiles(next: SourcePayload, source: DownloadSource, job: DownloadJob) {
+  try {
+    return await keepFiles(next, source, job);
+  } catch (error) {
+    if (error instanceof DownloadSourceError) throw error;
+    return next;
+  }
+}
+
+const countAlbumDownload = (payload: SourcePayload, source: DownloadSource): SourcePayload =>
+  source.albums?.files
+    ? payload
+    : { ...payload, albumDownloads: Number(payload.albumDownloads || 0) + 1 };
+
 async function executeSourceDownload(
   payload: SourcePayload,
   source: DownloadSource,
@@ -723,18 +854,17 @@ async function executeSourceDownload(
 ) {
   let tried = payload;
   try {
-    const counted = { ...payload, albumDownloads: Number(payload.albumDownloads || 0) + 1 };
+    const counted = countAlbumDownload(payload, source);
     const { locked, handed } = await launchSourceDownload(payload, counted, source, job, result);
     if (handed.cancelled) return null;
     const { started, pendingId } = handed.result;
-    tried = counted;
+    tried = { ...counted, pendingId };
     if (!isPipelinePayloadActive(payload)) {
       return await handleInactiveDownloadStart(payload, source, locked, pendingId);
     }
     if (pendingId) {
       joined?.settle?.();
-      const next = polling(counted, pendingId);
-      return await keepFiles(next, source, job).catch(() => next);
+      return await keepInitialFiles(polling(counted, pendingId), source, job);
     }
     return await finishImmediateDownload(payload, counted, source, job, candidate, started);
   } catch (error) {

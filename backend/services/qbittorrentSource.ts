@@ -47,6 +47,13 @@ const stalled = (torrent: { progress: number; time_active: number; last_activity
   torrent.progress < 1 &&
   torrent.time_active >= STALL_SECONDS &&
   Date.now() / 1000 - torrent.last_activity >= STALL_SECONDS;
+const keepOnDiscard = (torrent: {
+  progress: number;
+  downloaded: number;
+  private?: boolean | null;
+}) =>
+  torrent.progress >= 1 ||
+  (torrent.private === true && (torrent.downloaded > 0 || torrent.progress > 0));
 
 const failure = (error: unknown) => asAppError(error)?.message || String(error);
 const tagList = (tags: string) =>
@@ -332,7 +339,7 @@ export const qbittorrentSource = {
     const torrent = await taggedTorrent(id);
     if (FAILED_STATES.has(torrent.state))
       throw new DownloadSourceError(`qBittorrent stopped the torrent: ${torrent.state}`);
-    if (stalled(torrent)) throw new DownloadSourceError("qBittorrent received no data for an hour");
+    if (stalled(torrent)) throw new DownloadFailedError("qBittorrent received no data for an hour");
     if (downloading(torrent)) return { done: false };
     await linkCompletedTorrentFiles(id, torrent, directory);
     return { done: true };
@@ -340,14 +347,23 @@ export const qbittorrentSource = {
   // A finished download Aurral didn't import keeps seeding until qBittorrent's
   // seeding limit stops it, like an imported one: private trackers count a
   // download removed minutes after it finished as a hit-and-run. An unfinished
-  // download is removed right away.
+  // private torrent that already downloaded data stays for the same reason.
   async discard(id) {
     try {
       const torrents = await qbittorrentClient.torrentsTagged(id);
-      for (const torrent of torrents.filter((torrent) => torrent.progress >= 1))
+      for (const torrent of torrents.filter(keepOnDiscard)) {
         await qbittorrentClient.addTag(torrent.hash, REJECTED_TAG);
+        if (torrent.progress < 1) {
+          logger.info("qbittorrent", "Left unfinished private torrent in qBittorrent to seed", {
+            hash: torrent.hash,
+            name: torrent.name,
+            progress: torrent.progress,
+            downloaded: torrent.downloaded,
+          });
+        }
+      }
       await qbittorrentClient.deleteTorrents(
-        torrents.filter((torrent) => torrent.progress < 1).map((torrent) => torrent.hash),
+        torrents.filter((torrent) => !keepOnDiscard(torrent)).map((torrent) => torrent.hash),
       );
     } finally {
       dropKeptFiles(id);

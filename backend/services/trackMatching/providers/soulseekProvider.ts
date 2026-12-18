@@ -247,6 +247,13 @@ const isNumericSegment = (name: string | null | undefined) =>
   /^\d{1,3}$/.test(String(name || "").trim());
 
 function extractLeadingTrackPrefix(raw: string) {
+  const discTrack = /^(\d{1,2})-(\d{2,3})(?:\s*[-._)\]]|\s+-\s+|\s+)\s*/.exec(raw);
+  if (discTrack) {
+    return {
+      leadingTrackNumber: Number(discTrack[2]),
+      withoutNumber: raw.slice(discTrack[0].length).trim(),
+    };
+  }
   const leading = /^(\d{1,3})(?:\s*[-._)\]]|\s+-\s+)\s*/.exec(raw);
   return {
     leadingTrackNumber: leading ? Number(leading[1]) : null,
