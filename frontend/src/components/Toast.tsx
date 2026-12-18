@@ -180,6 +180,7 @@ function Toast({ toast, onDismiss, index }: ToastProps) {
       <button
         type="button"
         className="app-toast__close"
+        onMouseDown={(event) => event.preventDefault()}
         onClick={dismiss}
         aria-label="Dismiss notification"
       >
