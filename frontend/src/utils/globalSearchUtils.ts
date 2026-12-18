@@ -2,7 +2,8 @@ export const AUTOCOMPLETE_DEBOUNCE_MS = 250;
 export const SUGGEST_LIMIT = 5;
 export const TAG_SUGGESTIONS_LIMIT = 8;
 
-const OUTSIDE_DISMISS_IGNORE_SELECTOR = '[role="menu"], [role="dialog"], .app-toast-container';
+const OUTSIDE_DISMISS_IGNORE_SELECTOR =
+  '[role="menu"], [role="dialog"], .app-toast-container, .popup-backdrop';
 
 interface OutsideElement {
   closest: (selector: string) => unknown;

@@ -63,6 +63,7 @@ test("events inside search, menus, or dialogs stay open while clicks on page con
   const menuItem = fakeElement(["button"], menu);
   const dialog = fakeElement(['[role="dialog"]']);
   const dialogButton = fakeElement(["button"], dialog);
+  const popupBackdrop = fakeElement([".popup-backdrop"]);
   const pageBody = fakeElement(["main"]);
 
   assert.equal(
@@ -79,6 +80,13 @@ test("events inside search, menus, or dialogs stay open while clicks on page con
   assert.equal(
     isOutsideSearchEvent(
       { target: dialogButton, composedPath: () => [dialogButton, dialog] },
+      searchForm,
+    ),
+    false,
+  );
+  assert.equal(
+    isOutsideSearchEvent(
+      { target: popupBackdrop, composedPath: () => [popupBackdrop] },
       searchForm,
     ),
     false,

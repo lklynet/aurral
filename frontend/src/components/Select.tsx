@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "./icons";
+import { PopupBackdrop } from "./PopupBackdrop";
 
 export type SelectOption<T extends string | number> = {
   value: T;
@@ -115,11 +116,7 @@ function SelectMenuPortal<T extends string | number>({
 }) {
   return createPortal(
     <>
-      <div
-        className="select-menu__backdrop"
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={onClose}
-      />
+      <PopupBackdrop onClose={onClose} closeOnEscape={false} />
       <div
         ref={menuRef}
         className="select-menu"

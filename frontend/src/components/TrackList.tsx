@@ -975,7 +975,8 @@ function useTrackPicking({
       const target = event.target instanceof Element ? event.target : null;
       if (!target || gridRef.current?.contains(target) || toolbarRef.current?.contains(target))
         return;
-      if (target.closest("[role='menu'], [role='dialog'], [role='alertdialog']")) return;
+      if (target.closest("[role='menu'], [role='dialog'], [role='alertdialog'], .popup-backdrop"))
+        return;
       setPicked(NO_TRACKS_SELECTED);
     };
     const escape = (event: globalThis.KeyboardEvent) => {

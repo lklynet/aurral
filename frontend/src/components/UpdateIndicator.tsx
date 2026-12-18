@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import {
@@ -18,6 +18,7 @@ import { DesktopUpdateButton } from "./DesktopUpdateButton";
 import { DotLoader } from "./DotLoader";
 import { Download, ExternalLink } from "./icons";
 import TooltipButton from "./TooltipButton";
+import { PopupBackdrop } from "./PopupBackdrop";
 import { useDesktopUpdate } from "../hooks/useDesktopUpdate.ts";
 import { queryKeys } from "../queryClient.ts";
 import { managedSlskdInstallClient } from "../utils/api/clients/downloadClientSettings.ts";
@@ -323,34 +324,6 @@ function SlskdUpdateSection({
   );
 }
 
-function useUpdateMenuClose(
-  menuOpen: boolean,
-  setMenuOpen: (open: boolean) => void,
-  indicatorRef: RefObject<HTMLDivElement | null>,
-  triggerRef: RefObject<HTMLButtonElement | null>,
-) {
-  useEffect(() => {
-    if (!menuOpen) return undefined;
-    const handlePointerDown = (event: MouseEvent) => {
-      if (!(event.target instanceof Node) || !indicatorRef.current?.contains(event.target)) {
-        setMenuOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setMenuOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [indicatorRef, menuOpen, setMenuOpen, triggerRef]);
-}
-
 function useAvailableUpdates(visible: boolean) {
   const { data } = useQuery({
     queryKey: ["updates"],
@@ -371,12 +344,10 @@ function useAvailableUpdates(visible: boolean) {
 const UpdateIndicator = ({ visible = true }: { visible?: boolean }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [updatingSlskd, setUpdatingSlskd] = useState(false);
-  const indicatorRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const queryClient = useQueryClient();
   const { showSuccess, showError } = useToast();
   const { app, appChannel, appUpdate, updateInfo, slskdUpdate } = useAvailableUpdates(visible);
-  useUpdateMenuClose(menuOpen, setMenuOpen, indicatorRef, triggerRef);
 
   if (!updateInfo && !slskdUpdate) return null;
 
@@ -403,7 +374,7 @@ const UpdateIndicator = ({ visible = true }: { visible?: boolean }) => {
   };
 
   return (
-    <div ref={indicatorRef} className="app-update-indicator">
+    <div className="app-update-indicator">
       <TooltipButton
         ref={triggerRef}
         label={updateLabel}
@@ -416,25 +387,28 @@ const UpdateIndicator = ({ visible = true }: { visible?: boolean }) => {
       </TooltipButton>
 
       {menuOpen && (
-        <div className="app-update-indicator__popover" role="dialog" aria-label="Update preview">
-          {updateInfo ? (
-            <AppUpdateSection
-              updateInfo={updateInfo}
-              app={app}
-              appChannel={appChannel}
-              hasAppUpdate={Boolean(appUpdate)}
-            />
-          ) : null}
+        <>
+          <PopupBackdrop onClose={() => setMenuOpen(false)} returnFocusTo={triggerRef} />
+          <div className="app-update-indicator__popover" role="dialog" aria-label="Update preview">
+            {updateInfo ? (
+              <AppUpdateSection
+                updateInfo={updateInfo}
+                app={app}
+                appChannel={appChannel}
+                hasAppUpdate={Boolean(appUpdate)}
+              />
+            ) : null}
 
-          {slskdUpdate ? (
-            <SlskdUpdateSection
-              slskdUpdate={slskdUpdate}
-              hasPrimaryUpdate={Boolean(updateInfo)}
-              updatingSlskd={updatingSlskd}
-              onUpdateSlskd={handleUpdateSlskd}
-            />
-          ) : null}
-        </div>
+            {slskdUpdate ? (
+              <SlskdUpdateSection
+                slskdUpdate={slskdUpdate}
+                hasPrimaryUpdate={Boolean(updateInfo)}
+                updatingSlskd={updatingSlskd}
+                onUpdateSlskd={handleUpdateSlskd}
+              />
+            ) : null}
+          </div>
+        </>
       )}
     </div>
   );

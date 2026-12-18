@@ -9,6 +9,7 @@ import {
   type AlbumActionTarget,
 } from "../hooks/useSearchAlbumLibraryStatus";
 import { DotLoader } from "../components/DotLoader";
+import { PopupBackdrop } from "../components/PopupBackdrop";
 import { SkeletonSearchResults, SkeletonStatus } from "../components/Skeletons";
 import {
   labelSearchQuery,
@@ -434,10 +435,12 @@ function SearchGenreMenu({
   onToggleBlock: (genre: string, nextBlocked: boolean) => Promise<boolean>;
 }) {
   const [genreMenuOpen, setGenreMenuOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   if (!tagName) return null;
   return (
     <div className="artist-relative search-page__genre-menu">
       <TooltipButton
+        ref={triggerRef}
         type="button"
         onClick={() => setGenreMenuOpen((open) => !open)}
         className="btn btn-surface btn-icon-square"
@@ -453,12 +456,7 @@ function SearchGenreMenu({
       </TooltipButton>
       {genreMenuOpen ? (
         <>
-          <button
-            type="button"
-            className="artist-backdrop-button"
-            onClick={() => setGenreMenuOpen(false)}
-            aria-label="Close genre actions"
-          />
+          <PopupBackdrop onClose={() => setGenreMenuOpen(false)} returnFocusTo={triggerRef} />
           <div className="artist-dropdown artist-dropdown--right">
             <button
               type="button"
@@ -572,19 +570,7 @@ function SearchAlbumControls({
   onAlbumViewModeChange: (mode: "grid" | "list") => void;
 }) {
   const [albumOptionsOpen, setAlbumOptionsOpen] = useState(false);
-  const albumOptionsMenuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!albumOptionsOpen) return undefined;
-    const handlePointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && albumOptionsMenuRef.current?.contains(event.target)) {
-        return;
-      }
-      setAlbumOptionsOpen(false);
-    };
-    document.addEventListener("pointerdown", handlePointerDown);
-    return () => document.removeEventListener("pointerdown", handlePointerDown);
-  }, [albumOptionsOpen]);
+  const optionsTriggerRef = useRef<HTMLButtonElement>(null);
 
   return (
     <>
@@ -604,8 +590,9 @@ function SearchAlbumControls({
           </div>
         </div>
 
-        <div className="artist-options" ref={albumOptionsMenuRef}>
+        <div className="artist-options">
           <TooltipButton
+            ref={optionsTriggerRef}
             type="button"
             onClick={() => setAlbumOptionsOpen((current) => !current)}
             className="btn btn-surface btn-icon-square"
@@ -616,50 +603,56 @@ function SearchAlbumControls({
             <SlidersHorizontal className="artist-icon-sm" />
           </TooltipButton>
           {albumOptionsOpen && (
-            <div className="artist-options-menu">
-              {ALBUM_SORT_OPTIONS.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  onClick={() => {
-                    onAlbumSortChange(option.value);
-                    setAlbumOptionsOpen(false);
-                  }}
-                  className={`artist-menu-item${albumSort === option.value ? " is-active" : ""}`}
-                >
-                  <span>{option.label}</span>
-                </button>
-              ))}
-              <div className="native-library-item-menu__separator" role="separator" />
-              <div className="artist-options-view-grid">
-                <TooltipButton
-                  type="button"
-                  onClick={() => {
-                    onAlbumViewModeChange("grid");
-                    writeReleaseListViewMode("grid");
-                  }}
-                  className={`btn btn-icon-square btn-surface${albumViewMode === "grid" ? " is-active" : ""}`}
-                  aria-label="Grid view"
-                  title="Grid view"
-                  aria-pressed={albumViewMode === "grid"}
-                >
-                  <Grid3X3 className="artist-icon-sm" />
-                </TooltipButton>
-                <TooltipButton
-                  type="button"
-                  onClick={() => {
-                    onAlbumViewModeChange("list");
-                    writeReleaseListViewMode("list");
-                  }}
-                  className={`btn btn-icon-square btn-surface${albumViewMode === "list" ? " is-active" : ""}`}
-                  aria-label="List view"
-                  title="List view"
-                  aria-pressed={albumViewMode === "list"}
-                >
-                  <List className="artist-icon-sm" />
-                </TooltipButton>
+            <>
+              <PopupBackdrop
+                onClose={() => setAlbumOptionsOpen(false)}
+                returnFocusTo={optionsTriggerRef}
+              />
+              <div className="artist-options-menu">
+                {ALBUM_SORT_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onClick={() => {
+                      onAlbumSortChange(option.value);
+                      setAlbumOptionsOpen(false);
+                    }}
+                    className={`artist-menu-item${albumSort === option.value ? " is-active" : ""}`}
+                  >
+                    <span>{option.label}</span>
+                  </button>
+                ))}
+                <div className="native-library-item-menu__separator" role="separator" />
+                <div className="artist-options-view-grid">
+                  <TooltipButton
+                    type="button"
+                    onClick={() => {
+                      onAlbumViewModeChange("grid");
+                      writeReleaseListViewMode("grid");
+                    }}
+                    className={`btn btn-icon-square btn-surface${albumViewMode === "grid" ? " is-active" : ""}`}
+                    aria-label="Grid view"
+                    title="Grid view"
+                    aria-pressed={albumViewMode === "grid"}
+                  >
+                    <Grid3X3 className="artist-icon-sm" />
+                  </TooltipButton>
+                  <TooltipButton
+                    type="button"
+                    onClick={() => {
+                      onAlbumViewModeChange("list");
+                      writeReleaseListViewMode("list");
+                    }}
+                    className={`btn btn-icon-square btn-surface${albumViewMode === "list" ? " is-active" : ""}`}
+                    aria-label="List view"
+                    title="List view"
+                    aria-pressed={albumViewMode === "list"}
+                  >
+                    <List className="artist-icon-sm" />
+                  </TooltipButton>
+                </div>
               </div>
-            </div>
+            </>
           )}
         </div>
       </div>

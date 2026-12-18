@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ChevronDown, Locate, MapPin } from "./icons";
+import { PopupBackdrop } from "./PopupBackdrop";
 
 import type { useNearbyShows } from "../hooks/useNearbyShows";
 
@@ -90,32 +91,10 @@ function NearbyZipForm({
 }
 
 function NearbyLocationControl({ location, disabled, onChange }: NearbyLocationControlProps) {
-  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showZipForm, setShowZipForm] = useState(false);
   const cityLabel = getNearbyCityLabel(location);
-
-  useEffect(() => {
-    if (!menuOpen) return undefined;
-    const close = (event: Event & Partial<Pick<KeyboardEvent, "key">>) => {
-      if (event.type === "keydown" && event.key !== "Escape") return;
-      if (
-        event.type === "mousedown" &&
-        event.target instanceof Node &&
-        wrapRef.current?.contains(event.target)
-      ) {
-        return;
-      }
-      setMenuOpen(false);
-      setShowZipForm(false);
-    };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", close);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", close);
-    };
-  }, [menuOpen]);
 
   const closeMenu = () => {
     setMenuOpen(false);
@@ -123,6 +102,7 @@ function NearbyLocationControl({ location, disabled, onChange }: NearbyLocationC
   };
 
   const trigger = {
+    ref: triggerRef,
     type: "button",
     disabled,
     "aria-haspopup": "menu",
@@ -130,7 +110,7 @@ function NearbyLocationControl({ location, disabled, onChange }: NearbyLocationC
     onClick: () => (menuOpen ? closeMenu() : setMenuOpen(true)),
   } as const;
   return (
-    <div ref={wrapRef} className="artist-nearby-location">
+    <div className="artist-nearby-location">
       {location ? (
         <button
           {...trigger}
@@ -150,49 +130,52 @@ function NearbyLocationControl({ location, disabled, onChange }: NearbyLocationC
         </button>
       )}
       {menuOpen && (
-        <div
-          className="artist-dropdown artist-dropdown--right artist-nearby-location__menu"
-          role="menu"
-        >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onChange({ mode: "ip" });
-              closeMenu();
-            }}
-            className={`artist-menu-item${location?.source === "ip" ? " is-active" : ""}`}
+        <>
+          <PopupBackdrop onClose={closeMenu} returnFocusTo={triggerRef} />
+          <div
+            className="artist-dropdown artist-dropdown--right artist-nearby-location__menu"
+            role="menu"
           >
-            <span className="artist-menu-item__label">
-              <Locate className="artist-icon-sm" aria-hidden="true" />
-              Your location
-            </span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => setShowZipForm(true)}
-            className={`artist-menu-item${location?.source === "zip" ? " is-active" : ""}`}
-          >
-            Enter a location
-          </button>
-          {location && (
             <button
               type="button"
               role="menuitem"
-              className="artist-menu-item"
               onClick={() => {
-                onChange({ mode: "none" });
+                onChange({ mode: "ip" });
                 closeMenu();
               }}
+              className={`artist-menu-item${location?.source === "ip" ? " is-active" : ""}`}
             >
-              Clear location
+              <span className="artist-menu-item__label">
+                <Locate className="artist-icon-sm" aria-hidden="true" />
+                Your location
+              </span>
             </button>
-          )}
-          {showZipForm && (
-            <NearbyZipForm location={location} onChange={onChange} onCancel={closeMenu} />
-          )}
-        </div>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => setShowZipForm(true)}
+              className={`artist-menu-item${location?.source === "zip" ? " is-active" : ""}`}
+            >
+              Enter a location
+            </button>
+            {location && (
+              <button
+                type="button"
+                role="menuitem"
+                className="artist-menu-item"
+                onClick={() => {
+                  onChange({ mode: "none" });
+                  closeMenu();
+                }}
+              >
+                Clear location
+              </button>
+            )}
+            {showZipForm && (
+              <NearbyZipForm location={location} onChange={onChange} onCancel={closeMenu} />
+            )}
+          </div>
+        </>
       )}
     </div>
   );

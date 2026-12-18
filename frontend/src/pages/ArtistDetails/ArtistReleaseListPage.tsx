@@ -15,6 +15,7 @@ import {
 } from "../../components/icons";
 import { useActiveDownloads } from "../../hooks/useActiveDownloads";
 import PillToggle from "../../components/PillToggle";
+import { PopupBackdrop } from "../../components/PopupBackdrop";
 import { ArtistReleaseCard } from "./components/ArtistReleaseCard";
 import { useCatalogPlayback } from "../../hooks/useCatalogPlayback";
 import { useDebouncedValue } from "../../hooks/useDebouncedValue";
@@ -117,12 +118,12 @@ function nextSortDirection(
 }
 
 function ReleaseListToolbar({
-  toolbarRef,
   noun,
   sortKey,
   sortDirection,
   sortMenuOpen,
   onToggleSortMenu,
+  onCloseSortMenu,
   onSelectSortOption,
   searchTerm,
   searchLabel,
@@ -131,12 +132,12 @@ function ReleaseListToolbar({
   viewMode,
   onViewModeChange,
 }: {
-  toolbarRef: React.RefObject<HTMLDivElement | null>;
   noun: string;
   sortKey: SortKey;
   sortDirection: SortDirection;
   sortMenuOpen: boolean;
   onToggleSortMenu: () => void;
+  onCloseSortMenu: () => void;
   onSelectSortOption: (option: (typeof sortOptions)[number]) => void;
   searchTerm: string;
   searchLabel: string;
@@ -145,13 +146,15 @@ function ReleaseListToolbar({
   viewMode: ReleaseListViewMode;
   onViewModeChange: (mode: ReleaseListViewMode) => void;
 }) {
+  const sortTriggerRef = useRef<HTMLButtonElement>(null);
   const selectedSort = sortOptions.find((option) => option.value === sortKey) || sortOptions[0];
   const SortDirectionIcon = sortDirection === "asc" ? ArrowUp : ArrowDown;
   return (
-    <div ref={toolbarRef} className="library-page__toolbar global-search">
+    <div className="library-page__toolbar global-search">
       <div className="global-search__box">
         <div className="global-search__scope-wrap">
           <button
+            ref={sortTriggerRef}
             type="button"
             onClick={onToggleSortMenu}
             className={`global-search__scope-button library-page__sort-button${sortMenuOpen ? " is-open" : ""}`}
@@ -168,29 +171,32 @@ function ReleaseListToolbar({
           </button>
 
           {sortMenuOpen && (
-            <div
-              id="artist-release-sort-menu"
-              className="artist-options-menu library-page__sort-menu"
-              role="listbox"
-              aria-label={`${noun} sort options`}
-            >
-              {sortOptions.map((option) => {
-                const active = sortKey === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => onSelectSortOption(option)}
-                    className={`artist-menu-item${active ? " is-active" : ""}`}
-                    role="option"
-                    aria-selected={active}
-                  >
-                    <span>{option.label}</span>
-                    <span>{active && <SortDirectionIcon className="artist-icon-xs" />}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <>
+              <PopupBackdrop onClose={onCloseSortMenu} returnFocusTo={sortTriggerRef} />
+              <div
+                id="artist-release-sort-menu"
+                className="artist-options-menu library-page__sort-menu"
+                role="listbox"
+                aria-label={`${noun} sort options`}
+              >
+                {sortOptions.map((option) => {
+                  const active = sortKey === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() => onSelectSortOption(option)}
+                      className={`artist-menu-item${active ? " is-active" : ""}`}
+                      role="option"
+                      aria-selected={active}
+                    >
+                      <span>{option.label}</span>
+                      <span>{active && <SortDirectionIcon className="artist-icon-xs" />}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
           )}
         </div>
 
@@ -594,30 +600,6 @@ function useArtistArchiveTabQuery({
   };
 }
 
-function useSortMenuDismiss(
-  sortMenuOpen: boolean,
-  toolbarRef: React.RefObject<HTMLDivElement | null>,
-  setSortMenuOpen: (open: boolean) => void,
-) {
-  useEffect(() => {
-    if (!sortMenuOpen) return undefined;
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target instanceof Node ? event.target : null;
-      if (toolbarRef.current?.contains(target)) return;
-      setSortMenuOpen(false);
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSortMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [setSortMenuOpen, sortMenuOpen, toolbarRef]);
-}
-
 function filterAndSortReleaseGroups({
   archiveTab,
   libraryTab,
@@ -945,7 +927,6 @@ function ArtistReleaseListPage(rawProps: { mode?: string }) {
   const [viewMode, setViewMode] = useState(() => readReleaseListViewMode());
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [pageIndex, setPageIndex] = usePageParam();
-  const toolbarRef = useRef<HTMLDivElement>(null);
   const activeTabRef = useRef<HTMLButtonElement>(null);
   const canAddAlbum = hasPermission("addAlbum");
 
@@ -982,7 +963,6 @@ function ArtistReleaseListPage(rawProps: { mode?: string }) {
   useEffect(() => {
     activeTabRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [artistId, listData.selectedTab]);
-  useSortMenuDismiss(sortMenuOpen, toolbarRef, setSortMenuOpen);
 
   const artistCoverImage = getCoverImage(coverImages);
   const artistDisplayName = artist?.name || artistNameFromNav;
@@ -1047,12 +1027,12 @@ function ArtistReleaseListPage(rawProps: { mode?: string }) {
 
       <div className="artist-release-page__controls artist-page-header">
         <ReleaseListToolbar
-          toolbarRef={toolbarRef}
           noun={noun}
           sortKey={sortKey}
           sortDirection={sortDirection}
           sortMenuOpen={sortMenuOpen}
           onToggleSortMenu={() => setSortMenuOpen((open) => !open)}
+          onCloseSortMenu={() => setSortMenuOpen(false)}
           onSelectSortOption={handleSortOptionClick}
           searchTerm={searchTerm}
           searchLabel={searchLabel}

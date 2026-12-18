@@ -9,6 +9,7 @@ import { useTrackDownload, type TrackDownloadAction } from "../hooks/useTrackDow
 import { DotLoader } from "./DotLoader";
 import SearchLibraryCheck from "./SearchLibraryCheck";
 import TooltipButton from "./TooltipButton";
+import { PopupBackdrop } from "./PopupBackdrop";
 import { useSubmenuPanelPosition } from "./LibraryItemMenu";
 import Tooltip from "./Tooltip";
 import type { StaticPlaylist } from "../utils/playlistStats.ts";
@@ -571,7 +572,6 @@ export const TrackPlaylistMenu = forwardRef<TrackPlaylistMenuHandle, TrackPlayli
     const [open, setOpen] = useState(false);
     const [openSubmenu, setOpenSubmenu] = useState(false);
     const [menuPosition, setMenuPosition] = useState({ top: 0, left: 0 });
-    const menuRef = useRef<HTMLDivElement>(null);
     const panelRef = useRef<HTMLDivElement>(null);
     const buttonRef = useRef<HTMLButtonElement>(null);
     const getDownload = useTrackDownload();
@@ -581,15 +581,6 @@ export const TrackPlaylistMenu = forwardRef<TrackPlaylistMenuHandle, TrackPlayli
 
     useEffect(() => {
       if (!open) return undefined;
-      const handlePointerDown = (event: PointerEvent) => {
-        const target = event.target instanceof Node ? event.target : null;
-        if (menuRef.current?.contains(target) || panelRef.current?.contains(target)) {
-          return;
-        }
-        setOpen(false);
-        setOpenSubmenu(false);
-        onOpenChange?.(false);
-      };
       const handleViewportChange = (event: Event) => {
         if (
           event.type === "scroll" &&
@@ -601,11 +592,9 @@ export const TrackPlaylistMenu = forwardRef<TrackPlaylistMenuHandle, TrackPlayli
         setOpenSubmenu(false);
         onOpenChange?.(false);
       };
-      document.addEventListener("pointerdown", handlePointerDown);
       window.addEventListener("resize", handleViewportChange);
       window.addEventListener("scroll", handleViewportChange, true);
       return () => {
-        document.removeEventListener("pointerdown", handlePointerDown);
         window.removeEventListener("resize", handleViewportChange);
         window.removeEventListener("scroll", handleViewportChange, true);
       };
@@ -657,7 +646,7 @@ export const TrackPlaylistMenu = forwardRef<TrackPlaylistMenuHandle, TrackPlayli
     const isKebab = triggerVariant === "kebab";
 
     return (
-      <div className="artist-relative" ref={menuRef}>
+      <div className="artist-relative">
         <TrackPlaylistMenuTrigger
           buttonRef={buttonRef}
           triggerVariant={triggerVariant}
@@ -675,42 +664,45 @@ export const TrackPlaylistMenu = forwardRef<TrackPlaylistMenuHandle, TrackPlayli
 
         {open
           ? createPortal(
-              <div
-                ref={panelRef}
-                className={buildPlaylistMenuClassName(menuVariant)}
-                style={{ top: menuPosition.top, left: menuPosition.left }}
-                onClick={(event) => event.stopPropagation()}
-              >
-                {isKebab ? (
-                  <TrackPlaylistKebabPanel
-                    track={track}
-                    playlists={playlists}
-                    loading={loading}
-                    saving={saving}
-                    download={download}
-                    disabled={disabled}
-                    error={error}
-                    defaultNewPlaylistName={defaultNewPlaylistName}
-                    excludedPlaylistIds={excludedPlaylistIds}
-                    queueItems={queueItems}
-                    openSubmenu={openSubmenu}
-                    onToggleSubmenu={() => setOpenSubmenu((current) => !current)}
-                    onSelect={onSelect}
-                    onClose={closeMenu}
-                  />
-                ) : (
-                  <TrackPlaylistPickerContent
-                    track={track}
-                    playlists={playlists}
-                    loading={loading}
-                    saving={saving}
-                    error={error}
-                    defaultNewPlaylistName={defaultNewPlaylistName}
-                    excludedPlaylistIds={excludedPlaylistIds}
-                    onSelect={handleSelect}
-                  />
-                )}
-              </div>,
+              <>
+                <PopupBackdrop onClose={closeMenu} returnFocusTo={buttonRef} />
+                <div
+                  ref={panelRef}
+                  className={buildPlaylistMenuClassName(menuVariant)}
+                  style={{ top: menuPosition.top, left: menuPosition.left }}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  {isKebab ? (
+                    <TrackPlaylistKebabPanel
+                      track={track}
+                      playlists={playlists}
+                      loading={loading}
+                      saving={saving}
+                      download={download}
+                      disabled={disabled}
+                      error={error}
+                      defaultNewPlaylistName={defaultNewPlaylistName}
+                      excludedPlaylistIds={excludedPlaylistIds}
+                      queueItems={queueItems}
+                      openSubmenu={openSubmenu}
+                      onToggleSubmenu={() => setOpenSubmenu((current) => !current)}
+                      onSelect={onSelect}
+                      onClose={closeMenu}
+                    />
+                  ) : (
+                    <TrackPlaylistPickerContent
+                      track={track}
+                      playlists={playlists}
+                      loading={loading}
+                      saving={saving}
+                      error={error}
+                      defaultNewPlaylistName={defaultNewPlaylistName}
+                      excludedPlaylistIds={excludedPlaylistIds}
+                      onSelect={handleSelect}
+                    />
+                  )}
+                </div>
+              </>,
               document.body,
             )
           : null}
