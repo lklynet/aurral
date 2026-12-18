@@ -55,8 +55,6 @@ export const API_FEATURES = [
   "fullPreviews",
   "songBridge",
   "editorialCatalog",
-  "listenbrainzFeedback",
-  "listenbrainzPlaylistPublish",
   "sharedHistoryServers",
   "musicbrainzSearchFallback",
   "listenBrainzPicks",
