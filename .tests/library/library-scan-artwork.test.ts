@@ -13,6 +13,13 @@ vi.mock(import("../../backend/services/apiClients/deezer.ts"), async (importOrig
   findDeezerAlbumCover: vi.fn(async () => null),
 }));
 
+vi.mock(import("../../backend/services/imageProxyService.ts"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchOptimizedImage: vi.fn(async () => {
+    throw new Error("external artwork lookup");
+  }),
+}));
+
 vi.mock(import("../../backend/services/releaseGroupCoverService.ts"), async (importOriginal) => ({
   ...(await importOriginal()),
   fetchReleaseGroupCoverUrl: vi.fn(async () => ({
@@ -42,8 +49,10 @@ const [
 );
 const { scheduleLibraryScan, startLibraryScanWorker, stopLibraryScanWorker } = scanWorker;
 const { findDeezerAlbumCover } = await import("../../backend/services/apiClients/deezer.ts");
+const { fetchOptimizedImage } = await import("../../backend/services/imageProxyService.ts");
 const { fetchReleaseGroupCoverUrl } =
   await import("../../backend/services/releaseGroupCoverService.ts");
+const metadataImageLookup = vi.mocked(fetchOptimizedImage);
 const deezerLookup = vi.mocked(findDeezerAlbumCover);
 const releaseGroupLookup = vi.mocked(fetchReleaseGroupCoverUrl);
 
@@ -120,6 +129,7 @@ test("a full scan stores local artwork only for new and changed albums", async (
   await writeAlbum("New Album", { cover: true });
   await writeAlbum("New Read Only Album", { cover: true }, readOnlyRoot);
   await writeAlbum("Changed Album", { cover: true, title: "Changed Album Track Revised" });
+  metadataImageLookup.mockClear();
   deezerLookup.mockClear();
   releaseGroupLookup.mockClear();
 
@@ -130,6 +140,7 @@ test("a full scan stores local artwork only for new and changed albums", async (
   assert.notEqual((await storedArtworkFiles(albumId("Changed Album"))).length, 0);
   assert.equal((await storedArtworkFiles(albumId("Unchanged Album"))).length, 0);
   assert.equal((await storedArtworkFiles(albumId("External Only Album"))).length, 0);
+  assert.equal(metadataImageLookup.mock.calls.length, 0);
   assert.equal(releaseGroupLookup.mock.calls.length, 0);
   assert.equal(deezerLookup.mock.calls.length, 0);
 });
