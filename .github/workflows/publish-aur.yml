@@ -2,7 +2,13 @@ name: Publish AUR package
 
 on:
   workflow_call:
+    secrets:
+      AUR_SSH_PRIVATE_KEY:
+        required: false
     inputs:
+      mode:
+        default: auto
+        type: string
       release_tag:
         required: true
         type: string
@@ -12,6 +18,11 @@ on:
         type: string
   workflow_dispatch:
     inputs:
+      mode:
+        description: Validate locally or publish to AUR
+        type: choice
+        options: [validate, publish]
+        default: validate
       release_tag:
         description: "Release tag to publish (e.g. v3.2.0)"
         required: true
@@ -31,8 +42,8 @@ concurrency:
 
 jobs:
   publish:
-    name: Validate and publish
-    if: github.repository == 'lklynet/aurral'
+    name: AUR package (${{ inputs.mode }})
+    if: github.repository == 'lklynet/aurral' && github.ref == 'refs/heads/release/3.4.1'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     container:
@@ -54,10 +65,11 @@ jobs:
           builder ALL=(root) NOPASSWD: /usr/bin/pacman
           EOF
 
-      - name: Validate and publish package sources
+      - name: Build package and run selected mode
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           PKGREL: ${{ inputs.pkgrel || '1' }}
-          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          AUR_MODE: ${{ inputs.mode }}
+          AUR_SSH_PRIVATE_KEY: ${{ inputs.mode != 'validate' && secrets.AUR_SSH_PRIVATE_KEY || '' }}
         run: bash packaging/aur/scripts/release.sh

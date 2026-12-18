@@ -4,8 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version to publish (for example 2.1.0). Leave blank to use the version suggested by Conventional Commit titles since the last release.
-        required: false
+        description: Security release version
+        required: true
+        default: "3.4.1"
         type: string
 
 permissions:
@@ -17,6 +18,7 @@ concurrency:
 
 jobs:
   prepare:
+    if: github.repository == 'lklynet/aurral' && github.ref == 'refs/heads/release/3.4.1'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: release
@@ -32,12 +34,16 @@ jobs:
           filter: tree:0
           persist-credentials: false
 
-      - name: Require current main
+      - name: Require the protected release tip and the 3.4.0 base
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
-          if [ "${GITHUB_REF}" != "refs/heads/main" ] || [ "$(git rev-parse origin/main)" != "${GITHUB_SHA}" ]; then
-            echo "Releases must run from the current tip of main."
-            exit 1
-          fi
+          test "$VERSION" = 3.4.1
+          test "$GITHUB_REF_PROTECTED" = true
+          test "$(git rev-parse origin/release/3.4.1)" = "$GITHUB_SHA"
+          test "$(git rev-parse origin/stable)" = "$(git rev-parse v3.4.0^{commit})"
+          test "$(git rev-parse HEAD^)" = "$(git rev-parse origin/stable)"
+          git diff --exit-code origin/stable HEAD -- backend frontend desktop lib hosted hub pnpm-lock.yaml
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -103,6 +109,13 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.cache-scope }}
           cache-to: type=gha,mode=max,scope=${{ matrix.cache-scope }}
 
+      - name: Smoke-test native image
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}@${{ steps.build.outputs.digest }}
+        run: |
+          test "$(docker run --rm --entrypoint node "$IMAGE" --version)" = "v$(cat .nvmrc)"
+          bash .github/scripts/smoke-image.sh
+
       - name: Record digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -115,10 +128,62 @@ jobs:
           name: digest-${{ matrix.arch }}
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
+          overwrite: true
 
-  publish:
-    needs: [prepare, build]
+  desktop:
+    needs: [prepare, draft]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/desktop.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      sign: true
+      tag: ${{ needs.prepare.outputs.tag }}
+    secrets:
+      MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+      MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+      WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+
+  draft:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - name: Create draft GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$TAG" --json targetCommitish,isDraft > release.json; then
+            jq -e '.isDraft and .targetCommitish == env.GITHUB_SHA' release.json
+            exit 0
+          fi
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "Aurral $TAG" --draft --notes-file - <<'EOF'
+          This security update fixes [CVE-2026-143945](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability) by upgrading the Node.js runtime in the Docker image and Linux desktop packages to 26.15.1. Malformed JSON can crash affected servers and may allow remote code execution.
+
+          Upgrade promptly. For Docker Compose, run `docker compose pull` followed by `docker compose up -d` from your Aurral directory. Linux desktop users can install the update below.
+          EOF
+
+  hosted:
+    needs: [prepare, build, desktop]
+    uses: ./.github/workflows/hosted.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+  finalize:
+    needs: [prepare, build, desktop, hosted]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -133,8 +198,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-          filter: tree:0
+          fetch-depth: 2
           persist-credentials: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -151,74 +215,37 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Reject stale retries
+        if: github.run_attempt > 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/release%2F3.4.1" --jq .sha)" = "$GITHUB_SHA"
+
       - name: Publish multi-platform image
         working-directory: ${{ runner.temp }}/digests
         run: |
+          digests=(*)
+          [[ ${#digests[@]} == 2 ]]
+          for digest in "${digests[@]}"; do [[ "$digest" =~ ^[a-f0-9]{64}$ ]]; done
           docker buildx imagetools create \
             --tag "${IMAGE}:${VERSION}" --tag "${IMAGE}:${MINOR}" --tag "${IMAGE}:${MAJOR}" --tag "${IMAGE}:latest" \
-            $(printf "${IMAGE}@sha256:%s " *)
+            "${IMAGE}@sha256:${digests[0]}" "${IMAGE}@sha256:${digests[1]}"
           docker buildx imagetools inspect "${IMAGE}:${VERSION}"
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-
-      - name: Generate release notes
-        continue-on-error: true
-        timeout-minutes: 5
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-          RELEASE_REF: ${{ github.sha }}
-          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-          RELEASE_NOTES_OUTPUT: ${{ runner.temp }}/release-notes.md
-        run: |
-          PREVIOUS_TAG=$(git tag --list "v*" --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vx "${TAG}" | head -n 1 || true)
-          PREVIOUS_TAG="${PREVIOUS_TAG}" node scripts/generate-release-notes.ts
-
-      - name: Create draft GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            echo "Release ${TAG} already exists."
-            exit 0
-          fi
-          notes=(--generate-notes)
-          if [ -f "${RUNNER_TEMP}/release-notes.md" ]; then
-            notes=(--notes-file "${RUNNER_TEMP}/release-notes.md")
-          fi
-          gh release create "${TAG}" --target "${GITHUB_SHA}" --title "Aurral ${TAG}" --draft "${notes[@]}"
 
       - name: Publish docs
         env:
           GH_TOKEN: ${{ github.token }}
-        run: git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${GITHUB_SHA}:refs/heads/stable"
+        run: git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${GITHUB_SHA}:refs/heads/stable"
 
-  hosted:
-    needs: [prepare, publish]
-    uses: ./.github/workflows/hosted.yml
-    with:
-      version: ${{ needs.prepare.outputs.version }}
-    secrets: inherit
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "${TAG}" --draft=false --latest
 
-  desktop:
-    needs: [prepare, publish]
-    permissions:
-      contents: write
-    uses: ./.github/workflows/desktop.yml
-    with:
-      version: ${{ needs.prepare.outputs.version }}
-      tag: ${{ needs.prepare.outputs.tag }}
-    secrets: inherit
-
-  finalize:
-    needs: [prepare, publish, desktop]
+  announce:
+    needs: [prepare, finalize]
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.prepare.outputs.tag }}
@@ -227,9 +254,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Publish GitHub release
-        run: gh release edit "${TAG}" --draft=false --latest
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -245,4 +269,5 @@ jobs:
     uses: ./.github/workflows/publish-aur.yml
     with:
       release_tag: ${{ needs.prepare.outputs.tag }}
-    secrets: inherit
+    secrets:
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}

@@ -69,7 +69,7 @@
     "ws": "^8.23.1"
   },
   "engines": {
-    "node": "26.13.x"
+    "node": ">=26.15.1 <27"
   },
   "packageManager": "pnpm@12.24.0"
 }
