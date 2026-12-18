@@ -32,6 +32,14 @@ export const PANEL_VIEWS = [
 
 export type PlayerPanelView = (typeof PANEL_VIEWS)[number]["id"];
 
+export function togglePlayerRailState(
+  current: { open: boolean; view: PlayerPanelView },
+  target: PlayerPanelView,
+): { open: boolean; view: PlayerPanelView } {
+  if (current.open && current.view === target) return { open: false, view: current.view };
+  return { open: true, view: target };
+}
+
 function readStored(key: string) {
   try {
     return localStorage.getItem(key);
@@ -149,7 +157,16 @@ export function usePlayerRail() {
     [setOpen, setView],
   );
 
-  return { id, open, view, toggleRef, setOpen, setView, show };
+  const toggle = useCallback(
+    (next: PlayerPanelView) => {
+      const state = togglePlayerRailState({ open, view }, next);
+      if (state.open) show(state.view);
+      else setOpen(false);
+    },
+    [open, setOpen, show, view],
+  );
+
+  return { id, open, view, toggleRef, setOpen, setView, show, toggle };
 }
 
 export type PlayerRailState = ReturnType<typeof usePlayerRail>;
