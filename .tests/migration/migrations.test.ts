@@ -1536,3 +1536,21 @@ test("upgraded accounts get two weeks before the first supporter prompt", () => 
     db.close();
   }
 });
+
+test("upgrading a database without key scopes keeps existing keys limited to plugins", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  migrate(db, migrations.slice(0, 83));
+  db.exec(`
+    ALTER TABLE plugin_dev_keys DROP COLUMN scope;
+    INSERT INTO plugin_dev_keys (key_hash, hint, created_at, expires_at)
+      VALUES ('existing', 'hint', 1, 2);
+  `);
+
+  migrate(db);
+
+  assert.deepEqual(db.prepare("SELECT key_hash, scope FROM plugin_dev_keys").all(), [
+    { key_hash: "existing", scope: "plugins" },
+  ]);
+  db.close();
+});
