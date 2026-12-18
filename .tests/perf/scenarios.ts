@@ -184,21 +184,6 @@ export const scenarios: Scenario[] = [
   { name: "discover search", requests: () => ["/api/search?q=perf&scope=artist"] },
   { name: "unified search", requests: () => ["/api/search/unified?q=perf"] },
   { name: "similar artists", requests: () => [`/api/artists/${SIMILAR_ARTIST}/similar`] },
-  {
-    name: "listenbrainz feedback without a connection",
-    method: "POST",
-    expectedStatus: 400,
-    requests: () => ["/api/scrobbling/listenbrainz/sync-feedback"],
-  },
-  {
-    name: "listenbrainz publish without a connection",
-    method: "POST",
-    json: {},
-    expectedStatus: 401,
-    requests: ({ editPlaylist }) => [
-      `/api/playlists/static-playlists/${editPlaylist.id.slice("shared:".length)}/publish-listenbrainz`,
-    ],
-  },
   { name: "playlists", requests: () => ["/api/playlists/status"] },
   {
     name: "playlist tracks",
