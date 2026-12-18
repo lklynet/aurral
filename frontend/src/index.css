@@ -6558,6 +6558,12 @@ textarea:disabled {
   letter-spacing: 0;
 }
 
+/* Header cells carry their column's class, and some column classes set a colour for their
+   body cells, so make header cells take the header row's colour. */
+.native-library-track--heading > [role="columnheader"] {
+  color: inherit;
+}
+
 .native-library-track-section {
   padding: 1.25rem 0.5rem 0.35rem;
   color: var(--aurral-text);
