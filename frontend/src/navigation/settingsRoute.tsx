@@ -1,5 +1,6 @@
 import { forwardRef, useCallback } from "react";
 import { Link, useLocation, useNavigate, type LinkProps, type Location } from "react-router";
+import { routeStateOf, stateText } from "./routeState.ts";
 
 const SETTINGS_PARAM = "settings";
 
@@ -20,6 +21,7 @@ const withHistory = (state: unknown, history: SettingsHistory) => ({
   ...(typeof state === "object" && state !== null && state),
   settingsDepth: history.depth,
   settingsFrom: history.from,
+  settingsGroup: null,
 });
 
 export const readSettingsPath = (search: string) => new URLSearchParams(search).get(SETTINGS_PARAM);
@@ -99,16 +101,28 @@ export function useSettingsRoute() {
   const close = useCallback(() => go(closeSettings(location)), [go, location]);
   const back = useCallback(() => go(backSettings(location)), [go, location]);
 
-  return { path, open, close, back };
+  const group = stateText(routeStateOf(location.state).settingsGroup);
+  return { path, group, open, close, back };
 }
 
-type SettingsLinkProps = Omit<LinkProps, "to" | "replace" | "state"> & { to: string };
+type SettingsLinkProps = Omit<LinkProps, "to" | "replace" | "state"> & {
+  to: string;
+  group?: string;
+};
 
 export const SettingsLink = forwardRef<HTMLAnchorElement, SettingsLinkProps>(function SettingsLink(
-  { to, ...props },
+  { to, group, ...props },
   ref,
 ) {
   const location = useLocation();
   const step = openSettings(location, to);
-  return <Link ref={ref} to={step.to} replace={step.replace} state={step.state} {...props} />;
+  return (
+    <Link
+      ref={ref}
+      to={step.to}
+      replace={step.replace}
+      state={{ ...step.state, settingsGroup: group }}
+      {...props}
+    />
+  );
 });

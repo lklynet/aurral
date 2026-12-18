@@ -1,6 +1,7 @@
 import { DotLoader } from "../../../../components/DotLoader";
 import { useServerSettings } from "../../SettingsProviders";
 import { SettingsGroup } from "../../SettingsLayout";
+import { SupporterRow } from "./SupporterRow";
 
 function formatUptime(seconds: number) {
   const total = Math.max(0, Math.floor(seconds));
@@ -64,6 +65,7 @@ export function AboutGroup() {
 
   return (
     <SettingsGroup title="About">
+      <SupporterRow />
       <dl className="status-facts">
         {facts.map(({ label, value }) => (
           <div key={label} className="status-facts__row">

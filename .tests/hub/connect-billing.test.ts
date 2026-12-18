@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { afterAll, afterEach, beforeEach, test, vi } from "vite-plus/test";
+import { verifySupporterKey } from "../../lib/supporterKey.ts";
 import { generateEd25519KeyPair } from "../../lib/connectTokens.ts";
 import {
   getConnectBillingSummary,
@@ -30,6 +31,12 @@ const MONTHLY_PRODUCT = "prod_monthly_connect";
 const YEARLY_PRODUCT = "prod_yearly_connect";
 
 const keyPair = await generateEd25519KeyPair();
+vi.mock("../../lib/supporterKey.ts", async (original) => ({
+  ...(await original<typeof import("../../lib/supporterKey.ts")>()),
+  get SUPPORTER_PUBLIC_KEY() {
+    return keyPair.publicJwk.x;
+  },
+}));
 const local = await localHub();
 const env: Bindings = {
   ...local.env,
@@ -44,6 +51,7 @@ const env: Bindings = {
   POLAR_WEBHOOK_SECRET: WEBHOOK_SECRET,
   POLAR_PRODUCT_MONTHLY_ID: MONTHLY_PRODUCT,
   POLAR_PRODUCT_YEARLY_ID: YEARLY_PRODUCT,
+  POLAR_PRODUCT_SUPPORTER_ID: undefined,
   POLAR_PORTAL_URL: "https://polar.sh/aurral/portal",
 };
 afterAll(() => local.dispose());
@@ -260,6 +268,49 @@ test("Polar webhook verifies Standard Webhooks whsec_ base64 keys, rejects inval
   assert.equal(wrongProduct.status, 200);
   assert.deepEqual(await wrongProduct.json(), { ok: true, applied: false });
   assert.equal((await getEntitlement(db, accountId)).active, false);
+});
+
+test("a paid lifetime order emails a valid key once, even after a failed send and redelivery", async () => {
+  const send = vi
+    .fn<NonNullable<Bindings["EMAIL"]>["send"]>()
+    .mockRejectedValueOnce(new Error("mail unavailable"))
+    .mockResolvedValue({ messageId: "sent" });
+  const customEnv: Bindings = { ...env, POLAR_PRODUCT_SUPPORTER_ID: "lifetime", EMAIL: { send } };
+  const data = {
+    id: crypto.randomUUID(),
+    product_id: "lifetime",
+    subscription_id: null,
+    paid: true,
+    status: "paid",
+    subtotal_amount: 2500,
+    currency: "usd",
+    customer: { email: "buyer@example.org" },
+  };
+  const order = { type: "order.paid", data };
+  const pay = () => sendSignedWebhook(order, { customEnv });
+  assert.equal(
+    (await sendSignedWebhook(order, { customEnv, keyBytes: Buffer.from("wrong") })).status,
+    401,
+  );
+  for (const change of [
+    { product_id: MONTHLY_PRODUCT },
+    { subscription_id: "sub" },
+    { paid: false },
+  ]) {
+    await sendSignedWebhook({ ...order, data: { ...data, ...change } }, { customEnv });
+  }
+  assert.equal(send.mock.calls.length, 0);
+  assert.equal((await pay()).status, 503);
+  assert.equal((await pay()).status, 200);
+  assert.equal((await pay()).status, 200);
+  assert.equal(send.mock.calls.length, 2);
+  const message = send.mock.calls[1]?.[0];
+  assert.equal(message?.to, data.customer.email);
+  const key = message.text.match(/AURRAL-[\w-]+\.[\w-]+/)?.[0];
+  assert.ok(key && message.html.includes(key));
+  assert.equal(await verifySupporterKey(key, keyPair.publicJwk.x), true);
+  assert.ok(send.mock.calls[0]?.[0].text.includes(key));
+  assert.equal(polarCalls.length, 0);
 });
 
 test("Polar subscription webhooks transition trial -> active -> canceling -> uncanceled -> past_due -> revoked, handle stale events, and verify delete warning", async () => {

@@ -265,7 +265,7 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
     Cache: "clear cache cached data artwork metadata discovery refresh status",
     Backup: "back up restore export import download upload config database migrate move server",
     About:
-      "version runtime application build uptime environment platform container database path data directory",
+      "version runtime application build uptime environment platform container database path data directory supporter key donate",
     Storage: { item: "storage", keywords: "disk space health free paths run checks status" },
     Tasks: {
       item: "tasks",

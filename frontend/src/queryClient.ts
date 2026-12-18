@@ -270,6 +270,7 @@ export const queryKeys = {
     sort || "dateDesc",
   ],
   storageHealth: ["settings", "storage-health"],
+  supporter: (userId: MaybeId) => ["settings", "supporter", userId],
   settingsTasks: ["settings", "tasks"],
   logsRoot: ["settings", "logs"],
   logProblems: ["settings", "logs", "problems"],

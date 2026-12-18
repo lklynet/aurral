@@ -78,6 +78,48 @@
   --aurral-control-on: light-dark(#2563eb, #3b82f6);
   --aurral-control-on-contrast: light-dark(#ffffff, #07111f);
   --aurral-rating: #ffd700;
+  --aurral-supporter-gold:
+    radial-gradient(circle, #101010 0 9%, #fce2a0 10% 25%, #78571f 26% 32%, transparent 33%),
+    repeating-radial-gradient(circle, transparent 0 1.5px, #70420055 1.5px 2px),
+    conic-gradient(
+      from 70deg,
+      #bf8d30,
+      #ffdf88,
+      #fff3b7,
+      #bb852d,
+      #e7b448,
+      #ffe8a4,
+      #fff7ce,
+      #bf8d30
+    );
+  --aurral-supporter-vinyl:
+    radial-gradient(
+      circle,
+      #080808 29%,
+      #424242 30%,
+      #111 31% 33%,
+      transparent 34% 63%,
+      #000 65%,
+      #343434 66%,
+      #0b0b0b 68%,
+      #333 70%
+    ),
+    repeating-radial-gradient(circle, transparent 0 1.4px, #0008 1.5px 2.25px),
+    conic-gradient(
+      from 40deg,
+      #0e0e0e,
+      #252525 10%,
+      #070707 20%,
+      #484848 28%,
+      #202020 33%,
+      #111 40%,
+      #040404 53%,
+      #242424 63%,
+      #0a0a0a 70%,
+      #515151 78%,
+      #141414 87%,
+      #111
+    );
   --aurral-info: light-dark(#2563eb, #60a5fa);
   --aurral-review: light-dark(#7c3aed, #a78bfa);
   --aurral-success: light-dark(#15803d, #22c55e);
@@ -2876,7 +2918,7 @@ textarea:disabled {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .app-profile-menu__item:hover {
+  .app-profile-menu__item:where(:not([aria-disabled], [aria-hidden])):hover {
     background: var(--aurral-surface-hover);
     color: var(--aurral-text);
   }
@@ -2884,6 +2926,19 @@ textarea:disabled {
   .app-profile-menu__item--danger:hover {
     color: var(--aurral-danger);
   }
+}
+
+.app-profile-menu__item--supporter {
+  color: var(--aurral-text);
+  font-weight: 600;
+}
+
+.app-profile-menu__record {
+  width: var(--aurral-icon);
+  height: var(--aurral-icon);
+  margin-inline: -0.125rem;
+  border-radius: var(--aurral-radius-round);
+  background: var(--aurral-supporter-gold);
 }
 
 .app-profile-menu__item-icon {
@@ -12313,6 +12368,7 @@ button.section-show-all {
 [data-player="floating"] .global-player__mini,
 .global-search__suggestions,
 .app-profile-menu__dropdown,
+.supporter-prompt__panel,
 .app-update-indicator__popover,
 .app-toast,
 .artist-dropdown,

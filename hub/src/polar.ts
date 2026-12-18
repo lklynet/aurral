@@ -25,6 +25,7 @@ export type PolarEnv = {
   POLAR_WEBHOOK_SECRET?: string;
   POLAR_PRODUCT_MONTHLY_ID?: string;
   POLAR_PRODUCT_YEARLY_ID?: string;
+  POLAR_PRODUCT_SUPPORTER_ID?: string;
   POLAR_PORTAL_URL?: string;
 };
 
@@ -34,6 +35,7 @@ export type PolarConfig = {
   webhookSecret: string | null;
   monthlyProductId: string | null;
   yearlyProductId: string | null;
+  supporterProductId: string | null;
   portalUrl: string | null;
 };
 
@@ -51,14 +53,17 @@ export function polarConfig(env: PolarEnv): PolarConfig {
     webhookSecret: clean(env.POLAR_WEBHOOK_SECRET),
     monthlyProductId: clean(env.POLAR_PRODUCT_MONTHLY_ID),
     yearlyProductId: clean(env.POLAR_PRODUCT_YEARLY_ID),
+    supporterProductId: clean(env.POLAR_PRODUCT_SUPPORTER_ID),
     portalUrl: rawPortalUrl && isSafePolarUrl(rawPortalUrl) ? rawPortalUrl : null,
   };
 }
 
-export function allowedPolarProductIds(config: PolarConfig): string[] {
-  return [config.monthlyProductId, config.yearlyProductId].filter(
-    (id): id is string => id !== null,
-  );
+export function polarWebhookConfig(env: PolarEnv) {
+  const { monthlyProductId, yearlyProductId, supporterProductId, webhookSecret } = polarConfig(env);
+  const webhookKey = decodePolarWebhookSecret(webhookSecret);
+  const allowedProductIds = [monthlyProductId, yearlyProductId].filter((id) => id !== null);
+  if (!webhookKey || (!allowedProductIds.length && !supporterProductId)) return null;
+  return { webhookKey, allowedProductIds, supporterProductId };
 }
 
 function decodeBase64(input: string): Uint8Array<ArrayBuffer> | null {
@@ -77,7 +82,7 @@ function decodeBase64(input: string): Uint8Array<ArrayBuffer> | null {
   }
 }
 
-export function decodePolarWebhookSecret(secret: string | null): Uint8Array<ArrayBuffer> | null {
+function decodePolarWebhookSecret(secret: string | null): Uint8Array<ArrayBuffer> | null {
   if (!secret || !secret.startsWith(WEBHOOK_SECRET_PREFIX)) return null;
   const decoded = decodeBase64(secret.slice(WEBHOOK_SECRET_PREFIX.length));
   return decoded && decoded.length > 0 ? decoded : null;
@@ -243,10 +248,20 @@ function buildSubscriptionEvent(
   };
 }
 
+const supporterOrderSchema = v.object({
+  subscription_id: v.null(),
+  status: v.literal("paid"),
+  paid: v.literal(true),
+  id: v.pipe(v.string(), v.nonEmpty()),
+  customer: v.object({ email: v.pipe(v.string(), v.email()) }),
+});
+
 export function parsePolarWebhookEvent(
   rawBody: string,
+  supporterProductId: string | null,
 ):
   | { kind: "subscription"; event: PolarSubscriptionEvent }
+  | { kind: "supporter"; orderId: string; email: string }
   | { kind: "ignored"; type: string }
   | { kind: "invalid" } {
   let decoded: unknown;
@@ -257,6 +272,15 @@ export function parsePolarWebhookEvent(
   }
   const envelope = v.safeParse(webhookEnvelopeSchema, decoded);
   if (!envelope.success) return { kind: "invalid" };
+  if (supporterProductId && envelope.output.type === "order.paid") {
+    const order = envelope.output.data;
+    if (!v.is(v.object({ product_id: v.literal(supporterProductId) }), order)) {
+      return { kind: "ignored", type: envelope.output.type };
+    }
+    const parsed = v.safeParse(supporterOrderSchema, order);
+    if (!parsed.success) return { kind: "invalid" };
+    return { kind: "supporter", orderId: parsed.output.id, email: parsed.output.customer.email };
+  }
   if (!POLAR_SUBSCRIPTION_EVENTS.has(envelope.output.type)) {
     return { kind: "ignored", type: envelope.output.type };
   }

@@ -1890,6 +1890,15 @@ const recordPlaylistTrackAddedAt: Migration = (db) => {
     db.exec("ALTER TABLE playlist_tracks ADD COLUMN added_at INTEGER");
 };
 
+const scheduleSupporterPrompt: Migration = (db) => {
+  if (
+    db.prepare("SELECT 1 FROM pragma_table_info('users') WHERE name = 'supporter_prompt_at'").get()
+  )
+    return;
+  db.exec("ALTER TABLE users ADD COLUMN supporter_prompt_at INTEGER");
+  db.prepare("UPDATE users SET supporter_prompt_at = ?").run(Date.now() + 14 * 86_400_000);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1971,6 +1980,7 @@ export const migrations: Migration[] = [
   addPluginUserTables,
   storeLibraryCatalogGenres,
   recordPlaylistTrackAddedAt,
+  scheduleSupporterPrompt,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

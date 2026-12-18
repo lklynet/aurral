@@ -1,6 +1,6 @@
 import { useLocation } from "react-router";
 import RouteLink from "./RouteLink";
-import { useState, useEffect, useCallback, useMemo, type SyntheticEvent } from "react";
+import { useCallback, useMemo, type SyntheticEvent } from "react";
 import {
   AudioWaveform,
   Heart,
@@ -18,6 +18,9 @@ import { DEFAULT_SHOWS_FILTER } from "../navigation/showsNavConfig";
 import { useSiteLogo } from "../hooks/useSiteLogo";
 import TooltipButton from "./TooltipButton";
 import SidebarPlaylists from "./SidebarPlaylists";
+import { SidebarSupporter } from "./SidebarSupporter";
+import { useAfterPaint } from "../hooks/useAfterPaint.ts";
+import { useMediaQuery } from "../hooks/useMediaQuery.ts";
 import { useSectionNav } from "../navigation/useSectionNav.ts";
 
 type SidebarProps = {
@@ -109,20 +112,6 @@ function SidebarNavList({
   );
 }
 
-function useSidebarDesktop() {
-  const [isDesktop, setIsDesktop] = useState(() =>
-    typeof window !== "undefined" ? window.matchMedia("(min-width: 768px)").matches : true,
-  );
-  useEffect(() => {
-    if (typeof window === "undefined") return undefined;
-    const mediaQuery = window.matchMedia("(min-width: 768px)");
-    const onChange = (event: MediaQueryListEvent) => setIsDesktop(event.matches);
-    mediaQuery.addEventListener("change", onChange);
-    return () => mediaQuery.removeEventListener("change", onChange);
-  }, []);
-  return isDesktop;
-}
-
 function buildSidebarNavItems(
   hasPermission: ReturnType<typeof useAuth>["hasPermission"],
   pinnedHomes: ReturnType<typeof usePluginPlacements>["homes"],
@@ -174,7 +163,8 @@ function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
   const { data: playlistStatus } = usePlaylistStatusQuery({
     enabled: hasPlaylistAccess,
   });
-  const isDesktop = useSidebarDesktop();
+  const isDesktop = useMediaQuery("(min-width: 768px)");
+  const afterPaint = useAfterPaint();
   const isIcons = mode === "icons" && isDesktop;
   const positionSidebarTooltip = useCallback((event: SyntheticEvent<HTMLElement>) => {
     const link = event.currentTarget;
@@ -217,6 +207,7 @@ function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
             />
           </div>
 
+          {isDesktop && afterPaint && <SidebarSupporter compact={isIcons || width < 172} />}
           {hasPlaylistAccess && (
             <SidebarPlaylists
               status={playlistStatus}

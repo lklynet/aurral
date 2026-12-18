@@ -19,6 +19,7 @@
     "POLAR_API_ORIGIN": "https://api.polar.sh",
     "POLAR_PRODUCT_MONTHLY_ID": "019d05db-a24e-4f44-a4d8-30e368ca6056",
     "POLAR_PRODUCT_YEARLY_ID": "53648334-59bc-4414-9b3a-e402c9b65af6",
+    "POLAR_PRODUCT_SUPPORTER_ID": "c67bf835-2446-43c3-a13b-c0a5f5a1eb56",
     "POLAR_PORTAL_URL": "https://polar.sh/aurral/portal",
     "EMAIL_FROM": "Aurral <noreply@aurral.org>",
   },

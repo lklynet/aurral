@@ -125,7 +125,9 @@ function SettingsModalContent({
   const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const results = useSettingsSearch(query, isAdmin, connected, !!plugins?.length);
-  const [target, setTarget] = useState<SettingsSearchResult | null>(null);
+  const [target, setTarget] = useState<Pick<SettingsSearchResult, "path" | "group"> | null>(
+    route.path && route.group ? { path: route.path, group: route.group } : null,
+  );
   const scrolled = useCallback(() => setTarget(null), []);
   const scroll = useMemo(
     () => ({ group: target?.path === route.path ? target.group : null, scrolled }),

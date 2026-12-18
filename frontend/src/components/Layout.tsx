@@ -39,6 +39,7 @@ import {
 } from "./icons";
 import { usePluginPlacements } from "../hooks/usePluginActions.ts";
 import Sidebar from "./Sidebar";
+import { SidebarSupporter } from "./SidebarSupporter";
 import DesktopHistoryButtons from "./DesktopHistoryButtons";
 import { desktop } from "../utils/desktop.ts";
 import { PlayerRail, usePlayerRail } from "./PlayerRailShell";
@@ -341,6 +342,7 @@ function LayoutMobileMenu({
               </RouteLink>
             );
           })}
+          <SidebarSupporter onClose={onClose} />
           {profileLink ? (
             <RouteLink
               ref={overflowItems.length === 0 ? initialFocusRef : undefined}

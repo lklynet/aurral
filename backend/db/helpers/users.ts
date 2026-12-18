@@ -55,7 +55,7 @@ const getSingleUserStmt = db.prepare<[], UsersListRow>(
 );
 const countUsersStmt = db.prepare<[], { count: number }>("SELECT COUNT(*) AS count FROM users");
 const insertUserStmt = db.prepare(
-  "INSERT INTO users (username, password_hash, subsonic_password, role, permissions, has_local_password, is_protected) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  "INSERT INTO users (username, password_hash, subsonic_password, role, permissions, has_local_password, is_protected, supporter_prompt_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
 );
 const updateUserStmt = db.prepare(
   "UPDATE users SET username = ?, password_hash = ?, subsonic_password = ?, role = ?, permissions = ?, status = ?, role_source = ?, has_local_password = ? WHERE id = ?",
@@ -74,6 +74,12 @@ const updateApiKeyStmt = db.prepare<[string, string, number]>(
 );
 const getUserAuthByApiKeyHashStmt = db.prepare<[string], UserAuthRow>(
   "SELECT id, username, role, permissions, status, is_protected, role_source FROM users WHERE api_key_hash = ?",
+);
+const supporterPromptStmt = db.prepare<[number], Pick<UsersRow, "supporter_prompt_at">>(
+  "SELECT supporter_prompt_at FROM users WHERE id = ?",
+);
+const setSupporterPromptStmt = db.prepare<[number | null, number]>(
+  "UPDATE users SET supporter_prompt_at = ? WHERE id = ? AND supporter_prompt_at IS NOT NULL",
 );
 const deleteUserStmt = db.prepare("DELETE FROM users WHERE id = ?");
 
@@ -120,6 +126,13 @@ function toUserAuth(row: UserAuthRow | undefined) {
 }
 
 export const userOps = {
+  showSupporterPrompt(userId: number) {
+    const scheduled = supporterPromptStmt.get(userId)?.supporter_prompt_at;
+    return scheduled != null && scheduled <= Date.now();
+  },
+  dismissSupporterPrompt(userId: number, reminder: "later" | "never") {
+    setSupporterPromptStmt.run(reminder === "later" ? Date.now() + 30 * 86_400_000 : null, userId);
+  },
   getDefaultPermissions() {
     return { ...DEFAULT_PERMISSIONS };
   },
@@ -262,6 +275,7 @@ export const userOps = {
         dbHelpers.stringifyJSON(perms),
         hasLocalPassword ? 1 : 0,
         isProtected ? 1 : 0,
+        Date.now() + 14 * 86_400_000,
       );
       return {
         id: Number(result.lastInsertRowid),

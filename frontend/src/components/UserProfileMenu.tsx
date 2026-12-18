@@ -6,6 +6,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { useHasFriendRequests } from "../hooks/useFriends";
 import { useMyProfileLink } from "../hooks/useMyProfileLink.ts";
 import { useWrappedSeason } from "../hooks/useWrapped.ts";
+import { useSupporter } from "../hooks/useSupporter.ts";
 import { useStorageHealth } from "../hooks/useStorageHealth";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import TooltipButton from "./TooltipButton";
@@ -15,6 +16,49 @@ import { HOSTED } from "../utils/server.ts";
 const FriendsDialog = lazy(() =>
   import("./PlayerFriends").then((module) => ({ default: module.FriendsDialog })),
 );
+
+function SupporterItem({ onClose }: { onClose: () => void }) {
+  const { user } = useAuth();
+  const { data, isLoading } = useSupporter();
+  if (isLoading)
+    return (
+      <span className="app-profile-menu__item" aria-hidden="true">
+        &nbsp;
+      </span>
+    );
+  if (!data?.supporter)
+    return (
+      <a
+        href="https://docs.aurral.org/sponsorship/"
+        target="_blank"
+        rel="noopener noreferrer"
+        role="menuitem"
+        className="app-profile-menu__item"
+        onClick={onClose}
+      >
+        <Heart className="app-profile-menu__item-icon" />
+        <span>Donate</span>
+        <ExternalLink className="app-profile-menu__item-external" />
+      </a>
+    );
+
+  const label = (
+    <>
+      <span aria-hidden="true" className="app-profile-menu__record" />
+      Aurral Supporter
+    </>
+  );
+  const className = "app-profile-menu__item app-profile-menu__item--supporter";
+  return user?.role === "admin" ? (
+    <SettingsLink to="system" group="About" className={className} role="menuitem" onClick={onClose}>
+      {label}
+    </SettingsLink>
+  ) : (
+    <span className={className} role="menuitem" aria-disabled="true">
+      {label}
+    </span>
+  );
+}
 
 function UserProfileDropdown({
   wrappedFrom,
@@ -112,18 +156,7 @@ function UserProfileDropdown({
           </SettingsLink>
         </li>
         <li role="none">
-          <a
-            href="https://docs.aurral.org/sponsorship/"
-            target="_blank"
-            rel="noopener noreferrer"
-            role="menuitem"
-            className="app-profile-menu__item"
-            onClick={onClose}
-          >
-            <Heart className="app-profile-menu__item-icon" />
-            <span>Donate</span>
-            <ExternalLink className="app-profile-menu__item-external" />
-          </a>
+          <SupporterItem onClose={onClose} />
         </li>
         <li role="none">
           <a
