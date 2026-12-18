@@ -1930,6 +1930,13 @@ const indexSubsonicPlayAndTrackCounts: Migration = (db) => {
   `);
 };
 
+const scopePluginDevKeys: Migration = (db) => {
+  if (db.prepare("SELECT 1 FROM pragma_table_info('plugin_dev_keys') WHERE name = 'scope'").get()) {
+    return;
+  }
+  db.exec("ALTER TABLE plugin_dev_keys ADD COLUMN scope TEXT NOT NULL DEFAULT 'plugins'");
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -2014,6 +2021,7 @@ export const migrations: Migration[] = [
   scheduleSupporterPrompt,
   scopeTrackMonitoringToAlbum,
   indexSubsonicPlayAndTrackCounts,
+  scopePluginDevKeys,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {
