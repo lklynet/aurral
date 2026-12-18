@@ -1,10 +1,11 @@
 import "../helpers/unpacedMetadata.ts";
 import assert from "node:assert/strict";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import { afterAll, test, vi } from "vite-plus/test";
 import { cleanupIsolatedState, setupIsolatedBackend } from "../helpers/backendTestHarness.ts";
+import { writeFlacFixture } from "../helpers/flacFixture.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
 
 vi.mock(import("../../backend/services/apiClients/deezer.ts"), async (importOriginal) => ({
@@ -53,60 +54,6 @@ afterAll(async () => {
   await cleanupIsolatedState(isolatedState);
 });
 
-const word = (value: number) => {
-  const buffer = Buffer.alloc(4);
-  buffer.writeUInt32LE(value);
-  return buffer;
-};
-
-async function writeTrack(
-  filePath: string,
-  {
-    artist,
-    album,
-    title,
-    artistMbid,
-    albumMbid,
-    trackMbid,
-  }: {
-    artist: string;
-    album: string;
-    title: string;
-    artistMbid: string;
-    albumMbid: string;
-    trackMbid: string;
-  },
-) {
-  const tags = [
-    `ARTIST=${artist}`,
-    `ALBUM=${album}`,
-    `TITLE=${title}`,
-    `MUSICBRAINZ_ALBUMARTISTID=${artistMbid}`,
-    `MUSICBRAINZ_ALBUMID=${albumMbid}`,
-    `MUSICBRAINZ_TRACKID=${trackMbid}`,
-  ];
-  const comment = Buffer.concat([
-    word(0),
-    word(tags.length),
-    ...tags.flatMap((tag) => {
-      const buffer = Buffer.from(tag);
-      return [word(buffer.length), buffer];
-    }),
-  ]);
-  const streamInfo = Buffer.alloc(34);
-  streamInfo.writeUInt16BE(4096, 0);
-  streamInfo.writeUInt16BE(4096, 2);
-  streamInfo.writeUInt32BE((44100 << 12) | (1 << 9) | (15 << 4), 10);
-  const header = Buffer.alloc(4);
-  header[0] = 0x84;
-  header.writeUIntBE(comment.length, 1, 3);
-  await mkdir(path.dirname(filePath), { recursive: true });
-  await writeFile(
-    filePath,
-    Buffer.concat([Buffer.from("fLaC"), Buffer.from([0, 0, 0, 34]), streamInfo, header, comment]),
-  );
-}
-
 async function writeAlbum(
   name: string,
   { cover = false, title = `${name} Track` }: { cover?: boolean; title?: string } = {},
@@ -115,13 +62,13 @@ async function writeAlbum(
   const folder = path.join(parent, name);
   const hash = [...name].reduce((value, char) => (value * 33 + char.charCodeAt(0)) >>> 0, 7);
   const suffix = hash.toString(16).padStart(8, "0").repeat(2).slice(0, 12);
-  await writeTrack(path.join(folder, "01-track.flac"), {
+  await writeFlacFixture(path.join(folder, "01-track.flac"), {
     artist: "Scan Artist",
     album: name,
     title,
-    artistMbid: "78787878-7878-4787-8787-787878787878",
-    albumMbid: `90909090-9090-4909-8909-${suffix}`,
-    trackMbid: `12341234-1234-4123-8123-${suffix}`,
+    MUSICBRAINZ_ALBUMARTISTID: "78787878-7878-4787-8787-787878787878",
+    MUSICBRAINZ_ALBUMID: `90909090-9090-4909-8909-${suffix}`,
+    MUSICBRAINZ_TRACKID: `12341234-1234-4123-8123-${suffix}`,
   });
   if (cover) {
     await sharp({ create: { width: 16, height: 16, channels: 3, background: "red" } })
