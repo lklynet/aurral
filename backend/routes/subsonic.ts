@@ -24,6 +24,7 @@ import { sendImageFile } from "./shared/sendImageFile.ts";
 import {
   findUniqueLibrarySong,
   getAlbum,
+  getAlbumInfo,
   getAlbumList,
   getArtist,
   getArtistInfo,
@@ -56,9 +57,11 @@ import {
   resolveSong,
 } from "../services/subsonicLibraryService.ts";
 import { nowPlayingSongs } from "../services/localPeople.ts";
+import { getLibraryTrackCount } from "../services/libraryQueryService.ts";
 import {
   getLibraryScanStatus,
   getScheduledLibraryScanJobId,
+  scheduleLibraryScan,
 } from "../services/libraryScanWorker.ts";
 import {
   recordPlayEvent,
@@ -397,6 +400,15 @@ const hasArtistImageSignature = (id: string, signature: string) => {
   return given.length === expected.length && timingSafeEqual(given, expected);
 };
 
+const albumImageSignature = (id: string, size: string, key = getSettingsEncryptionKey()) =>
+  createHmac("sha256", key).update(`album-image:${id}:${size}`).digest("base64url");
+
+const hasAlbumImageSignature = (id: string, size: string, signature: string) => {
+  const expected = Buffer.from(albumImageSignature(id, size));
+  const given = Buffer.from(signature);
+  return given.length === expected.length && timingSafeEqual(given, expected);
+};
+
 const reply = (c: Context<AppEnv>, { contentType, body }: ReturnType<typeof renderResponse>) =>
   c.body(body, 200, { "Content-Type": contentType });
 
@@ -419,6 +431,7 @@ type SubsonicDispatchContext = {
   ok: (data?: Record<string, unknown>) => Response;
   fail: (...failure: SubsonicFailure) => Response;
   artistImageUrl: (id: string) => string;
+  albumImageUrl: (id: string, size?: number) => string;
   withImage: <T extends { id: string }>(artist: T) => T & { artistImageUrl: string };
 };
 
@@ -447,6 +460,39 @@ async function handlePublicArtistImage(c: Context<AppEnv>, params: SubsonicParam
     dotfiles: "deny",
   });
   return sent || notFound(c, "Cover art not found");
+}
+
+async function handlePublicAlbumImage(c: Context<AppEnv>, params: SubsonicParams) {
+  const id = getParameter(params, "id");
+  const rawSize = getParameter(params, "size");
+  const validTarget = id.startsWith("album:") || id.startsWith("art-album:");
+  if (!validTarget || !hasAlbumImageSignature(id, rawSize, getParameter(params, "sig"))) {
+    return notFound(c, "Cover art not found");
+  }
+  const size = Number(rawSize);
+  if (id.startsWith("art-album:")) {
+    const customArtwork = resolveCustomArtwork(id, null);
+    if (!customArtwork) return notFound(c, "Cover art not found");
+    c.header("Cache-Control", "public, max-age=31536000, immutable");
+    const sent = await sendImageFile(c, customArtwork.filePath, size, {
+      contentType: customArtwork.contentType,
+      dotfiles: "deny",
+    });
+    return sent || notFound(c, "Cover art not found");
+  }
+  const artwork = await resolveLibraryArtwork(id, size);
+  if (artwork) {
+    c.header("Cache-Control", "public, max-age=86400");
+    const sent = await sendViaNode(c, sendFile, artwork.filePath, {
+      contentType: artwork.contentType,
+      dotfiles: "deny",
+    });
+    return sent || notFound(c, "Cover art not found");
+  }
+  const artworkUrl = await resolveArtworkUrl(id);
+  if (!artworkUrl) return notFound(c, "Cover art not found");
+  c.header("Cache-Control", "public, max-age=31536000, immutable");
+  return c.redirect(artworkUrl, 302);
 }
 
 async function handleStream({ c, params, user, fail }: SubsonicDispatchContext) {
@@ -696,10 +742,38 @@ async function handleGetCoverArt({ c, params, user }: SubsonicDispatchContext) {
   return c.redirect(artworkUrl, 302);
 }
 
-const handleGetAlbumInfo: SubsonicHandler = ({ params, ok, fail }) =>
-  getAlbum(getParameter(params, "id"))
-    ? ok({ albumInfo: {} })
-    : fail(70, "Requested data was not found");
+async function handleGetAlbumInfo({
+  params,
+  format,
+  ok,
+  fail,
+  albumImageUrl,
+}: SubsonicDispatchContext) {
+  const info = await getAlbumInfo(getParameter(params, "id"));
+  if (!info) return fail(70, "Requested data was not found");
+  const { coverArt, notes, musicBrainzId, lastFmUrl } = info;
+  const fields = {
+    ...(notes && { notes }),
+    ...(musicBrainzId && { musicBrainzId }),
+    ...(lastFmUrl && { lastFmUrl }),
+    smallImageUrl: albumImageUrl(coverArt, 300),
+    mediumImageUrl: albumImageUrl(coverArt, 600),
+    largeImageUrl: albumImageUrl(coverArt),
+  };
+  return ok({
+    albumInfo: format === "xml" ? asXmlElements(fields) : fields,
+  });
+}
+
+function buildScanStatus(jobId = getScheduledLibraryScanJobId()) {
+  const status = jobId == null ? null : getLibraryScanStatus(jobId);
+  const scanning = status?.status === "queued" || status?.status === "running";
+  const count =
+    scanning && status.progress?.stage === "files"
+      ? status.progress.done
+      : getLibraryTrackCount({ availableOnly: true });
+  return { scanning, count };
+}
 
 const handleGetSimilarSongs: SubsonicHandler = async ({ params, user, method, ok, fail }) => {
   const id = getParameter(params, "id");
@@ -720,15 +794,10 @@ const SUBSONIC_HANDLERS: Partial<Record<string, SubsonicHandler>> = {
   scrobble: handleScrobble,
   getlicense: ({ ok }) => ok({ license: { valid: true } }),
   getmusicfolders: ({ ok }) => ok({ musicFolders: { musicFolder: [{ id: 1, name: APP_NAME }] } }),
-  getscanstatus: ({ ok }) => {
-    const jobId = getScheduledLibraryScanJobId();
-    const status = jobId == null ? null : getLibraryScanStatus(jobId);
-    return ok({
-      scanStatus: {
-        scanning: status?.status === "queued" || status?.status === "running",
-        ...(status?.progress?.stage === "files" && { count: status.progress.done }),
-      },
-    });
+  getscanstatus: ({ ok }) => ok({ scanStatus: buildScanStatus() }),
+  startscan: ({ params, ok }) => {
+    const fullScan = getParameter(params, "fullScan").toLowerCase() === "true";
+    return ok({ scanStatus: buildScanStatus(scheduleLibraryScan({ force: fullScan })) });
   },
   getnowplaying: ({ user, ok }) => ok({ nowPlaying: { entry: nowPlayingSongs(user) } }),
   getbookmarks: ({ ok }) => ok({ bookmarks: { bookmark: [] } }),
@@ -927,6 +996,7 @@ async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string
     );
   }
   if (method === "artistimage") return await handlePublicArtistImage(c, params);
+  if (method === "albumimage") return await handlePublicAlbumImage(c, params);
 
   const auth = authenticate(params, method);
   if ("error" in auth) return reply(c, failedResponse(auth.format, ...auth.error));
@@ -936,8 +1006,14 @@ async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string
   const fail = (...failure: SubsonicFailure) => reply(c, failedResponse(format, ...failure));
   if (method === "tokeninfo") return ok({ tokenInfo: { username: user.username } });
   let imageKey: ReturnType<typeof getSettingsEncryptionKey> | undefined;
+  const baseUrl = `${c.var.protocol}://${c.req.header("host")}`;
   const artistImageUrl = (id: string) =>
-    `${c.var.protocol}://${c.req.header("host")}/rest/artistImage?id=${encodeURIComponent(id)}&sig=${artistImageSignature(id, (imageKey ??= getSettingsEncryptionKey()))}`;
+    `${baseUrl}/rest/artistImage?id=${encodeURIComponent(id)}&sig=${artistImageSignature(id, (imageKey ??= getSettingsEncryptionKey()))}`;
+  const albumImageUrl = (id: string, size?: number) => {
+    const sizeText = size ? String(size) : "";
+    const sig = albumImageSignature(id, sizeText, (imageKey ??= getSettingsEncryptionKey()));
+    return `${baseUrl}/rest/albumImage?id=${encodeURIComponent(id)}${sizeText ? `&size=${sizeText}` : ""}&sig=${sig}`;
+  };
   const withImage = <T extends { id: string }>(artist: T) => ({
     ...artist,
     artistImageUrl: artistImageUrl(artist.id),
@@ -945,7 +1021,18 @@ async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string
 
   const handler = SUBSONIC_HANDLERS[method];
   if (!handler) return fail(0, `Unsupported request: ${method}`);
-  return await handler({ c, params, format, user, method, ok, fail, artistImageUrl, withImage });
+  return await handler({
+    c,
+    params,
+    format,
+    user,
+    method,
+    ok,
+    fail,
+    artistImageUrl,
+    albumImageUrl,
+    withImage,
+  });
 }
 
 export default new Hono<AppEnv>()

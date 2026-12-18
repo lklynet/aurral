@@ -2825,3 +2825,312 @@ test("loads each playlist once per viewer when resolving library stars", async (
   });
   assert.equal(lookup.mock.calls.filter(([, id]) => id === playlistId).length, 2);
 });
+
+test("exposes per-user playCount and played across Subsonic song responses without double-counting", async () => {
+  const listenerA = createTestUser("play-listener-a");
+  const listenerB = createTestUser("play-listener-b");
+  const artist = upsertLibraryArtist({
+    identityKey: "play-stats:artist",
+    name: "Play Stats Artist",
+  });
+  const album1 = upsertLibraryAlbum({
+    identityKey: "play-stats:album-1",
+    artistId: artist.id,
+    title: "Play Stats Album 1",
+    albumArtist: artist.name,
+    metadata: { genres: ["Post-Rock"] },
+  });
+  const album2 = upsertLibraryAlbum({
+    identityKey: "play-stats:album-2",
+    artistId: artist.id,
+    title: "Play Stats Album 2",
+    albumArtist: artist.name,
+    metadata: { genres: ["Post-Rock"] },
+  });
+  const track = upsertLibraryTrack({
+    identityKey: "recording:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    mbid: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    title: "Shared Recording",
+    artistName: artist.name,
+  });
+  const unplayed = upsertLibraryTrack({
+    identityKey: "play-stats:unplayed",
+    title: "Never Played",
+    artistName: artist.name,
+  });
+  linkLibraryAlbumTrack({ albumId: album1.id, trackId: track.id, trackNumber: 1 });
+  linkLibraryAlbumTrack({ albumId: album2.id, trackId: track.id, trackNumber: 1 });
+  linkLibraryAlbumTrack({ albumId: album1.id, trackId: unplayed.id, trackNumber: 2 });
+  upsertLibraryMediaFile({
+    trackId: track.id,
+    albumId: album1.id,
+    source: "aurral",
+    path: "/test/play-stats-1.flac",
+    format: "flac",
+    available: true,
+  });
+  upsertLibraryMediaFile({
+    trackId: track.id,
+    albumId: album2.id,
+    source: "aurral",
+    path: "/test/play-stats-2.flac",
+    format: "flac",
+    available: true,
+  });
+  upsertLibraryMediaFile({
+    trackId: unplayed.id,
+    albumId: album1.id,
+    source: "aurral",
+    path: "/test/play-stats-unplayed.flac",
+    format: "flac",
+    available: true,
+  });
+
+  const insertPlay = db.prepare(
+    `INSERT INTO play_events
+      (user_id, track_id, title, artist, album, track_mbid, played_at, source, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const t1 = Date.UTC(2026, 0, 10, 12, 0, 0);
+  const t2 = Date.UTC(2026, 1, 15, 18, 30, 0);
+  const t3 = Date.UTC(2026, 2, 20, 9, 15, 0);
+  insertPlay.run(
+    listenerA.id,
+    idFor("song", track.identity_key),
+    track.title,
+    artist.name,
+    album1.title,
+    track.mbid,
+    t1,
+    "subsonic",
+    t1,
+  );
+  insertPlay.run(
+    listenerA.id,
+    `library-track-${track.id}`,
+    track.title,
+    artist.name,
+    album1.title,
+    null,
+    t2,
+    "native-player",
+    t2,
+  );
+  insertPlay.run(
+    listenerA.id,
+    "listenbrainz:ext-1",
+    "Shared Recording (Remaster)",
+    artist.name,
+    album1.title,
+    track.mbid,
+    t3,
+    "listenbrainz",
+    t3,
+  );
+
+  const primaryId = idFor("song", track.identity_key);
+  const secondCopyId = idFor("album-song", `${album2.id}:${track.identity_key}`);
+  const songA = subsonic.getSong(primaryId, listenerA);
+  assert.equal(songA?.playCount, 3);
+  assert.equal(songA?.played, new Date(t3).toISOString());
+
+  const secondCopyA = subsonic.getSong(secondCopyId, listenerA);
+  assert.equal(secondCopyA?.playCount, 3);
+  assert.equal(secondCopyA?.played, new Date(t3).toISOString());
+
+  const unplayedA = subsonic.getSong(idFor("song", unplayed.identity_key), listenerA);
+  assert.equal(unplayedA?.playCount, undefined);
+  assert.equal(unplayedA?.played, undefined);
+
+  const songB = subsonic.getSong(primaryId, listenerB);
+  assert.equal(songB?.playCount, undefined);
+  assert.equal(songB?.played, undefined);
+
+  const albumSongs = subsonic.getAlbum(idFor("album", album1.identity_key), listenerA)?.song ?? [];
+  assert.equal(albumSongs[0]?.playCount, 3);
+  assert.equal(albumSongs[0]?.played, new Date(t3).toISOString());
+  assert.equal(albumSongs[1]?.playCount, undefined);
+
+  const searched = subsonic.searchLibrary("Shared Recording", { songCount: "5" }, listenerA).song;
+  assert.equal(searched[0]?.playCount, 3);
+  assert.equal(searched[0]?.played, new Date(t3).toISOString());
+
+  const byGenre = subsonic.getSongsByGenre("Post-Rock", { count: "5" }, listenerA);
+  assert.equal(byGenre.find((entry) => entry.id === primaryId)?.playCount, 3);
+});
+
+test("populates ReplayGain from embedded tags with fallback to fresh measured loudness", () => {
+  const artist = upsertLibraryArtist({ identityKey: "rg:artist", name: "RG Artist" });
+  const album = upsertLibraryAlbum({
+    identityKey: "rg:album",
+    artistId: artist.id,
+    title: "RG Album",
+    albumArtist: artist.name,
+  });
+  const taggedTrack = upsertLibraryTrack({
+    identityKey: "rg:tagged",
+    title: "Tagged RG",
+    artistName: artist.name,
+    metadata: {
+      tags: {
+        replayGainTrackGain: { dB: -5.25, ratio: 0.2985 },
+        replayGainAlbumGain: { dB: -6.1, ratio: 0.2455 },
+        replayGainTrackPeak: { dB: -0.2, ratio: 0.955 },
+        replayGainAlbumPeak: { dB: 0, ratio: 1 },
+      },
+    },
+  });
+  const legacyTaggedTrack = upsertLibraryTrack({
+    identityKey: "rg:legacy",
+    title: "Legacy RG",
+    artistName: artist.name,
+    metadata: {
+      tags: {
+        replaygain_track_gain: "-4.50 dB",
+        replaygain_track_peak: "0.912",
+      },
+    },
+  });
+  const measuredTrack = upsertLibraryTrack({
+    identityKey: "rg:measured",
+    title: "Measured Loudness",
+    artistName: artist.name,
+  });
+  const staleTrack = upsertLibraryTrack({
+    identityKey: "rg:stale",
+    title: "Stale Loudness",
+    artistName: artist.name,
+  });
+  const plainTrack = upsertLibraryTrack({
+    identityKey: "rg:plain",
+    title: "Plain Track",
+    artistName: artist.name,
+  });
+
+  for (const [index, entry] of [
+    taggedTrack,
+    legacyTaggedTrack,
+    measuredTrack,
+    staleTrack,
+    plainTrack,
+  ].entries()) {
+    linkLibraryAlbumTrack({ albumId: album.id, trackId: entry.id, trackNumber: index + 1 });
+  }
+  upsertLibraryMediaFile({
+    trackId: taggedTrack.id,
+    albumId: album.id,
+    source: "aurral",
+    path: "/test/rg-tagged.flac",
+    size: 1000,
+    mtimeMs: 2000,
+    available: true,
+  });
+  upsertLibraryMediaFile({
+    trackId: legacyTaggedTrack.id,
+    albumId: album.id,
+    source: "aurral",
+    path: "/test/rg-legacy.flac",
+    size: 1000,
+    mtimeMs: 2000,
+    available: true,
+  });
+  upsertLibraryMediaFile({
+    trackId: measuredTrack.id,
+    albumId: album.id,
+    source: "aurral",
+    path: "/test/rg-measured.flac",
+    size: 1500,
+    mtimeMs: 3000,
+    available: true,
+  });
+  upsertLibraryMediaFile({
+    trackId: staleTrack.id,
+    albumId: album.id,
+    source: "aurral",
+    path: "/test/rg-stale.flac",
+    size: 1600,
+    mtimeMs: 4000,
+    available: true,
+  });
+  upsertLibraryMediaFile({
+    trackId: plainTrack.id,
+    albumId: album.id,
+    source: "aurral",
+    path: "/test/rg-plain.flac",
+    size: 1000,
+    mtimeMs: 2000,
+    available: true,
+  });
+
+  const insertLoudness = db.prepare(
+    "INSERT INTO audio_loudness (path, size, mtime_ms, lufs, measured_at) VALUES (?, ?, ?, ?, ?)",
+  );
+  insertLoudness.run("/test/rg-tagged.flac", 1000, 2000, -10, 1);
+  insertLoudness.run("/test/rg-measured.flac", 1500, 3000, -23.5, 1);
+  insertLoudness.run("/test/rg-stale.flac", 999, 4000, -12, 1);
+
+  const albumResult = subsonic.getAlbum(idFor("album", album.identity_key));
+  assert.ok(albumResult);
+  const byTitle = new Map(albumResult.song.map((entry) => [entry.title, entry.replayGain]));
+  assert.deepEqual(byTitle.get("Tagged RG"), {
+    trackGain: -5.25,
+    albumGain: -6.1,
+    trackPeak: 0.955,
+    albumPeak: 1,
+  });
+  assert.deepEqual(byTitle.get("Legacy RG"), {
+    trackGain: -4.5,
+    trackPeak: 0.912,
+  });
+  assert.deepEqual(byTitle.get("Measured Loudness"), {
+    trackGain: 5.5,
+  });
+  assert.deepEqual(byTitle.get("Stale Loudness"), {});
+  assert.deepEqual(byTitle.get("Plain Track"), {});
+});
+
+test("getAlbumInfo resolves album metadata from album or song ID without external calls", async () => {
+  const { dbOps } = await import("../../backend/db/helpers/index.ts");
+  const { getMetadataBaseUrl } =
+    await import("../../backend/services/providers/metadataProvider.ts");
+  const artist = upsertLibraryArtist({ identityKey: "album-info:artist", name: "Info Artist" });
+  const rgMbid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const releaseMbid = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const album = upsertLibraryAlbum({
+    identityKey: `release-group:${rgMbid}`,
+    mbid: releaseMbid,
+    releaseGroupMbid: rgMbid,
+    artistId: artist.id,
+    title: "Info Album",
+    albumArtist: artist.name,
+  });
+  const track = upsertLibraryTrack({
+    identityKey: "album-info:track",
+    title: "Info Track",
+    artistName: artist.name,
+  });
+  linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: 1 });
+  upsertLibraryMediaFile({
+    trackId: track.id,
+    albumId: album.id,
+    source: "aurral",
+    path: "/test/album-info.flac",
+    available: true,
+  });
+  await dbOps.setMetadataResponseAsync(`${getMetadataBaseUrl()}/v1/album/${rgMbid}:{}`, {
+    value: { id: rgMbid, title: "Info Album", overview: "Cached liner notes." },
+    freshUntil: Date.now() + 3_600_000,
+    staleUntil: Date.now() + 7_200_000,
+  });
+
+  const byAlbum = await subsonic.getAlbumInfo(idFor("album", album.identity_key));
+  const bySong = await subsonic.getAlbumInfo(idFor("song", track.identity_key));
+  assert.deepEqual(byAlbum, {
+    coverArt: idFor("album", album.identity_key),
+    notes: "Cached liner notes.",
+    musicBrainzId: releaseMbid,
+    lastFmUrl: "https://www.last.fm/music/Info%20Artist/Info%20Album",
+  });
+  assert.deepEqual(bySong, byAlbum);
+  assert.equal(await subsonic.getAlbumInfo("album:missing"), null);
+});

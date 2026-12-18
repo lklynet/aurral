@@ -92,6 +92,7 @@ type LibraryCanonicalMedia =
       media_release_tagged: LibraryMediaFilesRow["release_tagged"];
       media_friend_library_id: LibraryMediaFilesRow["friend_library_id"];
       media_created_at: LibraryMediaFilesRow["created_at"];
+      media_lufs: number | null;
     }
   | {
       media_id: null;
@@ -107,6 +108,7 @@ type LibraryCanonicalMedia =
       media_release_tagged: null;
       media_friend_library_id: null;
       media_created_at: null;
+      media_lufs: null;
     };
 
 export type LibraryCanonicalRow = {
@@ -152,6 +154,7 @@ export type LibraryTrackFile = {
   quality: TrackFileQuality | null;
   available: boolean;
   friendLibraryId?: string | null;
+  lufs?: number | null;
   createdAt: LibraryMediaFilesRow["created_at"];
 };
 
@@ -375,7 +378,11 @@ export const CANONICAL_SELECT = `SELECT
   media.available AS media_available,
   media.release_tagged AS media_release_tagged,
   media.friend_library_id AS media_friend_library_id,
-  media.created_at AS media_created_at`;
+  media.created_at AS media_created_at,
+  (SELECT loudness.lufs FROM audio_loudness AS loudness
+    WHERE loudness.path = media.path
+      AND (media.size = 0 OR loudness.size = media.size)
+      AND (media.mtime_ms IS NULL OR loudness.mtime_ms = CAST(media.mtime_ms AS INTEGER))) AS media_lufs`;
 
 export const albumMediaCondition = (mediaAlias: string, albumTrackAlias: string) =>
   `(${mediaAlias}.album_id = ${albumTrackAlias}.album_id OR ${mediaAlias}.album_id IS NULL)`;
@@ -638,6 +645,7 @@ function attachRowMedia(
     quality: parseTrackFileQuality(row.media_quality_json),
     available: Boolean(row.media_available),
     ...(row.media_friend_library_id && { friendLibraryId: row.media_friend_library_id }),
+    ...(row.media_lufs != null && { lufs: row.media_lufs }),
     createdAt: row.media_created_at,
   };
   if (!track.files.some((entry) => entry.id === file.id)) track.files.push(file);

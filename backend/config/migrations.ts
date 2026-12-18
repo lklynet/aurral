@@ -1917,6 +1917,19 @@ const scopeTrackMonitoringToAlbum: Migration = (db) => {
   `);
 };
 
+const indexSubsonicPlayAndTrackCounts: Migration = (db) => {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_play_events_user_track_id
+      ON play_events (user_id, track_id);
+    CREATE INDEX IF NOT EXISTS idx_play_events_user_track_mbid
+      ON play_events (user_id, track_mbid)
+      WHERE track_mbid IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_library_media_files_available_track
+      ON library_media_files (track_id, album_id)
+      WHERE available = 1;
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -2000,6 +2013,7 @@ export const migrations: Migration[] = [
   recordPlaylistTrackAddedAt,
   scheduleSupporterPrompt,
   scopeTrackMonitoringToAlbum,
+  indexSubsonicPlayAndTrackCounts,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

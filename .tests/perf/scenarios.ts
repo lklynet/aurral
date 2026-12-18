@@ -288,6 +288,11 @@ export const scenarios: Scenario[] = [
     requests: ({ albumId }) => [`/rest/getAlbum?id=album:perf:album:${albumId - 1}`],
   },
   {
+    name: "subsonic getAlbumInfo2",
+    requests: ({ albumId }) => [`/rest/getAlbumInfo2?id=album:perf:album:${albumId - 1}`],
+  },
+  { name: "subsonic getScanStatus", requests: () => ["/rest/getScanStatus"] },
+  {
     name: "subsonic search3",
     requests: () => [
       "/rest/search3?query=Perf%20Track%20001&artistCount=20&albumCount=20&songCount=50",
