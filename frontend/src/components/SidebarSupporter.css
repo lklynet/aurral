@@ -1,0 +1,108 @@
+.sidebar-supporter,
+.supporter-prompt {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin: 0.5rem;
+  color: var(--aurral-text);
+  font-size: var(--aurral-font-base);
+}
+
+.sidebar-supporter {
+  min-height: 2.5rem;
+  padding-inline: 0.75rem;
+  gap: 0.625rem;
+  font-weight: 600;
+  border-radius: var(--aurral-radius-sm);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  a.sidebar-supporter:hover,
+  .supporter-prompt:has(.supporter-prompt__link:hover) {
+    background: var(--aurral-surface-hover);
+  }
+}
+
+.supporter-prompt {
+  justify-content: center;
+  border-radius: var(--aurral-radius);
+  border: 1px solid var(--aurral-border-overlay);
+  background: var(--aurral-surface-raised);
+}
+
+.sidebar-supporter:has(.sr-only) {
+  justify-content: center;
+  padding: 0;
+}
+
+.supporter-prompt__link {
+  display: grid;
+  flex: 1;
+  padding: 0.625rem 0 0.625rem 0.75rem;
+  gap: 0.125rem;
+  line-height: 1.3;
+}
+
+.supporter-prompt__link strong {
+  font-weight: 600;
+}
+
+.supporter-prompt__link span {
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-xs);
+}
+
+.supporter-prompt__panel {
+  position: fixed;
+  inset: auto;
+  left: calc(var(--sidebar-width) + var(--aurral-space-outer) + 0.5rem);
+  margin: 0;
+  width: min(25.25rem, 100vw - var(--sidebar-width) - 2rem);
+  max-height: calc(100dvh - 1rem);
+  overflow: auto;
+  color: var(--aurral-text);
+  padding: 1.125rem 1.25rem 0.75rem;
+}
+
+.supporter-prompt__title {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  font-size: var(--aurral-font-lg);
+  letter-spacing: var(--aurral-tracking-title);
+}
+
+.supporter-prompt__title img {
+  width: 1.625rem;
+}
+
+.supporter-prompt__title button {
+  margin-left: auto;
+}
+
+.supporter-prompt__panel p {
+  color: var(--aurral-text-muted);
+  margin: 0.75rem 0 1rem;
+  line-height: 1.5;
+  font-weight: 400;
+}
+
+.supporter-prompt__actions {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin: 0.5rem -0.5rem 0;
+}
+
+.supporter-prompt__actions button {
+  font-size: var(--aurral-font-xs);
+}
+
+@media (max-width: 767px) {
+  .supporter-prompt__panel {
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(25.25rem, 100vw - 1rem);
+    max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 1rem);
+  }
+}

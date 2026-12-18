@@ -840,6 +840,7 @@ export interface UsersRow {
   api_key: string | null;
   api_key_hash: string | null;
   blend: number;
+  supporter_prompt_at: number | null;
 }
 
 export interface WrappedReportsRow {

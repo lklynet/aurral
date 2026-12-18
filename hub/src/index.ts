@@ -117,19 +117,20 @@ import {
   type EmailBinding,
 } from "./email.ts";
 import {
-  allowedPolarProductIds,
   createPolarCheckout,
   createPolarCustomerPortal,
-  decodePolarWebhookSecret,
   isPolarBillingConfigured,
   isPolarPortalConfigured,
   parsePolarWebhookEvent,
   polarConfig,
+  polarWebhookConfig,
   verifyPolarWebhookSignature,
   type PolarBillingPlan,
+  type PolarEnv,
 } from "./polar.ts";
+import { deliverSupporterKey } from "./supporter.ts";
 
-export type Bindings = {
+export type Bindings = PolarEnv & {
   DB: D1Database;
   LINK_LIMITER: RateLimit;
   EMAIL_LIMITER?: RateLimit;
@@ -139,12 +140,6 @@ export type Bindings = {
   CONNECT_RELAY_URL?: string;
   CONNECT_SIGNING_KEY?: string;
   CONNECT_RELAY_SECRET?: string;
-  POLAR_API_ORIGIN?: string;
-  POLAR_ACCESS_TOKEN?: string;
-  POLAR_WEBHOOK_SECRET?: string;
-  POLAR_PRODUCT_MONTHLY_ID?: string;
-  POLAR_PRODUCT_YEARLY_ID?: string;
-  POLAR_PORTAL_URL?: string;
   EMAIL?: EmailBinding;
   EMAIL_FROM?: string;
   AUTH_SECRET: string;
@@ -1042,12 +1037,9 @@ const v1 = new Hono<Env>()
     return c.body(null, 204);
   })
   .post("/billing/polar/webhook", async (c) => {
-    const polar = polarConfig(c.env);
-    const webhookKey = decodePolarWebhookSecret(polar.webhookSecret);
-    const allowedProductIds = allowedPolarProductIds(polar);
-    if (!webhookKey || allowedProductIds.length === 0) {
-      return c.json({ error: "billing_unconfigured" }, 503);
-    }
+    const config = polarWebhookConfig(c.env);
+    if (!config) return c.json({ error: "billing_unconfigured" }, 503);
+    const { webhookKey, allowedProductIds, supporterProductId } = config;
     const rawBody = await c.req.text();
     if (rawBody.length > 128 * 1024) return c.json({ error: "payload_too_large" }, 413);
 
@@ -1062,9 +1054,15 @@ const v1 = new Hono<Env>()
     );
     if (!verified.valid) return c.json({ error: "invalid_signature" }, 401);
 
-    const parsed = parsePolarWebhookEvent(rawBody);
+    const parsed = parsePolarWebhookEvent(rawBody, supporterProductId);
     if (parsed.kind === "invalid") return c.json({ error: "invalid_payload" }, 400);
     if (parsed.kind === "ignored") return c.json({ ok: true, ignored: true });
+
+    if (parsed.kind === "supporter") {
+      const delivered = await deliverSupporterKey(c.env, parsed);
+      if (!delivered) return c.json({ error: "supporter_delivery_failed" }, 503);
+      return c.json({ ok: true });
+    }
 
     const applied = await applyPolarSubscriptionEvent(c.env.DB, parsed.event, {
       allowedProductIds,

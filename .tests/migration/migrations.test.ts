@@ -3,7 +3,7 @@ import Database from "better-sqlite3";
 import { createHash, randomBytes } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { resolve } from "node:path";
-import { test } from "vite-plus/test";
+import { test, vi } from "vite-plus/test";
 import { migrate, migrations } from "../../backend/config/migrations.ts";
 import { decryptIntegrations, encryptWithKey } from "../../backend/config/encryption.ts";
 import { db as libraryDb } from "../../backend/config/db-sqlite.ts";
@@ -1492,7 +1492,13 @@ test("smart rules can use existing cached metadata without refreshing it", () =>
 test("upgrading leaves existing playlist tracks without a date added", () => {
   const db = new Database(":memory:");
   db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-  migrate(db, migrations.slice(0, -1));
+  migrate(
+    db,
+    migrations.slice(
+      0,
+      migrations.findIndex((step) => step.name === "recordPlaylistTrackAddedAt"),
+    ),
+  );
   db.exec(`
     INSERT INTO playlists (id, name, imported_at, created_at, updated_at)
       VALUES ('mix', 'Mix', 10, 10, 20);
@@ -1505,4 +1511,28 @@ test("upgrading leaves existing playlist tracks without a date added", () => {
   assert.deepEqual(db.prepare("SELECT membership_id, added_at FROM playlist_tracks").all(), [
     { membership_id: "old", added_at: null },
   ]);
+});
+
+test("upgraded accounts get two weeks before the first supporter prompt", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  migrate(
+    db,
+    migrations.slice(
+      0,
+      migrations.findIndex((step) => step.name === "scheduleSupporterPrompt"),
+    ),
+  );
+  db.exec("INSERT INTO users (username, password_hash) VALUES ('listener', 'hash')");
+  const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+  try {
+    migrate(db);
+    assert.equal(
+      db.prepare("SELECT supporter_prompt_at FROM users").pluck().get(),
+      1000 + 14 * 86400000,
+    );
+  } finally {
+    now.mockRestore();
+    db.close();
+  }
 });

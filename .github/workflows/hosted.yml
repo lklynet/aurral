@@ -48,6 +48,7 @@ jobs:
         env:
           VITE_APP_VERSION: ${{ inputs.version }}
           VITE_RELEASE_CHANNEL: ${{ inputs.channel }}
+          VITE_SUPPORTER_CHECKOUT_URL: ${{ vars.VITE_SUPPORTER_CHECKOUT_URL }}
         run: pnpm --filter aurral-frontend run build:hosted
 
       - name: Reject stale retries

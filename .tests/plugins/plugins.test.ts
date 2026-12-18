@@ -696,9 +696,10 @@ test("an event is queued for each subscribed plugin and delivered with its data"
 
   await turnOn("scrobble", { capabilities: { "event:track.played": true } });
   emitPluginEvent("track.played", played);
-  const [job] = queued();
+  const job = notificationQueue.claim();
   assert.ok(job);
   await deliverPluginEvent(v.parse(pluginEventDeliverySchema, job.payload));
+  assert.ok(job.ack());
   const input = JSON.parse(await readFile(out, "utf8"));
   assert.equal(input.event, "track.played");
   assert.deepEqual(input.track, { title: "Night Drive" });
@@ -706,7 +707,7 @@ test("an event is queued for each subscribed plugin and delivered with its data"
   assert.equal(typeof input.libraryFolder, "string");
 
   emitPluginEvent("track.played", played);
-  const [stale] = queued();
+  const stale = notificationQueue.claim();
   assert.ok(stale);
   await install(
     "scrobble",

@@ -126,6 +126,7 @@ jobs:
             APP_VERSION=${{ needs.plan.outputs.version }}
             GITHUB_REPO=${{ github.repository }}
             RELEASE_CHANNEL=nightly
+            VITE_SUPPORTER_CHECKOUT_URL=${{ vars.VITE_SUPPORTER_CHECKOUT_URL }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
