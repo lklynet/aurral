@@ -75,16 +75,31 @@ function trackMatchesRecordingEvidence(
   );
 }
 
+// A release may lack a requested track, such as a bonus disc only the CD
+// edition has, when strict pairs still cover all but one track in ten and
+// every downloaded file pairs. A file left over could be another version of
+// the lacking track or a song of another album.
+const TRACKS_PER_UNPAIRED_TRACK = 10;
+
+function coversTracklist(manifest: ReleaseManifest, verdict: ReturnType<typeof judgeRelease>) {
+  const unpaired = manifest.tracks.length - verdict.assignment.pairs.length;
+  return (
+    unpaired * TRACKS_PER_UNPAIRED_TRACK <= manifest.tracks.length &&
+    verdict.assignment.unassignedFileIndexes.length === 0
+  );
+}
+
 function isAlbumReleaseConfirmed(
   manifest: ReleaseManifest,
   verdict: ReturnType<typeof judgeRelease>,
   wanted: Map<number, string>,
   files: Awaited<ReturnType<typeof resolveListingFileIsrcs>>,
 ) {
-  const allWantedMatched =
-    wanted.size > 0 &&
-    [...wanted.keys()].every((trackIndex) => verdict.fileForTrack[trackIndex] != null);
-  if (!allWantedMatched) return false;
+  if (wanted.size === 0) return false;
+  const allWantedMatched = [...wanted.keys()].every(
+    (trackIndex) => verdict.fileForTrack[trackIndex] != null,
+  );
+  if (!allWantedMatched && !coversTracklist(manifest, verdict)) return false;
   if (verdict.assignment.pairs.length >= Math.min(2, manifest.tracks.length)) return true;
   return [...wanted.keys()].every((trackIndex) => {
     const fileIndex = verdict.fileForTrack[trackIndex];
