@@ -91,12 +91,7 @@ export type AudioQueueActionsValue = Pick<
 
 export type AudioQueueValue = {
   playDownloaded?: (track: QueueTrack, fromEntryId: string | null) => void;
-  preview?: {
-    start: (track: QueueTrack, source?: QueueSource | null) => void;
-    end: () => void;
-    active: boolean;
-    interrupted: { track: QueueEntry; position: number } | null;
-  };
+  promotePreview?: (entryId: string, track: QueueTrack) => void;
   queue: QueueEntry[];
   upcoming: { index: number; track: QueueEntry }[];
   currentTrack: QueueEntry | null;

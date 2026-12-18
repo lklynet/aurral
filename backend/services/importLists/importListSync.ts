@@ -381,6 +381,13 @@ function getDuePlaylistsToSync() {
   });
 }
 
+const syncConnectionKey = (
+  list: ReturnType<typeof importListFor>,
+  provider: string,
+  ownerUserId: number,
+  externalId: string,
+) => `${list?.connectionKey?.(externalId) ?? list?.label ?? provider}:${ownerUserId}`;
+
 export async function runDueImportSourceSyncs() {
   const results = [];
   const disconnected = new Map<
@@ -390,8 +397,12 @@ export async function runDueImportSourceSyncs() {
   const rejected = new Set<string>();
   for (const { playlist, importSource, ownerUserId } of getDuePlaylistsToSync()) {
     const list = importListFor(importSource.provider);
-    const connectionKey = `${list?.label ?? importSource.provider}:${ownerUserId}`;
-    if (list?.isConnected && (rejected.has(connectionKey) || !list.isConnected(ownerUserId))) {
+    const externalId = importSource.externalId ?? "";
+    const connectionKey = syncConnectionKey(list, importSource.provider, ownerUserId, externalId);
+    if (
+      list?.isConnected &&
+      (rejected.has(connectionKey) || !list.isConnected(ownerUserId, externalId))
+    ) {
       const pending = disconnected.get(connectionKey);
       disconnected.set(connectionKey, {
         provider: list.label,

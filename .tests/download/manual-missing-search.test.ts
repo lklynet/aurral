@@ -313,6 +313,29 @@ test("manual selection overrides the automatic quality floor but still requires 
       .valid,
     false,
   );
+
+  const tracker = trackerModule.downloadTracker;
+  const sourceJobId = createTrackedJob(
+    tracker,
+    { artistName: "An Artist", trackName: "Upgraded Song" },
+    "manual-upgrade-test",
+  );
+  tracker.setDone(sourceJobId, "/aurral/upgraded-song.flac", "Album");
+  tracker.updateQuality(sourceJobId, { tier: "flac-standard" });
+  assert.equal(
+    qualityService.validateParsedQuality(parsed, "track.mp3", {
+      upgradeForJobId: sourceJobId,
+      manualSelection: false,
+    }).valid,
+    false,
+  );
+  assert.equal(
+    qualityService.validateParsedQuality(parsed, "track.mp3", {
+      upgradeForJobId: sourceJobId,
+      manualSelection: true,
+    }).valid,
+    true,
+  );
 });
 
 test("manual selection trusts the chosen track identity after technical audio checks", async () => {

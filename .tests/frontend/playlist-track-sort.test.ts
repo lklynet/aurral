@@ -48,3 +48,18 @@ test("track search matches title, artist, or album ignoring the case of track fi
   assert.deepEqual(matches("iver"), ["d"]);
   assert.deepEqual(matches("zzz"), []);
 });
+
+test("date added sort puts undated tracks first in playlist order and reverses the whole list", () => {
+  const dated = [
+    { id: "new", trackName: "New", addedAt: 3000 },
+    { id: "undated-1", trackName: "Undated one", addedAt: null },
+    { id: "old", trackName: "Old", addedAt: 1000 },
+    { id: "undated-2", trackName: "Undated two" },
+    { id: "same-old", trackName: "Same day", addedAt: 1000 },
+  ];
+  const ids = (direction: string) =>
+    sortPlaylistTracks(dated, "added", direction).map((track) => track.id);
+
+  assert.deepEqual(ids("asc"), ["undated-1", "undated-2", "old", "same-old", "new"]);
+  assert.deepEqual(ids("desc"), ["new", "same-old", "old", "undated-2", "undated-1"]);
+});

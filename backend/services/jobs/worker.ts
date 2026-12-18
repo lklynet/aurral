@@ -30,7 +30,7 @@ interface WorkerOptions<Payload> {
   filterJob?: (job: TypedJob<Payload>) => boolean;
   resolveRetry?: (error: unknown, job: TypedJob<Payload>) => RetryDecision | null | undefined;
   onJobDequeue?: (payload: Payload, job: TypedJob<Payload>) => void;
-  onJobSuccess?: (payload: Payload, job: TypedJob<Payload>) => void;
+  onJobSuccess?: (payload: Payload, job: TypedJob<Payload>, result?: unknown) => void;
   onJobError?: (error: unknown, job: TypedJob<Payload>) => void;
   onFinalFailure?: (job: TypedJob<Payload>, error: unknown) => unknown;
   onLoopError?: (error: unknown) => void;
@@ -288,7 +288,7 @@ export function createJobWorker<Payload extends object>(
       });
       runState.announced = true;
     }
-    await processJob(job.payload, job, { signal: controller.signal, ...runState.prepared });
+    return processJob(job.payload, job, { signal: controller.signal, ...runState.prepared });
   }
 
   async function handleRunJobError(
@@ -341,13 +341,14 @@ export function createJobWorker<Payload extends object>(
       { waitingAttempt: false, announced: false };
     activeJobCount += 1;
     try {
-      await withLogContext({ job: `${name}:${job.id}` }, () =>
+      const result = await withLogContext({ job: `${name}:${job.id}` }, () =>
         executeJobBody(job, controller, runState),
       );
       if (!job.ack()) {
         logger.info("jobs", "Job finished after losing its claim", { queue: name, jobId: job.id });
+        return;
       }
-      onJobSuccess?.(job.payload, job);
+      onJobSuccess?.(job.payload, job, result);
     } catch (error) {
       await handleRunJobError(job, error, runState.waitingAttempt);
     } finally {

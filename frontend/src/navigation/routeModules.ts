@@ -58,4 +58,5 @@ export const routeModules = {
   trendingGenre: trackLoad(() => import("../pages/TrendingGenrePage")),
   resolveLink: trackLoad(() => import("../pages/ResolveLinkPage")),
   shareImport: trackLoad(() => import("../pages/ShareImportPage")),
+  pluginPage: trackLoad(() => import("../pages/PluginPage")),
 };

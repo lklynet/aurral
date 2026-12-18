@@ -18,6 +18,11 @@ import {
   invalidateLibraryManagementCache,
   onLibraryManagementChange,
 } from "../libraryManagementStore.ts";
+import {
+  indexedGenresSelectSql,
+  toIndexedEntityGenres,
+  type IndexedEntityGenres,
+} from "./effectiveGenres.ts";
 
 // The Library shows what can be played, and the albums Aurral is fetching.
 export const LIBRARY_VIEW = "library";
@@ -128,6 +133,8 @@ export type LibraryCanonicalRow = {
   track_monitored: LibraryTracksRow["monitored"];
   track_created_at: LibraryTracksRow["created_at"];
   track_metadata_json: LibraryTracksRow["metadata_json"];
+  track_catalog_genres?: string | null;
+  track_file_genres?: string | null;
   disc_number: LibraryAlbumTracksRow["disc_number"];
   track_number: LibraryAlbumTracksRow["track_number"];
 } & LibraryCanonicalMedia;
@@ -192,14 +199,25 @@ export const MAX_PAGE_SIZE = 100;
 export const MAX_ARTIST_PROJECTION_PAGE_SIZE = 10000;
 export const TRACK_OWNERSHIP_BATCH_SIZE = 200;
 
-export const artistMetadataStmt = db.prepare<
-  [string],
-  Pick<LibraryArtistsRow, "id" | "metadata_json">
->("SELECT id, metadata_json FROM library_artists WHERE id IN (SELECT value FROM json_each(?))");
-export const albumMetadataStmt = db.prepare<
-  [string],
-  Pick<LibraryAlbumsRow, "id" | "metadata_json">
->("SELECT id, metadata_json FROM library_albums WHERE id IN (SELECT value FROM json_each(?))");
+type EntityMetadataRow = {
+  id: number;
+  metadata_json: string | null;
+  catalog_genres: string | null;
+  file_genres: string | null;
+};
+
+export const artistMetadataStmt = db.prepare<[string], EntityMetadataRow>(
+  `SELECT id, metadata_json,
+     ${indexedGenresSelectSql("artists", "library_artists.id", "catalog")} AS catalog_genres,
+     ${indexedGenresSelectSql("artists", "library_artists.id", "file")} AS file_genres
+   FROM library_artists WHERE id IN (SELECT value FROM json_each(?))`,
+);
+export const albumMetadataStmt = db.prepare<[string], EntityMetadataRow>(
+  `SELECT id, metadata_json,
+     ${indexedGenresSelectSql("albums", "library_albums.id", "catalog")} AS catalog_genres,
+     ${indexedGenresSelectSql("albums", "library_albums.id", "file")} AS file_genres
+   FROM library_albums WHERE id IN (SELECT value FROM json_each(?))`,
+);
 const albumCreditsStmt = db.prepare<[string], LibraryAlbumCreditsRow>(
   `SELECT album_id, artist_mbid FROM library_album_credits
    WHERE album_id IN (SELECT value FROM json_each(?))
@@ -209,14 +227,15 @@ const artistIdsByMbidsStmt = db.prepare<[string], Pick<LibraryArtistsRow, "id" |
   "SELECT id, mbid FROM library_artists WHERE mbid IN (SELECT value FROM json_each(?))",
 );
 
-export const metadataByIds = (
-  statement: typeof artistMetadataStmt | typeof albumMetadataStmt,
-  ids: Iterable<number>,
-) =>
+export const metadataByIds = (statement: typeof artistMetadataStmt, ids: Iterable<number>) =>
   new Map(
-    statement
-      .all(JSON.stringify([...ids]))
-      .map((row) => [row.id, readLibraryMetadata(row.metadata_json)]),
+    statement.all(JSON.stringify([...ids])).map((row) => [
+      row.id,
+      {
+        metadata: readLibraryMetadata(row.metadata_json),
+        indexedGenres: toIndexedEntityGenres(row.catalog_genres, row.file_genres),
+      },
+    ]),
   );
 
 export const creditsByAlbumIds = (ids: Iterable<number>) => {
@@ -338,6 +357,8 @@ export const CANONICAL_SELECT = `SELECT
   track.monitored AS track_monitored,
   track.created_at AS track_created_at,
   track.metadata_json AS track_metadata_json,
+  ${indexedGenresSelectSql("tracks", "track.id", "catalog")} AS track_catalog_genres,
+  ${indexedGenresSelectSql("tracks", "track.id", "file")} AS track_file_genres,
   album_track.disc_number,
   album_track.track_number,
   media.id AS media_id,
@@ -394,6 +415,7 @@ export interface LibraryAlbum {
   availableTrackCount?: number;
   creditedArtistMbids?: string[];
   releaseTagged?: true;
+  indexedGenres?: IndexedEntityGenres;
 }
 
 export interface LibraryTrack {
@@ -416,6 +438,7 @@ export interface LibraryTrack {
   available: boolean;
   managed?: boolean;
   monitorMode?: string | null;
+  indexedGenres?: IndexedEntityGenres;
 }
 
 export interface LibraryRowArtist {
@@ -433,6 +456,7 @@ export interface LibraryRowArtist {
   available: boolean;
   managed?: boolean;
   monitorMode?: string | null;
+  indexedGenres?: IndexedEntityGenres;
 }
 
 export interface LibraryAlbumTrackArtist {
@@ -446,6 +470,7 @@ export interface LibraryAlbumTrackArtist {
   managed: boolean;
   monitorMode: string | null;
   sources: string[];
+  indexedGenres?: IndexedEntityGenres;
   available: boolean;
 }
 
@@ -555,6 +580,7 @@ function upsertRowEntities(
       ...(trackArtistMbids?.length && { artistMbids: trackArtistMbids }),
       createdAt: row.track_created_at,
       metadata: readLibraryMetadata(row.track_metadata_json),
+      indexedGenres: toIndexedEntityGenres(row.track_catalog_genres, row.track_file_genres),
       monitored: row.track_monitored !== 0,
       albums: [],
       files: [],
@@ -655,6 +681,43 @@ function finalizeEntitySources(
   }
 }
 
+function applyArtistMetadata(
+  artists: Map<number, LibraryRowArtist>,
+  artistMetadata: Map<
+    number,
+    { metadata: LibraryMetadata | null; indexedGenres: IndexedEntityGenres }
+  >,
+) {
+  const artistIdByMbid = new Map<string, number>();
+  for (const artist of artists.values()) {
+    const entry = artistMetadata.get(artist.id);
+    Object.assign(artist, metadataFields(entry?.metadata ?? null));
+    if (entry) artist.indexedGenres = entry.indexedGenres;
+    if (artist.mbid) artistIdByMbid.set(artist.mbid, artist.id);
+  }
+  return artistIdByMbid;
+}
+
+function applyAlbumMetadata(
+  albums: Map<number, LibraryAlbum>,
+  albumMetadata: Map<
+    number,
+    { metadata: LibraryMetadata | null; indexedGenres: IndexedEntityGenres }
+  >,
+  albumManagement: ManagementMap,
+) {
+  const albumCredits = creditsByAlbumIds(albums.keys());
+  for (const album of albums.values()) {
+    const entry = albumMetadata.get(album.id);
+    const metadata = entry?.metadata ?? null;
+    album.metadata = metadata;
+    if (entry) album.indexedGenres = entry.indexedGenres;
+    album.monitored = isAlbumMonitored(metadata, albumManagement.get(album.id));
+    const credits = albumCredits.get(album.id);
+    if (credits) album.creditedArtistMbids = credits;
+  }
+}
+
 function hydrateLibraryMetadataAndLinks(
   artists: Map<number, LibraryRowArtist>,
   albums: Map<number, LibraryAlbum>,
@@ -663,23 +726,12 @@ function hydrateLibraryMetadataAndLinks(
 ) {
   const artistMetadata = artists.size
     ? metadataByIds(artistMetadataStmt, artists.keys())
-    : new Map<number, LibraryMetadata | null>();
-  const artistIdByMbid = new Map<string, number>();
-  for (const artist of artists.values()) {
-    Object.assign(artist, metadataFields(artistMetadata.get(artist.id) ?? null));
-    if (artist.mbid) artistIdByMbid.set(artist.mbid, artist.id);
-  }
+    : new Map<number, { metadata: LibraryMetadata | null; indexedGenres: IndexedEntityGenres }>();
+  const artistIdByMbid = applyArtistMetadata(artists, artistMetadata);
   const albumMetadata = albums.size
     ? metadataByIds(albumMetadataStmt, albums.keys())
-    : new Map<number, LibraryMetadata | null>();
-  const albumCredits = creditsByAlbumIds(albums.keys());
-  for (const album of albums.values()) {
-    const metadata = albumMetadata.get(album.id) ?? null;
-    album.metadata = metadata;
-    album.monitored = isAlbumMonitored(metadata, albumManagement.get(album.id));
-    const credits = albumCredits.get(album.id);
-    if (credits) album.creditedArtistMbids = credits;
-  }
+    : new Map<number, { metadata: LibraryMetadata | null; indexedGenres: IndexedEntityGenres }>();
+  applyAlbumMetadata(albums, albumMetadata, albumManagement);
   finalizeEntitySources([artists, albums, tracks]);
   linkTrackArtistsAndSortFiles(tracks, artistIdByMbid);
 }

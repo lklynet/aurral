@@ -1,23 +1,27 @@
 import assert from "node:assert/strict";
-import { test, afterAll } from "vite-plus/test";
-import { cleanupIsolatedState, setupIsolatedBackend } from "../helpers/backendTestHarness.ts";
+import { afterAll, beforeEach, test } from "vite-plus/test";
+import {
+  cleanupIsolatedState,
+  resetDatabase,
+  setupIsolatedBackend,
+} from "../helpers/backendTestHarness.ts";
 
-const [state, { db }, store, query, { initializeLibraryGenreIndex }] = await setupIsolatedBackend(
-  "library-genre-index",
-  () => import("../../backend/config/db-sqlite.ts"),
-  () => import("../../backend/services/libraryMediaStore.ts"),
-  () => import("../../backend/services/libraryQueryService.ts"),
-  () => import("../../backend/config/library-genre-index.ts"),
-);
+const [state, { db }, store, query, { initializeLibraryGenreIndex, rebuildLibraryGenreIndex }] =
+  await setupIsolatedBackend(
+    "library-genre-index",
+    () => import("../../backend/config/db-sqlite.ts"),
+    () => import("../../backend/services/libraryMediaStore.ts"),
+    () => import("../../backend/services/libraryQueryService.ts"),
+    () => import("../../backend/config/library-genre-index.ts"),
+  );
+beforeEach(() => {
+  resetDatabase(db);
+  query.invalidateLibraryQueryCache();
+});
 afterAll(() => cleanupIsolatedState(state));
 
-test("genre reads retain inheritance, metadata shapes, availability, and updates", () => {
+test("genre reads enforce precedence, effective playable counts, availability, and updates", () => {
   const artist = store.upsertLibraryArtist({
-    identityKey: "genre:artist",
-    name: "Genre Artist",
-    metadata: { common: { genre: "Rock" } },
-  });
-  store.upsertLibraryArtist({
     identityKey: "genre:artist",
     name: "Genre Artist",
     metadata: { genres: ["Rock"] },
@@ -26,12 +30,12 @@ test("genre reads retain inheritance, metadata shapes, availability, and updates
     identityKey: "genre:album",
     artistId: artist.id,
     title: "Genre Album",
-    metadata: { genre: ["Jazz", "Jazz"] },
+    metadata: { genres: ["Jazz", "Jazz"] },
   });
   const track = store.upsertLibraryTrack({
     identityKey: "genre:track",
     title: "Genre Track",
-    metadata: { tags: { genres: ["Soul", " Soul "], genre: { first: " Ambient " } } },
+    metadata: { tags: { genres: ["Soul", " Soul "], genre: " Ambient " } },
   });
   store.linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id });
   const file = {
@@ -42,27 +46,40 @@ test("genre reads retain inheritance, metadata shapes, availability, and updates
   };
   store.upsertLibraryMediaFile(file);
   const read = (genre: string) => query.getLibraryPage({ kind: "tracks", genre, pageSize: 100 });
-  for (const genre of ["rock", "jazz", "soul", "ambient"]) {
-    assert.deepEqual(
-      read(genre).items.map((item) => item.id),
-      [track.id],
-    );
-  }
   const genres = () => query.getLibraryPage({ kind: "genres", pageSize: 100 }).items;
-  assert.deepEqual(genres(), [
-    { name: "Ambient", artists: 0, albums: 0, tracks: 1 },
-    { name: "Jazz", artists: 0, albums: 1, tracks: 0 },
-    { name: "Rock", artists: 1, albums: 0, tracks: 0 },
-    { name: "Soul", artists: 0, albums: 0, tracks: 1 },
-  ]);
+
   assert.deepEqual(
-    query.getLibraryGenres(),
-    ["Ambient", "Jazz", "Rock", "Soul"].map((value) => ({
-      value,
-      albumCount: 1,
-      songCount: 1,
-    })),
+    read("jazz").items.map((item) => item.id),
+    [track.id],
   );
+  assert.equal(read("rock").total, 0);
+  assert.equal(read("soul").total, 0);
+  assert.deepEqual(genres(), [{ name: "Jazz", artists: 1, albums: 1, tracks: 1 }]);
+  assert.deepEqual(query.getLibraryGenres(), [{ value: "Jazz", albumCount: 1, songCount: 1 }]);
+
+  store.upsertLibraryAlbum({
+    identityKey: album.identity_key,
+    artistId: artist.id,
+    title: album.title,
+    metadata: { genres: [] },
+  });
+  assert.equal(read("jazz").total, 0);
+  assert.equal(read("rock").total, 1);
+  assert.deepEqual(genres(), [{ name: "Rock", artists: 1, albums: 1, tracks: 1 }]);
+
+  store.upsertLibraryArtist({
+    identityKey: artist.identity_key,
+    name: artist.name,
+    metadata: { genres: [] },
+  });
+  assert.equal(read("rock").total, 0);
+  assert.equal(read("soul").total, 1);
+  assert.equal(read("ambient").total, 1);
+  assert.deepEqual(genres(), [
+    { name: "Ambient", artists: 1, albums: 1, tracks: 1 },
+    { name: "Soul", artists: 1, albums: 1, tracks: 1 },
+  ]);
+
   store.upsertLibraryTrack({
     identityKey: track.identity_key,
     title: track.title,
@@ -73,14 +90,20 @@ test("genre reads retain inheritance, metadata shapes, availability, and updates
   assert.equal(read("folk").total, 1);
   assert.deepEqual(
     genres().map((entry) => entry.name),
-    ["Folk", "Jazz", "Rock"],
+    ["Folk"],
   );
+
   store.upsertLibraryMediaFile({ ...file, available: false });
   assert.deepEqual(query.getLibraryGenres({ availableOnly: true }), []);
   assert.deepEqual(query.getLibraryGenres({ source: "readonly" }), []);
   assert.deepEqual(
+    query.getLibraryPage({ kind: "genres", availableOnly: true, pageSize: 100 }).items,
+    [],
+  );
+  assert.deepEqual(genres(), [{ name: "Folk", artists: 1, albums: 1, tracks: 1 }]);
+  assert.deepEqual(
     query.getLibraryGenres().map((genre) => genre.value),
-    ["Folk", "Jazz", "Rock"],
+    ["Folk"],
   );
   assert.equal(
     query.getLibraryPage({ kind: "tracks", genre: "folk", availableOnly: true }).total,
@@ -91,14 +114,17 @@ test("genre reads retain inheritance, metadata shapes, availability, and updates
     query.getLibraryPage({ kind: "tracks", genre: "folk", source: "readonly" }).total,
     0,
   );
+
   db.prepare("UPDATE library_tracks SET metadata_json = '{' WHERE id = ?").run(track.id);
+  rebuildLibraryGenreIndex(db);
+  query.rebuildLibraryGenreStats();
   assert.equal(read("folk").total, 0);
   db.prepare("DELETE FROM library_artists WHERE id = ?").run(artist.id);
   query.invalidateLibraryQueryCache();
   assert.deepEqual(genres(), []);
 });
 
-test("startup backfills existing genres, repairs missed updates, and leaves library rows untouched", () => {
+test("startup backfills existing genres, upgrades legacy schemas, and leaves library rows untouched", () => {
   const artist = store.upsertLibraryArtist({
     identityKey: "genre:legacy-artist",
     name: "Legacy Artist",
@@ -146,32 +172,7 @@ test("startup backfills existing genres, repairs missed updates, and leaves libr
     query.getLibraryPage({ kind: "tracks", genre, pageSize: 100 }).total;
   assert.equal(read("pop"), 1);
   query.rebuildLibraryGenreStats();
-  db.exec("DROP TRIGGER library_genres_tracks_update");
-  db.prepare("UPDATE library_tracks SET metadata_json = ? WHERE id = ?").run(
-    JSON.stringify({ genre: "Classical" }),
-    track.id,
-  );
-  initializeLibraryGenreIndex(db);
-  query.invalidateLibraryQueryCache({ persistedGenres: false });
-  assert.equal(read("pop"), 0);
-  assert.equal(read("classical"), 1);
-  assert.deepEqual(
-    query.getLibraryPage({ kind: "genres" }).items.map((genre) => genre.name),
-    ["Classical"],
-  );
-  db.exec("DROP TRIGGER library_genres_tracks_update");
-  db.exec(
-    "CREATE TRIGGER library_genres_tracks_update AFTER UPDATE OF metadata_json ON library_tracks BEGIN SELECT 1; END",
-  );
-  db.prepare("UPDATE settings SET value = '0' WHERE key = 'libraryGenreIndexVersion'").run();
-  initializeLibraryGenreIndex(db);
-  db.prepare("UPDATE library_tracks SET metadata_json = ? WHERE id = ?").run(
-    JSON.stringify({ genre: "Blues" }),
-    track.id,
-  );
-  query.invalidateLibraryQueryCache({ persistedGenres: false });
-  assert.equal(read("classical"), 0);
-  assert.equal(read("blues"), 1);
+
   db.prepare("UPDATE library_tracks SET metadata_json = ? WHERE id = ?").run(
     JSON.stringify({ genre: "Blues; Soul" }),
     track.id,
@@ -197,51 +198,59 @@ test("startup backfills existing genres, repairs missed updates, and leaves libr
   const changes = totalChanges();
   initializeLibraryGenreIndex(db);
   assert.equal(totalChanges(), changes);
+  db.prepare("DELETE FROM library_artists WHERE id = ?").run(artist.id);
+  query.invalidateLibraryQueryCache();
 });
 
-test("genre filters split semicolon tags and keep other separators intact", () => {
+test("genre normalization splits raw storefront tags, keeps compound names, caps at 3, and drops junk", () => {
   const artist = store.upsertLibraryArtist({
     identityKey: "genre:split-artist",
     name: "Split Artist",
   });
-  const album = store.upsertLibraryAlbum({
-    identityKey: "genre:split-album",
+  const firstAlbum = store.upsertLibraryAlbum({
+    identityKey: "genre:split-album-1",
     artistId: artist.id,
-    title: "Split Album",
+    title: "Split Album One",
     metadata: {
-      genre: "Metalcore;Melodic Metalcore; Rock",
-      common: { genre: ["Alt/Indie", "Folk, World, & Country;"] },
+      tags: { genre: ["[Sp] Ignored Album Tag"] },
     },
   });
-  const track = store.upsertLibraryTrack({
-    identityKey: "genre:split-track",
-    title: "Split Track",
+  const secondAlbum = store.upsertLibraryAlbum({
+    identityKey: "genre:split-album-2",
+    artistId: artist.id,
+    title: "Split Album Two",
   });
-  store.linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id });
-  store.upsertLibraryMediaFile({
-    trackId: track.id,
-    albumId: album.id,
-    source: "aurral",
-    path: "/genre/split.flac",
-  });
+  for (const [albumId, slug, rawGenre] of [
+    [firstAlbum.id, "one", ["[Dz] Metalcore;Melodic Metalcore; Rock; Pop", "www.example.com"]],
+    [secondAlbum.id, "two", ["Alt/Indie", "Drum & Bass", "www.example.com"]],
+  ] as const) {
+    const track = store.upsertLibraryTrack({
+      identityKey: `genre:split-track-${slug}`,
+      title: `Split Track ${slug}`,
+      metadata: { tags: { genre: [...rawGenre] } },
+    });
+    store.linkLibraryAlbumTrack({ albumId, trackId: track.id });
+    store.upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId,
+      source: "aurral",
+      path: `/genre/split-${slug}.flac`,
+    });
+  }
   const albums = (genre: string) =>
     query.getLibraryPage({ kind: "albums", genre, pageSize: 100 }).items.map((item) => item.id);
-  const expected = [
-    "Alt/Indie",
-    "Folk, World, & Country",
-    "Melodic Metalcore",
-    "Metalcore",
-    "Rock",
-  ];
-  for (const genre of expected) assert.deepEqual(albums(genre.toLowerCase()), [album.id]);
+  for (const genre of ["Metalcore", "Melodic Metalcore", "Rock"]) {
+    assert.deepEqual(albums(genre.toLowerCase()), [firstAlbum.id]);
+  }
+  for (const genre of ["Alternative Rock", "Indie Rock", "Drum and Bass"]) {
+    assert.deepEqual(albums(genre.toLowerCase()), [secondAlbum.id]);
+  }
+  assert.deepEqual(albums("pop"), []);
   assert.deepEqual(albums("metalcore;melodic metalcore; rock"), []);
-  assert.deepEqual(albums("alt"), []);
+  assert.deepEqual(albums("www.example.com"), []);
   assert.deepEqual(
-    query
-      .getLibraryPage({ kind: "genres", pageSize: 100 })
-      .items.filter((genre) => expected.includes(genre.name) || /[;,/]/.test(genre.name))
-      .map((genre) => genre.name),
-    expected,
+    query.getLibraryPage({ kind: "genres", pageSize: 100 }).items.map((genre) => genre.name),
+    ["Alternative Rock", "Drum and Bass", "Indie Rock", "Melodic Metalcore", "Metalcore", "Rock"],
   );
   db.prepare("DELETE FROM library_artists WHERE id = ?").run(artist.id);
   query.invalidateLibraryQueryCache();
@@ -251,7 +260,7 @@ test("genre spellings that differ only by case, spaces, hyphens or underscores a
   const artist = store.upsertLibraryArtist({
     identityKey: "genre:spelling-artist",
     name: "Spelling Artist",
-    metadata: { genre: "Hip-Hop" },
+    metadata: { genres: ["Hip-Hop"] },
   });
   const albums = [["hip_hop"], ["Hip-Hop", "hip hop"]].map((genres, index) => {
     const album = store.upsertLibraryAlbum({
@@ -292,43 +301,43 @@ test("genre spellings that differ only by case, spaces, hyphens or underscores a
     query
       .getLibraryPage({ kind: "genres", pageSize: 100 })
       .items.filter((genre) => spelled(genre.name)),
-    [{ name: "Hip-Hop", artists: 1, albums: 2, tracks: 0 }],
+    [{ name: "Hip Hop", artists: 1, albums: 2, tracks: 2 }],
   );
   assert.deepEqual(
     query.getLibraryGenres().filter((genre) => spelled(genre.value)),
-    [{ value: "Hip-Hop", albumCount: 2, songCount: 2 }],
+    [{ value: "Hip Hop", albumCount: 2, songCount: 2 }],
   );
   db.prepare("DELETE FROM library_artists WHERE id = ?").run(artist.id);
   query.invalidateLibraryQueryCache();
 });
 
-test("Subsonic genre counts deduplicate files and preserve inherited genres across albums", () => {
+test("Subsonic genre counts deduplicate files and isolate shared recordings per album context", () => {
   const artist = store.upsertLibraryArtist({
     identityKey: "genre:counts-artist",
     name: "Counts Artist",
-    metadata: { genre: ["Inherited", "Inherited"] },
+    metadata: { genres: ["Electronic", "Electronic"] },
   });
   const first = store.upsertLibraryAlbum({
     identityKey: "genre:counts-first",
     artistId: artist.id,
     title: "First",
-    metadata: { genres: ["Album One"] },
+    metadata: { genres: ["House"] },
   });
   const second = store.upsertLibraryAlbum({
     identityKey: "genre:counts-second",
     artistId: artist.id,
     title: "Second",
-    metadata: { tags: { genre: ["Album Two"] } },
+    metadata: {},
   });
   const shared = store.upsertLibraryTrack({
     identityKey: "genre:counts-shared",
     title: "Shared",
-    metadata: { genres: ["Inherited", "Track Only", " Track Only "] },
+    metadata: { tags: { genres: ["Ambient", " Ambient "] } },
   });
   const missing = store.upsertLibraryTrack({
     identityKey: "genre:counts-missing",
     title: "Missing",
-    metadata: { genre: "Track Only" },
+    metadata: { genre: "Ambient" },
   });
   for (const [albumId, trackId] of [
     [first.id, shared.id],
@@ -350,33 +359,19 @@ test("Subsonic genre counts deduplicate files and preserve inherited genres acro
     },
   ])
     store.upsertLibraryMediaFile(file);
-  const expected = ["Album One", "Inherited", "Track Only"];
-  assert.deepEqual(
-    query.getLibraryGenres({ source: "flow", availableOnly: true }),
-    expected.map((value) => ({ value, albumCount: 1, songCount: 1 })),
-  );
-  assert.deepEqual(
-    query.getLibraryGenres({ source: "flow" }),
-    expected.map((value) => ({ value, albumCount: 1, songCount: 2 })),
-  );
-  assert.deepEqual(
-    query.getLibraryGenres({ source: "readonly", availableOnly: true }),
-    ["Album Two", "Inherited", "Track Only"].map((value) => ({
-      value,
-      albumCount: 1,
-      songCount: 1,
-    })),
-  );
-  const values = new Set([...expected, "Album Two"]);
-  assert.deepEqual(
-    query.getLibraryGenres({ availableOnly: true }).filter((genre) => values.has(genre.value)),
-    [
-      { value: "Album One", albumCount: 1, songCount: 1 },
-      { value: "Album Two", albumCount: 1, songCount: 1 },
-      { value: "Inherited", albumCount: 2, songCount: 2 },
-      { value: "Track Only", albumCount: 2, songCount: 2 },
-    ],
-  );
+  assert.deepEqual(query.getLibraryGenres({ source: "flow", availableOnly: true }), [
+    { value: "House", albumCount: 1, songCount: 1 },
+  ]);
+  assert.deepEqual(query.getLibraryGenres({ source: "flow" }), [
+    { value: "House", albumCount: 1, songCount: 2 },
+  ]);
+  assert.deepEqual(query.getLibraryGenres({ source: "readonly", availableOnly: true }), [
+    { value: "Electronic", albumCount: 1, songCount: 1 },
+  ]);
+  assert.deepEqual(query.getLibraryGenres({ availableOnly: true }), [
+    { value: "Electronic", albumCount: 1, songCount: 1 },
+    { value: "House", albumCount: 1, songCount: 1 },
+  ]);
 });
 
 test("unreadable stored genre counts are counted again", () => {

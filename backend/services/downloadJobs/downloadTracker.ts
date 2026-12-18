@@ -28,6 +28,7 @@ import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { isPlaylistOwnerActive } from "./playlistOwnerStatus.ts";
 import { isDownloadOwnerProcess, requestDownloadOwner } from "./downloadOwnerClient.ts";
 import { logger } from "../logger.ts";
+import { emitPluginEvent } from "../plugins/pluginEvents.ts";
 import { getShareDownload } from "../shareLinks/downloadStore.ts";
 import { getFriendLibraryDownload } from "../friendLibraries/friendLibraryStore.ts";
 import { recordAlbumGrabQueued, recordAlbumTrackState } from "../albumGrabActivity.ts";
@@ -1781,8 +1782,8 @@ export class DownloadTracker {
 
   async enqueueManualReviewSelection(jobId: string, selection: ManualSelection, blockedAt: number) {
     const job = this.getJob(jobId);
-    if (job?.status !== "blocked" || job.upgradeForJobId || job.completedAt !== blockedAt)
-      return false;
+    if (job?.status !== "blocked" || job.completedAt !== blockedAt) return false;
+    if (job.upgradeForJobId && this.getJob(job.upgradeForJobId)?.status !== "done") return false;
     const playlistId = job.playlistId || job.playlistType;
     const attempt = {
       jobId,
@@ -1791,8 +1792,13 @@ export class DownloadTracker {
       downloadAttemptId: getActiveDownloadAttemptId(jobId),
     };
     return withPlaylistMutationLock(playlistId, async () => {
-      if (!isPipelinePayloadActive(attempt) || this.getJob(jobId)?.status !== "blocked")
+      if (
+        !isPipelinePayloadActive(attempt) ||
+        this.getJob(jobId)?.status !== "blocked" ||
+        (job.upgradeForJobId && this.getJob(job.upgradeForJobId)?.status !== "done")
+      ) {
         return false;
+      }
       try {
         if (!db.transaction(() => this._queueManualPick(job, selection))()) return false;
       } catch {
@@ -2043,6 +2049,15 @@ export class DownloadTracker {
     const job = this._buildNewJobRecord(id, artistName, trackName, track, playlistType, options);
     this._insert(job);
     if (job.status !== "pending") return id;
+    emitPluginEvent("download.queued", {
+      jobId: job.id,
+      track: {
+        title: job.trackName,
+        artist: job.artistName,
+        album: job.albumName || null,
+        mbid: job.trackMbid || null,
+      },
+    });
     this._announcePendingWork();
     return id;
   }
@@ -2710,6 +2725,18 @@ export class DownloadTracker {
     job.error = errorText(error);
     if (stagingPath) job.stagingPath = stagingPath;
     this._update(job);
+    if (status === "failed") {
+      emitPluginEvent("download.failed", {
+        jobId: job.id,
+        error: job.error || null,
+        track: {
+          title: job.trackName,
+          artist: job.artistName,
+          album: job.albumName || null,
+          mbid: job.trackMbid || null,
+        },
+      });
+    }
     return true;
   }
 

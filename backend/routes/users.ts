@@ -26,6 +26,7 @@ import {
   rotateUserApiKey,
 } from "../services/auth.ts";
 import { deleteSessionsByUserId } from "../config/session-helpers.ts";
+import { revokePluginUserTokensForUser } from "../services/plugins/pluginUserTokens.ts";
 import { websocketService } from "../services/websocketService.ts";
 import {
   getUserDiscoveryNamespace,
@@ -236,6 +237,7 @@ function executeAdminUserPatch(
   const updated = userOps.updateUser(id, built.updates);
   if (built.updates.status && built.updates.status !== "active") {
     deleteSessionsByUserId(id);
+    revokePluginUserTokensForUser(id);
   }
   if (built.updates.permissions || built.updates.role || built.updates.status) {
     websocketService.disconnectUser(id);
@@ -485,6 +487,7 @@ export default new Hono<AppEnv>()
         return c.json({ error: "User not found" }, 404);
       }
       deleteSessionsByUserId(id);
+      revokePluginUserTokensForUser(id);
       forgetHubLink(id, { force: true });
       await releaseDeletedUserFromPlaylists(id);
       userOps.deleteUser(id);

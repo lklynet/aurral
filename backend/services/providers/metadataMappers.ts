@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { isOwnKey } from "../../../lib/ownKey.ts";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
+import { formatCatalogGenres } from "../genrePolicy.ts";
 
 const text = v.nullish(v.string());
 const texts = v.nullish(v.array(v.string()));
@@ -52,6 +53,16 @@ const similarArtistSchema = v.looseObject({
   genres: texts,
 });
 
+const artistRelationSchema = v.looseObject({
+  id: text,
+  name: text,
+  relation: text,
+  attributes: texts,
+  beginYear: v.nullish(v.number()),
+  endYear: v.nullish(v.number()),
+  ended: v.nullish(v.boolean()),
+});
+
 const artistSchema = v.looseObject({
   id: v.string(),
   name: text,
@@ -64,6 +75,7 @@ const artistSchema = v.looseObject({
   aliases: texts,
   images: v.nullish(v.array(v1ImageSchema)),
   links: v.nullish(v.array(linkSchema)),
+  relations: v.nullish(v.array(artistRelationSchema)),
   rating: v1RatingSchema,
   listeners: v.nullish(v.number()),
 });
@@ -119,6 +131,27 @@ const releaseSchema = v.looseObject({
   disambiguation: text,
 });
 
+const recordingCreditEntrySchema = v.looseObject({
+  role: text,
+  artistId: text,
+  artistName: text,
+  attributes: texts,
+});
+
+const recordingRelationTargetSchema = v.looseObject({
+  recordingId: text,
+  title: text,
+  artistId: text,
+  artistName: text,
+});
+
+const recordingRelationEntrySchema = v.looseObject({
+  samples: v.nullish(v.array(recordingRelationTargetSchema)),
+  sampledBy: v.nullish(v.array(recordingRelationTargetSchema)),
+  remixOf: v.nullish(v.array(recordingRelationTargetSchema)),
+  isCover: v.nullish(v.boolean()),
+});
+
 export const albumSchema = v.looseObject({
   id: v.string(),
   title: text,
@@ -136,6 +169,8 @@ export const albumSchema = v.looseObject({
   links: v.nullish(v.array(linkSchema)),
   labels: v.nullish(v.array(releaseLabelSchema)),
   releases: v.nullish(v.array(releaseSchema)),
+  recordingCredits: v.nullish(v.record(v.string(), v.array(recordingCreditEntrySchema))),
+  recordingRelations: v.nullish(v.record(v.string(), recordingRelationEntrySchema)),
   rating: v1RatingSchema,
   listeners: v.nullish(v.number()),
 });
@@ -444,6 +479,33 @@ export const idLookupSchema = v.looseObject({
   ids: v.record(v.string(), v.looseObject({ recordingId: text, albumId: text, artistId: text })),
 });
 
+export const recordingAudioHintsSchema = v.looseObject({
+  energy: v.number(),
+  valence: v.number(),
+  danceable: v.number(),
+  acoustic: v.number(),
+  aggressive: v.number(),
+  electronic: v.number(),
+  happy: v.number(),
+  party: v.number(),
+  relaxed: v.number(),
+  sad: v.number(),
+  instrumental: v.number(),
+  bright: v.number(),
+  confidence: v.number(),
+});
+
+export type RecordingAudioHints = v.InferOutput<typeof recordingAudioHintsSchema>;
+
+export const audioHintsLookupSchema = v.looseObject({
+  audio: v.record(v.string(), recordingAudioHintsSchema),
+});
+
+export const genreLookupSchema = v.looseObject({
+  albums: v.optional(v.record(v.string(), texts), {}),
+  artists: v.optional(v.record(v.string(), texts), {}),
+});
+
 export const searchArtistItemSchema = v.looseObject({
   id: v.string(),
   name: text,
@@ -698,11 +760,122 @@ function toNormalizedSimilarArtist(raw: v.InferOutput<typeof similarArtistSchema
     name: clean(raw.name),
     score: typeof raw.score === "number" && Number.isFinite(raw.score) ? raw.score : 0,
     image: clean(raw.image) || null,
-    genres: raw.genres ? cleanList(raw.genres) : null,
+    genres: raw.genres ? formatCatalogGenres(raw.genres) : null,
   };
 }
 
+export type NormalizedArtistRelation = {
+  id: string;
+  name: string;
+  relation: string;
+  attributes: string[];
+  beginYear: number | null;
+  endYear: number | null;
+  ended: boolean;
+};
+
+export type NormalizedRecordingCredit = {
+  role: string;
+  artistId: string;
+  artistName: string;
+  attributes: string[];
+};
+
+export type NormalizedRecordingRelationTarget = {
+  recordingId: string;
+  title: string;
+  artistId: string | null;
+  artistName: string;
+};
+
+export type NormalizedRecordingRelations = {
+  samples: NormalizedRecordingRelationTarget[];
+  sampledBy: NormalizedRecordingRelationTarget[];
+  remixOf: NormalizedRecordingRelationTarget[];
+  isCover: boolean;
+};
+
+function toNormalizedArtistRelations(
+  raw: v.InferOutput<typeof artistRelationSchema>[] | null | undefined,
+): NormalizedArtistRelation[] {
+  return (raw ?? []).flatMap((entry) => {
+    const id = clean(entry.id);
+    const name = clean(entry.name);
+    const relation = clean(entry.relation);
+    if (!id || !name || !relation) return [];
+    return [
+      {
+        id,
+        name,
+        relation,
+        attributes: cleanList(entry.attributes),
+        beginYear: typeof entry.beginYear === "number" ? entry.beginYear : null,
+        endYear: typeof entry.endYear === "number" ? entry.endYear : null,
+        ended: entry.ended === true,
+      },
+    ];
+  });
+}
+
+function toNormalizedRecordingCredits(
+  raw: Record<string, v.InferOutput<typeof recordingCreditEntrySchema>[]> | null | undefined,
+): Record<string, NormalizedRecordingCredit[]> {
+  if (!raw) return {};
+  const result: Record<string, NormalizedRecordingCredit[]> = {};
+  for (const [recordingId, entries] of Object.entries(raw)) {
+    const rid = clean(recordingId);
+    if (!rid) continue;
+    const credits = entries.flatMap((entry) => {
+      const role = clean(entry.role);
+      const artistId = clean(entry.artistId);
+      const artistName = clean(entry.artistName);
+      if (!role || !artistId || !artistName) return [];
+      return [{ role, artistId, artistName, attributes: cleanList(entry.attributes) }];
+    });
+    if (credits.length > 0) result[rid] = credits;
+  }
+  return result;
+}
+
+function toRelationTargets(
+  entries: v.InferOutput<typeof recordingRelationTargetSchema>[] | null | undefined,
+): NormalizedRecordingRelationTarget[] {
+  return (entries ?? []).flatMap((entry) => {
+    const recordingId = clean(entry.recordingId);
+    const title = clean(entry.title);
+    if (!recordingId || !title) return [];
+    return [
+      {
+        recordingId,
+        title,
+        artistId: clean(entry.artistId) || null,
+        artistName: clean(entry.artistName),
+      },
+    ];
+  });
+}
+
+function toNormalizedRecordingRelations(
+  raw: Record<string, v.InferOutput<typeof recordingRelationEntrySchema>> | null | undefined,
+): Record<string, NormalizedRecordingRelations> {
+  if (!raw) return {};
+  const result: Record<string, NormalizedRecordingRelations> = {};
+  for (const [recordingId, entry] of Object.entries(raw)) {
+    const rid = clean(recordingId);
+    if (!rid) continue;
+    const samples = toRelationTargets(entry.samples);
+    const sampledBy = toRelationTargets(entry.sampledBy);
+    const remixOf = toRelationTargets(entry.remixOf);
+    const isCover = entry.isCover === true;
+    if (samples.length || sampledBy.length || remixOf.length || isCover) {
+      result[rid] = { samples, sampledBy, remixOf, isCover };
+    }
+  }
+  return result;
+}
+
 export function toNormalizedArtist(raw: v.InferOutput<typeof artistDetailSchema>) {
+  const artistRelations = toNormalizedArtistRelations(raw.relations);
   return {
     id: raw.id,
     name: clean(raw.name),
@@ -711,10 +884,11 @@ export function toNormalizedArtist(raw: v.InferOutput<typeof artistDetailSchema>
     status: clean(raw.status) || null,
     disambiguation: clean(raw.disambiguation),
     overview: clean(raw.overview),
-    genres: cleanList(raw.genres),
+    genres: formatCatalogGenres(raw.genres),
     aliases: cleanList(raw.aliases),
     images: toNormalizedImages(raw.images),
     links: toNormalizedLinks(raw.links),
+    ...(artistRelations.length > 0 && { artistRelations }),
     rating: toRating(raw.rating),
     listeners: toCount(raw.listeners),
     albums: (raw.albums ?? []).map(toNormalizedArtistAlbum),
@@ -735,7 +909,7 @@ export function toNormalizedSearchArtist(raw: v.InferOutput<typeof searchArtistI
     status: null,
     disambiguation: clean(raw.disambiguation),
     overview: "",
-    genres: cleanList(raw.genres),
+    genres: formatCatalogGenres(raw.genres),
     aliases: cleanList(raw.aliases),
     images: image ? [{ kind: "Poster", url: image }] : ([] as MetadataImage[]),
     links: [] as { type: string; target: string }[],
@@ -867,6 +1041,8 @@ export type NormalizedSearchLabel = ReturnType<typeof toNormalizedSearchLabel>;
 export function toNormalizedAlbum(raw: v.InferOutput<typeof albumSchema>) {
   const artists = (raw.artists ?? []).map((artist) => toNormalizedArtist(artist));
   const images = toNormalizedImages(raw.images);
+  const recordingCredits = toNormalizedRecordingCredits(raw.recordingCredits);
+  const recordingRelations = toNormalizedRecordingRelations(raw.recordingRelations);
   return {
     id: raw.id,
     title: clean(raw.title),
@@ -876,7 +1052,7 @@ export function toNormalizedAlbum(raw: v.InferOutput<typeof albumSchema>) {
     secondaryTypes: cleanList(raw.secondaryTypes),
     releaseDate: clean(raw.releaseDate) || null,
     disambiguation: clean(raw.disambiguation),
-    genres: cleanList(raw.genres),
+    genres: formatCatalogGenres(raw.genres),
     aliases: cleanList(raw.aliases),
     overview: clean(raw.overview),
     images,
@@ -884,6 +1060,8 @@ export function toNormalizedAlbum(raw: v.InferOutput<typeof albumSchema>) {
     links: toNormalizedLinks(raw.links),
     labels: toNormalizedReleaseLabels(raw.labels),
     releases: (raw.releases ?? []).map(toNormalizedRelease),
+    ...(Object.keys(recordingCredits).length > 0 && { recordingCredits }),
+    ...(Object.keys(recordingRelations).length > 0 && { recordingRelations }),
     rating: toRating(raw.rating),
     listeners: toCount(raw.listeners),
   };

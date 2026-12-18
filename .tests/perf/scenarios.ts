@@ -16,6 +16,7 @@ export type Scenario = {
   random?: true;
   writes?: true;
   activeJobs?: number;
+  listenBrainz?: true;
   method?: "POST";
   json?: unknown;
   expectedStatus?: number;
@@ -370,6 +371,11 @@ export const scenarios: Scenario[] = [
       "/api/discover/status",
     ],
   },
+  {
+    name: "ListenBrainz discovery",
+    listenBrainz: true,
+    requests: () => ["/api/discover/playlists/listenbrainz", "/api/discover/music-neighbor"],
+  },
   { name: "native playlists", requests: () => ["/api/discover/playlists?catalog=aurral"] },
   {
     name: "explore",
@@ -487,5 +493,25 @@ export const scenarios: Scenario[] = [
       durationMs: 205000,
     },
     requests: () => ["/api/library/downloads/track/prepare"],
+  },
+  {
+    name: "plugin placements and personal settings",
+    requests: () => ["/api/plugins/actions", "/api/plugins/personal"],
+  },
+  {
+    name: "plugin contextual sections",
+    requests: ({ artistId, albumId }) => [
+      `/api/plugins/sections/artist?artistId=${artistId}`,
+      `/api/plugins/sections/album?albumId=${albumId}`,
+      "/api/plugins/sections/discover",
+    ],
+  },
+  {
+    name: "plugin search",
+    requests: () => ["/api/plugins/search?q=perf"],
+  },
+  {
+    name: "player connect state",
+    requests: () => ["/api/player/devices", "/api/player/state"],
   },
 ];

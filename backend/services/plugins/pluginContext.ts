@@ -11,7 +11,7 @@ import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { collectPlaylistFileTracks } from "../playlists/playlistFileTracks.ts";
 import { readWrittenPlaylistFiles } from "../playlists/playlistFiles.ts";
 import { playlistManager } from "../playlists/playlistManager.ts";
-import type { PluginActionTarget } from "./pluginManifest.ts";
+import type { PluginActionTarget, PluginSectionPlacement } from "./pluginManifest.ts";
 
 export class PluginTargetMissing extends Error {}
 
@@ -20,6 +20,11 @@ export type PluginActionTargetInput = {
   albumId?: string | number;
   artistId?: string | number;
   trackIds?: (string | number)[];
+  page?: string;
+  placement?: PluginSectionPlacement;
+  itemId?: string;
+  sectionId?: string;
+  payload?: Record<string, string | number | boolean>;
 };
 
 type Library = ReturnType<typeof getLibraryForTrackIds>;
@@ -126,7 +131,7 @@ export function tracksTarget(trackIds: unknown[]) {
 
 export async function actionTarget(
   user: RequestUser,
-  target: PluginActionTarget,
+  target: Exclude<PluginActionTarget, "page">,
   input: PluginActionTargetInput,
 ) {
   if (target === "playlists") return {};

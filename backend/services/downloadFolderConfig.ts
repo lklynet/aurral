@@ -65,6 +65,22 @@ export function getSuggestedDownloadFolderPath() {
   return resolveDefaultDownloadRoot();
 }
 
+export function resolveDownloadRoot(explicitRoot?: string | null) {
+  const override = String(explicitRoot ?? "").trim();
+  if (override) {
+    return path.isAbsolute(override) ? override : path.resolve(process.cwd(), override);
+  }
+  const stored = getStoredDownloadFolderPath();
+  if (stored) {
+    return path.isAbsolute(stored) ? stored : path.resolve(process.cwd(), stored);
+  }
+  const envDownloadFolder = resolveEnvDownloadFolder();
+  if (envDownloadFolder) {
+    return envDownloadFolder;
+  }
+  return resolveDefaultDownloadRoot();
+}
+
 export function resolveYtdlpStagingRoot(configuredPath?: string) {
   return resolvePathValue(configuredPath) || path.join(resolveAurralDataDir(), "_staging");
 }

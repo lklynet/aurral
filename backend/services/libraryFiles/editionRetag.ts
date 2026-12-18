@@ -13,7 +13,7 @@ import type {
   NormalizedTrack,
 } from "../providers/metadataMappers.ts";
 import { adoptLibraryFileIdentity } from "./fileIdentity.ts";
-import { musicBrainzTags } from "./tagFill.ts";
+import { musicBrainzTags, resolveCatalogGenresForAlbum } from "./tagFill.ts";
 import { heldRecordings } from "./trackMatch.ts";
 
 type AlbumFile = {
@@ -54,8 +54,13 @@ function resolveEditionArtists(
   return artist ? [artist] : [];
 }
 
-function editionTags(group: NormalizedAlbum, release: NormalizedRelease, track: NormalizedTrack) {
-  const found = musicBrainzTags(group, { release, track });
+function editionTags(
+  group: NormalizedAlbum,
+  release: NormalizedRelease,
+  track: NormalizedTrack,
+  fallbackGenres: readonly string[] = [],
+) {
+  const found = musicBrainzTags(group, { release, track }, fallbackGenres);
   const disc = track.mediumNumber || 1;
   const credits = track.credits ?? [];
   const artist = credits.length ? formatArtistCredit(credits) : found.artist;
@@ -75,6 +80,7 @@ function editionTags(group: NormalizedAlbum, release: NormalizedRelease, track: 
     recordingMbid: found.recordingMbid,
     releaseGroupMbid: found.releaseGroupMbid,
     releaseMbid: found.releaseMbid,
+    ...(found.genres.length && { genres: found.genres }),
     ...edition.values,
     date: release.releaseDate,
   };
@@ -102,6 +108,9 @@ export async function retagLibraryAlbum(
   let updated = 0;
   const unchanged: string[] = [];
   const failed: string[] = [];
+  const albumFallbackGenres = await resolveCatalogGenresForAlbum(group, null, {
+    fetchArtist: true,
+  });
   for (const file of files) {
     if (file.source !== "aurral") {
       unchanged.push(file.title);
@@ -113,7 +122,10 @@ export async function retagLibraryAlbum(
         unchanged.push(file.title);
         continue;
       }
-      const { values, clear } = editionTags(group, release, track);
+      const trackGenres = albumFallbackGenres.length
+        ? albumFallbackGenres
+        : await resolveCatalogGenresForAlbum(group, track, { fetchArtist: false });
+      const { values, clear } = editionTags(group, release, track, trackGenres);
       await writeAudioTags(file.path, values, { clear });
       await adoptLibraryFileIdentity(file.path);
       updated += 1;

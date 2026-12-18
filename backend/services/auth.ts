@@ -6,7 +6,12 @@ import { ADMIN_PERMISSIONS, hasPermission } from "../../lib/permissions.ts";
 import { dbOps, userOps } from "../db/helpers/index.ts";
 import { createSession, getSessionByToken } from "../config/session-helpers.ts";
 import { hashPassword, verifyPassword, needsRehash } from "./passwordHash.ts";
-import { isPluginApiKey, pluginForApiKey } from "./plugins/pluginStore.ts";
+import {
+  isPluginApiKey,
+  isPluginUserApiKey,
+  pluginForApiKey,
+  pluginUserGrantForApiKey,
+} from "./plugins/pluginStore.ts";
 import { isOidcOnly } from "./oidcAuth.ts";
 import type { RequestSession, RequestUser } from "../middleware/requestUser.ts";
 import type { UserPermissions, UserRecord } from "../db/helpers/users.ts";
@@ -348,21 +353,59 @@ export function resolveUserFromApiKey(apiKey: string) {
   return user?.status === "active" ? toResolvedUser(user) : null;
 }
 
-function resolveApiKeyUser(req: CredentialRequest) {
+function buildPluginScopedUser(
+  user: NonNullable<ReturnType<typeof userOps.getUserById>>,
+): RequestUser {
+  const basePermissions = buildPermissions(user.role, user.permissions);
+  return {
+    id: user.id,
+    username: user.username,
+    role: "user",
+    permissions: {
+      ...basePermissions,
+      accessSettings: false,
+    },
+    status: user.status || "active",
+    isProtected: !!user.isProtected,
+    roleSource: user.roleSource || "local",
+  };
+}
+
+function resolveApiKeyAuth(req: CredentialRequest): ResolvedRequestAuth | null {
   const incoming = extractIncomingApiKey(req);
   if (!incoming) return null;
+  if (isPluginUserApiKey(incoming)) {
+    const grant = pluginUserGrantForApiKey(incoming);
+    if (!grant) return null;
+    const user = userOps.getUserById(grant.userId);
+    if (!user || user.status !== "active") return null;
+    return {
+      user: buildPluginScopedUser(user),
+      pluginAuth: {
+        pluginId: grant.pluginId,
+        mode: "user",
+        scope: grant.scope,
+      },
+    };
+  }
   if (isPluginApiKey(incoming)) {
     const pluginId = pluginForApiKey(incoming);
-    return pluginId ? buildSystemAdminUser(`plugin:${pluginId}`) : null;
+    return pluginId
+      ? {
+          user: buildSystemAdminUser(`plugin:${pluginId}`),
+          pluginAuth: { pluginId, mode: "admin", scope: "act" },
+        }
+      : null;
   }
   try {
     if (safeCompare(incoming, getApiKey())) {
-      return buildSystemAdminUser("api");
+      return { user: buildSystemAdminUser("api") };
     }
   } catch {
     return null;
   }
-  return resolveUserFromApiKey(incoming);
+  const user = resolveUserFromApiKey(incoming);
+  return user ? { user } : null;
 }
 
 export const isOidcAuthEnabled = () => process.env.OIDC_ENABLED === "true";
@@ -380,6 +423,7 @@ export const getLocalNetworkBypassConfig = (settings = dbOps.getSettings()) =>
 export type ResolvedRequestAuth = {
   user: RequestUser;
   session?: RequestSession;
+  pluginAuth?: import("../middleware/requestUser.ts").PluginRequestAuth;
 };
 
 export function getSoleAdminUser() {
@@ -599,8 +643,8 @@ export function resolveRequestAuth(req: CredentialRequest): ResolvedRequestAuth 
   if (sessionAuth) return sessionAuth;
   const proxyUser = resolveProxyUser(req);
   if (proxyUser) return { user: proxyUser };
-  const apiKeyUser = resolveApiKeyUser(req);
-  if (apiKeyUser) return { user: apiKeyUser };
+  const apiKeyAuth = resolveApiKeyAuth(req);
+  if (apiKeyAuth) return apiKeyAuth;
   if (authHeader && authHeader.startsWith("Basic ") && !isOidcOnly()) {
     try {
       const user = resolveBasicUser(authHeader);

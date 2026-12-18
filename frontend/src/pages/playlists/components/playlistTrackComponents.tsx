@@ -378,6 +378,7 @@ export function usePlaylistTrackPlayback<T extends PlaylistPanelTrack>({
 }
 
 export interface PlaylistTracksPanelProps<T extends PlaylistPanelTrack> {
+  compactLimit?: number;
   playlistCounts?: ReturnType<typeof playlistPlaybackCounts>;
   label?: string;
   tracks: T[];
@@ -706,6 +707,7 @@ function buildPlaylistTrackRow<T extends PlaylistPanelTrack>(params: {
     subtitle: resolveRowSubtitle(track.artistName, flowStatus, reason),
     reason,
     addedBy: track.addedBy,
+    addedAt: track.addedAt,
     time: flowStatus ?? formatTrackDuration(track.durationMs),
     ...buildTrackNavigationFields(track, props),
     ...params.playback({
@@ -1009,6 +1011,7 @@ function usePlaylistTrackFiltering<T extends PlaylistPanelTrack>(params: {
     showYear,
     reasonsVary,
     showAddedBy: tracks.some((track) => track.addedBy !== undefined),
+    showAddedAt: tracks.some((track) => track.addedAt != null),
     exceptions,
     activeReplacementTrackIds,
   };
@@ -1148,13 +1151,15 @@ export function PlaylistTracksPanel<T extends PlaylistPanelTrack>(
         </>
       ) : (
         <TrackList
-          toolbar={toolbar}
+          toolbar={props.compactLimit ? undefined : toolbar}
+          variant={props.compactLimit ? "compact" : "collection"}
           label={props.label}
           highlightKey={searchParams.get("track")}
-          rows={rows}
+          rows={props.compactLimit ? rows.slice(0, props.compactLimit) : rows}
           showYear={view.showYear}
           showReason={view.reasonsVary}
           showAddedBy={view.showAddedBy}
+          showAddedAt={view.showAddedAt}
           wideTime={rows.some((row) => typeof row.time !== "string")}
           sort={{ key: sortKey, direction: sortDirection, onSort: handleSort }}
           onReorder={resolveReorderHandler(props.onReorder, inPlaylistOrder)}

@@ -32,6 +32,9 @@ const workers = new Map(
       prepareJob: (payload, _job, context) => systemTask(payload.kind).prepare?.(context) ?? null,
       interruptible: (payload) => systemTask(payload.kind).interruptible === true,
       resolveRetry: resolveSystemTaskRetry,
+      onJobSuccess: (payload, _job, result) => {
+        systemTask(payload.kind).afterComplete?.(payload, result);
+      },
     }),
   ]),
 );

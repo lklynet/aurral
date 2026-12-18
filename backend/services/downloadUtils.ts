@@ -10,14 +10,22 @@ import { asAppError } from "../../lib/errors.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
 import {
   AURRAL_IDENTITY_TAG,
+  readAudioTags,
   releaseEditionTags,
   writeAudioTags,
   type AudioTagField,
 } from "./audioTags.ts";
-import { getAlbumByMbid } from "./providers/metadataProvider.ts";
+import {
+  getAlbumByMbid,
+  getArtistByMbid,
+  getCachedArtistByMbid,
+  isMetadataNotFoundError,
+} from "./providers/metadataProvider.ts";
 import type { NormalizedAlbum } from "./providers/metadataMappers.ts";
 import { isNzbSource } from "./usenetClientCommon.ts";
 import { formatArtistCredit, isVariousArtistsCredit } from "../../lib/artistCredit.ts";
+import { isPlaceholderArtist, normalizeCatalogGenres, normalizeRawGenres } from "./genrePolicy.ts";
+import { getStoredCatalogGenres, recordCatalogGenres } from "./libraryCatalogGenres.ts";
 import { db } from "../config/db-sqlite.ts";
 import type { LibraryAlbumsRow } from "../db/rows.ts";
 
@@ -539,10 +547,94 @@ export async function writeImportedFileMetadata(
   }
 }
 
-const albumInfo = async (
+type AlbumLookupResult =
+  | { status: "ok"; album: NormalizedAlbum }
+  | { status: "not_found"; album: null }
+  | { status: "unavailable"; album: null }
+  | { status: "none"; album: null };
+
+async function lookupAlbumInfo(
   albumMbid: string | null | undefined,
   { withFallbackReleases = false } = {},
-) => (albumMbid ? getAlbumByMbid(albumMbid, { withFallbackReleases }).catch(() => null) : null);
+): Promise<AlbumLookupResult> {
+  if (!albumMbid) return { status: "none", album: null };
+  try {
+    const album = await getAlbumByMbid(albumMbid, { withFallbackReleases });
+    return { status: "ok", album };
+  } catch (error) {
+    if (isMetadataNotFoundError(error)) return { status: "not_found", album: null };
+    return { status: "unavailable", album: null };
+  }
+}
+
+async function resolveArtistCatalogGenres(
+  artistMbid: string | null | undefined,
+): Promise<{ status: "ok" | "empty" | "unavailable"; genres: string[] }> {
+  if (!artistMbid || isPlaceholderArtist(null, artistMbid)) {
+    return { status: "empty", genres: [] };
+  }
+  const stored = getStoredCatalogGenres("artist", artistMbid);
+  if (stored) {
+    return { status: stored.genres.length ? "ok" : "empty", genres: stored.genres };
+  }
+  const cached = await getCachedArtistByMbid(artistMbid).catch(() => null);
+  if (cached) {
+    const genres = normalizeCatalogGenres(cached.genres);
+    recordCatalogGenres("artist", artistMbid, cached.genres);
+    return { status: genres.length ? "ok" : "empty", genres };
+  }
+  try {
+    const fetched = await getArtistByMbid(artistMbid, { allowMusicBrainzFallback: false });
+    const genres = normalizeCatalogGenres(fetched.genres);
+    recordCatalogGenres("artist", artistMbid, fetched.genres);
+    return { status: genres.length ? "ok" : "empty", genres };
+  } catch (error) {
+    if (isMetadataNotFoundError(error)) return { status: "empty", genres: [] };
+    return { status: "unavailable", genres: [] };
+  }
+}
+
+async function resolveFallbackFileGenres(
+  filePath: string,
+): Promise<{ genres?: string[]; clearGenres: boolean }> {
+  const existing = await readAudioTags(filePath).catch(() => null);
+  const existingGenres = existing?.genres ?? [];
+  if (!existingGenres.length) return { genres: undefined, clearGenres: false };
+  const cleaned = normalizeRawGenres(existingGenres);
+  return cleaned.length
+    ? { genres: cleaned, clearGenres: false }
+    : { genres: undefined, clearGenres: true };
+}
+
+async function resolveDownloadGenres(
+  filePath: string,
+  albumLookup: AlbumLookupResult,
+  mainAlbumArtist: ReturnType<typeof resolveMainAlbumArtist>,
+  isCompilation: boolean,
+  performerMbid: string | null | undefined,
+): Promise<{ genres?: string[]; clearGenres: boolean }> {
+  if (albumLookup.status === "ok") {
+    recordCatalogGenres("album", albumLookup.album.id, albumLookup.album.genres);
+    const albumGenres = normalizeCatalogGenres(albumLookup.album.genres);
+    if (albumGenres.length) return { genres: albumGenres, clearGenres: false };
+  } else if (albumLookup.status === "unavailable") {
+    return { genres: undefined, clearGenres: false };
+  }
+  const fallbackArtistMbid = isCompilation
+    ? performerMbid
+    : mainAlbumArtist.albumArtistMbid || albumLookup.album?.artistId;
+  const artistLookup = await resolveArtistCatalogGenres(fallbackArtistMbid);
+  if (artistLookup.status === "ok") {
+    return { genres: artistLookup.genres, clearGenres: false };
+  }
+  if (
+    artistLookup.status === "unavailable" ||
+    (albumLookup.status === "none" && !fallbackArtistMbid)
+  ) {
+    return { genres: undefined, clearGenres: false };
+  }
+  return resolveFallbackFileGenres(filePath);
+}
 
 function findAlbumRelease(album: NormalizedAlbum | null, releaseMbid: string | null | undefined) {
   if (!album || !releaseMbid) return null;
@@ -593,7 +685,7 @@ function resolveWrittenArtistFields(
 }
 
 function resolveMainAlbumArtist(
-  album: Awaited<ReturnType<typeof albumInfo>>,
+  album: NormalizedAlbum | null,
   metadata: ReturnType<typeof withJobRelease>,
 ) {
   const albumArtists = Array.isArray(album?.artists) ? album.artists : [];
@@ -649,9 +741,10 @@ export async function writeAudioMetadata(
   { cover = null }: { cover?: { data: Uint8Array; format: string } | null } = {},
 ) {
   const metadata = withJobRelease(fields);
-  const album = await albumInfo(metadata.albumMbid, {
+  const albumLookup = await lookupAlbumInfo(metadata.albumMbid, {
     withFallbackReleases: Boolean(metadata.releaseMbid && metadata.trackMbid),
   });
+  const album = albumLookup.album;
   const release = findAlbumRelease(album, metadata.releaseMbid);
   const track = findReleaseTrack(release, metadata);
   const credit = creditFromReleaseTrack(album, track);
@@ -659,12 +752,30 @@ export async function writeAudioMetadata(
     ? metadata.artistAliases?.[0]
     : null;
   const mainAlbumArtist = resolveMainAlbumArtist(album, metadata);
+  const isCompilation = isVariousArtistsCredit(
+    mainAlbumArtist.albumArtist,
+    mainAlbumArtist.albumArtistMbid,
+  );
+  const writtenArtist = resolveWrittenArtistFields(credit, performer, metadata);
+  const performerMbid = Array.isArray(writtenArtist.artistMbid)
+    ? writtenArtist.artistMbid[0]
+    : writtenArtist.artistMbid;
+  const genreDecision = await resolveDownloadGenres(
+    filePath,
+    albumLookup,
+    mainAlbumArtist,
+    isCompilation,
+    performerMbid,
+  );
   const editionFields = resolveDownloadEditionFields(release, track, metadata, mainAlbumArtist);
+  const clear = genreDecision.clearGenres
+    ? [...new Set<AudioTagField>([...editionFields.clear, "genres"])]
+    : editionFields.clear;
   return writeAudioTags(
     filePath,
     {
       title: metadata.trackName,
-      ...resolveWrittenArtistFields(credit, performer, metadata),
+      ...writtenArtist,
       ...mainAlbumArtist,
       album: metadata.albumName,
       releaseGroupMbid: metadata.albumMbid,
@@ -673,9 +784,9 @@ export async function writeAudioMetadata(
       year: metadata.releaseYear,
       trackNumber: metadata.trackNumber,
       discNumber: metadata.discNumber,
-      genres: album?.genres.slice(0, 5),
+      genres: genreDecision.genres,
       ...editionFields.values,
     },
-    { identity: buildAurralIdentity(metadata), clear: editionFields.clear, cover },
+    { identity: buildAurralIdentity(metadata), clear, cover },
   );
 }

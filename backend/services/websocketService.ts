@@ -16,6 +16,7 @@ import { APP_VERSION } from "../config/constants.ts";
 import { logger } from "./logger.ts";
 import { bindLoungeTransport, loungeTransport } from "./loungeTransport.ts";
 import { createPlayerConnectRegistry, type PlayerConnectRegistry } from "./playerConnectService.ts";
+import { attachPluginPlaybackObserver } from "./plugins/pluginPlayback.ts";
 import {
   isCrossSite,
   isProxyAuthEnabled,
@@ -46,11 +47,17 @@ export type WebSocketChannelPayload =
       readyTracks?: ReadyQueueTrack[];
     }
   | { type: "library_downloads_changed" }
+  | { type: "library_genres_updated" }
   | { type: "friend_libraries_updated" }
   | { type: "release_metadata_refreshed" }
   | { type: "playlist_status"; status: ReturnType<typeof getPlaylistStatusSnapshot> }
   | ({ type: "discovery_update" } & DiscoveryUpdateFields)
-  | { type: "plugin_action_finished"; ok: boolean; message: string }
+  | {
+      type: "plugin_action_finished";
+      ok: boolean;
+      message: string;
+      refresh?: "page" | "library" | "playlists" | { section: string };
+    }
   | { type: "play_queue_changed"; changed: number; changedBy: string }
   | LoungeChannelPayload
   | PlayerConnectChannelPayload;
@@ -122,6 +129,7 @@ class WebSocketService extends EventEmitter {
     this.playerConnect = createPlayerConnectRegistry((clientId, payload) =>
       this.sendToClientChannel(clientId, PLAYER_CONNECT_CHANNEL, payload),
     );
+    attachPluginPlaybackObserver(this.playerConnect);
   }
 
   initialize(server: Server) {

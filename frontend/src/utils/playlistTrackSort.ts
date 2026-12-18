@@ -12,6 +12,7 @@ interface SortableTrack {
   artistName?: string | null;
   albumName?: string | null;
   releaseYear?: string | null;
+  addedAt?: number | null;
   status?: string | null;
 }
 
@@ -22,6 +23,17 @@ const compareText = (left: string | null | undefined, right: string | null | und
 
 const statusRank = (status: string | null | undefined) =>
   STATUS_SORT_ORDER[String(status || "").toLowerCase()] ?? 99;
+
+const COMPARATORS: Partial<Record<string, (left: SortableTrack, right: SortableTrack) => number>> =
+  {
+    song: (left, right) => compareText(left.trackName, right.trackName),
+    artist: (left, right) => compareText(left.artistName, right.artistName),
+    album: (left, right) =>
+      compareText(left.albumName || "Unknown Album", right.albumName || "Unknown Album"),
+    year: (left, right) => compareText(left.releaseYear, right.releaseYear),
+    added: (left, right) => (left.addedAt ?? 0) - (right.addedAt ?? 0),
+    status: (left, right) => statusRank(left.status) - statusRank(right.status),
+  };
 
 export function sortPlaylistTracks<T extends SortableTrack>(
   tracks: T[],
@@ -36,34 +48,9 @@ export function sortPlaylistTracks<T extends SortableTrack>(
   const originalIndexDiff = (left: T, right: T) =>
     (originalIndexById.get(left.id) ?? 0) - (originalIndexById.get(right.id) ?? 0);
 
+  const compare = COMPARATORS[sortKey];
   return [...tracks].sort((left, right) => {
-    let diff: number;
-    switch (sortKey) {
-      case "song":
-        diff = compareText(left.trackName, right.trackName);
-        break;
-      case "artist":
-        diff = compareText(left.artistName, right.artistName);
-        break;
-      case "album":
-        diff = compareText(left.albumName || "Unknown Album", right.albumName || "Unknown Album");
-        break;
-      case "year":
-        diff = compareText(left.releaseYear, right.releaseYear);
-        break;
-      case "status":
-        diff = statusRank(left.status) - statusRank(right.status);
-        break;
-      case "index":
-      default:
-        diff = originalIndexDiff(left, right);
-        break;
-    }
-
-    if (diff === 0) {
-      diff = originalIndexDiff(left, right);
-    }
-
+    const diff = compare?.(left, right) || originalIndexDiff(left, right);
     return diff * direction;
   });
 }

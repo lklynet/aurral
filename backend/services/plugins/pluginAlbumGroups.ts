@@ -1,9 +1,16 @@
 import * as v from "valibot";
 import type { RequestUser } from "../../middleware/requestUser.ts";
 import { albumTarget, PluginTargetMissing } from "./pluginContext.ts";
+import { pluginPageKey } from "./pluginContract.ts";
 import { callPlugin, PluginError } from "./pluginHost.ts";
+import { manifestHasPages } from "./pluginManifest.ts";
 import { PluginRequestError } from "./pluginService.ts";
-import { activePlugins, isCapabilityOn, pluginInput } from "./pluginStore.ts";
+import {
+  activePlugins,
+  isCapabilityOn,
+  pluginInput,
+  withPluginUserContext,
+} from "./pluginStore.ts";
 
 const ALBUM_GROUPS_TIMEOUT_MS = 5000;
 // Box sets run past a thousand tracks, often one piece per track.
@@ -14,6 +21,7 @@ const albumGroup = v.object({
   label: v.optional(line),
   title: v.pipe(line, v.minLength(1)),
   detail: v.optional(line),
+  page: v.optional(pluginPageKey),
   tracks: v.pipe(
     v.array(
       v.object({
@@ -45,19 +53,36 @@ export async function pluginAlbumGroups({ id, username, role }: RequestUser, alb
   const plugin = activePlugins().find(
     (entry) => entry.manifest.albumGroups && isCapabilityOn(entry, "albumGroups"),
   );
-  if (!plugin) return { tab: null, groups: [] };
+  if (!plugin) return { pluginId: null, tab: null, groups: [] };
+  const canOpenPages = manifestHasPages(plugin.manifest) && isCapabilityOn(plugin, "pages");
   try {
     const album = albumTarget(albumId);
-    const answer = await callPlugin(
+    const answer = await withPluginUserContext(
       plugin,
-      {
-        path: "albumGroups",
-        input: { ...pluginInput(plugin), user: { id, username, role }, album },
-      },
-      albumGroupsResult,
-      ALBUM_GROUPS_TIMEOUT_MS,
+      { id, username, role },
+      { scope: "read", ttlMs: ALBUM_GROUPS_TIMEOUT_MS },
+      (userContext) =>
+        callPlugin(
+          plugin,
+          {
+            path: "albumGroups",
+            input: { ...pluginInput(plugin), ...userContext, album },
+          },
+          albumGroupsResult,
+          ALBUM_GROUPS_TIMEOUT_MS,
+        ),
     );
-    return answer && answer.groups.length > 0 ? answer : { tab: null, groups: [] };
+    if (!answer || answer.groups.length === 0) {
+      return { pluginId: null, tab: null, groups: [] };
+    }
+    const groups: v.InferOutput<typeof albumGroup>[] = canOpenPages
+      ? answer.groups
+      : answer.groups.map(({ page: _page, ...group }) => group);
+    return {
+      pluginId: plugin.id,
+      tab: answer.tab,
+      groups,
+    };
   } catch (error) {
     if (error instanceof PluginTargetMissing) throw new PluginRequestError(404, error.message);
     if (error instanceof PluginError)

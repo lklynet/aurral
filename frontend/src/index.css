@@ -6523,12 +6523,17 @@ textarea:disabled {
   overflow-x: auto;
 }
 
+.app-main:has(.native-library-track-list[data-windowed]),
+.native-library-track-list[data-windowed] {
+  overflow-anchor: none;
+}
+
 .native-library-track {
   --native-library-track-columns: 2rem 2rem var(--track-art-size) minmax(12rem, 1.4fr)
     minmax(8rem, 1fr) minmax(8rem, 1fr) var(--native-library-track-reason-column,)
     var(--native-library-track-added-by-column,) var(--native-library-track-year-column,)
-    var(--native-library-track-popular-column,) var(--native-library-track-time-column, 4.5rem)
-    1.7rem var(--track-control-size);
+    var(--native-library-track-added-at-column,) var(--native-library-track-popular-column,)
+    var(--native-library-track-time-column, 4.5rem) 1.7rem var(--track-control-size);
 
   display: grid;
   min-width: 44rem;
@@ -6551,6 +6556,12 @@ textarea:disabled {
   font-size: var(--aurral-font-2xs);
   font-weight: 600;
   letter-spacing: 0;
+}
+
+/* Header cells carry their column's class, and some column classes set a colour for their
+   body cells, so make header cells take the header row's colour. */
+.native-library-track--heading > [role="columnheader"] {
+  color: inherit;
 }
 
 .native-library-track-section {
@@ -6898,6 +6909,10 @@ textarea:disabled {
   --native-library-track-added-by-column: minmax(5rem, 0.6fr);
 }
 
+.native-library-track-list--added-at {
+  --native-library-track-added-at-column: 7rem;
+}
+
 .native-library-track-list--wide-time {
   --native-library-track-time-column: 7rem;
 }
@@ -6918,7 +6933,8 @@ textarea:disabled {
 }
 
 .native-library-track__reason,
-.native-library-track__added-by {
+.native-library-track__added-by,
+.native-library-track__added-at {
   overflow: hidden;
   color: var(--aurral-text-muted);
   text-overflow: ellipsis;
@@ -8119,8 +8135,8 @@ button.native-library-genre-row:focus-visible {
     --native-library-track-columns: 2.75rem 2.2rem var(--track-art-size) minmax(12rem, 1.4fr)
       minmax(8rem, 1fr) minmax(8rem, 1fr) var(--native-library-track-reason-column,)
       var(--native-library-track-added-by-column,) var(--native-library-track-year-column,)
-      var(--native-library-track-popular-column,) var(--native-library-track-time-column, 4.5rem)
-      2.75rem var(--track-control-size);
+      var(--native-library-track-added-at-column,) var(--native-library-track-popular-column,)
+      var(--native-library-track-time-column, 4.5rem) 2.75rem var(--track-control-size);
   }
 
   .native-library-track-list--release .native-library-track {
@@ -8210,7 +8226,8 @@ button.native-library-genre-row:focus-visible {
   .native-library-track__album,
   .native-library-track__reason,
   .native-library-track__added-by,
-  .native-library-track__year {
+  .native-library-track__year,
+  .native-library-track__added-at {
     display: none;
   }
 
@@ -10229,61 +10246,6 @@ button.playlist-detail__cover {
   justify-content: flex-end;
   gap: 0.5rem;
   min-width: 0;
-}
-
-@media (min-width: 1024px) {
-  .global-player__inner:has(.global-player__resume) {
-    grid-template-columns: minmax(0, 1fr) minmax(18rem, 1.5fr) minmax(22rem, 1fr);
-  }
-}
-
-.global-player__resume {
-  display: flex;
-  max-width: 13rem;
-  align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
-  padding: 0.25rem;
-  text-align: left;
-  font-size: var(--aurral-font-sm);
-  font-weight: 600;
-}
-
-.global-player__resume svg {
-  flex: none;
-  width: 1.125rem;
-  height: 1.125rem;
-}
-
-.global-player__resume span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.global-player__resume small {
-  display: flex;
-  gap: 0.25rem;
-  color: var(--aurral-text-muted);
-  font-size: var(--aurral-font-xs);
-  font-weight: 400;
-}
-
-.global-player__mini .global-player__resume {
-  flex: 0 0 32%;
-}
-
-.global-player__mini:has(.global-player__download) .global-player__resume {
-  flex-basis: auto;
-}
-
-.global-player__mini:has(.global-player__download) .global-player__resume small {
-  display: none;
-}
-
-.global-player__mini .global-player__resume svg {
-  display: none;
 }
 
 .global-player__side .player-devices--pending {

@@ -1,6 +1,7 @@
 import { browsePlaylistSource, playlistSourceIdentity } from "../../lib/browsePlaylists.ts";
 import { playlistTasteKey } from "../../lib/tasteProfile.ts";
 import { getStarsChangedStmt, touchStars } from "./starChanges.ts";
+import { forwardFavoriteFeedback } from "./favoriteFeedback.ts";
 import * as v from "valibot";
 import { lenientCount, lenientText } from "./integrationData.ts";
 import { audioContentType } from "./audioFileStream.ts";
@@ -79,6 +80,10 @@ import type {
   UsersRow,
 } from "../db/rows.ts";
 import { libraryNameKey, subsonicId as idFor } from "./libraryMediaStore.ts";
+import {
+  resolveEffectiveAlbumGenres,
+  resolveEffectiveTrackGenres,
+} from "./libraryQuery/effectiveGenres.ts";
 import { buildRadio, type RadioSeed } from "./radio.ts";
 import { withLock } from "./jobs/queue.ts";
 import { discSubtitle, discTitles } from "../../lib/discTitles.ts";
@@ -287,22 +292,6 @@ const albumReleaseTypes = ({ metadata }: Pick<LibraryAlbum, "metadata">) => {
           readField(readField(metadata, "tags"), "releasetype"),
       ];
   return [...new Set(types.flatMap(tagValues).map((type) => type.toLowerCase()))];
-};
-
-type GenreEntity = { metadata?: object | null } | null | undefined;
-
-const entityGenres = (entity: GenreEntity) => {
-  const metadata = entity?.metadata;
-  return [
-    readField(metadata, "genres"),
-    readField(readField(metadata, "common"), "genres"),
-    readField(readField(metadata, "common"), "genre"),
-    readField(metadata, "genre"),
-    readField(readField(metadata, "tags"), "genres"),
-    readField(readField(metadata, "tags"), "genre"),
-  ]
-    .flatMap(tagValues)
-    .filter((genre, index, values) => values.indexOf(genre) === index);
 };
 
 const visibleFlows = (user: SubsonicUser) =>
@@ -699,9 +688,7 @@ const toSong = (
   const id = songProtocolId(library, track, album);
   const artist = findArtistForAlbum(library, album);
   const file = firstFile(track, album?.id, album?.managed);
-  const genres = [
-    ...new Set([...entityGenres(artist), ...entityGenres(album), ...entityGenres(track)]),
-  ];
+  const genres = resolveEffectiveTrackGenres(album?.id, artist?.id, track.id, library.directGenres);
   const artistValue = protocolArtist(artist, track.artistName || "Unknown Artist");
   const trackArtistValue = resolvePrimaryTrackArtist(library, track, artist, artistValue);
   const multiArtists = resolveMultiTrackArtists(library, track, album);
@@ -741,11 +728,12 @@ const albumData = (library: IndexedLibrary, album: LibraryAlbum) => {
   const artist = findArtistForAlbum(library, album);
   const tracks = albumTracks(library, album);
   const artistValue = protocolArtist(artist, album.albumArtist || "Unknown Artist");
-  const genres = [
-    ...entityGenres(artist),
-    ...entityGenres(album),
-    ...tracks.flatMap((track) => entityGenres(track)),
-  ].filter((genre, index, values) => values.indexOf(genre) === index);
+  const genres = resolveEffectiveAlbumGenres(
+    album.id,
+    artist?.id,
+    tracks.map((track) => track.id),
+    library.directGenres,
+  );
   const value: SubsonicAlbum = {
     id: idFor("album", album.identityKey),
     name: album.title,
@@ -800,11 +788,7 @@ const toSubsonicAlbumSummaries = (
       name: album.artist.name,
       musicBrainzId: album.artist.mbid || "",
     };
-    const genres = [
-      ...entityGenres(album.artist),
-      ...entityGenres(album),
-      ...album.trackMetadataList.flatMap((metadata) => entityGenres({ metadata })),
-    ].filter((genre, index, values) => values.indexOf(genre) === index);
+    const genres = album.genres;
     const updatedAt = customAlbumArtwork.get(String(album.id));
     const value: SubsonicAlbum = {
       id: idFor("album", album.identityKey),
@@ -2019,13 +2003,21 @@ export async function starMany(
     await discardLibraryJobs(linked.createdJobIds);
     return false;
   }
+  const canonicalTargets = libraryStarRows(
+    user,
+    parsed.map((target) => ({ entity_kind: target.kind, entity_key: target.key })),
+  );
+  const addedSongs = new Set<string>();
   try {
     linked.commit(() => {
       keepSongsInLibrary(parsed.flatMap((target) => (target.kind === "song" ? [target.key] : [])));
       let changed = false;
-      for (const target of parsed) {
-        changed =
-          addStarStmt.run(userId, target.kind, target.key, Date.now()).changes > 0 || changed;
+      for (const [index, target] of parsed.entries()) {
+        if (addStarStmt.run(userId, target.kind, target.key, Date.now()).changes > 0) {
+          changed = true;
+          const canonical = canonicalTargets[index];
+          if (canonical?.entity_kind === "song") addedSongs.add(canonical.entity_key);
+        }
       }
       if (changed) touchStars(userId);
     });
@@ -2033,6 +2025,7 @@ export async function starMany(
     await discardLibraryJobs(linked.createdJobIds);
     throw error;
   }
+  if (addedSongs.size) void forwardFavoriteFeedback(userId, [...addedSongs], 1);
   return true;
 }
 
@@ -2052,6 +2045,7 @@ export function unstarMany(user: SubsonicUser, values: string[]) {
   );
   const rows = starredRows(user);
   const libraryRows = libraryStarRows(user, rows);
+  const clearedSongs = new Set<string>();
   const removed: { id: string; starredAt: number }[] = [];
   const removeStars = db.transaction(() => {
     rows.forEach((row, index) => {
@@ -2062,6 +2056,8 @@ export function unstarMany(user: SubsonicUser, values: string[]) {
             targetKeys.has(`${libraryRow.entity_kind}:${libraryRow.entity_key}`))) &&
         removeStarStmt.run(user.id, row.entity_kind, row.entity_key).changes > 0
       ) {
+        const canonical = libraryRows[index] ?? row;
+        if (canonical.entity_kind === "song") clearedSongs.add(canonical.entity_key);
         removed.push({
           id: idFor(row.entity_kind, row.entity_key),
           starredAt: Number(row.created_at) || Date.now(),
@@ -2071,6 +2067,7 @@ export function unstarMany(user: SubsonicUser, values: string[]) {
     if (removed.length) touchStars(user.id);
   });
   removeStars();
+  if (clearedSongs.size) void forwardFavoriteFeedback(user.id, [...clearedSongs], 0);
   return removed;
 }
 
@@ -2121,14 +2118,24 @@ export function restoreStars(user: SubsonicUser, entries: unknown) {
   if (!parsed.length || !user?.id || restorable.length !== parsed.length) {
     return false;
   }
+  const canonicalTargets = libraryStarRows(
+    user,
+    restorable.map(({ target }) => ({ entity_kind: target.kind, entity_key: target.key })),
+  );
+  const restoredSongs = new Set<string>();
   const addStars = db.transaction(() => {
     let changed = false;
-    for (const { target, starredAt } of restorable) {
-      changed = addStarStmt.run(user.id, target.kind, target.key, starredAt).changes > 0 || changed;
+    for (const [index, { target, starredAt }] of restorable.entries()) {
+      if (addStarStmt.run(user.id, target.kind, target.key, starredAt).changes > 0) {
+        changed = true;
+        const canonical = canonicalTargets[index];
+        if (canonical?.entity_kind === "song") restoredSongs.add(canonical.entity_key);
+      }
     }
     if (changed) touchStars(user.id);
   });
   addStars();
+  if (restoredSongs.size) void forwardFavoriteFeedback(user.id, [...restoredSongs], 1);
   return true;
 }
 

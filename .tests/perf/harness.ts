@@ -346,7 +346,35 @@ async function startFakeMetadata() {
   };
 }
 
+const perfMixId = "90000000-0000-4000-8000-000000000032";
+const perfSong = { creator: "Perf Artist 00001", title: "A new song" };
 const FAKE_ANSWERS = new Map<string, unknown>([
+  ["/1/user/perf/similar-users", { payload: [{ user_name: "neighbor", similarity: 0.7 }] }],
+  ["/1/stats/user/perf/artists", { payload: { artists: [{ artist_name: perfSong.creator }] } }],
+  [
+    "/1/stats/user/neighbor/recordings",
+    {
+      payload: { recordings: [{ artist_name: perfSong.creator, track_name: perfSong.title }] },
+    },
+  ],
+  [
+    "/1/user/perf/playlists/createdfor",
+    {
+      playlists: [
+        {
+          playlist: {
+            identifier: "https://listenbrainz.org/playlist/" + perfMixId,
+            extension: {
+              "https://musicbrainz.org/doc/jspf#playlist": {
+                additional_metadata: { algorithm_metadata: { source_patch: "weekly-jams" } },
+              },
+            },
+          },
+        },
+      ],
+    },
+  ],
+  ["/1/playlist/" + perfMixId, { playlist: { track: [perfSong] } }],
   [
     "/v1/playlists",
     {
@@ -426,6 +454,8 @@ export async function startPerfApp({ artists }: { artists: number }) {
     const { createSession } = await import("../../backend/config/session-helpers.ts");
     const { rebuildLibrarySearchIndex } =
       await import("../../backend/services/librarySearchIndex.ts");
+    const { rebuildLibraryGenreIndex } =
+      await import("../../backend/config/library-genre-index.ts");
     const { rebuildStoredLibraryGenreStats } =
       await import("../../backend/config/library-search-index.ts");
 
@@ -457,6 +487,7 @@ export async function startPerfApp({ artists }: { artists: number }) {
     if (!neighbor) throw new Error("Couldn't create the perf neighbor");
     seedPerfNeighbor(db, neighbor.id, library);
     rebuildLibrarySearchIndex();
+    rebuildLibraryGenreIndex(db);
     rebuildStoredLibraryGenreStats(db);
     const { playlists: playlistTracks, editSongs } = seedPerfPlaylistJobs(db, library);
     const { flowPlaylistConfig } =
@@ -568,15 +599,23 @@ export async function startPerfApp({ artists }: { artists: number }) {
       }
     });
 
-    async function run(scenario: Scenario): Promise<ScenarioResult> {
+    const run = async (scenario: Scenario): Promise<ScenarioResult> => {
       if (scenario.activeJobs) seedActiveJobs(scenario.activeJobs);
+      if (scenario.listenBrainz)
+        db.prepare(
+          "INSERT INTO listen_history_sources (user_id, provider, account) VALUES (?, 'listenbrainz', 'perf')",
+        ).run(user.id);
       try {
         return await measure(scenario);
       } finally {
+        if (scenario.listenBrainz)
+          db.prepare(
+            "DELETE FROM listen_history_sources WHERE user_id = ? AND provider = 'listenbrainz'",
+          ).run(user.id);
         if (scenario.activeJobs)
           db.prepare("DELETE FROM download_jobs WHERE id LIKE 'perf-active-%'").run();
       }
-    }
+    };
 
     async function measure(scenario: Scenario): Promise<ScenarioResult> {
       statements.take();

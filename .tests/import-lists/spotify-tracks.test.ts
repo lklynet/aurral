@@ -131,3 +131,26 @@ test("parseSpotifyPlaylistItems identifies duplicate source positions", () => {
     },
   ]);
 });
+
+test("parseSpotifyPlaylistItems keeps the date each track was added and ignores Spotify's 1970 placeholder", () => {
+  const item = (name: string, addedAt: string | undefined) => ({
+    ...(addedAt !== undefined && { added_at: addedAt }),
+    item: { type: "track", name, artists: [{ name: "Artist" }] },
+  });
+  const { tracks } = parseSpotifyPlaylistItems([
+    item("Dated", "2024-03-05T10:20:30Z"),
+    item("Placeholder", "1970-01-01T00:00:00Z"),
+    item("Missing", undefined),
+    item("Garbled", "not a date"),
+  ]);
+
+  assert.deepEqual(
+    tracks.map((track) => [track.trackName, track.sourceAddedAt]),
+    [
+      ["Dated", Date.parse("2024-03-05T10:20:30Z")],
+      ["Placeholder", "unknown"],
+      ["Missing", "unknown"],
+      ["Garbled", "unknown"],
+    ],
+  );
+});
