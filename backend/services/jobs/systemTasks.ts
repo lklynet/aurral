@@ -219,6 +219,16 @@ const SYSTEM_TASKS = {
     schedule: { everyMs: HOUR },
     run: () => cleanExpiredSessions(),
   },
+  "database-compaction": {
+    queue: "maintenance",
+    label: "Database compaction",
+    description: "Updates query statistics and reclaims unused space in the database.",
+    schedule: { everyMs: 24 * HOUR, priority: -5 },
+    async run() {
+      const { compactDatabase } = await import("../databaseCompaction.ts");
+      return compactDatabase();
+    },
+  },
   "qbittorrent-cleanup": {
     queue: "maintenance",
     label: "qBittorrent cleanup",
