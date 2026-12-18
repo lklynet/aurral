@@ -803,12 +803,12 @@ async function followChangedJobFiles(changedFiles: Set<string>) {
 
 let pendingArtworkRefresh: Promise<void> = Promise.resolve();
 
-function queueAlbumCoverRefresh(changedFiles: string[]) {
+function queueAlbumCoverRefresh(changedFiles: string[], options?: { localOnly?: boolean }) {
   if (changedFiles.length === 0) return;
   pendingArtworkRefresh = pendingArtworkRefresh
     .then(async () => {
       const { resolveChangedAlbumCovers } = await import("./libraryArtwork.ts");
-      await resolveChangedAlbumCovers(changedFiles);
+      await resolveChangedAlbumCovers(changedFiles, options);
     })
     .catch((error) =>
       logger.warn("library", "Could not refresh album artwork after scan", {
@@ -900,7 +900,7 @@ const {
       });
     }
     flushLibraryDownloadsChanged();
-    if (changedPaths) queueAlbumCoverRefresh([...changedFiles]);
+    queueAlbumCoverRefresh([...changedFiles], { localOnly: changedPaths === null });
     const { pruneLibraryArtwork } = await import("./libraryArtwork.ts");
     await pruneLibraryArtwork().catch((error) =>
       console.error("[libraryScanWorker] Could not prune library artwork:", error),
