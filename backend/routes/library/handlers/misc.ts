@@ -12,7 +12,8 @@ import {
   buildCustomArtworkUrl,
   getCustomArtworkMap,
 } from "../../../services/customArtworkService.ts";
-import { buildQueueTrack } from "../../../services/queueTracks.ts";
+import { buildQueueTrack, getArtistAppearsOnTracks } from "../../../services/queueTracks.ts";
+import { musicbrainzArtistNameCache } from "../../../services/apiClients/musicbrainz.ts";
 import { getReleaseFeed, getReleaseRail } from "../../../services/discovery/releaseFeed.ts";
 import {
   getLibraryReadModelForAlbumReferences,
@@ -165,7 +166,33 @@ const ownedLibraryTracks = (
   });
 };
 
-export function getArtistLibraryLookup(mbid: string) {
+function mergeOwnedAndAppearsOnTracks(
+  directAndShared: ReturnType<typeof ownedLibraryTracks>,
+  appearsOn: ReturnType<typeof getArtistAppearsOnTracks>,
+) {
+  const seen = new Set(
+    directAndShared.map((track) => `${track.libraryAlbumId}:${track.libraryTrackId}`),
+  );
+  return [
+    ...directAndShared,
+    ...appearsOn
+      .filter((track) => !seen.has(`${track.libraryAlbumId}:${track.libraryTrackId}`))
+      .map(({ albumArtist: _albumArtist, ...queueTrack }) => queueTrack),
+  ];
+}
+
+function resolveLookupArtistName(
+  artist: ReadArtist | undefined,
+  mbid: string,
+  artistName: string | null | undefined,
+) {
+  return artist?.name ?? (artistName?.trim() || musicbrainzArtistNameCache.get(mbid) || null);
+}
+
+export function getArtistLibraryLookup(
+  mbid: string,
+  { artistName = null }: { artistName?: string | null } = {},
+) {
   const { artists, albums, tracks } = getLibraryReadModelForArtists({
     source: "all",
     availableOnly: false,
@@ -175,32 +202,37 @@ export function getArtistLibraryLookup(mbid: string) {
   const artist = artists.find((candidate) => candidate.mbid === mbid);
   const libraryArtistId = artist ? String(artist.id) : null;
   const ownedAlbums = ownedLibraryAlbums(albums);
-  const ownedTracks = ownedLibraryTracks(mbid, albums, tracks, ownedAlbums);
+  const directAndSharedTracks = ownedLibraryTracks(mbid, albums, tracks, ownedAlbums);
+  const appearsOnTracks = getArtistAppearsOnTracks({
+    artistId: artist?.id ?? null,
+    mbid,
+    name: resolveLookupArtistName(artist, mbid, artistName),
+    excludeAlbumIds: new Set(albums.map((album) => album.id)),
+  });
+  const ownedTracks = mergeOwnedAndAppearsOnTracks(directAndSharedTracks, appearsOnTracks);
   const found =
     getLibraryArtistProjection({ reference: mbid }).find(
       (candidate) => candidate.mbid === mbid && candidate.managed,
     ) ?? artist;
+  const shared = {
+    fromLibraryIndex: true,
+    libraryArtistId,
+    ownedAlbums,
+    ownedTracks,
+    appearsOnTracks,
+  };
   if (found) {
     return {
       exists: true,
       artist: toLibraryArtist(found, found.id),
       albums: albums.map((album) => toLibraryAlbum(album, album.id)),
-      fromLibraryIndex: true,
-      libraryArtistId,
-      ownedAlbums,
-      ownedTracks,
+      ...shared,
     };
   }
-  return {
-    exists: false,
-    artist: null,
-    albums: [],
-    fromLibraryIndex: true,
-    libraryArtistId,
-    ownedAlbums,
-    ownedTracks,
-  };
+  return { exists: false, artist: null, albums: [], ...shared };
 }
+
+const lookupQuery = v.object({ artistName: v.optional(v.string()) });
 
 const mbidsInput = v.object({ mbids: v.optional(v.array(v.nullable(v.string()))) });
 
@@ -210,11 +242,12 @@ const uniqueMbids = (mbids: (string | null)[]) => [
 
 export default new Hono<AppEnv>()
   .basePath("/library")
-  .get("/lookup/:mbid", async (c) => {
+  .get("/lookup/:mbid", validate("query", lookupQuery), async (c) => {
     try {
       const mbid = c.req.param("mbid");
       if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
-      return c.json(getArtistLibraryLookup(mbid), 200);
+      const { artistName } = c.req.valid("query");
+      return c.json(getArtistLibraryLookup(mbid, { artistName }), 200);
     } catch (error) {
       return c.json({ error: "Failed to lookup artist", message: asAppError(error)?.message }, 500);
     }

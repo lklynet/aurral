@@ -1,10 +1,15 @@
 import { resolveTrackPerformer } from "../../lib/artistCredit.ts";
 import { creditNamesArtist } from "../../lib/artistCreditMatch.ts";
+import { UUID_REGEX } from "../../lib/uuid.ts";
 import { db } from "../config/db-sqlite.ts";
 import { selectCanonicalFile } from "./canonicalFileSelector.ts";
-import { buildCustomArtworkUrl } from "./customArtworkService.ts";
+import { buildCustomArtworkUrl, getCustomArtworkMap } from "./customArtworkService.ts";
 import { buildLibraryArtworkUrl, getLibraryArtworkVersions } from "./libraryArtwork.ts";
-import { getLibraryForArtistReferences, getLibraryForTrackIds } from "./libraryQueryService.ts";
+import {
+  getLibraryForArtistReferences,
+  getLibraryForPerformerTracks,
+  getLibraryForTrackIds,
+} from "./libraryQueryService.ts";
 import { findAlbumForTrack, resolveLibraryTracks } from "./libraryTrackLookup.ts";
 import type { PlaylistTrackInput } from "./playlists/playlistTracks.ts";
 import { buildPublicLibrary } from "./publicLibrary.ts";
@@ -175,8 +180,120 @@ export function toQueueTracks(trackIds: number[], fileIds?: Map<number, number>)
   });
 }
 
+export type ArtistAppearsOnTrack = ReturnType<typeof buildQueueTrack> & {
+  albumArtist: string | null;
+};
+
+type ScopedPerformerLibrary = ReturnType<typeof getLibraryForPerformerTracks>;
+type ScopedPerformerAlbum = ScopedPerformerLibrary["albums"][number];
+type ScopedPerformerArtist = ScopedPerformerLibrary["artists"][number];
+
+function isExternalAppearanceAlbum(
+  album: ScopedPerformerAlbum,
+  ownerArtist: ScopedPerformerArtist | undefined,
+  {
+    artistId,
+    normalizedMbid,
+    excludeAlbumIds,
+  }: {
+    artistId: number | null;
+    normalizedMbid: string;
+    excludeAlbumIds: ReadonlySet<number> | null;
+  },
+) {
+  if (excludeAlbumIds?.has(album.id)) return false;
+  if (artistId != null && album.artistId === artistId) return false;
+  if (!normalizedMbid) return true;
+  if (lower(ownerArtist?.mbid) === normalizedMbid) return false;
+  return !album.creditedArtistMbids?.some((id) => lower(id) === normalizedMbid);
+}
+
+export function getArtistAppearsOnTracks({
+  artistId = null,
+  mbid = null,
+  name = null,
+  revision,
+  excludeAlbumIds = null,
+}: {
+  artistId?: number | null;
+  mbid?: string | null;
+  name?: string | null;
+  revision?: number;
+  excludeAlbumIds?: ReadonlySet<number> | null;
+}): ArtistAppearsOnTrack[] {
+  const { artists, albums, tracks } = getLibraryForPerformerTracks({
+    artistId,
+    mbid,
+    name,
+    revision,
+    source: "all",
+    availableOnly: true,
+  });
+  if (!tracks.length) return [];
+  const filter = { artistId, normalizedMbid: lower(mbid), excludeAlbumIds };
+  const artistsById = new Map(artists.map((artist) => [artist.id, artist]));
+  const albumsById = new Map(albums.map((album) => [album.id, album]));
+  const candidates = tracks.flatMap((track) =>
+    track.albums.flatMap(({ albumId }) => {
+      const album = albumsById.get(albumId);
+      if (!album) return [];
+      const ownerArtist = artistsById.get(album.artistId);
+      if (!isExternalAppearanceAlbum(album, ownerArtist, filter)) return [];
+      const file = selectCanonicalFile(track.files, album.id, Boolean(album.managed));
+      return file?.available ? [{ track, album, ownerArtist, file }] : [];
+    }),
+  );
+  if (!candidates.length) return [];
+  const albumIds = [...new Set(candidates.map(({ album }) => album.id))];
+  const trackIds = [...new Set(candidates.map(({ track }) => track.id))];
+  const albumVersions = getLibraryArtworkVersions("album", albumIds);
+  const customAlbumArtwork = getCustomArtworkMap("album", albumIds);
+  const customTrackArtwork = getCustomArtworkMap("track", trackIds);
+  return candidates
+    .map(({ track, album, ownerArtist, file }) => {
+      const customTrack = customTrackArtwork.get(String(track.id));
+      const customAlbum = customAlbumArtwork.get(String(album.id));
+      const albumCoverUrl = customAlbum
+        ? buildCustomArtworkUrl("album", album.id, customAlbum)
+        : buildLibraryArtworkUrl("album", album.id, albumVersions.get(String(album.id)));
+      return {
+        ...buildQueueTrack({
+          id: track.id,
+          title: track.title,
+          artistName: track.artistName,
+          trackArtistMbid: orNull(track.artistMbid),
+          trackArtistMbids: orNull(track.artistMbids),
+          trackLibraryArtistId: orNull(track.libraryArtistId),
+          mbid: track.mbid,
+          albumId: album.id,
+          albumTitle: album.title,
+          albumMbid: album.mbid,
+          albumReleaseGroupMbid: album.releaseGroupMbid,
+          artistId: orNull(ownerArtist?.id),
+          artistMbid: orNull(ownerArtist?.mbid),
+          ownerArtistName: orNull(ownerArtist?.name ?? album.albumArtist),
+          streamFormat: firstTruthy(file.format),
+          quality: orNull(file.quality),
+          durationMs: orNull(file.durationMs),
+          trackArtworkUrl: customTrack
+            ? buildCustomArtworkUrl("track", track.id, customTrack)
+            : null,
+          albumCoverUrl,
+        }),
+        albumArtist: firstTruthy(ownerArtist?.name, album.albumArtist),
+      };
+    })
+    .sort(
+      (left, right) =>
+        left.title.localeCompare(right.title) ||
+        left.album.localeCompare(right.album) ||
+        left.libraryAlbumId - right.libraryAlbumId ||
+        left.libraryTrackId - right.libraryTrackId,
+    );
+}
+
 export function artistQueueTracks(reference: string) {
-  const { albums, tracks } = getLibraryForArtistReferences({
+  const { artists, albums, tracks } = getLibraryForArtistReferences({
     references: [reference],
     source: "all",
     availableOnly: true,
@@ -201,7 +318,24 @@ export function artistQueueTracks(reference: string) {
         )
         .map(({ id }) => id),
     );
-  return toQueueTracks([...new Set(trackIds)]);
+  const owned = toQueueTracks([...new Set(trackIds)]);
+  const seenTrackIds = new Set(owned.map((track) => track.libraryTrackId));
+  const resolvedArtist = artists[0] ?? null;
+  const trimmedRef = text(reference);
+  const appearances = getArtistAppearsOnTracks({
+    artistId: resolvedArtist?.id ?? null,
+    mbid: resolvedArtist?.mbid ?? (UUID_REGEX.test(trimmedRef) ? trimmedRef : null),
+    name: resolvedArtist?.name ?? (UUID_REGEX.test(trimmedRef) ? null : trimmedRef || null),
+    excludeAlbumIds: new Set(albums.map((album) => album.id)),
+  });
+  const extra = appearances
+    .filter((track) => {
+      if (seenTrackIds.has(track.libraryTrackId)) return false;
+      seenTrackIds.add(track.libraryTrackId);
+      return true;
+    })
+    .map(({ albumArtist: _albumArtist, ...queueTrack }) => queueTrack);
+  return [...owned, ...extra];
 }
 
 type ResolvedLibraryTrack = NonNullable<ReturnType<typeof resolveLibraryTracks>[number]>;

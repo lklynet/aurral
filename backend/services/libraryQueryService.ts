@@ -30,12 +30,15 @@ export {
   sampleLibraryArtistsForDiscovery,
 } from "./libraryQuery/projections.ts";
 export {
+  getExternalPerformerTrackIds,
   getLibrary,
   getLibraryAlbumIdsByReference,
+  getLibraryArtistIdentity,
   getLibraryForAlbumIds,
   getLibraryForAlbumReferences,
   getLibraryForArtistReferences,
   getLibraryForArtists,
+  getLibraryForPerformerTracks,
   getLibraryForTrackIds,
   getLibraryForTrackMatches,
 } from "./libraryQuery/scoped.ts";

@@ -1937,6 +1937,74 @@ const scopePluginDevKeys: Migration = (db) => {
   db.exec("ALTER TABLE plugin_dev_keys ADD COLUMN scope TEXT NOT NULL DEFAULT 'plugins'");
 };
 
+const indexLibraryTrackPerformers: Migration = (db) => {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_library_tracks_artist_name
+      ON library_tracks (artist_name COLLATE NOCASE)
+      WHERE artist_name IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS library_track_artists (
+      artist_mbid TEXT NOT NULL,
+      track_id INTEGER NOT NULL,
+      PRIMARY KEY (artist_mbid, track_id),
+      FOREIGN KEY (track_id) REFERENCES library_tracks(id) ON DELETE CASCADE
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS idx_library_track_artists_track_id
+      ON library_track_artists (track_id);
+    INSERT OR IGNORE INTO library_track_artists (artist_mbid, track_id)
+    SELECT lower(trim(entry.value)), track.id
+    FROM library_tracks AS track
+    JOIN json_each(
+      CASE
+        WHEN track.artist_mbids_json IS NOT NULL AND json_valid(track.artist_mbids_json)
+          THEN track.artist_mbids_json
+        WHEN track.artist_mbid IS NOT NULL
+          THEN json_array(track.artist_mbid)
+        ELSE '[]'
+      END
+    ) AS entry
+    WHERE entry.value IS NOT NULL AND trim(entry.value) <> '';
+    CREATE TRIGGER IF NOT EXISTS library_track_artists_after_insert
+      AFTER INSERT ON library_tracks
+      WHEN NEW.artist_mbid IS NOT NULL OR NEW.artist_mbids_json IS NOT NULL
+      BEGIN
+        INSERT OR IGNORE INTO library_track_artists (artist_mbid, track_id)
+        SELECT lower(trim(entry.value)), NEW.id
+        FROM json_each(
+          CASE
+            WHEN NEW.artist_mbids_json IS NOT NULL AND json_valid(NEW.artist_mbids_json)
+              THEN NEW.artist_mbids_json
+            WHEN NEW.artist_mbid IS NOT NULL
+              THEN json_array(NEW.artist_mbid)
+            ELSE '[]'
+          END
+        ) AS entry
+        WHERE entry.value IS NOT NULL AND trim(entry.value) <> '';
+      END;
+    CREATE TRIGGER IF NOT EXISTS library_track_artists_after_update
+      AFTER UPDATE OF artist_mbid, artist_mbids_json ON library_tracks
+      BEGIN
+        DELETE FROM library_track_artists WHERE track_id = OLD.id;
+        INSERT OR IGNORE INTO library_track_artists (artist_mbid, track_id)
+        SELECT lower(trim(entry.value)), NEW.id
+        FROM json_each(
+          CASE
+            WHEN NEW.artist_mbids_json IS NOT NULL AND json_valid(NEW.artist_mbids_json)
+              THEN NEW.artist_mbids_json
+            WHEN NEW.artist_mbid IS NOT NULL
+              THEN json_array(NEW.artist_mbid)
+            ELSE '[]'
+          END
+        ) AS entry
+        WHERE entry.value IS NOT NULL AND trim(entry.value) <> '';
+      END;
+    CREATE TRIGGER IF NOT EXISTS library_track_artists_after_delete
+      AFTER DELETE ON library_tracks
+      BEGIN
+        DELETE FROM library_track_artists WHERE track_id = OLD.id;
+      END;
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -2022,6 +2090,7 @@ export const migrations: Migration[] = [
   scopeTrackMonitoringToAlbum,
   indexSubsonicPlayAndTrackCounts,
   scopePluginDevKeys,
+  indexLibraryTrackPerformers,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

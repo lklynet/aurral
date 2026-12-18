@@ -497,6 +497,11 @@ export interface LibrarySearchFtsRow {
   search_text: string;
 }
 
+export interface LibraryTrackArtistsRow {
+  artist_mbid: string;
+  track_id: number;
+}
+
 export interface LibraryTracksRow {
   id: number;
   identity_key: string;

@@ -20,12 +20,14 @@ type LibraryAlbums = LibraryLookup["albums"];
 export type LibraryAlbumEntry = LibraryAlbums[number];
 export type OwnedAlbum = LibraryLookup["ownedAlbums"][number];
 export type OwnedTrack = LibraryLookup["ownedTracks"][number];
+export type AppearsOnTrack = LibraryLookup["appearsOnTracks"][number];
 
 const APPEARS_ON_PAGE_SIZE = 24;
 const SIMILAR_ARTIST_LIMIT = 10;
 const EMPTY_LIBRARY_ALBUMS: LibraryAlbums = [];
 const EMPTY_OWNED_ALBUMS: OwnedAlbum[] = [];
 const EMPTY_OWNED_TRACKS: OwnedTrack[] = [];
+const EMPTY_APPEARS_ON_TRACKS: AppearsOnTrack[] = [];
 const EMPTY_SIMILAR_ARTISTS: never[] = [];
 
 const artistCoverImagesOf = (
@@ -66,12 +68,12 @@ function buildInitialAppearsOn(details: ArtistDetailsResponse | undefined) {
   };
 }
 
-function useArtistLookup(mbid: string | undefined) {
+function useArtistLookup(mbid: string | undefined, artistName: string | undefined) {
   return useQuery({
     queryKey: queryKeys.libraryLookupDetails(mbid),
     queryFn: mbid
       ? async ({ signal }) => {
-          const lookup = await lookupArtistInLibrary(mbid, { signal });
+          const lookup = await lookupArtistInLibrary(mbid, { signal, artistName });
           queryClient.setQueryData(queryKeys.libraryLookup(mbid), lookup.exists);
           return lookup;
         }
@@ -97,7 +99,7 @@ function useArtistSupplementalQueries({
   similar: boolean;
   libraryMbid: string | undefined;
 }) {
-  const libraryQuery = useArtistLookup(libraryMbid);
+  const libraryQuery = useArtistLookup(libraryMbid, artistName);
 
   const needsCoverFallback =
     Boolean(mbid) &&
@@ -236,6 +238,7 @@ function buildLibraryLookupSummary(
       libraryAlbums: EMPTY_LIBRARY_ALBUMS,
       ownedAlbums: EMPTY_OWNED_ALBUMS,
       ownedTracks: EMPTY_OWNED_TRACKS,
+      appearsOnTracks: EMPTY_APPEARS_ON_TRACKS,
     };
   }
   return {
@@ -247,6 +250,7 @@ function buildLibraryLookupSummary(
     libraryAlbums: lookup.exists ? lookup.albums : EMPTY_LIBRARY_ALBUMS,
     ownedAlbums: lookup.ownedAlbums,
     ownedTracks: lookup.ownedTracks,
+    appearsOnTracks: lookup.appearsOnTracks,
   };
 }
 
