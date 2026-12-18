@@ -2892,11 +2892,13 @@ async function failedAlbumRequest(
   t: TestContext,
   group: string,
   {
-    titles = LIGHTHOUSE,
+    tracklist = LIGHTHOUSE,
+    titles = tracklist,
     requestGroupId = group,
     pinned = true,
     albumMbid = group,
   }: {
+    tracklist?: string[];
     titles?: string[];
     requestGroupId?: string | null;
     pinned?: boolean;
@@ -2918,7 +2920,7 @@ async function failedAlbumRequest(
     },
   });
   t.onTestFinished(() => dbOps.updateSettings(settings));
-  const tracks = LIGHTHOUSE.map((title) => ({ title, durationMs: 1000 }));
+  const tracks = tracklist.map((title) => ({ title, durationMs: 1000 }));
   await serveGroups(t, [
     brainzmashGroup({
       id: group,
@@ -2942,10 +2944,10 @@ async function failedAlbumRequest(
         releaseMbid: pinned ? releaseMbid : null,
         requestGroupId,
         trackName,
-        trackNumber: LIGHTHOUSE.indexOf(trackName) + 1,
+        trackNumber: tracklist.indexOf(trackName) + 1,
         durationMs: 1000,
-        albumTrackCount: LIGHTHOUSE.length,
-        albumTrackTitles: LIGHTHOUSE,
+        albumTrackCount: tracklist.length,
+        albumTrackTitles: tracklist,
       },
       "library",
     ),
@@ -3328,4 +3330,85 @@ test("a joined track does not reuse a file already claimed by the manual pick", 
   assert.equal(flut!.status, "failed");
   assert.equal(flut!.error, "Track was not in the album download");
   assert.equal(album.queued.length, 0);
+});
+
+// Ten tracks; the download lacks the last one, like a bonus track only one
+// edition has.
+const LONG_LIGHTHOUSE = [
+  ...LIGHTHOUSE,
+  "Brandung",
+  "Möwe",
+  "Leuchtfeuer",
+  "Gezeiten",
+  "Düne",
+  "Seegang",
+  "Nebelhorn",
+];
+const IN_DOWNLOAD = LONG_LIGHTHOUSE.slice(0, -1);
+
+test("a manual album pick imports every track the release has and fails only the one it lacks", async (t) => {
+  for (const pickedTitle of ["Ebbe", "Nebelhorn"]) {
+    const group = `manual-album-subset-${pickedTitle.toLowerCase()}`;
+    const album = await failedAlbumRequest(t, group, { tracklist: LONG_LIGHTHOUSE });
+    const folder = join(state.baseDir, group);
+    await writeTracks(folder, IN_DOWNLOAD);
+    mockNzbget(t, folder);
+    const picked = album.ids[LONG_LIGHTHOUSE.indexOf(pickedTitle)]!;
+
+    assert.equal(await album.pick(picked), true, pickedTitle);
+    await album.run();
+
+    assert.deepEqual(
+      statuses(album.ids),
+      LONG_LIGHTHOUSE.map((title) => [title, title === "Nebelhorn" ? "failed" : "done"]),
+      pickedTitle,
+    );
+    assert.equal(
+      trackedJob(downloadTracker, album.ids.at(-1)).error,
+      "Track was not in the album download",
+      pickedTitle,
+    );
+    assert.equal(album.queued.length, 0, pickedTitle);
+    vi.restoreAllMocks();
+  }
+});
+
+test("an automatic Usenet album grab imports the tracks a release has and lets the one it lacks search on", async (t) => {
+  const group = "usenet-subset-release";
+  const folder = join(state.baseDir, group);
+  await writeTracks(folder, IN_DOWNLOAD);
+  const ids = addAlbumJobs(group, LONG_LIGHTHOUSE);
+  const missing = requireFixture(ids.at(-1));
+  mockNzbget(t, folder);
+  const payload: SourcePayload = {
+    source: "usenet",
+    phase: "download",
+    jobId: requireFixture(ids[0]),
+    playlistId: "library",
+    downloadAttemptId: getActiveDownloadAttemptId(requireFixture(ids[0])),
+    playlistGeneration: 0,
+    destination: `The Band/${group}`,
+    albumGrab: true,
+    albumGroupJobIds: ids,
+    releaseMbid: await serveRelease(t, group, LONG_LIGHTHOUSE),
+    candidates: [
+      usenetCandidate({
+        guid: `${group}-nzb`,
+        title: "The Band - Album",
+        album: "Album",
+        downloadUrl: `https://nzb.test/${group}`,
+      }),
+    ],
+    candidateIndex: 0,
+  };
+
+  await runToEnd(payload);
+
+  assert.deepEqual(
+    statuses(ids),
+    LONG_LIGHTHOUSE.map((title) => [title, title === "Nebelhorn" ? "pending" : "done"]),
+  );
+  assert.deepEqual(trackedJob(downloadTracker, missing).deniedRemoteSources, [
+    ["usenet", `album:${group}-nzb`],
+  ]);
 });

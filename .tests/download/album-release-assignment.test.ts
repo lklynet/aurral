@@ -767,3 +767,82 @@ test("a partial-album download accepts matched wanted tracks when an unrequested
     await rm(root, { recursive: true, force: true });
   }
 });
+
+async function assignTenTrackSubset(fileCount: number, extraFiles: IAudioMetadata[] = []) {
+  const titles = Array.from({ length: 10 }, (_, index) => `Welle ${index + 1}`);
+  const root = await mkdtemp(join(tmpdir(), "aurral-album-subset-"));
+  const paths = [
+    ...titles.slice(0, fileCount).map((title, index) => join(root, `0${index} ${title}.flac`)),
+    ...extraFiles.map((_, index) => join(root, `extra ${index}.flac`)),
+  ];
+  for (const filePath of paths) await audioFixture(filePath);
+  const manifest = pinned("lighthouse-release", [
+    ...titles.map((title, index) => ({
+      title,
+      trackNumber: index + 1,
+      durationMs: 200000 + index * 1000,
+    })),
+  ]);
+  const jobs = titles.map((title, index) => ({
+    id: `wanted-${index + 1}`,
+    artistName: "The Band",
+    albumName: "Album",
+    trackName: title,
+    durationMs: 200000 + index * 1000,
+    trackNumber: index + 1,
+    discNumber: 1,
+    albumTrackTitles: titles,
+  }));
+  const tags = [
+    ...titles.slice(0, fileCount).map((title, index) => fileTags(title, index + 1, 200 + index)),
+    ...extraFiles,
+  ];
+  const parsed = new Map(paths.map((filePath, index) => [filePath, tags[index]!]));
+  try {
+    return await assignDownloadedAlbumFiles({
+      jobs,
+      filePaths: paths,
+      source: "usenet",
+      manifest,
+      parseAudio: async (filePath) => {
+        const tags = parsed.get(filePath);
+        assert.ok(tags);
+        return tags;
+      },
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test("an album download that lacks one requested track of ten imports the other nine and leaves that one out", async () => {
+  const result = await assignTenTrackSubset(9);
+  assert.deepEqual(
+    result.accepted.map(({ jobId }) => jobId),
+    Array.from({ length: 9 }, (_, index) => `wanted-${index + 1}`),
+  );
+  assert.deepEqual(result.rejected, []);
+});
+
+test("an album download that lacks a requested track is still rejected as missing-tracks when it lacks more, or holds a file it cannot place", async () => {
+  const cases = [
+    { name: "2 of 10 tracks", fileCount: 2, extras: [] },
+    { name: "8 of 10 tracks", fileCount: 8, extras: [] },
+    {
+      name: "another version of the lacking track",
+      fileCount: 9,
+      extras: [fileTags("Welle 10", 10, 160)],
+    },
+    { name: "a song of another album", fileCount: 9, extras: [fileTags("Leuchtfeuer", 10, 245)] },
+  ];
+  for (const { name, fileCount, extras } of cases) {
+    const result = await assignTenTrackSubset(fileCount, extras);
+    assert.deepEqual(result.accepted, [], name);
+    assert.deepEqual(
+      new Set(result.rejected.map(({ reason }) => reason)),
+      new Set(["missing-tracks"]),
+      name,
+    );
+    assert.equal(result.rejected.length, 10, name);
+  }
+});
