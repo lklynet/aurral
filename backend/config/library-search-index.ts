@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import { searchDocument, searchKey } from "../../lib/searchText.ts";
 import { genreNameSql } from "./library-genre-index.ts";
+import { effectivePlayableGenresCteSql } from "../services/libraryQuery/effectiveGenres.ts";
 
 const SEARCH_INDEX_VERSION = "4";
 const GENRE_STATS_SETTING_PREFIX = "libraryGenreStats:";
@@ -37,55 +38,12 @@ export function computeLibraryGenreStats(
       string[],
       { name: string; artists: number | null; albums: number | null; tracks: number | null }
     >(
-      `WITH eligible_media AS MATERIALIZED (
-         SELECT track_id, album_id
-         FROM library_media_files
-         WHERE ${media.sql}
-       ),
-       eligible_tracks AS MATERIALIZED (
-         SELECT DISTINCT track_id AS id
-         FROM eligible_media
-       ),
-       eligible_albums AS MATERIALIZED (
-         SELECT DISTINCT media.album_id AS id
-         FROM eligible_media AS media
-         JOIN library_album_tracks AS album_track
-           ON album_track.album_id = media.album_id
-           AND album_track.track_id = media.track_id
-         WHERE media.album_id IS NOT NULL
-         UNION
-         SELECT DISTINCT album_track.album_id AS id
-         FROM eligible_media AS media
-         JOIN library_album_tracks AS album_track
-           ON album_track.track_id = media.track_id
-         WHERE media.album_id IS NULL
-       ),
-       eligible_artists AS MATERIALIZED (
-         SELECT DISTINCT album.artist_id AS id
-         FROM eligible_albums AS eligible
-         JOIN library_albums AS album ON album.id = eligible.id
-       ),
-       genre_entities AS (
-         SELECT DISTINCT 'artists' AS entity_kind, eligible.id AS entity_id, genres.genre_key
-         FROM eligible_artists AS eligible
-         JOIN library_entity_genres AS genres
-           ON genres.entity_kind = 'artists' AND genres.entity_id = eligible.id
-         UNION ALL
-         SELECT DISTINCT 'albums' AS entity_kind, eligible.id AS entity_id, genres.genre_key
-         FROM eligible_albums AS eligible
-         JOIN library_entity_genres AS genres
-           ON genres.entity_kind = 'albums' AND genres.entity_id = eligible.id
-         UNION ALL
-         SELECT DISTINCT 'tracks' AS entity_kind, eligible.id AS entity_id, genres.genre_key
-         FROM eligible_tracks AS eligible
-         JOIN library_entity_genres AS genres
-           ON genres.entity_kind = 'tracks' AND genres.entity_id = eligible.id
-       )
-       SELECT ${genreNameSql("genre_entities.genre_key")} AS name,
-         SUM(entity_kind = 'artists') AS artists,
-         SUM(entity_kind = 'albums') AS albums,
-         SUM(entity_kind = 'tracks') AS tracks
-       FROM genre_entities
+      `${effectivePlayableGenresCteSql(media.sql)}
+       SELECT ${genreNameSql("effective_genres.genre_key")} AS name,
+         COUNT(DISTINCT artist_id) AS artists,
+         COUNT(DISTINCT album_id) AS albums,
+         COUNT(DISTINCT track_id) AS tracks
+       FROM effective_genres
        GROUP BY genre_key
        ORDER BY name COLLATE NOCASE`,
     )

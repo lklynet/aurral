@@ -164,7 +164,10 @@ test("playlist fetch follows every current Spotify page without a client-side si
   assert.equal(urls.length, 201);
   assert.equal(new URL(requireFixture(urls[0])).pathname, "/v1/playlists/playlist/items");
   assert.equal(new URL(requireFixture(urls[0])).searchParams.get("limit"), "50");
-  assert.match(new URL(requireFixture(urls[0])).searchParams.get("fields")!, /items\(item\(/);
+  assert.match(
+    new URL(requireFixture(urls[0])).searchParams.get("fields")!,
+    /items\(added_at,item\(/,
+  );
   assert.equal(new URL(requireFixture(urls[0])).searchParams.get("additional_types"), "episode");
   assert.match(new URL(requireFixture(urls[0])).searchParams.get("fields")!, /\btotal\b/);
   assert.match(new URL(requireFixture(urls[0])).searchParams.get("fields")!, /\boffset\b/);

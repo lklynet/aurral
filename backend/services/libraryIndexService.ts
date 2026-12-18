@@ -42,6 +42,7 @@ import { flowPlaylistConfig } from "./playlists/flowPlaylistConfig.ts";
 import { removePlaylistTracksWithoutDownloads } from "./playlists/trackRemoval.ts";
 import { rebuildLibrarySearchIndex } from "./librarySearchIndex.ts";
 import { rebuildLibraryGenreStats } from "./libraryQueryService.ts";
+import { recordCatalogGenres } from "./libraryCatalogGenres.ts";
 import type { LibraryScanRequest } from "./libraryScanRequest.ts";
 import { musicbrainzGetArtistNameByMbid } from "./apiClients/index.ts";
 import { matchLibraryArtist } from "./artistMatch.ts";
@@ -334,11 +335,14 @@ function storeAlbumTrackListFromMetadata(
   album: LibraryAlbumToList,
   metadata: NormalizedAlbum | null,
 ) {
-  const chosen =
-    metadata && isLibraryAlbumReleaseGroup(album, metadata)
-      ? chooseLibraryAlbumRelease(album, metadata.releases, selectAlbumRelease(metadata))
-      : null;
-  const release = chosen && { ...chosen, title: chosen.title || metadata?.title };
+  const validMetadata = metadata && isLibraryAlbumReleaseGroup(album, metadata) ? metadata : null;
+  if (validMetadata) {
+    recordCatalogGenres("album", album.releaseGroupMbid, validMetadata.genres);
+  }
+  const chosen = validMetadata
+    ? chooseLibraryAlbumRelease(album, validMetadata.releases, selectAlbumRelease(validMetadata))
+    : null;
+  const release = chosen && { ...chosen, title: chosen.title || validMetadata?.title };
   const artists = new Map<string | null | undefined, string>(
     (metadata?.artists || []).map((artist) => [artist.id, artist.name]),
   );

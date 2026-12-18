@@ -341,6 +341,85 @@ test("choosing a download for a review keeps the held file until the manual pick
   await assert.rejects(fs.access(sourcePath), { code: "ENOENT" });
 });
 
+test("choosing a download for a blocked replacement or upgrade review queues the manual pick", async (t) => {
+  const { storeManualMissingSearch } =
+    await import("../../backend/services/manualMissingSearchService.ts");
+  const originalPath = await writeFlacFixture(
+    path.join(isolatedState.baseDir, "review", "Original.flac"),
+    { TITLE: "Tombstones in the Starlight - II. The Pretty Lady" },
+  );
+  const sourceJobId = createTrackedJob(
+    downloadTracker,
+    {
+      artistName: "Dorothy Parker",
+      trackName: "Tombstones in the Starlight - II. The Pretty Lady",
+    },
+    "library",
+  );
+  downloadTracker.setDone(sourceJobId, originalPath, "Album");
+
+  const replacementJobId = downloadTracker.addReplacementSearchJob(
+    trackedJob(downloadTracker, sourceJobId),
+  );
+  assert.ok(replacementJobId != null);
+  const heldPath = await writeFlacFixture(
+    path.join(isolatedState.baseDir, "review", "HeldReplacement.flac"),
+    { TITLE: "Tombstones in the Starlight" },
+  );
+  downloadTracker.setBlocked(replacementJobId, "blocked-title-mismatch", heldPath);
+
+  const url = `${baseUrl}/jobs/${replacementJobId}/manual-search`;
+  assert.equal((await fetch(url + "/sources?mode=review")).status, 200);
+
+  const raw = { id: "picked-replacement", title: "Tombstones", artist: "Dorothy Parker" };
+  const session = storeManualMissingSearch({
+    actorId: admin.id,
+    jobId: replacementJobId,
+    mode: "review",
+    blockedAt: trackedJob(downloadTracker, replacementJobId).completedAt,
+    sourceOption: { id: "deemix", source: "deemix", label: "deemix", input: null },
+    query: "Dorothy Parker Tombstones",
+    found: [{ raw, selection: { source: "deemix", candidate: { raw } } }],
+  });
+  const enqueue = vi.spyOn(downloadTracker, "enqueuePipeline").mockReturnValue(true);
+  t.onTestFinished(() => {
+    enqueue.mockRestore();
+  });
+
+  const response = await fetch(url + "/select", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      sessionId: session.sessionId,
+      resultId: requireFixture(session.results[0]).id,
+    }),
+  });
+  assert.equal(response.status, 200);
+  assert.equal(trackedJob(downloadTracker, replacementJobId).status, "pending");
+  assert.equal(enqueue.mock.calls.at(-1)?.[0].manualSelection, true);
+  assert.equal(enqueue.mock.calls.at(-1)?.[0].upgradeForJobId, sourceJobId);
+  await assert.rejects(fs.access(heldPath), { code: "ENOENT" });
+
+  downloadTracker.removeJob(replacementJobId);
+  const upgradeJobId = downloadTracker.addUpgradeJob(trackedJob(downloadTracker, sourceJobId));
+  assert.ok(upgradeJobId != null);
+  const heldUpgradePath = await writeFlacFixture(
+    path.join(isolatedState.baseDir, "review", "HeldUpgrade.flac"),
+    { TITLE: "Tombstones" },
+  );
+  downloadTracker.setBlocked(upgradeJobId, "blocked-duration-mismatch", heldUpgradePath);
+  assert.equal(
+    (await fetch(`${baseUrl}/jobs/${upgradeJobId}/manual-search/sources?mode=review`)).status,
+    200,
+  );
+
+  downloadTracker.removeJob(sourceJobId);
+  assert.equal(
+    (await fetch(`${baseUrl}/jobs/${upgradeJobId}/manual-search/sources?mode=review`)).status,
+    404,
+  );
+});
+
 test("approving a reviewed download commits it inside the managed playlist library, tagged from its job", async () => {
   const playlistId = "40ae99ad-92b0-48c6-93e7-7b39e76703ea";
   const artistMbid = "baaf92f5-f2b2-4f51-9723-abed41a257f8";

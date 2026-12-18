@@ -168,7 +168,7 @@ const eraTracksStmt = db.prepare<[string, string, string], Candidate>(`
   ${DATED_TRACKS}
   ${trackGenres}
   WHERE album.release_date >= ? AND album.release_date < ?
-    AND coalesce(songGenre.genre_key, albumGenre.genre_key, artistGenre.genre_key) = ?
+    AND effectiveGenre.genre_key = ?
     AND ${AVAILABLE}
   GROUP BY track.id
 `);
@@ -185,7 +185,7 @@ const genreTracksStmt = db.prepare<[string, string, string, string], Candidate>(
       SELECT entity_id FROM library_entity_genres WHERE entity_kind = 'tracks' AND genre_key = ?
     )
   )
-    AND coalesce(songGenre.genre_key, albumGenre.genre_key, artistGenre.genre_key) = ?
+    AND effectiveGenre.genre_key = ?
     AND ${AVAILABLE}
   GROUP BY track.id
 `);

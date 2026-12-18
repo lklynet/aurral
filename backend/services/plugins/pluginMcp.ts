@@ -11,6 +11,11 @@ import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { albumGroupsResult } from "./pluginAlbumGroups.ts";
 import { albumTarget, artistTarget, playlistSnapshot, tracksTarget } from "./pluginContext.ts";
 import {
+  pluginPageResultSchema,
+  pluginSearchResultSchema,
+  pluginSectionsResultSchema,
+} from "./pluginContract.ts";
+import {
   albumDownloadResult,
   albumResults,
   fileResults,
@@ -122,7 +127,7 @@ export const PLUGIN_MCP_TOOLS: { name: ToolName; description: string; inputSchem
   {
     name: "test_plugin",
     description:
-      "Calls one exported function, such as actions.send, events.track.played, downloadSource.search, importList.fetch, radio, albumGroups, scheduled, or test. Aurral adds settings, libraryFolder, dataFolder, api when the manifest asks for it, and a directory for downloads. Works while the plugin is off. Returns the answer, or the error Aurral would show, plus the plugin's log lines.",
+      "Calls one exported function, such as actions.send, events.track.played, downloadSource.search, importList.fetch, radio, albumGroups, page, sections.artist, sections.album, sections.playlist, sections.discover, search, scheduled, or test. Aurral adds settings, libraryFolder, dataFolder, hostFeatures, api when apiAccess is declared, and a directory for downloads (never a live userApi credential). Works while the plugin is off. Returns the answer, or the error Aurral would show, plus the plugin's log lines.",
     inputSchema: objectSchema(
       {
         id: { type: "string" },
@@ -163,6 +168,12 @@ const EXACT_ANSWER_SCHEMAS = new Map<string, v.GenericSchema>([
   ["importList.fetch", playlistResult],
   ["radio", radioResult],
   ["albumGroups", albumGroupsResult],
+  ["page", pluginPageResultSchema],
+  ["sections.artist", pluginSectionsResultSchema],
+  ["sections.album", pluginSectionsResultSchema],
+  ["sections.playlist", pluginSectionsResultSchema],
+  ["sections.discover", pluginSectionsResultSchema],
+  ["search", pluginSearchResultSchema],
 ]);
 
 const answerSchema = (call: string) => {
@@ -232,6 +243,13 @@ async function preparePluginTestDirectory(pluginId: string, callPath: string) {
   return { downloads, directory };
 }
 
+const USER_CONTEXT_PATHS = new Set(["page", "search", "albumGroups", "radio"]);
+const pathNeedsUserContext = (callPath: string) =>
+  USER_CONTEXT_PATHS.has(callPath) ||
+  callPath.startsWith("actions.") ||
+  callPath.startsWith("suggest.") ||
+  callPath.startsWith("sections.");
+
 async function testPlugin(input: v.InferOutput<(typeof toolInputs)["test_plugin"]>) {
   const plugin = readPlugin(input.id);
   if (!plugin?.manifest) throw new PluginToolError("Write the plugin with write_plugin first");
@@ -240,13 +258,12 @@ async function testPlugin(input: v.InferOutput<(typeof toolInputs)["test_plugin"
   }
   const installed = { ...plugin, manifest: plugin.manifest };
   const { downloads, directory } = await preparePluginTestDirectory(plugin.id, input.path);
+  const { userApi: _ignoredUserApi, ...safeInput } = input.input;
   const call = {
     ...pluginInput(installed),
-    ...((input.path.startsWith("actions.") || input.path.startsWith("suggest.")) && {
-      user: SAMPLE_USER,
-    }),
+    ...(pathNeedsUserContext(input.path) && { user: SAMPLE_USER, userSettings: {} }),
     ...(downloads && { directory }),
-    ...input.input,
+    ...safeInput,
   };
   let result: { ok: true; answer: unknown } | { ok: false; error: string };
   const logs: { level: string; message: string }[] = [];

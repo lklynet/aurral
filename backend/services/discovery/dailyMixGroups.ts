@@ -17,17 +17,24 @@ function artistGenres(artistIds: number[]) {
   const genres = new Map<number, Set<string>>();
   if (!artistIds.length) return genres;
   const rows = db
-    .prepare<number[], { artistId: number; genre: string }>(
-      `SELECT entity_id AS artistId, genre_key AS genre FROM library_entity_genres
+    .prepare<number[], { artistId: number; genre: string; source: string }>(
+      `SELECT entity_id AS artistId, genre_key AS genre, source FROM library_entity_genres
        WHERE entity_kind = 'artists' AND entity_id IN (${placeholders(artistIds)})
        UNION
-       SELECT album.artist_id, genres.genre_key FROM library_entity_genres AS genres
+       SELECT album.artist_id, genres.genre_key, genres.source FROM library_entity_genres AS genres
        JOIN library_albums AS album ON album.id = genres.entity_id
        WHERE genres.entity_kind = 'albums' AND album.artist_id IN (${placeholders(artistIds)})`,
     )
     .all(...artistIds, ...artistIds);
+  const catalogByArtist = new Map<number, Set<string>>();
+  const fileByArtist = new Map<number, Set<string>>();
   for (const row of rows) {
-    genres.set(row.artistId, (genres.get(row.artistId) ?? new Set()).add(row.genre));
+    const target = row.source === "catalog" ? catalogByArtist : fileByArtist;
+    target.set(row.artistId, (target.get(row.artistId) ?? new Set()).add(row.genre));
+  }
+  for (const artistId of artistIds) {
+    const resolved = catalogByArtist.get(artistId) ?? fileByArtist.get(artistId);
+    if (resolved?.size) genres.set(artistId, resolved);
   }
   return genres;
 }

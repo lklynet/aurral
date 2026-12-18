@@ -505,7 +505,7 @@ export const spotifyClient = {
                 limit: 50,
                 additional_types: "episode",
                 fields:
-                  "items(item(type,name,duration_ms,artists(name),album(name),external_ids(isrc))),next,total,offset",
+                  "items(added_at,item(type,name,duration_ms,artists(name),album(name),external_ids(isrc))),next,total,offset",
               },
               playlistId,
               onPage,

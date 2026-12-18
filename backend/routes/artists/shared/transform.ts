@@ -224,6 +224,7 @@ export function buildArtistBase(
   metadataArtist: NormalizedArtist | null = null,
 ) {
   const fields = extractArtistFields(name, metadataArtist);
+  const artistRelations = metadataArtist?.artistRelations ?? [];
   return {
     id: resolvedMbid,
     name: fields.name,
@@ -236,6 +237,7 @@ export function buildArtistBase(
     genres: fields.genres,
     links: fields.links,
     relations: toLegacyRelations(metadataArtist),
+    ...(artistRelations.length > 0 && { artistRelations }),
     rating: fields.rating,
     listeners: fields.listeners,
     ...(fields.overview && { bio: fields.overview }),

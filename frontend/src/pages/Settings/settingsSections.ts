@@ -18,6 +18,7 @@ const SETTINGS_SECTIONS = [
   { id: "profile", label: "Profile", icon: User, group: "account" },
   { id: "listening", label: "Listening", icon: Headphones, group: "account" },
   { id: "appearance", label: "Appearance", icon: Monitor, group: "account" },
+  { id: "my-plugins", label: "My plugins", icon: Puzzle, group: "account" },
   { id: "desktop", label: "Desktop", icon: Laptop, group: "account", desktopOnly: true },
   { id: "library", label: "Library", icon: Library, group: "music" },
   { id: "downloads", label: "Downloads", icon: Download, group: "music" },
@@ -157,6 +158,9 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
     "Color scheme": "dark light system mode",
     Theme: "themes presets colors custom create edit",
     "Immersive mode": { group: "Theme", keywords: "artwork tint player album colors" },
+  },
+  "my-plugins": {
+    "My plugins": "personal plugin preferences credentials accounts pin sidebar hide sections",
   },
   desktop: {
     App: "open at login startup run Aurral on this computer discord rich presence",

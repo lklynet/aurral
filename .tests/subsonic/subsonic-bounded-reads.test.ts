@@ -12,6 +12,7 @@ const [
   subsonic,
   libraryStore,
   { rebuildLibraryGenreStats },
+  { rebuildLibraryGenreIndex },
   { forwardWorkerBroadcast },
   { flowPlaylistConfig },
   { downloadTracker },
@@ -22,6 +23,7 @@ const [
   () => import("../../backend/services/subsonicLibraryService.ts"),
   () => import("../../backend/services/libraryMediaStore.ts"),
   () => import("../../backend/services/libraryQueryService.ts"),
+  () => import("../../backend/config/library-genre-index.ts"),
   () => import("../../backend/services/appRuntime.ts"),
   () => import("../../backend/services/playlists/flowPlaylistConfig.ts"),
   () => import("../../backend/services/downloadJobs/downloadTracker.ts"),
@@ -125,6 +127,7 @@ test("Subsonic genres come from the last library scan until the library changes"
         metadata,
       );
     }
+    rebuildLibraryGenreIndex(db);
   };
 
   await completeScan();

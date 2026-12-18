@@ -105,33 +105,51 @@ registerShutdownHandler(() => {
   return backgroundProcessSupervisor?.stop();
 });
 
-export async function forwardWorkerBroadcast(message: WorkerMessage) {
-  if (message.type !== "websocket-broadcast" || typeof message.channel !== "string") return;
-  const { websocketService } = await import("./websocketService.ts");
-  const userId = message.userId ?? null;
-  if (message.channel === "discovery" && userId != null) {
+const LIBRARY_CACHE_INVALIDATION_EVENTS = new Set([
+  "library_scan_completed",
+  "library_genres_updated",
+  "friend_libraries_updated",
+]);
+
+async function handleDiscoveryBroadcast(data: Record<string, unknown>, userId: number | null) {
+  if (userId != null) {
     const [{ dbOps }, { getUserDiscoveryNamespace }] = await Promise.all([
       import("../db/helpers/index.ts"),
       import("./discovery/userRefreshRequests.ts"),
     ]);
     dbOps.invalidateDiscoveryCache(getUserDiscoveryNamespace(userId));
-  } else if (message.channel === "discovery") {
-    try {
-      const { synchronizeDiscoveryCacheFromWorker } = await import("./discovery/persistence.ts");
-      synchronizeDiscoveryCacheFromWorker(message.data);
-    } catch (error) {
-      console.warn(
-        "[AppRuntime] Could not refresh discovery state:",
-        asAppError(error)?.message || error,
-      );
-    }
+    return;
   }
-  if (message.channel === "library" && message.data.type === "library_scan_completed") {
-    const { invalidateLibraryQueryCache } = await import("./libraryQueryService.ts");
-    invalidateLibraryQueryCache({ persistedGenres: false });
+  try {
+    const { synchronizeDiscoveryCacheFromWorker } = await import("./discovery/persistence.ts");
+    synchronizeDiscoveryCacheFromWorker(data);
+  } catch (error) {
+    console.warn(
+      "[AppRuntime] Could not refresh discovery state:",
+      asAppError(error)?.message || error,
+    );
+  }
+}
+
+async function handleLibraryBroadcast(eventType: unknown) {
+  if (typeof eventType !== "string" || !LIBRARY_CACHE_INVALIDATION_EVENTS.has(eventType)) return;
+  const { invalidateLibraryQueryCache } = await import("./libraryQueryService.ts");
+  invalidateLibraryQueryCache({ persistedGenres: false });
+  if (eventType === "library_scan_completed") {
     void import("./managedSlskd.ts")
       .then(({ scheduleManagedSlskdShareRescan }) => scheduleManagedSlskdShareRescan())
       .catch(() => undefined);
+  }
+}
+
+export async function forwardWorkerBroadcast(message: WorkerMessage) {
+  if (message.type !== "websocket-broadcast" || typeof message.channel !== "string") return;
+  const { websocketService } = await import("./websocketService.ts");
+  const userId = message.userId ?? null;
+  if (message.channel === "discovery") {
+    await handleDiscoveryBroadcast(message.data, userId);
+  } else if (message.channel === "library") {
+    await handleLibraryBroadcast(message.data.type);
   }
   websocketService.broadcast(message.channel, message.data, { userId });
 }

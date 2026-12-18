@@ -8,7 +8,11 @@ import { invalidateBootstrapCache } from "../utils/appHealth.ts";
 import { useAuth } from "../contexts/AuthContext";
 import { useAurralAccount } from "../contexts/AurralAccountContext";
 import { OnboardingAccount } from "./OnboardingAccount";
-import { approveConnectLink, type ConnectSession } from "../hosted/connectAuth.ts";
+import {
+  approveConnectLink,
+  approveConnectLinkErrorMessage,
+  type ConnectSession,
+} from "../hosted/connectAuth.ts";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useSiteLogo } from "../hooks/useSiteLogo";
 import {
@@ -298,7 +302,7 @@ function useOnboardingHubLink({
     await hydrateSession(hubLink.origin);
     if (!approved.ok) {
       await onboardingClient["hub-link"].$delete().catch(() => null);
-      throw new Error("Couldn't finish linking your Aurral account. Try again.");
+      throw new Error(approveConnectLinkErrorMessage(approved.reason));
     }
     const refreshed = await parseResponse(onboardingClient["hub-link"].$get()).catch(() => {
       throw new Error("Couldn't check the link to your Aurral account. Try again.");

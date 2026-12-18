@@ -46,7 +46,13 @@ type ManualSearchJob = Pick<DownloadJob, "id"> &
   Partial<
     Pick<
       DownloadJob,
-      "artistName" | "artistAliases" | "trackName" | "albumName" | "requestKind" | "completedAt"
+      | "artistName"
+      | "artistAliases"
+      | "trackName"
+      | "albumName"
+      | "requestKind"
+      | "completedAt"
+      | "upgradeForJobId"
     >
   >;
 type ManualWorkContext = { jobId: string; playlistId: string | null };
@@ -203,7 +209,7 @@ async function searchSource(
 
 export function getManualDownloadSources(job: ManualSearchJob, mode: ManualSearchMode) {
   const sources: ManualSource[] = [];
-  for (const source of sourcesFor(mode === "replacement" ? null : job)) {
+  for (const source of sourcesFor(mode === "replacement" || job.upgradeForJobId ? null : job)) {
     if (source.id === "slskd") {
       sources.unshift({ id: source.id, label: source.label, source: source.id, input: null });
       continue;

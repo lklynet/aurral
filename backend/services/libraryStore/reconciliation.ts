@@ -1,4 +1,5 @@
 import { db } from "../../config/db-sqlite.ts";
+import { syncArtistGenreIndex } from "../../config/library-genre-index.ts";
 import {
   clearLibraryManagement,
   invalidateLibraryManagementCache,
@@ -834,15 +835,14 @@ function splitLegacyArtists(moves: LegacyKeyedMove[], removedArtistIds: number[]
         (key) => metadata[key] !== undefined && targetMetadata[key] === undefined,
       );
       if (carried.length) {
+        const nextMetadataJson = stringify({
+          ...targetMetadata,
+          ...Object.fromEntries(carried.map((key) => [key, metadata[key]])),
+        });
         db.prepare<[string | null, number]>(
           "UPDATE library_artists SET metadata_json = ? WHERE id = ?",
-        ).run(
-          stringify({
-            ...targetMetadata,
-            ...Object.fromEntries(carried.map((key) => [key, metadata[key]])),
-          }),
-          target.id,
-        );
+        ).run(nextMetadataJson, target.id);
+        syncArtistGenreIndex(db, { ...target, metadata_json: nextMetadataJson });
       }
       db.prepare<[number, number]>(
         `INSERT OR IGNORE INTO library_management

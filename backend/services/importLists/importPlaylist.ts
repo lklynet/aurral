@@ -1,6 +1,8 @@
 import { randomUUID } from "crypto";
 import { spotifyClient } from "../spotify/spotifyClient.ts";
 import { spotifyConnectionStore } from "../spotify/spotifyConnectionStore.ts";
+import { listenBrainzMix } from "../discovery/listenBrainz.ts";
+import { getListenHistory } from "../listeningHistory.ts";
 import { scrobbleConnectionStore } from "../scrobbleConnectionStore.ts";
 import { parseSpotifyPlaylistItems, spotifyIdKeys } from "./spotifyTracks.ts";
 import { loadCatalogueIds } from "./catalogueIds.ts";
@@ -23,6 +25,7 @@ import type { ShareManifest } from "../../../lib/shareManifest.ts";
 import {
   IMPORT_PROVIDER_LABELS,
   isImportProvider,
+  isProfileMixId,
   isNativeImportProvider,
   type NativeImportProvider,
 } from "../../../lib/importProviders.ts";
@@ -72,7 +75,8 @@ export type ImportList = {
   label: string;
   sync: boolean;
   rotating?: boolean;
-  isConnected?: (userId: number) => boolean;
+  isConnected?: (userId: number, externalId: string) => boolean;
+  connectionKey?: (externalId: string) => string;
   fetch: (reference: ImportReference) => Promise<ImportedPlaylist>;
 };
 
@@ -81,8 +85,10 @@ export const sharedPlaylistTracks = (manifest: ShareManifest) =>
     .map((track) => normalizePlaylistTrack({ ...track, albumName: track.albumTitle }))
     .filter((track) => track !== null);
 
-const listenbrainzConnected = (userId: number) =>
-  Boolean(scrobbleConnectionStore.getConnection(userId, "listenbrainz"));
+const listenbrainzConnected = (userId: number) => {
+  const connection = scrobbleConnectionStore.getConnection(userId, "listenbrainz");
+  return !!connection && !connection.baseUrl;
+};
 
 const youtubePlaylistId = (reference: string) =>
   URL.canParse(reference)
@@ -109,11 +115,20 @@ const nativeImportLists = {
     }),
   },
   "listenbrainz-createdfor": {
-    isConnected: listenbrainzConnected,
-    fetch: async ({ userId, externalId }) => ({
-      ...(await listenbrainzPlaylistClient.getGeneratedPlaylistTracks(userId, externalId)),
-      id: externalId,
-    }),
+    rotating: true,
+    connectionKey: (id) => (isProfileMixId(id) ? "listenbrainz-profile" : "ListenBrainz"),
+    isConnected: (userId, id) =>
+      isProfileMixId(id) ? !!getListenHistory(userId).listenbrainz : listenbrainzConnected(userId),
+    fetch: async ({ userId, externalId }) => {
+      if (userId != null && isProfileMixId(externalId)) {
+        const { card, tracks, stats } = await listenBrainzMix(userId, externalId);
+        return { id: card.id, name: card.name, tracks, stats };
+      }
+      return {
+        ...(await listenbrainzPlaylistClient.getGeneratedPlaylistTracks(userId, externalId)),
+        id: externalId,
+      };
+    },
   },
   "lastfm-station": {
     fetch: async ({ externalId, externalUsername }) => {

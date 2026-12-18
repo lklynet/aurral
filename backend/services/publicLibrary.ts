@@ -1,6 +1,11 @@
 import { isRecord } from "../../lib/isRecord.ts";
 import { buildCustomArtworkUrl, getLibraryCustomArtworkMaps } from "./customArtworkService.ts";
 import { buildLibraryArtworkUrl, getLibraryArtworkVersionsBatch } from "./libraryArtwork.ts";
+import { normalizeRawGenres } from "./genrePolicy.ts";
+import {
+  resolveEffectiveAlbumGenresFromIndexed,
+  resolveEffectiveTrackGenresFromIndexed,
+} from "./libraryQuery/effectiveGenres.ts";
 import type {
   getLibrary,
   getLibraryHome,
@@ -95,19 +100,69 @@ const withoutLidarrFields = (metadata: Record<string, unknown>) => {
 const publicTrackFiles = (files: LibraryCollections["tracks"][number]["files"]) =>
   files.map(({ path: _path, ...rest }) => rest);
 
-const summaryMetadata = <M extends Record<string, unknown>>(metadata: M | null) => {
-  if (!metadata) return null;
-  const { trackList, tags, ...rest } = withoutLidarrFields(metadata);
-  if (!tags || typeof tags !== "object") return rest;
-  return {
+const stripRawGenreFields = (container: unknown) => {
+  if (!isRecord(container)) return undefined;
+  const { genre: _genre, genres: _genres, ...rest } = container;
+  return Object.keys(rest).length ? rest : undefined;
+};
+
+const readReleaseTypeTag = (tags: Record<string, unknown>) => {
+  if ("releaseType" in tags) return tags.releaseType;
+  if ("releasetype" in tags) return tags.releasetype;
+  return undefined;
+};
+
+const readFallbackTagGenres = (tags: Record<string, unknown>, resolvedGenres: string[]) => {
+  if (resolvedGenres.length) return [];
+  const raw = "genres" in tags ? tags.genres : tags.genre;
+  return raw !== undefined ? normalizeRawGenres(raw) : [];
+};
+
+const summaryMetadata = <M extends Record<string, unknown>>(
+  metadata: M | null,
+  resolvedGenres: string[] = [],
+) => {
+  if (!metadata && !resolvedGenres.length) return null;
+  const {
+    trackList: _trackList,
+    tags,
+    common,
+    genres: _genres,
+    genre: _genre,
+    ...rest
+  } = metadata ? withoutLidarrFields(metadata) : {};
+  const cleanedCommon = stripRawGenreFields(common);
+  const next: Record<string, unknown> = {
     ...rest,
-    tags: {
-      ...("genres" in tags ? { genre: tags.genres } : "genre" in tags && { genre: tags.genre }),
-      ...("releaseType" in tags
-        ? { releasetype: tags.releaseType }
-        : "releasetype" in tags && { releasetype: tags.releasetype }),
-    },
+    ...(cleanedCommon && { common: cleanedCommon }),
+    ...(resolvedGenres.length && { genres: resolvedGenres }),
   };
+  if (!isRecord(tags)) return next;
+  const releaseType = readReleaseTypeTag(tags);
+  const cleanedTagGenres = readFallbackTagGenres(tags, resolvedGenres);
+  const nextTags = {
+    ...(cleanedTagGenres.length && { genre: cleanedTagGenres }),
+    ...(releaseType !== undefined && { releasetype: releaseType }),
+  };
+  return Object.keys(nextTags).length ? { ...next, tags: nextTags } : next;
+};
+
+const trackMetadataWithGenres = (
+  metadata: Record<string, unknown> | null,
+  resolvedGenres: string[],
+) => {
+  if (!metadata && !resolvedGenres.length) return null;
+  const cleaned = metadata ? withoutLidarrFields(metadata) : {};
+  const { genres: _genres, genre: _genre, tags, common, ...rest } = cleaned;
+  const cleanedCommon = stripRawGenreFields(common);
+  const cleanedTags = stripRawGenreFields(tags);
+  const next: Record<string, unknown> = {
+    ...rest,
+    ...(cleanedCommon && { common: cleanedCommon }),
+    ...(resolvedGenres.length && { genres: resolvedGenres }),
+    ...(cleanedTags && { tags: cleanedTags }),
+  };
+  return next;
 };
 
 const publicAlbum = (
@@ -115,14 +170,16 @@ const publicAlbum = (
   favoriteKeys: Set<string> | null,
   customArtwork: number | undefined,
   artworkVersion: string | undefined,
+  resolvedGenres: string[],
 ) => {
+  const { indexedGenres: _indexedGenres, ...cleanAlbum } = album;
   const defaultCoverUrl = buildLibraryArtworkUrl("album", album.id, artworkVersion);
   const customArtworkUrl = customArtwork
     ? buildCustomArtworkUrl("album", album.id, customArtwork)
     : null;
   return {
-    ...album,
-    metadata: summaryMetadata(album.metadata),
+    ...cleanAlbum,
+    metadata: summaryMetadata(album.metadata, resolvedGenres),
     coverUrl: customArtworkUrl ?? defaultCoverUrl,
     ...(customArtworkUrl && { defaultCoverUrl, customArtworkUrl }),
     ...(favoriteKeys && { userFavorite: favoriteKeys.has(`album:${album.identityKey}`) }),
@@ -141,25 +198,55 @@ export function buildPublicLibrary(
     library.artists.map((artist) => artist.id),
     library.albums.map((album) => album.id),
   );
+  const artistsById = new Map(library.artists.map((artist) => [artist.id, artist]));
+  const albumsById = new Map(library.albums.map((album) => [album.id, album]));
+  const tracksById = new Map(library.tracks.map((track) => [track.id, track]));
   return {
-    artists: library.artists.map((artist) => ({
-      ...publicEntity("artist", artist, favoriteKeys),
-      metadata: summaryMetadata(artist.metadata),
-      coverUrl: buildLibraryArtworkUrl("artist", artist.id, artistVersions.get(String(artist.id))),
-    })),
-    albums: library.albums.map((album) =>
-      publicAlbum(
+    artists: library.artists.map((artist) => {
+      const { indexedGenres, ...cleanArtist } = artist;
+      const resolvedGenres = indexedGenres?.catalog.length
+        ? indexedGenres.catalog
+        : (indexedGenres?.file ?? []);
+      return {
+        ...publicEntity("artist", cleanArtist, favoriteKeys),
+        metadata: summaryMetadata(artist.metadata, resolvedGenres),
+        coverUrl: buildLibraryArtworkUrl(
+          "artist",
+          artist.id,
+          artistVersions.get(String(artist.id)),
+        ),
+      };
+    }),
+    albums: library.albums.map((album) => {
+      const artist = artistsById.get(album.artistId);
+      const trackGenres = album.trackIds.map((id) => tracksById.get(id)?.indexedGenres);
+      const resolvedGenres = resolveEffectiveAlbumGenresFromIndexed(
+        album.indexedGenres,
+        artist?.indexedGenres,
+        trackGenres,
+      );
+      return publicAlbum(
         album,
         favoriteKeys,
         albumArtwork.get(String(album.id)),
         albumVersions.get(String(album.id)),
-      ),
-    ),
+        resolvedGenres,
+      );
+    }),
     tracks: library.tracks.map((track) => {
+      const { indexedGenres, ...cleanTrack } = track;
+      const albumId = track.albums[0]?.albumId ?? null;
+      const album = albumId ? albumsById.get(albumId) : undefined;
+      const artist = album ? artistsById.get(album.artistId) : undefined;
+      const resolvedGenres = resolveEffectiveTrackGenresFromIndexed(
+        album?.indexedGenres,
+        artist?.indexedGenres,
+        indexedGenres,
+      );
       const item = {
-        ...publicEntity("song", track, favoriteKeys),
+        ...publicEntity("song", cleanTrack, favoriteKeys),
         files: publicTrackFiles(track.files),
-        metadata: track.metadata && withoutLidarrFields(track.metadata),
+        metadata: trackMetadataWithGenres(track.metadata, resolvedGenres),
       };
       const customArtwork = trackArtwork.get(String(track.id));
       return customArtwork

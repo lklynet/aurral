@@ -6,6 +6,7 @@ import { useTrackFavorites } from "../hooks/useTrackFavorites";
 import ArtworkImage from "./ArtworkImage";
 import {
   lazy,
+  memo,
   Suspense,
   use,
   useCallback,
@@ -14,6 +15,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
+  type HTMLAttributes,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
@@ -47,6 +50,7 @@ import Tooltip from "./Tooltip";
 import TooltipButton from "./TooltipButton";
 import RouteLink from "./RouteLink";
 import { MainScrollContext } from "../contexts/mainScrollContext.ts";
+import { formatDate } from "../utils/dateTime.ts";
 import { groupMenuItems, LibraryItemMenu } from "./LibraryItemMenu";
 import {
   NO_TRACKS_SELECTED,
@@ -63,6 +67,7 @@ const SORTABLE_HEADINGS = {
   artist: "artist",
   album: "album",
   year: "year",
+  addedAt: "added",
 } as const;
 
 export function PreviewChip({
@@ -83,6 +88,50 @@ export function PreviewChip({
 const ROW_SIZE_ESTIMATE = 56;
 const SECTION_SIZE_ESTIMATE = 46;
 const learnedRowSizes = new Map<string, number>();
+
+export function recordLearnedRowSize(sizes: Map<string, number>, variant: string, size: number) {
+  if (!Number.isFinite(size) || size <= 0) return;
+  const existing = sizes.get(variant);
+  if (existing === undefined || size < existing) {
+    sizes.set(variant, size);
+  }
+}
+
+export function virtualSliceStyle(offset: number): CSSProperties {
+  return {
+    position: "absolute",
+    insetInline: 0,
+    top: 0,
+    transform: `translateY(${offset}px)`,
+  };
+}
+
+function TrackRowElement({
+  index,
+  rowKey,
+  dragRef,
+  measure,
+  rowRefs,
+  ...props
+}: HTMLAttributes<HTMLDivElement> & {
+  index: number | null;
+  rowKey: string;
+  dragRef?: ((node: HTMLElement | null) => void) | undefined;
+  measure?: ((node: Element | null) => void) | undefined;
+  rowRefs: RefObject<Map<string, HTMLDivElement>>;
+}) {
+  const ref = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (index === null) return;
+      dragRef?.(node);
+      measure?.(node);
+      if (node) rowRefs.current.set(rowKey, node);
+      else rowRefs.current.delete(rowKey);
+    },
+    [dragRef, index, measure, rowKey, rowRefs],
+  );
+  return <div ref={ref} data-index={index ?? undefined} {...props} />;
+}
 
 type SortableHeading = keyof typeof SORTABLE_HEADINGS;
 type SortKey = (typeof SORTABLE_HEADINGS)[SortableHeading];
@@ -137,6 +186,7 @@ export type TrackListRow = TrackPlayback & {
   detail?: ReactNode;
   reason?: ReactNode;
   addedBy?: string | null;
+  addedAt?: number | null;
   trailing?: ReactNode;
   active?: boolean;
   missing?: boolean;
@@ -517,6 +567,7 @@ function TrackListHeader({
   showReason,
   showAddedBy,
   showYear,
+  showAddedAt,
   showPopular,
 }: {
   rowIndex: number | undefined;
@@ -525,6 +576,7 @@ function TrackListHeader({
   showReason: boolean;
   showAddedBy: boolean;
   showYear: boolean;
+  showAddedAt: boolean;
   showPopular: boolean;
 }) {
   return (
@@ -561,6 +613,14 @@ function TrackListHeader({
       {showYear ? (
         <HeadingCell id="year" label="Year" sort={sort} className="native-library-track__year" />
       ) : null}
+      {showAddedAt ? (
+        <HeadingCell
+          id="addedAt"
+          label="Date added"
+          sort={sort}
+          className="native-library-track__added-at"
+        />
+      ) : null}
       {showPopular ? <span role="columnheader" /> : null}
       <span role="columnheader" className="native-library-track__time">
         Time
@@ -576,6 +636,7 @@ function buildTrackListClassName({
   showYear,
   showReason,
   showAddedBy,
+  showAddedAt,
   wideTime,
   showPopular,
 }: {
@@ -583,6 +644,7 @@ function buildTrackListClassName({
   showYear: boolean;
   showReason: boolean;
   showAddedBy: boolean;
+  showAddedAt: boolean;
   wideTime: boolean;
   showPopular: boolean;
 }) {
@@ -592,6 +654,7 @@ function buildTrackListClassName({
     showYear ? "native-library-track-list--year" : "",
     showReason ? "native-library-track-list--reason" : "",
     showAddedBy ? "native-library-track-list--added-by" : "",
+    showAddedAt ? "native-library-track-list--added-at" : "",
     wideTime ? "native-library-track-list--wide-time" : "",
     showPopular ? "native-library-track-list--popular" : "",
   ]
@@ -611,6 +674,7 @@ type TrackListProps = {
   showYear?: boolean;
   showReason?: boolean;
   showAddedBy?: boolean;
+  showAddedAt?: boolean;
   wideTime?: boolean;
   variant?: "collection" | "release" | "compact";
   sort?: TrackSort | null;
@@ -624,6 +688,20 @@ function rowCover(row: TrackListRow, playLabel: string) {
   return { ...row.cover, onOpen: row.onPlay, playLabel };
 }
 
+const TrackAddedAt = memo(function TrackAddedAt({
+  addedAt,
+}: {
+  addedAt: number | null | undefined;
+}) {
+  if (addedAt == null) return <span className="native-library-track__added-at">—</span>;
+  const date = new Date(addedAt);
+  return (
+    <time className="native-library-track__added-at" dateTime={date.toISOString()}>
+      {formatDate(date, { year: "numeric", month: "short", day: "numeric" })}
+    </time>
+  );
+});
+
 function TrackArtist({ row }: { row: TrackListRow }) {
   return row.downloadStatus ? (
     <span className="native-library-track__artist track-download-artist">
@@ -632,6 +710,45 @@ function TrackArtist({ row }: { row: TrackListRow }) {
     </span>
   ) : (
     <TrackLink link={row.artist} className="native-library-track__artist" />
+  );
+}
+
+function TrackRowDetailCells({
+  row,
+  showReason,
+  showAddedBy,
+  showYear,
+  showAddedAt,
+}: {
+  row: TrackListRow;
+  showReason: boolean;
+  showAddedBy: boolean;
+  showYear: boolean;
+  showAddedAt: boolean;
+}) {
+  return (
+    <>
+      {showReason ? (
+        <Cell>
+          <span className="native-library-track__reason">{row.reason}</span>
+        </Cell>
+      ) : null}
+      {showAddedBy ? (
+        <Cell>
+          <span className="native-library-track__added-by">{row.addedBy}</span>
+        </Cell>
+      ) : null}
+      {showYear ? (
+        <Cell>
+          <span className="native-library-track__year">{row.year}</span>
+        </Cell>
+      ) : null}
+      {showAddedAt ? (
+        <Cell>
+          <TrackAddedAt addedAt={row.addedAt} />
+        </Cell>
+      ) : null}
+    </>
   );
 }
 
@@ -647,6 +764,7 @@ function TrackRowCells({
   showReason,
   showAddedBy,
   showYear,
+  showAddedAt,
   showPopular,
 }: {
   row: TrackListRow;
@@ -660,6 +778,7 @@ function TrackRowCells({
   showReason: boolean;
   showAddedBy: boolean;
   showYear: boolean;
+  showAddedAt: boolean;
   showPopular: boolean;
 }) {
   const { Icon, label } = playbackAction(row);
@@ -700,21 +819,13 @@ function TrackRowCells({
           </Cell>
         </>
       ) : null}
-      {showReason ? (
-        <Cell>
-          <span className="native-library-track__reason">{row.reason}</span>
-        </Cell>
-      ) : null}
-      {showAddedBy ? (
-        <Cell>
-          <span className="native-library-track__added-by">{row.addedBy}</span>
-        </Cell>
-      ) : null}
-      {showYear ? (
-        <Cell>
-          <span className="native-library-track__year">{row.year}</span>
-        </Cell>
-      ) : null}
+      <TrackRowDetailCells
+        row={row}
+        showReason={showReason}
+        showAddedBy={showAddedBy}
+        showYear={showYear}
+        showAddedAt={showAddedAt}
+      />
       {showPopular ? (
         <Cell>
           <TrackRowPopular popular={row.popular} />
@@ -979,9 +1090,75 @@ const TRACK_LIST_DEFAULTS = {
   showYear: false,
   showReason: false,
   showAddedBy: false,
+  showAddedAt: false,
   wideTime: false,
   onReorder: null as ((keys: TrackListRow["key"][]) => void) | null,
 };
+
+function useTrackListVirtualizer({
+  items,
+  variant,
+  pickedIndex,
+  listNode,
+}: {
+  items: Array<{ key: string; section: boolean }>;
+  variant: "collection" | "release" | "compact";
+  pickedIndex: number;
+  listNode: HTMLDivElement | null;
+}) {
+  const scroller = use(MainScrollContext);
+  const windowed = variant !== "compact" && scroller !== null;
+  const [scrollMargin, setScrollMargin] = useState(0);
+  const [rowEstimate, setRowEstimate] = useState(
+    () => learnedRowSizes.get(variant) ?? ROW_SIZE_ESTIMATE,
+  );
+  const [estimateVariant, setEstimateVariant] = useState(variant);
+  if (estimateVariant !== variant) {
+    setEstimateVariant(variant);
+    setRowEstimate(learnedRowSizes.get(variant) ?? ROW_SIZE_ESTIMATE);
+  }
+  const getItemKey = useCallback((index: number) => items[index]?.key ?? index, [items]);
+  const virtualizer = useVirtualizer({
+    count: items.length,
+    enabled: windowed,
+    getScrollElement: () => scroller?.current ?? null,
+    initialOffset: () => scroller?.current?.scrollTop ?? 0,
+    getItemKey,
+    estimateSize: (index) => (items[index]?.section ? SECTION_SIZE_ESTIMATE : rowEstimate),
+    measureElement: (element, entry, instance) => {
+      const size = measureElement(element, entry, instance);
+      if (element.classList.contains("native-library-track")) {
+        recordLearnedRowSize(learnedRowSizes, variant, size);
+      }
+      return size;
+    },
+    overscan: 12,
+    scrollMargin,
+    rangeExtractor: (range) => {
+      const indexes = defaultRangeExtractor(range);
+      return pickedIndex < 0 || indexes.includes(pickedIndex)
+        ? indexes
+        : [...indexes, pickedIndex].sort((left, right) => left - right);
+    },
+  });
+
+  useLayoutEffect(() => {
+    const main = scroller?.current;
+    if (!windowed || !listNode || !main) return undefined;
+    const update = () => {
+      const next = Math.round(
+        listNode.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop,
+      );
+      setScrollMargin((current) => (current === next ? current : next));
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(main.firstElementChild ?? listNode);
+    return () => observer.disconnect();
+  }, [listNode, scroller, windowed]);
+
+  return { windowed, scrollMargin, virtualizer };
+}
 
 export function TrackList(rawProps: TrackListProps) {
   const {
@@ -995,6 +1172,7 @@ export function TrackList(rawProps: TrackListProps) {
     showYear,
     showReason,
     showAddedBy,
+    showAddedAt,
     wideTime,
     onReorder,
   } = { ...TRACK_LIST_DEFAULTS, ...rawProps };
@@ -1022,51 +1200,16 @@ export function TrackList(rawProps: TrackListProps) {
     [rows],
   );
   const ids = useMemo(() => rows.map((row) => row.key), [rows]);
-  const getItemKey = useCallback((index: number) => items[index]?.key ?? index, [items]);
   const [pickedKey, setPickedKey] = useState<string | null>(null);
   const pickedIndex =
     pickedKey === null || !onReorder ? -1 : items.findIndex((item) => item.key === pickedKey);
 
-  const scroller = use(MainScrollContext);
-  const windowed = variant !== "compact" && scroller !== null;
-  const [scrollMargin, setScrollMargin] = useState(0);
-  const virtualizer = useVirtualizer({
-    count: items.length,
-    enabled: windowed,
-    getScrollElement: () => scroller?.current ?? null,
-    initialOffset: () => scroller?.current?.scrollTop ?? 0,
-    getItemKey,
-    estimateSize: (index) =>
-      items[index]?.section
-        ? SECTION_SIZE_ESTIMATE
-        : (learnedRowSizes.get(variant) ?? ROW_SIZE_ESTIMATE),
-    measureElement: (element, entry, instance) => {
-      const size = measureElement(element, entry, instance);
-      if (element.classList.contains("native-library-track")) learnedRowSizes.set(variant, size);
-      return size;
-    },
-    overscan: 12,
-    scrollMargin,
-    rangeExtractor: (range) => {
-      const indexes = defaultRangeExtractor(range);
-      return pickedIndex < 0 || indexes.includes(pickedIndex)
-        ? indexes
-        : [...indexes, pickedIndex].sort((left, right) => left - right);
-    },
+  const { windowed, scrollMargin, virtualizer } = useTrackListVirtualizer({
+    items,
+    variant,
+    pickedIndex,
+    listNode,
   });
-
-  useLayoutEffect(() => {
-    const main = scroller?.current;
-    if (!windowed || !listNode || !main) return undefined;
-    const update = () =>
-      setScrollMargin(
-        listNode.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop,
-      );
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(main.firstElementChild ?? listNode);
-    return () => observer.disconnect();
-  }, [listNode, scroller, windowed]);
 
   const [flashKey, setFlashKey] = useState<string | null>(null);
   const { key: navigationKey } = useLocation();
@@ -1104,20 +1247,18 @@ export function TrackList(rawProps: TrackListProps) {
   const headerRows = Number(variant !== "compact");
   const rowIndexOf = (index: number) => (windowed ? index + headerRows + 1 : undefined);
   const previewHover = usePreviewHover();
+  const measureRow = windowed ? virtualizer.measureElement : undefined;
   const renderRow = (row: TrackListRow, index: number | null, drag: TrackRowDrag | null) => {
     const key = String(row.key);
     const pick = pickRow(row, index);
     return (
-      <div
+      <TrackRowElement
         key={row.key}
-        data-index={index ?? undefined}
-        ref={(node) => {
-          if (index === null) return;
-          drag?.ref(node);
-          if (windowed) virtualizer.measureElement(node);
-          if (node) rowRefs.current.set(String(row.key), node);
-          else rowRefs.current.delete(String(row.key));
-        }}
+        index={index}
+        rowKey={key}
+        dragRef={drag?.ref}
+        measure={measureRow}
+        rowRefs={rowRefs}
         style={drag?.style}
         className={buildTrackRowClassName(row, index, drag, flashKey === key)}
         data-library-menu-target
@@ -1142,9 +1283,10 @@ export function TrackList(rawProps: TrackListProps) {
           showReason={showReason}
           showAddedBy={showAddedBy}
           showYear={showYear}
+          showAddedAt={showAddedAt}
           showPopular={showPopular}
         />
-      </div>
+      </TrackRowElement>
     );
   };
 
@@ -1156,7 +1298,7 @@ export function TrackList(rawProps: TrackListProps) {
         <div
           key={item.key}
           data-index={index}
-          ref={windowed ? virtualizer.measureElement : undefined}
+          ref={measureRow}
           className="native-library-track-section"
           role="row"
           aria-rowindex={rowIndexOf(index)}
@@ -1196,7 +1338,6 @@ export function TrackList(rawProps: TrackListProps) {
   );
   const shown = virtualItems.filter((item) => item !== pinned);
   const first = shown[0];
-  const last = shown.at(-1);
   const renderList = (SortableRow: SortableTrackRowComponent | null) => (
     <div
       ref={setListNode}
@@ -1205,16 +1346,22 @@ export function TrackList(rawProps: TrackListProps) {
         windowed
           ? {
               position: "relative",
+              height: virtualizer.getTotalSize(),
               overflowAnchor: "none",
-              paddingTop: first ? first.start - scrollMargin : 0,
-              paddingBottom: virtualizer.getTotalSize() - (last ? last.end - scrollMargin : 0),
             }
           : undefined
       }
     >
-      {windowed
-        ? virtualItems.map((item) => renderItem(item.index, SortableRow))
-        : items.map((_, index) => renderItem(index, SortableRow))}
+      {windowed ? (
+        <>
+          {pinned ? renderItem(pinned.index, SortableRow) : null}
+          <div role="none" style={virtualSliceStyle(first ? first.start - scrollMargin : 0)}>
+            {shown.map((item) => renderItem(item.index, SortableRow))}
+          </div>
+        </>
+      ) : (
+        items.map((_, index) => renderItem(index, SortableRow))
+      )}
     </div>
   );
 
@@ -1243,11 +1390,13 @@ export function TrackList(rawProps: TrackListProps) {
           showYear,
           showReason,
           showAddedBy,
+          showAddedAt,
           wideTime,
           showPopular,
         })}
         role="grid"
         aria-label={label}
+        data-windowed={windowed ? "" : undefined}
         data-touch-selection={touchSelection || undefined}
         aria-multiselectable={picking}
         aria-rowcount={rowIndexOf(items.length - 1)}
@@ -1260,6 +1409,7 @@ export function TrackList(rawProps: TrackListProps) {
             showReason={showReason}
             showAddedBy={showAddedBy}
             showYear={showYear}
+            showAddedAt={showAddedAt}
             showPopular={showPopular}
           />
         )}

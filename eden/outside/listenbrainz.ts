@@ -2,6 +2,7 @@ import { pageOf, releaseDate, type Music, type Outside, type Track } from "./mus
 
 const PLAYLIST_EXTENSION = "https://musicbrainz.org/doc/jspf#playlist";
 const WEEKLY_JAMS = "ede00000-0000-4000-8000-0000000000a1";
+const EXPLORATION = "ede00000-0000-4000-8000-0000000000a3";
 const ROAD_TRIP = "ede00000-0000-4000-8000-0000000000a2";
 const LISTENS = 600;
 const LISTEN_GAP_SECONDS = 3 * 3600;
@@ -46,6 +47,7 @@ function playlists(music: Music, user: string) {
   });
   return {
     created: [
+      playlist(EXPLORATION, "Weekly Exploration", music.hits.slice(55, 85), "weekly-exploration"),
       playlist(WEEKLY_JAMS, `Weekly Jams for ${user}`, music.hits.slice(0, 30), "weekly-jams"),
     ],
     own: [playlist(ROAD_TRIP, "Road trip", music.hits.slice(30, 55))],
@@ -82,6 +84,17 @@ function respondUserEndpoint(
         },
       }));
     return { payload: { count: rows.length, user_id: user, listens: rows } };
+  }
+  if (part === "similar-users") return { payload: [{ user_name: "juniper", similarity: 0.81 }] };
+  if (part === "recordings") {
+    const recordings = music.hits.slice(0, 50).map((track) => ({
+      track_name: track.title,
+      recording_mbid: track.id,
+      artist_name: track.artist.name,
+      artist_mbids: [track.artist.id],
+      release_name: track.album.title,
+    }));
+    return { payload: { recordings, user_id: user, count: recordings.length } };
   }
   if (part === "artists") {
     const artists = pageOf(music.popular, url, "count", "offset").map((artist, index) => ({
@@ -194,7 +207,7 @@ export const listenbrainz: Outside = {
       respondSitewideEndpoint(path, url, music) ?? respondMetadataEndpoint(path, url, music);
     if (direct !== undefined) return direct;
     const [, user, part, kind] =
-      /^\/1\/(?:stats\/)?user\/([^/]+)\/(\w+)(?:\/(\w+))?$/.exec(path) ?? [];
+      /^\/1\/(?:stats\/)?user\/([^/]+)\/([\w-]+)(?:\/(\w+))?$/.exec(path) ?? [];
     if (user && part) return respondUserEndpoint(user, part, kind, url, music);
     return respondPlaylistById(path, music);
   },

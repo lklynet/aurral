@@ -123,6 +123,46 @@ function ArtistBio({ name, bio }: { name: string; bio: string }) {
 
 const TAG_LIMIT = 10;
 const LINK_LIMIT = 5;
+const RELATION_LIMIT = 8;
+
+type ArtistConnection = NonNullable<ArtistDetailsResponse["artistRelations"]>[number];
+
+function ArtistConnectionsRow({
+  label,
+  items,
+  expanded,
+  onExpand,
+}: {
+  label: string;
+  items: ArtistConnection[];
+  expanded: boolean;
+  onExpand: () => void;
+}) {
+  if (items.length === 0) return null;
+  const visible = expanded ? items : items.slice(0, RELATION_LIMIT);
+  const hidden = items.length - visible.length;
+  return (
+    <>
+      <dt>{label}</dt>
+      <dd className="artist-about-facts__list">
+        {visible.map((entry) => (
+          <RouteLink
+            key={`${entry.relation}-${entry.id}`}
+            to={`/artist/${encodeURIComponent(entry.id)}`}
+            state={{ artistName: entry.name }}
+          >
+            {entry.name}
+          </RouteLink>
+        ))}
+        {hidden > 0 ? (
+          <button type="button" className="artist-about-facts__more" onClick={onExpand}>
+            {hidden} more
+          </button>
+        ) : null}
+      </dd>
+    </>
+  );
+}
 
 function buildArtistExternalLinks(artist: Partial<ArtistDetailsResponse>): RelationLink[] {
   const validId = artist.id && UUID_REGEX.test(artist.id) ? artist.id : null;
@@ -195,14 +235,55 @@ function ArtistAboutLinks({
   );
 }
 
+function ArtistConnectionsRows({ relations }: { relations: ArtistConnection[] | undefined }) {
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const groups = useMemo(() => {
+    const all = relations ?? [];
+    return [
+      { key: "members", label: "Members", items: all.filter((e) => e.relation === "member") },
+      { key: "memberOf", label: "Member of", items: all.filter((e) => e.relation === "memberOf") },
+      {
+        key: "related",
+        label: "Related",
+        items: all.filter(
+          (e) =>
+            e.relation === "subgroup" ||
+            e.relation === "parentGroup" ||
+            e.relation === "collaboration",
+        ),
+      },
+    ];
+  }, [relations]);
+  const expand = (key: string) => setExpanded((prev) => new Set(prev).add(key));
+  return (
+    <>
+      {groups.map((group) => (
+        <ArtistConnectionsRow
+          key={group.key}
+          label={group.label}
+          items={group.items}
+          expanded={expanded.has(group.key)}
+          onExpand={() => expand(group.key)}
+        />
+      ))}
+    </>
+  );
+}
+
+function parseArtistRating(value: unknown) {
+  if (value == null) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 export function ArtistDetailsAbout({ artist }: { artist: Partial<ArtistDetailsResponse> }) {
   const [showAllLinks, setShowAllLinks] = useState(false);
   const tags = useMemo(() => buildArtistTags(artist).slice(0, TAG_LIMIT), [artist]);
   const links = useMemo(() => buildArtistExternalLinks(artist), [artist]);
-  const rawRating = artist.rating?.value != null ? Number(artist.rating.value) : null;
-  const rating = rawRating !== null && Number.isFinite(rawRating) ? rawRating : null;
+  const rating = parseArtistRating(artist.rating?.value);
+  const hasFacts = tags.length > 0 || links.length > 0 || Boolean(artist.artistRelations?.length);
 
-  if (!artist.bio && tags.length === 0 && links.length === 0) return null;
+  if (!artist.bio && !hasFacts) return null;
 
   return (
     <section className="artist-section">
@@ -222,6 +303,7 @@ export function ArtistDetailsAbout({ artist }: { artist: Partial<ArtistDetailsRe
               <dd>{rating.toFixed(1)} / 10</dd>
             </>
           ) : null}
+          <ArtistConnectionsRows relations={artist.artistRelations} />
           {tags.length > 0 ? (
             <>
               <dt>Tags</dt>

@@ -231,9 +231,10 @@ async function buildMoreLikeTracks(
   poolKey: string | null,
   taste: Taste,
   week: number,
-): Promise<CatalogTrack[]> {
+) {
   const collector = createMoreLikeCollector(seed, taste);
   await fillFromRelatedTracks(seed, collector);
+  const listenBrainzSeed = collector.tracks.length ? seed.name : null;
   if (collector.tracks.length < EDITION_SIZE && seed.similar.length) {
     await fillFromSimilarArtists(seed, taste, collector);
   }
@@ -243,7 +244,7 @@ async function buildMoreLikeTracks(
       for (const track of drawRelated(pool, seed, taste, week)) collector.tryAdd(track);
     }
   }
-  return collector.tracks;
+  return { tracks: collector.tracks, listenBrainzSeed };
 }
 
 async function resolveLabelSummary(mbid: string) {
@@ -622,13 +623,13 @@ async function loadResolvedCatalogPlaylist(
       );
     }
     case "more-like": {
-      const tracks = await buildMoreLikeTracks(
+      const { tracks, listenBrainzSeed } = await buildMoreLikeTracks(
         resolved.data.seed,
         resolved.data.key,
         playlistTaste(userId),
         Math.floor(Date.now() / WEEK),
       );
-      return toResolvedPlaylist(
+      const playlist = toResolvedPlaylist(
         id,
         resolved.data.name,
         resolved.data.description,
@@ -636,6 +637,7 @@ async function loadResolvedCatalogPlaylist(
         tracks,
         "weekly",
       );
+      return playlist && { ...playlist, listenBrainzSeed };
     }
   }
 }

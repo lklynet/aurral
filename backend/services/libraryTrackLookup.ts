@@ -1,6 +1,7 @@
 import { db } from "../config/db-sqlite.ts";
 import { selectCanonicalFile } from "./canonicalFileSelector.ts";
 import { albumMediaCondition } from "./libraryQuery/core.ts";
+import { loadDirectGenresBatch } from "./libraryQuery/effectiveGenres.ts";
 import { getLibraryCustomArtworkMaps } from "./customArtworkService.ts";
 import {
   getLibraryForTrackMatches,
@@ -366,15 +367,56 @@ export const indexFocusedLibrary = (
     }
   }
 
+  function collectIndexedGenres(
+    entities: readonly { id: number; indexedGenres?: { catalog: string[]; file: string[] } }[],
+  ) {
+    const catalog = new Map<number, string[]>();
+    const file = new Map<number, string[]>();
+    for (const entity of entities) {
+      if (entity.indexedGenres?.catalog.length)
+        catalog.set(entity.id, entity.indexedGenres.catalog);
+      if (entity.indexedGenres?.file.length) file.set(entity.id, entity.indexedGenres.file);
+    }
+    return { catalog, file };
+  }
+
+  function buildDirectGenresBundle(library: {
+    artists: readonly { id: number; indexedGenres?: { catalog: string[]; file: string[] } }[];
+    albums: readonly { id: number; indexedGenres?: { catalog: string[]; file: string[] } }[];
+    tracks: readonly { id: number; indexedGenres?: { catalog: string[]; file: string[] } }[];
+  }) {
+    const hasAllIndexed =
+      library.artists.every((artist) => artist.indexedGenres !== undefined) &&
+      library.albums.every((album) => album.indexedGenres !== undefined) &&
+      library.tracks.every((track) => track.indexedGenres !== undefined);
+    if (hasAllIndexed) {
+      return {
+        artists: collectIndexedGenres(library.artists),
+        albums: collectIndexedGenres(library.albums),
+        tracks: collectIndexedGenres(library.tracks),
+      };
+    }
+    return loadDirectGenresBatch(db, {
+      artistIds: library.artists.map((artist) => artist.id),
+      albumIds: library.albums.map((album) => album.id),
+      trackIds: library.tracks.map((track) => track.id),
+    });
+  }
+
   const customArtwork =
     preloadedArtwork ??
     getLibraryCustomArtworkMaps(
       library.albums.map((album) => album.id),
       library.tracks.map((track) => track.id),
     );
+  let cachedDirectGenres: ReturnType<typeof loadDirectGenresBatch> | undefined;
 
   return {
     ...library,
+    get directGenres() {
+      cachedDirectGenres ??= buildDirectGenresBundle(library);
+      return cachedDirectGenres;
+    },
     starredAt: viewer.starredAt,
     ratings: viewer.ratings,
     customAlbumArtwork: customArtwork.albums,

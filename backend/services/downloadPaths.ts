@@ -2,11 +2,8 @@ import { readdirSync, type Dirent } from "fs";
 import path from "path";
 import { db } from "../config/db-sqlite.ts";
 import type { LibraryAlbumsRow, LibraryArtistsRow, LibraryMediaFilesRow } from "../db/rows.ts";
-import {
-  getStoredDownloadFolderPath,
-  resolveDefaultDownloadRoot,
-  resolveEnvDownloadFolder,
-} from "./downloadFolderConfig.ts";
+import { resolveDownloadRoot } from "./downloadFolderConfig.ts";
+export { resolveDownloadRoot };
 import {
   buildTrackFileName,
   MAX_PATH_COMPONENT_BYTES,
@@ -20,29 +17,6 @@ import { readLibraryMetadata } from "./libraryMetadata.ts";
 export const PLAYLIST_FILES_DIR = "_playlists";
 export const AURRAL_FLOWS_DIR = "_flows";
 export const LEGACY_PLAYLIST_DIR = "aurral-weekly-flow";
-
-function defaultPlaylistRoot() {
-  return resolveDefaultDownloadRoot();
-}
-
-export function resolveDownloadRoot(explicitRoot?: string | null) {
-  const override = String(explicitRoot ?? "").trim();
-  if (override) {
-    return path.isAbsolute(override) ? override : path.resolve(process.cwd(), override);
-  }
-
-  const stored = getStoredDownloadFolderPath();
-  if (stored) {
-    return path.isAbsolute(stored) ? stored : path.resolve(process.cwd(), stored);
-  }
-
-  const envDownloadFolder = resolveEnvDownloadFolder();
-  if (envDownloadFolder) {
-    return envDownloadFolder;
-  }
-
-  return defaultPlaylistRoot();
-}
 
 const folderKey = (name: string) =>
   name

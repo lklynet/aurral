@@ -8,7 +8,8 @@ import { ArrowLeft, ChevronRight } from "../components/icons.tsx";
 import { useAuth } from "../contexts/AuthContext";
 import { useHistoryServers, usePlex } from "../hooks/useHistoryServers.ts";
 import { queryClient, queryKeys } from "../queryClient.ts";
-import { listeningHistoryQueryOptions, spotifyHistoryQueryOptions } from "../queryOptions.ts";
+import { ListenBrainzSetup } from "./Settings/sections/ListeningSection";
+import { spotifyHistoryQueryOptions } from "../queryOptions.ts";
 import { getApiErrorMessage } from "../utils/api/errors.ts";
 import {
   GOOGLE_TAKEOUT_URL,
@@ -18,9 +19,9 @@ import {
   connectHistoryServer,
   historyServerLabel,
   importHistoryFiles,
-  saveListeningHistory,
   signInWithPlex,
   type HistoryServerProvider,
+  type LoginHistoryServer,
 } from "../utils/api/endpoints/listeningHistory.ts";
 
 const SOURCES = ["spotify", "youtube", "listenbrainz", ...HISTORY_SERVERS] as const;
@@ -38,7 +39,11 @@ const SERVICES = {
     hint: "Google Takeout export",
     icon: <img src={youtube} alt="" />,
   },
-  listenbrainz: { name: "ListenBrainz", hint: "Username", icon: <img src={listenbrainz} alt="" /> },
+  listenbrainz: {
+    name: "ListenBrainz",
+    hint: "Music discovery and optional sharing",
+    icon: <img src={listenbrainz} alt="" />,
+  },
   navidrome: {
     name: historyServerLabel("navidrome"),
     hint: "Server address and login",
@@ -204,34 +209,6 @@ function HistoryField({
   );
 }
 
-function ListenBrainzHistory({ onImported }: { onImported: Imported }) {
-  const { user } = useAuth();
-  const options = listeningHistoryQueryOptions(user?.id);
-  const history = useQuery(options);
-  if (history.isPending) return <p role="status">Loading…</p>;
-  if (history.isError) return <p role="alert">Couldn’t load your ListenBrainz username.</p>;
-  return (
-    <ImportForm
-      action="Use ListenBrainz history"
-      onImported={onImported}
-      submit={async (data) => {
-        const username = String(data.get("username")).trim();
-        if (!username) throw new Error("Enter a ListenBrainz username.");
-        const result = await saveListeningHistory({ listenbrainz: username });
-        queryClient.setQueryData(options.queryKey, result);
-        return "Discover will use your ListenBrainz history.";
-      }}
-    >
-      <p className="onboarding-hint">Use your public ListenBrainz plays to shape Discover.</p>
-      <HistoryField
-        name="username"
-        label="ListenBrainz username"
-        initial={history.data.listenbrainz ?? undefined}
-      />
-    </ImportForm>
-  );
-}
-
 function PlexHistory({ onImported }: { onImported: Imported }) {
   const { user } = useAuth();
   const plex = usePlex();
@@ -260,6 +237,73 @@ function PlexHistory({ onImported }: { onImported: Imported }) {
   );
 }
 
+function LoginServerHistory({
+  source,
+  lastError,
+  initialUrl,
+  initialUsername,
+  needsUrl,
+  onImported,
+}: {
+  source: LoginHistoryServer;
+  lastError?: string | null;
+  initialUrl?: string;
+  initialUsername?: string;
+  needsUrl: boolean;
+  onImported: Imported;
+}) {
+  const fields = HISTORY_SERVER_FIELDS[source];
+  return (
+    <ImportForm
+      action="Connect and import"
+      onImported={onImported}
+      submit={async (data) => {
+        const url = needsUrl ? String(data.get("url") ?? "").trim() : undefined;
+        await connectHistoryServer(source, {
+          ...(url !== undefined && { url }),
+          username: String(data.get("username")),
+          secret: String(data.get("secret")),
+        });
+        return `${fields.label} connected. Importing plays.`;
+      }}
+    >
+      {lastError && (
+        <p role="alert" className="onboarding-error">
+          {lastError}
+        </p>
+      )}
+      <p className="onboarding-hint">{fields.help}</p>
+      {needsUrl ? (
+        <HistoryField
+          name="url"
+          label="Server URL"
+          type="url"
+          placeholder={fields.url}
+          initial={initialUrl}
+        />
+      ) : null}
+      <HistoryField name="username" label={fields.username} initial={initialUsername} />
+      <HistoryField name="secret" label={fields.secret} type="password" />
+    </ImportForm>
+  );
+}
+
+function resolveLoginServerProps(
+  source: LoginHistoryServer,
+  data: NonNullable<ReturnType<typeof useHistoryServers>["data"]>,
+  isAdmin: boolean,
+  supportsShared: boolean,
+) {
+  const server = data.servers.find((entry) => entry.provider === source);
+  const configured = supportsShared ? data.configured[source] : undefined;
+  return {
+    lastError: server?.lastError,
+    initialUrl: configured?.url ?? server?.url,
+    initialUsername: server?.username,
+    needsUrl: isAdmin && !configured?.configured,
+  };
+}
+
 function ServerHistory({
   source,
   onImported,
@@ -267,7 +311,7 @@ function ServerHistory({
   source: HistoryServerProvider;
   onImported: Imported;
 }) {
-  const { user } = useAuth();
+  const { user, hasFeature } = useAuth();
   const servers = useHistoryServers();
   if (servers.isPending) return <p role="status">Loading…</p>;
   if (servers.isError)
@@ -280,43 +324,24 @@ function ServerHistory({
     onImported(message);
   };
   if (source === "plex") return <PlexHistory onImported={connected} />;
-  const fields = HISTORY_SERVER_FIELDS[source];
-  return (
-    <ImportForm
-      action="Connect and import"
-      onImported={connected}
-      submit={async (data) => {
-        await connectHistoryServer(source, {
-          url: String(data.get("url")).trim(),
-          username: String(data.get("username")),
-          secret: String(data.get("secret")),
-        });
-        return `${fields.label} connected. Importing plays.`;
-      }}
-    >
-      {server?.lastError && (
-        <p role="alert" className="onboarding-error">
-          {server.lastError}
-        </p>
-      )}
-      <p className="onboarding-hint">{fields.help}</p>
-      <HistoryField
-        name="url"
-        label="Server URL"
-        type="url"
-        placeholder={fields.url}
-        initial={server?.url}
-      />
-      <HistoryField name="username" label={fields.username} initial={server?.username} />
-      <HistoryField name="secret" label={fields.secret} type="password" />
-    </ImportForm>
+  const loginProps = resolveLoginServerProps(
+    source,
+    servers.data,
+    user?.role === "admin",
+    hasFeature("sharedHistoryServers"),
   );
+  return <LoginServerHistory source={source} {...loginProps} onImported={connected} />;
 }
 
 function SourceDetail({ source, onImported }: { source: Source; onImported: Imported }) {
   if (source === "spotify" || source === "youtube")
     return <FileHistory source={source} onImported={onImported} />;
-  if (source === "listenbrainz") return <ListenBrainzHistory onImported={onImported} />;
+  if (source === "listenbrainz")
+    return (
+      <div className="onboarding-fields">
+        <ListenBrainzSetup onDone={onImported} />
+      </div>
+    );
   return <ServerHistory source={source} onImported={onImported} />;
 }
 
@@ -329,13 +354,19 @@ export default function WelcomeHistory({
   children: ReactNode;
   onImported: Imported;
 }) {
-  const { user, hasPermission } = useAuth();
-  const plex = usePlex(user?.role !== "admin");
+  const { user, hasFeature } = useAuth();
+  const isAdmin = user?.role === "admin";
+  const supportsShared = hasFeature("sharedHistoryServers");
+  const plex = usePlex(!isAdmin);
+  const historyServers = useHistoryServers(!isAdmin);
+  const configured = supportsShared ? historyServers.data?.configured : undefined;
   const navigate = useNavigate();
   const state: unknown = useLocation().state;
   const available = SOURCES.filter((id) => {
-    if (id === "plex") return user?.role === "admin" || plex.data?.connected;
-    if (id === "navidrome" || id === "jellyfin") return hasPermission("accessSettings");
+    if (id === "plex") return isAdmin || plex.data?.connected;
+    if (id === "navidrome" || id === "jellyfin") {
+      return isAdmin || Boolean(configured?.[id].configured);
+    }
     return true;
   });
   const selected = available.find((id) => id === source);

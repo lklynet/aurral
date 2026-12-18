@@ -27,14 +27,17 @@ export function useHistoryServers(enabled = true) {
 }
 
 export function useVisibleHistoryServers(enabled = true) {
-  const { hasPermission } = useAuth();
-  const canManage = hasPermission("accessSettings");
+  const { user, hasFeature } = useAuth();
+  const canManage = user?.role === "admin";
+  const supportsShared = hasFeature("sharedHistoryServers");
   const historyServers = useHistoryServers(enabled);
   const plex = usePlex(enabled && !canManage);
+  const configured = supportsShared ? historyServers.data?.configured : undefined;
   const shownHistoryServers = HISTORY_SERVERS.filter(
     (id) =>
       canManage ||
       (id === "plex" && plex.data?.connected) ||
+      (id !== "plex" && configured?.[id].configured) ||
       historyServers.data?.servers.some((server) => server.provider === id),
   );
   return { historyServers, shownHistoryServers };

@@ -190,7 +190,7 @@ test("rule choices search local values, split individual credits and respect pla
   };
   assert.deepEqual(await values("field=artist"), ["Radiohead"]);
   assert.deepEqual(await values("field=title&q=THIN"), ["Everything"]);
-  assert.deepEqual(await values("field=genre&q=rock"), ["Art rock"]);
+  assert.deepEqual(await values("field=genre&q=rock"), ["Art Rock"]);
   assert.deepEqual(await values("field=credits&role=producers"), ["Nigel Godrich", "Radiohead"]);
   assert.deepEqual(await values("field=credits&role=lyricists"), []);
   assert.deepEqual(await values("field=country&q=kingdom"), ["GB"]);

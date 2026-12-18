@@ -195,6 +195,7 @@ function stubMetadata(calls: string[] = [], related: Record<string, unknown[]> =
     calls.push(url.pathname);
     const [, recording] = /^\/v1\/recording\/([^/]+)\/similar$/.exec(url.pathname) ?? [];
     if (recording && related[recording]) return ok({ tracks: related[recording] });
+    if (url.pathname === "/v1/audio") return ok({ audio: {} });
     if (url.hostname === "data.aurral.org" && url.pathname.startsWith("/v1/artist/")) {
       const mbid = url.pathname.slice("/v1/artist/".length);
       const payload = ARTIST_PAYLOADS[mbid];
@@ -479,13 +480,13 @@ test("merges recording ranks across distinct seeds, filters blocked tracks and s
     "Machinehead",
     "No Rain",
   ]);
-  assert.deepEqual(
-    calls.sort(),
-    [1, 2].map((i) => `/v1/recording/${recording(i)}/similar`),
-  );
+  assert.deepEqual(calls.sort(), [
+    "/v1/audio",
+    ...[1, 2].map((i) => `/v1/recording/${recording(i)}/similar`),
+  ]);
   clearPlaylistRecommendationsCache();
   await getStaticPlaylistRecommendations(1, playlist, { limit: 3 });
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
 });
 
 test("fills thin recording lists from artists while sharing the two-song playlist artist cap", async () => {
