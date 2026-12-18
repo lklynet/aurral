@@ -645,6 +645,37 @@ test("a track request downloads only the track's file from an album torrent and 
   assert.deepEqual(fake.deleted, []);
 });
 
+test("a release whose GUID is a long magnet link is identified by its info hash and still downloads", async () => {
+  await lowlandsTorrent();
+  const hash = "c12fe1c06bba254a9dc9f519b335aa7c1367a88a";
+  const trackers = Array.from({ length: 30 }, (_, index) =>
+    encodeURIComponent(`udp://tracker${index}.example.org:1337/announce`),
+  );
+  const guid = `magnet:?xt=urn:btih:${hash}&dn=Glass+Coast+-+Lowlands&tr=${trackers.join("&tr=")}`;
+  assert.ok(guid.length > 500);
+  fake.releases = [release(guid, "Glass Coast - Lowlands (2020) [FLAC]", 5)];
+  const jobId = createTrackedJob(
+    downloadTracker,
+    {
+      artistName: "Glass Coast",
+      trackName: "Night Drive",
+      albumName: "Lowlands",
+      durationMs: 1000,
+    },
+    "qbittorrent-source",
+  );
+
+  assert.deepEqual(await runPipeline({ jobId, phase: "search", source: "qbittorrent" }), [
+    "search",
+    "download",
+    "poll",
+    "finalize",
+  ]);
+  const job = trackedJob(downloadTracker, jobId);
+  assert.equal(job.status, "done");
+  assert.equal(job.releaseGuid, `album:urn:btih:${hash}`);
+});
+
 test("a track request downloads a private torrent in full but still files only the picked track", async () => {
   await lowlandsTorrent(undefined, { private: true });
   const jobId = createTrackedJob(

@@ -73,6 +73,14 @@ async function deleteDownloadTags(tags: string[]) {
   }
 }
 
+// Indexers often use the release's magnet link as its GUID, and one that lists
+// many trackers outgrows a result ID. The magnet's exact topic (its info hash)
+// identifies the same torrent and stays short.
+function releaseId(guid: string | null | undefined) {
+  if (!guid || !/^magnet:\?/i.test(guid)) return guid;
+  return new URLSearchParams(guid.slice(guid.indexOf("?") + 1)).get("xt") || guid;
+}
+
 async function searchReleases(album: AlbumQuery, upgrade: Upgrade) {
   const indexers = await prowlarrClient.getEnabledTorrentIndexers();
   if (indexers.length === 0)
@@ -257,7 +265,7 @@ export const qbittorrentSource = {
         throw new DownloadSourceError(`Prowlarr search failed: ${failure(error)}`);
       });
       return ranked.map(({ raw, resolvedAlbumName }) => ({
-        id: raw.release.guid || String(raw.downloadUrl),
+        id: releaseId(raw.release.guid) || String(raw.downloadUrl),
         title: String(resolvedAlbumName),
         artist: album.artist || raw.release.title,
         data: { downloadUrl: raw.release.downloadUrl, magnetUrl: raw.release.magnetUrl },
