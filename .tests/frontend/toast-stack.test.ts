@@ -52,3 +52,10 @@ test("toasts with their own action stay separate even when the message repeats",
   const { kept } = stackToast([undo("u1", "Queue cleared")], undo("u2", "Queue cleared"), 3);
   assert.deepEqual(ids(kept), ["u2", "u1"]);
 });
+
+test("leaves room for feedback when persistent notices fill the stack", () => {
+  const notices = [toast("folder", Infinity), toast("version", Infinity)];
+  const { kept, evicted } = stackToast(notices, undo("u", "Queue cleared"), 2);
+  assert.deepEqual(ids(kept), ["u", "folder", "version"]);
+  assert.deepEqual(ids(evicted), []);
+});

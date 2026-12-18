@@ -3077,6 +3077,8 @@ textarea:disabled {
   transform: scale(0.96);
 }
 
+.app-toast:has(.status-warning) + .app-toast,
+.app-toast + .app-toast:has(.status-warning),
 .app-toast-stack:focus-within .app-toast + .app-toast {
   margin-top: 0.5rem;
   opacity: 1;
@@ -3172,6 +3174,46 @@ textarea:disabled {
   overflow-wrap: anywhere;
 }
 
+.status-warning summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem;
+  min-height: 1.5rem;
+  font-weight: 600;
+}
+
+.status-warning summary::-webkit-details-marker {
+  display: none;
+}
+
+.status-warning summary span {
+  flex-shrink: 0;
+}
+
+.status-warning[open] summary span:first-child,
+.status-warning:not([open]) summary span:last-child {
+  display: none;
+}
+
+.status-warning summary span,
+.status-warning p,
+.status-warning code {
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-sm);
+}
+
+.status-warning p {
+  margin: 0.125rem 0 0;
+}
+
+.status-warning code {
+  display: block;
+  margin-top: 0.25rem;
+  font-family: var(--font-mono);
+  font-size: var(--aurral-font-xs);
+}
+
 .app-toast__action {
   flex-shrink: 0;
   padding: 0.25rem 0.5rem;
@@ -3250,6 +3292,10 @@ textarea:disabled {
 @media (max-width: 767px) {
   .app-toast-container {
     --toast-top: 4.25rem;
+  }
+
+  body:has(.app-section-bar) .app-toast-container:has(.status-warning) {
+    --toast-top: 7.25rem;
   }
 
   body:has(.now-playing-backdrop.is-open) .app-toast-container {
@@ -9346,20 +9392,6 @@ button.playlist-detail__cover {
   background: color-mix(in srgb, var(--aurral-danger) 8%, var(--aurral-surface-raised));
 }
 
-.app-status-banner--warning {
-  border-color: color-mix(in srgb, var(--aurral-warning) 28%, var(--aurral-border));
-  background: color-mix(in srgb, var(--aurral-warning) 8%, var(--aurral-surface-raised));
-}
-
-.app-status-banner--dismissible {
-  align-items: center;
-  padding: 0.75rem 0.75rem 0.75rem 1rem;
-}
-
-.app-status-banner__version {
-  font-family: var(--font-mono);
-}
-
 .app-status-banner__icon {
   width: 1.25rem;
   height: 1.25rem;
@@ -9371,16 +9403,8 @@ button.playlist-detail__cover {
   color: var(--aurral-danger);
 }
 
-.app-status-banner__icon--warning {
-  color: var(--aurral-warning);
-}
-
 .app-status-banner__text--error {
   color: var(--aurral-danger);
-}
-
-.app-status-banner__text--warning {
-  color: var(--aurral-warning);
 }
 
 .reload-prompt {

@@ -13,6 +13,8 @@ export function stackToast(toasts: ToastItem[], toast: ToastItem, max: number) {
   const next = [toast, ...toasts.filter((entry) => !repeats(entry, toast))];
   const overflow = next.length - max;
   const evicted =
-    overflow > 0 ? next.filter((entry) => entry.duration !== Infinity).slice(-overflow) : [];
+    overflow > 0
+      ? next.filter((entry) => entry !== toast && entry.duration !== Infinity).slice(-overflow)
+      : [];
   return { kept: next.filter((entry) => !evicted.includes(entry)), evicted };
 }
