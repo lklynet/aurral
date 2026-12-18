@@ -460,7 +460,10 @@ async function assignAlbumFiles(
         verified: getPayloadCandidate<AlbumGrabCandidate>(payload)?.releaseVerified === true,
       })
     : { accepted: [], rejected: [], unreadableCount: 0 };
-  return { ...assigned, accepted: picked ? [picked, ...assigned.accepted] : assigned.accepted };
+  const joined = picked
+    ? assigned.accepted.filter((match) => match.filePath !== picked.filePath)
+    : assigned.accepted;
+  return { ...assigned, accepted: picked ? [picked, ...joined] : joined };
 }
 
 async function finalizeAlbumGrabOutcome<Payload extends PipelinePayload>(
