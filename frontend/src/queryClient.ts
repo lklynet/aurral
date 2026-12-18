@@ -274,6 +274,7 @@ export const queryKeys = {
   settingsTasks: ["settings", "tasks"],
   logsRoot: ["settings", "logs"],
   logProblems: ["settings", "logs", "problems"],
+  logTriageKeys: ["settings", "logs", "triage-keys"],
   logs: (filters: Record<string, string>): QueryKey => ["settings", "logs", "lines", filters],
   prowlarrIndexers: ["settings", "prowlarr-indexers"],
   tasteFeedback: (userId: MaybeId): QueryKey => ["discovery", "feedback", userId],

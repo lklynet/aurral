@@ -624,6 +624,7 @@ export interface PluginDevKeysRow {
   created_at: number;
   expires_at: number;
   last_used_at: number | null;
+  scope: string;
 }
 
 export interface PluginUserPreferencesRow {

@@ -14,6 +14,7 @@ import {
 } from "../services/auth.ts";
 import { reauthRequiredPayload } from "../services/authMethods.ts";
 import { isBlockedForPluginUserAccess } from "../services/plugins/pluginUserTokens.ts";
+import { extractScopedBearerKey } from "../services/scopedKeys.ts";
 import type { AppEnv, RequestUser } from "./requestUser.ts";
 
 type SignedIn = AppEnv & { Variables: { user: RequestUser } };
@@ -200,9 +201,18 @@ function rejectUnauthenticated(
   return null;
 }
 
+const isTriageLogRequest = (method: string, path: string) =>
+  (method === "GET" &&
+    (path === "/api/logs" || path === "/api/logs/problems" || path === "/api/logs/export")) ||
+  (method === "POST" && path === "/api/logs/fresh");
+
+const hasTriageBearer = (c: Context<AppEnv>) =>
+  Boolean(extractScopedBearerKey("triage", c.req.header("authorization")));
+
 export const authenticate = createMiddleware<AppEnv>(async (c, next) => {
   const { method, path } = c.req;
   if (!path.startsWith("/api") || isOpen(method, path)) return next();
+  if (isTriageLogRequest(method, path) && hasTriageBearer(c)) return next();
   const credentials = requestCredentials(c);
   const crossSite = isCrossSite(credentials);
   const linkToken = acceptsLinkToken(method, path);
@@ -219,6 +229,7 @@ export const authenticate = createMiddleware<AppEnv>(async (c, next) => {
 export const authenticateConnect = createMiddleware<AppEnv>(async (c, next) => {
   const { method, path } = c.req;
   if (!path.startsWith("/api") || isConnectOpen(method, path)) return next();
+  if (isTriageLogRequest(method, path) && hasTriageBearer(c)) return next();
   const credentials = requestCredentials(c);
   const linkToken = acceptsLinkToken(method, path);
   const auth = linkToken ? resolveTokenAuth(credentials) : resolveRequestAuth(credentials);

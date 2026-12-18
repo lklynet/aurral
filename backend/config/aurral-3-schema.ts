@@ -914,4 +914,5 @@ export function createAurral3Schema(db: Database.Database) {
 
   migrateStaticPlaylistsToLibrary(db);
   renamePlaylistPermission(db);
+  tryAddColumn("ALTER TABLE plugin_dev_keys ADD COLUMN scope TEXT NOT NULL DEFAULT 'plugins'");
 }

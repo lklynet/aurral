@@ -1,5 +1,6 @@
 import { create as contentDisposition } from "content-disposition";
 import { Hono } from "hono";
+import { createMiddleware } from "hono/factory";
 import * as v from "valibot";
 import { noCache } from "../middleware/cacheHeaders.ts";
 import { requireAdmin, requireAuth } from "../middleware/guards.ts";
@@ -16,6 +17,13 @@ import {
   setDebugLogging,
   setFreshSince,
 } from "../services/logs.ts";
+import {
+  createScopedKey,
+  extractScopedBearerKey,
+  listScopedKeys,
+  revokeScopedKey,
+  verifyScopedKey,
+} from "../services/scopedKeys.ts";
 
 const HOUR_MS = 60 * 60 * 1000;
 const text = v.optional(v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(200)));
@@ -61,11 +69,28 @@ const freshSince = (start = 0) => {
   return value === null || value <= start ? null : new Date(value).toISOString();
 };
 
+const requireAdminOrTriage = createMiddleware<AppEnv>(async (c, next) => {
+  const key = extractScopedBearerKey("triage", c.req.header("authorization"));
+  if (key) {
+    if (!verifyScopedKey("triage", key)) {
+      return c.json({ error: "Create a triage key in Settings > System > Logs" }, 401);
+    }
+    await next();
+    return;
+  }
+  const user = c.get("user");
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+  if (user.role !== "admin") {
+    return c.json({ error: "Forbidden", message: "Admin access required" }, 403);
+  }
+  await next();
+});
+
 export default new Hono<AppEnv>()
   .basePath("/logs")
-  .use(requireAuth)
   .post(
     "/client",
+    requireAuth,
     rateLimit({ windowMs: 60_000, limit: 30 }),
     validate("json", clientError),
     (c) => {
@@ -88,8 +113,7 @@ export default new Hono<AppEnv>()
       return c.body(null, 204);
     },
   )
-  .use(requireAdmin)
-  .get("/", noCache, validate("query", listQuery), async (c) => {
+  .get("/", requireAdminOrTriage, noCache, validate("query", listQuery), async (c) => {
     const { hours: window, ...query } = c.req.valid("query");
     const entries = await queryLogs({
       ...query,
@@ -97,20 +121,27 @@ export default new Hono<AppEnv>()
     });
     return c.json({ entries, debug: isDebugLoggingOn() }, 200);
   })
-  .get("/problems", noCache, validate("query", v.object({ hours })), async (c) => {
-    const start = since(c.req.valid("query").hours);
-    return c.json(
-      {
-        problems: await listLogProblems(start),
-        since: new Date(start).toISOString(),
-        freshSince: freshSince(start),
-        debug: isDebugLoggingOn(),
-      },
-      200,
-    );
-  })
+  .get(
+    "/problems",
+    requireAdminOrTriage,
+    noCache,
+    validate("query", v.object({ hours })),
+    async (c) => {
+      const start = since(c.req.valid("query").hours);
+      return c.json(
+        {
+          problems: await listLogProblems(start),
+          since: new Date(start).toISOString(),
+          freshSince: freshSince(start),
+          debug: isDebugLoggingOn(),
+        },
+        200,
+      );
+    },
+  )
   .get(
     "/export",
+    requireAdminOrTriage,
     noCache,
     validate("query", v.object({ hours, level: v.optional(v.picklist(LOG_LEVELS), "info") })),
     async (c) => {
@@ -124,15 +155,35 @@ export default new Hono<AppEnv>()
       return c.body(body, 200);
     },
   )
-  .post("/fresh", (c) => {
+  .post("/fresh", requireAdminOrTriage, (c) => {
     setFreshSince(Date.now());
     return c.json({ freshSince: freshSince() }, 200);
   })
-  .delete("/fresh", (c) => {
+  .delete("/fresh", requireAuth, requireAdmin, (c) => {
     setFreshSince(null);
     return c.json({ freshSince: freshSince() }, 200);
   })
-  .put("/debug", validate("json", v.object({ enabled: v.boolean() })), (c) => {
-    setDebugLogging(c.req.valid("json").enabled);
-    return c.json({ debug: isDebugLoggingOn() }, 200);
-  });
+  .put(
+    "/debug",
+    requireAuth,
+    requireAdmin,
+    validate("json", v.object({ enabled: v.boolean() })),
+    (c) => {
+      setDebugLogging(c.req.valid("json").enabled);
+      return c.json({ debug: isDebugLoggingOn() }, 200);
+    },
+  )
+  .get("/triage-keys", requireAuth, requireAdmin, noCache, (c) =>
+    c.json({ keys: listScopedKeys("triage") }, 200),
+  )
+  .post("/triage-keys", requireAuth, requireAdmin, (c) => c.json(createScopedKey("triage"), 200))
+  .delete(
+    "/triage-keys/:keyId",
+    requireAuth,
+    requireAdmin,
+    validate("param", v.object({ keyId: v.pipe(v.string(), v.toNumber(), v.integer()) })),
+    (c) => {
+      revokeScopedKey("triage", c.req.valid("param").keyId);
+      return c.json({ ok: true }, 200);
+    },
+  );
