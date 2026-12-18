@@ -1,16 +1,26 @@
 import assert from "node:assert/strict";
 import { test, afterAll } from "vite-plus/test";
-import { cleanupIsolatedState, setupIsolatedBackend } from "../helpers/backendTestHarness.ts";
+import {
+  cleanupIsolatedState,
+  resetDatabase,
+  setupIsolatedBackend,
+} from "../helpers/backendTestHarness.ts";
 import { isUnreleased } from "../../lib/releaseDate.ts";
 import type { LibraryStatus } from "../../lib/libraryStatus.ts";
 
-const [state, store, { setLibraryManagement }, { getLibraryPage, LIBRARY_VIEW }] =
-  await setupIsolatedBackend(
-    "library-status-filter",
-    () => import("../../backend/services/libraryMediaStore.ts"),
-    () => import("../../backend/services/libraryManagementStore.ts"),
-    () => import("../../backend/services/libraryQueryService.ts"),
-  );
+const [
+  state,
+  { db },
+  store,
+  { setLibraryManagement },
+  { getLibraryPage, getLibraryTrackQueueIds, LIBRARY_VIEW },
+] = await setupIsolatedBackend(
+  "library-status-filter",
+  () => import("../../backend/config/db-sqlite.ts"),
+  () => import("../../backend/services/libraryMediaStore.ts"),
+  () => import("../../backend/services/libraryManagementStore.ts"),
+  () => import("../../backend/services/libraryQueryService.ts"),
+);
 afterAll(() => cleanupIsolatedState(state));
 
 const addAlbum = (
@@ -139,4 +149,105 @@ test("status filters split albums and artists by monitoring and by the partial c
   assert.deepEqual(names("unmonitored"), ["Finished", "Imported"]);
   assert.deepEqual(names("missing"), ["Followed", "Imported"]);
   assert.deepEqual(names(), ["Finished", "Followed", "Imported"]);
+});
+
+test("track status filters check track monitoring instead of album monitoring", () => {
+  resetDatabase(db);
+  const artist = store.upsertLibraryArtist({ identityKey: "track-status:artist", name: "Artist" });
+
+  const watchedAlbum = store.upsertLibraryAlbum({
+    identityKey: "track-status:watched-album",
+    artistId: artist.id,
+    title: "Watched Album",
+    metadata: { monitored: true, librarySource: "aurral" },
+  });
+  setLibraryManagement({
+    entityKind: "album",
+    entityId: watchedAlbum.id,
+    monitorMode: "monitored",
+  });
+
+  const unwatchedAlbum = store.upsertLibraryAlbum({
+    identityKey: "track-status:unwatched-album",
+    artistId: artist.id,
+    title: "Unwatched Album",
+    metadata: { monitored: false },
+  });
+  setLibraryManagement({ entityKind: "album", entityId: unwatchedAlbum.id });
+
+  const addTrack = (
+    albumId: number,
+    title: string,
+    {
+      monitored,
+      hasFile = true,
+      source = "aurral",
+    }: { monitored: boolean; hasFile?: boolean; source?: string },
+  ) => {
+    const track = store.upsertLibraryTrack({
+      identityKey: `track-status:${title}`,
+      title,
+      monitored,
+    });
+    store.linkLibraryAlbumTrack({ albumId, trackId: track.id });
+    if (hasFile) {
+      store.upsertLibraryMediaFile({
+        trackId: track.id,
+        albumId,
+        source,
+        path: `/track-status/${title}.flac`,
+      });
+    }
+    return track;
+  };
+
+  const watchedOnWatched = addTrack(watchedAlbum.id, "Watched On Watched", { monitored: true });
+  const unwatchedOnWatched = addTrack(watchedAlbum.id, "Unwatched On Watched", {
+    monitored: false,
+  });
+  const watchedOnUnwatched = addTrack(unwatchedAlbum.id, "Watched On Unwatched", {
+    monitored: true,
+  });
+  addTrack(unwatchedAlbum.id, "Missing On Unwatched", { monitored: false, hasFile: false });
+  const unwatchedOnUnwatched = addTrack(unwatchedAlbum.id, "Unwatched On Unwatched", {
+    monitored: false,
+  });
+  const sharedWatched = addTrack(watchedAlbum.id, "Shared Watched", { monitored: true });
+  store.linkLibraryAlbumTrack({ albumId: unwatchedAlbum.id, trackId: sharedWatched.id });
+
+  const trackTitles = (status?: LibraryStatus) =>
+    getLibraryPage({ kind: "tracks", availableOnly: LIBRARY_VIEW, pageSize: 100, status })
+      .items.map((track) => track.title)
+      .sort();
+
+  assert.deepEqual(trackTitles("monitored"), [
+    "Shared Watched",
+    "Watched On Unwatched",
+    "Watched On Watched",
+  ]);
+  assert.deepEqual(trackTitles("unmonitored"), ["Unwatched On Unwatched", "Unwatched On Watched"]);
+  assert.deepEqual(trackTitles("missing"), [
+    "Shared Watched",
+    "Unwatched On Unwatched",
+    "Watched On Unwatched",
+  ]);
+
+  assert.deepEqual(
+    getLibraryTrackQueueIds({ kind: "tracks", status: "monitored", limit: 100 }).trackIds.sort(
+      (a, b) => a - b,
+    ),
+    [watchedOnWatched.id, watchedOnUnwatched.id, sharedWatched.id].sort((a, b) => a - b),
+  );
+  assert.deepEqual(
+    getLibraryTrackQueueIds({ kind: "tracks", status: "unmonitored", limit: 100 }).trackIds.sort(
+      (a, b) => a - b,
+    ),
+    [unwatchedOnWatched.id, unwatchedOnUnwatched.id].sort((a, b) => a - b),
+  );
+  assert.deepEqual(
+    getLibraryTrackQueueIds({ kind: "albums", status: "monitored", limit: 100 }).trackIds.sort(
+      (a, b) => a - b,
+    ),
+    [watchedOnWatched.id, unwatchedOnWatched.id, sharedWatched.id].sort((a, b) => a - b),
+  );
 });
