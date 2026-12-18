@@ -29,6 +29,7 @@ const [
   { libraryScanQueue },
   { clearLibraryArtwork },
   { resolveDownloadRoot },
+  { saveReadOnlyFolderPaths },
 ] = await setupIsolatedBackend(
   "library-scan-artwork",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -36,6 +37,7 @@ const [
   () => import("../../backend/services/jobs/queues.ts"),
   () => import("../../backend/services/libraryArtwork.ts"),
   () => import("../../backend/services/downloadPaths.ts"),
+  () => import("../../backend/services/libraryFolders.ts"),
 );
 const { scheduleLibraryScan, startLibraryScanWorker, stopLibraryScanWorker } = scanWorker;
 const { findDeezerAlbumCover } = await import("../../backend/services/apiClients/deezer.ts");
@@ -108,8 +110,9 @@ async function writeTrack(
 async function writeAlbum(
   name: string,
   { cover = false, title = `${name} Track` }: { cover?: boolean; title?: string } = {},
+  parent = root,
 ) {
-  const folder = path.join(root, name);
+  const folder = path.join(parent, name);
   const hash = [...name].reduce((value, char) => (value * 33 + char.charCodeAt(0)) >>> 0, 7);
   const suffix = hash.toString(16).padStart(8, "0").repeat(2).slice(0, 12);
   await writeTrack(path.join(folder, "01-track.flac"), {
@@ -129,7 +132,7 @@ async function writeAlbum(
 }
 
 async function runFullScan() {
-  const jobId = scheduleLibraryScan({ includeReadOnly: false });
+  const jobId = scheduleLibraryScan({ includeReadOnly: true });
   void startLibraryScanWorker();
   await vi.waitFor(
     () => {
@@ -156,6 +159,9 @@ async function storedArtworkFiles(album: number) {
 }
 
 test("a full scan stores local artwork only for new and changed albums", async () => {
+  const readOnlyRoot = path.join(isolatedState.baseDir, "read-only-music");
+  await mkdir(readOnlyRoot, { recursive: true });
+  saveReadOnlyFolderPaths([readOnlyRoot]);
   await mkdir(root, { recursive: true });
   await writeAlbum("Unchanged Album", { cover: true });
   await writeAlbum("Changed Album", { cover: true });
@@ -165,6 +171,7 @@ test("a full scan stores local artwork only for new and changed albums", async (
   await clearLibraryArtwork();
 
   await writeAlbum("New Album", { cover: true });
+  await writeAlbum("New Read Only Album", { cover: true }, readOnlyRoot);
   await writeAlbum("Changed Album", { cover: true, title: "Changed Album Track Revised" });
   deezerLookup.mockClear();
   releaseGroupLookup.mockClear();
@@ -172,6 +179,7 @@ test("a full scan stores local artwork only for new and changed albums", async (
   await runFullScan();
 
   assert.notEqual((await storedArtworkFiles(albumId("New Album"))).length, 0);
+  assert.notEqual((await storedArtworkFiles(albumId("New Read Only Album"))).length, 0);
   assert.notEqual((await storedArtworkFiles(albumId("Changed Album"))).length, 0);
   assert.equal((await storedArtworkFiles(albumId("Unchanged Album"))).length, 0);
   assert.equal((await storedArtworkFiles(albumId("External Only Album"))).length, 0);

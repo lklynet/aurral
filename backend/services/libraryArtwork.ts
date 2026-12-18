@@ -760,10 +760,17 @@ const syncFolderCovers = (albumId: number) =>
     await getLibraryArtwork("album", String(albumId));
   });
 
-export async function resolveChangedAlbumCovers(filePaths: Iterable<string>) {
-  for (const { album_id } of changedAlbumsStmt.all(JSON.stringify([...filePaths]))) {
+export async function resolveChangedAlbumCovers(
+  filePaths: Iterable<string>,
+  options?: { localOnly?: boolean },
+) {
+  const localOnly = options?.localOnly === true;
+  const changedAlbums = localOnly ? albumsByPathStmt : changedAlbumsStmt;
+  for (const { album_id } of changedAlbums.all(JSON.stringify([...filePaths]))) {
     if (getCustomArtwork("album", album_id)) await syncAlbumFolderCovers(album_id);
-    else await getLibraryArtwork("album", String(album_id)).catch(() => null);
+    else {
+      await getLibraryArtwork("album", String(album_id), 0, { localOnly }).catch(() => null);
+    }
   }
 }
 
