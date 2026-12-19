@@ -306,6 +306,21 @@ test("a repeated weekday habit takes priority over the general morning mix", asy
   assert.equal(mixes[0]?.name, "Thursday Morning Jazz");
 });
 
+test("mixes follow UTC when the server's TZ is blank", async (t) => {
+  vi.stubEnv("TZ", "");
+  t.onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  for (const [i, name] of ["Miles", "Bill", "Ella", "John", "Art", "Louis"].entries()) {
+    const { tracks } = addArtist(name, 4, ["Jazz"]);
+    play(String(tracks[0]!.id), tracks[0]!.title, name, 1, (i + 1) * 7);
+  }
+  const mixes = await getUserMixes(userId, NOW);
+  assert.match(mixes[0]?.name ?? "", /^Thursday .+ Jazz$/);
+  clearUserMixes();
+  assert.deepEqual(mixes, await getUserMixes(userId, NOW, "UTC"));
+});
+
 test("a personal era mix needs a pattern of listening and stays inside the genre and dates", async () => {
   const artists = ["Coltrane", "Miles Davis", "Thelonious Monk", "Bill Evans", "Mingus", "Brubeck"];
   const jazz = artists.map((name) => addArtist(name, 4, ["Jazz"], null, "1964"));

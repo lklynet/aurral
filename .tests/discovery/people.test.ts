@@ -122,6 +122,20 @@ test("people on this server see each other's listening only while both share", a
   assert.deepEqual(await people(kit), { sharing: true, people: [["mia", null, nude]] });
 });
 
+test("a profile opens when the server's TZ is blank", async (t) => {
+  vi.stubEnv("TZ", "");
+  t.onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const user = userOps.createUser("blank-zone", "hash");
+  assert.ok(user);
+  const { people } = testClient(
+    signedInAs(userOps.getUserById(user.id) || undefined).route("/", peopleRoutes),
+  );
+  const res = await people[":username"].$get({ param: { username: "blank-zone" }, query: {} });
+  assert.equal(res.status, 200);
+});
+
 test("a profile matches imported plays to the Library using album and duration", async () => {
   const user = userOps.createUser("listener", "hash");
   assert.ok(user);
