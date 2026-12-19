@@ -1269,6 +1269,310 @@ test("an album that lists the track's recording is the track's album whatever th
   assert.equal(unlisted.albumName, "Greatest Hits");
 });
 
+test("a download named for another album leaves a Various Artists compilation that also lists the recording", async (t) => {
+  const tameImpala = artistEntry("tame-impala", "Tame Impala");
+  const various = artistEntry(VARIOUS_ARTISTS_MBID, "Various Artists");
+  const dracula = (trackPosition: number) => ({
+    id: `dracula-track-${trackPosition}`,
+    recordingId: "dracula-recording",
+    title: "Dracula",
+    trackPosition,
+    mediumNumber: 1,
+    durationMs: 214000,
+  });
+  const release = (id: string, tracks: ReturnType<typeof dracula>[]) => ({
+    id,
+    status: "Official",
+    tracks,
+  });
+  const compilation = {
+    id: "now-123",
+    title: "Now That's What I Call Music! 123",
+    type: "Album",
+    artistId: various.id,
+    artists: [various, tameImpala],
+    releases: [release("now-123-release", [dracula(7)])],
+  };
+  const album = {
+    id: "deadbeat",
+    title: "Deadbeat",
+    type: "Album",
+    artistId: tameImpala.id,
+    artists: [tameImpala],
+    releases: [release("deadbeat-release", [dracula(1)])],
+  };
+  stubMetadata(t, (path) => {
+    if (path === `/v1/artist/${tameImpala.id}`) {
+      return {
+        ...tameImpala,
+        albums: [
+          {
+            id: "deadbeat",
+            title: "Deadbeat",
+            type: "Album",
+            secondaryTypes: [],
+            firstReleaseDate: "2025-10-17",
+          },
+        ],
+      };
+    }
+    if (path === "/v1/search/album") return { albums: [] };
+    if (path === "/v1/album/now-123") return compilation;
+    if (path === "/v1/album/deadbeat") return album;
+    return null;
+  });
+
+  const resolved = await resolveTrackSearchContext({
+    artistName: "Tame Impala",
+    artistMbid: tameImpala.id,
+    trackName: "Dracula",
+    albumName: "Deadbeat",
+    albumMbid: "now-123",
+    trackMbid: "dracula-recording",
+    durationMs: 214000,
+  });
+
+  assert.equal(resolved.albumMbid, "deadbeat");
+  assert.equal(resolved.albumName, "Deadbeat");
+  assert.equal(resolved.trackMbid, "dracula-recording");
+  assert.equal(resolved.trackNumber, 1);
+  assert.deepEqual(resolved.albumTrackTitles, ["Dracula"]);
+});
+
+test("a download named for another album leaves a compilation credited to the artist", async (t) => {
+  const band = artistEntry("compilation-band", "Compilation Band");
+  const studio = albumEntry("studio", "Clear Computer", band, ["Opening", "Karma"]);
+  const hits = {
+    ...albumEntry("hits", "Greatest Hits", band, ["Karma"]),
+    secondaryTypes: ["Compilation"],
+  };
+  stubMetadata(t, (path) => {
+    if (path === `/v1/artist/${band.id}`) {
+      return {
+        ...band,
+        albums: [
+          {
+            id: "studio",
+            title: "Clear Computer",
+            type: "Album",
+            secondaryTypes: [],
+            firstReleaseDate: "1997-05-21",
+          },
+          {
+            id: "hits",
+            title: "Greatest Hits",
+            type: "Album",
+            secondaryTypes: ["Compilation"],
+            firstReleaseDate: "2005-01-01",
+          },
+        ],
+      };
+    }
+    if (path === "/v1/search/album") return { albums: [] };
+    if (path === "/v1/album/hits") return hits;
+    if (path === "/v1/album/studio") return studio;
+    return null;
+  });
+
+  const resolved = await resolveTrackSearchContext({
+    artistName: "Compilation Band",
+    artistMbid: band.id,
+    trackName: "Karma",
+    albumName: "Clear Computer",
+    albumMbid: "hits",
+    trackMbid: "hits-1",
+    durationMs: 200000,
+  });
+
+  assert.equal(resolved.albumMbid, "studio");
+  assert.equal(resolved.albumName, "Clear Computer");
+  assert.equal(resolved.trackMbid, "studio-2");
+  assert.equal(resolved.trackNumber, 2);
+});
+
+test("a download named for the studio album leaves a live release that also lists the recording", async (t) => {
+  const band = artistEntry("live-band", "Live Band");
+  const song = (id: string) => ({
+    id: `${id}-track`,
+    recordingId: "live-recording",
+    title: "Live Song",
+    trackPosition: 1,
+    mediumNumber: 1,
+    durationMs: 180000,
+  });
+  const live = {
+    id: "live-at-somewhere",
+    title: "Live at Somewhere",
+    type: "Album",
+    secondaryTypes: ["Live"],
+    artistId: band.id,
+    artists: [band],
+    releases: [{ id: "live-release", status: "Official", tracks: [song("live")] }],
+  };
+  const studio = {
+    id: "studio-album",
+    title: "Studio Album",
+    type: "Album",
+    secondaryTypes: [],
+    artistId: band.id,
+    artists: [band],
+    releases: [{ id: "studio-release", status: "Official", tracks: [song("studio")] }],
+  };
+  stubMetadata(t, (path) => {
+    if (path === `/v1/artist/${band.id}`) {
+      return {
+        ...band,
+        albums: [
+          {
+            id: "studio-album",
+            title: "Studio Album",
+            type: "Album",
+            secondaryTypes: [],
+            firstReleaseDate: "2020-01-01",
+          },
+          {
+            id: "live-at-somewhere",
+            title: "Live at Somewhere",
+            type: "Album",
+            secondaryTypes: ["Live"],
+            firstReleaseDate: "2021-01-01",
+          },
+        ],
+      };
+    }
+    if (path === "/v1/search/album") return { albums: [] };
+    if (path === "/v1/album/live-at-somewhere") return live;
+    if (path === "/v1/album/studio-album") return studio;
+    return null;
+  });
+
+  const resolved = await resolveTrackSearchContext({
+    artistName: "Live Band",
+    artistMbid: band.id,
+    trackName: "Live Song",
+    albumName: "Studio Album",
+    albumMbid: "live-at-somewhere",
+    trackMbid: "live-recording",
+    durationMs: 180000,
+  });
+
+  assert.equal(resolved.albumMbid, "studio-album");
+  assert.equal(resolved.albumName, "Studio Album");
+  assert.equal(resolved.trackMbid, "live-recording");
+});
+
+const vaCompilation = (
+  id: string,
+  title: string,
+  artist: ReturnType<typeof artistEntry>,
+  track: { title: string; recordingId: string },
+) => {
+  const various = artistEntry(VARIOUS_ARTISTS_MBID, "Various Artists");
+  return {
+    id,
+    title,
+    type: "Album",
+    artistId: various.id,
+    artists: [various, artist],
+    releases: [
+      {
+        id: `${id}-release`,
+        status: "Official",
+        tracks: [
+          {
+            id: `${track.recordingId}-track`,
+            recordingId: track.recordingId,
+            title: track.title,
+            trackPosition: 7,
+            mediumNumber: 1,
+            durationMs: 214000,
+          },
+        ],
+      },
+    ],
+  };
+};
+
+test("a download keeps the recording ID a compilation verified when the source album cannot be found", async (t) => {
+  const band = artistEntry("lost-band", "Lost Band");
+  const compilation = vaCompilation("lost-hits", "Lost Hits 2025", band, {
+    title: "Lost Song",
+    recordingId: "lost-recording",
+  });
+  stubMetadata(t, (path) => {
+    if (path === `/v1/artist/${band.id}`) return { ...band, albums: [] };
+    if (path === "/v1/search/album") return { albums: [] };
+    if (path === "/ws/2/release-group") return { "release-groups": [] };
+    if (path === "/v1/album/lost-hits") return compilation;
+    return null;
+  });
+
+  const resolved = await resolveTrackSearchContext({
+    artistName: "Lost Band",
+    artistMbid: band.id,
+    trackName: "Lost Song",
+    albumName: "Lost Album",
+    albumMbid: "lost-hits",
+    trackMbid: "lost-recording",
+    durationMs: 214000,
+  });
+
+  assert.equal(resolved.albumMbid, null);
+  assert.equal(resolved.albumName, "Lost Album");
+  assert.equal(resolved.trackMbid, "lost-recording");
+  assert.equal(resolved.metadataUnreachable, undefined);
+});
+
+test("a download keeps the recording ID a compilation verified when the source album has no tracklist", async (t) => {
+  const artist = artistEntry("single-band", "Single Band");
+  const compilation = vaCompilation("single-hits", "Single Hits 2025", artist, {
+    title: "Single Song",
+    recordingId: "single-recording",
+  });
+  const single = {
+    id: "single-song-single",
+    title: "Single Song",
+    type: "Single",
+    artistId: artist.id,
+    artists: [artist],
+    releases: [],
+  };
+  stubMetadata(t, (path) => {
+    if (path === `/v1/artist/${artist.id}`) {
+      return {
+        ...artist,
+        albums: [
+          {
+            id: "single-song-single",
+            title: "Single Song",
+            type: "Single",
+            secondaryTypes: [],
+            firstReleaseDate: "2025-09-12",
+          },
+        ],
+      };
+    }
+    if (path === "/v1/search/album") return { albums: [] };
+    if (path === "/v1/album/single-hits") return compilation;
+    if (path === "/v1/album/single-song-single") return single;
+    return null;
+  });
+
+  const resolved = await resolveTrackSearchContext({
+    artistName: "Single Band",
+    artistMbid: artist.id,
+    trackName: "Single Song",
+    albumName: "Single Song",
+    albumMbid: "single-hits",
+    trackMbid: "single-recording",
+    durationMs: 214000,
+  });
+
+  assert.equal(resolved.albumMbid, "single-song-single");
+  assert.equal(resolved.albumName, "Single Song");
+  assert.equal(resolved.trackMbid, "single-recording");
+});
+
 const deezerSong = (title: string, duration?: number, artist = "Artist") => ({
   id: 1,
   title,

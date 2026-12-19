@@ -21,7 +21,8 @@ export const loadCatalogueIds = (keys: (string | null)[]) =>
   });
 
 // The album is the recording's best-known one, which the source may name
-// differently. A download keeps it because it lists the recording.
+// differently. A download keeps it unless it is a compilation or a Various
+// Artists release the source names another album for.
 export function catalogueTrackIds(ids: CatalogueIds, keys: (string | null)[]) {
   let trackMbid: string | null = null;
   let albumMbid: string | null = null;
