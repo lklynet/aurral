@@ -31,6 +31,8 @@ const KEY_HANDLERS = [
   "[aria-roledescription='sortable']",
 ].join(",");
 
+const SLIDERS = "input[type='range'],[role='slider']";
+
 const SPACE_ACTIVATED = [
   "button",
   "a[href]",
@@ -57,11 +59,18 @@ const LETTER_SHORTCUTS: Record<string, "mute" | "lyrics" | "fullscreen"> = {
   f: "fullscreen",
 };
 
+type KeyTarget = { closest(selector: string): { matches(selector: string): boolean } | null };
+
+export function keyOwnedByTarget(key: string, target: KeyTarget | null) {
+  const handler = target?.closest(KEY_HANDLERS);
+  if (!handler || handler.matches(PLAYER_STAGE)) return false;
+  return key !== " " || !handler.matches(SLIDERS);
+}
+
 function isShortcutBlocked(event: KeyboardEvent, target: Element | null) {
   if (event.defaultPrevented || event.isComposing) return true;
   if (event.ctrlKey || event.metaKey || event.altKey) return true;
-  const handler = target?.closest(KEY_HANDLERS);
-  if (handler && !handler.matches(PLAYER_STAGE)) return true;
+  if (keyOwnedByTarget(event.key, target)) return true;
   return Boolean(document.querySelector(`[aria-modal='true']:not(${PLAYER_STAGE})`));
 }
 
