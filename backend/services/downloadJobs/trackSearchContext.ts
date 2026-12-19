@@ -47,6 +47,8 @@ type ReleaseContextMatch = ReturnType<typeof matchTrackByTitle<ReleaseContextTra
 type ReleaseContext = {
   albumName: string | null;
   artists: NormalizedAlbum["artists"];
+  secondaryTypes: string[];
+  variousArtists: boolean;
   releaseYear: string | null;
   albumTrackCount: number | null;
   albumTrackTitles: string[];
@@ -558,6 +560,11 @@ function mapReleaseContextTracks(release: Pick<NormalizedRelease, "tracks"> | nu
 
 const UNKNOWN_ALBUM = Object.freeze({ unknown: true });
 
+function isVariousArtistsAlbum(album: NormalizedAlbum, artists: NormalizedAlbum["artists"]) {
+  const albumArtist = artists.find((artist) => artist.id === album.artistId) ?? artists[0];
+  return isVariousArtistsCredit(albumArtist?.name, album.artistId || albumArtist?.id || null);
+}
+
 async function fetchReleaseContext(
   albumMbid: string | null | undefined,
 ): Promise<ReleaseContextLookup> {
@@ -573,11 +580,15 @@ async function fetchReleaseContext(
       const artists = (Array.isArray(album.artists) ? album.artists : []).toSorted(
         (left, right) => Number(right.id === album.artistId) - Number(left.id === album.artistId),
       );
+      const variousArtists = isVariousArtistsAlbum(album, artists);
+      const secondaryTypes = album.secondaryTypes;
       const pickedRelease = selectAlbumRelease(album);
       if (!pickedRelease) {
         return {
           albumName: String(album.title || "").trim() || null,
           artists,
+          secondaryTypes,
+          variousArtists,
           releaseYear: getYear(album.releaseDate),
           albumTrackCount: null,
           albumTrackTitles: [],
@@ -592,6 +603,8 @@ async function fetchReleaseContext(
       return {
         albumName: String(album.title || "").trim() || null,
         artists,
+        secondaryTypes,
+        variousArtists,
         releaseYear: getYear(pickedRelease.releaseDate) || getYear(album.releaseDate),
         albumTrackCount: tracks.length > 0 ? tracks.length : null,
         albumTrackTitles: tracks.map((track) => track.title),
@@ -770,6 +783,14 @@ function isArtistCreditedOnRelease(base: ResolvedTrack, album: ReleaseContext) {
   );
 }
 
+function namesAnotherAlbum(releaseContext: ReleaseContext, base: ResolvedTrack) {
+  return Boolean(
+    releaseContext.albumName &&
+    base.albumName &&
+    !matchesAlbumTitle(releaseContext.albumName, base.albumName),
+  );
+}
+
 async function verifyExistingAlbumMbid(base: ResolvedTrack) {
   if (!base.albumMbid) {
     return { unreachable: false as const, releaseContext: null };
@@ -782,15 +803,14 @@ async function verifyExistingAlbumMbid(base: ResolvedTrack) {
     clearAlbumIdentity(base);
     return { unreachable: false as const, releaseContext: null };
   }
-  const renamed = Boolean(
-    releaseContext.albumName &&
-    base.albumName &&
-    !matchesAlbumTitle(releaseContext.albumName, base.albumName),
-  );
+  const renamed = namesAnotherAlbum(releaseContext, base);
   // An album that lists the track's recording is the track's album under
-  // any name, so a source that names another edition, a single, or a
-  // compilation keeps the IDs it was matched to.
-  const otherAlbum = renamed && !matchRecording(releaseContext, base);
+  // any name, so a source that names another edition or a single keeps the
+  // IDs it was matched to. A compilation or a Various Artists release is
+  // only where the recording is best known, so it gives way to the album
+  // the source names.
+  const compilation = releaseContext.secondaryTypes.length > 0 || releaseContext.variousArtists;
+  const otherAlbum = renamed && (compilation || !matchRecording(releaseContext, base));
   const credited = isArtistCreditedOnRelease(base, releaseContext);
   if (otherAlbum || !credited || !(await holdsTrack(base.albumMbid, base))) {
     clearAlbumIdentity(base);

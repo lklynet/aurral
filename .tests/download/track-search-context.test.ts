@@ -1269,6 +1269,127 @@ test("an album that lists the track's recording is the track's album whatever th
   assert.equal(unlisted.albumName, "Greatest Hits");
 });
 
+test("a download named for another album leaves a Various Artists compilation that also lists the recording", async (t) => {
+  const tameImpala = artistEntry("tame-impala", "Tame Impala");
+  const various = artistEntry(VARIOUS_ARTISTS_MBID, "Various Artists");
+  const dracula = (trackPosition: number) => ({
+    id: `dracula-track-${trackPosition}`,
+    recordingId: "dracula-recording",
+    title: "Dracula",
+    trackPosition,
+    mediumNumber: 1,
+    durationMs: 214000,
+  });
+  const release = (id: string, tracks: ReturnType<typeof dracula>[]) => ({
+    id,
+    status: "Official",
+    tracks,
+  });
+  const compilation = {
+    id: "now-123",
+    title: "Now That's What I Call Music! 123",
+    type: "Album",
+    artistId: various.id,
+    artists: [various, tameImpala],
+    releases: [release("now-123-release", [dracula(7)])],
+  };
+  const album = {
+    id: "deadbeat",
+    title: "Deadbeat",
+    type: "Album",
+    artistId: tameImpala.id,
+    artists: [tameImpala],
+    releases: [release("deadbeat-release", [dracula(1)])],
+  };
+  stubMetadata(t, (path) => {
+    if (path === `/v1/artist/${tameImpala.id}`) {
+      return {
+        ...tameImpala,
+        albums: [
+          {
+            id: "deadbeat",
+            title: "Deadbeat",
+            type: "Album",
+            secondaryTypes: [],
+            firstReleaseDate: "2025-10-17",
+          },
+        ],
+      };
+    }
+    if (path === "/v1/search/album") return { albums: [] };
+    if (path === "/v1/album/now-123") return compilation;
+    if (path === "/v1/album/deadbeat") return album;
+    return null;
+  });
+
+  const resolved = await resolveTrackSearchContext({
+    artistName: "Tame Impala",
+    artistMbid: tameImpala.id,
+    trackName: "Dracula",
+    albumName: "Deadbeat",
+    albumMbid: "now-123",
+    trackMbid: "dracula-recording",
+    durationMs: 214000,
+  });
+
+  assert.equal(resolved.albumMbid, "deadbeat");
+  assert.equal(resolved.albumName, "Deadbeat");
+  assert.equal(resolved.trackMbid, "dracula-recording");
+  assert.equal(resolved.trackNumber, 1);
+  assert.deepEqual(resolved.albumTrackTitles, ["Dracula"]);
+});
+
+test("a download named for another album leaves a compilation credited to the artist", async (t) => {
+  const band = artistEntry("compilation-band", "Compilation Band");
+  const studio = albumEntry("studio", "Clear Computer", band, ["Opening", "Karma"]);
+  const hits = {
+    ...albumEntry("hits", "Greatest Hits", band, ["Karma"]),
+    secondaryTypes: ["Compilation"],
+  };
+  stubMetadata(t, (path) => {
+    if (path === `/v1/artist/${band.id}`) {
+      return {
+        ...band,
+        albums: [
+          {
+            id: "studio",
+            title: "Clear Computer",
+            type: "Album",
+            secondaryTypes: [],
+            firstReleaseDate: "1997-05-21",
+          },
+          {
+            id: "hits",
+            title: "Greatest Hits",
+            type: "Album",
+            secondaryTypes: ["Compilation"],
+            firstReleaseDate: "2005-01-01",
+          },
+        ],
+      };
+    }
+    if (path === "/v1/search/album") return { albums: [] };
+    if (path === "/v1/album/hits") return hits;
+    if (path === "/v1/album/studio") return studio;
+    return null;
+  });
+
+  const resolved = await resolveTrackSearchContext({
+    artistName: "Compilation Band",
+    artistMbid: band.id,
+    trackName: "Karma",
+    albumName: "Clear Computer",
+    albumMbid: "hits",
+    trackMbid: "hits-1",
+    durationMs: 200000,
+  });
+
+  assert.equal(resolved.albumMbid, "studio");
+  assert.equal(resolved.albumName, "Clear Computer");
+  assert.equal(resolved.trackMbid, "studio-2");
+  assert.equal(resolved.trackNumber, 2);
+});
+
 const deezerSong = (title: string, duration?: number, artist = "Artist") => ({
   id: 1,
   title,
