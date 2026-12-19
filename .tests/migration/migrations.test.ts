@@ -1554,3 +1554,104 @@ test("upgrading a database without key scopes keeps existing keys limited to plu
   ]);
   db.close();
 });
+
+test("upgrading clears bogus edition ownership and unwatches unrequested missing tracks on unwatched albums", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  migrate(
+    db,
+    migrations.slice(
+      0,
+      migrations.findIndex((step) => step.name === "unwatchUnrequestedAlbumMissingTracks"),
+    ),
+  );
+  db.exec(`
+    INSERT INTO library_artists (id, identity_key, name, created_at, updated_at)
+      VALUES (1, 'mbid:artist-1', 'Artist', 1, 1);
+    INSERT INTO library_albums (id, identity_key, release_group_mbid, artist_id, title, metadata_json, created_at, updated_at)
+      VALUES
+        (1, 'release-group:partial', 'partial', 1, 'Partial Edition',
+          '{"monitored":false,"requestedRelease":"pseudo-1","edition":"standard","trackListComplete":true}', 1, 1),
+        (2, 'release-group:owned', 'owned', 1, 'Requested Album',
+          '{"librarySource":"aurral","monitored":true,"trackListComplete":true}', 1, 1),
+        (3, 'release-group:unwatched-owned', 'unwatched-owned', 1, 'Unwatched Owned',
+          '{"librarySource":"aurral","monitored":false,"trackListComplete":true}', 1, 1);
+    INSERT INTO library_management (entity_kind, entity_id, monitor_mode, created_at, updated_at)
+      VALUES
+        ('album', 1, NULL, 1, 1),
+        ('album', 2, 'monitored', 1, 1),
+        ('album', 3, 'unmonitored', 1, 1);
+    INSERT INTO library_tracks (id, identity_key, mbid, title, monitored, created_at, updated_at)
+      VALUES
+        (1, 'recording:rec-owned', 'rec-owned', 'Owned Song', 1, 1, 1),
+        (2, 'recording:rec-unwanted', 'rec-unwanted', 'Unwanted Missing', 1, 1, 1),
+        (3, 'recording:rec-requested', 'rec-requested', 'Requested Missing', 1, 1, 1),
+        (4, 'recording:rec-album-missing', 'rec-album-missing', 'Album Missing', 1, 1, 1),
+        (5, 'recording:rec-manual-req', 'rec-manual-req', 'Requested On Unwatched', 1, 1, 1),
+        (6, 'recording:rec-unwanted-bonus', 'rec-unwanted-bonus', 'Unwanted Bonus', 1, 1, 1),
+        (7, 'recording:rec-unavailable-file', 'rec-unavailable-file', 'Unavailable Media', 1, 1, 1);
+    INSERT INTO library_album_tracks (album_id, track_id, disc_number, track_number, monitored, created_at)
+      VALUES
+        (1, 1, 1, 1, 1, 1),
+        (1, 2, 1, 2, 1, 1),
+        (1, 3, 1, 3, 1, 1),
+        (2, 4, 1, 1, 1, 1),
+        (3, 5, 1, 1, 1, 1),
+        (3, 6, 1, 2, 1, 1),
+        (3, 7, 1, 3, 1, 1);
+    INSERT INTO library_media_files (id, track_id, album_id, source, path, available, created_at, updated_at)
+      VALUES
+        (1, 1, 1, 'aurral', '/music/01.flac', 1, 1, 1),
+        (2, 7, 3, 'aurral', '/music/03-gone.flac', 0, 1, 1);
+    INSERT INTO download_jobs (id, artist_name, track_name, album_mbid, track_mbid, owner_id, owner_type, status, cause, request_kind, request_group_id, created_at)
+      VALUES
+        ('job-auto-pending', 'Artist', 'Unwanted Missing', 'partial', 'rec-unwanted', 'library', 'library', 'pending', 'missing', 'album', 'grp-auto', 1),
+        ('job-unlinked-edition', 'Artist', 'Removed Edition Track', 'partial', 'rec-removed-edition', 'library', 'library', 'pending', 'missing', 'album', 'grp-auto', 1),
+        ('job-user-request', 'Artist', 'Requested Missing', 'partial', 'rec-requested', 'library', 'library', 'failed', 'request', 'track', 'grp-single', 1),
+        ('job-watched-missing', 'Artist', 'Album Missing', 'owned', 'rec-album-missing', 'library', 'library', 'pending', 'missing', 'album', 'grp-owned', 1),
+        ('job-unwatched-req', 'Artist', 'Requested On Unwatched', 'unwatched-owned', 'rec-manual-req', 'library', 'library', 'pending', 'request', 'track', 'grp-req', 1),
+        ('job-unwatched-bonus', 'Artist', 'Unwanted Bonus', 'unwatched-owned', 'rec-unwanted-bonus', 'library', 'library', 'pending', 'missing', 'album', 'grp-bonus', 1);
+  `);
+
+  migrate(db);
+
+  const partialMeta = JSON.parse(
+    String(db.prepare("SELECT metadata_json FROM library_albums WHERE id = 1").pluck().get()),
+  ) as Record<string, unknown>;
+  assert.equal("trackListComplete" in partialMeta, false);
+  assert.equal(partialMeta.requestedRelease, "pseudo-1");
+  assert.equal(partialMeta.edition, "standard");
+
+  for (const id of [2, 3]) {
+    const ownedMeta = JSON.parse(
+      String(db.prepare("SELECT metadata_json FROM library_albums WHERE id = ?").pluck().get(id)),
+    ) as Record<string, unknown>;
+    assert.equal(ownedMeta.trackListComplete, true);
+  }
+
+  assert.deepEqual(
+    db
+      .prepare(
+        "SELECT album_id, track_id, monitored FROM library_album_tracks ORDER BY album_id, track_id",
+      )
+      .all(),
+    [
+      { album_id: 1, track_id: 1, monitored: 1 },
+      { album_id: 1, track_id: 2, monitored: 0 },
+      { album_id: 1, track_id: 3, monitored: 1 },
+      { album_id: 2, track_id: 4, monitored: 1 },
+      { album_id: 3, track_id: 5, monitored: 1 },
+      { album_id: 3, track_id: 6, monitored: 0 },
+      { album_id: 3, track_id: 7, monitored: 0 },
+    ],
+  );
+  assert.deepEqual(
+    db.prepare("SELECT id, status, request_group_id FROM download_jobs ORDER BY id").all(),
+    [
+      { id: "job-unwatched-req", status: "pending", request_group_id: "grp-req" },
+      { id: "job-user-request", status: "failed", request_group_id: null },
+      { id: "job-watched-missing", status: "pending", request_group_id: "grp-owned" },
+    ],
+  );
+  db.close();
+});

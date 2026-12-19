@@ -966,6 +966,9 @@ const updateHeldForReviewStmt = db.prepare(
   `UPDATE ${JOBS_TABLE} SET held_for_review = ? WHERE id = ?`,
 );
 const updateRequestKindStmt = db.prepare(`UPDATE ${JOBS_TABLE} SET request_kind = ? WHERE id = ?`);
+const updateRequestGroupIdStmt = db.prepare<[string | null, string]>(
+  `UPDATE ${JOBS_TABLE} SET request_group_id = ? WHERE id = ?`,
+);
 const updateAlbumGrabFailuresStmt = db.prepare(
   `UPDATE ${JOBS_TABLE} SET album_grab_failures = ? WHERE id = ?`,
 );
@@ -1323,6 +1326,13 @@ export class DownloadTracker {
     const job = this.getJob(id);
     if (!job || !["album", "track"].includes(kind)) return false;
     updateRequestKindStmt.run(kind, id);
+    return true;
+  }
+
+  setRequestGroupId(id: string, requestGroupId: string | null) {
+    const job = this.getJob(id);
+    if (!job) return false;
+    updateRequestGroupIdStmt.run(requestGroupId ? String(requestGroupId).trim() || null : null, id);
     return true;
   }
 

@@ -456,17 +456,30 @@ test.each(["aurral", "readonly"])(
     libraryStore.storeLibraryAlbumTrackList(album.id, {
       release: {
         id: release.id,
-        tracks: release.tracks.map((track) => ({
-          id: track.id,
-          oldRecordingIds: [],
-          trackNumber: track.trackPosition,
-          mediumNumber: track.mediumNumber,
-          durationMs: track.durationMs,
-          artistId: artistMbid,
-          recordingId: track.recordingId,
-          title: track.title,
-          trackPosition: track.trackPosition,
-        })),
+        tracks: [
+          ...release.tracks.map((track) => ({
+            id: track.id,
+            oldRecordingIds: [],
+            trackNumber: track.trackPosition,
+            mediumNumber: track.mediumNumber,
+            durationMs: track.durationMs,
+            artistId: artistMbid,
+            recordingId: track.recordingId,
+            title: track.title,
+            trackPosition: track.trackPosition,
+          })),
+          {
+            id: "deluxe-only-track",
+            oldRecordingIds: [],
+            trackNumber: release.tracks.length + 1,
+            mediumNumber: 1,
+            durationMs: 180000,
+            artistId: artistMbid,
+            recordingId: "dddddddd-dddd-4ddd-8ddd-999999999999",
+            title: "Deluxe Bonus",
+            trackPosition: release.tracks.length + 1,
+          },
+        ],
       },
     });
 

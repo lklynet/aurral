@@ -6,6 +6,7 @@ import { isRecord } from "../../../lib/isRecord.ts";
 import { inOtherScript, isSilenceTrack, isUnknownTitle } from "../trackMatching/titleText.ts";
 import { isSameSongAtPlace, MATCH_POLICY } from "../trackMatching/nativeMatcher.ts";
 import { syncLibrarySearchAlbum } from "../librarySearchIndex.ts";
+import { albumIsMonitored } from "../albumOwnership.ts";
 import type { LibraryAlbumsRow, LibraryMediaFilesRow, LibraryTracksRow } from "../../db/rows.ts";
 import type {
   NormalizedAlbum,
@@ -38,6 +39,10 @@ import {
 export const TRACK_IS_LISTED = `(json_valid(album.metadata_json) AND EXISTS (
   SELECT 1 FROM json_each(album.metadata_json, '$.trackList.recordings') WHERE value = track.mbid
 ))`;
+
+const EDITION_LOCKED_CONDITION = `(json_valid(album.metadata_json)
+  AND (COALESCE(json_extract(album.metadata_json, '$.trackListComplete'), 0) = 1
+    OR json_extract(album.metadata_json, '$.requestedRelease') IS NOT NULL))`;
 
 const releaseTaggedAlbumStmt = db.prepare<[number], { 1: number }>(
   `SELECT 1 FROM library_album_tracks AS link
@@ -93,8 +98,7 @@ export function getLibraryAlbumsToList() {
      FROM library_albums AS album
      LEFT JOIN library_artists AS artist ON artist.id = album.artist_id
      WHERE album.release_group_mbid IS NOT NULL
-       AND NOT (json_valid(album.metadata_json)
-         AND COALESCE(json_extract(album.metadata_json, '$.trackListComplete'), 0) = 1)
+       AND NOT ${EDITION_LOCKED_CONDITION}
      ORDER BY album.id`,
     )
     .iterate();
@@ -854,7 +858,11 @@ function reconcileExistingPlacedTrack(
   return updated;
 }
 
-function upsertMissingListedTrack(album: LibraryAlbumsRow, track: PlannedReleaseTrack) {
+function upsertMissingListedTrack(
+  album: LibraryAlbumsRow,
+  track: PlannedReleaseTrack,
+  monitored: boolean,
+) {
   const key = buildIdentityKey("recording", track.mbid);
   const existing = db
     .prepare<[string | null], LibraryTracksRow>(
@@ -882,6 +890,7 @@ function upsertMissingListedTrack(album: LibraryAlbumsRow, track: PlannedRelease
     title: track.title,
     artistName: track.artistName || album.album_artist,
     artistMbids: track.artistMbids.length ? track.artistMbids : null,
+    monitored,
     ...(Object.keys(listedMetadata).length > 0 && { metadata: listedMetadata }),
   });
 }
@@ -921,6 +930,7 @@ function applyPlannedTrackList(
   tracks: PlannedReleaseTrack[],
   places: (LibraryAlbumTrack | null | undefined)[],
   adopt: boolean,
+  monitored: boolean,
 ) {
   const recordings: string[] = [];
   const moves: TrackPositionMove[] = [];
@@ -935,7 +945,7 @@ function applyPlannedTrackList(
       recordings.push(have?.mbid || track.mbid);
       continue;
     }
-    const row = upsertMissingListedTrack(album, track);
+    const row = upsertMissingListedTrack(album, track, monitored);
     inserts.push({ trackId: row.id, discNumber: track.discNumber, trackNumber: track.trackNumber });
     recordings.push(track.mbid);
   }
@@ -946,6 +956,7 @@ function applyPlannedTrackList(
       trackId: entry.trackId,
       discNumber: entry.discNumber,
       trackNumber: entry.trackNumber,
+      monitored,
     });
   }
   return { recordings, tracksUpdated };
@@ -1006,9 +1017,13 @@ export function storeLibraryAlbumTrackList(
   });
   const stored = db.transaction(() => {
     const album = db
-      .prepare<[number], LibraryAlbumsRow>("SELECT * FROM library_albums WHERE id = ?")
+      .prepare<[number], LibraryAlbumsRow & { monitored: number; edition_locked: number }>(
+        `SELECT album.*, ${albumIsMonitored("album")} AS monitored, ${EDITION_LOCKED_CONDITION} AS edition_locked
+         FROM library_albums AS album
+         WHERE album.id = ?`,
+      )
       .get(albumId);
-    if (!album) return false;
+    if (!album || (!adopt && album.edition_locked)) return false;
     const previousTrackList = readPreviousTrackList(album.metadata_json);
     const isLegacyListing =
       Boolean(previousTrackList?.release) &&
@@ -1018,7 +1033,13 @@ export function storeLibraryAlbumTrackList(
       albumTracksStmt.all(album.id),
       isLegacyListing,
     );
-    const { recordings, tracksUpdated } = applyPlannedTrackList(album, tracks, places, adopt);
+    const { recordings, tracksUpdated } = applyPlannedTrackList(
+      album,
+      tracks,
+      places,
+      adopt,
+      Boolean(album.monitored),
+    );
     const rule = deferredLegacyEvidence ? (previousTrackList?.rule ?? 2) : LIBRARY_TRACK_LIST_RULE;
     const albumRetitled = saveAlbumTrackListMetadata(album, release, basis, rule, recordings);
     return { retitled: albumRetitled || tracksUpdated, albumId: album.id };
@@ -1041,7 +1062,7 @@ export function chooseLibraryAlbumEdition(
     if (!storeLibraryAlbumTrackList(albumId, { release, artistNameFor, adopt: true })) return false;
     db.prepare<[string, string, number, number]>(
       `UPDATE library_albums
-       SET metadata_json = json_set(metadata_json, '$.requestedRelease', ?, '$.edition', ?, '$.trackListComplete', json('true')),
+       SET metadata_json = json_set(metadata_json, '$.requestedRelease', ?, '$.edition', ?),
          updated_at = ?
        WHERE id = ?`,
     ).run(release.id, edition, now(), albumId);

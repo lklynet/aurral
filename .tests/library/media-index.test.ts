@@ -1650,6 +1650,27 @@ test("an edition someone chooses stays the album's through rescans, and choosing
     });
     const chosen = [...have, ["Extra", "missing"]];
     assert.deepEqual(albumListing(`${title} (Deluxe)`), chosen);
+    assert.equal(
+      db
+        .prepare<[number], number>(
+          "SELECT COALESCE(json_extract(metadata_json, '$.trackListComplete'), 0) FROM library_albums WHERE id = ?",
+        )
+        .pluck()
+        .get(albumId),
+      0,
+    );
+    assert.equal(
+      db
+        .prepare<[number, string], number>(
+          `SELECT link.monitored
+           FROM library_album_tracks AS link
+           JOIN library_tracks AS track ON track.id = link.track_id
+           WHERE link.album_id = ? AND track.title = ?`,
+        )
+        .pluck()
+        .get(albumId, "Extra"),
+      0,
+    );
     await scan();
     assert.deepEqual(albumListing(`${title} (Deluxe)`), chosen);
 
