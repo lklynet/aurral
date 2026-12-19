@@ -2005,6 +2005,138 @@ const indexLibraryTrackPerformers: Migration = (db) => {
   `);
 };
 
+const unwatchUnrequestedAlbumMissingTracks: Migration = (db) => {
+  db.exec(`
+    UPDATE library_albums
+    SET metadata_json = json_remove(metadata_json, '$.trackListComplete')
+    WHERE json_valid(metadata_json)
+      AND json_type(metadata_json, '$.trackListComplete') IS NOT NULL
+      AND COALESCE(json_extract(metadata_json, '$.trackListComplete'), 0) = 1
+      AND json_extract(metadata_json, '$.librarySource') IS NULL
+      AND COALESCE(json_extract(metadata_json, '$.monitored'), 0) != 1
+      AND NOT EXISTS (
+        SELECT 1 FROM library_management AS management
+        WHERE management.entity_kind = 'album'
+          AND management.entity_id = library_albums.id
+          AND management.monitor_mode IS NOT NULL
+      );
+
+    UPDATE library_album_tracks
+    SET monitored = 0
+    WHERE monitored = 1
+      AND album_id IN (
+        SELECT album.id
+        FROM library_albums AS album
+        WHERE NOT (
+          EXISTS (
+            SELECT 1 FROM library_management AS monitor
+            WHERE monitor.entity_kind = 'album'
+              AND monitor.entity_id = album.id
+              AND COALESCE(monitor.monitor_mode, '') <> 'unmonitored'
+          )
+          AND CASE WHEN json_valid(album.metadata_json)
+            THEN COALESCE(json_extract(album.metadata_json, '$.monitored') = 1, 0)
+            ELSE 0 END
+        )
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM library_media_files AS media
+        WHERE media.track_id = library_album_tracks.track_id
+          AND (media.album_id = library_album_tracks.album_id OR media.album_id IS NULL)
+          AND media.available = 1
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM download_jobs AS job
+        JOIN library_tracks AS track ON track.id = library_album_tracks.track_id
+        JOIN library_albums AS album ON album.id = library_album_tracks.album_id
+        WHERE job.owner_type = 'library'
+          AND job.status IN ('pending', 'downloading', 'failed', 'blocked')
+          AND (job.cause = 'request' OR (job.cause = 'missing' AND job.request_group_id IS NULL))
+          AND (
+            (job.track_mbid IS NOT NULL AND lower(track.mbid) = lower(job.track_mbid))
+            OR (job.track_mbid IS NULL AND lower(job.track_name) = lower(track.title))
+          )
+          AND (
+            job.album_mbid IS NULL
+            OR lower(job.album_mbid) IN (
+              lower(COALESCE(album.release_group_mbid, '')),
+              lower(COALESCE(album.mbid, ''))
+            )
+          )
+      );
+
+    DELETE FROM download_jobs
+    WHERE owner_type = 'library'
+      AND status = 'pending'
+      AND cause = 'missing'
+      AND request_group_id IS NOT NULL
+      AND album_mbid IS NOT NULL
+      AND download_client_id IS NULL
+      AND staging_path IS NULL
+      AND final_path IS NULL
+      AND held_for_review IS NULL
+      AND EXISTS (
+        SELECT 1 FROM library_albums AS album
+        WHERE lower(download_jobs.album_mbid) IN (
+            lower(COALESCE(album.release_group_mbid, '')),
+            lower(COALESCE(album.mbid, ''))
+          )
+          AND NOT (
+            EXISTS (
+              SELECT 1 FROM library_management AS monitor
+              WHERE monitor.entity_kind = 'album'
+                AND monitor.entity_id = album.id
+                AND COALESCE(monitor.monitor_mode, '') <> 'unmonitored'
+            )
+            AND CASE WHEN json_valid(album.metadata_json)
+              THEN COALESCE(json_extract(album.metadata_json, '$.monitored') = 1, 0)
+              ELSE 0 END
+          )
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM library_album_tracks AS watched_link
+        JOIN library_tracks AS track ON track.id = watched_link.track_id
+        JOIN library_albums AS album ON album.id = watched_link.album_id
+        WHERE watched_link.monitored = 1
+          AND lower(download_jobs.album_mbid) IN (
+            lower(COALESCE(album.release_group_mbid, '')),
+            lower(COALESCE(album.mbid, ''))
+          )
+          AND (
+            (download_jobs.track_mbid IS NOT NULL AND lower(track.mbid) = lower(download_jobs.track_mbid))
+            OR (download_jobs.track_mbid IS NULL AND lower(download_jobs.track_name) = lower(track.title))
+          )
+      );
+
+    UPDATE download_jobs
+    SET request_group_id = NULL
+    WHERE owner_type = 'library'
+      AND request_kind = 'track'
+      AND cause = 'request'
+      AND request_group_id IS NOT NULL
+      AND album_mbid IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM library_albums AS album
+        WHERE lower(download_jobs.album_mbid) IN (
+            lower(COALESCE(album.release_group_mbid, '')),
+            lower(COALESCE(album.mbid, ''))
+          )
+          AND (
+            CASE WHEN json_valid(album.metadata_json)
+              THEN json_extract(album.metadata_json, '$.librarySource') IS NOT NULL
+                OR COALESCE(json_extract(album.metadata_json, '$.trackListComplete'), 0) = 1
+              ELSE 0 END
+            OR EXISTS (
+              SELECT 1 FROM library_management AS owner
+              WHERE owner.entity_kind = 'album'
+                AND owner.entity_id = album.id
+                AND owner.monitor_mode IS NOT NULL
+            )
+          )
+      );
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -2091,6 +2223,7 @@ export const migrations: Migration[] = [
   indexSubsonicPlayAndTrackCounts,
   scopePluginDevKeys,
   indexLibraryTrackPerformers,
+  unwatchUnrequestedAlbumMissingTracks,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {
