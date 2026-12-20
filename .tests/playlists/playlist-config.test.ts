@@ -595,6 +595,30 @@ test("a saved sidebar order keeps only playlists and flows the user can see", as
 
   const loaded = await app.request("/users/me/playlist-order");
   assert.deepEqual(await loaded.json(), { ids: [flow.id, mine.id] });
+
+  const url = "/users/me/playlist-order";
+  const save = (folders?: unknown) =>
+    app.request(url, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: [], folders }),
+    });
+  const mixes = { name: "Mixes", collapsed: true, ids: [flow.id, mine.id] };
+  const empty = { name: "Later", collapsed: false, ids: [] };
+  const grouped = await save([
+    { ...mixes, name: " Mixes ", ids: [flow.id, theirs.id, mine.id, flow.id] },
+    { ...empty, ids: [mine.id, "deleted"] },
+  ]);
+  assert.deepEqual(await grouped.json(), { ids: [], folders: [mixes, empty] });
+  assert.equal((await save([{ ...mixes, name: "  " }])).status, 400);
+  assert.equal((await save([mixes, { ...empty, name: "mixes" }])).status, 400);
+  await save();
+  assert.deepEqual(await (await app.request(url)).json(), { ids: [], folders: [mixes, empty] });
+  const second = signedInAs(other).route("/", api);
+  assert.deepEqual(await (await second.request(url)).json(), { ids: [] });
+  assert.deepEqual(await (await save([])).json(), { ids: [] });
+  assert.ok(flowPlaylistConfig.getStaticPlaylist(mine.id));
+  assert.ok(flowPlaylistConfig.getFlow(flow.id));
 });
 
 test("defaults Spotify removed-track retention on and preserves an explicit opt-out", () => {

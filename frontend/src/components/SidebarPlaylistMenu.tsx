@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import { useCatalogFavorite } from "../hooks/useCatalogFavorites";
 import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
 import type { Flow, PlaylistStatus, StaticPlaylist } from "../utils/playlistStats";
-import type { LibraryItemMenuHandle } from "./LibraryItemMenu";
+import type { LibraryItemMenuHandle, LibraryMenuItem } from "./LibraryItemMenu";
 import { MusicItemMenu } from "./MusicItemMenu";
 import {
   flowMenu,
@@ -12,7 +12,13 @@ import {
   useFlowItems,
 } from "./PlaylistCard";
 
-export type SidebarMenuTarget = { id: string; x: number; y: number; trigger: HTMLAnchorElement };
+export type SidebarMenuTarget = {
+  id: string;
+  x: number;
+  y: number;
+  trigger: HTMLAnchorElement;
+  move?: LibraryMenuItem;
+};
 
 type Menu = Parameters<typeof playlistMenuItems>[0] & {
   name: string;
@@ -26,7 +32,10 @@ function ContextMenu({ target, menu }: { target: SidebarMenuTarget; menu: Menu }
     <MusicItemMenu
       ref={ref}
       label={menu.name}
-      items={playlistMenuItems(menu)}
+      items={playlistMenuItems({
+        ...menu,
+        items: target.move ? [target.move, ...(menu.items ?? [])] : menu.items,
+      })}
       playback={menu.playback}
       favorite={menu.favorite}
       contextMenu={false}
