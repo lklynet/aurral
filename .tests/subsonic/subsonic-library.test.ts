@@ -987,13 +987,14 @@ test("keeping a flow track moves its file into the Library, even under another p
     ),
   );
   downloadTracker.setDone(otherJobId, flowPath, "Keep Album");
-  const synced = vi.spyOn(playlistManager, "requestPlaylistSync").mockImplementation(() => {});
-  const scanned = new Promise<void>((resolve) => {
-    vi.spyOn(playlistManager, "scheduleScanLibrary").mockImplementation(() => {
-      resolve();
-      return 0;
-    });
+  let resolveSynced!: () => void;
+  const syncDone = new Promise<void>((resolve) => {
+    resolveSynced = resolve;
   });
+  const synced = vi.spyOn(playlistManager, "requestPlaylistSync").mockImplementation(() => {
+    resolveSynced();
+  });
+  const scheduleScanLibrary = vi.spyOn(playlistManager, "scheduleScanLibrary");
 
   const { withPlaylistMutationLock } =
     await import("../../backend/services/downloadJobs/downloadLocks.ts");
@@ -1001,7 +1002,7 @@ test("keeping a flow track moves its file into the Library, even under another p
     starMany(user, [idFor("flow-song", `${flow.id}:${flowJobId}`)]),
   );
   assert.equal(kept, true);
-  await scanned;
+  await syncDone;
 
   const libraryPath = path.join(root, "Keep Artist", "Keep Album", "Keep.flac");
   assert.equal(existsSync(flowPath), false);
@@ -1016,6 +1017,7 @@ test("keeping a flow track moves its file into the Library, even under another p
   );
   const syncedIds = synced.mock.calls.flatMap(([ids]) => ids ?? []);
   assert.ok(syncedIds.includes(flow.id) && syncedIds.includes(otherFlow.id));
+  assert.equal(scheduleScanLibrary.mock.calls.length, 0);
 });
 
 test("keeping a favorited playlist song carries over its album track count and titles", async (t: import("vite-plus/test").TestContext) => {

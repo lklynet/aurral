@@ -303,7 +303,6 @@ function linkTrackToJobInTransaction({
   download,
   cause,
   queued,
-  reusedJobIds,
   createdJobIds,
 }: {
   track: PlaylistTrack;
@@ -312,24 +311,22 @@ function linkTrackToJobInTransaction({
   download: boolean;
   cause: JobCause;
   queued: Set<string>;
-  reusedJobIds: string[];
   createdJobIds: string[];
-}): PlaylistTrack {
+}): { linkedTrack: PlaylistTrack; reused: boolean } {
   const referenced = resolveReferencedLibraryJob(track);
   const existing = referenced ?? bestLibraryJob(index, track);
   if (existing) {
     keepFor(existing, startedByPlaylist);
     if (download && existing !== referenced && canRequeue(existing)) queued.add(existing.id);
-    reusedJobIds.push(existing.id);
-    return { ...track, canonicalJobId: existing.id };
+    return { reused: true, linkedTrack: { ...track, canonicalJobId: existing.id } };
   }
   const jobId = downloadTracker.addJob(track, LIBRARY, { saved: true, cause });
-  if (!jobId) return track;
+  if (!jobId) return { reused: false, linkedTrack: track };
   if (startedByPlaylist) downloadTracker.setStartedByPlaylist(jobId, startedByPlaylist);
   createdJobIds.push(jobId);
   if (download) queued.add(jobId);
   indexJobSummary(index, jobId);
-  return { ...track, canonicalJobId: jobId };
+  return { reused: false, linkedTrack: { ...track, canonicalJobId: jobId } };
 }
 
 function linkSingleTrackInTransaction(params: {
@@ -341,13 +338,12 @@ function linkSingleTrackInTransaction(params: {
   download: boolean;
   cause: JobCause;
   queued: Set<string>;
-  reusedJobIds: string[];
   createdJobIds: string[];
-}): { linkedTrack: PlaylistTrack; reusedDirect: boolean } {
-  const { track, directMatch, promotedJobId, index, reusedJobIds, createdJobIds } = params;
+}): { linkedTrack: PlaylistTrack; reused: boolean } {
+  const { track, directMatch, promotedJobId, index, createdJobIds } = params;
   if (directMatch) {
     return {
-      reusedDirect: true,
+      reused: true,
       linkedTrack: {
         ...track,
         albumName: track.albumName || (!track.albumMbid ? directMatch.albumName : null) || null,
@@ -359,11 +355,10 @@ function linkSingleTrackInTransaction(params: {
   }
   if (promotedJobId) {
     createdJobIds.push(promotedJobId);
-    reusedJobIds.push(promotedJobId);
     indexJobSummary(index, promotedJobId);
-    return { reusedDirect: false, linkedTrack: { ...track, canonicalJobId: promotedJobId } };
+    return { reused: true, linkedTrack: { ...track, canonicalJobId: promotedJobId } };
   }
-  return { reusedDirect: false, linkedTrack: linkTrackToJobInTransaction(params) };
+  return linkTrackToJobInTransaction(params);
 }
 
 // Downloads start in the same transaction that saves what links them, so an
@@ -390,9 +385,8 @@ export async function linkTracksToLibrary(
   );
   const linked: PlaylistTrack[] = [];
   const queued = new Set<string>();
-  const reusedJobIds: string[] = [];
   const createdJobIds: string[] = [];
-  let reusedLibraryCount = 0;
+  let reusedCount = 0;
   try {
     db.transaction(() => {
       for (const [i, track] of tracks.entries()) {
@@ -405,10 +399,9 @@ export async function linkTracksToLibrary(
           download,
           cause,
           queued,
-          reusedJobIds,
           createdJobIds,
         });
-        if (result.reusedDirect) reusedLibraryCount += 1;
+        if (result.reused) reusedCount += 1;
         linked.push(result.linkedTrack);
       }
     })();
@@ -420,8 +413,7 @@ export async function linkTracksToLibrary(
   return {
     tracks: linked,
     queuedJobIds,
-    reusedJobIds,
-    reusedCount: reusedJobIds.length + reusedLibraryCount,
+    reusedCount,
     createdJobIds,
     commit<T>(save: () => T) {
       try {

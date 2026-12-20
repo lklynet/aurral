@@ -1640,10 +1640,9 @@ function finalizeReuseSideEffects(params: {
       sourceType: source.sourceType,
     });
   }
-  const movedFrom =
-    finalPath === path.resolve(source.sourcePath)
-      ? []
-      : downloadTracker.getDoneByFinalPath(finalPath);
+  const resolvedSource = path.resolve(source.sourcePath);
+  const moved = finalPath !== resolvedSource;
+  const movedFrom = moved ? downloadTracker.getDoneByFinalPath(finalPath) : [];
   const refreshTypes = [
     playlistType,
     ...movedFrom.map((job) => job.playlistType),
@@ -1652,7 +1651,7 @@ function finalizeReuseSideEffects(params: {
   refreshPlaylistAfterReuse(
     refreshTypes,
     targetPlaylistType === "library",
-    track.requestGroupId ? [finalPath] : null,
+    moved ? [resolvedSource, finalPath] : [finalPath],
   ).catch((error) => {
     console.warn(
       `[FileReuse] Failed to refresh playlist ${playlistType}: ${

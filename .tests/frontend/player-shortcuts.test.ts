@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vite-plus/test";
 import {
   focusedWithoutKeyboard,
+  keyOwnedByTarget,
   spaceShortcutFor,
 } from "../../frontend/src/hooks/usePlayerShortcuts.ts";
 
@@ -46,4 +47,52 @@ test("A control keeps Space for play/pause while focus it gained without the key
     null,
   );
   assert.equal(focusedWithoutKeyboard(menuItem, null), null);
+});
+
+type StubElement = {
+  matches(selector: string): boolean;
+  closest(selector: string): StubElement | null;
+};
+
+function stubElement(own: string[], parent?: StubElement): StubElement {
+  const matches = (selector: string) =>
+    selector.split(",").some((part) => own.includes(part.trim()));
+  const self: StubElement = {
+    matches,
+    closest: (selector) => (matches(selector) ? self : (parent?.closest(selector) ?? null)),
+  };
+  return self;
+}
+
+test("Sliders keep their arrow keys while leaving other shortcuts active and respecting enclosing overlays", () => {
+  const rangeInput = ["input", "input[type='range']"];
+  const seekBar = stubElement(rangeInput);
+  const weeklyPlays = stubElement(["[role='slider']"]);
+  const textField = stubElement(["input", "input:not([type='range'])"]);
+  const dialog = stubElement(["[role='dialog']"]);
+  const sliderInDialog = stubElement(rangeInput, dialog);
+  const menu = stubElement(["[role='menu']"]);
+  const sliderInMenu = stubElement(["[role='slider']"], menu);
+  const stage = stubElement(["[role='dialog']", "[data-player-stage]"]);
+  const sliderInStage = stubElement(rangeInput, stage);
+  const sliderInStageMenu = stubElement(rangeInput, stubElement(["[role='menu']"], stage));
+
+  for (const slider of [seekBar, weeklyPlays, sliderInStage]) {
+    for (const key of [" ", "m", "l", "f"]) {
+      assert.equal(keyOwnedByTarget(key, slider), false);
+    }
+    assert.equal(keyOwnedByTarget("ArrowLeft", slider), true);
+    assert.equal(keyOwnedByTarget("ArrowRight", slider), true);
+  }
+
+  for (const blocked of [textField, sliderInDialog, sliderInMenu, sliderInStageMenu]) {
+    assert.equal(keyOwnedByTarget(" ", blocked), true);
+    assert.equal(keyOwnedByTarget("m", blocked), true);
+    assert.equal(keyOwnedByTarget("ArrowLeft", blocked), true);
+  }
+
+  assert.equal(keyOwnedByTarget(" ", stage), false);
+  assert.equal(keyOwnedByTarget("m", stage), false);
+  assert.equal(keyOwnedByTarget(" ", stubElement([])), false);
+  assert.equal(keyOwnedByTarget(" ", null), false);
 });

@@ -458,6 +458,7 @@ async function assignAlbumFiles(
         source,
         manifest,
         verified: getPayloadCandidate<AlbumGrabCandidate>(payload)?.releaseVerified === true,
+        manualSelection: payload.manualSelection === true,
       })
     : { accepted: [], rejected: [], unreadableCount: 0 };
   const joined = picked

@@ -1,6 +1,6 @@
 import { useTasteMenuItem } from "../../hooks/useTasteMenuItem";
-import { trackTasteKey } from "../../../../lib/tasteProfile.ts";
-import { TrackDownloadButton, downloadMenuItem } from "../../components/TrackDownloadStatus";
+import { TrackDownloadButton } from "../../components/TrackDownloadStatus";
+import { trackMenuItems } from "../../components/TrackActions";
 import { trackLibraryRescan } from "./libraryRescans.ts";
 import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { parseResponse } from "hono/client";
@@ -10,7 +10,6 @@ import {
   Fingerprint,
   ImagePlus,
   Info,
-  Music,
   Plus,
   RefreshCw,
   ScanSearch,
@@ -19,7 +18,6 @@ import {
   SlidersHorizontal,
   Tag,
   Trash2,
-  User,
 } from "../../components/icons";
 import { useAlbumListMonitoring } from "../../components/AlbumMonitoring";
 import { useTrackMonitoring } from "../../components/TrackMonitoring";
@@ -33,6 +31,7 @@ import { useAuth } from "../../contexts/AuthContext";
 import { useAudioQueue } from "../../contexts/audioQueueContext";
 import type { LibraryQueueSpec } from "../../utils/audioQueue";
 import { useToast } from "../../contexts/ToastContext";
+import { useDeviceDownload } from "../../hooks/useDeviceDownload";
 import { useLibraryShareAction } from "../../hooks/useShareAction";
 import { useStaticPlaylists } from "../../hooks/useStaticPlaylists";
 import { useActiveDownloads } from "../../hooks/useActiveDownloads";
@@ -382,6 +381,7 @@ export function useLibraryActions({
 }) {
   const previewQuery = forcePreview ? "?preview=1" : "";
   const { hasPermission, hasFeature } = useAuth();
+  const { albumDownloadMenuItem, trackDownloadMenuItem } = useDeviceDownload();
   const shareLibrary = useLibraryShareAction();
   const tasteItem = useTasteMenuItem();
   const pluginActions = usePluginActions();
@@ -1338,6 +1338,9 @@ export function useLibraryActions({
     ];
   };
 
+  const localAlbumDownloadItem = (album: LibraryAlbum, friendOnly: boolean) =>
+    !isPreviewLibrary && !friendOnly && album.available ? albumDownloadMenuItem(album.id) : null;
+
   const albumMenuItems = (
     album: LibraryAlbum,
     artist: LibraryArtist | null | undefined,
@@ -1379,6 +1382,7 @@ export function useLibraryActions({
         ...buildAlbumFriendCopyItems(album),
         ...extra,
         !friendOnly ? shareMenuItem({ kind: "album", entity: album }, { artist }) : null,
+        localAlbumDownloadItem(album, friendOnly),
       ],
       [managementItem(manageItems), ...pluginMenuItems("album", { albumId: album.id })],
     );
@@ -1735,6 +1739,20 @@ export function useLibraryActions({
     return item ? [item] : [];
   };
 
+  const localTrackDownloadItem = (
+    track: LibraryPageTrack,
+    album: LibraryAlbum | null | undefined,
+  ) => {
+    if (isPreviewLibrary || !album) return null;
+    const local = track.files.some(
+      (item) =>
+        item.available &&
+        item.source !== "friend" &&
+        (item.albumId == null || item.albumId === album.id),
+    );
+    return local ? trackDownloadMenuItem(album.id, track.id) : null;
+  };
+
   const buildTrackRowMenuItems = ({
     track,
     album,
@@ -1788,25 +1806,18 @@ export function useLibraryActions({
       [
         canUsePlaylists && buildTrackAddToPlaylistItem(track),
         ...buildTrackFriendCopyItem(track, album, trackFriend, numericTrackId, friendCopyBusy),
-        downloadMenuItem(download),
-        artistLink
-          ? {
-              id: "go-to-artist",
-              label: "Open artist",
-              icon: User,
-              to: artistLink,
-            }
-          : null,
-        albumPath
-          ? {
-              id: "go-to-album",
-              label: "Open album",
-              icon: Music,
-              to: albumPath,
-            }
-          : null,
-        tasteItem(trackTasteKey(track.artistName || artist?.name, track.title)),
+        ...trackMenuItems({
+          track: {
+            artistName: track.artistName || artist?.name || "",
+            trackName: track.title || "",
+          },
+          tasteItem,
+          download,
+          artistLink: artistLink ? { to: artistLink } : null,
+          albumLink: albumPath ? { to: albumPath } : null,
+        }),
         !trackFriend ? shareMenuItem({ kind: "track", entity: track }, { artist, album }) : null,
+        localTrackDownloadItem(track, album),
       ],
       [managementItem(manageItems), ...pluginMenuItems("track", { trackIds: [track.id] })],
     );

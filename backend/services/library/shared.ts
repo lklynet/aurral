@@ -2,7 +2,7 @@ import PQueue from "p-queue";
 import { db } from "../../config/db-sqlite.ts";
 import type { LibraryTracksRow } from "../../db/rows.ts";
 import type { RequestUser } from "../../middleware/requestUser.ts";
-import { albumIsMonitored } from "../albumOwnership.ts";
+import { albumIsMonitored, albumIsOwned } from "../albumOwnership.ts";
 import type { JobCause } from "../downloadJobs/downloadTracker.ts";
 import type { LibraryMetadata } from "../libraryMetadata.ts";
 import type {
@@ -161,6 +161,11 @@ export async function serializeMonitoringUpdate<T>(
   }
 }
 
+const ownedAlbumStmt = db.prepare(
+  `SELECT 1 FROM library_albums AS album WHERE album.id = ? AND ${albumIsOwned("album")}`,
+);
+export const isOwnedAlbum = (albumId: unknown) => Boolean(ownedAlbumStmt.get(Number(albumId)));
+
 const monitoredAlbumStmt = db.prepare(
   `SELECT 1 FROM library_albums AS album WHERE album.id = ? AND ${albumIsMonitored("album")}`,
 );
@@ -191,6 +196,17 @@ export const setTrackMonitoredStmt = db.prepare(
 export const setAlbumTracksMonitoredStmt = db.prepare(
   "UPDATE library_album_tracks SET monitored = ? WHERE album_id = ?",
 );
+export const setMissingAlbumTrackMonitoredStmt = db.prepare(`
+  UPDATE library_album_tracks
+  SET monitored = 1
+  WHERE album_id = ? AND track_id = ?
+    AND NOT EXISTS (
+      SELECT 1 FROM library_media_files AS media
+      WHERE media.track_id = library_album_tracks.track_id
+        AND (media.album_id = library_album_tracks.album_id OR media.album_id IS NULL)
+        AND media.available = 1
+    )
+`);
 export const trackIdByMbidStmt = db.prepare<[string], Pick<LibraryTracksRow, "id">>(
   "SELECT id FROM library_tracks WHERE mbid = ? ORDER BY id LIMIT 1",
 );

@@ -13,7 +13,7 @@ export const PLAYER_SHORTCUTS = {
 const PLAYER_STAGE = "[data-player-stage]";
 
 const KEY_HANDLERS = [
-  "input",
+  "input:not([type='range'])",
   "textarea",
   "select",
   "[contenteditable]:not([contenteditable='false'])",
@@ -23,13 +23,14 @@ const KEY_HANDLERS = [
   "[role='menubar']",
   "[role='listbox']",
   "[role='combobox']",
-  "[role='slider']",
   "[role='spinbutton']",
   "[role='tablist']",
   "[role='radiogroup']",
   "[role='tree']",
   "[aria-roledescription='sortable']",
 ].join(",");
+
+const SLIDERS = "input[type='range'],[role='slider']";
 
 const SPACE_ACTIVATED = [
   "button",
@@ -57,11 +58,18 @@ const LETTER_SHORTCUTS: Record<string, "mute" | "lyrics" | "fullscreen"> = {
   f: "fullscreen",
 };
 
+type KeyTarget = { closest(selector: string): { matches(selector: string): boolean } | null };
+
+export function keyOwnedByTarget(key: string, target: KeyTarget | null) {
+  const handler = target?.closest(KEY_HANDLERS);
+  if (handler && !handler.matches(PLAYER_STAGE)) return true;
+  return (key === "ArrowLeft" || key === "ArrowRight") && Boolean(target?.closest(SLIDERS));
+}
+
 function isShortcutBlocked(event: KeyboardEvent, target: Element | null) {
   if (event.defaultPrevented || event.isComposing) return true;
   if (event.ctrlKey || event.metaKey || event.altKey) return true;
-  const handler = target?.closest(KEY_HANDLERS);
-  if (handler && !handler.matches(PLAYER_STAGE)) return true;
+  if (keyOwnedByTarget(event.key, target)) return true;
   return Boolean(document.querySelector(`[aria-modal='true']:not(${PLAYER_STAGE})`));
 }
 

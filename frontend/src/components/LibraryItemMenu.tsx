@@ -18,6 +18,7 @@ import {
 import { Check, ChevronLeft, ChevronRight, MoreVertical } from "./icons";
 import type { To } from "react-router";
 import TooltipButton from "./TooltipButton";
+import { dismissTooltips } from "./tooltip-interaction";
 import { vibrateDevice } from "../utils/browserCapabilities.ts";
 import { DotLoader } from "./DotLoader";
 import RouteLink from "./RouteLink";
@@ -686,6 +687,7 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
 
   const openMenu = useCallback(
     (nextAnchor: MenuAnchor) => {
+      dismissTooltips();
       activeMenuCloser?.();
       const closer = () => closeMenu(false);
       registeredCloserRef.current = closer;
@@ -830,11 +832,17 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
     };
     document.addEventListener("keydown", handleEscape, true);
     window.addEventListener("resize", closeOnViewportChange);
-    window.addEventListener("scroll", handleScroll, true);
+    // Defer scroll listener past the current frame so a focus-triggered scroll from right-click doesn't immediately close the menu.
+    let scrollListening = false;
+    const scrollFrameId = window.requestAnimationFrame(() => {
+      scrollListening = true;
+      window.addEventListener("scroll", handleScroll, true);
+    });
     return () => {
+      window.cancelAnimationFrame(scrollFrameId);
       document.removeEventListener("keydown", handleEscape, true);
       window.removeEventListener("resize", closeOnViewportChange);
-      window.removeEventListener("scroll", handleScroll, true);
+      if (scrollListening) window.removeEventListener("scroll", handleScroll, true);
     };
   }, [anchor, closeMenu, open, openSubmenuId]);
 

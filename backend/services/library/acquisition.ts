@@ -73,12 +73,14 @@ import {
   isLibraryFailure,
   isMonitoredAlbum,
   isMonitoredTrack,
+  isOwnedAlbum,
   listsPlaceholders,
   metadataLookups,
   parsePositiveIntId,
   resolveMonitoringRequest,
   serializeMonitoringUpdate,
   setAlbumTracksMonitoredStmt,
+  setMissingAlbumTrackMonitoredStmt,
   setTrackMonitoredOnAlbumStmt,
   setTrackMonitoredStmt,
   storedStringList,
@@ -325,7 +327,7 @@ type FinishContext = {
   albumTracks: LibraryTrackRecord[];
   albumTrackTitles: string[];
   releaseMbid: string | null;
-  requestGroupId: string;
+  requestGroupId: string | null;
   requestKind: "track" | "album";
   cause: JobCause;
   sourceConfigured: boolean;
@@ -342,14 +344,22 @@ type FinishContext = {
 // a whole-album request covers becomes part of it.
 function askJobForEdition(
   job: DownloadJob,
-  releaseMbid: string | null,
-  requestKind: "track" | "album",
+  ctx: Pick<FinishContext, "releaseMbid" | "requestKind" | "requestGroupId">,
   restarted: boolean,
 ) {
-  if (releaseMbid && job.releaseMbid !== releaseMbid) {
-    downloadTracker.updateMetadata(job.id, { releaseMbid });
+  if (ctx.releaseMbid && job.releaseMbid !== ctx.releaseMbid) {
+    downloadTracker.updateMetadata(job.id, { releaseMbid: ctx.releaseMbid });
   }
-  if (restarted || requestKind === "album") downloadTracker.setRequestKind(job.id, requestKind);
+  if (
+    restarted &&
+    (ctx.requestGroupId === null || job.requestGroupId === null) &&
+    job.requestGroupId !== ctx.requestGroupId
+  ) {
+    downloadTracker.setRequestGroupId(job.id, ctx.requestGroupId);
+  }
+  if (restarted || ctx.requestKind === "album") {
+    downloadTracker.setRequestKind(job.id, ctx.requestKind);
+  }
 }
 
 async function handleCompletedTrackJob(
@@ -372,7 +382,7 @@ async function handleCompletedTrackJob(
     return failedJob.kind === "skipped" ? { kind: "skipped" } : { kind: "noop" };
   }
   const retried = ctx.applyJobChange(() => {
-    askJobForEdition(completedJob, ctx.releaseMbid, ctx.requestKind, true);
+    askJobForEdition(completedJob, ctx, true);
     return downloadTracker.setPending(completedJob.id, "Completed file is missing", {
       asRetryCycle: true,
       cause: ctx.cause,
@@ -428,7 +438,7 @@ function retryTrackJob(
 ): TrackProcessOutcome {
   const retried = ctx.applyJobChange(() => {
     restoreDownloadJobCancellations([retryJob.id]);
-    askJobForEdition(retryJob, ctx.releaseMbid, ctx.requestKind, true);
+    askJobForEdition(retryJob, ctx, true);
     return downloadTracker.setPending(retryJob.id, "Retrying missing Aurral album track", {
       asRetryCycle: true,
       cause: ctx.cause,
@@ -448,7 +458,7 @@ async function processMissingTrack(
   const matchingJobs = ctx.getAlbumJobs().filter((job) => jobMatchesTrack(job, track));
   const activeJob = matchingJobs.find(isActiveJob);
   if (activeJob) {
-    askJobForEdition(activeJob, ctx.releaseMbid, ctx.requestKind, false);
+    askJobForEdition(activeJob, ctx, false);
     return { kind: "tracked", jobId: activeJob.id };
   }
   if (ctx.skipCancelledTracks && matchingJobs.at(-1)?.status === "cancelled") {
@@ -529,6 +539,17 @@ async function queueMissingTracks(
   return { jobIds, trackedJobIds, blockedTracks };
 }
 
+function resolveRequestGroupId(
+  albumId: number,
+  options: AlbumAddOptions,
+  requestedTrackIds: Set<number> | null,
+  getAlbumJobs: () => DownloadJob[],
+) {
+  if (options.requestGroupId) return options.requestGroupId;
+  if (requestedTrackIds && !isOwnedAlbum(albumId)) return null;
+  return getAlbumJobs().find((job) => job.requestGroupId)?.requestGroupId || randomUUID();
+}
+
 function createFinishContext(
   album: LibraryAlbumRecord,
   artist: LibraryArtistRecord | undefined,
@@ -544,10 +565,7 @@ function createFinishContext(
   const canChangeJobs = () =>
     !guard?.monitoringToken ||
     canAcquireMonitoredAlbum(guard.artistMbid, albumMbid, guard.monitoringToken);
-  const requestGroupId =
-    options.requestGroupId ||
-    getAlbumJobs().find((job) => job.requestGroupId)?.requestGroupId ||
-    randomUUID();
+  const requestGroupId = resolveRequestGroupId(album.id, options, requestedTrackIds, getAlbumJobs);
   const { credit, artistAliasesFor } = resolveAlbumCredit(album, artist);
   return {
     album,
@@ -961,6 +979,7 @@ function persistAlbumTrack(
     trackNumber,
     monitored,
   });
+  return trackRecord.id;
 }
 
 function parseTrackListField(record: Record<string, unknown> | null) {
@@ -1047,9 +1066,13 @@ function saveValidatedAlbum(
     },
   });
 
-  for (const prepared of preparedTracks)
-    persistAlbumTrack(albumRecord.id, prepared, artist, payload, options.monitored !== false);
+  const trackIds = preparedTracks.map((prepared) =>
+    persistAlbumTrack(albumRecord.id, prepared, artist, payload, options.monitored !== false),
+  );
   if (userRequest && !wasMonitored) setAlbumTracksMonitoredStmt.run(1, albumRecord.id);
+  else if (!wasMonitored && options.monitored !== false) {
+    for (const trackId of trackIds) setMissingAlbumTrackMonitoredStmt.run(albumRecord.id, trackId);
+  }
   setLibraryManagement({
     entityKind: "album",
     entityId: albumRecord.id,
@@ -1759,7 +1782,10 @@ export async function refreshAlbumTags(albumId: string) {
     }
     const artist = current.artists.find((entry) => entry.id === currentAlbum.artistId) ?? null;
     recordCatalogGenres("album", currentAlbum.releaseGroupMbid, group.genres);
-    if (currentAlbum.metadata?.trackListComplete === true) {
+    if (
+      currentAlbum.metadata?.trackListComplete === true ||
+      currentAlbum.metadata?.requestedRelease
+    ) {
       listAlbumRelease(currentAlbum, group, release, albumEditionForArtist(artist));
     } else {
       storeLibraryAlbumTrackList(currentAlbum.id, {

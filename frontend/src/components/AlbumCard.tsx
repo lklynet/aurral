@@ -8,7 +8,7 @@ import { useCatalogFavorite } from "../hooks/useCatalogFavorites";
 import type { FavoriteControl } from "./FavoriteButton";
 import { catalogAlbum } from "./CatalogFavoriteButton";
 import { DotLoader } from "./DotLoader";
-import { User } from "./icons";
+import { Music, User } from "./icons";
 import { groupMenuItems } from "./LibraryItemMenu";
 import { MusicCard, type MusicLink } from "./MusicCard";
 import { ReleaseCoverImage } from "./ReleaseCoverImage";
@@ -44,7 +44,27 @@ function openArtistItem(artistId?: string | null, artistName?: string | null) {
   return to ? { id: "artist", label: "Open artist", icon: User, to, state: { artistName } } : null;
 }
 
-function albumPlayback(props: AlbumCardProps, item: ReturnType<typeof catalogAlbum>) {
+type AlbumMenuProps = Pick<
+  AlbumCardProps,
+  | "name"
+  | "artistId"
+  | "artistName"
+  | "libraryId"
+  | "mbid"
+  | "onAdd"
+  | "waiting"
+  | "partial"
+  | "releaseDate"
+  | "busy"
+  | "onMenuOpen"
+> & { openLink?: MusicLink };
+
+type AlbumPlaybackProps = Pick<
+  AlbumCardProps,
+  "playbackFor" | "playback" | "libraryId" | "name" | "mbid" | "waiting" | "releaseDate"
+>;
+
+export function albumPlayback(props: AlbumPlaybackProps, item: ReturnType<typeof catalogAlbum>) {
   const { playbackFor, playback, libraryId, name, mbid, waiting, releaseDate } = props;
   if (playback !== undefined) return playback;
   if (Number(libraryId) > 0)
@@ -66,7 +86,7 @@ function albumStatus({ busy, waiting, releaseDate, partial, libraryId }: AlbumCa
   );
 }
 
-function albumAddItem({ onAdd, libraryId, partial, waiting, releaseDate, busy }: AlbumCardProps) {
+function albumAddItem({ onAdd, libraryId, partial, waiting, releaseDate, busy }: AlbumMenuProps) {
   if (!onAdd || waiting || (Number(libraryId) > 0 && !partial)) return null;
   return {
     id: "add",
@@ -77,13 +97,14 @@ function albumAddItem({ onAdd, libraryId, partial, waiting, releaseDate, busy }:
   };
 }
 
-function useAlbumMenu(props: AlbumCardProps, action: ReturnType<CatalogPlayback>) {
+export function useAlbumMenu(props: AlbumMenuProps, action: ReturnType<CatalogPlayback>) {
   const share = useShareMenuItem();
-  const { name, artistId, artistName, libraryId, mbid, onMenuOpen } = props;
+  const { name, artistId, artistName, libraryId, mbid, onMenuOpen, openLink } = props;
   const items = groupMenuItems(
     action?.items ?? [],
     [
       albumAddItem(props),
+      openLink && { id: "album", label: "Open album", icon: Music, ...openLink },
       openArtistItem(artistId, artistName),
       (Number(libraryId) > 0 || Boolean(mbid && artistName)) &&
         share(

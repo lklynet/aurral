@@ -1,9 +1,9 @@
 import { useTasteMenuItem } from "../../hooks/useTasteMenuItem";
-import { trackTasteKey } from "../../../../lib/tasteProfile.ts";
-import { TrackDownloadButton, downloadMenuItem } from "../../components/TrackDownloadStatus";
+import { useShareMenuItem } from "../../hooks/useShareAction";
+import { TrackDownloadButton } from "../../components/TrackDownloadStatus";
 import { useCallback, useMemo } from "react";
-import { Plus } from "../../components/icons";
 import SearchLibraryCheck from "../../components/SearchLibraryCheck";
+import { playlistMenuItems, trackMenuItems } from "../../components/TrackActions";
 import type { TrackListRow } from "../../components/TrackList";
 import { useTrackPlayback } from "../../hooks/useTrackPlayback";
 import { useToast } from "../../contexts/ToastContext";
@@ -27,11 +27,8 @@ import {
 } from "../../utils/libraryPageData.ts";
 import { releaseTrackId, type MergedAlbumTrack } from "./mergeAlbumTracks.ts";
 import type { useLibraryActions } from "../library/useLibraryActions.tsx";
-import {
-  TrackPlaylistPickerContent,
-  type PlaylistSelection,
-} from "../../components/TrackPlaylistMenu";
-import { groupMenuItems, type LibraryMenuItem } from "../../components/LibraryItemMenu";
+import type { PlaylistSelection } from "../../components/TrackPlaylistMenu";
+import { groupMenuItems } from "../../components/LibraryItemMenu";
 import type { MusicMenu } from "../../components/MusicItemMenu";
 import { trackCountLabel } from "../../utils/playlistTrackChanges.ts";
 import {
@@ -209,6 +206,7 @@ export function useReleaseTracks({
   const { awaitingRelease, isOwned: isOwnedReleaseTrack } = preview;
   const { showError } = useToast();
   const getDownload = useTrackDownload();
+  const share = useShareMenuItem();
   const tasteItem = useTasteMenuItem();
   const getQueueItems = useQueueTrackActions();
   const addTrackToLibrary = useAddTrackToLibrary();
@@ -230,24 +228,19 @@ export function useReleaseTracks({
     };
   };
 
-  const addToPlaylistItem = (
+  const playlistPickerFor = (
     tracks: ReturnType<typeof releaseTrackPayload>[],
     { key, label }: { key: string; label: string },
-  ): LibraryMenuItem | null => {
-    if (!playlists.canUsePlaylists) return null;
-    return {
-      id: "add-to-playlist",
-      label: "Add to playlist",
-      icon: Plus,
-      submenuContent: ({ closeMenu }) => (
-        <TrackPlaylistPickerContent
-          track={tracks.length === 1 ? tracks[0] : null}
-          playlists={playlists.staticPlaylists}
-          loading={playlists.playlistsLoading}
-          saving={playlists.playlistSavingKey === key}
-          error={playlists.playlistsError}
-          defaultNewPlaylistName={defaultPlaylistName}
-          onSelect={async (target: PlaylistSelection) => {
+  ) =>
+    playlists.canUsePlaylists
+      ? {
+          track: tracks.length === 1 ? tracks[0] : null,
+          playlists: playlists.staticPlaylists,
+          loading: playlists.playlistsLoading,
+          saving: playlists.playlistSavingKey === key,
+          error: playlists.playlistsError,
+          defaultNewPlaylistName: defaultPlaylistName,
+          onAddTrackToPlaylist: async (target: PlaylistSelection) => {
             const complete = tracks.filter((track) => track.artistName && track.trackName);
             if (!complete.length) {
               showError("Track details are incomplete");
@@ -258,12 +251,9 @@ export function useReleaseTracks({
               label,
               defaultName: defaultPlaylistName,
             });
-            closeMenu();
-          }}
-        />
-      ),
-    };
-  };
+          },
+        }
+      : null;
 
   const previewQueueItems = (entries: { track: ReleaseGroupTrack; index: number }[]) =>
     getQueueItems(
@@ -280,11 +270,16 @@ export function useReleaseTracks({
     download?: TrackDownloadAction;
     playlistTrack: ReturnType<typeof releaseTrackPayload>;
   }) =>
-    groupMenuItems(previewQueueItems([params]), [
-      addToPlaylistItem([params.playlistTrack], { key: params.id, label: "Track" }),
-      downloadMenuItem(params.download),
-      tasteItem(trackTasteKey(params.playlistTrack.artistName, params.playlistTrack.trackName)),
-    ]);
+    groupMenuItems(
+      previewQueueItems([params]),
+      trackMenuItems({
+        track: params.playlistTrack,
+        share,
+        tasteItem,
+        picker: playlistPickerFor([params.playlistTrack], { key: params.id, label: "Track" }),
+        download: params.download,
+      }),
+    );
 
   const selectionMenu =
     (entries: MergedAlbumTrack<LibraryTrack, ReleaseGroupTrack>[]) =>
@@ -300,10 +295,11 @@ export function useReleaseTracks({
         if (libraryTrack) return [playlists.libraryPlaylistTrack(libraryTrack)];
         return releaseTrack ? [playlistTrackFor(releaseTrack).playlistTrack] : [];
       });
-      const playlistItem = addToPlaylistItem(tracks, {
+      const picker = playlistPickerFor(tracks, {
         key: "selection",
         label: trackCountLabel(tracks.length),
       });
+      const playlistItem = picker ? (playlistMenuItems(picker)[0] ?? null) : null;
       if (playable.length) return playlists.playableSelectionMenu(playable, playlistItem);
       const previews = picked.flatMap(({ releaseTrack, releaseIndex }) =>
         releaseTrack ? [{ track: releaseTrack, index: releaseIndex }] : [],

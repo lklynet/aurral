@@ -2,12 +2,13 @@ import { useTasteMenuItem } from "../hooks/useTasteMenuItem";
 import { trackTasteKey } from "../../../lib/tasteProfile.ts";
 import type { ComponentProps } from "react";
 import type { PlaybackSource } from "../hooks/useAlbumTrackListToolbar";
+import { useDeviceDownload } from "../hooks/useDeviceDownload";
 import { useTrackDownload, type TrackDownloadAction } from "../hooks/useTrackDownload";
 import { usePluginActions } from "../hooks/usePluginActions";
 import { useQueueTrackActions } from "../hooks/useQueueTrackActions";
 import { useShareMenuItem } from "../hooks/useShareAction";
 import { useTrackSaveActions } from "../hooks/useTrackSaveActions";
-import type { QueueTrackInput } from "../utils/audioQueue";
+import type { QueueEntry, QueueTrackInput } from "../utils/audioQueue";
 import { getTrackAlbumLink, getTrackArtistLink } from "../utils/searchNavigation";
 import { downloadMenuItem } from "./TrackDownloadStatus";
 import { ListMusic, Music, Plus, User } from "./icons";
@@ -62,10 +63,57 @@ export function playlistMenuItems(picker: Picker) {
   return [playlistItem(picker, false), playlistItem(picker, true)];
 }
 
+function LazyTrackPlaylistPicker({ track, onClose }: { track: Song; onClose: () => void }) {
+  const save = useTrackSaveActions();
+  const addToPlaylist = save.onAddTrackToPlaylist;
+  if (!addToPlaylist) return null;
+  return (
+    <TrackPlaylistPickerContent
+      track={track}
+      playlists={save.playlists}
+      loading={save.playlistsLoading}
+      saving={save.playlistSavingKey === track.id}
+      error={save.playlistMenuError}
+      defaultNewPlaylistName={save.getDefaultPlaylistName(track)}
+      onSelect={async (target) => {
+        await addToPlaylist(track, target);
+        onClose();
+      }}
+    />
+  );
+}
+
+export function lazyTrackPlaylistItem(track: Song): LibraryMenuItem {
+  return {
+    id: "add-to-playlist",
+    label: "Add to playlist",
+    icon: Plus,
+    submenuContent: ({ closeMenu }) => (
+      <LazyTrackPlaylistPicker track={track} onClose={closeMenu} />
+    ),
+  };
+}
+
+export function queueEntryToSong(track: QueueEntry): Song {
+  return {
+    id: String(track.id),
+    trackName: track.title || "",
+    artistName: track.artist || "",
+    albumName: track.album || "",
+    artistMbid: track.artistMbid || "",
+    albumMbid: track.albumMbid || "",
+    trackMbid: track.trackMbid || "",
+    libraryTrackId: track.libraryTrackId,
+    libraryAlbumId: track.libraryAlbumId,
+    libraryArtistId: track.libraryArtistId,
+  };
+}
+
 export function trackMenuItems({
   track,
   share,
   tasteItem,
+  trackDownloadMenuItem,
   picker,
   download,
   artistLink,
@@ -74,11 +122,15 @@ export function trackMenuItems({
   track: PlaylistTrackIdentity & {
     libraryTrackId?: string | number | null;
     libraryAlbumId?: string | number | null;
+    libraryOwned?: boolean;
+    friendLibraryId?: string | null;
+    isPreview?: boolean;
   };
-  share: ReturnType<typeof useShareMenuItem>;
-  tasteItem: ReturnType<typeof useTasteMenuItem>;
+  share?: ReturnType<typeof useShareMenuItem> | null;
+  tasteItem?: ReturnType<typeof useTasteMenuItem> | null;
+  trackDownloadMenuItem?: ReturnType<typeof useDeviceDownload>["trackDownloadMenuItem"] | null;
   picker?: Picker | null;
-  download?: TrackDownloadAction;
+  download?: TrackDownloadAction | null;
   artistLink?: Link | null;
   albumLink?: Link | null;
 }) {
@@ -87,8 +139,8 @@ export function trackMenuItems({
     downloadMenuItem(download),
     openItem("artist", artistLink),
     openItem("album", albumLink),
-    tasteItem(trackTasteKey(track.artistName, track.trackName)),
-    track.trackName && track.artistName
+    tasteItem?.(trackTasteKey(track.artistName, track.trackName)),
+    share && track.trackName && track.artistName
       ? share(
           {
             kind: "track",
@@ -103,6 +155,14 @@ export function trackMenuItems({
           },
           track.trackName,
         )
+      : null,
+    trackDownloadMenuItem &&
+    track.libraryAlbumId &&
+    track.libraryTrackId &&
+    track.libraryOwned !== false &&
+    !track.friendLibraryId &&
+    !track.isPreview
+      ? trackDownloadMenuItem(track.libraryAlbumId, track.libraryTrackId)
       : null,
   ];
 }
@@ -138,6 +198,7 @@ export function useSongMenu(excludedPlaylistIds?: string[]) {
   const save = useTrackSaveActions();
   const share = useShareMenuItem();
   const tasteItem = useTasteMenuItem();
+  const { trackDownloadMenuItem } = useDeviceDownload();
   const queueItems = useQueueTrackActions();
   const getDownload = useTrackDownload();
   const pluginItems = usePluginActions();
@@ -154,6 +215,7 @@ export function useSongMenu(excludedPlaylistIds?: string[]) {
       track,
       share,
       tasteItem,
+      trackDownloadMenuItem,
       ...songLinks(track),
       picker: addToPlaylist && {
         track,
