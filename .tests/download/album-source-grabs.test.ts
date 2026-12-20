@@ -3373,12 +3373,11 @@ test("a manual album pick imports every track the release has and fails only the
   }
 });
 
-test("an automatic Usenet album grab imports the tracks a release has and lets the one it lacks search on", async (t) => {
+test("an automatic Usenet album grab of a release that lacks one requested track imports nothing and blocks the NZB for every track", async (t) => {
   const group = "usenet-subset-release";
   const folder = join(state.baseDir, group);
   await writeTracks(folder, IN_DOWNLOAD);
   const ids = addAlbumJobs(group, LONG_LIGHTHOUSE);
-  const missing = requireFixture(ids.at(-1));
   mockNzbget(t, folder);
   const payload: SourcePayload = {
     source: "usenet",
@@ -3406,9 +3405,11 @@ test("an automatic Usenet album grab imports the tracks a release has and lets t
 
   assert.deepEqual(
     statuses(ids),
-    LONG_LIGHTHOUSE.map((title) => [title, title === "Nebelhorn" ? "pending" : "done"]),
+    LONG_LIGHTHOUSE.map((title) => [title, "pending"]),
   );
-  assert.deepEqual(trackedJob(downloadTracker, missing).deniedRemoteSources, [
-    ["usenet", `album:${group}-nzb`],
-  ]);
+  for (const id of ids) {
+    assert.deepEqual(trackedJob(downloadTracker, id).deniedRemoteSources, [
+      ["usenet", `album:${group}-nzb`],
+    ]);
+  }
 });

@@ -768,7 +768,13 @@ test("a partial-album download accepts matched wanted tracks when an unrequested
   }
 });
 
-async function assignTenTrackSubset(fileCount: number, extraFiles: IAudioMetadata[] = []) {
+async function assignTenTrackSubset(
+  fileCount: number,
+  {
+    extraFiles = [],
+    manualSelection = false,
+  }: { extraFiles?: IAudioMetadata[]; manualSelection?: boolean } = {},
+) {
   const titles = Array.from({ length: 10 }, (_, index) => `Welle ${index + 1}`);
   const root = await mkdtemp(join(tmpdir(), "aurral-album-subset-"));
   const paths = [
@@ -804,6 +810,7 @@ async function assignTenTrackSubset(fileCount: number, extraFiles: IAudioMetadat
       filePaths: paths,
       source: "usenet",
       manifest,
+      manualSelection,
       parseAudio: async (filePath) => {
         const tags = parsed.get(filePath);
         assert.ok(tags);
@@ -815,28 +822,38 @@ async function assignTenTrackSubset(fileCount: number, extraFiles: IAudioMetadat
   }
 }
 
-test("an album download that lacks one requested track of ten imports the other nine and leaves that one out", async () => {
-  const result = await assignTenTrackSubset(9);
-  assert.deepEqual(
-    result.accepted.map(({ jobId }) => jobId),
-    Array.from({ length: 9 }, (_, index) => `wanted-${index + 1}`),
-  );
-  assert.deepEqual(result.rejected, []);
+const wantedJobIds = (count: number) =>
+  Array.from({ length: count }, (_, index) => `wanted-${index + 1}`);
+
+test("a manually picked album download that lacks requested tracks imports the tracks it has", async () => {
+  const cases = [
+    { name: "9 of 10 tracks", fileCount: 9, extraFiles: [] },
+    { name: "2 of 10 tracks", fileCount: 2, extraFiles: [] },
+    {
+      name: "9 of 10 tracks and a song of another album",
+      fileCount: 9,
+      extraFiles: [fileTags("Leuchtfeuer", 10, 245)],
+    },
+  ];
+  for (const { name, fileCount, extraFiles } of cases) {
+    const result = await assignTenTrackSubset(fileCount, { extraFiles, manualSelection: true });
+    assert.deepEqual(
+      result.accepted.map(({ jobId }) => jobId),
+      wantedJobIds(fileCount),
+      name,
+    );
+    assert.deepEqual(result.rejected, [], name);
+  }
 });
 
-test("an album download that lacks a requested track is still rejected as missing-tracks when it lacks more, or holds a file it cannot place", async () => {
+test("an album download that lacks a requested track is rejected as missing-tracks when it was not picked manually, or pairs a single track", async () => {
   const cases = [
-    { name: "2 of 10 tracks", fileCount: 2, extras: [] },
-    { name: "8 of 10 tracks", fileCount: 8, extras: [] },
-    {
-      name: "another version of the lacking track",
-      fileCount: 9,
-      extras: [fileTags("Welle 10", 10, 160)],
-    },
-    { name: "a song of another album", fileCount: 9, extras: [fileTags("Leuchtfeuer", 10, 245)] },
+    { name: "automatic, 9 of 10 tracks", fileCount: 9, manualSelection: false },
+    { name: "automatic, 2 of 10 tracks", fileCount: 2, manualSelection: false },
+    { name: "manual, 1 of 10 tracks", fileCount: 1, manualSelection: true },
   ];
-  for (const { name, fileCount, extras } of cases) {
-    const result = await assignTenTrackSubset(fileCount, extras);
+  for (const { name, fileCount, manualSelection } of cases) {
+    const result = await assignTenTrackSubset(fileCount, { manualSelection });
     assert.deepEqual(result.accepted, [], name);
     assert.deepEqual(
       new Set(result.rejected.map(({ reason }) => reason)),

@@ -75,31 +75,21 @@ function trackMatchesRecordingEvidence(
   );
 }
 
-// A release may lack a requested track, such as a bonus disc only the CD
-// edition has, when strict pairs still cover all but one track in ten and
-// every downloaded file pairs. A file left over could be another version of
-// the lacking track or a song of another album.
-const TRACKS_PER_UNPAIRED_TRACK = 10;
-
-function coversTracklist(manifest: ReleaseManifest, verdict: ReturnType<typeof judgeRelease>) {
-  const unpaired = manifest.tracks.length - verdict.assignment.pairs.length;
-  return (
-    unpaired * TRACKS_PER_UNPAIRED_TRACK <= manifest.tracks.length &&
-    verdict.assignment.unassignedFileIndexes.length === 0
-  );
-}
-
 function isAlbumReleaseConfirmed(
   manifest: ReleaseManifest,
   verdict: ReturnType<typeof judgeRelease>,
   wanted: Map<number, string>,
   files: Awaited<ReturnType<typeof resolveListingFileIsrcs>>,
+  manualSelection: boolean,
 ) {
   if (wanted.size === 0) return false;
   const allWantedMatched = [...wanted.keys()].every(
     (trackIndex) => verdict.fileForTrack[trackIndex] != null,
   );
-  if (!allWantedMatched && !coversTracklist(manifest, verdict)) return false;
+  // A download the user picked may lack requested tracks, such as an edition
+  // without the bonus tracks. Automatic grabs need every requested track so
+  // they never mix editions.
+  if (!allWantedMatched && !manualSelection) return false;
   if (verdict.assignment.pairs.length >= Math.min(2, manifest.tracks.length)) return true;
   return [...wanted.keys()].every((trackIndex) => {
     const fileIndex = verdict.fileForTrack[trackIndex];
@@ -175,6 +165,7 @@ export async function assignDownloadedAlbumFiles({
   source,
   manifest,
   verified = false,
+  manualSelection = false,
   parseAudio = parseFile,
 }: {
   jobs: AlbumJob[];
@@ -182,6 +173,7 @@ export async function assignDownloadedAlbumFiles({
   source: string;
   manifest: ReleaseManifest;
   verified?: boolean;
+  manualSelection?: boolean;
   parseAudio?: typeof parseFile;
 }) {
   const readable = await parseReadableAlbumFiles(filePaths, manifest.title, source, parseAudio);
@@ -200,7 +192,7 @@ export async function assignDownloadedAlbumFiles({
   if (!verified && unreadableCount) return failedRelease("The album contains unreadable audio");
   const partialExact =
     verdict.reason === "missing-tracks" &&
-    isAlbumReleaseConfirmed(manifest, verdict, wanted, files);
+    isAlbumReleaseConfirmed(manifest, verdict, wanted, files, manualSelection);
   if (!verified && verdict.kind !== "exact" && !partialExact) {
     return failedRelease(verdict.reason);
   }
