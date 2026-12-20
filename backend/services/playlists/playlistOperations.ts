@@ -450,16 +450,11 @@ function afterTracksLinked(
   playlistId: string,
   {
     queuedJobIds,
-    reusedJobIds,
     reusedCount,
-  }: Pick<
-    Awaited<ReturnType<typeof linkTracksToLibrary>>,
-    "queuedJobIds" | "reusedJobIds" | "reusedCount"
-  >,
+  }: Pick<Awaited<ReturnType<typeof linkTracksToLibrary>>, "queuedJobIds" | "reusedCount">,
   reason: string,
 ) {
   playlistManager.requestPlaylistSync([playlistId]);
-  if (reusedJobIds.length > 0) playlistManager.scheduleScanLibrary();
   recordPlaylistHistory(playlistId, {
     tracksQueued: queuedJobIds.length,
     tracksReused: reusedCount,
@@ -791,7 +786,6 @@ async function finalizeStaticPlaylistUpdate(
   await releaseLibraryJobs(safePlaylistId, removedJobIds, { dropFiles });
   const tracksQueued = linked?.queuedJobIds.length ?? 0;
   playlistManager.requestPlaylistSync([safePlaylistId]);
-  if (linked?.reusedJobIds.length) playlistManager.scheduleScanLibrary();
   if (tracksQueued > 0) recordPlaylistHistory(safePlaylistId, { tracksQueued });
   schedulePlaylistMbidEnrichment(safePlaylistId, {
     reason: hasTracksUpdate ? "static-playlist-track-update" : "static-playlist-update",

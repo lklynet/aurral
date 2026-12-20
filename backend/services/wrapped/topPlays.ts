@@ -7,6 +7,7 @@ import { db } from "../../config/db-sqlite.ts";
 import type { LibraryEntityGenresRow } from "../../db/rows.ts";
 import { topPlaysWithArt, type TopPlays } from "../friendArt.ts";
 import { getCachedArtistsByMbid } from "../providers/metadataProvider.ts";
+import { serverTimeZone } from "../serverTimeZone.ts";
 import { enrichWrappedPlaysFromLibrary, readLocalWrappedHistory } from "./history.ts";
 import { calculateWrapped, mergeWrappedPlays, wrappedKey, type WrappedPlay } from "./metrics.ts";
 
@@ -333,7 +334,7 @@ function computeObscurity(
 function collectTop(userId: number, now: number, range: ProfileRange = "30d") {
   const period = {
     year: new Date(now).getUTCFullYear(),
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    timeZone: serverTimeZone(),
     start: rangeStart(now, range),
     end: now,
   };
