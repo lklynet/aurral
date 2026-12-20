@@ -13,6 +13,7 @@ const [
   { queueFullScanAlbumArtwork },
   { libraryScanArtworkQueue },
   { processLibraryScanArtworkBatch, processScanArtworkJob, SCAN_ARTWORK_JOB_BATCH_SIZE },
+  { setPlaybackActive },
 ] = await setupIsolatedBackend(
   "library-scan-artwork-queue",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -20,9 +21,11 @@ const [
   () => import("../../backend/services/libraryScanArtwork.ts"),
   () => import("../../backend/services/jobs/queues.ts"),
   () => import("../../backend/services/libraryScanArtworkWorker.ts"),
+  () => import("../../backend/services/playbackActivity.ts"),
 );
 
 afterAll(async () => {
+  setPlaybackActive(false);
   await cleanupIsolatedState(isolatedState);
 });
 
@@ -145,4 +148,22 @@ test("scan artwork generation paces local work", async () => {
     performance.now() - started >= 30,
     "two 10ms artwork units should include paced pauses",
   );
+});
+
+test("scan artwork generation pauses while playback is active", async () => {
+  const resolved: number[] = [];
+  setPlaybackActive(true);
+  try {
+    const processed = await processLibraryScanArtworkBatch(
+      [1],
+      new AbortController().signal,
+      async (albumId) => {
+        resolved.push(albumId);
+      },
+    );
+    assert.equal(processed, 0);
+    assert.deepEqual(resolved, []);
+  } finally {
+    setPlaybackActive(false);
+  }
 });

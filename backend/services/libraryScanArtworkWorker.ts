@@ -32,10 +32,13 @@ function waitForPlaybackChange(signal: AbortSignal) {
 }
 
 async function waitForPlaybackQuiet(signal: AbortSignal) {
+  let paused = false;
   while (playbackSignal().aborted) {
     throwIfStopped(signal);
+    paused = true;
     await waitForPlaybackChange(signal);
   }
+  return paused;
 }
 
 async function paceArtworkWork(signal: AbortSignal) {
@@ -84,7 +87,7 @@ export const {
   schema: libraryScanArtworkSchema,
   interruptible: true,
   async prepareJob(_payload, _job, { signal }) {
-    await waitForPlaybackQuiet(signal);
+    if (await waitForPlaybackQuiet(signal)) unpacedWorkMs = 0;
     return null;
   },
   async processJob(payload, _job, { signal }) {
