@@ -1169,6 +1169,23 @@ function followExistingFileBeforeUpsert(
   return followLibraryFileIdentity(existing, params);
 }
 
+function finishRefiledLibraryFile(
+  source: string,
+  before: ReturnType<typeof followLibraryFileIdentity> | null,
+  next: { albumId: number; trackId: number },
+) {
+  if (!before) return;
+  if (source !== "flow" && source !== "friend") {
+    flowPlaylistConfig.moveRefiledLibraryFileReferences({
+      fromTrackId: before.currentTrackId,
+      fromAlbumId: before.currentAlbumId,
+      toTrackId: next.trackId,
+      toAlbumId: next.albumId,
+    });
+  }
+  releaseLibraryFileRows(before, next);
+}
+
 function recordLegacyMove(
   legacyMoves: Parameters<typeof splitLegacyKeyedLibraryRows>[0],
   existing: ReturnType<typeof getLibraryMediaFile>,
@@ -1277,7 +1294,7 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
           listedTrack,
           trackKey,
         });
-        if (before) releaseLibraryFileRows(before, { albumId: album.id, trackId: track.id });
+        finishRefiledLibraryFile(source, before, { albumId: album.id, trackId: track.id });
         recordLegacyMove(legacyMoves, existing, isLegacyPath, legacyArtistId, {
           trackId: track.id,
           albumId: album.id,

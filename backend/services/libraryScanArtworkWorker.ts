@@ -1,12 +1,16 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { libraryScanArtworkQueue } from "./jobs/queues.ts";
 import { createJobWorker, isShuttingDown, jobInterruption } from "./jobs/worker.ts";
-import { enqueueScanArtworkAlbums, libraryScanArtworkSchema } from "./libraryScanArtwork.ts";
+import {
+  enqueueScanArtworkAlbums,
+  libraryScanArtworkSchema,
+  SCAN_ARTWORK_JOB_BATCH_SIZE,
+} from "./libraryScanArtwork.ts";
 import { playbackActivity, playbackSignal } from "./playbackActivity.ts";
 
 const MIN_WORK_SLICE_MS = 8;
 const SCAN_ARTWORK_WORK_SHARE = 0.5;
-export const SCAN_ARTWORK_JOB_BATCH_SIZE = 50;
+export { SCAN_ARTWORK_JOB_BATCH_SIZE };
 let unpacedWorkMs = 0;
 
 function throwIfStopped(signal: AbortSignal) {
@@ -44,8 +48,19 @@ async function waitForPlaybackQuiet(signal: AbortSignal) {
 async function paceArtworkWork(signal: AbortSignal) {
   if (unpacedWorkMs < MIN_WORK_SLICE_MS) return;
   const pauseMs = unpacedWorkMs * (1 / SCAN_ARTWORK_WORK_SHARE - 1);
-  await delay(pauseMs, undefined, { signal });
-  unpacedWorkMs = 0;
+  const playback = playbackSignal();
+  const stop = AbortSignal.any([signal, playback]);
+  try {
+    await delay(pauseMs, undefined, { signal: stop });
+    unpacedWorkMs = 0;
+  } catch (error) {
+    throwIfStopped(signal);
+    if (playback.aborted) {
+      unpacedWorkMs = 0;
+      return;
+    }
+    throw error;
+  }
 }
 
 export async function processLibraryScanArtworkBatch(

@@ -9,6 +9,7 @@ import {
   clearLibraryManagement,
   invalidateLibraryManagementCache,
 } from "../libraryManagementStore.ts";
+import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { artistMbidsFromTag, isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
 import { isSameSongAtPlace } from "../trackMatching/nativeMatcher.ts";
 import { readRawLibraryMetadata } from "../libraryMetadata.ts";
@@ -885,6 +886,7 @@ export function rekeyLibraryTrack(trackId: number, identityKey: string | null) {
       db.prepare<[number, number]>(
         "UPDATE library_media_files SET track_id = ? WHERE track_id = ?",
       ).run(target.id, id);
+      flowPlaylistConfig.repointLibraryTrack(id, target.id);
       if (track.monitored === 1)
         db.prepare<[number]>("UPDATE library_tracks SET monitored = 1 WHERE id = ?").run(target.id);
       if (track.artist_mbid && !target.artist_mbid) {
@@ -959,6 +961,7 @@ export function rekeyLibraryAlbum(albumId: number, identityKey: string | null) {
       db.prepare<[number, number]>(
         "UPDATE library_media_files SET album_id = ? WHERE album_id = ?",
       ).run(target.id, id);
+      flowPlaylistConfig.repointLibraryAlbum(id, target.id);
       db.prepare<[number, number]>(
         `INSERT OR IGNORE INTO library_management
         (entity_kind, entity_id, monitor_mode, created_at, updated_at, last_missing_search_at)
@@ -1154,13 +1157,15 @@ export function followLibraryFileIdentity(
     trackId: media.track_id,
     named: isNameKey(album?.identity_key) || isNameKey(track?.identity_key),
   };
-  if (album && shouldRekeyNamedAlbum(album, artistId, albumKey, albumTitle)) {
-    rekeyLibraryAlbum(album.id, albumKey);
-  }
-  if (track && shouldRekeyNamedTrack(track, media, trackKey, title)) {
-    rekeyLibraryTrack(track.id, trackKey);
-  }
-  return before;
+  const currentAlbumId =
+    album && shouldRekeyNamedAlbum(album, artistId, albumKey, albumTitle)
+      ? (rekeyLibraryAlbum(album.id, albumKey) ?? album.id)
+      : media.album_id;
+  const currentTrackId =
+    track && shouldRekeyNamedTrack(track, media, trackKey, title)
+      ? (rekeyLibraryTrack(track.id, trackKey) ?? track.id)
+      : media.track_id;
+  return { ...before, currentAlbumId, currentTrackId };
 }
 
 // A file the scan filed under other rows leaves no empty link behind on the
@@ -1322,6 +1327,7 @@ export function becomeAlbumTrack(
     return;
   }
   moveAlbumFilesStmt.run(match.id, now(), track.id, albumId);
+  flowPlaylistConfig.repointLibraryTrack(track.id, match.id, albumId);
   syncLibrarySearchTrack(track.id);
 }
 
