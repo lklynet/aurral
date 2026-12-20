@@ -819,6 +819,21 @@ function queueAlbumCoverRefresh(changedFiles: string[]) {
 
 registerShutdownHandler(() => pendingArtworkRefresh);
 
+async function queueCompletedScanArtwork(changedFiles: ChangedFiles, fullScan: boolean) {
+  if (!fullScan) {
+    queueAlbumCoverRefresh([...changedFiles]);
+    return;
+  }
+  try {
+    const { queueFullScanAlbumArtwork } = await import("./libraryScanArtwork.ts");
+    queueFullScanAlbumArtwork(changedFiles);
+  } catch (error) {
+    logger.warn("library", "Could not queue album artwork after a full scan", {
+      reason: safeLogDiagnostic(error),
+    });
+  }
+}
+
 const MAX_READY_TRACKS_IN_BROADCAST = 5;
 
 function broadcastTargetedScanReady(changedFiles: ChangedFiles) {
@@ -900,7 +915,7 @@ const {
       });
     }
     flushLibraryDownloadsChanged();
-    if (changedPaths) queueAlbumCoverRefresh([...changedFiles]);
+    await queueCompletedScanArtwork(changedFiles, changedPaths === null);
     const { pruneLibraryArtwork } = await import("./libraryArtwork.ts");
     await pruneLibraryArtwork().catch((error) =>
       console.error("[libraryScanWorker] Could not prune library artwork:", error),
