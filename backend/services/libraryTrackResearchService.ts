@@ -1,7 +1,7 @@
 import path from "node:path";
 import { getLibraryForAlbumIds, getLibraryForTrackIds } from "./libraryQueryService.ts";
 import { isAurralOwnedPath } from "./qualityProfile.ts";
-import { downloadTracker } from "./downloadJobs/downloadTracker.ts";
+import { downloadTracker, linksLibraryFileIntoFlow } from "./downloadJobs/downloadTracker.ts";
 
 function positiveInteger(value: unknown) {
   const parsed = Number(value);
@@ -19,7 +19,10 @@ function parseResearchIds(trackId: unknown, albumId: unknown) {
 function findExistingSourceJob(resolvedPaths: string[]) {
   return resolvedPaths
     .flatMap((filePath) => downloadTracker.getDoneByFinalPath(filePath))
-    .filter((job) => !job.upgradeForJobId && isAurralOwnedPath(job.finalPath))
+    .filter(
+      (job) =>
+        !job.upgradeForJobId && isAurralOwnedPath(job.finalPath) && !linksLibraryFileIntoFlow(job),
+    )
     .sort(
       (left, right) =>
         Number(right.completedAt || right.createdAt || 0) -

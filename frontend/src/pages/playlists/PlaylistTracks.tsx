@@ -9,7 +9,9 @@ import { playlistJobsClient } from "../../utils/api/clients/playlistJobs.ts";
 import { staticPlaylistsClient } from "../../utils/api/clients/staticPlaylists.ts";
 import { getPlaylistTrackArtworkUrl } from "../../utils/api/playlistUrls.ts";
 import {
+  getLibraryTrackReplacementJob,
   libraryFavoritesQueryOptions,
+  reSearchLibraryTrack,
   updateLibraryFavorites,
   type CustomArtworkResult,
   type LibraryFavoritesResponse,
@@ -34,6 +36,7 @@ import { useAddTrackToLibrary } from "../../hooks/useAddTrackToLibrary";
 import { useAuth } from "../../contexts/AuthContext.tsx";
 import { useAudioQueueActions } from "../../contexts/audioQueueContext.ts";
 import {
+  flowLibraryFile,
   getTrackSearchAction,
   type playlistPlaybackCounts,
 } from "../../utils/trackAvailability.ts";
@@ -105,6 +108,11 @@ async function dispatchTrackResearchRequest(params: {
   searchAction: string;
   track: PlaylistTrackRow;
 }) {
+  const libraryFile = flowLibraryFile(params.track, params.isFlow ? "flow" : "playlist");
+  if (libraryFile) {
+    await reSearchLibraryTrack(libraryFile.trackId, { albumId: libraryFile.albumId });
+    return `Queued a replacement search for ${params.track.trackName || "track"}`;
+  }
   if (params.searchAction === "upgrade") {
     const result = await parseResponse(
       playlistJobsClient["quality-upgrades"][":playlistId"][":jobId"].$post({
@@ -156,7 +164,7 @@ function PlaylistTrackModals({
     trackNumber: number | null;
   } | null;
   artworkEditor: ArtworkEditorState | null;
-  manualReplacement: PlaylistTrackRow | null;
+  manualReplacement: ManualReplacement | null;
   onCloseTrackInfo: () => void;
   onCloseArtwork: () => void;
   onCloseManual: () => void;
@@ -211,18 +219,18 @@ function PlaylistTrackModals({
               onShowSuccess(`Added ${job.trackName || "selected track"}`);
               void onRefreshAll();
             }}
-            job={manualReplacement}
-            mode={manualReplacement.status === "done" ? "replacement" : "missing"}
+            job={manualReplacement.job}
+            mode={manualReplacement.job.status === "done" ? "replacement" : "missing"}
             localOnly={
-              manualReplacement.status === "saved" ||
-              (manualReplacement.status === "cancelled" &&
-                Boolean(manualReplacement.requestGroupId))
+              manualReplacement.job.status === "saved" ||
+              (manualReplacement.job.status === "cancelled" &&
+                Boolean(manualReplacement.job.requestGroupId))
             }
-            playlistId={entryId}
+            playlistId={manualReplacement.playlistId}
             onClose={onCloseManual}
             onQueued={(job) => {
               onShowSuccess(
-                `${manualReplacement.status === "done" ? "Replacing" : "Downloading"} ${job.trackName || "selected track"}`,
+                `${manualReplacement.job.status === "done" ? "Replacing" : "Downloading"} ${job.trackName || "selected track"}`,
               );
               void onRefreshAll();
             }}
@@ -232,6 +240,9 @@ function PlaylistTrackModals({
     </>
   );
 }
+
+// A flow row that plays a Library file searches through the Library's own job.
+type ManualReplacement = { job: PlaylistTrackRow; playlistId: string | null };
 
 const isSyncedEntry = (isFlow: boolean, entry: Flow | StaticPlaylist) =>
   !isFlow && "importSource" in entry && entry.importSource?.syncEnabled === true;
@@ -257,7 +268,7 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
   const toast = useToast();
   const { showSuccess, showError } = toast;
   const [reSearchingTrackIds, setReSearchingTrackIds] = useState<Record<string, boolean>>({});
-  const [manualReplacement, setManualReplacement] = useState<PlaylistTrackRow | null>(null);
+  const [manualReplacement, setManualReplacement] = useState<ManualReplacement | null>(null);
   const [trackInfo, setTrackInfo] = useState<{
     kind: "track";
     source: "playlist";
@@ -428,6 +439,20 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
     const rest = tracks.flatMap((row) => (row.id === track.id ? [] : [row.id]));
     if (await handleReorder(edge === "top" ? [track.id, ...rest] : [...rest, track.id])) {
       showSuccess(`Moved ${track.trackName} to the ${edge}`);
+    }
+  };
+
+  const openManualReplacement = async (track: PlaylistTrackRow) => {
+    if (!track.id) return;
+    const libraryFile = flowLibraryFile(track, isFlow ? "flow" : "playlist");
+    if (!libraryFile) return setManualReplacement({ job: track, playlistId: entry.id });
+    try {
+      const job = await getLibraryTrackReplacementJob(libraryFile.trackId, {
+        albumId: libraryFile.albumId,
+      });
+      setManualReplacement({ job: { ...track, ...job }, playlistId: null });
+    } catch (err) {
+      showError(getApiErrorMessage(err, "Failed to start a manual search"));
     }
   };
 
@@ -630,7 +655,7 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
         reSearchingTrackIds={reSearchingTrackIds}
         {...(hasPermission("addAlbum") && {
           onReSearchTrack: handleReSearchTrack,
-          onManualReSearchTrack: (track) => track.id && setManualReplacement(track),
+          onManualReSearchTrack: openManualReplacement,
           onAddTrackToLibrary: handleAddTrackToLibrary,
         })}
         onAddTrackToPlaylist={hasPermission("accessPlaylists") ? saveTrackToPlaylist : undefined}
