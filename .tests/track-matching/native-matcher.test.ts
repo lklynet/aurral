@@ -4,6 +4,7 @@ import {
   decideRecording,
   MATCH_POLICY,
   parseListingTitle,
+  titleSimilarity,
   verifyDownloadedRecording,
 } from "../../backend/services/trackMatching/nativeMatcher.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
@@ -86,6 +87,28 @@ test("script-safe identity preserves canonical equivalents and allowed title suf
       `${expected}/${offered}`,
     );
   }
+});
+
+test("bracketed with credits match other featured-artist spellings", () => {
+  const wanted = {
+    title: "Lifetime (with Ty Dolla $ign & 070 Shake)",
+    artists: ["Swedish House Mafia"],
+    albumName: "Paradise Again",
+    durationMs: 186800,
+  };
+  const candidate = {
+    title: "Lifetime (feat. Ty Dolla $ign & 070 Shake)",
+    artists: ["Swedish House Mafia"],
+    album: "Paradise Again",
+    durationMs: 186800,
+  };
+  assert.equal(titleSimilarity(wanted.title, candidate.title), 1);
+  assert.equal(decideRecording(wanted, [candidate]).decision, "selectable");
+});
+
+test("non-credit uses of with stay in title comparison", () => {
+  assert.ok(titleSimilarity("Dancing with Tears in My Eyes", "Dancing") < 1);
+  assert.ok(titleSimilarity("Song (Alone with You)", "Song") < 1);
 });
 
 test("oversized provider titles are not scored or selected", () => {
