@@ -611,10 +611,35 @@ const mediaFileAtLibraryRowsStmt = db.prepare<[number, number], { 1: number }>(
    WHERE track_id = ? AND album_id = ? AND available = 1 AND source NOT IN ('flow', 'friend')
    LIMIT 1`,
 );
+const mediaFileAtLibraryTrackStmt = db.prepare<[number], { 1: number }>(
+  `SELECT 1 FROM library_media_files
+   WHERE track_id = ? AND available = 1 AND source NOT IN ('flow', 'friend')
+   LIMIT 1`,
+);
 const moveRefiledPlaylistTracksStmt = db.prepare<[number, number, number, number]>(`
   UPDATE playlist_tracks
   SET library_track_id = ?, library_album_id = ?
   WHERE library_track_id = ? AND library_album_id = ?
+`);
+const moveRefiledUnpinnedPlaylistTracksStmt = db.prepare<[number, number]>(`
+  UPDATE playlist_tracks
+  SET library_track_id = ?
+  WHERE library_track_id = ? AND library_album_id IS NULL
+`);
+const repointPlaylistTrackStmt = db.prepare<[number, number]>(`
+  UPDATE playlist_tracks
+  SET library_track_id = ?
+  WHERE library_track_id = ?
+`);
+const repointPlaylistAlbumTrackStmt = db.prepare<[number, number, number]>(`
+  UPDATE playlist_tracks
+  SET library_track_id = ?
+  WHERE library_track_id = ? AND library_album_id = ?
+`);
+const repointPlaylistAlbumStmt = db.prepare<[number, number]>(`
+  UPDATE playlist_tracks
+  SET library_album_id = ?
+  WHERE library_album_id = ?
 `);
 
 function rowToFlow(row: FlowsRow): FlowConfig {
@@ -1089,21 +1114,45 @@ export const flowPlaylistConfig = {
     toTrackId: number;
     toAlbumId: number;
   }) {
-    // A pin that still has a playable file on its rows keeps it; only follow
-    // a refile when none remains.
+    let changes = 0;
     if (
-      fromAlbumId == null ||
-      (fromTrackId === toTrackId && fromAlbumId === toAlbumId) ||
-      mediaFileAtLibraryRowsStmt.get(fromTrackId, fromAlbumId)
+      fromAlbumId != null &&
+      (fromTrackId !== toTrackId || fromAlbumId !== toAlbumId) &&
+      !mediaFileAtLibraryRowsStmt.get(fromTrackId, fromAlbumId)
     ) {
-      return 0;
+      changes += moveRefiledPlaylistTracksStmt.run(
+        toTrackId,
+        toAlbumId,
+        fromTrackId,
+        fromAlbumId,
+      ).changes;
     }
-    const result = moveRefiledPlaylistTracksStmt.run(
-      toTrackId,
-      toAlbumId,
-      fromTrackId,
-      fromAlbumId,
-    );
+    if (fromTrackId !== toTrackId && !mediaFileAtLibraryTrackStmt.get(fromTrackId)) {
+      changes += moveRefiledUnpinnedPlaylistTracksStmt.run(toTrackId, fromTrackId).changes;
+    }
+    if (changes > 0) {
+      bumpRevisionStmt.run();
+      invalidateFlowPlaylistConfigCache();
+    }
+    return changes;
+  },
+
+  repointLibraryTrack(fromTrackId: number, toTrackId: number, albumId?: number | null) {
+    if (fromTrackId === toTrackId) return 0;
+    const result =
+      albumId != null
+        ? repointPlaylistAlbumTrackStmt.run(toTrackId, fromTrackId, albumId)
+        : repointPlaylistTrackStmt.run(toTrackId, fromTrackId);
+    if (result.changes > 0) {
+      bumpRevisionStmt.run();
+      invalidateFlowPlaylistConfigCache();
+    }
+    return result.changes;
+  },
+
+  repointLibraryAlbum(fromAlbumId: number, toAlbumId: number) {
+    if (fromAlbumId === toAlbumId) return 0;
+    const result = repointPlaylistAlbumStmt.run(toAlbumId, fromAlbumId);
     if (result.changes > 0) {
       bumpRevisionStmt.run();
       invalidateFlowPlaylistConfigCache();
