@@ -47,6 +47,7 @@ export const API_FEATURES = [
   "managedSlskdApiKey",
   "queueResolution",
   "userPermissions",
+  "fileDownloads",
   "smartPlaylists",
   "smartPlaylistValues",
   "smartPlaylistFacets",
