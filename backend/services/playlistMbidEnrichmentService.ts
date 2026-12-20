@@ -291,6 +291,7 @@ function updateEnrichedPlaylistJobs(
   const jobs = new Map(staticPlaylistJobs(currentPlaylist).map((job) => [job.id, job]));
   let jobsUpdated = 0;
   const updatedJobIds = new Set<string>();
+  const scanPaths = new Set<string>();
   for (const [index, track] of nextTracks.entries()) {
     const resolution = trackResolutions[index];
     const source = resolution?.jobMetadata || resolution?.resolvedTrack || track;
@@ -301,10 +302,11 @@ function updateEnrichedPlaylistJobs(
       if (downloadTracker.updateMetadata(job.id, patch)) {
         jobsUpdated += 1;
         updatedJobIds.add(job.id);
+        if (job.status === "done" && job.finalPath) scanPaths.add(job.finalPath);
       }
     }
   }
-  return jobsUpdated;
+  return { jobsUpdated, scanPaths: [...scanPaths] };
 }
 
 export async function enrichStaticPlaylistMbids(
@@ -394,10 +396,14 @@ export async function enrichStaticPlaylistMbids(
       });
     }
 
-    const jobsUpdated = updateEnrichedPlaylistJobs(currentPlaylist, nextTracks, trackResolutions);
+    const { jobsUpdated, scanPaths } = updateEnrichedPlaylistJobs(
+      currentPlaylist,
+      nextTracks,
+      trackResolutions,
+    );
 
-    if (playlistTracksUpdated > 0 || jobsUpdated > 0) {
-      playlistManager.scheduleScanLibrary();
+    if (scanPaths.length > 0) {
+      playlistManager.scheduleScanLibrary(false, scanPaths);
     }
 
     return {
