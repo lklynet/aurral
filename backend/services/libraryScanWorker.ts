@@ -803,12 +803,12 @@ async function followChangedJobFiles(changedFiles: Set<string>) {
 
 let pendingArtworkRefresh: Promise<void> = Promise.resolve();
 
-function queueAlbumCoverRefresh(changedFiles: string[], options?: { localOnly?: boolean }) {
+function queueAlbumCoverRefresh(changedFiles: string[]) {
   if (changedFiles.length === 0) return;
   pendingArtworkRefresh = pendingArtworkRefresh
     .then(async () => {
       const { resolveChangedAlbumCovers } = await import("./libraryArtwork.ts");
-      await resolveChangedAlbumCovers(changedFiles, options);
+      await resolveChangedAlbumCovers(changedFiles);
     })
     .catch((error) =>
       logger.warn("library", "Could not refresh album artwork after scan", {
@@ -818,6 +818,21 @@ function queueAlbumCoverRefresh(changedFiles: string[], options?: { localOnly?: 
 }
 
 registerShutdownHandler(() => pendingArtworkRefresh);
+
+async function queueCompletedScanArtwork(changedFiles: ChangedFiles, fullScan: boolean) {
+  if (!fullScan) {
+    queueAlbumCoverRefresh([...changedFiles]);
+    return;
+  }
+  try {
+    const { queueFullScanAlbumArtwork } = await import("./libraryScanArtwork.ts");
+    queueFullScanAlbumArtwork(changedFiles);
+  } catch (error) {
+    logger.warn("library", "Could not queue album artwork after a full scan", {
+      reason: safeLogDiagnostic(error),
+    });
+  }
+}
 
 const MAX_READY_TRACKS_IN_BROADCAST = 5;
 
@@ -900,7 +915,7 @@ const {
       });
     }
     flushLibraryDownloadsChanged();
-    queueAlbumCoverRefresh([...changedFiles], { localOnly: changedPaths === null });
+    await queueCompletedScanArtwork(changedFiles, changedPaths === null);
     const { pruneLibraryArtwork } = await import("./libraryArtwork.ts");
     await pruneLibraryArtwork().catch((error) =>
       console.error("[libraryScanWorker] Could not prune library artwork:", error),
