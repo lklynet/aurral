@@ -21,7 +21,8 @@
       "entry": [
         "services/backgroundWorkerProcess.ts",
         "services/plugins/pluginRunner.ts",
-        "services/audioProfiles/profileAnalyzer.ts"
+        "services/audioProfiles/profileAnalyzer.ts",
+        "services/databaseCompactor.ts"
       ]
     },
     "frontend": {
