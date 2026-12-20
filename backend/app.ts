@@ -9,8 +9,13 @@ import type { AppEnv } from "./middleware/requestUser.ts";
 import { corsHeaders, securityHeaders } from "./middleware/security.ts";
 import { api, handleError } from "./routes/api.ts";
 import frontend from "./routes/frontend.ts";
+import { createLoungeGuestPageApp } from "./routes/loungeGuestPage.ts";
 import sso from "./routes/sso.ts";
 import subsonic from "./routes/subsonic.ts";
+import {
+  registerLoungeRoutes,
+  shareAccessMiddleware,
+} from "./services/shareLinks/loungeShareApp.ts";
 import { runInRequestContext } from "./services/requestContext.ts";
 import { withLogContext } from "./services/logger.ts";
 
@@ -73,8 +78,12 @@ export const app = new Hono<AppEnv>({ strict: false })
   .route("/api", api)
   .route("/", subsonic)
   .route("/", sso)
-  .route("/", frontend)
+  .use("/share/lounge/*", shareAccessMiddleware)
+  .route("/", createLoungeGuestPageApp())
   .notFound((c) =>
     c.req.path.startsWith("/api") ? c.json({ error: "Not found" }, 404) : c.text("Not found", 404),
   )
   .onError(handleError);
+
+registerLoungeRoutes(app);
+app.route("/", frontend);

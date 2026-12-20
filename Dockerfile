@@ -105,6 +105,7 @@ COPY --link --chown=0:0 --from=backend-deps /app/out/ /
 COPY --link package.json ./
 COPY --link backend/ ./backend/
 COPY --link lib/ ./lib/
+COPY --link web/ ./web/
 COPY --link --from=builder /app/backend/dist ./backend/dist
 COPY --link --from=builder /app/frontend/dist ./frontend/dist
 COPY --link --chmod=755 backend/docker-entrypoint.sh /usr/local/bin/

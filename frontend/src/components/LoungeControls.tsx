@@ -1,10 +1,6 @@
 import "./LoungeControls.css";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import {
-  loungeSilenceReason,
-  type LoungeGuestSearchResult,
-  type LoungeSnapshot,
-} from "../../../lib/lounge.ts";
+import type { LoungeGuestSearchResult } from "../../../lib/lounge.ts";
 import { useLounge } from "../contexts/LoungeContext.tsx";
 import { useToast } from "../contexts/ToastContext.tsx";
 import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
@@ -29,11 +25,13 @@ function resolveTunnelState(
   lounge: ReturnType<typeof useLounge>["lounge"],
 ) {
   const state = lounge?.tunnelState ?? "off";
+  const local = state === "local";
   const pending = role === "host" && (state === "starting" || state === "off");
   const unreachable = role === "host" && state === "unreachable";
-  const ready = state === "online" && Boolean(lounge?.inviteUrl);
+  const ready = (state === "online" || local) && Boolean(lounge?.inviteUrl);
   let note =
     "Listeners on this server can join from Friends. Guest links need Connect or cloudflared.";
+  if (local) note = "Preparing invite link...";
   if (pending) note = "Setting up your guest link. This can take a few minutes.";
   else if (unreachable) {
     note =
@@ -382,21 +380,6 @@ function HostLoungeControls({
   );
 }
 
-function LoungeSilenceNote({
-  lounge,
-  role,
-}: {
-  lounge: LoungeSnapshot;
-  role: "host" | "listener";
-}) {
-  const reason = loungeSilenceReason(lounge, role);
-  return reason ? (
-    <p className="lounge-section__note" role="status">
-      {reason}
-    </p>
-  ) : null;
-}
-
 export function LoungeQueuePanelHeader() {
   const {
     lounge,
@@ -457,8 +440,6 @@ export function LoungeQueuePanelHeader() {
           {role === "host" ? "End" : "Leave"}
         </button>
       </div>
-
-      <LoungeSilenceNote lounge={lounge} role={role} />
 
       {role === "host" ? (
         <HostLoungeControls

@@ -42,7 +42,7 @@ import {
   getLibraryForAlbumIds,
   getLibrarySearchPage,
 } from "./libraryQueryService.ts";
-import { getShareInstance, SHARE_ORIGIN } from "./shareLinks/store.ts";
+import { buildLoungeInviteUrl, isLocalLoungeHosting } from "./loungeHosting.ts";
 import { getShareTunnelState, onShareTunnelStateChange } from "./shareLinks/tunnel.ts";
 import { bindLoungeTransport, loungeTransport } from "./loungeTransport.ts";
 
@@ -509,8 +509,7 @@ function resolveManagerDependencies(hooks: LoungeManagerHooks) {
   return {
     now: hooks.now ?? (() => Date.now()),
     buildInviteUrl:
-      hooks.buildInviteUrl ??
-      ((shareToken: string) => `${SHARE_ORIGIN}/l/${getShareInstance().id}/${shareToken}`),
+      hooks.buildInviteUrl ?? ((shareToken: string) => buildLoungeInviteUrl(shareToken)),
     getTunnelState: hooks.getTunnelState ?? (() => getShareTunnelState()),
     isLocalTrackPlayable: hooks.isLocalTrackPlayable ?? defaultIsLocalTrackPlayable,
     resolvePlaylistJobFile: hooks.resolvePlaylistJobFile ?? defaultResolvePlaylistJobFile,
@@ -675,7 +674,7 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
     if (audience === "host") {
       base.accessCode = lounge.accessCode;
       base.inviteUrl = buildInviteUrl(lounge.shareToken);
-      base.tunnelState = getTunnelState();
+      base.tunnelState = isLocalLoungeHosting() ? "local" : getTunnelState();
       base.hostClientId = lounge.hostClientId;
     }
     return base;

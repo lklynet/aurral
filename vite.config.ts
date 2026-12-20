@@ -337,6 +337,7 @@ export default defineConfig({
           "backend/services/apiClients/musicbrainzHttp.ts",
           "backend/services/providers/metadataProvider.ts",
           "backend/services/connect/connectListener.ts",
+          "backend/services/shareLinks/loungeShareApp.ts",
           "backend/services/shareLinks/shareListener.ts",
           "lib/http.ts",
         ],
