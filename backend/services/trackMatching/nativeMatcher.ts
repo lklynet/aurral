@@ -242,6 +242,8 @@ function variants(title: string | null | undefined) {
   return found;
 }
 
+const BRACKETED_GUEST_CREDIT = /\s*[([]\s*(?:feat\.?|ft\.?|featuring|with)\s[^)\]]*[)\]]/giu;
+
 function stripMatchTitleNoise(title: string | null | undefined) {
   const raw = String(title || "").trim();
   const withoutPromo = raw.replace(/[([]([^)\]]*)[)\]]/gu, (group: string, inner: string) =>
@@ -250,6 +252,7 @@ function stripMatchTitleNoise(title: string | null | undefined) {
   const base = withoutPromo.trim() ? withoutPromo : raw;
   return withoutFeaturedArtists(
     base
+      .replace(BRACKETED_GUEST_CREDIT, " ")
       .replace(
         /\s*[[(][^\])]*\b(?:live|remix|acoustic|instrumental|demo|edit|karaoke|cover|nightcore|mix|mono|stereo|remaster(?:ed)?|feat\.?|ft\.?|featuring|official audio|official video|visualizer|lyrics|album version|original version|bonus|hidden track)\b[^\])]*[\])]/giu,
         "",
@@ -1043,7 +1046,7 @@ const holdsWords = (outer: string[], inner: string[]) =>
 
 export const withoutGuests = (title: string | null | undefined) =>
   String(title || "")
-    .replace(/\s*[([]\s*(?:feat\.?|ft\.?|featuring|with)\s[^)\]]*[)\]]/giu, " ")
+    .replace(BRACKETED_GUEST_CREDIT, " ")
     .replace(/\s(?:feat\.?|ft\.?|featuring)\s[^([\-–—]*/giu, " ");
 
 // A guest's name, such as "feat. Live", says nothing about the version.
