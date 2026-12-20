@@ -94,6 +94,34 @@ test("a Various Artists album files under Various Artists when only its tracks c
   );
 });
 
+test("a compilation flag groups a named album without replacing its performers", () => {
+  const read = (artist: string, id: string, tags = {}) =>
+    buildMetadataRecord(
+      { common: { album: "Night Drive", compilation: true, artist, mbArtistId: [id], ...tags } },
+      "/music/" + artist + "/Song.flac",
+      "/music",
+    );
+
+  const first = read("One", RELEASE);
+  const second = read("Two", OTHER_GROUP);
+  assert.equal(first.albumKey, second.albumKey);
+  assert.equal(first.albumArtist, "Various Artists");
+  assert.equal(first.artistMbid, VARIOUS_ARTISTS_MBID);
+  assert.equal(first.trackArtistName, "One");
+  assert.deepEqual(first.trackArtistMbids, [RELEASE]);
+  assert.deepEqual(second.trackArtistMbids, [OTHER_GROUP]);
+  assert.equal(read("One", RELEASE, { compilation: false }).albumArtist, "One");
+  assert.equal(read("One", RELEASE, { album: "" }).albumArtist, "One");
+  const credited = read("One", RELEASE, { albumArtist: "Resident DJ" });
+  assert.equal(credited.albumArtist, "Resident DJ");
+  assert.equal(credited.artistMbid, null);
+  assert.equal(read("One", RELEASE, { album: "Unknown Album" }).albumArtist, "One");
+  assert.equal(
+    read("One", RELEASE, { mbAlbumArtistId: [GROUPLESS_RELEASE] }).artistMbid,
+    GROUPLESS_RELEASE,
+  );
+});
+
 test("an album artist tag holding several NUL-separated values names the album for its first artist", () => {
   const names = (taggedAlbumArtist: string) => {
     const { artistName, albumArtist } = buildMetadataRecord(

@@ -276,6 +276,12 @@ function resolveArtistMbidsFromTags(common: Partial<ICommonTagsResult>, taggedAl
     ];
   }
   if (isVariousArtistsCredit(taggedAlbumArtist)) return [VARIOUS_ARTISTS_MBID];
+  if (common.compilation) {
+    const album = text(common.album);
+    if (!taggedAlbumArtist && album && !UNKNOWN_ALBUM_TAG.test(album))
+      return [VARIOUS_ARTISTS_MBID];
+    if (taggedAlbumArtist && taggedAlbumArtist !== resolveUsableTrackArtist(common)) return [];
+  }
   const single = normalizeMbid(common.mbArtistId);
   return single ? [single] : [];
 }
