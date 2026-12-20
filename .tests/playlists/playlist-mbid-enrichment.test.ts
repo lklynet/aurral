@@ -232,17 +232,18 @@ test("enrichStaticPlaylistMbids fills a job that still downloads and a file on t
   );
 });
 
-test("enrichStaticPlaylistMbids rescans the library after updating a downloaded job", async () => {
-  const playlist = flowPlaylistConfig.createStaticPlaylist({
-    name: "Downloaded",
-    tracks: [{ artistName: "Refused", trackName: "New Noise" }],
-  });
+test("enrichStaticPlaylistMbids rescans only an updated downloaded job's file", async () => {
+  const finalPath = "/library/Refused/New Noise.flac";
   const jobId = downloadTracker.addJob(
     { artistName: "Refused", trackName: "New Noise" },
-    playlist.id,
+    "library",
   );
   assert.ok(jobId != null);
-  downloadTracker.setDone(jobId, "/library/Refused/New Noise.flac");
+  downloadTracker.setDone(jobId, finalPath);
+  const playlist = flowPlaylistConfig.createStaticPlaylist({
+    name: "Downloaded",
+    tracks: [{ artistName: "Refused", trackName: "New Noise", canonicalJobId: jobId }],
+  });
   const scheduleScanLibrary = vi
     .spyOn(playlistManager, "scheduleScanLibrary")
     .mockImplementation(() => 1);
@@ -256,7 +257,32 @@ test("enrichStaticPlaylistMbids rescans the library after updating a downloaded 
       }),
   });
 
-  assert.equal(scheduleScanLibrary.mock.calls.length, 1);
+  assert.deepEqual(scheduleScanLibrary.mock.calls, [[false, [finalPath]]]);
+});
+
+test("enrichStaticPlaylistMbids does not scan for a job that has no file yet", async () => {
+  const track = { artistName: "Refused", trackName: "New Noise" };
+  const jobId = downloadTracker.addJob(track, "library");
+  assert.ok(jobId != null);
+  const playlist = flowPlaylistConfig.createStaticPlaylist({
+    name: "Downloading",
+    tracks: [{ ...track, canonicalJobId: jobId }],
+  });
+  const scheduleScanLibrary = vi
+    .spyOn(playlistManager, "scheduleScanLibrary")
+    .mockImplementation(() => 1);
+
+  const result = await enrichStaticPlaylistMbids(playlist.id, {
+    resolveTrackContext: async (track) =>
+      resolved(track, {
+        artistMbid: "artist-refused",
+        albumMbid: "album-shape",
+        trackMbid: "track-new-noise",
+      }),
+  });
+
+  assert.equal(result.jobsUpdated, 1);
+  assert.equal(scheduleScanLibrary.mock.calls.length, 0);
 });
 
 test("enrichStaticPlaylistMbids returns missing when playlist not found", async () => {

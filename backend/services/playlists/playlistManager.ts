@@ -239,8 +239,8 @@ export class PlaylistManager {
     await removePlaylistsFromPlex(Object.values(readWrittenPlaylistFiles()).map(playlistTitle));
   }
 
-  scheduleScanLibrary(force = false) {
-    return scheduleLibraryScan({ force, includeReadOnly: false });
+  scheduleScanLibrary(force = false, changedPaths: string[] | null = null) {
+    return scheduleLibraryScan({ force, includeReadOnly: false, changedPaths });
   }
 
   _rememberArtwork(playlistId: string, state: PlaylistArtworkState) {
