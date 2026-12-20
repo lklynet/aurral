@@ -429,3 +429,93 @@ test("a download replaces uploader edition tags with the chosen release's tags a
   assert.equal(common.catalogNumber, undefined);
   assert.equal(common.discSubtitle, undefined);
 });
+
+test("without a resolved release a download does not mix the requested album with source edition tags", async () => {
+  for (const [name, codec] of [
+    ["edition.flac", "flac"],
+    ["edition.mp3", "libmp3lame"],
+  ] as const) {
+    const file = makeAudio(name, ["-c:a", codec]);
+    await updateFile(file, {
+      album: "Source Sampler",
+      trackNumber: 8,
+      trackTotal: 12,
+      discNumber: 2,
+      discTotal: 2,
+      barcode: "828766642827",
+      labels: ["Source Label"],
+      catalogNumber: ["SOURCE"],
+      mbReleaseId: "33333333-3333-4333-8333-333333333331",
+      mbReleaseTrackId: "44444444-4444-4444-8444-444444444441",
+      isrcs: ["DEYS32100803"],
+    });
+    await writeAudioMetadata(file, {
+      artistName: "Artist Name",
+      trackName: "Correct Track",
+      albumName: "Requested Album",
+      releaseYear: "2024",
+      trackNumber: 14,
+      discNumber: 1,
+      albumTrackCount: 16,
+    });
+    const { common } = await parseFile(file);
+    assert.equal(common.album, "Requested Album");
+    assert.equal(common.trackNumber, 14);
+    assert.equal(common.trackTotal, undefined);
+    assert.equal(common.discNumber, 1);
+    assert.equal(common.discTotal, undefined);
+    assert.equal(common.barcode, undefined);
+    assert.equal(common.labels, undefined);
+    assert.equal(common.catalogNumber, undefined);
+    assert.equal(common.mbReleaseId, undefined);
+    assert.equal(common.mbReleaseTrackId, undefined);
+    assert.deepEqual(common.isrcs, ["DEYS32100803"]);
+  }
+});
+
+test("matching album tags survive a download without a resolved release", async () => {
+  const file = makeAudio("matching.flac", ["-c:a", "flac"]);
+  await updateFile(file, {
+    album: "Sampler",
+    trackNumber: 8,
+    trackTotal: 12,
+    barcode: "828766642827",
+  });
+  await writeAudioMetadata(file, { albumName: "Sampler", trackNumber: 8 });
+  const { common } = await parseFile(file);
+  assert.equal(common.trackTotal, 12);
+  assert.equal(common.barcode, "828766642827");
+});
+
+test("a position beyond an unresolved edition's totals invalidates them even for the same title", async () => {
+  const file = makeAudio("same-title.flac", ["-c:a", "flac"]);
+  await updateFile(file, {
+    album: "Sampler",
+    trackTotal: 12,
+    discTotal: 1,
+    barcode: "828766642827",
+  });
+  await writeAudioMetadata(file, { albumName: "Sampler", trackNumber: 14, discNumber: 2 });
+  const { common } = await parseFile(file);
+  assert.equal(common.trackTotal, undefined);
+  assert.equal(common.discTotal, undefined);
+  assert.equal(common.barcode, undefined);
+});
+
+test("a known release ID takes precedence over the album spelling when the lookup is unavailable", async () => {
+  const file = makeAudio("known-release.flac", ["-c:a", "flac"]);
+  const releaseMbid = "33333333-3333-4333-8333-333333333331";
+  await updateFile(file, {
+    album: "Sampler (Deluxe)",
+    mbReleaseId: releaseMbid,
+    barcode: "828766642827",
+  });
+  await writeAudioMetadata(file, { albumName: "Sampler", releaseMbid });
+  assert.equal((await parseFile(file)).common.barcode, "828766642827");
+
+  const replacement = "33333333-3333-4333-8333-333333333332";
+  await writeAudioMetadata(file, { albumName: "Sampler", releaseMbid: replacement });
+  const { common } = await parseFile(file);
+  assert.equal(common.mbReleaseId, replacement);
+  assert.equal(common.barcode, undefined);
+});
