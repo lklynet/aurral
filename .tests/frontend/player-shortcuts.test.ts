@@ -49,23 +49,50 @@ test("A control keeps Space for play/pause while focus it gained without the key
   assert.equal(focusedWithoutKeyboard(menuItem, null), null);
 });
 
-test("Sliders keep their arrow keys but leave Space to play/pause", () => {
-  const focusedOn = (own: string) => ({
-    closest: () => ({
-      matches: (selector: string) => selector.split(",").some((part) => part.trim() === own),
-    }),
-  });
-  const seekBar = focusedOn("input[type='range']");
-  const weeklyPlays = focusedOn("[role='slider']");
-  const textField = focusedOn("input");
-  const stage = focusedOn("[data-player-stage]");
+type StubElement = {
+  matches(selector: string): boolean;
+  closest(selector: string): StubElement | null;
+};
 
-  assert.equal(keyOwnedByTarget(" ", seekBar), false);
-  assert.equal(keyOwnedByTarget(" ", weeklyPlays), false);
-  assert.equal(keyOwnedByTarget("ArrowLeft", seekBar), true);
-  assert.equal(keyOwnedByTarget("ArrowRight", weeklyPlays), true);
-  assert.equal(keyOwnedByTarget(" ", textField), true);
+function stubElement(own: string[], parent?: StubElement): StubElement {
+  const matches = (selector: string) =>
+    selector.split(",").some((part) => own.includes(part.trim()));
+  const self: StubElement = {
+    matches,
+    closest: (selector) => (matches(selector) ? self : (parent?.closest(selector) ?? null)),
+  };
+  return self;
+}
+
+test("Sliders keep their arrow keys while leaving other shortcuts active and respecting enclosing overlays", () => {
+  const rangeInput = ["input", "input[type='range']"];
+  const seekBar = stubElement(rangeInput);
+  const weeklyPlays = stubElement(["[role='slider']"]);
+  const textField = stubElement(["input", "input:not([type='range'])"]);
+  const dialog = stubElement(["[role='dialog']"]);
+  const sliderInDialog = stubElement(rangeInput, dialog);
+  const menu = stubElement(["[role='menu']"]);
+  const sliderInMenu = stubElement(["[role='slider']"], menu);
+  const stage = stubElement(["[role='dialog']", "[data-player-stage]"]);
+  const sliderInStage = stubElement(rangeInput, stage);
+  const sliderInStageMenu = stubElement(rangeInput, stubElement(["[role='menu']"], stage));
+
+  for (const slider of [seekBar, weeklyPlays, sliderInStage]) {
+    for (const key of [" ", "m", "l", "f"]) {
+      assert.equal(keyOwnedByTarget(key, slider), false);
+    }
+    assert.equal(keyOwnedByTarget("ArrowLeft", slider), true);
+    assert.equal(keyOwnedByTarget("ArrowRight", slider), true);
+  }
+
+  for (const blocked of [textField, sliderInDialog, sliderInMenu, sliderInStageMenu]) {
+    assert.equal(keyOwnedByTarget(" ", blocked), true);
+    assert.equal(keyOwnedByTarget("m", blocked), true);
+    assert.equal(keyOwnedByTarget("ArrowLeft", blocked), true);
+  }
+
   assert.equal(keyOwnedByTarget(" ", stage), false);
-  assert.equal(keyOwnedByTarget(" ", { closest: () => null }), false);
+  assert.equal(keyOwnedByTarget("m", stage), false);
+  assert.equal(keyOwnedByTarget(" ", stubElement([])), false);
   assert.equal(keyOwnedByTarget(" ", null), false);
 });
