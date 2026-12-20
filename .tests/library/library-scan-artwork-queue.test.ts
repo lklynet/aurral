@@ -10,9 +10,10 @@ const [
   isolatedState,
   { db },
   { CHANGED_ALBUM_PATH_BATCH_SIZE, findChangedAlbumIds },
-  { queueFullScanAlbumArtwork },
+  { enqueueScanArtworkAlbums, queueFullScanAlbumArtwork },
   { libraryScanArtworkQueue },
   { processLibraryScanArtworkBatch, processScanArtworkJob, SCAN_ARTWORK_JOB_BATCH_SIZE },
+  { jobInterruption },
   { setPlaybackActive },
 ] = await setupIsolatedBackend(
   "library-scan-artwork-queue",
@@ -21,6 +22,7 @@ const [
   () => import("../../backend/services/libraryScanArtwork.ts"),
   () => import("../../backend/services/jobs/queues.ts"),
   () => import("../../backend/services/libraryScanArtworkWorker.ts"),
+  () => import("../../backend/services/jobs/worker.ts"),
   () => import("../../backend/services/playbackActivity.ts"),
 );
 
@@ -163,6 +165,61 @@ test("scan artwork generation pauses while playback is active", async () => {
     );
     assert.equal(processed, 0);
     assert.deepEqual(resolved, []);
+  } finally {
+    setPlaybackActive(false);
+  }
+});
+
+test("large scan artwork enqueues are split into batch-sized jobs", () => {
+  const total = SCAN_ARTWORK_JOB_BATCH_SIZE * 2 + 3;
+  const albumIds = Array.from({ length: total }, (_, index) => index + 1);
+  enqueueScanArtworkAlbums(albumIds);
+
+  const jobs = libraryScanArtworkQueue.list();
+  assert.deepEqual(
+    jobs.map((job) => (job.payload as { albumIds: number[] }).albumIds.length),
+    [SCAN_ARTWORK_JOB_BATCH_SIZE, SCAN_ARTWORK_JOB_BATCH_SIZE, 3],
+  );
+  assert.deepEqual(
+    jobs.flatMap((job) => (job.payload as { albumIds: number[] }).albumIds),
+    albumIds,
+  );
+});
+
+test("aborting during a pacing sleep rethrows the job interruption reason", async () => {
+  const controller = new AbortController();
+  const interruption = jobInterruption("shutdown");
+  await assert.rejects(
+    processLibraryScanArtworkBatch([1, 2], controller.signal, async () => {
+      const end = performance.now() + 25;
+      while (performance.now() < end) {}
+      setTimeout(() => controller.abort(interruption), 5);
+    }),
+    (error: unknown) => error === interruption,
+  );
+});
+
+test("starting playback during a pacing sleep stops the batch immediately", async () => {
+  const resolved: number[] = [];
+  let pacingStarted = 0;
+  try {
+    const processed = await processLibraryScanArtworkBatch(
+      [1, 2],
+      new AbortController().signal,
+      async (albumId) => {
+        resolved.push(albumId);
+        const end = performance.now() + 200;
+        while (performance.now() < end) {}
+        pacingStarted = performance.now();
+        setTimeout(() => setPlaybackActive(true), 10);
+      },
+    );
+    assert.equal(processed, 1);
+    assert.deepEqual(resolved, [1]);
+    assert.ok(
+      performance.now() - pacingStarted < 120,
+      "pacing sleep should wake immediately when playback starts",
+    );
   } finally {
     setPlaybackActive(false);
   }
