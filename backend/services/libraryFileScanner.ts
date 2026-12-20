@@ -213,11 +213,18 @@ const applyMetadataEnrichment = (
   return { ...metadata, common };
 };
 
-function readPathFallback(filePath: string, rootPath: string) {
+function readFilePosition(fileName: string, taggedTitle?: string) {
+  // A numeric title like 210407.2 has no prefix. Keep inferring positions
+  // when a tag includes both the prefix and song name, e.g. 03-Time.
+  if (fileName === taggedTitle && /^\d+(?:\.\d+)*$/.test(fileName)) return null;
+  return /^(?:([1-9])-(?=\d{2,3}(?:[. _]|$)))?(\d+)(?:[. _-]+|$)/.exec(fileName);
+}
+
+function readPathFallback(filePath: string, rootPath: string, taggedTitle?: string) {
   const relative = path.relative(rootPath, filePath);
   const segments = relative.split(path.sep).filter(Boolean);
   const fileName = path.basename(filePath, path.extname(filePath));
-  const position = /^(?:([1-9])-(?=\d{2,3}(?:[. _]|$)))?(\d+)(?:[. _-]+|$)/.exec(fileName);
+  const position = readFilePosition(fileName, taggedTitle);
   return {
     artistName: text(segments.at(-3)) || "Unknown Artist",
     albumName: text(segments.at(-2)) || "Unknown Album",
@@ -269,6 +276,12 @@ function resolveArtistMbidsFromTags(common: Partial<ICommonTagsResult>, taggedAl
     ];
   }
   if (isVariousArtistsCredit(taggedAlbumArtist)) return [VARIOUS_ARTISTS_MBID];
+  if (common.compilation) {
+    const album = text(common.album);
+    if (!taggedAlbumArtist && album && !UNKNOWN_ALBUM_TAG.test(album))
+      return [VARIOUS_ARTISTS_MBID];
+    if (taggedAlbumArtist && taggedAlbumArtist !== resolveUsableTrackArtist(common)) return [];
+  }
   const single = normalizeMbid(common.mbArtistId);
   return single ? [single] : [];
 }
@@ -373,7 +386,7 @@ function buildRecordQuality(format: ScannedMetadata["format"]) {
 
 function buildMetadataRecord(metadata: ScannedMetadata, filePath: string, rootPath: string) {
   const common = normalizeMetadata(metadata);
-  const fallback = readPathFallback(filePath, rootPath);
+  const fallback = readPathFallback(filePath, rootPath, text(common.title));
   const releaseDate = extractReleaseDateTag(common);
   const releaseYear = /^\d{4}/.exec(releaseDate ?? "")?.[0] || "";
   const artist = resolveRecordArtistInfo(common, fallback.artistName, releaseYear);

@@ -2,6 +2,7 @@ import { useTasteMenuItem } from "../hooks/useTasteMenuItem";
 import { trackTasteKey } from "../../../lib/tasteProfile.ts";
 import type { ComponentProps } from "react";
 import type { PlaybackSource } from "../hooks/useAlbumTrackListToolbar";
+import { useDeviceDownload } from "../hooks/useDeviceDownload";
 import { useTrackDownload, type TrackDownloadAction } from "../hooks/useTrackDownload";
 import { usePluginActions } from "../hooks/usePluginActions";
 import { useQueueTrackActions } from "../hooks/useQueueTrackActions";
@@ -112,6 +113,7 @@ export function trackMenuItems({
   track,
   share,
   tasteItem,
+  trackDownloadMenuItem,
   picker,
   download,
   artistLink,
@@ -120,9 +122,13 @@ export function trackMenuItems({
   track: PlaylistTrackIdentity & {
     libraryTrackId?: string | number | null;
     libraryAlbumId?: string | number | null;
+    libraryOwned?: boolean;
+    friendLibraryId?: string | null;
+    isPreview?: boolean;
   };
   share?: ReturnType<typeof useShareMenuItem> | null;
   tasteItem?: ReturnType<typeof useTasteMenuItem> | null;
+  trackDownloadMenuItem?: ReturnType<typeof useDeviceDownload>["trackDownloadMenuItem"] | null;
   picker?: Picker | null;
   download?: TrackDownloadAction | null;
   artistLink?: Link | null;
@@ -149,6 +155,14 @@ export function trackMenuItems({
           },
           track.trackName,
         )
+      : null,
+    trackDownloadMenuItem &&
+    track.libraryAlbumId &&
+    track.libraryTrackId &&
+    track.libraryOwned !== false &&
+    !track.friendLibraryId &&
+    !track.isPreview
+      ? trackDownloadMenuItem(track.libraryAlbumId, track.libraryTrackId)
       : null,
   ];
 }
@@ -184,6 +198,7 @@ export function useSongMenu(excludedPlaylistIds?: string[]) {
   const save = useTrackSaveActions();
   const share = useShareMenuItem();
   const tasteItem = useTasteMenuItem();
+  const { trackDownloadMenuItem } = useDeviceDownload();
   const queueItems = useQueueTrackActions();
   const getDownload = useTrackDownload();
   const pluginItems = usePluginActions();
@@ -200,6 +215,7 @@ export function useSongMenu(excludedPlaylistIds?: string[]) {
       track,
       share,
       tasteItem,
+      trackDownloadMenuItem,
       ...songLinks(track),
       picker: addToPlaylist && {
         track,

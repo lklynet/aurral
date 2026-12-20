@@ -94,6 +94,34 @@ test("a Various Artists album files under Various Artists when only its tracks c
   );
 });
 
+test("a compilation flag groups a named album without replacing its performers", () => {
+  const read = (artist: string, id: string, tags = {}) =>
+    buildMetadataRecord(
+      { common: { album: "Night Drive", compilation: true, artist, mbArtistId: [id], ...tags } },
+      "/music/" + artist + "/Song.flac",
+      "/music",
+    );
+
+  const first = read("One", RELEASE);
+  const second = read("Two", OTHER_GROUP);
+  assert.equal(first.albumKey, second.albumKey);
+  assert.equal(first.albumArtist, "Various Artists");
+  assert.equal(first.artistMbid, VARIOUS_ARTISTS_MBID);
+  assert.equal(first.trackArtistName, "One");
+  assert.deepEqual(first.trackArtistMbids, [RELEASE]);
+  assert.deepEqual(second.trackArtistMbids, [OTHER_GROUP]);
+  assert.equal(read("One", RELEASE, { compilation: false }).albumArtist, "One");
+  assert.equal(read("One", RELEASE, { album: "" }).albumArtist, "One");
+  const credited = read("One", RELEASE, { albumArtist: "Resident DJ" });
+  assert.equal(credited.albumArtist, "Resident DJ");
+  assert.equal(credited.artistMbid, null);
+  assert.equal(read("One", RELEASE, { album: "Unknown Album" }).albumArtist, "One");
+  assert.equal(
+    read("One", RELEASE, { mbAlbumArtistId: [GROUPLESS_RELEASE] }).artistMbid,
+    GROUPLESS_RELEASE,
+  );
+});
+
 test("an album artist tag holding several NUL-separated values names the album for its first artist", () => {
   const names = (taggedAlbumArtist: string) => {
     const { artistName, albumArtist } = buildMetadataRecord(
@@ -472,4 +500,56 @@ test("a scan that merges a release-keyed album or tidies an empty one is restruc
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("numeric titles aren't positions, even when repairing a previous merge on rescan", async () => {
+  const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { scanMusicRoot } = await import("../../backend/services/libraryFileScanner.ts");
+  const { getLibraryMediaFile } = await import("../../backend/services/libraryMediaStore.ts");
+  const root = await mkdtemp(path.join(os.tmpdir(), "aurral-numeric-"));
+  try {
+    const files = ["210407.2", "210407.3"].map((title) => path.join(root, title + ".mp3"));
+    for (const file of files) await writeFile(file, "audio");
+    const scan = async (album: string, filePaths: string[], legacy = false) => {
+      const result = await scanMusicRoot({
+        rootPath: root,
+        source: "readonly",
+        force: true,
+        filePaths,
+        metadataReader: async (file) => ({
+          common: {
+            album,
+            artist: "Duo",
+            title: path.basename(file, ".mp3"),
+            trackNumber: legacy ? 210407 : undefined,
+          },
+          format: { duration: 380 },
+        }),
+      });
+      assert.equal(result.filesFailed, 0);
+      return files.map((file) => getLibraryMediaFile({ source: "readonly", path: file })?.track_id);
+    };
+    const merged = await scan("Numeric", files, true);
+    assert.equal(merged[0], merged[1]);
+    const repaired = await scan("Numeric", files);
+    assert.ok(repaired.every(Boolean));
+    assert.notEqual(repaired[0], repaired[1]);
+    assert.deepEqual(await scan("Numeric", files.toReversed()), repaired);
+    const reverse = await scan("Reverse", files.toReversed());
+    assert.notEqual(reverse[0], reverse[1]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("position inference respects title tags and explicit track numbers", () => {
+  const read = (name: string, title?: string, trackNumber?: number) =>
+    buildMetadataRecord({ common: { title, trackNumber } }, "/music/" + name + ".flac", "/music");
+  assert.equal(read("210407.2", "210407.2").trackNumber, 0);
+  assert.equal(read("210407.2", "210407.2", 3).trackNumber, 3);
+  assert.equal(read("01 - 210407.2", "210407.2").trackNumber, 1);
+  assert.equal(read("2-03 Track", "Track").discNumber, 2);
+  assert.equal(read("03-Time", "03-Time").trackNumber, 3);
 });
