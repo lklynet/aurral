@@ -130,6 +130,17 @@ const changedAlbumsStmt = db.prepare<
   WHERE media.source = 'aurral' AND media.path = wanted.value
     AND media.available = 1 AND media.album_id IS NOT NULL`,
 );
+const changedLocalAlbumsStmt = db.prepare<
+  [string],
+  { album_id: NonNullable<LibraryMediaFilesRow["album_id"]> }
+>(
+  `SELECT DISTINCT media.album_id
+  FROM json_each(?) AS wanted
+  CROSS JOIN library_media_files AS media
+  WHERE media.source IN ('aurral', 'readonly', 'flow') AND media.path = wanted.value
+    AND media.available = 1 AND media.album_id IS NOT NULL`,
+);
+export const CHANGED_ALBUM_PATH_BATCH_SIZE = 500;
 const albumsByPathStmt = db.prepare<
   [string],
   Pick<LibraryMediaFilesRow, "path"> & { album_id: NonNullable<LibraryMediaFilesRow["album_id"]> }
@@ -760,10 +771,41 @@ const syncFolderCovers = (albumId: number) =>
     await getLibraryArtwork("album", String(albumId));
   });
 
-export async function resolveChangedAlbumCovers(filePaths: Iterable<string>) {
-  for (const { album_id } of changedAlbumsStmt.all(JSON.stringify([...filePaths]))) {
-    if (getCustomArtwork("album", album_id)) await syncAlbumFolderCovers(album_id);
-    else await getLibraryArtwork("album", String(album_id)).catch(() => null);
+export function findChangedAlbumIds(
+  filePaths: Iterable<string>,
+  options?: { localOnly?: boolean },
+) {
+  const changedAlbums = options?.localOnly === true ? changedLocalAlbumsStmt : changedAlbumsStmt;
+  const albumIds = new Set<number>();
+  let batch: string[] = [];
+  const flush = () => {
+    if (batch.length === 0) return;
+    for (const { album_id } of changedAlbums.all(JSON.stringify(batch))) albumIds.add(album_id);
+    batch = [];
+  };
+  for (const filePath of filePaths) {
+    batch.push(filePath);
+    if (batch.length >= CHANGED_ALBUM_PATH_BATCH_SIZE) flush();
+  }
+  flush();
+  return albumIds;
+}
+
+export async function resolveAlbumCover(albumId: number, options?: { localOnly?: boolean }) {
+  if (getCustomArtwork("album", albumId)) await syncAlbumFolderCovers(albumId);
+  else {
+    await getLibraryArtwork("album", String(albumId), 0, {
+      localOnly: options?.localOnly === true,
+    }).catch(() => null);
+  }
+}
+
+export async function resolveChangedAlbumCovers(
+  filePaths: Iterable<string>,
+  options?: { localOnly?: boolean },
+) {
+  for (const albumId of findChangedAlbumIds(filePaths, options)) {
+    await resolveAlbumCover(albumId, options);
   }
 }
 

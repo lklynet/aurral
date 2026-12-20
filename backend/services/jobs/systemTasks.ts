@@ -96,6 +96,14 @@ function scheduleNextGenreSync(payload: Payload, result: unknown) {
   );
 }
 
+function retryDeferredCompaction(_payload: Payload, result: unknown) {
+  if (!v.is(v.object({ deferred: v.picklist(["playback", "busy"]) }), result)) return;
+  maintenanceTaskQueue.enqueue(
+    { kind: "database-compaction" },
+    { delayMs: 30 * MINUTE, priority: -5, dedupeKey: "database-compaction-retry" },
+  );
+}
+
 // Kinds that no longer do anything. Jobs queued before an upgrade may still carry them.
 const retired = (queue: QueueKey): SystemTaskDefinition => ({ queue, run() {} });
 
@@ -218,6 +226,17 @@ const SYSTEM_TASKS = {
     description: "Removes expired sign-in sessions.",
     schedule: { everyMs: HOUR },
     run: () => cleanExpiredSessions(),
+  },
+  "database-compaction": {
+    queue: "maintenance",
+    label: "Database compaction",
+    description: "Updates query statistics and reclaims unused space in the database.",
+    schedule: { everyMs: 24 * HOUR, priority: -5 },
+    async run() {
+      const { compactDatabase } = await import("../databaseCompaction.ts");
+      return compactDatabase();
+    },
+    afterComplete: retryDeferredCompaction,
   },
   "qbittorrent-cleanup": {
     queue: "maintenance",

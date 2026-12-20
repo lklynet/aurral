@@ -803,6 +803,12 @@ function start() {
   };
 
   const handlers: Handlers = {
+    "file:download": (url) => {
+      if (typeof url !== "string" || !["http:", "https:"].includes(new URL(url).protocol)) {
+        throw new Error("Invalid download URL");
+      }
+      window?.webContents.downloadURL(url);
+    },
     "app:info": () => ({
       version: aurralVersion ?? app.getVersion(),
       dataDir,

@@ -282,6 +282,58 @@ test("a long album or track label cannot block a playback transfer", () => {
   });
 });
 
+test("a long favorite id cannot block a playback transfer", () => {
+  const { registry, sent } = setupRegistry();
+  for (const id of ["desktop", "phone"]) {
+    registry.handleMessage(id, 1, {
+      type: "player_hello",
+      version: PLAYER_CONNECT_VERSION,
+      writerId: id,
+      name: id,
+      kind: "web",
+      canSetVolume: true,
+      outputLabel: null,
+    });
+  }
+  const flowSongId = (title: string) =>
+    `flow-song:7fbe666d-7795-40ce-9020-55cbb1c95367:title:${encodeURIComponent(`phosphorescent|${title}`)}`;
+  const favoriteId = flowSongId("my dove, my lamb (live at st. pancras church)");
+  assert.ok(favoriteId.length > 128);
+  const track = {
+    entryId: "e1",
+    id: "t1",
+    title: "My Dove, My Lamb (Live at St. Pancras Church)",
+    artist: "Phosphorescent",
+    album: "",
+    src: "/api/library/stream/1/1",
+    artwork: null,
+    favoriteId,
+  };
+  const snapshot = {
+    queue: [track, { ...track, entryId: "e2", favoriteId: flowSongId("a".repeat(1000)) }],
+    playbackOrder: [0, 1],
+    currentIndex: 0,
+    position: 0,
+    isShuffleEnabled: false,
+    repeatMode: "off",
+    source: null,
+    autoplay: true,
+  };
+  const accepted = registry.handleMessage("desktop", 1, {
+    type: "player_command",
+    requestId: "move",
+    targetClientId: "phone",
+    command: { type: "transfer_in", snapshot },
+  });
+  assert.equal(accepted, true);
+  const payload = sent.at(-1)?.payload;
+  assert.ok(payload?.type === "player_command" && payload.command.type === "transfer_in");
+  assert.deepEqual(
+    payload.command.snapshot.queue.map((entry) => entry.favoriteId),
+    [favoriteId, null],
+  );
+});
+
 test("command rate limit rejects burst floods cleanly", () => {
   const { registry, sent } = setupRegistry();
 

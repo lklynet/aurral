@@ -25,6 +25,7 @@ import { useSearchParams } from "react-router";
 import { useAudioQueue } from "../../../contexts/audioQueueContext";
 import { findPlaybackTrack, normalizePlaylistQueueTrack } from "../../../utils/audioQueue";
 import { groupMenuItems, type LibraryMenuItem } from "../../../components/LibraryItemMenu";
+import { useDeviceDownload } from "../../../hooks/useDeviceDownload";
 import { useShareMenuItem } from "../../../hooks/useShareAction";
 import { playlistMenuItems, trackMenuItems } from "../../../components/TrackActions";
 import { usePluginActions } from "../../../hooks/usePluginActions";
@@ -218,12 +219,14 @@ function buildPlaylistTrackCurateItems<T extends PlaylistPanelTrack>(
   playlistMenuProps: PlaylistTrackMenuProps<T> | null,
   share: ReturnType<typeof useShareMenuItem>,
   tasteItem: ReturnType<typeof useTasteMenuItem>,
+  trackDownloadMenuItem: ReturnType<typeof useDeviceDownload>["trackDownloadMenuItem"],
 ) {
   return [
     ...trackMenuItems({
       track: props.track,
       share,
       tasteItem,
+      trackDownloadMenuItem,
       picker: playlistMenuProps,
       artistLink: props.artistLink,
       albumLink: props.albumLink,
@@ -249,9 +252,16 @@ function PlaylistTrackKebabMenu<T extends PlaylistPanelTrack>(
   const pluginItems = usePluginActions();
   const share = useShareMenuItem();
   const tasteItem = useTasteMenuItem();
+  const { trackDownloadMenuItem } = useDeviceDownload();
   const trackId = props.track.libraryTrackId;
   const manageItems = buildPlaylistTrackManageItems(props);
-  const curateItems = buildPlaylistTrackCurateItems(props, playlistMenuProps, share, tasteItem);
+  const curateItems = buildPlaylistTrackCurateItems(
+    props,
+    playlistMenuProps,
+    share,
+    tasteItem,
+    trackDownloadMenuItem,
+  );
   const items = groupMenuItems(props.queueItems, curateItems, [
     manageItems.length > 0
       ? {
