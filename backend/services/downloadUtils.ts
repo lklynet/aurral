@@ -787,6 +787,6 @@ export async function writeAudioMetadata(
       genres: genreDecision.genres,
       ...editionFields.values,
     },
-    { identity: buildAurralIdentity(metadata), clear, cover },
+    { identity: buildAurralIdentity(metadata), clear, cover, unresolvedEdition: !release },
   );
 }
