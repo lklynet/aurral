@@ -34,20 +34,25 @@ const [
   isolatedState,
   { db },
   scanWorker,
-  { libraryScanQueue },
+  scanArtworkWorker,
+  { libraryScanQueue, libraryScanArtworkQueue },
   { clearLibraryArtwork },
   { resolveDownloadRoot },
   { saveReadOnlyFolderPaths },
+  { setPlaybackActive },
 ] = await setupIsolatedBackend(
   "library-scan-artwork",
   () => import("../../backend/config/db-sqlite.ts"),
   () => import("../../backend/services/libraryScanWorker.ts"),
+  () => import("../../backend/services/libraryScanArtworkWorker.ts"),
   () => import("../../backend/services/jobs/queues.ts"),
   () => import("../../backend/services/libraryArtwork.ts"),
   () => import("../../backend/services/downloadPaths.ts"),
   () => import("../../backend/services/libraryFolders.ts"),
+  () => import("../../backend/services/playbackActivity.ts"),
 );
 const { scheduleLibraryScan, startLibraryScanWorker, stopLibraryScanWorker } = scanWorker;
+const { startLibraryScanArtworkWorker, stopLibraryScanArtworkWorker } = scanArtworkWorker;
 const { findDeezerAlbumCover } = await import("../../backend/services/apiClients/deezer.ts");
 const { fetchOptimizedImage } = await import("../../backend/services/imageProxyService.ts");
 const { fetchReleaseGroupCoverUrl } =
@@ -59,6 +64,8 @@ const releaseGroupLookup = vi.mocked(fetchReleaseGroupCoverUrl);
 const root = resolveDownloadRoot();
 
 afterAll(async () => {
+  setPlaybackActive(false);
+  await stopLibraryScanArtworkWorker();
   await stopLibraryScanWorker();
   await cleanupIsolatedState(isolatedState);
 });
@@ -87,9 +94,12 @@ async function writeAlbum(
   return folder;
 }
 
-async function runFullScan() {
-  const jobId = scheduleLibraryScan({ includeReadOnly: true });
+function startScanWorkers() {
   void startLibraryScanWorker();
+  void startLibraryScanArtworkWorker();
+}
+
+async function waitForScanJob(jobId: number) {
   await vi.waitFor(
     () => {
       const job = libraryScanQueue.getJob(jobId);
@@ -98,7 +108,25 @@ async function runFullScan() {
     },
     { timeout: 15_000, interval: 25 },
   );
-  await stopLibraryScanWorker();
+}
+
+async function runFullScan() {
+  const jobId = scheduleLibraryScan({ includeReadOnly: true });
+  startScanWorkers();
+  await waitForScanJob(jobId);
+}
+
+async function runTargetedScan(filePath: string) {
+  const jobId = scheduleLibraryScan({ changedPaths: [filePath] });
+  startScanWorkers();
+  await waitForScanJob(jobId);
+}
+
+async function waitForScanArtworkIdle() {
+  await vi.waitFor(() => assert.equal(libraryScanArtworkQueue.list().length, 0), {
+    timeout: 15_000,
+    interval: 25,
+  });
 }
 
 function albumId(title: string) {
@@ -124,6 +152,7 @@ test("a full scan stores local artwork only for new and changed albums", async (
   await writeAlbum("External Only Album");
 
   await runFullScan();
+  await waitForScanArtworkIdle();
   await clearLibraryArtwork();
 
   await writeAlbum("New Album", { cover: true });
@@ -133,7 +162,34 @@ test("a full scan stores local artwork only for new and changed albums", async (
   deezerLookup.mockClear();
   releaseGroupLookup.mockClear();
 
-  await runFullScan();
+  setPlaybackActive(true);
+  try {
+    await runFullScan();
+    await vi.waitFor(
+      () =>
+        assert.ok(
+          libraryScanArtworkQueue.list().some((job) => job.state === "running"),
+          "full-scan artwork job did not start",
+        ),
+      { timeout: 5000, interval: 25 },
+    );
+    assert.equal((await storedArtworkFiles(albumId("New Album"))).length, 0);
+    assert.equal((await storedArtworkFiles(albumId("New Read Only Album"))).length, 0);
+    assert.equal((await storedArtworkFiles(albumId("Changed Album"))).length, 0);
+
+    const targetedFolder = await writeAlbum("Targeted Album", { cover: true });
+    await runTargetedScan(path.join(targetedFolder, "01-track.flac"));
+    await vi.waitFor(
+      async () => assert.notEqual((await storedArtworkFiles(albumId("Targeted Album"))).length, 0),
+      { timeout: 5000, interval: 25 },
+    );
+    assert.equal((await storedArtworkFiles(albumId("New Album"))).length, 0);
+    assert.equal((await storedArtworkFiles(albumId("New Read Only Album"))).length, 0);
+    assert.equal((await storedArtworkFiles(albumId("Changed Album"))).length, 0);
+  } finally {
+    setPlaybackActive(false);
+  }
+  await waitForScanArtworkIdle();
 
   assert.notEqual((await storedArtworkFiles(albumId("New Album"))).length, 0);
   assert.notEqual((await storedArtworkFiles(albumId("New Read Only Album"))).length, 0);
