@@ -304,7 +304,7 @@ export function createLoungeGuestPageApp() {
 
   for (const [pathname, asset] of LOUNGE_GUEST_ASSETS) {
     app.on(["GET", "HEAD"], pathname, async (c) => {
-      c.header("Cache-Control", "public, max-age=3600");
+      c.header("Cache-Control", "public, max-age=0, must-revalidate");
       const sent = await sendViaNode(c, sendFile, loungeGuestAssetPath(asset.file), {
         contentType: asset.contentType,
         dotfiles: "deny",
