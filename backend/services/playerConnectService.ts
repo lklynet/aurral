@@ -24,6 +24,12 @@ const displayText = (limit: number) =>
 const nonEmptyShort = (max: number) =>
   v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(max));
 const nullableString = (max: number) => v.nullable(shortString(max));
+// Flow songs without an MBID carry their encoded artist and title in the id. A cut id names
+// another song, so an oversized one is dropped.
+const favoriteIdValue = v.pipe(
+  v.string(),
+  v.transform((id) => (id.length <= 1000 ? id : null)),
+);
 const idValue = v.union([shortString(128), v.number()]);
 const nullableId = v.nullable(idValue);
 const repeatModeSchema = v.picklist(REPEAT_MODES);
@@ -57,7 +63,7 @@ const trackSchema = v.object({
   libraryTrackId: v.optional(nullableId),
   libraryAlbumId: v.optional(nullableId),
   libraryArtistId: v.optional(nullableId),
-  favoriteId: v.optional(nullableString(128)),
+  favoriteId: v.optional(v.nullable(favoriteIdValue)),
   queueSource: v.optional(v.nullable(queueSourceSchema)),
 });
 

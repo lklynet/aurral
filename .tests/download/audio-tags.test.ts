@@ -330,8 +330,9 @@ test("an ID3v2.3 download upgrades through common tags without losing artwork, R
   assert.equal(after.common.album, job.albumName);
   assert.equal(after.common.year, 2001);
   assert.equal(after.common.trackNumber, 1);
-  assert.equal(after.common.trackTotal, 12);
-  assert.equal(after.common.discTotal, 2);
+  // The requested album replaces the uploader’s album and its edition totals.
+  assert.equal(after.common.trackTotal, undefined);
+  assert.equal(after.common.discTotal, undefined);
   assert.equal(after.common.mbReleaseId, undefined);
   assert.deepEqual(
     after.native["ID3v2.4"]
@@ -362,6 +363,8 @@ test("an ID3v2.3 download upgrades through common tags without losing artwork, R
   assert.deepEqual(await writeAudioTags(titleOnly, { title: "Corrected" }), ["title"]);
   const corrected = await parseFile(titleOnly);
   assert.equal(corrected.common.title, "Corrected");
+  assert.equal(corrected.common.trackTotal, 12);
+  assert.equal(corrected.common.discTotal, 2);
   assert.equal(corrected.common.albumArtist, "Proxy");
   assert.deepEqual(
     corrected.native["ID3v2.4"]
