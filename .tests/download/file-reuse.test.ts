@@ -20,7 +20,7 @@ const [
   playlistConfigModule,
   playlistManagerModule,
   libraryStore,
-  { getScheduledLibraryScanJobId, noteLibraryScanned },
+  { clearScheduledLibraryScan, getScheduledLibraryScanJobId, noteLibraryScanned },
   { libraryScanQueue },
   { parseJobPayload },
 ] = await setupIsolatedBackend(
@@ -2218,4 +2218,62 @@ test("library album request rejects cross-release copy without matching recordin
   );
 
   assert.equal(result.reused, false);
+});
+
+test("reuseTrackForPlaylist for library without requestGroupId scopes its library scan to affected paths", async () => {
+  const flow = flowPlaylistConfig.createFlow({ name: "Promote Flow", size: 10 });
+  const track = {
+    artistName: "Boards of Canada",
+    albumName: "Geogaddi",
+    trackName: "Music Is Math",
+  };
+  const flowPath = path.join(
+    downloadRoot,
+    "_flows",
+    flow.id,
+    "Boards of Canada",
+    "Geogaddi",
+    "Music Is Math.flac",
+  );
+  await fs.mkdir(path.dirname(flowPath), { recursive: true });
+  await fs.writeFile(flowPath, "audio");
+  const flowJobId = createTrackedJob(downloadTracker, track, flow.id);
+  assert.ok(flowJobId != null);
+  downloadTracker.setDone(flowJobId, flowPath, track.albumName);
+
+  const scheduleScanLibrary = vi.spyOn(playlistManager, "scheduleScanLibrary");
+  vi.spyOn(playlistManager, "requestPlaylistSync").mockImplementation(() => null);
+  const scanRegistrySchema = v.object({
+    changedPaths: v.optional(v.array(v.string())),
+  });
+
+  const promoted = await reuseTrackForPlaylist(track, "library", {
+    downloadRoot,
+    skipHistory: true,
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+
+  assert.equal(promoted.reused, true);
+  assert.ok(promoted.finalPath);
+  assert.notEqual(promoted.finalPath, flowPath);
+  assert.equal(scheduleScanLibrary.mock.calls.length, 0);
+  assert.deepEqual(
+    dbOps.getJSONSetting("pendingLibraryScanJob", scanRegistrySchema)?.changedPaths,
+    [flowPath, promoted.finalPath],
+  );
+
+  clearScheduledLibraryScan();
+  const inPlace = await reuseTrackForPlaylist(track, "library", {
+    downloadRoot,
+    skipHistory: true,
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+
+  assert.equal(inPlace.reused, true);
+  assert.equal(inPlace.finalPath, promoted.finalPath);
+  assert.equal(scheduleScanLibrary.mock.calls.length, 0);
+  assert.deepEqual(
+    dbOps.getJSONSetting("pendingLibraryScanJob", scanRegistrySchema)?.changedPaths,
+    [promoted.finalPath],
+  );
 });
