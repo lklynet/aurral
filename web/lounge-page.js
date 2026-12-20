@@ -33,6 +33,20 @@ if (root) {
   const lyricsBody = q("lyrics-body");
   const muteBtn = q("mute-btn");
   const volumeSlider = q("volume-slider");
+  const playerOpenBtn = q("player-open-btn");
+  const playerMode = q("player-mode");
+  const pmCloseBtn = q("pm-close");
+  const pmLyricsBtn = q("pm-lyrics");
+  const pmArt = q("pm-art");
+  const pmTitle = q("pm-title");
+  const pmArtist = q("pm-artist");
+  const pmNotice = q("pm-notice");
+  const pmProgressFill = q("pm-progress-fill");
+  const pmTimeLabel = q("pm-time-label");
+  const pmMuteBtn = q("pm-mute-btn");
+  const pmVolumeSlider = q("pm-volume-slider");
+  const pmLeaveBtn = q("pm-leave-btn");
+  let playerModeOpener = null;
   const listenersEl = q("listeners");
   const searchSection = q("search-section");
   const addBody = q("add-body");
@@ -204,6 +218,8 @@ if (root) {
     abortPendingSearch();
     resetBrowseState();
     queueExpanded = false;
+    if (playerMode) playerMode.hidden = true;
+    document.body.style.overflow = "";
     streamConnected = false;
     loadedEntryId = null;
     lyricsEntryId = null;
@@ -557,7 +573,59 @@ if (root) {
     return li;
   };
 
+  const isPlayerModeOpen = () => Boolean(playerMode && !playerMode.hidden);
+
+  const updatePlayerModeContent = (track) => {
+    if (!pmTitle) return;
+    if (!track) {
+      pmTitle.textContent = "Waiting for host";
+      pmArtist.textContent = "Playback will sync automatically";
+      setThumb(pmArt, null, 256);
+      pmNotice.hidden = true;
+      return;
+    }
+    pmTitle.textContent = track.title;
+    pmArtist.textContent = track.album ? `${track.artist} · ${track.album}` : track.artist;
+    setThumb(pmArt, track.libraryAlbumId, 256);
+    pmNotice.hidden = Boolean(track.guestStreamable);
+    if (!track.guestStreamable) {
+      pmNotice.textContent = "Host is playing a track that can't be streamed to guests.";
+    }
+  };
+
+  const syncPlayerModeProgress = () => {
+    if (!isPlayerModeOpen() || !currentLounge) return;
+    const playback = currentLounge.playback;
+    const posMs = expectedPositionMs(playback);
+    const trackDurationMs = playback?.currentTrack?.durationMs;
+    const durationMs =
+      trackDurationMs || (Number.isFinite(audio.duration) ? audio.duration * 1000 : 0);
+    const pct = durationMs > 0 ? Math.min(100, Math.max(0, (posMs / durationMs) * 100)) : 0;
+    pmProgressFill.style.width = `${pct}%`;
+    pmTimeLabel.textContent = `${formatTime(posMs)} / ${formatTime(durationMs)}`;
+  };
+
+  const openPlayerMode = (opener) => {
+    if (!playerMode || isPlayerModeOpen()) return;
+    playerModeOpener = opener instanceof HTMLElement ? opener : playerOpenBtn;
+    playerMode.hidden = false;
+    document.body.style.overflow = "hidden";
+    if (playerOpenBtn) playerOpenBtn.setAttribute("aria-expanded", "true");
+    updatePlayerModeContent(currentLounge?.playback?.currentTrack || null);
+    syncPlayerModeProgress();
+    if (pmCloseBtn) pmCloseBtn.focus();
+  };
+
+  const closePlayerMode = () => {
+    if (!playerMode || playerMode.hidden) return;
+    playerMode.hidden = true;
+    document.body.style.overflow = "";
+    if (playerOpenBtn) playerOpenBtn.setAttribute("aria-expanded", "false");
+    if (playerModeOpener instanceof HTMLElement) playerModeOpener.focus();
+  };
+
   const renderNowPlaying = (track) => {
+    updatePlayerModeContent(track);
     if (!track) {
       nowTitle.textContent = "Waiting for host";
       nowArtist.textContent = "Playback will sync automatically";
@@ -837,6 +905,7 @@ if (root) {
       const pct = durationMs > 0 ? Math.min(100, Math.max(0, (posMs / durationMs) * 100)) : 0;
       progressFill.style.width = `${pct.toFixed(2)}%`;
       timeLabel.textContent = `${formatTime(posMs)} / ${formatTime(durationMs)}`;
+      syncPlayerModeProgress();
       syncAudioToState();
       updateActiveLyric(true);
     }, 500);
@@ -947,6 +1016,40 @@ if (root) {
       audio.muted = false;
       muteBtn.textContent = "Mute";
     }
+  });
+
+  if (playerOpenBtn) {
+    playerOpenBtn.addEventListener("click", () => openPlayerMode(playerOpenBtn));
+  }
+  nowArt.addEventListener("click", () => openPlayerMode(nowArt));
+  if (pmCloseBtn) pmCloseBtn.addEventListener("click", () => closePlayerMode());
+  if (pmLeaveBtn) pmLeaveBtn.addEventListener("click", () => leaveBtn.click());
+  if (pmMuteBtn) {
+    pmMuteBtn.addEventListener("click", () => {
+      muteBtn.click();
+      pmMuteBtn.textContent = muteBtn.textContent;
+    });
+  }
+  if (pmVolumeSlider) {
+    pmVolumeSlider.addEventListener("input", () => {
+      audio.volume = Number(pmVolumeSlider.value);
+      volumeSlider.value = pmVolumeSlider.value;
+      if (audio.muted && audio.volume > 0) {
+        audio.muted = false;
+        muteBtn.textContent = "Mute";
+        if (pmMuteBtn) pmMuteBtn.textContent = "Mute";
+      }
+    });
+  }
+  if (pmLyricsBtn) {
+    pmLyricsBtn.addEventListener("click", () => {
+      closePlayerMode();
+      if (!lyricsOpen) lyricsToggle.click();
+      lyricsPanel.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && isPlayerModeOpen()) closePlayerMode();
   });
 
   lyricsToggle.addEventListener("click", () => {

@@ -178,6 +178,7 @@ function loungePage({
 
         <div class="toolbar">
           <div class="toolbar-group">
+            <button type="button" class="btn btn-secondary btn-sm" data-player-open-btn aria-expanded="false">⛶ Player</button>
             <button type="button" class="btn btn-secondary btn-sm" data-lyrics-toggle aria-expanded="false">Lyrics</button>
             <button type="button" class="btn btn-secondary btn-sm" data-mute-btn>Mute</button>
             <input type="range" min="0" max="1" step="0.02" value="0.8" class="volume-slider" aria-label="Volume" data-volume-slider />
@@ -237,6 +238,27 @@ function loungePage({
         <h1 data-ended-title>Lounge ended</h1>
         <p data-ended-message>The host closed this Lounge.</p>
         <a class="btn btn-primary" href="/">Go to Aurral</a>
+      </section>
+
+      <section class="player-mode" data-player-mode hidden role="dialog" aria-modal="true" aria-label="Now playing">
+        <div class="pm-top">
+          <button type="button" class="btn btn-ghost pm-close" data-pm-close aria-label="Close player">✕</button>
+          <span></span>
+          <button type="button" class="btn btn-ghost btn-sm" data-pm-lyrics>Lyrics</button>
+        </div>
+        <div class="pm-art" data-pm-art>${MUSIC_ICON}</div>
+        <h2 class="pm-title" data-pm-title>Waiting for host</h2>
+        <p class="pm-artist muted" data-pm-artist>No track playing yet</p>
+        <p class="now-notice pm-notice" data-pm-notice hidden></p>
+        <div class="progress-wrap pm-progress">
+          <div class="progress-track"><div class="progress-fill" data-pm-progress-fill></div></div>
+          <span class="time-label" data-pm-time-label>0:00 / 0:00</span>
+        </div>
+        <div class="pm-actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-pm-mute-btn>Mute</button>
+          <input type="range" min="0" max="1" step="0.02" value="0.8" class="volume-slider" aria-label="Volume" data-pm-volume-slider />
+          <button type="button" class="btn btn-ghost-danger btn-sm" data-pm-leave-btn>Leave</button>
+        </div>
       </section>
     </div>`,
   });

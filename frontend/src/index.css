@@ -11393,6 +11393,7 @@ button.playlist-detail__cover {
 .player-queue__duration {
   flex-shrink: 0;
   margin-left: auto;
+  padding-right: 0.35rem;
   font-family: var(--font-mono);
   font-size: var(--aurral-font-2xs);
   color: var(--aurral-text-muted);
