@@ -4,6 +4,7 @@ import {
   clearLibraryManagement,
   invalidateLibraryManagementCache,
 } from "../libraryManagementStore.ts";
+import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { getLibraryIndexLastModified } from "../libraryQueryService.ts";
 import { readRawLibraryMetadata } from "../libraryMetadata.ts";
 import { albumIsOwned } from "../albumOwnership.ts";
@@ -475,6 +476,7 @@ export function mergeReleaseKeyedLibraryAlbums() {
       db.prepare<[number, number]>(
         "UPDATE library_media_files SET album_id = ? WHERE album_id = ?",
       ).run(pair.albumId, pair.duplicateId);
+      flowPlaylistConfig.repointLibraryAlbum(pair.duplicateId, pair.albumId);
       moveLibraryMarks("album", pair.duplicateKey, pair.albumKey);
       db.prepare<[number]>("DELETE FROM library_album_tracks WHERE album_id = ?").run(
         pair.duplicateId,
@@ -785,6 +787,7 @@ function splitLegacyTracks(moves: LegacyKeyedMove[], removedTrackIds: number[]) 
       .get(track.id);
     if (hasFiles) continue;
     moveQueuedLibrarySong(track.identity_key, firstTarget.identity_key);
+    flowPlaylistConfig.repointLibraryTrack(track.id, firstTarget.id);
     deleteLibraryMarks("song", track.identity_key);
     db.prepare<[number]>("DELETE FROM library_tracks WHERE id = ?").run(track.id);
     removedTrackIds.push(track.id);
@@ -794,7 +797,8 @@ function splitLegacyTracks(moves: LegacyKeyedMove[], removedTrackIds: number[]) 
 function splitLegacyAlbums(moves: LegacyKeyedMove[], removedAlbumIds: number[]) {
   for (const [fromId, toIds] of collectMoveTargets(moves, "fromAlbumId", "toAlbumId")) {
     const { row: album, targets } = readLegacyTargets("library_albums", fromId, toIds);
-    if (!album || !targets.length) continue;
+    const [firstTarget] = targets;
+    if (!album || !firstTarget) continue;
     for (const target of targets)
       copyLibraryMarks("album", album.identity_key, target.identity_key);
     const final = !db
@@ -825,6 +829,7 @@ function splitLegacyAlbums(moves: LegacyKeyedMove[], removedAlbumIds: number[]) 
       }
     }
     if (!final) continue;
+    flowPlaylistConfig.repointLibraryAlbum(album.id, firstTarget.id);
     deleteLibraryMarks("album", album.identity_key);
     clearLibraryManagement("album", album.id);
     db.prepare<[number]>("DELETE FROM library_albums WHERE id = ?").run(album.id);
@@ -884,6 +889,12 @@ export function splitLegacyKeyedLibraryRows(moves: LegacyKeyedMove[]) {
   };
   db.transaction(() => {
     for (const move of moves) {
+      flowPlaylistConfig.moveRefiledLibraryFileReferences({
+        fromTrackId: move.fromTrackId,
+        fromAlbumId: move.fromAlbumId,
+        toTrackId: move.toTrackId,
+        toAlbumId: move.toAlbumId,
+      });
       if (move.fromAlbumId == null || move.fromAlbumId === move.toAlbumId) continue;
       db.prepare<[number, number, number, number]>(
         `DELETE FROM library_album_tracks WHERE album_id = ? AND track_id = ? AND NOT EXISTS (
