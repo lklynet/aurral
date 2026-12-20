@@ -606,6 +606,14 @@ const reconcileUnlinkedLibraryTracksStmt = db.prepare(`
       WHERE job.id = playlist_tracks.canonical_job_id AND job.final_path IS NOT NULL
     )
 `);
+const mediaFileAtLibraryRowsStmt = db.prepare<[number, number], { 1: number }>(
+  "SELECT 1 FROM library_media_files WHERE track_id = ? AND album_id = ? LIMIT 1",
+);
+const moveRefiledPlaylistTracksStmt = db.prepare<[number, number, number, number]>(`
+  UPDATE playlist_tracks
+  SET library_track_id = ?, library_album_id = ?
+  WHERE library_track_id = ? AND library_album_id = ?
+`);
 
 function rowToFlow(row: FlowsRow): FlowConfig {
   const rawMix = parseJson(row.mix_json);
@@ -1061,6 +1069,39 @@ export const flowPlaylistConfig = {
 
   reconcileUnlinkedLibraryTracks() {
     const result = reconcileUnlinkedLibraryTracksStmt.run();
+    if (result.changes > 0) {
+      bumpRevisionStmt.run();
+      invalidateFlowPlaylistConfigCache();
+    }
+    return result.changes;
+  },
+
+  moveRefiledLibraryFileReferences({
+    fromTrackId,
+    fromAlbumId,
+    toTrackId,
+    toAlbumId,
+  }: {
+    fromTrackId: number;
+    fromAlbumId: number | null;
+    toTrackId: number;
+    toAlbumId: number;
+  }) {
+    // A pin that still has a file on its rows keeps it; only follow a refile
+    // when none remains.
+    if (
+      fromAlbumId == null ||
+      (fromTrackId === toTrackId && fromAlbumId === toAlbumId) ||
+      mediaFileAtLibraryRowsStmt.get(fromTrackId, fromAlbumId)
+    ) {
+      return 0;
+    }
+    const result = moveRefiledPlaylistTracksStmt.run(
+      toTrackId,
+      toAlbumId,
+      fromTrackId,
+      fromAlbumId,
+    );
     if (result.changes > 0) {
       bumpRevisionStmt.run();
       invalidateFlowPlaylistConfigCache();

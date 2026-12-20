@@ -1277,7 +1277,15 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
           listedTrack,
           trackKey,
         });
-        if (before) releaseLibraryFileRows(before, { albumId: album.id, trackId: track.id });
+        if (before) {
+          flowPlaylistConfig.moveRefiledLibraryFileReferences({
+            fromTrackId: before.trackId,
+            fromAlbumId: before.albumId,
+            toTrackId: track.id,
+            toAlbumId: album.id,
+          });
+          releaseLibraryFileRows(before, { albumId: album.id, trackId: track.id });
+        }
         recordLegacyMove(legacyMoves, existing, isLegacyPath, legacyArtistId, {
           trackId: track.id,
           albumId: album.id,
