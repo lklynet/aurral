@@ -26,6 +26,14 @@ const guestQueueSchema = v.object({
   trackId: v.pipe(v.number(), v.integer(), v.minValue(1)),
 });
 
+const guestReorderSchema = v.object({
+  entryIds: v.pipe(
+    v.array(v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(128))),
+    v.minLength(1),
+    v.maxLength(100),
+  ),
+});
+
 const optionalNonNegIntQuery = (fallback: number) =>
   v.optional(
     v.pipe(
@@ -83,14 +91,19 @@ export const shareAccessMiddleware = createMiddleware<AppEnv>(async (c, next) =>
   c.header("Cross-Origin-Resource-Policy", "cross-origin");
   c.header("Referrer-Policy", "no-referrer");
   c.header("X-Content-Type-Options", "nosniff");
+  const loungeWriteMethods = ["POST", "PUT", "DELETE"];
   if (c.req.method === "OPTIONS") {
     for (const [name, value] of Object.entries(shareCorsPreflightHeaders(c.req.path))) {
       c.header(name, value);
     }
     return c.body(null, 204);
   }
-  if (c.req.method !== "GET" && c.req.method !== "HEAD" && !(isLounge && c.req.method === "POST")) {
-    c.header("Allow", isLounge ? "GET, HEAD, POST" : "GET, HEAD");
+  if (
+    c.req.method !== "GET" &&
+    c.req.method !== "HEAD" &&
+    !(isLounge && loungeWriteMethods.includes(c.req.method))
+  ) {
+    c.header("Allow", isLounge ? "GET, HEAD, POST, PUT, DELETE" : "GET, HEAD");
     return c.json({ error: "method_not_allowed" }, 405);
   }
   await next();
@@ -250,6 +263,31 @@ export function registerLoungeRoutes(app: Hono<AppEnv>) {
       try {
         const result = loungeService.enqueueAsGuest(c.req.param("token"), readGuestToken(c), body);
         return c.json(result, 201);
+      } catch (error) {
+        return handleShareLoungeError(c, error);
+      }
+    })
+    .put("/share/lounge/:token/queue/reorder", validate("json", guestReorderSchema), (c) => {
+      const body = c.req.valid("json");
+      try {
+        const result = loungeService.reorderQueueAsGuest(
+          c.req.param("token"),
+          readGuestToken(c),
+          body.entryIds,
+        );
+        return c.json(result);
+      } catch (error) {
+        return handleShareLoungeError(c, error);
+      }
+    })
+    .delete("/share/lounge/:token/queue/:entryId", (c) => {
+      try {
+        const result = loungeService.removeQueuedTrackAsGuest(
+          c.req.param("token"),
+          readGuestToken(c),
+          c.req.param("entryId"),
+        );
+        return c.json(result);
       } catch (error) {
         return handleShareLoungeError(c, error);
       }

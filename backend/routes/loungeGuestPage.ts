@@ -96,6 +96,7 @@ function loungePage({
     listenerCount: number;
     isPlaying: boolean;
     guestQueueEnabled: boolean;
+    guestManageQueueEnabled: boolean;
     browse: boolean;
   };
 }) {
@@ -196,6 +197,9 @@ function loungePage({
             </div>
             <p class="muted" data-queue-empty>Nothing queued yet.</p>
             <ul class="track-list" data-queue-list></ul>
+            <div class="inline-error" role="alert" data-queue-manage-error hidden>
+              <span data-queue-manage-error-text></span>
+            </div>
           </section>
 
           <section class="search-section" data-search-section>

@@ -67,6 +67,7 @@ export type LoungeSummary = {
   isPlaying: boolean;
   listenerCount: number;
   guestQueueEnabled: boolean;
+  guestManageQueueEnabled: boolean;
   createdAt: number;
 };
 
@@ -77,6 +78,7 @@ export type LoungeSnapshot = {
   createdAt: number;
   revision: number;
   guestQueueEnabled: boolean;
+  guestManageQueueEnabled: boolean;
   playback: LoungePlaybackState;
   queue: LoungeTrack[];
   participants: LoungeParticipant[];

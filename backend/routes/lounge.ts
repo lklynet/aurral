@@ -39,6 +39,7 @@ const createLoungeSchema = v.object({
   playback: playbackInputSchema,
   queue: v.optional(v.pipe(v.array(trackInputSchema), v.maxLength(100)), []),
   guestQueueEnabled: v.optional(v.boolean()),
+  guestManageQueueEnabled: v.optional(v.boolean()),
   hostClientId: nonEmptyShort(128),
 });
 
@@ -54,7 +55,12 @@ const updateStateSchema = v.object({
 
 const updateSettingsSchema = v.object({
   guestQueueEnabled: v.optional(v.boolean()),
+  guestManageQueueEnabled: v.optional(v.boolean()),
   regenerateCode: v.optional(v.boolean()),
+});
+
+const reorderQueueSchema = v.object({
+  entryIds: v.pipe(v.array(nonEmptyShort(128)), v.minLength(1), v.maxLength(100)),
 });
 
 const enqueueTrackSchema = v.object({
@@ -107,6 +113,7 @@ export default new Hono<AppEnv>()
       playback: body.playback,
       queue: body.queue,
       guestQueueEnabled: body.guestQueueEnabled,
+      guestManageQueueEnabled: body.guestManageQueueEnabled,
     });
     return c.json({ lounge }, 201);
   })
@@ -192,8 +199,17 @@ export default new Hono<AppEnv>()
     );
     return sent || c.json({ error: "Track file missing" }, 404);
   })
+  .post("/:id/queue/reorder", validate("json", reorderQueueSchema), (c) => {
+    const body = c.req.valid("json");
+    const lounge = loungeService.reorderQueueAsUser(
+      c.req.param("id"),
+      loungeActor(c).id,
+      body.entryIds,
+    );
+    return c.json({ lounge });
+  })
   .delete("/:id/queue/:entryId", (c) => {
-    const lounge = loungeService.removeQueuedTrack(
+    const lounge = loungeService.removeQueuedTrackAsUser(
       c.req.param("id"),
       loungeActor(c).id,
       c.req.param("entryId"),

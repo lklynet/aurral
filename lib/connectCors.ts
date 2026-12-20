@@ -12,7 +12,7 @@ export const SHARE_CORS_EXPOSE_HEADERS = "Content-Length, Content-Range, Content
 export const shareCorsPreflightHeaders = (path: string) => {
   const isLounge = path.startsWith("/share/lounge/");
   return {
-    "Access-Control-Allow-Methods": isLounge ? "GET, HEAD, POST" : "GET, HEAD",
+    "Access-Control-Allow-Methods": isLounge ? "GET, HEAD, POST, PUT, DELETE" : "GET, HEAD",
     "Access-Control-Allow-Headers": isLounge
       ? "Range, Authorization, Content-Type"
       : "Range, Authorization",

@@ -69,6 +69,7 @@ export async function createLoungeSession(audio: {
         },
         queue: queuedTracks,
         guestQueueEnabled: true,
+        guestManageQueueEnabled: false,
         hostClientId,
       },
     }),
@@ -104,7 +105,11 @@ export async function leaveLoungeSession(id: string) {
 
 export async function patchLoungeSettings(
   id: string,
-  body: { guestQueueEnabled?: boolean; regenerateCode?: boolean },
+  body: {
+    guestQueueEnabled?: boolean;
+    guestManageQueueEnabled?: boolean;
+    regenerateCode?: boolean;
+  },
 ) {
   const { lounge } = await parseResponse(
     loungeClient[":id"].settings.$patch({ param: { id }, json: body }),
@@ -139,6 +144,25 @@ export async function enqueueLoungeTrack(id: string, albumId: number, trackId: n
     loungeClient[":id"].queue.$post({
       param: { id },
       json: { albumId, trackId },
+    }),
+  );
+  return lounge;
+}
+
+export async function removeLoungeQueueTrack(id: string, entryId: string) {
+  const { lounge } = await parseResponse(
+    loungeClient[":id"].queue[":entryId"].$delete({
+      param: { id, entryId },
+    }),
+  );
+  return lounge;
+}
+
+export async function reorderLoungeQueue(id: string, entryIds: string[]) {
+  const { lounge } = await parseResponse(
+    loungeClient[":id"].queue.reorder.$post({
+      param: { id },
+      json: { entryIds },
     }),
   );
   return lounge;

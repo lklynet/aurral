@@ -660,6 +660,36 @@ main {
   cursor: default;
 }
 
+.queue-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+
+.queue-actions {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.queue-action-btn {
+  min-width: 32px;
+  height: 32px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-field);
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.queue-action-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .who {
   display: inline-flex;
   align-items: center;
@@ -1014,7 +1044,8 @@ main {
   .volume-slider,
   .back-btn,
   .section-show-all,
-  .browse-more {
+  .browse-more,
+  .queue-action-btn {
     min-height: 44px;
     height: auto;
   }

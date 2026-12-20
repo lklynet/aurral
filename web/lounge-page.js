@@ -51,6 +51,8 @@ if (root) {
   const queueToggle = q("queue-toggle");
   const queueEmpty = q("queue-empty");
   const queueList = q("queue-list");
+  const queueManageError = q("queue-manage-error");
+  const queueManageErrorText = q("queue-manage-error-text");
   const endedTitle = q("ended-title");
   const endedMessage = q("ended-message");
 
@@ -604,7 +606,108 @@ if (root) {
     return who;
   };
 
-  const buildQueueRow = (item, canBrowse) => {
+  const canManageQueue = () => Boolean(currentLounge?.guestManageQueueEnabled);
+
+  const showManageError = (message) => {
+    if (!queueManageError || !queueManageErrorText) return;
+    queueManageErrorText.textContent = message;
+    queueManageError.hidden = false;
+  };
+
+  const hideManageError = () => {
+    if (queueManageError) queueManageError.hidden = true;
+  };
+
+  const setManageButtonsDisabled = (disabled) => {
+    queueList.querySelectorAll("button[data-manage-action]").forEach((btn) => {
+      btn.disabled = disabled;
+    });
+  };
+
+  const removeQueuedEntry = async (entryId) => {
+    if (!guestToken) return;
+    setManageButtonsDisabled(true);
+    hideManageError();
+    try {
+      const res = await fetch(`${base}/queue/${encodeURIComponent(entryId)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${guestToken}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showManageError(data?.message || "Couldn't remove that track.");
+        return;
+      }
+      if (data.lounge) currentLounge = data.lounge;
+      renderState();
+    } catch {
+      showManageError("Couldn't reach the host's server.");
+    } finally {
+      setManageButtonsDisabled(false);
+    }
+  };
+
+  const moveQueuedEntry = async (entryId, direction) => {
+    if (!guestToken || !currentLounge) return;
+    const queue = currentLounge.queue || [];
+    const index = queue.findIndex((item) => item.entryId === entryId);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= queue.length) return;
+    const entryIds = queue.map((item) => item.entryId);
+    [entryIds[index], entryIds[target]] = [entryIds[target], entryIds[index]];
+    setManageButtonsDisabled(true);
+    hideManageError();
+    try {
+      const res = await fetch(`${base}/queue/reorder`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${guestToken}`,
+        },
+        body: JSON.stringify({ entryIds }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showManageError(data?.message || "Couldn't reorder the queue.");
+        return;
+      }
+      if (data.lounge) currentLounge = data.lounge;
+      renderState();
+    } catch {
+      showManageError("Couldn't reach the host's server.");
+    } finally {
+      setManageButtonsDisabled(false);
+    }
+  };
+
+  const buildManageActions = (item, index, total) => {
+    const wrap = el("span", "queue-actions");
+    const mk = (action, label, text, disabled) => {
+      const btn = el("button", "queue-action-btn", text);
+      btn.type = "button";
+      btn.dataset.manageAction = action;
+      btn.dataset.entryId = item.entryId;
+      btn.setAttribute("aria-label", label);
+      btn.title = label;
+      btn.disabled = disabled;
+      btn.addEventListener("click", () => {
+        if (action === "remove") {
+          void removeQueuedEntry(item.entryId);
+          return;
+        }
+        void moveQueuedEntry(item.entryId, action === "up" ? -1 : 1);
+      });
+      return btn;
+    };
+    wrap.append(
+      mk("up", `Move ${item.title} up`, "↑", index <= 0),
+      mk("down", `Move ${item.title} down`, "↓", index >= total - 1),
+      mk("remove", `Remove ${item.title} from queue`, "×", false),
+    );
+    return wrap;
+  };
+
+  const buildQueueRow = (item, canBrowse, index = 0, total = 1) => {
     const li = el("li", "queue-row");
     const interactive = canBrowse && Boolean(item.libraryAlbumId);
     const main = interactive ? el("button", "queue-row-main") : el("div", "queue-row-main");
@@ -620,7 +723,10 @@ if (root) {
     const metaText = item.album ? `${item.artist} · ${item.album}` : item.artist;
     info.append(el("span", "track-title", item.title), el("span", "track-meta", metaText));
     main.append(thumb, info);
-    li.append(main, buildWhoTag(item.addedBy));
+    const side = el("span", "queue-side");
+    side.append(buildWhoTag(item.addedBy));
+    if (canManageQueue()) side.append(buildManageActions(item, index, total));
+    li.append(main, side);
     return li;
   };
 
@@ -636,9 +742,9 @@ if (root) {
     }
     const visible = queueExpanded ? queue : queue.slice(0, QUEUE_COLLAPSE_LIMIT);
     const canBrowse = isBrowseSupported() && Boolean(currentLounge?.guestQueueEnabled);
-    for (const item of visible) {
-      queueList.appendChild(buildQueueRow(item, canBrowse));
-    }
+    visible.forEach((item, index) => {
+      queueList.appendChild(buildQueueRow(item, canBrowse, index, queue.length));
+    });
   };
 
   queueToggle.addEventListener("click", () => {

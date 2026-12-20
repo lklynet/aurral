@@ -5,7 +5,7 @@ import { useLounge } from "../contexts/LoungeContext.tsx";
 import { useToast } from "../contexts/ToastContext.tsx";
 import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
 import ArtworkImage from "./ArtworkImage.tsx";
-import { AlertCircle, Copy, Music, Plus, RefreshCw, X } from "./icons.tsx";
+import { AlertCircle, ArrowDown, ArrowUp, Copy, Music, Plus, RefreshCw, X } from "./icons.tsx";
 import PillToggle from "./PillToggle.tsx";
 import TooltipButton from "./TooltipButton.tsx";
 
@@ -322,24 +322,29 @@ function HostLoungeControls({
   tunnel,
   accessCode,
   guestQueueEnabled,
+  guestManageQueueEnabled,
   syncError,
   onCopyInvite,
   onCopyCode,
   onRegenerateCode,
   onToggleQueue,
+  onToggleManageQueue,
   onRetrySync,
 }: {
   tunnel: ReturnType<typeof resolveTunnelState>;
   accessCode?: string;
   guestQueueEnabled: boolean;
+  guestManageQueueEnabled: boolean;
   syncError: string | null;
   onCopyInvite: () => void;
   onCopyCode: (code: string) => void;
   onRegenerateCode: () => void;
   onToggleQueue: () => void;
+  onToggleManageQueue: () => void;
   onRetrySync: () => void;
 }) {
   const toggleId = useId();
+  const manageToggleId = useId();
   return (
     <>
       {syncError ? (
@@ -376,6 +381,15 @@ function HostLoungeControls({
           aria-label="Allow listeners to add tracks"
         />
       </label>
+      <label className="lounge-toggle-row" htmlFor={manageToggleId}>
+        <span>Allow listeners to manage the queue</span>
+        <PillToggle
+          id={manageToggleId}
+          checked={guestManageQueueEnabled}
+          onChange={onToggleManageQueue}
+          aria-label="Allow listeners to manage the queue"
+        />
+      </label>
     </>
   );
 }
@@ -390,6 +404,7 @@ export function LoungeQueuePanelHeader() {
     endLounge,
     leaveLounge,
     toggleGuestQueue,
+    toggleGuestManageQueue,
     regenerateCode,
     kickParticipant,
   } = useLounge();
@@ -446,11 +461,13 @@ export function LoungeQueuePanelHeader() {
           tunnel={tunnel}
           accessCode={lounge.accessCode}
           guestQueueEnabled={lounge.guestQueueEnabled}
+          guestManageQueueEnabled={lounge.guestManageQueueEnabled}
           syncError={syncError}
           onCopyInvite={handleCopyInvite}
           onCopyCode={(code) => void copyText(code, `Copied code ${code}`)}
           onRegenerateCode={() => void regenerateCode()}
           onToggleQueue={() => void toggleGuestQueue()}
+          onToggleManageQueue={() => void toggleGuestManageQueue()}
           onRetrySync={retrySync}
         />
       ) : null}
@@ -472,8 +489,21 @@ export function LoungeQueuePanelHeader() {
 }
 
 export function LoungeListenerQueueList() {
-  const { lounge, role } = useLounge();
+  const { lounge, role, removeQueuedTrack, reorderQueue } = useLounge();
   if (!lounge || role !== "listener") return null;
+
+  const canManage = lounge.guestManageQueueEnabled;
+  const moveTrack = (index: number, direction: -1 | 1) => {
+    const entryIds = lounge.queue.map((track) => track.entryId);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= entryIds.length) return;
+    const current = entryIds[index];
+    const other = entryIds[target];
+    if (!current || !other) return;
+    entryIds[index] = other;
+    entryIds[target] = current;
+    void reorderQueue(entryIds);
+  };
 
   return (
     <section className="player-queue__section" aria-label="Up next in Lounge">
@@ -488,7 +518,7 @@ export function LoungeListenerQueueList() {
         </p>
       ) : (
         <ol className="player-queue__list">
-          {lounge.queue.map((track) => {
+          {lounge.queue.map((track, index) => {
             const art = track.libraryAlbumId
               ? resolveAuthenticatedApiAssetUrl(
                   track.artworkUrl || `/api/library/artwork/album/${track.libraryAlbumId}`,
@@ -511,7 +541,39 @@ export function LoungeListenerQueueList() {
                     </span>
                   </span>
                 </span>
-                <span className="lounge-row-duration">{formatDuration(track.durationMs)}</span>
+                <span className="lounge-row-actions">
+                  <span className="lounge-row-duration">{formatDuration(track.durationMs)}</span>
+                  {canManage ? (
+                    <span className="lounge-queue-manage">
+                      <TooltipButton
+                        label={`Move ${track.title} up`}
+                        aria-label={`Move ${track.title} up`}
+                        className="btn btn-ghost btn-icon btn-xs"
+                        disabled={index <= 0}
+                        onClick={() => moveTrack(index, -1)}
+                      >
+                        <ArrowUp className="artist-icon-xs" aria-hidden="true" />
+                      </TooltipButton>
+                      <TooltipButton
+                        label={`Move ${track.title} down`}
+                        aria-label={`Move ${track.title} down`}
+                        className="btn btn-ghost btn-icon btn-xs"
+                        disabled={index >= lounge.queue.length - 1}
+                        onClick={() => moveTrack(index, 1)}
+                      >
+                        <ArrowDown className="artist-icon-xs" aria-hidden="true" />
+                      </TooltipButton>
+                      <TooltipButton
+                        label={`Remove ${track.title} from queue`}
+                        aria-label={`Remove ${track.title} from queue`}
+                        className="btn btn-ghost btn-icon btn-xs"
+                        onClick={() => void removeQueuedTrack(track.entryId)}
+                      >
+                        <X className="artist-icon-xs" aria-hidden="true" />
+                      </TooltipButton>
+                    </span>
+                  ) : null}
+                </span>
               </li>
             );
           })}

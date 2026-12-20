@@ -231,6 +231,7 @@ describe("lounge service", () => {
       listenerCount: 1,
       isPlaying: true,
       guestQueueEnabled: true,
+      guestManageQueueEnabled: false,
       browse: true,
     });
     assert.equal("playback" in (publicInfo as Record<string, unknown>), false);
@@ -475,6 +476,240 @@ describe("lounge service", () => {
       (error: unknown) => error instanceof LoungeError && error.status === 401,
     );
     assert.ok(snapshots.length > 0);
+  });
+
+  it("lets guests and listeners manage the whole queue only when the host allows it", () => {
+    const first = seedLibraryTrack({
+      artistName: "Manage Band",
+      albumTitle: "Manage Album",
+      trackTitle: "One",
+      source: "aurral",
+      filePath: "/music/manage-band/manage-album/01-one.mp3",
+    });
+    const second = seedLibraryTrack({
+      artistName: "Manage Band",
+      albumTitle: "Manage Album",
+      trackTitle: "Two",
+      source: "aurral",
+      filePath: "/music/manage-band/manage-album/02-two.mp3",
+      artistId: first.artistId,
+      albumId: first.albumId,
+      trackNumber: 2,
+    });
+    const third = seedLibraryTrack({
+      artistName: "Manage Band",
+      albumTitle: "Manage Album",
+      trackTitle: "Three",
+      source: "aurral",
+      filePath: "/music/manage-band/manage-album/03-three.mp3",
+      artistId: first.artistId,
+      albumId: first.albumId,
+      trackNumber: 3,
+    });
+    const tracks = [first, second, third];
+
+    const manager = createLoungeManager({
+      buildInviteUrl: (token) => `https://aurral.org/l/inst123456789012/${token}`,
+    });
+    const hosted = manager.createLounge({
+      hostUserId: 1,
+      hostName: "Lee",
+      playback: { currentTrack: null, isPlaying: false, positionMs: 0 },
+      queue: tracks.map((track, index) => ({
+        entryId: `host-${index}`,
+        title:
+          track.trackId === first.trackId
+            ? "One"
+            : track.trackId === second.trackId
+              ? "Two"
+              : "Three",
+        artist: "Manage Band",
+        album: "Manage Album",
+        libraryTrackId: track.trackId,
+        libraryAlbumId: track.albumId,
+      })),
+    });
+    assert.equal(hosted.guestManageQueueEnabled, false);
+    const shareToken = hosted.inviteUrl!.split("/").at(-1)!;
+    const guest = manager.joinAsGuest(shareToken, {
+      code: hosted.accessCode!,
+      displayName: "Maya",
+      clientIp: "198.51.100.77",
+    });
+
+    const initialOrder = hosted.queue.map((item) => item.entryId);
+    const firstEntryId = initialOrder[0];
+    assert.ok(firstEntryId);
+    assert.throws(
+      () => manager.removeQueuedTrackAsGuest(shareToken, guest.guestToken, firstEntryId),
+      (error: unknown) =>
+        error instanceof LoungeError &&
+        error.status === 403 &&
+        error.code === "queue_manage_locked",
+    );
+    assert.throws(
+      () => manager.reorderQueueAsGuest(shareToken, guest.guestToken, [...initialOrder].reverse()),
+      (error: unknown) => error instanceof LoungeError && error.status === 403,
+    );
+
+    const allowed = manager.updateSettings(hosted.id, 1, { guestManageQueueEnabled: true });
+    assert.equal(allowed.guestManageQueueEnabled, true);
+
+    const reversed = [...initialOrder].reverse();
+    assert.throws(
+      () => manager.reorderQueueAsGuest(shareToken, guest.guestToken, reversed.slice(1)),
+      (error: unknown) => error instanceof LoungeError && error.status === 400,
+    );
+    const reversedFirst = reversed[0];
+    const reversedLast = reversed[2];
+    assert.ok(reversedFirst);
+    assert.ok(reversedLast);
+    assert.throws(
+      () =>
+        manager.reorderQueueAsGuest(shareToken, guest.guestToken, [
+          reversedFirst,
+          reversedFirst,
+          reversedLast,
+        ]),
+      (error: unknown) => error instanceof LoungeError && error.status === 400,
+    );
+
+    const reordered = manager.reorderQueueAsGuest(shareToken, guest.guestToken, reversed);
+    assert.equal(reordered.lounge.guestManageQueueEnabled, true);
+    assert.deepEqual(
+      reordered.lounge.queue.map((item) => item.entryId),
+      reversed,
+    );
+
+    // Guests may remove tracks added by the host, not just their own.
+    const removed = manager.removeQueuedTrackAsGuest(shareToken, guest.guestToken, "host-0");
+    assert.deepEqual(
+      removed.lounge.queue.map((item) => item.entryId),
+      reversed.filter((entryId) => entryId !== "host-0"),
+    );
+
+    manager.joinAsUser(hosted.id, { userId: 2, name: "Sam" });
+    const remaining = removed.lounge.queue.map((item) => item.entryId);
+    const userReordered = manager.reorderQueueAsUser(hosted.id, 2, [...remaining].reverse());
+    assert.deepEqual(
+      userReordered.queue.map((item) => item.entryId),
+      [...remaining].reverse(),
+    );
+    const remainingFirst = remaining[0];
+    assert.ok(remainingFirst);
+    const userRemoved = manager.removeQueuedTrackAsUser(hosted.id, 2, remainingFirst);
+    assert.equal(userRemoved.queue.length, remaining.length - 1);
+
+    manager.updateSettings(hosted.id, 1, { guestManageQueueEnabled: false });
+    const lastEntryId = manager.getLoungeForUser(1)!.queue[0]!.entryId;
+    assert.throws(
+      () => manager.removeQueuedTrackAsGuest(shareToken, guest.guestToken, lastEntryId),
+      (error: unknown) => error instanceof LoungeError && error.status === 403,
+    );
+    assert.throws(
+      () => manager.reorderQueueAsUser(hosted.id, 2, [lastEntryId]),
+      (error: unknown) => error instanceof LoungeError && error.status === 403,
+    );
+
+    // The host can always remove tracks.
+    const hostRemoved = manager.removeQueuedTrack(hosted.id, 1, lastEntryId);
+    assert.equal(
+      hostRemoved.queue.some((item) => item.entryId === lastEntryId),
+      false,
+    );
+  });
+
+  it("exposes guest queue management over HTTP only for lounge shares", async () => {
+    const local = seedLibraryTrack({
+      artistName: "HTTP Manage",
+      albumTitle: "HTTP Album",
+      trackTitle: "HTTP Track",
+      source: "aurral",
+      filePath: "/music/http-manage/http-album/http-track.mp3",
+    });
+    const hosted = loungeService.createLounge({
+      hostUserId: 1,
+      hostName: "Lee",
+      hostClientId: "test_ws_host",
+      playback: { currentTrack: null, isPlaying: false, positionMs: 0 },
+      queue: [],
+    });
+    const token = hosted.inviteUrl!.split("/").at(-1)!;
+    const shareApp = createShareApp();
+
+    const joinRes = await shareApp.request(`/share/lounge/${token}/join`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: hosted.accessCode, displayName: "Jules" }),
+    });
+    assert.equal(joinRes.status, 200);
+    const { guestToken } = (await joinRes.json()) as { guestToken: string };
+    const auth = { Authorization: `Bearer ${guestToken}` };
+
+    const entryIds: string[] = [];
+    for (let i = 0; i < 2; i += 1) {
+      const queueRes = await shareApp.request(`/share/lounge/${token}/queue`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...auth },
+        body: JSON.stringify({ albumId: local.albumId, trackId: local.trackId }),
+      });
+      assert.equal(queueRes.status, 201);
+      entryIds.push(((await queueRes.json()) as { track: { entryId: string } }).track.entryId);
+    }
+    const firstEnqueued = entryIds[0];
+    const secondEnqueued = entryIds[1];
+    assert.ok(firstEnqueued);
+    assert.ok(secondEnqueued);
+
+    const lockedDelete = await shareApp.request(
+      `/share/lounge/${token}/queue/${encodeURIComponent(firstEnqueued)}`,
+      { method: "DELETE", headers: auth },
+    );
+    assert.equal(lockedDelete.status, 403);
+
+    loungeService.updateSettings(hosted.id, 1, { guestManageQueueEnabled: true });
+
+    const preflight = await shareApp.request(
+      `/share/lounge/${token}/queue/${encodeURIComponent(firstEnqueued)}`,
+      { method: "OPTIONS" },
+    );
+    assert.equal(preflight.status, 204);
+    assert.match(preflight.headers.get("access-control-allow-methods") || "", /DELETE/);
+    assert.match(preflight.headers.get("access-control-allow-methods") || "", /PUT/);
+
+    const bogusReorder = await shareApp.request(`/share/lounge/${token}/queue/reorder`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...auth },
+      body: JSON.stringify({ entryIds: [firstEnqueued, "nope"] }),
+    });
+    assert.equal(bogusReorder.status, 400);
+
+    const reorderRes = await shareApp.request(`/share/lounge/${token}/queue/reorder`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...auth },
+      body: JSON.stringify({ entryIds: [...entryIds].reverse() }),
+    });
+    assert.equal(reorderRes.status, 200);
+    const reorderBody = (await reorderRes.json()) as {
+      lounge: { queue: Array<{ entryId: string }> };
+    };
+    assert.deepEqual(
+      reorderBody.lounge.queue.map((item) => item.entryId),
+      [...entryIds].reverse(),
+    );
+
+    const removeRes = await shareApp.request(
+      `/share/lounge/${token}/queue/${encodeURIComponent(firstEnqueued)}`,
+      { method: "DELETE", headers: auth },
+    );
+    assert.equal(removeRes.status, 200);
+    const removeBody = (await removeRes.json()) as {
+      lounge: { queue: Array<{ entryId: string }> };
+    };
+    assert.deepEqual(
+      removeBody.lounge.queue.map((item) => item.entryId),
+      [secondEnqueued],
+    );
   });
 
   it("exposes guest lounge endpoints on shareListener without opening POST to regular shares", async () => {

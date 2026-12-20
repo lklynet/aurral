@@ -275,6 +275,18 @@
   color: var(--aurral-text-muted);
 }
 
+.lounge-row-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.25rem;
+}
+
+.lounge-queue-manage {
+  display: inline-flex;
+  gap: 0.25rem;
+}
+
 .lounge-friends-list {
   display: flex;
   flex-direction: column;

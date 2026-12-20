@@ -50,6 +50,9 @@ type LoungeContextValue = {
   joinLounge: (loungeId: string) => Promise<boolean>;
   leaveLounge: () => Promise<void>;
   toggleGuestQueue: () => Promise<void>;
+  toggleGuestManageQueue: () => Promise<void>;
+  removeQueuedTrack: (entryId: string) => Promise<boolean>;
+  reorderQueue: (entryIds: string[]) => Promise<boolean>;
   regenerateCode: () => Promise<void>;
   kickParticipant: (participantId: string) => Promise<void>;
   searchLibrary: (query: string, signal?: AbortSignal) => Promise<LoungeGuestSearchResult[]>;
@@ -336,6 +339,35 @@ export function LoungeProvider({ children }: { children: ReactNode }) {
     );
   }, [mutateActive]);
 
+  const toggleGuestManageQueue = useCallback(async () => {
+    await mutateActive(
+      (actions, active) =>
+        actions.patchLoungeSettings(active.id, {
+          guestManageQueueEnabled: !active.guestManageQueueEnabled,
+        }),
+      "Couldn't update Lounge settings.",
+      { hostOnly: true },
+    );
+  }, [mutateActive]);
+
+  const removeQueuedTrack = useCallback(
+    (entryId: string) =>
+      mutateActive(
+        (actions, active) => actions.removeLoungeQueueTrack(active.id, entryId),
+        "Couldn't remove that track.",
+      ),
+    [mutateActive],
+  );
+
+  const reorderQueue = useCallback(
+    (entryIds: string[]) =>
+      mutateActive(
+        (actions, active) => actions.reorderLoungeQueue(active.id, entryIds),
+        "Couldn't reorder the queue.",
+      ),
+    [mutateActive],
+  );
+
   const regenerateCode = useCallback(async () => {
     await mutateActive(
       (actions, active) => actions.patchLoungeSettings(active.id, { regenerateCode: true }),
@@ -442,6 +474,9 @@ export function LoungeProvider({ children }: { children: ReactNode }) {
       joinLounge,
       leaveLounge,
       toggleGuestQueue,
+      toggleGuestManageQueue,
+      removeQueuedTrack,
+      reorderQueue,
       regenerateCode,
       kickParticipant,
       searchLibrary,
@@ -456,11 +491,14 @@ export function LoungeProvider({ children }: { children: ReactNode }) {
       kickParticipant,
       leaveLounge,
       regenerateCode,
+      removeQueuedTrack,
+      reorderQueue,
       retrySync,
       role,
       searchLibrary,
       startLounge,
       syncError,
+      toggleGuestManageQueue,
       toggleGuestQueue,
       visibleLounge,
       visibleLounges,

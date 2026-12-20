@@ -449,6 +449,7 @@ type InternalLounge = {
   createdAt: number;
   revision: number;
   guestQueueEnabled: boolean;
+  guestManageQueueEnabled: boolean;
   playback: LoungePlaybackState;
   queue: LoungeTrack[];
   playlistJobIdByEntryId: Map<string, string>;
@@ -643,6 +644,7 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
     isPlaying: lounge.playback.isPlaying,
     listenerCount: lounge.participants.size,
     guestQueueEnabled: lounge.guestQueueEnabled,
+    guestManageQueueEnabled: lounge.guestManageQueueEnabled,
     createdAt: lounge.createdAt,
   });
 
@@ -657,6 +659,7 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
       createdAt: lounge.createdAt,
       revision: lounge.revision,
       guestQueueEnabled: lounge.guestQueueEnabled,
+      guestManageQueueEnabled: lounge.guestManageQueueEnabled,
       playback: { ...lounge.playback },
       queue: lounge.queue.map((track) =>
         audience === "guest" ? { ...track, artworkUrl: null } : track,
@@ -828,6 +831,7 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
     playback: LoungePlaybackInput;
     queue: LoungeTrackInput[];
     guestQueueEnabled?: boolean;
+    guestManageQueueEnabled?: boolean;
   }): LoungeSnapshot => {
     const hostClientId = requireLiveHostClient(input.hostClientId, input.hostUserId);
     const existingHostedId = loungeIdByHostUser.get(input.hostUserId);
@@ -854,6 +858,7 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
       createdAt: timestamp,
       revision: 1,
       guestQueueEnabled: input.guestQueueEnabled ?? true,
+      guestManageQueueEnabled: input.guestManageQueueEnabled ?? false,
       playback: {
         currentTrack: null,
         isPlaying: Boolean(input.playback.isPlaying),
@@ -1068,7 +1073,11 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
   const updateSettings = (
     loungeId: string,
     hostUserId: number,
-    input: { guestQueueEnabled?: boolean; regenerateCode?: boolean },
+    input: {
+      guestQueueEnabled?: boolean;
+      guestManageQueueEnabled?: boolean;
+      regenerateCode?: boolean;
+    },
   ): LoungeSnapshot => {
     const lounge = requireHostLounge(loungeId, hostUserId);
     let changed = false;
@@ -1077,6 +1086,13 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
       input.guestQueueEnabled !== lounge.guestQueueEnabled
     ) {
       lounge.guestQueueEnabled = input.guestQueueEnabled;
+      changed = true;
+    }
+    if (
+      typeof input.guestManageQueueEnabled === "boolean" &&
+      input.guestManageQueueEnabled !== lounge.guestManageQueueEnabled
+    ) {
+      lounge.guestManageQueueEnabled = input.guestManageQueueEnabled;
       changed = true;
     }
     if (input.regenerateCode) {
@@ -1133,19 +1149,80 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
     return buildSnapshot(lounge, "host");
   };
 
+  const requireGuestManageQueue = (lounge: InternalLounge) => {
+    if (!lounge.guestManageQueueEnabled) {
+      throw new LoungeError(
+        403,
+        "queue_manage_locked",
+        "The host hasn't allowed listeners to manage the queue.",
+      );
+    }
+  };
+
+  const removeQueuedTrackFromLounge = (lounge: InternalLounge, entryId: string) => {
+    const nextQueue = lounge.queue.filter((item) => item.entryId !== entryId);
+    if (nextQueue.length === lounge.queue.length) return false;
+    lounge.queue = nextQueue;
+    lounge.playlistJobIdByEntryId.delete(entryId);
+    lounge.revision += 1;
+    broadcastLoungeState(lounge);
+    return true;
+  };
+
+  const reorderQueueInLounge = (lounge: InternalLounge, entryIds: readonly string[]) => {
+    const byEntryId = new Map(lounge.queue.map((item) => [item.entryId, item]));
+    const isPermutation =
+      entryIds.length === lounge.queue.length &&
+      new Set(entryIds).size === entryIds.length &&
+      entryIds.every((entryId) => byEntryId.has(entryId));
+    if (!isPermutation) {
+      throw new LoungeError(
+        400,
+        "invalid_queue_order",
+        "That queue order no longer matches the Lounge queue.",
+      );
+    }
+    const nextQueue: LoungeTrack[] = [];
+    for (const entryId of entryIds) {
+      const item = byEntryId.get(entryId);
+      if (item) nextQueue.push(item);
+    }
+    lounge.queue = nextQueue;
+    lounge.revision += 1;
+    broadcastLoungeState(lounge);
+  };
+
   const removeQueuedTrack = (
     loungeId: string,
     hostUserId: number,
     entryId: string,
   ): LoungeSnapshot => {
     const lounge = requireHostLounge(loungeId, hostUserId);
-    const nextQueue = lounge.queue.filter((item) => item.entryId !== entryId);
-    if (nextQueue.length !== lounge.queue.length) {
-      lounge.queue = nextQueue;
-      lounge.revision += 1;
-      broadcastLoungeState(lounge);
-    }
+    removeQueuedTrackFromLounge(lounge, entryId);
     return buildSnapshot(lounge, "host");
+  };
+
+  const requireManageableUserLounge = (loungeId: string, userId: number) => {
+    const lounge = requireLoungeById(loungeId);
+    const participantId = lounge.userParticipantIds.get(userId);
+    const participant = participantId ? lounge.participants.get(participantId) : null;
+    if (!participant) {
+      throw new LoungeError(403, "not_in_lounge", "Join the Lounge first to manage tracks.");
+    }
+    if (participant.kind !== "host") requireGuestManageQueue(lounge);
+    return { lounge, participant };
+  };
+
+  const removeQueuedTrackAsUser = (loungeId: string, userId: number, entryId: string) => {
+    const { lounge, participant } = requireManageableUserLounge(loungeId, userId);
+    removeQueuedTrackFromLounge(lounge, entryId);
+    return buildSnapshot(lounge, participant.kind === "host" ? "host" : "user");
+  };
+
+  const reorderQueueAsUser = (loungeId: string, userId: number, entryIds: readonly string[]) => {
+    const { lounge, participant } = requireManageableUserLounge(loungeId, userId);
+    reorderQueueInLounge(lounge, entryIds);
+    return buildSnapshot(lounge, participant.kind === "host" ? "host" : "user");
   };
 
   const enqueueTracksInternal = (
@@ -1273,6 +1350,7 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
       listenerCount: lounge.participants.size,
       isPlaying: Boolean(lounge.playback.currentTrack && lounge.playback.isPlaying),
       guestQueueEnabled: lounge.guestQueueEnabled,
+      guestManageQueueEnabled: lounge.guestManageQueueEnabled,
       browse: true as const,
     };
   };
@@ -1522,6 +1600,28 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
     };
   };
 
+  const removeQueuedTrackAsGuest = (
+    shareToken: string,
+    guestToken: string | null | undefined,
+    entryId: string,
+  ) => {
+    const { lounge } = requireGuest(shareToken, guestToken);
+    requireGuestManageQueue(lounge);
+    removeQueuedTrackFromLounge(lounge, entryId);
+    return { lounge: buildSnapshot(lounge, "guest") };
+  };
+
+  const reorderQueueAsGuest = (
+    shareToken: string,
+    guestToken: string | null | undefined,
+    entryIds: readonly string[],
+  ) => {
+    const { lounge } = requireGuest(shareToken, guestToken);
+    requireGuestManageQueue(lounge);
+    reorderQueueInLounge(lounge, entryIds);
+    return { lounge: buildSnapshot(lounge, "guest") };
+  };
+
   const findScopedLoungeTrack = (lounge: InternalLounge, entryId: string) => {
     if (lounge.playback.currentTrack?.entryId === entryId) {
       return lounge.playback.currentTrack;
@@ -1603,6 +1703,8 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
     updateSettings,
     kickParticipant,
     removeQueuedTrack,
+    removeQueuedTrackAsUser,
+    reorderQueueAsUser,
     enqueueAsUser,
     enqueueBatchAsUser,
     searchAsUser,
@@ -1617,6 +1719,8 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
     getGuestArtistAlbums,
     getGuestAlbumDetail,
     enqueueAsGuest,
+    removeQueuedTrackAsGuest,
+    reorderQueueAsGuest,
     resolveUserStreamEntry,
     resolveGuestStreamEntry,
     resolveGuestArtworkAlbum,
