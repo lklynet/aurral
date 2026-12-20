@@ -25,6 +25,7 @@ import {
 } from "../../../lib/browsePlaylists.ts";
 import { sharedFriendTracks, type FriendTracks } from "../hubFriends.ts";
 import { getCachedArtistsByMbid } from "../providers/metadataProvider.ts";
+import { serverTimeZone } from "../serverTimeZone.ts";
 import { titleMatchText, withoutGuests } from "../trackMatching/nativeMatcher.ts";
 import { withoutRemasterLabel } from "../trackMatching/titleText.ts";
 
@@ -1070,7 +1071,7 @@ export async function getUserMixes(userId: number, now = Date.now(), timeZone?: 
 }
 
 function resolveTimeZone(zone: string | undefined, prior: CachedMixes | undefined) {
-  return zone ?? prior?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return zone ?? prior?.timeZone ?? serverTimeZone();
 }
 
 function getOwnMixes(userId: number, now: number, zone?: string) {
