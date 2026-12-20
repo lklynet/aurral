@@ -9999,7 +9999,7 @@ button.playlist-detail__cover {
 
 .global-player__title {
   min-width: 0;
-  overflow: hidden;
+  overflow: clip;
   color: var(--aurral-text);
   font-size: var(--aurral-font-md);
   font-weight: 600;
@@ -10008,7 +10008,7 @@ button.playlist-detail__cover {
 }
 
 .global-player__subtitle {
-  overflow: hidden;
+  overflow: clip;
   color: var(--aurral-text-muted);
   font-size: var(--aurral-font-sm);
   text-overflow: ellipsis;
@@ -11077,7 +11077,7 @@ button.playlist-detail__cover {
   font-weight: 700;
   letter-spacing: var(--aurral-tracking-title);
   line-height: 1.25;
-  overflow: hidden;
+  overflow: clip;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -11089,7 +11089,7 @@ button.playlist-detail__cover {
   font-size: var(--aurral-font-sm);
   font-weight: 500;
   text-decoration: none;
-  overflow: hidden;
+  overflow: clip;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
