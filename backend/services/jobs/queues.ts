@@ -7,6 +7,7 @@ import type { PipelineJob } from "../downloadPollSweep.ts";
 import type { playlistOperationSchema } from "../playlists/playlistOperations.ts";
 import type { playlistMbidEnrichmentSchema } from "../playlistMbidEnrichmentWorker.ts";
 import type { libraryScanSchema } from "../libraryScanWorker.ts";
+import type { libraryScanArtworkSchema } from "../libraryScanArtwork.ts";
 import type { libraryFileJobSchema } from "../libraryFiles/libraryFileWorker.ts";
 import type { discoveryRefreshSchema } from "../discoveryRefreshWorker.ts";
 import type {
@@ -150,6 +151,20 @@ export const libraryScanQueue = defineQueue<v.InferOutput<typeof libraryScanSche
     else if (job.attempts >= job.max_attempts) settleFailedLibraryScan(job.id);
     else restoreLibraryScanAfterWorkerExit(job.id);
   },
+});
+
+export const libraryScanArtworkQueue = defineQueue<v.InferOutput<typeof libraryScanArtworkSchema>>({
+  name: "library-scan-artwork",
+  label: "Library scan artwork",
+  description: "Generates local album covers after full Library scans.",
+  group: WORKER_GROUP,
+  leaseMs: HOUR,
+  maxAttempts: 3,
+  retryDelayMs: MINUTE,
+  timeoutMs: 2 * HOUR,
+  skipInTest: true,
+  start: (): Promise<unknown> =>
+    import("../libraryScanArtworkWorker.ts").then((m) => m.startLibraryScanArtworkWorker()),
 });
 
 export const libraryFileQueue = defineQueue<v.InferOutput<typeof libraryFileJobSchema>>({

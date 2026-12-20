@@ -147,6 +147,7 @@ export type NowPlaying = {
 } | null;
 
 export type DesktopInvoke = {
+  "file:download": (url: string) => void;
   "app:info": () => DesktopInfo;
   "update:check": () => void;
   "update:download": (restartWhenReady: boolean) => void;

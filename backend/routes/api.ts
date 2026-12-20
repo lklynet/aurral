@@ -15,6 +15,7 @@ import health from "./health.ts";
 import imageProxy from "./imageProxy.ts";
 import labels from "./labels.ts";
 import library from "./library/index.ts";
+import fileDownloads from "./library/fileDownloads.ts";
 import libraryStreams from "./library/streams.ts";
 import lidarrFeed from "./lidarrFeed.ts";
 import logs from "./logs.ts";
@@ -62,6 +63,7 @@ export const api = new Hono<AppEnv>()
   .use((c, next) =>
     c.req.header("content-type")?.includes("json") ? jsonBodyLimit(c, next) : next(),
   )
+  .route("/", fileDownloads)
   .route("/", libraryStreams)
   .route("/", library)
   .route("/", requests)
