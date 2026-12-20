@@ -80,6 +80,12 @@ function QueueArt({ src }: { src?: string | null }) {
 const QUEUE_VIRTUALIZE_THRESHOLD = 30;
 const QUEUE_ROW_HEIGHT_ESTIMATE = 48;
 
+function formatQueueDuration(durationMs: number | null | undefined) {
+  const seconds = Math.max(0, Math.floor(Number(durationMs || 0) / 1000));
+  if (!seconds) return "";
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
 function findScrollContainer(node: HTMLElement | null): HTMLElement | null {
   let current = node?.parentElement ?? null;
   while (current) {
@@ -194,6 +200,7 @@ const QueueRow = memo(function QueueRow({
           <QueueRowArtist artist={playbackSubtitle(track, track.artist)} addedBy={addedBy} />
         </span>
       </button>
+      <span className="player-queue__duration">{formatQueueDuration(track.durationMs)}</span>
       <MusicItemMenu
         label={title}
         {...menu}

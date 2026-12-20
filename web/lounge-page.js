@@ -724,6 +724,9 @@ if (root) {
     info.append(el("span", "track-title", item.title), el("span", "track-meta", metaText));
     main.append(thumb, info);
     const side = el("span", "queue-side");
+    if (item.durationMs > 0) {
+      side.append(el("span", "queue-duration", formatTime(item.durationMs)));
+    }
     side.append(buildWhoTag(item.addedBy));
     if (canManageQueue()) side.append(buildManageActions(item, index, total));
     li.append(main, side);

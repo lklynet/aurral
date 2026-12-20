@@ -668,6 +668,12 @@ main {
   min-width: 0;
 }
 
+.queue-duration {
+  font-family: var(--font-mono);
+  font-size: var(--font-2xs);
+  color: var(--text-muted);
+}
+
 .queue-actions {
   display: inline-flex;
   gap: 4px;

@@ -11390,6 +11390,14 @@ button.playlist-detail__cover {
   touch-action: none;
 }
 
+.player-queue__duration {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: var(--aurral-font-2xs);
+  color: var(--aurral-text-muted);
+}
+
 .player-queue__handle svg,
 .player-queue__remove svg {
   width: 1rem;
