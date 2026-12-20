@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vite-plus/test";
 import {
   focusedWithoutKeyboard,
+  keyOwnedByTarget,
   spaceShortcutFor,
 } from "../../frontend/src/hooks/usePlayerShortcuts.ts";
 
@@ -46,4 +47,25 @@ test("A control keeps Space for play/pause while focus it gained without the key
     null,
   );
   assert.equal(focusedWithoutKeyboard(menuItem, null), null);
+});
+
+test("Sliders keep their arrow keys but leave Space to play/pause", () => {
+  const focusedOn = (own: string) => ({
+    closest: () => ({
+      matches: (selector: string) => selector.split(",").some((part) => part.trim() === own),
+    }),
+  });
+  const seekBar = focusedOn("input[type='range']");
+  const weeklyPlays = focusedOn("[role='slider']");
+  const textField = focusedOn("input");
+  const stage = focusedOn("[data-player-stage]");
+
+  assert.equal(keyOwnedByTarget(" ", seekBar), false);
+  assert.equal(keyOwnedByTarget(" ", weeklyPlays), false);
+  assert.equal(keyOwnedByTarget("ArrowLeft", seekBar), true);
+  assert.equal(keyOwnedByTarget("ArrowRight", weeklyPlays), true);
+  assert.equal(keyOwnedByTarget(" ", textField), true);
+  assert.equal(keyOwnedByTarget(" ", stage), false);
+  assert.equal(keyOwnedByTarget(" ", { closest: () => null }), false);
+  assert.equal(keyOwnedByTarget(" ", null), false);
 });
