@@ -65,6 +65,12 @@ describe("local lounge hosting", () => {
     assert.match(html, /<link rel="stylesheet" href="\/lounge-page\.css" \/>/);
     assert.doesNotMatch(html, /aurral\.org/);
 
+    const copied = await pageApp.request(`/l/${getShareInstance().id}/${token}%20(code:%206847)`);
+    assert.equal(copied.status, 200);
+    const copiedHtml = await copied.text();
+    assert.match(copiedHtml, new RegExp(`data-lounge-base="/share/lounge/${token}"`));
+    assert.doesNotMatch(copiedHtml, new RegExp(`/share/lounge/${token}%20`));
+
     const wrongInstance = await pageApp.request(`/l/AAAAAAAAAAAAAAAA/${token}`);
     assert.equal(wrongInstance.status, 404);
     assert.match(await wrongInstance.text(), /This Lounge link is invalid/);

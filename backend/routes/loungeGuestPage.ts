@@ -7,7 +7,15 @@ import { getShareInstance } from "../services/shareLinks/store.ts";
 import { sendViaNode } from "./shared/sendViaNode.ts";
 
 const INSTANCE_ID_PATTERN = /^[A-Za-z0-9_-]{16}$/;
-const SHARE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{22}$/;
+const COPIED_INVITE_TOKEN_PATTERN = /^([A-Za-z0-9_-]{22})(?:\s+\(code:\s*\d{4}\))?$/;
+
+function guestTokenFromPath(raw: string) {
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {}
+  return COPIED_INVITE_TOKEN_PATTERN.exec(decoded)?.[1] ?? null;
+}
 
 const MUSIC_ICON = '<span class="music-fallback-icon" aria-hidden="true"></span>';
 const ALERT_ICON =
@@ -244,8 +252,8 @@ export function createLoungeGuestPageApp() {
   app.on(["GET", "HEAD"], "/l/:instanceId/:token", (c) => {
     const url = c.req.url;
     const instanceId = c.req.param("instanceId");
-    const token = c.req.param("token");
-    if (!INSTANCE_ID_PATTERN.test(instanceId) || !SHARE_TOKEN_PATTERN.test(token)) {
+    const token = guestTokenFromPath(c.req.param("token"));
+    if (!INSTANCE_ID_PATTERN.test(instanceId) || !token) {
       return pageResponse(
         c,
         unavailablePage(
