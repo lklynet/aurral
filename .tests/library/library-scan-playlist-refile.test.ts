@@ -107,6 +107,28 @@ test("a static playlist follows its file when a rescan files it under another al
   assert.deepEqual(await exportedPaths(playlist.id), [songPath]);
 });
 
+test("a static playlist keeps a remaining copy on its original album and track", async (t) => {
+  t.onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const refiledPath = path.join(root, "Song.flac");
+  const remainingPath = path.join(root, "Song copy.flac");
+  await writeFlacFixture(refiledPath, songTags("Old", true));
+  await writeFlacFixture(remainingPath, songTags("Old", true));
+  await scanMusicRoot({ rootPath: root, source: "aurral" });
+  const before = requireFixture(
+    mediaStore.getLibraryMediaFile({ source: "aurral", path: refiledPath }),
+  );
+  const playlist = addPlaylist("Pinned rows", before);
+
+  await writeFlacFixture(refiledPath, songTags("New"));
+  await scanMusicRoot({ rootPath: root, source: "aurral", force: true });
+
+  assert.deepEqual(playlistLink(playlist.id), {
+    library_track_id: before.track_id,
+    library_album_id: before.album_id,
+  });
+  assert.deepEqual(await exportedPaths(playlist.id), [remainingPath]);
+});
+
 test("a refiled shared recording does not substitute another album's copy in a static playlist", async (t) => {
   t.onTestFinished(() => rm(root, { recursive: true, force: true }));
   const songPath = path.join(root, "Song.flac");

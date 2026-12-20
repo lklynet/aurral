@@ -607,7 +607,9 @@ const reconcileUnlinkedLibraryTracksStmt = db.prepare(`
     )
 `);
 const mediaFileAtLibraryRowsStmt = db.prepare<[number, number], { 1: number }>(
-  "SELECT 1 FROM library_media_files WHERE track_id = ? AND album_id = ? LIMIT 1",
+  `SELECT 1 FROM library_media_files
+   WHERE track_id = ? AND album_id = ? AND available = 1 AND source NOT IN ('flow', 'friend')
+   LIMIT 1`,
 );
 const moveRefiledPlaylistTracksStmt = db.prepare<[number, number, number, number]>(`
   UPDATE playlist_tracks
@@ -1087,8 +1089,8 @@ export const flowPlaylistConfig = {
     toTrackId: number;
     toAlbumId: number;
   }) {
-    // A pin that still has a file on its rows keeps it; only follow a refile
-    // when none remains.
+    // A pin that still has a playable file on its rows keeps it; only follow
+    // a refile when none remains.
     if (
       fromAlbumId == null ||
       (fromTrackId === toTrackId && fromAlbumId === toAlbumId) ||
