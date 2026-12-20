@@ -13,7 +13,7 @@ export const PLAYER_SHORTCUTS = {
 const PLAYER_STAGE = "[data-player-stage]";
 
 const KEY_HANDLERS = [
-  "input",
+  "input:not([type='range'])",
   "textarea",
   "select",
   "[contenteditable]:not([contenteditable='false'])",
@@ -23,7 +23,6 @@ const KEY_HANDLERS = [
   "[role='menubar']",
   "[role='listbox']",
   "[role='combobox']",
-  "[role='slider']",
   "[role='spinbutton']",
   "[role='tablist']",
   "[role='radiogroup']",
@@ -63,8 +62,8 @@ type KeyTarget = { closest(selector: string): { matches(selector: string): boole
 
 export function keyOwnedByTarget(key: string, target: KeyTarget | null) {
   const handler = target?.closest(KEY_HANDLERS);
-  if (!handler || handler.matches(PLAYER_STAGE)) return false;
-  return key !== " " || !handler.matches(SLIDERS);
+  if (handler && !handler.matches(PLAYER_STAGE)) return true;
+  return (key === "ArrowLeft" || key === "ArrowRight") && Boolean(target?.closest(SLIDERS));
 }
 
 function isShortcutBlocked(event: KeyboardEvent, target: Element | null) {
