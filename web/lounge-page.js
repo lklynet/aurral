@@ -76,7 +76,7 @@ if (root) {
   const NAME_KEY = "aurral:lounge-guest-name";
   const SESSION_KEY = `aurral:lounge-session:${base}`;
   const DRIFT_NUDGE_MIN_MS = 80;
-  const DRIFT_SEEK_MS = 450;
+  const DRIFT_SEEK_MS = 2000;
   const DRIFT_MAX_DELTA = 0.03;
 
   const audio = new Audio();

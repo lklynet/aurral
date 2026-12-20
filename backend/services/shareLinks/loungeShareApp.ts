@@ -300,12 +300,26 @@ export function registerLoungeRoutes(app: Hono<AppEnv>) {
           c.req.param("entryId"),
         );
         if (!resolved) return notFound(c);
-        const served = playsInBrowsers(resolved.file)
-          ? await sendViaNode(c, sendAudioFile, resolved.file.path)
-          : await sendViaNode(c, streamSubsonicAudio, resolved.file.path, {
-              format: "flac",
-              maxBitRate: 0,
-            });
+        // Android Chrome estimates FLAC seek offsets without a seektable and
+        // lands seconds off, so serve those guests the cached MP4 copy
+        // (stream copy, accurate sample-table seeks) instead of raw FLAC.
+        const userAgent = c.req.header("user-agent") || "";
+        const isAndroidChrome = /Android/i.test(userAgent) && /Chrome\//i.test(userAgent);
+        const isFlac = String(resolved.file.format || "").toLowerCase() === "flac";
+        let served: Awaited<ReturnType<typeof sendViaNode>>;
+        if (isAndroidChrome && isFlac) {
+          served = await sendViaNode(c, streamSubsonicAudio, resolved.file.path, {
+            format: "mp4",
+            maxBitRate: 0,
+          });
+        } else if (playsInBrowsers(resolved.file)) {
+          served = await sendViaNode(c, sendAudioFile, resolved.file.path);
+        } else {
+          served = await sendViaNode(c, streamSubsonicAudio, resolved.file.path, {
+            format: "flac",
+            maxBitRate: 0,
+          });
+        }
         return served || notFound(c);
       } catch (error) {
         return handleShareLoungeError(c, error);
