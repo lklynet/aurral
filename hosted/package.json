@@ -4,6 +4,6 @@
   "private": true,
   "type": "module",
   "devDependencies": {
-    "wrangler": "4.173.1"
+    "wrangler": "4.176.0"
   }
 }
