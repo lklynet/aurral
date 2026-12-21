@@ -166,16 +166,16 @@ afterAll(async () => {
 const titles = (page: Page<"albums" | "artists">) =>
   page.items.map((entry) => ("title" in entry ? entry.title : entry.name)).sort();
 
-test("the Library lists what can be played and what Aurral is fetching", async () => {
+test("the Library lists albums with a playable file and leaves out requests that have none yet", async () => {
   const albums = await callLibraryPage({ kind: "albums", page: "1", pageSize: "50" });
-  assert.deepEqual(titles(albums), ["Owned Album", "Requested Album"]);
-  assert.equal(albums.total, 2);
+  assert.deepEqual(titles(albums), ["Owned Album"]);
+  assert.equal(albums.total, 1);
   const artists = await callLibraryPage({ kind: "artists", page: "1", pageSize: "50" });
-  assert.deepEqual(titles(artists), ["Fetching", "Monitored Empty", "Owns Some"]);
-  assert.equal(artists.total, 3);
+  assert.deepEqual(titles(artists), ["Monitored Empty", "Owns Some"]);
+  assert.equal(artists.total, 2);
   assert.deepEqual(
     artists.items.map((artist) => ("albumCount" in artist ? artist.albumCount : undefined)),
-    [1, 0, 1],
+    [0, 1],
   );
   const ownsSome = artists.items.find((artist) => artist.name === "Owns Some");
   assert.ok(ownsSome);
@@ -238,7 +238,6 @@ test("Recently added ranks an artist with no music yet by when it was added", as
     .get() as { newest: number };
   const setAddedAt = db.prepare("UPDATE library_artists SET created_at = ? WHERE name = ?");
   setAddedAt.run(newest + 60_000, "Monitored Empty");
-  setAddedAt.run(1, "Fetching");
   const artists = await callLibraryPage({
     kind: "artists",
     page: "1",
@@ -247,7 +246,7 @@ test("Recently added ranks an artist with no music yet by when it was added", as
   });
   assert.deepEqual(
     artists.items.map((artist) => artist.name),
-    ["Monitored Empty", "Owns Some", "Fetching"],
+    ["Monitored Empty", "Owns Some"],
   );
 });
 
@@ -326,4 +325,26 @@ test("deleting an album that shares a recording with a kept album takes it out o
     artistId: String(artist.id),
   });
   assert.deepEqual(titles(albums), ["Kept Studio Album"]);
+});
+
+test("a requested album joins the Library when its first track arrives", async () => {
+  const { albumId, trackId } = db
+    .prepare(
+      `SELECT album.id AS albumId, album_track.track_id AS trackId
+       FROM library_albums AS album
+       JOIN library_album_tracks AS album_track ON album_track.album_id = album.id
+       WHERE album.title = 'Requested Album'`,
+    )
+    .get() as { albumId: number; trackId: number };
+  upsertLibraryMediaFile({
+    trackId,
+    albumId,
+    source: "aurral",
+    path: "/library/Fetching/Requested Album/01 Requested Album Track.flac",
+    available: true,
+  });
+  const albums = await callLibraryPage({ kind: "albums", page: "1", pageSize: "50" });
+  assert.ok(titles(albums).includes("Requested Album"));
+  const artists = await callLibraryPage({ kind: "artists", page: "1", pageSize: "50" });
+  assert.ok(titles(artists).includes("Fetching"));
 });
