@@ -27,6 +27,9 @@ const [
   { systemTask },
   { systemTaskQueue },
   { saveReadOnlyFolderPaths },
+  { flowPlaylistConfig },
+  { activatePlaylistDownloadGeneration },
+  { runQualityUpgradeCheck },
 ] = await setupIsolatedBackend(
   "aurral-wanted-monitoring",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -43,6 +46,9 @@ const [
   () => import("../../backend/services/jobs/systemTasks.ts"),
   () => import("../../backend/services/jobs/queues.ts"),
   () => import("../../backend/services/libraryFolders.ts"),
+  () => import("../../backend/services/playlists/flowPlaylistConfig.ts"),
+  () => import("../../backend/services/downloadJobs/downloadCancellation.ts"),
+  () => import("../../backend/services/qualityProfileService.ts"),
 );
 
 const server = await listen(
@@ -194,6 +200,30 @@ const stopMonitoring = (jobId: string | null) => {
     body: JSON.stringify({ monitored: false }),
   });
 };
+
+const libraryTrackIdOf = (jobId: string | null) =>
+  db
+    .prepare<unknown[], { id: import("../../backend/db/rows.ts").LibraryTracksRow["id"] }>(
+      "SELECT id FROM library_tracks WHERE mbid = ?",
+    )
+    .get(getJob(jobId).trackMbid)!.id;
+
+const replacementJobFor = (jobId: string | null) =>
+  request<{ id: string }>(
+    `/api/library/downloads/tracks/${libraryTrackIdOf(jobId)}/replacement-job`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    },
+  );
+
+// A current flow whose download generation is active, as a refresh leaves it.
+function createActiveFlow() {
+  const flow = flowPlaylistConfig.createFlow({ name: "Linking Flow", size: 10 });
+  activatePlaylistDownloadGeneration(flow.id);
+  return flow;
+}
 
 const upgradeJobsOf = (jobId: string | null) =>
   downloadTracker.getAll().filter((job) => job.upgradeForJobId === jobId);
@@ -499,6 +529,83 @@ test("Stopping monitoring a track cancels its queued upgrade and refuses a new o
   assert.equal(direct.status, 409);
   assert.equal((await direct.json()).code, "unmonitored_track");
   assert.equal(upgradeJobsOf(unmonitored).length, 1);
+});
+
+test("a flow track that plays a Library file offers no upgrade, re-search, replacement or Wanted row of its own", async () => {
+  const flow = createActiveFlow();
+  const control = await createLibraryJob();
+  const link = await createLibraryJob({ playlistType: flow.id });
+  const post = (route: string) => fetch(`${baseUrl}/api/playlists${route}`, { method: "POST" });
+
+  const controlUpgrade = await post(`/quality-upgrades/library/${control}`);
+  assert.equal(controlUpgrade.status, 200);
+  assert.equal((await controlUpgrade.json()).queued, 1);
+
+  assert.equal((await post(`/quality-upgrades/${flow.id}/${link}`)).status, 409);
+  assert.equal((await post(`/flows/${flow.id}/tracks/${link}/research`)).status, 409);
+  const sources = await fetch(
+    `${baseUrl}/api/playlists/jobs/${link}/manual-search/sources?mode=replacement&playlistId=${flow.id}`,
+  );
+  assert.equal(sources.status, 404);
+  const wanted = await request<{ id: string }[]>("/api/playlists/wanted");
+  assert.equal(
+    wanted.some((job) => job.id === link),
+    false,
+  );
+  assert.deepEqual(upgradeJobsOf(link), []);
+});
+
+test("the Library's re-search of a song a flow plays uses a Library job", async () => {
+  const flow = createActiveFlow();
+  const libraryJob = await createLibraryJob();
+  const shared = getJob(libraryJob);
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 60_000 });
+  try {
+    const newerLink = requireFixture(
+      downloadTracker.addJob(
+        { artistName: shared.artistName, trackName: shared.trackName, trackMbid: shared.trackMbid },
+        flow.id,
+      ),
+    );
+    downloadTracker.setDone(newerLink, requireFixture(shared.finalPath), shared.albumName);
+  } finally {
+    vi.useRealTimers();
+  }
+  assert.equal((await replacementJobFor(libraryJob)).id, libraryJob);
+
+  const onlyLink = await createLibraryJob({ playlistType: flow.id });
+  const sourceJob = await replacementJobFor(onlyLink);
+  assert.notEqual(sourceJob.id, onlyLink);
+  assert.equal(getJob(sourceJob.id).playlistType, "library");
+  assert.equal(getJob(sourceJob.id).finalPath, getJob(onlyLink).finalPath);
+  await processPlaylistOperation({
+    kind: "library-track-research",
+    trackId: libraryTrackIdOf(onlyLink),
+  });
+  assert.equal(requireFixture(upgradeJobsOf(sourceJob.id)[0]).playlistId, "library");
+  assert.deepEqual(upgradeJobsOf(onlyLink), []);
+});
+
+test("the upgrade check upgrades a Library file a flow plays through a Library job", async () => {
+  dbOps.updateSettings({
+    ...dbOps.getSettings(),
+    qualityProfile: { automaticUpgrades: true },
+  });
+  const flow = createActiveFlow();
+  const control = await createLibraryJob();
+  const link = await createLibraryJob({ playlistType: flow.id });
+
+  await runQualityUpgradeCheck();
+
+  assert.equal(upgradeJobsOf(control).length, 1);
+  assert.deepEqual(upgradeJobsOf(link), []);
+  const upgrade = requireFixture(
+    downloadTracker.getAll().find((job) => job.upgradeForJobId && job.upgradeForJobId !== control),
+  );
+  assert.equal(upgrade.playlistId, "library");
+  const source = getJob(upgrade.upgradeForJobId);
+  assert.equal(source.playlistType, "library");
+  assert.equal(source.finalPath, getJob(link).finalPath);
 });
 
 test("a Library track opens a manual replacement search on the job that filed it, even from a flow the user cannot open", async () => {

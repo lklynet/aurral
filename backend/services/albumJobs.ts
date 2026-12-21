@@ -27,6 +27,7 @@ import {
   stableId,
   requesterFromMetadata,
 } from "./aurralHistoryService.ts";
+import { clearAutomaticRejections } from "./downloadJobs/rejectedSources.ts";
 import { discardReviewFile } from "./downloadJobs/reviewFiles.ts";
 
 export const ACTIVE_JOB_STATUSES = new Set<DownloadJob["status"]>([
@@ -441,6 +442,7 @@ export async function retryTrackDownload(jobId: string) {
 
     setActiveDownloadAttemptId(jobId, null);
     restoreDownloadJobCancellations([jobId]);
+    clearAutomaticRejections(current);
     if (!downloadTracker.setPending(jobId, "Retry requested", { asRetryCycle: true })) {
       cancelDownloadJobs([jobId]);
       return { statusCode: 500, error: "Failed to queue track download" };
