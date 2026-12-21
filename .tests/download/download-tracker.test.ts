@@ -801,6 +801,37 @@ test("an upgrade skips the files and releases its track or an earlier upgrade re
   ]);
 });
 
+test("an automatic rejection expires after 30 days unless it happens again or the user made it", () => {
+  const tracker = new DownloadTracker();
+  const id = requireFixture(
+    tracker.addJob({ artistName: "The Band", trackName: "Song" }, "library"),
+  );
+  const age = (days: number) =>
+    db
+      .prepare("UPDATE rejected_download_sources SET created_at = ?")
+      .run(Date.now() - days * 24 * 60 * 60 * 1000);
+  const denied = () => trackedJob(tracker, id).deniedRemoteSources;
+  tracker.recordDeniedSource(id, "usenet", "automatic");
+  tracker.recordDeniedSource(id, "usenet", "explicit", { explicit: true });
+  tracker.recordDeniedSource(id, "usenet", "both");
+  tracker.recordDeniedSource(id, "usenet", "both", { explicit: true });
+  tracker.recordDeniedSource(id, "usenet", "both");
+
+  age(29);
+  assert.deepEqual(denied(), [
+    ["usenet", "automatic"],
+    ["usenet", "explicit"],
+    ["usenet", "both"],
+  ]);
+  age(31);
+  assert.deepEqual(denied(), [
+    ["usenet", "explicit"],
+    ["usenet", "both"],
+  ]);
+  tracker.recordDeniedSource(id, "usenet", "automatic");
+  assert.deepEqual(denied()?.at(-1), ["usenet", "automatic"]);
+});
+
 test("partial album fallback persists per-track mode across restart", async () => {
   const settings = dbOps.getSettings();
   dbOps.updateSettings({

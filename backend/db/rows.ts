@@ -667,6 +667,7 @@ export interface RejectedDownloadSourcesRow {
   source: string;
   candidate_key: string;
   created_at: number;
+  explicit: number;
 }
 
 export interface ReleaseFeedRow {
