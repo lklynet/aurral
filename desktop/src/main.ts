@@ -589,6 +589,10 @@ function start() {
       saveWindowState();
       if (quitPhase !== "running") return;
       event.preventDefault();
+      if (!settings.get().closeToTray) {
+        app.quit();
+        return;
+      }
       closedToTray = true;
       created.hide();
       if (isMac) app.dock?.hide();
@@ -768,12 +772,13 @@ function start() {
   const updateSettings = (patch: unknown) => {
     if (!isRecord(patch)) return settings.get();
     const before = settings.get();
-    const flag = (key: "shareOnNetwork" | "openAtLogin" | "discordPresence") =>
+    const flag = (key: "shareOnNetwork" | "openAtLogin" | "discordPresence" | "closeToTray") =>
       typeof patch[key] === "boolean" ? patch[key] : before[key];
     const next = settings.update({
       shareOnNetwork: flag("shareOnNetwork"),
       openAtLogin: flag("openAtLogin"),
       discordPresence: flag("discordPresence"),
+      closeToTray: flag("closeToTray"),
       updateChannel:
         patch.updateChannel === "stable" || patch.updateChannel === "nightly"
           ? patch.updateChannel
