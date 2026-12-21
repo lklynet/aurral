@@ -1,4 +1,4 @@
-import { albumIsBeingFetched, albumIsMonitored } from "../albumOwnership.ts";
+import { albumIsMonitored } from "../albumOwnership.ts";
 import { monitoredTrackAnywhereCondition, monitoredTrackCondition } from "../monitoring.ts";
 import type { LibraryArtistsRow } from "../../db/rows.ts";
 import type { LibraryStatus } from "../../../lib/libraryStatus.ts";
@@ -165,14 +165,10 @@ const AURRAL_MONITORED_ARTIST = `EXISTS (
     AND artist_management.monitor_rules IS NOT NULL
 )`;
 
-export const visibleAlbum = (sourceFilter: string | null): PageSql => {
-  const playable = pageMediaExists("albums", sourceFilter, true);
-  if (sourceFilter) return playable;
-  return {
-    sql: `(${playable.sql} OR ${albumIsBeingFetched("album")})`,
-    parameters: playable.parameters,
-  };
-};
+// The Library lists albums once they have a playable file. A requested album that has not downloaded
+// anything yet stays out until its first track arrives.
+export const visibleAlbum = (sourceFilter: string | null): PageSql =>
+  pageMediaExists("albums", sourceFilter, true);
 
 function friendMediaExists(
   kind: string,
