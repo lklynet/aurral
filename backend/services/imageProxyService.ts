@@ -11,9 +11,9 @@ import getSharp from "./sharpConfig.ts";
 import { requestMediaWorker, shouldOffloadMedia } from "./mediaWorkerClient.ts";
 import BoundedMap from "./boundedMap.ts";
 import { resolveAurralDataDir } from "../config/data-dir.ts";
-import { dbHelpers } from "../config/db-sqlite.ts";
+import { db, dbHelpers } from "../config/db-sqlite.ts";
+import { withLock } from "./jobs/queue.ts";
 import { lenient } from "../db/helpers/storedSchemas.ts";
-import { asAppError } from "../../lib/errors.ts";
 import { headersForHost } from "../../lib/deezer.ts";
 import { isOwnKey } from "../../lib/ownKey.ts";
 import { isPrivateAddress, isPrivateHostname } from "../../lib/publicUrl.ts";
@@ -57,11 +57,13 @@ type DiskCacheEntry = {
   mtimeMs: number;
 };
 
-const CACHE_REV_FILE = path.join(IMAGE_PROXY_DIR, ".cache-rev");
-const CACHE_LOCK_FILE = path.join(IMAGE_PROXY_DIR, ".cache.lock");
-const CACHE_LOCK_RENEW_MS = 2_000;
-const CACHE_LOCK_STALE_MS = 8_000;
-const CACHE_LOCK_TIMEOUT_MS = 10_000;
+const CACHE_LOCK_NAME = "image-proxy-cache";
+const readCacheRevStmt = db.prepare<[], { value: string }>(
+  "SELECT value FROM settings WHERE key = 'imageProxyCacheRev'",
+);
+const writeCacheRevStmt = db.prepare<[string]>(
+  "INSERT OR REPLACE INTO settings (key, value) VALUES ('imageProxyCacheRev', ?)",
+);
 
 const diskCacheIndex = new Map<string, DiskCacheEntry>();
 let totalImageBytes = 0;
@@ -70,7 +72,6 @@ let extraImageBytes = 0;
 let localCacheRev: string | null = null;
 let cacheIndexInitialized = false;
 let indexBuildPromise: Promise<void> | null = null;
-let localLockTail: Promise<void> = Promise.resolve();
 
 const runImageWork = (workKey: string, work: () => Promise<CachedImageEntry>) => {
   const existing = inflightRequests.get(workKey);
@@ -294,84 +295,25 @@ const scanAndIndexCacheDir = async () => {
   }
 };
 
-const readCacheRev = () => fs.promises.readFile(CACHE_REV_FILE, "utf8").catch(() => "");
+const readCacheRev = () => readCacheRevStmt.get()?.value ?? "";
 
-const writeCacheRev = async (rev: string) => {
-  const tempPath = path.join(IMAGE_PROXY_DIR, `.cache-rev.${process.pid}.${crypto.randomUUID()}`);
-  await fs.promises.writeFile(tempPath, rev);
-  await fs.promises.rename(tempPath, CACHE_REV_FILE);
+const writeCacheRev = (rev: string) => {
+  writeCacheRevStmt.run(rev);
   localCacheRev = rev;
 };
 
-const clearStaleLockFile = async () => {
-  const stat = await fs.promises.stat(CACHE_LOCK_FILE).catch(() => null);
-  if (stat && Date.now() - stat.mtimeMs > CACHE_LOCK_STALE_MS) {
-    await fs.promises.unlink(CACHE_LOCK_FILE).catch(() => {});
-  }
-};
-
-const acquireCrossProcessCacheLock = async () => {
-  const deadline = Date.now() + CACHE_LOCK_TIMEOUT_MS;
-  const lockOwner = `${process.pid}:${crypto.randomUUID()}`;
-  for (;;) {
-    try {
-      const handle = await fs.promises.open(CACHE_LOCK_FILE, "wx");
-      try {
-        await handle.writeFile(lockOwner);
-      } finally {
-        await handle.close();
-      }
-      return lockOwner;
-    } catch (error) {
-      const code = asAppError(error)?.code;
-      if (code === "ENOENT") {
-        await ensureCacheDir();
-        continue;
-      }
-      if (code !== "EEXIST") throw error;
-      if (Date.now() >= deadline) {
-        throw new Error("Timed out waiting for image proxy cache lock");
-      }
-      await clearStaleLockFile();
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-  }
-};
-
-const releaseCrossProcessCacheLock = async (lockOwner: string) => {
-  const current = await fs.promises.readFile(CACHE_LOCK_FILE, "utf8").catch(() => null);
-  if (current === lockOwner) {
-    await fs.promises.unlink(CACHE_LOCK_FILE).catch(() => {});
-  }
-};
-
-const withCacheIndexLock = async <T>(work: () => Promise<T>): Promise<T> => {
-  const previous = localLockTail;
-  let release!: () => void;
-  localLockTail = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await previous;
-  let lockOwner: string | null = null;
-  let heartbeat: ReturnType<typeof setInterval> | null = null;
-  try {
-    await ensureCacheDir();
-    lockOwner = await acquireCrossProcessCacheLock();
-    heartbeat = setInterval(() => {
-      const now = new Date();
-      fs.promises.utimes(CACHE_LOCK_FILE, now, now).catch(() => {});
-    }, CACHE_LOCK_RENEW_MS);
-    heartbeat.unref();
-    return await work();
-  } finally {
-    if (heartbeat) clearInterval(heartbeat);
-    if (lockOwner) await releaseCrossProcessCacheLock(lockOwner);
-    release();
-  }
-};
+const withCacheIndexLock = <T>(work: () => Promise<T>) =>
+  withLock(
+    CACHE_LOCK_NAME,
+    async () => {
+      await ensureCacheDir();
+      return work();
+    },
+    { ttlMs: 30_000, waitTimeoutMs: 15_000, retryDelayMs: 50 },
+  );
 
 const syncDiskCacheIndex = async () => {
-  const diskRev = await readCacheRev();
+  const diskRev = readCacheRev();
   if (localCacheRev !== null && diskRev === localCacheRev) return;
   await scanAndIndexCacheDir();
   localCacheRev = diskRev;
@@ -385,7 +327,7 @@ const initializeCacheIndex = () => {
       await withCacheIndexLock(async () => {
         await syncDiskCacheIndex();
         const pruned = await pruneImageProxyCacheToLimit();
-        if (pruned) await writeCacheRev(crypto.randomUUID());
+        if (pruned) writeCacheRev(crypto.randomUUID());
       });
     } catch {}
   })();
@@ -398,19 +340,23 @@ export const clearImageProxyCache = async () => {
     const names: string[] = [];
     const dir = await fs.promises.opendir(IMAGE_PROXY_DIR);
     for await (const file of dir) {
-      if (file.name !== ".cache.lock") names.push(file.name);
+      names.push(file.name);
     }
+    const removalState = { failed: false };
     await runWithConcurrency(names, CACHE_SCAN_CONCURRENCY, async (name) => {
       await fs.promises
         .rm(path.join(IMAGE_PROXY_DIR, name), { recursive: true, force: true })
-        .catch(() => {});
+        .catch(() => {
+          removalState.failed = true;
+        });
     });
     cacheEntriesByKey.clear();
     diskCacheIndex.clear();
     totalImageBytes = 0;
     totalCacheBytes = 0;
     extraImageBytes = 0;
-    await writeCacheRev(crypto.randomUUID());
+    writeCacheRev(crypto.randomUUID());
+    if (removalState.failed) localCacheRev = null;
   });
 
   inflightRequests.clear();
@@ -644,7 +590,7 @@ const writeCacheEntry = async (
       mtimeMs: fetchedAt,
     });
     await pruneImageProxyCacheToLimit();
-    await writeCacheRev(crypto.randomUUID());
+    writeCacheRev(crypto.randomUUID());
   });
   return entry;
 };
