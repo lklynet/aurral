@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@astrojs/starlight": "^0.43.3",
-    "astro": "^7.5.1"
+    "astro": "^7.5.2"
   },
   "engines": {
     "node": ">=22.22.0"
