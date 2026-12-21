@@ -59,7 +59,8 @@ type DiskCacheEntry = {
 
 const CACHE_REV_FILE = path.join(IMAGE_PROXY_DIR, ".cache-rev");
 const CACHE_LOCK_FILE = path.join(IMAGE_PROXY_DIR, ".cache.lock");
-const CACHE_LOCK_STALE_MS = 10_000;
+const CACHE_LOCK_RENEW_MS = 2_000;
+const CACHE_LOCK_STALE_MS = 8_000;
 const CACHE_LOCK_TIMEOUT_MS = 10_000;
 
 const diskCacheIndex = new Map<string, DiskCacheEntry>();
@@ -311,11 +312,16 @@ const clearStaleLockFile = async () => {
 
 const acquireCrossProcessCacheLock = async () => {
   const deadline = Date.now() + CACHE_LOCK_TIMEOUT_MS;
+  const lockOwner = `${process.pid}:${crypto.randomUUID()}`;
   for (;;) {
     try {
       const handle = await fs.promises.open(CACHE_LOCK_FILE, "wx");
-      await handle.close();
-      return;
+      try {
+        await handle.writeFile(lockOwner);
+      } finally {
+        await handle.close();
+      }
+      return lockOwner;
     } catch (error) {
       const code = asAppError(error)?.code;
       if (code === "ENOENT") {
@@ -332,6 +338,13 @@ const acquireCrossProcessCacheLock = async () => {
   }
 };
 
+const releaseCrossProcessCacheLock = async (lockOwner: string) => {
+  const current = await fs.promises.readFile(CACHE_LOCK_FILE, "utf8").catch(() => null);
+  if (current === lockOwner) {
+    await fs.promises.unlink(CACHE_LOCK_FILE).catch(() => {});
+  }
+};
+
 const withCacheIndexLock = async <T>(work: () => Promise<T>): Promise<T> => {
   const previous = localLockTail;
   let release!: () => void;
@@ -339,14 +352,20 @@ const withCacheIndexLock = async <T>(work: () => Promise<T>): Promise<T> => {
     release = resolve;
   });
   await previous;
-  let acquired = false;
+  let lockOwner: string | null = null;
+  let heartbeat: ReturnType<typeof setInterval> | null = null;
   try {
     await ensureCacheDir();
-    await acquireCrossProcessCacheLock();
-    acquired = true;
+    lockOwner = await acquireCrossProcessCacheLock();
+    heartbeat = setInterval(() => {
+      const now = new Date();
+      fs.promises.utimes(CACHE_LOCK_FILE, now, now).catch(() => {});
+    }, CACHE_LOCK_RENEW_MS);
+    heartbeat.unref();
     return await work();
   } finally {
-    if (acquired) await fs.promises.unlink(CACHE_LOCK_FILE).catch(() => {});
+    if (heartbeat) clearInterval(heartbeat);
+    if (lockOwner) await releaseCrossProcessCacheLock(lockOwner);
     release();
   }
 };
