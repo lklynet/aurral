@@ -253,21 +253,23 @@ test("downloading a flow without a download source explains what is missing", as
   assert.match((await response.json()).message, /download source/i);
 });
 
-test("a track that is not downloaded plays its Deezer preview", async () => {
+test("a track that is not downloaded plays its iTunes preview", async () => {
   const flow = createFlow({ autoDownload: false });
   await processPlaylistOperation({ kind: "manual-start-flow", flowId: flow.id });
   const job = downloadTracker
     .getByPlaylistType(flow.id)
     .find((entry) => entry.trackName === "New Track");
   assert.ok(job);
-  const clip = "https://cdnt-preview.dzcdn.net/42.mp3";
-  vi.spyOn(http, "get").mockImplementation(async (url) => ({
+  const clip = "https://audio-ssl.itunes.apple.com/itunes-assets/42.m4a";
+  vi.spyOn(http, "get").mockImplementation(async () => ({
     status: 200,
     statusText: "OK",
     headers: {},
-    data: String(url).endsWith("/search")
-      ? { data: [{ id: 42, title: "New Track", artist: { name: "New Artist" }, preview: clip }] }
-      : { id: 42, title: "New Track", preview: clip },
+    data: {
+      results: [
+        { trackId: 42, trackName: "New Track", artistName: "New Artist", previewUrl: clip },
+      ],
+    },
   }));
 
   const response = await requestPlaylists(`/stream/${job.id}`);

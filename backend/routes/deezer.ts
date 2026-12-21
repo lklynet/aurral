@@ -4,7 +4,8 @@ import type { AppEnv } from "../middleware/requestUser.ts";
 import * as v from "valibot";
 import { requireStreamAuth } from "../middleware/guards.ts";
 import { validate } from "../middleware/validate.ts";
-import { deezerPreviewLinkFor, getDeezerPreviewLink } from "../services/apiClients/deezer.ts";
+import { getDeezerPreviewLink } from "../services/apiClients/deezer.ts";
+import { findItunesTrackPreview } from "../services/apiClients/itunes.ts";
 
 const previewNotFound = { error: "Preview not found" };
 
@@ -26,16 +27,12 @@ export default new Hono<AppEnv>()
       }),
     ),
     async (c) => {
-      const { artist, track, durationMs, album, albumArtist, position, disc } =
-        c.req.valid("query");
-      const link = await deezerPreviewLinkFor({
+      const { artist, track, durationMs, album } = c.req.valid("query");
+      const link = await findItunesTrackPreview({
         artistName: artist,
         trackName: track,
         durationMs,
         albumTitle: album,
-        albumArtist,
-        trackPosition: position,
-        mediumNumber: disc,
       }).catch(() => null);
       c.header("Cache-Control", "no-store");
       return link ? c.redirect(link, 302) : c.json(previewNotFound, 404);

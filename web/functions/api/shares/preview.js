@@ -1,5 +1,5 @@
 import { getHostedShare } from "../../_shareManifests.js";
-import { findOnDeezer } from "../../s/[[path]].js";
+import { findOnCatalog } from "../../s/[[path]].js";
 
 export async function onRequestGet({ request, env }) {
   const url = new URL(request.url);
@@ -8,7 +8,7 @@ export async function onRequestGet({ request, env }) {
   const share = await getHostedShare(env?.SHARE_DB, url.searchParams.get("share"));
   const track = share?.manifest.tracks[position];
   if (!track) return new Response(null, { status: 404 });
-  const match = await findOnDeezer({ ...track, kind: "track" });
+  const match = await findOnCatalog({ ...track, kind: "track" });
   return match.preview
     ? new Response(null, {
         status: 302,
