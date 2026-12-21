@@ -270,7 +270,12 @@ async function executeListenbrainzRequest({
         },
         { priority },
       );
-      return response.status === 204 ? null : response.data;
+      if (response.status === 204) return null;
+      if (response.data === null || typeof response.data !== "object") {
+        pause.start();
+        throw new Error("ListenBrainz returned an invalid JSON response");
+      }
+      return response.data;
     } catch (error) {
       lastError = error;
       const rateLimitWaitMs = getRateLimitWaitMs(error);

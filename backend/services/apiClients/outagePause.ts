@@ -11,6 +11,10 @@ export function createOutagePause(service: string) {
   let pausedUntil = 0;
   const pause = {
     paused: () => Date.now() < pausedUntil,
+    start() {
+      failuresInARow = 0;
+      pausedUntil = Date.now() + PAUSE_MS;
+    },
     check() {
       if (!pause.paused()) return;
       throw new HttpError(
@@ -29,8 +33,7 @@ export function createOutagePause(service: string) {
         if (!(error instanceof HttpError) || error.response || error.code === "ABORTED") {
           failuresInARow = 0;
         } else if (++failuresInARow >= PAUSE_AFTER_FAILURES) {
-          failuresInARow = 0;
-          pausedUntil = Date.now() + PAUSE_MS;
+          pause.start();
           logger.warn("api", `${service} is not responding, pausing requests for a minute`, {
             code: error.code ?? null,
             message: error.message,

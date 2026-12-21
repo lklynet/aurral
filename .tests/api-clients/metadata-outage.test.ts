@@ -70,6 +70,34 @@ test.each([
   },
 );
 
+test("ListenBrainz pauses on a browser check and caches only the recovered response", async () => {
+  clearApiCaches();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const data = { payload: [{ user_name: "juniper", similarity: 0.8 }] };
+  const fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      new Response("<!DOCTYPE html><title>Verifying your browser</title>", {
+        headers: { "content-type": "text/html" },
+      }),
+    )
+    .mockImplementation(async () => Response.json(data));
+  onTestFinished(() => {
+    fetch.mockRestore();
+    vi.useRealTimers();
+    clearApiCaches();
+  });
+  const ask = () => listenbrainzRequest("/1/user/river/similar-users", {}, { ttlSeconds: 86400 });
+  await Promise.all([assert.rejects(ask(), /ListenBrainz.*JSON/), vi.runAllTimersAsync()]);
+  assert.equal(await outcome(ask()), "PAUSED");
+  assert.equal(fetch.mock.calls.length, 1);
+
+  vi.advanceTimersByTime(61_000);
+  assert.deepEqual(await ask(), data);
+  assert.deepEqual(await ask(), data);
+  assert.equal(fetch.mock.calls.length, 2);
+});
+
 test("an answer during ListenBrainz retries resets the count toward a pause", async () => {
   clearApiCaches();
   const busy = new HttpError(
