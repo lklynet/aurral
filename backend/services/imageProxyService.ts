@@ -315,14 +315,17 @@ const acquireCrossProcessCacheLock = async () => {
     try {
       const handle = await fs.promises.open(CACHE_LOCK_FILE, "wx");
       await handle.close();
-      return true;
+      return;
     } catch (error) {
       const code = asAppError(error)?.code;
       if (code === "ENOENT") {
         await ensureCacheDir();
         continue;
       }
-      if (code !== "EEXIST" || Date.now() >= deadline) return false;
+      if (code !== "EEXIST") throw error;
+      if (Date.now() >= deadline) {
+        throw new Error("Timed out waiting for image proxy cache lock");
+      }
       await clearStaleLockFile();
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
@@ -339,7 +342,8 @@ const withCacheIndexLock = async <T>(work: () => Promise<T>): Promise<T> => {
   let acquired = false;
   try {
     await ensureCacheDir();
-    acquired = await acquireCrossProcessCacheLock();
+    await acquireCrossProcessCacheLock();
+    acquired = true;
     return await work();
   } finally {
     if (acquired) await fs.promises.unlink(CACHE_LOCK_FILE).catch(() => {});
@@ -372,15 +376,16 @@ export const clearImageProxyCache = async () => {
   if (indexBuildPromise) await indexBuildPromise;
   await Promise.allSettled([...inflightRequests.values()]);
   await withCacheIndexLock(async () => {
+    const names: string[] = [];
     const dir = await fs.promises.opendir(IMAGE_PROXY_DIR);
-    const removals: Promise<void>[] = [];
     for await (const file of dir) {
-      if (file.name === ".cache.lock") continue;
-      removals.push(
-        fs.promises.rm(path.join(IMAGE_PROXY_DIR, file.name), { recursive: true, force: true }),
-      );
+      if (file.name !== ".cache.lock") names.push(file.name);
     }
-    await Promise.allSettled(removals);
+    await runWithConcurrency(names, CACHE_SCAN_CONCURRENCY, async (name) => {
+      await fs.promises
+        .rm(path.join(IMAGE_PROXY_DIR, name), { recursive: true, force: true })
+        .catch(() => {});
+    });
     cacheEntriesByKey.clear();
     diskCacheIndex.clear();
     totalImageBytes = 0;
@@ -396,8 +401,10 @@ export const clearImageProxyCache = async () => {
 
 export const getImageProxyCacheSizeBytes = async () => {
   await awaitCacheIndexReady();
-  await syncDiskCacheIndex();
-  return totalImageBytes + extraImageBytes;
+  return withCacheIndexLock(async () => {
+    await syncDiskCacheIndex();
+    return totalImageBytes + extraImageBytes;
+  });
 };
 
 const removeCacheEntryFromDisk = async (cacheKey: string, extension: string) => {
