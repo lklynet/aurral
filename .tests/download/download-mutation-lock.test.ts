@@ -184,3 +184,149 @@ test("a pipeline worker started under a playlist lock runs its jobs outside that
   assert.equal(job?.last_error, null);
   assert.equal(job?.state, "done");
 });
+
+test(
+  "pipeline steps for different tracks under the same owner run concurrently while a playlist mutation waits for all of them",
+  { timeout: 5000 },
+  async () => {
+    dbOps.updateSettings({ integrations: {}, flows: [], staticPlaylists: [] });
+    const playlist = flowPlaylistConfig.createStaticPlaylist({ name: "Parallel owner" });
+    const firstId = createTrackedJob(
+      downloadTracker,
+      { artistName: "Artist", trackName: "Track 1" },
+      playlist.id,
+    );
+    const secondId = createTrackedJob(
+      downloadTracker,
+      { artistName: "Artist", trackName: "Track 2" },
+      playlist.id,
+    );
+    const thirdId = createTrackedJob(
+      downloadTracker,
+      { artistName: "Artist", trackName: "Track 3" },
+      playlist.id,
+    );
+
+    const firstStarted = deferred();
+    const secondStarted = deferred();
+    const firstRelease = deferred();
+    const secondRelease = deferred();
+    const events: string[] = [];
+
+    const firstRun = processPipelineJob(
+      { jobId: firstId, playlistId: playlist.id, playlistGeneration: 0, phase: "download" },
+      {
+        async processPipelinePayload() {
+          events.push("first:start");
+          firstStarted.resolve();
+          await firstRelease.promise;
+          events.push("first:end");
+          return null;
+        },
+        async continuePipeline() {},
+      },
+    );
+    const secondRun = processPipelineJob(
+      { jobId: secondId, playlistId: playlist.id, playlistGeneration: 0, phase: "download" },
+      {
+        async processPipelinePayload(payload) {
+          events.push("second:start");
+          secondStarted.resolve();
+          await secondRelease.promise;
+          await cancellation.withPipelineCommitLock(payload, () => {
+            events.push("second:import");
+          });
+          events.push("second:end");
+          return null;
+        },
+        async continuePipeline() {},
+      },
+    );
+
+    await Promise.all([firstStarted.promise, secondStarted.promise]);
+
+    let mutationRan = false;
+    const mutation = guards.withPlaylistMutationLock(playlist.id, () => {
+      mutationRan = true;
+      events.push("mutation");
+    });
+    await new Promise(setImmediate);
+    assert.equal(mutationRan, false);
+
+    let thirdRan = false;
+    const thirdRun = processPipelineJob(
+      { jobId: thirdId, playlistId: playlist.id, playlistGeneration: 0, phase: "download" },
+      {
+        async processPipelinePayload() {
+          thirdRan = true;
+          events.push("third:start");
+          return null;
+        },
+        async continuePipeline() {},
+      },
+    );
+    await new Promise(setImmediate);
+    assert.equal(thirdRan, false);
+
+    firstRelease.resolve();
+    await firstRun;
+    await new Promise(setImmediate);
+    assert.equal(mutationRan, false);
+    assert.equal(thirdRan, false);
+
+    secondRelease.resolve();
+    await Promise.all([secondRun, mutation, thirdRun]);
+
+    assert.equal(mutationRan, true);
+    assert.equal(thirdRan, true);
+    assert.ok(events.indexOf("second:import") < events.indexOf("mutation"));
+    assert.ok(events.indexOf("mutation") < events.indexOf("third:start"));
+  },
+);
+
+test(
+  "pipeline steps for the same track still serialize under shared owner step locks",
+  { timeout: 5000 },
+  async () => {
+    dbOps.updateSettings({ integrations: {}, flows: [], staticPlaylists: [] });
+    const playlist = flowPlaylistConfig.createStaticPlaylist({ name: "Same track" });
+    const jobId = createTrackedJob(
+      downloadTracker,
+      { artistName: "Artist", trackName: "Single Track" },
+      playlist.id,
+    );
+    const firstStarted = deferred();
+    const firstRelease = deferred();
+    let secondRan = false;
+
+    const firstRun = processPipelineJob(
+      { jobId, playlistId: playlist.id, playlistGeneration: 0, phase: "download" },
+      {
+        async processPipelinePayload() {
+          firstStarted.resolve();
+          await firstRelease.promise;
+          return null;
+        },
+        async continuePipeline() {},
+      },
+    );
+    await firstStarted.promise;
+
+    const secondRun = processPipelineJob(
+      { jobId, playlistId: playlist.id, playlistGeneration: 0, phase: "download" },
+      {
+        async processPipelinePayload() {
+          secondRan = true;
+          return null;
+        },
+        async continuePipeline() {},
+      },
+    );
+    await new Promise(setImmediate);
+    assert.equal(secondRan, false);
+
+    firstRelease.resolve();
+    await Promise.all([firstRun, secondRun]);
+    assert.equal(secondRan, true);
+  },
+);

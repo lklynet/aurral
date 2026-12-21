@@ -1,10 +1,33 @@
 import fs from "node:fs/promises";
 import type { Context } from "hono";
 import { resizedImageWidth } from "../../../lib/imageSizes.ts";
+import BoundedMap from "../../services/boundedMap.ts";
 import { sendFile } from "../../services/fileResponses.ts";
 import { resizeImageFile } from "../../services/imageProxyService.ts";
 import type { AppEnv } from "../../middleware/requestUser.ts";
 import { sendViaNode } from "./sendViaNode.ts";
+
+const resizedCache = new BoundedMap<string, Buffer | null>(256);
+const inflightResizes = new Map<string, Promise<Buffer | null>>();
+
+function getCachedResize(key: string, filePath: string, width: number) {
+  if (resizedCache.has(key)) {
+    const cached = resizedCache.get(key) ?? null;
+    resizedCache.set(key, cached);
+    return Promise.resolve(cached);
+  }
+  const existing = inflightResizes.get(key);
+  if (existing) return existing;
+  const pending = resizeImageFile(filePath, width)
+    .then((resized) => {
+      resizedCache.set(key, resized);
+      return resized;
+    })
+    .catch(() => null)
+    .finally(() => inflightResizes.delete(key));
+  inflightResizes.set(key, pending);
+  return pending;
+}
 
 export async function sendImageFile<E extends AppEnv>(
   c: Context<E>,
@@ -17,7 +40,8 @@ export async function sendImageFile<E extends AppEnv>(
   if (width && stat?.isFile()) {
     const etag = `W/"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}-${width}"`;
     if (c.req.header("if-none-match") === etag) return c.body(null, 304, { ETag: etag });
-    const resized = await resizeImageFile(filePath, width).catch(() => null);
+    const cacheKey = `${filePath}:${stat.size}:${Math.trunc(stat.mtimeMs)}:${width}`;
+    const resized = await getCachedResize(cacheKey, filePath, width);
     if (resized) {
       return c.body(new Uint8Array(resized), 200, { "Content-Type": "image/webp", ETag: etag });
     }
