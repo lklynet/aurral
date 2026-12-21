@@ -399,6 +399,86 @@ test("a download hands qBittorrent the torrent file, or the magnet Prowlarr's li
   assert.deepEqual(fake.deletedTags, [fake.offeredTags[2]]);
 });
 
+test("addTorrent attaches the new tag when a duplicate torrent already exists in qBittorrent", async () => {
+  const hexHash = "0123456789abcdef0123456789abcdef01234567";
+  const base32Hash = "AERUKZ4JVPG66AJDIVTYTK6N54ASGRLH";
+  const existingMagnet = `magnet:?xt=urn:btih:${hexHash}`;
+  const existingBase32Magnet = `magnet:?xt=urn:btih:${base32Hash}`;
+  const infoDict = Buffer.from("d4:name8:Lowlandse");
+  const torrentFile = Buffer.concat([Buffer.from("d4:info"), infoDict, Buffer.from("e")]);
+  const { createHash } = await import("node:crypto");
+  const fileHash = createHash("sha1").update(infoDict).digest("hex");
+
+  const hexTorrent: Torrent = {
+    hash: hexHash,
+    name: "Lowlands",
+    state: "stalledUP",
+    progress: 1,
+    tags: "old-tag",
+    save_path: "/downloads",
+    files: [{ name: "Lowlands/01.flac", size: 100, priority: 1 }],
+  };
+  const fileTorrent: Torrent = {
+    hash: fileHash,
+    name: "Lowlands File",
+    state: "stalledUP",
+    progress: 1,
+    tags: "",
+    save_path: "/downloads",
+    files: [{ name: "Lowlands/02.flac", size: 100, priority: 1 }],
+  };
+  fake.torrents.push(hexTorrent, fileTorrent);
+
+  // First add succeeds normally and records the magnet URL in fake.added
+  assert.equal(
+    await qbittorrentClient.addTorrent({ magnet: existingMagnet }, "aurral-first"),
+    true,
+  );
+  // Duplicate 409 for hex magnet attaches the new tag to the existing torrent
+  assert.equal(
+    await qbittorrentClient.addTorrent({ magnet: existingMagnet }, "aurral-dup-hex"),
+    true,
+  );
+  assert.ok(hexTorrent.tags.includes("aurral-dup-hex"));
+
+  // Duplicate 409 for base32 magnet (same info hash) attaches the new tag
+  fake.added.push(
+    (() => {
+      const f = new FormData();
+      f.append("urls", existingBase32Magnet);
+      return f;
+    })(),
+  );
+  assert.equal(
+    await qbittorrentClient.addTorrent({ magnet: existingBase32Magnet }, "aurral-dup-b32"),
+    true,
+  );
+  assert.ok(hexTorrent.tags.includes("aurral-dup-b32"));
+
+  // Duplicate .torrent file (200 "Fails." on qBittorrent <5.2) attaches the new tag
+  const originalRequest = qbittorrentClient._request.bind(qbittorrentClient);
+  qbittorrentClient._request = (async (
+    endpoint: string,
+    options?: unknown,
+    retry?: boolean,
+    allow?: number[],
+  ) => {
+    if (endpoint === "/api/v2/torrents/add") {
+      return { status: 200, data: "Fails.", headers: new Headers() };
+    }
+    return originalRequest(endpoint, options as never, retry, allow);
+  }) as typeof qbittorrentClient._request;
+  try {
+    assert.equal(
+      await qbittorrentClient.addTorrent({ file: torrentFile }, "aurral-dup-file"),
+      true,
+    );
+  } finally {
+    qbittorrentClient._request = originalRequest;
+  }
+  assert.ok(fileTorrent.tags.includes("aurral-dup-file"));
+});
+
 test("status waits for the torrent, signs in again when its session ends, then links the kept audio files into the download folder, and a connection test always checks the password", async () => {
   await mkdir(path.join(folder, "Lowlands", "CD2"), { recursive: true });
   await writeFile(path.join(folder, "Lowlands", "01 Night Drive.flac"), "audio");

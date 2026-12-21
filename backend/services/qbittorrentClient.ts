@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as v from "valibot";
 import { http, type HttpOptions, type HttpResponse } from "../../lib/http.ts";
 import { db, dbHelpers } from "../config/db-sqlite.ts";
@@ -54,6 +55,99 @@ const readSessionStmt = db.prepare<[string], Pick<SettingsRow, "value">>(
 const saveSessionStmt = db.prepare<[string, string]>(
   "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
 );
+
+const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+function decodeBase32(input: string): Buffer | null {
+  let bits = 0;
+  let value = 0;
+  const bytes: number[] = [];
+  for (const char of input.toUpperCase()) {
+    const index = BASE32_ALPHABET.indexOf(char);
+    if (index === -1) return null;
+    value = (value << 5) | index;
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((value >>> bits) & 0xff);
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+function magnetInfoHash(magnet: string): string | null {
+  let xts: string[];
+  try {
+    xts = new URL(magnet).searchParams.getAll("xt");
+  } catch {
+    return null;
+  }
+  for (const xt of xts) {
+    const match = /^urn:btih:([0-9a-z]+)$/iu.exec(xt.trim());
+    const raw = match?.[1];
+    if (!raw) continue;
+    if (/^[0-9a-f]{40}$/iu.test(raw)) return raw.toLowerCase();
+    if (raw.length === 32) {
+      const decoded = decodeBase32(raw);
+      if (decoded?.length === 20) return decoded.toString("hex");
+    }
+  }
+  return null;
+}
+
+function skipBencodeString(buf: Buffer, start: number): number | null {
+  const colon = buf.indexOf(0x3a, start);
+  if (colon === -1) return null;
+  const lenText = buf.subarray(start, colon).toString("ascii");
+  if (!/^\d+$/u.test(lenText)) return null;
+  const end = colon + 1 + Number(lenText);
+  return end <= buf.length ? end : null;
+}
+
+function skipBencodeValue(buf: Buffer, start: number): number | null {
+  const token = buf[start];
+  if (token === undefined) return null;
+  if (token === 0x69) {
+    const end = buf.indexOf(0x65, start + 1);
+    return end === -1 ? null : end + 1;
+  }
+  if (token === 0x6c || token === 0x64) {
+    let cursor = start + 1;
+    while (cursor < buf.length && buf[cursor] !== 0x65) {
+      const next = skipBencodeValue(buf, cursor);
+      if (next === null) return null;
+      cursor = next;
+    }
+    return buf[cursor] === 0x65 ? cursor + 1 : null;
+  }
+  return skipBencodeString(buf, start);
+}
+
+function bencodeInfoHash(file: Buffer): string | null {
+  if (file[0] !== 0x64) return null;
+  let cursor = 1;
+  while (cursor < file.length && file[cursor] !== 0x65) {
+    const colon = file.indexOf(0x3a, cursor);
+    if (colon === -1) return null;
+    const keyLenText = file.subarray(cursor, colon).toString("ascii");
+    if (!/^\d+$/u.test(keyLenText)) return null;
+    const keyStart = colon + 1;
+    const keyEnd = keyStart + Number(keyLenText);
+    if (keyEnd > file.length) return null;
+    const key = file.subarray(keyStart, keyEnd).toString("utf8");
+    const valueEnd = skipBencodeValue(file, keyEnd);
+    if (valueEnd === null) return null;
+    if (key === "info") {
+      return createHash("sha1").update(file.subarray(keyEnd, valueEnd)).digest("hex");
+    }
+    cursor = valueEnd;
+  }
+  return null;
+}
+
+function torrentInfoHash(torrent: { magnet: string } | { file: Buffer }): string | null {
+  return "magnet" in torrent ? magnetInfoHash(torrent.magnet) : bencodeInfoHash(torrent.file);
+}
 
 const account = (settings: Settings) => `${settings.url}\0${settings.username}`;
 
@@ -181,7 +275,15 @@ export class QbittorrentClient {
       false,
       [409],
     );
-    return response.status !== 409 && !/fails/iu.test(String(response.data ?? ""));
+    if (response.status !== 409 && !/fails/iu.test(String(response.data ?? ""))) {
+      return true;
+    }
+    const hash = torrentInfoHash(torrent);
+    if (!hash) return false;
+    const existing = (await this.torrents()).find((entry) => entry.hash.toLowerCase() === hash);
+    if (!existing) return false;
+    await this.addTag(existing.hash, tag);
+    return true;
   }
 
   async torrents() {
