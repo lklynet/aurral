@@ -163,7 +163,7 @@ afterAll(async () => {
   await cleanupIsolatedState(isolatedState);
 });
 
-test("personal refresh uses likes and plays, excludes shared and disliked artists, and keeps a Library namesake", async () => {
+test("personal refresh uses likes and plays, keeps unplayed Library artists, and excludes blocked or known artists", async () => {
   const result = await discovery.updateUserDiscoveryCache(alice.id);
   assert.equal("refreshed" in result && result.refreshed, true);
 
@@ -174,12 +174,18 @@ test("personal refresh uses likes and plays, excludes shared and disliked artist
   );
   assert.equal(body.basedOn.find((artist) => artist.name === LIKED.name)!.source, "feedback");
   assert.deepEqual(
-    body.recommendations.map((artist) => artist.name).sort(),
-    [FROM_LIKED.name, FROM_PLAYED.name, LIBRARY_NAMESAKE.name].sort(),
+    body.recommendations.map((artist) => artist.id).sort(),
+    [
+      FROM_LIKED.mbid,
+      FROM_PLAYED.mbid,
+      LIBRARY.mbid,
+      LIBRARY_NAMESAKE.mbid,
+      FROM_LIBRARY.mbid,
+    ].sort(),
   );
   assert.equal(
-    body.recommendations.find((artist) => artist.name === LIBRARY.name)?.id,
-    LIBRARY_NAMESAKE.mbid,
+    body.recommendations.some((artist) => artist.id === BLOCKED.mbid || artist.id === LIKED.mbid),
+    false,
   );
   assert.deepEqual([...body.topGenres].sort(), ["dream pop", "indie", "shoegaze"]);
   for (const artist of body.recommendations) {
@@ -282,9 +288,10 @@ test("new feedback softens and hides served picks before the next refresh", asyn
     action: "block_artist",
   });
   const blocked = (await getUserDiscovery(alice.id, 0)).body.recommendations.map(
-    (artist) => artist.name,
+    (artist) => artist.id,
   );
-  assert.equal(blocked.includes(LIBRARY_NAMESAKE.name), false);
+  assert.equal(blocked.includes(LIBRARY_NAMESAKE.mbid), false);
+  assert.equal(blocked.includes(LIBRARY.mbid), true);
   discovery.removeDiscoveryFeedback(alice.id, lessLike.id);
 });
 
@@ -613,7 +620,7 @@ test("welcome picks seed the listener's first recommendations with one refresh",
   assert.ok(!getUserDiscovery(listener.id, 0).body.basedOn.some((seed) => seed.name === pick.name));
 });
 
-test("exploring related artists excludes the Library, blocked artists and hidden recommendations", async () => {
+test("exploring related artists keeps unplayed Library artists and excludes known, blocked and hidden recommendations", async () => {
   const viewer = userOps.createUser("explorer", "hash");
   assert.ok(viewer);
   discovery.addDiscoveryFeedback(viewer.id, { artistId: BLOCKED.mbid, action: "block_artist" });
@@ -623,9 +630,14 @@ test("exploring related artists excludes the Library, blocked artists and hidden
   const page = await next();
   assert.equal(page.status, 200);
   assert.deepEqual(page.body.recommendations.map((a) => a.id).sort(), [
+    LIBRARY.mbid,
     FROM_LIKED.mbid,
     LIBRARY_NAMESAKE.mbid,
   ]);
+  db.prepare(
+    `INSERT INTO subsonic_stars (user_id, entity_kind, entity_key, created_at)
+     VALUES (?, 'artist', 'library-one', 1)`,
+  ).run(viewer.id);
   const hide = discovery.addDiscoveryFeedback(viewer.id, {
     artistId: FROM_LIKED.mbid,
     action: "less_like_this",
@@ -639,6 +651,7 @@ test("exploring related artists excludes the Library, blocked artists and hidden
     assert.equal(discovery.isArtistBlockedForUser(viewer.id, { id: FROM_LIKED.mbid }), false);
   } finally {
     discovery.removeDiscoveryFeedback(viewer.id, hide.id);
+    db.prepare("DELETE FROM subsonic_stars WHERE user_id = ?").run(viewer.id);
   }
 });
 

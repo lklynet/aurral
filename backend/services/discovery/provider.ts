@@ -15,10 +15,7 @@ import {
   LISTEN_HISTORY_PROVIDERS,
   type ListenHistoryProvider,
 } from "../listeningHistory.ts";
-import {
-  getLibraryArtistKeyProjection,
-  sampleLibraryArtistsForDiscovery,
-} from "../libraryQueryService.ts";
+import { sampleLibraryArtistsForDiscovery } from "../libraryQueryService.ts";
 import {
   buildDiscoverySeedList,
   mergeResolvedRecommendations,
@@ -59,7 +56,7 @@ import {
 } from "./persistence.ts";
 import { buildTagProfile, collectSeedTags, type SourceHealth } from "./tasteProfile.ts";
 import { buildRecommendationsFromSeeds } from "./recommendations.ts";
-import { getLibraryArtistKeys } from "./artistKeys.ts";
+import { getUserKnownArtistKeys } from "./knownArtists.ts";
 import { adjustScrobbleCounts } from "../tasteExclusions.ts";
 import { getTopPlayedArtists } from "../playEventService.ts";
 import { getTopSpotifyImportArtists } from "../spotify/spotifyImport.ts";
@@ -166,7 +163,7 @@ const rankMatchedRecommendations = (
     .sort(compareMatchedRecommendations)
     .slice(0, Math.max(120, DISCOVERY_RECOMMENDATIONS_PER_REFRESH * 2));
 
-const fetchTrendingArtists = async (existingArtistKeys: Set<string>) => {
+const fetchTrendingArtists = async () => {
   const { getChartArtists } = await import("./trendingCharts.ts");
   const trendingArtists = getChartArtists(100).map((artist, index) => ({
     id: artist.mbid,
@@ -176,9 +173,9 @@ const fetchTrendingArtists = async (existingArtistKeys: Set<string>) => {
     popularityLabel: "Trending on Deezer",
     popularityRank: index + 1,
   }));
-  const globalTop = mergeResolvedRecommendations(trendingArtists, existingArtistKeys).slice(0, 32);
+  const globalTop = mergeResolvedRecommendations(trendingArtists).slice(0, 32);
   await resolveArtistMbids(globalTop);
-  return mergeResolvedRecommendations(globalTop, existingArtistKeys)
+  return mergeResolvedRecommendations(globalTop)
     .filter((item) => item.id || item.navigateTo)
     .slice(0, 32);
 };
@@ -256,9 +253,7 @@ export const updateDiscoveryCache = async (
       provider: MUSIC_DATA_SOURCE,
     });
     const runStartedAt = new Date().toISOString();
-    const globalTop = await fetchTrendingArtists(
-      buildArtistMatchKeySet(getLibraryArtistKeyProjection()),
-    );
+    const globalTop = await fetchTrendingArtists();
     logger.info("discovery", `Found ${globalTop.length} trending artists.`);
 
     if (options.refreshUsers !== false) queuePersonalRefreshesAfterGlobal();
@@ -354,7 +349,7 @@ const collectUserSeeds = async (
   }));
   const { getChartStarterArtists } = await import("./trendingCharts.ts");
 
-  return selectDiscoverySeeds({
+  const seeds = selectDiscoverySeeds({
     likedArtists: feedbackArtists(feedback, "more_like_this"),
     historyArtists: interleaveLists<ListenHistoryArtist & { source: string }>(
       ...externalHistory,
@@ -371,6 +366,7 @@ const collectUserSeeds = async (
     limit,
     excludedKeys,
   });
+  return { seeds, externalHistory: externalHistory.flat() };
 };
 
 const recommendationProfile = (
@@ -447,20 +443,27 @@ const buildUserRecommendations = async ({
     });
   };
   progress("collecting_seeds", "Collecting your seed artists", 10);
+  const likedArtists = feedbackArtists(feedback, "more_like_this");
   const blockedArtists = feedbackArtists(feedback, "block_artist");
   const excludedKeys = buildArtistMatchKeySet([
     ...feedbackArtists(feedback, "less_like_this"),
     ...blockedArtists,
   ]);
-  const seeds = recentOnly
-    ? collectRecentSeeds(userId, listeningSince, excludedKeys, existing)
+  const { seeds, externalHistory } = recentOnly
+    ? {
+        seeds: collectRecentSeeds(userId, listeningSince, excludedKeys, existing),
+        externalHistory: [] as ListenHistoryArtist[],
+      }
     : await collectUserSeeds(user, feedback, existing, excludedKeys);
   const retain = canRetainRecommendations(existing.basedOn, seeds);
   const empty = { recommendations: [], basedOn: [], topGenres: [] };
   if (!seeds.length) return empty;
-  const existingArtistKeys = new Set([
-    ...getLibraryArtistKeys().keys,
-    ...buildArtistMatchKeySet(blockedArtists),
+  const existingArtistKeys = getUserKnownArtistKeys(userId, [
+    ...seeds,
+    ...(retain ? existing.basedOn : []),
+    ...externalHistory,
+    ...likedArtists,
+    ...blockedArtists,
   ]);
 
   progress("building_genres", "Building your genre and tag profile", 30);

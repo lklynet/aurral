@@ -42,35 +42,61 @@ beforeEach(() => {
 });
 afterAll(() => cleanupIsolatedState(state));
 
-test("cached discovery excludes library identities and paginates the remaining recommendations", async () => {
+test("cached discovery keeps library artists, excludes artists the listener already knows, and paginates", async () => {
+  const knownMbid = "00000000-0000-4000-8000-000000000041";
+  const favMbid = "00000000-0000-4000-8000-000000000042";
+  const namesakeMbid = "00000000-0000-4000-8000-000000000043";
+  db.prepare(
+    `INSERT INTO users (id, username, password_hash) VALUES (7, 'u7', 'h'), (8, 'u8', 'h')`,
+  ).run();
   db.prepare(`INSERT INTO library_artists (id, identity_key, mbid, name, metadata_json, created_at, updated_at)
     VALUES (41, 'provider-key', 'library-mbid', 'Library Artist', ?, 1, 1)`).run(
     JSON.stringify({ foreignArtistId: "provider-id" }),
   );
+  const insertPlay = db.prepare(
+    `INSERT INTO play_events (user_id, track_id, title, artist, artist_mbid, played_at, source, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'native-player', 1)`,
+  );
+  for (let i = 0; i < 3; i += 1) {
+    insertPlay.run(7, `known:${i}`, `Track ${i}`, "Played Often", knownMbid, 1000 + i);
+  }
+  insertPlay.run(7, "casual:1", "Track 1", "Casual Play", null, 2000);
+  insertPlay.run(7, "casual:2", "Track 2", "Casual Play", null, 2001);
+  db.prepare(
+    `INSERT INTO subsonic_stars (user_id, entity_kind, entity_key, catalog_json, created_at)
+     VALUES (7, 'artist', ?, ?, 1)`,
+  ).run(`artist:${favMbid}`, JSON.stringify({ id: favMbid, name: "Starred Artist" }));
+  db.prepare(
+    `INSERT INTO spotify_import_artists (user_id, artist, plays, score, liked_tracks, followed, imported_at)
+     VALUES (7, 'Imported Favorite', 5, 5, 0, 0, 1)`,
+  ).run();
+
   dbOps.updateDiscoveryCache({
     recommendations: [
-      { id: "41", name: "Canonical Alias" },
-      { id: "library-mbid", name: "Mbid Alias" },
-      { foreignArtistId: "provider-id", name: "Provider Alias" },
-      { name: "library artist" },
-      { id: "first", name: "First", scoreTotal: 10 },
+      { id: knownMbid, name: "Played Often", scoreTotal: 100 },
+      { id: favMbid, name: "Starred Artist", scoreTotal: 90 },
+      { name: "imported favorite", scoreTotal: 80 },
+      { id: namesakeMbid, name: "Played Often", scoreTotal: 70 },
+      { id: "library-mbid", name: "Library Artist", scoreTotal: 60 },
+      { id: "casual", name: "Casual Play", scoreTotal: 50 },
       { id: "second", name: "Second", scoreTotal: 1 },
     ],
-    globalTop: [{ name: "Library Artist" }, { name: "Global" }],
+    globalTop: [{ name: "Library Artist" }, { name: "Played Often" }],
   });
   persistedDiscovery.reloadDiscoveryPersistedCache();
-  const { body } = await getUserDiscovery(7, 1, 1);
-  assert.equal(body.recommendationCount, 2);
+
+  const { body } = await getUserDiscovery(7, 2, 1);
+  assert.equal(body.recommendationCount, 4);
   assert.deepEqual(
     body.recommendations.map((artist) => artist.name),
-    ["Second"],
+    ["Library Artist", "Casual Play"],
   );
   assert.deepEqual(
     body.globalTop.map((artist) => artist.name),
-    ["Global"],
+    ["Library Artist", "Played Often"],
   );
-  db.prepare("DELETE FROM library_artists").run();
-  assert.equal((await getUserDiscovery(7, 0)).body.recommendationCount, 6);
+
+  assert.equal((await getUserDiscovery(8, 0)).body.recommendationCount, 7);
 });
 
 test("cached discovery applies per-user blocks to recommendations and trending artists", async () => {
@@ -94,20 +120,29 @@ test("cached discovery applies per-user blocks to recommendations and trending a
   assert.equal((await getUserDiscovery(7, 0)).body.globalTop.length, 1);
 });
 
-test("cached discovery hides an artist once the library learns its MBID", async () => {
+test("cached discovery keeps an artist added to the library, and hides it once the user stars it", async () => {
   const mbid = "00000000-0000-4000-8000-000000000041";
+  db.prepare(
+    `INSERT INTO users (id, username, password_hash) VALUES (7, 'u7', 'h'), (8, 'u8', 'h')`,
+  ).run();
   libraryStore.upsertLibraryArtist({
-    identityKey: libraryStore.buildFallbackIdentityKey("artist", "Artist X"),
+    identityKey: mbid,
+    mbid,
     name: "Artist X",
   });
-  db.prepare(`INSERT INTO library_artists (identity_key, name, created_at, updated_at)
-    VALUES ('newest-write', 'Newest Write', 1, 9000000000000000)`).run();
-  dbOps.updateDiscoveryCache({ recommendations: [{ id: mbid, name: "Artist X (alias)" }] });
+  dbOps.updateDiscoveryCache({ recommendations: [{ id: mbid, name: "Artist X" }] });
   persistedDiscovery.reloadDiscoveryPersistedCache();
   assert.equal((await getUserDiscovery(7, 0)).body.recommendationCount, 1);
 
-  libraryStore.upsertLibraryArtist({ identityKey: mbid, mbid, name: "Artist X" });
+  db.prepare(
+    `INSERT INTO subsonic_stars (user_id, entity_kind, entity_key, created_at)
+     VALUES (7, 'artist', ?, 1)`,
+  ).run(mbid);
   assert.equal((await getUserDiscovery(7, 0)).body.recommendationCount, 0);
+  assert.equal((await getUserDiscovery(8, 0)).body.recommendationCount, 1);
+
+  db.prepare("DELETE FROM subsonic_stars WHERE user_id = 7").run();
+  assert.equal((await getUserDiscovery(7, 0)).body.recommendationCount, 1);
 });
 
 test("served picks say whether they came through another pick and when they were first seen", async () => {
@@ -174,9 +209,29 @@ test("GET /api/discover/home bundles discovery, status, feedback, layout, librar
     topGenres: ["Ambient"],
   });
   persistedDiscovery.reloadDiscoveryPersistedCache();
-  db.prepare(
-    "INSERT OR REPLACE INTO library_artists (identity_key, mbid, name, created_at, updated_at) VALUES (?, ?, ?, 1, 1)",
-  ).run(`mbid:${inLibMbid}`, inLibMbid, "Owned Artist");
+  const artist = libraryStore.upsertLibraryArtist({
+    identityKey: `mbid:${inLibMbid}`,
+    mbid: inLibMbid,
+    name: "Owned Artist",
+  });
+  const album = libraryStore.upsertLibraryAlbum({
+    identityKey: "album:owned",
+    artistId: artist.id,
+    title: "Owned Album",
+  });
+  const track = libraryStore.upsertLibraryTrack({
+    identityKey: "track:owned",
+    title: "Owned Track",
+    artistName: "Owned Artist",
+  });
+  libraryStore.linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: 1 });
+  libraryStore.upsertLibraryMediaFile({
+    trackId: track.id,
+    albumId: album.id,
+    source: "aurral",
+    path: "/music/owned.flac",
+    format: "flac",
+  });
 
   try {
     const unauthed = await api.request("/discover/home");
@@ -193,15 +248,16 @@ test("GET /api/discover/home bundles discovery, status, feedback, layout, librar
       recentReleases: unknown[];
       libraryLookup: Record<string, boolean>;
     };
-    assert.deepEqual(
-      body.discover.recommendations.map((artist) => artist.name),
-      ["New Artist"],
-    );
+    assert.deepEqual(body.discover.recommendations.map((artist) => artist.name).sort(), [
+      "New Artist",
+      "Owned Artist",
+    ]);
     assert.deepEqual(body.discover.topGenres, ["Ambient"]);
     assert.equal(typeof body.status.isUpdating, "boolean");
     assert.equal(Array.isArray(body.feedback), true);
     assert.equal(Array.isArray(body.recentlyAdded), true);
     assert.equal(Array.isArray(body.recentReleases), true);
+    assert.equal(body.libraryLookup[inLibMbid], true);
     assert.equal(body.libraryLookup[missingMbid], false);
   } finally {
     db.prepare("DELETE FROM library_artists WHERE mbid = ?").run(inLibMbid);
