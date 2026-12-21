@@ -30,7 +30,7 @@
   "devDependencies": {
     "@vitejs/plugin-react": "^6.3.1",
     "postcss": "^8.5.35",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4000",
     "vite-plugin-pwa": "^2.0.0",
     "vite-plus": "1.11.0"
   }

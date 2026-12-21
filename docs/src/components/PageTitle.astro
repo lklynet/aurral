@@ -5,16 +5,14 @@ import connectLockup from "../assets/aurral-connect.svg";
 const { id, data } = Astro.locals.starlightRoute.entry;
 ---
 
-{
-  id === "using/connect" ? (
-    <h1 id="_top" class="lockup">
-      <span class="sr-only">{data.title}</span>
-      <img src={connectLockup.src} alt="" width="300" height="39" />
-    </h1>
-  ) : (
-    <Default />
-  )
-}
+{id === "using/connect" ? (
+  <h1 id="_top" class="lockup">
+    <span class="sr-only">{data.title}</span>
+    <img src={connectLockup.src} alt="" width="300" height="39" />
+  </h1>
+) : (
+  <Default />
+)}
 
 <style>
   .lockup {
