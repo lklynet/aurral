@@ -2770,6 +2770,13 @@ test("album Re-search records torrent, Tidarr, Deezer and video keys, skipping i
     assert.ok(
       (job.deniedRemoteSources || []).some(([id, key]) => id === source && key === expected),
     );
+    assert.deepEqual(
+      db
+        .prepare("SELECT DISTINCT explicit FROM rejected_download_sources WHERE candidate_key = ?")
+        .pluck()
+        .all(expected),
+      [1],
+    );
   }
   const ambiguous = await albumResearchFixture(t, "research-deezer-ambiguous", "deemix");
   assert.partialDeepStrictEqual((await ambiguous.run()).result, {

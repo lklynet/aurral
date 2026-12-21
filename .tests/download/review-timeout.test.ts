@@ -13,9 +13,10 @@ const [
   state,
   { db },
   { downloadTracker },
-  { retryStaleReviews, approveBlockedJob },
+  { retryStaleReviews, approveBlockedJob, denyBlockedJob },
   { withDownloadImportLock },
   { slskdClient },
+  { retryTrackDownload },
 ] = await setupIsolatedBackend(
   "review-timeout",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -23,6 +24,7 @@ const [
   () => import("../../backend/services/downloadJobs/blockedJobReview.ts"),
   () => import("../../backend/services/downloadJobs/downloadLocks.ts"),
   () => import("../../backend/services/slskdClient.ts"),
+  () => import("../../backend/services/albumJobs.ts"),
 );
 const HOUR = 60 * 60 * 1000;
 let sequence = 0;
@@ -91,6 +93,33 @@ test.each([
     assert.deepEqual(job.deniedRemoteSources ?? [], []);
   },
 );
+
+test("retrying a song allows sources Aurral rejected but not ones the user denied", async () => {
+  const album = { artistName: "The Band", albumName: "Album", albumMbid: "album-1" };
+  const jobId = createTrackedJob(downloadTracker, { ...album, trackName: "Retried" }, "library");
+  const otherId = createTrackedJob(downloadTracker, { ...album, trackName: "Other" }, "library");
+  assert.ok(jobId != null && otherId != null);
+  const review = async (releaseGuid: string, settle: () => Promise<unknown>) => {
+    const stagingPath = path.join(state.baseDir, `held-${++sequence}`, "Retried.flac");
+    await fs.mkdir(path.dirname(stagingPath), { recursive: true });
+    await fs.writeFile(stagingPath, "held audio");
+    downloadTracker.setDownloading(jobId);
+    downloadTracker.updateDownloadMetadata(jobId, { downloadSource: "ytdlp", releaseGuid });
+    downloadTracker.setBlocked(jobId, "duration conflicts", stagingPath);
+    await settle();
+  };
+  await review("denied", () => denyBlockedJob(jobId));
+  await review("timed-out", () => retryStaleReviews(Date.now() + 73 * HOUR));
+  downloadTracker.recordDeniedSource(jobId, "usenet", "album:failed");
+  downloadTracker.recordDeniedSource(otherId, "ytdlp", "other");
+  assert.equal(trackedJob(downloadTracker, jobId).deniedRemoteSources?.length, 3);
+
+  downloadTracker.setFailed(jobId, "No results");
+  assert.equal((await retryTrackDownload(jobId)).status, "pending");
+
+  assert.deepEqual(trackedJob(downloadTracker, jobId).deniedRemoteSources, [["ytdlp", "denied"]]);
+  assert.deepEqual(trackedJob(downloadTracker, otherId).deniedRemoteSources, [["ytdlp", "other"]]);
+});
 
 test("a timeout waits for an approval in progress and leaves the approved song alone", async () => {
   const held = await holdForReview("Approving");

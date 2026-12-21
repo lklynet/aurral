@@ -41,6 +41,7 @@ import { useTrackPlayback } from "../../../hooks/useTrackPlayback";
 import { useQueueTrackActions } from "../../../hooks/useQueueTrackActions";
 import {
   canPlayTrack,
+  flowLibraryFile,
   playlistQueue,
   getTrackAvailability,
   getTrackSearchAction,
@@ -626,7 +627,11 @@ function buildTrackRowMenu<T extends PlaylistPanelTrack>(params: {
       actions={actions}
       track={track}
       onViewInfo={props.onViewTrackInfo}
-      onEditArtwork={props.onEditTrackArtwork}
+      onEditArtwork={
+        flowLibraryFile(track, props.playbackSource?.type === "flow" ? "flow" : "playlist")
+          ? undefined
+          : props.onEditTrackArtwork
+      }
       download={params.download}
       canReSearch={params.canReSearch}
       canManualReSearch={params.canManualReSearch}
