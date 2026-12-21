@@ -91,7 +91,8 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
     && chown -R nodejs:nodejs /config
 
 ENV LD_PRELOAD=libjemalloc.so.2 \
-    MALLOC_CONF=narenas:2,background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0
+    MALLOC_CONF=narenas:2,background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0 \
+    XDG_CACHE_HOME=/tmp
 
 COPY --link --from=tools /ffmpeg/ /
 COPY --link --from=tools /cloudflared/ /
