@@ -564,6 +564,77 @@ function buildAlbumPageFilters(
   return { conditions, parameters, years, unfiltered };
 }
 
+function queryAlphabeticalAlbumIds(
+  sourceFilter: string | null,
+  availableOnly: LibraryAvailability,
+  offset: number,
+  limit: number,
+): number[] | null {
+  const needed = offset + limit;
+  if (needed > 1000) return null;
+  const media = pageMediaExists("albums", sourceFilter, availableOnly);
+  const rows = db
+    .prepare<unknown[], { id: number; title: string; artist: string }>(
+      `SELECT album.id, album.title, coalesce(album.album_artist, artist.name) AS artist
+       FROM library_albums AS album INDEXED BY idx_library_albums_title
+       CROSS JOIN library_artists AS artist ON artist.id = album.artist_id
+       WHERE ${media.sql}
+       ORDER BY album.title COLLATE NOCASE`,
+    )
+    .iterate(...media.parameters);
+
+  const ids: number[] = [];
+  let skipped = 0;
+  let group: { id: number; artist: string }[] = [];
+  let groupTitle: string | undefined;
+
+  const flush = () => {
+    if (!group.length) return;
+    if (group.length > 1) {
+      group.sort(
+        (left, right) => compareSqliteNoCase(left.artist, right.artist) || left.id - right.id,
+      );
+    }
+    for (const item of group) {
+      if (skipped < offset) {
+        skipped += 1;
+        continue;
+      }
+      if (ids.length >= limit) break;
+      ids.push(item.id);
+    }
+    group = [];
+  };
+
+  for (const row of rows) {
+    const titleKey = asciiLower(row.title);
+    if (group.length > 0 && titleKey !== groupTitle) {
+      flush();
+      if (ids.length >= limit) break;
+    }
+    groupTitle = titleKey;
+    group.push({ id: row.id, artist: row.artist });
+  }
+  if (ids.length < limit) flush();
+  return ids;
+}
+
+function queryFastUnfilteredAlbumIds(
+  type: string,
+  sourceFilter: string | null,
+  availableOnly: LibraryAvailability,
+  offset: number,
+  limit: number,
+): number[] | null {
+  if (type === "newest" && availableOnly === true) {
+    return queryNewestAvailableAlbumIds(sourceFilter, offset, limit);
+  }
+  if (type === "alphabeticalByName") {
+    return queryAlphabeticalAlbumIds(sourceFilter, availableOnly, offset, limit);
+  }
+  return null;
+}
+
 function getLibraryAlbumPageIds(options: LibraryAlbumPageOptions = {}) {
   const sourceFilter = normalizeSource(options.source ?? null);
   const availableOnly = options.availableOnly ?? false;
@@ -576,8 +647,14 @@ function getLibraryAlbumPageIds(options: LibraryAlbumPageOptions = {}) {
     sourceFilter,
     availableOnly,
   );
-  if (unfiltered && type === "newest" && availableOnly === true) {
-    const fastIds = queryNewestAvailableAlbumIds(sourceFilter, boundedOffset, boundedLimit);
+  if (unfiltered) {
+    const fastIds = queryFastUnfilteredAlbumIds(
+      type,
+      sourceFilter,
+      availableOnly,
+      boundedOffset,
+      boundedLimit,
+    );
     if (fastIds !== null) return { sourceFilter, ids: fastIds };
   }
 

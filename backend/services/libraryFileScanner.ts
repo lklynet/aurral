@@ -705,19 +705,23 @@ function normalizeScanPaths(rootPath: string, filePaths: string[] | null) {
   ];
 }
 
-const trackPerformerStmt = db.prepare<
-  [string | null, string, string, string | null],
+const trackPerformerByIdStmt = db.prepare<
+  [number, string, string, string | null],
   { artist_tag: string }
 >(
   `SELECT artist_tag FROM (
-     SELECT media.path, media.artist_tag FROM library_tracks AS track
-     JOIN library_media_files AS media ON media.track_id = track.id
-     WHERE track.identity_key = ? AND media.available = 1 AND media.artist_tag IS NOT NULL AND media.path <> ?
+     SELECT path, artist_tag FROM library_media_files
+     WHERE track_id = ? AND available = 1 AND artist_tag IS NOT NULL AND path <> ?
      UNION ALL SELECT ?, ?
    ) WHERE artist_tag IS NOT NULL
    ORDER BY path
    LIMIT 1`,
 );
+
+const selectTrackIdentityForScanStmt = db.prepare<
+  [string],
+  Pick<LibraryTracksRow, "id" | "artist_name">
+>("SELECT id, artist_name FROM library_tracks WHERE identity_key = ?");
 
 const editionTitleStmt = db.prepare<[string | null], Pick<LibraryAlbumsRow, "title">>(
   `SELECT title FROM library_albums
@@ -758,10 +762,6 @@ const existingEditionTrackStmt = db.prepare<
        SELECT 1 FROM json_each(album.metadata_json, '$.trackList.recordings') WHERE value = track.mbid
      )
    LIMIT 1`,
-);
-
-const trackCreditedStmt = db.prepare(
-  "SELECT 1 FROM library_tracks WHERE identity_key = ? AND artist_name IS NOT NULL",
 );
 
 // A root with nothing in it is a drive that is not connected, so its files
@@ -861,14 +861,18 @@ function findListedTrackForScan(
 }
 
 function resolveIndexedTrackTitle(
-  albumId: number,
+  album: Pick<LibraryAlbumsRow, "id" | "metadata_json">,
   trackKey: string | null,
   record: ReturnType<typeof buildMetadataRecord>,
   listedTrack: ReturnType<typeof findListedTrackForScan>,
 ) {
   if (listedTrack && trackKey !== record.trackKey) return listedTrack.title;
   const adoptedTrackTitle =
-    trackKey === record.trackKey ? editionTrackTitleStmt.get(albumId, trackKey)?.title : null;
+    trackKey === record.trackKey &&
+    album.metadata_json &&
+    album.metadata_json.includes('"requestedRelease"')
+      ? editionTrackTitleStmt.get(album.id, trackKey)?.title
+      : null;
   if (adoptedTrackTitle && !isUnknownTitle(adoptedTrackTitle)) return adoptedTrackTitle;
   return record.title;
 }
@@ -934,7 +938,10 @@ function resolveAlbumRowTitle(
   fallbackTitle: string,
 ) {
   if (target.namedAlbum?.title) return target.namedAlbum.title;
-  return editionTitleStmt.get(target.albumKey)?.title || fallbackTitle;
+  if (target.albumKey?.startsWith("release-group:")) {
+    return editionTitleStmt.get(target.albumKey)?.title || fallbackTitle;
+  }
+  return fallbackTitle;
 }
 
 function upsertIndexedAlbumRow(params: {
@@ -961,30 +968,41 @@ function upsertIndexedAlbumRow(params: {
   return album;
 }
 
+function resolveIndexedTrackArtistName(
+  trackKey: string | null,
+  filePath: string,
+  record: ReturnType<typeof buildMetadataRecord>,
+) {
+  const existingTrack = trackKey ? selectTrackIdentityForScanStmt.get(trackKey) : undefined;
+  const performerTag = existingTrack
+    ? trackPerformerByIdStmt.get(
+        existingTrack.id,
+        filePath,
+        filePath,
+        record.trackArtistName || null,
+      )?.artist_tag
+    : record.trackArtistName || undefined;
+  return performerTag ?? (existingTrack?.artist_name != null ? null : record.artistName);
+}
+
 function upsertIndexedTrackRow(params: {
   source: string;
   filePath: string;
-  albumId: number;
+  album: Pick<LibraryAlbumsRow, "id" | "metadata_json">;
   record: ReturnType<typeof buildMetadataRecord>;
   listedTrack: ReturnType<typeof findListedTrackForScan>;
   trackKey: string | null;
   downloadedByAurral: boolean;
   effectiveSyncSearch: boolean;
 }) {
-  const { source, filePath, albumId, record, listedTrack, trackKey, effectiveSyncSearch } = params;
-  const performerTag = trackPerformerStmt.get(
-    trackKey,
-    filePath,
-    filePath,
-    record.trackArtistName || null,
-  )?.artist_tag;
-  const artistName = performerTag ?? (trackCreditedStmt.get(trackKey) ? null : record.artistName);
+  const { source, filePath, album, record, listedTrack, trackKey, effectiveSyncSearch } = params;
+  const artistName = resolveIndexedTrackArtistName(trackKey, filePath, record);
   const monitored =
     source === "readonly" ? false : source !== "aurral" || params.downloadedByAurral;
   return upsertLibraryTrack({
     identityKey: trackKey,
     mbid: listedTrack?.mbid || record.trackMbid,
-    title: resolveIndexedTrackTitle(albumId, trackKey, record, listedTrack),
+    title: resolveIndexedTrackTitle(album, trackKey, record, listedTrack),
     artistName,
     artistMbids: record.trackArtistMbids.length ? record.trackArtistMbids : null,
     metadata: {
@@ -1019,12 +1037,12 @@ function persistIndexedAlbumAndTrack(params: {
   const track = upsertIndexedTrackRow({
     source: params.source,
     filePath: params.filePath,
-    albumId: album.id,
+    album,
     record: params.record,
     listedTrack: params.listedTrack,
     trackKey: params.trackKey,
     downloadedByAurral: params.downloadedByAurral,
-    effectiveSyncSearch: params.effectiveSyncSearch,
+    effectiveSyncSearch: false,
   });
   const monitored =
     params.source === "readonly" ? false : params.source !== "aurral" || params.downloadedByAurral;
@@ -1251,13 +1269,18 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
     const readIds = setup.readSince == null ? null : libraryMediaFilesReadSince(setup.readSince);
     let readsMarkedAt = Date.now();
     const run = async () => {
+      const lookupExistingMedia = (filePath: string) => {
+        if (mediaStates && !mediaStates.has(filePath) && !seenPaths.has(filePath)) return undefined;
+        return getLibraryMediaFile({ source, path: filePath });
+      };
+
       const indexParsedFile = (
         filePath: string,
         stat: { size: number; mtimeMs: number },
         record: ReturnType<typeof buildMetadataRecord>,
         downloadedByAurral: boolean,
       ) => {
-        const existing = getLibraryMediaFile({ source, path: filePath });
+        const existing = lookupExistingMedia(filePath);
         const isLegacyPath = legacyKeyed.paths.has(filePath);
         const legacyArtistId = readLegacyArtistId(existing, isLegacyPath);
         const { artist, target } = upsertIndexedArtistAndAlbum(

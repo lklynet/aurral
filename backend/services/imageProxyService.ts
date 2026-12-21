@@ -496,6 +496,87 @@ export const optimizeImageBuffer = async <B extends Uint8Array>(
   return { buffer: optimizedBuffer, contentType: "image/webp" };
 };
 
+const inspectAndOptimizeInWorker = async <B extends Uint8Array>(
+  buffer: B,
+  contentType: string,
+  expectedFormats: Set<string>,
+  optimize: boolean,
+  profile: (typeof IMAGE_PROFILES)[keyof typeof IMAGE_PROFILES],
+) => {
+  const encoded = Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength).toString(
+    "base64",
+  );
+  let result: Awaited<ReturnType<typeof requestMediaWorker<"inspectAndOptimizeImage">>>;
+  try {
+    result = await requestMediaWorker("inspectAndOptimizeImage", [
+      encoded,
+      [...expectedFormats],
+      optimize,
+      profile.maxPx,
+      profile.quality,
+      MAX_SOURCE_IMAGE_PIXELS,
+    ]);
+  } catch {
+    throw new Error("Invalid or oversized image data");
+  }
+  if (result.mismatch) throw new Error("Image data does not match its content type");
+  if (!optimize || !result.optimizedBase64) return { buffer, contentType };
+  return { buffer: Buffer.from(result.optimizedBase64, "base64"), contentType: "image/webp" };
+};
+
+const inspectAndOptimizeLocally = async <B extends Uint8Array>(
+  buffer: B,
+  contentType: string,
+  expectedFormats: Set<string>,
+  optimize: boolean,
+  profile: (typeof IMAGE_PROFILES)[keyof typeof IMAGE_PROFILES],
+) => {
+  const sharp = await getSharp();
+  const image = sharp(buffer, { animated: false, limitInputPixels: MAX_SOURCE_IMAGE_PIXELS });
+  let metadata: { width?: number; height?: number; format?: string };
+  try {
+    metadata = await image.metadata();
+  } catch {
+    throw new Error("Invalid or oversized image data");
+  }
+  if (
+    !metadata.width ||
+    !metadata.height ||
+    !metadata.format ||
+    !expectedFormats.has(metadata.format)
+  ) {
+    throw new Error("Image data does not match its content type");
+  }
+  if (!optimize) return { buffer, contentType };
+  const optimizedBuffer = await image
+    .rotate()
+    .resize({
+      width: profile.maxPx,
+      height: profile.maxPx,
+      fit: "inside",
+      withoutEnlargement: true,
+    })
+    .webp({ quality: profile.quality })
+    .toBuffer();
+  return { buffer: optimizedBuffer, contentType: "image/webp" };
+};
+
+export const inspectAndOptimizeImageBuffer = async <B extends Uint8Array>(
+  buffer: B,
+  contentType: string,
+  imageProfile = "library",
+) => {
+  if (!isOwnKey(IMAGE_FORMATS_BY_CONTENT_TYPE, contentType)) {
+    throw new Error("Unsupported image content type");
+  }
+  const expectedFormats = IMAGE_FORMATS_BY_CONTENT_TYPE[contentType];
+  const optimize = OPTIMIZABLE_CONTENT_TYPES.has(contentType);
+  const profile = IMAGE_PROFILES[normalizeImageProfile(imageProfile)];
+  return shouldOffloadMedia()
+    ? inspectAndOptimizeInWorker(buffer, contentType, expectedFormats, optimize, profile)
+    : inspectAndOptimizeLocally(buffer, contentType, expectedFormats, optimize, profile);
+};
+
 export const resizeImageFile = (filePath: string, width: number) =>
   resizeQueue.add(async () => {
     if (shouldOffloadMedia()) {
@@ -699,8 +780,7 @@ const fetchRemoteImageOnce = async (sourceUrl: string) => {
       }
 
       const buffer = await readBoundedResponse(response);
-      const metadata = await inspectImageBuffer(buffer, contentType);
-      return { buffer, contentType, metadata };
+      return { buffer, contentType };
     }
   } finally {
     clearTimeout(timer);
@@ -709,7 +789,7 @@ const fetchRemoteImageOnce = async (sourceUrl: string) => {
   throw new Error("Too many upstream image redirects");
 };
 
-export const fetchRemoteImage = async (sourceUrl: string) => {
+const fetchRemoteImageRaw = async (sourceUrl: string) => {
   try {
     return await fetchRemoteImageOnce(sourceUrl);
   } catch (error) {
@@ -723,10 +803,16 @@ export const fetchRemoteImage = async (sourceUrl: string) => {
   }
 };
 
+export const fetchRemoteImage = async (sourceUrl: string) => {
+  const { buffer, contentType } = await fetchRemoteImageRaw(sourceUrl);
+  const metadata = await inspectImageBuffer(buffer, contentType);
+  return { buffer, contentType, metadata };
+};
+
 export const fetchOptimizedImage = (sourceUrl: string) =>
   imageWorkQueue.add(async () => {
-    const image = await fetchRemoteImage(normalizeKnownImageUrl(sourceUrl));
-    return optimizeImageBuffer(image.buffer, image.contentType);
+    const image = await fetchRemoteImageRaw(normalizeKnownImageUrl(sourceUrl));
+    return inspectAndOptimizeImageBuffer(image.buffer, image.contentType);
   });
 
 const fetchAndCacheImage = (sourceUrl: string, imageProfile = "library") =>
@@ -741,8 +827,12 @@ const fetchAndWriteImage = async (sourceUrl: string, imageProfile = "library") =
   }
   const profile = normalizeImageProfile(imageProfile);
 
-  const sourceImage = await fetchRemoteImage(normalizedSourceUrl);
-  const optimized = await optimizeImageBuffer(sourceImage.buffer, sourceImage.contentType, profile);
+  const sourceImage = await fetchRemoteImageRaw(normalizedSourceUrl);
+  const optimized = await inspectAndOptimizeImageBuffer(
+    sourceImage.buffer,
+    sourceImage.contentType,
+    profile,
+  );
 
   return writeCacheEntry(
     buildImageCacheKey(normalizedSourceUrl, profile),

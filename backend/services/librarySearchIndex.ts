@@ -43,6 +43,30 @@ export type LibrarySearch = NonNullable<ReturnType<typeof parseLibrarySearch>>;
 
 type SearchDocumentRow = [string, number, string, string, string, string, string];
 let upsertDocument: Statement<SearchDocumentRow> | undefined;
+let selectArtistForSearchStmt:
+  | Statement<[number], Pick<LibraryArtistsRow, "id" | "name">>
+  | undefined;
+let selectArtistAlbumsForSearchStmt: Statement<[number], Pick<LibraryAlbumsRow, "id">> | undefined;
+let selectAlbumTrackIdsForSearchStmt:
+  | Statement<[number], Pick<LibraryAlbumTracksRow, "track_id">>
+  | undefined;
+let selectAlbumForSearchStmt:
+  | Statement<
+      [number],
+      Pick<LibraryAlbumsRow, "id" | "title" | "album_artist"> & { artist_name: string }
+    >
+  | undefined;
+let selectTrackForSearchStmt:
+  | Statement<
+      [number],
+      Pick<LibraryTracksRow, "id" | "title"> & {
+        artist_name: string;
+        album_name: string;
+        document_fields: string | null;
+      }
+    >
+  | undefined;
+let deleteSearchDocumentStmt: Statement<[string, number]> | undefined;
 
 function upsertSearchDocument(
   kind: string,
@@ -83,25 +107,23 @@ function upsertSearchDocument(
 
 export function syncLibrarySearchArtist(artistId: unknown) {
   if (!indexAvailable) return false;
-  const artist = db
-    .prepare<[number], Pick<LibraryArtistsRow, "id" | "name">>(
-      "SELECT id, name FROM library_artists WHERE id = ?",
-    )
-    .get(Number(artistId));
+  selectArtistForSearchStmt ??= db.prepare<[number], Pick<LibraryArtistsRow, "id" | "name">>(
+    "SELECT id, name FROM library_artists WHERE id = ?",
+  );
+  const artist = selectArtistForSearchStmt.get(Number(artistId));
   if (!artist) return false;
   const changed = upsertSearchDocument("artist", artist.id, artist.name, "", "");
   if (!changed) return false;
-  for (const album of db
-    .prepare<[number], Pick<LibraryAlbumsRow, "id">>(
-      "SELECT id FROM library_albums WHERE artist_id = ?",
-    )
-    .all(artist.id)) {
+  selectArtistAlbumsForSearchStmt ??= db.prepare<[number], Pick<LibraryAlbumsRow, "id">>(
+    "SELECT id FROM library_albums WHERE artist_id = ?",
+  );
+  selectAlbumTrackIdsForSearchStmt ??= db.prepare<
+    [number],
+    Pick<LibraryAlbumTracksRow, "track_id">
+  >("SELECT track_id FROM library_album_tracks WHERE album_id = ?");
+  for (const album of selectArtistAlbumsForSearchStmt.all(artist.id)) {
     syncLibrarySearchAlbum(album.id);
-    for (const track of db
-      .prepare<[number], Pick<LibraryAlbumTracksRow, "track_id">>(
-        "SELECT track_id FROM library_album_tracks WHERE album_id = ?",
-      )
-      .all(album.id)) {
+    for (const track of selectAlbumTrackIdsForSearchStmt.all(album.id)) {
       syncLibrarySearchTrack(track.track_id);
     }
   }
@@ -110,17 +132,16 @@ export function syncLibrarySearchArtist(artistId: unknown) {
 
 export function syncLibrarySearchAlbum(albumId: unknown) {
   if (!indexAvailable) return false;
-  const album = db
-    .prepare<
-      [number],
-      Pick<LibraryAlbumsRow, "id" | "title" | "album_artist"> & { artist_name: string }
-    >(
-      `SELECT album.id, album.title, album.album_artist, artist.name AS artist_name
+  selectAlbumForSearchStmt ??= db.prepare<
+    [number],
+    Pick<LibraryAlbumsRow, "id" | "title" | "album_artist"> & { artist_name: string }
+  >(
+    `SELECT album.id, album.title, album.album_artist, artist.name AS artist_name
      FROM library_albums AS album
      JOIN library_artists AS artist ON artist.id = album.artist_id
      WHERE album.id = ?`,
-    )
-    .get(Number(albumId));
+  );
+  const album = selectAlbumForSearchStmt.get(Number(albumId));
   if (!album) return false;
   return upsertSearchDocument(
     "album",
@@ -135,16 +156,15 @@ export function syncLibrarySearchAlbum(albumId: unknown) {
 
 export function syncLibrarySearchTrack(trackId: unknown) {
   if (!indexAvailable) return false;
-  const track = db
-    .prepare<
-      [number],
-      Pick<LibraryTracksRow, "id" | "title"> & {
-        artist_name: string;
-        album_name: string;
-        document_fields: string | null;
-      }
-    >(
-      `SELECT
+  selectTrackForSearchStmt ??= db.prepare<
+    [number],
+    Pick<LibraryTracksRow, "id" | "title"> & {
+      artist_name: string;
+      album_name: string;
+      document_fields: string | null;
+    }
+  >(
+    `SELECT
        track.id,
        track.title,
        trim(coalesce(track.artist_name, '') || ' ' || coalesce(group_concat(DISTINCT artist.name), '')) AS artist_name,
@@ -159,8 +179,8 @@ export function syncLibrarySearchTrack(trackId: unknown) {
      LEFT JOIN library_artists AS artist ON artist.id = album.artist_id
      WHERE track.id = ?
      GROUP BY track.id`,
-    )
-    .get(Number(trackId));
+  );
+  const track = selectTrackForSearchStmt.get(Number(trackId));
   if (!track) return false;
   return upsertSearchDocument(
     "track",
@@ -174,13 +194,10 @@ export function syncLibrarySearchTrack(trackId: unknown) {
 
 export function removeLibrarySearchDocument(entityKind: unknown, entityId: unknown) {
   if (!indexAvailable) return false;
-  return (
-    db
-      .prepare<[string, number]>(
-        "DELETE FROM library_search_documents WHERE entity_kind = ? AND entity_id = ?",
-      )
-      .run(String(entityKind || ""), Number(entityId)).changes > 0
+  deleteSearchDocumentStmt ??= db.prepare<[string, number]>(
+    "DELETE FROM library_search_documents WHERE entity_kind = ? AND entity_id = ?",
   );
+  return deleteSearchDocumentStmt.run(String(entityKind || ""), Number(entityId)).changes > 0;
 }
 
 export function rebuildLibrarySearchIndex() {

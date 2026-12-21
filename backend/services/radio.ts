@@ -2,7 +2,6 @@ import { db, getLibraryRevision } from "../config/db-sqlite.ts";
 import { genreKey } from "../../lib/genreKey.ts";
 import type { LibraryArtistsRow } from "../db/rows.ts";
 import {
-  effectiveTrackGenreJoin,
   effectiveTrackTierCaseSql,
   loadDirectGenresBatch,
   resolveEffectiveAlbumGenres,
@@ -526,30 +525,86 @@ function candidateTracks(artistIds: number[], wholeCatalogIds: number[], genres:
       )
       .all(...artistIds);
   }
-  const wholeClause = wholeCatalogIds.length
-    ? `album.artist_id IN (${placeholders(wholeCatalogIds)})`
-    : "0";
-  const genreJoin = genres.length
-    ? effectiveTrackGenreJoin("album.id", "album.artist_id", "track.id", "effectiveGenre")
-    : "";
-  const genreClause = genres.length ? `effectiveGenre.genre_key IN (${placeholders(genres)})` : "0";
-  return db
-    .prepare<unknown[], Candidate>(
-      `SELECT ${CANDIDATE_COLUMNS}
+  if (!genres.length) {
+    if (!wholeCatalogIds.length) return [];
+    return db
+      .prepare<number[], Candidate>(
+        `SELECT ${CANDIDATE_COLUMNS} ${CANDIDATE_FROM}
+           AND album.artist_id IN (${placeholders(wholeCatalogIds)})
+         GROUP BY track.id`,
+      )
+      .all(...wholeCatalogIds);
+  }
+  const wholeSet = new Set(wholeCatalogIds);
+  const genreArtistIds = artistIds.filter((id) => !wholeSet.has(id));
+  const genrePlaceholders = placeholders(genres);
+  const branches: string[] = [];
+  const params: unknown[] = [];
+  if (wholeCatalogIds.length) {
+    branches.push(
+      `SELECT track.id AS trackId, album.artist_id AS artistId, album.id AS albumId,
+              track.identity_key AS trackKey, artist.identity_key AS artistKey
+       FROM library_albums AS album
+       JOIN library_artists AS artist ON artist.id = album.artist_id
+       JOIN library_album_tracks AS link ON link.album_id = album.id
+       JOIN library_tracks AS track ON track.id = link.track_id
+       WHERE album.artist_id IN (${placeholders(wholeCatalogIds)})
+         AND EXISTS (
+           SELECT 1 FROM library_media_files AS media
+           WHERE media.track_id = track.id AND media.available = 1
+         )`,
+    );
+    params.push(...wholeCatalogIds);
+  }
+  if (genreArtistIds.length) {
+    branches.push(
+      `SELECT c.trackId, c.artistId, c.albumId, c.trackKey, c.artistKey
+       FROM (
+         SELECT track.id AS trackId, album.artist_id AS artistId, album.id AS albumId,
+                track.identity_key AS trackKey, artist.identity_key AS artistKey,
+                ${effectiveTrackTierCaseSql("album.id", "album.artist_id", "track.id")} AS tier
          FROM library_albums AS album
          JOIN library_artists AS artist ON artist.id = album.artist_id
          JOIN library_album_tracks AS link ON link.album_id = album.id
          JOIN library_tracks AS track ON track.id = link.track_id
-         ${genreJoin}
-         WHERE EXISTS (
-           SELECT 1 FROM library_media_files AS media
-           WHERE media.track_id = track.id AND media.available = 1
-         )
-           AND album.artist_id IN (${placeholders(artistIds)})
-           AND (${wholeClause} OR ${genreClause})
-         GROUP BY track.id`,
+         WHERE album.artist_id IN (${placeholders(genreArtistIds)})
+           AND (
+             album.id IN (SELECT entity_id FROM library_entity_genres WHERE entity_kind = 'albums' AND genre_key IN (${genrePlaceholders}))
+             OR album.artist_id IN (SELECT entity_id FROM library_entity_genres WHERE entity_kind = 'artists' AND genre_key IN (${genrePlaceholders}))
+             OR track.id IN (SELECT entity_id FROM library_entity_genres WHERE entity_kind = 'tracks' AND genre_key IN (${genrePlaceholders}))
+           )
+           AND EXISTS (
+             SELECT 1 FROM library_media_files AS media
+             WHERE media.track_id = track.id AND media.available = 1
+           )
+       ) AS c
+       WHERE (c.tier = 1 AND EXISTS (SELECT 1 FROM library_entity_genres AS g WHERE g.entity_kind = 'albums' AND g.entity_id = c.albumId AND g.source = 'catalog' AND g.genre_key IN (${genrePlaceholders})))
+          OR (c.tier = 2 AND EXISTS (SELECT 1 FROM library_entity_genres AS g WHERE g.entity_kind = 'artists' AND g.entity_id = c.artistId AND g.source = 'catalog' AND g.genre_key IN (${genrePlaceholders})))
+          OR (c.tier = 3 AND EXISTS (SELECT 1 FROM library_entity_genres AS g WHERE g.entity_kind = 'tracks' AND g.entity_id = c.trackId AND g.source = 'catalog' AND g.genre_key IN (${genrePlaceholders})))
+          OR (c.tier = 4 AND EXISTS (SELECT 1 FROM library_entity_genres AS g WHERE g.entity_kind = 'albums' AND g.entity_id = c.albumId AND g.source = 'file' AND g.genre_key IN (${genrePlaceholders})))
+          OR (c.tier = 5 AND EXISTS (SELECT 1 FROM library_entity_genres AS g WHERE g.entity_kind = 'artists' AND g.entity_id = c.artistId AND g.source = 'file' AND g.genre_key IN (${genrePlaceholders})))
+          OR (c.tier = 6 AND EXISTS (SELECT 1 FROM library_entity_genres AS g WHERE g.entity_kind = 'tracks' AND g.entity_id = c.trackId AND g.source = 'file' AND g.genre_key IN (${genrePlaceholders})))`,
+    );
+    params.push(
+      ...genreArtistIds,
+      ...genres,
+      ...genres,
+      ...genres,
+      ...genres,
+      ...genres,
+      ...genres,
+      ...genres,
+      ...genres,
+      ...genres,
+    );
+  }
+  return db
+    .prepare<unknown[], Candidate>(
+      `SELECT trackId, artistId, MIN(albumId) AS albumId, trackKey, artistKey
+       FROM (${branches.join(" UNION ALL ")})
+       GROUP BY trackId`,
     )
-    .all(...artistIds, ...wholeCatalogIds, ...genres);
+    .all(...params);
 }
 
 function soundCandidates(ids: number[], userId: number | null, limit: number) {

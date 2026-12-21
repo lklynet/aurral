@@ -19,8 +19,7 @@ import type {
 import {
   MAX_SOURCE_IMAGE_BYTES,
   fetchOptimizedImage,
-  inspectImageBuffer,
-  optimizeImageBuffer,
+  inspectAndOptimizeImageBuffer,
   resizeImageFile,
 } from "./imageProxyService.ts";
 import { getArtistImage } from "./imageService.ts";
@@ -290,8 +289,7 @@ export function libraryAlbumCoverUrlsByPath(filePaths: readonly string[]) {
 async function renderCover(buffer: Uint8Array | undefined, contentType: string) {
   if (!buffer?.length || buffer.length > MAX_SOURCE_IMAGE_BYTES) return null;
   try {
-    await inspectImageBuffer(buffer, contentType);
-    return await optimizeImageBuffer(buffer, contentType);
+    return await inspectAndOptimizeImageBuffer(buffer, contentType);
   } catch {
     return null;
   }

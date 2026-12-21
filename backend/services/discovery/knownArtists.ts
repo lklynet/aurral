@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { db } from "../../config/db-sqlite.ts";
+import { db, getDatabaseRevision } from "../../config/db-sqlite.ts";
 import type { LibraryArtistsRow, LibraryTracksRow } from "../../db/rows.ts";
 import { buildArtistMatchKeySet, type ArtistMatchFields } from "../../../lib/artistMatch.ts";
 import {
@@ -35,11 +35,17 @@ const knownArtistsStmt = db.prepare<
   WHERE user_id = @userId AND (plays >= @minPlays OR liked_tracks > 0 OR followed = 1)
 `);
 
-export const getUserKnownArtistKeys = (
-  userId: number | null,
-  extra: readonly ArtistMatchFields[] = [],
-) => {
-  if (userId == null || userId <= 0) return buildArtistMatchKeySet(extra);
+const knownArtistRowsCache = new Map<number, ArtistMatchFields[]>();
+let knownArtistRowsRevision: string | undefined;
+
+const readKnownArtistRows = (userId: number): ArtistMatchFields[] => {
+  const revision = getDatabaseRevision();
+  if (revision !== knownArtistRowsRevision) {
+    knownArtistRowsCache.clear();
+    knownArtistRowsRevision = revision;
+  }
+  const cached = knownArtistRowsCache.get(userId);
+  if (cached) return cached;
   const rows = knownArtistsStmt.all({ userId, minPlays: MIN_KNOWN_PLAYS }).flatMap((row) => {
     const performer = resolveTrackPerformer(
       { artistName: withoutFeaturedArtists(row.artist_name) },
@@ -49,7 +55,17 @@ export const getUserKnownArtistKeys = (
       ? [{ artistName: performer.name, mbid: performer.mbid }]
       : [];
   });
-  return buildArtistMatchKeySet([...rows, ...extra]);
+  if (knownArtistRowsCache.size >= 64) knownArtistRowsCache.clear();
+  knownArtistRowsCache.set(userId, rows);
+  return rows;
+};
+
+export const getUserKnownArtistKeys = (
+  userId: number | null,
+  extra: readonly ArtistMatchFields[] = [],
+) => {
+  if (userId == null || userId <= 0) return buildArtistMatchKeySet(extra);
+  return buildArtistMatchKeySet([...readKnownArtistRows(userId), ...extra]);
 };
 
 export const artistKeySetSignature = (keys: ReadonlySet<string>) =>

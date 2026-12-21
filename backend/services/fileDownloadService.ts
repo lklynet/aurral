@@ -85,7 +85,7 @@ async function sendFiles(req: IncomingMessage, res: ServerResponse, name: string
   if (single && files.length === 1) {
     if (!(await stat(single.path)).isFile()) return false;
     attachment(res, single.name);
-    return sendAudioFile(req, res, single.path);
+    return sendAudioFile(req, res, single.path, single.path, { includeLoudness: false });
   }
   const plan = await planZip(files);
   attachment(res, `${name}.zip`);

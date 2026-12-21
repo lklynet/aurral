@@ -75,9 +75,10 @@ const knownProgress = `CASE WHEN count(*) FILTER (WHERE d.status NOT IN ('pendin
 const groupOrder =
   "CASE WHEN key IN ('background','upgrades') THEN 2 WHEN kind='flow' THEN 1 ELSE 0 END, downloading DESC,latest DESC,key";
 
-export function activityGroups(user: RequestUser, page: Page = {}, limit = 25) {
-  const rows = db
-    .prepare<ReturnType<typeof params>, (Group | { key: null }) & { total: number }>(`
+const activityGroupsStmt = db.prepare<
+  ReturnType<typeof params>,
+  (Group | { key: null }) & { total: number }
+>(`
     WITH ${sources}, grouped AS MATERIALIZED (
       SELECT ${groupKey} AS key, count(*) AS remaining, max(j.created_at) AS latest,max(j.status='downloading') AS downloading,
         j.album_name, j.album_mbid, j.track_name, j.artist_name, j.request_group_id, j.cause,
@@ -112,13 +113,15 @@ export function activityGroups(user: RequestUser, page: Page = {}, limit = 25) {
           AND (d.owner_id=page.sourceId OR (d.owner_id='library' AND coalesce(d.cause_playlist_id,d.started_by_playlist)=page.sourceId))
       ) WHEN key LIKE 'request:%' THEN (
         SELECT ${knownProgress} FROM download_jobs d WHERE d.request_group_id=page.request_group_id
-        AND d.owner_id='library' AND d.upgrade_for_job_id IS NULL
+        AND +d.owner_id='library' AND d.upgrade_for_job_id IS NULL
       ) END AS added,
       CASE WHEN key NOT IN ('upgrades','background') THEN sourceId END AS playlistId,
       CASE WHEN key LIKE 'request:%' OR key LIKE 'album:%' THEN artist_name END AS artistName,
       CASE WHEN key NOT IN ('upgrades','background') THEN album_mbid END AS albumMbid
-    FROM (SELECT count(*) AS total FROM grouped) LEFT JOIN page ON true ORDER BY ${groupOrder}`)
-    .all(params(user, page, limit));
+    FROM (SELECT count(*) AS total FROM grouped) LEFT JOIN page ON true ORDER BY ${groupOrder}`);
+
+export function activityGroups(user: RequestUser, page: Page = {}, limit = 25) {
+  const rows = activityGroupsStmt.all(params(user, page, limit));
   const groups = rows.flatMap(({ total: _, ...group }) => (group.key === null ? [] : [group]));
   const syncSources = playlistSyncSources(
     groups.flatMap((group) => (group.playlistId ? [group.playlistId] : [])),
@@ -275,13 +278,13 @@ export function activityOverview(user: RequestUser) {
   };
 }
 
-export function activitySnapshot(user: RequestUser, countsOnly = false) {
-  const imports = db
-    .prepare<ReturnType<typeof viewer>, { name: string; total: number }>(
-      `SELECT coalesce(payload->>'$.name','Playlist') AS name, count(*) OVER () AS total
+const snapshotImportsStmt = db.prepare<ReturnType<typeof viewer>, { name: string; total: number }>(
+  `SELECT coalesce(payload->>'$.name','Playlist') AS name, count(*) OVER () AS total
       ${pendingImports} ORDER BY created_at, id LIMIT 1`,
-    )
-    .get(viewer(user));
+);
+
+export function activitySnapshot(user: RequestUser, countsOnly = false) {
+  const imports = snapshotImportsStmt.get(viewer(user));
   return {
     queue: activityItems(user, { view: "queue" }, countsOnly ? 0 : 2),
     review: activityItems(user, { view: "review" }, countsOnly ? 0 : 3),
@@ -292,9 +295,10 @@ export function activitySnapshot(user: RequestUser, countsOnly = false) {
   };
 }
 
-export function downloadControls(user: RequestUser) {
-  const counts = db
-    .prepare<ReturnType<typeof viewer>, { cancelable: number; retryable: number }>(`
+const downloadControlsStmt = db.prepare<
+  ReturnType<typeof viewer>,
+  { cancelable: number; retryable: number }
+>(`
     WITH ${sources}
     SELECT count(*) FILTER (WHERE status IN ('pending','downloading')) AS cancelable,
       count(*) FILTER (WHERE status='cancelled') AS retryable
@@ -303,8 +307,10 @@ export function downloadControls(user: RequestUser) {
       (owner_id='library' AND (@admin OR EXISTS (
         SELECT 1 FROM aurral_history WHERE id='aurral-track_download-'||j.id AND metadata->>'$.userId'=@user
       ))) OR owner_id IN (SELECT id FROM sources)
-    )`)
-    .get(viewer(user));
+    )`);
+
+export function downloadControls(user: RequestUser) {
+  const counts = downloadControlsStmt.get(viewer(user));
   return {
     cancelable: counts?.cancelable ?? 0,
     retryable: hasPermission(user, "addAlbum") ? (counts?.retryable ?? 0) : 0,

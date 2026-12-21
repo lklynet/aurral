@@ -41,14 +41,43 @@ function normalizeMbidKey(mbid: string | null | undefined): string | null {
   return cleaned || null;
 }
 
+type GenreStatements = {
+  hasCatalogGenres: boolean;
+  selectCatalogGenre?: Database.Statement<
+    [string, string],
+    { genres_json: string; status: string }
+  >;
+  selectEntityGenres?: Database.Statement<
+    [string, number],
+    { name: string; genre_key: string; rank: number; source: string }
+  >;
+  deleteEntityGenres?: Database.Statement<[string, number]>;
+  insertEntityGenre?: Database.Statement<[string, number, string, string, number, GenreSource]>;
+};
+
+const genreStatementsByDb = new WeakMap<Database.Database, GenreStatements>();
+
+function getGenreStatements(db: Database.Database): GenreStatements {
+  let entry = genreStatementsByDb.get(db);
+  if (!entry) {
+    entry = { hasCatalogGenres: false };
+    genreStatementsByDb.set(db, entry);
+  }
+  return entry;
+}
+
 function hasCatalogGenresTable(db: Database.Database) {
-  return Boolean(
+  const stmts = getGenreStatements(db);
+  if (stmts.hasCatalogGenres) return true;
+  const exists = Boolean(
     db
       .prepare(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'library_catalog_genres'",
       )
       .get(),
   );
+  if (exists) stmts.hasCatalogGenres = true;
+  return exists;
 }
 
 function readCatalogEntry(
@@ -60,11 +89,12 @@ function readCatalogEntry(
   if (!mbid) return null;
   if (cache) return cache.get(`${kind}:${mbid}`) ?? null;
   if (!hasCatalogGenresTable(db)) return null;
-  const row = db
-    .prepare<[string, string], { genres_json: string; status: string }>(
-      "SELECT genres_json, status FROM library_catalog_genres WHERE entity_kind = ? AND mbid = ?",
-    )
-    .get(kind, mbid);
+  const stmts = getGenreStatements(db);
+  stmts.selectCatalogGenre ??= db.prepare<
+    [string, string],
+    { genres_json: string; status: string }
+  >("SELECT genres_json, status FROM library_catalog_genres WHERE entity_kind = ? AND mbid = ?");
+  const row = stmts.selectCatalogGenre.get(kind, mbid);
   if (!row) return null;
   return {
     status: row.status,
@@ -72,11 +102,47 @@ function readCatalogEntry(
   };
 }
 
+function insertEntityGenreRows(
+  db: Database.Database,
+  stmts: GenreStatements,
+  rows: readonly [string, number, string, string, number, GenreSource][],
+) {
+  if (!rows.length) return;
+  stmts.insertEntityGenre ??= db.prepare<[string, number, string, string, number, GenreSource]>(
+    `INSERT OR IGNORE INTO library_entity_genres
+      (entity_kind, entity_id, name, genre_key, rank, source)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  );
+  for (const row of rows) stmts.insertEntityGenre.run(...row);
+}
+
+function entityGenresMatch(
+  existing: readonly { name: string; genre_key: string; rank: number; source: string }[],
+  nextRows: readonly [string, number, string, string, number, GenreSource][],
+) {
+  if (existing.length !== nextRows.length) return false;
+  const sortedNext = [...nextRows].sort(
+    (left, right) =>
+      left[5].localeCompare(right[5]) || left[4] - right[4] || left[3].localeCompare(right[3]),
+  );
+  return existing.every((row, index) => {
+    const next = sortedNext[index];
+    return (
+      next !== undefined &&
+      row.name === next[2] &&
+      row.genre_key === next[3] &&
+      row.rank === next[4] &&
+      row.source === next[5]
+    );
+  });
+}
+
 function replaceEntityGenres(
   db: Database.Database,
   kind: (typeof entities)[number],
   entityId: number,
   entries: { source: GenreSource; genres: string[] }[],
+  isNew = false,
 ) {
   const rows: [string, number, string, string, number, GenreSource][] = [];
   for (const entry of entries) {
@@ -85,43 +151,25 @@ function replaceEntityGenres(
       if (name && key) rows.push([kind, entityId, name, key, rank, entry.source]);
     });
   }
-  const existing = db
-    .prepare<[string, number], { name: string; genre_key: string; rank: number; source: string }>(
-      `SELECT name, genre_key, rank, source FROM library_entity_genres
-       WHERE entity_kind = ? AND entity_id = ?
-       ORDER BY source, rank, genre_key`,
-    )
-    .all(kind, entityId);
-  const sortedNext = [...rows].sort(
-    (left, right) =>
-      left[5].localeCompare(right[5]) || left[4] - right[4] || left[3].localeCompare(right[3]),
+  const stmts = getGenreStatements(db);
+  if (isNew) {
+    insertEntityGenreRows(db, stmts, rows);
+    return rows.length > 0;
+  }
+  stmts.selectEntityGenres ??= db.prepare<
+    [string, number],
+    { name: string; genre_key: string; rank: number; source: string }
+  >(
+    `SELECT name, genre_key, rank, source FROM library_entity_genres
+     WHERE entity_kind = ? AND entity_id = ?
+     ORDER BY source, rank, genre_key`,
   );
-  if (
-    existing.length === sortedNext.length &&
-    existing.every((row, index) => {
-      const next = sortedNext[index];
-      return (
-        next !== undefined &&
-        row.name === next[2] &&
-        row.genre_key === next[3] &&
-        row.rank === next[4] &&
-        row.source === next[5]
-      );
-    })
-  ) {
-    return false;
-  }
-  db.prepare<[string, number]>(
+  if (entityGenresMatch(stmts.selectEntityGenres.all(kind, entityId), rows)) return false;
+  stmts.deleteEntityGenres ??= db.prepare<[string, number]>(
     "DELETE FROM library_entity_genres WHERE entity_kind = ? AND entity_id = ?",
-  ).run(kind, entityId);
-  if (rows.length) {
-    const insert = db.prepare(
-      `INSERT OR IGNORE INTO library_entity_genres
-        (entity_kind, entity_id, name, genre_key, rank, source)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    );
-    for (const row of rows) insert.run(...row);
-  }
+  );
+  stmts.deleteEntityGenres.run(kind, entityId);
+  insertEntityGenreRows(db, stmts, rows);
   return true;
 }
 
@@ -129,9 +177,10 @@ export function syncArtistGenreIndex(
   db: Database.Database,
   artist: { id: number; name?: string | null; mbid?: string | null; metadata_json?: string | null },
   catalogCache?: Map<string, CatalogEntry>,
+  isNew = false,
 ) {
   if (isPlaceholderArtist(artist.name, artist.mbid)) {
-    return replaceEntityGenres(db, "artists", artist.id, []);
+    return replaceEntityGenres(db, "artists", artist.id, [], isNew);
   }
   const mbid = normalizeMbidKey(artist.mbid);
   const catalog = readCatalogEntry(db, "artist", mbid, catalogCache);
@@ -141,6 +190,7 @@ export function syncArtistGenreIndex(
       "artists",
       artist.id,
       catalog.genres.length ? [{ source: "catalog", genres: catalog.genres }] : [],
+      isNew,
     );
   }
   const structured = extractStructuredGenres(parseJsonSafe(artist.metadata_json));
@@ -149,6 +199,7 @@ export function syncArtistGenreIndex(
     "artists",
     artist.id,
     structured.length ? [{ source: "catalog", genres: structured }] : [],
+    isNew,
   );
 }
 
@@ -156,6 +207,7 @@ export function syncAlbumGenreIndex(
   db: Database.Database,
   album: { id: number; release_group_mbid?: string | null; metadata_json?: string | null },
   catalogCache?: Map<string, CatalogEntry>,
+  isNew = false,
 ) {
   const mbid = normalizeMbidKey(album.release_group_mbid);
   const catalog = readCatalogEntry(db, "album", mbid, catalogCache);
@@ -165,6 +217,7 @@ export function syncAlbumGenreIndex(
       "albums",
       album.id,
       catalog.genres.length ? [{ source: "catalog", genres: catalog.genres }] : [],
+      isNew,
     );
   }
   const structured = extractStructuredGenres(parseJsonSafe(album.metadata_json));
@@ -173,6 +226,7 @@ export function syncAlbumGenreIndex(
     "albums",
     album.id,
     structured.length ? [{ source: "catalog", genres: structured }] : [],
+    isNew,
   );
 }
 
@@ -180,6 +234,7 @@ export function syncTrackGenreIndex(
   db: Database.Database,
   track: { id: number; artist_mbid?: string | null; metadata_json?: string | null },
   catalogCache?: Map<string, CatalogEntry>,
+  isNew = false,
 ) {
   const entries: { source: GenreSource; genres: string[] }[] = [];
   const artistMbid = normalizeMbidKey(track.artist_mbid);
@@ -193,7 +248,7 @@ export function syncTrackGenreIndex(
   if (fileGenres.length) {
     entries.push({ source: "file", genres: fileGenres });
   }
-  return replaceEntityGenres(db, "tracks", track.id, entries);
+  return replaceEntityGenres(db, "tracks", track.id, entries, isNew);
 }
 
 export function syncCatalogMbidGenreIndex(

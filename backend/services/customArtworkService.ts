@@ -5,7 +5,7 @@ import { db } from "../config/db-sqlite.ts";
 import { resolveAurralDataDir } from "../config/data-dir.ts";
 import type { CustomArtworkRow } from "../db/rows.ts";
 import { asAppError } from "../../lib/errors.ts";
-import { inspectImageBuffer, optimizeImageBuffer, warmImageProxy } from "./imageProxyService.ts";
+import { inspectAndOptimizeImageBuffer, warmImageProxy } from "./imageProxyService.ts";
 
 const ARTWORK_DIR = path.join(resolveAurralDataDir(), "custom-artwork");
 const ENTITY_KINDS = new Set(["album", "track", "playlist-track"]);
@@ -133,8 +133,7 @@ export async function saveCustomArtworkUpload(
     const normalizedContentType = (String(contentType || "").split(";")[0] ?? "")
       .trim()
       .toLowerCase();
-    await inspectImageBuffer(buffer, normalizedContentType);
-    const optimized = await optimizeImageBuffer(buffer, normalizedContentType);
+    const optimized = await inspectAndOptimizeImageBuffer(buffer, normalizedContentType);
     return writeArtwork(target, optimized.buffer, optimized.contentType);
   });
 }
