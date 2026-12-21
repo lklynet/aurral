@@ -89,7 +89,7 @@ async function addReplacementJobs(plan: AlbumResearchPlan, ids: string[]) {
       continue;
     }
     ids.push(id);
-    downloadTracker.recordDeniedSource(id, origin.source, origin.key);
+    downloadTracker.recordDeniedSource(id, origin.source, origin.key, { explicit: true });
     recordTrackJobQueued(downloadTracker.getJob(id));
   }
 }

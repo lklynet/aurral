@@ -3,7 +3,7 @@ import { db } from "../config/db-sqlite.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { isServiceUnavailable } from "../../lib/http.ts";
 import type { LibraryArtistsRow, DownloadJobsRow } from "../db/rows.ts";
-import { resolveDownloadRoot } from "./downloadPaths.ts";
+import { isFlowsPath, resolveDownloadRoot } from "./downloadPaths.ts";
 import {
   ChangedFiles,
   countAudioFiles,
@@ -77,12 +77,14 @@ type FolderScan = {
 };
 
 const MAX_SCOPED_JOB_PATHS = 50;
-const JOB_METADATA_COLUMNS = `final_path, artist_name, album_name, track_name,
+const JOB_METADATA_COLUMNS = `final_path, owner_id, owner_type, artist_name, album_name, track_name,
   artist_mbid, album_mbid, release_mbid, track_mbid, release_year, track_number, disc_number`;
 
 type JobMetadataRow = Pick<
   DownloadJobsRow,
   | "final_path"
+  | "owner_id"
+  | "owner_type"
   | "artist_name"
   | "album_name"
   | "track_name"
@@ -136,12 +138,15 @@ function loadDoneJobMetadataRows(changedPaths: string[] | null) {
   return rows;
 }
 
-function getJobMetadataByPath(changedPaths: string[] | null = null) {
+function getJobMetadataByPath(musicRoot: string, changedPaths: string[] | null = null) {
   const rows = loadDoneJobMetadataRows(changedPaths);
+  const flowIds = new Set(flowPlaylistConfig.getFlows().map((flow: { id: string }) => flow.id));
   const byPath = new Map<string, JobMetadata>();
   for (const row of rows) {
     const filePath = String(row.final_path || "").trim();
     if (!filePath || byPath.has(path.resolve(filePath))) continue;
+    const flowOwned = flowIds.has(String(row.owner_id)) || flowIds.has(String(row.owner_type));
+    if (flowOwned && !isFlowsPath(filePath, musicRoot)) continue;
     byPath.set(path.resolve(filePath), {
       artistName: row.artist_name,
       albumName: row.album_name,
@@ -158,7 +163,7 @@ function getJobMetadataByPath(changedPaths: string[] | null = null) {
   return byPath;
 }
 
-function getLibraryFlowPaths() {
+function getLibraryFlowPaths(musicRoot: string) {
   const flowIds = flowPlaylistConfig
     .getFlows()
     .filter((flow: { showInLibrary?: boolean }) => flow.showInLibrary === true)
@@ -173,7 +178,8 @@ function getLibraryFlowPaths() {
          AND (owner_id IN (${placeholders}) OR owner_type IN (${placeholders}))`,
     )
     .all(...flowIds, ...flowIds);
-  return [...new Set(rows.map((row) => path.resolve(String(row.final_path))))];
+  const paths = new Set(rows.map((row) => path.resolve(String(row.final_path))));
+  return [...paths].filter((filePath) => isFlowsPath(filePath, musicRoot));
 }
 
 async function syncLibraryFlowFiles(
@@ -188,7 +194,7 @@ async function syncLibraryFlowFiles(
 ): Promise<FolderScan> {
   const targeted = Array.isArray(changedPaths);
   const matchesScope = targeted ? createPathScopeMatcher(changedPaths) : () => true;
-  const flowPaths = pathsWithin(musicRoot, getLibraryFlowPaths()).filter(matchesScope);
+  const flowPaths = getLibraryFlowPaths(musicRoot).filter(matchesScope);
   if (targeted && flowPaths.length === 0 && !hasFlowMediaStmt.get()) {
     return skippedScan();
   }
@@ -516,7 +522,7 @@ async function prepareScanProgress(
       isExcluded: readOnlyExclusion,
     })),
   ]);
-  progress.part("flow").total(pathsWithin(musicRoot, getLibraryFlowPaths()).length);
+  progress.part("flow").total(getLibraryFlowPaths(musicRoot).length);
 }
 
 async function scanLocalLibraryFolder(
@@ -631,7 +637,7 @@ function buildScanContext(options: ConfiguredLibraryScanOptions): ResolvedScanCo
     resumed,
     changedFiles: options.changedFiles ?? new ChangedFiles(),
     progress: options.progress ?? untrackedLibraryScan,
-    jobMetadataByPath: getJobMetadataByPath(changedPaths),
+    jobMetadataByPath: getJobMetadataByPath(musicRoot, changedPaths),
     readOnlyRoots,
     readOnlyWithin: targeted || includeReadOnly ? null : musicRoot,
     libraryExclusion: createLibraryScanExclusion("aurral", folders),

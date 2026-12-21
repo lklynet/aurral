@@ -97,7 +97,7 @@ Browser Subsonic clients such as Feishin can use `/rest` without `CORS_ORIGIN`.
 - Missing or invalid authentication returns `401`.
 - A valid account without the needed permission returns `403`.
 - The admin API key calling a user-only action returns `403`.
-- Each client can send 5,000 API requests in each 15-minute period.
+- Each signed-in account can send 5,000 requests in each 15-minute period. Requests that do not name an account (no sign in, the admin API key, plugin admin keys and local network bypass) count against the client's address instead, and a client address that sends 5,000 of them is limited for every account behind it.
 - Sign-in routes accept 10 attempts in each 15-minute period.
 
 ## Subsonic authentication

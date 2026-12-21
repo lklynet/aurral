@@ -24,6 +24,7 @@ import {
   type DownloadJob,
   type JobCause,
 } from "../downloadJobs/downloadTracker.ts";
+import { clearAutomaticRejections } from "../downloadJobs/rejectedSources.ts";
 import {
   getDownloadSourceNotConfiguredMessage,
   isAnyDownloadSourceConfigured,
@@ -439,6 +440,7 @@ function retryTrackJob(
   const retried = ctx.applyJobChange(() => {
     restoreDownloadJobCancellations([retryJob.id]);
     askJobForEdition(retryJob, ctx, true);
+    if (ctx.cause.kind === "request") clearAutomaticRejections(retryJob);
     return downloadTracker.setPending(retryJob.id, "Retrying missing Aurral album track", {
       asRetryCycle: true,
       cause: ctx.cause,

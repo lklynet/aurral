@@ -1216,13 +1216,13 @@ test("upgrading moves download attempts, cancellations, and rejected sources out
   assert.deepEqual(
     db
       .prepare(
-        "SELECT target_key, source, candidate_key FROM rejected_download_sources ORDER BY source",
+        "SELECT target_key, source, candidate_key, explicit FROM rejected_download_sources ORDER BY source",
       )
       .raw()
       .all(),
     [
-      ["recording:rec-1", "slskd", "peer\0bad.flac"],
-      ["album:alb-1", "usenet", "album:guid-1"],
+      ["recording:rec-1", "slskd", "peer\0bad.flac", 0],
+      ["album:alb-1", "usenet", "album:guid-1", 0],
     ],
   );
 });
