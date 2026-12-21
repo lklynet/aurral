@@ -20,6 +20,7 @@ export function createDesktopSettings(
     shareOnNetwork: false,
     openAtLogin: false,
     discordPresence: false,
+    closeToTray: true,
     updateChannel: defaultChannel,
     windowBounds: null,
     windowMaximized: false,
@@ -28,13 +29,20 @@ export function createDesktopSettings(
   const parse = (value: unknown): Stored => {
     if (!isRecord(value)) return defaults;
     const flag = (
-      key: "runServer" | "shareOnNetwork" | "openAtLogin" | "discordPresence" | "windowMaximized",
+      key:
+        | "runServer"
+        | "shareOnNetwork"
+        | "openAtLogin"
+        | "discordPresence"
+        | "closeToTray"
+        | "windowMaximized",
     ) => (typeof value[key] === "boolean" ? value[key] : defaults[key]);
     return {
       runServer: flag("runServer"),
       shareOnNetwork: flag("shareOnNetwork"),
       openAtLogin: flag("openAtLogin"),
       discordPresence: flag("discordPresence"),
+      closeToTray: flag("closeToTray"),
       updateChannel:
         value.updateChannel === "stable" || value.updateChannel === "nightly"
           ? value.updateChannel
@@ -65,6 +73,7 @@ export function createDesktopSettings(
       shareOnNetwork: current.shareOnNetwork,
       openAtLogin: current.openAtLogin,
       discordPresence: current.discordPresence,
+      closeToTray: current.closeToTray,
       updateChannel: current.updateChannel,
     }),
     windowBounds: () => current.windowBounds,

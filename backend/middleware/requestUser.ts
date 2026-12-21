@@ -32,5 +32,6 @@ export type AppEnv = {
     peerIp: string;
     protocol: string;
     viaConnect?: boolean;
+    localBypass?: boolean;
   };
 };

@@ -1,4 +1,4 @@
-import { createMiddleware } from "hono/factory";
+import type { Context } from "hono";
 import ipaddr from "ipaddr.js";
 import type { AppEnv } from "./requestUser.ts";
 
@@ -10,14 +10,23 @@ function clientKey(ip: string) {
     : address.toString();
 }
 
+// Local network bypass signs every device on the LAN in as the one admin, and the admin API key and plugin admin keys carry ids below 1, so none of them names an account.
+function signedInAccount(c: Context<AppEnv>) {
+  if (c.get("localBypass")) return undefined;
+  const id = c.get("user")?.id;
+  return id !== undefined && id > 0 ? id : undefined;
+}
+
 export function rateLimit({
   windowMs,
   limit,
   skipSuccessfulRequests = false,
+  scope = "client",
 }: {
   windowMs: number;
   limit: number;
   skipSuccessfulRequests?: boolean;
+  scope?: "client" | "anonymous" | "account";
 }) {
   const windows = new Map<string, { hits: number; resetAt: number }>();
   setInterval(() => {
@@ -25,9 +34,11 @@ export function rateLimit({
     for (const [key, window] of windows) if (window.resetAt <= now) windows.delete(key);
   }, windowMs).unref();
 
-  return createMiddleware<AppEnv>(async (c, next) => {
+  return async (c: Context<AppEnv>, next: () => Promise<void>) => {
+    const account = scope === "account" ? signedInAccount(c) : undefined;
+    if (scope === "account" && account === undefined) return next();
     const now = Date.now();
-    const key = clientKey(c.var.clientIp);
+    const key = account === undefined ? clientKey(c.var.clientIp) : String(account);
     let window = windows.get(key);
     if (!window || window.resetAt <= now) {
       window = { hits: 0, resetAt: now + windowMs };
@@ -39,6 +50,13 @@ export function rateLimit({
       return c.text("Too many requests, please try again later.", 429);
     }
     await next();
-    if (skipSuccessfulRequests && c.res.status < 400) window.hits -= 1;
-  });
+    const refund =
+      (skipSuccessfulRequests && c.res.status < 400) ||
+      (scope === "anonymous" && signedInAccount(c) !== undefined);
+    if (refund) window.hits -= 1;
+  };
 }
+
+const requestLimit = { windowMs: 15 * 60 * 1000, limit: 5000 };
+export const anonymousRequestLimit = rateLimit({ ...requestLimit, scope: "anonymous" });
+export const accountRequestLimit = rateLimit({ ...requestLimit, scope: "account" });

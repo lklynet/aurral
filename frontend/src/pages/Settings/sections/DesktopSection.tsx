@@ -280,8 +280,28 @@ function DesktopGroups({
           />
         </SettingsRow>
         <SettingsRow
+          label={`Close to ${trayName}`}
+          help="Keeps Aurral running when you close the window. Turn off to quit instead."
+          htmlFor="desktop-close-to-tray"
+        >
+          <PillToggle
+            id="desktop-close-to-tray"
+            checked={settings.closeToTray}
+            aria-label={`Close to ${trayName}`}
+            onChange={(event) =>
+              void bridge
+                .invoke("settings:update", { closeToTray: event.target.checked })
+                .then(setSettings)
+            }
+          />
+        </SettingsRow>
+        <SettingsRow
           label="Run Aurral on this computer"
-          help="Keeps running when you close the window. Quitting Aurral stops it."
+          help={
+            settings.closeToTray
+              ? "Keeps running when you close the window. Quitting Aurral stops it."
+              : "Closing the window or quitting Aurral stops it."
+          }
           htmlFor="desktop-run"
         >
           <PillToggle

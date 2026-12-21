@@ -1,7 +1,11 @@
 import fs from "fs/promises";
 import path from "path";
 import { logger, safeLogDiagnostic } from "./logger.ts";
-import { downloadTracker } from "./downloadJobs/downloadTracker.ts";
+import {
+  downloadTracker,
+  linksLibraryFileIntoFlow,
+  type DownloadJob,
+} from "./downloadJobs/downloadTracker.ts";
 import { isAurralOwnedPath, type QualityJob } from "./qualityProfile.ts";
 import type { classifyAudioQuality } from "./qualityProfileModel.ts";
 import { flowPlaylistConfig } from "./playlists/flowPlaylistConfig.ts";
@@ -53,18 +57,34 @@ async function keepReplacedSidecars(oldPath: string, newPath: string) {
   await removeSidecars(oldPath).catch(() => {});
 }
 
+// An upgrade whose original is gone, or one queued from a flow's link to a
+// Library file, replaces nothing: only the Library replaces its files. The
+// link's upgrade keeps a new file that is that Library file or that a client
+// filed in a read-only folder.
+async function discardUpgrade(
+  upgradeJob: QualityJob,
+  finalPath: string,
+  original: DownloadJob | null | undefined,
+) {
+  const kept =
+    original?.finalPath &&
+    (path.resolve(finalPath) === path.resolve(original.finalPath) || !isAurralOwnedPath(finalPath));
+  if (!kept) await fs.rm(finalPath, { force: true }).catch(() => {});
+  downloadTracker.removeJob(upgradeJob.id);
+  return null;
+}
+
+const replaceablePath = (original: DownloadJob | null | undefined) =>
+  original?.finalPath && !linksLibraryFileIntoFlow(original) ? original.finalPath : null;
+
 export async function finalizeQualityUpgradeSuccess(
   upgradeJob: QualityJob,
   finalPath: string,
   quality: AudioQuality | null | undefined,
 ) {
   const original = downloadTracker.getJob(upgradeJob.upgradeForJobId);
-  if (!original?.finalPath) {
-    await fs.rm(finalPath, { force: true }).catch(() => {});
-    downloadTracker.removeJob(upgradeJob.id);
-    return null;
-  }
-  const oldPath = original.finalPath;
+  const oldPath = replaceablePath(original);
+  if (!original || !oldPath) return discardUpgrade(upgradeJob, finalPath, original);
   const originalDetails = {
     trackName: original.trackName,
     playlistType: original.playlistType,

@@ -23,7 +23,9 @@ import {
   stringifyStringListJson,
   type DownloadTrackFields,
 } from "../downloadUtils.ts";
-import { buildTrackDestination } from "../downloadPaths.ts";
+import { buildTrackDestination, isFlowsPath } from "../downloadPaths.ts";
+import { resolveDownloadRoot } from "../downloadFolderConfig.ts";
+import { libraryFolderOwner } from "../libraryFolders.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { isPlaylistOwnerActive } from "./playlistOwnerStatus.ts";
 import { isDownloadOwnerProcess, requestDownloadOwner } from "./downloadOwnerClient.ts";
@@ -636,6 +638,20 @@ const parseHeldForReview = (value: string | null) =>
   value ? dbHelpers.readJSON(heldForReviewSchema, value, "held download") : null;
 
 export const jobStatusSchema = v.picklist(JOB_STATUSES);
+
+// A flow track that plays a Library file only links it: only the Library may
+// upgrade or replace that file, so no flow job is ever the source of either.
+export function linksLibraryFileIntoFlow(
+  job: Pick<DownloadJob, "status" | "finalPath" | "playlistId" | "playlistType"> | null | undefined,
+  { downloadRoot, readOnlyRoots }: { downloadRoot?: string; readOnlyRoots?: string[] } = {},
+) {
+  if (job?.status !== "done" || !job.finalPath) return false;
+  const owner = job.playlistId || job.playlistType;
+  if (!owner || !flowPlaylistConfig.getFlows().some((flow) => flow.id === owner)) return false;
+  const root = downloadRoot ?? resolveDownloadRoot();
+  if (isFlowsPath(job.finalPath, root)) return false;
+  return libraryFolderOwner(job.finalPath, { downloadRoot: root, readOnlyRoots }) === "aurral";
+}
 
 function storedJobState(row: Pick<DownloadJobsRow, "status" | "final_path">): DownloadJobState {
   const status = isJobStatus(row.status) ? row.status : "failed";
@@ -2095,7 +2111,9 @@ export class DownloadTracker {
     const sourcePath = String(finalPath || "").trim();
     if (!sourcePath) return null;
     const resolvedPath = path.resolve(sourcePath);
-    const existing = this.getDoneByFinalPath(resolvedPath).find((job) => !job.upgradeForJobId);
+    const existing = this.getDoneByFinalPath(resolvedPath).find(
+      (job) => !job.upgradeForJobId && !linksLibraryFileIntoFlow(job),
+    );
     if (existing) return existing;
 
     const id = this.addJob(
@@ -2129,6 +2147,7 @@ export class DownloadTracker {
 
   addUpgradeJob(sourceJob: DownloadJob | null | undefined) {
     if (!sourceJob?.id || sourceJob.status !== "done") return null;
+    if (linksLibraryFileIntoFlow(sourceJob)) return null;
     if (this.findActiveUpgradeJob(sourceJob)) return null;
     const playlistId = sourceJob.playlistId || sourceJob.playlistType;
     const id = this.addJob(sourceJob, "quality-upgrade", {
@@ -2155,6 +2174,7 @@ export class DownloadTracker {
 
   addReplacementSearchJob(sourceJob: DownloadJob | null | undefined) {
     if (!sourceJob?.id || sourceJob.status !== "done") return null;
+    if (linksLibraryFileIntoFlow(sourceJob)) return null;
     if (this.findActiveUpgradeJob(sourceJob)) return null;
     const playlistId = sourceJob.playlistId || sourceJob.playlistType;
     const id = this.addJob(sourceJob, "quality-upgrade", {

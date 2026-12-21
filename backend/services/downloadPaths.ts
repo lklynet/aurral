@@ -420,6 +420,10 @@ export function buildLibraryTrackPath(
   );
 }
 
+export function isFlowsPath(filePath: string, root = resolveDownloadRoot()) {
+  return isPathInsideRoot(path.resolve(filePath), path.join(path.resolve(root), AURRAL_FLOWS_DIR));
+}
+
 export function isPathInsideRoot(candidatePath: string, rootPath: string) {
   const relative = path.relative(rootPath, candidatePath);
   const leaves = relative === ".." || relative.startsWith(`..${path.sep}`);

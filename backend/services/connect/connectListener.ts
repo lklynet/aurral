@@ -7,7 +7,11 @@ import { WebSocketServer } from "ws";
 import { isRootHtmlNavigation } from "../../../lib/connectTunnel.ts";
 import { getConnectConfig } from "./connectStore.ts";
 import { authenticateConnect } from "../../middleware/guards.ts";
-import { rateLimit } from "../../middleware/rateLimit.ts";
+import {
+  accountRequestLimit,
+  anonymousRequestLimit,
+  rateLimit,
+} from "../../middleware/rateLimit.ts";
 import { createRequestFailureLogger } from "../../middleware/requestFailureLogger.ts";
 import type { AppEnv } from "../../middleware/requestUser.ts";
 import { appOrigin, corsHeaders, securityHeaders } from "../../middleware/security.ts";
@@ -60,8 +64,9 @@ function createConnectApp() {
     .use(corsHeaders)
     .use(createRequestFailureLogger())
     .use(securityHeaders)
-    .use(rateLimit({ windowMs: FIFTEEN_MINUTES, limit: 5000 }))
+    .use(anonymousRequestLimit)
     .use(authenticateConnect)
+    .use(accountRequestLimit)
     .use("/api/auth/login", signInLimit)
     .use("/api/auth/reauth", signInLimit)
     .use("/api/auth/pair", signInLimit)

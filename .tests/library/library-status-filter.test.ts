@@ -90,9 +90,10 @@ test("status filters split albums and artists by monitoring and by the partial c
     managed: "monitored",
     metadata: monitored,
   });
+  // A single that came out ahead of the album: the Library lists albums once they have a file.
   addAlbum(followed.id, "Upcoming", {
     tracks: 2,
-    files: 0,
+    files: 1,
     managed: "monitored",
     metadata: monitored,
     releaseDate: "2999-01-01",

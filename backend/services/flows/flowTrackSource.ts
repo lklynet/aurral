@@ -17,6 +17,7 @@ import { getBlockedTagKeys, hasBlockedTag, withoutBlockedTags } from "../discove
 import {
   artistMatchKeys,
   buildArtistMatchKeySet,
+  artistProbeKeys,
   matchesArtistKeys,
   type ArtistMatchFields,
 } from "../../../lib/artistMatch.ts";
@@ -192,6 +193,9 @@ const dedupeNames = (values: readonly unknown[] | null | undefined) => {
   }
   return out;
 };
+
+// Reciprocal-rank weighting rewards agreement across lists while keeping early ranks valuable.
+const FOCUS_RANK_DAMPING = 10;
 
 const rankedWindows = <T extends {} | null>(items: readonly T[], size: number) => {
   const out: T[] = [];
@@ -1057,23 +1061,36 @@ export class FlowTrackSource {
         artists: await this._getTagArtists(tag, perGroup).catch(() => []),
       })),
     ]);
-    const pool: HarvestArtist[] = [];
-    const pooledKeys = new Set<string>();
+    const ranked: { artist: HarvestArtist; score: number; groups: Set<number> }[] = [];
+    const byKey = new Map<string, (typeof ranked)[number]>();
     const deepest = Math.max(0, ...groups.map((group) => group.artists.length));
     for (let rank = 0; rank < deepest; rank += 1) {
-      for (const { reason, artists } of groups) {
-        const name = String(artists[rank]?.name || "").trim();
+      for (const [groupIndex, { reason, artists }] of groups.entries()) {
+        const candidate = artists[rank];
+        if (!candidate) continue;
+        const name = candidate.name.trim();
+        if (!name) continue;
         const artist = {
           name,
-          artistMbid: String(artists[rank]?.mbid || "").trim() || null,
+          artistMbid: candidate.mbid?.trim() || null,
           reason,
         };
-        if (!this._artistKey(name) || matchesArtistKeys(artist, pooledKeys)) continue;
-        artistMatchKeys(artist).forEach((key) => pooledKeys.add(key));
-        pool.push(artist);
+        let entry = artistProbeKeys(artist)
+          .map((key) => byKey.get(key))
+          .find((match) => match !== undefined);
+        if (!entry) {
+          entry = { artist, score: 0, groups: new Set() };
+          ranked.push(entry);
+          for (const key of artistMatchKeys(artist)) {
+            byKey.set(key, byKey.get(key) ?? entry);
+          }
+        }
+        if (entry.groups.has(groupIndex)) continue;
+        entry.groups.add(groupIndex);
+        entry.score += 1 / (FOCUS_RANK_DAMPING + rank);
       }
     }
-    return pool;
+    return ranked.sort((left, right) => right.score - left.score).map((entry) => entry.artist);
   }
 
   async getFocusTracks(limit: number, flow: FlowRunSpec, context: Partial<SourceContext> = {}) {

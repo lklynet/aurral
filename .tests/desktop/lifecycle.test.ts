@@ -72,6 +72,21 @@ test("desktopSettings persists windowMaximized alongside windowBounds", () => {
   assert.deepEqual(reloaded.windowBounds(), { x: 10, y: 20, width: 1200, height: 800 });
 });
 
+test("desktopSettings closes to the tray until that is turned off", () => {
+  const dir = makeTempDir();
+  const initial = createDesktopSettings(dir, "stable");
+  assert.equal(initial.get().closeToTray, true);
+
+  initial.update({ closeToTray: false });
+  assert.equal(createDesktopSettings(dir, "stable").get().closeToTray, false);
+
+  // Settings saved before the option existed, or with a bad value, keep closing to the tray.
+  fs.writeFileSync(path.join(dir, "desktop-settings.json"), JSON.stringify({ closeToTray: "no" }));
+  assert.equal(createDesktopSettings(dir, "stable").get().closeToTray, true);
+  fs.writeFileSync(path.join(dir, "desktop-settings.json"), JSON.stringify({ openAtLogin: true }));
+  assert.equal(createDesktopSettings(dir, "stable").get().closeToTray, true);
+});
+
 test("removeLocalServerData removes only server state inside userData/server and preserves music folders", () => {
   const userData = makeTempDir();
   const serverDir = path.join(userData, "server");
