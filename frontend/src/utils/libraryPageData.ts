@@ -78,28 +78,33 @@ export const EMPTY_LIBRARY: LibraryData = { artists: [], albums: [], tracks: [],
 
 const appendMissing = <Entity extends { id: string | number }>(
   target: Entity[],
+  seen: Set<string>,
   incoming: Entity[] | undefined,
 ) => {
-  (Array.isArray(incoming) ? incoming : []).forEach((entity) => {
-    if (!target.some((candidate) => String(candidate.id) === String(entity.id))) {
-      target.push(entity);
-    }
-  });
+  if (!Array.isArray(incoming)) return;
+  for (const entity of incoming) {
+    const id = String(entity.id);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    target.push(entity);
+  }
 };
 
-export const normalizeLibraryPages = (pages: Partial<LibraryData>[]) =>
-  pages.reduce<LibraryData>(
-    (result, page) => {
-      appendMissing(result.artists, page.artists);
-      appendMissing(result.albums, page.albums);
-      appendMissing(result.tracks, page.tracks);
-      if (Array.isArray(page.genres) && page.genres.length > result.genres.length) {
-        result.genres = page.genres;
-      }
-      return result;
-    },
-    { artists: [], albums: [], tracks: [], genres: [] },
-  );
+export const normalizeLibraryPages = (pages: Partial<LibraryData>[]) => {
+  const result: LibraryData = { artists: [], albums: [], tracks: [], genres: [] };
+  const seenArtists = new Set<string>();
+  const seenAlbums = new Set<string>();
+  const seenTracks = new Set<string>();
+  for (const page of pages) {
+    appendMissing(result.artists, seenArtists, page.artists);
+    appendMissing(result.albums, seenAlbums, page.albums);
+    appendMissing(result.tracks, seenTracks, page.tracks);
+    if (Array.isArray(page.genres) && page.genres.length > result.genres.length) {
+      result.genres = page.genres;
+    }
+  }
+  return result;
+};
 
 export const mergeAlbumTrackPageIntoLibrary = (
   current: LibraryData,

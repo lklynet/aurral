@@ -4,12 +4,13 @@ import {
   isPipelinePayloadCancelled,
   restoreDownloadJobCancellations,
 } from "./downloadCancellation.ts";
+import type { Statement } from "better-sqlite3";
 import fs from "fs/promises";
 import path from "path";
 import type { LibraryMediaFilesRow } from "../../db/rows.ts";
 import { classifyLibraryFileQuality } from "../qualityProfile.ts";
 import { db } from "../../config/db-sqlite.ts";
-import { hasLibrarySearchIndex } from "../librarySearchIndex.ts";
+import { hasCompleteTrackSearchIndex, hasLibrarySearchIndex } from "../librarySearchIndex.ts";
 import { searchKey } from "../../../lib/searchText.ts";
 import { downloadTracker, type DownloadJob } from "./downloadTracker.ts";
 import { noPlaylistDownloadedFile, refreshPlaylistAfterReuse } from "./fileReuse.ts";
@@ -60,6 +61,41 @@ const ftsAndMatchForTerms = (terms: string[]): string | null => {
   return trigrams.size ? [...trigrams].join(" AND ") : null;
 };
 
+let ftsProbeStmt: Statement<[string, number], { id: number }> | null = null;
+function probeLinkSearchFts(match: string, limit: number) {
+  if (!hasLibrarySearchIndex()) return null;
+  ftsProbeStmt ??= db.prepare<[string, number], { id: number }>(
+    `SELECT d.entity_id AS id
+       FROM library_search_fts
+       CROSS JOIN library_search_documents d ON d.id = library_search_fts.rowid
+      WHERE library_search_fts MATCH ?
+        AND d.entity_kind = 'track'
+      LIMIT ?`,
+  );
+  return ftsProbeStmt.all(match, limit);
+}
+
+function searchExactLibraryFilesByTitle(
+  allTermFilter: string,
+  likeParams: string[],
+  limit: number,
+): LibraryFileMatch[] {
+  return db
+    .prepare<unknown[], LibraryFileMatch>(
+      `SELECT f.id AS fileId, t.title AS title,
+              COALESCE(f.artist_tag, t.artist_name) AS artistName,
+              a.title AS albumTitle, f.format AS format, f.duration_ms AS durationMs
+         FROM library_tracks t INDEXED BY idx_library_tracks_title
+         CROSS JOIN library_media_files f ON f.track_id = t.id
+         LEFT JOIN library_albums a ON a.id = f.album_id
+        WHERE f.available = 1 AND f.source != 'friend'
+          AND ${allTermFilter}
+        ORDER BY t.title COLLATE NOCASE, COALESCE(f.artist_tag, t.artist_name) COLLATE NOCASE, f.id
+        LIMIT ?`,
+    )
+    .all(...likeParams, limit);
+}
+
 export function searchLibraryFiles(query: string, limit = SEARCH_LIMIT): LibraryFileMatch[] {
   const terms = [
     ...new Set(
@@ -78,27 +114,30 @@ export function searchLibraryFiles(query: string, limit = SEARCH_LIMIT): Library
   });
   const clampedLimit = Math.max(1, Math.min(limit, 100));
   const ftsAndMatch = ftsAndMatchForTerms(terms);
-  if (ftsAndMatch) {
+  if (ftsAndMatch && hasCompleteTrackSearchIndex()) {
+    const hits = probeLinkSearchFts(ftsAndMatch, 501);
     const allTermFilter = terms.map(() => termMatchSql).join(" AND ");
-    const exactAll = db
-      .prepare<unknown[], LibraryFileMatch>(
-        `SELECT f.id AS fileId, t.title AS title,
-                COALESCE(f.artist_tag, t.artist_name) AS artistName,
-                a.title AS albumTitle, f.format AS format, f.duration_ms AS durationMs
-           FROM library_search_fts
-           CROSS JOIN library_search_documents d ON d.id = library_search_fts.rowid
-           JOIN library_tracks t ON t.id = d.entity_id
-           JOIN library_media_files f ON f.track_id = t.id
-           LEFT JOIN library_albums a ON a.id = f.album_id
-          WHERE library_search_fts MATCH ?
-            AND d.entity_kind = 'track'
-            AND f.available = 1 AND f.source != 'friend'
-            AND ${allTermFilter}
-          ORDER BY t.title COLLATE NOCASE, COALESCE(f.artist_tag, t.artist_name) COLLATE NOCASE, f.id
-          LIMIT ?`,
-      )
-      .all(ftsAndMatch, ...likeParams, clampedLimit);
-    if (exactAll.length >= clampedLimit) return exactAll;
+    if (hits && hits.length > 500) {
+      const streamed = searchExactLibraryFilesByTitle(allTermFilter, likeParams, clampedLimit);
+      if (streamed.length >= clampedLimit) return streamed;
+    } else if (hits && hits.length > 0) {
+      const exactAll = db
+        .prepare<unknown[], LibraryFileMatch>(
+          `SELECT f.id AS fileId, t.title AS title,
+                  COALESCE(f.artist_tag, t.artist_name) AS artistName,
+                  a.title AS albumTitle, f.format AS format, f.duration_ms AS durationMs
+             FROM json_each(?) ids
+             CROSS JOIN library_tracks t ON t.id = ids.value
+             CROSS JOIN library_media_files f ON f.track_id = t.id
+             LEFT JOIN library_albums a ON a.id = f.album_id
+            WHERE f.available = 1 AND f.source != 'friend'
+              AND ${allTermFilter}
+            ORDER BY t.title COLLATE NOCASE, COALESCE(f.artist_tag, t.artist_name) COLLATE NOCASE, f.id
+            LIMIT ?`,
+        )
+        .all(JSON.stringify(hits.map((hit) => hit.id)), ...likeParams, clampedLimit);
+      if (exactAll.length >= clampedLimit) return exactAll;
+    }
   }
   const matches = terms.map(() => `(CASE WHEN ${termMatchSql} THEN 1 ELSE 0 END)`);
   return db

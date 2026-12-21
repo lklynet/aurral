@@ -38,6 +38,47 @@ export const mediaWorkerCommands = {
     return output.toString("base64");
   },
 
+  async inspectAndOptimizeImage(
+    base64: string,
+    expectedFormats: string[],
+    optimize: boolean,
+    maxPx: number,
+    quality: number,
+    maxPixels: number,
+  ) {
+    const sharp = await getSharp();
+    const image = sharp(Buffer.from(base64, "base64"), {
+      animated: false,
+      limitInputPixels: maxPixels,
+    });
+    const metadata = await image.metadata();
+    if (!metadata.width || !metadata.height || !expectedFormats.includes(metadata.format)) {
+      return { mismatch: true as const };
+    }
+    if (!optimize) {
+      return {
+        mismatch: false as const,
+        metadata: { width: metadata.width, height: metadata.height, format: metadata.format },
+        optimizedBase64: null as string | null,
+      };
+    }
+    const output = await image
+      .rotate()
+      .resize({
+        width: maxPx,
+        height: maxPx,
+        fit: "inside",
+        withoutEnlargement: true,
+      })
+      .webp({ quality })
+      .toBuffer();
+    return {
+      mismatch: false as const,
+      metadata: { width: metadata.width, height: metadata.height, format: metadata.format },
+      optimizedBase64: output.toString("base64"),
+    };
+  },
+
   async resizeImageFile(filePath: string, width: number, maxPixels: number) {
     const sharp = await getSharp();
     const image = sharp(filePath, { animated: false, limitInputPixels: maxPixels });
