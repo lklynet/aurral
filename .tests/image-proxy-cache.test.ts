@@ -116,7 +116,8 @@ test(
     process.env.AURRAL_DATA_DIR = dataDir;
     try {
       vi.resetModules();
-      const { warmImageProxy } = await import("../backend/services/imageProxyService.ts");
+      const { warmImageProxy, IMAGE_WORK_CONCURRENCY } =
+        await import("../backend/services/imageProxyService.ts");
       const png = Buffer.from(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
         "base64",
@@ -125,31 +126,39 @@ test(
       let fail = true;
       global.fetch = async (url) => {
         calls.push(String(url));
-        if (calls.length === 2) started.resolve();
+        if (calls.length === IMAGE_WORK_CONCURRENCY) started.resolve();
         await gate.promise;
         if (String(url).endsWith("/fail.png") && fail) throw new Error("upstream unavailable");
         return new Response(png, { headers: { "content-type": "image/png" } });
       };
-      const urls = ["fail", "second", "third", "fourth", "fail"].map(
-        (name) => `https://images.example/${name}.png`,
-      );
+      const names = [
+        "fail",
+        ...Array.from({ length: IMAGE_WORK_CONCURRENCY + 1 }, (_, index) => `item-${index}`),
+        "fail",
+      ];
+      const urls = names.map((name) => `https://images.example/${name}.png`);
       requests = Promise.allSettled(urls.map((url) => warmImageProxy(url)));
       await started.promise;
       await new Promise(setImmediate);
-      assert.equal(calls.length, 2, "queued requests must not hold source image bytes");
+      assert.equal(
+        calls.length,
+        IMAGE_WORK_CONCURRENCY,
+        "queued requests must not hold source image bytes",
+      );
       gate.resolve();
       const results = await requests;
       assert.deepEqual(
         results.map((result) => result.status),
-        ["rejected", "fulfilled", "fulfilled", "fulfilled", "rejected"],
+        ["rejected", ...Array(IMAGE_WORK_CONCURRENCY + 1).fill("fulfilled"), "rejected"],
       );
       assert.equal(calls.filter((url: string) => url.endsWith("/fail.png")).length, 1);
+      const uniqueCount = IMAGE_WORK_CONCURRENCY + 2;
       fail = false;
       const retried = await warmImageProxy(requireFixture(urls[0]));
       assert.equal(retried.meta.contentType, "image/webp");
-      assert.equal(calls.length, 5);
+      assert.equal(calls.length, uniqueCount + 1);
       await warmImageProxy(requireFixture(urls[1]));
-      assert.equal(calls.length, 5, "cached artwork must not be fetched again");
+      assert.equal(calls.length, uniqueCount + 1, "cached artwork must not be fetched again");
     } finally {
       gate.resolve();
       await requests;
@@ -282,6 +291,41 @@ test("image proxy cache prunes oldest entries over the size cap", async () => {
     else process.env.AURRAL_DATA_DIR = previousDataDir;
     if (previousMaxBytes === undefined) delete process.env.AURRAL_IMAGE_PROXY_MAX_BYTES;
     else process.env.AURRAL_IMAGE_PROXY_MAX_BYTES = previousMaxBytes;
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("image proxy writes and size checks do not rescan the cache directory after startup", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "aurral-image-no-rescan-"));
+  const previousDataDir = process.env.AURRAL_DATA_DIR;
+  const originalFetch = global.fetch;
+  process.env.AURRAL_DATA_DIR = dataDir;
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  );
+  global.fetch = async () => new Response(png, { headers: { "content-type": "image/png" } });
+  const opendirSpy = vi.spyOn(fs, "opendir");
+  try {
+    vi.resetModules();
+    const { warmImageProxy, getImageProxyCacheSizeBytes } =
+      await import("../backend/services/imageProxyService.ts");
+
+    await warmImageProxy("https://images.example/scan-0.png");
+    const scansAfterFirst = opendirSpy.mock.calls.length;
+    assert.equal(scansAfterFirst, 1);
+
+    for (let i = 1; i <= 5; i += 1) {
+      await warmImageProxy(`https://images.example/scan-${i}.png`);
+    }
+    const size = await getImageProxyCacheSizeBytes();
+    assert.ok(size > 0);
+    assert.equal(opendirSpy.mock.calls.length, scansAfterFirst);
+  } finally {
+    opendirSpy.mockRestore();
+    global.fetch = originalFetch;
+    if (previousDataDir === undefined) delete process.env.AURRAL_DATA_DIR;
+    else process.env.AURRAL_DATA_DIR = previousDataDir;
     await fs.rm(dataDir, { recursive: true, force: true });
   }
 });
