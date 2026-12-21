@@ -8,6 +8,7 @@ import {
   downloadTracker,
   isMissingJobStatus,
   jobStatusSchema,
+  linksLibraryFileIntoFlow,
 } from "../../../services/downloadJobs/downloadTracker.ts";
 import { RETRY_ALL_STATUSES, activityCauseKey } from "../../../../lib/activity.ts";
 import { isVariousArtistsCredit } from "../../../../lib/artistCredit.ts";
@@ -130,6 +131,7 @@ function isReplacementCandidate(job: DownloadJob) {
     job.status === "done" &&
     !job.upgradeForJobId &&
     isAurralOwnedPath(job.finalPath) &&
+    !linksLibraryFileIntoFlow(job) &&
     !downloadTracker.findActiveUpgradeJob(job)
   );
 }
@@ -356,6 +358,7 @@ function listWantedJobs(
       if (job.status !== "done") return true;
       if (!job.finalPath || !isAurralOwnedPath(job.finalPath, readOnlyRoots, downloadRoot))
         return false;
+      if (linksLibraryFileIntoFlow(job, { downloadRoot, readOnlyRoots })) return false;
       const file = path.resolve(job.finalPath);
       if (activeUpgradePaths.has(file) || seen.has(file)) return false;
       seen.add(file);
