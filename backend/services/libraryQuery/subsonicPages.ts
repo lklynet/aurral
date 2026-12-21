@@ -311,10 +311,8 @@ const albumTitlesByIdsStmt = db.prepare<[string], Pick<LibraryAlbumsRow, "id" | 
 const asciiLower = (value: string) => value.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
 
 function compareSqliteNoCase(left: string, right: string) {
-  const a = asciiLower(left);
-  const b = asciiLower(right);
-  if (a < b) return -1;
-  return a > b ? 1 : 0;
+  if (left === right) return 0;
+  return Buffer.compare(Buffer.from(asciiLower(left)), Buffer.from(asciiLower(right)));
 }
 
 const ALBUM_SUMMARY_HEADER_SELECT = `
@@ -569,54 +567,19 @@ function queryAlphabeticalAlbumIds(
   availableOnly: LibraryAvailability,
   offset: number,
   limit: number,
-): number[] | null {
-  const needed = offset + limit;
-  if (needed > 1000) return null;
+): number[] {
   const media = pageMediaExists("albums", sourceFilter, availableOnly);
-  const rows = db
-    .prepare<unknown[], { id: number; title: string; artist: string }>(
-      `SELECT album.id, album.title, coalesce(album.album_artist, artist.name) AS artist
+  return db
+    .prepare<unknown[], { id: number }>(
+      `SELECT album.id
        FROM library_albums AS album INDEXED BY idx_library_albums_title
        CROSS JOIN library_artists AS artist ON artist.id = album.artist_id
        WHERE ${media.sql}
-       ORDER BY album.title COLLATE NOCASE`,
+       ORDER BY album.title COLLATE NOCASE, coalesce(album.album_artist, artist.name) COLLATE NOCASE, album.id
+       LIMIT ? OFFSET ?`,
     )
-    .iterate(...media.parameters);
-
-  const ids: number[] = [];
-  let skipped = 0;
-  let group: { id: number; artist: string }[] = [];
-  let groupTitle: string | undefined;
-
-  const flush = () => {
-    if (!group.length) return;
-    if (group.length > 1) {
-      group.sort(
-        (left, right) => compareSqliteNoCase(left.artist, right.artist) || left.id - right.id,
-      );
-    }
-    for (const item of group) {
-      if (skipped < offset) {
-        skipped += 1;
-        continue;
-      }
-      if (ids.length >= limit) break;
-      ids.push(item.id);
-    }
-    group = [];
-  };
-
-  for (const row of rows) {
-    const titleKey = asciiLower(row.title);
-    if (group.length > 0 && titleKey !== groupTitle) {
-      flush();
-      if (ids.length >= limit) break;
-    }
-    groupTitle = titleKey;
-    group.push({ id: row.id, artist: row.artist });
-  }
-  if (ids.length < limit) flush();
-  return ids;
+    .all(...media.parameters, limit, offset)
+    .map((row) => row.id);
 }
 
 function queryFastUnfilteredAlbumIds(

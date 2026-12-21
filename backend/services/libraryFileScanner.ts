@@ -41,6 +41,7 @@ import {
   type LibraryMediaFileState,
 } from "./libraryMediaStore.ts";
 import { mapWithConcurrency } from "./discovery/helpers.ts";
+import { beginDeferredSearchSync } from "./librarySearchIndex.ts";
 import { getLibraryManagementEntry, setLibraryManagement } from "./libraryManagementStore.ts";
 import {
   readAurralIdentity,
@@ -1256,6 +1257,14 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
     null;
   let pendingParsedCount = 0;
   let effectiveSyncSearch = setup.effectiveSyncSearch;
+  let releaseDeferredSearchSync: (() => void) | null = effectiveSyncSearch
+    ? null
+    : beginDeferredSearchSync();
+  const markDeferredSearchSync = () => {
+    effectiveSyncSearch = false;
+    releaseDeferredSearchSync ??= beginDeferredSearchSync();
+    if (options.searchState) options.searchState.synced = false;
+  };
   const recordFileFailure = (filePath: string, error: unknown) => {
     result.filesFailed += 1;
     if (asAppError(error)?.code === "ENOENT") missingFilePaths.add(filePath);
@@ -1269,18 +1278,13 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
     const readIds = setup.readSince == null ? null : libraryMediaFilesReadSince(setup.readSince);
     let readsMarkedAt = Date.now();
     const run = async () => {
-      const lookupExistingMedia = (filePath: string) => {
-        if (mediaStates && !mediaStates.has(filePath) && !seenPaths.has(filePath)) return undefined;
-        return getLibraryMediaFile({ source, path: filePath });
-      };
-
       const indexParsedFile = (
         filePath: string,
         stat: { size: number; mtimeMs: number },
         record: ReturnType<typeof buildMetadataRecord>,
         downloadedByAurral: boolean,
       ) => {
-        const existing = lookupExistingMedia(filePath);
+        const existing = getLibraryMediaFile({ source, path: filePath });
         const isLegacyPath = legacyKeyed.paths.has(filePath);
         const legacyArtistId = readLegacyArtistId(existing, isLegacyPath);
         const { artist, target } = upsertIndexedArtistAndAlbum(
@@ -1387,8 +1391,7 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
           effectiveSyncSearch &&
           pendingParsedCount > INCREMENTAL_SEARCH_LIMIT
         ) {
-          effectiveSyncSearch = false;
-          if (options.searchState) options.searchState.synced = false;
+          markDeferredSearchSync();
         }
         for (let offset = 0; offset < pendingFiles.length; offset += WRITE_BATCH_SIZE) {
           const chunk = pendingFiles.slice(offset, offset + WRITE_BATCH_SIZE);
@@ -1478,6 +1481,7 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
     // Files already filed under rows of their own keep what the shared rows
     // had, even when the walk stops partway.
     return run().finally(() => {
+      releaseDeferredSearchSync?.();
       markLibraryMediaFilesRead(unchangedReads, scanId);
       if (legacyMoves.length > 0) {
         if (options.searchState) options.searchState.synced = false;

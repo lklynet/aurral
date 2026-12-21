@@ -67,6 +67,32 @@ let selectTrackForSearchStmt:
     >
   | undefined;
 let deleteSearchDocumentStmt: Statement<[string, number]> | undefined;
+let trackSearchCompleteStmt: Statement<[], { ok: number }> | undefined;
+let activeDeferredSearchScans = 0;
+
+export function beginDeferredSearchSync() {
+  activeDeferredSearchScans += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeDeferredSearchScans = Math.max(0, activeDeferredSearchScans - 1);
+  };
+}
+
+export function hasCompleteTrackSearchIndex() {
+  if (!indexAvailable || activeDeferredSearchScans > 0) return false;
+  trackSearchCompleteStmt ??= db.prepare<[], { ok: number }>(
+    `SELECT (
+       NOT EXISTS (SELECT 1 FROM jobs WHERE queue = 'library-scan' AND state = 'running')
+       AND (SELECT count(*) FROM library_search_documents WHERE entity_kind = 'track')
+         = (SELECT count(*) FROM library_tracks INDEXED BY idx_library_tracks_title)
+       AND (SELECT coalesce(max(entity_id), 0) FROM library_search_documents WHERE entity_kind = 'track')
+         = (SELECT coalesce(max(id), 0) FROM library_tracks)
+     ) AS ok`,
+  );
+  return Boolean(trackSearchCompleteStmt.get()?.ok);
+}
 
 function upsertSearchDocument(
   kind: string,

@@ -1,3 +1,4 @@
+import type { Statement } from "better-sqlite3";
 import * as v from "valibot";
 import {
   smartGroups,
@@ -13,7 +14,11 @@ import { getLibraryGenres, getLibraryGenreStats } from "../libraryQuery/genres.t
 import { db, getDatabaseRevision, getLibraryRevision } from "../../config/db-sqlite.ts";
 import { audioAnalysisEnabled } from "../../config/constants.ts";
 import type { AudioProfilesRow, LibraryTracksRow } from "../../db/rows.ts";
-import { parseLibrarySearch } from "../librarySearchIndex.ts";
+import {
+  hasCompleteTrackSearchIndex,
+  hasLibrarySearchIndex,
+  parseLibrarySearch,
+} from "../librarySearchIndex.ts";
 import { getMetadataBaseUrl } from "../providers/metadataProvider.ts";
 import { queueTrackLookup } from "../queueTracks.ts";
 import { profileBytes, readFeatures } from "../audioProfiles/profile.ts";
@@ -285,13 +290,19 @@ const seedTracksUnfilteredStreamStmt = db.prepare<
     WHERE ${owned}
     ORDER BY t.title COLLATE NOCASE`,
 );
-const seedTracksFtsProbeStmt = db.prepare<[string, number], { id: number }>(
-  `SELECT d.entity_id AS id
-    FROM library_search_fts
-    JOIN library_search_documents d ON d.rowid=library_search_fts.rowid
-    WHERE library_search_fts MATCH ? AND d.entity_kind='track'
-    LIMIT ?`,
-);
+let trackSearchFtsProbeStmt: Statement<[string, number], { id: number }> | null = null;
+function probeTrackSearchFts(match: string, limit: number) {
+  if (!hasLibrarySearchIndex()) return null;
+  trackSearchFtsProbeStmt ??= db.prepare<[string, number], { id: number }>(
+    `SELECT d.entity_id AS id
+      FROM library_search_fts
+      JOIN library_search_documents d ON d.rowid=library_search_fts.rowid
+      WHERE library_search_fts MATCH ? AND d.entity_kind='track'
+      LIMIT ?`,
+  );
+  return trackSearchFtsProbeStmt.all(match, limit);
+}
+
 const seedTracksByCandidateIdsStmt = db.prepare<{ ids: string; q: string }, Selection>(
   `SELECT t.id,f.album_id AS album
     FROM json_each(@ids) ids
@@ -303,9 +314,6 @@ const seedTracksByCandidateIdsStmt = db.prepare<{ ids: string; q: string }, Sele
     WHERE ${owned}
       AND (instr(lower(t.title||' '||${performer}),lower(@q))>0 OR instr(lower(${performer}||' '||t.title),lower(@q))>0)
     GROUP BY t.id ORDER BY t.title COLLATE NOCASE LIMIT 12`,
-);
-const hasTrackSearchDocsStmt = db.prepare<[], { ok: number }>(
-  "SELECT 1 AS ok FROM library_search_documents WHERE entity_kind='track' LIMIT 1",
 );
 const hasUnindexedArtistTagStmt = db.prepare<[], { ok: number }>(
   `SELECT 1 AS ok FROM library_media_files f JOIN library_tracks t ON t.id=f.track_id
@@ -320,9 +328,10 @@ function matchesSeedSearch(title: string, artist: string, qLower: string) {
 }
 
 function searchSeedTracksByFts(match: string, search: string): Selection[] | null {
-  const hits = seedTracksFtsProbeStmt.all(match, 501);
-  if (hits.length > 500 || hasUnindexedArtistTagStmt.get()) return null;
-  if (!hits.length) return hasTrackSearchDocsStmt.get() ? [] : null;
+  if (!hasCompleteTrackSearchIndex() || hasUnindexedArtistTagStmt.get()) return null;
+  const hits = probeTrackSearchFts(match, 501);
+  if (!hits || hits.length > 500) return null;
+  if (!hits.length) return [];
   return seedTracksByCandidateIdsStmt.all({
     ids: JSON.stringify(hits.map((hit) => hit.id)),
     q: search,
@@ -520,10 +529,10 @@ function paginateCachedValues(
 
 function queryTitleValuesByFts(q: string, key: string, offset: number) {
   const ftsMatch = q ? (parseLibrarySearch(q)?.match ?? null) : null;
-  if (!ftsMatch) return null;
-  const hits = seedTracksFtsProbeStmt.all(ftsMatch, 2001);
-  if (hits.length > 2000) return null;
-  if (!hits.length) return hasTrackSearchDocsStmt.get() ? { values: [], more: false } : null;
+  if (!ftsMatch || !hasCompleteTrackSearchIndex()) return null;
+  const hits = probeTrackSearchFts(ftsMatch, 2001);
+  if (!hits || hits.length > 2000) return null;
+  if (!hits.length) return { values: [], more: false };
   const rows = titleValuesByIdsStmt.all({
     ids: JSON.stringify(hits.map((hit) => hit.id)),
     q,
