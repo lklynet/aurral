@@ -225,12 +225,6 @@ const statements = {
     ON CONFLICT (name) DO UPDATE SET owner = excluded.owner, expires_at = excluded.expires_at
     WHERE job_locks.expires_at <= @now
   `),
-  insertSharedLock: db.prepare<{ name: string; owner: string; expiresAt: number }>(
-    "INSERT INTO job_locks (name, owner, expires_at) VALUES (@name, @owner, @expiresAt)",
-  ),
-  hasSharedLock: db.prepare<{ start: string; end: string; now: number }, { found: number }>(
-    "SELECT 1 AS found FROM job_locks WHERE name >= @start AND name < @end AND expires_at > @now LIMIT 1",
-  ),
   renewLock: db.prepare<{ name: string; owner: string; now: number; expiresAt: number }>(
     "UPDATE job_locks SET expires_at = @expiresAt WHERE name = @name AND owner = @owner AND expires_at > @now",
   ),
@@ -558,18 +552,28 @@ function sharedLockRange(name: string) {
   };
 }
 
+const insertSharedLockStatement = db.prepare<{ name: string; owner: string; expiresAt: number }>(
+  "INSERT INTO job_locks (name, owner, expires_at) VALUES (@name, @owner, @expiresAt)",
+);
+const hasSharedLockStatement = db.prepare<
+  { start: string; end: string; now: number },
+  { found: number }
+>(
+  "SELECT 1 AS found FROM job_locks WHERE name >= @start AND name < @end AND expires_at > @now LIMIT 1",
+);
+
 const trySharedLockTx = db.transaction(
   (exclusiveName: string, sharedName: string, owner: string, ttlMs: number) => {
     const now = Date.now();
     if (statements.lockHeld.get(exclusiveName, now)) return false;
-    statements.insertSharedLock.run({ name: sharedName, owner, expiresAt: now + ttlMs });
+    insertSharedLockStatement.run({ name: sharedName, owner, expiresAt: now + ttlMs });
     return true;
   },
 );
 
 function hasSharedLocks(name: string) {
   const { start, end } = sharedLockRange(name);
-  return Boolean(statements.hasSharedLock.get({ start, end, now: Date.now() }));
+  return Boolean(hasSharedLockStatement.get({ start, end, now: Date.now() }));
 }
 
 function startLockHeartbeat(lockName: string, ttlMs: number) {
