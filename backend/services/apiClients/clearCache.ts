@@ -1,5 +1,6 @@
 import { listenbrainzCache } from "./listenbrainz.ts";
 import { clearDeezerCaches } from "./deezer.ts";
+import { clearItunesCaches } from "./itunes.ts";
 import { musicbrainzArtistNameCache, musicbrainzTagArtistsCache } from "./musicbrainz.ts";
 import {
   clearPrefetchedYoutubeSongSearches,
@@ -19,6 +20,7 @@ export function clearApiCaches() {
   clearReleaseManifests();
   listenbrainzCache.flushAll();
   clearDeezerCaches();
+  clearItunesCaches();
   musicbrainzArtistNameCache.flushAll();
   musicbrainzTagArtistsCache.flushAll();
   youtubeVideoCache.flushAll();

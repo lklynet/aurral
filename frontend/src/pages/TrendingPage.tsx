@@ -1,5 +1,5 @@
 import { TrackDownloadStatus } from "../components/TrackDownloadStatus";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { ArrowDown, ArrowUp, Music } from "../components/icons";
@@ -277,9 +277,12 @@ function TrendingTopSongsSection({
   favoriteFor: ReturnType<typeof useTrackFavorites>;
   menuFor: ReturnType<typeof useSongMenu>;
 }) {
+  const [showAllSongs, setShowAllSongs] = useState(false);
   const selectSongs = useSongSelectionMenu();
   if (songs.items.length <= 1) return null;
-  const picks = songs.items.slice(1, SONG_GRID_END).flatMap((song, offset) => {
+  const isDeezerPlaylist = /^\d+$/.test(songs.playlistId);
+  const visibleItems = showAllSongs ? songs.items.slice(1) : songs.items.slice(1, SONG_GRID_END);
+  const picks = visibleItems.flatMap((song, offset) => {
     const index = offset + 1;
     const track = tracks[index];
     return track ? [{ song, track, queueTrack: queueSong(track) }] : [];
@@ -291,21 +294,34 @@ function TrendingTopSongsSection({
           Top songs
         </h2>
         <div className="artist-discover-rail__actions">
-          <PlaylistSyncAction
-            key={songs.playlistId}
-            provider="deezer"
-            playlistId={songs.playlistId}
-            playlist={{
-              name: songs.playlistName,
-              tracks: songs.items,
-            }}
-          />
-          <RouteLink
-            to={browsePlaylistPath("deezer", songs.playlistId)}
-            className="section-show-all"
-          >
-            Show all {songs.items.length}
-          </RouteLink>
+          {isDeezerPlaylist && (
+            <>
+              <PlaylistSyncAction
+                key={songs.playlistId}
+                provider="deezer"
+                playlistId={songs.playlistId}
+                playlist={{
+                  name: songs.playlistName,
+                  tracks: songs.items,
+                }}
+              />
+              <RouteLink
+                to={browsePlaylistPath("deezer", songs.playlistId)}
+                className="section-show-all"
+              >
+                Show all {songs.items.length}
+              </RouteLink>
+            </>
+          )}
+          {!isDeezerPlaylist && songs.items.length > SONG_GRID_END && (
+            <button
+              type="button"
+              className="section-show-all"
+              onClick={() => setShowAllSongs((prev) => !prev)}
+            >
+              {showAllSongs ? "Show top 10" : `Show all ${songs.items.length}`}
+            </button>
+          )}
         </div>
       </div>
       <div className="trending-songs">
@@ -419,7 +435,7 @@ function TrendingUnavailableState({
       message={
         error
           ? getApiErrorMessage(error, "Aurral couldn't load the charts. Try again.")
-          : "Aurral fetches the charts from Deezer and Apple Music a few minutes after it starts."
+          : "Aurral fetches the charts from Apple Music and AurralBrainz a few minutes after it starts."
       }
       onRetry={onRetry}
       retrying={isFetching}
@@ -448,7 +464,7 @@ function TrendingChartsBody({
   playback: ReturnType<typeof useTrackPlayback>["playback"];
   onRetry: () => void;
 }) {
-  const favoriteFor = useTrackFavorites(tracks.slice(0, SONG_GRID_END));
+  const favoriteFor = useTrackFavorites(tracks);
   const menuFor = useSongMenu();
   if (isPending) return <TrendingSkeleton />;
   if (error || !data || !hasAnyTrendingCharts(data)) {

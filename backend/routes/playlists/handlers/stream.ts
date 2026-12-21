@@ -13,7 +13,7 @@ import { canAccessJob, requirePlaylistAccessIfSignedIn } from "./utils.ts";
 import { playerStreamQuery, sendPlayerStream } from "../../shared/playerStream.ts";
 import { sendViaNode } from "../../shared/sendViaNode.ts";
 import type { AppEnv } from "../../../middleware/requestUser.ts";
-import { deezerPreviewLinkFor } from "../../../services/apiClients/deezer.ts";
+import { findItunesTrackPreview } from "../../../services/apiClients/itunes.ts";
 
 export default new Hono<AppEnv>()
   .basePath("/playlists")
@@ -42,7 +42,7 @@ export default new Hono<AppEnv>()
       }
       if (job.status === "saved") {
         if (c.req.valid("query").smartRepeat) return c.json({ plan: null });
-        const link = await deezerPreviewLinkFor(job).catch(() => null);
+        const link = await findItunesTrackPreview(job).catch(() => null);
         return link ? c.redirect(link, 302) : c.json({ error: "No preview for this track" }, 404);
       }
       if (job.status !== "done") {

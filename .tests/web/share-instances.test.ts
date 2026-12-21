@@ -340,22 +340,24 @@ test("file access follows live download permission while the playlist snapshot s
 
 test("playlist previews are looked up on demand and stop working when sharing ends", async (t: import("vite-plus/test").TestContext) => {
   const db = fakeD1();
+  const previewUrl = "https://audio-ssl.itunes.apple.com/itunes-assets/42.m4a";
   let queries = 0;
   t.onTestFinished(
     tunnelAnswering({
-      ["https://api.deezer.com/search/track?limit=10&q=Artist%20track%3A%22First%22"]: () => {
-        queries += 1;
-        return json({
-          data: [
-            {
-              id: 42,
-              title: "First",
-              artist: { name: "Artist" },
-              preview: "https://example.com/preview.mp3",
-            },
-          ],
-        });
-      },
+      ["https://itunes.apple.com/search?media=music&entity=song&limit=10&term=Artist%20First"]:
+        () => {
+          queries += 1;
+          return json({
+            results: [
+              {
+                trackId: 42,
+                trackName: "First",
+                artistName: "Artist",
+                previewUrl,
+              },
+            ],
+          });
+        },
     }),
   );
   await publish(db);
@@ -370,6 +372,6 @@ test("playlist previews are looked up on demand and stop working when sharing en
     request: new Request(`https://aurral.org/api/shares/preview?share=${SHARE_CODE}&track=0`),
   });
   assert.equal(preview.status, 302);
-  assert.equal(preview.headers.get("location"), "/api/deezer/preview/42");
+  assert.equal(preview.headers.get("location"), previewUrl);
   assert.equal(queries, 1);
 });
