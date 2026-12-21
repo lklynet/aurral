@@ -28,7 +28,7 @@ export function MusicNeighbor() {
     queryKey: [...queryKeys.listenBrainz(user?.id), "neighbor"],
     queryFn: ({ signal }) => loadNeighbor(signal),
     enabled: !!user && hasFeature("listenBrainzPicks"),
-    staleTime: 60 * 60 * 1000,
+    staleTime: (query) => (query.state.data?.neighbor ? 60 * 60 * 1000 : 60_000),
   });
   return data?.neighbor ? <Neighbor key={data.neighbor.username} neighbor={data.neighbor} /> : null;
 }
