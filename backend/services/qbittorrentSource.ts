@@ -25,7 +25,7 @@ import { prowlarrClient } from "./prowlarrClient.ts";
 import { orderAdvertisedQualityCandidates } from "./qualityProfileModel.ts";
 import { getQualityProfile } from "./qualityProfile.ts";
 import { logger } from "./logger.ts";
-import { qbittorrentClient } from "./qbittorrentClient.ts";
+import { IMPORTED_TAG, qbittorrentClient } from "./qbittorrentClient.ts";
 
 const releaseData = v.object({
   downloadUrl: v.nullish(v.string()),
@@ -38,7 +38,6 @@ const STOPPED_STATES = new Set(["stoppedUP", "pausedUP"]);
 const METADATA_STOPPED_STATES = new Set(["stoppedDL", "pausedDL"]);
 const downloading = (torrent: { progress: number; state: string }) =>
   torrent.progress < 1 || BUSY_STATES.has(torrent.state);
-const IMPORTED_TAG = "aurral-imported";
 const REJECTED_TAG = "aurral-rejected";
 const STALL_SECONDS = 60 * 60;
 

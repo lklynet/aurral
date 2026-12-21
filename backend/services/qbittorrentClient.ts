@@ -9,6 +9,8 @@ import { readMany } from "./integrationData.ts";
 import { prowlarrClient } from "./prowlarrClient.ts";
 import { normalizeBaseUrl } from "./usenetClientCommon.ts";
 
+export const IMPORTED_TAG = "aurral-imported";
+
 type QbittorrentConfig = Record<string, unknown> | null;
 
 function getSettings(config: QbittorrentConfig) {
@@ -280,7 +282,9 @@ export class QbittorrentClient {
     }
     const hash = torrentInfoHash(torrent);
     if (!hash) return false;
-    const existing = (await this.torrents()).find((entry) => entry.hash.toLowerCase() === hash);
+    const existing = (await this.torrentsTagged(IMPORTED_TAG)).find(
+      (entry) => entry.progress >= 1 && entry.hash.toLowerCase() === hash,
+    );
     if (!existing) return false;
     await this.addTag(existing.hash, tag);
     return true;
