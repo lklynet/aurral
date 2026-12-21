@@ -157,6 +157,7 @@ const applyAuth = (
   c.set("user", auth.user);
   if (auth.session) c.set("session", auth.session);
   if (auth.pluginAuth) c.set("pluginAuth", auth.pluginAuth);
+  if (auth.localBypass) c.set("localBypass", true);
   c.res.headers.set("Cross-Origin-Resource-Policy", "cross-origin");
 };
 

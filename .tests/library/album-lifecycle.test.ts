@@ -1098,11 +1098,16 @@ test("re-requesting an Aurral album waits for a download source and retries canc
     assert.equal(queued.albumStatus.status, "queued");
     assert.equal(queued.jobIds.length, 3);
 
-    downloadTracker.setDownloading(requireFixture(queued.jobIds[0]));
-    downloadTracker.setFailed(requireFixture(queued.jobIds[1]), "No matching source result");
+    const cancelled = requireFixture(queued.jobIds[0]);
+    const failed = requireFixture(queued.jobIds[1]);
+    downloadTracker.recordDeniedSource(cancelled, "ytdlp", "wrong");
+    downloadTracker.recordDeniedSource(failed, "usenet", "album:failed");
+    downloadTracker.recordDeniedSource(failed, "ytdlp", "denied", { explicit: true });
+    downloadTracker.setDownloading(cancelled);
+    downloadTracker.setFailed(failed, "No matching source result");
     await libraryManager.cancelAlbum(album.id, requestUser);
-    assert.equal(getJob(requireFixture(queued.jobIds[0])).status, "cancelled");
-    assert.equal(getJob(requireFixture(queued.jobIds[1])).status, "failed");
+    assert.equal(getJob(cancelled).status, "cancelled");
+    assert.equal(getJob(failed).status, "failed");
 
     const retried = await request();
     assert.deepEqual([...retried.jobIds].sort(), [...queued.jobIds].sort());
@@ -1112,8 +1117,17 @@ test("re-requesting an Aurral album waits for a download source and retries canc
     }
     assert.equal(retried.albumStatus.status, "queued");
 
-    downloadTracker.setFailed(requireFixture(queued.jobIds[0]), "Source failed after retry");
-    assert.equal(getJob(requireFixture(queued.jobIds[0])).status, "failed");
+    assert.deepEqual(getJob(cancelled).deniedRemoteSources ?? [], []);
+    assert.deepEqual(getJob(failed).deniedRemoteSources, [["ytdlp", "denied"]]);
+
+    downloadTracker.recordDeniedSource(failed, "ytdlp", "wrong");
+    downloadTracker.setFailed(failed, "Source failed after retry");
+    await libraryManager.searchAlbumMissingTracks(album.id);
+    assert.equal(getJob(failed).status, "pending");
+    assert.deepEqual(getJob(failed).deniedRemoteSources, [
+      ["ytdlp", "denied"],
+      ["ytdlp", "wrong"],
+    ]);
   } finally {
     downloadWorker.start = originalWorkerStart;
     setDownloadSourceConfigured(false);

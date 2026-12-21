@@ -424,6 +424,7 @@ export type ResolvedRequestAuth = {
   user: RequestUser;
   session?: RequestSession;
   pluginAuth?: import("../middleware/requestUser.ts").PluginRequestAuth;
+  localBypass?: true;
 };
 
 export function getSoleAdminUser() {
@@ -654,7 +655,7 @@ export function resolveRequestAuth(req: CredentialRequest): ResolvedRequestAuth 
     }
   }
   const bypassUser = resolveLocalNetworkBypassUser(req);
-  return bypassUser ? { user: bypassUser } : null;
+  return bypassUser ? { user: bypassUser, localBypass: true } : null;
 }
 
 export function resolveRequestUser(req: CredentialRequest) {
