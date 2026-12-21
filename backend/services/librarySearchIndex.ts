@@ -76,7 +76,8 @@ const SEARCH_INDEX_DIRTY_KEY = "librarySearchIndexDirty";
 export function markLibrarySearchIndexDirty() {
   if (!indexAvailable) return;
   markSearchIndexDirtyStmt ??= db.prepare<[string]>(
-    "INSERT OR REPLACE INTO settings (key, value) VALUES (?, '1')",
+    `INSERT INTO settings (key, value) VALUES (?, '1')
+     ON CONFLICT(key) DO UPDATE SET value = '1' WHERE value IS NOT '1'`,
   );
   markSearchIndexDirtyStmt.run(SEARCH_INDEX_DIRTY_KEY);
 }
