@@ -20,6 +20,8 @@ export {
   normalizeTitle,
 } from "./deezer.ts";
 
+export { clearItunesCaches, findItunesAlbumCover, findItunesTrackPreview } from "./itunes.ts";
+
 export { resolveArtistAndAlbumMbids, resolveDeezerAlbumToMbid } from "./crossProvider.ts";
 
 export { youtubeFindArtistVideos, youtubeFindTopSongVideo } from "./youtube.ts";

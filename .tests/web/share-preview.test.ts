@@ -7,26 +7,24 @@ const { onRequestGet: previewLink } =
 
 const TRACK_PAYLOAD = "AQMAU29uZwBBcnRpc3QAQWxidW0";
 
-test("a shared track's preview resolves to Deezer's current link when played", async () => {
-  let issued = 0;
+test("a shared track's preview resolves through iTunes", async () => {
+  const previewUrl = "https://audio-ssl.itunes.apple.com/itunes-assets/preview-7.m4a";
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const url = new URL(String(input));
-    if (url.pathname === "/search/track") {
+    if (url.hostname === "itunes.apple.com" && url.pathname === "/search") {
       return Response.json({
-        data: [
+        results: [
           {
-            id: 7,
-            title: "Song",
-            artist: { name: "Artist" },
-            album: { title: "Album" },
-            preview: "https://cdnt-preview.dzcdn.net/7.mp3?hdnea=exp=1",
+            trackId: 7,
+            trackName: "Song",
+            artistName: "Artist",
+            collectionName: "Album",
+            artworkUrl100: "https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg",
+            trackViewUrl: "https://music.apple.com/us/album/song/7",
+            previewUrl,
           },
         ],
       });
-    }
-    if (url.pathname === "/track/7") {
-      issued += 1;
-      return Response.json({ preview: `https://cdnt-preview.dzcdn.net/7.mp3?hdnea=exp=${issued}` });
     }
     throw new Error(`unexpected request to ${url}`);
   });
@@ -36,14 +34,15 @@ test("a shared track's preview resolves to Deezer's current link when played", a
     params: { path: [TRACK_PAYLOAD] },
     env: {},
   });
-  assert.match(await page.text(), /<audio[^>]+src="\/api\/deezer\/preview\/7"/);
-
-  const played = await previewLink({ params: { id: "7" } });
-  assert.equal(played.status, 302);
-  assert.equal(played.headers.get("location"), "https://cdnt-preview.dzcdn.net/7.mp3?hdnea=exp=1");
+  const html = await page.text();
+  assert.match(
+    html,
+    new RegExp(`<audio[^>]+src="${previewUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`),
+  );
+  assert.ok(html.includes("https://music.apple.com/us/album/song/7"));
 });
 
-test("a Deezer outage on a shared preview is a 502, not a missing track", async () => {
+test("legacy Deezer preview route maps outage to 502 and missing track to 404", async () => {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const url = new URL(String(input));
     if (url.pathname === "/track/8") return Response.json({ error: { code: 4 } });
@@ -60,35 +59,52 @@ for (const [kind, credits, hidden] of [
   ["album", ["Guest"], ["Ártist"]],
 ] as const) {
   test(`a shared ${kind} offers catalog previews credited only where the header does not`, async () => {
+    const preview42 = "https://audio-ssl.itunes.apple.com/itunes-assets/42.m4a";
+    const preview43 = "https://audio-ssl.itunes.apple.com/itunes-assets/43.m4a";
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = new URL(String(input));
-      if (url.pathname === `/search/${kind}`)
+      if (url.hostname === "itunes.apple.com" && url.pathname === "/search") {
         return Response.json({
-          data: [
+          results: [
             kind === "artist"
-              ? { id: 7, name: "Artist" }
-              : { id: 7, title: "Album", artist: { name: "Artist" } },
+              ? {
+                  artistId: 7,
+                  artistName: "Artist",
+                  artistLinkUrl: "https://music.apple.com/us/artist/7",
+                }
+              : {
+                  collectionId: 7,
+                  collectionName: "Album",
+                  artistName: "Artist",
+                  artworkUrl100: "https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg",
+                  collectionViewUrl: "https://music.apple.com/us/album/7",
+                },
           ],
         });
-      if (url.pathname === "/artist/7/top" || url.pathname === "/album/7/tracks")
+      }
+      if (url.hostname === "itunes.apple.com" && url.pathname === "/lookup") {
         return Response.json({
-          data: [
+          results: [
+            { wrapperType: "collection", collectionId: 7 },
             {
-              id: 42,
-              title: "Song <test>",
-              artist: { name: "Ártist" },
-              album: { title: "Artist" },
-              preview: "https://preview.example.com/42.mp3",
+              wrapperType: "track",
+              trackId: 42,
+              trackName: "Song <test>",
+              artistName: "Ártist",
+              collectionName: "Artist",
+              previewUrl: preview42,
             },
             {
-              id: 43,
-              title: "Feature",
-              artist: { name: "Guest" },
-              album: { title: "Other" },
-              preview: "https://preview.example.com/43.mp3",
+              wrapperType: "track",
+              trackId: 43,
+              trackName: "Feature",
+              artistName: "Guest",
+              collectionName: "Other",
+              previewUrl: preview43,
             },
           ],
         });
+      }
       throw new Error(`unexpected request to ${url}`);
     });
     const payload = kind === "artist" ? "AQEAQXJ0aXN0" : "AQIAQWxidW0AQXJ0aXN0";
@@ -100,7 +116,7 @@ for (const [kind, credits, hidden] of [
     });
     assert.equal(response.status, 200);
     const html = await response.text();
-    assert.ok(html.includes('data-src="/api/deezer/preview/42"'));
+    assert.ok(html.includes(`data-src="${preview42}"`));
     assert.ok(html.includes("Song &lt;test&gt;"));
     assert.ok(!html.includes("/stream"));
     for (const credit of credits) assert.ok(html.includes(`class="track-album">${credit}<`));

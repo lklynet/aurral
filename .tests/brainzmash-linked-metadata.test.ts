@@ -150,6 +150,18 @@ const externalResponse = (url: string) => {
       ],
     };
   }
+  if (url === "https://itunes.apple.com/search") {
+    return {
+      results: [
+        {
+          collectionId: 9,
+          collectionName: "Jazz",
+          artistName: "Queen",
+          artworkUrl100: "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/aa/bb/100x100bb.jpg",
+        },
+      ],
+    };
+  }
   return {};
 };
 
@@ -178,7 +190,7 @@ test("artist genres come straight from v1 artist metadata without calling Listen
   assert.deepEqual([...requests], []);
 });
 
-test("artist previews play the artist file's top tracks, then the linked Deezer artist's", async () => {
+test("artist previews play the artist file's top tracks without calling Deezer", async () => {
   const requests = recordExternalRequests();
   const previewTracks = async (mbid: string, artistName: string) => {
     const response = await preview.request(
@@ -195,12 +207,8 @@ test("artist previews play the artist file's top tracks, then the linked Deezer 
       "/api/deezer/preview?artist=Top+Track+Band&track=Bohemian+Rhapsody&durationMs=354000",
     ],
   ]);
+  assert.deepEqual(await previewTracks(linkedArtistMbid, "Queen"), []);
   assert.deepEqual(requests, []);
-
-  assert.deepEqual(await previewTracks(linkedArtistMbid, "Queen"), [
-    ["Mustapha", "/api/deezer/preview/7.mp3"],
-  ]);
-  assert.deepEqual(requests, ["https://api.deezer.com/artist/412/top"]);
 });
 
 test("top tracks come from v1 artist data first, then fall back to the linked Deezer artist", async () => {
@@ -246,7 +254,7 @@ test("top tracks come from v1 artist data first, then fall back to the linked De
   assert.deepEqual(providerPaths, ["/v1/artist/78787878-7878-4787-8787-787878787878"]);
 });
 
-test("album covers fall back to the Deezer artist linked on the BrainzMash album", async () => {
+test("album covers fall back to iTunes when metadata has no cover", async () => {
   const requests = recordExternalRequests();
 
   const result = await fetchReleaseGroupCoverUrl(albumMbid, {
@@ -255,7 +263,9 @@ test("album covers fall back to the Deezer artist linked on the BrainzMash album
     bypassCache: true,
   });
 
-  assert.ok(result.imageUrl);
-  assert.ok(!requests.some((url: string) => url.startsWith("https://api.deezer.com/search")));
-  assert.ok(requests.includes("https://api.deezer.com/artist/412/albums"));
+  assert.equal(
+    result.imageUrl,
+    "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/aa/bb/600x600bb.jpg",
+  );
+  assert.deepEqual(requests, ["https://itunes.apple.com/search"]);
 });

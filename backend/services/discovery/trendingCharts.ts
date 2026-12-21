@@ -2,20 +2,21 @@ import * as v from "valibot";
 import { lenient, lenientText } from "../integrationData.ts";
 import { db, dbHelpers } from "../../config/db-sqlite.ts";
 import { dbOps } from "../../db/helpers/index.ts";
-import { deezerArtistSchema, deezerPreviewPath, deezerTrackSchema } from "../apiClients/deezer.ts";
 import { guessArtistMbid } from "../artistMatch.ts";
-import { lookupIds } from "../providers/metadataProvider.ts";
+import { selectBestArtistImage } from "../imageRanking.ts";
 import {
-  EDITORIAL_GENRES,
-  deezerList,
-  deezerPlaylistSchema,
-  deezerRequest,
-} from "../importLists/deezerPlaylists.ts";
+  getArtistByMbid,
+  getEditorialEdition,
+  getEditorialIndex,
+  getFreshReleases,
+  lookupIds,
+} from "../providers/metadataProvider.ts";
 import { logger, safeLogDiagnostic } from "../logger.ts";
 import { listOf, orNull } from "../../db/helpers/storedSchemas.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { interleaveLists, mapWithConcurrency } from "./helpers.ts";
 import { withOwnedTracks } from "../queueTracks.ts";
+import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
 import type { TrendingChartDaysRow, TrendingChartsRow } from "../../db/rows.ts";
 import {
   TRENDING_REGION_CHOICES,
@@ -23,9 +24,8 @@ import {
   type TrendingRegionChoice,
 } from "../../../lib/trendingRegions.ts";
 
-const DEEZER_CHARTS_USER_ID = 637006841;
 const WORLDWIDE_CHART_TITLE = "Top Worldwide";
-const DEEZER_REGION_NAMES: Record<string, string> = {
+const REGION_NAMES: Record<string, string> = {
   US: "USA",
   GB: "UK",
   CZ: "Czech Republic",
@@ -50,14 +50,14 @@ const APPLE_ATTEMPTS = 3;
 const APPLE_TRANSIENT_STATUSES = new Set([502, 503, 504]);
 const FRESHNESS_CHARTS = ["songs", "albums", "artists"];
 const DAY_MS = 24 * 60 * 60 * 1000;
+const GENRE_ARCHETYPE_PRIORITY = ["fresh", "rising", "now", "essentials"] as const;
 
-const infosSchema = v.looseObject({ country_iso: v.optional(v.string()) });
-
-const appleAlbumSchema = v.fallback(
+const appleEntrySchema = v.fallback(
   v.looseObject({
     id: lenientText,
     name: lenientText,
     artistName: lenientText,
+    artistId: lenientText,
     artworkUrl100: lenientText,
     releaseDate: lenientText,
     genres: lenient(v.array(v.fallback(v.looseObject({ name: lenientText }), {}))),
@@ -66,11 +66,11 @@ const appleAlbumSchema = v.fallback(
 );
 const appleFeedSchema = v.fallback(
   v.looseObject({
-    feed: lenient(v.looseObject({ results: lenient(v.array(appleAlbumSchema)) })),
+    feed: lenient(v.looseObject({ results: lenient(v.array(appleEntrySchema)) })),
   }),
   {},
 );
-type AppleAlbumPayload = v.InferOutput<typeof appleAlbumSchema>;
+type AppleEntryPayload = v.InferOutput<typeof appleEntrySchema>;
 
 const text = (value: unknown) => String(value ?? "").trim();
 
@@ -90,46 +90,8 @@ const dayOf = (time: number) => new Date(time).toISOString().slice(0, 10);
 const shiftDay = (day: string, offset: number) =>
   dayOf(Date.parse(`${day}T00:00:00Z`) + offset * DAY_MS);
 
-const nonEmptyText = (value: unknown) => text(value) || null;
-
-const songAlbumFields = (album: v.InferOutput<typeof deezerTrackSchema>["album"]) => ({
-  albumName: nonEmptyText(album?.title),
-  deezerAlbumId: nonEmptyText(album?.id),
-  artworkUrl: album?.cover_medium || null,
-  largeArtworkUrl: album?.cover_xl || null,
-});
-
-const toSong = (track: v.InferOutput<typeof deezerTrackSchema>) => {
-  const key = text(track.id);
-  const trackName = text(track.title);
-  const artistName = text(track.artist?.name);
-  if (!key || !trackName || !artistName) return null;
-  const durationSeconds = Number(track.duration);
-  return {
-    key,
-    trackName,
-    artistName,
-    ...songAlbumFields(track.album),
-    durationMs: durationSeconds > 0 ? durationSeconds * 1000 : null,
-    preview_url: track.preview ? deezerPreviewPath(key) : null,
-  };
-};
-
-const toAlbum = (album: AppleAlbumPayload) => {
-  const key = text(album.id);
-  const name = text(album.name);
-  const artistName = text(album.artistName);
-  if (!key || !name || !artistName) return null;
-  return {
-    key,
-    name,
-    artistName,
-    artworkUrl: album.artworkUrl100?.replace(/\/\d+x\d+bb\./, "/500x500bb.") || null,
-    releaseDate: text(album.releaseDate) || null,
-    genre:
-      (album.genres || []).map((genre) => text(genre.name)).find((g) => g && g !== "Music") || null,
-  };
-};
+const scaleAppleArt = (url: string | undefined, size: number) =>
+  url?.replace(/\/\d+x\d+bb\./, `/${size}x${size}bb.`) || null;
 
 const trendingSongSchema = v.looseObject({
   key: v.string(),
@@ -169,50 +131,68 @@ const albumsChartSchema = v.looseObject({ items: listOf(trendingAlbumSchema) });
 const artistsChartSchema = v.looseObject({ items: listOf(trendingArtistSchema) });
 const genreChartSchema = v.looseObject({ name: v.string(), items: listOf(trendingSongSchema) });
 
+type TrendingSong = v.InferOutput<typeof trendingSongSchema>;
 type TrendingAlbum = v.InferOutput<typeof trendingAlbumSchema>;
 type ChartDay = { day: string; keys: string[] };
+type ArtistSignal = {
+  name: string;
+  appleArtistId: string | null;
+  score: number;
+  fallbackImage: string | null;
+};
+
+const toAppleSong = (entry: AppleEntryPayload) => {
+  const key = text(entry.id);
+  const trackName = text(entry.name);
+  const artistName = text(entry.artistName);
+  if (!key || !trackName || !artistName) return null;
+  const artworkUrl = scaleAppleArt(entry.artworkUrl100, 300);
+  const largeArtworkUrl = scaleAppleArt(entry.artworkUrl100, 600);
+  return {
+    song: {
+      key,
+      trackName,
+      artistName,
+      albumName: null,
+      deezerAlbumId: null,
+      durationMs: null,
+      artworkUrl,
+      largeArtworkUrl,
+      preview_url: deezerPreviewSearchPath(artistName, trackName),
+    } satisfies TrendingSong,
+    appleArtistId: text(entry.artistId) || null,
+  };
+};
+
+const toAppleAlbum = (entry: AppleEntryPayload) => {
+  const key = text(entry.id);
+  const name = text(entry.name);
+  const artistName = text(entry.artistName);
+  if (!key || !name || !artistName) return null;
+  return {
+    album: {
+      key,
+      name,
+      artistName,
+      artworkUrl: scaleAppleArt(entry.artworkUrl100, 500),
+      releaseDate: text(entry.releaseDate) || null,
+      genre:
+        (entry.genres || []).map((genre) => text(genre.name)).find((g) => g && g !== "Music") ||
+        null,
+    } satisfies TrendingAlbum,
+    appleArtistId: text(entry.artistId) || null,
+  };
+};
 
 export const chartPlaylistTitle = (region: string) => {
   if (region === WORLDWIDE_REGION) return WORLDWIDE_CHART_TITLE;
   const code = region.toUpperCase();
   try {
-    return `Top ${DEEZER_REGION_NAMES[code] ?? new Intl.DisplayNames(["en"], { type: "region" }).of(code)}`;
+    return `Top ${REGION_NAMES[code] ?? new Intl.DisplayNames(["en"], { type: "region" }).of(code)}`;
   } catch {
     return WORLDWIDE_CHART_TITLE;
   }
 };
-
-async function fetchRegion() {
-  const info = await deezerRequest(infosSchema, "/infos");
-  const region = text(info.country_iso).toUpperCase();
-  if (!/^[A-Z]{2}$/.test(region)) throw new Error("Deezer did not report a country");
-  return region;
-}
-
-async function searchChartPlaylist(title: string) {
-  const page = await deezerList(deezerPlaylistSchema, "/search/playlist", { q: title, limit: 25 });
-  return page.items.find(
-    (playlist) => playlist.user?.id === DEEZER_CHARTS_USER_ID && text(playlist.title) === title,
-  );
-}
-
-async function findChartPlaylist(region: string) {
-  const match =
-    (await searchChartPlaylist(chartPlaylistTitle(region))) ||
-    (await searchChartPlaylist(WORLDWIDE_CHART_TITLE));
-  if (!match) throw new Error("Deezer has no chart playlist");
-  return { id: text(match.id), name: text(match.title) };
-}
-
-async function fetchSongs(region: string) {
-  const playlist = await findChartPlaylist(region);
-  const page = await deezerList(deezerTrackSchema, `/playlist/${playlist.id}/tracks`, {
-    limit: SONG_LIMIT,
-  });
-  const items = uniqueByKey(page.items.map(toSong).filter(isPresent));
-  if (items.length === 0) throw new Error("Deezer returned an empty chart");
-  return { playlistId: playlist.id, playlistName: playlist.name, items };
-}
 
 async function requestAppleFeed(url: string) {
   for (let attempt = 1; ; attempt += 1) {
@@ -230,69 +210,291 @@ async function requestAppleFeed(url: string) {
   }
 }
 
-async function fetchAppleAlbums(storefront: string) {
+async function fetchAppleFeed(storefront: string, kind: "songs" | "albums", limit: number) {
   const response = await requestAppleFeed(
-    `${APPLE_FEED_URL}/${storefront}/music/most-played/${ALBUM_LIMIT}/albums.json`,
+    `${APPLE_FEED_URL}/${storefront}/music/most-played/${limit}/${kind}.json`,
   );
   if (!response.ok) throw new Error(`Apple Music returned ${response.status}`);
   const body = v.parse(appleFeedSchema, await response.json().catch(() => null));
-  const items = uniqueByKey((body.feed?.results || []).map(toAlbum).filter(isPresent));
-  if (items.length === 0) throw new Error("Apple Music returned an empty chart");
-  return { items };
+  const results = body.feed?.results || [];
+  if (results.length === 0) throw new Error("Apple Music returned an empty chart");
+  return results;
+}
+
+async function fetchAppleSongsForStorefront(storefront: string, region: string) {
+  const raw = await fetchAppleFeed(storefront, "songs", SONG_LIMIT);
+  const parsed = raw.map(toAppleSong).filter(isPresent);
+  const seen = new Set<string>();
+  const items: TrendingSong[] = [];
+  const signals: ArtistSignal[] = [];
+  for (const entry of parsed) {
+    if (seen.has(entry.song.key)) continue;
+    seen.add(entry.song.key);
+    items.push(entry.song);
+    signals.push({
+      name: entry.song.artistName,
+      appleArtistId: entry.appleArtistId,
+      score: SONG_LIMIT + 1 - items.length,
+      fallbackImage: entry.song.largeArtworkUrl || entry.song.artworkUrl,
+    });
+  }
+  if (items.length === 0) throw new Error("Apple Music returned an empty songs chart");
+  return {
+    data: {
+      playlistId: `apple-songs:${storefront}`,
+      playlistName: chartPlaylistTitle(region),
+      items,
+    },
+    signals,
+  };
+}
+
+async function fetchAurralSongsFallback(region: string) {
+  const index = await getEditorialIndex();
+  const entry =
+    index?.get("pulse-fresh") ??
+    index?.forArchetype("fresh")[0] ??
+    index?.forArchetype("year")[0] ??
+    null;
+  if (!entry) throw new Error("AurralBrainz editorial catalog unavailable");
+  const edition = await getEditorialEdition(entry);
+  if (!edition?.tracks.length) throw new Error("AurralBrainz editorial edition empty");
+  const items = uniqueByKey(
+    edition.tracks.map((track): TrendingSong => ({
+      key: track.recordingId,
+      trackName: track.title,
+      artistName: track.artistName,
+      albumName: track.albumTitle,
+      deezerAlbumId: null,
+      durationMs: track.durationMs,
+      artworkUrl: track.cover,
+      largeArtworkUrl: track.cover,
+      preview_url: deezerPreviewSearchPath(track.artistName, track.title, track.durationMs),
+    })),
+  );
+  if (items.length === 0) throw new Error("AurralBrainz editorial tracks empty");
+  return {
+    data: {
+      playlistId: `aurral-editorial:${entry.id}`,
+      playlistName: chartPlaylistTitle(region),
+      items,
+    },
+    signals: items.map((item, index): ArtistSignal => ({
+      name: item.artistName,
+      appleArtistId: null,
+      score: items.length - index,
+      fallbackImage: item.artworkUrl,
+    })),
+  };
+}
+
+async function fetchSongs(region: string) {
+  if (region !== WORLDWIDE_REGION) {
+    try {
+      return await fetchAppleSongsForStorefront(region.toLowerCase(), region);
+    } catch {
+      if (region === FALLBACK_REGION) {
+        return fetchAurralSongsFallback(region);
+      }
+    }
+  }
+  try {
+    return await fetchAppleSongsForStorefront("us", region);
+  } catch (error) {
+    return fetchAurralSongsFallback(region).catch(() => {
+      throw error;
+    });
+  }
+}
+
+async function fetchAppleAlbumsForStorefront(storefront: string) {
+  const raw = await fetchAppleFeed(storefront, "albums", ALBUM_LIMIT);
+  const parsed = raw.map(toAppleAlbum).filter(isPresent);
+  const seen = new Set<string>();
+  const items: TrendingAlbum[] = [];
+  const signals: ArtistSignal[] = [];
+  for (const entry of parsed) {
+    if (seen.has(entry.album.key)) continue;
+    seen.add(entry.album.key);
+    items.push(entry.album);
+    signals.push({
+      name: entry.album.artistName,
+      appleArtistId: entry.appleArtistId,
+      score: ALBUM_LIMIT + 1 - items.length,
+      fallbackImage: entry.album.artworkUrl,
+    });
+  }
+  if (items.length === 0) throw new Error("Apple Music returned an empty albums chart");
+  return { items, signals };
+}
+
+async function fetchAurralAlbumsFallback() {
+  const releases = await getFreshReleases();
+  const items = uniqueByKey(
+    releases.slice(0, ALBUM_LIMIT).map((release): TrendingAlbum => ({
+      key: release.releaseGroupMbid,
+      name: release.title,
+      artistName: release.artistName,
+      artworkUrl: release.coverUrl,
+      releaseDate: release.releaseDate,
+      genre: null,
+    })),
+  );
+  if (items.length === 0) throw new Error("AurralBrainz fresh releases empty");
+  return {
+    items,
+    signals: items.map((item, index): ArtistSignal => ({
+      name: item.artistName,
+      appleArtistId: null,
+      score: items.length - index,
+      fallbackImage: item.artworkUrl,
+    })),
+  };
 }
 
 async function fetchAlbums(region: string) {
   if (region !== WORLDWIDE_REGION) {
     try {
-      return { region, data: await fetchAppleAlbums(region.toLowerCase()) };
-    } catch (error) {
-      if (region === FALLBACK_REGION) throw error;
+      const result = await fetchAppleAlbumsForStorefront(region.toLowerCase());
+      return { region, data: { items: result.items }, signals: result.signals };
+    } catch {
+      if (region === FALLBACK_REGION) {
+        const fallback = await fetchAurralAlbumsFallback();
+        return {
+          region: FALLBACK_REGION,
+          data: { items: fallback.items },
+          signals: fallback.signals,
+        };
+      }
     }
   }
-  return { region: FALLBACK_REGION, data: await fetchAppleAlbums("us") };
+  try {
+    const result = await fetchAppleAlbumsForStorefront("us");
+    return { region: FALLBACK_REGION, data: { items: result.items }, signals: result.signals };
+  } catch (error) {
+    const fallback = await fetchAurralAlbumsFallback().catch(() => {
+      throw error;
+    });
+    return { region: FALLBACK_REGION, data: { items: fallback.items }, signals: fallback.signals };
+  }
 }
 
-async function fetchArtists() {
-  const page = await deezerList(deezerArtistSchema, "/chart/0/artists", {
-    limit: ARTIST_LIMIT,
-  });
-  const artists = page.items.filter((artist) => text(artist.name));
-  const artistKey = (id: number) => `deezer-artist:${id}`;
-  const ids = await lookupIds(artists.map((artist) => artistKey(artist.id))).catch(() => null);
-  const items = await mapWithConcurrency(artists, 3, async (artist) => {
-    const key = text(artist.id);
-    const name = text(artist.name);
-    const [details, mbid] = await Promise.all([
-      deezerRequest(deezerArtistSchema, `/artist/${key}`).catch(() => null),
-      ids?.get(artistKey(artist.id))?.artistMbid || guessArtistMbid(name),
-    ]);
-    return {
-      key,
-      name,
-      imageUrl: artist.picture_xl || artist.picture_big || null,
-      fans: Number(details?.nb_fan) || null,
-      mbid: mbid || null,
-    };
-  });
-  if (items.length === 0) throw new Error("Deezer returned an empty artist chart");
+function rankArtistsFromSignals(signals: ArtistSignal[]) {
+  const byName = new Map<string, ArtistSignal>();
+  for (const signal of signals) {
+    const name = text(signal.name);
+    if (!name || /^various artists$/i.test(name)) continue;
+    const key = name.toLowerCase();
+    const existing = byName.get(key);
+    if (existing) {
+      existing.score += signal.score;
+      existing.appleArtistId ||= signal.appleArtistId;
+      existing.fallbackImage ||= signal.fallbackImage;
+    } else {
+      byName.set(key, { ...signal, name });
+    }
+  }
+  return [...byName.values()].sort((a, b) => b.score - a.score).slice(0, ARTIST_LIMIT);
+}
+
+async function resolveArtistMbid(
+  artist: ArtistSignal,
+  ids: Awaited<ReturnType<typeof lookupIds>> | null,
+) {
+  if (artist.appleArtistId) {
+    const mapped = ids?.get(`apple-artist:${artist.appleArtistId}`)?.artistMbid;
+    if (mapped) return mapped;
+  }
+  return (await guessArtistMbid(artist.name).catch(() => null)) || null;
+}
+
+function resolveHydratedImage(
+  detail: Awaited<ReturnType<typeof getArtistByMbid>> | null,
+  fallbackImage: string | null,
+) {
+  const best = selectBestArtistImage(detail?.images)?.url;
+  if (best) return best;
+  if (fallbackImage) return fallbackImage;
+  return detail?.albums.find((album) => album.cover)?.cover ?? null;
+}
+
+async function hydrateTrendingArtist(
+  artist: ArtistSignal,
+  index: number,
+  ids: Awaited<ReturnType<typeof lookupIds>> | null,
+) {
+  const mbid = await resolveArtistMbid(artist, ids);
+  const detail = mbid ? await getArtistByMbid(mbid).catch(() => null) : null;
+  return {
+    key: mbid || artist.appleArtistId || `artist:${index + 1}:${artist.name.toLowerCase()}`,
+    name: detail?.name || artist.name,
+    imageUrl: resolveHydratedImage(detail, artist.fallbackImage),
+    fans: detail?.listeners ?? null,
+    mbid,
+  };
+}
+
+async function fetchArtists(signals: ArtistSignal[]) {
+  let ranked = rankArtistsFromSignals(signals);
+  if (ranked.length === 0) {
+    const releases = (await getFreshReleases().catch(() => null)) ?? [];
+    ranked = rankArtistsFromSignals(
+      releases.map((release, index) => ({
+        name: release.artistName,
+        appleArtistId: null,
+        score: Math.max(1, 100 - index),
+        fallbackImage: release.coverUrl,
+      })),
+    );
+  }
+  if (ranked.length === 0) throw new Error("No trending artists available");
+
+  const appleKeys = ranked
+    .map((artist) => (artist.appleArtistId ? `apple-artist:${artist.appleArtistId}` : null))
+    .filter(isPresent);
+  const ids = appleKeys.length > 0 ? await lookupIds(appleKeys).catch(() => null) : null;
+
+  const items = await mapWithConcurrency(ranked, 4, (artist, index) =>
+    hydrateTrendingArtist(artist, index, ids),
+  );
   return { items };
 }
 
 async function fetchGenreCharts() {
-  const genres = EDITORIAL_GENRES.filter((genre) => genre.id !== 0);
-  const charts = await mapWithConcurrency(genres, 2, async (genre) => {
+  const index = await getEditorialIndex();
+  if (!index?.channels.length) throw new Error("AurralBrainz editorial channels unavailable");
+  const targets = index.channels.flatMap((channel, idx) => {
+    const entries = index.forChannel(channel.key);
+    const chosen =
+      GENRE_ARCHETYPE_PRIORITY.map((archetype) =>
+        entries.find((entry) => entry.archetype === archetype),
+      ).find(Boolean) ?? entries[0];
+    return chosen ? [{ id: idx + 1, name: channel.name, entry: chosen }] : [];
+  });
+  const charts = await mapWithConcurrency(targets, 4, async ({ id, name, entry }) => {
     try {
-      const page = await deezerList(deezerTrackSchema, `/chart/${genre.id}/tracks`, {
-        limit: GENRE_TRACK_LIMIT,
-      });
-      const items = uniqueByKey(page.items.map(toSong).filter(isPresent));
-      return items.length > 0 ? { id: genre.id, name: genre.name, items } : null;
+      const edition = await getEditorialEdition(entry);
+      if (!edition?.tracks.length) return null;
+      const items = uniqueByKey(
+        edition.tracks.slice(0, GENRE_TRACK_LIMIT).map((track): TrendingSong => ({
+          key: track.recordingId,
+          trackName: track.title,
+          artistName: track.artistName,
+          albumName: track.albumTitle,
+          deezerAlbumId: null,
+          durationMs: track.durationMs,
+          artworkUrl: track.cover,
+          largeArtworkUrl: track.cover,
+          preview_url: deezerPreviewSearchPath(track.artistName, track.title, track.durationMs),
+        })),
+      );
+      return items.length > 0 ? { id, name, items } : null;
     } catch {
       return null;
     }
   });
   const found = charts.filter(isPresent);
-  if (found.length === 0) throw new Error("Deezer returned no genre charts");
+  if (found.length === 0) throw new Error("AurralBrainz returned no genre charts");
   return found;
 }
 
@@ -312,6 +514,10 @@ const selectChartsStmt = db.prepare<[], TrendingChartsRow>("SELECT * FROM trendi
 const selectChartStmt = db.prepare<[string], TrendingChartsRow>(
   "SELECT * FROM trending_charts WHERE chart = ?",
 );
+const selectGenreChartsStmt = db.prepare<[], TrendingChartsRow>(
+  "SELECT * FROM trending_charts WHERE chart LIKE 'genre:%'",
+);
+const deleteGenreChartsStmt = db.prepare("DELETE FROM trending_charts WHERE chart LIKE 'genre:%'");
 const upsertChartStmt = db.prepare<[string, string, number, string]>(`
   INSERT INTO trending_charts (chart, region, updated_at, data) VALUES (?, ?, ?, ?)
   ON CONFLICT(chart) DO UPDATE SET
@@ -395,10 +601,10 @@ function summarizeGenres(albums: TrendingAlbum[]) {
 export const getTrendingRegionChoice = (): TrendingRegionChoice =>
   dbOps.getJSONSetting(REGION_SETTING, v.picklist(TRENDING_REGION_CHOICES)) ?? "auto";
 
-async function chartRegion() {
+function chartRegion() {
   const choice = getTrendingRegionChoice();
   if (choice !== "auto") return choice;
-  return fetchRegion().catch(() => selectChartStmt.get("songs")?.region || FALLBACK_REGION);
+  return FALLBACK_REGION;
 }
 
 const isFresh = (now: number) => {
@@ -412,26 +618,7 @@ const isFresh = (now: number) => {
   );
 };
 
-const regionalSections = (region: string, now: number) => ({
-  songs: async () => {
-    const songs = await fetchSongs(region);
-    db.transaction(() => {
-      saveChart("songs", region, songs, now);
-      upsertDayStmt.run(
-        songHistoryKey(region),
-        dayOf(now),
-        JSON.stringify(songs.items.map((item) => item.key)),
-      );
-      pruneDaysStmt.run(shiftDay(dayOf(now), -HISTORY_DAYS));
-    })();
-  },
-  albums: async () => {
-    const albums = await fetchAlbums(region);
-    saveChart("albums", albums.region, albums.data, now);
-  },
-});
-
-async function refreshSections(sections: Record<string, () => Promise<void>>) {
+async function runSections(sections: Record<string, () => Promise<void>>) {
   const entries = Object.entries(sections);
   const failed = (
     await Promise.all(
@@ -448,7 +635,32 @@ async function refreshSections(sections: Record<string, () => Promise<void>>) {
       reason: safeLogDiagnostic(reason),
     });
   }
-  if (failed.length === entries.length) throw new Error("Trending charts could not be refreshed");
+  return failed.length < entries.length;
+}
+
+async function refreshRegional(region: string, now: number) {
+  const signals: ArtistSignal[] = [];
+  const primaryOk = await runSections({
+    songs: async () => {
+      const result = await fetchSongs(region);
+      signals.push(...result.signals);
+      db.transaction(() => {
+        saveChart("songs", region, result.data, now);
+        upsertDayStmt.run(
+          songHistoryKey(region),
+          dayOf(now),
+          JSON.stringify(result.data.items.map((item) => item.key)),
+        );
+        pruneDaysStmt.run(shiftDay(dayOf(now), -HISTORY_DAYS));
+      })();
+    },
+    albums: async () => {
+      const result = await fetchAlbums(region);
+      signals.push(...result.signals);
+      saveChart("albums", result.region, result.data, now);
+    },
+  });
+  return { primaryOk, signals };
 }
 
 export async function refreshTrendingCharts({
@@ -456,27 +668,36 @@ export async function refreshTrendingCharts({
   force = false,
 }: { now?: number; force?: boolean } = {}) {
   if (!force && isFresh(now)) return false;
-  const region = await chartRegion();
-  await refreshSections({
-    ...regionalSections(region, now),
+  const region = chartRegion();
+  const { primaryOk, signals } = await refreshRegional(region, now);
+  const secondaryOk = await runSections({
     artists: async () => {
-      saveChart("artists", region, await fetchArtists(), now);
+      saveChart("artists", region, await fetchArtists(signals), now);
     },
     genres: async () => {
       const charts = await fetchGenreCharts();
       db.transaction(() => {
+        deleteGenreChartsStmt.run();
         for (const chart of charts) {
           saveChart(`genre:${chart.id}`, region, { name: chart.name, items: chart.items }, now);
         }
       })();
     },
   });
+  if (!primaryOk && !secondaryOk) throw new Error("Trending charts could not be refreshed");
   return true;
 }
 
 export async function setTrendingRegion(choice: TrendingRegionChoice, now: number = Date.now()) {
   dbOps.setJSONSetting(REGION_SETTING, choice);
-  await refreshSections(regionalSections(await chartRegion(), now));
+  const region = chartRegion();
+  const { primaryOk, signals } = await refreshRegional(region, now);
+  if (!primaryOk) throw new Error("Trending charts could not be refreshed");
+  await runSections({
+    artists: async () => {
+      saveChart("artists", region, await fetchArtists(signals), now);
+    },
+  });
 }
 
 function formatTrendingSongs(
@@ -491,9 +712,10 @@ function formatTrendingSongs(
   return {
     playlistId: songs.playlistId,
     playlistName: songs.playlistName,
-    libraryPlaylistId:
-      flowPlaylistConfig.findSyncedPlaylist(userId, "deezer-playlist", songs.playlistId)?.id ??
-      null,
+    libraryPlaylistId: /^\d+$/.test(songs.playlistId)
+      ? (flowPlaylistConfig.findSyncedPlaylist(userId, "deezer-playlist", songs.playlistId)?.id ??
+        null)
+      : null,
     items: withOwnedTracks(
       songs.items.map((item, index) => ({
         ...item,
@@ -522,22 +744,28 @@ function formatTrendingAlbums(albums: TrendingAlbum[]) {
   });
 }
 
-function readTrendingGenres(byChart: Map<string, TrendingChartsRow>) {
-  return EDITORIAL_GENRES.flatMap(({ id }) => {
-    const chart = readChart(byChart.get(`genre:${id}`), genreChartSchema);
-    if (!chart) return [];
-    return [
-      {
-        id,
-        name: chart.name,
-        covers: chart.items
-          .map((item) => item.artworkUrl)
-          .filter((url) => url !== null)
-          .slice(0, GENRE_COVER_COUNT),
-        artists: [...new Set(chart.items.map((item) => item.artistName))].slice(0, 2),
-      },
-    ];
-  });
+function parseGenreRows(rows: TrendingChartsRow[]) {
+  return rows
+    .flatMap((row) => {
+      const match = /^genre:(\d+)$/.exec(row.chart);
+      if (!match) return [];
+      const chart = readChart(row, genreChartSchema);
+      if (!chart) return [];
+      return [{ id: Number(match[1]), chart }];
+    })
+    .sort((a, b) => a.id - b.id);
+}
+
+function readTrendingGenres(rows: TrendingChartsRow[]) {
+  return parseGenreRows(rows).map(({ id, chart }) => ({
+    id,
+    name: chart.name,
+    covers: chart.items
+      .map((item) => item.artworkUrl)
+      .filter((url) => url !== null)
+      .slice(0, GENRE_COVER_COUNT),
+    artists: [...new Set(chart.items.map((item) => item.artistName))].slice(0, 2),
+  }));
 }
 
 export function getTrendingCharts(userId: number) {
@@ -558,14 +786,12 @@ export function getTrendingCharts(userId: number) {
     artists: artists
       ? artists.items.map((item, index) => ({ ...item, position: index + 1 }))
       : null,
-    genres: readTrendingGenres(byChart),
+    genres: readTrendingGenres(rows),
   };
 }
 
 const readGenreCharts = () =>
-  EDITORIAL_GENRES.map(
-    ({ id }) => readChart(selectChartStmt.get(`genre:${id}`), genreChartSchema)?.items ?? [],
-  );
+  parseGenreRows(selectGenreChartsStmt.all()).map(({ chart }) => chart.items);
 
 type ChartArtist = { artistName: string; mbid: string | null; imageUrl: string | null };
 

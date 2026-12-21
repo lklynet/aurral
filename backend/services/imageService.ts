@@ -149,7 +149,10 @@ function resolveArtistImageFromMetadata(
 ) {
   const images = buildDirectArtistImagePayload(artist.images);
   if (images[0]) return { url: images[0].image, images };
-  const albumCover = buildStableImageProxyUrl(artist.albums.find((album) => album.cover)?.cover);
+  const latestWithCover = [...artist.albums]
+    .filter((album) => album.cover)
+    .sort((a, b) => (b.firstReleaseDate || "").localeCompare(a.firstReleaseDate || ""))[0];
+  const albumCover = buildStableImageProxyUrl(latestWithCover?.cover);
   if (!albumCover) return null;
   return { url: albumCover, images: [{ image: albumCover, front: true, types: ["Front"] }] };
 }

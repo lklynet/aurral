@@ -13,9 +13,9 @@ import { http } from "../lib/http.ts";
 const mbid = "11111111-1111-4111-8111-111111111111";
 const missingMbid = "22222222-2222-4222-8222-222222222222";
 const replies = new Map<string, { status: number; body: unknown }>();
-const deezerReplies = new Map<string, { data: unknown[] }>();
+let itunesResults: unknown[] = [];
 const requests: string[] = [];
-let deezerUnavailable = false;
+let itunesUnavailable = false;
 const providerServer = await createMockHttpServer((request, response) => {
   const pathname = new URL(request.url || "/", "http://localhost").pathname;
   requests.push(pathname);
@@ -34,6 +34,8 @@ const [
   { buildStableImageProxyUrl },
   { default: releaseGroupRoutes },
   { toArtistTopTracks },
+  { clearItunesCaches },
+  { resumePausedServices },
 ] = await setupIsolatedBackend(
   "release-group-cover-failures",
   () => import("../backend/db/helpers/index.ts"),
@@ -42,22 +44,24 @@ const [
   () => import("../backend/services/imageProxyService.ts"),
   () => import("../backend/routes/artists/handlers/releaseGroup.ts"),
   () => import("../backend/routes/artists/shared/transform.ts"),
+  () => import("../backend/services/apiClients/itunes.ts"),
+  () => import("../backend/services/apiClients/outagePause.ts"),
 );
 
 beforeEach(() => {
   const get = http.get.bind(http);
   vi.spyOn(http, "get").mockImplementation(async (url, options) => {
-    if (!url.startsWith("https://api.deezer.com/")) return get(url, options);
-    if (deezerUnavailable) throw new Error("Deezer unavailable");
-    const page = deezerReplies.get(new URL(url).pathname)?.data ?? [];
-    const data = { data: page.slice(0, Number(options?.query?.limit) || 25) };
-    return { status: 200, statusText: "OK", headers: {}, data };
+    if (!url.startsWith("https://itunes.apple.com/")) return get(url, options);
+    if (itunesUnavailable) throw new Error("iTunes unavailable");
+    return { status: 200, statusText: "OK", headers: {}, data: { results: itunesResults } };
   });
   clearMetadataProviderCaches();
+  clearItunesCaches();
+  resumePausedServices();
   dbOps.deleteImage(`rg:${mbid}`);
   replies.clear();
-  deezerReplies.clear();
-  deezerUnavailable = false;
+  itunesResults = [];
+  itunesUnavailable = false;
   requests.length = 0;
 });
 
@@ -128,12 +132,12 @@ test("confirmed missing metadata is cached as missing artwork without a warning"
   assert.equal(warnings.mock.calls.length, 0);
 });
 
-test("a failed Deezer fallback leaves an album cover retryable", async () => {
+test("a failed iTunes fallback leaves an album cover retryable", async () => {
   replies.set(`/v1/album/${mbid}`, {
     status: 200,
     body: { id: mbid, title: "Album", artists: [{ id: mbid, name: "Artist" }] },
   });
-  deezerUnavailable = true;
+  itunesUnavailable = true;
 
   const cover = await fetchReleaseGroupCoverUrl(mbid);
   assert.equal(cover.transientError, true);
@@ -141,23 +145,21 @@ test("a failed Deezer fallback leaves an album cover retryable", async () => {
   assert.equal(dbOps.getImage(`rg:${mbid}`), null);
 });
 
-test("an album metadata has no cover for takes Deezer's, however long the discography, without asking metadata again", async () => {
+test("an album metadata has no cover for takes iTunes's without asking metadata again", async () => {
   replies.set(`/v1/album/${mbid}`, {
     status: 200,
     body: { id: mbid, images: [{ kind: "Disc", url: "https://images.example/disc.png" }] },
   });
-  const cover = "https://images.example/deezer.jpg";
-  deezerReplies.set("/search/artist", { data: [{ id: 7, name: "Cover Artist" }] });
-  deezerReplies.set("/artist/7/albums", {
-    data: [
-      ...Array.from({ length: 120 }, (_, index) => ({
-        id: 100 + index,
-        title: `Earlier ${index}`,
-        record_type: "album",
-      })),
-      { id: 9, title: "Covered", record_type: "album", cover_xl: cover },
-    ],
-  });
+  const rawCover = "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/11/22/100x100bb.jpg";
+  const cover = "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/11/22/600x600bb.jpg";
+  itunesResults = [
+    {
+      collectionId: 9,
+      collectionName: "Covered",
+      artistName: "Cover Artist",
+      artworkUrl100: rawCover,
+    },
+  ];
 
   const result = await fetchReleaseGroupCoverUrl(mbid, {
     artistName: "Cover Artist",
@@ -191,24 +193,29 @@ test("an album metadata has no cover for takes Deezer's, however long the discog
   });
   const mislisted = await fetchReleaseGroupCoverUrl(mbid, {
     artistName: "Cover Artist",
-    albumTitle: "Not On Deezer",
+    albumTitle: "Not On iTunes",
     listedWithoutCover: true,
   });
   assert.equal(mislisted.imageUrl, buildStableImageProxyUrl(own));
   assert.deepEqual(requests, [`/v1/album/${mbid}`]);
 });
 
-test("a refresh swaps a cover link that no longer loads for Deezer's on the album page too, and keeps it when Deezer has none", async (t) => {
+test("a refresh swaps a cover link that no longer loads for iTunes's on the album page too, and keeps it when iTunes has none", async (t) => {
   const dead = "https://images.example/dead.jpg";
-  const cover = "https://images.example/deezer-swap.jpg";
+  const rawCover = "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/33/44/100x100bb.jpg";
+  const cover = "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/33/44/600x600bb.jpg";
   replies.set(`/v1/album/${mbid}`, {
     status: 200,
     body: { id: mbid, images: [{ kind: "Cover", url: dead }] },
   });
-  deezerReplies.set("/search/artist", { data: [{ id: 8, name: "Swap Artist" }] });
-  deezerReplies.set("/artist/8/albums", {
-    data: [{ id: 10, title: "Swapped", record_type: "album", cover_xl: cover }],
-  });
+  itunesResults = [
+    {
+      collectionId: 10,
+      collectionName: "Swapped",
+      artistName: "Swap Artist",
+      artworkUrl100: rawCover,
+    },
+  ];
   const realFetch = globalThis.fetch;
   stubFetch(t, (url, init) =>
     url.href === dead ? new Response(null, { status: 404 }) : realFetch(url, init),
