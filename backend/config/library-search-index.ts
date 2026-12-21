@@ -3,7 +3,7 @@ import { searchDocument, searchKey } from "../../lib/searchText.ts";
 import { genreNameSql } from "./library-genre-index.ts";
 import { effectivePlayableGenresCteSql } from "../services/libraryQuery/effectiveGenres.ts";
 
-const SEARCH_INDEX_VERSION = "4";
+const SEARCH_INDEX_VERSION = "5";
 const GENRE_STATS_SETTING_PREFIX = "libraryGenreStats:";
 
 const genreMediaFilter = (sourceFilter: string | null, availableOnly: boolean) => {
