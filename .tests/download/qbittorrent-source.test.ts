@@ -74,6 +74,7 @@ async function startFake() {
     musicReleases: null as Record<string, unknown>[] | null,
     unavailable: new Set<string>(),
     added: [] as FormData[],
+    duplicateStatus: null as 200 | 409 | null,
     started: [] as string[],
     deleted: [] as string[],
     tagList: [] as string[],
@@ -141,9 +142,10 @@ async function startFake() {
         rememberTags(tag);
         fake.offeredTags.push(tag);
         if (
+          fake.duplicateStatus ||
           fake.added.some((added) => added.get("urls") === form.get("urls") && form.get("urls"))
         ) {
-          response.writeHead(409);
+          response.writeHead(fake.duplicateStatus ?? 409);
           return response.end("Fails.");
         }
         fake.added.push(form);
@@ -397,6 +399,55 @@ test("a download hands qBittorrent the torrent file, or the magnet Prowlarr's li
     (error) => error instanceof DownloadSourceError && /didn't add/.test(error.message),
   );
   assert.deepEqual(fake.deletedTags, [fake.offeredTags[2]]);
+});
+
+const hexHash = "0123456789abcdef0123456789abcdef01234567";
+const base32Hash = "AERUKZ4JVPG66AJDIVTYTK6N54ASGRLH";
+
+function existingTorrent(tags: string, progress = 1): Torrent {
+  return {
+    hash: hexHash,
+    name: "Lowlands",
+    state: progress === 1 ? "stalledUP" : "downloading",
+    progress,
+    tags,
+    save_path: "/downloads",
+    files: [],
+  };
+}
+
+test("a duplicate magnet or torrent file reuses a completed Aurral import", async () => {
+  const fileTorrent = existingTorrent("aurral-imported");
+  fileTorrent.hash = "5fac2723600ed4e3784feb464a216a43e5b98b96";
+
+  fake.duplicateStatus = 409;
+  for (const hash of [hexHash, base32Hash]) {
+    const magnetTorrent = existingTorrent("music, aurral-imported");
+    fake.torrents = [fileTorrent, magnetTorrent];
+    const magnet = `magnet:?xt=urn:btih:${hash}`;
+    assert.equal(await qbittorrentClient.addTorrent({ magnet }, "aurral-new"), true);
+    assert.equal(magnetTorrent.tags, "music, aurral-imported, aurral-new");
+  }
+
+  fake.duplicateStatus = 200;
+  const file = Buffer.from("d4:infod4:name8:Lowlandsee");
+  assert.equal(await qbittorrentClient.addTorrent({ file }, "aurral-file"), true);
+  assert.equal(fileTorrent.tags, "aurral-imported, aurral-file");
+});
+
+test("a duplicate never gives Aurral control of personal or unfinished torrents", async () => {
+  fake.duplicateStatus = 409;
+  const magnet = `magnet:?xt=urn:btih:${hexHash}`;
+  for (const torrent of [
+    existingTorrent("personal"),
+    existingTorrent("aurral-imported-other"),
+    existingTorrent("aurral-imported", 0.5),
+  ]) {
+    fake.torrents = [torrent];
+    const before = torrent.tags;
+    assert.equal(await qbittorrentClient.addTorrent({ magnet }, "aurral-new"), false);
+    assert.equal(torrent.tags, before);
+  }
 });
 
 test("status waits for the torrent, signs in again when its session ends, then links the kept audio files into the download folder, and a connection test always checks the password", async () => {
