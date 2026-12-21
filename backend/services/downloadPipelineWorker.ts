@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { asAppError } from "../../lib/errors.ts";
+import { dbOps } from "../db/helpers/index.ts";
 import { createJobWorker } from "./jobs/worker.ts";
 import { downloadPipelineQueue } from "./jobs/queues.ts";
 import {
@@ -83,12 +84,19 @@ export function afterPipelineJob(payload: PipelineJob) {
   if (isPollSweep(payload)) rearmPollSweep(payload.source);
 }
 
+function getDownloadPipelineConcurrency() {
+  const raw = Number(dbOps.getSettings().playlistWorker.concurrency);
+  const configured = Number.isFinite(raw) ? Math.min(3, Math.max(1, Math.floor(raw))) : 3;
+  return configured + 1;
+}
+
 const {
   start,
   stop: stopDownloadPipelineWorker,
   isRunning: isDownloadPipelineWorkerRunning,
 } = createJobWorker(downloadPipelineQueue, {
   schema: v.union([pollSweepSchema, pipelinePayloadSchema]),
+  concurrency: getDownloadPipelineConcurrency,
   shouldRestart: () => isAnyDownloadSourceConfigured() || hasShareDownloads(),
   onStart() {
     if (!isAnyDownloadSourceConfigured() && !hasShareDownloads()) return false;

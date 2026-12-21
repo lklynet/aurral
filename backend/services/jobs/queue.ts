@@ -225,6 +225,12 @@ const statements = {
     ON CONFLICT (name) DO UPDATE SET owner = excluded.owner, expires_at = excluded.expires_at
     WHERE job_locks.expires_at <= @now
   `),
+  insertSharedLock: db.prepare<{ name: string; owner: string; expiresAt: number }>(
+    "INSERT INTO job_locks (name, owner, expires_at) VALUES (@name, @owner, @expiresAt)",
+  ),
+  hasSharedLock: db.prepare<{ start: string; end: string; now: number }, { found: number }>(
+    "SELECT 1 AS found FROM job_locks WHERE name >= @start AND name < @end AND expires_at > @now LIMIT 1",
+  ),
   renewLock: db.prepare<{ name: string; owner: string; now: number; expiresAt: number }>(
     "UPDATE job_locks SET expires_at = @expiresAt WHERE name = @name AND owner = @owner AND expires_at > @now",
   ),
@@ -523,6 +529,48 @@ export function ownsLock(name: string, owner: string) {
 }
 
 const inProcessLockTails = new Map<string, Promise<void>>();
+const lockWaiters = new Map<string, Set<() => void>>();
+
+function notifyLockWaiters(name: string) {
+  for (const wake of lockWaiters.get(name) ?? []) wake();
+}
+
+function waitForLockChange(name: string, delayMs: number) {
+  return new Promise<void>((resolve) => {
+    const waiters = lockWaiters.get(name) ?? new Set();
+    lockWaiters.set(name, waiters);
+    const finish = () => {
+      clearTimeout(timer);
+      waiters.delete(finish);
+      if (waiters.size === 0) lockWaiters.delete(name);
+      resolve();
+    };
+    const timer = setTimeout(finish, delayMs);
+    waiters.add(finish);
+  });
+}
+
+function sharedLockRange(name: string) {
+  const encoded = encodeURIComponent(name);
+  return {
+    start: `shared-lock:${encoded}:`,
+    end: `shared-lock:${encoded};`,
+  };
+}
+
+const trySharedLockTx = db.transaction(
+  (exclusiveName: string, sharedName: string, owner: string, ttlMs: number) => {
+    const now = Date.now();
+    if (statements.lockHeld.get(exclusiveName, now)) return false;
+    statements.insertSharedLock.run({ name: sharedName, owner, expiresAt: now + ttlMs });
+    return true;
+  },
+);
+
+function hasSharedLocks(name: string) {
+  const { start, end } = sharedLockRange(name);
+  return Boolean(statements.hasSharedLock.get({ start, end, now: Date.now() }));
+}
 
 export async function withLock<T>(
   name: string,
@@ -552,21 +600,67 @@ export async function withLock<T>(
 
     while (!tryLock(name, WORKER_ID, ttlMs)) {
       if (Date.now() >= deadline) throw timedOut();
-      await new Promise((resolve) => setTimeout(resolve, Math.max(50, retryDelayMs)));
+      await waitForLockChange(name, Math.max(50, retryDelayMs));
     }
 
     const heartbeat = setInterval(
       () => renewLock(name, WORKER_ID, ttlMs),
       Math.max(1000, Math.floor(ttlMs / 3)),
     );
+    heartbeat.unref();
     try {
       return await fn();
     } finally {
       clearInterval(heartbeat);
       releaseLock(name, WORKER_ID);
+      notifyLockWaiters(name);
     }
   } finally {
     releaseGate();
     if (inProcessLockTails.get(name) === tail) inProcessLockTails.delete(name);
   }
+}
+
+export async function withSharedLock<T>(
+  name: string,
+  fn: () => T,
+  { ttlMs = 120_000, waitTimeoutMs = 300_000, retryDelayMs = 250 } = {},
+) {
+  const deadline = Date.now() + Math.max(0, waitTimeoutMs);
+  const sharedName = `${sharedLockRange(name).start}${randomUUID()}`;
+  while (!trySharedLockTx.immediate(name, sharedName, WORKER_ID, ttlMs)) {
+    if (Date.now() >= deadline) throw new Error(`Timed out waiting for lock: ${name}`);
+    await waitForLockChange(name, Math.max(50, retryDelayMs));
+  }
+  const heartbeat = setInterval(
+    () => renewLock(sharedName, WORKER_ID, ttlMs),
+    Math.max(1000, Math.floor(ttlMs / 3)),
+  );
+  heartbeat.unref();
+  try {
+    return await fn();
+  } finally {
+    clearInterval(heartbeat);
+    releaseLock(sharedName, WORKER_ID);
+    notifyLockWaiters(name);
+  }
+}
+
+export async function withExclusiveLock<T>(
+  name: string,
+  fn: () => T,
+  { ttlMs = 120_000, waitTimeoutMs = 300_000, retryDelayMs = 250 } = {},
+) {
+  const deadline = Date.now() + Math.max(0, waitTimeoutMs);
+  return withLock(
+    name,
+    async () => {
+      while (hasSharedLocks(name)) {
+        if (Date.now() >= deadline) throw new Error(`Timed out waiting for lock: ${name}`);
+        await waitForLockChange(name, Math.max(50, retryDelayMs));
+      }
+      return await fn();
+    },
+    { ttlMs, waitTimeoutMs, retryDelayMs },
+  );
 }

@@ -25,6 +25,7 @@ interface WorkerOptions<Payload> {
     context: { signal: AbortSignal },
   ) => PreparedJob | null | Promise<PreparedJob | null>;
   interruptible?: boolean | ((payload: Payload) => boolean);
+  concurrency?: number | (() => number);
   shouldRestart?: () => boolean;
   onStart?: () => boolean;
   filterJob?: (job: TypedJob<Payload>) => boolean;
@@ -131,6 +132,7 @@ export function createJobWorker<Payload extends object>(
     processJob,
     prepareJob,
     interruptible = false,
+    concurrency = 1,
     shouldRestart = () => true,
     onStart,
     filterJob,
@@ -147,26 +149,32 @@ export function createJobWorker<Payload extends object>(
   let running = false;
   const control = { stopRequested: false };
   let loopPromise: Promise<void> | null = null;
-  let jobController: AbortController | null = null;
-  let activeInterruptible = false;
+  const activeRuns = new Map<number, { controller: AbortController; interruptible: boolean }>();
+  const inFlight = new Set<Promise<void>>();
   let woken = false;
   let wakeUp: (() => void) | null = null;
 
-  onQueueWake(name, () => {
+  const wakeLoop = () => {
     woken = true;
     wakeUp?.();
-  });
+  };
+
+  onQueueWake(name, wakeLoop);
 
   const canInterrupt = (payload: Payload) =>
     typeof interruptible === "function" ? interruptible(payload) : interruptible;
 
-  function waitForWork() {
+  const resolveConcurrency = () => {
+    const raw = typeof concurrency === "function" ? concurrency() : concurrency;
+    return Number.isFinite(raw) ? Math.max(1, Math.floor(raw)) : 1;
+  };
+
+  function waitForSignal(due: number | null) {
     if (woken || control.stopRequested) {
       woken = false;
       return Promise.resolve();
     }
     return new Promise<void>((resolve) => {
-      const due = queue.nextDueAt();
       const timer =
         due == null
           ? null
@@ -181,6 +189,9 @@ export function createJobWorker<Payload extends object>(
       wakeUp = done;
     });
   }
+
+  const waitForWork = () => waitForSignal(queue.nextDueAt());
+  const waitForSlot = () => waitForSignal(null);
 
   function logJobFailure(
     action: "fail" | "retry",
@@ -265,9 +276,10 @@ export function createJobWorker<Payload extends object>(
   async function executeJobBody(
     job: TypedJob<Payload>,
     controller: AbortController,
+    isInterruptible: boolean,
     runState: { waitingAttempt: boolean; announced: boolean; prepared?: PreparedJob | null },
   ) {
-    if (activeInterruptible && prepareJob) {
+    if (isInterruptible && prepareJob) {
       if (!job.adjustAttempts(-1)) throw jobInterruption("Background job claim lost");
       runState.waitingAttempt = true;
     }
@@ -317,8 +329,7 @@ export function createJobWorker<Payload extends object>(
     activeJobCount -= 1;
     clearInterval(heartbeat);
     runState.prepared?.release?.();
-    jobController = null;
-    activeInterruptible = false;
+    activeRuns.delete(job.id);
     if (runState.announced && process.connected && process.send) {
       process.send({ type: "job-finished", queue: name, jobId: job.id });
     }
@@ -331,9 +342,9 @@ export function createJobWorker<Payload extends object>(
     }
     onJobDequeue?.(job.payload, job);
     const controller = new AbortController();
-    jobController = controller;
-    activeInterruptible = canInterrupt(job.payload);
-    if (control.stopRequested && activeInterruptible) {
+    const isInterruptible = canInterrupt(job.payload);
+    activeRuns.set(job.id, { controller, interruptible: isInterruptible });
+    if (control.stopRequested && isInterruptible) {
       controller.abort(jobInterruption("Background worker shutting down"));
     }
     const heartbeat = startJobHeartbeat(job, controller);
@@ -342,7 +353,7 @@ export function createJobWorker<Payload extends object>(
     activeJobCount += 1;
     try {
       const result = await withLogContext({ job: `${name}:${job.id}` }, () =>
-        executeJobBody(job, controller, runState),
+        executeJobBody(job, controller, isInterruptible, runState),
       );
       if (!job.ack()) {
         logger.info("jobs", "Job finished after losing its claim", { queue: name, jobId: job.id });
@@ -358,29 +369,53 @@ export function createJobWorker<Payload extends object>(
 
   const isStopRequested = () => control.stopRequested;
 
+  function claimValidatedJob() {
+    const job = queue.claim();
+    if (!job) return { kind: "empty" as const };
+    const parsed = v.safeParse(schema, job.payload);
+    if (!parsed.success) {
+      const reason = v.summarize(parsed.issues);
+      logger.error("jobs", "Job payload unreadable", { queue: name, jobId: job.id, reason });
+      job.fail(`Aurral can't read this job: ${reason}`);
+      return { kind: "invalid" as const };
+    }
+    if (isStopRequested()) {
+      job.requeue({ refundAttempt: true });
+      return { kind: "stopped" as const };
+    }
+    return { kind: "ready" as const, job: job.withPayload(parsed.output) };
+  }
+
+  function trackJobRun(job: TypedJob<Payload>) {
+    const run = runJob(job).finally(() => {
+      inFlight.delete(run);
+      wakeLoop();
+    });
+    inFlight.add(run);
+    return run;
+  }
+
   async function runLoop() {
     let failed = false;
     try {
       while (!isStopRequested()) {
-        const job = queue.claim();
-        if (!job) {
+        const limit = resolveConcurrency();
+        if (inFlight.size >= limit) {
+          await waitForSlot();
+          continue;
+        }
+        const claimed = claimValidatedJob();
+        if (claimed.kind === "empty") {
           await waitForWork();
           continue;
         }
-        const parsed = v.safeParse(schema, job.payload);
-        if (!parsed.success) {
-          const reason = v.summarize(parsed.issues);
-          logger.error("jobs", "Job payload unreadable", { queue: name, jobId: job.id, reason });
-          job.fail(`Aurral can't read this job: ${reason}`);
-          continue;
-        }
-        if (isStopRequested()) {
-          job.requeue({ refundAttempt: true });
-          break;
-        }
+        if (claimed.kind === "invalid") continue;
+        if (claimed.kind === "stopped") break;
         await reloadChangedCaches(name);
-        await runJob(job.withPayload(parsed.output));
+        const run = trackJobRun(claimed.job);
+        if (limit === 1) await run;
       }
+      if (inFlight.size > 0) await Promise.allSettled([...inFlight]);
     } catch (error) {
       failed = true;
       if (onLoopError) onLoopError(error);
@@ -405,9 +440,11 @@ export function createJobWorker<Payload extends object>(
 
   function stop() {
     control.stopRequested = true;
-    wakeUp?.();
-    if (activeInterruptible) {
-      jobController?.abort(jobInterruption("Background worker shutting down"));
+    wakeLoop();
+    for (const entry of activeRuns.values()) {
+      if (entry.interruptible) {
+        entry.controller.abort(jobInterruption("Background worker shutting down"));
+      }
     }
     return loopPromise ?? Promise.resolve();
   }

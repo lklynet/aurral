@@ -260,3 +260,88 @@ test("onJobSuccess runs after ack so follow-up jobs can reuse the dedupe key, an
   await worker2.stop();
   assert.equal(successCalled, false);
 });
+
+test("a concurrent worker runs up to its concurrency limit and waits for every running job on stop", async () => {
+  const ids = [1, 2, 3, 4].map((index) => queue.enqueue({ kind: `parallel-${index}` }));
+  const gates = new Map(ids.map((id) => [id, Promise.withResolvers<void>()]));
+  const started: number[] = [];
+  let waitCount = 0;
+  let waitResolve: (() => void) | null = null;
+  const waitForStarts = (count: number) =>
+    started.length >= count
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => {
+          waitCount = count;
+          waitResolve = resolve;
+        });
+
+  const worker = createJobWorker(queue, {
+    schema,
+    concurrency: 2,
+    processJob: async (_payload, job) => {
+      started.push(job.id);
+      if (waitResolve && started.length >= waitCount) {
+        const wake = waitResolve;
+        waitResolve = null;
+        wake();
+      }
+      await gates.get(job.id)?.promise;
+    },
+  });
+
+  void worker.start();
+  await waitForStarts(2);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(started.length, 2);
+
+  gates.get(ids[0] ?? -1)?.resolve();
+  await waitForStarts(3);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(started.length, 3);
+
+  let stopped = false;
+  const stopping = worker.stop().then(() => {
+    stopped = true;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(stopped, false);
+
+  gates.get(ids[1] ?? -1)?.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(stopped, false);
+
+  gates.get(ids[2] ?? -1)?.resolve();
+  await stopping;
+  assert.equal(stopped, true);
+  assert.deepEqual(
+    ids.map((id) => queue.getJob(id)?.state),
+    ["done", "done", "done", "pending"],
+  );
+});
+
+test("stopping a concurrent worker aborts every interruptible running job", async () => {
+  const first = queue.enqueue({ kind: "interrupt-1" });
+  const second = queue.enqueue({ kind: "interrupt-2" });
+  let startedCount = 0;
+  const bothStarted = Promise.withResolvers<void>();
+  const worker = createJobWorker(queue, {
+    schema,
+    concurrency: 2,
+    interruptible: true,
+    processJob: (_payload, _job, { signal }) => {
+      startedCount += 1;
+      if (startedCount === 2) bothStarted.resolve();
+      return untilAborted(signal);
+    },
+  });
+  void worker.start();
+  await bothStarted.promise;
+  await worker.stop();
+  assert.deepEqual(
+    [first, second].map((id) => [queue.getJob(id)?.state, queue.getJob(id)?.attempts]),
+    [
+      ["pending", 0],
+      ["pending", 0],
+    ],
+  );
+});
