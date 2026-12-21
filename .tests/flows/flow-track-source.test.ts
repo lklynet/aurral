@@ -670,3 +670,28 @@ test("new releases accept an artist top track only when the album matches", asyn
   assert.equal(track?.trackName, "Joe Gets Kicked");
   assert.equal(track?.albumName, "Teen of Denial (Joe's Story)");
 });
+
+test("the focus pool favors close and shared similar artists", async () => {
+  const source = new FlowTrackSource();
+  const names = (prefix: string) => Array.from({ length: 20 }, (_, index) => `${prefix}${index}`);
+  const lists: Record<string, string[]> = { a: names("A"), b: names("B") };
+  lists.a![2] = "Shared";
+  lists.b![2] = "Shared";
+  source._getSimilarArtists = async (seed: string) =>
+    lists[seed]!.map((name) => ({ name, mbid: null, match: 0 }));
+
+  const filters = source._buildFilters({}, new Set());
+  const pool = await source._buildFocusArtistPool(["a", "b"], 10, filters);
+
+  assert.deepEqual(
+    pool.slice(0, 5).map((artist) => artist.name),
+    ["Shared", "A0", "B0", "A1", "B1"],
+  );
+  assert.equal(pool.filter((artist) => artist.name === "Shared").length, 1);
+
+  const singleListPool = await source._buildFocusArtistPool(["a"], 10, filters);
+  assert.deepEqual(
+    singleListPool.slice(0, 5).map((artist) => artist.name),
+    ["A0", "A1", "Shared", "A3", "A4"],
+  );
+});
