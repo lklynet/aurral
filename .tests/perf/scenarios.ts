@@ -451,7 +451,7 @@ export const scenarios: Scenario[] = [
     json: { from: 1, to: 22 },
   },
   {
-    name: "bridge two songs (20)",
+    name: "bridge two songs, 20 tracks",
     random: true,
     method: "POST",
     requests: () => ["/api/library/bridge"],
