@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { db } from "../../config/db-sqlite.ts";
+import { db, isDatabaseBusy } from "../../config/db-sqlite.ts";
 import type { JobsRow } from "../../db/rows.ts";
 import type { WorkerGroup } from "./groups.ts";
 
@@ -572,6 +572,31 @@ function hasSharedLocks(name: string) {
   return Boolean(statements.hasSharedLock.get({ start, end, now: Date.now() }));
 }
 
+function startLockHeartbeat(lockName: string, ttlMs: number) {
+  const heartbeat = setInterval(
+    () => {
+      try {
+        renewLock(lockName, WORKER_ID, ttlMs);
+      } catch (error) {
+        if (isDatabaseBusy(error)) return;
+        throw error;
+      }
+    },
+    Math.max(1000, Math.floor(ttlMs / 3)),
+  );
+  heartbeat.unref();
+  return heartbeat;
+}
+
+function releaseLockSafely(lockName: string) {
+  try {
+    releaseLock(lockName, WORKER_ID);
+  } catch (error) {
+    if (isDatabaseBusy(error)) return;
+    throw error;
+  }
+}
+
 export async function withLock<T>(
   name: string,
   fn: () => T,
@@ -603,16 +628,12 @@ export async function withLock<T>(
       await waitForLockChange(name, Math.max(50, retryDelayMs));
     }
 
-    const heartbeat = setInterval(
-      () => renewLock(name, WORKER_ID, ttlMs),
-      Math.max(1000, Math.floor(ttlMs / 3)),
-    );
-    heartbeat.unref();
+    const heartbeat = startLockHeartbeat(name, ttlMs);
     try {
       return await fn();
     } finally {
       clearInterval(heartbeat);
-      releaseLock(name, WORKER_ID);
+      releaseLockSafely(name);
       notifyLockWaiters(name);
     }
   } finally {
@@ -632,16 +653,12 @@ export async function withSharedLock<T>(
     if (Date.now() >= deadline) throw new Error(`Timed out waiting for lock: ${name}`);
     await waitForLockChange(name, Math.max(50, retryDelayMs));
   }
-  const heartbeat = setInterval(
-    () => renewLock(sharedName, WORKER_ID, ttlMs),
-    Math.max(1000, Math.floor(ttlMs / 3)),
-  );
-  heartbeat.unref();
+  const heartbeat = startLockHeartbeat(sharedName, ttlMs);
   try {
     return await fn();
   } finally {
     clearInterval(heartbeat);
-    releaseLock(sharedName, WORKER_ID);
+    releaseLockSafely(sharedName);
     notifyLockWaiters(name);
   }
 }
