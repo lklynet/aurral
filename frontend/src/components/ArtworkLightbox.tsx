@@ -3,14 +3,15 @@ import { X } from "./icons";
 import TooltipButton from "./TooltipButton";
 import { ModalBackdrop } from "./ModalBackdrop";
 import { useModalDialog } from "../hooks/useModalDialog.ts";
-import { originalImage } from "../../../lib/imageSizes.ts";
+import { originalImage, preferredImage } from "../../../lib/imageSizes.ts";
 
 function LightboxImage({ src, alt }: { src: string; alt: string }) {
+  const initial = preferredImage(src);
   const original = originalImage(src);
-  const [current, setCurrent] = useState(src);
+  const [current, setCurrent] = useState(initial);
 
   useEffect(() => {
-    if (original === src) return;
+    if (original === initial) return;
     let cancelled = false;
     const preload = new Image();
     preload.onload = () => {
@@ -21,9 +22,18 @@ function LightboxImage({ src, alt }: { src: string; alt: string }) {
       cancelled = true;
       preload.onload = null;
     };
-  }, [src, original]);
+  }, [initial, original]);
 
-  return <img className="artwork-lightbox__image" src={current} alt={alt} />;
+  return (
+    <img
+      className="artwork-lightbox__image"
+      src={current}
+      alt={alt}
+      onError={() => {
+        if (current !== original) setCurrent(original);
+      }}
+    />
+  );
 }
 
 export default function ArtworkLightbox({

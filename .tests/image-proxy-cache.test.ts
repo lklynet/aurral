@@ -450,6 +450,7 @@ test("Cover Art Archive thumbnails that 404 fall back to the original image", as
     );
     assert.equal(recovered.contentType, "image/png");
     assert.deepEqual(requested, [
+      "GET https://caa.aurral.org/release/740528de-181a-4b07-985b-34284afc1504/46721848595-1200.jpg",
       "GET https://coverartarchive.org/release/740528de-181a-4b07-985b-34284afc1504/46721848595-1200.jpg",
       "GET https://coverartarchive.org/release/740528de-181a-4b07-985b-34284afc1504/46721848595.jpg",
     ]);

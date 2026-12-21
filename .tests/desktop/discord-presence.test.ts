@@ -181,6 +181,12 @@ test("long text is capped and unsafe artwork URLs are ignored", () => {
   assert.equal(activity?.details?.length, 128);
   assert.equal(activity?.assets, undefined);
   assert.equal(isDiscordArtworkUrl("https://img.aurral.org/artist/abc.webp"), true);
+  assert.equal(
+    isDiscordArtworkUrl(
+      "https://caa.aurral.org/release/90ddfa72-e8c5-4f13-b021-5bd022fdab61/42063668060-500.jpg",
+    ),
+    true,
+  );
   assert.equal(isDiscordArtworkUrl("https://i.scdn.co/image/abc"), true);
   assert.equal(
     isDiscordArtworkUrl("https://coverartarchive.org/release-group/abc/front-250"),

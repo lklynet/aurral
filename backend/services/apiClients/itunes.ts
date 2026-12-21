@@ -36,7 +36,7 @@ type ItunesSong = v.InferOutput<typeof itunesSongSchema>;
 type ItunesAlbum = v.InferOutput<typeof itunesAlbumSchema>;
 
 const outage = createOutagePause("iTunes");
-const limiter = createRateLimiter(300, { check: outage.check });
+const limiter = createRateLimiter(150, { check: outage.check });
 
 function createItunesCache<Value>(ttlSeconds: number, maxEntries = 1000) {
   const cache = createCache<Value>(ttlSeconds, maxEntries);

@@ -15,6 +15,7 @@ import { db, dbHelpers } from "../config/db-sqlite.ts";
 import { withLock } from "./jobs/queue.ts";
 import { lenient } from "../db/helpers/storedSchemas.ts";
 import { headersForHost } from "../../lib/deezer.ts";
+import { preferredImage } from "../../lib/imageSizes.ts";
 import { isOwnKey } from "../../lib/ownKey.ts";
 import { isPrivateAddress, isPrivateHostname } from "../../lib/publicUrl.ts";
 
@@ -978,6 +979,12 @@ const fetchRemoteImageOnce = async (sourceUrl: string) => {
 };
 
 const fetchRemoteImageRaw = async (sourceUrl: string) => {
+  const preferred = preferredImage(sourceUrl);
+  if (preferred !== sourceUrl) {
+    try {
+      return await fetchRemoteImageOnce(preferred);
+    } catch {}
+  }
   try {
     return await fetchRemoteImageOnce(sourceUrl);
   } catch (error) {
