@@ -2801,10 +2801,11 @@ export class DownloadTracker {
     id: string,
     source: string | null | undefined,
     key: string | null | undefined,
+    options: { explicit?: boolean } = {},
   ) {
     const job = this.getJob(id);
     if (!job) return false;
-    return recordRejectedSource(job, source, key);
+    return recordRejectedSource(job, source, key, options);
   }
 
   getByPlaylistType(playlistType: string, limit: number | null = null) {
