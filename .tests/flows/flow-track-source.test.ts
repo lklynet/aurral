@@ -678,7 +678,7 @@ test("the focus pool favors close and shared similar artists", async () => {
   lists.a![2] = "Shared";
   lists.b![2] = "Shared";
   source._getSimilarArtists = async (seed: string) =>
-    lists[seed]!.map((name) => ({ name, mbid: null, match: 0 }));
+    lists[seed]!.map((name) => ({ name, mbid: null, match: 0, image: null }));
 
   const filters = source._buildFilters({}, new Set());
   const pool = await source._buildFocusArtistPool(["a", "b"], 10, filters);
@@ -693,5 +693,22 @@ test("the focus pool favors close and shared similar artists", async () => {
   assert.deepEqual(
     singleListPool.slice(0, 5).map((artist) => artist.name),
     ["A0", "A1", "Shared", "A3", "A4"],
+  );
+});
+
+test("a name-only match does not combine distinct artists in a flow", async () => {
+  const source = new FlowTrackSource();
+  const first = "11111111-1111-4111-8111-111111111111";
+  const second = "22222222-2222-4222-8222-222222222222";
+  source._getSimilarArtists = async (seed) => [
+    { name: "Atlas", mbid: seed === "unknown" ? null : seed, match: 1, image: null },
+  ];
+  source._pickTrack = async (name) => ({ trackName: `${name} Song` });
+
+  const tracks = await source.getFocusTracks(2, { relatedArtists: [first, "unknown", second] });
+
+  assert.deepEqual(
+    tracks.map((track) => track.artistMbid),
+    [first, second],
   );
 });

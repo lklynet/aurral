@@ -1066,22 +1066,24 @@ export class FlowTrackSource {
     const deepest = Math.max(0, ...groups.map((group) => group.artists.length));
     for (let rank = 0; rank < deepest; rank += 1) {
       for (const [groupIndex, { reason, artists }] of groups.entries()) {
-        const name = String(artists[rank]?.name || "").trim();
-        if (!this._artistKey(name)) continue;
+        const candidate = artists[rank];
+        if (!candidate) continue;
+        const name = candidate.name.trim();
+        if (!name) continue;
         const artist = {
           name,
-          artistMbid: String(artists[rank]?.mbid || "").trim() || null,
+          artistMbid: candidate.mbid?.trim() || null,
           reason,
         };
         let entry = artistProbeKeys(artist)
           .map((key) => byKey.get(key))
-          .find((candidate) => candidate !== undefined);
+          .find((match) => match !== undefined);
         if (!entry) {
           entry = { artist, score: 0, groups: new Set() };
           ranked.push(entry);
-        }
-        for (const key of artistMatchKeys(artist)) {
-          if (!byKey.has(key)) byKey.set(key, entry);
+          for (const key of artistMatchKeys(artist)) {
+            byKey.set(key, byKey.get(key) ?? entry);
+          }
         }
         if (entry.groups.has(groupIndex)) continue;
         entry.groups.add(groupIndex);
