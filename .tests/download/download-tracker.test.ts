@@ -1950,20 +1950,22 @@ test("a flow track that plays a Library file is never the source of an upgrade o
   const flow = flowPlaylistConfig.createFlow({ name: "Linking Flow", size: 10 });
   const root = resolveDownloadRoot();
   const link = createTrackedJob(tracker, { artistName: "Artist", trackName: "Linked" }, flow.id);
-  const flowFile = createTrackedJob(tracker, { artistName: "Artist", trackName: "Own" }, flow.id);
   const library = createTrackedJob(tracker, { artistName: "Artist", trackName: "Kept" }, "library");
   tracker.setDone(link, path.join(root, "Artist", "Album", "01 - Linked.flac"), "Album");
-  tracker.setDone(
-    flowFile,
-    path.join(root, "_flows", flow.id, "Artist", "Album", "Own.flac"),
-    "Album",
-  );
   tracker.setDone(library, path.join(root, "Artist", "Album", "02 - Kept.flac"), "Album");
 
   assert.equal(tracker.addUpgradeJob(tracker.getJob(link)), null);
   assert.equal(tracker.addReplacementSearchJob(tracker.getJob(link)), null);
-  assert.ok(tracker.addUpgradeJob(tracker.getJob(flowFile)));
   assert.ok(tracker.addReplacementSearchJob(tracker.getJob(library)));
+
+  for (const folder of ["_flows", "aurral-weekly-flow"]) {
+    const id = createTrackedJob(tracker, { artistName: "Artist", trackName: folder }, flow.id);
+    tracker.setDone(id, path.join(root, folder, flow.id, "Artist", "Album", "Own.flac"), "Album");
+    const upgrade = tracker.addUpgradeJob(tracker.getJob(id));
+    assert.ok(upgrade, folder);
+    tracker.removeJob(upgrade);
+    assert.ok(tracker.addReplacementSearchJob(tracker.getJob(id)), folder);
+  }
 });
 
 test("newly added pending jobs queue behind a deferred job across connections", () => {

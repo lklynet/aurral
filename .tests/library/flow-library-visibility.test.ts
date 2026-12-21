@@ -119,15 +119,17 @@ async function listFiles(dir: string) {
 test("flow tracks join the library only while their flow opts in", async () => {
   const flow = createFlow("Visible Flow", false);
   assert.ok(flow != null);
-  const filePath = await writeTrack(`aurral-weekly-flow/${flow.id}/Flow Artist - Opt In.wav`);
+  const filePath = await writeTrack(`_flows/${flow.id}/Flow Artist - Opt In.wav`);
+  const staged = await writeTrack("_staging/Unfinished.wav");
   addDoneJob(flow.id, filePath, "Opt In");
+  addDoneJob(flow.id, staged, "Unfinished");
   const filesBefore = await listFiles(root);
 
   await scan([filePath]);
   assert.deepEqual(libraryTrackTitles(), []);
 
   flowPlaylistConfig.updateFlow(flow.id, { showInLibrary: true });
-  await scan([filePath]);
+  await scan([filePath, staged]);
   assert.deepEqual(libraryTrackTitles(), ["Opt In"]);
 
   flowPlaylistConfig.updateFlow(flow.id, { showInLibrary: false });
