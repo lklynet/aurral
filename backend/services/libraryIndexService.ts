@@ -3,12 +3,11 @@ import { db } from "../config/db-sqlite.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { isServiceUnavailable } from "../../lib/http.ts";
 import type { LibraryArtistsRow, DownloadJobsRow } from "../db/rows.ts";
-import { resolveDownloadRoot } from "./downloadPaths.ts";
+import { isFlowsPath, resolveDownloadRoot } from "./downloadPaths.ts";
 import {
   ChangedFiles,
   countAudioFiles,
   createPathScopeMatcher,
-  isLibraryScanExcludedDirectory,
   scanMusicRoot,
   scanMusicRoots,
 } from "./libraryFileScanner.ts";
@@ -139,14 +138,6 @@ function loadDoneJobMetadataRows(changedPaths: string[] | null) {
   return rows;
 }
 
-// A flow's own downloads sit in folders the Library scans skip. A flow job's
-// file anywhere else is a Library file the flow only plays.
-function isFlowFolderFile(musicRoot: string, filePath: string) {
-  if (!isPathWithin(musicRoot, filePath)) return false;
-  const folders = path.relative(musicRoot, filePath).split(path.sep).slice(0, -1);
-  return folders.some(isLibraryScanExcludedDirectory);
-}
-
 function getJobMetadataByPath(musicRoot: string, changedPaths: string[] | null = null) {
   const rows = loadDoneJobMetadataRows(changedPaths);
   const flowIds = new Set(flowPlaylistConfig.getFlows().map((flow: { id: string }) => flow.id));
@@ -155,7 +146,7 @@ function getJobMetadataByPath(musicRoot: string, changedPaths: string[] | null =
     const filePath = String(row.final_path || "").trim();
     if (!filePath || byPath.has(path.resolve(filePath))) continue;
     const flowOwned = flowIds.has(String(row.owner_id)) || flowIds.has(String(row.owner_type));
-    if (flowOwned && !isFlowFolderFile(musicRoot, path.resolve(filePath))) continue;
+    if (flowOwned && !isFlowsPath(filePath, musicRoot)) continue;
     byPath.set(path.resolve(filePath), {
       artistName: row.artist_name,
       albumName: row.album_name,
@@ -188,7 +179,7 @@ function getLibraryFlowPaths(musicRoot: string) {
     )
     .all(...flowIds, ...flowIds);
   const paths = new Set(rows.map((row) => path.resolve(String(row.final_path))));
-  return [...paths].filter((filePath) => isFlowFolderFile(musicRoot, filePath));
+  return [...paths].filter((filePath) => isFlowsPath(filePath, musicRoot));
 }
 
 async function syncLibraryFlowFiles(

@@ -3,6 +3,7 @@ import path from "path";
 import type { ICommonTagsResult, IFormat, IOptions } from "music-metadata";
 import { parseFile } from "./musicMetadata.ts";
 import { db } from "../config/db-sqlite.ts";
+import { FLOW_DOWNLOAD_DIRS } from "./downloadPaths.ts";
 import { flowPlaylistConfig } from "./playlists/flowPlaylistConfig.ts";
 import { readRawLibraryMetadata } from "./libraryMetadata.ts";
 import { asAppError } from "../../lib/errors.ts";
@@ -123,10 +124,9 @@ const AUDIO_EXTENSIONS = new Set([
 const EXCLUDED_DIRECTORIES = new Set([
   ".git",
   "_fallback",
-  "_flows",
+  ...FLOW_DOWNLOAD_DIRS,
   "_playlists",
   "_staging",
-  "aurral-weekly-flow",
 ]);
 
 export function isLibraryScanExcludedDirectory(name: unknown) {
