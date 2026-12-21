@@ -863,11 +863,11 @@ function reserveSeedTracks<T extends MixCandidate>(params: {
   return { picked, counts };
 }
 
-function drawTracks<T extends MixCandidate>({
+export function drawTracks<T extends MixCandidate>({
   candidates,
   weightOf,
   random,
-}: SelectTracksOptions<T>) {
+}: Pick<SelectTracksOptions<T>, "candidates" | "weightOf" | "random">) {
   return candidates
     .map((candidate) => ({
       candidate,
@@ -882,16 +882,29 @@ export function selectTracks<T extends MixCandidate>(options: SelectTracksOption
   return selectRanked(options, drawTracks(options), null);
 }
 
+export const selectionCaps = (limit: number, artistCap = Math.max(2, Math.ceil(limit / 12))) => ({
+  artistCap,
+  albumCap: Math.min(artistCap, Math.max(2, Math.ceil(limit / 16))),
+});
+
+export function selectFromRanked<T extends MixCandidate>(ranked: T[], limit: number) {
+  return selectRanked(
+    { limit },
+    ranked.map((candidate) => ({ candidate, key: 0 })),
+    null,
+  );
+}
+
 function selectRanked<T extends MixCandidate>(
   {
     limit,
-    artistCap = Math.max(2, Math.ceil(limit / 12)),
-    albumCap = Math.min(artistCap, Math.max(2, Math.ceil(limit / 16))),
+    artistCap = selectionCaps(limit).artistCap,
+    albumCap = selectionCaps(limit, artistCap).albumCap,
     seedArtistIds,
     seedCap = Math.max(1, Math.ceil(limit / 4)),
     seedFloor = 0,
     pad = false,
-  }: SelectTracksOptions<T>,
+  }: Omit<SelectTracksOptions<T>, "candidates" | "weightOf" | "random">,
   draw: { candidate: T; key: number }[],
   audio: RadioAudio | null,
 ) {

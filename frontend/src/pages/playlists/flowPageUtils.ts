@@ -13,6 +13,7 @@ import {
   type FlowMix,
   type FlowSource,
 } from "../../../../lib/flows.ts";
+import type { ApiFeature } from "../../../../lib/apiContract.ts";
 
 export interface FlowDraft {
   name?: string;
@@ -31,7 +32,11 @@ export interface FlowDraft {
   scheduleTime?: string;
 }
 
-const NO_TRACKS: FlowMix = { discover: 0, mix: 0, trending: 0, focus: 0, newReleases: 0 };
+const NO_TRACKS: FlowMix = { ...DEFAULT_FLOW_MIX };
+for (const source of FLOW_SOURCES) NO_TRACKS[source] = 0;
+
+export const flowSourcesFor = (hasFeature: (feature: ApiFeature) => boolean) =>
+  FLOW_SOURCES.filter((source) => source !== "favorites" || hasFeature("flowFavorites"));
 
 const NEW_FLOW_TEMPLATE = {
   name: "Discover",
@@ -206,6 +211,7 @@ const SOURCE_ALONE: Record<Exclude<FlowSource, "focus">, string> = {
   mix: "Artists in your Library",
   trending: "Trending this week",
   newReleases: "New releases you're missing",
+  favorites: "Your favorites",
 };
 
 const SOURCE_SHORT: Record<FlowSource, string> = {
@@ -214,6 +220,7 @@ const SOURCE_SHORT: Record<FlowSource, string> = {
   trending: "Trending",
   focus: "Similar artists",
   newReleases: "New releases",
+  favorites: "Favorites",
 };
 
 export const draftRecipe = (draft: FlowDraft): FlowRecipe => ({
