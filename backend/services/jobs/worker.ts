@@ -386,19 +386,29 @@ export function createJobWorker<Payload extends object>(
     return { kind: "ready" as const, job: job.withPayload(parsed.output) };
   }
 
-  function trackJobRun(job: TypedJob<Payload>) {
-    const run = runJob(job).finally(() => {
-      inFlight.delete(run);
-      wakeLoop();
-    });
+  function trackJobRun(job: TypedJob<Payload>, onError: (error: unknown) => void) {
+    const run = runJob(job)
+      .catch(onError)
+      .finally(() => {
+        inFlight.delete(run);
+        wakeLoop();
+      });
     inFlight.add(run);
     return run;
   }
 
+  async function drainInFlight() {
+    if (inFlight.size > 0) await Promise.allSettled([...inFlight]);
+  }
+
   async function runLoop() {
     let failed = false;
+    const loopState: { failure: { error: unknown } | null } = { failure: null };
+    const recordRunFailure = (error: unknown) => {
+      loopState.failure ??= { error };
+    };
     try {
-      while (!isStopRequested()) {
+      while (!isStopRequested() && !loopState.failure) {
         const limit = resolveConcurrency();
         if (inFlight.size >= limit) {
           await waitForSlot();
@@ -412,12 +422,14 @@ export function createJobWorker<Payload extends object>(
         if (claimed.kind === "invalid") continue;
         if (claimed.kind === "stopped") break;
         await reloadChangedCaches(name);
-        const run = trackJobRun(claimed.job);
+        const run = trackJobRun(claimed.job, recordRunFailure);
         if (limit === 1) await run;
       }
-      if (inFlight.size > 0) await Promise.allSettled([...inFlight]);
+      await drainInFlight();
+      if (loopState.failure) throw loopState.failure.error;
     } catch (error) {
       failed = true;
+      await drainInFlight();
       if (onLoopError) onLoopError(error);
       else console.error(`[${name}] loop error:`, error);
     } finally {

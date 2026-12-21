@@ -345,3 +345,49 @@ test("stopping a concurrent worker aborts every interruptible running job", asyn
     ],
   );
 });
+
+test("a rejecting callback in a concurrent worker drains sibling jobs and reports the loop error", async () => {
+  using _logs = captureLogs();
+  const failingId = insertJob(db, queue.name, { kind: "boom" }, { maxAttempts: 1 });
+  const siblingId = queue.enqueue({ kind: "sibling" });
+  const siblingStarted = Promise.withResolvers<void>();
+  const siblingRelease = Promise.withResolvers<void>();
+  const loopErrors: unknown[] = [];
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const worker = createJobWorker(queue, {
+      schema,
+      concurrency: 2,
+      shouldRestart: () => false,
+      processJob: async (payload) => {
+        if (payload.kind === "boom") throw new Error("boom");
+        siblingStarted.resolve();
+        await siblingRelease.promise;
+      },
+      onFinalFailure: async () => {
+        throw new Error("final failure callback broke");
+      },
+      onLoopError: (error) => {
+        loopErrors.push(error);
+      },
+    });
+
+    const loop = worker.start();
+    await siblingStarted.promise;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(loopErrors.length, 0);
+
+    siblingRelease.resolve();
+    await loop;
+
+    assert.equal(unhandled.length, 0);
+    assert.equal(loopErrors.length, 1);
+    assert.match(String(loopErrors[0]), /final failure callback broke/);
+    assert.equal(queue.getJob(failingId)?.state, "failed");
+    assert.equal(queue.getJob(siblingId)?.state, "done");
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});

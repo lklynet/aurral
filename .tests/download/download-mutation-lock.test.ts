@@ -211,7 +211,6 @@ test(
     const secondStarted = deferred();
     const firstRelease = deferred();
     const secondRelease = deferred();
-    const thirdStarted = deferred();
     const events: string[] = [];
 
     const firstRun = processPipelineJob(
@@ -261,7 +260,6 @@ test(
         async processPipelinePayload() {
           thirdRan = true;
           events.push("third:start");
-          thirdStarted.resolve();
           return null;
         },
         async continuePipeline() {},
@@ -278,7 +276,6 @@ test(
 
     secondRelease.resolve();
     await Promise.all([secondRun, mutation, thirdRun]);
-    await thirdStarted.promise;
 
     assert.equal(mutationRan, true);
     assert.equal(thirdRan, true);

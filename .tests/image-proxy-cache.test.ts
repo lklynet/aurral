@@ -1,10 +1,12 @@
 import { requireFixture } from "./playlists/fixtures.ts";
 import { listeningAddress } from "./helpers/backendTestHarness.ts";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import { Hono } from "hono";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { test, vi } from "vite-plus/test";
 import { randomBytes } from "node:crypto";
 import type { AppEnv } from "../backend/middleware/requestUser.ts";
@@ -326,6 +328,65 @@ test("image proxy writes and size checks do not rescan the cache directory after
     global.fetch = originalFetch;
     if (previousDataDir === undefined) delete process.env.AURRAL_DATA_DIR;
     else process.env.AURRAL_DATA_DIR = previousDataDir;
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("image proxy reconciles cap and reported size across separate processes", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "aurral-image-multiprocess-"));
+  const previousDataDir = process.env.AURRAL_DATA_DIR;
+  const previousMaxBytes = process.env.AURRAL_IMAGE_PROXY_MAX_BYTES;
+  const originalFetch = global.fetch;
+  const pngBase64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const png = Buffer.from(pngBase64, "base64");
+  process.env.AURRAL_DATA_DIR = dataDir;
+  process.env.AURRAL_IMAGE_PROXY_MAX_BYTES = "250";
+  global.fetch = async () => new Response(png, { headers: { "content-type": "image/png" } });
+  try {
+    vi.resetModules();
+    const { warmImageProxy, getImageProxyCacheSizeBytes } =
+      await import("../backend/services/imageProxyService.ts");
+
+    await warmImageProxy("https://images.example/proc-1.png");
+    const sizeAfterFirst = await getImageProxyCacheSizeBytes();
+    assert.ok(sizeAfterFirst > 0);
+
+    await promisify(execFile)(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+        const png = Buffer.from(${JSON.stringify(pngBase64)}, "base64");
+        globalThis.fetch = async () => new Response(png, { headers: { "content-type": "image/png" } });
+        const { warmImageProxy } = await import("./backend/services/imageProxyService.ts");
+        await warmImageProxy("https://images.example/proc-2.png");
+        `,
+      ],
+      {
+        env: { ...process.env, AURRAL_DATA_DIR: dataDir, AURRAL_IMAGE_PROXY_MAX_BYTES: "250" },
+        timeout: 15000,
+      },
+    );
+
+    const cacheDir = path.join(dataDir, "image-proxy");
+    const files = (await fs.readdir(cacheDir)).filter((name) => !name.startsWith("."));
+    let diskBytes = 0;
+    let imageBytes = 0;
+    for (const name of files) {
+      const stat = await fs.stat(path.join(cacheDir, name));
+      diskBytes += stat.size;
+      if (!name.endsWith(".json")) imageBytes += stat.size;
+    }
+    assert.ok(diskBytes <= 250, `expected <= 250 bytes on disk, got ${diskBytes}`);
+    assert.equal(await getImageProxyCacheSizeBytes(), imageBytes);
+  } finally {
+    global.fetch = originalFetch;
+    if (previousDataDir === undefined) delete process.env.AURRAL_DATA_DIR;
+    else process.env.AURRAL_DATA_DIR = previousDataDir;
+    if (previousMaxBytes === undefined) delete process.env.AURRAL_IMAGE_PROXY_MAX_BYTES;
+    else process.env.AURRAL_IMAGE_PROXY_MAX_BYTES = previousMaxBytes;
     await fs.rm(dataDir, { recursive: true, force: true });
   }
 });

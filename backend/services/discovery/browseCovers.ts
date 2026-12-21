@@ -110,16 +110,16 @@ async function pruneCovers(writtenName: string) {
   await Promise.all(victims.map((name) => fs.unlink(path.join(COVER_DIR, name)).catch(() => {})));
 }
 
-async function renderCover(cover: BrowseCover, file: string) {
+async function renderCoverBuffer(cover: BrowseCover) {
   const { title, layout, color, artist } = cover;
-  const buffer = artist
-    ? await renderPickedPlaylistCover({
+  return artist
+    ? renderPickedPlaylistCover({
         title,
         artists: [artist],
         pick: { style: "artist", artistKey: artist.artistName.trim().toLowerCase(), color },
         layout,
       })
-    : await renderPlaylistCover({
+    : renderPlaylistCover({
         title,
         color,
         layout,
@@ -127,10 +127,22 @@ async function renderCover(cover: BrowseCover, file: string) {
           ? await readPlaylistImageBuffer(cover.image).catch(() => null)
           : null,
       });
+}
+
+async function renderCover(cover: BrowseCover, file: string) {
+  const buffer = await renderCoverBuffer(cover);
   await fs.mkdir(COVER_DIR, { recursive: true });
   await writePlaylistArtworkBuffer(buffer, file);
   await pruneCovers(path.basename(file));
   return file;
+}
+
+export async function readOrRenderBrowseCover(cover: BrowseCover) {
+  const key = browseCoverKey(cover);
+  const file = path.join(COVER_DIR, `${key}.webp`);
+  const existing = await fs.readFile(file).catch(() => null);
+  if (existing) return existing;
+  return queue.add(() => renderCoverBuffer(cover));
 }
 
 export async function browseCoverFile(cover: BrowseCover) {

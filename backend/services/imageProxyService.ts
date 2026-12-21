@@ -13,6 +13,7 @@ import BoundedMap from "./boundedMap.ts";
 import { resolveAurralDataDir } from "../config/data-dir.ts";
 import { dbHelpers } from "../config/db-sqlite.ts";
 import { lenient } from "../db/helpers/storedSchemas.ts";
+import { asAppError } from "../../lib/errors.ts";
 import { headersForHost } from "../../lib/deezer.ts";
 import { isOwnKey } from "../../lib/ownKey.ts";
 import { isPrivateAddress, isPrivateHostname } from "../../lib/publicUrl.ts";
@@ -56,12 +57,19 @@ type DiskCacheEntry = {
   mtimeMs: number;
 };
 
+const CACHE_REV_FILE = path.join(IMAGE_PROXY_DIR, ".cache-rev");
+const CACHE_LOCK_FILE = path.join(IMAGE_PROXY_DIR, ".cache.lock");
+const CACHE_LOCK_STALE_MS = 10_000;
+const CACHE_LOCK_TIMEOUT_MS = 10_000;
+
 const diskCacheIndex = new Map<string, DiskCacheEntry>();
 let totalImageBytes = 0;
 let totalCacheBytes = 0;
 let extraImageBytes = 0;
+let localCacheRev: string | null = null;
 let cacheIndexInitialized = false;
 let indexBuildPromise: Promise<void> | null = null;
+let localLockTail: Promise<void> = Promise.resolve();
 
 const runImageWork = (workKey: string, work: () => Promise<CachedImageEntry>) => {
   const existing = inflightRequests.get(workKey);
@@ -250,7 +258,7 @@ const scanAndIndexCacheDir = async () => {
   const strayFiles: string[] = [];
   const dir = await fs.promises.opendir(IMAGE_PROXY_DIR);
   for await (const file of dir) {
-    if (!file.isFile()) continue;
+    if (!file.isFile() || file.name.startsWith(".")) continue;
     const match = /^([a-f0-9]{64})\.([a-z0-9]+)$/i.exec(file.name);
     const keyPart = match?.[1];
     const extPart = match?.[2];
@@ -285,14 +293,77 @@ const scanAndIndexCacheDir = async () => {
   }
 };
 
+const readCacheRev = () => fs.promises.readFile(CACHE_REV_FILE, "utf8").catch(() => "");
+
+const writeCacheRev = async (rev: string) => {
+  const tempPath = path.join(IMAGE_PROXY_DIR, `.cache-rev.${process.pid}.${crypto.randomUUID()}`);
+  await fs.promises.writeFile(tempPath, rev);
+  await fs.promises.rename(tempPath, CACHE_REV_FILE);
+  localCacheRev = rev;
+};
+
+const clearStaleLockFile = async () => {
+  const stat = await fs.promises.stat(CACHE_LOCK_FILE).catch(() => null);
+  if (stat && Date.now() - stat.mtimeMs > CACHE_LOCK_STALE_MS) {
+    await fs.promises.unlink(CACHE_LOCK_FILE).catch(() => {});
+  }
+};
+
+const acquireCrossProcessCacheLock = async () => {
+  const deadline = Date.now() + CACHE_LOCK_TIMEOUT_MS;
+  for (;;) {
+    try {
+      const handle = await fs.promises.open(CACHE_LOCK_FILE, "wx");
+      await handle.close();
+      return true;
+    } catch (error) {
+      const code = asAppError(error)?.code;
+      if (code === "ENOENT") {
+        await ensureCacheDir();
+        continue;
+      }
+      if (code !== "EEXIST" || Date.now() >= deadline) return false;
+      await clearStaleLockFile();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+};
+
+const withCacheIndexLock = async <T>(work: () => Promise<T>): Promise<T> => {
+  const previous = localLockTail;
+  let release!: () => void;
+  localLockTail = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous;
+  let acquired = false;
+  try {
+    await ensureCacheDir();
+    acquired = await acquireCrossProcessCacheLock();
+    return await work();
+  } finally {
+    if (acquired) await fs.promises.unlink(CACHE_LOCK_FILE).catch(() => {});
+    release();
+  }
+};
+
+const syncDiskCacheIndex = async () => {
+  const diskRev = await readCacheRev();
+  if (localCacheRev !== null && diskRev === localCacheRev) return;
+  await scanAndIndexCacheDir();
+  localCacheRev = diskRev;
+};
+
 const initializeCacheIndex = () => {
   if (cacheIndexInitialized) return;
   cacheIndexInitialized = true;
   indexBuildPromise = (async () => {
     try {
-      await ensureCacheDir();
-      await scanAndIndexCacheDir();
-      await pruneImageProxyCacheToLimit();
+      await withCacheIndexLock(async () => {
+        await syncDiskCacheIndex();
+        const pruned = await pruneImageProxyCacheToLimit();
+        if (pruned) await writeCacheRev(crypto.randomUUID());
+      });
     } catch {}
   })();
 };
@@ -300,14 +371,24 @@ const initializeCacheIndex = () => {
 export const clearImageProxyCache = async () => {
   if (indexBuildPromise) await indexBuildPromise;
   await Promise.allSettled([...inflightRequests.values()]);
-  await fs.promises.rm(IMAGE_PROXY_DIR, { recursive: true, force: true });
-  await ensureCacheDir();
+  await withCacheIndexLock(async () => {
+    const dir = await fs.promises.opendir(IMAGE_PROXY_DIR);
+    const removals: Promise<void>[] = [];
+    for await (const file of dir) {
+      if (file.name === ".cache.lock") continue;
+      removals.push(
+        fs.promises.rm(path.join(IMAGE_PROXY_DIR, file.name), { recursive: true, force: true }),
+      );
+    }
+    await Promise.allSettled(removals);
+    cacheEntriesByKey.clear();
+    diskCacheIndex.clear();
+    totalImageBytes = 0;
+    totalCacheBytes = 0;
+    extraImageBytes = 0;
+    await writeCacheRev(crypto.randomUUID());
+  });
 
-  cacheEntriesByKey.clear();
-  diskCacheIndex.clear();
-  totalImageBytes = 0;
-  totalCacheBytes = 0;
-  extraImageBytes = 0;
   inflightRequests.clear();
   cacheIndexInitialized = false;
   indexBuildPromise = null;
@@ -315,6 +396,7 @@ export const clearImageProxyCache = async () => {
 
 export const getImageProxyCacheSizeBytes = async () => {
   await awaitCacheIndexReady();
+  await syncDiskCacheIndex();
   return totalImageBytes + extraImageBytes;
 };
 
@@ -331,17 +413,18 @@ const removeCacheEntryFromDisk = async (cacheKey: string, extension: string) => 
 };
 
 const pruneImageProxyCacheToLimit = async () => {
-  if (totalCacheBytes <= IMAGE_PROXY_MAX_BYTES) return;
+  if (totalCacheBytes <= IMAGE_PROXY_MAX_BYTES) return false;
   const victims: Array<{ cacheKey: string; extension: string }> = [];
   for (const [cacheKey, entry] of diskCacheIndex) {
     if (totalCacheBytes <= IMAGE_PROXY_MAX_BYTES) break;
     deleteDiskCacheEntry(cacheKey);
     victims.push({ cacheKey, extension: entry.extension });
   }
-  if (victims.length === 0) return;
+  if (victims.length === 0) return false;
   await Promise.allSettled(
     victims.map(({ cacheKey, extension }) => removeCacheEntryFromDisk(cacheKey, extension)),
   );
+  return true;
 };
 
 const touchCacheEntry = (cacheKey: string, imagePath: string) => {
@@ -510,14 +593,6 @@ const writeCacheEntry = async (
   };
   const metaJson = JSON.stringify(meta);
 
-  const previous = diskCacheIndex.get(cacheKey);
-  if (previous && previous.extension !== extension) {
-    await fs.promises.unlink(`${baseImagePath}.${previous.extension}`).catch(() => {});
-  }
-  await Promise.all([
-    fs.promises.writeFile(imagePath, buffer),
-    fs.promises.writeFile(metaPath, metaJson),
-  ]);
   const entry = {
     cacheKey,
     meta,
@@ -525,14 +600,26 @@ const writeCacheEntry = async (
     localUrl: buildLocalImageUrl(cacheKey, extension),
     isFresh: true,
   };
-  cacheEntriesByKey.set(cacheKey, entry);
-  recordDiskCacheEntry(cacheKey, {
-    extension,
-    imageBytes: buffer.length,
-    metaBytes: Buffer.byteLength(metaJson),
-    mtimeMs: fetchedAt,
+  await withCacheIndexLock(async () => {
+    await syncDiskCacheIndex();
+    const previous = diskCacheIndex.get(cacheKey);
+    if (previous && previous.extension !== extension) {
+      await fs.promises.unlink(`${baseImagePath}.${previous.extension}`).catch(() => {});
+    }
+    await Promise.all([
+      fs.promises.writeFile(imagePath, buffer),
+      fs.promises.writeFile(metaPath, metaJson),
+    ]);
+    cacheEntriesByKey.set(cacheKey, entry);
+    recordDiskCacheEntry(cacheKey, {
+      extension,
+      imageBytes: buffer.length,
+      metaBytes: Buffer.byteLength(metaJson),
+      mtimeMs: fetchedAt,
+    });
+    await pruneImageProxyCacheToLimit();
+    await writeCacheRev(crypto.randomUUID());
   });
-  await pruneImageProxyCacheToLimit();
   return entry;
 };
 
