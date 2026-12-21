@@ -2137,6 +2137,14 @@ const unwatchUnrequestedAlbumMissingTracks: Migration = (db) => {
   `);
 };
 
+const separateExplicitRejections: Migration = (db) => {
+  const hasColumn = db
+    .prepare("SELECT 1 FROM pragma_table_info('rejected_download_sources') WHERE name = 'explicit'")
+    .get();
+  if (!hasColumn)
+    db.exec("ALTER TABLE rejected_download_sources ADD COLUMN explicit INTEGER NOT NULL DEFAULT 0");
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -2224,6 +2232,7 @@ export const migrations: Migration[] = [
   scopePluginDevKeys,
   indexLibraryTrackPerformers,
   unwatchUnrequestedAlbumMissingTracks,
+  separateExplicitRejections,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {
