@@ -198,7 +198,7 @@ importers:
         version: 2.1.11(hono@5.0.1)
       '@tanstack/oracles':
         specifier: ^0.0.6
-        version: 0.0.6(fast-check@4.11.0)(vitest@5.1.2)
+        version: 0.0.6(fast-check@5.0.1)(vitest@5.1.2)
       '@types/bcrypt':
         specifier: ^6.0.0
         version: 6.0.0
@@ -233,8 +233,8 @@ importers:
         specifier: ^13.2.0
         version: 13.2.0
       fast-check:
-        specifier: ^4.11.0
-        version: 4.11.0
+        specifier: ^5.0.1
+        version: 5.0.1
       hono:
         specifier: ^5.0.1
         version: 5.0.1
@@ -4414,9 +4414,9 @@ packages:
   extend@3.0.2:
     resolution: {integrity: sha512-fjquC59cD7CyW6urNXK0FBufkZcoiGG80wTuPujX590cB5Ttln20E2UB4S/WARVqhXffZl2LNgS+gQdPIIim/g==}
 
-  fast-check@4.11.0:
-    resolution: {integrity: sha512-V4Uc238rhQOdQlc+Gz7JG6SGBtrWnWL8d/6RyiBeCMcNKMhF6DZ0KkAVHJSyNV5r4lA0PmIpZ6iRpTVoz4qjoA==}
-    engines: {node: '>=12.17.0'}
+  fast-check@5.0.1:
+    resolution: {integrity: sha512-QhqzI5HwDBlYie0+RelgFvb/M8vadSaq23nAGsVU8KDYrVAog+2xMJ7OOLLhQEsCR4hjQ+UMSNMXaBBnKjZ7fA==}
+    engines: {node: '>=22.12.0'}
 
   fast-deep-equal@3.1.3:
     resolution: {integrity: sha512-f3qQ9oQy9j2AhBe/H9VC91wLmKBCCU/gDOnKNAYG5hswO7BLKj09Hc5HYNz9cGI++xlpDCIgDaitVs03ATR84Q==}
@@ -9058,9 +9058,9 @@ snapshots:
     dependencies:
       defer-to-connect: 2.0.1
 
-  '@tanstack/oracles@0.0.6(fast-check@4.11.0)(vitest@5.1.2)':
+  '@tanstack/oracles@0.0.6(fast-check@5.0.1)(vitest@5.1.2)':
     dependencies:
-      fast-check: 4.11.0
+      fast-check: 5.0.1
       vitest: 5.1.2(@types/node@26.6.12)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
 
   '@tanstack/query-core@5.108.7': {}
@@ -10451,7 +10451,7 @@ snapshots:
 
   extend@3.0.2: {}
 
-  fast-check@4.11.0:
+  fast-check@5.0.1:
     dependencies:
       pure-rand: 8.4.2
 
