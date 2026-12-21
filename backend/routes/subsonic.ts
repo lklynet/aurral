@@ -13,6 +13,7 @@ import {
 } from "../services/auth.ts";
 import { getPlayQueue, getPlayQueueByIndex, savePlayQueue } from "../services/playQueueService.ts";
 import { streamBitRate, streamFormat, streamOffset } from "../services/subsonicTranscodeService.ts";
+import { accountRequestLimit } from "../middleware/rateLimit.ts";
 import type { AppEnv } from "../middleware/requestUser.ts";
 import { getLyricsBySongId } from "../services/lyricsService.ts";
 import { sendAudioFile } from "../services/audioFileStream.ts";
@@ -1001,6 +1002,9 @@ async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string
   const auth = authenticate(params, method);
   if ("error" in auth) return reply(c, failedResponse(auth.format, ...auth.error));
   const { format, user } = auth;
+  c.set("user", user);
+  const limited = await accountRequestLimit(c, async () => {});
+  if (limited) return limited;
   const ok = (data: Record<string, unknown> = {}) =>
     reply(c, renderResponse(format, "ok", null, data));
   const fail = (...failure: SubsonicFailure) => reply(c, failedResponse(format, ...failure));
