@@ -8,7 +8,7 @@ import { insertJob } from "../helpers/jobs.ts";
 import type { PipelinePayload } from "../../backend/services/downloadPipeline.ts";
 import { test, beforeEach, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -31,6 +31,8 @@ const [
   orchestratorWorker,
   queues,
   { finalizeQualityUpgradeSuccess },
+  { flowPlaylistConfig },
+  { resolveDownloadRoot },
 ] = await setupIsolatedBackend(
   "download-tracker",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -41,6 +43,8 @@ const [
   () => import("../../backend/services/downloadPipelineWorker.ts"),
   () => import("../../backend/services/jobs/queues.ts"),
   () => import("../../backend/services/qualityUpgradeOutcome.ts"),
+  () => import("../../backend/services/playlists/flowPlaylistConfig.ts"),
+  () => import("../../backend/services/downloadFolderConfig.ts"),
 );
 
 const { DownloadTracker } = trackerModule;
@@ -801,6 +805,37 @@ test("an upgrade skips the files and releases its track or an earlier upgrade re
   ]);
 });
 
+test("an automatic rejection expires after 30 days unless it happens again or the user made it", () => {
+  const tracker = new DownloadTracker();
+  const id = requireFixture(
+    tracker.addJob({ artistName: "The Band", trackName: "Song" }, "library"),
+  );
+  const age = (days: number) =>
+    db
+      .prepare("UPDATE rejected_download_sources SET created_at = ?")
+      .run(Date.now() - days * 24 * 60 * 60 * 1000);
+  const denied = () => trackedJob(tracker, id).deniedRemoteSources;
+  tracker.recordDeniedSource(id, "usenet", "automatic");
+  tracker.recordDeniedSource(id, "usenet", "explicit", { explicit: true });
+  tracker.recordDeniedSource(id, "usenet", "both");
+  tracker.recordDeniedSource(id, "usenet", "both", { explicit: true });
+  tracker.recordDeniedSource(id, "usenet", "both");
+
+  age(29);
+  assert.deepEqual(denied(), [
+    ["usenet", "automatic"],
+    ["usenet", "explicit"],
+    ["usenet", "both"],
+  ]);
+  age(31);
+  assert.deepEqual(denied(), [
+    ["usenet", "explicit"],
+    ["usenet", "both"],
+  ]);
+  tracker.recordDeniedSource(id, "usenet", "automatic");
+  assert.deepEqual(denied()?.at(-1), ["usenet", "automatic"]);
+});
+
 test("partial album fallback persists per-track mode across restart", async () => {
   const settings = dbOps.getSettings();
   dbOps.updateSettings({
@@ -1406,6 +1441,100 @@ test("a stored job reads as failed when it is done without a file or has an unkn
   assert.equal(reloaded.getStats().failed, 2);
 });
 
+test("a Library file a flow re-searches is still on disk after the flow refreshes", async () => {
+  const { processPlaylistOperation } =
+    await import("../../backend/services/playlists/playlistOperations.ts");
+  const { playlistManager } = await import("../../backend/services/playlists/playlistManager.ts");
+  const { downloadDestinationForJob } =
+    await import("../../backend/services/downloadJobs/downloadOwnership.ts");
+  const { activatePlaylistDownloadGeneration } =
+    await import("../../backend/services/downloadJobs/downloadCancellation.ts");
+  const settings = dbOps.getSettings();
+  dbOps.updateSettings({
+    ...settings,
+    integrations: { ...settings.integrations, slskd: { enabled: true, url: "http://127.0.0.1:9" } },
+  });
+  const tracker = trackerModule.downloadTracker;
+  const root = resolveDownloadRoot();
+  const flow = flowPlaylistConfig.createFlow({ name: "Re-search Flow", size: 10 });
+  activatePlaylistDownloadGeneration(flow.id);
+  const album = path.join(root, "Artist", "Album");
+  const linked = path.join(album, "01 - Linked.flac");
+  const kept = path.join(album, "02 - Kept.flac");
+  await mkdir(album, { recursive: true });
+  await writeFile(linked, "library bytes");
+  await writeFile(kept, "library bytes");
+  const track = (trackName: string) => ({ artistName: "Artist", trackName, albumName: "Album" });
+  const link = createTrackedJob(tracker, track("Linked"), flow.id);
+  const control = createTrackedJob(tracker, track("Kept"), "library");
+  tracker.setDone(link, linked, "Album");
+  tracker.setDone(control, kept, "Album");
+
+  for (const [playlistId, jobId] of [
+    [flow.id, link],
+    ["library", control],
+  ]) {
+    await processPlaylistOperation({ kind: "static-playlist-research-track", playlistId, jobId });
+  }
+  const replacements = tracker
+    .getAll()
+    .filter((job) => job.upgradeForJobId === link || job.upgradeForJobId === control);
+  for (const replacement of replacements) {
+    const destination = path.join(
+      root,
+      downloadDestinationForJob(replacement),
+      `${replacement.trackName}.flac`,
+    );
+    await mkdir(path.dirname(destination), { recursive: true });
+    await writeFile(destination, "replacement bytes");
+    await finalizeQualityUpgradeSuccess(replacement, destination, null);
+  }
+  await playlistManager.weeklyReset([flow.id]);
+
+  assert.equal(await readFile(linked, "utf8"), "library bytes");
+  assert.deepEqual(
+    replacements.map((job) => job.upgradeForJobId),
+    [control],
+  );
+  const controlPath = requireFixture(tracker.getJob(control)?.finalPath);
+  assert.equal(path.dirname(controlPath), album);
+  assert.equal(await readFile(controlPath, "utf8"), "replacement bytes");
+
+  // Upgrades queued while the flow's job still had its own file, finishing after the job came to play a Library file.
+  const requeued = createTrackedJob(tracker, track("Requeued"), flow.id);
+  const flowCopy = path.join(root, "_flows", flow.id, "Artist", "Album", "Requeued.flac");
+  const libraryFile = path.join(album, "03 - Requeued.flac");
+  await writeFile(libraryFile, "library bytes");
+  const finishQueuedUpgrade = async (finishedAt: string) => {
+    tracker.setDone(requeued, flowCopy, "Album");
+    const queued = requireFixture(tracker.addUpgradeJob(tracker.getJob(requeued)));
+    tracker.setDone(requeued, libraryFile, "Album");
+    await finalizeQualityUpgradeSuccess(requireFixture(tracker.getJob(queued)), finishedAt, null);
+    assert.equal(tracker.getJob(queued), null);
+  };
+  const upgradeFile = path.join(path.dirname(flowCopy), "Requeued (2).flac");
+  await mkdir(path.dirname(upgradeFile), { recursive: true });
+  await writeFile(upgradeFile, "upgrade bytes");
+  await finishQueuedUpgrade(upgradeFile);
+  await assert.rejects(stat(upgradeFile), { code: "ENOENT" });
+
+  // A file the client filed in a read-only folder, or one imported in place, stays.
+  const { saveReadOnlyFolderPaths } = await import("../../backend/services/libraryFolders.ts");
+  const readOnly = path.join(path.dirname(root), "read-only");
+  const filed = path.join(readOnly, "Artist", "Album", "03 - Requeued.flac");
+  await mkdir(path.dirname(filed), { recursive: true });
+  await writeFile(filed, "filed bytes");
+  saveReadOnlyFolderPaths([readOnly]);
+  try {
+    await finishQueuedUpgrade(filed);
+    await finishQueuedUpgrade(libraryFile);
+  } finally {
+    saveReadOnlyFolderPaths([]);
+  }
+  assert.equal(await readFile(filed, "utf8"), "filed bytes");
+  assert.equal(await readFile(libraryFile, "utf8"), "library bytes");
+});
+
 test("finalizes an upgrade when optional quality metadata is absent, giving the job the upgrade's download details and leaving its Activity alone", async () => {
   const { recordAlbumGrabQueued } = await import("../../backend/services/albumGrabActivity.ts");
   const tracker = trackerModule.downloadTracker;
@@ -1814,6 +1943,29 @@ test("an upgrade for a file blocks another upgrade from a job that shares the fi
   assert.equal(tracker.clearCompleted(), 0);
   assert.ok(tracker.getJob(original));
   assert.ok(tracker.getJob(imported));
+});
+
+test("a flow track that plays a Library file is never the source of an upgrade or a replacement", () => {
+  const tracker = new DownloadTracker();
+  const flow = flowPlaylistConfig.createFlow({ name: "Linking Flow", size: 10 });
+  const root = resolveDownloadRoot();
+  const link = createTrackedJob(tracker, { artistName: "Artist", trackName: "Linked" }, flow.id);
+  const library = createTrackedJob(tracker, { artistName: "Artist", trackName: "Kept" }, "library");
+  tracker.setDone(link, path.join(root, "Artist", "Album", "01 - Linked.flac"), "Album");
+  tracker.setDone(library, path.join(root, "Artist", "Album", "02 - Kept.flac"), "Album");
+
+  assert.equal(tracker.addUpgradeJob(tracker.getJob(link)), null);
+  assert.equal(tracker.addReplacementSearchJob(tracker.getJob(link)), null);
+  assert.ok(tracker.addReplacementSearchJob(tracker.getJob(library)));
+
+  for (const folder of ["_flows", "aurral-weekly-flow"]) {
+    const id = createTrackedJob(tracker, { artistName: "Artist", trackName: folder }, flow.id);
+    tracker.setDone(id, path.join(root, folder, flow.id, "Artist", "Album", "Own.flac"), "Album");
+    const upgrade = tracker.addUpgradeJob(tracker.getJob(id));
+    assert.ok(upgrade, folder);
+    tracker.removeJob(upgrade);
+    assert.ok(tracker.addReplacementSearchJob(tracker.getJob(id)), folder);
+  }
 });
 
 test("newly added pending jobs queue behind a deferred job across connections", () => {

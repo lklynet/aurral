@@ -21,11 +21,6 @@ export const albumIsMonitored = (alias: string) => `(EXISTS (
   THEN coalesce(json_extract(${alias}.metadata_json, '$.monitored') = 1, 0)
   ELSE 0 END)`;
 
-export const albumIsBeingFetched = (alias: string) => `CASE WHEN json_valid(${alias}.metadata_json)
-  THEN json_extract(${alias}.metadata_json, '$.librarySource') = 'aurral'
-    AND json_extract(${alias}.metadata_json, '$.monitored') = 1
-  ELSE 0 END`;
-
 export const isAlbumMonitored = (
   metadata: { monitored?: unknown } | null | undefined,
   management: { monitorMode: string | null } | null | undefined,

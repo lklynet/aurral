@@ -32,6 +32,7 @@ Treat playlist removal as a durable cancellation boundary.
 - Library-track removal waits for provider cleanup before deleting matching jobs or files.
 - Library-track deletion reads each matching job's current `finalPath` after provider cancellation finishes. It includes that path in file cleanup before removing the track, so a finalizer that already held the lock cannot leave an untracked file behind.
 - Library-track deletion unlinks a file only when Aurral's Library folder holds it. Files in read-only folders stay in place.
+- A flow job whose file is a Library file outside `_flows/` only links that file. It is never the source of an upgrade or a replacement, and an upgrade it already owns finishes without deleting the file. Only the Library's own job replaces a Library file.
 - Library-track and album deletion remove the static playlist tracks that referenced the deleted library jobs, under each playlist's download locks. Quick and full library refreshes remove any remaining static playlist track whose referenced job no longer exists, so a failed or older deletion cannot leave a hidden track that still blocks adding the same song.
 - slskd submissions, album downloads from every download source, and downloads that a source hands to its client, like deemix's, use the import lock. Each handler records the provider ID before releasing the lock, and cancellation reads the current job metadata after it acquires the lock, so it always sees the ID to clean up.
 

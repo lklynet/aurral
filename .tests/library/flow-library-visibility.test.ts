@@ -17,6 +17,7 @@ const [
   { flowPlaylistConfig },
   { scanConfiguredLibrary },
   { getLibrary },
+  { saveReadOnlyFolderPaths },
 ] = await setupIsolatedBackend(
   "flow-library-visibility",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -24,6 +25,7 @@ const [
   () => import("../../backend/services/playlists/flowPlaylistConfig.ts"),
   () => import("../../backend/services/libraryIndexService.ts"),
   () => import("../../backend/services/libraryQueryService.ts"),
+  () => import("../../backend/services/libraryFolders.ts"),
 );
 
 let root: string;
@@ -68,7 +70,12 @@ async function writeTrack(relativePath: string) {
 }
 
 let jobCounter = 0;
-function addDoneJob(playlistId: string, filePath: string, trackName: string) {
+function addDoneJob(
+  playlistId: string,
+  filePath: string,
+  trackName: string,
+  { artistName = "Flow Artist", completedAt = Date.now() } = {},
+) {
   jobCounter += 1;
   db.prepare(
     `INSERT INTO download_jobs
@@ -76,14 +83,14 @@ function addDoneJob(playlistId: string, filePath: string, trackName: string) {
      VALUES (?, ?, ?, ?, ?, ?, 'done', ?, ?, ?)`,
   ).run(
     `job-${jobCounter}`,
-    "Flow Artist",
+    artistName,
     trackName,
     "Flow Album",
     playlistId,
     playlistId,
     filePath,
-    Date.now(),
-    Date.now(),
+    completedAt,
+    completedAt,
   );
   return `job-${jobCounter}`;
 }
@@ -112,15 +119,17 @@ async function listFiles(dir: string) {
 test("flow tracks join the library only while their flow opts in", async () => {
   const flow = createFlow("Visible Flow", false);
   assert.ok(flow != null);
-  const filePath = await writeTrack(`aurral-weekly-flow/${flow.id}/Flow Artist - Opt In.wav`);
+  const filePath = await writeTrack(`_flows/${flow.id}/Flow Artist - Opt In.wav`);
+  const staged = await writeTrack("_staging/Unfinished.wav");
   addDoneJob(flow.id, filePath, "Opt In");
+  addDoneJob(flow.id, staged, "Unfinished");
   const filesBefore = await listFiles(root);
 
   await scan([filePath]);
   assert.deepEqual(libraryTrackTitles(), []);
 
   flowPlaylistConfig.updateFlow(flow.id, { showInLibrary: true });
-  await scan([filePath]);
+  await scan([filePath, staged]);
   assert.deepEqual(libraryTrackTitles(), ["Opt In"]);
 
   flowPlaylistConfig.updateFlow(flow.id, { showInLibrary: false });
@@ -181,6 +190,69 @@ test("a flow track already in the music library appears once", async () => {
   await scan();
   assert.deepEqual(libraryTrackTitles(), ["Twice"]);
   assert.deepEqual(getLibrary({ availableOnly: true }).tracks[0]?.sources, ["aurral", "flow"]);
+});
+
+test("a flow track that plays a music library file adds no second source", async () => {
+  const flow = createFlow("Linking Flow", true);
+  assert.ok(flow != null);
+  const owned = await writeTrack("Flow Artist/Flow Album/Flow Artist - Linked.wav");
+  addDoneJob("library", owned, "Linked");
+  addDoneJob(flow.id, owned, "Linked");
+
+  await scan();
+  assert.deepEqual(libraryTrackTitles(), ["Linked"]);
+  assert.deepEqual(getLibrary({ availableOnly: true }).tracks[0]?.sources, ["aurral"]);
+});
+
+test("a flow track that plays a music library file leaves its library entry alone", async () => {
+  const flow = createFlow("Credit Flow", false);
+  assert.ok(flow != null);
+  const owned = await writeTrack("Album Artist/Flow Album/Credited.wav");
+  addDoneJob("library", owned, "Credited", { artistName: "Album Artist", completedAt: 1_000 });
+  await scan();
+  const artistNames = () =>
+    getLibrary({ availableOnly: true }).artists.map((artist) => artist.name);
+  assert.deepEqual(artistNames(), ["Album Artist"]);
+
+  addDoneJob(flow.id, owned, "Credited", { artistName: "Performer", completedAt: 2_000 });
+  await scanConfiguredLibrary({
+    musicRoot: root,
+    includeReadOnly: false,
+    changedPaths: [owned],
+    force: true,
+  });
+  assert.deepEqual(artistNames(), ["Album Artist"]);
+});
+
+test("a flow track that plays a Library file the scan reads for the first time leaves its entry alone", async () => {
+  const flow = createFlow("First Read Flow", false);
+  assert.ok(flow != null);
+  const owned = await writeTrack("Album Artist/Flow Album/First Read.wav");
+  addDoneJob("library", owned, "First Read", { artistName: "Album Artist", completedAt: 1_000 });
+  addDoneJob(flow.id, owned, "First Read", { artistName: "Performer", completedAt: 2_000 });
+
+  await scan();
+  assert.deepEqual(
+    getLibrary({ availableOnly: true }).artists.map((artist) => artist.name),
+    ["Album Artist"],
+  );
+});
+
+test("a flow track that plays a new file in a read-only folder adds no second source", async () => {
+  const flow = createFlow("Read-only Flow", true);
+  assert.ok(flow != null);
+  const shared = await writeTrack("Shared/Flow Artist/Flow Album/Flow Artist - Shared.wav");
+  addDoneJob(flow.id, shared, "Shared");
+  saveReadOnlyFolderPaths([path.join(root, "Shared")]);
+  try {
+    await scan();
+    assert.deepEqual(
+      getLibrary({ availableOnly: true }).tracks.map((track) => track.sources),
+      [["readonly"]],
+    );
+  } finally {
+    saveReadOnlyFolderPaths([]);
+  }
 });
 
 test("a missing flow file leaves the library once its flow stops including it", async () => {
