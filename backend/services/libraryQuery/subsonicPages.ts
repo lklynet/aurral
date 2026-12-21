@@ -311,10 +311,8 @@ const albumTitlesByIdsStmt = db.prepare<[string], Pick<LibraryAlbumsRow, "id" | 
 const asciiLower = (value: string) => value.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
 
 function compareSqliteNoCase(left: string, right: string) {
-  const a = asciiLower(left);
-  const b = asciiLower(right);
-  if (a < b) return -1;
-  return a > b ? 1 : 0;
+  if (left === right) return 0;
+  return Buffer.compare(Buffer.from(asciiLower(left)), Buffer.from(asciiLower(right)));
 }
 
 const ALBUM_SUMMARY_HEADER_SELECT = `
@@ -564,6 +562,42 @@ function buildAlbumPageFilters(
   return { conditions, parameters, years, unfiltered };
 }
 
+function queryAlphabeticalAlbumIds(
+  sourceFilter: string | null,
+  availableOnly: LibraryAvailability,
+  offset: number,
+  limit: number,
+): number[] {
+  const media = pageMediaExists("albums", sourceFilter, availableOnly);
+  return db
+    .prepare<unknown[], { id: number }>(
+      `SELECT album.id
+       FROM library_albums AS album INDEXED BY idx_library_albums_title
+       CROSS JOIN library_artists AS artist ON artist.id = album.artist_id
+       WHERE ${media.sql}
+       ORDER BY album.title COLLATE NOCASE, coalesce(album.album_artist, artist.name) COLLATE NOCASE, album.id
+       LIMIT ? OFFSET ?`,
+    )
+    .all(...media.parameters, limit, offset)
+    .map((row) => row.id);
+}
+
+function queryFastUnfilteredAlbumIds(
+  type: string,
+  sourceFilter: string | null,
+  availableOnly: LibraryAvailability,
+  offset: number,
+  limit: number,
+): number[] | null {
+  if (type === "newest" && availableOnly === true) {
+    return queryNewestAvailableAlbumIds(sourceFilter, offset, limit);
+  }
+  if (type === "alphabeticalByName") {
+    return queryAlphabeticalAlbumIds(sourceFilter, availableOnly, offset, limit);
+  }
+  return null;
+}
+
 function getLibraryAlbumPageIds(options: LibraryAlbumPageOptions = {}) {
   const sourceFilter = normalizeSource(options.source ?? null);
   const availableOnly = options.availableOnly ?? false;
@@ -576,8 +610,14 @@ function getLibraryAlbumPageIds(options: LibraryAlbumPageOptions = {}) {
     sourceFilter,
     availableOnly,
   );
-  if (unfiltered && type === "newest" && availableOnly === true) {
-    const fastIds = queryNewestAvailableAlbumIds(sourceFilter, boundedOffset, boundedLimit);
+  if (unfiltered) {
+    const fastIds = queryFastUnfilteredAlbumIds(
+      type,
+      sourceFilter,
+      availableOnly,
+      boundedOffset,
+      boundedLimit,
+    );
     if (fastIds !== null) return { sourceFilter, ids: fastIds };
   }
 

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { db } from "../../config/db-sqlite.ts";
+import { db, isDatabaseBusy } from "../../config/db-sqlite.ts";
 import type { JobsRow } from "../../db/rows.ts";
 import type { WorkerGroup } from "./groups.ts";
 
@@ -523,6 +523,83 @@ export function ownsLock(name: string, owner: string) {
 }
 
 const inProcessLockTails = new Map<string, Promise<void>>();
+const lockWaiters = new Map<string, Set<() => void>>();
+
+function notifyLockWaiters(name: string) {
+  for (const wake of lockWaiters.get(name) ?? []) wake();
+}
+
+function waitForLockChange(name: string, delayMs: number) {
+  return new Promise<void>((resolve) => {
+    const waiters = lockWaiters.get(name) ?? new Set();
+    lockWaiters.set(name, waiters);
+    const finish = () => {
+      clearTimeout(timer);
+      waiters.delete(finish);
+      if (waiters.size === 0) lockWaiters.delete(name);
+      resolve();
+    };
+    const timer = setTimeout(finish, delayMs);
+    waiters.add(finish);
+  });
+}
+
+function sharedLockRange(name: string) {
+  const encoded = encodeURIComponent(name);
+  return {
+    start: `shared-lock:${encoded}:`,
+    end: `shared-lock:${encoded};`,
+  };
+}
+
+const insertSharedLockStatement = db.prepare<{ name: string; owner: string; expiresAt: number }>(
+  "INSERT INTO job_locks (name, owner, expires_at) VALUES (@name, @owner, @expiresAt)",
+);
+const hasSharedLockStatement = db.prepare<
+  { start: string; end: string; now: number },
+  { found: number }
+>(
+  "SELECT 1 AS found FROM job_locks WHERE name >= @start AND name < @end AND expires_at > @now LIMIT 1",
+);
+
+const trySharedLockTx = db.transaction(
+  (exclusiveName: string, sharedName: string, owner: string, ttlMs: number) => {
+    const now = Date.now();
+    if (statements.lockHeld.get(exclusiveName, now)) return false;
+    insertSharedLockStatement.run({ name: sharedName, owner, expiresAt: now + ttlMs });
+    return true;
+  },
+);
+
+function hasSharedLocks(name: string) {
+  const { start, end } = sharedLockRange(name);
+  return Boolean(hasSharedLockStatement.get({ start, end, now: Date.now() }));
+}
+
+function startLockHeartbeat(lockName: string, ttlMs: number) {
+  const heartbeat = setInterval(
+    () => {
+      try {
+        renewLock(lockName, WORKER_ID, ttlMs);
+      } catch (error) {
+        if (isDatabaseBusy(error)) return;
+        throw error;
+      }
+    },
+    Math.max(1000, Math.floor(ttlMs / 3)),
+  );
+  heartbeat.unref();
+  return heartbeat;
+}
+
+function releaseLockSafely(lockName: string) {
+  try {
+    releaseLock(lockName, WORKER_ID);
+  } catch (error) {
+    if (isDatabaseBusy(error)) return;
+    throw error;
+  }
+}
 
 export async function withLock<T>(
   name: string,
@@ -552,21 +629,59 @@ export async function withLock<T>(
 
     while (!tryLock(name, WORKER_ID, ttlMs)) {
       if (Date.now() >= deadline) throw timedOut();
-      await new Promise((resolve) => setTimeout(resolve, Math.max(50, retryDelayMs)));
+      await waitForLockChange(name, Math.max(50, retryDelayMs));
     }
 
-    const heartbeat = setInterval(
-      () => renewLock(name, WORKER_ID, ttlMs),
-      Math.max(1000, Math.floor(ttlMs / 3)),
-    );
+    const heartbeat = startLockHeartbeat(name, ttlMs);
     try {
       return await fn();
     } finally {
       clearInterval(heartbeat);
-      releaseLock(name, WORKER_ID);
+      releaseLockSafely(name);
+      notifyLockWaiters(name);
     }
   } finally {
     releaseGate();
     if (inProcessLockTails.get(name) === tail) inProcessLockTails.delete(name);
   }
+}
+
+export async function withSharedLock<T>(
+  name: string,
+  fn: () => T,
+  { ttlMs = 120_000, waitTimeoutMs = 300_000, retryDelayMs = 250 } = {},
+) {
+  const deadline = Date.now() + Math.max(0, waitTimeoutMs);
+  const sharedName = `${sharedLockRange(name).start}${randomUUID()}`;
+  while (!trySharedLockTx.immediate(name, sharedName, WORKER_ID, ttlMs)) {
+    if (Date.now() >= deadline) throw new Error(`Timed out waiting for lock: ${name}`);
+    await waitForLockChange(name, Math.max(50, retryDelayMs));
+  }
+  const heartbeat = startLockHeartbeat(sharedName, ttlMs);
+  try {
+    return await fn();
+  } finally {
+    clearInterval(heartbeat);
+    releaseLockSafely(sharedName);
+    notifyLockWaiters(name);
+  }
+}
+
+export async function withExclusiveLock<T>(
+  name: string,
+  fn: () => T,
+  { ttlMs = 120_000, waitTimeoutMs = 300_000, retryDelayMs = 250 } = {},
+) {
+  const deadline = Date.now() + Math.max(0, waitTimeoutMs);
+  return withLock(
+    name,
+    async () => {
+      while (hasSharedLocks(name)) {
+        if (Date.now() >= deadline) throw new Error(`Timed out waiting for lock: ${name}`);
+        await waitForLockChange(name, Math.max(50, retryDelayMs));
+      }
+      return await fn();
+    },
+    { ttlMs, waitTimeoutMs, retryDelayMs },
+  );
 }

@@ -22,7 +22,9 @@ const MAX_COVERS = 500;
 export type { BrowseCover } from "./browseCoverSchema.ts";
 
 const renders = new Map<string, Promise<string>>();
-const queue = new PQueue({ concurrency: 2 });
+const queue = new PQueue({ concurrency: 4 });
+let coverIndex: Map<string, number> | null = null;
+let coverIndexPromise: Promise<Map<string, number>> | null = null;
 
 const EDITORIAL_STYLE_LAYOUT: Record<EditorialCoverStyle, PlaylistCoverLayout> = {
   mood: "duotone",
@@ -73,31 +75,51 @@ export const browseCoverKey = ({ title, layout, color, artist, image }: BrowseCo
 export const browseCoverUrl = (provider: BrowseProvider, id: string, cover: BrowseCover) =>
   `/api/discover/playlists/${provider}/${encodeURIComponent(id)}/cover?v=${browseCoverKey(cover)}`;
 
-async function pruneCovers() {
-  const names = await fs.readdir(COVER_DIR);
-  if (names.length <= MAX_COVERS) return;
-  const files = await Promise.all(
-    names.map(async (name) => {
-      const file = path.join(COVER_DIR, name);
-      return { file, mtime: (await fs.stat(file).catch(() => null))?.mtimeMs ?? 0 };
-    }),
-  );
-  files.sort((left, right) => left.mtime - right.mtime);
-  await Promise.all(
-    files.slice(0, files.length - MAX_COVERS).map(({ file }) => fs.unlink(file).catch(() => {})),
-  );
+async function ensureCoverIndex() {
+  if (coverIndex) return coverIndex;
+  if (!coverIndexPromise) {
+    coverIndexPromise = (async () => {
+      const names = await fs.readdir(COVER_DIR).catch(() => []);
+      const files = await Promise.all(
+        names.map(async (name) => ({
+          name,
+          mtime: (await fs.stat(path.join(COVER_DIR, name)).catch(() => null))?.mtimeMs ?? 0,
+        })),
+      );
+      files.sort((left, right) => left.mtime - right.mtime);
+      const index = new Map<string, number>();
+      for (const { name, mtime } of files) index.set(name, mtime);
+      coverIndex = index;
+      return index;
+    })();
+  }
+  return coverIndexPromise;
 }
 
-async function renderCover(cover: BrowseCover, file: string) {
+async function pruneCovers(writtenName: string) {
+  const index = await ensureCoverIndex();
+  index.delete(writtenName);
+  index.set(writtenName, Date.now());
+  if (index.size <= MAX_COVERS) return;
+  const victims: string[] = [];
+  for (const name of index.keys()) {
+    if (index.size - victims.length <= MAX_COVERS) break;
+    victims.push(name);
+  }
+  for (const name of victims) index.delete(name);
+  await Promise.all(victims.map((name) => fs.unlink(path.join(COVER_DIR, name)).catch(() => {})));
+}
+
+async function renderCoverBuffer(cover: BrowseCover) {
   const { title, layout, color, artist } = cover;
-  const buffer = artist
-    ? await renderPickedPlaylistCover({
+  return artist
+    ? renderPickedPlaylistCover({
         title,
         artists: [artist],
         pick: { style: "artist", artistKey: artist.artistName.trim().toLowerCase(), color },
         layout,
       })
-    : await renderPlaylistCover({
+    : renderPlaylistCover({
         title,
         color,
         layout,
@@ -105,16 +127,35 @@ async function renderCover(cover: BrowseCover, file: string) {
           ? await readPlaylistImageBuffer(cover.image).catch(() => null)
           : null,
       });
+}
+
+async function renderCover(cover: BrowseCover, file: string) {
+  const buffer = await renderCoverBuffer(cover);
   await fs.mkdir(COVER_DIR, { recursive: true });
   await writePlaylistArtworkBuffer(buffer, file);
-  await pruneCovers();
+  await pruneCovers(path.basename(file));
   return file;
+}
+
+export async function readOrRenderBrowseCover(cover: BrowseCover) {
+  const key = browseCoverKey(cover);
+  const file = path.join(COVER_DIR, `${key}.webp`);
+  const existing = await fs.readFile(file).catch(() => null);
+  if (existing) return existing;
+  return queue.add(() => renderCoverBuffer(cover));
 }
 
 export async function browseCoverFile(cover: BrowseCover) {
   const key = browseCoverKey(cover);
-  const file = path.join(COVER_DIR, `${key}.webp`);
-  if (await fs.stat(file).catch(() => null)) return file;
+  const name = `${key}.webp`;
+  const file = path.join(COVER_DIR, name);
+  if (await fs.stat(file).catch(() => null)) {
+    if (coverIndex?.has(name)) {
+      coverIndex.delete(name);
+      coverIndex.set(name, Date.now());
+    }
+    return file;
+  }
   let render = renders.get(key);
   if (!render) {
     render = queue.add(() => renderCover(cover, file)).finally(() => renders.delete(key));

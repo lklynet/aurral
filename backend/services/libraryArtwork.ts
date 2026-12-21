@@ -19,8 +19,7 @@ import type {
 import {
   MAX_SOURCE_IMAGE_BYTES,
   fetchOptimizedImage,
-  inspectImageBuffer,
-  optimizeImageBuffer,
+  inspectAndOptimizeImageBuffer,
   resizeImageFile,
 } from "./imageProxyService.ts";
 import { getArtistImage } from "./imageService.ts";
@@ -67,7 +66,8 @@ const STORED_CONTENT_TYPES = Object.fromEntries(
 );
 const missingArtwork = createCache(MISSING_TTL_SECONDS, 10_000);
 const lookups = new Map<string, Promise<StoredArtwork | null>>();
-const localArtworkQueue = new PQueue({ concurrency: 2 });
+export const LOCAL_ARTWORK_CONCURRENCY = 6;
+const localArtworkQueue = new PQueue({ concurrency: LOCAL_ARTWORK_CONCURRENCY });
 const friendArtworkQueue = new PQueue({ concurrency: 12 });
 
 const albumVersionsStmt = db.prepare<
@@ -290,8 +290,7 @@ export function libraryAlbumCoverUrlsByPath(filePaths: readonly string[]) {
 async function renderCover(buffer: Uint8Array | undefined, contentType: string) {
   if (!buffer?.length || buffer.length > MAX_SOURCE_IMAGE_BYTES) return null;
   try {
-    await inspectImageBuffer(buffer, contentType);
-    return await optimizeImageBuffer(buffer, contentType);
+    return await inspectAndOptimizeImageBuffer(buffer, contentType);
   } catch {
     return null;
   }
@@ -347,15 +346,28 @@ async function readEmbeddedCover(filePath: string) {
 }
 
 async function readLocalFileArtwork(filePaths: readonly string[]) {
+  const [first] = filePaths;
+  if (!first) return null;
   const checkedFolders = new Set<string>();
-  for (const filePath of filePaths) {
-    const embedded = await readEmbeddedCover(filePath);
-    if (embedded) return embedded;
-    const folder = path.dirname(filePath);
-    if (checkedFolders.has(folder)) continue;
-    checkedFolders.add(folder);
-    const sidecar = await readSidecarCover(folder);
-    if (sidecar) return sidecar;
+  const firstEmbedded = await readEmbeddedCover(first);
+  if (firstEmbedded) return firstEmbedded;
+  const firstFolder = path.dirname(first);
+  checkedFolders.add(firstFolder);
+  const firstSidecar = await readSidecarCover(firstFolder);
+  if (firstSidecar) return firstSidecar;
+
+  for (let start = 1; start < filePaths.length; start += LOCAL_ARTWORK_CONCURRENCY) {
+    const batch = filePaths.slice(start, start + LOCAL_ARTWORK_CONCURRENCY);
+    const embeddedBatch = await Promise.all(batch.map((filePath) => readEmbeddedCover(filePath)));
+    for (const [index, filePath] of batch.entries()) {
+      const embedded = embeddedBatch[index];
+      if (embedded) return embedded;
+      const folder = path.dirname(filePath);
+      if (checkedFolders.has(folder)) continue;
+      checkedFolders.add(folder);
+      const sidecar = await readSidecarCover(folder);
+      if (sidecar) return sidecar;
+    }
   }
   return null;
 }
@@ -804,9 +816,18 @@ export async function resolveChangedAlbumCovers(
   filePaths: Iterable<string>,
   options?: { localOnly?: boolean },
 ) {
-  for (const albumId of findChangedAlbumIds(filePaths, options)) {
-    await resolveAlbumCover(albumId, options);
-  }
+  const albumIds = [...findChangedAlbumIds(filePaths, options)];
+  let cursor = 0;
+  const workers = Math.min(LOCAL_ARTWORK_CONCURRENCY, albumIds.length);
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      while (cursor < albumIds.length) {
+        const albumId = albumIds[cursor];
+        cursor += 1;
+        if (albumId !== undefined) await resolveAlbumCover(albumId, options);
+      }
+    }),
+  );
 }
 
 export function getLibraryArtwork(

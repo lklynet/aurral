@@ -135,11 +135,43 @@ export function resolveTransferredDownloadPayload<Payload extends OwnedPayload>(
   return { ...payload, downloadAttemptId: "invalid-transfer-chain" };
 }
 
+const jobMutationTails = new Map<string, Promise<void>>();
+
+async function withInProcessJobLocks<T>(
+  jobIds: readonly string[],
+  operation: () => T | Promise<T>,
+): Promise<T> {
+  const sorted = [...new Set(jobIds)].sort();
+  const runAtIndex = async (index: number): Promise<T> => {
+    const id = sorted[index];
+    if (!id) return operation();
+    const previous = jobMutationTails.get(id) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.then(() => gate);
+    jobMutationTails.set(id, tail);
+    try {
+      await previous;
+      return await runAtIndex(index + 1);
+    } finally {
+      release();
+      if (jobMutationTails.get(id) === tail) jobMutationTails.delete(id);
+    }
+  };
+  return runAtIndex(0);
+}
+
+function payloadJobIds(payload: OwnedPayload | null) {
+  return [payload?.jobId, ...unknownList(payload?.albumGroupJobIds)].filter(
+    (value): value is string => typeof value === "string" && value.length > 0,
+  );
+}
+
 function payloadOwners(payload: OwnedPayload | null) {
   const owners = [payload?.playlistId];
-  const groupJobIds = payload?.albumGroupJobIds;
-  const jobIds = [payload?.jobId, ...unknownList(groupJobIds)];
-  for (const id of jobIds.filter((value): value is string => typeof value === "string")) {
+  for (const id of payloadJobIds(payload)) {
     const job = downloadTracker.getJob(id);
     if (job) owners.push(job.playlistId || job.playlistType);
   }
@@ -155,8 +187,18 @@ export async function withDownloadPayloadMutation<Payload extends OwnedPayload, 
     const result = await withDownloadStepLock(owners, async () => {
       const current = resolveTransferredDownloadPayload(payload);
       if (!payloadOwners(current).every((owner) => owners.includes(owner)))
-        return { retryLocks: true };
-      return { value: await operation(current) };
+        return { retryLocks: true as const };
+      const jobIds = payloadJobIds(current);
+      return withInProcessJobLocks(jobIds, async () => {
+        const latest = resolveTransferredDownloadPayload(payload);
+        if (
+          !payloadOwners(latest).every((owner) => owners.includes(owner)) ||
+          !payloadJobIds(latest).every((id) => jobIds.includes(id))
+        ) {
+          return { retryLocks: true as const };
+        }
+        return { retryLocks: false as const, value: await operation(latest) };
+      });
     });
     if (!result.retryLocks) return result.value;
   }

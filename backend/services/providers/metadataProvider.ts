@@ -257,8 +257,8 @@ const GENRE_LOOKUP_PATH = "/v1/genre-lookup";
 const ID_LOOKUP_KEYS = 100;
 const METADATA_NOT_FOUND_CACHE_TTL_SECONDS = 24 * 60 * 60;
 const METADATA_CACHE_MAX_ENTRIES = 20_000;
-const METADATA_HOT_CACHE_TTL_SECONDS = 60;
-const METADATA_HOT_CACHE_MAX_ENTRIES = 50;
+const METADATA_HOT_CACHE_TTL_SECONDS = 300;
+const METADATA_HOT_CACHE_MAX_ENTRIES = 250;
 const METADATA_STORE_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 const MUSICBRAINZ_FALLBACK_ENTITY_TTL_SECONDS = 60 * 60;
 const MUSICBRAINZ_FALLBACK_CACHE_TTL_SECONDS = 24 * 60 * 60;
@@ -270,7 +270,8 @@ const SEARCH_RATE_LIMIT_PAUSE_MS = 60_000;
 const SEARCH_RATE_LIMIT_MAX_PAUSE_MS = 5 * 60_000;
 const METADATA_REQUEST_TIMEOUT_MS = 8000;
 const METADATA_RESPONSE_BODY_TIMEOUT_MS = 90_000;
-const metadataHotCache = createCache<CachedMetadata<unknown>>(
+type HotCachedMetadata<T = unknown> = CachedMetadata<T> & { schema: v.GenericSchema };
+const metadataHotCache = createCache<HotCachedMetadata>(
   METADATA_HOT_CACHE_TTL_SECONDS,
   METADATA_HOT_CACHE_MAX_ENTRIES,
 );
@@ -530,15 +531,22 @@ const readPersistedEntryOnce = (cacheKey: string) => {
   return read;
 };
 
+function readHotMetadata<Schema extends v.GenericSchema>(
+  cacheKey: string,
+  schema: Schema,
+): CachedMetadata<v.InferOutput<Schema>> | null {
+  const cached = metadataHotCache.get(cacheKey);
+  if (!cached) return null;
+  if (cached.schema === schema) return cached;
+  return readStoredMetadata(cacheKey, schema, cached);
+}
+
 async function readCachedMetadata<Schema extends v.GenericSchema>(
   cacheKey: string,
   schema: Schema,
   { persistent = false } = {},
 ) {
-  const readHot = () =>
-    persistent
-      ? null
-      : readStoredMetadata(cacheKey, schema, metadataHotCache.get(cacheKey) ?? null);
+  const readHot = () => (persistent ? null : readHotMetadata(cacheKey, schema));
   let entry = readHot();
   if (!entry) {
     const persisted = readStoredMetadata(
@@ -554,7 +562,7 @@ async function readCachedMetadata<Schema extends v.GenericSchema>(
       entry = current;
     } else {
       entry = current || persisted;
-      if (!current) metadataHotCache.set(cacheKey, persisted);
+      if (!current) metadataHotCache.set(cacheKey, { ...persisted, schema });
     }
   }
   const now = Date.now();
@@ -565,12 +573,13 @@ async function readCachedMetadata<Schema extends v.GenericSchema>(
 async function storeMetadata(
   cacheKey: string,
   value: unknown,
+  schema: v.GenericSchema,
   { freshTtlSeconds, staleTtlSeconds }: ReturnType<typeof getMetadataCachePolicy>,
 ) {
   const now = Date.now();
   const freshUntil = now + freshTtlSeconds * 1000;
   const entry = { value, freshUntil, staleUntil: freshUntil + staleTtlSeconds * 1000 };
-  metadataHotCache.set(cacheKey, entry);
+  metadataHotCache.set(cacheKey, { ...entry, schema });
   try {
     await dbOps.setMetadataResponseAsync(cacheKey, entry);
     if (now >= nextMetadataStoreCleanupAt) {
@@ -698,7 +707,7 @@ async function runMetadataFetchWithRetries<Schema extends v.GenericSchema>({
     try {
       const response = await (limiter ? limiter.schedule(send, { signal: sharedSignal }) : send());
       const value = readOne(schema, response.data, { service: "Metadata", endpoint: path });
-      await storeMetadata(cacheKey, value, getMetadataCachePolicy(path, value));
+      await storeMetadata(cacheKey, value, schema, getMetadataCachePolicy(path, value));
       metadataNotFoundCache.delete(cacheKey);
       return value;
     } catch (error) {
@@ -975,11 +984,7 @@ export async function getCachedArtistsByMbid(mbids: string[]) {
   const keys = new Map([...new Set(mbids)].map((mbid) => [mbid, artistCacheKey(mbid)]));
   const hot = new Map<string, CachedMetadata<v.InferOutput<typeof artistDetailSchema>>>();
   for (const cacheKey of keys.values()) {
-    const entry = readStoredMetadata(
-      cacheKey,
-      artistDetailSchema,
-      metadataHotCache.get(cacheKey) ?? null,
-    );
+    const entry = readHotMetadata(cacheKey, artistDetailSchema);
     if (entry) hot.set(cacheKey, entry);
   }
   const stored = await dbOps.getMetadataResponsesAsync(
@@ -1266,10 +1271,10 @@ export async function getCachedAlbumByMbid(albumMbid: string) {
 
 export function getCachedAlbumByMbidSync(albumMbid: string) {
   const cacheKey = `${getMetadataBaseUrl()}/v1/album/${albumMbid}:{}`;
-  let entry = readStoredMetadata(cacheKey, albumSchema, metadataHotCache.get(cacheKey) ?? null);
+  let entry = readHotMetadata(cacheKey, albumSchema);
   if (!entry) {
     entry = readStoredMetadata(cacheKey, albumSchema, dbOps.getMetadataResponse(cacheKey));
-    if (entry) metadataHotCache.set(cacheKey, entry);
+    if (entry) metadataHotCache.set(cacheKey, { ...entry, schema: albumSchema });
   }
   const album =
     entry && entry.staleUntil >= Date.now()

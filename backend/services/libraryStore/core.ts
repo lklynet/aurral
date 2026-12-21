@@ -117,6 +117,8 @@ type LibraryScanStore = {
   resolvedArtistsById?: Map<number, ResolvedArtistEntry>;
   resolvedArtistsVersion?: number;
   resolvedArtistsDataVersion?: number;
+  syncedSearchArtists?: Set<number>;
+  syncedSearchAlbums?: Set<number>;
 };
 
 let libraryScanDepth = 0;
@@ -222,6 +224,28 @@ export function resetLibraryScanArtistCache() {
   scan.resolvedArtistsById = undefined;
   scan.resolvedArtistsVersion = undefined;
   scan.resolvedArtistsDataVersion = undefined;
+  scan.syncedSearchArtists?.clear();
+  scan.syncedSearchAlbums?.clear();
+}
+
+export function isScanSearchSynced(kind: "artist" | "album", id: number) {
+  const scan = libraryScanContext.getStore();
+  if (!scan) return false;
+  return kind === "artist"
+    ? Boolean(scan.syncedSearchArtists?.has(id))
+    : Boolean(scan.syncedSearchAlbums?.has(id));
+}
+
+export function markScanSearchSynced(kind: "artist" | "album", id: number) {
+  const scan = libraryScanContext.getStore();
+  if (!scan) return;
+  if (kind === "artist") {
+    scan.syncedSearchArtists ??= new Set();
+    scan.syncedSearchArtists.add(id);
+  } else {
+    scan.syncedSearchAlbums ??= new Set();
+    scan.syncedSearchAlbums.add(id);
+  }
 }
 
 export type LibraryScanCounts = {

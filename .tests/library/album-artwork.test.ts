@@ -30,10 +30,12 @@ const [
     clearLibraryArtwork,
     getLibraryArtwork,
     getLibraryArtworkVersions,
+    LOCAL_ARTWORK_CONCURRENCY,
     pruneLibraryArtwork,
     resolveChangedAlbumCovers,
     syncAlbumFolderCovers,
   },
+  { IMAGE_WORK_CONCURRENCY },
   { saveCustomArtworkUpload, removeCustomArtwork },
 ] = await setupIsolatedBackend(
   "album-artwork",
@@ -45,6 +47,7 @@ const [
   () => import("../../backend/services/libraryMediaStore.ts"),
   () => import("../../backend/services/libraryFileScanner.ts"),
   () => import("../../backend/services/libraryArtwork.ts"),
+  () => import("../../backend/services/imageProxyService.ts"),
   () => import("../../backend/services/customArtworkService.ts"),
 );
 
@@ -794,11 +797,13 @@ describe("with sign-in required", () => {
 
   test("concurrent cold album cover loads are bounded instead of running all at once", async (t) => {
     const albums = await Promise.all(
-      [1, 2, 3, 4].map(async (index) => {
-        const album = await albumFixture(`queued-${index}`, [null]);
-        await writeFile(path.join(album.folder, "cover.png"), image);
-        return album;
-      }),
+      Array.from({ length: LOCAL_ARTWORK_CONCURRENCY + 2 }, (_, index) => index + 1).map(
+        async (index) => {
+          const album = await albumFixture(`queued-${index}`, [null]);
+          await writeFile(path.join(album.folder, "cover.png"), image);
+          return album;
+        },
+      ),
     );
 
     let active = 0;
@@ -830,15 +835,15 @@ describe("with sign-in required", () => {
     });
 
     const requests = albums.map((album) => getLibraryArtwork("album", String(album.id)));
-    await waitForStarts(2);
+    await waitForStarts(LOCAL_ARTWORK_CONCURRENCY);
     for (const album of albums) {
       await fs.realpath(album.folder);
       await fs.readdir(album.folder);
       await fs.stat(path.join(album.folder, "cover.png"));
     }
-    assert.equal(active, 2);
-    assert.equal(maxActive, 2);
-    for (let next = 3; next <= albums.length; next += 1) {
+    assert.equal(active, LOCAL_ARTWORK_CONCURRENCY);
+    assert.equal(maxActive, LOCAL_ARTWORK_CONCURRENCY);
+    for (let next = LOCAL_ARTWORK_CONCURRENCY + 1; next <= albums.length; next += 1) {
       requireFixture(releases.shift())();
       await waitForStarts(next);
     }
@@ -846,7 +851,7 @@ describe("with sign-in required", () => {
     for (const artwork of await Promise.all(requests)) {
       assert.ok(artwork);
     }
-    assert.equal(maxActive, 2);
+    assert.equal(maxActive, LOCAL_ARTWORK_CONCURRENCY);
 
     const pendingRemote: (() => void)[] = [];
     const remoteWaiters: (() => void)[] = [];
@@ -866,7 +871,7 @@ describe("with sign-in required", () => {
       vi.unstubAllGlobals();
     });
     const remoteAlbums = await Promise.all(
-      [1, 2].map((index) =>
+      Array.from({ length: IMAGE_WORK_CONCURRENCY }, (_, index) => index + 1).map((index) =>
         albumFixture(`remote-slow-${index}`, [null], {
           metadata: { images: [{ remoteUrl: `https://images.example/slow-${index}.png` }] },
         }),
@@ -876,7 +881,7 @@ describe("with sign-in required", () => {
     const remoteRequests = remoteAlbums.map((album) =>
       getLibraryArtwork("album", String(album.id)),
     );
-    while (pendingRemote.length < 2) {
+    while (pendingRemote.length < IMAGE_WORK_CONCURRENCY) {
       await new Promise<void>((resolve) => remoteWaiters.push(resolve));
     }
     assert.ok(await getLibraryArtwork("album", String(localAlbum.id)));
