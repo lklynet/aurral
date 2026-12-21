@@ -590,7 +590,8 @@ function start() {
       if (quitPhase !== "running") return;
       event.preventDefault();
       if (!settings.get().closeToTray) {
-        app.quit();
+        // Electron can cancel a synchronous quit along with this close event.
+        setImmediate(() => app.quit());
         return;
       }
       closedToTray = true;
