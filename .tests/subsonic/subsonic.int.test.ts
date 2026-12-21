@@ -370,3 +370,28 @@ test("preserves name-based ID escapes when repairing double encoding", async () 
     assert.equal(result.json.artist.name, name);
   }
 });
+
+test("limits Subsonic requests per account, so accounts behind one client address do not share a budget", async () => {
+  userOps.createUser("carol", hashPassword("carol-password"), "user");
+  userOps.createUser("dave", hashPassword("dave-password"), "user");
+  const send = async (u: string, p: string, count: number) => {
+    const statuses: number[] = [];
+    for (let sent = 0; sent < count; sent += 100) {
+      const batch = Array.from({ length: Math.min(100, count - sent) }, async () => {
+        const response = await fetch(subsonicUrl("ping", { u, p }));
+        await response.arrayBuffer();
+        return response.status;
+      });
+      statuses.push(...(await Promise.all(batch)));
+    }
+    return statuses;
+  };
+
+  const carol = await send("carol", "carol-password", 3000);
+  const dave = await send("dave", "dave-password", 3000);
+  assert.deepEqual([...new Set([...carol, ...dave])], [200]);
+
+  const carolAgain = await send("carol", "carol-password", 2100);
+  assert.equal(carolAgain.at(-1), 429);
+  assert.equal((await request("ping", { u: "dave", p: "dave-password" })).response.status, 200);
+}, 120_000);

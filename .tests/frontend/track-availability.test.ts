@@ -7,6 +7,7 @@ import {
   playlistPlaybackCounts,
   playlistQueue,
   flowPlaybackCounts,
+  flowLibraryFile,
 } from "../../frontend/src/utils/trackAvailability.ts";
 
 test("availability counts playable completed tracks, including tracks reused from another playlist", () => {
@@ -130,6 +131,28 @@ test("playlist search actions preserve upgrades and skip previews and active job
     }),
     "upgrade",
   );
+});
+
+test("a flow row that plays a Library file takes the Library's actions, not Search for upgrade", () => {
+  const row = {
+    id: "track",
+    status: "done" as const,
+    streamUrl: "/stream/1",
+    qualityOwned: true,
+    qualityState: "upgrade",
+    libraryTrackId: 7,
+    libraryAlbumId: 3,
+  };
+  assert.equal(getTrackSearchAction(row, "flow"), null);
+  assert.deepEqual(flowLibraryFile(row, "flow"), { trackId: 7, albumId: 3 });
+
+  assert.equal(getTrackSearchAction(row, "playlist"), "upgrade");
+  assert.equal(flowLibraryFile(row, "playlist"), null);
+  const flowFile = { ...row, libraryTrackId: null, libraryAlbumId: null };
+  assert.equal(getTrackSearchAction(flowFile, "flow"), "upgrade");
+  assert.equal(flowLibraryFile(flowFile, "flow"), null);
+  assert.equal(flowLibraryFile({ ...row, qualityOwned: false }, "flow"), null);
+  assert.equal(flowLibraryFile({ ...row, status: "failed" }, "flow"), null);
 });
 
 test("existing flow searches retain their upgrade eligibility rules", () => {
