@@ -252,6 +252,7 @@ export function initializeLibrarySearchIndex(db: Database.Database) {
         "librarySearchIndexVersion",
         SEARCH_INDEX_VERSION,
       );
+      db.prepare("DELETE FROM settings WHERE key = ?").run("librarySearchIndexDirty");
       rebuildStoredLibraryGenreStats(db);
       return true;
     })

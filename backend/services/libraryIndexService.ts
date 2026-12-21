@@ -40,7 +40,7 @@ import { mapWithConcurrency } from "./discovery/helpers.ts";
 import { COMBINED_ARTIST_CREDIT_PATTERN, isVariousArtistsCredit } from "../../lib/artistCredit.ts";
 import { flowPlaylistConfig } from "./playlists/flowPlaylistConfig.ts";
 import { removePlaylistTracksWithoutDownloads } from "./playlists/trackRemoval.ts";
-import { rebuildLibrarySearchIndex } from "./librarySearchIndex.ts";
+import { isLibrarySearchIndexDirty, rebuildLibrarySearchIndex } from "./librarySearchIndex.ts";
 import { rebuildLibraryGenreStats } from "./libraryQueryService.ts";
 import { recordCatalogGenres } from "./libraryCatalogGenres.ts";
 import type { LibraryScanRequest } from "./libraryScanRequest.ts";
@@ -675,17 +675,16 @@ async function scanLocalAndFlow(ctx: ResolvedScanContext) {
   return { local, flow };
 }
 
-function finalizeLibraryDerivedIndexes(
-  ctx: ResolvedScanContext,
-  state: {
-    scanFailed: boolean;
-    metadataChanged: boolean;
-    local: FolderScan | undefined;
-    readOnly: FolderScan;
-    flow: FolderScan;
-  },
-) {
-  const anyChanged = Boolean(
+type ScanDerivedState = {
+  scanFailed: boolean;
+  metadataChanged: boolean;
+  local: FolderScan | undefined;
+  readOnly: FolderScan;
+  flow: FolderScan;
+};
+
+function hasScanChanges(ctx: ResolvedScanContext, state: ScanDerivedState) {
+  return Boolean(
     state.scanFailed ||
     ctx.resumed ||
     state.metadataChanged ||
@@ -693,9 +692,16 @@ function finalizeLibraryDerivedIndexes(
     state.readOnly.changed ||
     state.flow.changed,
   );
-  if (!anyChanged) return;
-  if (state.scanFailed || !ctx.searchState.synced) rebuildLibrarySearchIndex();
-  if (!ctx.targeted) rebuildLibraryGenreStats();
+}
+
+function finalizeLibraryDerivedIndexes(ctx: ResolvedScanContext, state: ScanDerivedState) {
+  const anyChanged = hasScanChanges(ctx, state);
+  const searchIndexDirty = isLibrarySearchIndexDirty();
+  if (!anyChanged && !searchIndexDirty) return;
+  if (state.scanFailed || !ctx.searchState.synced || searchIndexDirty) {
+    rebuildLibrarySearchIndex();
+  }
+  if (anyChanged && !ctx.targeted) rebuildLibraryGenreStats();
 }
 
 async function reconcileScannedLibrary(ctx: ResolvedScanContext) {

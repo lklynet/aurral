@@ -67,31 +67,30 @@ let selectTrackForSearchStmt:
     >
   | undefined;
 let deleteSearchDocumentStmt: Statement<[string, number]> | undefined;
-let trackSearchCompleteStmt: Statement<[], { ok: number }> | undefined;
-let activeDeferredSearchScans = 0;
+let markSearchIndexDirtyStmt: Statement<[string]> | undefined;
+let clearSearchIndexDirtyStmt: Statement<[string]> | undefined;
+let isSearchIndexDirtyStmt: Statement<[string], { value: string }> | undefined;
 
-export function beginDeferredSearchSync() {
-  activeDeferredSearchScans += 1;
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    activeDeferredSearchScans = Math.max(0, activeDeferredSearchScans - 1);
-  };
+const SEARCH_INDEX_DIRTY_KEY = "librarySearchIndexDirty";
+
+export function markLibrarySearchIndexDirty() {
+  if (!indexAvailable) return;
+  markSearchIndexDirtyStmt ??= db.prepare<[string]>(
+    "INSERT OR REPLACE INTO settings (key, value) VALUES (?, '1')",
+  );
+  markSearchIndexDirtyStmt.run(SEARCH_INDEX_DIRTY_KEY);
+}
+
+export function isLibrarySearchIndexDirty() {
+  if (!indexAvailable) return false;
+  isSearchIndexDirtyStmt ??= db.prepare<[string], { value: string }>(
+    "SELECT value FROM settings WHERE key = ?",
+  );
+  return isSearchIndexDirtyStmt.get(SEARCH_INDEX_DIRTY_KEY)?.value === "1";
 }
 
 export function hasCompleteTrackSearchIndex() {
-  if (!indexAvailable || activeDeferredSearchScans > 0) return false;
-  trackSearchCompleteStmt ??= db.prepare<[], { ok: number }>(
-    `SELECT (
-       NOT EXISTS (SELECT 1 FROM jobs WHERE queue = 'library-scan' AND state = 'running')
-       AND (SELECT count(*) FROM library_search_documents WHERE entity_kind = 'track')
-         = (SELECT count(*) FROM library_tracks INDEXED BY idx_library_tracks_title)
-       AND (SELECT coalesce(max(entity_id), 0) FROM library_search_documents WHERE entity_kind = 'track')
-         = (SELECT coalesce(max(id), 0) FROM library_tracks)
-     ) AS ok`,
-  );
-  return Boolean(trackSearchCompleteStmt.get()?.ok);
+  return indexAvailable && !isLibrarySearchIndexDirty();
 }
 
 function upsertSearchDocument(
@@ -228,12 +227,14 @@ export function removeLibrarySearchDocument(entityKind: unknown, entityId: unkno
 
 export function rebuildLibrarySearchIndex() {
   if (!indexAvailable) return false;
+  clearSearchIndexDirtyStmt ??= db.prepare<[string]>("DELETE FROM settings WHERE key = ?");
   db.transaction(() => {
     dropLibrarySearchTriggers(db);
     db.prepare("DELETE FROM library_search_documents").run();
     populateLibrarySearchDocuments(db);
     db.prepare("INSERT INTO library_search_fts(library_search_fts) VALUES ('rebuild')").run();
     createLibrarySearchTriggers(db);
+    clearSearchIndexDirtyStmt?.run(SEARCH_INDEX_DIRTY_KEY);
   })();
   return true;
 }

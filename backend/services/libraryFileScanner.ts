@@ -41,7 +41,7 @@ import {
   type LibraryMediaFileState,
 } from "./libraryMediaStore.ts";
 import { mapWithConcurrency } from "./discovery/helpers.ts";
-import { beginDeferredSearchSync } from "./librarySearchIndex.ts";
+import { markLibrarySearchIndexDirty } from "./librarySearchIndex.ts";
 import { getLibraryManagementEntry, setLibraryManagement } from "./libraryManagementStore.ts";
 import {
   readAurralIdentity,
@@ -1257,12 +1257,8 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
     null;
   let pendingParsedCount = 0;
   let effectiveSyncSearch = setup.effectiveSyncSearch;
-  let releaseDeferredSearchSync: (() => void) | null = effectiveSyncSearch
-    ? null
-    : beginDeferredSearchSync();
   const markDeferredSearchSync = () => {
     effectiveSyncSearch = false;
-    releaseDeferredSearchSync ??= beginDeferredSearchSync();
     if (options.searchState) options.searchState.synced = false;
   };
   const recordFileFailure = (filePath: string, error: unknown) => {
@@ -1424,6 +1420,7 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
             },
           );
           db.transaction(() => {
+            if (!effectiveSyncSearch) markLibrarySearchIndexDirty();
             for (const item of parsedChunk) {
               if (item.error !== null || !item.record) {
                 recordFileFailure(item.filePath, item.error);
@@ -1481,10 +1478,10 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
     // Files already filed under rows of their own keep what the shared rows
     // had, even when the walk stops partway.
     return run().finally(() => {
-      releaseDeferredSearchSync?.();
       markLibraryMediaFilesRead(unchangedReads, scanId);
       if (legacyMoves.length > 0) {
         if (options.searchState) options.searchState.synced = false;
+        markLibrarySearchIndexDirty();
         splitLegacyKeyedLibraryRows(legacyMoves);
       }
       if (reconcileLibraryAlbums() > 0) changedFiles.restructured = true;
