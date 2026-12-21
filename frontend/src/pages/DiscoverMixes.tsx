@@ -1,14 +1,12 @@
-import { lazy, Suspense, useState } from "react";
 import { useAuth } from "../contexts/AuthContext";
 import { ERA_MIX_PREFIX, TIME_MIX_PREFIX } from "../../../lib/browsePlaylists.ts";
 import { BrowsePlaylistCard } from "./DiscoverPlaylistSection";
 import { playlistCategoryPath, useMadeForYou, useSyncedPlaylists } from "./usePlaylistShelf";
 import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
 import { DiscoverRail } from "../components/DiscoverRail";
+import RouteLink from "../components/RouteLink";
 import StatePanel from "../components/StatePanel";
 import "./DiscoverPage.css";
-
-const SongBridge = lazy(() => import("./SongBridge"));
 
 const MIX_DESCRIPTIONS = new Map([
   ["on-repeat", "Monthly favorites"],
@@ -29,7 +27,6 @@ const MIX_ORDER = [
 export function DiscoverMixes() {
   const { data, isError, refetch, isFetching } = useMadeForYou();
   const { hasFeature } = useAuth();
-  const [bridging, setBridging] = useState(false);
   const canBridge = hasFeature("songBridge") && data?.canBridge;
   const playbackFor = useCatalogPlayback();
   const { findSynced } = useSyncedPlaylists();
@@ -53,36 +50,29 @@ export function DiscoverMixes() {
   }
 
   return (
-    <>
-      <DiscoverRail
-        title="From your Library"
-        viewAllTo={picks.length ? playlistCategoryPath("made-for-you") : undefined}
-        headerClassName={canBridge ? "discover-bridge-header" : undefined}
-        headerActions={
-          canBridge && (
-            <button type="button" className="section-show-all" onClick={() => setBridging(true)}>
-              Bridge two songs
-            </button>
-          )
-        }
-      >
-        <div className="discover-playlist-cards">
-          {picks.map((mix) => (
-            <BrowsePlaylistCard
-              key={mix.id}
-              playlist={mix}
-              playbackFor={playbackFor}
-              synced={findSynced(mix)}
-              detail={MIX_DESCRIPTIONS.get(mix.id) ?? mix.description ?? undefined}
-            />
-          ))}
-        </div>
-      </DiscoverRail>
-      {bridging && (
-        <Suspense fallback={null}>
-          <SongBridge onClose={() => setBridging(false)} />
-        </Suspense>
-      )}
-    </>
+    <DiscoverRail
+      title="From your Library"
+      viewAllTo={picks.length ? playlistCategoryPath("made-for-you") : undefined}
+      headerClassName={canBridge ? "discover-bridge-header" : undefined}
+      headerActions={
+        canBridge && (
+          <RouteLink to="/discover/bridge" className="section-show-all">
+            Bridge two songs
+          </RouteLink>
+        )
+      }
+    >
+      <div className="discover-playlist-cards">
+        {picks.map((mix) => (
+          <BrowsePlaylistCard
+            key={mix.id}
+            playlist={mix}
+            playbackFor={playbackFor}
+            synced={findSynced(mix)}
+            detail={MIX_DESCRIPTIONS.get(mix.id) ?? mix.description ?? undefined}
+          />
+        ))}
+      </div>
+    </DiscoverRail>
   );
 }

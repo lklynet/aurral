@@ -75,6 +75,7 @@ const Onboarding = lazy(() => import("./pages/Onboarding"));
 const Welcome = lazy(() => import("./pages/Welcome"));
 const SearchResultsPage = eagerLazy(routeModules.search);
 const DiscoverPage = eagerLazy(routeModules.discover);
+const SongBridgePage = eagerLazy(routeModules.songBridge);
 const ShowsPage = eagerLazy(routeModules.shows);
 const FavoritesPage = eagerLazy(routeModules.favorites);
 function LegacyFavoritesRedirect() {
@@ -443,6 +444,7 @@ const appRoutes = createRoutesFromElements(
       />
       <Route element={<ProtectedLayout />}>
         <Route path="/" element={<DiscoverPage />} />
+        <Route path="/discover/bridge" element={<SongBridgePage />} />
         <Route path="/shows" element={<Navigate to="/shows/all" replace />} />
         <Route path="/shows/:filter" element={<ShowsPage />} />
         <Route path="/search" element={<SearchResultsPage />} />

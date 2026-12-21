@@ -51,6 +51,7 @@ const libraryView = async (
 const ROUTES = [
   { path: "/activity/:view?", module: routeModules.activity },
   { path: "/", module: routeModules.discover },
+  { path: "/discover/bridge", module: routeModules.songBridge },
   { path: "/discover/explore", module: routeModules.discoverPlaylists },
   { path: "/discover/explore/:categoryId", module: routeModules.discoverPlaylistCategory },
   {

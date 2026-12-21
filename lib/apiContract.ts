@@ -55,6 +55,7 @@ export const API_FEATURES = [
   "tasteProfile",
   "fullPreviews",
   "songBridge",
+  "songBridgeLength",
   "editorialCatalog",
   "sharedHistoryServers",
   "musicbrainzSearchFallback",

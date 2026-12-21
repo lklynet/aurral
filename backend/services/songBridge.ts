@@ -17,15 +17,57 @@ const available = db.prepare<[number], Pick<LibraryMediaFilesRow, "track_id">>(`
   WHERE p.bpm>0 AND length(p.features)=${profileBytes} AND f.available=1 AND ${mediaSourceLiteral("local", "f")}
   LIMIT ?`);
 
+const recentPlayed = db.prepare<[number, number], Pick<LibraryMediaFilesRow, "track_id">>(`
+  WITH latest AS (
+    SELECT track_id, played_at
+    FROM play_events
+    WHERE user_id=?
+    ORDER BY played_at DESC
+    LIMIT 64
+  ),
+  recent AS (
+    SELECT CAST(track_id AS INTEGER) AS track_id, max(played_at) AS played_at
+    FROM latest
+    WHERE track_id GLOB '[0-9]*'
+    GROUP BY track_id
+  )
+  SELECT f.track_id
+  FROM recent r
+  CROSS JOIN library_media_files f ON f.track_id=r.track_id
+  CROSS JOIN audio_profiles p ON p.file_id=f.id
+  WHERE p.bpm>0 AND length(p.features)=${profileBytes} AND f.available=1 AND ${mediaSourceLiteral("local", "f")}
+  GROUP BY f.track_id
+  ORDER BY max(r.played_at) DESC
+  LIMIT ?`);
+
 export const canBridge = () => audioAnalysisEnabled && available.all(5).length === 5;
 
 function eligible(userId: number, ids: number[]) {
   return soundMatches(ids, getBlockedArtistKeys(userId), getBlockedTagKeys(userId));
 }
 
+function defaultBridgeIds(userId: number) {
+  const seen = new Set<number>();
+  const ids: number[] = [];
+  for (const row of recentPlayed.all(userId, 12)) {
+    if (seen.has(row.track_id)) continue;
+    seen.add(row.track_id);
+    ids.push(row.track_id);
+  }
+  if (ids.length < 12) {
+    for (const row of available.all(12)) {
+      if (seen.has(row.track_id)) continue;
+      seen.add(row.track_id);
+      ids.push(row.track_id);
+      if (ids.length >= 12) break;
+    }
+  }
+  return ids;
+}
+
 export function bridgeSongs(userId: number, q: string) {
   if (!audioAnalysisEnabled) return [];
-  const ids = q ? [] : available.all(12).map((row) => row.track_id);
+  const ids = q ? [] : defaultBridgeIds(userId);
   if (!q && !ids.length) return [];
   const tracks = seedTracks(q, ids);
   const allowed = new Set(
@@ -48,10 +90,11 @@ function between(start: Profile, end: Profile, fraction: number): Profile {
   };
 }
 
-type Bridge = { from: number; to: number; avoid: number[] };
+type Bridge = { from: number; to: number; avoid: number[]; length?: number };
 
-export function songBridge(userId: number, { from, to, avoid }: Bridge) {
+export function songBridge(userId: number, { from, to, avoid, length = 5 }: Bridge) {
   if (!audioAnalysisEnabled || from === to) return [];
+  const targetLength = Math.max(5, Math.min(20, Math.trunc(length)));
   const profiles = readProfiles([from, to]);
   const start = profiles.get(from);
   const end = profiles.get(to);
@@ -68,6 +111,7 @@ export function songBridge(userId: number, { from, to, avoid }: Bridge) {
     { song: first, profile: start },
     { song: last, profile: end },
     avoid,
+    targetLength - 2,
   );
 }
 
@@ -81,13 +125,17 @@ function buildPath(
   { song: first, profile: start }: { song: Song; profile: Profile },
   { song: last, profile: end }: { song: Song; profile: Profile },
   avoid: number[],
+  middleCount: number,
 ) {
   const used = new Set([key(first), key(last)]);
   const artists = new Set([first.artistId, last.artistId]);
+  const avoidSet = new Set(avoid);
   const path = [first];
   let previous = start;
-  for (const fraction of [0.25, 0.5, 0.75]) {
+  for (let step = 1; step <= middleCount; step++) {
+    const fraction = step / (middleCount + 1);
     const target = between(start, end, fraction);
+    const finalHop = step === middleCount;
     let best;
     let lowest = Infinity;
     for (const song of songs) {
@@ -96,8 +144,9 @@ function buildPath(
       const cost =
         distance(target, profile) +
         0.3 * distance(previous, profile) +
+        (finalHop ? 0.3 * distance(profile, end) : 0) +
         (artists.has(song.artistId) ? 0.15 : 0) +
-        (avoid.includes(song.id) ? 0.35 : 0);
+        (avoidSet.has(song.id) ? 0.35 : 0);
       if (cost < lowest) {
         lowest = cost;
         best = { song, profile };

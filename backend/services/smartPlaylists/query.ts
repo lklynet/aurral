@@ -139,12 +139,22 @@ export function smartTracks(user: number, recipe: SmartRecipe, now = Date.now())
 
 export function seedTracks(search: string, ids: number[]) {
   if (!audioAnalysisEnabled) return [];
+  if (ids.length) {
+    const sql = `SELECT t.id,f.album_id AS album
+      FROM json_each(?) ids
+      CROSS JOIN library_tracks t ON t.id=ids.value
+      CROSS JOIN library_media_files f ON f.track_id=t.id
+      CROSS JOIN library_albums a ON a.id=f.album_id
+      CROSS JOIN library_artists ar ON ar.id=a.artist_id
+      ${profileJoin}
+      WHERE ${owned}
+      GROUP BY t.id ORDER BY min(ids.key) LIMIT 12`;
+    return hydrate(db.prepare<[string], Selection>(sql).all(JSON.stringify(ids)));
+  }
   const sql = `SELECT t.id,f.album_id AS album ${sources} ${profileJoin}
-    WHERE ${owned} AND ${ids.length ? "t.id IN (SELECT value FROM json_each(?))" : "instr(lower(t.title||' '||" + performer + "),lower(?))>0"}
+    WHERE ${owned} AND (instr(lower(t.title||' '||${performer}),lower(@q))>0 OR instr(lower(${performer}||' '||t.title),lower(@q))>0)
     GROUP BY t.id ORDER BY t.title COLLATE NOCASE LIMIT 12`;
-  return hydrate(
-    db.prepare<[string], Selection>(sql).all(ids.length ? JSON.stringify(ids) : search),
-  );
+  return hydrate(db.prepare<{ q: string }, Selection>(sql).all({ q: search }));
 }
 
 const pageSize = 40;

@@ -1,14 +1,75 @@
-.playlist-modal.bridge-search {
-  max-width: 28rem;
+.bridge-page {
+  gap: 1.25rem;
 }
+
+.bridge-page__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.bridge-page__title {
+  min-width: 0;
+}
+
+.bridge-page__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.bridge-play-btn {
+  border-radius: var(--aurral-radius-round);
+  padding-inline: 1.125rem;
+}
+
+.bridge-page__length {
+  min-width: min(17rem, 100%);
+}
+
+.bridge-pickers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.bridge-picker,
+.bridge-picked-col {
+  display: grid;
+  gap: 0.625rem;
+  min-width: 0;
+}
+
+.bridge-picker__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 2rem;
+}
+
+.bridge-picker h2,
+.bridge-picked-col h2 {
+  margin: 0;
+  font-size: var(--aurral-font-lg);
+  font-weight: 700;
+  letter-spacing: var(--aurral-tracking-title);
+}
+
 .bridge-results {
-  margin-top: 0.75rem;
-  max-height: min(22rem, 49dvh);
+  display: grid;
+  gap: 0.125rem;
+  max-height: min(26rem, 52dvh);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+
 .bridge-song,
-.bridge-heading {
+.bridge-endpoint {
   display: flex;
   gap: 0.75rem;
   align-items: center;
@@ -16,106 +77,183 @@
   width: 100%;
   text-align: left;
 }
+
 .bridge-song {
-  padding: 0.375rem 0;
+  padding: 0.375rem 0.5rem;
   height: auto;
   white-space: normal;
+  border-radius: var(--aurral-radius-sm);
 }
-.bridge-results .bridge-song {
-  padding-inline: 0.375rem;
+
+.bridge-endpoint {
+  padding: 0.25rem 0;
 }
-.bridge-song .flow-page__artwork {
-  width: 2.75rem;
-  height: 2.75rem;
+
+.bridge-song .flow-page__artwork,
+.bridge-endpoint .flow-page__artwork {
+  width: 2.5rem;
+  height: 2.5rem;
 }
+
 .bridge-song__text {
   flex: 1;
   min-width: 0;
   display: grid;
   gap: 0.125rem;
 }
+
 .bridge-song__text strong,
 .bridge-song__text small {
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
 }
+
 .bridge-song__text strong {
   font-size: var(--aurral-font-base);
   font-weight: 600;
 }
-.bridge-song__text small,
-.bridge-middle > small {
+
+.bridge-song__text small {
   color: var(--aurral-text-muted);
   font-size: var(--aurral-font-xs);
   font-weight: 500;
 }
-.song-bridge .playlist-modal__body {
+
+.bridge-song__time {
+  flex: none;
+  color: var(--aurral-text-subtle);
+  font-size: var(--aurral-font-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.bridge-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
-  gap: 1.5rem;
-}
-.playlist-modal.song-bridge {
-  max-width: 48rem;
-  max-height: calc(100dvh - 2rem);
-  overflow-y: auto;
-}
-.song-bridge .playlist-modal__footer {
-  justify-content: flex-start;
-}
-.song-bridge h4 {
-  margin: 0;
-  font-size: var(--aurral-font-base);
-  font-weight: 700;
-}
-.bridge-heading {
-  justify-content: space-between;
-  min-height: 2rem;
-}
-.bridge-middle {
+  gap: 0.875rem;
   min-width: 0;
-  border-left: 1px solid var(--aurral-border);
-  padding-left: 1rem;
 }
-.bridge-middle > small {
-  display: block;
-  margin-top: 0.625rem;
-}
+
 .bridge-ends {
   display: grid;
-  align-content: start;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.375rem;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: center;
 }
-.bridge-ends > button {
-  justify-self: end;
-}
+
 .bridge-change.btn {
   color: var(--aurral-info);
   font-size: var(--aurral-font-sm);
-  padding-inline: 0.375rem;
+  padding-inline: 0.5rem;
 }
-.bridge-middle .search-empty-panel,
+
+.bridge-inline-picker {
+  padding: 0.875rem;
+  background: var(--aurral-surface-raised);
+  border-radius: var(--aurral-radius-lg);
+}
+
+.bridge-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-block: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--aurral-border);
+}
+
+.bridge-slider-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex: 1 1 15rem;
+  max-width: 24rem;
+  min-width: 0;
+}
+
+.bridge-toolbar__meta {
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-sm);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.bridge-toolbar__meta strong {
+  color: var(--aurral-text);
+  font-weight: 600;
+}
+
+.bridge-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  min-width: 7rem;
+  height: 0.25rem;
+  border-radius: var(--aurral-radius-round);
+  background: var(--aurral-border-strong);
+  cursor: pointer;
+}
+
+.bridge-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: var(--aurral-radius-round);
+  background: var(--aurral-accent);
+  border: 0;
+  box-shadow: var(--aurral-shadow-control);
+}
+
+.bridge-slider::-moz-range-thumb {
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: var(--aurral-radius-round);
+  background: var(--aurral-accent);
+  border: 0;
+  box-shadow: var(--aurral-shadow-control);
+}
+
+.bridge-tracks {
+  min-width: 0;
+}
+
+.bridge-tracks .search-empty-panel,
 .bridge-results .search-empty-panel {
   min-height: 0;
-  padding: 1.25rem 0;
+  padding: 1.5rem 0;
 }
+
 @media (max-width: 767px) {
-  .song-bridge .playlist-modal__body {
+  .bridge-pickers {
     grid-template-columns: minmax(0, 1fr);
-    gap: 1rem;
+    gap: 1.25rem;
   }
-  .bridge-middle {
-    border: 0;
-    padding: 0;
+
+  .bridge-ends {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.375rem;
   }
+
+  .bridge-swap {
+    justify-self: start;
+  }
+
+  .bridge-slider-wrap {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
   .bridge-song__text strong {
     font-size: var(--aurral-font-md);
   }
+
   .bridge-song__text small {
     font-size: var(--aurral-font-sm);
   }
-  .bridge-song .flow-page__artwork {
+
+  .bridge-song .flow-page__artwork,
+  .bridge-endpoint .flow-page__artwork {
     width: 3rem;
     height: 3rem;
   }
