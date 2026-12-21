@@ -117,11 +117,13 @@ other than 24. See [Artist metadata endpoints](/api/endpoints/#artist-metadata).
 With `songBridge`, check `canBridge` on `GET /api/discover/playlists/made-for-you`
 before offering **Bridge two songs**. Signed-in listeners can search analyzed
 Library songs with `GET /api/library/bridge?q=`. Send two numeric Library track
-IDs as `from` and `to` to `POST /api/library/bridge`. Pass up to three previous
-middle track IDs in `avoid` to favor other songs. Both return queue-ready
-`tracks`. A bridge contains five songs in playback order, including both
-endpoints, or an empty list if no mix is possible. Saving uses the existing
-static playlist endpoint and requires `accessPlaylists`.
+IDs as `from` and `to` to `POST /api/library/bridge`. Pass previous middle
+track IDs in `avoid` to favor other songs. Both return queue-ready `tracks`.
+When `length` is omitted, a bridge contains five songs in playback order,
+including both endpoints, or an empty list if no mix is possible. With
+`songBridgeLength`, `POST /api/library/bridge` accepts an optional `length`
+from 5 to 20 and up to 18 IDs in `avoid`. Saving uses the existing static
+playlist endpoint and requires `accessPlaylists`.
 
 The `smartPlaylists` feature adds Library-only playlists. Under
 `/api/playlists/smart-playlists`, `GET` returns available choices, hidden rule

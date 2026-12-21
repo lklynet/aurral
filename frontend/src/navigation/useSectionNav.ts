@@ -12,6 +12,7 @@ function firstSegment(pathname: string, prefix: string) {
 function buildDiscoverNav(root: boolean, here: string) {
   const personal =
     here === "/" ||
+    here === "/discover/bridge" ||
     here === "/discover/playlists/for-you" ||
     here === "/discover/playlists/made-for-you";
   const items = [

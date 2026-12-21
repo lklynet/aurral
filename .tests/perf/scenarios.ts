@@ -436,6 +436,10 @@ export const scenarios: Scenario[] = [
     requests: () => ["/api/search/playlists?catalog=aurral&q=jazz"],
   },
   {
+    name: "bridge page suggestions",
+    requests: () => ["/api/library/bridge?q="],
+  },
+  {
     name: "bridge song search",
     requests: () => ["/api/library/bridge?q=track"],
   },
@@ -445,6 +449,13 @@ export const scenarios: Scenario[] = [
     method: "POST",
     requests: () => ["/api/library/bridge"],
     json: { from: 1, to: 22 },
+  },
+  {
+    name: "bridge two songs, 20 tracks",
+    random: true,
+    method: "POST",
+    requests: () => ["/api/library/bridge"],
+    json: { from: 1, to: 22, length: 20 },
   },
   {
     name: "song radio",

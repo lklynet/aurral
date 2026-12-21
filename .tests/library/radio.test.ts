@@ -630,12 +630,56 @@ test("a song bridge moves toward the destination and can replace its middle with
   assert.equal(canBridge(), true);
   assert.deepEqual(bridgeSongs(userId, "Blocked"), []);
   assert.equal(bridgeSongs(userId, "").length, 5);
-  const route = (from: number, to: number, avoid: number[] = []) =>
-    songBridge(userId, { from, to, avoid }).map((track) => track.libraryTrackId);
+  db.prepare("UPDATE library_tracks SET title = 'Holocene' WHERE id = ?").run(first);
+  assert.equal(bridgeSongs(userId, "Start Holocene").length, 1);
+  assert.equal(bridgeSongs(userId, "Holocene Start").length, 1);
+
+  const now = Date.now();
+  const play = db.prepare(`INSERT INTO play_events
+    (user_id,track_id,title,artist,played_at,source,created_at,include_in_taste)
+    VALUES (?,?,'Track 1','Recent',?,'test',0,1)`);
+  play.run(userId, String(middle[1]!), now - 2000);
+  play.run(userId, String(last), now - 1000);
+  assert.deepEqual(
+    bridgeSongs(userId, "")
+      .slice(0, 2)
+      .map((track) => track.libraryTrackId),
+    [last, middle[1]!],
+  );
+
+  const route = (from: number, to: number, avoid: number[] = [], length?: number) =>
+    songBridge(userId, { from, to, avoid, length }).map((track) => track.libraryTrackId);
   assert.deepEqual(route(first, last), [first, ...middle, last]);
   assert.deepEqual(route(last, first), [last, ...middle.toReversed(), first]);
+  assert.deepEqual(route(first, last, [], 8), []);
   const alternate = [102, 112, 122].map((bpm) => add(String(bpm), bpm));
   assert.deepEqual(route(first, last, middle), [first, ...alternate, last]);
+  const longer = route(first, last, [], 8);
+  assert.equal(longer.length, 8);
+  assert.equal(longer[0], first);
+  assert.equal(longer.at(-1), last);
+  assert.equal(new Set(longer).size, 8);
   db.prepare("UPDATE library_media_files SET available=0 WHERE track_id=?").run(last);
   assert.deepEqual(route(first, last), []);
+});
+
+test("song bridge scores the final transition into the destination", async () => {
+  const { songBridge } = await import("../../backend/services/songBridge.ts");
+  const add = (name: string, bpm: number) => {
+    const id = addArtist(name, 1).tracks[0]!.id;
+    analyze(id, true, bpm);
+    return id;
+  };
+  const first = add("Start", 100);
+  const last = add("End", 120);
+  add("Mid1", 100);
+  add("Mid2", 100);
+  const pulledBack = add("PulledBack", 110);
+  const smoothToEnd = add("SmoothToEnd", 118.5);
+  const tracks = songBridge(userId, { from: first, to: last, avoid: [], length: 5 }).map(
+    (track) => track.libraryTrackId,
+  );
+  assert.equal(tracks.length, 5);
+  assert.equal(tracks[3], smoothToEnd);
+  assert.notEqual(tracks[3], pulledBack);
 });
