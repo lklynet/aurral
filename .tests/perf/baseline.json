@@ -201,13 +201,11 @@
   },
   "discover releases": {
     "queries": {
-      "cold": 16,
+      "cold": 15,
       "warm": 8
     },
     "bytes": 14475,
-    "scans": [
-      "library_artists"
-    ]
+    "scans": []
   },
   "releases page": {
     "queries": {

@@ -231,7 +231,7 @@ afterAll(async () => {
 test("each user gets personal recommendations from ListenBrainz", async () => {
   assert.deepEqual(await discovery.updateUserDiscoveryCache(alice.id), {
     refreshed: true,
-    recommendationCount: 2,
+    recommendationCount: 3,
   });
 
   const { body } = await getUserDiscovery(alice.id, 0);
@@ -239,7 +239,7 @@ test("each user gets personal recommendations from ListenBrainz", async () => {
   assert.deepEqual(body.basedOn.map((artist) => artist.name).sort(), [LIKED.name]);
   assert.deepEqual(
     body.recommendations.map((artist) => artist.name),
-    [CLOSE_PICK.name, SHARED_PICK.name],
+    [CLOSE_PICK.name, SHARED_PICK.name, LIBRARY.name],
   );
   assert.equal(body.recommendations[1]?.seedCount, 1);
   assert.deepEqual(body.topGenres, []);
@@ -276,9 +276,9 @@ test("a history outage keeps personal picks until the listener disconnects the s
   const picks = () => getUserDiscovery(user.id, 0).body.recommendations.map(({ name }) => name);
   try {
     await discovery.updateUserDiscoveryCache(user.id);
-    assert.deepEqual(picks(), [CLOSE_PICK.name, SHARED_PICK.name]);
+    assert.deepEqual(picks(), [CLOSE_PICK.name, SHARED_PICK.name, LIBRARY.name]);
     await assert.rejects(discovery.updateUserDiscoveryCache(user.id), /Offline/);
-    assert.deepEqual(picks(), [CLOSE_PICK.name, SHARED_PICK.name]);
+    assert.deepEqual(picks(), [CLOSE_PICK.name, SHARED_PICK.name, LIBRARY.name]);
     updateListenHistory(user.id, { listenbrainz: null });
     await discovery.updateUserDiscoveryCache(user.id);
     assert.deepEqual(picks(), [SHARED_PICK.name]);

@@ -3,14 +3,7 @@ import type { LibraryArtistsRow, LibraryTracksRow } from "../../db/rows.ts";
 import { withoutFeaturedArtists } from "../trackMatching/titleText.ts";
 import { resolveTrackPerformer } from "../../../lib/artistCredit.ts";
 
-const favoriteCreditsStmt = db.prepare<
-  [{ userId: number }],
-  {
-    name: LibraryArtistsRow["name"] | null;
-    mbid: LibraryArtistsRow["mbid"];
-    artist_name: LibraryTracksRow["artist_name"];
-  }
->(`
+export const FAVORITE_CREDITS_SQL = `
   SELECT coalesce(artist.name,json_extract(star.catalog_json,'$.name')) AS name,
          coalesce(artist.mbid,json_extract(star.catalog_json,'$.id')) AS mbid, NULL AS artist_name
   FROM subsonic_stars AS star
@@ -36,7 +29,16 @@ const favoriteCreditsStmt = db.prepare<
     LIMIT 1
   )
   WHERE star.user_id = @userId AND star.entity_kind = 'song'
-`);
+`;
+
+const favoriteCreditsStmt = db.prepare<
+  [{ userId: number }],
+  {
+    name: LibraryArtistsRow["name"] | null;
+    mbid: LibraryArtistsRow["mbid"];
+    artist_name: LibraryTracksRow["artist_name"];
+  }
+>(FAVORITE_CREDITS_SQL);
 
 // A starred song on a compilation counts for its performer, not "Various Artists".
 export const getTopFavoriteArtists = (userId: number, limit: number) => {

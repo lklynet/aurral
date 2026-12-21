@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import { matchesArtistKeys } from "../../../lib/artistMatch";
@@ -6,6 +7,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { exploreQueryOptions } from "../queryOptions";
 import StatePanel from "../components/StatePanel";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
+import { useArtistLibraryLookup } from "../hooks/useArtistLibraryLookup";
 import { useDiscoveryRecommendations } from "./useDiscoveryRecommendations";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
@@ -27,12 +29,16 @@ function ArtistsToDiscover() {
   const { data, hidden, artistFeedbackLookup, handleDiscoveryFeedback } =
     useDiscoveryRecommendations();
   const playbackFor = useCatalogPlayback();
-  const artists = data?.recommendations.filter((artist) => !matchesArtistKeys(artist, hidden));
-  if (!artists?.length) return null;
-  const byGenre = new Map(
-    artists.map((artist) => [artist.tags[0] || artist.matchedTags[0], artist]),
-  );
-  const picks = [...new Set([...byGenre.values(), ...artists])].slice(0, 16);
+  const picks = useMemo(() => {
+    const artists = data?.recommendations.filter((artist) => !matchesArtistKeys(artist, hidden));
+    if (!artists?.length) return [];
+    const byGenre = new Map(
+      artists.map((artist) => [artist.tags[0] || artist.matchedTags[0], artist]),
+    );
+    return [...new Set([...byGenre.values(), ...artists])].slice(0, 16);
+  }, [data?.recommendations, hidden]);
+  const inLibrary = useArtistLibraryLookup(picks);
+  if (!picks.length) return null;
   return (
     <DiscoverRail title="Artists to explore">
       {picks.map((artist) => (
@@ -40,7 +46,7 @@ function ArtistsToDiscover() {
           key={artist.navigateTo || artist.id || artist.name}
           artist={artist}
           subtitle={artist.tags[0] || artist.matchedTags[0]}
-          isInLibrary={false}
+          isInLibrary={inLibrary(artist)}
           artistFeedbackLookup={artistFeedbackLookup}
           onFeedback={handleDiscoveryFeedback}
           playbackFor={playbackFor}
