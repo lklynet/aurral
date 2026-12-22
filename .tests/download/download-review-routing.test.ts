@@ -755,6 +755,100 @@ test("a deemix track from another album keeps the tags of the album it came from
   }
 });
 
+test("a deemix track from another album keeps its tags when approved from review", async (t) => {
+  useOnlySources(t, "deemix");
+  const filePath = path.join(
+    process.env.DOWNLOAD_FOLDER!,
+    "deemix-review-other-album",
+    "delivered.mp3",
+  );
+  await writeOneSecondMp3(filePath);
+  await updateFile(filePath, {
+    album: "Delivered Album",
+    albumArtist: "Various Artists",
+    compilation: true,
+    date: "2020",
+    trackNumber: 8,
+    trackTotal: 12,
+  });
+  const removed: (string | null)[] = [];
+  const server = await createMockHttpServer((req, res) => {
+    req.resume();
+    const { pathname, searchParams } = new URL(req.url!, "http://deemix.test");
+    if (pathname === "/api/removeFromQueue") removed.push(searchParams.get("uuid"));
+    const queue = removed.length
+      ? {}
+      : { track_1_1: { status: "completed", files: [{ path: filePath }] } };
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(pathname === "/api/getQueue" ? { queue } : { result: true }));
+  });
+  try {
+    dbOps.updateSettings({
+      integrations: { deemix: { enabled: true, url: server.url, bitrate: 1 } },
+    });
+    const trackMbid = "5d7d5e5b-3e0a-4b83-9a43-6b2fa2a1d6a1";
+    const playlistId = "deemix-review-other-album";
+    const jobId = createTrackedJob(
+      downloadTracker,
+      {
+        artistName: "Artist Name",
+        trackName: "Correct Track",
+        albumName: "Requested Album",
+        releaseYear: "2024",
+        trackNumber: 3,
+        durationMs: 15000,
+        trackMbid,
+      },
+      playlistId,
+    );
+    downloadTracker.setDownloading(jobId);
+    let step: Awaited<ReturnType<typeof processPipelinePayload>> = {
+      phase: "poll",
+      source: "deemix",
+      jobId,
+      pendingId: "track_1_1",
+      destination: `${playlistId}/Artist Name/Requested Album`,
+      candidates: [
+        {
+          raw: {
+            id: "1",
+            title: "Correct Track",
+            artist: "Artist Name",
+            album: "Delivered Album",
+          },
+        },
+      ],
+      candidateIndex: 0,
+    };
+    for (let i = 0; step && isStepFrom(step, "deemix") && i < 12; i += 1) {
+      step = await processPipelinePayload(step);
+    }
+    assert.equal(step, null);
+    const blocked = trackedJob(downloadTracker, jobId);
+    assert.equal(blocked.status, "blocked");
+    assert.equal(blocked.error, "downloaded file is 14.0s shorter than the requested track");
+
+    const { approveBlockedJob } =
+      await import("../../backend/services/downloadJobs/blockedJobReview.ts");
+    assert.equal((await approveBlockedJob(jobId)).status, 200);
+    const job = trackedJob(downloadTracker, jobId);
+    assert.equal(job.status, "done");
+    const parsed = await parseFile(job.finalPath);
+    assert.equal(parsed.common.album, "Delivered Album");
+    assert.equal(parsed.common.albumArtist, "Various Artists");
+    assert.equal(parsed.common.compilation, true);
+    assert.equal(parsed.common.trackNumber, 8);
+    assert.equal(parsed.common.trackTotal, 12);
+    assert.equal(parsed.common.year, 2020);
+    assert.equal(parsed.common.mbRecordingId, trackMbid);
+    assert.equal(job.albumName, "Requested Album");
+    const { readAurralIdentity } = await import("../../backend/services/downloadUtils.ts");
+    assert.deepEqual(readAurralIdentity(parsed)?.trackMbid, trackMbid);
+  } finally {
+    await server.close();
+  }
+});
+
 test("Soulseek tries the other candidates before sending a file to review", async (t) => {
   dbOps.updateSettings({
     ...dbOps.getSettings(),

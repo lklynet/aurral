@@ -534,10 +534,14 @@ export async function commitDownloadedFile(
 export async function writeImportedFileMetadata(
   filePath: string,
   metadata: DownloadTrackFields = {},
-  { source = "download", jobId = null }: { source?: string; jobId?: string | number | null } = {},
+  {
+    source = "download",
+    jobId = null,
+    keepSourceAlbum = false,
+  }: { source?: string; jobId?: string | number | null; keepSourceAlbum?: boolean } = {},
 ) {
   try {
-    await writeAudioMetadata(filePath, metadata);
+    await writeAudioMetadata(filePath, metadata, { keepSourceAlbum });
   } catch (error) {
     logger.warn(source, "Failed to write audio metadata after import", {
       jobId,
