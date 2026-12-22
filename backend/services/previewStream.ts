@@ -78,6 +78,34 @@ async function fetchPreviewRange(source: string, init: RequestInit) {
   }
 }
 
+type Box = { type: string; start: number; end: number };
+
+function* boxesIn(data: Buffer, { start, end }: Omit<Box, "type">): Generator<Box> {
+  for (let at = start; at + 8 <= end;) {
+    const size = data.readUInt32BE(at);
+    if (size < 8) return;
+    const type = data.toString("latin1", at + 4, at + 8);
+    yield { type, start: at + 8, end: Math.min(at + size, end) };
+    at += size;
+  }
+}
+
+/**
+ * YouTube's fragmented MP4 gives the track's length in `mdhd` and again in its
+ * fragments. Safari and iOS add the two, so a song reads twice as long and
+ * never ends. Clearing `mdhd` leaves the fragments' length and every offset.
+ */
+function clearTrackLength(data: Buffer) {
+  const find = (parent: Omit<Box, "type"> | undefined, type: string) =>
+    parent && boxesIn(data, parent).find((box) => box.type === type);
+  const moov = find({ start: 0, end: data.length }, "moov");
+  const mdhd = find(find(find(moov, "trak"), "mdia"), "mdhd");
+  if (!mdhd || !find(moov, "mvex")) return;
+  const [offset, length] = data[mdhd.start] === 1 ? [24, 8] : [16, 4];
+  if (mdhd.start + offset + length > mdhd.end) return;
+  data.fill(0, mdhd.start + offset, mdhd.start + offset + length);
+}
+
 async function downloadBlock(
   track: FastYtdlpPrepareTrack,
   audio: ExtractedDirectAudio,
@@ -103,6 +131,7 @@ async function downloadBlock(
     await load(fresh);
     Object.assign(audio, fresh);
   }
+  if (offset === 0 && audio.info.ext === "m4a") clearTrackLength(data);
   return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
 }
 
