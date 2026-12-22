@@ -17,6 +17,64 @@ afterAll(async () => {
 const track = { artistName: "The Used", trackName: "I Caught Fire", durationMs: 205000 };
 const request = (range?: string) =>
   new Request("http://localhost/previews", { headers: range ? { range } : {} });
+const box = (type: string, ...parts: Uint8Array[]) => {
+  const body = Buffer.concat(parts);
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(body.length + 8);
+  head.write(type, 4, "latin1");
+  return Buffer.concat([head, body]);
+};
+const filled = (size: number) => Buffer.alloc(size, 7);
+const header = (version: 0 | 1, size: number) => Buffer.concat([Buffer.of(version), filled(size)]);
+const cleared = (source: Buffer, start: number, end: number) =>
+  Buffer.from(source).fill(0, start, end);
+
+test("fragmented audio states its length only in its fragments, so Safari doesn't add the two", async () => {
+  const page: unknown = JSON.parse(
+    await readFile(new URL("./youtube-music-search.fixtures.json", import.meta.url), "utf8"),
+  );
+  const client = getDownloadClient("ytdlp");
+  vi.spyOn(client, "isConfigured").mockReturnValue(true);
+  vi.spyOn(client, "isEnabled").mockReturnValue(true);
+  vi.spyOn(client, "warmUp").mockImplementation(() => {});
+  let audio: Buffer = Buffer.alloc(0);
+  vi.spyOn(client, "previewAudio").mockImplementation(async () => ({
+    info: { id: "FfaeB0jZAso", ext: "m4a" },
+    filesize: audio.length,
+    httpHeaders: {},
+    url: "https://audio.googlevideo.com/audio",
+  }));
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+    String(input).includes(".googlevideo.com")
+      ? new Response(new Uint8Array(audio))
+      : Response.json(page),
+  );
+  const play = async (source: Buffer, albumName: string) => {
+    audio = source;
+    const response = await previewStream({ ...track, albumName }, request());
+    assert.ok(response);
+    return Buffer.from(await response.bytes());
+  };
+  const movie = (mdhd: Buffer, ...rest: Buffer[]) =>
+    box("moov", box("mvhd", header(0, 99)), ...rest, box("trak", box("mdia", box("mdhd", mdhd))));
+  const fragments = box("mvex", box("trex", filled(24)));
+
+  const short = Buffer.concat([
+    box("ftyp", filled(16)),
+    movie(header(0, 23), fragments),
+    filled(9),
+  ]);
+  const shortMdhd = short.indexOf("mdhd") + 4;
+  assert.deepEqual(await play(short, "Short"), cleared(short, shortMdhd + 16, shortMdhd + 20));
+
+  const long = Buffer.concat([movie(header(1, 35), fragments), filled(5)]);
+  const longMdhd = long.indexOf("mdhd") + 4;
+  assert.deepEqual(await play(long, "Long"), cleared(long, longMdhd + 24, longMdhd + 32));
+
+  const whole = Buffer.concat([movie(header(0, 23)), filled(3)]);
+  assert.deepEqual(await play(whole, "Whole"), whole);
+});
+
 test("concurrent listeners reuse the prepared URL and audio, refresh a stale URL and back off on rate limits", async () => {
   const page: unknown = JSON.parse(
     await readFile(new URL("./youtube-music-search.fixtures.json", import.meta.url), "utf8"),
