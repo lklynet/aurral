@@ -435,11 +435,13 @@ export class PlaylistManager {
       .catch(() => {});
 
     const flowsRoot = path.join(this.downloadRoot, AURRAL_FLOWS_DIR);
-    const { keepPlaylistStarsInLibrary } = await import("../subsonicLibraryService.ts");
+    const { keepPlaylistStarsInLibrary, keepStarredFlowSongs } =
+      await import("../subsonicLibraryService.ts");
     for (const playlistType of targets) {
       keepPlaylistStarsInLibrary(playlistType);
       const flowDir = path.join(flowsRoot, playlistType);
       try {
+        await keepStarredFlowSongs(playlistType);
         const { relocateSharedFilesBeforePlaylistRemoval } =
           await import("../downloadJobs/fileReuse.ts");
         await relocateSharedFilesBeforePlaylistRemoval(playlistType, {
