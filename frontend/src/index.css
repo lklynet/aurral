@@ -2289,7 +2289,15 @@ textarea:disabled {
 
 :root[data-desktop] :is(.sidebar-brand, .app-topbar) :is(a, button, input, label, .global-search),
 :root[data-desktop]
-  :is(.login-card, .onboarding-card-shell, [role="dialog"], [role="menu"], [role="listbox"]) {
+  :is(
+    .login-card,
+    .onboarding-card-shell,
+    .popup-backdrop,
+    .popup-backdrop + *,
+    [role="dialog"],
+    [role="menu"],
+    [role="listbox"]
+  ) {
   -webkit-app-region: no-drag;
 }
 
