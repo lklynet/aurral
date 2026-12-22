@@ -78,6 +78,7 @@ type Source = {
   appleSongs: Record<string, ReturnType<typeof appleSong>[]>;
   appleAlbums: Record<string, ReturnType<typeof appleAlbum>[]>;
   appleFailures: ("timeout" | number)[];
+  appleLengths: Record<string, number> | null;
   editorialChannels: { key: string; name: string; tracks: number[] }[];
   editorialFail?: boolean;
   freshReleases: {
@@ -106,6 +107,16 @@ const respond = (url: URL) => {
     return entries
       ? json({ feed: { results: entries } })
       : new Response("<html>Internal Server Error</html>", { status: 500 });
+  }
+  if (url.hostname === "itunes.apple.com") {
+    if (!source.appleLengths) return new Response("<html>Forbidden</html>", { status: 403 });
+    const ids = url.searchParams.get("id")?.split(",") ?? [];
+    return json({
+      results: ids.map((id) => ({
+        trackId: Number(id),
+        trackTimeMillis: source.appleLengths?.[id],
+      })),
+    });
   }
   if (url.hostname === "data.aurral.org") {
     if (url.pathname === "/v1/ids") {
@@ -190,6 +201,7 @@ beforeEach(() => {
       us: [appleAlbum(1, "Pop"), appleAlbum(2, "Pop"), appleAlbum(3, "Rock")],
     },
     appleFailures: [],
+    appleLengths: { 1: 201000, 2: 182500 },
     editorialChannels: [{ key: "pop", name: "Pop", tracks: [501, 502] }],
     freshReleases: [],
   };
@@ -373,6 +385,34 @@ test("a No. 1 streak keeps counting past the 14 days the rank line shows", async
   const spotlight = getTrendingCharts(USER_ID).songs?.spotlight;
   assert.equal(spotlight?.daysAtTop, 20);
   assert.equal(spotlight?.ranks.length, 14);
+});
+
+test("chart songs carry their iTunes length, and a failed lookup keeps the chart without lengths", async () => {
+  await refreshAt(DAY_ONE);
+
+  assert.deepEqual(
+    getTrendingCharts(USER_ID).songs?.items.map((item) => [item.durationMs, item.preview_url]),
+    [
+      [201000, "/api/deezer/preview?artist=Chart+Star&track=Song+1&durationMs=201000"],
+      [182500, "/api/deezer/preview?artist=Artist+2&track=Song+2&durationMs=182500"],
+      [null, "/api/deezer/preview?artist=Artist+3&track=Song+3"],
+    ],
+  );
+  assert.deepEqual(
+    requests.filter((url) => url.hostname === "itunes.apple.com").map((url) => url.search),
+    ["?id=1%2C2%2C3&country=us"],
+  );
+
+  source.appleLengths = null;
+  await refreshAt(DAY_ONE + DAY_MS);
+  assert.deepEqual(
+    getTrendingCharts(USER_ID).songs?.items.map((item) => [item.trackName, item.durationMs]),
+    [
+      ["Song 1", null],
+      ["Song 2", null],
+      ["Song 3", null],
+    ],
+  );
 });
 
 test("a failing source keeps its last chart while the others update", async () => {
