@@ -1326,6 +1326,20 @@ async function handleRejectedFinalizedFile({
   return helpers.failOrTryNextSource(payload, job, reason);
 }
 
+// A deemix track search can fill a request from another Deezer album when the
+// requested release is not on Deezer. That file belongs to the album it came
+// from, so keep the tags deemix wrote for it instead of the requested album's.
+function keepsDeliveredAlbum(
+  source: DownloadSource,
+  candidate: NonNullable<SourcePayload["candidates"]>[number] | null,
+  job: DownloadJob,
+) {
+  if (source.id !== "deemix") return false;
+  const requested = String(job.albumName || "").trim();
+  const delivered = String(candidate?.resolvedAlbumName || "").trim();
+  return Boolean(requested && delivered) && !isSameCoreAlbum(delivered, requested);
+}
+
 async function commitValidatedDownload({
   payload,
   source,
@@ -1353,9 +1367,10 @@ async function commitValidatedDownload({
     buildTrackFileName(job, path.extname(filePath).toLowerCase() || ".flac"),
   );
   const cover = inPlace ? null : await resolveTrackCover(source, candidate);
+  const keepSourceAlbum = keepsDeliveredAlbum(source, candidate, job);
   const committed = await withPipelineCommitLock(payload, async () => {
     if (!inPlace) {
-      await writeAudioMetadata(filePath, resolvedTrack, { cover });
+      await writeAudioMetadata(filePath, resolvedTrack, { cover, keepSourceAlbum });
       recordTrackJobMoving(job);
     }
     const committedFinalPath = inPlace
