@@ -771,7 +771,8 @@ oracleProperty({
         );
         const currentAudioPath = survivorPaths[0] ?? path.resolve(sharedFile);
         const audioExists = await fileExistsOnDisk(currentAudioPath);
-        const sidecarExists = await fileExistsOnDisk(sidecarFile);
+        // The sidecar must stay beside the audio after it moves.
+        const sidecarExists = await fileExistsOnDisk(currentAudioPath.replace(/\.flac$/, ".lrc"));
         const allSurvivorsFollow = survivorPaths.every((p) => p === currentAudioPath);
         const flowsRoot = path.resolve(downloadRoot, AURRAL_FLOWS_DIR);
         const home = !audioExists

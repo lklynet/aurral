@@ -235,6 +235,52 @@ test("playlist jobs annotate tracks that are already in the library", async () =
   );
 });
 
+test("a flow track with only a flow copy offers Add to library and keeps its lyrics when added", async () => {
+  const flow = flowPlaylistConfig.createFlow({ name: "Show in Library ownership", size: 10 });
+  flowPlaylistConfig.updateFlow(flow.id, { showInLibrary: true });
+  const names = {
+    artistName: "Flow Owner Artist",
+    albumName: "Flow Owner Album",
+    trackName: "Flow Owner Track",
+  };
+  const downloadRoot = downloadWorker.downloadRoot;
+  const flowDir = path.join(downloadRoot, "_flows", flow.id);
+  const flowFile = path.join(flowDir, names.artistName, names.albumName, `${names.trackName}.flac`);
+  await fs.mkdir(path.dirname(flowFile), { recursive: true });
+  await writeFlacFixture(flowFile, {
+    ARTIST: names.artistName,
+    ALBUM: names.albumName,
+    TITLE: names.trackName,
+  });
+  await fs.writeFile(flowFile.replace(/\.flac$/, ".lrc"), "[00:00.00]Flow Owner lyrics");
+  const flowJobId = requireFixture(downloadTracker.addJob(names, flow.id));
+  downloadTracker.setDone(flowJobId, flowFile, names.albumName);
+  await scanConfiguredLibrary({
+    musicRoot: downloadRoot,
+    changedPaths: [flowFile],
+  });
+
+  const listedResponse = await fetch(`${baseUrl}/jobs/${flow.id}`);
+  const listed: ListedJob[] = await listedResponse.json();
+  assert.equal(listedResponse.status, 200, JSON.stringify(listed));
+  assert.equal(listed[0]?.libraryOwned, false);
+
+  const addResponse = await fetch(baseUrl.replace(/\/playlists$/, "/library/downloads/track"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(names),
+  });
+  const added: { jobId?: string } = await addResponse.json();
+  assert.equal(addResponse.status, 202, JSON.stringify(added));
+  const libraryJob = downloadTracker.getJob(String(added.jobId));
+  assert.ok(libraryJob?.finalPath);
+  assert.equal(libraryJob.finalPath.startsWith(flowDir), false);
+  assert.equal(
+    await fs.readFile(libraryJob.finalPath.replace(/\.flac$/, ".lrc"), "utf8"),
+    "[00:00.00]Flow Owner lyrics",
+  );
+});
+
 test("playlist job file paths are only returned to admins", async (t: import("vite-plus/test").TestContext) => {
   const playlistId = "job-file-paths";
   const [jobId] = playlistWithJobs(playlistId, [

@@ -3165,6 +3165,7 @@ const starredFlowSong = async (name: string, { libraryAlbum = "" } = {}) => {
     seconds: 0.1,
     tags: { artist: names.artistName, album: names.albumName, title: names.trackName },
   });
+  await writeFile(file.replace(/\.flac$/, ".lrc"), `[00:00.00]${name} lyrics`);
   const jobId = requireFixture(downloadTracker.addJob(names, flow.id));
   downloadTracker.setDone(jobId, file, names.albumName);
   const changedPaths = [file];
@@ -3253,6 +3254,21 @@ test("a favorite that cannot be moved stays and is moved at the next reset", asy
   assert.ok(kept?.finalPath);
   assert.equal(existsSync(kept.finalPath), true);
   assert.equal(kept.finalPath.startsWith(flowDir), false);
+});
+
+test("a starred flow song keeps its lyrics sidecar when the reset moves it into the Library", async () => {
+  const { flow, playlistManager, libraryJobs } = await starredFlowSong("Lyrics");
+
+  await playlistManager.weeklyReset([flow.id]);
+
+  const [kept] = libraryJobs();
+  assert.ok(kept?.finalPath);
+  assert.equal(
+    await (
+      await import("node:fs/promises")
+    ).readFile(kept.finalPath.replace(/\.flac$/, ".lrc"), "utf8"),
+    "[00:00.00]Lyrics lyrics",
+  );
 });
 
 test("a Library copy on another album does not cost a favorite its own file", async () => {
