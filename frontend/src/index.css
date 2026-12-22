@@ -10016,6 +10016,7 @@ button.playlist-detail__cover {
 }
 
 .global-player__subtitle {
+  min-width: 0;
   overflow: clip;
   color: var(--aurral-text-muted);
   font-size: var(--aurral-font-sm);
