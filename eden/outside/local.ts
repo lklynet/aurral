@@ -91,12 +91,26 @@ export const places: Outside = {
 export const appleCharts: Outside = {
   hosts: ["rss.marketingtools.apple.com"],
   respond({ url }, music) {
+    if (url.pathname.endsWith("/songs.json")) {
+      const results = music.hits.slice(0, 100).map((track) => ({
+        id: String(track.number),
+        name: track.title,
+        artistName: track.artist.name,
+        artistId: String(track.artist.number),
+        artworkUrl100: track.album.cover ?? "",
+        releaseDate: releaseDate(track.album),
+        genres: track.artist.genres.slice(0, 2).map((name) => ({ name })),
+      }));
+      return { feed: { title: "Top Songs", country: "us", results } };
+    }
     if (!url.pathname.endsWith("/albums.json")) return undefined;
     const results = music.popular.flatMap((artist) =>
       artist.albums.slice(0, 1).map((album) => ({
         id: String(album.number),
         name: album.title,
         artistName: artist.name,
+        artistId: String(artist.number),
+        artworkUrl100: album.cover ?? "",
         releaseDate: releaseDate(album),
         genres: artist.genres.slice(0, 2).map((name) => ({ name })),
       })),

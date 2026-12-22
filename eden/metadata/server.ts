@@ -157,7 +157,10 @@ function linkedIds(key: string) {
     const album = music.albumByNumber.get(Number(value));
     return album ? [{ recordingId: null, albumId: album.id, artistId: album.artist.id }] : [];
   }
-  const artist = kind === "deezer-artist" ? music.artistByNumber.get(Number(value)) : null;
+  const artist =
+    kind === "deezer-artist" || kind === "apple-artist"
+      ? music.artistByNumber.get(Number(value))
+      : null;
   return artist ? [{ recordingId: null, albumId: null, artistId: artist.id }] : [];
 }
 
@@ -531,7 +534,56 @@ function handleLabelRoute(url: URL, response: ServerResponse): boolean {
   return true;
 }
 
+const EDITORIAL_COVER_STYLE: Record<string, "essentials" | "era" | "scene"> = {
+  essentials: "essentials",
+  decade: "era",
+};
+
+const editorialIndex = {
+  version: 2,
+  channels: playlistPools.genres.map(({ key, name }) => ({ key, name })),
+  moods: [] as string[],
+  moments: [] as string[],
+  playlists: playlistPools.playlists.map((playlist) => ({
+    id: playlist.id,
+    name: playlist.name,
+    description: "",
+    archetype:
+      playlist.kind === "essentials" || playlist.kind === "deep-cuts" || playlist.kind === "decade"
+        ? playlist.kind
+        : "scene",
+    tier: playlist.kind === "essentials" ? 1 : 2,
+    channels: playlist.genres,
+    genres: playlist.genres,
+    ...(playlist.decade && { decade: playlist.decade }),
+    trackCount: playlistPools.editions.get(`${playlist.id}/0`)?.tracks.length ?? 30,
+    coverStyle: EDITORIAL_COVER_STYLE[playlist.kind] ?? "scene",
+    image: playlist.image,
+    version: playlist.version,
+  })),
+};
+
+function handleEditorial(url: URL, response: ServerResponse): boolean {
+  if (url.pathname === "/v1/editorial") {
+    send(response, 200, editorialIndex);
+    return true;
+  }
+  if (url.pathname.startsWith("/v1/editorial/")) {
+    const edition = playlistPools.editions.get(url.pathname.slice("/v1/editorial/".length));
+    if (edition) send(response, 200, { ...edition, description: "", relatedIds: [] });
+    else send(response, 404, { error: "Editorial playlist not found" });
+    return true;
+  }
+  if (url.pathname.startsWith("/v1/editorial-artists/")) {
+    const prefix = url.pathname.slice("/v1/editorial-artists/".length);
+    send(response, 200, { artists: playlistPools.membership.get(prefix) ?? {} });
+    return true;
+  }
+  return false;
+}
+
 function handlePlaylistPools(url: URL, response: ServerResponse): boolean {
+  if (handleEditorial(url, response)) return true;
   if (url.pathname === "/v1/playlists") {
     send(response, 200, { genres: playlistPools.genres, playlists: playlistPools.playlists });
     return true;
