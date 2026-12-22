@@ -149,13 +149,21 @@ test("a downloaded preview comes from Aurral instead of redirecting to Deezer", 
 
 test("a track found by artist and title plays its iTunes preview for a signed-in user", async () => {
   const link = "https://audio-ssl.itunes.apple.com/itunes-assets/preview-13.m4a";
-  const requests = stubDeezer({
-    "https://itunes.apple.com/search": () => ({
-      results: [
-        { trackId: 14, trackName: "Night Drive", artistName: "Someone Else", previewUrl: link },
-        { trackId: 13, trackName: "Night Drive", artistName: "Neon Coast", previewUrl: link },
-      ],
-    }),
+  const requests: string[] = [];
+  const realFetch = globalThis.fetch;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.origin === baseUrl) return realFetch(input, init);
+    requests.push(`${url.origin}${url.pathname}`);
+    return Response.json(
+      {
+        results: [
+          { trackId: 14, trackName: "Night Drive", artistName: "Someone Else", previewUrl: link },
+          { trackId: 13, trackName: "Night Drive", artistName: "Neon Coast", previewUrl: link },
+        ],
+      },
+      { headers: { "content-type": "text/javascript; charset=utf-8" } },
+    );
   });
   const user = userOps.createUser("previewer", "password-hash");
   assert.ok(user);

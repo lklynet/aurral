@@ -19,7 +19,7 @@ export interface HttpOptions {
   timeoutMs?: number;
   bodyTimeoutMs?: number;
   signal?: AbortSignal;
-  responseType?: "buffer";
+  responseType?: "buffer" | "json";
   okStatus?: (status: number) => boolean;
   publicOnly?: boolean;
   keepMethodOnRedirect?: boolean;
@@ -416,7 +416,7 @@ async function readBody(response: TransportResponse | Response, options: HttpOpt
     return Buffer.from(await response.arrayBuffer());
   }
   const contentType = response.headers.get("content-type") || "";
-  if (contentType.includes("json")) {
+  if (options.responseType === "json" || contentType.includes("json")) {
     try {
       const json: unknown = await response.json();
       return json;
