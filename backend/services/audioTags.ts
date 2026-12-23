@@ -567,7 +567,7 @@ async function updateAudioFile(
         // Readers that only have the old group would lose the file.
         if ((mode & 0o044) === 0o040) throw groupError;
       });
-      await chmod(copy, mode);
+      await chmod(copy, mode & 0o7777);
       await rename(copy, target);
     } catch {
       throw error;

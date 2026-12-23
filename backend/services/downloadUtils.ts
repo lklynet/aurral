@@ -526,6 +526,19 @@ export async function commitDownloadedFile(
   }
 }
 
+function formatTagWriteReason(error: unknown) {
+  const reason = safeLogDiagnostic(error);
+  const cause = error instanceof Error ? error.cause : null;
+  if (cause == null) return reason;
+  const causeText = safeLogDiagnostic(cause);
+  const code =
+    typeof cause === "object" && "code" in cause && typeof cause.code === "string"
+      ? cause.code
+      : null;
+  const detail = code && !causeText.includes(code) ? `${code}: ${causeText}` : causeText;
+  return detail && !reason.includes(detail) ? `${reason}: ${detail}` : reason;
+}
+
 // Tags a file that is already at its final location. Tagging writes a copy of
 // the file, so doing it after the import keeps that I/O on the library disk rather
 // than in the download client's folder, which may be a slow network mount. By
@@ -542,7 +555,7 @@ export async function writeImportedFileMetadata(
     logger.warn(source, "Failed to write audio metadata after import", {
       jobId,
       filePath,
-      reason: safeLogDiagnostic(error),
+      reason: formatTagWriteReason(error),
     });
   }
 }
