@@ -3572,3 +3572,14 @@ test("a new Soulseek download starts its own count of waits", async (t) => {
   assert.equal(next.phase, "poll");
   assert.equal((next as { finalizeWaits?: number | null }).finalizeWaits, null);
 });
+
+test("a Soulseek album does not wait during finalize when slskd's download folder is unknown", async (t) => {
+  const { album, payload } = await soulseekFinalize(t, "soulseek-no-root");
+  const client = getDownloadClient("slskd");
+  vi.spyOn(client, "getDownloadDirectory").mockResolvedValue(null);
+  await rm(requireFixture(album.files[0]));
+  await rm(requireFixture(album.files[1]));
+
+  const next = await processPipelinePayload(payload);
+  assert.notEqual(next?.phase, "finalize");
+});

@@ -249,6 +249,8 @@ const STALE_EVENT_CHECK_MS = 30_000;
 const IN_FLIGHT_QUERY_TTL_SECONDS = 120;
 const IN_FLIGHT_WAIT_DELAY_SECONDS = 2;
 const SKIPPED_SCAN_DIRS = new Set([".aurral-slskd-shared", ".git", "node_modules"]);
+const MAX_RECURSIVE_SCAN_DEPTH = 8;
+const MAX_RECURSIVE_SCAN_DIRS = 500;
 export const POLL_DELAY_SECONDS = 3;
 // slskd can report a transfer complete before it has moved the file out of its
 // incomplete folder, so finalize checks the expected paths again before it
@@ -590,33 +592,41 @@ async function collectDirectFileMatches(
 const isScannableSubdir = (entry: Dirent) =>
   entry.isDirectory() && !SKIPPED_SCAN_DIRS.has(entry.name);
 
-async function findFileRecursive(
+function enqueueScannableSubdirs(
+  queue: { dir: string; depth: number }[],
   dir: string,
+  depth: number,
+  entries: Dirent[],
+  maxDirs: number,
+) {
+  if (depth >= MAX_RECURSIVE_SCAN_DEPTH) return;
+  for (const entry of entries) {
+    if (queue.length >= maxDirs) break;
+    if (isScannableSubdir(entry)) {
+      queue.push({ dir: path.join(dir, entry.name), depth: depth + 1 });
+    }
+  }
+}
+
+async function findFileRecursive(
+  rootDir: string,
   fileName: string,
   expectedSizeBytes: number | null | undefined,
-  depth = 0,
-  matches: FileMatch[] | null = null,
-): Promise<string | FileMatch[] | null> {
-  if (depth > 8) return matches;
-  const collected = matches || [];
-  let entries: Dirent[] = [];
-  try {
-    entries = await fs.readdir(dir, { withFileTypes: true });
-  } catch {
-    return depth > 0 || matches !== null ? collected : null;
+  maxDirs = MAX_RECURSIVE_SCAN_DIRS,
+): Promise<string | null> {
+  if (!fileName) return null;
+  const collected: FileMatch[] = [];
+  const queue: { dir: string; depth: number }[] = [{ dir: rootDir, depth: 0 }];
+  let visited = 0;
+  for (let index = 0; index < queue.length && visited < maxDirs; index += 1) {
+    const current = queue[index];
+    if (!current) continue;
+    const entries = await fs.readdir(current.dir, { withFileTypes: true }).catch(() => null);
+    if (!entries) continue;
+    visited += 1;
+    await collectDirectFileMatches(current.dir, entries, fileName, collected);
+    enqueueScannableSubdirs(queue, current.dir, current.depth, entries, maxDirs);
   }
-  await collectDirectFileMatches(dir, entries, fileName, collected);
-  for (const entry of entries) {
-    if (!isScannableSubdir(entry)) continue;
-    await findFileRecursive(
-      path.join(dir, entry.name),
-      fileName,
-      expectedSizeBytes,
-      depth + 1,
-      collected,
-    );
-  }
-  if (depth > 0 || matches) return collected;
   return pickBestFileMatch(collected, expectedSizeBytes);
 }
 
@@ -647,6 +657,7 @@ function buildDownloadSearchRoots(
 
 async function locateInRoots(
   searchRoots: string[],
+  scanRoots: string[],
   remoteFile: string | null | undefined,
   expectedSizeBytes: number,
   hintDir?: string | null,
@@ -663,10 +674,10 @@ async function locateInRoots(
     const hinted = await statMatchingFile(path.join(hintDir, fileName), expectedSizeBytes);
     if (hinted) return hinted;
   }
-  if (!scan) return null;
-  for (const root of searchRoots) {
+  if (!scan || !fileName) return null;
+  for (const root of scanRoots) {
     const found = await findFileRecursive(root, fileName, expectedSizeBytes);
-    if (typeof found === "string" && found) return found;
+    if (found) return found;
   }
   return null;
 }
@@ -698,8 +709,13 @@ export async function locateCompletedDownload(
     const matched = reported && (await statMatchingFile(reported, expectedSizeBytes));
     if (matched) return matched;
   }
+  const searchRoots = buildDownloadSearchRoots(slskdRoot, playlistRoot);
+  // Only fall back to walking slskd's download folder when it is configured, so
+  // a missing download never triggers a recursive walk of the Library.
+  const scanRoots = slskdRoot ? [slskdRoot] : searchRoots;
   return locateInRoots(
-    buildDownloadSearchRoots(slskdRoot, playlistRoot),
+    searchRoots,
+    scanRoots,
     renamed ? options.localFilename : remoteFile,
     expectedSizeBytes,
     options.hintDir,
@@ -2381,6 +2397,10 @@ async function blameAlbumPeer(payload: SlskdPayload, job: SlskdJob) {
   return historyRowIds;
 }
 
+function isLastFinalizeLook(slskdRoot: string | null | undefined, payload: SlskdPayload) {
+  return !slskdRoot || Number(payload.finalizeWaits || 0) >= MAX_FINALIZE_WAITS;
+}
+
 async function collectCompletedAlbumPaths(
   payload: SlskdPayload,
   job: SlskdJob,
@@ -2388,7 +2408,7 @@ async function collectCompletedAlbumPaths(
   playlistRoot: string,
 ) {
   const remoteFiles = payload.candidate?.raw.files || [];
-  const lastLook = Number(payload.finalizeWaits || 0) >= MAX_FINALIZE_WAITS;
+  const lastLook = isLastFinalizeLook(slskdRoot, payload);
   const paths: string[] = [];
   const imported = new Set<string>();
   const directories = new Map<string, string>();
@@ -2725,7 +2745,7 @@ async function locateSingleTrackFile(
       scan,
     });
   const found = await locate(false);
-  if (found || Number(payload.finalizeWaits || 0) < MAX_FINALIZE_WAITS) return found;
+  if (found || !isLastFinalizeLook(slskdRoot, payload)) return found;
   const destination = String(payload.destination || "").trim();
   return (await findImportedTrackFile(job, destination, file.remoteFile)) ?? (await locate(true));
 }
