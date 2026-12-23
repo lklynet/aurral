@@ -1,0 +1,109 @@
+namespace aurral
+
+priv fn album_art(s: State,mut v: ui.View<Msg>,size: f32) {
+    v.col("cover",ui.Box { w: .Fixed(size),h: .Fixed(size),style: surface(mut v,s.theme.hover,8.0) }) { mut v =>
+        let art = artwork(s,s.lead)
+        if !art.is_none() { v.image("art",ui.Size { w: size,h: size },art) }
+    }
+}
+
+priv fn album_info(s: State,mut v: ui.View<Msg>,compact: bool,available: f32) {
+    let h = if compact { 44.0f32 } else { 36.0f32 }
+    let size = if compact { 28.0f32 } else { 36.0f32 }
+    let head = ink(mut v,size,4,s.theme.text)
+    let sub = ink(mut v,14.0,0,s.theme.muted)
+    let meta = ink(mut v,13.0,0,s.theme.muted)
+    v.col("info",ui.Box { w: .Fill }) { mut v =>
+        v.text_box("name",ui.tokens.fit(s.title,(available/(size*0.52)).to_u64(),.Right),.Fill,.Fixed(size+10.0),head)
+        v.spacer("after-title",.Fill,.Fixed(4.0))
+        v.text_box("artist",s.record_artist,.Fill,.Fixed(20.0),sub)
+        v.spacer("after-artist",.Fill,.Fixed(3.0))
+        v.text_box("details",s.record_meta,.Fill,.Fixed(if compact { 34.0 } else { 18.0 }),meta)
+        v.spacer("before-actions",.Fill,.Fixed(18.0))
+        album_actions(s,mut v,h)
+    }
+}
+
+priv fn album_actions(s: State,mut v: ui.View<Msg>,h: f32) {
+        let meta=ink(mut v,13.0,0,s.theme.muted)
+        v.row("actions",ui.Box { h: .Fixed(h),gap: 8.0,align: .Center }) { mut v =>
+            v.row("play",ui.Box { w: .Fixed(77.0),h: .Fixed(h),gap: 8.0,style: surface(mut v,s.theme.text,22.0),align: .Center,justify: .Center }) { mut v =>
+                v.on_click(.Play(0))
+                v.describe(0,if s.route=="playlist" { "Play playlist" } else { "Play album" })
+                glyph(s,mut v,"icon","play.fill",14.0,s.theme.contrast)
+                v.text("title","Play",ink(mut v,14.0,2,s.theme.contrast))
+            }
+            control(s,mut v,"shuffle","shuffle",if s.route=="playlist" { "Shuffle playlist" } else { "Shuffle album" },h,16.0,s.theme.muted,.Shuffle)
+            if s.route=="album" && !s.record_key.is_empty() {
+                control(s,mut v,"favorite",if s.record_liked { "heart.fill" } else { "heart" },"Favorite album",h,18.0,if s.record_liked { s.theme.accent } else { s.theme.muted },.FavoriteAlbum)
+            }
+            control(s,mut v,"options","dots","More options",h,16.0,s.theme.muted,.Options)
+        }
+        if s.more {
+            v.row("options",ui.Box { gap: 8.0,h: .Fixed(42.0) }) { mut v =>
+                pill(s,mut v,"queue","Add to queue",.AddAlbum)
+                pill(s,mut v,"back","Back",.Back)
+            }
+            for i in 0..s.extras.actions.len() {
+                let a=s.extras.actions[i]
+                if a.target==s.route { pill(s,mut v,"plugin${i}",a.label,.PluginAction(i)) }
+            }
+        }
+        if !s.error.is_empty() { v.text("error",s.error,meta) }
+}
+
+priv fn album_page(s: State,mut v: ui.View<Msg>,compact: bool) {
+    let area = content_width(s,v.width())
+    let side = if compact { std.num.min(272.0f32,area) } else { std.num.min(288.0f32,area*0.34) }
+    let bg = v.style(ui.Style { gradient: .Some(ui.Gradient { from: color(s.wash),to: color(s.theme.base),vertical: true }),clip_children: true,radius: if compact { 0.0 } else { 8.0 } })
+    let label = ink(mut v,11.0,2,s.theme.subtle)
+    v.stack("main",ui.Box { h: .Fill,style: surface(mut v,s.theme.base,if compact { 0.0 } else { 8.0 }) }) { mut v =>
+        v.row("background",ui.Box { h: .Fixed(416.0),style: bg }) { mut _v => }
+        v.scroll("tracks${s.generation}",ui.Box { h: .Fill,pad: ui.Insets.xy(if compact { 16.0 } else { 24.0 },0.0) }) { mut v =>
+            v.spacer("before",.Fill,.Fixed(if compact { 24.0 } else { 32.0 }))
+            if compact {
+                v.row("art",ui.Box { h: .Fixed(side),justify: .Center }) { mut v => album_art(s,mut v,side) }
+                v.spacer("gap",.Fill,.Fixed(14.0))
+                album_info(s,mut v,true,area)
+            } else {
+                v.row("hero",ui.Box { h: .Fixed(std.num.max(208.0f32,side)),align: .End,gap: 32.0 }) { mut v =>
+                    album_art(s,mut v,side)
+                    album_info(s,mut v,false,area-side-32.0)
+                }
+            }
+            v.spacer("tracks-gap",.Fill,.Fixed(40.0))
+            if !compact {
+                v.row("labels",ui.Box { h: .Fixed(31.0),align: .Center,pad: ui.Insets { left: 60.0 } }) { mut v =>
+                    v.text_box("n","#",.Fixed(30.0),.Hug,label)
+                    v.text_box("title","Title",.Fill,.Hug,label)
+                    v.text_box("time","Time",.Fixed(138.0),.Hug,label)
+                }
+                v.row("rule",ui.Box { h: .Fixed(1.0),style: surface(mut v,s.theme.hover,0.0) }) { mut _v => }
+                v.spacer("under",.Fill,.Fixed(8.0))
+            }
+            if !s.extras.tab.is_empty() {
+                pill(s,mut v,"group",if s.extras.grouped { "Tracks" } else { s.extras.tab.clone() },.GroupTracks)
+            }
+            if s.extras.grouped && !s.extras.tab.is_empty() {
+                for k in 0..s.extras.rows.len() {
+                    let work=s.extras.rows[k]
+                    if work.kind!="work" { continue }
+                    v.col("work${k}",ui.Box { gap:4.0,pad:ui.Insets.xy(0.0,12.0) }) { mut v =>
+                        v.col("work-title",ui.Box { gap:4.0 }) { mut v =>
+                            if !work.key.is_empty() { v.on_click(.Invoke(work.key.clone())); v.describe(0,work.title) }
+                            v.text("title",work.title,ink(mut v,18.0,3,s.theme.text))
+                            v.text("label",work.detail,ink(mut v,13.0,0,s.theme.muted))
+                        }
+                        for id in work.meta.split(",") {
+                            for i in 0..s.songs.len() { if s.songs[i].id==num(id) { row(s,mut v,s.songs[i],i,compact,false); break } }
+                        }
+                    }
+                }
+            } else {
+                for i in 0..s.songs.len() { row(s,mut v,s.songs[i],i,compact,false) }
+            }
+            render_sections(s,mut v,compact)
+            if s.more_failed { pill(s,mut v,"retry-more","Couldn’t load more · Retry",.RetryMore) }
+        }
+    }
+}

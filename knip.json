@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "ignoreBinaries": ["ffmpeg", "cloudflared", "wrangler", "hyprctl"],
+  "ignoreBinaries": ["blood", "ffmpeg", "flac", "cloudflared", "wrangler", "hyprctl"],
   "ignoreDependencies": ["electron-builder", "wrangler"],
   "workspaces": {
     ".": {
@@ -24,6 +24,9 @@
         "services/audioProfiles/profileAnalyzer.ts",
         "services/databaseCompactor.ts"
       ]
+    },
+    "desktop": {
+      "entry": ["experiments/blood-player/*.{mjs,cjs}", "experiments/blood-player/web/*.{js,mjs}"]
     },
     "frontend": {
       "entry": ["src/hosted/entry.ts", "public/*.js"]

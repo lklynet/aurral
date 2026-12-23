@@ -1,0 +1,158 @@
+namespace aurral
+
+priv fn sheet_controls(s: State,mut v: ui.View<Msg>) {
+    v.row("controls",ui.Box { h: .Fixed(68.0),align: .Center }) { mut v =>
+        control(s,mut v,"shuffle","shuffle","Shuffle",48.0,22.0,if s.shuffled { s.theme.accent } else { s.theme.subtle },.ShuffleQueue)
+        v.space()
+        control(s,mut v,"prev","backward.end.fill","Previous track",48.0,28.0,s.theme.text,.Prev)
+        v.space()
+        v.row("toggle",ui.Box { w: .Fixed(68.0),h: .Fixed(68.0),style: surface(mut v,s.theme.text,34.0),align: .Center,justify: .Center }) { mut v =>
+            v.on_click(.Toggle)
+            v.describe(0,if s.playing { "Pause" } else { "Play" })
+            glyph(s,mut v,"glyph",if s.playing { "pause" } else { "play.fill" },30.0,s.theme.contrast)
+        }
+        v.space()
+        control(s,mut v,"next","forward.end.fill","Next track",48.0,28.0,s.theme.text,.Next)
+        v.space()
+        if s.repeat_one {
+                control(s,mut v,"repeat",if s.smart { "smart" } else { "repeatOne" },if s.smart { "Smart repeat" } else { "Repeat one" },48.0,22.0,s.theme.accent,.Repeat)
+        } else { control(s,mut v,"repeat","repeat",if s.repeat { "Repeat all" } else { "Repeat off" },48.0,22.0,if s.repeat { s.theme.accent } else { s.theme.subtle },.Repeat) }
+    }
+}
+
+priv fn playing_sheet(s: State,mut v: ui.View<Msg>) {
+    let song = s.queue[s.index]
+    let area = if s.full_art { v.width() } else { v.width()-48.0 }
+    let side = if s.full_art { v.width() } else { std.num.min(area,std.num.min(352.0f32,std.num.max(160.0f32,v.height()-400.0))) }
+    let title = ink(mut v,20.0,3,s.theme.text)
+    let artist = ink(mut v,16.0,0,s.theme.muted)
+    let label = ink(mut v,12.0,3,s.theme.muted)
+    let clock = ink(mut v,12.0,0,s.theme.muted)
+    let wash = v.style(ui.Style { gradient: .Some(ui.Gradient { from: color(s.player_wash),to: color(s.theme.base),vertical: true }) })
+    v.stack("sheet",ui.Box { h: .Fill,style: surface(mut v,s.theme.base,0.0) }) { mut v =>
+        let start = v.style(ui.Style { gradient: .Some(ui.Gradient { from: color(s.theme.base),to: color(s.player_wash),vertical: true }) })
+        v.col("gradient",ui.Box {}) { mut v =>
+            v.row("top",ui.Box { h: .Fixed(48.0),style: start }) { mut _v => }
+            v.row("wash",ui.Box { h: .Fixed(v.height()*0.65-48.0),style: wash }) { mut _v => }
+        }
+        v.col("content",ui.Box { h: .Fill }) { mut v =>
+            v.row("handle",ui.Box { h: .Fixed(12.0),justify: .Center,pad: ui.Insets { top: 2.0 } }) { mut v =>
+                v.row("grab",ui.Box { w: .Fixed(36.0),h: .Fixed(5.0),style: surface(mut v,s.theme.strong,2.5) }) { mut _v => }
+            }
+            v.row("header",ui.Box { h: .Fixed(44.0),pad: ui.Insets.xy(8.0,0.0),align: .Center }) { mut v =>
+                control(s,mut v,"close","down","Close now playing",44.0,24.0,s.theme.text,.Now)
+                v.spacer("balance",.Fixed(44.0),.Fixed(1.0))
+                v.space()
+                v.text("title","Now playing",label)
+                v.space()
+                control(s,mut v,"expand","expand","Expand artwork",44.0,24.0,s.theme.text,.FullArt)
+                control(s,mut v,"more","ellipsis","More playback options",44.0,24.0,s.theme.text,.ShowTools)
+            }
+            v.spacer("gap",.Fill,.Fixed(16.0))
+            v.scroll("page",ui.Box { h: .Fill,pad: ui.Insets.xy(if s.full_art { 0.0 } else { 24.0 },0.0) }) { mut v =>
+                v.row("author",ui.Box { h: .Fixed(side),justify: .Center }) { mut v =>
+                    if s.sheet_view.is_empty() {
+                        v.on_click(.SheetView("Lyrics"))
+                        v.describe(0,"Show lyrics")
+                        cover(s,mut v,artwork(s,song.album),side)
+                    } else {
+                        v.col("detail",ui.Box { w: .Fixed(side),h: .Fill }) { mut v =>
+                            if s.sheet_view=="Friends" { panel_friends(s,mut v) }
+                            else {
+                                v.scroll("lyrics",ui.Box { h: .Fill }) { mut v => lyrics_lines(s,mut v,false) }
+                            }
+                        }
+                    }
+                }
+
+                v.spacer("before-meta",.Fill,.Fixed(20.0))
+                v.row("track",ui.Box { h: .Fixed(44.0),align: .Center }) { mut v =>
+                    v.text_box("title",ui.tokens.fit(song.title,((area-42.0)/10.0).to_u64(),.Right),.Fill,.Fixed(28.0),title)
+                    if !song.identity.is_empty() {
+                        control(s,mut v,"like",if song.liked { "heart.fill" } else { "heart" },"Favorite playing track",44.0,24.0,if song.liked { s.theme.accent } else { s.theme.text },.Like)
+                    }
+                }
+                let line = if song.record.is_empty() { song.artist.clone() } else { "${song.artist} · ${song.record}" }
+                v.spacer("meta-gap",.Fill,.Fixed(5.0))
+                v.text_box("sub",ui.tokens.fit(line,(area/8.3).to_u64(),.Right),.Fill,.Fixed(20.0),artist)
+                if !s.error.is_empty() { v.text("error",s.error,label) }
+                v.spacer("seek-gap",.Fill,.Fixed(24.0))
+                slider(s,mut v,"position",area,s.elapsed.to_f32()/1000.0,song.ms.to_f32()/1000.0,false)
+                v.row("times",ui.Box { h: .Fixed(23.0),pad: ui.Insets { top: 8.0 } }) { mut v =>
+                    v.text("elapsed",stamp(s.elapsed),clock)
+                    v.space()
+                    v.text("duration",stamp(song.ms),clock)
+                }
+                v.spacer("before-controls",.Fill,.Fixed(20.0))
+                sheet_controls(s,mut v)
+                if s.player_tools {
+                v.spacer("before-volume",.Fill,.Fixed(20.0))
+                v.row("volume",ui.Box { h: .Fixed(32.0),align: .Center,gap: 12.0 }) { mut v =>
+                    icon(s,mut v,"mute",if s.volume>0.0 { "speaker.wave.2" } else { "speaker.slash" },20.0,s.theme.muted,.Volume(if s.volume>0.0 { 0.0 } else { 0.7 }))
+                    slider(s,mut v,"value",area-44.0,s.volume,1.0,true)
+                }
+                pill(s,mut v,"stop","Stop and clear queue",.ClearPlayback)
+                }
+                v.spacer("before-actions",.Fill,.Fixed(16.0))
+                v.row("actions",ui.Box { h: .Fixed(44.0),align: .Center }) { mut v =>
+                    v.space()
+                    if !s.devices.items.is_empty() || !s.remote.label.is_empty() {
+                        device_button(s,mut v,true)
+                        v.space()
+                    }
+                    control(s,mut v,"lyrics","mic","Lyrics",44.0,24.0,if s.sheet_view=="Lyrics" { s.theme.text } else { s.theme.muted },.SheetView("Lyrics"))
+                    v.space()
+                    control(s,mut v,"friends","person.2","Friends",44.0,24.0,if s.sheet_view=="Friends" { s.theme.text } else { s.theme.muted },.SheetView("Friends"))
+                    v.space()
+                    if song.id<2000000000 {
+                        control(s,mut v,"radio","radio","Start radio",44.0,24.0,s.theme.muted,.PlayerRadio)
+                        v.space()
+                    }
+                    control(s,mut v,"queue","list.bullet","Up next",44.0,24.0,s.theme.muted,.Queue)
+                    v.space()
+                }
+                v.spacer("queue-gap",.Fill,.Fixed(20.0))
+                v.row("rule",ui.Box { h: .Fixed(1.0),style: surface(mut v,s.theme.hover,0.0) }) { mut _v => }
+                if !s.origin.is_empty() {
+                    v.row("origin",ui.Box { h: .Fixed(32.0),align: .Center,pad: ui.Insets { left: 6.0 } }) { mut v =>
+                        v.on_click(.Origin)
+                        v.describe(0,"Playing from ${s.origin}")
+                        v.text("label","Playing from ${s.origin}",ink(mut v,12.0,0,s.theme.subtle))
+                    }
+                }
+                v.row("next",ui.Box { h: .Fixed(50.0),align: .Center,pad: ui.Insets { left: 6.0,top: 6.0 } }) { mut v =>
+                    v.text("title","Up next",title)
+                    v.space()
+                    if s.account.playlists { control(s,mut v,"save","save","Save as playlist",44.0,18.0,s.theme.muted,.QueueForm) }
+                    if s.index+1<upcoming_end(s) {
+                        v.row("clear",ui.Box { w: .Fixed(44.0),h: .Fixed(44.0),align: .Center }) { mut v =>
+                            v.on_click(.ClearNext)
+                            v.describe(0,"Clear upcoming tracks")
+                            v.text("clear","Clear",label)
+                        }
+                    }
+                }
+                if s.queue_form { creation(s,mut v) }
+                let auto=upcoming_end(s)
+                let end = std.num.min(s.index+11,s.queue.len())
+                for i in s.index+1..end {
+                    if auto==i { autoplay_row(s,mut v) }
+                    let next = s.queue[i]
+                    v.row_ix(i,ui.Box { h: .Fixed(56.0),align: .Center,gap: 10.0 }) { mut v =>
+                        v.on_click(.Jump(i))
+                        v.describe(0,next.title)
+                        cover(s,mut v,artwork(s,next.album),40.0)
+                        v.col("text",ui.Box {}) { mut v =>
+                            v.text_box("title",next.title,.Fill,.Fixed(22.0),ink(mut v,14.0,2,s.theme.text))
+                            v.text_box("artist",next.artist,.Fill,.Fixed(16.0),clock)
+                        }
+                    }
+                }
+                if auto==end { autoplay_row(s,mut v) }
+                if end<s.queue.len() { pill(s,mut v,"all","Show all",.Queue) }
+            }
+        }
+    }
+    v.key(.Escape,ui.Mods {},.Now)
+    v.key(.Space,ui.Mods {},.Toggle)
+}

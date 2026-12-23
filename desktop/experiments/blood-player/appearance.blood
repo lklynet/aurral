@@ -1,0 +1,125 @@
+namespace aurral
+
+priv struct Palette {
+    chrome: u32 = 0x050505
+    base: u32 = 0
+    raised: u32 = 0x0e0e0e
+    popover: u32 = 0x0e0e0e
+    hover: u32 = 0x1b1b1b
+    selected: u32 = 0x1e1e1e
+    text: u32 = 0xffffff
+    muted: u32 = 0xb3b3b3
+    subtle: u32 = 0x8a8a8a
+    accent: u32 = 0xffffff
+    contrast: u32 = 0
+    border: u32 = 0x212121
+    strong: u32 = 0x373737
+    immersive: bool = true
+    light: bool = false
+    tone: u64 = 0
+}
+
+priv fn active_tone(s: State) -> u64 {
+    if s.index>=s.queue.len() { return 0 }
+    let id=s.queue[s.index].album
+    if id==0 { return 0 }
+    for item in s.covers { if item.album==id { return item.tone } }
+    s.theme.tone
+}
+
+priv fn apply_palette(mut s: State,value: str,tone: u64) {
+    let f=value.split(",")
+    s.theme.tone=tone
+    if f.len()!=15 { return }
+    let p=Palette {
+        chrome:num(f[0]).to_u32(),base:num(f[1]).to_u32(),raised:num(f[2]).to_u32(),popover:num(f[3]).to_u32(),
+        hover:num(f[4]).to_u32(),selected:num(f[5]).to_u32(),text:num(f[6]).to_u32(),muted:num(f[7]).to_u32(),
+        subtle:num(f[8]).to_u32(),accent:num(f[9]).to_u32(),contrast:num(f[10]).to_u32(),border:num(f[11]).to_u32(),
+        strong:num(f[12]).to_u32(),immersive:f[13]=="true",light:f[14]=="light",tone
+    }
+    if !s.web && (p.text!=s.theme.text || p.muted!=s.theme.muted || p.subtle!=s.theme.subtle || p.accent!=s.theme.accent || p.contrast!=s.theme.contrast) { s.retint=true }
+    s.theme=move p
+}
+
+priv fn scheme_choice(s: State,mut v: ui.View<Msg>,i: u64,area: f32) {
+    let selected=s.prefs.rows[i].value
+    let tags=["system","light","dark"]
+    let icons=["monitor","sun","moon"]
+    let labels=["System","Light","Dark"]
+    v.row("modes",ui.Box { pad:ui.Insets.xy(4.0,4.0),gap:4.0 }) { mut v =>
+        for j in 0u64..3u64 {
+            let active=selected==tags[j]
+            let st=v.style(ui.Style { radius:8.0,bg:if active { .Some(color(s.theme.selected)) } else { .None },hover_bg:.Some(color(s.theme.hover)) })
+            let rgb=if active { s.theme.text } else { s.theme.muted }
+            v.row_ix(j,ui.Box { style:st,align:.Center,justify:.Center,gap:6.0,h:.Fixed(if area<500.0 { 44.0 } else { 36.0 }) }) { mut v =>
+                v.on_click(.PrefAction(i,tags[j].clone()))
+                v.describe(0,labels[j])
+                glyph(s,mut v,"symbol",icons[j],14.0,rgb)
+                v.text("label",labels[j],ink(mut v,13.0,2,rgb))
+            }
+        }
+    }
+}
+
+priv fn disc(mut c: ui.canvas.Ctx,base: u32,text: u32,accent: u32) {
+    // Chords perpendicular to the 135° CSS gradient keep the circular edge on both renderers.
+    for j in 0u64..44u64 {
+        let y=j.to_f32()-21.5
+        let x=std.f32.sqrt(484.0f32-y*y)*0.70710678f32
+        let mid=22.0f32+y*0.70710678f32
+        let tone=if y<0.0 { base } else if y<12.45 { text } else { accent }
+        c.line(ui.canvas.Pt.new(mid-x,mid+x),ui.canvas.Pt.new(mid+x,mid-x),ui.canvas.StrokeStyle { width:1.8,ink:color(tone) })
+    }
+}
+
+priv fn theme_grid(s: State,mut v: ui.View<Msg>,first: u64,end: u64,compact: bool) {
+    let cols=if compact { 3u64 } else { 6u64 }
+    v.col("grid",ui.Box { gap:4.0,pad:ui.Insets.xy(8.0,10.0) }) { mut v =>
+        let start=first
+        while start<end {
+            v.row_ix(start,ui.Box { gap:4.0,h:.Fixed(83.0) }) { mut v =>
+                for j in 0..cols {
+                    let i=start+j
+                    if i>=end { v.col_ix(i,ui.Box {}) { mut _v => }; continue }
+                    let item=s.prefs.rows[i]
+                    let active=item.help=="active"
+                    let custom=item.option.is_empty()
+                    let tile=v.style(ui.Style { radius:6.0,hover_bg:.Some(color(s.theme.hover)) })
+                    v.col_ix(i,ui.Box { style:tile,h:.Fill,align:.Center,justify:.Center,gap:4.0 }) { mut v =>
+                        v.on_click(.PrefAction(i,""))
+                        v.describe(0,if custom { "Create custom theme" } else { item.title.clone() })
+                        let outline=v.style(ui.Style { radius:26.0,border_w:if active { 2.0 } else { 0.0 },border:.Some(color(s.theme.text)) })
+                        v.row("outline",ui.Box { w:.Fixed(52.0),h:.Fixed(52.0),style:outline,align:.Center,justify:.Center }) { mut v =>
+                            let border=v.style(ui.Style { radius:22.0,clip_children:true,border_w:1.0,border:.Some(color(s.theme.strong)),bg:.Some(color(if custom { s.theme.selected } else { s.theme.raised })) })
+                            v.stack("circle",ui.Box { w:.Fixed(44.0),h:.Fixed(44.0),style:border }) { mut v =>
+                                if custom {
+                                    v.row("add",ui.Box { h:.Fill,align:.Center,justify:.Center }) { mut v =>
+                                        glyph(s,mut v,"plus","plus",18.0,s.theme.text)
+                                    }
+                                } else {
+                                    let values=item.value.split(",")
+                                    if values.len()==3 {
+                                        let base=num(values[0]).to_u32()
+                                        let text=num(values[1]).to_u32()
+                                        let accent=num(values[2]).to_u32()
+                                        v.canvas("sample",ui.Size { w:44.0,h:44.0 }) { mut c,_ =>
+                                            disc(mut c,base,text,accent)
+                                            if active {
+                                                c.arc(ui.canvas.Pt.new(22.0,22.0),4.5,0.0,6.28318,ui.canvas.StrokeStyle { width:9.0,ink:color(s.theme.text) })
+                                                let check=ui.canvas.StrokeStyle { width:1.0,ink:color(s.theme.base) }
+                                                c.line(ui.canvas.Pt.new(18.0,22.0),ui.canvas.Pt.new(21.0,25.0),check)
+                                                c.line(ui.canvas.Pt.new(21.0,25.0),ui.canvas.Pt.new(26.0,19.0),check)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        v.text("name",item.title,ink(mut v,12.0,if active || custom { 2 } else { 0 },if active || custom { s.theme.text } else { s.theme.muted }))
+                    }
+                }
+            }
+            start+=cols
+        }
+    }
+}

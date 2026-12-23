@@ -1,0 +1,171 @@
+namespace aurral
+
+priv struct ExtensionAction { label: str, key: str, target: str = "" }
+priv struct Extension {
+    kind: str, title: str, detail: str, meta: str, key: str
+    image: u64 = 0, play: str = "", actions: Vec<ExtensionAction> = []
+}
+priv struct Extensions {
+    homes: Vec<Extension> = []
+    actions: Vec<ExtensionAction> = []
+    rows: Vec<Extension> = []
+    refresh: bool = false
+    pending: bool = false
+    load: bool = false
+    groups: bool = false
+    search: bool = false
+    album: bool = false
+    artist: bool = false
+    playlist: bool = false
+    discover: bool = false
+    tab: str = ""
+    grouped: bool = false
+    notice: str = ""
+    expanded: u64 = NONE
+    generation: u64 = 0
+}
+
+priv fn next_extensions(mut s: State) {
+    if s.extras.refresh { s.extras.refresh=false; s.client.request="placements"; return }
+    if !s.extras.load || s.reload || s.loading { return }
+    s.extras.load=false
+    let enabled=match s.route {
+        "plugin"=>true
+        "search"=>s.extras.search && s.query.len()>1
+        "discover"=>s.extras.discover
+        "album"=>s.extras.album || s.extras.groups
+        "artist"=>s.extras.artist
+        "playlist"=>s.extras.playlist
+        _=>false
+    }
+    if !enabled { s.extras.rows.clear(); return }
+    let key=if s.route=="album" { "${s.lead}" } else { s.ref_id.clone() }
+    s.extras.generation+=1
+    s.client.request="sections\t${s.extras.generation}\t${s.route}\t${key}\t${s.query}"
+}
+
+priv fn extensions_reply(mut s: State,req: str,body: str) {
+    let lines=body.lines()
+    let header=lines[0].split("\t")
+    if req=="placements" {
+        if header.len()!=7 { return }
+        s.extras.groups=header[1]=="true"
+        s.extras.search=header[2]=="true"
+        s.extras.artist=header[3]=="true"
+        s.extras.album=header[4]=="true"
+        s.extras.playlist=header[5]=="true"
+        s.extras.discover=header[6]=="true"
+        s.extras.homes.clear()
+        s.extras.actions.clear()
+        for i in 1..lines.len() {
+            let f=lines[i].split("\t")
+            if f.len()==5 && f[0]=="home" {
+                s.extras.homes.push(Extension { kind:"home",title:f[1].clone(),detail:f[2].clone(),key:f[3].clone(),meta:f[4].clone() })
+            } else if f.len()==4 && f[0]=="action" {
+                s.extras.actions.push(ExtensionAction { label:f[1].clone(),target:f[2].clone(),key:f[3].clone() })
+            }
+        }
+        s.extras.load=true
+        return
+    }
+    if s.reload || s.loading || s.extras.load || !req.starts_with("sections\t${s.extras.generation}\t${s.route}\t") { return }
+    s.extras.rows.clear()
+    s.extras.tab=""
+    if header[0]!="sections" {
+        if s.route=="plugin" { s.failed=true }
+        return
+    }
+    for i in 1..lines.len() {
+        let f=lines[i].split("\t")
+        if f.len()<7 { continue }
+        if f[0]=="group" { s.extras.tab=f[1].clone(); continue }
+        let item=Extension { kind:f[0].clone(),title:f[1].clone(),detail:f[2].clone(),meta:f[3].clone(),key:f[4].clone(),image:num(f[5]),play:f[6].clone() }
+        if item.kind=="header" { s.title=item.title.clone(); s.lead=item.image }
+        let k=7u64
+        while k+1<f.len() {
+            item.actions.push(ExtensionAction { label:f[k].clone(),key:f[k+1].clone() })
+            k+=2
+        }
+        s.extras.rows.push(move item)
+    }
+}
+
+priv fn invoke(mut s: State,id: str) {
+    if id.is_empty() || s.extras.pending || !s.client.request.is_empty() { return }
+    let body="invoke\t${id}"
+    for item in s.extras.rows {
+        if item.kind!="field" { continue }
+        if item.detail.contains("\t") || item.detail.contains("\n") || item.detail.contains("\r") {
+            s.extras.notice="Enter a single line."
+            return
+        }
+        body.push("\n${item.key}\t${item.detail}")
+    }
+    s.client.request=move body
+    s.extras.pending=true
+    s.extras.notice=""
+}
+
+priv fn plugin_action(mut s: State,i:u64) {
+    if i>=s.extras.actions.len() || s.extras.pending || !s.client.request.is_empty() { return }
+    let action=s.extras.actions[i].clone()
+    let request="plugin-action\t${action.key}"
+    if action.target=="track" {
+        let tracks=selected_songs(s)
+        for t in tracks { if t.id>0 && t.id<2000000000 { request.push("\t${t.id}") } }
+    } else if s.menu<s.songs.len() {
+        request.push("\t${s.songs[s.menu].ref_id}")
+    } else if action.target=="album" { request.push("\t${s.lead}") }
+    else if action.target!="playlists" { request.push("\t${s.ref_id}") }
+    s.menu=NONE
+    s.more=false
+    s.extras.pending=true
+    s.extras.notice=""
+    s.client.request=move request
+}
+
+priv fn action_result(mut s: State,body: str) {
+    let rows=body.lines()
+    if rows.is_empty() { return }
+    let header=rows[0].split("\t")
+    if header[0]=="play" && header.len()>3 {
+        let parsed=State {}
+        decode(mut parsed,body)
+        if parsed.failed || parsed.songs.is_empty() { s.extras.notice="No playable tracks"; return }
+        enqueue(mut s,parsed.songs,0)
+        s.origin=header[3].clone()
+        s.source=Source { route:s.route.clone(),key:s.ref_id.clone() }
+        return
+    }
+    if header[0]=="redirect" && header.len()>3 {
+        visit(mut s,header[1],header[3],header[2],true)
+        return
+    }
+    if header[0]=="refresh" {
+        s.extras.refresh=header.len()>2 && header[2]=="true"
+        s.extras.load=true
+    }
+    s.extras.notice=if header.len()>1 { header[1].clone() } else { "Couldn't complete the request." }
+}
+
+priv fn action_dialog(s:State,mut v:ui.View<Msg>,compact:bool) {
+    let width=std.num.min(560.0f32,v.width()-32.0)
+    let height=std.num.min(v.height()-60.0,140.0+s.prefs.rows.len().to_f32()*68.0)
+    let scrim=v.style(ui.Style { overlay:true,blocks_input:true,bg:.Some(ui.Color.from_rgb(0,0.72)) })
+    let panel=v.style(ui.Style { overlay:true,blocks_input:true,bg:.Some(color(s.theme.base)),border_w:1.0,border:.Some(color(s.theme.border)),radius:14.0,clip_children:true })
+    v.stack("action-dialog",ui.Box { h:.Fill,style:scrim }) { mut v =>
+        v.key(.Escape,ui.Mods {},.Dismiss)
+        v.rect("backdrop",ui.Box.fill())
+        v.on_click(.Dismiss)
+        v.decorative()
+        v.col("wrap",ui.Box { h:.Fill,justify:.Center,align:.Center }) { mut v =>
+            v.col("dialog",ui.Box { w:.Fixed(width),h:.Fixed(height),style:panel,pad:ui.Insets.xy(20.0,16.0),gap:14.0 }) { mut v =>
+                v.row("header",ui.Box { align:.Center,h:.Fixed(32.0) }) { mut v =>
+                    v.text_box("title",s.prefs.title,.Fill,.Hug,ink(mut v,20.0,3,s.theme.text))
+                    control(s,mut v,"close","xmark","Close dialog",32.0,14.0,s.theme.text,.Dismiss)
+                }
+                v.scroll("dialog-body",ui.Box { h:.Fill }) { mut v => settings_body(s,mut v,compact,width-40.0) }
+            }
+        }
+    }
+}

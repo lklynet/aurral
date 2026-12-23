@@ -1,0 +1,197 @@
+namespace aurral
+
+priv fn reset_shuffle(mut s: State) {
+    s.revision+=1
+    s.remote.owned=true
+    s.shuffled = false
+    s.original.clear()
+    s.radio_seed = NONE
+    s.shuffle_request = ""
+}
+
+priv fn remove_item(mut s: State, i: u64) {
+    if i >= s.queue.len() { return }
+    reset_shuffle(mut s)
+    let _ = s.queue.remove(i) catch { _ => return }
+    s.dirty = true
+    if i < s.index { s.index -= 1 }
+    else if i == s.index {
+        if s.queue.is_empty() {
+            stop_playback(mut s)
+        } else {
+            let next = std.num.min(i,s.queue.len()-1)
+            if s.playing { jump(mut s,next) }
+            else { s.index = next; s.elapsed = 0; s.resume=true }
+        }
+    }
+}
+
+priv fn move_up(mut s: State, i: u64) {
+    if i == 0 || i >= s.queue.len() { return }
+    reset_shuffle(mut s)
+    s.dirty = true
+    let song = s.queue[i].clone()
+    s.queue[i] = s.queue[i-1].clone()
+    s.queue[i-1] = move song
+    if s.index == i { s.index -= 1 }
+    else if s.index == i-1 { s.index += 1 }
+}
+
+priv fn begin_save(mut s: State) {
+    if s.busy || s.draft.is_empty() { return }
+    if s.route == "blocked" && !s.show_queue && !s.queue_form {
+        s.post = "block\t${s.draft}"
+        s.busy = true
+        return
+    }
+    let body = "playlist\t${s.draft}"
+    if s.show_queue || s.queue_form {
+        for item in s.queue {
+            if item.album == 0 || item.id >= 2000000000 {
+                s.error = "Only Library tracks can be saved from this queue."
+                return
+            }
+            body.push(membership(item))
+        }
+    }
+    s.post = move body
+    s.busy = true
+    s.error = ""
+}
+
+priv fn submitted(mut s: State, success: bool) {
+    s.busy = false
+    s.refresh_links = true
+    if !s.editing.is_empty() {
+        let current=s.route=="playlist" && s.ref_id==s.editing
+        s.editing=""
+        if !success { s.error="Couldn’t update playlist. Check your access and try again." }
+        if current { reload(mut s,1) }
+        return
+    }
+    if !success { s.error = "Couldn’t save. Check your access and try again."; return }
+    s.draft = ""
+    s.form = false
+    if s.queue_form { s.queue_form=false; visit(mut s,"playlists","Playlists","",false) }
+    else if s.route == "blocked" && !s.show_queue && !s.queue_form { reload(mut s,1) }
+    else if s.route == "templates" || s.route=="flows" { visit(mut s,"flows","Flows","",false) }
+    else { visit(mut s,"playlists","Playlists","",false) }
+}
+
+priv fn creation(s: State, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { color: .Some(color(s.theme.text)), bg: .Some(color(s.theme.border)),radius: 8.0,pad: ui.Insets.xy(10.0,5.0) })
+    v.row("create",ui.Box { h: .Fixed(42.0), align: .Center, gap: 8.0 }) { mut v =>
+        v.field("name",if s.route == "blocked" && !s.show_queue && !s.queue_form { "Genre" } else { "Playlist name" },s.draft,ui.FieldSpec { w: .Fill,h: .Fixed(36.0),style: st }, |move name| .Name(move name))
+        pill(s,mut v,"save",if s.busy { "Saving…" } else { "Save" },.Save)
+        icon(s,mut v,"cancel","xmark",14.0,s.theme.muted,if s.queue_form { Msg.QueueForm } else { Msg.Form })
+    }
+}
+
+priv fn progress(mut s: State, ms: u64) {
+    if s.devices.attached || !s.playing || s.start { return }
+    if !s.seeking && ms > s.elapsed { s.listened += ms-s.elapsed }
+    if ms/5000!=s.elapsed/5000 { s.dirty=true }
+    s.seeking = false
+    s.elapsed = ms
+}
+
+priv fn play_event(mut s: State) -> str {
+    if s.devices.attached || !s.playing || s.index >= s.queue.len() || s.listened == 0 || s.counted { return "" }
+    let item = s.queue[s.index]
+    if item.id >= 2000000000 || item.album == 0 { return "" }
+    if s.announced && (item.ms <= 30000 || s.listened < std.num.min(item.ms/2,240000u64)) { return "" }
+    let kind = if s.announced { "played" } else { "listening" }
+    s.counted = s.announced
+    s.announced = true
+    "${kind}\t${item.id}\t${item.album}\t${item.title}\t${item.artist}\t${item.record}\t${item.ms}\t${item.stream}"
+}
+
+// Reuse the row codec for a paused queue. Never store a session token or an authenticated URL.
+priv fn snapshot(mut s: State) -> str {
+    if s.dirty && s.remote.owned { s.remote.publish=true }
+    s.remote.receipt=false
+    s.dirty = false
+    let src = s.source
+    let data = "${s.index}\ttracks\t${s.elapsed}\t${(s.volume*1000.0).to_u64()}\t${s.repeat}\t${s.repeat_one}\t${s.origin}\t${src.route}\t${src.page}\t${src.sort}\t${src.desc}\t${src.key}\t${src.query}\t${s.account.id}\t${s.account.username}\t${s.remote.server}\t${s.remote.seen}\t${s.playing}\t${s.shuffled}\t${s.smart}\t${s.autoplay}"
+    for item in s.queue { append_song(mut data,item) }
+    move data
+}
+
+priv fn append_song(mut data:str,item:Song) {
+        let liked=if item.liked { 1u64 } else { 0u64 }
+        if item.monitored { liked+=2 }
+        if item.automatic { liked+=4 }
+        data.push("\n${item.id}\t${item.album}\t${item.ms}\t${item.title}\t${item.artist}\t${item.record}\t${liked}\t${item.identity}\t${item.target}\t${item.ref_id}\t${item.stream}")
+}
+
+priv fn restore(mut s: State, data: str) {
+    let saved = State {}
+    decode(mut saved,data)
+    if saved.failed || saved.total >= saved.songs.len() { return }
+    s.index = saved.total
+    s.queue = saved.songs.clone()
+    s.resume=true
+    let h = data.lines()[0].split("\t")
+    if h.len()>=13 {
+        s.elapsed=std.num.min(num(h[2]),s.queue[s.index].ms)
+        s.volume=std.num.min(1000u64,num(h[3])).to_f32()/1000.0
+        s.repeat=h[4]=="true"
+        s.repeat_one=s.repeat && h[5]=="true"
+        s.origin=h[6].clone()
+        s.source=Source { route:h[7].clone(),page:num(h[8]),sort:num(h[9]),desc:h[10]=="true",key:h[11].clone(),query:h[12].clone() }
+        s.shuffled=s.source.route=="random"
+        s.smart=s.repeat_one && s.account.smart && h.len()>19 && h[19]=="true"
+    }
+}
+
+priv fn queue_shuffle(mut s: State) {
+    if s.index>=s.queue.len() { return }
+    s.remote.owned=true
+    if s.shuffled && s.original.len()!=s.queue.len() { reset_shuffle(mut s); return }
+    if s.shuffled {
+        let current_id = s.queue[s.index].id
+        let key = s.queue[s.index].stream.clone()
+        s.queue = s.original.clone()
+        for i in 0..s.queue.len() {
+            if s.queue[i].stream == key && s.queue[i].id == current_id { s.index=i; break }
+        }
+        s.original.clear()
+        s.shuffled = false
+    } else {
+        s.original = s.queue.clone()
+        let current = s.queue[s.index].clone()
+        s.queue[s.index] = s.queue[0].clone()
+        s.queue[0] = move current
+        s.index = 0
+        let n = s.queue.len()
+        let seed = s.clicked+s.elapsed+s.queue[0].id+1
+        while n > 2 {
+            seed = (seed % 2147483647)*48271 % 2147483647
+            let j = 1+seed%(n-1)
+            let item = s.queue[j].clone()
+            s.queue[j] = s.queue[n-1].clone()
+            s.queue[n-1] = move item
+            n -= 1
+        }
+        s.shuffled = true
+    }
+    s.dirty = true
+}
+
+priv fn favorite_result(mut s: State, success: bool) {
+    if !success { s.error = "Couldn’t update favorite" }
+    else {
+        if s.saving=="album:${s.record_key}" { s.record_liked = s.want_like }
+        for i in 0..s.songs.len() {
+            if s.songs[i].identity == s.saving { s.songs[i].liked = s.want_like }
+        }
+        for i in 0..s.queue.len() {
+            if s.queue[i].identity == s.saving { s.queue[i].liked = s.want_like; if !s.devices.attached { s.dirty=true } }
+        }
+        for i in 0..s.original.len() {
+            if s.original[i].identity == s.saving { s.original[i].liked = s.want_like }
+        }
+        if s.favorites { reload(mut s,if s.songs.len()==1 && s.page>1 { s.page-1 } else { s.page }) }
+    }
+    s.saving = ""
+}

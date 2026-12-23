@@ -1,0 +1,340 @@
+namespace aurral
+
+priv struct Setting {
+    kind: str, title: str, help: str, value: str, option: str, index: u64
+}
+
+priv struct SettingHit {
+    label: str, section: str, path: str
+}
+priv struct Preferences {
+    open: bool = false
+    path: str = ""
+    title: str = ""
+    link_changed: bool = false
+    load: bool = false
+    saving: bool = false
+    rows: Vec<Setting> = []
+    revision: u64 = 0
+    query: str = ""
+    search: bool = false
+    hits: Vec<SettingHit> = []
+    notice: str = ""
+    error: str = ""
+    expanded: u64 = NONE
+}
+
+priv const SECTIONS: [str;13] = ["profile","listening","appearance","my-plugins","desktop","library","downloads","connect","users","notifications","plugins","system","metadata"]
+priv const TITLES: [str;13] = ["Profile","Listening","Appearance","My plugins","Desktop","Library","Downloads","Connect","Users","Notifications","Plugins","System","Metadata"]
+priv const SECTION_ICON: [str;13] = ["person","headphones","monitor","puzzle","laptop","books.vertical","download","globe","person.2","bell","puzzle","activity","database"]
+
+priv fn section_allowed(s: State,path: str) -> bool {
+    for i in 0u64..13u64 {
+        if SECTIONS[i]==path { return i<4 || (i==4 && !s.web) || (i>4 && s.account.admin) }
+    }
+    false
+}
+
+priv fn open_settings(mut s: State,path: str) {
+    s.profile_menu=false
+    if !s.account.known && !s.client.pending { s.client.request="session" }
+    s.drawer=false
+    s.prefs=Preferences { open:true,path:path.clone(),load:true,link_changed:true }
+}
+
+priv fn close_settings(mut s: State) {
+    s.prefs=Preferences { link_changed:s.prefs.open && s.prefs.path!="dialog" }
+}
+
+priv fn setting_action(mut s: State,i: u64,selection: str) {
+    if i>=s.prefs.rows.len() || s.prefs.saving { return }
+    let item=s.prefs.rows[i].clone()
+    if item.kind=="link" { open_settings(mut s,item.option); return }
+    if item.kind=="profile" { own_profile(mut s); return }
+    if item.kind=="check" {
+        s.prefs.rows[i].value=if item.value=="true" { "false" } else { "true" }
+        return
+    }
+    if item.kind=="select" && !selection.is_empty() {
+        s.prefs.expanded=NONE
+        s.prefs.rows[i].value=selection.clone()
+        return
+    }
+    if (selection=="rotate" && item.kind=="api") || (selection.is_empty() && (item.kind=="choice" || item.kind=="select" || (item.kind=="button" && !item.option.is_empty()))) {
+        s.prefs.expanded=if s.prefs.expanded==i { NONE } else { i }
+        return
+    }
+    s.prefs.expanded=NONE
+    let request="apply\t${s.prefs.revision}\t${item.index}\t${selection}"
+    for row in s.prefs.rows {
+        if row.kind=="input" || row.kind=="select" || row.kind=="check" {
+            if row.value.contains("\t") || row.value.contains("\n") || row.value.contains("\r") {
+                s.prefs.error="Enter a single line."
+                return
+            }
+            let key=row.option.split("|")[0].clone()
+            request.push("\n${key}\t${row.value}")
+        }
+    }
+    s.client.request=move request
+    s.prefs.saving=true
+    s.prefs.notice=""
+    s.prefs.error=""
+}
+
+priv fn own_profile(mut s: State) {
+    close_settings(mut s)
+    s.profile_menu=false
+    let user=s.account.username.clone()
+    visit(mut s,"person",user,user,true)
+}
+
+priv fn settings_nav(s: State,mut v: ui.View<Msg>,compact: bool) {
+    let filter=std.text.lower(s.prefs.query)
+    let selected=s.prefs.path.split("/")[0].clone()
+    let tail=if compact { 16.0f32 } else { 10.0f32 }
+    v.col("navigation",ui.Box { w:if compact { .Fill } else { .Fixed(223.0) },h:.Fill,pad:ui.Insets.xy(tail,if compact { 0.0 } else { 14.0 }),style:surface(mut v,if compact { s.theme.base } else { s.theme.chrome },0.0) }) { mut v =>
+        if compact {
+            v.row("title",ui.Box { h:.Fixed(58.0),align:.Center }) { mut v =>
+                v.text("name","Settings",ink(mut v,20.0,3,s.theme.text))
+                v.space()
+                control(s,mut v,"close","xmark","Close settings",32.0,16.0,s.theme.text,.Dismiss)
+            }
+        }
+        let field=v.style(ui.Style { bg:.Some(color(s.theme.hover)),radius:6.0,font:ui.Font.sized(if compact { 16.0 } else { 13.0 },16),color:.Some(color(s.theme.text)),pad:ui.Insets.xy(6.0,2.0) })
+        v.row("search",ui.Box { h:.Fixed(if compact { 36.0 } else { 32.0 }),pad:ui.Insets.xy(10.0,0.0),align:.Center,gap:4.0,style:surface(mut v,s.theme.hover,6.0) }) { mut v =>
+            glyph(s,mut v,"search","magnifyingglass",14.0,s.theme.muted)
+            v.field("query","Search settings",s.prefs.query,ui.FieldSpec {w:.Fill,h:.Fill,style:field},|move q| .PrefQuery(move q))
+        }
+        v.scroll("sections",ui.Box { h:.Fill }) { mut v =>
+            if !filter.is_empty() {
+                v.spacer("gap",.Fill,.Fixed(12.0))
+                if !s.prefs.search && s.prefs.hits.is_empty() { v.text("nothing","No results",ink(mut v,14.0,1,s.theme.muted)) }
+                for i in 0..s.prefs.hits.len() {
+                    let hit=s.prefs.hits[i]
+                    let st=v.style(ui.Style { hover_bg:.Some(color(s.theme.hover)),radius:6.0 })
+                    v.col_ix(i,ui.Box { h:.Fixed(54.0),gap:2.0,pad:ui.Insets.xy(8.0,6.0),justify:.Center,style:st }) { mut v =>
+                        v.on_click(.Settings(hit.path.clone()))
+                        v.describe(0,hit.label)
+                        v.text_box("label",hit.label,.Fill,.Fixed(20.0),ink(mut v,14.0,2,s.theme.text))
+                        if hit.label!=hit.section { v.text("section",hit.section,ink(mut v,12.0,1,s.theme.muted)) }
+                    }
+                }
+                return
+            }
+            for i in 0u64..12u64 {
+                let path=SECTIONS[i]
+                if !section_allowed(s,path) { continue }
+                if i==0 || i==5 || i==7 {
+                    let label=if i==0 { "Account" } else if i==5 { "Music" } else { "Server" }
+                    v.row("group${i}",ui.Box { h:.Fixed(if compact { if i==0 { 37.0 } else { 48.0 } } else if i==0 { 33.0 } else { 33.0 }),pad:ui.Insets { left:8.0,top:8.0 },align:.Center }) { mut v =>
+                        v.text("title",label,ink(mut v,13.0,2,s.theme.subtle))
+                    }
+                }
+                let active=selected==path
+                let style=v.style(ui.Style { bg:if active { .Some(color(s.theme.selected)) } else { .None },hover_bg:.Some(color(s.theme.hover)),radius:6.0 })
+                let rgb=if active { s.theme.text } else { s.theme.muted }
+                v.row_ix(i,ui.Box { h:.Fixed(if compact { 45.0 } else { 32.5 }),style:style,gap:10.0,pad:ui.Insets.xy(8.0,0.0),align:.Center }) { mut v =>
+                    v.on_click(.Settings(path.clone()))
+                    v.describe(0,TITLES[i])
+                    glyph(s,mut v,"icon",SECTION_ICON[i],16.0,rgb)
+                    v.text("name",TITLES[i],ink(mut v,if compact { 16.0 } else { 14.0 },1,rgb))
+                }
+            }
+        }
+    }
+}
+
+priv fn rule(s: State,mut v: ui.View<Msg>,name: str) {
+    v.row(name,ui.Box { h:.Fixed(1.0),style:surface(mut v,s.theme.border,0.0) }) { mut _v => }
+}
+
+priv fn pref_button(s: State,mut v: ui.View<Msg>,key: str,label: str,move message: Msg) {
+    let style=v.style(ui.Style { bg:.Some(color(s.theme.raised)),border:.Some(color(s.theme.border)),border_w:1.0,hover_bg:.Some(color(s.theme.border)),radius:6.0,color:.Some(color(s.theme.muted)),font:ui.Font.sized(13.0,18),pad:ui.Insets.xy(10.0,4.0) })
+    v.button_box(key,label,.Hug,.Fixed(26.0),style,move message)
+}
+
+priv fn switch_view(s: State,mut v: ui.View<Msg>,active: bool) {
+    v.row("switch",ui.Box { w:.Fixed(32.0),h:.Fixed(16.0),pad:ui.Insets.xy(1.0,1.0),align:.Center,justify:if active { .End } else { .Start },style:surface(mut v,if active { s.theme.accent } else { s.theme.strong },8.0) }) { mut v =>
+        v.row("thumb",ui.Box { w:.Fixed(14.0),h:.Fixed(14.0),style:surface(mut v,if active { s.theme.contrast } else { s.theme.text },7.0) }) { mut _v => }
+    }
+}
+
+priv fn pref_caption(s: State,mut v: ui.View<Msg>,item: Setting,space: f32) {
+    let max_chars=(std.num.max(84.0f32,space)/6.25).to_u64()
+    v.col("label",ui.Box { gap:1.0 }) { mut v =>
+        if !item.title.is_empty() { v.text_box("title",item.title,.Fill,.Fixed(18.0),ink(mut v,14.0,1,s.theme.text)) }
+        if !item.help.is_empty() { wrapped_text(s,mut v,"help",item.help,max_chars,13.0) }
+    }
+}
+
+priv fn preference_row(s: State,mut v: ui.View<Msg>,i: u64,area: f32) {
+    let item=s.prefs.rows[i]
+    let kind=item.kind
+    if kind=="description" {
+        v.col_ix(i,ui.Box { pad:ui.Insets.xy(16.0,12.0) }) { mut v => pref_caption(s,mut v,item,area-34.0) }
+        return
+    }
+    let small=area<500.0
+    let stack=(small && (item.value.len()>18 || kind=="profile" || kind=="button" || (kind=="choice" || kind=="select") || item.option=="profile/aurral-account")) || kind=="api"  || kind=="input"
+    let st=v.style(ui.Style {hover_bg:if kind=="link" { .Some(color(s.theme.raised)) } else { .None } })
+    let help=ink(mut v,13.0,0,s.theme.muted)
+    let end=if (kind=="toggle" || kind=="check") { 44.0f32 } else if kind=="link" || kind=="info" { 40.0+std.num.min(area/2.0,item.value.len().to_f32()*6.8) } else { 122.0f32 }
+    let expanded=s.prefs.expanded==i
+    let size=if kind=="link" && item.help.is_empty() { 17.0f32 } else if item.help.is_empty() { 15.0f32 } else { 12.0f32 }
+    v.col_ix(i,ui.Box { style:st,pad:ui.Insets.xy(16.0,size),gap:8.0 }) { mut v =>
+        if kind=="link" || (kind=="toggle" || kind=="check") || (kind=="choice" || kind=="select") {
+            v.on_click(.PrefAction(i,""))
+            v.describe(0,item.title)
+        }
+        if stack { pref_caption(s,mut v,item,area-34.0) }
+        v.row("content",ui.Box { align:.Center,gap:8.0 }) { mut v =>
+            if !stack && !item.title.is_empty() { pref_caption(s,mut v,item,area-34.0-end) }
+            if (kind=="toggle" || kind=="check") { switch_view(s,mut v,item.value=="true") }
+            else if kind=="button" { pref_button(s,mut v,"do",item.value,.PrefAction(i,"")) }
+            else if kind=="input"  {
+                let input=v.style(ui.Style { bg:.Some(color(s.theme.hover)),radius:6.0,font:ui.Font.sized(14.0,16),color:.Some(color(s.theme.text)),pad:ui.Insets.xy(10.0,4.0) })
+                v.field("input",item.title,item.value,ui.FieldSpec {w:.Fill,h:.Fixed(36.0),style:input},|move text| .PrefInput(i,move text))
+            } else if kind=="api" {
+                v.text_box("mask",if small { "••••••••••••••••••••••" } else { "••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••" },.Fill,.Fixed(24.0),help)
+                control(s,mut v,"show","eye","Reveal API key",28.0,14.0,s.theme.muted,.PrefAction(i,"show"))
+                control(s,mut v,"copy","copy","Copy API key",28.0,14.0,s.theme.muted,.PrefAction(i,"copy"))
+                pref_button(s,mut v,"rotate","Rotate",.PrefAction(i,"rotate"))
+            } else {
+                if !item.value.is_empty() {
+                    let max=if stack { (area-64.0).to_u64()/7 } else { std.num.max(12u64,(area/14.0).to_u64()) }
+                    let value=ui.tokens.fit(item.value,max,.Right)
+                    v.text("value",value,help)
+                }
+                if kind=="profile" { pref_button(s,mut v,"view",item.option,.MyProfile) }
+                if kind=="link" { glyph(s,mut v,"go","chevron.right",16.0,s.theme.muted) }
+                if (kind=="choice" || kind=="select") { glyph(s,mut v,"down","down",16.0,s.theme.muted) }
+            }
+        }
+        if expanded && (kind=="choice" || kind=="select") {
+            let choices=item.option.split("|")
+            let first=if kind=="select" { 1u64 } else { 0u64 }
+            for k in first..choices.len() { pref_button(s,mut v,"option${k}",choices[k],.PrefAction(i,choices[k].clone())) }
+        }
+        if expanded && (kind=="button" || kind=="api") {
+            v.text("question",item.option,ink(mut v,14.0,2,s.theme.text))
+            v.row("confirm",ui.Box { gap:8.0 }) { mut v =>
+                pref_button(s,mut v,"yes","Confirm",.PrefAction(i,"yes"))
+                pref_button(s,mut v,"no","Cancel",.PrefAction(i,if kind=="api" { "rotate" } else { "" }))
+            }
+        }
+    }
+}
+
+priv fn settings_body(s: State,mut v: ui.View<Msg>,compact: bool,area: f32) {
+    let st=v.style(ui.Style { bg:.Some(color(s.theme.raised)),radius:12.0,clip_children:true,border:.Some(color(s.theme.border)),border_w:1.0 })
+    let meta=ink(mut v,13.0,1,s.theme.muted)
+    if !s.prefs.error.is_empty() {
+        v.row("error",ui.Box { align:.Center,gap:8.0,h:.Fixed(48.0) }) { mut v =>
+            v.text_box("message",s.prefs.error,.Fill,.Hug,meta)
+            pref_button(s,mut v,"retry","Try again",.Settings(s.prefs.path.clone()))
+        }
+    }
+    if !s.prefs.notice.is_empty() { v.text_box("notice",s.prefs.notice,.Fill,.Fixed(36.0),meta) }
+    if s.prefs.revision==0 && s.prefs.error.is_empty() { v.text("loading","Loading…",meta) }
+    for i in 0..s.prefs.rows.len() {
+        let item=s.prefs.rows[i]
+        if item.kind=="note" {
+            v.col_ix(i,ui.Box { pad:ui.Insets.xy(0.0,10.0) }) { mut v => pref_caption(s,mut v,item,area) }
+            continue
+        }
+        if item.kind!="group" { continue }
+        let end=i+1
+        while end<s.prefs.rows.len() && s.prefs.rows[end].kind!="group" && s.prefs.rows[end].kind!="note" { end+=1 }
+        v.col_ix(i,ui.Box {}) { mut v =>
+            if i>0 { v.spacer("gap",.Fill,.Fixed(if compact { 28.0 } else { 36.0 })) }
+            if !item.title.is_empty() {
+                if i==0 { v.spacer("top",.Fill,.Fixed(4.0)) }
+                v.row("heading",ui.Box { h:.Fixed(26.0),align:.Center,gap:8.0 }) { mut v =>
+                    v.text_box("title",item.title,.Fill,.Fixed(26.0),ink(mut v,18.0,3,s.theme.text))
+                    if !item.value.is_empty() {
+                        pref_button(s,mut v,"add",item.value,.Settings(item.option.clone()))
+                    }
+                }
+                v.spacer("below",.Fill,.Fixed(12.0))
+            }
+            if end>i+1 {
+                v.col("rows",ui.Box { style:st,pad:ui.Insets.xy(1.0,1.0) }) { mut v =>
+                    let start=i+1
+                    while start<end && s.prefs.rows[start].kind=="theme" { start+=1 }
+                    if start>i+1 { theme_grid(s,mut v,i+1,start,compact) }
+                    for j in start..end {
+                        if s.prefs.rows[j].kind=="scheme" { scheme_choice(s,mut v,j,area); continue }
+                        if j>i+1 { rule(s,mut v,"line${j}") }
+                        preference_row(s,mut v,j,area)
+                    }
+                }
+            }
+        }
+    }
+    v.spacer("bottom",.Fill,.Fixed(28.0))
+}
+
+priv fn settings_pane(s: State,mut v: ui.View<Msg>,compact: bool,width: f32) {
+    let area=std.num.min(720.0f32,width-if compact { 32.0 } else { 48.0 })
+    let parts=s.prefs.path.split("/")
+    let name=parts[0].clone()
+    let back=""
+    for i in 1..parts.len() {
+        if i>1 { back.push("/") }
+        back.push(parts[i-1])
+    }
+    let parent=""
+    for i in 0u64..13u64 { if SECTIONS[i]==name { parent=TITLES[i].clone() } }
+    let title=if s.prefs.title.is_empty() { parent.clone() } else { s.prefs.title.clone() }
+    let crumb=ink(mut v,14.0,0,s.theme.subtle)
+    v.col("pane",ui.Box { h:.Fill }) { mut v =>
+        v.row("header",ui.Box { h:.Fixed(47.0),align:.Center,pad:ui.Insets { left:if compact { 10.0 } else { 24.0 },right:10.0 },gap:8.0 }) { mut v =>
+            if compact {
+                control(s,mut v,"back","chevron.left","Back",40.0,16.0,s.theme.muted,.Settings(back.clone()))
+            } else {
+                v.text("label","Settings",crumb)
+                v.text("sep","/",crumb)
+                if parts.len()>1 {
+                    v.row("parent",ui.Box { w:.Hug,h:.Fill,align:.Center }) { mut v =>
+                        v.on_click(.Settings(name.clone()))
+                        v.describe(0,parent)
+                        v.text("name",parent,crumb)
+                    }
+                    v.text("sep2","/",crumb)
+                    if parts.len()>2 {
+                        let detail=if parts[1]=="scrobbling" { "Scrobbling" } else if parts[1]=="history" { "Bring your own history" } else { parts[1].clone() }
+                        v.row("detail",ui.Box { w:.Hug,h:.Fill,align:.Center }) { mut v =>
+                            v.on_click(.Settings(back.clone()))
+                            v.describe(0,detail)
+                            v.text("name",detail,crumb)
+                        }
+                        v.text("sep3","/",crumb)
+                    }
+                }
+            }
+            v.text_box("title",title,.Fill,.Fixed(24.0),ink(mut v,if compact { 16.0 } else { 14.0 },2,s.theme.text))
+            if s.prefs.saving { v.text("state","Saving…",crumb) }
+            control(s,mut v,"close","xmark","Close settings",32.0,16.0,s.theme.text,.Dismiss)
+        }
+        rule(s,mut v,"rule")
+        v.scroll("page${s.prefs.path}",ui.Box { h:.Fill,pad:ui.Insets.xy((width-area)/2.0,if compact { 16.0 } else { 28.0 }) }) { mut v =>
+            settings_body(s,mut v,compact,area)
+        }
+    }
+}
+
+priv fn settings_modal(s: State,mut v: ui.View<Msg>) {
+    let compact=v.width()<768.0
+    let width=if compact { v.width() } else { std.num.min(1280.0f32,v.width()-48.0) }
+    let pad=if compact { 0.0f32 } else { 24.0f32 }
+    let panel=v.style(ui.Style { bg:.Some(color(s.theme.base)),clip_children:true,radius:if compact { 0.0 } else { 16.0 },border_w:if compact { 0.0 } else { 1.0 },border:.Some(color(s.theme.border)) })
+    v.col("settings",ui.Box { h:.Fill,align:.Center,pad:ui.Insets.xy(0.0,pad),style:surface(mut v,s.theme.base,0.0) }) { mut v =>
+        v.row("panel",ui.Box { w:.Fixed(width),h:.Fill,style:panel,pad:ui.Insets.xy(if compact { 0.0 } else { 1.0 },if compact { 0.0 } else { 1.0 }) }) { mut v =>
+            if !compact || s.prefs.path.is_empty() { settings_nav(s,mut v,compact) }
+            if !compact { v.col("line",ui.Box { w:.Fixed(1.0),h:.Fill,style:surface(mut v,s.theme.hover,0.0) }) { mut _v => } }
+            if !compact || !s.prefs.path.is_empty() { settings_pane(s,mut v,compact,if compact { width } else { width-226.0 }) }
+        }
+    }
+    v.key(.Escape,ui.Mods {},.Dismiss)
+}

@@ -1,0 +1,721 @@
+namespace aurral
+
+priv struct Song {
+    id: u64, album: u64, ms: u64, title: str, artist: str, record: str, liked: bool, identity: str
+    automatic:bool = false
+    job: str = "", year: str = "", added: str = "", monitored: bool = false, target: str = "", ref_id: str = "", stream: str = ""
+}
+
+priv struct Cover {
+    album: u64, art: ui.ImageId, tone: u64 = 0
+}
+
+priv struct Tile { name: str, rgb: u32, art: ui.ImageId }
+
+priv struct Rail { title: str, kind: str, key: str, start: u64, count: u64, offset: u64 = 0 }
+priv const NONE: u64 = 4294967295
+priv struct State {
+    smart:bool = false
+    autoplay:bool = false
+    similar:Similar = Similar {}
+    audio_options:str = ""
+    missing:u64 = 0
+    devices:Devices = Devices {}
+    tray:Tray = Tray {}
+    media:PlayingInfo = PlayingInfo {}
+    unmuted:f32 = 0.7
+    welcome:Introduction = Introduction {}
+    mounted_entry:str = ""
+    entry: Entrance = Entrance {}
+    undo: UndoQueue = UndoQueue {}
+    toast: str = ""
+    notice_until: u64 = 0
+    remote: RemoteQueue = RemoteQueue {}
+    extras: Extensions = Extensions {}
+    client: Service = Service {}
+    theme: Palette = Palette {}
+    retint: bool = false
+    theme_refresh: bool = true
+    tone: u64 = 0
+    sampled: u64 = 0
+    account: Account = Account {}
+    prefs: Preferences = Preferences {}
+    profile_menu: bool = false
+    external: str = ""
+    pending_source: Source = Source {}
+    source: Source = Source {}
+    revision: u64 = 0
+    source_revision: u64 = 0
+    waiting: bool = false
+    refill_failed: bool = false
+    // True when the host must load the current queue item before it can seek or play.
+    resume: bool = true
+    templates: Vec<Song> = []
+    suggestions: Vec<Song> = []
+    need_suggestions: u64 = 0
+    need_templates: bool = false
+    editing: str = ""
+    flow_choice: u64 = NONE
+    flow_source: u64 = 0
+    flow_size: u64 = 25
+    flow_day: u64 = 1
+    fx:Screen=Screen {}
+    stage_layout: u64 = 0
+    stage_queue: bool = false
+    stage_art: ui.ImageId = ui.ImageId { raw: 0 }
+    stage_tick: u64 = 0
+    stage_phase: f32 = 12.0
+    palette: u64 = 0xa8a598d3c8b0
+    stage_color: u32 = 0
+    stage_scene: u64 = NONE
+    glow: bool = true
+    panel: str = ""
+    panel_first: u64 = 0
+    queue_form: bool = false
+    lyric_key: str = ""
+    lines: Vec<Song> = []
+    lyric_failed: bool = false
+    people: Vec<Song> = []
+    friends: Vec<Song> = []
+    friends_step: u64 = 0
+    copying: str = ""
+    player_tools: bool = false
+    sheet_view: str = ""
+    full_art: bool = false
+    origin: str = ""
+    player_wash: u32 = 0x121212
+    player_cover: u64 = 0
+    lead: u64 = 0
+    tint: bool = false
+    wash: u32 = 0x121212
+    record_artist: str = ""
+    record_meta: str = ""
+    record_key: str = ""
+    record_liked: bool = false
+    album_request: str = ""
+    album_action: u64 = 0
+    need_added: bool = false
+    request_generation: u64 = 0
+    next_page: u64 = 2
+    more_failed: bool = false
+    extending: bool = false
+    radio_seed: u64 = NONE
+    repeat_one: bool = false
+    rails: Vec<Rail> = []
+    tags: Vec<u64> = []
+    need_picks: bool = false
+    picks: Vec<Song> = []
+    tiles: Vec<Tile> = []
+    collapsed: bool = false
+    filter: bool = false
+    sorting: bool = false
+    more: bool = false
+    as_list: bool = false
+    links: Vec<Song> = []
+    refresh_links: bool = true
+    working: u64 = 0
+    shuffle_request: str = ""
+    web: bool = false
+    logout: bool = false
+    route: str = "tracks"
+    title: str = "Tracks"
+    ref_id: str = ""
+    layout: str = "tracks"
+    trail: Vec<Location> = []
+    drawer: bool = false
+    expanded: bool = false
+    form: bool = false
+    draft: str = ""
+    post: str = ""
+    busy: bool = false
+    songs: Vec<Song> = []
+    queue: Vec<Song> = []
+    dirty: bool = false
+    covers: Vec<Cover> = []
+    first: u64 = 0
+    saving: str = ""
+    page: u64 = 1
+    total: u64 = 0
+    sort: u64 = 0
+    desc: bool = false
+    favorites: bool = false
+    query: str = ""
+    reload: bool = true
+    loading: bool = false
+    failed: bool = false
+    generation: u64 = 0
+    picked: u64 = NONE
+    selection: Vec<u64> = []
+    chooser: bool = false
+    removals: Vec<Removal> = []
+    selected: u64 = NONE
+    clicked: u64 = 0
+    index: u64 = 0
+    start: bool = false
+    playing: bool = false
+    elapsed: u64 = 0
+    listened: u64 = 0
+    announced: bool = false
+    counted: bool = false
+    seeking: bool = false
+    volume: f32 = 0.7
+    action: u64 = 0
+    value: f64 = 0.0
+    repeat: bool = false
+    show_queue: bool = false
+    menu: u64 = NONE
+    send_like: bool = false
+    want_like: bool = false
+    original: Vec<Song> = []
+    shuffled: bool = false
+    error: str = ""
+}
+
+priv enum Msg {
+    Autoplay, Devices, Device(u64), TraySearch(str),TrayAction(str,u64),Welcome(str),WelcomeSearch(str),Entry(str), ClearPlayback, UndoClear, DismissNotice, PickUp, Invoke(str), EditField(u64,str), ExpandField(u64), PluginAction(u64), PluginHome(u64), GroupTracks,
+    AccountMenu, MyProfile, External(str), Settings(str), Dismiss, PrefAction(u64,str), PrefInput(u64,str), PrefQuery(str),
+    Origin, StageLayout(u64), Visualizer(u64), Preset(bool), StageQueue(bool), Glow, ChooseList, SaveTo(u64), Unlist(u64), UndoRemove, Group(u64,bool), ClearSelection, SelectedAction(u64), FlowSource, FlowSize, FlowDay, CustomFlow, FlowChoice(u64), Suggestions, AddSuggestion(u64), PlaySuggestion(u64), Reorder(u64,f32), Panel(str), QueueForm, Drop(u64,f32), PlayingArtist, CopyTrack, Friend(u64), ShowTools, SheetView(str), FullArt, ClearNext, PlayerRadio, AlbumAction(u64,u64), ArtistPage(u64), PlayNext(u64), FavoriteTab(str), FavoriteAlbum, AddAlbum, RetryMore, Slide(u64,bool,u64), ShowAll(u64), Pick(u64), Stop, ShuffleQueue, Like, Collapse, Filter, Sorting, Order(u64), Options, AsList(bool), Link(u64), NewPlaylist, MixAll, Station(u64), Bridge(u64), Unblock(u64), SignOut, Form, Name(str), Save, Now, Lyrics, Remove(u64), MoveUp(u64), CreateFlow(u64),
+    Go(str, str), Open(u64), Back, Drawer, Select(u64), Play(u64), Toggle, Next, Prev, Mute,Nudge(f32),Seek(f32), Volume(f32), Repeat,
+    Query(str), Page(u64), Sort, Reverse, Favorites, Library, Shuffle, Queue, Jump(u64),
+    More(u64), Append(u64), Star(u64), Close
+}
+
+priv fn jump(mut s: State, i: u64) {
+    if i >= s.queue.len() { return }
+    s.remote.owned=true
+    s.resume = false
+    s.waiting = false
+    s.album_action = NONE
+    s.radio_seed = NONE
+    s.dirty = true
+    s.index = i
+    if s.expanded { s.tint = true }
+    s.elapsed = 0
+    s.listened = 0
+    s.announced = false
+    s.counted = false
+    s.seeking = false
+    s.start = true
+    s.playing = true
+    s.action = 0
+    s.error = ""
+}
+
+priv fn play(mut s: State, i: u64) {
+    if s.show_queue || i >= s.songs.len() || s.loading { return }
+    if !s.favorites && s.layout!="tracks" { return }
+    if s.songs[i].stream.is_empty() { s.error="Track unavailable"; return }
+    let index = 0u64
+    let tracks:Vec<Song>=[]
+    for j in 0..s.songs.len() {
+        if s.songs[j].stream.is_empty() { continue }
+        if j==i { index=tracks.len() }
+        tracks.push(s.songs[j].clone())
+    }
+    let label=if s.route=="tracks" { "Library tracks" } else { s.title.clone() }
+    if s.devices.attached { remote_start(mut s,tracks,index,0,false,label); return }
+    replace_source(mut s)
+    s.queue=move tracks
+    s.origin=move label
+    let next=if (s.next_page-1)*100<s.total { s.next_page } else { 0u64 }
+    s.source = Source { route:s.route.clone(),page:next,sort:s.sort,desc:s.desc,key:s.ref_id.clone(),query:s.query.clone() }
+    jump(mut s,index)
+}
+
+priv fn ended(mut s: State) {
+    if s.repeat_one { jump(mut s,s.index) }
+    else { advance(mut s) }
+}
+
+priv fn advance(mut s: State) {
+    if s.index + 1 < s.queue.len() { jump(mut s, s.index + 1) }
+    else if s.source.page>0 || s.similar.loading && s.similar.revision==s.revision {
+        s.waiting=true
+        s.refill_failed=false
+        s.playing=false
+        s.action=1
+    }
+    else if s.repeat && !s.repeat_one { jump(mut s, 0) }
+    else { stop_playback(mut s) }
+}
+
+priv fn stop_playback(mut s: State) {
+    s.waiting=false
+    s.dirty=true
+    s.playing=false
+    s.action=1
+    s.start=false
+    s.elapsed=0
+    s.resume=true
+    s.listened=0
+    s.announced=false
+    s.counted=false
+}
+
+priv fn reload(mut s: State, page: u64) {
+    s.expanded = false
+    s.form = false
+    s.queue_form=false
+    s.page = page
+    s.selected = NONE
+    s.selection.clear()
+    s.chooser=false
+    s.picked = NONE
+    s.reload = true
+    s.show_queue = false
+    s.menu = NONE
+}
+
+priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if s.devices.attached && relay(mut s,msg) { return move cmds }
+    match move msg {
+        .Autoplay => set_autoplay(mut s,!s.autoplay)
+        .Devices => {
+            s.devices.open=!s.devices.open
+            if s.devices.open {
+                s.devices.offer=!s.remote.label.is_empty()
+                s.devices.outgoing.push("refresh")
+            }
+        }
+        .Device(i) => if i<s.devices.items.len() {
+            let d=s.devices.items[i]
+            let action="select\t${d.action}\t${d.key}"
+            s.devices.outgoing.push(move action)
+            s.devices.open=false
+        }
+        .TraySearch(q) => tray_search(mut s,q)
+        .TrayAction(action,i) => tray_action(mut s,action,i)
+        .Welcome(action) => welcome_action(mut s,action)
+        .WelcomeSearch(text) => if !text.contains("\t") && !text.contains("\n") {
+            s.welcome.query=move text
+            s.welcome.changed=true
+            s.welcome.cooldown=0
+        }
+        .Entry(action) => entrance_action(mut s,action)
+        .ClearPlayback => clear_playback(mut s)
+        .UndoClear => undo_clear(mut s)
+        .DismissNotice => { s.undo=UndoQueue {}; s.extras.notice="" }
+        .PickUp => {
+            s.devices.open=false
+            if s.devices.attached { return move cmds }
+            let offer=s.remote.offer.clone()
+            take_queue(mut s,offer,true)
+        }
+        .Invoke(id) => invoke(mut s,id)
+        .PluginAction(i) => plugin_action(mut s,i)
+        .PluginHome(i) => if i<s.extras.homes.len() {
+            let home=s.extras.homes[i].clone()
+            visit(mut s,"plugin",home.title,home.key,true)
+        }
+        .EditField(i,text) => if i<s.extras.rows.len() {
+            s.extras.rows[i].detail=move text
+            s.extras.expanded=NONE
+        }
+        .ExpandField(i) => s.extras.expanded=if s.extras.expanded==i { NONE } else { i }
+        .GroupTracks => s.extras.grouped=!s.extras.grouped
+        .AccountMenu => s.profile_menu=!s.profile_menu
+        .External(path) => { s.profile_menu=false; s.external=move path }
+        .MyProfile => own_profile(mut s)
+        .Settings(path) => open_settings(mut s,path)
+        .Dismiss => close_settings(mut s)
+        .PrefQuery(text) => {
+            if !text.contains("\t") && !text.contains("\n") {
+                s.prefs.query=move text
+                s.prefs.search=!s.prefs.query.is_empty()
+                s.prefs.hits.clear()
+            }
+        }
+        .PrefAction(i,selection) => setting_action(mut s,i,selection)
+        .PrefInput(i,text) => if i<s.prefs.rows.len() { s.prefs.rows[i].value=move text }
+        .Origin => {
+            let src=s.source.clone()
+            let route=if src.route=="random" { src.key.clone() } else { src.route.clone() }
+            let title=if route=="tracks" { "Tracks" } else if route=="albums" { "Albums" } else { s.origin.clone() }
+            let key=if src.route=="random" { "" } else { src.key.clone() }
+            if !route.is_empty() {
+                visit(mut s,route,title,key,true)
+                s.query=src.query.clone()
+                s.sort=src.sort
+                s.desc=src.desc
+            }
+        }
+        .StageLayout(n) => { s.stage_layout=n; s.player_tools=false }
+        .StageQueue(queue) => s.stage_queue=queue
+        .Glow => { s.glow=!s.glow; s.fx.mode=if s.glow { 0 } else { 3 }; s.player_tools=false }
+        .Visualizer(mode) => {
+            if s.fx.jumps>0 { s.fx.orbit=mode }
+            else { s.fx.mode=mode; s.glow=mode!=3 }
+            s.stage_scene=NONE
+            s.player_tools=false
+            s.fx.preset=""
+        }
+        .Preset(next) => s.fx.next=if next { 1 } else { 2 }
+        .ChooseList => if s.account.playlists { s.chooser=!s.chooser }
+        .Group(i,range) => group_selection(mut s,i,range)
+        .ClearSelection => { s.selection.clear(); s.selected=NONE }
+        .SelectedAction(action) => {
+            let items=selected_songs(s)
+            enqueue(mut s,items,action)
+            s.menu=NONE
+        }
+        .SaveTo(i) => if i<s.links.len() && !s.busy {
+            let id=s.links[i].ref_id.clone()
+            let body="append\t${id}"
+            let items=selected_songs(s)
+            for item in items {
+                if item.id<2000000000 && item.album>0 && !item.stream.is_empty() { body.push(membership(item)) }
+            }
+            if body!="append\t${id}" {
+                s.editing=id.clone()
+                s.post=move body
+                s.busy=true
+            }
+            s.chooser=false
+            s.menu=NONE
+        }
+        .Unlist(i) => stage_removal(mut s,i)
+        .UndoRemove => undo_removal(mut s)
+        .FlowChoice(i) => { s.flow_choice=i; s.draft="" }
+        .FlowSource => s.flow_source=(s.flow_source+1)%5
+        .FlowSize => s.flow_size=if s.flow_size==50 { 10 } else if s.flow_size==10 { 25 } else { 50 }
+        .FlowDay => s.flow_day=(s.flow_day+1)%7
+        .CustomFlow => if !s.busy && !s.draft.is_empty() {
+            s.busy=true
+            let sources=["mix","discover","trending","favorites","newReleases"]
+            s.post="customFlow\t${s.draft}\t${sources[s.flow_source]}\t${s.flow_size}\t${s.flow_day}"
+        }
+        .Suggestions => s.need_suggestions=2
+        .AddSuggestion(i) => if i<s.suggestions.len() && !s.busy {
+            let item=s.suggestions[i]
+            if item.id<2000000000 && item.album>0 {
+                s.editing=s.ref_id.clone()
+                s.post="append\t${s.ref_id}"
+                s.post.push(membership(item))
+                s.busy=true
+            }
+        }
+        .PlaySuggestion(i) => if i<s.suggestions.len() && !s.suggestions[i].stream.is_empty() {
+            let items: Vec<Song>=[]
+            items.push(s.suggestions[i].clone())
+            enqueue(mut s,items,0)
+        }
+        .Reorder(i,distance) => reorder_playlist(mut s,i,distance)
+        .Panel(tab) => {
+            s.expanded=false
+            s.drawer=false
+            s.show_queue=false
+            s.queue_form=false
+            if tab=="Friends" && s.panel!="Friends" { s.friends_step=1 }
+            s.panel=move tab
+        }
+        .QueueForm => if s.account.playlists { s.queue_form=!s.queue_form; s.form=false; s.draft="" }
+        .Drop(i,distance) => drop_track(mut s,i,distance)
+        .CopyTrack => if s.index<s.queue.len() {
+            let song=s.queue[s.index]
+            s.copying="${song.title} · ${song.artist}"
+        }
+        .PlayingArtist => if s.index<s.queue.len() {
+            let song=s.queue[s.index].clone()
+            if song.target=="artist" { visit(mut s,"artist",song.artist,song.ref_id,true) }
+            else { visit(mut s,"lookup",song.artist,song.artist,true) }
+        }
+        .Friend(i) => if i<s.people.len() {
+            let person=s.people[i].clone()
+            visit(mut s,"person",person.title,person.ref_id,true)
+        }
+        .AlbumAction(i,action) => if i<s.songs.len() && s.working!=7 {
+            s.menu=NONE
+            s.album_request="album\t1\t0\tfalse\t${s.songs[i].ref_id}\t"
+            s.album_action=action
+        }
+        .ArtistPage(i) => if i<s.songs.len() {
+            let item = s.songs[i].clone()
+            visit(mut s,"artist",item.artist,"${item.id}",true)
+        }
+        .PlayNext(i) => if i<s.songs.len() {
+            let items: Vec<Song> = []
+            items.push(s.songs[i].clone())
+            enqueue(mut s,items,1)
+            s.menu=NONE
+        }
+        .FavoriteTab(kind) => {
+            s.ref_id = move kind
+            s.more = false
+            reload(mut s,1)
+        }
+        .FavoriteAlbum => if s.saving.is_empty() && !s.record_key.is_empty() {
+            s.saving = "album:${s.record_key}"
+            s.want_like = !s.record_liked
+            s.send_like = true
+        }
+        .AddAlbum => {
+            reset_shuffle(mut s)
+            for item in s.songs { if !item.stream.is_empty() { s.queue.push(item.clone()) } }
+            s.dirty = true
+            s.more = false
+        }
+        .RetryMore => { s.extending = true; s.more_failed = false }
+        .Slide(i,next,step) => if i<s.rails.len() {
+            let offset = s.rails[i].offset
+            if next && offset+step<s.rails[i].count { s.rails[i].offset = offset+step }
+            else if !next { s.rails[i].offset = if offset>=step { offset-step } else { 0 } }
+        }
+        .ShowAll(i) => if i<s.rails.len() {
+            let key = s.rails[i].key.clone()
+            visit(mut s,"albums","Albums","",true)
+            s.sort = if key=="plays" { 4 } else if key=="played" { 3 } else if key=="released" { 5 } else { 2 }
+        }
+        .Pick(i) => if i<s.picks.len() {
+            let pick = s.picks[i].clone()
+            if s.devices.attached {
+                s.devices.outgoing.push("radio\t${pick.id}\t${pick.title}")
+                return move cmds
+            }
+            s.queue.clear()
+            s.queue.push(pick.clone())
+            replace_source(mut s)
+            jump(mut s,0)
+            s.source=Source { route:"radio",key:"${pick.id}" }
+            s.origin="Radio · ${pick.title}"
+            s.radio_seed = pick.id
+            s.shuffle_request = "radio\t1\t0\tfalse\t${pick.id}\t"
+        }
+        .Stop => stop_playback(mut s)
+        .ShuffleQueue => queue_shuffle(mut s)
+        .Like => if s.index<s.queue.len() && s.saving.is_empty() {
+            s.saving = s.queue[s.index].identity.clone()
+            s.want_like = !s.queue[s.index].liked
+            s.send_like = !s.saving.is_empty()
+        }
+        .Collapse => s.collapsed = !s.collapsed
+        .Options => { s.more = !s.more; s.sorting = false }
+        .Sorting => { s.sorting = !s.sorting; s.more = false }
+        .Filter => s.filter = !s.filter
+        .Order(n) => {
+            s.desc = if s.sort == n { !s.desc } else { false }
+            s.sort = n
+            s.sorting = false
+            reload(mut s,1)
+        }
+        .AsList(value) => { s.as_list = value; s.first = 0; s.generation += 1 }
+        .Link(i) => if i < s.links.len() {
+            let item = s.links[i].clone()
+            visit(mut s,"playlist",item.title,item.ref_id,false)
+        }
+        .NewPlaylist => { visit(mut s,"playlists","Playlists","",false); s.form = true; s.draft = "" }
+        .MixAll => if s.working != 2 {
+            s.pending_source=Source { route:"random",page:1,key:s.route.clone(),sort:s.sort,desc:s.desc,query:s.query.clone() }
+            s.radio_seed=NONE
+            s.shuffle_request = "random\t1\t${s.sort}\t${s.desc}\t${s.route}\t${s.query}"
+        }
+        .Station(i) => if i < s.songs.len() {
+            let item = s.songs[i].clone()
+            visit(mut s,"radio","Radio · ${item.title}","${item.id}",true)
+        }
+        .Bridge(i) => if i < s.songs.len() {
+            let item = s.songs[i].clone()
+            visit(mut s,"bridge","From ${item.title}","${item.id}",true)
+        }
+        .Unblock(i) => if !s.busy && i < s.songs.len() {
+            s.post = "unblock\t${s.songs[i].ref_id}"
+            s.busy = true
+        }
+        .SignOut => s.logout = true
+        .Form => { s.queue_form=false; s.form = !s.form; s.draft = "" }
+        .Name(name) => s.draft = move name
+        .Save => begin_save(mut s)
+        .CreateFlow(i) => if !s.busy && s.route=="flows" && i<s.templates.len() && !s.templates[i].ref_id.is_empty() {
+            s.busy=true
+            s.post="flow\t${s.templates[i].ref_id}"
+        } else if !s.busy && i < s.songs.len() {
+            s.busy = true
+            s.post = "flow\t${s.songs[i].ref_id}"
+        }
+        .SheetView(tab) => {
+            if s.sheet_view==tab { s.sheet_view="" }
+            else {
+                if tab=="Friends" { s.friends_step=1 }
+                s.sheet_view=move tab
+            }
+        }
+        .FullArt => s.full_art = !s.full_art
+        .ShowTools => s.player_tools = !s.player_tools
+        .ClearNext => {
+            remember_upcoming(mut s)
+            reset_shuffle(mut s)
+            s.source.page=0
+            s.waiting=false
+            s.refill_failed=false
+            while s.queue.len()>s.index+1 { let _ = s.queue.pop() catch { _ => break } }
+            s.dirty = true
+        }
+        .Now => if s.index < s.queue.len() { s.expanded = !s.expanded; s.drawer = false; s.tint=true; s.player_tools=false; s.full_art=false; s.sheet_view=""; s.queue_form=false }
+        .PlayerRadio => if s.index<s.queue.len() {
+            let item = s.queue[s.index].clone()
+            visit(mut s,"radio","Radio · ${item.title}","${item.id}",true)
+        }
+        .Lyrics => if s.index < s.queue.len() {
+            let item = s.queue[s.index].clone()
+            let key = "${item.artist}\n${item.title}\n${item.record}\n${item.ms}\n${item.album}\n${item.id}"
+            visit(mut s,"lyrics","Lyrics",key,true)
+        }
+        .MoveUp(i) => move_up(mut s,i)
+        .Remove(i) => remove_item(mut s,i)
+        .Go(route, title) => visit(mut s, route, title, "", false)
+        .Open(i) => open_item(mut s, i)
+        .Back => back(mut s)
+        .Drawer => { s.expanded = false; s.drawer = !s.drawer }
+        .Select(i) => { s.selection.clear(); s.picked = i; s.menu = NONE }
+        .Play(i) => { s.menu = NONE; play(mut s, i) }
+        .Jump(i) => jump(mut s, i)
+        .Toggle => {
+            if !s.queue.is_empty() { s.remote.owned=true }
+            s.dirty=true
+            s.waiting=false
+            if s.queue.is_empty() { play(mut s, 0) }
+            else if s.resume {
+                s.resume=false
+                s.start=true
+                s.playing=true
+                s.seeking=true
+                s.action=0
+            }
+            else if !s.playing && s.elapsed == 0 { jump(mut s, s.index) }
+            else {
+                s.playing = !s.playing
+                s.action = if s.playing { 2 } else { 1 }
+            }
+        }
+        .Prev => if s.elapsed>3000 || s.index==0 && (!s.repeat || s.repeat_one) { seek(mut s,0.0) }
+            else if s.index>0 { jump(mut s,s.index-1) }
+            else if s.repeat && !s.repeat_one && !s.queue.is_empty() { jump(mut s,s.queue.len()-1) }
+            else { jump(mut s,0) }
+        .Next => advance(mut s)
+        .Repeat => {
+            s.dirty=true
+            if !s.repeat { discard_similar(mut s); s.repeat=true }
+            else if !s.repeat_one { s.repeat_one=true }
+            else if !s.smart && s.account.smart { s.smart=true }
+            else { s.repeat=false; s.repeat_one=false; s.smart=false; s.similar.index=NONE }
+        }
+        .Seek(t) => seek(mut s,t)
+        .Nudge(seconds) => seek(mut s,s.elapsed.to_f32()/1000.0+seconds)
+        .Mute => {
+            if s.volume>0.0 { s.unmuted=s.volume; s.volume=0.0 }
+            else { s.volume=s.unmuted }
+            s.dirty=true
+            s.action=4
+            s.value=s.volume.to_f64()
+        }
+        .Volume(n) => {
+            if s.volume>0.0 { s.unmuted=s.volume }
+            s.volume=std.num.max(0.0f32,std.num.min(n,1.0f32))
+            s.dirty=true
+            s.action=4
+            s.value=s.volume.to_f64()
+        }
+        .Query(q) => { s.query = move q; reload(mut s, 1) }
+        .Page(p) => reload(mut s, p)
+        .Sort => { s.sort = (s.sort + 1) % 6; s.desc = s.sort > 1; reload(mut s, 1) }
+        .Reverse => { s.desc = !s.desc; reload(mut s, 1) }
+        .Favorites => visit(mut s, "favorites", "Favorites", "", false)
+        .Library => visit(mut s, "tracks", "Tracks", "", false)
+        .Shuffle => {
+            if s.devices.attached {
+                let copy=s.songs.clone()
+                let title=s.title.clone()
+                remote_start(mut s,copy,0,0,true,title)
+            }
+            else if !s.songs.is_empty() {
+                replace_source(mut s)
+                s.original = s.songs.clone()
+                s.shuffled = true
+                s.queue = s.songs.clone()
+                let seed = s.clicked + s.songs[0].id + 1
+                let n = s.queue.len()
+                while n > 1 {
+                    seed = (seed % 2147483647) * 48271 % 2147483647
+                    let j = seed % n
+                    let tmp = s.queue[j].clone()
+                    s.queue[j] = s.queue[n-1].clone()
+                    s.queue[n-1] = move tmp
+                    n -= 1
+                }
+                s.clicked = seed
+                jump(mut s, 0)
+            }
+        }
+        .Queue => { s.panel=""; s.queue_form=false; s.menu = NONE; s.form = false; s.expanded = false; s.drawer = false; s.show_queue = !s.show_queue }
+        .More(i) => {
+            s.chooser=false
+            if !selected_row(s,i) { s.selection.clear() }
+            s.menu = if s.menu == i { NONE } else { i }
+        }
+        .Star(i) => if s.saving.is_empty() && i<s.songs.len() {
+            s.saving = s.songs[i].identity.clone()
+            s.want_like = !s.songs[i].liked
+            s.send_like = !s.saving.is_empty()
+            s.menu = NONE
+        }
+        .Append(i) => {
+            if i<s.songs.len() {
+                let items:Vec<Song>=[]
+                items.push(s.songs[i].clone())
+                enqueue(mut s,items,2)
+            }
+            s.menu = NONE
+        }
+        .Close => { if s.devices.open { s.devices.open=false } else if s.profile_menu { s.profile_menu=false } else if s.prefs.open { close_settings(mut s) } else if s.expanded { if s.player_tools { s.player_tools=false } else { s.expanded=false } } else if !s.selection.is_empty() && s.menu==NONE { s.selection.clear(); s.selected=NONE } else if s.flow_choice!=NONE { s.flow_choice=NONE } else if s.queue_form { s.queue_form=false } else if s.menu==NONE && !s.panel.is_empty() && !s.expanded { s.panel="" } else if s.menu == NONE { back(mut s) }; s.menu = NONE; s.error = "" }
+    }
+    move cmds
+}
+
+priv fn num(s: str) -> u64 { std.num.parse_u64(s) catch { _ => 0u64 } }
+
+priv fn decode(mut s: State, body: str) {
+    let lines = body.lines()
+    s.loading = false
+    s.failed = body == "error" || lines.is_empty()
+    if s.failed { return }
+    let header = lines[0].split("\t")
+    s.total = num(header[0])
+    if header.len() > 1 { s.layout = header[1].clone() }
+    if s.route=="album" && header.len()>=8 {
+        s.lead = num(header[2])
+        s.title = header[3].clone()
+        s.record_artist = header[4].clone()
+        s.record_meta = header[5].clone()
+        s.record_key = header[6].clone()
+        s.record_liked = header[7]=="1"
+    }
+    for i in 1..lines.len() {
+        let f = lines[i].split("\t")
+        if f.len() != 8 && f.len() != 11 && f.len()!=14 { s.failed = true; return }
+        if s.layout=="home" && f.len()==11 {
+            if f[8]=="section" {
+                s.rails.push(Rail { title: f[3].clone(), kind: f[4].clone(),key: f[5].clone(),start: s.songs.len(), count: num(f[0]) })
+                continue
+            }
+            if f[8]=="filter" { s.tags.push(s.songs.len()) }
+        }
+        s.songs.push(Song {
+            id: num(f[0]), album: num(f[1]), ms: num(f[2]), title: f[3].clone(),
+            artist: f[4].clone(), record: f[5].clone(), liked: num(f[6])%2==1, monitored:(num(f[6])/2)%2==1, automatic:(num(f[6])/4)%2==1, identity: f[7].clone(),
+            job: if f.len()==14 { f[11].clone() } else { "" },
+            year: if f.len()==14 { f[12].clone() } else { "" },
+            added: if f.len()==14 { f[13].clone() } else { "" },
+            target: if f.len()>=11 { f[8].clone() } else { "" },
+            ref_id: if f.len()>=11 { f[9].clone() } else { "" },
+            stream: if f.len()>=11 { f[10].clone() } else { "" }
+        })
+    }
+    if (s.layout=="home" || s.favorites) && !s.songs.is_empty() { s.lead=s.songs[0].album }
+    if s.route=="playlist" { hide_removals(mut s); playlist_meta(mut s) }
+    s.tint = s.lead>0
+    s.extras.load=true
+}
+
+priv fn list_id(s: State) -> ui.Id {
+    ui.key("frame").child("root").child("body").child("main").child(if s.show_queue { "queue" } else { "tracks${s.generation}" })
+}
+

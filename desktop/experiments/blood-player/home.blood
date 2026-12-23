@@ -1,0 +1,157 @@
+namespace aurral
+
+priv fn genre_row(s: State,mut v: ui.View<Msg>,index: u64,heading: bool,compact: bool) {
+    let title = ink(mut v,if heading { 11.0 } else { 12.0 },2,if heading { s.theme.subtle } else { s.theme.text })
+    let number = ink(mut v,if heading { 11.0 } else { 12.0 },if heading { 2 } else { 0 },if heading { s.theme.subtle } else { s.theme.muted })
+    let column = if compact { 53.5f32 } else { 91.0f32 }
+    let gap = if compact { 4.0f32 } else { 10.0f32 }
+    v.col_ix(index,ui.Box { h: .Fixed(if heading { 32.0 } else { 48.0 }) }) { mut v =>
+        if heading { v.row("top",ui.Box { h: .Fixed(1.0),style: surface(mut v,s.theme.hover,0.0) }) { mut _v => } }
+        else { v.on_click(.Open(index)); v.describe(0,s.songs[index].title) }
+        v.row("data",ui.Box { h: .Fill,align: .Center,pad: ui.Insets { left: gap } }) { mut v =>
+            v.text_box("name",if heading { "Genre" } else { s.songs[index].title.clone() },.Fill,.Fixed(17.0),title)
+            v.text_box("artist",if heading { "Artists" } else { "${s.songs[index].id}" },.Fixed(column),.Hug,number)
+            v.text_box("album",if heading { "Albums" } else { s.songs[index].artist.clone() },.Fixed(column),.Hug,number)
+            v.text_box("tracks",if heading { "Tracks" } else { s.songs[index].record.clone() },.Fixed(column),.Hug,number)
+        }
+        v.row("bottom",ui.Box { h: .Fixed(1.0),style: surface(mut v,s.theme.hover,0.0) }) { mut _v => }
+    }
+}
+
+priv fn genre_links(s: State,mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(s.theme.text,0.055)),hover_bg: .Some(color(s.theme.strong)),font: ui.Font.sized(13.0,16),color: .Some(color(s.theme.text)),radius: 16.0 })
+    let area = content_width(s,v.width())
+    let used = 0.0f32
+    v.row("genres",ui.Box { h: .Fixed(32.0),gap: 8.0 }) { mut v =>
+        for i in s.tags {
+            let tag = s.songs[i]
+            let width = 30.0+tag.title.len().to_f32()*6.6
+            if used+width>area { break }
+            v.row("tag${i}",ui.Box { w: .Fixed(width),h: .Fixed(32.0),style: st,align: .Center,justify: .Center }) { mut v =>
+                v.on_click(.Open(i))
+                v.describe(0,tag.title)
+                v.text("label",tag.title,ink(mut v,13.0,0,s.theme.text))
+            }
+            used += width+8.0
+        }
+    }
+}
+
+priv fn song_picks(s: State,mut v: ui.View<Msg>,compact: bool) {
+    if s.picks.is_empty() { return }
+    let cols = if compact { 1u64 } else if v.width()<1010.0 { 2u64 } else { 3u64 }
+    let side = (content_width(s,v.width())+10.0)/cols.to_f32()-10.0
+    let st = v.style(ui.Style { bg: .Some(color(s.theme.raised)),hover_bg: .Some(color(s.theme.border)),radius: 8.0,clip_children: true })
+    let title = ink(mut v,14.0,3,s.theme.text)
+    let artist = ink(mut v,12.0,1,s.theme.muted)
+    v.text_box("start","Start with a song",.Fill,.Fixed(42.0),ink(mut v,20.0,3,s.theme.text))
+    v.spacer("before",.Fill,.Fixed(if compact { 6.0 } else { 10.0 }))
+    v.col("picks",ui.Box { gap: if compact { 7.0 } else { 10.0 } }) { mut v =>
+        for line in 0..(s.picks.len()+cols-1)/cols {
+            v.row_ix(line,ui.Box { h: .Fixed(48.0),gap: 10.0 }) { mut v =>
+                for col in 0..cols {
+                    let i = line*cols+col
+                    if i>=s.picks.len() { break }
+                    let item = s.picks[i]
+                    v.row_ix(i,ui.Box { w: .Fixed(side),h: .Fill,style: st,gap: 12.0,align: .Center,pad: ui.Insets { right: 14.0 } }) { mut v =>
+                        v.on_click(.Pick(i))
+                        v.describe(0,item.title)
+                        cover(s,mut v,artwork(s,item.album),48.0)
+                        v.col("label",ui.Box {}) { mut v =>
+                            v.text_box("name",ui.tokens.fit(item.title,((side-100.0)/7.6).to_u64(),.Right),.Fill,.Fixed(18.0),title)
+                            v.text_box("artist",item.artist,.Fill,.Fixed(15.0),artist)
+                        }
+                        glyph(s,mut v,"play","play.fill",15.0,s.theme.text)
+                    }
+                }
+            }
+        }
+    }
+    v.spacer("after",.Fill,.Fixed(28.0))
+}
+
+// Blood offers linear gradients. Cross two fades for the top-left collection tint.
+priv fn collection_wash(s: State,mut v: ui.View<Msg>) {
+    let bg = v.style(ui.Style { gradient: .Some(ui.Gradient { from: color(s.wash),to: color(s.theme.base),vertical: true }) })
+    let shade = v.style(ui.Style { gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(s.theme.base,0.0),to: ui.Color.from_rgb(s.theme.base,0.87),vertical: false }) })
+    v.row("background",ui.Box { h: .Fixed(544.0),style: bg }) { mut _v => }
+    v.row("shade",ui.Box { h: .Fixed(544.0),style: shade }) { mut _v => }
+}
+
+priv fn rail_arrow(s: State,mut v: ui.View<Msg>,key: str,enabled: bool,move msg: Msg) {
+    let st=v.style(ui.Style {
+        radius:16.0, border_w:1.0,border:.Some(ui.Color.from_rgb(s.theme.text,if enabled { 0.12 } else { 0.05 })),
+        bg:.Some(ui.Color.from_rgb(s.theme.text,if enabled { 0.055 } else { 0.02 })),
+        hover_bg:if enabled { .Some(color(s.theme.strong)) } else { .None }
+    })
+    v.row(key,ui.Box { w:.Fixed(32.0),h:.Fixed(32.0),style:st,align:.Center,justify:.Center }) { mut v =>
+        if enabled { v.on_click(move msg); v.describe(0,key) }
+        glyph(s,mut v,"arrow",if key=="prev" { "chevron.left" } else { "chevron.right" },15.0,if enabled { s.theme.muted } else { s.theme.subtle })
+    }
+}
+
+priv fn home(s: State,mut v: ui.View<Msg>,compact: bool) {
+    let disc = s.route=="discover"
+    let cols = columns(s,v.width())
+    let title = ink(mut v,if compact { 28.0 } else { 36.0 },4,s.theme.text)
+    let head = ink(mut v,if compact && !disc { 16.0 } else { 20.0 },3,s.theme.text)
+    let meta = ink(mut v,13.0,2,s.theme.muted)
+    v.stack("main",ui.Box { h: .Fill,style: surface(mut v,s.theme.base,if compact { 0.0 } else { 8.0 }) }) { mut v =>
+        collection_wash(s,mut v)
+        v.scroll("tracks${s.generation}",ui.Box { h: .Fill,pad: ui.Insets.xy(if compact { 16.0 } else { 24.0 },0.0) }) { mut v =>
+            v.spacer("padding",.Fill,.Fixed(if compact && disc { 12.0 } else if compact { 20.0 } else { 22.0 }))
+            v.row("heading",ui.Box { h: .Fixed(44.0),align: .Center,gap: 6.0 }) { mut v =>
+                v.text("title",if disc { "For you" } else { "Library" },title)
+                if !disc {
+                    v.space()
+                    shuffle_all(s,mut v,compact)
+                    control(s,mut v,"more","ellipsis","More options",36.0,16.0,s.theme.muted,.Options)
+                }
+            }
+            if s.more {
+                pill(s,mut v,"albums","Browse albums",.Go("albums","Albums"))
+            }
+            v.spacer("gap",.Fill,.Fixed(if disc && compact { 10.0 } else if disc { 17.0 } else if compact { 34.0 } else { 26.0 }))
+            let added = disc && !s.rails.is_empty() && s.rails[s.rails.len()-1].key=="newest"
+            for pos in 0..s.rails.len() {
+                let i = if added && pos==1 { s.rails.len()-1 } else if added && pos>1 { pos-1 } else { pos }
+                let rail = s.rails[i]
+                v.col_ix(i,ui.Box {}) { mut v =>
+                    v.row("title",ui.Box { h: .Fixed(40.0),align: .Center,gap: 6.0 }) { mut v =>
+                        v.text("name",rail.title,head)
+                        v.space()
+                        if rail.kind=="albums" {
+                            v.text("all","Show all",meta)
+                            v.on_click(.ShowAll(i))
+                        }
+                        if rail.count>cols && rail.kind=="albums" && !compact {
+                            rail_arrow(s,mut v,"prev",rail.offset>0,.Slide(i,false,cols))
+                            rail_arrow(s,mut v,"next",rail.offset+cols<rail.count,.Slide(i,true,cols))
+                        }
+                    }
+                    if i==0 && disc {
+                        v.spacer("taggap",.Fill,.Fixed(7.0))
+                        genre_links(s,mut v)
+                    }
+                    v.spacer("space",.Fill,.Fixed(if i==0 && disc || compact { 22.0 } else { 16.0 }))
+                    shelf(s,mut v,i,cols,rail.start+rail.offset,rail.count-rail.offset)
+                    if !disc { v.spacer("bottom",.Fill,.Fixed(if compact { 6.0 } else { 20.0 })) }
+                    if disc && i==0 && s.query.is_empty() { song_picks(s,mut v,compact) }
+                }
+            }
+            if disc { render_sections(s,mut v,compact) }
+            else {
+                for index in 0..s.extras.homes.len() {
+                    let plugin=s.extras.homes[index]
+                    v.col("home${index}",ui.Box { style:surface(mut v,s.theme.raised,8.0),pad:ui.Insets.xy(14.0,12.0),gap:4.0 }) { mut v =>
+                        v.on_click(.PluginHome(index))
+                        v.describe(0,plugin.title)
+                        v.text("name",plugin.title,ink(mut v,16.0,2,s.theme.text))
+                        v.text("description",plugin.detail,meta)
+                    }
+                }
+            }
+            if s.rails.is_empty() { v.text("empty","Nothing here yet",meta) }
+        }
+    }
+}

@@ -1,0 +1,280 @@
+namespace aurral
+
+priv const SORTS: [str; 6] = ["Name", "Artist", "Recently added", "Recently played", "Most played", "Release date"]
+
+priv fn stamp(ms: u64) -> str {
+    let sec = ms / 1000 % 60
+    let zero = if sec < 10 { "0" } else { "" }
+    "${ms/60000}:${zero}${sec}"
+}
+priv fn pill(s: State,mut v: ui.View<Msg>, key: str, title: str, move msg: Msg) {
+    let st = v.style(ui.Style { bg: .Some(color(s.theme.text)), color: .Some(color(s.theme.base)), radius: 18.0,
+        hover_bg: .Some(color(s.theme.muted)), pad: ui.Insets.xy(16.0, 8.0), font: ui.Font.sized(14.0, 18) })
+    v.button_box(key, title, .Hug, .Fixed(36.0), st, move msg)
+}
+priv fn cover(s: State,mut v: ui.View<Msg>, image: ui.ImageId, width: f32) {
+    let st = surface(mut v, s.theme.border, 4.0)
+    v.col("cover", ui.Box { w: .Fixed(width), h: .Fixed(width), style: st, align: .Center, justify: .Center }) { mut v =>
+        if image.is_none() { v.system_symbol("blank", "music.note", 20.0, 14.0, 0, .StyleInk) }
+        else { v.image("art", ui.Size { w: width, h: width }, image) }
+    }
+}
+
+priv fn track_column(s: State, width: f32, wide: bool) -> f32 {
+    if stacked(s,width) { return std.num.max(38.0f32,(content_width(s,width)-332.0)/1.4) }
+    let available = content_width(s,width)-324.0
+    if wide { available/3.4 } else { available/2.4 }
+}
+priv fn labels(s: State, mut v: ui.View<Msg>, wide: bool) {
+    let label = ink(mut v,11.0,2,s.theme.subtle)
+    let details=s.route=="playlist" && wide && !s.show_queue
+    let column = if details { (content_width(s,v.width())-512.0)/3.4 } else { track_column(s,v.width(),wide) }
+    let narrow=stacked(s,v.width())
+    v.row("labels",ui.Box { h: .Fixed(31.0),align: .Center,pad: ui.Insets { left: if narrow { 74.0 } else { 58.0 } } }) { mut v =>
+        v.text_box("n","#",.Fixed(if narrow { 84.0 } else { 80.0 }),.Hug,label)
+        v.text_box("title","Title",.Fixed(column*1.4+if narrow { 19.0 } else { 8.0 }),.Hug,label)
+        if !narrow { v.text_box("artist","Artist",.Fixed(column+9.0),.Hug,label) }
+        if wide { v.text_box("album","Album",.Fixed(column+if details { 24.0 } else { 31.0 }),.Hug,label) }
+        if details {
+            v.text_box("year","Year",.Fixed(51.0),.Hug,label)
+            v.text_box("added","Date added",.Fixed(144.0),.Hug,label)
+        }
+        v.text("time","Time",label)
+    }
+    v.row("rule",ui.Box { h: .Fixed(1.0),style: surface(mut v,s.theme.hover,0.0) }) { mut _v => }
+    v.spacer("under",.Fill,.Fixed(8.0))
+}
+
+priv fn row(s: State, mut v: ui.View<Msg>, song: Song, i: u64, compact: bool, wide: bool) {
+    let current = s.index < s.queue.len() && (if s.show_queue { s.index == i } else { !song.stream.is_empty() && s.queue[s.index].stream == song.stream })
+    let playlist=s.route=="playlist" && !s.show_queue
+    let details=playlist && wide && !compact
+    let album = !s.show_queue && s.route=="album"
+    let selected = !s.show_queue && selected_row(s,i)
+    let hover = v.hover_within(v.scope_id().index(i))
+    let reveal = hover || selected || s.show_queue
+    let bg = if (album || playlist) && !reveal && !current { v.style(ui.Style {}) } else { surface(mut v,if reveal || current { s.theme.selected } else { s.theme.base },6.0) }
+    let title = ink(mut v,if compact { 16.0 } else { 14.0 },2,if current { s.theme.accent } else { s.theme.text })
+    let meta = ink(mut v,13.0,0,s.theme.muted)
+    let center = v.style(ui.Style { color: .Some(color(s.theme.subtle)),font: ui.Font.aligned(13.0,16,.Center) })
+    let num = if s.show_queue { i+1 } else { (s.page-1)*100+i+1 }
+    let play_msg: Msg = if s.show_queue { .Jump(i) } else { .Play(i) }
+    let column = if details { (content_width(s,v.width())-512.0)/3.4 } else { track_column(s,v.width(),wide) }
+    let narrow=stacked(s,v.width()) && !album
+    let gap = if narrow { 13.0f32 } else if compact { 8.0f32 } else { 8.8f32 }
+    v.row_ix(i,ui.Box { h: .Fixed(if album { 48.0 } else if compact { 64.0 } else { 56.0 }),align: .Center,gap,style: bg,pad: ui.Insets.xy(if compact { 0.0 } else if narrow { 15.0 } else { 8.0 },0.0) }) { mut v =>
+        if compact || s.show_queue { v.on_click(play_msg.clone()) } else { v.on_click(.Select(i)) }
+        v.describe(0,song.title)
+        if !compact {
+            let symbol = if !reveal { "" } else if current && s.playing { "pause" } else { "play.fill" }
+            icon(s,mut v,"play",symbol,14.0,s.theme.text,if current { Msg.Toggle } else { play_msg.clone() })
+            if current && s.playing {
+                v.row("n",ui.Box { w: .Fixed(32.0),align: .Center,justify: .Center }) { mut v =>
+                    glyph(s,mut v,"playing","bars",15.0,s.theme.accent)
+                }
+            } else { v.text_box("n","${num}",.Fixed(32.0),.Hug,center) }
+        }
+        if !album && compact && current && s.playing {
+            v.stack("current",ui.Box { w: .Fixed(48.0),h: .Fixed(48.0) }) { mut v =>
+                cover(s,mut v,artwork(s,song.album),48.0)
+                glyph(s,mut v,"playing","playing",48.0,s.theme.text)
+            }
+        } else if !album { cover(s,mut v,artwork(s,song.album),if compact { 48.0 } else { 40.0 }) }
+        else if compact { v.text_box("n","${num}",.Fixed(24.0),.Hug,center) }
+        {
+            let cols = if album { ((content_width(s,v.width())-if compact { 108.0 } else { 290.0 })/8.0).to_u64() } else if compact { ((v.width()-if playlist { 190.0 } else { 164.0 })/8.0).to_u64() } else { ((column*1.4-20.0)/7.3).to_u64() }
+            let monitored = song.monitored || song.ref_id == "monitored" || song.identity.is_empty()
+            v.col("details",ui.Box { w: if compact || album { .Fill } else { .Fixed(column*1.4) },gap: 4.0 }) { mut v =>
+                v.row("name",ui.Box { align: .Center,gap: 8.0 }) { mut v =>
+                    if !monitored { glyph(s,mut v,"hidden","hidden",12.0,s.theme.subtle) }
+                    v.text_box("title",ui.tokens.fit(song.title,cols,.Right),.Fill,.Fixed(20.0),title)
+                }
+                if ((compact || narrow) && !album) || (album && song.artist!=s.record_artist) { v.text_box("artist",ui.tokens.fit(song.artist,cols,.Right),.Fill,.Hug,meta) }
+            }
+            if !compact {
+                let n = (column/7.8).to_u64()
+                if !album && !narrow { v.text_box("artist",ui.tokens.fit(song.artist,n,.Right),.Fixed(column),.Fixed(18.0),meta) }
+                if wide { v.text_box("album",ui.tokens.fit(song.record,n,.Right),.Fixed(column),.Fixed(18.0),meta) }
+                if details {
+                    v.text_box("year",song.year,.Fixed(42.0),.Hug,meta)
+                    v.text_box("added",song.added,.Fixed(126.0),.Hug,meta)
+                }
+                v.text_box("duration",stamp(song.ms),.Fixed(if narrow { 38.0 } else { 72.0 }),.Hug,center)
+            }
+            if s.show_queue {
+                if i > 0 { icon(s,mut v,"up","arrow.up",13.0,s.theme.muted,.MoveUp(i)) }
+                else { v.spacer("blank",.Fixed(32.0),.Fixed(1.0)) }
+                icon(s,mut v,"remove","xmark",13.0,s.theme.muted,.Remove(i))
+            } else {
+                if playlist && s.songs.len()==s.total && s.query.is_empty() {
+                    let height=if compact { 64.0f32 } else { 56.0f32 }
+                    v.row("drag",ui.Box { w: .Fixed(27.0),h: .Fixed(height),align: .Center,justify: .Center }) { mut v =>
+                        v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+                            if ev.kind is .End { return .Some(.Reorder(i,(ev.y-ev.rect.y-height/2.0)/height)) }
+                            .None
+                        })
+                        if compact || hover { glyph(s,mut v,"icon","grip",16.0,s.theme.subtle) }
+                    }
+                } else if !compact {
+                    let heart = if song.liked { "heart.fill" } else if reveal { "heart" } else { "" }
+                    if !song.identity.is_empty() { control(s,mut v,"favorite",heart,"Favorite",27.0,15.0,if song.liked { s.theme.accent } else { s.theme.muted },.Star(i)) }
+                    else { v.spacer("pad",.Fixed(27.0),.Fixed(1.0)) }
+                }
+                control(s,mut v,"more",if compact { "dots" } else if reveal { "ellipsis" } else { "" },"More actions",if compact { 44.0 } else { 32.0 },16.0,s.theme.muted,.More(i))
+            }
+        }
+    }
+    if !compact && !s.show_queue {
+        v.on_input(|move ev: ui.InputEvent| -> ui.Reply<Msg> {
+            if ev.kind is .Down { button: .Right, .. } { return .Send(.More(i)) }
+            if ev.kind is .Down { button: .Left, .. } {
+                if ev.mods.shift || ev.mods.cmd || ev.mods.ctrl { return .Send(.Group(i,ev.mods.shift)) }
+            }
+            .Pass
+        })
+    }
+}
+
+priv fn shuffle_all(s: State,mut v: ui.View<Msg>,compact: bool) {
+    let bg = surface(mut v,s.theme.text,22.0)
+    v.row("shuffle",ui.Box { w: .Fixed(112.0),h: .Fixed(if compact { 44.0 } else { 36.0 }),style: bg,align: .Center,justify: .Center,gap: 6.0 }) { mut v =>
+        v.on_click(.MixAll)
+        v.describe(0,"Shuffle all")
+        glyph(s,mut v,"shuffle","shuffle",13.0,s.theme.contrast)
+        v.text("label","Shuffle all",ink(mut v,14.0,2,s.theme.contrast))
+    }
+}
+
+priv fn filters(s: State,mut v: ui.View<Msg>,compact: bool) {
+    let item = if compact { 44.0f32 } else { 36.0f32 }
+    let small = ink(mut v,13.0,2,s.theme.muted)
+    v.row("filters",ui.Box { h: .Fixed(item), align: .Center }) { mut v =>
+        v.row("sort",ui.Box { w: .Hug,align: .Center,gap: 8.0 }) { mut v =>
+            v.on_click(.Sorting)
+            v.describe(0,"Sort")
+            v.text_box("sort",SORTS[s.sort],.Fixed(if s.sort==0 { 38.0 } else { 108.0 }),.Hug,small)
+            glyph(s,mut v,"chevron","down",14.0,s.theme.muted)
+        }
+        v.space()
+        control(s,mut v,"find","magnifyingglass","Search Library",item,16.0,s.theme.muted,.Filter)
+        if s.route!="genres" { control(s,mut v,"filter","filter","Filter",item,16.0,s.theme.muted,.Options) }
+        if s.layout=="grid" {
+            control(s,mut v,"grid","square.stack","Grid",item,16.0,s.theme.muted,.AsList(false))
+            control(s,mut v,"list","list.bullet","List",item,16.0,s.theme.muted,.AsList(true))
+        }
+    }
+    if s.filter {
+        let style = v.style(ui.Style { bg: .Some(color(s.theme.hover)),radius: 8.0,color: .Some(color(s.theme.text)),pad: ui.Insets.xy(12.0,4.0) })
+        v.field("query","Search Library",s.query,ui.FieldSpec { w: .Fill,h: .Fixed(36.0),style },|move q| .Query(move q))
+    }
+    if s.sorting {
+        v.col("sorts",ui.Box { w: .Fixed(192.0),style: surface(mut v,s.theme.hover,8.0) }) { mut v =>
+            for i in 0u64..6u64 {
+                v.row_ix(i,ui.Box { h: .Fixed(32.0),pad: ui.Insets.xy(12.0,0.0),align: .Center }) { mut v =>
+                    v.on_click(.Order(i))
+                    v.describe(0,SORTS[i])
+                    v.text("label",SORTS[i],small)
+                    v.space()
+                    if i == s.sort { glyph(s,mut v,"dir",if s.desc { "arrow.down" } else { "arrow.up" },14.0,s.theme.muted) }
+                }
+            }
+        }
+    }
+}
+
+priv fn library(s: State, mut v: ui.View<Msg>, compact: bool, wide: bool) {
+    if !s.show_queue && s.route=="plugin" { plugin_page(s,mut v,compact); return }
+    if !s.show_queue && !s.failed && !s.loading && !s.reload {
+        if s.route=="playlists" || s.route=="flows" { collections(s,mut v,compact); return }
+        if s.route=="playlist" { playlist_detail(s,mut v,compact); return }
+    }
+    if !s.show_queue && s.favorites { favorites_page(s,mut v,compact); return }
+    if !s.show_queue && s.route=="album" && !s.songs.is_empty() && !s.failed { album_page(s,mut v,compact); return }
+    if !s.show_queue && s.layout=="home" { home(s,mut v,compact); return }
+    let head = ink(mut v,if compact { 28.0 } else { 36.0 },4,s.theme.text)
+    let small = ink(mut v,13.0,1,s.theme.muted)
+    let heading = if s.show_queue { "Play queue" } else { s.title.clone() }
+    let count = if s.show_queue { s.queue.len() } else { s.total }
+    let digits = "${count}"
+    let cut = if count >= 1000 { digits.len()-3 } else { 0u64 }
+    let bg = surface(mut v,s.theme.base,if compact { 0.0 } else { 8.0 })
+    let sortable = s.route=="tracks" || s.route=="albums" || s.route=="artists" || s.route=="genres" || s.favorites
+    let full = s.route=="tracks" || s.route=="albums" || s.favorites
+    let tracks = s.show_queue || s.layout=="tracks"
+    v.col("main",ui.Box { h: .Fill,style: bg,pad: ui.Insets.xy(if compact { 16.0 } else { 24.0 },0.0) }) { mut v =>
+        v.spacer("top",.Fill,.Fixed(if compact { 20.0 } else { 22.0 }))
+        v.row("heading",ui.Box { h: .Fixed(44.0),align: .Center,gap: 6.0 }) { mut v =>
+            if !s.trail.is_empty() && !s.show_queue { icon(s,mut v,"back-page","arrow.left",18.0,s.theme.text,.Back) }
+            let max_title = if compact { if full { 7u64 } else { 13u64 } } else { 29u64 }
+            let field_width = if s.route=="tracks" && !s.show_queue { if compact { 94.0f32 } else { 124.0f32 } } else { 0.0f32 }
+            v.text_box("heading",ui.tokens.fit(heading,max_title,.Right),if field_width>0.0 { .Fixed(field_width) } else { .Hug },.Hug,head)
+            v.col("count",ui.Box { w: .Hug,pad: ui.Insets { top: 10.0 } }) { mut v =>
+                v.text("total",if cut>0 { "${digits[0..cut]},${digits[cut..digits.len()]}" } else { digits.clone() },small)
+            }
+            v.space()
+            if s.show_queue {
+                if count > 0 { pill(s,mut v,"create","Save",.Form) }
+                icon(s,mut v,"back","xmark",14.0,s.theme.text,.Queue)
+            } else if s.route=="blocked" { pill(s,mut v,"block","Block genre",.Form) }
+            else if s.web && s.route=="account" { pill(s,mut v,"logout","Sign out",.SignOut) }
+            else if s.route=="playlists" { pill(s,mut v,"create","New playlist",.Form) }
+            else if s.route=="flows" { pill(s,mut v,"new","Templates",.Go("templates","Flow templates")) }
+            else if !compact && s.selection.len()>1 {
+                v.text("selected","${s.selection.len()} selected",small)
+                control(s,mut v,"batch","ellipsis","Selection actions",36.0,17.0,s.theme.muted,.More(s.selection[0]))
+                control(s,mut v,"clear","xmark","Clear selection",36.0,16.0,s.theme.muted,.ClearSelection)
+            }
+            else if full && count>0 {
+                shuffle_all(s,mut v,compact)
+                control(s,mut v,"options","ellipsis","More options",if compact { 40.0 } else { 36.0 },17.0,s.theme.muted,.Options)
+            }
+            else if s.route=="artists" || s.route=="genres" { control(s,mut v,"more","ellipsis","More options",36.0,17.0,s.theme.muted,.Options) }
+            else if tracks && count>0 { pill(s,mut v,"shuffle","Shuffle",.Shuffle) }
+        }
+        if s.form { creation(s,mut v) }
+        if s.page>1 && !s.show_queue { pill(s,mut v,"prev-page","Previous page",.Page(s.page-1)) }
+        if !s.show_queue && sortable {
+            v.spacer("pre",.Fill,.Fixed(if compact { 8.0 } else { 14.0 }))
+            filters(s,mut v,compact)
+        }
+        if s.more {
+            v.row("options",ui.Box { h: .Fixed(40.0), gap: 10.0 }) { mut v =>
+                pill(s,mut v,"stars","Favorites",.Favorites)
+                pill(s,mut v,"recent","Recently added",.Order(2))
+                if !compact { pill(s,mut v,"history","History",.Go("history","History")) }
+            }
+        }
+        v.spacer("before",.Fill,.Fixed(if grid(s) { 20.0 } else { 16.0 }))
+        if tracks && !compact { labels(s,mut v,wide) }
+        if !s.show_queue && s.route=="search" && !s.extras.rows.is_empty() {
+            v.scroll("plugins",ui.Box { h:.Fixed(std.num.min(176.0f32,64.0*s.extras.rows.len().to_f32())) }) { mut v => render_sections(s,mut v,compact) }
+        }
+        if !s.show_queue && s.route=="genres" { genre_row(s,mut v,0,true,compact) }
+        if !s.error.is_empty() { v.text("error", s.error, small) }
+        if !s.show_queue && s.failed { pill(s,mut v, "retry", "Couldn’t load page · Retry", .Page(s.page)) }
+        else if !s.show_queue && s.loading { v.text("loading", "Loading…", small) }
+        else if count == 0 { v.text("empty", if s.show_queue { "Choose a track to start listening." } else if s.route == "bridge" { "Search for the second track above." } else if s.route == "search" { "Search the catalog by artist, album or track above." } else if s.route == "shows" { "Enter your postal code to see nearby gigs." } else if s.route == "lyrics" { "No lyrics available" } else { "Nothing here yet" }, small) }
+        else {
+            let key = if s.show_queue { "queue" } else { "tracks${s.generation}" }
+            let cols = if grid(s) { columns(s,v.width()) } else { 1u64 }
+            let h = row_height(s,v.width())
+            let n = if s.show_queue { s.queue.len() } else { (s.songs.len()+cols-1)/cols }
+            let begin = std.num.min(n, if s.first > 2 { s.first-2 } else { 0u64 })
+            let end = std.num.min(n, s.first + (v.height()/h).to_u64() + 2)
+            v.scroll(key, ui.Box { h: .Fill }) { mut v =>
+                if begin > 0 { v.spacer("before", .Fixed(1.0), .Fixed(begin.to_f32()*h)) }
+                for i in begin..end {
+                    if s.show_queue { row(s, mut v, s.queue[i], i, compact, wide) }
+                    else if grid(s) { shelf(s,mut v,i,cols,i*cols,cols) }
+                    else if s.route=="genres" { genre_row(s,mut v,i,false,compact) }
+                    else if !tracks { browse_row(s, mut v, i, compact) }
+                    else { row(s, mut v, s.songs[i], i, compact, wide) }
+                }
+                if end < n { v.spacer("after", .Fixed(1.0), .Fixed((n-end).to_f32()*h)) }
+                if !s.show_queue && s.route=="artist" { render_sections(s,mut v,compact) }
+                if has_more(s) && s.more_failed { pill(s,mut v,"retry-more","Couldn’t load more · Retry",.RetryMore) }
+                else if has_more(s) { v.text("more","Loading…",small) }
+            }
+        }
+    }
+}

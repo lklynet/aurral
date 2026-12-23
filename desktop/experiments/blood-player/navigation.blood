@@ -1,0 +1,258 @@
+namespace aurral
+
+priv struct Location {
+    route: str, title: str, ref_id: str, query: str, page: u64, sort: u64, desc: bool
+}
+
+priv fn visit(mut s: State, route: str, title: str, ref_id: str, nested: bool) {
+    s.profile_menu=false
+    if nested {
+        s.trail.push(Location { route: s.route.clone(), title: s.title.clone(), ref_id: s.ref_id.clone(),
+            query: s.query.clone(), page: s.page, sort: s.sort, desc: s.desc })
+    } else { s.trail.clear() }
+    s.filter = false
+    s.sorting = false
+    s.more = false
+    s.as_list = route=="favorites"
+    s.route = route.clone()
+    s.title = title.clone()
+    s.ref_id = ref_id.clone()
+    s.favorites = route == "favorites"
+    s.drawer = false
+    s.query = if route == "lookup" { ref_id.clone() } else { "" }
+    s.sort = if route == "albums" { 2 } else { 0 }
+    s.desc = false
+    s.error = ""
+    reload(mut s, 1)
+}
+
+priv fn back(mut s: State) {
+    if s.more || s.sorting { s.more = false; s.sorting = false; return }
+    if s.form { s.form = false; return }
+    if s.expanded { s.expanded = false; return }
+    if s.drawer { s.drawer = false; return }
+    if s.show_queue { s.show_queue = false; return }
+    if !s.trail.is_empty() {
+        let prev = s.trail.pop() catch { _ => return }
+        s.route = prev.route.clone()
+        s.title = prev.title.clone()
+        s.ref_id = prev.ref_id.clone()
+        s.query = prev.query.clone()
+        s.favorites = s.route == "favorites"
+        s.sort = prev.sort
+        s.desc = prev.desc
+        reload(mut s, prev.page)
+    } else if s.route=="playlist" { visit(mut s,"playlists","Playlists","",false) }
+    else if s.route=="plugin" { visit(mut s,"overview","Library","",false) }
+    else if s.route=="flows" { visit(mut s,"discover","For you","",false) }
+    else if s.route=="album" { visit(mut s,"albums","Albums","",false) }
+}
+
+priv fn open_item(mut s: State, i: u64) {
+    if i >= s.songs.len() { return }
+    let item = s.songs[i].clone()
+    if s.favorites && !item.stream.is_empty() { play(mut s,i); return }
+    if s.route == "bridge" {
+        let pair = "${s.ref_id},${item.ref_id}"
+        visit(mut s,"mix","Song bridge",pair,true)
+        return
+    }
+    if item.target=="artist" && !item.stream.is_empty() { visit(mut s,"artist",item.artist,item.ref_id,true); return }
+    if item.target=="filter" { s.query = item.ref_id.clone(); reload(mut s,1); return }
+    if !item.target.is_empty() { visit(mut s, item.target, item.title, item.ref_id, true) }
+}
+
+priv fn load_args(mut s: State) -> str {
+    if !allowed(s) { visit(mut s,"discover","For you","",false) }
+    s.reload = false
+    s.loading = true
+    s.failed = false
+    s.generation += 1
+    s.extras.load=false
+    s.extras.pending=false
+    s.extras.rows.clear()
+    s.extras.expanded=NONE
+    s.extras.grouped=false
+    s.extras.tab=""
+    s.extras.notice=""
+    s.next_page = s.page+1
+    s.more_failed = false
+    s.extending = false
+    s.flow_choice=NONE
+    s.need_templates=s.route=="flows"
+    s.need_suggestions=if s.route=="playlist" { 1 } else { 0 }
+    s.suggestions.clear()
+    s.need_added = s.route=="discover" && s.query.is_empty()
+    s.lead = 0
+    s.tint = false
+    s.wash = 0x121212
+    s.songs.clear()
+    s.rails.clear()
+    s.tags.clear()
+    if s.route=="welcome" { prepare_welcome(mut s) }
+    if s.route=="discover" && s.picks.is_empty() { s.need_picks = true }
+    s.first = 0
+    s.total = 0
+    s.layout = "tracks"
+    "${s.route}\t${s.page}\t${s.sort}\t${s.desc}\t${s.ref_id}\t${s.query}"
+}
+
+priv fn select_row(mut s: State, now: u64) {
+    let i = s.picked
+    if s.selected == i && now >= s.clicked && now - s.clicked < 450000000 { play(mut s, i) }
+    s.clicked = now
+    s.selected = i
+    s.picked = NONE
+}
+
+priv fn grid(s: State) -> bool { !s.as_list && !s.show_queue && s.layout == "grid" }
+priv fn content_width(s: State,width: f32) -> f32 {
+    width - left_width(s,width) - (if docked(s,width) { 352.0 } else { 0.0 }) - (if width<740.0 { 32.0 } else { 56.0 })
+}
+priv fn columns(s: State,width: f32) -> u64 {
+    let area = content_width(s,width)
+    if width < 740.0 { if width<540.0 { 2 } else { 3 } }
+    else { std.num.max(2u64, ((area+24.0)/184.0).to_u64()) }
+}
+priv fn card_size(s: State,width: f32) -> f32 {
+    let gap = if width<740.0 { 16.0f32 } else { 24.0f32 }
+    (content_width(s,width)+gap)/columns(s,width).to_f32()-gap
+}
+priv fn row_height(s: State,width: f32) -> f32 {
+    if (s.route=="genres" || s.route=="album") && !s.show_queue { 48.0 }
+    else if grid(s) { card_size(s,width)+(if width<740.0 { 82.0 } else { 76.0 }) }
+    else if width<740.0 && (s.layout=="tracks" || s.show_queue) { 64.0 }
+    else { 56.0 }
+}
+priv fn first_row(s: State, w: ui.Scene<Msg>) -> u64 {
+    let offset = w.scroll_of(list_id(s))
+    if offset > 0.0 { (offset / row_height(s,w.vp().w)).to_u64() } else { 0 }
+}
+
+priv fn has_more(s: State) -> bool {
+    !s.show_queue && !s.favorites && s.layout!="home" && (s.next_page-1)*100<s.total
+}
+
+// Load the next page once scrolling brings the last loaded row into view.
+priv fn extend_visible(mut s: State,w: ui.Scene<Msg>) {
+    if !has_more(s) || s.loading || s.reload || s.working==6 || s.more_failed || s.first==0 { return }
+    let width = w.vp().w
+    let cols = if grid(s) { columns(s,width) } else { 1u64 }
+    let rows = (s.songs.len()+cols-1)/cols
+    let height = std.num.max(0.0f32,w.vp().h-200.0)
+    if s.first+(height/row_height(s,width)).to_u64()+1>=rows { s.extending = true }
+}
+
+priv fn secondary(mut s: State) -> str {
+    if s.working != 0 { return "" }
+    if !s.shuffle_request.is_empty() {
+        s.working = if s.radio_seed!=NONE { 4 } else { 2 }
+        s.source_revision=s.revision
+        let args = s.shuffle_request.clone()
+        s.shuffle_request = ""
+        return move args
+    }
+    if !s.album_request.is_empty() {
+        s.working = 7
+        let args = s.album_request.clone()
+        s.album_request = ""
+        return move args
+    }
+    if s.source.page>0 && !s.refill_failed && (s.waiting || (s.playing && !s.repeat_one && s.index+3>=s.queue.len())) {
+        s.working=8
+        s.source_revision=s.revision
+        return refill_args(s)
+    }
+    let panel=panel_request(mut s)
+    if !panel.is_empty() { return move panel }
+    if s.need_picks && s.route=="discover" {
+        s.working = 3
+        s.need_picks = false
+        return "picks\t1\t0\tfalse\t\t"
+    }
+    if s.need_added && !s.loading && !s.failed {
+        s.need_added = false
+        s.working = 5
+        s.request_generation = s.generation
+        return "added\t1\t0\tfalse\t\t"
+    }
+    if s.extending && !s.loading && !s.failed {
+        s.extending = false
+        s.working = 6
+        s.request_generation = s.generation
+        return "${s.route}\t${s.next_page}\t${s.sort}\t${s.desc}\t${s.ref_id}\t${s.query}"
+    }
+    if s.need_templates && !s.loading {
+        s.working=12
+        s.need_templates=false
+        return "templates\t1\t0\tfalse\t\t"
+    }
+    if s.need_suggestions>0 && !s.loading && !s.failed && !s.songs.is_empty() && !has_more(s) {
+        s.working=13
+        s.request_generation=s.generation
+        let refresh=s.need_suggestions
+        s.need_suggestions=0
+        return "suggestions\t${refresh}\t0\tfalse\t${s.ref_id}\t"
+    }
+    if s.refresh_links && s.account.playlists {
+        s.refresh_links = false
+        s.working = 1
+        return "sidebar\t1\t0\tfalse\t\t"
+    }
+    ""
+}
+
+priv fn extra_result(mut s: State, body: str) {
+    let kind = s.working
+    s.working = 0
+    let result = State {}
+    decode(mut result,body)
+    if kind==13 {
+        if !result.failed && !s.reload && s.request_generation==s.generation { s.suggestions=result.songs.clone() }
+    } else if kind==12 {
+        if !result.failed { s.templates=result.songs.clone() }
+        else { s.error="Couldn’t load flow templates" }
+    } else if kind>=9 { panel_result(mut s,kind,result) }
+    else if kind==8 { refill_result(mut s,result) }
+    else if kind==7 {
+        if s.album_action==NONE { return }
+        if result.failed || result.songs.is_empty() { s.error="Couldn’t load album"; return }
+        enqueue(mut s,result.songs,s.album_action)
+    } else if kind==6 {
+        if s.generation!=s.request_generation || s.reload { return }
+        if result.failed || result.songs.is_empty() { s.more_failed = true; return }
+        for item in result.songs { s.songs.push(item.clone()) }
+        s.total = result.total
+        hide_removals(mut s)
+        s.next_page += 1
+    } else if kind==5 {
+        if s.generation!=s.request_generation || s.reload || result.failed || result.songs.is_empty() { return }
+        s.rails.push(Rail { title: "Recently added",kind: "albums",key: "newest",start: s.songs.len(),count: result.songs.len() })
+        for item in result.songs { s.songs.push(item.clone()) }
+    } else if kind==4 {
+        if s.radio_seed==NONE || s.queue.is_empty() || s.queue[0].id!=s.radio_seed || !s.shuffle_request.is_empty() { return }
+        if result.failed { s.error = "Couldn’t load radio" }
+        else {
+            for item in result.songs {
+                if item.id!=s.radio_seed && !item.stream.is_empty() { s.queue.push(item.clone()) }
+            }
+            s.dirty = true
+        }
+        s.radio_seed = NONE
+    } else if kind == 3 { if !result.failed { s.picks = result.songs.clone() } }
+    else if kind == 1 {
+        if !result.failed { s.links = result.songs.clone(); if s.route=="playlist" { playlist_meta(mut s) } }
+    } else if kind == 2 {
+        if s.source_revision!=s.revision { return }
+        if s.devices.attached { remote_start(mut s,result.songs,0,0,true,"Library"); return }
+        if result.failed || result.songs.is_empty() { s.error = "Couldn’t start shuffle"; return }
+        replace_source(mut s)
+        s.source=s.pending_source.clone()
+        if result.total<=result.songs.len() { s.source.page=0 }
+        s.origin=if s.source.key=="favorites" { "Favorites" } else { "Library" }
+        s.shuffled = true
+        s.original.clear()
+        s.queue = result.songs.clone()
+        jump(mut s,0)
+    }
+}

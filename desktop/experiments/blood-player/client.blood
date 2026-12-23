@@ -1,0 +1,221 @@
+namespace aurral
+
+priv struct Account {
+    smart:bool = false
+    transcode:bool = false
+    previews:bool = false
+    known: bool = false
+    username: str = ""
+    admin: bool = false
+    playlists: bool = false
+    flows: bool = false
+    add_album: bool = false
+    add_artist: bool = false
+    monitor: bool = false
+    wrapped: bool = false
+    friends: bool = false
+    plugin_pages: bool = false
+    id: u64 = 0
+    version: str = ""
+}
+
+priv struct Service {
+    pending: bool = false
+    current: str = ""
+    request: str = "session"
+}
+
+priv fn ready(s: State) -> bool {
+    if s.route=="plugin" || s.route=="playlist" || s.route=="playlists" || s.route=="flows" || s.route=="flow" || s.route=="templates" || s.route=="tasks" || s.route=="workers" {
+        return s.account.known
+    }
+    true
+}
+
+priv fn allowed(s: State) -> bool {
+    if s.route=="playlist" || s.route=="playlists" { return s.account.playlists }
+    if s.route=="flows" || s.route=="flow" || s.route=="templates" { return s.account.flows }
+    if s.route=="tasks" || s.route=="workers" { return s.account.admin }
+    true
+}
+
+priv fn next_request(mut s: State) -> str {
+    if s.client.pending { return "" }
+    if s.account.known && s.client.request.is_empty() {
+        let tone=if s.web { s.tone } else { active_tone(s) }
+        if s.theme_refresh || tone!=s.theme.tone {
+            s.theme_refresh=false
+            s.client.request="palette\t${tone}"
+        }
+    }
+    if s.client.request.is_empty() && s.account.known && s.prefs.open && s.prefs.load {
+        if s.prefs.path.is_empty() { s.prefs.load=false; return "" }
+        let section=s.prefs.path.split("/")[0].clone()
+        if !section_allowed(s,section) { s.prefs.path="profile"; s.prefs.link_changed=true }
+        s.client.request="settings\t${s.prefs.path}"
+        s.prefs.load=false
+    }
+    if s.client.request.is_empty() && s.account.known && s.prefs.open && s.prefs.search {
+        s.client.request="find-settings\t${s.prefs.query}"
+    }
+    if s.client.request.is_empty() && s.account.known && s.route=="welcome" { welcome_next(mut s) }
+    if s.client.request.is_empty() { next_queue(mut s) }
+    if s.client.request.is_empty() { similar_request(mut s) }
+    if s.client.request.is_empty() && s.account.known { pulse_request(mut s) }
+    if s.client.request.is_empty() && s.account.known { next_extensions(mut s) }
+    if s.client.request.is_empty() { return "" }
+    let args=s.client.request.clone()
+    s.client.request=""
+    s.client.pending=true
+    if args.starts_with("autoplay\t") { s.client.current="autoplay\t" }
+    else if args.starts_with("apply\t") { s.client.current="settings\t${s.prefs.path}" }
+    else if args.starts_with("save-queue\t") { s.client.current="save-queue" }
+    else if args.starts_with("restore-queue") { s.client.current="restore-queue" }
+    else { s.client.current=args.clone() }
+    move args
+}
+
+priv fn receive_reply(mut s: State, body: str) {
+    let current=s.client.current.clone()
+    s.client.pending=false
+    s.client.current=""
+    let lines=body.lines()
+    if lines.is_empty() { return }
+    let f=lines[0].split("\t")
+    if current.starts_with("pulse\t") { pulse_result(mut s,f); return }
+    if current.starts_with("palette\t") {
+        if f.len()>1 && f[0]=="palette" { apply_palette(mut s,f[1],num(current.split("\t")[1])) }
+        else { s.theme.tone=num(current.split("\t")[1]) }
+        return
+    }
+    if current.starts_with("auth\t") || current=="session" && f[0]=="guest" {
+        entrance_reply(mut s,f,lines)
+        return
+    }
+    if current=="session" {
+        if f.len()<13 || f[0]!="session" {
+            s.entry.mode="offline"
+            s.entry.error="Check the server connection."
+            s.error="Couldn’t load your account."
+            s.prefs.error=s.error.clone()
+            if !ready(s) { s.reload=false; s.loading=false }
+            return
+        }
+        s.entry.mode=""
+        s.account=Account {
+            known:true,username:f[1].clone(),admin:f[2]=="true",playlists:f[3]=="true",flows:f[4]=="true",
+            add_album:f[5]=="true",add_artist:f[6]=="true",monitor:f[7]=="true",wrapped:f[8]=="true",
+            friends:f[9]=="true",plugin_pages:f[10]=="true",id:num(f[11]),version:f[12].clone()
+        }
+        if f.len()>13 { s.remote.server=f[13].clone() }
+        if f.len()>=18 {
+            s.account.smart=f[14]=="true"
+            s.account.transcode=f[15]=="true"
+            s.account.previews=f[16]=="true"
+            s.autoplay=f[17]=="true"
+        }
+        s.remote.hydrate=s.remote.enabled && s.account.id>0
+        s.extras.refresh=s.account.plugin_pages
+        if !allowed(s) { visit(mut s,"discover","For you","",false) }
+        return
+    }
+    if current.starts_with("autoplay-setting") { return }
+    if current.starts_with("autoplay\t") { similar_result(mut s,body); return }
+    if current.starts_with("mini\t") { tray_result(mut s,current,body); return }
+    if current.starts_with("welcome\t") { welcome_response(mut s,current,f,lines); return }
+    if current=="save-queue" || current=="restore-queue" || current.starts_with("pull-queue\t") {
+        queue_reply(mut s,current,body)
+        return
+    }
+    if current=="placements" || current.starts_with("sections\t") {
+        extensions_reply(mut s,current,body)
+        return
+    }
+    let issued=current.starts_with("invoke\t") || current.starts_with("plugin-action\t")
+    if issued {
+        s.extras.pending=false
+        if f[0]=="page" { s.prefs=Preferences { open:true,path:"dialog" } }
+        else { action_result(mut s,body); return }
+    }
+    if current.starts_with("find-settings\t") {
+        if current!="find-settings\t${s.prefs.query}" || !s.prefs.open { return }
+        s.prefs.search=false
+        for i in 1..lines.len() {
+            let item=lines[i].split("\t")
+            if item.len()==3 { s.prefs.hits.push(SettingHit { label:item[0].clone(),section:item[1].clone(),path:item[2].clone() }) }
+        }
+        return
+    }
+    if !issued && current!="settings\t${s.prefs.path}" || !s.prefs.open || s.prefs.load { return }
+    s.prefs.saving=false
+    if s.prefs.path=="dialog" && f[0]=="effect" && f.len()>1 && f[1]=="changed" {
+        close_settings(mut s)
+        s.refresh_links=s.account.playlists
+        s.extras.load=true
+        if f.len()>2 { s.extras.notice=f[2].clone() }
+        return
+    }
+    if (s.prefs.path.starts_with("plugins") || s.prefs.path=="my-plugins") && s.prefs.revision!=0 && f[0]=="page" { s.extras.refresh=true; s.extras.load=true }
+    if f[0]=="notice" && f.len()>1 { s.prefs.notice=f[1].clone(); return }
+    if f[0]=="effect" && f.len()>1 && f[1]=="logout" { s.logout=true; return }
+    if f[0]=="error" || f.len()<4 {
+        s.prefs.error=if f.len()>1 { f[1].clone() } else { "Couldn’t load settings. Try again." }
+        return
+    }
+    if f[0]=="redirect" {
+        close_settings(mut s)
+        visit(mut s,f[1].clone(),f[3].clone(),f[2].clone(),true)
+        return
+    }
+    if f[0]!="page" { return }
+    if s.prefs.path!=f[1] { s.prefs.path=f[1].clone(); s.prefs.link_changed=true }
+    if f[1]=="appearance" { s.theme_refresh=true }
+    s.prefs.title=f[2].clone()
+    s.prefs.revision=num(f[3])
+    s.prefs.notice=if f.len()>4 { f[4].clone() } else { "" }
+    if s.route=="welcome" && s.prefs.path.starts_with("listening/history/") && (s.prefs.notice.starts_with("History imported") || s.prefs.notice=="Connected." || s.prefs.notice=="Listening history saved.") {
+        s.welcome.imported=s.prefs.notice.clone()
+        welcome_path(mut s,"")
+        return
+    }
+    s.prefs.rows.clear()
+    for i in 1..lines.len() {
+        let cells=lines[i].split("\t")
+        if cells.len()!=6 { continue }
+        s.prefs.rows.push(Setting { kind:cells[0].clone(),title:cells[1].clone(),help:cells[2].clone(),value:cells[3].clone(),option:cells[4].clone(),index:num(cells[5]) })
+    }
+}
+
+priv fn account_entry(s: State,mut v: ui.View<Msg>,label: str,symbol: str,external: bool,move msg: Msg) {
+    let style=v.style(ui.Style { overlay:true,radius:6.0,hover_bg:.Some(color(s.theme.hover)) })
+    v.row(label,ui.Box { h:.Fixed(38.0),align:.Center,pad:ui.Insets.xy(12.0,0.0),gap:12.0,style }) { mut v =>
+        v.on_click(move msg)
+        v.describe(0,label)
+        glyph(s,mut v,"menu-icon",symbol,16.0,s.theme.muted)
+        v.text("title",label,ink(mut v,14.0,1,s.theme.muted))
+        if external {
+            v.space()
+            v.row("right",ui.Box { w:.Fixed(14.0),align:.Center }) { mut v => glyph(s,mut v,"menu-icon","external",14.0,s.theme.subtle) }
+        }
+    }
+}
+
+priv fn account_dropdown(s: State,mut v: ui.View<Msg>,compact: bool) {
+    let box=v.style(ui.Style { overlay:true,blocks_input:true,bg:.Some(color(s.theme.popover)),radius:10.0,border_w:1.0,border:.Some(color(s.theme.border)) })
+    v.stack("account-popover",ui.Box { h:.Fill,style:v.style(ui.Style {overlay:true,blocks_input:true}) }) { mut v =>
+        v.key(.Escape,ui.Mods {},.AccountMenu)
+        v.rect("backdrop",ui.Box.fill())
+        v.on_click(.AccountMenu)
+        v.decorative()
+        v.col("align",ui.Box { h:.Fill,align:.End,pad:ui.Insets { top:if compact { 62.0 } else { 56.0 },right:if compact { 2.0 } else { 16.0 } } }) { mut v =>
+            v.col("list",ui.Box { w:.Fixed(184.0),style:box,pad:ui.Insets.xy(7.0,7.0) }) { mut v =>
+                if s.account.wrapped { account_entry(s,mut v,"Your Wrapped","ringing",false,.Go("wrapped","Wrapped")) }
+                if !s.account.username.is_empty() { account_entry(s,mut v,"Profile","person",false,.MyProfile) }
+                account_entry(s,mut v,"Settings","gear",false,.Settings(if compact { "" } else { "profile" }))
+                account_entry(s,mut v,"Donate","heart",true,.External("https://docs.aurral.org/sponsorship/"))
+                account_entry(s,mut v,"GitHub","github",true,.External("https://github.com/lklynet/aurral"))
+                account_entry(s,mut v,"Log out","logout",false,.SignOut)
+            }
+        }
+    }
+}

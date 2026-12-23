@@ -1,0 +1,75 @@
+namespace aurral
+
+priv struct PlayingInfo {
+    stream:str = ""
+    playing:bool = false
+    elapsed:u64 = 0
+    duration:u64 = 0
+}
+
+priv fn seek(mut s:State,time:f32) {
+    if s.index>=s.queue.len() { return }
+    let position=std.num.min(std.num.max(time,0.0f32),s.queue[s.index].ms.to_f32()/1000.0)
+    if s.devices.attached {
+        s.devices.outgoing.push("seek\t${(position*1000.0).to_u64()}")
+        return
+    }
+    s.remote.owned=true
+    s.seeking=true
+    s.elapsed=(position*1000.0).to_u64()
+    s.dirty=true
+    if !s.resume { s.action=3; s.value=position.to_f64() }
+}
+
+// The OS callbacks are asynchronous. Drop idempotent or stale controls instead
+// of blindly toggling, and run the rest through the ordinary player actions.
+priv fn media_action(mut s:State,event:u64,width:f32) {
+    if !s.account.known || s.index>=s.queue.len() { return }
+    let commands=ui.Cmds.new<Msg>()
+    if event==1 || (event==2 && !s.playing) || (event==3 && s.playing) {
+        let _=on(mut s,.Toggle,move commands)
+    }
+    else if event==4 { let _=on(mut s,.Next,move commands) }
+    else if event==5 { let _=on(mut s,.Prev,move commands) }
+    else if event==6 { let _=on(mut s,.ClearPlayback,move commands) }
+    else if event==7 || event==8 { seek(mut s,s.elapsed.to_f32()/1000.0+if event==7 { -10.0f32 } else { 10.0f32 }) }
+    else if event==9 { let _=on(mut s,.Mute,move commands) }
+    else if event==10 && !s.expanded && width>=768.0 {
+        let tab=if s.panel=="Lyrics" { "" } else { "Lyrics" }
+        let _=on(mut s,.Panel(tab),move commands)
+    }
+    else if event==11 { let _=on(mut s,.Now,move commands) }
+    else if event>=1000 { seek(mut s,(event-1000).to_f32()/1000.0) }
+}
+
+priv fn now_playing(mut s:State) -> str {
+    if s.index>=s.queue.len() {
+        if s.media.stream.is_empty() { return "" }
+        s.media=PlayingInfo {}
+        return "clear"
+    }
+    let song=s.queue[s.index]
+    if s.media.stream==song.stream && s.media.playing==s.playing && s.media.duration==song.ms && s.media.elapsed/5000==s.elapsed/5000 && !s.seeking && !s.dirty { return "" }
+    if s.media.stream==song.stream && s.media.playing==s.playing && s.media.duration==song.ms && s.media.elapsed==s.elapsed { return "" }
+    s.media=PlayingInfo { stream:song.stream.clone(),playing:s.playing,elapsed:s.elapsed,duration:song.ms }
+    "${s.playing}\t${s.elapsed}\t${song.ms}\t${song.title}\t${song.artist}\t${song.record}\t${song.album}"
+}
+
+priv fn player_keys(s:State,mut v:ui.View<Msg>) {
+    v.key(.Escape,ui.Mods {},.Close)
+    if s.index>=s.queue.len() { return }
+    if !s.web {
+        v.key(.Char { ch:'m' },ui.Mods {},.Mute)
+        v.key(.Char { ch:'f' },ui.Mods {},.Now)
+        if !s.expanded && v.width()>=768.0 {
+            v.key(.Char { ch:'l' },ui.Mods {},.Panel(if s.panel=="Lyrics" { "" } else { "Lyrics" }))
+        }
+    }
+    v.key(.Space,ui.Mods {},.Toggle)
+    v.key(.Right,ui.Mods { cmd:true },.Next)
+    v.key(.Left,ui.Mods { cmd:true },.Prev)
+    v.key(.Right,ui.Mods { shift:true },.Next)
+    v.key(.Left,ui.Mods { shift:true },.Prev)
+    v.key(.Right,ui.Mods {},.Nudge(5.0))
+    v.key(.Left,ui.Mods {},.Nudge(-5.0))
+}

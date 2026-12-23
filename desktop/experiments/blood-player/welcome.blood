@@ -1,0 +1,255 @@
+namespace aurral
+
+priv struct Introduction {
+    artists:Vec<Choice> = []
+    providers:Vec<str> = []
+    query:str = ""
+    request:str = ""
+    error:str = ""
+    selected:u64 = 0
+    limit:u64 = 200
+    cooldown:u64 = 0
+    changed:bool = false
+    imported:str = ""
+}
+
+priv struct Choice { name:str, id:str, art:u64, picked:bool }
+
+priv fn welcome_source(id:str) -> str {
+    match id {
+        "spotify"=>"Spotify"
+        "youtube"=>"YouTube Music"
+        "listenbrainz"=>"ListenBrainz"
+        "navidrome"=>"Navidrome"
+        "plex"=>"Plex"
+        "jellyfin"=>"Jellyfin"
+        _=>"Bring your own history"
+    }
+}
+
+priv fn welcome_path(mut s:State,key:str) {
+    if s.prefs.open { s.prefs=Preferences {} }
+    let title=if key.is_empty() { "Pick artists you love" } else { welcome_source(key) }
+    visit(mut s,"welcome",title,key,false)
+}
+
+priv fn prepare_welcome(mut s:State) {
+    s.welcome.error=""
+    if s.ref_id.is_empty() {
+        s.welcome.request="search\t${s.welcome.query}"
+    } else {
+        s.welcome.request="history"
+    }
+}
+
+priv fn welcome_next(mut s:State) {
+    if s.welcome.request.is_empty() { return }
+    s.client.request="welcome\t${s.welcome.request}"
+    s.welcome.request=""
+}
+
+priv fn welcome_tick(mut s:State,now:u64) -> bool {
+    if s.route!="welcome" || !s.welcome.changed { return false }
+    if s.welcome.cooldown==0 {
+        s.welcome.cooldown=now+300000000
+        return true
+    }
+    if now>=s.welcome.cooldown {
+        s.welcome.changed=false
+        s.welcome.request="search\t${s.welcome.query}"
+    }
+    false
+}
+
+priv fn welcome_response(mut s:State,action:str,fields:Vec<str>,lines:Vec<str>) {
+    if s.route!="welcome" { return }
+    if action.starts_with("welcome\tsearch\t") && action!="welcome\tsearch\t${s.welcome.query}" { return }
+    s.welcome.error=""
+    if fields[0]=="finished" {
+        s.welcome=Introduction {}
+        visit(mut s,"discover","For you","",false)
+        return
+    }
+    if fields[0]=="history" {
+        s.welcome.providers.clear()
+        let found=false
+        for i in 1u64..fields.len() {
+            s.welcome.providers.push(fields[i].clone())
+            if fields[i]==s.ref_id { found=true }
+        }
+        if found {
+            let provider=if s.ref_id=="youtube" { "spotify" } else { s.ref_id.clone() }
+            s.prefs=Preferences { open:true,path:"listening/history/${provider}",load:true }
+        }
+        return
+    }
+    if fields[0]!="grid" || fields.len()<4 {
+        s.welcome.error=if fields.len()>1 { fields[1].clone() } else { "Couldn’t load artists. Try again." }
+        return
+    }
+    if action.starts_with("welcome\tpick") && !s.welcome.changed { s.welcome.query="" }
+    s.welcome.selected=num(fields[1])
+    s.welcome.limit=num(fields[2])
+    s.welcome.artists.clear()
+    for i in 1u64..lines.len() {
+        let row=lines[i].split("\t")
+        if row.len()==4 { s.welcome.artists.push(Choice { name:row[0].clone(),id:row[1].clone(),art:num(row[2]),picked:row[3]=="true" }) }
+    }
+    if fields[3]=="true" { s.welcome.error="Couldn’t load some related artists. You can still continue." }
+}
+
+priv fn welcome_action(mut s:State,action:str) {
+    if s.route!="welcome" { return }
+    if action=="save" {
+        if !s.client.current.starts_with("welcome\tsave") { s.welcome.request="save"; s.welcome.changed=false }
+    } else if action.starts_with("pick\t") {
+        if s.client.current.starts_with("welcome\t") || s.welcome.changed { return }
+        s.welcome.request=action.clone()
+    } else { welcome_path(mut s,action) }
+}
+
+priv fn welcome_caption(provider:str) -> str {
+    match provider {
+        "spotify"=>"Listening history export"
+        "youtube"=>"Google Takeout export"
+        "listenbrainz"=>"Music discovery and optional sharing"
+        "navidrome"=>"Server address and login"
+        "plex"=>"Sign in with Plex"
+        _=>"Server address and API key"
+    }
+}
+
+priv fn welcome_history(s:State,mut v:ui.View<Msg>,compact:bool,area:f32) {
+    let form=s.prefs.open && s.prefs.path.starts_with("listening/history/")
+    let text=ink(mut v,13.0,0,s.theme.muted)
+    v.row("bar",ui.Box { h:.Fixed(44.0),gap:8.0,align:.Center }) { mut v =>
+        let label=if form { "Back to services" } else { "Back to artists" }
+        v.row("back",ui.Box { w:.Hug,h:.Fill,align:.Center,gap:8.0 }) { mut v =>
+            v.on_click(.Welcome(if form { "sources" } else { "" }))
+            v.describe(0,label)
+            glyph(s,mut v,"icon","arrow.left",18.0,0x4bb5ff)
+            v.text("text",label,ink(mut v,13.0,2,0x4bb5ff))
+        }
+        v.spacer("space",.Fill,.Fill)
+        glyph(s,mut v,"brand","logo",28.0,0xffffff)
+        v.text_box("step","Step 3 of 3",.Fixed(61.0),.Fill,ink(mut v,12.0,0,s.theme.muted))
+    }
+    v.spacer("above",.Fill,.Fixed(20.0))
+    let title=if form { welcome_source(s.ref_id) } else { "Bring your own history" }
+    v.text_box("title",title,.Fill,.Fixed(if compact { 29.0 } else { 39.0 }),ink(mut v,if compact { 24.0 } else { 32.0 },4,s.theme.text))
+    v.spacer("gap",.Fill,.Fixed(6.0))
+    if form {
+        v.scroll("source",ui.Box { h:.Fill }) { mut v => settings_body(s,mut v,compact,area) }
+        return
+    }
+    v.text_box("hint","Where have you been listening?",.Fill,.Fixed(19.0),text)
+    v.spacer("space",.Fill,.Fixed(14.0))
+    v.scroll("services",ui.Box { h:.Fill }) { mut v =>
+        for key in s.welcome.providers {
+            let name=welcome_source(key)
+            v.row(key,ui.Box { h:.Fixed(62.0),align:.Center,gap:14.0 }) { mut v =>
+                v.on_click(.Welcome(key.clone()))
+                v.describe(0,name)
+                glyph(s,mut v,"icon",key,26.0,0xffffff)
+                v.col("details",ui.Box { w:.Fill,gap:2.0 }) { mut v =>
+                    v.text("name",name,ink(mut v,16.0,2,s.theme.text))
+                    v.text("hint",welcome_caption(key),text)
+                }
+                glyph(s,mut v,"next","chevron.right",18.0,s.theme.muted)
+            }
+        }
+    }
+}
+
+priv fn welcome_tile(s:State,mut v:ui.View<Msg>,i:u64,edge:f32,compact:bool) {
+    let item=s.welcome.artists[i]
+    let size=std.num.min(edge,96.0f32)
+    v.col_ix(i,ui.Box { w:.Fixed(edge),align:.Center,gap:10.0 }) { mut v =>
+        if item.picked || s.welcome.selected<s.welcome.limit {
+            v.on_click(.Welcome("pick\t${item.id}"))
+            v.describe(0,item.name)
+        }
+        v.stack("portrait",ui.Box { w:.Fixed(size),h:.Fixed(size) }) { mut v =>
+            v.col("clip",ui.Box { w:.Fixed(size),h:.Fixed(size),style:surface(mut v,s.theme.hover,size/2.0),align:.Center,justify:.Center }) { mut v =>
+                let art=artwork(s,item.art)
+                if art.is_none() { glyph(s,mut v,"icon","person",22.0,s.theme.muted) }
+                else { v.image("art",ui.Size { w:size,h:size },art) }
+            }
+            if item.picked {
+                v.col("chosen",ui.Box { h:.Fill,align:.End,justify:.End }) { mut v =>
+                    v.row("circle",ui.Box { w:.Fixed(27.0),h:.Fixed(27.0),align:.Center,justify:.Center,style:surface(mut v,s.theme.text,14.0) }) { mut v =>
+                        glyph(s,mut v,"mark","check",18.0,s.theme.base)
+                    }
+                }
+            }
+        }
+        let label=v.style(ui.Style { font:ui.Font.aligned(if compact { 12.0 } else { 13.0 },18,.Center),color:.Some(color(s.theme.text)) })
+        v.text_box("name",item.name,.Fill,.Fixed(17.0),label)
+    }
+}
+
+priv fn welcome_grid(s:State,mut v:ui.View<Msg>,compact:bool,area:f32,available:f32) {
+    let text=ink(mut v,13.0,0,s.theme.muted)
+    let cols=if compact { 3u64 } else { 5u64 }
+    let edge=(area+12.0)/cols.to_f32()-12.0
+    let n=s.welcome.artists.len()
+    let rows=(n+cols-1)/cols
+    let line=if compact { 141.25f32 } else { 142.75f32 }
+    let height=std.num.min(std.num.max(86.0f32,available-84.0),std.num.max(48.0f32,rows.to_f32()*line-12.0))
+    v.scroll("choices",ui.Box { h:.Fixed(height) }) { mut v =>
+        if !s.welcome.error.is_empty() { v.text("warning",s.welcome.error,text) }
+        if n==0 { v.text("status",if s.welcome.changed || s.client.pending { "Searching…" } else { "No artists found" },text) }
+        for row in 0u64..rows {
+            v.row_ix(row,ui.Box { h:.Fixed(line),gap:12.0 }) { mut v =>
+                for i in row*cols..std.num.min(n,(row+1)*cols) { welcome_tile(s,mut v,i,edge,compact) }
+            }
+        }
+    }
+    if !s.welcome.imported.is_empty() { v.text("imported",s.welcome.imported,text) }
+    v.row("actions",ui.Box { h:.Fixed(if compact { 84.0 } else { 80.0 }),align:.Center,gap:8.0 }) { mut v =>
+        v.row("history",ui.Box { w:.Fill,h:.Fixed(44.0),align:.Center }) { mut v =>
+            v.on_click(.Welcome("sources"))
+            v.describe(0,"Bring your own history")
+            v.text("label","Bring your own history",ink(mut v,13.0,2,0x4bb5ff))
+        }
+        let action=if s.client.current=="welcome\tsave" { "Saving…" } else if s.welcome.selected>0 || !s.welcome.imported.is_empty() { "Continue" } else { "Skip" }
+        let button=v.style(ui.Style { radius:8.0,bg:.Some(color(s.theme.text)),color:.Some(color(s.theme.base)),font:ui.Font.sized(14.0,18) })
+        v.row("save",ui.Box { w:.Fixed(if compact { 88.0 } else { 120.0 }),h:.Fixed(44.0),style:button,align:.Center,justify:.Center }) { mut v =>
+            v.on_click(.Welcome("save"))
+            v.describe(0,action)
+            v.text("label",action,ink(mut v,14.0,2,s.theme.base))
+        }
+    }
+}
+
+priv fn welcome_view(s:State,mut v:ui.View<Msg>) {
+    let compact=v.width()<=576.0
+    let area=std.num.min(592.0f32,v.width()-32.0)
+    let available=v.height()-(if compact { 216.0f32 } else { 227.0f32 })
+    v.col("welcome",ui.Box { h:.Fill,style:surface(mut v,s.theme.base,0.0),align:.Center,pad:ui.Insets { top:32.0 } }) { mut v =>
+        v.col("content",ui.Box { w:.Fixed(area),h:.Fill }) { mut v =>
+            if !s.ref_id.is_empty() { welcome_history(s,mut v,compact,area); return }
+            v.row("step",ui.Box { h:.Fixed(28.0),gap:10.0,align:.Center }) { mut v =>
+                glyph(s,mut v,"brand","logo",28.0,0xffffff)
+                v.text("count","Step 3 of 3",ink(mut v,12.0,0,s.theme.muted))
+            }
+            v.spacer("space",.Fill,.Fixed(20.0))
+            v.text_box("title","Pick artists you love",.Fill,.Fixed(if compact { 29.0 } else { 39.0 }),ink(mut v,if compact { 24.0 } else { 32.0 },4,s.theme.text))
+            v.spacer("gap",.Fill,.Fixed(6.0))
+            v.text_box("hint","Aim for 10 to shape Discover. You can start with fewer.",.Fill,.Fixed(if compact { 19.0 } else { 20.0 }),ink(mut v,if compact { 13.0 } else { 14.0 },0,s.theme.muted))
+            v.spacer("before",.Fill,.Fixed(16.0))
+            v.row("tools",ui.Box { h:.Fixed(44.0),align:.Center,gap:16.0 }) { mut v =>
+                v.row("search",ui.Box { w:.Fill,h:.Fill,style:surface(mut v,0x141414,8.0),pad:ui.Insets { left:14.0 },gap:4.0,align:.Center }) { mut v =>
+                    glyph(s,mut v,"glass","magnifyingglass",20.0,s.theme.muted)
+                    let input=v.style(ui.Style { color:.Some(color(s.theme.text)),font:ui.Font.sized(if compact { 16.0 } else { 14.0 },16),pad:ui.Insets.xy(6.0,2.0) })
+                    v.field("term","Search artists",s.welcome.query,ui.FieldSpec { w:.Fill,h:.Fixed(38.0),style:input },|move text| .WelcomeSearch(move text))
+                }
+                let limit=s.welcome.selected>=s.welcome.limit
+                let label=if limit { "${s.welcome.selected} picked (max)" } else { "${s.welcome.selected} picked" }
+                v.text_box("picked",label,.Fixed(if limit { 98.0 } else if s.welcome.selected>=10 { 64.0 } else { 56.0 }),.Fill,ink(mut v,13.0,0,s.theme.muted))
+            }
+            v.spacer("padding",.Fill,.Fixed(22.0))
+            welcome_grid(s,mut v,compact,area,available)
+        }
+    }
+}

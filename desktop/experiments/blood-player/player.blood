@@ -1,0 +1,153 @@
+namespace aurral
+
+priv fn slider(s: State,mut v: ui.View<Msg>, key: str, width: f32, value: f32, maximum: f32, volume: bool) {
+    let max = std.num.max(1.0f32,maximum)
+    let ratio = std.num.max(0.0f32,std.num.min(1.0f32,value/max))
+    let track = surface(mut v,s.theme.strong,2.0)
+    let fill = surface(mut v,s.theme.muted,2.0)
+    let thumb = surface(mut v,s.theme.text,7.0)
+    let hovered = v.hover_within(v.scope_id().child(key))
+    v.stack(key,ui.Box { w: .Fixed(width),h: .Fixed(20.0) }) { mut v =>
+        v.on_click(if volume { Msg.Volume(value) } else { Msg.Seek(value) })
+        v.describe(0,if volume { "Volume" } else { "Seek" })
+        v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+            if ev.kind is .Cancel { return .None }
+            let f = std.num.max(0.0f32,std.num.min(1.0f32,(ev.x-ev.rect.x)/ev.rect.w))
+            if volume { .Some(.Volume(f)) } else { .Some(.Seek(f*max)) }
+        })
+        v.row("rail",ui.Box { h: .Fill,align: .Center }) { mut v =>
+            v.row("track",ui.Box { h: .Fixed(if volume { 8.0 } else { 4.0 }),style: track }) { mut v =>
+                v.row("fill",ui.Box { w: .Fixed(width*ratio),h: .Fill,style: fill }) { mut _v => }
+            }
+        }
+        if volume || hovered || key=="position" {
+            v.row("knob",ui.Box { h: .Fill,align: .Center,pad: ui.Insets { left: (width-12.0)*ratio } }) { mut v =>
+                v.row("dot",ui.Box { w: .Fixed(12.0),h: .Fixed(12.0),style: thumb }) { mut _v => }
+            }
+        }
+    }
+}
+
+priv fn transport(s: State,mut v: ui.View<Msg>,compact: bool) {
+    let song = s.queue[s.index]
+    v.row("transport",ui.Box { w: .Hug,h: .Fixed(if compact { 48.0 } else { 40.0 }),gap: if compact { 0.0 } else { 8.0 },align: .Center }) { mut v =>
+        if !compact {
+            control(s,mut v,"stop","stop","Stop and clear queue",32.0,14.0,s.theme.muted,.ClearPlayback)
+            icon(s,mut v,"shuffle","shuffle",14.0,if s.shuffled { s.theme.accent } else { s.theme.muted },.ShuffleQueue)
+            icon(s,mut v,"prev","backward.end.fill",14.0,s.theme.muted,.Prev)
+        }
+        let bg = surface(mut v,if compact { s.theme.base } else { s.theme.accent },20.0)
+        v.row("toggle",ui.Box { w: .Fixed(if compact { 48.0 } else { 40.0 }),h: .Fixed(40.0),align: .Center,justify: .Center,style: bg }) { mut v =>
+            v.on_click(.Toggle)
+            v.describe(0,if s.playing { "Pause" } else { "Play" })
+            glyph(s,mut v,"icon",if s.playing { "pause" } else { "play.fill" },if compact { 22.0 } else { 16.0 },if compact { s.theme.text } else { s.theme.contrast })
+        }
+        if compact { control(s,mut v,"next","forward.end.fill","Next",44.0,20.0,s.theme.text,.Next) }
+        else {
+            icon(s,mut v,"next","forward.end.fill",14.0,s.theme.muted,.Next)
+            if s.repeat_one {
+                control(s,mut v,"repeat",if s.smart { "smart" } else { "repeatOne" },if s.smart { "Smart repeat" } else { "Repeat one" },32.0,15.0,s.theme.accent,.Repeat)
+        } else { control(s,mut v,"repeat","repeat",if s.repeat { "Repeat all" } else { "Repeat off" },32.0,15.0,if s.repeat { s.theme.accent } else { s.theme.muted },.Repeat) }
+            if !song.identity.is_empty() {
+                control(s,mut v,"like",if song.liked { "heart.fill" } else { "heart" },"Favorite playing track",32.0,16.0,if song.liked { s.theme.accent } else { s.theme.muted },.Like)
+            } else { v.spacer("spare",.Fixed(32.0),.Fixed(1.0)) }
+        }
+    }
+}
+
+priv fn player(s: State, mut v: ui.View<Msg>, width: f32) {
+    let song = s.queue[s.index]
+    let compact = width<740.0
+    let title = ink(mut v,16.0,2,s.theme.text)
+    let muted = ink(mut v,13.0,0,s.theme.muted)
+    let clock = v.style(ui.Style { font: ui.Font.aligned(11.0,16,.Center),color: .Some(color(s.theme.subtle)) })
+    let center = std.num.min(622.0f32,width*0.49)
+    let bar = if compact { 56.0f32 } else { 76.0f32 }
+    let limit = if compact { ((width-172.0)/7.5).to_u64() } else { ((width-center-174.0)/16.0).to_u64() }
+    if compact {
+        v.row("position",ui.Box { h: .Fixed(2.0),style: surface(mut v,s.theme.strong,0.0) }) { mut v =>
+            let ratio = std.num.min(1.0f32,s.elapsed.to_f32()/std.num.max(1.0f32,song.ms.to_f32()))
+            v.row("played",ui.Box { w: .Fixed(width*ratio),h: .Fill,style: surface(mut v,s.theme.text,0.0) }) { mut _v => }
+        }
+    }
+    v.row("player",ui.Box { h: .Fixed(if compact { bar-2.0 } else { bar }),align: .Center,pad: ui.Insets { left: if compact { 12.0 } else { 14.0 },right: if compact { 8.0 } else { 14.0 },top: if compact { 2.0 } else { 10.0 } } }) { mut v =>
+        v.row("info",ui.Box { gap: 12.0,align: .Center }) { mut v =>
+            v.on_click(.Now)
+            v.describe(0,"Now playing")
+            cover(s,mut v,artwork(s,song.album),if compact { 44.0 } else { 48.0 })
+            v.col("label",ui.Box { gap: 3.0 }) { mut v =>
+                v.text_box("title",ui.tokens.fit(song.title,limit,.Right),.Fill,.Fixed(20.0),title)
+                let subtitle = if song.record.is_empty() { song.artist.clone() } else { "${song.artist} · ${song.record}" }
+                v.text_box("subtitle",ui.tokens.fit(subtitle,limit+4,.Right),.Fill,.Fixed(16.0),muted)
+            }
+        }
+        v.col("center",ui.Box { w: if compact { .Hug } else { .Fixed(center) },align: .Center,gap: 2.0 }) { mut v =>
+            transport(s,mut v,compact)
+            if !compact {
+                v.row("progress",ui.Box { w: .Fill,align: .Center }) { mut v =>
+                    v.text_box("time",stamp(s.elapsed),.Fixed(40.0),.Hug,clock)
+                    slider(s,mut v,"seek",center-80.0,s.elapsed.to_f32()/1000.0,song.ms.to_f32()/1000.0,false)
+                    v.text_box("length",stamp(song.ms),.Fixed(40.0),.Hug,clock)
+                }
+            }
+        }
+        if !compact {
+            v.row("right",ui.Box { align: .Center,justify: .End,gap: 4.0 }) { mut v =>
+                device_button(s,mut v,false)
+                control(s,mut v,"more","ellipsis","Up next",32.0,15.0,s.theme.muted,if width>=1024.0 { Msg.Panel("Queue") } else { Msg.Queue })
+                if width>920.0 {
+                    icon(s,mut v,"mute",if s.volume>0.0 { "speaker.wave.2" } else { "speaker.slash" },15.0,s.theme.muted,.Mute)
+                    slider(s,mut v,"volume",96.0,s.volume,1.0,true)
+                }
+                icon(s,mut v,"expand","expand",15.0,s.theme.muted,.Now)
+            }
+        }
+    }
+}
+
+priv fn draw(s: State,mut v: ui.View<Msg>) {
+    let width = v.width()
+    let compact = width < 740.0
+    let root = surface(mut v,if compact { s.theme.base } else { s.theme.chrome },0.0)
+    v.stack("frame",ui.Box { h: .Fill }) { mut v =>
+        if !s.account.known { entrance(s,mut v); return }
+        if s.route=="welcome" && (!s.prefs.open || s.prefs.path.starts_with("listening/history/")) { welcome_view(s,mut v); return }
+        if s.prefs.open && s.prefs.path!="dialog" { settings_modal(s,mut v); return }
+        if s.expanded && s.index<s.queue.len() {
+            if compact { playing_sheet(s,mut v) } else { stage(s,mut v) }
+            player_keys(s,mut v)
+        }
+        else { shell(s,mut v,width,compact,root) }
+        if s.prefs.open { action_dialog(s,mut v,compact); return }
+        if s.devices.open { device_menu(s,mut v,compact); return }
+        if s.profile_menu { account_dropdown(s,mut v,compact) }
+        if !s.removals.is_empty() && s.menu==NONE { removal_notice(s,mut v,compact) }
+        else if s.menu==NONE { feedback(s,mut v,compact) }
+        if s.menu<s.songs.len() && !s.show_queue { action_sheet(s,mut v,compact) }
+    }
+}
+
+priv fn shell(s: State,mut v: ui.View<Msg>,width: f32, compact: bool,root: ui.StyleId) {
+    v.col("root",ui.Box { h: .Fill, style: root }) { mut v =>
+        header(s,mut v,compact)
+        if compact && !s.drawer && !s.expanded && !s.show_queue { tabs(s,mut v,true) }
+        v.row("body",ui.Box { h: .Fill,pad: ui.Insets { right: if compact { 0.0 } else { 8.0 } } }) { mut v =>
+            {
+                if !compact || s.drawer { sidebar(s,mut v) }
+                if !compact || !s.drawer { library(s,mut v,compact,content_width(s,width)>=850.0) }
+                if docked(s,width) { side_panel(s,mut v) }
+            }
+        }
+        if s.index<s.queue.len() { player(s,mut v,width) }
+        else if s.devices.attached || s.devices.peers>0 {
+            v.row("remote",ui.Box { h:.Fixed(44.0),align:.Center,justify:.End,gap:8.0,pad:ui.Insets.xy(14.0,0.0) }) { mut v =>
+                if s.devices.attached { v.text("name","Controlling ${s.devices.name}",ink(mut v,13.0,2,s.theme.accent)) }
+                device_button(s,mut v,compact)
+            }
+        }
+        else if !compact { v.spacer("bottom",.Fill,.Fixed(8.0)) }
+        if compact { bottom_bar(s,mut v) }
+    }
+    player_keys(s,mut v)
+    v.key(.Enter,ui.Mods {},.Play(if s.selected<s.songs.len() { s.selected } else { 0 }))
+}

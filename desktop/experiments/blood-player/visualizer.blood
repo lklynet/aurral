@@ -1,0 +1,70 @@
+namespace aurral
+
+// Sample the shipping Chill shader into a small texture shared by Metal and Canvas.
+priv struct Orb { x: f32, y: f32, r: f32 }
+priv fn orb(x: f32,y: f32,r: f32) -> Orb { Orb { x,y,r:r*r } }
+
+priv fn smooth(value: f32) -> f32 {
+    let a=std.num.min(1.0f32,std.num.max(0.0f32,value))
+    a*a*(3.0-2.0*a)
+}
+
+priv fn channel(base: f32,heat: f32,core: f32,alpha: f32) -> u8 {
+    ((base*(1.0-heat)+core*heat)*alpha+0.5).to_u8()
+}
+
+priv fn scene_pixels(scene: u64,t: f32,aspect: f32,palette: u64,p:f32,mut pixels: [u8]) {
+    let balls=[
+        orb(0.5,1.22-p*0.06,0.42+p*0.04),
+        orb(0.32+0.06*(t*0.21).sin(),0.7-0.16*(t*0.17).sin()-p*0.08,0.13*(1.0+p*0.3)),
+        orb(0.62+0.05*(t*0.19+2.0).sin(),0.69-0.21*(t*0.13+1.3).sin()-p*0.05,0.11*(1.0+p*0.35)),
+        orb(0.48+0.08*(t*0.11+4.0).sin(),0.70-0.12*(t*0.23+3.0).sin()-p*0.10,0.09*(1.0+p*0.4)),
+        orb(0.76+0.04*(t*0.27).sin(),0.85-0.1*(t*0.19+5.0).sin()-p*0.06,0.08*(1.0+p*0.3)),
+        orb(0.2+0.04*(t*0.3+1.0).sin(),0.89-0.08*(t*0.21+2.0).sin()-p*0.07,0.08*(1.0+p*0.3))
+    ]
+    if scene==1 {
+        balls[0]=orb(-0.02,-0.08,0.5+p*0.06)
+        balls[1]=orb(0.2+0.06*(t*0.2).sin(),0.32+0.1*(t*0.16+1.0).sin(),0.12*(1.0+p*0.35))
+        balls[2]=orb(0.1+0.05*(t*0.14+3.0).sin(),0.50+0.12*(t*0.12).sin()+p*0.04,0.09*(1.0+p*0.4))
+        balls[3]=orb(0.34+0.05*(t*0.18+2.0).sin()+p*0.03,0.12+0.06*(t*0.22+4.0).sin(),0.08*(1.0+p*0.4))
+    } else if scene==2 {
+        balls[0]=orb(0.5,0.4,0.22+p*0.03)
+        for i in 0u64..5u64 {
+            let n=i.to_f32()
+            let angle=t*(0.07+n*0.012)+n*1.26
+            let reach=0.2+0.05*(t*0.17+n).sin()+p*0.05
+            balls[i+1]=orb(0.5+angle.cos()*reach*0.62,0.4+angle.sin()*reach,(0.08+0.02*(t*0.2+n*2.0).sin())*(1.0+p*0.3))
+        }
+    }
+    let count=if scene==1 { 4u64 } else { 6u64 }
+    let wash=palette/16777216
+    let r=(wash/65536).to_f32()
+    let g=(wash/256%256).to_f32()
+    let b=(wash%256).to_f32()
+    let dr=(palette/65536%256).to_f32()-r
+    let dg=(palette/256%256).to_f32()-g
+    let db=(palette%256).to_f32()-b
+    for y in 0u64..200u64 {
+        let v=(y.to_f32()+0.5)/200.0
+        for x in 0u64..320u64 {
+            let u=(x.to_f32()+0.5)/320.0
+            let field=0.0f32
+            for k in 0..count {
+                let dx=(u-balls[k].x)*aspect
+                let dy=v-balls[k].y
+                field+=balls[k].r/(dx*dx+dy*dy+0.0001)
+            }
+            if aspect<1.0 { field*=0.49 }
+            let body=smooth((field-0.85)/0.3)
+            let halo=std.num.min(1.0f32,field/0.7)*(0.22+p*0.12)
+            let alpha=std.num.max(body*(0.78+p*0.2),halo)*0.7
+            let heat=std.num.min(1.0f32,smooth(1.0-1.0/std.num.max(1.0f32,field))+p*0.25)
+            let blend=(u*0.6+v*0.4)*0.5
+            let offset=(y*320+x)*4
+            pixels[offset]=channel(r+dr*blend,heat,243.0,alpha)
+            pixels[offset+1]=channel(g+dg*blend,heat,229.0,alpha)
+            pixels[offset+2]=channel(b+db*blend,heat,197.0,alpha)
+            pixels[offset+3]=255
+        }
+    }
+}

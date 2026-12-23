@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <base href="/" />
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Aurral</title>
+    <style>
+      @font-face {
+        font-family: Jakarta;
+        src: url("plus-jakarta-sans.woff2");
+        font-weight: 200 800;
+      }
+      @font-face {
+        font-family: Archivo;
+        src: url("archivo.woff2");
+        font-weight: 100 900;
+      }
+      #surface #access input {
+        font: 16px Jakarta;
+        padding: 0 6px;
+        color: var(--ink, #fff);
+        caret-color: var(--ink, #fff);
+      }
+      #surface #access input::placeholder {
+        color: var(--hint, #b3b3b3);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body,
+      #surface {
+        height: 100%;
+        margin: 0;
+        background: var(--base, #050505);
+        color: #fff;
+        overflow: hidden;
+        font:
+          14px system-ui,
+          sans-serif;
+        color-scheme: dark;
+      }
+      #surface {
+        touch-action: none;
+        outline: 0;
+        user-select: none;
+      }
+      #login {
+        position: absolute;
+        z-index: 8;
+        left: 50%;
+        transform: translateX(-50%);
+      }
+      #login input {
+        display: block;
+        width: 100%;
+        padding: 0 14px;
+        border-radius: 8px;
+        height: 48px;
+        margin: 0 0 10px;
+        border: 1px solid #2e2e2e;
+        background: #141414;
+        color: white;
+        font: 14px Jakarta;
+      }
+      #login[data-mode="setup"],
+      #login[data-mode="folder"] {
+        pointer-events: none;
+      }
+      #login:is([data-mode="setup"], [data-mode="folder"], [data-mode="linked"]) input {
+        pointer-events: auto;
+        height: 44px;
+        font-size: 16px;
+        margin: 0;
+      }
+      #login[data-mode="setup"] input:nth-child(2) {
+        margin-top: 38px;
+      }
+      #login[data-mode="setup"] input:nth-child(3) {
+        margin-top: 39px;
+      }
+      #login[data-mode="folder"] input {
+        width: calc(100% - 44px);
+        font-family: monospace;
+        border-right: 0;
+        border-radius: 8px 0 0 8px;
+        text-overflow: ellipsis;
+      }
+      #login input:focus {
+        outline: 1px solid #888;
+      }
+      #login input::placeholder {
+        color: #8a8a8a;
+      }
+      #login[data-mode="setup"] input::placeholder {
+        color: #767676;
+      }
+      @media (max-width: 767px) {
+        #login input {
+          font-size: 16px;
+        }
+      }
+      .credentials {
+        background: #0e0e0e;
+        border: 1px solid #252525;
+        color: white;
+        width: min(420px, 94vw);
+        padding: 24px;
+        border-radius: 16px;
+        font: 14px Jakarta;
+      }
+      .credentials::backdrop {
+        background: #000b;
+      }
+      .credentials h2 {
+        margin: 0 0 24px;
+        font-size: 18px;
+      }
+      .credentials label {
+        display: block;
+        margin-bottom: 16px;
+      }
+      .credentials input,
+      .credentials button {
+        color: inherit;
+        font: inherit;
+        background: #1c1c1c;
+        border-radius: 6px;
+        padding: 10px 14px;
+        border: 1px solid #303030;
+      }
+      .credentials input {
+        display: block;
+        width: 100%;
+        margin-top: 6px;
+        font-size: 16px;
+      }
+      .credentials form div {
+        display: flex;
+        justify-content: end;
+        gap: 8px;
+        margin-top: 24px;
+      }
+      .credentials button[type="submit"] {
+        background: #65ecac;
+        color: black;
+        font-weight: 700;
+      }
+      #error {
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        background: #441c1c;
+        padding: 16px;
+        z-index: 10;
+      }
+    </style>
+  </head>
+  <body>
+    <form id="login" hidden></form>
+    <main id="surface" hidden tabindex="0" data-capture-scroll="true" aria-label="Aurral">
+      <canvas id="stage" width="320" height="200" hidden aria-hidden="true"></canvas>
+      <canvas id="back"></canvas><canvas id="labels"></canvas><canvas id="media"></canvas>
+      <div id="access"></div>
+      <canvas id="media-overlay" aria-hidden="true"></canvas>
+    </main>
+    <div id="error" role="alert" hidden></div>
+    <script type="module" src="login.js"></script>
+  </body>
+</html>

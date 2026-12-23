@@ -1,0 +1,204 @@
+namespace aurral
+
+priv struct Tray {
+    visible:bool = false
+    query:str = ""
+    list:bool = false
+    notifications:bool = false
+    selection:u64 = 0
+    operation:str = ""
+    tracks:Vec<Song> = []
+    request:bool = false
+    pending:bool = false
+    after:u64 = 0
+    failed:bool = false
+}
+
+priv fn tray_search(mut s:State,q:str) {
+    if q.contains("\t") || q.contains("\n") { return }
+    s.tray.query=q.clone()
+    s.tray.selection=0
+    s.tray.tracks.clear()
+    s.tray.notifications=false
+    s.tray.failed=false
+    s.tray.after=0
+    s.tray.request=q.len()>=2
+    s.tray.pending=s.tray.request
+}
+
+priv fn tray_result(mut s:State,current:str,reply:str) {
+    if !s.tray.visible { return }
+    let expected=if s.tray.notifications { "mini\tactivity" } else { "mini\tsearch\t${s.tray.query}" }
+    if current!=expected { return }
+    s.tray.pending=false
+    let decoded=State {}
+    decode(mut decoded,if reply.starts_with("error") { "error" } else { reply.clone() })
+    s.tray.failed=decoded.failed
+    s.tray.tracks=decoded.songs.clone()
+}
+
+priv fn tray_action(mut s:State,action:str,index:u64) {
+    if action=="select" {
+        if index>=s.tray.tracks.len() { return }
+        let chosen=s.tray.tracks[index].clone()
+        let songs:Vec<Song>=[]
+        songs.push(move chosen)
+        enqueue(mut s,songs,0)
+        tray_search(mut s,"")
+    }
+    else if action=="up" || action=="down" {
+        let count=s.tray.tracks.len()
+        if count>0 { s.tray.selection=(s.tray.selection+if action=="up" { count-1 } else { 1u64 })%count }
+    }
+    else if action=="list" { s.tray.list=!s.tray.list }
+    else if action=="notifications" || s.tray.notifications && action=="escape" {
+        s.tray.notifications=!s.tray.notifications
+        s.tray.after=0
+        s.tray.request=s.tray.notifications || s.tray.query.len()>=2
+        s.tray.pending=s.tray.request
+        s.tray.tracks.clear()
+    }
+    else if action=="escape" && !s.tray.query.is_empty() { tray_search(mut s,"") }
+    else {
+        if action=="activity" { visit(mut s,"activity","Activity","",false) }
+        s.tray.operation=action.clone()
+    }
+}
+
+priv fn tray_height(s:State) -> u64 {
+    if s.tray.notifications { return 426 }
+    if s.tray.query.len()>=2 {
+        return 116+std.num.max(1u64,std.num.min(5u64,s.tray.tracks.len()))*52
+    }
+    if s.index>=s.queue.len() { return 232 }
+    if s.tray.list { return 362+std.num.min(5u64,std.num.max(1u64,s.queue.len()-s.index-1))*52 }
+    350
+}
+
+priv fn tray_label(s:State,mut v:ui.View<Msg>,text:str) {
+    let label=v.style(ui.Style { color:.Some(color(s.theme.muted)),font:ui.Font.aligned(14.0,16,.Center) })
+    v.text_box("status",text,.Fill,.Fixed(44.0),label)
+}
+
+priv fn tray_row(s:State,mut v:ui.View<Msg>,item:Song,i:u64,search:bool) {
+    let style=v.style(ui.Style { bg:.Some(color(if search && i==s.tray.selection { s.theme.selected } else { s.theme.raised })),hover_bg:.Some(color(s.theme.hover)),radius:6.0 })
+    v.row_ix(i,ui.Box { h:.Fixed(52.0),align:.Center,style,gap:10.0,pad:ui.Insets.xy(6.0,4.0) }) { mut v =>
+        v.on_click(if search { Msg.TrayAction("select",i) } else { Msg.Jump(i) })
+        v.describe(0,"Play ${item.title}")
+        cover(s,mut v,artwork(s,item.album),40.0)
+        v.col("meta",ui.Box { w:.Fill,gap:3.0 }) { mut v =>
+            v.text_box("title",ui.tokens.fit(item.title,31,.Right),.Fill,.Fixed(18.0),ink(mut v,14.0,2,s.theme.text))
+            v.text_box("artist",ui.tokens.fit(item.artist,35,.Right),.Fill,.Fixed(16.0),ink(mut v,13.0,0,s.theme.muted))
+        }
+        glyph(s,mut v,"play","play.fill",14.0,s.theme.muted)
+    }
+}
+
+priv fn tray_player(s:State,mut v:ui.View<Msg>) {
+    if s.index>=s.queue.len() {
+        v.col("empty",ui.Box { h:.Fill,gap:6.0,align:.Center,justify:.Center }) { mut v =>
+            glyph(s,mut v,"icon","music.note",23.0,s.theme.muted)
+            v.text("title","Nothing playing",ink(mut v,16.0,2,s.theme.text))
+            v.text("hint","Search your Library to play a song.",ink(mut v,13.0,0,s.theme.muted))
+        }
+        return
+    }
+    let song=s.queue[s.index]
+    v.row("now",ui.Box { align:.Center,gap:10.0,h:.Fixed(72.0) }) { mut v =>
+        cover(s,mut v,artwork(s,song.album),72.0)
+        v.col("meta",ui.Box { w:.Fill,gap:3.0 }) { mut v =>
+            v.text_box("title",ui.tokens.fit(song.title,23,.Right),.Fill,.Fixed(20.0),ink(mut v,16.0,3,s.theme.text))
+            v.text_box("artist",ui.tokens.fit(song.artist,30,.Right),.Fill,.Fixed(17.0),ink(mut v,13.0,0,s.theme.muted))
+            if !song.record.is_empty() { v.text_box("album",ui.tokens.fit(song.record,32,.Right),.Fill,.Fixed(16.0),ink(mut v,12.0,0,s.theme.subtle)) }
+        }
+        if !song.identity.is_empty() {
+            control(s,mut v,"favorite",if song.liked { "heart.fill" } else { "heart" },"Favorite playing track",32.0,18.0,if song.liked { s.theme.accent } else { s.theme.muted },.Like)
+        }
+    }
+    v.col("progress",ui.Box { h:.Fixed(35.0) }) { mut v =>
+        slider(s,mut v,"position",328.0,s.elapsed.to_f32()/1000.0,song.ms.to_f32()/1000.0,false)
+        let time=ink(mut v,11.0,0,s.theme.muted)
+        v.row("time",ui.Box { h:.Fixed(15.0),align:.Center }) { mut v =>
+            v.text("now",stamp(s.elapsed),time)
+            v.spacer("gap",.Fill,.Fill)
+            v.text("end",stamp(song.ms),time)
+        }
+    }
+    v.row("controls",ui.Box { h:.Fixed(52.0),gap:18.0,align:.Center,justify:.Center }) { mut v =>
+        control(s,mut v,"shuffle","shuffle","Shuffle",36.0,18.0,if s.shuffled { s.theme.accent } else { s.theme.muted },.ShuffleQueue)
+        control(s,mut v,"prev","backward.end.fill","Previous",42.0,22.0,s.theme.text,.Prev)
+        v.row("toggle",ui.Box { w:.Fixed(52.0),h:.Fixed(52.0),align:.Center,justify:.Center,style:surface(mut v,s.theme.accent,26.0) }) { mut v =>
+            v.on_click(.Toggle)
+            v.describe(0,if s.playing { "Pause" } else { "Play" })
+            glyph(s,mut v,"icon",if s.playing { "pause" } else { "play.fill" },21.0,s.theme.contrast)
+        }
+        control(s,mut v,"next","forward.end.fill","Next",42.0,22.0,s.theme.text,.Next)
+        if s.repeat_one { v.button_box("repeat","1",.Fixed(36.0),.Fixed(36.0),ink(mut v,16.0,2,s.theme.accent),.Repeat) }
+        else { control(s,mut v,"repeat","repeat","Repeat",36.0,18.0,if s.repeat { s.theme.accent } else { s.theme.muted },.Repeat) }
+    }
+    v.row("volume",ui.Box { h:.Fixed(32.0),gap:8.0,align:.Center }) { mut v =>
+        control(s,mut v,"speaker",if s.volume>0.0 { "speaker.wave.2" } else { "speaker.slash" },"Mute",32.0,18.0,s.theme.muted,.Mute)
+        slider(s,mut v,"range",248.0,s.volume,1.0,true)
+        control(s,mut v,"list","list.bullet","Up next",32.0,18.0,s.theme.muted,.TrayAction("list",0))
+    }
+    if s.tray.list {
+        v.col("next",ui.Box {}) { mut v =>
+            if s.index+1==s.queue.len() { tray_label(s,mut v,"Nothing up next") }
+            for i in s.index+1..std.num.min(s.queue.len(),s.index+6) { tray_row(s,mut v,s.queue[i],i,false) }
+        }
+    }
+}
+
+priv fn tray_view(s:State,mut v:ui.View<Msg>) {
+    let text=ink(mut v,13.0,1,s.theme.muted)
+    v.col("mini",ui.Box { h:.Fill,pad:ui.Insets.xy(16.0,16.0),gap:12.0,style:surface(mut v,s.theme.raised,12.0) }) { mut v =>
+        v.row("header",ui.Box { h:.Fixed(32.0),align:.Center,gap:4.0 }) { mut v =>
+            v.row("search",ui.Box { w:.Fill,h:.Fill,align:.Center,gap:4.0,pad:ui.Insets { left:10.0 },style:surface(mut v,s.theme.hover,8.0) }) { mut v =>
+                glyph(s,mut v,"icon","magnifyingglass",16.0,s.theme.muted)
+                let field=v.style(ui.Style { font:ui.Font.sized(14.0,16),color:.Some(color(s.theme.text)),pad:ui.Insets.xy(5.0,2.0) })
+                v.field("query","Search Library",s.tray.query,ui.FieldSpec { w:.Fill,h:.Fixed(30.0),style:field },|move text| .TraySearch(move text))
+            }
+            control(s,mut v,"bell","bell","Notifications",32.0,18.0,s.theme.muted,.TrayAction("notifications",0))
+            control(s,mut v,"open","external","Open Aurral",32.0,18.0,s.theme.muted,.TrayAction("open",0))
+        }
+        if s.tray.notifications {
+            v.scroll("messages",ui.Box { h:.Fill }) { mut v =>
+                if !s.toast.is_empty() {
+                    v.row("message",ui.Box { h:.Fixed(48.0),align:.Center }) { mut v =>
+                        v.text_box("text",s.toast,.Fill,.Fixed(40.0),text)
+                        control(s,mut v,"dismiss","xmark","Dismiss notification",32.0,18.0,s.theme.muted,.DismissNotice)
+                    }
+                }
+                if !s.undo.data.is_empty() { pref_button(s,mut v,"undo","Undo queue clear",.UndoClear) }
+                pref_button(s,mut v,"activity","Activity",.TrayAction("activity",0))
+                if s.tray.pending { tray_label(s,mut v,"Loading…") }
+                else if s.tray.tracks.is_empty() { tray_label(s,mut v,if s.tray.failed { "Couldn’t load activity" } else { "No activity yet" }) }
+                for i in 0u64..s.tray.tracks.len() {
+                    let item=s.tray.tracks[i]
+                    v.col_ix(i,ui.Box { h:.Fixed(52.0),gap:4.0,justify:.Center }) { mut v =>
+                        v.text("title",item.title,ink(mut v,14.0,2,s.theme.text))
+                        v.text("state","${item.artist} · ${item.record}",text)
+                    }
+                }
+            }
+        } else if s.tray.query.len()>=2 {
+            v.col("matches",ui.Box { h:.Fill }) { mut v =>
+                if s.tray.pending { tray_label(s,mut v,"Searching Library") }
+                else if s.tray.failed { pref_button(s,mut v,"retry","Try again",.TraySearch(s.tray.query.clone())) }
+                else if s.tray.tracks.is_empty() { tray_label(s,mut v,"No songs found") }
+                for i in 0u64..s.tray.tracks.len() { tray_row(s,mut v,s.tray.tracks[i],i,true) }
+            }
+            v.key(.Enter,ui.Mods {},.TrayAction("select",s.tray.selection))
+            v.key(.Up,ui.Mods {},.TrayAction("up",0))
+            v.key(.Down,ui.Mods {},.TrayAction("down",0))
+        } else { tray_player(s,mut v) }
+        v.row("footer",ui.Box { h:.Fill,align:.End,justify:.End }) { mut v =>
+            v.row("quit",ui.Box { w:.Hug,h:.Fixed(30.0),align:.Center }) { mut v =>
+                v.on_click(.TrayAction("quit",0))
+                v.describe(0,"Quit Aurral")
+                v.text("label","Quit Aurral",text)
+            }
+        }
+        v.key(.Escape,ui.Mods {},.TrayAction("escape",0))
+    }
+}

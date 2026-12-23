@@ -1,0 +1,89 @@
+namespace aurral
+
+priv fn enqueue(mut s: State,items: Vec<Song>,action: u64) {
+    let playable: Vec<Song> = []
+    for item in items { if !item.stream.is_empty() { playable.push(item.clone()) } }
+    if playable.is_empty() { s.error = "No playable tracks"; return }
+    if s.devices.attached { remote_start(mut s,playable,0,action,false,""); return }
+    reset_shuffle(mut s)
+    if action==0 {
+        replace_source(mut s)
+        s.queue=move playable
+        jump(mut s,0)
+        return
+    }
+    let at = if action==1 && s.index<s.queue.len() { s.index+1 } else { upcoming_end(s) }
+    let result: Vec<Song> = []
+    for i in 0..at { result.push(s.queue[i].clone()) }
+    for item in playable { result.push(item.clone()) }
+    for i in at..s.queue.len() { result.push(s.queue[i].clone()) }
+    s.queue=move result
+    s.dirty=true
+}
+
+priv fn menu_action(s: State,mut v: ui.View<Msg>,name: str,label: str,move message: Msg) {
+    let text = ink(mut v,if v.width()<740.0 { 16.0 } else { 14.0 },0,s.theme.muted)
+    let hover = v.style(ui.Style { hover_bg: .Some(color(s.theme.border)),radius: 6.0,overlay: true })
+    v.row(label,ui.Box { h: .Fixed(if v.width()<740.0 { 44.0 } else { 36.0 }),gap: 8.0,align: .Center,style: hover,pad: ui.Insets.xy(4.0,0.0) }) { mut v =>
+        v.on_click(move message)
+        v.describe(0,label)
+        glyph(s,mut v,"menu-icon",name,16.0,s.theme.muted)
+        v.text("name",label,text)
+    }
+}
+
+priv fn action_sheet(s: State,mut v: ui.View<Msg>,compact: bool) {
+    let i = s.menu
+    let item = s.songs[i]
+    let album = item.target=="album"
+    let track = !item.stream.is_empty()
+    let scrim = v.style(ui.Style { overlay: true,blocks_input: true,bg: .Some(ui.Color.from_rgb(0,0.72)) })
+    let panel = v.style(ui.Style { overlay: true,blocks_input: true,bg: .Some(color(s.theme.raised)),radius: if compact { 16.0 } else { 10.0 },border_w: 1.0,border: .Some(color(s.theme.border)) })
+    v.stack("modal",ui.Box { h: .Fill,style: scrim }) { mut v =>
+        v.key(.Escape,ui.Mods {},.Close)
+        v.rect("backdrop",ui.Box.fill())
+        v.on_click(.Close)
+        v.decorative()
+        v.col("position",ui.Box { h: .Fill,justify: if compact { .End } else { .Center },align: .Center }) { mut v =>
+            v.col("sheet",ui.Box { w: if compact { .Fill } else { .Fixed(250.0) },style: panel,pad: ui.Insets.xy(16.0,10.0) }) { mut v =>
+                v.on_click(.Close)
+                v.describe(0,"Close actions")
+                if s.chooser { playlist_picker(s,mut v) }
+                else if s.selection.len()>1 && track {
+                    menu_action(s,mut v,"play.fill","Play selection",.SelectedAction(0))
+                    menu_action(s,mut v,"forward.end.fill","Play next",.SelectedAction(1))
+                    menu_action(s,mut v,"plus","Add to queue",.SelectedAction(2))
+                    if s.account.playlists { menu_action(s,mut v,"music.note","Add to playlist",.ChooseList) }
+                } else {
+                if track || album {
+                    menu_action(s,mut v,"play.fill","Play",if album { Msg.AlbumAction(i,0) } else { Msg.Play(i) })
+                }
+                if !item.identity.is_empty() {
+                    menu_action(s,mut v,if item.liked { "heart.fill" } else { "heart" },if item.liked { "Remove from favorites" } else { "Add to favorites" },.Star(i))
+                }
+                if track || album {
+                    v.spacer("top",.Fill,.Fixed(4.0))
+                    v.row("line",ui.Box { h: .Fixed(1.0),style: surface(mut v,s.theme.border,0.0) }) { mut _v => }
+                    v.spacer("below",.Fill,.Fixed(4.0))
+                    menu_action(s,mut v,"forward.end.fill","Play next",if album { Msg.AlbumAction(i,1) } else { Msg.PlayNext(i) })
+                    menu_action(s,mut v,"plus","Add to queue",if album { Msg.AlbumAction(i,2) } else { Msg.Append(i) })
+                }
+                if track && item.id<2000000000 {
+                    if s.account.playlists { menu_action(s,mut v,"music.note","Add to playlist",.ChooseList) }
+                    if s.route=="playlist" && !item.job.is_empty() { menu_action(s,mut v,"xmark","Remove from playlist",.Unlist(i)) }
+                    menu_action(s,mut v,"waveform","Start radio",.Station(i))
+                    menu_action(s,mut v,"shuffle","Song bridge",.Bridge(i))
+                }
+                for j in 0..s.extras.actions.len() {
+                    let a=s.extras.actions[j]
+                    if (track && a.target=="track") || (!track && item.target==a.target) {
+                        menu_action(s,mut v,"puzzle",a.label,.PluginAction(j))
+                    }
+                }
+                if album && item.id>0 { menu_action(s,mut v,"person","Open artist",.ArtistPage(i)) }
+                if !item.target.is_empty() { menu_action(s,mut v,"chevron.right",if album { "Open album" } else if item.target=="playlist" { "Open playlist" } else { "Open artist" },.Open(i)) }
+                }
+            }
+        }
+    }
+}

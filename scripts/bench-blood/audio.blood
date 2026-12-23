@@ -1,0 +1,78 @@
+namespace audio
+
+// Aurral uses the same 1024-sample Hann window for both spectra.
+// Pack pairs of real samples into a 512-point complex transform.
+@derive(Copy)
+priv struct Pair { re: f64, im: f64 }
+
+@inline
+priv fn add(a: Pair, b: Pair) -> Pair { Pair { re: a.re + b.re, im: a.im + b.im } }
+
+@inline
+priv fn sub(a: Pair, b: Pair) -> Pair { Pair { re: a.re - b.re, im: a.im - b.im } }
+
+@inline
+priv fn rotate(a: Pair, table: [f64], k: u64) -> Pair {
+    let c = table[1024 + 2 * k]
+    let s = table[1025 + 2 * k]
+    Pair { re: a.re * c - a.im * s, im: a.re * s + a.im * c }
+}
+
+@inline
+priv fn magnitude(a: Pair) -> f32 { (a.re * a.re + a.im * a.im).to_f32() }
+
+@export("audio_power")
+pub fn power(samples: [f32], table: [f64], reverse: [u32], mut output: [f32]) {
+    let x = [Pair { re: 0.0, im: 0.0 }; 512]
+    for i: u64 in 0..256 {
+        let j = reverse[i].to_u64()
+        let a = Pair { re: samples[j].to_f64() * table[j], im: samples[j+1].to_f64() * table[j+1] }
+        let b = Pair { re: samples[j+512].to_f64() * table[j+512], im: samples[j+513].to_f64() * table[j+513] }
+        x[2*i] = add(a, b)
+        x[2*i+1] = sub(a, b)
+    }
+
+    // One radix-2 stage above, then four radix-4 stages.
+    let width: u64 = 2
+    while width < 512 {
+        let step = 256 / width
+        let base: u64 = 0
+        while base < 512 {
+            for k in 0..width {
+                let j = base + k
+                let a = x[j]
+                let b = rotate(x[j + width], table, 2 * k * step)
+                let c = rotate(x[j + 2 * width], table, k * step)
+                let d = rotate(x[j + 3 * width], table, 3 * k * step)
+                let ab = add(a, b)
+                let cd = add(c, d)
+                let diff = sub(c, d)
+                let rotated = Pair { re: diff.im, im: -diff.re }
+                x[j] = add(ab, cd)
+                x[j + width] = add(sub(a, b), rotated)
+                x[j + 2 * width] = sub(ab, cd)
+                x[j + 3 * width] = sub(sub(a, b), rotated)
+            }
+            base += 4 * width
+        }
+        width *= 4
+    }
+
+    let dc = x[0].re + x[0].im
+    output[0] = (dc * dc).to_f32()
+    if output.len() > 512 {
+        let nyquist = x[0].re - x[0].im
+        output[512] = (nyquist * nyquist).to_f32()
+    }
+    for k: u64 in 1..257 {
+        let a = x[k]
+        let b = x[512-k]
+        let even = Pair { re: 0.5 * (a.re + b.re), im: 0.5 * (a.im - b.im) }
+        let odd = Pair { re: 0.5 * (a.im + b.im), im: 0.5 * (b.re - a.re) }
+        let t = rotate(odd, table, k)
+        output[k] = magnitude(add(even, t))
+        if 512-k < output.len() && k != 256 {
+            output[512-k] = magnitude(sub(even, t))
+        }
+    }
+}

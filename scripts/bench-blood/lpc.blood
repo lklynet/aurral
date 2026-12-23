@@ -1,0 +1,35 @@
+namespace audio
+
+// FLAC's wide predictor needs a signed shift after accumulating up to
+// 32 products of 15-bit coefficients and 32-bit reconstructed samples.
+@export("audio_restore")
+pub fn restore(mut samples: [i32], coeff: [i32], shift: u32) {
+    // Literal orders let LLVM unroll the inner loop for common FLAC blocks.
+    match coeff.len() {
+        1 => predict(mut samples, coeff, shift, 1),
+        2 => predict(mut samples, coeff, shift, 2),
+        3 => predict(mut samples, coeff, shift, 3),
+        4 => predict(mut samples, coeff, shift, 4),
+        5 => predict(mut samples, coeff, shift, 5),
+        6 => predict(mut samples, coeff, shift, 6),
+        7 => predict(mut samples, coeff, shift, 7),
+        8 => predict(mut samples, coeff, shift, 8),
+        9 => predict(mut samples, coeff, shift, 9),
+        10 => predict(mut samples, coeff, shift, 10),
+        11 => predict(mut samples, coeff, shift, 11),
+        12 => predict(mut samples, coeff, shift, 12),
+        n => predict(mut samples, coeff, shift, n),
+    }
+}
+
+@inline
+@overflow(wrap)
+priv fn predict(mut samples: [i32], coeff: [i32], shift: u32, order: u64) {
+    for i in order..samples.len() {
+        let sum: i64 = 0
+        for j in 0..order {
+            sum += coeff[j].to_i64() * samples[i - j - 1].to_i64()
+        }
+        samples[i] += (sum >> shift.to_i64()).to_i32()
+    }
+}

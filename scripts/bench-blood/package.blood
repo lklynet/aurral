@@ -1,0 +1,7 @@
+Package {
+    name: "aurral-audio"
+    src: "."
+    entry: "audio.power"
+    caps: []
+    ffi: Ffi { symbols: ["audio_*"] }
+}

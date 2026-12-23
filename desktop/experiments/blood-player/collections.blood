@@ -1,0 +1,305 @@
+namespace aurral
+
+priv struct Removal { list: str, job: str, title: str, deadline: u64 = 0 }
+
+priv fn hide_removals(mut s: State) {
+    if s.route!="playlist" { return }
+    for change in s.removals {
+        if change.list!=s.ref_id { continue }
+        for i in 0..s.songs.len() {
+            if s.songs[i].job!=change.job { continue }
+            let _=s.songs.remove(i) catch { _ => return }
+            if s.total>0 { s.total-=1 }
+            break
+        }
+    }
+}
+
+priv fn stage_removal(mut s: State,i: u64) {
+    if s.route!="playlist" || s.busy || i>=s.songs.len() || s.songs[i].job.is_empty() { return }
+    s.removals.push(Removal { list:s.ref_id.clone(),job:s.songs[i].job.clone(),title:s.songs[i].title.clone() })
+    s.menu=NONE
+    s.selection.clear()
+    s.selected=NONE
+    hide_removals(mut s)
+}
+
+priv fn undo_removal(mut s: State) {
+    let change=s.removals.pop() catch { _ => return }
+    if s.route=="playlist" && s.ref_id==change.list { reload(mut s,1) }
+}
+
+// The server owns membership order. Match Aurral's eight-second undo window
+// before removing a membership so undo never needs to recreate or reorder it.
+priv fn removal_tick(mut s: State,now: u64) -> bool {
+    if s.removals.is_empty() { return false }
+    let started=false
+    for i in 0..s.removals.len() {
+        if s.removals[i].deadline!=0 { continue }
+        s.removals[i].deadline=now+8000000000
+        started=true
+    }
+    if started { return true }
+    if now<s.removals[0].deadline || s.busy { return false }
+    let item=s.removals.remove(0) catch { _ => return false }
+    s.editing=item.list.clone()
+    s.post="unlist\t${item.list}\t${item.job}"
+    s.busy=true
+    false
+}
+
+priv fn removal_notice(s: State,mut v: ui.View<Msg>,compact: bool) {
+    let change=s.removals[s.removals.len()-1]
+    let size=std.num.max(180.0f32,std.num.min(v.width()-32.0,384.0f32))
+    let title=ui.tokens.fit(change.title,((size-170.0)/7.0).to_u64(),.Right)
+    let box=v.style(ui.Style { overlay:true,blocks_input:true,radius:10.0,bg:.Some(color(s.theme.hover)),border_w:1.0,border:.Some(color(s.theme.strong)) })
+    let lower=compact && s.expanded
+    let inset=if lower { 0.0f32 } else if compact { 68.0f32 } else { 60.0f32 }
+    v.col("notice",ui.Box { h:.Fill,align:.End,justify:if lower { .End } else { .Start },pad:ui.Insets { top:inset,right:16.0,bottom:16.0 } }) { mut v =>
+        v.row("undo",ui.Box { w:.Fixed(size),h:.Fixed(54.0),style:box,align:.Center,gap:8.0,pad:ui.Insets.xy(14.0,0.0) }) { mut v =>
+            v.on_click(.UndoRemove)
+            v.describe(0,"Undo removal")
+            v.text_box("title","Removed ${title}",.Fill,.Fixed(20.0),ink(mut v,14.0,2,s.theme.text))
+            v.text("undo","Undo",ink(mut v,14.0,3,s.theme.accent))
+        }
+    }
+}
+
+priv fn playlist_meta(mut s: State) {
+    s.record_artist=""
+    for item in s.links {
+        if item.ref_id!=s.ref_id { continue }
+        s.title=item.title.clone()
+        s.record_artist=item.record.clone()
+        s.lead=item.album
+        s.tint=true
+        return
+    }
+}
+
+priv fn reorder_playlist(mut s: State,i: u64,distance: f32) {
+    if s.busy || s.route!="playlist" || s.songs.len()!=s.total || i>=s.songs.len() || !s.query.is_empty() { return }
+    for change in s.removals { if change.list==s.ref_id { return } }
+    let target=std.num.max(0.0f32,std.num.min((s.songs.len()-1).to_f32(),i.to_f32()+distance+0.5)).to_u64()
+    if i==target { return }
+    let body="reorder\t${s.ref_id}"
+    for j in 0..s.songs.len() {
+        let at=if j==target { i } else if j>=i && j<target { j+1 } else if j>target && j<=i { j-1 } else { j }
+        if s.songs[at].job.is_empty() { return }
+        body.push("\n${s.songs[at].job}")
+    }
+    s.post=move body
+    s.editing=s.ref_id.clone()
+    s.busy=true
+}
+
+priv fn wrapped_text(s: State,mut v: ui.View<Msg>,key: str,body: str,limit: u64,size: f32) {
+    let meta=ink(mut v,size,0,s.theme.muted)
+    v.col(key,ui.Box {}) { mut v =>
+        let cursor=0u64
+        let row=0u64
+        while cursor<body.len() {
+            let line=ui.tokens.next_wrapped_line(body,limit,mut cursor)
+            v.text_box("line${row}",body[line.start..line.end],.Fill,.Fixed(size+4.0),meta)
+            row+=1
+        }
+    }
+}
+
+priv fn flow_form(s: State,mut v: ui.View<Msg>) {
+    let custom=s.flow_choice==s.templates.len()
+    let label=if custom { "Custom" } else { s.templates[s.flow_choice].title.clone() }
+    v.col("form",ui.Box { gap: 12.0,style: surface(mut v,s.theme.raised,10.0),pad: ui.Insets.xy(14.0,14.0) }) { mut v =>
+        v.text("title",label,ink(mut v,20.0,3,s.theme.text))
+        if custom {
+            let st=v.style(ui.Style { color: .Some(color(s.theme.text)), bg: .Some(color(s.theme.border)),radius: 8.0,pad: ui.Insets.xy(10.0,5.0) })
+            v.field("name","Flow name",s.draft,ui.FieldSpec { w: .Fill,h: .Fixed(36.0),style: st },|move text| .Name(move text))
+            let sources=["Library","Discover","Trending","Favorites","New releases"]
+            let days=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"]
+            v.row("mix",ui.Box { gap: 10.0 }) { mut v =>
+                pill(s,mut v,"source",sources[s.flow_source],.FlowSource)
+                pill(s,mut v,"size","${s.flow_size} tracks",.FlowSize)
+            }
+            pill(s,mut v,"day","${days[s.flow_day]} at 06:00",.FlowDay)
+        } else { wrapped_text(s,mut v,"about",s.templates[s.flow_choice].artist,38,14.0) }
+        v.row("buttons",ui.Box { gap: 8.0 }) { mut v =>
+            pill(s,mut v,"create",if s.busy { "Creating…" } else { "Create flow" },if custom { Msg.CustomFlow } else { Msg.CreateFlow(s.flow_choice) })
+            pill(s,mut v,"cancel","Cancel",.FlowChoice(NONE))
+        }
+    }
+}
+
+priv fn starters(s: State,mut v: ui.View<Msg>,area: f32) {
+    wrapped_text(s,mut v,"intro","Playlists that refresh themselves on a schedule. Pick one to start. You can change anything later.",if area<540.0 { (area/7.0).to_u64() } else { 84 },14.0)
+    v.spacer("space",.Fill,.Fixed(16.0))
+    if s.flow_choice<=s.templates.len() { flow_form(s,mut v); return }
+    let count=s.templates.len()+1
+    let cols=if area<675.0 { 1u64 } else if area<936.0 { 2u64 } else { 3u64 }
+    let width=(area+24.0)/cols.to_f32()-24.0
+    for r in 0..(count+cols-1)/cols {
+        v.row_at("templates",r,ui.Box { h: .Fixed(74.0),gap: 24.0 }) { mut v =>
+            for c in 0..cols {
+                let i=r*cols+c
+                if i>=count { break }
+                let custom=i==s.templates.len()
+                let name=if custom { "Custom" } else { s.templates[i].title.clone() }
+                let detail=if custom { "Choose your own sources, schedule, and filters" } else { s.templates[i].artist.clone() }
+                let available=custom || !s.templates[i].ref_id.is_empty()
+                v.row_ix(i,ui.Box { w: .Fixed(width),h: .Fill,gap: 14.0,pad: ui.Insets.xy(8.0,0.0),align: .Center,style: v.style(ui.Style { hover_bg: .Some(color(s.theme.hover)),radius: 8.0 }) }) { mut v =>
+                    if available { v.on_click(.FlowChoice(i)); v.describe(0,name) }
+                    if custom {
+                        v.row("plus",ui.Box { w: .Fixed(56.0),h: .Fixed(56.0),justify: .Center,align: .Center,style: surface(mut v,s.theme.raised,8.0) }) { mut v =>
+                            glyph(s,mut v,"icon","plus",20.0,s.theme.muted)
+                        }
+                    } else { cover(s,mut v,artwork(s,s.templates[i].album),56.0) }
+                    v.col("copy",ui.Box { gap: 2.0 }) { mut v =>
+                        v.text("name",name,ink(mut v,14.0,2,if available { s.theme.text } else { s.theme.muted }))
+                        wrapped_text(s,mut v,"detail",if available { detail.clone() } else { "Unavailable" },((width-86.0)/6.45).to_u64(),13.0)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn collections(s: State,mut v: ui.View<Msg>,compact: bool) {
+    let area=content_width(s,v.width())
+    let flows=s.route=="flows"
+    let head=ink(mut v,if compact { 28.0 } else { 36.0 },4,s.theme.text)
+    let small=ink(mut v,13.0,1,s.theme.text)
+    v.col("main",ui.Box { h: .Fill,style: surface(mut v,s.theme.base,if compact { 0.0 } else { 8.0 }),pad: ui.Insets.xy(if compact { 16.0 } else { 24.0 },0.0) }) { mut v =>
+        v.spacer("top",.Fill,.Fixed(if compact { 10.0 } else { 22.0 }))
+        v.row("heading",ui.Box { h: .Fixed(44.0),align: .Center }) { mut v =>
+            v.text("title",s.title,head)
+            v.space()
+            if !flows {
+                control(s,mut v,"new","plus","New playlist",24.0,16.0,s.theme.muted,.Form)
+                control(s,mut v,"more","dots","Playlist options",24.0,16.0,s.theme.muted,.Options)
+            }
+        }
+        if s.form { creation(s,mut v) }
+        if s.more {
+            pill(s,mut v,"find","Search playlists",.Filter)
+            for i in 0..s.extras.actions.len() {
+                let a=s.extras.actions[i]
+                if a.target=="playlists" { pill(s,mut v,"plugin${i}",a.label,.PluginAction(i)) }
+            }
+        }
+        if s.filter {
+            let st=v.style(ui.Style { color: .Some(color(s.theme.text)),bg: .Some(color(s.theme.border)),radius: 8.0,pad: ui.Insets.xy(10.0,4.0) })
+            v.field("query","Search playlists",s.query,ui.FieldSpec { w: .Fill,h: .Fixed(36.0),style: st },|move q| .Query(move q))
+        }
+        if !s.error.is_empty() { v.text("error",s.error,small) }
+        if !flows {
+            v.spacer("before",.Fill,.Fixed(if compact { 32.0 } else { 26.0 }))
+            v.row("sort",ui.Box { h: .Fixed(44.0),align: .Center,gap: 10.0 }) { mut v =>
+                v.row("order",ui.Box { w: .Fixed(104.0),align: .Center,gap: 6.0,pad: ui.Insets.xy(4.0,0.0) }) { mut v =>
+                    v.on_click(.Order(if s.sort==1 { 0 } else { 1 }))
+                    v.describe(0,"Sort playlists")
+                    v.text_box("key",if s.sort==1 { "Name" } else { "Date created" },.Fixed(80.0),.Hug,small)
+                    glyph(s,mut v,"down","down",12.0,s.theme.muted)
+                }
+                v.row("rule",ui.Box { w: .Fixed(1.0),h: .Fixed(21.0),style: surface(mut v,s.theme.hover,0.0) }) { mut _v => }
+                control(s,mut v,"reverse",if s.desc { "azUp" } else { "azDown" },"Reverse order",40.0,16.0,s.theme.muted,.Reverse)
+            }
+            v.spacer("below",.Fill,.Fixed(if compact { 36.0 } else { 34.0 }))
+        } else { v.spacer("before",.Fill,.Fixed(if compact { 50.0 } else { 46.0 })) }
+        v.scroll("tracks${s.generation}",ui.Box { h: .Fill }) { mut v =>
+            let cols=columns(s,v.width())
+            let n=(s.songs.len()+cols-1)/cols
+            let start=std.num.min(n,s.first)
+            let h=row_height(s,v.width())
+            let end=std.num.min(n,start+(v.height()/h).to_u64()+2)
+            if start>0 { v.spacer("before",.Fill,.Fixed(start.to_f32()*h)) }
+            for i in start..end { shelf(s,mut v,i,cols,i*cols,cols) }
+            if end<n { v.spacer("after",.Fill,.Fixed((n-end).to_f32()*h)) }
+            if s.more_failed { pill(s,mut v,"retry","Couldn’t load more · Retry",.RetryMore) }
+            if flows { starters(s,mut v,area) }
+            else if n==0 { v.text("empty","No playlists yet",small) }
+        }
+    }
+}
+
+priv fn recommended(s: State,mut v: ui.View<Msg>,compact: bool) {
+    v.col("suggestions",ui.Box {}) { mut v =>
+        v.spacer("top",.Fill,.Fixed(64.0))
+        v.row("heading",ui.Box { h: .Fixed(60.0),align: .End,pad: ui.Insets.xy(8.0,0.0) }) { mut v =>
+            v.col("label",ui.Box { gap: 6.0 }) { mut v =>
+                v.text_box("title","Recommended",.Fill,.Fixed(32.0),ink(mut v,if compact { 28.0 } else { 32.0 },4,s.theme.text))
+                v.text("about","Based on what's in this playlist",ink(mut v,13.0,0,s.theme.muted))
+            }
+            v.row("refresh",ui.Box { w: .Fixed(94.0),h: .Fixed(26.0),gap: 6.0,justify: .Center,align: .Center,style: surface(mut v,s.theme.raised,6.0) }) { mut v =>
+                v.on_click(.Suggestions)
+                v.describe(0,"Refresh")
+                glyph(s,mut v,"icon","refresh",14.0,s.theme.muted)
+                v.text("label","Refresh",ink(mut v,13.0,2,s.theme.muted))
+            }
+        }
+        v.spacer("below",.Fill,.Fixed(12.0))
+        for i in 0..s.suggestions.len() {
+            let song=s.suggestions[i]
+            v.row_ix(i,ui.Box { h: .Fixed(if compact { 64.0 } else { 56.0 }),align: .Center,gap: 10.0 }) { mut v =>
+                if !song.stream.is_empty() { v.on_click(.PlaySuggestion(i)); v.describe(0,"Play ${song.title}") }
+                cover(s,mut v,artwork(s,song.album),if compact { 48.0 } else { 40.0 })
+                panel_label(s,mut v,song.title,song.artist,if compact { 23 } else { 42 })
+                if song.id<2000000000 && song.album>0 {
+                    let st=v.style(ui.Style { bg: .Some(color(s.theme.raised)),border: .Some(color(s.theme.strong)),border_w: 1.0,radius: 6.0,color: .Some(color(s.theme.muted)),font: ui.Font.sized(13.0,18) })
+                    v.button_box("add",if s.busy { "…" } else { "Add" },.Fixed(50.0),.Fixed(26.0),st,.AddSuggestion(i))
+                }
+            }
+        }
+    }
+}
+
+priv fn playlist_detail(s: State,mut v: ui.View<Msg>,compact: bool) {
+    let area=content_width(s,v.width())
+    let side=if compact { area*0.30 } else { std.num.min(288.0f32,area*0.34) }
+    let bg=v.style(ui.Style { gradient: .Some(ui.Gradient { from: color(s.wash),to: color(s.theme.base),vertical: true }),clip_children: true,radius: if compact { 0.0 } else { 8.0 } })
+    let meta=ink(mut v,13.0,0,s.theme.muted)
+    let size=if compact { 24.0f32 } else { 36.0f32 }
+    let max_title=((area-side-if compact { 16.0 } else { 32.0 })/(size*0.54)).to_u64()
+    let count=if s.total==1 { "1 track in Library" } else { "${s.total} tracks in Library" }
+    v.stack("main",ui.Box { h: .Fill,style: surface(mut v,s.theme.base,if compact { 0.0 } else { 8.0 }) }) { mut v =>
+        v.row("background",ui.Box { h: .Fixed(460.0),style: bg }) { mut _v => }
+        v.scroll("tracks${s.generation}",ui.Box { h: .Fill,pad: ui.Insets.xy(if compact { 16.0 } else { 24.0 },0.0) }) { mut v =>
+            v.spacer("before",.Fill,.Fixed(if compact { 24.0 } else { 32.0 }))
+            v.row("hero",ui.Box { h: .Fixed(side),align: if compact { .Center } else { .End },gap: if compact { 16.0 } else { 32.0 } }) { mut v =>
+                album_art(s,mut v,side)
+                v.col("info",ui.Box { gap: 4.0 }) { mut v =>
+                    v.text_box("title",ui.tokens.fit(s.title,max_title,.Right),.Fill,.Fixed(size+8.0),ink(mut v,size,4,s.theme.text))
+                    if !s.record_artist.is_empty() { v.text("owner",s.record_artist,ink(mut v,13.0,2,s.theme.text)) }
+                    v.text("count",count,meta)
+                    if !compact && s.total>0 {
+                        v.spacer("gap",.Fill,.Fixed(12.0))
+                        album_actions(s,mut v,36.0)
+                    }
+                }
+            }
+            if compact && s.total>0 {
+                v.spacer("below",.Fill,.Fixed(16.0))
+                album_actions(s,mut v,44.0)
+            }
+            v.spacer("space",.Fill,.Fixed(40.0))
+            v.row("tracks",ui.Box { h: .Fixed(44.0),align: .Center }) { mut v =>
+                v.text("heading","Tracks",ink(mut v,20.0,3,s.theme.text))
+                v.space()
+                control(s,mut v,"find","magnifyingglass","Search playlist",40.0,16.0,s.theme.muted,.Filter)
+            }
+            if s.filter {
+                let st=v.style(ui.Style { color: .Some(color(s.theme.text)),bg: .Some(color(s.theme.border)),radius: 8.0,pad: ui.Insets.xy(10.0,4.0) })
+                v.field("query","Search playlist",s.query,ui.FieldSpec { w: .Fill,h: .Fixed(36.0),style: st },|move q| .Query(move q))
+            }
+            if !compact { labels(s,mut v,area>=850.0) } else { v.spacer("under",.Fill,.Fixed(8.0)) }
+            if s.songs.is_empty() { v.text("empty",if s.query.is_empty() { "This playlist is empty." } else { "No tracks found." },meta) }
+            let h=row_height(s,v.width())
+            let start=if s.first>10 { std.num.min(s.first-10,s.songs.len()) } else { 0u64 }
+            let end=std.num.min(s.songs.len(),s.first+(v.height()/h).to_u64()+2)
+            if start>0 { v.spacer("before-tracks",.Fill,.Fixed(start.to_f32()*h)) }
+            for i in start..end { row(s,mut v,s.songs[i],i,compact,area>=850.0) }
+            if end<s.songs.len() { v.spacer("more-tracks",.Fill,.Fixed((s.songs.len()-end).to_f32()*h)) }
+            if s.more_failed { pill(s,mut v,"retry","Couldn’t load more · Retry",.RetryMore) }
+            render_sections(s,mut v,compact)
+            if !s.suggestions.is_empty() && s.query.is_empty() { recommended(s,mut v,compact) }
+        }
+    }
+}

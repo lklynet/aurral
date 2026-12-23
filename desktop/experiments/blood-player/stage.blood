@@ -1,0 +1,140 @@
+namespace aurral
+
+priv fn stage_split(s: State,width: f32) -> bool { s.stage_layout==2 && width>=1024.0 }
+priv fn stage_has_queue(s: State,width: f32) -> bool {
+    s.expanded && width>=740.0 && s.stage_layout!=0 && (stage_split(s,width) || s.stage_queue)
+}
+
+priv fn stage_meta(s: State,mut v: ui.View<Msg>) {
+    let song=s.queue[s.index]
+    let sub=if song.record.is_empty() { song.artist.clone() } else { "${song.artist} · ${song.record}" }
+    v.col("meta",ui.Box { gap: 5.0 }) { mut v =>
+        v.row("title",ui.Box { h: .Fixed(28.0),align: .Center,gap: 9.0 }) { mut v =>
+            let name=ui.tokens.fit(song.title,if s.stage_layout==0 { 42 } else { 22 },.Right)
+            v.text_box("name",name,.Fixed(name.len().to_f32()*10.6+4.0),.Hug,ink(mut v,18.0,3,0xffffff))
+            if !s.fx.idle && !song.identity.is_empty() { control(s,mut v,"heart",if song.liked { "heart.fill" } else { "heart" },"Favorite playing track",28.0,16.0,if song.liked { s.theme.accent } else { 0xb3b3b3 },.Like) }
+        }
+        v.row("sub",ui.Box { h: .Fixed(19.0) }) { mut v =>
+            v.on_click(.PlayingArtist)
+            v.describe(0,song.artist)
+            v.text_box("artist",sub,.Fill,.Hug,ink(mut v,13.0,1,0xb3b3b3))
+        }
+    }
+}
+
+priv fn stage_line(s: State,mut v: ui.View<Msg>,inset: f32) {
+    if s.lines.is_empty() || s.lyric_key!=s.queue[s.index].stream { return }
+    let i=0u64
+    for j in 0..s.lines.len() {
+        if s.lines[j].target=="seek" && s.lines[j].ms<=s.elapsed { i=j }
+    }
+    if s.lines[i].target!="seek" || s.lines[i].ms>s.elapsed { return }
+    let width=v.width()-2.0*inset
+    let size=std.num.min(88.0f32,16.0+0.06*v.width())
+    let text=s.lines[i].title
+    let font=v.style(ui.Style { font: ui.Font.aligned(size,21,.Center),color:.Some(color(0xffffff)) })
+    let next=v.style(ui.Style { font: ui.Font.aligned(24.0,18,.Center),color:.Some(ui.Color.from_rgb(0xffffff,0.4)) })
+    v.col("line",ui.Box { h: .Fill,pad: ui.Insets { top: v.height()*0.32,left:inset,right:inset } }) { mut v =>
+        let cursor=0u64
+        let n=0u64
+        while cursor<text.len() && n<3 {
+            let line=ui.tokens.next_wrapped_line(text,(width/(size*0.51)).to_u64(),mut cursor)
+            v.text_box("part${n}",text[line.start..line.end],.Fill,.Fixed(size*1.08),font)
+            n+=1
+        }
+        if i+1<s.lines.len() {
+            v.spacer("gap",.Fill,.Fixed(16.0))
+            v.text_box("next",s.lines[i+1].title,.Fill,.Fixed(32.0),next)
+        }
+    }
+}
+
+priv fn minimal_stage(s: State,mut v: ui.View<Msg>) {
+    let inset=std.num.min(64.0f32,v.width()*0.04)
+    let song=s.queue[s.index]
+    if !wants_orbit(s) { stage_line(s,mut v,inset) }
+    v.col("footer",ui.Box { h: .Fill,justify: .End }) { mut v =>
+        v.row("foot",ui.Box { h: .Fixed(56.0),align: .Center,pad: ui.Insets.xy(inset,0.0),gap: 16.0 }) { mut v =>
+            cover(s,mut v,artwork(s,song.album),56.0)
+            stage_meta(s,mut v)
+            if !s.fx.idle { v.row("controls",ui.Box { w: .Hug,align: .Center }) { mut v =>
+                control(s,mut v,"prev","backward.end.fill","Previous track",48.0,16.0,0xffffff,.Prev)
+                v.row("play",ui.Box { w: .Fixed(48.0),h: .Fixed(48.0),align: .Center,justify: .Center,style: surface(mut v,0xffffff,24.0) }) { mut v =>
+                    v.on_click(.Toggle)
+                    v.describe(0,if s.playing { "Pause" } else { "Play" })
+                    glyph(s,mut v,"icon",if s.playing { "pause" } else { "play.fill" },19.0,0)
+                }
+                control(s,mut v,"next","forward.end.fill","Next track",48.0,16.0,0xffffff,.Next)
+            } }
+        }
+        v.spacer("gap",.Fill,.Fixed(inset-2.0))
+        let progress=v.width()*std.num.min(1.0f32,s.elapsed.to_f32()/std.num.max(1.0f32,song.ms.to_f32()))
+        v.row("timeline",ui.Box { h: .Fixed(2.0),style: surface(mut v,s.theme.border,0.0) }) { mut v =>
+            v.row("played",ui.Box { w: .Fixed(progress),h: .Fill,style: surface(mut v,0xffffff,0.0) }) { mut _v => }
+        }
+    }
+}
+
+priv fn stage_current(s: State,mut v: ui.View<Msg>,side: f32) {
+    let song=s.queue[s.index]
+    v.col("now",ui.Box { w: .Fixed(side),h: .Fill,justify: .Center,gap: 18.0 }) { mut v =>
+        if wants_orbit(s) { v.spacer("orbit",.Fixed(side),.Fixed(side)) }
+        else { cover(s,mut v,artwork(s,song.album),side) }
+        stage_meta(s,mut v)
+        if s.fx.idle { v.spacer("idle",.Fill,.Fixed(106.0)); return }
+        slider(s,mut v,"position",side,s.elapsed.to_f32()/1000.0,song.ms.to_f32()/1000.0,false)
+        sheet_controls(s,mut v)
+    }
+}
+
+priv fn stage_columns(s: State,mut v: ui.View<Msg>) {
+    let split=stage_split(s,v.width())
+    let width=v.width()
+    let side=std.num.max(160.0f32,std.num.min(v.height()-326.0,if split { width*0.30 } else { width*0.41 }))
+    v.row("columns",ui.Box { h: .Fill,pad: ui.Insets { left:width*0.04,right:width*0.04,top:72.0,bottom:40.0 },gap:width*0.04,align: .Center }) { mut v =>
+        if split {
+            v.col("panel",ui.Box { h: .Fill }) { mut v => if !s.fx.idle { panel_queue(s,mut v) } }
+        }
+        stage_current(s,mut v,side)
+        if !split {
+            v.col("panel",ui.Box { h: .Fill }) { mut v =>
+                if s.fx.idle { v.spacer("idle",.Fill,.Fixed(50.0)) }
+                else { v.row("tabs",ui.Box { h: .Fixed(50.0),gap: 20.0 }) { mut v =>
+                    for name in ["Lyrics","Queue"] {
+                        v.row(name,ui.Box { w: .Fixed(64.0),h: .Fill,align: .Center }) { mut v =>
+                            v.on_click(.StageQueue(name=="Queue"))
+                            v.describe(0,name)
+                            v.text_box("tab",name,.Fill,.Hug,ink(mut v,16.0,3,if (name=="Queue")==s.stage_queue { 0xffffff } else { 0x848484 }))
+                        }
+                    }
+                } }
+                if s.stage_queue { panel_queue(s,mut v) }
+                else { v.scroll("lyrics",ui.Box { h: .Fill }) { mut v => lyrics_lines(s,mut v,false) } }
+            }
+        } else {
+            v.col("right",ui.Box { h: .Fill }) { mut v =>
+                v.scroll("lyrics",ui.Box { h: .Fill }) { mut v => lyrics_lines(s,mut v,false) }
+            }
+        }
+    }
+}
+
+priv fn stage(s: State,mut v: ui.View<Msg>) {
+    v.stack("stage",ui.Box { h: .Fill }) { mut v =>
+        if !s.web && (s.glow || wants_orbit(s)) && !s.stage_art.is_none() {
+            v.image("scene",ui.Size { w: v.width(),h: v.height() },s.stage_art)
+        }
+        if s.stage_layout==0 { minimal_stage(s,mut v) }
+        else { stage_columns(s,mut v) }
+        if s.fx.idle { return }
+        preset_controls(s,mut v)
+        v.col("corner",ui.Box { align: .End,pad: ui.Insets { top:14.0,right:14.0 } }) { mut v =>
+            v.row("actions",ui.Box { h: .Fixed(34.0),justify: .End }) { mut v =>
+                device_button(s,mut v,false)
+                control(s,mut v,"settings","sliders","Player layout",34.0,16.0,0xb3b3b3,.ShowTools)
+                control(s,mut v,"exit","minimize","Exit fullscreen",34.0,16.0,0xb3b3b3,.Now)
+            }
+            if s.player_tools { stage_options(s,mut v) }
+        }
+    }
+}

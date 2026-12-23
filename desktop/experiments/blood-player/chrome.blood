@@ -1,0 +1,137 @@
+namespace aurral
+
+priv fn color(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+priv fn ink(mut v: ui.View<Msg>, pt: f32, face: u8, rgb: u32) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color(rgb)), font: ui.Font.sized(pt, 16u8+face) })
+}
+priv fn surface(mut v: ui.View<Msg>, rgb: u32, radius: f32) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(color(rgb)), radius, clip_children: true })
+}
+
+priv fn glyph(s: State, mut v: ui.View<Msg>, key: str, name: str, pt: f32, rgb: u32) {
+    for tile in s.tiles {
+        if tile.name == name && tile.rgb == rgb {
+            v.image(key,ui.Size { w: pt, h: pt },tile.art)
+            return
+        }
+    }
+    let style = v.style(ui.Style { overlay: key=="menu-icon",color: .Some(color(rgb)),font: ui.Font.sized(pt,16) })
+    v.system_symbol_styled(key,name,pt,pt,1,.StyleInk,style)
+}
+
+priv fn control(s: State, mut v: ui.View<Msg>, key: str, name: str, label: str, size: f32, pt: f32, rgb: u32, move msg: Msg) {
+    let style = v.style(ui.Style { hover_bg: .Some(color(s.theme.border)), radius: 6.0 })
+    v.row(key,ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style }) { mut v =>
+        v.on_click(move msg)
+        v.describe(0,label)
+        if !name.is_empty() { glyph(s,mut v,"image",name,pt,rgb) }
+    }
+}
+priv fn icon(s: State, mut v: ui.View<Msg>, key: str, name: str, pt: f32, rgb: u32, move msg: Msg) {
+    control(s,mut v,key,name,key,32.0,pt,rgb,move msg)
+}
+priv fn library_route(s: State) -> bool {
+    s.route == "tracks" || s.route == "overview" || s.route == "albums" || s.route == "artists" || s.route == "genres" || s.route == "album" || s.route == "artist" || s.route == "genre"
+}
+priv fn left_width(s: State, width: f32) -> f32 {
+    if width < 740.0 { 0.0 } else if s.collapsed { 64.0 } else { 216.0 }
+}
+priv fn active_link(s: State, route: str) -> bool {
+    if s.drawer { return route == "drawer" }
+    if route == "overview" { return library_route(s) }
+    if s.route=="plugin" { return route==s.ref_id || route=="discover" }
+    s.route == route
+}
+priv fn nav(s: State, mut v: ui.View<Msg>, key: str, symbol: str, title: str, move msg: Msg) {
+    let active = active_link(s,key)
+    let st = v.style(ui.Style { bg: .Some(color(if active { s.theme.selected } else { s.theme.chrome })),
+        hover_bg: .Some(color(s.theme.hover)), radius: 6.0 })
+    let label = ink(mut v, 14.0, 1, if active { s.theme.text } else { s.theme.muted })
+    v.row(key, ui.Box { h: .Fixed(40.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: st }) { mut v =>
+        v.on_click(move msg)
+        v.describe(0,title)
+        glyph(s,mut v,"icon",symbol,16.0,if active { s.theme.accent } else { s.theme.muted })
+        if !s.collapsed || v.width()<740.0 { v.text("name",title,label) }
+    }
+}
+priv fn bottom_link(s: State, mut v: ui.View<Msg>, key: str, symbol: str, title: str, move msg: Msg) {
+    let rgb = if active_link(s,key) { s.theme.text } else { s.theme.subtle }
+    let label = ink(mut v,11.0,2,rgb)
+    v.col(key,ui.Box { h: .Fill, gap: 4.0, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(move msg)
+        v.describe(0,title)
+        glyph(s,mut v,"icon",symbol,20.0,rgb)
+        v.text("name",title,label)
+    }
+}
+priv fn bottom_bar(s: State,mut v: ui.View<Msg>) {
+    v.row("bottom",ui.Box { h: .Fixed(56.0),pad: ui.Insets { top: 8.0 } }) { mut v =>
+        bottom_link(s,mut v,"discover","sparkles","Discover",.Go("discover","Discover"))
+        bottom_link(s,mut v,"favorites","heart.fill","Favorites",.Favorites)
+        bottom_link(s,mut v,"overview","books.vertical","Library",.Go("overview","Overview"))
+        if s.account.playlists { bottom_link(s,mut v,"playlists","save","Playlists",.Go("playlists","Playlists")) }
+        bottom_link(s,mut v,"drawer","ellipsis","More",.Drawer)
+    }
+}
+
+priv fn search_box(s: State,mut v: ui.View<Msg>,compact: bool, width: ui.Sizing) {
+    let st = surface(mut v,s.theme.raised,8.0)
+    let field = v.style(ui.Style { bg: .Some(color(s.theme.raised)), font: ui.Font.sized(16.0,16),color: .Some(color(s.theme.text)), pad: ui.Insets.xy(6.0,4.0) })
+    v.row("search",ui.Box { w: width, h: .Fixed(if compact { 48.0 } else { 40.0 }),align: .Center,pad: ui.Insets { left: 13.0,right: 6.0 },style: st }) { mut v =>
+        glyph(s,mut v,"symbol","magnifyingglass",17.0,s.theme.muted)
+        if s.route == "search" || s.route == "bridge" || s.route == "shows" {
+            v.field("filter",if s.route=="shows" { "Postal code" } else { "Search" },s.query,ui.FieldSpec { w: .Fill,h: .Fixed(34.0),style: field },|move q| .Query(move q))
+        } else {
+            let label = ink(mut v,16.0,0,s.theme.muted)
+            v.row("open",ui.Box { h: .Fill,align: .Center,gap: 8.0,pad: ui.Insets { left: 7.0 } }) { mut v =>
+                v.on_click(.Go("search","Search"))
+                v.describe(0,"Search catalog")
+                v.text("prompt",if compact { "Search" } else { "Type" },label)
+                if !compact {
+                    let box = v.style(ui.Style { border_w: 1.0,border: .Some(color(s.theme.strong)),radius: 4.0 })
+                    v.row("shortcut",ui.Box { w: .Fixed(20.0),h: .Fixed(20.0),justify: .Center,align: .Center,style: box }) { mut v =>
+                        v.text("key","/",ink(mut v,13.0,2,s.theme.muted))
+                    }
+                    v.text("suffix","to search",label)
+                }
+            }
+        }
+    }
+}
+
+priv fn header(s: State,mut v: ui.View<Msg>,compact: bool) {
+    let width = v.width()
+    let left = left_width(s,width)
+    v.row("bar",ui.Box { h: .Fixed(if compact { 64.0 } else { 60.0 }),align: .Center,
+        pad: ui.Insets { left: if compact { 8.0 } else { 0.0 }, top: if compact { 0.0 } else { 4.0 },right: if compact { 0.0 } else { 14.0 } } }) { mut v =>
+        if !compact {
+            v.row("brand",ui.Box { w: .Fixed(left),gap: 8.0,pad: ui.Insets { left: 12.0 },align: .Center }) { mut v =>
+                control(s,mut v,"collapse","menu","Toggle sidebar",40.0,18.0,s.theme.muted,.Collapse)
+                if !s.collapsed {
+                    glyph(s,mut v,"logo","logo",24.0,s.theme.text)
+                    v.on_click(.Go("discover","Discover"))
+                    v.text("name","Aurral",ink(mut v,16.0,3,s.theme.text))
+                }
+            }
+            tabs(s,mut v,false)
+        } else if s.route=="album" || s.route=="playlist" || s.route=="flows" || s.route=="plugin" {
+            control(s,mut v,"back","chevron.left","Back",36.0,20.0,s.theme.text,.Back)
+        }
+        let input_width = std.num.max(140.0f32,std.num.min(352.0f32,width-left-550.0))
+        search_box(s,mut v,compact,if compact { .Fill } else { .Fixed(input_width) })
+        v.spacer("gap",.Fixed(if compact { 6.0 } else { 8.0 }),.Fixed(1.0))
+        let size = if compact { 48.0f32 } else { 36.0f32 }
+        control(s,mut v,"activity","activity","Activity",size,18.0,s.theme.muted,.Go("activity","Activity"))
+        if !compact {
+            control(s,mut v,"playing","layout","Now playing",size,18.0,s.theme.muted,.Now)
+            if width>=1024.0 {
+                control(s,mut v,"queue","rail","Side panel",size,18.0,s.theme.muted,.Panel(if s.panel.is_empty() { "Now" } else { "" }))
+            } else { control(s,mut v,"queue","rail","Up next",size,18.0,s.theme.muted,.Queue) }
+        }
+        if s.profile_menu {
+            v.row("account",ui.Box {w:.Fixed(size),h:.Fixed(size),align:.Center,justify:.Center,style:surface(mut v,s.theme.selected,6.0) }) { mut v =>
+                glyph(s,mut v,"icon","person",18.0,s.theme.text)
+            }
+        } else { control(s,mut v,"account","person","Account",size,18.0,s.theme.muted,.AccountMenu) }
+    }
+}

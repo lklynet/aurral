@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'none'; img-src data:"
+    />
+    <style>
+      body {
+        margin: 0;
+        background: #000;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+    </style>
+    <script src="visuals.js"></script>
+  </head>
+  <body>
+    <canvas id="texture"></canvas>
+    <script>
+      let effect, pending;
+      const canvas = document.querySelector("#texture");
+      function setMode(mode, graph) {
+        effect?.close();
+        let view;
+        if (graph) {
+          const neighbors = new Map();
+          for (const [a, b] of graph.edges) {
+            if (!neighbors.has(a)) neighbors.set(a, []);
+            neighbors.get(a).push({ start: b });
+          }
+          view = {
+            duration: graph.duration,
+            beats: graph.beats.map((start) => ({ start, neighbors: neighbors.get(start) || [] })),
+          };
+        }
+        pending = "";
+        effect = globalThis.createEffects({
+          canvas,
+          view,
+          halo: mode === "halo",
+          report: (msg) => {
+            pending = msg;
+          },
+        });
+      }
+      function renderFrame(scene, position, jumps, bass, play, step) {
+        if (step) void effect.select(step);
+        effect.paint(640, 400, scene, position, jumps, bass, play);
+        const message = pending;
+        pending = "";
+        return [message, canvas.toDataURL("image/jpeg", 0.91).split(",")[1]];
+      }
+    </script>
+  </body>
+</html>

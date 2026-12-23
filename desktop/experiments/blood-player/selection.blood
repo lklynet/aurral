@@ -1,0 +1,58 @@
+namespace aurral
+
+priv fn membership(item: Song) -> str {
+    "\n${item.album}\t${item.id}\t${item.artist}\t${item.title}\t${item.record}\t${item.ms}"
+}
+
+priv fn selected_row(s: State,i: u64) -> bool {
+    if s.selection.is_empty() { return s.selected==i }
+    for j in s.selection { if j==i { return true } }
+    false
+}
+
+priv fn group_selection(mut s: State,i: u64,range: bool) {
+    if i>=s.songs.len() { return }
+    s.menu=NONE
+    if s.selected>=s.songs.len() { s.selected=i; return }
+    if range {
+        s.selection.clear()
+        let start=std.num.min(i,s.selected)
+        let end=std.num.max(i,s.selected)+1
+        for j in start..end { s.selection.push(j) }
+        return
+    }
+    if s.selection.is_empty() { s.selection.push(s.selected) }
+    for j in 0..s.selection.len() {
+        if s.selection[j]==i {
+            let _=s.selection.remove(j) catch { _ => return }
+            s.selected=if s.selection.is_empty() { NONE } else { s.selection[0] }
+            return
+        }
+    }
+    s.selected=i
+    s.selection.push(i)
+}
+
+priv fn selected_songs(s: State) -> Vec<Song> {
+    let items: Vec<Song>=[]
+    if s.selection.len()>1 {
+        for i in 0..s.songs.len() { if selected_row(s,i) { items.push(s.songs[i].clone()) } }
+    } else if s.menu<s.songs.len() { items.push(s.songs[s.menu].clone()) }
+    move items
+}
+
+priv fn playlist_picker(s: State,mut v: ui.View<Msg>) {
+    menu_action(s,mut v,"chevron.left","Back",.ChooseList)
+    if s.links.is_empty() { v.text("empty","No playlists yet",ink(mut v,14.0,1,s.theme.muted)) }
+    let height=std.num.min(v.height()*0.6,s.links.len().to_f32()*44.0)
+    v.scroll("targets",ui.Box { h: .Fixed(height) }) { mut v =>
+        for i in 0..s.links.len() {
+            let item=s.links[i]
+            v.row_ix(i,ui.Box { h: .Fixed(44.0),align: .Center,style: v.style(ui.Style { hover_bg: .Some(color(s.theme.border)),overlay: true,radius: 6.0 }) }) { mut v =>
+                v.on_click(.SaveTo(i))
+                v.describe(0,"Add to ${item.title}")
+                v.text_box("name",ui.tokens.fit(item.title,26,.Right),.Fill,.Hug,ink(mut v,14.0,1,s.theme.text))
+            }
+        }
+    }
+}

@@ -1,0 +1,378 @@
+namespace aurral
+
+priv struct Benchmark {
+    started: u64, stage: u64 = 0, frames: u64 = 0
+}
+
+priv fn finished(mut b: Benchmark, mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, Host } {
+    if Host.bench()==17 {
+        if ui.WindowHost.now_ns()-b.started>20000000000 { return true }
+        if !s.account.known || s.songs.len()<2 { return false }
+        if b.stage==0 {
+            play(mut s,0)
+            s.expanded=true
+            s.fx.mode=1
+            b.stage=1
+        } else if b.stage==1 && s.elapsed>1000 && !s.stage_art.is_none() {
+            let _=sh.screenshot("fx-beat.png")
+            Host.mark(6,1)
+            let _=on(mut s,.Visualizer(2),ui.Cmds.new<Msg>())
+            b.stage=2
+        } else if b.stage==2 && !s.fx.preset.is_empty() && !s.stage_art.is_none() {
+            Host.mark(6,2)
+            b.frames=s.elapsed
+            b.stage=3
+        } else if b.stage==3 && s.elapsed>=b.frames+1500 {
+            let _=sh.screenshot("fx-milk.png")
+            let _=on(mut s,.Preset(true),ui.Cmds.new<Msg>())
+            b.frames=s.elapsed
+            b.stage=4
+        } else if b.stage==4 && s.elapsed>=b.frames+1600 {
+            let _=sh.screenshot("fx-next.png")
+            Host.mark(6,3)
+            return true
+        }
+        if !s.extras.notice.is_empty() && s.fx.mode==0 { Host.mark(9,b.stage); return true }
+        w.invalidate()
+        return false
+    }
+    if Host.bench()==16 {
+        if ui.WindowHost.now_ns()-b.started>16000000000 { return true }
+        if !s.account.known || s.songs.len()<2 { return false }
+        if b.stage==0 {
+            play(mut s,0)
+            s.repeat=true
+            s.repeat_one=true
+            s.smart=true
+            b.stage=1
+        } else if b.stage==1 && Host.loop_count()>0 {
+            Host.mark(6,1)
+            b.stage=2
+        } else if b.stage==2 && Host.loop_count()>1 && s.elapsed<2800 {
+            Host.mark(6,2)
+            let _=on(mut s,.Repeat,ui.Cmds.new<Msg>())
+            b.stage=3
+        } else if b.stage==3 && Host.loop_count()==0 && s.playing && s.elapsed>3800 {
+            Host.mark(6,3)
+            return true
+        }
+        w.invalidate()
+        return false
+    }
+    if Host.bench()==15 {
+        if ui.WindowHost.now_ns()-b.started>30000000000 { return true }
+        if !s.account.known || s.queue.len()<2 || s.devices.peers==0 { return false }
+        if b.stage==0 {
+            let _=on(mut s,.Devices,ui.Cmds.new<Msg>())
+            b.stage=1
+            w.invalidate()
+        } else if b.stage==1 && s.devices.open {
+            let _=sh.screenshot("speakers.png")
+            let _=on(mut s,.Devices,ui.Cmds.new<Msg>())
+            Host.mark(6,1)
+            b.stage=2
+            w.invalidate()
+        } else if b.stage==2 && s.playing && s.index==0 && s.elapsed>2600 {
+            Host.mark(6,2)
+            b.stage=3
+        } else if b.stage==3 && s.playing && s.index==1 && s.elapsed>500 {
+            Host.mark(6,3)
+            b.stage=4
+        } else if b.stage==4 && !s.playing && s.index==1 && !s.dirty && s.devices.outgoing.is_empty() {
+            Host.mark(6,4)
+            return true
+        }
+        return false
+    }
+    if Host.bench()==14 {
+        if ui.WindowHost.now_ns()-b.started>13000000000 { return true }
+        if !s.account.known || s.songs.len()<3 || s.client.pending || s.prefs.load { return false }
+        if b.stage==0 {
+            if Host.desktop_probe(0)==0 { return true }
+            open_settings(mut s,"desktop")
+            b.stage=1
+        } else if b.stage==1 && s.prefs.title=="Desktop" {
+            let _=sh.screenshot("prefs-desktop.png")
+            close_settings(mut s)
+            play(mut s,0)
+            b.stage=2
+        } else if b.stage==2 && s.elapsed>500 {
+            if Host.desktop_probe(1)==0 { return true }
+            b.stage=3
+        } else if b.stage==3 && !s.playing {
+            if Host.desktop_probe(2)==0 { return true }
+            b.stage=4
+        } else if b.stage==4 && s.index==1 && s.playing && s.elapsed>500 {
+            if Host.desktop_probe(3)==0 { return true }
+            tray_search(mut s,"Radiohead")
+            b.stage=5
+        } else if b.stage==5 && s.route=="tracks" && s.index==0 && s.playing && s.queue.len()==1 && s.queue[0].artist=="Radiohead" && !s.tray.visible {
+            Host.mark(6,4)
+            return true
+        }
+        w.invalidate()
+        return false
+    }
+    if Host.bench()==13 {
+        if ui.WindowHost.now_ns()-b.started>15000000000 { return true }
+        if !s.account.known || s.loading || s.reload || s.client.pending || !s.welcome.request.is_empty() { return false }
+        let root=ui.key("frame").child("welcome").child("content")
+        if b.stage==0 && s.welcome.artists.len()>=15 && !artwork(s,s.welcome.artists[2].art).is_none() {
+            if ui.WindowHost.now_ns()-b.started<1200000000 { return false }
+            let _=sh.screenshot("welcome.png")
+            w.input_with(mut s,.Activate { id:root.child("choices").index(0).index(2) },draw,on)
+            b.stage=1
+        } else if b.stage==1 && s.welcome.selected==1 {
+            w.input_with(mut s,.Activate { id:root.child("actions").child("history") },draw,on)
+            b.stage=2
+        } else if b.stage==2 && !s.welcome.providers.is_empty() {
+            let _=sh.screenshot("welcome-history.png")
+            w.input_with(mut s,.Activate { id:root.child("bar").child("back") },draw,on)
+            b.stage=3
+        } else if b.stage==3 && s.ref_id.is_empty() && s.welcome.selected==1 {
+            Host.mark(6,3)
+            return true
+        }
+        return false
+    }
+    if Host.bench()==12 {
+        if ui.WindowHost.now_ns()-b.started>18000000000 { return true }
+        if b.stage==0 && s.entry.mode=="options" && s.entry.oidc {
+            w.input_with(mut s,.Activate { id:ui.key("frame").child("entry").child("card").child("actions").child("oidc") },draw,on)
+            b.stage=1
+        }
+        if b.stage==1 && s.account.known && s.account.admin && !s.songs.is_empty() {
+            Host.mark(6,1)
+            return true
+        }
+        return false
+    }
+    if Host.bench()==11 {
+        if ui.WindowHost.now_ns()-b.started>10000000000 { return true }
+        if b.stage==0 && s.entry.mode=="login" && !s.mounted_entry.is_empty() && ui.WindowHost.now_ns()-b.started>1500000000 {
+            let _=sh.screenshot("sign-in.png")
+            if Host.sign_in_check()==0 { return true }
+            b.stage=1
+        }
+        if b.stage==1 && s.account.known && s.account.username=="test" && !s.songs.is_empty() {
+            Host.mark(6,1)
+            return true
+        }
+        return false
+    }
+    if Host.bench()>=9 { return extension_check(mut b,mut s,mut sh,mut w) }
+    if Host.bench()==7 || Host.bench()==8 { return preferences_check(mut b,mut s,mut sh,mut w) }
+    if Host.bench()==6 { return panel_check(mut b,mut s,mut sh,mut w) }
+    if Host.bench() >= 4 { return screen_check(mut b,mut s,mut sh,mut w) }
+    if Host.bench() == 3 { return playlist_check(mut b,mut s,mut sh,mut w) }
+    let now = ui.WindowHost.now_ns()
+    if now - b.started > 15000000000 { return true }
+    if b.stage == 0 && !s.songs.is_empty() {
+        Host.mark(1, s.total)
+        b.started = now
+        b.stage = 1
+    }
+    if b.stage == 1 && now - b.started > 2000000000 {
+        let _ = sh.screenshot("library.png")
+        Host.mark(2, s.songs.len())
+        b.stage = 2
+        return false
+    }
+    if b.stage == 2 && Host.refresh(1) != 0 {
+        if b.frames > 0 { Host.mark(4, (now - b.started)/1000) }
+        if b.frames < 120 {
+            b.started = now
+            w.input_with(mut s, .Wheel { x: w.vp().w/2.0, y: 420.0, dy: 30.0 }, draw, on)
+            b.frames += 1
+        } else {
+            let _ = Host.refresh(0)
+            Host.mark(5, w.scroll_of(list_id(s)).to_u64())
+            let _ = sh.screenshot("scrolled.png")
+            w.input_with(mut s, .Wheel { x: w.vp().w/2.0, y: 420.0, dy: -3600.0 }, draw, on)
+            b.started = now
+            b.stage = 3
+        }
+    }
+    if b.stage == 3 && now - b.started > 300000000 {
+        let row = list_id(s).index(1)
+        let play_id = if w.vp().w < 740.0 { row } else { row.child("play") }
+        w.input_with(mut s, .Activate { id: play_id }, draw, on)
+        b.started = now
+        b.stage = 4
+    }
+    if b.stage == 4 && now - b.started > 3000000000 {
+        let _ = sh.screenshot("playing.png")
+        Host.mark(3, s.elapsed)
+        return true
+    }
+    false
+}
+
+priv fn playlist_check(mut b: Benchmark, mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, Host } {
+    if ui.WindowHost.now_ns() - b.started > 15000000000 || s.failed { return true }
+    if s.loading || s.reload { return false }
+    if !s.account.known { return false }
+    if b.stage == 0 {
+        let link = ui.key("frame").child("root").child("body").child("nav").child("playlists")
+        w.input_with(mut s, .Activate { id: link }, draw, on)
+        b.stage = 1
+    } else if b.stage == 1 && s.route == "playlists" {
+        for i in 0..s.songs.len() {
+            if s.songs[i].title == "Blood-Shared" {
+                w.input_with(mut s, .Activate { id: list_id(s).index(i/columns(s,w.vp().w)).index(i) }, draw, on)
+                b.stage = 2
+                return false
+            }
+        }
+        return true
+    } else if b.stage == 2 && s.route == "playlist" && !s.songs.is_empty() {
+        if s.songs[0].title != "Airbag" { return true }
+        w.input_with(mut s, .Activate { id: list_id(s).index(0).child("play") }, draw, on)
+        b.stage = 3
+    } else if b.stage == 3 && s.elapsed >= 1200 {
+        let _ = sh.screenshot("playlist.png")
+        Host.mark(3,s.elapsed)
+        return true
+    }
+    false
+}
+
+priv fn screen_check(mut b: Benchmark, mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, Host } {
+    let now = ui.WindowHost.now_ns()
+    if now-b.started>10000000000 || s.failed { return true }
+    if s.loading || s.reload || s.working!=0 || s.songs.is_empty() { return false }
+    if b.frames==0 { b.frames=now; return false }
+    if now-b.frames<900000000 { return false }
+    let names = ["discover","overview","albums","album","artists","genres"]
+    let route = names[b.stage]
+    if s.route!=route { return true }
+    let _ = sh.screenshot("screen-${route}.png")
+    b.stage+=1
+    Host.mark(6,b.stage)
+    if b.stage==6 { return true }
+    if b.stage==3 { open_item(mut s,0) }
+    else {
+        let titles = ["For you","Library","Albums","Album","Artists","Genres"]
+        visit(mut s,names[b.stage],titles[b.stage],"",false)
+    }
+    b.started=now
+    b.frames=0
+    w.invalidate()
+    false
+}
+
+priv fn panel_check(mut b: Benchmark, mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, Host } {
+    let now=ui.WindowHost.now_ns()
+    if now-b.started>15000000000 || s.failed { return true }
+    if s.loading || s.reload || s.working!=0 || s.songs.is_empty() { return false }
+    let root=ui.key("frame").child("root")
+    if b.stage==0 {
+        w.input_with(mut s,.Activate { id:list_id(s).index(1).child("play") },draw,on)
+        w.input_with(mut s,.Activate { id:root.child("bar").child("queue") },draw,on)
+        b.stage=1
+        b.frames=now
+        return false
+    }
+    if now-b.frames<1000000000 || s.elapsed==0 { return false }
+    let names=["Now","Queue","Lyrics","Friends"]
+    if b.stage==5 {
+        if !s.expanded || s.stage_art.is_none() { return true }
+        let _=sh.screenshot("panel-Fullscreen.png")
+        Host.mark(6,b.stage)
+        Host.mark(3,s.elapsed)
+        return true
+    }
+    if s.panel!=names[b.stage-1] || s.lines.is_empty() { return true }
+    let _=sh.screenshot("panel-${s.panel}.png")
+    Host.mark(6,b.stage)
+    if b.stage==4 {
+        w.input_with(mut s,.Activate { id:root.child("player").child("right").child("expand") },draw,on)
+        b.frames=now
+        b.stage+=1
+        return false
+    }
+    let tabs=root.child("body").child("panel").child("tabs")
+    w.input_with(mut s,.Activate { id:tabs.child(names[b.stage]) },draw,on)
+    b.frames=now
+    b.stage+=1
+    false
+}
+
+priv fn preferences_check(mut b: Benchmark,mut s: State,mut sh: ui.Window,mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, Host } {
+    if ui.WindowHost.now_ns()-b.started>18000000000 || s.failed || !s.prefs.error.is_empty() { return true }
+    if !s.account.known || s.loading || s.reload || s.client.pending || s.prefs.load { return false }
+    if b.stage==0 {
+        w.input_with(mut s,.Activate { id:ui.key("frame").child("root").child("bar").child("account") },draw,on)
+        b.stage=1
+        return false
+    }
+    if b.stage==1 {
+        if !s.profile_menu { return true }
+        let _=sh.screenshot("prefs-account.png")
+        let menu=ui.key("frame").child("account-popover").child("align").child("list")
+        w.input_with(mut s,.Activate { id:menu.child("Settings") },draw,on)
+        if !s.prefs.open { return true }
+        b.stage=2
+        return false
+    }
+    if s.prefs.path.is_empty() {
+        let _=sh.screenshot("prefs-menu.png")
+        open_settings(mut s,"profile")
+        w.invalidate()
+        return false
+    }
+    if s.prefs.rows.is_empty() { return false }
+    if b.stage==2 {
+        if s.prefs.path!="profile" { return true }
+        let _=sh.screenshot("prefs-profile.png")
+        open_settings(mut s,"listening")
+        w.invalidate()
+        b.stage=3
+        return false
+    }
+    if b.stage==3 {
+        if s.prefs.path!="listening" { return true }
+        let _=sh.screenshot("prefs-listening.png")
+        open_settings(mut s,"appearance")
+        w.invalidate()
+        b.stage=4
+        return false
+    }
+    if s.prefs.path!="appearance" || s.prefs.rows.len()<16 { return true }
+    let _=sh.screenshot("prefs-appearance.png")
+    Host.mark(6,b.stage)
+    true
+}
+
+priv fn extension_check(mut b:Benchmark,mut s:State,mut sh:ui.Window,mut w:ui.Scene<Msg>) -> bool needs { ui.WindowHost, Host } {
+    if ui.WindowHost.now_ns()-b.started>18000000000 || s.failed || !s.error.is_empty() { return true }
+    if !s.account.known || s.loading || s.reload || s.client.pending || s.extras.refresh || s.extras.load { return false }
+    if Host.bench()==10 {
+        if s.index>=s.queue.len() || s.remote.seen==0 || s.playing { return false }
+        if artwork(s,s.queue[s.index].album).is_none() { return false }
+        let _=sh.screenshot("resume-player.png")
+        Host.mark(6,2)
+        return true
+    }
+    if s.extras.rows.is_empty() { return false }
+    if b.stage==0 {
+        if s.title!="Eden Works" || s.extras.homes.is_empty() { return true }
+        let _=sh.screenshot("plugins-home.png")
+        for item in s.extras.rows {
+            if item.kind=="links" {
+                let id=item.key.clone()
+                invoke(mut s,id)
+                b.stage=1
+                w.invalidate()
+                return false
+            }
+        }
+        return true
+    }
+    if s.prefs.path=="dialog" && !s.prefs.rows.is_empty() {
+        let _=sh.screenshot("plugins-preview.png")
+        Host.mark(6,2)
+        return true
+    }
+    false
+}

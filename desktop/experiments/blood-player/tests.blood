@@ -1,0 +1,681 @@
+namespace aurral
+
+priv fn sample() -> State {
+    let s = State { account:Account { known:true },reload: false }
+    decode(mut s, "2\n1\t12\t240000\tOne\tArtist\tRecord\t1\trecording:a\t\t\t/library/stream/12/1\n2\t13\t1000\tTwo\tArtist\tRecord 2\t0\trecording:b\t\t\t/library/stream/13/2")
+    move s
+}
+
+priv fn send(mut s: State, move msg: Msg) {
+    let _ = on(mut s, move msg, ui.Cmds.new<Msg>())
+}
+
+test "the queue survives navigation and paging" {
+    let s = sample()
+    assert !s.failed && s.songs.len() == 2 && s.songs[0].liked
+    send(mut s, .Play(1))
+    send(mut s, .Page(2))
+    s.songs.clear()
+    assert s.queue.len() == 2 && s.queue[s.index].title == "Two"
+    send(mut s, .Query("artist"))
+    assert s.reload && s.page == 1 && s.playing
+    send(mut s, .Next)
+    assert !s.playing && s.elapsed == 0 && s.action == 1
+    send(mut s, .Repeat)
+    send(mut s, .Next)
+    assert s.index == 0 && s.playing && s.start
+}
+
+test "the compact player and desktop controls use the same transport" {
+    for width in [390.0f32, 1280.0f32] {
+        let s = sample()
+        let w = ui.Scene.open<Msg>(256, width, 820.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let selected = if width < 740.0 { 0u64 } else { 1u64 }
+        let id = list_id(s).index(selected)
+        let play_id = if width < 740.0 { id } else { id.child("play") }
+        w.input_with(mut s, .Activate { id: play_id }, draw, on)
+        assert s.playing && s.index == selected
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let bar = ui.key("frame").child("root").child("player").child("center").child("transport")
+        w.input_with(mut s, .Activate { id: bar.child(if width < 740.0 { "next" } else { "prev" }) }, draw, on)
+        assert s.index != selected
+        s.elapsed = 500
+        w.input_with(mut s, .Activate { id: bar.child("toggle") }, draw, on)
+        assert !s.playing && s.action == 1
+        send(mut s, .Toggle)
+        assert s.playing && s.action == 2
+    }
+}
+
+test "queue actions preserve order and ignore invalid indices" {
+    let s = sample()
+    send(mut s, .Append(1))
+    send(mut s, .Append(0))
+    send(mut s, .Append(2))
+    send(mut s, .Toggle)
+    assert s.queue.len() == 2 && s.queue[0].id == 2 && s.playing
+    send(mut s, .Next)
+    assert s.queue[s.index].id == 1
+    send(mut s, .Seek(5.0))
+    assert s.action == 3 && s.value.to_u64() == 5
+    send(mut s, .Volume(0.0))
+    assert s.action == 4 && s.value.to_u64() == 0
+    send(mut s, .Shuffle)
+    assert s.queue.len() == 2 && s.queue[0].id != s.queue[1].id
+}
+
+test "empty and failed responses are distinct" {
+    let s = State {}
+    decode(mut s, "0")
+    assert s.songs.is_empty() && !s.failed
+    decode(mut s, "error")
+    assert s.failed
+    decode(mut s, "1\nbroken")
+    assert s.failed
+}
+
+test "seeking does not count as listening and each play is recorded once" {
+    let s = sample()
+    send(mut s,.Play(0))
+    s.start = false
+    progress(mut s,1000)
+    assert !play_event(mut s).is_empty()
+    send(mut s,.Seek(100.0))
+    progress(mut s,100000)
+    progress(mut s,218000)
+    assert play_event(mut s).is_empty()
+    progress(mut s,219000)
+    assert !play_event(mut s).is_empty()
+    assert play_event(mut s).is_empty()
+}
+
+test "queue edits keep the playing track selected and save in displayed order" {
+    let s = sample()
+    send(mut s,.Play(1))
+    send(mut s,.Queue)
+    send(mut s,.MoveUp(1))
+    assert s.index == 0 && s.queue[0].id == 2
+    send(mut s,.Remove(1))
+    send(mut s,.Form)
+    send(mut s,.Name("Example"))
+    send(mut s,.Save)
+    assert s.post == "playlist\tExample\n13\t2\tArtist\tTwo\tRecord 2\t1000"
+    submitted(mut s,true)
+    assert s.route == "playlists" && !s.busy && !s.show_queue
+    assert s.playing && s.queue.len() == 1
+}
+
+test "back restores the Library filter and sort after drilling into a record" {
+    let s = State {}
+    send(mut s,.Go("albums","Albums"))
+    send(mut s,.Query("Computer"))
+    send(mut s,.Sort)
+    let _ = load_args(mut s)
+    decode(mut s,"1\tgrid\n0\t7\t0\tOK Computer\tRadiohead\t1997\t0\t\talbum\t7\t")
+    send(mut s,.Open(0))
+    assert s.route == "album" && s.ref_id == "7"
+    send(mut s,.Back)
+    assert s.route == "albums" && s.query == "Computer" && s.sort == 3
+}
+
+test "a restored queue preserves the selection and waits for play" {
+    let s = sample()
+    send(mut s,.Play(1))
+    assert s.dirty
+    let bytes = snapshot(mut s)
+    let next = State {}
+    restore(mut next,bytes)
+    assert !s.dirty && next.index == 1 && next.queue.len() == 2
+    assert !next.playing && !next.start
+    send(mut next,.Toggle)
+    assert next.playing && next.start && next.queue[next.index].title == "Two"
+}
+
+test "reversible shuffle keeps the current track and queue edits invalidate the old order" {
+    let s = sample()
+    send(mut s,.Play(1))
+    send(mut s,.ShuffleQueue)
+    assert s.shuffled && s.queue[s.index].id==2
+    send(mut s,.ShuffleQueue)
+    assert !s.shuffled && s.index==1 && s.queue[0].id==1
+    send(mut s,.ShuffleQueue)
+    send(mut s,.Remove(1))
+    assert s.original.is_empty() && !s.shuffled && s.queue.len()==1
+    s.shuffled = true
+    send(mut s,.ShuffleQueue)
+    assert !s.shuffled
+}
+
+test "repeat one replays a finished song and still allows manual skips" {
+    let s = sample()
+    send(mut s,.Play(0))
+    send(mut s,.Repeat)
+    send(mut s,.Repeat)
+    s.start = false
+    ended(mut s)
+    assert s.start && s.index==0 && s.repeat_one
+    send(mut s,.Next)
+    assert s.index==1
+    send(mut s,.Repeat)
+    ended(mut s)
+    assert !s.playing && !s.repeat
+}
+
+test "scrolling appends rows only to the request's original view" {
+    let s = sample()
+    s.total = 202
+    s.extending = true
+    let args = secondary(mut s)
+    assert args=="tracks\t2\t0\tfalse\t\t"
+    extra_result(mut s,"202\ttracks\n3\t1\t4000\tThird\tArtist\tRecord\t0\tkey")
+    assert s.songs.len()==3 && s.songs[2].title=="Third" && s.next_page==3
+    s.extending = true
+    let _ = secondary(mut s)
+    send(mut s,.Go("albums","Albums"))
+    let _ = load_args(mut s)
+    extra_result(mut s,"202\ttracks\n4\t1\t4000\tFourth\tArtist\tRecord\t0\tkey")
+    assert s.songs.is_empty() && s.next_page==2 && s.sort==2 && !s.desc
+}
+
+test "starting a different track while radio loads supersedes the pending radio queue" {
+    let s = sample()
+    s.picks = s.songs.clone()
+    send(mut s,.Pick(1))
+    let args = secondary(mut s)
+    assert args=="radio\t1\t0\tfalse\t2\t" && s.queue.len()==1
+    send(mut s,.Play(0))
+    extra_result(mut s,"1\ttracks\n3\t1\t4000\tThird\tArtist\tRecord\t0\tkey\t\t\t/library/stream/1/3")
+    assert s.queue.len()==2 && s.index==0
+}
+
+test "play next inserts album tracks after the current track and preserves the rest" {
+    let s = sample()
+    send(mut s,.Play(0))
+    let songs = State {}
+    decode(mut songs,"1\ttracks\n3\t1\t4000\tThird\tArtist\tRecord\t0\tkey\t\t\t/library/stream/1/3")
+    enqueue(mut s,songs.songs,1)
+    assert s.queue.len()==3 && s.queue[1].id==3 && s.queue[2].id==2
+    assert s.index==0 && s.playing
+    send(mut s,.Next)
+    assert s.queue[s.index].title=="Third"
+}
+
+test "compact now playing controls preserve the active item when clearing upcoming tracks" {
+    let s = sample()
+    send(mut s,.Play(0))
+    send(mut s,.Now)
+    assert s.expanded
+    let w = ui.Scene.open<Msg>(256,390.0,820.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let page = ui.key("frame").child("sheet").child("content").child("page")
+    w.input_with(mut s,.Activate { id: page.child("next").child("clear") },draw,on)
+    assert s.queue.len()==1 && s.queue[0].id==1 && s.playing
+    send(mut s,.Now)
+    assert !s.expanded
+}
+
+test "queue refill uses the playing filter after navigation and waits at the boundary" {
+    let s=sample()
+    s.total=102
+    s.query="Air"
+    s.desc=true
+    send(mut s,.Play(1))
+    send(mut s,.Go("albums","Albums"))
+    let args=secondary(mut s)
+    assert args=="tracks\t2\t0\ttrue\t\tAir"
+    ended(mut s)
+    assert !s.playing && s.waiting
+    extra_result(mut s,"102\ttracks\n5\t7\t3000\tMore\tB\tC\t0\tkey\t\t\t/library/stream/7/5")
+    assert s.index==2 && s.queue[2].id==5 && s.playing && s.source.page==0
+    assert s.route=="albums" && !s.waiting
+}
+
+test "clear and replacement cancel in-flight continuations" {
+    let s=sample()
+    s.total=500
+    send(mut s,.Play(0))
+    let _=secondary(mut s)
+    send(mut s,.ClearNext)
+    extra_result(mut s,"500\ttracks\n5\t7\t3000\tMore\tB\tC\t0\tkey\t\t\t/library/stream/7/5")
+    assert s.queue.len()==1 && s.source.page==0
+    send(mut s,.MixAll)
+    let _=secondary(mut s)
+    send(mut s,.Play(1))
+    extra_result(mut s,"1\ttracks\n5\t7\t3000\tMore\tB\tC\t0\tkey\t\t\t/library/stream/7/5")
+    assert s.queue.len()==2 && !s.shuffled && s.index==1
+}
+
+test "shuffled refill excludes previous tracks and retries only on request" {
+    let s=sample()
+    send(mut s,.MixAll)
+    let _=secondary(mut s)
+    extra_result(mut s,"2\ttracks\n5\t7\t3000\tMore\tB\tC\t0\tkey\t\t\t/library/stream/7/5")
+    let args=secondary(mut s)
+    assert args=="random\t1\t0\tfalse\ttracks\t\t5,"
+    extra_result(mut s,"error")
+    assert s.refill_failed
+    send(mut s,.Next)
+    let retry=secondary(mut s)
+    assert retry==args && s.waiting
+    extra_result(mut s,"1\ttracks\n6\t7\t3000\tLast\tB\tC\t0\tkey\t\t\t/library/stream/7/6")
+    assert s.index==1 && s.playing && s.source.page==0
+}
+
+test "paused restore carries position, volume, repeat and cursor without counting a seek" {
+    let s=sample()
+    s.total=540
+    send(mut s,.Play(0))
+    send(mut s,.Seek(47.0))
+    send(mut s,.Volume(0.25))
+    send(mut s,.Repeat)
+    let data=snapshot(mut s)
+    let next=State {}
+    restore(mut next,data)
+    assert next.elapsed==47000 && next.volume==0.25 && next.repeat && next.source.page==2
+    send(mut next,.Toggle)
+    assert next.start && next.playing && next.elapsed==47000
+    next.start=false
+    progress(mut next,47100)
+    assert next.listened==0
+    progress(mut next,47400)
+    assert next.listened==300
+    let old=State {}
+    restore(mut old,"0\ttracks\n5\t7\t3000\tMore\tB\tC\t0\tkey\t\t\t/library/stream/7/5")
+    assert old.queue.len()==1 && old.elapsed==0 && !old.playing
+}
+
+test "side panel tabs leave Library filters, selection and scroll intact" {
+    let s=sample()
+    send(mut s,.Play(0))
+    send(mut s,.Append(0))
+    send(mut s,.Panel("Queue"))
+    send(mut s,.Drop(2,-44.0))
+    assert s.queue[1].id==1 && s.index==0 && !s.show_queue
+    assert content_width(s,1280.0)==656.0 && !docked(s,390.0)
+    send(mut s,.Panel("Lyrics"))
+    let _=secondary(mut s)
+    send(mut s,.Next)
+    send(mut s,.Next)
+    extra_result(mut s,"1\tlist\n0\t0\t0\tline\t\t\t0\t")
+    let args=secondary(mut s)
+    assert args=="lyrics\t1\t0\tfalse\tArtist\nTwo\nRecord 2\n1000\n13\n2\t"
+    send(mut s,.Close)
+    assert s.panel=="" && s.route=="tracks" && s.songs.len()==2
+}
+
+test "selection keeps display order across range and individual picks" {
+    let s=sample()
+    s.selected=1
+    send(mut s,.Group(0,true))
+    send(mut s,.More(1))
+    send(mut s,.SelectedAction(0))
+    assert s.queue.len()==2 && s.queue[0].id==1 && s.queue[1].id==2
+    send(mut s,.Group(1,false))
+    assert !selected_row(s,1) && selected_row(s,0)
+    send(mut s,.Go("albums","Albums"))
+    assert s.selection.is_empty()
+}
+
+test "playlist reorder uses membership ids and filtered or partial views cannot reorder" {
+    let s=sample()
+    s.route="playlist"
+    s.ref_id="p"
+    s.songs[0].job="first"
+    s.songs[1].job="second"
+    s.query="filter"
+    send(mut s,.Reorder(0,1.0))
+    assert s.post.is_empty()
+    s.query=""
+    s.total=102
+    send(mut s,.Reorder(1,-1.0))
+    assert s.post.is_empty()
+    s.total=2
+    send(mut s,.Reorder(0,1.0))
+    assert s.post=="reorder\tp\nsecond\nfirst" && s.busy
+    send(mut s,.Go("flows","Flows"))
+    submitted(mut s,true)
+    assert s.route=="flows" && !s.busy
+}
+
+test "undo preserves membership before the deadline and a later removal commits once" {
+    let s=sample()
+    s.route="playlist"
+    s.ref_id="list"
+    s.songs[1].job="job2"
+    send(mut s,.Unlist(1))
+    assert s.post.is_empty() && s.songs.len()==1 && s.total==1
+    assert removal_tick(mut s,10)
+    let _=removal_tick(mut s,8000000009)
+    assert s.post.is_empty()
+    send(mut s,.UndoRemove)
+    assert s.removals.is_empty() && s.post.is_empty() && s.reload
+    s.songs[0].job="job1"
+    send(mut s,.Unlist(0))
+    assert removal_tick(mut s,9000000000)
+    send(mut s,.Go("flows","Flows"))
+    let _=removal_tick(mut s,17000000000)
+    assert s.post=="unlist\tlist\tjob1" && s.busy && s.removals.is_empty()
+    s.post=""
+    submitted(mut s,true)
+    let _=removal_tick(mut s,18000000000)
+    assert s.post.is_empty() && s.route=="flows"
+}
+
+test "fullscreen layout and visualizer toggles leave playback intact" {
+    let s=sample()
+    send(mut s,.Play(0))
+    send(mut s,.Now)
+    let w=ui.Scene.open<Msg>(256,1280.0,820.0)
+    let sh=ui.FakeShell {}
+    for i in 0u64..3u64 {
+        send(mut s,.StageLayout(i))
+        let _=w.step_with(s,mut sh,ui.OutlineText {},draw)
+        assert s.playing && s.expanded
+    }
+    assert stage_has_queue(s,1280.0) && !stage_has_queue(s,390.0)
+    send(mut s,.Glow)
+    send(mut s,.Close)
+    assert !s.glow && !s.expanded && s.index==0 && s.playing
+}
+
+test "seeking after stop or before first play starts the requested song at the new position" {
+    let s = sample()
+    send(mut s,.Play(0))
+    s.start=false
+    send(mut s,.Stop)
+    s.action=0
+    send(mut s,.Seek(27.0))
+    send(mut s,.Toggle)
+    assert s.playing && s.start && s.elapsed==27000 && s.action==0
+    let fresh = sample()
+    send(mut fresh,.Append(1))
+    send(mut fresh,.Seek(0.5))
+    send(mut fresh,.Toggle)
+    assert fresh.start && fresh.elapsed==500 && fresh.queue[fresh.index].id==2
+}
+
+test "settings deep links wait for session permissions and stale pages never replace the active one" {
+    let s=State { web:true }
+    open_settings(mut s,"users")
+    assert next_request(mut s)=="session"
+    assert next_request(mut s)==""
+    receive_reply(mut s,"session\tLee\tfalse\tfalse\tfalse\tfalse\tfalse\tfalse\ttrue\ttrue\tfalse\t20\t4.0")
+    assert !s.account.admin && s.account.wrapped && s.account.friends
+    assert next_request(mut s)=="palette\t0"
+    receive_reply(mut s,"palette\t0,1,2,3,4,5,6,7,8,9,10,11,12,true,dark")
+    assert s.theme.immersive && s.theme.text==6 && s.theme.contrast==10
+    assert next_request(mut s)=="settings\tprofile"
+    open_settings(mut s,"listening")
+    receive_reply(mut s,"page\tprofile\tProfile\t1\t\ninfo\tUser\t\tLee\t\t0")
+    assert s.prefs.rows.is_empty() && s.prefs.path=="listening"
+    assert next_request(mut s)=="settings\tlistening"
+    receive_reply(mut s,"page\tlistening\tListening\t2\t\ntoggle\tVolume leveling\t\ttrue\t\t0")
+    assert s.prefs.rows.len()==1 && s.prefs.revision==2
+    send(mut s,.PrefAction(0,""))
+    assert next_request(mut s)=="apply\t2\t0\t"
+    close_settings(mut s)
+    receive_reply(mut s,"page\tlistening\tListening\t3\t\ntoggle\tVolume leveling\t\tfalse\t\t0")
+    assert !s.prefs.open && s.prefs.rows.is_empty()
+    send(mut s,.QueueForm)
+    send(mut s,.ChooseList)
+    assert !s.queue_form && !s.chooser
+}
+
+test "credential actions only send the selected operation and explicit confirmation" {
+    let s=State { theme_refresh:false, account:Account { known:true } }
+    s.client.request=""
+    open_settings(mut s,"profile")
+    assert next_request(mut s)=="settings\tprofile"
+    receive_reply(mut s,"page\tprofile\tProfile\t2\t\napi\tAPI key\t\t\tRotate?\t18")
+    send(mut s,.PrefAction(0,"rotate"))
+    assert next_request(mut s).is_empty() && s.prefs.expanded==0
+    send(mut s,.PrefAction(0,"rotate"))
+    assert next_request(mut s).is_empty() && s.prefs.expanded==NONE
+    send(mut s,.PrefAction(0,"copy"))
+    assert next_request(mut s)=="apply\t2\t18\tcopy"
+    receive_reply(mut s,"error\tDenied")
+    assert !s.prefs.saving && s.prefs.error=="Denied"
+}
+
+test "settings search drops obsolete answers and preserves case in paths" {
+    let s=State { theme_refresh:false, account:Account { known:true } }
+    s.client.request=""
+    open_settings(mut s,"")
+    let _=next_request(mut s)
+    send(mut s,.PrefQuery("pass"))
+    assert next_request(mut s)=="find-settings\tpass"
+    send(mut s,.PrefQuery("volume"))
+    receive_reply(mut s,"matches\tpass\nPassword\tProfile\tprofile/password")
+    assert s.prefs.hits.is_empty()
+    assert next_request(mut s)=="find-settings\tvolume"
+    receive_reply(mut s,"matches\tvolume\nVolume leveling\tListening\tlistening")
+    assert s.prefs.hits.len()==1 && s.prefs.hits[0].path=="listening"
+}
+
+
+test "incoming queue stays paused until accepted and cannot beat a user selection" {
+    let s=sample()
+    let data="remote\t0\t5000\tMac\t18\n5\t7\t93000\tOther\tB\tC\t0\tkey\t\t\t/library/stream/7/5"
+    queue_reply(mut s,"restore-queue",data)
+    assert s.queue.len()==1 && !s.playing && s.resume && s.elapsed==5000
+    let _=snapshot(mut s)
+    assert !s.remote.publish
+    s.remote.revision=s.revision
+    let newer=data.replace("Mac\t18","Web\t23")
+    queue_reply(mut s,"pull-queue",newer)
+    assert s.remote.label=="Pick up from Web" && !s.playing
+    send(mut s,.PickUp)
+    assert s.playing && s.start && s.elapsed==5000 && s.remote.seen==23 && s.remote.label.is_empty()
+    send(mut s,.Play(1))
+    s.playing=false
+    queue_reply(mut s,"restore-queue",data)
+    assert s.queue[s.index].title=="Two" && s.remote.offer.is_empty()
+}
+
+test "queue writes use a bounded window and preserve a later edit while a write is in flight" {
+    let s=sample()
+    s.remote.enabled=true
+    s.account=Account { known:true,id:1 }
+    s.theme_refresh=false
+    s.client.request=""
+    for i in 0u64..320u64 {
+        let song=s.songs[0].clone()
+        song.stream="/library/stream/12/${i+1}"
+        s.queue.push(move song)
+    }
+    jump(mut s,204)
+    let _=snapshot(mut s)
+    let req=next_request(mut s)
+    assert req.starts_with("save-queue\t84\t0\ttrue\t0\n/library/stream/12/121\n") && req.lines().len()==201
+    send(mut s,.Jump(300))
+    receive_reply(mut s,"synced\t12")
+    let _=snapshot(mut s)
+    assert s.remote.seen==12 && next_request(mut s).starts_with("save-queue\t180\t0\ttrue\t12")
+}
+
+test "plugin section replies cannot replace a different page" {
+    let s=State { route:"plugin",reload:false,theme_refresh:false,account:Account { known:true,plugin_pages:true } }
+    s.extras.load=true
+    s.client.request=""
+    assert next_request(mut s).starts_with("sections\t1\tplugin")
+    visit(mut s,"discover","For you","",false)
+    receive_reply(mut s,"sections\nheader\tEden\tLabel\tAbout\t\t0\t")
+    assert s.extras.rows.is_empty() && s.title=="For you"
+}
+
+test "clearing and undoing a queue retains playback position and order and expires after eight seconds" {
+    let s=sample()
+    send(mut s,.Play(0))
+    send(mut s,.ShuffleQueue)
+    s.start=false
+    s.elapsed=4310
+    send(mut s,.ClearPlayback)
+    assert s.queue.is_empty() && s.action==5 && !s.playing && s.dirty
+    assert toast_tick(mut s,20)
+    assert !toast_tick(mut s,30)
+    send(mut s,.UndoClear)
+    assert s.playing && s.start && s.shuffled && s.elapsed==4310 && s.original.len()==2
+    send(mut s,.ClearPlayback)
+    assert toast_tick(mut s,30)
+    assert toast_tick(mut s,8000000030)
+    send(mut s,.UndoClear)
+    assert s.queue.is_empty()
+}
+
+test "previous restarts after three seconds and never starts playback when seeking a paused first track" {
+    let s=sample()
+    send(mut s,.Play(1))
+    s.start=false
+    s.queue[1].ms=240000
+    s.elapsed=3200
+    send(mut s,.Prev)
+    assert s.index==1 && s.elapsed==0 && s.playing && s.action==3
+    s.elapsed=3000
+    send(mut s,.Prev)
+    assert s.index==0
+    s.start=false
+    s.elapsed=2000
+    send(mut s,.Toggle)
+    send(mut s,.Prev)
+    assert !s.playing && s.elapsed==0 && s.action==3
+}
+
+
+test "external transport commands are idempotent, seek safely, restore volume and clear metadata" {
+    let s=sample()
+    media_action(mut s,2,1280.0)
+    assert s.queue.is_empty()
+    send(mut s,.Play(0))
+    s.start=false
+    media_action(mut s,2,1280.0)
+    assert s.playing
+    assert now_playing(mut s)=="true\t0\t240000\tOne\tArtist\tRecord\t12"
+    assert now_playing(mut s).is_empty()
+    media_action(mut s,3,1280.0)
+    media_action(mut s,3,1280.0)
+    assert !s.playing
+    media_action(mut s,999000,1280.0)
+    assert s.elapsed==240000 && !s.playing
+    media_action(mut s,7,1280.0)
+    assert s.elapsed==230000
+    send(mut s,.Volume(0.25))
+    media_action(mut s,9,1280.0)
+    assert s.volume==0.0
+    media_action(mut s,9,1280.0)
+    assert s.volume==0.25
+    media_action(mut s,6,1280.0)
+    assert s.queue.is_empty() && now_playing(mut s)=="clear"
+    assert now_playing(mut s).is_empty()
+}
+
+test "login and onboarding unmount the host credential controls exactly once" {
+    for result in ["authenticated","authenticated\twelcome"] {
+        let s=State {}
+        s.entry=Entrance { mode:if result=="authenticated" { "login" } else { "folder" } }
+        assert mount_fields(mut s,390.0,820.0).starts_with("entry\t")
+        s.client=Service { current:"auth\tsubmit",pending:true,request:"" }
+        receive_reply(mut s,result)
+        assert mount_fields(mut s,390.0,820.0)=="entry\t"
+        assert mount_fields(mut s,390.0,820.0).is_empty()
+        assert s.client.request=="session"
+    }
+}
+
+test "a remote control cannot play locally or replace its parked queue" {
+    let s=sample()
+    s.remote.enabled=true
+    send(mut s,.Play(0))
+    send(mut s,.Seek(31.0))
+    device_event(mut s,"park")
+    assert s.devices.attached && s.devices.store && !s.playing && s.queue.is_empty() && s.action==1
+    s.action=0
+    device_event(mut s,"mirror\t0\t12000\ttrue\tfalse\toff\t400\tMix\ttrue\n33\t55\t200000\tRemote\tOther\tAlbum\t0\tkey\t\t\t/library/stream/55/33")
+    assert s.index==0 && s.queue[0].id==33 && s.playing && !s.start && !s.dirty
+    send(mut s,.Next)
+    send(mut s,.Seek(0.5))
+    send(mut s,.Play(1))
+    assert device_command(mut s)=="next"
+    assert device_command(mut s)=="seek\t500"
+    assert device_command(mut s).starts_with("play_queue\t1\tLibrary tracks")
+    assert s.queue.len()==1 && s.queue[0].id==33 && !s.start && s.action==0
+    assert !remote_tick(mut s,1000000)
+    assert remote_tick(mut s,1001000000) && s.elapsed==13000
+    progress(mut s,4)
+    assert s.elapsed==13000 && play_event(mut s).is_empty()
+    device_event(mut s,"local")
+    assert !s.devices.attached && !s.playing && s.resume
+    assert s.queue.len()==2 && s.queue[0].title=="One" && s.elapsed==31000 && s.volume==0.7
+    send(mut s,.Toggle)
+    assert s.start && s.playing && s.elapsed==31000
+}
+
+test "transfer starts at its saved position using the local output volume" {
+    let s=sample()
+    device_event(mut s,"incoming\tone\ntransfer_in\t0\t11000\ttrue\tfalse\tone\t200\tOn tour\ttrue\n33\t55\t200000\tNew\tOther\tAlbum\t0\tkey\t\t\t/library/stream/55/33")
+    assert s.start && s.playing && s.queue.len()==1 && s.elapsed==11000 && s.repeat_one
+    assert s.volume==0.7
+    assert device_command(mut s).is_empty()
+    let _=snapshot(mut s)
+    s.start=false
+    assert device_command(mut s)=="ack\tone\ttrue"
+    device_event(mut s,"incoming\ttwo\npause")
+    assert !s.playing && s.action==1
+    device_event(mut s,"incoming\tthree\npause")
+    assert !s.playing
+    device_event(mut s,"incoming\tfour\ntransfer_in\t8\t11000\ttrue\tfalse\tone\t200\tOn tour\ttrue")
+    assert s.queue.len()==1 && s.elapsed==11000
+}
+
+test "undo upcoming restores order without seeking the current track" {
+    let s=sample()
+    send(mut s,.Play(0))
+    s.start=false
+    progress(mut s,3000)
+    send(mut s,.ClearNext)
+    assert s.queue.len()==1 && s.playing && s.undo.upcoming
+    progress(mut s,5100)
+    send(mut s,.UndoClear)
+    assert s.queue.len()==2 && s.queue[1].title=="Two" && s.playing && !s.start && s.elapsed==5100
+}
+
+test "Autoplay keeps additions behind the queue and discards a late response" {
+    let s=sample()
+    s.account.smart=true
+    s.autoplay=true
+    send(mut s,.Play(1))
+    similar_request(mut s)
+    assert s.client.request=="autoplay\t\n1\tArtist\n2\tArtist" && s.similar.loading
+    send(mut s,.Autoplay)
+    let row="1\ttracks\n3\t1\t40000\tMix\tOther\tAlbum\t0\tkey\t\t\t/library/stream/1/3"
+    similar_result(mut s,row)
+    assert s.queue.len()==2
+    send(mut s,.Autoplay)
+    similar_request(mut s)
+    assert s.client.request=="autoplay-setting\ttrue"
+    similar_request(mut s)
+    assert s.similar.loading
+    similar_result(mut s,row)
+    assert s.queue.len()==3 && s.queue[2].automatic
+    send(mut s,.Append(0))
+    assert s.queue.len()==4 && s.queue[3].automatic && !s.queue[2].automatic
+    send(mut s,.Repeat)
+    assert s.queue.len()==3 && s.repeat && !s.repeat_one
+    send(mut s,.Repeat)
+    send(mut s,.Repeat)
+    assert s.smart && s.repeat_one && audio_config(mut s)=="true\t"
+    send(mut s,.Repeat)
+    assert !s.smart && !s.repeat && audio_config(mut s)=="false\t/library/stream/12/1"
+}
+
+test "missing files are removed without an infinite skip loop" {
+    let s=sample()
+    send(mut s,.Play(0))
+    send(mut s,.Append(0))
+    audio_failed(mut s,2)
+    assert s.queue.len()==2 && s.playing && s.queue[0].id==2
+    audio_failed(mut s,2)
+    assert s.queue.len()==1 && !s.playing && s.resume
+}

@@ -1,0 +1,54 @@
+namespace aurral
+
+priv fn favorites_page(s: State,mut v: ui.View<Msg>,compact: bool) {
+    let base = surface(mut v,s.theme.base,if compact { 0.0 } else { 8.0 })
+    let heading = ink(mut v,if compact { 28.0 } else { 36.0 },4,s.theme.text)
+    let meta = ink(mut v,14.0,0,s.theme.muted)
+    let title = ink(mut v,18.0,2,s.theme.text)
+    let cols = columns(s,v.width())
+    let tracks = false
+    for item in s.songs { if !item.stream.is_empty() { tracks=true; break } }
+    v.stack("main",ui.Box { h: .Fill,style: base }) { mut v =>
+        if s.lead>0 { collection_wash(s,mut v) }
+        v.scroll("tracks${s.generation}",ui.Box { h: .Fill,pad: ui.Insets.xy(if compact { 16.0 } else { 24.0 },0.0) }) { mut v =>
+            v.spacer("top",.Fill,.Fixed(if compact { 12.0 } else { 22.0 }))
+            v.row("heading",ui.Box { h: .Fixed(44.0),align: .Center,gap: 12.0 }) { mut v =>
+                v.text("title","Favorites",heading)
+                v.space()
+                if tracks { pill(s,mut v,"play","Play tracks",.Play(0)) }
+                if s.total>0 { control(s,mut v,"order",if grid(s) { "square.stack" } else { "list.bullet" },"Sort and view",36.0,16.0,s.theme.muted,.Options) }
+            }
+            if s.more {
+                v.row("choice",ui.Box { gap: 8.0 }) { mut v =>
+                    pill(s,mut v,"reverse",if s.desc { "Newest first" } else { "Oldest first" },.Reverse)
+                    pill(s,mut v,"view",if grid(s) { "List" } else { "Grid" },.AsList(!s.as_list))
+                }
+            }
+            v.spacer("gap",.Fill,.Fixed(24.0))
+            if !s.error.is_empty() { v.text("error",s.error,meta) }
+            if s.failed { pill(s,mut v,"retry","Couldn’t load favorites · Retry",.Page(s.page)) }
+            else if s.loading { v.text("loading","Loading…",meta) }
+            else if s.songs.is_empty() {
+                v.col("empty",ui.Box { h: .Fixed(192.0),align: .Center,justify: .Center }) { mut v =>
+                    let empty = if s.ref_id.is_empty() || s.ref_id=="all" { "No favorites" } else { "No favorite ${s.ref_id}" }
+                    v.text("label",empty,title)
+                    v.spacer("split",.Fill,.Fixed(8.0))
+                    v.text("body","Favorite music to find it here.",meta)
+                    v.spacer("action",.Fill,.Fixed(22.0))
+                    let button = v.style(ui.Style { bg: .Some(color(s.theme.text)),color: .Some(color(s.theme.base)),radius: 6.0,font: ui.Font.sized(14.0,18) })
+                    v.button_box("start","Start discovering",.Fixed(144.0),.Fixed(44.0),button,.Go("discover","For you"))
+                }
+            } else if grid(s) {
+                for i in 0..(s.songs.len()+cols-1)/cols { shelf(s,mut v,i,cols,i*cols,cols) }
+            } else {
+                for i in 0..s.songs.len() { browse_row(s,mut v,i,compact) }
+            }
+            if s.total>100 {
+                v.row("pages",ui.Box { gap: 12.0,justify: .Center }) { mut v =>
+                    if s.page>1 { pill(s,mut v,"prev","Previous",.Page(s.page-1)) }
+                    if s.page*100<s.total { pill(s,mut v,"next","Next",.Page(s.page+1)) }
+                }
+            }
+        }
+    }
+}

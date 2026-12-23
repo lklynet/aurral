@@ -1,0 +1,184 @@
+namespace aurral
+
+priv fn destination(s: State, mut v: ui.View<Msg>, route: str, symbol: str, label: str) {
+    nav(s,mut v,route,symbol,label,.Go(route.clone(),label.clone()))
+}
+
+priv fn sidebar(s: State, mut v: ui.View<Msg>) {
+    let compact = v.width()<740.0
+    let small = ink(mut v,12.0,0,s.theme.muted)
+    let normal = ink(mut v,14.0,2,s.theme.muted)
+    v.scroll("nav",ui.Box { w: if compact { .Fill } else { .Fixed(left_width(s,v.width())) },h: .Fill,pad: ui.Insets.xy(12.0,14.0) }) { mut v =>
+        if !compact {
+            destination(s,mut v,"discover","sparkles","Discover")
+            destination(s,mut v,"favorites","heart.fill","Favorites")
+            nav(s,mut v,"overview","books.vertical","Library",.Go("overview","Overview"))
+        }
+        if s.account.flows { destination(s,mut v,"flows","waveform","Flows") }
+        destination(s,mut v,"shows","ticket","Shows")
+        if compact || s.route=="account" || s.route=="sessions" || s.route=="plugins" {
+            destination(s,mut v,"history","clock","History")
+            destination(s,mut v,"people","person.2","People")
+            destination(s,mut v,"wrapped","chart.bar","Wrapped")
+            nav(s,mut v,"queue","rail","Up next",.Queue)
+        }
+        if compact {
+            destination(s,mut v,"trending","chart.bar","Trending")
+            destination(s,mut v,"releases","calendar","New releases")
+        }
+        for i in 0..s.extras.homes.len() {
+            let item=s.extras.homes[i]
+            if item.meta=="true" { nav(s,mut v,item.key,"puzzle",item.title,.PluginHome(i)) }
+        }
+        if compact { nav(s,mut v,"settings","gear","Settings",.Settings("")) }
+        if !s.account.playlists { return }
+        if s.collapsed && !compact { destination(s,mut v,"playlists","music.note","Playlists") }
+        else {
+            v.spacer("space",.Fixed(1.0),.Fixed(10.0))
+            v.row("playlists",ui.Box { h: .Fixed(30.0),align: .Center,pad: ui.Insets { left: 10.0 },gap: 5.0 }) { mut v =>
+                v.on_click(.Go("playlists","Playlists"))
+                v.describe(0,"Playlists")
+                v.text("heading","Playlists",ink(mut v,13.0,2,s.theme.text))
+                glyph(s,mut v,"arrow","chevron.right",12.0,s.theme.muted)
+                v.space()
+                control(s,mut v,"new","plus","Create playlist",32.0,17.0,s.theme.muted,.NewPlaylist)
+            }
+            for i in 0..s.links.len() {
+                let item = s.links[i]
+                v.row_ix(i,ui.Box { h: .Fixed(47.0),pad: ui.Insets.xy(6.0,0.0),gap: 10.0,align: .Center }) { mut v =>
+                    v.on_click(.Link(i))
+                    v.describe(0,item.title)
+                    cover(s,mut v,artwork(s,item.album),32.0)
+                    v.col("label",ui.Box { gap: 3.0 }) { mut v =>
+                        v.text("name",ui.tokens.fit(item.title,16,.Right),normal)
+                        v.text("kind","Playlist",small)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn tab(s: State, mut v: ui.View<Msg>, route: str, label: str, width: f32, compact: bool) {
+    let active = if s.favorites { s.ref_id==route || (route=="all" && s.ref_id.is_empty()) } else { s.route == route }
+    let st = ink(mut v,if compact && (s.route=="discover" || s.route=="browse" || s.favorites) { 16.0 } else if compact { 14.0 } else { 13.0 },2,if active { s.theme.text } else { s.theme.subtle })
+    v.col(route,ui.Box { w: .Fixed(width), h: .Fill,align: .Center }) { mut v =>
+        if s.favorites { v.on_click(.FavoriteTab(route.clone())) }
+        else { v.on_click(.Go(route.clone(),label.clone())) }
+        v.describe(0,label)
+        v.row("body",ui.Box { h: .Fill,align: .Center,justify: .Center }) { mut v => v.text("label",label,st) }
+        if !compact {
+            v.row("line",ui.Box { h: .Fixed(2.0),style: surface(mut v,if active { s.theme.accent } else { s.theme.chrome },1.0) }) { mut _v => }
+        }
+    }
+}
+
+priv fn tabs(s: State,mut v: ui.View<Msg>,compact: bool) {
+    let disc = s.route=="plugin" && !compact || s.route=="discover" || s.route=="popular" || s.route=="recent" || s.route=="browse"
+    let trends = s.route=="trending" || s.route=="charts" || s.route=="chartgenres" || s.route=="chartalbums"
+    let account = s.route=="account" || s.route=="sessions" || s.route=="plugins"
+    let lib = library_route(s)
+    if compact && s.route=="album" { return }
+    if compact && !(s.favorites || disc || trends || account || lib || s.route=="releases") { return }
+    let gap = if compact && s.favorites { 18.0f32 } else if compact && disc { 16.0f32 } else if compact { std.num.max(6.0f32,(v.width()-291.0)/4.0) } else { 24.0 }
+    let extra = if compact { 4.0f32 } else { 0.0f32 }
+    v.row("sections",ui.Box { h: .Fixed(if compact { 38.0 } else { 56.0 }),gap,pad: ui.Insets { left: if compact { 16.0 } else { 20.0 } } }) { mut v =>
+        if s.favorites {
+            tab(s,mut v,"all","All",22.0,compact)
+            tab(s,mut v,"tracks","Tracks",52.0,compact)
+            tab(s,mut v,"albums","Albums",62.0,compact)
+            tab(s,mut v,"artists","Artists",50.0,compact)
+            tab(s,mut v,"playlists","Playlists",66.0,compact)
+        } else if account {
+            tab(s,mut v,"account","Account",58.0,compact)
+            tab(s,mut v,"sessions","Sessions",59.0,compact)
+            tab(s,mut v,"plugins","Plugins",53.0,compact)
+        } else if trends && s.route!="trending" {
+            tab(s,mut v,"trending","Songs",40.0,compact)
+            tab(s,mut v,"charts","Artists",45.0,compact)
+            tab(s,mut v,"chartalbums","Albums",52.0,compact)
+            tab(s,mut v,"chartgenres","Genres",50.0,compact)
+        } else if lib {
+            if v.width()>=370.0 { tab(s,mut v,"overview","Overview",63.0+extra,compact) }
+            tab(s,mut v,"albums","Albums",48.0+extra,compact)
+            tab(s,mut v,"artists","Artists",41.0+extra,compact)
+            tab(s,mut v,"tracks","Tracks",41.0+extra,compact)
+            tab(s,mut v,"genres","Genres",46.0+extra,compact)
+        } else if disc || s.route=="releases" || s.route=="trending" {
+            tab(s,mut v,"discover","For you",if compact { 62.0 } else { 51.0 },compact)
+            tab(s,mut v,"browse","Explore",if compact { 60.0 } else { 48.0 },compact)
+            tab(s,mut v,"releases","New releases",if compact { 108.0 } else { 88.0 },compact)
+            tab(s,mut v,"trending","Trending",if compact { 70.0 } else { 58.0 },compact)
+        }
+    }
+}
+
+priv fn browse_row(s: State, mut v: ui.View<Msg>, i: u64, compact: bool) {
+    let item = s.songs[i]
+    let hover = v.style(ui.Style { radius: 6.0, hover_bg: .Some(color(s.theme.hover)) })
+    let title = ink(mut v, 14.0, 2, s.theme.text)
+    let meta = ink(mut v, 13.0, 0, s.theme.muted)
+    let limit = if compact { 30u64 } else { 62u64 }
+    v.row_ix(i, ui.Box { h: .Fixed(56.0), align: .Center, gap: 12.0, style: hover, pad: ui.Insets.xy(10.0,0.0) }) { mut v =>
+        if !item.target.is_empty() || (s.favorites && !item.stream.is_empty()) { v.on_click(.Open(i)); v.describe(0,item.title) }
+        if item.album > 0 { cover(s,mut v, artwork(s,item.album), 40.0) }
+        v.col("summary", ui.Box { gap: 4.0 }) { mut v =>
+            v.text_box("title", ui.tokens.fit(item.title, limit, .Right), .Fill, .Hug, title)
+            if !item.artist.is_empty() { v.text_box("sub", ui.tokens.fit(item.artist, limit, .Right), .Fill, .Hug, meta) }
+        }
+        if s.favorites && !item.identity.is_empty() {
+            control(s,mut v,"unlike","heart.fill","Remove from favorites",36.0,16.0,s.theme.accent,.Star(i))
+        }
+        else if s.route == "blocked" { pill(s,mut v,"unblock","Unblock",.Unblock(i)) }
+        else if s.route == "templates" && !item.ref_id.is_empty() { pill(s,mut v,"create","Create flow",.CreateFlow(i)) }
+        else if !compact { v.text("meta", ui.tokens.fit(item.record, 28, .Right), meta) }
+        if !item.target.is_empty() { v.system_symbol_styled("next","chevron.right",18.0,13.0,1,.StyleInk,meta) }
+    }
+}
+
+priv fn shelf(s: State,mut v: ui.View<Msg>,index: u64,cols: u64,first: u64,count: u64) {
+    let compact = v.width()<740.0
+    let title = ink(mut v,14.0,3,s.theme.text)
+    let meta = ink(mut v,12.0,0,s.theme.muted)
+    let side = card_size(s,v.width())
+    let spacing = if compact { 16.0f32 } else { 24.0f32 }
+    v.row_ix(index,ui.Box { h: .Fixed(side+if compact { 82.0 } else { 76.0 }),gap: spacing }) { mut v =>
+        for col in 0..cols {
+            let i = first+col
+            if col>=count || i >= s.songs.len() { break }
+            let item = s.songs[i]
+            let artist = item.target=="artist" || item.target=="catalog"
+            v.col_ix(i,ui.Box { w: .Fixed(side),align: if artist { .Center } else { .Start } }) { mut v =>
+                v.on_click(.Open(i))
+                v.describe(0,item.title)
+                let style = surface(mut v,s.theme.hover,if artist { side/2.0 } else { 8.0 })
+                v.col("image",ui.Box { w: .Fixed(side),h: .Fixed(side),style }) { mut v =>
+                    let image = artwork(s,item.album)
+                    if !image.is_none() { v.image("art",ui.Size { w: side,h: side },image) }
+                }
+                v.spacer("gap",.Fixed(1.0),.Fixed(11.0))
+                let limit = ((side-if compact { 28.0 } else { 0.0 })/7.8).to_u64()
+                let options = compact || v.hover_within(v.scope_id())
+                v.stack("caption",ui.Box { w: .Fill,h: .Fixed(42.0) }) { mut v =>
+                    v.col("text",ui.Box { w: .Fill,align: if artist { .Center } else { .Start } }) { mut v =>
+                if artist && item.liked && item.target=="catalog" {
+                    v.row("artist",ui.Box { w: .Hug,gap: 4.0,align: .Center }) { mut v =>
+                        v.text("name",ui.tokens.fit(item.title,limit-2,.Right),title)
+                        glyph(s,mut v,"owned","check",14.0,s.theme.accent)
+                    }
+                } else { v.text("name",ui.tokens.fit(item.title,limit,.Right),title) }
+                if !item.artist.is_empty() {
+                    v.spacer("split",.Fixed(1.0),.Fixed(3.0))
+                    v.text("sub",ui.tokens.fit(item.artist,limit,.Right),meta)
+                }
+                    }
+                    if options {
+                        v.row("options",ui.Box { h: .Fill,justify: .End,align: .Center }) { mut v =>
+                            control(s,mut v,"more","dots","More actions",36.0,16.0,s.theme.muted,.More(i))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

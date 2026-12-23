@@ -1,0 +1,172 @@
+namespace aurral
+
+priv struct Entrance {
+    mode:str = ""
+    error:str = ""
+    oidc:bool = false
+    google:bool = false
+    hub:bool = false
+    only:bool = false
+    pending:bool = false
+    connect:bool = false
+    value:str = ""
+    address:str = ""
+    validation:u64 = 0
+    folders:Vec<str> = []
+    callback_failed:bool = false
+    cancel:bool = false
+}
+
+priv fn providers(e:Entrance) -> bool { e.oidc || e.google || e.hub }
+
+priv fn entrance_reply(mut s:State,reply:Vec<str>,lines:Vec<str>) {
+    s.entry.pending=false
+    let kind=reply[0]
+    if s.entry.mode=="waiting" { s.entry.mode="options" }
+    if kind=="options" { s.entry.mode="options"; return }
+    if kind=="guest" && reply.len()>5 {
+        let e=Entrance { connect:reply.len()>6 && reply[6]=="true",oidc:reply[2]=="true",only:reply[3]=="true",google:reply[4]=="true",hub:reply[5]=="true" }
+        e.mode=if reply[1]=="true" { "welcome" } else if providers(e) { "options" } else { "login" }
+        if s.entry.callback_failed { e.error="Sign-in didn’t finish. Try again." }
+        s.entry=move e
+        s.remote.local=""
+    }
+    else if kind=="authenticated" {
+        s.entry=Entrance {}
+        s.client.request="session"
+        if reply.len()>1 && reply[1]=="welcome" { visit(mut s,"welcome","Pick artists you love","",false) }
+        s.reload=true
+    }
+    else if kind=="waiting" { s.entry.mode="waiting" }
+    else if kind=="folder" || kind=="welcome" || kind=="setup" || kind=="linked" || kind=="verify" || kind=="handle" || kind=="browse" {
+        s.entry.mode=kind.clone()
+        s.entry.address=if reply.len()>1 { reply[1].clone() } else { "" }
+        s.entry.value=if kind=="linked" && reply.len()>2 { reply[2].clone() } else if kind=="folder" || kind=="browse" { s.entry.address.clone() } else { "" }
+        s.entry.folders.clear()
+        if kind=="browse" {
+            for j in 1u64..lines.len() { s.entry.folders.push(lines[j].clone()) }
+        }
+    } else { s.entry.error=if reply.len()>1 { reply[1].clone() } else { "Couldn’t sign in. Try again." } }
+}
+
+priv fn entrance_action(mut s:State,action:str) {
+    if s.entry.mode=="waiting" && action=="options" { s.entry.cancel=true; return }
+    if s.account.known || s.entry.pending || s.client.pending { return }
+    s.entry.error=""
+    if action=="retry" { s.client.request="session"; s.entry.mode=""; s.reload=true; return }
+    if action=="local" { s.entry.mode="login"; return }
+    if action=="options" || action=="welcome" || action=="create" {
+        s.entry.value=""
+        s.entry.validation=0
+        s.entry.mode=if action=="create" { "setup" } else { action.clone() }
+        return
+    }
+    let op=if action=="submit" {
+        if s.entry.mode=="folder" { "finish" } else if s.entry.mode=="browse" { "choose" } else { s.entry.mode.clone() }
+    } else { action.clone() }
+    if op.is_empty() { return }
+    if !s.web && (op=="oidc" || op=="hub" || op.starts_with("connect-")) { s.entry.mode="waiting" }
+    s.entry.pending=true
+    s.client.request="auth\t${op}"
+}
+
+priv fn is_setup(mode:str) -> bool {
+    mode=="setup" || mode=="welcome" || mode=="folder" || mode=="browse" || mode=="linked" || mode=="verify" || mode=="handle"
+}
+priv fn entry_width(width:f32,mode:str) -> f32 {
+    std.num.min(380.0f32,std.num.max(120.0f32,width-(if is_setup(mode) { 32.0f32 } else { 40.0f32 })))
+}
+priv fn setup_top(width:f32,height:f32) -> f32 {
+    if width<768.0 { 16.0 } else { std.num.max(32.0f32,std.num.min(80.0f32,height*0.10)) }
+}
+priv fn entry_top(width:f32,height:f32) -> f32 {
+    if width<768.0 { 32.0 } else { std.num.max(48.0f32,std.num.min(112.0f32,height*0.12)) }
+}
+priv fn form_top(e:Entrance,width:f32,height:f32) -> f32 {
+    if is_setup(e.mode) {
+        let delta=match e.mode {
+            "welcome"=>if width<768.0 { 238.0f32 } else { 245.0f32 }
+            "folder"=>156.0f32
+            "browse"=>107.0f32
+            "linked"=>196.0f32
+            "setup"=>127.0f32
+            _=>155.0f32
+        }
+        return setup_top(width,height)+delta
+    }
+    let extra=if e.mode=="login" && providers(e) { 35.0f32 } else { 0.0f32 }
+    entry_top(width,height)+(if width<768.0 { 113.0f32 } else { 120.0f32 })+extra
+}
+priv fn mount_fields(mut s:State,width:f32,height:f32)->str {
+    let mode=s.entry.mode.clone()
+    let layout=if !s.account.known && (mode=="login" || is_setup(mode) && (mode!="welcome" || s.entry.connect)) {
+        "${mode}\t${entry_width(width,mode).to_u64()}\t${form_top(s.entry,width,height).to_u64()}\t${s.entry.value}"
+    } else { "" }
+    if s.mounted_entry==layout { return "" }
+    s.mounted_entry=layout.clone()
+    "entry\t${layout}"
+}
+
+priv fn entry_button(s:State,mut v:ui.View<Msg>,id:str,label:str,primary:bool) {
+    let disabled=s.entry.pending && id!="options" || s.entry.mode=="setup" && s.entry.validation!=1
+    let style=v.style(ui.Style { radius:if is_setup(s.entry.mode) { 8.0 } else { 6.0 },bg:.Some(color(if primary && disabled { 0x808080 } else if primary { 0xffffff } else { 0x0e0e0e })),border_w:if primary { 0.0 } else { 1.0 },border:.Some(color(0x303030)),hover_bg:.Some(color(if primary { 0xeaeaea } else { 0x1e1e1e })) })
+    v.row(id,ui.Box { h:.Fixed(48.0),style,align:.Center,justify:.Center }) { mut v =>
+        if !disabled { v.on_click(.Entry(id.clone())); v.describe(0,label) }
+        v.text("label",if s.entry.pending && primary && s.entry.mode=="folder" { "Saving…" } else if s.entry.pending && primary { "Signing in…" } else { label.clone() },ink(mut v,14.0,2,if primary { 0 } else { 0xffffff }))
+    }
+}
+
+priv fn entrance(s:State,mut v:ui.View<Msg>) {
+    let width=v.width()
+    let height=v.height()
+    let compact=width<768.0
+    let mode=s.entry.mode
+    let inset=entry_top(width,height)
+    let area=entry_width(width,mode)
+    if is_setup(mode) { onboarding(s,mut v,area,setup_top(width,height),compact); return }
+    let form=form_top(s.entry,width,height)
+    let back=if mode=="login" && providers(s.entry) { "options" } else { "" }
+    let heading=match mode {
+        "login"=>"Log in to this server"
+        "options"=>"Welcome back"
+        "waiting"=>"Finish in your browser"
+        "offline"=>"Cannot reach Aurral"
+        _=>""
+    }
+    let text=ink(mut v,14.0,1,s.theme.muted)
+    v.col("entry",ui.Box { h:.Fill,style:surface(mut v,0,0.0),align:.Center,pad:ui.Insets { top:inset } }) { mut v =>
+        if mode.is_empty() { return }
+        v.col("card",ui.Box { w:.Fixed(area) }) { mut v =>
+            v.col("head",ui.Box { align:.Center,h:.Fixed(form-inset) }) { mut v =>
+                if !back.is_empty() {
+                    v.row("back",ui.Box { h:.Fixed(36.0),align:.Center,gap:6.0 }) { mut v =>
+                        v.on_click(.Entry(back.clone()))
+                        v.describe(0,"Back")
+                        glyph(s,mut v,"arrow","arrow.left",14.0,s.theme.muted)
+                        v.text("text","Back",text)
+                    }
+                } else { glyph(s,mut v,"brand","logo",48.0,0xffffff) }
+                v.spacer("gap",.Fill,.Fixed(12.0))
+                let size=if compact { 26.0f32 } else { 32.0f32 }
+                let title=v.style(ui.Style { font:ui.Font.aligned(size,20,.Center),color:.Some(color(s.theme.text)) })
+                v.text_box("title",heading,.Fill,.Fixed(size+8.0),title)
+                if mode=="login" && providers(s.entry) { v.text("description","Use your local username and password.",text) }
+            }
+            if mode=="login" { v.spacer("credentials",.Fill,.Fixed(116.0)) }
+            if !s.entry.error.is_empty() {
+                wrapped_text(s,mut v,"error",s.entry.error,(area/7.0).to_u64(),14.0)
+                v.spacer("after",.Fill,.Fixed(12.0))
+            }
+            v.col("actions",ui.Box { gap:10.0,align:.Center }) { mut v =>
+                if mode=="login" { entry_button(s,mut v,"submit","Log in",true) }
+                else if mode=="options" {
+                    if s.entry.hub { entry_button(s,mut v,"hub","Sign in with Aurral",false) }
+                    if s.entry.oidc { entry_button(s,mut v,"oidc","Sign in with SSO",false) }
+                    if s.entry.google { entry_button(s,mut v,"google","Sign in with Google",false) }
+                    if !s.entry.only { entry_button(s,mut v,"local","Log in with a local account",false) }
+                } else if mode=="offline" { entry_button(s,mut v,"retry","Try again",false) }
+                else if mode=="waiting" { entry_button(s,mut v,"options","Cancel",false) }
+            }
+        }
+    }
+}

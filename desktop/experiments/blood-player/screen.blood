@@ -1,0 +1,135 @@
+namespace aurral
+
+priv struct Screen {
+    texture:bool = false
+    mode:u64 = 0
+    orbit:u64 = 0
+    idle:bool = false
+    stored:str = ""
+    active:bool = false
+    next:u64 = 0
+    preset:str = ""
+    jumps:u64 = 0
+    track:str = ""
+    requested:str = ""
+    pulse:Vec<u8> = []
+    fps:u64 = 0
+    strength:f32 = 0.0
+}
+
+priv fn wants_orbit(s:State) -> bool { s.fx.jumps>0 && s.fx.orbit!=2 && !s.devices.attached }
+priv fn effect_layer(s:State) -> bool { wants_orbit(s) || (s.fx.jumps==0 && s.fx.mode==2) }
+
+priv fn screen_config(mut s:State,width:f32) -> str {
+    let active=width>=740.0 && s.expanded && s.index<s.queue.len()
+    if s.fx.active!=active { s.fx.idle=false; s.fx.active=active }
+    let actual=if s.stage_layout==2 && width<1024.0 { 1u64 } else { s.stage_layout }
+    let packet="${active}\t${s.stage_layout}\t${s.fx.mode}\t${s.fx.orbit}\t${s.playing}\t${actual}\t${s.fx.jumps>0}\t${s.player_tools || s.devices.open}"
+    if s.fx.stored==packet && s.fx.next==0 { return "" }
+    s.fx.stored=packet.clone()
+    let step=s.fx.next
+    s.fx.next=0
+    if !active || !effect_layer(s) { s.fx.preset="" }
+    "${packet}\t${step}"
+}
+
+priv fn scene_event(mut s:State,h:Vec<str>) {
+    if h[0]=="screen" && h.len()>=4 {
+        s.stage_layout=std.num.min(2u64,num(h[1]))
+        s.fx.mode=std.num.min(3u64,num(h[2]))
+        s.fx.orbit=std.num.min(2u64,num(h[3]))
+        s.glow=s.fx.mode!=3
+    } else if h[0]=="idle" && h.len()==2 {
+        s.fx.idle=h[1]=="true" && !s.player_tools && !s.devices.open
+    } else if h[0]=="preset" && h.len()==2 { s.fx.preset=h[1].clone() }
+    else if h[0]=="jumps" && h.len()==2 { s.fx.jumps=num(h[1]) }
+    else if h[0]=="exit-screen" { s.expanded=false; s.player_tools=false }
+    else if h[0]=="effect-error" {
+        if s.fx.jumps>0 { s.fx.orbit=1 }
+        else { s.fx.mode=0; s.glow=true }
+        s.extras.notice="Couldn’t start MilkDrop on this device."
+    }
+}
+
+priv fn pulse_request(mut s:State) {
+    if !s.expanded || s.index>=s.queue.len() || s.fx.mode==0 || s.fx.mode==3 || s.fx.jumps>0 { return }
+    let song=s.queue[s.index]
+    if s.fx.track==song.stream { return }
+    s.fx.track=song.stream.clone()
+    s.fx.strength=0.0
+    s.fx.fps=0
+    s.fx.pulse.clear()
+    s.fx.requested=song.stream.clone()
+    s.client.request="pulse\t${song.stream}"
+}
+
+priv fn pulse_result(mut s:State,h:Vec<str>) {
+    if h.len()!=3 || h[0]!="pulse" || s.index>=s.queue.len() || s.fx.requested!=s.queue[s.index].stream { s.fx.track=""; return }
+    s.fx.fps=std.num.min(num(h[1]),240u64)
+    s.fx.pulse=std.enc.base64_decode_vec(std.bytes.of_str(h[2]),.Standard) catch { _ => [] }
+}
+
+priv fn pulse_level(s:State,position:u64) -> u64 {
+    let i=(position*s.fx.fps)/1000
+    if i<s.fx.pulse.len() && s.index<s.queue.len() && s.fx.track==s.queue[s.index].stream { s.fx.pulse[i].to_u64() } else { 0 }
+}
+
+priv fn frame_step(mut s:State,seconds:f32,position:u64) {
+    let beat=s.fx.mode==1 && !s.fx.pulse.is_empty()
+    if beat {
+        let raw=pulse_level(s,position).to_f32()/255.0
+        s.fx.strength=std.num.max(raw*raw,s.fx.strength*(-seconds/0.18).exp())
+    } else { s.fx.strength=0.0 }
+    if s.playing { s.stage_phase+=seconds*if beat { 1.8f32 } else { 1.0f32 } }
+}
+
+priv fn stage_choice(s:State,mut v:ui.View<Msg>,name:str,symbol:str,selected:bool,move msg:Msg) {
+    let row=v.style(ui.Style { hover_bg:.Some(color(s.theme.hover)),radius:6.0 })
+    v.row(name,ui.Box { h:.Fixed(36.0),style:row,pad:ui.Insets.xy(8.0,0.0),gap:9.0,align:.Center }) { mut v =>
+        v.on_click(move msg)
+        v.describe(0,name)
+        glyph(s,mut v,"icon",symbol,16.0,s.theme.muted)
+        v.text_box("name",name,.Fill,.Fixed(18.0),ink(mut v,14.0,2,s.theme.text))
+        if selected { glyph(s,mut v,"checked","check",16.0,s.theme.accent) }
+    }
+}
+
+priv fn stage_options(s:State,mut v:ui.View<Msg>) {
+    let box=v.style(ui.Style { overlay:true,blocks_input:true,bg:.Some(color(s.theme.popover)),radius:10.0,border_w:1.0,border:.Some(color(s.theme.border)) })
+    v.col("settings",ui.Box { w:.Fixed(218.0),style:box,pad:ui.Insets.xy(6.0,6.0) }) { mut v =>
+        let compact=v.width()<1024.0
+        stage_choice(s,mut v,"Minimal","layout",s.stage_layout==0,.StageLayout(0))
+        stage_choice(s,mut v,"Tabbed","rail",s.stage_layout==1 || (s.stage_layout==2 && compact),.StageLayout(1))
+        if !compact { stage_choice(s,mut v,"Split","columns",s.stage_layout==2,.StageLayout(2)) }
+        v.spacer("before",.Fill,.Fixed(5.0))
+        v.rect("rule",ui.Box { h:.Fixed(1.0),style:surface(mut v,s.theme.border,0.0) })
+        v.spacer("after",.Fill,.Fixed(5.0))
+        if s.fx.jumps>0 {
+            stage_choice(s,mut v,"Halo","activity",s.fx.orbit==0,.Visualizer(0))
+            stage_choice(s,mut v,"Orbit","smart",s.fx.orbit==1,.Visualizer(1))
+            stage_choice(s,mut v,"No visualizer","ban",s.fx.orbit==2,.Visualizer(2))
+        } else {
+            stage_choice(s,mut v,"Chill","drop",s.fx.mode==0,.Visualizer(0))
+            stage_choice(s,mut v,"Beat","activity",s.fx.mode==1,.Visualizer(1))
+            stage_choice(s,mut v,"MilkDrop","waveform",s.fx.mode==2,.Visualizer(2))
+            stage_choice(s,mut v,"No visualizer","ban",s.fx.mode==3,.Visualizer(3))
+        }
+    }
+}
+
+priv fn preset_controls(s:State,mut v:ui.View<Msg>) {
+    if s.fx.jumps>0 {
+        v.row("counter",ui.Box { h:.Fixed(52.0),gap:10.0,align:.Center,pad:ui.Insets { left:20.0,top:16.0 } }) { mut v =>
+            glyph(s,mut v,"icon","smart",24.0,s.theme.accent)
+            let n=s.fx.jumps-1
+            v.text("text",if n==1 { "1 jump" } else { "${n} jumps" },ink(mut v,14.0,2,0xffffff))
+        }
+    }
+    if !s.fx.preset.is_empty() && effect_layer(s) {
+        v.row("presets",ui.Box { h:.Fixed(52.0),pad:ui.Insets { top:16.0 },align:.Center,justify:.Center,gap:8.0 }) { mut v =>
+            control(s,mut v,"previous","chevron.left","Previous preset",32.0,14.0,s.theme.muted,.Preset(false))
+            v.text("preset",ui.tokens.fit(s.fx.preset,32,.Right),ink(mut v,14.0,2,0xffffff))
+            control(s,mut v,"next","chevron.right","Next preset",32.0,14.0,s.theme.muted,.Preset(true))
+        }
+    }
+}

@@ -1,0 +1,48 @@
+namespace aurral
+
+// The queue keeps its own cursor while the listener navigates or changes filters.
+priv struct Source {
+    route: str = "", page: u64 = 0, sort: u64 = 0, desc: bool = false, key: str = "", query: str = ""
+}
+
+priv fn replace_source(mut s: State) {
+    reset_shuffle(mut s)
+    s.origin=""
+    s.source=Source {}
+    s.waiting=false
+    s.refill_failed=false
+}
+
+priv fn refill_args(s: State) -> str {
+    let src=s.source
+    let args="${src.route}\t${src.page}\t${src.sort}\t${src.desc}\t${src.key}\t${src.query}"
+    if src.route=="random" {
+        args.push("\t")
+        let start=if s.queue.len()>2000 { s.queue.len()-2000 } else { 0u64 }
+        for i in start..s.queue.len() {
+            if s.queue[i].id<2000000000 { args.push("${s.queue[i].id},") }
+        }
+    }
+    move args
+}
+
+priv fn refill_result(mut s: State, result: State) {
+    if s.revision!=s.source_revision || s.source.page==0 { return }
+    if result.failed {
+        s.error="Couldn’t load more tracks. Press Next to retry."
+        s.refill_failed=true
+        s.waiting=false
+        return
+    }
+    for item in result.songs {
+        if item.stream.is_empty() { continue }
+        s.queue.push(item.clone())
+        if !s.original.is_empty() { s.original.push(item.clone()) }
+    }
+    if s.source.route=="random" {
+        if result.total<=result.songs.len() || result.songs.is_empty() { s.source.page=0 }
+    } else if s.source.page*100>=result.total || result.songs.is_empty() { s.source.page=0 }
+    else { s.source.page+=1 }
+    s.dirty=true
+    if s.waiting { s.waiting=false; advance(mut s) }
+}

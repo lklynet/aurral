@@ -1,0 +1,15 @@
+Package {
+    name: "aurral"
+    src: "."
+    entry: "aurral.main"
+    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.tokens" }]
+    ffi: Ffi {
+        symbols: ["au_*"]
+        macos: Link {
+            c_sources: ["host.m", "display.m", "entry.m", "desktop.m","speakers.m","repeat.m","screen.m"]
+            c_flags: ["-fobjc-arc"]
+            libs: ["archive"]
+            frameworks: ["AppKit", "AVFoundation", "CoreMedia", "CoreVideo", "JavaScriptCore","MediaPlayer","ServiceManagement","CoreAudio","ImageIO","WebKit"]
+        }
+    }
+}

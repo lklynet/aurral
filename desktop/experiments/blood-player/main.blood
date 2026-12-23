@@ -1,0 +1,566 @@
+namespace aurral
+
+priv extern service Host {
+    fn tray_show() -> u64 = "au_tray_show"
+    fn tray_change(action:u64) = "au_tray_change"
+    fn tray_anchor() = "au_tray_anchor"
+    fn desktop_start() = "au_desktop_start"
+    fn desktop_finish() = "au_desktop_finish"
+    fn desktop_probe(phase:u64) -> u64 = "au_desktop_probe"
+    fn media(args:[u8]) = "au_media"
+    fn media_event() -> u64 = "au_media_event"
+    fn setup() = "au_setup"
+    fn cancel_auth() = "au_cancel_authorization"
+    fn end_session() = "au_end_session"
+    fn sign_in_check() -> u64 = "au_sign_in_check"
+    fn dispatch(message:[u8]) = "au_dispatch"
+    fn answered() -> u64 = "au_answered"
+    fn device_size() -> u64 = "au_device_size"
+    fn device_read(mut out:[u8]) -> u64 = "au_device_read"
+    fn device_send(data:[u8]) = "au_device_send"
+    fn changes() -> u64 = "au_changes"
+    fn validation() -> u64 = "au_validation"
+    fn fields(layout:[u8]) = "au_fields"
+    fn reply(mut out:[u8]) -> u64 = "au_reply"
+    fn open_link(url:[u8]) = "au_open_link"
+    fn reduced() -> u64 = "au_reduced"
+    fn accent(rgba: [u8]) -> u64 = "au_accent"
+    fn glow(rgba: [u8]) -> u64 = "au_glow"
+    fn wash(rgba: [u8]) -> u64 = "au_wash"
+    fn sprite(name: [u8], rgb: u64, mut out: [u8]) -> u64 = "au_sprite"
+    fn aux(args: [u8]) = "au_aux"
+    fn extra(mut out: [u8]) -> u64 = "au_extra"
+    fn restore(mut out: [u8]) -> u64 = "au_restore"
+    fn store(data: [u8]) = "au_store"
+    fn bench() -> u64 = "au_bench"
+    fn refresh(enabled: u64) -> u64 = "au_refresh"
+    fn mark(event: u64, value: u64) = "au_mark"
+    fn load(args: [u8]) = "au_load"
+    fn read(mut out: [u8]) -> u64 = "au_read"
+    fn cover(album: u64, side: u64, mut out: [u8]) -> u64 = "au_cover"
+    fn star(key: [u8], liked: u64) = "au_star"
+    fn write(payload: [u8]) = "au_write"
+    fn written() -> i64 = "au_written"
+    fn saved() -> i64 = "au_saved"
+    fn copy_text(text: [u8]) = "au_copy"
+    fn play(path: [u8], elapsed: u64, volume: f64) = "au_play"
+    fn control(action: u64, value: f64) = "au_control"
+    fn audio_options(options:[u8]) = "au_audio_options"
+    fn screen(message:[u8]) = "au_screen"
+    fn texture(time:u64,bass:u64,mut data:[u8]) -> u64 = "au_texture"
+    fn loop_count() -> u64 = "au_loop_count"
+    fn position() -> i64 = "au_position"
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, Host } { run() }
+}
+
+priv fn run() -> u8 needs { ui.WindowHost, Host } {
+    Host.setup()
+    defer Host.end_session()
+    let mode = Host.bench()
+    let width: f32 = if mode == 2 || mode == 5 || mode==8 { 390.0 } else { 1280.0 }
+    let sh = ui.Window.open(width, 820.0, "Aurral • Blood", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() { return 2 }
+    defer sh.close()
+    if mode==0 || mode==14 { Host.desktop_start() }
+    defer Host.desktop_finish()
+    defer Host.screen(std.bytes.of_str(""))
+    let w = ui.Scene.open<Msg>(256, width, 820.0)
+    let s = State {}
+    if mode==0 || mode==4 || mode==5 { visit(mut s,"discover","For you","",false) }
+    assets(mut s,mut sh)
+    if mode==13 { welcome_path(mut s,"") }
+    if mode==10 || mode==15 { s.remote.enabled=true }
+    if mode==9 { visit(mut s,"plugin","Eden Works","eden-fixture/home",false) }
+    if mode == 0 {
+        s.remote.enabled=true
+        let data=std.buf.filled<u8>(4194304,0u8)
+        let bytes=std.buf.slice_mut<u8>(mut data,0,4194304)
+        let n = Host.restore(mut bytes)
+        if n > 0 {
+            let saved = std.text.from_utf8_slice(bytes[0..n]) catch { _ => "" }
+            s.remote.local=move saved
+        }
+    }
+    let ev = std.buf.filled<ui.engine.HostEvent>(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let text = ui.OutlineText { advance: 8.5 }
+    let mini=TrayWindow { sh:ui.Window.headless(ui.tokens.Theme.Dark),win:ui.Scene.open<Msg>(128,360.0,350.0) }
+    defer mini.sh.close()
+    let scenario = Benchmark { started: ui.WindowHost.now_ns() }
+    loop {
+        let open = {
+            let into = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 64)
+            let wait = if w.wants_frame_now() { 0u64 } else { 16u64 }
+            sh.poll_inputs_with(wait, mut into, mut w, mut s, text, draw, on)
+        }
+        if !open || s.logout {
+            if s.logout { Host.store(std.bytes.of_str("")) }
+            else if mode==0 && !s.devices.attached && !s.queue.is_empty() {
+                let saved=snapshot(mut s)
+                Host.store(std.bytes.of_str(saved))
+            }
+            break
+        }
+        if update(mut s, mut sh, w) { w.invalidate() }
+        let kind = w.step_host_with(s, mut sh, draw)
+        if !(kind is ui.engine.FrameKind.Idle) {
+            let _ = sh.present(mut w, kind, w.wants_frame())
+        }
+        if mode==0 || mode==14 {
+            if tray_step(mut s,mut mini,!(kind is ui.engine.FrameKind.Idle)) { w.invalidate() }
+        }
+        if mode != 0 && finished(mut scenario, mut s, mut sh, mut w) { break }
+    }
+    0
+}
+
+priv fn update(mut s: State, mut sh: ui.Window, w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, Host } {
+    let changed = false
+    if s.picked < s.songs.len() {
+        select_row(mut s, ui.WindowHost.now_ns())
+        changed = true
+    }
+    if s.send_like {
+        s.send_like = false
+        Host.star(std.bytes.of_str(s.saving),if s.want_like { 1 } else { 0 })
+    }
+    if !s.saving.is_empty() {
+        let result = Host.saved()
+        if result != 0 { favorite_result(mut s,result>0); changed = true }
+    }
+    let _=removal_tick(mut s,ui.WindowHost.now_ns())
+    if toast_tick(mut s,ui.WindowHost.now_ns()) { changed=true }
+    if !s.post.is_empty() {
+        changed=true
+        Host.write(std.bytes.of_str(s.post))
+        s.post = ""
+    }
+    if s.busy {
+        let result = Host.written()
+        if result != 0 { submitted(mut s, result == 1); changed = true }
+    }
+    if !s.external.is_empty() {
+        Host.open_link(std.bytes.of_str(s.external))
+        s.external=""
+    }
+    if s.client.pending && Host.answered()>0 {
+        let cap=std.num.min(4194304u64,Host.answered())
+        let memory=std.buf.filled<u8>(cap,0u8)
+        let buf=std.buf.slice_mut<u8>(mut memory,0,cap)
+        let n=Host.reply(mut buf)
+        if n>0 {
+            let result=if n<=cap { std.text.from_utf8_slice(buf[0..n]) catch { _ => "error" } } else { "error" }
+            receive_reply(mut s,result)
+            changed=true
+        }
+    }
+    if s.retint {
+        tiles(mut s,mut sh)
+        s.retint=false
+        changed=true
+    }
+    if s.entry.cancel { s.entry.cancel=false; Host.cancel_auth() }
+    let fields=mount_fields(mut s,w.vp().w,w.vp().h)
+    if !fields.is_empty() { Host.fields(std.bytes.of_str(fields)) }
+    if s.entry.mode=="setup" {
+        let validation=Host.validation()
+        if validation!=s.entry.validation { s.entry.validation=validation; changed=true }
+    }
+    let size=Host.device_size()
+    if size>0 {
+        let cap=std.num.min(size,4194304u64)
+        let memory=std.buf.filled<u8>(cap,0u8)
+        let buf=std.buf.slice_mut<u8>(mut memory,0,cap)
+        let n=Host.device_read(mut buf)
+        if n>0 && n<=cap {
+            let body=std.text.from_utf8_slice(buf[0..n]) catch { _ => "" }
+            device_event(mut s,body)
+            changed=true
+        }
+    }
+    if remote_tick(mut s,ui.WindowHost.now_ns()) { changed=true }
+    let media_event=Host.media_event()
+    if media_event>0 { media_action(mut s,media_event,w.vp().w); changed=true }
+    let events=Host.changes()
+    if events%2==1 { s.remote.refresh=true }
+    if events>=2 { entrance_action(mut s,"submit"); changed=true }
+    let _=welcome_tick(mut s,ui.WindowHost.now_ns())
+    let msg=next_request(mut s)
+    if !msg.is_empty() { Host.dispatch(std.bytes.of_str(msg)) }
+    if !s.account.known { return changed }
+    let media=now_playing(mut s)
+    if !media.is_empty() { Host.media(std.bytes.of_str(media)) }
+    if s.reload && ready(s) {
+        for cover in s.covers {
+            if !cover.art.is_none() { sh.release_image(cover.art) }
+        }
+        s.covers.clear()
+        s.player_cover=0
+        let args = load_args(mut s)
+        Host.load(std.bytes.of_str(args))
+        changed = true
+    }
+    extend_visible(mut s,w)
+    let args2 = secondary(mut s)
+    if !args2.is_empty() { Host.aux(std.bytes.of_str(args2)) }
+    if s.working != 0 {
+        let buf = [0u8; 65536]
+        let n = Host.extra(mut buf)
+        if n > 0 {
+            let data = if n <= 65536 { std.text.from_utf8_slice(buf[0..n]) catch { _ => "error" } } else { "error" }
+            extra_result(mut s,data)
+            changed = true
+        }
+    }
+    if s.loading {
+        let bytes = [0u8; 65536]
+        let n = Host.read(mut bytes)
+        if n > 0 {
+            let data = if n <= 65536 { std.text.from_utf8_slice(bytes[0..n]) catch { _ => "error" } } else { "error" }
+            decode(mut s, data)
+            changed = true
+        }
+    }
+    if !s.devices.attached && s.start && s.index < s.queue.len() {
+        s.start = false
+        Host.play(std.bytes.of_str(s.queue[s.index].stream),s.elapsed,s.volume.to_f64())
+        changed = true
+    }
+    let config=audio_config(mut s)
+    if !config.is_empty() { Host.audio_options(std.bytes.of_str(config)) }
+    if s.devices.store {
+        s.devices.store=false
+        Host.store(std.bytes.of_str(s.devices.parked))
+    }
+    if (s.dirty || s.remote.receipt) && !s.devices.attached && (Host.bench()==0 || Host.bench()==15) {
+        let data = snapshot(mut s)
+        Host.store(std.bytes.of_str(data))
+    }
+    if s.action != 0 { Host.control(s.action, s.value); s.action = 0 }
+    let device=device_command(mut s)
+    if !device.is_empty() { Host.device_send(std.bytes.of_str(device)) }
+    if s.playing && !s.devices.attached {
+        let ms = Host.position()
+        if ms == -1 { ended(mut s); changed = true }
+        else if ms < 0 { s.playing = false; s.resume=true; s.dirty=true; s.error = "Playback failed"; changed = true }
+        else if ms.to_u64()/250 != s.elapsed/250 {
+            if ms>0 { s.missing=0 }
+            progress(mut s,ms.to_u64())
+            let report = play_event(mut s)
+            if !report.is_empty() { Host.write(std.bytes.of_str(report)) }
+            changed = true
+        }
+    }
+    if !s.copying.is_empty() { Host.copy_text(std.bytes.of_str(s.copying)); s.copying="" }
+    if panel_scroll(mut s,w) { changed=true }
+    let count=if s.devices.attached { 0u64 } else { Host.loop_count() }
+    if count!=s.fx.jumps { s.fx.jumps=count; changed=true }
+    let screen=screen_config(mut s,w.vp().w)
+    if !screen.is_empty() { Host.screen(std.bytes.of_str(screen)) }
+    let texture=s.fx.active && effect_layer(s)
+    if texture!=s.fx.texture {
+        s.fx.texture=texture
+        if !s.stage_art.is_none() { sh.release_image(s.stage_art); s.stage_art=ui.ImageId { raw:0 } }
+        s.stage_scene=NONE
+    }
+    if texture {
+        let tick=ui.WindowHost.now_ns()/33333333
+        if s.stage_tick!=tick {
+            s.stage_tick=tick
+            let buf=std.buf.filled<u8>(1024000u64,0u8)
+            let pixels=std.buf.slice_mut<u8>(mut buf,0,1024000)
+            if Host.texture(s.elapsed,pulse_level(s,s.elapsed),mut pixels)>0 {
+                if s.stage_art.is_none() { s.stage_art=sh.upload_image(pixels,640,400) }
+                else { s.stage_art=sh.replace_image(s.stage_art,pixels,640,400) }
+                changed=true
+            }
+        }
+    } else if s.fx.active && s.glow && s.fx.jumps==0 {
+        let tick=if Host.reduced()!=0 { 0u64 } else { ui.WindowHost.now_ns()/33333333 }
+        if s.stage_scene!=s.stage_layout || s.stage_color!=s.player_wash || (s.playing && s.stage_tick!=tick) {
+            if s.playing && tick>s.stage_tick && tick-s.stage_tick<=4 {
+                frame_step(mut s,(tick-s.stage_tick).to_f32()/30.0,s.elapsed)
+            }
+            s.stage_color=s.player_wash
+            s.stage_scene=s.stage_layout
+            s.stage_tick=tick
+            let pixels=[0u8; 256000]
+            scene_pixels(s.stage_layout,s.stage_phase,w.vp().w/w.vp().h,s.palette,s.fx.strength,mut pixels)
+            if s.stage_art.is_none() { s.stage_art=sh.upload_image(pixels,320,200) }
+            else { s.stage_art=sh.replace_image(s.stage_art,pixels,320,200) }
+            changed=true
+        }
+    } else if !s.stage_art.is_none() {
+        sh.release_image(s.stage_art)
+        s.stage_art=ui.ImageId { raw: 0 }
+        s.stage_scene=NONE
+    }
+    if (docked(s,w.vp().w) && s.panel=="Queue") || stage_has_queue(s,w.vp().w) {
+        let start=s.index+1+s.panel_first
+        let end=std.num.min(s.queue.len(),start+(w.vp().h/44.0).to_u64()+1)
+        if start<end {
+            for i in start..end { if load_cover(mut s,mut sh,s.queue[i].album) { changed=true } }
+        }
+    }
+    if (docked(s,w.vp().w) && s.panel=="Friends") || (s.expanded && s.sheet_view=="Friends") {
+        for friend in s.people { if load_cover(mut s,mut sh,friend.album) { changed=true } }
+        for friend in s.friends { if load_cover(mut s,mut sh,friend.album) { changed=true } }
+    }
+    if (s.expanded || (docked(s,w.vp().w) && s.panel=="Now")) && s.index<s.queue.len() {
+        let album = s.queue[s.index].album
+        if s.player_cover!=album {
+            for i in 0..s.covers.len() {
+                if s.covers[i].album==album {
+                    let old = s.covers.remove(i) catch { _ => break }
+                    if !old.art.is_none() { sh.release_image(old.art) }
+                    break
+                }
+            }
+            s.player_cover=album
+        }
+        if load_cover(mut s,mut sh,album) { changed=true }
+        let page = ui.key("frame").child("sheet").child("content").child("page")
+        for i in s.index+1..std.num.min(s.index+11,s.queue.len()) {
+            if visible(w,page.index(i)) && load_cover(mut s,mut sh,s.queue[i].album) { changed=true }
+        }
+        if s.expanded { return changed }
+        let portrait=artist_cover(s.queue[s.index])
+        if portrait>0 && load_cover(mut s,mut sh,portrait) { changed=true }
+    }
+    let first = first_row(s, w)
+    if first != s.first { s.first = first; changed = true }
+    if w.vp().w >= 740.0 && !s.collapsed {
+        let nav = ui.key("frame").child("root").child("body").child("nav")
+        for i in 0..s.links.len() {
+            if visible(w,nav.index(i)) && load_cover(mut s,mut sh,s.links[i].album) { changed = true }
+        }
+    }
+    if s.lead>0 && load_cover(mut s,mut sh,s.lead) { changed = true }
+    if !s.show_queue && !s.extras.rows.is_empty() {
+        for j in 0..s.extras.rows.len() {
+            let id=s.extras.rows[j].image
+            if id>0 && visible(w,list_id(s).child("sections").index(j)) && load_cover(mut s,mut sh,id) { changed=true }
+        }
+    }
+    if s.layout=="home" && !s.show_queue {
+        for r in 0..s.rails.len() {
+            if !visible(w,list_id(s).index(r).index(r)) { continue }
+            let rail = s.rails[r]
+            let end = std.num.min(rail.count,rail.offset+columns(s,w.vp().w))
+            for i in rail.offset..end {
+                if rail.start+i<s.songs.len() && load_cover(mut s,mut sh,s.songs[rail.start+i].album) { changed = true }
+            }
+        }
+        if s.route=="discover" && visible(w,list_id(s).index(0).child("picks")) {
+            for item in s.picks { if load_cover(mut s,mut sh,item.album) { changed = true } }
+        }
+    }
+    if s.route=="welcome" && s.ref_id.is_empty() {
+        let cols=if w.vp().w<=576.0 { 3u64 } else { 5u64 }
+        let root=ui.key("frame").child("welcome").child("content").child("choices")
+        for i in 0u64..s.welcome.artists.len() {
+            if visible(w,root.index(i/cols).index(i)) && load_cover(mut s,mut sh,s.welcome.artists[i].art) { changed=true }
+        }
+    }
+    if s.route=="flows" {
+        for item in s.templates { if load_cover(mut s,mut sh,item.album) { changed=true } }
+    }
+    if s.route=="playlist" {
+        for i in 0..s.suggestions.len() {
+            if visible(w,list_id(s).child("suggestions").index(i)) && load_cover(mut s,mut sh,s.suggestions[i].album) { changed=true }
+        }
+    }
+    let count = if s.show_queue { s.queue.len() } else if s.layout=="home" { 0u64 } else { s.songs.len() }
+    let cols = if grid(s) { columns(s,w.vp().w) } else { 1u64 }
+    let end = std.num.min(count, (first + (w.vp().h / row_height(s,w.vp().w)).to_u64() + 1)*cols)
+    for i in first*cols..end {
+        let album = if s.show_queue { s.queue[i].album } else { s.songs[i].album }
+        if load_cover(mut s, mut sh, album) { changed = true }
+    }
+    if s.index < s.queue.len() {
+        let album = s.queue[s.index].album
+        if load_cover(mut s, mut sh, album) { changed = true }
+    }
+    changed
+}
+
+priv fn visible(w: ui.Scene<Msg>,id: ui.Id) -> bool {
+    let .Some(rect) = w.rect_of(id) else { return false }
+    rect.y+rect.h>0.0 && rect.y<w.vp().h
+}
+
+priv fn load_cover(mut s: State, mut sh: ui.Window, album: u64) -> bool needs { ui.WindowHost, Host } {
+    if album == 0 { return false }
+    for item in s.covers { if item.album == album { return false } }
+    let large = (album==s.player_cover || (s.panel=="Now" && album>=1000000000)) || album==s.lead || ((grid(s) || s.layout=="home") && album<1600000000) || album>=1600000000
+    let side = if large { 288u64 } else { 80u64 }
+    let rgba = [0u8; 331776]
+    let status = Host.cover(album,side,mut rgba)
+    if status == 0 { return false }
+    if status==1 && album==s.lead { s.wash=Host.wash(rgba[0..side*side*4]).to_u32() }
+    if status==1 && album==s.player_cover {
+        s.player_wash=Host.wash(rgba[0..side*side*4]).to_u32()
+        s.palette=Host.glow(rgba[0..side*side*4])
+    }
+    let art = if status == 1 { sh.upload_image(rgba[0..side*side*4],side,side) } else { ui.ImageId { raw: 0 } }
+    if s.covers.len()>=160 {
+        let old = s.covers.remove(0) catch { _ => return false }
+        if !old.art.is_none() { sh.release_image(old.art) }
+    }
+    let tone=if status==1 { Host.accent(rgba[0..side*side*4]) } else { 0u64 }
+    s.covers.push(Cover { album,art,tone })
+    true
+}
+
+priv fn artwork(s: State, album: u64) -> ui.ImageId {
+    for item in s.covers { if item.album == album { return item.art } }
+    ui.ImageId { raw: 0 }
+}
+
+priv fn load_tile(mut s: State, mut sh: ui.Window, name: str, rgb: u32) needs { ui.WindowHost, Host } {
+    let bytes = [0u8; 16384]
+    if Host.sprite(std.bytes.of_str(name),rgb.to_u64(),mut bytes) == 0 { return }
+    let art = sh.upload_image(bytes,64,64)
+    s.tiles.push(Tile { name: name.clone(), rgb, art })
+}
+
+priv fn assets(mut s: State, mut sh: ui.Window) needs { ui.WindowHost, Host } {
+    for i in 16u64..22u64 {
+        let _ = sh.font(i.to_u8(),"./assets/${i}.ttf",0)
+    }
+    tiles(mut s,mut sh)
+}
+
+priv fn tiles(mut s: State,mut sh: ui.Window) needs { ui.WindowHost, Host } {
+    let theme=s.theme
+    for item in s.tiles { if !item.art.is_none() { sh.release_image(item.art) } }
+    s.tiles.clear()
+    for icon in ["bell","ringing","headphones","laptop","monitor","smartphone","airplay","devices","database","download","puzzle","external","logout","alert","copy","eye","sun","moon","trash","edit","radioOn","gear","globe","github","clock","calendar","arrow.left","arrow.up","arrow.down","chart.bar"] {
+        load_tile(mut s,mut sh,icon,theme.muted)
+        load_tile(mut s,mut sh,icon,theme.text)
+    }
+    for icon in ["xmark","person","person.2","activity","magnifyingglass","books.vertical","chevron.right"] { load_tile(mut s,mut sh,icon,theme.text) }
+    for icon in ["google","discord","logo","spotify","youtube","listenbrainz","navidrome","plex","jellyfin"] { load_tile(mut s,mut sh,icon,theme.text) }
+    load_tile(mut s,mut sh,"arrow.left",0x4bb5ff)
+    load_tile(mut s,mut sh,"folder",theme.muted)
+    load_tile(mut s,mut sh,"bars",theme.accent)
+    load_tile(mut s,mut sh,"devices",theme.accent)
+    for icon in ["smart","drop","ban","columns"] { load_tile(mut s,mut sh,icon,theme.muted) }
+    load_tile(mut s,mut sh,"smart",theme.accent)
+    load_tile(mut s,mut sh,"repeatOne",theme.accent)
+    load_tile(mut s,mut sh,"check",theme.accent)
+    for icon in ["playing","expand","mic","person.2"] { load_tile(mut s,mut sh,icon,theme.text) }
+    for icon in ["mic","radio","person.2","share","xmark","azUp","azDown","refresh","sliders","minimize"] { load_tile(mut s,mut sh,icon,theme.muted) }
+    for icon in ["heart","down","backward.end.fill","stop"] { load_tile(mut s,mut sh,icon,theme.text) }
+    for icon in ["shuffle","repeat","grip","chevron.left","chevron.right"] { load_tile(mut s,mut sh,icon,theme.subtle) }
+    for name in ["sparkles","ticket","heart.fill","books.vertical","waveform","music.note","save","ellipsis"] {
+        for rgb in [theme.accent,theme.text,theme.muted,theme.subtle] { load_tile(mut s,mut sh,name,rgb) }
+    }
+    for name in ["menu","activity","rail","layout","person","magnifyingglass","filter","plus","down","chevron.right","dots","expand","speaker.wave.2","speaker.slash","repeat","shuffle","stop","heart","backward.end.fill","forward.end.fill","list.bullet","square.stack"] {
+        load_tile(mut s,mut sh,name,theme.muted)
+    }
+    for name in ["play.fill","pause","forward.end.fill","shuffle"] {
+        for rgb in [theme.text,theme.contrast] { load_tile(mut s,mut sh,name,rgb) }
+    }
+    load_tile(mut s,mut sh,"chevron.left",theme.text)
+    load_tile(mut s,mut sh,"play.fill",theme.muted)
+    load_tile(mut s,mut sh,"check",theme.accent)
+    load_tile(mut s,mut sh,"check",theme.base)
+    load_tile(mut s,mut sh,"chevron.left",theme.muted)
+    load_tile(mut s,mut sh,"shuffle",theme.accent)
+    load_tile(mut s,mut sh,"repeat",theme.accent)
+    load_tile(mut s,mut sh,"hidden",theme.subtle)
+}
+
+priv struct TrayWindow {
+    sh:ui.Window, win:ui.Scene<Msg>
+    icons:Vec<Tile> = []
+    art:Vec<Cover> = []
+    height:u64 = 0
+    accent:u32 = 0
+    palette:u32 = 0
+    recorded:bool = false
+}
+
+priv fn tray_step(mut s:State,mut mini:TrayWindow,refresh:bool)->bool needs { ui.WindowHost,Host } {
+    if Host.tray_show()==0 {
+        if s.tray.visible {
+            mini.sh.set_visible(false)
+            s.tray=Tray {}
+        }
+        return false
+    }
+    if !s.account.known { Host.tray_change(1); return false }
+    let opening=!s.tray.visible
+    let height=tray_height(s)
+    let resize=height!=mini.height
+    let fresh=mini.height==0
+    if fresh {
+        mini.sh=ui.Window.open(360.0,height.to_f32(),"Aurral mini player",ui.tokens.Theme.Dark,
+            ui.SurfaceMode.FloatingPanel { start_hidden:true })
+        if !mini.sh.is_open() { Host.tray_change(1); return false }
+    }
+    if resize {
+        mini.height=height
+        mini.sh.set_logical_size(360,height.to_u32())
+    }
+    if opening {
+        s.tray.visible=true
+        mini.sh.set_visible(true)
+    }
+    if opening || resize { Host.tray_anchor() }
+    // Metal image ids belong to one window. Swap only the texture caches while
+    // the panel renders so both windows always edit the same player and queue.
+    std.mem.swap(mut s.tiles,mut mini.icons)
+    std.mem.swap(mut s.covers,mut mini.art)
+    defer {
+        std.mem.swap(mut s.tiles,mut mini.icons)
+        std.mem.swap(mut s.covers,mut mini.art)
+    }
+    if fresh { assets(mut s,mut mini.sh) }
+    else if s.theme.accent!=mini.accent || s.theme.text!=mini.palette { tiles(mut s,mut mini.sh) }
+    mini.accent=s.theme.accent
+    mini.palette=s.theme.text
+    if opening || resize || refresh { mini.win.invalidate() }
+    let events=[ui.engine.HostEvent { kind:0,mods:0,a:0,b:0,t_ns:0 };16]
+    let ok=mini.sh.poll_inputs_with(0,mut events,mut mini.win,mut s,ui.OutlineText { advance:8.5 },tray_view,on)
+    if !ok || !s.tray.operation.is_empty() {
+        let action=s.tray.operation.clone()
+        Host.tray_change(if action=="quit" { 2 } else if action=="open" || action=="activity" { 1 } else { 0 })
+        return true
+    }
+    if s.tray.request {
+        let now=ui.WindowHost.now_ns()
+        if s.tray.after==0 { s.tray.after=now+100000000 }
+        if (s.tray.notifications || s.tray.after<=now) && !s.client.pending && s.client.request.is_empty() {
+            s.client.request=if s.tray.notifications { "mini\tactivity" } else { "mini\tsearch\t${s.tray.query}" }
+            s.tray.request=false
+        }
+    }
+    if !s.tray.notifications && s.tray.query.len()>=2 {
+        for item in s.tray.tracks { if load_cover(mut s,mut mini.sh,item.album) { mini.win.invalidate() } }
+    } else if !s.tray.notifications && s.index<s.queue.len() {
+        let count=if s.tray.list { 6u64 } else { 1u64 }
+        for i in s.index..std.num.min(s.queue.len(),s.index+count) {
+            if load_cover(mut s,mut mini.sh,s.queue[i].album) { mini.win.invalidate() }
+        }
+    }
+    let kind=mini.win.step_host_with(s,mut mini.sh,tray_view)
+    let painted=!(kind is ui.engine.FrameKind.Idle)
+    if painted { let _=mini.sh.present(mut mini.win,kind,mini.win.wants_frame()) }
+    if opening {
+        mini.win.input_with(mut s,.Activate { id:ui.key("mini").child("header").child("search").child("query") },tray_view,on)
+    }
+    if Host.bench()==14 && s.tray.visible && !mini.recorded && !s.tray.pending && !s.tray.tracks.is_empty() {
+        let _=mini.sh.screenshot("mini-search.png")
+        mini.recorded=true
+        mini.win.input_with(mut s,.Activate { id:ui.key("mini").child("matches").index(0) },tray_view,on)
+    }
+    if Host.bench()==14 && s.tray.visible && mini.recorded && s.elapsed>300 && s.queue.len()==1 {
+        let _=mini.sh.screenshot("mini-player.png")
+        Host.tray_change(1)
+    }
+    painted && !refresh
+}

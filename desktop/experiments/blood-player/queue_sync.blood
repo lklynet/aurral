@@ -1,0 +1,111 @@
+namespace aurral
+
+priv struct RemoteQueue {
+    enabled: bool = false
+    server: str = ""
+    local: str = ""
+    hydrate: bool = false
+    refresh: bool = false
+    publish: bool = false
+    receipt: bool = false
+    owned: bool = false
+    revision: u64 = 0
+    seen: u64 = 0
+    label: str = ""
+    offer: str = ""
+}
+
+priv fn next_queue(mut s:State) {
+    if s.devices.attached || !s.remote.enabled || !s.account.known || s.account.id==0 { return }
+    if s.remote.hydrate {
+        s.remote.hydrate=false
+        if !s.remote.owned && s.queue.is_empty() {
+            s.remote.revision=s.revision
+            s.client.request="restore-queue"
+            if !s.remote.local.is_empty() { s.client.request.push("\n${s.remote.local}") }
+            s.remote.local=""
+            return
+        }
+        s.remote.local=""
+    }
+    if s.remote.publish {
+        s.remote.publish=false
+        if s.remote.owned {
+            // Use the same 200-entry window and 20 prior songs as queueStorage.ts.
+            let end=std.num.min(s.queue.len(),std.num.max(200u64,s.index+180))
+            let start=if end>200 { end-200 } else { 0u64 }
+            let request="save-queue\t${s.index-start}\t${s.elapsed}\t${s.playing}\t${s.remote.seen}"
+            for i in start..end { request.push("\n${s.queue[i].stream}") }
+            s.client.request=move request
+            return
+        }
+    }
+    if s.remote.refresh {
+        s.remote.refresh=false
+        if !s.playing {
+            s.remote.revision=s.revision
+            s.client.request="pull-queue\t${s.remote.seen}"
+        }
+    }
+}
+
+priv fn take_queue(mut s:State,body:str,autoplay:bool) {
+    let lines=body.lines()
+    if lines.is_empty() { return }
+    let header=lines[0].split("\t")
+    if header.len()<5 || header[0]!="remote" { return }
+    let parsed=State {}
+    decode(mut parsed,body)
+    let current=num(header[1])
+    if parsed.failed || current>=parsed.songs.len() { return }
+    replace_source(mut s)
+    s.queue=parsed.songs.clone()
+    s.index=current
+    s.remote.label=""
+    s.remote.offer=""
+    s.remote.seen=num(header[4])
+    s.remote.owned=autoplay
+    s.origin=header[3].clone()
+    s.playing=autoplay
+    s.start=autoplay
+    s.resume=!autoplay
+    s.elapsed=std.num.min(num(header[2]),s.queue[current].ms)
+    s.listened=0
+    s.announced=false
+    s.counted=false
+    s.seeking=true
+    s.action=0
+    s.dirty=true
+}
+
+priv fn queue_reply(mut s:State,current:str,body:str) {
+    let lines=body.lines()
+    if lines.is_empty() { return }
+    let h=lines[0].split("\t")
+    if current=="save-queue" {
+        if h[0]=="synced" && h.len()>1 {
+            s.remote.receipt=true
+            s.remote.seen=std.num.max(s.remote.seen,num(h[1]))
+            s.remote.offer=""
+            s.remote.label=""
+        }
+        if h[0]=="cleared" { s.remote.seen=0; s.remote.refresh=true }
+        return
+    }
+    if s.devices.attached || s.playing || s.remote.revision!=s.revision || s.remote.publish { return }
+    if h[0]=="empty" { s.remote.offer=""; s.remote.label=""; return }
+    if h[0]=="local" && h.len()>1 && lines.len()>2 && s.queue.is_empty() && !s.remote.owned {
+        let saved=body[lines[0].len()+1..body.len()]
+        restore(mut s,saved)
+        s.remote.seen=num(h[1])
+        s.remote.refresh=true
+        s.dirty=true
+    }
+    if h[0]=="remote" && h.len()>=5 && num(h[4])>s.remote.seen {
+        if s.queue.is_empty() && !s.remote.owned { take_queue(mut s,body,false) }
+        else {
+            s.remote.label="Pick up from ${h[3]}"
+            s.remote.offer=body.clone()
+        }
+    }
+}

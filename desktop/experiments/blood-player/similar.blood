@@ -1,0 +1,122 @@
+namespace aurral
+
+priv struct Similar {
+    index:u64 = NONE
+    revision:u64 = 0
+    loading:bool = false
+    station:bool = false
+    setting:bool = false
+}
+
+priv fn upcoming_end(s:State) -> u64 {
+    let end=s.queue.len()
+    while end>s.index+1 && s.queue[end-1].automatic { end-=1 }
+    end
+}
+
+priv fn discard_similar(mut s:State) {
+    let end=upcoming_end(s)
+    if end<s.queue.len() {
+        while s.queue.len()>end { let _=s.queue.pop() catch { _ => break } }
+        s.original.clear()
+        s.revision+=1
+    }
+    s.similar.index=NONE
+}
+
+priv fn set_autoplay(mut s:State,enabled:bool) {
+    if enabled==s.autoplay { return }
+    s.autoplay=enabled
+    s.similar.setting=true
+    s.similar.index=NONE
+    if !enabled { discard_similar(mut s) }
+    s.dirty=true
+}
+
+priv fn similar_request(mut s:State) {
+    if !s.account.known || s.devices.attached { return }
+    if s.similar.setting {
+        s.similar.setting=false
+        s.client.request="autoplay-setting\t${s.autoplay}"
+        return
+    }
+    if !s.playing || s.repeat || s.radio_seed!=NONE || s.source.page!=0 || s.index>=s.queue.len() || s.index+3<s.queue.len() || s.similar.loading { return }
+    let station=s.source.route=="radio" && !s.source.key.is_empty()
+    if !station && (!s.autoplay || upcoming_end(s)>s.index+1) { return }
+    if s.similar.index==s.index && s.similar.revision==s.revision { return }
+    s.similar.index=s.index
+    s.similar.revision=s.revision
+    s.similar.station=station
+    let seed=if station { s.source.key.clone() } else { "" }
+    let request="autoplay\t${seed}"
+    let start=if s.index>=499 { s.index-499 } else { 0u64 }
+    for i in start..s.index+1 {
+        let t=s.queue[i]
+        if t.stream.starts_with("/library/stream/") { request.push("\n${t.id}\t${t.artist}") }
+        else if t.stream.starts_with("/playlists/stream/") { request.push("\n\t${t.artist}") }
+    }
+    if !station && !request.contains("\n") { return }
+    s.similar.loading=true
+    s.client.request=move request
+}
+
+priv fn similar_result(mut s:State,body:str) {
+    s.similar.loading=false
+    if s.similar.revision!=s.revision || s.devices.attached { return }
+    if !s.repeat && (s.similar.station || s.autoplay) {
+        let result=State {}
+        decode(mut result,body)
+        if !result.failed {
+            for song in result.songs {
+                if song.stream.is_empty() { continue }
+                let copy=song.clone()
+                copy.automatic=!s.similar.station
+                s.queue.push(move copy)
+            }
+            s.dirty=true
+        }
+    }
+    if s.waiting { s.waiting=false; advance(mut s) }
+}
+
+priv fn autoplay_row(s:State,mut v:ui.View<Msg>) {
+    v.row("autoplay",ui.Box { h:.Fixed(46.0),align:.Center }) { mut v =>
+        v.on_click(.Autoplay)
+        v.describe(0,"Autoplay similar music when the queue ends")
+        v.text("title","Autoplay",ink(mut v,20.0,3,s.theme.text))
+        v.space()
+        switch_view(s,mut v,s.autoplay)
+    }
+}
+
+priv fn audio_config(mut s:State) -> str {
+    let smart=s.smart && s.account.smart && !s.devices.attached && s.index<s.queue.len()
+    let upcoming=""
+    if s.playing && !s.devices.attached && !s.repeat_one && s.index+1<s.queue.len() && s.queue[s.index].ms<=s.elapsed+20000 {
+        let path=s.queue[s.index+1].stream
+        if path.starts_with("/library/") || path.starts_with("/playlists/") { upcoming=path.clone() }
+    }
+    let options="${smart}\t${upcoming}"
+    if s.audio_options==options { return "" }
+    s.audio_options=options.clone()
+    move options
+}
+
+priv fn audio_failed(mut s:State,reason:i32) {
+    if s.devices.attached || s.index>=s.queue.len() { return }
+    if reason==2 {
+        let name=s.queue[s.index].title.clone()
+        s.extras.notice="Removed ${name} from the queue because its file is missing"
+        s.missing+=1
+        if s.missing>1 { stop_playback(mut s) }
+        let i=s.index
+        remove_item(mut s,i)
+        return
+    }
+    s.playing=false
+    s.start=false
+    s.resume=true
+    s.dirty=true
+    s.error=if reason==1 { "Tap Play to start audio." } else { "Couldn’t play this track." }
+    s.extras.notice=s.error.clone()
+}

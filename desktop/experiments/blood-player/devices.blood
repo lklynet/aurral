@@ -1,0 +1,338 @@
+namespace aurral
+
+priv struct DeviceItem {
+    action:str, key:str, name:str, detail:str, icon:str
+}
+
+priv struct Devices {
+    open:bool = false
+    offer:bool = false
+    attached:bool = false
+    name:str = ""
+    peers:u64 = 0
+    output:str = ""
+    items:Vec<DeviceItem> = []
+    outgoing:Vec<str> = []
+    parked:str = ""
+    store:bool = false
+    original:Vec<Song> = []
+    owned:bool = false
+    saved_volume:f32 = 0.7
+    was_shuffled:bool = false
+    saved_autoplay:bool = false
+    anchor:u64 = 0
+    position:u64 = 0
+}
+
+priv fn device_command(mut s:State) -> str {
+    if s.devices.outgoing.is_empty() { return "" }
+    // The receiver acknowledges the updated queue revision after the host saves it.
+    if s.devices.outgoing[0].starts_with("ack\t") && (s.dirty || s.start || s.action!=0) { return "" }
+    s.devices.outgoing.remove(0) catch { _ => "" }
+}
+
+priv fn remote_start(mut s:State,tracks:Vec<Song>,index:u64,action:u64,shuffle:bool,label:str) {
+    let op=if action==0 { "play_queue" } else if action==1 { "queue_next" } else { "add_to_queue" }
+    let text="${op}\t${index}\t${label}\t${s.route}\t${s.ref_id}\t${shuffle}"
+    for item in tracks {
+        if !item.stream.is_empty() { append_song(mut text,item) }
+    }
+    s.devices.outgoing.push(move text)
+}
+
+priv fn relay(mut s:State,msg:Msg) -> bool {
+    let op=match msg {
+        .Autoplay => "set_autoplay\t${!s.autoplay}"
+        .Toggle => "toggle_play_pause"
+        .Next => "next"
+        .Prev => "previous"
+        .Stop => "pause"
+        .Mute => "toggle_mute"
+        .ShuffleQueue => "toggle_shuffle"
+        .Repeat => "toggle_repeat"
+        .Volume(v) => "set_volume\t${(std.num.min(1.0f32,std.num.max(0.0f32,v))*1000.0).to_u64()}"
+        .Jump(i) => "skip_to\t${i}"
+        .Remove(i) => "remove_entry\t${i}"
+        .MoveUp(i) => if i>s.index+1 { "reorder_upcoming\t${i}\t${i-1}" } else { "ignore" }
+        .Drop(i,distance) => {
+            let target=drop_index(s,i,distance)
+            if target==i { "ignore" } else { "reorder_upcoming\t${i}\t${target}" }
+        }
+        .ClearNext => "clear_upcoming"
+        .ClearPlayback => "clear_queue"
+        .UndoClear => { s.undo=UndoQueue {}; "undo_clear" }
+        _ => ""
+    }
+    if op.is_empty() { return false }
+    if op!="ignore" { s.devices.outgoing.push(move op) }
+    true
+}
+
+priv fn park(mut s:State,moved:bool) {
+    if s.devices.attached { return }
+    s.devices.attached=true
+    s.devices.saved_autoplay=s.autoplay
+    s.devices.saved_volume=s.volume
+    s.devices.owned=s.remote.owned && !moved
+    s.devices.was_shuffled=s.shuffled
+    s.devices.original.clear()
+    if !moved { std.mem.swap(mut s.devices.original,mut s.original) }
+    s.playing=false
+    if moved { s.queue.clear(); s.index=0; s.elapsed=0; s.origin=""; s.source=Source {} }
+    let saved=snapshot(mut s)
+    s.devices.parked=move saved
+    s.devices.store=true
+    stop_playback(mut s)
+    if moved { s.action=5 }
+    replace_source(mut s)
+    s.queue.clear()
+    s.undo=UndoQueue {}
+    s.remote.owned=false
+    s.remote.publish=false
+    s.remote.receipt=false
+    s.dirty=false
+    s.index=0
+}
+
+priv fn unpark(mut s:State) {
+    if !s.devices.attached { return }
+    s.devices.attached=false
+    s.devices.anchor=0
+    s.devices.store=false
+    replace_source(mut s)
+    s.playing=false
+    s.start=false
+    s.resume=true
+    s.queue.clear()
+    s.index=0
+    s.elapsed=0
+    s.volume=s.devices.saved_volume
+    s.autoplay=s.devices.saved_autoplay
+    s.smart=false
+    s.repeat=false
+    s.repeat_one=false
+    s.undo=UndoQueue {}
+    let data=s.devices.parked.clone()
+    s.devices.parked=""
+    restore(mut s,data)
+    std.mem.swap(mut s.devices.original,mut s.original)
+    s.shuffled=s.devices.was_shuffled && !s.queue.is_empty()
+    s.remote.owned=s.devices.owned
+    s.remote.refresh=true
+    s.remote.receipt=true
+    if s.queue.is_empty() { s.expanded=false }
+    s.tint=true
+}
+
+priv fn remote_tick(mut s:State,now:u64) -> bool {
+    if !s.devices.attached || !s.playing || s.index>=s.queue.len() { return false }
+    if s.devices.anchor==0 || now<s.devices.anchor { s.devices.anchor=now }
+    let pos=std.num.min(s.queue[s.index].ms,s.devices.position+(now-s.devices.anchor)/1000000)
+    if s.elapsed/250==pos/250 { return false }
+    s.elapsed=pos
+    true
+}
+
+priv fn import_playback(mut s:State,body:str) -> bool {
+    let h=body.lines()[0].split("\t")
+    if h.len()<9 { return false }
+    let mirror=h[0]=="mirror" || h[0]=="tick"
+    if mirror!=s.devices.attached { return false }
+    if h[0]!="tick" {
+        let temp=State {}
+        decode(mut temp,body)
+        if temp.failed || (!temp.songs.is_empty() && num(h[1])>=temp.songs.len()) { return false }
+        if h[0]=="queue_next" || h[0]=="add_to_queue" {
+            if temp.songs.is_empty() { return false }
+            enqueue(mut s,temp.songs,if h[0]=="queue_next" { 1 } else { 2 })
+            return true
+        }
+        if !mirror && temp.songs.is_empty() { return false }
+        replace_source(mut s)
+        s.queue=temp.songs.clone()
+        s.index=num(h[1])
+        s.origin=h[7].clone()
+        if h.len()>10 && (h[9]=="album" || h[9]=="artist" || h[9]=="playlist" || h[9]=="tracks" || h[9]=="radio") {
+            s.source=Source { route:h[9].clone(),key:h[10].clone() }
+        }
+        if s.expanded { s.tint=true }
+        if s.queue.is_empty() { s.expanded=false; s.show_queue=false }
+    }
+    s.elapsed=if s.index<s.queue.len() { std.num.min(num(h[2]),s.queue[s.index].ms) } else { 0 }
+    s.playing=h[3]=="true" && s.index<s.queue.len()
+    s.start=s.playing && !mirror
+    s.resume=!s.start
+    s.shuffled=h[4]=="true"
+    if h[0]!="play_queue" {
+        s.smart=h[5]=="smart"
+        s.repeat_one=h[5]=="one" || s.smart
+        s.repeat=h[5]=="all" || s.repeat_one
+    }
+    s.dirty=!mirror
+    s.remote.owned=!mirror
+    s.listened=0
+    s.announced=false
+    s.counted=false
+    s.seeking=!mirror
+    s.error=""
+    if mirror {
+        s.devices.anchor=0
+        s.autoplay=h[8]=="true"
+        s.devices.position=s.elapsed
+        s.volume=std.num.min(1000u64,num(h[6])).to_f32()/1000.0
+    } else {
+        s.action=if s.playing { 0 } else { 1 }
+        if h[0]=="play_queue" && s.shuffled { s.shuffled=false; queue_shuffle(mut s) }
+    }
+    true
+}
+
+priv fn incoming(mut s:State,body:str) -> bool {
+    let f=body.lines()[0].split("\t")
+    let kind=f[0]
+    if kind=="transfer_in" || kind=="play_queue" || kind=="add_to_queue" || kind=="queue_next" {
+        return import_playback(mut s,body)
+    }
+    let field=if f.len()>1 { f[1].clone() } else { "" }
+    let n=num(field)
+    if kind=="pause" && !s.playing { return true }
+    if kind=="play" && s.playing { return true }
+    if kind=="set_muted" && (s.volume==0.0)==(field=="true") { return true }
+    if kind=="set_shuffle" && s.shuffled==(field=="true") { return true }
+    if kind=="set_autoplay" { set_autoplay(mut s,field=="true"); return true }
+    if kind=="reorder_upcoming" {
+        if f.len()<2 || s.index+f.len()>s.queue.len() { return false }
+        let items:Vec<Song>=[]
+        for i in 1..f.len() {
+            let src=num(f[i])
+            if src<=s.index || src>=s.queue.len() { return false }
+            items.push(s.queue[src].clone())
+        }
+        reset_shuffle(mut s)
+        for i in 0..items.len() { s.queue[s.index+i+1]=items[i].clone() }
+        s.dirty=true
+        return true
+    }
+    if kind=="undo_clear" && s.undo.data.is_empty() { return false }
+    if (kind=="skip_to" || kind=="remove_entry") && n>=s.queue.len() { return false }
+    let op=match kind {
+        "play" => Msg.Toggle
+        "pause" => Msg.Toggle
+        "toggle_play_pause" => Msg.Toggle
+        "next" => Msg.Next
+        "previous" => Msg.Prev
+        "seek" => Msg.Seek(n.to_f32()/1000.0)
+        "set_volume" => Msg.Volume(n.to_f32()/1000.0)
+        "set_muted" => Msg.Mute
+        "toggle_mute" => Msg.Mute
+        "set_shuffle" => Msg.ShuffleQueue
+        "toggle_shuffle" => Msg.ShuffleQueue
+        "toggle_repeat" => Msg.Repeat
+        "skip_to" => Msg.Jump(n)
+        "remove_entry" => Msg.Remove(n)
+        "clear_queue" => Msg.ClearPlayback
+        "clear_upcoming" => Msg.ClearNext
+        "undo_clear" => Msg.UndoClear
+        _ => return false
+    }
+    let _=on(mut s,move op,ui.Cmds.new<Msg>())
+    true
+}
+
+priv fn device_event(mut s:State,body:str) {
+    let lines=body.lines()
+    if lines.is_empty() { return }
+    let h=lines[0].split("\t")
+    if h[0]=="devices" && h.len()>3 {
+        s.devices.name=h[1].clone()
+        s.devices.peers=num(h[2])
+        s.devices.output=h[3].clone()
+        s.devices.items.clear()
+        for i in 1..lines.len() {
+            let row=lines[i].split("\t")
+            if row.len()==5 { s.devices.items.push(DeviceItem { action:row[0].clone(),key:row[1].clone(),name:row[2].clone(),detail:row[3].clone(),icon:row[4].clone() }) }
+        }
+    } else if h[0]=="local" { unpark(mut s) }
+    else if h[0]=="park" || h[0]=="moved" { park(mut s,h[0]=="moved") }
+    else if h[0]=="notice" && h.len()>1 { s.extras.notice=h[1].clone() }
+    else if h[0]=="mirror" || h[0]=="tick" || h[0]=="transfer_in" {
+        let expanded=s.expanded
+        if h[0]=="transfer_in" { unpark(mut s) }
+        if import_playback(mut s,body) && expanded && !s.queue.is_empty() { s.expanded=true; s.tint=true }
+    }
+    else if h[0]=="incoming" && h.len()==2 && lines.len()>1 {
+        let ok=incoming(mut s,body[lines[0].len()+1..body.len()])
+        s.devices.outgoing.push("ack\t${h[1]}\t${ok}")
+    }
+    else if h[0]=="pause" { let _=incoming(mut s,"pause") }
+    else if h[0]=="undo" && s.devices.attached {
+        s.undo=UndoQueue { data:"remote",upcoming:h.len()>1 && h[1]=="clear_upcoming" }
+    } else { scene_event(mut s,h) }
+}
+
+priv fn device_button(s:State,mut v:ui.View<Msg>,compact:bool) {
+    let linked=s.devices.attached
+    let elsewhere=!s.remote.label.is_empty()
+    if s.devices.items.is_empty() && !linked && !elsewhere { return }
+    let label=if linked { "Controlling ${s.devices.name}" } else if !s.devices.output.is_empty() { "Audio output: ${s.devices.output}" } else if s.devices.peers>0 { "Devices" } else if elsewhere && s.devices.items.is_empty() { s.remote.label.clone() } else { "Audio output" }
+    let selected=linked || !s.devices.output.is_empty() || elsewhere
+    control(s,mut v,"devices","devices",label,if compact { 44.0 } else { 32.0 },if compact { 24.0 } else { 16.0 },if selected { s.theme.accent } else { s.theme.muted },.Devices)
+}
+
+priv fn device_menu(s:State,mut v:ui.View<Msg>,compact:bool) {
+    let bg=v.style(ui.Style { overlay:true,blocks_input:true,bg:.Some(color(s.theme.popover)),border_w:1.0,border:.Some(color(s.theme.border)),radius:if compact { 16.0 } else { 10.0 } })
+    let scrim=v.style(ui.Style { overlay:true,blocks_input:true,bg:.Some(ui.Color.from_rgb(0,if compact { 0.5 } else { 0.0 })) })
+    let hover=v.style(ui.Style { radius:6.0,hover_bg:.Some(color(s.theme.hover)) })
+    let n=s.devices.items.len()
+    let elsewhere=s.devices.offer && !s.devices.attached && !s.remote.label.is_empty()
+    let h=if compact { 62.0f32 } else { 54.0f32 }
+    let foot=if compact { 12.0f32 } else if s.expanded { 68.0f32 } else { 58.0f32 }
+    let speaker=s.devices.peers>0 && n>0 && (s.devices.items[n-1].action=="speaker" || s.devices.items[n-1].action=="chosen")
+    let height=std.num.min(v.height()-foot-44.0,(n+if elsewhere { 1u64 } else { 0u64 }).to_f32()*h+16.0+if speaker { 30.0 } else { 0.0 })
+    let width=if compact { v.width()-16.0 } else { 312.0f32 }
+    v.stack("devices-menu",ui.Box { h:.Fill,style:scrim }) { mut v =>
+        v.rect("back",ui.Box.fill())
+        v.on_click(.Devices)
+        v.decorative()
+        v.col("anchor",ui.Box { h:.Fill,align:.End,justify:if s.expanded && !compact { .Start } else { .End },pad:ui.Insets { top:if s.expanded && !compact { foot } else { 0.0 },bottom:foot,right:if compact { 8.0 } else if s.expanded { 78.0 } else if v.width()>920.0 { 222.0 } else { 86.0 } } }) { mut v =>
+            v.scroll("picker",ui.Box { w:.Fixed(width),h:.Fixed(height),pad:ui.Insets.xy(8.0,8.0),style:bg }) { mut v =>
+                let header=false
+                for i in 0..n {
+                    let d=s.devices.items[i]
+                    let checked=d.action=="selected" || d.action=="chosen"
+                    if speaker && !header && (d.action=="speaker" || d.action=="chosen") {
+                        header=true
+                        v.row("heading",ui.Box { h:.Fixed(30.0),align:.Center,pad:ui.Insets.xy(8.0,0.0) }) { mut v =>
+                            v.text("title","Speakers on this device",ink(mut v,12.0,2,s.theme.subtle))
+                        }
+                    }
+                    v.row_ix(i,ui.Box { h:.Fixed(h),align:.Center,gap:10.0,pad:ui.Insets.xy(8.0,0.0),style:hover }) { mut v =>
+                        v.on_click(.Device(i))
+                        v.describe(0,d.name)
+                        glyph(s,mut v,"icon",d.icon,18.0,s.theme.muted)
+                        v.col("details",ui.Box { gap:3.0 }) { mut v =>
+                            let hue=if checked { s.theme.accent } else { s.theme.text }
+                            v.text_box("name",ui.tokens.fit(d.name,((width-70.0)/6.4).to_u64(),.Right),.Fill,.Fixed(18.0),ink(mut v,14.0,2,hue))
+                            if !d.detail.is_empty() {
+                                v.text_box("label",ui.tokens.fit(d.detail,((width-78.0)/6.2).to_u64(),.Right),.Fill,.Fixed(16.0),ink(mut v,12.0,0,s.theme.muted))
+                            }
+                        }
+                        if checked { glyph(s,mut v,"current","check",16.0,s.theme.accent) }
+                    }
+                }
+                if elsewhere {
+                    v.row("resume",ui.Box { h:.Fixed(h),align:.Center,gap:10.0,pad:ui.Insets.xy(8.0,0.0),style:hover }) { mut v =>
+                        v.on_click(.PickUp)
+                        v.describe(0,s.remote.label)
+                        glyph(s,mut v,"icon","play.fill",16.0,s.theme.muted)
+                        let lines=s.remote.offer.lines()
+                        let first=lines[0].split("\t")
+                        let idx=1+num(first[1])
+                        let info=if idx<lines.len() { lines[idx].split("\t")[3].clone() } else { "" }
+                        panel_label(s,mut v,s.remote.label,"${ui.tokens.fit(info,25,.Right)} · ${stamp(num(first[2]))}",36)
+                    }
+                }
+            }
+        }
+    }
+}

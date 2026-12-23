@@ -1,0 +1,166 @@
+namespace aurral
+
+priv fn section_button(s:State,mut v:ui.View<Msg>,key:str,label:str,primary:bool,move msg:Msg) {
+    let fg=if primary { s.theme.contrast } else { s.theme.muted }
+    let style=v.style(ui.Style { bg:.Some(color(if primary { s.theme.text } else { s.theme.raised })),border:.Some(color(s.theme.border)),border_w:if primary { 0.0 } else { 1.0 },radius:6.0,color:.Some(color(fg)),font:ui.Font.sized(14.0,18),pad:ui.Insets.xy(13.0,0.0) })
+    v.button_box(key,label,.Hug,.Fixed(32.0),style,move msg)
+}
+
+priv fn section_buttons(s:State,mut v:ui.View<Msg>,item:Extension,compact:bool,heading:bool) {
+    let play=heading && !item.play.is_empty()
+    if item.actions.is_empty() && !play && (heading || item.meta.is_empty()) { return }
+    v.row("tail",ui.Box { h:.Fixed(if heading { if compact { 40.0 } else { 42.0 } } else { 32.0 }),w:if compact { .Fill } else { .Hug },gap:8.0,align:if heading { .End } else { .Center } }) { mut v =>
+        if play {
+            v.row("play",ui.Box { w:.Fixed(76.0),h:.Fixed(32.0),align:.Center,gap:8.0,justify:.Center,style:surface(mut v,s.theme.text,6.0) }) { mut v =>
+                v.on_click(.Invoke(item.play.clone()))
+                v.describe(0,"Play")
+                glyph(s,mut v,"play-icon","play.fill",14.0,s.theme.contrast)
+                v.text("text","Play",ink(mut v,14.0,2,s.theme.contrast))
+            }
+        }
+        if !heading && !item.meta.is_empty() && (!compact || item.meta.len()<23 || item.actions.is_empty()) {
+            v.text("meta",item.meta,ink(mut v,12.0,0,s.theme.subtle))
+        }
+        for j in 0..item.actions.len() {
+            let action=item.actions[j]
+            if heading { section_button(s,mut v,"action${j}",action.label,false,.Invoke(action.key.clone())) }
+            else { pref_button(s,mut v,"action${j}",action.label,.Invoke(action.key.clone())) }
+        }
+    }
+}
+
+priv fn section_field(s:State,mut v:ui.View<Msg>,i:u64) {
+    let item=s.extras.rows[i]
+    let width=std.num.min(560.0f32,content_width(s,v.width())-32.0)
+    let button=item.kind=="submit"
+    v.col_ix(i,ui.Box { w:.Fixed(width),pad:ui.Insets { left:16.0,right:16.0,top:if button { 14.0 } else { 16.0 },bottom:if button { 16.0 } else { 0.0 } },gap:15.0 }) { mut v =>
+        if button { section_button(s,mut v,"save",item.title,true,.Invoke(item.key.clone())); return }
+        v.text("label",item.title,ink(mut v,14.0,3,s.theme.text))
+        let field=v.style(ui.Style { bg:.Some(color(s.theme.hover)),color:.Some(color(s.theme.text)),radius:8.0,border:.Some(color(s.theme.border)),border_w:1.0,pad:ui.Insets.xy(12.0,6.0) })
+        if item.meta=="select" {
+            v.row("select",ui.Box { h:.Fixed(36.0),style:field,align:.Center,pad:ui.Insets.xy(12.0,0.0) }) { mut v =>
+                v.on_click(.ExpandField(i))
+                v.describe(0,item.title)
+                v.text("value",item.detail,ink(mut v,16.0,0,s.theme.text))
+                v.space()
+                glyph(s,mut v,"show","down",12.0,s.theme.subtle)
+            }
+            if s.extras.expanded==i {
+                for j in 0..item.actions.len() {
+                    let label=item.actions[j].label.clone()
+                    pref_button(s,mut v,"option${j}",label,.EditField(i,label.clone()))
+                }
+            }
+        } else if item.meta=="boolean" {
+            v.row("toggle",ui.Box { h:.Fixed(28.0),align:.Center }) { mut v =>
+                v.on_click(.EditField(i,if item.detail=="true" { "false" } else { "true" }))
+                v.describe(0,item.title)
+                switch_view(s,mut v,item.detail=="true")
+            }
+        } else {
+            v.field("value",item.title,item.detail,ui.FieldSpec { w:.Fill,h:.Fixed(36.0),style:field },|move value| .EditField(i,move value))
+        }
+    }
+}
+
+priv fn section_item(s:State,mut v:ui.View<Msg>,i:u64,compact:bool) {
+    let item=s.extras.rows[i]
+    let media=item.kind=="recordings" || item.kind=="featured" || item.kind=="cards"
+    let style=v.style(ui.Style { hover_bg:.Some(color(s.theme.hover)),radius:8.0 })
+    let primary=item.kind=="featured" || item.kind=="cards"
+    let size=if primary { 72.0f32 } else if compact { 44.0f32 } else { 36.0f32 }
+    v.col_ix(i,ui.Box { style:if primary { surface(mut v,s.theme.raised,12.0) } else { style },pad:ui.Insets.xy(if primary { 14.0 } else if compact && media { 6.0 } else { 10.0 },if compact { 11.0 } else { 8.0 }),gap:8.0 }) { mut v =>
+        if !item.key.is_empty() { v.on_click(.Invoke(item.key.clone())); v.describe(0,item.title) }
+        v.row("main",ui.Box { align:.Center,gap:12.0 }) { mut v =>
+            if item.image>0 { cover(s,mut v,artwork(s,item.image),size) }
+            if !item.play.is_empty() {
+                let play=v.style(ui.Style { bg:.Some(color(s.theme.raised)),border_w:1.0,border:.Some(color(s.theme.border)),radius:size/2.0 })
+                v.row("play",ui.Box { w:.Fixed(size),h:.Fixed(size),align:.Center,justify:.Center,style:play }) { mut v =>
+                    v.on_click(.Invoke(item.play.clone()))
+                    v.describe(0,"Play ${item.title}")
+                    glyph(s,mut v,"icon","play.fill",14.0,s.theme.muted)
+                }
+            }
+            v.col("copy",ui.Box { gap:3.0 }) { mut v =>
+                v.text_box("title",item.title,.Fill,.Fixed(20.0),ink(mut v,if media { 14.0 } else { 16.0 },2,s.theme.text))
+                if !item.detail.is_empty() { v.text_box("detail",item.detail,.Fill,.Fixed(18.0),ink(mut v,13.0,0,s.theme.muted)) }
+            }
+            if !compact { section_buttons(s,mut v,item,false,false) }
+            if !item.key.is_empty() { glyph(s,mut v,"arrow","chevron.right",16.0,s.theme.text) }
+        }
+        if compact && (!item.meta.is_empty() || !item.actions.is_empty()) {
+            v.col("below",ui.Box { pad:ui.Insets { left:if media { 48.0 } else { 0.0 } } }) { mut v =>
+                if item.meta.len()>=23 && !item.actions.is_empty() { v.text_box("meta",item.meta,.Fill,.Fixed(22.0),ink(mut v,12.0,0,s.theme.subtle)) }
+                section_buttons(s,mut v,item,true,false)
+            }
+        }
+    }
+}
+
+priv fn render_sections(s:State,mut v:ui.View<Msg>,compact:bool) {
+    if s.extras.rows.is_empty() && s.extras.notice.is_empty() { return }
+    let area=content_width(s,v.width())
+    let cols=std.num.max(1u64,(area/230.0).to_u64())
+    v.col("sections",ui.Box {}) { mut v =>
+        let next=0u64
+        for i in 0..s.extras.rows.len() {
+            if i<next { continue }
+            let item=s.extras.rows[i]
+            if item.kind=="work" { continue }
+            if item.kind=="header" {
+                v.row_ix(i,ui.Box { gap:20.0,align:.End }) { mut v =>
+                    if item.image>0 { cover(s,mut v,artwork(s,item.image),if compact { 96.0 } else { 144.0 }) }
+                    v.col("copy",ui.Box { gap:6.0 }) { mut v =>
+                        if !item.detail.is_empty() { v.text("label",item.detail,ink(mut v,13.0,1,s.theme.muted)) }
+                        v.text_box("title",item.title,.Fill,.Fixed(if compact { 33.0 } else { 40.0 }),ink(mut v,if compact { 28.0 } else { 36.0 },4,s.theme.text))
+                        if !item.meta.is_empty() { wrapped_text(s,mut v,"detail",item.meta,(area/8.0).to_u64(),14.0) }
+                        section_buttons(s,mut v,item,compact,true)
+                    }
+                }
+            } else if item.kind=="section" {
+                v.col_ix(i,ui.Box { pad:ui.Insets { top:if compact { 22.0 } else { 30.0 },bottom:12.0 },gap:2.0 }) { mut v =>
+                    v.row("bar",ui.Box { h:.Fixed(24.0),align:.Center }) { mut v =>
+                        v.text_box("title",item.title,.Fill,.Hug,ink(mut v,20.0,3,s.theme.text))
+                        if !item.key.is_empty() { pref_button(s,mut v,"more",item.meta,.Invoke(item.key.clone())) }
+                    }
+                    if !item.detail.is_empty() { v.text("detail",item.detail,ink(mut v,13.0,0,s.theme.muted)) }
+                }
+            } else if item.kind=="pair" {
+                let k=i
+                while k<s.extras.rows.len() && k<i+cols && s.extras.rows[k].kind=="pair" { k+=1 }
+                next=k
+                v.row_ix(i,ui.Box { gap:12.0,h:.Fixed(42.0) }) { mut v =>
+                    for j in i..k {
+                        let pair=s.extras.rows[j]
+                        v.col_ix(j,ui.Box { w:.Fixed((area+12.0)/cols.to_f32()-12.0),gap:4.0 }) { mut v =>
+                            v.text("label",pair.title,ink(mut v,12.0,0,s.theme.subtle))
+                            v.text_box("value",pair.detail,.Fill,.Hug,ink(mut v,14.0,0,s.theme.text))
+                        }
+                    }
+                }
+            } else if item.kind=="body" { wrapped_text(s,mut v,"body${i}",item.title,(area/8.0).to_u64(),14.0) }
+            else if item.kind=="field" || item.kind=="submit" {
+                let end=i
+                while end<s.extras.rows.len() && s.extras.rows[end].kind=="field" { end+=1 }
+                if end<s.extras.rows.len() && s.extras.rows[end].kind=="submit" { end+=1 }
+                next=end
+                v.col_ix(i,ui.Box { w:.Fixed(std.num.min(560.0f32,area-32.0)),style:surface(mut v,s.theme.raised,12.0) }) { mut v =>
+                    for k in i..end { section_field(s,mut v,k) }
+                }
+            }
+            else { section_item(s,mut v,i,compact) }
+        }
+    }
+}
+
+priv fn plugin_page(s:State,mut v:ui.View<Msg>,compact:bool) {
+    v.col("main",ui.Box { h:.Fill,style:surface(mut v,s.theme.base,if compact { 0.0 } else { 8.0 }) }) { mut v =>
+        v.scroll("tracks${s.generation}",ui.Box { h:.Fill,pad:ui.Insets.xy(if compact { 32.0 } else { 48.0 },if compact { 32.0 } else { 44.0 }) }) { mut v =>
+            if s.failed {
+                v.text("title","Couldn't load plugin page",ink(mut v,20.0,3,s.theme.text))
+                pill(s,mut v,"retry","Try again",.Page(1))
+            } else if s.extras.rows.is_empty() { v.text("loading","Loading…",ink(mut v,14.0,0,s.theme.muted)) }
+            else { render_sections(s,mut v,compact) }
+        }
+    }
+}

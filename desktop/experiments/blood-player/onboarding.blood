@@ -1,0 +1,176 @@
+namespace aurral
+
+priv fn setup_link(mut v:ui.View<Msg>,action:str,label:str,pt:f32,rgb:u32) {
+    v.row(action,ui.Box { w:.Hug,h:.Fixed(42.0),align:.Center,justify:.Center }) { mut v =>
+        v.on_click(.Entry(action.clone()))
+        v.describe(0,label)
+        v.text("label",label,ink(mut v,pt,if pt>=13.0 { 2u8 } else { 0u8 },rgb))
+    }
+}
+
+priv fn setup_progress(s:State,mut v:ui.View<Msg>,mode:str) {
+    let action=match mode {
+        "welcome"=>""
+        "setup"=>"welcome"
+        "folder"=>"back"
+        "browse"=>"close"
+        _=>"cancel"
+    }
+    v.row("progress",ui.Box { h:.Fixed(44.0),align:.Center,gap:4.0 }) { mut v =>
+        if action.is_empty() {
+            for i in 0u64..3u64 {
+                v.col("dot${i}",ui.Box { w:.Fixed(if i==0 { 20.0 } else { 8.0 }),h:.Fixed(8.0),style:surface(mut v,if i==0 { 0xffffff } else { 0x888888 },4.0) }) { mut _v => }
+            }
+        } else {
+            v.row("back",ui.Box { w:.Hug,h:.Fill,align:.Center,gap:6.0 }) { mut v =>
+                v.on_click(.Entry(action.clone()))
+                v.describe(0,"Back")
+                glyph(s,mut v,"arrow","arrow.left",16.0,0x4bb5ff)
+                v.text("label","Back",ink(mut v,14.0,2,0x4bb5ff))
+            }
+        }
+        v.spacer("right",.Fill,.Fill)
+        v.text_box("count",if mode=="folder" || mode=="browse" { "Step 2 of 3" } else { "Step 1 of 3" },.Fixed(61.0),.Fill,ink(mut v,12.0,0,s.theme.muted))
+    }
+    v.spacer("gap",.Fill,.Fixed(8.0))
+}
+
+priv fn setup_error(s:State,mut v:ui.View<Msg>,area:f32) {
+    if !s.entry.error.is_empty() {
+        wrapped_text(s,mut v,"error",s.entry.error,(area/7.0).to_u64(),14.0)
+        v.spacer("after",.Fill,.Fixed(12.0))
+    }
+}
+
+priv fn setup_methods(s:State,mut v:ui.View<Msg>,area:f32,compact:bool) {
+    let text=ink(mut v,13.0,0,s.theme.muted)
+    let centered=v.style(ui.Style { color:.Some(color(s.theme.muted)),font:ui.Font.aligned(13.0,16,.Center) })
+    v.col("methods",ui.Box { align:.Center }) { mut v =>
+        glyph(s,mut v,"brand","logo",56.0,0xffffff)
+        v.spacer("gap",.Fill,.Fixed(12.0))
+        v.text_box("title","Welcome to Aurral",.Fill,.Fixed(if compact { 32.0 } else { 39.0 }),
+            v.style(ui.Style { font:ui.Font.aligned(if compact { 26.5 } else { 32.0 },20,.Center),color:.Some(color(0xffffff)) }))
+        v.spacer("space",.Fill,.Fixed(24.0))
+        if s.entry.connect {
+            v.text_box("intro","Add friends and share playlists,",.Fill,.Fixed(21.0),centered)
+            v.text_box("together","even if they host their own music.",.Fill,.Fixed(21.0),centered)
+            v.spacer("email",.Fill,.Fixed(78.0))
+            setup_error(s,mut v,area)
+            entry_button(s,mut v,"submit","Continue",true)
+            v.row("choice",ui.Box { h:.Fixed(43.0),gap:10.0,align:.Center }) { mut v =>
+                for i in 0u64..2u64 {
+                    if i==1 { v.text("or","or",ink(mut v,12.0,0,s.theme.subtle)) }
+                    v.col("line${i}",ui.Box { w:.Fill,h:.Fixed(1.0),style:surface(mut v,0x141414,0.0) }) { mut _v => }
+                }
+            }
+            v.row("providers",ui.Box { h:.Fixed(48.0),gap:10.0 }) { mut v =>
+                for name in ["google","github","discord"] {
+                    let label=if name=="google" { "Google" } else if name=="github" { "GitHub" } else { "Discord" }
+                    let style=v.style(ui.Style { radius:8.0,border_w:1.0,border:.Some(color(0x262626)),hover_bg:.Some(color(0x141414)) })
+                    v.row(name,ui.Box { w:.Fill,h:.Fill,style,align:.Center,justify:.Center }) { mut v =>
+                        v.on_click(.Entry("connect-${name}"))
+                        v.describe(0,"Continue with ${label}")
+                        glyph(s,mut v,"badge",name,20.0,0xffffff)
+                    }
+                }
+            }
+        } else { v.text("status","Sign-in is unavailable right now.",text) }
+        v.spacer("pad",.Fill,.Fixed(13.0))
+        setup_link(mut v,"create","Local account only",13.0,0x4bb5ff)
+        if s.entry.connect {
+            v.row("legal",ui.Box { justify:.Center,align:.Center,gap:3.0 }) { mut v =>
+                setup_link(mut v,"privacy","Privacy",12.0,s.theme.muted)
+                v.text("dot","·",text)
+                setup_link(mut v,"terms","Terms",12.0,s.theme.muted)
+            }
+        }
+    }
+}
+
+priv fn setup_local(s:State,mut v:ui.View<Msg>,area:f32) {
+    let label=ink(mut v,13.0,2,s.theme.muted)
+    let warning=ink(mut v,13.0,0,0xff5c5c)
+    let mask=s.entry.validation
+    for name in ["Username","Password","Confirm password"] {
+        v.text_box(name,name,.Fill,.Fixed(17.0),label)
+        v.spacer("field${name}",.Fill,.Fixed(50.0))
+        if name=="Password" && (mask==2 || mask==6) { v.text_box("short","Password must be at least 8 characters.",.Fill,.Fixed(24.0),warning) }
+        if name=="Confirm password" && mask>=4 { v.text_box("mismatch","Passwords do not match.",.Fill,.Fixed(24.0),warning) }
+        v.spacer("space${name}",.Fill,.Fixed(if name=="Username" { 15.0 } else if name=="Password" { 16.0 } else { 24.0 }))
+    }
+    setup_error(s,mut v,area)
+    entry_button(s,mut v,"submit","Continue",true)
+}
+
+priv fn setup_folder(s:State,mut v:ui.View<Msg>,area:f32) {
+    let text=ink(mut v,13.0,0,s.theme.muted)
+    v.text_box("label","Library folder",.Fill,.Fixed(17.0),ink(mut v,13.0,2,s.theme.muted))
+    v.spacer("pad",.Fill,.Fixed(6.0))
+    v.row("input",ui.Box { h:.Fixed(44.0),align:.Center,justify:.End,style:surface(mut v,0x141414,8.0) }) { mut v =>
+        control(s,mut v,"folder","folder","Browse folders",44.0,15.0,s.theme.muted,.Entry("browse"))
+    }
+    v.spacer("gap",.Fill,.Fixed(8.0))
+    v.text_box("help","Choose a folder for new downloads. You can add music",.Fill,.Fixed(19.0),text)
+    v.text_box("help2","you already own later.",.Fill,.Fixed(19.0),text)
+    v.spacer("end",.Fill,.Fixed(24.0))
+    setup_error(s,mut v,area)
+    entry_button(s,mut v,"submit","Continue",true)
+}
+
+priv fn setup_browser(s:State,mut v:ui.View<Msg>,area:f32) {
+    v.spacer("path",.Fill,.Fixed(58.0))
+    v.scroll("paths${s.entry.value}",ui.Box { h:.Fill }) { mut v =>
+        for i in 0u64..s.entry.folders.len() {
+            let name=s.entry.folders[i]
+            v.row("folder${i}",ui.Box { h:.Fixed(44.0),align:.Center,gap:10.0 }) { mut v =>
+                v.on_click(.Entry("browse\t${i}"))
+                v.describe(0,name)
+                glyph(s,mut v,"icon","folder",17.0,s.theme.muted)
+                v.text("name",name,ink(mut v,14.0,1,s.theme.text))
+            }
+        }
+        if s.entry.folders.is_empty() { v.text("none","No subfolders here.",ink(mut v,14.0,0,s.theme.muted)) }
+    }
+    setup_error(s,mut v,area)
+    v.row("actions",ui.Box { gap:10.0 }) { mut v =>
+        entry_button(s,mut v,"close","Cancel",false)
+        entry_button(s,mut v,"choose","Ok",true)
+    }
+}
+
+priv fn onboarding(s:State,mut v:ui.View<Msg>,area:f32,top:f32,compact:bool) {
+    let mode=s.entry.mode
+    v.col("entry",ui.Box { h:.Fill,style:surface(mut v,0,0.0),align:.Center,pad:ui.Insets { top,bottom:16.0 } }) { mut v =>
+        v.col("card",ui.Box { w:.Fixed(area),h:.Fill }) { mut v =>
+            setup_progress(s,mut v,mode)
+            if mode=="welcome" { setup_methods(s,mut v,area,compact); return }
+            let heading=match mode {
+                "setup"=>"Create a local account"
+                "folder"=>"Where should Aurral"
+                "browse"=>"File browser"
+                "verify"=>"Check your email"
+                "linked"=>"Welcome to Aurral"
+                _=>"Choose a handle"
+            }
+            let title=ink(mut v,24.0,4,s.theme.text)
+            v.text_box("title",heading,.Fill,.Fixed(29.0),title)
+            if mode=="folder" { v.text_box("second","save your music?",.Fill,.Fixed(29.0),title) }
+            v.spacer("before",.Fill,.Fixed(23.0))
+            if mode=="setup" { setup_local(s,mut v,area) }
+            else if mode=="folder" { setup_folder(s,mut v,area) }
+            else if mode=="browse" { setup_browser(s,mut v,area) }
+            else {
+                let text=ink(mut v,13.0,1,s.theme.muted)
+                if mode=="linked" {
+                    v.text_box("handle","@${s.entry.address}    Linked",.Fill,.Fixed(69.0),text)
+                    v.text_box("label","Username on this server",.Fill,.Fixed(23.0),text)
+                } else if mode=="verify" { v.text_box("help","Enter the code sent to ${s.entry.address}.",.Fill,.Fixed(51.0),text) }
+                else { v.text_box("help","Pick a handle to continue.",.Fill,.Fixed(51.0),text) }
+                v.spacer("credentials",.Fill,.Fixed(60.0))
+                setup_error(s,mut v,area)
+                entry_button(s,mut v,"submit","Continue",true)
+                if mode=="verify" { setup_link(mut v,"resend","Resend code",13.0,0x4bb5ff) }
+            }
+        }
+    }
+}

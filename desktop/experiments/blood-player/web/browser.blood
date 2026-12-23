@@ -1,0 +1,202 @@
+namespace aurral
+
+priv fn artwork(_s: State, album: u64) -> ui.ImageId { ui.ImageId { raw: album.to_u32() } }
+
+@export("au_receive")
+pub fn receive(handle: u64, event: u32, value: i32, bytes: [u8]) -> bool {
+    let .Some(b) = std.hot.try_box_take<Browser>(handle) else { return false }
+    defer { std.hot.box_put<Browser>(handle, move b) }
+    if event==19 { b.model.missing=0 }
+    else if event==18 {
+        let message=std.text.from_utf8_slice(bytes) catch { _ => "" }
+        device_event(mut b.model,message)
+    }
+    else if event==17 && value>0 { media_action(mut b.model,value.to_u64(),b.surface.win.vp().w) }
+    else if event==16 { b.model.entry.validation=value.to_u64() }
+    else if event==15 {
+        if value==1 { b.model.entry.callback_failed=true }
+        else { entrance_action(mut b.model,"submit") }
+    }
+    else if event==14 { b.model.remote.refresh=true }
+    else if event==13 { b.model.theme_refresh=true }
+    else if event==12 {
+        if value.to_u64()==b.model.sampled {
+            let hex=std.text.from_utf8_slice(bytes) catch { _ => "0" }
+            b.model.tone=num(hex)
+        }
+    }
+    else if event==11 {
+        let path=std.text.from_utf8_slice(bytes) catch { _ => "" }
+        if value==0 { close_settings(mut b.model) }
+        else { open_settings(mut b.model,if path.is_empty() && b.surface.win.vp().w>=768.0 { "profile" } else { path.clone() }) }
+        b.model.prefs.link_changed=false
+    }
+    else if event==10 {
+        let reply=std.text.from_utf8_slice(bytes) catch { _ => "error" }
+        receive_reply(mut b.model,reply)
+    }
+    else if event==9 {
+        if b.model.expanded && b.model.index<b.model.queue.len() && value.to_u64()==b.model.queue[b.model.index].album {
+            let data = std.text.from_utf8_slice(bytes) catch { _ => "0" }
+            let parts=data.split("\t")
+            b.model.player_wash = num(parts[0]).to_u32()
+            if parts.len()>1 { b.model.palette=num(parts[1]) }
+        }
+        if value.to_u64()==b.model.lead {
+            let data = std.text.from_utf8_slice(bytes) catch { _ => "0" }
+            b.model.wash = num(data.split("\t")[0]).to_u32()
+        }
+    }
+    else if event == 8 {
+        let data = std.text.from_utf8_slice(bytes) catch { _ => "error" }
+        extra_result(mut b.model,data)
+    }
+    else if event == 7 {
+        let data = std.text.from_utf8_slice(bytes) catch { _ => "" }
+        b.model.remote.local=move data
+    }
+    else if event == 6 {
+        let data = std.text.from_utf8_slice(bytes) catch { _ => "" }
+        let f = data.split("\t")
+        if f.len() == 7 {
+            visit(mut b.model,f[0],f[6],f[4],false)
+            b.model.page = num(f[1])
+            b.model.sort = num(f[2])
+            b.model.desc = f[3] == "true"
+            b.model.query = f[5].clone()
+        }
+    }
+    else if event == 5 { submitted(mut b.model, value != 0) }
+    else if event == 1 {
+        let data = std.text.from_utf8_slice(bytes) catch { _ => "error" }
+        decode(mut b.model, data)
+    } else if event == 2 && !b.model.devices.attached {
+        if value < 0 { ended(mut b.model) }
+        else { progress(mut b.model,value.to_u64()) }
+    } else if event == 3 && !b.model.devices.attached { audio_failed(mut b.model,value) }
+    else if event == 4 {
+        favorite_result(mut b.model,value!=0)
+    }
+    b.surface.win.invalidate()
+    true
+}
+
+priv fn command(mut s: State, now: u64, w: ui.Scene<Msg>) -> str {
+    s.web = true
+    s.remote.enabled=true
+    let fields=mount_fields(mut s,w.vp().w,w.vp().h)
+    if !fields.is_empty() { return move fields }
+    if !s.account.known {
+        let auth=next_request(mut s)
+        return if auth.is_empty() { "" } else { "client\t${auth}" }
+    }
+    if s.devices.store {
+        s.devices.store=false
+        return "store\t${s.devices.parked}"
+    }
+    let device=device_command(mut s)
+    if !device.is_empty() { return "device\t${device}" }
+    if remote_tick(mut s,now) { return "draw" }
+    let screen=screen_config(mut s,w.vp().w)
+    if !screen.is_empty() { return "screen\t${screen}" }
+    let media=now_playing(mut s)
+    if !media.is_empty() { return "media\t${media}" }
+    if s.prefs.link_changed {
+        s.prefs.link_changed=false
+        return if s.prefs.open { "settings\t${s.prefs.path}" } else { "settings" }
+    }
+    if !s.external.is_empty() {
+        let link="external\t${s.external}"
+        s.external=""
+        return move link
+    }
+    let playing=if s.index<s.queue.len() { s.queue[s.index].album } else { 0u64 }
+    if s.sampled!=playing {
+        s.sampled=playing
+        if playing==0 { s.tone=0 }
+        return "accent\t${playing}"
+    }
+    if welcome_tick(mut s,now) { return "debounce" }
+    let request=next_request(mut s)
+    if !request.is_empty() { return "client\t${request}" }
+    if s.logout { s.logout = false; return "logout" }
+    let report = play_event(mut s)
+    if !report.is_empty() { return "report\t${report}" }
+    if !s.copying.is_empty() {
+        let message="copy\t${s.copying}"
+        s.copying=""
+        return move message
+    }
+    if panel_scroll(mut s,w) { return "draw" }
+    let first = first_row(s, w)
+    if first != s.first { s.first = first; return "draw" }
+    if s.picked < s.songs.len() {
+        select_row(mut s, now)
+        return "draw"
+    }
+    if s.send_like {
+        s.send_like = false
+        return "star\t${!s.want_like}\t${s.saving}"
+    }
+    if toast_tick(mut s,now) || removal_tick(mut s,now) { return "wake" }
+    if !s.post.is_empty() {
+        let post = "write\t${s.post}"
+        s.post = ""
+        return move post
+    }
+    if s.reload && ready(s) {
+        let args = load_args(mut s)
+        return "load\t${args}\t${s.title}"
+    }
+    if s.tint {
+        s.tint = false
+        let id = if s.expanded && s.index<s.queue.len() { s.queue[s.index].album } else { s.lead }
+        return "tint\t${id}"
+    }
+    extend_visible(mut s,w)
+    let aux = secondary(mut s)
+    if !aux.is_empty() { return "aux\t${aux}" }
+    if !s.devices.attached && s.start && s.index < s.queue.len() {
+        s.start = false
+        let song = s.queue[s.index]
+        return "play\t${song.stream}\t${s.elapsed}\t${(s.volume*1000.0).to_u64()}\t${song.ms}\t${s.account.transcode}\t${s.account.previews}\t${song.title}\t${song.artist}\t${song.record}"
+    }
+    let options=audio_config(mut s)
+    if !options.is_empty() { return "audio\t${options}" }
+    if !s.devices.attached && (s.dirty || s.remote.receipt) {
+        let data = snapshot(mut s)
+        return "store\t${data}"
+    }
+    if s.action != 0 {
+        let action = s.action
+        s.action = 0
+        return "control\t${action}\t${(s.value*1000.0).to_u64()}"
+    }
+    ""
+}
+
+@export("au_command")
+pub fn next_command(handle: u64, now: u64, mut out: [u8]) -> u32 {
+    let .Some(b) = std.hot.try_box_take<Browser>(handle) else { return 0 }
+    defer { std.hot.box_put<Browser>(handle, move b) }
+    let cmd = command(mut b.model, now, b.surface.win)
+    if cmd.is_empty() || cmd.len() > out.len { return 0 }
+    b.surface.win.invalidate()
+    for i in 0..cmd.len() { out[i] = cmd.byte(i) }
+    cmd.len().to_u32()
+}
+
+@export("au_scene")
+pub fn scene(handle: u64,t: f32,position:u32,mut pixels: [u8]) -> u32 {
+    let .Some(b)=std.hot.try_box_take<Browser>(handle) else { return 0 }
+    defer { std.hot.box_put<Browser>(handle,move b) }
+    let vp=b.surface.win.vp()
+    if vp.w<740.0 || !b.model.expanded || b.model.queue.is_empty() || pixels.len<256000 { return 0 }
+    let pos=if b.model.devices.attached { b.model.elapsed } else { position.to_u64() }
+    if effect_layer(b.model) { return 3u32+pulse_level(b.model,pos).to_u32() }
+    if !b.model.glow || b.model.fx.jumps>0 { return 0 }
+    frame_step(mut b.model,t,pos)
+    let scene=if b.model.stage_layout==2 && vp.w<1024.0 { 1u64 } else { b.model.stage_layout }
+    scene_pixels(scene,b.model.stage_phase,vp.w/vp.h,b.model.palette,b.model.fx.strength,mut pixels)
+    if b.model.playing { 2 } else { 1 }
+}

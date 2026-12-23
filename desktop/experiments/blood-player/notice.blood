@@ -1,0 +1,100 @@
+namespace aurral
+
+priv struct UndoQueue {
+    upcoming: bool = false
+    key:str = ""
+    data: str = ""
+    playing: bool = false
+    original: Vec<Song> = []
+    shuffled: bool = false
+    deadline: u64 = 0
+}
+
+priv fn clear_playback(mut s:State) {
+    if s.index>=s.queue.len() { return }
+    let data=snapshot(mut s)
+    s.undo=UndoQueue { data:move data,playing:s.playing,original:s.original.clone(),shuffled:s.shuffled }
+    replace_source(mut s)
+    stop_playback(mut s)
+    s.queue.clear()
+    s.index=0
+    s.expanded=false
+    s.show_queue=false
+    s.repeat=false
+    s.repeat_one=false
+    s.smart=false
+    s.action=5
+}
+
+priv fn remember_upcoming(mut s:State) {
+    if s.index+1>=s.queue.len() { return }
+    let data=snapshot(mut s)
+    s.undo=UndoQueue { data:move data,original:s.original.clone(),shuffled:s.shuffled,upcoming:true,key:s.queue[s.index].stream.clone() }
+}
+
+priv fn undo_clear(mut s:State) {
+    if s.undo.upcoming {
+        if s.index+1!=s.queue.len() || s.undo.key!=s.queue[s.index].stream { return }
+        let saved=State {}
+        restore(mut saved,s.undo.data)
+        s.queue=saved.queue.clone()
+        s.source=saved.source.clone()
+        s.shuffled=s.undo.shuffled
+        s.original=s.undo.original.clone()
+        s.undo=UndoQueue {}
+        s.dirty=true
+        return
+    }
+    if s.undo.data.is_empty() || !s.queue.is_empty() { return }
+    let data=s.undo.data.clone()
+    let volume=s.volume
+    replace_source(mut s)
+    restore(mut s,data)
+    s.volume=volume
+    s.original=s.undo.original.clone()
+    s.shuffled=s.undo.shuffled
+    s.start=s.undo.playing && s.index<s.queue.len()
+    s.playing=s.start
+    s.resume=!s.start
+    s.seeking=true
+    s.action=0
+    s.dirty=true
+    s.undo=UndoQueue {}
+}
+
+priv fn toast_tick(mut s:State,now:u64) -> bool {
+    let changed=false
+    if !s.undo.data.is_empty() {
+        if s.undo.deadline==0 { s.undo.deadline=now+8000000000; changed=true }
+        if now>=s.undo.deadline || (!s.undo.upcoming && !s.queue.is_empty()) || (s.undo.upcoming && (s.queue.len()!=s.index+1 || (!s.devices.attached && s.undo.key!=s.queue[s.index].stream))) { s.undo=UndoQueue {}; changed=true }
+    }
+    if s.extras.notice!=s.toast {
+        s.toast=s.extras.notice.clone()
+        s.notice_until=now+8000000000
+        changed=true
+    }
+    if !s.toast.is_empty() && now>=s.notice_until {
+        s.toast=""
+        s.extras.notice=""
+        changed=true
+    }
+    changed
+}
+
+priv fn feedback(s:State,mut v:ui.View<Msg>,compact:bool) {
+    let queued=!s.undo.data.is_empty() && (s.queue.is_empty() || s.undo.upcoming)
+    if !queued && s.extras.notice.is_empty() { return }
+    let size=std.num.min(384.0f32,v.width()-32.0)
+    let box=v.style(ui.Style { overlay:true,blocks_input:true,radius:10.0,bg:.Some(color(s.theme.popover)),border_w:1.0,border:.Some(color(s.theme.strong)) })
+    v.col("toast",ui.Box { h:.Fill,align:.End,pad:ui.Insets { top:if compact { 68.0 } else { 56.0 },right:16.0 } }) { mut v =>
+        v.row("card",ui.Box { w:.Fixed(size),style:box,align:.Center,gap:10.0,pad:ui.Insets.xy(14.0,16.0) }) { mut v =>
+            if queued {
+                v.on_click(.UndoClear)
+                v.describe(0,"Undo queue clear")
+                v.text_box("message",if s.undo.upcoming { "Upcoming tracks cleared" } else { "Queue cleared" },.Fill,.Fixed(20.0),ink(mut v,14.0,2,s.theme.text))
+                v.text("action","Undo",ink(mut v,14.0,3,s.theme.accent))
+            } else { wrapped_text(s,mut v,"message",s.extras.notice,((size-62.0)/7.0).to_u64(),14.0) }
+            control(s,mut v,"dismiss","xmark","Dismiss",22.0,12.0,s.theme.muted,.DismissNotice)
+        }
+    }
+}
