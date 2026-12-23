@@ -5,6 +5,7 @@ import {
   FOCUS_NEEDS_SEEDS,
   buildFlowFromForm,
   describeFlowRecipe,
+  flowSourcesFor,
   flowToForm,
   formatFlowFreshness,
   formatFlowSchedule,
@@ -40,6 +41,21 @@ test("the recipe line names what a flow is built from", () => {
     [{ ...only("trending"), yearTo: 1999 }, "Trending this week · 1999 and earlier"],
   ];
   for (const [recipe, expected] of cases) assert.equal(describeFlowRecipe(recipe), expected);
+});
+
+test("the recipe line names Favorites, a flow without the key shows 0, and the row needs flowFavorites", () => {
+  assert.equal(describeFlowRecipe(only("favorites")), "Your favorites");
+  assert.equal(
+    describeFlowRecipe({ mix: { discover: 10, favorites: 90 } }),
+    "Recommendations and Favorites",
+  );
+  const stored = { mix: { discover: 100, mix: 0, trending: 0, focus: 0, newReleases: 0 } };
+  assert.equal(flowToForm(stored as Parameters<typeof flowToForm>[0]).counts.favorites, 0);
+  assert.deepEqual(
+    flowSourcesFor(() => false),
+    ["discover", "mix", "trending", "focus", "newReleases"],
+  );
+  assert.equal(flowSourcesFor((feature) => feature === "flowFavorites").at(-1), "favorites");
 });
 
 test("the schedule reads as days and an hour", () => {
@@ -79,7 +95,7 @@ test("the next refresh skips today once its hour has passed", () => {
 test("skipped tags alone do not give Artists and tags anything to start from", () => {
   const draft = {
     ...flowToForm({ name: "Night Bus" }),
-    counts: { discover: 0, mix: 0, trending: 0, focus: 10, newReleases: 0 },
+    counts: { discover: 0, mix: 0, trending: 0, focus: 10, newReleases: 0, favorites: 0 },
     excludeTags: "christmas",
   };
 

@@ -151,6 +151,14 @@
     "bytes": 12226,
     "scans": []
   },
+  "desktop mini player search and play": {
+    "queries": {
+      "cold": 22,
+      "warm": 22
+    },
+    "bytes": 4893,
+    "scans": []
+  },
   "track favorites": {
     "queries": {
       "cold": 3,

@@ -1169,3 +1169,5 @@ export function clearUserMixes() {
   blendCache.clear();
   artistSets.clear();
 }
+
+export { trackPlays, resolvePlays, songKey, ON_REPEAT_MS };

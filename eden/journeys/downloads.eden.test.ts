@@ -94,6 +94,10 @@ test("a listener can preview and seek without creating a download", async () => 
   const url = `${endpoint}?${query}&token=${listener.token}`;
   const jobs = () => aurralRows("SELECT id FROM download_jobs WHERE track_name = ?", song.title);
   const before = jobs();
+  const withoutDuration = new URL(url);
+  withoutDuration.searchParams.delete("durationMs");
+  withoutDuration.searchParams.set("prepare", "resolve");
+  assert.equal((await fetch(withoutDuration)).status, 204);
   assert.equal((await fetch(url + "&prepare=buffer")).status, 204);
   for (const start of [0, 1200000]) {
     const response = await fetch(url, { headers: { range: `bytes=${start}-${start + 15}` } });
