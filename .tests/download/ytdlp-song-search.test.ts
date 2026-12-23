@@ -1217,3 +1217,55 @@ test("prepareFastYtdlpTrackHere respects busy downloads by default and bypasses 
   assert.deepEqual(prefetchedUrls, ["https://music.youtube.com/watch?v=a5uQMwRMHcs"]);
   resetFastYtdlpPrepareState();
 });
+
+test("prepareFastYtdlpTrackHere skips non-active live statuses and keeps searching for official audio", async () => {
+  resetFastYtdlpPrepareState();
+  clearPrefetchedYoutubeSongSearches();
+  clearPrefetchedYoutubeWebVideoSearches();
+  const youtube = await import("../../backend/services/apiClients/youtube.ts");
+  vi.spyOn(youtube, "prefetchYoutubeSongSearch").mockResolvedValue([]);
+  const videoSearch = vi
+    .spyOn(youtube, "prefetchYoutubeWebVideoSearch")
+    .mockImplementation(async (query) =>
+      query.endsWith("official audio")
+        ? [
+            {
+              id: "off11111111",
+              title: "Artist Name - Target Song",
+              url: "https://www.youtube.com/watch?v=off11111111",
+              channel: "Artist Name - Topic",
+              durationSec: 200,
+              liveStatus: "",
+            },
+          ]
+        : [
+            {
+              id: "waslive1111",
+              title: "Artist Name - Target Song",
+              url: "https://www.youtube.com/watch?v=waslive1111",
+              channel: "Artist Name - Topic",
+              durationSec: 200,
+              liveStatus: "was_live",
+            },
+          ],
+    );
+  const ytdlp = getDownloadClient("ytdlp");
+  const prefetchedUrls: string[] = [];
+  vi.spyOn(ytdlp, "warmUp").mockImplementation(() => {});
+  vi.spyOn(ytdlp, "prefetchAudio").mockImplementation((url: string) => {
+    prefetchedUrls.push(url);
+    return Promise.resolve(null);
+  });
+
+  assert.equal(
+    await prepareFastYtdlpTrackHere({
+      artistName: "Artist Name",
+      trackName: "Target Song",
+      durationMs: 200_000,
+    }),
+    true,
+  );
+  assert.equal(videoSearch.mock.calls.length, 2);
+  assert.deepEqual(prefetchedUrls, ["https://www.youtube.com/watch?v=off11111111"]);
+  resetFastYtdlpPrepareState();
+});

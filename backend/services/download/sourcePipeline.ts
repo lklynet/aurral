@@ -55,6 +55,7 @@ import {
   usableEvaluationEntries,
   validateDownloadedTrackFile,
 } from "../trackMatching/index.ts";
+import type { SourceAudioMetadata } from "../trackMatching/postDownloadValidator.ts";
 import {
   normalizeMatchText,
   parseListingTitle,
@@ -127,6 +128,7 @@ export type SourcePayload = PipelineStep & {
   albumDownloads?: number;
   filesChecked?: boolean;
   isrcRecordingMbid?: string | null;
+  sourceMetadata?: SourceAudioMetadata | null;
 };
 export type SourceHelpers = {
   failOrTryNextSource: (
@@ -164,6 +166,7 @@ const NEXT_TRY = {
   unreadPolls: 0,
   filesChecked: false,
   isrcRecordingMbid: null,
+  sourceMetadata: null,
 };
 
 const usesDownload = (job: DownloadJob, sourceId: string, pendingId: string) =>
@@ -380,8 +383,9 @@ function trackDownloaded(
   payload: SourcePayload,
   source: DownloadSource,
   filePath: string,
-  isrc?: {
+  extra?: {
     isrcRecordingMbid?: string | null;
+    sourceMetadata?: SourceAudioMetadata | null;
   },
 ) {
   const job = downloadTracker.getJob(payload.jobId);
@@ -400,9 +404,10 @@ function trackDownloaded(
     source: source.id,
     candidate,
     downloadedPath: filePath,
-    // A retry can reach finalize without ISRC context; the previous attempt's
-    // recording must not identify the new file.
-    isrcRecordingMbid: isrc?.isrcRecordingMbid ?? null,
+    // A retry can reach finalize without ISRC or source metadata; the previous
+    // attempt's identity must not carry over to the new file.
+    isrcRecordingMbid: extra?.isrcRecordingMbid ?? null,
+    sourceMetadata: extra?.sourceMetadata ?? null,
   };
 }
 
@@ -870,6 +875,7 @@ async function finishImmediateDownload(
     payload,
     source,
     await resolveDownloadedFile(stagingDir(source, job.id), started.path),
+    { sourceMetadata: started.sourceMetadata ?? null },
   );
 }
 
@@ -1409,6 +1415,7 @@ function validateSourceDownloadFile(
       strict: candidate?.evaluation?.decision !== "accept",
       manualSelection: payload.manualSelection === true,
       isrcRecordingMbid: payload.isrcRecordingMbid ?? null,
+      sourceMetadata: payload.sourceMetadata ?? null,
     },
   });
 }

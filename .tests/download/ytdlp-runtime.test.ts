@@ -9,7 +9,7 @@ import { YtdlpClient } from "../../backend/services/ytdlpClient.ts";
 import { validateDownloadedTrackFile } from "../../backend/services/trackMatching/index.ts";
 
 test(
-  "yt-dlp stages source metadata that validates before canonical tags are written",
+  "yt-dlp returns extracted source metadata without embedding throwaway tags",
   {
     skip: process.platform === "win32",
   },
@@ -37,18 +37,18 @@ test(
       binaryPath,
       [
         `#!${process.execPath}`,
-        "const { execFileSync } = require('node:child_process');",
+        "const fs = require('node:fs');",
         "const args = process.argv.slice(2);",
+        "if (args.includes('--embed-metadata') || args.includes('--parse-metadata')) {",
+        "  process.stderr.write('unexpected tag-embedding arguments');",
+        "  process.exit(2);",
+        "}",
         "const title = new URL(args.at(-1)).searchParams.get('title');",
         "const output = args[args.indexOf('-o') + 1].replace('%(id)s', 'abc123DEF45').replace('%(ext)s', 'm4a');",
-        "const tags = [];",
-        "if (args.includes('--embed-metadata')) {",
-        "  const parse = args[args.indexOf('--parse-metadata') + 1];",
-        "  const pattern = parse && parse.startsWith('title:') ? parse.slice(6).replace(/\\(\\?P</g, '(?<') : null;",
-        "  const pair = pattern ? new RegExp(pattern).exec(title) : null;",
-        "  tags.push('-metadata', `title=${pair?.groups?.title || title}`, '-metadata', `artist=${pair?.groups?.artist || 'Music Channel'}`);",
+        `fs.copyFileSync(${JSON.stringify(audioPath)}, output);`,
+        "if (args.includes('--print-json')) {",
+        "  console.log(JSON.stringify({ id: 'abc123DEF45', ext: 'm4a', title, uploader: 'Music Channel' }));",
         "}",
-        `execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', ${JSON.stringify(audioPath)}, '-c', 'copy', ...tags, output]);`,
       ].join("\n"),
     );
     await chmod(binaryPath, 0o755);
@@ -65,11 +65,12 @@ test(
         ["Shawn Mendes - Stitches - Radio Edit", true, "Stitches - Radio Edit"],
         ["Shawn Mendes – Life of the Party (Audio)", true, "Life of the Party"],
         ["宇多田ヒカル - 光 (Audio)", true, "光", "宇多田ヒカル"],
+        ["Stitches - Shawn Mendes", true],
         ["Shawn Mendes - Stitches (Karaoke Version)", false],
         ["Shawn Mendes - Life of the Party (Audio)", false],
         ["Another Artist - Stitches (Audio)", false],
       ] as const) {
-        const filePath = await client.downloadAudio(
+        const { path: filePath, sourceMetadata } = await client.downloadAudio(
           `https://example.test/video?title=${encodeURIComponent(title)}`,
           { directory },
         );
@@ -78,10 +79,11 @@ test(
           candidate: { provider: { id: "abc123DEF45" } },
           filePath,
           source: "ytdlp",
+          options: { sourceMetadata },
         });
         assert.equal(validation.valid, valid, `${title}: ${validation.reason}`);
         assert.ok(validation.parsedTags != null);
-        assert.equal(validation.parsedTags.title, title.replace(/^.+?\s+[-–—]\s+/, ""));
+        assert.equal(validation.parsedTags.title, title);
       }
     } finally {
       process.env.PATH = previousPath;
@@ -189,7 +191,7 @@ test(
     try {
       const directory = path.join(tempDir, "ytdlp", "refused");
       await mkdir(directory, { recursive: true });
-      const filePath = await new YtdlpClient({ enabled: true }).downloadAudio(
+      const { path: filePath } = await new YtdlpClient({ enabled: true }).downloadAudio(
         "https://example.test/video",
         { directory },
       );
