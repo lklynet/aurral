@@ -14,7 +14,7 @@ import {
   GENRE_TRACK_LIMIT,
   HISTORY_DAYS,
   appleAlbums,
-  appleFeedSchema,
+  chartFeedSchema,
   appleSongs,
   dayOf,
   editorialChart,
@@ -59,15 +59,15 @@ function historyFor(region: string, keys: string[]) {
 
 const countryFor = (choice: TrendingRegionChoice) => (choice === "auto" ? FALLBACK_REGION : choice);
 
-async function appleFeed(storefront: string, kind: "songs" | "albums") {
-  const data = await catalogDocument("charts/" + storefront + "/" + kind, appleFeedSchema);
-  return data.feed?.results ?? [];
+async function chartFeed(storefront: string, kind: "songs" | "albums") {
+  const data = await catalogDocument("charts/" + storefront + "/" + kind, chartFeedSchema);
+  return data.feed.results;
 }
 
 async function albumsFor(region: string) {
   try {
     return await regionalChart(region, async (storefront) =>
-      appleAlbums(await appleFeed(storefront, "albums")),
+      appleAlbums(await chartFeed(storefront, "albums")),
     );
   } catch {
     const releases = await catalogDocument("fresh-releases", freshReleasesSchema);
@@ -78,7 +78,7 @@ async function albumsFor(region: string) {
 async function songsFor(region: string, index: Promise<EditorialIndex | null>) {
   try {
     return await regionalChart(region, async (storefront) =>
-      appleSongs(await appleFeed(storefront, "songs"), storefront, region, catalogPreviewPath),
+      appleSongs(await chartFeed(storefront, "songs"), storefront, region, catalogPreviewPath),
     );
   } catch {
     const entry = freshChartEntry(await index);

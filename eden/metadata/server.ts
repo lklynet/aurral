@@ -579,6 +579,40 @@ function handlePlaylistPools(url: URL, response: ServerResponse): boolean {
   return false;
 }
 
+function chartResults(kind: string) {
+  if (kind === "songs")
+    return music.hits.slice(0, 100).map((track) => ({
+      id: String(track.number),
+      name: track.title,
+      durationMs: track.durationMs,
+      artistName: track.artist.name,
+      artistId: String(track.artist.number),
+      artworkUrl100: track.album.cover ?? "",
+      releaseDate: releaseDate(track.album),
+      genres: track.artist.genres.slice(0, 2).map((name) => ({ name })),
+    }));
+  return music.popular
+    .flatMap((artist) =>
+      artist.albums.slice(0, 1).map((album) => ({
+        id: String(album.number),
+        name: album.title,
+        artistName: artist.name,
+        artistId: String(artist.number),
+        artworkUrl100: album.cover ?? "",
+        releaseDate: releaseDate(album),
+        genres: artist.genres.slice(0, 2).map((name) => ({ name })),
+      })),
+    )
+    .slice(0, 100);
+}
+
+function handleChartRoute(url: URL, response: ServerResponse) {
+  const kind = /^\/v1\/charts\/[a-z]{2}\/(songs|albums)$/.exec(url.pathname)?.[1];
+  if (!kind) return false;
+  send(response, 200, { feed: { results: chartResults(kind) } });
+  return true;
+}
+
 function handleCatalogueInfoRoute(url: URL, response: ServerResponse): boolean {
   if (url.pathname === "/v1/pool-stats") {
     send(response, 200, POOL_STATS_RESPONSE);
@@ -630,6 +664,14 @@ function handleCatalogueInfoRoute(url: URL, response: ServerResponse): boolean {
   return true;
 }
 
+const routes = [
+  handleEntityLookup,
+  handlePlaylistPools,
+  handleChartRoute,
+  handleCatalogueInfoRoute,
+  handleSearchRoute,
+];
+
 createServer((request, response) => {
   const url = new URL(request.url ?? "/", "http://eden");
   const fault = readFault();
@@ -644,10 +686,7 @@ createServer((request, response) => {
   if (recordingId) {
     return send(response, 200, { tracks: relatedTracks(music, recordingId) });
   }
-  if (handleEntityLookup(url, response)) return;
-  if (handlePlaylistPools(url, response)) return;
-  if (handleCatalogueInfoRoute(url, response)) return;
-  if (handleSearchRoute(url, response)) return;
+  if (routes.some((handle) => handle(url, response))) return;
   if (url.pathname === "/health") {
     return send(response, 200, { artists: catalogue.artists.size, albums: catalogue.albums.size });
   }

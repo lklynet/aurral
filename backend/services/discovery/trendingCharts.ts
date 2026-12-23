@@ -4,7 +4,6 @@ import {
   GENRE_TRACK_LIMIT,
   HISTORY_DAYS,
   appleAlbums,
-  appleFeedSchema,
   appleSongs,
   dayOf,
   editorialChart,
@@ -34,41 +33,28 @@ import {
   getEditorialEdition,
   getEditorialIndex,
   getFreshReleases,
+  getRegionalChart,
   lookupIds,
 } from "../providers/metadataProvider.ts";
 import { logger, safeLogDiagnostic } from "../logger.ts";
-import { lenient, listOf, orNull } from "../../db/helpers/storedSchemas.ts";
+import { listOf, orNull } from "../../db/helpers/storedSchemas.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { interleaveLists, mapWithConcurrency } from "./helpers.ts";
 import { withOwnedTracks } from "../queueTracks.ts";
 import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
 import type { TrendingChartDaysRow, TrendingChartsRow } from "../../db/rows.ts";
 import {
-  appleChartUrl,
   FALLBACK_REGION,
   TRENDING_REGION_CHOICES,
   type TrendingRegionChoice,
 } from "../../../lib/trendingRegions.ts";
 
-const ITUNES_LOOKUP_URL = "https://itunes.apple.com/lookup";
 const REGION_SETTING = "trendingRegion";
 const GENRE_COVER_COUNT = 4;
 const FRESH_FOR_MS = 5 * 60 * 60 * 1000;
-const REQUEST_TIMEOUT_MS = 10_000;
-const APPLE_ATTEMPTS = 3;
-const APPLE_TRANSIENT_STATUSES = new Set([502, 503, 504]);
 const FRESHNESS_CHARTS = ["songs", "albums", "artists"];
 
 const isPresent = <T>(value: T | null): value is T => value !== null;
-
-const itunesLookupSchema = v.looseObject({
-  results: v.array(
-    v.fallback(
-      v.looseObject({ trackId: lenient(v.number()), trackTimeMillis: lenient(v.number()) }),
-      {},
-    ),
-  ),
-});
 
 const trendingArtistSchema = v.looseObject({
   key: v.string(),
@@ -87,59 +73,6 @@ const albumsChartSchema = v.looseObject({ items: listOf(trendingAlbumSchema) });
 const artistsChartSchema = v.looseObject({ items: listOf(trendingArtistSchema) });
 const genreChartSchema = v.looseObject({ name: v.string(), items: listOf(trendingSongSchema) });
 
-async function requestAppleFeed(url: string) {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      const response = await fetch(url, {
-        headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-      if (attempt === APPLE_ATTEMPTS || !APPLE_TRANSIENT_STATUSES.has(response.status)) {
-        return response;
-      }
-    } catch (error) {
-      if (attempt === APPLE_ATTEMPTS) throw error;
-    }
-  }
-}
-
-async function fetchAppleFeed(storefront: string, kind: "songs" | "albums") {
-  const response = await requestAppleFeed(appleChartUrl(storefront, kind));
-  if (!response.ok) throw new Error(`Apple Music returned ${response.status}`);
-  const body = v.parse(appleFeedSchema, await response.json().catch(() => null));
-  const results = body.feed?.results || [];
-  if (results.length === 0) throw new Error("Apple Music returned an empty chart");
-  return results;
-}
-
-async function fetchAppleSongLengths(storefront: string, ids: string[]) {
-  const query = new URLSearchParams({ id: ids.join(","), country: storefront });
-  const response = await requestAppleFeed(`${ITUNES_LOOKUP_URL}?${query}`);
-  if (!response.ok) throw new Error(`iTunes returned ${response.status}`);
-  const { results } = v.parse(itunesLookupSchema, await response.json());
-  return new Map(results.map((song) => [String(song.trackId), song.trackTimeMillis]));
-}
-
-async function fetchAppleSongsForStorefront(storefront: string, region: string) {
-  const result = appleSongs(
-    await fetchAppleFeed(storefront, "songs"),
-    storefront,
-    region,
-    deezerPreviewSearchPath,
-  );
-  const lengths = await fetchAppleSongLengths(
-    storefront,
-    result.data.items.map((song) => song.key),
-  ).catch(() => null);
-  for (const song of result.data.items) {
-    const length = lengths?.get(song.key);
-    if (!length) continue;
-    song.durationMs = length;
-    song.preview_url = deezerPreviewSearchPath(song.artistName, song.trackName, length);
-  }
-  return result;
-}
-
 async function fetchAurralSongsFallback(region: string) {
   const entry = freshChartEntry(await getEditorialIndex());
   if (!entry) throw new Error("AurralBrainz editorial catalog unavailable");
@@ -150,8 +83,13 @@ async function fetchAurralSongsFallback(region: string) {
 
 async function fetchSongs(region: string) {
   try {
-    return await regionalChart(region, (storefront) =>
-      fetchAppleSongsForStorefront(storefront, region),
+    return await regionalChart(region, async (storefront) =>
+      appleSongs(
+        await getRegionalChart(storefront, "songs"),
+        storefront,
+        region,
+        deezerPreviewSearchPath,
+      ),
     );
   } catch {
     return fetchAurralSongsFallback(region);
@@ -160,7 +98,7 @@ async function fetchSongs(region: string) {
 
 async function fetchAlbums(region: string) {
   const result = await regionalChart(region, async (storefront) => ({
-    ...appleAlbums(await fetchAppleFeed(storefront, "albums")),
+    ...appleAlbums(await getRegionalChart(storefront, "albums")),
     region: storefront.toUpperCase(),
   })).catch(async () => ({
     ...freshAlbums(await getFreshReleases()),

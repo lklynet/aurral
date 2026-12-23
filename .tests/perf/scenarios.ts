@@ -39,11 +39,11 @@ export const hostedCatalogScenarios = [
   { path: "genre/hip-hop", origin: "genre/hip-hop" },
   {
     path: "charts/us/songs?limit=500",
-    origin: "https://rss.marketingtools.apple.com/api/v2/us/music/most-played/100/songs.json",
+    origin: "charts/us/songs",
   },
   {
     path: "charts/gb/albums",
-    origin: "https://rss.marketingtools.apple.com/api/v2/gb/music/most-played/100/albums.json",
+    origin: "charts/gb/albums",
   },
   {
     path: "chart-ids?keys=apple-artist:12,apple-album:45",

@@ -202,45 +202,13 @@ test("guest previews never redirect to untrusted or malformed clip URLs", async 
   }
 });
 
-test("when Apple Music declines the worker, the same country's iTunes chart still provides real rankings", async () => {
-  const entry = {
-    "im:name": { label: "Airbag" },
-    "im:artist": {
-      label: "Radiohead",
-      attributes: { href: "https://music.apple.com/gb/artist/radiohead/77?uo=2" },
-    },
-    id: { attributes: { "im:id": "42" } },
-    "im:image": [{ label: "https://is1-ssl.mzstatic.com/image/170x170bb.png" }],
-    "im:releaseDate": { label: "1997-05-21T00:00:00-07:00" },
-    category: { attributes: { label: "Rock" } },
-  };
-  const fetch = vi.fn(async (url: string) => {
-    if (url.startsWith("https://rss.marketingtools.apple.com/"))
-      return new Response(null, { status: 403 });
-    return new Response(JSON.stringify({ feed: { entry: [{}, entry] } }), {
-      headers: { "Content-Type": "text/javascript; charset=UTF-8" },
-    });
-  });
+test("a chart failure stays on AurralBrainz without switching to store rankings", async () => {
+  const fetch = vi.fn(async (_url: string) => new Response(null, { status: 403 }));
   vi.stubGlobal("fetch", fetch);
-  const chart = await serve("charts/gb/songs");
-  assert.equal(chart.status, 200);
-  assert.equal(chart.headers.get("Content-Type"), "application/json");
-  assert.deepEqual((await chart.json()).feed.results, [
-    {
-      id: "42",
-      name: "Airbag",
-      artistName: "Radiohead",
-      artistId: "77",
-      artworkUrl100: entry["im:image"][0]?.label,
-      releaseDate: "1997-05-21",
-      genres: [{ name: "Rock" }],
-    },
-  ]);
-  assert.equal(fetch.mock.calls[1]?.[0], "https://itunes.apple.com/gb/rss/topsongs/limit=100/json");
-  assert.equal((await serve("charts/gb/albums")).status, 200);
-  assert.equal(
-    fetch.mock.calls[3]?.[0],
-    "https://itunes.apple.com/gb/rss/topalbums/limit=100/json",
+  assert.equal((await serve("charts/gb/songs")).status, 502);
+  assert.deepEqual(
+    fetch.mock.calls.map(([url]) => url),
+    ["https://data.aurral.org/v1/charts/gb/songs"],
   );
 });
 

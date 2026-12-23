@@ -12,7 +12,7 @@ import { local } from "../services/service.ts";
 import { LOGIN, REPO_ROOT, runId } from "../state.ts";
 import { music } from "../catalogue/fixtures.ts";
 import { generatedCover } from "../library/cover.ts";
-import { appleCharts, HOME } from "../outside/local.ts";
+import { HOME } from "../outside/local.ts";
 import { api, ports } from "./eden.ts";
 
 async function guestDiscovery(page: Page) {
@@ -92,11 +92,6 @@ async function tryGuest(page: Page, url: string) {
     if (hostname !== "127.0.0.1") return route.abort();
     if (pathname.startsWith("/api/")) requests.push(pathname);
     if (pathname === "/catalog/community") return route.fulfill({ json: { playlists: [] } });
-    if (pathname.startsWith("/catalog/charts/")) {
-      const url = new URL(pathname + ".json", request.url());
-      const json = appleCharts.respond({ url, method: "GET", body: "" }, music);
-      return route.fulfill({ json });
-    }
     if (pathname === "/catalog/location") {
       return route.fulfill({
         json: {

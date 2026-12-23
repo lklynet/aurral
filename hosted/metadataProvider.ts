@@ -3,7 +3,7 @@ import { resolveGuestLocation } from "./location.ts";
 import { previewSearch } from "./preview.ts";
 import { headersForHost } from "../lib/deezer.ts";
 import { UUID_REGEX } from "../lib/uuid.ts";
-import { chartSource, storeChartResponse } from "./charts.ts";
+import { TRENDING_REGION_CHOICES } from "../lib/trendingRegions.ts";
 
 export type CatalogLimit = { limit(options: { key: string }): Promise<{ success: boolean }> };
 
@@ -35,6 +35,11 @@ function playlistSource(path: string, params: URLSearchParams) {
   const version = params.get("v") ?? "";
   if (!/^[0-2][0-9a-f]{16}$/.test(version) || !path.endsWith("/" + version[0])) return null;
   return base + path + "?v=" + version;
+}
+
+function chartSource(path: string) {
+  const country = /^charts\/([a-z]{2})\/(?:songs|albums)$/.exec(path)?.[1]?.toUpperCase();
+  return TRENDING_REGION_CHOICES.some((region) => region === country) ? base + path : null;
 }
 
 function chartIds(params: URLSearchParams) {
@@ -119,14 +124,6 @@ async function previewResponse(source: NonNullable<ReturnType<typeof previewSear
   });
 }
 
-async function chartResponse(source: NonNullable<ReturnType<typeof chartSource>>) {
-  const response = await fetchPublic(source.url);
-  if (response?.status !== 403) return catalogResponse(response);
-  const store = await fetchPublic(source.storeChart);
-  if (!store?.ok) return unavailable(store?.status);
-  return catalogResponse(storeChartResponse(await store.json().catch(() => null)));
-}
-
 function catalogResponse(response: Response | null) {
   if (!response?.ok) return unavailable(response?.status);
   if (!response.headers.get("Content-Type")?.includes("application/json")) return unavailable();
@@ -153,6 +150,5 @@ export async function serveCatalog(request: Request, limiter: CatalogLimit) {
   if (!success) return new Response(null, { status: 429, headers: { "Retry-After": "60" } });
   if (!source) return resolveGuestLocation(request);
   if (typeof source === "string") return catalogResponse(await fetchPublic(source));
-  if ("match" in source) return previewResponse(source);
-  return chartResponse(source);
+  return previewResponse(source);
 }

@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { lenient, orNull } from "./storedSchemas.ts";
+import { lenient, listOf, orNull } from "./storedSchemas.ts";
 import { CHART_SIZE, FALLBACK_REGION, WORLDWIDE_REGION } from "./trendingRegions.ts";
 import type {
   EditorialIndex,
@@ -26,24 +26,20 @@ const SPOTLIGHT_DAYS = 14;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const GENRE_ARCHETYPE_PRIORITY = ["fresh", "rising", "now", "essentials"] as const;
 
-const appleEntrySchema = v.fallback(
-  v.looseObject({
-    id: lenientText,
-    name: lenientText,
-    artistName: lenientText,
-    artistId: lenientText,
-    artworkUrl100: lenientText,
-    releaseDate: lenientText,
-    genres: lenient(v.array(v.fallback(v.looseObject({ name: lenientText }), {}))),
-  }),
-  {},
-);
-export const appleFeedSchema = v.fallback(
-  v.looseObject({
-    feed: lenient(v.looseObject({ results: lenient(v.array(appleEntrySchema)) })),
-  }),
-  {},
-);
+const chartText = v.pipe(v.string(), v.trim(), v.nonEmpty());
+const appleEntrySchema = v.looseObject({
+  id: chartText,
+  name: chartText,
+  artistName: chartText,
+  artistId: lenientText,
+  durationMs: lenient(v.pipe(v.number(), v.integer(), v.minValue(1))),
+  artworkUrl100: lenientText,
+  releaseDate: lenientText,
+  genres: lenient(v.array(v.fallback(v.looseObject({ name: lenientText }), {}))),
+});
+export const chartFeedSchema = v.looseObject({
+  feed: v.looseObject({ results: v.pipe(listOf(appleEntrySchema), v.nonEmpty()) }),
+});
 type AppleEntryPayload = v.InferOutput<typeof appleEntrySchema>;
 
 const text = (value: unknown) => String(value ?? "").trim();
@@ -112,10 +108,10 @@ const toAppleSong = (entry: AppleEntryPayload, preview: PreviewPath) => {
       artistName,
       albumName: null,
       deezerAlbumId: null,
-      durationMs: null,
+      durationMs: entry.durationMs ?? null,
       artworkUrl,
       largeArtworkUrl,
-      preview_url: preview(artistName, trackName),
+      preview_url: preview(artistName, trackName, entry.durationMs),
     } satisfies TrendingSong,
     appleArtistId: text(entry.artistId) || null,
   };

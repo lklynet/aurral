@@ -97,26 +97,23 @@ const json = (body: unknown, status: number = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 const respond = (url: URL) => {
-  if (url.hostname === "rss.marketingtools.apple.com") {
+  if (url.hostname === "data.aurral.org" && url.pathname.startsWith("/v1/charts/")) {
     const failure = source.appleFailures.shift();
-    if (failure === "timeout") throw new DOMException("The operation timed out", "TimeoutError");
+    if (failure === "timeout")
+      throw Object.assign(new Error("connect timed out"), { code: "ETIMEDOUT" });
     if (failure) return new Response("<html>Bad Gateway</html>", { status: failure });
     const storefront = url.pathname.split("/")[3] ?? "";
-    const isSongs = url.pathname.endsWith("/songs.json");
+    const isSongs = url.pathname.endsWith("/songs");
     const entries = isSongs ? source.appleSongs[storefront] : source.appleAlbums[storefront];
     return entries
-      ? json({ feed: { results: entries } })
+      ? json({
+          feed: {
+            results: entries.map((entry) =>
+              isSongs ? { ...entry, durationMs: source.appleLengths?.[entry.id] } : entry,
+            ),
+          },
+        })
       : new Response("<html>Internal Server Error</html>", { status: 500 });
-  }
-  if (url.hostname === "itunes.apple.com") {
-    if (!source.appleLengths) return new Response("<html>Forbidden</html>", { status: 403 });
-    const ids = url.searchParams.get("id")?.split(",") ?? [];
-    return json({
-      results: ids.map((id) => ({
-        trackId: Number(id),
-        trackTimeMillis: source.appleLengths?.[id],
-      })),
-    });
   }
   if (url.hostname === "data.aurral.org") {
     if (url.pathname === "/v1/ids") {
@@ -312,16 +309,13 @@ test("a chosen region switches Apple storefronts and falls back to US when unava
   );
   assert.deepEqual(
     requests
-      .filter(
-        (url) =>
-          url.hostname === "rss.marketingtools.apple.com" && url.pathname.endsWith("/albums.json"),
-      )
+      .filter((url) => url.hostname === "data.aurral.org" && url.pathname.endsWith("/albums"))
       .map((url) => url.pathname.split("/")[3]),
-    ["gb", "us"],
+    ["gb", "gb", "us"],
   );
 });
 
-test("Apple Music timeouts and gateway errors are retried before falling back to AurralBrainz", async () => {
+test("chart timeouts and gateway errors are retried before falling back to editorial and fresh releases", async () => {
   source.appleFailures = ["timeout", 502];
   await refreshAt(DAY_ONE);
 
@@ -387,7 +381,7 @@ test("a No. 1 streak keeps counting past the 14 days the rank line shows", async
   assert.equal(spotlight?.ranks.length, 14);
 });
 
-test("chart songs carry their iTunes length, and a failed lookup keeps the chart without lengths", async () => {
+test("AurralBrainz song durations are optional and no Apple requests leave the install", async () => {
   await refreshAt(DAY_ONE);
 
   assert.deepEqual(
@@ -399,8 +393,8 @@ test("chart songs carry their iTunes length, and a failed lookup keeps the chart
     ],
   );
   assert.deepEqual(
-    requests.filter((url) => url.hostname === "itunes.apple.com").map((url) => url.search),
-    ["?id=1%2C2%2C3&country=us"],
+    requests.filter((url) => url.hostname.endsWith(".apple.com")),
+    [],
   );
 
   source.appleLengths = null;

@@ -2,6 +2,7 @@ import { type AlbumSearchItem, toAlbumSearchItem } from "./metadataMappers.ts";
 import * as v from "valibot";
 import { isOwnKey } from "../../../lib/ownKey.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
+import { chartFeedSchema } from "../../../lib/trendingCharts.ts";
 import { concertsSchema, upcomingShows } from "../../../lib/nearbyShows.ts";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
 import { http, isTransientNetworkError } from "../../../lib/http.ts";
@@ -230,6 +231,7 @@ const PLAYLIST_INDEX_PATH = "/v1/playlists";
 const PLAYLIST_ARTISTS_PATH = "/v1/playlist-artists/";
 const EDITORIAL_INDEX_PATH = "/v1/editorial";
 const EDITORIAL_ARTISTS_PATH = "/v1/editorial-artists/";
+const CHARTS_PATH = "/v1/charts/";
 const SHOWS_PATH = "/v1/shows";
 const FRESH_RELEASES_PATH = "/v1/fresh-releases";
 const FRESH_RELEASES_CACHE_TTL_SECONDS = 60 * 60;
@@ -478,7 +480,7 @@ function getMetadataCachePolicy(path: string, value?: unknown) {
   }
   return {
     freshTtlSeconds:
-      path === FRESH_RELEASES_PATH || path === SHOWS_PATH
+      path === FRESH_RELEASES_PATH || path === SHOWS_PATH || path.startsWith(CHARTS_PATH)
         ? FRESH_RELEASES_CACHE_TTL_SECONDS
         : METADATA_SEARCH_CACHE_TTL_SECONDS,
     staleTtlSeconds: 0,
@@ -1441,6 +1443,20 @@ export async function getShows(params: { artist: string } | { lat: number; lon: 
     if (isMetadataNotFoundError(error)) return [];
     throw error;
   }
+}
+
+export async function getRegionalChart(storefront: string, kind: "songs" | "albums") {
+  // Trending already schedules and stores snapshots. Recheck the origin on each refresh.
+  const data = await request(
+    chartFeedSchema,
+    CHARTS_PATH + storefront + "/" + kind,
+    {},
+    {
+      forceRefresh: true,
+      cacheNotFound: false,
+    },
+  );
+  return data.feed.results;
 }
 
 export async function getFreshReleases({ signal }: MetadataRequestOptions = {}) {
