@@ -194,6 +194,7 @@ export function PlayerSeek({ variant }: PlayerSeekProps) {
   const handlePointerDown = (event: ReactPointerEvent<HTMLInputElement>) => {
     if (!duration || scrubRef.current) return;
     if (event.pointerType === "mouse" && event.button !== 0) return;
+    const viewport = event.currentTarget.ownerDocument.defaultView ?? window;
     const finish = () => {
       const scrub = scrubRef.current;
       scrub?.stop();
@@ -201,13 +202,13 @@ export function PlayerSeek({ variant }: PlayerSeekProps) {
       if (scrub?.position != null && scrub.trackKey === trackKeyRef.current) seekTo(scrub.position);
     };
     const stop = () => {
-      window.removeEventListener("pointerup", finish);
-      window.removeEventListener("pointercancel", finish);
+      viewport.removeEventListener("pointerup", finish);
+      viewport.removeEventListener("pointercancel", finish);
       scrubRef.current = null;
     };
     scrubRef.current = { position: null, stop, trackKey };
-    window.addEventListener("pointerup", finish);
-    window.addEventListener("pointercancel", finish);
+    viewport.addEventListener("pointerup", finish);
+    viewport.addEventListener("pointercancel", finish);
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLInputElement>) => {
