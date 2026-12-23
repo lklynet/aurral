@@ -44,6 +44,8 @@ vi.mock("music-metadata/node", async (importOriginal) => {
 });
 
 const { writeAudioTags } = await import("../../backend/services/audioTags.ts");
+const { writeImportedFileMetadata } = await import("../../backend/services/downloadUtils.ts");
+const { logger } = await import("../../backend/services/logger.ts");
 
 let dir = "";
 afterEach(async () => {
@@ -112,4 +114,24 @@ test("tags a file it may not write to by replacing it", async () => {
   await writeAudioTags(file, { title: "New title" });
   expect((await parseFile(file)).common.title).toBe("New title");
   expect(await readdir(dir)).toEqual(["song.flac"]);
+});
+
+test("logs the underlying error code and cause when post-import tagging fails", async () => {
+  const file = await makeSong();
+  Object.assign(writer, { syscall: "open", code: "EROFS" });
+  const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+  try {
+    await writeImportedFileMetadata(
+      file,
+      { trackName: "New title" },
+      { source: "slskd", jobId: 7 },
+    );
+    expect(warn).toHaveBeenCalledTimes(1);
+    const meta = warn.mock.calls[0]?.[2];
+    const reason = meta && "reason" in meta ? meta.reason : undefined;
+    expect(reason).toContain("EROFS");
+    expect(reason).toContain("chown failed");
+  } finally {
+    warn.mockRestore();
+  }
 });
