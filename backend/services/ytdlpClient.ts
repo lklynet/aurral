@@ -41,11 +41,81 @@ type YtdlpJsonEntry = {
   title?: unknown;
   channel?: unknown;
   uploader?: unknown;
+  album?: unknown;
   duration?: unknown;
   webpage_url?: unknown;
   live_status?: unknown;
   _version?: unknown;
 };
+
+const YOUTUBE_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/u;
+const YOUTUBE_HOSTS = new Set([
+  "youtube.com",
+  "www.youtube.com",
+  "m.youtube.com",
+  "music.youtube.com",
+  "youtu.be",
+]);
+
+export function looksLikeInputUrl(value: string) {
+  const trimmed = value.trim();
+  return (
+    /^https?:\/\//iu.test(trimmed) ||
+    /^(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\//iu.test(trimmed)
+  );
+}
+
+function normalizeYoutubeUrlCandidate(raw: string) {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//iu.test(trimmed)) return trimmed;
+  if (/^(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\//iu.test(trimmed)) {
+    return `https://${trimmed}`;
+  }
+  return null;
+}
+
+function isSafeYoutubeOrigin(parsed: URL) {
+  const validProtocol = parsed.protocol === "https:" || parsed.protocol === "http:";
+  const hasExtras = Boolean(parsed.port || parsed.username || parsed.password);
+  return validProtocol && !hasExtras && YOUTUBE_HOSTS.has(parsed.hostname.toLowerCase());
+}
+
+function extractYoutubeVideoId(parsed: URL) {
+  const host = parsed.hostname.toLowerCase();
+  if (host === "youtu.be") {
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    return parts.length === 1 ? (parts[0] ?? "") : "";
+  }
+  if (parsed.pathname === "/watch") return parsed.searchParams.get("v") ?? "";
+  if (parsed.pathname.startsWith("/shorts/")) {
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    return parts.length === 2 ? (parts[1] ?? "") : "";
+  }
+  return "";
+}
+
+export function parseYoutubeVideoUrl(
+  raw: string,
+): { id: string; url: string; isMusic: boolean } | null {
+  const candidate = normalizeYoutubeUrlCandidate(raw);
+  if (!candidate) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return null;
+  }
+  if (!isSafeYoutubeOrigin(parsed)) return null;
+  const id = extractYoutubeVideoId(parsed);
+  if (!YOUTUBE_VIDEO_ID.test(id)) return null;
+  const isMusic = parsed.hostname.toLowerCase() === "music.youtube.com";
+  return {
+    id,
+    url: isMusic ? songUrl(id) : `https://www.youtube.com/watch?v=${id}`,
+    isMusic,
+  };
+}
 
 function getSettings(config: YtdlpSettings | null = null): YtdlpSettings {
   return config || dbOps.getSettings().integrations.ytdlp || {};
@@ -262,25 +332,60 @@ function isSongUrl(url: unknown) {
   return /^https:\/\/music\.youtube\.com\//u.test(String(url || ""));
 }
 
+function trimmedText(value: unknown) {
+  return String(value || "").trim();
+}
+
+function mapSearchEntry(entry: YtdlpJsonEntry) {
+  const id = trimmedText(entry.id || entry.url);
+  if (!id) return null;
+  const album = trimmedText(entry.album);
+  return {
+    id,
+    title: trimmedText(entry.title),
+    url: trimmedText(entry.webpage_url || entry.url) || `https://www.youtube.com/watch?v=${id}`,
+    channel: trimmedText(entry.channel || entry.uploader),
+    durationSec: readDurationSec(entry.duration),
+    liveStatus: trimmedText(entry.live_status).toLowerCase(),
+    ...(album && { album }),
+  };
+}
+
 function mapSearchEntries(entries: YtdlpJsonEntry[]) {
   return entries.flatMap((entry) => {
-    const id = String(entry.id || entry.url || "").trim();
-    if (!id) return [];
-    return [
-      {
-        id,
-        title: String(entry.title || "").trim(),
-        url:
-          String(entry.webpage_url || entry.url || "").trim() ||
-          `https://www.youtube.com/watch?v=${id}`,
-        channel: String(entry.channel || entry.uploader || "").trim(),
-        durationSec: readDurationSec(entry.duration),
-        liveStatus: String(entry.live_status || "")
-          .trim()
-          .toLowerCase(),
-      },
-    ];
+    const mapped = mapSearchEntry(entry);
+    return mapped ? [mapped] : [];
   });
+}
+
+async function lookupVideoFor(
+  config: YtdlpSettings | null = null,
+  videoUrl: string,
+  { timeoutMs = 30000 }: { timeoutMs?: number } = {},
+) {
+  const parsed = parseYoutubeVideoUrl(videoUrl);
+  if (!parsed) return null;
+  assertYoutubeReady();
+  const { stdout } = await runYtdlp(
+    [
+      "--no-playlist",
+      "--dump-json",
+      "--no-download",
+      "--no-warnings",
+      "--no-update",
+      "--",
+      parsed.url,
+    ],
+    { config, timeoutMs },
+  );
+  const [entry] = mapSearchEntries(readJsonLines(stdout));
+  if (!entry) return null;
+  return {
+    ...entry,
+    id: parsed.id,
+    url: parsed.url,
+    ...(parsed.isMusic && { song: true }),
+  };
 }
 
 async function searchFastVideos(query: string, limit: number, timeoutMs: number) {
@@ -445,6 +550,10 @@ export class YtdlpClient {
 
   search(query: string, options?: Parameters<typeof searchFor>[2]) {
     return searchFor(this._config, query, options);
+  }
+
+  lookupVideo(videoUrl: string, options?: Parameters<typeof lookupVideoFor>[2]) {
+    return lookupVideoFor(this._config, videoUrl, options);
   }
 
   stagingRoot() {

@@ -1,34 +1,52 @@
 import { useAuth } from "../../contexts/AuthContext";
 import { DiskFilePanel } from "./DiskFilePanel.tsx";
+import { UploadFilePanel } from "./UploadFilePanel.tsx";
+import {
+  ManualSearchClientsPanel,
+  type ManualClient,
+  type ManualSearchResponse,
+} from "./ManualSearchClientsPanel.tsx";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Download, Link, Search } from "../../components/icons";
+import { Download, Link, Search, Upload } from "../../components/icons";
 import { ModalShell } from "../../components/PlaylistModals.tsx";
 import { DotLoader } from "../../components/DotLoader.tsx";
-import { Select } from "../../components/Select.tsx";
+import TooltipButton from "../../components/TooltipButton";
+import { playbackAction } from "../../components/playbackAction";
+import { useTrackPlayback } from "../../hooks/useTrackPlayback";
+import { normalizeQueueTrack } from "../../utils/audioQueue";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { playlistJobsClient } from "../../utils/api/clients/playlistJobs.ts";
 import { apiFetchWithin } from "../../utils/api/core.ts";
+import { getLibraryFileStreamUrl } from "../../utils/api/playlistUrls.ts";
 import { queryKeys } from "../../queryClient.ts";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
+import "./ManualMissingSearchModal.css";
 
 const jobRoutes = playlistJobsClient.jobs[":jobId"];
 const manualSearch = jobRoutes["manual-search"];
 const searchFetch = apiFetchWithin(150_000);
 
-export type ManualSearchJob = { id: string; trackName?: string | null; artistName?: string | null };
+export type ManualSearchJob = {
+  id: string;
+  trackName?: string | null;
+  artistName?: string | null;
+  albumName?: string | null;
+  durationMs?: number | null;
+  qualityLabel?: string | null;
+};
 
 const formatDuration = (durationMs: number) => {
-  const seconds = Math.floor(durationMs / 1000);
+  const seconds = Math.round(durationMs / 1000);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 };
 
 const defaultQuery = (job: ManualSearchJob | null) =>
   [job?.artistName, job?.trackName].filter(Boolean).join(" ");
 
-type ManualSearchSource = "clients" | "library" | "disk";
-type ManualSearchResponse = InferResponseType<typeof manualSearch.$post, 200>;
-type ManualClient = InferResponseType<typeof manualSearch.sources.$get, 200>["sources"][number];
+type ManualSearchSource = "clients" | "upload" | "library" | "disk";
+type SourcesResponse = InferResponseType<typeof manualSearch.sources.$get, 200>;
+type ManualSearchContext = SourcesResponse["context"];
 type LibraryFileResult = InferResponseType<
   (typeof jobRoutes)["library-files"]["$get"],
   200
@@ -42,25 +60,38 @@ const MODAL_DEFAULTS = {
   localOnly: false,
 };
 
-function buildSourceOptions(localSources: boolean, localOnly: boolean, isAdmin: boolean) {
-  if (!localSources) return [];
+function buildSourceOptions({
+  mode,
+  localOnly,
+  hasLocalHandler,
+  isAdmin,
+  canUploadTools,
+  canLinkLibrary,
+}: {
+  mode: ManualSearchMode;
+  localOnly: boolean;
+  hasLocalHandler: boolean;
+  isAdmin: boolean;
+  canUploadTools: boolean;
+  canLinkLibrary: boolean;
+}) {
   const options: { id: ManualSearchSource; label: string }[] = [];
   if (!localOnly) options.push({ id: "clients", label: "Download clients" });
-  options.push({ id: "library", label: "Library" });
-  if (isAdmin) options.push({ id: "disk", label: "File on disk" });
+  if (!hasLocalHandler) return options;
+  const allowDisk = isAdmin && (mode === "missing" || canUploadTools);
+  const allowLibrary = mode === "missing" || (canLinkLibrary && canUploadTools);
+  if (canUploadTools) options.push({ id: "upload", label: "Upload file" });
+  if (allowLibrary) options.push({ id: "library", label: "Library" });
+  if (allowDisk) options.push({ id: "disk", label: "File on disk" });
   return options;
 }
 
 function resolveSelectedSource(
-  localSources: boolean,
-  isAdmin: boolean,
-  localOnly: boolean,
+  options: { id: ManualSearchSource; label: string }[],
   source: ManualSearchSource,
 ): ManualSearchSource {
-  if (!localSources) return "clients";
-  if (source === "disk" && !isAdmin) return "library";
-  if (localOnly && source === "clients") return "library";
-  return source;
+  if (options.some((entry) => entry.id === source)) return source;
+  return options[0]?.id ?? "clients";
 }
 
 function ManualSubmitIcon({
@@ -72,185 +103,61 @@ function ManualSubmitIcon({
 }) {
   if (submitting) return <DotLoader size="sm" label={null} />;
   if (selectedSource === "library") return <Link className="artist-icon-sm" aria-hidden="true" />;
+  if (selectedSource === "upload") return <Upload className="artist-icon-sm" aria-hidden="true" />;
   return <Download className="artist-icon-sm" aria-hidden="true" />;
 }
 
-function getManualSubmitLabel(selectedSource: ManualSearchSource) {
+function getManualSubmitLabel(selectedSource: ManualSearchSource, mode: ManualSearchMode) {
   if (selectedSource === "clients") return "Download selected";
-  return selectedSource === "disk" ? "Import file" : "Link file";
+  if (selectedSource === "upload") {
+    return mode === "replacement" ? "Upload and replace" : "Upload and import";
+  }
+  if (selectedSource === "disk") {
+    return mode === "replacement" ? "Replace with file" : "Import file";
+  }
+  return mode === "replacement" ? "Replace with file" : "Link file";
 }
 
-function ManualClientsStatus({
-  loadingSources,
-  error,
-  sourcesCount,
-  hasSearch,
-  resultsCount,
+function LibraryFilePreviewButton({
+  jobId,
+  playlistId,
+  mode,
+  file,
 }: {
-  loadingSources: boolean;
-  error: string;
-  sourcesCount: number;
-  hasSearch: boolean;
-  resultsCount: number;
+  jobId: string;
+  playlistId?: string | null;
+  mode: ManualSearchMode;
+  file: LibraryFileResult;
 }) {
-  return (
-    <>
-      {loadingSources ? (
-        <div className="manual-search-modal__loading">
-          <DotLoader size="lg" label="Loading clients" />
-        </div>
-      ) : null}
-      {!loadingSources && !error && sourcesCount === 0 ? (
-        <p className="manual-search-modal__empty">
-          Set up a download client in Settings → Downloads.
-        </p>
-      ) : null}
-      {error ? (
-        <p className="artist-error-text" role="alert">
-          {error}
-        </p>
-      ) : null}
-      {hasSearch && resultsCount === 0 ? (
-        <p className="manual-search-modal__empty">No results from this client.</p>
-      ) : null}
-    </>
+  const { playback } = useTrackPlayback();
+  const control = playback(
+    normalizeQueueTrack({
+      id: `manual-library-file:${file.fileId}`,
+      src: getLibraryFileStreamUrl(jobId, file.fileId, playlistId, mode),
+      title: file.title,
+      artist: file.artistName || "Unknown artist",
+      album: file.albumTitle || "",
+      isPreview: true,
+    }),
   );
-}
-
-function ManualClientsPanel({
-  sourceId,
-  sources,
-  input,
-  loadingSources,
-  searching,
-  busy,
-  error,
-  search,
-  selectedId,
-  onSelectSourceId,
-  onChangeInput,
-  onRunSearch,
-  onSelectResult,
-}: {
-  sourceId: string;
-  sources: ManualClient[];
-  input: string;
-  loadingSources: boolean;
-  searching: boolean;
-  busy: boolean;
-  error: string;
-  search: ManualSearchResponse | null;
-  selectedId: string;
-  onSelectSourceId: (id: string) => void;
-  onChangeInput: (value: string) => void;
-  onRunSearch: () => void;
-  onSelectResult: (id: string) => void;
-}) {
-  const results = search?.results ?? [];
-  const clientInput = sources.find((entry) => entry.id === sourceId)?.input;
-  const searchButton = (
-    <button
-      type="submit"
-      className="btn btn-secondary btn-sm manual-search-modal__action"
-      disabled={!sourceId || busy}
+  if (!control.onPlay) return null;
+  const { Icon, label } = playbackAction(control);
+  return (
+    <TooltipButton
+      label={label}
+      className="btn btn-ghost btn-icon manual-search-result__icon-btn"
+      onClick={control.onPlay}
+      aria-pressed={control.playing}
     >
-      {searching ? (
-        <DotLoader size="sm" label={null} />
-      ) : (
-        <Search className="artist-icon-sm" aria-hidden="true" />
-      )}
-      Search
-    </button>
-  );
-  const sourceSelect = (
-    <Select
-      id="manual-search-source"
-      className="input input--tall"
-      value={sourceId}
-      onChange={onSelectSourceId}
-      disabled={busy}
-      options={sources.map((entry) => ({ value: entry.id, label: entry.label }))}
-    />
-  );
-  return (
-    <>
-      <form
-        className="manual-search-modal__controls"
-        onSubmit={(event) => {
-          event.preventDefault();
-          onRunSearch();
-        }}
-      >
-        <label className="artist-field-label" htmlFor="manual-search-source">
-          Download client
-        </label>
-        {clientInput ? (
-          <>
-            {sourceSelect}
-            <label className="artist-field-label" htmlFor="manual-search-input">
-              {clientInput.label}
-            </label>
-            <div className="manual-search-modal__source-row">
-              <input
-                id="manual-search-input"
-                type="text"
-                className="input input--tall"
-                value={input}
-                onChange={(event) => onChangeInput(event.target.value)}
-                placeholder={clientInput.placeholder}
-                maxLength={2000}
-                disabled={busy}
-              />
-              {searchButton}
-            </div>
-          </>
-        ) : (
-          <div className="manual-search-modal__source-row">
-            {sourceSelect}
-            {searchButton}
-          </div>
-        )}
-      </form>
-      <ManualClientsStatus
-        loadingSources={loadingSources}
-        error={error}
-        sourcesCount={sources.length}
-        hasSearch={Boolean(search)}
-        resultsCount={results.length}
-      />
-      {results.length > 0 ? (
-        <fieldset className="manual-search-results">
-          <legend>
-            {results.length} result{results.length === 1 ? "" : "s"}
-          </legend>
-          <div className="manual-search-results__list">
-            {results.map((result) => (
-              <label
-                className={`manual-search-result${selectedId === result.id ? " is-selected" : ""}`}
-                key={result.id}
-              >
-                <input
-                  type="radio"
-                  name="manual-search-result"
-                  value={result.id}
-                  checked={selectedId === result.id}
-                  onChange={() => onSelectResult(result.id)}
-                />
-                <span className="manual-search-result__content">
-                  <strong>{result.title}</strong>
-                  {result.subtitle ? <span>{result.subtitle}</span> : null}
-                  {result.details.length ? <small>{result.details.join(" · ")}</small> : null}
-                </span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
-      ) : null}
-    </>
+      {control.loading ? <DotLoader size="sm" label={null} /> : <Icon aria-hidden="true" />}
+    </TooltipButton>
   );
 }
 
 function ManualLibraryFilesPanel({
+  jobId,
+  playlistId,
+  mode,
   draft,
   submitting,
   fetching,
@@ -262,6 +169,9 @@ function ManualLibraryFilesPanel({
   onSearch,
   onSelectFile,
 }: {
+  jobId: string;
+  playlistId?: string | null;
+  mode: ManualSearchMode;
   draft: string;
   submitting: boolean;
   fetching: boolean;
@@ -315,41 +225,53 @@ function ManualLibraryFilesPanel({
       ) : null}
       {files.length > 0 ? (
         <fieldset className="manual-search-results">
-          <legend>
-            {files.length} file{files.length === 1 ? "" : "s"}
-          </legend>
+          <div className="manual-search-results__header">
+            <legend>
+              {files.length} file{files.length === 1 ? "" : "s"}
+            </legend>
+          </div>
           <div className="manual-search-results__list">
             {files.map((file) => (
-              <label
+              <div
                 className={`manual-search-result${selectedFileId === file.fileId ? " is-selected" : ""}`}
                 key={file.fileId}
               >
-                <input
-                  type="radio"
-                  name="link-library-file"
-                  value={file.fileId}
-                  checked={selectedFileId === file.fileId}
-                  onChange={() => onSelectFile(file.fileId)}
-                  disabled={submitting}
-                />
-                <span className="manual-search-result__content">
-                  <strong>{file.title}</strong>
-                  <span>
-                    {[file.artistName, file.albumTitle].filter(Boolean).join(" · ") ||
-                      "Unknown artist"}
+                <label className="manual-search-result__pick">
+                  <input
+                    type="radio"
+                    name="link-library-file"
+                    value={file.fileId}
+                    checked={selectedFileId === file.fileId}
+                    onChange={() => onSelectFile(file.fileId)}
+                    disabled={submitting}
+                  />
+                  <span className="manual-search-result__content">
+                    <strong>{file.title}</strong>
+                    <span>
+                      {[file.artistName, file.albumTitle].filter(Boolean).join(" · ") ||
+                        "Unknown artist"}
+                    </span>
+                    {file.format || file.durationMs ? (
+                      <small>
+                        {[
+                          file.format?.toUpperCase(),
+                          file.durationMs ? formatDuration(file.durationMs) : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </small>
+                    ) : null}
                   </span>
-                  {file.format || file.durationMs ? (
-                    <small>
-                      {[
-                        file.format?.toUpperCase(),
-                        file.durationMs ? formatDuration(file.durationMs) : null,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </small>
-                  ) : null}
-                </span>
-              </label>
+                </label>
+                <div className="manual-search-result__actions">
+                  <LibraryFilePreviewButton
+                    jobId={jobId}
+                    playlistId={playlistId}
+                    mode={mode}
+                    file={file}
+                  />
+                </div>
+              </div>
             ))}
           </div>
         </fieldset>
@@ -360,24 +282,46 @@ function ManualLibraryFilesPanel({
 
 function ManualSearchBody({
   selectedSource,
+  mode,
   job,
   diskPath,
+  uploadFile,
   submitting,
   actionError,
   clientsProps,
   libraryProps,
   onSelectDiskPath,
+  onSelectUploadFile,
+  onUploadValidationError,
 }: {
   selectedSource: ManualSearchSource;
+  mode: ManualSearchMode;
   job: ManualSearchJob | null;
   diskPath: string;
+  uploadFile: File | null;
   submitting: boolean;
   actionError: string;
-  clientsProps: Parameters<typeof ManualClientsPanel>[0];
+  clientsProps: Parameters<typeof ManualSearchClientsPanel>[0];
   libraryProps: Parameters<typeof ManualLibraryFilesPanel>[0];
   onSelectDiskPath: (path: string) => void;
+  onSelectUploadFile: (file: File | null) => void;
+  onUploadValidationError: (message: string) => void;
 }) {
-  if (selectedSource === "clients") return <ManualClientsPanel {...clientsProps} />;
+  if (selectedSource === "clients") return <ManualSearchClientsPanel {...clientsProps} />;
+  if (selectedSource === "upload") {
+    return (
+      <UploadFilePanel
+        mode={mode}
+        file={uploadFile}
+        artistName={job?.artistName || ""}
+        trackName={job?.trackName || ""}
+        disabled={submitting}
+        error={actionError}
+        onSelectFile={onSelectUploadFile}
+        onValidationError={onUploadValidationError}
+      />
+    );
+  }
   if (selectedSource === "disk" && job) {
     return (
       <>
@@ -403,23 +347,39 @@ function resolveActionOrQueryError(actionError: string, queryError: unknown, fal
   return queryError ? getApiErrorMessage(queryError, fallback) : "";
 }
 
+function resolveActiveSourceId(sources: ManualClient[], selectedSourceId: string) {
+  if (sources.some((entry) => entry.id === selectedSourceId)) return selectedSourceId;
+  return sources[0]?.id || "";
+}
+
 function useManualSearchQueries(params: {
   jobId: string;
   mode: ManualSearchMode;
   playlistId: string | null;
+  localOnly: boolean;
   selectedSource: ManualSearchSource;
   query: string;
   selectedSourceId: string;
   actionError: string;
 }) {
   const filesQuery = useQuery({
-    queryKey: ["manual-search-library-files", params.jobId, params.playlistId, params.query],
+    queryKey: [
+      "manual-search-library-files",
+      params.jobId,
+      params.mode,
+      params.playlistId,
+      params.query,
+    ],
     queryFn: ({ signal }) =>
       parseResponse(
         jobRoutes["library-files"].$get(
           {
             param: { jobId: encodeURIComponent(params.jobId) },
-            query: { q: params.query, ...(params.playlistId && { playlistId: params.playlistId }) },
+            query: {
+              q: params.query,
+              ...(params.mode !== "missing" && { mode: params.mode }),
+              ...(params.playlistId && { playlistId: params.playlistId }),
+            },
           },
           { init: { signal } },
         ),
@@ -446,20 +406,18 @@ function useManualSearchQueries(params: {
           { init: { signal } },
         ),
       ),
-    enabled: Boolean(params.jobId && params.selectedSource === "clients"),
-    select: (data) => (Array.isArray(data.sources) ? data.sources : []),
+    enabled: Boolean(params.jobId && !params.localOnly),
   });
-  const sources = sourcesQuery.data ?? [];
-  const sourceId = sources.some((entry) => entry.id === params.selectedSourceId)
-    ? params.selectedSourceId
-    : sources[0]?.id || "";
-
+  const sources: ManualClient[] = Array.isArray(sourcesQuery.data?.sources)
+    ? sourcesQuery.data.sources
+    : [];
   return {
     filesQuery,
     files: filesQuery.data?.files ?? [],
     sources,
+    context: sourcesQuery.data?.context ?? null,
     loadingSources: sourcesQuery.isLoading,
-    sourceId,
+    sourceId: resolveActiveSourceId(sources, params.selectedSourceId),
     error: resolveActionOrQueryError(
       params.actionError,
       sourcesQuery.error,
@@ -503,16 +461,34 @@ function ManualSourceTabs({
   );
 }
 
-function formatJobDescription(job: ManualSearchJob | null) {
-  return `${job?.artistName || "Unknown artist"} · ${job?.trackName || "Unknown track"}`;
+const firstString = (...values: Array<string | null | undefined>) =>
+  values.find((value) => Boolean(value)) || null;
+
+function readTrackDetails(job: ManualSearchJob | null, context: ManualSearchContext | null) {
+  const ctx: Partial<ManualSearchContext> = context ?? {};
+  const item: Partial<ManualSearchJob> = job ?? {};
+  return {
+    artist: firstString(ctx.artistName, item.artistName) || "Unknown artist",
+    track: firstString(ctx.trackName, item.trackName) || "Unknown track",
+    album: firstString(ctx.albumName, item.albumName),
+    durationMs: ctx.durationMs ?? item.durationMs ?? null,
+    currentQuality: firstString(ctx.currentQuality, item.qualityLabel),
+  };
 }
 
-function resolveJobIdentity(job: ManualSearchJob | null) {
-  return {
-    jobId: job?.id ?? "",
-    jobArtist: job?.artistName ?? "",
-    jobTrack: job?.trackName ?? "",
-  };
+function formatJobDescription(
+  job: ManualSearchJob | null,
+  context: ManualSearchContext | null,
+  mode: ManualSearchMode,
+) {
+  const { artist, track, album, durationMs, currentQuality } = readTrackDetails(job, context);
+  const parts = [artist, track];
+  if (album && album.toLowerCase() !== track.toLowerCase()) parts.push(album);
+  if (durationMs && durationMs > 0) parts.push(formatDuration(durationMs));
+  const displayedQuality =
+    context?.currentQuality || (mode === "replacement" ? currentQuality : null);
+  if (displayedQuality) parts.push(`Current: ${displayedQuality}`);
+  return parts.join(" · ");
 }
 
 function isManualSubmitDisabled(params: {
@@ -524,6 +500,230 @@ function isManualSubmitDisabled(params: {
 }) {
   if (params.selectedSource === "clients") return !params.hasSelectedResult || params.busy;
   return !params.canSubmitLocal || params.submitting;
+}
+
+function canSubmitLocalSource(params: {
+  selectedSource: ManualSearchSource;
+  uploadFile: File | null;
+  diskPath: string;
+  selectedFileId: number | null;
+  files: LibraryFileResult[];
+}) {
+  if (params.selectedSource === "upload") return Boolean(params.uploadFile);
+  if (params.selectedSource === "disk") return Boolean(params.diskPath);
+  return params.files.some((file) => file.fileId === params.selectedFileId);
+}
+
+function localSubmitErrorFallback(selectedSource: ManualSearchSource) {
+  if (selectedSource === "upload") return "Could not upload the file.";
+  if (selectedSource === "disk") return "Could not import the file.";
+  return "Could not link the file.";
+}
+
+async function submitLocalSource(params: {
+  selectedSource: ManualSearchSource;
+  jobId: string;
+  mode: ManualSearchMode;
+  playlistId: string | null;
+  uploadFile: File | null;
+  diskPath: string;
+  selectedFileId: number | null;
+}) {
+  const param = { jobId: encodeURIComponent(params.jobId) };
+  const target = {
+    ...(params.playlistId && { playlistId: params.playlistId }),
+    ...(params.mode !== "missing" && { mode: params.mode }),
+  };
+  if (params.selectedSource === "upload" && params.uploadFile) {
+    await parseResponse(
+      jobRoutes["upload-file"].$post(
+        { param, query: { filename: params.uploadFile.name, ...target } },
+        {
+          fetch: apiFetchWithin(600_000),
+          headers: { "Content-Type": params.uploadFile.type || "application/octet-stream" },
+          init: { body: params.uploadFile },
+        },
+      ),
+    );
+    return;
+  }
+  if (params.selectedSource === "disk") {
+    await parseResponse(
+      jobRoutes["import-file"].$post(
+        { param, json: { path: params.diskPath, ...target } },
+        { fetch: apiFetchWithin(600_000) },
+      ),
+    );
+    return;
+  }
+  await parseResponse(
+    jobRoutes["link-file"].$post(
+      { param, json: { fileId: params.selectedFileId ?? 0, ...target } },
+      { fetch: apiFetchWithin(70_000) },
+    ),
+  );
+}
+
+function looksLikeDirectUrl(value: string) {
+  const trimmed = value.trim();
+  return (
+    /^https?:\/\//iu.test(trimmed) ||
+    /^(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be|deezer\.com)\//iu.test(trimmed)
+  );
+}
+
+function resolveAutoPick(result: ManualSearchResponse, input: string) {
+  if (result.results.length !== 1 || !looksLikeDirectUrl(input)) return "";
+  return result.results[0]?.id ?? "";
+}
+
+function resolveClientInput(
+  sourceId: string,
+  inputBySource: Record<string, string>,
+  sources: ManualClient[],
+) {
+  if (sourceId in inputBySource) return inputBySource[sourceId] ?? "";
+  return sources.find((entry) => entry.id === sourceId)?.defaultQuery ?? "";
+}
+
+function buildResetKey(
+  job: ManualSearchJob | null,
+  mode: ManualSearchMode,
+  playlistId: string | null,
+) {
+  return [job?.id, job?.artistName, job?.trackName, mode, playlistId]
+    .map((v) => v ?? "")
+    .join("\0");
+}
+
+function useManualModalState(
+  job: ManualSearchJob | null,
+  mode: ManualSearchMode,
+  playlistId: string | null,
+) {
+  const initialQuery = defaultQuery(job);
+  const resetKey = buildResetKey(job, mode, playlistId);
+  const [source, setSource] = useState<ManualSearchSource>("clients");
+  const [draft, setDraft] = useState(initialQuery);
+  const [query, setQuery] = useState(initialQuery);
+  const [selectedFileId, setSelectedFileId] = useState<number | null>(null);
+  const [diskPath, setDiskPath] = useState("");
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [selectedSourceId, setSelectedSourceId] = useState("");
+  const [inputBySource, setInputBySource] = useState<Record<string, string>>({});
+  const [resultsBySource, setResultsBySource] = useState<Record<string, ManualSearchResponse>>({});
+  const [selectedBySource, setSelectedBySource] = useState<Record<string, string>>({});
+  const [searching, setSearching] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const searchRequestRef = useRef(0);
+  const [prevResetKey, setPrevResetKey] = useState(resetKey);
+
+  if (prevResetKey !== resetKey) {
+    setPrevResetKey(resetKey);
+    setSearching(false);
+    setResultsBySource({});
+    setSelectedBySource({});
+    setInputBySource({});
+    setActionError("");
+    setSelectedSourceId("");
+    setSource("clients");
+    setDraft(initialQuery);
+    setQuery(initialQuery);
+    setSelectedFileId(null);
+    setDiskPath("");
+    setUploadFile(null);
+  }
+
+  useEffect(() => {
+    searchRequestRef.current += 1;
+  }, [resetKey]);
+
+  const nextSearchRequest = () => {
+    searchRequestRef.current += 1;
+    return searchRequestRef.current;
+  };
+  const isCurrentSearchRequest = (id: number) => searchRequestRef.current === id;
+
+  return {
+    source,
+    setSource,
+    draft,
+    setDraft,
+    query,
+    setQuery,
+    selectedFileId,
+    setSelectedFileId,
+    diskPath,
+    setDiskPath,
+    uploadFile,
+    setUploadFile,
+    selectedSourceId,
+    setSelectedSourceId,
+    inputBySource,
+    setInputBySource,
+    resultsBySource,
+    setResultsBySource,
+    selectedBySource,
+    setSelectedBySource,
+    searching,
+    setSearching,
+    submitting,
+    setSubmitting,
+    actionError,
+    setActionError,
+    nextSearchRequest,
+    isCurrentSearchRequest,
+  };
+}
+
+function ManualModalFooter({
+  submitting,
+  submitDisabled,
+  selectedSource,
+  mode,
+  onClose,
+  onSubmit,
+}: {
+  submitting: boolean;
+  submitDisabled: boolean;
+  selectedSource: ManualSearchSource;
+  mode: ManualSearchMode;
+  onClose: () => void;
+  onSubmit: () => void;
+}) {
+  return (
+    <>
+      <button
+        type="button"
+        className="btn btn-secondary manual-search-modal__action"
+        onClick={onClose}
+        disabled={submitting}
+      >
+        Cancel
+      </button>
+      <button
+        type="button"
+        className="btn btn-primary manual-search-modal__action"
+        onClick={onSubmit}
+        disabled={submitDisabled}
+      >
+        <ManualSubmitIcon submitting={submitting} selectedSource={selectedSource} />
+        {getManualSubmitLabel(selectedSource, mode)}
+      </button>
+    </>
+  );
+}
+
+function getModalTitle(mode: ManualSearchMode) {
+  return mode === "replacement" ? "Manual replacement" : "Manual search";
+}
+
+function resolveModalContextDefaults(context: ManualSearchContext | null, mode: ManualSearchMode) {
+  return {
+    canLinkLibrary: context?.canLinkLibrary ?? mode === "missing",
+    albumMissingCount: context?.albumMissingCount ?? 0,
+  };
 }
 
 export default function ManualMissingSearchModal(rawProps: {
@@ -539,79 +739,54 @@ export default function ManualMissingSearchModal(rawProps: {
     ...MODAL_DEFAULTS,
     ...rawProps,
   };
-  const { user } = useAuth();
-  const isAdmin = user?.role === "admin";
-  const [source, setSource] = useState<ManualSearchSource>("clients");
-  const localSources = mode === "missing" && Boolean(onLocalFile);
-  const sourceOptions = buildSourceOptions(localSources, localOnly, isAdmin);
-  const selectedSource = resolveSelectedSource(localSources, isAdmin, localOnly, source);
-  const { jobId, jobArtist, jobTrack } = resolveJobIdentity(job);
-  const initialQuery = defaultQuery({ id: jobId, artistName: jobArtist, trackName: jobTrack });
-  const [draft, setDraft] = useState(initialQuery);
-  const [query, setQuery] = useState(initialQuery);
-  const [selectedFileId, setSelectedFileId] = useState<number | null>(null);
-  const [diskPath, setDiskPath] = useState("");
-  const [selectedSourceId, setSelectedSourceId] = useState("");
-  const [clientInput, setClientInput] = useState("");
-  const [searching, setSearching] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [search, setSearch] = useState<ManualSearchResponse | null>(null);
-  const [selectedId, setSelectedId] = useState("");
-  const [actionError, setActionError] = useState("");
-  const searchRequestRef = useRef(0);
+  const { user, hasFeature } = useAuth();
+  const jobId = job?.id ?? "";
+  const state = useManualModalState(job, mode, playlistId);
 
   const queries = useManualSearchQueries({
     jobId,
     mode,
     playlistId,
-    selectedSource,
-    query,
-    selectedSourceId,
-    actionError,
+    localOnly,
+    selectedSource: state.source,
+    query: state.query,
+    selectedSourceId: state.selectedSourceId,
+    actionError: state.actionError,
   });
 
-  const resetKey = `${jobId}\0${jobArtist}\0${jobTrack}\0${mode}\0${playlistId ?? ""}`;
-  const [prevResetKey, setPrevResetKey] = useState(resetKey);
-  if (prevResetKey !== resetKey) {
-    setPrevResetKey(resetKey);
-    setSearching(false);
-    setSearch(null);
-    setSelectedId("");
-    setActionError("");
-    setSelectedSourceId("");
-    setClientInput("");
-    setSource("clients");
-    const initial = defaultQuery({ id: jobId, artistName: jobArtist, trackName: jobTrack });
-    setDraft(initial);
-    setQuery(initial);
-    setSelectedFileId(null);
-    setDiskPath("");
-  }
-
-  useEffect(() => {
-    searchRequestRef.current += 1;
-  }, [resetKey]);
+  const ctxDefaults = resolveModalContextDefaults(queries.context, mode);
+  const sourceOptions = buildSourceOptions({
+    mode,
+    localOnly,
+    hasLocalHandler: Boolean(onLocalFile),
+    isAdmin: user?.role === "admin",
+    canUploadTools: hasFeature("manualSearchTools"),
+    canLinkLibrary: ctxDefaults.canLinkLibrary,
+  });
+  const selectedSource = resolveSelectedSource(sourceOptions, state.source);
+  const activeInput = resolveClientInput(queries.sourceId, state.inputBySource, queries.sources);
+  const activeSearch = state.resultsBySource[queries.sourceId] ?? null;
+  const activeSelectedId = state.selectedBySource[queries.sourceId] ?? "";
 
   const selectedResult = useMemo(
-    () => search?.results.find((result) => result.id === selectedId) || null,
-    [search, selectedId],
+    () => activeSearch?.results.find((result) => result.id === activeSelectedId) || null,
+    [activeSearch, activeSelectedId],
   );
 
   const runSearch = async () => {
-    if (!job?.id || !queries.sourceId || searching) return;
-    const input = clientInput.trim();
-    const requestId = ++searchRequestRef.current;
-    setSearching(true);
-    setSearch(null);
-    setSelectedId("");
-    setActionError("");
+    if (!jobId || !queries.sourceId || state.searching) return;
+    const sourceKey = queries.sourceId;
+    const input = activeInput.trim();
+    const requestId = state.nextSearchRequest();
+    state.setSearching(true);
+    state.setActionError("");
     try {
       const result = await parseResponse(
         manualSearch.$post(
           {
-            param: { jobId: encodeURIComponent(job.id) },
+            param: { jobId: encodeURIComponent(jobId) },
             json: {
-              sourceId: queries.sourceId,
+              sourceId: sourceKey,
               mode,
               ...(playlistId && { playlistId }),
               ...(input && { input }),
@@ -620,171 +795,181 @@ export default function ManualMissingSearchModal(rawProps: {
           { fetch: searchFetch },
         ),
       );
-      if (searchRequestRef.current === requestId) setSearch(result);
+      if (!state.isCurrentSearchRequest(requestId)) return;
+      state.setResultsBySource((prev) => ({ ...prev, [sourceKey]: result }));
+      state.setSelectedBySource((prev) => ({
+        ...prev,
+        [sourceKey]: resolveAutoPick(result, input),
+      }));
     } catch (requestError) {
-      if (searchRequestRef.current === requestId) {
-        setActionError(
+      if (state.isCurrentSearchRequest(requestId)) {
+        state.setActionError(
           getApiErrorMessage(requestError, "The selected download client could not be searched"),
         );
       }
     } finally {
-      if (searchRequestRef.current === requestId) setSearching(false);
+      if (state.isCurrentSearchRequest(requestId)) state.setSearching(false);
     }
   };
 
   const queueSelection = async () => {
-    if (!job?.id || !search?.sessionId || !selectedResult || submitting) return;
-    setSubmitting(true);
-    setActionError("");
+    if (!job || !activeSearch?.sessionId || !selectedResult || state.submitting) return;
+    state.setSubmitting(true);
+    state.setActionError("");
     try {
       await parseResponse(
         manualSearch.select.$post({
           param: { jobId: encodeURIComponent(job.id) },
-          json: { sessionId: search.sessionId, resultId: selectedResult.id },
+          json: { sessionId: activeSearch.sessionId, resultId: selectedResult.id },
         }),
       );
       onQueued?.(job);
       onClose();
     } catch (requestError) {
-      setActionError(getApiErrorMessage(requestError, "The selected result could not be queued"));
+      state.setActionError(
+        getApiErrorMessage(requestError, "The selected result could not be queued"),
+      );
     } finally {
-      setSubmitting(false);
+      state.setSubmitting(false);
     }
   };
 
-  const fromDisk = selectedSource === "disk";
-  const canSubmitLocal = fromDisk
-    ? Boolean(diskPath)
-    : queries.files.some((file) => file.fileId === selectedFileId);
-  const handleSearch = (event: FormEvent) => {
-    event.preventDefault();
-    setSelectedFileId(null);
-    setActionError("");
-    setQuery(draft.trim());
-  };
-  const handleLink = async () => {
-    if (!job || !canSubmitLocal || submitting) return;
-    if (!fromDisk && selectedFileId == null) return;
-    setSubmitting(true);
-    setActionError("");
+  const canSubmitLocal = canSubmitLocalSource({
+    selectedSource,
+    uploadFile: state.uploadFile,
+    diskPath: state.diskPath,
+    selectedFileId: state.selectedFileId,
+    files: queries.files,
+  });
+
+  const handleLocalSubmit = async () => {
+    if (!job || !canSubmitLocal || state.submitting) return;
+    state.setSubmitting(true);
+    state.setActionError("");
     try {
-      const param = { jobId: encodeURIComponent(job.id) };
-      const target = playlistId ? { playlistId } : {};
-      await parseResponse(
-        fromDisk
-          ? jobRoutes["import-file"].$post(
-              { param, json: { path: diskPath, ...target } },
-              { fetch: apiFetchWithin(600_000) },
-            )
-          : jobRoutes["link-file"].$post(
-              { param, json: { fileId: selectedFileId ?? 0, ...target } },
-              { fetch: apiFetchWithin(70_000) },
-            ),
-      );
+      await submitLocalSource({
+        selectedSource,
+        jobId: job.id,
+        mode,
+        playlistId,
+        uploadFile: state.uploadFile,
+        diskPath: state.diskPath,
+        selectedFileId: state.selectedFileId,
+      });
     } catch (err) {
-      setActionError(
-        getApiErrorMessage(
-          err,
-          fromDisk ? "Could not import the file." : "Could not link the file.",
-        ),
-      );
+      state.setActionError(getApiErrorMessage(err, localSubmitErrorFallback(selectedSource)));
       return;
     } finally {
-      setSubmitting(false);
+      state.setSubmitting(false);
     }
     onLocalFile?.(job);
     onClose();
   };
-  const busy = [queries.loadingSources, searching, submitting].some(Boolean);
+
+  const busy = queries.loadingSources || state.searching || state.submitting;
   const submitDisabled = isManualSubmitDisabled({
     selectedSource,
     hasSelectedResult: Boolean(selectedResult),
     busy,
     canSubmitLocal,
-    submitting,
+    submitting: state.submitting,
   });
+  const details = readTrackDetails(job, queries.context);
+  const handlePrimarySubmit = () =>
+    selectedSource === "clients" ? void queueSelection() : void handleLocalSubmit();
 
   return (
     <ModalShell
       open={Boolean(job)}
       className="manual-search-modal"
-      title={mode === "replacement" ? "Manual replacement" : "Manual search"}
-      description={formatJobDescription(job)}
+      title={getModalTitle(mode)}
+      description={formatJobDescription(job, queries.context, mode)}
       onClose={onClose}
-      disableClose={submitting}
+      disableClose={state.submitting}
       footer={
-        <>
-          <button
-            type="button"
-            className="btn btn-secondary manual-search-modal__action"
-            onClick={onClose}
-            disabled={submitting}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary manual-search-modal__action"
-            onClick={selectedSource === "clients" ? queueSelection : handleLink}
-            disabled={submitDisabled}
-          >
-            <ManualSubmitIcon submitting={submitting} selectedSource={selectedSource} />
-            {getManualSubmitLabel(selectedSource)}
-          </button>
-        </>
+        <ManualModalFooter
+          submitting={state.submitting}
+          submitDisabled={submitDisabled}
+          selectedSource={selectedSource}
+          mode={mode}
+          onClose={onClose}
+          onSubmit={handlePrimarySubmit}
+        />
       }
     >
       <ManualSourceTabs
         sourceOptions={sourceOptions}
         selectedSource={selectedSource}
-        submitting={submitting}
+        submitting={state.submitting}
         onSelectSource={(id) => {
-          setSource(id);
-          setActionError("");
+          state.setSource(id);
+          state.setActionError("");
         }}
       />
       <ManualSearchBody
         selectedSource={selectedSource}
+        mode={mode}
         job={job}
-        diskPath={diskPath}
-        submitting={submitting}
-        actionError={actionError}
+        diskPath={state.diskPath}
+        uploadFile={state.uploadFile}
+        submitting={state.submitting}
+        actionError={state.actionError}
         onSelectDiskPath={(filePath) => {
-          setDiskPath(filePath);
-          setActionError("");
+          state.setDiskPath(filePath);
+          state.setActionError("");
         }}
+        onSelectUploadFile={(file) => {
+          state.setUploadFile(file);
+          state.setActionError("");
+        }}
+        onUploadValidationError={state.setActionError}
         clientsProps={{
+          jobId,
+          fallbackArtist: details.artist,
+          expectedDurationMs: details.durationMs,
+          albumMissingCount: ctxDefaults.albumMissingCount,
           sourceId: queries.sourceId,
           sources: queries.sources,
-          input: clientInput,
+          input: activeInput,
           loadingSources: queries.loadingSources,
-          searching,
+          searching: state.searching,
           busy,
           error: queries.error,
-          search,
-          selectedId,
+          search: activeSearch,
+          selectedId: activeSelectedId,
           onSelectSourceId: (nextSourceId) => {
-            setSelectedSourceId(nextSourceId);
-            setClientInput("");
-            setSearch(null);
-            setSelectedId("");
-            setActionError("");
+            state.setSelectedSourceId(nextSourceId);
+            state.setActionError("");
           },
-          onChangeInput: setClientInput,
+          onChangeInput: (nextValue) => {
+            if (!queries.sourceId) return;
+            state.setInputBySource((prev) => ({ ...prev, [queries.sourceId]: nextValue }));
+          },
           onRunSearch: () => void runSearch(),
-          onSelectResult: setSelectedId,
+          onSelectResult: (id) => {
+            if (!queries.sourceId) return;
+            state.setSelectedBySource((prev) => ({ ...prev, [queries.sourceId]: id }));
+          },
         }}
         libraryProps={{
-          draft,
-          submitting,
+          jobId,
+          playlistId,
+          mode,
+          draft: state.draft,
+          submitting: state.submitting,
           fetching: queries.filesQuery.isFetching,
           isSuccess: queries.filesQuery.isSuccess,
           libraryError: queries.libraryError,
           files: queries.files,
-          selectedFileId,
-          onChangeDraft: setDraft,
-          onSearch: handleSearch,
-          onSelectFile: setSelectedFileId,
+          selectedFileId: state.selectedFileId,
+          onChangeDraft: state.setDraft,
+          onSearch: (event) => {
+            event.preventDefault();
+            state.setSelectedFileId(null);
+            state.setActionError("");
+            state.setQuery(state.draft.trim());
+          },
+          onSelectFile: state.setSelectedFileId,
         }}
       />
     </ModalShell>

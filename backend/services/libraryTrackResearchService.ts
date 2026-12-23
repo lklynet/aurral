@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { getLibraryForAlbumIds, getLibraryForTrackIds } from "./libraryQueryService.ts";
 import { isAurralOwnedPath } from "./qualityProfile.ts";
@@ -144,10 +145,12 @@ export function resolveAurralOwnedTrackJobFromLibrary(
   const sourceJob = findExistingSourceJob(ownedFiles.map((file) => file.resolvedPath));
   if (sourceJob) return sourceJob;
 
-  const sourceFile = [...ownedFiles].sort(
-    (left, right) =>
-      Number(right.mtimeMs || right.createdAt || 0) - Number(left.mtimeMs || left.createdAt || 0),
-  )[0];
+  const sourceFile = [...ownedFiles]
+    .sort(
+      (left, right) =>
+        Number(right.mtimeMs || right.createdAt || 0) - Number(left.mtimeMs || left.createdAt || 0),
+    )
+    .find((file) => existsSync(file.resolvedPath));
   if (!sourceFile) return null;
 
   const titles =
@@ -156,6 +159,7 @@ export function resolveAurralOwnedTrackJobFromLibrary(
   return downloadTracker.ensureLibraryTrackJob(
     resolveTrackMetadata(library, track, sourceFile, titles),
     sourceFile.resolvedPath,
+    { requireAvailableMedia: true },
   );
 }
 

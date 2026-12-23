@@ -613,6 +613,9 @@ test("manual Search lists a plugin's results, passes the text a plugin asks for,
     id: "plugin:tapes",
     label: "Tapes",
     source: "plugin:tapes",
+    kind: "track",
+    defaultQuery: "",
+    supportsUrl: false,
     input: null,
   });
   assert.deepEqual(

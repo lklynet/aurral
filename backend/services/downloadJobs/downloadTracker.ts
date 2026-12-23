@@ -263,6 +263,9 @@ const selectActiveUpgradeByPathStmt = db.prepare<[string], DownloadJobsRow>(
    ORDER BY upgrade.created_at ASC, upgrade.rowid ASC
    LIMIT 1`,
 );
+const hasAvailableLibraryMediaPathStmt = db.prepare<[string], { 1: number }>(
+  `SELECT 1 FROM library_media_files WHERE path = ? AND available = 1 AND source != 'friend' LIMIT 1`,
+);
 const selectByDownloadClientIdStmt = db.prepare<[string], DownloadJobsRow>(
   `SELECT * FROM ${JOBS_TABLE} WHERE download_client_id = ? ORDER BY created_at ASC, rowid ASC`,
 );
@@ -1220,6 +1223,7 @@ function pendingWorkListenerForProcess() {
 export class DownloadTracker {
   declare enqueuePipeline: (payload: PipelinePayload) => unknown;
   declare slskdDispatched: Set<string>;
+  declare localReplacementPaths: Set<string>;
   declare pendingWorkListener: (() => unknown) | null;
   declare pendingWorkAnnounced: boolean;
 
@@ -1228,6 +1232,7 @@ export class DownloadTracker {
   }: { enqueuePipeline?: (payload: PipelinePayload) => unknown } = {}) {
     this.enqueuePipeline = enqueuePipeline;
     this.slskdDispatched = new Set();
+    this.localReplacementPaths = new Set();
     this.pendingWorkListener = pendingWorkListenerForProcess();
     this.pendingWorkAnnounced = false;
     if (isDownloadOwnerProcess()) this._load();
@@ -2107,22 +2112,32 @@ export class DownloadTracker {
     return id;
   }
 
-  ensureLibraryTrackJob(track: DownloadTrackInput, finalPath: string | null | undefined) {
+  ensureLibraryTrackJob(
+    track: DownloadTrackInput,
+    finalPath: string | null | undefined,
+    { requireAvailableMedia = false }: { requireAvailableMedia?: boolean } = {},
+  ) {
     const sourcePath = String(finalPath || "").trim();
     if (!sourcePath) return null;
     const resolvedPath = path.resolve(sourcePath);
-    const existing = this.getDoneByFinalPath(resolvedPath).find(
-      (job) => !job.upgradeForJobId && !linksLibraryFileIntoFlow(job),
-    );
-    if (existing) return existing;
-
-    const id = this.addJob(
-      { ...track, reason: track.reason || "Aurral library track" },
-      "library",
-      { playlistId: "library" },
-    );
-    if (!id || !this.setDone(id, resolvedPath, track.albumName)) return null;
-    return this.getJob(id);
+    return db
+      .transaction(() => {
+        const existing = this.getDoneByFinalPath(resolvedPath).find(
+          (job) => !job.upgradeForJobId && !linksLibraryFileIntoFlow(job),
+        );
+        if (existing) return existing;
+        if (requireAvailableMedia && !hasAvailableLibraryMediaPathStmt.get(resolvedPath)) {
+          return null;
+        }
+        const id = this.addJob(
+          { ...track, reason: track.reason || "Aurral library track" },
+          "library",
+          { playlistId: "library", saved: true },
+        );
+        if (!id || !this.setDone(id, resolvedPath, track.albumName)) return null;
+        return this.getJob(id);
+      })
+      .immediate();
   }
 
   addJobs(tracks: DownloadTrackInput[], playlistType: string, options: AddJobOptions = {}) {
@@ -2141,6 +2156,43 @@ export class DownloadTracker {
     return row ? this._toJob(row) : null;
   }
 
+  hasActiveLocalReplacement(sourceJob: Pick<DownloadJob, "finalPath"> | null | undefined) {
+    if (!sourceJob?.finalPath) return false;
+    return this.localReplacementPaths.has(path.resolve(sourceJob.finalPath));
+  }
+
+  async isReplacementActive(sourceJob: Pick<DownloadJob, "finalPath"> | null | undefined) {
+    if (!sourceJob?.finalPath) return false;
+    if (this.findActiveUpgradeJob(sourceJob)) return true;
+    if (isDownloadOwnerProcess()) return this.hasActiveLocalReplacement(sourceJob);
+    try {
+      return Boolean(
+        await requestDownloadOwner(
+          "hasActiveLocalReplacement",
+          [path.resolve(sourceJob.finalPath)],
+          { timeoutMs: 5_000, startIfIdle: false },
+        ),
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  async withLocalReplacementReservation<T>(
+    sourceJob: Pick<DownloadJob, "finalPath"> | null | undefined,
+    operation: () => Promise<T>,
+  ): Promise<T | null> {
+    if (!sourceJob?.finalPath) return null;
+    const key = path.resolve(sourceJob.finalPath);
+    if (this.findActiveUpgradeJob(sourceJob) || this.localReplacementPaths.has(key)) return null;
+    this.localReplacementPaths.add(key);
+    try {
+      return await operation();
+    } finally {
+      this.localReplacementPaths.delete(key);
+    }
+  }
+
   getUpgradesForJob(jobId: string) {
     return this._toJobs(selectUpgradesForJobStmt.all(jobId));
   }
@@ -2148,7 +2200,9 @@ export class DownloadTracker {
   addUpgradeJob(sourceJob: DownloadJob | null | undefined) {
     if (!sourceJob?.id || sourceJob.status !== "done") return null;
     if (linksLibraryFileIntoFlow(sourceJob)) return null;
-    if (this.findActiveUpgradeJob(sourceJob)) return null;
+    if (this.findActiveUpgradeJob(sourceJob) || this.hasActiveLocalReplacement(sourceJob)) {
+      return null;
+    }
     const playlistId = sourceJob.playlistId || sourceJob.playlistType;
     const id = this.addJob(sourceJob, "quality-upgrade", {
       playlistId,
@@ -2175,7 +2229,9 @@ export class DownloadTracker {
   addReplacementSearchJob(sourceJob: DownloadJob | null | undefined) {
     if (!sourceJob?.id || sourceJob.status !== "done") return null;
     if (linksLibraryFileIntoFlow(sourceJob)) return null;
-    if (this.findActiveUpgradeJob(sourceJob)) return null;
+    if (this.findActiveUpgradeJob(sourceJob) || this.hasActiveLocalReplacement(sourceJob)) {
+      return null;
+    }
     const playlistId = sourceJob.playlistId || sourceJob.playlistType;
     const id = this.addJob(sourceJob, "quality-upgrade", {
       playlistId,
@@ -3135,6 +3191,7 @@ export class DownloadTracker {
     const jobs = this.getAll();
     discardReviewFiles(jobs);
     this.slskdDispatched.clear();
+    this.localReplacementPaths.clear();
     deleteAllStmt.run();
     clearRejectedSources();
     return jobs.length;

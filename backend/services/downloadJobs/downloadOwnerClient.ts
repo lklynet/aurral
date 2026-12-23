@@ -10,7 +10,7 @@ export type DownloadOwnerStatus = ReturnType<DownloadWorker["getStatus"]> & {
 type DownloadOwnerRequester = (
   method: string,
   args: unknown[],
-  options: { timeoutMs: number },
+  options: { timeoutMs: number; startIfIdle?: boolean },
 ) => Promise<unknown>;
 
 interface PendingRequest {
@@ -154,10 +154,10 @@ export function sendWorkerClientRequest(
 export function requestDownloadOwner<Command extends DownloadOwnerCommand>(
   method: Command,
   args: Parameters<DownloadOwnerCommands[Command]>,
-  { timeoutMs = 30000 }: { timeoutMs?: number } = {},
+  { timeoutMs = 30000, startIfIdle = true }: { timeoutMs?: number; startIfIdle?: boolean } = {},
 ): Promise<CommandResult<Command>> {
   const result = requester
-    ? requester(method, args, { timeoutMs })
+    ? requester(method, args, { timeoutMs, startIfIdle })
     : sendWorkerClientRequest(method, args, timeoutMs);
   // The owner runs exactly this command, so its IPC reply has the command's result type.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion

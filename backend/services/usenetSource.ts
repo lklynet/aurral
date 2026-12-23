@@ -25,7 +25,10 @@ import { logger } from "./logger.ts";
 import { getPathMappings, resolveLocalPath } from "./pathMappings.ts";
 import { mergeSearchResults } from "./pipelineHelpers.ts";
 import { prowlarrClient } from "./prowlarrClient.ts";
-import { orderAdvertisedQualityCandidates } from "./qualityProfileModel.ts";
+import {
+  classifyAdvertisedQuality,
+  orderAdvertisedQualityCandidates,
+} from "./qualityProfileModel.ts";
 import { getQualityProfile } from "./qualityProfile.ts";
 import { releaseIdentity } from "./tidarrClient.ts";
 import { isUsenetClientKey, type NzbSourceId } from "./usenetClientCommon.ts";
@@ -341,26 +344,59 @@ function nzbSource(id: NzbSourceId) {
   } satisfies DownloadSource;
 }
 
+type UsenetAlbumResult = {
+  id: string;
+  title: string;
+  artist: string;
+  trackCount: number | null;
+  size?: number | null;
+  indexer?: string | null;
+  format?: string | null;
+  qualityTier?: string | null;
+  data: {
+    guid: string | null;
+    title: string;
+    downloadUrl: string;
+    indexerId: number | null;
+    indexer: string | null;
+    score: number;
+  };
+};
+
+function tierFormatName(tier: string | null) {
+  return tier ? (tier.split("-")[0]?.toUpperCase() ?? null) : null;
+}
+
+function releaseDataPayload(release: UsenetRelease, title: string, score: number) {
+  return {
+    guid: release.guid ?? null,
+    title,
+    downloadUrl: release.downloadUrl ?? "",
+    indexerId: release.indexerId ?? null,
+    indexer: release.indexer ?? null,
+    score,
+  };
+}
+
 function albumResult(
   release: UsenetRelease,
   album: string | null,
   artist: string | null | undefined,
   score: number,
-) {
+): UsenetAlbumResult {
   const title = String(release.title || "").trim();
+  const tier = classifyAdvertisedQuality(title);
+  const data = releaseDataPayload(release, title, score);
   return {
-    id: releaseIdentity(release.guid) || String(release.downloadUrl || title),
+    id: releaseIdentity(release.guid) || data.downloadUrl || title,
     title: album || title,
     artist: String(artist || "").trim() || title,
     trackCount: release.tracks ?? null,
-    data: {
-      guid: release.guid ?? null,
-      title,
-      downloadUrl: release.downloadUrl ?? "",
-      indexerId: release.indexerId ?? null,
-      indexer: release.indexer ?? null,
-      score,
-    },
+    size: release.size ?? null,
+    indexer: data.indexer,
+    format: tierFormatName(tier),
+    qualityTier: tier,
+    data,
   };
 }
 

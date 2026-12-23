@@ -234,7 +234,7 @@ export const enqueueResearchTrack = async <E extends AppEnv>(
       409,
     );
   }
-  if (downloadTracker.findActiveUpgradeJob(job)) {
+  if (await downloadTracker.isReplacementActive(job)) {
     return c.json({ error: "A search for this track is already running" }, 409);
   }
   if (linksLibraryFileIntoFlow(job)) {

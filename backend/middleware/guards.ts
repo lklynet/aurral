@@ -130,6 +130,8 @@ const tokenPaths = [
   /^\/api\/lounge\/[^/]+\/stream\/[^/]+$/i,
   /^\/api\/playlists\/stream\/[^/]+$/i,
   /^\/api\/playlists\/staging-stream\/[^/]+$/i,
+  /^\/api\/playlists\/jobs\/[^/]+\/manual-search\/preview$/i,
+  /^\/api\/playlists\/jobs\/[^/]+\/library-files\/[1-9]\d*\/stream$/i,
   /^\/api\/deezer\/preview$/i,
   /^\/api\/previews$/i,
 ];

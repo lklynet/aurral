@@ -506,11 +506,14 @@ export function createBackgroundProcessSupervisor({
     group: string,
     method: string,
     args: unknown[] = [],
-    { timeoutMs = 30000 }: { timeoutMs?: number } = {},
+    { timeoutMs = 30000, startIfIdle = true }: { timeoutMs?: number; startIfIdle?: boolean } = {},
   ) {
     if (!started || stopping || !groups.includes(group)) {
-      return Promise.reject(new Error(`${workerLabel(group)} is unavailable`));
+      return startIfIdle
+        ? Promise.reject(new Error(`${workerLabel(group)} is unavailable`))
+        : Promise.resolve(undefined);
     }
+    if (!startIfIdle && !canSend(group)) return Promise.resolve(undefined);
     return new Promise<unknown>((resolve, reject) => {
       const requestId = ++nextRequestId;
       const timer = setTimeout(() => {

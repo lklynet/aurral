@@ -108,6 +108,9 @@ function sameSnapshot<T extends Record<string, unknown>>(a: T, b: T) {
 
 function fetchLoudness(src: string): Loudness {
   const controller = new AbortController();
+  if (src.startsWith("blob:") || src.startsWith("data:")) {
+    return { controller, lufs: Promise.resolve(null) };
+  }
   const lufs = fetch(src, {
     method: "HEAD",
     credentials: "same-origin",

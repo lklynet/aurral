@@ -24,6 +24,27 @@ export function getPlaylistTrackStreamUrl(job: {
 export const getStagingStreamUrl = (jobId: string) =>
   buildAuthenticatedApiUrl(`/playlists/staging-stream/${encodeURIComponent(jobId)}`);
 
+export const getManualSearchPreviewUrl = (jobId: string, sessionId: string, resultId: string) =>
+  buildAuthenticatedApiUrl(`/playlists/jobs/${encodeURIComponent(jobId)}/manual-search/preview`, {
+    sessionId,
+    resultId,
+  });
+
+export const getLibraryFileStreamUrl = (
+  jobId: string,
+  fileId: number,
+  playlistId?: string | null,
+  mode?: "missing" | "replacement" | "review",
+) => {
+  const params: Record<string, string> = {};
+  if (playlistId) params.playlistId = playlistId;
+  if (mode && mode !== "missing") params.mode = mode;
+  return buildAuthenticatedApiUrl(
+    `/playlists/jobs/${encodeURIComponent(jobId)}/library-files/${fileId}/stream`,
+    Object.keys(params).length > 0 ? params : undefined,
+  );
+};
+
 export const getPlaylistArtworkUrl = (playlistId: string, version: string | number = "current") =>
   buildAuthenticatedApiUrl(`/playlists/artwork/${encodeURIComponent(playlistId)}`, { v: version });
 

@@ -111,7 +111,9 @@ function upgradeBlocker(
 ) {
   if (!isUpgradeEligibleJob(job)) return "ineligible";
   if (isUnmonitored(job)) return "unmonitored";
-  if (downloadTracker.findActiveUpgradeJob(job)) return "already-queued";
+  if (downloadTracker.findActiveUpgradeJob(job) || downloadTracker.hasActiveLocalReplacement(job)) {
+    return "already-queued";
+  }
   const playlistId = job.playlistId || job.playlistType;
   if (!isPipelinePayloadActive({ playlistId, playlistGeneration: job.playlistGeneration }))
     return "ineligible";

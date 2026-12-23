@@ -7,7 +7,12 @@ import {
   requestDownloadOwner,
 } from "./downloadJobs/downloadOwnerClient.ts";
 import { fetchAudioRange, type ExtractedDirectAudio } from "./ytdlpFast.ts";
-import { resolvePreviewHere, type FastYtdlpPrepareTrack } from "./ytdlpPrepare.ts";
+import {
+  resolvePreviewHere,
+  resolvePreviewUrlHere,
+  type FastYtdlpPrepareTrack,
+} from "./ytdlpPrepare.ts";
+import { parseYoutubeVideoUrl } from "./ytdlpClient.ts";
 
 const HEAD = 64 * 1024;
 const BLOCK = 1024 * 1024;
@@ -106,8 +111,29 @@ function clearTrackLength(data: Buffer) {
   data.fill(0, mdhd.start + offset, mdhd.start + offset + length);
 }
 
+type ResolveExpired = (expired: ExtractedDirectAudio) => Promise<ExtractedDirectAudio | null>;
+
+function resolveUrl(videoUrl: string, expired?: ExtractedDirectAudio) {
+  const key = `url:${videoUrl}`;
+  const cached = expired ? undefined : resolutions.get(key);
+  if (cached) return cached.promise;
+  const id = expired?.info.id ?? undefined;
+  const lookup = () =>
+    isDownloadOwnerProcess()
+      ? resolvePreviewUrlHere(videoUrl, id)
+      : requestDownloadOwner("resolvePreviewUrl", [videoUrl, id]);
+  const promise = lookup()
+    .catch(() => null)
+    .then((audio) => {
+      if (!audio && resolutions.get(key)?.promise === promise) resolutions.delete(key);
+      return audio;
+    });
+  resolutions.set(key, { purpose: "preview", promise });
+  return promise;
+}
+
 async function downloadBlock(
-  track: FastYtdlpPrepareTrack,
+  refreshExpired: ResolveExpired,
   audio: ExtractedDirectAudio,
   offset: number,
   signal: AbortSignal,
@@ -120,7 +146,7 @@ async function downloadBlock(
   } catch (error) {
     if (signal.aborted || !(error instanceof Error) || !error.message.includes("HTTP Error 403"))
       throw error;
-    const fresh = await resolve(track, "preview", audio);
+    const fresh = await refreshExpired(audio);
     if (
       !fresh ||
       fresh.info.id !== audio.info.id ||
@@ -136,7 +162,7 @@ async function downloadBlock(
 }
 
 async function getBlock(
-  track: FastYtdlpPrepareTrack,
+  refreshExpired: ResolveExpired,
   audio: ExtractedDirectAudio,
   offset: number,
   signal: AbortSignal,
@@ -150,7 +176,7 @@ async function getBlock(
     if (pending.size >= 12 || youtubeLimited()) throw new Error("Preview source busy");
     const controller = new AbortController();
     const bytes = downloadBlock(
-      track,
+      refreshExpired,
       audio,
       offset,
       AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
@@ -204,15 +230,33 @@ export async function previewStream(
     !["m4a", "webm", "mp3"].includes(audio.info.ext)
   )
     return null;
+  const refreshExpired: ResolveExpired = (expired) => resolve(track, "preview", expired);
   if (prepare) {
-    if (prepare === "buffer") await getBlock(track, audio, 0, request.signal);
+    if (prepare === "buffer") await getBlock(refreshExpired, audio, 0, request.signal);
     return new Response(null, { status: 204 });
   }
-  return streamAudio(track, audio, request, audioContentType(audio.info.ext));
+  return streamAudio(refreshExpired, audio, request, audioContentType(audio.info.ext));
+}
+
+export async function previewYoutubeUrlStream(videoUrl: string, request: Request) {
+  if (!getDownloadClient("ytdlp").isEnabled() || youtubeLimited()) return null;
+  const parsed = parseYoutubeVideoUrl(videoUrl);
+  if (!parsed) return null;
+  const audio = await resolveUrl(parsed.url);
+  if (
+    !audio ||
+    !audio.info.id ||
+    !audio.info.ext ||
+    !["m4a", "webm", "mp3"].includes(audio.info.ext)
+  ) {
+    return null;
+  }
+  const refreshExpired: ResolveExpired = (expired) => resolveUrl(parsed.url, expired);
+  return streamAudio(refreshExpired, audio, request, audioContentType(audio.info.ext));
 }
 
 async function streamAudio(
-  track: FastYtdlpPrepareTrack,
+  refreshExpired: ResolveExpired,
   audio: ExtractedDirectAudio,
   request: Request,
   contentType: string,
@@ -236,7 +280,7 @@ async function streamAudio(
   let position = start;
   const next = async () => {
     const offset = position < HEAD ? 0 : HEAD + Math.floor((position - HEAD) / BLOCK) * BLOCK;
-    const data = await getBlock(track, audio, offset, signal);
+    const data = await getBlock(refreshExpired, audio, offset, signal);
     const slice = data.subarray(position - offset, end - offset + 1);
     position += slice.length;
     return slice;

@@ -1,3 +1,4 @@
+import { existsSync } from "fs";
 import fs from "fs/promises";
 import path from "path";
 import { readIsrc } from "./trackMatching/nativeMatcher.ts";
@@ -1489,6 +1490,7 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
                 recordFileFailure(item.filePath, item.error);
                 continue;
               }
+              if (!existsSync(item.filePath)) continue;
               try {
                 indexSingleFile(item.filePath, item.stat, item.record, item.downloadedByAurral);
               } catch (error) {
@@ -1496,7 +1498,7 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
                 recordFileFailure(item.filePath, error);
               }
             }
-          })();
+          }).immediate();
           options.progress?.done(chunk.length);
           if (
             unchangedReads.length >= READ_MARK_BATCH_SIZE ||

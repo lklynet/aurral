@@ -270,6 +270,12 @@ async function deezerList<Schema extends v.GenericSchema>(
 
 export const deezerPreviewPath = (trackId: string | number) => `/api/deezer/preview/${trackId}.mp3`;
 
+export async function getDeezerTrackById(trackId: string) {
+  const id = String(trackId || "").trim();
+  if (!/^\d{1,20}$/u.test(id)) return null;
+  return deezerGet(deezerTrackSchema, `/track/${id}`, { timeoutMs: 5000 });
+}
+
 export function getDeezerPreviewLink(trackId: string) {
   return previewLinkCache.load(trackId, async () => {
     const track = await deezerGet(deezerTrackSchema, `/track/${trackId}`, { timeoutMs: 3000 });
