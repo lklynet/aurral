@@ -64,6 +64,7 @@ import {
   renderStartupRecoveryHtml,
   startupRecoveryDataUrl,
 } from "./startupRecovery.ts";
+import { createTrayPlayer } from "./trayPlayer.ts";
 import { createUpdates } from "./updates.ts";
 import { clearStaleGpuCaches } from "./userDataCache.ts";
 
@@ -462,11 +463,19 @@ function start() {
   const scheduleRelease = () => {
     cancelRelease();
     const current = window;
-    if (!current || !closedToTray || current.webContents.isCurrentlyAudible()) return;
+    if (
+      !current ||
+      !closedToTray ||
+      trayPlayer.active() ||
+      current.webContents.isCurrentlyAudible()
+    )
+      return;
     releaseTimer = setTimeout(() => {
       if (!current.webContents.isCurrentlyAudible()) current.destroy();
     }, RELEASE_HIDDEN_AFTER_MS);
   };
+
+  const trayPlayer = createTrayPlayer(() => showWindow(), scheduleRelease);
 
   const createWindow = (show: boolean) => {
     const bounds = settings.windowBounds();
@@ -489,10 +498,7 @@ function start() {
     });
     window = created;
     const { webContents } = created;
-    webContents.setWindowOpenHandler(({ url }) => {
-      openExternal(url);
-      return { action: "deny" };
-    });
+    trayPlayer.attach(webContents, openExternal);
     webContents.on("will-navigate", (event, url) => {
       const recoveryAction = parseRecoveryAction(url);
       if (recoveryAction) {
@@ -616,6 +622,7 @@ function start() {
 
   const showWindow = () => {
     if (quitPhase !== "running") return;
+    trayPlayer.close();
     closedToTray = false;
     cancelRelease();
     if (isMac) void app.dock?.show();
@@ -630,8 +637,15 @@ function start() {
 
   const sendMedia = (command: MediaCommand) => emit("media:command", command);
 
-  const refreshTray = () => {
-    if (!tray) return;
+  const togglePlayer = () => {
+    if (!tray || quitPhase !== "running") return;
+    if (!window) closedToTray = true;
+    const target = window ?? createWindow(false);
+    trayPlayer.toggle(target.webContents, tray.getBounds());
+    scheduleRelease();
+  };
+
+  const trayMenu = () => {
     const state = server.state().status;
     const serverRuns = state === "running" || state === "starting";
     const playback: MenuItemConstructorOptions[] = nowPlaying
@@ -643,17 +657,20 @@ function start() {
           { label: "Previous", click: () => sendMedia("previous") },
         ]
       : [];
-    tray.setContextMenu(
-      Menu.buildFromTemplate([
-        { label: "Open Aurral", click: showWindow },
-        ...playback,
-        { type: "separator" },
-        {
-          label: serverRuns ? "Quit Aurral and stop the server" : "Quit Aurral",
-          click: () => app.quit(),
-        },
-      ]),
-    );
+    return Menu.buildFromTemplate([
+      { label: "Mini player", click: togglePlayer },
+      { label: "Open Aurral", click: showWindow },
+      ...playback,
+      { type: "separator" },
+      {
+        label: serverRuns ? "Quit Aurral and stop the server" : "Quit Aurral",
+        click: () => app.quit(),
+      },
+    ]);
+  };
+
+  const refreshTray = () => {
+    if (!isMac) tray?.setContextMenu(trayMenu());
   };
 
   const createTray = () => {
@@ -661,7 +678,8 @@ function start() {
     if (isMac) icon.setTemplateImage(true);
     tray = new Tray(icon);
     tray.setToolTip("Aurral");
-    if (!isMac) tray.on("click", showWindow);
+    tray.on("click", togglePlayer);
+    if (isMac) tray.on("right-click", () => tray?.popUpContextMenu(trayMenu()));
     refreshTray();
   };
 
@@ -861,6 +879,19 @@ function start() {
     });
   }
 
+  ipcMain.on("tray:ready", (event, value: unknown) => {
+    if (fromApp(event)) trayPlayer.ready(event.sender, value === true);
+  });
+  ipcMain.on("tray:resize", (event, height: unknown) => {
+    if (fromApp(event) && typeof height === "number") trayPlayer.resize(height);
+  });
+  ipcMain.on("tray:showApp", (event) => {
+    if (fromApp(event)) showWindow();
+  });
+  ipcMain.on("tray:quit", (event) => {
+    if (fromApp(event) && trayPlayer.active()) app.quit();
+  });
+
   ipcMain.on("nowPlaying:set", (event, value: unknown) => {
     if (!fromApp(event)) return;
     const previous = nowPlaying;
@@ -972,7 +1003,9 @@ function start() {
   );
 
   app.on("second-instance", showWindow);
-  app.on("activate", showWindow);
+  app.on("activate", () => {
+    if (!trayPlayer.active()) showWindow();
+  });
   app.on("window-all-closed", () => {});
   app.on("before-quit", (event) => {
     if (discordTimer) {

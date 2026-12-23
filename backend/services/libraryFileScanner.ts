@@ -1,5 +1,6 @@
 import fs from "fs/promises";
 import path from "path";
+import { readIsrc } from "./trackMatching/nativeMatcher.ts";
 import type { ICommonTagsResult, IFormat, IOptions } from "music-metadata";
 import { parseFile } from "./musicMetadata.ts";
 import { db } from "../config/db-sqlite.ts";
@@ -425,6 +426,7 @@ function buildMetadataRecord(metadata: ScannedMetadata, filePath: string, rootPa
     albumFromFolder: !taggedAlbum && fallback.albumName !== "Unknown Album",
     trackMbid,
     releaseTrackMbid: normalizeMbid(common.mbReleaseTrackId),
+    isrc: readIsrc(common.isrcs),
     trackArtistName: trackArtistCreditFromTags(common.artist, common.artists),
     trackArtistMbids: artistMbidsFromTag(common.mbArtistId),
     title,
