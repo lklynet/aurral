@@ -176,10 +176,15 @@ export type DesktopInvoke = {
 };
 
 type DesktopSend = {
+  "tray:ready": (ready: boolean) => void;
+  "tray:resize": (height: number) => void;
+  "tray:showApp": () => void;
+  "tray:quit": () => void;
   "nowPlaying:set": (nowPlaying: NowPlaying) => void;
 };
 
 export type DesktopEvents = {
+  "tray:open": string;
   "server:changed": LocalServerState;
   "update:changed": UpdateState;
   "media:command": MediaCommand;

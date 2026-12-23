@@ -340,7 +340,7 @@ async function runFlowSeed({
         return {
           jobIds: seeded.jobIds,
           tracksQueued: autoDownload ? seeded.tracksQueued : 0,
-          empty: seeded.tracksQueued === 0,
+          empty: seeded.jobIds.length === 0,
           flowName: checked.flow.name,
         };
       },

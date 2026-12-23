@@ -553,3 +553,48 @@ test("position inference respects title tags and explicit track numbers", () => 
   assert.equal(read("2-03 Track", "Track").discNumber, 2);
   assert.equal(read("03-Time", "03-Time").trackNumber, 3);
 });
+
+test("similar titles at one position stay separate when their ISRCs or lengths differ", async () => {
+  const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { scanMusicRoot } = await import("../../backend/services/libraryFileScanner.ts");
+  const { getLibraryMediaFile } = await import("../../backend/services/libraryMediaStore.ts");
+  const root = await mkdtemp(path.join(os.tmpdir(), "aurral-conflicts-"));
+  const ORIGINAL = { title: "Figa", isrc: "DEE862500603", duration: 141 };
+  const cases = [
+    { album: "Isrc", other: { isrc: "FXR752404399", duration: 141 }, tracks: 2 },
+    { album: "Length", other: { isrc: undefined, duration: 99 }, tracks: 2 },
+    { album: "Same", other: { isrc: "DEE862500603", duration: 143 }, tracks: 1 },
+    { album: "Unknown", other: { isrc: undefined, duration: 143 }, tracks: 1 },
+  ];
+  try {
+    for (const { album, other, tracks } of cases) {
+      const versions = [ORIGINAL, { title: "Figa (Trinix Version)", ...other }];
+      const files = versions.map((_, index) => path.join(root, `${album}-${index}.mp3`));
+      for (const file of files) await writeFile(file, "audio");
+      for (const filePaths of [files, files.toReversed()]) {
+        const result = await scanMusicRoot({
+          rootPath: root,
+          source: "readonly",
+          force: true,
+          filePaths,
+          metadataReader: async (file) => {
+            const { title, isrc, duration } = versions[files.indexOf(file)] ?? ORIGINAL;
+            return {
+              common: { album, artist: "Singer", title, trackNumber: 1, isrcs: isrc ? [isrc] : [] },
+              format: { duration },
+            };
+          },
+        });
+        assert.equal(result.filesFailed, 0);
+        const ids = files.map(
+          (file) => getLibraryMediaFile({ source: "readonly", path: file })?.track_id,
+        );
+        assert.equal(new Set(ids).size, tracks, album);
+      }
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

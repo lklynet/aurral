@@ -18,6 +18,7 @@ import {
   artistMatchKeys,
   buildArtistMatchKeySet,
   artistProbeKeys,
+  isSameArtist,
   matchesArtistKeys,
   type ArtistMatchFields,
 } from "../../../lib/artistMatch.ts";
@@ -33,6 +34,15 @@ import type { NormalizedTrack } from "../providers/metadataMappers.ts";
 import type { getRecentMissingReleases } from "../discovery/recentReleases.ts";
 import { shuffle } from "../../../lib/shuffle.ts";
 import { getAlbumTracksByAlbumMbid, getArtistByMbid } from "../providers/metadataProvider.ts";
+import { songKey, ON_REPEAT_MS } from "../discovery/mixes.ts";
+import {
+  favoriteSongKey,
+  interleaveFavorites,
+  loadFavoriteCandidates,
+  pickFavorites,
+  rankFavorites,
+  recentlyHeard,
+} from "./favoriteTracks.ts";
 
 type ArtistTopTrack = {
   name: string;
@@ -107,7 +117,11 @@ type TrackEntryInput = {
 
 type TrackPick = Omit<TrackEntryInput, "artistName" | "reason">;
 
-type FlowTrackEntry = NonNullable<ReturnType<FlowTrackSource["_buildTrackEntry"]>>;
+export type LibraryFileLink = { path: string; readOnly: boolean };
+
+type FlowTrackEntry = NonNullable<ReturnType<FlowTrackSource["_buildTrackEntry"]>> & {
+  libraryFile?: LibraryFileLink;
+};
 
 type FlowFilters = {
   tags: Map<string, string>;
@@ -153,6 +167,7 @@ type SourceContext = {
   excludeArtistKeys: ReadonlySet<string>;
   blockedTags: ReadonlySet<string>;
   lastRunArtistKeys: ReadonlySet<string>;
+  lastRunSongKeys: ReadonlySet<string>;
 };
 
 type AlbumTrackRow = Partial<
@@ -189,6 +204,7 @@ const DEFAULT_CONTEXT: SourceContext = {
   excludeArtistKeys: new Set(),
   blockedTags: new Set(),
   lastRunArtistKeys: new Set(),
+  lastRunSongKeys: new Set(),
 };
 
 const tagKey = (tag: unknown) =>
@@ -224,6 +240,23 @@ const lastRunLast = <T extends ArtistMatchFields>(artists: T[], keys: ReadonlySe
   ...artists.filter((artist) => !matchesArtistKeys(artist, keys)),
   ...artists.filter((artist) => matchesArtistKeys(artist, keys)),
 ];
+
+export type LastRunTrack = ArtistMatchFields & { trackName?: string | null };
+
+const lastRunSongKeys = (tracks: readonly LastRunTrack[]) =>
+  new Set(
+    tracks.flatMap(({ artistName, trackName }) =>
+      artistName && trackName ? [favoriteSongKey(artistName, trackName)] : [],
+    ),
+  );
+
+const notFavoriteSong = (favorites: readonly FlowTrackEntry[]) => {
+  const songs = favorites.map((favorite) => ({ favorite, title: songKey(favorite.trackName) }));
+  return (candidate: FlowTrackEntry) => {
+    const title = songKey(candidate.trackName);
+    return !songs.some((song) => song.title === title && isSameArtist(song.favorite, candidate));
+  };
+};
 
 const artistMbidOf = (artist: ArtistMatchFields) =>
   [artist.artistMbid, artist.mbid, artist.foreignArtistId, artist.id]
@@ -859,23 +892,27 @@ export class FlowTrackSource {
     sourceTargets: Record<FlowSource, number>;
   }) {
     const orderedSources: FlowSource[] = ["newReleases", "focus", "mix", "discover", "trending"];
+    const favorites = candidateMap.favorites.slice(
+      0,
+      Math.min(sourceTargets.favorites, targetSize),
+    );
+    const differentSong = notFavoriteSong(favorites);
+    const pool = (source: FlowSource) => candidateMap[source].filter(differentSong);
+    const otherSize = targetSize - favorites.length;
     const usedArtistKeys = new Set(excludeArtistKeys);
     const primaryTracks = orderedSources.flatMap((source) =>
-      this._selectFromCandidates(candidateMap[source], sourceTargets[source], usedArtistKeys),
+      this._selectFromCandidates(pool(source), sourceTargets[source], usedArtistKeys),
     );
-    if (primaryTracks.length < targetSize) {
+    if (primaryTracks.length < otherSize) {
       primaryTracks.push(
         ...this._selectFromCandidates(
-          lastRunLast(
-            orderedSources.flatMap((source) => candidateMap[source]),
-            lastRunArtistKeys,
-          ),
-          targetSize - primaryTracks.length,
+          lastRunLast(orderedSources.flatMap(pool), lastRunArtistKeys),
+          otherSize - primaryTracks.length,
           usedArtistKeys,
         ),
       );
     }
-    return { primaryTracks: primaryTracks.slice(0, targetSize) };
+    return { primaryTracks: interleaveFavorites(favorites, primaryTracks.slice(0, otherSize)) };
   }
 
   _buildFilters(flow: FlowRunSpec, blockedTags: ReadonlySet<string>): FlowFilters {
@@ -894,7 +931,7 @@ export class FlowTrackSource {
     };
   }
 
-  async buildFlowRunPlan(flow: FlowRunSpec, lastRunArtists: readonly ArtistMatchFields[] = []) {
+  async buildFlowRunPlan(flow: FlowRunSpec, lastRunArtists: readonly LastRunTrack[] = []) {
     const requestedSize = Number(flow.size || 0);
     const targetSize =
       Number.isFinite(requestedSize) && requestedSize > 0 ? Math.round(requestedSize) : 30;
@@ -920,6 +957,7 @@ export class FlowTrackSource {
           artistAliases,
         })),
       ),
+      lastRunSongKeys: lastRunSongKeys(lastRunArtists),
     };
     const sources: Record<FlowSource, (limit: number) => Promise<FlowTrackEntry[]>> = {
       discover: (limit) =>
@@ -930,13 +968,16 @@ export class FlowTrackSource {
       focus: (limit) =>
         this.getFocusTracks(limit, flow, { ...base, excludeArtistKeys: outsideLibrary }),
       newReleases: (limit) => this.getNewReleaseTracks(limit, { ...base, excludeArtistKeys }),
+      favorites: (limit) => this.getFavoriteTracks(limit, base),
     };
     const harvested = await Promise.all(
       FLOW_SOURCES.map(async (source) => {
         if (sourceTargets[source] <= 0) return [];
         try {
           return await sources[source](
-            Math.max(targetSize, this._harvestLimitFor(sourceTargets[source])),
+            source === "favorites"
+              ? sourceTargets.favorites
+              : Math.max(targetSize, this._harvestLimitFor(sourceTargets[source])),
           );
         } catch (error) {
           logger.warn(
@@ -953,6 +994,7 @@ export class FlowTrackSource {
       trending: [],
       focus: [],
       newReleases: [],
+      favorites: [],
     };
     FLOW_SOURCES.forEach((source, index) => {
       candidateMap[source] = harvested[index] ?? [];
@@ -963,6 +1005,59 @@ export class FlowTrackSource {
       lastRunArtistKeys: base.lastRunArtistKeys,
       targetSize,
       sourceTargets,
+    });
+  }
+
+  async getFavoriteTracks(
+    limit: number,
+    context: Partial<SourceContext> = {},
+    {
+      random = Math.random,
+      stat,
+    }: { random?: () => number; stat?: (path: string) => Promise<unknown> } = {},
+  ) {
+    const { ownerUserId, filters, lastRunSongKeys } = { ...DEFAULT_CONTEXT, ...context };
+    const userId = ownerUserId ?? this._firstActiveAdminId();
+    if (userId == null || limit <= 0) return [];
+    const blocked = getBlockedArtistKeys(String(userId));
+    const now = Date.now();
+    const candidates = loadFavoriteCandidates(
+      userId,
+      now,
+      (copy) =>
+        !matchesArtistKeys(copy, blocked) &&
+        this._matchesYearRange(copy.releaseYear, filters.yearFrom, filters.yearTo),
+    );
+    const ranked = rankFavorites(candidates, {
+      heard: recentlyHeard(userId, now - ON_REPEAT_MS),
+      lastRunSongKeys,
+      random,
+    });
+    const mbids = new Map<string, string>();
+    for (const { artistName, artistMbid } of ranked) {
+      if (artistMbid && !mbids.has(artistName)) mbids.set(artistName, artistMbid);
+    }
+    const keepArtists =
+      filters.tags.size > 0 || filters.excludeTags.size > 0
+        ? async (names: string[]) => {
+            const entries = names.map((name) => ({
+              name,
+              artist: { name, artistMbid: mbids.get(name) ?? null },
+            }));
+            const kept = await this._keepByTags(entries, filters, undefined);
+            return new Set(kept.map((entry) => entry.name));
+          }
+        : undefined;
+    const picks = await pickFavorites(ranked, limit, {
+      batchSize: HARVEST_BATCH,
+      artistLimit: FILTERED_ARTIST_LIMIT,
+      stat,
+      keepArtists,
+    });
+    return picks.flatMap((pick) => {
+      const reason = pick.favorited ? "One of your favorites" : "One you play often";
+      const entry = this._buildTrackEntry({ ...pick, reason });
+      return entry ? [{ ...entry, libraryFile: { path: pick.path, readOnly: pick.readOnly } }] : [];
     });
   }
 

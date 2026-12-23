@@ -10,8 +10,7 @@ import {
 } from "./downloadTracker.ts";
 import { playlistManager } from "../playlists/playlistManager.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
-import type { FlowRunSpec } from "../flows/flowTrackSource.ts";
-import type { ArtistMatchFields } from "../../../lib/artistMatch.ts";
+import type { FlowRunSpec, LastRunTrack, LibraryFileLink } from "../flows/flowTrackSource.ts";
 import { db } from "../../config/db-sqlite.ts";
 import { dbOps } from "../../db/helpers/index.ts";
 import { resolveTrackSearchContext } from "./trackSearchContext.ts";
@@ -22,6 +21,7 @@ import {
 } from "../releaseResolver.ts";
 import { indexUnmonitoredJobs } from "../unmonitoredJobs.ts";
 import {
+  noPlaylistDownloadedFile,
   repairOrphanedPlaylistTrackPaths,
   repairReusableTrackLinks,
   requeueJobsUsingRemovedFolders,
@@ -60,6 +60,7 @@ import { recordTrackJobFailed, recordTrackJobRequeued } from "../aurralHistorySe
 import { recordRequestGroupDownloaded } from "../aurralHistoryRequests.ts";
 import { finalizeQualityUpgradeFailure } from "../qualityUpgradeOutcome.ts";
 import { isUnknownTitle } from "../trackMatching/titleText.ts";
+import { libraryTagsByPath } from "../libraryTrackLookup.ts";
 
 const DEFAULT_CONCURRENCY = 3;
 const SEARCH_SLOT_RECHECK_MS = 2000;
@@ -106,6 +107,24 @@ type JobMetrics = {
   cpuTotalMs: number;
   timingsMs: { completionCheck: number };
 };
+
+// Unlike linkLibraryFileToJob, this passes no quality, so the Library job's upgrade backoff stays.
+function linkLibraryTrack(track: DownloadTrackInput, file: LibraryFileLink, playlistType: string) {
+  return db.transaction(() => {
+    const id = downloadTracker.addJob(track, playlistType, { saved: true });
+    if (!id) return null;
+    downloadTracker.setDone(
+      id,
+      file.path,
+      track.albumName ?? null,
+      file.readOnly ? file.path : null,
+      {
+        reusedLibraryFile: noPlaylistDownloadedFile(file.path, id),
+      },
+    );
+    return id;
+  })();
+}
 
 export class DownloadWorker {
   declare downloadRoot: string;
@@ -381,7 +400,10 @@ export class DownloadWorker {
 
   async prepareFlowRunPlan(
     flow: FlowRunSpec,
-    options: { size?: number; lastRunArtists?: ArtistMatchFields[] } = {},
+    options: {
+      size?: number;
+      lastRunArtists?: LastRunTrack[];
+    } = {},
   ) {
     const sizeOverride =
       Number.isFinite(Number(options.size)) && Number(options.size) > 0
@@ -406,7 +428,7 @@ export class DownloadWorker {
     flow: FlowRunSpec,
     options: {
       size?: number;
-      plan?: { primaryTracks: DownloadTrackInput[] } | null;
+      plan?: { primaryTracks: (DownloadTrackInput & { libraryFile?: LibraryFileLink })[] } | null;
       saved?: boolean;
     } = {},
   ) {
@@ -416,9 +438,29 @@ export class DownloadWorker {
     }
     const plan = options.plan || (await this.prepareFlowRunPlan(flow, options));
     const primaryTracks = Array.isArray(plan.primaryTracks) ? plan.primaryTracks : [];
-    const jobIds = downloadTracker.addJobs(primaryTracks, key, { saved: options.saved });
+    const linkable = libraryTagsByPath(primaryTracks.map((track) => track.libraryFile?.path));
+    const jobIds: string[] = [];
+    let downloads: DownloadTrackInput[] = [];
+    const queueDownloads = () => {
+      if (downloads.length)
+        jobIds.push(...downloadTracker.addJobs(downloads, key, { saved: options.saved }));
+      downloads = [];
+    };
+    for (const track of primaryTracks) {
+      if (!track.libraryFile) {
+        downloads.push(track);
+        continue;
+      }
+      queueDownloads();
+      const id = linkable.has(track.libraryFile.path)
+        ? linkLibraryTrack(track, track.libraryFile, key)
+        : null;
+      if (id) jobIds.push(id);
+    }
+    queueDownloads();
+    const tracksQueued = primaryTracks.filter((track) => !track.libraryFile).length;
     flowPlaylistConfig.markLastRunAt(key);
-    return { tracksQueued: primaryTracks.length, jobIds };
+    return { tracksQueued, jobIds };
   }
 
   _hasStartableWork() {
