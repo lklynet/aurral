@@ -14,13 +14,20 @@ export function clipUrl(
   );
 }
 
+const DIRECT_PREVIEW_SEGMENTS = [
+  "/playlists/staging-stream/",
+  "/manual-search/preview",
+  "/library-files/",
+];
+
+function isDirectPreviewSource(src: string | null | undefined) {
+  if (!src) return false;
+  if (src.startsWith("blob:")) return true;
+  return DIRECT_PREVIEW_SEGMENTS.some((segment) => src.includes(segment));
+}
+
 export function fullPreviewUrl(track: QueueTrack, prepare?: "resolve" | "buffer") {
-  if (
-    !track.isPreview ||
-    !track.artist ||
-    !track.title ||
-    track.src?.includes("/playlists/staging-stream/")
-  )
+  if (!track.isPreview || !track.artist || !track.title || isDirectPreviewSource(track.src))
     return undefined;
   return buildAuthenticatedApiUrl("/previews", {
     artistName: track.artist,

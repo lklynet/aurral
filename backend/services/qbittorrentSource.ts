@@ -20,9 +20,13 @@ import {
   isProwlarrMusicQuery,
   rankUsenetReleases,
 } from "./downloadJobs/usenetReleaseSearch.ts";
+import { trackSearchArtist } from "./downloadJobs/trackSearchQueries.ts";
 import { getPathMappings, resolveLocalPath } from "./pathMappings.ts";
 import { prowlarrClient } from "./prowlarrClient.ts";
-import { orderAdvertisedQualityCandidates } from "./qualityProfileModel.ts";
+import {
+  classifyAdvertisedQuality,
+  orderAdvertisedQualityCandidates,
+} from "./qualityProfileModel.ts";
 import { getQualityProfile } from "./qualityProfile.ts";
 import { logger } from "./logger.ts";
 import { IMPORTED_TAG, qbittorrentClient } from "./qbittorrentClient.ts";
@@ -40,6 +44,7 @@ const downloading = (torrent: { progress: number; state: string }) =>
   torrent.progress < 1 || BUSY_STATES.has(torrent.state);
 const REJECTED_TAG = "aurral-rejected";
 const STALL_SECONDS = 60 * 60;
+const MANUAL_RESULTS = 100;
 
 // `time_active` doesn't count time in qBittorrent's queue, so a queued torrent waits for a slot.
 const stalled = (torrent: { progress: number; time_active: number; last_activity: number }) =>
@@ -265,9 +270,34 @@ async function linkCompletedTorrentFiles(
   }
 }
 
+type ProwlarrSearchRelease = Awaited<ReturnType<typeof prowlarrClient.search>>[number];
+
+function tierFormatPrefix(tier: string | null) {
+  return tier ? (tier.split("-")[0]?.toUpperCase() ?? null) : null;
+}
+
+function toManualTorrentResult(release: ProwlarrSearchRelease, fallbackArtist: string) {
+  const title = String(release.title || "").trim() || "Untitled release";
+  const tier = classifyAdvertisedQuality(title);
+  const downloadUrl = release.downloadUrl || null;
+  const magnetUrl = release.magnetUrl || null;
+  return {
+    id: releaseId(release.guid) || downloadUrl || magnetUrl || title,
+    title,
+    artist: fallbackArtist || title,
+    size: release.size > 0 ? release.size : null,
+    seeders: release.seeders ?? null,
+    indexer: release.indexer,
+    format: tierFormatPrefix(tier),
+    qualityTier: tier,
+    data: { downloadUrl, magnetUrl },
+  };
+}
+
 export const qbittorrentSource = {
   id: "qbittorrent",
   staging: "qbittorrent",
+  manualInput: { label: "Search text", placeholder: "Artist and album" },
   albums: {
     async search(album, { upgrade, denied }) {
       const ranked = await searchReleases(album, upgrade, denied).catch((error: unknown) => {
@@ -280,6 +310,28 @@ export const qbittorrentSource = {
         artist: album.artist || raw.release.title,
         data: { downloadUrl: raw.release.downloadUrl, magnetUrl: raw.release.magnetUrl },
       }));
+    },
+    async manualSearch(album, track, input?: string) {
+      const indexers = await prowlarrClient.getEnabledTorrentIndexers().catch((error: unknown) => {
+        throw new DownloadSourceError(`Prowlarr search failed: ${failure(error)}`);
+      });
+      if (indexers.length === 0)
+        throw new DownloadSourceError("Prowlarr has no torrent indexers turned on");
+      const query =
+        String(input ?? "").trim() ||
+        buildUsenetSearchQueries(track, { albumGrab: true })[0] ||
+        [trackSearchArtist(track), track.albumName || track.trackName].filter(Boolean).join(" ");
+      if (!query) throw new DownloadSourceError("Type a search text for this track");
+      const releases = await prowlarrClient
+        .search(query, { protocol: "torrent", indexers, limit: MANUAL_RESULTS })
+        .catch((error: unknown) => {
+          throw new DownloadSourceError(`Prowlarr search failed: ${failure(error)}`);
+        });
+      const fallbackArtist = String(album.artist || track.artistName || "").trim();
+      return releases
+        .slice()
+        .sort((left, right) => (right.seeders ?? -1) - (left.seeders ?? -1))
+        .map((release) => toManualTorrentResult(release, fallbackArtist));
     },
     async download({ result }) {
       const tag = `aurral-${randomUUID()}`;

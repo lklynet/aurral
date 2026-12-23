@@ -1,11 +1,14 @@
 import { constants } from "fs";
+import { randomUUID } from "node:crypto";
 import fs from "fs/promises";
 import path from "path";
+import { resolveAurralDataDir } from "../../config/data-dir.ts";
 import { parseFile } from "../musicMetadata.ts";
-import { downloadTracker } from "./downloadTracker.ts";
+import { downloadTracker, linksLibraryFileIntoFlow, type DownloadJob } from "./downloadTracker.ts";
 import { isDownloadJobCancelled, restoreDownloadJobCancellations } from "./downloadCancellation.ts";
 import { withDownloadImportLock } from "./downloadLocks.ts";
 import { canLinkLibraryFile, whileImportingTrack } from "./linkLibraryFile.ts";
+import { discardReviewFile } from "./reviewFiles.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { buildTrackDestination, isPathInsideRoot, resolveDownloadRoot } from "../downloadPaths.ts";
 import {
@@ -17,7 +20,8 @@ import {
 } from "../downloadUtils.ts";
 import { recordPipelineJobSuccess, refreshCompletedPipelinePlaylist } from "../pipelineHelpers.ts";
 import { classifyQualityJob } from "../qualityProfileService.ts";
-import { validateParsedQuality } from "../qualityProfile.ts";
+import { isAurralOwnedPath, validateParsedQuality } from "../qualityProfile.ts";
+import { finalizeQualityUpgradeSuccess } from "../qualityUpgradeOutcome.ts";
 import {
   formatBrowseDisplayPath,
   getFilesystemBrowseRoots,
@@ -35,12 +39,57 @@ import { logger, safeLogDiagnostic } from "../logger.ts";
 // Library like a download, tags it, and leaves the original where it is. The
 // album art beside it, such as cover.jpg, comes along the same way.
 
+export type ManualImportMode = "missing" | "replacement" | "review";
+
 export type ImportDiskFileResult =
   | { ok: true; path: string }
   | { ok: false; status: 400 | 404 | 409; error: string };
 
+export const resolveManualUploadDir = () =>
+  path.join(resolveAurralDataDir(), "_staging", "manual-uploads");
+
 const isAudioFile = (filePath: string) =>
   AUDIO_EXTENSIONS.has(path.extname(filePath).toLowerCase());
+
+function isReplaceableDoneJob(job: DownloadJob | null | undefined): job is DownloadJob {
+  return Boolean(
+    job &&
+    job.status === "done" &&
+    !job.upgradeForJobId &&
+    isAurralOwnedPath(job.finalPath) &&
+    !linksLibraryFileIntoFlow(job) &&
+    !downloadTracker.findActiveUpgradeJob(job) &&
+    !downloadTracker.hasActiveLocalReplacement(job),
+  );
+}
+
+function isReviewImportableJob(
+  job: DownloadJob | null | undefined,
+  blockedAt: number | null,
+): job is DownloadJob {
+  if (!job || job.status !== "blocked") return false;
+  if (blockedAt != null && job.completedAt !== blockedAt) return false;
+  if (job.upgradeForJobId && downloadTracker.getJob(job.upgradeForJobId)?.status !== "done") {
+    return false;
+  }
+  return true;
+}
+
+function canImportForMode(
+  job: DownloadJob | null | undefined,
+  mode: ManualImportMode,
+  blockedAt: number | null,
+): job is DownloadJob {
+  if (mode === "replacement") return isReplaceableDoneJob(job);
+  if (mode === "review") return isReviewImportableJob(job, blockedAt);
+  return canLinkLibraryFile(job);
+}
+
+function modeIneligibleError(mode: ManualImportMode) {
+  if (mode === "replacement") return "Only a completed Library track can be replaced from a file";
+  if (mode === "review") return "That track is no longer waiting for review";
+  return "Only a missing track can be imported from a file";
+}
 
 // The folders and audio files in one folder under the storage paths Aurral may
 // browse, for picking a file to import.
@@ -341,18 +390,222 @@ export async function validateDiskFilePath(requestedPath: string): Promise<Impor
   return { ok: true, path: sourcePath };
 }
 
-export async function importDiskFileToJob(
+async function validateUploadedFilePath(stagedPath: string): Promise<ImportDiskFileResult> {
+  const raw = String(stagedPath || "").trim();
+  if (!raw || !path.isAbsolute(raw)) {
+    return { ok: false, status: 400, error: "Invalid uploaded file." };
+  }
+  const sourcePath = path.resolve(raw);
+  const uploadDir = path.resolve(resolveManualUploadDir());
+  if (!isPathInsideRoot(sourcePath, uploadDir)) {
+    return { ok: false, status: 400, error: "Invalid uploaded file." };
+  }
+  const stat = await fs.stat(sourcePath).catch(() => null);
+  if (!stat?.isFile()) {
+    return { ok: false, status: 404, error: "Uploaded file is no longer available." };
+  }
+  if (!isAudioFile(sourcePath)) {
+    return { ok: false, status: 400, error: "Choose an audio file." };
+  }
+  return { ok: true, path: sourcePath };
+}
+
+type ImportAudioOptions = {
+  mode?: ManualImportMode;
+  blockedAt?: number | null;
+};
+
+async function commitMissingImport(params: {
+  job: DownloadJob;
+  sourcePath: string;
+  finalPath: string;
+  playlistId: string;
+  preserveSource: boolean;
+  copyAdjacentArt: boolean;
+  quality: ReturnType<typeof validateParsedQuality>["quality"];
+}) {
+  const { job, sourcePath, finalPath, playlistId, preserveSource, copyAdjacentArt, quality } =
+    params;
+  return withDownloadImportLock(playlistId, async () => {
+    const current = downloadTracker.getJob(job.id);
+    if (
+      !canLinkLibraryFile(current) ||
+      (current.playlistId || current.playlistType) !== playlistId ||
+      (current.status !== "cancelled" && isDownloadJobCancelled(current.id))
+    ) {
+      return null;
+    }
+    if (current.status === "cancelled") restoreDownloadJobCancellations([current.id]);
+    return whileImportingTrack(current.id, async () => {
+      const committed = await commitDownloadedFile(sourcePath, finalPath, { preserveSource });
+      if (copyAdjacentArt) await copyAlbumImages(path.dirname(sourcePath), path.dirname(committed));
+      await writeImportedFileMetadata(committed, current, {
+        source: "manual-import",
+        jobId: job.id,
+      });
+      await recordPipelineJobSuccess({
+        downloadTracker,
+        job: current,
+        committedFinalPath: committed,
+        quality,
+      });
+      return committed;
+    });
+  });
+}
+
+async function commitReplacementImport(params: {
+  job: DownloadJob;
+  sourcePath: string;
+  finalPath: string;
+  playlistId: string;
+  preserveSource: boolean;
+  copyAdjacentArt: boolean;
+  quality: ReturnType<typeof validateParsedQuality>["quality"];
+}) {
+  const { job, sourcePath, finalPath, playlistId, preserveSource, copyAdjacentArt, quality } =
+    params;
+  return withDownloadImportLock(playlistId, async () => {
+    const current = downloadTracker.getJob(job.id);
+    if (!isReplaceableDoneJob(current)) return null;
+    // Do not insert a pending replacement row in SQLite for a synchronous local
+    // import: a restart mid-copy would otherwise leave an undispatched row that
+    // permanently blocks future replacements.
+    const replacementJob = {
+      ...current,
+      id: randomUUID(),
+      upgradeForJobId: current.id,
+      manualReplacementSearch: true,
+      downloadSource: null,
+      downloadClient: null,
+    };
+    return downloadTracker.withLocalReplacementReservation(current, () =>
+      whileImportingTrack(current.id, async () => {
+        let committed: string | null = null;
+        try {
+          committed = await commitDownloadedFile(sourcePath, finalPath, { preserveSource });
+          if (copyAdjacentArt) {
+            await copyAlbumImages(path.dirname(sourcePath), path.dirname(committed));
+          }
+          await writeImportedFileMetadata(committed, current, {
+            source: "manual-import",
+            jobId: replacementJob.id,
+          });
+          await finalizeQualityUpgradeSuccess(replacementJob, committed, quality);
+          return committed;
+        } catch (error) {
+          if (committed && path.resolve(committed) !== path.resolve(current.finalPath ?? "")) {
+            await fs.rm(committed, { force: true }).catch(() => {});
+          }
+          throw error;
+        }
+      }),
+    );
+  });
+}
+
+async function commitReviewImport(params: {
+  job: DownloadJob;
+  blockedAt: number | null;
+  sourcePath: string;
+  downloadRoot: string;
+  preserveSource: boolean;
+  copyAdjacentArt: boolean;
+  quality: ReturnType<typeof validateParsedQuality>["quality"];
+}) {
+  const { job, blockedAt, sourcePath, downloadRoot, preserveSource, copyAdjacentArt, quality } =
+    params;
+  const playlistId = job.playlistId || job.playlistType;
+  return withDownloadImportLock(playlistId, async () => {
+    const current = downloadTracker.getJob(job.id);
+    if (!isReviewImportableJob(current, blockedAt)) return null;
+    const target = current.upgradeForJobId
+      ? downloadTracker.getJob(current.upgradeForJobId)
+      : current;
+    if (!target) return null;
+    const targetPlaylistId = target.playlistId || target.playlistType;
+    const destination = buildTrackDestination(
+      targetPlaylistId,
+      sanitizePathPart(target.artistName, "Unknown Artist"),
+      sanitizePathPart(target.albumName, "Unknown Album"),
+      {
+        ephemeral: Boolean(flowPlaylistConfig.getFlow(targetPlaylistId)),
+        root: downloadRoot,
+        album: target,
+      },
+    );
+    const finalPath = path.join(
+      joinUnderRoot(downloadRoot, destination),
+      buildTrackFileName(target, path.extname(sourcePath).toLowerCase()),
+    );
+    return whileImportingTrack(current.id, async () => {
+      const committed = await commitDownloadedFile(sourcePath, finalPath, { preserveSource });
+      if (copyAdjacentArt) await copyAlbumImages(path.dirname(sourcePath), path.dirname(committed));
+      await writeImportedFileMetadata(committed, target, {
+        source: "manual-import",
+        jobId: current.id,
+      });
+      if (current.upgradeForJobId) {
+        await finalizeQualityUpgradeSuccess(current, committed, quality);
+      } else {
+        await recordPipelineJobSuccess({
+          downloadTracker,
+          job: current,
+          committedFinalPath: committed,
+          quality,
+        });
+      }
+      await discardReviewFile(current);
+      return { committed, upgraded: Boolean(current.upgradeForJobId) };
+    });
+  });
+}
+
+async function commitImportedFileByMode(params: {
+  mode: ManualImportMode;
+  job: DownloadJob;
+  blockedAt: number | null;
+  sourcePath: string;
+  finalPath: string;
+  downloadRoot: string;
+  playlistId: string;
+  preserveSource: boolean;
+  copyAdjacentArt: boolean;
+  quality: ReturnType<typeof validateParsedQuality>["quality"];
+}) {
+  if (params.mode === "replacement") {
+    return { committedPath: await commitReplacementImport(params), needsFollowUp: false };
+  }
+  if (params.mode === "review") {
+    const result = await commitReviewImport(params);
+    return {
+      committedPath: result?.committed ?? null,
+      needsFollowUp: Boolean(result && !result.upgraded),
+    };
+  }
+  return { committedPath: await commitMissingImport(params), needsFollowUp: true };
+}
+
+async function importAudioFileToJob(
   jobId: string,
-  requestedPath: string,
+  sourcePath: string,
+  {
+    mode = "missing",
+    blockedAt = null,
+    preserveSource,
+    copyAdjacentArt,
+    origin,
+  }: ImportAudioOptions & {
+    preserveSource: boolean;
+    copyAdjacentArt: boolean;
+    origin: "disk" | "upload";
+  },
 ): Promise<ImportDiskFileResult> {
   const job = downloadTracker.getJob(jobId);
   if (!job) return { ok: false, status: 404, error: "Track not found" };
-  if (!canLinkLibraryFile(job)) {
-    return { ok: false, status: 409, error: "Only a missing track can be imported from a file" };
+  if (!canImportForMode(job, mode, blockedAt)) {
+    return { ok: false, status: 409, error: modeIneligibleError(mode) };
   }
-  const validation = await validateDiskFilePath(requestedPath);
-  if (!validation.ok) return validation;
-  const sourcePath = validation.path;
   const downloadRoot = path.resolve(resolveDownloadRoot());
 
   let parsed;
@@ -379,50 +632,91 @@ export async function importDiskFileToJob(
     joinUnderRoot(downloadRoot, destination),
     buildTrackFileName(job, path.extname(sourcePath).toLowerCase()),
   );
-  const committedPath = await withDownloadImportLock(playlistId, async () => {
-    const current = downloadTracker.getJob(job.id);
-    if (
-      !canLinkLibraryFile(current) ||
-      (current.playlistId || current.playlistType) !== playlistId ||
-      (current.status !== "cancelled" && isDownloadJobCancelled(current.id))
-    ) {
-      return null;
-    }
-    if (current.status === "cancelled") restoreDownloadJobCancellations([current.id]);
-    return whileImportingTrack(current.id, async () => {
-      const committed = await commitDownloadedFile(sourcePath, finalPath, {
-        preserveSource: true,
-      });
-      await copyAlbumImages(path.dirname(sourcePath), path.dirname(committed));
-      await writeImportedFileMetadata(committed, current, {
-        source: "manual-import",
-        jobId: job.id,
-      });
-      await recordPipelineJobSuccess({
-        downloadTracker,
-        job: current,
-        committedFinalPath: committed,
-        quality: quality.quality,
-      });
-      return committed;
-    });
+
+  const { committedPath, needsFollowUp } = await commitImportedFileByMode({
+    mode,
+    job,
+    blockedAt,
+    sourcePath,
+    finalPath,
+    downloadRoot,
+    playlistId,
+    preserveSource,
+    copyAdjacentArt,
+    quality: quality.quality,
   });
+
   if (!committedPath) {
     return { ok: false, status: 409, error: "The track changed. Reload and try again." };
   }
-  try {
-    await classifyQualityJob(downloadTracker.getJob(job.id));
-    await refreshCompletedPipelinePlaylist(job);
-  } catch (error) {
-    logger.warn("downloads", "Imported a file for a track but its follow-up failed", {
-      jobId: job.id,
-      reason: safeLogDiagnostic(error),
-    });
+  if (needsFollowUp) {
+    try {
+      await classifyQualityJob(downloadTracker.getJob(job.id));
+      await refreshCompletedPipelinePlaylist(job);
+    } catch (error) {
+      logger.warn("downloads", "Imported a file for a track but its follow-up failed", {
+        jobId: job.id,
+        reason: safeLogDiagnostic(error),
+      });
+    }
   }
-  logger.info("downloads", "Imported a file from disk for a missing track", {
-    jobId: job.id,
-    source: sourcePath,
-    path: committedPath,
-  });
+  logger.info(
+    "downloads",
+    origin === "upload"
+      ? "Imported an uploaded file for a track"
+      : "Imported a file from disk for a track",
+    {
+      jobId: job.id,
+      mode,
+      source: sourcePath,
+      path: committedPath,
+    },
+  );
   return { ok: true, path: committedPath };
+}
+
+export async function importDiskFileToJob(
+  jobId: string,
+  requestedPath: string,
+  options: ImportAudioOptions = {},
+): Promise<ImportDiskFileResult> {
+  const mode = options.mode ?? "missing";
+  const blockedAt = options.blockedAt ?? null;
+  const job = downloadTracker.getJob(jobId);
+  if (!job) return { ok: false, status: 404, error: "Track not found" };
+  if (!canImportForMode(job, mode, blockedAt)) {
+    return { ok: false, status: 409, error: modeIneligibleError(mode) };
+  }
+  const validation = await validateDiskFilePath(requestedPath);
+  if (!validation.ok) return validation;
+  return importAudioFileToJob(jobId, validation.path, {
+    mode,
+    blockedAt,
+    preserveSource: true,
+    copyAdjacentArt: true,
+    origin: "disk",
+  });
+}
+
+export async function importUploadedFileToJob(
+  jobId: string,
+  stagedPath: string,
+  options: ImportAudioOptions = {},
+): Promise<ImportDiskFileResult> {
+  const mode = options.mode ?? "missing";
+  const blockedAt = options.blockedAt ?? null;
+  const job = downloadTracker.getJob(jobId);
+  if (!job) return { ok: false, status: 404, error: "Track not found" };
+  if (!canImportForMode(job, mode, blockedAt)) {
+    return { ok: false, status: 409, error: modeIneligibleError(mode) };
+  }
+  const validation = await validateUploadedFilePath(stagedPath);
+  if (!validation.ok) return validation;
+  return importAudioFileToJob(jobId, validation.path, {
+    mode,
+    blockedAt,
+    preserveSource: false,
+    copyAdjacentArt: false,
+    origin: "upload",
+  });
 }

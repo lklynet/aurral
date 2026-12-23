@@ -147,6 +147,12 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
+    name: "manual search sources",
+    requests: ({ missingTrackJobId }) => [
+      `/api/playlists/jobs/${encodeURIComponent(missingTrackJobId)}/manual-search/sources?mode=missing`,
+    ],
+  },
+  {
     name: "active downloads",
     activeJobs: 20_000,
     requests: () => ["/api/library/downloads/active"],

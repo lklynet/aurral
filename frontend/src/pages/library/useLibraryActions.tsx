@@ -2095,6 +2095,11 @@ export function useLibraryActions({
               showSuccess(`Replacing ${job.trackName || "selected track"}`);
               void refreshActiveDownloads();
             }}
+            onLocalFile={(job) => {
+              showSuccess(`Replaced ${job.trackName || "selected track"}`);
+              void invalidateLibraryViews();
+              void refreshActiveDownloads();
+            }}
           />
         </Suspense>
       ) : null}

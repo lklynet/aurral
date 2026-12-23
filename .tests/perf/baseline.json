@@ -175,6 +175,14 @@
     "bytes": 3728,
     "scans": []
   },
+  "manual search sources": {
+    "queries": {
+      "cold": 5,
+      "warm": 5
+    },
+    "bytes": 448,
+    "scans": []
+  },
   "active downloads": {
     "queries": {
       "cold": 3,

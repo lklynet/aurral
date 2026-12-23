@@ -15,7 +15,12 @@ import { buildSourceCandidates, prefilterCandidates } from "./trackMatching/inde
 import type { SearchTrackRequest } from "./trackMatching/trackIdentity.ts";
 import { isRequestedYoutubeAlbum, readYoutubeUpload } from "./trackMatching/youtubeEvidence.ts";
 import { assertYoutubeReady } from "./apiClients/youtubeLimit.ts";
-import { songUrl, type YtdlpClient } from "./ytdlpClient.ts";
+import {
+  looksLikeInputUrl,
+  parseYoutubeVideoUrl,
+  songUrl,
+  type YtdlpClient,
+} from "./ytdlpClient.ts";
 
 const ytdlpClient = getDownloadClient("ytdlp");
 const VIDEO_RESULTS = 5;
@@ -253,18 +258,73 @@ async function searchTrack(
   return toResults(results);
 }
 
+async function manualLookupYoutubeUrl(input: string) {
+  const parsed = parseYoutubeVideoUrl(input);
+  if (!parsed) {
+    throw new DownloadSourceError(
+      "Paste a single YouTube or YouTube Music video link, or type a search query.",
+    );
+  }
+  let found;
+  try {
+    found = await ytdlpClient.lookupVideo(parsed.url);
+  } catch (error) {
+    if (error instanceof DownloadSourceError || error instanceof SourceBusyError) throw error;
+    throw new DownloadSourceError(
+      asAppError(error)?.message || "Could not load that YouTube video.",
+    );
+  }
+  if (!found) throw new DownloadSourceError("Could not load that YouTube video.");
+  if (isYtdlpLiveResult(found)) {
+    throw new DownloadSourceError("Live streams cannot be downloaded.");
+  }
+  return toResults([found]);
+}
+
+function throwFirstManualFailure(outcomes: PromiseSettledResult<YtdlpResult[]>[]) {
+  for (const outcome of outcomes) {
+    if (outcome.status !== "rejected") continue;
+    if (outcome.reason instanceof SourceBusyError) throw outcome.reason;
+    throw new DownloadSourceError(asAppError(outcome.reason)?.message || String(outcome.reason));
+  }
+}
+
+async function manualSearchYoutubeText(track: ResolvedTrack, query: string) {
+  assertYoutubeReady();
+  const [songsOutcome, videosOutcome] = await Promise.allSettled([
+    searchSongs(query, track, false),
+    searchVideos(query, MANUAL_RESULTS),
+  ]);
+  const songs = songsOutcome.status === "fulfilled" ? songsOutcome.value : [];
+  const videos = videosOutcome.status === "fulfilled" ? videosOutcome.value : [];
+  if (songs.length === 0 && videos.length === 0) {
+    throwFirstManualFailure([videosOutcome, songsOutcome]);
+    return [];
+  }
+  const combined: YtdlpResult[] = [];
+  const seen = new Set<string>();
+  mergeSearchResults(combined, seen, songs.slice(0, MANUAL_RESULTS), resultKey);
+  mergeSearchResults(combined, seen, videos.slice(0, MANUAL_RESULTS), resultKey);
+  return toResults(combined);
+}
+
 export const ytdlpSource = {
   id: "ytdlp",
   get staging() {
     return ytdlpClient.stagingRoot();
   },
+  manualInput: {
+    label: "Search or YouTube link",
+    placeholder: "Artist and track, or paste a YouTube link",
+  },
   tracks: {
     search: (track, { denied, ephemeral }) => searchTrack(track, { denied, ephemeral }),
-    async manualSearch(track) {
-      const query = [trackSearchArtist(track), track.trackName, track.albumName]
-        .filter(Boolean)
-        .join(" ");
-      return toResults(await searchVideos(query, MANUAL_RESULTS));
+    async manualSearch(track, input?: string) {
+      const trimmed = String(input ?? "").trim();
+      if (trimmed && looksLikeInputUrl(trimmed)) return manualLookupYoutubeUrl(trimmed);
+      const query = trimmed || primaryYtdlpSongQuery(track) || "";
+      if (!query) throw new DownloadSourceError("Type a search query or paste a YouTube link.");
+      return manualSearchYoutubeText(track, query);
     },
     async download({ result, directory, signal }) {
       if (!v.is(video, result)) throw new DownloadSourceError("No yt-dlp video URL available");

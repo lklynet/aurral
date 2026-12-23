@@ -216,7 +216,9 @@ function PlaylistTrackModals({
         <Suspense fallback={null}>
           <ManualMissingSearchModal
             onLocalFile={(job) => {
-              onShowSuccess(`Added ${job.trackName || "selected track"}`);
+              onShowSuccess(
+                `${manualReplacement.job.status === "done" ? "Replaced" : "Added"} ${job.trackName || "selected track"}`,
+              );
               void onRefreshAll();
             }}
             job={manualReplacement.job}

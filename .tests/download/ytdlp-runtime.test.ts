@@ -306,3 +306,53 @@ test(
     }
   },
 );
+
+test(
+  "yt-dlp lookupVideo passes --no-playlist and canonical watch URL after -- and rejects other hosts",
+  {
+    skip: process.platform === "win32",
+  },
+  async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), "aurral-ytdlp-lookup-"));
+    const binaryPath = path.join(tempDir, "yt-dlp");
+    const argsPath = path.join(tempDir, "args.json");
+    const previousPath = process.env.PATH;
+    await writeFile(
+      binaryPath,
+      [
+        `#!${process.execPath}`,
+        "const fs = require('node:fs');",
+        `fs.writeFileSync(${JSON.stringify(argsPath)}, JSON.stringify(process.argv.slice(2)));`,
+        "process.stdout.write(JSON.stringify({ id: 'QU8QLHraFk4', title: 'Cheetah Sisters', channel: 'Disney Music', duration: 187, thumbnail: 'https://i.ytimg.com/vi/QU8QLHraFk4/hqdefault.jpg', webpage_url: 'https://www.youtube.com/watch?v=QU8QLHraFk4' }) + '\\n');",
+      ].join("\n"),
+    );
+    await chmod(binaryPath, 0o755);
+    process.env.PATH = `${tempDir}${path.delimiter}${previousPath || ""}`;
+    try {
+      const client = new YtdlpClient({ enabled: true });
+      assert.equal(await client.lookupVideo("https://evil.example/watch?v=QU8QLHraFk4"), null);
+      assert.equal(existsSync(argsPath), false);
+
+      const entry = await client.lookupVideo(
+        "https://music.youtube.com/watch?v=QU8QLHraFk4&list=RD123",
+      );
+      assert.ok(entry);
+      assert.equal(entry.id, "QU8QLHraFk4");
+      assert.equal(entry.url, "https://music.youtube.com/watch?v=QU8QLHraFk4");
+      assert.equal(entry.title, "Cheetah Sisters");
+      assert.equal(entry.durationSec, 187);
+      assert.equal("cover" in entry, false);
+
+      const args = JSON.parse(await readFile(argsPath, "utf8")) as string[];
+      assert.ok(args.includes("--no-playlist"));
+      assert.ok(args.includes("--dump-json"));
+      assert.ok(args.includes("--no-download"));
+      const sep = args.indexOf("--");
+      assert.ok(sep >= 0);
+      assert.equal(args[sep + 1], "https://music.youtube.com/watch?v=QU8QLHraFk4");
+    } finally {
+      process.env.PATH = previousPath;
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  },
+);

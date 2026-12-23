@@ -15,6 +15,7 @@ import { getLibraryTrackOwnership } from "./libraryQueryService.ts";
 import { getCachedAlbumByMbidSync } from "./providers/metadataProvider.ts";
 import { selectAlbumRelease } from "./providers/metadataRanking.ts";
 import { buildSourceCandidates, usableEvaluationEntries } from "./trackMatching/index.ts";
+import { parseYoutubeVideoUrl } from "./ytdlpClient.ts";
 import {
   hasOfficialYoutubeAudio,
   isYtdlpLiveResult,
@@ -199,6 +200,28 @@ export async function resolvePreviewHere(
     if (!match || (expiredId && match.id !== expiredId)) return null;
     const audio = await client.previewAudio(match.url, { refresh: Boolean(expiredId) });
     if (!audio || !audio.info.id || audio.info.id !== match.id) return null;
+    return { ...audio, info: { id: audio.info.id, ext: audio.info.ext } };
+  } finally {
+    activePrepares--;
+  }
+}
+
+export async function resolvePreviewUrlHere(videoUrl: string, expiredId?: string) {
+  const client = getDownloadClient("ytdlp");
+  const parsed = parseYoutubeVideoUrl(videoUrl);
+  if (
+    !parsed ||
+    !client.isConfigured() ||
+    youtubeLimited() ||
+    activePrepares >= MAX_CONCURRENT_PREPARES
+  ) {
+    return null;
+  }
+  activePrepares++;
+  try {
+    client.warmUp();
+    const audio = await client.previewAudio(parsed.url, { refresh: Boolean(expiredId) });
+    if (!audio || !audio.info.id || audio.info.id !== parsed.id) return null;
     return { ...audio, info: { id: audio.info.id, ext: audio.info.ext } };
   } finally {
     activePrepares--;
