@@ -547,10 +547,14 @@ function formatTagWriteReason(error: unknown) {
 export async function writeImportedFileMetadata(
   filePath: string,
   metadata: DownloadTrackFields = {},
-  { source = "download", jobId = null }: { source?: string; jobId?: string | number | null } = {},
+  {
+    source = "download",
+    jobId = null,
+    keepSourceAlbum = false,
+  }: { source?: string; jobId?: string | number | null; keepSourceAlbum?: boolean } = {},
 ) {
   try {
-    await writeAudioMetadata(filePath, metadata);
+    await writeAudioMetadata(filePath, metadata, { keepSourceAlbum });
   } catch (error) {
     logger.warn(source, "Failed to write audio metadata after import", {
       jobId,
@@ -746,14 +750,43 @@ function resolveDownloadEditionFields(
   };
 }
 
+// A track filled from another album keeps the tags its source wrote for that
+// album. The requested recording identity is still written on top.
+async function writeDeliveredAlbumMetadata(
+  filePath: string,
+  metadata: DownloadTrackFields,
+  cover: { data: Uint8Array; format: string } | null,
+) {
+  const performer = isVariousArtistsCredit(metadata.artistName, metadata.artistMbid)
+    ? metadata.artistAliases?.[0]
+    : null;
+  const writtenArtist = resolveWrittenArtistFields(null, performer, metadata);
+  return writeAudioTags(
+    filePath,
+    {
+      title: metadata.trackName,
+      ...writtenArtist,
+      recordingMbid: metadata.trackMbid,
+    },
+    { identity: buildAurralIdentity(metadata), cover },
+  );
+}
+
 // A compilation's tracks keep their own performer as the artist. The download
 // job knows which track it fetched, so its identity replaces the uploader's.
 export async function writeAudioMetadata(
   filePath: string,
   fields: DownloadTrackFields = {},
-  { cover = null }: { cover?: { data: Uint8Array; format: string } | null } = {},
+  {
+    cover = null,
+    keepSourceAlbum = false,
+  }: {
+    cover?: { data: Uint8Array; format: string } | null;
+    keepSourceAlbum?: boolean;
+  } = {},
 ) {
   const metadata = withJobRelease(fields);
+  if (keepSourceAlbum) return writeDeliveredAlbumMetadata(filePath, metadata, cover);
   const albumLookup = await lookupAlbumInfo(metadata.albumMbid, {
     withFallbackReleases: Boolean(metadata.releaseMbid && metadata.trackMbid),
   });
