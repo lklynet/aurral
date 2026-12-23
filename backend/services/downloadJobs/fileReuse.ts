@@ -24,7 +24,7 @@ import {
 import { parseFile } from "../musicMetadata.ts";
 import type { LibraryMediaFilesRow } from "../../db/rows.ts";
 import { classifyLibraryFileQuality, getQualityProfile } from "../qualityProfile.ts";
-import { removeSidecars } from "../libraryFiles/fileTransfer.ts";
+import { removeSidecars, transferSidecars } from "../libraryFiles/fileTransfer.ts";
 import {
   isLibraryScanActive,
   libraryScannedAt,
@@ -746,6 +746,9 @@ async function adoptFileIntoPlaylist(
     options.track,
   );
   const committed = await commitDownloadedFile(resolvedSource, destPath);
+  // Move the lyrics sidecar with the adopted file instead of leaving it in the
+  // flow folder that a reset deletes.
+  await transferSidecars(resolvedSource, committed, "move").catch(() => {});
   retargetJobsToPath(resolvedSource, committed);
   return path.resolve(committed);
 }
