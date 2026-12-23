@@ -77,7 +77,7 @@ export const isSilenceTrack = (title: unknown) => /^\s*\[silence\]\s*$/iu.test(S
 
 // MusicBrainz titles a track nobody has named yet "[unknown]", which no
 // download source can search for.
-export const isUnknownTitle = (title: unknown) => /^\s*\[unknown\]\s*$/iu.test(String(title ?? ""));
+export { isUnknownTitle } from "../../../lib/trackMatching.ts";
 
 const FEATURED_ARTISTS = /\s(?:feat\.?|ft\.?|featuring)\s[\s\S]+/iu;
 

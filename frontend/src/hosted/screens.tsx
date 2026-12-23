@@ -1741,7 +1741,7 @@ function ConnectDirectCard({
   );
 }
 
-function Connect(props: {
+export function Connect(props: {
   initialError?: string;
   initialSession?: ConnectSession | null;
   initialAddress?: string;

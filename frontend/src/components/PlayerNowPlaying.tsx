@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import { favoriteActionLabel } from "./FavoriteButton";
 import { useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { Link } from "react-router";
@@ -298,14 +299,16 @@ function AboutArtistCard({
               Artist page
             </Link>
           ) : null}
-          <button
-            type="button"
-            className="btn btn-secondary player-now__action"
-            onClick={onStartRadio}
-          >
-            <Radio aria-hidden="true" />
-            <span>Start radio</span>
-          </button>
+          {!GUEST && (
+            <button
+              type="button"
+              className="btn btn-secondary player-now__action"
+              onClick={onStartRadio}
+            >
+              <Radio aria-hidden="true" />
+              <span>Start radio</span>
+            </button>
+          )}
         </div>
       </div>
     </section>
@@ -535,11 +538,13 @@ export default function PlayerNowPlaying({
         onArtistContextMenu={contextMenu.onArtistContextMenu}
       />
 
-      <LyricsPreviewCard
-        key={`lyrics-${track.entryId}`}
-        track={track}
-        onExpand={() => onSelectView("lyrics")}
-      />
+      {!GUEST && (
+        <LyricsPreviewCard
+          key={`lyrics-${track.entryId}`}
+          track={track}
+          onExpand={() => onSelectView("lyrics")}
+        />
+      )}
 
       <AboutArtistCard
         key={`artist-${artistMbid || artistLabel}`}

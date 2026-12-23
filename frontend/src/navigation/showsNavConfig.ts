@@ -1,8 +1,10 @@
+import { GUEST } from "../utils/server.ts";
+
 export type ShowsFilterId = "all" | "library" | "discover";
 
 export const SHOWS_FILTERS: { id: ShowsFilterId; label: string }[] = [
   { id: "all", label: "All" },
-  { id: "library", label: "Library" },
+  { id: "library", label: GUEST ? "Saved" : "Library" },
   { id: "discover", label: "Discover" },
 ];
 

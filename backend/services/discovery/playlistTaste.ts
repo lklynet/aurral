@@ -3,7 +3,8 @@ import { db } from "../../config/db-sqlite.ts";
 import { dbOps } from "../../db/helpers/index.ts";
 import type { DiscoveryBasedOn } from "../../db/helpers/discovery.ts";
 import { artistMatchKeys, matchesArtistKeys } from "../../../lib/artistMatch.ts";
-import { listeningPeriods } from "../../../lib/browsePlaylists.ts";
+export { listeningClock } from "../../../lib/browsePlaylists.ts";
+import { listeningClock } from "../../../lib/browsePlaylists.ts";
 import { genreKey } from "../../../lib/genreKey.ts";
 import { hasPersonalSeeds } from "./recommendationPipeline.ts";
 import { getUserDiscoveryNamespace } from "./userRefreshRequests.ts";
@@ -61,31 +62,6 @@ type Interest = {
   artists: Set<string>;
   songs: Set<string>;
 };
-
-export function listeningClock(now: number, timeZone: string) {
-  const formatter = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    weekday: "long",
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-    hour: "2-digit",
-    hourCycle: "h23",
-  });
-  const local = (time: number) => {
-    const parts = formatter.formatToParts(time);
-    const field = (kind: Intl.DateTimeFormatPartTypes) =>
-      parts.find((part) => part.type === kind)?.value;
-    const hour = Number(field("hour"));
-    const period = listeningPeriods.findLast((start) => hour >= start.hour)?.key ?? "night";
-    return {
-      day: `${field("year")}-${field("month")}-${field("day")}`,
-      weekday: field("weekday"),
-      period,
-    };
-  };
-  return { ...local(now), timeZone, local };
-}
 
 type Habit = Omit<Interest, "decade"> & { days: Set<string>; period: string };
 

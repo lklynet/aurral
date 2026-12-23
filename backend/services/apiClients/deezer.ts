@@ -1,16 +1,26 @@
 import * as v from "valibot";
 import { http, type HttpOptions } from "../../../lib/http.ts";
 import { readMany, readOne, type LooseIntegrationSchema } from "../integrationData.ts";
-import { foldDiacritics } from "../providers/metadataRanking.ts";
+import { normalizeTitle } from "../../../lib/trackMatching.ts";
 import createCache from "./simpleCache.ts";
 import createRateLimiter from "./rateLimiter.ts";
 import { createOutagePause } from "./outagePause.ts";
-import { MATCH_POLICY } from "../trackMatching/nativeMatcher.ts";
+import {
+  deezerTrackSchema,
+  selectDeezerTrackPreview,
+  selectDeezerClip,
+} from "../../../lib/deezerClip.ts";
+
+export { deezerTrackSchema, selectDeezerTrackPreview };
+
+export { normalizeTitle };
+
 const DEEZER_BLANK_ARTIST_IMAGE_PATTERN =
   /\/images\/artist\/(?:(?:d41d8cd98f00b204e9800998ecf8427e|ebcf22e5c3a0eb3178b8a6f6bc1a5a6c)\/|\/)/i;
 
 const DEEZER_API_URL = "https://api.deezer.com";
 const DEEZER_NO_DATA_CODE = 800;
+const DEEZER_QUOTA_CODE = 4;
 const DEEZER_HEADERS = { "Accept-Language": "en" };
 
 export const deezerErrorSchema = v.looseObject({
@@ -30,27 +40,6 @@ export const deezerArtistSchema = v.looseObject({
   picture_big: v.nullish(v.string()),
   picture_medium: v.nullish(v.string()),
   nb_fan: v.optional(v.number()),
-});
-
-export const deezerTrackSchema = v.looseObject({
-  id: v.number(),
-  title: v.string(),
-  title_short: v.optional(v.string()),
-  preview: v.optional(v.string()),
-  isrc: v.optional(v.string()),
-  duration: v.optional(v.number()),
-  rank: v.optional(v.number()),
-  track_position: v.optional(v.number()),
-  disk_number: v.optional(v.number()),
-  artist: v.optional(v.looseObject({ id: v.optional(v.number()), name: v.optional(v.string()) })),
-  album: v.optional(
-    v.looseObject({
-      id: v.optional(v.number()),
-      title: v.optional(v.string()),
-      cover_medium: v.nullish(v.string()),
-      cover_xl: v.nullish(v.string()),
-    }),
-  ),
 });
 
 const deezerAlbumSchema = v.looseObject({
@@ -226,6 +215,7 @@ export function clearDeezerCaches() {
     cache.flushAll();
 }
 const deezerPause = createOutagePause("Deezer");
+const previewPause = createOutagePause("Deezer previews", { pauseOnRateLimit: true });
 const deezerLimiter = createRateLimiter(110, {
   check: deezerPause.check,
   shared: DEEZER_API_URL,
@@ -256,6 +246,8 @@ async function deezerGet<Schema extends v.GenericSchema>(
   const failure = v.safeParse(deezerErrorSchema, data);
   if (!failure.success) return readOne(schema, data, { service: "Deezer", endpoint: path });
   if (failure.output.error.code === DEEZER_NO_DATA_CODE) return null;
+  if (path === "/search/track" && failure.output.error.code === DEEZER_QUOTA_CODE)
+    previewPause.start();
   throw new Error(`Deezer returned an error for ${path}`);
 }
 
@@ -344,6 +336,13 @@ export async function searchDeezerTracks(
   });
   trackSearchCache.set(cacheKey, tracks);
   return tracks;
+}
+
+export async function findDeezerTrackPreview(target: Parameters<typeof selectDeezerClip>[1]) {
+  const candidates = await previewPause.run(() =>
+    searchDeezerTracks(target.artistName + " " + target.trackName),
+  );
+  return selectDeezerClip(candidates, target);
 }
 
 export async function getDeezerArtist(
@@ -452,46 +451,6 @@ export async function deezerGetArtistTopTracksById(artistId: DeezerArtistId) {
   }
 }
 
-export function selectDeezerTrackPreview(
-  candidates: v.InferOutput<typeof deezerTrackSchema>[],
-  {
-    artistName,
-    trackName,
-    durationMs,
-  }: { artistName: string; trackName: string; durationMs?: number | null },
-) {
-  const targetArtist = normalizeTitle(artistName);
-  const targetTrack = normalizeTitle(trackName);
-  if (!targetArtist || !targetTrack) return null;
-  const mainArtist = normalizeTitle(artistName.split(/,|&|\s(?:feat\.?|ft\.?|with|x)\s/i)[0]);
-  const wanted = durationMs && durationMs > 0 ? durationMs : null;
-  const gap = (candidate: (typeof candidates)[number]) =>
-    wanted === null ? 0 : Math.abs((candidate.duration ?? Infinity) * 1000 - wanted);
-  const byArtist = (artist: string) => {
-    const playable = candidates
-      .filter(
-        (candidate) =>
-          candidate.preview &&
-          normalizeTitle(candidate.artist?.name) === artist &&
-          gap(candidate) <= MATCH_POLICY.maxDurationGapMs,
-      )
-      .sort((a, b) => gap(a) - gap(b));
-    return (
-      playable.find((candidate) => candidate.title.toLowerCase() === trackName.toLowerCase()) ??
-      playable.find((candidate) => normalizeTitle(candidate.title) === targetTrack) ??
-      playable.find((candidate) => {
-        const candidateTrack = normalizeTitle(candidate.title_short || candidate.title);
-        return (
-          candidateTrack &&
-          (candidateTrack.includes(targetTrack) || targetTrack.includes(candidateTrack))
-        );
-      })
-    );
-  };
-
-  return byArtist(targetArtist) || (mainArtist ? byArtist(mainArtist) : null) || null;
-}
-
 export async function deezerGetTrackPreview({
   artistName,
   trackName,
@@ -549,28 +508,6 @@ export async function deezerPreviewLinkFor(track: {
     },
   );
   return matched?.previewTrackId ? getDeezerPreviewLink(matched.previewTrackId) : null;
-}
-
-const EDITION_GROUP =
-  /[([](?:deluxe|remaster|anniversary|expanded|bonus|edition|live|mono|stereo|\d{4})/;
-const EDITION_SUFFIX =
-  /\s-\s+(?:deluxe|remaster|anniversary|expanded|bonus|edition|live|mono|stereo|\d{4})[\s\S]*/;
-
-function withoutEditionGroups(title: string) {
-  const start = title.search(EDITION_GROUP);
-  const end = Math.max(title.lastIndexOf(")"), title.lastIndexOf("]"));
-  return start >= 0 && end > start ? title.slice(0, start).trimEnd() + title.slice(end + 1) : title;
-}
-
-export function normalizeTitle(title: unknown) {
-  return withoutEditionGroups(foldDiacritics(title).toLowerCase())
-    .replace(EDITION_SUFFIX, "")
-    .replace(/[’']/g, "")
-    .replace(/&/g, "and")
-    .replace(/[^\p{L}\p{N}\p{M}]+/gu, " ")
-    .replace(/\b(the|a|an)\b/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 function getReleaseYear(value: unknown) {

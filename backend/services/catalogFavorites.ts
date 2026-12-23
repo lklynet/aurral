@@ -1,41 +1,14 @@
-import { catalogIdentity } from "../../lib/catalogFavorite.ts";
+import type { BrowseProvider } from "../../lib/browsePlaylists.ts";
+import {
+  catalogFavorite,
+  catalogIdentity,
+  type CatalogFavorite,
+} from "../../lib/catalogFavorite.ts";
 import * as v from "valibot";
-import { BROWSE_PROVIDERS } from "../../lib/browsePlaylists.ts";
-import { UUID_REGEX } from "../../lib/uuid.ts";
+export { catalogFavorite, type CatalogFavorite } from "../../lib/catalogFavorite.ts";
 import { db, dbHelpers } from "../config/db-sqlite.ts";
 import type { SubsonicStarsRow } from "../db/rows.ts";
 import { touchStars } from "./starChanges.ts";
-
-const name = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(500));
-const mbid = v.pipe(v.string(), v.regex(UUID_REGEX), v.toLowerCase());
-export const catalogFavorite = v.variant("kind", [
-  v.object({ kind: v.literal("artist"), id: mbid, name }),
-  v.object({
-    kind: v.literal("album"),
-    id: mbid,
-    name,
-    artistName: name,
-    artistId: v.nullish(mbid),
-  }),
-  v.object({
-    kind: v.literal("playlist"),
-    id: name,
-    provider: v.picklist(BROWSE_PROVIDERS),
-    name,
-    curator: v.nullish(name),
-    trackCount: v.nullish(v.pipe(v.number(), v.integer(), v.minValue(0))),
-    artworkUrl: v.nullish(
-      v.pipe(
-        v.string(),
-        v.maxLength(2048),
-        v.transform((url) =>
-          /^https:\/\/(?:[\w-]+\.)?dzcdn\.net\/images\//i.test(url) ? url : null,
-        ),
-      ),
-    ),
-  }),
-]);
-export type CatalogFavorite = v.InferOutput<typeof catalogFavorite>;
 
 const save = db.prepare(`
  INSERT INTO subsonic_stars(user_id,entity_kind,entity_key,created_at,catalog_json)
@@ -122,7 +95,7 @@ export function getCatalogFavorites(userId: number) {
 const playlistKeys = db.prepare<[number], Pick<SubsonicStarsRow, "entity_key">>(
   "SELECT entity_key FROM subsonic_stars WHERE user_id=? AND entity_kind='playlist'",
 );
-export function favoritePlaylistIds(userId: number, provider: (typeof BROWSE_PROVIDERS)[number]) {
+export function favoritePlaylistIds(userId: number, provider: BrowseProvider) {
   const prefix = provider + ":";
   return new Set(
     playlistKeys

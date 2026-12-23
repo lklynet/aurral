@@ -6,15 +6,9 @@ import PQueue from "p-queue";
 import { resolveAurralDataDir } from "../../config/data-dir.ts";
 import { writePlaylistArtworkBuffer } from "../playlistArtwork.ts";
 import { readPlaylistImageBuffer, renderPickedPlaylistCover } from "../playlistArtworkGenerator.ts";
-import {
-  PLAYLIST_COVER_FONT,
-  playlistCoverColorFor,
-  playlistLayoutForMixId,
-  renderPlaylistCover,
-  type PlaylistCoverLayout,
-} from "../playlistCoverTemplates.ts";
-import type { EditorialCoverStyle, PlaylistEdition } from "../providers/metadataMappers.ts";
-import type { BrowseProvider } from "../../../lib/browsePlaylists.ts";
+import { PLAYLIST_COVER_FONT, renderPlaylistCover } from "../playlistCoverTemplates.ts";
+export { browseCoverStyle } from "../../../lib/playlistCoverTemplates.ts";
+import { browseCoverPath, type BrowseProvider } from "../../../lib/browsePlaylists.ts";
 
 const COVER_DIR = path.join(resolveAurralDataDir(), "browse-covers");
 const MAX_COVERS = 500;
@@ -25,36 +19,6 @@ const renders = new Map<string, Promise<string>>();
 const queue = new PQueue({ concurrency: 4 });
 let coverIndex: Map<string, number> | null = null;
 let coverIndexPromise: Promise<Map<string, number>> | null = null;
-
-const EDITORIAL_STYLE_LAYOUT: Record<EditorialCoverStyle, PlaylistCoverLayout> = {
-  mood: "duotone",
-  scene: "poster",
-  label: "sleeve",
-  era: "archive",
-  chart: "cover",
-  essentials: "portrait",
-};
-
-export function browseCoverStyle(
-  provider: BrowseProvider,
-  id: string,
-  kind?: PlaylistEdition["kind"],
-  coverStyle?: EditorialCoverStyle,
-) {
-  let layout: PlaylistCoverLayout = "cover";
-  if (provider === "mix") layout = playlistLayoutForMixId(id);
-  else if (coverStyle) layout = EDITORIAL_STYLE_LAYOUT[coverStyle];
-  else if (id.startsWith("label-")) layout = "sleeve";
-  else if (kind === "decade" || kind === "year" || kind === "blend") layout = "poster";
-  else if (
-    kind === "essentials" ||
-    kind === "seasonal" ||
-    id.startsWith("more-like-") ||
-    id === "new-to-you"
-  )
-    layout = "portrait";
-  return { layout, color: playlistCoverColorFor(`${provider}:${id}`) };
-}
 
 export const browseCoverKey = ({ title, layout, color, artist, image }: BrowseCover) =>
   createHash("sha256")
@@ -73,7 +37,7 @@ export const browseCoverKey = ({ title, layout, color, artist, image }: BrowseCo
     .slice(0, 20);
 
 export const browseCoverUrl = (provider: BrowseProvider, id: string, cover: BrowseCover) =>
-  `/api/discover/playlists/${provider}/${encodeURIComponent(id)}/cover?v=${browseCoverKey(cover)}`;
+  `${browseCoverPath(provider, id)}?v=${browseCoverKey(cover)}`;
 
 async function ensureCoverIndex() {
   if (coverIndex) return coverIndex;

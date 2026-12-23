@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import { useEffect, useMemo, useRef } from "react";
 import { usePlaylistShelf } from "./usePlaylistShelf";
 import { MusicNeighbor } from "./MusicNeighbor";
@@ -194,11 +195,11 @@ function HomeSections() {
   return (
     <>
       {data && <SongPicks data={data} />}
-      <RecentlyAdded />
+      {!GUEST && <RecentlyAdded />}
       <NewReleases />
-      <DiscoverMixes />
+      {!GUEST && <DiscoverMixes />}
       <PlaylistsForYou forYou={forYou} />
-      <MusicNeighbor />
+      {!GUEST && <MusicNeighbor />}
       <PluginContextualSections placement="discover" />
     </>
   );

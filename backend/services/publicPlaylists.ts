@@ -3,7 +3,7 @@ import * as v from "valibot";
 import { db } from "../config/db-sqlite.ts";
 import type { HubPublicationsRow } from "../db/rows.ts";
 import { MAX_SHARE_BYTES, parseShareManifest, withoutShareFiles } from "../../lib/shareManifest.ts";
-import { playlistCreditsSchema, playlistStyleSchema } from "../../lib/publicPlaylist.ts";
+import { shelfSchema, playlistSchema } from "../../lib/publicPlaylist.ts";
 import { playlistStyle } from "./discovery/playlistStyle.ts";
 import { asAppError } from "../../lib/errors.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
@@ -34,23 +34,6 @@ export class PublicPlaylistError extends Error {
 }
 
 const createdSchema = v.object({ id: v.string() });
-const shelfSchema = v.object({
-  playlists: v.array(
-    v.object({
-      id: v.string(),
-      title: v.string(),
-      handle: v.string(),
-      trackCount: v.number(),
-      publishedAt: v.number(),
-      artist: v.nullish(v.string(), null),
-      artists: v.optional(v.array(v.string())),
-      artistKeys: v.optional(playlistCreditsSchema),
-      artistCount: v.optional(v.number()),
-      style: v.optional(playlistStyleSchema),
-    }),
-  ),
-});
-const playlistSchema = v.object({ id: v.string(), handle: v.string(), manifest: v.unknown() });
 const profileSchema = v.object({ handle: v.string(), playlists: shelfSchema.entries.playlists });
 
 const selectPublication = db.prepare<[string], HubPublicationsRow>(

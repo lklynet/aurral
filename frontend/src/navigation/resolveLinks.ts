@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import { queryOptions } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 
@@ -12,7 +13,11 @@ import {
   libraryRecordId,
 } from "../utils/libraryTrackNavigation.ts";
 
-export const RESOLVE_KINDS = ["artist", "album", "library-artist", "library-album"];
+export const RESOLVE_KINDS = [
+  "artist",
+  "album",
+  ...(!GUEST ? ["library-artist", "library-album"] : []),
+];
 
 const text = (value: unknown) => String(value ?? "").trim();
 

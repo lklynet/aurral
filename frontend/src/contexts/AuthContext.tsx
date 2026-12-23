@@ -21,7 +21,7 @@ import { setDateTimeFormat } from "../utils/dateTime.ts";
 import { bumpLibraryFavoritesGeneration, queryClient, queryKeys } from "../queryClient.ts";
 import type { ReactNode } from "react";
 import { onThisComputer } from "../utils/desktop.ts";
-import { forgetActiveServer, HOSTED, updateActiveServer } from "../utils/server.ts";
+import { forgetActiveServer, GUEST, HOSTED, updateActiveServer } from "../utils/server.ts";
 import { peekBootBootstrap } from "../utils/bootPrefetch.ts";
 
 import {
@@ -135,7 +135,40 @@ type AuthContextValue = {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-export const AuthProvider = ({ children }: { children: ReactNode }) => {
+const guestFeatures = new Set<ApiFeature>([
+  "discoveryPosition",
+  "userPermissions",
+  "albumEditions",
+  "artistReleaseArchive",
+  "artistArchivePageSize",
+  "nativePlaylists",
+  "playlistDetails",
+  "communityPlaylists",
+]);
+const guestAuth: AuthContextValue = {
+  isAuthenticated: false,
+  isLoading: false,
+  user: { id: 0, role: "guest", permissions: { accessPlaylists: true, accessFlows: false } },
+  bootstrap: null,
+  login: async () => ({ ok: false }),
+  logout: async () => {},
+  canLogOut: false,
+  authRequired: false,
+  onboardingRequired: false,
+  refreshAuth: async () => false,
+  hasPermission: (permission) => allowed(guestAuth.user, permission),
+  hasFeature: (feature) => guestFeatures.has(feature),
+};
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  return GUEST ? (
+    <AuthContext value={guestAuth}>{children}</AuthContext>
+  ) : (
+    <ServerAuthProvider>{children}</ServerAuthProvider>
+  );
+}
+
+const ServerAuthProvider = ({ children }: { children: ReactNode }) => {
   const [initial] = useState(resolveInitialAuth);
 
   const [isAuthenticated, setIsAuthenticated] = useState(initial.isAuthenticated);

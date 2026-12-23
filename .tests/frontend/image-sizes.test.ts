@@ -154,3 +154,14 @@ test("a requested width rounds up to a size Aurral resizes to, and past the larg
   assert.equal(resizedImageWidth(0), null);
   assert.equal(resizedImageWidth(Number.NaN), null);
 });
+
+test("show artwork uses the provider’s responsive images and keeps the original as a fallback", () => {
+  const url = "https://s1.ticketm.net/dam/a/08d/299fc82d-e360-4a32-be43-38875121308d_";
+  assert.deepEqual(urlsByWidth(url + "SOURCE"), {
+    305: url + "ARTIST_PAGE_3_2.jpg",
+    640: url + "RETINA_PORTRAIT_3_2.jpg",
+    1136: url + "RETINA_LANDSCAPE_16_9.jpg",
+  });
+  assert.equal(originalImage(url + "SOURCE"), url + "SOURCE");
+  assert.deepEqual(imageSizes(url.replace("ticketm.net", "other.example") + "SOURCE"), []);
+});

@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import {
   lazy,
   Suspense,
@@ -21,6 +22,7 @@ import { Navigate, useLocation, useNavigate, useNavigationType } from "react-rou
 import { useEdgeSwipeBack } from "../hooks/useEdgeSwipeBack.ts";
 import {
   Sparkles,
+  Download,
   Heart,
   Library,
   ListMusic,
@@ -244,7 +246,7 @@ function LayoutTopbar({
       )}
 
       <div className="app-header-actions">
-        <ActivityToggle />
+        {!GUEST && <ActivityToggle />}
         {children}
       </div>
     </header>
@@ -268,7 +270,7 @@ function useMobileNavigation(sectionRoot: ReturnType<typeof useSectionNav>) {
   const mobilePrimaryItems: MobileNavItem[] = [
     { path: "/", label: "Discover", icon: Sparkles },
     { path: "/favorites", label: "Favorites", icon: Heart },
-    { path: "/library", label: "Library", icon: Library },
+    ...(!GUEST ? [{ path: "/library", label: "Library", icon: Library }] : []),
     ...(canUsePlaylists
       ? [{ path: "/library/playlists", label: "Playlists", icon: ListMusic }]
       : []),
@@ -331,7 +333,9 @@ function LayoutMobileMenu({
       >
         <span className="app-mobile-menu__handle" aria-hidden="true" />
         <nav className="app-mobile-menu__nav">
-          {HOSTED && serverMenuItems("app-mobile-menu__item", "app-mobile-menu__item-icon")}
+          {!GUEST &&
+            HOSTED &&
+            serverMenuItems("app-mobile-menu__item", "app-mobile-menu__item-icon")}
           {overflowItems.map((item, index) => {
             const Icon = item.icon;
             const active = isActive(item.path);
@@ -348,35 +352,41 @@ function LayoutMobileMenu({
               </RouteLink>
             );
           })}
-          <MobileSupporter onClose={onClose} />
-          {profileLink ? (
-            <RouteLink
-              ref={overflowItems.length === 0 ? initialFocusRef : undefined}
-              to={profileLink.path}
-              className={`app-mobile-menu__item${isActive(profileLink.path) ? " is-active" : ""}`}
-              aria-current={isActive(profileLink.path) ? "page" : undefined}
-              onClick={onClose}
-            >
-              <User aria-hidden="true" />
-              <span>{profileLink.label}</span>
-            </RouteLink>
-          ) : null}
-          <SettingsLink to="" className="app-mobile-menu__item" onClick={onClose}>
-            <Settings aria-hidden="true" />
-            <span>Settings</span>
-          </SettingsLink>
-          {showLogout && (
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onLogout();
-              }}
-              className="app-mobile-menu__item"
-            >
-              <LogOut aria-hidden="true" />
-              <span>Log out</span>
-            </button>
+          {GUEST ? (
+            <GuestActions mobile />
+          ) : (
+            <>
+              <MobileSupporter onClose={onClose} />
+              {profileLink ? (
+                <RouteLink
+                  ref={overflowItems.length === 0 ? initialFocusRef : undefined}
+                  to={profileLink.path}
+                  className={`app-mobile-menu__item${isActive(profileLink.path) ? " is-active" : ""}`}
+                  aria-current={isActive(profileLink.path) ? "page" : undefined}
+                  onClick={onClose}
+                >
+                  <User aria-hidden="true" />
+                  <span>{profileLink.label}</span>
+                </RouteLink>
+              ) : null}
+              <SettingsLink to="" className="app-mobile-menu__item" onClick={onClose}>
+                <Settings aria-hidden="true" />
+                <span>Settings</span>
+              </SettingsLink>
+              {showLogout && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onLogout();
+                  }}
+                  className="app-mobile-menu__item"
+                >
+                  <LogOut aria-hidden="true" />
+                  <span>Log out</span>
+                </button>
+              )}
+            </>
           )}
         </nav>
       </div>
@@ -970,8 +980,30 @@ function PlayerLayoutControls({
   );
 }
 
+function GuestActions({ mobile = false }: { mobile?: boolean }) {
+  return (
+    <>
+      <a className={mobile ? "app-mobile-menu__item" : "btn btn-ghost"} href="/connect">
+        {mobile && <User aria-hidden="true" />}
+        <span>Sign in</span>
+      </a>
+      <a
+        className={mobile ? "app-mobile-menu__item" : "btn btn-primary"}
+        href="https://aurral.org/download"
+      >
+        {mobile && <Download aria-hidden="true" />}
+        <span>Get Aurral</span>
+      </a>
+    </>
+  );
+}
+
+function AccountMenu() {
+  return GUEST ? <GuestActions /> : <UserProfileMenu />;
+}
+
 function LayoutSettingsOverlay({ settingsOpen }: { settingsOpen: boolean }) {
-  if (!settingsOpen) return null;
+  if (GUEST || !settingsOpen) return null;
   return (
     <Suspense fallback={null}>
       <SettingsModal />
@@ -1127,7 +1159,7 @@ function Layout({ children, headerActions }: LayoutProps) {
           onMobileBack={handleMobileBack}
         >
           {hasRail && <PlayerLayoutControls rail={rail} player={player} />}
-          <UserProfileMenu />
+          <AccountMenu />
           {headerActions}
         </LayoutTopbar>
 

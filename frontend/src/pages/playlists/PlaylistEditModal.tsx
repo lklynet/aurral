@@ -1,8 +1,10 @@
+import { GUEST } from "../../utils/server.ts";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { usePlaylistArtwork } from "../../hooks/usePlaylistArtwork.ts";
 import type { StaticPlaylist } from "../../utils/playlistStats.ts";
 import { ModalShell, PlaylistFields } from "../../components/PlaylistModals";
+import ArtworkImage from "../../components/ArtworkImage.tsx";
 import { DotLoader } from "../../components/DotLoader";
 import TooltipButton from "../../components/TooltipButton";
 import { Check, Shuffle, Trash2, Upload } from "../../components/icons";
@@ -190,7 +192,13 @@ function PlaylistEditCoverPreview({
   return (
     <div className={`playlist-edit__cover${shuffling ? " is-busy" : ""}`}>
       {visibleSrc ? (
-        <img src={visibleSrc} alt="" onError={() => onImageError(visibleSrc)} />
+        <ArtworkImage
+          src={visibleSrc}
+          alt=""
+          thumbnail={false}
+          loading="eager"
+          onError={() => onImageError(visibleSrc)}
+        />
       ) : (
         <span>{(previewTitle || "?").charAt(0).toUpperCase()}</span>
       )}
@@ -228,6 +236,7 @@ export function PlaylistEditModal({
   const nameRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { data: savedPick = null } = useQuery({
+    enabled: !GUEST,
     queryKey: ["playlists", "artwork-pick", entry.id],
     queryFn: () =>
       parseResponse(artwork.pick.$get({ param: artworkParam(entry.id) })).then(
@@ -356,13 +365,6 @@ export function PlaylistEditModal({
         </>
       }
     >
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*"
-        className="flow-page__hidden-input"
-        onChange={handleFileChange}
-      />
       <div className="playlist-edit">
         <PlaylistEditCoverPreview
           visibleSrc={visibleSrc}
@@ -370,18 +372,30 @@ export function PlaylistEditModal({
           shuffling={busy === "shuffle"}
           onImageError={setFailedSrc}
         />
-        <PlaylistEditTools
-          disabled={disabled}
-          generatedStyle={generated?.style}
-          originalUrl={originalUrl}
-          isOriginalDraft={draft?.kind === "original"}
-          hasVisibleCover={Boolean(visibleSrc)}
-          onShuffle={() => void shuffle(generated?.style ?? "artist")}
-          onToggleStyle={() => void toggleStyle()}
-          onUploadClick={() => fileInputRef.current?.click()}
-          onSelectOriginal={() => setDraft({ kind: "original" })}
-          onRemove={() => setDraft({ kind: "removed" })}
-        />
+        {!GUEST && (
+          <>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="flow-page__hidden-input"
+              onChange={handleFileChange}
+            />
+
+            <PlaylistEditTools
+              disabled={disabled}
+              generatedStyle={generated?.style}
+              originalUrl={originalUrl}
+              isOriginalDraft={draft?.kind === "original"}
+              hasVisibleCover={Boolean(visibleSrc)}
+              onShuffle={() => void shuffle(generated?.style ?? "artist")}
+              onToggleStyle={() => void toggleStyle()}
+              onUploadClick={() => fileInputRef.current?.click()}
+              onSelectOriginal={() => setDraft({ kind: "original" })}
+              onRemove={() => setDraft({ kind: "removed" })}
+            />
+          </>
+        )}
         {onSaveDetails ? (
           <PlaylistFields
             nameRef={nameRef}

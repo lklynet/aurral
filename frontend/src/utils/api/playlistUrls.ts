@@ -1,3 +1,5 @@
+import { catalogPreviewPath } from "../../../../lib/deezerPreview.ts";
+import { GUEST } from "../server.ts";
 import { buildAuthenticatedApiUrl, resolveAuthenticatedApiAssetUrl } from "./core.ts";
 import type { PlaylistTrackStatus } from "../trackAvailability.ts";
 import type { PlaylistCoverPick } from "./clients/playlistArtwork.ts";
@@ -11,9 +13,15 @@ type PlaylistArtworkField = {
 export function getPlaylistTrackStreamUrl(job: {
   id: string;
   status: PlaylistTrackStatus;
+  artistName?: string | null;
+  trackName?: string | null;
+  albumName?: string | null;
+  durationMs?: number | null;
   libraryAlbumId?: number;
   libraryTrackId?: number;
 }) {
+  if (GUEST)
+    return catalogPreviewPath(job.artistName, job.trackName, job.durationMs, job.albumName);
   if (job.status === "done" && job.libraryAlbumId && job.libraryTrackId) {
     return buildAuthenticatedApiUrl(`/library/stream/${job.libraryAlbumId}/${job.libraryTrackId}`);
   }

@@ -35,6 +35,7 @@ export default function CollectionPlaylistPicker({
               id: String(track.id),
               artistName: track.artist || "",
               trackName: track.title || "",
+              artworkUrl: track.artwork ?? track.artworkUrl,
               albumName: track.album,
               artistMbid: track.artistMbid,
               albumMbid: track.albumMbid,

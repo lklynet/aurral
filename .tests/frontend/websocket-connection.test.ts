@@ -233,7 +233,16 @@ test("a hosted client does not reload when the server reports a different appVer
 
   const reloads: string[] = [];
   vi.stubGlobal("sessionStorage", createStorage());
-  vi.stubGlobal("localStorage", createStorage());
+  const address = "https://music.example.org";
+  vi.stubGlobal(
+    "localStorage",
+    createStorage({
+      "aurral.servers": JSON.stringify({
+        active: address,
+        servers: [{ address, username: "listener", token: "active" }],
+      }),
+    }),
+  );
   vi.stubGlobal("window", {
     ...browserWindow(),
     location: { ...browserWindow().location, reload: () => reloads.push("reload") },

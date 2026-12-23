@@ -1,7 +1,8 @@
 import { Hono, type Context } from "hono";
 import * as v from "valibot";
 import { UUID_REGEX } from "../../../../lib/uuid.ts";
-import { artistReleaseKind, RELEASE_PAGE_SIZE } from "../../../../lib/artistDiscography.ts";
+import { archiveQuery, artistArchive } from "../../../../lib/artistArchive.ts";
+import { artistReleaseKind } from "../../../../lib/artistDiscography.ts";
 import { logger } from "../../../services/logger.ts";
 import { dbOps } from "../../../db/helpers/index.ts";
 import { cacheFor } from "../../../middleware/cacheHeaders.ts";
@@ -62,20 +63,6 @@ function emptyArtistDetails(artistName: string, resolvedMbid: string, discograph
     "release-count": 0,
     ...(discographyOnly && { hasArchive: false }),
   };
-}
-
-function compareArchiveAlbums(
-  left: { id: string; title: string; listeners: number; firstReleaseDate?: string | null },
-  right: { id: string; title: string; listeners: number; firstReleaseDate?: string | null },
-  sort: "date" | "name" | "popularity",
-  dir: "asc" | "desc",
-) {
-  const titleOrder = left.title.localeCompare(right.title);
-  let order: number;
-  if (sort === "name") order = titleOrder;
-  else if (sort === "popularity") order = left.listeners - right.listeners;
-  else order = (left.firstReleaseDate ?? "").localeCompare(right.firstReleaseDate ?? "");
-  return (dir === "asc" ? order : -order) || titleOrder || left.id.localeCompare(right.id);
 }
 
 function buildReleaseGroupsForArtist(
@@ -181,24 +168,6 @@ const detailsQuery = v.object({
   appearsOnLimit: appearsOnLimitQuery,
 });
 
-const archiveQuery = v.object({
-  q: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(120)), ""),
-  page: v.optional(v.pipe(v.string(), v.toNumber(), v.safeInteger(), v.minValue(1)), "1"),
-  size: v.optional(
-    v.pipe(v.string(), v.toNumber(), v.safeInteger(), v.minValue(1), v.maxValue(100)),
-    String(RELEASE_PAGE_SIZE),
-  ),
-  sort: v.optional(v.picklist(["date", "name", "popularity"]), "date"),
-  dir: v.optional(v.picklist(["asc", "desc"])),
-});
-
-const archiveSearchWords = (text: string) =>
-  text
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/\p{Mark}/gu, "")
-    .match(/[\p{Letter}\p{Number}]+/gu) ?? [];
-
 const overridesBody = v.object({
   musicbrainzId: v.nullish(v.pipe(v.string(), v.trim())),
   deezerArtistId: v.nullish(
@@ -300,31 +269,16 @@ export default new Hono<AppEnv>()
   .get("/:mbid/archive", cacheFor(300), validate("query", archiveQuery), async (c) => {
     const mbid = c.req.param("mbid");
     if (!UUID_REGEX.test(mbid)) return c.json(invalidMbid(mbid), 400);
-    const {
-      page: requestedPage,
-      size: archivePageSize,
-      q,
-      sort,
-      dir = sort === "name" ? "asc" : "desc",
-    } = c.req.valid("query");
     const resolvedMbid = dbOps.getArtistOverride(mbid)?.musicbrainzId || mbid;
     try {
       const artist = await getArtistByMbid(resolvedMbid, { signal: c.req.raw.signal });
-      const words = archiveSearchWords(q);
-      const matching = artist.albums.filter((album) => {
-        if (artistReleaseKind(album) !== "archive") return false;
-        if (!words.length) return true;
-        const text = archiveSearchWords(`${album.title} ${album.firstReleaseDate ?? ""}`).join(" ");
-        return words.every((word) => text.includes(word));
-      });
-      const total = matching.length;
-      const pageCount = Math.ceil(total / archivePageSize);
-      const page = Math.min(requestedPage, Math.max(pageCount, 1));
-      const offset = (page - 1) * archivePageSize;
-      const items = matching
-        .sort((left, right) => compareArchiveAlbums(left, right, sort, dir))
-        .slice(offset, offset + archivePageSize)
-        .map((album) => toArtistReleaseGroup(album, artist));
+      const {
+        items: albums,
+        page,
+        pageCount,
+        total,
+      } = artistArchive(artist.albums, c.req.valid("query"));
+      const items = albums.map((album) => toArtistReleaseGroup(album, artist));
       return c.json(
         { items: withCoverUrls(items, listedReleaseGroup), page, pageCount, total },
         200,

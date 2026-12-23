@@ -6,11 +6,11 @@ import { queryKeys } from "../queryClient.ts";
 import { hubLinkClient } from "../utils/api/clients/hubLink.ts";
 
 export function useMyProfileLink(enabled: boolean) {
-  const { user } = useAuth();
+  const { user, isAuthenticated } = useAuth();
   const hubLink = useQuery({
     queryKey: queryKeys.hubLink(user?.id),
     queryFn: ({ signal }) => parseResponse(hubLinkClient.$get({}, { init: { signal } })),
-    enabled: enabled && user?.id != null,
+    enabled: enabled && isAuthenticated && user?.id != null,
   });
 
   const handle = hubLink.data?.state === "linked" ? hubLink.data.handle : null;

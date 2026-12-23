@@ -1064,3 +1064,30 @@ test("a bridge starts in the chosen order even after a shuffled queue", () => {
   assert.equal(mix.isShuffleEnabled, false);
   assert.deepEqual(remainingIds(mix), allIds);
 });
+
+test("only guest previews and capable servers get a second clip source", async () => {
+  const { previewClips } = await import("../../frontend/src/utils/previewPlayback.ts");
+  const queued = normalizePreviewTrack({ title: "Airbag", durationMs: 282000 }, "Radiohead");
+  const guest = "/catalog/preview?artist=Radiohead&track=Airbag";
+  assert.deepEqual(previewClips(queued, guest, false), {
+    src: guest,
+    fallbackClipSrc: guest + "&provider=deezer",
+  });
+  const clip = "/api/deezer/preview?artist=Radiohead&track=Airbag&token=test";
+  assert.deepEqual(previewClips(queued, clip, false), { src: clip });
+  assert.deepEqual(previewClips(queued, clip, true), {
+    src: clip,
+    fallbackClipSrc: clip + "&provider=deezer",
+  });
+  const byId = "/api/deezer/preview/123.mp3";
+  const sources = previewClips(queued, byId, true);
+  assert.match(sources.src, /deezer\/preview\?artist=Radiohead&track=Airbag/);
+  assert.equal(sources.fallbackClipSrc, byId);
+  const saved = previewClips(queued, "/api/playlists/stream/123", true);
+  assert.equal(saved.fallbackClipSrc, saved.src + "&provider=deezer");
+  const staged = "/api/playlists/staging-stream/123";
+  assert.deepEqual(previewClips(queued, staged, true), { src: staged });
+  assert.deepEqual(previewClips({ ...queued, isPreview: false }, "/library", true), {
+    src: "/library",
+  });
+});

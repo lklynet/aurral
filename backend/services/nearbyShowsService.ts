@@ -1,5 +1,18 @@
 import * as v from "valibot";
 import { BlockList, isIP } from "node:net";
+import { artistShows, matchNearbyShows, type ArtistInput } from "../../lib/nearbyShows.ts";
+import {
+  buildLocationLabel,
+  coordinateSchema,
+  isLikelyUsZip,
+  nearbyLocationSchema,
+  normalizeUsZip,
+  sanitizeCountryCode,
+  sanitizeZipCode,
+  toPostalLocation,
+  zipLookupSchema,
+  type NearbyLocation,
+} from "../../lib/showLocation.ts";
 import { http, HttpError } from "../../lib/http.ts";
 import { dbOps } from "../db/helpers/index.ts";
 import createCache from "./apiClients/simpleCache.ts";
@@ -7,37 +20,7 @@ import { getShows } from "./providers/metadataProvider.ts";
 import { runSharedInflight, type InflightRequests } from "./sharedInflight.ts";
 import { readOne } from "./integrationData.ts";
 
-const nearbyLocationSchema = v.object({
-  source: v.picklist(["ip", "zip"]),
-  resolved: v.boolean(),
-  postalCode: v.nullable(v.string()),
-  city: v.nullable(v.string()),
-  region: v.nullable(v.string()),
-  regionCode: v.nullable(v.string()),
-  countryCode: v.nullable(v.string()),
-  latitude: v.nullable(v.number()),
-  longitude: v.nullable(v.number()),
-  label: v.optional(v.string()),
-});
-type NearbyLocation = v.InferOutput<typeof nearbyLocationSchema>;
-
 const optionalString = v.optional(v.string());
-const coordinateSchema = v.nullish(v.union([v.number(), v.string()]));
-
-const zipLookupSchema = v.looseObject({
-  places: v.optional(
-    v.array(
-      v.looseObject({
-        "place name": optionalString,
-        state: optionalString,
-        "state abbreviation": optionalString,
-        latitude: coordinateSchema,
-        longitude: coordinateSchema,
-      }),
-    ),
-  ),
-});
-
 const nominatimSearchSchema = v.array(
   v.looseObject({
     lat: coordinateSchema,
@@ -68,9 +51,6 @@ const ipLookupSchema = v.looseObject({
   longitude: coordinateSchema,
 });
 
-type ArtistInput = { name: string; mbid?: string | null; id?: string | null };
-type ArtistSource = "library" | "recommended" | "trending";
-
 const nearbyLocationKey = (userId: number) => `user:${userId}:nearbyLocation`;
 
 export const rememberNearbyLocation = (userId: number, location: NearbyLocation | null) =>
@@ -83,40 +63,6 @@ const ipLocationCache = createCache<NearbyLocation>(24 * 60 * 60);
 const zipLocationCache = createCache<NearbyLocation>(24 * 60 * 60);
 const zipLocationInflight: InflightRequests<NearbyLocation | null> = new Map();
 const ipLocationInflight: InflightRequests<NearbyLocation> = new Map();
-const DEFAULT_RADIUS_MILES = 250;
-const EARTH_RADIUS_MILES = 3958.8;
-const toArtistKey = (value: unknown) =>
-  String(value || "")
-    .normalize("NFKD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/&/g, " and ")
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim()
-    .replace(/^the /, "")
-    .replace(/ /g, "");
-
-const sanitizeZipCode = (value: unknown) =>
-  String(value || "")
-    .trim()
-    .replace(/[^a-zA-Z0-9 -]/g, "")
-    .slice(0, 12);
-
-const isLikelyUsZip = (value: unknown) => /^\d{5}(-\d{4})?$/.test(String(value || "").trim());
-
-const normalizeUsZip = (value: unknown) =>
-  String(value || "")
-    .trim()
-    .split("-")[0] ?? "";
-
-const sanitizeCountryCode = (value: unknown) => {
-  const country = String(value || "")
-    .trim()
-    .replace(/[^a-zA-Z]/g, "")
-    .toUpperCase();
-  return country.length === 2 ? country : "";
-};
-
 const nonPublicAddresses = new BlockList();
 for (const [network, prefix] of [
   ["0.0.0.0", 8],
@@ -148,33 +94,6 @@ const getPublicRequestIp = (req: { ip?: string } | undefined) => {
   return nonPublicAddresses.check(ip, family === 6 ? "ipv6" : "ipv4") ? "" : ip;
 };
 
-const buildLocationLabel = (location: NearbyLocation) =>
-  [location.city, location.regionCode || location.region, location.countryCode]
-    .filter(Boolean)
-    .join(", ") ||
-  location.postalCode ||
-  "Your area";
-
-const toCoordinates = (latitude: unknown, longitude: unknown) => {
-  if (latitude == null || latitude === "" || longitude == null || longitude === "") return null;
-  const point = { latitude: Number(latitude), longitude: Number(longitude) };
-  return Number.isFinite(point.latitude) && Number.isFinite(point.longitude) ? point : null;
-};
-
-type Coordinates = NonNullable<ReturnType<typeof toCoordinates>>;
-
-const milesBetween = (from: Coordinates, to: Coordinates) => {
-  const radians = Math.PI / 180;
-  const latitude = (to.latitude - from.latitude) * radians;
-  const longitude = (to.longitude - from.longitude) * radians;
-  const h =
-    Math.sin(latitude / 2) ** 2 +
-    Math.cos(from.latitude * radians) *
-      Math.cos(to.latitude * radians) *
-      Math.sin(longitude / 2) ** 2;
-  return 2 * EARTH_RADIUS_MILES * Math.asin(Math.sqrt(h));
-};
-
 const fetchZippopotamLocation = async (
   normalizedZip: string,
   normalizedCountryCode: string,
@@ -196,20 +115,7 @@ const fetchZippopotamLocation = async (
       service: "Zippopotam",
       endpoint: "/us",
     }).places?.[0];
-    if (!place) return null;
-    const location: NearbyLocation = {
-      source: "zip",
-      resolved: true,
-      postalCode: normalizedZip,
-      city: place["place name"] || null,
-      region: place.state || null,
-      regionCode: place["state abbreviation"] || null,
-      countryCode: "US",
-      latitude: place.latitude != null ? Number(place.latitude) : null,
-      longitude: place.longitude != null ? Number(place.longitude) : null,
-    };
-    location.label = buildLocationLabel(location);
-    return location;
+    return place ? toPostalLocation(place, normalizedZip, "US") : null;
   } catch {
     return null;
   }
@@ -380,103 +286,16 @@ export const resolveLocation = async (
   );
 };
 
-const buildArtistMap = (artistsBySource: [ArtistSource, ArtistInput[] | undefined][]) => {
-  const map = new Map<string, { name: string; sourceType: ArtistSource }>();
-  for (const [sourceType, artists] of artistsBySource) {
-    for (const artist of artists || []) {
-      const name = artist.name.trim();
-      const key = artist.mbid || artist.id || toArtistKey(name);
-      if (key && !map.has(key)) map.set(key, { name, sourceType });
-    }
-  }
-  return map;
-};
-
-const sortShows = <
-  Show extends { dateTime: string | null; date: string | null; distance: number | null },
->(
-  shows: Show[],
-) =>
-  shows.sort((a, b) => {
-    const aTime = a.dateTime || a.date || "";
-    const bTime = b.dateTime || b.date || "";
-    if (aTime !== bTime) return aTime.localeCompare(bTime);
-    return (a.distance ?? Number.POSITIVE_INFINITY) - (b.distance ?? Number.POSITIVE_INFINITY);
-  });
-
-const showDetails = (event: Awaited<ReturnType<typeof getShows>>[number]) => ({
-  id: event.id,
-  url: event.url,
-  date: event.date,
-  time: event.time,
-  dateTime: event.dateTime,
-  venueName: event.venueName,
-  city: event.city,
-  region: event.region,
-});
-
-export const getNearbyShows = async (
+export const getNearbyShows = (
   location: NearbyLocation,
   library: ArtistInput[],
   recommended: ArtistInput[],
   trending: ArtistInput[],
-) => {
-  const origin = toCoordinates(location.latitude, location.longitude);
-  if (!origin) return [];
-  const artistMap = buildArtistMap([
-    ["library", library],
-    ["recommended", recommended],
-    ["trending", trending],
-  ]);
-  if (!artistMap.size) return [];
-  const events = await getShows({
-    lat: Math.round(origin.latitude),
-    lon: Math.round(origin.longitude),
-  });
-  const shows = [];
-  for (const event of events) {
-    const matches = new Map<string, ArtistSource>();
-    for (const artist of event.artists) {
-      const match = artistMap.get(artist.mbid) ?? artistMap.get(toArtistKey(artist.name));
-      if (match) matches.set(match.name, match.sourceType);
-    }
-    const venue = toCoordinates(event.latitude, event.longitude);
-    if (!matches.size || !venue) continue;
-    const miles = milesBetween(origin, venue);
-    if (miles > DEFAULT_RADIUS_MILES) continue;
-    shows.push({
-      ...showDetails(event),
-      eventName: event.eventName,
-      image: event.image,
-      distance: Math.round(miles),
-      artistNames: [...matches.keys()],
-      sourceTypes: [...new Set(matches.values())],
-    });
-  }
-  return sortShows(shows);
-};
+) => matchNearbyShows(location, library, recommended, trending, getShows);
 
 export const getArtistShows = async (userId: number, mbid: string) => {
   const events = await getShows({ artist: mbid });
   if (!events.length) return [];
   const location = getRememberedNearbyLocation(userId);
-  const origin = toCoordinates(location?.latitude, location?.longitude);
-  const shows = sortShows(
-    events.map((event) => ({
-      ...showDetails(event),
-      distance:
-        origin && event.latitude != null && event.longitude != null
-          ? Math.round(
-              milesBetween(origin, { latitude: event.latitude, longitude: event.longitude }),
-            )
-          : null,
-    })),
-  );
-  const nearest = shows
-    .filter((show) => show.distance !== null && show.distance <= DEFAULT_RADIUS_MILES)
-    .sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0))[0];
-  return [
-    ...(nearest ? [{ ...nearest, near: true }] : []),
-    ...shows.filter((show) => show !== nearest).map((show) => ({ ...show, near: false })),
-  ];
+  return artistShows(events, location);
 };

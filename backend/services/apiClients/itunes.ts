@@ -1,28 +1,25 @@
 import * as v from "valibot";
 import { http } from "../../../lib/http.ts";
 import { readMany, type LooseIntegrationSchema } from "../integrationData.ts";
-import { MATCH_POLICY } from "../trackMatching/nativeMatcher.ts";
-import { normalizeTitle } from "./deezer.ts";
+import {
+  ITUNES_SEARCH_URL,
+  itunesSongSchema,
+  type ItunesSong,
+  selectItunesTrackPreview,
+  artistMatches,
+  normalizeAlbumName,
+  splitPrimaryArtist,
+} from "../../../lib/itunesPreview.ts";
+import { normalizeTitle } from "../../../lib/trackMatching.ts";
 import { createOutagePause } from "./outagePause.ts";
 import createRateLimiter from "./rateLimiter.ts";
 import createCache from "./simpleCache.ts";
 
-const ITUNES_SEARCH_URL = "https://itunes.apple.com/search";
-const ITUNES_ARTWORK_SIZE = /\/\d+x\d+(bb\.[a-z]+)$/i;
-const APPLE_RELEASE_SUFFIX = /\s+-\s+(?:single|ep)$/i;
+export { selectItunesTrackPreview };
 
+const ITUNES_ARTWORK_SIZE = /\/\d+x\d+(bb\.[a-z]+)$/i;
 const itunesPageSchema = v.looseObject({
   results: v.optional(v.array(v.unknown())),
-});
-
-const itunesSongSchema = v.looseObject({
-  trackId: v.optional(v.number()),
-  trackName: v.optional(v.string()),
-  artistName: v.optional(v.string()),
-  collectionName: v.optional(v.string()),
-  trackTimeMillis: v.optional(v.number()),
-  previewUrl: v.nullish(v.string()),
-  artworkUrl100: v.nullish(v.string()),
 });
 
 const itunesAlbumSchema = v.looseObject({
@@ -32,10 +29,10 @@ const itunesAlbumSchema = v.looseObject({
   artworkUrl100: v.nullish(v.string()),
 });
 
-type ItunesSong = v.InferOutput<typeof itunesSongSchema>;
 type ItunesAlbum = v.InferOutput<typeof itunesAlbumSchema>;
 
 const outage = createOutagePause("iTunes");
+const previewPause = createOutagePause("iTunes previews", { pauseOnRateLimit: true });
 const limiter = createRateLimiter(150, { check: outage.check });
 
 function createItunesCache<Value>(ttlSeconds: number, maxEntries = 1000) {
@@ -77,39 +74,6 @@ export function scaleItunesArtwork(url: string | null | undefined, size = 600) {
   return url.replace(ITUNES_ARTWORK_SIZE, `/${size}x${size}$1`);
 }
 
-function isTrustedPreviewUrl(value: string | null | undefined): value is string {
-  if (!value) return false;
-  try {
-    const url = new URL(value);
-    const host = url.hostname.toLowerCase();
-    return (
-      url.protocol === "https:" && (host.endsWith(".apple.com") || host.endsWith(".mzstatic.com"))
-    );
-  } catch {
-    return false;
-  }
-}
-
-const normalizeAlbumName = (value: string | null | undefined) =>
-  normalizeTitle(String(value || "").replace(APPLE_RELEASE_SUFFIX, ""));
-
-const splitPrimaryArtist = (artistName: string) =>
-  normalizeTitle(artistName.split(/,|&|\s(?:feat\.?|ft\.?|with|x)\s/i)[0]);
-
-function artistMatches(
-  candidateArtist: string | undefined,
-  targetArtist: string,
-  mainArtist: string,
-) {
-  const normalized = normalizeTitle(candidateArtist);
-  if (!normalized) return false;
-  if (normalized === targetArtist || (mainArtist && normalized === mainArtist)) return true;
-  const candidatePrimary = splitPrimaryArtist(candidateArtist || "");
-  return Boolean(
-    candidatePrimary && (candidatePrimary === targetArtist || candidatePrimary === mainArtist),
-  );
-}
-
 async function searchItunes<Schema extends v.GenericSchema>(
   schema: LooseIntegrationSchema<Schema>,
   entity: "song" | "album",
@@ -135,57 +99,6 @@ async function searchItunes<Schema extends v.GenericSchema>(
   );
 }
 
-export function selectItunesTrackPreview(
-  candidates: ItunesSong[],
-  {
-    artistName,
-    trackName,
-    albumTitle,
-    durationMs,
-  }: {
-    artistName: string;
-    trackName: string;
-    albumTitle?: string | null;
-    durationMs?: number | null;
-  },
-) {
-  const targetArtist = normalizeTitle(artistName);
-  const targetTrack = normalizeTitle(trackName);
-  if (!targetArtist || !targetTrack) return null;
-  const mainArtist = splitPrimaryArtist(artistName);
-  const targetAlbum = albumTitle ? normalizeAlbumName(albumTitle) : "";
-  const wanted = durationMs && durationMs > 0 ? durationMs : null;
-  const gap = (candidate: ItunesSong) =>
-    wanted === null ? 0 : Math.abs((candidate.trackTimeMillis ?? Infinity) - wanted);
-
-  const playable = candidates
-    .filter(
-      (candidate) =>
-        isTrustedPreviewUrl(candidate.previewUrl) &&
-        artistMatches(candidate.artistName, targetArtist, mainArtist) &&
-        gap(candidate) <= MATCH_POLICY.maxDurationGapMs,
-    )
-    .sort((a, b) => {
-      const aAlbum = targetAlbum && normalizeAlbumName(a.collectionName) === targetAlbum ? 0 : 1;
-      const bAlbum = targetAlbum && normalizeAlbumName(b.collectionName) === targetAlbum ? 0 : 1;
-      if (aAlbum !== bAlbum) return aAlbum - bAlbum;
-      return gap(a) - gap(b);
-    });
-
-  return (
-    playable.find((candidate) => candidate.trackName?.toLowerCase() === trackName.toLowerCase()) ??
-    playable.find((candidate) => normalizeTitle(candidate.trackName) === targetTrack) ??
-    playable.find((candidate) => {
-      const candidateTrack = normalizeTitle(candidate.trackName);
-      return (
-        candidateTrack &&
-        (candidateTrack.includes(targetTrack) || targetTrack.includes(candidateTrack))
-      );
-    }) ??
-    null
-  );
-}
-
 export async function findItunesTrackPreview({
   artistName,
   trackName,
@@ -204,7 +117,7 @@ export async function findItunesTrackPreview({
   const cacheKey = `${artist}\0${track}`.toLowerCase();
   try {
     const candidates = await songSearchCache.load(cacheKey, () =>
-      searchItunes(itunesSongSchema, "song", `${artist} ${track}`, 4000),
+      previewPause.run(() => searchItunes(itunesSongSchema, "song", `${artist} ${track}`, 4000)),
     );
     const match = selectItunesTrackPreview(candidates, {
       artistName: artist,

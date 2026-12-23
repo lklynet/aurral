@@ -1,3 +1,4 @@
+import { GUEST } from "../../utils/server.ts";
 import { usePlaylistArtwork } from "../../hooks/usePlaylistArtwork.ts";
 import { lazy, Suspense, useEffect, useState, type ComponentProps } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
@@ -67,7 +68,7 @@ export default function PlaylistsPage() {
 
   const [handledRouteState, setHandledRouteState] = useState<unknown>(null);
   const { openImport, shareUrl } = routeStateOf(location.state);
-  if (openImport && handledRouteState !== location.state) {
+  if (!GUEST && openImport && handledRouteState !== location.state) {
     setHandledRouteState(location.state);
     setImportRequest(typeof shareUrl === "string" ? { initialShareUrl: shareUrl } : {});
   }
@@ -119,7 +120,9 @@ export default function PlaylistsPage() {
       return (
         <div className="native-library-state">
           <strong>No playlists yet</strong>
-          <span>Create or import a playlist.</span>
+          <span>
+            {GUEST ? "Playlists are saved in this browser." : "Create or import a playlist."}
+          </span>
           <div className="playlists-page__empty-actions">
             {creation.items.map(({ id, label, icon: Icon, onSelect }) => (
               <button
@@ -132,14 +135,16 @@ export default function PlaylistsPage() {
                 {label}
               </button>
             ))}
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => setImportRequest({})}
-            >
-              <Upload aria-hidden="true" />
-              Import playlist
-            </button>
+            {!GUEST && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setImportRequest({})}
+              >
+                <Upload aria-hidden="true" />
+                Import playlist
+              </button>
+            )}
           </div>
         </div>
       );
@@ -182,12 +187,16 @@ export default function PlaylistsPage() {
               menuLabel="Create playlist"
               items={[
                 ...creation.items,
-                {
-                  id: "import",
-                  label: "Import playlist",
-                  icon: Upload,
-                  onSelect: () => setImportRequest({}),
-                },
+                ...(!GUEST
+                  ? [
+                      {
+                        id: "import",
+                        label: "Import playlist",
+                        icon: Upload,
+                        onSelect: () => setImportRequest({}),
+                      },
+                    ]
+                  : []),
                 ...pluginActions,
               ]}
             />

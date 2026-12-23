@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import ArtworkImage from "./ArtworkImage";
 import {
   lazy,
@@ -376,6 +377,7 @@ function queuePlaylistTracks(tracks: QueueTrack[]) {
       normalizePlaylistTrackEntry({
         artistName: track.artist ?? "",
         trackName: track.title ?? "",
+        artworkUrl: track.artwork,
         albumName: track.album,
         artistMbid: track.artistMbid,
         albumMbid: track.albumMbid,
@@ -433,6 +435,37 @@ function PlayingFromSource({
   );
 }
 
+function AutoplayQueue({ entries, onReorder }: QueueListProps) {
+  const { autoplayEnabled, setAutoplayEnabled } = useAudioQueue();
+  const autoplayHeadingId = useId();
+  const autoplayToggleId = useId();
+  return (
+    <section className="player-queue__section" aria-labelledby={autoplayHeadingId}>
+      <div className="player-queue__section-header player-queue__autoplay-row">
+        <h3 id={autoplayHeadingId} className="player-queue__heading">
+          <label className="player-queue__autoplay-label" htmlFor={autoplayToggleId}>
+            Autoplay
+          </label>
+        </h3>
+        <PillToggle
+          id={autoplayToggleId}
+          className="player-queue__autoplay-toggle"
+          checked={autoplayEnabled}
+          onChange={(event) => setAutoplayEnabled(event.target.checked)}
+          aria-label="Autoplay similar music when the queue ends"
+        />
+      </div>
+      {entries.length > 0 ? (
+        <QueueList
+          entries={entries}
+          className="player-queue__list--autoplay"
+          onReorder={onReorder}
+        />
+      ) : null}
+    </section>
+  );
+}
+
 export function UpNextQueue({
   className = "",
   showOrigin = false,
@@ -443,20 +476,11 @@ export function UpNextQueue({
   onOriginNavigate?: () => void;
 }) {
   const audio = useAudioQueue();
-  const {
-    activeSource,
-    upcoming,
-    reorderUpcoming,
-    clearUpcoming,
-    autoplayEnabled,
-    setAutoplayEnabled,
-  } = audio;
+  const { activeSource, upcoming, reorderUpcoming, clearUpcoming } = audio;
   const { lounge, role } = useLounge();
   const { hasPermission } = useAuth();
   const { addToast } = useToast();
   const headingId = useId();
-  const autoplayHeadingId = useId();
-  const autoplayToggleId = useId();
   const queued = useMemo(() => upcoming.filter(({ track }) => !isAutoplayEntry(track)), [upcoming]);
   const autoplayed = useMemo(
     () => upcoming.filter(({ track }) => isAutoplayEntry(track)),
@@ -527,29 +551,7 @@ export function UpNextQueue({
           <QueueList entries={queued} onReorder={reorderQueued} />
         )}
       </section>
-      <section className="player-queue__section" aria-labelledby={autoplayHeadingId}>
-        <div className="player-queue__section-header player-queue__autoplay-row">
-          <h3 id={autoplayHeadingId} className="player-queue__heading">
-            <label className="player-queue__autoplay-label" htmlFor={autoplayToggleId}>
-              Autoplay
-            </label>
-          </h3>
-          <PillToggle
-            id={autoplayToggleId}
-            className="player-queue__autoplay-toggle"
-            checked={autoplayEnabled}
-            onChange={(event) => setAutoplayEnabled(event.target.checked)}
-            aria-label="Autoplay similar music when the queue ends"
-          />
-        </div>
-        {autoplayed.length > 0 ? (
-          <QueueList
-            entries={autoplayed}
-            className="player-queue__list--autoplay"
-            onReorder={reorderAutoplayed}
-          />
-        ) : null}
-      </section>
+      {!GUEST && <AutoplayQueue entries={autoplayed} onReorder={reorderAutoplayed} />}
     </div>
   );
 }

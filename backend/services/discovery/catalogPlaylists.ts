@@ -37,7 +37,7 @@ import {
   buildEditorialProfile,
   createEditorialFilter,
   isEditorialAllowed,
-  scoreEditorialEntry,
+  rankEditorial,
   type EditorialProfile,
   type ScoredEditorial,
 } from "./editorialScoring.ts";
@@ -863,18 +863,11 @@ export async function editorialSelection(
   const index = await getEditorialIndex();
   if (!index?.playlists.length) return null;
   const now = Date.now();
-  const day = Math.floor(now / 86_400_000);
   const week = Math.floor((now - 86_400_000) / WEEK);
   const taste = personalize ? playlistTaste(userId, now) : null;
   const tags = taste?.tags ?? getBlockedTagKeys(userId);
   const profile = buildEditorialProfile(userId, taste, now, timeZone);
-  const scored: ScoredEditorial[] = [];
-  for (const entry of index.playlists) {
-    const result = scoreEditorialEntry(entry, profile, now, day);
-    if (result) scored.push(result);
-  }
-  scored.sort((a, b) => b.score - a.score);
-
+  const { day, scored } = rankEditorial(index, profile, now);
   const legacyGenres: PlaylistGenre[] = [];
   const recommendations = async (limit = FOR_YOU_LIMIT) => {
     const picks: ReturnType<typeof catalogCard>[] = [];

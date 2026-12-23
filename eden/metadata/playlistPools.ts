@@ -5,7 +5,7 @@ import {
   type PlaylistGenre,
   type PlaylistEdition,
   type PlaylistPool,
-} from "../../backend/services/providers/metadataMappers.ts";
+} from "../../lib/metadataMappers.ts";
 import { createHash } from "node:crypto";
 import { decadeLabel } from "../../lib/browsePlaylists.ts";
 import type { Artist, Music } from "../outside/music.ts";
@@ -95,6 +95,11 @@ export function buildPlaylistPools(music: Music, imageOf: (id: string) => string
   return buildEditions(genres, pools, imageOf);
 }
 
+const EDITORIAL_COVER_STYLE: Record<string, "essentials" | "era" | "scene"> = {
+  essentials: "essentials",
+  decade: "era",
+};
+
 function buildEditions(
   genres: PlaylistGenre[],
   pools: Map<string, PlaylistPool>,
@@ -127,6 +132,9 @@ function buildEditions(
       membership.set(prefix, artists);
     }
   };
+  const newestFirst = (a: { year: number | null }, b: { year: number | null }) =>
+    (b.year ?? 0) - (a.year ?? 0);
+  const latest = new Map<string, PublishedTrack>();
   const blends = new Map<string, PublishedTrack>();
   const keys = ["rock", "pop", "alternative-rock"];
   for (const { key, name } of genres) {
@@ -140,6 +148,9 @@ function buildEditions(
         const track = pick(tracks);
         return track ? [{ ...track, artistId: id, artistName: name, genres }] : [];
       });
+    for (const track of select((songs) => songs.toSorted(newestFirst)[0])) {
+      latest.set(track.artistId, track);
+    }
     const staples = select((songs) => songs[0]);
     publish("essentials-" + key, name + " Essentials", [key], "essentials", staples);
     publish(
@@ -171,5 +182,22 @@ function buildEditions(
     }
   }
   publish("blend-pop-rock", "Alternative Rock + Pop + Rock", keys, "blend", [...blends.values()]);
-  return { genres, pools, playlists, editions, membership };
+  publish("pulse-fresh", "Fresh releases", [], "fresh", [...latest.values()].sort(newestFirst));
+  const editorial = {
+    version: 2,
+    channels: genres.map(({ key, name }) => ({ key, name })),
+    moods: [],
+    moments: [],
+    playlists: playlists.map(({ kind, ...entry }) => ({
+      ...entry,
+      archetype: kind === "blend" || kind === "era" ? "scene" : kind,
+      channels: entry.genres,
+      tier: kind === "essentials" ? 1 : 2,
+      description: "",
+      coverStyle: EDITORIAL_COVER_STYLE[kind] ?? "scene",
+      spotlight: kind === "essentials",
+      trackCount: EDITION_SIZE,
+    })),
+  };
+  return { genres, pools, playlists, editions, membership, editorial };
 }

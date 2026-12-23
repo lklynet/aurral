@@ -15,9 +15,10 @@ const [
   { dbOps, userOps },
   { app },
   { deezerGetArtistTopTracksById, deezerGetAlbumTracks },
-  { http },
+  { http, HttpError },
   { createSession },
   { clearItunesCaches },
+  { resumePausedServices },
 ] = await setupIsolatedBackend(
   "deezer-preview",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -27,6 +28,7 @@ const [
   () => import("../../lib/http.ts"),
   () => import("../../backend/config/session-helpers.ts"),
   () => import("../../backend/services/apiClients/itunes.ts"),
+  () => import("../../backend/services/apiClients/outagePause.ts"),
 );
 
 let server: import("node:http").Server;
@@ -56,6 +58,7 @@ beforeAll(async () => {
 beforeEach(() => {
   resetDatabase(db);
   clearItunesCaches();
+  resumePausedServices();
   dbOps.updateSettings({
     onboardingComplete: true,
     integrations: { general: { authUser: "test", authPassword: "password" } },
@@ -356,4 +359,53 @@ test("profile artwork matches mixed-case Library MBIDs across aliases and skips 
   transientFails = false;
   const recovered = await art(`artist=Outage+Artist&album=Outage+Album&mbid=${transientMbid}`);
   assert.equal(recovered.status, 302);
+});
+
+test("the authenticated clip fallback searches Deezer without retrying iTunes", async () => {
+  const link = signedLink("53", Date.now());
+  const requests = stubDeezer({
+    "https://api.deezer.com/search/track": () => ({
+      data: [{ id: 53, title: "Signal", artist: { name: "Beacon" }, duration: 231, preview: link }],
+    }),
+  });
+  const user = userOps.createUser("fallback", "password-hash");
+  assert.ok(user);
+  const path = "/api/deezer/preview?artist=Beacon&track=Signal&durationMs=231200&provider=deezer";
+  assert.equal((await requestPreview(path)).status, 401);
+  const token = createSession(user.id).token;
+  const result = await requestPreview(path + "&token=" + token);
+  assert.equal(result.status, 302);
+  assert.equal(result.headers.get("Location"), link);
+  assert.equal(
+    (await requestPreview(path.replace("231200", "120000") + "&token=" + token)).status,
+    404,
+  );
+  assert.deepEqual(requests, ["https://api.deezer.com/search/track"]);
+});
+
+test("self-hosted previews pause rate-limited providers separately and recover", async () => {
+  const user = userOps.createUser("throttle", "password-hash");
+  assert.ok(user);
+  const path = "/api/deezer/preview?artist=Beacon&track=Test&token=" + createSession(user.id).token;
+  const get = vi.spyOn(http, "get").mockImplementation(async (url) => {
+    if (String(url).includes("itunes.apple.com")) {
+      throw new HttpError(
+        "rate limited",
+        { method: "GET", url: String(url) },
+        {
+          response: { status: 429, data: null, headers: {}, statusText: "Too Many Requests" },
+        },
+      );
+    }
+    return { status: 200, headers: {}, statusText: "OK", data: { error: { code: 4 } } };
+  });
+  for (const suffix of ["", "&provider=deezer"]) {
+    await requestPreview(path + suffix);
+    await requestPreview(path + suffix);
+  }
+  assert.equal(get.mock.calls.length, 2);
+  vi.advanceTimersByTime(61000);
+  await requestPreview(path);
+  await requestPreview(path + "&provider=deezer");
+  assert.equal(get.mock.calls.length, 4);
 });

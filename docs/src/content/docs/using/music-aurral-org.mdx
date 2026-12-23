@@ -1,13 +1,27 @@
 ---
 title: music.aurral.org
-description: Use your Aurral from any browser at one address.
+description: Browse Aurral as a guest or connect to your own server in a browser.
 ---
 
-[music.aurral.org](https://music.aurral.org/) is the Aurral app, hosted once, that connects to your own server. Your music, artwork, and account go straight between your browser and your server. aurral.org only serves the app.
+Open [music.aurral.org](https://music.aurral.org/) to try Aurral before you install it. If you're already connected, it opens your server.
 
-## Start
+## Browse as a guest
 
-There are two ways in:
+Search for an artist, open an album, or explore public playlists in Discover. Favorite an artist or album to shape **For you**. You can also favorite a public playlist or make a playlist of your own. **Share** gives you a link to a public catalog page. Playlists you create stay private to this browser.
+
+The web player requests public metadata from [AurralBrainz](/integrations/metadata/) and public playlists through music.aurral.org. Choose **Preview** to hear a short clip in Aurral’s player when available. If the iTunes clip is missing or fails to start, the player tries Deezer.
+
+Open **Discover > Trending** to browse songs, albums, artists and genre charts. Select a country to change the chart. The web player and self-hosted servers use the same regional charts from AurralBrainz. **Worldwide** uses the US feed. Rankings can change between refreshes, and chart history depends on when you visit.
+
+Open **Shows** (under **More** on mobile) and choose a location to see concerts within 250 miles. **Saved** matches artists from your favorites and playlists. Artist pages show tour dates even without a location.
+
+**Your location** uses Cloudflare’s approximate location for your connection. **Enter a location** looks up a ZIP or postal code through Zippopotam.us. Add a two-letter country code if a postal code could refer to more than one country. The public catalog receives coordinates rounded to whole degrees. Your browser matches the shows to artists and calculates distances. Select your city and choose **Clear location** to forget it.
+
+Guest favorites, playlists, recommendation feedback, chart history, country and location live in this browser on this device. Anyone using the same browser profile can see them. Clearing site data removes them.
+
+## Connect to your server
+
+Choose **Sign in** (under **More** on mobile) to use your own Library and player. Your browser talks directly to your server for your account, artwork and music.
 
 - **Continue with Aurral.** If your server has [Aurral Connect](/using/connect/) and allows it, sign in with your [Aurral account](/using/accounts/) and pick your server, no password needed.
 - **Custom server.** Enter your server's HTTPS address (Tailscale or your own domain) and sign in with your username and password. This works for any server this device can reach.
@@ -15,6 +29,12 @@ There are two ways in:
 On your server, **Settings > Profile > Devices** also has an **Open** button next to music.aurral.org. It shows when you're on an HTTPS address or the server has Aurral Connect online, and it signs you in for you (including if you use SSO or a sign-in proxy).
 
 Add more servers, switch between them, or remove an offline server from the user menu and server picker. Switching between servers reloads the app.
+
+## Keep your guest saves
+
+Sign in on music.aurral.org in the same browser profile. On a compatible server, choose **Copy** to add your guest favorites and playlists to the account shown. Aurral uses tracks already in your Library and saves any missing tracks without downloading them. You need playlist access to copy playlists.
+
+Choose **Keep here only** to leave the saves in this browser. Aurral asks once per account on each server. Either way, the originals stay here. Later edits stay separate. Opening a different address, including your server's own address, can't access the guest saves on music.aurral.org.
 
 ## Your server needs an HTTPS address
 

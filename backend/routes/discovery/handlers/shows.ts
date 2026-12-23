@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import * as v from "valibot";
+import { locationChoice } from "../../../../lib/showLocation.ts";
 import { requireAuth } from "../../../middleware/guards.ts";
 import type { AppEnv } from "../../../middleware/requestUser.ts";
 import { validate } from "../../../middleware/validate.ts";
@@ -14,18 +15,8 @@ import {
 import { asAppError } from "../../../../lib/errors.ts";
 
 const locationQuery = v.object({ zip: v.optional(v.string()), country: v.optional(v.string()) });
-const choice = v.variant("mode", [
-  v.object({ mode: v.literal("none") }),
-  v.object({ mode: v.literal("ip") }),
-  v.object({
-    mode: v.literal("zip"),
-    zip: v.pipe(v.string(), v.trim(), v.nonEmpty()),
-    country: v.optional(v.string()),
-  }),
-]);
-
 export default new Hono<AppEnv>()
-  .put("/nearby-shows/location", requireAuth, validate("json", choice), async (c) => {
+  .put("/nearby-shows/location", requireAuth, validate("json", locationChoice), async (c) => {
     const input = c.req.valid("json");
     try {
       const location =

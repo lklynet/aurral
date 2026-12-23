@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import { parseResponse } from "hono/client";
 import { discoveryClient } from "../utils/api/clients/discovery";
 import { queryKeys } from "../queryClient";
@@ -24,7 +25,7 @@ export function useMadeForYou({ enabled = true } = {}) {
   const { user } = useAuth();
   return useQuery({
     ...madeForYouQueryOptions(user?.id),
-    enabled: !!user && enabled,
+    enabled: !GUEST && !!user && enabled,
     refetchInterval: () => {
       const now = new Date();
       const next = new Date(now);

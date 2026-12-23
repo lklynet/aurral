@@ -72,6 +72,8 @@ export const API_FEATURES = [
   "artistAppearsOnTracks",
   "flowFavorites",
   "manualSearchTools",
+  "guestCollectionImport",
+  "deezerClipFallback",
   DESKTOP_API_FEATURE,
   DESKTOP_HUB_SIGN_IN_FEATURE,
   DESKTOP_OIDC_SIGN_IN_FEATURE,

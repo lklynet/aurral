@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import * as v from "valibot";
 import { test } from "vite-plus/test";
+import { music } from "../catalogue/fixtures.ts";
 import { subsonic } from "../seed.ts";
 import { LOGIN } from "../state.ts";
 import { api, aurralRows, getJson, ports, until } from "./eden.ts";
@@ -81,14 +82,16 @@ test("search, lyrics, discovery and charts fill from Eden's catalogue", async ()
   });
 
   const charts = v.looseObject({
-    songs: v.nullable(v.looseObject({})),
+    songs: v.nullable(v.looseObject({ items: v.array(v.looseObject({ trackName: v.string() })) })),
     genres: v.array(v.unknown()),
   });
   await until(
     "the trending charts to fill",
     async () => {
       const trending = v.parse(charts, await api.get("/discover/trending"));
-      return trending.songs !== null && trending.genres.length > 0;
+      return (
+        trending.songs?.items[0]?.trackName === music.hits[0]?.title && trending.genres.length > 0
+      );
     },
     240_000,
   );

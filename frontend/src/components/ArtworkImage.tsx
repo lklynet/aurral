@@ -1,4 +1,5 @@
 import { useState, type ComponentProps } from "react";
+import { isGuestArtwork, useGuestArtwork } from "../utils/guestArtwork.ts";
 import {
   imageSizes,
   originalImage,
@@ -73,6 +74,31 @@ function DirectImage({ src, onError, ...props }: ImageProps & { src: string }) {
   );
 }
 
+function GuestImage({ src, thumbnail, ...props }: ArtworkImageProps) {
+  const [visible, setVisible] = useState(
+    props.loading === "eager" || typeof IntersectionObserver === "undefined",
+  );
+  const { src: image, isError } = useGuestArtwork(src, visible);
+  if (image) return <ArtworkImage {...props} thumbnail={thumbnail} src={image} />;
+  return (
+    <img
+      {...props}
+      alt=""
+      style={{ ...props.style, visibility: "hidden" }}
+      srcSet={undefined}
+      src={isError ? "data:," : undefined}
+      ref={(node) => {
+        if (!node || visible) return;
+        const observer = new IntersectionObserver((entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) setVisible(true);
+        });
+        observer.observe(node);
+        return () => observer.disconnect();
+      }}
+    />
+  );
+}
+
 export default function ArtworkImage({
   src,
   thumbnail = true,
@@ -82,6 +108,20 @@ export default function ArtworkImage({
   referrerPolicy = "no-referrer",
   ...props
 }: ArtworkImageProps) {
+  if (import.meta.env.VITE_HOSTED && isGuestArtwork(src)) {
+    return (
+      <GuestImage
+        key={src}
+        {...props}
+        src={src}
+        thumbnail={thumbnail}
+        sizes={sizes}
+        loading={loading}
+        decoding={decoding}
+        referrerPolicy={referrerPolicy}
+      />
+    );
+  }
   const variants = thumbnail ? imageSizes(src) : [];
   if (variants.length) {
     return (

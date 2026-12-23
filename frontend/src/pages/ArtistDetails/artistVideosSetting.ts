@@ -1,3 +1,8 @@
 import { userToggle } from "../../hooks/userToggle.ts";
+import { GUEST } from "../../utils/server.ts";
 
-export const { use: useArtistVideos } = userToggle("artist-videos", true);
+const videos = userToggle("artist-videos", true);
+
+export function useArtistVideos() {
+  return videos.use() && !GUEST;
+}

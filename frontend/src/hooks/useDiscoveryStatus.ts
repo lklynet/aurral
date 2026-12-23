@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
@@ -21,7 +22,7 @@ export function useDiscoveryStatus({ enabled = true } = {}) {
     queryKey: queryKeys.discoveryStatus(userId),
     queryFn: ({ signal }) =>
       parseResponse(discoveryClient.status.$get(undefined, { init: { signal } })),
-    enabled,
+    enabled: enabled && !GUEST,
     staleTime: 5_000,
     refetchOnWindowFocus: true,
     refetchInterval: (current) => (current.state.data?.isUpdating ? UPDATING_POLL_MS : false),

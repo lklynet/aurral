@@ -6,7 +6,10 @@ import {
 } from "../../../services/catalogFavorites.ts";
 import { Hono } from "hono";
 import * as v from "valibot";
-import { requireAuth } from "../../../middleware/guards.ts";
+import { guestImport } from "../../../../lib/guestCollection.ts";
+import { hasPermission } from "../../../services/auth.ts";
+import { importGuestCollection } from "../../../services/guestCollection.ts";
+import { requireAuth, requireUserAccount } from "../../../middleware/guards.ts";
 import type { AppEnv } from "../../../middleware/requestUser.ts";
 import { validate } from "../../../middleware/validate.ts";
 import {
@@ -57,6 +60,21 @@ const restoreInput = v.object({
 });
 
 export default new Hono<AppEnv>()
+  .post(
+    "/guest-collection",
+    requireAuth,
+    requireUserAccount,
+    validate("json", guestImport),
+    (c) => {
+      const user = c.var.user;
+      const collection = c.req.valid("json");
+      if (collection.playlists.length && !hasPermission(user, "accessPlaylists")) {
+        return c.json({ error: "Playlist access required" }, 403);
+      }
+      importGuestCollection(user.id, collection);
+      return c.json({ success: true }, 200);
+    },
+  )
   .get("/favorites", requireAuth, (c) => c.json(getCatalogFavorites(c.var.user.id), 200))
   .put(
     "/favorites",

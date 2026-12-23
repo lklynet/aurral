@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import { useCallback, useEffect } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { useWebSocketChannel } from "./useWebSocket";
@@ -26,7 +27,7 @@ export function usePlaylistStatusQuery({ enabled = true } = {}) {
     ...playlistStatusQueryOptions(),
     enabled,
     refetchInterval: (currentQuery) => {
-      if (!enabled || socketConnected) return false;
+      if (GUEST || !enabled || socketConnected) return false;
       if (typeof document !== "undefined" && document.hidden) return false;
       const status = currentQuery.state.data;
       const active =

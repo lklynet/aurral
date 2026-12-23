@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import { useLocation } from "react-router";
 import RouteLink from "./RouteLink";
 import { useCallback, useMemo, type SyntheticEvent } from "react";
@@ -126,7 +127,11 @@ function buildSidebarNavItems(
     { path: "/flows", label: "Flows", icon: AudioWaveform, permission: "accessFlows" },
     { path: `/shows/${DEFAULT_SHOWS_FILTER}`, label: "Shows", icon: Ticket, section: "shows" },
   ];
-  const filtered = items.filter((item) => !item.permission || hasPermission(item.permission));
+  const filtered = items.filter(
+    (item) =>
+      (!GUEST || item.section !== "library") &&
+      (!item.permission || hasPermission(item.permission)),
+  );
   const titleCounts = new Map<string, number>();
   for (const home of pinnedHomes) {
     titleCounts.set(home.title, (titleCounts.get(home.title) ?? 0) + 1);
@@ -151,7 +156,7 @@ function isSidebarItemActive(
 
 function useSidebarSupporter(isDesktop: boolean) {
   const afterPaint = useAfterPaint();
-  const { data } = useSupporter(isDesktop && afterPaint);
+  const { data } = useSupporter(!GUEST && isDesktop && afterPaint);
   return { supporter: data?.supporter === true, showPrompt: isDesktop && data?.showPrompt };
 }
 

@@ -1,9 +1,11 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { parseResponse, type InferRequestType } from "hono/client";
 import { catalogIdentity } from "../../../lib/catalogFavorite.ts";
+import { GUEST } from "../utils/server.ts";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
 import { queryClient, queryKeys } from "../queryClient";
+import { getApiErrorText } from "../utils/api/errors";
 import { discoveryClient } from "../utils/api/clients/discovery";
 import { clearLibraryFavoritesCache, clearLibraryPageCache } from "../utils/api/endpoints/library";
 import { useFavoriteChanges } from "./useLibraryFavorite";
@@ -51,7 +53,10 @@ export function useCatalogFavoriteChange(key = "") {
       await queryClient.invalidateQueries({ queryKey: queryKeys.catalogFavorites });
       return result.starredAt;
     },
-    onError: () => toast.showError("Couldn’t update favorites. Try again."),
+    onError: (error) =>
+      toast.showError(
+        (GUEST && getApiErrorText(error, "message")) || "Couldn’t update favorites. Try again.",
+      ),
     onSuccess: (starredAt, change) => {
       if (change.starred && change.source === "menu" && !change.starredAt) {
         toast.showSuccess(`Added ${change.item.name} to favorites`);
@@ -75,7 +80,7 @@ export function useCatalogFavoriteChange(key = "") {
   };
 }
 
-export function useCatalogFavorite(item: CatalogFavorite | null) {
+export function useCatalogFavorite(item: CatalogFavorite | null, image?: string | null) {
   const key = item ? favoriteKey(item) : "";
   const { mutate, isPending, saving } = useCatalogFavoriteChange(key);
   const { data, isError, refetch } = useCatalogFavorites(Boolean(item));
@@ -85,7 +90,10 @@ export function useCatalogFavorite(item: CatalogFavorite | null) {
       void refetch();
       return;
     }
-    if (item && data && !isPending) mutate({ item, starred: !active }, source);
+    if (item && data && !isPending) {
+      const favorite = GUEST && image ? { ...item, image } : item;
+      mutate({ item: favorite, starred: !active }, source);
+    }
   };
   return { active, pending: isPending || (!data && !isError), onToggle };
 }

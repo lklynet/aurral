@@ -33,7 +33,13 @@ function resolveOwnedFields(track: DeezerPreviewTrack, owned: OwnedTrack | null)
   return {
     streamUrl: owned
       ? buildAuthenticatedApiUrl(owned.streamPath)
-      : clipUrl(track.preview_url, track.artistName, track.trackName, track.durationMs) || null,
+      : clipUrl(
+          track.preview_url,
+          track.artistName,
+          track.trackName,
+          track.durationMs,
+          track.albumName,
+        ) || null,
     streamFormat: owned?.streamFormat ?? null,
     artworkUrl: resolveAuthenticatedApiAssetUrl(owned?.artworkUrl || track.artworkUrl) || null,
     libraryTrackId: owned?.libraryTrackId ?? null,

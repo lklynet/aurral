@@ -25,6 +25,7 @@ const CAA_COVER =
 const LIDARR_COVER =
   /^(https?:\/\/imagecache\.lidarr\.audio\/v1\/caa\/[^/?#]+\/[^/?#]+)-(?:250|500|1200)(\.[a-z]+)$/i;
 const COVER_ARCHIVE_WIDTHS = [250, 500, 1200];
+const TICKETMASTER = /^(https:\/\/s\d+\.ticketm\.net\/dam\/[ae]\/[a-f0-9]{3}\/[a-f0-9-]+_)SOURCE$/i;
 const ARTIST_PHOTO = /^https?:\/\/r2\.theaudiodb\.com\/images\/media\/artist\/thumb\/[^/?#]+$/i;
 const WIKIMEDIA_COMMONS =
   /^(https:\/\/upload\.wikimedia\.org\/wikipedia\/commons)\/([0-9a-f]\/[0-9a-f]{2}\/([^/?#]+\.(?:jpe?g|png)))$/i;
@@ -114,6 +115,14 @@ export function imageSizes(url: string): ImageSize[] {
       url: `${apple[1]}${width}x${width}${apple[2]}`,
       width,
     }));
+  }
+  const show = url.match(TICKETMASTER);
+  if (show) {
+    return [
+      { url: show[1] + "ARTIST_PAGE_3_2.jpg", width: 305 },
+      { url: show[1] + "RETINA_PORTRAIT_3_2.jpg", width: 640 },
+      { url: show[1] + "RETINA_LANDSCAPE_16_9.jpg", width: 1136 },
+    ];
   }
   const archiveSizes = caaImageSizes(url);
   if (archiveSizes) return archiveSizes;
