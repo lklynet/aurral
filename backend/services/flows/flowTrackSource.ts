@@ -599,7 +599,7 @@ export class FlowTrackSource {
           deezerId: null,
           title: album.title,
           year: Number(getYear(album.firstReleaseDate)),
-          listeners: album.listeners ?? null,
+          listeners: album.listeners,
           type: album.type,
           secondaryTypes: album.secondaryTypes,
         });
@@ -636,6 +636,27 @@ export class FlowTrackSource {
     );
   }
 
+  _selectMetadataYearTrack(
+    albumTracks: Awaited<ReturnType<FlowTrackSource["_getMetadataAlbumTrackList"]>>,
+    topKeys: ReadonlySet<string>,
+    topMbids: ReadonlySet<string>,
+    deepDive: boolean,
+  ): {
+    priority: YearFallbackCandidate["priority"];
+    track: Awaited<ReturnType<FlowTrackSource["_getMetadataAlbumTrackList"]>>[number] | undefined;
+  } {
+    if (deepDive) return { priority: "fallback", track: shuffle(albumTracks)[0] };
+    const known = albumTracks.filter(
+      (track) =>
+        topKeys.has(this._releaseKey(track.title)) ||
+        Boolean(track.recordingId && topMbids.has(track.recordingId)),
+    );
+    if (known.length > 0) return { priority: "top", track: shuffle(known)[0] };
+    const popular = albumTracks.filter((track) => track.popular);
+    if (popular.length > 0) return { priority: "popular", track: shuffle(popular)[0] };
+    return { priority: "fallback", track: shuffle(albumTracks)[0] };
+  }
+
   async _pickFallbackTrackFromYearRelease(
     release: YearRelease,
     isOwned: (title: string) => boolean,
@@ -650,29 +671,15 @@ export class FlowTrackSource {
       const albumTracks = (
         await this._getMetadataAlbumTrackList(release.albumMbid).catch(() => [])
       ).filter((track) => track.title && !isOwned(track.title));
-      const known = albumTracks.filter(
-        (track) =>
-          topKeys.has(this._releaseKey(track.title)) ||
-          (track.recordingId && topMbids.has(track.recordingId)),
+      const { priority, track } = this._selectMetadataYearTrack(
+        albumTracks,
+        topKeys,
+        topMbids,
+        deepDive,
       );
-      const popular = albumTracks.filter((track) => track.popular);
-      const pool = deepDive
-        ? albumTracks
-        : known.length
-          ? known
-          : popular.length
-            ? popular
-            : albumTracks;
-      const track = shuffle(pool)[0];
       if (!track) return null;
       return {
-        priority: deepDive
-          ? "fallback"
-          : known.length
-            ? "top"
-            : popular.length
-              ? "popular"
-              : "fallback",
+        priority,
         pick: {
           trackName: track.title,
           albumName: release.title,
@@ -687,13 +694,16 @@ export class FlowTrackSource {
     const albumTracks = (await deezerGetAlbumTracks(release.deezerId).catch(() => [])).filter(
       (track) => !isOwned(track.trackName),
     );
-    const known = albumTracks.filter((track) => topKeys.has(this._releaseKey(track.trackName)));
-    const track = known.length
-      ? shuffle(known)[0]
-      : [...albumTracks].sort((left, right) => right.rank - left.rank)[0];
+    const known = deepDive
+      ? []
+      : albumTracks.filter((track) => topKeys.has(this._releaseKey(track.trackName)));
+    let track: (typeof albumTracks)[number] | undefined;
+    if (deepDive) track = shuffle(albumTracks)[0];
+    else if (known.length > 0) track = shuffle(known)[0];
+    else track = [...albumTracks].sort((left, right) => right.rank - left.rank)[0];
     if (!track) return null;
     return {
-      priority: known.length ? "top" : "fallback",
+      priority: known.length > 0 ? "top" : "fallback",
       pick: {
         trackName: track.trackName,
         albumName: release.title,
@@ -701,6 +711,37 @@ export class FlowTrackSource {
         releaseYear: String(release.year),
       },
     };
+  }
+
+  _orderYearFallbackReleases(releases: YearRelease[], deepDive: boolean) {
+    if (deepDive) return shuffle(releases);
+    const isLiveOrCompilation = (release: YearRelease) =>
+      [release.type, ...release.secondaryTypes]
+        .map((type) =>
+          String(type || "")
+            .trim()
+            .toLowerCase(),
+        )
+        .some((type) => type === "live" || type === "compilation");
+    return [...releases].sort((left, right) => {
+      const quality = Number(isLiveOrCompilation(left)) - Number(isLiveOrCompilation(right));
+      return quality || (right.listeners ?? 0) - (left.listeners ?? 0);
+    });
+  }
+
+  _selectBestYearFallback(
+    fallbackPicks: readonly (YearFallbackCandidate | null)[],
+    deepDive: boolean,
+  ) {
+    const available = fallbackPicks.filter(
+      (candidate): candidate is YearFallbackCandidate => candidate !== null,
+    );
+    if (deepDive) return available[0]?.pick ?? null;
+    const known = available.find((candidate) => candidate.priority === "top");
+    if (known) return known.pick;
+    const popular = available.find((candidate) => candidate.priority === "popular");
+    if (popular) return popular.pick;
+    return available[0]?.pick ?? null;
   }
 
   async _pickTrackInYears(
@@ -736,20 +777,7 @@ export class FlowTrackSource {
         releaseYear: String(hitRelease.year),
       };
     }
-    const isLiveOrCompilation = (release: YearRelease) =>
-      [release.type, ...release.secondaryTypes]
-        .map((type) =>
-          String(type || "")
-            .trim()
-            .toLowerCase(),
-        )
-        .some((type) => type === "live" || type === "compilation");
-    const orderedReleases = deepDive
-      ? shuffle(releases)
-      : [...releases].sort((left, right) => {
-          const quality = Number(isLiveOrCompilation(left)) - Number(isLiveOrCompilation(right));
-          return quality || (right.listeners ?? 0) - (left.listeners ?? 0);
-        });
+    const orderedReleases = this._orderYearFallbackReleases(releases, deepDive);
     const fallbackPicks = await Promise.all(
       orderedReleases
         .slice(0, 3)
@@ -757,15 +785,7 @@ export class FlowTrackSource {
           this._pickFallbackTrackFromYearRelease(release, isOwned, topTracks, deepDive),
         ),
     );
-    const available = fallbackPicks.filter(
-      (candidate): candidate is YearFallbackCandidate => candidate !== null,
-    );
-    if (deepDive) return available[0]?.pick ?? null;
-    const known = available.filter((candidate) => candidate.priority === "top");
-    if (known.length > 0) return known[0]?.pick ?? null;
-    const popular = available.filter((candidate) => candidate.priority === "popular");
-    if (popular.length > 0) return popular[0]?.pick ?? null;
-    return available[0]?.pick ?? null;
+    return this._selectBestYearFallback(fallbackPicks, deepDive);
   }
 
   async _pickTrack(
