@@ -77,6 +77,8 @@ const LEVELING_TARGET_LUFS = -14;
 const LOUDNESS_HEADER = "X-Aurral-Loudness";
 const HAVE_METADATA = 1;
 const PREVIEW_START_SECONDS = 5;
+const RAMP_VOL_DEFAULT_DURATION_MS = 750;
+const RAMP_VOL_INTERVAL_MS = 10;
 
 export function levelingGain(lufs: number) {
   return Math.min(1, 10 ** ((LEVELING_TARGET_LUFS - lufs) / 20));
@@ -136,6 +138,8 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
   let smartRepeat = false;
   let leveling = true;
   let snapshot: AudioSnapshot = IDLE_SNAPSHOT;
+  let rampTimer: ReturnType<typeof setInterval> | null = null;
+  let rampId = 0;
   let outputSnapshot: AudioOutputEngineSnapshot = {
     supportsSinkId: typeof outputNode.setSinkId === "function",
     sinkId: typeof outputNode.sinkId === "string" ? outputNode.sinkId : "",
@@ -182,7 +186,48 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
   const volumeFor = (entry: AudioEntry) => volume * (leveling ? (entry.gain ?? 1) : 1);
 
   const applyVolume = () => {
+    cancelRamp(); // invalidate any existing volume ramp
     smart.setVolume(current ? volumeFor(current) : volume);
+  };
+
+  const cancelRamp = () => {
+    rampId++;
+    if (rampTimer !== null) {
+      clearInterval(rampTimer);
+      rampTimer = null;
+    }
+  };
+
+  const rampVolume = (target: number, durationMs = RAMP_VOL_DEFAULT_DURATION_MS) => {
+    cancelRamp(); // two volume ramps shouldn't run concurrently
+
+    // every ramp has a unique ID tracked in the AudioEngine state;
+    // if this ID changes, the current volume ramp halts
+    const currRampId = rampId;
+    const startVolume = volume;
+    const startTime = performance.now();
+
+    const timer = setInterval(() => {
+      if (currRampId !== rampId) {
+        clearInterval(timer);
+        return;
+      }
+
+      // interpolate volume linearly over the duration of the ramp
+      const elapsed = performance.now() - startTime;
+      const progress = Math.min(elapsed / durationMs, 1);
+      const newVolume = startVolume + (target - startVolume) * progress;
+
+      smart.setVolume(newVolume);
+
+      if (progress >= 1) {
+        clearInterval(timer);
+        rampTimer = null;
+        rampId++; // ramp is complete, invalidate
+      }
+    }, RAMP_VOL_INTERVAL_MS);
+
+    rampTimer = timer; // store setInterval reference for cancelRamp
   };
 
   const rememberLoudness = (src: string, loudness: Loudness) => {
@@ -202,9 +247,9 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
 
   const levelWhenKnown = (entry: AudioEntry) => {
     void entry.loudness?.lufs.then((lufs) => {
-      if (lufs === null || current !== entry || entry.started) return;
+      if (lufs === null || current !== entry) return;
       entry.gain = levelingGain(lufs);
-      applyVolume();
+      rampVolume(volumeFor(entry));
     });
   };
 

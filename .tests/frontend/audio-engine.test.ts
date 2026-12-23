@@ -331,13 +331,17 @@ function stubDeferredLoudness(t: import("vite-plus/test").TestContext) {
   return { answers, levelled: 0.5 * levelingGain(-6) };
 }
 
-test("a queued track is levelled only when its loudness arrives before it plays", async (t) => {
+test("a queued track is levelled when its loudness arrives before or after playback starts", async (t) => {
   const { answers, levelled } = stubDeferredLoudness(t);
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+  t.onTestFinished(() => {
+    vi.useRealTimers();
+  });
 
-  for (const [answeredAt, volume] of [
-    ["before the track loads", levelled],
-    ["while it is starting", levelled],
-    ["after it started", 0.5],
+  for (const answeredAt of [
+    "before the track loads",
+    "while it is starting",
+    "after it started",
   ] as const) {
     answers.length = 0;
     const { engine, nodes } = setup();
@@ -361,8 +365,62 @@ test("a queued track is levelled only when its loudness arrives before it plays"
     await flushPromises();
 
     assert.equal(answers.length, 2, answeredAt);
-    assert.equal(active.volume, volume, answeredAt);
+    vi.advanceTimersByTime(750);
+    assert.equal(active.volume, levelled, answeredAt);
   }
+});
+
+test("late loudness ramps volume from its current level to the levelled target", async (t) => {
+  const { answers, levelled } = stubDeferredLoudness(t);
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+  t.onTestFinished(() => {
+    vi.useRealTimers();
+  });
+
+  const { engine, nodes } = setup();
+  engine.setLeveling(true);
+  engine.setVolume(0.5);
+  engine.load({ src: "https://aurral.test/api/tracks/first" });
+  const active = nodes[0];
+  assert.ok(active);
+  active.start();
+
+  answers[0]?.();
+  await flushPromises();
+  assert.equal(active.volume, 0.5);
+
+  vi.advanceTimersByTime(370);
+  assert.equal(active.volume, 0.5 + (levelled - 0.5) * (370 / 750));
+
+  vi.advanceTimersByTime(750);
+  assert.equal(active.volume, levelled);
+});
+
+test("changing volume cancels a late-loudness ramp", async (t) => {
+  const { answers } = stubDeferredLoudness(t);
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+  t.onTestFinished(() => {
+    vi.useRealTimers();
+  });
+
+  const { engine, nodes } = setup();
+  engine.setLeveling(true);
+  engine.setVolume(0.5);
+  engine.load({ src: "https://aurral.test/api/tracks/first" });
+  const active = nodes[0];
+  assert.ok(active);
+  active.start();
+
+  answers[0]?.();
+  await flushPromises();
+  vi.advanceTimersByTime(370);
+
+  const updatedVolume = 0.4 * levelingGain(-6);
+  engine.setVolume(0.4);
+  assert.equal(active.volume, updatedVolume);
+
+  vi.advanceTimersByTime(750);
+  assert.equal(active.volume, updatedVolume);
 });
 
 test("replaying a track applies its cached loudness without another HEAD request", async (t) => {
@@ -392,6 +450,10 @@ test("replaying a track applies its cached loudness without another HEAD request
 
 test("repeat-one keeps loudness when the same src loads again", async (t) => {
   const { answers, levelled } = stubDeferredLoudness(t);
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+  t.onTestFinished(() => {
+    vi.useRealTimers();
+  });
   const src = "https://aurral.test/api/tracks/repeated";
 
   for (const answeredAt of ["before the replay", "after the replay"] as const) {
@@ -411,6 +473,7 @@ test("repeat-one keeps loudness when the same src loads again", async (t) => {
     if (answeredAt === "before the replay") {
       answers[0]?.();
       await flushPromises();
+      vi.advanceTimersByTime(750);
     }
 
     active.finish();
@@ -422,6 +485,7 @@ test("repeat-one keeps loudness when the same src loads again", async (t) => {
       answers[0]?.();
     }
     await flushPromises();
+    vi.advanceTimersByTime(750);
 
     assert.equal(active.volume, levelled, answeredAt);
   }
@@ -429,6 +493,10 @@ test("repeat-one keeps loudness when the same src loads again", async (t) => {
 
 test("repeat-one retries loudness after a failed HEAD request", async (t) => {
   stubBrowserWindow(t);
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+  t.onTestFinished(() => {
+    vi.useRealTimers();
+  });
   let calls = 0;
   vi.stubGlobal("fetch", () => {
     calls += 1;
@@ -456,6 +524,7 @@ test("repeat-one retries loudness after a failed HEAD request", async (t) => {
   active.finish();
   await flushPromises();
   assert.equal(calls, 2);
+  vi.advanceTimersByTime(750);
   assert.equal(active.volume, levelled);
 });
 
