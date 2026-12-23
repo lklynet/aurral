@@ -531,9 +531,16 @@ test("library file watcher debounces library changes and ignores generated folde
 
   onChange("change", "aurral-weekly-flow/flow/track.flac");
   onChange("change", "_staging/track.flac");
+  onChange("change", "Artist/Album/.track.flac.34.mxzkwmo0.f65plx.tmp");
+  onChange("rename", path.resolve("Artist/Album/.aurral-import-123.tmp"));
+  onChange("change", "Artist/Album/.aurral-transfer-456.tmp");
   vi.runAllTimers();
   assert.equal(scheduled, 1);
 
+  onChange("rename", "Artist/Album/track.flac");
+  vi.runAllTimers();
+  assert.deepEqual(changedPaths, [path.resolve("Artist/Album/track.flac")]);
+  assert.equal(scheduled, 2);
   watcher.close();
 });
 
