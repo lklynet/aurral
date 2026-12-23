@@ -1,4 +1,4 @@
-import { playbackSignal, setPlaybackActive } from "./playbackActivity.ts";
+import { setPlaybackActive } from "./playbackActivity.ts";
 import { MEDIA_WORKER_GROUP, WORKER_GROUPS } from "./jobs/groups.ts";
 import { logger, safeLogDiagnostic, startLogSink } from "./logger.ts";
 import { asAppError } from "../../lib/errors.ts";
@@ -164,8 +164,7 @@ function isBusy() {
 
 function shouldKeepYtdlpWarm() {
   if (hasConfiguredIdleStop || isMediaWorker || !runtime) return false;
-  if (runtime.isYtdlpWarmActive()) return true;
-  return playbackSignal().aborted && runtime.hasLiveYtdlpWorker();
+  return runtime.isYtdlpWarmActive();
 }
 
 function isIdle() {

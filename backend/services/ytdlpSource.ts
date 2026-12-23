@@ -1,7 +1,7 @@
 import * as v from "valibot";
 import { asAppError } from "../../lib/errors.ts";
 import { trackSearchArtist } from "./downloadJobs/trackSearchQueries.ts";
-import { youtubeSongSearch } from "./apiClients/youtube.ts";
+import { youtubeSongSearch, type YoutubeSongResult } from "./apiClients/youtube.ts";
 import {
   DownloadSourceError,
   SourceBusyError,
@@ -12,6 +12,7 @@ import { getDownloadClient } from "./download/downloadClientSettings.ts";
 import { logger } from "./logger.ts";
 import { mergeSearchResults } from "./pipelineHelpers.ts";
 import { buildSourceCandidates, prefilterCandidates } from "./trackMatching/index.ts";
+import type { SearchTrackRequest } from "./trackMatching/trackIdentity.ts";
 import { isRequestedYoutubeAlbum, readYoutubeUpload } from "./trackMatching/youtubeEvidence.ts";
 import { assertYoutubeReady } from "./apiClients/youtubeLimit.ts";
 import { songUrl, type YtdlpClient } from "./ytdlpClient.ts";
@@ -26,7 +27,7 @@ const video = v.object({
 });
 
 type YtdlpVideo = Awaited<ReturnType<YtdlpClient["search"]>>[number];
-type YtdlpSong = Awaited<ReturnType<typeof searchSongs>>[number];
+type YtdlpSong = ReturnType<typeof mapYoutubeSongResults>[number];
 type YtdlpResult = YtdlpVideo | YtdlpSong;
 
 export function isYtdlpLiveResult(result: Pick<YtdlpVideo, "liveStatus">) {
@@ -37,21 +38,40 @@ export function isYtdlpLiveResult(result: Pick<YtdlpVideo, "liveStatus">) {
   );
 }
 
+export function mapYoutubeSongResults(
+  songs: YoutubeSongResult[],
+  keepCover: (song: YoutubeSongResult) => boolean = () => false,
+) {
+  return songs.map((song) => ({
+    ...song,
+    url: songUrl(song.id),
+    channel: song.artists[0] ?? "",
+    cover: keepCover(song) ? song.cover : null,
+    song: true as const,
+    artist: song.artists[0] || song.title,
+    durationMs: song.durationSec ? song.durationSec * 1000 : null,
+  }));
+}
+
+export function mapYoutubeVideoResults<Video extends YtdlpVideo>(videos: Video[]) {
+  return videos
+    .filter((entry) => !isYtdlpLiveResult(entry))
+    .map((entry) => ({
+      ...entry,
+      artist: entry.channel || entry.title,
+      durationMs: entry.durationSec ? entry.durationSec * 1000 : null,
+    }));
+}
+
 // A cover inside the file outranks every other cover of its album, so a song
 // keeps its own only when it is from the requested album and Aurral has no
 // release group to find that album's cover by. A flow keeps it too: its files
 // live outside the Library, so no album cover is written beside them.
 const searchSongs = async (query: string, track: ResolvedTrack, ephemeral: boolean) =>
-  (await youtubeSongSearch.search(query)).map((song) => ({
-    ...song,
-    url: songUrl(song.id),
-    channel: song.artists[0] ?? "",
-    cover:
-      ephemeral || (!track.albumMbid && isRequestedYoutubeAlbum(track, song.album))
-        ? song.cover
-        : null,
-    song: true,
-  }));
+  mapYoutubeSongResults(
+    await youtubeSongSearch.search(query),
+    (song) => ephemeral || (!track.albumMbid && isRequestedYoutubeAlbum(track, song.album)),
+  );
 
 const COVER_CACHE_TTL_MS = 2 * 60 * 1000;
 const COVER_CACHE_LIMIT = 32;
@@ -114,8 +134,13 @@ async function searchVideos(query: string, limit: number) {
 
 // The release audio on the artist's channel is the copy to download, so the
 // next query runs until a usable one turns up.
-function hasEnoughCandidates(aggregated: YtdlpVideo[], resolvedTrack: ResolvedTrack) {
-  const artistNames = [resolvedTrack.artistName, ...resolvedTrack.artistAliases].filter(Boolean);
+export function hasOfficialYoutubeAudio(
+  aggregated: YtdlpVideo[],
+  resolvedTrack: SearchTrackRequest,
+) {
+  const artistNames = [resolvedTrack.artistName, ...(resolvedTrack.artistAliases ?? [])].filter(
+    Boolean,
+  );
   return prefilterCandidates({
     source: "ytdlp",
     candidates: aggregated,
@@ -170,6 +195,7 @@ async function searchTrack(
   { denied, ephemeral = false }: { denied: ReadonlySet<string>; ephemeral?: boolean },
 ) {
   assertYoutubeReady();
+  ytdlpClient.warmUp();
   const { queries, fallbackQuery } = buildYtdlpSearchQueries(track);
   let lastError = "";
   const searchOnce = async <Result extends YtdlpResult>(
@@ -208,7 +234,7 @@ async function searchTrack(
     for (const query of [...queries, fallbackQuery].filter((value): value is string =>
       Boolean(value),
     )) {
-      if (hasEnoughCandidates(videos, track)) break;
+      if (hasOfficialYoutubeAudio(videos, track)) break;
       if (query === fallbackQuery && (await couldBeTrack(videos))) break;
       const found = await searchOnce(
         query,
@@ -245,8 +271,8 @@ export const ytdlpSource = {
       const coverUrl = result.cover ?? null;
       const prefetched = coverUrl ? prefetchCover(coverUrl) : null;
       try {
-        const file = await ytdlpClient.downloadAudio(result.url, { directory, signal });
-        return { path: file };
+        const downloaded = await ytdlpClient.downloadAudio(result.url, { directory, signal });
+        return typeof downloaded === "string" ? { path: downloaded } : downloaded;
       } catch (error) {
         if (coverUrl && prefetched) releasePrefetchedCover(coverUrl, prefetched);
         if (error instanceof DownloadSourceError || error instanceof SourceBusyError) throw error;

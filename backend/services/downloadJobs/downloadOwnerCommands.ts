@@ -17,7 +17,6 @@ import { DownloadWorker, downloadWorker, startWorkerIfPending } from "./download
 import {
   prepareFastYtdlpTrackHere,
   resolvePreviewHere,
-  warmUpFastYtdlpHere,
   type FastYtdlpPrepareTrack,
 } from "../ytdlpPrepare.ts";
 
@@ -74,7 +73,6 @@ export const downloadOwnerCommands = {
   followChangedLibraryFiles,
   resolvePreview: resolvePreviewHere,
   pauseYoutube,
-  warmUpYtdlp: () => warmUpFastYtdlpHere(),
   prepareFastYtdlpTrack: (track: FastYtdlpPrepareTrack) => prepareFastYtdlpTrackHere(track),
   approveBlockedJob,
   denyBlockedJob,
