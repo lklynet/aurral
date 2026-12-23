@@ -1,4 +1,4 @@
-import { test } from "vite-plus/test";
+import { test, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -65,6 +65,7 @@ test(
         ["Shawn Mendes - Stitches - Radio Edit", true, "Stitches - Radio Edit"],
         ["Shawn Mendes – Life of the Party (Audio)", true, "Life of the Party"],
         ["宇多田ヒカル - 光 (Audio)", true, "光", "宇多田ヒカル"],
+        ["鹿乃 かの－夏天的风 ｜ Album： 情书", true, "夏天的风", "鹿乃 かの"],
         ["Stitches - Shawn Mendes", true],
         ["Shawn Mendes - Stitches (Karaoke Version)", false],
         ["Shawn Mendes - Life of the Party (Audio)", false],
@@ -225,19 +226,31 @@ test(
         "const cookies = args[args.indexOf('--cookies') + 1];",
         `fs.writeFileSync(${JSON.stringify(seenPath)}, JSON.stringify({ cookies, content: fs.readFileSync(cookies, 'utf8') }));`,
         "fs.writeFileSync(cookies, 'rewritten');",
-        "fs.writeFileSync(args[args.indexOf('-o') + 1].replace('%(id)s', 'video').replace('%(ext)s', 'm4a'), 'audio');",
+        "if (args.includes('--dump-json')) {",
+        "  console.log(JSON.stringify({ id: 'video', url: 'https://audio.googlevideo.com/audio', ext: 'm4a', filesize: 123 }));",
+        "} else {",
+        "  fs.writeFileSync(args[args.indexOf('-o') + 1].replace('%(id)s', 'video').replace('%(ext)s', 'm4a'), 'audio');",
+        "}",
       ].join("\n"),
     );
     await chmod(binaryPath, 0o755);
     process.env.PATH = `${tempDir}${path.delimiter}${previousPath || ""}`;
     try {
+      const checkCopy = async () => {
+        const seen = JSON.parse(await readFile(seenPath, "utf8"));
+        assert.notEqual(seen.cookies, cookiesPath);
+        assert.equal(seen.content, "# Netscape HTTP Cookie File\n");
+        assert.equal(existsSync(seen.cookies), false);
+        assert.equal(await readFile(cookiesPath, "utf8"), "# Netscape HTTP Cookie File\n");
+      };
       const client = new YtdlpClient({ enabled: true, cookiesPath });
       await client.downloadAudio("https://example.test/video", { directory: tempDir });
-      const seen = JSON.parse(await readFile(seenPath, "utf8"));
-      assert.notEqual(seen.cookies, cookiesPath);
-      assert.equal(seen.content, "# Netscape HTTP Cookie File\n");
-      assert.equal(existsSync(seen.cookies), false);
-      assert.equal(await readFile(cookiesPath, "utf8"), "# Netscape HTTP Cookie File\n");
+      await checkCopy();
+      const timers = vi.spyOn(globalThis, "setTimeout");
+      const audio = await client.previewAudio("https://example.test/video");
+      assert.equal(audio?.info.id, "video");
+      assert.ok(timers.mock.calls.some(([, delay]) => Number(delay) > 9_000));
+      await checkCopy();
     } finally {
       process.env.PATH = previousPath;
       await rm(tempDir, { recursive: true, force: true });
