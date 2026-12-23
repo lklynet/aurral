@@ -139,7 +139,7 @@ export function AlbumCard(props: AlbumCardProps) {
     favorite,
   } = props;
   const item = catalogAlbum({ id: mbid, name, artistId, artistName });
-  const saved = useCatalogFavorite(item);
+  const saved = useCatalogFavorite(item, coverUrl);
   const action = albumPlayback(props, item);
   const menu = useAlbumMenu(props, action);
   return (

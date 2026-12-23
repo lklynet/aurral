@@ -74,3 +74,9 @@ export const TRENDING_REGION_CHOICES = [
 ] as const;
 
 export type TrendingRegionChoice = (typeof TRENDING_REGION_CHOICES)[number];
+
+export const FALLBACK_REGION = "US";
+export const CHART_SIZE = 100;
+
+export const appleChartUrl = (storefront: string, kind: "songs" | "albums") =>
+  `https://rss.marketingtools.apple.com/api/v2/${storefront}/music/most-played/${CHART_SIZE}/${kind}.json`;

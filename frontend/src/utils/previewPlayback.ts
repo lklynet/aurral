@@ -1,5 +1,10 @@
+import { GUEST } from "./server.ts";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
-import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
+import {
+  CATALOG_PREVIEW_PREFIX,
+  catalogPreviewPath,
+  deezerPreviewSearchPath,
+} from "../../../lib/deezerPreview.ts";
 import { buildAuthenticatedApiUrl, resolveAuthenticatedApiAssetUrl } from "./api/core.ts";
 import type { QueueTrack } from "./audioQueue.ts";
 
@@ -8,7 +13,12 @@ export function clipUrl(
   artist?: string | null,
   title?: string | null,
   durationMs?: number | null,
+  album?: string | null,
 ) {
+  if (GUEST)
+    return url?.startsWith(CATALOG_PREVIEW_PREFIX)
+      ? url
+      : (catalogPreviewPath(artist, title, durationMs, album) ?? "");
   return resolveAuthenticatedApiAssetUrl(
     url || (artist && title ? deezerPreviewSearchPath(artist, title, durationMs) : null),
   );
@@ -27,7 +37,13 @@ function isDirectPreviewSource(src: string | null | undefined) {
 }
 
 export function fullPreviewUrl(track: QueueTrack, prepare?: "resolve" | "buffer") {
-  if (!track.isPreview || !track.artist || !track.title || isDirectPreviewSource(track.src))
+  if (
+    GUEST ||
+    !track.isPreview ||
+    !track.artist ||
+    !track.title ||
+    isDirectPreviewSource(track.src)
+  )
     return undefined;
   return buildAuthenticatedApiUrl("/previews", {
     artistName: track.artist,
@@ -42,4 +58,23 @@ export function fullPreviewUrl(track: QueueTrack, prepare?: "resolve" | "buffer"
 export function preparePreview(track: QueueTrack, mode: "resolve" | "buffer", signal: AbortSignal) {
   const url = fullPreviewUrl(track, mode);
   if (url) void fetch(url, { signal, credentials: "same-origin" }).catch(() => undefined);
+}
+
+export function previewClips(track: QueueTrack, src: string, supportsFallback: boolean) {
+  if (!track.isPreview || isDirectPreviewSource(src)) return { src };
+  if (src.startsWith(CATALOG_PREVIEW_PREFIX)) {
+    return { src, fallbackClipSrc: src + "&provider=deezer" };
+  }
+  if (GUEST || !supportsFallback || !track.artist || !track.title) return { src };
+  const primary = src.includes("/deezer/preview?")
+    ? src
+    : resolveAuthenticatedApiAssetUrl(
+        deezerPreviewSearchPath(track.artist, track.title, track.durationMs, {
+          title: track.album,
+        }),
+      );
+  const fallbackClipSrc = /\/deezer\/preview\/\d+\.mp3(?:\?|$)/.test(src)
+    ? src
+    : primary + "&provider=deezer";
+  return { src: primary, fallbackClipSrc };
 }

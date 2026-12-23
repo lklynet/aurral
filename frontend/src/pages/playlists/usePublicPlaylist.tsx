@@ -1,3 +1,4 @@
+import { GUEST } from "../../utils/server.ts";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
@@ -45,8 +46,9 @@ export function usePublicPlaylist(playlist: StaticPlaylist, onEditDetails: () =>
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
   const [problem, setProblem] = useState<{ message: string; rename: boolean } | null>(null);
-  const queryKey = queryKeys.publicPlaylists(user?.id);
-  const eligible = playlist.ownerUserId === user?.id;
+  const userId = user?.id;
+  const queryKey = queryKeys.publicPlaylists(userId);
+  const eligible = !GUEST && playlist.ownerUserId === userId;
   const state = useQuery({
     queryKey,
     queryFn: () => parseResponse(hubLinkClient["public-playlists"].$get()),
@@ -55,8 +57,8 @@ export function usePublicPlaylist(playlist: StaticPlaylist, onEditDetails: () =>
   const param = { param: { playlistId: encodeURIComponent(playlist.id) } };
   const settle = (next: NonNullable<typeof state.data>) => {
     queryClient.setQueryData(queryKey, next);
-    void queryClient.invalidateQueries({ queryKey: queryKeys.communityPlaylists(user?.id) });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.hubLink(user?.id), exact: true });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.communityPlaylists(userId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.hubLink(userId), exact: true });
   };
   const publish = useMutation({
     mutationFn: () => parseResponse(hubLinkClient["public-playlists"][":playlistId"].$put(param)),

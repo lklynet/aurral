@@ -2,7 +2,7 @@ import { releaseDate, type Outside } from "./music.ts";
 
 // Lyrics, and everything "near me" needs: where the listener is and who plays there.
 
-const HOME = {
+export const HOME = {
   city: "Portland",
   state: "Oregon",
   stateCode: "OR",

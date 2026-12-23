@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import {
   lazy,
   Suspense,
@@ -23,14 +24,15 @@ const RAIL_WIDTH_MIN = 288;
 const RAIL_WIDTH_MAX = 480;
 const RAIL_WIDTH_DEFAULT = 352;
 
-export const PANEL_VIEWS = [
+const views = [
   { id: "now", label: "Now" },
   { id: "queue", label: "Queue" },
   { id: "lyrics", label: "Lyrics" },
   { id: "friends", label: "Friends" },
 ] as const;
 
-export type PlayerPanelView = (typeof PANEL_VIEWS)[number]["id"];
+export type PlayerPanelView = (typeof views)[number]["id"];
+export const PANEL_VIEWS = GUEST ? views.filter(({ id }) => id === "now" || id === "queue") : views;
 
 export function togglePlayerRailState(
   current: { open: boolean; view: PlayerPanelView },

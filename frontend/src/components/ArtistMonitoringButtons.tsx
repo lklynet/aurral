@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import { lazy, Suspense, useState } from "react";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
@@ -76,7 +77,7 @@ export function useArtistMonitoring(options: UseArtistMonitoringOptions) {
             ),
           )
       : skipToken,
-    enabled: Boolean(mbid),
+    enabled: !GUEST,
     staleTime: 0,
   });
   const state = monitoringQuery.data || null;

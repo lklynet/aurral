@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import PlayerShuffleButton from "./PlayerShuffleButton.tsx";
 import { SmartPlaybackIcon } from "./SmartPlaybackIcon.tsx";
 import { RepeatIcon, repeatLabels } from "./RepeatIcon.tsx";
@@ -327,7 +328,7 @@ type StageContent = StageProps & { orbit: ReactNode };
 function MinimalStage({ track, onLeave, orbit }: StageContent) {
   return (
     <div className="fullscreen-player__minimal">
-      {orbit ?? <CurrentLyric key={track.entryId} track={track} />}
+      {orbit ?? (!GUEST && <CurrentLyric key={track.entryId} track={track} />)}
       <div className="fullscreen-player__foot">
         <StageArt track={track} className="fullscreen-player__art--thumb" />
         <StageMeta track={track} onLeave={onLeave} />
@@ -354,25 +355,27 @@ function NowPlaying({ track, onLeave, orbit }: StageContent) {
 }
 
 function TabbedStage(props: StageContent) {
-  const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("lyrics");
+  const [tab, setTab] = useState<(typeof TABS)[number]["id"]>(GUEST ? "queue" : "lyrics");
   return (
     <div className="fullscreen-player__tabbed">
       <NowPlaying {...props} />
       <div className="fullscreen-player__column">
-        <div className="player-queue__tabs fullscreen-player__chrome" role="tablist">
-          {TABS.map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === entry.id}
-              className={`player-queue__tab${tab === entry.id ? " is-active" : ""}`}
-              onClick={() => setTab(entry.id)}
-            >
-              {entry.label}
-            </button>
-          ))}
-        </div>
+        {!GUEST && (
+          <div className="player-queue__tabs fullscreen-player__chrome" role="tablist">
+            {TABS.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === entry.id}
+                className={`player-queue__tab${tab === entry.id ? " is-active" : ""}`}
+                onClick={() => setTab(entry.id)}
+              >
+                {entry.label}
+              </button>
+            ))}
+          </div>
+        )}
         {tab === "lyrics" ? (
           <PlayerLyrics key={props.track.entryId} track={props.track} variant="stage" />
         ) : (
@@ -425,7 +428,8 @@ export default function FullscreenPlayer({
     visualizer === "off" ? "off" : "halo",
   );
   const wide = useMediaQuery("(min-width: 1024px)");
-  const view = layout === "split" && !wide ? "tabbed" : layout;
+  const allowSplit = wide && !GUEST;
+  const view = layout === "split" && !allowSplit ? "tabbed" : layout;
   const Stage = { minimal: MinimalStage, tabbed: TabbedStage, split: SplitStage }[view];
   const orbit =
     smartRepeat && orbitMode !== "off" ? (
@@ -439,7 +443,7 @@ export default function FullscreenPlayer({
 
   const settings = groupMenuItems(
     choiceItems(
-      LAYOUTS.filter((entry) => wide || entry.id !== "split"),
+      LAYOUTS.filter((entry) => allowSplit || entry.id !== "split"),
       view,
       setLayout,
     ),

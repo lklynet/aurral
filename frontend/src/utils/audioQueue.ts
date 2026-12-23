@@ -1,3 +1,4 @@
+import { GUEST } from "./server.ts";
 import { clipUrl } from "./previewPlayback.ts";
 import { REPEAT_MODES, type ConnectRepeatMode } from "../../../lib/playerConnect.ts";
 import { playlistSourceIdentity, type BrowseProvider } from "../../../lib/browsePlaylists.ts";
@@ -228,10 +229,8 @@ export function normalizeQueueTrack(track: QueueTrackInput, overrides: QueueTrac
 
 export type QueueTrack = ReturnType<typeof normalizeQueueTrack>;
 
-export function fullQueueTracks<T extends QueueTrackInput>(tracks: T[]) {
-  return tracks.some((track) => track.isPreview)
-    ? tracks.filter((track) => !track.isPreview)
-    : tracks;
+export function canQueueTrack(track: QueueTrackInput) {
+  return GUEST || !track.isPreview;
 }
 
 export function playbackSubtitle(
@@ -357,6 +356,8 @@ export function normalizePreviewTrack(
   artistName: string | null | undefined,
   overrides: QueueTrackInput = {},
 ) {
+  const album = track.album ?? track.albumName;
+  const durationMs = track.durationMs ?? track.duration_ms;
   return normalizeQueueTrack(
     {
       id: track.id ?? track.mbid,
@@ -366,17 +367,18 @@ export function normalizePreviewTrack(
         track.preview_url,
         artistName,
         track.title,
-        track.durationMs ?? track.duration_ms ?? overrides.durationMs,
+        durationMs ?? overrides.durationMs,
+        album ?? overrides.album,
       ),
       isPreview: true,
       recordHistory: true,
       artwork: resolveAuthenticatedApiAssetUrl(track.artwork ?? track.artworkUrl),
       quality: track.quality,
       artistMbid: track.artistMbid ?? track.artistId,
-      album: track.album ?? track.albumName,
+      album,
       albumMbid: track.albumMbid ?? track.releaseGroupMbid,
       trackMbid: track.trackMbid ?? track.mbid,
-      durationMs: track.durationMs ?? track.duration_ms,
+      durationMs,
     },
     overrides,
   );
@@ -733,7 +735,7 @@ function reduceInsertTracks(
   state: QueueState,
   action: Extract<QueueAction, { type: "INSERT_TRACKS" }>,
 ): QueueState {
-  const tracks = fullQueueTracks(action.tracks);
+  const tracks = action.tracks.filter(canQueueTrack);
   if (tracks.length === 0) return state;
   if (state.currentIndex < 0 || state.queue.length === 0) {
     return reducePlayQueue(state, { type: "PLAY_QUEUE", tracks, source: action.source ?? null });

@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import { FAVORITE_FILTERS, favoriteFilter } from "../../../lib/favoriteFilter.ts";
 import { useMemo } from "react";
 import { useLocation } from "react-router";
@@ -73,7 +74,7 @@ export function useSectionNav() {
     if (id === "favorites") {
       const params = new URLSearchParams(search);
       const selected = favoriteFilter(params);
-      const items = FAVORITE_FILTERS.map((filter) => {
+      const items = FAVORITE_FILTERS.filter((f) => !GUEST || f !== "tracks").map((filter) => {
         const next = new URLSearchParams();
         if (filter !== "all") next.set("type", filter);
         if (params.get("view") === "grid") next.set("view", "grid");

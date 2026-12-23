@@ -1,3 +1,4 @@
+import { catalogEditions, extractReleaseLabels } from "../../../../lib/albumEditions.ts";
 import { Hono, type Context } from "hono";
 import * as v from "valibot";
 import { UUID_REGEX } from "../../../../lib/uuid.ts";
@@ -24,12 +25,7 @@ import {
   toLegacyReleaseGroupSummary,
 } from "../../../services/providers/metadataMappers.ts";
 import { logger } from "../../../services/logger.ts";
-import {
-  albumEditions,
-  chooseAlbumEdition,
-  editionOf,
-  libraryRelease,
-} from "../../../services/releaseResolver.ts";
+import { chooseAlbumEdition, libraryRelease } from "../../../services/releaseResolver.ts";
 import { asAppError } from "../../../../lib/errors.ts";
 import { queryText } from "../utils.ts";
 
@@ -124,36 +120,6 @@ async function resolvePreviewArtistInfo(
     deezerArtistId: getLinkedDeezerArtistId(metadataArtist.links) || "",
     artistName: metadataArtist.name || fallbackName,
   };
-}
-
-type ReleaseLike =
-  | Awaited<ReturnType<typeof getAlbumByMbid>>["releases"][number]
-  | null
-  | undefined;
-
-type LabelCredit = { id: string | null; name: string; catalogNumber: string | null };
-
-function dedupeLabelCredits(entries: LabelCredit[]) {
-  const byId = new Map<string, LabelCredit>();
-  for (const entry of entries) {
-    const key = entry.id ?? `name:${entry.name.toLowerCase()}`;
-    if (!byId.has(key)) byId.set(key, entry);
-  }
-  return [...byId.values()];
-}
-
-function extractReleaseLabels(release: ReleaseLike, albumLabels: LabelCredit[] = []) {
-  if (!release) return dedupeLabelCredits(albumLabels);
-  if (release.labels.length > 0) return dedupeLabelCredits(release.labels);
-  if (release.label.length > 0) {
-    const byName = new Map(albumLabels.map((entry) => [entry.name.toLowerCase(), entry]));
-    return dedupeLabelCredits(
-      release.label.map(
-        (name) => byName.get(name.toLowerCase()) ?? { id: null, name, catalogNumber: null },
-      ),
-    );
-  }
-  return dedupeLabelCredits(albumLabels);
 }
 
 export default new Hono<AppEnv>()
@@ -266,25 +232,7 @@ export default new Hono<AppEnv>()
     try {
       const group = await getAlbumByMbid(mbid, { withFallbackReleases: true });
       const current = libraryRelease(group);
-      const editions = albumEditions(group, current);
-      const releaseById = new Map(group.releases.map((release) => [release.id, release]));
-      const libraryId = editionOf(editions, current)?.id ?? null;
-      return c.json(
-        {
-          editions: editions.map(({ id, name, date, trackCount }) => ({
-            id,
-            name,
-            date,
-            trackCount,
-            labels: extractReleaseLabels(
-              id === libraryId && current ? current : releaseById.get(id),
-              group.labels,
-            ),
-          })),
-          library: libraryId,
-        },
-        200,
-      );
+      return c.json(catalogEditions(group, current), 200);
     } catch (error) {
       const failure = asAppError(error);
       if (isMetadataNotFoundError(error)) {

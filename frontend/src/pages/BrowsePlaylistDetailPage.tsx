@@ -1,8 +1,11 @@
+import { useShareMenuItem } from "../hooks/useShareAction.ts";
+import { GUEST } from "../utils/server.ts";
 import { ListenBrainzCredit, ListenBrainzDetails } from "./ListenBrainzCredit";
 import { RelatedPlaylists } from "./ExploreSections";
 import { PlaylistSyncAction, type LoadedBrowsePlaylist } from "./PlaylistSync";
 import { playlistPlaybackSource } from "../utils/audioQueue";
 import { CatalogFavoriteButton } from "../components/CatalogFavoriteButton";
+import ArtworkImage from "../components/ArtworkImage.tsx";
 import { useMemo, useState } from "react";
 import type { AriaRole, ReactNode } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
@@ -55,7 +58,11 @@ export default function BrowsePlaylistDetailPage() {
   const { provider, playlistId } = useParams();
   const { search, hash } = useLocation();
   const { findSynced, loading } = useSyncedPlaylists();
-  if (!isBrowseProvider(provider) || !playlistId) {
+  if (
+    !isBrowseProvider(provider) ||
+    !playlistId ||
+    (GUEST && provider !== "discovery" && provider !== "community")
+  ) {
     return <Navigate to="/discover/playlists" replace />;
   }
   if (loading) return <PlaylistSkeleton />;
@@ -147,7 +154,15 @@ function BrowsePlaylistCover({
       </div>
     );
   }
-  return <img src={artworkUrl ?? undefined} alt="" loading="eager" onError={onError} />;
+  return (
+    <ArtworkImage
+      src={artworkUrl ?? ""}
+      thumbnail={false}
+      alt=""
+      loading="eager"
+      onError={onError}
+    />
+  );
 }
 
 function resolveShownPlaylistMeta(
@@ -244,6 +259,7 @@ function BrowsePlaylistLoadedContent({
     tracks.length,
   );
 
+  const share = useShareMenuItem();
   const credit = usePlaylistCredit(playlist, provider, curator);
   return (
     <CollectionPage className="playlist-page" tintSrc={showArtwork ? artworkUrl : null}>
@@ -261,6 +277,11 @@ function BrowsePlaylistLoadedContent({
         trackTotal={trackTotal}
         details={playlistScheduleDetails(playlist)}
         playback={playback}
+        items={
+          GUEST
+            ? [share({ kind: "playlist", provider, playlistId: playbackSource.id }, titleLabel)]
+            : []
+        }
       >
         {playlist && (
           <>

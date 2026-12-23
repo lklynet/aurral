@@ -1,3 +1,4 @@
+import { GUEST } from "../../utils/server.ts";
 import { lazy, Suspense, useCallback, useId, useMemo, useState } from "react";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -224,7 +225,7 @@ function ArtistSecondarySections({
   ) => Promise<unknown>;
   artistFeedbackLookup: ReturnType<typeof useArtistTasteFeedback>["lookup"];
 }) {
-  const showAfterPaintExtras = [afterPaint, Boolean(resolvedArtistName)].every(Boolean);
+  const showAfterPaintExtras = afterPaint && Boolean(resolvedArtistName);
   const showVideosSection = showVideos && showAfterPaintExtras;
   const showSimilarSection = loadingSimilar || similarArtists.length > 0;
 
@@ -300,11 +301,13 @@ function ArtistAfterPaintBlocks({
       {enabled ? (
         <>
           <ArtistDetailsPlaylists mbid={mbid} artistName={resolvedArtistName} />
-          <ArtistDetailsListening
-            mbid={mbid}
-            artistName={resolvedArtistName}
-            releaseGroups={artist["release-groups"] ?? []}
-          />
+          {!GUEST && (
+            <ArtistDetailsListening
+              mbid={mbid}
+              artistName={resolvedArtistName}
+              releaseGroups={artist["release-groups"] ?? []}
+            />
+          )}
         </>
       ) : null}
     </>

@@ -1,3 +1,4 @@
+import { GUEST } from "../../../utils/server.ts";
 import {
   Minus,
   MoreHorizontal,
@@ -69,7 +70,7 @@ function managementItems(
 ) {
   return groupMenuItems(
     items,
-    [!!mbid && { id: "edit-ids", label: "Edit IDs", icon: Pencil, onSelect: onEditIds }],
+    [!GUEST && !!mbid && { id: "edit-ids", label: "Edit IDs", icon: Pencil, onSelect: onEditIds }],
     showAdd ? [] : monitoring.monitoringItems,
     [
       !!mbid &&

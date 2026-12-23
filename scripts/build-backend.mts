@@ -51,7 +51,6 @@ await build({
 });
 
 for (const asset of [
-  ["backend", "services", "musicbrainzGenres.txt"],
   ["backend", "services", "plugins", "plugin-api.md"],
   ["backend", "services", "plugins", "aurral-plugin.d.ts"],
 ] as const) {

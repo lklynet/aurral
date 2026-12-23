@@ -9,6 +9,8 @@ export const BROWSE_PROVIDERS = [
 ] as const;
 
 export type BrowseProvider = (typeof BROWSE_PROVIDERS)[number];
+export const browseCoverPath = (provider: BrowseProvider, id: string) =>
+  `/api/discover/playlists/${provider}/${encodeURIComponent(id)}/cover`;
 export type ShelfScope = "featured" | "all";
 
 export const PLAYLIST_UPDATE_CADENCES = ["daily", "weekly", "monthly"] as const;
@@ -99,4 +101,29 @@ export function withCommunityPicks<T, U extends { id: string }>(
     if (pick) playlists.splice(2 + index * 4, 0, pick);
   }
   return playlists;
+}
+
+export function listeningClock(now: number, timeZone: string) {
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    weekday: "long",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    hourCycle: "h23",
+  });
+  const local = (time: number) => {
+    const parts = formatter.formatToParts(time);
+    const field = (kind: Intl.DateTimeFormatPartTypes) =>
+      parts.find((part) => part.type === kind)?.value;
+    const hour = Number(field("hour"));
+    const period = listeningPeriods.findLast((start) => hour >= start.hour)?.key ?? "night";
+    return {
+      day: `${field("year")}-${field("month")}-${field("day")}`,
+      weekday: field("weekday"),
+      period,
+    };
+  };
+  return { ...local(now), timeZone, local };
 }

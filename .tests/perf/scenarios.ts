@@ -28,6 +28,77 @@ export const PERF_LABEL = "90000000-0000-4000-8000-000000000020";
 const DISCOVER_ALBUM = "90000000-0000-4000-8000-000000000002";
 const SIMILAR_ARTIST = "90000000-0000-4000-8000-000000000003";
 
+export const hostedCatalogScenarios = [
+  { path: `artist/${DISCOVER_ARTIST}?token=private`, origin: `artist/${DISCOVER_ARTIST}` },
+  { path: `album/${DISCOVER_ALBUM}`, origin: `album/${DISCOVER_ALBUM}` },
+  {
+    path: `label/${PERF_LABEL}?sort=dateAsc&type=Album&offset=100`,
+    origin: `label/${PERF_LABEL}?limit=100&offset=100&sort=dateAsc&type=Album`,
+  },
+  { path: "search?q=FKA++Twigs&limit=900", origin: "search?q=fka+twigs&limit=50" },
+  { path: "genre/hip-hop", origin: "genre/hip-hop" },
+  {
+    path: "charts/us/songs?limit=500",
+    origin: "https://rss.marketingtools.apple.com/api/v2/us/music/most-played/100/songs.json",
+  },
+  {
+    path: "charts/gb/albums",
+    origin: "https://rss.marketingtools.apple.com/api/v2/gb/music/most-played/100/albums.json",
+  },
+  {
+    path: "chart-ids?keys=apple-artist:12,apple-album:45",
+    origin: "ids?keys=apple-album%3A45%2Capple-artist%3A12",
+  },
+  { path: "shows?lat=30&lon=-97&zip=78702", origin: "shows?lat=30&lon=-97" },
+  { path: `shows?artist=${DISCOVER_ARTIST}`, origin: `shows?artist=${DISCOVER_ARTIST}` },
+  { path: "fresh-releases", origin: "fresh-releases" },
+  { path: "editorial", origin: "editorial" },
+  { path: "editorial-artists/90", origin: "editorial-artists/90" },
+  {
+    path: "editorial/fresh-pop/0?v=0123456789abcdef0",
+    origin: "editorial/fresh-pop/0?v=0123456789abcdef0",
+  },
+  { path: "playlists", origin: "playlists" },
+  { path: "playlist-artists/90", origin: "playlist-artists/90" },
+  {
+    path: "playlists/essentials-rock/1?v=1123456789abcdef0",
+    origin: "playlists/essentials-rock/1?v=1123456789abcdef0",
+  },
+  { path: "community", origin: "https://aurral.org/v1/playlists" },
+  {
+    path: `community/${DISCOVER_ALBUM}`,
+    origin: `https://aurral.org/v1/playlists/${DISCOVER_ALBUM}`,
+  },
+  {
+    path: "preview?artist=Radiohead&track=Airbag&provider=deezer",
+    origin: "https://api.deezer.com/search/track?q=Radiohead+Airbag&limit=10",
+  },
+  {
+    path: "preview?artist=Radiohead&track=Airbag",
+    origin:
+      "https://itunes.apple.com/search?term=Radiohead+Airbag&media=music&entity=song&limit=10",
+  },
+];
+
+export const hostedLocationScenario = {
+  path: "location",
+  json: { mode: "zip", zip: "78702", country: "US" },
+  origin: "https://api.zippopotam.us/us/78702",
+};
+
+export const guestArtworkScenarios = [
+  {
+    track: { artistMbid: DISCOVER_ARTIST },
+    image: `/api/artists/${DISCOVER_ARTIST}/image`,
+    source: `/catalog/artist/${DISCOVER_ARTIST}`,
+  },
+  {
+    track: { albumMbid: DISCOVER_ALBUM },
+    image: `/api/artists/release-group/${DISCOVER_ALBUM}/cover/image`,
+    source: `/catalog/album/${DISCOVER_ALBUM}`,
+  },
+];
+
 let playlistEdits = 0;
 
 export const scenarios: Scenario[] = [

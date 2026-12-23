@@ -1,3 +1,4 @@
+export const musicbrainzGenres = `
 2 tone
 2-step
 3-step
@@ -2207,3 +2208,6 @@ zouglou
 zouk
 zouk love
 zydeco
+`
+  .trim()
+  .split("\n");

@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import { useHiddenPlaylistTracks } from "../contexts/PlaylistBulkActions";
 import { playableAlbumTracks } from "../pages/library/albumPlayback";
 import { mapPreviewTracks } from "../pages/deezerPreviewTracks";
@@ -200,7 +201,7 @@ function playbackTarget(
       id: collection.source.type + ":" + collection.source.id,
       previewOnly:
         item.kind === "playlist"
-          ? item.fullTrackCount === 0
+          ? GUEST || item.fullTrackCount === 0
           : item.kind === "library-playlist" && item.previewOnly,
     };
   const sample = item.kind === "artist" || item.kind === "album" ? item : null;

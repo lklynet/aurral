@@ -1,3 +1,4 @@
+import { GUEST } from "./utils/server.ts";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App.tsx";
@@ -22,6 +23,7 @@ const PRELOAD_WAIT_MS = 80;
 const prefetchCurrentRoute = async () => {
   const routePath = getAppRoutePath();
   prefetchRouteModule(routePath);
+  if (GUEST) return;
   const bootstrap = await getBootstrapStatus();
   if (bootstrap.onboardingRequired || (bootstrap.authRequired && !bootstrap.user)) return;
   const { user } = bootstrap;
@@ -50,7 +52,7 @@ if (!window.location.pathname.endsWith("/oauth.html")) {
     sessionStorage?.setItem(UPDATE_RELOAD_AT_KEY, String(Date.now()));
     window.location.reload();
   });
-  startErrorReporting();
+  if (!GUEST) startErrorReporting();
   const routePath = getAppRoutePath();
   const rawSource = (new URLSearchParams(window.location.search).get("source") || "").trim();
   const bootSource = rawSource === "local" || rawSource.startsWith("friend:") ? rawSource : "";

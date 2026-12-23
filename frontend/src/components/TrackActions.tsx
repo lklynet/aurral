@@ -171,12 +171,17 @@ type Song = PlaylistTrackIdentity & {
   id: string;
   trackName: string;
   artistName: string;
+  artworkUrl?: string | null;
   libraryTrackId?: number | string | null;
   libraryAlbumId?: number | string | null;
   libraryArtistId?: number | string | null;
   deezerAlbumId?: number | string | null;
   libraryOwned?: boolean;
 };
+
+function playlistSong(song: Song, track?: QueueTrackInput | null) {
+  return { ...song, artworkUrl: song.artworkUrl || track?.artwork || track?.artworkUrl };
+}
 
 export function songLinks(track: Song) {
   const item = {
@@ -225,7 +230,7 @@ export function useSongMenu(excludedPlaylistIds?: string[]) {
         saving: save.playlistSavingKey === track.id,
         error: save.playlistMenuError,
         defaultNewPlaylistName: save.getDefaultPlaylistName(track),
-        onAddTrackToPlaylist: (target) => addToPlaylist(track, target),
+        onAddTrackToPlaylist: (target) => addToPlaylist(playlistSong(track, queueTrack), target),
       },
       download,
     });
@@ -257,7 +262,7 @@ export function useSongSelectionMenu(excludedPlaylistIds?: string[]) {
     (keys: TrackListRow["key"][]): MusicMenu | null => {
       const wanted = new Set(keys.map(String));
       const picked = picks.filter((pick) => wanted.has(String(pick.key)));
-      const songs = picked.map((pick) => pick.song);
+      const songs = picked.map((pick) => playlistSong(pick.song, pick.queueTrack));
       const [first] = songs;
       if (!first) return null;
       const add = save.onBulkAddToPlaylist;

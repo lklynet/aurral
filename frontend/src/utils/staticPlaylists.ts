@@ -1,4 +1,7 @@
+import { GUEST } from "./server.ts";
+
 interface ImportedTrack {
+  artworkUrl?: unknown;
   artistName?: unknown;
   artist?: unknown;
   artist_name?: unknown;
@@ -97,6 +100,9 @@ const firstNonEmpty = (...values: unknown[]) => {
   return "";
 };
 
+const guestArtwork = (url: unknown) =>
+  GUEST && typeof url === "string" ? { artworkUrl: url } : {};
+
 export const normalizePlaylistTrackEntry = (track: ImportedValue) => {
   if (!track || typeof track !== "object" || Array.isArray(track)) return null;
   const artistName = firstNonEmpty(track.artistName, track.artist, track.artist_name);
@@ -105,6 +111,7 @@ export const normalizePlaylistTrackEntry = (track: ImportedValue) => {
   return {
     artistName,
     trackName,
+    ...guestArtwork(track.artworkUrl),
     albumName: firstNonEmpty(track.albumName, track.album) || null,
     artistMbid: firstNonEmpty(track.artistMbid, track.artistId) || null,
     albumMbid: firstNonEmpty(track.albumMbid, track.releaseGroupMbid, track.albumId) || null,

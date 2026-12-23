@@ -1,3 +1,5 @@
+import { GUEST } from "../../utils/server.ts";
+import { browseCoverPath } from "../../../../lib/browsePlaylists.ts";
 import type { SyncedPlaylist } from "../usePlaylistShelf";
 import { buildAuthenticatedApiUrl, resolveAuthenticatedApiAssetUrl } from "../../utils/api/core";
 import type { CatalogFavorite } from "../../hooks/useCatalogFavorites";
@@ -10,12 +12,11 @@ import { useActiveDownloads } from "../../hooks/useActiveDownloads";
 import { albumPath } from "../../../../lib/albumPath.ts";
 
 function playlistArtwork(item: Extract<CatalogFavorite, { kind: "playlist" }>) {
-  return item.provider === "deezer"
-    ? item.artworkUrl
-    : `/api/discover/playlists/${item.provider}/${encodeURIComponent(item.id)}/cover`;
+  return item.provider === "deezer" ? item.artworkUrl : browseCoverPath(item.provider, item.id);
 }
 
-export function catalogArtwork(item: CatalogFavorite) {
+export function catalogArtwork(item: CatalogFavorite & { image?: string | null }) {
+  if (GUEST && item.kind !== "playlist" && item.image) return item.image;
   if (item.kind === "artist")
     return buildAuthenticatedApiUrl(`/artists/${item.id}/image`, { w: 200 });
   if (item.kind === "album")

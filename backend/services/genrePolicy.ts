@@ -1,7 +1,13 @@
 import { VARIOUS_ARTISTS_MBID, isVariousArtistsCredit } from "../../lib/artistCredit.ts";
 import { genreKey } from "../../lib/genreKey.ts";
 import { isRecord } from "../../lib/isRecord.ts";
-import { listMusicbrainzGenres } from "./musicGenres.ts";
+import {
+  canonicalMbGenres,
+  flattenGenreStrings,
+  formatCatalogGenres,
+  formatGenreName,
+} from "../../lib/catalogGenres.ts";
+export { formatCatalogGenres, formatGenreName };
 
 export const MAX_LIBRARY_GENRES = 3;
 export const CATALOG_GENRE_POLICY_VERSION = 1;
@@ -12,64 +18,6 @@ export const PLACEHOLDER_ARTIST_MBIDS = new Set<string>([
   "f731ccc4-e22a-43af-a747-64213329e088",
   "eec63d3c-3b81-4ad4-b1e4-7c147d4d2b61",
   "9be7f096-97ec-4615-8957-8d40b5dcbc41",
-]);
-
-const GENRE_ACRONYMS: Record<string, string> = {
-  aor: "AOR",
-  asmr: "ASMR",
-  bh: "BH",
-  c86: "C86",
-  diy: "DIY",
-  dnb: "DnB",
-  eai: "EAI",
-  ebm: "EBM",
-  edm: "EDM",
-  fm: "FM",
-  idm: "IDM",
-  midi: "MIDI",
-  mpb: "MPB",
-  nrg: "NRG",
-  nwobhm: "NWOBHM",
-  opm: "OPM",
-  ost: "OST",
-  "r&b": "R&B",
-  rkt: "RKT",
-  tbm: "TBM",
-  uk: "UK",
-  uk82: "UK82",
-  ukg: "UKG",
-  us: "US",
-};
-
-const GENRE_CONNECTORS = new Set([
-  "'n'",
-  "a",
-  "à",
-  "and",
-  "au",
-  "aux",
-  "da",
-  "das",
-  "de",
-  "del",
-  "des",
-  "di",
-  "do",
-  "dos",
-  "du",
-  "e",
-  "el",
-  "en",
-  "et",
-  "in",
-  "la",
-  "le",
-  "les",
-  "of",
-  "on",
-  "the",
-  "to",
-  "y",
 ]);
 
 const RAW_JUNK_GENRES = new Set([
@@ -206,81 +154,12 @@ const RAW_GENRE_ALIASES: Record<string, readonly string[]> = {
   "underground rap": ["Underground Hip Hop"],
 };
 
-function formatGenrePart(part: string): string {
-  const low = part.toLowerCase();
-  const acronym = GENRE_ACRONYMS[low];
-  if (acronym) return acronym;
-  if (low.startsWith("d'") && low.length > 2) return `d'${formatGenrePart(low.slice(2))}`;
-  if (!low) return "";
-  if (part === low || part === part.toUpperCase()) {
-    return `${low.charAt(0).toUpperCase()}${low.slice(1)}`;
-  }
-  const fixedPossessive = part.replace(
-    /'([A-Z])(?=\b|$)/g,
-    (_, ch: string) => `'${ch.toLowerCase()}`,
-  );
-  return `${fixedPossessive.charAt(0).toUpperCase()}${fixedPossessive.slice(1)}`;
-}
-
-function formatGenreWords(cleaned: string): string {
-  return cleaned
-    .split(" ")
-    .map((word, index) => {
-      const low = word.toLowerCase();
-      if (index > 0 && GENRE_CONNECTORS.has(low)) return low;
-      const acronym = GENRE_ACRONYMS[low];
-      if (acronym) return acronym;
-      return word.split("-").map(formatGenrePart).join("-");
-    })
-    .join(" ");
-}
-
-const canonicalMbGenres = new Map<string, string>();
-for (const raw of listMusicbrainzGenres()) {
-  const formatted = formatGenreWords(raw.normalize("NFKC").replace(/\s+/g, " ").trim());
-  const key = genreKey(formatted);
-  if (formatted && key && !canonicalMbGenres.has(key)) {
-    canonicalMbGenres.set(key, formatted);
-  }
-}
-
 export function isPlaceholderArtist(name?: string | null, mbid?: string | null): boolean {
   const normalizedMbid = String(mbid || "")
     .trim()
     .toLowerCase();
   if (normalizedMbid && PLACEHOLDER_ARTIST_MBIDS.has(normalizedMbid)) return true;
   return isVariousArtistsCredit(name, mbid);
-}
-
-export function formatGenreName(raw: string): string {
-  const cleaned = raw.normalize("NFKC").replace(/\s+/g, " ").trim();
-  if (!cleaned) return "";
-  const exact = canonicalMbGenres.get(genreKey(cleaned));
-  if (exact) return exact;
-  return formatGenreWords(cleaned);
-}
-
-function flattenGenreStrings(value: unknown, splitSemicolons = false): string[] {
-  if (typeof value === "string") {
-    return splitSemicolons ? value.split(";") : [value];
-  }
-  if (Array.isArray(value)) {
-    return value.flatMap((entry) => flattenGenreStrings(entry, splitSemicolons));
-  }
-  return [];
-}
-
-export function formatCatalogGenres(raw: unknown): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const item of flattenGenreStrings(raw, true)) {
-    const formatted = formatGenreName(item);
-    const key = genreKey(formatted);
-    if (!formatted || !key || seen.has(key)) continue;
-    seen.add(key);
-    out.push(formatted);
-  }
-  return out;
 }
 
 export function normalizeCatalogGenres(raw: unknown, limit = MAX_LIBRARY_GENRES): string[] {

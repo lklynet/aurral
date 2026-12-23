@@ -1,3 +1,6 @@
+import { albumPath } from "../../../lib/albumPath.ts";
+import { UUID_REGEX } from "../../../lib/uuid.ts";
+import { browsePlaylistPath } from "../navigation/playlistPaths.ts";
 import type { ReleaseGroupTrack } from "./api/endpoints/artists.ts";
 import type { ShareManifest } from "../../../lib/shareManifest.ts";
 import { getClipboard } from "./browserCapabilities.ts";
@@ -32,6 +35,31 @@ export function consumeShareImport() {
 
 export type ShareKind = ShareManifest["kind"];
 export type ShareItem = { kind: ShareKind } & Record<string, unknown>;
+
+function isMbid(id: unknown): id is string {
+  return typeof id === "string" && UUID_REGEX.test(id);
+}
+
+export function catalogPath(item: ShareItem) {
+  const { kind, albumMbid, artistMbid, trackMbid, provider, playlistId } = item;
+  if (kind === "playlist") {
+    if (typeof playlistId !== "string" || (provider !== "discovery" && provider !== "community"))
+      return null;
+    return browsePlaylistPath(provider, playlistId);
+  }
+  if (kind === "artist" && isMbid(artistMbid)) return "/artist/" + artistMbid;
+  if (isMbid(albumMbid)) {
+    return albumPath(albumMbid, {
+      track: kind === "track" && typeof trackMbid === "string" ? trackMbid : null,
+    });
+  }
+  if (kind === "track" && item.title)
+    return (
+      "/search?" +
+      new URLSearchParams({ q: [item.artistName, item.title].filter(Boolean).join(" ") })
+    );
+  return null;
+}
 
 export function albumShareItem(
   album: Pick<ShareManifest, "title" | "artistName" | "artistMbid" | "albumMbid">,

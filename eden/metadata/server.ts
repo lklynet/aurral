@@ -534,38 +534,9 @@ function handleLabelRoute(url: URL, response: ServerResponse): boolean {
   return true;
 }
 
-const EDITORIAL_COVER_STYLE: Record<string, "essentials" | "era" | "scene"> = {
-  essentials: "essentials",
-  decade: "era",
-};
-
-const editorialIndex = {
-  version: 2,
-  channels: playlistPools.genres.map(({ key, name }) => ({ key, name })),
-  moods: [] as string[],
-  moments: [] as string[],
-  playlists: playlistPools.playlists.map((playlist) => ({
-    id: playlist.id,
-    name: playlist.name,
-    description: "",
-    archetype:
-      playlist.kind === "essentials" || playlist.kind === "deep-cuts" || playlist.kind === "decade"
-        ? playlist.kind
-        : "scene",
-    tier: playlist.kind === "essentials" ? 1 : 2,
-    channels: playlist.genres,
-    genres: playlist.genres,
-    ...(playlist.decade && { decade: playlist.decade }),
-    trackCount: playlistPools.editions.get(`${playlist.id}/0`)?.tracks.length ?? 30,
-    coverStyle: EDITORIAL_COVER_STYLE[playlist.kind] ?? "scene",
-    image: playlist.image,
-    version: playlist.version,
-  })),
-};
-
 function handleEditorial(url: URL, response: ServerResponse): boolean {
   if (url.pathname === "/v1/editorial") {
-    send(response, 200, editorialIndex);
+    send(response, 200, playlistPools.editorial);
     return true;
   }
   if (url.pathname.startsWith("/v1/editorial/")) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vite-plus/test";
-import { fullPreviewUrl } from "../../frontend/src/utils/previewPlayback.ts";
+import { fullPreviewUrl, previewClips } from "../../frontend/src/utils/previewPlayback.ts";
 import { normalizeQueueTrack } from "../../frontend/src/utils/audioQueue.ts";
 
 test("fullPreviewUrl keeps direct manual-search, library, staging, and local blob previews untouched", () => {
@@ -20,6 +20,7 @@ test("fullPreviewUrl keeps direct manual-search, library, staging, and local blo
     "/api/playlists/jobs/job-1/library-files/42/stream?token=abc",
   ]) {
     const track = normalizeQueueTrack({ ...base, src });
+    assert.deepEqual(previewClips(track, src, true), { src });
     assert.equal(fullPreviewUrl(track), undefined, `Expected no override for ${src}`);
   }
 

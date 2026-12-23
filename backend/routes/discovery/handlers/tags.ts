@@ -1,3 +1,4 @@
+import { rankTagSuggestions } from "../../../../lib/catalogGenres.ts";
 import { Hono } from "hono";
 import * as v from "valibot";
 import type { AppEnv } from "../../../middleware/requestUser.ts";
@@ -10,26 +11,6 @@ import type { DiscoveryRecommendation } from "../../../services/discovery/recomm
 import { getUserDiscovery } from "../../../services/discovery/userDiscovery.ts";
 import { listMusicbrainzGenres } from "../../../services/musicGenres.ts";
 import { asAppError } from "../../../../lib/errors.ts";
-
-const tagMatchBucket = (key: string, prefix: string): 0 | 1 | 2 => {
-  if (key === prefix) return 0;
-  if (key.startsWith(prefix)) return 1;
-  return 2;
-};
-
-const rankTagSuggestions = (names: unknown[], prefix: string) => {
-  const seen = new Set();
-  const groups: [string[], string[], string[]] = [[], [], []];
-
-  for (const rawName of names) {
-    const name = String(rawName ?? "").trim();
-    const key = name.toLowerCase();
-    if (!name || seen.has(key) || (prefix && !key.includes(prefix))) continue;
-    seen.add(key);
-    groups[tagMatchBucket(key, prefix)].push(name);
-  }
-  return groups.flat();
-};
 
 const tagsQuery = v.object({
   q: v.optional(v.string()),

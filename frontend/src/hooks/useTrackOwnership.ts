@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { libraryDownloadsClient } from "../utils/api/clients/libraryDownloads";
@@ -24,7 +25,7 @@ export function useTrackOwnership(
   return useQuery({
     queryKey: ["library", "preview-track", lookup],
     ...options,
-    enabled: !!lookup && (options?.enabled ?? true),
+    enabled: !GUEST && !!lookup && options?.enabled !== false,
     queryFn: ({ signal }) =>
       lookup &&
       parseResponse(

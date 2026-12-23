@@ -464,7 +464,7 @@ oracleProperty({
     "backend/services/trackMatching/titleText.ts#inOtherScript",
     "backend/services/trackMatching/titleText.ts#otherProductMarker",
     "backend/services/trackMatching/titleText.ts#isSilenceTrack",
-    "backend/services/trackMatching/titleText.ts#isUnknownTitle",
+    "lib/trackMatching.ts#isUnknownTitle",
     "backend/services/trackMatching/titleText.ts#withoutFeaturedArtists",
   ],
   law: {

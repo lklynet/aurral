@@ -1,6 +1,6 @@
 import { getAppBasePath } from "../basePath.ts";
 import { getBrowserCaches, getBrowserStorage, getServiceWorker } from "../browserCapabilities.ts";
-import { activeServer, HOSTED, updateActiveServer } from "../server.ts";
+import { activeServer, GUEST, HOSTED, updateActiveServer } from "../server.ts";
 import {
   clearBootBootstrap,
   clearBootLibraryHome,
@@ -141,10 +141,18 @@ const awaitWithSignal = <T>(promise: Promise<T>, signal?: AbortSignal | null): P
   });
 };
 
+const loadGuestApi =
+  import.meta.env.VITE_HOSTED && GUEST ? () => import("../../hosted/guest/api.ts") : null;
+
 export const apiFetchWithin =
   (timeoutMs: number) =>
   async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = input instanceof Request ? input.url : String(input);
+    if (loadGuestApi) {
+      const { guestRequest } = await loadGuestApi();
+      init.signal?.throwIfAborted();
+      return ensureOk(await awaitWithSignal(guestRequest(url, init), init.signal), url);
+    }
     const method = (init.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
     if (method === "GET") {
       const preloaded = consumeBootResponse(url);

@@ -1,3 +1,6 @@
+import { GUEST } from "./server.ts";
+import { queryClient } from "../queryClient.ts";
+import { guestArtworkQuery, isGuestArtwork } from "./guestArtwork.ts";
 import { useEffect, useState } from "react";
 import { isDeezerHost } from "../../../lib/deezer.ts";
 import { useThemeDocument } from "../hooks/useThemeDocument.ts";
@@ -79,6 +82,10 @@ function loadImage(src: string) {
 }
 
 export async function loadCanvasImage(src: string) {
+  if (GUEST)
+    return loadImage(
+      isGuestArtwork(src) ? await queryClient.fetchQuery(guestArtworkQuery(src)) : src,
+    );
   const url = new URL(src, window.location.href);
   if (isDeezerHost(url.hostname)) {
     return loadImage(await sameOriginCopy(src));
