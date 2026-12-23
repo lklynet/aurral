@@ -60,6 +60,7 @@ import {
   buildTrackFileName,
   writeImportedFileMetadata,
 } from "./downloadUtils.ts";
+import { downloadDestinationForJob } from "./downloadJobs/downloadOwnership.ts";
 import {
   getPayloadCandidate,
   hasNextCandidate,
@@ -126,6 +127,7 @@ type SlskdPayload = PipelineStep & {
   pollAttempts?: number;
   delaySeconds?: number;
   eventOffset?: number | null;
+  finalizeWaits?: number | null;
   eventScan?: { offset: number; total: number } | null;
   eventCheckedAt?: number | null;
   legacyTransfer?: { id?: string; username?: string } | null;
@@ -227,6 +229,7 @@ const TRANSFER_RESET = Object.freeze({
   tailSince: null,
   deadlineAt: null,
   sweptTransfers: null,
+  finalizeWaits: null,
 });
 const ALBUM_TRANSFER_RESET = Object.freeze({
   ...TRANSFER_RESET,
@@ -247,6 +250,11 @@ const IN_FLIGHT_QUERY_TTL_SECONDS = 120;
 const IN_FLIGHT_WAIT_DELAY_SECONDS = 2;
 const SKIPPED_SCAN_DIRS = new Set([".aurral-slskd-shared", ".git", "node_modules"]);
 export const POLL_DELAY_SECONDS = 3;
+// slskd can report a transfer complete before it has moved the file out of its
+// incomplete folder, so finalize checks the expected paths again before it
+// searches the whole download folder.
+const FINALIZE_WAIT_DELAY_SECONDS = 15;
+const MAX_FINALIZE_WAITS = 6;
 const SOULSEEK_LOGIN_RECHECK_SECONDS = 60;
 const SOULSEEK_LOGIN_WAIT_LIMIT_MS = 45 * 60 * 1000;
 // slskd runs a few searches at once and queues the rest. A search still queued
@@ -642,6 +650,7 @@ async function locateInRoots(
   remoteFile: string | null | undefined,
   expectedSizeBytes: number,
   hintDir?: string | null,
+  scan = true,
 ) {
   for (const root of searchRoots) {
     for (const candidate of predictSlskdLocalPathCandidates(root, remoteFile)) {
@@ -654,6 +663,7 @@ async function locateInRoots(
     const hinted = await statMatchingFile(path.join(hintDir, fileName), expectedSizeBytes);
     if (hinted) return hinted;
   }
+  if (!scan) return null;
   for (const root of searchRoots) {
     const found = await findFileRecursive(root, fileName, expectedSizeBytes);
     if (typeof found === "string" && found) return found;
@@ -670,6 +680,7 @@ export async function locateCompletedDownload(
     transfer?: Pick<SlskdTransfer, "filename"> | null;
     localFilename?: string | null;
     hintDir?: string | null;
+    scan?: boolean;
   } = {},
 ) {
   const expectedSizeBytes = Number(options.expectedSizeBytes || 0);
@@ -692,6 +703,7 @@ export async function locateCompletedDownload(
     renamed ? options.localFilename : remoteFile,
     expectedSizeBytes,
     options.hintDir,
+    options.scan,
   );
 }
 
@@ -1728,6 +1740,7 @@ async function handleAlbumDownload(
     albumTransfers: submission.result,
     eventOffset,
     deadlineAt: null,
+    finalizeWaits: null,
     pollAttempts: 0,
   };
 }
@@ -1833,6 +1846,7 @@ async function handleSingleTrackDownload(
     candidateIndex: index,
     eventOffset,
     deadlineAt: null,
+    finalizeWaits: null,
     pollAttempts: 0,
   };
 }
@@ -2297,6 +2311,7 @@ async function resolveCompletedAlbumTransferPath(
   playlistRoot: string,
   hintDir: string | null,
   filenames: SlskdPayload["albumFilenames"],
+  scan: boolean,
 ) {
   if (classifyTransferState(readTransferState(transfer)) !== "success") return null;
   return locateCompletedDownload(slskdRoot, playlistRoot, remote?.file, {
@@ -2304,7 +2319,66 @@ async function resolveCompletedAlbumTransferPath(
     transfer,
     localFilename: filenames?.[readTransferId(transfer)],
     hintDir,
+    scan,
   });
+}
+
+// Where an earlier finalize put this track's file, when it moved the file and
+// stopped before the job was marked done. An upgrade already has a file there,
+// and a file older than the job came from somewhere else.
+async function findImportedTrackFile(
+  job: SlskdJob,
+  destination: string,
+  remoteFile: string | null | undefined,
+) {
+  if (job.upgradeForJobId) return null;
+  const extension = path.extname(parseSlskdRemoteFile(remoteFile).fileName).toLowerCase();
+  const target = path.join(
+    joinUnderRoot(resolveDownloadRoot(), destination),
+    buildTrackFileName(job, extension || ".mp3"),
+  );
+  const stat = await fs.stat(target).catch(() => null);
+  return stat?.isFile() && stat.size > 0 && stat.mtimeMs >= Number(job.createdAt) ? target : null;
+}
+
+const WAIT_FOR_FILE = Symbol("wait for file");
+
+// Looks for a finished transfer's file that is not at an expected path yet.
+async function locateMissingAlbumFile(
+  remote: { jobId?: string | null; file?: string | null } | undefined,
+  lastLook: boolean,
+  imported: Set<string>,
+  search: () => Promise<string | null>,
+) {
+  const owner = remote?.jobId ? downloadTracker.getJob(remote.jobId) : null;
+  // A finished track's file was already moved out, so it is not searched for.
+  if (owner && !["pending", "downloading"].includes(owner.status)) return null;
+  if (!lastLook) return WAIT_FOR_FILE;
+  const moved = owner
+    ? await findImportedTrackFile(owner, downloadDestinationForJob(owner), remote?.file)
+    : null;
+  if (!moved) return search();
+  imported.add(moved);
+  return moved;
+}
+
+async function blameAlbumPeer(payload: SlskdPayload, job: SlskdJob) {
+  const albumTransfers = payload.albumTransfers || [];
+  const historyRowIds: string[] = [];
+  if (!albumTransfers.some(isPeerTransferFailure) || (await isLoggedOut({ force: true }))) {
+    return historyRowIds;
+  }
+  for (const [index, transfer] of albumTransfers.entries()) {
+    if (!isPeerTransferFailure(transfer)) continue;
+    const rowId = recordAlbumPeerFailure(
+      payload,
+      job,
+      transfer,
+      payload.candidate?.raw.files?.[index],
+    );
+    if (rowId != null) historyRowIds.push(rowId);
+  }
+  return historyRowIds;
 }
 
 async function collectCompletedAlbumPaths(
@@ -2314,33 +2388,35 @@ async function collectCompletedAlbumPaths(
   playlistRoot: string,
 ) {
   const remoteFiles = payload.candidate?.raw.files || [];
-  const albumTransfers = payload.albumTransfers || [];
-  const blamePeer =
-    albumTransfers.some(isPeerTransferFailure) && !(await isLoggedOut({ force: true }));
+  const lastLook = Number(payload.finalizeWaits || 0) >= MAX_FINALIZE_WAITS;
   const paths: string[] = [];
-  const historyRowIds: string[] = [];
+  const imported = new Set<string>();
   const directories = new Map<string, string>();
-  for (const [index, transfer] of albumTransfers.entries()) {
+  for (const [index, transfer] of (payload.albumTransfers || []).entries()) {
     const remote = remoteFiles[index];
-    if (blamePeer && isPeerTransferFailure(transfer)) {
-      const rowId = recordAlbumPeerFailure(payload, job, transfer, remote);
-      if (rowId != null) historyRowIds.push(rowId);
-    }
     const remoteDir = path.posix.dirname(normalizeRemotePath(remote?.file));
-    const local = await resolveCompletedAlbumTransferPath(
-      transfer,
-      remote,
-      slskdRoot,
-      playlistRoot,
-      directories.get(remoteDir) ?? null,
-      payload.albumFilenames,
-    );
+    const locate = (scan: boolean) =>
+      resolveCompletedAlbumTransferPath(
+        transfer,
+        remote,
+        slskdRoot,
+        playlistRoot,
+        directories.get(remoteDir) ?? null,
+        payload.albumFilenames,
+        scan,
+      );
+    let local: string | typeof WAIT_FOR_FILE | null = await locate(false);
+    if (!local && classifyTransferState(readTransferState(transfer)) === "success") {
+      local = await locateMissingAlbumFile(remote, lastLook, imported, () => locate(true));
+    }
+    if (local === WAIT_FOR_FILE) return { waiting: true, paths: [], imported, historyRowIds: [] };
     if (local) {
-      directories.set(remoteDir, path.dirname(local));
+      if (!imported.has(local)) directories.set(remoteDir, path.dirname(local));
       paths.push(local);
     }
   }
-  return { paths, historyRowIds };
+  const historyRowIds = await blameAlbumPeer(payload, job);
+  return { waiting: false, paths, imported, historyRowIds };
 }
 
 async function readAlbumFilenames(payload: SlskdPayload) {
@@ -2371,12 +2447,20 @@ async function handleAlbumFinalize(payload: SlskdPayload, job: SlskdJob) {
     getPathMappings("slskd"),
   );
   const playlistRoot = resolveDownloadRoot();
-  const { paths, historyRowIds } = await collectCompletedAlbumPaths(
+  const { waiting, paths, imported, historyRowIds } = await collectCompletedAlbumPaths(
     { ...payload, ...events },
     job,
     slskdRoot,
     playlistRoot,
   );
+  if (waiting) {
+    return {
+      ...payload,
+      ...events,
+      finalizeWaits: Number(payload.finalizeWaits || 0) + 1,
+      delaySeconds: FINALIZE_WAIT_DELAY_SECONDS,
+    };
+  }
   const next = await finishAlbumGrab(payload, {
     filePaths: paths,
     source: "soulseek",
@@ -2388,6 +2472,8 @@ async function handleAlbumFinalize(payload: SlskdPayload, job: SlskdJob) {
   // stay in slskd's download folder.
   const emptyDirsToClean = new Set<string>();
   for (const filePath of paths) {
+    // Already in the Library, so never removed here.
+    if (imported.has(filePath)) continue;
     if (await fs.stat(filePath).catch(() => null)) {
       await cleanupRejectedDownload({ sourcePath: filePath, slskdRoot, playlistRoot });
     } else if (slskdRoot) {
@@ -2624,6 +2710,26 @@ function handleMissingFinalizedFile(
   );
 }
 
+// The whole folder is searched only on the last look, after the Library.
+async function locateSingleTrackFile(
+  payload: SlskdPayload,
+  job: SlskdJob,
+  slskdRoot: string | null | undefined,
+  file: { expectedSizeBytes: number; transfer: SlskdTransfer | null; remoteFile: string },
+) {
+  const locate = (scan: boolean) =>
+    locateCompletedDownload(slskdRoot, resolveDownloadRoot(), file.remoteFile, {
+      expectedSizeBytes: file.expectedSizeBytes,
+      transfer: file.transfer,
+      localFilename: payload.batch?.localFilename,
+      scan,
+    });
+  const found = await locate(false);
+  if (found || Number(payload.finalizeWaits || 0) < MAX_FINALIZE_WAITS) return found;
+  const destination = String(payload.destination || "").trim();
+  return (await findImportedTrackFile(job, destination, file.remoteFile)) ?? (await locate(true));
+}
+
 async function resolveSingleTrackFinalizeContext(payload: SlskdPayload, job: SlskdJob) {
   const playlistRoot = resolveDownloadRoot();
   const slskdRoot = resolveLocalPath(
@@ -2634,10 +2740,10 @@ async function resolveSingleTrackFinalizeContext(payload: SlskdPayload, job: Sls
   const candidate = getPayloadCandidate(payload) ?? null;
   const remoteFile = String(candidate?.raw.file || "");
   const transfer = (payload.batch?.transfers ?? [])[0] || null;
-  const sourcePath = await locateCompletedDownload(slskdRoot, playlistRoot, remoteFile, {
+  const sourcePath = await locateSingleTrackFile(payload, job, slskdRoot, {
     expectedSizeBytes: Number(candidate?.raw.size || 0),
     transfer,
-    localFilename: payload.batch?.localFilename,
+    remoteFile,
   });
   return {
     playlistRoot,
@@ -2681,6 +2787,10 @@ async function handleSingleTrackFinalize(
 ) {
   const ctx = await resolveSingleTrackFinalizeContext(payload, job);
   if (typeof ctx.sourcePath !== "string" || !ctx.sourcePath.trim()) {
+    const waits = Number(payload.finalizeWaits || 0);
+    if (ctx.slskdRoot && waits < MAX_FINALIZE_WAITS) {
+      return { ...payload, finalizeWaits: waits + 1, delaySeconds: FINALIZE_WAIT_DELAY_SECONDS };
+    }
     return handleMissingFinalizedFile(
       payload,
       job,
