@@ -5,6 +5,7 @@ import { useAudioQueueActions } from "../contexts/audioQueueContext";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
 import type { QueueSource, QueueTrackInput } from "../utils/audioQueue";
+import { queueSaveTrack } from "../utils/queueSaveTrack.ts";
 import { useCollectionQueueItems } from "./useQueueTrackActions";
 
 const CollectionPlaylistPicker = lazy(() => import("../components/CollectionPlaylistPicker"));
@@ -55,6 +56,13 @@ export function useCatalogCollection() {
         id: "add-to-playlist",
         label: "Add to playlist",
         icon: Plus,
+        addToPlaylist: async (target, addTracks) => {
+          try {
+            await addTracks?.((await load()).map(queueSaveTrack), target);
+          } catch {
+            showError("Couldn’t load tracks. Try again.");
+          }
+        },
         submenuContent: ({ closeMenu }) => (
           <Suspense fallback={null}>
             <CollectionPlaylistPicker name={name} load={load} closeMenu={closeMenu} />
