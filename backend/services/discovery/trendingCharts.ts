@@ -33,6 +33,7 @@ const REGION_NAMES: Record<string, string> = {
   TR: "Turkey",
 };
 const APPLE_FEED_URL = "https://rss.marketingtools.apple.com/api/v2";
+const ITUNES_LOOKUP_URL = "https://itunes.apple.com/lookup";
 const FALLBACK_REGION = "US";
 const REGION_SETTING = "trendingRegion";
 const SONG_LIMIT = 100;
@@ -70,6 +71,14 @@ const appleFeedSchema = v.fallback(
   }),
   {},
 );
+const itunesLookupSchema = v.looseObject({
+  results: v.array(
+    v.fallback(
+      v.looseObject({ trackId: lenient(v.number()), trackTimeMillis: lenient(v.number()) }),
+      {},
+    ),
+  ),
+});
 type AppleEntryPayload = v.InferOutput<typeof appleEntrySchema>;
 
 const text = (value: unknown) => String(value ?? "").trim();
@@ -221,6 +230,14 @@ async function fetchAppleFeed(storefront: string, kind: "songs" | "albums", limi
   return results;
 }
 
+async function fetchAppleSongLengths(storefront: string, ids: string[]) {
+  const query = new URLSearchParams({ id: ids.join(","), country: storefront });
+  const response = await requestAppleFeed(`${ITUNES_LOOKUP_URL}?${query}`);
+  if (!response.ok) throw new Error(`iTunes returned ${response.status}`);
+  const { results } = v.parse(itunesLookupSchema, await response.json());
+  return new Map(results.map((song) => [String(song.trackId), song.trackTimeMillis]));
+}
+
 async function fetchAppleSongsForStorefront(storefront: string, region: string) {
   const raw = await fetchAppleFeed(storefront, "songs", SONG_LIMIT);
   const parsed = raw.map(toAppleSong).filter(isPresent);
@@ -239,11 +256,19 @@ async function fetchAppleSongsForStorefront(storefront: string, region: string) 
     });
   }
   if (items.length === 0) throw new Error("Apple Music returned an empty songs chart");
+  const lengths = await fetchAppleSongLengths(
+    storefront,
+    items.map((song) => song.key),
+  ).catch(() => null);
   return {
     data: {
       playlistId: `apple-songs:${storefront}`,
       playlistName: chartPlaylistTitle(region),
-      items,
+      items: items.map((song) => {
+        const durationMs = lengths?.get(song.key) || null;
+        const preview_url = deezerPreviewSearchPath(song.artistName, song.trackName, durationMs);
+        return { ...song, durationMs, preview_url };
+      }),
     },
     signals,
   };
@@ -643,7 +668,8 @@ async function refreshRegional(region: string, now: number) {
   const primaryOk = await runSections({
     songs: async () => {
       const result = await fetchSongs(region);
-      signals.push(...result.signals);
+      // Tied artists rank in this order, so songs go first even when albums load sooner.
+      signals.unshift(...result.signals);
       db.transaction(() => {
         saveChart("songs", region, result.data, now);
         upsertDayStmt.run(

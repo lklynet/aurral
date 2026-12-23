@@ -39,6 +39,7 @@ import { fetchReleaseGroupCoverUrl } from "./releaseGroupCoverService.ts";
 import { getLibraryArtwork } from "./libraryArtwork.ts";
 import { buildImageProxyUrl, warmPublicImageUrl } from "./imageProxyService.ts";
 import { downloadTracker } from "./downloadJobs/downloadTracker.ts";
+import { isFlowsPath } from "./downloadPaths.ts";
 import type { DownloadJob } from "./downloadJobs/downloadTracker.ts";
 import type { StaticPlaylist, StaticPlaylistUpdates } from "./playlists/flowPlaylistConfig.ts";
 import type { PlaylistTrack, PlaylistTrackInput } from "./playlists/playlistTracks.ts";
@@ -2017,6 +2018,43 @@ export function keepPlaylistStarsInLibrary(playlistId: string) {
       }
     });
   })();
+}
+
+const songStarStmt = db.prepare<[string], { 1: number }>(
+  "SELECT 1 FROM subsonic_stars WHERE entity_kind = 'song' AND entity_key = ? LIMIT 1",
+);
+
+// A favorited song may have its only file in a flow folder that a reset deletes.
+export async function keepStarredFlowSongs(flowId: string) {
+  if (!flowPlaylistConfig.getFlow(flowId)) return;
+  const jobs = downloadTracker
+    .getByPlaylistId(flowId)
+    .filter((job) => job.status === "done" && job.finalPath && isFlowsPath(job.finalPath));
+  const tracks = jobs.map(trackFromJob);
+  const found = resolveLibraryTracks(tracks);
+  for (const [index, job] of jobs.entries()) {
+    const track = tracks[index];
+    const finalPath = job.finalPath;
+    const song = found[index]?.track;
+    if (!track || !finalPath || !song || !songStarStmt.get(song.identityKey)) continue;
+    // Already kept: the Library has its own copy, or already claims this file.
+    const claimed = downloadTracker
+      .getDoneByFinalPath(finalPath)
+      .some((other) => other.playlistType === "library");
+    // Only this song's own files count: a title match on another album is a different song.
+    const owned = song.files.some(
+      (file) => file.available && file.source !== "flow" && file.source !== "friend",
+    );
+    if (owned || claimed) continue;
+    // The reset moves a file that a Library job claims out of the flow folder.
+    const id = downloadTracker.addJob(track, "library", {
+      saved: true,
+      cause: { kind: "request", playlistId: null },
+    });
+    if (!id || !downloadTracker.setDone(id, finalPath, job.albumName)) {
+      throw new Error("Could not keep a favorite song");
+    }
+  }
 }
 
 const findAvailableLibraryTrack = (track: ReturnType<typeof trackFromJob>) =>
