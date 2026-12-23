@@ -121,6 +121,8 @@ async function searchItunes<Schema extends v.GenericSchema>(
       const response = await http.get(ITUNES_SEARCH_URL, {
         query: { term, media: "music", entity, limit: 10 },
         headers: { Accept: "application/json" },
+        // iTunes labels its JSON as text/javascript.
+        responseType: "json",
         timeoutMs,
       });
       const parsed = v.safeParse(itunesPageSchema, response.data);

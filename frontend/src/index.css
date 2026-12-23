@@ -2545,6 +2545,7 @@ textarea:disabled {
 .sidebar-playlist__link {
   display: flex;
   align-items: center;
+  justify-content: inherit;
   min-width: 0;
   gap: inherit;
 }
@@ -10016,6 +10017,7 @@ button.playlist-detail__cover {
 }
 
 .global-player__subtitle {
+  min-width: 0;
   overflow: clip;
   color: var(--aurral-text-muted);
   font-size: var(--aurral-font-sm);

@@ -317,14 +317,15 @@ function TrendingTopSongsSection({
             <button
               type="button"
               className="section-show-all"
+              aria-expanded={showAllSongs}
               onClick={() => setShowAllSongs((prev) => !prev)}
             >
-              {showAllSongs ? "Show top 10" : `Show all ${songs.items.length}`}
+              {showAllSongs ? "Show less" : `Show all ${songs.items.length}`}
             </button>
           )}
         </div>
       </div>
-      <div className="trending-songs">
+      <div className={`trending-songs${showAllSongs ? "" : " trending-songs--preview"}`}>
         <TrackList
           variant="compact"
           label="Top songs"
