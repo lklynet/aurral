@@ -1,0 +1,115 @@
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import { chmod, mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import os from "node:os";
+import path from "node:path";
+import { parseFile } from "music-metadata";
+
+const writer = vi.hoisted(() => ({
+  copyFails: false,
+  syscall: "chown",
+  code: "EPERM",
+  groupFails: false,
+}));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    chown: async (...args: Parameters<typeof actual.chown>) => {
+      if (writer.groupFails) throw Object.assign(new Error("chown failed"), { code: "EPERM" });
+      return actual.chown(...args);
+    },
+  };
+});
+
+// Stands in for the writer refusing a file another user owns, which a test run by
+// one user cannot create. Any other file goes to the real writer.
+vi.mock("music-metadata/node", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("music-metadata/node")>();
+  return {
+    ...actual,
+    updateFile: vi.fn(async (...args: Parameters<typeof actual.updateFile>) => {
+      const owned = args[0].toString().endsWith(".tmp");
+      if (!owned || writer.copyFails) {
+        const cause = Object.assign(new Error("chown failed"), {
+          code: writer.code,
+          syscall: writer.syscall,
+        });
+        throw new Error(`Failed to write '${args[0].toString()}'`, { cause });
+      }
+      return actual.updateFile(...args);
+    }),
+  };
+});
+
+const { writeAudioTags } = await import("../../backend/services/audioTags.ts");
+
+let dir = "";
+afterEach(async () => {
+  Object.assign(writer, { copyFails: false, syscall: "chown", code: "EPERM", groupFails: false });
+  await rm(dir, { recursive: true, force: true });
+});
+
+async function makeSong() {
+  dir = await mkdtemp(path.join(os.tmpdir(), "aurral-tags-owner-"));
+  const file = path.join(dir, "song.flac");
+  execFileSync("ffmpeg", [
+    "-loglevel",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "anullsrc",
+    "-t",
+    "0.2",
+    file,
+  ]);
+  await chmod(file, 0o664);
+  return file;
+}
+
+test("tags a file whose owner cannot be kept", async () => {
+  const file = await makeSong();
+  await writeAudioTags(file, { title: "New title" });
+  expect((await parseFile(file)).common.title).toBe("New title");
+  expect((await stat(file)).mode & 0o777).toBe(0o664);
+  expect(await readdir(dir)).toEqual(["song.flac"]);
+});
+
+test("leaves the original alone when the copy cannot be tagged", async () => {
+  const file = await makeSong();
+  const before = await stat(file);
+  writer.copyFails = true;
+  await expect(writeAudioTags(file, { title: "New title" })).rejects.toThrow("song.flac");
+  expect((await stat(file)).ino).toBe(before.ino);
+  expect(await readdir(dir)).toEqual(["song.flac"]);
+});
+
+async function expectUntouched(file: string) {
+  const before = await stat(file);
+  await expect(writeAudioTags(file, { title: "New title" })).rejects.toThrow("song.flac");
+  expect((await stat(file)).ino).toBe(before.ino);
+  expect(await readdir(dir)).toEqual(["song.flac"]);
+}
+
+test("leaves a file alone when the refusal is not about its owner", async () => {
+  const file = await makeSong();
+  writer.syscall = "open";
+  await expectUntouched(file);
+});
+
+test("leaves a file alone when only its group can read it and the group is lost", async () => {
+  const file = await makeSong();
+  await chmod(file, 0o640);
+  writer.groupFails = true;
+  await expectUntouched(file);
+});
+
+test("tags a file it may not write to by replacing it", async () => {
+  const file = await makeSong();
+  Object.assign(writer, { syscall: "open", code: "EACCES" });
+  await writeAudioTags(file, { title: "New title" });
+  expect((await parseFile(file)).common.title).toBe("New title");
+  expect(await readdir(dir)).toEqual(["song.flac"]);
+});
