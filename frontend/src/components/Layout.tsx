@@ -68,6 +68,7 @@ const MOBILE_SHEET_EXIT_MS = 180;
 const PLAYER_MINIMIZED_KEY = "playerMinimized";
 
 const SettingsModal = lazy(() => import("../pages/Settings/SettingsModal"));
+const TrayPlayer = lazy(() => import("./TrayPlayer"));
 const GlobalPlayerBar = lazy(() => import("./GlobalPlayerBar"));
 const GlobalSearch = lazy(() => import("./GlobalSearch"));
 
@@ -168,6 +169,11 @@ function ActivityToggle() {
         <Activity aria-hidden="true" />
         {needsReview && <span className="app-activity-link__alert" aria-hidden="true" />}
       </TooltipButton>
+      {desktop && (
+        <Suspense fallback={null}>
+          <TrayPlayer bridge={desktop} needsReview={Boolean(needsReview)} />
+        </Suspense>
+      )}
       {view && (
         <>
           <div className="app-activity__backdrop" onClick={handleBackdropClick} />

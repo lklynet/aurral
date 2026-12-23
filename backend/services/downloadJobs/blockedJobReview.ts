@@ -14,6 +14,8 @@ import {
 } from "../downloadUtils.ts";
 import { recordPipelineJobSuccess, refreshCompletedPipelinePlaylist } from "../pipelineHelpers.ts";
 import { classifyQualityJob } from "../qualityProfileService.ts";
+import { parseFile } from "../musicMetadata.ts";
+import { isSameCoreAlbum } from "./deemixSearch.ts";
 import { withDownloadStepLock } from "./downloadLocks.ts";
 import { discardReviewFile } from "./reviewFiles.ts";
 import { logger } from "../logger.ts";
@@ -50,6 +52,18 @@ const publishApprovedImport = (job: DownloadJob, playlistId: string) => {
 const reviewFileExists = async (job: DownloadJob) =>
   Boolean(job.stagingPath && (await fs.stat(job.stagingPath).catch(() => null))?.isFile());
 
+// A deemix fallback track that came from another album is held with that
+// album's tags. Keep them when the held file is approved, as direct finalize does.
+async function keepsReviewedDeemixAlbum(job: DownloadJob, filePath: string) {
+  if (job.downloadSource !== "deemix") return false;
+  const requested = String(job.albumName || "").trim();
+  if (!requested) return false;
+  const delivered = await parseFile(filePath, { skipCovers: true, duration: false })
+    .then((parsed) => String(parsed.common.album || "").trim())
+    .catch(() => "");
+  return Boolean(delivered) && !isSameCoreAlbum(delivered, requested);
+}
+
 export async function approveBlockedJob(jobId: string) {
   const job = getBlockedJob(jobId);
   if (!job) return { status: 404, error: "Blocked job not found" };
@@ -79,9 +93,11 @@ export async function approveBlockedJob(jobId: string) {
     async () => {
       if (!getBlockedJob(job.id)) return null;
       const committedPath = await commitDownloadedFile(sourcePath, path.join(finalDir, finalName));
+      const keepSourceAlbum = await keepsReviewedDeemixAlbum(job, committedPath);
       await writeImportedFileMetadata(committedPath, buildResolvedJobTrack(job), {
         source: job.downloadSource || "downloads",
         jobId: job.id,
+        keepSourceAlbum,
       });
       const recorded = await recordPipelineJobSuccess({
         downloadTracker,

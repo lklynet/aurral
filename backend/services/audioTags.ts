@@ -1,5 +1,7 @@
 import type { IAudioMetadata, ICommonTagsResult, TagPatch } from "music-metadata/node";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { chmod, chown, copyFile, realpath, rename, stat, unlink } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 
 let musicMetadataNodeReady: Promise<typeof import("music-metadata/node")> | undefined;
 const loadMusicMetadataNode = () => (musicMetadataNodeReady ??= import("music-metadata/node"));
@@ -536,13 +538,52 @@ function buildId3ReplacementPatch(source: IAudioMetadata, patch: TagPatch): TagP
   return { ...cleanLegacyCommon(source.common), ...patch, ...(comments && { comments }), native };
 }
 
+// The writer refuses a file another user saved: it cannot open it for writing, or
+// cannot give its replacement the same owner. Aurral tagged such files up to 3.1.0
+// by tagging a copy it owns and moving that over the original.
+function isRefusedForOwner(error: unknown) {
+  const cause = error instanceof Error && error.cause instanceof Error ? error.cause : null;
+  if (!cause || !("syscall" in cause) || !("code" in cause)) return false;
+  const refusal = `${String(cause.syscall)} ${String(cause.code)}`;
+  return refusal === "open EACCES" || refusal === "chown EPERM";
+}
+
+async function updateAudioFile(
+  ...args: Parameters<typeof import("music-metadata/node").updateFile>
+) {
+  const { updateFile } = await loadMusicMetadataNode();
+  try {
+    await updateFile(...args);
+  } catch (error) {
+    const [filePath, patch, options] = args;
+    if (options?.dryRun || !isRefusedForOwner(error)) throw error;
+    const target = await realpath(filePath);
+    const copy = path.join(path.dirname(target), `.${randomUUID()}.tmp`);
+    try {
+      const { mode, gid } = await stat(target);
+      await copyFile(target, copy);
+      await updateFile(copy, patch, options);
+      await chown(copy, -1, gid).catch((groupError) => {
+        // Readers that only have the old group would lose the file.
+        if ((mode & 0o044) === 0o040) throw groupError;
+      });
+      await chmod(copy, mode & 0o7777);
+      await rename(copy, target);
+    } catch {
+      throw error;
+    } finally {
+      await unlink(copy).catch(() => {});
+    }
+  }
+}
+
 async function updateTags(
   filePath: string,
   metadata: IAudioMetadata,
   patch: TagPatch,
   dryRun = false,
 ) {
-  const { parseFile, updateFile, UnsupportedFormatError, UnsupportedFeatureError } =
+  const { parseFile, UnsupportedFormatError, UnsupportedFeatureError } =
     await loadMusicMetadataNode();
   try {
     const hasLegacyTag = Boolean(metadata.native["ID3v2.3"] ?? metadata.native["ID3v2.2"]);
@@ -552,12 +593,12 @@ async function updateTags(
     if (replaceTag) {
       // Actual replacement needs embedded artwork skipped during planning.
       const source = dryRun ? metadata : await parseFile(filePath);
-      await updateFile(filePath, buildId3ReplacementPatch(source, patch), {
+      await updateAudioFile(filePath, buildId3ReplacementPatch(source, patch), {
         replaceId3: true,
         dryRun,
       });
     } else {
-      await updateFile(filePath, patch, { dryRun });
+      await updateAudioFile(filePath, patch, { dryRun });
     }
   } catch (error) {
     if (error instanceof UnsupportedFormatError || error instanceof UnsupportedFeatureError)
@@ -594,7 +635,7 @@ export async function readAudioTagsForPlanning(
 }
 
 export const writeAudioCover = async (filePath: string, data: Uint8Array, format: string) =>
-  (await loadMusicMetadataNode()).updateFile(filePath, {
+  updateAudioFile(filePath, {
     picture: [{ data, format, type: "Cover (front)" }],
   });
 

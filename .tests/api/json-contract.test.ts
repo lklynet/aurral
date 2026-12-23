@@ -787,3 +787,33 @@ test("flows, activity, and review preserve their public response fields and stor
   await pause(false);
   assert.equal(await queuePaused(), false);
 });
+
+test("POST /flows keeps a flow's favorites, and a PUT mix without it saves Favorites as 0", async () => {
+  const mixOf = (response: unknown) =>
+    v.parse(
+      v.object({ flow: v.object({ id: v.string(), mix: v.record(v.string(), v.number()) }) }),
+      response,
+    ).flow;
+  const created = mixOf(
+    await call("/api/playlists/flows", {
+      method: "POST",
+      body: {
+        name: "Favorites Flow",
+        size: 40,
+        scheduleDays: [1],
+        scheduleTime: "09:00",
+        mix: { favorites: 36, discover: 4 },
+      },
+    }),
+  );
+  const updated = mixOf(
+    await call(`/api/playlists/flows/${created.id}`, {
+      method: "PUT",
+      body: { mix: { discover: 1 } },
+    }),
+  );
+  assert.deepEqual(
+    [created.mix.favorites, created.mix.discover, updated.mix.favorites],
+    [90, 10, 0],
+  );
+});

@@ -135,6 +135,68 @@ test("locateCompletedDownload skips a missing slskd root and checks the playlist
   await fs.rm(root, { recursive: true, force: true });
 });
 
+test("locateCompletedDownload does not scan directories when the remote filename is empty", async (t: import("vite-plus/test").TestContext) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "aurral-slskd-empty-name-"));
+  t.onTestFinished(async () => {
+    vi.restoreAllMocks();
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  await fs.mkdir(path.join(root, "Subdir"), { recursive: true });
+  const readdir = vi.spyOn(fs, "readdir");
+
+  const resolved = await locateCompletedDownload(root, null, "");
+
+  assert.equal(resolved, null);
+  assert.equal(readdir.mock.calls.length, 0);
+});
+
+test("locateCompletedDownload does not walk the Library root when slskd has its own download folder", async (t: import("vite-plus/test").TestContext) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "aurral-slskd-no-library-walk-"));
+  t.onTestFinished(async () => {
+    vi.restoreAllMocks();
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  const slskdRoot = path.join(root, "slskd");
+  const libraryRoot = path.join(root, "library");
+  await fs.mkdir(slskdRoot, { recursive: true });
+  await fs.mkdir(path.join(libraryRoot, "Artist", "Other Folder"), { recursive: true });
+  const readdir = vi.spyOn(fs, "readdir");
+
+  const resolved = await locateCompletedDownload(
+    slskdRoot,
+    libraryRoot,
+    "Artist\\Album\\Missing.flac",
+  );
+
+  assert.equal(resolved, null);
+  assert.equal(
+    readdir.mock.calls.some(([dir]) => String(dir).startsWith(libraryRoot)),
+    false,
+  );
+});
+
+test("locateCompletedDownload caps its recursive fallback walk on large download folders", async (t: import("vite-plus/test").TestContext) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "aurral-slskd-walk-cap-"));
+  t.onTestFinished(async () => {
+    vi.restoreAllMocks();
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  await Promise.all(
+    Array.from({ length: 550 }, (_, index) =>
+      fs.mkdir(path.join(root, `album-${String(index).padStart(4, "0")}`)),
+    ),
+  );
+  const readdir = vi.spyOn(fs, "readdir");
+
+  const resolved = await locateCompletedDownload(root, null, "Artist\\Album\\Missing.flac");
+
+  assert.equal(resolved, null);
+  assert.ok(
+    readdir.mock.calls.length <= 500,
+    `expected recursive scan to visit at most 500 directories, got ${readdir.mock.calls.length}`,
+  );
+});
+
 test("commitDownloadedFile moves without overwriting existing targets", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "aurral-import-commit-"));
   const source = path.join(root, "slskd", "Track.flac");

@@ -458,7 +458,11 @@ function findOwnedUntaggedIndices(
   });
   const ownedByIndex = new Set<number>();
   if (!untaggedJobs.length) return ownedByIndex;
-  const untaggedOwnership = getLibraryTrackOwnershipBatch(untaggedJobs);
+  // A flow's temporary file under _flows does not count as an owned Library copy,
+  // so its row can still offer Add to library while Show in Library is on.
+  const untaggedOwnership = getLibraryTrackOwnershipBatch(untaggedJobs, {
+    excludeSources: ["flow"],
+  });
   untaggedOwnership.forEach((owned, idx) => {
     const index = untaggedIndices[idx];
     if (owned && index !== undefined) ownedByIndex.add(index);

@@ -11,7 +11,8 @@ import {
 } from "../libraryManagementStore.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { artistMbidsFromTag, isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
-import { isSameSongAtPlace } from "../trackMatching/nativeMatcher.ts";
+import { isRecord } from "../../../lib/isRecord.ts";
+import { isSameSongAtPlace, MATCH_POLICY, readIsrc } from "../trackMatching/nativeMatcher.ts";
 import { readRawLibraryMetadata } from "../libraryMetadata.ts";
 import {
   removeLibrarySearchDocument,
@@ -1266,7 +1267,7 @@ export type LibraryAlbumTrack = LibraryTracksRow &
 type MatchableTrack = Pick<
   LibraryAlbumTrack,
   "id" | "title" | "identity_key" | "disc_number" | "track_number"
-> & { metadata_json?: string | null };
+> & { metadata_json?: string | null; file_duration_ms?: number | null };
 
 export function trackMatchTitles(track: Pick<MatchableTrack, "title" | "metadata_json">) {
   const titles = [normalizeText(track.title)].filter(Boolean);
@@ -1294,23 +1295,38 @@ export const albumTracksStmt = db.prepare<[number], LibraryAlbumTrack>(
    ORDER BY link.disc_number, link.track_number, track.id`,
 );
 
+type AlbumTrackQuery = {
+  title: string;
+  alternateTitles?: readonly string[];
+  discNumber: number;
+  trackNumber: number;
+  isrc?: string | null;
+  durationMs?: number | null;
+};
+
+// Similar titles at one position are different songs when their ISRCs differ
+// or their files run to different lengths.
+function conflictsWithFile(track: MatchableTrack, query: AlbumTrackQuery) {
+  if (
+    track.file_duration_ms &&
+    query.durationMs &&
+    Math.abs(track.file_duration_ms - query.durationMs) > MATCH_POLICY.maxDurationGapMs
+  )
+    return true;
+  if (!query.isrc) return false;
+  const { tags } = readRawLibraryMetadata(track.metadata_json);
+  const listedIsrc = isRecord(tags) ? readIsrc(tags.isrcs) : null;
+  return Boolean(listedIsrc && listedIsrc !== query.isrc);
+}
+
 // A file without a recording ID is the album's song at its place, even
 // spelled another way, or with its title when either has no place; the
 // tagged one when an untagged copy sits beside it.
 export function matchLibraryAlbumTrack<T extends MatchableTrack>(
   tracks: T[],
-  {
-    title,
-    alternateTitles = [],
-    discNumber,
-    trackNumber,
-  }: {
-    title: string;
-    alternateTitles?: readonly string[];
-    discNumber: number;
-    trackNumber: number;
-  },
+  query: AlbumTrackQuery,
 ) {
+  const { title, alternateTitles = [], discNumber, trackNumber } = query;
   const titles = [title, ...alternateTitles].filter(Boolean);
   const same = [
     ...new Map(
@@ -1323,7 +1339,9 @@ export function matchLibraryAlbumTrack<T extends MatchableTrack>(
                 entryTitles.some((entryTitle) =>
                   titles.some(
                     (candidate) =>
-                      isSameSong(entryTitle, candidate) || isSameSongAtPlace(entryTitle, candidate),
+                      isSameSong(entryTitle, candidate) ||
+                      (isSameSongAtPlace(entryTitle, candidate) &&
+                        !conflictsWithFile(track, query)),
                   ),
                 )
             : entryTitles.some((entryTitle) =>
@@ -1351,9 +1369,15 @@ const albumTrackMatchStmt = db.prepare<[number], LibraryAlbumTrackMatchRow>(
 
 const albumTrackMatchAtPositionStmt = db.prepare<
   [number, number, number],
-  LibraryAlbumTrackMatchRow
+  LibraryAlbumTrackMatchRow & { file_duration_ms: number | null }
 >(
-  `SELECT track.*, link.disc_number, link.track_number
+  `SELECT track.*, link.disc_number, link.track_number,
+     (
+       SELECT MAX(media.duration_ms) FROM library_media_files AS media
+       WHERE media.track_id = track.id
+         AND (media.album_id = link.album_id OR media.album_id IS NULL)
+         AND media.duration_ms > 0
+     ) AS file_duration_ms
    FROM library_album_tracks AS link
    JOIN library_tracks AS track ON track.id = link.track_id
    WHERE link.album_id = ?
@@ -1361,17 +1385,14 @@ const albumTrackMatchAtPositionStmt = db.prepare<
    ORDER BY link.disc_number, link.track_number, track.id`,
 );
 
-export function findLibraryAlbumTrack(
-  albumKey: string | null,
-  { title, discNumber, trackNumber }: { title: string; discNumber: number; trackNumber: number },
-) {
+export function findLibraryAlbumTrack(albumKey: string | null, query: AlbumTrackQuery) {
   const album = selectAlbumIdByKeyStmt.get(normalizeText(albumKey));
   if (!album) return null;
   const candidates =
-    trackNumber > 0
-      ? albumTrackMatchAtPositionStmt.all(album.id, trackNumber, discNumber || 1)
+    query.trackNumber > 0
+      ? albumTrackMatchAtPositionStmt.all(album.id, query.trackNumber, query.discNumber || 1)
       : albumTrackMatchStmt.all(album.id);
-  return matchLibraryAlbumTrack(candidates, { title, discNumber, trackNumber });
+  return matchLibraryAlbumTrack(candidates, query);
 }
 
 // Of an artist's albums with one title, an untagged album or file belongs to
