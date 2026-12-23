@@ -5,7 +5,10 @@ import { headersForHost } from "../lib/deezer.ts";
 import { UUID_REGEX } from "../lib/uuid.ts";
 import { TRENDING_REGION_CHOICES } from "../lib/trendingRegions.ts";
 
-export type CatalogLimit = { limit(options: { key: string }): Promise<{ success: boolean }> };
+export type CatalogEnv = {
+  CATALOG_LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> };
+  HUB: { fetch(url: string, init: RequestInit): Promise<Response> };
+};
 
 const base = "https://data.aurral.org/v1/";
 const community = "https://aurral.org/v1/playlists";
@@ -89,7 +92,10 @@ function unavailable(status?: number) {
   return new Response(null, { status: status === 404 || status === 429 ? status : 502 });
 }
 
-async function fetchPublic(url: string, preview = false) {
+async function fetchPublic(
+  url: string,
+  { preview = false, hub }: { preview?: boolean; hub?: CatalogEnv["HUB"] } = {},
+) {
   const init = {
     headers: headersForHost(new URL(url).hostname, {
       Accept: "application/json",
@@ -101,14 +107,16 @@ async function fetchPublic(url: string, preview = false) {
       ? { cacheEverything: false, cacheTtl: 0 }
       : { cacheEverything: true, cacheTtlByStatus: { "200-299": 600, "404": 60, "500-599": 0 } },
   };
-  return fetch(url, init).catch(() => null);
+  // Same-zone fetches skip Worker routes, so the Hub is only reachable through its binding.
+  const request = hub && url.startsWith(community) ? hub.fetch(url, init) : fetch(url, init);
+  return request.catch(() => null);
 }
 
 const pausedUntil = new Map<string, number>();
 
 async function previewResponse(source: NonNullable<ReturnType<typeof previewSearch>>) {
   if ((pausedUntil.get(source.provider) ?? 0) > Date.now()) return unavailable(429);
-  const response = await fetchPublic(source.url, true);
+  const response = await fetchPublic(source.url, { preview: true });
   if (!response) return unavailable();
   const data: unknown = response.ok ? await response.json().catch(() => null) : null;
   if (response.status === 429 || source.quotaExceeded?.(data)) {
@@ -136,7 +144,7 @@ function catalogResponse(response: Response | null) {
   });
 }
 
-export async function serveCatalog(request: Request, limiter: CatalogLimit) {
+export async function serveCatalog(request: Request, env: CatalogEnv) {
   const url = new URL(request.url);
   const isLocation = url.pathname === "/catalog/location";
   const method = isLocation ? "POST" : "GET";
@@ -144,11 +152,12 @@ export async function serveCatalog(request: Request, limiter: CatalogLimit) {
     return new Response(null, { status: 405, headers: { Allow: method } });
   const source = catalogSource(url);
   if (!source && !isLocation) return unavailable(404);
-  const { success } = await limiter.limit({
+  const { success } = await env.CATALOG_LIMITER.limit({
     key: request.headers.get("CF-Connecting-IP") ?? "unknown",
   });
   if (!success) return new Response(null, { status: 429, headers: { "Retry-After": "60" } });
   if (!source) return resolveGuestLocation(request);
-  if (typeof source === "string") return catalogResponse(await fetchPublic(source));
+  if (typeof source === "string")
+    return catalogResponse(await fetchPublic(source, { hub: env.HUB }));
   return previewResponse(source);
 }

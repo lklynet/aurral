@@ -1,10 +1,9 @@
-import { serveCatalog, type CatalogLimit } from "./metadataProvider.ts";
+import { serveCatalog, type CatalogEnv } from "./metadataProvider.ts";
 import { channelFromCookieHeader } from "../lib/hostedChannel.ts";
 
 type Fetcher = { fetch: (request: Request) => Promise<Response> };
 
-export type HostedRouterEnv = {
-  CATALOG_LIMITER: CatalogLimit;
+export type HostedRouterEnv = CatalogEnv & {
   STABLE: Fetcher;
   NIGHTLY: Fetcher;
 };
@@ -27,7 +26,7 @@ const addVaryCookie = (headers: Headers) => {
 
 export const routeHostedRequest = async (request: Request, env: HostedRouterEnv) => {
   const url = new URL(request.url);
-  if (url.pathname.startsWith("/catalog/")) return serveCatalog(request, env.CATALOG_LIMITER);
+  if (url.pathname.startsWith("/catalog/")) return serveCatalog(request, env);
   const channel = channelFromCookieHeader(request.headers.get("cookie"));
   const target = channel === "nightly" ? env.NIGHTLY : env.STABLE;
   const upstream = await target.fetch(request);

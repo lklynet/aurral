@@ -11,6 +11,7 @@ const song = {
   trackTimeMillis: 282000,
   previewUrl: clip,
 };
+const hub = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ playlists: [] }));
 const serve = (path: string, method = "GET", allow = true) =>
   serveCatalog(
     new Request("https://music.aurral.org/catalog/" + path, {
@@ -22,18 +23,24 @@ const serve = (path: string, method = "GET", allow = true) =>
       },
     }),
     {
-      limit: async ({ key }) => {
-        assert.equal(key, "192.0.2.1");
-        return { success: allow };
+      CATALOG_LIMITER: {
+        limit: async ({ key }) => {
+          assert.equal(key, "192.0.2.1");
+          return { success: allow };
+        },
       },
+      HUB: { fetch: hub },
     },
   );
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  hub.mockClear();
+});
 
 test("the hosted catalog rebuilds allowlisted public URLs and drops browser and origin credentials", async () => {
   const seen: string[] = [];
-  vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
+  const upstream = async (input: string, init: RequestInit) => {
     const headers = new Headers(init.headers);
     assert.equal(headers.has("cookie"), false);
     assert.equal(headers.has("authorization"), false);
@@ -56,13 +63,31 @@ test("the hosted catalog rebuilds allowlisted public URLs and drops browser and 
       },
       { headers: { "Set-Cookie": "should=not-pass" } },
     );
-  });
+  };
+  vi.stubGlobal("fetch", upstream);
+  hub.mockImplementation(upstream);
   for (const { path, origin } of hostedCatalogScenarios) {
     const response = await serve(path);
     assert.equal(response.status, path.startsWith("preview?") ? 302 : 200, path);
     assert.equal(response.headers.has("set-cookie"), false);
     assert.deepEqual(seen.splice(0), [new URL(origin, "https://data.aurral.org/v1/").href], path);
   }
+});
+
+test("community playlists reach the Hub through its binding, never the public address", async () => {
+  // Cloudflare skips the Hub's route when another Worker in the zone fetches it.
+  const fetch = vi.fn(async () => Response.json({}));
+  vi.stubGlobal("fetch", fetch);
+  for (const path of ["community", "community/" + id])
+    assert.equal((await serve(path)).status, 200, path);
+  assert.deepEqual(
+    hub.mock.calls.map(([url]) => url),
+    ["https://aurral.org/v1/playlists", "https://aurral.org/v1/playlists/" + id],
+  );
+  assert.equal(fetch.mock.calls.length, 0);
+  await serve("editorial");
+  assert.equal(hub.mock.calls.length, 2);
+  assert.equal(fetch.mock.calls.length, 1);
 });
 
 test("the catalog rejects redirects from upstream services", async () => {
@@ -127,7 +152,7 @@ test("location lookups stay private and use the edge location only on request", 
         }),
         { cf: { city: "Seattle", country: "US", latitude: "47.61", longitude: "-122.33" } },
       ),
-      { limit: async () => ({ success: allowed }) },
+      { CATALOG_LIMITER: { limit: async () => ({ success: allowed }) }, HUB: { fetch: hub } },
     );
   assert.equal((await lookup(hostedLocationScenario.json, false)).status, 429);
   assert.equal((await lookup({ mode: "zip", zip: "../bad" })).status, 400);
@@ -228,7 +253,10 @@ test("postal lookups use the supported district and respect the country for ambi
       body: JSON.stringify({ mode: "zip", zip, country }),
       headers: { "Content-Type": "application/json" },
     });
-    const res = await serveCatalog(request, { limit: async () => ({ success: true }) });
+    const res = await serveCatalog(request, {
+      CATALOG_LIMITER: { limit: async () => ({ success: true }) },
+      HUB: { fetch: hub },
+    });
     assert.equal(res.status, 200, zip);
     assert.equal(fetch.mock.lastCall?.[0], "https://api.zippopotam.us/" + expected);
     assert.equal((await res.json()).postalCode, zip);

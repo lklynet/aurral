@@ -9,6 +9,7 @@
     { "name": "CATALOG_LIMITER", "namespace_id": "1101", "simple": { "limit": 90, "period": 60 } },
   ],
   "services": [
+    { "binding": "HUB", "service": "aurral-hub" },
     { "binding": "STABLE", "service": "aurral-music-stable" },
     { "binding": "NIGHTLY", "service": "aurral-music-nightly" },
   ],
