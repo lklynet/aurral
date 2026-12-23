@@ -4,12 +4,13 @@ import { afterEach, test, vi } from "vite-plus/test";
 import { serveCatalog } from "../../hosted/metadataProvider.ts";
 
 const id = "a74b1b7f-71a5-4011-9441-d0b5e4122711";
-const clip = "https://audio-ssl.itunes.apple.com/itunes-assets/airbag.m4a";
+const clip = "https://cdnt-preview.dzcdn.net/7.mp3";
 const song = {
-  artistName: "Radiohead",
-  trackName: "Airbag",
-  trackTimeMillis: 282000,
-  previewUrl: clip,
+  id: 7,
+  title: "Airbag",
+  artist: { name: "Radiohead" },
+  duration: 282,
+  preview: clip,
 };
 const hub = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ playlists: [] }));
 const serve = (path: string, method = "GET", allow = true) =>
@@ -51,15 +52,7 @@ test("the hosted catalog rebuilds allowlisted public URLs and drops browser and 
     seen.push(input);
     return Response.json(
       {
-        results: [song],
-        data: [
-          {
-            id: 7,
-            title: "Airbag",
-            artist: { name: "Radiohead" },
-            preview: "https://cdnt-preview.dzcdn.net/7.mp3",
-          },
-        ],
+        data: [song],
       },
       { headers: { "Set-Cookie": "should=not-pass" } },
     );
@@ -166,65 +159,19 @@ test("location lookups stay private and use the edge location only on request", 
   assert.equal(fetch.mock.calls.length, 1);
 });
 
-test("guest previews redirect the native player to the matching audio clip", async () => {
-  vi.stubGlobal("fetch", async (url: string) => {
-    assert.equal(new URL(url).origin, "https://itunes.apple.com");
-    return Response.json({
-      results: [
-        {
-          ...song,
-          artistName: "Someone Else",
-          previewUrl: "https://audio-ssl.itunes.apple.com/other.m4a",
-        },
-        {
-          ...song,
-          trackTimeMillis: 2000,
-          previewUrl: "https://audio-ssl.itunes.apple.com/short.m4a",
-        },
-        { ...song, previewUrl: "https://audio-ssl.itunes.apple.com.example.org/track.m4a" },
-        song,
-      ],
-    });
-  });
-  const response = await serve("preview?artist=radiohead&track=Airbag&durationMs=282100");
-  assert.equal(response.status, 302);
-  assert.equal(response.headers.get("Location"), clip);
-  assert.equal(response.headers.get("Cache-Control"), "no-store");
-  assert.equal(response.headers.get("Referrer-Policy"), "no-referrer");
-  assert.equal(response.body, null);
-  assert.equal((await serve("preview?artist=Radiohead&track=Let+Down")).status, 404);
-});
-
 test("guest previews prefer the requested album over another recording with the same title", async () => {
+  const live = "https://cdnt-preview.dzcdn.net/live.mp3";
   vi.stubGlobal("fetch", async () =>
     Response.json({
-      results: [
-        {
-          ...song,
-          collectionName: "Live",
-          previewUrl: "https://audio-ssl.itunes.apple.com/live.m4a",
-        },
-        { ...song, collectionName: "OK Computer" },
+      data: [
+        { ...song, album: { title: "Live" }, preview: live },
+        { ...song, album: { title: "OK Computer" } },
       ],
     }),
   );
-  const response = await serve("preview?artist=Radiohead&track=Airbag&album=OK+Computer");
-  assert.equal(response.headers.get("Location"), clip);
-});
-
-test("guest previews never redirect to untrusted or malformed clip URLs", async () => {
-  for (const previewUrl of [
-    "http://audio-ssl.itunes.apple.com/song.m4a",
-    "https://example.org/audio.m4a",
-    "https://user:pass@audio-ssl.itunes.apple.com/song.m4a",
-    "not a URL",
-    null,
-  ]) {
-    vi.stubGlobal("fetch", async () => Response.json({ results: [{ ...song, previewUrl }] }));
-    const response = await serve("preview?artist=Radiohead&track=Airbag");
-    assert.equal(response.status, 404);
-    assert.equal(response.headers.has("Location"), false);
-  }
+  const path = "preview?artist=Radiohead&track=Airbag";
+  assert.equal((await serve(path)).headers.get("Location"), live);
+  assert.equal((await serve(path + "&album=OK+Computer")).headers.get("Location"), clip);
 });
 
 test("a chart failure stays on AurralBrainz without switching to store rankings", async () => {
@@ -263,10 +210,10 @@ test("postal lookups use the supported district and respect the country for ambi
   }
 });
 
-test("the guest fallback redirects only to matching Deezer audio on its CDN", async () => {
+test("guest previews redirect only to matching Deezer audio on its CDN", async () => {
   const preview = "https://cdnt-preview.dzcdn.net/stream.mp3?signature=test";
   const track = { id: 7, artist: { name: "Radiohead" }, title: "Airbag", duration: 282, preview };
-  const path = "preview?artist=Radiohead&track=Airbag&durationMs=282100&provider=deezer";
+  const path = "preview?artist=Radiohead&track=Airbag&durationMs=282100";
   const invalid = [
     { ...track, duration: 350 },
     { ...track, artist: { name: "Cover band" } },
@@ -280,31 +227,32 @@ test("the guest fallback redirects only to matching Deezer audio on its CDN", as
   assert.equal(result.status, 302);
   assert.equal(result.headers.get("Location"), preview);
   assert.equal(result.headers.get("Cache-Control"), "no-store");
+  assert.equal(result.headers.get("Referrer-Policy"), "no-referrer");
   assert.equal(result.body, null);
   fetch.mockResolvedValue(Response.json({ data: invalid }));
   assert.equal((await serve(path)).status, 404);
-  assert.equal((await serve(path.replace("deezer", "unknown"))).status, 404);
   assert.equal(fetch.mock.calls.length, 2);
 });
 
-test("rate limits pause just the affected preview provider for a minute", async () => {
+test("a Deezer rate limit pauses guest previews for a minute", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   try {
     const path = "preview?artist=Radiohead&track=Airbag";
-    const fetch = vi
-      .fn()
-      .mockResolvedValueOnce(new Response(null, { status: 429 }))
-      .mockResolvedValueOnce(Response.json({ error: { code: 4 } }))
-      .mockResolvedValueOnce(Response.json({ results: [song] }));
-    vi.stubGlobal("fetch", fetch);
-    assert.equal((await serve(path)).status, 429);
-    assert.equal((await serve(path)).status, 429);
-    assert.equal(fetch.mock.calls.length, 1);
-    assert.equal((await serve(path + "&provider=deezer")).status, 429);
-    assert.equal((await serve(path + "&provider=deezer")).status, 429);
-    assert.equal(fetch.mock.calls.length, 2);
-    vi.advanceTimersByTime(61000);
-    assert.equal((await serve(path)).status, 302);
+    for (const refusal of [
+      new Response(null, { status: 429 }),
+      Response.json({ error: { code: 4 } }),
+    ]) {
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce(refusal)
+        .mockResolvedValueOnce(Response.json({ data: [song] }));
+      vi.stubGlobal("fetch", fetch);
+      assert.equal((await serve(path)).status, 429);
+      assert.equal((await serve(path)).status, 429);
+      assert.equal(fetch.mock.calls.length, 1);
+      vi.advanceTimersByTime(61000);
+      assert.equal((await serve(path)).status, 302);
+    }
   } finally {
     vi.useRealTimers();
   }

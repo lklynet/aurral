@@ -45,21 +45,28 @@ type AudioSources = {
   isPreview?: boolean;
   fullPreviewSrc?: string;
   fallbackClipSrc?: string;
+  findClip?: () => Promise<string | null>;
 };
 
-function playbackSources({ src, isPreview, fullPreviewSrc, fallbackClipSrc }: AudioSources) {
+function playbackSources(options: AudioSources) {
+  const { src, isPreview, fullPreviewSrc, fallbackClipSrc, findClip } = options;
   const fallbackSources: string[] = [];
   if (fullPreviewSrc) fallbackSources.push(src);
   if (fallbackClipSrc) fallbackSources.push(fallbackClipSrc);
   return {
     src: fullPreviewSrc ?? src,
     fallbackSources,
-    clip: Boolean(isPreview && !fullPreviewSrc && fallbackClipSrc),
+    findClip,
+    catalogClip: src.startsWith(CATALOG_PREVIEW_PREFIX),
+    clip: Boolean(isPreview && !fullPreviewSrc && (fallbackClipSrc || findClip)),
   };
 }
 
 type AudioEntry = {
   fallbackSources: string[];
+  findClip?: () => Promise<string | null>;
+  finding?: boolean;
+  catalogClip: boolean;
   clip: boolean;
   src: string;
   duration: number;
@@ -195,9 +202,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       isStarting: current.wantsPlay && !current.playing,
       smartRepeat: smart.view,
       // WebKit can report the full song length for an iTunes preview.
-      duration: current.src.startsWith(CATALOG_PREVIEW_PREFIX)
-        ? Math.min(duration, CATALOG_CLIP_SECONDS)
-        : duration,
+      duration: current.catalogClip ? Math.min(duration, CATALOG_CLIP_SECONDS) : duration,
     };
   };
 
@@ -390,7 +395,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       emit();
     });
     listen("pause", () => {
-      if (!current || node.ended || !node.paused || smart.active) return;
+      if (!current || current.finding || node.ended || !node.paused || smart.active) return;
       current.playing = false;
       current.wantsPlay = false;
       emit();
@@ -429,8 +434,31 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     return loudness;
   };
 
+  async function findStream(entry: AudioEntry, findClip: () => Promise<string | null>) {
+    const clip = await findClip();
+    if (current !== entry) return "failed";
+    entry.finding = false;
+    if (clip) {
+      entry.fallbackSources.unshift(entry.src);
+      entry.src = clip;
+    }
+    loadStream(entry);
+    return lastPlayPromise;
+  }
+
   function loadStream(entry: AudioEntry) {
     if (!node.isConnected) document.body.append(node);
+    const { findClip } = entry;
+    if (findClip && entry.wantsPlay) {
+      entry.findClip = undefined;
+      entry.finding = true;
+      node.removeAttribute("src");
+      // Safari only lets audio start after the search if this tap already loaded the element.
+      node.load();
+      lastPlayPromise = findStream(entry, findClip);
+      emit();
+      return;
+    }
     node.muted = muted;
     node.crossOrigin = isOwnStream(entry.src) ? "anonymous" : null;
     if (entry.wantsPlay) node.src = entry.src;
@@ -549,6 +577,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       }
       current.wantsPlay = true;
       current.loading = !current.loaded;
+      if (current.finding) return emit();
       if (!node.src) return loadStream(current);
       lastPlayPromise = attemptPlay(current);
       emit();

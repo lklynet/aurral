@@ -70,6 +70,7 @@ import { useWebSocketChannel } from "../hooks/useWebSocket";
 import { playEventsClient } from "../utils/api/clients/playEvents.ts";
 import { libraryRadioClient } from "../utils/api/clients/libraryRadio.ts";
 import { libraryTracksClient } from "../utils/api/clients/libraryTracks.ts";
+import { findGuestClip } from "../utils/guestClip.ts";
 import { fullPreviewUrl, preparePreview, previewClips } from "../utils/previewPlayback.ts";
 import { createAudioEngine, flacFallback } from "../utils/audioEngine";
 import {
@@ -746,6 +747,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       if (!duration || duration - engine.getPosition() > PRELOAD_LEAD_SECONDS) return;
       window.clearInterval(interval);
       engine.preload(src);
+      if (GUEST) void findGuestClip(src);
     };
     const interval = window.setInterval(preloadUpcoming, 1000);
     preloadUpcoming();
