@@ -14,7 +14,7 @@ import { TrackList, type TrackListRow } from "./TrackList";
 import { useSongMenu, useSongSelectionMenu, type SongPick } from "./TrackActions";
 import RouteLink from "./RouteLink";
 
-function songQueueTrack(song: SearchItem) {
+export function songQueueTrack(song: SearchItem) {
   const track = {
     id: song.id,
     title: song.title,

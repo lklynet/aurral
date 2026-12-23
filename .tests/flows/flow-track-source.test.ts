@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, test, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { FlowTrackSource } from "../../backend/services/flows/flowTrackSource.ts";
+import { favoriteSongKey } from "../../backend/services/flows/favoriteTracks.ts";
 
 type DeezerArtist = {
   id: number;
@@ -92,10 +93,11 @@ test("a plan fills each source's share, then backfills without repeating an arti
       trending: [],
       focus: [],
       newReleases: [],
+      favorites: [],
     },
     excludeArtistKeys: new Set(),
     targetSize: 3,
-    sourceTargets: { discover: 1, mix: 1, trending: 1, focus: 0, newReleases: 0 },
+    sourceTargets: { discover: 1, mix: 1, trending: 1, focus: 0, newReleases: 0, favorites: 0 },
   });
   assert.deepEqual(
     plan.primaryTracks.map((track) => track.artistName),
@@ -112,11 +114,12 @@ test("a short flow backfills with every source's new artists before last run's",
       trending: [],
       focus: [candidate(source, "Focus Fresh"), candidate(source, "Focus Again")],
       newReleases: [],
+      favorites: [],
     },
     excludeArtistKeys: new Set(),
     lastRunArtistKeys: new Set(["name:focus again"]),
     targetSize: 2,
-    sourceTargets: { discover: 0, mix: 0, trending: 0, focus: 1, newReleases: 1 },
+    sourceTargets: { discover: 0, mix: 0, trending: 0, focus: 1, newReleases: 1, favorites: 0 },
   });
   assert.deepEqual(
     plan.primaryTracks.map((track) => track.artistName),
@@ -134,6 +137,167 @@ test("a source can fill the whole flow when another source comes up empty", asyn
   const plan = await source.buildFlowRunPlan({ size: 30, mix: { discover: 1, mix: 29 } });
 
   assert.equal(plan.primaryTracks.length, 30);
+});
+
+type PlanTrack = ReturnType<typeof candidate> & { libraryFile?: object };
+type Pools = Partial<Record<keyof typeof SOURCE_METHODS, PlanTrack[] | Error>>;
+
+const SOURCE_METHODS = {
+  discover: "getDiscoverTracks",
+  mix: "getMixTracks",
+  trending: "getTrendingTracks",
+  focus: "getFocusTracks",
+  newReleases: "getNewReleaseTracks",
+  favorites: "getFavoriteTracks",
+} as const;
+
+const song = (artistName: string, trackName: string, artistMbid: string | null = null) => {
+  const track = new FlowTrackSource()._buildTrackEntry({ artistName, trackName, artistMbid });
+  assert.ok(track);
+  return track;
+};
+
+const favorite = (artistName: string, trackName: string, artistMbid: string | null = null) => ({
+  ...song(artistName, trackName, artistMbid),
+  libraryFile: { path: `/music/${artistName}/${trackName}.flac`, readOnly: false },
+});
+
+const songs = (prefix: string, count: number): PlanTrack[] =>
+  Array.from({ length: count }, (_, index) =>
+    (prefix === "Fav" ? favorite : song)(`${prefix} ${index}`, `${prefix} Song ${index}`),
+  );
+
+async function stubbedPlan(
+  flow: Parameters<FlowTrackSource["buildFlowRunPlan"]>[0],
+  pools: Pools,
+  lastRun: Parameters<FlowTrackSource["buildFlowRunPlan"]>[1] = [],
+) {
+  const source = new FlowTrackSource();
+  source._getLibraryArtistKeySet = async () => new Set<string>();
+  const asked: Record<string, number[]> = {};
+  const contexts: Record<string, { lastRunSongKeys?: ReadonlySet<string> }> = {};
+  for (const [name, method] of Object.entries(SOURCE_METHODS)) {
+    Object.assign(source, {
+      [method]: async (limit: number, context: { lastRunSongKeys?: ReadonlySet<string> }) => {
+        (asked[name] ??= []).push(limit);
+        contexts[name] = context;
+        const pool = pools[name as keyof typeof SOURCE_METHODS] ?? [];
+        if (pool instanceof Error) throw pool;
+        return pool;
+      },
+    });
+  }
+  const tracks: PlanTrack[] = (await source.buildFlowRunPlan(flow, lastRun)).primaryTracks;
+  return { tracks, asked, contexts };
+}
+
+const runs = (names: string[]) =>
+  names
+    .reduce<[string, number][]>((out, name) => {
+      const last = out.at(-1);
+      if (last?.[0] === name) last[1] += 1;
+      else out.push([name, 1]);
+      return out;
+    }, [])
+    .map(([name, count]) => (count > 1 ? `${name}×${count}` : name))
+    .join(" ");
+
+test("Favorites takes exactly its share, the other selected sources fill its gap, and an unselected source is never asked", async () => {
+  const nineToOne = (size: number) => ({ size, mix: { favorites: 9, discover: 1 } });
+  const noRecommendations = new Error("No discovery recommendations available.");
+  const rows: [Parameters<typeof stubbedPlan>[0], Pools, string][] = [
+    [
+      nineToOne(40),
+      { favorites: songs("Fav", 36), discover: songs("Disc", 10) },
+      "Fav×5 Disc Fav×9 Disc Fav×9 Disc Fav×9 Disc Fav×4 | asked discover,favorites | 36",
+    ],
+    [
+      nineToOne(40),
+      { favorites: songs("Fav", 30), discover: songs("Disc", 12) },
+      "Disc×10 Fav×30 | asked discover,favorites | 36",
+    ],
+    [
+      nineToOne(10),
+      { favorites: songs("Fav", 12), discover: noRecommendations },
+      "Fav×9 | asked discover,favorites | 9",
+    ],
+    [
+      { size: 10, mix: { favorites: 1 } },
+      { favorites: songs("Fav", 5), discover: songs("Disc", 10) },
+      "Fav×5 | asked favorites | 10",
+    ],
+    [
+      { size: 6 },
+      { discover: songs("Disc", 3), mix: songs("Lib", 3), trending: songs("Trend", 3) },
+      "Lib×2 Disc×2 Trend×2 | asked discover,mix,trending | -",
+    ],
+  ];
+  for (const [index, [flow, pools, expected]] of rows.entries()) {
+    const { tracks, asked } = await stubbedPlan(flow, pools);
+    const names = tracks.map((track) => track.artistName.split(" ")[0] ?? "");
+    const order = index === 0 || index === 4 ? names : [...names].sort();
+    const askedFavorites = asked.favorites?.join(",") ?? "-";
+    assert.equal(
+      `${runs(order)} | asked ${Object.keys(asked).sort()} | ${askedFavorites}`,
+      expected,
+    );
+  }
+
+  const lastRun = [{ artistName: "Old Band", trackName: "Old Song" }];
+  const { contexts } = await stubbedPlan({ size: 10, mix: { favorites: 1 } }, {}, lastRun);
+  assert.deepEqual(
+    [...(contexts.favorites?.lastRunSongKeys ?? [])],
+    [favoriteSongKey("Old Band", "Old Song")],
+  );
+});
+
+test("another source fills its exact share beside Favorites, sharing its artists but never its songs", async () => {
+  const mbid = "77777777-7777-4777-8777-777777777777";
+  const bands = Array.from({ length: 50 }, (_, index) => `Band ${index}`);
+  const favorites = [
+    favorite("Name Band", "Hit One"),
+    favorite("Mbid Band", "Hit Two", mbid),
+    favorite("Remaster Band", "Hit Three"),
+  ];
+  const sameSongs = [
+    song("name band", "Hit One"),
+    song("Renamed Band", "Hit Two", mbid),
+    song("Remaster Band", "Hit Three - 2011 Remaster"),
+  ];
+  const otherSongs = [
+    song("Name Band", "Other One"),
+    song("Mbid Band", "Other Two", mbid),
+    song("Remaster Band", "Other Three"),
+  ];
+  const rows: [Parameters<typeof stubbedPlan>[0], Pools, string][] = [
+    [
+      { size: 100, mix: { favorites: 1, newReleases: 1 } },
+      {
+        favorites: bands.map((band) => favorite(band, "Old Song")),
+        newReleases: [0, 1, 2].flatMap((n) =>
+          bands.map((band, index) => song(band, `New ${n * 50 + index}`)),
+        ),
+      },
+      "50 + 50 artists: New×50",
+    ],
+    [
+      { size: 6, mix: { favorites: 1, newReleases: 1 } },
+      { favorites, newReleases: [...sameSongs, ...otherSongs] },
+      "3 + 3 artists: Other One Other Three Other Two",
+    ],
+    [
+      { size: 6, mix: { favorites: 3, discover: 2, mix: 1 } },
+      { favorites, mix: [song("Lib Band", "Lib Song"), ...sameSongs, ...otherSongs] },
+      "3 + 3 artists: Lib Song Other One Other Two",
+    ],
+  ];
+  for (const [flow, pools, expected] of rows) {
+    const { tracks } = await stubbedPlan(flow, pools);
+    const fresh = tracks.filter((track) => !("libraryFile" in track));
+    const artists = new Set(fresh.map((track) => track.artistName)).size;
+    const titles = fresh.map((track) => track.trackName.replace(/ \d+$/, "")).sort();
+    assert.equal(`${tracks.length - fresh.length} + ${artists} artists: ${runs(titles)}`, expected);
+  }
 });
 
 test("Library can fill a large flow on its own", async () => {

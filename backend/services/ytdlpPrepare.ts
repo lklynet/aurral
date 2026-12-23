@@ -153,9 +153,17 @@ async function findYoutubeAudio(
   const pick = async (results: YoutubeAudioCandidate[], allowReview = false) => {
     if (!results.length || youtubeLimited()) return null;
     const evaluation = await buildSourceCandidates({ source: "ytdlp", results, request });
-    return usableEvaluationEntries(evaluation).find(
-      ({ decision }) => allowReview || decision !== "review",
-    )?.candidate.raw;
+    return usableEvaluationEntries(evaluation).find((entry) => {
+      if (allowReview || entry.decision !== "review") return true;
+      // ListenBrainz top recordings omit length, so even an exact song scores below verify.
+      return (
+        purpose !== "prefetch" &&
+        request.durationMs === null &&
+        entry.songOnRequestedAlbum &&
+        entry.titleSimilarity === 1 &&
+        entry.artistSimilarity === 1
+      );
+    })?.candidate.raw;
   };
   const songs = await prefetchYoutubeSongSearch(query);
   const song = await pick(mapSongsForMatching(songs ?? []));
