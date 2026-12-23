@@ -23,10 +23,18 @@ export type ManualSearchResult = ManualSearchResponse["results"][number];
 
 type SortMode = "best" | "quality" | "duration" | "seeders" | "speed" | "size";
 
+const YOUTUBE_LINK_HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"]);
+const DEEZER_LINK_HOSTS = new Set(["deezer.com", "www.deezer.com", "m.deezer.com"]);
+
 function externalLinkLabel(url: string) {
-  if (url.includes("music.youtube.com")) return "Open on YouTube Music";
-  if (url.includes("youtube.com") || url.includes("youtu.be")) return "Open on YouTube";
-  if (url.includes("deezer.com")) return "Open on Deezer";
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    if (host === "music.youtube.com") return "Open on YouTube Music";
+    if (YOUTUBE_LINK_HOSTS.has(host)) return "Open on YouTube";
+    if (DEEZER_LINK_HOSTS.has(host)) return "Open on Deezer";
+  } catch {
+    return "Open source";
+  }
   return "Open source";
 }
 

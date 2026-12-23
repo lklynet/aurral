@@ -352,14 +352,57 @@ function resolveActiveSourceId(sources: ManualClient[], selectedSourceId: string
   return sources[0]?.id || "";
 }
 
-function useManualSearchQueries(params: {
+function useManualSourcesQuery(params: {
   jobId: string;
   mode: ManualSearchMode;
   playlistId: string | null;
   localOnly: boolean;
+  selectedSourceId: string;
+  actionError: string;
+}) {
+  const sourcesQuery = useQuery({
+    queryKey: queryKeys.manualMissingSearchSources(
+      params.jobId || undefined,
+      params.mode,
+      params.playlistId,
+    ),
+    queryFn: ({ signal }) =>
+      parseResponse(
+        manualSearch.sources.$get(
+          {
+            param: { jobId: encodeURIComponent(params.jobId) },
+            query: {
+              mode: params.mode,
+              ...(params.playlistId && { playlistId: params.playlistId }),
+            },
+          },
+          { init: { signal } },
+        ),
+      ),
+    enabled: Boolean(params.jobId && !params.localOnly),
+  });
+  const sources: ManualClient[] = Array.isArray(sourcesQuery.data?.sources)
+    ? sourcesQuery.data.sources
+    : [];
+  return {
+    sources,
+    context: sourcesQuery.data?.context ?? null,
+    loadingSources: sourcesQuery.isLoading,
+    sourceId: resolveActiveSourceId(sources, params.selectedSourceId),
+    error: resolveActionOrQueryError(
+      params.actionError,
+      sourcesQuery.error,
+      "Could not load download clients",
+    ),
+  };
+}
+
+function useManualLibraryFilesQuery(params: {
+  jobId: string;
+  mode: ManualSearchMode;
+  playlistId: string | null;
   selectedSource: ManualSearchSource;
   query: string;
-  selectedSourceId: string;
   actionError: string;
 }) {
   const filesQuery = useQuery({
@@ -387,42 +430,9 @@ function useManualSearchQueries(params: {
     enabled: Boolean(params.jobId && params.selectedSource === "library" && params.query.trim()),
     staleTime: 15_000,
   });
-  const sourcesQuery = useQuery({
-    queryKey: queryKeys.manualMissingSearchSources(
-      params.jobId || undefined,
-      params.mode,
-      params.playlistId,
-    ),
-    queryFn: ({ signal }) =>
-      parseResponse(
-        manualSearch.sources.$get(
-          {
-            param: { jobId: encodeURIComponent(params.jobId) },
-            query: {
-              mode: params.mode,
-              ...(params.playlistId && { playlistId: params.playlistId }),
-            },
-          },
-          { init: { signal } },
-        ),
-      ),
-    enabled: Boolean(params.jobId && !params.localOnly),
-  });
-  const sources: ManualClient[] = Array.isArray(sourcesQuery.data?.sources)
-    ? sourcesQuery.data.sources
-    : [];
   return {
     filesQuery,
     files: filesQuery.data?.files ?? [],
-    sources,
-    context: sourcesQuery.data?.context ?? null,
-    loadingSources: sourcesQuery.isLoading,
-    sourceId: resolveActiveSourceId(sources, params.selectedSourceId),
-    error: resolveActionOrQueryError(
-      params.actionError,
-      sourcesQuery.error,
-      "Could not load download clients",
-    ),
     libraryError: resolveActionOrQueryError(
       params.actionError,
       filesQuery.error,
@@ -743,18 +753,16 @@ export default function ManualMissingSearchModal(rawProps: {
   const jobId = job?.id ?? "";
   const state = useManualModalState(job, mode, playlistId);
 
-  const queries = useManualSearchQueries({
+  const sourceQueries = useManualSourcesQuery({
     jobId,
     mode,
     playlistId,
     localOnly,
-    selectedSource: state.source,
-    query: state.query,
     selectedSourceId: state.selectedSourceId,
     actionError: state.actionError,
   });
 
-  const ctxDefaults = resolveModalContextDefaults(queries.context, mode);
+  const ctxDefaults = resolveModalContextDefaults(sourceQueries.context, mode);
   const sourceOptions = buildSourceOptions({
     mode,
     localOnly,
@@ -764,6 +772,15 @@ export default function ManualMissingSearchModal(rawProps: {
     canLinkLibrary: ctxDefaults.canLinkLibrary,
   });
   const selectedSource = resolveSelectedSource(sourceOptions, state.source);
+  const libraryQueries = useManualLibraryFilesQuery({
+    jobId,
+    mode,
+    playlistId,
+    selectedSource,
+    query: state.query,
+    actionError: state.actionError,
+  });
+  const queries = { ...sourceQueries, ...libraryQueries };
   const activeInput = resolveClientInput(queries.sourceId, state.inputBySource, queries.sources);
   const activeSearch = state.resultsBySource[queries.sourceId] ?? null;
   const activeSelectedId = state.selectedBySource[queries.sourceId] ?? "";
