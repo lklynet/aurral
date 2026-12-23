@@ -357,6 +357,7 @@ function evaluateCandidateEntry<Raw extends RawSearchResult>(params: {
     distance: 1 - match.score,
     rawDistance: 1 - match.score,
     titleSimilarity: match.titleSimilarity,
+    artistSimilarity: match.artistSimilarity,
     recommendation: recommendationForDecision(decision),
     aurralEvidence: buildAurralEvidence(match, evidence, trackNumberMismatch),
     folderScore: readFolderCompositeScore(evidence),
