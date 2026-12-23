@@ -917,6 +917,39 @@ test("yt-dlp keeps a chosen Manual Search result through YouTube's limit", async
   assert.equal(downloadTracker.getJob(jobId)?.status, "done");
 });
 
+test("ListenBrainz previews without a duration need an exact YouTube Music match", async () => {
+  const youtube = await import("../../backend/services/apiClients/youtube.ts");
+  const song = {
+    id: "FfaeB0jZAso",
+    title: "I Caught Fire",
+    artists: ["The Used"],
+    album: "In Love and Death",
+    durationSec: 205,
+    cover: null,
+  };
+  vi.spyOn(youtube, "prefetchYoutubeSongSearch").mockResolvedValue([song]);
+  const videos = vi.spyOn(youtube, "prefetchYoutubeWebVideoSearch").mockResolvedValue([]);
+  const client = getDownloadClient("ytdlp");
+  vi.spyOn(client, "warmUp").mockImplementation(() => {});
+  const preview = vi.spyOn(client, "previewAudio").mockResolvedValue({
+    info: { id: song.id, ext: "m4a" },
+    url: "https://audio.googlevideo.com/preview",
+    filesize: 1234,
+    httpHeaders: {},
+  });
+  const track = { artistName: "The Used", trackName: song.title, albumName: song.album };
+  assert.equal((await resolvePreviewHere(track))?.info.id, song.id);
+  assert.equal(
+    (await resolvePreviewHere({ ...track, albumName: null }, undefined, "hover"))?.info.id,
+    song.id,
+  );
+  assert.equal(videos.mock.calls.length, 0);
+  assert.equal(await resolvePreviewHere({ ...track, albumName: "Other Album" }), null);
+  assert.equal(await resolvePreviewHere({ ...track, artistName: "Other Artist" }), null);
+  assert.equal(await resolvePreviewHere({ ...track, durationMs: 300_000 }), null);
+  assert.equal(preview.mock.calls.length, 2);
+});
+
 test("a preview uses the official video when YouTube Music only has a longer version", async () => {
   const youtube = await import("../../backend/services/apiClients/youtube.ts");
   vi.spyOn(youtube, "prefetchYoutubeSongSearch").mockResolvedValue([
