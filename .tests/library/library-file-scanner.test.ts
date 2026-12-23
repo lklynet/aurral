@@ -115,6 +115,13 @@ test("a compilation flag groups a named album without replacing its performers",
   const credited = read("One", RELEASE, { albumArtist: "Resident DJ" });
   assert.equal(credited.albumArtist, "Resident DJ");
   assert.equal(credited.artistMbid, null);
+  const guest = read("One", RELEASE, { compilation: false, albumArtist: "Resident DJ" });
+  assert.equal(guest.artistMbid, null);
+  assert.deepEqual(guest.trackArtistMbids, [RELEASE]);
+  assert.equal(
+    read("One", RELEASE, { compilation: false, albumArtist: "One" }).artistMbid,
+    RELEASE,
+  );
   assert.equal(read("One", RELEASE, { album: "Unknown Album" }).albumArtist, "One");
   assert.equal(
     read("One", RELEASE, { mbAlbumArtistId: [GROUPLESS_RELEASE] }).artistMbid,

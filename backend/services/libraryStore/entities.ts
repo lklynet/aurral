@@ -840,8 +840,19 @@ export function upsertLibraryTrack(options: UpsertLibraryTrackOptions) {
 const touchLibraryAlbumStmt = db.prepare<[number, number]>(
   "UPDATE library_albums SET updated_at = ? WHERE id = ?",
 );
-const selectAlbumTrackLinkStmt = db.prepare<[number, number], { 1: number }>(
-  "SELECT 1 FROM library_album_tracks WHERE album_id = ? AND track_id = ? LIMIT 1",
+const selectAlbumTrackLinkStmt = db.prepare<
+  [number, number],
+  Pick<LibraryAlbumTracksRow, "disc_number" | "track_number">
+>(
+  "SELECT disc_number, track_number FROM library_album_tracks WHERE album_id = ? AND track_id = ? LIMIT 2",
+);
+const updateAlbumTrackPositionStmt = db.prepare<[number, number, number, number, string]>(
+  `UPDATE library_album_tracks AS link SET disc_number = ?, track_number = ?
+   WHERE album_id = ? AND track_id = ? AND NOT EXISTS (
+     SELECT 1 FROM library_media_files AS media
+     WHERE media.track_id = link.track_id AND media.album_id = link.album_id
+       AND media.available = 1 AND media.path != ?
+   )`,
 );
 const insertAlbumTrackLinkStmt = db.prepare<[number, number, number, number, number, number]>(
   `INSERT OR IGNORE INTO library_album_tracks
@@ -863,45 +874,57 @@ export const touchLibraryAlbum = (albumId: number) => {
   touchLibraryAlbumStmt.run(now(), Number(albumId));
 };
 
-// A scan passes keepPosition: a file whose tags number it differently from
-// the release the album was requested with stays at the track's position.
-export function linkLibraryAlbumTrack({
-  albumId,
-  trackId,
-  discNumber = 1,
-  trackNumber = 0,
-  monitored,
-  keepPosition = false,
-  syncSearch = true,
-}: {
+type AlbumTrackLink = {
   albumId: number;
   trackId: number;
   discNumber?: number;
   trackNumber?: number;
   monitored?: boolean;
-  keepPosition?: boolean;
+  position?: "append" | "keep" | { fromFile: string };
   syncSearch?: boolean;
-}) {
-  const changed = runInTransaction(() => {
-    if (keepPosition && selectAlbumTrackLinkStmt.get(Number(albumId), Number(trackId))) {
-      if (syncSearch) syncLibrarySearchTrack(trackId);
-      return false;
+};
+
+function writeAlbumTrackLink({
+  albumId,
+  trackId,
+  discNumber = 1,
+  trackNumber = 0,
+  monitored,
+  position = "append",
+}: AlbumTrackLink) {
+  if (position !== "append") {
+    const [linked, repeated] = selectAlbumTrackLinkStmt.all(albumId, trackId);
+    // A release may repeat a recording and two files may disagree on its position.
+    if (linked) {
+      if (position === "keep" || repeated) return false;
+      if (linked.disc_number === discNumber && linked.track_number === trackNumber) return false;
+      return (
+        updateAlbumTrackPositionStmt.run(
+          discNumber,
+          trackNumber,
+          albumId,
+          trackId,
+          position.fromFile,
+        ).changes > 0
+      );
     }
-    const linkMonitored =
-      typeof monitored === "boolean"
-        ? Number(monitored)
-        : (selectTrackDefaultMonitoredStmt.get(Number(trackId)) ?? 1);
-    const result = insertAlbumTrackLinkStmt.run(
-      Number(albumId),
-      Number(trackId),
-      Number(discNumber) || 1,
-      Number(trackNumber) || 0,
-      linkMonitored,
-      now(),
-    );
-    if (result.changes > 0) touchLibraryAlbum(albumId);
-    if (syncSearch) syncLibrarySearchTrack(trackId);
-    return result.changes > 0;
+  }
+  const linkMonitored =
+    typeof monitored === "boolean"
+      ? Number(monitored)
+      : (selectTrackDefaultMonitoredStmt.get(trackId) ?? 1);
+  return (
+    insertAlbumTrackLinkStmt.run(albumId, trackId, discNumber, trackNumber, linkMonitored, now())
+      .changes > 0
+  );
+}
+
+export function linkLibraryAlbumTrack(link: AlbumTrackLink) {
+  const changed = runInTransaction(() => {
+    const written = writeAlbumTrackLink(link);
+    if (written) touchLibraryAlbum(link.albumId);
+    if (link.syncSearch !== false) syncLibrarySearchTrack(link.trackId);
+    return written;
   });
   if (changed) invalidateLibraryCache();
 }

@@ -681,7 +681,7 @@ function upsertPeerTrack({
     discNumber,
     trackNumber,
     monitored: false,
-    keepPosition: localAlbumEntry.protected,
+    position: localAlbumEntry.protected ? "keep" : "append",
   });
   const mediaPath = buildFriendMediaPath(grantId, track.albumId, track.id);
   seenPaths.add(mediaPath);
