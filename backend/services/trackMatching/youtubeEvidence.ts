@@ -60,7 +60,10 @@ export function parseYoutubeTitle(
   requestedTitle: string | null | undefined,
 ) {
   const raw = String(title || "").trim();
-  const expanded = raw.replace(/[「『]([^」』]+)[」』]/gu, " - $1 - ");
+  const expanded = raw
+    .replaceAll("－", " - ")
+    .replaceAll("｜", " | ")
+    .replace(/[「『]([^」』]+)[」』]/gu, " - $1 - ");
   const segments = expanded
     .split(/\s+\|\s+/u)
     .flatMap((part) => splitArtistTitleSegments(part) || [part])

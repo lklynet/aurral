@@ -37,7 +37,7 @@ function resolve(
   const lookup = () =>
     isDownloadOwnerProcess()
       ? resolvePreviewHere(track, id, purpose)
-      : requestDownloadOwner("resolvePreview", [track, id, purpose], { timeoutMs: 6000 });
+      : requestDownloadOwner("resolvePreview", [track, id, purpose]);
   const work = cached ? cached.promise.then((audio) => audio ?? lookup()) : lookup();
   const promise = work
     .catch(() => null)

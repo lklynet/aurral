@@ -18,9 +18,9 @@ const RETRY_MAX_MS = 30 * 60_000;
 
 function isIgnoredChange(root: string, filename: string | null) {
   if (filename == null || filename === "") return false;
-  const changedPath = path.isAbsolute(String(filename))
-    ? path.resolve(String(filename))
-    : path.resolve(root, String(filename));
+  const changedPath = resolveChangedPath(root, filename);
+  const name = path.basename(changedPath);
+  if (name.startsWith(".") && name.endsWith(".tmp")) return true;
   const relative = path.relative(path.resolve(root), changedPath);
   const firstSegment = relative.split(path.sep).find(Boolean);
   return isLibraryScanExcludedDirectory(firstSegment);

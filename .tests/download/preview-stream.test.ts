@@ -29,6 +29,26 @@ const header = (version: 0 | 1, size: number) => Buffer.concat([Buffer.of(versio
 const cleared = (source: Buffer, start: number, end: number) =>
   Buffer.from(source).fill(0, start, end);
 
+test("the preview worker has time for search and a nine-second YouTube challenge", async () => {
+  const owner = await import("../../backend/services/downloadJobs/downloadOwnerClient.ts");
+  vi.spyOn(owner, "isDownloadOwnerProcess").mockReturnValue(false);
+  vi.spyOn(getDownloadClient("ytdlp"), "isEnabled").mockReturnValue(true);
+  owner.configureDownloadOwnerClient({
+    getStatus: () => null,
+    request: async (_, __, { timeoutMs }) =>
+      timeoutMs > 10_000 ? { info: { id: "slow", ext: "m4a" }, filesize: 123 } : null,
+  });
+  try {
+    const response = await previewStream(
+      { ...track, albumName: "Slow" },
+      new Request(request(), { method: "HEAD" }),
+    );
+    assert.equal(response?.status, 200);
+  } finally {
+    owner.configureDownloadOwnerClient({ request: null, getStatus: () => null });
+  }
+});
+
 test("fragmented audio states its length only in its fragments, so Safari doesn't add the two", async () => {
   const page: unknown = JSON.parse(
     await readFile(new URL("./youtube-music-search.fixtures.json", import.meta.url), "utf8"),

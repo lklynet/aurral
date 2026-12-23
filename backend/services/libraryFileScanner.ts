@@ -8,7 +8,7 @@ import { FLOW_DOWNLOAD_DIRS } from "./downloadPaths.ts";
 import { flowPlaylistConfig } from "./playlists/flowPlaylistConfig.ts";
 import { readRawLibraryMetadata } from "./libraryMetadata.ts";
 import { asAppError } from "../../lib/errors.ts";
-import type { LibraryAlbumsRow, LibraryTracksRow } from "../db/rows.ts";
+import type { LibraryAlbumsRow, LibraryArtistsRow, LibraryTracksRow } from "../db/rows.ts";
 import { isUnknownTitle } from "./trackMatching/titleText.ts";
 import {
   buildFallbackIdentityKey,
@@ -266,7 +266,11 @@ function resolveTaggedAlbumArtist(
   return isUrl || isBareYear ? "" : rawAlbumArtist;
 }
 
-function resolveArtistMbidsFromTags(common: Partial<ICommonTagsResult>, taggedAlbumArtist: string) {
+function resolveArtistMbidsFromTags(
+  common: Partial<ICommonTagsResult>,
+  taggedAlbumArtist: string,
+  trackArtist: string,
+) {
   if (common.mbAlbumArtistId) {
     return [
       ...new Set(
@@ -282,8 +286,13 @@ function resolveArtistMbidsFromTags(common: Partial<ICommonTagsResult>, taggedAl
     const album = text(common.album);
     if (!taggedAlbumArtist && album && !UNKNOWN_ALBUM_TAG.test(album))
       return [VARIOUS_ARTISTS_MBID];
-    if (taggedAlbumArtist && taggedAlbumArtist !== resolveUsableTrackArtist(common)) return [];
   }
+  if (
+    taggedAlbumArtist &&
+    (trackArtist || common.compilation) &&
+    taggedAlbumArtist.toLowerCase() !== trackArtist.toLowerCase()
+  )
+    return [];
   const single = normalizeMbid(common.mbArtistId);
   return single ? [single] : [];
 }
@@ -328,7 +337,7 @@ function resolveRecordArtistInfo(
     usableTrackArtist || fallbackArtist,
     releaseYear,
   );
-  const artistMbids = resolveArtistMbidsFromTags(common, taggedAlbumArtist);
+  const artistMbids = resolveArtistMbidsFromTags(common, taggedAlbumArtist, usableTrackArtist);
   const artistMbid = artistMbids[0] ?? null;
   const multiAlbumArtistNames = resolveMultiAlbumArtistNames(
     common,
@@ -916,12 +925,59 @@ function canSkipUnchangedMediaFile(
   );
 }
 
+const misnamedPerformerStmt = db.prepare<
+  [number, string, string],
+  Pick<LibraryArtistsRow, "identity_key">
+>(
+  `SELECT artist.identity_key
+   FROM library_media_files AS media
+   JOIN library_albums AS album ON album.id = media.album_id
+   JOIN library_artists AS artist ON artist.id = album.artist_id
+   JOIN library_tracks AS track ON track.id = media.track_id
+   WHERE media.id = ? AND artist.mbid = ? AND artist.name = ?
+     AND track.artist_mbid = artist.mbid
+     AND (NOT json_valid(artist.metadata_json) OR json_extract(artist.metadata_json, '$.mbidSource') IS NOT 'manual')`,
+);
+
+// Older scans paired the album artist's name with the performer's ID. Repair
+// that exact pairing before name lookup can attach the album to it again.
+function repairMisnamedPerformer(
+  record: ReturnType<typeof buildMetadataRecord>,
+  existing: ReturnType<typeof getLibraryMediaFile>,
+  syncSearch: boolean,
+) {
+  const [mbid] = record.trackArtistMbids;
+  const name = record.trackArtistName;
+  if (
+    !existing?.album_id ||
+    record.artistMbid ||
+    !mbid ||
+    record.trackArtistMbids.length !== 1 ||
+    !name ||
+    name !== existing.artist_tag ||
+    UNKNOWN_ARTIST_TAG.test(name) ||
+    COMBINED_ARTIST_CREDIT_PATTERN.test(name)
+  )
+    return;
+  const performer = misnamedPerformerStmt.get(existing.id, mbid, record.albumArtist);
+  if (performer) {
+    upsertLibraryArtist({
+      identityKey: performer.identity_key,
+      mbid,
+      name,
+      overwriteName: true,
+      syncSearch,
+    });
+  }
+}
+
 function upsertIndexedArtistAndAlbum(
   record: ReturnType<typeof buildMetadataRecord>,
   existing: ReturnType<typeof getLibraryMediaFile>,
   effectiveSyncSearch: boolean,
   legacyAlbumIds: Set<number>,
 ) {
+  repairMisnamedPerformer(record, existing, effectiveSyncSearch);
   const useLeadArtist = record.leadArtistNameResolved || hasLibraryArtistByKey(record.artistKey);
   const artist = upsertLibraryArtist({
     identityKey: useLeadArtist
@@ -1055,7 +1111,12 @@ function persistIndexedAlbumAndTrack(params: {
     discNumber: params.record.discNumber,
     trackNumber: params.record.trackNumber,
     monitored,
-    keepPosition: true,
+    position:
+      !album.mbid &&
+      !album.release_group_mbid &&
+      !album.metadata_json?.includes('"requestedRelease"')
+        ? { fromFile: params.filePath }
+        : "keep",
     syncSearch: params.effectiveSyncSearch,
   });
   const media = upsertLibraryMediaFile({

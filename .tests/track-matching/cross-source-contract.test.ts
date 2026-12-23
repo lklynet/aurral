@@ -366,6 +366,15 @@ test("YouTube results are read by artist and title, not by upload wording", asyn
 
   for (const [request, result] of [
     [
+      { artistName: "鹿乃 かの", trackName: "夏天的风", durationMs: 245000 },
+      {
+        id: "fullwidth",
+        title: "鹿乃 かの－夏天的风 ｜ Album： 情书",
+        channel: "Music Channel",
+        durationSec: 246,
+      },
+    ],
+    [
       { artistName: "Bad Bunny", trackName: "Neverita", durationMs: 173000 },
       {
         id: "suffix",

@@ -482,7 +482,8 @@ export class YtdlpClient {
         "--",
         videoUrl,
       ],
-      { config: this._config, timeoutMs: 5000 },
+      // Signed-in YouTube sessions can take several seconds to solve the JS challenge.
+      { config: this._config, timeoutMs: 20_000 },
     );
     const info = v.parse(
       v.object({

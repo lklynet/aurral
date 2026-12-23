@@ -133,7 +133,7 @@ function saveTrack(track: SharedTrack) {
     trackNumber: track.trackNumber || 0,
     discNumber: track.discNumber,
     monitored: false,
-    keepPosition: true,
+    position: "keep",
   });
   return { artist, album, track: saved };
 }
