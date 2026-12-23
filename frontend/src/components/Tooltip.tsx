@@ -1,5 +1,7 @@
 import {
   cloneElement,
+  createContext,
+  useContext,
   isValidElement,
   useCallback,
   useEffect,
@@ -21,6 +23,10 @@ import {
   isHoverPointer,
   subscribeToTooltipDismiss,
 } from "./tooltip-interaction.ts";
+
+export const TooltipWindow = createContext<Window | null>(
+  typeof window === "undefined" ? null : window,
+);
 
 type TooltipPlacement = "side" | "top";
 type TooltipSource = "focus" | "pointer";
@@ -69,18 +75,20 @@ interface TooltipProps {
 }
 
 function computeSideLeft(
+  viewport: Window,
   rightPosition: number,
   leftPosition: number,
   tooltipWidth: number,
   edge: number,
   maxLeft: number,
 ) {
-  if (rightPosition + tooltipWidth <= window.innerWidth - edge) return rightPosition;
+  if (rightPosition + tooltipWidth <= viewport.innerWidth - edge) return rightPosition;
   if (leftPosition >= edge) return leftPosition;
   return Math.min(Math.max(edge, rightPosition), maxLeft);
 }
 
 function computeTooltipCoords(
+  viewport: Window,
   triggerRect: DOMRect,
   tooltipWidth: number,
   tooltipHeight: number,
@@ -88,7 +96,7 @@ function computeTooltipCoords(
 ) {
   const edge = 8;
   const gap = 8;
-  const maxLeft = Math.max(edge, window.innerWidth - tooltipWidth - edge);
+  const maxLeft = Math.max(edge, viewport.innerWidth - tooltipWidth - edge);
 
   if (placement === "top") {
     const centeredLeft = triggerRect.left + triggerRect.width / 2 - tooltipWidth / 2;
@@ -101,6 +109,7 @@ function computeTooltipCoords(
   }
 
   const left = computeSideLeft(
+    viewport,
     triggerRect.right + gap,
     triggerRect.left - gap - tooltipWidth,
     tooltipWidth,
@@ -109,7 +118,7 @@ function computeTooltipCoords(
   );
   const centerY = triggerRect.top + triggerRect.height / 2;
   const minTop = edge + tooltipHeight / 2;
-  const maxTop = Math.max(minTop, window.innerHeight - edge - tooltipHeight / 2);
+  const maxTop = Math.max(minTop, viewport.innerHeight - edge - tooltipHeight / 2);
   const top = Math.min(Math.max(minTop, centerY), maxTop);
   return { left: `${left}px`, top: `${top}px` };
 }
@@ -133,6 +142,7 @@ export default function Tooltip({
   delay = 0,
   children,
 }: TooltipProps) {
+  const viewport = useContext(TooltipWindow);
   const tooltipId = useId();
   const tooltipRef = useRef<HTMLSpanElement | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
@@ -151,16 +161,17 @@ export default function Tooltip({
   const updateTooltipPosition = useCallback(() => {
     const trigger = triggerRef.current;
     const tooltip = tooltipRef.current;
-    if (!trigger || !tooltip) return;
+    if (!trigger || !tooltip || !viewport) return;
     setTooltipPosition(
       computeTooltipCoords(
+        viewport,
         trigger.getBoundingClientRect(),
         tooltip.offsetWidth,
         tooltip.offsetHeight,
         placement,
       ),
     );
-  }, [placement]);
+  }, [placement, viewport]);
 
   const showTooltip = useCallback(
     (trigger: HTMLElement, source: TooltipSource) => {
@@ -214,21 +225,21 @@ export default function Tooltip({
   useEffect(() => subscribeToTooltipDismiss(dismissForModal), []);
 
   useEffect(() => {
-    if (!isTooltipVisible) return undefined;
+    if (!isTooltipVisible || !viewport) return undefined;
 
     const handleViewportChange = () => updateTooltipPosition();
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") dismissTooltip();
     };
-    window.addEventListener("resize", handleViewportChange);
-    window.addEventListener("scroll", handleViewportChange, true);
-    window.addEventListener("keydown", handleKeyDown);
+    viewport.addEventListener("resize", handleViewportChange);
+    viewport.addEventListener("scroll", handleViewportChange, true);
+    viewport.addEventListener("keydown", handleKeyDown);
     return () => {
-      window.removeEventListener("resize", handleViewportChange);
-      window.removeEventListener("scroll", handleViewportChange, true);
-      window.removeEventListener("keydown", handleKeyDown);
+      viewport.removeEventListener("resize", handleViewportChange);
+      viewport.removeEventListener("scroll", handleViewportChange, true);
+      viewport.removeEventListener("keydown", handleKeyDown);
     };
-  }, [dismissTooltip, isTooltipVisible, updateTooltipPosition]);
+  }, [dismissTooltip, isTooltipVisible, updateTooltipPosition, viewport]);
 
   if (!isValidElement<TriggerProps>(children) || content == null || content === "") return children;
 
@@ -273,7 +284,7 @@ export default function Tooltip({
           hideTooltip("pointer");
         }}
       />
-      {typeof document !== "undefined"
+      {viewport
         ? createPortal(
             <span
               ref={tooltipRef}
@@ -289,7 +300,7 @@ export default function Tooltip({
             >
               {content}
             </span>,
-            document.body,
+            viewport.document.body,
           )
         : null}
     </>
