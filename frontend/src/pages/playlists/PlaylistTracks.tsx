@@ -29,6 +29,7 @@ import {
   type PlaylistPlaybackSource,
 } from "./components/playlistTrackComponents.tsx";
 import { trackCountLabel } from "../../utils/playlistTrackChanges.ts";
+import { playlistTrackSortKey } from "../../utils/playlistTrackSort.ts";
 const ManualMissingSearchModal = lazy(() => import("../activity/ManualMissingSearchModal.tsx"));
 const LibraryInfoModal = lazy(() => import("../LibraryInfoModal.tsx"));
 const ArtworkEditorModal = lazy(() => import("../../components/ArtworkEditorModal.tsx"));
@@ -262,7 +263,8 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
   } = rawProps;
   const isFlow = kind === "flow";
   const bulkActions = usePlaylistBulkActions();
-  const { hasPermission } = useAuth();
+  const { user, hasPermission } = useAuth();
+  const sortStorageKey = playlistTrackSortKey(user?.id, entry.id);
   const { updateQueueArtwork } = useAudioQueueActions();
   const navigate = useNavigate();
   const toast = useToast();
@@ -623,6 +625,7 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
   const sharedOnlyProps = isFlow
     ? { excludedPlaylistIds: [] as string[] }
     : {
+        sortStorageKey,
         excludedPlaylistIds: [entry.id],
         onBulkAddToPlaylist: (selected: PlaylistTrackRow[], target: PlaylistTrackTarget) =>
           copyTracks(selected, target),
@@ -633,7 +636,7 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
   return (
     <>
       <PlaylistTracksPanel<PlaylistTrackRow>
-        key={entry.id}
+        key={sortStorageKey}
         label={`${entryLabel} tracks`}
         playlistCounts={rawProps.playlistCounts}
         showTrackStatus={isFlow}

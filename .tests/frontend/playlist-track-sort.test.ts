@@ -1,8 +1,11 @@
-import { test } from "vite-plus/test";
+import { test, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 
 import {
   matchesPlaylistTrackQuery,
+  playlistTrackSortKey,
+  readPlaylistTrackSort,
+  rememberPlaylistTrackSort,
   sortPlaylistTracks,
 } from "../../frontend/src/utils/playlistTrackSort.ts";
 
@@ -62,4 +65,35 @@ test("date added sort puts undated tracks first in playlist order and reverses t
 
   assert.deepEqual(ids("asc"), ["undated-1", "undated-2", "old", "same-old", "new"]);
   assert.deepEqual(ids("desc"), ["new", "same-old", "old", "undated-2", "undated-1"]);
+});
+
+test("reopening a playlist restores the listener's sort for this session only", () => {
+  const key = playlistTrackSortKey(1, "mix");
+  const original = { key: "index", direction: "asc" } as const;
+  const newest = { key: "added", direction: "desc" } as const;
+  rememberPlaylistTrackSort(key, newest);
+  assert.deepEqual(readPlaylistTrackSort(key), newest);
+  assert.deepEqual(readPlaylistTrackSort(playlistTrackSortKey(1, "other")), original);
+  assert.deepEqual(readPlaylistTrackSort(playlistTrackSortKey(2, "mix")), original);
+
+  sessionStorage.removeItem(key);
+  assert.deepEqual(readPlaylistTrackSort(key), original);
+  rememberPlaylistTrackSort(key, newest);
+  rememberPlaylistTrackSort(key, original);
+  assert.deepEqual(readPlaylistTrackSort(key), original);
+});
+
+test("invalid or unavailable session storage falls back to playlist order", (t) => {
+  t.onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const key = playlistTrackSortKey(1, "mix");
+  const original = { key: "index", direction: "asc" } as const;
+  for (const value of ["constructor:desc", "song:invalid", "artist:asc:extra"]) {
+    vi.stubGlobal("sessionStorage", { getItem: () => value });
+    assert.deepEqual(readPlaylistTrackSort(key), original);
+  }
+  vi.stubGlobal("sessionStorage", undefined);
+  rememberPlaylistTrackSort(key, { key: "song", direction: "desc" });
+  assert.deepEqual(readPlaylistTrackSort(key), original);
 });

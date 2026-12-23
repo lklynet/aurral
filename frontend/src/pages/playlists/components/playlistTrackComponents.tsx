@@ -19,7 +19,12 @@ import {
 import { SkeletonStatus, SkeletonTrackList } from "../../../components/Skeletons";
 import { useTrackDownload, type TrackDownloadAction } from "../../../hooks/useTrackDownload";
 import TooltipButton from "../../../components/TooltipButton";
-import { matchesPlaylistTrackQuery, sortPlaylistTracks } from "../../../utils/playlistTrackSort";
+import {
+  matchesPlaylistTrackQuery,
+  readPlaylistTrackSort,
+  rememberPlaylistTrackSort,
+  sortPlaylistTracks,
+} from "../../../utils/playlistTrackSort";
 import ActivityLink from "../../../navigation/ActivityLink";
 import { useSearchParams } from "react-router";
 import { useAudioQueue } from "../../../contexts/audioQueueContext";
@@ -390,6 +395,7 @@ export function usePlaylistTrackPlayback<T extends PlaylistPanelTrack>({
 
 export interface PlaylistTracksPanelProps<T extends PlaylistPanelTrack> {
   compactLimit?: number;
+  sortStorageKey?: string;
   playlistCounts?: ReturnType<typeof playlistPlaybackCounts>;
   label?: string;
   tracks: T[];
@@ -1063,8 +1069,8 @@ export function PlaylistTracksPanel<T extends PlaylistPanelTrack>(
   const { tracks, playbackSource } = props;
   const [searchParams] = useSearchParams();
   const { libraryOnly, heading } = usePlaylistTrackView(props.playlistCounts);
-  const [sortKey, setSortKey] = useState("index");
-  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
+  const [sort, setSort] = useState(() => readPlaylistTrackSort(props.sortStorageKey));
+  const { key: sortKey, direction: sortDirection } = sort;
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const getQueueItems = useQueueTrackActions();
@@ -1094,13 +1100,13 @@ export function PlaylistTracksPanel<T extends PlaylistPanelTrack>(
   );
   const sourceTrack = useMemo(() => findPlaybackTrack(tracks, activeTrack), [tracks, activeTrack]);
 
-  const handleSort = (nextSortKey: string) => {
-    if (sortKey === nextSortKey) {
-      setSortDirection((current) => (current === "asc" ? "desc" : "asc"));
-      return;
-    }
-    setSortKey(nextSortKey);
-    setSortDirection("asc");
+  const handleSort = (key: string) => {
+    const next = {
+      key,
+      direction: key === sortKey && sortDirection === "asc" ? "desc" : "asc",
+    } as const;
+    setSort(next);
+    rememberPlaylistTrackSort(props.sortStorageKey, next);
   };
 
   const getDownload = useTrackDownload();
@@ -1176,7 +1182,7 @@ export function PlaylistTracksPanel<T extends PlaylistPanelTrack>(
           showAddedBy={view.showAddedBy}
           showAddedAt={view.showAddedAt}
           wideTime={rows.some((row) => typeof row.time !== "string")}
-          sort={{ key: sortKey, direction: sortDirection, onSort: handleSort }}
+          sort={{ ...sort, onSort: handleSort }}
           onReorder={resolveReorderHandler(props.onReorder, inPlaylistOrder)}
           selectionMenu={selectionMenu}
         />
