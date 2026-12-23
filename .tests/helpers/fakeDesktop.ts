@@ -10,6 +10,7 @@ type Listeners = { [K in keyof DesktopEvents]: Set<(payload: DesktopEvents[K]) =
 
 export function fakeDesktop(handlers: Handlers) {
   const listeners: Listeners = {
+    "tray:open": new Set(),
     "server:changed": new Set(),
     "update:changed": new Set(),
     "media:command": new Set(),

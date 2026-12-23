@@ -138,7 +138,7 @@ function PreviewDownloadButton({
 }
 type SavePayload = ReturnType<typeof buildStaticPlaylistTrackPayload> & { id: string };
 
-function PlayerVolumeControl() {
+export function PlayerVolumeControl() {
   const { volume, muted, canSetVolume, setVolume, toggleMute } = useAudioVolume();
   const volumePercent = muted ? 0 : Math.round(volume * 100);
   const handleVolumeChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -193,17 +193,19 @@ function resolveArtistPath(libraryArtistId: string, artistMbid: string) {
   return artistMbid ? `/artist/${artistMbid}` : "";
 }
 
-function PlayerArtwork({
+export function PlayerArtwork({
   src,
   failedArtwork,
   className,
   thumbnail = true,
+  sizes = "3rem",
   onError,
 }: {
   src: string | null | undefined;
   failedArtwork: string | null;
   className: string;
   thumbnail?: boolean;
+  sizes?: string;
   onError: (artwork: string) => void;
 }) {
   return (
@@ -212,7 +214,7 @@ function PlayerArtwork({
         <ArtworkImage
           src={src}
           thumbnail={thumbnail}
-          sizes="3rem"
+          sizes={sizes}
           alt=""
           loading="eager"
           onError={() => onError(src)}
@@ -629,7 +631,7 @@ function NowPlayingSheetMeta({
   );
 }
 
-function NowPlayingSheetControls({
+export function NowPlayingSheetControls({
   isPlaying,
   isStarting,
   isLoading,
