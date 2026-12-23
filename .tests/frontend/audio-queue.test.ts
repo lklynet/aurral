@@ -1065,14 +1065,9 @@ test("a bridge starts in the chosen order even after a shuffled queue", () => {
   assert.deepEqual(remainingIds(mix), allIds);
 });
 
-test("only guest previews and capable servers get a second clip source", async () => {
+test("only capable servers get a second clip source", async () => {
   const { previewClips } = await import("../../frontend/src/utils/previewPlayback.ts");
   const queued = normalizePreviewTrack({ title: "Airbag", durationMs: 282000 }, "Radiohead");
-  const guest = "/catalog/preview?artist=Radiohead&track=Airbag";
-  assert.deepEqual(previewClips(queued, guest, false), {
-    src: guest,
-    fallbackClipSrc: guest + "&provider=deezer",
-  });
   const clip = "/api/deezer/preview?artist=Radiohead&track=Airbag&token=test";
   assert.deepEqual(previewClips(queued, clip, false), { src: clip });
   assert.deepEqual(previewClips(queued, clip, true), {

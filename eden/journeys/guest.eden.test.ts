@@ -76,6 +76,8 @@ async function guestPlaylistArtwork(page: Page, url: string) {
 
 async function tryGuest(page: Page, url: string) {
   const requests: string[] = [];
+  const clips: string[] = [];
+  const audio = local(ports.outside) + "/deezer/preview/1.mp3";
   const image = generatedCover("Radiohead");
   page.on("websocket", (socket) => {
     if (new URL(socket.url()).pathname.startsWith("/ws")) requests.push(socket.url());
@@ -89,6 +91,25 @@ async function tryGuest(page: Page, url: string) {
         body: image.data,
         headers: { "Access-Control-Allow-Origin": "*" },
       });
+    if (hostname === "itunes.apple.com") {
+      return route.fulfill({
+        headers: { "Access-Control-Allow-Origin": "*" },
+        json: {
+          results: [
+            {
+              artistName: "Radiohead",
+              trackName: "Airbag",
+              trackTimeMillis: 284000,
+              previewUrl: "https://audio-ssl.itunes.apple.com/airbag.m4a",
+            },
+          ],
+        },
+      });
+    }
+    if (hostname === "audio-ssl.itunes.apple.com") {
+      clips.push("itunes");
+      return route.fulfill({ status: 302, headers: { Location: audio } });
+    }
     if (hostname !== "127.0.0.1") return route.abort();
     if (pathname.startsWith("/api/")) requests.push(pathname);
     if (pathname === "/catalog/community") return route.fulfill({ json: { playlists: [] } });
@@ -105,10 +126,8 @@ async function tryGuest(page: Page, url: string) {
       });
     }
     if (pathname === "/catalog/preview") {
-      return route.fulfill({
-        status: 302,
-        headers: { Location: local(ports.outside) + "/deezer/preview/1.mp3" },
-      });
+      clips.push("deezer");
+      return route.fulfill({ status: 302, headers: { Location: audio } });
     }
     return route.continue();
   });
@@ -130,10 +149,13 @@ async function tryGuest(page: Page, url: string) {
   const position = player.getByRole("slider", { name: "Playback position", disabled: false });
   const duration = Number(await position.getAttribute("max"));
   assert.ok(duration > 29 && duration < 31);
+  assert.deepEqual([...new Set(clips)], ["itunes"]);
   await button("Karma Police options").click();
   await page.getByText("Play next", { exact: true }).click();
   await button("Next track").click();
   await player.getByText("Karma Police", { exact: true }).waitFor();
+  await player.getByRole("button", { name: "Pause", exact: true }).waitFor();
+  assert.deepEqual([...new Set(clips)], ["itunes", "deezer"]);
   await page.goto(url + "artist/a74b1b7f-71a5-4011-9441-d0b5e4122711");
   await button("Add Radiohead to favorites").click();
   await button("Remove Radiohead from favorites").waitFor();

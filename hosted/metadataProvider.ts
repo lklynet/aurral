@@ -1,6 +1,6 @@
 import app from "../package.json" with { type: "json" };
 import { resolveGuestLocation } from "./location.ts";
-import { previewSearch } from "./preview.ts";
+import { previewQuotaExceeded, previewSearch } from "./preview.ts";
 import { headersForHost } from "../lib/deezer.ts";
 import { UUID_REGEX } from "../lib/uuid.ts";
 import { TRENDING_REGION_CHOICES } from "../lib/trendingRegions.ts";
@@ -112,15 +112,15 @@ async function fetchPublic(
   return request.catch(() => null);
 }
 
-const pausedUntil = new Map<string, number>();
+let previewsPausedUntil = 0;
 
 async function previewResponse(source: NonNullable<ReturnType<typeof previewSearch>>) {
-  if ((pausedUntil.get(source.provider) ?? 0) > Date.now()) return unavailable(429);
+  if (previewsPausedUntil > Date.now()) return unavailable(429);
   const response = await fetchPublic(source.url, { preview: true });
   if (!response) return unavailable();
   const data: unknown = response.ok ? await response.json().catch(() => null) : null;
-  if (response.status === 429 || source.quotaExceeded?.(data)) {
-    pausedUntil.set(source.provider, Date.now() + 60_000);
+  if (response.status === 429 || previewQuotaExceeded(data)) {
+    previewsPausedUntil = Date.now() + 60_000;
     return unavailable(429);
   }
   if (!response.ok) return unavailable(response.status);

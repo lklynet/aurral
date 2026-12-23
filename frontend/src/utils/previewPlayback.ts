@@ -1,4 +1,5 @@
 import { GUEST } from "./server.ts";
+import { findGuestClip } from "./guestClip.ts";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
 import {
   CATALOG_PREVIEW_PREFIX,
@@ -62,10 +63,8 @@ export function preparePreview(track: QueueTrack, mode: "resolve" | "buffer", si
 
 export function previewClips(track: QueueTrack, src: string, supportsFallback: boolean) {
   if (!track.isPreview || isDirectPreviewSource(src)) return { src };
-  if (src.startsWith(CATALOG_PREVIEW_PREFIX)) {
-    return { src, fallbackClipSrc: src + "&provider=deezer" };
-  }
-  if (GUEST || !supportsFallback || !track.artist || !track.title) return { src };
+  if (GUEST) return { src, findClip: () => findGuestClip(src) };
+  if (!supportsFallback || !track.artist || !track.title) return { src };
   const primary = src.includes("/deezer/preview?")
     ? src
     : resolveAuthenticatedApiAssetUrl(

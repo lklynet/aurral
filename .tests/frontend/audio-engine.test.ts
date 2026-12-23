@@ -929,3 +929,57 @@ test("the clip startup timeout leaves direct manual previews alone", () => {
     vi.useRealTimers();
   }
 });
+
+test("a guest clip is found first, then falls back to the catalog address", async () => {
+  for (const found of ["https://audio-ssl.itunes.apple.com/airbag.m4a", null]) {
+    const { engine, nodes } = setup();
+    const failed = vi.fn();
+    const src = "/catalog/preview?artist=Radiohead&track=Airbag";
+    engine.load({ src, isPreview: true, findClip: async () => found, onLoadError: failed });
+    const node = nodes[0]!;
+    assert.equal(node.src, "");
+    assert.equal(state(engine), "starting");
+    node.dispatchEvent(new Event("pause"));
+    await vi.waitFor(() => assert.equal(node.src, found ?? src));
+    assert.equal(node.playCalls, 1);
+    if (found) {
+      node.duration = 282;
+      node.start();
+      assert.equal(engine.getSnapshot().duration, 30);
+      node.dispatchEvent(new Event("error"));
+      assert.equal(node.src, src);
+    }
+    assert.equal(failed.mock.calls.length, 0);
+    node.dispatchEvent(new Event("error"));
+    assert.equal(failed.mock.calls.length, 1);
+  }
+});
+
+test("pausing, resuming or skipping during a clip search keeps the latest choice", async () => {
+  const src = "/catalog/preview?artist=Radiohead&track=Airbag";
+  const { engine, nodes } = setup();
+  let finish = (_clip: string) => {};
+  const findClip = vi.fn(() => new Promise<string | null>((resolve) => (finish = resolve)));
+  engine.load({ src, isPreview: true, autoplay: false, findClip });
+  assert.equal(findClip.mock.calls.length, 0);
+  const node = nodes[0]!;
+  engine.play();
+  engine.pause();
+  finish("/itunes");
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(node.playCalls, 0);
+  engine.play();
+  assert.equal(node.src, "/itunes");
+  assert.equal(node.playCalls, 1);
+
+  engine.load({ src, isPreview: true, findClip });
+  engine.pause();
+  engine.play();
+  assert.equal(findClip.mock.calls.length, 2);
+  engine.load({ src: "/next" });
+  finish("/late");
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(node.src, "/next");
+});

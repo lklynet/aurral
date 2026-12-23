@@ -1,23 +1,12 @@
 import * as v from "valibot";
 import { deezerTrackSchema, selectDeezerClip } from "../lib/deezerClip.ts";
 import { isRecord } from "../lib/isRecord.ts";
-import {
-  ITUNES_SEARCH_URL,
-  itunesSongSchema,
-  selectItunesTrackPreview,
-} from "../lib/itunesPreview.ts";
+import { listOf } from "../lib/storedSchemas.ts";
 
-function songs<Schema extends v.GenericSchema>(
-  response: unknown,
-  field: string,
-  schema: Schema,
-): v.InferOutput<Schema>[] {
-  if (!isRecord(response) || !Array.isArray(response[field])) return [];
-  return response[field].flatMap((song) => {
-    const parsed = v.safeParse(schema, song);
-    return parsed.success ? [parsed.output] : [];
-  });
-}
+const resultsSchema = v.object({ data: listOf(deezerTrackSchema) });
+
+export const previewQuotaExceeded = (response: unknown) =>
+  isRecord(response) && isRecord(response.error) && response.error.code === 4;
 
 function previewTarget(params: URLSearchParams) {
   const artistName = params.get("artist")?.trim();
@@ -30,38 +19,19 @@ function previewTarget(params: URLSearchParams) {
   return { artistName, trackName, albumTitle, durationMs };
 }
 
+// Browsers search iTunes themselves. Deezer doesn't let web pages read its results.
 export function previewSearch(params: URLSearchParams) {
   const target = previewTarget(params);
   if (!target) return null;
-  const { artistName, trackName } = target;
-  const provider = params.get("provider");
-  if (provider === "deezer") {
-    const query = new URLSearchParams({ q: artistName + " " + trackName, limit: "10" });
-    return {
-      provider,
-      url: "https://api.deezer.com/search/track?" + query,
-      quotaExceeded: (response: unknown) =>
-        isRecord(response) && isRecord(response.error) && response.error.code === 4,
-      match: (response: unknown) =>
-        selectDeezerClip(songs(response, "data", deezerTrackSchema), target),
-    };
-  }
-  if (provider !== null) return null;
   const query = new URLSearchParams({
-    term: artistName + " " + trackName,
-    media: "music",
-    entity: "song",
+    q: target.artistName + " " + target.trackName,
     limit: "10",
   });
   return {
-    provider: "itunes",
-    url: ITUNES_SEARCH_URL + "?" + query,
+    url: "https://api.deezer.com/search/track?" + query,
     match(response: unknown) {
-      const clip = selectItunesTrackPreview(
-        songs(response, "results", itunesSongSchema),
-        target,
-      )?.previewUrl;
-      return clip ? new URL(clip).href : null;
+      const results = v.safeParse(resultsSchema, response);
+      return results.success ? selectDeezerClip(results.output.data, target) : null;
     },
   };
 }

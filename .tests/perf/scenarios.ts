@@ -70,13 +70,8 @@ export const hostedCatalogScenarios = [
     origin: `https://aurral.org/v1/playlists/${DISCOVER_ALBUM}`,
   },
   {
-    path: "preview?artist=Radiohead&track=Airbag&provider=deezer",
-    origin: "https://api.deezer.com/search/track?q=Radiohead+Airbag&limit=10",
-  },
-  {
     path: "preview?artist=Radiohead&track=Airbag",
-    origin:
-      "https://itunes.apple.com/search?term=Radiohead+Airbag&media=music&entity=song&limit=10",
+    origin: "https://api.deezer.com/search/track?q=Radiohead+Airbag&limit=10",
   },
 ];
 
