@@ -31,6 +31,10 @@ vi.mock("../../backend/services/metadataProviderBudget.ts", async (importOrigina
   ...(await importOriginal<typeof import("../../backend/services/metadataProviderBudget.ts")>()),
   reserveMetadataProviderRequest: () => 0,
 }));
+vi.mock("../../backend/services/audioLoudness.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../backend/services/audioLoudness.ts")>()),
+  fileLoudness: vi.fn(async () => null),
+}));
 
 const execFileAsync = promisify(execFile);
 
@@ -44,6 +48,7 @@ const [
   { settleIngestedMusic, checkIngestSource },
   { resolveDownloadRoot },
   { clearScheduledLibraryScan, scanRegistrySchema },
+  { fileLoudness },
 ] = await setupIsolatedBackend(
   "library-ingest",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -54,6 +59,7 @@ const [
   () => import("../../backend/services/libraryFiles/ingest.ts"),
   () => import("../../backend/services/downloadPaths.ts"),
   () => import("../../backend/services/libraryScanWorker.ts"),
+  () => import("../../backend/services/audioLoudness.ts"),
 );
 
 const root = resolveDownloadRoot();
@@ -123,6 +129,23 @@ const exists = (filePath: string) =>
   );
 const libraryAlbums = () =>
   db.prepare<unknown[], Rows.LibraryAlbumsRow>("SELECT * FROM library_albums ORDER BY id").all();
+
+test("scanning precomputes loudness only for newly indexed tracks", async () => {
+  const track = await makeTrack(path.join(root, "Loudness Artist", "Album", "01 Track.flac"), {
+    artist: "Loudness Artist",
+    album: "Album",
+    title: "Track",
+    track: "1",
+  });
+  const measure = vi.mocked(fileLoudness);
+  measure.mockClear();
+
+  await scanMusicRoot({ rootPath: root, source: "aurral" });
+  assert.deepEqual(measure.mock.calls, [[track]]);
+
+  await scanMusicRoot({ rootPath: root, source: "aurral" });
+  assert.deepEqual(measure.mock.calls, [[track]]);
+});
 
 beforeEach(async () => {
   await rm(root, { recursive: true, force: true });

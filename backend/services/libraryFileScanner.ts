@@ -52,6 +52,7 @@ import {
   withJobRelease,
 } from "./downloadUtils.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
+import { fileLoudness } from "./audioLoudness.ts";
 import { isPathWithin } from "./libraryFolders.ts";
 import type { LibraryScanPart } from "./libraryScanProgress.ts";
 import { yearFirstReleaseDate } from "../../lib/releaseDate.ts";
@@ -1345,6 +1346,7 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
         downloadedByAurral: boolean,
       ) => {
         const existing = getLibraryMediaFile({ source, path: filePath });
+        const isNewMediaFile = existing == null;
         const isLegacyPath = legacyKeyed.paths.has(filePath);
         const legacyArtistId = readLegacyArtistId(existing, isLegacyPath);
         const { artist, target } = upsertIndexedArtistAndAlbum(
@@ -1393,6 +1395,7 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
         if (existing) changedFiles.restructured = true;
         result.filesIndexed += 1;
         if (readIds && media && media.last_seen_scan_id !== scanId) unchangedReads.push(media.id);
+        return isNewMediaFile;
       };
 
       const indexSingleFile = db.transaction(
@@ -1402,7 +1405,7 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
           record: ReturnType<typeof buildMetadataRecord>,
           downloadedByAurral: boolean,
         ) => {
-          indexParsedFile(filePath, stat, record, downloadedByAurral);
+          return indexParsedFile(filePath, stat, record, downloadedByAurral);
         },
       );
 
@@ -1483,6 +1486,7 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
               }
             },
           );
+          const newlyIndexedChunkPaths: string[] = [];
           db.transaction(() => {
             if (!effectiveSyncSearch) markLibrarySearchIndexDirty();
             for (const item of parsedChunk) {
@@ -1492,13 +1496,27 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
               }
               if (!existsSync(item.filePath)) continue;
               try {
-                indexSingleFile(item.filePath, item.stat, item.record, item.downloadedByAurral);
+                if (
+                  indexSingleFile(item.filePath, item.stat, item.record, item.downloadedByAurral)
+                ) {
+                  newlyIndexedChunkPaths.push(item.filePath);
+                }
               } catch (error) {
                 resetLibraryScanArtistCache();
                 recordFileFailure(item.filePath, error);
               }
             }
           }).immediate();
+          // Precompute loudness for newly indexed tracks so they are leveled
+          // in time during playback. Errors do not block the library scan.
+          for (const filePath of newlyIndexedChunkPaths) {
+            void fileLoudness(filePath).catch((error: unknown) => {
+              logger.warn("library", "Could not precompute loudness for a newly indexed track", {
+                path: filePath,
+                reason: safeLogDiagnostic(error),
+              });
+            });
+          }
           options.progress?.done(chunk.length);
           if (
             unchangedReads.length >= READ_MARK_BATCH_SIZE ||
