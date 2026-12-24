@@ -153,6 +153,10 @@ export const mergeAlbumTrackPageIntoLibrary = (
   };
 };
 
+export function canRemoveLibraryAlbum(album: LibraryAlbum) {
+  return album.managed && (!album.sources.includes("readonly") || album.sources.includes("aurral"));
+}
+
 export const getCachedAlbumTracks = (
   album: LibraryAlbum | null | undefined,
   tracksById: Map<string, LibraryTrack>,

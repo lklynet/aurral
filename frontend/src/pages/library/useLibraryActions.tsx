@@ -73,6 +73,7 @@ import {
   EMPTY_LIBRARY,
   favoriteId,
   firstAvailableFile,
+  canRemoveLibraryAlbum,
   getCachedAlbumTracks,
   mergeAlbumTrackPageIntoLibrary,
   yearOf,
@@ -1353,7 +1354,7 @@ export function useLibraryActions({
   ): LibraryMenuItem[] => {
     const friendOnly = isFriendOnlySources(album.sources);
     const deleteItem: LibraryMenuItem | null =
-      canDeleteAlbum && album.managed && !friendOnly
+      canDeleteAlbum && canRemoveLibraryAlbum(album) && !friendOnly
         ? {
             id: "delete",
             label: "Delete album…",
