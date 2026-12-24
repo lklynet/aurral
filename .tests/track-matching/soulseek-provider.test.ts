@@ -1201,3 +1201,32 @@ test("scene filenames match single-word, underscore-prefixed, multi-disc, and co
     );
   }
 });
+
+test("a repeated title is rejected at the other place only on the first disc (#2635)", async () => {
+  for (const [discNumber, rejected] of [
+    [1, true],
+    [2, false],
+  ] as const) {
+    const evaluation = await evaluate(
+      [
+        result({
+          user: "albumUser",
+          file: "Artist Name\\Album Name (2019)\\04 - Interlude.mp3",
+          bitrate: 320,
+        }),
+      ],
+      {
+        artistName: "Artist Name",
+        trackName: "Interlude",
+        albumName: "Album Name",
+        releaseYear: "2019",
+        artistAliases: [],
+        albumTrackTitles: ["Opener", "Interlude", "Middle", "Interlude"],
+        trackNumber: 2,
+        discNumber,
+      },
+    );
+    const contradictions = evaluation.evaluations[0]?.contradictions ?? [];
+    assert.equal(contradictions.includes("sibling-track-index"), rejected, `disc ${discNumber}`);
+  }
+});
