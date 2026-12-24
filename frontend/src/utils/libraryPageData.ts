@@ -59,6 +59,13 @@ export const favoriteId = (
   return kind + ":" + encodeURIComponent(text(entity?.identityKey)).replaceAll("%3A", ":");
 };
 
+export function canRemoveLibraryTrack(track: LibraryTrack) {
+  const hasReadOnlyCopy = track.files.some((file) => file.available && file.source === "readonly");
+  return track.files.some(
+    (file) => file.source === "aurral" && (file.available || !hasReadOnlyCopy),
+  );
+}
+
 export const firstAvailableFile = (
   track: LibraryTrack | null | undefined,
   albumId: string | number | null = null,
