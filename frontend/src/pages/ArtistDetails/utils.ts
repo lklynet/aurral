@@ -452,3 +452,13 @@ export const getPopularReleaseGroups = <T extends ReleaseGroup>(
     limit,
   );
 };
+
+export function resolveAlbumTitle(params: {
+  previewRelease: string | undefined;
+  releaseTitle: string | undefined;
+  libraryTitle: string | undefined;
+  seedTitle: string | undefined;
+}) {
+  if (params.previewRelease && params.releaseTitle) return params.releaseTitle;
+  return params.libraryTitle || params.releaseTitle || params.seedTitle || "";
+}
