@@ -1,11 +1,13 @@
 import { isRecord } from "../../lib/isRecord.ts";
+import { isDiscordArtworkUrl } from "./discordActivity.ts";
 
 export type DiscordCoverSearch = { title: string; artist: string; album?: string };
 export type DiscordFetch = (url: string) => Promise<Response>;
 
 const ARTIST_SEPARATORS = [" feat. ", " ft. ", " featuring ", ", ", " & "];
-const COVER_PATTERN =
-  /^https:\/\/(?:cdn-images|e-cdns-images)\.dzcdn\.net\/images\/cover\/[a-f0-9]+\/[\w.-]+$/i;
+const AURRALBRAINZ_BASE = "https://data.aurral.org";
+const ITUNES_SEARCH_URL = "https://itunes.apple.com/search";
+const ITUNES_ARTWORK_SIZE = /\/\d+x\d+(bb\.[a-z]+)$/i;
 
 const normalize = (value: string | null | undefined) =>
   value?.trim().normalize("NFC").toLowerCase() ?? "";
@@ -25,48 +27,142 @@ export const sameDiscordArtist = (credit: string, artist: string | null | undefi
   );
 };
 
-export const isDiscordCoverUrl = (value: string | null | undefined) =>
-  typeof value === "string" && value.length <= 256 && COVER_PATTERN.test(value);
+export const isDiscordCoverUrl = (value: string | null | undefined) => isDiscordArtworkUrl(value);
 
 const defaultFetch: DiscordFetch = (url) =>
   fetch(url, {
     redirect: "error",
-    headers: { accept: "application/json" },
+    headers: { accept: "application/json", "user-agent": "Aurral/2.0" },
     signal: AbortSignal.timeout(4_000),
   });
 
-type DeezerItem = { title: string; artist: string; album: string; cover?: string };
-
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
-const readDeezerItem = (value: unknown): DeezerItem | null => {
-  if (!isRecord(value)) return null;
-  const album = isRecord(value.album) ? value.album : null;
-  const cover = text(album?.cover_big) || text(value.cover_big) || undefined;
-  return {
-    title: text(value.title),
-    artist: isRecord(value.artist) ? text(value.artist.name) : "",
-    album: text(album?.title),
-    ...(cover && { cover }),
-  };
-};
+const scaleItunesCover = (url: string) =>
+  url ? url.replace(ITUNES_ARTWORK_SIZE, "/600x600$1") : "";
 
-const searchDeezer = async (type: "track" | "album", query: string, fetchImpl: DiscordFetch) => {
-  const url = new URL(`https://api.deezer.com/search/${type}`);
-  url.search = new URLSearchParams({ q: query, limit: "20" }).toString();
+async function fetchList(url: string, field: string, fetchImpl: DiscordFetch): Promise<unknown[]> {
   try {
-    const response = await fetchImpl(url.href);
+    const response = await fetchImpl(url);
     if (!response.ok) return [];
     const body: unknown = await response.json();
-    if (!isRecord(body) || !Array.isArray(body.data)) return [];
-    return body.data.flatMap((entry) => {
-      const item = readDeezerItem(entry);
-      return item ? [item] : [];
-    });
+    if (!isRecord(body)) return [];
+    const list: unknown = body[field];
+    return Array.isArray(list) ? (list as unknown[]) : [];
   } catch {
     return [];
   }
+}
+
+type CoverCandidate = { title: string; artist: string; album: string; cover: string };
+
+const matchesTrackCover = (
+  item: CoverCandidate,
+  artist: string,
+  title: string,
+  wantedAlbum: string,
+) =>
+  normalize(item.title) === normalize(title) &&
+  sameDiscordArtist(artist, item.artist) &&
+  (!wantedAlbum || discordAlbumName(item.album) === wantedAlbum) &&
+  isDiscordCoverUrl(item.cover);
+
+const matchesAlbumCover = (item: CoverCandidate, artist: string, wantedAlbum: string) =>
+  sameDiscordArtist(artist, item.artist) &&
+  discordAlbumName(item.album) === wantedAlbum &&
+  isDiscordCoverUrl(item.cover);
+
+const pickMatchingCover = (
+  entries: unknown[],
+  read: (entry: Record<string, unknown>) => CoverCandidate,
+  predicate: (candidate: CoverCandidate) => boolean,
+) => {
+  for (const entry of entries) {
+    if (!isRecord(entry)) continue;
+    const candidate = read(entry);
+    if (predicate(candidate)) return candidate.cover;
+  }
+  return undefined;
 };
+
+const readAurralTrack = (entry: Record<string, unknown>): CoverCandidate => ({
+  title: text(entry.title),
+  artist: text(entry.artistName),
+  album: text(entry.albumTitle),
+  cover: text(entry.cover),
+});
+
+const readAurralAlbum = (entry: Record<string, unknown>): CoverCandidate => ({
+  title: "",
+  artist: text(entry.artistName),
+  album: text(entry.title),
+  cover: text(entry.cover),
+});
+
+const readItunesEntry = (entry: Record<string, unknown>): CoverCandidate => ({
+  title: text(entry.trackName),
+  artist: text(entry.artistName),
+  album: text(entry.collectionName),
+  cover: scaleItunesCover(text(entry.artworkUrl100)),
+});
+
+async function searchAurralBrainz(
+  artist: string,
+  title: string,
+  wantedAlbum: string,
+  rawAlbum: string | undefined,
+  fetchImpl: DiscordFetch,
+) {
+  const trackUrl = new URL(`${AURRALBRAINZ_BASE}/v1/search/track`);
+  trackUrl.search = new URLSearchParams({ q: title, artist, limit: "10" }).toString();
+  const tracks = await fetchList(trackUrl.href, "tracks", fetchImpl);
+  const trackCover = pickMatchingCover(tracks, readAurralTrack, (item) =>
+    matchesTrackCover(item, artist, title, wantedAlbum),
+  );
+  if (trackCover) return trackCover;
+
+  if (!wantedAlbum || !rawAlbum) return undefined;
+  const albumUrl = new URL(`${AURRALBRAINZ_BASE}/v1/search/album`);
+  albumUrl.search = new URLSearchParams({ q: rawAlbum, artist, limit: "10" }).toString();
+  const albums = await fetchList(albumUrl.href, "albums", fetchImpl);
+  return pickMatchingCover(albums, readAurralAlbum, (item) =>
+    matchesAlbumCover(item, artist, wantedAlbum),
+  );
+}
+
+async function searchItunes(
+  artist: string,
+  title: string,
+  wantedAlbum: string,
+  rawAlbum: string | undefined,
+  fetchImpl: DiscordFetch,
+) {
+  const songUrl = new URL(ITUNES_SEARCH_URL);
+  songUrl.search = new URLSearchParams({
+    term: `${artist} ${title}`,
+    media: "music",
+    entity: "song",
+    limit: "10",
+  }).toString();
+  const songs = await fetchList(songUrl.href, "results", fetchImpl);
+  const songCover = pickMatchingCover(songs, readItunesEntry, (item) =>
+    matchesTrackCover(item, artist, title, wantedAlbum),
+  );
+  if (songCover) return songCover;
+
+  if (!wantedAlbum || !rawAlbum) return undefined;
+  const albumUrl = new URL(ITUNES_SEARCH_URL);
+  albumUrl.search = new URLSearchParams({
+    term: `${artist} ${rawAlbum}`,
+    media: "music",
+    entity: "album",
+    limit: "10",
+  }).toString();
+  const albums = await fetchList(albumUrl.href, "results", fetchImpl);
+  return pickMatchingCover(albums, readItunesEntry, (item) =>
+    matchesAlbumCover(item, artist, wantedAlbum),
+  );
+}
 
 export async function findDiscordCover(
   track: DiscordCoverSearch,
@@ -75,25 +171,10 @@ export async function findDiscordCover(
   const artist = searchArtist(track.artist);
   if (!track.title.trim() || !artist) return undefined;
   const wantedAlbum = discordAlbumName(track.album);
-  const tracks = await searchDeezer("track", `${artist} ${track.title}`, fetchImpl);
-  const match = tracks.find(
-    (item) =>
-      normalize(item.title) === normalize(track.title) &&
-      sameDiscordArtist(artist, item.artist) &&
-      (!wantedAlbum || discordAlbumName(item.album) === wantedAlbum) &&
-      isDiscordCoverUrl(item.cover),
+  return (
+    (await searchAurralBrainz(artist, track.title, wantedAlbum, track.album, fetchImpl)) ??
+    (await searchItunes(artist, track.title, wantedAlbum, track.album, fetchImpl))
   );
-  if (match?.cover) return match.cover;
-  if (!wantedAlbum) return undefined;
-
-  const albums = await searchDeezer("album", `${artist} ${track.album}`, fetchImpl);
-  const album = albums.find(
-    (item) =>
-      sameDiscordArtist(artist, item.artist) &&
-      discordAlbumName(item.title) === wantedAlbum &&
-      isDiscordCoverUrl(item.cover),
-  );
-  return album?.cover;
 }
 
 type CoverEntry = { retryAfter: number; url?: string };

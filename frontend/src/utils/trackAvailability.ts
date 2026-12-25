@@ -18,6 +18,8 @@ export interface PlaylistTrack {
   qualityOwned?: boolean;
   qualityState?: string | null;
   libraryOwned?: boolean;
+  libraryTrackId?: number | string | null;
+  libraryAlbumId?: number | string | null;
   isPreview?: boolean;
 }
 
@@ -90,6 +92,14 @@ export function getTrackAvailability(track: PlaylistTrack) {
   return { status: "failed", label: "Missing" };
 }
 
+// A flow row that plays one of the Library's own files is that Library song,
+// so it is re-searched and replaced through the Library, never the flow.
+export function flowLibraryFile(track: PlaylistTrack, source: "playlist" | "flow") {
+  if (source !== "flow" || track.status !== "done" || track.qualityOwned !== true) return null;
+  if (track.libraryTrackId == null || track.libraryAlbumId == null) return null;
+  return { trackId: track.libraryTrackId, albumId: track.libraryAlbumId };
+}
+
 export function getTrackSearchAction(
   track: PlaylistTrack,
   source: "playlist" | "flow" = "playlist",
@@ -98,8 +108,13 @@ export function getTrackSearchAction(
   if (source === "playlist" && track.status === "cancelled") return "research";
   if (track.status !== "done" || track.isPreview) return null;
   if (source === "playlist" && !track.streamUrl) return "research";
-  return track.qualityOwned === true && track.qualityState !== "preferred" ? "upgrade" : null;
+  return offersUpgrade(track, source) ? "upgrade" : null;
 }
+
+const offersUpgrade = (track: PlaylistTrack, source: "playlist" | "flow") =>
+  track.qualityOwned === true &&
+  track.qualityState !== "preferred" &&
+  !flowLibraryFile(track, source);
 
 export function shouldShowAddToLibrary(
   track: PlaylistTrack | null | undefined,

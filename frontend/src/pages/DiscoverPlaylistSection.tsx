@@ -1,3 +1,5 @@
+import { useShareMenuItem } from "../hooks/useShareAction.ts";
+import { GUEST } from "../utils/server.ts";
 import listenBrainz from "../../images/logos/listenbrainz-color.svg";
 import { playlistTasteKey } from "../../../lib/tasteProfile.ts";
 import { useTasteMenuItem } from "../hooks/useTasteMenuItem";
@@ -36,6 +38,7 @@ export interface BrowseShelfPlaylist {
 }
 
 export function CuratorLink({ curator }: { curator: string }) {
+  if (GUEST) return <span>{curator}</span>;
   return (
     <Link className="playlist-card__curator" to={friendPath(curator.replace(/^@/, ""))}>
       {curator}
@@ -123,8 +126,11 @@ function CatalogPlaylistCard({ playlist, playbackFor, row, detail }: BrowseCardP
     trackCount,
   };
   const favorite = useCatalogFavorite(item);
+  const share = useShareMenuItem();
   const tasteItem = useTasteMenuItem();
-  const taste = tasteItem(playlistTasteKey(playlistSourceIdentity(item)));
+  const action = GUEST
+    ? share({ kind: "playlist", provider, playlistId: id }, name)
+    : tasteItem(playlistTasteKey(playlistSourceIdentity(item)));
   const playable = counts ? counts.full + counts.previews > 0 : trackCount !== 0;
   const sync = {
     id: "sync",
@@ -154,7 +160,7 @@ function CatalogPlaylistCard({ playlist, playbackFor, row, detail }: BrowseCardP
         favorite={favorite}
         playback={playable ? playbackFor({ ...item, fullTrackCount: counts?.full }) : null}
         sync={canSync ? sync : undefined}
-        items={taste ? [taste] : []}
+        items={action ? [action] : []}
       />
       {dialog}
     </>

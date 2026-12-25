@@ -130,6 +130,8 @@ const tokenPaths = [
   /^\/api\/lounge\/[^/]+\/stream\/[^/]+$/i,
   /^\/api\/playlists\/stream\/[^/]+$/i,
   /^\/api\/playlists\/staging-stream\/[^/]+$/i,
+  /^\/api\/playlists\/jobs\/[^/]+\/manual-search\/preview$/i,
+  /^\/api\/playlists\/jobs\/[^/]+\/library-files\/[1-9]\d*\/stream$/i,
   /^\/api\/deezer\/preview$/i,
   /^\/api\/previews$/i,
 ];
@@ -157,6 +159,7 @@ const applyAuth = (
   c.set("user", auth.user);
   if (auth.session) c.set("session", auth.session);
   if (auth.pluginAuth) c.set("pluginAuth", auth.pluginAuth);
+  if (auth.localBypass) c.set("localBypass", true);
   c.res.headers.set("Cross-Origin-Resource-Policy", "cross-origin");
 };
 

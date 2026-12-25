@@ -459,7 +459,25 @@ test("repeat-one retries loudness after a failed HEAD request", async (t) => {
   assert.equal(active.volume, levelled);
 });
 
-test("Deezer preview URLs skip loudness HEAD checks and loudness fetches do not follow redirects", async (t) => {
+test("the player shows the playable clip length when WebKit reports the full song duration", () => {
+  const { engine, nodes } = setup();
+  engine.load({ src: "/catalog/preview?artist=Radiohead&track=Airbag", isPreview: true });
+  const active = nodes[0];
+  assert.ok(active);
+  active.duration = 201;
+  active.start();
+  assert.equal(engine.getSnapshot().duration, 30);
+  active.duration = 18;
+  active.dispatchEvent(new Event("durationchange"));
+  assert.equal(engine.getSnapshot().duration, 18);
+
+  engine.load({ src: "/api/library/stream/1/2" });
+  active.duration = 201;
+  active.start();
+  assert.equal(engine.getSnapshot().duration, 201);
+});
+
+test("preview URLs skip loudness HEAD checks and loudness fetches do not follow redirects", async (t) => {
   stubBrowserWindow(t);
   const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
@@ -473,6 +491,8 @@ test("Deezer preview URLs skip loudness HEAD checks and loudness fetches do not 
     src: "https://aurral.test/api/deezer/preview?artist=Illiterates&track=Chip+Away",
   });
   engine.preload("https://aurral.test/api/deezer/preview/12345");
+  engine.load({ src: "/catalog/preview?artist=Radiohead&track=Airbag", isPreview: true });
+  engine.preload("/catalog/preview?artist=Radiohead&track=Let+Down");
   assert.equal(calls.length, 0);
 
   engine.load({ src: "https://aurral.test/api/library/stream/1/2" });
@@ -489,6 +509,7 @@ test("only Aurral streams fall back to FLAC, and only once", (t) => {
   );
   assert.equal(flacFallback("https://aurral.test/api/library/stream/1/2?format=flac"), null);
   assert.equal(flacFallback("https://aurral.test/api/deezer/preview/12345"), null);
+  assert.equal(flacFallback("/catalog/preview?artist=Radiohead&track=Airbag"), null);
   assert.equal(flacFallback("https://cdn.example/preview.mp3"), null);
 });
 
@@ -823,4 +844,142 @@ test("full previews count at the listening threshold and clip fallback never cou
     node.dispatchEvent(new Event("error"));
     assert.equal(error.mock.calls.length, 1);
   }
+});
+
+test("a failed clip falls through to the second provider once before reporting a missing track", () => {
+  for (const fullPreviewSrc of [undefined, "/full"]) {
+    const { engine, nodes } = setup();
+    const failed = vi.fn();
+    const played = vi.fn();
+    engine.load({
+      src: "/itunes",
+      fullPreviewSrc,
+      fallbackClipSrc: "/deezer",
+      isPreview: true,
+      onLoadError: failed,
+      onPlayed: played,
+    });
+    const node = nodes[0]!;
+    if (fullPreviewSrc) {
+      assert.equal(node.src, fullPreviewSrc);
+      node.dispatchEvent(new Event("error"));
+    }
+    assert.equal(node.src, "/itunes");
+    node.dispatchEvent(new Event("error"));
+    assert.equal(node.src, "/deezer");
+    assert.equal(failed.mock.calls.length, 0);
+    node.start();
+    for (const position of [0, 89, 91]) {
+      node.currentTime = position;
+      node.dispatchEvent(new Event("timeupdate"));
+    }
+    assert.equal(played.mock.calls.length, 0);
+    node.dispatchEvent(new Event("error"));
+    assert.equal(failed.mock.calls.length, 1);
+    assert.equal(node.playCalls, fullPreviewSrc ? 3 : 2);
+  }
+});
+
+test("a stalled clip times out, but paused and playing previews never switch providers", () => {
+  vi.useFakeTimers();
+  try {
+    const { engine, nodes } = setup();
+    const failed = vi.fn();
+    const options = {
+      src: "/itunes",
+      fallbackClipSrc: "/deezer",
+      isPreview: true,
+      onLoadError: failed,
+    };
+    engine.load(options);
+    const node = nodes[0]!;
+    vi.advanceTimersByTime(8000);
+    assert.equal(node.src, "/deezer");
+    node.start();
+    vi.advanceTimersByTime(20000);
+    assert.equal(failed.mock.calls.length, 0);
+    engine.load(options);
+    engine.pause();
+    vi.advanceTimersByTime(20000);
+    assert.equal(node.src, "/itunes");
+    engine.play();
+    vi.advanceTimersByTime(16000);
+    assert.equal(failed.mock.calls.length, 1);
+    assert.equal(node.paused, true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("the clip startup timeout leaves direct manual previews alone", () => {
+  vi.useFakeTimers();
+  try {
+    const { engine, nodes } = setup();
+    const failed = vi.fn();
+    engine.load({
+      src: "/api/playlists/jobs/job-1/manual-search/preview?sessionId=s1&resultId=r1",
+      isPreview: true,
+      onLoadError: failed,
+    });
+    vi.advanceTimersByTime(10000);
+    assert.equal(failed.mock.calls.length, 0);
+    nodes[0]!.start();
+    assert.equal(state(engine), "playing");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a guest clip is found first, then falls back to the catalog address", async () => {
+  for (const found of ["https://audio-ssl.itunes.apple.com/airbag.m4a", null]) {
+    const { engine, nodes } = setup();
+    const failed = vi.fn();
+    const src = "/catalog/preview?artist=Radiohead&track=Airbag";
+    engine.load({ src, isPreview: true, findClip: async () => found, onLoadError: failed });
+    const node = nodes[0]!;
+    assert.equal(node.src, "");
+    assert.equal(state(engine), "starting");
+    node.dispatchEvent(new Event("pause"));
+    await vi.waitFor(() => assert.equal(node.src, found ?? src));
+    assert.equal(node.playCalls, 1);
+    if (found) {
+      node.duration = 282;
+      node.start();
+      assert.equal(engine.getSnapshot().duration, 30);
+      node.dispatchEvent(new Event("error"));
+      assert.equal(node.src, src);
+    }
+    assert.equal(failed.mock.calls.length, 0);
+    node.dispatchEvent(new Event("error"));
+    assert.equal(failed.mock.calls.length, 1);
+  }
+});
+
+test("pausing, resuming or skipping during a clip search keeps the latest choice", async () => {
+  const src = "/catalog/preview?artist=Radiohead&track=Airbag";
+  const { engine, nodes } = setup();
+  let finish = (_clip: string) => {};
+  const findClip = vi.fn(() => new Promise<string | null>((resolve) => (finish = resolve)));
+  engine.load({ src, isPreview: true, autoplay: false, findClip });
+  assert.equal(findClip.mock.calls.length, 0);
+  const node = nodes[0]!;
+  engine.play();
+  engine.pause();
+  finish("/itunes");
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(node.playCalls, 0);
+  engine.play();
+  assert.equal(node.src, "/itunes");
+  assert.equal(node.playCalls, 1);
+
+  engine.load({ src, isPreview: true, findClip });
+  engine.pause();
+  engine.play();
+  assert.equal(findClip.mock.calls.length, 2);
+  engine.load({ src: "/next" });
+  finish("/late");
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(node.src, "/next");
 });

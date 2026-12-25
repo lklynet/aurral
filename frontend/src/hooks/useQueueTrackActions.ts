@@ -1,10 +1,11 @@
+import { GUEST } from "../utils/server.ts";
 import { useCallback } from "react";
 import { ListEnd, ListStart, Radio } from "../components/icons";
 import { useAudioQueueActions } from "../contexts/audioQueueContext";
 import { useLounge } from "../contexts/LoungeContext";
 import { useToast } from "../contexts/ToastContext";
 import {
-  fullQueueTracks,
+  canQueueTrack,
   normalizeQueueTrack,
   radioSeedFor,
   type QueueTrackInput,
@@ -51,7 +52,7 @@ export function useQueueTrackActions() {
       if (!track) return [];
       const playable = (Array.isArray(track) ? track : [track]).filter((entry) => entry.src);
       if (!playable.length) return [];
-      const full = fullQueueTracks(playable);
+      const queueable = playable.filter(canQueueTrack);
       const source = options.source ?? null;
       const disabled = options.disabled ?? false;
       const run =
@@ -63,10 +64,10 @@ export function useQueueTrackActions() {
           message: string,
         ) =>
         () => {
-          if (insert(full, { source }) === "queued") showSuccess(message);
+          if (insert(queueable, { source }) === "queued") showSuccess(message);
         };
       if (isLoungeListener) {
-        if (!full.length) return [];
+        if (!queueable.length) return [];
         return [
           {
             id: "queue-add",
@@ -87,7 +88,7 @@ export function useQueueTrackActions() {
           return startRadio(radioSeedFor(tracks), { label, first: single });
         },
       };
-      if (!full.length) return [radio];
+      if (!queueable.length) return [radio];
       return [
         {
           id: "queue-next",
@@ -103,7 +104,7 @@ export function useQueueTrackActions() {
           disabled,
           onSelect: run(addToQueue, "Added to queue"),
         },
-        radio,
+        ...(GUEST ? [] : [radio]),
       ];
     },
     [addToQueue, isLoungeListener, loungeLocked, queueNext, showSuccess, startRadio],
@@ -117,8 +118,8 @@ export function useCollectionQueueItems() {
     queue: (position: "next" | "end") => unknown,
     disabled = false,
     radio?: { seed: RadioSeed; label: string },
-  ) =>
-    loungeRole === "listener"
+  ) => {
+    return loungeRole === "listener"
       ? [
           {
             id: "queue-add",
@@ -143,7 +144,7 @@ export function useCollectionQueueItems() {
             disabled,
             onSelect: () => queue("end"),
           },
-          ...(radio
+          ...(!GUEST && radio
             ? [
                 {
                   id: "radio",
@@ -155,4 +156,5 @@ export function useCollectionQueueItems() {
               ]
             : []),
         ];
+  };
 }

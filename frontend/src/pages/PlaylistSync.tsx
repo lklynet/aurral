@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import { useState } from "react";
 import { parseResponse, type InferResponseType } from "hono/client";
 import type { BrowseProvider, PlaylistUpdateCadence } from "../../../lib/browsePlaylists.ts";
@@ -104,7 +105,7 @@ export function usePlaylistSync(provider: BrowseProvider, playlistId: string) {
     />
   ) : null;
 
-  return { canSync: hasPermission("accessPlaylists"), busy, requestSync, dialog };
+  return { canSync: !GUEST && hasPermission("accessPlaylists"), busy, requestSync, dialog };
 }
 
 export function PlaylistSyncAction({

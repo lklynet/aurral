@@ -3136,3 +3136,149 @@ test("getAlbumInfo resolves album metadata from album or song ID without externa
   assert.deepEqual(bySong, byAlbum);
   assert.equal(await subsonic.getAlbumInfo("album:missing"), null);
 });
+
+// A Show in Library flow holding one downloaded and indexed song.
+const starredFlowSong = async (name: string, { libraryAlbum = "" } = {}) => {
+  const { scanConfiguredLibrary } = await import("../../backend/services/libraryIndexService.ts");
+  const { getLibrary } = await import("../../backend/services/libraryQueryService.ts");
+  const { downloadTracker } =
+    await import("../../backend/services/downloadJobs/downloadTracker.ts");
+  const { flowPlaylistConfig } =
+    await import("../../backend/services/playlists/flowPlaylistConfig.ts");
+  const { playlistManager } = await import("../../backend/services/playlists/playlistManager.ts");
+  const user = createTestUser(`subsonic-starred-flow-${name}`, "admin");
+  const flow = flowPlaylistConfig.createFlow({
+    name: `${name} Flow`,
+    size: 1,
+    ownerUserId: user.id,
+  });
+  flowPlaylistConfig.updateFlow(flow.id, { showInLibrary: true });
+  const flowDir = path.join(playlistManager.downloadRoot, "_flows", flow.id);
+  const names = {
+    artistName: `${name} Artist`,
+    albumName: `${name} Album`,
+    trackName: `${name} Song`,
+  };
+  const file = path.join(flowDir, names.artistName, names.albumName, `${names.trackName}.flac`);
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeAudioFixture(file, {
+    seconds: 0.1,
+    tags: { artist: names.artistName, album: names.albumName, title: names.trackName },
+  });
+  await writeFile(file.replace(/\.flac$/, ".lrc"), `[00:00.00]${name} lyrics`);
+  const jobId = requireFixture(downloadTracker.addJob(names, flow.id));
+  downloadTracker.setDone(jobId, file, names.albumName);
+  const changedPaths = [file];
+  if (libraryAlbum) {
+    const copy = path.join(
+      playlistManager.downloadRoot,
+      names.artistName,
+      libraryAlbum,
+      `${names.trackName}.flac`,
+    );
+    await mkdir(path.dirname(copy), { recursive: true });
+    await writeAudioFixture(copy, {
+      seconds: 0.1,
+      tags: { artist: names.artistName, album: libraryAlbum, title: names.trackName },
+    });
+    changedPaths.push(copy);
+  }
+  await scanConfiguredLibrary({ musicRoot: playlistManager.downloadRoot, changedPaths });
+  const song = requireFixture(
+    getLibrary({ availableOnly: true }).tracks.find((entry) =>
+      entry.files.some((media) => media.path === file),
+    ),
+  );
+  assert.equal(await starMany(user, [idFor("song", song.identityKey)]), true);
+  const libraryJobs = () =>
+    downloadTracker.getByPlaylistType("library").filter((job) => job.trackName === names.trackName);
+  return { flow, flowDir, file, names, downloadTracker, playlistManager, libraryJobs };
+};
+
+test("a starred library song survives the reset of the flow that downloaded it", async () => {
+  const { flow, flowDir, playlistManager, libraryJobs } = await starredFlowSong("Kept");
+
+  await playlistManager.weeklyReset([flow.id]);
+
+  const [kept] = libraryJobs();
+  assert.ok(kept?.finalPath);
+  assert.equal(existsSync(kept.finalPath), true);
+  assert.equal(kept.finalPath.startsWith(flowDir), false);
+});
+
+test("later resets do not add more Library jobs for a kept favorite", async () => {
+  const { flow, names, downloadTracker, playlistManager, libraryJobs } =
+    await starredFlowSong("Repeat");
+  await playlistManager.weeklyReset([flow.id]);
+  const [kept] = libraryJobs();
+  assert.ok(kept?.finalPath);
+
+  for (let reset = 0; reset < 2; reset += 1) {
+    const linked = requireFixture(downloadTracker.addJob(names, flow.id));
+    downloadTracker.setDone(linked, kept.finalPath, names.albumName);
+    await playlistManager.weeklyReset([flow.id]);
+  }
+
+  assert.equal(libraryJobs().length, 1);
+  assert.equal(existsSync(kept.finalPath), true);
+});
+
+test("a favorite survives a reset while another flow is still downloading it", async () => {
+  const { flow, names, downloadTracker, playlistManager, libraryJobs } =
+    await starredFlowSong("Pending");
+  const { flowPlaylistConfig } =
+    await import("../../backend/services/playlists/flowPlaylistConfig.ts");
+  const other = flowPlaylistConfig.createFlow({ name: "Other Pending Flow", size: 1 });
+  requireFixture(downloadTracker.addJob(names, other.id));
+
+  await playlistManager.weeklyReset([flow.id]);
+
+  const [kept] = libraryJobs();
+  assert.ok(kept?.finalPath);
+  assert.equal(existsSync(kept.finalPath), true);
+});
+
+test("a favorite that cannot be moved stays and is moved at the next reset", async () => {
+  const { flow, flowDir, file, names, playlistManager, libraryJobs } =
+    await starredFlowSong("Blocked");
+  const blocker = path.join(playlistManager.downloadRoot, names.artistName);
+  await writeFile(blocker, "a file where the artist folder belongs");
+
+  await playlistManager.weeklyReset([flow.id]);
+  assert.equal(existsSync(file), true);
+
+  await rm(blocker);
+  await playlistManager.weeklyReset([flow.id]);
+
+  const [kept] = libraryJobs();
+  assert.ok(kept?.finalPath);
+  assert.equal(existsSync(kept.finalPath), true);
+  assert.equal(kept.finalPath.startsWith(flowDir), false);
+});
+
+test("a starred flow song keeps its lyrics sidecar when the reset moves it into the Library", async () => {
+  const { flow, playlistManager, libraryJobs } = await starredFlowSong("Lyrics");
+
+  await playlistManager.weeklyReset([flow.id]);
+
+  const [kept] = libraryJobs();
+  assert.ok(kept?.finalPath);
+  assert.equal(
+    await (
+      await import("node:fs/promises")
+    ).readFile(kept.finalPath.replace(/\.flac$/, ".lrc"), "utf8"),
+    "[00:00.00]Lyrics lyrics",
+  );
+});
+
+test("a Library copy on another album does not cost a favorite its own file", async () => {
+  const { flow, playlistManager, libraryJobs } = await starredFlowSong("Twin", {
+    libraryAlbum: "Twin Greatest Hits",
+  });
+
+  await playlistManager.weeklyReset([flow.id]);
+
+  const [kept] = libraryJobs();
+  assert.ok(kept?.finalPath);
+  assert.equal(existsSync(kept.finalPath), true);
+});

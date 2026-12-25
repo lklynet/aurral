@@ -170,7 +170,7 @@ export default new Hono<AppEnv>()
         const message = getDownloadSourceNotConfiguredMessage();
         return c.json({ error: message, message }, 400);
       }
-      if (downloadTracker.findActiveUpgradeJob(sourceJob)) {
+      if (await downloadTracker.isReplacementActive(sourceJob)) {
         return c.json({ error: "A search for this track is already running" }, 409);
       }
       try {
@@ -196,13 +196,13 @@ export default new Hono<AppEnv>()
     requireAuth,
     requirePermission("addAlbum"),
     validate("json", researchInput),
-    (c) => {
+    async (c) => {
       const { albumId } = c.req.valid("json");
       const job = resolveAurralOwnedTrackJob({ trackId: c.req.param("trackId"), albumId });
       if (!job) {
         return c.json({ error: "Track is not an available Aurral-managed library track" }, 404);
       }
-      if (downloadTracker.findActiveUpgradeJob(job)) {
+      if (await downloadTracker.isReplacementActive(job)) {
         return c.json({ error: "A search for this track is already running" }, 409);
       }
       return c.json({ id: job.id, trackName: job.trackName, artistName: job.artistName }, 200);

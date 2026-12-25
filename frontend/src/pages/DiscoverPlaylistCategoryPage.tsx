@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import { Navigate, useLocation, useParams, useSearchParams } from "react-router";
 import StatePanel from "../components/StatePanel";
 import RouteLink from "../components/RouteLink";
@@ -61,6 +62,7 @@ export default function DiscoverPlaylistCategoryPage() {
   const id = useParams().categoryId ?? "";
   const { pathname, search } = useLocation();
   const [params] = useSearchParams();
+  if (GUEST && id === "made-for-you") return <Navigate replace to="/" />;
   if (["community", "made-for-you", "for-you"].includes(id)) return <Collection key={id} id={id} />;
   if (pathname.startsWith("/discover/playlists/"))
     return <Navigate replace to={explorePath(id) + search} />;

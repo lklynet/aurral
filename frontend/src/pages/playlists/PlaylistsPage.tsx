@@ -2,6 +2,7 @@ import { FolderActions } from "../../components/FolderActions";
 import { moveMenu, usePlaylistOrder } from "../../hooks/usePlaylistOrder";
 import { playlistGroups, type SidebarFolder } from "../../utils/sidebarFolders";
 import "./PlaylistFolders.css";
+import { GUEST } from "../../utils/server.ts";
 import { usePlaylistArtwork } from "../../hooks/usePlaylistArtwork.ts";
 import { lazy, Suspense, useEffect, useState, type ComponentProps } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
@@ -92,7 +93,7 @@ export default function PlaylistsPage() {
 
   const [handledRouteState, setHandledRouteState] = useState<unknown>(null);
   const { openImport, shareUrl } = routeStateOf(location.state);
-  if (openImport && handledRouteState !== location.state) {
+  if (!GUEST && openImport && handledRouteState !== location.state) {
     setHandledRouteState(location.state);
     setImportRequest(typeof shareUrl === "string" ? { initialShareUrl: shareUrl } : {});
   }
@@ -122,53 +123,47 @@ export default function PlaylistsPage() {
     return parts.join(" · ");
   };
 
-  const renderContent = () => {
-    if (loading && !status) {
-      return (
-        <SkeletonStatus label="Loading playlists">
-          <SkeletonLibraryGrid kind="playlist" count={8} />
-        </SkeletonStatus>
-      );
-    }
-    if (error && !status) {
-      return (
-        <div className="native-library-state" role="alert">
-          <strong>Could not load playlists.</strong>
-          <button type="button" className="native-library-state__action" onClick={fetchStatus}>
-            Retry
-          </button>
-        </div>
-      );
-    }
-    if (staticPlaylists.length === 0 && !grouped) {
-      return (
-        <div className="native-library-state">
-          <strong>No playlists yet</strong>
-          <span>Create or import a playlist.</span>
-          <div className="playlists-page__empty-actions">
-            {creation.items.map(({ id, label, icon: Icon, onSelect }) => (
-              <button
-                key={id}
-                type="button"
-                className={id === "new" ? "btn btn-primary" : "btn btn-secondary"}
-                onClick={onSelect}
-              >
-                <Icon aria-hidden="true" />
-                {label}
-              </button>
-            ))}
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => setImportRequest({})}
-            >
-              <Upload aria-hidden="true" />
-              Import playlist
-            </button>
-          </div>
-        </div>
-      );
-    }
+  const renderCreateMenu = () => (
+    <LibraryItemMenu
+      label="Playlist"
+      triggerLabel="Create playlist"
+      contextMenu={false}
+      triggerIcon={
+        <>
+          <Plus aria-hidden="true" />
+          <MoreVertical aria-hidden="true" />
+        </>
+      }
+      menuLabel="Create playlist"
+      items={[
+        ...creation.items,
+        ...(!GUEST
+          ? [
+              {
+                id: "import",
+                label: "Import playlist",
+                icon: Upload,
+                onSelect: () => setImportRequest({}),
+              },
+            ]
+          : []),
+        ...(canGroup && status
+          ? [
+              {
+                id: "folder",
+                label: "New folder",
+                icon: Folder,
+                closeBeforeSelect: true,
+                onSelect: () => createFolder([]),
+              },
+            ]
+          : []),
+        ...pluginActions,
+      ]}
+    />
+  );
+
+  const renderPlaylists = () => {
     const grid = (items: StaticPlaylist[], label: string) => (
       <div className="native-library-grid" role="list" aria-label={label}>
         {items.map((playlist) => (
@@ -256,6 +251,60 @@ export default function PlaylistsPage() {
     );
   };
 
+  const renderContent = () => {
+    if (loading && !status) {
+      return (
+        <SkeletonStatus label="Loading playlists">
+          <SkeletonLibraryGrid kind="playlist" count={8} />
+        </SkeletonStatus>
+      );
+    }
+    if (error && !status) {
+      return (
+        <div className="native-library-state" role="alert">
+          <strong>Could not load playlists.</strong>
+          <button type="button" className="native-library-state__action" onClick={fetchStatus}>
+            Retry
+          </button>
+        </div>
+      );
+    }
+    if (staticPlaylists.length === 0 && !grouped) {
+      return (
+        <div className="native-library-state">
+          <strong>No playlists yet</strong>
+          <span>
+            {GUEST ? "Playlists are saved in this browser." : "Create or import a playlist."}
+          </span>
+          <div className="playlists-page__empty-actions">
+            {creation.items.map(({ id, label, icon: Icon, onSelect }) => (
+              <button
+                key={id}
+                type="button"
+                className={id === "new" ? "btn btn-primary" : "btn btn-secondary"}
+                onClick={onSelect}
+              >
+                <Icon aria-hidden="true" />
+                {label}
+              </button>
+            ))}
+            {!GUEST && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setImportRequest({})}
+              >
+                <Upload aria-hidden="true" />
+                Import playlist
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
+    return renderPlaylists();
+  };
+
   return (
     <div className="library-page native-library-page playlist-page">
       <header className="native-library-header">
@@ -263,41 +312,7 @@ export default function PlaylistsPage() {
           <div className="native-library-title">
             <h1 className="page-title">Playlists</h1>
           </div>
-          <div className="native-library-header-actions">
-            <LibraryItemMenu
-              label="Playlist"
-              triggerLabel="Create playlist"
-              contextMenu={false}
-              triggerIcon={
-                <>
-                  <Plus aria-hidden="true" />
-                  <MoreVertical aria-hidden="true" />
-                </>
-              }
-              menuLabel="Create playlist"
-              items={[
-                ...creation.items,
-                {
-                  id: "import",
-                  label: "Import playlist",
-                  icon: Upload,
-                  onSelect: () => setImportRequest({}),
-                },
-                ...(canGroup && status
-                  ? [
-                      {
-                        id: "folder",
-                        label: "New folder",
-                        icon: Folder,
-                        closeBeforeSelect: true,
-                        onSelect: () => createFolder([]),
-                      },
-                    ]
-                  : []),
-                ...pluginActions,
-              ]}
-            />
-          </div>
+          <div className="native-library-header-actions">{renderCreateMenu()}</div>
         </div>
         {staticPlaylists.length > 1 || hasFolders ? (
           <PlaylistToolbar

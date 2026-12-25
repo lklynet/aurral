@@ -1,4 +1,4 @@
-import { test } from "vite-plus/test";
+import { test, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -9,7 +9,7 @@ import { YtdlpClient } from "../../backend/services/ytdlpClient.ts";
 import { validateDownloadedTrackFile } from "../../backend/services/trackMatching/index.ts";
 
 test(
-  "yt-dlp stages source metadata that validates before canonical tags are written",
+  "yt-dlp returns extracted source metadata without embedding throwaway tags",
   {
     skip: process.platform === "win32",
   },
@@ -37,18 +37,18 @@ test(
       binaryPath,
       [
         `#!${process.execPath}`,
-        "const { execFileSync } = require('node:child_process');",
+        "const fs = require('node:fs');",
         "const args = process.argv.slice(2);",
+        "if (args.includes('--embed-metadata') || args.includes('--parse-metadata')) {",
+        "  process.stderr.write('unexpected tag-embedding arguments');",
+        "  process.exit(2);",
+        "}",
         "const title = new URL(args.at(-1)).searchParams.get('title');",
         "const output = args[args.indexOf('-o') + 1].replace('%(id)s', 'abc123DEF45').replace('%(ext)s', 'm4a');",
-        "const tags = [];",
-        "if (args.includes('--embed-metadata')) {",
-        "  const parse = args[args.indexOf('--parse-metadata') + 1];",
-        "  const pattern = parse && parse.startsWith('title:') ? parse.slice(6).replace(/\\(\\?P</g, '(?<') : null;",
-        "  const pair = pattern ? new RegExp(pattern).exec(title) : null;",
-        "  tags.push('-metadata', `title=${pair?.groups?.title || title}`, '-metadata', `artist=${pair?.groups?.artist || 'Music Channel'}`);",
+        `fs.copyFileSync(${JSON.stringify(audioPath)}, output);`,
+        "if (args.includes('--print-json')) {",
+        "  console.log(JSON.stringify({ id: 'abc123DEF45', ext: 'm4a', title, uploader: 'Music Channel' }));",
         "}",
-        `execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', ${JSON.stringify(audioPath)}, '-c', 'copy', ...tags, output]);`,
       ].join("\n"),
     );
     await chmod(binaryPath, 0o755);
@@ -65,11 +65,13 @@ test(
         ["Shawn Mendes - Stitches - Radio Edit", true, "Stitches - Radio Edit"],
         ["Shawn Mendes – Life of the Party (Audio)", true, "Life of the Party"],
         ["宇多田ヒカル - 光 (Audio)", true, "光", "宇多田ヒカル"],
+        ["鹿乃 かの－夏天的风 ｜ Album： 情书", true, "夏天的风", "鹿乃 かの"],
+        ["Stitches - Shawn Mendes", true],
         ["Shawn Mendes - Stitches (Karaoke Version)", false],
         ["Shawn Mendes - Life of the Party (Audio)", false],
         ["Another Artist - Stitches (Audio)", false],
       ] as const) {
-        const filePath = await client.downloadAudio(
+        const { path: filePath, sourceMetadata } = await client.downloadAudio(
           `https://example.test/video?title=${encodeURIComponent(title)}`,
           { directory },
         );
@@ -78,10 +80,11 @@ test(
           candidate: { provider: { id: "abc123DEF45" } },
           filePath,
           source: "ytdlp",
+          options: { sourceMetadata },
         });
         assert.equal(validation.valid, valid, `${title}: ${validation.reason}`);
         assert.ok(validation.parsedTags != null);
-        assert.equal(validation.parsedTags.title, title.replace(/^.+?\s+[-–—]\s+/, ""));
+        assert.equal(validation.parsedTags.title, title);
       }
     } finally {
       process.env.PATH = previousPath;
@@ -189,7 +192,7 @@ test(
     try {
       const directory = path.join(tempDir, "ytdlp", "refused");
       await mkdir(directory, { recursive: true });
-      const filePath = await new YtdlpClient({ enabled: true }).downloadAudio(
+      const { path: filePath } = await new YtdlpClient({ enabled: true }).downloadAudio(
         "https://example.test/video",
         { directory },
       );
@@ -223,19 +226,31 @@ test(
         "const cookies = args[args.indexOf('--cookies') + 1];",
         `fs.writeFileSync(${JSON.stringify(seenPath)}, JSON.stringify({ cookies, content: fs.readFileSync(cookies, 'utf8') }));`,
         "fs.writeFileSync(cookies, 'rewritten');",
-        "fs.writeFileSync(args[args.indexOf('-o') + 1].replace('%(id)s', 'video').replace('%(ext)s', 'm4a'), 'audio');",
+        "if (args.includes('--dump-json')) {",
+        "  console.log(JSON.stringify({ id: 'video', url: 'https://audio.googlevideo.com/audio', ext: 'm4a', filesize: 123 }));",
+        "} else {",
+        "  fs.writeFileSync(args[args.indexOf('-o') + 1].replace('%(id)s', 'video').replace('%(ext)s', 'm4a'), 'audio');",
+        "}",
       ].join("\n"),
     );
     await chmod(binaryPath, 0o755);
     process.env.PATH = `${tempDir}${path.delimiter}${previousPath || ""}`;
     try {
+      const checkCopy = async () => {
+        const seen = JSON.parse(await readFile(seenPath, "utf8"));
+        assert.notEqual(seen.cookies, cookiesPath);
+        assert.equal(seen.content, "# Netscape HTTP Cookie File\n");
+        assert.equal(existsSync(seen.cookies), false);
+        assert.equal(await readFile(cookiesPath, "utf8"), "# Netscape HTTP Cookie File\n");
+      };
       const client = new YtdlpClient({ enabled: true, cookiesPath });
       await client.downloadAudio("https://example.test/video", { directory: tempDir });
-      const seen = JSON.parse(await readFile(seenPath, "utf8"));
-      assert.notEqual(seen.cookies, cookiesPath);
-      assert.equal(seen.content, "# Netscape HTTP Cookie File\n");
-      assert.equal(existsSync(seen.cookies), false);
-      assert.equal(await readFile(cookiesPath, "utf8"), "# Netscape HTTP Cookie File\n");
+      await checkCopy();
+      const timers = vi.spyOn(globalThis, "setTimeout");
+      const audio = await client.previewAudio("https://example.test/video");
+      assert.equal(audio?.info.id, "video");
+      assert.ok(timers.mock.calls.some(([, delay]) => Number(delay) > 9_000));
+      await checkCopy();
     } finally {
       process.env.PATH = previousPath;
       await rm(tempDir, { recursive: true, force: true });
@@ -285,6 +300,56 @@ test(
         assert.equal(result.ok, false);
         assert.match(result.message, message);
       }
+    } finally {
+      process.env.PATH = previousPath;
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "yt-dlp lookupVideo passes --no-playlist and canonical watch URL after -- and rejects other hosts",
+  {
+    skip: process.platform === "win32",
+  },
+  async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), "aurral-ytdlp-lookup-"));
+    const binaryPath = path.join(tempDir, "yt-dlp");
+    const argsPath = path.join(tempDir, "args.json");
+    const previousPath = process.env.PATH;
+    await writeFile(
+      binaryPath,
+      [
+        `#!${process.execPath}`,
+        "const fs = require('node:fs');",
+        `fs.writeFileSync(${JSON.stringify(argsPath)}, JSON.stringify(process.argv.slice(2)));`,
+        "process.stdout.write(JSON.stringify({ id: 'QU8QLHraFk4', title: 'Cheetah Sisters', channel: 'Disney Music', duration: 187, thumbnail: 'https://i.ytimg.com/vi/QU8QLHraFk4/hqdefault.jpg', webpage_url: 'https://www.youtube.com/watch?v=QU8QLHraFk4' }) + '\\n');",
+      ].join("\n"),
+    );
+    await chmod(binaryPath, 0o755);
+    process.env.PATH = `${tempDir}${path.delimiter}${previousPath || ""}`;
+    try {
+      const client = new YtdlpClient({ enabled: true });
+      assert.equal(await client.lookupVideo("https://evil.example/watch?v=QU8QLHraFk4"), null);
+      assert.equal(existsSync(argsPath), false);
+
+      const entry = await client.lookupVideo(
+        "https://music.youtube.com/watch?v=QU8QLHraFk4&list=RD123",
+      );
+      assert.ok(entry);
+      assert.equal(entry.id, "QU8QLHraFk4");
+      assert.equal(entry.url, "https://music.youtube.com/watch?v=QU8QLHraFk4");
+      assert.equal(entry.title, "Cheetah Sisters");
+      assert.equal(entry.durationSec, 187);
+      assert.equal("cover" in entry, false);
+
+      const args = JSON.parse(await readFile(argsPath, "utf8")) as string[];
+      assert.ok(args.includes("--no-playlist"));
+      assert.ok(args.includes("--dump-json"));
+      assert.ok(args.includes("--no-download"));
+      const sep = args.indexOf("--");
+      assert.ok(sep >= 0);
+      assert.equal(args[sep + 1], "https://music.youtube.com/watch?v=QU8QLHraFk4");
     } finally {
       process.env.PATH = previousPath;
       await rm(tempDir, { recursive: true, force: true });

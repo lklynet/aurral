@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
@@ -69,6 +70,7 @@ export function useActiveDownloads() {
   const { data } = useQuery({
     queryKey: queryKeys.activeDownloads,
     queryFn: fetchActiveDownloads,
+    enabled: !GUEST,
     staleTime: ACTIVE_DOWNLOAD_POLL_MS,
     refetchInterval: (query) =>
       activeDownloadsPollInterval(isConnected, hasActiveDownloads(query.state.data)),

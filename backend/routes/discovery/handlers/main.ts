@@ -1,3 +1,4 @@
+import { discoveryArtist } from "../../../../lib/recommendationPipeline.ts";
 import { UUID_REGEX } from "../../../../lib/uuid.ts";
 import { Hono } from "hono";
 import * as v from "valibot";
@@ -26,33 +27,8 @@ import {
 
 const RAIL_RELEASE_LIMIT = 24;
 
-const toDiscoveryArtistScores = (artist: DiscoveryRecommendation) => ({
-  discoveryTier: artist.discoveryTier || null,
-  discoveryDepth: artist.discoveryDepth || 1,
-  firstDiscoveredAt: artist.firstDiscoveredAt || null,
-  score: artist.score ?? null,
-  scoreTotal: artist.scoreTotal ?? null,
-  matchPercent: artist.matchPercent ?? null,
-  popularityLabel: artist.popularityLabel || null,
-  popularityRank: artist.popularityRank || null,
-  listeners: artist.listeners || 0,
-  playcount: artist.playcount || 0,
-});
-
-const toDiscoveryArtist = (artist: DiscoveryRecommendation) => ({
-  id: artist.id ?? null,
-  navigateTo: artist.navigateTo ?? null,
-  name: artist.name,
-  type: artist.type || "Artist",
-  image: buildImageProxyUrl(artist.image) || null,
-  tags: artist.tags || [],
-  matchedTags: artist.matchedTags || [],
-  sourceArtist: artist.sourceArtist || null,
-  sourceArtists: artist.sourceArtists || [],
-  sourceType: artist.sourceType || null,
-  supportingSeeds: (artist.supportingSeeds || []).map((seed) => ({ artistName: seed.artistName })),
-  ...toDiscoveryArtistScores(artist),
-});
+const toDiscoveryArtist = (artist: DiscoveryRecommendation) =>
+  discoveryArtist({ ...artist, image: buildImageProxyUrl(artist.image) });
 
 const pageQuery = v.object({ limit: v.optional(v.string()), offset: v.optional(v.string()) });
 

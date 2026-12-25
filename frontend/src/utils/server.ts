@@ -55,6 +55,7 @@ const resolveActiveServer = () => {
 };
 
 export const activeServer = HOSTED ? resolveActiveServer() : null;
+export const GUEST = HOSTED && !activeServer && !window.aurralDesktop;
 
 export const normalizeAddress = (input: string) => {
   const trimmed = input.trim();
@@ -188,7 +189,7 @@ export const reloadWhenServerChanges = () => {
 };
 
 export const serverScoped = (key: string) =>
-  HOSTED ? `${activeServer?.connectUrl ?? activeServer?.address}|${key}` : key;
+  HOSTED ? `${activeServer?.connectUrl ?? activeServer?.address ?? "guest"}|${key}` : key;
 
 export const continueOnServer = () => {
   window.location.assign(serverUrl(window.location.pathname + window.location.search));

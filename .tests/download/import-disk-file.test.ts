@@ -794,3 +794,584 @@ test("refuses to link a cancelled track while a retry is still cleaning it up", 
     rm.mockRestore();
   }
 });
+
+test("uploads a browser audio file for a missing track and cleans up its staging file", async () => {
+  const { resolveManualUploadDir } =
+    await import("../../backend/services/downloadJobs/importDiskFile.ts");
+  const tempFlac = path.join(externalRoot, "upload-source.flac");
+  await fs.mkdir(externalRoot, { recursive: true });
+  await writeFlacFixture(tempFlac, { title: "Wrong Tag", artist: "Other" }, { seconds: 2 });
+  const bytes = await fs.readFile(tempFlac);
+  const jobId = addFailedJob("Uploaded Song");
+
+  const response = await fetch(
+    `${baseUrl}/api/playlists/jobs/${jobId}/upload-file?filename=${encodeURIComponent("my-track.flac")}`,
+    {
+      method: "POST",
+      headers: { "content-type": "audio/flac" },
+      body: bytes,
+    },
+  );
+  assert.equal(response.status, 200, await response.text());
+  const updated = downloadTracker.getJob(jobId);
+  assert.equal(updated?.status, "done");
+  assert.ok(updated?.finalPath && updated.finalPath.startsWith(managedRoot));
+  if (process.platform !== "win32") {
+    const mode = (await fs.stat(updated.finalPath)).mode & 0o777;
+    assert.notEqual(
+      mode,
+      0o600,
+      "Published upload should keep normal readable Library permissions",
+    );
+    const stagingMode = (await fs.stat(resolveManualUploadDir())).mode & 0o777;
+    assert.equal(stagingMode, 0o700, "Upload staging directory should stay private");
+  }
+  const leftover = await fs.readdir(resolveManualUploadDir()).catch(() => []);
+  assert.deepEqual(leftover, []);
+});
+
+test("upload endpoint rejects non-audio extensions, empty bodies, and unreadable audio", async () => {
+  const jobId = addFailedJob("Bad Upload");
+  const wrongExt = await fetch(
+    `${baseUrl}/api/playlists/jobs/${jobId}/upload-file?filename=notes.txt`,
+    { method: "POST", body: "hello" },
+  );
+  assert.equal(wrongExt.status, 400);
+
+  const empty = await fetch(
+    `${baseUrl}/api/playlists/jobs/${jobId}/upload-file?filename=empty.flac`,
+    { method: "POST", body: new Uint8Array(0) },
+  );
+  assert.equal(empty.status, 400);
+
+  const corrupt = await fetch(
+    `${baseUrl}/api/playlists/jobs/${jobId}/upload-file?filename=broken.flac`,
+    { method: "POST", body: Buffer.from("not-really-flac-audio") },
+  );
+  assert.equal(corrupt.status, 409);
+  assert.equal(downloadTracker.getJob(jobId)?.status, "failed");
+});
+
+test("replaces an owned Library track from an uploaded file and from disk", async () => {
+  const originalPath = path.join(managedRoot, "Link Artist", "Album", "01 - Replace Me.flac");
+  await fs.mkdir(path.dirname(originalPath), { recursive: true });
+  await writeFlacFixture(
+    originalPath,
+    { title: "Replace Me", artist: "Link Artist" },
+    { seconds: 1 },
+  );
+  const jobId = downloadTracker.addJob(
+    { artistName: "Link Artist", trackName: "Replace Me", albumName: "Album", trackNumber: 1 },
+    "library",
+  );
+  assert.ok(jobId);
+  downloadTracker.setDone(jobId, originalPath, "Album");
+
+  const replacementSrc = path.join(externalRoot, "better-copy.flac");
+  await fs.mkdir(externalRoot, { recursive: true });
+  await writeFlacFixture(
+    replacementSrc,
+    { title: "Replace Me", artist: "Link Artist" },
+    { seconds: 3 },
+  );
+  const uploadBytes = await fs.readFile(replacementSrc);
+  const uploadRes = await fetch(
+    `${baseUrl}/api/playlists/jobs/${jobId}/upload-file?filename=better-copy.flac&mode=replacement`,
+    { method: "POST", headers: { "content-type": "audio/flac" }, body: uploadBytes },
+  );
+  assert.equal(uploadRes.status, 200, await uploadRes.text());
+  const afterUpload = downloadTracker.getJob(jobId);
+  assert.equal(afterUpload?.status, "done");
+  assert.equal(afterUpload?.finalPath, originalPath);
+
+  const diskSrc = path.join(externalRoot, "disk-replacement.flac");
+  await writeFlacFixture(diskSrc, { title: "Replace Me", artist: "Link Artist" }, { seconds: 4 });
+  const diskRes = await fetch(`${baseUrl}/api/playlists/jobs/${jobId}/import-file`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ path: diskSrc, mode: "replacement" }),
+  });
+  assert.equal(diskRes.status, 200, await diskRes.text());
+  assert.equal(downloadTracker.getJob(jobId)?.status, "done");
+  assert.equal(downloadTracker.findActiveUpgradeJob(downloadTracker.getJob(jobId)), null);
+  // Original on disk stays preserved.
+  assert.ok((await fs.stat(diskSrc)).isFile());
+});
+
+test("replaces an owned track with a Library file while preserving files still referenced by other tracks", async () => {
+  const sharedPath = await addLibraryFile("Link Artist", "Album", "Shared Original", FLAC_CD);
+  const replacementPath = await addLibraryFile(
+    "Link Artist",
+    "Album",
+    "Better Library Copy",
+    FLAC_CD,
+  );
+  const primaryJobId = downloadTracker.addJob(
+    { artistName: "Link Artist", trackName: "Shared Original", albumName: "Album" },
+    "library",
+  );
+  const siblingJobId = downloadTracker.addJob(
+    { artistName: "Link Artist", trackName: "Shared Original", albumName: "Album" },
+    "other-playlist",
+  );
+  assert.ok(primaryJobId && siblingJobId);
+  downloadTracker.setDone(primaryJobId, sharedPath, "Album");
+  downloadTracker.setDone(siblingJobId, sharedPath, "Album");
+
+  const sourcesRes = await fetch(
+    `${baseUrl}/api/playlists/jobs/${primaryJobId}/manual-search/sources?mode=replacement`,
+  );
+  assert.equal(sourcesRes.status, 200);
+  const sourcesPayload = (await sourcesRes.json()) as { context: { canLinkLibrary: boolean } };
+  assert.equal(sourcesPayload.context.canLinkLibrary, true);
+
+  const searchRes = await fetch(
+    `${baseUrl}/api/playlists/jobs/${primaryJobId}/library-files?q=better+library+copy&mode=replacement`,
+  );
+  assert.equal(searchRes.status, 200);
+  const { files } = (await searchRes.json()) as { files: { fileId: number }[] };
+  const replacementFileId = files[0]?.fileId;
+  assert.ok(replacementFileId);
+
+  const sameRes = await fetch(
+    `${baseUrl}/api/playlists/jobs/${primaryJobId}/library-files?q=shared+original&mode=replacement`,
+  );
+  const sameFiles = ((await sameRes.json()) as { files: { fileId: number }[] }).files;
+  assert.ok(sameFiles[0]);
+  const selfLinkRes = await fetch(`${baseUrl}/api/playlists/jobs/${primaryJobId}/link-file`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ fileId: sameFiles[0].fileId, mode: "replacement" }),
+  });
+  assert.equal(selfLinkRes.status, 409);
+
+  const linkRes = await fetch(`${baseUrl}/api/playlists/jobs/${primaryJobId}/link-file`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ fileId: replacementFileId, mode: "replacement" }),
+  });
+  assert.equal(linkRes.status, 200, await linkRes.text());
+  assert.equal(downloadTracker.getJob(primaryJobId)?.finalPath, replacementPath);
+  // Shared file is still referenced by siblingJobId, so it must stay on disk.
+  assert.ok((await fs.stat(sharedPath)).isFile());
+
+  // Direct static playlist pin without a job reference also preserves the old file,
+  // while the replaced job's own static playlist pin updates to the new track/album.
+  const pinnedPath = await addLibraryFile(
+    "Link Artist",
+    "Pinned Album",
+    "Pinned Original",
+    FLAC_CD,
+  );
+  const pinnedMedia = libraryStore.getLibraryMediaFile({ source: "aurral", path: pinnedPath });
+  const targetMedia = libraryStore.getLibraryMediaFile({ source: "aurral", path: replacementPath });
+  assert.ok(pinnedMedia && targetMedia);
+  const pinnedJobId = downloadTracker.addJob(
+    { artistName: "Link Artist", trackName: "Pinned Original", albumName: "Pinned Album" },
+    "library",
+  );
+  assert.ok(pinnedJobId);
+  downloadTracker.setDone(pinnedJobId, pinnedPath, "Pinned Album");
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO playlists (id, name, imported_at, created_at, updated_at) VALUES ('pl-pins', 'Pins', ?, ?, ?)`,
+  ).run(now, now, now);
+  db.prepare(
+    `INSERT INTO playlist_tracks (membership_id, playlist_id, position, artist_name, track_name, canonical_job_id, library_track_id, library_album_id)
+     VALUES ('m-0', 'pl-pins', 0, 'Link Artist', 'Pinned Original', ?, ?, ?),
+            ('m-1', 'pl-pins', 1, 'Link Artist', 'Pinned Direct', NULL, ?, ?)`,
+  ).run(
+    pinnedJobId,
+    pinnedMedia.track_id,
+    pinnedMedia.album_id,
+    pinnedMedia.track_id,
+    pinnedMedia.album_id,
+  );
+
+  const { flowPlaylistConfig } =
+    await import("../../backend/services/playlists/flowPlaylistConfig.ts");
+  assert.equal(flowPlaylistConfig.getStaticPlaylists().length > 0, true);
+  assert.equal(
+    flowPlaylistConfig.getStaticPlaylist("pl-pins")?.tracks[0]?.libraryTrackId,
+    pinnedMedia.track_id,
+  );
+  const revisionBefore = flowPlaylistConfig.getRevision();
+
+  // Non-admin with addAlbum (not the requester) can preview Library candidates in replacement mode.
+  const downloaderServer = await listen(
+    signedInAs({
+      id: 9,
+      username: "replacer",
+      role: "user",
+      permissions: { addAlbum: true },
+    }).route("/api", api),
+  );
+  try {
+    const addr = downloaderServer.address();
+    assert.ok(addr && typeof addr !== "string");
+    const streamRes = await fetch(
+      `http://127.0.0.1:${addr.port}/api/playlists/jobs/${pinnedJobId}/library-files/${replacementFileId}/stream?mode=replacement`,
+    );
+    assert.equal(streamRes.status, 200);
+    assert.equal(await streamRes.text(), "audio");
+
+    const replacePinnedRes = await fetch(
+      `http://127.0.0.1:${addr.port}/api/playlists/jobs/${pinnedJobId}/link-file`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ fileId: replacementFileId, mode: "replacement" }),
+      },
+    );
+    assert.equal(replacePinnedRes.status, 200, await replacePinnedRes.text());
+  } finally {
+    await new Promise<void>((resolve) => downloaderServer.close(() => resolve()));
+  }
+  // Old file stays because playlist position 1 pins it directly with no job reference.
+  assert.ok((await fs.stat(pinnedPath)).isFile());
+  // Position 0 (the replaced job's pin) updates both SQLite and warmed playlist cache/revision.
+  assert.ok(flowPlaylistConfig.getRevision() > revisionBefore);
+  const cachedTrack = flowPlaylistConfig.getStaticPlaylist("pl-pins")?.tracks[0];
+  assert.deepEqual(
+    { libraryTrackId: cachedTrack?.libraryTrackId, libraryAlbumId: cachedTrack?.libraryAlbumId },
+    { libraryTrackId: targetMedia.track_id, libraryAlbumId: targetMedia.album_id },
+  );
+
+  // In-memory local replacement reservation blocks queued upgrades/replacements while active.
+  const activeJob = downloadTracker.getJob(pinnedJobId);
+  assert.ok(activeJob);
+  await downloadTracker.withLocalReplacementReservation(activeJob, async () => {
+    assert.equal(downloadTracker.addUpgradeJob(activeJob), null);
+    assert.equal(downloadTracker.addReplacementSearchJob(activeJob), null);
+  });
+  const queuedAfter = downloadTracker.addReplacementSearchJob(activeJob);
+  assert.ok(queuedAfter);
+  downloadTracker.removeJob(queuedAfter);
+});
+
+test("review Library link serializes against concurrent review decisions via the review commit lock", async () => {
+  await addLibraryFile("Link Artist", "Album", "Concurrent Link", FLAC_CD);
+  const staging = path.join(externalRoot, "concurrent-review.flac");
+  await fs.mkdir(externalRoot, { recursive: true });
+  await writeFlacFixture(
+    staging,
+    { title: "Concurrent Link", artist: "Link Artist" },
+    { seconds: 1 },
+  );
+  const jobId = downloadTracker.addJob(
+    { artistName: "Link Artist", trackName: "Concurrent Link" },
+    "library",
+  );
+  assert.ok(jobId);
+  downloadTracker.setBlocked(jobId, "Title mismatch", staging);
+
+  const searchRes = await fetch(
+    `${baseUrl}/api/playlists/jobs/${jobId}/library-files?q=concurrent+link&mode=review`,
+  );
+  const { files } = (await searchRes.json()) as { files: { fileId: number }[] };
+  assert.ok(files[0]);
+
+  const { withDownloadImportLock } =
+    await import("../../backend/services/downloadJobs/downloadLocks.ts");
+  const { runLinkLibraryFile } =
+    await import("../../backend/services/downloadJobs/linkLibraryFile.ts");
+  const lockEntered = Promise.withResolvers<void>();
+  const releaseLock = Promise.withResolvers<void>();
+  let linkSettled = false;
+  const holder = withDownloadImportLock("library", async () => {
+    lockEntered.resolve();
+    await releaseLock.promise;
+    downloadTracker.setPending(jobId, "Denied while lock held", { asRetryCycle: false });
+  });
+  await lockEntered.promise;
+  const linkPromise = runLinkLibraryFile(jobId, files[0].fileId, "review").finally(() => {
+    linkSettled = true;
+  });
+  // Yield a couple of turns to verify review link waits for the commit lock.
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(linkSettled, false);
+  releaseLock.resolve();
+  await holder;
+  const linkResult = await linkPromise;
+  assert.equal(linkResult.ok, false);
+  if (!linkResult.ok) assert.equal(linkResult.status, 409);
+  assert.equal(downloadTracker.getJob(jobId)?.status, "pending");
+});
+
+test("resolves a blocked review track via upload or Library link and discards staging file", async () => {
+  const stagingA = path.join(externalRoot, "review-staging-a.flac");
+  const stagingB = path.join(externalRoot, "review-staging-b.flac");
+  await fs.mkdir(externalRoot, { recursive: true });
+  await writeFlacFixture(stagingA, { title: "Staged A", artist: "Link Artist" }, { seconds: 1 });
+  await writeFlacFixture(stagingB, { title: "Staged B", artist: "Link Artist" }, { seconds: 1 });
+
+  const jobUpload = downloadTracker.addJob(
+    { artistName: "Link Artist", trackName: "Review Upload" },
+    "library",
+  );
+  assert.ok(jobUpload);
+  downloadTracker.setBlocked(jobUpload, "Duration mismatch", stagingA);
+
+  const uploadSrc = path.join(externalRoot, "clean-upload.flac");
+  await writeFlacFixture(
+    uploadSrc,
+    { title: "Review Upload", artist: "Link Artist" },
+    { seconds: 2 },
+  );
+  const uploadRes = await fetch(
+    `${baseUrl}/api/playlists/jobs/${jobUpload}/upload-file?filename=clean.flac&mode=review`,
+    { method: "POST", body: await fs.readFile(uploadSrc) },
+  );
+  assert.equal(uploadRes.status, 200, await uploadRes.text());
+  assert.equal(downloadTracker.getJob(jobUpload)?.status, "done");
+  assert.equal(await fs.stat(stagingA).catch(() => null), null);
+
+  await addLibraryFile("Link Artist", "Album", "Review Link", FLAC_CD);
+  const jobLink = downloadTracker.addJob(
+    { artistName: "Link Artist", trackName: "Review Link" },
+    "library",
+  );
+  assert.ok(jobLink);
+  downloadTracker.setBlocked(jobLink, "Title mismatch", stagingB);
+  const searchRes = await fetch(
+    `${baseUrl}/api/playlists/jobs/${jobLink}/library-files?q=review+link&mode=review`,
+  );
+  assert.equal(searchRes.status, 200);
+  const { files } = (await searchRes.json()) as { files: { fileId: number }[] };
+  const fileId = files[0]?.fileId;
+  assert.ok(fileId);
+
+  // Library file stream preview returns the audio bytes.
+  const streamRes = await fetch(
+    `${baseUrl}/api/playlists/jobs/${jobLink}/library-files/${fileId}/stream`,
+  );
+  assert.equal(streamRes.status, 200);
+  assert.equal(await streamRes.text(), "audio");
+
+  const linkRes = await fetch(`${baseUrl}/api/playlists/jobs/${jobLink}/link-file`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ fileId, mode: "review" }),
+  });
+  assert.equal(linkRes.status, 200, await linkRes.text());
+  assert.equal(downloadTracker.getJob(jobLink)?.status, "done");
+  assert.equal(await fs.stat(stagingB).catch(() => null), null);
+});
+
+test("resolves a blocked upgrade review track via upload and replaces original file", async () => {
+  const originalPath = path.join(
+    managedRoot,
+    "Link Artist",
+    "Upgrade Album",
+    "01 - Upgrade Me.flac",
+  );
+  await fs.mkdir(path.dirname(originalPath), { recursive: true });
+  await writeFlacFixture(
+    originalPath,
+    { title: "Upgrade Me", artist: "Link Artist" },
+    { seconds: 1 },
+  );
+  const originalJobId = downloadTracker.addJob(
+    {
+      artistName: "Link Artist",
+      trackName: "Upgrade Me",
+      albumName: "Upgrade Album",
+      trackNumber: 1,
+    },
+    "library",
+  );
+  assert.ok(originalJobId);
+  downloadTracker.setDone(originalJobId, originalPath, "Upgrade Album");
+
+  const stagingPath = path.join(externalRoot, "upgrade-review-staging.flac");
+  await fs.mkdir(externalRoot, { recursive: true });
+  await writeFlacFixture(
+    stagingPath,
+    { title: "Upgrade Me", artist: "Link Artist" },
+    { seconds: 1 },
+  );
+  const upgradeJobId = downloadTracker.addUpgradeJob(downloadTracker.getJob(originalJobId));
+  assert.ok(upgradeJobId);
+  downloadTracker.setBlocked(upgradeJobId, "Duration mismatch", stagingPath);
+
+  const uploadSrc = path.join(externalRoot, "good-upgrade.flac");
+  await writeFlacFixture(uploadSrc, { title: "Upgrade Me", artist: "Link Artist" }, { seconds: 3 });
+  const uploadRes = await fetch(
+    `${baseUrl}/api/playlists/jobs/${upgradeJobId}/upload-file?filename=good-upgrade.flac&mode=review`,
+    { method: "POST", body: await fs.readFile(uploadSrc) },
+  );
+  assert.equal(uploadRes.status, 200, await uploadRes.text());
+  assert.equal(downloadTracker.getJob(originalJobId)?.finalPath, originalPath);
+  assert.equal(await fs.stat(stagingPath).catch(() => null), null);
+});
+
+test("upload-file enforces download permission while import-file requires admin", async () => {
+  const src = path.join(externalRoot, "perm-upload.flac");
+  await fs.mkdir(externalRoot, { recursive: true });
+  await writeFlacFixture(src, { title: "Perm Track", artist: "Link Artist" }, { seconds: 2 });
+  const bytes = await fs.readFile(src);
+
+  const downloaderServer = await listen(
+    signedInAs({
+      id: 2,
+      username: "downloader",
+      role: "user",
+      permissions: { addAlbum: true },
+    }).route("/api", api),
+  );
+  const readerServer = await listen(
+    signedInAs({ id: 3, username: "reader", role: "user", permissions: {} }).route("/api", api),
+  );
+  try {
+    const dlAddr = downloaderServer.address();
+    const rdAddr = readerServer.address();
+    assert.ok(dlAddr && typeof dlAddr !== "string");
+    assert.ok(rdAddr && typeof rdAddr !== "string");
+
+    const readerJobId = addFailedJob("Reader Blocked");
+    const readerRes = await fetch(
+      `http://127.0.0.1:${rdAddr.port}/api/playlists/jobs/${readerJobId}/upload-file?filename=perm.flac`,
+      { method: "POST", body: bytes },
+    );
+    assert.equal(readerRes.status, 403);
+
+    const diskBlockedRes = await fetch(
+      `http://127.0.0.1:${dlAddr.port}/api/playlists/jobs/${readerJobId}/import-file`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ path: src }),
+      },
+    );
+    assert.equal(diskBlockedRes.status, 403);
+
+    const { recordTrackJobQueued } = await import("../../backend/services/aurralHistoryService.ts");
+    const downloaderJobId = downloadTracker.addJob(
+      { artistName: "Link Artist", trackName: "Downloader Allowed" },
+      "library",
+    );
+    assert.ok(downloaderJobId);
+    recordTrackJobQueued(downloadTracker.getJob(downloaderJobId), {
+      id: 2,
+      username: "downloader",
+      role: "user",
+    });
+    downloadTracker.setFailed(downloaderJobId, "No matching source result");
+    const uploadRes = await fetch(
+      `http://127.0.0.1:${dlAddr.port}/api/playlists/jobs/${downloaderJobId}/upload-file?filename=perm.flac`,
+      { method: "POST", body: bytes },
+    );
+    assert.equal(uploadRes.status, 200, await uploadRes.text());
+    assert.equal(downloadTracker.getJob(downloaderJobId)?.status, "done");
+  } finally {
+    await new Promise<void>((resolve) => downloaderServer.close(() => resolve()));
+    await new Promise<void>((resolve) => readerServer.close(() => resolve()));
+  }
+});
+
+test("manual-search/sources returns track context and manual-search/preview enforces ownership without consuming session", async () => {
+  const { storeManualMissingSearch, getManualMissingSelection, clearManualMissingSearchSessions } =
+    await import("../../backend/services/manualMissingSearchService.ts");
+  const jobId = downloadTracker.addJob(
+    {
+      artistName: "Link Artist",
+      trackName: "Context Track",
+      albumName: "Context Album",
+      durationMs: 215_000,
+    },
+    "library",
+  );
+  assert.ok(jobId);
+  downloadTracker.setFailed(jobId, "Not found");
+
+  const sourcesRes = await fetch(
+    `${baseUrl}/api/playlists/jobs/${jobId}/manual-search/sources?mode=missing`,
+  );
+  assert.equal(sourcesRes.status, 200);
+  const payload = (await sourcesRes.json()) as {
+    sources: { id: string; defaultQuery: string }[];
+    context: {
+      artistName: string | null;
+      trackName: string | null;
+      albumName: string | null;
+      durationMs: number | null;
+      canUpload: boolean;
+      canImportDisk: boolean;
+      canLinkLibrary: boolean;
+    };
+  };
+  assert.equal(payload.context.artistName, "Link Artist");
+  assert.equal(payload.context.trackName, "Context Track");
+  assert.equal(payload.context.albumName, "Context Album");
+  assert.equal(payload.context.durationMs, 215_000);
+  assert.equal(payload.context.canUpload, true);
+  assert.equal(payload.context.canImportDisk, true);
+  assert.equal(payload.context.canLinkLibrary, true);
+
+  const missingPreview = await fetch(
+    `${baseUrl}/api/playlists/jobs/${jobId}/manual-search/preview?sessionId=nope&resultId=nope`,
+  );
+  assert.equal(missingPreview.status, 404);
+
+  clearManualMissingSearchSessions();
+  const stored = storeManualMissingSearch({
+    jobId,
+    actorId: "1",
+    mode: "missing",
+    sourceOption: { id: "deemix", label: "Deemix", source: "deemix", input: null },
+    query: "Link Artist Context Track",
+    found: [
+      {
+        raw: { id: "123456789", title: "Context Track", artist: "Link Artist", durationSec: 215 },
+        selection: {
+          source: "deemix",
+          candidate: {
+            raw: { id: "123456789", title: "Context Track", artist: "Link Artist" },
+          },
+        },
+      },
+    ],
+  });
+  const resultId = stored.results[0]?.id;
+  assert.ok(resultId);
+
+  const { clearDeezerCaches } = await import("../../backend/services/apiClients/deezer.ts");
+  clearDeezerCaches();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.startsWith("https://api.deezer.com/track/123456789")) {
+      return new Response(
+        JSON.stringify({
+          id: 123456789,
+          title: "Context Track",
+          preview: "https://cdns-preview.dzcdn.net/test.mp3",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return originalFetch(input, init);
+  };
+  try {
+    const previewRes = await originalFetch(
+      `${baseUrl}/api/playlists/jobs/${jobId}/manual-search/preview?sessionId=${stored.sessionId}&resultId=${resultId}`,
+      { redirect: "manual" },
+    );
+    assert.equal(previewRes.status, 302);
+    assert.equal(previewRes.headers.get("location"), "https://cdns-preview.dzcdn.net/test.mp3");
+    // Session must still exist after previewing so the user can select it.
+    assert.ok(
+      getManualMissingSelection({
+        sessionId: stored.sessionId,
+        resultId,
+        jobId,
+        actorId: "1",
+      }),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearDeezerCaches();
+    clearManualMissingSearchSessions();
+  }
+});

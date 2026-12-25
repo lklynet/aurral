@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { GUEST } from "../utils/server.ts";
+import { useEffect, useMemo, useRef } from "react";
 import { usePlaylistShelf } from "./usePlaylistShelf";
 import { MusicNeighbor } from "./MusicNeighbor";
 import { SongPicks } from "./ExploreSections";
@@ -18,6 +19,7 @@ import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core";
 import { discoverGenres } from "../utils/discoverUtils";
 import { ArtistCard } from "../components/ArtistCard";
 import PluginContextualSections from "../components/PluginContextualSections";
+import { useArtistLibraryLookup } from "../hooks/useArtistLibraryLookup";
 import { useDiscoveryRecommendations } from "./useDiscoveryRecommendations";
 import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
 
@@ -122,6 +124,8 @@ function DiscoverFeed({
   const hasPicks = Boolean(data?.recommendations.length);
   const { artists, limit, sentinel, isFetching, isError, manual, fetchNextPage } =
     useExploreArtists(data, genre, result.hidden);
+  const visibleArtists = useMemo(() => artists.slice(0, limit), [artists, limit]);
+  const inLibrary = useArtistLibraryLookup(visibleArtists);
   const batch = columns;
 
   function artistGrid(title: string, start: number, end: number) {
@@ -139,7 +143,7 @@ function DiscoverFeed({
               key={artist.navigateTo || artist.id || artist.name}
               artist={artist}
               subtitle={artist.matchedTags[0] || artist.tags[0]}
-              isInLibrary={false}
+              isInLibrary={inLibrary(artist)}
               onFeedback={handleDiscoveryFeedback}
               artistFeedbackLookup={artistFeedbackLookup}
               playbackFor={playbackFor}
@@ -191,11 +195,11 @@ function HomeSections() {
   return (
     <>
       {data && <SongPicks data={data} />}
-      <RecentlyAdded />
+      {!GUEST && <RecentlyAdded />}
       <NewReleases />
-      <DiscoverMixes />
+      {!GUEST && <DiscoverMixes />}
       <PlaylistsForYou forYou={forYou} />
-      <MusicNeighbor />
+      {!GUEST && <MusicNeighbor />}
       <PluginContextualSections placement="discover" />
     </>
   );

@@ -39,6 +39,7 @@ export type DesktopSettings = {
   shareOnNetwork: boolean;
   openAtLogin: boolean;
   discordPresence: boolean;
+  closeToTray: boolean;
   updateChannel: UpdateChannel;
 };
 
@@ -162,7 +163,10 @@ export type DesktopInvoke = {
   "settings:get": () => DesktopSettings;
   "settings:update": (
     patch: Partial<
-      Pick<DesktopSettings, "shareOnNetwork" | "openAtLogin" | "discordPresence" | "updateChannel">
+      Pick<
+        DesktopSettings,
+        "shareOnNetwork" | "openAtLogin" | "discordPresence" | "closeToTray" | "updateChannel"
+      >
     >,
   ) => DesktopSettings;
   "signIn:begin": (path?: SignInCallbackPath) => string;
@@ -172,10 +176,15 @@ export type DesktopInvoke = {
 };
 
 type DesktopSend = {
+  "tray:ready": (ready: boolean) => void;
+  "tray:resize": (height: number) => void;
+  "tray:showApp": () => void;
+  "tray:quit": () => void;
   "nowPlaying:set": (nowPlaying: NowPlaying) => void;
 };
 
 export type DesktopEvents = {
+  "tray:open": string;
   "server:changed": LocalServerState;
   "update:changed": UpdateState;
   "media:command": MediaCommand;

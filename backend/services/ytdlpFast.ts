@@ -1,25 +1,18 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import fsPromises from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import * as v from "valibot";
-import { resolveAurralDataDir } from "../config/data-dir.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { pauseYoutube, youtubeLimited } from "./apiClients/youtubeLimit.ts";
 import { registerShutdownHandler } from "./jobs/worker.ts";
 import { logger } from "./logger.ts";
+import type { SourceAudioMetadata } from "./trackMatching/postDownloadValidator.ts";
 
 const YOUTUBE_WATCH_URL =
   /^https:\/\/(?:(?:www|music|m)\.)?(?:youtube\.com\/watch\?|youtu\.be\/)/iu;
-const TITLE_ARTIST_SPLIT = /^(?<artist>.+?)\s+[-–—]\s+(?<title>.+)$/u;
-const SESSION_TTL_MS = 30 * 60 * 1000;
-const SESSION_MIN_REMAINING_MS = 60 * 1000;
-const SESSION_REFRESH_THRESHOLD_MS = 10 * 60 * 1000;
-const SESSION_FETCH_TIMEOUT_MS = 10_000;
-const WORKER_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
-const WORKER_KEEPALIVE_ACTIVITY_MS = 10 * 60 * 1000;
+const WORKER_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+const WORKER_KEEPALIVE_ACTIVITY_MS = 5 * 60 * 1000;
 const WORKER_READY_TIMEOUT_MS = 15_000;
 const MAX_IDLE_WORKERS = 3;
 const FFMPEG_TIMEOUT_MS = 120_000;
@@ -33,17 +26,7 @@ const MAX_EXTERNAL_AUDIO_BYTES = 100 * 1024 * 1024;
 const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-const sessionCachePath = () => path.join(resolveAurralDataDir(), "ytdlp-session.json");
-
-const primedSessionSchema = v.object({
-  visitorData: v.pipe(v.string(), v.minLength(1)),
-  cookiesTxt: v.pipe(v.string(), v.minLength(1)),
-  expiresAt: v.number(),
-});
-
-export type PrimedYoutubeSession = v.InferOutput<typeof primedSessionSchema>;
-
-const ytdlpInfoSchema = v.looseObject({
+export const ytdlpInfoSchema = v.looseObject({
   id: v.optional(v.nullable(v.string())),
   ext: v.optional(v.nullable(v.string())),
   title: v.optional(v.nullable(v.string())),
@@ -56,30 +39,6 @@ const ytdlpInfoSchema = v.looseObject({
 });
 
 export type YtdlpExtractedInfo = v.InferOutput<typeof ytdlpInfoSchema>;
-
-const workerSearchEntrySchema = v.looseObject({
-  id: v.optional(v.nullable(v.string())),
-  url: v.optional(v.nullable(v.string())),
-  title: v.optional(v.nullable(v.string())),
-  channel: v.optional(v.nullable(v.string())),
-  uploader: v.optional(v.nullable(v.string())),
-  duration: v.optional(v.nullable(v.number())),
-  webpage_url: v.optional(v.nullable(v.string())),
-  live_status: v.optional(v.nullable(v.string())),
-});
-
-export type YtdlpFastSearchEntry = v.InferOutput<typeof workerSearchEntrySchema>;
-
-const workerSearchReplySchema = v.variant("ok", [
-  v.object({
-    ok: v.literal(true),
-    entries: v.array(workerSearchEntrySchema),
-  }),
-  v.object({
-    ok: v.literal(false),
-    error: v.string(),
-  }),
-]);
 
 const workerWarmReplySchema = v.variant("ok", [
   v.object({ ok: v.literal(true) }),
@@ -125,16 +84,49 @@ const workerReplySchema = v.variant("ok", [
   }),
 ]);
 
+// Persistent Python worker that imports yt_dlp directly from the zipapp and
+// primes its own anonymous YouTube session (cookiejar + visitorData) in memory,
+// avoiding cold Python startups, temp cookie files, and webpage fetches per track.
 const PYTHON_WORKER_SCRIPT = [
-  "import json, os, sys",
+  "import json, os, re, sys, time",
   "protocol_out = sys.stdout",
   "sys.stdout = sys.stderr",
   "sys.path.insert(0, sys.argv[1])",
   "import yt_dlp",
+  `USER_AGENT = ${JSON.stringify(USER_AGENT)}`,
+  'VISITOR_RE = re.compile(r\'"visitorData"\\s*:\\s*"([^"]+)"\')',
+  "SESSION_TTL_SEC = 1800",
   "ydl = None",
-  "loaded_version = None",
-  "def ensure_ydl(cookies_file, session_version, visitor_data):",
-  "    global ydl, loaded_version",
+  "session_primed_at = 0.0",
+  "def prime_session(inst, force=False):",
+  "    global session_primed_at",
+  "    now = time.monotonic()",
+  "    if not force and session_primed_at and (now - session_primed_at) < SESSION_TTL_SEC:",
+  "        return",
+  "    if not hasattr(inst, 'urlopen') or not hasattr(yt_dlp, 'networking'):",
+  "        session_primed_at = now",
+  "        return",
+  "    if force and hasattr(inst, 'cookiejar'):",
+  "        inst.cookiejar.clear()",
+  "    req = yt_dlp.networking.Request(",
+  "        'https://www.youtube.com/',",
+  "        headers={'User-Agent': USER_AGENT, 'Accept-Language': 'en-US,en;q=0.9'},",
+  "        extensions={'timeout': 10},",
+  "    )",
+  "    resp = inst.urlopen(req)",
+  "    try:",
+  "        html = resp.read().decode('utf-8', 'ignore')",
+  "    finally:",
+  "        resp.close()",
+  "    match = VISITOR_RE.search(html)",
+  "    yt_args = inst.params.setdefault('extractor_args', {}).setdefault('youtube', {})",
+  "    if match:",
+  "        yt_args['visitor_data'] = [match.group(1)]",
+  "    else:",
+  "        yt_args.pop('visitor_data', None)",
+  "    session_primed_at = time.monotonic()",
+  "def ensure_ydl(refresh=False):",
+  "    global ydl",
   "    if ydl is None:",
   "        ydl = yt_dlp.YoutubeDL({",
   "            'quiet': True,",
@@ -142,21 +134,16 @@ const PYTHON_WORKER_SCRIPT = [
   "            'noprogress': True,",
   "            'noplaylist': True,",
   "            'socket_timeout': 20,",
+  "            'http_chunk_size': 1048576,",
   "            'format': '140/ba[ext=m4a]/ba',",
   "            'fixup': 'never',",
   "            'js_runtimes': {},",
   "            'extractor_args': {'youtube': {",
   "                'player_skip': ['webpage', 'configs', 'initial_data'],",
   "                'skip': ['hls', 'translated_subs'],",
-  "                'visitor_data': [visitor_data],",
   "            }},",
   "        })",
-  "    else:",
-  "        ydl.params.setdefault('extractor_args', {}).setdefault('youtube', {})['visitor_data'] = [visitor_data]",
-  "    if cookies_file and session_version != loaded_version:",
-  "        ydl.cookiejar.clear()",
-  "        ydl.cookiejar.load(cookies_file, ignore_discard=True, ignore_expires=True)",
-  "        loaded_version = session_version",
+  "    prime_session(ydl, force=refresh)",
   "    return ydl",
   "def pick_info(info):",
   "    return {",
@@ -178,20 +165,15 @@ const PYTHON_WORKER_SCRIPT = [
   "def pick_filesize(info):",
   "    val = info.get('filesize')",
   "    return int(val) if isinstance(val, (int, float)) and val > 0 else None",
-  "def handle_warm(req):",
-  "    inst = ensure_ydl(req.get('cookiesFile'), req.get('sessionVersion'), req['visitorData'])",
+  "def handle_warm():",
+  "    inst = ensure_ydl()",
   "    try:",
   "        inst.get_info_extractor('Youtube')",
   "    except Exception:",
   "        pass",
-  "    if req.get('warmTls'):",
-  "        try:",
-  "            inst.urlopen(yt_dlp.networking.Request('https://www.youtube.com/generate_204', extensions={'timeout': 3})).close()",
-  "        except Exception:",
-  "            pass",
   "    return {'ok': True}",
   "def handle_extract(req):",
-  "    inst = ensure_ydl(req.get('cookiesFile'), req.get('sessionVersion'), req['visitorData'])",
+  "    inst = ensure_ydl(refresh=bool(req.get('refresh')))",
   "    info = inst.extract_info(req['url'], download=False)",
   "    if not isinstance(info, dict):",
   "        raise RuntimeError('yt-dlp returned no media info')",
@@ -203,25 +185,13 @@ const PYTHON_WORKER_SCRIPT = [
   "        'httpHeaders': pick_headers(info),",
   "        'info': pick_info(info),",
   "    }",
-  "def handle_search(req):",
-  "    inst = yt_dlp.YoutubeDL({'quiet': True, 'no_warnings': True, 'extract_flat': True, 'skip_download': True, 'socket_timeout': 20, 'js_runtimes': {}})",
-  "    if ydl is not None:",
-  "        inst.cookiejar = ydl.cookiejar",
-  "    info = inst.extract_info(f\"ytsearch{int(req['limit'])}:{req['query']}\", download=False)",
-  "    entries = []",
-  "    for e in (info.get('entries') or []) if isinstance(info, dict) else []:",
-  "        if isinstance(e, dict):",
-  "            entries.append({k: e.get(k) for k in ('id', 'url', 'title', 'channel', 'uploader', 'duration', 'webpage_url', 'live_status')})",
-  "    return {'ok': True, 'entries': entries}",
   "def handle(req):",
   "    action = req.get('action')",
   "    if action == 'warm':",
-  "        return handle_warm(req)",
+  "        return handle_warm()",
   "    if action == 'extract':",
   "        return handle_extract(req)",
-  "    if action == 'search':",
-  "        return handle_search(req)",
-  "    inst = ensure_ydl(req.get('cookiesFile'), req.get('sessionVersion'), req['visitorData'])",
+  "    inst = ensure_ydl(refresh=bool(req.get('refresh')))",
   "    outtmpl = os.path.join(req['dir'], '%(id)s.raw.%(ext)s')",
   "    if isinstance(inst.params.get('outtmpl'), dict):",
   "        inst.params['outtmpl']['default'] = outtmpl",
@@ -266,7 +236,10 @@ const PYTHON_WORKER_SCRIPT = [
   "    try:",
   "        out = handle(json.loads(line))",
   "    except Exception as exc:",
-  "        out = {'ok': False, 'error': str(exc)}",
+  "        msg = str(exc)",
+  "        if '403' in msg or 'not a bot' in msg.lower():",
+  "            session_primed_at = 0.0",
+  "        out = {'ok': False, 'error': msg}",
   "    protocol_out.write(json.dumps(out) + '\\n')",
   "    protocol_out.flush()",
 ].join("\n");
@@ -335,161 +308,30 @@ export function isPythonZipapp(binary: string): { zipapp: boolean; resolved: str
   }
 }
 
-type CookieFields = { domain: string; cookiePath: string; secure: string; expires: string };
-
-function applyCookieAttribute(fields: CookieFields, attr: string) {
-  const [keyRaw = "", ...rest] = attr.split("=");
-  const key = keyRaw.trim().toLowerCase();
-  const val = rest.join("=").trim();
-  if (key === "domain" && val) fields.domain = val.startsWith(".") ? val : `.${val}`;
-  else if (key === "path" && val) fields.cookiePath = val;
-  else if (key === "secure") fields.secure = "TRUE";
-  else if (key === "expires" && val) {
-    const parsed = Math.floor(Date.parse(val) / 1000);
-    if (Number.isFinite(parsed) && parsed > 0) fields.expires = String(parsed);
-  }
-}
-
-function formatNetscapeCookieLine(raw: string): string | null {
-  const parts = raw.split(";").map((part) => part.trim());
-  const pair = parts[0] ?? "";
-  const eq = pair.indexOf("=");
-  if (eq <= 0) return null;
-  const fields: CookieFields = {
-    domain: ".youtube.com",
-    cookiePath: "/",
-    secure: "FALSE",
-    expires: "0",
-  };
-  for (const attr of parts.slice(1)) applyCookieAttribute(fields, attr);
-  return [
-    fields.domain,
-    "TRUE",
-    fields.cookiePath,
-    fields.secure,
-    fields.expires,
-    pair.slice(0, eq),
-    pair.slice(eq + 1),
-  ].join("\t");
-}
-
-export function parseSetCookiesToNetscape(setCookies: string[]) {
-  const lines = setCookies
-    .map(formatNetscapeCookieLine)
-    .filter((line): line is string => line !== null);
-  return lines.length > 0 ? `# Netscape HTTP Cookie File\n${lines.join("\n")}\n` : "";
-}
-
-let cachedSession: PrimedYoutubeSession | null = null;
-let primingPromise: Promise<PrimedYoutubeSession | null> | null = null;
-
-function isFreshSession(session: PrimedYoutubeSession | null): session is PrimedYoutubeSession {
-  return Boolean(session && session.expiresAt - Date.now() > SESSION_MIN_REMAINING_MS);
-}
-
-async function readDiskSession(): Promise<PrimedYoutubeSession | null> {
-  try {
-    const raw = await fsPromises.readFile(sessionCachePath(), "utf8");
-    const parsed = v.safeParse(primedSessionSchema, JSON.parse(raw));
-    return parsed.success && isFreshSession(parsed.output) ? parsed.output : null;
-  } catch {
-    return null;
-  }
-}
-
-async function writeDiskSession(session: PrimedYoutubeSession) {
-  const target = sessionCachePath();
-  const temp = `${target}.${process.pid}.${randomUUID().slice(0, 8)}`;
-  try {
-    await fsPromises.writeFile(temp, JSON.stringify(session), { mode: 0o600 });
-    await fsPromises.rename(temp, target);
-  } catch {
-    await fsPromises.rm(temp, { force: true }).catch(() => undefined);
-  }
-}
-
-async function fetchFreshYoutubeSession(): Promise<PrimedYoutubeSession | null> {
-  try {
-    const response = await fetch("https://www.youtube.com/", {
-      headers: { "user-agent": USER_AGENT, "accept-language": "en-US,en;q=0.9" },
-      signal: AbortSignal.timeout(SESSION_FETCH_TIMEOUT_MS),
-    });
-    if (response.status === 429) pauseYoutube();
-    if (!response.ok) return null;
-    const html = await response.text();
-    const visitorData = /"visitorData"\s*:\s*"([^"]+)"/.exec(html)?.[1] ?? "";
-    const cookiesTxt = parseSetCookiesToNetscape(response.headers.getSetCookie());
-    if (!visitorData || !cookiesTxt) return null;
-    const session: PrimedYoutubeSession = {
-      visitorData,
-      cookiesTxt,
-      expiresAt: Date.now() + SESSION_TTL_MS,
-    };
-    cachedSession = session;
-    await writeDiskSession(session);
-    return session;
-  } catch {
-    return null;
-  }
-}
-
-function triggerBackgroundSessionRefresh(session: PrimedYoutubeSession) {
-  if (session.expiresAt - Date.now() >= SESSION_REFRESH_THRESHOLD_MS || primingPromise) return;
-  primingPromise = fetchFreshYoutubeSession().finally(() => {
-    primingPromise = null;
-  });
-}
-
-export async function getPrimedYoutubeSession({ refresh = false } = {}) {
-  if (!refresh && isFreshSession(cachedSession)) {
-    triggerBackgroundSessionRefresh(cachedSession);
-    return cachedSession;
-  }
-  if (!refresh) {
-    const fromDisk = await readDiskSession();
-    if (fromDisk) {
-      cachedSession = fromDisk;
-      triggerBackgroundSessionRefresh(fromDisk);
-      return fromDisk;
-    }
-  }
-  primingPromise ??= fetchFreshYoutubeSession().finally(() => {
-    primingPromise = null;
-  });
-  return primingPromise;
-}
-
-export async function invalidatePrimedYoutubeSession() {
-  cachedSession = null;
-  clearPrefetchedYtdlpExtractions();
-  await fsPromises.rm(sessionCachePath(), { force: true }).catch(() => undefined);
-}
-
 const cleanText = (value: string | null | undefined) => String(value ?? "").trim();
 
-function readExplicitArtist(info: YtdlpExtractedInfo) {
-  const artist = cleanText(info.artist);
-  if (artist) return artist;
-  return (info.artists ?? []).map(cleanText).filter(Boolean).join(", ");
+function readExplicitArtists(info: YtdlpExtractedInfo) {
+  const fromList = (info.artists ?? []).map(cleanText).filter(Boolean);
+  if (fromList.length > 0) return fromList;
+  const single = cleanText(info.artist);
+  return single ? [single] : [];
 }
 
-function splitVideoTitleTags(rawTitle: string, track: string, explicitArtist: string) {
-  if (track || explicitArtist) return null;
-  const groups = TITLE_ARTIST_SPLIT.exec(rawTitle)?.groups;
-  return groups ? { title: cleanText(groups.title), artist: cleanText(groups.artist) } : null;
-}
-
-export function extractYoutubeSourceTags(info: YtdlpExtractedInfo, isSong: boolean) {
-  const rawTitle = cleanText(info.title);
-  const track = cleanText(info.track);
-  const explicitArtist = readExplicitArtist(info);
-  const fallbackArtist = cleanText(info.uploader) || cleanText(info.channel);
-  const album = cleanText(info.album);
-  const split = isSong ? null : splitVideoTitleTags(rawTitle, track, explicitArtist);
+export function toYoutubeSourceMetadata(
+  info: YtdlpExtractedInfo,
+  isSong = false,
+): SourceAudioMetadata {
+  const videoTitle = cleanText(info.title) || null;
+  const track = cleanText(info.track) || null;
+  const channel = cleanText(info.channel) || cleanText(info.uploader) || null;
+  let artists = readExplicitArtists(info);
+  if (artists.length === 0 && isSong && channel) artists = [channel];
   return {
-    title: track || split?.title || rawTitle,
-    artist: explicitArtist || split?.artist || fallbackArtist,
-    album,
+    title: track || videoTitle,
+    artists,
+    album: cleanText(info.album) || null,
+    videoTitle,
+    channel,
   };
 }
 
@@ -505,26 +347,23 @@ function killProcessGroup(child: { pid?: number; kill: (signal?: NodeJS.Signals)
   } catch {}
 }
 
+// YouTube serves format 140 as fragmented DASH MP4 (`moof` boxes), which
+// music-metadata refuses to tag and players struggle to seek. One stream-copy
+// remux un-fragments it and drops any container metadata before validation.
 export async function remuxDownloadedAudio({
   rawPath,
   outPath,
   ext,
-  tags,
   signal,
   timeoutMs = FFMPEG_TIMEOUT_MS,
 }: {
   rawPath: string;
   outPath: string;
   ext: string;
-  tags: { title: string; artist: string; album: string };
   signal?: AbortSignal;
   timeoutMs?: number;
 }) {
   const copyAudio = ext.toLowerCase() === "m4a";
-  const metadataArgs: string[] = [];
-  if (tags.title) metadataArgs.push("-metadata", `title=${tags.title}`);
-  if (tags.artist) metadataArgs.push("-metadata", `artist=${tags.artist}`);
-  if (tags.album) metadataArgs.push("-metadata", `album=${tags.album}`);
   const args = [
     "-nostdin",
     "-v",
@@ -543,7 +382,6 @@ export async function remuxDownloadedAudio({
     "+faststart",
     "-map_metadata",
     "-1",
-    ...metadataArgs,
     outPath,
   ];
   try {
@@ -612,7 +450,6 @@ class PythonYtdlpWorker {
   readonly child: ChildProcessWithoutNullStreams;
   readonly ready: Promise<void>;
   dead = false;
-  loadedSessionVersion: number | null = null;
   idleTimer: ReturnType<typeof setTimeout> | null = null;
   private buffer = "";
   private stderrTail = "";
@@ -871,10 +708,6 @@ export function noteYtdlpActivity() {
   lastYtdlpActivityAt = Date.now();
 }
 
-export function hasLiveYtdlpWorker() {
-  return liveWorkers.size > 0;
-}
-
 export function isYtdlpWarmActive() {
   return liveWorkers.size > 0 && Date.now() - lastYtdlpActivityAt < WORKER_KEEPALIVE_ACTIVITY_MS;
 }
@@ -894,30 +727,18 @@ registerShutdownHandler(() => {
 });
 
 async function warmPythonWorkerInstance(worker: PythonYtdlpWorker) {
-  const session = await getPrimedYoutubeSession();
-  if (!session || worker.dead) return;
-  await withTempCookiesFile(session.cookiesTxt, async (cookiesFile) => {
-    const reply = await worker.request(
-      {
-        action: "warm",
-        cookiesFile,
-        sessionVersion: session.expiresAt,
-        visitorData: session.visitorData,
-        warmTls: process.env.NODE_ENV !== "test" && !process.env.EDEN_WORLD,
-      },
-      workerWarmReplySchema,
-      { timeoutMs: WORKER_READY_TIMEOUT_MS },
-    );
-    if (reply.ok && !worker.dead) worker.loadedSessionVersion = session.expiresAt;
-  }).catch(() => undefined);
+  if (worker.dead) return;
+  const reply = await worker
+    .request({ action: "warm" }, workerWarmReplySchema, { timeoutMs: WORKER_READY_TIMEOUT_MS })
+    .catch(() => null);
+  if (reply && !reply.ok && isRateLimitMessage(reply.error)) pauseYoutube();
 }
 
 export function warmUpYtdlpFast(binary: string, { allowInTest = false } = {}) {
   if (!allowInTest && (process.env.NODE_ENV === "test" || process.env.EDEN_WORLD)) return;
-  noteYtdlpActivity();
-  void getPrimedYoutubeSession();
   const { zipapp, resolved } = isPythonZipapp(binary);
   if (!zipapp || !resolved) return;
+  noteYtdlpActivity();
   if (idleWorkers.some((worker) => !worker.dead && worker.binaryPath === resolved)) return;
   if (warmingWorker?.binaryPath === resolved) return;
   const worker = createManagedWorker(resolved);
@@ -939,128 +760,6 @@ export function warmUpYtdlpFast(binary: string, { allowInTest = false } = {}) {
       }),
   };
   warmingWorker = entry;
-}
-
-async function withTempCookiesFile<T>(cookiesTxt: string, fn: (filePath: string) => Promise<T>) {
-  const filePath = path.join(os.tmpdir(), `aurral-ytdlp-session-${randomUUID()}.txt`);
-  try {
-    await fsPromises.writeFile(filePath, cookiesTxt, { mode: 0o600, flag: "wx" });
-    return await fn(filePath);
-  } finally {
-    await fsPromises.rm(filePath, { force: true }).catch(() => undefined);
-  }
-}
-
-async function runFastCliDownload({
-  binary,
-  url,
-  directory,
-  session,
-  signal,
-  timeoutMs,
-}: {
-  binary: string;
-  url: string;
-  directory: string;
-  session: PrimedYoutubeSession;
-  signal?: AbortSignal;
-  timeoutMs: number;
-}): Promise<{ rawPath: string; info: YtdlpExtractedInfo }> {
-  return withTempCookiesFile(session.cookiesTxt, (cookiesFile) => {
-    const outTemplate = path.join(directory, "%(id)s.raw.%(ext)s");
-    const args = [
-      "--no-js-runtimes",
-      "--no-playlist",
-      "--no-warnings",
-      "--no-update",
-      "--cookies",
-      cookiesFile,
-      "--extractor-args",
-      `youtube:player_skip=webpage,configs,initial_data;skip=hls,translated_subs;visitor_data=${session.visitorData}`,
-      "-f",
-      "140/ba[ext=m4a]/ba",
-      "--fixup",
-      "never",
-      "--print-json",
-      "-o",
-      outTemplate,
-      "--",
-      url,
-    ];
-    return new Promise((resolve, reject) => {
-      const isolated = process.platform !== "win32";
-      const child = spawn(binary, args, {
-        cwd: directory,
-        env: process.env,
-        stdio: ["ignore", "pipe", "pipe"],
-        detached: isolated,
-        windowsHide: true,
-      });
-      let stdout = "";
-      let stderr = "";
-      let settled = false;
-      let terminationError: Error | null = null;
-      const timer = setTimeout(() => {
-        terminationError = Object.assign(new Error(`yt-dlp timed out after ${timeoutMs}ms`), {
-          code: "DOWNLOAD_TIMEOUT",
-        });
-        killProcessGroup(child);
-      }, timeoutMs);
-      const abort = () => {
-        if (terminationError) return;
-        const reason: unknown = signal?.reason;
-        terminationError = reason instanceof Error ? reason : new Error("yt-dlp stopped");
-        clearTimeout(timer);
-        killProcessGroup(child);
-      };
-      signal?.addEventListener("abort", abort, { once: true });
-      if (signal?.aborted) abort();
-      const finish = (result: { rawPath: string; info: YtdlpExtractedInfo } | Error) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        signal?.removeEventListener("abort", abort);
-        if (result instanceof Error) reject(result);
-        else resolve(result);
-      };
-      child.stdout.on("data", (chunk: Buffer) => {
-        stdout += chunk.toString("utf8");
-      });
-      child.stderr.on("data", (chunk: Buffer) => {
-        if (stderr.length < 4000) stderr += chunk.toString("utf8");
-      });
-      child.on("error", (error) => finish(error));
-      child.on("close", (code) => {
-        if (terminationError && code !== 0) {
-          killProcessGroup(child);
-          finish(terminationError);
-          return;
-        }
-        if (code !== 0) {
-          finish(new Error(stderr.trim().slice(-500) || `yt-dlp exited with code ${code}`));
-          return;
-        }
-        const jsonLine = stdout
-          .split("\n")
-          .map((line) => line.trim())
-          .filter(Boolean)
-          .at(-1);
-        if (!jsonLine) {
-          finish(new Error("yt-dlp fast CLI returned no metadata"));
-          return;
-        }
-        try {
-          const info = v.parse(ytdlpInfoSchema, JSON.parse(jsonLine));
-          const id = String(info.id || "").trim();
-          const ext = String(info.ext || "m4a").trim();
-          const rawPath = path.join(directory, `${id}.raw.${ext}`);
-          finish({ rawPath, info });
-        } catch (error) {
-          finish(error instanceof Error ? error : new Error(String(error)));
-        }
-      });
-    });
-  });
 }
 
 export type ExtractedDirectAudio = {
@@ -1202,61 +901,40 @@ type PythonDownloadOutcome =
   | { mode: "file"; rawPath: string; info: YtdlpExtractedInfo }
   | { mode: "external"; direct: ExtractedDirectAudio };
 
-async function sendWorkerWithSession<Schema extends v.GenericSchema>(
-  worker: PythonYtdlpWorker,
-  session: PrimedYoutubeSession,
-  payload: Record<string, unknown>,
-  schema: Schema,
-  options: { timeoutMs: number; signal?: AbortSignal },
-) {
-  const send = async (cookiesFile?: string) => {
-    const reply = await worker.request(
-      {
-        ...payload,
-        visitorData: session.visitorData,
-        sessionVersion: session.expiresAt,
-        ...(cookiesFile && { cookiesFile }),
-      },
-      schema,
-      options,
-    );
-    if (!worker.dead && cookiesFile) worker.loadedSessionVersion = session.expiresAt;
-    return reply;
+function toExtractedDirectAudio(
+  reply: v.InferOutput<typeof workerExtractReplySchema>,
+): ExtractedDirectAudio | null {
+  if (!reply.ok) {
+    if (isRateLimitMessage(reply.error)) pauseYoutube();
+    if (isSessionErrorMessage(reply.error)) clearPrefetchedYtdlpExtractions();
+    return null;
+  }
+  if (!isUsableDirectAudio(reply.url, reply.protocol, reply.filesize)) return null;
+  return {
+    url: reply.url,
+    filesize: reply.filesize ?? 0,
+    httpHeaders: reply.httpHeaders ?? {},
+    info: reply.info,
   };
-  if (worker.loadedSessionVersion === session.expiresAt) return await send();
-  return await withTempCookiesFile(session.cookiesTxt, (cookiesFile) => send(cookiesFile));
 }
 
 async function runPythonWorkerExtract(
   binaryPath: string,
   url: string,
-  session: PrimedYoutubeSession,
   timeoutMs: number,
+  refresh: boolean,
 ): Promise<ExtractedDirectAudio | null> {
   const worker = await borrowWorker(binaryPath).catch(() => null);
   if (!worker) return null;
   let keep = false;
   try {
-    const reply = await sendWorkerWithSession(
-      worker,
-      session,
-      { action: "extract", url },
+    const reply = await worker.request(
+      { action: "extract", url, ...(refresh && { refresh: true }) },
       workerExtractReplySchema,
       { timeoutMs },
     );
-    keep = !worker.dead;
-    if (!reply.ok) {
-      if (isRateLimitMessage(reply.error)) pauseYoutube();
-      if (isSessionErrorMessage(reply.error)) await invalidatePrimedYoutubeSession();
-      return null;
-    }
-    if (!isUsableDirectAudio(reply.url, reply.protocol, reply.filesize)) return null;
-    return {
-      url: reply.url,
-      filesize: reply.filesize ?? 0,
-      httpHeaders: reply.httpHeaders ?? {},
-      info: reply.info,
-    };
+    keep = !worker.dead && (reply.ok || !isSessionErrorMessage(reply.error));
+    return toExtractedDirectAudio(reply);
   } catch {
     return null;
   } finally {
@@ -1292,8 +970,7 @@ export function prefetchYtdlpExtract(
   noteYtdlpActivity();
   const existing = cachedExtraction(videoId, refresh);
   if (existing) return existing.promise;
-  const promise = getPrimedYoutubeSession({ refresh })
-    .then((session) => (session ? runPythonWorkerExtract(resolved, url, session, timeoutMs) : null))
+  const promise = runPythonWorkerExtract(resolved, url, timeoutMs, refresh)
     .then((result) => {
       if (!result && extractedAudioCache.get(videoId)?.promise === promise) {
         extractedAudioCache.delete(videoId);
@@ -1324,30 +1001,28 @@ async function runPythonWorkerDownload({
   binaryPath,
   url,
   directory,
-  session,
   signal,
   timeoutMs,
   preferExternal,
+  refresh = false,
 }: {
   binaryPath: string;
   url: string;
   directory: string;
-  session: PrimedYoutubeSession;
   signal?: AbortSignal;
   timeoutMs: number;
   preferExternal: boolean;
+  refresh?: boolean;
 }): Promise<PythonDownloadOutcome> {
   const worker = await borrowWorker(binaryPath, { signal });
   let keep = false;
   try {
-    const reply = await sendWorkerWithSession(
-      worker,
-      session,
-      { url, dir: directory, preferExternal },
+    const reply = await worker.request(
+      { url, dir: directory, preferExternal, ...(refresh && { refresh: true }) },
       workerReplySchema,
       { timeoutMs, signal },
     );
-    keep = !worker.dead;
+    keep = !worker.dead && (reply.ok || !isSessionErrorMessage(reply.error));
     if (!reply.ok) throw new Error(reply.error);
     if (
       reply.mode === "external" &&
@@ -1377,7 +1052,6 @@ async function tryRangeDownloadOrFallback(
     binaryPath: string;
     url: string;
     directory: string;
-    session: PrimedYoutubeSession;
     signal?: AbortSignal;
     timeoutMs: number;
   },
@@ -1407,13 +1081,13 @@ async function fetchViaPythonWorker(params: {
   binaryPath: string;
   url: string;
   directory: string;
-  session: PrimedYoutubeSession;
   signal?: AbortSignal;
   timeoutMs: number;
 }) {
   const videoId = extractYoutubeVideoId(params.url);
   if (videoId) inFlightDownloads.add(videoId);
   try {
+    let needsRefresh = false;
     const prefetched = await consumePrefetchedExtraction(params.url);
     if (prefetched) {
       try {
@@ -1423,9 +1097,14 @@ async function fetchViaPythonWorker(params: {
         });
       } catch (error) {
         if (isFatalFastError(error, params.signal)) throw error;
+        needsRefresh = isSessionErrorMessage(asAppError(error)?.message || String(error));
       }
     }
-    const outcome = await runPythonWorkerDownload({ ...params, preferExternal: true });
+    const outcome = await runPythonWorkerDownload({
+      ...params,
+      preferExternal: true,
+      refresh: needsRefresh,
+    });
     if (outcome.mode === "file") return { rawPath: outcome.rawPath, info: outcome.info };
     return tryRangeDownloadOrFallback(outcome.direct, params);
   } finally {
@@ -1441,36 +1120,6 @@ const isSessionErrorMessage = (message: string) => /not a bot|HTTP Error 403/iu.
 function canUseFastDownload(url: string, allowInTest: boolean) {
   if (!isYoutubeWatchUrl(url)) return false;
   return allowInTest || (process.env.NODE_ENV !== "test" && !process.env.EDEN_WORLD);
-}
-
-async function fetchRawFastAudio({
-  binary,
-  url,
-  directory,
-  session,
-  signal,
-  timeoutMs,
-}: {
-  binary: string;
-  url: string;
-  directory: string;
-  session: PrimedYoutubeSession;
-  signal?: AbortSignal;
-  timeoutMs: number;
-}) {
-  noteYtdlpActivity();
-  const { zipapp, resolved } = isPythonZipapp(binary);
-  if (zipapp && resolved) {
-    return fetchViaPythonWorker({
-      binaryPath: resolved,
-      url,
-      directory,
-      session,
-      signal,
-      timeoutMs,
-    });
-  }
-  return runFastCliDownload({ binary, url, directory, session, signal, timeoutMs });
 }
 
 function buildOutputAudioPath(directory: string, rawPath: string, info: YtdlpExtractedInfo) {
@@ -1497,62 +1146,13 @@ function isFatalFastError(error: unknown, signal?: AbortSignal) {
 
 async function handleFastDownloadFallback(url: string, directory: string, error: unknown) {
   const message = asAppError(error)?.message || String(error);
-  if (isSessionErrorMessage(message)) await invalidatePrimedYoutubeSession();
+  if (isSessionErrorMessage(message)) {
+    clearPrefetchedYtdlpExtractions();
+    for (const worker of [...idleWorkers]) retireWorker(worker);
+  }
   logger.debug("ytdlp", "Fast yt-dlp path fell back to standard CLI", { url, reason: message });
   await clearDirectoryFiles(directory);
   return null;
-}
-
-async function runPythonWorkerSearch(
-  binaryPath: string,
-  query: string,
-  limit: number,
-  timeoutMs: number,
-) {
-  const worker = await borrowWorker(binaryPath).catch(() => null);
-  if (!worker) return null;
-  let keep = false;
-  try {
-    const reply = await worker.request(
-      { action: "search", query, limit },
-      workerSearchReplySchema,
-      { timeoutMs },
-    );
-    keep = !worker.dead;
-    if (!reply.ok) {
-      if (isRateLimitMessage(reply.error)) throw new Error(reply.error);
-      return null;
-    }
-    return reply.entries;
-  } finally {
-    if (keep) returnWorkerToPool(worker);
-    else retireWorker(worker);
-  }
-}
-
-export async function searchVideosFast({
-  binary,
-  query,
-  limit,
-  timeoutMs,
-  allowInTest = false,
-}: {
-  binary: string;
-  query: string;
-  limit: number;
-  timeoutMs: number;
-  allowInTest?: boolean;
-}): Promise<YtdlpFastSearchEntry[] | null> {
-  if (!allowInTest && (process.env.NODE_ENV === "test" || process.env.EDEN_WORLD)) return null;
-  const { zipapp, resolved } = isPythonZipapp(binary);
-  if (!zipapp || !resolved) return null;
-  try {
-    return await runPythonWorkerSearch(resolved, query, limit, timeoutMs);
-  } catch (error) {
-    const message = asAppError(error)?.message || String(error);
-    if (isRateLimitMessage(message)) throw error;
-    return null;
-  }
 }
 
 export async function downloadAudioFast({
@@ -1571,30 +1171,25 @@ export async function downloadAudioFast({
   signal?: AbortSignal;
   timeoutMs: number;
   allowInTest?: boolean;
-}): Promise<string | null> {
+}): Promise<{ path: string; sourceMetadata: SourceAudioMetadata } | null> {
   if (!canUseFastDownload(url, allowInTest)) return null;
-  const session = await getPrimedYoutubeSession();
-  if (!session) return null;
+  const { zipapp, resolved } = isPythonZipapp(binary);
+  if (!zipapp || !resolved) return null;
 
   try {
-    const { rawPath, info } = await fetchRawFastAudio({
-      binary,
+    noteYtdlpActivity();
+    const { rawPath, info } = await fetchViaPythonWorker({
+      binaryPath: resolved,
       url,
       directory,
-      session,
       signal,
       timeoutMs,
     });
     const { ext, outPath } = buildOutputAudioPath(directory, rawPath, info);
-    await remuxDownloadedAudio({
-      rawPath,
-      outPath,
-      ext,
-      tags: extractYoutubeSourceTags(info, isSong),
-      signal,
-    });
+    await remuxDownloadedAudio({ rawPath, outPath, ext, signal });
     const stat = await fsPromises.stat(outPath).catch(() => null);
-    return stat?.isFile() && stat.size > 0 ? outPath : null;
+    if (!stat?.isFile() || stat.size <= 0) return null;
+    return { path: outPath, sourceMetadata: toYoutubeSourceMetadata(info, isSong) };
   } catch (error) {
     if (isFatalFastError(error, signal)) throw error;
     return handleFastDownloadFallback(url, directory, error);

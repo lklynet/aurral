@@ -27,6 +27,8 @@ const hasUnsupportedUrlParts = (url: URL) =>
   Boolean(url.hash);
 
 const PUBLIC_ARTWORK_HOSTS = new Set([
+  "img.aurral.org",
+  "caa.aurral.org",
   "coverartarchive.org",
   "i.scdn.co",
   "cdn-images.dzcdn.net",

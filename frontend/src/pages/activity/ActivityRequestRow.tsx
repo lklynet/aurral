@@ -353,7 +353,7 @@ export function WantedRow({ job }: { job: Wanted }) {
           triggerIcon={<MoreHorizontal />}
           items={groupMenuItems([
             { id: "details", label: "View details", onSelect: () => setModal("info") },
-            !upgrade && {
+            {
               id: "manual",
               label: "Choose a download",
               onSelect: () => setModal("manual"),
@@ -371,17 +371,16 @@ export function WantedRow({ job }: { job: Wanted }) {
             >
               {upgrade ? "Find upgrade" : "Search again"}
             </button>
-            {!upgrade && (
-              <button className="btn btn-secondary" onClick={() => setModal("manual")}>
-                Choose a download
-              </button>
-            )}
+            <button className="btn btn-secondary" onClick={() => setModal("manual")}>
+              Choose a download
+            </button>
           </div>
         </ActivityInfoModal>
       )}
       {modal === "manual" && (
         <ManualMissingSearchModal
           job={job}
+          mode={upgrade ? "replacement" : "missing"}
           onClose={() => setModal(null)}
           onQueued={refreshActivity}
           onLocalFile={refreshActivity}

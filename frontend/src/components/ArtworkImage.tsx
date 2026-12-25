@@ -1,5 +1,11 @@
 import { useState, type ComponentProps } from "react";
-import { imageSizes, originalImage, type ImageSize } from "../../../lib/imageSizes.ts";
+import { isGuestArtwork, useGuestArtwork } from "../utils/guestArtwork.ts";
+import {
+  imageSizes,
+  originalImage,
+  preferredImage,
+  type ImageSize,
+} from "../../../lib/imageSizes.ts";
 
 type ImageProps = ComponentProps<"img">;
 
@@ -49,19 +55,45 @@ function ThumbnailImage({ src, variants, sizes, loading, onError, ...props }: Th
 
 function DirectImage({ src, onError, ...props }: ImageProps & { src: string }) {
   const [fallbackUsed, setFallbackUsed] = useState(false);
+  const preferred = preferredImage(src);
   const original = originalImage(src);
-  const currentSrc = fallbackUsed ? original : src;
+  const currentSrc = fallbackUsed ? original : preferred;
 
   return (
     <img
       {...props}
       src={currentSrc}
       onError={(event) => {
-        if (!fallbackUsed && original !== src) {
+        if (!fallbackUsed && original !== preferred) {
           setFallbackUsed(true);
           return;
         }
         onError?.(event);
+      }}
+    />
+  );
+}
+
+function GuestImage({ src, thumbnail, ...props }: ArtworkImageProps) {
+  const [visible, setVisible] = useState(
+    props.loading === "eager" || typeof IntersectionObserver === "undefined",
+  );
+  const { src: image, isError } = useGuestArtwork(src, visible);
+  if (image) return <ArtworkImage {...props} thumbnail={thumbnail} src={image} />;
+  return (
+    <img
+      {...props}
+      alt=""
+      style={{ ...props.style, visibility: "hidden" }}
+      srcSet={undefined}
+      src={isError ? "data:," : undefined}
+      ref={(node) => {
+        if (!node || visible) return;
+        const observer = new IntersectionObserver((entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) setVisible(true);
+        });
+        observer.observe(node);
+        return () => observer.disconnect();
       }}
     />
   );
@@ -76,6 +108,20 @@ export default function ArtworkImage({
   referrerPolicy = "no-referrer",
   ...props
 }: ArtworkImageProps) {
+  if (import.meta.env.VITE_HOSTED && isGuestArtwork(src)) {
+    return (
+      <GuestImage
+        key={src}
+        {...props}
+        src={src}
+        thumbnail={thumbnail}
+        sizes={sizes}
+        loading={loading}
+        decoding={decoding}
+        referrerPolicy={referrerPolicy}
+      />
+    );
+  }
   const variants = thumbnail ? imageSizes(src) : [];
   if (variants.length) {
     return (

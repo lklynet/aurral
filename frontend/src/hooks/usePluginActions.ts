@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import { createContext, use, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
@@ -263,7 +264,7 @@ function usePluginActionsQuery() {
   return useQuery({
     queryKey: queryKeys.pluginActions(user?.id),
     queryFn: ({ signal }) => parseResponse(pluginsClient.actions.$get({}, { init: { signal } })),
-    enabled: Boolean(user),
+    enabled: !GUEST && Boolean(user),
     staleTime: ACTIONS_STALE_MS,
   });
 }

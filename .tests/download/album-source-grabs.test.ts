@@ -14,7 +14,7 @@ import {
 import { test, afterAll, afterEach, vi, type TestContext } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { basename, dirname, join } from "node:path";
-import { cp, mkdir, readdir, rm, stat } from "node:fs/promises";
+import { cp, mkdir, readdir, rm, stat, utimes } from "node:fs/promises";
 import { parseFile } from "music-metadata";
 import {
   setupIsolatedBackend,
@@ -2770,6 +2770,13 @@ test("album Re-search records torrent, Tidarr, Deezer and video keys, skipping i
     assert.ok(
       (job.deniedRemoteSources || []).some(([id, key]) => id === source && key === expected),
     );
+    assert.deepEqual(
+      db
+        .prepare("SELECT DISTINCT explicit FROM rejected_download_sources WHERE candidate_key = ?")
+        .pluck()
+        .all(expected),
+      [1],
+    );
   }
   const ambiguous = await albumResearchFixture(t, "research-deezer-ambiguous", "deemix");
   assert.partialDeepStrictEqual((await ambiguous.run()).result, {
@@ -3412,4 +3419,167 @@ test("an automatic Usenet album grab of a release that lacks one requested track
       ["usenet", `album:${group}-nzb`],
     ]);
   }
+});
+
+async function soulseekFinalize(t: TestContext, group: string) {
+  const album = await makeAlbum(t, group);
+  useSlskd();
+  const client = getDownloadClient("slskd");
+  const downloads = join(state.baseDir, group);
+  vi.spyOn(client, "getDownloadDirectory").mockImplementation(async () => downloads);
+  vi.spyOn(client, "deleteTransfer").mockImplementation(async () => true);
+  vi.spyOn(client, "cleanupAfterRun").mockImplementation(async () => ({
+    searchesRemoved: 0,
+    transfersRemoved: 0,
+    downloadsRemoved: false,
+    cleanedSearchIds: [],
+  }));
+  const payload = {
+    ...album.payload,
+    source: "slskd" as const,
+    phase: "finalize",
+    candidateIndex: 0,
+    candidate: {
+      raw: {
+        user: "peer",
+        files: album.files.map((file, index) => ({ file, size: 0, jobId: album.ids[index] })),
+      },
+      releaseVerified: true,
+    },
+    albumTransfers: album.files.map((filename, index) => ({
+      id: `${group}-${index}`,
+      username: "peer",
+      filename,
+      state: "Completed, Succeeded",
+    })),
+  };
+  return { album, payload };
+}
+
+test("a Soulseek album waits for a file slskd has not moved into place yet", async (t) => {
+  const { album, payload } = await soulseekFinalize(t, "soulseek-late-file");
+  const late = requireFixture(album.files[1]);
+  const elsewhere = join(state.baseDir, "soulseek-late-file.flac");
+  await cp(late, elsewhere);
+  await rm(late);
+
+  const waiting = await processPipelinePayload(payload);
+  assert.ok(waiting != null);
+  assert.equal(waiting.phase, "finalize");
+  assert.equal(waiting.delaySeconds, 15);
+  assert.equal(trackedJob(downloadTracker, album.ids[0]).status, "pending");
+
+  await cp(elsewhere, late);
+  await processPipelinePayload(waiting);
+  assert.equal(trackedJob(downloadTracker, album.ids[0]).status, "done");
+  assert.equal(trackedJob(downloadTracker, album.ids[1]).status, "done");
+});
+
+test("a Soulseek album takes a file it had already moved into the Library before a restart", async (t) => {
+  const { album, payload } = await soulseekFinalize(t, "soulseek-restart");
+  const { resolveDownloadRoot } = await import("../../backend/services/downloadPaths.ts");
+  const { downloadDestinationForJob } =
+    await import("../../backend/services/downloadJobs/downloadOwnership.ts");
+  const { buildTrackFileName } = await import("../../backend/services/downloadUtils.ts");
+  const job = trackedJob(downloadTracker, album.ids[0]);
+  const target = join(
+    resolveDownloadRoot(),
+    downloadDestinationForJob(job),
+    buildTrackFileName(job, ".flac"),
+  );
+  const moved = requireFixture(album.files[0]);
+  await mkdir(dirname(target), { recursive: true });
+  await cp(moved, target);
+  await rm(moved);
+
+  const waiting = await processPipelinePayload(payload);
+  assert.ok(waiting != null);
+  await processPipelinePayload(Object.assign(waiting, { finalizeWaits: 6 }));
+  assert.equal(trackedJob(downloadTracker, album.ids[0]).status, "done");
+  assert.equal(trackedJob(downloadTracker, album.ids[1]).status, "done");
+  await stat(target);
+});
+
+async function soulseekSingle(t: TestContext, group: string) {
+  const { album, payload } = await soulseekFinalize(t, group);
+  const [file] = album.files;
+  const jobId = requireFixture(album.ids[0]);
+  return {
+    jobId,
+    file: requireFixture(file),
+    payload: {
+      ...payload,
+      jobId,
+      albumGrab: false,
+      albumGroupJobIds: undefined,
+      candidate: { raw: { user: "peer", file, size: 0 }, releaseVerified: true },
+      albumTransfers: undefined,
+      batch: { transfers: [{ id: group, username: "peer", state: "Completed, Succeeded" }] },
+    },
+  };
+}
+
+async function libraryPath(jobId: string, destination: string) {
+  const { resolveDownloadRoot } = await import("../../backend/services/downloadPaths.ts");
+  const { buildTrackFileName } = await import("../../backend/services/downloadUtils.ts");
+  const job = trackedJob(downloadTracker, jobId);
+  return join(resolveDownloadRoot(), destination, buildTrackFileName(job, ".flac"));
+}
+
+test("a Soulseek single track takes a file it had already moved into the Library", async (t) => {
+  const { jobId, file, payload } = await soulseekSingle(t, "soulseek-single-restart");
+  const target = await libraryPath(jobId, String(payload.destination || ""));
+  await mkdir(dirname(target), { recursive: true });
+  await cp(file, target);
+  await rm(file);
+
+  const waiting = await processPipelinePayload(payload);
+  assert.ok(waiting != null);
+  assert.equal(waiting.phase, "finalize");
+  await processPipelinePayload(Object.assign(waiting, { finalizeWaits: 6 }));
+  assert.equal(trackedJob(downloadTracker, jobId).status, "done");
+});
+
+test("a Soulseek single track leaves a Library file older than its job alone", async (t) => {
+  const { jobId, file, payload } = await soulseekSingle(t, "soulseek-single-old");
+  const target = await libraryPath(jobId, String(payload.destination || ""));
+  await mkdir(dirname(target), { recursive: true });
+  await cp(file, target);
+  await utimes(target, new Date(0), new Date(0));
+  await rm(file);
+
+  await processPipelinePayload(Object.assign(payload, { finalizeWaits: 6 }));
+  assert.notEqual(trackedJob(downloadTracker, jobId).status, "done");
+  await stat(target);
+});
+
+test("a new Soulseek download starts its own count of waits", async (t) => {
+  const { payload } = await soulseekSingle(t, "soulseek-new-count");
+  const client = getDownloadClient("slskd");
+  vi.spyOn(client, "enqueueBatch").mockResolvedValue({
+    username: "peer",
+    transfers: [],
+    transferId: "next",
+  });
+
+  const next = await processPipelinePayload({
+    ...payload,
+    phase: "download",
+    finalizeWaits: 6,
+    candidates: [payload.candidate],
+  });
+  assert.ok(next != null);
+  assert.equal(next.phase, "poll");
+  assert.equal((next as { finalizeWaits?: number | null }).finalizeWaits, null);
+});
+
+test("a Soulseek album does not wait during finalize when slskd's download folder is unknown", async (t) => {
+  const { album, payload } = await soulseekFinalize(t, "soulseek-no-root");
+  const client = getDownloadClient("slskd");
+  vi.spyOn(client, "getDownloadDirectory").mockResolvedValue(null);
+  await rm(requireFixture(album.files[0]));
+  await rm(requireFixture(album.files[1]));
+
+  const next = await processPipelinePayload(payload);
+  assert.notEqual(next?.phase, "finalize");
 });

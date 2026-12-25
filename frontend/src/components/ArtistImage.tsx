@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import { useState } from "react";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
 import { apiPathOf, buildAuthenticatedApiUrl } from "../utils/api/core.ts";
@@ -28,7 +29,7 @@ export function imageCandidates({
   const given = normalizeMediaUrl(src);
   const fromSrc = given ? [{ src: given }] : [];
   const id = String(mbid ?? "");
-  if (!UUID_REGEX.test(id)) return fromSrc;
+  if (GUEST || !UUID_REGEX.test(id)) return fromSrc;
 
   const artistUrl = (w?: number) => buildAuthenticatedApiUrl(`/artists/${id}/image`, { w });
   const fromArtist = [

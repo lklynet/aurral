@@ -82,7 +82,7 @@ export function ArtistCard<A extends CardArtist>({
   const playback = unresolved
     ? unresolved.playback
     : artistPlayback(playbackFor, artist, isInLibrary);
-  const favorite = useCatalogFavorite(item);
+  const favorite = useCatalogFavorite(item, image);
   const { menu, dialog } = useArtistMenu({
     name,
     link,

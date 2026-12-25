@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import { useEffect, useRef } from "react";
 import { useSearchParams } from "react-router";
 import { useInfiniteQuery } from "@tanstack/react-query";
@@ -95,7 +96,11 @@ export default function ReleasesPage() {
           role="status"
           icon={<Music />}
           title={when === "upcoming" ? "No upcoming releases" : "No recent releases"}
-          message="New albums and EPs from your artists show up here."
+          message={
+            GUEST
+              ? "Favorite an artist to see their new releases here."
+              : "New albums and EPs from your artists show up here."
+          }
         />
       );
     }

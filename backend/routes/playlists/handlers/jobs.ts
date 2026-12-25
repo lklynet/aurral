@@ -1,17 +1,28 @@
 import { Hono } from "hono";
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import fsPromises from "node:fs/promises";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { staticPlaylistJobs } from "../../../services/playlists/playlistJobs.ts";
 import { playlistOperationQueue } from "../../../services/playlists/playlistOperationQueue.ts";
 import * as v from "valibot";
 import path from "path";
+import { db } from "../../../config/db-sqlite.ts";
 import {
   downloadCause,
   downloadTracker,
   isMissingJobStatus,
   jobStatusSchema,
+  linksLibraryFileIntoFlow,
 } from "../../../services/downloadJobs/downloadTracker.ts";
+import { withCompilationCredit } from "../../../services/downloadJobs/compilationCredit.ts";
 import { RETRY_ALL_STATUSES, activityCauseKey } from "../../../../lib/activity.ts";
 import { isVariousArtistsCredit } from "../../../../lib/artistCredit.ts";
-import { flowPlaylistConfig } from "../../../services/playlists/flowPlaylistConfig.ts";
+import {
+  flowPlaylistConfig,
+  invalidateFlowPlaylistConfigCache,
+} from "../../../services/playlists/flowPlaylistConfig.ts";
 import {
   pickPinnedLibraryPath,
   pinnedLibraryPaths,
@@ -24,7 +35,7 @@ import {
 } from "../../../services/playlists/playlistStatusSnapshot.ts";
 import { indexUnmonitoredJobs } from "../../../services/unmonitoredJobs.ts";
 import { noCache } from "../../../middleware/cacheHeaders.ts";
-import { requireAdmin, requireAuth } from "../../../middleware/guards.ts";
+import { requireAdmin, requireAuth, requireStreamAuth } from "../../../middleware/guards.ts";
 import { canAccessCollections, hasPermission } from "../../../../lib/permissions.ts";
 import {
   ACTIVE_JOB_STATUSES,
@@ -40,6 +51,7 @@ import {
   canControlJob,
 } from "../../../services/downloadJobs/jobAccess.ts";
 import {
+  canAccessJob,
   canChangeJobThroughPlaylist,
   filterJobsForUser,
   requireCollectionAccess,
@@ -71,6 +83,7 @@ import {
   requestDownloadOwner,
 } from "../../../services/downloadJobs/downloadOwnerClient.ts";
 import {
+  countSiblingFailedAlbumTracks,
   createManualMissingSearch,
   consumeManualMissingSelection,
   getManualMissingSelection,
@@ -88,10 +101,18 @@ import {
 } from "../../../services/downloadJobs/linkLibraryFile.ts";
 import {
   importDiskFileToJob,
+  importUploadedFileToJob,
   listDiskFiles,
+  resolveManualUploadDir,
   searchDiskFiles,
   validateDiskFilePath,
 } from "../../../services/downloadJobs/importDiskFile.ts";
+import { AUDIO_EXTENSIONS } from "../../../services/libraryFileScanner.ts";
+import { getDeezerPreviewLink } from "../../../services/apiClients/deezer.ts";
+import { previewYoutubeUrlStream } from "../../../services/previewStream.ts";
+import { streamLibraryAudioPath } from "../../../services/friendLibraries/peerClient.ts";
+import { streamQuery } from "../../../services/subsonicTranscodeService.ts";
+import { sendViaNode } from "../../shared/sendViaNode.ts";
 import { asAppError } from "../../../../lib/errors.ts";
 import { enqueueSystemTask } from "../../../services/jobs/systemTasks.ts";
 import { validate } from "../../../middleware/validate.ts";
@@ -118,24 +139,25 @@ const reviewBlockedJobLocally = { approveBlockedJob, denyBlockedJob };
 const getActorId = (user: RequestUser | undefined) =>
   String(user?.id || user?.username || "").trim();
 
-function getManualSearchMode(value: unknown) {
+function getManualSearchMode(value: unknown): "missing" | "replacement" | "review" {
   if (value === "review") return "review";
   return String(value || "").trim() === "replacement" ? "replacement" : "missing";
 }
 
 type ManualSearchMode = ReturnType<typeof getManualSearchMode>;
 
-function isReplacementCandidate(job: DownloadJob) {
+async function isReplacementCandidate(job: DownloadJob) {
   return (
     job.status === "done" &&
     !job.upgradeForJobId &&
     isAurralOwnedPath(job.finalPath) &&
-    !downloadTracker.findActiveUpgradeJob(job)
+    !linksLibraryFileIntoFlow(job) &&
+    !(await downloadTracker.isReplacementActive(job))
   );
 }
 
-function canReplaceJob(user: RequestUser, job: DownloadJob, playlistId: unknown) {
-  if (!isReplacementCandidate(job)) return false;
+async function canReplaceJob(user: RequestUser, job: DownloadJob, playlistId: unknown) {
+  if (!(await isReplacementCandidate(job))) return false;
   const replacesLibraryFile =
     job.finalPath !== null &&
     hasPermission(user, "addAlbum") &&
@@ -151,7 +173,76 @@ function canPickReviewDownload(user: RequestUser, job: DownloadJob) {
   return user.role === "admin" || canControlJob(user, job);
 }
 
-function getAccessibleManualSearchJob(
+const MAX_MANUAL_UPLOAD_BYTES = 250 * 1024 * 1024;
+const DEEZER_NUMERIC_ID = /^\d{1,20}$/u;
+
+class UploadSizeLimitError extends Error {}
+
+function readableFromRequestBody(body: ReadableStream<Uint8Array>) {
+  const reader = body.getReader();
+  let reading = false;
+  let cancelled = false;
+  const isCancelled = () => cancelled;
+  return new Readable({
+    read() {
+      if (reading) return;
+      reading = true;
+      const pump = async () => {
+        try {
+          while (!isCancelled()) {
+            const { done, value } = await reader.read();
+            if (isCancelled()) return;
+            if (done) {
+              this.push(null);
+              return;
+            }
+            if (value.byteLength === 0) continue;
+            if (!this.push(value)) return;
+          }
+        } catch (error) {
+          if (!isCancelled()) {
+            this.destroy(error instanceof Error ? error : new Error(String(error)));
+          }
+        } finally {
+          reading = false;
+        }
+      };
+      void pump();
+    },
+    destroy(error, callback) {
+      cancelled = true;
+      void reader.cancel(error ?? undefined).catch(() => {});
+      callback(error);
+    },
+  });
+}
+
+async function streamRequestBodyToFile(request: Request, targetPath: string, maxBytes: number) {
+  const body = request.body;
+  if (!body) return 0;
+  const uploadDir = path.dirname(targetPath);
+  await fsPromises.mkdir(uploadDir, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") await fsPromises.chmod(uploadDir, 0o700).catch(() => {});
+  let total = 0;
+  const limiter = new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      total += chunk.byteLength;
+      if (total > maxBytes) {
+        callback(new UploadSizeLimitError("File exceeds the 250 MB upload limit."));
+        return;
+      }
+      callback(null, chunk);
+    },
+  });
+  // Keep the staging directory private (0700) while letting the staged file
+  // inherit normal process-umask permissions so publishing into the Library
+  // remains readable by external media servers (Navidrome/Plex/Jellyfin).
+  const writer = fs.createWriteStream(targetPath, { flags: "wx" });
+  await pipeline(readableFromRequestBody(body), limiter, writer);
+  return total;
+}
+
+async function getAccessibleLocalImportJob(
   user: RequestUser,
   jobId: string,
   { mode, playlistId }: { mode: ManualSearchMode; playlistId: unknown },
@@ -159,7 +250,66 @@ function getAccessibleManualSearchJob(
   const job = downloadTracker.getJob(jobId);
   if (!job) return null;
   if (mode === "review") return canPickReviewDownload(user, job) ? job : null;
-  if (mode === "replacement") return canReplaceJob(user, job, playlistId) ? job : null;
+  if (mode === "replacement") return (await canReplaceJob(user, job, playlistId)) ? job : null;
+  return canChangeJobThroughPlaylist(user, job, playlistId) ? job : null;
+}
+
+async function canStreamLibraryCandidate(
+  user: RequestUser | undefined,
+  job: DownloadJob,
+  playlistId: unknown,
+  mode: ManualSearchMode,
+) {
+  if (!user) return true;
+  if (canAccessJob(user, job) || canPickReviewDownload(user, job)) return true;
+  if (mode === "replacement" && (await canReplaceJob(user, job, playlistId))) return true;
+  return canChangeJobThroughPlaylist(user, job, playlistId);
+}
+
+function resolveQualityTarget(job: DownloadJob, mode: ManualSearchMode) {
+  if (mode === "replacement") return job;
+  if (mode === "review" && job.upgradeForJobId) return downloadTracker.getJob(job.upgradeForJobId);
+  return null;
+}
+
+function getManualSearchContext(
+  user: RequestUser,
+  job: DownloadJob,
+  resolvedJob: DownloadJob,
+  mode: ManualSearchMode,
+) {
+  const targetForQuality = resolveQualityTarget(job, mode);
+  const currentQuality = targetForQuality
+    ? getJobQuality(
+        targetForQuality,
+        getQualityProfile(),
+        readOnlyFolderPaths(),
+        path.resolve(resolveDownloadRoot()),
+      ).qualityLabel || null
+    : null;
+  const durationMs = resolvedJob.durationMs;
+  return {
+    artistName: resolvedJob.artistName || null,
+    trackName: resolvedJob.trackName || null,
+    albumName: resolvedJob.albumName || null,
+    durationMs: durationMs && durationMs > 0 ? durationMs : null,
+    currentQuality,
+    albumMissingCount: countSiblingFailedAlbumTracks(resolvedJob, mode),
+    canLinkLibrary: canLinkLibraryFile(job, mode),
+    canUpload: true,
+    canImportDisk: user.role === "admin",
+  };
+}
+
+async function getAccessibleManualSearchJob(
+  user: RequestUser,
+  jobId: string,
+  { mode, playlistId }: { mode: ManualSearchMode; playlistId: unknown },
+) {
+  const job = downloadTracker.getJob(jobId);
+  if (!job) return null;
+  if (mode === "review") return canPickReviewDownload(user, job) ? job : null;
+  if (mode === "replacement") return (await canReplaceJob(user, job, playlistId)) ? job : null;
   if (!canChangeJobThroughPlaylist(user, job, playlistId)) return null;
   if (!isMissingJobStatus(job.status) || job.upgradeForJobId) return null;
   return job.requestGroupId && job.status === "cancelled" ? null : job;
@@ -356,6 +506,7 @@ function listWantedJobs(
       if (job.status !== "done") return true;
       if (!job.finalPath || !isAurralOwnedPath(job.finalPath, readOnlyRoots, downloadRoot))
         return false;
+      if (linksLibraryFileIntoFlow(job, { downloadRoot, readOnlyRoots })) return false;
       const file = path.resolve(job.finalPath);
       if (activeUpgradePaths.has(file) || seen.has(file)) return false;
       seen.add(file);
@@ -455,7 +606,11 @@ function findOwnedUntaggedIndices(
   });
   const ownedByIndex = new Set<number>();
   if (!untaggedJobs.length) return ownedByIndex;
-  const untaggedOwnership = getLibraryTrackOwnershipBatch(untaggedJobs);
+  // A flow's temporary file under _flows does not count as an owned Library copy,
+  // so its row can still offer Add to library while Show in Library is on.
+  const untaggedOwnership = getLibraryTrackOwnershipBatch(untaggedJobs, {
+    excludeSources: ["flow"],
+  });
   untaggedOwnership.forEach((owned, idx) => {
     const index = untaggedIndices[idx];
     if (owned && index !== undefined) ownedByIndex.add(index);
@@ -609,15 +764,56 @@ export default new Hono<AppEnv>()
     requireDownload,
     noCache,
     validate("query", manualSearchQuery),
-    (c) => {
+    async (c) => {
       const query = c.req.valid("query");
       const mode = getManualSearchMode(query.mode);
-      const job = getAccessibleManualSearchJob(c.var.user, c.req.param("jobId"), {
+      const job = await getAccessibleManualSearchJob(c.var.user, c.req.param("jobId"), {
         mode,
         playlistId: query.playlistId,
       });
       if (!job) return c.json({ error: "Track is not available for manual search" }, 404);
-      return c.json({ sources: getManualDownloadSources(job, mode) }, 200);
+      const resolvedJob = (await withCompilationCredit(job.id)) ?? job;
+      return c.json(
+        {
+          sources: getManualDownloadSources(resolvedJob, mode),
+          context: getManualSearchContext(c.var.user, job, resolvedJob, mode),
+        },
+        200,
+      );
+    },
+  )
+  .get(
+    "/jobs/:jobId/manual-search/preview",
+    noCache,
+    requireStreamAuth,
+    validate("query", v.object({ sessionId: v.string(), resultId: v.string() })),
+    async (c) => {
+      const jobId = c.req.param("jobId");
+      const { sessionId, resultId } = c.req.valid("query");
+      let selection;
+      try {
+        selection = getManualMissingSelection({
+          sessionId,
+          resultId,
+          jobId,
+          actorId: getActorId(c.get("user")),
+        });
+      } catch {
+        return c.json({ error: "Manual search preview is no longer available" }, 404);
+      }
+      if (selection.source === "ytdlp") {
+        const raw = selection.candidate.raw;
+        const videoUrl = "url" in raw ? String(raw.url ?? "").trim() : "";
+        const stream = await previewYoutubeUrlStream(videoUrl, c.req.raw).catch(() => null);
+        return stream || c.body(null, 404);
+      }
+      if (selection.source === "deemix") {
+        const trackId = String(selection.candidate.raw.id).trim();
+        if (!DEEZER_NUMERIC_ID.test(trackId)) return c.json({ error: "Preview not found" }, 404);
+        const link = await getDeezerPreviewLink(trackId).catch(() => null);
+        return link ? c.redirect(link, 302) : c.json({ error: "Preview not found" }, 404);
+      }
+      return c.json({ error: "Preview is not available for this source" }, 404);
     },
   )
   .post(
@@ -635,7 +831,7 @@ export default new Hono<AppEnv>()
     async (c) => {
       const body = c.req.valid("json");
       const mode = getManualSearchMode(body.mode);
-      const job = getAccessibleManualSearchJob(c.var.user, c.req.param("jobId"), {
+      const job = await getAccessibleManualSearchJob(c.var.user, c.req.param("jobId"), {
         mode,
         playlistId: body.playlistId,
       });
@@ -681,7 +877,7 @@ export default new Hono<AppEnv>()
           jobId,
           actorId: getActorId(c.var.user),
         });
-        const job = getAccessibleManualSearchJob(c.var.user, jobId, {
+        const job = await getAccessibleManualSearchJob(c.var.user, jobId, {
           mode: selection.mode,
           playlistId: selection.playlistId,
         });
@@ -708,49 +904,100 @@ export default new Hono<AppEnv>()
   )
   .get(
     "/jobs/:jobId/library-files",
-    requireCollectionAccess,
+    requireAuth,
     noCache,
-    validate("query", v.object({ q: v.optional(v.string()), playlistId: v.optional(v.string()) })),
-    (c) => {
-      const { q = "", playlistId } = c.req.valid("query");
-      const job = downloadTracker.getJob(c.req.param("jobId"));
-      if (!job || !canChangeJobThroughPlaylist(c.var.user, job, playlistId)) {
-        return c.json({ error: "Track not found" }, 404);
+    validate(
+      "query",
+      v.object({
+        q: v.optional(v.string()),
+        playlistId: v.optional(v.string()),
+        mode: v.optional(v.string()),
+      }),
+    ),
+    async (c) => {
+      if (!canAccessCollections(c.var.user) && !hasPermission(c.var.user, "addAlbum")) {
+        return c.json({ error: "Forbidden", message: "Permission required: addAlbum" }, 403);
       }
-      if (!canLinkLibraryFile(job)) {
-        return c.json({ error: "Only a missing track can be linked to a file" }, 409);
+      const { q = "", playlistId, mode: rawMode } = c.req.valid("query");
+      const mode = getManualSearchMode(rawMode);
+      const job = await getAccessibleLocalImportJob(c.var.user, c.req.param("jobId"), {
+        mode,
+        playlistId,
+      });
+      if (!job) return c.json({ error: "Track not found" }, 404);
+      if (!canLinkLibraryFile(job, mode)) {
+        return c.json({ error: "Track cannot be linked to a Library file right now" }, 409);
       }
       return c.json({ files: searchLibraryFiles(q) }, 200);
     },
   )
+  .get(
+    "/jobs/:jobId/library-files/:fileId/stream",
+    noCache,
+    requireStreamAuth,
+    validate(
+      "query",
+      v.object({
+        ...streamQuery.entries,
+        playlistId: v.optional(v.string()),
+        mode: v.optional(v.string()),
+      }),
+    ),
+    async (c) => {
+      const fileId = Number(c.req.param("fileId"));
+      if (!Number.isSafeInteger(fileId) || fileId <= 0) {
+        return c.json({ error: "Library file not found" }, 404);
+      }
+      const { playlistId, mode: rawMode, ...streamOptions } = c.req.valid("query");
+      const mode = getManualSearchMode(rawMode);
+      const job = downloadTracker.getJob(c.req.param("jobId"));
+      if (!job || !(await canStreamLibraryCandidate(c.get("user"), job, playlistId, mode))) {
+        return c.json({ error: "Track not found" }, 404);
+      }
+      const file = db
+        .prepare<[number], { path: string }>(
+          `SELECT path FROM library_media_files WHERE id = ? AND available = 1 AND source != 'friend'`,
+        )
+        .get(fileId);
+      if (!file?.path) return c.json({ error: "Library file not found" }, 404);
+      const sent = await sendViaNode(c, streamLibraryAudioPath, file.path, streamOptions);
+      return sent || c.json({ error: "Library file not found" }, 404);
+    },
+  )
   .post(
     "/jobs/:jobId/link-file",
-    requireCollectionAccess,
     requireDownload,
     validate(
       "json",
-      v.object({ fileId: v.pipe(v.number(), v.integer()), playlistId: v.optional(v.string()) }),
+      v.object({
+        fileId: v.pipe(v.number(), v.integer()),
+        playlistId: v.optional(v.string()),
+        mode: v.optional(v.string()),
+      }),
     ),
     async (c) => {
-      const { fileId, playlistId } = c.req.valid("json");
-      const job = downloadTracker.getJob(c.req.param("jobId"));
-      if (!job || !canChangeJobThroughPlaylist(c.var.user, job, playlistId)) {
-        return c.json({ error: "Track not found" }, 404);
-      }
-      if (!canLinkLibraryFile(job)) {
-        return c.json({ error: "Only a missing track can be linked to a file" }, 409);
+      const { fileId, playlistId, mode: rawMode } = c.req.valid("json");
+      const mode = getManualSearchMode(rawMode);
+      const job = await getAccessibleLocalImportJob(c.var.user, c.req.param("jobId"), {
+        mode,
+        playlistId,
+      });
+      if (!job) return c.json({ error: "Track not found" }, 404);
+      if (!canLinkLibraryFile(job, mode)) {
+        return c.json({ error: "Track cannot be linked to a Library file right now" }, 409);
       }
       try {
         const result = isDownloadOwnerProcess()
-          ? await runLinkLibraryFile(job.id, fileId)
-          : await requestDownloadOwner("linkLibraryFileToJob", [job.id, fileId], {
+          ? await runLinkLibraryFile(job.id, fileId, mode)
+          : await requestDownloadOwner("linkLibraryFileToJob", [job.id, fileId, mode], {
               timeoutMs: 60_000,
             });
         if (!result.ok) return c.json({ error: result.error }, result.status);
+        invalidateFlowPlaylistConfigCache();
         invalidateRequestsCache();
         return c.json({ success: true, jobId: job.id, status: result.status }, 200);
       } catch (error) {
-        logger.warn("downloads", "Could not link a Library file to a missing track", {
+        logger.warn("downloads", "Could not link a Library file to a track", {
           jobId: job.id,
           reason: safeLogDiagnostic(error),
         });
@@ -813,31 +1060,102 @@ export default new Hono<AppEnv>()
     "/jobs/:jobId/import-file",
     requireCollectionAccess,
     requireAdmin,
-    validate("json", v.object({ path: v.string(), playlistId: v.optional(v.string()) })),
+    validate(
+      "json",
+      v.object({
+        path: v.string(),
+        playlistId: v.optional(v.string()),
+        mode: v.optional(v.string()),
+      }),
+    ),
     async (c) => {
-      const { path: filePath, playlistId } = c.req.valid("json");
-      const job = downloadTracker.getJob(c.req.param("jobId"));
-      if (!job || !canChangeJobThroughPlaylist(c.var.user, job, playlistId)) {
-        return c.json({ error: "Track not found" }, 404);
-      }
+      const { path: filePath, playlistId, mode: rawMode } = c.req.valid("json");
+      const mode = getManualSearchMode(rawMode);
+      const job = await getAccessibleLocalImportJob(c.var.user, c.req.param("jobId"), {
+        mode,
+        playlistId,
+      });
+      if (!job) return c.json({ error: "Track not found" }, 404);
+      const importOptions = { mode, blockedAt: job.completedAt };
       try {
         const result = isDownloadOwnerProcess()
-          ? await importDiskFileToJob(job.id, filePath)
-          : await requestDownloadOwner("importDiskFileToJob", [job.id, filePath], {
+          ? await importDiskFileToJob(job.id, filePath, importOptions)
+          : await requestDownloadOwner("importDiskFileToJob", [job.id, filePath, importOptions], {
               timeoutMs: 10 * 60 * 1000,
             });
         if (!result.ok) return c.json({ error: result.error }, result.status);
         invalidateRequestsCache();
         return c.json({ success: true, jobId: job.id }, 200);
       } catch (error) {
-        logger.warn("downloads", "Could not import a file from disk for a missing track", {
+        logger.warn("downloads", "Could not import a file from disk for a track", {
           jobId: job.id,
+          mode,
           reason: safeLogDiagnostic(error),
         });
         return c.json(
           { error: "Could not import the file", message: safeLogDiagnostic(error) || undefined },
           500,
         );
+      }
+    },
+  )
+  .post(
+    "/jobs/:jobId/upload-file",
+    requireDownload,
+    validate(
+      "query",
+      v.object({
+        filename: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(500)),
+        mode: v.optional(v.string()),
+        playlistId: v.optional(v.string()),
+      }),
+    ),
+    async (c) => {
+      const { filename, mode: rawMode, playlistId } = c.req.valid("query");
+      const mode = getManualSearchMode(rawMode);
+      const job = await getAccessibleLocalImportJob(c.var.user, c.req.param("jobId"), {
+        mode,
+        playlistId,
+      });
+      if (!job) return c.json({ error: "Track not found" }, 404);
+      const ext = path.extname(filename).toLowerCase();
+      if (!AUDIO_EXTENSIONS.has(ext)) {
+        return c.json({ error: "Choose an audio file." }, 400);
+      }
+      const contentLength = Number(c.req.header("content-length") || 0);
+      if (Number.isFinite(contentLength) && contentLength > MAX_MANUAL_UPLOAD_BYTES) {
+        return c.json({ error: "File exceeds the 250 MB upload limit." }, 413);
+      }
+      const tempPath = path.join(resolveManualUploadDir(), `${randomUUID()}${ext}`);
+      try {
+        const bytes = await streamRequestBodyToFile(c.req.raw, tempPath, MAX_MANUAL_UPLOAD_BYTES);
+        if (bytes === 0) return c.json({ error: "Choose a non-empty audio file." }, 400);
+        const importOptions = { mode, blockedAt: job.completedAt };
+        const result = isDownloadOwnerProcess()
+          ? await importUploadedFileToJob(job.id, tempPath, importOptions)
+          : await requestDownloadOwner(
+              "importUploadedFileToJob",
+              [job.id, tempPath, importOptions],
+              { timeoutMs: 10 * 60 * 1000 },
+            );
+        if (!result.ok) return c.json({ error: result.error }, result.status);
+        invalidateRequestsCache();
+        return c.json({ success: true, jobId: job.id }, 200);
+      } catch (error) {
+        if (error instanceof UploadSizeLimitError) {
+          return c.json({ error: error.message }, 413);
+        }
+        logger.warn("downloads", "Could not import an uploaded file for a track", {
+          jobId: job.id,
+          mode,
+          reason: safeLogDiagnostic(error),
+        });
+        return c.json(
+          { error: "Could not upload the file", message: safeLogDiagnostic(error) || undefined },
+          500,
+        );
+      } finally {
+        await fsPromises.rm(tempPath, { force: true }).catch(() => {});
       }
     },
   )

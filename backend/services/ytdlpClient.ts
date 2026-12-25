@@ -20,17 +20,18 @@ import {
   type ExtractedDirectAudio,
   isPythonZipapp,
   prefetchYtdlpExtract,
-  searchVideosFast,
+  toYoutubeSourceMetadata,
   warmUpYtdlpFast,
+  ytdlpInfoSchema,
 } from "./ytdlpFast.ts";
 import { updatedYtdlp } from "./ytdlpUpdate.ts";
+import type { SourceAudioMetadata } from "./trackMatching/postDownloadValidator.ts";
 
 const DEFAULT_BINARY = "yt-dlp";
 const SEARCH_LIMIT = 5;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
 const AUDIO_FORMAT = "m4a";
 const TEST_VIDEO_URL = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
-const DROPPED_TAGS = ["description", "synopsis", "comment", "purl", "genre", "date"];
 
 type YtdlpSettings = NonNullable<StoredIntegrations["ytdlp"]>;
 type ProcessError = Error & { code?: string };
@@ -40,11 +41,81 @@ type YtdlpJsonEntry = {
   title?: unknown;
   channel?: unknown;
   uploader?: unknown;
+  album?: unknown;
   duration?: unknown;
   webpage_url?: unknown;
   live_status?: unknown;
   _version?: unknown;
 };
+
+const YOUTUBE_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/u;
+const YOUTUBE_HOSTS = new Set([
+  "youtube.com",
+  "www.youtube.com",
+  "m.youtube.com",
+  "music.youtube.com",
+  "youtu.be",
+]);
+
+export function looksLikeInputUrl(value: string) {
+  const trimmed = value.trim();
+  return (
+    /^https?:\/\//iu.test(trimmed) ||
+    /^(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\//iu.test(trimmed)
+  );
+}
+
+function normalizeYoutubeUrlCandidate(raw: string) {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//iu.test(trimmed)) return trimmed;
+  if (/^(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\//iu.test(trimmed)) {
+    return `https://${trimmed}`;
+  }
+  return null;
+}
+
+function isSafeYoutubeOrigin(parsed: URL) {
+  const validProtocol = parsed.protocol === "https:" || parsed.protocol === "http:";
+  const hasExtras = Boolean(parsed.port || parsed.username || parsed.password);
+  return validProtocol && !hasExtras && YOUTUBE_HOSTS.has(parsed.hostname.toLowerCase());
+}
+
+function extractYoutubeVideoId(parsed: URL) {
+  const host = parsed.hostname.toLowerCase();
+  if (host === "youtu.be") {
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    return parts.length === 1 ? (parts[0] ?? "") : "";
+  }
+  if (parsed.pathname === "/watch") return parsed.searchParams.get("v") ?? "";
+  if (parsed.pathname.startsWith("/shorts/")) {
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    return parts.length === 2 ? (parts[1] ?? "") : "";
+  }
+  return "";
+}
+
+export function parseYoutubeVideoUrl(
+  raw: string,
+): { id: string; url: string; isMusic: boolean } | null {
+  const candidate = normalizeYoutubeUrlCandidate(raw);
+  if (!candidate) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return null;
+  }
+  if (!isSafeYoutubeOrigin(parsed)) return null;
+  const id = extractYoutubeVideoId(parsed);
+  if (!YOUTUBE_VIDEO_ID.test(id)) return null;
+  const isMusic = parsed.hostname.toLowerCase() === "music.youtube.com";
+  return {
+    id,
+    url: isMusic ? songUrl(id) : `https://www.youtube.com/watch?v=${id}`,
+    isMusic,
+  };
+}
 
 function getSettings(config: YtdlpSettings | null = null): YtdlpSettings {
   return config || dbOps.getSettings().integrations.ytdlp || {};
@@ -261,47 +332,70 @@ function isSongUrl(url: unknown) {
   return /^https:\/\/music\.youtube\.com\//u.test(String(url || ""));
 }
 
+function trimmedText(value: unknown) {
+  return String(value || "").trim();
+}
+
+function mapSearchEntry(entry: YtdlpJsonEntry) {
+  const id = trimmedText(entry.id || entry.url);
+  if (!id) return null;
+  const album = trimmedText(entry.album);
+  return {
+    id,
+    title: trimmedText(entry.title),
+    url: trimmedText(entry.webpage_url || entry.url) || `https://www.youtube.com/watch?v=${id}`,
+    channel: trimmedText(entry.channel || entry.uploader),
+    durationSec: readDurationSec(entry.duration),
+    liveStatus: trimmedText(entry.live_status).toLowerCase(),
+    ...(album && { album }),
+  };
+}
+
 function mapSearchEntries(entries: YtdlpJsonEntry[]) {
   return entries.flatMap((entry) => {
-    const id = String(entry.id || entry.url || "").trim();
-    if (!id) return [];
-    return [
-      {
-        id,
-        title: String(entry.title || "").trim(),
-        url:
-          String(entry.webpage_url || entry.url || "").trim() ||
-          `https://www.youtube.com/watch?v=${id}`,
-        channel: String(entry.channel || entry.uploader || "").trim(),
-        durationSec: readDurationSec(entry.duration),
-        liveStatus: String(entry.live_status || "")
-          .trim()
-          .toLowerCase(),
-      },
-    ];
+    const mapped = mapSearchEntry(entry);
+    return mapped ? [mapped] : [];
   });
 }
 
+async function lookupVideoFor(
+  config: YtdlpSettings | null = null,
+  videoUrl: string,
+  { timeoutMs = 30000 }: { timeoutMs?: number } = {},
+) {
+  const parsed = parseYoutubeVideoUrl(videoUrl);
+  if (!parsed) return null;
+  assertYoutubeReady();
+  const { stdout } = await runYtdlp(
+    [
+      "--no-playlist",
+      "--dump-json",
+      "--no-download",
+      "--no-warnings",
+      "--no-update",
+      "--",
+      parsed.url,
+    ],
+    { config, timeoutMs },
+  );
+  const [entry] = mapSearchEntries(readJsonLines(stdout));
+  if (!entry) return null;
+  return {
+    ...entry,
+    id: parsed.id,
+    url: parsed.url,
+    ...(parsed.isMusic && { song: true }),
+  };
+}
+
 async function searchFastVideos(query: string, limit: number, timeoutMs: number) {
-  if (process.env.NODE_ENV !== "test" && !process.env.EDEN_WORLD) {
-    try {
-      const webEntries = await youtubeWebVideoSearch.search(query, { limit, timeoutMs });
-      if (webEntries.length > 0) return webEntries;
-    } catch (error) {
-      handleYoutubeRateLimit(error);
-    }
-  }
+  if (process.env.NODE_ENV === "test" || process.env.EDEN_WORLD) return null;
   try {
-    const fastEntries = await searchVideosFast({
-      binary: getBinaryPath(),
-      query,
-      limit,
-      timeoutMs,
-    });
-    return fastEntries ? mapSearchEntries(fastEntries) : null;
+    const webEntries = await youtubeWebVideoSearch.search(query, { limit, timeoutMs });
+    return webEntries.length > 0 ? webEntries : null;
   } catch (error) {
     handleYoutubeRateLimit(error);
-    throw error;
+    return null;
   }
 }
 
@@ -345,70 +439,79 @@ async function findDownloadedAudio(dir: string) {
   return null;
 }
 
+function readCliSourceMetadata(stdout: string, isSong: boolean): SourceAudioMetadata | undefined {
+  const entry = readJsonLines(stdout).at(-1);
+  if (!entry) return undefined;
+  const parsed = v.safeParse(ytdlpInfoSchema, entry);
+  return parsed.success ? toYoutubeSourceMetadata(parsed.output, isSong) : undefined;
+}
+
+export type DownloadedYtdlpAudio = {
+  path: string;
+  sourceMetadata?: SourceAudioMetadata;
+};
+
 async function downloadAudioFor(
   config: YtdlpSettings | null,
   videoUrl: string,
   { directory, signal }: { directory: string; signal?: AbortSignal },
-) {
+): Promise<DownloadedYtdlpAudio> {
   const url = videoUrl.trim();
   if (!url) throw new Error("Missing yt-dlp download URL");
   assertYoutubeReady();
+  const isSong = isSongUrl(url);
   const cookiesPath = String(getSettings(config).cookiesPath || "").trim();
   if (!cookiesPath) {
     try {
-      const fastPath = await downloadAudioFast({
+      const fast = await downloadAudioFast({
         binary: getBinaryPath(),
         url,
         directory,
-        isSong: isSongUrl(url),
+        isSong,
         signal,
         timeoutMs: DOWNLOAD_TIMEOUT_MS,
       });
-      if (fastPath) return fastPath;
+      if (fast) return fast;
     } catch (error) {
       handleYoutubeRateLimit(error);
       throw error;
     }
   }
   const outTemplate = path.join(directory, "%(id)s.%(ext)s");
-  // A YouTube Music song carries its own track and artist tags, and a dash in
-  // "Hey Jude - Remastered 2015" is not an "Artist - Title" separator. The AAC
-  // stream is copied as it is, where Opus would be re-encoded. Aurral's tags
-  // later replace only what it has a value for, so YouTube's description,
-  // link, "Music" genre, and upload date are dropped here.
+  // Format 140 (AAC m4a) is stream-copied and un-fragmented by yt-dlp's
+  // FixupM4a without re-encoding or writing throwaway tags; --print-json gives
+  // Aurral YouTube's extracted metadata directly for post-download validation.
   const args = [
     "--no-playlist",
     "--no-warnings",
     "--no-update",
     "-f",
-    `ba[ext=${AUDIO_FORMAT}]/ba`,
+    `140/ba[ext=${AUDIO_FORMAT}]/ba`,
     "-x",
-    "--embed-metadata",
-    ...(isSongUrl(url)
-      ? []
-      : ["--parse-metadata", "title:^(?P<artist>.+?)\\s+[-–—]\\s+(?P<title>.+)$"]),
-    ...DROPPED_TAGS.flatMap((tag) => ["--parse-metadata", `:(?P<meta_${tag}>)`]),
     "--audio-format",
     AUDIO_FORMAT,
     "--audio-quality",
     "0",
+    "--print-json",
     "-o",
     outTemplate,
     "--",
     url,
   ];
   const options = { config, timeoutMs: DOWNLOAD_TIMEOUT_MS, cwd: directory, signal };
+  let stdout = "";
   try {
-    await runYtdlp(args, options);
+    ({ stdout } = await runYtdlp(args, options));
   } catch (error) {
     // YouTube often refuses one signed media URL with 403; a new run
     // extracts fresh URLs and usually succeeds.
     if (!/HTTP Error 403/u.test(asAppError(error)?.message || "")) throw error;
-    await runYtdlp(args, options);
+    ({ stdout } = await runYtdlp(args, options));
   }
   const filePath = await findDownloadedAudio(directory);
   if (!filePath) throw new Error("yt-dlp finished without an audio file");
-  return filePath;
+  const sourceMetadata = readCliSourceMetadata(stdout, isSong);
+  return sourceMetadata ? { path: filePath, sourceMetadata } : { path: filePath };
 }
 
 export class YtdlpClient {
@@ -449,6 +552,10 @@ export class YtdlpClient {
     return searchFor(this._config, query, options);
   }
 
+  lookupVideo(videoUrl: string, options?: Parameters<typeof lookupVideoFor>[2]) {
+    return lookupVideoFor(this._config, videoUrl, options);
+  }
+
   stagingRoot() {
     return path.join(resolveYtdlpStagingRoot(getSettings(this._config).stagingPath), "ytdlp");
   }
@@ -484,7 +591,8 @@ export class YtdlpClient {
         "--",
         videoUrl,
       ],
-      { config: this._config, timeoutMs: 5000 },
+      // Signed-in YouTube sessions can take several seconds to solve the JS challenge.
+      { config: this._config, timeoutMs: 20_000 },
     );
     const info = v.parse(
       v.object({

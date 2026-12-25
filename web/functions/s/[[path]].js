@@ -25,7 +25,10 @@ const OG_TYPES = {
   track: "music.song",
   playlist: "music.playlist",
 };
-const DEEZER_TIMEOUT_MS = 2500;
+const CATALOG_TIMEOUT_MS = 2500;
+const AURRALBRAINZ_BASE = "https://data.aurral.org";
+const ITUNES_ARTWORK_SIZE = /\/\d+x\d+(bb\.[a-z]+)$/i;
+const APPLE_RELEASE_SUFFIX = /\s+-\s+(?:single|ep)$/i;
 const PAGE_CACHE_SECONDS = 3600;
 const LISTEN_TIMEOUT_MS = 5000;
 const TRACK_PATH_PATTERN = /^tracks\/\d+\/\d+$/;
@@ -104,43 +107,59 @@ const matchScore = (expected, actual) => {
   return right.startsWith(left) || left.startsWith(right) ? 1 : 0;
 };
 
-const releaseScore = (item, title, artistName) =>
-  matchScore(item.artistName, artistName) === 2 ? matchScore(item.title, title) : 0;
+const normalizeRelease = (value) =>
+  normalizeName(String(value || "").replace(APPLE_RELEASE_SUFFIX, ""));
 
-const DEEZER_SEARCHES = {
+const releaseMatchScore = (expected, actual) => {
+  const left = normalizeRelease(expected);
+  const right = normalizeRelease(actual);
+  if (!left || !right) return 0;
+  if (left === right) return 2;
+  return right.startsWith(left) || left.startsWith(right) ? 1 : 0;
+};
+
+const releaseScore = (item, title, artistName) =>
+  matchScore(item.artistName, artistName) === 2 ? releaseMatchScore(item.title, title) : 0;
+
+const scaleItunesArt = (value) =>
+  typeof value === "string" && value ? value.replace(ITUNES_ARTWORK_SIZE, "/600x600$1") : null;
+
+const ITUNES_SEARCHES = {
   artist: {
-    path: "artist",
+    entity: "musicArtist",
     query: (item) => item.artistName,
-    score: (item, result) => (matchScore(item.artistName, result?.name) === 2 ? 2 : 0),
+    score: (item, result) => (matchScore(item.artistName, result?.artistName) === 2 ? 2 : 0),
     pick: (result) => ({
-      link: result.link,
-      art: result.picture_xl || result.picture_big,
-      artMatches: true,
+      link: result.artistLinkUrl,
+      art: null,
+      artMatches: false,
+      catalogId: result.artistId,
     }),
   },
   album: {
-    path: "album",
+    entity: "album",
     query: (item) => `${item.artistName} ${item.title}`,
-    score: (item, result) => releaseScore(item, result?.title, result?.artist?.name),
+    score: (item, result) => releaseScore(item, result?.collectionName, result?.artistName),
     pick: (result, score) => ({
-      link: result.link,
-      art: result.cover_xl || result.cover_big,
+      link: result.collectionViewUrl,
+      art: scaleItunesArt(result.artworkUrl100),
       artMatches: score === 2,
+      catalogId: result.collectionId,
     }),
   },
   track: {
-    path: "track",
-    query: (item) => `${item.artistName} track:"${item.title.replace(/"/g, "")}"`,
+    entity: "song",
+    query: (item) => `${item.artistName} ${item.title}`,
     score: (item, result) =>
-      matchScore(item.artistName, result?.artist?.name) === 2 &&
-      [result?.title, result?.title_short].some((title) => matchScore(item.title, title) === 2)
+      matchScore(item.artistName, result?.artistName) === 2 &&
+      matchScore(item.title, result?.trackName) === 2
         ? 2
         : 0,
-    pick: (result, score, item) => ({
-      link: result.link,
-      art: result.album?.cover_xl || result.album?.cover_big,
-      artMatches: matchScore(item.albumTitle, result.album?.title) === 2,
-      previewId: result.preview ? String(result.id) : null,
+    pick: (result, _score, item) => ({
+      link: result.trackViewUrl,
+      art: scaleItunesArt(result.artworkUrl100),
+      artMatches: releaseMatchScore(item.albumTitle, result.collectionName) === 2,
+      preview: result.previewUrl,
     }),
   },
 };
@@ -154,7 +173,7 @@ const httpsUrl = (value) => {
   }
 };
 
-function pickBestDeezerResult(search, item, results) {
+function pickBestCatalogResult(search, item, results) {
   let best = null;
   let bestScore = 0;
   for (const result of results) {
@@ -167,35 +186,68 @@ function pickBestDeezerResult(search, item, results) {
   return best ? { best, bestScore } : null;
 }
 
-export async function findOnDeezer(item) {
-  const search = DEEZER_SEARCHES[item.kind];
-  if (!search) return {};
-  const url = `https://api.deezer.com/search/${search.path}?limit=10&q=${encodeURIComponent(search.query(item))}`;
+async function findAurralArtistArt(artistMbid) {
+  if (!artistMbid) return null;
+  try {
+    const response = await fetch(
+      `${AURRALBRAINZ_BASE}/v1/artist/${encodeURIComponent(artistMbid)}`,
+      {
+        headers: { Accept: "application/json", "User-Agent": "Aurral/2.0" },
+        signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
+        cf: { cacheTtl: PAGE_CACHE_SECONDS, cacheEverything: true },
+      },
+    );
+    if (!response.ok) return null;
+    const body = await response.json();
+    const image = Array.isArray(body?.images) ? body.images.find((entry) => entry?.url)?.url : null;
+    return httpsUrl(image);
+  } catch {
+    return null;
+  }
+}
+
+function resolveCatalogId(kind, bestScore, rawId) {
+  if (kind === "track" || bestScore !== 2) return null;
+  const id = String(rawId ?? "");
+  return /^\d{1,20}$/.test(id) ? id : null;
+}
+
+async function fetchItunesSearch(entity, query) {
+  const url = `https://itunes.apple.com/search?media=music&entity=${entity}&limit=10&term=${encodeURIComponent(query)}`;
   try {
     const response = await fetch(url, {
       headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(DEEZER_TIMEOUT_MS),
+      signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
       cf: { cacheTtl: PAGE_CACHE_SECONDS, cacheEverything: true },
     });
-    if (!response.ok) return {};
+    if (!response.ok) return [];
     const body = await response.json();
-    const picked = pickBestDeezerResult(search, item, Array.isArray(body?.data) ? body.data : []);
-    if (!picked) return {};
-    const { best, bestScore } = picked;
-    const match = search.pick(best, bestScore, item);
-    return {
-      link: httpsUrl(match.link),
-      art: httpsUrl(match.art),
-      artMatches: match.artMatches,
-      catalogId:
-        item.kind !== "track" && bestScore === 2 && /^\d{1,20}$/.test(String(best.id))
-          ? String(best.id)
-          : null,
-      preview: /^\d{1,20}$/.test(match.previewId) ? `/api/deezer/preview/${match.previewId}` : null,
-    };
+    return Array.isArray(body?.results) ? body.results : [];
   } catch {
-    return {};
+    return [];
   }
+}
+
+export async function findOnCatalog(item) {
+  const search = ITUNES_SEARCHES[item.kind];
+  if (!search) return {};
+  const [artistArt, results] = await Promise.all([
+    item.kind === "artist" ? findAurralArtistArt(item.artistMbid) : Promise.resolve(null),
+    fetchItunesSearch(search.entity, search.query(item)),
+  ]);
+  const picked = pickBestCatalogResult(search, item, results);
+  if (!picked) {
+    return artistArt ? { art: artistArt, artMatches: true } : {};
+  }
+  const { best, bestScore } = picked;
+  const match = search.pick(best, bestScore, item);
+  return {
+    link: httpsUrl(match.link),
+    art: artistArt || httpsUrl(match.art),
+    artMatches: Boolean(artistArt) || match.artMatches,
+    catalogId: resolveCatalogId(item.kind, bestScore, match.catalogId),
+    preview: httpsUrl(match.preview),
+  };
 }
 
 function parseListen(segment) {
@@ -208,30 +260,32 @@ function parseListen(segment) {
   return { instanceId, token };
 }
 
-async function findCatalogPreviews(item, deezer) {
-  if (!deezer.catalogId || (item.kind !== "artist" && item.kind !== "album")) return [];
+async function findCatalogPreviews(item, catalog) {
+  if (!catalog.catalogId || (item.kind !== "artist" && item.kind !== "album")) return [];
   try {
-    const path =
-      item.kind === "artist"
-        ? `artist/${deezer.catalogId}/top`
-        : `album/${deezer.catalogId}/tracks`;
-    const response = await fetch(`https://api.deezer.com/${path}?limit=25`, {
-      signal: AbortSignal.timeout(DEEZER_TIMEOUT_MS),
-      cf: { cacheTtl: PAGE_CACHE_SECONDS, cacheEverything: true },
-    });
+    const response = await fetch(
+      `https://itunes.apple.com/lookup?id=${catalog.catalogId}&entity=song&limit=25`,
+      {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
+        cf: { cacheTtl: PAGE_CACHE_SECONDS, cacheEverything: true },
+      },
+    );
     if (!response.ok) return [];
     const body = await response.json();
-    return (Array.isArray(body?.data) ? body.data : [])
-      .slice(0, 25)
+    return (Array.isArray(body?.results) ? body.results : [])
       .filter(
         (track) =>
-          track?.preview && /^\d{1,20}$/.test(String(track.id)) && typeof track.title === "string",
+          track?.wrapperType === "track" &&
+          httpsUrl(track.previewUrl) &&
+          typeof track.trackName === "string",
       )
+      .slice(0, 25)
       .map((track) => ({
-        title: track.title,
-        artistName: typeof track.artist?.name === "string" ? track.artist.name : item.artistName,
-        albumTitle: text(track.album?.title),
-        preview: `/api/deezer/preview/${track.id}`,
+        title: track.trackName,
+        artistName: typeof track.artistName === "string" ? track.artistName : item.artistName,
+        albumTitle: text(track.collectionName),
+        preview: httpsUrl(track.previewUrl),
       }));
   } catch {
     return [];
@@ -430,14 +484,14 @@ const SERVICE_ICONS = {
     '<path d="M.693 10.024c.381 0 .693-1.256.693-2.807 0-1.55-.312-2.807-.693-2.807C.312 4.41 0 5.666 0 7.217s.312 2.808.693 2.808ZM21.038 1.56c-.364 0-.684.805-.91 2.096C19.765 1.446 19.184 0 18.526 0c-.78 0-1.464 2.036-1.784 5-.312-2.158-.788-3.536-1.325-3.536-.745 0-1.386 2.704-1.62 6.472-.442-1.932-1.083-3.145-1.793-3.145s-1.35 1.213-1.793 3.145c-.242-3.76-.874-6.463-1.628-6.463-.537 0-1.013 1.378-1.325 3.535C6.938 2.036 6.262 0 5.474 0c-.658 0-1.247 1.447-1.602 3.665-.217-1.291-.546-2.105-.91-2.105-.675 0-1.221 2.807-1.221 6.272 0 3.466.546 6.273 1.221 6.273.277 0 .537-.476.736-1.273.32 2.928.996 4.938 1.776 4.938.606 0 1.143-1.204 1.507-3.11.251 3.622.875 6.195 1.602 6.195.46 0 .875-1.023 1.187-2.677C10.142 21.6 11 24 12.004 24c1.005 0 1.863-2.4 2.235-5.822.312 1.654.727 2.677 1.186 2.677.728 0 1.352-2.573 1.603-6.195.364 1.906.9 3.11 1.507 3.11.78 0 1.455-2.01 1.775-4.938.208.797.46 1.273.737 1.273.675 0 1.22-2.807 1.22-6.273-.008-3.457-.553-6.272-1.23-6.272ZM23.307 10.024c.381 0 .693-1.256.693-2.807 0-1.55-.312-2.807-.693-2.807-.381 0-.693 1.256-.693 2.807s.312 2.808.693 2.808Z" />',
 };
 
-function listenLinks(item, deezerLink) {
+function listenLinks(item, appleLink) {
   const query = encodeURIComponent(searchQuery(item));
   return [
     ["Spotify", `https://open.spotify.com/search/${query}`],
-    ["Apple Music", `https://music.apple.com/us/search?term=${query}`],
+    ["Apple Music", appleLink || `https://music.apple.com/us/search?term=${query}`],
     ["YouTube Music", `https://music.youtube.com/search?q=${query}`],
     ["TIDAL", `https://listen.tidal.com/search?q=${query}`],
-    ["Deezer", deezerLink || `https://www.deezer.com/search/${query}`],
+    ["Deezer", `https://www.deezer.com/search/${query}`],
   ];
 }
 
@@ -703,16 +757,16 @@ export async function onRequest({ request, params, env }) {
       headers: { "Content-Type": "text/html; charset=utf-8", ...securityHeaders(nonce) },
     });
   }
-  const [deezer, listen] = await Promise.all([
-    findOnDeezer(item),
+  const [catalog, listen] = await Promise.all([
+    findOnCatalog(item),
     resolveShareListen(db, hosted, listenRequest),
   ]);
   const catalogPreviews =
-    !item.tracks?.length && !listen ? await findCatalogPreviews(item, deezer) : [];
+    !item.tracks?.length && !listen ? await findCatalogPreviews(item, catalog) : [];
   const cacheControl =
     !hosted && listen === undefined ? `public, max-age=${PAGE_CACHE_SECONDS}` : "private, no-store";
   return new Response(
-    sharePage(item, deezer, request.url, nonce, listen, segments[0], catalogPreviews),
+    sharePage(item, catalog, request.url, nonce, listen, segments[0], catalogPreviews),
     {
       headers: {
         "Content-Type": "text/html; charset=utf-8",

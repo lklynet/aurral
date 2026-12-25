@@ -3,7 +3,7 @@ import { searchDocument, searchKey } from "../../lib/searchText.ts";
 import { genreNameSql } from "./library-genre-index.ts";
 import { effectivePlayableGenresCteSql } from "../services/libraryQuery/effectiveGenres.ts";
 
-const SEARCH_INDEX_VERSION = "4";
+const SEARCH_INDEX_VERSION = "5";
 const GENRE_STATS_SETTING_PREFIX = "libraryGenreStats:";
 
 const genreMediaFilter = (sourceFilter: string | null, availableOnly: boolean) => {
@@ -252,6 +252,7 @@ export function initializeLibrarySearchIndex(db: Database.Database) {
         "librarySearchIndexVersion",
         SEARCH_INDEX_VERSION,
       );
+      db.prepare("DELETE FROM settings WHERE key = ?").run("librarySearchIndexDirty");
       rebuildStoredLibraryGenreStats(db);
       return true;
     })

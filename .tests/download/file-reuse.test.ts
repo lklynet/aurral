@@ -775,6 +775,43 @@ test("relocateSharedFilesBeforePlaylistRemoval moves a flow file the Library kep
   await assert.rejects(fs.access(ownerPath));
 });
 
+test("relocateSharedFilesBeforePlaylistRemoval moves a flow file's lyrics with it", async () => {
+  const track = {
+    artistName: "Lyrics Band",
+    trackName: "Moved Song",
+    albumName: "Moved Album",
+  };
+  const ownerPath = path.join(
+    downloadRoot,
+    "_flows",
+    "lyrics-owner-flow",
+    "Lyrics Band",
+    "Moved Album",
+    "Moved Song.flac",
+  );
+  await fs.mkdir(path.dirname(ownerPath), { recursive: true });
+  await fs.writeFile(ownerPath, "audio");
+  await fs.writeFile(ownerPath.replace(/\.flac$/, ".lrc"), "[00:00.00]moved lyrics");
+  const sharedJobId = createTrackedJob(downloadTracker, track, "library");
+  assert.ok(sharedJobId != null);
+  downloadTracker.setDone(sharedJobId, ownerPath, track.albumName);
+  const ownerJobId = createTrackedJob(downloadTracker, track, "lyrics-owner-flow");
+  assert.ok(ownerJobId != null);
+  downloadTracker.setDone(ownerJobId, ownerPath, track.albumName);
+
+  const result = await relocateSharedFilesBeforePlaylistRemoval("lyrics-owner-flow", {
+    downloadRoot,
+  });
+
+  const expectedPath = path.join(downloadRoot, "Lyrics Band", "Moved Album", "Moved Song.flac");
+  assert.equal(result.relocated, 1);
+  assert.equal(downloadTracker.getJob(sharedJobId)?.finalPath, expectedPath);
+  assert.equal(
+    await fs.readFile(expectedPath.replace(/\.flac$/, ".lrc"), "utf8"),
+    "[00:00.00]moved lyrics",
+  );
+});
+
 test("removePlaylistFileIfUnshared relocates when another flow still references the file", async () => {
   const owner = flowPlaylistConfig.createFlow({ name: "Owner", size: 10 });
   const other = flowPlaylistConfig.createFlow({ name: "Other", size: 10 });

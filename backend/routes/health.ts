@@ -356,7 +356,7 @@ export default new Hono<AppEnv>()
           lastScan: null,
         };
         const artworkLinkCount = dbOps.countImages();
-        const nativeImageCacheSizeBytes = await getImageProxyCacheSizeBytes();
+        const nativeImageCacheSizeBytes = await getImageProxyCacheSizeBytes().catch(() => 0);
         payload.discovery = {
           ...getDiscoveryStatus(currentUser.id),
           artworkLinkCount,

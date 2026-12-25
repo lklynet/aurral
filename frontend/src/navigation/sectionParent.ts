@@ -2,16 +2,19 @@ import { isPlaylistsPath } from "./playlistPaths.ts";
 
 export type SectionId = "favorites" | "discover" | "library" | "shows";
 
-function sectionOf(pathname: string): SectionId | "none" | "parent" {
-  if (
+function isDiscoverPath(pathname: string) {
+  return (
     pathname === "/" ||
+    pathname === "/discover/bridge" ||
     pathname.startsWith("/discover/explore") ||
     /^\/discover\/playlists(\/[^/]+)?$/.test(pathname) ||
     pathname === "/discover/releases" ||
     pathname.startsWith("/discover/trending")
-  ) {
-    return "discover";
-  }
+  );
+}
+
+function sectionOf(pathname: string): SectionId | "none" | "parent" {
+  if (isDiscoverPath(pathname)) return "discover";
   if (pathname === "/favorites") return "favorites";
   if (isPlaylistsPath(pathname)) return "none";
   if (/^\/library(\/[^/]+)?$/.test(pathname)) return "library";

@@ -20,7 +20,8 @@ import { createDesktopSettings } from "../../desktop/src/desktopSettings.ts";
 import { DiscordPresence, discordSocketPaths } from "../../desktop/src/discordPresence.ts";
 import { isRecord } from "../../lib/isRecord.ts";
 
-const COVER = "https://cdn-images.dzcdn.net/images/cover/abcdef/1000x1000.jpg";
+const COVER = "https://is1-ssl.mzstatic.com/image/thumb/Music/600x600bb.jpg";
+const CAA_COVER = "https://coverartarchive.org/release-group/abc/front-500";
 
 const withTimeout = <T>(promise: Promise<T>, ms = 4_000) =>
   new Promise<T>((resolve, reject) => {
@@ -179,6 +180,13 @@ test("long text is capped and unsafe artwork URLs are ignored", () => {
 
   assert.equal(activity?.details?.length, 128);
   assert.equal(activity?.assets, undefined);
+  assert.equal(isDiscordArtworkUrl("https://img.aurral.org/artist/abc.webp"), true);
+  assert.equal(
+    isDiscordArtworkUrl(
+      "https://caa.aurral.org/release/90ddfa72-e8c5-4f13-b021-5bd022fdab61/42063668060-500.jpg",
+    ),
+    true,
+  );
   assert.equal(isDiscordArtworkUrl("https://i.scdn.co/image/abc"), true);
   assert.equal(
     isDiscordArtworkUrl("https://coverartarchive.org/release-group/abc/front-250"),
@@ -191,7 +199,7 @@ test("long text is capped and unsafe artwork URLs are ignored", () => {
   assert.equal(isDiscordArtworkUrl("https://192.168.1.5/cover.jpg"), false);
 });
 
-test("finds a matching Deezer cover and ignores artist prefixes", async () => {
+test("finds a matching AurralBrainz cover and ignores artist prefixes", async () => {
   const requested: string[] = [];
   const result = await findDiscordCover(
     { title: "Bluebird", artist: "One Self", album: "Hôtel Costes 9" },
@@ -199,11 +207,12 @@ test("finds a matching Deezer cover and ignores artist prefixes", async () => {
       requested.push(url);
       return new Response(
         JSON.stringify({
-          data: [
+          tracks: [
             {
               title: "Bluebird",
-              artist: { name: "One Self" },
-              album: { title: "Hôtel Costes 9", cover_big: COVER },
+              artistName: "One Self",
+              albumTitle: "Hôtel Costes 9",
+              cover: CAA_COVER,
             },
           ],
         }),
@@ -212,15 +221,16 @@ test("finds a matching Deezer cover and ignores artist prefixes", async () => {
     },
   );
 
-  assert.equal(result, COVER);
+  assert.equal(result, CAA_COVER);
   assert.equal(requested.length, 1);
-  assert.match(requested[0] ?? "", /search\/track/);
+  assert.match(requested[0] ?? "", /data\.aurral\.org\/v1\/search\/track/);
   assert.equal(sameDiscordArtist("JAY-Z & Kanye West", "JAY-Z"), true);
   assert.equal(sameDiscordArtist("One Self", "Someone Else"), false);
   assert.equal(isDiscordCoverUrl(COVER), true);
+  assert.equal(isDiscordCoverUrl(CAA_COVER), true);
 });
 
-test("finds a Deezer cover for a preview track", async () => {
+test("finds an AurralBrainz cover for a preview track", async () => {
   const requested: string[] = [];
   const result = await findDiscordCover(
     { title: "Bluebird", artist: "Preview · One Self", album: "Hôtel Costes 9" },
@@ -228,11 +238,45 @@ test("finds a Deezer cover for a preview track", async () => {
       requested.push(url);
       return new Response(
         JSON.stringify({
-          data: [
+          tracks: [
             {
               title: "Bluebird",
-              artist: { name: "One Self" },
-              album: { title: "Hôtel Costes 9", cover_big: COVER },
+              artistName: "One Self",
+              albumTitle: "Hôtel Costes 9",
+              cover: CAA_COVER,
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    },
+  );
+
+  assert.equal(result, CAA_COVER);
+  assert.equal(requested.length, 1);
+  assert.match(requested[0] ?? "", /artist=One\+Self/);
+});
+
+test("falls back to AurralBrainz album search and then iTunes when track search misses", async () => {
+  const requested: string[] = [];
+  const result = await findDiscordCover(
+    { title: "Bluebird", artist: "One Self", album: "Hôtel Costes 9" },
+    async (url) => {
+      requested.push(url);
+      if (url.includes("/v1/search/track")) {
+        return new Response(JSON.stringify({ tracks: [] }), { status: 200 });
+      }
+      if (url.includes("/v1/search/album")) {
+        return new Response(JSON.stringify({ albums: [] }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          results: [
+            {
+              trackName: "Bluebird",
+              artistName: "One Self",
+              collectionName: "Hôtel Costes 9",
+              artworkUrl100: "https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg",
             },
           ],
         }),
@@ -242,26 +286,9 @@ test("finds a Deezer cover for a preview track", async () => {
   );
 
   assert.equal(result, COVER);
-  assert.equal(requested.length, 1);
-  assert.match(requested[0] ?? "", /q=One\+Self\+Bluebird/);
-});
-
-test("falls back to the Deezer album search when no track matches", async () => {
-  const requested: string[] = [];
-  const result = await findDiscordCover(
-    { title: "Bluebird", artist: "One Self", album: "Hôtel Costes 9" },
-    async (url) => {
-      requested.push(url);
-      const data = url.includes("/search/track")
-        ? []
-        : [{ title: "Hôtel Costes 9", artist: { name: "One Self" }, cover_big: COVER }];
-      return new Response(JSON.stringify({ data }), { status: 200 });
-    },
-  );
-
-  assert.equal(result, COVER);
-  assert.equal(requested.length, 2);
-  assert.match(requested[1] ?? "", /search\/album/);
+  assert.equal(requested.length, 3);
+  assert.match(requested[1] ?? "", /data\.aurral\.org\/v1\/search\/album/);
+  assert.match(requested[2] ?? "", /itunes\.apple\.com\/search/);
 });
 
 test("reports a late cover so paused playback can update", async () => {
@@ -281,11 +308,12 @@ test("reports a late cover so paused playback can update", async () => {
   respond(
     new Response(
       JSON.stringify({
-        data: [
+        tracks: [
           {
             title: "Bluebird",
-            artist: { name: "One Self" },
-            album: { title: "Hôtel Costes 9", cover_big: COVER },
+            artistName: "One Self",
+            albumTitle: "Hôtel Costes 9",
+            cover: CAA_COVER,
           },
         ],
       }),
@@ -293,7 +321,7 @@ test("reports a late cover so paused playback can update", async () => {
     ),
   );
 
-  assert.equal(await withTimeout(found), COVER);
+  assert.equal(await withTimeout(found), CAA_COVER);
 });
 
 test("desktop settings keep Discord presence off until it is enabled", () => {

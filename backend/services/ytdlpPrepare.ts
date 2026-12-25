@@ -1,7 +1,6 @@
 import {
   prefetchYoutubeSongSearch,
   prefetchYoutubeWebVideoSearch,
-  type YoutubeSongResult,
   type YoutubeWebVideoResult,
 } from "./apiClients/youtube.ts";
 import { getDownloadClient } from "./download/downloadClientSettings.ts";
@@ -16,8 +15,14 @@ import { getLibraryTrackOwnership } from "./libraryQueryService.ts";
 import { getCachedAlbumByMbidSync } from "./providers/metadataProvider.ts";
 import { selectAlbumRelease } from "./providers/metadataRanking.ts";
 import { buildSourceCandidates, usableEvaluationEntries } from "./trackMatching/index.ts";
-import { songUrl } from "./ytdlpClient.ts";
-import { primaryYtdlpSongQuery } from "./ytdlpSource.ts";
+import { parseYoutubeVideoUrl } from "./ytdlpClient.ts";
+import {
+  hasOfficialYoutubeAudio,
+  isYtdlpLiveResult,
+  mapYoutubeSongResults,
+  mapYoutubeVideoResults,
+  primaryYtdlpSongQuery,
+} from "./ytdlpSource.ts";
 
 export type FastYtdlpPrepareTrack = {
   artistName: string;
@@ -32,7 +37,6 @@ export type FastYtdlpPrepareTrack = {
 };
 
 const PREPARE_COOLDOWN_MS = 5 * 60_000;
-const WARMUP_COOLDOWN_MS = 5 * 60_000;
 const MAX_PREPARED_ENTRIES = 64;
 const MAX_CONCURRENT_PREPARES = 2;
 const VIDEO_RESULTS = 5;
@@ -46,7 +50,6 @@ const downloadsQueued = db.prepare<[], { id: string }>(
 );
 const preparedAt = new Map<string, number>();
 let activePrepares = 0;
-let lastWarmupRequestedAt = 0;
 
 function normalizeKeyPart(value: string | null | undefined) {
   return String(value || "")
@@ -104,46 +107,25 @@ function toEvalTrack(track: FastYtdlpPrepareTrack) {
   };
 }
 
-function mapSongsForMatching(songs: YoutubeSongResult[]) {
-  return songs.map((song) => ({
-    ...song,
-    url: songUrl(song.id),
-    channel: song.artists[0] ?? "",
-    cover: null,
-    song: true,
-    artist: song.artists[0] || song.title,
-    durationMs: song.durationSec ? song.durationSec * 1000 : null,
-  }));
-}
-
-function mapVideosForMatching(videos: YoutubeWebVideoResult[]) {
-  return videos
-    .filter((entry) => entry.liveStatus !== "is_live")
-    .map((entry) => ({
-      ...entry,
-      artist: entry.channel || entry.title,
-      durationMs: entry.durationSec ? entry.durationSec * 1000 : null,
-    }));
-}
-
-async function fallbackVideos(query: string) {
-  const [first, second] = await Promise.all([
-    prefetchYoutubeWebVideoSearch(query, VIDEO_RESULTS),
-    prefetchYoutubeWebVideoSearch(`${query} official audio`, VIDEO_RESULTS),
-  ]);
+async function fallbackVideos(request: ReturnType<typeof toEvalTrack>, query: string) {
   const combined: YoutubeWebVideoResult[] = [];
   const seen = new Set<string>();
-  for (const entry of [...(first ?? []), ...(second ?? [])]) {
-    if (seen.has(entry.id)) continue;
-    seen.add(entry.id);
-    combined.push(entry);
+  for (const candidateQuery of [query, `${query} official audio`]) {
+    if (youtubeLimited()) break;
+    if (combined.length > 0 && hasOfficialYoutubeAudio(combined, request)) break;
+    const found = await prefetchYoutubeWebVideoSearch(candidateQuery, VIDEO_RESULTS);
+    for (const entry of found ?? []) {
+      if (isYtdlpLiveResult(entry) || seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      combined.push(entry);
+    }
   }
-  return mapVideosForMatching(combined);
+  return mapYoutubeVideoResults(combined);
 }
 
 type YoutubeAudioCandidate =
-  | ReturnType<typeof mapSongsForMatching>[number]
-  | ReturnType<typeof mapVideosForMatching>[number];
+  | ReturnType<typeof mapYoutubeSongResults>[number]
+  | ReturnType<typeof mapYoutubeVideoResults<YoutubeWebVideoResult>>[number];
 
 async function findYoutubeAudio(
   request: ReturnType<typeof toEvalTrack>,
@@ -153,14 +135,22 @@ async function findYoutubeAudio(
   const pick = async (results: YoutubeAudioCandidate[], allowReview = false) => {
     if (!results.length || youtubeLimited()) return null;
     const evaluation = await buildSourceCandidates({ source: "ytdlp", results, request });
-    return usableEvaluationEntries(evaluation).find(
-      ({ decision }) => allowReview || decision !== "review",
-    )?.candidate.raw;
+    return usableEvaluationEntries(evaluation).find((entry) => {
+      if (allowReview || entry.decision !== "review") return true;
+      // ListenBrainz top recordings omit length, so even an exact song scores below verify.
+      return (
+        purpose !== "prefetch" &&
+        request.durationMs === null &&
+        entry.songOnRequestedAlbum &&
+        entry.titleSimilarity === 1 &&
+        entry.artistSimilarity === 1
+      );
+    })?.candidate.raw;
   };
   const songs = await prefetchYoutubeSongSearch(query);
-  const song = await pick(mapSongsForMatching(songs ?? []));
+  const song = await pick(mapYoutubeSongResults(songs ?? []));
   if (song || purpose === "hover" || youtubeLimited()) return song;
-  return pick(await fallbackVideos(query), purpose === "prefetch");
+  return pick(await fallbackVideos(request, query), purpose === "prefetch");
 }
 
 type PrepareFastYtdlpOptions = {
@@ -216,6 +206,28 @@ export async function resolvePreviewHere(
   }
 }
 
+export async function resolvePreviewUrlHere(videoUrl: string, expiredId?: string) {
+  const client = getDownloadClient("ytdlp");
+  const parsed = parseYoutubeVideoUrl(videoUrl);
+  if (
+    !parsed ||
+    !client.isConfigured() ||
+    youtubeLimited() ||
+    activePrepares >= MAX_CONCURRENT_PREPARES
+  ) {
+    return null;
+  }
+  activePrepares++;
+  try {
+    client.warmUp();
+    const audio = await client.previewAudio(parsed.url, { refresh: Boolean(expiredId) });
+    if (!audio || !audio.info.id || audio.info.id !== parsed.id) return null;
+    return { ...audio, info: { id: audio.info.id, ext: audio.info.ext } };
+  } finally {
+    activePrepares--;
+  }
+}
+
 export async function prepareFastYtdlpTrackHere(
   track: FastYtdlpPrepareTrack,
   options: PrepareFastYtdlpOptions = {},
@@ -237,28 +249,6 @@ export async function prepareFastYtdlpTrackHere(
   } finally {
     activePrepares -= 1;
   }
-}
-
-export function warmUpFastYtdlpHere() {
-  if (process.env.NODE_ENV === "test" || process.env.EDEN_WORLD) return false;
-  const ytdlp = getDownloadClient("ytdlp");
-  if (!ytdlp.isEnabled() || !ytdlp.isConfigured()) return false;
-  ytdlp.warmUp();
-  return true;
-}
-
-export function requestFastYtdlpWarmUp({ force = false } = {}) {
-  if (process.env.NODE_ENV === "test" || process.env.EDEN_WORLD) return;
-  const ytdlp = getDownloadClient("ytdlp");
-  if (!ytdlp.isEnabled() || !ytdlp.isConfigured()) return;
-  const now = Date.now();
-  if (!force && now - lastWarmupRequestedAt < WARMUP_COOLDOWN_MS) return;
-  lastWarmupRequestedAt = now;
-  if (isDownloadOwnerProcess()) {
-    ytdlp.warmUp();
-    return;
-  }
-  void requestDownloadOwner("warmUpYtdlp", [], { timeoutMs: 10_000 }).catch(() => undefined);
 }
 
 export function requestFastYtdlpPrepare(track: FastYtdlpPrepareTrack) {
@@ -340,5 +330,4 @@ export function prepareNextAlbumTrackForFastYtdlp(track: FastYtdlpPrepareTrack) 
 export function resetFastYtdlpPrepareState() {
   preparedAt.clear();
   activePrepares = 0;
-  lastWarmupRequestedAt = 0;
 }

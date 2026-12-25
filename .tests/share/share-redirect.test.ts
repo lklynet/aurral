@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { afterEach, test, vi } from "vite-plus/test";
-import { consumeShareImport, rememberShareImport } from "../../frontend/src/utils/shareLink.ts";
+import {
+  catalogPath,
+  consumeShareImport,
+  rememberShareImport,
+} from "../../frontend/src/utils/shareLink.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -52,4 +56,20 @@ test("signing in elsewhere clears an abandoned import instead of redirecting to 
   vi.stubGlobal("window", { location: { pathname: "/settings", search: "" } });
   rememberShareImport();
   assert.equal(consumeShareImport(), null);
+});
+
+test("guest links open public catalog items without publishing a local playlist", () => {
+  const artistMbid = "a74b1b7f-71a5-4011-9441-d0b5e4122711";
+  const albumMbid = "b1392450-e666-3926-a536-22c65f834433";
+  const trackMbid = crypto.randomUUID();
+  assert.equal(catalogPath({ kind: "artist", artistMbid }), "/artist/" + artistMbid);
+  assert.equal(
+    catalogPath({ kind: "track", albumMbid, trackMbid }),
+    `/album/${albumMbid}?track=${trackMbid}`,
+  );
+  assert.equal(
+    catalogPath({ kind: "playlist", provider: "discovery", playlistId: "p" }),
+    "/discover/playlists/discovery/p",
+  );
+  assert.equal(catalogPath({ kind: "playlist", playlistId: "mine" }), null);
 });

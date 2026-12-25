@@ -17,6 +17,7 @@ import { readLibraryMetadata } from "./libraryMetadata.ts";
 export const PLAYLIST_FILES_DIR = "_playlists";
 export const AURRAL_FLOWS_DIR = "_flows";
 export const LEGACY_PLAYLIST_DIR = "aurral-weekly-flow";
+export const FLOW_DOWNLOAD_DIRS = [AURRAL_FLOWS_DIR, LEGACY_PLAYLIST_DIR] as const;
 
 const folderKey = (name: string) =>
   name
@@ -418,6 +419,10 @@ export function buildLibraryTrackPath(
     }),
     buildTrackFileName(track, String(ext || "").toLowerCase()),
   );
+}
+
+export function isFlowsPath(filePath: string, root = resolveDownloadRoot()) {
+  return FLOW_DOWNLOAD_DIRS.some((folder) => isPathInsideRoot(filePath, path.join(root, folder)));
 }
 
 export function isPathInsideRoot(candidatePath: string, rootPath: string) {

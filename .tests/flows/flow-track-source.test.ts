@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, test, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { FlowTrackSource } from "../../backend/services/flows/flowTrackSource.ts";
+import { favoriteSongKey } from "../../backend/services/flows/favoriteTracks.ts";
 
 type DeezerArtist = {
   id: number;
@@ -56,13 +57,61 @@ const candidate = (source: FlowTrackSource, artistName: string) => {
 const topTrack = (
   name: string,
   albumName: string,
+  options: { albumMbid?: string | null; mbid?: string | null; popularity?: number } = {},
 ): Awaited<ReturnType<FlowTrackSource["_getArtistTopTrackList"]>>[number] => ({
   name,
   albumName,
-  mbid: null,
+  albumMbid: options.albumMbid,
+  mbid: options.mbid ?? null,
   durationMs: null,
-  popularity: 0,
+  popularity: options.popularity ?? 0,
 });
+
+type MetadataTrack = Awaited<ReturnType<FlowTrackSource["_getMetadataAlbumTrackList"]>>[number];
+
+const metadataTrack = (
+  title: string,
+  options: { popular?: boolean; recordingId?: string } = {},
+): MetadataTrack => ({
+  id: `${title}-id`,
+  recordingId: options.recordingId ?? `${title}-recording`,
+  oldRecordingIds: [],
+  title,
+  trackNumber: 1,
+  trackPosition: 1,
+  mediumNumber: 1,
+  durationMs: 180000,
+  artistId: null,
+  releaseMbid: null,
+  discTitle: null,
+  ...(options.popular && { popular: true }),
+});
+
+const yearRelease = (
+  title: string,
+  albumMbid: string,
+  year: number,
+  options: { listeners?: number; type?: string; secondaryTypes?: string[] } = {},
+) => ({
+  albumMbid,
+  deezerId: null,
+  title,
+  year,
+  listeners: options.listeners ?? 0,
+  type: options.type ?? "Album",
+  secondaryTypes: options.secondaryTypes ?? [],
+});
+
+const useMetadataYearReleases = (
+  source: FlowTrackSource,
+  releases: ReturnType<typeof yearRelease>[],
+  topTracks: Awaited<ReturnType<FlowTrackSource["_getArtistTopTrackList"]>>,
+  tracks: Record<string, MetadataTrack[]>,
+) => {
+  source._collectYearReleases = async () => releases;
+  source._getArtistTopTrackList = async () => topTracks;
+  source._getMetadataAlbumTrackList = async (albumMbid) => tracks[albumMbid] ?? [];
+};
 
 const years = (source: FlowTrackSource, yearFrom: number, yearTo: number) => ({
   ...source._buildFilters({}, new Set()),
@@ -92,10 +141,11 @@ test("a plan fills each source's share, then backfills without repeating an arti
       trending: [],
       focus: [],
       newReleases: [],
+      favorites: [],
     },
     excludeArtistKeys: new Set(),
     targetSize: 3,
-    sourceTargets: { discover: 1, mix: 1, trending: 1, focus: 0, newReleases: 0 },
+    sourceTargets: { discover: 1, mix: 1, trending: 1, focus: 0, newReleases: 0, favorites: 0 },
   });
   assert.deepEqual(
     plan.primaryTracks.map((track) => track.artistName),
@@ -112,11 +162,12 @@ test("a short flow backfills with every source's new artists before last run's",
       trending: [],
       focus: [candidate(source, "Focus Fresh"), candidate(source, "Focus Again")],
       newReleases: [],
+      favorites: [],
     },
     excludeArtistKeys: new Set(),
     lastRunArtistKeys: new Set(["name:focus again"]),
     targetSize: 2,
-    sourceTargets: { discover: 0, mix: 0, trending: 0, focus: 1, newReleases: 1 },
+    sourceTargets: { discover: 0, mix: 0, trending: 0, focus: 1, newReleases: 1, favorites: 0 },
   });
   assert.deepEqual(
     plan.primaryTracks.map((track) => track.artistName),
@@ -134,6 +185,167 @@ test("a source can fill the whole flow when another source comes up empty", asyn
   const plan = await source.buildFlowRunPlan({ size: 30, mix: { discover: 1, mix: 29 } });
 
   assert.equal(plan.primaryTracks.length, 30);
+});
+
+type PlanTrack = ReturnType<typeof candidate> & { libraryFile?: object };
+type Pools = Partial<Record<keyof typeof SOURCE_METHODS, PlanTrack[] | Error>>;
+
+const SOURCE_METHODS = {
+  discover: "getDiscoverTracks",
+  mix: "getMixTracks",
+  trending: "getTrendingTracks",
+  focus: "getFocusTracks",
+  newReleases: "getNewReleaseTracks",
+  favorites: "getFavoriteTracks",
+} as const;
+
+const song = (artistName: string, trackName: string, artistMbid: string | null = null) => {
+  const track = new FlowTrackSource()._buildTrackEntry({ artistName, trackName, artistMbid });
+  assert.ok(track);
+  return track;
+};
+
+const favorite = (artistName: string, trackName: string, artistMbid: string | null = null) => ({
+  ...song(artistName, trackName, artistMbid),
+  libraryFile: { path: `/music/${artistName}/${trackName}.flac`, readOnly: false },
+});
+
+const songs = (prefix: string, count: number): PlanTrack[] =>
+  Array.from({ length: count }, (_, index) =>
+    (prefix === "Fav" ? favorite : song)(`${prefix} ${index}`, `${prefix} Song ${index}`),
+  );
+
+async function stubbedPlan(
+  flow: Parameters<FlowTrackSource["buildFlowRunPlan"]>[0],
+  pools: Pools,
+  lastRun: Parameters<FlowTrackSource["buildFlowRunPlan"]>[1] = [],
+) {
+  const source = new FlowTrackSource();
+  source._getLibraryArtistKeySet = async () => new Set<string>();
+  const asked: Record<string, number[]> = {};
+  const contexts: Record<string, { lastRunSongKeys?: ReadonlySet<string> }> = {};
+  for (const [name, method] of Object.entries(SOURCE_METHODS)) {
+    Object.assign(source, {
+      [method]: async (limit: number, context: { lastRunSongKeys?: ReadonlySet<string> }) => {
+        (asked[name] ??= []).push(limit);
+        contexts[name] = context;
+        const pool = pools[name as keyof typeof SOURCE_METHODS] ?? [];
+        if (pool instanceof Error) throw pool;
+        return pool;
+      },
+    });
+  }
+  const tracks: PlanTrack[] = (await source.buildFlowRunPlan(flow, lastRun)).primaryTracks;
+  return { tracks, asked, contexts };
+}
+
+const runs = (names: string[]) =>
+  names
+    .reduce<[string, number][]>((out, name) => {
+      const last = out.at(-1);
+      if (last?.[0] === name) last[1] += 1;
+      else out.push([name, 1]);
+      return out;
+    }, [])
+    .map(([name, count]) => (count > 1 ? `${name}×${count}` : name))
+    .join(" ");
+
+test("Favorites takes exactly its share, the other selected sources fill its gap, and an unselected source is never asked", async () => {
+  const nineToOne = (size: number) => ({ size, mix: { favorites: 9, discover: 1 } });
+  const noRecommendations = new Error("No discovery recommendations available.");
+  const rows: [Parameters<typeof stubbedPlan>[0], Pools, string][] = [
+    [
+      nineToOne(40),
+      { favorites: songs("Fav", 36), discover: songs("Disc", 10) },
+      "Fav×5 Disc Fav×9 Disc Fav×9 Disc Fav×9 Disc Fav×4 | asked discover,favorites | 36",
+    ],
+    [
+      nineToOne(40),
+      { favorites: songs("Fav", 30), discover: songs("Disc", 12) },
+      "Disc×10 Fav×30 | asked discover,favorites | 36",
+    ],
+    [
+      nineToOne(10),
+      { favorites: songs("Fav", 12), discover: noRecommendations },
+      "Fav×9 | asked discover,favorites | 9",
+    ],
+    [
+      { size: 10, mix: { favorites: 1 } },
+      { favorites: songs("Fav", 5), discover: songs("Disc", 10) },
+      "Fav×5 | asked favorites | 10",
+    ],
+    [
+      { size: 6 },
+      { discover: songs("Disc", 3), mix: songs("Lib", 3), trending: songs("Trend", 3) },
+      "Lib×2 Disc×2 Trend×2 | asked discover,mix,trending | -",
+    ],
+  ];
+  for (const [index, [flow, pools, expected]] of rows.entries()) {
+    const { tracks, asked } = await stubbedPlan(flow, pools);
+    const names = tracks.map((track) => track.artistName.split(" ")[0] ?? "");
+    const order = index === 0 || index === 4 ? names : [...names].sort();
+    const askedFavorites = asked.favorites?.join(",") ?? "-";
+    assert.equal(
+      `${runs(order)} | asked ${Object.keys(asked).sort()} | ${askedFavorites}`,
+      expected,
+    );
+  }
+
+  const lastRun = [{ artistName: "Old Band", trackName: "Old Song" }];
+  const { contexts } = await stubbedPlan({ size: 10, mix: { favorites: 1 } }, {}, lastRun);
+  assert.deepEqual(
+    [...(contexts.favorites?.lastRunSongKeys ?? [])],
+    [favoriteSongKey("Old Band", "Old Song")],
+  );
+});
+
+test("another source fills its exact share beside Favorites, sharing its artists but never its songs", async () => {
+  const mbid = "77777777-7777-4777-8777-777777777777";
+  const bands = Array.from({ length: 50 }, (_, index) => `Band ${index}`);
+  const favorites = [
+    favorite("Name Band", "Hit One"),
+    favorite("Mbid Band", "Hit Two", mbid),
+    favorite("Remaster Band", "Hit Three"),
+  ];
+  const sameSongs = [
+    song("name band", "Hit One"),
+    song("Renamed Band", "Hit Two", mbid),
+    song("Remaster Band", "Hit Three - 2011 Remaster"),
+  ];
+  const otherSongs = [
+    song("Name Band", "Other One"),
+    song("Mbid Band", "Other Two", mbid),
+    song("Remaster Band", "Other Three"),
+  ];
+  const rows: [Parameters<typeof stubbedPlan>[0], Pools, string][] = [
+    [
+      { size: 100, mix: { favorites: 1, newReleases: 1 } },
+      {
+        favorites: bands.map((band) => favorite(band, "Old Song")),
+        newReleases: [0, 1, 2].flatMap((n) =>
+          bands.map((band, index) => song(band, `New ${n * 50 + index}`)),
+        ),
+      },
+      "50 + 50 artists: New×50",
+    ],
+    [
+      { size: 6, mix: { favorites: 1, newReleases: 1 } },
+      { favorites, newReleases: [...sameSongs, ...otherSongs] },
+      "3 + 3 artists: Other One Other Three Other Two",
+    ],
+    [
+      { size: 6, mix: { favorites: 3, discover: 2, mix: 1 } },
+      { favorites, mix: [song("Lib Band", "Lib Song"), ...sameSongs, ...otherSongs] },
+      "3 + 3 artists: Lib Song Other One Other Two",
+    ],
+  ];
+  for (const [flow, pools, expected] of rows) {
+    const { tracks } = await stubbedPlan(flow, pools);
+    const fresh = tracks.filter((track) => !("libraryFile" in track));
+    const artists = new Set(fresh.map((track) => track.artistName)).size;
+    const titles = fresh.map((track) => track.trackName.replace(/ \d+$/, "")).sort();
+    assert.equal(`${tracks.length - fresh.length} + ${artists} artists: ${runs(titles)}`, expected);
+  }
 });
 
 test("Library can fill a large flow on its own", async () => {
@@ -255,6 +467,166 @@ test("a year range falls back to the best track of an in-range release", async (
   assert.equal(pick?.durationMs, 200000);
 });
 
+test("a Deezer fallback checks top-track titles before its rank order", async () => {
+  deezerArtists.set("Deezer Band", {
+    id: 110,
+    name: "Deezer Band",
+    albums: [{ id: 1101, title: "In Range", release_date: "1985-01-01" }],
+    albumTracks: {
+      1101: [
+        { id: 1, title: "Known Song", rank: 10, duration: 180 },
+        { id: 2, title: "Highest Rank", rank: 900, duration: 200 },
+      ],
+    },
+  });
+  const source = new FlowTrackSource();
+  source._getArtistTopTrackList = async () => [topTrack("Known Song", "Out of Range Compilation")];
+
+  const pick = await source._pickTrackInYears("Deezer Band", years(source, 1980, 1989), false);
+
+  assert.equal(pick?.trackName, "Known Song");
+});
+
+test("year fallback finds a top track listed on an out-of-range compilation", async () => {
+  const source = new FlowTrackSource();
+  useMetadataYearReleases(
+    source,
+    [
+      yearRelease("Out of Range Compilation", "compilation-id", 1978, {
+        type: "Compilation",
+      }),
+      yearRelease("In Range Album", "album-id", 1985),
+    ],
+    [
+      topTrack("Original Song", "Out of Range Compilation", {
+        albumMbid: "compilation-id",
+        mbid: "recording-id",
+      }),
+    ],
+    { "album-id": [metadataTrack("Different Album Title", { recordingId: "recording-id" })] },
+  );
+
+  const pick = await source._pickTrackInYears("Band", years(source, 1980, 1989), false);
+
+  assert.deepEqual([pick?.trackName, pick?.albumName], ["Different Album Title", "In Range Album"]);
+});
+
+test("a top track on another in-range release beats a popular fallback track", async () => {
+  const source = new FlowTrackSource();
+  useMetadataYearReleases(
+    source,
+    [
+      yearRelease("Popular Album", "popular-id", 1984, { listeners: 10000 }),
+      yearRelease("Top Track Album", "top-id", 1985, { listeners: 10 }),
+    ],
+    [topTrack("Known Song", "Out of Range Compilation")],
+    {
+      "popular-id": [metadataTrack("Popular Song", { popular: true })],
+      "top-id": [metadataTrack("Known Song")],
+    },
+  );
+  const random = vi.spyOn(Math, "random").mockReturnValue(0.99);
+
+  const pick = await source._pickTrackInYears("Band", years(source, 1980, 1989), false);
+
+  random.mockRestore();
+  assert.deepEqual([pick?.trackName, pick?.albumName], ["Known Song", "Top Track Album"]);
+});
+
+test("a popular album track beats an otherwise unranked fallback track", async () => {
+  const source = new FlowTrackSource();
+  useMetadataYearReleases(
+    source,
+    [
+      yearRelease("Ordinary Album", "ordinary-id", 1984, { listeners: 10000 }),
+      yearRelease("Popular Album", "popular-id", 1985, { listeners: 10 }),
+    ],
+    [topTrack("Song from a Compilation", "Out of Range Compilation")],
+    {
+      "ordinary-id": [metadataTrack("Ordinary Song")],
+      "popular-id": [metadataTrack("Popular Song", { popular: true })],
+    },
+  );
+  const random = vi.spyOn(Math, "random").mockReturnValue(0.99);
+
+  const pick = await source._pickTrackInYears("Band", years(source, 1980, 1989), false);
+
+  random.mockRestore();
+  assert.deepEqual([pick?.trackName, pick?.albumName], ["Popular Song", "Popular Album"]);
+});
+
+test("a studio album beats live albums and compilations in year fallback", async () => {
+  const source = new FlowTrackSource();
+  useMetadataYearReleases(
+    source,
+    [
+      yearRelease("Live Album", "live-id", 1984, { listeners: 10000, secondaryTypes: ["Live"] }),
+      yearRelease("Compilation", "compilation-id", 1985, {
+        listeners: 50000,
+        type: "Compilation",
+      }),
+      yearRelease("Studio Album", "studio-id", 1986, { listeners: 10 }),
+      yearRelease("Listener Favorite Studio", "listener-favorite-id", 1987, { listeners: 500 }),
+    ],
+    [topTrack("Unmatched Song", "Out of Range Compilation")],
+    {
+      "live-id": [metadataTrack("Live Cut")],
+      "compilation-id": [metadataTrack("Compilation Cut")],
+      "studio-id": [metadataTrack("Studio Cut")],
+      "listener-favorite-id": [metadataTrack("Listener Favorite Cut")],
+    },
+  );
+  const random = vi.spyOn(Math, "random").mockReturnValue(0.99);
+
+  const pick = await source._pickTrackInYears("Band", years(source, 1980, 1989), false);
+
+  random.mockRestore();
+  assert.deepEqual(
+    [pick?.trackName, pick?.albumName],
+    ["Listener Favorite Cut", "Listener Favorite Studio"],
+  );
+});
+
+test("an empty release moves on to the next release", async () => {
+  const source = new FlowTrackSource();
+  useMetadataYearReleases(
+    source,
+    [
+      yearRelease("Empty Album", "empty-id", 1984, { listeners: 10000 }),
+      yearRelease("Playable Album", "playable-id", 1985, { listeners: 100 }),
+    ],
+    [topTrack("Unmatched Song", "Out of Range Compilation")],
+    { "playable-id": [metadataTrack("Playable Cut")] },
+  );
+  const random = vi.spyOn(Math, "random").mockReturnValue(0.99);
+
+  const pick = await source._pickTrackInYears("Band", years(source, 1980, 1989), false);
+
+  random.mockRestore();
+  assert.deepEqual([pick?.trackName, pick?.albumName], ["Playable Cut", "Playable Album"]);
+});
+
+test("Deeper cuts keeps random fallback tracks", async () => {
+  const source = new FlowTrackSource();
+  useMetadataYearReleases(
+    source,
+    [yearRelease("Deep Album", "deep-id", 1985)],
+    [topTrack("Popular Song", "Out of Range Compilation")],
+    {
+      "deep-id": [metadataTrack("Popular Song", { popular: true }), metadataTrack("Deep Cut")],
+    },
+  );
+  const random = vi.spyOn(Math, "random");
+
+  random.mockReturnValue(0);
+  const first = await source._pickTrackInYears("Band", years(source, 1980, 1989), true);
+  random.mockReturnValue(0.99);
+  const second = await source._pickTrackInYears("Band", years(source, 1980, 1989), true);
+
+  random.mockRestore();
+  assert.notEqual(first?.trackName, second?.trackName);
+});
+
 test("a year range reads artist releases and album tracks from data.aurral.org when an MBID is known", async () => {
   const artistMbid = "11111111-1111-4111-8111-111111111111";
   const albumMbid = "22222222-2222-4222-8222-222222222222";
@@ -348,7 +720,15 @@ test("trending picks keep the chart's track length, with and without a year rang
     { artistName: "Chart Act", trackName: "Hit", albumName: "Debut", durationMs: 201000 },
   ];
   source._releasesInYears = async () => [
-    { albumMbid: null, deezerId: null, title: "Debut", year: 2026 },
+    {
+      albumMbid: null,
+      deezerId: null,
+      title: "Debut",
+      year: 2026,
+      listeners: null,
+      type: null,
+      secondaryTypes: [],
+    },
   ];
 
   const plain = await source.getTrendingTracks(1);
@@ -519,6 +899,39 @@ test("Deep Dive with a year range keeps preferring tracks ranked 10 to 25", asyn
   assert.equal(pick?.trackName, "Track 12");
 });
 
+test("year releases retain metadata type, secondary types, and listeners", async () => {
+  const artistMbid = "77777777-7777-4777-8777-777777777777";
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = new URL(String(input));
+    if (url.hostname === "data.aurral.org" && url.pathname === `/v1/artist/${artistMbid}`) {
+      return json({
+        id: artistMbid,
+        name: "Release Band",
+        albums: [
+          {
+            id: "live-release",
+            title: "Live Release",
+            type: "Album",
+            secondaryTypes: ["Live"],
+            firstReleaseDate: "1985-06-01",
+            listeners: 4321,
+          },
+        ],
+        topTracks: [],
+      });
+    }
+    return json({ error: "unexpected" });
+  });
+  const source = new FlowTrackSource();
+
+  const releases = await source._collectYearReleases("Release Band", artistMbid);
+
+  assert.deepEqual(
+    releases.map(({ type, secondaryTypes, listeners }) => ({ type, secondaryTypes, listeners })),
+    [{ type: "Album", secondaryTypes: ["Live"], listeners: 4321 }],
+  );
+});
+
 test("new releases try an artist's older release when the newest has no usable track, and keep a namesake apart", async () => {
   const source = new FlowTrackSource();
   const band = "00000000-0000-4000-8000-0000000000a1";
@@ -669,4 +1082,46 @@ test("new releases accept an artist top track only when the album matches", asyn
 
   assert.equal(track?.trackName, "Joe Gets Kicked");
   assert.equal(track?.albumName, "Teen of Denial (Joe's Story)");
+});
+
+test("the focus pool favors close and shared similar artists", async () => {
+  const source = new FlowTrackSource();
+  const names = (prefix: string) => Array.from({ length: 20 }, (_, index) => `${prefix}${index}`);
+  const lists: Record<string, string[]> = { a: names("A"), b: names("B") };
+  lists.a![2] = "Shared";
+  lists.b![2] = "Shared";
+  source._getSimilarArtists = async (seed: string) =>
+    lists[seed]!.map((name) => ({ name, mbid: null, match: 0, image: null }));
+
+  const filters = source._buildFilters({}, new Set());
+  const pool = await source._buildFocusArtistPool(["a", "b"], 10, filters);
+
+  assert.deepEqual(
+    pool.slice(0, 5).map((artist) => artist.name),
+    ["Shared", "A0", "B0", "A1", "B1"],
+  );
+  assert.equal(pool.filter((artist) => artist.name === "Shared").length, 1);
+
+  const singleListPool = await source._buildFocusArtistPool(["a"], 10, filters);
+  assert.deepEqual(
+    singleListPool.slice(0, 5).map((artist) => artist.name),
+    ["A0", "A1", "Shared", "A3", "A4"],
+  );
+});
+
+test("a name-only match does not combine distinct artists in a flow", async () => {
+  const source = new FlowTrackSource();
+  const first = "11111111-1111-4111-8111-111111111111";
+  const second = "22222222-2222-4222-8222-222222222222";
+  source._getSimilarArtists = async (seed) => [
+    { name: "Atlas", mbid: seed === "unknown" ? null : seed, match: 1, image: null },
+  ];
+  source._pickTrack = async (name) => ({ trackName: `${name} Song` });
+
+  const tracks = await source.getFocusTracks(2, { relatedArtists: [first, "unknown", second] });
+
+  assert.deepEqual(
+    tracks.map((track) => track.artistMbid),
+    [first, second],
+  );
 });

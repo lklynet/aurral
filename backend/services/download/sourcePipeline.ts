@@ -55,6 +55,7 @@ import {
   usableEvaluationEntries,
   validateDownloadedTrackFile,
 } from "../trackMatching/index.ts";
+import type { SourceAudioMetadata } from "../trackMatching/postDownloadValidator.ts";
 import {
   normalizeMatchText,
   parseListingTitle,
@@ -127,6 +128,7 @@ export type SourcePayload = PipelineStep & {
   albumDownloads?: number;
   filesChecked?: boolean;
   isrcRecordingMbid?: string | null;
+  sourceMetadata?: SourceAudioMetadata | null;
 };
 export type SourceHelpers = {
   failOrTryNextSource: (
@@ -164,6 +166,7 @@ const NEXT_TRY = {
   unreadPolls: 0,
   filesChecked: false,
   isrcRecordingMbid: null,
+  sourceMetadata: null,
 };
 
 const usesDownload = (job: DownloadJob, sourceId: string, pendingId: string) =>
@@ -380,8 +383,9 @@ function trackDownloaded(
   payload: SourcePayload,
   source: DownloadSource,
   filePath: string,
-  isrc?: {
+  extra?: {
     isrcRecordingMbid?: string | null;
+    sourceMetadata?: SourceAudioMetadata | null;
   },
 ) {
   const job = downloadTracker.getJob(payload.jobId);
@@ -400,9 +404,10 @@ function trackDownloaded(
     source: source.id,
     candidate,
     downloadedPath: filePath,
-    // A retry can reach finalize without ISRC context; the previous attempt's
-    // recording must not identify the new file.
-    isrcRecordingMbid: isrc?.isrcRecordingMbid ?? null,
+    // A retry can reach finalize without ISRC or source metadata; the previous
+    // attempt's identity must not carry over to the new file.
+    isrcRecordingMbid: extra?.isrcRecordingMbid ?? null,
+    sourceMetadata: extra?.sourceMetadata ?? null,
   };
 }
 
@@ -870,6 +875,7 @@ async function finishImmediateDownload(
     payload,
     source,
     await resolveDownloadedFile(stagingDir(source, job.id), started.path),
+    { sourceMetadata: started.sourceMetadata ?? null },
   );
 }
 
@@ -1326,6 +1332,20 @@ async function handleRejectedFinalizedFile({
   return helpers.failOrTryNextSource(payload, job, reason);
 }
 
+// A deemix track search can fill a request from another Deezer album when the
+// requested release is not on Deezer. That file belongs to the album it came
+// from, so keep the tags deemix wrote for it instead of the requested album's.
+function keepsDeliveredAlbum(
+  source: DownloadSource,
+  candidate: NonNullable<SourcePayload["candidates"]>[number] | null,
+  job: DownloadJob,
+) {
+  if (source.id !== "deemix") return false;
+  const requested = String(job.albumName || "").trim();
+  const delivered = String(candidate?.resolvedAlbumName || "").trim();
+  return Boolean(requested && delivered) && !isSameCoreAlbum(delivered, requested);
+}
+
 async function commitValidatedDownload({
   payload,
   source,
@@ -1353,9 +1373,10 @@ async function commitValidatedDownload({
     buildTrackFileName(job, path.extname(filePath).toLowerCase() || ".flac"),
   );
   const cover = inPlace ? null : await resolveTrackCover(source, candidate);
+  const keepSourceAlbum = keepsDeliveredAlbum(source, candidate, job);
   const committed = await withPipelineCommitLock(payload, async () => {
     if (!inPlace) {
-      await writeAudioMetadata(filePath, resolvedTrack, { cover });
+      await writeAudioMetadata(filePath, resolvedTrack, { cover, keepSourceAlbum });
       recordTrackJobMoving(job);
     }
     const committedFinalPath = inPlace
@@ -1394,6 +1415,7 @@ function validateSourceDownloadFile(
       strict: candidate?.evaluation?.decision !== "accept",
       manualSelection: payload.manualSelection === true,
       isrcRecordingMbid: payload.isrcRecordingMbid ?? null,
+      sourceMetadata: payload.sourceMetadata ?? null,
     },
   });
 }

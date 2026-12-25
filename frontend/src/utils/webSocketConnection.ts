@@ -1,3 +1,4 @@
+import { GUEST } from "./server.ts";
 import type {
   WebSocketChannelMessage,
   WebSocketServerMessage,
@@ -167,6 +168,7 @@ const startHeartbeat = (currentSocket: WebSocket) => {
 };
 
 function connectSocket() {
+  if (GUEST) return;
   clearReconnectTimer();
   clearCloseTimer();
 

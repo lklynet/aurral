@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import { useTasteMenuItem } from "../hooks/useTasteMenuItem";
 import { playlistTasteKey } from "../../../lib/tasteProfile.ts";
 import { browsePlaylistSource, playlistSourceIdentity } from "../../../lib/browsePlaylists.ts";
@@ -103,7 +104,7 @@ export function useLibraryPlaylistItems({ id, name, importSource }: LibraryPlayl
   const share = useShareMenuItem();
   return groupMenuItems([
     tasteItem(playlistTasteKey(source)),
-    share({ kind: "playlist", playlistId: id, title: name }, name),
+    !GUEST && share({ kind: "playlist", playlistId: id, title: name }, name),
     ...plugins,
   ]);
 }
@@ -119,12 +120,14 @@ export function libraryPlaylistMenu({
 }) {
   const { id, name, recordHistory, trackCount } = playlist;
   const source = browsePlaylistSource(playlist.importSource);
-  const previewOnly = Boolean(
-    playlist.importSource &&
-    stats &&
-    !stats.done &&
-    stats.pending + stats.downloading + stats.failed > 0,
-  );
+  const previewOnly = GUEST
+    ? Boolean(trackCount)
+    : Boolean(
+        playlist.importSource &&
+        stats &&
+        !stats.done &&
+        stats.pending + stats.downloading + stats.failed > 0,
+      );
   return {
     name,
     link: { to: playlistPath(id) },

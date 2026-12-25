@@ -1,3 +1,5 @@
+import { GUEST } from "../utils/server.ts";
+import { useGuestArtwork } from "../utils/guestArtwork.ts";
 import { playlistTasteKey } from "../../../lib/tasteProfile.ts";
 import {
   useCallback,
@@ -9,9 +11,10 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { getMediaSession } from "../utils/browserCapabilities.ts";
+import { getBrowserStorage, getMediaSession } from "../utils/browserCapabilities.ts";
 import {
   AUTOPLAY_SOURCE,
+  canQueueTrack,
   getUpcomingTracks,
   isAutoplayEntry,
   radioSeedFor,
@@ -67,7 +70,8 @@ import { useWebSocketChannel } from "../hooks/useWebSocket";
 import { playEventsClient } from "../utils/api/clients/playEvents.ts";
 import { libraryRadioClient } from "../utils/api/clients/libraryRadio.ts";
 import { libraryTracksClient } from "../utils/api/clients/libraryTracks.ts";
-import { fullPreviewUrl, preparePreview } from "../utils/previewPlayback.ts";
+import { findGuestClip } from "../utils/guestClip.ts";
+import { fullPreviewUrl, preparePreview, previewClips } from "../utils/previewPlayback.ts";
 import { createAudioEngine, flacFallback } from "../utils/audioEngine";
 import {
   MEDIA_SESSION_SEEK_SECONDS,
@@ -126,9 +130,9 @@ function normalizeVolume(value: string | number) {
 }
 
 function readStoredAudio() {
-  if (typeof window === "undefined") return { volume: DEFAULT_VOLUME, muted: false };
-  const storedVolume = window.localStorage.getItem(SHARED_VOLUME_KEY);
-  const storedMuted = window.localStorage.getItem(SHARED_MUTED_KEY);
+  const storage = getBrowserStorage("local");
+  const storedVolume = storage?.getItem(SHARED_VOLUME_KEY);
+  const storedMuted = storage?.getItem(SHARED_MUTED_KEY);
   const volume = storedVolume == null ? DEFAULT_VOLUME : normalizeVolume(storedVolume);
   if (volume <= 0) return { volume: DEFAULT_VOLUME, muted: storedMuted !== "false" };
   return { volume, muted: storedMuted === "true" };
@@ -487,7 +491,7 @@ function mediaSessionPlaybackState(isActive: boolean, isPlayingOrStarting: boole
 }
 
 function ownerKeyForUser(user: ReturnType<typeof useAuth>["user"]) {
-  if (!user) return null;
+  if (!user || GUEST) return null;
   return String(user.id ?? user.username ?? "local");
 }
 
@@ -631,7 +635,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       loadedSignatureRef.current = signature;
       const startAt = consumeResumePosition(track.entryId);
       engine.load({
-        src,
+        ...previewClips(track, src, hasFeature("deezerClipFallback")),
         duration: (track.durationMs ?? 0) / 1000,
         canTranscode: hasFeature("streamTranscoding"),
         isPreview: track.isPreview,
@@ -743,6 +747,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       if (!duration || duration - engine.getPosition() > PRELOAD_LEAD_SECONDS) return;
       window.clearInterval(interval);
       engine.preload(src);
+      if (GUEST) void findGuestClip(src);
     };
     const interval = window.setInterval(preloadUpcoming, 1000);
     preloadUpcoming();
@@ -970,7 +975,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         .map((track) => normalizeQueueTrack(track))
         .filter((track) => track.src)
         .map((track) => ({ ...track, queueSource: source }));
-      if (!normalized.some((track) => !track.isPreview)) return false;
+      if (!normalized.some(canQueueTrack)) return false;
       const started = stateRef.current.currentIndex < 0;
       dispatch({ type: "INSERT_TRACKS", tracks: normalized, position, source });
       return started ? "started" : "queued";
@@ -1509,6 +1514,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     };
   }, [dispatch, currentAlbum, currentArtist, missingArtworkMbid]);
 
+  const { src: mediaArtwork } = useGuestArtwork(currentTrack?.artwork);
   useEffect(() => {
     if (!("mediaSession" in navigator) || typeof MediaMetadata === "undefined") return;
     navigator.mediaSession.metadata = currentTrack
@@ -1516,10 +1522,10 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
           title: currentTrack.title || "",
           artist: playbackSubtitle(currentTrack, currentTrack.artist),
           album: currentTrack.album || "",
-          artwork: mediaSessionArtwork(currentTrack.artwork, window.location.href),
+          artwork: mediaSessionArtwork(mediaArtwork, window.location.href),
         })
       : null;
-  }, [currentTrack]);
+  }, [currentTrack, mediaArtwork]);
 
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;

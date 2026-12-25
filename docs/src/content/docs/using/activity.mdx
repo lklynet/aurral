@@ -9,6 +9,10 @@ Select **Open Activity** to see the queue. Individual tracks appear alongside al
 
 **History** shows finished downloads and other recent changes. Select a track for details. If a track you requested on its own fails, Aurral tries again daily. Choose **Stop watching track** to stop those searches. **Retry** starts them again.
 
+Aurral skips downloads it rejects automatically for 30 days. Choose **Retry** on a track or album to try them again right away. Files you turn down in [review](#review-a-download) stay skipped.
+
+Older versions didn’t record who rejected a download. Files you turned down in those versions can come back after 30 days or when you retry.
+
 ## Audio analysis
 
 **Audio analysis** under **In progress** counts local files Aurral has checked for [Library mixes](/using/discover/#from-your-library) and [song radio and Autoplay](/using/player/#radio-and-autoplay). Aurral samples up to 16 seconds per file to estimate tempo and sound. It can appear after an update or when you add music. Your tracks are playable while analysis runs.
@@ -37,9 +41,10 @@ Select a track to start a search for it, or use **Search all** to search for the
 
 ### Choose a download yourself
 
-1. Select a missing or failed track and choose **Choose a download**. You can also use **Re-search > Manual** from a track’s menu.
-2. Pick a configured download client (Soulseek, Tidarr, deemix, yt-dlp, qBittorrent, Usenet, or a plugin), click **Search**, and choose a result. Usenet and Tidarr also take a search text, such as the album title alone. Left empty, they search the artist and album.
-3. For a missing track, you can also switch to the **Library** tab to link a file Aurral already indexed, or (for admins) **File on disk** to copy an audio file straight into the Library.
+1. Select a missing, failed, review, or cutoff-unmet track and choose **Choose a download**. You can also use **Re-search > Manual** from a track’s menu.
+2. Pick a configured download client (Soulseek, Tidarr, deemix, yt-dlp, qBittorrent, Usenet, or a plugin). Every built-in client pre-fills a search text you can edit before clicking **Search** — for example, a title on its own, an alternate spelling, or a release name. With **yt-dlp** you can also paste a single YouTube or YouTube Music video link, and with **deemix** a single Deezer track link.
+3. Filter or sort the returned results by quality, length match, seeders, peer speed, or size. Results from **yt-dlp**, **deemix**, and your **Library** can be previewed before you choose them, and YouTube or Deezer results include a link to open the source.
+4. Instead of downloading, switch to **Upload file** to upload an audio file straight from your computer (up to 250 MB), **Library** to link a file Aurral already indexed, or (for admins) **File on disk** to copy an audio file from the server into the Library. All three work for missing tracks, replacements, and tracks waiting for review.
 
 Manual picks skip Aurral's title/duration/quality-profile filters (as long as the file is valid audio) and don't fall back to other sources if that specific download fails. Picking an album result for a track of an album request also fills the album's other failed tracks of that request from the same download. Those tracks still pass Aurral's checks, and any the download doesn't fill stay failed. A picked release that lacks some of the album's tracks, such as a bonus track only the CD edition has, still fills the tracks it has. Search results expire after 10 minutes.
 

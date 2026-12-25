@@ -12,7 +12,8 @@ const trackId = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
 const bridgeInput = v.object({
   from: trackId,
   to: trackId,
-  avoid: v.optional(v.pipe(v.array(trackId), v.maxLength(3)), []),
+  avoid: v.optional(v.pipe(v.array(trackId), v.maxLength(18)), []),
+  length: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(5), v.maxValue(20)), 5),
 });
 
 const refs = v.optional(v.pipe(v.array(v.string()), v.maxLength(500)));

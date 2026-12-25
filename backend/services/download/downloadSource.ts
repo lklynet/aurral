@@ -2,6 +2,7 @@ import * as v from "valibot";
 import type { albumQuery, resolveTrack, trackQuery } from "./sourcePipeline.ts";
 import type { PLUGIN_SOURCE_PREFIX } from "../plugins/pluginStore.ts";
 import type { ReleaseManifest } from "../releaseManifest.ts";
+import type { SourceAudioMetadata } from "../trackMatching/postDownloadValidator.ts";
 
 const MAX_RESULTS = 50;
 const MAX_FILES = 1000;
@@ -35,6 +36,9 @@ export const trackDownloadResult = v.union([
   v.object({ path: filePathText }),
   v.object({ pending }),
 ]);
+export type TrackDownloadOutcome =
+  | { path: string; sourceMetadata?: SourceAudioMetadata | null }
+  | { pending: string };
 export const albumDownloadResult = v.nullish(v.object({ pending: v.optional(pending) }), {});
 export const fileResults = v.nullable(
   v.pipe(
@@ -120,7 +124,7 @@ export type DownloadSource = {
       result: TrackResult;
       directory: string;
       signal: AbortSignal;
-    }) => Promise<v.InferOutput<typeof trackDownloadResult>>;
+    }) => Promise<TrackDownloadOutcome>;
     cover?: (result: TrackResult) => Promise<{ data: Uint8Array; format: string } | null>;
   };
   albums?: {

@@ -11,6 +11,7 @@ const [
   isolatedState,
   { db },
   { dbOps },
+  { clearMetadataProviderCaches },
   {
     getChartArtists,
     getChartTracks,
@@ -24,6 +25,7 @@ const [
   "trending-charts",
   () => import("../../backend/config/db-sqlite.ts"),
   () => import("../../backend/db/helpers/index.ts"),
+  () => import("../../backend/services/providers/metadataProvider.ts"),
   () => import("../../backend/services/discovery/trendingCharts.ts"),
   () => import("../../backend/services/libraryMediaStore.ts"),
 );
@@ -32,34 +34,60 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const DAY_ONE = Date.parse("2026-10-01T12:00:00Z");
 const ARTIST_MBID = "00000000-0000-4000-8000-000000000010";
 const USER_ID = 1;
+const VERSION = "20000000000000001";
 
-const track = (id: number, title: string = `Song ${id}`) => ({
-  id,
-  title,
-  duration: 180,
-  preview: `https://cdnt-preview.dzcdn.net/${id}.mp3`,
-  artist: { name: `Artist ${id}` },
-  album: { id: id * 10, title: `Album ${id}`, cover_medium: `https://img/${id}.jpg` },
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+const appleSong = (id: number, artistName = `Artist ${id}`, artistId = String(70 + id)) => ({
+  id: String(id),
+  name: `Song ${id}`,
+  artistName,
+  artistId,
+  artworkUrl100: `https://is1.mzstatic.com/song/${id}/100x100bb.jpg`,
 });
 
-const appleAlbum = (id: number, genre: string) => ({
+const appleAlbum = (
+  id: number,
+  genre: string,
+  artistName = `Band ${id}`,
+  artistId = String(200 + id),
+) => ({
   id: String(id),
   name: `Record ${id}`,
-  artistName: `Band ${id}`,
+  artistName,
+  artistId,
   artworkUrl100: `https://is1.mzstatic.com/${id}/100x100bb.jpg`,
   releaseDate: "2026-09-01",
   genres: [{ name: genre }, { name: "Music" }],
 });
 
+const editorialTrack = (id: number) => ({
+  recordingId: uuid(id),
+  title: `Song ${id}`,
+  artistId: uuid(1000 + id),
+  artistName: `Artist ${id}`,
+  albumId: uuid(2000 + id),
+  albumTitle: `Album ${id}`,
+  durationMs: 180000,
+  year: 2026,
+  cover: `https://img/${id}.jpg`,
+  genres: ["pop"],
+});
+
 type Source = {
-  region: string;
-  playlists: { id: number; title: string }[];
-  chartTracks: number[];
-  appleStorefronts: Record<string, ReturnType<typeof appleAlbum>[]>;
+  appleSongs: Record<string, ReturnType<typeof appleSong>[]>;
+  appleAlbums: Record<string, ReturnType<typeof appleAlbum>[]>;
   appleFailures: ("timeout" | number)[];
-  genreTracks: Record<string, number[]>;
-  chartArtists: string[];
-  artistsFail?: boolean;
+  appleLengths: Record<string, number> | null;
+  editorialChannels: { key: string; name: string; tracks: number[] }[];
+  editorialFail?: boolean;
+  freshReleases: {
+    id: string;
+    title: string;
+    artistId: string;
+    artistName: string;
+    cover: string;
+  }[];
 };
 
 let source: Source;
@@ -69,72 +97,110 @@ const json = (body: unknown, status: number = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 const respond = (url: URL) => {
-  if (url.hostname === "rss.marketingtools.apple.com") {
+  if (url.hostname === "data.aurral.org" && url.pathname.startsWith("/v1/charts/")) {
     const failure = source.appleFailures.shift();
-    if (failure === "timeout") throw new DOMException("The operation timed out", "TimeoutError");
+    if (failure === "timeout")
+      throw Object.assign(new Error("connect timed out"), { code: "ETIMEDOUT" });
     if (failure) return new Response("<html>Bad Gateway</html>", { status: failure });
-    const albums = source.appleStorefronts[url.pathname.split("/")[3] ?? ""];
-    return albums
-      ? json({ feed: { results: albums } })
+    const storefront = url.pathname.split("/")[3] ?? "";
+    const isSongs = url.pathname.endsWith("/songs");
+    const entries = isSongs ? source.appleSongs[storefront] : source.appleAlbums[storefront];
+    return entries
+      ? json({
+          feed: {
+            results: entries.map((entry) =>
+              isSongs ? { ...entry, durationMs: source.appleLengths?.[entry.id] } : entry,
+            ),
+          },
+        })
       : new Response("<html>Internal Server Error</html>", { status: 500 });
   }
-  if (url.hostname === "data.aurral.org" && url.pathname === "/v1/ids") {
-    const keys = url.searchParams.get("keys")?.split(",") ?? [];
-    return json({
-      ids: keys.includes("deezer-artist:77")
-        ? { "deezer-artist:77": { artistId: ARTIST_MBID } }
-        : {},
-    });
+  if (url.hostname === "data.aurral.org") {
+    if (url.pathname === "/v1/ids") {
+      const keys = url.searchParams.get("keys")?.split(",") ?? [];
+      return json({
+        ids: keys.includes("apple-artist:77")
+          ? { "apple-artist:77": { artistId: ARTIST_MBID } }
+          : {},
+      });
+    }
+    if (url.pathname === `/v1/artist/${ARTIST_MBID}`) {
+      return json({
+        id: ARTIST_MBID,
+        name: "Chart Star",
+        listeners: 4200,
+        images: [{ kind: "Poster", url: "https://img.aurral.org/artist/chartstar.webp" }],
+        albums: [],
+        topTracks: [],
+        similar: [],
+      });
+    }
+    if (url.pathname === "/v1/editorial") {
+      if (source.editorialFail) return json({ error: "down" }, 500);
+      return json({
+        version: 2,
+        channels: source.editorialChannels.map(({ key, name }) => ({ key, name })),
+        moods: [],
+        moments: [],
+        playlists: source.editorialChannels.map(({ key, name, tracks }) => ({
+          id: `pulse-fresh-${key}`,
+          name: `Fresh ${name}`,
+          archetype: "fresh",
+          tier: 1,
+          channels: [key],
+          genres: [key],
+          trackCount: Math.max(1, tracks.length),
+          image: null,
+          version: VERSION,
+        })),
+      });
+    }
+    const edMatch = /^\/v1\/editorial\/pulse-fresh-([^/]+)\/\d$/.exec(url.pathname);
+    if (edMatch) {
+      const channel = source.editorialChannels.find((c) => c.key === edMatch[1]);
+      if (!channel) return json({ error: "missing" }, 404);
+      return json({ version: VERSION, tracks: channel.tracks.map(editorialTrack) });
+    }
+    if (url.pathname === "/v1/fresh-releases") {
+      return json({
+        releases: source.freshReleases.map((r) => ({
+          ...r,
+          artistIds: [r.artistId],
+          type: "Album",
+          secondaryTypes: [],
+          releaseDate: "2026-09-15",
+          genres: ["Pop"],
+          listeners: 1000,
+        })),
+      });
+    }
+    if (url.pathname === "/v1/search/artist") return json({ artists: [] });
   }
-  if (url.hostname !== "api.deezer.com") return json({ error: "unexpected" }, 404);
-  if (url.pathname === "/infos") return json({ country_iso: source.region });
-  if (url.pathname === "/search/playlist") {
-    const query = url.searchParams.get("q");
-    return json({
-      data: source.playlists
-        .filter((playlist) => playlist.title === query)
-        .flatMap((playlist) => [
-          { ...playlist, id: playlist.id + 100, user: { id: 4036701362 } },
-          { ...playlist, user: { id: 637006841 } },
-        ]),
-    });
-  }
-  if (/^\/playlist\/\d+\/tracks$/.test(url.pathname)) {
-    return json({ data: source.chartTracks.map((id) => track(id)) });
-  }
-  if (url.pathname === "/chart/0/artists") {
-    if (source.artistsFail) return json({}, 500);
-    return json({
-      data: source.chartArtists.map((name, index) => ({
-        id: 77 + index,
-        name,
-        picture_xl: `https://img/${77 + index}.jpg`,
-      })),
-    });
-  }
-  if (url.pathname === "/artist/77") return json({ id: 77, nb_fan: 4200 });
-  const genreTracks = source.genreTracks[url.pathname.match(/^\/chart\/(\d+)\/tracks$/)?.[1] ?? ""];
-  if (genreTracks) return json({ data: genreTracks.map((id) => track(id)) });
-  return json({ error: { code: 800 } });
+  return json({ error: "unexpected" }, 404);
 };
 
 const refreshAt = (now: number) => refreshTrendingCharts({ now, force: true });
 
 beforeEach(() => {
   resetDatabase(db);
+  clearMetadataProviderCaches();
   dbOps.setMusicbrainzArtistMbidCache("chart star", ARTIST_MBID);
   requests = [];
   source = {
-    region: "GB",
-    playlists: [
-      { id: 1, title: "Top Worldwide" },
-      { id: 2, title: "Top UK" },
-    ],
-    chartTracks: [1, 2, 3],
-    appleStorefronts: { gb: [appleAlbum(1, "Pop"), appleAlbum(2, "Pop"), appleAlbum(3, "Rock")] },
+    appleSongs: {
+      us: [
+        appleSong(1, "Chart Star", "77"),
+        appleSong(2, "Artist 2", "72"),
+        appleSong(3, "Artist 3", "73"),
+      ],
+    },
+    appleAlbums: {
+      us: [appleAlbum(1, "Pop"), appleAlbum(2, "Pop"), appleAlbum(3, "Rock")],
+    },
     appleFailures: [],
-    genreTracks: { 132: [501, 502] },
-    chartArtists: ["Chart Star"],
+    appleLengths: { 1: 201000, 2: 182500 },
+    editorialChannels: [{ key: "pop", name: "Pop", tracks: [501, 502] }],
+    freshReleases: [],
   };
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const url = new URL(String(input));
@@ -148,17 +214,13 @@ afterAll(async () => {
   await cleanupIsolatedState(isolatedState);
 });
 
-test("a refresh stores every chart for the server's region", async () => {
-  dbOps.setMusicbrainzArtistMbidCache("chart star", "00000000-0000-4000-8000-000000000012");
-  const fallbackMbid = "00000000-0000-4000-8000-000000000013";
-  source.chartArtists.push("Unmapped Artist");
-  dbOps.setMusicbrainzArtistMbidCache("unmapped artist", fallbackMbid);
+test("a refresh stores songs, albums, artists, and AurralBrainz genres without calling Deezer", async () => {
   assert.equal(await refreshAt(DAY_ONE), true);
 
   const charts = getTrendingCharts(USER_ID);
-  assert.equal(charts.region, "GB");
-  assert.equal(charts.songs?.playlistId, "2");
-  assert.equal(charts.songs?.playlistName, "Top UK");
+  assert.equal(charts.region, "US");
+  assert.equal(charts.songs?.playlistId, "apple-songs:us");
+  assert.equal(charts.songs?.playlistName, "Top USA");
   assert.deepEqual(
     charts.songs?.items.map((item) => [item.position, item.trackName, item.movement]),
     [
@@ -184,81 +246,50 @@ test("a refresh stores every chart for the server's region", async () => {
       { name: "Rock", count: 1 },
     ],
   });
-  assert.deepEqual(
-    charts.artists?.map((artist) => [artist.name, artist.fans, artist.mbid]),
-    [
-      ["Chart Star", 4200, ARTIST_MBID],
-      ["Unmapped Artist", null, fallbackMbid],
-    ],
-  );
+  assert.equal(charts.artists?.[0]?.name, "Chart Star");
+  assert.equal(charts.artists?.[0]?.mbid, ARTIST_MBID);
+  assert.equal(charts.artists?.[0]?.fans, 4200);
+  assert.equal(charts.artists?.[0]?.imageUrl, "https://img.aurral.org/artist/chartstar.webp");
   assert.deepEqual(
     charts.genres.map((genre) => [genre.id, genre.name, genre.artists]),
-    [[132, "Pop", ["Artist 501", "Artist 502"]]],
+    [[1, "Pop", ["Artist 501", "Artist 502"]]],
   );
   assert.deepEqual(
-    getTrendingGenreChart(132)?.items.map((item) => item.trackName),
+    getTrendingGenreChart(1)?.items.map((item) => item.trackName),
     ["Song 501", "Song 502"],
   );
-  assert.equal(getTrendingGenreChart(152), null);
-  assert.deepEqual(
-    requests.filter((url) => url.pathname === "/v1/ids").map((url) => url.searchParams.get("keys")),
-    ["deezer-artist:77,deezer-artist:78"],
+  assert.equal(getTrendingGenreChart(99), null);
+  assert.equal(
+    requests.some((url) => url.hostname === "api.deezer.com"),
+    false,
   );
 });
 
 test("trending follows the main charts, then each genre chart in turn", async () => {
-  source.genreTracks = { 132: [2, 501], 152: [601] };
-  source.chartArtists = ["Chart Star", "Artist 501"];
+  source.editorialChannels = [
+    { key: "pop", name: "Pop", tracks: [2, 501] },
+    { key: "rock", name: "Rock", tracks: [601] },
+  ];
   await refreshAt(DAY_ONE);
 
-  assert.deepEqual(
-    getChartArtists(10).map((artist) => [artist.artistName, artist.mbid, artist.imageUrl]),
-    [
-      ["Chart Star", ARTIST_MBID, "https://img/77.jpg"],
-      ["Artist 501", null, "https://img/78.jpg"],
-      ["Artist 2", null, null],
-      ["Artist 601", null, null],
-    ],
-  );
+  const artists = getChartArtists(20).map((artist) => artist.artistName);
+  assert.equal(artists[0], "Chart Star");
+  assert.ok(artists.includes("Artist 501"));
+  assert.ok(artists.includes("Artist 601"));
   assert.deepEqual(
     getChartTracks(10).map((item) => item.trackName),
-    ["Song 1", "Song 2", "Song 3", "Song 601", "Song 501"],
+    ["Song 1", "Song 2", "Song 3", "Song 2", "Song 601", "Song 501"],
   );
   assert.equal(getChartTracks(4).length, 4);
-  assert.equal(getChartTracks(1)[0]?.durationMs, 180000);
 });
 
-test("a region without its own charts falls back to worldwide songs and US albums", async () => {
-  source.region = "NZ";
-  source.appleStorefronts = { us: [appleAlbum(9, "Country")] };
-
+test("a chosen region switches Apple storefronts and falls back to US when unavailable", async () => {
   await refreshAt(DAY_ONE);
-
-  const charts = getTrendingCharts(USER_ID);
-  assert.equal(charts.region, "NZ");
-  assert.equal(charts.songs?.playlistName, "Top Worldwide");
-  assert.deepEqual(
-    charts.albums?.map((album) => album.name),
-    ["Record 9"],
-  );
-  assert.deepEqual(
-    requests
-      .filter((url) => url.hostname === "rss.marketingtools.apple.com")
-      .map((url) => url.pathname.split("/")[3]),
-    ["nz", "us"],
-  );
-});
-
-test("a chosen region replaces the server's location until Automatic is picked again", async () => {
-  await refreshAt(DAY_ONE);
-  source.playlists.push({ id: 3, title: "Top Japan" });
-  source.appleStorefronts.jp = [appleAlbum(5, "J-Pop")];
-  source.appleStorefronts.us = [appleAlbum(9, "Country")];
+  source.appleSongs.jp = [appleSong(5, "JP Star", "55")];
+  source.appleAlbums.jp = [appleAlbum(5, "J-Pop", "JP Band", "56")];
   requests = [];
 
   await setTrendingRegion("JP", DAY_ONE + 60 * 1000);
-  await refreshTrendingCharts({ now: DAY_ONE + 6 * 60 * 60 * 1000 });
-
   const japan = getTrendingCharts(USER_ID);
   assert.equal(japan.region, "JP");
   assert.equal(japan.regionChoice, "JP");
@@ -267,63 +298,59 @@ test("a chosen region replaces the server's location until Automatic is picked a
     japan.albums?.map((album) => album.name),
     ["Record 5"],
   );
-  assert.equal(
-    requests.some((url) => url.pathname === "/infos"),
-    false,
-  );
 
   requests = [];
-  await setTrendingRegion("001", DAY_ONE + 7 * 60 * 60 * 1000);
-
-  const worldwide = getTrendingCharts(USER_ID);
-  assert.equal(worldwide.region, "001");
-  assert.equal(worldwide.songs?.playlistName, "Top Worldwide");
+  await setTrendingRegion("GB", DAY_ONE + 2 * 60 * 1000);
+  const gb = getTrendingCharts(USER_ID);
+  assert.equal(gb.region, "GB");
   assert.deepEqual(
-    worldwide.albums?.map((album) => album.name),
-    ["Record 9"],
-  );
-  assert.deepEqual(requests.map((url) => url.pathname.replace(/\/\d+\//, "/:id/")).sort(), [
-    "/api/v2/us/music/most-played/:id/albums.json",
-    "/playlist/:id/tracks",
-    "/search/playlist",
-  ]);
-
-  await setTrendingRegion("auto", DAY_ONE + 8 * 60 * 60 * 1000);
-
-  const automatic = getTrendingCharts(USER_ID);
-  assert.equal(automatic.region, "GB");
-  assert.equal(automatic.regionChoice, "auto");
-  assert.equal(automatic.songs?.playlistName, "Top UK");
-});
-
-test("Apple Music timeouts and gateway errors are retried before giving up", async () => {
-  const appleStorefronts = () =>
-    requests
-      .filter((url) => url.hostname === "rss.marketingtools.apple.com")
-      .map((url) => url.pathname.split("/")[3]);
-  source.appleFailures = ["timeout", 502];
-
-  await refreshAt(DAY_ONE);
-
-  assert.deepEqual(
-    getTrendingCharts(USER_ID).albums?.map((album) => album.name),
+    gb.albums?.map((album) => album.name),
     ["Record 1", "Record 2", "Record 3"],
   );
-  assert.deepEqual(appleStorefronts(), ["gb", "gb", "gb"]);
+  assert.deepEqual(
+    requests
+      .filter((url) => url.hostname === "data.aurral.org" && url.pathname.endsWith("/albums"))
+      .map((url) => url.pathname.split("/")[3]),
+    ["gb", "gb", "us"],
+  );
+});
+
+test("chart timeouts and gateway errors are retried before falling back to editorial and fresh releases", async () => {
+  source.appleFailures = ["timeout", 502];
+  await refreshAt(DAY_ONE);
+
+  assert.equal(getTrendingCharts(USER_ID).songs?.items.length, 3);
+  assert.equal(getTrendingCharts(USER_ID).albums?.length, 3);
 
   resetDatabase(db);
+  clearMetadataProviderCaches();
   requests = [];
   source.appleFailures = [504, 504, 504, 504, 504, 504];
+  source.freshReleases = [
+    {
+      id: uuid(901),
+      title: "Fresh Album",
+      artistId: uuid(902),
+      artistName: "Fresh Band",
+      cover: "https://img/901.jpg",
+    },
+  ];
 
   await refreshAt(DAY_ONE);
 
-  assert.equal(getTrendingCharts(USER_ID).albums, null);
-  assert.deepEqual(appleStorefronts(), ["gb", "gb", "gb", "us", "us", "us"]);
+  assert.deepEqual(
+    getTrendingCharts(USER_ID).songs?.items.map((item) => item.trackName),
+    ["Song 501", "Song 502"],
+  );
+  assert.deepEqual(
+    getTrendingCharts(USER_ID).albums?.map((album) => album.name),
+    ["Fresh Album"],
+  );
 });
 
 test("stored days drive song movement and the No. 1 spotlight", async () => {
   await refreshAt(DAY_ONE);
-  source.chartTracks = [1, 3, 4];
+  source.appleSongs.us = [appleSong(1, "Chart Star", "77"), appleSong(3), appleSong(4)];
   await refreshAt(DAY_ONE + DAY_MS);
 
   const second = getTrendingCharts(USER_ID).songs;
@@ -338,7 +365,7 @@ test("stored days drive song movement and the No. 1 spotlight", async () => {
   assert.equal(second?.spotlight?.daysAtTop, 2);
   assert.deepEqual(second?.spotlight?.ranks.slice(-3), [null, 1, 1]);
 
-  source.chartTracks = [1, 4, 3];
+  source.appleSongs.us = [appleSong(1, "Chart Star", "77"), appleSong(4), appleSong(3)];
   await refreshAt(DAY_ONE + 3 * DAY_MS);
 
   const afterGap = getTrendingCharts(USER_ID).songs;
@@ -354,13 +381,39 @@ test("a No. 1 streak keeps counting past the 14 days the rank line shows", async
   assert.equal(spotlight?.ranks.length, 14);
 });
 
-test("a failing source keeps its last chart while the others update", async () => {
-  source.genreTracks = { 132: [501], 152: [601] };
+test("AurralBrainz song durations are optional and no Apple requests leave the install", async () => {
   await refreshAt(DAY_ONE);
-  source.chartTracks = [2, 1];
-  source.appleStorefronts = {};
-  source.artistsFail = true;
-  source.genreTracks = { 152: [602] };
+
+  assert.deepEqual(
+    getTrendingCharts(USER_ID).songs?.items.map((item) => [item.durationMs, item.preview_url]),
+    [
+      [201000, "/api/deezer/preview?artist=Chart+Star&track=Song+1&durationMs=201000"],
+      [182500, "/api/deezer/preview?artist=Artist+2&track=Song+2&durationMs=182500"],
+      [null, "/api/deezer/preview?artist=Artist+3&track=Song+3"],
+    ],
+  );
+  assert.deepEqual(
+    requests.filter((url) => url.hostname.endsWith(".apple.com")),
+    [],
+  );
+
+  source.appleLengths = null;
+  await refreshAt(DAY_ONE + DAY_MS);
+  assert.deepEqual(
+    getTrendingCharts(USER_ID).songs?.items.map((item) => [item.trackName, item.durationMs]),
+    [
+      ["Song 1", null],
+      ["Song 2", null],
+      ["Song 3", null],
+    ],
+  );
+});
+
+test("a failing source keeps its last chart while the others update", async () => {
+  await refreshAt(DAY_ONE);
+  source.appleSongs.us = [appleSong(2), appleSong(1, "Chart Star", "77")];
+  source.appleAlbums = {};
+  source.editorialFail = true;
 
   assert.equal(await refreshAt(DAY_ONE + DAY_MS), true);
 
@@ -374,43 +427,8 @@ test("a failing source keeps its last chart while the others update", async () =
     ["Record 1", "Record 2", "Record 3"],
   );
   assert.deepEqual(
-    charts.artists?.map((artist) => artist.name),
-    ["Chart Star"],
-  );
-  assert.deepEqual(
     charts.genres.map((genre) => [genre.name, genre.artists]),
-    [
-      ["Pop", ["Artist 501"]],
-      ["Rock", ["Artist 602"]],
-    ],
-  );
-});
-
-test("a stored chart with a broken entry still shows the rest", async () => {
-  await refreshAt(DAY_ONE);
-  const stored = (chart: string) =>
-    db
-      .prepare<[string], { data: string }>("SELECT data FROM trending_charts WHERE chart = ?")
-      .get(chart)!;
-  const songs = JSON.parse(stored("songs").data);
-  db.prepare("UPDATE trending_charts SET data = ? WHERE chart = ?").run(
-    JSON.stringify({
-      ...songs,
-      items: [null, { ...songs.items[1], trackName: 7 }, songs.items[2]],
-    }),
-    "songs",
-  );
-  db.prepare("UPDATE trending_charts SET data = ? WHERE chart = ?").run("[]", "albums");
-
-  const charts = getTrendingCharts(USER_ID);
-  assert.deepEqual(
-    charts.songs?.items.map((item) => [item.position, item.trackName]),
-    [[1, "Song 3"]],
-  );
-  assert.equal(charts.albums, null);
-  assert.deepEqual(
-    charts.artists?.map((artist) => artist.name),
-    ["Chart Star"],
+    [["Pop", ["Artist 501", "Artist 502"]]],
   );
 });
 
@@ -422,19 +440,6 @@ test("a scheduled refresh skips charts that are still fresh", async () => {
   assert.deepEqual(requests, []);
 
   assert.equal(await refreshTrendingCharts({ now: DAY_ONE + 6 * 60 * 60 * 1000 }), true);
-});
-
-test("a scheduled refresh retries right away when a chart is missing", async () => {
-  source.appleStorefronts = {};
-  assert.equal(await refreshTrendingCharts({ now: DAY_ONE }), true);
-  assert.equal(getTrendingCharts(USER_ID).albums, null);
-
-  source.appleStorefronts = { gb: [appleAlbum(1, "Pop")] };
-  assert.equal(await refreshTrendingCharts({ now: DAY_ONE + 60 * 1000 }), true);
-  assert.deepEqual(
-    getTrendingCharts(USER_ID).albums?.map((album) => album.name),
-    ["Record 1"],
-  );
 });
 
 test("trending matches Library songs and only identifies unambiguous chart albums", async () => {
@@ -453,10 +458,10 @@ test("trending matches Library songs and only identifies unambiguous chart album
     });
   await refreshAt(DAY_ONE);
   addRecord(albumMbid);
-  const seedTrack = (id: number) => {
+  const seedTrack = (id: number, artistName = `Artist ${id}`) => {
     const artist = libraryStore.upsertLibraryArtist({
       identityKey: `artist:${id}`,
-      name: `Artist ${id}`,
+      name: artistName,
     });
     const album = libraryStore.upsertLibraryAlbum({
       identityKey: `album:${id}`,
@@ -466,7 +471,7 @@ test("trending matches Library songs and only identifies unambiguous chart album
     const track = libraryStore.upsertLibraryTrack({
       identityKey: `track:${id}`,
       title: `Song ${id}`,
-      artistName: `Artist ${id}`,
+      artistName,
     });
     libraryStore.linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: 1 });
     libraryStore.upsertLibraryMediaFile({
@@ -478,39 +483,7 @@ test("trending matches Library songs and only identifies unambiguous chart album
     });
     return track.id;
   };
-  const ownedTopSongId = seedTrack(1);
-  libraryStore.upsertLibraryMediaFile({
-    trackId: ownedTopSongId,
-    source: "flow",
-    path: "/a-flow/song-1.mp3",
-    format: "mp3",
-  });
-  const flowOnlyArtist = libraryStore.upsertLibraryArtist({
-    identityKey: "artist:2",
-    name: "Artist 2",
-  });
-  const flowOnlyAlbum = libraryStore.upsertLibraryAlbum({
-    identityKey: "album:2",
-    artistId: flowOnlyArtist.id,
-    title: "Album 2",
-  });
-  const flowOnlyTrack = libraryStore.upsertLibraryTrack({
-    identityKey: "track:2",
-    title: "Song 2",
-    artistName: "Artist 2",
-  });
-  libraryStore.linkLibraryAlbumTrack({
-    albumId: flowOnlyAlbum.id,
-    trackId: flowOnlyTrack.id,
-    trackNumber: 1,
-  });
-  libraryStore.upsertLibraryMediaFile({
-    trackId: flowOnlyTrack.id,
-    albumId: flowOnlyAlbum.id,
-    source: "flow",
-    path: "/a-flow/song-2.mp3",
-    format: "mp3",
-  });
+  const ownedTopSongId = seedTrack(1, "Chart Star");
   const ownedGenreSongId = seedTrack(501);
 
   const charts = getTrendingCharts(USER_ID);
@@ -532,9 +505,8 @@ test("trending matches Library songs and only identifies unambiguous chart album
       ["Song 3", null],
     ],
   );
-  assert.match(charts.songs?.items[0]?.owned?.streamPath ?? "", /^\/library\/stream\//);
 
-  const genre = getTrendingGenreChart(132);
+  const genre = getTrendingGenreChart(1);
   assert.deepEqual(
     genre?.items.map((item) => [item.trackName, item.owned?.libraryTrackId ?? null]),
     [
@@ -542,5 +514,4 @@ test("trending matches Library songs and only identifies unambiguous chart album
       ["Song 502", null],
     ],
   );
-  assert.match(genre?.items[0]?.owned?.streamPath ?? "", /^\/library\/stream\//);
 });

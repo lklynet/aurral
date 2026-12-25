@@ -10,7 +10,7 @@ import {
   writePlaylistArtworkBuffer,
   writePlaylistArtworkWebpFromBuffer,
 } from "../playlistArtwork.ts";
-import { browseCoverFile, type BrowseCover } from "../discovery/browseCovers.ts";
+import { readOrRenderBrowseCover, type BrowseCover } from "../discovery/browseCovers.ts";
 import {
   playlistCoverColorFor,
   playlistLayoutForMixId,
@@ -76,8 +76,8 @@ async function placeAnalyzedTracks({ id, smartOrganize }: { id: string; smartOrg
 }
 
 async function copyBrowseCover(cover: BrowseCover, outputPath: string) {
-  const file = await browseCoverFile(cover);
-  await writePlaylistArtworkBuffer(await fs.readFile(file), outputPath);
+  const buffer = await readOrRenderBrowseCover(cover);
+  await writePlaylistArtworkBuffer(buffer, outputPath);
 }
 
 type InitialArtwork = {
@@ -435,11 +435,13 @@ export class PlaylistManager {
       .catch(() => {});
 
     const flowsRoot = path.join(this.downloadRoot, AURRAL_FLOWS_DIR);
-    const { keepPlaylistStarsInLibrary } = await import("../subsonicLibraryService.ts");
+    const { keepPlaylistStarsInLibrary, keepStarredFlowSongs } =
+      await import("../subsonicLibraryService.ts");
     for (const playlistType of targets) {
       keepPlaylistStarsInLibrary(playlistType);
       const flowDir = path.join(flowsRoot, playlistType);
       try {
+        await keepStarredFlowSongs(playlistType);
         const { relocateSharedFilesBeforePlaylistRemoval } =
           await import("../downloadJobs/fileReuse.ts");
         await relocateSharedFilesBeforePlaylistRemoval(playlistType, {

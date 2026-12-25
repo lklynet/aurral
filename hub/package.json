@@ -5,12 +5,12 @@
   "type": "module",
   "dependencies": {
     "better-auth": "1.7.30",
-    "hono": "^5.0.1",
+    "hono": "^5.0.3",
     "obscenity": "0.4.6",
     "valibot": "^1.6.0"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261209.1",
-    "wrangler": "4.173.1"
+    "@cloudflare/workers-types": "5.20261216.1",
+    "wrangler": "4.176.0"
   }
 }

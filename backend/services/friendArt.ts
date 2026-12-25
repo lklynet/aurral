@@ -3,7 +3,7 @@ import * as v from "valibot";
 import { db } from "../config/db-sqlite.ts";
 import type { LibraryAlbumsRow } from "../db/rows.ts";
 import { dbOps } from "../db/helpers/index.ts";
-import { findDeezerAlbumCover } from "./apiClients/deezer.ts";
+import { findItunesAlbumCover } from "./apiClients/itunes.ts";
 import { guessArtistMbid } from "./artistMatch.ts";
 import { getArtistImage } from "./imageService.ts";
 import { getLibraryArtwork } from "./libraryArtwork.ts";
@@ -64,7 +64,7 @@ async function lookupAlbumArt(
     const cover = metadata?.cover || selectAlbumCover(metadata?.images)?.url;
     found = buildStableImageProxyUrl(cover);
   }
-  found ||= await findDeezerAlbumCover(artist, album, track);
+  found ||= await findItunesAlbumCover({ artistName: artist, albumTitle: album, trackName: track });
   return { found, transientError: state.transientError };
 }
 

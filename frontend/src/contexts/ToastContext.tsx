@@ -23,6 +23,7 @@ type ToastApi = {
   showInfo: (input: ToastInput) => string;
 };
 
+export const ActiveToasts = createContext<ToastItem[]>([]);
 const ToastContext = createContext<ToastApi | undefined>(undefined);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -79,7 +80,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   return (
     <ToastContext.Provider value={value}>
-      {children}
+      <ActiveToasts value={toasts}>{children}</ActiveToasts>
       <ToastContainer toasts={toasts} onDismiss={removeToast} />
     </ToastContext.Provider>
   );

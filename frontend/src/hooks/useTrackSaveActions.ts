@@ -19,6 +19,7 @@ type SaveTrack = {
   id: string;
   artistName: string;
   trackName: string;
+  artworkUrl?: string | null;
   libraryTrackId?: string | number | null;
   libraryAlbumId?: string | number | null;
 };

@@ -41,6 +41,14 @@ export function readYoutubeUpload(
   };
 }
 
+function cleanYoutubeTitleSegment(segment: string, requestedTitle: string | null | undefined) {
+  const trimmed = segment.trim();
+  if (!trimmed) return "";
+  const cleaned = stripPromoDescriptors(trimmed).trim();
+  if (cleaned && !isPromoGroup(cleaned)) return cleaned;
+  return titleSimilarity(requestedTitle, trimmed) === 1 ? trimmed : "";
+}
+
 // Video titles read "Artist - Title (Official Video)", "Title - Artist",
 // "Artist「Title」", or only "Title" on the artist's channel, often followed
 // by "| Album". The segment that names the artist is the artist; of the rest,
@@ -52,13 +60,19 @@ export function parseYoutubeTitle(
   requestedTitle: string | null | undefined,
 ) {
   const raw = String(title || "").trim();
-  const cleaned = stripPromoDescriptors(raw.replace(/[「『]([^」』]+)[」』]/gu, " - $1 - ")) || raw;
-  const segments = cleaned
+  const expanded = raw
+    .replaceAll("－", " - ")
+    .replaceAll("｜", " | ")
+    .replace(/[「『]([^」』]+)[」』]/gu, " - $1 - ");
+  const segments = expanded
     .split(/\s+\|\s+/u)
     .flatMap((part) => splitArtistTitleSegments(part) || [part])
-    .map((segment) => segment.trim())
-    .filter((segment) => segment && !isPromoGroup(segment));
-  if (segments.length === 0) return { title: cleaned, versionTitle: cleaned, artist: null };
+    .map((segment) => cleanYoutubeTitleSegment(segment, requestedTitle))
+    .filter(Boolean);
+  if (segments.length === 0) {
+    const fallback = stripPromoDescriptors(expanded) || raw;
+    return { title: fallback, versionTitle: fallback, artist: null };
+  }
   const scores = segments.map((segment) =>
     segments.length > 1 ? (bestArtistSimilarity(artistNames, segment) ?? 0) : 0,
   );
@@ -84,12 +98,30 @@ export function parseYoutubeTitle(
   };
 }
 
-// yt-dlp tags a file with YouTube's own track and artist when it has them.
-// Otherwise it splits the video title at its first dash, which puts the title
-// of "Title - Artist" in the artist tag, or it names the uploader as the
-// artist. Only then does the video title count: YouTube's own track title
+function pickYoutubeFileTitle(
+  tagTitle: string | null | undefined,
+  videoTitle: string | null | undefined,
+  fromTags: ReturnType<typeof parseYoutubeTitle>,
+  fromVideo: ReturnType<typeof parseYoutubeTitle> | null,
+  requestedTitle: string | null | undefined,
+) {
+  if (!fromVideo) return fromTags.title;
+  const tagFromVideoTitle =
+    !videoTitle || normalizeMatchText(videoTitle).includes(normalizeMatchText(tagTitle));
+  if (
+    tagFromVideoTitle &&
+    titleSimilarity(requestedTitle, fromVideo.title) >
+      titleSimilarity(requestedTitle, fromTags.title)
+  ) {
+    return fromVideo.title;
+  }
+  return fromTags.title;
+}
+
+// yt-dlp returns YouTube's own track and artist when it has them; otherwise
+// the video title and channel carry the evidence. YouTube's own track title
 // outranks the uploader's wording, and in "Six Feet Under - Song - AC/DC" the
-// tag names who performs the cover.
+// credit names who performs the cover.
 export function readYoutubeFile(
   {
     tagTitle,
@@ -107,25 +139,18 @@ export function readYoutubeFile(
 ) {
   const fromTags = parseYoutubeTitle(tagTitle, artistNames, requestedTitle);
   const fromVideo = videoTitle ? parseYoutubeTitle(videoTitle, artistNames, requestedTitle) : null;
-  const upload = readYoutubeUpload(videoTitle, channel, artistNames);
+  const upload = readYoutubeUpload(videoTitle || tagTitle, channel, artistNames);
   const uploader = normalizeMatchText(channelArtistName(channel));
   const credited = tagArtists
     .map(channelArtistName)
     .filter((name) => upload.channelArtist || !uploader || normalizeMatchText(name) !== uploader)
     .filter((name) => titleSimilarity(requestedTitle, name) < 1);
-  const tagFromVideoTitle =
-    !videoTitle || normalizeMatchText(videoTitle).includes(normalizeMatchText(tagTitle));
-  const title =
-    fromVideo &&
-    tagFromVideoTitle &&
-    titleSimilarity(requestedTitle, fromVideo.title) >
-      titleSimilarity(requestedTitle, fromTags.title)
-      ? fromVideo.title
-      : fromTags.title;
+  const title = pickYoutubeFileTitle(tagTitle, videoTitle, fromTags, fromVideo, requestedTitle);
+  const fallbackArtist = fromVideo?.artist || fromTags.artist || upload.channelArtist;
   return {
     title,
     versionTitle: [fromTags.versionTitle, fromVideo?.versionTitle].filter(Boolean).join(" "),
-    artists: credited.length ? credited : [fromVideo?.artist].filter(Boolean),
+    artists: credited.length ? credited : [fallbackArtist].filter(Boolean),
     officialAudio: upload.officialAudio,
   };
 }

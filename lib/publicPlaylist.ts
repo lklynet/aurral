@@ -27,3 +27,25 @@ export function creditKey(name: string) {
   for (let i = 0; i < value.length; i++) hash = Math.imul(hash ^ value.charCodeAt(i), 16777619);
   return hash;
 }
+
+export const shelfSchema = v.object({
+  playlists: v.array(
+    v.object({
+      id: v.string(),
+      title: v.string(),
+      handle: v.string(),
+      trackCount: v.number(),
+      publishedAt: v.number(),
+      artist: v.nullish(v.string(), null),
+      artists: v.optional(v.array(v.string())),
+      artistKeys: v.optional(playlistCreditsSchema),
+      artistCount: v.optional(v.number()),
+      style: v.optional(playlistStyleSchema),
+    }),
+  ),
+});
+export const playlistSchema = v.object({
+  id: v.string(),
+  handle: v.string(),
+  manifest: v.unknown(),
+});

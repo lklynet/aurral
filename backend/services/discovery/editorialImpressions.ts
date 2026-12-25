@@ -1,16 +1,10 @@
+import type { EditorialImpression } from "../../../lib/editorialScoring.ts";
 import { db } from "../../config/db-sqlite.ts";
 import type { EditorialImpressionsRow } from "../../db/rows.ts";
 
 const SHOWN_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 const MAX_RECORDED_PER_VIEW = 12;
 const recentShown = new Map<string, number>();
-
-export type EditorialImpression = {
-  lastShownAt: number;
-  shownCount: number;
-  lastOpenedAt: number;
-  lastPlayedAt: number;
-};
 
 const listStmt = db.prepare<
   [number],

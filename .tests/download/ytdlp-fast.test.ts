@@ -14,14 +14,11 @@ import {
 import {
   clearPrefetchedYtdlpExtractions,
   downloadAudioFast,
-  extractYoutubeSourceTags,
-  invalidatePrimedYoutubeSession,
   isPythonZipapp,
-  parseSetCookiesToNetscape,
   prefetchYtdlpExtract,
   resolveExecutablePath,
-  searchVideosFast,
   shutdownYtdlpWorkers,
+  toYoutubeSourceMetadata,
   warmUpYtdlpFast,
 } from "../../backend/services/ytdlpFast.ts";
 
@@ -48,40 +45,44 @@ if (hasFfmpeg) {
   ]);
 }
 
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
   shutdownYtdlpWorkers();
   clearPrefetchedYtdlpExtractions();
   clearPrefetchedYoutubeWebVideoSearches();
-  await invalidatePrimedYoutubeSession();
 });
 
 afterAll(async () => {
   shutdownYtdlpWorkers();
-  await invalidatePrimedYoutubeSession();
   await rm(tempDir, { recursive: true, force: true });
 });
 
-function stubYoutubeSessionFetch() {
-  return vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
-    const headers = new Headers();
-    headers.append(
-      "set-cookie",
-      "VISITOR_INFO1_LIVE=abc123; Domain=.youtube.com; Path=/; Secure; Expires=Wed, 01 Jan 2031 00:00:00 GMT",
-    );
-    headers.append("set-cookie", "YSC=xyz789; Domain=.youtube.com; Path=/; HttpOnly");
-    return new Response('<html>"visitorData":"CgtTestVisitor123"</html>', { status: 200, headers });
-  });
-}
-
-function createFakeZipapp(zipPath: string, pidLogPath: string) {
+function createFakeZipapp(zipPath: string, pidLogPath: string, primeLogPath?: string) {
   const moduleCode = [
     "import os, shutil, time",
     "from http.cookiejar import MozillaCookieJar",
+    "class _Req:",
+    "    def __init__(self, url, headers=None, extensions=None):",
+    "        self.url = url",
+    "class _Resp:",
+    '    def read(self): return b\'<html>"visitorData":"CgtPrime123"</html>\'',
+    "    def close(self): pass",
+    "class networking:",
+    "    Request = _Req",
     "class YoutubeDL:",
     "    def __init__(self, params=None):",
     "        self.params = dict(params or {})",
     "        self.cookiejar = MozillaCookieJar()",
+    "    def urlopen(self, req):",
+    ...(primeLogPath
+      ? [
+          `        with open(${JSON.stringify(primeLogPath)}, 'a') as f:`,
+          "            f.write(req.url + '\\n')",
+        ]
+      : []),
+    "        return _Resp()",
+    "    def get_info_extractor(self, name):",
+    "        return None",
     "    def extract_info(self, url, download=False):",
     `        with open(${JSON.stringify(pidLogPath)}, 'a') as f:`,
     "            f.write(str(os.getpid()) + '\\n')",
@@ -91,19 +92,6 @@ function createFakeZipapp(zipPath: string, pidLogPath: string) {
     "            raise RuntimeError('HTTP Error 429: Too Many Requests')",
     "        if 'hang-abort' in url:",
     "            time.sleep(30)",
-    "        if url.startswith('ytsearch'):",
-    "            return {",
-    "                'entries': [",
-    "                    {",
-    "                        'id': 'srch1111111',",
-    "                        'title': 'Radiohead - Creep',",
-    "                        'webpage_url': 'https://www.youtube.com/watch?v=srch1111111',",
-    "                        'channel': 'Radiohead',",
-    "                        'duration': 239,",
-    "                        'live_status': 'not_live',",
-    "                    }",
-    "                ]",
-    "            }",
     "        vid = url.split('v=')[-1].split('&')[0]",
     "        return {",
     "            'id': vid,",
@@ -135,35 +123,28 @@ function createFakeZipapp(zipPath: string, pidLogPath: string) {
   ]);
 }
 
-test("parseSetCookiesToNetscape formats YouTube Set-Cookie headers cleanly", () => {
-  const netscape = parseSetCookiesToNetscape([
-    "VISITOR_INFO1_LIVE=tok1; Domain=.youtube.com; Path=/; Secure; Expires=Wed, 01 Jan 2031 00:00:00 GMT",
-    "YSC=tok2; Domain=youtube.com; Path=/watch",
-  ]);
-  assert.match(netscape, /^# Netscape HTTP Cookie File\n/);
-  assert.match(netscape, /\.youtube\.com\tTRUE\t\/\tTRUE\t\d+\tVISITOR_INFO1_LIVE\ttok1/);
-  assert.match(netscape, /\.youtube\.com\tTRUE\t\/watch\tFALSE\t0\tYSC\ttok2/);
-});
-
-test("extractYoutubeSourceTags keeps YouTube Music dashes intact and splits video titles", () => {
+test("toYoutubeSourceMetadata preserves YouTube Music metadata and leaves video titles raw", () => {
   assert.deepEqual(
-    extractYoutubeSourceTags(
+    toYoutubeSourceMetadata(
       {
         title: "Hey Jude - Remastered 2015",
         track: "Hey Jude - Remastered 2015",
         artist: "The Beatles",
         album: "1 (Remastered)",
+        channel: "The Beatles - Topic",
       },
       true,
     ),
     {
       title: "Hey Jude - Remastered 2015",
-      artist: "The Beatles",
+      artists: ["The Beatles"],
       album: "1 (Remastered)",
+      videoTitle: "Hey Jude - Remastered 2015",
+      channel: "The Beatles - Topic",
     },
   );
   assert.deepEqual(
-    extractYoutubeSourceTags(
+    toYoutubeSourceMetadata(
       {
         title: "Shawn Mendes - Stitches (Official Audio)",
         uploader: "Random Channel",
@@ -171,20 +152,23 @@ test("extractYoutubeSourceTags keeps YouTube Music dashes intact and splits vide
       false,
     ),
     {
-      title: "Stitches (Official Audio)",
-      artist: "Shawn Mendes",
-      album: "",
+      title: "Shawn Mendes - Stitches (Official Audio)",
+      artists: [],
+      album: null,
+      videoTitle: "Shawn Mendes - Stitches (Official Audio)",
+      channel: "Random Channel",
     },
   );
 });
 
 test(
-  "persistent Python yt-dlp worker reuses one process, writes clean tags, aborts, and falls back on errors",
+  "persistent Python yt-dlp worker self-primes once, reuses one process, remuxes without throwaway tags, and handles errors",
   { skip: process.platform === "win32" || !hasPython3 || !hasFfmpeg },
   async () => {
     const zipPath = path.join(tempDir, "fake-yt-dlp");
     const pidLog = path.join(tempDir, "worker-pids.txt");
-    createFakeZipapp(zipPath, pidLog);
+    const primeLog = path.join(tempDir, "worker-primes.txt");
+    createFakeZipapp(zipPath, pidLog, primeLog);
     await chmod(zipPath, 0o755);
 
     const nodeScript = path.join(tempDir, "node-yt-dlp");
@@ -194,7 +178,20 @@ test(
     assert.equal(isPythonZipapp(zipPath).zipapp, true);
     assert.equal(isPythonZipapp(nodeScript).zipapp, false);
 
-    const fetchSpy = stubYoutubeSessionFetch();
+    // Non-zipapp binaries skip the fast path and fall through to standard CLI.
+    const dirNonZip = path.join(tempDir, "dl-nonzip");
+    await mkdir(dirNonZip, { recursive: true });
+    assert.equal(
+      await downloadAudioFast({
+        binary: nodeScript,
+        url: "https://music.youtube.com/watch?v=nonzip11111",
+        directory: dirNonZip,
+        isSong: true,
+        timeoutMs: 15_000,
+        allowInTest: true,
+      }),
+      null,
+    );
 
     const dir1 = path.join(tempDir, "dl1");
     const dir2 = path.join(tempDir, "dl2");
@@ -210,10 +207,15 @@ test(
       allowInTest: true,
     });
     assert.ok(out1);
-    const parsed1 = await parseFile(out1);
-    assert.equal(parsed1.common.title, "Hey Jude - Remastered 2015");
-    assert.equal(parsed1.common.artist, "The Beatles");
-    assert.equal(parsed1.common.album, "1 (Remastered)");
+    assert.deepEqual(out1.sourceMetadata, {
+      title: "Hey Jude - Remastered 2015",
+      artists: ["The Beatles"],
+      album: "1 (Remastered)",
+      videoTitle: "Hey Jude - Remastered 2015",
+      channel: "Music Channel",
+    });
+    const parsed1 = await parseFile(out1.path);
+    assert.equal(parsed1.common.title, undefined);
     assert.deepEqual(await readdir(dir1), ["song1111111.m4a"]);
 
     const out2 = await downloadAudioFast({
@@ -225,54 +227,19 @@ test(
       allowInTest: true,
     });
     assert.ok(out2);
-    const parsed2 = await parseFile(out2);
-    assert.equal(parsed2.common.title, "Creep (Official Audio)");
-    assert.equal(parsed2.common.artist, "Radiohead");
-
-    const searchEntries = await searchVideosFast({
-      binary: zipPath,
-      query: "Radiohead Creep",
-      limit: 5,
-      timeoutMs: 15_000,
-      allowInTest: true,
+    assert.deepEqual(out2.sourceMetadata, {
+      title: "Radiohead - Creep (Official Audio)",
+      artists: [],
+      album: null,
+      videoTitle: "Radiohead - Creep (Official Audio)",
+      channel: "Music Channel",
     });
-    assert.deepEqual(searchEntries, [
-      {
-        id: "srch1111111",
-        title: "Radiohead - Creep",
-        webpage_url: "https://www.youtube.com/watch?v=srch1111111",
-        url: null,
-        channel: "Radiohead",
-        uploader: null,
-        duration: 239,
-        live_status: "not_live",
-      },
-    ]);
-    assert.equal(
-      await searchVideosFast({
-        binary: zipPath,
-        query: "fail-403",
-        limit: 5,
-        timeoutMs: 15_000,
-        allowInTest: true,
-      }),
-      null,
-    );
-    await assert.rejects(
-      searchVideosFast({
-        binary: zipPath,
-        query: "fail-429",
-        limit: 5,
-        timeoutMs: 15_000,
-        allowInTest: true,
-      }),
-      /HTTP Error 429/,
-    );
 
     const pids = (await readFile(pidLog, "utf8")).trim().split("\n");
-    assert.equal(pids.length, 5);
+    assert.equal(pids.length, 2);
     assert.equal(new Set(pids).size, 1);
-    assert.equal(fetchSpy.mock.calls.length, 1);
+    const primes = (await readFile(primeLog, "utf8")).trim().split("\n");
+    assert.deepEqual(primes, ["https://www.youtube.com/"]);
 
     const dir403 = path.join(tempDir, "dl403");
     await mkdir(dir403, { recursive: true });
@@ -286,6 +253,21 @@ test(
     });
     assert.equal(fallbackResult, null);
     assert.deepEqual(await readdir(dir403), []);
+
+    // A 403 retires the stale-session worker so the next run spawns and primes fresh.
+    const dirAfter403 = path.join(tempDir, "dl-after-403");
+    await mkdir(dirAfter403, { recursive: true });
+    const recovered = await downloadAudioFast({
+      binary: zipPath,
+      url: "https://music.youtube.com/watch?v=song3333333",
+      directory: dirAfter403,
+      isSong: true,
+      timeoutMs: 15_000,
+      allowInTest: true,
+    });
+    assert.ok(recovered);
+    const primesAfter403 = (await readFile(primeLog, "utf8")).trim().split("\n");
+    assert.equal(primesAfter403.length, 2);
 
     const dir429 = path.join(tempDir, "dl429");
     await mkdir(dir429, { recursive: true });
@@ -315,53 +297,6 @@ test(
     });
     setTimeout(() => controller.abort(new Error("user cancelled")), 100);
     await assert.rejects(pending, /user cancelled/);
-  },
-);
-
-test(
-  "fast CLI path passes primed cookies and skips webpage/JS runtime before remuxing",
-  { skip: process.platform === "win32" || !hasFfmpeg },
-  async () => {
-    const cliPath = path.join(tempDir, "cli-yt-dlp");
-    const seenArgsPath = path.join(tempDir, "cli-args.json");
-    await writeFile(
-      cliPath,
-      [
-        `#!${process.execPath}`,
-        "const fs = require('node:fs');",
-        "const args = process.argv.slice(2);",
-        `fs.writeFileSync(${JSON.stringify(seenArgsPath)}, JSON.stringify(args));`,
-        "const output = args[args.indexOf('-o') + 1].replace('%(id)s', 'cli12345678').replace('%(ext)s', 'm4a');",
-        `fs.copyFileSync(${JSON.stringify(sampleAudio)}, output);`,
-        "console.log(JSON.stringify({ id: 'cli12345678', ext: 'm4a', title: 'Creep', track: 'Creep', artist: 'Radiohead', album: 'Pablo Honey' }));",
-      ].join("\n"),
-    );
-    await chmod(cliPath, 0o755);
-    stubYoutubeSessionFetch();
-
-    const dir = path.join(tempDir, "dl-cli");
-    await mkdir(dir, { recursive: true });
-    const out = await downloadAudioFast({
-      binary: cliPath,
-      url: "https://music.youtube.com/watch?v=cli12345678",
-      directory: dir,
-      isSong: true,
-      timeoutMs: 15_000,
-      allowInTest: true,
-    });
-    assert.ok(out);
-    const seenArgs: string[] = JSON.parse(await readFile(seenArgsPath, "utf8"));
-    assert.equal(seenArgs.includes("--no-js-runtimes"), true);
-    assert.equal(seenArgs.includes("--fixup"), true);
-    assert.equal(seenArgs.includes("--cookies"), true);
-    const extractorArgs = seenArgs[seenArgs.indexOf("--extractor-args") + 1] ?? "";
-    assert.match(extractorArgs, /player_skip=webpage,configs,initial_data/);
-    assert.match(extractorArgs, /visitor_data=CgtTestVisitor123/);
-
-    const parsed = await parseFile(out);
-    assert.equal(parsed.common.title, "Creep");
-    assert.equal(parsed.common.artist, "Radiohead");
-    assert.equal(parsed.common.album, "Pablo Honey");
   },
 );
 
@@ -456,21 +391,6 @@ test(
       ]);
       await chmod(zipPath, 0o755);
 
-      const originalFetch = globalThis.fetch;
-      vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-        const target =
-          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-        if (target === "https://www.youtube.com/") {
-          const headers = new Headers();
-          headers.append("set-cookie", "VISITOR_INFO1_LIVE=abc; Domain=.youtube.com; Path=/");
-          return new Response('<html>"visitorData":"CgtRangeTest"</html>', {
-            status: 200,
-            headers,
-          });
-        }
-        return originalFetch(input, init);
-      });
-
       warmUpYtdlpFast(zipPath, { allowInTest: true });
       const prefetched = await prefetchYtdlpExtract(
         zipPath,
@@ -494,10 +414,10 @@ test(
       assert.match(seenRanges[0] ?? "", /^bytes=0-/);
       const extractsAfterPrefetch = (await readFile(extractLog, "utf8")).trim().split("\n");
       assert.equal(extractsAfterPrefetch.length, 1);
-      const parsed1 = await parseFile(out1);
+      const parsed1 = await parseFile(out1.path);
       assert.ok((parsed1.format.duration ?? 0) > 75);
-      assert.equal(parsed1.common.title, "Get Lucky");
-      assert.equal(parsed1.common.artist, "Daft Punk");
+      assert.equal(out1.sourceMetadata.title, "Get Lucky");
+      assert.deepEqual(out1.sourceMetadata.artists, ["Daft Punk"]);
 
       failRange = true;
       const dir2 = path.join(tempDir, "dl-range-fallback");
@@ -511,9 +431,9 @@ test(
         allowInTest: true,
       });
       assert.ok(out2);
-      const parsed2 = await parseFile(out2);
+      const parsed2 = await parseFile(out2.path);
       assert.ok((parsed2.format.duration ?? 0) < 3);
-      assert.equal(parsed2.common.title, "Get Lucky");
+      assert.equal(out2.sourceMetadata.title, "Get Lucky");
     } finally {
       server.close();
     }

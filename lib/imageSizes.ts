@@ -15,11 +15,17 @@ const DEEZER_WIDTHS = [120, 250, 500, DEEZER_MAX_WIDTH];
 const APPLE_COVER =
   /^(https:\/\/is\d+(?:-ssl)?\.mzstatic\.com\/image\/thumb\/[^?#]+\/)600x600(bb\.[a-z]+)$/i;
 const APPLE_COVER_WIDTHS = [100, 250, 500, 600];
+const CAA_CDN_ORIGIN = "https://caa.aurral.org/release/";
+const CAA_RELEASE =
+  /^https?:\/\/(?:coverartarchive\.org\/release|imagecache\.lidarr\.audio\/v1\/caa)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/\d+)(?:-(250|500|1200))?(\.(?:jpg|jpeg|png))(?=[?#]|$)/i;
+const CAA_CDN_RELEASE =
+  /^https:\/\/caa\.aurral\.org\/release\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/\d+)(?:-(250|500|1200))?(\.(?:jpg|jpeg|png))(?=[?#]|$)/i;
 const CAA_COVER =
   /^(https?:\/\/coverartarchive\.org\/release\/[^/?#]+\/[^/?#]+)-(?:250|500|1200)(\.[a-z]+)$/i;
 const LIDARR_COVER =
   /^(https?:\/\/imagecache\.lidarr\.audio\/v1\/caa\/[^/?#]+\/[^/?#]+)-(?:250|500|1200)(\.[a-z]+)$/i;
 const COVER_ARCHIVE_WIDTHS = [250, 500, 1200];
+const TICKETMASTER = /^(https:\/\/s\d+\.ticketm\.net\/dam\/[ae]\/[a-f0-9]{3}\/[a-f0-9-]+_)SOURCE$/i;
 const ARTIST_PHOTO = /^https?:\/\/r2\.theaudiodb\.com\/images\/media\/artist\/thumb\/[^/?#]+$/i;
 const WIKIMEDIA_COMMONS =
   /^(https:\/\/upload\.wikimedia\.org\/wikipedia\/commons)\/([0-9a-f]\/[0-9a-f]{2}\/([^/?#]+\.(?:jpe?g|png)))$/i;
@@ -39,10 +45,51 @@ const sizedAurralCover = (url: string, fullWidth: number): ImageSize[] => [
   { url, width: fullWidth },
 ];
 
+function parseCaaRelease(url: string) {
+  const match = url.match(CAA_RELEASE) ?? url.match(CAA_CDN_RELEASE);
+  const path = match?.[1];
+  const ext = match?.[3];
+  if (!path || !ext) return null;
+  return {
+    path: path.toLowerCase(),
+    size: match[2] ?? null,
+    ext: ext.toLowerCase(),
+    fromOrigin: CAA_RELEASE.test(url),
+  };
+}
+
+function caaImageSizes(url: string): ImageSize[] | null {
+  const caaRelease = parseCaaRelease(url);
+  if (caaRelease?.size) {
+    const base = `${CAA_CDN_ORIGIN}${caaRelease.path}`;
+    return COVER_ARCHIVE_WIDTHS.map((width) => ({
+      url: `${base}-${width}${caaRelease.ext}`,
+      width,
+    }));
+  }
+  const archiveCover = url.match(CAA_COVER) ?? url.match(LIDARR_COVER);
+  if (!archiveCover) return null;
+  return COVER_ARCHIVE_WIDTHS.map((width) => ({
+    url: `${archiveCover[1]}-${width}${archiveCover[2]}`,
+    width,
+  }));
+}
+
+export function preferredImage(url: string) {
+  const release = parseCaaRelease(url);
+  if (!release?.fromOrigin) return url;
+  const suffix = release.size ? `-${release.size}` : "";
+  return `${CAA_CDN_ORIGIN}${release.path}${suffix}${release.ext}`;
+}
+
 export function originalImage(url: string) {
   const deezer = url.match(DEEZER);
   if (deezer && Number(deezer[2]) < DEEZER_MAX_WIDTH) {
     return `${deezer[1]}${DEEZER_MAX_WIDTH}x${DEEZER_MAX_WIDTH}${deezer[3]}`;
+  }
+  const caaRelease = parseCaaRelease(url);
+  if (caaRelease && !caaRelease.fromOrigin) {
+    return `https://coverartarchive.org/release/${caaRelease.path}${caaRelease.ext}`;
   }
   return url.replace(CAA_COVER, "$1$2").replace(LIDARR_COVER, "$1$2");
 }
@@ -69,13 +116,16 @@ export function imageSizes(url: string): ImageSize[] {
       width,
     }));
   }
-  const archiveCover = url.match(CAA_COVER) ?? url.match(LIDARR_COVER);
-  if (archiveCover) {
-    return COVER_ARCHIVE_WIDTHS.map((width) => ({
-      url: `${archiveCover[1]}-${width}${archiveCover[2]}`,
-      width,
-    }));
+  const show = url.match(TICKETMASTER);
+  if (show) {
+    return [
+      { url: show[1] + "ARTIST_PAGE_3_2.jpg", width: 305 },
+      { url: show[1] + "RETINA_PORTRAIT_3_2.jpg", width: 640 },
+      { url: show[1] + "RETINA_LANDSCAPE_16_9.jpg", width: 1136 },
+    ];
   }
+  const archiveSizes = caaImageSizes(url);
+  if (archiveSizes) return archiveSizes;
   if (ARTIST_PHOTO.test(url)) {
     return [
       { url: `${url}/small`, width: 240 },

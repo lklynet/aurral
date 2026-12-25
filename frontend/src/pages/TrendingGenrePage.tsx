@@ -13,10 +13,14 @@ import {
   SkeletonStatus,
 } from "../components/Skeletons";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
-import { resolveAlbumPath, resolveArtistPath } from "../navigation/resolveLinks.ts";
 import { trendingGenreQueryOptions } from "../queryOptions.ts";
 import { asApiError } from "../utils/api/core.ts";
-import { mapPreviewTracks, type PreviewTrack } from "./deezerPreviewTracks.ts";
+import {
+  getPreviewAlbumLink,
+  getPreviewArtistLink,
+  mapPreviewTracks,
+  type PreviewTrack,
+} from "./deezerPreviewTracks.ts";
 import { getApiErrorMessage } from "../utils/api/errors.ts";
 import {
   PlaylistTracksPanel,
@@ -44,21 +48,8 @@ export default function TrendingGenrePage() {
   const playback = usePlaylistTrackPlayback({ tracks, playbackSource });
   const trackSaveActions = useTrackSaveActions();
 
-  const getArtistLink = (track: PreviewTrack) => {
-    const to = resolveArtistPath({ name: track.artistName });
-    return to ? { to } : null;
-  };
-  const getAlbumLink = (track: PreviewTrack) => {
-    const to = resolveAlbumPath({
-      artistName: track.artistName,
-      albumName: track.albumName,
-      deezerAlbumId: track.deezerAlbumId,
-      trackName: track.trackName,
-    });
-    return to ? { to } : null;
-  };
-  const openLink = (link: { to: string } | null) => {
-    if (link) navigate(link.to);
+  const openLink = (link: { to: string; state?: unknown } | null) => {
+    if (link) navigate(link.to, { state: link.state });
   };
 
   if (isPending) {
@@ -147,10 +138,10 @@ export default function TrendingGenrePage() {
         loading={false}
         playbackSource={playbackSource}
         emptyMessage="This chart has no tracks."
-        onNavigateArtist={(track: PreviewTrack) => openLink(getArtistLink(track))}
-        onNavigateAlbum={(track: PreviewTrack) => openLink(getAlbumLink(track))}
-        getArtistLink={getArtistLink}
-        getAlbumLink={getAlbumLink}
+        onNavigateArtist={(track: PreviewTrack) => openLink(getPreviewArtistLink(track))}
+        onNavigateAlbum={(track: PreviewTrack) => openLink(getPreviewAlbumLink(track))}
+        getArtistLink={getPreviewArtistLink}
+        getAlbumLink={getPreviewAlbumLink}
         {...trackSaveActions}
       />
     </CollectionPage>

@@ -157,7 +157,10 @@ function linkedIds(key: string) {
     const album = music.albumByNumber.get(Number(value));
     return album ? [{ recordingId: null, albumId: album.id, artistId: album.artist.id }] : [];
   }
-  const artist = kind === "deezer-artist" ? music.artistByNumber.get(Number(value)) : null;
+  const artist =
+    kind === "deezer-artist" || kind === "apple-artist"
+      ? music.artistByNumber.get(Number(value))
+      : null;
   return artist ? [{ recordingId: null, albumId: null, artistId: artist.id }] : [];
 }
 
@@ -531,7 +534,27 @@ function handleLabelRoute(url: URL, response: ServerResponse): boolean {
   return true;
 }
 
+function handleEditorial(url: URL, response: ServerResponse): boolean {
+  if (url.pathname === "/v1/editorial") {
+    send(response, 200, playlistPools.editorial);
+    return true;
+  }
+  if (url.pathname.startsWith("/v1/editorial/")) {
+    const edition = playlistPools.editions.get(url.pathname.slice("/v1/editorial/".length));
+    if (edition) send(response, 200, { ...edition, description: "", relatedIds: [] });
+    else send(response, 404, { error: "Editorial playlist not found" });
+    return true;
+  }
+  if (url.pathname.startsWith("/v1/editorial-artists/")) {
+    const prefix = url.pathname.slice("/v1/editorial-artists/".length);
+    send(response, 200, { artists: playlistPools.membership.get(prefix) ?? {} });
+    return true;
+  }
+  return false;
+}
+
 function handlePlaylistPools(url: URL, response: ServerResponse): boolean {
+  if (handleEditorial(url, response)) return true;
   if (url.pathname === "/v1/playlists") {
     send(response, 200, { genres: playlistPools.genres, playlists: playlistPools.playlists });
     return true;
@@ -554,6 +577,40 @@ function handlePlaylistPools(url: URL, response: ServerResponse): boolean {
     return true;
   }
   return false;
+}
+
+function chartResults(kind: string) {
+  if (kind === "songs")
+    return music.hits.slice(0, 100).map((track) => ({
+      id: String(track.number),
+      name: track.title,
+      durationMs: track.durationMs,
+      artistName: track.artist.name,
+      artistId: String(track.artist.number),
+      artworkUrl100: track.album.cover ?? "",
+      releaseDate: releaseDate(track.album),
+      genres: track.artist.genres.slice(0, 2).map((name) => ({ name })),
+    }));
+  return music.popular
+    .flatMap((artist) =>
+      artist.albums.slice(0, 1).map((album) => ({
+        id: String(album.number),
+        name: album.title,
+        artistName: artist.name,
+        artistId: String(artist.number),
+        artworkUrl100: album.cover ?? "",
+        releaseDate: releaseDate(album),
+        genres: artist.genres.slice(0, 2).map((name) => ({ name })),
+      })),
+    )
+    .slice(0, 100);
+}
+
+function handleChartRoute(url: URL, response: ServerResponse) {
+  const kind = /^\/v1\/charts\/[a-z]{2}\/(songs|albums)$/.exec(url.pathname)?.[1];
+  if (!kind) return false;
+  send(response, 200, { feed: { results: chartResults(kind) } });
+  return true;
 }
 
 function handleCatalogueInfoRoute(url: URL, response: ServerResponse): boolean {
@@ -607,6 +664,14 @@ function handleCatalogueInfoRoute(url: URL, response: ServerResponse): boolean {
   return true;
 }
 
+const routes = [
+  handleEntityLookup,
+  handlePlaylistPools,
+  handleChartRoute,
+  handleCatalogueInfoRoute,
+  handleSearchRoute,
+];
+
 createServer((request, response) => {
   const url = new URL(request.url ?? "/", "http://eden");
   const fault = readFault();
@@ -621,10 +686,7 @@ createServer((request, response) => {
   if (recordingId) {
     return send(response, 200, { tracks: relatedTracks(music, recordingId) });
   }
-  if (handleEntityLookup(url, response)) return;
-  if (handlePlaylistPools(url, response)) return;
-  if (handleCatalogueInfoRoute(url, response)) return;
-  if (handleSearchRoute(url, response)) return;
+  if (routes.some((handle) => handle(url, response))) return;
   if (url.pathname === "/health") {
     return send(response, 200, { artists: catalogue.artists.size, albums: catalogue.albums.size });
   }

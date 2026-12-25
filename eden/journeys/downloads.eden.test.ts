@@ -6,6 +6,7 @@ import path from "node:path";
 import * as v from "valibot";
 import { afterAll, test } from "vite-plus/test";
 import { AurralApi } from "../aurral.ts";
+import { WORLD_RELEASES } from "../library/generate.ts";
 import { LIDARR_API_KEY } from "../services/lidarr.ts";
 import type { ServiceName } from "../services/index.ts";
 import { local } from "../services/service.ts";
@@ -94,6 +95,10 @@ test("a listener can preview and seek without creating a download", async () => 
   const url = `${endpoint}?${query}&token=${listener.token}`;
   const jobs = () => aurralRows("SELECT id FROM download_jobs WHERE track_name = ?", song.title);
   const before = jobs();
+  const withoutDuration = new URL(url);
+  withoutDuration.searchParams.delete("durationMs");
+  withoutDuration.searchParams.set("prepare", "resolve");
+  assert.equal((await fetch(withoutDuration)).status, 204);
   assert.equal((await fetch(url + "&prepare=buffer")).status, 204);
   for (const start of [0, 1200000]) {
     const response = await fetch(url, { headers: { range: `bytes=${start}-${start + 15}` } });
@@ -228,6 +233,143 @@ test("a listener can choose a download while a track is waiting for review", asy
   assert.ok(pick);
   await api.post(route + "/select", { sessionId, resultId: pick.id });
   await until("the selected file to be imported", async () => status() === "done");
+});
+
+test("a user can resolve a missing track via manual search URL, preview, and browser upload", async () => {
+  await leaveOn((source) => source === "ytdlp");
+  const release = worldRelease(13);
+  const sample = release.files[0];
+  assert.ok(sample);
+
+  const { jobId } = v.parse(
+    v.object({ jobId: v.string() }),
+    await api.post("/library/downloads/track", {
+      artistName: "Slowdive",
+      trackName: "Manual Search URL Test",
+    }),
+  );
+  const statusOf = (id: string) =>
+    aurralRows("SELECT status FROM download_jobs WHERE id = ?", id)[0]?.status;
+  await until("the missing track to fail", async () => statusOf(jobId) === "failed");
+
+  const sourcesPayload = v.parse(
+    v.object({
+      sources: v.array(
+        v.object({
+          id: v.string(),
+          defaultQuery: v.string(),
+          supportsUrl: v.boolean(),
+        }),
+      ),
+      context: v.object({
+        trackName: v.nullable(v.string()),
+        canUpload: v.boolean(),
+      }),
+    }),
+    await api.get(`/playlists/jobs/${jobId}/manual-search/sources?mode=missing`),
+  );
+  const ytdlp = sourcesPayload.sources.find((source) => source.id === "ytdlp");
+  assert.ok(ytdlp);
+  assert.equal(ytdlp.defaultQuery, "Slowdive Manual Search URL Test");
+  assert.equal(ytdlp.supportsUrl, true);
+  assert.equal(sourcesPayload.context.trackName, "Manual Search URL Test");
+  assert.equal(sourcesPayload.context.canUpload, true);
+
+  const route = `/playlists/jobs/${jobId}/manual-search`;
+  const textSearch = v.parse(
+    v.object({
+      results: v.array(
+        v.object({
+          id: v.string(),
+          title: v.string(),
+          previewable: v.boolean(),
+          externalUrl: v.nullable(v.string()),
+        }),
+      ),
+    }),
+    await api.post(route, {
+      mode: "missing",
+      sourceId: "ytdlp",
+      input: `${release.artist} ${sample.title}`,
+    }),
+  );
+  const matched = textSearch.results.find(
+    (entry) => entry.title === sample.title && entry.externalUrl,
+  );
+  assert.ok(matched?.externalUrl);
+  assert.equal(matched.previewable, true);
+
+  const urlSearch = v.parse(
+    v.object({
+      sessionId: v.string(),
+      results: v.array(v.object({ id: v.string(), title: v.string(), previewable: v.boolean() })),
+    }),
+    await api.post(route, {
+      mode: "missing",
+      sourceId: "ytdlp",
+      input: matched.externalUrl,
+    }),
+  );
+  assert.equal(urlSearch.results.length, 1);
+  const directPick = urlSearch.results[0];
+  assert.ok(directPick);
+  assert.equal(directPick.previewable, true);
+
+  const previewRes = await fetch(
+    `${api.base}/api${route}/preview?${new URLSearchParams({
+      sessionId: urlSearch.sessionId,
+      resultId: directPick.id,
+      token: api.token ?? "",
+    })}`,
+    { headers: { range: "bytes=0-15" } },
+  );
+  assert.equal(previewRes.status, 206);
+  assert.equal((await previewRes.arrayBuffer()).byteLength, 16);
+
+  await api.post(`${route}/select`, {
+    sessionId: urlSearch.sessionId,
+    resultId: directPick.id,
+  });
+  await until("the URL-selected file to be imported", async () => statusOf(jobId) === "done");
+
+  const { jobId: uploadJobId } = v.parse(
+    v.object({ jobId: v.string() }),
+    await api.post("/library/downloads/track", {
+      artistName: "Slowdive",
+      trackName: "Manual Upload Test",
+    }),
+  );
+  await until("the second missing track to fail", async () => statusOf(uploadJobId) === "failed");
+
+  const librarySearch = v.parse(
+    v.object({ files: v.array(v.object({ fileId: v.number() })) }),
+    await api.get(`/playlists/jobs/${uploadJobId}/library-files?q=Come%20Together`),
+  );
+  const libraryFileId = librarySearch.files[0]?.fileId;
+  assert.ok(libraryFileId);
+  const libraryStreamRes = await fetch(
+    `${api.base}/api/playlists/jobs/${uploadJobId}/library-files/${libraryFileId}/stream?${new URLSearchParams({ token: api.token ?? "" })}`,
+    { headers: { range: "bytes=0-15" } },
+  );
+  assert.equal(libraryStreamRes.status, 206);
+  assert.equal((await libraryStreamRes.arrayBuffer()).byteLength, 16);
+
+  const flacBytes = await readFile(
+    path.join(paths.world, WORLD_RELEASES, release.name, sample.name),
+  );
+  const uploadRes = await fetch(
+    `${api.base}/api/playlists/jobs/${uploadJobId}/upload-file?filename=${encodeURIComponent(sample.name)}&mode=missing`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${api.token ?? ""}`,
+        "content-type": "audio/flac",
+      },
+      body: flacBytes,
+    },
+  );
+  assert.equal(uploadRes.status, 200, await uploadRes.text());
+  assert.equal(statusOf(uploadJobId), "done");
 });
 
 test("a failed standalone request can stop daily searches from Activity", async () => {

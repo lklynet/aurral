@@ -917,6 +917,39 @@ test("yt-dlp keeps a chosen Manual Search result through YouTube's limit", async
   assert.equal(downloadTracker.getJob(jobId)?.status, "done");
 });
 
+test("ListenBrainz previews without a duration need an exact YouTube Music match", async () => {
+  const youtube = await import("../../backend/services/apiClients/youtube.ts");
+  const song = {
+    id: "FfaeB0jZAso",
+    title: "I Caught Fire",
+    artists: ["The Used"],
+    album: "In Love and Death",
+    durationSec: 205,
+    cover: null,
+  };
+  vi.spyOn(youtube, "prefetchYoutubeSongSearch").mockResolvedValue([song]);
+  const videos = vi.spyOn(youtube, "prefetchYoutubeWebVideoSearch").mockResolvedValue([]);
+  const client = getDownloadClient("ytdlp");
+  vi.spyOn(client, "warmUp").mockImplementation(() => {});
+  const preview = vi.spyOn(client, "previewAudio").mockResolvedValue({
+    info: { id: song.id, ext: "m4a" },
+    url: "https://audio.googlevideo.com/preview",
+    filesize: 1234,
+    httpHeaders: {},
+  });
+  const track = { artistName: "The Used", trackName: song.title, albumName: song.album };
+  assert.equal((await resolvePreviewHere(track))?.info.id, song.id);
+  assert.equal(
+    (await resolvePreviewHere({ ...track, albumName: null }, undefined, "hover"))?.info.id,
+    song.id,
+  );
+  assert.equal(videos.mock.calls.length, 0);
+  assert.equal(await resolvePreviewHere({ ...track, albumName: "Other Album" }), null);
+  assert.equal(await resolvePreviewHere({ ...track, artistName: "Other Artist" }), null);
+  assert.equal(await resolvePreviewHere({ ...track, durationMs: 300_000 }), null);
+  assert.equal(preview.mock.calls.length, 2);
+});
+
 test("a preview uses the official video when YouTube Music only has a longer version", async () => {
   const youtube = await import("../../backend/services/apiClients/youtube.ts");
   vi.spyOn(youtube, "prefetchYoutubeSongSearch").mockResolvedValue([
@@ -1182,5 +1215,57 @@ test("prepareFastYtdlpTrackHere respects busy downloads by default and bypasses 
 
   assert.equal(await prepareFastYtdlpTrackHere(track, { bypassBusyCheck: true }), true);
   assert.deepEqual(prefetchedUrls, ["https://music.youtube.com/watch?v=a5uQMwRMHcs"]);
+  resetFastYtdlpPrepareState();
+});
+
+test("prepareFastYtdlpTrackHere skips non-active live statuses and keeps searching for official audio", async () => {
+  resetFastYtdlpPrepareState();
+  clearPrefetchedYoutubeSongSearches();
+  clearPrefetchedYoutubeWebVideoSearches();
+  const youtube = await import("../../backend/services/apiClients/youtube.ts");
+  vi.spyOn(youtube, "prefetchYoutubeSongSearch").mockResolvedValue([]);
+  const videoSearch = vi
+    .spyOn(youtube, "prefetchYoutubeWebVideoSearch")
+    .mockImplementation(async (query) =>
+      query.endsWith("official audio")
+        ? [
+            {
+              id: "off11111111",
+              title: "Artist Name - Target Song",
+              url: "https://www.youtube.com/watch?v=off11111111",
+              channel: "Artist Name - Topic",
+              durationSec: 200,
+              liveStatus: "",
+            },
+          ]
+        : [
+            {
+              id: "waslive1111",
+              title: "Artist Name - Target Song",
+              url: "https://www.youtube.com/watch?v=waslive1111",
+              channel: "Artist Name - Topic",
+              durationSec: 200,
+              liveStatus: "was_live",
+            },
+          ],
+    );
+  const ytdlp = getDownloadClient("ytdlp");
+  const prefetchedUrls: string[] = [];
+  vi.spyOn(ytdlp, "warmUp").mockImplementation(() => {});
+  vi.spyOn(ytdlp, "prefetchAudio").mockImplementation((url: string) => {
+    prefetchedUrls.push(url);
+    return Promise.resolve(null);
+  });
+
+  assert.equal(
+    await prepareFastYtdlpTrackHere({
+      artistName: "Artist Name",
+      trackName: "Target Song",
+      durationMs: 200_000,
+    }),
+    true,
+  );
+  assert.equal(videoSearch.mock.calls.length, 2);
+  assert.deepEqual(prefetchedUrls, ["https://www.youtube.com/watch?v=off11111111"]);
   resetFastYtdlpPrepareState();
 });

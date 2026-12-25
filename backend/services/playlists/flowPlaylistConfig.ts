@@ -576,6 +576,11 @@ const linkLibraryTrackForJobStmt = db.prepare<[number, number | null, string]>(`
   SET library_track_id = ?, library_album_id = coalesce(?, library_album_id)
   WHERE canonical_job_id = ?
 `);
+const replaceLibraryTrackForJobStmt = db.prepare<[number, number | null, string]>(`
+  UPDATE playlist_tracks
+  SET library_track_id = ?, library_album_id = ?
+  WHERE canonical_job_id = ?
+`);
 const reconcileUnlinkedLibraryTracksStmt = db.prepare(`
   UPDATE playlist_tracks
   SET library_track_id = (
@@ -1090,6 +1095,24 @@ export const flowPlaylistConfig = {
     if (result.changes > 0) {
       bumpRevisionStmt.run();
       invalidateFlowPlaylistConfigCache();
+    }
+    return result.changes;
+  },
+
+  replaceLibraryTrackForJob(
+    canonicalJobId: string | null | undefined,
+    libraryTrackId: number | null | undefined,
+    libraryAlbumId: number | null | undefined = null,
+    { invalidateCache = true }: { invalidateCache?: boolean } = {},
+  ) {
+    const jobId = String(canonicalJobId || "").trim();
+    if (!jobId || !libraryTrackId || !hasLibraryTrackStmt.get(libraryTrackId)) return 0;
+    const validAlbumId =
+      libraryAlbumId && hasLibraryAlbumStmt.get(libraryAlbumId) ? libraryAlbumId : null;
+    const result = replaceLibraryTrackForJobStmt.run(libraryTrackId, validAlbumId, jobId);
+    if (result.changes > 0) {
+      bumpRevisionStmt.run();
+      if (invalidateCache) invalidateFlowPlaylistConfigCache();
     }
     return result.changes;
   },

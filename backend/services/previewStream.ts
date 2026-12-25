@@ -7,7 +7,12 @@ import {
   requestDownloadOwner,
 } from "./downloadJobs/downloadOwnerClient.ts";
 import { fetchAudioRange, type ExtractedDirectAudio } from "./ytdlpFast.ts";
-import { resolvePreviewHere, type FastYtdlpPrepareTrack } from "./ytdlpPrepare.ts";
+import {
+  resolvePreviewHere,
+  resolvePreviewUrlHere,
+  type FastYtdlpPrepareTrack,
+} from "./ytdlpPrepare.ts";
+import { parseYoutubeVideoUrl } from "./ytdlpClient.ts";
 
 const HEAD = 64 * 1024;
 const BLOCK = 1024 * 1024;
@@ -37,7 +42,7 @@ function resolve(
   const lookup = () =>
     isDownloadOwnerProcess()
       ? resolvePreviewHere(track, id, purpose)
-      : requestDownloadOwner("resolvePreview", [track, id, purpose], { timeoutMs: 6000 });
+      : requestDownloadOwner("resolvePreview", [track, id, purpose]);
   const work = cached ? cached.promise.then((audio) => audio ?? lookup()) : lookup();
   const promise = work
     .catch(() => null)
@@ -78,8 +83,57 @@ async function fetchPreviewRange(source: string, init: RequestInit) {
   }
 }
 
+type Box = { type: string; start: number; end: number };
+
+function* boxesIn(data: Buffer, { start, end }: Omit<Box, "type">): Generator<Box> {
+  for (let at = start; at + 8 <= end;) {
+    const size = data.readUInt32BE(at);
+    if (size < 8) return;
+    const type = data.toString("latin1", at + 4, at + 8);
+    yield { type, start: at + 8, end: Math.min(at + size, end) };
+    at += size;
+  }
+}
+
+/**
+ * YouTube's fragmented MP4 gives the track's length in `mdhd` and again in its
+ * fragments. Safari and iOS add the two, so a song reads twice as long and
+ * never ends. Clearing `mdhd` leaves the fragments' length and every offset.
+ */
+function clearTrackLength(data: Buffer) {
+  const find = (parent: Omit<Box, "type"> | undefined, type: string) =>
+    parent && boxesIn(data, parent).find((box) => box.type === type);
+  const moov = find({ start: 0, end: data.length }, "moov");
+  const mdhd = find(find(find(moov, "trak"), "mdia"), "mdhd");
+  if (!mdhd || !find(moov, "mvex")) return;
+  const [offset, length] = data[mdhd.start] === 1 ? [24, 8] : [16, 4];
+  if (mdhd.start + offset + length > mdhd.end) return;
+  data.fill(0, mdhd.start + offset, mdhd.start + offset + length);
+}
+
+type ResolveExpired = (expired: ExtractedDirectAudio) => Promise<ExtractedDirectAudio | null>;
+
+function resolveUrl(videoUrl: string, expired?: ExtractedDirectAudio) {
+  const key = `url:${videoUrl}`;
+  const cached = expired ? undefined : resolutions.get(key);
+  if (cached) return cached.promise;
+  const id = expired?.info.id ?? undefined;
+  const lookup = () =>
+    isDownloadOwnerProcess()
+      ? resolvePreviewUrlHere(videoUrl, id)
+      : requestDownloadOwner("resolvePreviewUrl", [videoUrl, id]);
+  const promise = lookup()
+    .catch(() => null)
+    .then((audio) => {
+      if (!audio && resolutions.get(key)?.promise === promise) resolutions.delete(key);
+      return audio;
+    });
+  resolutions.set(key, { purpose: "preview", promise });
+  return promise;
+}
+
 async function downloadBlock(
-  track: FastYtdlpPrepareTrack,
+  refreshExpired: ResolveExpired,
   audio: ExtractedDirectAudio,
   offset: number,
   signal: AbortSignal,
@@ -92,7 +146,7 @@ async function downloadBlock(
   } catch (error) {
     if (signal.aborted || !(error instanceof Error) || !error.message.includes("HTTP Error 403"))
       throw error;
-    const fresh = await resolve(track, "preview", audio);
+    const fresh = await refreshExpired(audio);
     if (
       !fresh ||
       fresh.info.id !== audio.info.id ||
@@ -103,11 +157,12 @@ async function downloadBlock(
     await load(fresh);
     Object.assign(audio, fresh);
   }
+  if (offset === 0 && audio.info.ext === "m4a") clearTrackLength(data);
   return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
 }
 
 async function getBlock(
-  track: FastYtdlpPrepareTrack,
+  refreshExpired: ResolveExpired,
   audio: ExtractedDirectAudio,
   offset: number,
   signal: AbortSignal,
@@ -121,7 +176,7 @@ async function getBlock(
     if (pending.size >= 12 || youtubeLimited()) throw new Error("Preview source busy");
     const controller = new AbortController();
     const bytes = downloadBlock(
-      track,
+      refreshExpired,
       audio,
       offset,
       AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
@@ -175,15 +230,33 @@ export async function previewStream(
     !["m4a", "webm", "mp3"].includes(audio.info.ext)
   )
     return null;
+  const refreshExpired: ResolveExpired = (expired) => resolve(track, "preview", expired);
   if (prepare) {
-    if (prepare === "buffer") await getBlock(track, audio, 0, request.signal);
+    if (prepare === "buffer") await getBlock(refreshExpired, audio, 0, request.signal);
     return new Response(null, { status: 204 });
   }
-  return streamAudio(track, audio, request, audioContentType(audio.info.ext));
+  return streamAudio(refreshExpired, audio, request, audioContentType(audio.info.ext));
+}
+
+export async function previewYoutubeUrlStream(videoUrl: string, request: Request) {
+  if (!getDownloadClient("ytdlp").isEnabled() || youtubeLimited()) return null;
+  const parsed = parseYoutubeVideoUrl(videoUrl);
+  if (!parsed) return null;
+  const audio = await resolveUrl(parsed.url);
+  if (
+    !audio ||
+    !audio.info.id ||
+    !audio.info.ext ||
+    !["m4a", "webm", "mp3"].includes(audio.info.ext)
+  ) {
+    return null;
+  }
+  const refreshExpired: ResolveExpired = (expired) => resolveUrl(parsed.url, expired);
+  return streamAudio(refreshExpired, audio, request, audioContentType(audio.info.ext));
 }
 
 async function streamAudio(
-  track: FastYtdlpPrepareTrack,
+  refreshExpired: ResolveExpired,
   audio: ExtractedDirectAudio,
   request: Request,
   contentType: string,
@@ -207,7 +280,7 @@ async function streamAudio(
   let position = start;
   const next = async () => {
     const offset = position < HEAD ? 0 : HEAD + Math.floor((position - HEAD) / BLOCK) * BLOCK;
-    const data = await getBlock(track, audio, offset, signal);
+    const data = await getBlock(refreshExpired, audio, offset, signal);
     const slice = data.subarray(position - offset, end - offset + 1);
     position += slice.length;
     return slice;

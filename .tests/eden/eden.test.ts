@@ -41,6 +41,8 @@ import { outsideByHost } from "../../eden/outside/index.ts";
 import { indexMusic } from "../../eden/outside/music.ts";
 import { buildPlaylistPools } from "../../eden/metadata/playlistPools.ts";
 import {
+  editorialIndexSchema,
+  editorialTracksSchema,
   playlistIndexSchema,
   publishedTracksSchema,
   playlistPoolSchema,
@@ -150,6 +152,13 @@ test("the outside stand-ins answer in the shapes Aurral's clients read", async (
   });
   const documents = buildPlaylistPools(music, () => null);
   const { pools, editions, membership } = documents;
+  const editorial = v.parse(editorialIndexSchema, documents.editorial);
+  assert.ok(editorial.forArchetype("fresh").length);
+  assert.ok(editorial.channels.some(({ key }) => editorial.forChannel(key).length));
+  for (const { id, version, trackCount } of editorial.playlists) {
+    const edition = v.parse(editorialTracksSchema(version), editions.get(id + "/" + version[0]));
+    assert.equal(edition.tracks.length, trackCount);
+  }
   const index = v.parse(playlistIndexSchema, documents);
   assert.ok(index.playlists.some(({ decade }) => decade));
   for (const { id, version, decade } of index.playlists) {

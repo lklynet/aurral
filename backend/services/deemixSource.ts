@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import * as v from "valibot";
 import { trackSearchArtist } from "./downloadJobs/trackSearchQueries.ts";
+import { getDeezerTrackById } from "./apiClients/deezer.ts";
 import createCache from "./apiClients/simpleCache.ts";
 import {
   DownloadSourceError,
@@ -40,6 +41,47 @@ type DeemixAlbumTrack = DeemixAlbum["tracks"][number];
 type QueueItem = Awaited<ReturnType<ReturnType<typeof deemix>["getQueue"]>>[string];
 
 const queuedTrack = v.object({ id: v.string(), url: v.string() });
+const DEEZER_HOSTS = new Set(["deezer.com", "www.deezer.com", "m.deezer.com"]);
+const DEEZER_TRACK_ID = /^\d{1,20}$/u;
+
+function looksLikeDeezerInputUrl(value: string) {
+  const trimmed = value.trim();
+  return /^https?:\/\//iu.test(trimmed) || /^(?:www\.|m\.)?deezer\.com\//iu.test(trimmed);
+}
+
+function normalizeDeezerUrlCandidate(raw: string) {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//iu.test(trimmed)) return trimmed;
+  if (/^(?:www\.|m\.)?deezer\.com\//iu.test(trimmed)) return `https://${trimmed}`;
+  return null;
+}
+
+function isSafeDeezerOrigin(parsed: URL) {
+  const validProtocol = parsed.protocol === "https:" || parsed.protocol === "http:";
+  const hasExtras = Boolean(parsed.port || parsed.username || parsed.password);
+  return validProtocol && !hasExtras && DEEZER_HOSTS.has(parsed.hostname.toLowerCase());
+}
+
+export function parseDeezerTrackUrl(raw: string): { id: string; url: string } | null {
+  const candidate = normalizeDeezerUrlCandidate(raw);
+  if (!candidate) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return null;
+  }
+  if (!isSafeDeezerOrigin(parsed)) return null;
+  const parts = parsed.pathname.split("/").filter(Boolean);
+  const trackParts =
+    parts.length === 3 && /^[a-z]{2}(?:-[a-z]{2})?$/iu.test(parts[0] ?? "")
+      ? parts.slice(1)
+      : parts;
+  if (trackParts.length !== 2 || trackParts[0] !== "track") return null;
+  const id = trackParts[1] ?? "";
+  return DEEZER_TRACK_ID.test(id) ? { id, url: `https://www.deezer.com/track/${id}` } : null;
+}
 
 const toResult = (track: DeemixTrack) => ({
   ...track,
@@ -257,43 +299,107 @@ async function handOver(files: string[], directory: string) {
   return names;
 }
 
+function fallbackDirectDeezerResult(track: ResolvedTrack, id: string, url: string) {
+  return toResult({
+    id,
+    title: track.trackName || `Deezer track ${id}`,
+    artist: track.artistName || "Deezer",
+    album: track.albumName || "",
+    albumId: "",
+    albumUrl: "",
+    durationSec: 0,
+    url,
+    readable: true,
+  });
+}
+
+function foundDirectDeezerResult(
+  found: NonNullable<Awaited<ReturnType<typeof getDeezerTrackById>>>,
+  track: ResolvedTrack,
+  url: string,
+) {
+  const albumId = found.album?.id ? String(found.album.id) : "";
+  return toResult({
+    id: String(found.id),
+    title: found.title,
+    artist: found.artist?.name || track.artistName || "",
+    album: found.album?.title || "",
+    albumId,
+    albumUrl: albumId ? `https://www.deezer.com/album/${albumId}` : "",
+    durationSec: found.duration ?? 0,
+    url,
+    readable: true,
+  });
+}
+
+async function manualLookupDeezerUrl(track: ResolvedTrack, input: string) {
+  const parsed = parseDeezerTrackUrl(input);
+  if (!parsed) {
+    throw new DownloadSourceError("Paste a single Deezer track link, or type a search query.");
+  }
+  try {
+    const found = await getDeezerTrackById(parsed.id);
+    if (found === null) throw new DownloadSourceError("Deezer track not found.");
+    return [foundDirectDeezerResult(found, track, parsed.url)];
+  } catch (error) {
+    if (error instanceof DownloadSourceError) throw error;
+    // If Deezer's public metadata API is unreachable, deemix can still queue the direct URL.
+    return [fallbackDirectDeezerResult(track, parsed.id, parsed.url)];
+  }
+}
+
+async function manualSearchDeemixDefault(track: ResolvedTrack) {
+  const primaryQuery = [trackSearchArtist(track), track.trackName, track.albumName]
+    .filter(Boolean)
+    .join(" ");
+  const queries = [...new Set([primaryQuery, ...buildDeemixSearchQueries(track)].filter(Boolean))];
+  const found: DeemixTrack[] = [];
+  const seen = new Set<string>();
+  let lastError = "";
+  for (const query of queries) {
+    try {
+      const results = await deemix().search(query, { limit: MANUAL_RESULTS });
+      mergeSearchResults(
+        found,
+        seen,
+        results.filter((result) => result.readable),
+        (result) => result.id,
+      );
+      if (hasUsableSearchCandidates({ source: "deemix", results: found, request: track })) break;
+    } catch (error) {
+      lastError = safeLogDiagnostic(error);
+      logger.warn("deemix", "deemix search failed", { query, error: lastError });
+    }
+  }
+  if (lastError && found.length === 0) throw new DownloadSourceError(lastError);
+  return found.map(toResult);
+}
+
 export const deemixSource = {
   id: "deemix",
   staging: "deemix",
+  manualInput: {
+    label: "Search or Deezer link",
+    placeholder: "Artist and track, or paste a Deezer track link",
+  },
   tracks: {
     search(track, { upgrade, denied }) {
       refuseUnusableUpgrade(upgrade);
       return searchTracks(track, denied);
     },
-    async manualSearch(track) {
-      const primaryQuery = [trackSearchArtist(track), track.trackName, track.albumName]
-        .filter(Boolean)
-        .join(" ");
-      const queries = [
-        ...new Set([primaryQuery, ...buildDeemixSearchQueries(track)].filter(Boolean)),
-      ];
-      const found: DeemixTrack[] = [];
-      const seen = new Set<string>();
-      let lastError = "";
-      for (const query of queries) {
+    async manualSearch(track, input?: string) {
+      const trimmed = String(input ?? "").trim();
+      if (trimmed && looksLikeDeezerInputUrl(trimmed)) return manualLookupDeezerUrl(track, trimmed);
+      const defaultQuery = [trackSearchArtist(track), track.trackName].filter(Boolean).join(" ");
+      if (trimmed && trimmed.toLowerCase() !== defaultQuery.toLowerCase()) {
         try {
-          const results = await deemix().search(query, { limit: MANUAL_RESULTS });
-          mergeSearchResults(
-            found,
-            seen,
-            results.filter((result) => result.readable),
-            (result) => result.id,
-          );
-          if (hasUsableSearchCandidates({ source: "deemix", results: found, request: track })) {
-            break;
-          }
+          const results = await deemix().search(trimmed, { limit: MANUAL_RESULTS });
+          return results.filter((result) => result.readable).map(toResult);
         } catch (error) {
-          lastError = safeLogDiagnostic(error);
-          logger.warn("deemix", "deemix search failed", { query, error: lastError });
+          throw new DownloadSourceError(safeLogDiagnostic(error));
         }
       }
-      if (lastError && found.length === 0) throw new DownloadSourceError(lastError);
-      return found.map(toResult);
+      return manualSearchDeemixDefault(track);
     },
     async download({ result }) {
       const parsed = v.safeParse(queuedTrack, result);

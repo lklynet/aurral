@@ -23,7 +23,7 @@ import {
   type DiscoveryRecommendation,
 } from "./recommendationPipeline.ts";
 import { matchesArtistKeys, type ArtistMatchFields } from "../../../lib/artistMatch.ts";
-import { getLibraryArtistKeys } from "./artistKeys.ts";
+import { artistKeySetSignature, getUserKnownArtistKeys } from "./knownArtists.ts";
 
 type VisibleArtist = ArtistMatchFields & { tags?: unknown };
 
@@ -39,7 +39,7 @@ const getServedRecommendations = ({
   feedback,
   discoveryMode,
   feed,
-  library,
+  knownSignature,
   blockedTags,
   isVisible,
 }: {
@@ -53,7 +53,7 @@ const getServedRecommendations = ({
   feedback: DiscoveryFeedbackEntry[];
   discoveryMode: string;
   feed: boolean;
-  library: ReturnType<typeof getLibraryArtistKeys>;
+  knownSignature: string;
   blockedTags: Set<string>;
   isVisible: (artist: VisibleArtist) => boolean;
 }) => {
@@ -62,7 +62,7 @@ const getServedRecommendations = ({
     source.lastUpdated,
     source.discoveryRunId,
     discoveryMode,
-    library.signature,
+    knownSignature,
     feedback.map((entry) => `${entry.id}:${entry.action}`).join(","),
     [...blockedTags].join(","),
   ].join("|");
@@ -187,13 +187,17 @@ function discoveryContext(userId: number | null) {
   const feedbackUserId = userId ?? "global";
   const feedback = getDiscoveryFeedback(feedbackUserId);
   const blockedKeys = hiddenArtistKeys(feedback);
+  const likedArtists = feedback
+    .filter((entry) => entry.action === "more_like_this")
+    .map((entry) => ({ mbid: entry.artistId, artistName: entry.artistName }));
   const blockedTags = getBlockedTagKeys(userId);
-  const library = getLibraryArtistKeys();
+  const knownKeys = getUserKnownArtistKeys(userId, [...(source.basedOn || []), ...likedArtists]);
+  const knownSignature = artistKeySetSignature(knownKeys);
   const discoveryMode = getDiscoveryMode(userId);
+  const isNotBlocked = (artist: VisibleArtist) =>
+    !matchesArtistKeys(artist, blockedKeys) && !hasBlockedTag(artist.tags, blockedTags);
   const isVisible = (artist: VisibleArtist) =>
-    !matchesArtistKeys(artist, library.keys) &&
-    !matchesArtistKeys(artist, blockedKeys) &&
-    !hasBlockedTag(artist.tags, blockedTags);
+    isNotBlocked(artist) && !matchesArtistKeys(artist, knownKeys);
 
   return {
     globalCache,
@@ -201,8 +205,9 @@ function discoveryContext(userId: number | null) {
     feedbackUserId,
     feedback,
     blockedTags,
-    library,
+    knownSignature,
     discoveryMode,
+    isNotBlocked,
     isVisible,
   };
 }
@@ -229,7 +234,7 @@ export async function exploreRelatedArtists(
   feedPosition?: number,
 ) {
   const { artists, consumed } = await getExploreSeeds(ids, signal);
-  const { source, feedback, isVisible } = discoveryContext(userId);
+  const { source, feedback, isNotBlocked, isVisible } = discoveryContext(userId);
   const genres = (source.topGenres ?? []).filter(
     (genre): genre is string => typeof genre === "string",
   );
@@ -238,7 +243,7 @@ export async function exploreRelatedArtists(
   );
   const pool: RecommendationAccumulator = new Map();
   for (const artist of artists.values()) {
-    if (!isVisible({ ...artist, tags: artist.genres })) continue;
+    if (!isNotBlocked({ ...artist, tags: artist.genres })) continue;
     for (const related of artist.similar) {
       if (!related.id || !isVisible({ ...related, tags: related.genres })) continue;
       addRecommendationCandidate(pool, {
@@ -277,8 +282,9 @@ export function getUserDiscovery(
     feedbackUserId,
     feedback,
     blockedTags,
-    library,
+    knownSignature,
     discoveryMode,
+    isNotBlocked,
     isVisible,
   } = discoveryContext(userId);
   const recommendations = getServedRecommendations({
@@ -287,11 +293,11 @@ export function getUserDiscovery(
     source,
     feedback,
     discoveryMode,
-    library,
+    knownSignature,
     blockedTags,
     isVisible,
   });
-  const globalTop = globalCache.globalTop.filter(isVisible).map(withArtistRouteId);
+  const globalTop = globalCache.globalTop.filter(isNotBlocked).map(withArtistRouteId);
 
   const limitClamped = Math.max(limit, 1);
   const offsetClamped = Math.max(offset, 0);

@@ -20,14 +20,46 @@ import {
 } from "./core.ts";
 import { effectivePlayableGenresCteSql } from "./effectiveGenres.ts";
 
+const hasNonLocalMediaStmt = db.prepare<[], { present: number }>(
+  `SELECT (
+    EXISTS(SELECT 1 FROM library_media_files WHERE source < 'aurral')
+    OR EXISTS(SELECT 1 FROM library_media_files WHERE source > 'aurral' AND source < 'readonly')
+    OR EXISTS(SELECT 1 FROM library_media_files WHERE source > 'readonly')
+  ) AS present`,
+);
+
+function resolveGenreScope(
+  cache: Map<string, unknown>,
+  prefix: string,
+  sourceFilter: string | null,
+  availableOnly: LibraryAvailability,
+) {
+  const directKey = `${prefix}${genreStatsScope(sourceFilter, availableOnly)}`;
+  if (cache.has(directKey) || sourceFilter !== "local") {
+    return { sourceFilter, cacheKey: directKey };
+  }
+  const effectiveSource = hasNonLocalMediaStmt.get()?.present ? "local" : null;
+  return {
+    sourceFilter: effectiveSource,
+    cacheKey: `${prefix}${genreStatsScope(effectiveSource, availableOnly)}`,
+  };
+}
+
 export function getLibraryGenres({ source = null, availableOnly = false }: LibraryScope = {}) {
-  const sourceFilter = normalizeSource(source);
-  return readGenreStats(
+  const normalized = normalizeSource(source);
+  const { sourceFilter, cacheKey } = resolveGenreScope(
     subsonicGenresCache,
-    `subsonic:${genreStatsScope(sourceFilter, availableOnly)}`,
-    subsonicGenreSchema,
-    () => computeLibraryGenres(sourceFilter, availableOnly),
+    "subsonic:",
+    normalized,
+    availableOnly,
   );
+  const result = readGenreStats(subsonicGenresCache, cacheKey, subsonicGenreSchema, () =>
+    computeLibraryGenres(sourceFilter, availableOnly),
+  );
+  if (!db.inTransaction && normalized === "local") {
+    subsonicGenresCache.set(`subsonic:${genreStatsScope("local", availableOnly)}`, result);
+  }
+  return result;
 }
 
 function computeLibraryGenres(sourceFilter: string | null, availableOnly: LibraryAvailability) {
@@ -88,12 +120,14 @@ export function getLibraryGenreStats({
   availableOnly: LibraryAvailability;
 }) {
   const availableOnly = requested === LIBRARY_VIEW || requested === true;
-  return readGenreStats(
-    genreStatsCache,
-    genreStatsScope(sourceFilter, availableOnly),
-    genreStatSchema,
-    () => computeLibraryGenreStats(db, { sourceFilter, availableOnly }),
+  const resolved = resolveGenreScope(genreStatsCache, "", sourceFilter, availableOnly);
+  const result = readGenreStats(genreStatsCache, resolved.cacheKey, genreStatSchema, () =>
+    computeLibraryGenreStats(db, { sourceFilter: resolved.sourceFilter, availableOnly }),
   );
+  if (!db.inTransaction && sourceFilter === "local") {
+    genreStatsCache.set(genreStatsScope("local", availableOnly), result);
+  }
+  return result;
 }
 
 export function rebuildLibraryGenreStats() {

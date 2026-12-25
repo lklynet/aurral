@@ -19,6 +19,7 @@ import {
 import { isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
 import { implausibleBitrateKbps } from "./candidateNormalizer.ts";
 import type { NameList, ReleaseTrack } from "./semanticPolicy.ts";
+import { MAX_DURATION_GAP_MS } from "../../../lib/trackMatching.ts";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
 import { isrcKey } from "../importLists/catalogueIds.ts";
 
@@ -35,7 +36,7 @@ type MatchPolicy = {
 
 export const MATCH_POLICY: MatchPolicy = Object.freeze({
   version: "aurral-native-6",
-  maxDurationGapMs: 10000,
+  maxDurationGapMs: MAX_DURATION_GAP_MS,
   selectedDurationGapMs: 2000,
   minTitleSimilarity: 0.7,
   minArtistSimilarity: 0.9,

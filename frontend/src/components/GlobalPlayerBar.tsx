@@ -1,3 +1,4 @@
+import { GUEST } from "../utils/server.ts";
 import { useTasteMenuItem } from "../hooks/useTasteMenuItem";
 import PlayerShuffleButton from "./PlayerShuffleButton.tsx";
 import { RepeatIcon, repeatLabels } from "./RepeatIcon.tsx";
@@ -138,7 +139,7 @@ function PreviewDownloadButton({
 }
 type SavePayload = ReturnType<typeof buildStaticPlaylistTrackPayload> & { id: string };
 
-function PlayerVolumeControl() {
+export function PlayerVolumeControl() {
   const { volume, muted, canSetVolume, setVolume, toggleMute } = useAudioVolume();
   const volumePercent = muted ? 0 : Math.round(volume * 100);
   const handleVolumeChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -193,17 +194,19 @@ function resolveArtistPath(libraryArtistId: string, artistMbid: string) {
   return artistMbid ? `/artist/${artistMbid}` : "";
 }
 
-function PlayerArtwork({
+export function PlayerArtwork({
   src,
   failedArtwork,
   className,
   thumbnail = true,
+  sizes = "3rem",
   onError,
 }: {
   src: string | null | undefined;
   failedArtwork: string | null;
   className: string;
   thumbnail?: boolean;
+  sizes?: string;
   onError: (artwork: string) => void;
 }) {
   return (
@@ -212,7 +215,7 @@ function PlayerArtwork({
         <ArtworkImage
           src={src}
           thumbnail={thumbnail}
-          sizes="3rem"
+          sizes={sizes}
           alt=""
           loading="eager"
           onError={() => onError(src)}
@@ -399,6 +402,7 @@ function buildTrackMeta(currentTrack: QueueTrack) {
   );
   const playlistPayload = {
     ...savePayload,
+    ...(GUEST && { artworkUrl: currentTrack.artwork }),
     artistName: albumTrackArtist(savePayload.artistName, savePayload.artistMbid, artistLabel),
   };
   const inLibrary =
@@ -539,6 +543,12 @@ function NowPlayingSheetBodyStage({
       <PlayerFriends variant="sheet" onManage={onManageFriends} onJoinedLounge={onJoinedLounge} />
     );
   }
+  if (GUEST)
+    return (
+      <div className="now-playing__art-button" onContextMenu={onCoverContextMenu}>
+        {artworkNode}
+      </div>
+    );
   return (
     <button
       type="button"
@@ -629,7 +639,7 @@ function NowPlayingSheetMeta({
   );
 }
 
-function NowPlayingSheetControls({
+export function NowPlayingSheetControls({
   isPlaying,
   isStarting,
   isLoading,
@@ -706,22 +716,26 @@ function NowPlayingSheetActions({
 }) {
   return (
     <div className="now-playing__actions">
-      <TooltipButton
-        label="Lyrics"
-        className={`now-playing__icon-button now-playing__lyrics-toggle${sheetView === "lyrics" ? " is-active" : ""}`}
-        onClick={() => onToggleSheetView("lyrics")}
-        aria-pressed={sheetView === "lyrics"}
-      >
-        <Mic aria-hidden="true" />
-      </TooltipButton>
-      <TooltipButton
-        label="Friends"
-        className={`now-playing__icon-button now-playing__friends-toggle${sheetView === "friends" ? " is-active" : ""}`}
-        onClick={() => onToggleSheetView("friends")}
-        aria-pressed={sheetView === "friends"}
-      >
-        <Users aria-hidden="true" />
-      </TooltipButton>
+      {!GUEST && (
+        <>
+          <TooltipButton
+            label="Lyrics"
+            className={`now-playing__icon-button now-playing__lyrics-toggle${sheetView === "lyrics" ? " is-active" : ""}`}
+            onClick={() => onToggleSheetView("lyrics")}
+            aria-pressed={sheetView === "lyrics"}
+          >
+            <Mic aria-hidden="true" />
+          </TooltipButton>
+          <TooltipButton
+            label="Friends"
+            className={`now-playing__icon-button now-playing__friends-toggle${sheetView === "friends" ? " is-active" : ""}`}
+            onClick={() => onToggleSheetView("friends")}
+            aria-pressed={sheetView === "friends"}
+          >
+            <Users aria-hidden="true" />
+          </TooltipButton>
+        </>
+      )}
       {canStartRadio ? (
         <TooltipButton
           label="Start radio"
@@ -1371,7 +1385,7 @@ function usePlayerSheetState(isActive: boolean, pathname: string) {
     dragRef.current = {
       pointerId: event.pointerId,
       startY: event.clientY,
-      fromArt: Boolean(target.closest(".now-playing__art-button")),
+      fromArt: Boolean(target.closest("button.now-playing__art-button")),
     };
     draggedRef.current = false;
     setIsDragging(true);
@@ -1456,12 +1470,14 @@ export function buildPlayerMenuItems({
       canStartRadio
         ? { id: "radio", label: "Start radio", icon: Radio, onSelect: onStartRadio }
         : null,
-      {
-        id: "lounge",
-        label: loungeActive ? "Open Lounge" : "Start a Lounge",
-        icon: Headphones,
-        onSelect: onLoungeAction,
-      },
+      GUEST
+        ? null
+        : {
+            id: "lounge",
+            label: loungeActive ? "Open Lounge" : "Start a Lounge",
+            icon: Headphones,
+            onSelect: onLoungeAction,
+          },
     ],
     [
       canAddToPlaylist ? lazyTrackPlaylistItem(meta.playlistPayload) : null,
@@ -1594,7 +1610,7 @@ function GlobalPlayerBar({
     seekForward: () => seekBy(SEEK_SHORTCUT_SECONDS),
     mute: audio.toggleMute,
     lyrics: () => {
-      if (stageOpen || !window.matchMedia("(min-width: 768px)").matches) return;
+      if (GUEST || stageOpen || !window.matchMedia("(min-width: 768px)").matches) return;
       rail.toggle("lyrics");
     },
     fullscreen: () => (stageOpen ? closeStage() : openStage()),

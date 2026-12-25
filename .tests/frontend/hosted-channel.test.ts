@@ -38,6 +38,8 @@ test("channelFromCookieHeader reads aurral_channel and falls back to stable", ()
 test("routeHostedRequest routes by cookie and prevents stale HTML caching", async () => {
   const calls: string[] = [];
   const env = {
+    CATALOG_LIMITER: { limit: async () => ({ success: true }) },
+    HUB: { fetch: async () => new Response(null, { status: 404 }) },
     STABLE: {
       fetch: async (request: Request) => {
         calls.push(`stable:${new URL(request.url).pathname}`);

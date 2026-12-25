@@ -1,4 +1,7 @@
-import { downloadTracker } from "../../../services/downloadJobs/downloadTracker.ts";
+import {
+  downloadTracker,
+  linksLibraryFileIntoFlow,
+} from "../../../services/downloadJobs/downloadTracker.ts";
 import { asAppError } from "../../../../lib/errors.ts";
 import { DEFAULT_FLOW_SIZE } from "../../../../lib/flows.ts";
 import { flowPlaylistConfig } from "../../../services/playlists/flowPlaylistConfig.ts";
@@ -231,8 +234,14 @@ export const enqueueResearchTrack = async <E extends AppEnv>(
       409,
     );
   }
-  if (downloadTracker.findActiveUpgradeJob(job)) {
+  if (await downloadTracker.isReplacementActive(job)) {
     return c.json({ error: "A search for this track is already running" }, 409);
+  }
+  if (linksLibraryFileIntoFlow(job)) {
+    return c.json(
+      { error: "This song plays a file from your Library, so the flow can't replace it." },
+      409,
+    );
   }
 
   const result = await playlistOperationQueue.enqueuePayload({

@@ -74,3 +74,6 @@ export const TRENDING_REGION_CHOICES = [
 ] as const;
 
 export type TrendingRegionChoice = (typeof TRENDING_REGION_CHOICES)[number];
+
+export const FALLBACK_REGION = "US";
+export const CHART_SIZE = 100;

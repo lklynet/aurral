@@ -1,8 +1,6 @@
 ---
 const { head, id, entry, lastUpdated } = Astro.locals.starlightRoute;
-const pageTitle = head
-  .find(({ tag }) => tag === "title")
-  ?.content?.replace(/ \| Aurral$/, "");
+const pageTitle = head.find(({ tag }) => tag === "title")?.content?.replace(/ \| Aurral$/, "");
 const documentTitle =
   !pageTitle || pageTitle === "Aurral Docs" ? "Aurral Docs" : `${pageTitle} | Aurral Docs`;
 
@@ -132,13 +130,9 @@ if (!isNotFound && pathname !== "/") {
 }
 ---
 
-{
-  head.map(({ tag: Tag, attrs, content }) =>
-    Tag === "title" ? <title>{documentTitle}</title> : <Tag {...attrs} set:html={content} />,
-  )
-}
-{
-  structuredData.map((schema) => (
-    <script type="application/ld+json" set:html={JSON.stringify(schema)} />
-  ))
-}
+{head.map(({ tag: Tag, attrs, content }) =>
+  Tag === "title" ? <title>{documentTitle}</title> : <Tag {...attrs} set:html={content} />,
+)}
+{structuredData.map((schema) => (
+  <script type="application/ld+json" set:html={JSON.stringify(schema)} />
+))}

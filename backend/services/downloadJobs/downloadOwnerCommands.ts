@@ -1,6 +1,6 @@
 import { pauseYoutube } from "../apiClients/youtubeLimit.ts";
 import { runLinkLibraryFile } from "./linkLibraryFile.ts";
-import { importDiskFileToJob } from "./importDiskFile.ts";
+import { importDiskFileToJob, importUploadedFileToJob } from "./importDiskFile.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import {
   cancelTrackDownload,
@@ -17,7 +17,7 @@ import { DownloadWorker, downloadWorker, startWorkerIfPending } from "./download
 import {
   prepareFastYtdlpTrackHere,
   resolvePreviewHere,
-  warmUpFastYtdlpHere,
+  resolvePreviewUrlHere,
   type FastYtdlpPrepareTrack,
 } from "../ytdlpPrepare.ts";
 
@@ -73,8 +73,8 @@ export const downloadOwnerCommands = {
   ) => downloadTracker.enqueueManualReplacementSelection(...args),
   followChangedLibraryFiles,
   resolvePreview: resolvePreviewHere,
+  resolvePreviewUrl: resolvePreviewUrlHere,
   pauseYoutube,
-  warmUpYtdlp: () => warmUpFastYtdlpHere(),
   prepareFastYtdlpTrack: (track: FastYtdlpPrepareTrack) => prepareFastYtdlpTrackHere(track),
   approveBlockedJob,
   denyBlockedJob,
@@ -83,7 +83,10 @@ export const downloadOwnerCommands = {
   retryTrackDownload,
   retryTrackDownloads,
   linkLibraryFileToJob: runLinkLibraryFile,
+  hasActiveLocalReplacement: (finalPath: string) =>
+    downloadTracker.hasActiveLocalReplacement({ finalPath }),
   importDiskFileToJob,
+  importUploadedFileToJob,
   async syncStaticPlaylistImport(options: Parameters<typeof syncStaticPlaylistImportHere>[0]) {
     try {
       return { ok: true as const, result: await syncStaticPlaylistImportHere(options) };

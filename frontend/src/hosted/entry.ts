@@ -55,7 +55,7 @@ const initialHostedScreen = (): HostedScreen | null => {
   if (linkedAddress && linkedAddress !== activeServer?.address) {
     return { kind: "connect", address: linkedAddress };
   }
-  if (window.location.pathname === "/connect" || !activeServer) {
+  if (window.location.pathname === "/connect" || (!activeServer && desktop)) {
     return { kind: desktop ? "choose" : "connect" };
   }
   return null;
@@ -133,7 +133,10 @@ const start = async () => {
   if (desktop) document.documentElement.dataset.desktop = desktop.platform;
   const initialScreen = initialHostedScreen();
   if (initialScreen) return show(initialScreen);
-  if (!activeServer) return show({ kind: desktop ? "choose" : "connect" });
+  if (!activeServer) {
+    reloadWhenServerChanges();
+    return import("../main.tsx");
+  }
   if (await checkDesktopLocalServer()) return undefined;
 
   const resolved = await resolveServerConnection(
