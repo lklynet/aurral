@@ -166,15 +166,27 @@ const refreshFailure = (
 };
 
 const SPOTIFY_TIMEOUT_MS = 15_000;
+// The relay that renews the login can take about a minute to answer.
+const SPOTIFY_RENEW_TIMEOUT_MS = 120_000;
+// After it runs out, renewals fail fast for a while. Otherwise a relay that is
+// down would hold up every playlist of a sync for two minutes.
+const SPOTIFY_RENEW_BACKOFF_MS = 10 * 60_000;
+let renewTimedOutAt = -Infinity;
 const SPOTIFY_MAX_RETRY_AFTER_SECONDS = 30;
 
 async function renewAccessToken(refreshToken: string, signal: AbortSignal) {
   const url = new URL(SPOTIFY_RENEW_URI);
   url.searchParams.set("refresh_token", refreshToken);
+  const failFast = Date.now() - renewTimedOutAt < SPOTIFY_RENEW_BACKOFF_MS;
+  const timeout = AbortSignal.timeout(failFast ? SPOTIFY_TIMEOUT_MS : SPOTIFY_RENEW_TIMEOUT_MS);
   const response = await fetch(url, {
     method: "GET",
-    signal: AbortSignal.any([signal, AbortSignal.timeout(SPOTIFY_TIMEOUT_MS)]),
+    signal: AbortSignal.any([signal, timeout]),
+  }).catch((error: unknown) => {
+    if (timeout.aborted && !failFast) renewTimedOutAt = Date.now();
+    throw error;
   });
+  renewTimedOutAt = -Infinity;
   if (!response.ok) {
     const body = await response.text().catch(() => "");
     const error: SpotifyError = new Error(

@@ -397,3 +397,56 @@ test("Spotify rejects a repeated continuation before accepting duplicate pages",
     fetch.mockRestore();
   }
 });
+
+test("a slow login renewal is waited for, and fails fast after one that runs out", async () => {
+  spotifyConnectionStore.saveConnection(7, {
+    accessToken: "expired-access-token",
+    refreshToken: "valid-refresh-token",
+    expiresAt: Date.now() - 1000,
+  });
+  let renewalTakesMs = Infinity;
+  globalThis.fetch = async (input, init) => {
+    if (String(input).startsWith("https://api.spotify.com/")) {
+      return jsonResponse(200, { items: [], next: null });
+    }
+    return new Promise<Response>((resolve, reject) => {
+      init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason));
+      if (renewalTakesMs === Infinity) return;
+      setTimeout(
+        () => resolve(jsonResponse(200, { access_token: "renewed", expires_in: 3600 })),
+        renewalTakesMs,
+      );
+    });
+  };
+  vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms);
+    return controller.signal;
+  });
+  const failsAfter = async (ms: number) => {
+    let settled = false;
+    const request = assert
+      .rejects(spotifyClient.listPlaylists(7), { name: "TimeoutError" })
+      .finally(() => {
+        settled = true;
+      });
+    await vi.advanceTimersByTimeAsync(ms - 1);
+    assert.equal(settled, false);
+    await vi.advanceTimersByTimeAsync(1);
+    await request;
+  };
+  try {
+    await failsAfter(120_000);
+    await failsAfter(15_000);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    renewalTakesMs = 60_000;
+    const playlists = spotifyClient.listPlaylists(7);
+    await vi.advanceTimersByTimeAsync(renewalTakesMs);
+    await playlists;
+    assert.equal(spotifyConnectionStore.getConnection(7)!.accessToken, "renewed");
+  } finally {
+    timeout.mockRestore();
+    vi.useRealTimers();
+  }
+});
