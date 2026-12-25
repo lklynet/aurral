@@ -1,4 +1,4 @@
-import type { LyricWord } from "./lyricsGroups.ts";
+import type { LyricAgent, LyricWord } from "./lyricsGroups.ts";
 
 // Draft for the word-sync editor. Times are milliseconds on the same clock as the player.
 export interface SyncWord {
@@ -36,6 +36,8 @@ export interface SourceLine {
   value: string;
   words?: readonly LyricWord[];
   secondary?: readonly string[];
+  // The singer the server split off the line ("v1:" and so on are not in value then).
+  agent?: LyricAgent;
 }
 
 export interface TimedLine {
@@ -93,7 +95,7 @@ export function draftFromLines(
   { onRomaji = false }: { onRomaji?: boolean } = {},
 ): SyncLine[] {
   return lines.flatMap((line) => {
-    const prefix = DUET_PREFIX.exec(line.value)?.[0] ?? "";
+    const prefix = line.agent ? `${line.agent}:` : (DUET_PREFIX.exec(line.value)?.[0] ?? "");
     const secondary = (line.secondary ?? [])
       .map((text) => text.replace(DUET_PREFIX, "").trim())
       .filter(Boolean);
@@ -105,7 +107,7 @@ export function draftFromLines(
           const gap = /\s$/.test(word.value) || (next && /^\s/.test(next.value)) ? " " : "";
           return [{ text, gap, start: null }];
         })
-      : splitWords(line.value.slice(prefix.length));
+      : splitWords(line.value.replace(DUET_PREFIX, ""));
     if (!words.length && line.start === undefined && !secondary.length) return [];
     const guide = onRomaji && words.length && secondary[0] ? splitWords(secondary[0]) : [];
     if (guide.length) {

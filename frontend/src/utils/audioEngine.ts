@@ -663,20 +663,15 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       node.muted = nextMuted;
       applyVolume();
     },
-    setPlaybackRate(rate: number) {
-      if (!Number.isFinite(rate)) return;
-      const clamped = Math.max(0.5, Math.min(2, rate));
-      if (node.playbackRate !== clamped) {
-        node.playbackRate = clamped;
-        syncRepeat();
-      }
-    },
     // Slower or faster playback with the pitch kept. The default rate carries it over a new src.
     setPlaybackRate(rate: number) {
-      const next = Number.isFinite(rate) && rate > 0 ? rate : 1;
+      const next = Number.isFinite(rate) && rate > 0 ? Math.max(0.5, Math.min(2, rate)) : 1;
       node.preservesPitch = true;
       node.defaultPlaybackRate = next;
-      node.playbackRate = next;
+      if (node.playbackRate !== next) {
+        node.playbackRate = next;
+        syncRepeat();
+      }
     },
     unload() {
       clearTimeout(clipTimeout);
