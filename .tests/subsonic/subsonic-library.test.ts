@@ -903,6 +903,42 @@ test("playlist entries resolve a featured library track by its performer or albu
   ]);
 });
 
+test("only visible Flow songs supply missing Subsonic artists", async () => {
+  const { downloadTracker } =
+    await import("../../backend/services/downloadJobs/downloadTracker.ts");
+  const { flowPlaylistConfig } =
+    await import("../../backend/services/playlists/flowPlaylistConfig.ts");
+  const user = createTestUser("subsonic-flow-artist", "admin");
+  const flow = flowPlaylistConfig.createFlow({
+    name: "Artist Flow",
+    size: 1,
+    ownerUserId: user.id,
+  });
+  flowPlaylistConfig.setEnabled(flow.id, true);
+  const jobId = requireFixture(
+    downloadTracker.addJob(
+      { artistName: "Flow Only Artist", albumName: "Flow Album", trackName: "Flow Song" },
+      flow.id,
+    ),
+  );
+  const id = idFor("artist", "name:artist:flow only artist");
+  assert.equal(subsonic.getArtist(id, user), null);
+  downloadTracker.setDone(jobId, "/flows/artist.flac", "Flow Album");
+  const song = subsonic.getSubsonicPlaylist(`flow:${flow.id}`, user)?.entry[0];
+  assert.ok(song);
+  assert.equal(song.artistId, id);
+  const artist = subsonic.getArtist(song.artistId, user);
+  assert.ok(artist);
+  assert.equal(artist.id, id);
+  assert.equal(artist.name, "Flow Only Artist");
+  assert.equal(artist.albumCount, 0);
+  assert.deepEqual(artist.album, []);
+  assert.equal(subsonic.getArtist(id), null);
+  assert.equal(subsonic.getArtist(idFor("artist", "name:artist:missing"), user), null);
+  flowPlaylistConfig.setEnabled(flow.id, false);
+  assert.equal(subsonic.getArtist(id, user), null);
+});
+
 test("a flow song keeps its Subsonic id when the next flow run replaces its job", async () => {
   const { downloadTracker } =
     await import("../../backend/services/downloadJobs/downloadTracker.ts");
