@@ -168,6 +168,7 @@ type SourceContext = {
   blockedTags: ReadonlySet<string>;
   lastRunArtistKeys: ReadonlySet<string>;
   lastRunSongKeys: ReadonlySet<string>;
+  libraryArtistKeys: ReadonlySet<string>;
 };
 
 type AlbumTrackRow = Partial<
@@ -202,6 +203,7 @@ const DEFAULT_CONTEXT: SourceContext = {
   deepDive: false,
   filters: NO_FILTERS,
   excludeArtistKeys: new Set(),
+  libraryArtistKeys: new Set<string>(),
   blockedTags: new Set(),
   lastRunArtistKeys: new Set(),
   lastRunSongKeys: new Set(),
@@ -986,7 +988,11 @@ export class FlowTrackSource {
       trending: (limit) =>
         this.getTrendingTracks(limit, { ...base, excludeArtistKeys: outsideLibrary }),
       focus: (limit) =>
-        this.getFocusTracks(limit, flow, { ...base, excludeArtistKeys: outsideLibrary }),
+        this.getFocusTracks(limit, flow, {
+          ...base,
+          excludeArtistKeys,
+          libraryArtistKeys,
+        }),
       newReleases: (limit) => this.getNewReleaseTracks(limit, { ...base, excludeArtistKeys }),
       favorites: (limit) => this.getFavoriteTracks(limit, base),
     };
@@ -1282,10 +1288,15 @@ export class FlowTrackSource {
   }
 
   async getFocusTracks(limit: number, flow: FlowRunSpec, context: Partial<SourceContext> = {}) {
-    const { ownerUserId, deepDive, filters, excludeArtistKeys, blockedTags, lastRunArtistKeys } = {
-      ...DEFAULT_CONTEXT,
-      ...context,
-    };
+    const {
+      ownerUserId,
+      deepDive,
+      filters,
+      excludeArtistKeys,
+      libraryArtistKeys,
+      blockedTags,
+      lastRunArtistKeys,
+    } = { ...DEFAULT_CONTEXT, ...context };
     const seeds = dedupeNames([
       ...(flow.relatedArtists ?? []),
       ...(flow.recentListening && ownerUserId != null
@@ -1294,11 +1305,33 @@ export class FlowTrackSource {
     ]);
     if (limit <= 0 || (filters.tags.size === 0 && seeds.length === 0)) return [];
     const pool = await this._buildFocusArtistPool(seeds, limit, filters);
-    return this._harvestArtists(lastRunLast(pool, lastRunArtistKeys), limit, {
+    const typed = dedupeNames(flow.relatedArtists ?? []).filter((seed) => !this._isMbid(seed));
+    const library = typed.length > 0 ? this._getLibraryArtists() : [];
+    const added = typed.map((seed) => {
+      const keys = buildArtistMatchKeySet([{ artistName: seed }]);
+      const owned = library.find((artist) => matchesArtistKeys(artist, keys));
+      return {
+        ...owned,
+        name: owned?.name ?? owned?.artistName ?? seed,
+        reason: "Artist you added",
+      };
+    });
+    const candidates = [
+      ...shuffle(added),
+      ...pool.filter((artist) => !matchesArtistKeys(artist, libraryArtistKeys)),
+    ];
+    return this._harvestArtists(lastRunLast(candidates, lastRunArtistKeys), limit, {
       filters,
       excludeArtistKeys,
       blockedTags,
-      pick: (artist, name) => this._pickTrack(name, filters, deepDive, null, artistMbidOf(artist)),
+      pick: async (artist, name) =>
+        this._pickTrack(
+          name,
+          filters,
+          deepDive,
+          artist.id != null ? await this._getLibraryOwnership(artist.id) : null,
+          artistMbidOf(artist),
+        ),
     });
   }
 

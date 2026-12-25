@@ -388,6 +388,7 @@ test("a flow run puts the last run's artists at the back of the line, except Tre
     { artistName: "Renamed In Library", artistMbid: againMbid },
     { id: "66666666-6666-4666-8666-666666666666", artistName: "Similar Again", artistMbid: null },
     { artistName: "Chart Again" },
+    { artistName: "Seed" },
   ];
   const plan = (size: number) =>
     source.buildFlowRunPlan(
@@ -414,7 +415,7 @@ test("a flow run puts the last run's artists at the back of the line, except Tre
     "Discover Fresh",
     "Owned Again",
     "Owned Fresh",
-    "Similar Again",
+    "Seed",
     "Similar Fresh",
   ]);
 });
@@ -1113,15 +1114,51 @@ test("a name-only match does not combine distinct artists in a flow", async () =
   const source = new FlowTrackSource();
   const first = "11111111-1111-4111-8111-111111111111";
   const second = "22222222-2222-4222-8222-222222222222";
+  const unmatched = "33333333-3333-4333-8333-333333333333";
   source._getSimilarArtists = async (seed) => [
-    { name: "Atlas", mbid: seed === "unknown" ? null : seed, match: 1, image: null },
+    { name: "Atlas", mbid: seed === unmatched ? null : seed, match: 1, image: null },
   ];
   source._pickTrack = async (name) => ({ trackName: `${name} Song` });
 
-  const tracks = await source.getFocusTracks(2, { relatedArtists: [first, "unknown", second] });
+  const tracks = await source.getFocusTracks(2, { relatedArtists: [first, unmatched, second] });
 
   assert.deepEqual(
     tracks.map((track) => track.artistMbid),
     [first, second],
   );
+});
+
+test("artists added to a flow can appear with a song the Library does not own", async () => {
+  const source = new FlowTrackSource();
+  const owned = ["Seed Own", "Seed Full", "Owned Neighbor"].map((name, index) => ({
+    id: index + 1,
+    artistName: name,
+    name,
+  }));
+  source._getLibraryArtists = () => owned;
+  source._getLibraryArtistKeySet = async () =>
+    new Set(["name:seed own", "name:seed full", "name:owned neighbor"]);
+  source._getLibraryOwnership = async (id) => ({
+    ownedTitles: new Set(id === 1 ? ["old hit"] : ["old hit", "new hit"]),
+    ownedAlbums: new Set(),
+  });
+  source._getSimilarArtists = async () =>
+    ["Neighbor", "Owned Neighbor"].map((name) => ({ name, mbid: null, match: 1, image: null }));
+  source._getArtistTopTrackList = async () => [
+    topTrack("Old Hit", "Old Album"),
+    topTrack("New Hit", "New Album"),
+  ];
+
+  const plan = await source.buildFlowRunPlan({
+    size: 4,
+    mix: { focus: 100 },
+    relatedArtists: ["seed own", "Seed Full", "Seed Elsewhere"],
+  });
+  const picks = new Map(plan.primaryTracks.map((track) => [track.artistName, track]));
+
+  assert.equal(picks.get("Seed Own")?.trackName, "New Hit");
+  assert.ok(picks.has("Seed Elsewhere"));
+  assert.ok(picks.has("Neighbor"));
+  assert.equal(picks.has("Seed Full"), false);
+  assert.equal(picks.has("Owned Neighbor"), false);
 });
