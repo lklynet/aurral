@@ -797,6 +797,75 @@ async function loadParsedMetadata(
   }
 }
 
+function isTrustedTidarrIsrcMatch(
+  source: string | undefined,
+  trackRequest: ReturnType<typeof normalizeValidationRequest>,
+  isrcRecordingMbid: string | null | undefined,
+) {
+  if (source !== "tidarr") return false;
+  const resolved = readRecordingMbid(isrcRecordingMbid);
+  if (!resolved) return false;
+  const expectedIds = [trackRequest.recordingMbid, ...trackRequest.recordingMbidAliases]
+    .map(readRecordingMbid)
+    .filter((id): id is string => id !== null);
+  return expectedIds.includes(resolved);
+}
+
+type ActualFileCandidate = ReturnType<typeof buildActualFileCandidate>;
+type ParsedQualityInfo = ReturnType<typeof validateParsedQuality>["quality"];
+
+type DownloadedTrackValidationResult = {
+  decision: string;
+  valid: boolean;
+  blocked: boolean;
+  reason: string | null;
+  contradictions?: string[];
+  filePath: string;
+  source?: string;
+  distance?: number;
+  recommendation?: string;
+  native?: VerificationResult;
+  actualDurationMs?: number | null;
+  quality?: ParsedQualityInfo;
+  strict?: boolean;
+  actual?: { tags: ActualFileCandidate; durationMs: number | null };
+  parsedTags: ActualFileCandidate | null;
+  manualSelection?: boolean;
+};
+
+function buildTidarrIsrcVerifiedResult(params: {
+  filePath: string;
+  source: string | undefined;
+  actualDurationMs: number | null;
+  quality: ParsedQualityInfo;
+  strict: boolean;
+  actual: ActualFileCandidate;
+  manualSelection: boolean;
+  isrcRecordingMbid: string | null | undefined;
+}): DownloadedTrackValidationResult {
+  logger.debug("matcher", "post-download validation bypassed for Tidarr ISRC match", {
+    source: params.source,
+    isrcRecordingMbid: params.isrcRecordingMbid,
+  });
+  return {
+    decision: POST_DOWNLOAD_DECISIONS.VERIFIED,
+    valid: true,
+    blocked: false,
+    reason: null,
+    contradictions: [],
+    filePath: params.filePath,
+    source: params.source,
+    distance: 0,
+    recommendation: "strong",
+    actualDurationMs: params.actualDurationMs,
+    quality: params.quality,
+    strict: params.strict,
+    actual: { tags: params.actual, durationMs: params.actualDurationMs },
+    parsedTags: params.actual,
+    ...(params.manualSelection && { manualSelection: true }),
+  };
+}
+
 function evaluateAutomaticIdentity(params: {
   manualSelection: boolean;
   parsed: IAudioMetadata;
@@ -835,6 +904,126 @@ async function checkDownloadedAudioCorruption(
     : null;
 }
 
+async function validateFileIdentityAndIntegrity(params: {
+  filePath: string;
+  source: string | undefined;
+  parsed: IAudioMetadata;
+  parseFn: typeof parseFile;
+  actual: ActualFileCandidate;
+  actualDurationMs: number | null;
+  quality: ParsedQualityInfo;
+  trackRequest: ReturnType<typeof normalizeValidationRequest>;
+  options: ValidationOptions;
+  strict: boolean;
+  manualSelection: boolean;
+}): Promise<DownloadedTrackValidationResult> {
+  const {
+    filePath,
+    source,
+    parsed,
+    parseFn,
+    actual,
+    actualDurationMs,
+    quality,
+    trackRequest,
+    options,
+    strict,
+    manualSelection,
+  } = params;
+  // Tidarr files come straight from TIDAL; when the file's ISRC unambiguously
+  // resolves to the requested recording, skip both the identity judge and
+  // full-stream ffmpeg decoding.
+  if (isTrustedTidarrIsrcMatch(source, trackRequest, options.isrcRecordingMbid)) {
+    return buildTidarrIsrcVerifiedResult({
+      filePath,
+      source,
+      actualDurationMs,
+      quality,
+      strict,
+      actual,
+      manualSelection,
+      isrcRecordingMbid: options.isrcRecordingMbid,
+    });
+  }
+
+  // The caller resolves a folder's ISRCs once and passes each file's recording
+  // here. A file without a resolved ISRC validates exactly as before.
+  const identity = evaluateAutomaticIdentity({
+    manualSelection,
+    parsed,
+    actual,
+    trackRequest,
+    source,
+    options,
+    strict,
+  });
+
+  const corruptionReason = await checkDownloadedAudioCorruption(
+    filePath,
+    parseFn,
+    actualDurationMs,
+    options,
+    identity,
+  );
+  if (corruptionReason) {
+    return {
+      decision: POST_DOWNLOAD_DECISIONS.FAILED,
+      valid: false,
+      blocked: false,
+      reason: corruptionReason,
+      filePath,
+      quality,
+      actual: { tags: actual, durationMs: actualDurationMs },
+      actualDurationMs,
+      parsedTags: actual,
+    };
+  }
+
+  if (!identity) {
+    return {
+      decision: POST_DOWNLOAD_DECISIONS.VERIFIED,
+      valid: true,
+      blocked: false,
+      reason: null,
+      filePath,
+      source,
+      actualDurationMs,
+      quality,
+      strict: false,
+      actual: { tags: actual, durationMs: actualDurationMs },
+      parsedTags: actual,
+      manualSelection: true,
+    };
+  }
+
+  const { decision, reason, contradictions, verification } = identity;
+  logger.debug("matcher", "post-download validation", {
+    source,
+    stage: "post-download",
+    decision,
+    durationDiffMs: verification.durationGapMs,
+    policyVersion: verification.policyVersion,
+  });
+  const verified = decision === POST_DOWNLOAD_DECISIONS.VERIFIED;
+  return {
+    decision,
+    valid: verified,
+    blocked: decision === POST_DOWNLOAD_DECISIONS.AMBIGUOUS,
+    reason,
+    contradictions,
+    filePath,
+    source,
+    distance: 1 - verification.score,
+    recommendation: verified ? "strong" : "none",
+    native: verification,
+    actualDurationMs,
+    quality,
+    strict,
+    actual: { tags: actual, durationMs: actualDurationMs },
+    parsedTags: actual,
+  };
+}
+
 export async function validateDownloadedTrackFile({
   request,
   context,
@@ -849,7 +1038,7 @@ export async function validateDownloadedTrackFile({
   filePath: string;
   source?: string;
   options?: ValidationOptions;
-}) {
+}): Promise<DownloadedTrackValidationResult> {
   const trackRequest = normalizeValidationRequest(request, context);
   const strict = options.strict === true;
   const parseFn = options.parseFile || parseFile;
@@ -912,82 +1101,19 @@ export async function validateDownloadedTrackFile({
     };
   }
 
-  // The caller resolves a folder's ISRCs once and passes each file's recording
-  // here. A file without a resolved ISRC validates exactly as before.
-  const identity = evaluateAutomaticIdentity({
-    manualSelection,
+  return validateFileIdentityAndIntegrity({
+    filePath,
+    source,
     parsed,
-    actual,
-    trackRequest,
-    source,
-    options,
-    strict,
-  });
-
-  const corruptionReason = await checkDownloadedAudioCorruption(
-    filePath,
     parseFn,
-    actualDurationMs,
-    options,
-    identity,
-  );
-  if (corruptionReason) {
-    return {
-      decision: POST_DOWNLOAD_DECISIONS.FAILED,
-      valid: false,
-      blocked: false,
-      reason: corruptionReason,
-      filePath,
-      quality: quality.quality,
-      actual: { tags: actual, durationMs: actualDurationMs },
-      actualDurationMs,
-      parsedTags: actual,
-    };
-  }
-
-  if (!identity) {
-    return {
-      decision: POST_DOWNLOAD_DECISIONS.VERIFIED,
-      valid: true,
-      blocked: false,
-      reason: null,
-      filePath,
-      source,
-      actualDurationMs,
-      quality: quality.quality,
-      strict: false,
-      actual: { tags: actual, durationMs: actualDurationMs },
-      parsedTags: actual,
-      manualSelection: true,
-    };
-  }
-
-  const { decision, reason, contradictions, verification } = identity;
-  logger.debug("matcher", "post-download validation", {
-    source,
-    stage: "post-download",
-    decision,
-    durationDiffMs: verification.durationGapMs,
-    policyVersion: verification.policyVersion,
-  });
-  const verified = decision === POST_DOWNLOAD_DECISIONS.VERIFIED;
-  return {
-    decision,
-    valid: verified,
-    blocked: decision === POST_DOWNLOAD_DECISIONS.AMBIGUOUS,
-    reason,
-    contradictions,
-    filePath,
-    source,
-    distance: 1 - verification.score,
-    recommendation: verified ? "strong" : "none",
-    native: verification,
+    actual,
     actualDurationMs,
     quality: quality.quality,
+    trackRequest,
+    options,
     strict,
-    actual: { tags: actual, durationMs: actualDurationMs },
-    parsedTags: actual,
-  };
+    manualSelection,
+  });
 }
 
 const POOL_PARSE_CONCURRENCY = 4;
@@ -1010,15 +1136,34 @@ async function parseDownloadedCandidateFiles(
   return results.filter((entry): entry is ParsedFile => entry !== null);
 }
 
+function findMatchedIsrcEntry(
+  parsedFiles: ParsedFile[],
+  files: Awaited<ReturnType<typeof resolveListingFileIsrcs>>,
+  trackRequest: ReturnType<typeof normalizeValidationRequest>,
+) {
+  const expectedIds = new Set(
+    [trackRequest.recordingMbid, ...trackRequest.recordingMbidAliases]
+      .map(readRecordingMbid)
+      .filter((id): id is string => id !== null),
+  );
+  if (expectedIds.size === 0) return null;
+  const matchedIndex = files.findIndex(
+    (file) => file.isrcRecordingMbid != null && expectedIds.has(file.isrcRecordingMbid),
+  );
+  return matchedIndex >= 0 ? (parsedFiles[matchedIndex] ?? null) : null;
+}
+
 async function resolveReleaseCandidatePool(
   parsedFiles: ParsedFile[],
   release: NonNullable<ValidationOptions["release"]>,
   releaseIndex: number,
   isrcByPath: Map<string, string>,
+  trackRequest: ReturnType<typeof normalizeValidationRequest>,
+  source: string | undefined,
 ) {
   const files = await resolveListingFileIsrcs(
     parsedFiles.map(({ filePath, parsed }) =>
-      downloadedFileEvidence(filePath, parsed, { album: release.title }),
+      downloadedFileEvidence(filePath, parsed, { album: release.title, source }),
     ),
     release,
   );
@@ -1026,12 +1171,49 @@ async function resolveReleaseCandidatePool(
     const recording = files[index]?.isrcRecordingMbid;
     if (recording) isrcByPath.set(filePath, recording);
   });
+  if (source === "tidarr") {
+    const matched = findMatchedIsrcEntry(parsedFiles, files, trackRequest);
+    if (matched) return [matched];
+  }
   const verdict = judgeRelease(release, { files });
   const copies = verdict.copiesForTrack[releaseIndex] ?? [];
   const placed = new Set(verdict.assignment.pairs.map((pair) => pair.fileIndex));
   return copies.length > 0
     ? copies.flatMap((index) => parsedFiles[index] ?? [])
     : parsedFiles.filter((_, index) => !placed.has(index));
+}
+
+async function resolveTidarrIsrcPoolWithoutRelease(
+  parsedFiles: ParsedFile[],
+  trackRequest: ReturnType<typeof normalizeValidationRequest>,
+  isrcByPath: Map<string, string>,
+) {
+  const expectedIds = [trackRequest.recordingMbid, ...trackRequest.recordingMbidAliases]
+    .map(readRecordingMbid)
+    .filter((id): id is string => id !== null);
+  if (expectedIds.length === 0 || parsedFiles.length === 0) return parsedFiles;
+  const files = await resolveListingFileIsrcs(
+    parsedFiles.map(({ filePath, parsed }) =>
+      downloadedFileEvidence(filePath, parsed, {
+        album: trackRequest.albumName ?? undefined,
+        source: "tidarr",
+      }),
+    ),
+    {
+      tracks: [
+        {
+          recordingMbid: trackRequest.recordingMbid,
+          recordingMbidAliases: trackRequest.recordingMbidAliases,
+        },
+      ],
+    },
+  );
+  parsedFiles.forEach(({ filePath }, index) => {
+    const recording = files[index]?.isrcRecordingMbid;
+    if (recording) isrcByPath.set(filePath, recording);
+  });
+  const matched = findMatchedIsrcEntry(parsedFiles, files, trackRequest);
+  return matched ? [matched] : parsedFiles;
 }
 
 async function selectManualReleaseFile(params: {
@@ -1192,13 +1374,25 @@ async function resolveCandidatePoolForRelease(
   manualSelection: boolean,
   trackRequest: ReturnType<typeof normalizeValidationRequest>,
   isrcByPath: Map<string, string>,
+  source: string | undefined,
 ) {
   const releaseIndex = release && !manualSelection ? manifestIndexFor(release, trackRequest) : null;
-  const pool =
-    release && releaseIndex != null && parsedFiles.length > 0
-      ? await resolveReleaseCandidatePool(parsedFiles, release, releaseIndex, isrcByPath)
-      : parsedFiles;
-  return { releaseIndex, pool };
+  if (release && releaseIndex != null && parsedFiles.length > 0) {
+    const pool = await resolveReleaseCandidatePool(
+      parsedFiles,
+      release,
+      releaseIndex,
+      isrcByPath,
+      trackRequest,
+      source,
+    );
+    return { releaseIndex, pool };
+  }
+  if (source === "tidarr" && !manualSelection && parsedFiles.length > 0) {
+    const pool = await resolveTidarrIsrcPoolWithoutRelease(parsedFiles, trackRequest, isrcByPath);
+    return { releaseIndex, pool };
+  }
+  return { releaseIndex, pool: parsedFiles };
 }
 
 // Selects the best matching audio file from a downloaded release folder.
@@ -1238,6 +1432,7 @@ export async function selectVerifiedDownloadedFile({
     manualSelection,
     trackRequest,
     isrcByPath,
+    source,
   );
   const optionsForFile = buildFileOptionsResolver(options, fileOptions, releaseIndex, isrcByPath);
 

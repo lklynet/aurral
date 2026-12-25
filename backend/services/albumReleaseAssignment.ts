@@ -14,6 +14,8 @@ import { judgeRelease } from "./trackMatching/releaseJudge.ts";
 
 type ManifestJob = Parameters<typeof mapRequest>[1][number];
 type AlbumJob = ManifestJob & { upgradeForJobId?: string | null };
+type ResolvedAlbumFile = Awaited<ReturnType<typeof resolveListingFileIsrcs>>[number];
+type AssignedPair = { trackIndex: number; fileIndex: number };
 
 const ALBUM_PARSE_CONCURRENCY = 4;
 const albumValidationConcurrency = () => Math.min(4, Math.max(1, availableParallelism()));
@@ -98,6 +100,105 @@ function isAlbumReleaseConfirmed(
   });
 }
 
+function trackMatchesIsrc(
+  track: ReleaseManifest["tracks"][number] | undefined,
+  file: ResolvedAlbumFile | null,
+) {
+  const resolved = file?.isrcRecordingMbid;
+  if (!resolved || !track) return false;
+  const expectedIds = new Set([track.recordingMbid, ...track.recordingMbidAliases].filter(Boolean));
+  return expectedIds.has(resolved);
+}
+
+function buildDirectTidarrIsrcPairs(
+  manifest: ReleaseManifest,
+  files: ResolvedAlbumFile[],
+): AssignedPair[] {
+  const pairs: AssignedPair[] = [];
+  const usedFiles = new Set<number>();
+  for (const [trackIndex, track] of manifest.tracks.entries()) {
+    const fileIndex = files.findIndex(
+      (file, index) => !usedFiles.has(index) && trackMatchesIsrc(track, file),
+    );
+    if (fileIndex < 0) continue;
+    usedFiles.add(fileIndex);
+    pairs.push({ trackIndex, fileIndex });
+  }
+  return pairs;
+}
+
+function mergeDirectAndJudgedPairs(
+  directPairs: AssignedPair[],
+  judgedPairs: AssignedPair[],
+): AssignedPair[] {
+  const matchedTracks = new Set(directPairs.map((pair) => pair.trackIndex));
+  const usedFiles = new Set(directPairs.map((pair) => pair.fileIndex));
+  const merged = [...directPairs];
+  for (const pair of judgedPairs) {
+    if (matchedTracks.has(pair.trackIndex) || usedFiles.has(pair.fileIndex)) continue;
+    matchedTracks.add(pair.trackIndex);
+    usedFiles.add(pair.fileIndex);
+    merged.push(pair);
+  }
+  return merged;
+}
+
+function hasAllWantedTracks(wanted: Map<number, string>, matchedTracks: Set<number>) {
+  return wanted.size > 0 && [...wanted.keys()].every((trackIndex) => matchedTracks.has(trackIndex));
+}
+
+function isHybridIsrcAlbumConfirmed(
+  directPairs: AssignedPair[],
+  wanted: Map<number, string>,
+  matchedTracks: Set<number>,
+  manualSelection: boolean,
+) {
+  if (directPairs.length === 0) return false;
+  if (hasAllWantedTracks(wanted, matchedTracks)) return true;
+  return manualSelection && [...wanted.keys()].some((trackIndex) => matchedTracks.has(trackIndex));
+}
+
+function selectAlbumPairs({
+  manifest,
+  files,
+  wanted,
+  source,
+  verified,
+  manualSelection,
+}: {
+  manifest: ReleaseManifest;
+  files: ResolvedAlbumFile[];
+  wanted: Map<number, string>;
+  source: string;
+  verified: boolean;
+  manualSelection: boolean;
+}): { pairs: AssignedPair[]; rejectionReason: string | null } {
+  const directPairs = source === "tidarr" ? buildDirectTidarrIsrcPairs(manifest, files) : [];
+  const directTracks = new Set(directPairs.map((pair) => pair.trackIndex));
+  if (hasAllWantedTracks(wanted, directTracks)) {
+    return { pairs: directPairs, rejectionReason: null };
+  }
+  const verdict = judgeRelease(manifest, { files });
+  const pairs =
+    directPairs.length > 0
+      ? mergeDirectAndJudgedPairs(directPairs, verdict.assignment.pairs)
+      : verdict.assignment.pairs;
+  const matchedTracks = new Set(pairs.map((pair) => pair.trackIndex));
+  const hybridConfirmed = isHybridIsrcAlbumConfirmed(
+    directPairs,
+    wanted,
+    matchedTracks,
+    manualSelection,
+  );
+  const partialExact =
+    verdict.reason === "missing-tracks" &&
+    isAlbumReleaseConfirmed(manifest, verdict, wanted, files, manualSelection);
+  if (!verified && verdict.kind !== "exact" && !partialExact && !hybridConfirmed) {
+    return { pairs: [], rejectionReason: verdict.reason };
+  }
+  return { pairs, rejectionReason: null };
+}
+
 async function validateAssignedAlbumPairs({
   jobs,
   wanted,
@@ -110,7 +211,7 @@ async function validateAssignedAlbumPairs({
 }: {
   jobs: AlbumJob[];
   wanted: Map<number, string>;
-  pairs: ReturnType<typeof judgeRelease>["assignment"]["pairs"];
+  pairs: AssignedPair[];
   readable: Awaited<ReturnType<typeof parseReadableAlbumFiles>>;
   files: Awaited<ReturnType<typeof resolveListingFileIsrcs>>;
   manifest: ReleaseManifest;
@@ -187,19 +288,21 @@ export async function assignDownloadedAlbumFiles({
     readable.map((entry) => entry.evidence),
     manifest,
   );
-  const verdict = judgeRelease(manifest, { files });
   const { wanted } = mapRequest(manifest, jobs);
   if (!verified && unreadableCount) return failedRelease("The album contains unreadable audio");
-  const partialExact =
-    verdict.reason === "missing-tracks" &&
-    isAlbumReleaseConfirmed(manifest, verdict, wanted, files, manualSelection);
-  if (!verified && verdict.kind !== "exact" && !partialExact) {
-    return failedRelease(verdict.reason);
-  }
+  const { pairs, rejectionReason } = selectAlbumPairs({
+    manifest,
+    files,
+    wanted,
+    source,
+    verified,
+    manualSelection,
+  });
+  if (rejectionReason) return failedRelease(rejectionReason);
   const { accepted, rejected } = await validateAssignedAlbumPairs({
     jobs,
     wanted,
-    pairs: verdict.assignment.pairs,
+    pairs,
     readable,
     files,
     manifest,

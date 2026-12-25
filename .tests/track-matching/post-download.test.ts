@@ -1499,7 +1499,7 @@ test("an unambiguous ISRC uses the full duration window, and an unresolved ISRC 
         recordingMbid: recording,
       },
       filePath: "/staging/01 First Song.flac",
-      source: "tidarr",
+      source: "soulseek",
       options: {
         release,
         isrcRecordingMbid,
