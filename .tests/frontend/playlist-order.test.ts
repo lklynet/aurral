@@ -1,7 +1,11 @@
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 
-import { moveToFolder, sidebarRows } from "../../frontend/src/utils/sidebarFolders.ts";
+import {
+  moveToFolder,
+  playlistGroups,
+  sidebarRows,
+} from "../../frontend/src/utils/sidebarFolders.ts";
 import { applyCustomOrder } from "../../frontend/src/utils/playlistOrder.ts";
 
 test("a custom order leads and anything it doesn't name keeps its own order after it", () => {
@@ -27,4 +31,25 @@ test("personal folders use sidebar order, hide collapsed contents and keep loose
   assert.deepEqual(names(moved), ["First", "b", "Later"]);
   assert.deepEqual(names(moveToFolder(moved, ["a"])), ["First", "b", "Later", "a"]);
   assert.deepEqual(names([]), ["c", "b", "a", "new"]);
+});
+
+test("the playlist grid keeps sort order, new imports and collapsed counts without moving Flows", () => {
+  const entries = ["b", "new", "a"].map((id) => ({ id, name: id }));
+  const folders = [
+    { name: "Sets", ids: ["a", "flow", "b"], collapsed: true },
+    { name: "Empty", ids: [], collapsed: false },
+  ];
+  const { groups, loose } = playlistGroups(entries, folders);
+  assert.deepEqual(
+    groups.map((group) => group.items.map((item) => item.id)),
+    [["b", "a"], []],
+  );
+  assert.deepEqual(
+    loose.map((item) => item.id),
+    ["new"],
+  );
+  const moved = moveToFolder(folders, ["new"], "Sets");
+  assert.deepEqual(playlistGroups(entries, moved).loose, []);
+  assert.deepEqual(moved[0]?.ids, ["a", "flow", "b", "new"]);
+  assert.deepEqual(playlistGroups(entries, []).loose, entries);
 });

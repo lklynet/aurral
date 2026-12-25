@@ -1,7 +1,20 @@
+import { FolderActions } from "../../components/FolderActions";
+import { moveMenu, usePlaylistOrder } from "../../hooks/usePlaylistOrder";
+import { playlistGroups, type SidebarFolder } from "../../utils/sidebarFolders";
+import "./PlaylistFolders.css";
 import { usePlaylistArtwork } from "../../hooks/usePlaylistArtwork.ts";
 import { lazy, Suspense, useEffect, useState, type ComponentProps } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
-import { ArrowDownAZ, ArrowUpZA, MoreVertical, Plus, Upload } from "../../components/icons";
+import {
+  ArrowDownAZ,
+  ArrowUpZA,
+  Folder,
+  ChevronDown,
+  ChevronRight,
+  MoreVertical,
+  Plus,
+  Upload,
+} from "../../components/icons";
 import { Select } from "../../components/Select";
 import TooltipButton from "../../components/TooltipButton";
 import { SkeletonLibraryGrid, SkeletonStatus } from "../../components/Skeletons";
@@ -24,7 +37,10 @@ import {
   readPlaylistSort,
   sortPlaylists,
   type PlaylistSort,
+  type SortDirection,
 } from "../../utils/playlistOrder.ts";
+
+const FolderEditor = lazy(() => import("../../components/SidebarFolderEditor"));
 
 type ImportRequest = Pick<ComponentProps<typeof PlaylistImportModal>, "initialShareUrl">;
 
@@ -51,6 +67,15 @@ export default function PlaylistsPage() {
   const [importRequest, setImportRequest] = useState<ImportRequest | null>(null);
   const { sort, direction } = readPlaylistSort(searchParams);
   const sortedPlaylists = sortPlaylists(staticPlaylists, sort, direction);
+
+  const { order, folders, canGroup, saveOrder } = usePlaylistOrder();
+  const [draft, setDraft] = useState<SidebarFolder | null>(null);
+  const [showLoose, setShowLoose] = useState<boolean>();
+  const [flat, setFlat] = useState(false);
+  const createFolder = (ids: string[]) => setDraft({ name: "", ids, collapsed: false });
+  const saveFolders = (next: SidebarFolder[]) => saveOrder(order, next);
+  const hasFolders = folders.length > 0;
+  const grouped = hasFolders && !flat;
 
   const updateSort = (next: { sort?: PlaylistSort; dir?: "asc" | "desc" }) =>
     setSearchParams(
@@ -115,7 +140,7 @@ export default function PlaylistsPage() {
         </div>
       );
     }
-    if (staticPlaylists.length === 0) {
+    if (staticPlaylists.length === 0 && !grouped) {
       return (
         <div className="native-library-state">
           <strong>No playlists yet</strong>
@@ -144,12 +169,15 @@ export default function PlaylistsPage() {
         </div>
       );
     }
-    return (
-      <div className="native-library-grid" role="list" aria-label="Playlists">
-        {sortedPlaylists.map((playlist) => (
+    const grid = (items: StaticPlaylist[], label: string) => (
+      <div className="native-library-grid" role="list" aria-label={label}>
+        {items.map((playlist) => (
           <div key={playlist.id} role="listitem">
             <LibraryPlaylistCard
               playlist={playlist}
+              move={
+                canGroup ? moveMenu(playlist.id, folders, saveFolders, createFolder) : undefined
+              }
               stats={getPlaylistStats(playlist.id)}
               playbackFor={playbackFor}
               artworkUrl={artworkUrlFor(playlist.id)}
@@ -157,6 +185,73 @@ export default function PlaylistsPage() {
             />
           </div>
         ))}
+      </div>
+    );
+
+    if (!grouped) return grid(sortedPlaylists, "Playlists");
+    const { groups, loose } = playlistGroups(sortedPlaylists, folders);
+    const expanded = showLoose ?? loose.length <= 4;
+    const LooseChevron = expanded ? ChevronDown : ChevronRight;
+    return (
+      <div className="playlist-folders">
+        {loose.length > 0 && (
+          <section>
+            <h2>
+              <button
+                type="button"
+                className="playlist-folders__heading"
+                aria-expanded={expanded}
+                onClick={() => setShowLoose(!expanded)}
+              >
+                <LooseChevron aria-hidden="true" />
+                <span>Unfiled</span>
+                <small>{loose.length}</small>
+              </button>
+            </h2>
+            {expanded && grid(loose, "Unfiled")}
+          </section>
+        )}
+        {groups.map(({ folder, items }) => {
+          const Chevron = folder.collapsed ? ChevronRight : ChevronDown;
+          return (
+            <section key={folder.name}>
+              <div className="playlist-folders__row" data-library-menu-target>
+                <h2>
+                  <button
+                    type="button"
+                    className="playlist-folders__heading"
+                    aria-expanded={!folder.collapsed}
+                    onClick={() =>
+                      saveFolders(
+                        folders.map((f) =>
+                          f === folder ? { ...folder, collapsed: !folder.collapsed } : f,
+                        ),
+                      )
+                    }
+                  >
+                    <Chevron aria-hidden="true" />
+                    <Folder aria-hidden="true" />
+                    <span>{folder.name}</span>
+                    <small>{items.length}</small>
+                  </button>
+                </h2>
+                <FolderActions
+                  folder={folder}
+                  onEdit={() => setDraft(folder)}
+                  onDelete={() => saveFolders(folders.filter((f) => f !== folder))}
+                />
+              </div>
+              {!folder.collapsed &&
+                (items.length ? (
+                  grid(items, folder.name)
+                ) : (
+                  <button type="button" className="btn btn-ghost" onClick={() => setDraft(folder)}>
+                    Add playlists
+                  </button>
+                ))}
+            </section>
+          );
+        })}
       </div>
     );
   };
@@ -188,40 +283,46 @@ export default function PlaylistsPage() {
                   icon: Upload,
                   onSelect: () => setImportRequest({}),
                 },
+                ...(canGroup && status
+                  ? [
+                      {
+                        id: "folder",
+                        label: "New folder",
+                        icon: Folder,
+                        closeBeforeSelect: true,
+                        onSelect: () => createFolder([]),
+                      },
+                    ]
+                  : []),
                 ...pluginActions,
               ]}
             />
           </div>
         </div>
-        {staticPlaylists.length > 1 ? (
-          <div className="native-library-toolbar">
-            <div className="native-library-sort">
-              <Select
-                className=""
-                value={sort}
-                onChange={(value) => updateSort({ sort: value })}
-                aria-label="Sort playlists"
-                options={PLAYLIST_SORT_OPTIONS}
-              />
-            </div>
-            <span className="native-library-toolbar-divider" aria-hidden="true" />
-            <TooltipButton
-              className="native-library-icon-button"
-              onClick={() => updateSort({ dir: direction === "asc" ? "desc" : "asc" })}
-              label={direction === "asc" ? "Descending" : "Ascending"}
-              aria-label={direction === "asc" ? "Sort descending" : "Sort ascending"}
-            >
-              {direction === "asc" ? (
-                <ArrowDownAZ aria-hidden="true" />
-              ) : (
-                <ArrowUpZA aria-hidden="true" />
-              )}
-            </TooltipButton>
-          </div>
+        {staticPlaylists.length > 1 || hasFolders ? (
+          <PlaylistToolbar
+            sort={sort}
+            direction={direction}
+            updateSort={updateSort}
+            hasFolders={hasFolders}
+            grouped={grouped}
+            toggle={() => setFlat(!flat)}
+          />
         ) : null}
       </header>
       <div className="native-library-content">{renderContent()}</div>
       {creation.dialog}
+      {draft && status && (
+        <Suspense fallback={null}>
+          <FolderEditor
+            draft={draft}
+            folders={folders}
+            status={status}
+            onSave={saveFolders}
+            onClose={() => setDraft(null)}
+          />
+        </Suspense>
+      )}
       {importRequest ? (
         <Suspense fallback={null}>
           <PlaylistImportModal
@@ -234,6 +335,60 @@ export default function PlaylistsPage() {
           />
         </Suspense>
       ) : null}
+    </div>
+  );
+}
+
+function PlaylistToolbar({
+  sort,
+  direction,
+  updateSort,
+  hasFolders,
+  grouped,
+  toggle,
+}: {
+  sort: PlaylistSort;
+  direction: SortDirection;
+  updateSort: (next: { sort?: PlaylistSort; dir?: SortDirection }) => void;
+  hasFolders: boolean;
+  grouped: boolean;
+  toggle: () => void;
+}) {
+  return (
+    <div className="native-library-toolbar">
+      <div className="native-library-sort">
+        <Select
+          className=""
+          value={sort}
+          onChange={(value) => updateSort({ sort: value })}
+          aria-label="Sort playlists"
+          options={PLAYLIST_SORT_OPTIONS}
+        />
+      </div>
+      <span className="native-library-toolbar-divider" aria-hidden="true" />
+      <TooltipButton
+        className="native-library-icon-button"
+        onClick={() => updateSort({ dir: direction === "asc" ? "desc" : "asc" })}
+        label={direction === "asc" ? "Descending" : "Ascending"}
+        aria-label={direction === "asc" ? "Sort descending" : "Sort ascending"}
+      >
+        {direction === "asc" ? (
+          <ArrowDownAZ aria-hidden="true" />
+        ) : (
+          <ArrowUpZA aria-hidden="true" />
+        )}
+      </TooltipButton>
+      {hasFolders && (
+        <button
+          type="button"
+          className="btn btn-ghost playlist-folders__switch"
+          aria-pressed={grouped}
+          onClick={toggle}
+        >
+          <Folder aria-hidden="true" />
+          Folders
+        </button>
+      )}
     </div>
   );
 }

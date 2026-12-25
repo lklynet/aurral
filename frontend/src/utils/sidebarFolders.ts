@@ -19,7 +19,7 @@ type Row<T> =
   | { id: number; name: string; folder: SidebarFolder; count: number }
   | { id: string; name: string; folder?: SidebarFolder; entry: T };
 
-export function sidebarRows<T extends { id: string; name: string }>(
+export function playlistGroups<T extends { id: string; name: string }>(
   entries: T[],
   folders: SidebarFolder[],
 ) {
@@ -29,6 +29,14 @@ export function sidebarRows<T extends { id: string; name: string }>(
   const loose: T[] = [];
   for (const entry of entries) (membership.get(entry.id)?.items ?? loose).push(entry);
 
+  return { groups, loose };
+}
+
+export function sidebarRows<T extends { id: string; name: string }>(
+  entries: T[],
+  folders: SidebarFolder[],
+) {
+  const { groups, loose } = playlistGroups(entries, folders);
   const rows: Row<T>[] = [];
   for (const [id, { folder, items }] of groups.entries()) {
     rows.push({ id, name: folder.name, folder, count: items.length });

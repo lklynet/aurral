@@ -1,19 +1,14 @@
 import { lazy, Suspense, useState, type SyntheticEvent } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { parseResponse } from "hono/client";
 import { useLocation } from "react-router";
+import { usePlaylistOrder, moveMenu } from "../hooks/usePlaylistOrder";
+import type { SidebarFolder } from "../utils/sidebarFolders";
 import RouteLink from "./RouteLink";
 import { LibraryItemMenu, type LibraryMenuItem } from "./LibraryItemMenu";
 import { ChevronRight, Folder, ListMusic, Plus, RotateCcw } from "./icons";
 import TooltipButton from "./TooltipButton";
 import type { PlaylistStatus } from "../utils/playlistStats.ts";
-import { playlistOrderQueryOptions } from "../utils/playlistOrderQuery.ts";
-import { usersClient } from "../utils/api/clients/users.ts";
 import type { SidebarMenuTarget } from "./SidebarPlaylistMenu";
 import { usePlaylistCreation } from "../hooks/usePlaylistCreation";
-import { useAuth } from "../contexts/AuthContext";
-import { useToast } from "../contexts/ToastContext";
-import { moveToFolder, type SidebarOrder, type SidebarFolder } from "../utils/sidebarFolders";
 
 const SidebarFolderEditor = lazy(() => import("./SidebarFolderEditor"));
 const SidebarSortablePlaylists = lazy(() => import("./SidebarSortablePlaylists"));
@@ -24,76 +19,6 @@ type SidebarPlaylistsProps = {
   iconsOnly: boolean;
   onTooltip?: (event: SyntheticEvent<HTMLElement>) => void;
 };
-
-function usePlaylistOrder() {
-  const { user, hasFeature } = useAuth();
-  const { showError } = useToast();
-  const queryClient = useQueryClient();
-  const options = playlistOrderQueryOptions(user?.id);
-  const { data, isLoading } = useQuery(options);
-  const [dropped, setDropped] = useState<SidebarOrder>();
-  const { mutate } = useMutation({
-    scope: { id: "playlist-order" },
-    mutationFn: (json: SidebarOrder) =>
-      parseResponse(usersClient.me["playlist-order"].$put({ json })),
-    onSuccess: (saved) => queryClient.setQueryData(options.queryKey, saved),
-    onError: () => {
-      void queryClient.invalidateQueries({ queryKey: options.queryKey });
-      showError("Couldn't save playlist order");
-    },
-    onSettled: (_saved, _error, order) =>
-      setDropped((current) => (current === order ? undefined : current)),
-  });
-  const order = dropped ?? data;
-  const canGroup = !!data && hasFeature("playlistFolders");
-  const folders = canGroup ? (order?.folders ?? []) : [];
-  const ids = order?.ids ?? [];
-  const saveOrder = (nextIds: string[], nextFolders = folders) => {
-    const next = { ids: nextIds, ...(canGroup && { folders: nextFolders }) };
-    setDropped(next);
-    mutate(next);
-  };
-  return { order: ids, folders, canGroup, isLoading, saveOrder };
-}
-
-function moveMenu(
-  id: string,
-  folders: SidebarFolder[],
-  save: (folders: SidebarFolder[]) => void,
-  create: (ids: string[]) => void,
-): LibraryMenuItem {
-  return {
-    id: "move",
-    label: "Move to folder",
-    icon: Folder,
-    submenuItems: [
-      {
-        id: "new-folder",
-        label: "New folder…",
-        icon: Plus,
-        closeBeforeSelect: true,
-        onSelect: () => create([id]),
-      },
-      ...folders.map((folder) => ({
-        id: "folder-" + folder.name,
-        label: folder.name,
-        selected: folder.ids.includes(id),
-        radio: true,
-        onSelect: () => save(moveToFolder(folders, [id], folder.name)),
-      })),
-      ...(folders.some((folder) => folder.ids.includes(id))
-        ? [
-            {
-              id: "remove",
-              label: "Remove from folder",
-              separatorBefore: true,
-              onSelect: () => save(moveToFolder(folders, [id])),
-            },
-          ]
-        : []),
-    ],
-  };
-}
 
 function useSidebarActions(status: PlaylistStatus | undefined) {
   const { order, folders, canGroup, isLoading, saveOrder } = usePlaylistOrder();

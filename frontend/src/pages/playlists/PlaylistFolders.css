@@ -1,0 +1,72 @@
+.playlist-folders {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.playlist-folders__row,
+.playlist-folders__heading {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.playlist-folders__row h2 {
+  flex: 1;
+  min-width: 0;
+}
+
+.playlist-folders__heading {
+  width: 100%;
+  min-height: 3rem;
+  padding-inline: 0.25rem;
+  font-size: var(--aurral-font-md);
+  font-weight: 700;
+  text-align: left;
+}
+
+.playlist-folders__heading span {
+  overflow-wrap: anywhere;
+}
+
+.playlist-folders__heading svg {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.playlist-folders__heading svg:first-child {
+  width: 1rem;
+  color: var(--aurral-text-muted);
+}
+
+.playlist-folders__heading small {
+  margin-left: auto;
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-sm);
+  font-weight: 500;
+}
+
+.playlist-folders .native-library-grid {
+  margin-block: 0.5rem 1rem;
+  margin-inline: 0;
+}
+
+.playlist-folders__switch {
+  margin-left: auto;
+}
+
+.playlist-folders__switch[aria-pressed="true"] {
+  background: var(--aurral-surface-hover);
+}
+
+.playlist-folders__row .native-library-item-menu__trigger {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+}
+
+@media (hover: hover) {
+  .playlist-folders__heading:hover {
+    color: var(--aurral-text-muted);
+  }
+}
