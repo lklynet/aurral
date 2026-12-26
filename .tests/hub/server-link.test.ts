@@ -553,6 +553,20 @@ test("sharing sends now playing and top plays, Off clears aurral.org, and relink
   await revoked(1);
 });
 
+test("a crafted base path never sends sign-in to another site", async () => {
+  const anonApp = signedInAs(undefined).route("/", api);
+  const landing = async (basePath: string) => {
+    const response = await anonApp.request(
+      `/auth/hub/login?base_path=${encodeURIComponent(basePath)}`,
+    );
+    assert.equal(response.status, 302);
+    return new URL(response.headers.get("location") ?? "", "http://aurral.test");
+  };
+  for (const basePath of ["//example.com", "/\\example.com", "/\t/example.com", "/\t\\example.com"])
+    assert.equal((await landing(basePath)).href.split("#")[0], "http://aurral.test/sso/complete");
+  assert.equal((await landing("/music/")).pathname, "/music/sso/complete");
+});
+
 test("direct hub sign-in enables on new links, preserves legacy opt-out, verifies the live link and browser cookie, and sets recent auth", async () => {
   const { resetHubSignInStateForTests } = await import("../../backend/services/hubSignIn.ts");
   const { createSession, getSessionByToken } =
@@ -632,9 +646,10 @@ test("direct hub sign-in enables on new links, preserves legacy opt-out, verifie
   assert.equal(wrongBrowser.status, 302);
   assert.match(wrongBrowser.headers.get("location") ?? "", /#error=/);
 
-  const loginStart2 = await anonApp.request("http://192.168.1.50:3009/auth/hub/login", {
-    headers: { host: "192.168.1.50:3009" },
-  });
+  const loginStart2 = await anonApp.request(
+    "http://192.168.1.50:3009/auth/hub/login?base_path=%2F%09%2Fexample.com",
+    { headers: { host: "192.168.1.50:3009" } },
+  );
   const txCookie2 = (loginStart2.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
   const hubUrl2 = new URL(loginStart2.headers.get("location") ?? "");
   const approved2 = await approveServerSignIn(hubEnv.DB, {
@@ -648,6 +663,7 @@ test("direct hub sign-in enables on new links, preserves legacy opt-out, verifie
     { headers: { cookie: txCookie2 } },
   );
   assert.equal(callbackRes.status, 302);
+  assert.match(callbackRes.headers.get("location") ?? "", /^\/sso\/complete#code=/);
   const completeHash = new URL(callbackRes.headers.get("location") ?? "", "http://local").hash;
   const localCode = new URLSearchParams(completeHash.slice(1)).get("code") ?? "";
   assert.ok(localCode);
