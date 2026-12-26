@@ -70,6 +70,7 @@ function stubParsed(
       trackNumber: tags.track ?? undefined,
       discNumber: tags.disc ?? undefined,
       mbRecordingId: tags.mbid,
+      mbReleaseTrackId: tags.mbReleaseTrackId,
       mbReleaseGroupId: tags.mbReleaseGroupId,
       isrcs: tags.isrc,
     },
@@ -1758,4 +1759,59 @@ test("two tracks with the same title on one album each take the file at their ow
     });
     assert.equal(selection.filePath, filePath);
   }
+});
+
+test("titles made only of punctuation each take their own tagged file (#2635)", async () => {
+  const titles = ["/", "\\", "…", "Song"];
+  const filePaths = titles.map((_, index) => `/staging/0${index + 1} - _.flac`).toReversed();
+  const parseFile = async (path: string) => {
+    const track = Number(path.slice(9, 11));
+    return stubParsed(
+      { title: titles[track - 1], artist: "YAYAYI", album: "YAYAYI", track },
+      200 + track,
+    );
+  };
+  const requestFor = (index: number) => ({
+    artistName: "YAYAYI",
+    trackName: titles[index],
+    albumName: "YAYAYI",
+    durationMs: 201000 + index * 1000,
+    trackNumber: index + 1,
+    albumTrackTitles: titles,
+  });
+  for (const index of titles.keys()) {
+    const selection = await selectVerifiedDownloadedFile({
+      request: requestFor(index),
+      filePaths,
+      source: "soulseek",
+      options: { parseFile },
+    });
+    assert.equal(selection.filePath, `/staging/0${index + 1} - _.flac`, titles[index]);
+  }
+  const other = await validateDownloadedTrackFile({
+    request: { ...requestFor(0), albumName: null, trackNumber: null },
+    filePath: "/staging/02 - _.flac",
+    source: "soulseek",
+    options: { parseFile },
+  });
+  assert.equal(other.decision, POST_DOWNLOAD_DECISIONS.CONFLICTED);
+});
+
+test("a MusicBrainz release track ID is not read as a conflicting recording ID (#2635)", async () => {
+  const validated = await validateDownloadedTrackFile({
+    request: {
+      artistName: "The Band",
+      trackName: "Song",
+      durationMs: 200000,
+      recordingMbid: ISRC_FIRST,
+    },
+    filePath: "/staging/01 Song.flac",
+    source: "soulseek",
+    options: {
+      parseFile: stubParseFile(
+        stubParsed({ title: "Song", artist: "The Band", mbReleaseTrackId: ISRC_SECOND }, 200),
+      ),
+    },
+  });
+  assert.equal(validated.decision, POST_DOWNLOAD_DECISIONS.VERIFIED);
 });

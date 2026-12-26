@@ -128,6 +128,17 @@ export function titleMatchText(title: string | null | undefined) {
   return normalizeMatchText(title) || symbolText(title);
 }
 
+// Titles such as "/" and "..." have only punctuation to compare. File names
+// replace it, so a caller that reads those treats such a title as unknown.
+export function exactTitleText(title: string | null | undefined) {
+  return (
+    titleMatchText(title) ||
+    String(title || "")
+      .normalize("NFKC")
+      .replace(/\s+/gu, "")
+  );
+}
+
 function listingDisc(segments: string[], encoded: number | null, album: string | null | undefined) {
   const disc = encoded ?? discFolderNumber(segments.at(-2), { album });
   return typeof disc === "number" && Number.isInteger(disc) && disc > 0 ? { discNumber: disc } : {};
@@ -205,8 +216,8 @@ export function keySimilarity(a: string | null | undefined, b: string | null | u
   if (a.length > 512 || b.length > 512) return 0;
   if (a === b) return 1;
   if (
-    (!isAsciiAlnumCode(a.charCodeAt(0)) && /^\p{S}/u.test(a)) ||
-    (!isAsciiAlnumCode(b.charCodeAt(0)) && /^\p{S}/u.test(b))
+    (!isAsciiAlnumCode(a.charCodeAt(0)) && /^[\p{S}\p{P}]/u.test(a)) ||
+    (!isAsciiAlnumCode(b.charCodeAt(0)) && /^[\p{S}\p{P}]/u.test(b))
   ) {
     return 0;
   }
@@ -398,7 +409,7 @@ type PreparedTitleVariant = {
 function toPreparedTitleVariant(raw: string | null | undefined): PreparedTitleVariant | null {
   const stripped = stripMatchTitleNoise(raw);
   const core = normalizeMatchText(stripped);
-  const key = core || symbolText(stripped);
+  const key = exactTitleText(stripped);
   if (!key) return null;
   const mixed = isMixedScript(stripped);
   const renditions = mixed
@@ -902,8 +913,8 @@ export function isSiblingTrackPosition(
   }
   const siblingTitle = request.albumTrackTitles?.[actual - 1];
   if (!siblingTitle) return false;
-  const title = titleMatchText(request.title);
-  return titleMatchText(siblingTitle) !== title || listPlacesRequest(request, expected, title);
+  const title = exactTitleText(request.title);
+  return exactTitleText(siblingTitle) !== title || listPlacesRequest(request, expected, title);
 }
 
 // A repeated title is told apart by position alone, which needs a list that
@@ -911,7 +922,7 @@ export function isSiblingTrackPosition(
 function listPlacesRequest(request: RecordingRequest, expected: number, title: string) {
   return (
     Number(request.discNumber || 1) === 1 &&
-    titleMatchText(request.albumTrackTitles?.[expected - 1]) === title
+    exactTitleText(request.albumTrackTitles?.[expected - 1]) === title
   );
 }
 
