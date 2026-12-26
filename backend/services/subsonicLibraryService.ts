@@ -1515,6 +1515,22 @@ function resolveArtistInFocusedLibrary(
   );
 }
 
+// Flow songs can name an artist before any of their music is in the Library.
+function flowOnlyArtist(key: string, user?: SubsonicUser) {
+  if (!key.startsWith("name:artist:")) return null;
+  const id = idFor("artist", key);
+  for (const flow of visibleFlows(user)) {
+    for (const job of playlistJobs(flow)) {
+      if (!isPlayableJob(job)) continue;
+      const candidate = protocolArtist(null, job.artistName || "Unknown Artist");
+      if (candidate.id === id) {
+        return { ...candidate, coverArt: id, roles: ["artist"], albumCount: 0, album: [] };
+      }
+    }
+  }
+  return null;
+}
+
 export function getArtist(value: string, user?: SubsonicUser) {
   const parsed = parseId(value);
   if (parsed?.kind !== "artist") return null;
@@ -1536,7 +1552,7 @@ export function getArtist(value: string, user?: SubsonicUser) {
   if (library.albums.length === 0 && parsed.key.startsWith("mbid:")) {
     return creditedOnlyArtist(parsed.key.slice("mbid:".length), viewer);
   }
-  return null;
+  return flowOnlyArtist(parsed.key, user);
 }
 
 export function getAlbum(value: string, user?: SubsonicUser) {
