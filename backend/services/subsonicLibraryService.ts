@@ -2645,6 +2645,42 @@ export function getLibraryStars(user: SubsonicUser) {
   return { keys, favorites };
 }
 
+const pageStars = db.prepare<[string, number, number, number], StarKey>(`
+  SELECT s.entity_kind, s.entity_key
+  FROM json_each(?) AS target
+  CROSS JOIN subsonic_stars AS s
+  WHERE s.user_id = ? AND s.entity_kind = json_extract(target.value, '$[0]')
+    AND s.entity_key = json_extract(target.value, '$[1]')
+  UNION ALL
+  SELECT entity_kind, entity_key FROM subsonic_stars
+  WHERE user_id = ? AND ? AND entity_kind IN ('flow-song', 'shared-song')
+`);
+
+type PageEntities = readonly { identityKey: string }[];
+
+export function getLibraryPageStars(
+  user: SubsonicUser,
+  page: { artists: PageEntities; albums: PageEntities; tracks?: PageEntities },
+) {
+  if (!user?.id) return user ? new Set<string>() : null;
+  const targets = [
+    ...page.artists.map(({ identityKey }) => ["artist", identityKey]),
+    ...page.albums.map(({ identityKey }) => ["album", identityKey]),
+    ...(page.tracks ?? []).map(({ identityKey }) => ["song", identityKey]),
+  ];
+  // Older playlist stars can resolve to a Library song even when their keys differ.
+  const rows = pageStars.all(
+    JSON.stringify(targets),
+    user.id,
+    user.id,
+    page.tracks?.length ? 1 : 0,
+  );
+  const keys = new Set(
+    libraryStarRows(user, rows).map((row) => `${row.entity_kind}:${row.entity_key}`),
+  );
+  return new Set(targets.map(([kind, key]) => `${kind}:${key}`).filter((key) => keys.has(key)));
+}
+
 const favoriteTrackKeys = db.prepare<
   [number, string],
   Pick<LibraryTracksRow, "id" | "identity_key"> & { starred: number }
