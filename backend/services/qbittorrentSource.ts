@@ -8,6 +8,7 @@ import { http } from "../../lib/http.ts";
 import { asAppError } from "../../lib/errors.ts";
 import {
   DownloadFailedError,
+  DownloadUnlistedError,
   DownloadSourceError,
   type AlbumQuery,
   type DownloadSource,
@@ -167,7 +168,7 @@ async function fetchTorrent(data: v.InferOutput<typeof releaseData>) {
 
 async function taggedTorrent(tag: string) {
   const [torrent] = await qbittorrentClient.torrentsTagged(tag);
-  if (!torrent) throw new DownloadSourceError("qBittorrent no longer has the torrent");
+  if (!torrent) throw new DownloadUnlistedError("qBittorrent no longer has the torrent");
   return torrent;
 }
 

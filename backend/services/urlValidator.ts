@@ -1,4 +1,5 @@
-const ALWAYS_BLOCKED_HOSTS = new Set(["169.254.169.254"]);
+// Cloud metadata addresses, as URL writes them. The second is the first mapped to IPv6.
+const ALWAYS_BLOCKED_HOSTS = new Set(["169.254.169.254", "[::ffff:a9fe:a9fe]", "[fd00:ec2::254]"]);
 
 type ExternalUrlValidation =
   | { valid: true; url: string; error?: undefined }

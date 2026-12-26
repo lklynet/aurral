@@ -47,6 +47,7 @@ function playlistItem(picker: Picker, move: boolean): LibraryMenuItem | null {
     id: move ? "move-to-playlist" : "add-to-playlist",
     label: move ? "Move to playlist" : "Add to playlist",
     icon: move ? ListMusic : Plus,
+    ...(!move && { addToPlaylist: select, excludedPlaylistIds: picker.excludedPlaylistIds }),
     submenuContent: ({ closeMenu }) => (
       <TrackPlaylistPickerContent
         {...props}

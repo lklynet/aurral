@@ -57,6 +57,22 @@ afterAll(async () => {
   await rm(tempDir, { recursive: true, force: true });
 });
 
+function writeZipapp(zipPath: string, moduleCode: string) {
+  execFileSync("python3", [
+    "-c",
+    [
+      "import io, sys, zipfile",
+      "buf = io.BytesIO()",
+      "with zipfile.ZipFile(buf, 'w') as zf:",
+      "    zf.writestr('yt_dlp/__init__.py', sys.argv[2])",
+      "with open(sys.argv[1], 'wb') as f:",
+      "    f.write(b'#!/usr/bin/env python3\\n' + buf.getvalue())",
+    ].join("\n"),
+    zipPath,
+    moduleCode,
+  ]);
+}
+
 function createFakeZipapp(zipPath: string, pidLogPath: string, primeLogPath?: string) {
   const moduleCode = [
     "import os, shutil, time",
@@ -108,19 +124,7 @@ function createFakeZipapp(zipPath: string, pidLogPath: string, primeLogPath?: st
     "    def process_ie_result(self, info, download=True):",
     `        shutil.copyfile(${JSON.stringify(sampleAudio)}, self.prepare_filename(info))`,
   ].join("\n");
-  execFileSync("python3", [
-    "-c",
-    [
-      "import io, sys, zipfile",
-      "buf = io.BytesIO()",
-      "with zipfile.ZipFile(buf, 'w') as zf:",
-      "    zf.writestr('yt_dlp/__init__.py', sys.argv[2])",
-      "with open(sys.argv[1], 'wb') as f:",
-      "    f.write(b'#!/usr/bin/env python3\\n' + buf.getvalue())",
-    ].join("\n"),
-    zipPath,
-    moduleCode,
-  ]);
+  writeZipapp(zipPath, moduleCode);
 }
 
 test("toYoutubeSourceMetadata preserves YouTube Music metadata and leaves video titles raw", () => {
@@ -376,19 +380,7 @@ test(
         "    def process_ie_result(self, info, download=True):",
         `        shutil.copyfile(${JSON.stringify(sampleAudio)}, self.prepare_filename(info))`,
       ].join("\n");
-      execFileSync("python3", [
-        "-c",
-        [
-          "import io, sys, zipfile",
-          "buf = io.BytesIO()",
-          "with zipfile.ZipFile(buf, 'w') as zf:",
-          "    zf.writestr('yt_dlp/__init__.py', sys.argv[2])",
-          "with open(sys.argv[1], 'wb') as f:",
-          "    f.write(b'#!/usr/bin/env python3\\n' + buf.getvalue())",
-        ].join("\n"),
-        zipPath,
-        moduleCode,
-      ]);
+      writeZipapp(zipPath, moduleCode);
       await chmod(zipPath, 0o755);
 
       warmUpYtdlpFast(zipPath, { allowInTest: true });

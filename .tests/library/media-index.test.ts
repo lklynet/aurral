@@ -2404,12 +2404,24 @@ test("an owned album lets go of a song it does not list once the song's file is 
         title: "Bonus",
         artistName: artist,
       });
-      linkLibraryAlbumTrack({ albumId, trackId: saved.id, trackNumber: 3, position: "keep" });
+      linkLibraryAlbumTrack({
+        albumId,
+        trackId: saved.id,
+        trackNumber: 3,
+        position: "keep",
+        saved: true,
+      });
       const encore = upsertLibraryTrack({
         identityKey: `recording:${requireFixture(elsewhere.group.recordings.Encore)}`,
         title: "Encore",
       });
-      linkLibraryAlbumTrack({ albumId, trackId: encore.id, trackNumber: 4, position: "keep" });
+      linkLibraryAlbumTrack({
+        albumId,
+        trackId: encore.id,
+        trackNumber: 4,
+        position: "keep",
+        saved: true,
+      });
       await rm(other);
       await album.file(root, "Sabre Dance (extended)");
       await scanConfiguredLibrary({ musicRoot: root, includeReadOnly: false });

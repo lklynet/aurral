@@ -3,7 +3,12 @@ import { asAppError } from "../../lib/errors.ts";
 import { getDownloadClient } from "./download/downloadClientSettings.ts";
 import { nativeDownloadSource } from "./download/nativeSources.ts";
 import { NATIVE_SOURCE_IDS, type DownloadSource } from "./download/downloadSource.ts";
-import { POLL_SECONDS, isSourceContractStep, pollDeadline } from "./download/sourcePipeline.ts";
+import {
+  POLL_SECONDS,
+  hasQuickPollsLeft,
+  isSourceContractStep,
+  pollDeadline,
+} from "./download/sourcePipeline.ts";
 import { downloadTracker } from "./downloadJobs/downloadTracker.ts";
 import { isPipelinePayloadActive } from "./downloadJobs/downloadCancellation.ts";
 import { isDownloadSourceEnabled } from "./downloadSourceService.ts";
@@ -49,10 +54,10 @@ export function pollParking(payload: PipelinePayload) {
     const runAt = slskdPollDeadline(payload);
     return runAt ? { source: payload.source, runAt } : null;
   }
-  if (!isSourceContractStep(payload)) return null;
+  if (!isSourceContractStep(payload) || hasQuickPollsLeft(payload)) return null;
   const native = nativeDownloadSource(payload.source);
   const runAt = native && pollDeadline(payload, native);
-  return native && runAt ? { source: native.id, runAt } : null;
+  return native && runAt ? { source: native.id, runAt, sweepSeconds: payload.delaySeconds } : null;
 }
 
 // One pending sweep per source: the dedupe key holds a running sweep too, so a

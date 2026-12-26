@@ -1,4 +1,3 @@
-import { randomUUID } from "crypto";
 import pMap, { pMapSkip } from "p-map";
 import * as v from "valibot";
 import { dbOps } from "../../db/helpers/index.ts";
@@ -115,8 +114,6 @@ const getDiscoveryCandidateLimit = () =>
       Math.ceil(DISCOVERY_RECOMMENDATIONS_PER_REFRESH * DISCOVERY_CANDIDATE_MULTIPLIER),
     ),
   );
-
-export const createDiscoveryRunId = () => randomUUID();
 
 export const getDiscoveryNetworkConcurrency = () => DISCOVERY_NETWORK_CONCURRENCY;
 

@@ -275,7 +275,7 @@ function normalizeMediaFileInput(options: UpsertMediaFileInput) {
     size: Number(options.size) || 0,
     mtimeMs: toFiniteOrNull(options.mtimeMs),
     durationMs: toFiniteOrNull(options.durationMs),
-    qualityText: stringify(options.quality ?? null),
+    qualityText: stringify(options.quality),
     artistTag: normalizeText(options.artistTag) || null,
     releaseTagged: Number(Boolean(options.releaseTagged)),
     available: (options.available ?? true) === true ? 1 : 0,

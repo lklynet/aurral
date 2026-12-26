@@ -152,6 +152,10 @@ test("a full scan stores local artwork only for new and changed albums", async (
   await writeAlbum("External Only Album");
 
   await runFullScan();
+  assert.ok(
+    db.prepare("SELECT 1 FROM sqlite_stat1 WHERE tbl = 'library_media_files'").get(),
+    "SQLite plans file lookups with the Library's statistics after its first full scan",
+  );
   await waitForScanArtworkIdle();
   await clearLibraryArtwork();
 

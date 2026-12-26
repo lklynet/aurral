@@ -93,6 +93,7 @@ const editionRelease = (id: string, tracks: (string | number)[][], extra: object
 let providerAvailable = true;
 let server: { url: string; close: () => Promise<void> };
 let musicRoot: string;
+const artistSearches: (string | null)[] = [];
 
 beforeAll(async () => {
   resetDatabase(db);
@@ -214,6 +215,7 @@ beforeAll(async () => {
     if (url.pathname.startsWith("/v1/album/"))
       body = groups[url.pathname.split("/")[3] ?? ""] || null;
     if (url.pathname === "/v1/search/artist") {
+      artistSearches.push(url.searchParams.get("q"));
       body = {
         artists:
           url.searchParams.get("q") === "Wrongly Matched"
@@ -437,6 +439,45 @@ test("clearing a wrong automatic match keeps the artist unmatched on later scans
   assert.equal(later.metadataResolved, false);
   assert.equal(response.status, 200);
   assert.equal(artistRow(artist.id).mbid, null);
+});
+
+test("an artist with no match is searched again only when its albums change or on a full scan", async () => {
+  const name = "Nobody Knows This Artist";
+  const { artist } = createArtist(name);
+  const searchesDuringScan = async (options: { force?: boolean } = {}) => {
+    // The hourly cache cleanup can drop a search answer long before it expires.
+    db.prepare("DELETE FROM metadata_response_cache").run();
+    provider.clearMetadataProviderCaches();
+    artistSearches.length = 0;
+    await indexService.scanConfiguredLibrary({ musicRoot, includeReadOnly: false, ...options });
+    return artistSearches.filter((query) => query === name).length;
+  };
+
+  assert.equal(await searchesDuringScan(), 1);
+  assert.equal(await searchesDuringScan(), 0);
+  assert.equal(await searchesDuringScan({ force: true }), 1);
+
+  const album = libraryStore.upsertLibraryAlbum({
+    identityKey: "album-added-later",
+    artistId: artist.id,
+    title: "Added Later",
+  });
+  const track = libraryStore.upsertLibraryTrack({
+    identityKey: "track-added-later",
+    title: "Added Later",
+    artistName: name,
+  });
+  libraryStore.linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: 1 });
+  libraryStore.upsertLibraryMediaFile({
+    trackId: track.id,
+    albumId: album.id,
+    source: "readonly",
+    path: "/library/added-later.flac",
+    available: true,
+  });
+
+  assert.equal(await searchesDuringScan(), 1);
+  assert.equal(await searchesDuringScan(), 0);
 });
 
 test("MBID edits are rejected without changing the artist when they cannot be verified", async () => {

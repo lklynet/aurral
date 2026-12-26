@@ -69,6 +69,7 @@ import { parseAlbumRef } from "../../../../lib/albumPath.ts";
 import {
   buildAlbumHeaderMeta,
   mergeReleaseDetails,
+  resolveAlbumTitle,
   resolveReleaseLibraryDisplay,
   type ReleaseGroup,
 } from "../ArtistDetails/utils";
@@ -170,16 +171,6 @@ function resolveCreditedArtist(
   return (
     artistCredits.find((credit) => credit.artist.id === preferredMbid) ?? artistCredits[0] ?? null
   );
-}
-
-function resolveAlbumTitle(params: {
-  editionsVisible: boolean;
-  releaseTitle: string | undefined;
-  libraryTitle: string | undefined;
-  seedTitle: string | undefined;
-}) {
-  if (params.editionsVisible && params.releaseTitle) return params.releaseTitle;
-  return params.libraryTitle || params.releaseTitle || params.seedTitle || "";
 }
 
 function formatAlbumDocumentTitle(title: string, artistName: string) {
@@ -1126,7 +1117,7 @@ function useAlbumReleaseData(params: {
     release: editions.previewRelease,
   });
   const title = resolveAlbumTitle({
-    editionsVisible: editions.visible,
+    previewRelease: editions.previewRelease,
     releaseTitle: release.title,
     libraryTitle: params.libraryAlbum?.title,
     seedTitle: routeSeed?.title,

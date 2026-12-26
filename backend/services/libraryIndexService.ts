@@ -21,6 +21,7 @@ import {
   getUntaggedLibraryAlbums,
   isLibraryAlbumReleaseGroup,
   noteLibraryAlbumLookup,
+  noteLibraryArtistLookup,
   assignLibraryAlbumReleaseGroup,
   removeLibraryMediaFiles,
   removeMissingLibraryMediaFiles,
@@ -265,9 +266,9 @@ function logProviderUnavailable(message: string, error: unknown) {
   });
 }
 
-async function resolveUnmatchedLibraryArtists() {
+async function resolveUnmatchedLibraryArtists(retry: boolean) {
   let changed = false;
-  for (const artist of getUnresolvedLibraryArtists()) {
+  for (const artist of getUnresolvedLibraryArtists({ retry })) {
     let mbid;
     try {
       mbid = await matchLibraryArtist(artist.name, artist.albums);
@@ -278,7 +279,8 @@ async function resolveUnmatchedLibraryArtists() {
       );
       break;
     }
-    if (mbid && assignLibraryArtistMbid(artist.id, mbid)) changed = true;
+    if (!mbid) noteLibraryArtistLookup(artist.id, artist.basis);
+    else if (assignLibraryArtistMbid(artist.id, mbid)) changed = true;
   }
   return changed;
 }
@@ -571,7 +573,7 @@ async function runPostScanReconciliation(
   force: boolean,
   progress: LibraryScanProgressTracker,
 ) {
-  const artistsResolved = await resolveUnmatchedLibraryArtists();
+  const artistsResolved = await resolveUnmatchedLibraryArtists(force);
   progress.step();
   const albumsMatched = await matchUntaggedLibraryAlbums(force);
   progress.step();

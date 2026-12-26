@@ -8,7 +8,7 @@ const defaultTokenSource = fileURLToPath(new URL("../src/index.css", import.meta
 
 type AurralTokenDeclaration = { name: string; selector: string; value: string };
 
-function isRootSelector(selector: string) {
+export function isRootSelector(selector: string) {
   return selector.split(",").some((part) => {
     const trimmed = part.trim();
     return trimmed === ":root" || /^:root(?:\[|:not\()/.test(trimmed);

@@ -30,7 +30,6 @@ import {
   getArtistByMbid,
   getRecordingAudioHints,
   getRelatedTracks,
-  isMetadataNotFoundError,
 } from "../providers/metadataProvider.ts";
 import { rerankByCatalogAudioHints } from "../discovery/catalogAudioHints.ts";
 import { readProfiles } from "../audioProfiles/readProfiles.ts";
@@ -272,10 +271,7 @@ async function fetchCandidateTopTracks(
 ): Promise<CatalogTrack[]> {
   let deezerArtistId: string | null = null;
   if (artist.mbid) {
-    const metadata = await getArtistByMbid(artist.mbid).catch((error: unknown) => {
-      if (isMetadataNotFoundError(error)) return null;
-      return null;
-    });
+    const metadata = await getArtistByMbid(artist.mbid).catch(() => null);
     if (metadata) {
       if (hasBlockedTag(metadata.genres, blockedTags)) return [];
       deezerArtistId = getLinkedDeezerArtistId(metadata.links);

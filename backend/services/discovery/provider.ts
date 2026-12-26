@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { dbOps, userOps } from "../../db/helpers/index.ts";
 import * as v from "valibot";
 import { listenbrainzRequest } from "../apiClients/index.ts";
@@ -37,7 +38,6 @@ import {
   getDiscoveryRecommendationPoolLimit,
   getDiscoveryNetworkConcurrency,
   getDiscoveryRecommendationSeedLimit,
-  createDiscoveryRunId,
   interleaveLists,
   mapWithConcurrency,
   DISCOVERY_QUALITY_ENRICHED,
@@ -69,6 +69,7 @@ import {
   enqueueUserDiscoveryRefreshes,
 } from "./userRefreshRequests.ts";
 import { fetchKoitoTopArtists } from "../koitoClient.ts";
+import { scrobbleConnectionStore } from "../scrobbleConnectionStore.ts";
 import {
   recordDiscoveryRefreshStarted,
   recordDiscoveryUpdated,
@@ -83,6 +84,7 @@ type DiscoveryUser = NonNullable<ReturnType<typeof userOps.getUserById>>;
 type ListenHistoryArtist = { mbid: string | null; artistName: string; playcount: number };
 
 const fetchListenHistoryArtists = async (
+  userId: number,
   provider: ListenHistoryProvider,
   account: string,
 ): Promise<ListenHistoryArtist[]> => {
@@ -109,7 +111,8 @@ const fetchListenHistoryArtists = async (
       .filter((artist) => artist.artistName);
   }
 
-  return fetchKoitoTopArtists(account, 50);
+  const connection = scrobbleConnectionStore.getConnection(userId, "koito");
+  return fetchKoitoTopArtists(account, 50, connection ? { userId, ...connection } : undefined);
 };
 
 export const rerankCachedRecommendations = ({
@@ -268,7 +271,7 @@ export const updateDiscoveryCache = async (
       lastUpdated: runStartedAt,
       recommendationQuality: DISCOVERY_QUALITY_ENRICHED,
       isEnriching: false,
-      discoveryRunId: createDiscoveryRunId(),
+      discoveryRunId: randomUUID(),
       enrichmentStartedAt: null,
       enrichmentCompletedAt: runStartedAt,
       enrichmentProgressMessage: null,
@@ -313,7 +316,7 @@ const collectUserSeeds = async (
       const account = history[provider];
       if (!account) return [];
       try {
-        const artists = await fetchListenHistoryArtists(provider, account);
+        const artists = await fetchListenHistoryArtists(user.id, provider, account);
         return adjustScrobbleCounts(user.id, provider, account, artists).map((artist) => ({
           ...artist,
           source: provider,
@@ -552,7 +555,7 @@ const refreshFromListening = async (
   dbOps.updateDiscoveryCache(
     {
       ...result,
-      discoveryRunId: createDiscoveryRunId(),
+      discoveryRunId: randomUUID(),
       metadata: { listeningThrough: startedAt },
     },
     namespace,
@@ -583,7 +586,7 @@ const refreshPersonalProfile = async (
       {
         ...result,
         recommendationQuality: DISCOVERY_QUALITY_ENRICHED,
-        discoveryRunId: createDiscoveryRunId(),
+        discoveryRunId: randomUUID(),
         metadata: { listeningThrough: startedAt, lastRunStartedAt: startedAt },
       },
       namespace,

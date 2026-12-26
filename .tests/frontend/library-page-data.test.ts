@@ -5,6 +5,7 @@ import { idFor } from "../../backend/services/subsonicLibraryService.ts";
 
 const {
   albumCardMeta,
+  canRemoveLibraryTrack,
   favoriteId,
   canRemoveLibraryAlbum,
   getCachedAlbumTracks,
@@ -128,5 +129,16 @@ test("albums without a release year sort after dated albums, newest first", () =
   assert.deepEqual(
     albums.toSorted(newestReleaseFirst).map((album) => album.releaseDate),
     ["2026-10-01", "2011-08-30", "1998", null, "Unknown", "[2011]", "30/08/2011"],
+  );
+});
+
+test("only a missing managed file can be removed until a read-only copy is available", () => {
+  const missing = libraryFile({ source: "aurral", available: false });
+  const copy = libraryFile({ source: "readonly" });
+  assert.equal(canRemoveLibraryTrack(libraryTrack({ files: [missing, copy] })), false);
+  assert.equal(canRemoveLibraryTrack(libraryTrack({ files: [missing] })), true);
+  assert.equal(
+    canRemoveLibraryTrack(libraryTrack({ files: [libraryFile({ source: "aurral" }), copy] })),
+    true,
   );
 });

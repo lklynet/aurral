@@ -637,7 +637,10 @@ test("a Library copy is looked up by recording and by title without scanning the
     return prepare(sql);
   });
   findLibraryCopies({ artistName: "Artist", trackName: "Song", trackMbid: "recording" });
+  const firstLookup = prepared.length;
+  findLibraryCopies({ artistName: "Artist", trackName: "Next", trackMbid: "other" });
   spy.mockRestore();
+  assert.equal(prepared.length, firstLookup, "reuse the recording and title statements");
 
   const plans = prepared.flatMap((sql) =>
     db

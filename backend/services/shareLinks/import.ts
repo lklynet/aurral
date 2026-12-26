@@ -134,6 +134,7 @@ function saveTrack(track: SharedTrack) {
     discNumber: track.discNumber,
     monitored: false,
     position: "keep",
+    saved: true,
   });
   return { artist, album, track: saved };
 }

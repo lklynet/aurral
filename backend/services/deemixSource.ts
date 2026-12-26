@@ -6,6 +6,7 @@ import { getDeezerTrackById } from "./apiClients/deezer.ts";
 import createCache from "./apiClients/simpleCache.ts";
 import {
   DownloadSourceError,
+  DownloadUnlistedError,
   type AlbumQuery,
   type DownloadSource,
   type ResolvedTrack,
@@ -458,7 +459,7 @@ export const deemixSource = {
   async status({ id, directory }) {
     const queued = await queuedItems(await deemix().getQueue(), id);
     if (queued.length === 0)
-      throw new DownloadSourceError("deemix no longer lists this download in its queue");
+      throw new DownloadUnlistedError("deemix no longer lists this download in its queue");
     if (queued.some(isUnfinished)) return { done: false };
     const mappings = getPathMappings("deemix");
     const files = [

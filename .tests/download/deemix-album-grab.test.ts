@@ -203,7 +203,6 @@ test("a partial deemix album download can retry missing tracks from the same rel
         "library",
       ),
     );
-    assert.ok(ids.every((value) => value != null));
     downloadTracker.setDownloading(requireFixture(ids[1]));
     const downloadAttemptId = beginDownloadAttempt(requireFixture(ids[0]));
     setActiveDownloadAttemptId(requireFixture(ids[1]), downloadAttemptId);
