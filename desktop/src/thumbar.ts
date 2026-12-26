@@ -16,6 +16,8 @@ export function updateThumbar(
   send: (command: MediaCommand) => void,
 ) {
   if (process.platform !== "win32" || !window || window.isDestroyed()) return;
+  // Buttons set while the window is hidden never appear, even after they are set again.
+  if (!window.isVisible()) return;
   const button = (name: string, tooltip: string, command: MediaCommand) => ({
     icon: icon(assetPath(`thumbar-${name}.png`)),
     tooltip,
