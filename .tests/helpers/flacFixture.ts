@@ -72,6 +72,24 @@ function vorbisComment(vendor: string, comments: string[]) {
   return Buffer.concat([...field(vendor), count, ...comments.flatMap(field)]);
 }
 
+export function flacHeader(tags: string[]) {
+  const comment = vorbisComment("", tags);
+  const streamInfo = Buffer.alloc(34);
+  streamInfo.writeUInt16BE(4096, 0);
+  streamInfo.writeUInt16BE(4096, 2);
+  streamInfo.writeUInt32BE((44100 << 12) | (1 << 9) | (15 << 4), 10);
+  const header = Buffer.alloc(4);
+  header[0] = 0x84;
+  header.writeUIntBE(comment.length, 1, 3);
+  return Buffer.concat([
+    Buffer.from("fLaC"),
+    Buffer.from([0, 0, 0, 34]),
+    streamInfo,
+    header,
+    comment,
+  ]);
+}
+
 export async function writeFlacFixture(
   filePath: string,
   tags: Record<string, string | number> = {},
