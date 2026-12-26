@@ -525,7 +525,7 @@ export default {
 - **Albums**: set `downloadSource.albums: true` and export `searchAlbum` and `downloadAlbum`. Add `"tracks": false` for album-only sources.
 - **Partial albums**: set `"files": true` and export `listFiles({ id })` and `keepFiles({ id, paths })`.
 - **Upgrades**: set `"upgrades": true`; `upgrade` is `null` or `{ currentTier }`.
-- **Long downloads**: export `status({ id, directory })` (polled every 15s, up to 24h) and `discard({ id })`.
+- **Long downloads**: export `status({ id, directory })` (polled after 3, 6 and 12s, then every 15s, up to 24h; an error in the first three polls is retried) and `discard({ id })`.
 - **Self-filing clients**: return `{ done: true, filed: <count> }` from `status` when files land directly in a read-only Library folder, and set `"keeps": true` when the client monitors every requested album.
 
 ## Import lists

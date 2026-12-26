@@ -64,6 +64,7 @@ import {
 import { coreAlbumTitle, inOtherScript } from "../trackMatching/titleText.ts";
 import {
   DownloadFailedError,
+  DownloadUnlistedError,
   DownloadSourceError,
   NATIVE_SOURCE_IDS,
   statusResult,
@@ -84,6 +85,7 @@ import {
 } from "../aurralHistoryService.ts";
 
 export const POLL_SECONDS = 15;
+const QUICK_POLL_SECONDS = [3, 6, 12];
 const POLL_LIMIT_MS = 24 * 60 * 60 * 1000;
 const MAX_ALBUM_CANDIDATES = 5;
 const FILED_FALLBACK_SCAN = 8;
@@ -669,6 +671,21 @@ export function pollDeadline(payload: SourcePayload, source: DownloadSource) {
 const pollStartedAt = (payload: SourcePayload) =>
   Number(payload.pollingSince) ||
   Date.now() - Number(payload.pollAttempts || 0) * POLL_SECONDS * 1000;
+
+const secondsPolling = (payload: SourcePayload) => (Date.now() - pollStartedAt(payload)) / 1000;
+
+// Small downloads finish in seconds, so a new one is checked a few times before
+// its first regular poll.
+const isQuickPoll = (payload: SourcePayload) => secondsPolling(payload) < POLL_SECONDS;
+export const hasQuickPollsLeft = (payload: SourcePayload) =>
+  secondsPolling(payload) < Math.max(...QUICK_POLL_SECONDS);
+
+function nextPollSeconds(payload: SourcePayload) {
+  const waited = secondsPolling(payload);
+  const next = [...QUICK_POLL_SECONDS, POLL_SECONDS].find((at) => at > waited);
+  return next === undefined ? POLL_SECONDS : Math.ceil(next - waited);
+}
+
 // Once an album download lists its files, the source keeps only the ones
 // Aurral wants, matched by name like a Soulseek listing. For qBittorrent,
 // when every audio file is clearly named and none matches any requested track,
@@ -853,7 +870,7 @@ const polling = (payload: SourcePayload, pendingId: string) => ({
   unreadPolls: 0,
   progress: null,
   filesChecked: false,
-  delaySeconds: POLL_SECONDS,
+  delaySeconds: QUICK_POLL_SECONDS[0],
 });
 
 async function finishImmediateDownload(
@@ -1177,7 +1194,7 @@ async function pollPendingSource(
   }
   if (!status.done) {
     if (expired) throw new DownloadSourceError("didn't finish the download within a day");
-    return { ...current, phase: "poll", pollingSince, delaySeconds: POLL_SECONDS };
+    return { ...current, phase: "poll", pollingSince, delaySeconds: nextPollSeconds(current) };
   }
   return handleCompletedPollStatus(current, source, job, status, directory, pollingSince);
 }
@@ -1196,6 +1213,8 @@ async function handlePoll(payload: SourcePayload, source: DownloadSource, helper
     return await pollPendingSource(latest, source, job, directory, pollingSince);
   } catch (error) {
     if (!(error instanceof DownloadSourceError)) throw error;
+    if (error instanceof DownloadUnlistedError && isQuickPoll(payload))
+      return { ...latest, pollingSince, delaySeconds: nextPollSeconds(payload) };
     return downloadFailed(latest, source, job, error, helpers);
   }
 }
