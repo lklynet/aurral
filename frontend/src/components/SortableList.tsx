@@ -53,7 +53,7 @@ export function SortableList<Id extends UniqueIdentifier>({
 }: {
   ids: Id[];
   titleOf: (id: UniqueIdentifier) => string;
-  onReorder: (ids: Id[]) => void;
+  onReorder: (ids: Id[], from: number, to: number) => void;
   overlay?: (id: UniqueIdentifier) => ReactNode;
   onPickUp?: (id: UniqueIdentifier) => void;
   onDrop?: () => void;
@@ -83,7 +83,7 @@ export function SortableList<Id extends UniqueIdentifier>({
     const from = indexOf(active.id);
     const to = indexOf(over.id);
     if (from < 0 || to < 0) return;
-    onReorder(arrayMove(ids, from, to));
+    onReorder(arrayMove(ids, from, to), from, to);
   };
 
   return (

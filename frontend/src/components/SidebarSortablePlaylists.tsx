@@ -15,6 +15,9 @@ import { usePlaylistArtwork } from "../hooks/usePlaylistArtwork.ts";
 import { PlaylistArtworkThumb } from "./PlaylistArtworkThumb.tsx";
 import type { SidebarMenuTarget } from "./SidebarPlaylistMenu";
 
+import { SidebarFolderRow } from "./SidebarFolderRow";
+import { sidebarRows, moveToFolder, type SidebarFolder } from "../utils/sidebarFolders";
+
 type SidebarPlaylistEntry = {
   id: string;
   name: string;
@@ -28,12 +31,14 @@ type OnMenu = (target: SidebarMenuTarget) => void;
 function SidebarPlaylistRow({
   entry,
   artworkUrl,
+  nested,
   iconsOnly,
   onTooltip,
   onMenu,
 }: {
   entry: SidebarPlaylistEntry;
   artworkUrl: string;
+  nested: boolean;
   iconsOnly: boolean;
   onTooltip?: (event: SyntheticEvent<HTMLElement>) => void;
   onMenu: OnMenu;
@@ -67,7 +72,7 @@ function SidebarPlaylistRow({
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`sidebar-link sidebar-link--${iconsOnly ? "icons" : "full"} sidebar-playlist${active ? " is-active" : ""}${isDragging ? " is-dragging" : ""}`}
+      className={`sidebar-link sidebar-link--${iconsOnly ? "icons" : "full"} sidebar-playlist${nested ? " sidebar-playlist--nested" : ""}${active ? " is-active" : ""}${isDragging ? " is-dragging" : ""}`}
       onMouseEnter={onTooltip}
       onFocus={onTooltip}
       onContextMenu={openMenuFromMouse}
@@ -117,13 +122,17 @@ export default function SidebarSortablePlaylists({
   iconsOnly,
   onTooltip,
   onReorder,
+  folders,
+  onEdit,
   onMenu,
 }: {
   status: PlaylistStatus;
   order: string[];
   iconsOnly: boolean;
   onTooltip?: (event: SyntheticEvent<HTMLElement>) => void;
-  onReorder: (ids: string[]) => void;
+  onReorder: (ids: string[], folders?: SidebarFolder[]) => void;
+  folders: SidebarFolder[];
+  onEdit: (folder: SidebarFolder) => void;
   onMenu: OnMenu;
 }) {
   const touch = useTouchControls();
@@ -150,22 +159,63 @@ export default function SidebarSortablePlaylists({
     order,
   );
 
+  const rows = sidebarRows(entries, iconsOnly ? [] : folders);
+  function reorder(ids: (string | number)[], from: number, to: number) {
+    const source = rows[from],
+      target = rows[to];
+    if (!source || !target || typeof source.id !== "string") return;
+    const moved =
+      source.folder === target.folder
+        ? folders
+        : moveToFolder(folders, [source.id], target.folder?.name);
+    if (typeof target.id === "number") {
+      onReorder(order, moved);
+      return;
+    }
+    const visible = ids.filter((id) => typeof id === "string");
+    const shown = new Set(visible);
+    const hidden = entries.map((entry) => entry.id).filter((id) => !shown.has(id));
+    onReorder([...visible, ...hidden], moved);
+  }
   return (
     <SortableList
-      ids={entries.map(({ id }) => id)}
-      titleOf={(id) => entries.find((entry) => entry.id === id)?.name ?? "Playlist"}
-      onReorder={onReorder}
+      ids={rows.map(({ id }) => id)}
+      titleOf={(id) => rows.find((entry) => entry.id === id)?.name ?? "Playlist"}
+      onReorder={reorder}
     >
-      {entries.map((entry) => (
-        <SidebarPlaylistRow
-          key={entry.id}
-          entry={entry}
-          artworkUrl={artworkUrlFor(entry.id)}
-          iconsOnly={iconsOnly}
-          onTooltip={onTooltip}
-          onMenu={onMenu}
-        />
-      ))}
+      {rows.map((row) =>
+        "entry" in row ? (
+          <SidebarPlaylistRow
+            key={row.id}
+            entry={row.entry}
+            nested={!!row.folder}
+            artworkUrl={artworkUrlFor(row.id)}
+            iconsOnly={iconsOnly}
+            onTooltip={onTooltip}
+            onMenu={onMenu}
+          />
+        ) : (
+          <SidebarFolderRow
+            key={"folder:" + row.folder.name}
+            id={row.id}
+            folder={row.folder}
+            count={row.count}
+            onToggle={() =>
+              onReorder(
+                order,
+                folders.map((f) => (f === row.folder ? { ...f, collapsed: !f.collapsed } : f)),
+              )
+            }
+            onEdit={() => onEdit(row.folder)}
+            onDelete={() =>
+              onReorder(
+                order,
+                folders.filter((f) => f !== row.folder),
+              )
+            }
+          />
+        ),
+      )}
     </SortableList>
   );
 }

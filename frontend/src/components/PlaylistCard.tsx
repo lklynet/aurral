@@ -205,6 +205,7 @@ export function LibraryPlaylistCard({
   playbackFor,
   stats,
   row,
+  move,
 }: {
   playlist: LibraryPlaylist;
   artworkUrl?: string | null;
@@ -212,6 +213,7 @@ export function LibraryPlaylistCard({
   playbackFor: CatalogPlayback;
   stats?: PlaylistStatus["staticPlaylistStats"][string];
   row?: boolean;
+  move?: LibraryMenuItem;
 }) {
   const items = useLibraryPlaylistItems(playlist);
   const { favoriteItem, ...menu } = libraryPlaylistMenu({ playlist, stats, playbackFor });
@@ -221,7 +223,7 @@ export function LibraryPlaylistCard({
     detail,
     row,
     badge: playlist.importSource && <SyncedBadge importSource={playlist.importSource} />,
-    items,
+    items: move ? [move, ...items] : items,
   };
   return favoriteItem ? (
     <SyncedPlaylistCard {...props} item={favoriteItem} />
