@@ -101,6 +101,7 @@ test("buildTransferPayload strips auth tokens and windows large queues around cu
   const current = payload.queue[payload.playbackOrder[payload.currentIndex] ?? -1];
   assert.equal(current?.entryId, "entry-80");
   assert.equal(deserializeConnectTrack(current).queueSource, undefined);
+  assert.equal(deserializeConnectTrack({ ...current, queued: true }).queued, true);
   assert.equal(current?.src, "/library/stream/1/80");
   assert.equal(current?.artwork, "/library/artwork/1");
   assert.equal(payload.position, 45.5);

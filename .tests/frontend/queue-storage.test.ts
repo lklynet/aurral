@@ -127,6 +127,18 @@ test("a reload brings back the same queue, order, and place, paused", () => {
   assert.deepEqual(restoredRich?.queue[0]?.download, richTrack.download);
 });
 
+test("a reload keeps adding to the end of the tracks already queued", () => {
+  const add = (state: ReturnType<typeof playing>, id: string) =>
+    queueReducer(state, {
+      type: "INSERT_TRACKS",
+      tracks: [normalizeQueueTrack({ id, title: id, src: `/api/library/stream/${id}` })],
+      position: "end",
+    });
+  const restored = restore(add(playing(makeTracks(2)), "first"), { owner: "u1" });
+  assert.ok(restored);
+  assert.deepEqual(titles(add(restored, "second")), ["Track 0", "first", "second", "Track 1"]);
+});
+
 test("the session token never reaches storage and the current one is used after a reload", () => {
   const state = playing(makeTracks(2, "secret-token"));
   const stored = serializeQueue(state, { owner: "u1" });
