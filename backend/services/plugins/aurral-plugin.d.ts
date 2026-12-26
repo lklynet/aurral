@@ -12,7 +12,8 @@ export type PluginHostFeature =
   | "search"
   | "libraryEvents"
   | "playbackEvents"
-  | "playerControl";
+  | "playerControl"
+  | "libraryArtwork";
 
 export type PluginSectionPlacement = "artist" | "album" | "playlist" | "discover";
 export type PluginSearchKind = "page" | "track" | "artist" | "album" | "playlist";
@@ -100,6 +101,7 @@ export interface PluginSectionItem {
   detail?: string;
   meta?: string;
   artworkUrl?: string | null;
+  artworkAlbumId?: number;
   trackIds?: number[];
   destination?: PluginDestination;
   actions?: PluginItemAction[];
@@ -141,6 +143,7 @@ export interface PluginPageHeader {
   label?: string;
   detail?: string;
   artworkUrl?: string | null;
+  artworkAlbumId?: number;
   destination?: PluginDestination;
   trackIds?: number[];
   actions?: PluginItemAction[];

@@ -298,6 +298,7 @@ test("Stage 1: album groups expose pluginId and page links, and Classical & Setl
               title: "Symphony No. 1 in C Major",
               label: "Ludwig van Beethoven",
               artworkUrl: "https://example.com/beethoven.jpg",
+              artworkAlbumId: 999999,
               trackIds: [${t1.id}, ${t2.id}],
             },
             sections: [
@@ -309,6 +310,8 @@ test("Stage 1: album groups expose pluginId and page links, and Classical & Setl
                     id: "performance-1",
                     title: "Vienna Philharmonic",
                     detail: "Leonard Bernstein",
+                    artworkUrl: "https://example.com/bernstein.jpg",
+                    artworkAlbumId: ${album.id},
                     trackIds: [${t1.id}, ${t2.id}, 999999],
                     actions: [
                       { id: "favorite", label: "Save as favorite", payload: { perf: "vienna" } },
@@ -398,6 +401,7 @@ test("Stage 1: album groups expose pluginId and page links, and Classical & Setl
   assert.equal(work.header.artworkUrl, "https://example.com/beethoven.jpg");
   assert.equal(work.header.tracks.length, 2);
   const recording = work.sections[0].items[0];
+  assert.match(recording.artworkUrl, new RegExp(`^/api/library/albums/${album.id}/cover\\?v=`));
   assert.equal(recording.totalTracks, 3);
   assert.equal(recording.availableTracks, 2);
   assert.equal(recording.unavailableTracks, 1);
