@@ -42,18 +42,12 @@ if (topics.length) {
   }
 }
 
-function switchPanels(selector, attr, collapsible) {
-  const buttons = document.querySelectorAll(selector);
-  for (const button of buttons) {
-    button.addEventListener("click", () => {
-      const open = !collapsible || button.getAttribute(attr) !== "true";
-      for (const item of buttons) {
-        const active = item === button && open;
-        item.setAttribute(attr, String(active));
-        document.getElementById(item.getAttribute("aria-controls")).hidden = !active;
-      }
-    });
-  }
+const periods = document.querySelectorAll(".prices button");
+for (const button of periods) {
+  button.addEventListener("click", () => {
+    for (const item of periods) {
+      item.setAttribute("aria-pressed", String(item === button));
+      document.getElementById(item.getAttribute("aria-controls")).hidden = item !== button;
+    }
+  });
 }
-switchPanels(".tile", "aria-expanded", true);
-switchPanels(".prices button", "aria-pressed", false);
