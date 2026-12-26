@@ -1,6 +1,6 @@
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
-import { parseM3u } from "../../lib/m3u.ts";
+import { buildM3u, parseM3u } from "../../lib/m3u.ts";
 
 test("reads artist and title from EXTINF and skips duplicates", () => {
   const { tracks, skipped, name } = parseM3u(
@@ -147,4 +147,32 @@ test("reads escaped characters in names and leaves file paths alone", () => {
     ],
   );
   assert.equal(skipped, 1);
+});
+
+test("an exported playlist reads back with the same songs", () => {
+  const songs = [
+    {
+      artistName: "Boards of Canada",
+      trackName: "Roygbiv",
+      albumName: "Geogaddi",
+      durationMs: 1e5,
+    },
+    { artistName: "Ali - Baba", trackName: "One - Two", albumName: null, durationMs: null },
+    { artistName: "A & B", trackName: "Love &amp; Hate", albumName: null, durationMs: null },
+    { artistName: "AC/DC", trackName: "#1 / Live\n", albumName: "../Back", durationMs: 61_400 },
+  ];
+  const { name, tracks, skipped } = parseM3u(
+    buildM3u("Road\nTrip", [...songs, { artistName: "", trackName: "No artist" }]),
+  );
+  assert.equal(name, "Road Trip");
+  assert.equal(skipped, 0);
+  assert.deepEqual(
+    tracks.map(({ path: _path, ...track }) => track),
+    [
+      songs[0],
+      songs[1],
+      songs[2],
+      { artistName: "AC/DC", trackName: "#1 / Live", albumName: "../Back", durationMs: 61_000 },
+    ],
+  );
 });

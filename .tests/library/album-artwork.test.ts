@@ -424,17 +424,17 @@ describe("with sign-in required", () => {
     assert.match(requireFixture(result.cacheControl), /private/);
   });
 
-  test("cover endpoint reads a differently cased sidecar and resizes it to fit 512 pixels", async () => {
+  test("cover endpoint reads a differently cased sidecar and resizes it to fit 1000 pixels", async () => {
     const album = await albumFixture("sidecar", [null]);
-    await sharp({ create: { width: 1024, height: 768, channels: 3, background: "blue" } })
+    await sharp({ create: { width: 2000, height: 1500, channels: 3, background: "blue" } })
       .jpeg()
       .toFile(path.join(album.folder, "Cover.JPEG"));
     const result = await requestCover(album.id);
     assert.equal(result.status, 200);
     const metadata = await sharp(result.body).metadata();
     assert.equal(metadata.format, "webp");
-    assert.equal(metadata.width, 512);
-    assert.equal(metadata.height, 384);
+    assert.equal(metadata.width, 1000);
+    assert.equal(metadata.height, 750);
   });
 
   test("cover endpoint accepts folder, front and album sidecars in any letter case", async () => {

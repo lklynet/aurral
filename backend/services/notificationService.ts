@@ -310,6 +310,14 @@ export function notifyArtistAdded({
   });
 }
 
+export function notifyAlbumAdded(notice: RequestNotice) {
+  notify("notifyAlbumAdded", {
+    title: "Aurral – Library",
+    message: `Album added: ${byline(notice.albumName, notice.artistName)}`,
+    vars: requestVars(notice),
+  });
+}
+
 export function notifyTrackAdded({
   trackName,
   artistName,
