@@ -466,15 +466,53 @@ test("play next goes right after the current track and add to queue goes last, w
   }
   assert.equal(currentId(queued), "t5");
   assert.equal(queued.queueRevision, playing.queueRevision);
-  assert.deepEqual(upcomingIds(queued), ["x", "t6", "t7", "y"]);
+  assert.deepEqual(upcomingIds(queued), ["x", "y", "t6", "t7"]);
   assert.equal(currentId(queueReducer(queued, { type: "NEXT" })), "x");
+});
+
+test("queued tracks play in the order they were added, ahead of the rest of what's playing", () => {
+  let state = startQueue({ startTrackId: "t4" });
+  for (const id of ["a", "b"]) state = insert(state, [id], "end");
+  state = insert(state, ["next"], "next");
+  state = insert(state, ["c1", "c2"], "end");
+  assert.deepEqual(upcomingIds(state), ["next", "a", "b", "c1", "c2", "t5", "t6", "t7"]);
+
+  state = queueReducer(queueReducer(state, { type: "NEXT" }), { type: "NEXT" });
+  assert.equal(currentId(state), "a");
+  assert.deepEqual(upcomingIds(insert(state, ["d"], "end")).slice(0, 5), [
+    "b",
+    "c1",
+    "c2",
+    "d",
+    "t5",
+  ]);
+});
+
+test("adding an album to an empty queue and then another plays them one after the other", () => {
+  const first = insert(initialQueueState, ["a1", "a2"], "end");
+  assert.deepEqual(upcomingIds(insert(first, ["b1", "b2"], "end")), ["a2", "b1", "b2"]);
+});
+
+test("turning shuffle on or off keeps queued tracks next", () => {
+  const queued = insert(startQueue({ startTrackId: "t4" }), ["x", "y"], "end");
+  const shuffled = queueReducer(queued, { type: "SET_SHUFFLE", enabled: true });
+  assert.deepEqual(upcomingIds(shuffled).slice(0, 2), ["x", "y"]);
+  assert.equal(upcomingIds(shuffled).length, queueTracks.length + 1);
+
+  let later = queueReducer(shuffled, { type: "NEXT" });
+  later = queueReducer(queueReducer(later, { type: "NEXT" }), { type: "NEXT" });
+  const unshuffled = queueReducer(insert(later, ["z"], "end"), {
+    type: "SET_SHUFFLE",
+    enabled: false,
+  });
+  assert.equal(currentId(unshuffled), currentId(later));
+  assert.equal(upcomingIds(unshuffled)[0], "z");
 });
 
 test("with shuffle on, play next is next in the shuffle and stays next when shuffle turns off", () => {
   const shuffled = startQueue({ startTrackId: "t2", shuffle: true });
   const queued = insert(insert(shuffled, ["x"], "next"), ["y"], "end");
-  assert.equal(upcomingIds(queued)[0], "x");
-  assert.equal(upcomingIds(queued).at(-1), "y");
+  assert.deepEqual(upcomingIds(queued).slice(0, 2), ["x", "y"]);
   assert.deepEqual(
     [...upcomingIds(queued)].sort(),
     [...allIds.filter((id) => id !== "t2"), "x", "y"].sort(),
@@ -482,7 +520,7 @@ test("with shuffle on, play next is next in the shuffle and stays next when shuf
 
   const unshuffled = queueReducer(queued, { type: "SET_SHUFFLE", enabled: false });
   assert.equal(currentId(unshuffled), "t2");
-  assert.deepEqual(upcomingIds(unshuffled), ["x", "t3", "t4", "t5", "t6", "t7", "y"]);
+  assert.deepEqual(upcomingIds(unshuffled), ["x", "y", "t3", "t4", "t5", "t6", "t7"]);
 });
 
 test("autoplay tracks stay after everything you queue and leave when autoplay or shuffle changes", () => {
@@ -495,9 +533,9 @@ test("autoplay tracks stay after everything you queue and leave when autoplay or
   assert.deepEqual(upcomingIds(autoplayed), ["t7", "a1", "a2"]);
 
   const queued = insert(autoplayed, ["y"], "end");
-  assert.deepEqual(upcomingIds(queued), ["t7", "y", "a1", "a2"]);
+  assert.deepEqual(upcomingIds(queued), ["y", "t7", "a1", "a2"]);
   assert.deepEqual(upcomingIds(queueReducer(queued, { type: "CLEAR_UPCOMING" })), ["a1", "a2"]);
-  assert.deepEqual(upcomingIds(queueReducer(queued, { type: "REMOVE_AUTOPLAY" })), ["t7", "y"]);
+  assert.deepEqual(upcomingIds(queueReducer(queued, { type: "REMOVE_AUTOPLAY" })), ["y", "t7"]);
 
   const shuffled = queueReducer(queued, { type: "SET_SHUFFLE", enabled: true });
   assert.equal(currentId(shuffled), "t6");

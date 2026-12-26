@@ -166,3 +166,37 @@ export function parseM3u(content: string) {
   }
   return { name, tracks, skipped };
 }
+
+// parseM3u decodes escapes, so text that already looks like one is escaped. A
+// lone "&" stays, because most apps show it as written.
+const oneLine = (value: string | null | undefined) =>
+  String(value ?? "")
+    .replace(/\s+/g, " ")
+    .replace(/&(?=#?\w+;)/g, "&amp;")
+    .trim();
+const pathPart = (value: string) => value.replace(/[\\/]/g, "_").replace(/^[#.]+/, "_");
+
+export function buildM3u(
+  name: string,
+  tracks: {
+    artistName?: string | null;
+    trackName?: string | null;
+    albumName?: string | null;
+    durationMs?: number | null;
+  }[],
+) {
+  const lines = ["#EXTM3U", `#PLAYLIST:${oneLine(name)}`];
+  for (const track of tracks) {
+    const artist = oneLine(track.artistName);
+    const title = oneLine(track.trackName);
+    const album = oneLine(track.albumName);
+    if (!artist || !title) continue;
+    const seconds = track.durationMs ? Math.round(track.durationMs / 1000) : -1;
+    // Readers split at the first " - ", so an artist that has one goes in EXTART alone.
+    const display = artist.includes(" - ") ? title : `${artist} - ${title}`;
+    lines.push(`#EXTINF:${seconds},${display}`, `#EXTART:${artist}`);
+    if (album) lines.push(`#EXTALB:${album}`);
+    lines.push([artist, ...(album ? [album] : []), title].map(pathPart).join("/"));
+  }
+  return `${lines.join("\n")}\n`;
+}

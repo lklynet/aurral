@@ -290,6 +290,19 @@ const selectActiveReuseNamesStmt = db.prepare<[], Pick<DownloadJobsRow, "id" | "
 const requestGroupStatusesStmt = db.prepare<[string], Pick<DownloadJobsRow, "status">>(
   `SELECT status FROM ${JOBS_TABLE} WHERE request_group_id = ? AND upgrade_for_job_id IS NULL`,
 );
+const announceAlbumStmt = db.prepare<
+  { requestGroupId: string },
+  Pick<DownloadJobsRow, "album_name" | "artist_name">
+>(
+  `UPDATE ${JOBS_TABLE} SET album_announced = 1
+   WHERE request_group_id = @requestGroupId AND request_kind = 'album' AND album_name IS NOT NULL
+     AND upgrade_for_job_id IS NULL
+     AND NOT EXISTS (
+       SELECT 1 FROM ${JOBS_TABLE}
+       WHERE request_group_id = @requestGroupId AND album_announced = 1
+     )
+   RETURNING album_name, artist_name`,
+);
 const selectByPlaylistTypeStmt = db.prepare<[string], DownloadJobsRow>(
   `SELECT * FROM ${JOBS_TABLE} WHERE owner_type = ? ORDER BY created_at ASC, rowid ASC`,
 );
@@ -2996,6 +3009,12 @@ export class DownloadTracker {
       .map(({ status }) => status)
       .filter((status) => status !== "cancelled");
     return statuses.length > 0 && statuses.every((status) => status === "done");
+  }
+
+  /** Marks a whole-album download as announced. Null when it already was, or for single tracks. */
+  announceAlbum(requestGroupId: string) {
+    const [row] = announceAlbumStmt.all({ requestGroupId });
+    return row ? { albumName: row.album_name ?? "", artistName: row.artist_name } : null;
   }
 
   hasPersistedJob(id: string | null | undefined) {

@@ -309,7 +309,7 @@ const albumReleaseTypes = ({ metadata }: Pick<LibraryAlbum, "metadata">) => {
 
 const visibleFlows = (user: SubsonicUser) =>
   user && hasPermission(user, "accessFlows")
-    ? flowPlaylistConfig.getFlowsForUser(user).filter((flow) => flow.enabled)
+    ? flowPlaylistConfig.getListedFlows(user).filter((flow) => flow.enabled)
     : [];
 
 const protocolArtist = (artist: LibraryArtist | null | undefined, fallback = "Unknown Artist") => ({
@@ -3130,7 +3130,7 @@ export function getSubsonicPlaylists(user: SubsonicUser) {
   const artworkRevision = getCustomArtworkRevision("playlist-track");
   const coverRevisions = getPlaylistArtworkRevisions();
   const userFlows = visibleFlows(user);
-  const userStatic = flowPlaylistConfig.getStaticPlaylistsForUser(user);
+  const userStatic = flowPlaylistConfig.getListedStaticPlaylists(user);
   const ownerOf = ownerUsernameLookup([
     ...userFlows.map((flow) => flow.ownerUserId),
     ...userStatic.map((playlist) => playlist.ownerUserId),

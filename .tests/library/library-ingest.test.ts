@@ -964,6 +964,86 @@ test("a lossless source of a track the Library has only in a lossy format is lis
   assert.equal(await exists(flac), true);
 });
 
+for (const mode of ["move", "copy", "hardlink"]) {
+  test(`replacing the Library's worse copies keeps the track and its name (${mode})`, async () => {
+    const song = { artist: "Better", album: "Album", title: "Song", track: "1" };
+    const other = { ...song, title: "Other", track: "2" };
+    const lossy = await libraryTrack(path.join("Better", "Album", "01 - Song.mp3"), song);
+    const low = await libraryTrack(path.join("Better", "Album", "02 - Other.mp3"), other, {
+      seconds: 2,
+      bitrate: "96k",
+    });
+    const mediaRow = db.prepare<[string], Rows.LibraryMediaFilesRow>(
+      "SELECT * FROM library_media_files WHERE path = ? AND available = 1",
+    );
+    const trackIds = [lossy, low].map((file) => requireValue(mediaRow.get(file)).track_id);
+    const source = newSource();
+    const flac = await makeTrack(path.join(source, "song.flac"), song);
+    const high = await makeTrack(path.join(source, "other.mp3"), other, {
+      seconds: 2,
+      bitrate: "320k",
+    });
+    const highBytes = await readFile(high);
+
+    const id = await ingest(source, mode);
+    await apply(id);
+    assert.equal(requireValue(describe(id)).replaceable, 2);
+    await operations.replaceLibraryCopies(id);
+    const items = await apply(id);
+
+    assert.deepEqual(
+      items.map(({ status }) => status),
+      ["done", "done"],
+    );
+    assert.equal(requireValue(describe(id)).replaceable, 0);
+    const renamed = path.join(path.dirname(lossy), "01 - Song.flac");
+    assert.deepEqual((await readdir(path.dirname(lossy))).sort(), [
+      "01 - Song.flac",
+      "02 - Other.mp3",
+    ]);
+    assert.deepEqual(await readFile(low), highBytes);
+    assert.deepEqual(
+      [renamed, low].map((file) => requireValue(mediaRow.get(file)).track_id),
+      trackIds,
+    );
+    assert.equal(mediaRow.get(lossy), undefined);
+    assert.deepEqual(
+      [await exists(flac), await exists(high)],
+      mode === "move" ? [false, false] : [true, true],
+    );
+  });
+}
+
+for (const changed of ["Library copy", "source"]) {
+  test(`nothing is replaced when the ${changed} became another song since the ingest`, async () => {
+    const tags = { artist: "Changed", album: changed, title: "Song", track: "1" };
+    const library = await libraryTrack(path.join("Changed", changed, "01 - Song.mp3"), tags, {
+      seconds: 2,
+      bitrate: "96k",
+    });
+    const source = newSource();
+    const offered = await makeTrack(path.join(source, "song.mp3"), tags, {
+      seconds: 2,
+      bitrate: "192k",
+    });
+    const id = await ingest(source, "move");
+    await apply(id);
+    await makeTrack(
+      changed === "source" ? offered : library,
+      { ...tags, title: "Another" },
+      { seconds: 2, bitrate: changed === "source" ? "256k" : "64k" },
+    );
+    const before = await readFile(library);
+
+    await operations.replaceLibraryCopies(id);
+    const [item] = await apply(id);
+
+    assert.equal(requireValue(item).status, "skipped");
+    assert.deepEqual(await readFile(library), before);
+    assert.equal(await exists(offered), true);
+  });
+}
+
 test("a source at a higher bitrate than the Library's copy is listed, never offered for removal", async () => {
   const tags = { artist: "Bitrate", album: "Album", title: "Song", track: "1" };
   const library = await libraryTrack(path.join("Bitrate", "Album", "01 - Song.mp3"), tags, {

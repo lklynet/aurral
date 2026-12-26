@@ -325,6 +325,36 @@ test("library search finds the user's playlists by name, then by tracklist", asy
   );
 });
 
+test("an admin's library search leaves out playlists nobody shared with them", async () => {
+  const other = requireFixture(userOps.createUser("playlist-owner", "unused", "user"));
+  const listener = user;
+  user = requireFixture(userOps.createUser("playlist-admin", "unused", "admin"));
+  try {
+    const owned = { tracks: [], ownerUserId: other.id };
+    const shared = flowPlaylistConfig.createStaticPlaylist({ ...owned, name: "Zydeco shared" });
+    flowPlaylistConfig.updateStaticPlaylist(shared.id, { memberUserIds: [user.id] });
+    const hidden = flowPlaylistConfig.createStaticPlaylist({ ...owned, name: "Zydeco private" });
+    flowPlaylistConfig.createStaticPlaylist({
+      name: "Zydeco mine",
+      tracks: [],
+      ownerUserId: user.id,
+    });
+
+    const response = await fetch(`${app.url}/api/search/library?q=zydeco&limit=5`);
+    const body: { playlists: { name: string }[] } = await response.json();
+
+    assert.deepEqual(body.playlists.map(({ name }) => name).sort(), [
+      "Zydeco mine",
+      "Zydeco shared",
+    ]);
+    const status = await fetch(`${app.url}/api/playlists/status`);
+    const { staticPlaylists }: { staticPlaylists: { id: string }[] } = await status.json();
+    assert.ok(staticPlaylists.some(({ id }) => id === hidden.id));
+  } finally {
+    user = listener;
+  }
+});
+
 test("native playlist search ranks editions with public matches without opening either source", async () => {
   const realFetch = globalThis.fetch;
   const sources: string[] = [];

@@ -1,3 +1,4 @@
+import { isOwnOrShared } from "../../../lib/playlistOwnership.ts";
 import { organizeTracks } from "./smartOrganize.ts";
 import * as v from "valibot";
 import { smartRecipeSchema } from "../../../lib/smartPlaylist.ts";
@@ -1219,6 +1220,10 @@ export const flowPlaylistConfig = {
     return this.getFlows().filter((flow) => this.canUserAccessFlow(user, flow));
   },
 
+  getListedFlows(user: AccessUser) {
+    return this.getFlowsForUser(user).filter((flow) => isOwnOrShared(user?.id, flow.ownerUserId));
+  },
+
   getFlowsOwnedByUser(userId: number | null) {
     return this.getFlows().filter((flow) => isOwnedByUser(flow, userId));
   },
@@ -1448,6 +1453,12 @@ export const flowPlaylistConfig = {
   getStaticPlaylistsForUser(user: AccessUser) {
     return this.getStaticPlaylists().filter((playlist) =>
       this.canUserAccessStaticPlaylist(user, playlist),
+    );
+  },
+
+  getListedStaticPlaylists(user: AccessUser) {
+    return this.getStaticPlaylistsForUser(user).filter((playlist) =>
+      isOwnOrShared(user?.id, playlist.ownerUserId, playlist.memberUserIds),
     );
   },
 

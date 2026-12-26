@@ -18,7 +18,7 @@ export type Scenario = {
   activeJobs?: number;
   listenBrainz?: true;
   method?: "POST" | "HEAD";
-  json?: unknown;
+  json?: object | ((context: PerfContext) => object);
   expectedStatus?: number;
   requests: (context: PerfContext) => string[];
 };
@@ -542,6 +542,13 @@ export const scenarios: Scenario[] = [
     random: true,
     requests: () => ["/api/library/radio"],
     json: { trackIds: ["perf:track:1"] },
+  },
+  {
+    name: "playlist radio",
+    method: "POST",
+    random: true,
+    requests: () => ["/api/library/radio"],
+    json: ({ playlistId }: PerfContext) => ({ playlistId: playlistId.replace("shared:", "") }),
   },
   {
     name: "smart playlist editor",

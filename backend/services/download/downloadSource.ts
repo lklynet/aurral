@@ -32,12 +32,32 @@ const albumResult = v.object({
 export const albumResults = v.pipe(v.array(albumResult), v.maxLength(MAX_RESULTS));
 const pending = v.pipe(v.string(), v.minLength(1), v.maxLength(500));
 const filePathText = v.pipe(v.string(), v.minLength(1));
+const reviewText = (max: number) => v.pipe(v.string(), v.trim(), v.nonEmpty(), v.maxLength(max));
+const reviewResult = v.optional(
+  v.pipe(
+    v.object({
+      reason: reviewText(200),
+      details: v.optional(
+        v.pipe(
+          v.array(v.object({ label: reviewText(80), value: reviewText(200) })),
+          v.maxLength(10),
+        ),
+        [],
+      ),
+    }),
+    v.transform(({ reason, details }) =>
+      [reason, details.map(({ label, value }) => `${label}: ${value}`).join(", ")]
+        .filter(Boolean)
+        .join(" · "),
+    ),
+  ),
+);
 export const trackDownloadResult = v.union([
-  v.object({ path: filePathText }),
+  v.object({ path: filePathText, review: reviewResult }),
   v.object({ pending }),
 ]);
 export type TrackDownloadOutcome =
-  | { path: string; sourceMetadata?: SourceAudioMetadata | null }
+  | { path: string; sourceMetadata?: SourceAudioMetadata | null; review?: string }
   | { pending: string };
 export const albumDownloadResult = v.nullish(v.object({ pending: v.optional(pending) }), {});
 export const fileResults = v.nullable(
@@ -49,6 +69,7 @@ export const fileResults = v.nullable(
 export const statusResult = v.object({
   done: v.boolean(),
   path: v.optional(filePathText),
+  review: reviewResult,
   filed: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(MAX_FILES))),
 });
 

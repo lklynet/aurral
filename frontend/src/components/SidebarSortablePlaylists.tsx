@@ -5,7 +5,9 @@ import { CSS } from "@dnd-kit/utilities";
 import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
 import { useTouchControls } from "../hooks/useMediaQuery";
 import { applyCustomOrder } from "../utils/playlistOrder";
-import type { PlaylistStatus } from "../utils/playlistStats";
+import type { PlaylistStatus, StaticPlaylist } from "../utils/playlistStats";
+import { isOwnOrShared } from "../../../lib/playlistOwnership.ts";
+import { useAuth } from "../contexts/AuthContext";
 import { CatalogPlaybackButton } from "./CatalogPlaybackButton";
 import { flowMenu, libraryPlaylistMenu } from "./PlaylistCard";
 import type { PlaybackControl } from "./playbackAction";
@@ -156,9 +158,16 @@ export default function SidebarSortablePlaylists({
   const { artworkUrlFor } = usePlaylistArtwork();
   const playback = useCatalogPlayback();
   const playbackFor = iconsOnly || touch ? () => null : playback;
+  const { user } = useAuth();
+  const isListed = ({ ownerUserId, members }: Pick<StaticPlaylist, "ownerUserId" | "members">) =>
+    isOwnOrShared(
+      user?.id,
+      ownerUserId,
+      members?.map(({ id }) => id),
+    );
   const entries = applyCustomOrder(
     [
-      ...status.staticPlaylists.map((playlist) => ({
+      ...status.staticPlaylists.filter(isListed).map((playlist) => ({
         id: playlist.id,
         kind: playlist.importSource?.provider === "smart" ? "Smart playlist" : "Playlist",
         takesTracks:
@@ -170,7 +179,7 @@ export default function SidebarSortablePlaylists({
           playbackFor,
         }),
       })),
-      ...status.flows.map((flow) => ({
+      ...status.flows.filter(isListed).map((flow) => ({
         id: flow.id,
         kind: "Flow",
         takesTracks: false,

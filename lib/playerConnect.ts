@@ -39,6 +39,7 @@ export type ConnectTrack = {
   libraryArtistId?: string | number | null;
   favoriteId?: string | null;
   queueSource?: ConnectQueueSource | null;
+  queued?: boolean;
 };
 
 export type ConnectTransferPayload = {

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "vite-plus/test";
 import { profileFromBeats } from "../../backend/services/audioProfiles/profile.ts";
+import { signedInAs } from "../helpers/honoApp.ts";
+import { seedPlaylistOwner, testUser } from "../helpers/userFixtures.ts";
 import { resetDatabase, setupIsolatedBackend } from "../helpers/backendTestHarness.ts";
 
 const [
@@ -11,6 +13,9 @@ const [
   { buildRadio, selectTracks, withDiscoverLinks },
   { getSimilarSongs },
   { dbOps },
+  { api },
+  { flowPlaylistConfig },
+  { downloadTracker },
 ] = await setupIsolatedBackend(
   "library-radio",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -19,6 +24,9 @@ const [
   () => import("../../backend/services/radio.ts"),
   () => import("../../backend/services/subsonicLibraryService.ts"),
   () => import("../../backend/db/helpers/index.ts"),
+  () => import("../../backend/routes/api.ts"),
+  () => import("../../backend/services/playlists/flowPlaylistConfig.ts"),
+  () => import("../../backend/services/downloadJobs/downloadTracker.ts"),
 );
 
 const seeded = (seed: number) => () => {
@@ -682,4 +690,46 @@ test("song bridge scores the final transition into the destination", async () =>
   assert.equal(tracks.length, 5);
   assert.equal(tracks[3], smoothToEnd);
   assert.notEqual(tracks[3], pulledBack);
+});
+
+test("playlist and flow radio play Library songs that aren't in them, for people who can open them", async () => {
+  const { tracks } = addArtist("Slowdive", 8);
+  const outside = tracks.slice(5).map(({ id }) => id);
+  const permissions = { accessPlaylists: true, accessFlows: true };
+  const listener = testUser(1, { permissions });
+  seedPlaylistOwner(db, listener.id);
+  const playlist = flowPlaylistConfig.createStaticPlaylist({
+    name: "Shoegaze",
+    ownerUserId: listener.id,
+    tracks: [
+      ...tracks.slice(0, 5).map(({ id, title }) => ({
+        artistName: "Slowdive",
+        trackName: title,
+        libraryTrackId: id,
+      })),
+      { artistName: "Ride", trackName: "Not downloaded" },
+    ],
+  });
+  const flow = flowPlaylistConfig.createFlow({ name: "Flow", size: 5, ownerUserId: listener.id });
+  for (const [index, { title }] of tracks.slice(0, 5).entries()) {
+    const job = downloadTracker.addJob({ artistName: "Slowdive", trackName: title }, flow.id);
+    downloadTracker.setDone(String(job), `/music/Slowdive/${index}.flac`);
+  }
+  const radio = (playlistId: string, user = listener) =>
+    signedInAs(user)
+      .route("/", api)
+      .request("/library/radio", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ playlistId, exclude: [String(outside[0])] }),
+      });
+
+  for (const { id } of [playlist, flow]) {
+    const { tracks: queue } = (await (await radio(id)).json()) as {
+      tracks: { libraryTrackId: number }[];
+    };
+    assert.deepEqual(queue.map((track) => track.libraryTrackId).sort(), outside.slice(1));
+  }
+  assert.equal((await radio(playlist.id, testUser(2, { permissions }))).status, 404);
+  assert.equal((await radio("missing")).status, 404);
 });

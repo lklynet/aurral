@@ -2158,6 +2158,14 @@ const indexAlbumGrabHistory: Migration = (db) =>
     "CREATE INDEX IF NOT EXISTS idx_history_grabs ON aurral_history(id) WHERE kind = 'album_grab'",
   );
 
+const rememberAnnouncedAlbums: Migration = (db) => {
+  const hasColumn = db
+    .prepare("SELECT 1 FROM pragma_table_info('download_jobs') WHERE name = 'album_announced'")
+    .get();
+  if (!hasColumn)
+    db.exec("ALTER TABLE download_jobs ADD COLUMN album_announced INTEGER NOT NULL DEFAULT 0");
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -2248,6 +2256,7 @@ export const migrations: Migration[] = [
   separateExplicitRejections,
   markSongsSavedToAlbums,
   indexAlbumGrabHistory,
+  rememberAnnouncedAlbums,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

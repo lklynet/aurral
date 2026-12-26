@@ -487,6 +487,7 @@ function FlowDetail({ flow }: { flow: Flow }) {
   const playback = usePlaylistTrackPlayback({
     tracks,
     playbackSource: buildFlowPlaybackSource(flow),
+    radio: { seed: { playlistId: flow.id }, label: flow.name },
   });
   const [editOpen, setEditOpen] = useState(routeStateOf(location.state).edit === true);
   const [confirmDelete, setConfirmDelete] = useState(false);

@@ -374,8 +374,8 @@ export const requesterFromMetadata = (
   };
 };
 
-const queueRequestNotification = (
-  notifyName: "notifyRequestMade" | "notifyRequestAvailable",
+export const queueAlbumNotification = (
+  notifyName: "notifyRequestMade" | "notifyRequestAvailable" | "notifyAlbumAdded",
   {
     albumName,
     artistName,
@@ -446,7 +446,7 @@ export const recordAlbumRequested = recorder(
         ...requester,
       },
     });
-    queueRequestNotification("notifyRequestMade", {
+    queueAlbumNotification("notifyRequestMade", {
       albumName: name,
       artistName: artist,
       requester,
@@ -520,7 +520,7 @@ export const recordAlbumSearchCompleted = recorder(
       },
     });
     if (!alreadyAvailable) {
-      queueRequestNotification("notifyRequestAvailable", {
+      queueAlbumNotification("notifyRequestAvailable", {
         albumName: name,
         artistName: artist,
         albumPath: input.albumPath ?? null,

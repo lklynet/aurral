@@ -384,7 +384,12 @@ export function normalizePreviewTrack(
   );
 }
 
-export type QueueEntry = QueueTrack & { entryId: string; queueSource?: QueueSource | null };
+export type QueueEntry = QueueTrack & {
+  entryId: string;
+  queueSource?: QueueSource | null;
+  /** Added with Play next or Add to queue, so it plays before the rest of what's playing. */
+  queued?: boolean;
+};
 
 export function radioSeedFor(
   tracks: Pick<QueueTrack, "libraryTrackId" | "artist" | "artistMbid">[],
@@ -595,8 +600,8 @@ function withoutUpcoming(state: QueueState, matches: (entry: QueueEntry) => bool
   return arrange(state, state.queue.filter(keep), order.filter(keep));
 }
 
-function firstAutoplayAt(entries: QueueEntry[], from: number) {
-  const index = entries.findIndex((entry, at) => at >= from && isAutoplayEntry(entry));
+function queuedRunEnd(entries: QueueEntry[], from: number) {
+  const index = entries.findIndex((entry, at) => at >= from && !entry.queued);
   return index < 0 ? entries.length : index;
 }
 
@@ -619,12 +624,18 @@ function playAt(
 function shuffleFrom(state: QueueState, enabled: boolean): QueueState {
   const currentQueueIndex = state.playbackOrder[state.currentIndex];
   if (currentQueueIndex === undefined) return { ...state, isShuffleEnabled: enabled };
-  return {
-    ...state,
-    isShuffleEnabled: enabled,
-    playbackOrder: buildPlaybackOrder(state.queue.length, enabled, currentQueueIndex),
-    currentIndex: enabled ? 0 : currentQueueIndex,
-  };
+  const order = playbackEntries(state);
+  const next = state.currentIndex + 1;
+  const queued = new Set(order.slice(next, queuedRunEnd(order, next)));
+  const reordered = buildPlaybackOrder(state.queue.length, enabled, currentQueueIndex)
+    .flatMap((index) => state.queue[index] ?? [])
+    .filter((entry) => !queued.has(entry));
+  const currentAt = reordered.findIndex((entry) => entry.entryId === currentEntryId(state));
+  return arrange({ ...state, isShuffleEnabled: enabled }, state.queue, [
+    ...reordered.slice(0, currentAt + 1),
+    ...queued,
+    ...reordered.slice(currentAt + 1),
+  ]);
 }
 
 export const initialQueueState: QueueState = {
@@ -735,7 +746,7 @@ function reduceInsertTracks(
   state: QueueState,
   action: Extract<QueueAction, { type: "INSERT_TRACKS" }>,
 ): QueueState {
-  const tracks = action.tracks.filter(canQueueTrack);
+  const tracks = action.tracks.filter(canQueueTrack).map((track) => ({ ...track, queued: true }));
   if (tracks.length === 0) return state;
   if (state.currentIndex < 0 || state.queue.length === 0) {
     return reducePlayQueue(state, { type: "PLAY_QUEUE", tracks, source: action.source ?? null });
@@ -745,8 +756,8 @@ function reduceInsertTracks(
   const next = action.position === "next";
   const currentQueueAt =
     state.queue.findIndex((track) => track.entryId === currentEntryId(state)) + 1;
-  const playbackAt = next ? state.currentIndex + 1 : firstAutoplayAt(order, state.currentIndex + 1);
-  const queueAt = next ? currentQueueAt : firstAutoplayAt(state.queue, currentQueueAt);
+  const playbackAt = next ? state.currentIndex + 1 : queuedRunEnd(order, state.currentIndex + 1);
+  const queueAt = next ? currentQueueAt : queuedRunEnd(state.queue, currentQueueAt);
   return {
     ...arrange(
       state,
@@ -762,6 +773,7 @@ function upgradedEntry(entry: QueueEntry, track: QueueTrack): QueueEntry {
     ...track,
     entryId: entry.entryId,
     ...(entry.queueSource !== undefined && { queueSource: entry.queueSource }),
+    ...(entry.queued && { queued: true }),
     recordHistory: entry.recordHistory,
     isPreview: false,
     artwork: track.artwork ?? entry.artwork,
@@ -978,6 +990,7 @@ function resolvedEntry(entry: QueueEntry, track: QueueTrack): QueueEntry {
     ...track,
     entryId: entry.entryId,
     ...(entry.queueSource !== undefined && { queueSource: entry.queueSource }),
+    ...(entry.queued && { queued: true }),
     recordHistory: entry.recordHistory,
     isPreview: entry.isPreview,
     artwork: track.artwork ?? entry.artwork,

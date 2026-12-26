@@ -12,7 +12,12 @@ import { isSameArtist, matchesArtistKeys } from "../../lib/artistMatch.ts";
 import { getBlockedArtistKeys } from "./discovery/feedback.ts";
 import { getBlockedTagKeys, hasBlockedTag } from "./discovery/blockedTags.ts";
 import { discoverLinks } from "./discovery/discoverLinks.ts";
-import { pluginRadioTrackIds, radioPlugin } from "./plugins/pluginRadio.ts";
+import {
+  MAX_TRACKS,
+  pluginRadioTrackIds,
+  radioPlugin,
+  takesManySeeds,
+} from "./plugins/pluginRadio.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
 import { soundMatches } from "./soundGroups/neighbors.ts";
 import { radioAudio, type RadioAudio } from "./radioAudio.ts";
@@ -945,27 +950,50 @@ function selectRanked<T extends MixCandidate>(
   return spreadArtists(chosen, audio);
 }
 
-function resolveSingleTrackPluginSeed(options: RadioOptions) {
-  const { userId, user, seed } = options;
-  if (userId == null || !user || uniqueText(seed.albumIds).length || seed.artists?.length) {
-    return null;
-  }
+const albumTrackIds = (albumRefs: string[]) =>
+  albumRefs.length
+    ? db
+        .prepare<string[], { trackId: number }>(
+          `SELECT link.track_id AS trackId FROM library_albums AS album
+           JOIN library_album_tracks AS link ON link.album_id = album.id
+           WHERE album.id IN (${placeholders(albumRefs)})
+              OR album.identity_key IN (${placeholders(albumRefs)})
+           ORDER BY album.id, link.disc_number, link.track_number`,
+        )
+        .all(...albumRefs, ...albumRefs)
+        .map(({ trackId }) => String(trackId))
+    : [];
+
+function resolvePluginSeed({ userId, user, seed }: RadioOptions) {
   const plugin = radioPlugin();
-  if (!plugin) return null;
-  const resolved = resolveSeed(seed, false);
-  const [seedTrackId, ...otherSeedTracks] = resolved.trackIds;
-  if (seedTrackId === undefined || otherSeedTracks.length) return null;
-  return { userId, user, plugin, resolved, seedTrackId };
+  if (userId == null || !user || !plugin) return null;
+  const many = takesManySeeds(plugin);
+  const albumRefs = uniqueText(seed.albumIds);
+  const single = uniqueText(seed.trackIds).length === 1 && !albumRefs.length;
+  if (!many && (!single || seed.artists?.length)) return null;
+  const resolved = resolveSeed(
+    { ...seed, trackIds: [...(seed.trackIds ?? []), ...albumTrackIds(albumRefs)] },
+    false,
+  );
+  const [first, ...rest] = resolved.trackIds.slice(0, MAX_TRACKS);
+  if (first === undefined) return null;
+  return {
+    userId,
+    user,
+    plugin,
+    resolved,
+    seedTrackIds: [first, ...rest] as [number, ...number[]],
+  };
 }
 
 async function pluginRadio(options: RadioOptions) {
-  const setup = resolveSingleTrackPluginSeed(options);
+  const setup = resolvePluginSeed(options);
   if (!setup) return null;
-  const { userId, user, plugin, resolved, seedTrackId } = setup;
+  const { userId, user, plugin, resolved, seedTrackIds } = setup;
   const size = radioSize(options.limit ?? DEFAULT_LIMIT);
-  const answer = await withinBudget(pluginRadioTrackIds(plugin, user, seedTrackId, size), null);
+  const answer = await withinBudget(pluginRadioTrackIds(plugin, user, seedTrackIds, size), null);
   if (!answer) return null;
-  const excluded = new Set([...positiveIds(options.exclude ?? []), seedTrackId]);
+  const excluded = new Set([...positiveIds(options.exclude ?? []), ...resolved.trackIds]);
   const wanted = [...new Set(answer)].filter((trackId) => !excluded.has(trackId));
   const playable = db
     .prepare<number[], Candidate>(

@@ -9,7 +9,7 @@ import {
 } from "./pluginStore.ts";
 
 const RADIO_TIMEOUT_MS = 10_000;
-const MAX_TRACKS = 500;
+export const MAX_TRACKS = 500;
 
 export const radioResult = v.nullable(
   v.object({
@@ -24,10 +24,13 @@ export function radioPlugin() {
   );
 }
 
+export const takesManySeeds = ({ manifest }: NonNullable<ReturnType<typeof radioPlugin>>) =>
+  typeof manifest.radio === "object" && manifest.radio.multiTrackSeed;
+
 export async function pluginRadioTrackIds(
   plugin: NonNullable<ReturnType<typeof radioPlugin>>,
   { id, username, role }: RequestUser,
-  trackId: number,
+  trackIds: [number, ...number[]],
   count: number,
 ) {
   const answer = await withPluginUserContext(
@@ -39,7 +42,12 @@ export async function pluginRadioTrackIds(
         plugin,
         {
           path: "radio",
-          input: { ...pluginInput(plugin), ...userContext, seed: { trackId }, count },
+          input: {
+            ...pluginInput(plugin),
+            ...userContext,
+            seed: { trackId: trackIds[0], trackIds },
+            count,
+          },
         },
         radioResult,
         RADIO_TIMEOUT_MS,

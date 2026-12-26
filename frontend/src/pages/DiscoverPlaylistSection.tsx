@@ -77,7 +77,7 @@ function playlistDetail({
       </>
     );
   const tagline = description?.trim();
-  if (provider === "discovery" && tagline) return tagline;
+  if ((provider === "discovery" || provider === "mix") && tagline) return tagline;
   return trackCount == null ? source : `${source} · ${formatTrackTotal(trackCount)}`;
 }
 

@@ -66,6 +66,7 @@ const trackSchema = v.object({
   libraryArtistId: v.optional(nullableId),
   favoriteId: v.optional(v.nullable(favoriteIdValue)),
   queueSource: v.optional(v.nullable(queueSourceSchema)),
+  queued: v.optional(v.boolean()),
 });
 
 const trackListSchema = v.pipe(v.array(trackSchema), v.maxLength(MAX_CONNECT_QUEUE_ENTRIES));
