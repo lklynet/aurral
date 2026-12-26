@@ -175,7 +175,6 @@ test("uses an explicit country when resolving an ambiguous postal code", async (
 
   assert.ok(nominatimParams != null);
   assert.equal(nominatimParams.postalcode, "75001");
-  assert.ok(nominatimParams != null);
   assert.equal(nominatimParams.countrycodes, "fr");
   assert.equal(result.city, "Paris");
   assert.equal(result.countryCode, "FR");
