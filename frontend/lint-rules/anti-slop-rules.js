@@ -13,11 +13,22 @@ const needsParens = (node) =>
 
 const NEGATED = { "==": "!=", "===": "!==", "!=": "==", "!==": "===" };
 
-const negate = (node, text) => {
+const negate = (node, sourceCode) => {
   if (node.type === "BinaryExpression" && node.operator in NEGATED) {
-    return `${text(node.left)} ${NEGATED[node.operator]} ${text(node.right)}`;
+    // Operand ranges omit the parentheses that control precedence.
+    const operator = sourceCode.getFirstTokenBetween(
+      node.left,
+      node.right,
+      (token) => token.value === node.operator,
+    );
+    if (operator) {
+      const before = sourceCode.text.slice(node.range[0], operator.range[0]);
+      const after = sourceCode.text.slice(operator.range[1], node.range[1]);
+      return before + NEGATED[node.operator] + after;
+    }
   }
-  return isSimple(node) ? `!${text(node)}` : `!(${text(node)})`;
+  const text = sourceCode.getText(node);
+  return isSimple(node) ? `!${text}` : `!(${text})`;
 };
 
 const isSimple = (node) =>
@@ -51,7 +62,7 @@ export const noEmptyConditionalSpread = {
           fix(fixer) {
             const value = emptyAlternate ? consequent : alternate;
             const positiveCondition = needsParens(test) ? `(${text(test)})` : text(test);
-            const condition = emptyAlternate ? positiveCondition : negate(test, text);
+            const condition = emptyAlternate ? positiveCondition : negate(test, context.sourceCode);
             const body = needsParens(value) ? `(${text(value)})` : text(value);
             return fixer.replaceText(conditional, `${condition} && ${body}`);
           },
