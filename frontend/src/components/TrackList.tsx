@@ -58,6 +58,7 @@ import {
   startTouchSelection,
   type TrackSelectionState,
 } from "../utils/trackSelection.ts";
+import { playlistDragProps } from "../utils/playlistDrag.ts";
 
 const SortableTrackList = lazy(() => import("./SortableTrackList.tsx"));
 
@@ -1267,6 +1268,7 @@ export function TrackList(rawProps: TrackListProps) {
         {...rowRole(index, rowIndexOf)}
         aria-current={row.active ? "true" : undefined}
         {...pick.props}
+        {...playlistDragProps(!touch && !onReorder, pick.bulkMenu, row.menu)}
       >
         <TrackRowCells
           row={

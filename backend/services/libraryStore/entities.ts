@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { db } from "../../config/db-sqlite.ts";
 import {
   syncAlbumGenreIndex,
@@ -166,10 +167,16 @@ const albumTitles = (json: string) => {
     : [];
 };
 
-export function getUnresolvedLibraryArtists() {
+// A lookup that found nothing waits until the artist's name or albums change,
+// or a full scan asks again.
+export function getUnresolvedLibraryArtists({ retry = false }: { retry?: boolean } = {}) {
   return db
-    .prepare<[], Pick<LibraryArtistsRow, "id" | "name"> & { albums: string }>(
-      `SELECT artist.id, artist.name, json_group_array(DISTINCT album.title) AS albums
+    .prepare<
+      [],
+      Pick<LibraryArtistsRow, "id" | "name"> & { albums: string; lookedUpFor: string | null }
+    >(
+      `SELECT artist.id, artist.name, json_group_array(DISTINCT album.title) AS albums,
+       CASE WHEN json_valid(artist.metadata_json) THEN json_extract(artist.metadata_json, '$.mbidLookup') END AS lookedUpFor
      FROM library_artists AS artist
      JOIN library_albums AS album ON album.artist_id = artist.id
      JOIN library_media_files AS media ON media.album_id = album.id AND media.available = 1
@@ -180,7 +187,23 @@ export function getUnresolvedLibraryArtists() {
      ORDER BY artist.id`,
     )
     .all()
-    .map((artist) => ({ ...artist, albums: albumTitles(artist.albums) }));
+    .flatMap(({ lookedUpFor, ...artist }) => {
+      const albums = albumTitles(artist.albums).sort();
+      const basis = createHash("sha1")
+        .update(JSON.stringify([artist.name, albums]))
+        .digest("hex");
+      return retry || lookedUpFor !== basis ? [{ ...artist, albums, basis }] : [];
+    });
+}
+
+export function noteLibraryArtistLookup(artistId: number, basis: string) {
+  db.prepare<[string, number]>(
+    `UPDATE library_artists
+     SET metadata_json = json_set(
+       CASE WHEN NOT json_valid(metadata_json) THEN '{}' WHEN json_type(metadata_json) = 'object' THEN metadata_json ELSE '{}' END,
+       '$.mbidLookup', ?)
+     WHERE id = ?`,
+  ).run(basis, artistId);
 }
 
 export function assignLibraryArtistMbid(artistId: number, mbid: string) {
