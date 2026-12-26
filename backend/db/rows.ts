@@ -324,6 +324,7 @@ export interface LibraryAlbumTracksRow {
   track_number: number;
   monitored: number;
   created_at: number;
+  saved: number;
 }
 
 export interface LibraryAlbumsRow {

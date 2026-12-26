@@ -1725,3 +1725,37 @@ test("a romanized artist's reversed credit needs a native alias and cannot overr
   );
   assert.equal((await validate(["湊結衣"])).decision, POST_DOWNLOAD_DECISIONS.VERIFIED);
 });
+
+test("two tracks with the same title on one album each take the file at their own place (#2635)", async () => {
+  const filePaths = ["/staging/02 Interlude.flac", "/staging/04 Interlude.flac"];
+  for (const [trackNumber, filePath] of [
+    [2, filePaths[0]],
+    [4, filePaths[1]],
+  ] as const) {
+    const selection = await selectVerifiedDownloadedFile({
+      request: {
+        artistName: "The Band",
+        trackName: "Interlude",
+        albumName: "Album",
+        durationMs: 200000,
+        trackNumber,
+        albumTrackTitles: ["Opener", "Interlude", "Middle", "Interlude"],
+      },
+      filePaths,
+      source: "soulseek",
+      options: {
+        parseFile: async (path: string) =>
+          stubParsed(
+            {
+              title: "Interlude",
+              artist: "The Band",
+              album: "Album",
+              track: path.includes("/02 ") ? 2 : 4,
+            },
+            200,
+          ),
+      },
+    });
+    assert.equal(selection.filePath, filePath);
+  }
+});

@@ -427,7 +427,7 @@ test("an ID3v2.3 download upgrades through common tags without losing artwork, R
   assert.deepEqual((await readFile(v22Path)).subarray(-audio.length), audio);
 });
 
-test("an ID3v2.3 download with invalid comment or lyric languages still upgrades cleanly", async () => {
+test("an ID3v2.3 download with invalid comment or lyric languages, tempo or original year still upgrades cleanly", async () => {
   const filePath = makeAudio("invalid-id3-lang.mp3", ["-c:a", "libmp3lame", "-id3v2_version", "0"]);
   const audio = await readFile(filePath);
   const frame = (id: string, body: Buffer) => {
@@ -448,6 +448,8 @@ test("an ID3v2.3 download with invalid comment or lyric languages still upgrades
       Buffer.concat([Buffer.from([0]), Buffer.from("   notes\0Space language comment")]),
     ),
     frame("USLT", Buffer.concat([Buffer.from([0]), Buffer.from("en \0Short language lyric")])),
+    frame("TBPM", Buffer.concat([Buffer.from([0]), Buffer.from("fast")])),
+    frame("TORY", Buffer.from([0])),
   ]);
   const header = Buffer.from([73, 68, 51, 3, 0, 0, 0, 0, 0, 0]);
   header[6] = (body.length >>> 21) & 127;
@@ -466,6 +468,8 @@ test("an ID3v2.3 download with invalid comment or lyric languages still upgrades
     ["Null language comment", "Space language comment"],
   );
   assert.equal(after.common.lyrics?.[0]?.text, "Short language lyric");
+  assert.equal(after.common.bpm, undefined);
+  assert.equal(after.common.originalYear, undefined);
   assert.equal(readAurralIdentity(after)?.trackMbid, job.trackMbid);
 });
 

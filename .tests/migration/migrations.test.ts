@@ -959,7 +959,11 @@ test("upgrading finishes album deletes that left an album behind for sharing son
         (5, NULL, 'aurral', '/loose.flac', 1, 0, 0);
   `);
   const kept = () => ({
-    links: db.prepare("SELECT * FROM library_album_tracks WHERE album_id = 1").all(),
+    links: db
+      .prepare(
+        "SELECT album_id, track_id, disc_number, track_number, monitored, created_at FROM library_album_tracks WHERE album_id = 1",
+      )
+      .all(),
     track: db.prepare("SELECT * FROM library_tracks WHERE id = 1").get(),
     file: db
       .prepare(

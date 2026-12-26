@@ -84,7 +84,7 @@ A service that needs another brings it along. `lidarr` starts `nzbget`, `prowlar
 
 ## Journeys
 
-Journeys exercise a user action against Aurral and check the outcome. The core suite includes a Chromium session that searches for a song, adds it to the Library, plays it and checks the history entry. That browser blocks external requests. The other journeys use APIs and check records in Aurral or the receiving service.
+Journeys exercise a user action against Aurral and check the outcome. The core suite includes a Chromium session that searches for a song, adds it to the Library, plays it and checks the history entry. Another plays from a playlist and checks the queue, player, track list and dialogs at desktop and phone widths. Both block external requests. The other journeys use APIs and check records in Aurral or the receiving service.
 
 ```sh
 pnpm exec playwright install --only-shell chromium  # once per Playwright version

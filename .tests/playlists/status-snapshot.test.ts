@@ -256,3 +256,42 @@ test("worker status and hint reflect in-flight pipeline downloads, queued jobs, 
   assert.equal(getPlaylistStatusSnapshot({ user: other }).worker.currentJob, null);
   assert.equal(getPlaylistStatusSnapshot({ user: owner }).worker.currentJob?.id, upgradeId);
 });
+
+test("opening the picker again reuses membership across more than 128 playlists", async () => {
+  const { downloadTracker } =
+    await import("../../backend/services/downloadJobs/downloadTracker.ts");
+  const song = { artistName: "Artist", trackName: "Song" };
+  const jobId = requireFixture(downloadTracker.addJob(song, "library"));
+  const playlists = Array.from({ length: 129 }, (_, index) =>
+    flowPlaylistConfig.createStaticPlaylist({
+      name: `Mix ${index}`,
+      tracks: [{ ...song, canonicalJobId: jobId }],
+    }),
+  );
+  assert.equal(getPlaylistsContainingTrack(null, song).length, playlists.length);
+  const reads = vi.spyOn(downloadTracker, "getJobs");
+  assert.deepEqual(getPlaylistsContainingTrack(null, { ...song, trackName: "Other" }), []);
+  assert.equal(reads.mock.calls.length, 0);
+});
+
+test("the picker notices when a direct Library file becomes unavailable", async () => {
+  const { upsertLibraryTrack, upsertLibraryMediaFile } =
+    await import("../../backend/services/libraryMediaStore.ts");
+  const song = { artistName: "Artist", trackName: "Direct" };
+  const track = upsertLibraryTrack({
+    identityKey: "picker-song",
+    artistName: song.artistName,
+    title: song.trackName,
+  });
+  const file = { trackId: track.id, source: "aurral", path: "/music/direct.flac" };
+  upsertLibraryMediaFile({ ...file, available: true });
+  const playlist = flowPlaylistConfig.createStaticPlaylist({
+    name: "Local",
+    tracks: [{ ...song, libraryTrackId: track.id }],
+  });
+  assert.deepEqual(getPlaylistsContainingTrack(null, song), [
+    { id: playlist.id, jobId: requireFixture(playlist.tracks[0]).membershipId },
+  ]);
+  upsertLibraryMediaFile({ ...file, available: false });
+  assert.deepEqual(getPlaylistsContainingTrack(null, song), [{ id: playlist.id, jobId: null }]);
+});

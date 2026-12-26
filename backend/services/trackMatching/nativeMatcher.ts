@@ -901,7 +901,18 @@ export function isSiblingTrackPosition(
     return false;
   }
   const siblingTitle = request.albumTrackTitles?.[actual - 1];
-  return Boolean(siblingTitle) && titleMatchText(siblingTitle) !== titleMatchText(request.title);
+  if (!siblingTitle) return false;
+  const title = titleMatchText(request.title);
+  return titleMatchText(siblingTitle) !== title || listPlacesRequest(request, expected, title);
+}
+
+// A repeated title is told apart by position alone, which needs a list that
+// places the request itself: a later disc starts again at 1.
+function listPlacesRequest(request: RecordingRequest, expected: number, title: string) {
+  return (
+    Number(request.discNumber || 1) === 1 &&
+    titleMatchText(request.albumTrackTitles?.[expected - 1]) === title
+  );
 }
 
 // Without a length, the place on the requested album tells a song from its

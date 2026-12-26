@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import {
   buildPlaylistTrackIdentity,
+  excludedPlaylistEntry,
   dedupePlaylistTracks,
   toSourceAddedAt,
   type SourceAddedAt,
@@ -54,19 +55,6 @@ type ParsedSpotifyTrack = {
   sourceAddedAt: SourceAddedAt;
 } & ReturnType<typeof catalogueTrackIds>;
 
-const excludedSpotifyEntry = (
-  position: number,
-  stat: "unavailable" | "podcast" | "incomplete",
-  trackName?: string | null,
-) => ({
-  kind: "excluded" as const,
-  stat,
-  entry:
-    trackName !== undefined
-      ? { position, reason: stat, trackName: trackName || null }
-      : { position, reason: stat },
-});
-
 function buildParsedSpotifyTrack(
   item: SpotifyPlaylistItem,
   track: NonNullable<ReturnType<typeof spotifyTrack>>,
@@ -98,14 +86,14 @@ function parseSpotifyEntry(
       entry: ExcludedSpotifyEntry;
     } {
   const track = spotifyTrack(item);
-  if (!track) return excludedSpotifyEntry(position, "unavailable");
+  if (!track) return excludedPlaylistEntry(position, "unavailable");
   if (track.type && track.type !== "track") {
-    return excludedSpotifyEntry(position, "podcast", track.name);
+    return excludedPlaylistEntry(position, "podcast", track.name);
   }
   const trackName = String(track.name || "").trim();
   const artistName = String(track.artists?.[0]?.name || "").trim();
   if (!trackName || !artistName) {
-    return excludedSpotifyEntry(position, "incomplete", trackName);
+    return excludedPlaylistEntry(position, "incomplete", trackName);
   }
   return {
     kind: "track",

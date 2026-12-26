@@ -406,11 +406,12 @@ function cleanLegacyArrayEntry(
 
 // ID3v2.3 multi-value frames from editors like Mp3tag carry raw NUL/BOM bytes in
 // common text fields, and legacy COMM/USLT frames often carry empty or malformed
-// 3-byte language codes, both of which ID3v2.4 serialization rejects.
+// 3-byte language codes. A tempo or original year that isn't a number reads as
+// NaN. ID3v2.4 serialization rejects all of them.
 function cleanLegacyCommon(common: ICommonTagsResult): TagPatch {
   const cleaned: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(common)) {
-    if (value === undefined || typeof value === "function") continue;
+    if (value === undefined || typeof value === "function" || Number.isNaN(value)) continue;
     if (typeof value === "string") {
       const clean = value.includes("\0") ? tagValues(value)[0] : value;
       if (clean !== undefined) cleaned[key] = clean;

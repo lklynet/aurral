@@ -25,7 +25,7 @@ type AlbumCandidate = {
   score?: unknown;
 };
 
-function normalizeText(value: unknown) {
+export function getNormalizedText(value: unknown) {
   const str = String(value || "");
   if (!str) return "";
   if (!hasNonAscii(str)) {
@@ -39,10 +39,6 @@ function normalizeText(value: unknown) {
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
-}
-
-export function getNormalizedText(value: unknown) {
-  return normalizeText(value);
 }
 
 const TITLE_STOP_WORDS = new Set([
@@ -125,7 +121,7 @@ export function scoreTextMatch(
         left,
         right,
       )
-    : scoreNormalizedText(normalizeText(left), normalizeText(right), left, right);
+    : scoreNormalizedText(getNormalizedText(left), getNormalizedText(right), left, right);
 }
 
 function positiveMs(value: unknown) {
@@ -182,8 +178,8 @@ function bootlegPenalty(item: AlbumCandidate | null | undefined) {
 }
 
 export function artistNamesMatch(left: unknown, right: unknown) {
-  const a = normalizeText(left);
-  const b = normalizeText(right);
+  const a = getNormalizedText(left);
+  const b = getNormalizedText(right);
   return Boolean(a) && a === b;
 }
 
@@ -192,7 +188,7 @@ export function rankAlbumCandidates<T extends AlbumCandidate>(
   candidates: T[] = [],
   { artistName = "", releaseYear = null }: { artistName?: unknown; releaseYear?: unknown } = {},
 ): T[] {
-  const normalizedArtist = normalizeText(artistName);
+  const normalizedArtist = getNormalizedText(artistName);
   const targetYear = getYear(releaseYear);
   // A free-text search such as "Fleetwood Mac Rumours" names the artist and
   // the title together.

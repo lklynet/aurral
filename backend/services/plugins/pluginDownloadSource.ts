@@ -3,6 +3,7 @@ import {
   albumDownloadResult,
   albumResults,
   DownloadSourceError,
+  DownloadUnlistedError,
   fileResults,
   searchResults,
   statusResult,
@@ -114,8 +115,15 @@ function pluginSource(plugin: InstalledPlugin): DownloadSource {
         }),
       },
     }),
+    // A plugin's error doesn't say whether its client just hasn't listed the download yet.
     status: (input) =>
-      call("downloadSource.status", input, statusResult, STATUS_TIMEOUT_MS, { logFailures: false }),
+      call("downloadSource.status", input, statusResult, STATUS_TIMEOUT_MS, {
+        logFailures: false,
+      }).catch((error: unknown) => {
+        throw error instanceof DownloadSourceError
+          ? new DownloadUnlistedError(error.message)
+          : error;
+      }),
     discard: async (id) => {
       await call("downloadSource.discard", { id }, v.unknown(), STATUS_TIMEOUT_MS);
     },
