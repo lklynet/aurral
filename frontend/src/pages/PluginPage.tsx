@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "react-router";
 import { parseResponse } from "hono/client";
 import ArtworkImage from "../components/ArtworkImage";
+import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
 import { DotLoader } from "../components/DotLoader";
 import { Play } from "../components/icons";
 import PluginSectionList from "../components/PluginSectionList";
@@ -158,7 +159,11 @@ function PluginPageBody({ data }: { data: PluginPageData }) {
       <header className="plugin-page__header">
         {data.header.artworkUrl ? (
           <div className="plugin-page__art">
-            <ArtworkImage src={data.header.artworkUrl} sizes="144px" alt="" />
+            <ArtworkImage
+              src={resolveAuthenticatedApiAssetUrl(data.header.artworkUrl)}
+              sizes="144px"
+              alt=""
+            />
           </div>
         ) : null}
         <div className="plugin-page__header-copy">

@@ -14,6 +14,8 @@ export const PLUGIN_HOST_FEATURES = [
   "libraryEvents",
   "playbackEvents",
   "playerControl",
+  "libraryArtwork",
+  "downloadReview",
 ] as const;
 
 export type PluginHostFeature = (typeof PLUGIN_HOST_FEATURES)[number];
@@ -242,6 +244,7 @@ const pluginSectionItemSchema = v.object({
   detail: v.optional(pluginText(300)),
   meta: v.optional(pluginText(120)),
   artworkUrl: pluginArtworkUrl,
+  artworkAlbumId: v.optional(pluginPositiveInt),
   trackIds: v.optional(v.pipe(v.array(pluginPositiveInt), v.maxLength(PLUGIN_MAX_ITEM_TRACK_IDS))),
   destination: v.optional(pluginDestinationSchema),
   actions: v.optional(v.pipe(v.array(pluginItemActionSchema), v.maxLength(PLUGIN_MAX_ROW_ACTIONS))),
@@ -332,6 +335,7 @@ export const pluginPageResultSchema = v.nullable(
         label: v.optional(pluginText(120)),
         detail: v.optional(pluginText(400)),
         artworkUrl: pluginArtworkUrl,
+        artworkAlbumId: v.optional(pluginPositiveInt),
         destination: v.optional(pluginDestinationSchema),
         trackIds: v.optional(
           v.pipe(v.array(pluginPositiveInt), v.maxLength(PLUGIN_MAX_ITEM_TRACK_IDS)),
