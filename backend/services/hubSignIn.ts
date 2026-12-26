@@ -113,11 +113,10 @@ export function clearedHubTransactionCookie(secure: boolean): string {
   return transactionCookie("", secure, 0);
 }
 
-function normalizeBasePath(basePath: string | undefined): string {
+// Browsers read a backslash as "/" and skip tabs and line breaks, so either can name another site.
+export function normalizeBasePath(basePath: string | undefined): string {
   if (!basePath || basePath === "/") return "";
-  if (!basePath.startsWith("/") || basePath.startsWith("//") || /[\r\n\\]/.test(basePath)) {
-    return "";
-  }
+  if (!/^\/(?!\/)[^\\\p{Cc}]*$/u.test(basePath)) return "";
   return basePath.replace(/\/+$/, "");
 }
 
