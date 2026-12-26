@@ -240,7 +240,15 @@ export default new Hono<AppEnv>()
   .get("/tracks/:id/files", requireAdmin, noCache, (c) => {
     const [track] = getLibraryForTrackIds({ ids: [c.req.param("id")] }).tracks;
     if (!track) return c.json({ error: "Track not found" }, 404);
-    return c.json({ paths: track.files.map((file) => file.path).filter(Boolean) }, 200);
+    return c.json(
+      {
+        paths: track.files
+          .filter((file) => file.available)
+          .map((file) => file.path)
+          .filter(Boolean),
+      },
+      200,
+    );
   })
   .get("/tracks", cacheFor(120), validate("query", tracksQuery), async (c) => {
     const query = c.req.valid("query");
