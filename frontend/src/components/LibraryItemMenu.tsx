@@ -24,12 +24,18 @@ import { DotLoader } from "./DotLoader";
 import RouteLink from "./RouteLink";
 import { PopupBackdrop } from "./PopupBackdrop";
 import { useMediaQuery } from "../hooks/useMediaQuery.ts";
+import type { PlaylistSaveTrack } from "../utils/queueSaveTrack.ts";
 
 type MenuIcon = ComponentType<{ className?: string }>;
 
 const MENU_ITEM_SELECTOR = "button:not(:disabled), a[role=menuitem]";
 const LONG_PRESS_MS = 500;
 const LONG_PRESS_SLOP_PX = 10;
+
+export type AddTracks = (
+  tracks: PlaylistSaveTrack[],
+  target: { mode: "existing"; playlistId: string },
+) => Promise<unknown>;
 
 export type LibraryMenuItem = {
   id: string;
@@ -47,6 +53,11 @@ export type LibraryMenuItem = {
   closeBeforeSelect?: boolean;
   keepOpen?: boolean;
   onSelect?: (event?: ReactMouseEvent<HTMLElement>) => unknown;
+  addToPlaylist?: (
+    target: { mode: "existing"; playlistId: string },
+    addTracks?: AddTracks | null,
+  ) => unknown;
+  excludedPlaylistIds?: readonly string[] | undefined;
   onPrepare?: () => void;
   onPrepareNow?: () => void;
   onCancelPrepare?: () => void;

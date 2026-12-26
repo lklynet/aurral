@@ -31,6 +31,26 @@ Set `PUID` and `PGID` to the user and group that should own your music. Run `id`
 
 If a download client or a playback server shares files with Aurral, mount the same host folder at `/data` in each of them. See [Filesystem and mounts](/getting-started/storage/).
 
+## Docker Desktop on macOS and Windows
+
+Docker Desktop shares host folders with containers through a layer that can corrupt the database (`database disk image is malformed`). Keep the database on a Docker volume and everything else on your folders:
+
+```yaml
+services:
+  aurral:
+    environment:
+      - AURRAL_DB_PATH=/db/aurral.db
+    volumes:
+      - ./config:/config
+      - ./data:/data
+      - aurral-db:/db
+
+volumes:
+  aurral-db:
+```
+
+To move an existing install, download a backup in **Settings > System > Backup**, add the volume and recreate the container. Aurral starts empty. Create an admin account, then restore the backup in the same place.
+
 ## Start Aurral
 
 ```bash

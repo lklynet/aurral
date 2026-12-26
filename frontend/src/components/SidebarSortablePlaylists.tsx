@@ -1,4 +1,4 @@
-import { useRef, type MouseEvent, type SyntheticEvent } from "react";
+import { useRef, useState, type DragEvent, type MouseEvent, type SyntheticEvent } from "react";
 import { useLocation } from "react-router";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -14,6 +14,9 @@ import { SortableList } from "./SortableList";
 import { usePlaylistArtwork } from "../hooks/usePlaylistArtwork.ts";
 import { PlaylistArtworkThumb } from "./PlaylistArtworkThumb.tsx";
 import type { SidebarMenuTarget } from "./SidebarPlaylistMenu";
+import { playlistDropFor } from "../utils/playlistDrag.ts";
+import { useTrackSaveActions } from "../hooks/useTrackSaveActions";
+import type { AddTracks } from "./LibraryItemMenu";
 
 type SidebarPlaylistEntry = {
   id: string;
@@ -21,6 +24,7 @@ type SidebarPlaylistEntry = {
   kind: string;
   link: { to: string };
   playback: PlaybackControl | null;
+  takesTracks: boolean;
 };
 
 type OnMenu = (target: SidebarMenuTarget) => void;
@@ -31,7 +35,9 @@ function SidebarPlaylistRow({
   iconsOnly,
   onTooltip,
   onMenu,
+  addTracks,
 }: {
+  addTracks: AddTracks | null;
   entry: SidebarPlaylistEntry;
   artworkUrl: string;
   iconsOnly: boolean;
@@ -53,6 +59,16 @@ function SidebarPlaylistRow({
   const link = useRef<HTMLAnchorElement>(null);
   const active = pathname === entry.link.to;
 
+  const [dropTarget, setDropTarget] = useState(false);
+
+  function dropFor(event: DragEvent) {
+    const add = entry.takesTracks
+      ? playlistDropFor(event.dataTransfer.types, entry.id, addTracks)
+      : null;
+    if (add) event.preventDefault();
+    return add;
+  }
+
   function openMenuFromMouse(event: MouseEvent) {
     const { nativeEvent } = event;
     if (nativeEvent instanceof PointerEvent && ["touch", "pen"].includes(nativeEvent.pointerType)) {
@@ -67,7 +83,16 @@ function SidebarPlaylistRow({
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`sidebar-link sidebar-link--${iconsOnly ? "icons" : "full"} sidebar-playlist${active ? " is-active" : ""}${isDragging ? " is-dragging" : ""}`}
+      className={`sidebar-link sidebar-link--${iconsOnly ? "icons" : "full"} sidebar-playlist${active ? " is-active" : ""}${isDragging ? " is-dragging" : ""}${dropTarget ? " is-drop-target" : ""}`}
+      onDragOver={(event) => setDropTarget(Boolean(dropFor(event)))}
+      onDragLeave={(event) => {
+        const next = event.relatedTarget;
+        if (!(next instanceof Node && event.currentTarget.contains(next))) setDropTarget(false);
+      }}
+      onDrop={(event) => {
+        setDropTarget(false);
+        void dropFor(event)?.();
+      }}
       onMouseEnter={onTooltip}
       onFocus={onTooltip}
       onContextMenu={openMenuFromMouse}
@@ -127,6 +152,7 @@ export default function SidebarSortablePlaylists({
   onMenu: OnMenu;
 }) {
   const touch = useTouchControls();
+  const { onBulkAddToPlaylist } = useTrackSaveActions();
   const { artworkUrlFor } = usePlaylistArtwork();
   const playback = useCatalogPlayback();
   const playbackFor = iconsOnly || touch ? () => null : playback;
@@ -135,6 +161,9 @@ export default function SidebarSortablePlaylists({
       ...status.staticPlaylists.map((playlist) => ({
         id: playlist.id,
         kind: playlist.importSource?.provider === "smart" ? "Smart playlist" : "Playlist",
+        takesTracks:
+          playlist.importSource?.provider !== "smart" &&
+          playlist.importSource?.syncEnabled !== true,
         ...libraryPlaylistMenu({
           playlist,
           stats: status.staticPlaylistStats[playlist.id],
@@ -144,6 +173,7 @@ export default function SidebarSortablePlaylists({
       ...status.flows.map((flow) => ({
         id: flow.id,
         kind: "Flow",
+        takesTracks: false,
         ...flowMenu({ flow, stats: status.flowStats[flow.id], playbackFor }),
       })),
     ],
@@ -164,6 +194,7 @@ export default function SidebarSortablePlaylists({
           iconsOnly={iconsOnly}
           onTooltip={onTooltip}
           onMenu={onMenu}
+          addTracks={onBulkAddToPlaylist ?? null}
         />
       ))}
     </SortableList>
