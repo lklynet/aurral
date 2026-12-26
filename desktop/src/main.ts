@@ -67,6 +67,7 @@ import {
 import { createTrayPlayer } from "./trayPlayer.ts";
 import { createUpdates } from "./updates.ts";
 import { clearStaleGpuCaches } from "./userDataCache.ts";
+import { trackLabel, windowTitle } from "./windowTitle.ts";
 
 const HUB_ORIGIN = process.env.AURRAL_HUB_ORIGIN ?? "https://aurral.org";
 const RELEASE_HIDDEN_AFTER_MS = 10 * 60_000;
@@ -223,8 +224,8 @@ const sameNowPlaying = (left: NowPlaying, right: NowPlaying) =>
     left.artist === right.artist &&
     left.playing === right.playing);
 
-const trayLabel = ({ title, artist }: { title: string; artist: string }) => {
-  const label = artist ? `${title} · ${artist}` : title;
+const trayLabel = (track: NonNullable<NowPlaying>) => {
+  const label = trackLabel(track);
   return label.length > 48 ? `${label.slice(0, 47)}…` : label;
 };
 
@@ -484,7 +485,7 @@ function start() {
       minWidth: 360,
       minHeight: 560,
       show: false,
-      title: "Aurral",
+      title: windowTitle(null),
       backgroundColor: "#000000",
       autoHideMenuBar: true,
       ...titleBar,
@@ -498,6 +499,7 @@ function start() {
     });
     window = created;
     const { webContents } = created;
+    created.on("page-title-updated", (event) => event.preventDefault());
     trayPlayer.attach(webContents, openExternal);
     webContents.on("will-navigate", (event, url) => {
       const recoveryAction = parseRecoveryAction(url);
@@ -898,7 +900,10 @@ function start() {
     const next = parseNowPlaying(value);
     nowPlaying = next;
     nowPlayingAt = next ? Date.now() : 0;
-    if (!sameNowPlaying(previous, next)) refreshTray();
+    if (!sameNowPlaying(previous, next)) {
+      refreshTray();
+      window?.setTitle(windowTitle(next));
+    }
     refreshDiscord();
   });
 
