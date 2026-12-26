@@ -461,11 +461,6 @@ const resolveTrackMissingCreditNames = (
   return names.filter((name) => !artistByName.has(asciiLower(name)));
 };
 
-const isSameTrack = (
-  left: PlaylistTrackInput | null | undefined,
-  right: PlaylistTrackInput | null | undefined,
-) => tracksShareMembership(left, right);
-
 const albumTrackMeta = (track: LibraryTrack, album: LibraryAlbum | null) => {
   if (!album) {
     return {
@@ -522,7 +517,9 @@ const matchesLibraryTrack = (
       [libraryTrack.artistName, entry.artistName].filter((name): name is string => Boolean(name)),
     ),
   ];
-  if (artistNames.some((artistName) => isSameTrack(track, { ...libraryTrack, artistName }))) {
+  if (
+    artistNames.some((artistName) => tracksShareMembership(track, { ...libraryTrack, artistName }))
+  ) {
     return 2;
   }
   const titleRank = lookupTitleMatchRank(String(track.trackName || ""), libraryTrack.trackName);

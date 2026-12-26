@@ -898,7 +898,6 @@ test("a file the quick search holds waits with it while the release cannot be re
     [true, 2, true],
   );
   assert.equal(trackedJob(downloadTracker, track).status, "downloading");
-  assert.ok(waiting != null);
   assert.ok(waiting.heldForReview != null);
   assert.ok(waiting.heldForReview.sourcePath);
   await access(waiting.heldForReview.sourcePath);
@@ -917,7 +916,6 @@ test("a file the quick search holds waits with it while the release cannot be re
   assert.deepEqual([job.status, job.downloadSource], ["blocked", "ytdlp"]);
   assert.ok(job.error);
   assert.match(job.error, /shorter than the requested track/);
-  assert.ok(waiting != null);
   assert.ok(waiting.heldForReview != null);
   assert.equal(job.stagingPath, waiting.heldForReview.sourcePath);
   assert.ok(job.stagingPath);
@@ -2384,7 +2382,6 @@ test("after an album attempt falls back, a sibling's own track search puts the c
   assert.ok(payload != null);
   assert.deepEqual(payload.albumGroupJobIds, [leader, sibling]);
   // The queued step stays in the queue while the attempt runs and falls back.
-  assert.ok(payload != null);
   while (payload?.albumGrab) payload = await processPipelinePayload(payload);
   assert.ok(payload);
   assert.equal(payload.jobId, leader);

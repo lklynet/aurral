@@ -412,11 +412,16 @@ export async function deleteTrack(id: string): Promise<LibraryDeletion> {
     const track = library.tracks.find((entry) => String(entry.id) === String(id));
     if (!track) return { success: false, code: "not_found", error: "Track not found" };
 
+    const hasReadOnlyCopy = track.files.some(
+      (file) => file.source === "readonly" && file.available,
+    );
     const filePaths = track.files
-      .filter((file) => file.source === "aurral" && file.path)
+      .filter(
+        (file) => file.source === "aurral" && file.path && (file.available || !hasReadOnlyCopy),
+      )
       .map((file) => file.path);
     if (filePaths.length === 0) {
-      if (track.files.some((file) => file.source === "readonly" && file.available)) {
+      if (hasReadOnlyCopy) {
         return {
           success: false,
           code: "read_only",

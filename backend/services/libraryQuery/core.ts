@@ -1,3 +1,4 @@
+import type { Statement } from "better-sqlite3";
 import * as v from "valibot";
 import { isRecord } from "../../../lib/isRecord.ts";
 import { db, dbHelpers, getLibraryRevision } from "../../config/db-sqlite.ts";
@@ -800,6 +801,19 @@ export const libraryArtistOrder = `ORDER BY artist.sort_name COLLATE NOCASE, art
   album.title COLLATE NOCASE, album_track.disc_number, album_track.track_number,
   track.title COLLATE NOCASE, media.path COLLATE NOCASE`;
 
+// Playlist imports alternate recording and title lookups. Keep only a few SQL shapes
+// since different batch sizes produce different numbers of placeholders.
+const scopedStatements = new Map<string, Statement<unknown[], LibraryCanonicalRow>>();
+
+function scopedStatement(sql: string) {
+  const cached = scopedStatements.get(sql);
+  if (cached && !cached.busy) return cached;
+  const statement = db.prepare<unknown[], LibraryCanonicalRow>(sql);
+  if (scopedStatements.size >= 8) scopedStatements.clear();
+  scopedStatements.set(sql, statement);
+  return statement;
+}
+
 export function getScopedLibrary({
   source = null,
   availableOnly = false,
@@ -811,15 +825,12 @@ export function getScopedLibrary({
   const values = [...parameters];
   // Unary plus stops SQLite from starting at every media file in the source instead of the requested ids.
   appendMediaScope(where, values, sourceFilter, availableOnly, "media", true);
-  const rows = db
-    .prepare<unknown[], LibraryCanonicalRow>(
-      `${CANONICAL_SELECT}
+  const statement = scopedStatement(`${CANONICAL_SELECT}
      ${CANONICAL_FROM}
      WHERE ${where.join(" AND ")}
-     ${libraryArtistOrder}`,
-    )
-    .iterate(...values);
-  return buildLibraryFromRows(rows);
+     ${libraryArtistOrder}`);
+  const management = getManagementMaps();
+  return buildLibraryFromRows(statement.iterate(...values), management);
 }
 
 export function invalidateLibraryQueryCache({

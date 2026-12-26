@@ -1,3 +1,4 @@
+import { flacHeader } from "../helpers/flacFixture.ts";
 import assert from "node:assert/strict";
 import { test, afterAll } from "vite-plus/test";
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -64,11 +65,6 @@ test("targeted configured rescans update related searches and preserve failed or
   await mkdir(root, { recursive: true });
   const files = [path.join(root, "first.flac"), path.join(root, "second.flac")];
   const writeAudio = async (index: number, album: string, title: string, genre: string) => {
-    const word = (value: number) => {
-      const buffer = Buffer.alloc(4);
-      buffer.writeUInt32LE(value);
-      return buffer;
-    };
     const tags = [
       "ARTIST=Incremental Artist",
       `ALBUM=${album}`,
@@ -78,25 +74,7 @@ test("targeted configured rescans update related searches and preserve failed or
       "MUSICBRAINZ_ALBUMID=cccccccc-cccc-4ccc-8ccc-cccccccccccc",
       `MUSICBRAINZ_TRACKID=dddddddd-dddd-4ddd-8ddd-${String(index).padStart(12, "0")}`,
     ];
-    const comment = Buffer.concat([
-      word(0),
-      word(tags.length),
-      ...tags.flatMap((tag) => {
-        const buffer = Buffer.from(tag);
-        return [word(buffer.length), buffer];
-      }),
-    ]);
-    const streamInfo = Buffer.alloc(34);
-    streamInfo.writeUInt16BE(4096, 0);
-    streamInfo.writeUInt16BE(4096, 2);
-    streamInfo.writeUInt32BE((44100 << 12) | (1 << 9) | (15 << 4), 10);
-    const header = Buffer.alloc(4);
-    header[0] = 0x84;
-    header.writeUIntBE(comment.length, 1, 3);
-    await writeFile(
-      requireFixture(files[index]),
-      Buffer.concat([Buffer.from("fLaC"), Buffer.from([0, 0, 0, 34]), streamInfo, header, comment]),
-    );
+    await writeFile(requireFixture(files[index]), flacHeader(tags));
   };
   const scan = (changedPaths: string[] | null = null) =>
     scanConfiguredLibrary({ musicRoot: root, includeReadOnly: false, changedPaths, force: true });
@@ -218,11 +196,6 @@ test("full scans with small changes sync search incrementally and keep FTS trigg
   const root = path.join(isolatedState.dataDir, "music-small-delta");
   await mkdir(root, { recursive: true });
   const filePath = path.join(root, "delta.flac");
-  const word = (value: number) => {
-    const buffer = Buffer.alloc(4);
-    buffer.writeUInt32LE(value);
-    return buffer;
-  };
   const writeTrack = async (title: string) => {
     const tags = [
       "ARTIST=Delta Artist",
@@ -232,25 +205,7 @@ test("full scans with small changes sync search incrementally and keep FTS trigg
       "MUSICBRAINZ_ALBUMID=34343434-3434-4343-8343-343434343434",
       "MUSICBRAINZ_TRACKID=56565656-5656-4565-8565-565656565656",
     ];
-    const comment = Buffer.concat([
-      word(0),
-      word(tags.length),
-      ...tags.flatMap((tag) => {
-        const buffer = Buffer.from(tag);
-        return [word(buffer.length), buffer];
-      }),
-    ]);
-    const streamInfo = Buffer.alloc(34);
-    streamInfo.writeUInt16BE(4096, 0);
-    streamInfo.writeUInt16BE(4096, 2);
-    streamInfo.writeUInt32BE((44100 << 12) | (1 << 9) | (15 << 4), 10);
-    const header = Buffer.alloc(4);
-    header[0] = 0x84;
-    header.writeUIntBE(comment.length, 1, 3);
-    await writeFile(
-      filePath,
-      Buffer.concat([Buffer.from("fLaC"), Buffer.from([0, 0, 0, 34]), streamInfo, header, comment]),
-    );
+    await writeFile(filePath, flacHeader(tags));
   };
 
   await writeTrack("Before Full Scan");

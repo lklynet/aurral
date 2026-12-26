@@ -231,10 +231,6 @@ const CONTRADICTION_VARIANTS: readonly VariantFlag[] = [
 // title calls it, so only a request's candidates are held to these.
 export const RELEASE_MIX_VARIANTS = new Set(["alternate_mix", "mono", "stereo"]);
 
-function contradictionLabel(variantName: string) {
-  return variantName;
-}
-
 type VariantProfile = ReturnType<typeof extractVariants>;
 
 function scoreMixVariantDelta(
@@ -316,7 +312,7 @@ export function compareVariantProfiles(
     } else if (actual[name] && allowed?.has(name)) {
       continue;
     } else if (Boolean(expected[name]) !== Boolean(actual[name])) {
-      contradictions.push(contradictionLabel(name));
+      contradictions.push(name);
       score -= 80;
     }
   }

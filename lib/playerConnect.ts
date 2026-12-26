@@ -242,3 +242,17 @@ export const PLAYER_CONNECT_CLIENT_MESSAGE_TYPES = new Set<string>([
   "player_command",
   "player_command_result",
 ]);
+
+export function mergePlayerState(
+  previous: ConnectPlayerState | null,
+  incoming: ConnectPlayerState,
+): ConnectPlayerState {
+  if (incoming.queueIncluded || !previous) return incoming;
+  return {
+    ...incoming,
+    windowStart: incoming.windowStart ?? previous.windowStart ?? 0,
+    queue: previous.queue,
+    playbackOrder: previous.playbackOrder,
+    source: previous.source,
+  };
+}

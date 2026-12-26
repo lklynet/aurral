@@ -1,13 +1,11 @@
 import { useId, useRef } from "react";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
-import { useSupporter, useUpdateSupporter } from "../hooks/useSupporter";
+import { supporterCheckoutUrl, useSupporter, useUpdateSupporter } from "../hooks/useSupporter";
 import { SettingsLink } from "../navigation/settingsRoute";
 import TooltipButton from "./TooltipButton";
 import { Info, X } from "./icons";
 import "./SidebarSupporter.css";
-
-const checkout = import.meta.env.VITE_SUPPORTER_CHECKOUT_URL;
 
 export function MobileSupporter({ onClose }: { onClose: () => void }) {
   const { data } = useSupporter();
@@ -37,7 +35,7 @@ export function SupporterPrompt({ compact = false }: { compact?: boolean }) {
   const { showError } = useToast();
   const save = useUpdateSupporter();
 
-  if (!checkout?.startsWith("https://")) return null;
+  if (!supporterCheckoutUrl) return null;
 
   function show() {
     const popup = panel.current;
@@ -81,7 +79,7 @@ export function SupporterPrompt({ compact = false }: { compact?: boolean }) {
       {!compact && (
         <a
           className="supporter-prompt__link"
-          href={checkout}
+          href={supporterCheckoutUrl}
           target="_blank"
           rel="noopener noreferrer"
         >
@@ -126,7 +124,7 @@ export function SupporterPrompt({ compact = false }: { compact?: boolean }) {
         <p>Every feature stays free. Your key gives everyone on your server a gold record.</p>
         <a
           className="btn btn-primary btn--full"
-          href={checkout}
+          href={supporterCheckoutUrl}
           target="_blank"
           rel="noopener noreferrer"
           onClick={() => panel.current?.hidePopover()}

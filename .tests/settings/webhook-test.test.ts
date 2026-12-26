@@ -153,6 +153,8 @@ test("webhook test route rejects missing, invalid, and blocked URLs", async () =
     [{ url: "not a URL" }, "Invalid URL format"],
     [{ url: "ftp://example.com/hook" }, "Only HTTP and HTTPS URLs are allowed"],
     [{ url: "http://169.254.169.254/hook" }, "Target host is blocked"],
+    [{ url: "http://[::ffff:169.254.169.254]/hook" }, "Target host is blocked"],
+    [{ url: "http://[fd00:ec2::254]/hook" }, "Target host is blocked"],
   ];
 
   for (const [body, error] of cases) {

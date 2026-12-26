@@ -366,6 +366,27 @@ test("custom album art becomes the folder cover and removing it brings back the 
   await assert.rejects(access(path.join(album.folder, "cover-original.jpg")));
 });
 
+test("custom album art replaces a cover link and removing it brings the link back", async () => {
+  for (const [name, target] of [
+    ["broken", "missing.jpg"],
+    ["working", "scan.jpg"],
+  ] as const) {
+    const album = await albumFixture(`custom-${name}-link`, [null]);
+    const own = path.join(album.folder, "cover.jpg");
+    if (name === "working") await sharp(image).jpeg().toFile(path.join(album.folder, target));
+    await symlink(target, own);
+
+    await saveCustomArtworkUpload("album", album.id, blue, "image/png");
+    await syncAlbumFolderCovers(album.id);
+    assert.equal(await isBlue(await fs.readFile(own)), true, name);
+
+    await removeCustomArtwork("album", album.id);
+    await syncAlbumFolderCovers(album.id);
+    assert.equal(await fs.readlink(own), target);
+    await assert.rejects(fs.lstat(path.join(album.folder, "cover-original.jpg")));
+  }
+});
+
 test("removing custom art from an album without its own cover brings back the found cover", async (t) => {
   stubImageHost(t, blue);
   const album = await albumFixture("custom-provider-cover", [null], {

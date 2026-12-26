@@ -274,7 +274,6 @@ test("owned albums are playable in New releases, excluded from missing releases 
       .get(libraryAlbum.id);
     assert.ok(stored != null);
     assert.equal(stored.release_date, null);
-    assert.ok(stored != null);
     assert.ok(stored.metadata_json != null);
     assert.deepEqual(JSON.parse(stored.metadata_json), ownedMetadata);
     const visible = await getRecentMissingReleases(100, {

@@ -71,6 +71,7 @@ import {
   type LibraryArtist,
   type LibraryTrack,
   EMPTY_LIBRARY,
+  canRemoveLibraryTrack,
   favoriteId,
   firstAvailableFile,
   getCachedAlbumTracks,
@@ -1622,7 +1623,7 @@ export function useLibraryActions({
     track: LibraryPageTrack,
     file: ReturnType<typeof firstAvailableFile>,
   ): LibraryMenuItem | null => {
-    if (!canDeleteTrack || (!hasDeletableTrackFile(track) && !hasAurralTrackFile(track))) {
+    if (!canDeleteTrack || !canRemoveLibraryTrack(track)) {
       return null;
     }
     return {

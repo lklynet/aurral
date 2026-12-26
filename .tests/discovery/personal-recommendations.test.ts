@@ -191,7 +191,6 @@ test("personal refresh uses likes and plays, keeps unplayed Library artists, and
   for (const artist of body.recommendations) {
     assert.ok(artist.tags != null);
     assert.equal(artist.tags.includes("female vocalists"), false);
-    assert.ok(artist.tags != null);
     assert.equal(artist.tags.includes("seen live"), false);
   }
   assert.equal(getDiscoveryStatus(alice.id).isUpdating, false);

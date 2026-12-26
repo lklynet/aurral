@@ -1,3 +1,5 @@
+import { resolveConstantInitializer } from "./resolve-constant-initializer.js";
+
 function readAttribute(element, name) {
   return element.openingElement.attributes.find(
     (attribute) => attribute.type === "JSXAttribute" && attribute.name.name === name,
@@ -6,23 +8,6 @@ function readAttribute(element, name) {
 
 function readStringValue(node) {
   if (node?.type === "Literal" && typeof node.value === "string") return node.value;
-  return null;
-}
-
-function resolveConstantInitializer(identifier, scope) {
-  if (identifier.type !== "Identifier") return null;
-
-  for (let current = scope; current; current = current.upper) {
-    const variable = current.set.get(identifier.name);
-    if (!variable) continue;
-
-    const definition = variable.defs.find(
-      (entry) => entry.type === "Variable" && entry.node.type === "VariableDeclarator",
-    );
-    if (definition?.parent?.kind !== "const") return null;
-    return definition.node.init;
-  }
-
   return null;
 }
 

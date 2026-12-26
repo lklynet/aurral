@@ -2820,6 +2820,15 @@ test("loads each playlist once per viewer when resolving library stars", async (
     ]),
   );
   assert.equal(lookup.mock.calls.length, 1);
+  insert.run(owner.id, "album", "on-page", 103);
+  insert.run(owner.id, "album", "off-page", 104);
+  const page = { artists: [], albums: [{ identityKey: "on-page" }] };
+  assert.deepEqual(subsonic.getLibraryPageStars(owner, page), new Set(["album:on-page"]));
+  assert.equal(lookup.mock.calls.length, 1);
+  const withTracks = { ...page, tracks: [{ identityKey: "test-track:Private Song" }] };
+  const key = "song:test-track:Private Song";
+  assert.ok(subsonic.getLibraryPageStars(owner, withTracks)?.has(key));
+  assert.deepEqual(subsonic.getLibraryPageStars(other, withTracks), new Set());
   lookup.mockClear();
   assert.deepEqual(subsonic.getTrackFavoriteCounts("test-track:Private Song", owner.id), {
     favoritedByMe: true,
