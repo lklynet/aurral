@@ -658,3 +658,28 @@ test("dual-script requests and files match across single-script renditions witho
     );
   }
 });
+
+test("a repeated title keeps its old rule when the list cannot place the request (#2635)", () => {
+  const wanted = {
+    title: "Interlude",
+    artists: ["The Band"],
+    albumName: "Album",
+    durationMs: 200000,
+    trackNumber: 2,
+    albumTrackTitles: ["Opener", "Interlude", "Middle", "Interlude"],
+  };
+  const other = {
+    title: "Interlude",
+    artists: ["The Band"],
+    album: "Album",
+    durationMs: 200000,
+    trackNumber: 4,
+  };
+  assert.equal(verifyDownloadedRecording(wanted, other).decision, "no_match");
+  for (const request of [
+    { ...wanted, discNumber: 2 },
+    { ...wanted, albumTrackTitles: ["Opener", "Middle", "Outro", "Interlude"] },
+  ]) {
+    assert.equal(verifyDownloadedRecording(request, other).decision, "matched");
+  }
+});

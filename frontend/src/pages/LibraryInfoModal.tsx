@@ -169,11 +169,15 @@ const getKindRows = ({ kind, source, entity, artist, album, trackNumber }: Libra
 const getRows = (item: LibraryInfoItem) => {
   const { kind, source, entity } = item;
   const isPlaylistTrack = source === "playlist";
+  const availableSources =
+    kind === "track" && !isPlaylistTrack
+      ? formatList(entity.files?.filter((file) => file.available).map((file) => file.source))
+      : "";
   const rows: [string, unknown][] = [
     [TITLE_LABELS[kind], entityTitle(entity)],
     ...getKindRows(item),
     ["Genres", metadataGenres(entity)],
-    ["Sources", formatList(entity.sources || entity.downloadSource)],
+    ["Sources", availableSources || formatList(entity.sources || entity.downloadSource)],
     ["MusicBrainz ID", entity.mbid || entity.trackMbid],
     ...(kind === "album"
       ? [["Release group ID", entity.releaseGroupMbid] satisfies [string, unknown]]
