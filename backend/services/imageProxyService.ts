@@ -15,7 +15,7 @@ import { db, dbHelpers } from "../config/db-sqlite.ts";
 import { withLock } from "./jobs/queue.ts";
 import { lenient } from "../db/helpers/storedSchemas.ts";
 import { headersForHost } from "../../lib/deezer.ts";
-import { preferredImage } from "../../lib/imageSizes.ts";
+import { LIBRARY_COVER_WIDTH, preferredImage } from "../../lib/imageSizes.ts";
 import { isOwnKey } from "../../lib/ownKey.ts";
 import { isPrivateAddress, isPrivateHostname } from "../../lib/publicUrl.ts";
 
@@ -37,7 +37,9 @@ export const MAX_SOURCE_IMAGE_BYTES = 25 * 1024 * 1024;
 const MAX_SOURCE_IMAGE_PIXELS = 40_000_000;
 const IMAGE_PROFILES = {
   library: { maxPx: 512, maxBytes: 150 * 1024, quality: 70 },
+  cover: { maxPx: LIBRARY_COVER_WIDTH, maxBytes: 600 * 1024, quality: 85 },
 };
+type ImageProfile = keyof typeof IMAGE_PROFILES;
 // ponytail: FIFO by mtime, touch on serve for LRU; raise/env only if disk pressure complains
 const IMAGE_PROXY_MAX_BYTES = (() => {
   const parsed = Number(process.env.AURRAL_IMAGE_PROXY_MAX_BYTES);
@@ -415,7 +417,8 @@ const touchCacheEntry = (cacheKey: string, imagePath: string) => {
 const hashValue = (value: string) =>
   crypto.createHash("sha256").update(String(value)).digest("hex");
 
-const normalizeImageProfile: (profile?: unknown) => "library" = () => "library";
+const normalizeImageProfile = (profile?: unknown): ImageProfile =>
+  profile === "cover" ? "cover" : "library";
 
 const buildImageCacheKey = (sourceUrl: string, profile = "library") =>
   hashValue(`${normalizeImageProfile(profile)}:${sourceUrl}`);
@@ -1007,7 +1010,7 @@ export const fetchRemoteImage = async (sourceUrl: string) => {
 export const fetchOptimizedImage = (sourceUrl: string) =>
   imageWorkQueue.add(async () => {
     const image = await fetchRemoteImageRaw(normalizeKnownImageUrl(sourceUrl));
-    return inspectAndOptimizeImageBuffer(image.buffer, image.contentType);
+    return inspectAndOptimizeImageBuffer(image.buffer, image.contentType, "cover");
   });
 
 const fetchAndCacheImage = (sourceUrl: string, imageProfile = "library") =>
