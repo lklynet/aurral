@@ -31,6 +31,7 @@ export type WorkerMessage =
   | { type: "playlists-changed" }
   | { type: "sync-share-listener" }
   | { type: "rescan-managed-slskd-shares" }
+  | { type: "suppress-library-watch"; paths: string[]; ttlMs?: number }
   | {
       type: "websocket-broadcast";
       channel: string;

@@ -196,6 +196,19 @@ function handleCacheOrMaintenanceWorkerMessage(message: WorkerMessage, logger: R
       .catch(() => undefined);
     return true;
   }
+  if (message.type === "suppress-library-watch" && Array.isArray(message.paths)) {
+    void import("./libraryWatchSuppression.ts")
+      .then(({ recordSuppressedLibraryFileWrites }) =>
+        recordSuppressedLibraryFileWrites(message.paths, message.ttlMs),
+      )
+      .catch((error) => {
+        logger.warn(
+          "[AppRuntime] Could not suppress Library watcher changes:",
+          asAppError(error)?.message || error,
+        );
+      });
+    return true;
+  }
   if (
     message.type === "playlists-changed" ||
     (message.type === "job-finished" && PLAYLIST_CACHE_QUEUES.has(message.queue))

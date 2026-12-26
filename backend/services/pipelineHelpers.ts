@@ -171,18 +171,22 @@ type PipelineJobSuccessOptions = {
   album?: string | null;
   quality?: ReturnType<typeof classifyAudioQuality> | null;
   onSuccess?: () => unknown;
+  scanLibrary?: boolean;
 };
 
 async function runCommittedTrackPostActions(
   job: PipelineSuccessJob,
   committedFinalPath: string,
   albumName: string | null | undefined,
+  scanLibrary: boolean,
 ) {
   if (!committedFinalPath) return;
-  scheduleLibraryScan({
-    includeReadOnly: false,
-    changedPaths: [committedFinalPath],
-  });
+  if (scanLibrary) {
+    scheduleLibraryScan({
+      includeReadOnly: false,
+      changedPaths: [committedFinalPath],
+    });
+  }
   if (
     job.downloadSource === "ytdlp" &&
     job.cause?.kind === "request" &&
@@ -263,6 +267,7 @@ export async function recordPipelineJobSuccess({
   album,
   quality,
   onSuccess,
+  scanLibrary = true,
 }: PipelineJobSuccessOptions) {
   if (job.upgradeForJobId) {
     if (onSuccess) await onSuccess();
@@ -279,7 +284,7 @@ export async function recordPipelineJobSuccess({
   if (markedDone === false) return false;
   if (quality) downloadTracker.updateQuality(job.id, quality);
 
-  await runCommittedTrackPostActions(job, committedFinalPath, albumName);
+  await runCommittedTrackPostActions(job, committedFinalPath, albumName, scanLibrary);
   if (onSuccess) await onSuccess();
   recordTrackJobCompleted(downloadTracker.getJob(job.id) ?? job);
   await notifyCompletedTrack(job, committedFinalPath, albumName);

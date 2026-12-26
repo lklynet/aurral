@@ -39,6 +39,8 @@ const { createLibraryFileWatcher, resolveLibraryWatchRoots } =
   await import("../../backend/services/libraryFileWatcher.ts");
 const { getStoredDownloadFolderPath, syncDownloadFolderPath } =
   await import("../../backend/services/downloadFolderConfig.ts");
+const { suppressLibraryFileWrites, clearSuppressedLibraryFileWrites } =
+  await import("../../backend/services/libraryWatchSuppression.ts");
 
 test("library scans are not scheduled as a recurring background task", () => {
   assert.equal(
@@ -542,6 +544,41 @@ test("library file watcher debounces library changes and ignores generated folde
   assert.deepEqual(changedPaths, [path.resolve("Artist/Album/track.flac")]);
   assert.equal(scheduled, 2);
   watcher.close();
+});
+
+test("library file watcher ignores temporary files and Aurral's own suppressed writes", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const root = path.resolve("/library-watch-suppression-test");
+  let onChange: (eventType: string, filename: string | null, resolvedRoot?: string) => void = () =>
+    assert.fail("Watcher callback not registered");
+  const scanned: string[][] = [];
+  const watcher = createLibraryFileWatcher({
+    roots: [root],
+    debounceMs: 5,
+    watchImpl: (_root, _options, callback) => {
+      onChange = (event, filename, resolvedRoot = root) => callback(event, filename, resolvedRoot);
+      return { close() {} };
+    },
+    onChange: (_roots, paths) => scanned.push(paths),
+  });
+  try {
+    onChange("rename", "Artist/Album/.01 Track.flac.17130.abc.tmp");
+    vi.runAllTimers();
+    assert.deepEqual(scanned, []);
+
+    suppressLibraryFileWrites([path.join(root, "Artist/Album")]);
+    onChange("rename", "Artist/Album/01 Track.flac");
+    onChange("change", "Artist/Album/cover.jpg");
+    vi.runAllTimers();
+    assert.deepEqual(scanned, []);
+
+    onChange("change", "Other Artist/Album/02 Track.flac");
+    vi.runAllTimers();
+    assert.deepEqual(scanned, [[path.join(root, "Other Artist/Album/02 Track.flac")]]);
+  } finally {
+    watcher.close();
+    clearSuppressedLibraryFileWrites();
+  }
 });
 
 test("library file watcher keeps changed paths and retries when queueing their scan fails", () => {

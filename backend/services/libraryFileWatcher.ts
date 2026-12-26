@@ -10,6 +10,7 @@ import { scheduleLibraryScan } from "./libraryScanWorker.ts";
 import { type PathMapping } from "./pathMappings.ts";
 import { readOnlyFolderPaths } from "./libraryFolders.ts";
 import { createIsolatedLibraryWatcher } from "./libraryWatchProcess.ts";
+import { isLibraryFileWriteSuppressed } from "./libraryWatchSuppression.ts";
 import { logger, safeLogDiagnostic, type RuntimeLogger } from "./logger.ts";
 
 const DEFAULT_DEBOUNCE_MS = 2000;
@@ -104,9 +105,12 @@ export function createLibraryFileWatcher({
   const flush = () => {
     timer = null;
     const roots = [...changedRoots];
-    const paths = [...changedPaths];
+    const paths = [...changedPaths].filter(
+      (changedPath) => !isLibraryFileWriteSuppressed(changedPath),
+    );
     changedRoots.clear();
     changedPaths.clear();
+    if (paths.length === 0) return;
     try {
       onChange(roots, paths);
     } catch (error) {
