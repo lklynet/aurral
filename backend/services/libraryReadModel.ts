@@ -174,7 +174,7 @@ const buildAlbum = (
     title: album.title,
     releaseDate: album.releaseDate,
     addedAt: null,
-    monitored: isAlbumMonitored(album.metadata, management),
+    monitored: isAlbumMonitored(management),
     trackListComplete: isTrackListComplete(album, management),
     statistics: albumStatistics(album, albumTracks),
     trackIds: [...album.trackIds],

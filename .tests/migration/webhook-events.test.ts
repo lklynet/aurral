@@ -5,6 +5,7 @@ import { test } from "vite-plus/test";
 import Database from "better-sqlite3";
 import type { SettingsRow } from "../../backend/db/rows.ts";
 
+import { migrate } from "../../backend/config/migrations.ts";
 import { createIsolatedStateDir } from "../helpers/backendTestHarness.ts";
 
 test("upgrading gives every saved webhook the events that were turned on for all of them", async () => {
@@ -50,7 +51,7 @@ test("upgrading gives every saved webhook the events that were turned on for all
     db.prepare("DELETE FROM settings WHERE key = 'migration:webhook-events-per-webhook-v1'").run();
     db.pragma("user_version = 0");
 
-    start();
+    migrate(db);
 
     const stored = db
       .prepare<[], Pick<SettingsRow, "value">>(

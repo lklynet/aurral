@@ -96,7 +96,7 @@ const requestAs = async (userId: number, path: string, body?: object) => {
   return { status: response.status, body: await response.json() };
 };
 
-const downloadRoot = process.env.WEEKLY_FLOW_FOLDER;
+const downloadRoot = process.env.LIBRARY_FOLDER;
 assert.ok(downloadRoot != null);
 
 test("import sync delegates to the flow owner without blocking the web event loop", async () => {

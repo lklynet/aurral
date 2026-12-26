@@ -731,7 +731,7 @@ function applyAlbumMetadata(
     const metadata = entry?.metadata ?? null;
     album.metadata = metadata;
     if (entry) album.indexedGenres = entry.indexedGenres;
-    album.monitored = isAlbumMonitored(metadata, albumManagement.get(album.id));
+    album.monitored = isAlbumMonitored(albumManagement.get(album.id));
     const credits = albumCredits.get(album.id);
     if (credits) album.creditedArtistMbids = credits;
   }

@@ -177,7 +177,13 @@ test("copy files music under Aurral's names, keeps the source, and starts unmoni
   const [album] = libraryAlbums();
   assert.ok(album);
   assert.equal(album.title, "Copy Album");
-  assert.equal(JSON.parse(requireValue(requireValue(album).metadata_json)).monitored, false);
+  assert.equal(
+    db
+      .prepare("SELECT monitor_mode FROM library_management WHERE entity_kind = 'album'")
+      .pluck()
+      .get(),
+    null,
+  );
   assert.deepEqual(
     db
       .prepare<unknown[], Rows.LibraryAlbumTracksRow["monitored"]>(

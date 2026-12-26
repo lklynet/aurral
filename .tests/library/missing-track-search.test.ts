@@ -87,6 +87,11 @@ function addTrackJob({
   return jobId;
 }
 
+const albumMode = (monitored: boolean, requested: boolean) => {
+  if (!requested) return null;
+  return monitored ? "monitored" : "unmonitored";
+};
+
 function createAlbum({
   monitored = true,
   artistMode = null,
@@ -129,15 +134,11 @@ function createAlbum({
     artistId: artist.id,
     title: `Search Album ${sequence}`,
     releaseDate,
-    metadata: {
-      monitored,
-      ...(requested && { librarySource: "aurral" }),
-    },
   });
   managementStore.setLibraryManagement({
     entityKind: "album",
     entityId: album.id,
-    monitorMode: monitored ? null : "unmonitored",
+    monitorMode: albumMode(monitored, requested),
   });
   if (lastSearchedAt != null) {
     db.prepare(

@@ -2039,10 +2039,10 @@ test("refreshing tags on a partial unmonitored album retags owned files without 
     db
       .prepare<[number], { metadata_json: string | null; owned: number }>(
         `SELECT album.metadata_json,
-                CASE WHEN json_valid(album.metadata_json)
-                  THEN json_extract(album.metadata_json, '$.librarySource') IS NOT NULL
-                    OR COALESCE(json_extract(album.metadata_json, '$.trackListComplete'), 0) = 1
-                  ELSE 0 END AS owned
+                EXISTS (
+                  SELECT 1 FROM library_management
+                  WHERE entity_kind = 'album' AND entity_id = album.id AND monitor_mode IS NOT NULL
+                ) AS owned
          FROM library_albums AS album
          WHERE album.id = ?`,
       )

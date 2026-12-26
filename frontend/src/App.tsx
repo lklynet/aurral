@@ -96,7 +96,6 @@ const FriendPage = eagerLazy(routeModules.friend);
 const PersonPage = eagerLazy(routeModules.person);
 const WrappedAnnouncement = lazy(() => import("./components/WrappedAnnouncement.tsx"));
 const PluginActionPrompt = lazy(() => import("./components/PluginActionPrompt.tsx"));
-const LidarrConversionReport = lazy(() => import("./components/LidarrConversionReport.tsx"));
 const ReloadPrompt = lazy(() => import("./components/ReloadPrompt"));
 const ThemeSync = lazy(() => import("./components/ThemeSync"));
 const UpdateIndicator = lazy(() => import("./components/UpdateIndicator"));
@@ -316,11 +315,9 @@ const GuestImport =
 function ProtectedLayoutNotices({
   afterPaint,
   wrappedSeason,
-  lidarrConversion,
 }: {
   afterPaint: boolean;
   wrappedSeason: boolean;
-  lidarrConversion: boolean;
 }) {
   const { healthIssue, health } = useOutletContext<AppOutletContext>();
   return (
@@ -334,11 +331,6 @@ function ProtectedLayoutNotices({
           {wrappedSeason ? <WrappedAnnouncement /> : null}
         </Suspense>
       ) : null}
-      {lidarrConversion && (
-        <Suspense fallback={null}>
-          <LidarrConversionReport />
-        </Suspense>
-      )}
       {healthIssue === "degraded" && (
         <StatusWarning title="Aurral is responding slowly" message="Try again in a minute." />
       )}
@@ -373,7 +365,7 @@ function ProtectedLayout() {
   const pluginPlaylistPreview = usePluginPlaylistPreview();
   const afterPaint = useAfterPaint();
   const wrappedSeason = useWrappedSeason();
-  const { user, bootstrap } = useAuth();
+  const { user } = useAuth();
 
   return (
     <PluginLinksContext value={setLinks}>
@@ -392,7 +384,6 @@ function ProtectedLayout() {
               <ProtectedLayoutNotices
                 afterPaint={afterPaint}
                 wrappedSeason={Boolean(wrappedSeason)}
-                lidarrConversion={Boolean(bootstrap?.lidarrConversion)}
               />
             )}
             <Suspense fallback={<PageLoader />}>

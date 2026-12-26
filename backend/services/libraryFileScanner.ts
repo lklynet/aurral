@@ -791,18 +791,9 @@ async function forgetMissingFiles(source: string, rootPath: string, paths: strin
     : removeMissingLibraryMediaFiles(source, paths);
 }
 
-function claimUnownedAlbum(
-  album: Pick<LibraryAlbumsRow, "id" | "identity_key" | "artist_id" | "title">,
-) {
+function claimUnownedAlbum(album: Pick<LibraryAlbumsRow, "id">) {
   if (getLibraryManagementEntry("album", album.id)) return;
   setLibraryManagement({ entityKind: "album", entityId: album.id });
-  upsertLibraryAlbum({
-    identityKey: album.identity_key,
-    artistId: album.artist_id,
-    title: album.title,
-    metadata: { monitored: false },
-    syncSearch: false,
-  });
 }
 
 const legacyArtistIdStmt = db.prepare<[number], Pick<LibraryAlbumsRow, "artist_id">>(

@@ -2,9 +2,57 @@ import type Database from "better-sqlite3";
 import * as v from "valibot";
 import { asAppError } from "../../lib/errors.ts";
 import type { SettingsRow } from "../db/rows.ts";
-import { JOB_TABLES_SQL } from "./job-queue-migration.ts";
 import { renamePlaylistPermission } from "./playlist-permission-migration.ts";
 import { migrateStaticPlaylistsToLibrary } from "./static-playlist-library-migration.ts";
+
+const JOB_TABLES_SQL = `
+  CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    queue TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    dedupe_key TEXT,
+    priority INTEGER NOT NULL DEFAULT 0,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'running', 'done', 'failed', 'cancelled')),
+    run_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    claim_generation INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL,
+    worker_id TEXT,
+    lease_until INTEGER,
+    cancel_requested INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    started_at INTEGER,
+    finished_at INTEGER,
+    last_error TEXT
+  );
+  CREATE INDEX IF NOT EXISTS jobs_ready ON jobs (queue, priority DESC, run_at, id)
+    WHERE state = 'pending';
+  CREATE INDEX IF NOT EXISTS jobs_leases ON jobs (lease_until) WHERE state = 'running';
+  CREATE INDEX IF NOT EXISTS jobs_active_by_queue ON jobs (queue, id)
+    WHERE state IN ('pending', 'running');
+  CREATE INDEX IF NOT EXISTS jobs_finished ON jobs (finished_at)
+    WHERE state IN ('done', 'failed', 'cancelled');
+  CREATE UNIQUE INDEX IF NOT EXISTS jobs_dedupe ON jobs (queue, dedupe_key)
+    WHERE dedupe_key IS NOT NULL AND state IN ('pending', 'running');
+
+  CREATE TABLE IF NOT EXISTS job_locks (
+    name TEXT PRIMARY KEY NOT NULL,
+    owner TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS job_schedules (
+    name TEXT PRIMARY KEY NOT NULL,
+    queue TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    interval_ms INTEGER NOT NULL,
+    next_run_at INTEGER NOT NULL,
+    priority INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL
+  );
+`;
 
 export function createAurral3Schema(db: Database.Database) {
   function tryAddColumn(sql: string) {

@@ -2,6 +2,7 @@ import { readdirSync, type Dirent } from "fs";
 import path from "path";
 import { db } from "../config/db-sqlite.ts";
 import type { LibraryAlbumsRow, LibraryArtistsRow, LibraryMediaFilesRow } from "../db/rows.ts";
+import { albumIsOwned } from "./albumOwnership.ts";
 import { resolveDownloadRoot } from "./downloadFolderConfig.ts";
 export { resolveDownloadRoot };
 import {
@@ -148,8 +149,11 @@ const artistAlbumsStmt = db.prepare<
 >("SELECT id, title, release_group_mbid FROM library_albums WHERE artist_id = ?");
 const albumDetailsStmt = db.prepare<
   [number],
-  Pick<LibraryAlbumsRow, "release_date" | "metadata_json">
->("SELECT release_date, metadata_json FROM library_albums WHERE id = ?");
+  Pick<LibraryAlbumsRow, "release_date" | "metadata_json"> & { owned: number }
+>(
+  `SELECT release_date, metadata_json, ${albumIsOwned("album")} AS owned
+   FROM library_albums AS album WHERE id = ?`,
+);
 const artistByMbidStmt = db.prepare<[string], Pick<LibraryArtistsRow, "id">>(
   "SELECT id FROM library_artists WHERE mbid = ? ORDER BY id LIMIT 1",
 );
@@ -209,7 +213,7 @@ function albumFolderFacts(albumId: number) {
   const details = albumDetailsStmt.get(albumId);
   const metadata = readLibraryMetadata(details?.metadata_json);
   return {
-    aurral: metadata?.librarySource === "aurral",
+    aurral: details?.owned === 1,
     year: /^\d{4}/.exec(details?.release_date ?? "")?.[0] ?? null,
     disambiguation: sanitizePathPart(metadata?.disambiguation, "") || null,
   };

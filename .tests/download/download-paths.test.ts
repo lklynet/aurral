@@ -15,38 +15,21 @@ afterAll(async () => {
   await cleanupIsolatedState(isolatedState);
 });
 
-test("resolveDownloadRoot follows env precedence and relative download paths", () => {
+test("resolveDownloadRoot reads absolute and relative paths from LIBRARY_FOLDER only", () => {
   const previousLibrary = process.env.LIBRARY_FOLDER;
-  const previousPlaylist = process.env.PLAYLIST_FOLDER;
-  const previousWeekly = process.env.WEEKLY_FLOW_FOLDER;
   const previousDownload = process.env.DOWNLOAD_FOLDER;
 
   process.env.LIBRARY_FOLDER = "/custom/library";
-  process.env.PLAYLIST_FOLDER = "/custom/playlist";
-  process.env.WEEKLY_FLOW_FOLDER = "/custom/flow";
-  process.env.DOWNLOAD_FOLDER = "/data/downloads/tmp";
   assert.equal(resolveDownloadRoot(), path.resolve("/custom/library"));
+  process.env.LIBRARY_FOLDER = "./data/library";
+  assert.equal(resolveDownloadRoot(), path.resolve(process.cwd(), "./data/library"));
 
   delete process.env.LIBRARY_FOLDER;
-  assert.equal(resolveDownloadRoot(), path.resolve("/custom/playlist"));
-
-  delete process.env.PLAYLIST_FOLDER;
-  process.env.WEEKLY_FLOW_FOLDER = "/custom/flow";
-  assert.equal(resolveDownloadRoot(), path.resolve("/custom/flow"));
-
-  delete process.env.WEEKLY_FLOW_FOLDER;
-  process.env.DOWNLOAD_FOLDER = "/data/downloads/tmp";
-  assert.equal(resolveDownloadRoot(), path.resolve("/data/downloads/tmp"));
-
-  process.env.DOWNLOAD_FOLDER = "./data/downloads";
-  assert.equal(resolveDownloadRoot(), path.resolve(process.cwd(), "./data/downloads"));
+  process.env.DOWNLOAD_FOLDER = "/custom/old-name";
+  assert.notEqual(resolveDownloadRoot(), path.resolve("/custom/old-name"));
 
   if (previousLibrary === undefined) delete process.env.LIBRARY_FOLDER;
   else process.env.LIBRARY_FOLDER = previousLibrary;
-  if (previousPlaylist === undefined) delete process.env.PLAYLIST_FOLDER;
-  else process.env.PLAYLIST_FOLDER = previousPlaylist;
-  if (previousWeekly === undefined) delete process.env.WEEKLY_FLOW_FOLDER;
-  else process.env.WEEKLY_FLOW_FOLDER = previousWeekly;
   if (previousDownload === undefined) delete process.env.DOWNLOAD_FOLDER;
   else process.env.DOWNLOAD_FOLDER = previousDownload;
 });

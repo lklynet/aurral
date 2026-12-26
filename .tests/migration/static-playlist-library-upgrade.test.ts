@@ -1,6 +1,7 @@
-import { test, afterAll, vi } from "vite-plus/test";
+import { test, afterAll } from "vite-plus/test";
 import assert from "node:assert/strict";
 
+import { migrate } from "../../backend/config/migrations.ts";
 import {
   applyIsolatedBackendEnv,
   cleanupIsolatedState,
@@ -15,8 +16,8 @@ afterAll(async () => {
 });
 
 test("an install already on the current schema gets the playlist mark column and migrates", async () => {
-  const before = await import("../../backend/config/db-sqlite.ts");
-  before.db.exec(`
+  const { db } = await import("../../backend/config/db-sqlite.ts");
+  db.exec(`
     PRAGMA user_version = 0;
     ALTER TABLE download_jobs DROP COLUMN started_by_playlist;
     DELETE FROM settings WHERE key = 'migration:static-playlists-reference-library-v1';
@@ -25,10 +26,8 @@ test("an install already on the current schema gets the playlist mark column and
     INSERT INTO download_jobs (id, artist_name, track_name, owner_id, owner_type, status, created_at)
       VALUES ('queued', 'Band', 'Song', 'mix', 'mix', 'pending', 1);
   `);
-  before.db.close();
-  vi.resetModules();
+  migrate(db);
 
-  const { db } = await import("../../backend/config/db-sqlite.ts");
   assert.deepEqual(
     db
       .prepare<[], { owner_id: string; started_by_playlist: string | null }>(

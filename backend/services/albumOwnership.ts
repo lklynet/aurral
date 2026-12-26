@@ -1,27 +1,19 @@
 // Aurral keeps the albums it was asked for, with or without files: a requested album still
-// downloading, or one unmonitored so artist monitoring leaves it out.
-export const albumIsOwned = (alias: string) => `(
-  CASE WHEN json_valid(${alias}.metadata_json)
-    THEN json_extract(${alias}.metadata_json, '$.librarySource') IS NOT NULL
-      OR COALESCE(json_extract(${alias}.metadata_json, '$.trackListComplete'), 0) = 1
-    ELSE 0 END
-  OR EXISTS (
-    SELECT 1 FROM library_management AS owner
-    WHERE owner.entity_kind = 'album' AND owner.entity_id = ${alias}.id
-      AND owner.monitor_mode IS NOT NULL
-  )
+// downloading, or one unmonitored so artist monitoring leaves it out. A scanned album has a
+// row with no monitor mode.
+export const albumIsOwned = (alias: string) => `EXISTS (
+  SELECT 1 FROM library_management AS owner
+  WHERE owner.entity_kind = 'album' AND owner.entity_id = ${alias}.id
+    AND owner.monitor_mode IS NOT NULL
 )`;
 
-export const albumIsMonitored = (alias: string) => `(EXISTS (
+export const albumIsMonitored = (alias: string) => `EXISTS (
   SELECT 1 FROM library_management AS monitor
-  WHERE monitor.entity_kind = 'album'
-    AND monitor.entity_id = ${alias}.id
-    AND coalesce(monitor.monitor_mode, '') <> 'unmonitored'
-) AND CASE WHEN json_valid(${alias}.metadata_json)
-  THEN coalesce(json_extract(${alias}.metadata_json, '$.monitored') = 1, 0)
-  ELSE 0 END)`;
+  WHERE monitor.entity_kind = 'album' AND monitor.entity_id = ${alias}.id
+    AND monitor.monitor_mode NOT IN ('none', 'unmonitored')
+)`;
 
-export const isAlbumMonitored = (
-  metadata: { monitored?: unknown } | null | undefined,
-  management: { monitorMode: string | null } | null | undefined,
-) => metadata?.monitored === true && management != null && management.monitorMode !== "unmonitored";
+export const isAlbumMonitored = (management: { monitorMode: string | null } | null | undefined) =>
+  management?.monitorMode != null &&
+  management.monitorMode !== "none" &&
+  management.monitorMode !== "unmonitored";

@@ -1577,7 +1577,7 @@ function buildAlbumCard(
     createdAt: row.album_created_at,
     metadata: albumMeta,
     indexedGenres: toIndexedEntityGenres(row.album_catalog_genres, row.album_file_genres),
-    monitored: isAlbumMonitored(albumMeta, management),
+    monitored: isAlbumMonitored(management),
     ...(credits?.length && { creditedArtistMbids: credits }),
     ...(row.release_tagged && { releaseTagged: true as const }),
     trackIds: [],

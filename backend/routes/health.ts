@@ -16,7 +16,6 @@ import {
   getLocalNetworkBypassStatus,
 } from "../services/auth.ts";
 import { getOidcBootstrapInfo } from "../services/oidcAuth.ts";
-import { pendingLidarrConversion } from "../services/lidarrConversionReport.ts";
 import { isGoogleLoginEnabled } from "../services/googleAuth.ts";
 import { isDirectHubSignInEnabled } from "../services/hubSignIn.ts";
 import { SHARE_ORIGIN } from "../services/shareLinks/store.ts";
@@ -244,7 +243,6 @@ type BootstrapPayload = {
   rootFolderConfigured?: boolean;
   ticketmasterConfigured?: boolean;
   wrapped?: { year: number; preview: boolean };
-  lidarrConversion?: NonNullable<ReturnType<typeof pendingLidarrConversion>>;
   metadataConfigured?: boolean;
   prowlarrConfigured?: boolean;
   ytdlpConfigured?: boolean;
@@ -270,8 +268,6 @@ function applySignedInBootstrap(
   payload.authUser = currentUser.username;
   const wrapped = currentUser.id > 0 ? wrappedSeason(APP_VERSION) : null;
   if (wrapped) payload.wrapped = { year: wrapped.year, preview: wrapped.preview };
-  const lidarrConversion = currentUser.role === "admin" ? pendingLidarrConversion() : null;
-  if (lidarrConversion) payload.lidarrConversion = lidarrConversion;
   payload.rootFolderConfigured = Boolean(resolveDownloadRoot());
   payload.ticketmasterConfigured = true;
 }

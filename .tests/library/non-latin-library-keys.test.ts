@@ -212,7 +212,6 @@ async function seedMergedLibrary(
     artistId: artist.id,
     title: "無罪モラトリアム",
     albumArtist: "椎名林檎",
-    metadata: { monitored: true },
     syncSearch: false,
   });
   const track = store.upsertLibraryTrack({
@@ -227,7 +226,7 @@ async function seedMergedLibrary(
     trackNumber: 1,
     syncSearch: false,
   });
-  setLibraryManagement({ entityKind: "album", entityId: album.id });
+  setLibraryManagement({ entityKind: "album", entityId: album.id, monitorMode: "monitored" });
   const scanId = store.beginLibraryScan({ source: "aurral", rootPath: root });
   for (const filePath of paths) {
     const file = await stat(filePath);
