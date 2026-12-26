@@ -31,7 +31,6 @@ test("fixture report separates correct, wrong, contradiction, abstention, and yi
   ];
   const report = measureFixtureDecisions(cases, (item) => {
     if (item.id === "a") return "good";
-    if (item.id === "b") return "bad";
     return "bad";
   });
   assert.deepEqual(report.album, {

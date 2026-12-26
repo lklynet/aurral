@@ -2153,6 +2153,11 @@ const markSongsSavedToAlbums: Migration = (db) => {
     db.exec("ALTER TABLE library_album_tracks ADD COLUMN saved INTEGER NOT NULL DEFAULT 0");
 };
 
+const indexAlbumGrabHistory: Migration = (db) =>
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS idx_history_grabs ON aurral_history(id) WHERE kind = 'album_grab'",
+  );
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -2242,6 +2247,7 @@ export const migrations: Migration[] = [
   unwatchUnrequestedAlbumMissingTracks,
   separateExplicitRejections,
   markSongsSavedToAlbums,
+  indexAlbumGrabHistory,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {
