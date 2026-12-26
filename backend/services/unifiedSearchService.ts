@@ -211,8 +211,8 @@ function searchPlaylists(text: string, user: RequestUser | undefined, limit: num
   return searchLocalPlaylists(
     query,
     limit,
-    flowPlaylistConfig.getStaticPlaylistsForUser(user),
-    flowPlaylistConfig.getFlowsForUser(user),
+    flowPlaylistConfig.getListedStaticPlaylists(user),
+    flowPlaylistConfig.getListedFlows(user),
   );
 }
 
