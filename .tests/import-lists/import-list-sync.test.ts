@@ -286,6 +286,51 @@ test("a Spotify rejection pauses that owner's remaining playlists until Spotify 
   }
 });
 
+test("a login renewal that times out holds back only that owner's playlists until the next run", async () => {
+  vi.spyOn(logger, "warn").mockImplementation(() => {});
+  vi.spyOn(logger, "error").mockImplementation(() => {});
+  vi.spyOn(logger, "info").mockImplementation(() => {});
+  spotifyConnectionStore.saveConnection(7, {
+    accessToken: "expired-token",
+    refreshToken: "refresh",
+    expiresAt: Date.now() - 1000,
+  });
+  connectSpotify(8, "working-token");
+  let relayAnswers = false;
+  const requests = stubSpotify(({ url }) => {
+    if (!url.includes("spotify.lidarr.audio"))
+      return jsonResponse(playlistPage(playlistItemsId(url)));
+    if (relayAnswers) return jsonResponse({ access_token: "renewed", expires_in: 3600 });
+    throw new DOMException("Timed out", "TimeoutError");
+  });
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const controller = new AbortController();
+    if (ms === 120_000 && !relayAnswers) controller.abort(new DOMException("x", "TimeoutError"));
+    return controller.signal;
+  });
+  const waiting = [
+    createSyncedPlaylist("Waiting A", 7, "spotify-playlist", "waiting-a"),
+    createSyncedPlaylist("Waiting B", 7, "spotify-playlist", "waiting-b"),
+  ];
+  createSyncedPlaylist("Other Owner", 8, "spotify-playlist", "other-owner");
+  const syncedIds = () => requests.map(({ url }) => playlistItemsId(url)).filter(Boolean);
+  try {
+    await runScheduledSync();
+    assert.deepEqual(syncedIds(), ["other-owner"]);
+    const stored = waiting.map(({ id }) =>
+      requireFixture(flowPlaylistConfig.getStaticPlaylist(id)?.importSource),
+    );
+    assert.match(String(stored[0]?.lastSyncError), /took too long/);
+    assert.equal(stored[1]?.lastSyncError, null);
+
+    relayAnswers = true;
+    await runScheduledSync();
+    assert.deepEqual(syncedIds(), ["other-owner", "waiting-a", "waiting-b"]);
+  } finally {
+    timeout.mockRestore();
+  }
+});
+
 test("a failing sync waits out its interval before asking the provider again", async () => {
   vi.spyOn(logger, "error").mockImplementation(() => {});
   vi.spyOn(logger, "warn").mockImplementation(() => {});

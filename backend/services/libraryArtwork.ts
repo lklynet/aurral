@@ -170,6 +170,9 @@ const latestScanStmt = db.prepare<[], { completedAt: number | null }>(
   "SELECT MAX(completed_at) AS completedAt FROM library_scan_runs",
 );
 
+// Change this when stored album covers should be made again from their source.
+const COVER_RENDER = 2;
+
 const versionOf = (...parts: unknown[]) =>
   crypto.createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 12);
 
@@ -186,6 +189,7 @@ const albumVersions = (json: string, revision: string) =>
       .map((row) => [
         String(row.id),
         versionOf(
+          COVER_RENDER,
           revision,
           row.files,
           row.bytes,
@@ -290,7 +294,7 @@ export function libraryAlbumCoverUrlsByPath(filePaths: readonly string[]) {
 async function renderCover(buffer: Uint8Array | undefined, contentType: string) {
   if (!buffer?.length || buffer.length > MAX_SOURCE_IMAGE_BYTES) return null;
   try {
-    return await inspectAndOptimizeImageBuffer(buffer, contentType);
+    return await inspectAndOptimizeImageBuffer(buffer, contentType, "cover");
   } catch {
     return null;
   }

@@ -239,6 +239,25 @@ test("pipeline completion queues only committed files and settling does not expa
   assert.equal(registry.includeReadOnly, false);
 });
 
+test("a finished download has its loudness measured before anyone plays it", async () => {
+  const filePath = await writeAudioFixture(
+    path.join(process.env.DOWNLOAD_FOLDER!, "Loudness Artist", "Track.flac"),
+  );
+  const jobId = createTrackedJob(
+    downloadTracker,
+    { artistName: "Loudness Artist", trackName: "Track" },
+    "library",
+  );
+  await finalizePipelineJobSuccess({
+    downloadTracker,
+    job: trackedJob(downloadTracker, jobId),
+    committedFinalPath: filePath,
+  });
+  await vi.waitFor(() =>
+    assert.ok(db.prepare("SELECT 1 FROM audio_loudness WHERE path = ?").get(filePath)),
+  );
+});
+
 const writeOneSecondMp3 = (
   filePath: string,
   {

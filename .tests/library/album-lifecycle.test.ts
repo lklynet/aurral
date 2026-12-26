@@ -34,6 +34,8 @@ const [
   { clearApiCaches },
   { db },
   { resolveReleaseManifest },
+  { libraryScanQueue },
+  { clearScheduledLibraryScan },
 ] = await setupIsolatedBackend(
   "aurral-album-lifecycle",
   () => import("../../backend/services/downloadJobs/downloadTracker.ts"),
@@ -51,6 +53,8 @@ const [
   () => import("../../backend/services/apiClients/clearCache.ts"),
   () => import("../../backend/config/db-sqlite.ts"),
   () => import("../../backend/services/releaseResolver.ts"),
+  () => import("../../backend/services/jobs/queues.ts"),
+  () => import("../../backend/services/libraryScanWorker.ts"),
 );
 
 const { downloadTracker, DownloadTracker } = trackerModule;
@@ -2043,6 +2047,75 @@ async function addAlbum(artistMbid: string, albumMbid: string, albumName: string
   assert.ok(!("error" in result), JSON.stringify(result));
   return result;
 }
+
+test("an album import schedules one Library scan for all its accepted tracks", async (t: TestContext) => {
+  const artistMbid = "eeeeeeee-eeee-4eee-8eee-500000000001";
+  const albumMbid = "eeeeeeee-eeee-4eee-8eee-500000000002";
+  const release = {
+    id: "eeeeeeee-eeee-4eee-8eee-500000000003",
+    status: "Official",
+    tracks: [1, 2].map((position) => ({
+      id: `scan-track-${position}`,
+      recordingId: `eeeeeeee-eeee-4eee-8eee-60000000000${position}`,
+      title: `Scan Song ${position}`,
+      artistId: artistMbid,
+      durationMs: 1000,
+      trackPosition: position,
+      mediumNumber: 1,
+    })),
+  };
+  await serveAlbumMetadata(t, {
+    id: albumMbid,
+    title: "Scan Album",
+    artistId: artistMbid,
+    artists: [{ id: artistMbid, name: "Scan Artist" }],
+    releases: [release],
+  });
+  const requested = await callRoute<RequestedAlbumBody>("/library/albums/request", "POST", {
+    albumMbid,
+    albumName: "Scan Album",
+    artistMbid,
+    artistName: "Scan Artist",
+  });
+  assert.equal(requested.status, 201, JSON.stringify(requested.body));
+  const ids = requested.body.jobIds;
+  const folder = path.join(isolatedState.baseDir, "scan-download");
+  await fs.mkdir(folder, { recursive: true });
+  const filePaths = await Promise.all(
+    [1, 2].map((position) =>
+      writeSilentFlac(path.join(folder, `0${position} Scan Song ${position}.flac`), {
+        title: `Scan Song ${position}`,
+        artist: "Scan Artist",
+        track: position,
+      }),
+    ),
+  );
+  for (const id of ids) downloadTracker.setDownloading(id);
+  for (const job of libraryScanQueue.list()) {
+    if (job.state === "pending") libraryScanQueue.cancel(job.id);
+  }
+  clearScheduledLibraryScan();
+  const before = new Set(libraryScanQueue.list().map((job) => job.id));
+  await finishAlbumGrab(await verifiedGrab(ids), { filePaths, source: "soulseek" });
+  const queued = libraryScanQueue.list().filter((job) => !before.has(job.id));
+  try {
+    assert.equal(queued.length, 1, "the album import should queue one Library scan");
+    const payload = requireFixture(queued[0]).payload as {
+      force?: boolean;
+      includeReadOnly?: boolean;
+      changedPaths?: string[];
+    };
+    assert.equal(payload.force, false);
+    assert.equal(payload.includeReadOnly, false);
+    assert.deepEqual(
+      [...(payload.changedPaths ?? [])].sort(),
+      ids.map((id) => String(getJob(id).finalPath || "")).sort(),
+    );
+  } finally {
+    for (const job of queued) libraryScanQueue.cancel(job.id);
+    clearScheduledLibraryScan();
+  }
+});
 
 function addJob(...args: Parameters<typeof downloadTracker.addJob>) {
   const jobId = downloadTracker.addJob(...args);
