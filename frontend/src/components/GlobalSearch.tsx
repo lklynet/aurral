@@ -29,6 +29,7 @@ import {
   TAG_SUGGESTIONS_LIMIT,
   isEditableTarget,
   isOutsideSearchEvent,
+  opensSearch,
 } from "../utils/globalSearchUtils";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { Clock, Search, ArrowRight, X } from "./icons";
@@ -38,6 +39,7 @@ import type { Suggestion } from "./SearchSuggestions";
 type SuggestionList = typeof import("./SearchSuggestions").default;
 const CATALOG_DELAY_MS = 165;
 const SHORT_QUERY_DELAY_MS = 60;
+const IS_MAC = /mac/i.test(navigator.userAgent);
 type SuggestionRow = Suggestion | { query: string; key: string };
 
 function uniqueTags(tags: string[]) {
@@ -270,10 +272,8 @@ function GlobalSearch() {
 
   useEffect(() => {
     const handleGlobalKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
-        return;
-      }
-      if (isEditableTarget(event.target) || document.querySelector("[aria-modal='true']")) return;
+      if (!opensSearch(event, isEditableTarget(event.target), IS_MAC)) return;
+      if (document.querySelector("[aria-modal='true']")) return;
       event.preventDefault();
       inputRef.current?.focus();
       inputRef.current?.select();

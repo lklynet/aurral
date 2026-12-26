@@ -46,7 +46,65 @@ test("an LRCLIB miss is remembered and a failure is asked again", async () => {
   );
   assert.equal(await lrclibGetLyrics(song), null);
   failing = false;
-  assert.equal(await lrclibGetLyrics(song), null);
-  assert.equal(await lrclibGetLyrics(song), null);
+  const { durationSec: _, ...untimed } = song;
+  assert.equal(await lrclibGetLyrics(untimed), null);
+  assert.equal(await lrclibGetLyrics(untimed), null);
   assert.equal(requests.length, 2);
+});
+
+test("a song LRCLIB credits differently is found by search, synced lyrics first", async () => {
+  const found = (duration: number, extra: Record<string, unknown> = {}) => ({
+    trackName: "Anything Goes",
+    artistName: "Cole Porter with Vince Giordano and The Nighthawks",
+    duration,
+    plainLyrics: "plain",
+    ...extra,
+  });
+  const searches: unknown[] = [];
+  vi.spyOn(http, "get").mockImplementation(async (url, config) => {
+    const reply = { statusText: "", headers: {} };
+    if (url.endsWith("/get")) return { ...reply, status: 404, data: {} };
+    searches.push(config?.query);
+    return {
+      ...reply,
+      status: 200,
+      data: [
+        found(191),
+        found(188, { syncedLyrics: "[00:01.00] right" }),
+        found(191, { syncedLyrics: "[00:01.00] instrumental", instrumental: true }),
+        found(191, { syncedLyrics: "[00:01.00] other song", trackName: "Anything Else" }),
+        found(191, { syncedLyrics: "[00:01.00] other artist", artistName: "Ella Fitzgerald" }),
+        found(200, { syncedLyrics: "[00:01.00] too long" }),
+      ],
+    };
+  });
+  const lyrics = await lrclibGetLyrics({
+    artist: "Cole Porter with Vince Giordano and the Nighthawks",
+    title: "Anything Goes (with Vince Giordano & The Nighthawks)",
+    album: "It’s De Lovely",
+    durationSec: 191,
+  });
+  assert.equal(lyrics, "[00:01.00] right");
+  assert.deepEqual(searches, [
+    {
+      track_name: "Anything Goes",
+      artist_name: "Cole Porter with Vince Giordano and the Nighthawks",
+    },
+  ]);
+});
+
+test("the search never takes lyrics from an artist whose name only contains the wanted one", async () => {
+  let searches = 0;
+  vi.spyOn(http, "get").mockImplementation(async (url) => {
+    const reply = { statusText: "", headers: {} };
+    if (url.endsWith("/get")) return { ...reply, status: 404, data: {} };
+    searches += 1;
+    const track = { trackName: "Alison", artistName: "Slowdive", duration: 230 };
+    return { ...reply, status: 200, data: [{ ...track, plainLyrics: "wrong" }] };
+  });
+  const lookup = (artist: string) =>
+    lrclibGetLyrics({ artist, title: "Alison", album: "", durationSec: 230 });
+  assert.equal(await lookup("Low"), null);
+  assert.equal(await lookup("!!!"), null);
+  assert.equal(searches, 1);
 });

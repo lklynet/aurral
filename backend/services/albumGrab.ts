@@ -15,6 +15,7 @@ import {
   type JobFields,
 } from "./downloadJobs/downloadTracker.ts";
 import { assignDownloadedAlbumFiles } from "./albumReleaseAssignment.ts";
+import { scheduleLibraryScan } from "./libraryScanWorker.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
 import { resolveDownloadRoot } from "./downloadPaths.ts";
 import {
@@ -340,14 +341,16 @@ async function commitAcceptedAlbumTrack({
       downloadTracker.updateDownloadMetadata(job.id, albumMetadata);
     }
     const currentJob = downloadTracker.getJob(job.id) ?? job;
-    return finalizePipelineJobSuccess({
+    await finalizePipelineJobSuccess({
       downloadTracker,
       job: currentJob,
       committedFinalPath,
       inPlace,
       album,
       quality: match.validation.quality,
+      scanLibrary: false,
     });
+    return committedFinalPath;
   });
 }
 
@@ -375,9 +378,9 @@ async function importAcceptedAlbumTrack({
   album: string | null;
   onImported?: () => void;
   reasons: Map<string, string>;
-}) {
+}): Promise<string | null> {
   const job = downloadTracker.getJob(match.jobId);
-  if (!job || (job.status !== "pending" && job.status !== "downloading")) return;
+  if (!job || (job.status !== "pending" && job.status !== "downloading")) return null;
   const peerPayload = {
     ...payload,
     jobId: job.id,
@@ -385,7 +388,7 @@ async function importAcceptedAlbumTrack({
     playlistGeneration: job.playlistGeneration,
     destination: downloadDestinationForJob(job),
   };
-  if (!isPipelinePayloadActive(peerPayload)) return;
+  if (!isPipelinePayloadActive(peerPayload)) return null;
   try {
     const committed = await commitAcceptedAlbumTrack({
       payloadJobId: payload.jobId,
@@ -399,10 +402,13 @@ async function importAcceptedAlbumTrack({
       preserveSource,
       album,
     });
-    if (committed.cancelled) return;
+    if (committed.cancelled) return null;
     onImported?.();
     const updatedJob = downloadTracker.getJob(job.id);
-    if (updatedJob?.status === "done") recordAlbumTrackState(updatedJob, importedSource);
+    if (updatedJob?.status === "done") {
+      recordAlbumTrackState(updatedJob, importedSource);
+      return committed.result;
+    }
   } catch (error) {
     reasons.set(job.id, "Album file import failed");
     logger.warn(source, "Album file import failed", {
@@ -410,6 +416,7 @@ async function importAcceptedAlbumTrack({
       reason: safeLogDiagnostic(error),
     });
   }
+  return null;
 }
 
 // The track picked by hand takes its file as a pick of one track does,
@@ -477,6 +484,56 @@ async function finalizeAlbumGrabOutcome<Payload extends PipelinePayload>(
   return fallbackAlbumGrabToTracks(payload, NOT_IN_ALBUM_REASON, reasons);
 }
 
+async function importAcceptedAlbumTracks({
+  payload,
+  accepted,
+  playlistRoot,
+  source,
+  importedSource,
+  albumMetadata,
+  inPlace,
+  preserveSource,
+  album,
+  onImported,
+  reasons,
+}: {
+  payload: PipelinePayload;
+  accepted: AssignedAlbumMatch[];
+  playlistRoot: string;
+  source: string;
+  importedSource: string;
+  albumMetadata: ReturnType<typeof buildAlbumGrabMetadata>;
+  inPlace: boolean;
+  preserveSource: boolean;
+  album: string | null;
+  onImported?: () => void;
+  reasons: Map<string, string>;
+}) {
+  const importedPaths: string[] = [];
+  try {
+    for (const match of accepted) {
+      const importedPath = await importAcceptedAlbumTrack({
+        payload,
+        match,
+        playlistRoot,
+        source,
+        importedSource,
+        albumMetadata,
+        inPlace,
+        preserveSource,
+        album,
+        onImported,
+        reasons,
+      });
+      if (importedPath) importedPaths.push(importedPath);
+    }
+  } finally {
+    if (importedPaths.length > 0) {
+      scheduleLibraryScan({ includeReadOnly: false, changedPaths: importedPaths });
+    }
+  }
+}
+
 export async function finishAlbumGrab<Payload extends PipelinePayload>(
   payload: Payload,
   options: {
@@ -517,21 +574,19 @@ export async function finishAlbumGrab<Payload extends PipelinePayload>(
   const playlistRoot = resolveDownloadRoot();
   const importedSource = source === "soulseek" ? "slskd" : source;
   const albumMetadata = buildAlbumGrabMetadata(payload.jobId, importedSource);
-  for (const match of assigned.accepted) {
-    await importAcceptedAlbumTrack({
-      payload,
-      match,
-      playlistRoot,
-      source,
-      importedSource,
-      albumMetadata,
-      inPlace,
-      preserveSource,
-      album,
-      onImported,
-      reasons,
-    });
-  }
+  await importAcceptedAlbumTracks({
+    payload,
+    accepted: assigned.accepted,
+    playlistRoot,
+    source,
+    importedSource,
+    albumMetadata,
+    inPlace,
+    preserveSource,
+    album,
+    onImported,
+    reasons,
+  });
   if (!manifest) return fallbackAlbumGrabToTracks(payload, NO_RELEASE_REASON);
   if (assigned.accepted.length === 0 || (filePaths || []).length > assigned.unreadableCount) {
     blockAlbumGrabSource(payload, albumGrabJobs(payload));
