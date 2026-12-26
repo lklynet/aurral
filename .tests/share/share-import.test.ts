@@ -39,6 +39,11 @@ const [
 );
 const owner = userOps.createUser("recipient", "hash", "admin");
 assert.ok(owner);
+const savedSongs = (albumId: number) =>
+  db
+    .prepare("SELECT track_id FROM library_album_tracks WHERE album_id = ? AND saved = 1")
+    .pluck()
+    .all(albumId);
 const SHARE_URL = "https://shares.example.com/s/AbCdEfGhIjKlMnOp.TTTTTTTTTTTTTTTTTTTTTT";
 const QUICK_TUNNEL = "https://quiet-river.trycloudflare.com";
 const CONNECT_TUNNEL = "https://lee-home.aurral.dev";
@@ -252,6 +257,19 @@ test("importing an album already in the Library keeps what Aurral stored for it 
     title: "Kept Album",
     metadata: { requestedRelease: "33333333-3333-4333-8333-333333333333", edition: "Deluxe" },
   });
+  const trackMbid = "44444444-4444-4444-8444-444444444444";
+  const tags = { tags: { genre: ["Jazz"], lyrics: ["La"] }, durationMs: 1000 };
+  const track = media.upsertLibraryTrack({
+    identityKey: `recording:${trackMbid}`,
+    mbid: trackMbid,
+    title: "Kept Song",
+    metadata: tags,
+  });
+  media.linkLibraryAlbumTrack({
+    albumId: album.id,
+    trackId: track.id,
+    trackNumber: 1,
+  });
 
   await importer.importShare({
     ownerUserId: owner.id,
@@ -268,6 +286,7 @@ test("importing an album already in the Library keeps what Aurral stored for it 
           albumTitle: "Kept Album",
           artistMbid,
           albumMbid,
+          trackMbid,
         },
       ],
     }),
@@ -286,6 +305,50 @@ test("importing an album already in the Library keeps what Aurral stored for it 
     requestedRelease: "33333333-3333-4333-8333-333333333333",
     edition: "Deluxe",
   });
+  assert.deepEqual(stored("library_tracks", track.id), tags);
+  // The next scan of the song's file links it again.
+  media.linkLibraryAlbumTrack({
+    albumId: album.id,
+    trackId: track.id,
+    trackNumber: 1,
+    position: "keep",
+  });
+  assert.deepEqual(savedSongs(album.id), [track.id]);
+});
+
+test("merging albums or songs keeps a song somebody saved", () => {
+  const artist = media.upsertLibraryArtist({ identityKey: "name:artist:merge", name: "Merge" });
+  const releaseId = "55555555-5555-4555-8555-555555555555";
+  const releaseGroupId = "66666666-6666-4666-8666-666666666666";
+  const album = (identityKey: string, mbids = {}) =>
+    media.upsertLibraryAlbum({ identityKey, artistId: artist.id, title: "Merge", ...mbids }).id;
+  const song = (identityKey: string) =>
+    media.upsertLibraryTrack({ identityKey, title: "Song", artistName: "Merge" }).id;
+  const trackId = song("name:track:merge:song");
+  const kept = album(`release-group:${releaseGroupId}`, {
+    mbid: releaseId,
+    releaseGroupMbid: releaseGroupId,
+  });
+  const link = (albumId: number, linkedId: number, saved?: true) =>
+    media.linkLibraryAlbumTrack({ albumId, trackId: linkedId, trackNumber: 1, saved });
+  link(kept, trackId);
+  const clear = () =>
+    db.prepare("UPDATE library_album_tracks SET saved = 0 WHERE album_id = ?").run(kept);
+
+  link(album("name:album:merge:copy"), trackId, true);
+  media.rekeyLibraryAlbum(album("name:album:merge:copy"), `release-group:${releaseGroupId}`);
+  assert.deepEqual(savedSongs(kept), [trackId]);
+
+  clear();
+  link(album(`release-group:${releaseId}`), trackId, true);
+  assert.equal(media.mergeReleaseKeyedLibraryAlbums(), 1);
+  assert.deepEqual(savedSongs(kept), [trackId]);
+
+  clear();
+  const copyId = song("name:track:merge:copy");
+  link(kept, copyId, true);
+  media.rekeyLibraryTrack(copyId, "name:track:merge:song");
+  assert.deepEqual(savedSongs(kept), [trackId]);
 });
 
 test("a failed shared file never falls back to configured search sources, including after retry", async () => {
