@@ -64,6 +64,7 @@ import {
   renderStartupRecoveryHtml,
   startupRecoveryDataUrl,
 } from "./startupRecovery.ts";
+import { updateThumbar } from "./thumbar.ts";
 import { createTrayPlayer } from "./trayPlayer.ts";
 import { createUpdates } from "./updates.ts";
 import { clearStaleGpuCaches } from "./userDataCache.ts";
@@ -500,6 +501,8 @@ function start() {
     window = created;
     const { webContents } = created;
     created.on("page-title-updated", (event) => event.preventDefault());
+    // Windows drops the taskbar buttons whenever the window is hidden.
+    created.on("show", () => refreshThumbar());
     trayPlayer.attach(webContents, openExternal);
     webContents.on("will-navigate", (event, url) => {
       const recoveryAction = parseRecoveryAction(url);
@@ -674,6 +677,9 @@ function start() {
   const refreshTray = () => {
     if (!isMac) tray?.setContextMenu(trayMenu());
   };
+
+  const refreshThumbar = () => updateThumbar(window, nowPlaying, assetPath, sendMedia);
+  nativeTheme.on("updated", refreshThumbar);
 
   const createTray = () => {
     const icon = nativeImage.createFromPath(assetPath(isMac ? "trayTemplate.png" : "tray.png"));
@@ -903,6 +909,7 @@ function start() {
     if (!sameNowPlaying(previous, next)) {
       refreshTray();
       window?.setTitle(windowTitle(next));
+      refreshThumbar();
     }
     refreshDiscord();
   });
