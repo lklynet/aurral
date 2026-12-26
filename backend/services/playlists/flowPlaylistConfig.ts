@@ -26,6 +26,7 @@ import {
 } from "../../../lib/flows.ts";
 import {
   buildCoreTrackIdentity,
+  buildPlaylistTrackIdentity,
   dedupePlaylistTracks,
   filterMissingPlaylistTracks,
   tracksShareMembership,
@@ -1046,11 +1047,17 @@ function mergeStaticPlaylistTracks(
   actorUserId: number | null | undefined,
 ) {
   const now = Date.now();
+  // Both exact and core matches share this prefix, even when a tag contains the separator.
+  const artistAndTitle = (track: PlaylistTrack) =>
+    buildPlaylistTrackIdentity(track).split("\u0001", 2).join("\u0001");
+  const candidates = Map.groupBy(current.tracks, artistAndTitle);
   return dedupePlaylistTracks(incomingTracks).map((track) => {
-    const previous = current.tracks.find(
-      (entry) =>
-        entry.canonicalJobId === track.canonicalJobId && tracksShareMembership(entry, track),
-    );
+    const previous = candidates
+      .get(artistAndTitle(track))
+      ?.find(
+        (entry) =>
+          entry.canonicalJobId === track.canonicalJobId && tracksShareMembership(entry, track),
+      );
     return stampAddedAt(
       previous,
       {

@@ -56,8 +56,6 @@ test("frontend vite config refuses VITE_API_URL in dev and hosted modes", () => 
   const previous = process.env.VITE_API_URL;
   try {
     delete process.env.VITE_API_URL;
-    assert.equal(typeof frontendViteConfig, "function");
-    if (typeof frontendViteConfig !== "function") return;
 
     assert.doesNotThrow(() =>
       frontendViteConfig({ command: "serve", mode: "development", isSsrBuild: false }),

@@ -413,7 +413,6 @@ test("notifyFlowDone uses display name and track library path placeholders", asy
       name: "Late Night",
       path: flowPath,
     });
-    assert.ok(webhook != null);
     assert.doesNotMatch(webhook.body.path, /_playlists/);
   });
 });

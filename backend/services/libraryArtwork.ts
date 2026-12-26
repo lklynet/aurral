@@ -685,8 +685,11 @@ async function isAurralCover(filePath: string) {
 }
 
 async function moveWithoutReplacing(from: string, to: string) {
+  const link = await fs.readlink(from).catch(() => null);
   try {
-    await fs.copyFile(from, to, constants.COPYFILE_EXCL);
+    // Copying a link would follow it, which fails when it is broken.
+    if (link) await fs.symlink(link, to);
+    else await fs.copyFile(from, to, constants.COPYFILE_EXCL);
   } catch (error) {
     if (asAppError(error)?.code === "EEXIST") return;
     throw error;

@@ -2,7 +2,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { asAppError } from "../../../lib/errors.ts";
 import type { Innertube, Types, YTNodes } from "youtubei.js";
 import createRateLimiter from "../apiClients/localRateLimiter.ts";
-import { buildPlaylistTrackIdentity, dedupePlaylistTracks } from "../playlists/playlistTracks.ts";
+import {
+  buildPlaylistTrackIdentity,
+  excludedPlaylistEntry,
+  dedupePlaylistTracks,
+} from "../playlists/playlistTracks.ts";
 import { unknownList } from "../../../lib/unknownList.ts";
 
 const PLAYLIST_ID_PATTERN = /^[A-Za-z0-9_-]{10,150}$/;
@@ -183,19 +187,6 @@ type ParsedYoutubeTrack = {
   durationMs: number | null;
 };
 
-const excludedYoutubeRow = (
-  position: number,
-  stat: "unavailable" | "podcast" | "incomplete",
-  trackName?: string | null,
-) => ({
-  kind: "excluded" as const,
-  stat,
-  entry:
-    trackName !== undefined
-      ? { position, reason: stat, trackName: trackName || null }
-      : { position, reason: stat },
-});
-
 const youtubeRowMetadata = (row: YTNodes.MusicResponsiveListItem) => {
   const isSong = row.item_type === "song";
   return {
@@ -214,17 +205,17 @@ const parseYoutubeRow = (
       stat: "unavailable" | "podcast" | "incomplete";
       entry: ExcludedYoutubeRow;
     } => {
-  if (!row) return excludedYoutubeRow(position, "unavailable");
+  if (!row) return excludedPlaylistEntry(position, "unavailable");
   if (NON_MUSIC_ITEM_TYPES.includes(row.item_type)) {
-    return excludedYoutubeRow(position, "podcast", getText(row.title));
+    return excludedPlaylistEntry(position, "podcast", getText(row.title));
   }
   if (!row.id || (row.item_type !== "song" && row.item_type !== "video")) {
-    return excludedYoutubeRow(position, "unavailable");
+    return excludedPlaylistEntry(position, "unavailable");
   }
   const trackName = getText(row.title);
   const { artistName, albumName } = youtubeRowMetadata(row);
   if (!trackName || !artistName) {
-    return excludedYoutubeRow(position, "incomplete", trackName);
+    return excludedPlaylistEntry(position, "incomplete", trackName);
   }
   return {
     kind: "track",
