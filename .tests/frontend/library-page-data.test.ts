@@ -7,12 +7,24 @@ const {
   albumCardMeta,
   canRemoveLibraryTrack,
   favoriteId,
+  canRemoveLibraryAlbum,
   getCachedAlbumTracks,
   mergeAlbumTrackPageIntoLibrary,
   newestReleaseFirst,
   releaseTypeOf,
 } = await import("../../frontend/src/utils/libraryPageData.ts");
 const { queryClient, queryKeys } = await import("../../frontend/src/queryClient.ts");
+
+test("a managed album backed only by read-only files has no delete action", () => {
+  const canRemove = (sources: string[], managed = true) =>
+    canRemoveLibraryAlbum(libraryAlbum({ managed, sources }));
+  assert.equal(canRemove(["readonly"]), false);
+  assert.equal(canRemove(["readonly", "friend"]), false);
+  assert.equal(canRemove(["readonly", "aurral"]), true);
+  assert.equal(canRemove(["aurral"]), true);
+  assert.equal(canRemove([]), true);
+  assert.equal(canRemove(["aurral"], false), false);
+});
 
 test("album track hydration does not rewrite unchanged library state", () => {
   const album = libraryAlbum({ id: 7, trackCount: 0, availableTrackCount: 0 });
