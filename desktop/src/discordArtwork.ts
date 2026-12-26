@@ -27,8 +27,6 @@ export const sameDiscordArtist = (credit: string, artist: string | null | undefi
   );
 };
 
-export const isDiscordCoverUrl = (value: string | null | undefined) => isDiscordArtworkUrl(value);
-
 const defaultFetch: DiscordFetch = (url) =>
   fetch(url, {
     redirect: "error",
@@ -65,12 +63,12 @@ const matchesTrackCover = (
   normalize(item.title) === normalize(title) &&
   sameDiscordArtist(artist, item.artist) &&
   (!wantedAlbum || discordAlbumName(item.album) === wantedAlbum) &&
-  isDiscordCoverUrl(item.cover);
+  isDiscordArtworkUrl(item.cover);
 
 const matchesAlbumCover = (item: CoverCandidate, artist: string, wantedAlbum: string) =>
   sameDiscordArtist(artist, item.artist) &&
   discordAlbumName(item.album) === wantedAlbum &&
-  isDiscordCoverUrl(item.cover);
+  isDiscordArtworkUrl(item.cover);
 
 const pickMatchingCover = (
   entries: unknown[],

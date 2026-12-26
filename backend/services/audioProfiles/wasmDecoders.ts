@@ -1,4 +1,4 @@
-import { readSync } from "node:fs";
+import { readExact } from "./readExact.ts";
 import type { DecodeSession } from "./flacDecoder.ts";
 import { ANALYSIS_RATE, type PcmSink } from "./pcmResampler.ts";
 
@@ -15,16 +15,6 @@ const u8 = (a: Uint8Array, i: number) => a[i] ?? 0;
 // Keep decoder chunks independent of the requested window so resampling stays aligned.
 function decodeChunkBytes(bytesPerSec: number, maxBytes: number) {
   return Math.max(8192, Math.min(maxBytes, Math.ceil(bytesPerSec * 2.1)));
-}
-
-function readExact(fd: number, buf: Buffer, len: number, offset: number) {
-  let got = 0;
-  while (got < len) {
-    const n = readSync(fd, buf, got, len - got, offset + got);
-    if (n <= 0) break;
-    got += n;
-  }
-  return got;
 }
 
 function mpegHeaderVersion(buf: Uint8Array, pos: number, end: number) {

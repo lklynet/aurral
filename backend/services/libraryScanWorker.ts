@@ -9,6 +9,7 @@ import {
 } from "./downloadJobs/downloadOwnerClient.ts";
 import { flushLibraryDownloadsChanged } from "./downloadJobs/libraryDownloadsChanged.ts";
 import { parseJobPayload } from "./jobs/queue.ts";
+import { refreshQueryStatistics } from "./databaseCompaction.ts";
 import { libraryScanQueue } from "./jobs/queues.ts";
 import { createJobWorker, registerShutdownHandler } from "./jobs/worker.ts";
 import { resolveLibraryScanChangedPaths, type LibraryScanRequest } from "./libraryScanRequest.ts";
@@ -891,6 +892,8 @@ const {
     });
     const complete = !readOnly.error && !readOnly.rootsMissed;
     if (complete) noteLibraryScanned({ includeReadOnly, changedPaths, startedAt });
+    // A first scan fills tables SQLite knows nothing about, and finding a file by path then reads them all.
+    if (changedPaths === null) refreshQueryStatistics();
     progress.step();
     await followChangedJobFiles(changedFiles);
     progress.step();

@@ -176,8 +176,8 @@ function buildArtistReferenceCondition(references: string[]) {
       artist.id IN (${list}) OR
       artist.mbid IN (${list}) OR
       artist.identity_key IN (${list}) OR
-      CAST(json_extract(artist.metadata_json, '$.id') AS TEXT) IN (${list}) OR
-      CAST(json_extract(artist.metadata_json, '$.foreignArtistId') AS TEXT) IN (${list}) OR
+      CAST(CASE WHEN json_valid(artist.metadata_json) THEN json_extract(artist.metadata_json, '$.id') END AS TEXT) IN (${list}) OR
+      CAST(CASE WHEN json_valid(artist.metadata_json) THEN json_extract(artist.metadata_json, '$.foreignArtistId') END AS TEXT) IN (${list}) OR
       lower(artist.name) IN (${lowerList})
     )`,
     parameters: [

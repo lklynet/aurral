@@ -14,7 +14,7 @@ import { commitDownloadedFile } from "./downloadUtils.ts";
 import {
   getFilesystemBrowseRoots,
   resolveEnvDownloadFolder,
-  getSuggestedDownloadFolderPath,
+  resolveDefaultDownloadRoot,
 } from "./downloadFolderConfig.ts";
 
 const DOWNLOAD_SPACE_WARNING_BYTES = 1024 ** 3;
@@ -455,7 +455,7 @@ async function checkDownloadsSection() {
   const steps = [];
   const settings = dbOps.getSettings();
   const downloadFolder = String(settings.downloadFolderPath || resolveDownloadRoot() || "").trim();
-  const suggested = getSuggestedDownloadFolderPath();
+  const suggested = resolveDefaultDownloadRoot();
 
   if (!downloadFolder) {
     steps.push(

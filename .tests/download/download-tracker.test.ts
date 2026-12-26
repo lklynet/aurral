@@ -170,7 +170,6 @@ test("one album pipeline reserves sibling jobs before queue handoff", async () =
     requestGroupId: "album-request",
   }));
   const jobIds = tracks.map((track) => createTrackedJob(tracker, track, "library"));
-  assert.ok(jobIds.every((value) => value != null));
   const release = await albumRelease("album-test", ["First", "Second", "Third"]);
 
   assert.equal(tracker.enqueueDownloadPipeline(requireFixture(jobIds[0]), { release }), true);
@@ -311,7 +310,6 @@ test("a queued album grab exposes durable membership without replacing track act
       "library",
     ),
   );
-  assert.ok(ids.every((value) => value != null));
   assert.equal(
     tracker.enqueueDownloadPipeline(requireFixture(ids[0]), {
       release: await albumRelease("activity-album", ["First", "Second"]),
@@ -362,7 +360,6 @@ test("failed queue handoff and attempted flags alone leave the album queued, not
       "library",
     ),
   );
-  assert.ok(ids.every((value) => value != null));
   const release = await albumRelease("failed-activity-album", ["First", "Second"]);
   assert.throws(
     () => tracker.enqueueDownloadPipeline(requireFixture(ids[0]), { release }),
@@ -625,7 +622,6 @@ test("activity write failures do not interrupt or duplicate an album handoff", a
       "library",
     ),
   );
-  assert.ok(ids.every((value) => value != null));
   const release = await albumRelease("write-failure-album", ["One", "Two"]);
   db.exec(
     "CREATE TRIGGER reject_album_activity BEFORE INSERT ON aurral_history WHEN NEW.kind = 'album_grab' BEGIN SELECT RAISE(ABORT, 'Activity unavailable'); END",
@@ -672,7 +668,6 @@ test("album grabs are skipped when only a per-track source is enabled", async ()
         "library",
       ),
     );
-    assert.ok(ids.every((value) => value != null));
 
     assert.equal(
       tracker.enqueueDownloadPipeline(requireFixture(ids[0]), {
@@ -720,7 +715,6 @@ test("album siblings return to individual searches when the leader stops mid-gra
       "library",
     ),
   );
-  assert.ok(ids.every((value) => value != null));
   assert.equal(
     tracker.enqueueDownloadPipeline(requireFixture(ids[0]), {
       release: await albumRelease("stopped-album", titles),
@@ -861,7 +855,6 @@ test("partial album fallback persists per-track mode across restart", async () =
       "library",
     ),
   );
-  assert.ok(ids.every((value) => value != null));
   const release = await albumRelease("partial-album", ["First", "Second", "Third"]);
   assert.equal(tracker.enqueueDownloadPipeline(requireFixture(ids[0]), { release }), true);
   tracker.setPending(requireFixture(ids[1]));
@@ -898,7 +891,6 @@ test("restart reuses the queued album pipeline instead of submitting another gra
       "library",
     ),
   );
-  assert.ok(ids.every((value) => value != null));
   assert.equal(
     tracker.enqueueDownloadPipeline(requireFixture(ids[0]), {
       release: await albumRelease("restart-album", ["First", "Second", "Third"]),

@@ -1,3 +1,4 @@
+import { runBounded } from "./runBounded.ts";
 import type { RequestUser } from "../../middleware/requestUser.ts";
 import { buildImageProxyUrl } from "../imageProxyService.ts";
 import { queueTrackLookup } from "../queueTracks.ts";
@@ -90,24 +91,6 @@ export type ResolvedPluginSearchResult =
       artworkUrl: string | null;
       url: string;
     };
-
-async function runBounded<Item, Result>(
-  items: Item[],
-  limit: number,
-  worker: (item: Item) => Promise<Result>,
-): Promise<Result[]> {
-  const results = new Array<Result>(items.length);
-  let nextIndex = 0;
-  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (nextIndex < items.length) {
-      const current = nextIndex++;
-      const item = items[current];
-      if (item !== undefined) results[current] = await worker(item);
-    }
-  });
-  await Promise.all(runners);
-  return results;
-}
 
 function dedupeKey(item: ResolvedPluginSearchResult): string | null {
   // Keep plugin-owned pages and distinct recordings separate; deduplicate native music matches by ID.

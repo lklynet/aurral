@@ -20,9 +20,6 @@ const NEGATIVE_CACHE_TTL_MS = 60 * 60 * 1000;
 const negativeImageCache = new Map<string, number>();
 const pendingImageRequests = new Map<string, Promise<ArtistImageResult>>();
 
-const toPublicImageUrl = (imageUrl: string | null | undefined) =>
-  buildStableImageProxyUrl(imageUrl);
-
 const sortArtistImages = (images: ImageList = []) => {
   if (!Array.isArray(images)) return [];
   return images
@@ -42,13 +39,13 @@ const buildCachedArtistImagePayload = (
 ) => {
   const persistedImages: CachedArtistImage[] = Array.isArray(cachedImages)
     ? cachedImages.flatMap((image) => {
-        const publicUrl = toPublicImageUrl(image.image);
+        const publicUrl = buildStableImageProxyUrl(image.image);
         return publicUrl ? [{ ...image, image: publicUrl }] : [];
       })
     : [];
   if (persistedImages.length > 0) return persistedImages;
 
-  const publicUrl = toPublicImageUrl(cachedImageUrl);
+  const publicUrl = buildStableImageProxyUrl(cachedImageUrl);
   return publicUrl
     ? [
         {
@@ -66,7 +63,7 @@ const buildDirectArtistImagePayload = (directImages: ImageList = []) => {
   const seen = new Set();
 
   for (const image of sorted) {
-    const publicUrl = toPublicImageUrl(getImageUrl(image));
+    const publicUrl = buildStableImageProxyUrl(getImageUrl(image));
     if (!publicUrl || seen.has(publicUrl)) continue;
     seen.add(publicUrl);
     images.push({

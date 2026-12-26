@@ -8,7 +8,8 @@ import type { LibraryMediaFilesRow, SubsonicPlayQueuesRow } from "../../db/rows.
 
 export const now = () => Date.now();
 
-export const stringify = (value: unknown) => dbHelpers.stringifyJSON(value) || null;
+export const stringify = (value: unknown) =>
+  value == null ? null : dbHelpers.stringifyJSON(value);
 
 export const normalizeText = (value: unknown) => String(value || "").trim();
 
