@@ -133,7 +133,7 @@ export async function saveCustomArtworkUpload(
     const normalizedContentType = (String(contentType || "").split(";")[0] ?? "")
       .trim()
       .toLowerCase();
-    const optimized = await inspectAndOptimizeImageBuffer(buffer, normalizedContentType);
+    const optimized = await inspectAndOptimizeImageBuffer(buffer, normalizedContentType, "cover");
     return writeArtwork(target, optimized.buffer, optimized.contentType);
   });
 }
@@ -142,7 +142,7 @@ export async function saveCustomArtworkUrl(kind: string, id: string | number, so
   return withTargetOperation(kind, id, async (target) => {
     const url = String(sourceUrl || "").trim();
     if (!url) throw new Error("Image URL is required");
-    const cached = await warmImageProxy(url);
+    const cached = await warmImageProxy(url, "cover");
     const buffer = await fs.promises.readFile(cached.imagePath);
     const { contentType } = cached.meta;
     if (!contentType) throw new Error("The image has no known content type");

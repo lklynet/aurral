@@ -35,7 +35,7 @@ const AURRAL_COVER =
 const AURRAL_COVER_WIDTH = 1000;
 const LIBRARY_COVER =
   /\/api\/(?:library\/(?:(?:albums|artists)\/[^/?#]+\/cover|artwork\/[^/?#]+\/[^/?#]+)|playlists\/track-artwork\/[^/?#]+)(?:\?|$)/;
-export const LIBRARY_COVER_WIDTH = 512;
+export const LIBRARY_COVER_WIDTH = 1000;
 
 const sizedAurralCover = (url: string, fullWidth: number): ImageSize[] => [
   ...RESIZED_IMAGE_WIDTHS.filter((width) => width < fullWidth).map((width) => ({
