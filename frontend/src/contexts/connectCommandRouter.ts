@@ -12,7 +12,7 @@ import type {
 } from "../utils/audioQueue.ts";
 import {
   deserializeConnectTrack,
-  deserializeTransferPayload,
+  deserializeQueueSource,
   fitsConnectMessageBudget,
   serializeTrackInput,
 } from "../utils/connectDevice.ts";
@@ -104,22 +104,6 @@ export function mergeReorderedUpcoming(
     cursor += 1;
     return replacement ?? id;
   });
-}
-
-function deserializeOptionalSource(
-  source: Extract<ConnectCommand, { type: "play_queue" }>["source"],
-): QueueSource | null {
-  if (!source) return null;
-  return deserializeTransferPayload({
-    queue: [],
-    playbackOrder: [],
-    currentIndex: -1,
-    position: 0,
-    isShuffleEnabled: false,
-    repeatMode: "off",
-    source,
-    autoplay: false,
-  }).source;
 }
 
 export type CommandEnvelopeMeta = {
@@ -233,20 +217,20 @@ const COMMAND_EXECUTORS: CommandExecutorMap = {
   play_queue: (cmd, h) => {
     const ok = h.playQueue(cmd.tracks.map(deserializeConnectTrack), {
       startTrackId: cmd.startTrackId ?? null,
-      source: deserializeOptionalSource(cmd.source),
+      source: deserializeQueueSource(cmd.source),
       shuffle: cmd.shuffle,
     });
     return { ok };
   },
   queue_next: (cmd, h) => {
     const result = h.queueNext(cmd.tracks.map(deserializeConnectTrack), {
-      source: deserializeOptionalSource(cmd.source),
+      source: deserializeQueueSource(cmd.source),
     });
     return { ok: result !== false, result };
   },
   add_to_queue: (cmd, h) => {
     const result = h.addToQueue(cmd.tracks.map(deserializeConnectTrack), {
-      source: deserializeOptionalSource(cmd.source),
+      source: deserializeQueueSource(cmd.source),
     });
     return { ok: result !== false, result };
   },

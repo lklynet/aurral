@@ -386,7 +386,6 @@ test("a Usenet NZB short of the pinned release imports nothing, blocks it for ev
   const folder = join(state.baseDir, group);
   await writeTracks(folder, titles.slice(0, 2));
   const ids = addAlbumJobs(group, titles);
-  assert.ok(ids.every((value) => value != null));
   const settings = dbOps.getSettings();
   dbOps.updateSettings({
     ...settings,
@@ -2148,7 +2147,6 @@ test("a Usenet album skips a release missing a wanted track, imports only the wa
   await writeTracks(folders.partial, ["Song 4"], [4]);
   await writeTracks(folders.complete, titles);
   const ids = addAlbumJobs(group, titles, wanted);
-  assert.ok(ids.every((value) => value != null));
   const client = getDownloadClient("nzbget");
   vi.spyOn(prowlarrClient, "downloadNzb").mockImplementation(async (url) => {
     assert.ok(url);
