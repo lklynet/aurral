@@ -2291,7 +2291,7 @@ textarea:disabled {
 :root[data-desktop]
   :is(
     .login-card,
-    .onboarding-card-shell,
+    .onboarding-page > *,
     .popup-backdrop,
     .popup-backdrop + *,
     [role="dialog"],
