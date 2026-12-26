@@ -443,6 +443,13 @@ const selectMinPendingRankStmt = db.prepare<[], { minRank: number | null }>(`
       WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = 1
   )
 `);
+// setPending places a saved job at rank zero before pushing it to the back.
+// Keep that floor when all other pending jobs have negative ranks.
+const queueNewJobsStmt = db.prepare<[string]>(`
+  UPDATE ${JOBS_TABLE}
+  SET status = 'pending', queue_rank = MAX(1, (${NEXT_PENDING_RANK_SQL})) + entry.key
+  FROM json_each(?) AS entry WHERE ${JOBS_TABLE}.id = entry.value
+`);
 const pushPendingToBackStmt = db.prepare<[number, string]>(`
   UPDATE ${JOBS_TABLE}
   SET retry_cycle = ?, queue_rank = (${NEXT_PENDING_RANK_SQL})
@@ -2624,6 +2631,14 @@ export class DownloadTracker {
       job.stagingPath = stagingPath;
     }
     this._update(job);
+    return true;
+  }
+
+  queueNewLibraryJobs(ids: string[], stagedRevision: number) {
+    if (!db.inTransaction || this.getRevision() !== stagedRevision) return false;
+    queueNewJobsStmt.run(JSON.stringify(ids));
+    markLibraryDownloadsChanged();
+    this._announcePendingWork();
     return true;
   }
 

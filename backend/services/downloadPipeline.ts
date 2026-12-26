@@ -817,7 +817,7 @@ export async function continuePipeline(payload: PipelinePayload | null | undefin
   const parking = pollParking(payload);
   if (parking) {
     downloadPipelineQueue.enqueue({ ...payload, parked: true }, { runAt: parking.runAt });
-    armPollSweep(parking.source);
+    armPollSweep(parking.source, parking.sweepSeconds);
     return;
   }
   const { parked: _parked, ...step } = payload;

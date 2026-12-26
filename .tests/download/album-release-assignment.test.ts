@@ -19,6 +19,14 @@ vi.mock("../../backend/services/providers/metadataProvider.ts", async (importOri
   lookupIds: vi.fn(),
 }));
 
+function parseFrom(parsed: ReadonlyMap<string | undefined, IAudioMetadata>) {
+  return async (filePath: string) => {
+    const tags = parsed.get(filePath);
+    assert.ok(tags);
+    return tags;
+  };
+}
+
 const audioFixture = async (filePath: string) => {
   await writeFile(filePath, "");
   await truncate(filePath, 40000000);
@@ -78,11 +86,7 @@ test("an unverified album must contain the pinned complete edition before import
         source: "usenet",
         manifest,
         verified,
-        parseAudio: async (filePath) => {
-          const tags = parsed.get(filePath);
-          assert.ok(tags);
-          return tags;
-        },
+        parseAudio: parseFrom(parsed),
       });
     const bonus = await assign(paths);
     assert.deepEqual(
@@ -191,11 +195,7 @@ test("album assignment fills only verified sibling jobs and never reuses a file"
         source: "deemix",
         manifest,
         verified,
-        parseAudio: async (filePath) => {
-          const tags = parsed.get(filePath);
-          assert.ok(tags);
-          return tags;
-        },
+        parseAudio: parseFrom(parsed),
       });
     const result = await assign(true);
     assert.deepEqual(
@@ -250,11 +250,7 @@ test("an unverified album accepts a featured track whose first artist tag is the
       filePaths: paths,
       source: "tidarr",
       manifest,
-      parseAudio: async (filePath) => {
-        const tags = parsed.get(filePath);
-        assert.ok(tags);
-        return tags;
-      },
+      parseAudio: parseFrom(parsed),
     });
     assert.deepEqual(
       result.accepted.map(({ jobId, filePath }) => [jobId, filePath]),
@@ -382,11 +378,7 @@ test("album assignment places files on the pinned edition, not the requested num
         filePaths,
         source: "usenet",
         manifest,
-        parseAudio: async (filePath) => {
-          const tags = parsed.get(filePath);
-          assert.ok(tags);
-          return tags;
-        },
+        parseAudio: parseFrom(parsed),
       });
     const result = await assign(paths);
     assert.deepEqual(
@@ -424,11 +416,7 @@ test("album assignment places files on the pinned edition, not the requested num
           recordingMbid: "theme",
         })),
       ),
-      parseAudio: async (filePath) => {
-        const tags = parsed.get(filePath);
-        assert.ok(tags);
-        return tags;
-      },
+      parseAudio: parseFrom(parsed),
     });
     assert.deepEqual(repeated.accepted.map(({ jobId, filePath }) => [jobId, filePath]).sort(), [
       ["theme-2", themes[0]],
@@ -490,11 +478,7 @@ test("album assignment pairs each track of a two-disc download with its own disc
           filePaths: filePaths.toReversed(),
           source: "usenet",
           manifest,
-          parseAudio: async (filePath) => {
-            const tags = parsed.get(filePath);
-            assert.ok(tags);
-            return tags;
-          },
+          parseAudio: parseFrom(parsed),
         })
       ).accepted
         .map(({ jobId, filePath, discNumber, trackNumber }) => [
@@ -567,11 +551,7 @@ test("album assignment pairs each track of a two-disc download with its own disc
       filePaths: named,
       source: "soulseek",
       manifest: lp4,
-      parseAudio: async (filePath) => {
-        const tags = parsed.get(filePath);
-        assert.ok(tags);
-        return tags;
-      },
+      parseAudio: parseFrom(parsed),
     });
     assert.deepEqual(
       placed.accepted.map(({ jobId, filePath, discNumber }) => [jobId, filePath, discNumber]),
@@ -634,11 +614,7 @@ test("album assignment accepts a file tagged with a recording ID MusicBrainz mer
       filePaths: paths,
       source: "soulseek",
       manifest,
-      parseAudio: async (filePath) => {
-        const tags = parsed.get(filePath);
-        assert.ok(tags);
-        return tags;
-      },
+      parseAudio: parseFrom(parsed),
     });
     assert.deepEqual(
       result.accepted.map(({ jobId }) => jobId),
@@ -690,11 +666,7 @@ test("album assignment accepts files whose ISRC names the requested recordings",
         filePaths: paths,
         source: "soulseek",
         manifest,
-        parseAudio: async (filePath) => {
-          const tags = parsed.get(filePath);
-          assert.ok(tags);
-          return tags;
-        },
+        parseAudio: parseFrom(parsed),
       });
     vi.mocked(lookupIds).mockResolvedValue(
       new Map([
@@ -753,11 +725,7 @@ test("a partial-album download accepts matched wanted tracks when an unrequested
       filePaths: paths,
       source: "qbittorrent",
       manifest,
-      parseAudio: async (filePath) => {
-        const tags = parsed.get(filePath);
-        assert.ok(tags);
-        return tags;
-      },
+      parseAudio: parseFrom(parsed),
     });
     assert.deepEqual(
       result.accepted.map(({ jobId, filePath }) => [jobId, filePath]),
@@ -811,11 +779,7 @@ async function assignTenTrackSubset(
       source: "usenet",
       manifest,
       manualSelection,
-      parseAudio: async (filePath) => {
-        const tags = parsed.get(filePath);
-        assert.ok(tags);
-        return tags;
-      },
+      parseAudio: parseFrom(parsed),
     });
   } finally {
     await rm(root, { recursive: true, force: true });

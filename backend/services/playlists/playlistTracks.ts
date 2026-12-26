@@ -272,3 +272,16 @@ export const filterMissingPlaylistTracks = (
 };
 
 export type PlaylistTrack = NonNullable<ReturnType<typeof normalizePlaylistTrack>>;
+
+export const excludedPlaylistEntry = (
+  position: number,
+  stat: "unavailable" | "podcast" | "incomplete",
+  trackName?: string | null,
+) => ({
+  kind: "excluded" as const,
+  stat,
+  entry:
+    trackName !== undefined
+      ? { position, reason: stat, trackName: trackName || null }
+      : { position, reason: stat },
+});

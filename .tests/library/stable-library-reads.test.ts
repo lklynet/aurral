@@ -144,7 +144,11 @@ test("artist statistics keep their values, filters and order, and the artist cou
     assert.deepEqual(getLibraryArtistProjection({ reference: full.id }).map(summarise), [
       expectedFull,
     ]);
-    const offset = requireValue(
+    db.prepare("UPDATE library_artists SET metadata_json = '{' WHERE id = ?").run(empty.id);
+    assert.deepEqual(getLibraryArtistProjection({ reference: foreignArtistId }).map(summarise), [
+      expectedFull,
+    ]);
+    const offset = requireFixture(
       db
         .prepare<[string], { count: number }>(
           "SELECT COUNT(*) AS count FROM library_artists WHERE sort_name IS NULL OR sort_name COLLATE NOCASE < ?",
@@ -237,7 +241,7 @@ test("artist statistics keep their values, filters and order, and the artist cou
       },
     ]);
 
-    const total = requireValue(
+    const total = requireFixture(
       db.prepare<[], { count: number }>("SELECT COUNT(*) AS count FROM library_artists").get(),
     ).count;
     assert.equal(getCachedArtistCount(), total);
@@ -299,7 +303,7 @@ test("library paginated reads keep tied rows stable", () => {
 
     const expectedProjectionIds = artists.map((artist) => String(artist.id));
     const expectedIds = artists.map((artist) => artist.id);
-    const projectionOffset = requireValue(
+    const projectionOffset = requireFixture(
       db
         .prepare<unknown[], { count: number }>(
           `SELECT COUNT(*) AS count
@@ -441,10 +445,10 @@ test("legacy artist list bounds the projection before materialization", async ()
     })[] = await response.json();
 
     assert.equal(response.status, 200);
-    assert.deepEqual(requireValue(body.map((artist) => artist.id)), [
+    assert.deepEqual(requireFixture(body.map((artist) => artist.id)), [
       String(requireFixture(artists[100]).id),
     ]);
-    assert.equal(requireValue(body[0]).added, requireValue(body[0]).addedAt);
+    assert.equal(requireFixture(body[0]).added, requireFixture(body[0]).addedAt);
   } finally {
     db.prepare(`DELETE FROM library_artists WHERE id IN (${artists.map(() => "?").join(",")})`).run(
       ...artists.map((artist) => artist.id),
@@ -493,11 +497,6 @@ test("library artist page totals match hydrated items", () => {
     db.prepare("DELETE FROM library_tracks WHERE id = ?").run(track.id);
   }
 });
-
-function requireValue<T>(value: T | null | undefined): T {
-  assert.ok(value != null);
-  return value;
-}
 
 test("an artist with unreadable metadata fields keeps the rest of its details", () => {
   const artist = upsertLibraryArtist({

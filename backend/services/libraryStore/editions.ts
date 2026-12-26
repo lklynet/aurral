@@ -7,7 +7,12 @@ import { inOtherScript, isSilenceTrack, isUnknownTitle } from "../trackMatching/
 import { isSameSongAtPlace, MATCH_POLICY } from "../trackMatching/nativeMatcher.ts";
 import { syncLibrarySearchAlbum } from "../librarySearchIndex.ts";
 import { albumIsMonitored } from "../albumOwnership.ts";
-import type { LibraryAlbumsRow, LibraryMediaFilesRow, LibraryTracksRow } from "../../db/rows.ts";
+import type {
+  LibraryAlbumsRow,
+  LibraryAlbumTracksRow,
+  LibraryMediaFilesRow,
+  LibraryTracksRow,
+} from "../../db/rows.ts";
 import type {
   NormalizedAlbum,
   NormalizedRelease,
@@ -897,31 +902,40 @@ function upsertMissingListedTrack(
 
 function applyAlbumTrackMoves(albumId: number, moves: TrackPositionMove[]) {
   if (moves.length === 0) return;
-  const readMonitored = db
-    .prepare<[number, number, number, number], number>(
-      `SELECT monitored FROM library_album_tracks
+  const readLink = db.prepare<
+    [number, number, number, number],
+    Pick<LibraryAlbumTracksRow, "monitored" | "saved">
+  >(
+    `SELECT monitored, saved FROM library_album_tracks
        WHERE album_id = ? AND track_id = ? AND disc_number = ? AND track_number = ?`,
-    )
-    .pluck();
+  );
   const removePos = db.prepare<[number, number, number, number]>(
     `DELETE FROM library_album_tracks
      WHERE album_id = ? AND track_id = ? AND disc_number = ? AND track_number = ?`,
   );
-  const insertPos = db.prepare<[number, number, number, number, number, number]>(
+  const insertPos = db.prepare<[number, number, number, number, number, number, number]>(
     `INSERT OR IGNORE INTO library_album_tracks
-     (album_id, track_id, disc_number, track_number, monitored, created_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+     (album_id, track_id, disc_number, track_number, monitored, saved, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
   );
   const timestamp = now();
   const preserved = moves.map((move) => ({
     move,
-    monitored: readMonitored.get(albumId, move.trackId, move.oldDisc, move.oldTrack) ?? 1,
+    link: readLink.get(albumId, move.trackId, move.oldDisc, move.oldTrack),
   }));
   for (const { move } of preserved) {
     removePos.run(albumId, move.trackId, move.oldDisc, move.oldTrack);
   }
-  for (const { move, monitored } of preserved) {
-    insertPos.run(albumId, move.trackId, move.discNumber, move.trackNumber, monitored, timestamp);
+  for (const { move, link } of preserved) {
+    insertPos.run(
+      albumId,
+      move.trackId,
+      move.discNumber,
+      move.trackNumber,
+      link?.monitored ?? 1,
+      link?.saved ?? 0,
+      timestamp,
+    );
   }
 }
 

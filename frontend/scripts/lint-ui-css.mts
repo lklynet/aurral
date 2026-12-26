@@ -5,7 +5,7 @@ import postcss from "postcss";
 import type { Container, Declaration, Document, Rule } from "postcss";
 
 import { asAppError } from "../../lib/errors.ts";
-import { readAurralTokens } from "./ui-token-source.mts";
+import { isRootSelector, readAurralTokens } from "./ui-token-source.mts";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 const sourceDirectory = path.join(repositoryRoot, "frontend/src");
@@ -66,18 +66,11 @@ const propertySuggestions: [RegExp, string][] = [
   [/^(?:accent-color|column-rule-color)$/, "--aurral-accent"],
 ];
 
-function isRootTokenSelector(selector: string) {
-  return selector.split(",").some((part) => {
-    const trimmed = part.trim();
-    return trimmed === ":root" || /^:root(?:\[|:not\()/.test(trimmed);
-  });
-}
-
 function isAurralTokenDefinition(declaration: Declaration) {
   return (
     declaration.prop.startsWith("--aurral-") &&
     declaration.parent?.type === "rule" &&
-    isRootTokenSelector(declaration.parent.selector)
+    isRootSelector(declaration.parent.selector)
   );
 }
 

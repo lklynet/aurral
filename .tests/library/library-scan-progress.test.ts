@@ -1,3 +1,4 @@
+import { flacHeader } from "../helpers/flacFixture.ts";
 import assert from "node:assert/strict";
 import { afterAll, test } from "vite-plus/test";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -15,12 +16,6 @@ afterAll(async () => {
   await cleanupIsolatedState(isolatedState);
 });
 
-const word = (value: number) => {
-  const buffer = Buffer.alloc(4);
-  buffer.writeUInt32LE(value);
-  return buffer;
-};
-
 async function writeTrack(filePath: string, title: string, trackMbid: string) {
   const tags = [
     "ARTIST=Progress Artist",
@@ -30,26 +25,8 @@ async function writeTrack(filePath: string, title: string, trackMbid: string) {
     "MUSICBRAINZ_ALBUMID=90909090-9090-4909-8909-909090909090",
     `MUSICBRAINZ_TRACKID=${trackMbid}`,
   ];
-  const comment = Buffer.concat([
-    word(0),
-    word(tags.length),
-    ...tags.flatMap((tag) => {
-      const buffer = Buffer.from(tag);
-      return [word(buffer.length), buffer];
-    }),
-  ]);
-  const streamInfo = Buffer.alloc(34);
-  streamInfo.writeUInt16BE(4096, 0);
-  streamInfo.writeUInt16BE(4096, 2);
-  streamInfo.writeUInt32BE((44100 << 12) | (1 << 9) | (15 << 4), 10);
-  const header = Buffer.alloc(4);
-  header[0] = 0x84;
-  header.writeUIntBE(comment.length, 1, 3);
   await mkdir(path.dirname(filePath), { recursive: true });
-  await writeFile(
-    filePath,
-    Buffer.concat([Buffer.from("fLaC"), Buffer.from([0, 0, 0, 34]), streamInfo, header, comment]),
-  );
+  await writeFile(filePath, flacHeader(tags));
 }
 
 function recordProgress() {
