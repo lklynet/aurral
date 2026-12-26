@@ -32,6 +32,7 @@ import {
   buildTrackJobHref,
   downloadClientSuffix,
   getLibraryAlbumHrefsByPath,
+  recordAlbumAdded,
   recordAlbumSearchCompleted,
   recordDiscoveryRefreshFailed,
   recordTrackJobBlocked,
@@ -63,6 +64,7 @@ const KIND_SOURCE_MAP = {
 };
 
 export const ACTIVITY_HIDDEN_KINDS = new Set([
+  "album_added",
   "album_grab",
   "discovery_refresh",
   "flow_generating",
@@ -104,6 +106,15 @@ export const recordRequestGroupDownloaded = async (requestGroupId: string, fileP
   try {
     if (!downloadTracker.isRequestGroupDone(requestGroupId)) return null;
     const request = dbOps.getAlbumRequestByGroup(requestGroupId);
+    const album = downloadTracker.getAlbumForRequestGroup(requestGroupId);
+    if (album) {
+      recordAlbumAdded({
+        requestGroupId,
+        ...album,
+        albumPath: path.dirname(filePath),
+        requester: requesterFromMetadata(request?.metadata),
+      });
+    }
     if (!request || request.statusLabel === "Downloaded") return null;
     return recordAlbumSearchCompleted({
       albumId: request.metadata?.albumId,

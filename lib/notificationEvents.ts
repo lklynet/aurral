@@ -4,6 +4,7 @@ export const NOTIFICATION_EVENTS = [
   "notifyRequestMade",
   "notifyRequestAvailable",
   "notifyArtistAdded",
+  "notifyAlbumAdded",
   "notifyTrackAdded",
 ] as const;
 

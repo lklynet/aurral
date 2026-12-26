@@ -290,6 +290,15 @@ const selectActiveReuseNamesStmt = db.prepare<[], Pick<DownloadJobsRow, "id" | "
 const requestGroupStatusesStmt = db.prepare<[string], Pick<DownloadJobsRow, "status">>(
   `SELECT status FROM ${JOBS_TABLE} WHERE request_group_id = ? AND upgrade_for_job_id IS NULL`,
 );
+const requestGroupAlbumStmt = db.prepare<
+  [string],
+  Pick<DownloadJobsRow, "album_name" | "artist_name">
+>(
+  `SELECT album_name, artist_name FROM ${JOBS_TABLE}
+   WHERE request_group_id = ? AND request_kind = 'album' AND album_name IS NOT NULL
+     AND upgrade_for_job_id IS NULL
+   LIMIT 1`,
+);
 const selectByPlaylistTypeStmt = db.prepare<[string], DownloadJobsRow>(
   `SELECT * FROM ${JOBS_TABLE} WHERE owner_type = ? ORDER BY created_at ASC, rowid ASC`,
 );
@@ -2996,6 +3005,12 @@ export class DownloadTracker {
       .map(({ status }) => status)
       .filter((status) => status !== "cancelled");
     return statuses.length > 0 && statuses.every((status) => status === "done");
+  }
+
+  /** The album a whole-album download is for, or null when only single tracks were asked for. */
+  getAlbumForRequestGroup(requestGroupId: string) {
+    const row = requestGroupAlbumStmt.get(requestGroupId);
+    return row ? { albumName: row.album_name ?? "", artistName: row.artist_name } : null;
   }
 
   hasPersistedJob(id: string | null | undefined) {
