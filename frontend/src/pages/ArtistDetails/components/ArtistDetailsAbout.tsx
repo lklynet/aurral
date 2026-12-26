@@ -240,6 +240,7 @@ function ArtistConnectionsRows({ relations }: { relations: ArtistConnection[] | 
   const groups = useMemo(() => {
     const all = relations ?? [];
     return [
+      { key: "aliases", label: "Aliases", items: all.filter((e) => e.relation === "alias") },
       { key: "members", label: "Members", items: all.filter((e) => e.relation === "member") },
       { key: "memberOf", label: "Member of", items: all.filter((e) => e.relation === "memberOf") },
       {
