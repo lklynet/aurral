@@ -144,6 +144,10 @@ test("artist statistics keep their values, filters and order, and the artist cou
     assert.deepEqual(getLibraryArtistProjection({ reference: full.id }).map(summarise), [
       expectedFull,
     ]);
+    db.prepare("UPDATE library_artists SET metadata_json = '{' WHERE id = ?").run(empty.id);
+    assert.deepEqual(getLibraryArtistProjection({ reference: foreignArtistId }).map(summarise), [
+      expectedFull,
+    ]);
     const offset = requireFixture(
       db
         .prepare<[string], { count: number }>(
