@@ -85,6 +85,8 @@ const manifest = parseShareManifest({
 assert.ok(manifest);
 
 beforeEach(() => {
+  // These tests drive the pipeline manually. Don't let a worker process the same job too.
+  vi.spyOn(downloadPipelineQueue, "start").mockResolvedValue(undefined);
   downloadTracker.clearAll();
   dbOps.setJSONSetting("staticPlaylists", []);
 });
@@ -299,17 +301,33 @@ test("a failed shared file never falls back to configured search sources, includ
     .getByPlaylistType("library")
     .find((entry) => entry.trackName === "Shared");
   assert.ok(job);
-  const entry = downloadPipelineQueue.list().find((queued) => queued.payload?.jobId === job.id);
-  assert.ok(entry?.payload);
-  remoteShare({ online: false });
-  await processPipelineJob({ ...entry.payload, jobId: job.id, phase: String(entry.payload.phase) });
-  assert.equal(downloadTracker.getJob(job.id)?.status, "failed");
-  assert.ok(downloadTracker.getJob(job.id)?.error?.includes("sender's file"));
+  const resolver = `https://shares.example.com/api/shares/resolve?share=${SHARE_URL.split("/").at(-1)}`;
+  assert.deepEqual(requests, [resolver]);
+  const queued = () => downloadPipelineQueue.list().filter((row) => row.payload?.jobId === job.id);
+  const processOffline = async () => {
+    const entry = requireFixture(queued()[0]);
+    assert.ok(entry.payload);
+    assert.equal(entry.payload.source, "share");
+    const offlineRequests = remoteShare({ online: false });
+    await processPipelineJob({
+      ...entry.payload,
+      jobId: job.id,
+      phase: String(entry.payload.phase),
+    });
+    assert.deepEqual(offlineRequests, [resolver]);
+    const failed = downloadTracker.getJob(job.id);
+    assert.equal(failed?.status, "failed");
+    assert.ok(failed?.error?.includes("sender's file"));
+    downloadPipelineQueue.cancel(entry.id);
+    assert.deepEqual(queued(), []);
+    return entry.id;
+  };
+
+  const firstId = await processOffline();
   downloadTracker.setPending(job.id);
   assert.equal(downloadTracker.enqueueDownloadPipeline(job.id), true);
-  const retries = downloadPipelineQueue.list().filter((queued) => queued.payload?.jobId === job.id);
-  assert.ok(retries.every((queued) => queued.payload?.source === "share"));
-  assert.ok(requests.every((url) => url.startsWith("https://shares.example.com/")));
+  const retryId = await processOffline();
+  assert.notEqual(retryId, firstId);
 });
 
 function waveFile() {
