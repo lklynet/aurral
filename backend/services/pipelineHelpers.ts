@@ -10,7 +10,8 @@ import {
 import { recordRequestGroupDownloaded } from "./aurralHistoryRequests.ts";
 import { emitPluginEvent } from "./plugins/pluginEvents.ts";
 import { scheduleLibraryScan } from "./libraryScanWorker.ts";
-import { logger } from "./logger.ts";
+import { logger, safeLogDiagnostic } from "./logger.ts";
+import { fileLoudness } from "./audioLoudness.ts";
 import { playlistManager } from "./playlists/playlistManager.ts";
 
 // Fields of a search in progress; a new search or a download clears them.
@@ -221,6 +222,13 @@ async function runCommittedTrackPostActions(
       }),
     );
   }
+  // Volume leveling skips a song whose loudness isn't known when it starts.
+  void fileLoudness(committedFinalPath).catch((error: unknown) =>
+    logger.warn("library", "Could not measure the track's loudness", {
+      path: committedFinalPath,
+      reason: safeLogDiagnostic(error),
+    }),
+  );
   void import("./managedSlskd.ts")
     .then(({ scheduleManagedSlskdShareRescan }) => scheduleManagedSlskdShareRescan())
     .catch(() => undefined);
