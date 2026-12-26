@@ -6,6 +6,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router";
 import {
   Check,
   Clock,
+  Download,
   LogOut,
   Pencil,
   RefreshCw,
@@ -36,6 +37,7 @@ import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import type { PlaylistEdits } from "./PlaylistEditModal.tsx";
 import { pluginImportListsQueryOptions } from "../../utils/playlistQueryOptions.ts";
 import { parseResponse, type InferRequestType } from "hono/client";
+import { buildM3u } from "../../../../lib/m3u.ts";
 import { staticPlaylistsClient } from "../../utils/api/clients/staticPlaylists.ts";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
 import { PlaylistArtworkThumb } from "../../components/PlaylistArtworkThumb.tsx";
@@ -656,6 +658,15 @@ function useSmartOrganize(
   } satisfies LibraryMenuItem;
 }
 
+function exportPlaylist(name: string, tracks: Parameters<typeof buildM3u>[1]) {
+  const url = URL.createObjectURL(new Blob([buildM3u(name, tracks)], { type: "audio/x-mpegurl" }));
+  Object.assign(document.createElement("a"), {
+    href: url,
+    download: `${name.replace(/[\\/:*?"<>|]/g, "_")}.m3u8`,
+  }).click();
+  URL.revokeObjectURL(url);
+}
+
 function useSharePlaylist(playlist: StaticPlaylist) {
   const share = useShareAction();
   return !GUEST
@@ -849,6 +860,13 @@ function PlaylistDetail({
       "Failed to update removed-track setting",
     );
 
+  const exportItem = {
+    id: "export",
+    label: "Export as M3U",
+    icon: Download,
+    disabled: savedTracks.length === 0,
+    onSelect: () => exportPlaylist(playlist.name, savedTracks),
+  };
   const menuItems = buildDetailActionMenuItems({
     smartOrganize,
     canManage,
@@ -907,6 +925,7 @@ function PlaylistDetail({
         playback={playback}
         items={[
           ...shareActions,
+          exportItem,
           ...smartActions(
             playlist,
             currentUserId,
