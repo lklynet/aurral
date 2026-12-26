@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vite-plus/test";
-import { isOutsideSearchEvent } from "../../frontend/src/utils/globalSearchUtils.ts";
+import { isOutsideSearchEvent, opensSearch } from "../../frontend/src/utils/globalSearchUtils.ts";
 
 interface FakeElement extends EventTarget {
   closest: (selector: string) => FakeElement | null;
@@ -95,4 +95,25 @@ test("events inside search, menus, or dialogs stay open while clicks on page con
     isOutsideSearchEvent({ target: pageBody, composedPath: () => [pageBody] }, searchForm),
     true,
   );
+});
+
+test("⌘K or Ctrl+K opens search from anywhere, and / also works with Shift", () => {
+  const press = (key: string, held: Partial<KeyboardEvent> = {}) => ({
+    key,
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    ...held,
+  });
+  assert.equal(opensSearch(press("/"), false, false), true);
+  assert.equal(opensSearch(press("/", { shiftKey: true }), false, false), true);
+  assert.equal(opensSearch(press("/"), true, false), false);
+  assert.equal(opensSearch(press("/", { ctrlKey: true }), false, false), false);
+  for (const isMac of [true, false]) {
+    assert.equal(opensSearch(press("k", { metaKey: true }), true, isMac), isMac);
+    assert.equal(opensSearch(press("k", { ctrlKey: true }), true, isMac), !isMac);
+    assert.equal(opensSearch(press("k"), false, isMac), false);
+  }
+  assert.equal(opensSearch(press("K", { ctrlKey: true, shiftKey: true }), false, false), false);
 });

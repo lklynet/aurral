@@ -46,3 +46,13 @@ export function isEditableTarget(target: EventTarget | null) {
   const tagName = target.tagName.toLowerCase();
   return ["input", "textarea", "select"].includes(tagName);
 }
+
+type SearchKey = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
+
+export function opensSearch(event: SearchKey, typing: boolean, isMac: boolean) {
+  const [command, other] = isMac ? [event.metaKey, event.ctrlKey] : [event.ctrlKey, event.metaKey];
+  if (event.altKey || other) return false;
+  if (command) return !event.shiftKey && event.key.toLowerCase() === "k";
+  // Some keyboard layouts type "/" with Shift.
+  return event.key === "/" && !typing;
+}
