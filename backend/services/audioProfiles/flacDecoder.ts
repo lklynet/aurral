@@ -1,4 +1,4 @@
-import { readSync } from "node:fs";
+import { readExact } from "./readExact.ts";
 import type { PcmSink } from "./pcmResampler.ts";
 
 const BIT_DEPTHS = [0, 8, 12, 0, 16, 20, 24, 32];
@@ -629,16 +629,6 @@ function decodeSubframe(
   if (!decodeSubframeBody(st, out, qlp, blockSize, bps, type)) return false;
   if (wasted > 0) for (let i = 0; i < blockSize; i++) out[i] = i32(out, i) << wasted;
   return true;
-}
-
-function readExact(fd: number, buf: Buffer, len: number, offset: number) {
-  let got = 0;
-  while (got < len) {
-    const n = readSync(fd, buf, got, len - got, offset + got);
-    if (n <= 0) break;
-    got += n;
-  }
-  return got;
 }
 
 function parseSeektable(buf: Buffer, len: number, targetSample: number) {

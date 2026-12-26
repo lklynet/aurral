@@ -1,4 +1,4 @@
-import { readSync } from "node:fs";
+import { readExact } from "./readExact.ts";
 import type { DecodeSession } from "./flacDecoder.ts";
 import type { PcmSink } from "./pcmResampler.ts";
 
@@ -11,16 +11,6 @@ type PcmFormat = {
   dataStart: number;
   dataSize: number;
 };
-
-function readExact(fd: number, buf: Buffer, len: number, offset: number) {
-  let got = 0;
-  while (got < len) {
-    const n = readSync(fd, buf, got, len - got, offset + got);
-    if (n <= 0) break;
-    got += n;
-  }
-  return got;
-}
 
 function readChunkHeader(
   fd: number,

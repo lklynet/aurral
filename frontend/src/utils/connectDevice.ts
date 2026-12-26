@@ -142,7 +142,9 @@ function serializeQueueSource(source: QueueSource | null | undefined): ConnectQu
   };
 }
 
-function deserializeQueueSource(source: ConnectQueueSource | null | undefined): QueueSource | null {
+export function deserializeQueueSource(
+  source: ConnectQueueSource | null | undefined,
+): QueueSource | null {
   if (!source) return null;
   return {
     type: source.type,
