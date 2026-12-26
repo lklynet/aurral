@@ -42,6 +42,16 @@ if [ "$(id -u)" = "0" ]; then
     mkdir -p "$data_dir"
     chown -R "$target_uid:$target_gid" "$data_dir"
 
+    # A new Docker volume belongs to root. Only the database files are Aurral's here.
+    if [ -n "${AURRAL_DB_PATH:-}" ]; then
+        db_dir="$(dirname "$AURRAL_DB_PATH")"
+        mkdir -p "$db_dir"
+        chown "$target_uid:$target_gid" "$db_dir"
+        for db_file in "$AURRAL_DB_PATH" "$AURRAL_DB_PATH"-*; do
+            [ ! -e "$db_file" ] || chown "$target_uid:$target_gid" "$db_file"
+        done
+    fi
+
     exec setpriv --reuid "$target_uid" --regid "$target_gid" --groups "$target_gid" env \
       LD_PRELOAD="$runtime_ld_preload" \
       MALLOC_CONF="$runtime_malloc_conf" \
