@@ -58,6 +58,7 @@ import PlayerInfoDialog, { type PlayerInfoState } from "./PlayerInfoDialog";
 import FullscreenPlayer from "./FullscreenPlayer";
 import PlayerOriginLink from "./PlayerOriginLink";
 import PlayerDevicesButton from "./PlayerDevicesButton";
+import { scrolledVolume } from "../utils/volume.ts";
 import { PlayerMiniProgress, PlayerSeek } from "./PlayerProgress";
 import { useModalDialog } from "../hooks/useModalDialog.ts";
 import { PLAYER_SHORTCUTS, usePlayerShortcuts } from "../hooks/usePlayerShortcuts.ts";
@@ -146,6 +147,19 @@ export function PlayerVolumeControl() {
     const nextVolume = Math.min(Math.max(Number(event.target.value) || 0, 0), 100);
     setVolume(nextVolume / 100);
   };
+  const sliderRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const slider = sliderRef.current;
+    if (!slider || !canSetVolume) return undefined;
+    const handleWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || !event.deltaY) return;
+      event.preventDefault();
+      setVolume(scrolledVolume(muted ? 0 : volume, event));
+    };
+    // React listens passively, which lets the page scroll as well.
+    slider.addEventListener("wheel", handleWheel, { passive: false });
+    return () => slider.removeEventListener("wheel", handleWheel);
+  }, [canSetVolume, muted, setVolume, volume]);
   let muteLabel = "Volume controlled on device";
   if (canSetVolume) muteLabel = volumePercent <= 0 ? "Unmute" : "Mute";
   const muteTitle = canSetVolume ? `${muteLabel} (${PLAYER_SHORTCUTS.mute.label})` : muteLabel;
@@ -167,6 +181,7 @@ export function PlayerVolumeControl() {
         )}
       </TooltipButton>
       <input
+        ref={sliderRef}
         type="range"
         min="0"
         max="100"

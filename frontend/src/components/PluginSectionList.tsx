@@ -253,19 +253,7 @@ function PluginFormSection({
 }
 
 function RowLeading({ item, onPlay }: { item: PluginItem; onPlay: (item: PluginItem) => void }) {
-  if (item.availableTracks > 0) {
-    return (
-      <TooltipButton
-        label={`Play ${item.title}`}
-        className="btn btn-secondary plugin-row__play"
-        onClick={() => onPlay(item)}
-      >
-        <Play aria-hidden="true" fill="currentColor" />
-      </TooltipButton>
-    );
-  }
-  if (!item.artworkUrl) return null;
-  return (
+  const cover = item.artworkUrl ? (
     <span className="plugin-row__art" aria-hidden="true">
       <ArtworkImage
         src={resolveAuthenticatedApiAssetUrl(item.artworkUrl)}
@@ -274,6 +262,17 @@ function RowLeading({ item, onPlay }: { item: PluginItem; onPlay: (item: PluginI
         loading="lazy"
       />
     </span>
+  ) : null;
+  if (item.availableTracks === 0) return cover;
+  return (
+    <TooltipButton
+      label={`Play ${item.title}`}
+      className={`btn ${cover ? "btn-ghost plugin-row__cover-play" : "btn-secondary plugin-row__play"}`}
+      onClick={() => onPlay(item)}
+    >
+      {cover}
+      <Play aria-hidden="true" fill="currentColor" />
+    </TooltipButton>
   );
 }
 
