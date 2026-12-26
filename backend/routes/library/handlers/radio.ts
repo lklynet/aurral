@@ -5,6 +5,10 @@ import { requireAuth } from "../../../middleware/guards.ts";
 import type { AppEnv } from "../../../middleware/requestUser.ts";
 import { validate } from "../../../middleware/validate.ts";
 import { bridgeSongs, songBridge } from "../../../services/songBridge.ts";
+import { shuffle } from "../../../../lib/shuffle.ts";
+import { canAccessCollections } from "../../../../lib/permissions.ts";
+import { canAccessPlaylistType } from "../../../services/downloadJobs/jobAccess.ts";
+import { playlistLibraryTrackIds } from "../../../services/playlists/playlistFileTracks.ts";
 import { buildRadio } from "../../../services/radio.ts";
 import { toQueueTracks } from "../../../services/queueTracks.ts";
 
@@ -16,9 +20,11 @@ const bridgeInput = v.object({
   length: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(5), v.maxValue(20)), 5),
 });
 
-const refs = v.optional(v.pipe(v.array(v.string()), v.maxLength(500)));
+const MAX_SEEDS = 500;
+const refs = v.optional(v.pipe(v.array(v.string()), v.maxLength(MAX_SEEDS)));
 
 const radioInput = v.object({
+  playlistId: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(200))),
   trackIds: refs,
   albumIds: refs,
   artists: v.optional(
@@ -55,7 +61,14 @@ export default new Hono<AppEnv>()
     c.json({ tracks: songBridge(c.var.user.id, c.req.valid("json")) }, 200),
   )
   .post("/radio", requireAuth, noCache, validate("json", radioInput), async (c) => {
-    const { exclude, limit, ...seed } = c.req.valid("json");
+    const { playlistId, exclude = [], limit, ...seed } = c.req.valid("json");
+    if (playlistId) {
+      if (!canAccessCollections(c.var.user) || !canAccessPlaylistType(c.var.user, playlistId))
+        return c.json({ error: "Playlist not found" }, 404);
+      const trackIds = playlistLibraryTrackIds(playlistId).map(String);
+      exclude.push(...trackIds);
+      seed.trackIds = shuffle(trackIds).slice(0, MAX_SEEDS);
+    }
     const userId = c.var.user.id > 0 ? c.var.user.id : null;
     const trackIds = await buildRadio({ userId, user: c.var.user, seed, exclude, limit });
     return c.json({ tracks: toQueueTracks(trackIds) }, 200);

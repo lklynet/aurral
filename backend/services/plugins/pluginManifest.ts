@@ -165,7 +165,10 @@ export const pluginManifestSchema = v.object({
     ),
     null,
   ),
-  radio: v.optional(v.boolean(), false),
+  radio: v.optional(
+    v.union([v.boolean(), v.object({ multiTrackSeed: v.optional(v.boolean(), false) })]),
+    false,
+  ),
   albumGroups: v.optional(v.boolean(), false),
   pages: pagesManifestSchema,
   sections: v.optional(

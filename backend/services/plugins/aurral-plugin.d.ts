@@ -584,7 +584,8 @@ export interface AurralPlugin {
   downloadSource?: DownloadSource;
   importList?: { fetch(input: Base & { url: string }): Answer<ImportedPlaylist> };
   radio?(
-    input: Base & ListenerContext & { seed: { trackId: number }; count: number },
+    input: Base &
+      ListenerContext & { seed: { trackId: number; trackIds: number[] }; count: number },
   ): Answer<{ trackIds: number[] } | null>;
   albumGroups?(
     input: Base & ListenerContext & { album: Album },
