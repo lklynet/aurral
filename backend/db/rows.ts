@@ -148,6 +148,7 @@ export interface DownloadJobsRow {
   active_attempt_id: string | null;
   cancelled_at: number | null;
   quality_upgrade_misses: number;
+  album_announced: number;
 }
 
 export interface DownloadJobsRevisionRow {

@@ -374,7 +374,7 @@ export const requesterFromMetadata = (
   };
 };
 
-const queueAlbumNotification = (
+export const queueAlbumNotification = (
   notifyName: "notifyRequestMade" | "notifyRequestAvailable" | "notifyAlbumAdded",
   {
     albumName,
@@ -528,35 +528,6 @@ export const recordAlbumSearchCompleted = recorder(
       });
     }
     return entry;
-  },
-);
-
-// A track found again later finishes its album's downloads a second time, so
-// a hidden entry marks the album as announced.
-export const recordAlbumAdded = recorder(
-  ({
-    requestGroupId,
-    albumName,
-    artistName,
-    albumPath,
-    requester,
-  }: {
-    requestGroupId: string;
-    albumName: string;
-    artistName: string;
-    albumPath: string;
-    requester: HistoryRequester | null;
-  }) => {
-    if (dbOps.getAurralHistoryById(stableId("album_added", requestGroupId))) return;
-    upsertAurralHistory({
-      referenceId: requestGroupId,
-      kind: "album_added",
-      title: `Added ${albumName}`,
-      subtitle: artistName || null,
-      status: "completed",
-      statusLabel: "Added",
-    });
-    queueAlbumNotification("notifyAlbumAdded", { albumName, artistName, albumPath, requester });
   },
 );
 

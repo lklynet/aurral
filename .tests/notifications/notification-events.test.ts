@@ -513,6 +513,8 @@ test("a whole album is announced as added once, and a single track is not", asyn
     const second = await finish("Souvlaki", "Machine Gun");
     await first();
     await second();
+    dbOps.pruneAurralHistory({ maxAgeMs: 0, maxEntries: 1 });
+    await second();
     await (
       await finish("Souvlaki", "40 Days")
     )();
