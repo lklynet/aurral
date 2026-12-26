@@ -267,22 +267,31 @@ export const buildLibraryArtworkUrl = (
 ) =>
   `/api/library/${kind}s/${encodeURIComponent(String(id))}/cover${version ? `?v=${version}` : ""}`;
 
+export function libraryAlbumCoverUrls(albumIds: number[]) {
+  const versions = getLibraryArtworkVersions("album", albumIds);
+  const customArtwork = getCustomArtworkMap("album", albumIds);
+  return new Map(
+    [...versions].map(([albumId, version]) => {
+      const custom = customArtwork.get(albumId);
+      return [
+        Number(albumId),
+        custom
+          ? buildCustomArtworkUrl("album", albumId, custom)
+          : buildLibraryArtworkUrl("album", albumId, version),
+      ];
+    }),
+  );
+}
+
 export function libraryAlbumCoverUrlsByPath(filePaths: readonly string[]) {
   const paths = [...new Set(filePaths)];
   if (!paths.length) return new Map<string, string>();
   const rows = albumsByPathStmt.all(JSON.stringify(paths));
-  const albumIds = [...new Set(rows.map((row) => row.album_id))];
-  const versions = getLibraryArtworkVersions("album", albumIds);
-  const customArtwork = getCustomArtworkMap("album", albumIds);
+  const covers = libraryAlbumCoverUrls([...new Set(rows.map((row) => row.album_id))]);
   return new Map(
-    rows.map(({ path: filePath, album_id: albumId }) => {
-      const custom = customArtwork.get(String(albumId));
-      return [
-        filePath,
-        custom
-          ? buildCustomArtworkUrl("album", albumId, custom)
-          : buildLibraryArtworkUrl("album", albumId, versions.get(String(albumId))),
-      ];
+    rows.flatMap(({ path: filePath, album_id: albumId }) => {
+      const cover = covers.get(albumId);
+      return cover ? [[filePath, cover] as const] : [];
     }),
   );
 }

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import ArtworkImage from "./ArtworkImage";
+import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
 import { ConfirmModal } from "./ConfirmModal";
 import { DotLoader } from "./DotLoader";
 import { ChevronRight, ExternalLink, Music, Play } from "./icons";
@@ -266,7 +267,12 @@ function RowLeading({ item, onPlay }: { item: PluginItem; onPlay: (item: PluginI
   if (!item.artworkUrl) return null;
   return (
     <span className="plugin-row__art" aria-hidden="true">
-      <ArtworkImage src={item.artworkUrl} sizes="40px" alt="" loading="lazy" />
+      <ArtworkImage
+        src={resolveAuthenticatedApiAssetUrl(item.artworkUrl)}
+        sizes="40px"
+        alt=""
+        loading="lazy"
+      />
     </span>
   );
 }
@@ -340,7 +346,12 @@ function PluginFeaturedItems({
           <article key={item.id} className="plugin-featured__card">
             {item.artworkUrl ? (
               <div className="plugin-featured__art">
-                <ArtworkImage src={item.artworkUrl} sizes="72px" alt="" loading="lazy" />
+                <ArtworkImage
+                  src={resolveAuthenticatedApiAssetUrl(item.artworkUrl)}
+                  sizes="72px"
+                  alt=""
+                  loading="lazy"
+                />
               </div>
             ) : null}
             <div className="plugin-featured__copy">
@@ -393,7 +404,12 @@ function PluginCardItems({
         <article key={item.id} className="plugin-card">
           <div className={`plugin-card__media${round ? " plugin-card__media--round" : ""}`}>
             {item.artworkUrl ? (
-              <ArtworkImage src={item.artworkUrl} sizes="200px" alt="" loading="lazy" />
+              <ArtworkImage
+                src={resolveAuthenticatedApiAssetUrl(item.artworkUrl)}
+                sizes="200px"
+                alt=""
+                loading="lazy"
+              />
             ) : (
               <Music aria-hidden="true" />
             )}
