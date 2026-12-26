@@ -25,7 +25,8 @@ import {
   type LibraryFileStatus,
   listLibraryFileOperationItems,
   listUnfinishedLibraryFileOperationIds,
-  reopenToRemoveDuplicates,
+  countReplaceableCopies,
+  reopenForReview,
   transitionLibraryFileOperation,
   updateLibraryFileOperation,
   updateLibraryFileOperationItem,
@@ -88,7 +89,15 @@ export async function removeDuplicateFiles(id: number) {
   if (!removesDuplicates(operation)) {
     throw new IngestSourceError("Only a Move ingest removes its source files.");
   }
-  if (reopenToRemoveDuplicates(id, UNFINISHED_REASONS[operation.kind])) await enqueue(id);
+  if (reopenForReview(id, "remove-source", UNFINISHED_REASONS[operation.kind])) await enqueue(id);
+  return getLibraryFileOperation(id);
+}
+
+export async function replaceLibraryCopies(id: number) {
+  if (getLibraryFileOperation(id)?.kind !== "ingest") {
+    throw new IngestSourceError("Only an ingest replaces Library copies.");
+  }
+  if (reopenForReview(id, "replace-library", UNFINISHED_REASONS.ingest)) await enqueue(id);
   return getLibraryFileOperation(id);
 }
 
@@ -253,7 +262,7 @@ function describeOperationProgress(
   counts: Record<string, number>,
   total: number,
   cursor: LibraryFileStatus["summary"]["cursor"],
-  removing: number | false | null | undefined,
+  reviewing: number | false | null | undefined,
 ) {
   if (operation.status === "planning") {
     if (operation.kind === "cleanup") {
@@ -261,8 +270,8 @@ function describeOperationProgress(
     }
     return { done: total - (counts.new || 0), total, unit: "files" };
   }
-  if (removing) {
-    return { done: removing - (counts.pending || 0), total: removing, unit: "files" };
+  if (reviewing) {
+    return { done: reviewing - (counts.pending || 0), total: reviewing, unit: "files" };
   }
   return { done: total - (counts.pending || 0), total, unit: "files" };
 }
@@ -272,13 +281,15 @@ export function describeLibraryFileOperation(operation: LibraryFileStatus | unde
   const counts = countLibraryFileOperationItems(operation.id);
   const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
   const { cursor, finished: _finished, ...summary } = operation.summary;
-  const removing = operation.status === "running" && summary.removingSources;
+  const reviewing =
+    operation.status === "running" && (summary.removingSources || summary.replacing);
   return {
     ...operation,
     summary,
     counts,
-    progress: describeOperationProgress(operation, counts, total, cursor, removing),
+    progress: describeOperationProgress(operation, counts, total, cursor, reviewing),
     sources: removesDuplicates(operation) ? countRemovableDuplicates(operation.id) : null,
+    replaceable: operation.kind === "ingest" ? countReplaceableCopies(operation.id) : 0,
   };
 }
 

@@ -24,6 +24,7 @@ const summarySchema = v.looseObject({
   monitor: v.optional(v.string()),
   doubles: v.optional(v.string()),
   removingSources: v.optional(v.nullable(v.number())),
+  replacing: v.optional(v.nullable(v.number())),
   cursor: v.optional(v.looseObject({ next: v.number(), albumIds: v.array(v.number()) })),
   unchanged: v.optional(v.number()),
   dismissed: v.optional(v.boolean()),
@@ -41,6 +42,8 @@ const itemDetailsSchema = v.looseObject({
   sidecars: v.optional(v.array(v.string())),
   art: v.optional(v.array(v.string())),
   removable: v.optional(v.boolean()),
+  replaceable: v.optional(v.boolean()),
+  compared: v.optional(v.array(v.string())),
   takesName: v.optional(v.boolean()),
   hardlinked: v.optional(v.boolean()),
   results: v.optional(v.record(v.string(), v.string())),
@@ -343,10 +346,21 @@ export function failUnreadableLibraryFileOperation(id: number) {
   ).run(UNREADABLE_OPERATION, now, now, id);
 }
 
-// An operation keeps a duplicate file until the user asks to remove it. The
-// operation then runs again over just those files, each checked again before
-// it is removed. Files a stopped operation never reached stay where they are.
-export function reopenToRemoveDuplicates(id: string | number, unfinishedReason: string) {
+// An operation keeps a duplicate file until the user asks to remove it, and a
+// worse Library copy until the user asks to replace it. The operation then
+// runs again over just those files, each checked again before anything
+// changes. Files a stopped operation never reached stay where they are.
+const REVIEWS = {
+  "remove-source": { status: "duplicate", flag: "$.removable", progress: "removingSources" },
+  "replace-library": { status: "skipped", flag: "$.replaceable", progress: "replacing" },
+};
+
+export function reopenForReview(
+  id: string | number,
+  action: keyof typeof REVIEWS,
+  unfinishedReason: string,
+) {
+  const { status, flag, progress } = REVIEWS[action];
   return db
     .transaction(() => {
       const operation = getLibraryFileOperation(id);
@@ -361,30 +375,45 @@ export function reopenToRemoveDuplicates(id: string | number, unfinishedReason: 
       const requested = db
         .prepare(
           `UPDATE library_file_operation_items
-       SET status = 'pending', details_json = json_set(details_json, '$.action', 'remove-source'), updated_at = ?
-       WHERE operation_id = ? AND status = 'duplicate' AND json_extract(details_json, '$.removable') = 1`,
+       SET status = 'pending', details_json = json_set(details_json, '$.action', ?), updated_at = ?
+       WHERE operation_id = ? AND status = ? AND json_extract(details_json, ?) = 1`,
         )
-        .run(Date.now(), operation.id).changes;
+        .run(action, Date.now(), operation.id, status, flag).changes;
       if (!requested) return false;
       db.prepare(
         `UPDATE library_file_operation_items SET status = 'skipped', reason = ?, updated_at = ?
        WHERE operation_id = ? AND (status = 'new'
-         OR (status = 'pending' AND COALESCE(json_extract(details_json, '$.action'), '') != 'remove-source'))`,
-      ).run(unfinishedReason, Date.now(), operation.id);
+         OR (status = 'pending' AND COALESCE(json_extract(details_json, '$.action'), '') != ?))`,
+      ).run(unfinishedReason, Date.now(), operation.id, action);
       updateLibraryFileOperation(operation.id, {
         status: "running",
-        summary: { finished: false, removingSources: requested },
+        summary: { finished: false, [progress]: requested },
       });
       return true;
     })
     .immediate();
 }
 
-export function restoreUnremovedDuplicates(id: string | number) {
-  db.prepare(
-    `UPDATE library_file_operation_items SET status = 'duplicate', updated_at = ?
-     WHERE operation_id = ? AND status = 'pending' AND json_extract(details_json, '$.action') = 'remove-source'`,
-  ).run(Date.now(), Number(id));
+export function restoreUnfinishedReview(id: string | number) {
+  const restore = db.prepare(
+    `UPDATE library_file_operation_items SET status = ?, updated_at = ?
+     WHERE operation_id = ? AND status = 'pending' AND json_extract(details_json, '$.action') = ?`,
+  );
+  for (const [action, { status }] of Object.entries(REVIEWS)) {
+    restore.run(status, Date.now(), Number(id), action);
+  }
+}
+
+export function countReplaceableCopies(id: string | number) {
+  return (
+    db
+      .prepare<[number], number>(
+        `SELECT COUNT(*) FROM library_file_operation_items
+     WHERE operation_id = ? AND status = 'skipped' AND json_extract(details_json, '$.replaceable') = 1`,
+      )
+      .pluck()
+      .get(Number(id)) ?? 0
+  );
 }
 
 export function countRemovableDuplicates(id: string | number) {
