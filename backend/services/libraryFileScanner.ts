@@ -1118,7 +1118,6 @@ function persistIndexedAlbumAndTrack(params: {
       !album.metadata_json?.includes('"requestedRelease"')
         ? { fromFile: params.filePath }
         : "keep",
-    origin: "file",
     syncSearch: params.effectiveSyncSearch,
   });
   const media = upsertLibraryMediaFile({

@@ -1231,36 +1231,6 @@ test("upgrading moves download attempts, cancellations, and rejected sources out
   );
 });
 
-test("upgrading remembers which songs a file put on an album", () => {
-  const db = new Database(":memory:");
-  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-  const step = migrations.findIndex(({ name }) => name === "recordSongsFilesPutOnAlbums");
-  migrate(db, migrations.slice(0, step));
-  db.exec(`
-    INSERT INTO library_artists (id, identity_key, name, created_at, updated_at) VALUES (1, 'a', 'Artist', 1, 1);
-    INSERT INTO library_albums (id, identity_key, artist_id, title, created_at, updated_at)
-      VALUES (1, 'b', 1, 'Album', 1, 1);
-  `);
-  const track = db.prepare(
-    `INSERT INTO library_tracks (id, identity_key, title, metadata_json, created_at, updated_at)
-     VALUES (?, ?, 'Song', ?, 1, 1)`,
-  );
-  const link = db.prepare(
-    "INSERT INTO library_album_tracks (album_id, track_id, track_number, created_at) VALUES (1, ?, ?, 1)",
-  );
-  for (const [index, metadata] of ['{"tags":{}}', "{}", "null", null, "not json"].entries()) {
-    track.run(index + 1, `song:${index}`, metadata);
-    link.run(index + 1, index + 1);
-  }
-
-  migrate(db);
-
-  assert.deepEqual(
-    db.prepare("SELECT from_file FROM library_album_tracks ORDER BY track_id").pluck().all(),
-    [1, 0, 0, 0, 0],
-  );
-});
-
 test("upgrading drops covers stored in Library tags and keeps everything else", () => {
   const db = new Database(":memory:");
   db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");

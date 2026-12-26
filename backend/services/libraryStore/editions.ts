@@ -904,9 +904,9 @@ function applyAlbumTrackMoves(albumId: number, moves: TrackPositionMove[]) {
   if (moves.length === 0) return;
   const readLink = db.prepare<
     [number, number, number, number],
-    Pick<LibraryAlbumTracksRow, "monitored" | "from_file">
+    Pick<LibraryAlbumTracksRow, "monitored" | "saved">
   >(
-    `SELECT monitored, from_file FROM library_album_tracks
+    `SELECT monitored, saved FROM library_album_tracks
        WHERE album_id = ? AND track_id = ? AND disc_number = ? AND track_number = ?`,
   );
   const removePos = db.prepare<[number, number, number, number]>(
@@ -915,7 +915,7 @@ function applyAlbumTrackMoves(albumId: number, moves: TrackPositionMove[]) {
   );
   const insertPos = db.prepare<[number, number, number, number, number, number, number]>(
     `INSERT OR IGNORE INTO library_album_tracks
-     (album_id, track_id, disc_number, track_number, monitored, from_file, created_at)
+     (album_id, track_id, disc_number, track_number, monitored, saved, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   );
   const timestamp = now();
@@ -933,7 +933,7 @@ function applyAlbumTrackMoves(albumId: number, moves: TrackPositionMove[]) {
       move.discNumber,
       move.trackNumber,
       link?.monitored ?? 1,
-      link?.from_file ?? 0,
+      link?.saved ?? 0,
       timestamp,
     );
   }

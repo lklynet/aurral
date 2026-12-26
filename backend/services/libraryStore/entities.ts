@@ -854,13 +854,12 @@ const updateAlbumTrackPositionStmt = db.prepare<[number, number, number, number,
        AND media.available = 1 AND media.path != ?
    )`,
 );
-const updateAlbumTrackOriginStmt = db.prepare<{
-  fromFile: number;
+const markAlbumTrackSavedStmt = db.prepare<{
   albumId: number;
   trackId: number;
 }>(
-  `UPDATE library_album_tracks SET from_file = @fromFile
-   WHERE album_id = @albumId AND track_id = @trackId AND from_file != @fromFile`,
+  `UPDATE library_album_tracks SET saved = 1
+   WHERE album_id = @albumId AND track_id = @trackId AND saved = 0`,
 );
 const insertAlbumTrackLinkStmt = db.prepare<[number, number, number, number, number, number]>(
   `INSERT OR IGNORE INTO library_album_tracks
@@ -889,9 +888,8 @@ type AlbumTrackLink = {
   trackNumber?: number;
   monitored?: boolean;
   position?: "append" | "keep" | { fromFile: string };
-  // What put the song on the album. Cleanup lets go of a song a file put there once that file is gone, and keeps
-  // one a person saved. Left out, a song already on the album keeps what it has.
-  origin?: "file" | "saved";
+  // A person put the song on the album, so it stays there without its file.
+  saved?: true;
   syncSearch?: boolean;
 };
 
@@ -933,12 +931,7 @@ function writeAlbumTrackLink({
 export function linkLibraryAlbumTrack(link: AlbumTrackLink) {
   const changed = runInTransaction(() => {
     const written = writeAlbumTrackLink(link);
-    if (link.origin)
-      updateAlbumTrackOriginStmt.run({
-        fromFile: Number(link.origin === "file"),
-        albumId: link.albumId,
-        trackId: link.trackId,
-      });
+    if (link.saved) markAlbumTrackSavedStmt.run({ albumId: link.albumId, trackId: link.trackId });
     if (written) touchLibraryAlbum(link.albumId);
     if (link.syncSearch !== false) syncLibrarySearchTrack(link.trackId);
     return written;
@@ -977,8 +970,8 @@ export function rekeyLibraryTrack(trackId: number, identityKey: string | null) {
         return { id, changed: true };
       }
       db.prepare<[number, number, number]>(
-        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, monitored, from_file, created_at)
-       SELECT link.album_id, ?, link.disc_number, link.track_number, link.monitored, link.from_file, link.created_at
+        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, monitored, saved, created_at)
+       SELECT link.album_id, ?, link.disc_number, link.track_number, link.monitored, link.saved, link.created_at
        FROM library_album_tracks AS link
        WHERE link.track_id = ? AND NOT EXISTS (
          SELECT 1 FROM library_album_tracks AS kept
@@ -986,12 +979,14 @@ export function rekeyLibraryTrack(trackId: number, identityKey: string | null) {
        )`,
       ).run(target.id, id, target.id);
       db.prepare<[number, number]>(
-        `UPDATE library_album_tracks
-         SET monitored = 1
-         WHERE track_id = ? AND album_id IN (
-           SELECT album_id FROM library_album_tracks WHERE track_id = ? AND monitored = 1
-         )`,
-      ).run(target.id, id);
+        `UPDATE library_album_tracks AS kept
+         SET monitored = MAX(kept.monitored, merged.monitored), saved = MAX(kept.saved, merged.saved)
+         FROM (
+           SELECT album_id, MAX(monitored) AS monitored, MAX(saved) AS saved
+           FROM library_album_tracks WHERE track_id = ? GROUP BY album_id
+         ) AS merged
+         WHERE kept.track_id = ? AND kept.album_id = merged.album_id`,
+      ).run(id, target.id);
       db.prepare<[number, number]>(
         "UPDATE library_media_files SET track_id = ? WHERE track_id = ?",
       ).run(target.id, id);
@@ -1051,8 +1046,8 @@ export function rekeyLibraryAlbum(albumId: number, identityKey: string | null) {
         return { id, changed: true };
       }
       db.prepare<[number, number, number]>(
-        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, monitored, from_file, created_at)
-       SELECT ?, link.track_id, link.disc_number, link.track_number, link.monitored, link.from_file, link.created_at
+        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, monitored, saved, created_at)
+       SELECT ?, link.track_id, link.disc_number, link.track_number, link.monitored, link.saved, link.created_at
        FROM library_album_tracks AS link
        WHERE link.album_id = ? AND NOT EXISTS (
          SELECT 1 FROM library_album_tracks AS kept
@@ -1061,12 +1056,14 @@ export function rekeyLibraryAlbum(albumId: number, identityKey: string | null) {
        )`,
       ).run(target.id, id, target.id);
       db.prepare<[number, number]>(
-        `UPDATE library_album_tracks
-         SET monitored = 1
-         WHERE album_id = ? AND track_id IN (
-           SELECT track_id FROM library_album_tracks WHERE album_id = ? AND monitored = 1
-         )`,
-      ).run(target.id, id);
+        `UPDATE library_album_tracks AS kept
+         SET monitored = MAX(kept.monitored, merged.monitored), saved = MAX(kept.saved, merged.saved)
+         FROM (
+           SELECT track_id, MAX(monitored) AS monitored, MAX(saved) AS saved
+           FROM library_album_tracks WHERE album_id = ? GROUP BY track_id
+         ) AS merged
+         WHERE kept.album_id = ? AND kept.track_id = merged.track_id`,
+      ).run(id, target.id);
       db.prepare<[number, number]>(
         "UPDATE library_media_files SET album_id = ? WHERE album_id = ?",
       ).run(target.id, id);

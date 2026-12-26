@@ -94,13 +94,15 @@ function repairLibraryFileAlbums() {
 // An album lists its release's tracks and the songs it has files for. One
 // somebody asked for keeps the songs saved to it, and lets go of a song it
 // does not list once that song's files are gone, as when a file is retagged
-// as another recording.
+// as another recording. A song scanned from a file keeps the file's tags.
 const UNFILED_ALBUM_TRACKS = `FROM library_album_tracks AS link
    JOIN library_albums AS album ON album.id = link.album_id
    JOIN library_tracks AS track ON track.id = link.track_id
    WHERE (NOT ${albumIsOwned("album")} OR (json_valid(album.metadata_json)
        AND json_extract(album.metadata_json, '$.trackList.release') IS NOT NULL
-       AND link.from_file = 1))
+       AND link.saved = 0
+       AND json_valid(track.metadata_json)
+       AND json_type(track.metadata_json, '$.tags') IS NOT NULL))
      AND NOT EXISTS (
        SELECT 1 FROM library_media_files AS media
        WHERE media.track_id = link.track_id AND (media.album_id = link.album_id OR media.album_id IS NULL)
@@ -458,20 +460,22 @@ export function mergeReleaseKeyedLibraryAlbums() {
   db.transaction(() => {
     for (const pair of pairs) {
       db.prepare<[number, number, number]>(
-        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, monitored, from_file, created_at)
-         SELECT ?, link.track_id, link.disc_number, link.track_number, link.monitored, link.from_file, link.created_at
+        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, monitored, saved, created_at)
+         SELECT ?, link.track_id, link.disc_number, link.track_number, link.monitored, link.saved, link.created_at
          FROM library_album_tracks AS link
          WHERE link.album_id = ? AND NOT EXISTS (
            SELECT 1 FROM library_album_tracks AS kept WHERE kept.album_id = ? AND kept.track_id = link.track_id
          )`,
       ).run(pair.albumId, pair.duplicateId, pair.albumId);
       db.prepare<[number, number]>(
-        `UPDATE library_album_tracks
-         SET monitored = 1
-         WHERE album_id = ? AND track_id IN (
-           SELECT track_id FROM library_album_tracks WHERE album_id = ? AND monitored = 1
-         )`,
-      ).run(pair.albumId, pair.duplicateId);
+        `UPDATE library_album_tracks AS kept
+         SET monitored = MAX(kept.monitored, merged.monitored), saved = MAX(kept.saved, merged.saved)
+         FROM (
+           SELECT track_id, MAX(monitored) AS monitored, MAX(saved) AS saved
+           FROM library_album_tracks WHERE album_id = ? GROUP BY track_id
+         ) AS merged
+         WHERE kept.album_id = ? AND kept.track_id = merged.track_id`,
+      ).run(pair.duplicateId, pair.albumId);
       db.prepare<[number, number]>(
         "UPDATE library_media_files SET album_id = ? WHERE album_id = ?",
       ).run(pair.albumId, pair.duplicateId);
