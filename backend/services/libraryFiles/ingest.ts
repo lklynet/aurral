@@ -615,7 +615,16 @@ function buildIdenticalCopyResult(
     : { status: "duplicate", targetPath, reason: "The Library already has this file.", details };
 }
 
+const fileStamps = (...files: string[]) =>
+  Promise.all(
+    files.map(async (file) => {
+      const { size, mtimeMs } = await fs.stat(file);
+      return `${size}:${mtimeMs}`;
+    }),
+  );
+
 async function buildSameRecordingResult(
+  sourcePath: string,
   mode: TransferMode,
   recording: Recording,
   candidates: string[],
@@ -623,12 +632,21 @@ async function buildSameRecordingResult(
   details: Record<string, unknown>,
 ) {
   const verdict = await compareWithLibrary(recording, candidates, title);
+  if (verdict.better) {
+    const compared = await fileStamps(sourcePath, verdict.targetPath);
+    return {
+      status: "skipped",
+      targetPath: verdict.targetPath,
+      reason: verdict.reason,
+      details: { ...details, replaceable: true, compared },
+    };
+  }
   if (verdict.reason) {
     return {
       status: "skipped",
       targetPath: verdict.targetPath,
       reason: verdict.reason,
-      details: verdict.better ? { ...details, replaceable: true } : details,
+      details,
     };
   }
   return {
@@ -666,6 +684,7 @@ async function planTakenTarget(params: {
       });
   if (occupant) {
     return buildSameRecordingResult(
+      params.sourcePath,
       params.mode,
       params.recording,
       [params.taken],
@@ -747,6 +766,7 @@ async function planPlacedTarget(params: {
     const identical = await findIdenticalLibraryCopy(sourcePath, match.files);
     if (identical) return buildIdenticalCopyResult(operation.options.mode, identical, details);
     return buildSameRecordingResult(
+      sourcePath,
       operation.options.mode,
       recording,
       match.files,
@@ -1077,13 +1097,13 @@ async function removeKeptSource(item: FiledItem) {
   };
 }
 
-async function canReplaceLibraryCopy(source: string, old: string, target: string, title: string) {
+async function whyKeepLibraryCopy(item: FiledItem, target: string) {
+  const { sourcePath: source, targetPath: old } = item;
   if (!(await fileExists(old))) {
     return "The Library copy is missing. Import again to file this one.";
   }
-  const verdict = await compareWithLibrary(await readRecording(source), [old], title);
-  if (!verdict.better) {
-    return verdict.reason || "The Library's copy is now as good as this one.";
+  if (String(await fileStamps(source, old)) !== String(item.details.compared)) {
+    return "One of the files changed since the import. Import again to compare them.";
   }
   return target !== old && (await fileExists(target)) ? TAKEN_NAME_REASON : null;
 }
@@ -1111,8 +1131,8 @@ async function placeOverLibraryCopy(
   }
 }
 
-// Replacing a Library copy the user asked to replace compares the two files
-// again. The new file is in place before the old one goes, so a stop at any
+// The import matched and compared the two files, so a file that changed since
+// then is not replaced. The new file is in place before the old one goes, so a stop at any
 // point leaves a playable file, and running it again finishes the job.
 async function replaceLibraryCopy({ options: { mode } }: LibraryFileOperation, item: FiledItem) {
   const { sourcePath: source, targetPath: old } = item;
@@ -1123,7 +1143,7 @@ async function replaceLibraryCopy({ options: { mode } }: LibraryFileOperation, i
     return { status: "skipped", reason: "The source file is gone.", details };
   }
   if (!(await filesIdentical(source, target).catch(() => false))) {
-    const reason = await canReplaceLibraryCopy(source, old, target, details.title);
+    const reason = await whyKeepLibraryCopy(item, target);
     if (reason) return { status: "skipped", reason, details };
     try {
       await placeOverLibraryCopy(source, old, target, mode);

@@ -1014,29 +1014,35 @@ for (const mode of ["move", "copy", "hardlink"]) {
   });
 }
 
-test("a Library copy that changed since the ingest is not replaced by a worse file", async () => {
-  const tags = { artist: "Changed", album: "Album", title: "Song", track: "1" };
-  const library = await libraryTrack(path.join("Changed", "Album", "01 - Song.mp3"), tags, {
-    seconds: 2,
-    bitrate: "96k",
-  });
-  const source = newSource();
-  const offered = await makeTrack(path.join(source, "song.mp3"), tags, {
-    seconds: 2,
-    bitrate: "192k",
-  });
-  const id = await ingest(source, "move");
-  await apply(id);
-  await makeTrack(library, tags, { seconds: 2, bitrate: "320k" });
-  const upgraded = await readFile(library);
+for (const changed of ["Library copy", "source"]) {
+  test(`nothing is replaced when the ${changed} became another song since the ingest`, async () => {
+    const tags = { artist: "Changed", album: changed, title: "Song", track: "1" };
+    const library = await libraryTrack(path.join("Changed", changed, "01 - Song.mp3"), tags, {
+      seconds: 2,
+      bitrate: "96k",
+    });
+    const source = newSource();
+    const offered = await makeTrack(path.join(source, "song.mp3"), tags, {
+      seconds: 2,
+      bitrate: "192k",
+    });
+    const id = await ingest(source, "move");
+    await apply(id);
+    await makeTrack(
+      changed === "source" ? offered : library,
+      { ...tags, title: "Another" },
+      { seconds: 2, bitrate: changed === "source" ? "256k" : "64k" },
+    );
+    const before = await readFile(library);
 
-  await operations.replaceLibraryCopies(id);
-  const [item] = await apply(id);
+    await operations.replaceLibraryCopies(id);
+    const [item] = await apply(id);
 
-  assert.equal(requireValue(item).status, "skipped");
-  assert.deepEqual(await readFile(library), upgraded);
-  assert.equal(await exists(offered), true);
-});
+    assert.equal(requireValue(item).status, "skipped");
+    assert.deepEqual(await readFile(library), before);
+    assert.equal(await exists(offered), true);
+  });
+}
 
 test("a source at a higher bitrate than the Library's copy is listed, never offered for removal", async () => {
   const tags = { artist: "Bitrate", album: "Album", title: "Song", track: "1" };

@@ -43,6 +43,7 @@ const itemDetailsSchema = v.looseObject({
   art: v.optional(v.array(v.string())),
   removable: v.optional(v.boolean()),
   replaceable: v.optional(v.boolean()),
+  compared: v.optional(v.array(v.string())),
   takesName: v.optional(v.boolean()),
   hardlinked: v.optional(v.boolean()),
   results: v.optional(v.record(v.string(), v.string())),
