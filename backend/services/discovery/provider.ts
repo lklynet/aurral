@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { dbOps, userOps } from "../../db/helpers/index.ts";
 import * as v from "valibot";
 import { listenbrainzRequest } from "../apiClients/index.ts";
@@ -37,7 +38,6 @@ import {
   getDiscoveryRecommendationPoolLimit,
   getDiscoveryNetworkConcurrency,
   getDiscoveryRecommendationSeedLimit,
-  createDiscoveryRunId,
   interleaveLists,
   mapWithConcurrency,
   DISCOVERY_QUALITY_ENRICHED,
@@ -268,7 +268,7 @@ export const updateDiscoveryCache = async (
       lastUpdated: runStartedAt,
       recommendationQuality: DISCOVERY_QUALITY_ENRICHED,
       isEnriching: false,
-      discoveryRunId: createDiscoveryRunId(),
+      discoveryRunId: randomUUID(),
       enrichmentStartedAt: null,
       enrichmentCompletedAt: runStartedAt,
       enrichmentProgressMessage: null,
@@ -552,7 +552,7 @@ const refreshFromListening = async (
   dbOps.updateDiscoveryCache(
     {
       ...result,
-      discoveryRunId: createDiscoveryRunId(),
+      discoveryRunId: randomUUID(),
       metadata: { listeningThrough: startedAt },
     },
     namespace,
@@ -583,7 +583,7 @@ const refreshPersonalProfile = async (
       {
         ...result,
         recommendationQuality: DISCOVERY_QUALITY_ENRICHED,
-        discoveryRunId: createDiscoveryRunId(),
+        discoveryRunId: randomUUID(),
         metadata: { listeningThrough: startedAt, lastRunStartedAt: startedAt },
       },
       namespace,
