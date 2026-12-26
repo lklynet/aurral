@@ -236,6 +236,7 @@ function assessCandidateTrackPosition(
         title: request.trackName,
         trackNumber: request.trackNumber,
         albumTrackTitles: request.albumTrackTitles,
+        discNumber: request.discNumber,
       },
       actualTrackNumber,
       candidate.discNumber,
