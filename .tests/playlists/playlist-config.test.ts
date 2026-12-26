@@ -707,6 +707,33 @@ test("preserves rich track metadata when static playlists are updated", () => {
   });
 });
 
+test("playlist edits keep the first matching membership for the same job and recording", () => {
+  const track = { artistName: "Artist", trackName: "Song" };
+  const playlist = flowPlaylistConfig.createStaticPlaylist({
+    name: "Recordings",
+    tracks: [
+      { ...track, canonicalJobId: "job" },
+      { ...track, trackMbid: "live" },
+      { ...track, trackMbid: "studio", albumName: "First" },
+      { ...track, trackMbid: "studio", albumName: "Second" },
+      { ...track, trackName: "Other\u0001Title", albumName: "Album" },
+    ],
+  });
+  const updated = requireFixture(
+    flowPlaylistConfig.updateStaticPlaylist(playlist.id, {
+      tracks: [
+        { ...track, trackName: "Other", albumName: "Title\u0001Album" },
+        { ...track, trackName: "SONG", trackMbid: "studio", albumName: "Second" },
+        { ...track, canonicalJobId: "job" },
+      ],
+    }),
+  );
+  assert.deepEqual(
+    updated.tracks.map((entry) => entry.membershipId),
+    [4, 2, 0].map((index) => requireFixture(playlist.tracks[index]).membershipId),
+  );
+});
+
 test("tracksShareMembership matches artist and song across album differences", () => {
   assert.equal(
     tracksShareMembership(
