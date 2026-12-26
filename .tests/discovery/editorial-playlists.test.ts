@@ -1272,11 +1272,16 @@ test("Listening History flows follow recent listening each time they run", async
     seeds.push(artist);
     return [];
   };
+  source._pickTrack = async (name) => ({ trackName: `${name} Song` });
   const flow = { ownerUserId: OWNER.id, recentListening: true, relatedArtists: ["Pinned"] };
   const context = { ownerUserId: OWNER.id };
 
   synchronizeDiscoveryCacheFromWorker({ basedOn: [{ name: "Slowdive", source: "listenbrainz" }] });
-  await source.getFocusTracks(4, flow, context);
+  const tracks = await source.getFocusTracks(4, flow, context);
+  assert.deepEqual(
+    tracks.map((track) => track.artistName),
+    ["Pinned"],
+  );
   synchronizeDiscoveryCacheFromWorker({ basedOn: [{ name: "Ride", source: "listenbrainz" }] });
   await source.getFocusTracks(4, flow, context);
   synchronizeDiscoveryCacheFromWorker({ basedOn: [] });

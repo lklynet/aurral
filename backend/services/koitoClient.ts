@@ -61,14 +61,28 @@ export function getKoitoListenBrainzBaseUrl(baseUrl: unknown) {
   return normalized ? `${normalized}/apis/listenbrainz` : "";
 }
 
+type KoitoConnection = {
+  userId: number;
+  baseUrl: string | null;
+  token: string;
+  connectionRevision: string | null;
+};
+
 const koitoRequest = koitoLimiter.wrap(
   async (
     baseUrl: unknown,
     path: string,
-    params: Record<string, string | number> = {},
+    params: Record<string, string | number>,
+    connection?: KoitoConnection,
   ): Promise<unknown> => {
     const normalizedBaseUrl = normalizeKoitoBaseUrl(baseUrl);
-    const cacheKey = `koito:${normalizedBaseUrl}:${path}:${JSON.stringify(params)}`;
+    // A user's discovery URL can differ from their scrobble destination.
+    const auth =
+      connection && normalizeKoitoBaseUrl(connection.baseUrl) === normalizedBaseUrl
+        ? connection
+        : undefined;
+    const scope = auth ? `${auth.userId}:${auth.connectionRevision}` : "public";
+    const cacheKey = `koito:${scope}:${normalizedBaseUrl}:${path}:${JSON.stringify(params)}`;
     const cached = koitoCache.get(cacheKey);
     if (cached) return cached;
     const inflight = koitoInflightRequests.get(cacheKey);
@@ -80,6 +94,7 @@ const koitoRequest = koitoLimiter.wrap(
         try {
           const response = await http.get(`${normalizedBaseUrl}${path}`, {
             query: params,
+            ...(auth && { headers: { Authorization: `Token ${auth.token}` } }),
             timeoutMs: KOITO_TIMEOUT_MS,
           });
           koitoCache.set(cacheKey, response.data);
@@ -109,7 +124,11 @@ const koitoRequest = koitoLimiter.wrap(
   },
 );
 
-export async function fetchKoitoTopArtists(baseUrl: unknown, limit = 50) {
+export async function fetchKoitoTopArtists(
+  baseUrl: unknown,
+  limit = 50,
+  connection?: KoitoConnection,
+) {
   const validation = validateExternalUrl(baseUrl);
   if (!validation.valid) {
     throw new Error(validation.error || "Invalid Koito URL");
@@ -121,11 +140,16 @@ export async function fetchKoitoTopArtists(baseUrl: unknown, limit = 50) {
   while (artists.length < boundedLimit) {
     const data = v.parse(
       koitoTopArtistsSchema,
-      await koitoRequest(validation.url, "/apis/web/v1/top/artists", {
-        period: "month",
-        page,
-        limit: Math.min(KOITO_DEFAULT_LIMIT, boundedLimit - artists.length),
-      }),
+      await koitoRequest(
+        validation.url,
+        "/apis/web/v1/top/artists",
+        {
+          period: "month",
+          page,
+          limit: Math.min(KOITO_DEFAULT_LIMIT, boundedLimit - artists.length),
+        },
+        connection,
+      ),
     );
     const items = data.items ?? [];
     if (items.length === 0) break;

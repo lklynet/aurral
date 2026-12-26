@@ -3,6 +3,7 @@ import { test } from "vite-plus/test";
 import {
   buildAlbumHeaderMeta,
   mergeReleaseDetails,
+  resolveAlbumTitle,
 } from "../../frontend/src/pages/ArtistDetails/utils.ts";
 
 const text = (segments: ReturnType<typeof buildAlbumHeaderMeta>) =>
@@ -67,4 +68,14 @@ test("a partly owned album counts its available tracks like the library cards", 
     durationMs: 0,
   });
   assert.deepEqual(complete, [{ text: "15 tracks", partial: false }]);
+});
+
+test("loading multiple editions preserves the owned title unless previewing another release", () => {
+  const titles = {
+    libraryTitle: "GHOST CITY TOKYO (digital edition)",
+    releaseTitle: "幽霊東京",
+    seedTitle: undefined,
+  };
+  assert.equal(resolveAlbumTitle({ ...titles, previewRelease: undefined }), titles.libraryTitle);
+  assert.equal(resolveAlbumTitle({ ...titles, previewRelease: "alternate" }), titles.releaseTitle);
 });

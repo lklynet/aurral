@@ -69,6 +69,7 @@ import {
   enqueueUserDiscoveryRefreshes,
 } from "./userRefreshRequests.ts";
 import { fetchKoitoTopArtists } from "../koitoClient.ts";
+import { scrobbleConnectionStore } from "../scrobbleConnectionStore.ts";
 import {
   recordDiscoveryRefreshStarted,
   recordDiscoveryUpdated,
@@ -83,6 +84,7 @@ type DiscoveryUser = NonNullable<ReturnType<typeof userOps.getUserById>>;
 type ListenHistoryArtist = { mbid: string | null; artistName: string; playcount: number };
 
 const fetchListenHistoryArtists = async (
+  userId: number,
   provider: ListenHistoryProvider,
   account: string,
 ): Promise<ListenHistoryArtist[]> => {
@@ -109,7 +111,8 @@ const fetchListenHistoryArtists = async (
       .filter((artist) => artist.artistName);
   }
 
-  return fetchKoitoTopArtists(account, 50);
+  const connection = scrobbleConnectionStore.getConnection(userId, "koito");
+  return fetchKoitoTopArtists(account, 50, connection ? { userId, ...connection } : undefined);
 };
 
 export const rerankCachedRecommendations = ({
@@ -313,7 +316,7 @@ const collectUserSeeds = async (
       const account = history[provider];
       if (!account) return [];
       try {
-        const artists = await fetchListenHistoryArtists(provider, account);
+        const artists = await fetchListenHistoryArtists(user.id, provider, account);
         return adjustScrobbleCounts(user.id, provider, account, artists).map((artist) => ({
           ...artist,
           source: provider,
