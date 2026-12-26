@@ -891,6 +891,20 @@
       }
     }
   },
+  "playlist radio": {
+    "queries": {
+      "cold": 40,
+      "warm": 32
+    },
+    "bytes": 12448,
+    "scans": [],
+    "calls": {
+      "metadata": {
+        "cold": 3,
+        "warm": 0
+      }
+    }
+  },
   "smart playlist editor": {
     "queries": {
       "cold": 28,

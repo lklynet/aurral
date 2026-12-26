@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { db } from "../../config/db-sqlite.ts";
+import { libraryTagsByPath } from "../libraryTrackLookup.ts";
 import { playlistJobEntries } from "./playlistJobs.ts";
 import { flowPlaylistConfig } from "./flowPlaylistConfig.ts";
 import type { PlaylistTrack } from "./playlistTracks.ts";
@@ -125,4 +126,17 @@ export async function collectPlaylistFileTracks(entityId: string) {
     if (resolved) tracks.push(resolved);
   }
   return tracks;
+}
+
+/** The Library tracks a playlist or flow plays, in its order. */
+export function playlistLibraryTrackIds(entityId: string) {
+  const staticPlaylist = flowPlaylistConfig.getStaticPlaylist(entityId);
+  const jobs = playlistJobEntries(staticPlaylist ?? { id: entityId });
+  const tags = libraryTagsByPath(jobs.map(({ job }) => job.finalPath));
+  return [
+    ...new Set([
+      ...(staticPlaylist?.tracks ?? []).flatMap((track) => track.libraryTrackId ?? []),
+      ...[...tags.values()].map((track) => track.libraryTrackId),
+    ]),
+  ];
 }

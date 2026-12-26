@@ -564,7 +564,9 @@ export async function startPerfApp({ artists }: { artists: number }) {
       const response = await fetch(url, {
         headers,
         method: scenario.method,
-        body: JSON.stringify(scenario.json),
+        body: JSON.stringify(
+          typeof scenario.json === "function" ? scenario.json(context) : scenario.json,
+        ),
       });
       const body = await response.text();
       if (

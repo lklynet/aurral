@@ -713,7 +713,11 @@ function PlaylistDetail({
       : visible;
   }, [hiddenTrackIds, savedTracks, playlist.importSource]);
   const playbackSource = playlistPlaybackSource(playlist, source);
-  const playback = usePlaylistTrackPlayback({ tracks, playbackSource });
+  const playback = usePlaylistTrackPlayback({
+    tracks,
+    playbackSource,
+    radio: { seed: { playlistId: playlist.id }, label: playlist.name },
+  });
   const [editOpen, setEditOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteTracks, setDeleteTracks] = useState(false);

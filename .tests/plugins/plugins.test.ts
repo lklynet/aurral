@@ -1032,6 +1032,53 @@ test("a radio plugin picks a song's radio, minus tracks Aurral can't play there"
   assert.deepEqual(await radioFor(seed!, { exclude: [String(queued)] }), [third, first, second]);
 });
 
+test("album and playlist radio reach only a radio plugin that takes several songs", async () => {
+  const [first, second, picked, other] = libraryTracks("Portishead", 4);
+  const [albumTrack] = libraryTracks("Morcheeba", 1);
+  const album = db
+    .prepare<[number], { id: string }>(
+      "SELECT CAST(album_id AS TEXT) AS id FROM library_album_tracks WHERE track_id = ?",
+    )
+    .get(albumTrack!)!;
+  const radio = (seed: Parameters<typeof buildRadio>[0]["seed"]) =>
+    buildRadio({
+      userId: owner.id,
+      user: owner,
+      seed,
+      limit: 2,
+      similarArtists: async () => [],
+    });
+  const answerFor = (seeds: number[]) => {
+    const expected = JSON.stringify({ trackId: seeds[0], trackIds: seeds });
+    const trackIds = JSON.stringify([...seeds, picked, other]);
+    return radioReturning(
+      `JSON.stringify(input.seed) === '${expected}' ? { trackIds: ${trackIds} } : null`,
+    );
+  };
+  const songs = { trackIds: [first, second].map(String) };
+
+  await install("mix", { radio: { multiTrackSeed: true } }, answerFor([first!, second!]));
+  await turnOn("mix");
+  assert.deepEqual(await radio({ ...songs, artists: [{ name: "Not in the Library" }] }), [
+    picked,
+    other,
+  ]);
+
+  await install("mix", { radio: { multiTrackSeed: true } }, answerFor([albumTrack!]));
+  await turnOn("mix");
+  assert.deepEqual(await radio({ albumIds: [album.id] }), [picked, other]);
+
+  await install("mix", { radio: true }, radioReturning("{ throw new Error('called') }"));
+  await turnOn("mix");
+  await radio(songs);
+  await radio({ albumIds: [album.id] });
+  assert.equal(
+    db.prepare<[], { error: string | null }>("SELECT last_error AS error FROM plugins").get()
+      ?.error,
+    null,
+  );
+});
+
 for (const [name, body] of [
   ["returns null", "null"],
   ["returns too few tracks", "({ trackIds: [] })"],
