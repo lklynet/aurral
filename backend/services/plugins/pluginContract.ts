@@ -14,6 +14,7 @@ export const PLUGIN_HOST_FEATURES = [
   "libraryEvents",
   "playbackEvents",
   "playerControl",
+  "downloadReview",
 ] as const;
 
 export type PluginHostFeature = (typeof PLUGIN_HOST_FEATURES)[number];
