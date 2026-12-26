@@ -1,5 +1,6 @@
 import { useState } from "react";
 import ArtworkImage from "./ArtworkImage";
+import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
 import { ConfirmModal } from "./ConfirmModal";
 import { DotLoader } from "./DotLoader";
 import { ChevronRight, ExternalLink, Music, Play } from "./icons";
@@ -252,22 +253,26 @@ function PluginFormSection({
 }
 
 function RowLeading({ item, onPlay }: { item: PluginItem; onPlay: (item: PluginItem) => void }) {
-  if (item.availableTracks > 0) {
-    return (
-      <TooltipButton
-        label={`Play ${item.title}`}
-        className="btn btn-secondary plugin-row__play"
-        onClick={() => onPlay(item)}
-      >
-        <Play aria-hidden="true" fill="currentColor" />
-      </TooltipButton>
-    );
-  }
-  if (!item.artworkUrl) return null;
-  return (
+  const cover = item.artworkUrl ? (
     <span className="plugin-row__art" aria-hidden="true">
-      <ArtworkImage src={item.artworkUrl} sizes="40px" alt="" loading="lazy" />
+      <ArtworkImage
+        src={resolveAuthenticatedApiAssetUrl(item.artworkUrl)}
+        sizes="40px"
+        alt=""
+        loading="lazy"
+      />
     </span>
+  ) : null;
+  if (item.availableTracks === 0) return cover;
+  return (
+    <TooltipButton
+      label={`Play ${item.title}`}
+      className={`btn ${cover ? "btn-ghost plugin-row__cover-play" : "btn-secondary plugin-row__play"}`}
+      onClick={() => onPlay(item)}
+    >
+      {cover}
+      <Play aria-hidden="true" fill="currentColor" />
+    </TooltipButton>
   );
 }
 
@@ -340,7 +345,12 @@ function PluginFeaturedItems({
           <article key={item.id} className="plugin-featured__card">
             {item.artworkUrl ? (
               <div className="plugin-featured__art">
-                <ArtworkImage src={item.artworkUrl} sizes="72px" alt="" loading="lazy" />
+                <ArtworkImage
+                  src={resolveAuthenticatedApiAssetUrl(item.artworkUrl)}
+                  sizes="72px"
+                  alt=""
+                  loading="lazy"
+                />
               </div>
             ) : null}
             <div className="plugin-featured__copy">
@@ -393,7 +403,12 @@ function PluginCardItems({
         <article key={item.id} className="plugin-card">
           <div className={`plugin-card__media${round ? " plugin-card__media--round" : ""}`}>
             {item.artworkUrl ? (
-              <ArtworkImage src={item.artworkUrl} sizes="200px" alt="" loading="lazy" />
+              <ArtworkImage
+                src={resolveAuthenticatedApiAssetUrl(item.artworkUrl)}
+                sizes="200px"
+                alt=""
+                loading="lazy"
+              />
             ) : (
               <Music aria-hidden="true" />
             )}
