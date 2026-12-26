@@ -13,7 +13,8 @@ export type PluginHostFeature =
   | "libraryEvents"
   | "playbackEvents"
   | "playerControl"
-  | "libraryArtwork";
+  | "libraryArtwork"
+  | "downloadReview";
 
 export type PluginSectionPlacement = "artist" | "album" | "playlist" | "discover";
 export type PluginSearchKind = "page" | "track" | "artist" | "album" | "playlist";
@@ -497,13 +498,20 @@ export type QualityTier =
 
 export type Upgrade = { currentTier: QualityTier | null } | null;
 
+export interface DownloadReview {
+  reason: string;
+  details?: { label: string; value: string }[];
+}
+
+type DownloadedTrack = { path: string; review?: DownloadReview };
+
 export interface DownloadSource {
   search?(
     input: Base & { track: TrackRequest; upgrade: Upgrade; input?: string },
   ): TrackResult[] | Promise<TrackResult[]>;
   download?(
     input: Base & { result: TrackResult; directory: string },
-  ): { path: string } | Pending | Promise<{ path: string } | Pending>;
+  ): DownloadedTrack | Pending | Promise<DownloadedTrack | Pending>;
   searchAlbum?(
     input: Base & { album: AlbumRequest; upgrade: Upgrade; input?: string },
   ): AlbumResult[] | Promise<AlbumResult[]>;
@@ -517,8 +525,8 @@ export interface DownloadSource {
   status?(
     input: Base & { id: string; directory: string },
   ):
-    | { done: boolean; path?: string; filed?: number }
-    | Promise<{ done: boolean; path?: string; filed?: number }>;
+    | { done: boolean; path?: string; filed?: number; review?: DownloadReview }
+    | Promise<{ done: boolean; path?: string; filed?: number; review?: DownloadReview }>;
   discard?(input: Base & { id: string }): unknown;
 }
 
