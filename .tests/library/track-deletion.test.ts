@@ -497,3 +497,37 @@ test("deletes a library track and its job when provider cancellation fails", asy
     await cleanup([jobId]);
   }
 });
+
+test("a missing managed path cannot shadow a read-only track or authorize deletion", async () => {
+  const { album, track, filePath, cleanup } = await createTrackedFileFixture({
+    prefix: "moved",
+    files: ["01 Track.flac"],
+  });
+  const moved = filePath + ".moved.flac";
+  try {
+    await fsp.rename(filePath, moved);
+    upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: album.id,
+      source: "aurral",
+      path: filePath,
+      available: false,
+    });
+    upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: album.id,
+      source: "readonly",
+      path: moved,
+    });
+    const admin = userOps.createUser("moved-admin", "hash", "admin");
+    assert.ok(admin);
+    const app = signedInAs(admin).route("/", tracks);
+    const url = `/library/tracks/${track.id}`;
+    assert.deepEqual(await (await app.request(url + "/files")).json(), { paths: [moved] });
+    assert.equal((await app.request(url, { method: "DELETE" })).status, 409);
+    await access(moved);
+  } finally {
+    db.prepare("DELETE FROM library_media_files WHERE path = ?").run(moved);
+    await cleanup();
+  }
+});
