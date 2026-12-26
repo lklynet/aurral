@@ -1863,9 +1863,12 @@ test("playlist detail and list report its owner's saved description", async () =
   const detail = responseJson(await request("getPlaylist", { id: created.id })).playlist;
   assert.equal(detail.owner, "playlist-owner");
   assert.equal(detail.comment, "Saved description");
-  const listed = responseJson(await request("getPlaylists")).playlists.playlist.find(
-    (playlist) => playlist.id === created.id,
-  );
+  const listedFor = async (user = {}) =>
+    responseJson(await request("getPlaylists", user)).playlists.playlist.find(
+      (playlist) => playlist.id === created.id,
+    );
+  assert.equal(await listedFor(), undefined, "an admin's list leaves out other people's playlists");
+  const listed = await listedFor(credentials);
   assert.ok(listed != null);
   assert.equal(listed.owner, "playlist-owner");
   assert.ok(listed != null);

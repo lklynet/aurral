@@ -37,6 +37,7 @@ const [
   { buildNextSourcePayload, processPipelinePayload },
   { processPlaylistOperation },
   { resolveDownloadRoot },
+  { approveBlockedJob },
 ] = await setupIsolatedBackend(
   "plugin-download-source",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -56,9 +57,14 @@ const [
   () => import("../../backend/services/downloadPipeline.ts"),
   () => import("../../backend/services/playlists/playlistOperations.ts"),
   () => import("../../backend/services/downloadPaths.ts"),
+  () => import("../../backend/services/downloadJobs/blockedJobReview.ts"),
 );
 
 const SOURCE = `let polls = 0;
+const REVIEW = {
+  reason: "Suspected upsampling",
+  details: [{ label: "Sample rate", value: "96 kHz" }, { label: "Cutoff", value: "22.05 kHz" }],
+};
 export default { downloadSource: {
   search: ({ track }) => [{ id: "t1", title: track.title, artist: track.artist, album: track.album, durationMs: 1000, format: "flac", source: "tape", data: { file: "t1.flac" } }],
   download: async ({ settings, result, directory }) => {
@@ -66,6 +72,7 @@ export default { downloadSource: {
     if (settings.escape) return { path: settings.fixture };
     if (settings.pending) return { pending: "client-7" };
     await copyFile(settings.fixture, directory + "/" + result.data.file);
+    if (settings.review) return { path: result.data.file, review: REVIEW };
     return { path: result.data.file };
   },
   status: async ({ settings, id, directory, libraryFolder }) => {
@@ -75,7 +82,7 @@ export default { downloadSource: {
     if (polls < 2) return { done: false };
     const { copyFile } = await import("node:fs/promises");
     await copyFile(settings.fixture, directory + "/done.flac");
-    return { done: true, path: "done.flac" };
+    return { done: true, path: "done.flac", ...(settings.review && { review: REVIEW }) };
   },
   discard: async ({ settings, id }) => {
     const { writeFile } = await import("node:fs/promises");
@@ -137,6 +144,7 @@ async function installSource(
         { key: "fixture", label: "Fixture", type: "text" },
         { key: "escape", label: "Escape", type: "boolean" },
         { key: "pending", label: "Pending", type: "boolean" },
+        { key: "review", label: "Review", type: "boolean" },
         { key: "lost", label: "Lost", type: "boolean" },
         { key: "filed", label: "Filed", type: "text" },
       ],
@@ -495,6 +503,44 @@ test("a plugin source can hand a download to its client and finish once status s
   const job = trackedJob(downloadTracker, jobId);
   assert.equal(job.status, "done");
   await access(String(job.finalPath));
+});
+
+test("a plugin source can send a track that passes every check to review, and approving it files it", async () => {
+  const fixture = await writeFlacFixture(
+    path.join(fixtureDir, "source.flac"),
+    { title: "Night Drive", artist: "Glass Coast", album: "Lowlands" },
+    { seconds: 1 },
+  );
+  for (const pending of [false, true]) {
+    await installSource({ fixture, review: true, pending });
+    const jobId = createTrackedJob(
+      downloadTracker,
+      {
+        artistName: "Glass Coast",
+        trackName: "Night Drive",
+        albumName: "Lowlands",
+        durationMs: 1000,
+      },
+      `plugin-review-${pending}`,
+    );
+    let next: Parameters<typeof processPipelinePayload>[0] | null = {
+      jobId,
+      phase: "search",
+      source: "plugin:tapes",
+    };
+    while (next) next = await processPipelinePayload(next);
+    const held = trackedJob(downloadTracker, jobId);
+    assert.equal(held.status, "blocked");
+    assert.equal(
+      held.error,
+      "Tapes: Suspected upsampling · Sample rate: 96 kHz, Cutoff: 22.05 kHz",
+    );
+    assert.equal((await approveBlockedJob(jobId)).status, 200);
+    const approved = trackedJob(downloadTracker, jobId);
+    assert.equal(approved.status, "done");
+    await access(String(approved.finalPath));
+    downloadTracker.removeJob(jobId);
+  }
 });
 
 test("a plugin source is told to discard a pending download that failed or was cancelled", async () => {

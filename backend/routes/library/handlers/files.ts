@@ -10,6 +10,7 @@ import {
   describeLibraryFileOperation,
   describeLibraryFileOperationItems,
   removeDuplicateFiles,
+  replaceLibraryCopies,
   startCleanup,
   startIngest,
 } from "../../../services/libraryFiles/operations.ts";
@@ -207,6 +208,18 @@ export default new Hono<AppEnv>()
     try {
       return c.json(
         { operation: describeLibraryFileOperation(await removeDuplicateFiles(operation.id)) },
+        200,
+      );
+    } catch (error) {
+      return sendError(c, error);
+    }
+  })
+  .post("/files/operations/:id/replace-library", requireAuth, requireAdmin, async (c) => {
+    const operation = getLibraryFileOperation(c.req.param("id"));
+    if (!operation) return operationNotFound(c);
+    try {
+      return c.json(
+        { operation: describeLibraryFileOperation(await replaceLibraryCopies(operation.id)) },
         200,
       );
     } catch (error) {

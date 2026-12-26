@@ -37,6 +37,7 @@ const EVENT_LABELS: Record<NotificationEvent, string> = {
   notifyRequestMade: "Request made",
   notifyRequestAvailable: "Request available",
   notifyArtistAdded: "Artist added",
+  notifyAlbumAdded: "Album added",
   notifyTrackAdded: "Track added",
 };
 
