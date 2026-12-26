@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { getSourceLabel } from "../downloadSourceService.ts";
 import * as v from "valibot";
 import { trackSearchArtist } from "../downloadJobs/trackSearchQueries.ts";
 import { resolveAurralDataDir } from "../../config/data-dir.ts";
@@ -131,6 +132,7 @@ export type SourcePayload = PipelineStep & {
   filesChecked?: boolean;
   isrcRecordingMbid?: string | null;
   sourceMetadata?: SourceAudioMetadata | null;
+  review?: string | null;
 };
 export type SourceHelpers = {
   failOrTryNextSource: (
@@ -169,6 +171,7 @@ const NEXT_TRY = {
   filesChecked: false,
   isrcRecordingMbid: null,
   sourceMetadata: null,
+  review: null,
 };
 
 const usesDownload = (job: DownloadJob, sourceId: string, pendingId: string) =>
@@ -388,6 +391,7 @@ function trackDownloaded(
   extra?: {
     isrcRecordingMbid?: string | null;
     sourceMetadata?: SourceAudioMetadata | null;
+    review?: string | null;
   },
 ) {
   const job = downloadTracker.getJob(payload.jobId);
@@ -410,6 +414,7 @@ function trackDownloaded(
     // attempt's identity must not carry over to the new file.
     isrcRecordingMbid: extra?.isrcRecordingMbid ?? null,
     sourceMetadata: extra?.sourceMetadata ?? null,
+    review: extra?.review ?? null,
   };
 }
 
@@ -892,7 +897,7 @@ async function finishImmediateDownload(
     payload,
     source,
     await resolveDownloadedFile(stagingDir(source, job.id), started.path),
-    { sourceMetadata: started.sourceMetadata ?? null },
+    { sourceMetadata: started.sourceMetadata, review: started.review },
   );
 }
 
@@ -1167,7 +1172,9 @@ async function handleCompletedPollStatus(
   const candidate = current.candidates?.[Number(current.candidateIndex || 0)];
   if (current.albumGrab === true) return { ...current, phase: "finalize", candidate };
   if (status.path) {
-    return trackDownloaded(current, source, await resolveDownloadedFile(directory, status.path));
+    return trackDownloaded(current, source, await resolveDownloadedFile(directory, status.path), {
+      review: status.review,
+    });
   }
   if (fromAlbum(current, source)) return albumTrackDownloaded(current, source, job);
   throw new DownloadSourceError("finished a download without its path");
@@ -1290,6 +1297,18 @@ function resolveTrackCover(
   return source.tracks.cover(candidate.raw);
 }
 
+type FileRejection = { blocked: boolean; reason: string | null };
+
+// A file that passes Aurral's own checks still waits for review when its source asks for one.
+function fileRejection(
+  validation: FileRejection & { valid: boolean },
+  source: DownloadSource,
+  review: string | null | undefined,
+): FileRejection | null {
+  if (!validation.valid) return validation;
+  return review ? { blocked: true, reason: `${getSourceLabel(source.id)}: ${review}` } : null;
+}
+
 async function handleRejectedFinalizedFile({
   payload,
   source,
@@ -1311,7 +1330,7 @@ async function handleRejectedFinalizedFile({
   filePath: string;
   inPlace: boolean;
   shared: () => boolean;
-  validation: Awaited<ReturnType<typeof validateDownloadedTrackFile>>;
+  validation: FileRejection;
 }) {
   if (validation.blocked && !payload.heldForReview && !inPlace) {
     const heldPath = path.join(path.dirname(directory), `${job.id}-held${path.extname(filePath)}`);
@@ -1470,7 +1489,8 @@ async function handleFinalize(
     return null;
   }
   const inPlace = Boolean(payload.importedFiles);
-  if (!validation.valid) {
+  const rejection = fileRejection(validation, source, payload.review);
+  if (rejection) {
     return handleRejectedFinalizedFile({
       payload,
       source,
@@ -1481,7 +1501,7 @@ async function handleFinalize(
       filePath,
       inPlace,
       shared,
-      validation,
+      validation: rejection,
     });
   }
   const inactiveOwner = deferForInactiveOwner(payload, job);
