@@ -63,7 +63,6 @@ export type ArtistAddOptions = {
 export type AlbumAddOptions = {
   user?: LibraryUser;
   monitorMode?: string | null;
-  monitored?: boolean;
   requestGroupId?: string | null;
   trackIds?: number[];
   skipCancelledTracks?: boolean;

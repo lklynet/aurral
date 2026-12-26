@@ -98,7 +98,7 @@ async function writeAudio({
   tags = {},
 }: LibraryFile) {
   const file = path.join(
-    requireFixture(process.env.WEEKLY_FLOW_FOLDER),
+    requireFixture(process.env.LIBRARY_FOLDER),
     albumArtist,
     albumName,
     `${trackName}.flac`,
@@ -127,7 +127,7 @@ async function writeAudio({
   return file;
 }
 
-const scan = () => scanMusicRoot({ rootPath: process.env.WEEKLY_FLOW_FOLDER, source: "aurral" });
+const scan = () => scanMusicRoot({ rootPath: process.env.LIBRARY_FOLDER, source: "aurral" });
 
 async function addLibraryFile(track: LibraryFile) {
   const file = await writeAudio(track);
@@ -755,7 +755,7 @@ const copies: {
 
 for (const { name, copy, entry, links } of copies) {
   test(`a playlist track ${links ? "uses" : "does not use"} a Library copy ${name}`, async () => {
-    await fs.rm(requireFixture(process.env.WEEKLY_FLOW_FOLDER), { recursive: true, force: true });
+    await fs.rm(requireFixture(process.env.LIBRARY_FOLDER), { recursive: true, force: true });
     const file = await writeAudio(copy);
     const indexed = path.join(path.dirname(file), copy.fileName ?? "audio.flac");
     await fs.mkdir(path.dirname(indexed), { recursive: true });
@@ -780,7 +780,7 @@ for (const { name, copy, entry, links } of copies) {
 }
 
 async function linkOnBestOf(tags: LibraryFile["tags"] = {}, entry: object = onAnotherAlbum) {
-  await fs.rm(requireFixture(process.env.WEEKLY_FLOW_FOLDER), { recursive: true, force: true });
+  await fs.rm(requireFixture(process.env.LIBRARY_FOLDER), { recursive: true, force: true });
   const file = await addLibraryFile({
     ...cloudbusting,
     albumName: "Best Of",
@@ -930,7 +930,7 @@ test("only a playlist's Library request uses a copy on another album", async () 
 });
 
 test("a playlist track uses a copy from a connected read-only folder when the Library's own is gone", async () => {
-  await fs.rm(requireFixture(process.env.WEEKLY_FLOW_FOLDER), { recursive: true, force: true });
+  await fs.rm(requireFixture(process.env.LIBRARY_FOLDER), { recursive: true, force: true });
   const own = await addLibraryFile({ ...cloudbusting, albumName: "Best Of" });
   const external = await addLibraryFile({ ...cloudbusting, albumName: "Singles" });
   db.prepare("UPDATE library_media_files SET source = 'readonly' WHERE path = ?").run(external);

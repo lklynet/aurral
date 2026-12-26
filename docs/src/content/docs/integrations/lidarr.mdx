@@ -49,9 +49,11 @@ Quality profiles, metadata profiles, and upgrades stay in Lidarr. The plugin's p
 
 ## Upgrade from Aurral 2
 
-Aurral 3 manages artists and albums natively instead of relying on Lidarr. On first start after upgrading from Aurral 2, Aurral automatically backs up your database (`aurral.pre-lidarr-conversion.db`), converts your Lidarr root folders into read-only folders so nothing disappears, and leaves converted artists set to **Not following** so Aurral and Lidarr don't both download the same albums.
+Aurral 3 manages artists and albums itself instead of relying on Lidarr. Aurral 3.5 is the last version that converts an Aurral 2 database, so start it before anything newer.
 
-From the upgrade report, click **Set up Lidarr plugin** if you want to keep handing albums off to Lidarr, and remove any old Aurral webhook from **Lidarr > Settings > Connect**.
+1. Change the image to `ghcr.io/lklynet/aurral:3.5` and start it with the same `./config`. It backs up your database to `aurral.pre-lidarr-conversion.db`, turns your Lidarr root folders into read-only folders so nothing disappears, and sets converted artists to **Not following** so Aurral and Lidarr don't both download the same albums.
+2. Read the upgrade report. Click **Set up Lidarr plugin** if you want to keep handing albums off to Lidarr. Remove any old Aurral webhook from **Lidarr > Settings > Connect**.
+3. Change the image back to the latest version. The report isn't shown there.
 
 ## Import list feeds
 

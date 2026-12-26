@@ -143,7 +143,7 @@ test("yt-dlp searches a compilation track by its own artist and reverses an empt
 });
 
 test("Usenet file collection only scans the current history directory", async () => {
-  const sharedRoot = path.join(process.env.DOWNLOAD_FOLDER!, "usenet-shared-root");
+  const sharedRoot = path.join(process.env.LIBRARY_FOLDER!, "usenet-shared-root");
   const currentRoot = path.join(sharedRoot, "current-release");
   const unrelatedPath = path.join(sharedRoot, "unrelated.mp3");
   const currentPath = path.join(currentRoot, "current.mp3");
@@ -162,7 +162,7 @@ test("Usenet file collection only scans the current history directory", async ()
 });
 
 test("a cancelled deemix download leaves the file deemix saved in the Library untouched", async () => {
-  const filePath = path.join(process.env.WEEKLY_FLOW_FOLDER!, "existing-library-song.mp3");
+  const filePath = path.join(process.env.LIBRARY_FOLDER!, "existing-library-song.mp3");
   await writeOneSecondMp3(filePath);
   const jobId = createTrackedJob(
     downloadTracker,
@@ -218,7 +218,7 @@ test("pipeline completion queues only committed files and settling does not expa
       { artistName: "Artist", trackName: playlistType },
       playlistType,
     );
-    const filePath = path.join(process.env.DOWNLOAD_FOLDER!, "Artist", `${playlistType}.flac`);
+    const filePath = path.join(process.env.LIBRARY_FOLDER!, "Artist", `${playlistType}.flac`);
     committedPaths.push(filePath);
     await finalizePipelineJobSuccess({
       downloadTracker,
@@ -241,7 +241,7 @@ test("pipeline completion queues only committed files and settling does not expa
 
 test("a finished download has its loudness measured before anyone plays it", async () => {
   const filePath = await writeAudioFixture(
-    path.join(process.env.DOWNLOAD_FOLDER!, "Loudness Artist", "Track.flac"),
+    path.join(process.env.LIBRARY_FOLDER!, "Loudness Artist", "Track.flac"),
   );
   const jobId = createTrackedJob(
     downloadTracker,
@@ -494,7 +494,7 @@ async function untilNextDownload(payload: SourcePayload, helpers: SourceHelpers)
 }
 
 test("Usenet tries its other releases before sending a file to review", async () => {
-  const completedDir = path.join(process.env.DOWNLOAD_FOLDER!, "usenet-complete");
+  const completedDir = path.join(process.env.LIBRARY_FOLDER!, "usenet-complete");
   const releaseDir = (name: string) => path.join(completedDir, name);
   await writeOneSecondMp3(path.join(releaseDir("first"), "01 Correct Track.mp3"));
   await writeOneSecondMp3(path.join(releaseDir("second"), "01 Correct Track.mp3"));
@@ -540,14 +540,14 @@ test("Usenet tries its other releases before sending a file to review", async ()
 });
 
 test("an automatic Usenet upgrade drops a file it cannot verify and keeps the Library copy", async () => {
-  const completedDir = path.join(process.env.DOWNLOAD_FOLDER!, "usenet-upgrade-complete");
+  const completedDir = path.join(process.env.LIBRARY_FOLDER!, "usenet-upgrade-complete");
   const candidatePath = path.join(completedDir, "release", "01 Correct Track.flac");
   await writeAudioFixture(candidatePath, {
     input: "anullsrc=r=44100:cl=stereo",
     seconds: 1,
     tags: { title: "Correct Track", artist: "Artist Name" },
   });
-  const originalPath = path.join(process.env.DOWNLOAD_FOLDER!, "upgrade-original.mp3");
+  const originalPath = path.join(process.env.LIBRARY_FOLDER!, "upgrade-original.mp3");
   await writeOneSecondMp3(originalPath);
   finishedNzbs({ 1: path.dirname(candidatePath) });
   const sourceJobId = addDurationMismatchJob("usenet-upgrade");
@@ -590,8 +590,8 @@ test("an automatic Usenet upgrade drops a file it cannot verify and keeps the Li
 });
 
 test("upgrade duration mismatches remain available for review", async () => {
-  const originalPath = path.join(process.env.DOWNLOAD_FOLDER!, "original.mp3");
-  const candidatePath = path.join(process.env.DOWNLOAD_FOLDER!, "candidate.mp3");
+  const originalPath = path.join(process.env.LIBRARY_FOLDER!, "original.mp3");
+  const candidatePath = path.join(process.env.LIBRARY_FOLDER!, "candidate.mp3");
   await writeOneSecondMp3(originalPath);
   await writeOneSecondMp3(candidatePath);
 
@@ -635,7 +635,7 @@ test("deemix drops its queue entry once a track it finished goes to review", asy
   useOnlySources(t, "deemix");
   const removed: (string | null)[] = [];
   const filePath = path.join(
-    process.env.DOWNLOAD_FOLDER!,
+    process.env.LIBRARY_FOLDER!,
     "deemix-complete",
     "Artist Name - Correct Track.mp3",
   );
@@ -688,7 +688,7 @@ test("deemix drops its queue entry once a track it finished goes to review", asy
 
 test("a deemix track from another album keeps the tags of the album it came from", async (t) => {
   useOnlySources(t, "deemix");
-  const filePath = path.join(process.env.DOWNLOAD_FOLDER!, "deemix-other-album", "delivered.mp3");
+  const filePath = path.join(process.env.LIBRARY_FOLDER!, "deemix-other-album", "delivered.mp3");
   await writeOneSecondMp3(filePath);
   await updateFile(filePath, {
     album: "Delivered Album",
@@ -777,7 +777,7 @@ test("a deemix track from another album keeps the tags of the album it came from
 test("a deemix track from another album keeps its tags when approved from review", async (t) => {
   useOnlySources(t, "deemix");
   const filePath = path.join(
-    process.env.DOWNLOAD_FOLDER!,
+    process.env.LIBRARY_FOLDER!,
     "deemix-review-other-album",
     "delivered.mp3",
   );

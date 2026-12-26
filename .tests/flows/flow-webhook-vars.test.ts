@@ -51,7 +51,7 @@ test("flow completion sends display name and track library path", async () => {
   });
   const jobId = downloadTracker.addJob({ artistName: "Artist", trackName: "Track" }, playlist.id);
   assert.ok(jobId != null);
-  downloadTracker.setDone(jobId, path.join(process.env.WEEKLY_FLOW_FOLDER!, "track.mp3"));
+  downloadTracker.setDone(jobId, path.join(process.env.LIBRARY_FOLDER!, "track.mp3"));
 
   const requests: { name: string; path: string }[] = [];
   let received!: () => void;

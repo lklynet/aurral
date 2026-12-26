@@ -6,6 +6,7 @@ import Database from "better-sqlite3";
 import { resolveAurralDataDir } from "../config/data-dir.ts";
 import { db } from "../config/db-sqlite.ts";
 import { STAGED_RESTORE_DIR } from "../config/stagedRestore.ts";
+import { needsOlderAurral } from "../config/upgrade-gate.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { extractZipEntry, planZip, readZipEntries, ZipFormatError } from "./zip.ts";
 
@@ -70,6 +71,10 @@ function checkDatabase(file: string) {
       .prepare<[], { value: string }>("SELECT value FROM settings WHERE key = 'schemaVersion'")
       .get();
     if (!schemaVersion) throw new BackupError(NOT_A_BACKUP);
+    if (needsOlderAurral(staged))
+      throw new BackupError(
+        "This backup is from a version before Aurral 3.0. Restore it in Aurral 3.5 first.",
+      );
     if (staged.pragma("quick_check", { simple: true }) !== "ok")
       throw new BackupError("The database in this backup is damaged.");
   } catch (error) {

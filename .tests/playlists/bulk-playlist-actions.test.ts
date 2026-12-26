@@ -275,7 +275,7 @@ test("synchronization failure preserves applied outcomes and retries only unfini
 test("failed source commit leaves completed source media intact", async (t) => {
   const f = fixture(t, 1);
   const file = path.join(
-    requireFixture(process.env.WEEKLY_FLOW_FOLDER),
+    requireFixture(process.env.LIBRARY_FOLDER),
     "aurral-weekly-flow",
     f.source.id,
     "Track.flac",

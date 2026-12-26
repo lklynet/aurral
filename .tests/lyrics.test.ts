@@ -12,7 +12,7 @@ import { findTrackLyrics, saveSidecarLyrics } from "../backend/services/lyricsSe
 import { writeFlacFixture } from "./helpers/flacFixture.ts";
 
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), "aurral-lyrics-"));
-process.env.DOWNLOAD_FOLDER = dir;
+process.env.LIBRARY_FOLDER = dir;
 const filePath = path.join(dir, "01 Low Tide.flac");
 const track = {
   artist: "Harbor Lights",

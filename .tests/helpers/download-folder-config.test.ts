@@ -4,30 +4,26 @@ import fs from "fs";
 import path from "path";
 import os from "os";
 
-test("resolveEnvDownloadFolder prefers DOWNLOAD_FOLDER", async () => {
-  const previous = process.env.DOWNLOAD_FOLDER;
+test("resolveEnvDownloadFolder reads LIBRARY_FOLDER", async () => {
+  const previous = process.env.LIBRARY_FOLDER;
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "aurral-download-env-"));
-  process.env.DOWNLOAD_FOLDER = tempDir;
+  process.env.LIBRARY_FOLDER = tempDir;
   const { resolveEnvDownloadFolder, syncDownloadFolderPath } =
     await import("../../backend/services/downloadFolderConfig.ts");
   syncDownloadFolderPath(null);
   assert.equal(resolveEnvDownloadFolder(), path.resolve(tempDir));
-  if (previous === undefined) delete process.env.DOWNLOAD_FOLDER;
-  else process.env.DOWNLOAD_FOLDER = previous;
+  if (previous === undefined) delete process.env.LIBRARY_FOLDER;
+  else process.env.LIBRARY_FOLDER = previous;
 });
 
 test("default download folder follows the available writable data root", async () => {
   const previousDataDir = process.env.AURRAL_DATA_DIR;
-  const previousDownloadFolder = process.env.DOWNLOAD_FOLDER;
-  const previousPlaylistFolder = process.env.PLAYLIST_FOLDER;
-  const previousWeeklyFlowFolder = process.env.WEEKLY_FLOW_FOLDER;
+  const previousLibraryFolder = process.env.LIBRARY_FOLDER;
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "aurral-download-default-"));
   const nonDirectoryPath = path.join(tempDir, "not-a-directory");
   fs.writeFileSync(nonDirectoryPath, "test");
   process.env.AURRAL_DATA_DIR = tempDir;
-  delete process.env.DOWNLOAD_FOLDER;
-  delete process.env.PLAYLIST_FOLDER;
-  delete process.env.WEEKLY_FLOW_FOLDER;
+  delete process.env.LIBRARY_FOLDER;
 
   try {
     const { resolveDefaultDownloadRoot } =
@@ -43,12 +39,8 @@ test("default download folder follows the available writable data root", async (
   } finally {
     if (previousDataDir === undefined) delete process.env.AURRAL_DATA_DIR;
     else process.env.AURRAL_DATA_DIR = previousDataDir;
-    if (previousDownloadFolder === undefined) delete process.env.DOWNLOAD_FOLDER;
-    else process.env.DOWNLOAD_FOLDER = previousDownloadFolder;
-    if (previousPlaylistFolder === undefined) delete process.env.PLAYLIST_FOLDER;
-    else process.env.PLAYLIST_FOLDER = previousPlaylistFolder;
-    if (previousWeeklyFlowFolder === undefined) delete process.env.WEEKLY_FLOW_FOLDER;
-    else process.env.WEEKLY_FLOW_FOLDER = previousWeeklyFlowFolder;
+    if (previousLibraryFolder === undefined) delete process.env.LIBRARY_FOLDER;
+    else process.env.LIBRARY_FOLDER = previousLibraryFolder;
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
@@ -73,15 +65,15 @@ test("yt-dlp staging defaults outside the download folder and honors an override
 
 test("resolveDownloadRoot prefers stored download folder path", async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "aurral-download-db-"));
-  const previous = process.env.DOWNLOAD_FOLDER;
-  delete process.env.DOWNLOAD_FOLDER;
+  const previous = process.env.LIBRARY_FOLDER;
+  delete process.env.LIBRARY_FOLDER;
   const { syncDownloadFolderPath } = await import("../../backend/services/downloadFolderConfig.ts");
   const { resolveDownloadRoot } = await import("../../backend/services/downloadPaths.ts");
   syncDownloadFolderPath(tempDir);
   assert.equal(resolveDownloadRoot(), path.resolve(tempDir));
   syncDownloadFolderPath(null);
-  if (previous === undefined) delete process.env.DOWNLOAD_FOLDER;
-  else process.env.DOWNLOAD_FOLDER = previous;
+  if (previous === undefined) delete process.env.LIBRARY_FOLDER;
+  else process.env.LIBRARY_FOLDER = previous;
 });
 
 test("resolveExistingBrowsePath falls back to an existing ancestor", async () => {
@@ -149,14 +141,14 @@ test("listBrowseDirectory only exposes directories within browse roots", async (
 test("getFilesystemBrowseRoots returns dedicated roots before filesystem root", async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "aurral-browse-roots-"));
   const previousRoots = process.env.FILE_BROWSE_ROOTS;
-  const previousDownloadFolder = process.env.DOWNLOAD_FOLDER;
+  const previousLibraryFolder = process.env.LIBRARY_FOLDER;
   delete process.env.FILE_BROWSE_ROOTS;
-  process.env.DOWNLOAD_FOLDER = path.join(tempDir, "downloads", "tmp");
-  fs.mkdirSync(process.env.DOWNLOAD_FOLDER, { recursive: true });
+  process.env.LIBRARY_FOLDER = path.join(tempDir, "downloads", "tmp");
+  fs.mkdirSync(process.env.LIBRARY_FOLDER, { recursive: true });
   const { getFilesystemBrowseRoots, listBrowseDirectory, ensureDownloadFolderPath } =
     await import("../../backend/services/downloadFolderConfig.ts");
   const roots = getFilesystemBrowseRoots();
-  const downloadRoot = fs.realpathSync(process.env.DOWNLOAD_FOLDER);
+  const downloadRoot = fs.realpathSync(process.env.LIBRARY_FOLDER);
   assert.ok(roots.includes(downloadRoot), `roots=${roots.join(", ")}`);
   assert.equal(roots.at(-1), path.resolve("/"));
   assert.ok(
@@ -171,6 +163,6 @@ test("getFilesystemBrowseRoots returns dedicated roots before filesystem root", 
   assert.equal(fs.existsSync(siblingTarget), true);
   if (previousRoots === undefined) delete process.env.FILE_BROWSE_ROOTS;
   else process.env.FILE_BROWSE_ROOTS = previousRoots;
-  if (previousDownloadFolder === undefined) delete process.env.DOWNLOAD_FOLDER;
-  else process.env.DOWNLOAD_FOLDER = previousDownloadFolder;
+  if (previousLibraryFolder === undefined) delete process.env.LIBRARY_FOLDER;
+  else process.env.LIBRARY_FOLDER = previousLibraryFolder;
 });

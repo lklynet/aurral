@@ -811,7 +811,6 @@ function splitLegacyAlbums(moves: LegacyKeyedMove[], removedAlbumIds: number[]) 
       )
       .get(album.id, album.id);
     moveLegacyAlbumPlays(album, targets, { final });
-    const monitored = readRawLibraryMetadata(album.metadata_json).monitored === true;
     for (const target of targets) {
       db.prepare<[number, number]>(
         `INSERT INTO library_management
@@ -821,15 +820,6 @@ function splitLegacyAlbums(moves: LegacyKeyedMove[], removedAlbumIds: number[]) 
          ON CONFLICT (entity_kind, entity_id) DO UPDATE SET
            monitor_mode = COALESCE(library_management.monitor_mode, excluded.monitor_mode)`,
       ).run(target.id, album.id);
-      if (monitored) {
-        db.prepare<[number]>(
-          `UPDATE library_albums
-           SET metadata_json = json_set(
-             CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END,
-             '$.monitored', json('true'))
-           WHERE id = ?`,
-        ).run(target.id);
-      }
     }
     if (!final) continue;
     flowPlaylistConfig.repointLibraryAlbum(album.id, firstTarget.id);

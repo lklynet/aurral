@@ -782,18 +782,15 @@ for (const outcome of ["close", "error"]) {
 
 test("resolveLibraryWatchRoots skips an unconfigured missing default folder but keeps configured ones", (t) => {
   const prevStored = getStoredDownloadFolderPath();
-  const envKeys = ["LIBRARY_FOLDER", "PLAYLIST_FOLDER", "WEEKLY_FLOW_FOLDER", "DOWNLOAD_FOLDER"];
-  const prevEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  const previousFolder = process.env.LIBRARY_FOLDER;
   t.onTestFinished(() => {
     syncDownloadFolderPath(prevStored);
-    for (const key of envKeys) {
-      if (prevEnv[key] === undefined) delete process.env[key];
-      else process.env[key] = prevEnv[key];
-    }
+    if (previousFolder === undefined) delete process.env.LIBRARY_FOLDER;
+    else process.env.LIBRARY_FOLDER = previousFolder;
   });
 
   syncDownloadFolderPath(null);
-  for (const key of envKeys) delete process.env[key];
+  delete process.env.LIBRARY_FOLDER;
   const fallback = resolveDownloadRoot();
   fs.rmSync(fallback, { recursive: true, force: true });
   assert.equal(resolveLibraryWatchRoots().includes(fallback), false);

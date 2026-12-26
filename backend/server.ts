@@ -12,7 +12,6 @@ import { logger, logUnhandledRejection } from "./services/logger.ts";
 import { websocketService } from "./services/websocketService.ts";
 import { startPlaylistStatusBroadcasts } from "./services/playlists/playlistStatusBroadcaster.ts";
 
-import { warnAboutConfigDeprecations } from "./services/deprecatedUsage.ts";
 import { syncSchedules } from "./services/jobs/schedules.ts";
 import { initializeAppRuntime } from "./services/appRuntime.ts";
 import { registerShutdownHandler, shutdownJobWorkers } from "./services/jobs/worker.ts";
@@ -31,7 +30,6 @@ import {
   type ServerOwnershipHandle,
 } from "./config/serverOwnership.ts";
 import { startMainLogging } from "./services/logs.ts";
-import { movePlaylistFiles } from "./services/playlistFilesystemMigration.ts";
 
 startMainLogging();
 
@@ -123,19 +121,9 @@ process.once("disconnect", () => {
   void gracefulShutdown("disconnect");
 });
 
-try {
-  const moved = movePlaylistFiles();
-  if (moved) logger.info("playlists", `Moved ${moved} playlist file(s) to the _playlists folder`);
-} catch (error) {
-  logger.error("playlists", "Couldn't move playlist files out of aurral-weekly-flow", {
-    message: asAppError(error)?.message,
-  });
-}
-
 httpServer.listen({ port: Number(PORT), host: process.env.AURRAL_HOST || undefined }, async () => {
   process.send?.({ type: "aurral:ready" });
   logger.info("system", `Server running on port ${PORT}`);
-  warnAboutConfigDeprecations();
   syncSchedules();
   initializeAppRuntime();
   void syncConnect();

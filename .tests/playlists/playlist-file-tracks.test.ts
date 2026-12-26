@@ -23,7 +23,7 @@ const [
   () => import("../../backend/services/playlists/playlistFileTracks.ts"),
 );
 
-const downloadRoot = process.env.WEEKLY_FLOW_FOLDER;
+const downloadRoot = process.env.LIBRARY_FOLDER;
 assert.ok(downloadRoot != null);
 
 beforeEach(async () => {

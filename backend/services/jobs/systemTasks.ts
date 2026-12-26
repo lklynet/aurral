@@ -455,16 +455,6 @@ const SYSTEM_TASKS = {
       await processWrappedBuild(payload.userId, payload.timeZone);
     },
   },
-  "playback-server-cleanup": {
-    queue: "system",
-    label: "Old media server playlist cleanup",
-    description:
-      "Removes the playlists Aurral used to create in Navidrome, Plex, and Jellyfin, then forgets those connections.",
-    async run() {
-      const { cleanUpPlaybackServers } = await import("../playbackServerCleanup.ts");
-      await cleanUpPlaybackServers();
-    },
-  },
   "playback-playlist-sync": {
     queue: "playback",
     label: "Playlist file sync",

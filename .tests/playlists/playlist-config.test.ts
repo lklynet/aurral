@@ -277,7 +277,7 @@ test("saving a flow keeps its cover design and each track's release and disc", a
     scheduleDays: [1],
   });
   const file = path.join(
-    requireFixture(process.env.WEEKLY_FLOW_FOLDER),
+    requireFixture(process.env.LIBRARY_FOLDER),
     "aurral-weekly-flow",
     flow.id,
     "Keep.flac",

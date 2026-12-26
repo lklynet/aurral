@@ -53,7 +53,7 @@ const {
   removePlaylistFileIfUnshared,
 } = reuseModule;
 
-const downloadRoot = process.env.WEEKLY_FLOW_FOLDER;
+const downloadRoot = process.env.LIBRARY_FOLDER;
 assert.ok(downloadRoot != null);
 const sharedRecordingSourcePath = path.join(
   downloadRoot,

@@ -1,6 +1,7 @@
 import { test, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 
+import { migrate } from "../../backend/config/migrations.ts";
 import {
   applyIsolatedBackendEnv,
   cleanupIsolatedState,
@@ -16,17 +17,16 @@ test("starting drops the SSO adoption columns and keeps the users", async () => 
   const paths = await createIsolatedStateDir("old-login-columns");
   applyIsolatedBackendEnv(paths);
   try {
-    const { db: before } = await bootDb();
-    before.exec(`
+    const { db } = await bootDb();
+    db.exec(`
       PRAGMA user_version = 0;
       ALTER TABLE users ADD COLUMN needs_identity_migration INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE users ADD COLUMN allow_identity_adoption INTEGER NOT NULL DEFAULT 0;
       INSERT INTO users (username, password_hash, needs_identity_migration, allow_identity_adoption)
         VALUES ('gordon', 'hash', 1, 1);
     `);
-    before.close();
+    migrate(db);
 
-    const { db } = await bootDb();
     const columns = db
       .prepare<[], { name: string }>("PRAGMA table_info(users)")
       .all()
@@ -44,18 +44,17 @@ test("starting removes the login stored in integration settings once", async () 
   const paths = await createIsolatedStateDir("old-login-settings");
   applyIsolatedBackendEnv(paths);
   try {
-    const { db: before } = await bootDb();
-    before.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('integrations', ?)").run(
+    const { db } = await bootDb();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('integrations', ?)").run(
       JSON.stringify({
         general: { authUser: "owner", authPassword: "first-password", apiKey: "kept" },
         slskd: { url: "http://slskd" },
       }),
     );
-    before.prepare("DELETE FROM settings WHERE key = 'migration:settings-login-v1'").run();
-    before.pragma("user_version = 0");
-    before.close();
+    db.prepare("DELETE FROM settings WHERE key = 'migration:settings-login-v1'").run();
+    db.pragma("user_version = 0");
+    migrate(db);
 
-    const { db } = await bootDb();
     const stored = db
       .prepare<[], { value: string }>("SELECT value FROM settings WHERE key = 'integrations'")
       .get();

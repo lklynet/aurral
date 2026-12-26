@@ -279,9 +279,9 @@ beforeAll(async () => {
     trackName: "Synced Favorite Song",
     durationMs: 1000,
   };
-  assert.ok(process.env.WEEKLY_FLOW_FOLDER != null);
+  assert.ok(process.env.LIBRARY_FOLDER != null);
   syncedFavoriteSourcePath = path.join(
-    process.env.WEEKLY_FLOW_FOLDER,
+    process.env.LIBRARY_FOLDER,
     syncedFavoriteTrack.artistName,
     syncedFavoriteTrack.albumName,
     `${syncedFavoriteTrack.trackName}.flac`,
@@ -357,7 +357,7 @@ beforeAll(async () => {
   });
   editableKeptPath = path.join(fixtureRoot, "Editable Artist", "Editable Album", "Kept Song.flac");
   editableRemovedPath = path.join(
-    process.env.WEEKLY_FLOW_FOLDER,
+    process.env.LIBRARY_FOLDER,
     "Editable Artist",
     "Editable Album",
     "Removed Song.flac",
@@ -394,7 +394,7 @@ beforeAll(async () => {
   doubledPaths = [];
   for (const track of doubledTracks) {
     const filePath = path.join(
-      process.env.WEEKLY_FLOW_FOLDER,
+      process.env.LIBRARY_FOLDER,
       "Doubled Artist",
       "Doubled Album",
       `${track.trackName}.flac`,

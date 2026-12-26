@@ -28,6 +28,7 @@ const [
   () => import("../../backend/services/downloadJobs/downloadWorker.ts"),
   () => import("../../backend/routes/api.ts"),
 );
+const { setLibraryManagement } = await import("../../backend/services/libraryManagementStore.ts");
 
 const server = await listen(
   signedInAs({ id: 1, username: "test", role: "admin", permissions: {} }).route("/api", api),
@@ -152,14 +153,14 @@ test("imports audio and artwork into the requested same-titled release folder", 
     ["first", "1994-05-10"],
     ["second", "2001-05-15"],
   ] as const) {
-    libraryStore.upsertLibraryAlbum({
+    const { id } = libraryStore.upsertLibraryAlbum({
       identityKey: `release-group:${group}`,
       releaseGroupMbid: group,
       artistId: artist.id,
       title: "Same Title",
       releaseDate,
-      metadata: { librarySource: "aurral" },
     });
+    setLibraryManagement({ entityKind: "album", entityId: id, monitorMode: "monitored" });
   }
   const jobId = downloadTracker.addJob(
     {

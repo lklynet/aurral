@@ -83,8 +83,7 @@ type IsolatedStatePaths = Awaited<ReturnType<typeof createIsolatedStateDir>>;
 export function applyIsolatedBackendEnv(paths: IsolatedStatePaths) {
   process.env.AURRAL_DATA_DIR = paths.dataDir;
   process.env.AURRAL_DB_PATH = paths.dbPath;
-  process.env.WEEKLY_FLOW_FOLDER = join(paths.baseDir, "weekly-flow");
-  process.env.DOWNLOAD_FOLDER = join(paths.baseDir, "downloads");
+  process.env.LIBRARY_FOLDER = join(paths.baseDir, "weekly-flow");
   process.env.NODE_ENV = "test";
 }
 

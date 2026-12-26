@@ -2166,6 +2166,61 @@ const rememberAnnouncedAlbums: Migration = (db) => {
     db.exec("ALTER TABLE download_jobs ADD COLUMN album_announced INTEGER NOT NULL DEFAULT 0");
 };
 
+// Album metadata used to hold a second copy of who asked for an album and whether it is
+// monitored. The copy stays in place, so Aurral 3.5 still reads its albums after a rollback.
+const keepAlbumOwnershipInManagement: Migration = (db) => {
+  const now = Date.now();
+  db.prepare(`
+    WITH copy AS (
+      SELECT album.id, owner.entity_id IS NOT NULL AS managed, owner.monitor_mode AS mode,
+        COALESCE(json_extract(album.metadata_json, '$.monitored') = 1, 0) AS monitored,
+        json_extract(album.metadata_json, '$.librarySource') IS NOT NULL
+          OR COALESCE(json_extract(album.metadata_json, '$.trackListComplete'), 0) = 1 AS owned
+      FROM library_albums AS album
+      LEFT JOIN library_management AS owner
+        ON owner.entity_kind = 'album' AND owner.entity_id = album.id
+      WHERE json_valid(album.metadata_json)
+    )
+    INSERT INTO library_management (entity_kind, entity_id, monitor_mode, created_at, updated_at)
+    SELECT 'album', id, CASE WHEN managed AND monitored THEN 'monitored' ELSE 'none' END, :now, :now
+    FROM copy
+    WHERE CASE
+      WHEN managed AND monitored THEN COALESCE(mode, 'none') = 'none'
+      WHEN mode IS NULL THEN owned
+      ELSE mode NOT IN ('none', 'unmonitored')
+    END
+    ON CONFLICT (entity_kind, entity_id) DO UPDATE SET monitor_mode = excluded.monitor_mode
+  `).run({ now });
+};
+
+// The old names for LIBRARY_FOLDER are no longer read, so an install that still set one keeps
+// its folder in Settings.
+const keepLibraryFolderFromOldNames: Migration = (db) => {
+  if (process.env.LIBRARY_FOLDER?.trim()) return;
+  const folder = [
+    process.env.PLAYLIST_FOLDER,
+    process.env.WEEKLY_FLOW_FOLDER,
+    process.env.DOWNLOAD_FOLDER,
+  ].find((value) => value?.trim());
+  if (!folder) return;
+  db.prepare(
+    `INSERT INTO settings (key, value) VALUES ('downloadFolderPath', ?)
+     ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE trim(settings.value) = ''`,
+  ).run(path.resolve(folder.trim()));
+};
+
+const forgetFinishedUpgrades: Migration = (db) =>
+  db.exec(`
+    UPDATE settings SET value = json_remove(value, '$.navidrome', '$.plex', '$.jellyfin')
+      WHERE key = 'integrations' AND json_valid(value) AND json_type(value) = 'object';
+    DELETE FROM settings WHERE key IN (
+      'lidarrConversion', 'playbackServerCleanup', 'navidromePlaylistPointers',
+      'plexPlaylistPointers', 'jellyfinPlaylistPointers', 'plexConnections', 'playbackRetainedFiles'
+    );
+    DELETE FROM user_identities WHERE provider_type = 'plex';
+    DELETE FROM jobs WHERE kind = 'playback-server-cleanup' AND state = 'pending';
+  `);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -2257,6 +2312,9 @@ export const migrations: Migration[] = [
   markSongsSavedToAlbums,
   indexAlbumGrabHistory,
   rememberAnnouncedAlbums,
+  keepAlbumOwnershipInManagement,
+  keepLibraryFolderFromOldNames,
+  forgetFinishedUpgrades,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

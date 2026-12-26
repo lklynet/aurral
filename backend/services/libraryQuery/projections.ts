@@ -427,7 +427,7 @@ const libraryDateAlbumProjection = (row: LibraryDateAlbumRow) => {
     albumName: row.title,
     title: row.title,
     releaseDate: row.release_date,
-    monitored: isAlbumMonitored(metadata, management),
+    monitored: isAlbumMonitored(management),
     managed: Boolean(management),
     monitorMode: management?.monitorMode ?? null,
     source: sources.length === 1 ? sources[0] : null,
