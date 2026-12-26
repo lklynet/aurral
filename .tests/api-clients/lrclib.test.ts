@@ -92,3 +92,19 @@ test("a song LRCLIB credits differently is found by search, synced lyrics first"
     },
   ]);
 });
+
+test("the search never takes lyrics from an artist whose name only contains the wanted one", async () => {
+  let searches = 0;
+  vi.spyOn(http, "get").mockImplementation(async (url) => {
+    const reply = { statusText: "", headers: {} };
+    if (url.endsWith("/get")) return { ...reply, status: 404, data: {} };
+    searches += 1;
+    const track = { trackName: "Alison", artistName: "Slowdive", duration: 230 };
+    return { ...reply, status: 200, data: [{ ...track, plainLyrics: "wrong" }] };
+  });
+  const lookup = (artist: string) =>
+    lrclibGetLyrics({ artist, title: "Alison", album: "", durationSec: 230 });
+  assert.equal(await lookup("Low"), null);
+  assert.equal(await lookup("!!!"), null);
+  assert.equal(searches, 1);
+});

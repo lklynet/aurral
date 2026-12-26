@@ -42,10 +42,10 @@ async function searchLyrics(artist: string, title: string, durationSec?: number 
   if (!durationSec) return null;
   const track = withoutCredits(title);
   const lead = withoutCredits(artist);
-  if (!track || !lead) return null;
-  const response = await request("/search", { track_name: track, artist_name: lead }, [200]);
   const wantedTitle = normalizeTitle(track);
   const wantedArtist = normalizeTitle(lead);
+  if (!wantedTitle || !wantedArtist) return null;
+  const response = await request("/search", { track_name: track, artist_name: lead }, [200]);
   const matches = readMany(lrclibSearchSchema, response.data, {
     service: "LRCLIB",
     endpoint: "/search",
@@ -56,7 +56,7 @@ async function searchLyrics(artist: string, title: string, durationSec?: number 
         gap <= SEARCH_DURATION_GAP_SEC &&
         lyricsOf(found) &&
         normalizeTitle(withoutCredits(found.trackName ?? "")) === wantedTitle &&
-        normalizeTitle(found.artistName).includes(wantedArtist),
+        ` ${normalizeTitle(found.artistName)} `.includes(` ${wantedArtist} `),
     )
     .sort(
       (left, right) =>
