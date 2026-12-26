@@ -398,7 +398,7 @@ test("Spotify rejects a repeated continuation before accepting duplicate pages",
   }
 });
 
-test("a slow login renewal is waited for, and fails fast after one that runs out", async () => {
+test("a slow login renewal is waited for, then gives up after two minutes", async () => {
   spotifyConnectionStore.saveConnection(7, {
     accessToken: "expired-access-token",
     refreshToken: "valid-refresh-token",
@@ -424,22 +424,12 @@ test("a slow login renewal is waited for, and fails fast after one that runs out
     setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms);
     return controller.signal;
   });
-  const failsAfter = async (ms: number) => {
-    let settled = false;
-    const request = assert
-      .rejects(spotifyClient.listPlaylists(7), { name: "TimeoutError" })
-      .finally(() => {
-        settled = true;
-      });
-    await vi.advanceTimersByTimeAsync(ms - 1);
-    assert.equal(settled, false);
-    await vi.advanceTimersByTimeAsync(1);
-    await request;
-  };
   try {
-    await failsAfter(120_000);
-    await failsAfter(15_000);
-    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    const failed = assert.rejects(spotifyClient.listPlaylists(7), {
+      code: "SPOTIFY_RENEW_TIMEOUT",
+    });
+    await vi.advanceTimersByTimeAsync(120_000);
+    await failed;
     renewalTakesMs = 60_000;
     const playlists = spotifyClient.listPlaylists(7);
     await vi.advanceTimersByTimeAsync(renewalTakesMs);

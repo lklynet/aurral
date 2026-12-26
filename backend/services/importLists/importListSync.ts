@@ -15,6 +15,7 @@ import {
 } from "../playlists/playlistTracks.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import { logger, safeLogDiagnostic } from "../logger.ts";
+import { SPOTIFY_RENEW_TIMEOUT_CODE } from "../spotify/spotifyClient.ts";
 import {
   isDownloadOwnerProcess,
   requestDownloadOwner,
@@ -26,6 +27,10 @@ type SyncUser = NonNullable<Parameters<typeof flowPlaylistConfig.canUserAccessSt
 type SyncStaticPlaylistImportOptions = { playlistId: string; user?: SyncUser; force?: boolean };
 
 const HOUR_MS = 60 * 60 * 1000;
+
+// Every playlist on the connection would fail the same way, so the rest wait for the next run.
+const connectionUnavailable = (error: ReturnType<typeof asAppError>) =>
+  error?.statusCode === 401 || error?.code === SPOTIFY_RENEW_TIMEOUT_CODE;
 
 export function isImportSourceDue(importSource: ImportSource | null | undefined, now = Date.now()) {
   if (!importSource?.syncEnabled) return false;
@@ -215,14 +220,14 @@ async function handleImportSyncError(
     reason: safeLogDiagnostic(error),
   });
   const lastSyncError = String(appError?.message || "").trim() || "Playlist sync failed";
-  const disconnected = appError?.statusCode === 401;
+  const retryNextRun = connectionUnavailable(appError);
   await updateSyncedImportSource(playlist.id, (current) =>
-    disconnected && current.lastSyncError === lastSyncError
+    retryNextRun && current.lastSyncError === lastSyncError
       ? null
       : {
           ...current,
           lastSyncError,
-          ...(!disconnected && { lastSyncFailedAt: Date.now() }),
+          ...(!retryNextRun && { lastSyncFailedAt: Date.now() }),
         },
   );
   throw error;
@@ -361,7 +366,7 @@ async function syncDuePlaylistEntry(
     return { playlistId: playlist.id, ...result };
   } catch (error) {
     const appError = asAppError(error);
-    if (appError?.statusCode === 401) rejected.add(connectionKey);
+    if (connectionUnavailable(appError)) rejected.add(connectionKey);
     return {
       playlistId: playlist.id,
       error: String(appError?.message || "Playlist sync failed"),
