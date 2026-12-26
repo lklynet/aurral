@@ -1407,10 +1407,19 @@ export function useLibraryActions({
     load: () => Promise<LibraryCollection>;
   }): LibraryMenuItem | null => {
     if (!canUsePlaylists) return null;
+    const add = (target: PlaylistTarget) =>
+      withCollection(load, ({ tracks, lookup }) =>
+        saveLibraryTracksToPlaylist(
+          tracks.filter((track) => firstAvailableFile(track)),
+          target,
+          { key, label, defaultName, lookup },
+        ),
+      );
     return {
       id: "add-to-playlist",
       label: "Add to playlist",
       icon: Plus,
+      addToPlaylist: add,
       submenuContent: ({ closeMenu }) => (
         <Suspense fallback={null}>
           <TrackPlaylistPickerContent
@@ -1420,13 +1429,7 @@ export function useLibraryActions({
             error={playlistsError}
             defaultNewPlaylistName={reserveUniquePlaylistName(staticPlaylists, defaultName)}
             onSelect={async (target: PlaylistTarget) => {
-              await withCollection(load, ({ tracks, lookup }) =>
-                saveLibraryTracksToPlaylist(
-                  tracks.filter((track) => firstAvailableFile(track)),
-                  target,
-                  { key, label, defaultName, lookup },
-                ),
-              );
+              await add(target);
               closeMenu();
             }}
           />
@@ -1699,6 +1702,7 @@ export function useLibraryActions({
     id: "add-to-playlist",
     label: "Add to playlist",
     icon: Plus,
+    addToPlaylist: (target) => addLibraryTrackToPlaylist(track, target),
     submenuContent: ({ closeMenu }) => (
       <Suspense fallback={null}>
         <TrackPlaylistPickerContent

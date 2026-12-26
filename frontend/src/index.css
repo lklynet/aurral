@@ -2507,6 +2507,11 @@ textarea:disabled {
   transition-property: color, background-color, scale;
 }
 
+.sidebar-playlist.is-drop-target {
+  outline: 2px solid currentcolor;
+  outline-offset: -2px;
+}
+
 .sidebar-playlist.is-dragging {
   z-index: calc(var(--aurral-z-raised) + 1);
   background: var(--aurral-surface-popover);
