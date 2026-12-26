@@ -8,7 +8,6 @@ import { getSong, resolveStreamPath } from "./subsonicLibraryService.ts";
 import { lrclibGetLyrics } from "./apiClients/lrclib.ts";
 import { parseFriendMediaPath } from "./friendLibraries/friendLibraryStore.ts";
 import { libraryFolderOwner } from "./libraryFolders.ts";
-import { suppressLibraryFileWrites } from "./libraryWatchSuppression.ts";
 
 type LyricLine = { start?: number; value: string };
 type Lyrics = { lang: string; synced: boolean; offset?: number; line: LyricLine[] };
@@ -164,9 +163,7 @@ export async function saveSidecarLyrics(
   });
   if (!text || !textLyrics(text)) return false;
   try {
-    const sidecarPath = sidecarPathOf(filePath);
-    suppressLibraryFileWrites([sidecarPath]);
-    await writeFile(sidecarPath, `${text.trim()}\n`, { flag: "wx" });
+    await writeFile(sidecarPathOf(filePath), `${text.trim()}\n`, { flag: "wx" });
   } catch (error) {
     if (asAppError(error)?.code === "EEXIST") return false;
     throw error;

@@ -28,7 +28,6 @@ import { isPlaceholderArtist, normalizeCatalogGenres, normalizeRawGenres } from 
 import { getStoredCatalogGenres, recordCatalogGenres } from "./libraryCatalogGenres.ts";
 import { db } from "../config/db-sqlite.ts";
 import type { LibraryAlbumsRow } from "../db/rows.ts";
-import { suppressLibraryFileWrites } from "./libraryWatchSuppression.ts";
 
 const AURRAL_IDENTITY_PREFIX = `${AURRAL_IDENTITY_TAG}=`;
 
@@ -499,7 +498,6 @@ export async function commitDownloadedFile(
   targetPath: string,
   { preserveSource = false }: { preserveSource?: boolean } = {},
 ) {
-  suppressLibraryFileWrites([targetPath, path.dirname(targetPath)]);
   await fs.mkdir(path.dirname(targetPath), { recursive: true });
   if (path.resolve(sourcePath) === path.resolve(targetPath)) {
     return targetPath;
@@ -555,7 +553,6 @@ export async function writeImportedFileMetadata(
     keepSourceAlbum = false,
   }: { source?: string; jobId?: string | number | null; keepSourceAlbum?: boolean } = {},
 ) {
-  suppressLibraryFileWrites([filePath, path.dirname(filePath)]);
   try {
     await writeAudioMetadata(filePath, metadata, { keepSourceAlbum });
   } catch (error) {
