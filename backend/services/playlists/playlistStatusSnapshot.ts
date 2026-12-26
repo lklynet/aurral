@@ -3,7 +3,6 @@ import { hasPermission } from "../../../lib/permissions.ts";
 import { getPlaylistArtworkRevisions } from "../playlistArtworkState.ts";
 import { staticPlaylistJobs, staticPlaylistStatusCounts } from "./playlistJobs.ts";
 import { downloadTracker } from "../downloadJobs/downloadTracker.ts";
-import type { DownloadJob } from "../downloadJobs/downloadTracker.ts";
 import { downloadWorker } from "../downloadJobs/downloadWorker.ts";
 import {
   getDownloadOwnerStatus,
@@ -19,17 +18,21 @@ import { playlistOperationQueue } from "./playlistOperationQueue.ts";
 import { getPlaylistOperationWorkerStatus } from "./playlistOperationWorker.ts";
 import { getDownloadClient } from "../download/downloadClientSettings.ts";
 import { userOps } from "../../db/helpers/index.ts";
-import { db, getDatabaseRevision } from "../../config/db-sqlite.ts";
+import { db, getDatabaseRevision, getLibraryExportRevision } from "../../config/db-sqlite.ts";
 import type { RequestUser } from "../../middleware/requestUser.ts";
 
-type MembershipSummary = {
-  trackIdentities: Set<string>;
-  coreIdentities: Set<string>;
-  trackEntries: ReturnType<typeof collectPlaylistTrackEntries>;
-};
-const membershipCache = new Map<string, MembershipSummary>();
+const membershipCache = new Map<string, Map<string, string | null>>();
+const MAX_MEMBERSHIP_ENTRIES = 100_000;
+let membershipEntries = 0;
+let membershipLibraryRevision: number | null = null;
+
+function clearMembershipCache() {
+  membershipCache.clear();
+  membershipEntries = 0;
+}
+
 const staticPlaylistStatsCache = new Map<string, ReturnType<typeof aggregateStats>>();
-const MEMBERSHIP_CACHE_LIMIT = 128;
+const STATS_CACHE_LIMIT = 128;
 let cachedPlaylistRevision: number | null = null;
 let cachedJobRevision: ReturnType<typeof downloadTracker.getRevision> | null = null;
 let cachedDatabaseRevision: string | null = null;
@@ -38,7 +41,7 @@ let cacheCleanupTimer: ReturnType<typeof setTimeout> | null = null;
 export function clearPlaylistStatusCache() {
   if (cacheCleanupTimer) clearTimeout(cacheCleanupTimer);
   cacheCleanupTimer = null;
-  membershipCache.clear();
+  clearMembershipCache();
   staticPlaylistStatsCache.clear();
   cachedPlaylistRevision = null;
   cachedJobRevision = null;
@@ -54,7 +57,7 @@ function refreshMembershipCache() {
     invalidateFlowPlaylistConfigCache();
   }
   if (playlistRevision !== cachedPlaylistRevision || revision !== cachedJobRevision) {
-    membershipCache.clear();
+    clearMembershipCache();
     staticPlaylistStatsCache.clear();
   }
   cachedPlaylistRevision = playlistRevision;
@@ -65,21 +68,24 @@ function refreshMembershipCache() {
 const coreIdentity = (identity: string) => identity.split("\u0001", 2).join("\u0001");
 
 function getMembershipSummary(playlist: StaticPlaylist) {
-  let summary = membershipCache.get(playlist.id);
-  if (!summary) {
-    const jobs = staticPlaylistJobs(playlist);
-    const identities = collectPlaylistTrackIdentities(playlist, jobs);
-    summary = {
-      trackIdentities: new Set(identities),
-      coreIdentities: new Set(identities.map(coreIdentity)),
-      trackEntries: collectPlaylistTrackEntries(jobs),
-    };
+  const cached = membershipCache.get(playlist.id);
+  if (cached) return cached;
+  const summary = new Map<string, string | null>();
+  // The picker takes the first job for an artist and title, even across albums.
+  for (const job of staticPlaylistJobs(playlist)) {
+    const key = coreIdentity(buildPlaylistTrackIdentity(job));
+    if (!summary.has(key)) summary.set(key, job.id);
   }
-  membershipCache.delete(playlist.id);
-  membershipCache.set(playlist.id, summary);
-  if (membershipCache.size > MEMBERSHIP_CACHE_LIMIT) {
-    const oldestKey = membershipCache.keys().next().value;
-    if (oldestKey !== undefined) membershipCache.delete(oldestKey);
+  for (const track of playlist.tracks) {
+    const key = coreIdentity(buildPlaylistTrackIdentity(track));
+    if (!summary.has(key)) summary.set(key, null);
+  }
+  // Each lookup visits every playlist in order. Evicting earlier ones here makes
+  // the next lookup miss every time. Charge one entry even for an empty playlist.
+  const cost = summary.size + 1;
+  if (membershipEntries + cost <= MAX_MEMBERSHIP_ENTRIES) {
+    membershipCache.set(playlist.id, summary);
+    membershipEntries += cost;
   }
   return summary;
 }
@@ -92,16 +98,18 @@ export function getPlaylistsContainingTrack(
   const core = coreIdentity(identity);
   if (core.split("\u0001").some((part) => !part)) return [];
   refreshMembershipCache();
+  // Direct Library tracks only have a playable job while the file is available.
+  const revision = getLibraryExportRevision();
+  if (revision !== membershipLibraryRevision) {
+    clearMembershipCache();
+    membershipLibraryRevision = revision;
+  }
   const playlists = user
     ? flowPlaylistConfig.getStaticPlaylistsForUser(user)
     : flowPlaylistConfig.getStaticPlaylists();
   return playlists.flatMap((playlist) => {
-    const summary = getMembershipSummary(playlist);
-    if (!summary.trackIdentities.has(identity) && !summary.coreIdentities.has(core)) return [];
-    const job = summary.trackEntries.find(
-      (entry) => entry.identity === identity || coreIdentity(entry.identity) === core,
-    );
-    return [{ id: playlist.id, jobId: job?.id ?? null }];
+    const jobId = getMembershipSummary(playlist).get(core);
+    return jobId === undefined ? [] : [{ id: playlist.id, jobId }];
   });
 }
 
@@ -182,47 +190,8 @@ function staticPlaylistsStatsMap(playlists: readonly StaticPlaylist[]) {
       return [id, stats];
     }),
   );
-  if (staticPlaylistStatsCache.size > MEMBERSHIP_CACHE_LIMIT) staticPlaylistStatsCache.clear();
+  if (staticPlaylistStatsCache.size > STATS_CACHE_LIMIT) staticPlaylistStatsCache.clear();
   return result;
-}
-
-function collectPlaylistTrackIdentities(playlist: StaticPlaylist, jobs: DownloadJob[]) {
-  const playlistId = String(playlist.id || "");
-  if (!playlistId) return [];
-  const seen = new Set<string>();
-  const identities: string[] = [];
-  const addIdentity = (track: Parameters<typeof buildPlaylistTrackIdentity>[0]) => {
-    const identity = buildPlaylistTrackIdentity(track);
-    if (!identity || seen.has(identity)) return;
-    seen.add(identity);
-    identities.push(identity);
-  };
-  for (const job of jobs) {
-    addIdentity(job);
-  }
-  for (const track of Array.isArray(playlist.tracks) ? playlist.tracks : []) {
-    addIdentity(track);
-  }
-  return identities;
-}
-
-function collectPlaylistTrackEntries(jobs: DownloadJob[]) {
-  return jobs
-    .filter((job) =>
-      [
-        job.artistName,
-        job.trackName,
-        job.albumName,
-        job.artistMbid,
-        job.albumMbid,
-        job.trackMbid,
-        job.releaseYear,
-      ].some((value) => String(value ?? "").trim()),
-    )
-    .map((job) => ({
-      id: job.id,
-      identity: buildPlaylistTrackIdentity(job),
-    }));
 }
 
 function buildOwnerMap(
