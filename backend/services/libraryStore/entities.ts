@@ -800,7 +800,7 @@ function normalizeUpsertTrackInput(options: UpsertLibraryTrackOptions) {
     trackArtistMbidsJson: normalizedArtistMbids.length
       ? JSON.stringify(normalizedArtistMbids)
       : null,
-    metadataText: stringify(options.metadata ?? null),
+    metadataText: stringify(options.metadata),
     monitored: options.monitored !== false,
     syncSearch: options.syncSearch !== false,
   };
@@ -854,6 +854,14 @@ const updateAlbumTrackPositionStmt = db.prepare<[number, number, number, number,
        AND media.available = 1 AND media.path != ?
    )`,
 );
+const updateAlbumTrackOriginStmt = db.prepare<{
+  fromFile: number;
+  albumId: number;
+  trackId: number;
+}>(
+  `UPDATE library_album_tracks SET from_file = @fromFile
+   WHERE album_id = @albumId AND track_id = @trackId AND from_file != @fromFile`,
+);
 const insertAlbumTrackLinkStmt = db.prepare<[number, number, number, number, number, number]>(
   `INSERT OR IGNORE INTO library_album_tracks
     (album_id, track_id, disc_number, track_number, monitored, created_at)
@@ -881,6 +889,9 @@ type AlbumTrackLink = {
   trackNumber?: number;
   monitored?: boolean;
   position?: "append" | "keep" | { fromFile: string };
+  // What put the song on the album. Cleanup lets go of a song a file put there once that file is gone, and keeps
+  // one a person saved. Left out, a song already on the album keeps what it has.
+  origin?: "file" | "saved";
   syncSearch?: boolean;
 };
 
@@ -922,6 +933,12 @@ function writeAlbumTrackLink({
 export function linkLibraryAlbumTrack(link: AlbumTrackLink) {
   const changed = runInTransaction(() => {
     const written = writeAlbumTrackLink(link);
+    if (link.origin)
+      updateAlbumTrackOriginStmt.run({
+        fromFile: Number(link.origin === "file"),
+        albumId: link.albumId,
+        trackId: link.trackId,
+      });
     if (written) touchLibraryAlbum(link.albumId);
     if (link.syncSearch !== false) syncLibrarySearchTrack(link.trackId);
     return written;
@@ -960,8 +977,8 @@ export function rekeyLibraryTrack(trackId: number, identityKey: string | null) {
         return { id, changed: true };
       }
       db.prepare<[number, number, number]>(
-        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, monitored, created_at)
-       SELECT link.album_id, ?, link.disc_number, link.track_number, link.monitored, link.created_at
+        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, monitored, from_file, created_at)
+       SELECT link.album_id, ?, link.disc_number, link.track_number, link.monitored, link.from_file, link.created_at
        FROM library_album_tracks AS link
        WHERE link.track_id = ? AND NOT EXISTS (
          SELECT 1 FROM library_album_tracks AS kept
@@ -1034,8 +1051,8 @@ export function rekeyLibraryAlbum(albumId: number, identityKey: string | null) {
         return { id, changed: true };
       }
       db.prepare<[number, number, number]>(
-        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, monitored, created_at)
-       SELECT ?, link.track_id, link.disc_number, link.track_number, link.monitored, link.created_at
+        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, monitored, from_file, created_at)
+       SELECT ?, link.track_id, link.disc_number, link.track_number, link.monitored, link.from_file, link.created_at
        FROM library_album_tracks AS link
        WHERE link.album_id = ? AND NOT EXISTS (
          SELECT 1 FROM library_album_tracks AS kept

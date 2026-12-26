@@ -250,6 +250,20 @@ test("importing an album already in the Library keeps what Aurral stored for it 
     title: "Kept Album",
     metadata: { requestedRelease: "33333333-3333-4333-8333-333333333333", edition: "Deluxe" },
   });
+  const trackMbid = "44444444-4444-4444-8444-444444444444";
+  const tags = { tags: { genre: ["Jazz"], lyrics: ["La"] }, durationMs: 1000 };
+  const track = media.upsertLibraryTrack({
+    identityKey: `recording:${trackMbid}`,
+    mbid: trackMbid,
+    title: "Kept Song",
+    metadata: tags,
+  });
+  media.linkLibraryAlbumTrack({
+    albumId: album.id,
+    trackId: track.id,
+    trackNumber: 1,
+    origin: "file",
+  });
 
   await importer.importShare({
     ownerUserId: owner.id,
@@ -266,6 +280,7 @@ test("importing an album already in the Library keeps what Aurral stored for it 
           albumTitle: "Kept Album",
           artistMbid,
           albumMbid,
+          trackMbid,
         },
       ],
     }),
@@ -284,6 +299,15 @@ test("importing an album already in the Library keeps what Aurral stored for it 
     requestedRelease: "33333333-3333-4333-8333-333333333333",
     edition: "Deluxe",
   });
+  assert.deepEqual(stored("library_tracks", track.id), tags);
+  assert.deepEqual(
+    db
+      .prepare("SELECT track_number, from_file FROM library_album_tracks WHERE album_id = ?")
+      .raw()
+      .all(album.id),
+    [[1, 0]],
+    "the song now stays on the album even without its file",
+  );
 });
 
 test("a failed shared file never falls back to configured search sources, including after retry", async () => {

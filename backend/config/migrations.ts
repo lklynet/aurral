@@ -2145,6 +2145,22 @@ const separateExplicitRejections: Migration = (db) => {
     db.exec("ALTER TABLE rejected_download_sources ADD COLUMN explicit INTEGER NOT NULL DEFAULT 0");
 };
 
+const recordSongsFilesPutOnAlbums: Migration = (db) => {
+  const hasColumn = db
+    .prepare("SELECT 1 FROM pragma_table_info('library_album_tracks') WHERE name = 'from_file'")
+    .get();
+  if (hasColumn) return;
+  // Until now a song with a file's tags counted as one a file put on its albums.
+  db.exec(`
+    ALTER TABLE library_album_tracks ADD COLUMN from_file INTEGER NOT NULL DEFAULT 0;
+    UPDATE library_album_tracks SET from_file = 1
+    WHERE track_id IN (
+      SELECT id FROM library_tracks
+      WHERE CASE WHEN json_valid(metadata_json) THEN json_type(metadata_json, '$.tags') END IS NOT NULL
+    );
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -2233,6 +2249,7 @@ export const migrations: Migration[] = [
   indexLibraryTrackPerformers,
   unwatchUnrequestedAlbumMissingTracks,
   separateExplicitRejections,
+  recordSongsFilesPutOnAlbums,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {
