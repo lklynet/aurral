@@ -61,10 +61,6 @@ export function resolveDefaultDownloadRoot({ dataRoot = "/data" }: { dataRoot?: 
   return path.join(resolveAurralDataDir(), "downloads", "aurral");
 }
 
-export function getSuggestedDownloadFolderPath() {
-  return resolveDefaultDownloadRoot();
-}
-
 export function resolveDownloadRoot(explicitRoot?: string | null) {
   const override = String(explicitRoot ?? "").trim();
   if (override) {
@@ -362,7 +358,7 @@ export function listBrowseDirectory(
     }))
     .sort((left, right) => left.name.localeCompare(right.name));
 
-  const suggestedDownloadFolder = getSuggestedDownloadFolderPath();
+  const suggestedDownloadFolder = resolveDefaultDownloadRoot();
   return {
     path: pathValue,
     displayPath: formatBrowseDisplayPath(pathValue),
