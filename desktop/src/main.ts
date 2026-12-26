@@ -64,11 +64,13 @@ import {
   renderStartupRecoveryHtml,
   startupRecoveryDataUrl,
 } from "./startupRecovery.ts";
+import { updateThumbar } from "./thumbar.ts";
 import { createTrayPlayer } from "./trayPlayer.ts";
 import { createUpdates } from "./updates.ts";
 import { clearStaleGpuCaches } from "./userDataCache.ts";
 import { trackLabel, windowTitle } from "./windowTitle.ts";
 
+const WM_SETTINGCHANGE = 0x001a;
 const HUB_ORIGIN = process.env.AURRAL_HUB_ORIGIN ?? "https://aurral.org";
 const RELEASE_HIDDEN_AFTER_MS = 10 * 60_000;
 const PROBE_TIMEOUT_MS = 10_000;
@@ -500,6 +502,15 @@ function start() {
     window = created;
     const { webContents } = created;
     created.on("page-title-updated", (event) => event.preventDefault());
+    // Windows drops the taskbar buttons whenever the window is hidden.
+    created.on("show", () => refreshThumbar());
+    // Electron stops tracking the Windows theme while the source is forced to dark. Setting it
+    // again makes Electron read the theme, so the taskbar icons change color with it.
+    if (process.platform === "win32")
+      created.hookWindowMessage(WM_SETTINGCHANGE, () => {
+        nativeTheme.themeSource = "system";
+        nativeTheme.themeSource = "dark";
+      });
     trayPlayer.attach(webContents, openExternal);
     webContents.on("will-navigate", (event, url) => {
       const recoveryAction = parseRecoveryAction(url);
@@ -674,6 +685,9 @@ function start() {
   const refreshTray = () => {
     if (!isMac) tray?.setContextMenu(trayMenu());
   };
+
+  const refreshThumbar = () => updateThumbar(window, nowPlaying, assetPath, sendMedia);
+  nativeTheme.on("updated", refreshThumbar);
 
   const createTray = () => {
     const icon = nativeImage.createFromPath(assetPath(isMac ? "trayTemplate.png" : "tray.png"));
@@ -903,6 +917,7 @@ function start() {
     if (!sameNowPlaying(previous, next)) {
       refreshTray();
       window?.setTitle(windowTitle(next));
+      refreshThumbar();
     }
     refreshDiscord();
   });
