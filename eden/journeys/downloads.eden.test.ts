@@ -576,18 +576,24 @@ test.skipIf(!available("slskd"))(
 );
 
 test.skipIf(!available("qbittorrent"))(
-  "a playlist track downloads only its file from a scene release",
+  "each playlist track downloads only its file from the same scene release",
   async () => {
     const release = worldAlbum("Get Ready");
     await leaveOn((source) => source === "qbittorrent");
-    const track = await requestPlaylistTrack(release, release.album, 5);
-    const job = await finishedPlaylistJob(track);
-    assert.deepEqual(job, { status: "done", download_source: "qbittorrent" });
-    const files = await readdir(path.join(paths.downloads, "qbittorrent", release.name));
-    assert.deepEqual(
-      files.filter((file) => file.endsWith(".flac")),
-      ["06-new_order-slow_jam.flac"],
-    );
+    const downloaded = async () =>
+      (await readdir(path.join(paths.downloads, "qbittorrent", release.name)))
+        .filter((file) => file.endsWith(".flac"))
+        .sort();
+    const kept: string[] = [];
+    for (const index of [5, 1]) {
+      const track = await requestPlaylistTrack(release, release.album, index);
+      const job = await finishedPlaylistJob(track);
+      assert.deepEqual(job, { status: "done", download_source: "qbittorrent" });
+      const name = release.files[index]?.name;
+      assert.ok(name);
+      kept.push(name);
+      assert.deepEqual(await downloaded(), kept.toSorted());
+    }
   },
 );
 
