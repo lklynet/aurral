@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   PLAYER_CONNECT_CHANNEL,
   PLAYER_CONNECT_VERSION,
+  mergePlayerState,
   type ConnectCommand,
   type ConnectCommandOutcome,
   type ConnectDeviceSummary,
@@ -18,7 +19,7 @@ import type { createAudioEngine } from "../utils/audioEngine.ts";
 import {
   buildTransferWindow,
   deserializeConnectTrack,
-  deserializeTransferPayload,
+  deserializeQueueSource,
   fitsConnectMessageBudget,
   interpolatePosition,
   serializeConnectTrack,
@@ -276,34 +277,6 @@ function buildCompactStateMessage(
   return buildWindowedStateMessage(base, adapter);
 }
 
-function mergeRemoteState(
-  previous: ConnectPlayerState | null,
-  incoming: ConnectPlayerState,
-): ConnectPlayerState {
-  if (incoming.queueIncluded || !previous) return incoming;
-  return {
-    ...incoming,
-    windowStart: incoming.windowStart ?? previous.windowStart ?? 0,
-    queue: previous.queue,
-    playbackOrder: previous.playbackOrder,
-    source: previous.source,
-  };
-}
-
-function resolveRemoteSource(source: ConnectPlayerState["source"]): QueueSource | null {
-  if (!source) return null;
-  return deserializeTransferPayload({
-    queue: [],
-    playbackOrder: [],
-    currentIndex: -1,
-    position: 0,
-    isShuffleEnabled: false,
-    repeatMode: "off",
-    source,
-    autoplay: false,
-  }).source;
-}
-
 function resolveActiveSource(
   currentTrack: QueueEntry | null,
   source: QueueSource | null,
@@ -321,7 +294,7 @@ function toRemoteMirroredView(state: ConnectPlayerState): RemoteMirroredView {
   const currentFromOrder = orderIndex >= 0 ? (queue[orderIndex] ?? null) : null;
   const currentTrack =
     currentFromOrder ?? (state.currentTrack ? deserializeConnectTrack(state.currentTrack) : null);
-  const source = resolveRemoteSource(state.source);
+  const source = deserializeQueueSource(state.source);
   const upcoming = getUpcomingTracks({
     queue,
     playbackOrder,
@@ -627,7 +600,7 @@ export function usePlaybackConnect(adapter: LocalPlayerAdapter) {
       if (message.type === "player_state") {
         if (message.fromClientId !== controlledIdRef.current) return;
         setRemoteAnchor((previous) => ({
-          state: mergeRemoteState(previous?.state ?? null, message.state),
+          state: mergePlayerState(previous?.state ?? null, message.state),
           anchoredAtMs: performance.now(),
         }));
         emitRemoteSeek();

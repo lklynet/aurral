@@ -4,6 +4,7 @@ import {
   CONNECT_COMMAND_RATE_WINDOW_MS,
   MAX_CONNECT_QUEUE_ENTRIES,
   PLAYER_CONNECT_VERSION,
+  mergePlayerState,
   REPEAT_MODES,
   type ConnectDeviceKind,
   type ConnectDeviceSummary,
@@ -271,20 +272,6 @@ type PendingRequest = {
 const PENDING_REQUEST_TTL_MS = 15_000;
 const STATE_RESYNC_BASE_DELAY_MS = 250;
 const STATE_RESYNC_MAX_DELAY_MS = 5_000;
-
-function mergeStoredState(
-  previous: ConnectPlayerState | null,
-  incoming: ConnectPlayerState,
-): ConnectPlayerState {
-  if (incoming.queueIncluded || !previous) return incoming;
-  return {
-    ...incoming,
-    windowStart: incoming.windowStart ?? previous.windowStart ?? 0,
-    queue: previous.queue,
-    playbackOrder: previous.playbackOrder,
-    source: previous.source,
-  };
-}
 
 export type ConnectCommand = v.InferOutput<typeof commandSchema>;
 export type ConnectQueueTrack = v.InferOutput<typeof trackSchema>;
@@ -655,7 +642,7 @@ export class PlayerConnectRegistry {
       ...message.state,
       updatedAt: Date.now(),
     };
-    session.lastState = mergeStoredState(session.lastState, stampedState);
+    session.lastState = mergePlayerState(session.lastState, stampedState);
     session.canSetVolume = stampedState.canSetVolume;
     session.outputLabel = stampedState.outputLabel;
 
