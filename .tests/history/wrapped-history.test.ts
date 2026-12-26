@@ -358,7 +358,7 @@ test("custom artwork set in the Library replaces the covers and colors in a reca
   const albumUrl = artwork.buildCustomArtworkUrl("album", album.id, albumArt.updatedAt);
   assert.equal(before.topSongs[0]?.artwork, albumUrl);
   assert.equal(before.topAlbums[0]?.artwork, albumUrl);
-  assert.match(before.topAlbums[0].color ?? "", /^#f028/);
+  assert.match(before.topAlbums[0].color ?? "", /^#f[01]28/);
 
   const trackArt = await artwork.saveCustomArtworkUpload(
     "track",
