@@ -64,12 +64,14 @@ type FileOperationBase = {
   summary: {
     unchanged?: number;
     removingSources?: number | null;
+    replacing?: number | null;
     monitor?: string;
     doubles?: string;
   };
   counts: Record<string, number>;
   progress: { done: number; total: number };
   sources?: { removable: number; removed: number } | null;
+  replaceable?: number;
   error?: string | null;
   updatedAt: number;
   finishedAt?: number | null;
@@ -115,6 +117,14 @@ const REMOVAL = {
   },
 };
 
+const REPLACEMENT = {
+  question: (value: number) =>
+    `Replace ${count(value)} Library ${value === 1 ? "copy" : "copies"} with better files?`,
+  notes: "Deletes the Library’s copy and files yours under its name, after checking both again.",
+  action: "Replace Library copies",
+  failed: "Aurral could not replace the Library copies. Nothing was replaced.",
+};
+
 const countOf = (counts: Record<string, number> | undefined, statuses: string[]) =>
   statuses.reduce((sum, status) => sum + Number(counts?.[status] || 0), 0);
 
@@ -124,6 +134,7 @@ const errorText = (error: unknown, fallback: string) =>
 function describeRunning(operation: FileOperation) {
   if (operation.summary.removingSources)
     return operation.kind === "ingest" ? "Removing source files" : "Removing duplicates";
+  if (operation.summary.replacing) return "Replacing Library copies";
   if (operation.status === "planning") return "Checking files";
   if (operation.kind !== "ingest") return "Cleaning up";
   return (operation.options && RUNNING[operation.options.mode]) || "Filing files";
@@ -346,48 +357,57 @@ function useOperationAction(
   return [busy, act] as const;
 }
 
-function RemoveDuplicates({
+function ConfirmedAction({
   operation,
+  label,
+  copy,
+  total,
+  busyLabel,
+  run,
   onChanged,
   showError,
 }: {
   operation: FileOperation;
+  label: string;
+  copy: { question: (value: number) => string; notes: string; action: string; failed: string };
+  total: number;
+  busyLabel: string;
+  run: (id: string) => Promise<unknown>;
   onChanged?: () => unknown;
   showError?: (message: string) => void;
 }) {
-  const copy = REMOVAL[operation.kind];
   const [confirming, setConfirming] = useState(false);
-  const [removing, remove] = useOperationAction(
-    operation,
-    (id) =>
-      parseResponse(
-        libraryFilesClient.files.operations[":id"]["remove-sources"].$post({ param: { id } }),
-      ),
-    copy.failed,
-    onChanged,
-    showError,
-  );
-  const removable = Number(operation.sources?.removable || 0);
+  const [busy, act] = useOperationAction(operation, run, copy.failed, onChanged, showError);
   return (
     <>
       <button type="button" className="btn btn-danger btn-sm" onClick={() => setConfirming(true)}>
-        Remove
+        {label}
       </button>
       <ConfirmModal
         open={confirming}
-        title={copy.question(removable)}
+        title={copy.question(total)}
         body={copy.notes}
         confirmLabel={copy.action}
-        busyLabel="Removing…"
-        busy={removing}
+        busyLabel={busyLabel}
+        busy={busy}
         onCancel={() => setConfirming(false)}
         onConfirm={async () => {
-          if (await remove()) setConfirming(false);
+          if (await act()) setConfirming(false);
         }}
       />
     </>
   );
 }
+
+const removeSources = (id: string) =>
+  parseResponse(
+    libraryFilesClient.files.operations[":id"]["remove-sources"].$post({ param: { id } }),
+  );
+
+const replaceLibrary = (id: string) =>
+  parseResponse(
+    libraryFilesClient.files.operations[":id"]["replace-library"].$post({ param: { id } }),
+  );
 
 export default function LibraryFileOperation({
   operation,
@@ -422,47 +442,94 @@ export default function LibraryFileOperation({
       )}
       {busy
         ? null
-        : GROUPS[operation.kind].map((group) => {
-            const total = countOf(operation.counts, group.statuses);
-            if (!total) return null;
-            const removable = group.id === "duplicate" && Number(operation.sources?.removable) > 0;
-            const removed = group.id === "duplicate" ? Number(operation.sources?.removed || 0) : 0;
-            const copy = REMOVAL[operation.kind];
-            let help: string | undefined;
-            if (removable) {
-              help = copy.notes;
-            } else if (removed) {
-              help = copy.removed(removed);
-            }
-            return (
-              <SettingsRow key={group.id} label={group.label} help={help}>
-                <span className="library-file-op__count">{count(total)}</span>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setReviewState({ opId: operation.id, groupId: group.id })}
-                >
-                  Review
-                </button>
-                {removable ? (
-                  <RemoveDuplicates
-                    operation={operation}
-                    onChanged={onChanged}
-                    showError={showError}
-                  />
-                ) : null}
-                {reviewing === group.id ? (
-                  <ReviewDialog
-                    operation={operation}
-                    group={group}
-                    total={total}
-                    onClose={() => setReviewState(null)}
-                  />
-                ) : null}
-              </SettingsRow>
-            );
-          })}
+        : GROUPS[operation.kind].map((group) => (
+            <GroupRow
+              key={group.id}
+              operation={operation}
+              group={group}
+              reviewing={reviewing === group.id}
+              onReview={(open) =>
+                setReviewState(open ? { opId: operation.id, groupId: group.id } : null)
+              }
+              onChanged={onChanged}
+              showError={showError}
+            />
+          ))}
     </>
+  );
+}
+
+function groupChoice(operation: FileOperation, group: Group) {
+  const replaceable = group.id === "skipped" ? Number(operation.replaceable || 0) : 0;
+  if (replaceable) {
+    return {
+      help: `${count(replaceable)} ${replaceable === 1 ? "is" : "are"} better than the Library’s copy.`,
+      action: {
+        label: "Replace",
+        copy: REPLACEMENT,
+        total: replaceable,
+        busyLabel: "Replacing…",
+        run: replaceLibrary,
+      },
+    };
+  }
+  if (group.id !== "duplicate" || !operation.sources) return {};
+  const { removable, removed } = operation.sources;
+  const copy = REMOVAL[operation.kind];
+  if (!removable) return { help: removed ? copy.removed(removed) : undefined };
+  return {
+    help: copy.notes,
+    action: {
+      label: "Remove",
+      copy,
+      total: removable,
+      busyLabel: "Removing…",
+      run: removeSources,
+    },
+  };
+}
+
+function GroupRow({
+  operation,
+  group,
+  reviewing,
+  onReview,
+  onChanged,
+  showError,
+}: {
+  operation: FileOperation;
+  group: Group;
+  reviewing: boolean;
+  onReview: (open: boolean) => void;
+  onChanged?: () => unknown;
+  showError?: (message: string) => void;
+}) {
+  const total = countOf(operation.counts, group.statuses);
+  if (!total) return null;
+  const { help, action } = groupChoice(operation, group);
+  return (
+    <SettingsRow label={group.label} help={help}>
+      <span className="library-file-op__count">{count(total)}</span>
+      <button type="button" className="btn btn-secondary btn-sm" onClick={() => onReview(true)}>
+        Review
+      </button>
+      {action ? (
+        <ConfirmedAction
+          {...action}
+          operation={operation}
+          onChanged={onChanged}
+          showError={showError}
+        />
+      ) : null}
+      {reviewing ? (
+        <ReviewDialog
+          operation={operation}
+          group={group}
+          total={total}
+          onClose={() => onReview(false)}
+        />
+      ) : null}
+    </SettingsRow>
   );
 }
 
