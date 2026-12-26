@@ -864,8 +864,8 @@ function PlaylistDetail({
     id: "export",
     label: "Export as M3U",
     icon: Download,
-    disabled: savedTracks.length === 0,
-    onSelect: () => exportPlaylist(playlist.name, savedTracks),
+    disabled: tracks.length === 0,
+    onSelect: () => exportPlaylist(playlist.name, tracks),
   };
   const menuItems = buildDetailActionMenuItems({
     smartOrganize,

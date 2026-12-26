@@ -167,9 +167,12 @@ export function parseM3u(content: string) {
   return { name, tracks, skipped };
 }
 
+// parseM3u decodes escapes, so text that already looks like one is escaped. A
+// lone "&" stays, because most apps show it as written.
 const oneLine = (value: string | null | undefined) =>
   String(value ?? "")
     .replace(/\s+/g, " ")
+    .replace(/&(?=#?\w+;)/g, "&amp;")
     .trim();
 const pathPart = (value: string) => value.replace(/[\\/]/g, "_").replace(/^[#.]+/, "_");
 
