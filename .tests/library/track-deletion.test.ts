@@ -16,7 +16,14 @@ import {
 } from "../../backend/services/libraryMediaStore.ts";
 import { dbOps, userOps } from "../../backend/db/helpers/index.ts";
 import tracks from "../../backend/routes/library/handlers/tracks.ts";
-import { clearTrackMonitoringExclusion } from "../../backend/services/monitoringStore.ts";
+import {
+  clearTrackMonitoringExclusion,
+  isAlbumMonitoringExcluded,
+} from "../../backend/services/monitoringStore.ts";
+import {
+  getLibraryManagementEntry,
+  setLibraryManagement,
+} from "../../backend/services/libraryManagementStore.ts";
 import { flowPlaylistConfig } from "../../backend/services/playlists/flowPlaylistConfig.ts";
 import { playlistManager } from "../../backend/services/playlists/playlistManager.ts";
 import {
@@ -528,6 +535,34 @@ test("a missing managed path cannot shadow a read-only track or authorize deleti
     await access(moved);
   } finally {
     db.prepare("DELETE FROM library_media_files WHERE path = ?").run(moved);
+    await cleanup();
+  }
+});
+
+test("an album with only read-only files is neither removed nor excluded", async () => {
+  const { album, filePath, filePaths, cleanup } = await createTrackedFileFixture({
+    prefix: "read-only-album",
+    files: ["01 Track.flac"],
+  });
+  const setSource = db.prepare("UPDATE library_media_files SET source = ? WHERE path = ?");
+  try {
+    setLibraryManagement({ entityKind: "album", entityId: album.id });
+    const mbid = crypto.randomUUID();
+    db.prepare("UPDATE library_albums SET release_group_mbid = ? WHERE id = ?").run(mbid, album.id);
+    setSource.run("readonly", filePath);
+    const refused = await libraryManager.deleteAlbum(album.id, true);
+    assert.deepEqual("code" in refused && [refused.statusCode, refused.code], [409, "read_only"]);
+    await access(filePath);
+    assert.ok(getLibraryManagementEntry("album", album.id));
+    assert.equal(Boolean(isAlbumMonitoringExcluded(mbid)), false);
+
+    setSource.run("aurral", filePath);
+    const removed = await libraryManager.deleteAlbum(album.id, true);
+    assert.ok("success" in removed);
+    assert.ok(isAlbumMonitoringExcluded(mbid));
+    await assert.rejects(access(filePath));
+  } finally {
+    setSource.run("aurral", filePaths[0]);
     await cleanup();
   }
 });
