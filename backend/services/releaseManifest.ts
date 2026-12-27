@@ -4,14 +4,10 @@ import type {
   NormalizedRelease,
   NormalizedTrack,
 } from "./providers/metadataMappers.ts";
-import {
-  listsEveryTrack,
-  median,
-  pressingLengths,
-  scoreTextMatch,
-} from "./providers/metadataRanking.ts";
+import { listsEveryTrack, median, pressingLengths } from "./providers/metadataRanking.ts";
 import { buildResolvedJobTrack, type DownloadTrackFields } from "./downloadUtils.ts";
 import { normalizeMatchText, exactTitleText } from "./trackMatching/nativeMatcher.ts";
+import { isSameSongAtPlace } from "./trackMatching/songIdentity.ts";
 import { extractVariants, sameMixCredit } from "./trackMatching/semanticPolicy.ts";
 import { isVariousArtistsCredit } from "../../lib/artistCredit.ts";
 
@@ -79,15 +75,6 @@ export function sameVersion(left: string | null | undefined, right: string | nul
     VERSION_KEYS.every((key) => Boolean(a[key]) === Boolean(b[key])) &&
     a.mixVariant === b.mixVariant &&
     sameMixCredit(a.mixCredit, b.mixCredit)
-  );
-}
-
-function sameTitle(left: string | null | undefined, right: string | null | undefined) {
-  const a = exactTitleText(left);
-  if (!a) return false;
-  return (
-    a === exactTitleText(right) ||
-    (sameVersion(left, right) && scoreTextMatch(left, right, { extended: true }) >= 90)
   );
 }
 
@@ -404,7 +391,7 @@ function pick(manifest: PlaceableManifest, job: ManifestJobInput, taken: Set<num
   const trackNumber = positive(job.trackNumber);
   const placed = trackNumber
     ? compatible.find(
-        ({ track }) => positionScore(job, track) === 3 && sameTitle(track.title, title),
+        ({ track }) => positionScore(job, track) === 3 && isSameSongAtPlace(track, { title }),
       )
     : null;
   if (placed) return placed.index;
