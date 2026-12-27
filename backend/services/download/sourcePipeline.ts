@@ -1450,7 +1450,7 @@ async function commitValidatedDownload({
       ? filePath
       : await commitDownloadedFile(filePath, finalPath, {
           preserveSource: shared(),
-          resumedBy: job,
+          job,
         });
     await discardSourceWork(payload, source, { imported: true });
     return finalizePipelineJobSuccess({

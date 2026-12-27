@@ -433,68 +433,59 @@ function* candidateTargetPaths(targetPath: string) {
   }
 }
 
-type ResumingJob = { createdAt?: number | null; upgradeForJobId?: string | null };
+type ImportingJob = { createdAt?: number | null; upgradeForJobId?: string | null };
 
-const contentHash = async (file: string) => {
+async function contentHash(file: string) {
   const hash = createHash("sha256");
   await pipeline(createReadStream(file), hash);
   return hash.digest("hex");
-};
+}
 
-// Two paths can lead to one file, such as through a linked folder. Removing
-// either would then remove the only copy.
+async function folderId(file: string) {
+  const { dev, ino } = await fs.stat(path.dirname(file));
+  return `${dev}:${ino}`;
+}
+
+// Two paths can lead to one file, such as through a linked folder or a second
+// mount, and some drives ignore case.
 async function isSamePath(left: string, right: string) {
-  if (path.basename(left).toLowerCase() !== path.basename(right).toLowerCase()) return false;
-  const [a, b] = await Promise.all([left, right].map((file) => fs.stat(path.dirname(file))));
-  return a?.ino === b?.ino && a?.dev === b?.dev;
+  const isSameName = path.basename(left).toLowerCase() === path.basename(right).toLowerCase();
+  return isSameName && (await folderId(left)) === (await folderId(right));
 }
 
-// Whether an import of this job that stopped before it removed the download
-// already placed it here. A file from before the job came from somewhere else.
-// An upgrade never keeps a file it finds, since one that is not needed after
-// all is deleted.
-async function wasPlacedFor(job: ResumingJob, sourcePath: string, placedPath: string) {
-  if (!job.createdAt || job.upgradeForJobId) return false;
-  if (await isSamePath(sourcePath, placedPath)) return false;
-  const [source, placed] = await Promise.all([fs.stat(sourcePath), fs.stat(placedPath)]);
-  if (source.size !== placed.size || placed.ctimeMs < job.createdAt) return false;
-  if (source.ino === placed.ino && source.dev === placed.dev) return true;
-  return (await contentHash(sourcePath)) === (await contentHash(placedPath));
+// The file an import of this job placed before it stopped. Removing the download
+// must never remove the only copy, so a link to it doesn't count. A file from
+// before the job belongs to something else. An upgrade keeps no file it finds,
+// since one that is not needed after all is deleted.
+async function findPlacedFile(sourcePath: string, targetPath: string, job: ImportingJob) {
+  const queuedAt = (!job.upgradeForJobId && job.createdAt) || Infinity;
+  for (const candidate of candidateTargetPaths(targetPath)) {
+    const found = await fs.lstat(candidate).catch(() => null);
+    if (!found) break;
+    if (
+      found.isFile() &&
+      found.ctimeMs >= queuedAt &&
+      !(await isSamePath(sourcePath, candidate)) &&
+      (await contentHash(sourcePath)) === (await contentHash(candidate))
+    ) {
+      return candidate;
+    }
+  }
 }
 
-type PublishOptions = {
-  removeReady?: boolean;
-  isPlaced?: (candidate: string) => Promise<boolean>;
-};
-
-async function publishReadyFile(
-  readyPath: string,
-  targetPath: string,
-  { removeReady = false, isPlaced }: PublishOptions = {},
-) {
+async function publishReadyFile(readyPath: string, targetPath: string) {
   for (const candidate of candidateTargetPaths(targetPath)) {
     const placed = await withExclusivePublish(async () => {
       try {
         await fs.link(readyPath, candidate);
       } catch (error) {
         const code = asAppError(error)?.code;
-        if (code === "EEXIST") {
-          if (!(await isPlaced?.(candidate))) return null;
-        } else {
-          if (!LINK_UNSUPPORTED.has(String(code))) throw error;
-          if (await fs.lstat(candidate).catch(() => null)) return null;
-          await fs.rename(readyPath, candidate);
-          return candidate;
-        }
-      }
-      if (removeReady) {
-        await fs.rm(readyPath, { force: true }).catch((error: unknown) => {
-          logger.warn(
-            "downloads",
-            "Imported a download but could not remove the original from the download folder. Check that Aurral may delete files there.",
-            { sourcePath: readyPath, reason: safeLogDiagnostic(error) },
-          );
-        });
+        if (code === "EEXIST") return null;
+        if (code === "EXDEV") throw error;
+        if (!LINK_UNSUPPORTED.has(String(code))) throw error;
+        if (await fs.lstat(candidate).catch(() => null)) return null;
+        await fs.rename(readyPath, candidate);
+        return candidate;
       }
       return candidate;
     });
@@ -515,11 +506,7 @@ async function copyDownloadedFile(from: string, to: string) {
   });
 }
 
-async function copyAndPublish(
-  sourcePath: string,
-  targetPath: string,
-  isPlaced?: PublishOptions["isPlaced"],
-) {
+async function copyAndPublish(sourcePath: string, targetPath: string) {
   const tempTarget = buildImportTempPath(targetPath);
   try {
     await copyDownloadedFile(sourcePath, tempTarget);
@@ -527,34 +514,40 @@ async function copyAndPublish(
     if (sourceStat.size !== tempStat.size) {
       throw new Error("Imported file copy did not match source size");
     }
-    return await publishReadyFile(tempTarget, targetPath, { isPlaced });
+    return await publishReadyFile(tempTarget, targetPath);
   } finally {
     await fs.rm(tempTarget, { force: true }).catch(() => {});
+  }
+}
+
+async function placeDownload(sourcePath: string, targetPath: string, preserveSource: boolean) {
+  if (preserveSource) {
+    return await copyAndPublish(sourcePath, targetPath);
+  }
+  try {
+    return await publishReadyFile(sourcePath, targetPath);
+  } catch (error) {
+    const failure = asAppError(error);
+    if (failure?.code !== "EXDEV") throw error;
+    return await copyAndPublish(sourcePath, targetPath);
   }
 }
 
 export async function commitDownloadedFile(
   sourcePath: string,
   targetPath: string,
-  { preserveSource = false, resumedBy }: { preserveSource?: boolean; resumedBy?: ResumingJob } = {},
+  { preserveSource = false, job = {} }: { preserveSource?: boolean; job?: ImportingJob } = {},
 ) {
   await fs.mkdir(path.dirname(targetPath), { recursive: true });
   if (path.resolve(sourcePath) === path.resolve(targetPath)) {
     return targetPath;
   }
   await fs.stat(sourcePath);
-  if (preserveSource) {
-    return await copyAndPublish(sourcePath, targetPath);
-  }
-  const isPlaced =
-    resumedBy && ((candidate: string) => wasPlacedFor(resumedBy, sourcePath, candidate));
-  try {
-    return await publishReadyFile(sourcePath, targetPath, { removeReady: true, isPlaced });
-  } catch (error) {
-    const failure = asAppError(error);
-    if (failure?.code !== "EXDEV") throw error;
-    const resolvedTarget = await copyAndPublish(sourcePath, targetPath, isPlaced);
-    // The copy is already in place. Failing here would retry the import and
+  const placed =
+    (await findPlacedFile(sourcePath, targetPath, job)) ??
+    (await placeDownload(sourcePath, targetPath, preserveSource));
+  if (!preserveSource) {
+    // The song is already in place. Failing here would retry the import and
     // add the same file again beside it, so a source Aurral may not delete,
     // as in a download client's folder owned by another user, stays behind.
     await fs.rm(sourcePath, { force: true }).catch((error: unknown) => {
@@ -564,8 +557,8 @@ export async function commitDownloadedFile(
         { sourcePath, reason: safeLogDiagnostic(error) },
       );
     });
-    return resolvedTarget;
   }
+  return placed;
 }
 
 function formatTagWriteReason(error: unknown) {
