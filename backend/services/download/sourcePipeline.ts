@@ -177,7 +177,7 @@ const NEXT_TRY = {
 const usesDownload = (job: DownloadJob, sourceId: string, pendingId: string) =>
   job.downloadSource === sourceId &&
   String(job.downloadClientId ?? "") === pendingId &&
-  downloadTracker.hasPersistedJob(job.id) &&
+  downloadTracker.getJob(job.id) &&
   (job.status === "done"
     ? downloadTracker.leadsQueuedAlbumGrab(job.id)
     : job.status === "downloading" && !downloadTracker.isAlbumGrabFollower(job.id));
