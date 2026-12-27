@@ -231,13 +231,35 @@ function findFlacAudio(fd: number, fileSize: number) {
   return pos;
 }
 
-// Every frame repeats the first frame's sync code, sample rate and bit depth. libFLAC checks the rest.
+// Extra header bytes, by block size and sample rate code.
+const FLAC_BLOCK_SIZE_BYTES: Record<number, number> = { 6: 1, 7: 2 };
+const FLAC_RATE_BYTES: Record<number, number> = { 12: 1, 13: 2, 14: 2 };
+
+// A FLAC frame header ends with a checksum of itself, so a real one always sums to zero.
+function isFlacHeader(buf: Buffer, start: number, end: number) {
+  const blockSize = u8(buf, start + 2) >>> 4;
+  const rate = u8(buf, start + 2) & 0x0f;
+  const numberBytes = Math.max(1, Math.clz32(~(u8(buf, start + 4) << 24)));
+  const blockSizeBytes = FLAC_BLOCK_SIZE_BYTES[blockSize] ?? 0;
+  const rateBytes = FLAC_RATE_BYTES[rate] ?? 0;
+  const headerEnd = start + 5 + numberBytes + blockSizeBytes + rateBytes;
+  if (headerEnd > end) return false;
+  let crc = 0;
+  for (let i = start; i < headerEnd; i++) {
+    crc ^= u8(buf, i);
+    for (let bit = 0; bit < 8; bit++) crc = ((crc << 1) ^ (crc & 0x80 ? 0x07 : 0)) & 0xff;
+  }
+  return crc === 0;
+}
+
+// Audio can contain a sync code too. Splitting a frame there would lose it.
 function findFlacFrame(buf: Buffer, start: number, end: number, first: Uint8Array) {
   for (let i = buf.indexOf(0xff, start); i >= 0 && i + 4 <= end; i = buf.indexOf(0xff, i + 1)) {
     if (
       buf[i + 1] === first[1] &&
       (u8(buf, i + 2) & 0x0f) === (u8(first, 2) & 0x0f) &&
-      (u8(buf, i + 3) & 0x0f) === (u8(first, 3) & 0x0f)
+      (u8(buf, i + 3) & 0x0f) === (u8(first, 3) & 0x0f) &&
+      isFlacHeader(buf, i, end)
     ) {
       return i;
     }
