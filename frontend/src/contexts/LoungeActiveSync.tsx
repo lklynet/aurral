@@ -3,6 +3,7 @@ import { parseResponse } from "hono/client";
 import {
   computeExpectedPositionMs,
   computeSyncCorrection,
+  loungeSilenceReason,
   type LoungeSnapshot,
   type LoungeTrack,
 } from "../../../lib/lounge.ts";
@@ -399,6 +400,11 @@ export default function LoungeActiveSync({
       audioRef.current.setPlaybackRate(1);
     };
   }, [role, lounge.revision, syncListenerPlayback]);
+
+  const silenceReason = role === "listener" ? loungeSilenceReason(lounge, role) : null;
+  useEffect(() => {
+    if (silenceReason) showInfo(silenceReason);
+  }, [silenceReason, showInfo]);
 
   return null;
 }

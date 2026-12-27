@@ -1,6 +1,10 @@
 import "./LoungeControls.css";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { LoungeGuestSearchResult } from "../../../lib/lounge.ts";
+import {
+  loungeSilenceReason,
+  type LoungeGuestSearchResult,
+  type LoungeSnapshot,
+} from "../../../lib/lounge.ts";
 import { useLounge } from "../contexts/LoungeContext.tsx";
 import { useToast } from "../contexts/ToastContext.tsx";
 import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
@@ -378,6 +382,21 @@ function HostLoungeControls({
   );
 }
 
+function LoungeSilenceNote({
+  lounge,
+  role,
+}: {
+  lounge: LoungeSnapshot;
+  role: "host" | "listener";
+}) {
+  const reason = loungeSilenceReason(lounge, role);
+  return reason ? (
+    <p className="lounge-section__note" role="status">
+      {reason}
+    </p>
+  ) : null;
+}
+
 export function LoungeQueuePanelHeader() {
   const {
     lounge,
@@ -438,6 +457,8 @@ export function LoungeQueuePanelHeader() {
           {role === "host" ? "End" : "Leave"}
         </button>
       </div>
+
+      <LoungeSilenceNote lounge={lounge} role={role} />
 
       {role === "host" ? (
         <HostLoungeControls
