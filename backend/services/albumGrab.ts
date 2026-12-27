@@ -330,7 +330,7 @@ async function commitAcceptedAlbumTrack({
   return withPipelineCommitLock(peerPayload, async () => {
     const committedFinalPath = inPlace
       ? match.filePath
-      : await commitDownloadedFile(match.filePath, finalPath, { preserveSource });
+      : await commitDownloadedFile(match.filePath, finalPath, { preserveSource, job });
     if (!inPlace) {
       await writeImportedFileMetadata(committedFinalPath, buildResolvedJobTrack(placed), {
         source,

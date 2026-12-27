@@ -131,6 +131,8 @@ type SlskdPayload = PipelineStep & {
   eventScan?: { offset: number; total: number } | null;
   eventCheckedAt?: number | null;
   legacyTransfer?: { id?: string; username?: string } | null;
+  // The transfer a retry gave up on.
+  replacedTransfer?: string | null;
   lastProgress?: string | null;
   lastProgressAt?: number | null;
   tailSince?: number | null;
@@ -887,6 +889,7 @@ function retrySameCandidateOrNext(
     return {
       ...payload,
       ...TRANSFER_RESET,
+      replacedTransfer: readTransferId(payload.legacyTransfer ?? details.transfer),
       candidateRetryCounts: { ...payload.candidateRetryCounts, [index]: retries + 1 },
       phase: "download",
       candidate: null,
@@ -917,7 +920,14 @@ async function waitToRetryAfterLogin(
 ) {
   if (!(await isLoggedOut({ force: true }))) return null;
   return waitForSoulseekLogin(
-    { ...payload, ...TRANSFER_RESET, phase: "download", candidate: null, pollAttempts: 0 },
+    {
+      ...payload,
+      ...TRANSFER_RESET,
+      replacedTransfer: readTransferId(payload.legacyTransfer),
+      phase: "download",
+      candidate: null,
+      pollAttempts: 0,
+    },
     job,
     helpers,
     reason,
@@ -1670,18 +1680,60 @@ async function handleSearch(payload: SlskdPayload, helpers: SlskdHelpers) {
   return dispatchSearchStepResult({ payload: activePayload, job, helpers, step, getContext });
 }
 
+function saveTransfer(
+  jobId: string,
+  remoteUsername: string,
+  remoteFilename: string | null | undefined,
+  transferId?: string,
+) {
+  downloadTracker.updateDownloadMetadata(jobId, {
+    downloadSource: "slskd",
+    downloadClient: "slskd",
+    downloadClientId: transferId ?? null,
+    remoteUsername,
+    remoteFilename: remoteFilename ?? null,
+  });
+}
+
+// Asks a peer for files. A job that already names them was asking when Aurral
+// stopped, so slskd may have them, unless a retry gave up on that transfer.
+async function requestFiles(
+  payload: SlskdPayload,
+  job: SlskdJob,
+  username: string,
+  files: SlskdAlbumFile[],
+) {
+  const last = downloadTracker.getJob(files[0]?.jobId ?? job.id);
+  const asked = last?.remoteUsername === username && last.remoteFilename === files[0]?.file;
+  for (const { jobId, file } of files) saveTransfer(jobId ?? job.id, username, file);
+  const known = asked
+    ? (await slskdClient.listDownloads().catch(() => [])).filter(
+        (transfer) =>
+          transfer.username === username &&
+          readTransferId(transfer) !== payload.replacedTransfer &&
+          classifyTransferState(readTransferState(transfer)) !== "failed",
+      )
+    : [];
+  const found = files.map(({ file }) => known.findLast(({ filename }) => filename === file));
+  const missing = files.filter((_, index) => !found[index]);
+  if (missing.length === 0) return found;
+  const { transfers } = await slskdClient.enqueueBatch({
+    username,
+    files: missing.map(({ file, size }) => ({ filename: file, size: Number(size || 0) })),
+  });
+  const added = transfers.values();
+  return found.map((transfer) => transfer ?? added.next().value);
+}
+
 async function enqueueAlbumTransfers(
   payload: SlskdPayload,
   job: SlskdJob,
   username: string,
-  files: NonNullable<NonNullable<SlskdPayload["candidates"]>[number]["raw"]["files"]>,
+  files: SlskdAlbumFile[],
 ) {
   return withPipelineCommitLock(payload, async () => {
-    const result = await slskdClient.enqueueBatch({
-      username,
-      files: files.map((file) => ({ filename: file.file, size: Number(file.size || 0) })),
-    });
-    const transfers: SlskdTransfer[] = Array.isArray(result.transfers) ? result.transfers : [];
+    const requested = await requestFiles(payload, job, username, files);
+    const transfers = requested.filter((transfer) => transfer !== undefined);
     if (
       transfers.length !== files.length ||
       transfers.some((transfer) => !readTransferId(transfer))
@@ -1692,22 +1744,9 @@ async function enqueueAlbumTransfers(
       }
       throw new Error("slskd did not return a transfer ID for every album file");
     }
-    downloadTracker.updateDownloadMetadata(job.id, {
-      downloadSource: "slskd",
-      downloadClient: "slskd",
-      downloadClientId: readTransferId(transfers[0]),
-      remoteUsername: username,
-      remoteFilename: files[0]?.file,
-    });
-    for (const [fileIndex, file] of files.entries()) {
-      if (!file.jobId) continue;
-      downloadTracker.updateDownloadMetadata(file.jobId, {
-        downloadSource: "slskd",
-        downloadClient: "slskd",
-        downloadClientId: readTransferId(transfers[fileIndex]),
-        remoteUsername: username,
-        remoteFilename: file.file,
-      });
+    saveTransfer(job.id, username, files[0]?.file, readTransferId(transfers[0]));
+    for (const [index, { jobId, file }] of files.entries()) {
+      if (jobId) saveTransfer(jobId, username, file, readTransferId(transfers[index]));
     }
     return transfers;
   });
@@ -1814,29 +1853,15 @@ async function handleSingleTrackDownload(
     updateSlskdMetaStmt.run(payload.searchId, null, null, null, job.id);
     job.slskdSearchId = payload.searchId;
   }
-  downloadTracker.updateDownloadMetadata(job.id, {
-    downloadSource: "slskd",
-    downloadClient: "slskd",
-    remoteUsername: username,
-    remoteFilename: remoteFile,
-  });
   let submission;
   try {
     submission = await withPipelineCommitLock(payload, async () => {
-      const result = await slskdClient.enqueueBatch({
-        username,
-        files: [{ filename: remoteFile, size: Number(candidate.raw.size || 0) }],
-      });
-      const transfer = result.transfers[0] || null;
-      const transferId = readTransferId(transfer) || String(result.transferId || "").trim();
-      const transferUsername = String(result.username || transfer?.username || username).trim();
-      if (transferId) {
-        downloadTracker.updateDownloadMetadata(job.id, {
-          downloadClient: "slskd",
-          downloadClientId: transferId,
-          remoteUsername: transferUsername,
-        });
-      }
+      const [transfer] = await requestFiles(payload, job, username, [
+        { file: remoteFile, size: candidate.raw.size },
+      ]);
+      const transferId = readTransferId(transfer);
+      const transferUsername = String(transfer?.username || username).trim();
+      if (transferId) saveTransfer(job.id, transferUsername, remoteFile, transferId);
       return { transferId, username: transferUsername };
     });
   } catch (error) {
@@ -2676,7 +2701,9 @@ async function commitValidatedSlskdFile(params: {
   } = params;
   const committed = await withPipelineCommitLock(payload, async () => {
     recordTrackJobMoving(job);
-    const committedFinalPath = await commitDownloadedFile(sourcePath, finalPath);
+    const committedFinalPath = await commitDownloadedFile(sourcePath, finalPath, {
+      job,
+    });
     await writeImportedFileMetadata(committedFinalPath, resolvedTrack, {
       source: "slskd",
       jobId: job.id,

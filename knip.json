@@ -10,6 +10,7 @@
         ".tests/**/*.oracle.ts",
         "eden/catalogue/record.ts",
         "eden/core.ts",
+        "eden/crash/kill.ts",
         "eden/standins/*.ts",
         "eden/plugins/**/*.js",
         "web/*.js",

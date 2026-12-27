@@ -14,6 +14,8 @@ import {
   resolveReusableTrackSource,
 } from "../../backend/services/downloadJobs/fileReuse.ts";
 import { AURRAL_FLOWS_DIR, isPathInsideRoot } from "../../backend/services/downloadPaths.ts";
+import { logger } from "../../backend/services/logger.ts";
+import { commitDownloadedFile } from "../../backend/services/downloadUtils.ts";
 
 function differs(
   checkpoint: string,
@@ -949,6 +951,316 @@ oracleProperty({
         trace.map((obs) =>
           obs.checkpoint === "out"
             ? { ...obs, value: { requeuedCount: 2, pendingLabels: ["removed", "prefix-sibling"] } }
+            : obs,
+        ),
+    },
+  ],
+});
+
+// This property owns the promise that an import puts a download in its folder
+// once, checked on the path `commitDownloadedFile` returns and on the files it
+// leaves.
+//
+//   commitDownloadedFile(download, "Song.flac") // → "Song.flac" when the name is free
+//   // → "Song (2).flac" when another file has the name
+//   // → "Song.flac" when an earlier try of the same job put it there
+//
+// Two files with the same bytes look alike, so which one may an import keep? A
+// job that stopped after it placed its song finds that song on the next try,
+// and a second copy would be a duplicate. But the same bytes may also be an
+// older Library file, a link to the download, or the download itself reached
+// through a linked folder. Keeping one of those and then removing the download
+// takes the only copy, or ties another owner's file to this job.
+//
+// What tells them apart is the occupant (what already has the name) and when it
+// was placed, against when the job was queued. The model reads both from the
+// history and never from production. The driver places the occupant first, then
+// queues the job relative to the occupant's real change time, which nothing
+// can set. It gives the errors that a file system without links, a second drive
+// and a folder Aurral may not delete from would give, because a test machine
+// may have none of them.
+type Occupant = "none" | "link" | "copy" | "other" | "symlink" | "itself";
+type Queued = "earlier" | "at-once" | "later" | "undated" | "upgrade" | "no-job";
+type Disk = "one" | "no-links" | "two" | "one-kept" | "two-kept" | "broken";
+
+type ImportHistory = {
+  occupant: Occupant;
+  queued: Queued;
+  disk: Disk;
+  beside: boolean;
+  preserve: boolean;
+};
+
+const importArb: fc.Arbitrary<ImportHistory> = fc.record({
+  occupant: fc.constantFrom("none", "link", "copy", "other", "symlink", "itself"),
+  queued: fc.constantFrom("earlier", "at-once", "later", "undated", "upgrade", "no-job"),
+  // "kept" is a drive whose downloads Aurral may read but not delete.
+  disk: fc.constantFrom("one", "no-links", "two", "one-kept", "two-kept", "broken"),
+  // The download has another name in the folder it is imported to.
+  beside: fc.boolean(),
+  preserve: fc.boolean(),
+});
+
+function modelImport({ occupant, queued, disk, preserve }: ImportHistory) {
+  const isEarlierTry =
+    (occupant === "link" || occupant === "copy") && (queued === "earlier" || queued === "at-once");
+  const isFree = occupant === "none" || isEarlierTry;
+  const fails = disk === "broken" && !preserve && !isEarlierTry;
+  const isUndeletable = disk.endsWith("kept") && !preserve;
+  const downloadStays = preserve || isUndeletable || fails;
+  const held = {
+    none: null,
+    link: "song",
+    copy: "song",
+    other: "other",
+    symlink: "symlink",
+    // The download is this file, so it goes when the download does.
+    itself: downloadStays ? "song" : null,
+  }[occupant];
+  return {
+    placed: fails ? null : isFree ? "Song.flac" : "Song (2).flac",
+    error: fails ? "drive failed" : null,
+    first: isFree && !fails ? "song" : held,
+    second: isFree || fails ? null : "song",
+    others: [],
+    downloadStays,
+    // A move costs no copy. A kept download gets one, because Aurral edits the
+    // song's tags.
+    moved: isEarlierTry ? occupant === "link" : !preserve && !fails && !disk.startsWith("two"),
+    warned: isUndeletable ? [{ isDownload: true, reason: "EACCES" }] : [],
+  };
+}
+
+const importExample: ImportHistory = {
+  occupant: "copy",
+  queued: "earlier",
+  disk: "one",
+  beside: false,
+  preserve: false,
+};
+const importCase = (name: string, state: string, change: Partial<ImportHistory>) => ({
+  name,
+  enters: [state],
+  build: (): ImportHistory => ({ ...importExample, ...change }),
+});
+const importCases = [
+  importCase("free-name", "free", { occupant: "none" }),
+  importCase("free-name-without-links", "no-links", { occupant: "none", disk: "no-links" }),
+  importCase("free-name-on-another-drive", "two-drives", { occupant: "none", disk: "two" }),
+  importCase("stopped-after-link", "resumed-link", { occupant: "link" }),
+  importCase("stopped-after-link-beside", "resumed-link", { occupant: "link", beside: true }),
+  importCase("stopped-after-copy", "resumed-copy", { disk: "two" }),
+  importCase("stopped-with-kept-source", "resumed-preserve", { preserve: true }),
+  importCase("placed-as-queued", "same-instant", { queued: "at-once" }),
+  importCase("same-size-other-bytes", "other-bytes", { occupant: "other" }),
+  importCase("other-bytes-without-links", "other-bytes", { occupant: "other", disk: "no-links" }),
+  importCase("placed-before-queued", "older-file", { queued: "later" }),
+  importCase("undated-job", "undated", { queued: "undated" }),
+  importCase("upgrade", "upgrade", { queued: "upgrade" }),
+  importCase("no-job", "no-job", { queued: "no-job" }),
+  importCase("symlink-to-download", "symlink", { occupant: "symlink" }),
+  importCase("linked-folder", "itself", { occupant: "itself" }),
+  importCase("failing-drive", "broken", { occupant: "none", disk: "broken" }),
+  importCase("undeletable-download", "kept-download", { occupant: "none", disk: "one-kept" }),
+  importCase("undeletable-on-another-drive", "kept-download", { disk: "two-kept" }),
+];
+
+function importStates({ occupant, queued, disk, preserve }: ImportHistory) {
+  const isTimely = queued === "earlier" || queued === "at-once";
+  const isSong = occupant === "link" || occupant === "copy";
+  const states = {
+    free: occupant === "none",
+    "no-links": disk === "no-links",
+    "two-drives": disk.startsWith("two"),
+    "resumed-link": occupant === "link" && isTimely && !preserve,
+    "resumed-copy": occupant === "copy" && isTimely && !preserve,
+    "resumed-preserve": isSong && isTimely && preserve,
+    "same-instant": isSong && queued === "at-once",
+    "other-bytes": occupant === "other",
+    "older-file": isSong && queued === "later",
+    undated: isSong && queued === "undated",
+    upgrade: isSong && queued === "upgrade",
+    "no-job": isSong && queued === "no-job",
+    symlink: occupant === "symlink" && isTimely,
+    itself: occupant === "itself" && isTimely,
+    broken: disk === "broken" && occupant === "none" && !preserve,
+    "kept-download": disk.endsWith("kept"),
+  };
+  return Object.entries(states).flatMap(([name, entered]) => (entered ? [name] : []));
+}
+
+const SONG_BYTES = "song-bytes";
+const isMissing = (file: string) =>
+  fs.lstat(file).then(
+    () => false,
+    () => true,
+  );
+const diskError = (code: string) => Object.assign(new Error(code), { code });
+
+// Fails like the drive in the history. As on Linux, a link to a taken name says
+// so before the drive does.
+async function onDisk<T>(disk: Disk, download: string, run: () => Promise<T>) {
+  const { link, rm } = fs;
+  fs.link = async (from, to) => {
+    if (await isMissing(String(to))) {
+      if (disk === "no-links") throw diskError("EPERM");
+      // Something Aurral has no answer to, so not even an Error. A copy would get
+      // past it, but Aurral copies only for another drive.
+      if (disk === "broken" && from === download) throw "drive failed";
+      if (disk.startsWith("two") && from === download) throw diskError("EXDEV");
+    }
+    return link(from, to);
+  };
+  fs.rm = async (file, options) => {
+    if (disk.endsWith("kept") && file === download) throw diskError("EACCES");
+    return rm(file, options);
+  };
+  try {
+    return await run();
+  } finally {
+    Object.assign(fs, { link, rm });
+  }
+}
+
+// What Aurral logs is how an admin learns that a download was left behind.
+async function runImport(run: () => Promise<string>) {
+  const { warn } = logger;
+  const warnings: Array<{ sourcePath?: unknown; reason?: unknown }> = [];
+  logger.warn = (_scope, _message, details) => {
+    warnings.push({ ...details });
+  };
+  try {
+    return { placed: await run(), error: null, warnings };
+  } catch (error) {
+    return { placed: null, error: String(error), warnings };
+  } finally {
+    logger.warn = warn;
+  }
+}
+
+// Puts the download and the occupant on disk, and returns the download's path.
+async function setUpImport(root: string, target: string, { occupant, beside }: ImportHistory) {
+  const folder = path.dirname(target);
+  await fs.mkdir(folder);
+  if (occupant === "itself") {
+    await fs.writeFile(target, SONG_BYTES);
+    await fs.symlink(folder, path.join(root, "linked"));
+    return path.join(root, "linked", path.basename(target));
+  }
+  const downloads = path.join(root, "downloads");
+  await fs.mkdir(downloads);
+  const download = beside
+    ? path.join(folder, "download.flac")
+    : path.join(downloads, path.basename(target));
+  await fs.writeFile(download, SONG_BYTES);
+  if (occupant === "link") await fs.link(download, target);
+  if (occupant === "copy") await fs.copyFile(download, target);
+  if (occupant === "other") await fs.writeFile(target, "else-bytes");
+  if (occupant === "symlink") await fs.symlink(download, target);
+  return download;
+}
+
+async function queueImportJob(target: string, queued: Queued) {
+  if (queued === "no-job") return undefined;
+  if (queued === "undated") return { createdAt: null };
+  const placedAt = (await fs.lstat(target).catch(() => null))?.ctimeMs ?? Date.now();
+  const gap = { earlier: -1000, "at-once": 0, later: 1000, upgrade: -1000 }[queued];
+  return {
+    createdAt: placedAt + gap,
+    upgradeForJobId: queued === "upgrade" ? "original" : null,
+  };
+}
+
+async function describeFile(file: string) {
+  if (await isMissing(file)) return null;
+  if ((await fs.lstat(file)).isSymbolicLink()) return "symlink";
+  return (await fs.readFile(file, "utf8")) === SONG_BYTES ? "song" : "other";
+}
+
+oracleProperty({
+  id: "import-places-a-download-once",
+  owns: ["backend/services/downloadUtils.ts#commitDownloadedFile"],
+  law: {
+    statement:
+      "For every import that succeeds, the song is at the path it returns, at most one file was added to the folder, and no other file there changed. An import keeps the file that already has the song's name only when that file is a regular file with the same bytes, was placed no earlier than the job was queued, isn't the download reached through another path, and the job isn't an upgrade. Otherwise it adds the song beside that file as \"(2)\". The download is then removed, unless the import must keep it. If Aurral may not delete it, the import still succeeds and logs which download stayed and why. When it places the song, it moves a download on the same drive without a copy, and copies one the import must keep. An import that fails leaves the download and the folder as they were.",
+    authority:
+      "Decision by Lee (GitHub lklynet), 2026-12-27, https://github.com/lklynet/aurral/pull/3260",
+    limits:
+      "One import at a time, with at most one file in its way. Tags are written later, so a song already tagged by the earlier try no longer has the same bytes. A file system without links, a second drive and an undeletable download are simulated by their errors.",
+  },
+  histories: {
+    arbitrary: importArb,
+    runs: 40,
+    fixedSeeds: [20261227],
+    states: [...new Set(importCases.flatMap(({ enters }) => enters))],
+    constructed: importCases,
+  },
+  model: modelImport,
+  reached: importStates,
+  driver: async (h, observe) => {
+    try {
+      await withTempRoot(async (root) => {
+        const target = path.join(root, "album", "Song.flac");
+        const folder = path.dirname(target);
+        const download = await setUpImport(root, target, h);
+        const job = await queueImportJob(target, h.queued);
+        const { ino } = await fs.stat(download);
+        const { placed, error, warnings } = await runImport(() =>
+          onDisk(h.disk, download, () =>
+            commitDownloadedFile(download, target, {
+              job,
+              ...(h.preserve && { preserveSource: true }),
+            }),
+          ),
+        );
+        const second = path.join(folder, "Song (2).flac");
+        const known = [target, second, download].map((file) => path.basename(file));
+        observe("out", {
+          placed: placed && path.relative(folder, placed),
+          error,
+          first: await describeFile(target),
+          second: await describeFile(second),
+          others: (await fs.readdir(folder)).filter((name) => !known.includes(name)),
+          downloadStays: !(await isMissing(download)),
+          moved: placed !== null && (await fs.stat(placed)).ino === ino,
+          warned: warnings.map(({ sourcePath, reason }) => ({
+            isDownload: sourcePath === download,
+            reason,
+          })),
+        });
+      });
+    } catch (error) {
+      observe("error", error instanceof Error ? `${error.name}: ${error.message}` : String(error));
+    }
+  },
+  check: (_h, observations, expected) => {
+    const err = readError(observations);
+    if (err !== null) return violation("error", `unexpected throw: ${err}`, "import");
+    return differs("out", "import", readObs(observations, "out"), expected) ?? pass;
+  },
+  calibrations: [
+    {
+      name: "second-copy-after-a-stop",
+      law: "import",
+      history: { constructed: "stopped-after-link" },
+      corrupt: (trace) =>
+        trace.map((obs) =>
+          obs.checkpoint === "out"
+            ? {
+                ...obs,
+                value: { ...(obs.value as object), placed: "Song (2).flac", second: "song" },
+              }
+            : obs,
+        ),
+    },
+    {
+      name: "only-copy-lost",
+      law: "import",
+      history: { constructed: "symlink-to-download" },
+      corrupt: (trace) =>
+        trace.map((obs) =>
+          obs.checkpoint === "out"
+            ? { ...obs, value: { ...(obs.value as object), placed: "Song.flac", second: null } }
             : obs,
         ),
     },
