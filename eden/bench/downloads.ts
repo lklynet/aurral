@@ -156,16 +156,25 @@ async function quiet(database: Database.Database) {
   }
 }
 
+// The Docker image's memory settings. Without them freed memory stays with the download
+// process, and starting yt-dlp or ffmpeg from a large process blocks it far longer.
+const IMAGE_ENV = {
+  LD_PRELOAD: "libjemalloc.so.2",
+  MALLOC_CONF: "narenas:2,background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0",
+};
+const IMAGE_NODE_ARGS = ["--max-semi-space-size=4", "--optimize-for-size"];
+
 async function measure(name: string, scenario: Scenario): Promise<ScenarioResult> {
   resetLab();
   writeFileSync(paths.fault, scenario.flaky ? "flaky" : "off");
   const env = {
     ...aurralEnv(ports),
+    ...IMAGE_ENV,
     NODE_OPTIONS: `--import=${pathToFileURL(path.join(REPO_ROOT, "eden/bench/probe.ts")).href}`,
     EDEN_BENCH_PROBE: PROBE,
     AURRAL_WORKER_IDLE_STOP_MS: "0",
   };
-  return withAurral(ports, env, async () => {
+  const run = async () => {
     const api = new AurralApi(ports);
     await api.login(LOGIN);
     await api.post("/settings", {
@@ -181,7 +190,8 @@ async function measure(name: string, scenario: Scenario): Promise<ScenarioResult
     } finally {
       database.close();
     }
-  });
+  };
+  return withAurral(ports, env, run, IMAGE_NODE_ARGS);
 }
 
 // Fails each job once at most: the first failure is retried by hand while the rest of
