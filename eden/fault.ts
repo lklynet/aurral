@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-export const faults = ["metadata", "rate-limit", "download", "off"] as const;
+export const faults = ["metadata", "rate-limit", "download", "flaky", "off"] as const;
 
 export function readFault(file = process.env.EDEN_FAULT) {
   if (!file) return "off";
