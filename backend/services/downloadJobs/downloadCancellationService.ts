@@ -205,7 +205,8 @@ async function removeWork(jobs: DownloadJob[], playlistId: string | null) {
   if (playlistId) keys.push(playlistWorkKey(playlistId));
   const saved = readSavedWork(keys);
   const current = jobs.map((job) => ({ ...job, ...downloadTracker.getJob(job.id) }));
-  const work = { jobs: [...current, ...saved.jobs], payloads: saved.payloads };
+  // Lookups keep the last of a job's entries, and what it holds now is newest.
+  const work = { jobs: [...saved.jobs, ...current], payloads: saved.payloads };
   const scope = playlistId ? { playlistId } : { jobIds: jobs.map((job) => job.id) };
   const searches = listDownloadProviderWork({ ...scope, provider: "slskd-search" });
   const results = await Promise.allSettled([

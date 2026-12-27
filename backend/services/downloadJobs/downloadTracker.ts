@@ -918,7 +918,7 @@ function metadataOf(job: Partial<Record<DownloadMetadataKey, string | number | n
   for (const key of DOWNLOAD_METADATA_KEYS) metadata[key] = String(job[key] ?? "").trim() || null;
   return metadata;
 }
-const NO_SEARCH = { slskdSearchId: null };
+const NO_SEARCH = { slskdSearchId: null, slskdBatchId: null };
 const NO_DOWNLOAD = { ...NO_SEARCH, ...metadataOf({}) };
 
 const emptyStats = (): TrackerStats => ({

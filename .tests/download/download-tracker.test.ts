@@ -1423,6 +1423,14 @@ test("keeps valid pending upgrade jobs on restart, drops orphaned ones, and upda
   assert.equal(afterOrphanReload.getJob(secondId)?.qualityTier, "flac-standard");
 });
 
+test("a job released from its pipeline forgets the batch an older version stored", () => {
+  const tracker = new DownloadTracker();
+  const id = createTrackedJob(tracker, { artistName: "Artist", trackName: "Batch" }, "library");
+  db.prepare("UPDATE download_jobs SET slskd_batch_id = 'old-batch' WHERE id = ?").run(id);
+  tracker.releaseFromPipeline(id);
+  assert.equal(trackedJob(tracker, id).slskdBatchId, null);
+});
+
 test("an upgrade an album search was holding keeps its place in the queue across restart", () => {
   const tracker = new DownloadTracker();
   const queueUpgrade = (trackName: string) => {
