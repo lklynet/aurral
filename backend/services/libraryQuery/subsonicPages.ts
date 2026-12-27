@@ -1,7 +1,7 @@
 import { db, getLibraryRevision } from "../../config/db-sqlite.ts";
 import { selectCanonicalFile } from "../canonicalFileSelector.ts";
 import { readLibraryMetadata } from "../libraryMetadata.ts";
-import { parseLibrarySearch, type LibrarySearch } from "../librarySearchIndex.ts";
+import { parseLibrarySearch, searchKindMatch, type LibrarySearch } from "../librarySearchIndex.ts";
 import { MATCH, matchQuality } from "../../../lib/searchText.ts";
 import { getManagementMap } from "../libraryManagementStore.ts";
 import type {
@@ -13,6 +13,7 @@ import type {
 import {
   albumMediaCondition,
   appendMediaScope,
+  createStatementCache,
   LIBRARY_VIEW,
   mediaSourcePredicate,
   normalizePositiveIds,
@@ -1213,6 +1214,7 @@ export const searchTermsSql = (search: LibrarySearch) =>
   search.terms.map(() => "instr(search_document.search_text, ?) > 0").join(" AND ");
 
 type SearchCandidate = { id: number; title: string };
+const searchCandidateStmt = createStatementCache<unknown[], SearchCandidate>();
 
 function searchLibraryIds(
   kind: keyof typeof SEARCH_ENTITIES,
@@ -1227,7 +1229,7 @@ function searchLibraryIds(
   const entity = SEARCH_ENTITIES[kind];
   const media = pageMediaExists(kind, sourceFilter, availableOnly);
   const columns = "search_document.entity_id AS id, search_document.title";
-  const titlePrefix = db.prepare<unknown[], SearchCandidate>(
+  const titlePrefix = searchCandidateStmt(
     `SELECT ${columns}
      FROM library_search_documents AS search_document
      JOIN ${entity.join}
@@ -1240,30 +1242,28 @@ function searchLibraryIds(
   const byTitle = [search.key, `the${search.key}`].flatMap((key) =>
     titlePrefix.all(entity.kind, key, `${key}\u{10FFFF}`, ...media.parameters, wanted),
   );
-  const byText = db
-    .prepare<unknown[], SearchCandidate>(
-      `SELECT ${columns}
-       FROM ${
-         search.match
-           ? `library_search_fts AS search_fts
-              CROSS JOIN library_search_documents AS search_document
-                ON search_document.id = search_fts.rowid`
-           : "library_search_documents AS search_document NOT INDEXED"
-       }
-       CROSS JOIN ${entity.join}
-       WHERE ${search.match ? "library_search_fts MATCH ? AND" : ""}
-         search_document.entity_kind = ?
-         AND ${searchTermsSql(search)}
-         AND ${media.sql}
-       LIMIT ?`,
-    )
-    .all(
-      ...(search.match ? [search.match] : []),
-      entity.kind,
-      ...search.terms,
-      ...media.parameters,
-      wanted,
-    );
+  const byText = searchCandidateStmt(
+    `SELECT ${columns}
+     FROM ${
+       search.match
+         ? `library_search_fts AS search_fts
+            CROSS JOIN library_search_documents AS search_document
+              ON search_document.id = search_fts.rowid`
+         : "library_search_documents AS search_document NOT INDEXED"
+     }
+     CROSS JOIN ${entity.join}
+     WHERE ${search.match ? "library_search_fts MATCH ? AND" : ""}
+       search_document.entity_kind = ?
+       AND ${searchTermsSql(search)}
+       AND ${media.sql}
+     LIMIT ?`,
+  ).all(
+    ...(search.match ? [searchKindMatch(search.match, entity.kind)] : []),
+    entity.kind,
+    ...search.terms,
+    ...media.parameters,
+    wanted,
+  );
   const seen = new Set<number>();
   return [...byTitle, ...byText]
     .filter(({ id }) => !seen.has(id) && seen.add(id))

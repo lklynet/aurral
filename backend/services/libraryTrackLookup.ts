@@ -635,13 +635,15 @@ function appendToMapList<K, V>(map: Map<K, V[]>, key: K, value: V) {
   else map.set(key, [value]);
 }
 
-function buildTrackResolutionIndexes(tracks: LibraryTrack[]) {
+function buildTrackResolutionIndexes(tracks: LibraryTrack[], includeTitles: boolean) {
   const byTitle = new Map<string, LibraryTrack[]>();
   const byMbid = new Map<string, LibraryTrack[]>();
   const byPath = new Map<string, LibraryTrack>();
   for (const track of tracks) {
-    for (const title of lookupIndexTitleKeys(String(track.title || ""))) {
-      appendToMapList(byTitle, title, track);
+    if (includeTitles) {
+      for (const title of lookupIndexTitleKeys(String(track.title || ""))) {
+        appendToMapList(byTitle, title, track);
+      }
     }
     if (track.mbid) appendToMapList(byMbid, track.mbid.toLowerCase(), track);
     for (const file of track.files) {
@@ -809,7 +811,7 @@ const matchLibraryEntries = (
       }),
     }),
   );
-  const { byTitle, byMbid, byPath } = buildTrackResolutionIndexes(library.tracks);
+  const { byTitle, byMbid, byPath } = buildTrackResolutionIndexes(library.tracks, titleFallback);
   return entries.map(({ track, filePath }) => {
     const byFile = filePath ? byPath.get(filePath) : null;
     const direct = byFile && filePath ? resolvePlacementByPath(library, byFile, filePath) : null;

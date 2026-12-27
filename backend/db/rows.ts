@@ -493,10 +493,11 @@ export interface LibrarySearchDocumentsRow {
   album_name: string;
   title_key: string;
   search_text: string;
+  fts_text: string | null;
 }
 
 export interface LibrarySearchFtsRow {
-  search_text: string;
+  fts_text: string | null;
 }
 
 export interface LibraryTrackArtistsRow {

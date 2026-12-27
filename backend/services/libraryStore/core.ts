@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as v from "valibot";
 import { db, dbHelpers } from "../../config/db-sqlite.ts";
+import { syncLibrarySearchTrack } from "../librarySearchIndex.ts";
 import { invalidateLibraryQueryCache } from "../libraryQueryService.ts";
 import { withoutRemasterLabel } from "../trackMatching/titleText.ts";
 import { asAppError } from "../../../lib/errors.ts";
@@ -103,8 +104,14 @@ export const isSameSong = (left: string | null | undefined, right: string | null
 
 export const isNameKey = (key: string | null | undefined) => String(key || "").startsWith("name:");
 
-export const subsonicId = (kind: string, key: unknown) =>
-  `${kind}:${encodeURIComponent(String(key)).replaceAll("%3A", ":")}`;
+const SAFE_SUBSONIC_KEY = /^[A-Za-z0-9:._~-]+$/;
+
+export const subsonicId = (kind: string, key: unknown) => {
+  const value = String(key);
+  return SAFE_SUBSONIC_KEY.test(value)
+    ? `${kind}:${value}`
+    : `${kind}:${encodeURIComponent(value).replaceAll("%3A", ":")}`;
+};
 
 export const getLibraryMediaFileStmt = db.prepare<[string, string], LibraryMediaFilesRow>(
   "SELECT * FROM library_media_files WHERE source = ? AND path = ?",
@@ -120,6 +127,7 @@ type LibraryScanStore = {
   resolvedArtistsDataVersion?: number;
   syncedSearchArtists?: Set<number>;
   syncedSearchAlbums?: Set<number>;
+  pendingSearchTracks?: Set<number>;
 };
 
 let libraryScanDepth = 0;
@@ -249,6 +257,31 @@ export function markScanSearchSynced(kind: "artist" | "album", id: number) {
   }
 }
 
+export function queueScanSearchTrack(trackId: number) {
+  const scan = libraryScanContext.getStore();
+  if (!scan) return false;
+  scan.pendingSearchTracks ??= new Set();
+  scan.pendingSearchTracks.add(trackId);
+  return true;
+}
+
+function flushScanSearchTracks(scan: LibraryScanStore, parentScan?: LibraryScanStore) {
+  const pending = scan.pendingSearchTracks;
+  if (!pending?.size) return;
+  if (parentScan) {
+    parentScan.pendingSearchTracks ??= new Set();
+    for (const id of pending) parentScan.pendingSearchTracks.add(id);
+    pending.clear();
+    return;
+  }
+  const run = () => {
+    for (const id of pending) syncLibrarySearchTrack(id);
+  };
+  if (db.inTransaction) run();
+  else db.transaction(run)();
+  pending.clear();
+}
+
 export type LibraryScanCounts = {
   filesSeen?: number;
   filesIndexed?: number;
@@ -314,6 +347,7 @@ export async function withLibraryScan<T extends LibraryScanCounts>(
       if (scanId) finishLibraryScan(scanId, { status: "failed", error: failure?.message });
       throw error;
     } finally {
+      flushScanSearchTracks(scan, parentScan);
       if (scan.changed && parentScan) parentScan.changed = true;
       libraryScanDepth -= 1;
       if (libraryScanDepth === 0 && libraryCacheInvalidationPending) {

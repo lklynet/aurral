@@ -427,6 +427,29 @@ const appendDirectGenreRow = (
   else target.set(row.entity_id, [row.name]);
 };
 
+type DirectGenreRow = Pick<
+  LibraryEntityGenresRow,
+  "entity_kind" | "entity_id" | "name" | "source" | "rank"
+>;
+const directGenreStmts = new WeakMap<
+  Database.Database,
+  Map<string, Database.Statement<string[], DirectGenreRow>>
+>();
+
+function getDirectGenreStmt(db: Database.Database, sql: string) {
+  let cache = directGenreStmts.get(db);
+  if (!cache) {
+    cache = new Map<string, Database.Statement<string[], DirectGenreRow>>();
+    directGenreStmts.set(db, cache);
+  }
+  let stmt = cache.get(sql);
+  if (!stmt) {
+    stmt = db.prepare<string[], DirectGenreRow>(sql);
+    cache.set(sql, stmt);
+  }
+  return stmt;
+}
+
 export function loadDirectGenresBatch(
   db: Database.Database,
   {
@@ -460,15 +483,11 @@ export function loadDirectGenresBatch(
     params.push(JSON.stringify(ids));
   }
   if (!branches.length) return bundle;
-  const rows = db
-    .prepare<
-      string[],
-      Pick<LibraryEntityGenresRow, "entity_kind" | "entity_id" | "name" | "source" | "rank">
-    >(
-      `SELECT entity_kind, entity_id, name, source, rank FROM (${branches.join(" UNION ALL ")})
-       ORDER BY entity_kind, entity_id, source, rank, name`,
-    )
-    .all(...params);
+  const rows = getDirectGenreStmt(
+    db,
+    `SELECT entity_kind, entity_id, name, source, rank FROM (${branches.join(" UNION ALL ")})
+     ORDER BY entity_kind, entity_id, source, rank, name`,
+  ).all(...params);
   for (const row of rows) appendDirectGenreRow(bundle, row);
   return bundle;
 }

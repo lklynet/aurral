@@ -170,9 +170,28 @@ export const registerLibraryQueryCache = <K, V>(cache: Map<K, V>) => {
 };
 let pageCountVersion: number | undefined;
 
+export function createStatementCache<Params extends unknown[] = unknown[], Result = unknown>(
+  max = 64,
+) {
+  const cache = new Map<string, Statement<Params, Result>>();
+  return (sql: string): Statement<Params, Result> => {
+    const existing = cache.get(sql);
+    if (existing && !existing.busy) return existing;
+    const stmt = db.prepare<Params, Result>(sql);
+    if (cache.size >= max) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+    cache.set(sql, stmt);
+    return stmt;
+  };
+}
+
+const totalStmt = createStatementCache<unknown[], { total: number }>();
+
 export function getPageTotal(sql: string, parameters: unknown[]) {
   if (db.inTransaction) {
-    return db.prepare<unknown[], { total: number }>(sql).get(...parameters)?.total ?? 0;
+    return totalStmt(sql).get(...parameters)?.total ?? 0;
   }
   const version = getLibraryRevision();
   if (version !== pageCountVersion) {
@@ -182,7 +201,7 @@ export function getPageTotal(sql: string, parameters: unknown[]) {
   const key = JSON.stringify([sql, parameters]);
   const cached = pageCountCache.get(key);
   if (cached !== undefined) return cached;
-  const total = db.prepare<unknown[], { total: number }>(sql).get(...parameters)?.total ?? 0;
+  const total = totalStmt(sql).get(...parameters)?.total ?? 0;
   if (pageCountCache.size >= 64) {
     const oldest = pageCountCache.keys().next().value;
     if (oldest !== undefined) pageCountCache.delete(oldest);
@@ -564,6 +583,26 @@ function upsertAlbumEntity(
   return album;
 }
 
+type RowBuildSets = {
+  artistAlbums: Map<number, Set<number>>;
+  albumTracks: Map<number, Set<number>>;
+  trackFiles: Map<number, Set<number>>;
+};
+
+const pushUniqueWithSet = (
+  map: Map<number, Set<number>>,
+  ownerId: number,
+  list: number[],
+  value: number,
+) => {
+  let set = map.get(ownerId);
+  if (!set) map.set(ownerId, (set = new Set()));
+  if (!set.has(value)) {
+    set.add(value);
+    list.push(value);
+  }
+};
+
 function upsertRowEntities(
   row: LibraryCanonicalRow,
   artists: Map<number, LibraryRowArtist>,
@@ -571,6 +610,7 @@ function upsertRowEntities(
   tracks: Map<number, LibraryTrack>,
   artistManagement: ManagementMap,
   albumManagement: ManagementMap,
+  sets: RowBuildSets,
 ) {
   const artist = upsertArtistEntity(row, artists, artistManagement);
   const album = upsertAlbumEntity(row, albums, albumManagement);
@@ -606,8 +646,8 @@ function upsertRowEntities(
   track.managed = Boolean(album.managed);
   track.monitorMode = album.monitorMode ?? null;
 
-  pushUnique(artist.albumIds, album.id);
-  pushUnique(album.trackIds, track.id);
+  pushUniqueWithSet(sets.artistAlbums, artist.id, artist.albumIds, album.id);
+  pushUniqueWithSet(sets.albumTracks, album.id, album.trackIds, track.id);
   const existingRelation = track.albums.find((entry) => entry.albumId === album.id);
   if (!existingRelation) {
     track.albums.push({
@@ -627,6 +667,7 @@ function attachRowMedia(
   artist: LibraryRowArtist,
   album: LibraryAlbum,
   track: LibraryTrack,
+  trackFiles: Map<number, Set<number>>,
 ) {
   if (row.media_id == null) return;
   if (row.media_source) {
@@ -634,23 +675,27 @@ function attachRowMedia(
     pushUnique(album.sources, row.media_source);
     pushUnique(track.sources, row.media_source);
   }
-  const file: LibraryTrackFile = {
-    id: row.media_id,
-    albumId: row.media_album_id,
-    source: row.media_source,
-    path: row.media_path,
-    format: row.media_format,
-    size: row.media_size,
-    mtimeMs: row.media_mtime_ms,
-    durationMs: row.media_duration_ms,
-    quality: parseTrackFileQuality(row.media_quality_json),
-    available: Boolean(row.media_available),
-    ...(row.media_friend_library_id && { friendLibraryId: row.media_friend_library_id }),
-    ...(row.media_lufs != null && { lufs: row.media_lufs }),
-    createdAt: row.media_created_at,
-  };
-  if (!track.files.some((entry) => entry.id === file.id)) track.files.push(file);
-  if (!file.available) return;
+  let seenFiles = trackFiles.get(track.id);
+  if (!seenFiles) trackFiles.set(track.id, (seenFiles = new Set()));
+  if (!seenFiles.has(row.media_id)) {
+    seenFiles.add(row.media_id);
+    track.files.push({
+      id: row.media_id,
+      albumId: row.media_album_id,
+      source: row.media_source,
+      path: row.media_path,
+      format: row.media_format,
+      size: row.media_size,
+      mtimeMs: row.media_mtime_ms,
+      durationMs: row.media_duration_ms,
+      quality: parseTrackFileQuality(row.media_quality_json),
+      available: Boolean(row.media_available),
+      ...(row.media_friend_library_id && { friendLibraryId: row.media_friend_library_id }),
+      ...(row.media_lufs != null && { lufs: row.media_lufs }),
+      createdAt: row.media_created_at,
+    });
+  }
+  if (!row.media_available) return;
   artist.available = true;
   album.available = true;
   track.available = true;
@@ -763,6 +808,11 @@ export function buildLibraryFromRows(
   const artists = new Map<number, LibraryRowArtist>();
   const albums = new Map<number, LibraryAlbum>();
   const tracks = new Map<number, LibraryTrack>();
+  const sets: RowBuildSets = {
+    artistAlbums: new Map(),
+    albumTracks: new Map(),
+    trackFiles: new Map(),
+  };
 
   for (const row of rows) {
     const { artist, album, track } = upsertRowEntities(
@@ -772,8 +822,9 @@ export function buildLibraryFromRows(
       tracks,
       artistManagement,
       albumManagement,
+      sets,
     );
-    attachRowMedia(row, artist, album, track);
+    attachRowMedia(row, artist, album, track, sets.trackFiles);
   }
   hydrateLibraryMetadataAndLinks(artists, albums, tracks, albumManagement);
 
