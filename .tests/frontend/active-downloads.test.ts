@@ -425,3 +425,138 @@ test("a cancelled fetch passes its AbortSignal and never resolves targets, consu
     vi.useRealTimers();
   }
 });
+
+test("swapping scopes across 1,000 track changes watches only the current track", async () => {
+  vi.useFakeTimers();
+  try {
+    let cached: ActiveDownloads | undefined;
+    const sentBatches: { trackMbids: string[]; trackNames: string[] }[] = [];
+
+    const store = createScopedDownloadStore({
+      getCached: () => cached,
+      setCached: (next) => {
+        cached = next;
+      },
+      invalidate: (refetch = true) => {
+        if (!refetch) return;
+        void store.fetch(true, new AbortController().signal).then((next) => {
+          cached = next;
+        });
+      },
+      postBatch: async (batch) => {
+        sentBatches.push({
+          trackMbids: [...batch.trackMbids],
+          trackNames: [...batch.trackNames],
+        });
+        return { albums: [], artists: [], tracks: [], issues: [] };
+      },
+      getAll: async () => ({ albums: [], artists: [], tracks: [], issues: [] }),
+      onOfflineComplete: () => {},
+      onReconnectedActive: () => {},
+      getVisibilityState: () => "visible",
+    });
+
+    store.setScopedMode(true);
+    let currentToken: object | null = null;
+
+    for (let i = 0; i < 1_000; i += 1) {
+      const nextToken = Object.freeze({ scopeKey: `entry-${i}` });
+      store.recordTarget(nextToken, formatDownloadTargetKey("trackMbid", `track-mbid-${i}`));
+      store.recordTarget(nextToken, formatDownloadTargetKey("trackName", `Song ${i}`));
+      if (currentToken) store.detachScope(currentToken);
+      store.attachScope(nextToken);
+      currentToken = nextToken;
+    }
+
+    await vi.advanceTimersByTimeAsync(100);
+    assert.equal(sentBatches.length, 1);
+    assert.deepEqual(sentBatches[0], {
+      trackMbids: ["track-mbid-999"],
+      trackNames: ["song 999"],
+    });
+
+    sentBatches.length = 0;
+    store.refetch();
+    await vi.advanceTimersByTimeAsync(100);
+    assert.equal(sentBatches.length, 1);
+    assert.deepEqual(sentBatches[0], {
+      trackMbids: ["track-mbid-999"],
+      trackNames: ["song 999"],
+    });
+
+    // Moving to a scope with no lookups (e.g. an owned track) drops track 999
+    sentBatches.length = 0;
+    const idleToken = Object.freeze({ scopeKey: null });
+    if (currentToken) store.detachScope(currentToken);
+    store.attachScope(idleToken);
+    store.refetch();
+    await vi.advanceTimersByTimeAsync(100);
+    assert.equal(sentBatches.length, 0);
+    store.detachScope(idleToken);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("swapping scopes does not refetch targets that are already resolved", async () => {
+  vi.useFakeTimers();
+  try {
+    let cached: ActiveDownloads | undefined;
+    const sentAlbums: string[][] = [];
+
+    const store = createScopedDownloadStore({
+      getCached: () => cached,
+      setCached: (next) => {
+        cached = next;
+      },
+      invalidate: (refetch = true) => {
+        if (!refetch) return;
+        void store.fetch(true, new AbortController().signal).then((next) => {
+          cached = next;
+        });
+      },
+      postBatch: async (batch) => {
+        sentAlbums.push([...batch.albums]);
+        return { albums: ["album-2"], artists: [], tracks: [], issues: [] };
+      },
+      getAll: async () => ({ albums: ["album-2"], artists: [], tracks: [], issues: [] }),
+      onOfflineComplete: () => {},
+      onReconnectedActive: () => {},
+      getVisibilityState: () => "visible",
+    });
+
+    store.setScopedMode(true);
+    const key1 = formatDownloadTargetKey("album", "album-1");
+    const key2 = formatDownloadTargetKey("album", "album-2");
+
+    const firstScope = Object.freeze({ scopeKey: "query-1" });
+    store.recordTarget(firstScope, key1);
+    store.recordTarget(firstScope, key2);
+    store.attachScope(firstScope);
+
+    await vi.advanceTimersByTimeAsync(100);
+    assert.equal(sentAlbums.length, 1);
+    assert.equal(store.isResolved(key1), true);
+    assert.equal(store.isResolved(key2), true);
+
+    // Swapping to a new scope watching the already-resolved album-2 triggers 0 refetches
+    const secondScope = Object.freeze({ scopeKey: "query-2" });
+    store.recordTarget(secondScope, key2);
+    store.detachScope(firstScope);
+    store.attachScope(secondScope);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    assert.equal(sentAlbums.length, 1);
+    assert.equal(store.isResolved(key2), true);
+
+    // Next queue refetch drops album-1 and only asks about album-2
+    sentAlbums.length = 0;
+    store.refetch();
+    await vi.advanceTimersByTimeAsync(100);
+    assert.equal(sentAlbums.length, 1);
+    assert.deepEqual(sentAlbums[0], ["album-2"]);
+    store.detachScope(secondScope);
+  } finally {
+    vi.useRealTimers();
+  }
+});

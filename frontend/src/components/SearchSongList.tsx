@@ -92,7 +92,7 @@ function searchSongPick(song: SearchItem, index: number) {
 
 export function useSearchSongRow(query: string) {
   const { playback } = useTrackPlayback();
-  const songMenu = useSongMenu();
+  const songMenu = useSongMenu(undefined, query);
   return (song: SearchItem, index: number): TrackListRow => {
     const pick = searchSongPick(song, index);
     const titleLink = getSearchResultLink(song, { query });

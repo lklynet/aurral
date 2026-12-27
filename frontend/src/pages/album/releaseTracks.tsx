@@ -205,7 +205,7 @@ export function useReleaseTracks({
 }) {
   const { awaitingRelease, isOwned: isOwnedReleaseTrack } = preview;
   const { showError } = useToast();
-  const getDownload = useTrackDownload();
+  const getDownload = useTrackDownload(release.id);
   const share = useShareMenuItem();
   const tasteItem = useTasteMenuItem();
   const getQueueItems = useQueueTrackActions();

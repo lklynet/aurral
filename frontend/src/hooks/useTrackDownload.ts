@@ -119,9 +119,9 @@ export async function retryTrack(jobId: string) {
   }
 }
 
-export function useTrackDownload() {
+export function useTrackDownload(scopeKey?: string | number | null) {
   const { hasFeature } = useAuth();
-  const { trackDownload, isTrackStatePending } = useActiveDownloads();
+  const { trackDownload, isTrackStatePending } = useActiveDownloads(scopeKey);
   const isSubmitting = useSubmittingTrack();
   const { showError } = useToast();
   const navigate = useNavigate();

@@ -200,13 +200,16 @@ export function songLinks(track: Song) {
   return { artistLink: getTrackArtistLink(item), albumLink: getTrackAlbumLink(item) };
 }
 
-export function useSongMenu(excludedPlaylistIds?: string[]) {
+export function useSongMenu(
+  excludedPlaylistIds?: string[],
+  downloadScopeKey?: string | number | null,
+) {
   const save = useTrackSaveActions();
   const share = useShareMenuItem();
   const tasteItem = useTasteMenuItem();
   const { trackDownloadMenuItem } = useDeviceDownload();
   const queueItems = useQueueTrackActions();
-  const getDownload = useTrackDownload();
+  const getDownload = useTrackDownload(downloadScopeKey);
   const pluginItems = usePluginActions();
   return function songMenu(
     track: Song,
