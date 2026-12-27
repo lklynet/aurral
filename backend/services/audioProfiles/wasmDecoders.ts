@@ -1,6 +1,5 @@
 import { readExact } from "./readExact.ts";
-import type { DecodeSession } from "./flacDecoder.ts";
-import { ANALYSIS_RATE, type PcmSink } from "./pcmResampler.ts";
+import { ANALYSIS_RATE, type DecodeSession, type PcmSink } from "./pcmResampler.ts";
 
 const MP3_BITRATES_V1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
 const MP3_BITRATES_V2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
@@ -217,17 +216,78 @@ function findFirstOggPage(buf: Uint8Array, len: number) {
   return -1;
 }
 
+function findFlacAudio(fd: number, fileSize: number) {
+  const header = Buffer.allocUnsafe(42);
+  if (readExact(fd, header, 42, 0) < 42 || header.toString("latin1", 0, 4) !== "fLaC") return -1;
+  const channels = ((u8(header, 20) >>> 1) & 7) + 1;
+  if (channels > 2) return -1;
+  let pos = 4;
+  let last = false;
+  while (!last) {
+    if (pos >= fileSize || readExact(fd, header, 4, pos) < 4) return -1;
+    last = (u8(header, 0) & 0x80) !== 0;
+    pos += 4 + header.readUIntBE(1, 3);
+  }
+  return pos;
+}
+
+// Extra header bytes, by block size and sample rate code.
+const FLAC_BLOCK_SIZE_BYTES: Record<number, number> = { 6: 1, 7: 2 };
+const FLAC_RATE_BYTES: Record<number, number> = { 12: 1, 13: 2, 14: 2 };
+
+// A FLAC frame header ends with a checksum of itself, so a real one always sums to zero.
+function isFlacHeader(buf: Buffer, start: number, end: number) {
+  const blockSize = u8(buf, start + 2) >>> 4;
+  const rate = u8(buf, start + 2) & 0x0f;
+  const numberBytes = Math.max(1, Math.clz32(~(u8(buf, start + 4) << 24)));
+  const blockSizeBytes = FLAC_BLOCK_SIZE_BYTES[blockSize] ?? 0;
+  const rateBytes = FLAC_RATE_BYTES[rate] ?? 0;
+  const headerEnd = start + 5 + numberBytes + blockSizeBytes + rateBytes;
+  if (headerEnd > end) return false;
+  let crc = 0;
+  for (let i = start; i < headerEnd; i++) {
+    crc ^= u8(buf, i);
+    for (let bit = 0; bit < 8; bit++) crc = ((crc << 1) ^ (crc & 0x80 ? 0x07 : 0)) & 0xff;
+  }
+  return crc === 0;
+}
+
+// Audio can contain a sync code too. Splitting a frame there would lose it.
+function findFlacFrame(buf: Buffer, start: number, end: number, first: Uint8Array) {
+  for (let i = buf.indexOf(0xff, start); i >= 0 && i + 4 <= end; i = buf.indexOf(0xff, i + 1)) {
+    if (
+      buf[i + 1] === first[1] &&
+      (u8(buf, i + 2) & 0x0f) === (u8(first, 2) & 0x0f) &&
+      (u8(buf, i + 3) & 0x0f) === (u8(first, 3) & 0x0f) &&
+      isFlacHeader(buf, i, end)
+    ) {
+      return i;
+    }
+  }
+  return -1;
+}
+
 export function createWasmDecoders(sharedBuf: Buffer) {
   const id3Hdr = Buffer.allocUnsafe(10);
   const xingProbe = Buffer.allocUnsafe(4096);
   const oggScratch = Buffer.allocUnsafe(300);
   const opusHead = Buffer.allocUnsafe(64);
+  let flacPromise: Promise<import("@wasm-audio-decoders/flac").FLACDecoder> | null = null;
   let mp3Promise: Promise<import("mpg123-decoder").MPEGDecoder> | null = null;
   let mp3Dirty = false;
   let opus2Promise: Promise<import("opus-decoder").OpusDecoder<16000>> | null = null;
   let opus1Promise: Promise<import("opus-decoder").OpusDecoder<16000>> | null = null;
   let vorbisPromise: Promise<import("@wasm-audio-decoders/ogg-vorbis").OggVorbisDecoder> | null =
     null;
+
+  function getFlac() {
+    flacPromise ??= import("@wasm-audio-decoders/flac").then(async ({ FLACDecoder }) => {
+      const dec = new FLACDecoder();
+      await dec.ready;
+      return dec;
+    });
+    return flacPromise;
+  }
 
   function getMp3() {
     mp3Promise ??= import("mpg123-decoder").then(async ({ MPEGDecoder }) => {
@@ -264,6 +324,76 @@ export function createWasmDecoders(sharedBuf: Buffer) {
       },
     );
     return vorbisPromise;
+  }
+
+  async function openFlac(
+    fd: number,
+    fileSize: number,
+    startSec: number,
+    durationSec: number,
+    sink: PcmSink,
+  ): Promise<DecodeSession | null> {
+    const audioStart = findFlacAudio(fd, fileSize);
+    const firstFrame = Buffer.allocUnsafe(4);
+    if (audioStart < 0 || readExact(fd, firstFrame, 4, audioStart) < 4) return null;
+    const frac = startSec > 0 && durationSec > 0 ? Math.min(0.85, startSec / durationSec) : 0;
+    let filePos = audioStart + Math.floor((fileSize - audioStart) * frac);
+    let pos = 0;
+    let bufLen = 0;
+
+    function refill() {
+      sharedBuf.copyWithin(0, pos, bufLen);
+      bufLen -= pos;
+      pos = 0;
+      const want = Math.min(sharedBuf.length - bufLen, 262_144, fileSize - filePos);
+      const n = want > 0 ? readExact(fd, sharedBuf.subarray(bufLen), want, filePos) : 0;
+      filePos += n;
+      bufLen += n;
+      return n > 0;
+    }
+
+    // The decoder returns one frame for each buffer it gets, so each must hold exactly one.
+    function nextFrames() {
+      const frames: Buffer[] = [];
+      const batchEnd = pos + 65_536;
+      while (pos < batchEnd) {
+        const next = findFlacFrame(sharedBuf, pos + 4, bufLen, firstFrame);
+        if (next < 0 && frames.length > 0) break;
+        if (next < 0 && refill()) continue;
+        const end = next < 0 ? bufLen : next;
+        if (end > pos) frames.push(sharedBuf.subarray(pos, end));
+        pos = end;
+        if (next < 0) break;
+      }
+      return frames;
+    }
+
+    refill();
+    pos = findFlacFrame(sharedBuf, 0, bufLen, firstFrame);
+    if (pos < 0) return null;
+    const dec = await getFlac();
+    await dec.reset();
+
+    return {
+      async fillTo(targetSamples: number) {
+        sink.setTarget(targetSamples);
+        while (!sink.done()) {
+          const frames = nextFrames();
+          if (!frames.length) break;
+          const out = await dec.decodeFrames(frames);
+          const left = out.channelData[0];
+          if (!left || out.samplesDecoded <= 0) continue;
+          sink.pushPlanarFloat(
+            left,
+            out.channelData[1] ?? null,
+            out.samplesDecoded,
+            out.sampleRate,
+          );
+        }
+        return sink.outIdx > 0;
+      },
+      close() {},
+    };
   }
 
   async function openMp3(
@@ -480,11 +610,12 @@ export function createWasmDecoders(sharedBuf: Buffer) {
   }
 
   async function free() {
+    if (flacPromise) (await flacPromise).free();
     if (mp3Promise) (await mp3Promise).free();
     if (opus2Promise) (await opus2Promise).free();
     if (opus1Promise) (await opus1Promise).free();
     if (vorbisPromise) (await vorbisPromise).free();
   }
 
-  return { openMp3, openOpus, openVorbis, free };
+  return { openFlac, openMp3, openOpus, openVorbis, free };
 }

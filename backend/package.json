@@ -19,6 +19,7 @@
     "@audio/beat-track": "^1.1.0",
     "@hono/node-server": "^2.1.13",
     "@hono/standard-validator": "^0.4.2",
+    "@wasm-audio-decoders/flac": "^0.2.12",
     "@wasm-audio-decoders/ogg-vorbis": "^0.1.20",
     "bcrypt": "^6.0.0",
     "better-sqlite3": "^13.2.0",
