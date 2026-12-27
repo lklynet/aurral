@@ -8,7 +8,7 @@ const BLOCK_SIZE = 4096;
 const VENDOR = "Aurral Eden";
 
 const STREAMINFO = 0;
-const PADDING = 1;
+const APPLICATION = 2;
 const VORBIS_COMMENT = 4;
 const PICTURE = 6;
 const FRONT_COVER = 3;
@@ -166,8 +166,9 @@ function tone(samples: number, frequency: number) {
   );
 }
 
-// Audio of an exact length. The padding between the tags and the audio is
-// never written, so on a file system with sparse files it takes no room on disk.
+// Audio of an exact length. The filler between the tags and the audio is never
+// written, so on a file system with sparse files it takes no room on disk. It
+// is another program's block, which a tag editor keeps, unlike padding.
 export function writeFlac(
   file: string,
   {
@@ -205,7 +206,7 @@ export function writeFlac(
     do {
       const length = Math.min(padding, MAX_BLOCK_BYTES);
       padding -= length;
-      const header = blockHeader(PADDING, length, padding === 0);
+      const header = blockHeader(APPLICATION, length, padding === 0);
       position += writeSync(descriptor, header, 0, header.length, position) + length;
     } while (padding > 0);
     writeSync(descriptor, audio, 0, audio.length, position);

@@ -1448,7 +1448,10 @@ async function commitValidatedDownload({
     }
     const committedFinalPath = inPlace
       ? filePath
-      : await commitDownloadedFile(filePath, finalPath, { preserveSource: shared() });
+      : await commitDownloadedFile(filePath, finalPath, {
+          preserveSource: shared(),
+          resumedBy: job,
+        });
     await discardSourceWork(payload, source, { imported: true });
     return finalizePipelineJobSuccess({
       downloadTracker,

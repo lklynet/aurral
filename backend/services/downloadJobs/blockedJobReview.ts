@@ -92,7 +92,9 @@ export async function approveBlockedJob(jobId: string) {
     },
     async () => {
       if (!getBlockedJob(job.id)) return null;
-      const committedPath = await commitDownloadedFile(sourcePath, path.join(finalDir, finalName));
+      const committedPath = await commitDownloadedFile(sourcePath, path.join(finalDir, finalName), {
+        resumedBy: job,
+      });
       const keepSourceAlbum = await keepsReviewedDeemixAlbum(job, committedPath);
       await writeImportedFileMetadata(committedPath, buildResolvedJobTrack(job), {
         source: job.downloadSource || "downloads",

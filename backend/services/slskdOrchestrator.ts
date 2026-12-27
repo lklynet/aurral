@@ -2676,7 +2676,9 @@ async function commitValidatedSlskdFile(params: {
   } = params;
   const committed = await withPipelineCommitLock(payload, async () => {
     recordTrackJobMoving(job);
-    const committedFinalPath = await commitDownloadedFile(sourcePath, finalPath);
+    const committedFinalPath = await commitDownloadedFile(sourcePath, finalPath, {
+      resumedBy: job,
+    });
     await writeImportedFileMetadata(committedFinalPath, resolvedTrack, {
       source: "slskd",
       jobId: job.id,
