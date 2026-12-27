@@ -2244,6 +2244,76 @@ const indexLibraryDownloadTargets: Migration = (db) =>
         AND (track_name GLOB '*[^ -~]*' OR length(track_name) <> length(CAST(track_name AS BLOB)));
   `);
 
+const storeLibraryReadRollups: Migration = (db) => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS library_album_stats (
+      album_id INTEGER PRIMARY KEY,
+      artist_id INTEGER NOT NULL,
+      release_date TEXT,
+      managed INTEGER NOT NULL DEFAULT 0,
+      track_count INTEGER NOT NULL DEFAULT 0,
+      available_track_count INTEGER NOT NULL DEFAULT 0,
+      available INTEGER NOT NULL DEFAULT 0,
+      has_missing INTEGER NOT NULL DEFAULT 0,
+      duration_sec INTEGER NOT NULL DEFAULT 0,
+      size_on_disk INTEGER NOT NULL DEFAULT 0,
+      sources TEXT,
+      latest_media_created_at INTEGER NOT NULL DEFAULT 0,
+      latest_available_media_created_at INTEGER NOT NULL DEFAULT 0,
+      catalog_genres TEXT,
+      file_genres TEXT,
+      FOREIGN KEY (album_id) REFERENCES library_albums(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_library_album_stats_artist
+      ON library_album_stats (artist_id, available);
+
+    CREATE TABLE IF NOT EXISTS library_artist_stats (
+      artist_id INTEGER PRIMARY KEY,
+      album_count INTEGER NOT NULL DEFAULT 0,
+      tracked_album_count INTEGER NOT NULL DEFAULT 0,
+      available_album_count INTEGER NOT NULL DEFAULT 0,
+      track_count INTEGER NOT NULL DEFAULT 0,
+      visible_track_count INTEGER NOT NULL DEFAULT 0,
+      available_track_count INTEGER NOT NULL DEFAULT 0,
+      size_on_disk INTEGER NOT NULL DEFAULT 0,
+      visible_size_on_disk INTEGER NOT NULL DEFAULT 0,
+      all_size_on_disk INTEGER NOT NULL DEFAULT 0,
+      sources TEXT,
+      visible_sources TEXT,
+      available_sources TEXT,
+      friend_library_ids TEXT,
+      available INTEGER NOT NULL DEFAULT 0,
+      library_visible INTEGER NOT NULL DEFAULT 0,
+      has_unconditional_missing_album INTEGER NOT NULL DEFAULT 0,
+      min_managed_missing_release_day TEXT,
+      latest_media_created_at INTEGER NOT NULL DEFAULT 0,
+      latest_available_media_created_at INTEGER NOT NULL DEFAULT 0,
+      latest_release_date TEXT,
+      catalog_genres TEXT,
+      file_genres TEXT,
+      canonical_key TEXT,
+      FOREIGN KEY (artist_id) REFERENCES library_artists(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS library_rollup_dirty (
+      kind TEXT NOT NULL,
+      entity_id INTEGER NOT NULL,
+      PRIMARY KEY (kind, entity_id)
+    ) WITHOUT ROWID;
+
+    CREATE TABLE IF NOT EXISTS play_track_title_stats (
+      user_id INTEGER NOT NULL,
+      title TEXT NOT NULL COLLATE NOCASE,
+      artist TEXT NOT NULL COLLATE NOCASE,
+      play_count INTEGER NOT NULL DEFAULT 0,
+      last_played_at INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, title, artist)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS idx_play_track_title_stats_recent
+      ON play_track_title_stats (user_id, last_played_at DESC);
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -2339,6 +2409,7 @@ export const migrations: Migration[] = [
   keepLibraryFolderFromOldNames,
   forgetFinishedUpgrades,
   indexLibraryDownloadTargets,
+  storeLibraryReadRollups,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

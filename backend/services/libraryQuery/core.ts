@@ -2,6 +2,7 @@ import type { Statement } from "better-sqlite3";
 import * as v from "valibot";
 import { isRecord } from "../../../lib/isRecord.ts";
 import { db, dbHelpers, getLibraryRevision } from "../../config/db-sqlite.ts";
+import { ROLLUPS_BUSY } from "../../config/library-rollups.ts";
 import { readLibraryMetadata, type LibraryMetadata } from "../libraryMetadata.ts";
 import { isAlbumMonitored } from "../albumOwnership.ts";
 import type {
@@ -189,11 +190,14 @@ export function createStatementCache<Params extends unknown[] = unknown[], Resul
 
 const totalStmt = createStatementCache<unknown[], { total: number }>();
 
-export function getPageTotal(sql: string, parameters: unknown[]) {
-  if (db.inTransaction) {
+const resolvePageCountVersion = (knownRevision?: number) =>
+  knownRevision !== undefined && knownRevision >= 0 ? knownRevision : getLibraryRevision();
+
+export function getPageTotal(sql: string, parameters: unknown[], knownRevision?: number) {
+  if (db.inTransaction || knownRevision === ROLLUPS_BUSY) {
     return totalStmt(sql).get(...parameters)?.total ?? 0;
   }
-  const version = getLibraryRevision();
+  const version = resolvePageCountVersion(knownRevision);
   if (version !== pageCountVersion) {
     pageCountCache.clear();
     pageCountVersion = version;
@@ -884,6 +888,11 @@ export function getScopedLibrary({
   return buildLibraryFromRows(statement.iterate(...values), management);
 }
 
+const hasPersistedGenreStatsStmt = db.prepare<[string, string], { found: number }>(
+  "SELECT 1 AS found FROM settings WHERE key >= ? AND key < ? LIMIT 1",
+);
+const GENRE_STATS_SETTING_UPPER = `${GENRE_STATS_SETTING_PREFIX.slice(0, -1)}${String.fromCharCode(GENRE_STATS_SETTING_PREFIX.charCodeAt(GENRE_STATS_SETTING_PREFIX.length - 1) + 1)}`;
+
 export function invalidateLibraryQueryCache({
   persistedGenres = true,
 }: { persistedGenres?: boolean } = {}) {
@@ -893,7 +902,10 @@ export function invalidateLibraryQueryCache({
   genreStatsCache.clear();
   subsonicGenresCache.clear();
   invalidateLibraryManagementCache();
-  if (persistedGenres) {
+  if (
+    persistedGenres &&
+    hasPersistedGenreStatsStmt.get(GENRE_STATS_SETTING_PREFIX, GENRE_STATS_SETTING_UPPER)?.found
+  ) {
     db.prepare("DELETE FROM settings WHERE key LIKE ?").run(`${GENRE_STATS_SETTING_PREFIX}%`);
   }
 }

@@ -13,8 +13,10 @@ const COUNTED_TABLES = [
   "library_management",
   "library_entity_genres",
   "library_search_documents",
-  "play_events",
+  "library_artist_stats",
+  "library_album_stats",
   "play_album_stats",
+  "play_track_title_stats",
 ];
 
 const EXPORT_CATALOG_TABLES = [
