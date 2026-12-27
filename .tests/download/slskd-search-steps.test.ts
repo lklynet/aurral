@@ -1146,3 +1146,94 @@ test("a confident track match comes before a speculative lossless copy", async (
     ["one", "two", "three", "unrelated"],
   );
 });
+
+test("a Soulseek download requested just before a crash is not requested again", async () => {
+  const file = "Music\\Crash Band\\Crash Album\\01 - Song.flac";
+  const jobId = createTrackedJob(
+    downloadTracker,
+    { artistName: "Crash Band", trackName: "Song", durationMs: 200000 },
+    "library",
+  );
+  const step = {
+    phase: "download",
+    source: "slskd" as const,
+    jobId,
+    candidateIndex: 0,
+    candidates: [{ raw: { user: "peer", file, size: 1000 } }],
+  };
+  vi.spyOn(client, "getEvents").mockResolvedValue({ events: [], count: 0, totalCount: 0 });
+  const list = vi.spyOn(client, "listDownloads").mockResolvedValue([]);
+  const enqueue = vi
+    .spyOn(client, "enqueueBatch")
+    .mockRejectedValueOnce(new Error("Aurral stopped"))
+    .mockImplementation(async ({ username }) => ({
+      username,
+      transferId: "second",
+      transfers: [{ id: "second", username, filename: file }],
+    }));
+
+  // slskd took the request, but Aurral never saw the answer.
+  await processPipelinePayload(step).catch(() => null);
+  list.mockResolvedValue([
+    { id: "failed", username: "peer", filename: file, state: "Completed, Errored" },
+    { id: "first", username: "peer", filename: file, state: "InProgress" },
+    { id: "other", username: "someone", filename: file, state: "InProgress" },
+  ]);
+  downloadTracker.setDownloading(jobId, "peer");
+  downloadTracker.updateDownloadMetadata(jobId, {
+    downloadSource: "slskd",
+    downloadClientId: null,
+    remoteUsername: "peer",
+    remoteFilename: file,
+  });
+  const resumed = await processPipelinePayload(step);
+
+  assert.equal(enqueue.mock.calls.length, 1);
+  assert.ok(isStepFrom(resumed, "slskd"));
+  assert.equal(resumed.phase, "poll");
+  assert.equal(resumed.legacyTransfer?.id, "first");
+  assert.equal(downloadTracker.getJob(jobId)?.downloadClientId, "first");
+});
+
+async function resumeDownload(name: string, replacedTransfer?: string) {
+  const file = `Music\\Resume Band\\Resume Album\\${name}.flac`;
+  const jobId = createTrackedJob(
+    downloadTracker,
+    { artistName: "Resume Band", trackName: name, durationMs: 200000 },
+    "library",
+  );
+  vi.spyOn(client, "getEvents").mockResolvedValue({ events: [], count: 0, totalCount: 0 });
+  vi.spyOn(client, "listDownloads").mockResolvedValue([
+    { id: "first", username: "peer", filename: file, state: "Completed, Succeeded" },
+  ]);
+  const enqueue = vi.spyOn(client, "enqueueBatch").mockResolvedValue({
+    username: "peer",
+    transferId: "second",
+    transfers: [{ id: "second", username: "peer", filename: file }],
+  });
+  downloadTracker.setDownloading(jobId, "peer");
+  downloadTracker.updateDownloadMetadata(jobId, {
+    downloadSource: "slskd",
+    downloadClientId: "first",
+    remoteUsername: "peer",
+    remoteFilename: file,
+  });
+  const next = await processPipelinePayload({
+    phase: "download",
+    source: "slskd" as const,
+    jobId,
+    candidateIndex: 0,
+    candidates: [{ raw: { user: "peer", file, size: 1000 } }],
+    ...(replacedTransfer && { replacedTransfer }),
+  });
+  assert.ok(isStepFrom(next, "slskd"));
+  return { requests: enqueue.mock.calls.length, transfer: next.legacyTransfer?.id };
+}
+
+test("a Soulseek download saved just before a crash is not requested again", async () => {
+  assert.deepEqual(await resumeDownload("Saved"), { requests: 0, transfer: "first" });
+});
+
+test("a Soulseek download that is tried again is requested again", async () => {
+  assert.deepEqual(await resumeDownload("Retried", "first"), { requests: 1, transfer: "second" });
+});
