@@ -31,12 +31,15 @@
  *
  * For every Ed25519 keypair and valid payload (`TunnelTicket`,
  * `AuthAssertion`, `FriendLibraryToken`), `verifyConnectToken` returns the
- * payload iff the signature is intact, `kid` matches a provided public key,
+ * payload iff the signature is intact, the header has `alg: "EdDSA"`, a `JWT`
+ * type and a `kid` that matches a provided public key,
  * `exp > iat`, `exp > floor(nowMs/1000) - 30`, `iat <= floor(nowMs/1000) + 30`,
  * and non-empty `expectedIss`/`expectedAud` match; tampering with header,
  * payload, or decoded signature bytes returns `null`; invalid private keys
  * (string or object) throw in `signConnectToken` (`lib/connectTokens.ts`;
- * Decision by Lee (GitHub lklynet) via Sol review, 2026-12-04).
+ * Decision by Lee (GitHub lklynet) via Sol review, 2026-12-04). A good
+ * signature doesn't excuse a wrong or missing header field (Decision by Lee
+ * (GitHub lklynet), 2026-12-26).
  *
  * For every array of LAN hint strings, `normalizeLanHints` keeps only
  * `http:`/`https:` URLs whose parsed URL has no username, password, search,
@@ -255,8 +258,9 @@ oracleProperty({
   ],
   law: {
     statement:
-      "For every Ed25519 keypair and valid token payload, verifyConnectToken returns the payload iff signature is intact, kid matches, exp > iat, exp > now - 30, iat <= now + 30, and expectedIss/expectedAud match; tampering returns null; invalid object or string private keys throw in signConnectToken.",
-    authority: "lib/connectTokens.ts; Decision by Lee (GitHub lklynet) via Sol review, 2026-12-04",
+      "For every Ed25519 keypair and valid token payload, verifyConnectToken returns the payload iff signature is intact, the header has alg EdDSA, a JWT type and a matching kid, exp > iat, exp > now - 30, iat <= now + 30, and expectedIss/expectedAud match; tampering returns null; invalid object or string private keys throw in signConnectToken.",
+    authority:
+      "lib/connectTokens.ts; Decision by Lee (GitHub lklynet) via Sol review, 2026-12-04; header rule by Lee (GitHub lklynet), 2026-12-26",
     limits: "Empty expectedIss/expectedAud treated as omitted.",
   },
   histories: {
