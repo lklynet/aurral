@@ -199,6 +199,14 @@
     "bytes": 200,
     "scans": []
   },
+  "track download state, 20,000 jobs": {
+    "queries": {
+      "cold": 4,
+      "warm": 4
+    },
+    "bytes": 4394387,
+    "scans": []
+  },
   "preview ownership": {
     "queries": {
       "cold": 9,

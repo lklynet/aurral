@@ -228,6 +228,11 @@ export const scenarios: Scenario[] = [
   },
   { name: "track download state", requests: () => ["/api/library/downloads/state"] },
   {
+    name: "track download state, 20,000 jobs",
+    activeJobs: 20_000,
+    requests: () => ["/api/library/downloads/state"],
+  },
+  {
     name: "preview ownership",
     requests: () => [
       "/api/library/downloads/track?artistName=Perf%20Artist%2000000&trackName=Perf%20Track%200000001",
