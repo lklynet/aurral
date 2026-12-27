@@ -27,6 +27,7 @@ export async function downloadToDevice(target: DownloadTarget) {
   anchor.hidden = true;
   anchor.href = url.href;
   anchor.download = "";
+  anchor.target = "_blank";
   anchor.rel = "noopener";
   document.body.append(anchor);
   anchor.click();
