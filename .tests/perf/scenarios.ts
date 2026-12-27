@@ -6,6 +6,9 @@ export type PerfContext = {
   playlistId: string;
   missingTrackJobId: string;
   editPlaylist: { id: string; songIds: string[][] };
+  albumCoverUrls: string[];
+  customArtworkUrl: string;
+  cachedProxyImageUrl: string;
 };
 
 const library = (params: Record<string, string | number | boolean>) =>
@@ -624,5 +627,21 @@ export const scenarios: Scenario[] = [
   {
     name: "player connect state",
     requests: () => ["/api/player/devices", "/api/player/state"],
+  },
+  {
+    name: "library album cover",
+    requests: ({ albumCoverUrls }) => [albumCoverUrls[0]!],
+  },
+  {
+    name: "library album covers warm",
+    requests: ({ albumCoverUrls }) => albumCoverUrls,
+  },
+  {
+    name: "custom artwork cover",
+    requests: ({ customArtworkUrl }) => [customArtworkUrl],
+  },
+  {
+    name: "cached proxy image",
+    requests: ({ cachedProxyImageUrl }) => [cachedProxyImageUrl],
   },
 ];

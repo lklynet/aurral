@@ -996,5 +996,37 @@
     },
     "bytes": 197,
     "scans": []
+  },
+  "library album cover": {
+    "queries": {
+      "cold": 3,
+      "warm": 3
+    },
+    "bytes": 198,
+    "scans": []
+  },
+  "library album covers warm": {
+    "queries": {
+      "cold": 300,
+      "warm": 300
+    },
+    "bytes": 19800,
+    "scans": []
+  },
+  "custom artwork cover": {
+    "queries": {
+      "cold": 3,
+      "warm": 3
+    },
+    "bytes": 192,
+    "scans": []
+  },
+  "cached proxy image": {
+    "queries": {
+      "cold": 0,
+      "warm": 0
+    },
+    "bytes": 542,
+    "scans": []
   }
 }

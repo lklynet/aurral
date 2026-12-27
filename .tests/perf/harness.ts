@@ -5,6 +5,7 @@ import { mkdir, stat, writeFile, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { delimiter, dirname, join } from "node:path";
 import type Database from "better-sqlite3";
+import sharp from "sharp";
 import {
   applyIsolatedBackendEnv,
   cleanupIsolatedState,
@@ -529,6 +530,44 @@ export async function startPerfApp({ artists }: { artists: number }) {
       `INSERT INTO download_jobs (id, artist_name, track_name, owner_id, owner_type, status, created_at)
         VALUES (?, 'Perf Artist', 'Perf Track 001', 'library', 'library', 'failed', ?)`,
     ).run(missingTrackJobId, Date.UTC(2026, 0, 1));
+
+    const { getLibraryArtworkVersions } = await import("../../backend/services/libraryArtwork.ts");
+    const { saveCustomArtworkUpload } =
+      await import("../../backend/services/customArtworkService.ts");
+    const { warmImageProxy } = await import("../../backend/services/imageProxyService.ts");
+    const coverAlbumIds = library.albumIds.slice(0, 100);
+    const coverVersions = getLibraryArtworkVersions("album", coverAlbumIds);
+    const sampleWebp = await sharp({
+      create: { width: 256, height: 256, channels: 3, background: { r: 44, g: 82, b: 130 } },
+    })
+      .webp({ quality: 80 })
+      .toBuffer();
+    const albumCoverUrls: string[] = [];
+    await Promise.all(
+      coverAlbumIds.map(async (id) => {
+        const ver = coverVersions.get(String(id));
+        if (!ver) return;
+        const folder = join(paths.dataDir, "library-artwork", `album-${id}`);
+        await mkdir(folder, { recursive: true });
+        await writeFile(join(folder, `${ver}.webp`), sampleWebp);
+        await writeFile(join(folder, `${ver}-w256.webp`), sampleWebp);
+        albumCoverUrls.push(`/api/library/albums/${id}/cover?v=${ver}&w=256`);
+      }),
+    );
+    const samplePng = await sharp({
+      create: { width: 512, height: 512, channels: 3, background: { r: 160, g: 60, b: 80 } },
+    })
+      .png()
+      .toBuffer();
+    const customAlbumId = library.albumIds[Math.floor(library.albumIds.length * 0.75)]!;
+    const customArt = await saveCustomArtworkUpload("album", customAlbumId, samplePng, "image/png");
+    const customArtworkUrl = `/api/library/artwork/album/${customAlbumId}?v=${customArt.updatedAt}&w=256`;
+    const seededFetch = globalThis.fetch;
+    globalThis.fetch = async () =>
+      new Response(samplePng, { headers: { "content-type": "image/png" } });
+    const cachedProxy = await warmImageProxy("https://images.example/perf-proxy.png");
+    globalThis.fetch = seededFetch;
+
     db.pragma("wal_checkpoint(TRUNCATE)");
     const seedMs = performance.now() - seedStarted;
 
@@ -550,6 +589,9 @@ export async function startPerfApp({ artists }: { artists: number }) {
         id: `shared:${editPlaylist.id}`,
         songIds: editSongs.map((songs) => songs.map((song) => song.id)),
       },
+      albumCoverUrls,
+      customArtworkUrl,
+      cachedProxyImageUrl: cachedProxy.localUrl,
     };
 
     async function request(path: string, scenario: Scenario) {
@@ -568,6 +610,13 @@ export async function startPerfApp({ artists }: { artists: number }) {
           typeof scenario.json === "function" ? scenario.json(context) : scenario.json,
         ),
       });
+      if (response.headers.get("content-type")?.startsWith("image/")) {
+        const bytes = (await response.arrayBuffer()).byteLength;
+        if (!response.ok && response.status !== scenario.expectedStatus) {
+          throw new Error(`${path} returned ${response.status}`);
+        }
+        return bytes;
+      }
       const body = await response.text();
       if (
         (!response.ok && response.status !== scenario.expectedStatus) ||
