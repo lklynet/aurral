@@ -441,6 +441,9 @@ test("disk search surfaces read errors without caching them and stops on abort o
     }) as typeof fs.readdir);
 
     try {
+      const cancelled = await searchDiskFiles(root, "found", AbortSignal.abort());
+      assert.equal(cancelled.complete, false);
+      assert.equal(readdirSpy.mock.calls.length, 0);
       await assert.rejects(() => searchDiskFiles(root, "found"), /storage offline/);
       failRoot = false;
       const partial = await searchDiskFiles(root, "found");

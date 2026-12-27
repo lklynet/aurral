@@ -1,17 +1,14 @@
 import * as v from "valibot";
 import { db, dbHelpers } from "../../config/db-sqlite.ts";
-import { downloadTracker, type DownloadJob, type JobFields } from "./downloadTracker.ts";
+import { downloadDestinationForJob, downloadTracker, pipelineTrackOf } from "./downloadTracker.ts";
 import { parseJobPayload } from "../jobs/queue.ts";
 import type { JobsRow, DownloadJobsRow, SettingsRow } from "../../db/rows.ts";
-import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import {
   beginDownloadAttempt,
   cancelDownloadJob,
   getActiveDownloadAttemptId,
   setActiveDownloadAttemptId,
 } from "./downloadCancellation.ts";
-import { buildTrackDestination } from "../downloadPaths.ts";
-import { sanitizePathPart } from "../downloadUtils.ts";
 import { unknownList } from "../../../lib/unknownList.ts";
 import { normalizeLockOwners, withDownloadStepLock } from "./downloadLocks.ts";
 
@@ -108,21 +105,7 @@ function currentJob(jobId: string) {
     : null;
 }
 
-export function downloadDestinationForJob(
-  job: Pick<DownloadJob, "artistName" | "albumName" | "albumMbid"> &
-    Partial<Pick<DownloadJob, "artistMbid" | "releaseYear">> &
-    JobFields<"playlistId" | "playlistType">,
-) {
-  return buildTrackDestination(
-    job.playlistId || job.playlistType,
-    sanitizePathPart(job.artistName, "Unknown Artist"),
-    sanitizePathPart(job.albumName, "Unknown Album"),
-    {
-      ephemeral: Boolean(flowPlaylistConfig.getFlow(job.playlistId || job.playlistType)),
-      album: job,
-    },
-  );
-}
+export { downloadDestinationForJob };
 
 function payloadJobId(payload: OwnedPayload) {
   const { jobId } = payload;
@@ -252,22 +235,7 @@ function recordTransfer(
     toGeneration: to.playlistGeneration,
     toAttemptId,
     destination: downloadDestinationForJob(to),
-    track: {
-      artistName: to.artistName,
-      trackName: to.trackName,
-      albumName: to.albumName,
-      artistMbid: to.artistMbid,
-      albumMbid: to.albumMbid,
-      releaseMbid: to.releaseMbid,
-      trackMbid: to.trackMbid,
-      releaseYear: to.releaseYear,
-      durationMs: to.durationMs,
-      trackNumber: to.trackNumber,
-      discNumber: to.discNumber,
-      albumTrackCount: to.albumTrackCount,
-      albumTrackTitles: to.albumTrackTitles,
-      artistAliases: to.artistAliases,
-    },
+    track: pipelineTrackOf(to),
   };
   transfers.push(transfer);
   saveSettingStmt.run(`downloadJobTransfers:${from.id}`, JSON.stringify(transfers));
