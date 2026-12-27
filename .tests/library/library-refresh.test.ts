@@ -292,6 +292,28 @@ test("pending watcher scans merge changed paths into one job", () => {
   }
 });
 
+test("songs that arrive one after another share the scan after the first one's", () => {
+  const dueIn = (request: Parameters<typeof scheduleLibraryScan>[0]) => {
+    const now = Date.now();
+    const jobId = scheduleLibraryScan(request);
+    const due = requireFixture(libraryScanQueue.getJob(jobId)).run_at - now;
+    libraryScanQueue.cancel(jobId);
+    clearScheduledLibraryScan();
+    return due;
+  };
+  const song = { changedPaths: ["/data/music/Artist/Album/01 Track.flac"] };
+  clearScheduledLibraryScan();
+  db.prepare("DELETE FROM library_scan_runs").run();
+  assert.ok(dueIn(song) < 50, "the first song is scanned at once");
+  db.prepare(
+    "INSERT INTO library_scan_runs (source, status, started_at, completed_at) VALUES ('aurral', 'complete', ?, ?)",
+  ).run(Date.now(), Date.now());
+  const next = dueIn(song);
+  assert.ok(next > 500 && next <= 1050, `the next song waited ${next} ms`);
+  assert.ok(dueIn({}) < 50, "a scan someone asked for starts at once");
+  db.prepare("DELETE FROM library_scan_runs").run();
+});
+
 test("watcher paths do not downgrade a queued full scan", () => {
   const queue = libraryScanQueue;
   clearScheduledLibraryScan();
