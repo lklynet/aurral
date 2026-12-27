@@ -235,36 +235,57 @@ function findFlacAudio(fd: number, fileSize: number) {
 const FLAC_BLOCK_SIZE_BYTES: Record<number, number> = { 6: 1, 7: 2 };
 const FLAC_RATE_BYTES: Record<number, number> = { 12: 1, 13: 2, 14: 2 };
 
-// A FLAC frame header ends with a checksum of itself, so a real one always sums to zero.
-function isFlacHeader(buf: Buffer, start: number, end: number) {
+// The frame or sample number in a frame header, or -1 if this isn't one. A
+// header ends with a checksum of itself, so a real one always sums to zero.
+function flacFrameNumber(buf: Buffer, start: number, end: number) {
   const blockSize = u8(buf, start + 2) >>> 4;
   const rate = u8(buf, start + 2) & 0x0f;
-  const numberBytes = Math.max(1, Math.clz32(~(u8(buf, start + 4) << 24)));
+  const lead = u8(buf, start + 4);
+  const numberBytes = Math.max(1, Math.clz32(~(lead << 24)));
   const blockSizeBytes = FLAC_BLOCK_SIZE_BYTES[blockSize] ?? 0;
   const rateBytes = FLAC_RATE_BYTES[rate] ?? 0;
   const headerEnd = start + 5 + numberBytes + blockSizeBytes + rateBytes;
-  if (headerEnd > end) return false;
+  if (headerEnd > end) return -1;
   let crc = 0;
   for (let i = start; i < headerEnd; i++) {
     crc ^= u8(buf, i);
     for (let bit = 0; bit < 8; bit++) crc = ((crc << 1) ^ (crc & 0x80 ? 0x07 : 0)) & 0xff;
   }
-  return crc === 0;
+  if (crc !== 0) return -1;
+  let number = numberBytes === 1 ? lead : lead & (0x7f >>> numberBytes);
+  for (let i = 1; i < numberBytes; i++) number = number * 64 + (u8(buf, start + 4 + i) & 0x3f);
+  return number;
 }
 
-// Audio can contain a sync code too. Splitting a frame there would lose it.
-function findFlacFrame(buf: Buffer, start: number, end: number, first: Uint8Array) {
+const matchesFlacFrame = (buf: Buffer, at: number, first: Uint8Array) =>
+  buf[at + 1] === first[1] &&
+  (u8(buf, at + 2) & 0x0f) === (u8(first, 2) & 0x0f) &&
+  (u8(buf, at + 3) & 0x0f) === (u8(first, 3) & 0x0f);
+
+const MAX_FLAC_FRAME_BYTES = 131_072;
+
+// Audio can contain bytes that pass for a header, and splitting a frame there
+// would lose it. The real next frame has the next number, so any other header
+// only counts when that one is missing.
+function findFlacFrame(
+  buf: Buffer,
+  start: number,
+  end: number,
+  first: Uint8Array,
+  previous: number,
+) {
+  // Frames of varying length are numbered by sample, up to 65,535 apart.
+  const step = (u8(first, 1) & 1) !== 0 ? 65_535 : 1;
+  let fallback = { at: -1, number: -1, next: false };
   for (let i = buf.indexOf(0xff, start); i >= 0 && i + 4 <= end; i = buf.indexOf(0xff, i + 1)) {
-    if (
-      buf[i + 1] === first[1] &&
-      (u8(buf, i + 2) & 0x0f) === (u8(first, 2) & 0x0f) &&
-      (u8(buf, i + 3) & 0x0f) === (u8(first, 3) & 0x0f) &&
-      isFlacHeader(buf, i, end)
-    ) {
-      return i;
-    }
+    if (fallback.at >= 0 && i - start > MAX_FLAC_FRAME_BYTES) break;
+    const number = matchesFlacFrame(buf, i, first) ? flacFrameNumber(buf, i, end) : -1;
+    if (number < 0) continue;
+    const next = previous < 0 || (number > previous && number <= previous + step);
+    if (next) return { at: i, number, next };
+    if (fallback.at < 0) fallback = { at: i, number, next };
   }
-  return -1;
+  return fallback;
 }
 
 export function createWasmDecoders(sharedBuf: Buffer) {
@@ -340,8 +361,10 @@ export function createWasmDecoders(sharedBuf: Buffer) {
     let filePos = audioStart + Math.floor((fileSize - audioStart) * frac);
     let pos = 0;
     let bufLen = 0;
+    let frameNumber = -1;
 
     function refill() {
+      if (filePos >= fileSize) return false;
       sharedBuf.copyWithin(0, pos, bufLen);
       bufLen -= pos;
       pos = 0;
@@ -357,20 +380,26 @@ export function createWasmDecoders(sharedBuf: Buffer) {
       const frames: Buffer[] = [];
       const batchEnd = pos + 65_536;
       while (pos < batchEnd) {
-        const next = findFlacFrame(sharedBuf, pos + 4, bufLen, firstFrame);
-        if (next < 0 && frames.length > 0) break;
-        if (next < 0 && refill()) continue;
-        const end = next < 0 ? bufLen : next;
+        const found = findFlacFrame(sharedBuf, pos + 4, bufLen, firstFrame, frameNumber);
+        // The next frame may not be read yet. Refilling moves the ones already found.
+        if (!found.next && (found.at < 0 || bufLen - pos < MAX_FLAC_FRAME_BYTES)) {
+          if (frames.length > 0) break;
+          if (refill()) continue;
+        }
+        const end = found.at < 0 ? bufLen : found.at;
         if (end > pos) frames.push(sharedBuf.subarray(pos, end));
         pos = end;
-        if (next < 0) break;
+        frameNumber = found.number;
+        if (found.at < 0) break;
       }
       return frames;
     }
 
     refill();
-    pos = findFlacFrame(sharedBuf, 0, bufLen, firstFrame);
-    if (pos < 0) return null;
+    const start = findFlacFrame(sharedBuf, 0, bufLen, firstFrame, -1);
+    if (start.at < 0) return null;
+    pos = start.at;
+    frameNumber = start.number;
     const dec = await getFlac();
     await dec.reset();
 
@@ -380,7 +409,12 @@ export function createWasmDecoders(sharedBuf: Buffer) {
         while (!sink.done()) {
           const frames = nextFrames();
           if (!frames.length) break;
-          const out = await dec.decodeFrames(frames);
+          let out = await dec.decodeFrames(frames);
+          // A damaged frame can leave the decoder silent, with no error, until it's reset.
+          if (out.samplesDecoded <= 0) {
+            await dec.reset();
+            out = await dec.decodeFrames(frames);
+          }
           const left = out.channelData[0];
           if (!left || out.samplesDecoded <= 0) continue;
           sink.pushPlanarFloat(
