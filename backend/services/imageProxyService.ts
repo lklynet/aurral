@@ -58,7 +58,9 @@ type DiskCacheEntry = {
   imageBytes: number;
   metaBytes: number;
   mtimeMs: number;
+  diskTouchedAt?: number;
 };
+const TOUCH_DISK_INTERVAL_MS = 60_000;
 
 const CACHE_LOCK_NAME = "image-proxy-cache";
 const readCacheRevStmt = db.prepare<[], { value: string }>(
@@ -332,7 +334,10 @@ const initializeCacheIndex = () => {
         const pruned = await pruneImageProxyCacheToLimit();
         if (pruned) writeCacheRev(crypto.randomUUID());
       });
-    } catch {}
+    } catch {
+    } finally {
+      indexBuildPromise = null;
+    }
   })();
 };
 
@@ -407,8 +412,13 @@ const touchCacheEntry = (cacheKey: string, imagePath: string) => {
   const nowMs = Date.now();
   const existing = diskCacheIndex.get(cacheKey);
   if (existing) {
+    const lastTouch = existing.diskTouchedAt ?? (existing.diskTouchedAt = existing.mtimeMs);
+    const shouldTouchDisk = nowMs - lastTouch >= TOUCH_DISK_INTERVAL_MS;
+    existing.mtimeMs = nowMs;
     diskCacheIndex.delete(cacheKey);
-    diskCacheIndex.set(cacheKey, { ...existing, mtimeMs: nowMs });
+    diskCacheIndex.set(cacheKey, existing);
+    if (!shouldTouchDisk) return;
+    existing.diskTouchedAt = nowMs;
   }
   const now = new Date(nowMs);
   fs.promises.utimes(imagePath, now, now).catch(() => {});
@@ -1149,19 +1159,21 @@ export const findCachedImage = async (rawKey: string) => {
   if (!hash) return null;
 
   const cacheKey = hash.toLowerCase();
-  await awaitCacheIndexReady();
-  let cached = getCachedEntryFromKey(cacheKey);
+  if (!cacheIndexInitialized || indexBuildPromise) await awaitCacheIndexReady();
+  let cached = cacheEntriesByKey.get(cacheKey) ?? readCacheEntryFromDisk(cacheKey);
   if (!hasExistingCachedFile(cached)) {
     const { meta, sourceUrl } = readMetaSourceUrl(cacheKey);
     if (sourceUrl) {
       cached = await fetchAndCacheImage(sourceUrl, meta?.profile).catch(() => null);
     }
+    if (!hasExistingCachedFile(cached)) return null;
   }
-  if (!hasExistingCachedFile(cached)) return null;
-  try {
-    cached = await normalizeCachedEntryIfNeeded(cached);
-  } catch {
-    return null;
+  if (shouldNormalizeCachedEntry(cached)) {
+    try {
+      cached = await normalizeCachedEntryIfNeeded(cached);
+    } catch {
+      return null;
+    }
   }
   touchCacheEntry(cached.cacheKey, cached.imagePath);
   return cached;
