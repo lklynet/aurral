@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync } from "node:fs";
+import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, test, vi } from "vite-plus/test";
 import { cleanupIsolatedState, setupIsolatedBackend } from "./helpers/backendTestHarness.ts";
@@ -411,6 +411,22 @@ test("fast decoders handle FLAC, WAV, AIFF, MP3, Opus, Ogg and M4A fallback dete
     const opusSecond = await analyzer(opus, signal, 24_000);
     assert.ok(opusFirst?.result && opusSecond?.result);
     assert.equal(Buffer.compare(opusFirst.result.data, opusSecond.result.data), 0);
+  } finally {
+    await analyzer.free();
+  }
+});
+
+test("a FLAC with a damaged section still gets its tempo without FFmpeg", async () => {
+  const file = encodeBeat("damaged.flac", []);
+  const audio = readFileSync(file);
+  audio.fill(0, Math.floor(audio.length / 2), Math.floor(audio.length / 2) + 20_000);
+  writeFileSync(file, audio);
+  const analyzer = createAnalyzer();
+  try {
+    const res = await analyzer(file, new AbortController().signal, 24_000);
+    assert.ok(res?.result);
+    assert.equal(res.cpuMs, 0);
+    assert.ok(Math.abs(res.result.bpm - 120) < 2, `bad bpm ${res.result.bpm}`);
   } finally {
     await analyzer.free();
   }
