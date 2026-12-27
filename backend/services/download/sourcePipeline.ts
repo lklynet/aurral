@@ -643,7 +643,11 @@ async function keepAlbumFolderFiles(
         profile: getQualityProfile(),
       }).candidates[0]?.files.flatMap(({ file }) => file ?? []) ?? null);
   if (pickedFolder) {
-    await files.keep({ id, paths: alone ? pickedFolder : listed.map((file) => file.path) });
+    await files.keep(
+      isTorrentPreflight(source)
+        ? { id, paths: pickedFolder, shared: !alone }
+        : { id, paths: alone ? pickedFolder : listed.map((file) => file.path) },
+    );
     const index = Number(payload.candidateIndex || 0);
     return {
       ...checked,
@@ -710,7 +714,7 @@ async function keepSingleTrackFiles(
   const allPaths = listed.map((entry) => entry.path);
   if (isTorrentPreflight(source)) {
     const picked = await selectTorrentTrackPaths(payload, job, listed, results);
-    await files.keep({ id, paths: alone ? picked : allPaths });
+    await files.keep({ id, paths: picked, shared: !alone });
     return checked;
   }
   const evaluation = await buildSourceCandidates({
@@ -736,9 +740,22 @@ async function keepFiles(payload: SourcePayload, source: DownloadSource, job: Do
     ...(isTorrentPreflight(source) && { albumDownloads: Number(payload.albumDownloads || 0) + 1 }),
   };
   const alone = !otherUsers(source.id, id, new Set([job.id]));
-  return payload.albumGrab === true
-    ? keepAlbumFolderFiles(payload, checked, source, job, id, files, listed, results, alone)
-    : keepSingleTrackFiles(payload, checked, source, job, id, files, listed, results, alone);
+  const kept =
+    payload.albumGrab === true
+      ? await keepAlbumFolderFiles(payload, checked, source, job, id, files, listed, results, alone)
+      : await keepSingleTrackFiles(
+          payload,
+          checked,
+          source,
+          job,
+          id,
+          files,
+          listed,
+          results,
+          alone,
+        );
+  if (isTorrentPreflight(source)) await reopenHandover(handoverDir(source, id));
+  return kept;
 }
 
 function denyFailedRelease(payload: SourcePayload, source: DownloadSource, job: DownloadJob) {
@@ -1095,10 +1112,17 @@ async function waitForFiledAlbum(payload: SourcePayload, source: DownloadSource,
 // and a mark in its folder outlasts a restart.
 const handing = new Map<string, Promise<v.InferOutput<typeof statusResult>>>();
 
+// A job that turned on more files needs the source to hand them over too.
+async function reopenHandover(directory: string) {
+  await handing.get(directory)?.catch(() => null);
+  await fs.rm(path.join(directory, HANDED_OVER), { force: true });
+}
+
 async function pendingStatus(
   status: NonNullable<DownloadSource["status"]>,
   id: string,
   directory: string,
+  since: number,
 ) {
   const mark = path.join(directory, HANDED_OVER);
   const handed = await fs
@@ -1110,7 +1134,7 @@ async function pendingStatus(
   if (running) return running;
   const check = (async () => {
     await fs.mkdir(directory, { recursive: true });
-    const read = await status({ id, directory });
+    const read = await status({ id, directory, since });
     if (read.done) await fs.writeFile(mark, JSON.stringify(read));
     return read;
   })().finally(() => handing.delete(directory));
@@ -1127,7 +1151,12 @@ async function readStatus(
   directory: string,
 ) {
   try {
-    return await pendingStatus(status, String(payload.pendingId), directory);
+    return await pendingStatus(
+      status,
+      String(payload.pendingId),
+      directory,
+      pollStartedAt(payload),
+    );
   } catch (error) {
     if (error instanceof DownloadSourceError) throw error;
     const unreadPolls = Number(payload.unreadPolls || 0) + 1;

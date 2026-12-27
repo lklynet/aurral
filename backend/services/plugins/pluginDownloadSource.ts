@@ -116,8 +116,8 @@ function pluginSource(plugin: InstalledPlugin): DownloadSource {
       },
     }),
     // A plugin's error doesn't say whether its client just hasn't listed the download yet.
-    status: (input) =>
-      call("downloadSource.status", input, statusResult, STATUS_TIMEOUT_MS, {
+    status: ({ id, directory }) =>
+      call("downloadSource.status", { id, directory }, statusResult, STATUS_TIMEOUT_MS, {
         logFailures: false,
       }).catch((error: unknown) => {
         throw error instanceof DownloadSourceError

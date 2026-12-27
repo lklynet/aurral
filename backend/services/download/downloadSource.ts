@@ -175,12 +175,13 @@ export type DownloadSource = {
     }) => Promise<v.InferOutput<typeof albumDownloadResult>>;
     files?: {
       list: (id: string) => Promise<v.InferOutput<typeof fileResults>>;
-      keep: (input: { id: string; paths: string[] }) => Promise<void>;
+      keep: (input: { id: string; paths: string[]; shared?: boolean }) => Promise<void>;
     };
   };
   status?: (input: {
     id: string;
     directory: string;
+    since?: number;
   }) => Promise<v.InferOutput<typeof statusResult>>;
   inFlight?: (ids: string[]) => Promise<ReadonlyMap<string, number | null>>;
   discard?: (id: string) => Promise<void>;
