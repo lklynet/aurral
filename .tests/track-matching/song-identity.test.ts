@@ -52,6 +52,7 @@ const LABELS = [
   ["Get Lucky (feat. Pharrell)", "Get Lucky (feat. Pharrell Williams)"],
   ["Strobe", "Strobe (Original Mix)"],
   ["Song", "Song (Album Version)"],
+  ["Song", "Song (Album Mix)"],
   ["Song", "Song - Original Version"],
 ] as const;
 

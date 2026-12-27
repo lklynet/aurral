@@ -233,7 +233,7 @@ const VARIANT_PATTERNS = [
   "nightcore",
 ].map((variant) => ({ variant, pattern: new RegExp(`\\b${variant}\\b`, "u") }));
 
-const MIX_VARIANT_PATTERN = /\b(extended|radio|club|dance|single|album) mix\b/u;
+const MIX_VARIANT_PATTERN = /\b(extended|radio|club|dance|single) mix\b/u;
 
 export function titleVersions(title: string | null | undefined) {
   const normalized = normalizeMatchText(title);
@@ -483,7 +483,7 @@ function variantContradictions(
 }
 
 // The shared policy accepts an undeclared copy of a requested edit or mix
-// and does not know a bare "(Edit)" or a radio, dance, single, or album mix.
+// and does not know a bare "(Edit)" or a radio, dance, or single mix.
 const EDIT_VARIANTS = new Set(["edit", "remix"]);
 
 function editContradiction(requested: string[], candidateTitle: string | null | undefined) {
