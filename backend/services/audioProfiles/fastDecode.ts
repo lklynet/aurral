@@ -1,7 +1,6 @@
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
-import { createFlacDecoder, type DecodeSession } from "./flacDecoder.ts";
 import { createPcmDecoder } from "./pcmDecoder.ts";
-import type { PcmSink } from "./pcmResampler.ts";
+import type { DecodeSession, PcmSink } from "./pcmResampler.ts";
 import { createWasmDecoders } from "./wasmDecoders.ts";
 
 type FormatKind = "flac" | "pcm" | "mp3" | "opus" | "vorbis" | "fallback";
@@ -34,7 +33,6 @@ function detectFormat(fd: number, fileSize: number, path: string, probe: Buffer)
 export function createFastDecoder() {
   const sharedBuf = Buffer.allocUnsafe(2_097_152);
   const probe = Buffer.allocUnsafe(64);
-  const openFlac = createFlacDecoder(sharedBuf);
   const openPcm = createPcmDecoder(sharedBuf);
   const wasm = createWasmDecoders(sharedBuf);
 
@@ -54,7 +52,7 @@ export function createFastDecoder() {
       }
       const kind = detectFormat(fd, fileSize, path, probe);
       let session: DecodeSession | null = null;
-      if (kind === "flac") session = openFlac(fd, fileSize, startSec, durationSec, sink);
+      if (kind === "flac") session = await wasm.openFlac(fd, fileSize, startSec, durationSec, sink);
       else if (kind === "pcm") session = openPcm(fd, fileSize, startSec, sink);
       else if (kind === "mp3")
         session = await wasm.openMp3(fd, fileSize, startSec, durationSec, sink);

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, test, vi } from "vite-plus/test";
 import { cleanupIsolatedState, setupIsolatedBackend } from "./helpers/backendTestHarness.ts";
@@ -413,6 +414,48 @@ test("fast decoders handle FLAC, WAV, AIFF, MP3, Opus, Ogg and M4A fallback dete
     assert.equal(Buffer.compare(opusFirst.result.data, opusSecond.result.data), 0);
   } finally {
     await analyzer.free();
+  }
+});
+
+test("a FLAC with a damaged section still gets its tempo without FFmpeg", async () => {
+  const file = encodeBeat("damaged.flac", []);
+  const audio = readFileSync(file);
+  audio.fill(0, Math.floor(audio.length / 2), Math.floor(audio.length / 2) + 20_000);
+  writeFileSync(file, audio);
+  const analyzer = createAnalyzer();
+  try {
+    const res = await analyzer(file, new AbortController().signal, 24_000);
+    assert.ok(res?.result);
+    assert.equal(res.cpuMs, 0);
+    assert.ok(Math.abs(res.result.bpm - 120) < 2, `bad bpm ${res.result.bpm}`);
+  } finally {
+    await analyzer.free();
+  }
+});
+
+test("a FLAC keeps every sample when its audio contains bytes that look like a frame", async () => {
+  const seconds = 4;
+  // Loud noise is stored as is, so these samples reach the file as a false frame header.
+  const pcm = randomBytes(ANALYSIS_RATE * seconds * 2);
+  for (let at = 1000; at < pcm.length; at += 20_000) pcm.set([0xf8, 0xff, 0x08, 0xc5], at);
+  const raw = join(state.baseDir, "false-frames.raw");
+  const file = join(state.baseDir, "false-frames.flac");
+  writeFileSync(raw, pcm);
+  const input = ["-f", "s16le", "-ar", String(ANALYSIS_RATE), "-ac", "1", "-i", raw];
+  execFileSync("ffmpeg", ["-v", "error", "-y", ...input, file]);
+  assert.ok(readFileSync(file).includes(Buffer.from([0xff, 0xf8, 0xc5, 0x08])));
+  const decoder = createFastDecoder();
+  const samples = ANALYSIS_RATE * seconds;
+  const sink = new PcmSink(new Float32Array(samples * 2), new Float32Array(samples), 0, samples);
+  sink.reset(samples);
+  try {
+    const session = await decoder.openFast(file, 0, seconds, sink);
+    assert.ok(session);
+    await session.fillTo(samples);
+    session.close();
+    assert.ok(sink.outIdx > samples - 100, `only ${sink.outIdx} samples`);
+  } finally {
+    await decoder.free();
   }
 });
 

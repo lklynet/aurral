@@ -1,6 +1,5 @@
 import { readExact } from "./readExact.ts";
-import type { DecodeSession } from "./flacDecoder.ts";
-import type { PcmSink } from "./pcmResampler.ts";
+import type { DecodeSession, PcmSink } from "./pcmResampler.ts";
 
 type PcmFormat = {
   sampleRate: number;

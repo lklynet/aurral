@@ -45,6 +45,7 @@
     "db:types": "node scripts/db-types.mts"
   },
   "dependencies": {
+    "jose": "^6.3.0",
     "valibot": "^1.6.0"
   },
   "devDependencies": {
