@@ -1184,7 +1184,7 @@ oracleProperty({
     statement:
       "For every import that succeeds, the song is at the path it returns, at most one file was added to the folder, and no other file there changed. An import keeps the file that already has the song's name only when that file is a regular file with the same bytes, was placed no earlier than the job was queued, isn't the download reached through another path, and the job isn't an upgrade. Otherwise it adds the song beside that file as \"(2)\". The download is then removed, unless the import must keep it. If Aurral may not delete it, the import still succeeds and logs which download stayed and why. When it places the song, it moves a download on the same drive without a copy, and copies one the import must keep. An import that fails leaves the download and the folder as they were.",
     authority:
-      "https://github.com/lklynet/aurral/pull/3260, awaiting approval by Lee (GitHub lklynet)",
+      "Decision by Lee (GitHub lklynet), 2026-12-27, https://github.com/lklynet/aurral/pull/3260",
     limits:
       "One import at a time, with at most one file in its way. Tags are written later, so a song already tagged by the earlier try no longer has the same bytes. A file system without links, a second drive and an undeletable download are simulated by their errors.",
   },
