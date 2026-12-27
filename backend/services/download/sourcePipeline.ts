@@ -391,11 +391,14 @@ function startSearch(step: Step) {
 }
 
 // The results of a search, or why it failed.
-const searched = <T>(search: Promise<T[]>) =>
-  search.catch((error: unknown) => {
+async function searched<T>(search: () => T[] | Promise<T[]>) {
+  try {
+    return await search();
+  } catch (error) {
     if (error instanceof DownloadSourceError) return error.message;
     throw error;
-  });
+  }
+}
 
 const withCandidates = (payload: SourcePayload, candidates: SourceCandidate[]) => ({
   ...payload,
@@ -409,7 +412,7 @@ async function handleAlbumSearch(step: Step, albums: NonNullable<DownloadSource[
   startSearch(step);
   const release = await attemptRelease(payload, job);
   const denied = deniedAlbumSources([job, ...albumGrabJobs(payload)], source.id);
-  const results = await searched(
+  const results = await searched(() =>
     albums.search(albumOf(release, job), {
       upgrade: step.upgrade,
       track: step.fromAlbum ? step.track : null,
@@ -433,7 +436,7 @@ async function handleSearch(step: Step, tracks: NonNullable<DownloadSource["trac
   const denied = new Set(
     (job.deniedRemoteSources ?? []).filter(([id]) => id === source.id).map(([, id]) => id),
   );
-  const results = await searched(
+  const results = await searched(() =>
     tracks.search(track, {
       upgrade: step.upgrade,
       denied,

@@ -1799,12 +1799,12 @@ async function handleFinalize(step: Step) {
   if (!sourcePath) return missingFile(step, folders.slskdRoot, transfer);
   const file = { ...folders, sourcePath, transfer, username: candidate?.raw.user };
   const { request, validation } = await validateTrackFile(step, sourcePath);
-  if (isPipelinePayloadActive(payload)) {
-    if (!validation.valid) return rejectFile(step, file, validation);
-    const inactiveOwner = deferForInactiveOwner(payload, job);
-    if (inactiveOwner) return inactiveOwner;
+  if (!isPipelinePayloadActive(payload)) {
+    await cleanupRejectedDownload(file);
+    return null;
   }
-  return importTrackFile(step, file, request, validation);
+  if (!validation.valid) return rejectFile(step, file, validation);
+  return deferForInactiveOwner(payload, job) ?? importTrackFile(step, file, request, validation);
 }
 
 async function validateTrackFile({ payload, job }: Step, filePath: string) {
