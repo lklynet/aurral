@@ -376,3 +376,60 @@ test("GET /api/library/downloads/active and GET /api/library/downloads/state pre
   assert.equal(stateBody.tracks[0]?.trackName, "Legacy Song");
   assert.deepEqual(stateBody.issues, []);
 });
+
+test("POST /api/library/downloads/state ignores finished ASCII and non-ASCII jobs via partial active/issue indexes", async () => {
+  const insertDone = db.prepare(
+    `INSERT INTO download_jobs
+      (id, artist_name, track_name, album_name, owner_id, owner_type, status, created_at)
+     VALUES (?, ?, ?, ?, 'library', 'library', 'done', ?)`,
+  );
+  db.transaction(() => {
+    for (let i = 0; i < 2_000; i += 1) {
+      insertDone.run(`done-jp-${i}`, "日本のバンド", `東京の歌 ${i}`, "アルバム", 1_000 + i);
+      insertDone.run(`done-ascii-${i}`, "Common Band", "Intro", `Album ${i}`, 10_000 + i);
+    }
+  })();
+
+  const activeUnicode = downloadTracker.addJob(
+    { artistName: "日本のバンド", trackName: "東京の歌 0", albumName: "アルバム" },
+    "library",
+  );
+  const activeAscii = downloadTracker.addJob(
+    { artistName: "Common Band", trackName: "Intro", albumName: "Newest Album" },
+    "library",
+  );
+  assert.ok(activeUnicode && activeAscii);
+
+  const asciiPlan = db
+    .prepare<[], { detail: string }>(
+      `EXPLAIN QUERY PLAN
+       SELECT job.id FROM json_each('["intro"]') AS wanted
+       CROSS JOIN download_jobs AS job INDEXED BY idx_download_jobs_library_state_name
+       WHERE job.owner_type = 'library' AND job.upgrade_for_job_id IS NULL
+         AND job.status IN ('pending', 'downloading', 'blocked', 'failed')
+         AND lower(trim(coalesce(job.track_name, ''))) = wanted.value`,
+    )
+    .all()
+    .map((row) => row.detail)
+    .join(" | ");
+  const unicodePlan = db
+    .prepare<[], { detail: string }>(
+      `EXPLAIN QUERY PLAN
+       SELECT id FROM download_jobs INDEXED BY idx_download_jobs_library_state_unicode_name
+       WHERE owner_type = 'library' AND upgrade_for_job_id IS NULL
+         AND status IN ('pending', 'downloading', 'blocked', 'failed')
+         AND (track_name GLOB '*[^ -~]*' OR length(track_name) <> length(CAST(track_name AS BLOB)))`,
+    )
+    .all()
+    .map((row) => row.detail)
+    .join(" | ");
+  assert.match(asciiPlan, /idx_download_jobs_library_state_name/);
+  assert.match(unicodePlan, /idx_download_jobs_library_state_unicode_name/);
+
+  const result = await postState({ trackNames: ["東京の歌 0", "intro"] });
+  assert.deepEqual(result.tracks.map((t) => [t.trackName, t.albumName, t.status]).sort(), [
+    ["Intro", "Newest Album", "pending"],
+    ["東京の歌 0", "アルバム", "pending"],
+  ]);
+  assert.deepEqual(result.issues, []);
+});

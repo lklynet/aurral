@@ -609,15 +609,16 @@ const activeMbidStmt = (col: "album_mbid" | "artist_mbid", indexName: string) =>
          AND lower(trim(job.${col})) = wanted.value`,
     )
     .pluck();
-const selectActiveLibraryAlbumsStmt = activeMbidStmt("album_mbid", "idx_download_jobs_album_key");
+const selectActiveLibraryAlbumsStmt = activeMbidStmt(
+  "album_mbid",
+  "idx_download_jobs_library_album_mbid",
+);
 const selectActiveLibraryArtistsStmt = activeMbidStmt(
   "artist_mbid",
   "idx_download_jobs_library_artist_mbid",
 );
-const selectScopedLibraryByMbidStmt = db.prepare<
-  [string],
-  LibraryRef & { id: string; status: string }
->(
+type ScopedLibraryRow = LibraryRef & { id: string; status: string };
+const selectScopedLibraryByMbidStmt = db.prepare<[string], ScopedLibraryRow>(
   `SELECT job.id, job.track_mbid, job.artist_name, job.track_name, job.album_mbid, job.album_name, job.status
    FROM json_each(?) AS wanted
    CROSS JOIN ${JOBS_TABLE} AS job INDEXED BY idx_download_jobs_library_track_mbid
@@ -627,6 +628,25 @@ const selectScopedLibraryByMbidStmt = db.prepare<
      AND job.status IN ('pending', 'downloading', 'blocked', 'failed')
      AND lower(trim(job.track_mbid)) = wanted.value
    ORDER BY job.created_at DESC, job.rowid DESC`,
+);
+const selectScopedLibraryByNameStmt = db.prepare<[string], ScopedLibraryRow>(
+  `SELECT job.id, job.track_mbid, job.artist_name, job.track_name, job.album_mbid, job.album_name, job.status
+   FROM json_each(?) AS wanted
+   CROSS JOIN ${JOBS_TABLE} AS job INDEXED BY idx_download_jobs_library_state_name
+   WHERE job.owner_type = 'library'
+     AND job.upgrade_for_job_id IS NULL
+     AND job.status IN ('pending', 'downloading', 'blocked', 'failed')
+     AND lower(trim(coalesce(job.track_name, ''))) = wanted.value
+   ORDER BY job.created_at DESC, job.rowid DESC`,
+);
+const selectScopedLibraryByUnicodeNameStmt = db.prepare<[], ScopedLibraryRow>(
+  `SELECT id, track_mbid, artist_name, track_name, album_mbid, album_name, status
+   FROM ${JOBS_TABLE} INDEXED BY idx_download_jobs_library_state_unicode_name
+   WHERE owner_type = 'library'
+     AND upgrade_for_job_id IS NULL
+     AND status IN ('pending', 'downloading', 'blocked', 'failed')
+     AND (track_name GLOB '*[^ -~]*' OR length(track_name) <> length(CAST(track_name AS BLOB)))
+   ORDER BY created_at DESC, rowid DESC`,
 );
 const selectLibraryIssuesStmt = db.prepare<
   [],
@@ -679,14 +699,16 @@ const queryTargetRows = <Row>(
   return keys.length ? stmt.all(JSON.stringify(keys)) : [];
 };
 
-function selectLibraryRowsByTrackNames(trackNames: readonly (string | null | undefined)[] = []) {
+function selectScopedLibraryRowsByTrackNames(
+  trackNames: readonly (string | null | undefined)[] = [],
+) {
   const normalized = normalizeTargetKeys(trackNames);
   const asciiNames = normalized.filter((name) => !/[^\x20-\x7e]/.test(name));
-  const rows = queryTargetRows(selectLibrarySummariesByNamesStmt, asciiNames);
+  const rows = queryTargetRows(selectScopedLibraryByNameStmt, asciiNames);
   if (asciiNames.length === normalized.length) return rows;
   const wanted = new Set(normalized);
   const seen = new Set(rows.map((row) => row.id));
-  for (const row of selectLibraryUnicodeSummariesStmt.all()) {
+  for (const row of selectScopedLibraryByUnicodeNameStmt.all()) {
     if (!seen.has(row.id) && wanted.has(trackNameKey(row.track_name))) {
       seen.add(row.id);
       rows.push(row);
@@ -3060,7 +3082,7 @@ export class DownloadTracker {
     const issues: (LibraryRef & { id: string; status: "blocked" | "failed" })[] = [];
     for (const row of [
       ...queryTargetRows(selectScopedLibraryByMbidStmt, targets.trackMbids),
-      ...selectLibraryRowsByTrackNames(targets.trackNames).reverse(),
+      ...selectScopedLibraryRowsByTrackNames(targets.trackNames),
     ]) {
       if (!row.id || seen.has(row.id)) continue;
       seen.add(row.id);
@@ -3156,7 +3178,40 @@ export class DownloadTracker {
   }
 
   getLibrarySummariesByTrackNames(trackNames: readonly (string | null | undefined)[]) {
-    return selectLibraryRowsByTrackNames(trackNames).map(rowToSummary);
+    const normalized = [
+      ...new Set(
+        trackNames
+          .map((name) =>
+            String(name || "")
+              .trim()
+              .toLowerCase(),
+          )
+          .filter(Boolean),
+      ),
+    ];
+    if (!normalized.length) return [];
+    const asciiNames = normalized.filter((name) => !/[^\x20-\x7e]/.test(name));
+    const hasUnicode = asciiNames.length < normalized.length;
+    const rows = asciiNames.length
+      ? selectLibrarySummariesByNamesStmt.all(JSON.stringify(asciiNames))
+      : [];
+    if (!hasUnicode) return rows.map(rowToSummary);
+    const wanted = new Set(normalized);
+    const seen = new Set(rows.map((row) => row.id));
+    for (const row of selectLibraryUnicodeSummariesStmt.all()) {
+      if (
+        !seen.has(row.id) &&
+        wanted.has(
+          String(row.track_name || "")
+            .trim()
+            .toLowerCase(),
+        )
+      ) {
+        seen.add(row.id);
+        rows.push(row);
+      }
+    }
+    return rows.map(rowToSummary);
   }
 
   getWithUpgrades(ids: string[]) {

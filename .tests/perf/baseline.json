@@ -215,6 +215,14 @@
     "bytes": 3383,
     "scans": []
   },
+  "scoped track download state, 50,000 finished non-ASCII jobs": {
+    "queries": {
+      "cold": 2,
+      "warm": 2
+    },
+    "bytes": 208,
+    "scans": []
+  },
   "preview ownership": {
     "queries": {
       "cold": 9,

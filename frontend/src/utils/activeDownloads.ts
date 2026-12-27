@@ -32,7 +32,7 @@ export const EMPTY_ACTIVE_DOWNLOADS: ActiveDownloads = { albums: [], artists: []
 export const normalizeDownloadKey = (value: string | null | undefined) =>
   String(value || "")
     .trim()
-    .toLocaleLowerCase();
+    .toLowerCase();
 
 const trackNameKey = (
   artistName: string | null | undefined,

@@ -1,4 +1,4 @@
-import { test } from "vite-plus/test";
+import { test, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 
 import {
@@ -8,13 +8,19 @@ import {
   combineScopedDownloads,
   indexActiveDownloads,
   mergeScopedDownloads,
+  normalizeDownloadKey,
   trackDownload,
   hasActiveDownloads,
   isAlbumDownloading,
   isArtistDownloading,
   isTrackDownloading,
   shouldRefetchActiveDownloads,
+  type ActiveDownloads,
 } from "../../frontend/src/utils/activeDownloads.ts";
+import {
+  createScopedDownloadStore,
+  formatDownloadTargetKey,
+} from "../../frontend/src/utils/activeDownloadsStore.ts";
 
 const recording = "11111111-2222-4333-8444-555555555555";
 
@@ -164,4 +170,258 @@ test("scoped downloads retain unqueried entries across page navigation and prune
   );
   assert.deepEqual(pruned.albums, ["album-b"]);
   assert.deepEqual(pruned.tracks, []);
+});
+
+test("normalizeDownloadKey uses locale-independent lowercasing so Turkish browsers still match ASCII titles", () => {
+  const original = String.prototype.toLocaleLowerCase;
+  const spy = vi.spyOn(String.prototype, "toLocaleLowerCase").mockImplementation(function (
+    this: string,
+  ) {
+    return original.call(this, "tr-TR");
+  });
+  try {
+    assert.equal(normalizeDownloadKey("Idioteque"), "idioteque");
+    assert.equal(formatDownloadTargetKey("trackName", "Idioteque"), "trackName:idioteque");
+    const index = indexActiveDownloads({
+      tracks: [{ artistName: "Radiohead", trackName: "Idioteque", status: "downloading" }],
+    });
+    assert.equal(
+      trackDownload(index, { artistName: "Radiohead", trackName: "IDIOTEQUE" })?.status,
+      "downloading",
+    );
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test("active download with lazily rendered rows sends no extra POSTs across repeated parent re-renders", async () => {
+  vi.useFakeTimers();
+  try {
+    let cached: ActiveDownloads | undefined;
+    let postCalls = 0;
+    let invalidations = 0;
+    const activeResponse: ActiveDownloads = {
+      albums: ["album-1"],
+      artists: [],
+      tracks: [
+        {
+          artistName: "Radiohead",
+          trackName: "15 Step",
+          albumMbid: "album-1",
+          status: "downloading",
+        },
+      ],
+      issues: [],
+    };
+    const store = createScopedDownloadStore({
+      getCached: () => cached,
+      setCached: (next) => {
+        cached = next;
+      },
+      invalidate: (refetch = true) => {
+        if (!refetch) return;
+        invalidations += 1;
+        void store.fetch(true, new AbortController().signal).then((next) => {
+          cached = next;
+        });
+      },
+      postBatch: async () => {
+        postCalls += 1;
+        return activeResponse;
+      },
+      getAll: async () => activeResponse,
+      onOfflineComplete: () => {},
+      onReconnectedActive: () => {},
+      getVisibilityState: () => "visible",
+    });
+
+    store.setScopedMode(true);
+    const parentToken = Object.freeze({});
+    const albumKey = formatDownloadTargetKey("album", "album-1");
+    const trackKey = formatDownloadTargetKey("trackName", "15 Step");
+
+    // Parent mounts watching the album, then a lazily rendered row registers its track after commit
+    store.recordTarget(parentToken, albumKey);
+    store.attachScope(parentToken);
+    store.recordTarget(parentToken, trackKey);
+
+    await vi.advanceTimersByTimeAsync(100);
+    assert.equal(postCalls, 1);
+    assert.equal(store.isResolved(albumKey), true);
+    assert.equal(store.isResolved(trackKey), true);
+    const versionAfterResolve = store.getResolvedVersion();
+
+    // Repeated parent re-renders and lazy row reads (including another child scope mounting
+    // with the already-resolved track) must not schedule any extra POSTs or bump resolvedVersion
+    for (let i = 0; i < 5; i += 1) {
+      store.recordTarget(parentToken, albumKey);
+      store.recordTarget(parentToken, trackKey);
+      const lazyRowToken = Object.freeze({});
+      store.recordTarget(lazyRowToken, trackKey);
+      store.attachScope(lazyRowToken);
+      store.detachScope(lazyRowToken);
+    }
+    await vi.advanceTimersByTimeAsync(1_000);
+    assert.equal(postCalls, 1);
+    assert.equal(invalidations, 1);
+    assert.equal(store.getResolvedVersion(), versionAfterResolve);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("hidden-tab queue changes forget unwatched resolved keys before returning early", async () => {
+  vi.useFakeTimers();
+  try {
+    let cached: ActiveDownloads | undefined;
+    let visibility = "visible";
+    let postCalls = 0;
+    const invalidateArgs: boolean[] = [];
+
+    const store = createScopedDownloadStore({
+      getCached: () => cached,
+      setCached: (next) => {
+        cached = next;
+      },
+      invalidate: (refetch = true) => {
+        invalidateArgs.push(refetch);
+        if (!refetch) return;
+        void store.fetch(true, new AbortController().signal).then((next) => {
+          cached = next;
+        });
+      },
+      postBatch: async () => {
+        postCalls += 1;
+        return { albums: [], artists: [], tracks: [], issues: [] };
+      },
+      getAll: async () => ({ albums: [], artists: [], tracks: [], issues: [] }),
+      onOfflineComplete: () => {},
+      onReconnectedActive: () => {},
+      getVisibilityState: () => visibility,
+    });
+
+    store.setScopedMode(true);
+    const albumA = Object.freeze({});
+    const keyA = formatDownloadTargetKey("album", "album-a");
+    store.recordTarget(albumA, keyA);
+    store.attachScope(albumA);
+    await vi.advanceTimersByTimeAsync(100);
+    assert.equal(postCalls, 1);
+    assert.equal(store.isResolved(keyA), true);
+
+    // Navigate away from album A (now unwatched), then hide tab and receive queue change
+    store.detachScope(albumA);
+    visibility = "hidden";
+    store.refetch();
+
+    assert.equal(postCalls, 1, "must send no POST while hidden");
+    assert.equal(invalidateArgs.at(-1), false, "must mark query stale without fetching");
+    assert.equal(
+      store.isResolved(keyA),
+      false,
+      "unwatched resolved keys must be forgotten before hidden-tab early return",
+    );
+
+    // Returning to album A later while visible must fetch fresh state
+    visibility = "visible";
+    store.attachScope(albumA);
+    await vi.advanceTimersByTimeAsync(100);
+    assert.equal(postCalls, 2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a cancelled fetch passes its AbortSignal and never resolves targets, consumes prune state, or clears replacement in-flight state", async () => {
+  vi.useFakeTimers();
+  try {
+    let cached: ActiveDownloads | undefined = {
+      albums: ["stale-album"],
+      artists: [],
+      tracks: [],
+      issues: [],
+    };
+    const pendingPosts: {
+      signal: AbortSignal;
+      resolve: (value: ActiveDownloads) => void;
+      reject: (error: unknown) => void;
+    }[] = [];
+    let invalidateCalls = 0;
+
+    const store = createScopedDownloadStore({
+      getCached: () => cached,
+      setCached: (next) => {
+        cached = next;
+      },
+      invalidate: (refetch = true) => {
+        if (refetch) invalidateCalls += 1;
+      },
+      postBatch: (_batch, signal) =>
+        new Promise<ActiveDownloads>((resolve, reject) => {
+          pendingPosts.push({ signal, resolve, reject });
+        }),
+      getAll: async () => ({ albums: [], artists: [], tracks: [], issues: [] }),
+      onOfflineComplete: () => {},
+      onReconnectedActive: () => {},
+      getVisibilityState: () => "visible",
+    });
+
+    store.setScopedMode(true);
+    const scope = Object.freeze({});
+    const keyB = formatDownloadTargetKey("album", "album-b");
+    store.recordTarget(scope, keyB);
+    store.attachScope(scope);
+
+    // Queue changed -> pruneGeneration bumped -> Fetch #1 starts
+    store.refetch();
+    const ac1 = new AbortController();
+    const fetch1 = store.fetch(true, ac1.signal);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(pendingPosts.length, 1);
+    assert.equal(pendingPosts[0]?.signal, ac1.signal);
+
+    // refreshActiveDownloads cancels Fetch #1 and immediately launches replacement Fetch #2
+    ac1.abort();
+    const ac2 = new AbortController();
+    const fetch2 = store.fetch(true, ac2.signal);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(pendingPosts.length, 2);
+    assert.equal(pendingPosts[1]?.signal, ac2.signal);
+
+    // Even if discarded Fetch #1 resolves after abort, it must not resolve keyB, consume prune, or clear inFlight
+    pendingPosts[0]?.resolve({ albums: [], artists: [], tracks: [], issues: [] });
+    await fetch1;
+    assert.equal(store.isResolved(keyB), false, "aborted fetch must not mark targets resolved");
+
+    // Watching a new key while Fetch #2 is still running must NOT start a third concurrent fetch
+    const keyC = formatDownloadTargetKey("album", "album-c");
+    const invalidateBeforeKeyC = invalidateCalls;
+    store.recordTarget(scope, keyC);
+    await vi.advanceTimersByTimeAsync(100);
+    assert.equal(
+      invalidateCalls,
+      invalidateBeforeKeyC,
+      "aborted fetch must not clear replacement fetch's in-flight guard",
+    );
+
+    // Replacement Fetch #2 finishes -> must still prune stale-album AND resolve keyB, then schedule follow-up for keyC
+    pendingPosts[1]?.resolve({ albums: ["album-b"], artists: [], tracks: [], issues: [] });
+    cached = await fetch2;
+    assert.deepEqual(
+      cached.albums,
+      ["album-b"],
+      "replacement fetch must still see preserved pruneGeneration and drop stale-album",
+    );
+    assert.equal(store.isResolved(keyB), true);
+    await vi.advanceTimersByTimeAsync(200);
+    assert.equal(
+      invalidateCalls,
+      invalidateBeforeKeyC + 1,
+      "follow-up sync must run for unresolved keyC after Fetch #2 finishes",
+    );
+  } finally {
+    vi.useRealTimers();
+  }
 });

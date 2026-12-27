@@ -19,6 +19,7 @@ export type Scenario = {
   random?: true;
   writes?: true;
   activeJobs?: number;
+  finishedUnicodeJobs?: number;
   listenBrainz?: true;
   method?: "POST" | "HEAD";
   json?: object | ((context: PerfContext) => object);
@@ -247,6 +248,15 @@ export const scenarios: Scenario[] = [
         (_, i) => `60000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
       ),
       trackNames: Array.from({ length: 12 }, (_, i) => `active song ${i}`),
+    },
+    requests: () => ["/api/library/downloads/state"],
+  },
+  {
+    name: "scoped track download state, 50,000 finished non-ASCII jobs",
+    finishedUnicodeJobs: 50_000,
+    method: "POST",
+    json: {
+      trackNames: ["東京の歌 0"],
     },
     requests: () => ["/api/library/downloads/state"],
   },

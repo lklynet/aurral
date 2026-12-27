@@ -650,8 +650,38 @@ export async function startPerfApp({ artists }: { artists: number }) {
       }
     });
 
+    const seedFinishedUnicodeJobs = db.transaction((count: number) => {
+      for (let index = 0; index < count; index += 1) {
+        insertActiveJob.run(
+          `perf-unicode-done-${index}`,
+          `日本のアーティスト ${index % 100}`,
+          `東京の歌 ${index}`,
+          `東京アルバム ${index % 500}`,
+          null,
+          null,
+          null,
+          null,
+          "done",
+          Date.UTC(2026, 0, 1) + index,
+        );
+      }
+      insertActiveJob.run(
+        "perf-unicode-done-active",
+        "日本のアーティスト 0",
+        "東京の歌 0",
+        "東京アルバム 0",
+        null,
+        null,
+        null,
+        null,
+        "pending",
+        Date.UTC(2026, 0, 2),
+      );
+    });
+
     const run = async (scenario: Scenario): Promise<ScenarioResult> => {
       if (scenario.activeJobs) seedActiveJobs(scenario.activeJobs);
+      if (scenario.finishedUnicodeJobs) seedFinishedUnicodeJobs(scenario.finishedUnicodeJobs);
       if (scenario.listenBrainz)
         db.prepare(
           "INSERT INTO listen_history_sources (user_id, provider, account) VALUES (?, 'listenbrainz', 'perf')",
@@ -665,6 +695,8 @@ export async function startPerfApp({ artists }: { artists: number }) {
           ).run(user.id);
         if (scenario.activeJobs)
           db.prepare("DELETE FROM download_jobs WHERE id LIKE 'perf-active-%'").run();
+        if (scenario.finishedUnicodeJobs)
+          db.prepare("DELETE FROM download_jobs WHERE id LIKE 'perf-unicode-done-%'").run();
       }
     };
 
