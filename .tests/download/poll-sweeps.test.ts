@@ -487,18 +487,49 @@ test("a download that finishes in seconds is picked up by its first quick poll",
 
   const steps = await run(origin + 3 * SECOND);
   assert.deepEqual(
-    steps.map((done) => [done.at - origin, done.phase, done.jobId]),
-    [[3 * SECOND, "poll", payload.jobId]],
-  );
-  assert.deepEqual(
-    downloadPipelineQueue
-      .list()
-      .flatMap(({ payload: row }) => (row?.phase === "sweep" ? [] : [[row?.jobId, row?.phase]])),
+    steps.slice(0, 2).map((done) => [done.at - origin, done.phase, done.jobId]),
     [
-      [other.jobId, "poll"],
-      [payload.jobId, "finalize"],
+      [3 * SECOND, "poll", payload.jobId],
+      [3 * SECOND, "finalize", payload.jobId],
     ],
   );
+  assert.deepEqual(
+    parkedRows().map((row) => row.payload?.jobId),
+    [other.jobId],
+  );
+});
+
+test("an slskd transfer whose file has moved is imported without another poll's wait", async () => {
+  const payload = slskdPoll("moved");
+  vi.spyOn(slskd, "getEvents").mockImplementation(async () => ({
+    events: [
+      {
+        id: "event-1",
+        timestamp: new Date(origin).toISOString(),
+        type: "DownloadFileComplete" as const,
+        data: {
+          localFilename: "/downloads/moved.flac",
+          remoteFilename: "moved.flac",
+          transfer: { id: "moved", username: "peer0", filename: "moved.flac" },
+        },
+      },
+    ],
+    count: 1,
+    totalCount: 1,
+  }));
+  setTransfer("moved", "Completed, Succeeded");
+  await continuePipeline({ ...payload, delaySeconds: 3 });
+
+  const steps = await run(origin + SWEEP_MS);
+  assert.ok(steps.some((done) => done.phase === "finalize" && done.at - origin === SWEEP_MS));
+});
+
+test("an slskd transfer that completed without its event gets time to move its file", async () => {
+  setTransfer("unmoved", "Completed, Succeeded");
+  await continuePipeline(slskdPoll("unmoved"));
+
+  assert.equal(count(await run(origin + SWEEP_MS), "finalize", "slskd"), 0);
+  assert.equal(count(await run(origin + 2 * SWEEP_MS), "finalize", "slskd"), 1);
 });
 
 test("a torrent qBittorrent has not listed yet fails at its first regular poll, not at a quick one", async () => {

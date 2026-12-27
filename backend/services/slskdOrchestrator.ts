@@ -255,7 +255,8 @@ const MAX_RECURSIVE_SCAN_DEPTH = 8;
 const MAX_RECURSIVE_SCAN_DIRS = 500;
 export const POLL_DELAY_SECONDS = 3;
 // slskd can report a transfer complete before it has moved the file out of its
-// incomplete folder, so finalize checks the expected paths again before it
+// incomplete folder. Its file event comes after the move, so a track without one
+// is finalized late, and finalize checks the expected paths again before it
 // searches the whole download folder.
 const FINALIZE_WAIT_DELAY_SECONDS = 15;
 const MAX_FINALIZE_WAITS = 6;
@@ -2288,6 +2289,7 @@ async function pollSingleTransfer(payload: SlskdPayload, job: SlskdJob, helpers:
       ...current,
       phase: "finalize",
       batch: { transfers: [transfer] },
+      delaySeconds: POLL_DELAY_SECONDS,
       candidate: getPayloadCandidate(payload),
     };
   return waitForSingleTransfer(current, job, transfer, helpers);
