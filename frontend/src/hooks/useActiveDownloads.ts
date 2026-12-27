@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { useAuth } from "../contexts/AuthContext.tsx";
@@ -86,10 +86,11 @@ export function currentTrackDownload(track: ActiveDownloadTrack) {
   return current && trackDownload(sharedIndex(current), track);
 }
 
-export function useActiveDownloads() {
+export function useActiveDownloads(scopeKey?: string | number | null) {
   const scoped = useAuth().hasFeature("scopedDownloadState");
   const isConnected = useWebSocketStatus();
-  const [scopeToken] = useState(() => Object.freeze({}));
+  // A new key starts a new scope, so targets from the last one are dropped.
+  const scopeToken = useMemo(() => Object.freeze({ scopeKey }), [scopeKey]);
   const resolvedTick = useSyncExternalStore(
     downloadStore.subscribeResolved,
     downloadStore.getResolvedVersion,

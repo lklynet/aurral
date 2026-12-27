@@ -913,7 +913,7 @@ function ArtistReleaseListPage(rawProps: { mode?: string }) {
   const { state, artistName: rawArtistName, inLibrary } = useArtistRouteState();
   const artistNameFromNav = rawArtistName ?? "";
   const { showSuccess, showError, showInfo } = useToast();
-  const { isAlbumDownloading } = useActiveDownloads();
+  const { isAlbumDownloading } = useActiveDownloads(mbid);
   const { hasPermission } = useAuth();
   const {
     requestedTab,

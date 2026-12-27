@@ -1554,11 +1554,13 @@ function usePlayerDownload(
 ): DownloadAction | null {
   const { hasPermission } = useAuth();
   const addTrackToLibrary = useAddTrackToLibrary();
-  const getDownload = useTrackDownload();
   const track = meta?.savePayload;
   const owned = useOwnedPreviewPromotion(audio, track);
-  if (owned || !track?.artistName || !track.trackName) return null;
-  if (!hasPermission("addAlbum") || meta?.inLibrary) return null;
+  const canSave = Boolean(
+    !owned && track?.artistName && track.trackName && hasPermission("addAlbum") && !meta?.inLibrary,
+  );
+  const getDownload = useTrackDownload(canSave ? audio.currentTrack?.entryId : null);
+  if (!canSave || !track) return null;
   const download = getDownload(track, () => void addTrackToLibrary(track));
   return {
     ...download,
