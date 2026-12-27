@@ -191,7 +191,7 @@ async function runPipeline(payload: YtdlpPayload) {
   if (result === null) return null;
   assert.equal(result.jobId, payload.jobId);
   assert.equal(result.source, "ytdlp");
-  return result as YtdlpPayload;
+  return result;
 }
 
 async function search(track: Parameters<typeof downloadTracker.addJob>[0]) {
