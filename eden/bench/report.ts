@@ -26,6 +26,7 @@ export type ScenarioResult = {
   sqlMsPerJob: number;
   cpuMsPerJob: number;
   peakMemoryMb: number;
+  peakToolMemoryMb: number;
   providerMsPerJob: number;
   providerCalls: number;
   metadataCalls: number;
@@ -95,6 +96,7 @@ const COLUMNS = {
   sqlMsPerJob: "SQL / job (ms)",
   cpuMsPerJob: "CPU / job (ms)",
   peakMemoryMb: "Peak memory (MB)",
+  peakToolMemoryMb: "Peak tool memory (MB)",
   providerMsPerJob: "Provider / job (ms)",
 } as const;
 

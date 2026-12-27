@@ -18,9 +18,11 @@ const same = (from: string, to: string) => {
   cpSync(from, to, { recursive: true, preserveTimestamps: true });
 };
 
-// The first benchmark keeps a copy of the freshly seeded lab. Every scenario starts from it.
+export const isLabSaved = () => existsSync(BASE);
+
+// The first benchmark keeps a copy of the seeded lab. Every scenario starts from it.
 export function resetLab() {
-  if (!existsSync(BASE)) {
+  if (!isLabSaved()) {
     mkdirSync(BENCH, { recursive: true });
     const database = new Database(paths.database);
     database.pragma("wal_checkpoint(TRUNCATE)");
@@ -61,10 +63,12 @@ export const standinCpu = () =>
 
 const TICK_MS = 1000 / Number(spawnSync("getconf", ["CLK_TCK"], { encoding: "utf8" }).stdout);
 
-// Aurral's processes and the children they have already collected, such as ffmpeg.
+// Aurral's processes and the children they have already collected, such as ffmpeg. The
+// tools Aurral runs, such as yt-dlp, are also counted apart from Aurral's own processes.
 export function usage(root: number) {
   const children = new Map<number, number[]>();
   const cpuMs = new Map<number, number>();
+  const commandOf = (pid: number) => readProc(pid, "cmdline");
   const readProc = (pid: number, file: string) => {
     try {
       return readFileSync(`/proc/${pid}/${file}`, "utf8");
@@ -78,12 +82,16 @@ export function usage(root: number) {
     children.set(parent, [...(children.get(parent) ?? []), pid]);
     cpuMs.set(pid, sum(fields.slice(11, 15).map(Number)) * TICK_MS);
   }
-  const total = { cpuMs: 0, memoryMb: 0 };
+  const total = { cpuMs: 0, memoryMb: 0, toolMemoryMb: 0 };
   const queue = [root];
   for (let pid = queue.pop(); pid !== undefined; pid = queue.pop()) {
+    const command = commandOf(pid);
+    const memoryMb = Number(/^VmRSS:\s+(\d+)/m.exec(readProc(pid, "status"))?.[1] ?? 0) / 1024;
     total.cpuMs += cpuMs.get(pid) ?? 0;
-    total.memoryMb += Number(/^VmRSS:\s+(\d+)/m.exec(readProc(pid, "status"))?.[1] ?? 0) / 1024;
-    queue.push(...(children.get(pid) ?? []));
+    total[command.includes("backend/") ? "memoryMb" : "toolMemoryMb"] += memoryMb;
+    // A tool that is still starting looks like a second copy of the process that runs it.
+    const started = (children.get(pid) ?? []).filter((child) => commandOf(child) !== command);
+    queue.push(...started);
   }
   return total;
 }

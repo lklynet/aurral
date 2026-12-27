@@ -9,7 +9,16 @@ import { loadCatalogue } from "../catalogue/catalogue.ts";
 import { planLibrary, planWorld, type PlannedTrack } from "../library/generate.ts";
 import { devRunning, startCore } from "../processes.ts";
 import { LOGIN, paths, REPO_ROOT, readPorts } from "../state.ts";
-import { PROBE, probes, resetLab, serverPid, standinCpu, usage, watchSlskd } from "./lab.ts";
+import {
+  isLabSaved,
+  PROBE,
+  probes,
+  resetLab,
+  serverPid,
+  standinCpu,
+  usage,
+  watchSlskd,
+} from "./lab.ts";
 import {
   busiest,
   covered,
@@ -33,7 +42,7 @@ const SETTLED = ["done", "failed", "blocked", "cancelled"];
 const QUIET_MS = 3000;
 // The probe writes what it has counted this often, with a little to spare.
 const PROBE_LAG_MS = 600;
-const LIMIT_MS = 30 * 60 * 1000;
+const STUCK_MS = 60_000;
 
 const { values: options } = parseArgs({
   options: {
@@ -126,11 +135,12 @@ const requestTrack = (index: number) => (api: AurralApi) => {
 const scenarios: Record<string, Scenario> = {
   track: { source: "ytdlp", jobs: 1, slots: 1, start: requestTrack(0) },
   album: { source: "ytdlp", jobs: 12, slots: 3, start: requestAlbum(1) },
+  // Just after these come the songs discovery downloads while the lab settles.
   playlist: {
     source: "ytdlp",
-    jobs: 500,
+    jobs: 450,
     slots: 3,
-    start: createPlaylist(spread.slice(0, 500)),
+    start: createPlaylist(spread.slice(0, 450)),
   },
   queue: {
     source: "ytdlp",
@@ -146,12 +156,14 @@ const scenarios: Record<string, Scenario> = {
   }),
 };
 
-async function quiet(database: Database.Database) {
+// Song analysis works through the whole Library for hours, so it never counts.
+async function quiet(database: Database.Database, limitMs = 120_000) {
   const busy = database.prepare(
-    "SELECT 1 FROM jobs WHERE state = 'running' OR (state = 'pending' AND run_at <= ?) LIMIT 1",
+    `SELECT 1 FROM jobs WHERE queue <> 'audio-analysis'
+       AND (state = 'running' OR (state = 'pending' AND run_at <= ?)) LIMIT 1`,
   );
   let since = Date.now();
-  const deadline = Date.now() + 120_000;
+  const deadline = Date.now() + limitMs;
   while (Date.now() - since < QUIET_MS && Date.now() < deadline) {
     if (busy.get(Date.now())) since = Date.now();
     await delay(100);
@@ -165,6 +177,21 @@ const IMAGE_ENV = {
   MALLOC_CONF: "narenas:2,background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0",
 };
 const IMAGE_NODE_ARGS = ["--max-semi-space-size=4", "--optimize-for-size"];
+
+const serverOptions = { cwd: path.resolve(options.tree), execArgv: IMAGE_NODE_ARGS };
+
+// A new Library still has recommendations and artwork to fetch, which would run beside
+// every scenario, so that is done once before the lab is saved.
+const settleLab = () =>
+  withAurral(
+    ports,
+    { ...aurralEnv(ports), ...IMAGE_ENV },
+    async () => {
+      const database = new Database(paths.database, { readonly: true });
+      await quiet(database, 15 * 60_000).finally(() => database.close());
+    },
+    serverOptions,
+  );
 
 async function measure(name: string, scenario: Scenario): Promise<ScenarioResult> {
   resetLab();
@@ -193,10 +220,7 @@ async function measure(name: string, scenario: Scenario): Promise<ScenarioResult
       database.close();
     }
   };
-  return withAurral(ports, env, run, {
-    cwd: path.resolve(options.tree),
-    execArgv: IMAGE_NODE_ARGS,
-  });
+  return withAurral(ports, env, run, serverOptions);
 }
 
 // Fails each job once at most: the first failure is retried by hand while the rest of
@@ -215,6 +239,15 @@ function retrier(api: AurralApi, database: Database.Database, since: number) {
         await api.post(`/playlists/jobs/${id}/retry`);
       }
     },
+  };
+}
+
+// Gives up on a run whose jobs have stopped changing.
+function progressCheck(name: string) {
+  let last = { at: Date.now(), seen: "" };
+  return (seen: string) => {
+    if (seen !== last.seen) last = { at: Date.now(), seen };
+    if (Date.now() - last.at > STUCK_MS) throw new Error(`${name} stopped at ${seen}`);
   };
 }
 
@@ -244,12 +277,16 @@ async function follow(
     settled: {} as Record<string, number>,
     firstPlayableMs: null as number | null,
     peakMemoryMb: 0,
+    peakToolMemoryMb: 0,
   };
   let sampledAt = 0;
+  const checkProgress = progressCheck(name);
   const sample = (now: number) => {
-    if (now - sampledAt <= 500) return;
+    if (now - sampledAt <= 200) return;
     sampledAt = now;
-    run.peakMemoryMb = Math.max(run.peakMemoryMb, usage(pid).memoryMb);
+    const { memoryMb, toolMemoryMb } = usage(pid);
+    run.peakMemoryMb = Math.max(run.peakMemoryMb, memoryMb);
+    run.peakToolMemoryMb = Math.max(run.peakToolMemoryMb, toolMemoryMb);
   };
   while (run.ended === 0 || (run.firstPlayableMs === null && Date.now() - run.ended < 30_000)) {
     const now = Date.now();
@@ -264,9 +301,8 @@ async function follow(
         run.settled = Object.fromEntries(statuses);
         run.retries = retries.retried.size;
         run.jobs = settled + run.retries;
-      } else if (now - started > LIMIT_MS) {
-        throw new Error(`${name} stopped at ${JSON.stringify(statuses)}`);
       }
+      checkProgress(JSON.stringify(statuses));
     }
     await delay(scenario.jobs > 100 ? 50 : 10);
   }
@@ -322,6 +358,7 @@ async function observe(
     sqlMsPerJob: (after.sql.ms - before.sql.ms) / jobs,
     cpuMsPerJob: (after.cpuMs - before.cpuMs - (after.standins - before.standins)) / jobs,
     peakMemoryMb: run.peakMemoryMb,
+    peakToolMemoryMb: run.peakToolMemoryMb,
     providerMsPerJob: providerMs / jobs,
     providerCalls: provider.length,
     metadataCalls: metadata.length,
@@ -332,6 +369,7 @@ async function observe(
 const only = options.only?.split(",");
 const results: Record<string, ScenarioResult[]> = {};
 await startCore(ports);
+if (!isLabSaved()) await settleLab();
 try {
   for (let run = 0; run < Number(options.runs); run += 1) {
     for (const [name, scenario] of Object.entries(scenarios)) {
