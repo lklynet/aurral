@@ -1746,7 +1746,8 @@ export class DownloadTracker {
   }
 
   // Jobs that no queued step carries on start over, and those being cancelled
-  // end. After a restart they go first, and after a stop to the back.
+  // end. After a restart they keep their place, which is first unless an album
+  // attempt held them, and after a stop they go to the back.
   _recoverInterrupted(held: Set<string>, { toBack = false, activity = true }) {
     let count = 0;
     for (const job of interruptedJobs()) {
@@ -1759,8 +1760,8 @@ export class DownloadTracker {
         this._change(job, { ...stopped, status, completedAt: Date.now() }, { activity });
         continue;
       }
-      const queueRank = toBack ? nextPendingRank() : 0;
-      const values = { ...stopped, ...NO_DOWNLOAD, queueRank, status: "pending" } as const;
+      const place = toBack && { queueRank: nextPendingRank() };
+      const values = { ...stopped, ...NO_DOWNLOAD, ...place, status: "pending" } as const;
       this._change(job, values, { activity });
       count++;
     }

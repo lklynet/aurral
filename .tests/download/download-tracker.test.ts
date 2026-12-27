@@ -1423,6 +1423,23 @@ test("keeps valid pending upgrade jobs on restart, drops orphaned ones, and upda
   assert.equal(afterOrphanReload.getJob(secondId)?.qualityTier, "flac-standard");
 });
 
+test("an upgrade an album search was holding keeps its place in the queue across restart", () => {
+  const tracker = new DownloadTracker();
+  const queueUpgrade = (trackName: string) => {
+    const id = createTrackedJob(tracker, { artistName: "Artist", trackName }, "library");
+    tracker.setDone(id, `/library/${trackName}.mp3`, "Album");
+    return requireFixture(tracker.addUpgradeJob(trackedJob(tracker, id)));
+  };
+  const [first, held] = ["First", "Held"].map(queueUpgrade);
+  assert.ok(first && held);
+  tracker.setAlbumGrabAttempted(held, true);
+  tracker.setDownloading(held);
+
+  const restarted = new DownloadTracker();
+  assert.equal(trackedJob(restarted, held).status, "pending");
+  assert.equal(restarted.getNextPending()?.id, first);
+});
+
 test("a stored job reads as failed when it is done without a file or has an unknown status", () => {
   const tracker = new DownloadTracker();
   const [doneId, pathlessId, unknownId] = ["Kept", "Pathless", "Unknown"].map((trackName) =>
