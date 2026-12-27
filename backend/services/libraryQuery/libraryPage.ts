@@ -6,7 +6,7 @@ import { readLibraryMetadata } from "../libraryMetadata.ts";
 import { isAlbumMonitored } from "../albumOwnership.ts";
 import type { LibraryAlbumsRow, LibraryArtistsRow } from "../../db/rows.ts";
 import type { LibraryStatus } from "../../../lib/libraryStatus.ts";
-import { parseLibrarySearch } from "../librarySearchIndex.ts";
+import { parseLibrarySearch, searchKindMatch } from "../librarySearchIndex.ts";
 import { getManagementMap } from "../libraryManagementStore.ts";
 import {
   albumMediaCondition,
@@ -14,6 +14,7 @@ import {
   buildLibraryFromRows,
   CANONICAL_FROM,
   CANONICAL_SELECT,
+  createStatementCache,
   creditsByAlbumIds,
   DEFAULT_PAGE_SIZE,
   getPageTotal,
@@ -345,7 +346,7 @@ function buildPageQuery(input: PageQueryInput, media = defaultPageMedia(input)) 
       ),
     );
   }
-  if (searchMatch) {
+  if (searchMatch?.match) {
     from += `
       JOIN library_search_documents AS search_document
         ON search_document.entity_kind = '${entityKind}'
@@ -353,7 +354,7 @@ function buildPageQuery(input: PageQueryInput, media = defaultPageMedia(input)) 
       JOIN library_search_fts AS search_fts
         ON search_fts.rowid = search_document.id
         AND library_search_fts MATCH ?`;
-    joinParameters.push(searchMatch.match);
+    joinParameters.push(searchKindMatch(searchMatch.match, entityKind));
     where.push(searchTermsSql(searchMatch));
     parameters.push(...searchMatch.terms);
   } else if (input.query) {
@@ -970,8 +971,7 @@ function queryEntityPageIdsAndTotal(
        WHERE ${queryDefinition.where}
        ${queryDefinition.groupBy ? `GROUP BY ${queryDefinition.groupBy}` : ""}
        ORDER BY ${queryDefinition.orderBy}`;
-  const ids = db
-    .prepare<unknown[], { page_id: number }>(`${pageQuery} LIMIT ? OFFSET ?`)
+  const ids = pageIdStmt(`${pageQuery} LIMIT ? OFFSET ?`)
     .all(
       ...queryDefinition.parameters,
       ...queryDefinition.orderParameters,
@@ -981,6 +981,12 @@ function queryEntityPageIdsAndTotal(
     .map((row) => row.page_id);
   return { total, ids };
 }
+
+const pageIdStmt = createStatementCache<unknown[], { page_id: number }>();
+const playableFavoritesStmt = createStatementCache<
+  unknown[],
+  { id: number; key: string; time: number }
+>(16);
 
 function hydrateAlbumPage(
   ids: number[],
@@ -1268,12 +1274,10 @@ export function getPlayableFavorites(kind: EntityPageKind, favorites: LibraryFav
   });
   const query = buildPageQuery({ ...req, kind });
   const entity = ENTITY_KIND_SINGULAR[kind];
-  return db
-    .prepare<unknown[], { id: number; key: string; time: number }>(
-      `SELECT DISTINCT ${query.idExpression} AS id, ${entity}.identity_key AS key, favorite.value AS time
+  return playableFavoritesStmt(
+    `SELECT DISTINCT ${query.idExpression} AS id, ${entity}.identity_key AS key, favorite.value AS time
     ${query.from} WHERE ${query.where} ORDER BY ${query.idExpression}`,
-    )
-    .all(...query.parameters);
+  ).all(...query.parameters);
 }
 
 export function hydrateFavoriteItems(kind: EntityPageKind, ids: number[]) {

@@ -8,6 +8,7 @@ export {
   resetLibraryScanArtistCache,
   subsonicId,
   withLibraryScan,
+  withTrackSearchBatch,
 } from "./libraryStore/core.ts";
 
 export {

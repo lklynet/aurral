@@ -11,6 +11,7 @@ import {
   buildLibraryFromRows,
   CANONICAL_FROM,
   CANONICAL_SELECT,
+  createStatementCache,
   getPageTotal,
   getScopedLibrary,
   libraryArtistOrder,
@@ -269,6 +270,7 @@ function buildLibraryArtistProjectionQuery(options: LibraryArtistProjectionOptio
 const artistProjectionCache = registerLibraryQueryCache(
   new Map<string, ReturnType<typeof libraryArtistProjection>[]>(),
 );
+const artistProjectionStmt = createStatementCache<unknown[], LibraryArtistProjectionRow>(16);
 let artistProjectionVersion: number | undefined;
 
 export function getLibraryArtistProjection(options: LibraryArtistProjectionOptions = {}) {
@@ -287,9 +289,7 @@ export function getLibraryArtistProjection(options: LibraryArtistProjectionOptio
     if (cached) return cached;
   }
   const query = buildLibraryArtistProjectionQuery(options);
-  const rows = db
-    .prepare<unknown[], LibraryArtistProjectionRow>(query.sql)
-    .all(...query.parameters);
+  const rows = artistProjectionStmt(query.sql).all(...query.parameters);
   const artistManagement = getManagementMap("artist");
   const result = rows.map((row) => libraryArtistProjection(row, artistManagement));
   if (canCache) {

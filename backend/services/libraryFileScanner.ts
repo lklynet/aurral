@@ -40,6 +40,7 @@ import {
   upsertLibraryMediaFile,
   upsertLibraryTrack,
   withLibraryScan,
+  withTrackSearchBatch,
   type LibraryMediaFileState,
 } from "./libraryMediaStore.ts";
 import { mapWithConcurrency } from "./discovery/helpers.ts";
@@ -1474,22 +1475,24 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
               }
             },
           );
-          db.transaction(() => {
-            if (!effectiveSyncSearch) markLibrarySearchIndexDirty();
-            for (const item of parsedChunk) {
-              if (item.error !== null || !item.record) {
-                recordFileFailure(item.filePath, item.error);
-                continue;
+          db.transaction(() =>
+            withTrackSearchBatch(() => {
+              if (!effectiveSyncSearch) markLibrarySearchIndexDirty();
+              for (const item of parsedChunk) {
+                if (item.error !== null || !item.record) {
+                  recordFileFailure(item.filePath, item.error);
+                  continue;
+                }
+                if (!existsSync(item.filePath)) continue;
+                try {
+                  indexSingleFile(item.filePath, item.stat, item.record, item.downloadedByAurral);
+                } catch (error) {
+                  resetLibraryScanArtistCache();
+                  recordFileFailure(item.filePath, error);
+                }
               }
-              if (!existsSync(item.filePath)) continue;
-              try {
-                indexSingleFile(item.filePath, item.stat, item.record, item.downloadedByAurral);
-              } catch (error) {
-                resetLibraryScanArtistCache();
-                recordFileFailure(item.filePath, error);
-              }
-            }
-          }).immediate();
+            }),
+          ).immediate();
           options.progress?.done(chunk.length);
           if (
             unchangedReads.length >= READ_MARK_BATCH_SIZE ||
