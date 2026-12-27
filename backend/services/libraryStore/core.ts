@@ -127,7 +127,6 @@ type LibraryScanStore = {
   resolvedArtistsDataVersion?: number;
   syncedSearchArtists?: Set<number>;
   syncedSearchAlbums?: Set<number>;
-  pendingSearchTracks?: Set<number>;
 };
 
 let libraryScanDepth = 0;
@@ -257,29 +256,28 @@ export function markScanSearchSynced(kind: "artist" | "album", id: number) {
   }
 }
 
-export function queueScanSearchTrack(trackId: number) {
-  const scan = libraryScanContext.getStore();
-  if (!scan) return false;
-  scan.pendingSearchTracks ??= new Set();
-  scan.pendingSearchTracks.add(trackId);
+let activeSearchTrackBatch: Set<number> | null = null;
+
+export function queueBatchSearchTrack(trackId: number) {
+  if (!activeSearchTrackBatch) return false;
+  activeSearchTrackBatch.add(trackId);
   return true;
 }
 
-function flushScanSearchTracks(scan: LibraryScanStore, parentScan?: LibraryScanStore) {
-  const pending = scan.pendingSearchTracks;
-  if (!pending?.size) return;
-  if (parentScan) {
-    parentScan.pendingSearchTracks ??= new Set();
-    for (const id of pending) parentScan.pendingSearchTracks.add(id);
-    pending.clear();
-    return;
+export function withTrackSearchBatch<T>(fn: () => T): T {
+  if (!db.inTransaction) {
+    throw new Error("withTrackSearchBatch must run inside a database transaction");
   }
-  const run = () => {
+  if (activeSearchTrackBatch) return fn();
+  const pending = new Set<number>();
+  activeSearchTrackBatch = pending;
+  try {
+    const result = fn();
     for (const id of pending) syncLibrarySearchTrack(id);
-  };
-  if (db.inTransaction) run();
-  else db.transaction(run)();
-  pending.clear();
+    return result;
+  } finally {
+    activeSearchTrackBatch = null;
+  }
 }
 
 export type LibraryScanCounts = {
@@ -347,7 +345,6 @@ export async function withLibraryScan<T extends LibraryScanCounts>(
       if (scanId) finishLibraryScan(scanId, { status: "failed", error: failure?.message });
       throw error;
     } finally {
-      flushScanSearchTracks(scan, parentScan);
       if (scan.changed && parentScan) parentScan.changed = true;
       libraryScanDepth -= 1;
       if (libraryScanDepth === 0 && libraryCacheInvalidationPending) {

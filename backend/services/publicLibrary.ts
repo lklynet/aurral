@@ -206,26 +206,6 @@ const publicAlbum = (
   };
 };
 
-function resolvePublicAlbumGenres(
-  album: LibraryCollections["albums"][number],
-  artist: LibraryArtist | undefined,
-  tracksById: Map<number, LibraryCollections["tracks"][number]> | null,
-) {
-  const albumGenres = album.indexedGenres;
-  const artistGenres = artist?.indexedGenres;
-  if (tracksById && album.trackIds.length) {
-    return resolveEffectiveAlbumGenresFromIndexed(
-      albumGenres,
-      artistGenres,
-      album.trackIds.map((id) => tracksById.get(id)?.indexedGenres),
-    );
-  }
-  if (albumGenres?.catalog.length) return albumGenres.catalog;
-  if (artistGenres?.catalog.length) return artistGenres.catalog;
-  if (albumGenres?.file.length) return albumGenres.file;
-  return artistGenres?.file ?? [];
-}
-
 export function buildPublicLibrary(
   library: LibraryCollections,
   favoriteKeys: Set<string> | null = null,
@@ -271,7 +251,13 @@ export function buildPublicLibrary(
         favoriteKeys,
         albumArtwork.get(String(album.id)),
         albumVersions.get(String(album.id)),
-        resolvePublicAlbumGenres(album, artistsById?.get(album.artistId), tracksById),
+        resolveEffectiveAlbumGenresFromIndexed(
+          album.indexedGenres,
+          artistsById?.get(album.artistId)?.indexedGenres,
+          tracksById && album.trackIds.length
+            ? album.trackIds.map((id) => tracksById.get(id)?.indexedGenres)
+            : [],
+        ),
       ),
     ),
     tracks: library.tracks.map((track) => {

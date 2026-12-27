@@ -1499,8 +1499,8 @@ const creditedOnlyArtist = (mbid: string, viewer: Viewer) => {
   return artistAlbums(library, artist).length > 0 ? toArtist(library, artist) : null;
 };
 
-const artistByNameStmt = db.prepare<[string], Pick<LibraryArtistsRow, "id">>(
-  "SELECT id FROM library_artists WHERE name = ? COLLATE NOCASE ORDER BY id LIMIT 1",
+const artistByNameStmt = db.prepare<[string], Pick<LibraryArtistsRow, "id" | "identity_key">>(
+  "SELECT id, identity_key FROM library_artists WHERE name = ? COLLATE NOCASE ORDER BY id LIMIT 1",
 );
 
 function resolveArtistInFocusedLibrary(
@@ -1543,7 +1543,9 @@ export function getArtist(value: string, user?: SubsonicUser) {
     references: named ? [parsed.key, String(named.id)] : [parsed.key],
     includeSharedAlbums: true,
   });
-  const viewer = viewerForLibrary(user, rawLibrary, { extraTargets: [["artist", parsed.key]] });
+  const extraTargets: [string, string][] = [["artist", parsed.key]];
+  if (named && named.identity_key !== parsed.key) extraTargets.push(["artist", named.identity_key]);
+  const viewer = viewerForLibrary(user, rawLibrary, { extraTargets });
   const library = indexFocusedLibrary(rawLibrary, viewer);
   const artist = resolveArtistInFocusedLibrary(library, parsed, named?.id);
   if (artist?.identityKey) return toArtist(library, artist);
@@ -2698,23 +2700,6 @@ const kindStarsInStmt = db.prepare<[number, string, string], StarRow>(
    WHERE user_id = ? AND entity_kind = ? AND entity_key IN (SELECT value FROM json_each(?))`,
 );
 
-const pageStarsStmt = db.prepare<
-  [number, string, number, string, number, string, number, number],
-  StarKey
->(`
-  SELECT entity_kind, entity_key FROM subsonic_stars
-  WHERE user_id = ? AND entity_kind = 'artist' AND entity_key IN (SELECT value FROM json_each(?))
-  UNION ALL
-  SELECT entity_kind, entity_key FROM subsonic_stars
-  WHERE user_id = ? AND entity_kind = 'album' AND entity_key IN (SELECT value FROM json_each(?))
-  UNION ALL
-  SELECT entity_kind, entity_key FROM subsonic_stars
-  WHERE user_id = ? AND entity_kind = 'song' AND entity_key IN (SELECT value FROM json_each(?))
-  UNION ALL
-  SELECT entity_kind, entity_key FROM subsonic_stars
-  WHERE user_id = ? AND ? AND entity_kind IN ('flow-song', 'shared-song')
-`);
-
 const viewerFor = (user: SubsonicUser): Viewer => ({
   userId: user?.id ?? null,
   starredAt: starredAtFor(user),
@@ -2850,7 +2835,7 @@ export function getLibraryPageStars(
   if (!user?.id) return user ? new Set<string>() : null;
   const result = new Set<string>();
   const playlistStars: StarKey[] = [];
-  for (const row of pageStarsStmt.all(
+  for (const row of multiKindStarsStmt.all(
     user.id,
     entityKeysJson(page.artists),
     user.id,
