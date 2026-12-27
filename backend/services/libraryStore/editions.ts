@@ -4,7 +4,8 @@ import { syncAlbumGenreIndex } from "../../config/library-genre-index.ts";
 import { artistMbidsFromTag, isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
 import { inOtherScript, isSilenceTrack, isUnknownTitle } from "../trackMatching/titleText.ts";
-import { isSameSongAtPlace, MATCH_POLICY } from "../trackMatching/nativeMatcher.ts";
+import { MATCH_POLICY } from "../trackMatching/nativeMatcher.ts";
+import { isSameSongAtPlace } from "../trackMatching/songIdentity.ts";
 import { syncLibrarySearchAlbum } from "../librarySearchIndex.ts";
 import { albumIsMonitored } from "../albumOwnership.ts";
 import type {
@@ -558,7 +559,8 @@ export function isLibraryAlbumReleaseGroup(
       matchedByReleaseTrack || Boolean(file.mbid && releaseRecordings(track).includes(file.mbid));
     if (own ? recorded : !recorded) return recorded;
     return releaseTrackTitles(track).some(
-      (title) => isSameSong(title, file.title) || isSameSongAtPlace(title, file.title),
+      (title) =>
+        isSameSong(title, file.title) || isSameSongAtPlace({ title }, { title: file.title }),
     );
   };
   return files.some((file) => tracks.some((track) => holds(file, track)));

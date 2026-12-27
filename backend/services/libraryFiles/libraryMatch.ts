@@ -12,6 +12,7 @@ import {
   findLibraryAlbumByReleaseMbid,
   isSameLibraryName,
 } from "../libraryMediaStore.ts";
+import { compareSongs } from "../trackMatching/songIdentity.ts";
 import type { buildMetadataRecord } from "../libraryFileScanner.ts";
 
 type LibraryFileRecord = Pick<
@@ -152,7 +153,17 @@ function findTrack(record: LibraryFileRecord, album: Pick<LibraryAlbumsRow, "id"
       (!record.trackNumber || !track.track_number || track.track_number === record.trackNumber) &&
       (!record.discNumber || !track.disc_number || track.disc_number === record.discNumber),
   );
-  return named.length === 1 ? named[0] : null;
+  if (named.length) return named.length === 1 ? named[0] : null;
+  // The record has no length to compare, so only a spelling difference passes.
+  return (
+    tracks.find(
+      (track) =>
+        track.track_number > 0 &&
+        track.track_number === record.trackNumber &&
+        (track.disc_number || 1) === (record.discNumber || 1) &&
+        compareSongs(track, record) === "same",
+    ) ?? null
+  );
 }
 
 function loadAurralTrackPaths(trackId: number, albumId: number) {
