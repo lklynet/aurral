@@ -10,6 +10,13 @@ import { prowlarrClient } from "./prowlarrClient.ts";
 import { normalizeBaseUrl } from "./usenetClientCommon.ts";
 
 export const IMPORTED_TAG = "aurral-imported";
+const DOWNLOAD_TAG = /^aurral-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
+
+export const tagList = (tags: string) =>
+  tags
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter(Boolean);
 
 type QbittorrentConfig = Record<string, unknown> | null;
 
@@ -45,6 +52,7 @@ const fileSchema = v.looseObject({
   name: v.string(),
   size: v.optional(v.number(), 0),
   priority: v.optional(v.number(), 1),
+  progress: v.optional(v.number(), 1),
 });
 
 // Download workers start fresh for each step, so the session cookie is kept
@@ -263,7 +271,13 @@ export class QbittorrentClient {
     }
   }
 
-  async addTorrent(torrent: { magnet: string } | { file: Buffer }, tag: string) {
+  // Returns the tag that names the torrent: `tag`, or the one Aurral already
+  // gave it, so every job on a torrent shares one download. Null when
+  // qBittorrent refuses it or the torrent isn't Aurral's.
+  async addTorrent(
+    torrent: { magnet: string } | { file: Buffer },
+    tag: string,
+  ): Promise<string | null> {
     const { category } = this._getSettings();
     const form = new FormData();
     if ("magnet" in torrent) form.append("urls", torrent.magnet);
@@ -278,16 +292,18 @@ export class QbittorrentClient {
       [409],
     );
     if (response.status !== 409 && !/fails/iu.test(String(response.data ?? ""))) {
-      return true;
+      return tag;
     }
     const hash = torrentInfoHash(torrent);
-    if (!hash) return false;
-    const existing = (await this.torrentsTagged(IMPORTED_TAG)).find(
-      (entry) => entry.progress >= 1 && entry.hash.toLowerCase() === hash,
-    );
-    if (!existing) return false;
+    if (!hash) return null;
+    const existing = (await this.torrents()).find((entry) => entry.hash.toLowerCase() === hash);
+    if (!existing) return null;
+    const tags = tagList(existing.tags);
+    const current = tags.findLast((entry) => DOWNLOAD_TAG.test(entry));
+    if (current) return current;
+    if (!tags.includes(IMPORTED_TAG) || existing.progress < 1) return null;
     await this.addTag(existing.hash, tag);
-    return true;
+    return tag;
   }
 
   async torrents() {
@@ -301,11 +317,7 @@ export class QbittorrentClient {
     const endpoint = "/api/v2/torrents/info";
     const response = await this._request(endpoint, { query: { tag } });
     return readMany(torrentSchema, response.data, { service: "qBittorrent", endpoint }).filter(
-      (torrent) =>
-        torrent.tags
-          .split(",")
-          .map((entry) => entry.trim())
-          .includes(tag),
+      (torrent) => tagList(torrent.tags).includes(tag),
     );
   }
 
@@ -325,10 +337,18 @@ export class QbittorrentClient {
   }
 
   async skipFiles(hash: string, indexes: number[]) {
+    await this.setFilePriority(hash, indexes, 0);
+  }
+
+  async wantFiles(hash: string, indexes: number[]) {
+    await this.setFilePriority(hash, indexes, 1);
+  }
+
+  private async setFilePriority(hash: string, indexes: number[], priority: number) {
     if (indexes.length === 0) return;
     await this._request("/api/v2/torrents/filePrio", {
       method: "POST",
-      body: new URLSearchParams({ hash, id: indexes.join("|"), priority: "0" }),
+      body: new URLSearchParams({ hash, id: indexes.join("|"), priority: String(priority) }),
     });
   }
 

@@ -45,7 +45,7 @@ type Torrent = {
   tags: string;
   save_path: string;
   private?: boolean;
-  files: { name: string; size: number; priority: number }[];
+  files: { name: string; size: number; priority: number; progress?: number }[];
 };
 
 const MAGNET = "magnet:?xt=urn:btih:abc";
@@ -425,13 +425,13 @@ test("a duplicate magnet or torrent file reuses a completed Aurral import", asyn
     const magnetTorrent = existingTorrent("music, aurral-imported");
     fake.torrents = [fileTorrent, magnetTorrent];
     const magnet = `magnet:?xt=urn:btih:${hash}`;
-    assert.equal(await qbittorrentClient.addTorrent({ magnet }, "aurral-new"), true);
+    assert.equal(await qbittorrentClient.addTorrent({ magnet }, "aurral-new"), "aurral-new");
     assert.equal(magnetTorrent.tags, "music, aurral-imported, aurral-new");
   }
 
   fake.duplicateStatus = 200;
   const file = Buffer.from("d4:infod4:name8:Lowlandsee");
-  assert.equal(await qbittorrentClient.addTorrent({ file }, "aurral-file"), true);
+  assert.equal(await qbittorrentClient.addTorrent({ file }, "aurral-file"), "aurral-file");
   assert.equal(fileTorrent.tags, "aurral-imported, aurral-file");
 });
 
@@ -445,7 +445,7 @@ test("a duplicate never gives Aurral control of personal or unfinished torrents"
   ]) {
     fake.torrents = [torrent];
     const before = torrent.tags;
-    assert.equal(await qbittorrentClient.addTorrent({ magnet }, "aurral-new"), false);
+    assert.equal(await qbittorrentClient.addTorrent({ magnet }, "aurral-new"), null);
     assert.equal(torrent.tags, before);
   }
 });
@@ -526,6 +526,10 @@ test("status fails a torrent qBittorrent has kept active for an hour without rec
       (error) =>
         error instanceof DownloadSourceError &&
         error.message === "qBittorrent received no data for an hour",
+    );
+    assert.deepEqual(
+      await qbittorrentSource.status({ id: "aurral-1", directory, since: Date.now() - 60_000 }),
+      { done: false },
     );
     Object.assign(torrent, { state: "metaDL", progress: 0 });
     assert.deepEqual(await qbittorrentSource.inFlight(["aurral-1"]), new Map());
@@ -701,7 +705,11 @@ test("a stalled torrent records the release as tried, tries the next release, an
       time_active: 3600,
       last_activity: now - 3600,
     });
-    const nextTry = await processSourcePipelinePayload(pollStep, qbittorrentSource, helpers);
+    const nextTry = await processSourcePipelinePayload(
+      { ...pollStep, pollingSince: Date.now() - 3_600_000 },
+      qbittorrentSource,
+      helpers,
+    );
     assert.ok(nextTry && "phase" in nextTry && nextTry.phase === "download");
     assert.equal(nextTry.candidateIndex, 1);
     assert.deepEqual(fake.deleted, []);
@@ -1078,6 +1086,75 @@ test("a track request downloads the whole album when the file names don't show t
 });
 
 // A request for the second track of Lowlands, whose release has these tracks.
+const priorities = () => fake.torrents[0]?.files.map((file) => file.priority);
+
+for (const indexer of ["same", "another"] as const) {
+  for (const imported of [false, true]) {
+    test(`a second track from ${indexer} indexer's copy of ${imported ? "an imported" : "an unfinished"} torrent adds its file`, async () => {
+      await lowlandsTorrent(undefined, { hash: hexHash });
+      const offer = (guid: string) => {
+        fake.releases = fake.releases.map((entry) => ({
+          ...entry,
+          guid,
+          downloadUrl: undefined,
+          magnetUrl: `magnet:?xt=urn:btih:${hexHash}`,
+        }));
+      };
+      const request = (trackName: string) => ({
+        jobId: createTrackedJob(
+          downloadTracker,
+          { artistName: "Glass Coast", trackName, albumName: "Lowlands", durationMs: 1000 },
+          "qbittorrent-shared",
+        ),
+        phase: "search",
+        source: "qbittorrent" as const,
+      });
+
+      offer("first");
+      const first = request("Night Drive");
+      await runPipeline(first, imported ? undefined : "download");
+      assert.deepEqual(priorities(), [0, 1]);
+      const torrent = fake.torrents[0];
+      assert.ok(torrent);
+      if (!imported) Object.assign(torrent, { state: "downloading", progress: 0.4 });
+
+      if (indexer === "another") offer("second");
+      const second = request("Tide");
+      await runPipeline(second);
+      assert.deepEqual(priorities(), [1, 1]);
+      assert.equal(trackedJob(downloadTracker, second.jobId).status, "done");
+      assert.match(
+        String(trackedJob(downloadTracker, second.jobId).finalPath),
+        /Tide[^/]*\.flac$/u,
+      );
+      assert.equal(fake.added.length, 1);
+      assert.equal(fake.torrents.length, 1);
+      assert.equal(torrent.tags.split(",").filter((tag) => /aurral-\w{8}-/u.test(tag)).length, 1);
+    });
+  }
+}
+
+test("a finished torrent waits for a file that was just turned back on", async () => {
+  const torrent = existingTorrent("aurral-1");
+  fake.torrents = [torrent];
+  torrent.files = [{ name: "Tide.flac", size: 10, priority: 1, progress: 0.2 }];
+  assert.deepEqual(await qbittorrentSource.status({ id: "aurral-1", directory: folder }), {
+    done: false,
+  });
+});
+
+test("dropping a job on a torrent Aurral imported from keeps it seeding", async () => {
+  const torrent = existingTorrent("aurral-1, aurral-imported", 0.5);
+  fake.torrents = [torrent];
+  torrent.files = [
+    { name: "Night Drive.flac", size: 10, priority: 1, progress: 1 },
+    { name: "Tide.flac", size: 10, priority: 1, progress: 0.1 },
+  ];
+  await qbittorrentSource.discard("aurral-1");
+  assert.deepEqual(fake.deleted, []);
+  assert.deepEqual(priorities(), [1, 0]);
+});
+
 async function lowlandsAlbumJob(t: TestContext, titles: string[]) {
   await serveGroups(t, [
     brainzmashGroup({
@@ -1142,7 +1219,7 @@ for (const style of ["numbered", "scene", "underscored", "multi-disc-underscored
   });
 }
 
-test("an album attempt that joins a torrent another attempt narrowed leaves its picks alone", async (t) => {
+test("an album attempt that joins a torrent another attempt narrowed adds its own picks", async (t) => {
   await lowlandsTorrent();
   const first = await lowlandsAlbumJob(t, ["Tide", "Night Drive"]);
   const second = createTrackedJob(
@@ -1172,7 +1249,7 @@ test("an album attempt that joins a torrent another attempt narrowed leaves its 
   assert.equal(fake.added.length, 1);
   assert.deepEqual(
     fake.torrents[0]?.files.map((file) => file.priority),
-    [0, 1],
+    [1, 1],
   );
 });
 
