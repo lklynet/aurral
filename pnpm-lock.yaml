@@ -189,6 +189,9 @@ importers:
 
   .:
     dependencies:
+      jose:
+        specifier: ^6.3.0
+        version: 6.3.0
       valibot:
         specifier: ^1.6.0
         version: 1.6.0(typescript@7.1.2)
