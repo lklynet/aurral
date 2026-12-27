@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { db } from "../../config/db-sqlite.ts";
+import { syncLibraryRollups } from "../../config/library-rollups.ts";
 import {
   syncAlbumGenreIndex,
   syncArtistGenreIndex,
@@ -228,6 +229,7 @@ export function assignLibraryArtistMbid(artistId: number, mbid: string) {
       .get(key, mbid, key);
     if (resolved) {
       mergeLibraryArtistInto(fallback, resolved, { syncSearch: true });
+      syncLibraryRollups(db);
       return resolved;
     }
     moveLibraryArtistMarks(fallback.identity_key, key);
@@ -239,6 +241,7 @@ export function assignLibraryArtistMbid(artistId: number, mbid: string) {
       indexScanResolvedArtist(updated);
       syncArtistGenreIndex(db, updated);
     }
+    syncLibraryRollups(db);
     return fallback;
   })();
   if (artist) invalidateLibraryCache();
@@ -267,6 +270,7 @@ export function setLibraryArtistMbid(artistId: number, mbid: string | null) {
       ).run(stringify({ ...targetMetadata, mbidSource: "manual" }), now(), target.id);
       const updatedTarget = selectArtistByIdStmt.get(target.id);
       if (updatedTarget) syncArtistGenreIndex(db, updatedTarget);
+      syncLibraryRollups(db);
       return { artist: updatedTarget, mergedArtistId: artist.id };
     }
     moveLibraryArtistMarks(artist.identity_key, key);
@@ -278,6 +282,7 @@ export function setLibraryArtistMbid(artistId: number, mbid: string | null) {
     ).run(key, mbid || null, stringify({ ...kept, mbidSource: "manual" }), now(), artist.id);
     const updatedArtist = selectArtistByIdStmt.get(artist.id);
     if (updatedArtist) syncArtistGenreIndex(db, updatedArtist);
+    syncLibraryRollups(db);
     return { artist: updatedArtist };
   })();
   if (result.artist) {

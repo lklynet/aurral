@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as v from "valibot";
 import { db, dbHelpers } from "../../config/db-sqlite.ts";
+import { ensureLibraryRollups, syncLibraryRollups } from "../../config/library-rollups.ts";
 import { syncLibrarySearchTrack } from "../librarySearchIndex.ts";
 import { invalidateLibraryQueryCache } from "../libraryQueryService.ts";
 import { withoutRemasterLabel } from "../trackMatching/titleText.ts";
@@ -142,7 +143,11 @@ export const invalidateLibraryCache = () => {
     libraryCacheInvalidationPending = true;
     return;
   }
-  invalidateLibraryQueryCache();
+  try {
+    if (!db.inTransaction) ensureLibraryRollups(db);
+  } finally {
+    invalidateLibraryQueryCache();
+  }
 };
 
 export const bumpResolvedArtistsVersion = () => {
@@ -274,6 +279,7 @@ export function withTrackSearchBatch<T>(fn: () => T): T {
   try {
     const result = fn();
     for (const id of pending) syncLibrarySearchTrack(id);
+    syncLibraryRollups(db);
     return result;
   } finally {
     activeSearchTrackBatch = null;
@@ -349,7 +355,11 @@ export async function withLibraryScan<T extends LibraryScanCounts>(
       libraryScanDepth -= 1;
       if (libraryScanDepth === 0 && libraryCacheInvalidationPending) {
         libraryCacheInvalidationPending = false;
-        invalidateLibraryQueryCache();
+        try {
+          ensureLibraryRollups(db);
+        } finally {
+          invalidateLibraryQueryCache();
+        }
       }
     }
   });

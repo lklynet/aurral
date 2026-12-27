@@ -1,5 +1,6 @@
 import path from "node:path";
 import { db } from "../../config/db-sqlite.ts";
+import { syncLibraryRollups } from "../../config/library-rollups.ts";
 import { albumMediaCondition } from "../libraryQueryService.ts";
 import { isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
 import { removeLibrarySearchDocument } from "../librarySearchIndex.ts";
@@ -74,6 +75,7 @@ export function moveLibraryMediaFilePath(source: string, fromPath: string, toPat
     db.prepare<[string, number, number]>(
       "UPDATE library_media_files SET path = ?, updated_at = ? WHERE id = ?",
     ).run(to, now(), file.id);
+    syncLibraryRollups(db);
     return true;
   })();
   if (moved) invalidateLibraryCache();
@@ -143,6 +145,7 @@ export function removeLibraryTrackIfNoAvailableMedia(trackId: number | string) {
         .run(artistId, artistId, artistId);
       if (result.changes > 0) removeLibrarySearchDocument("artist", artistId);
     }
+    syncLibraryRollups(db);
     return true;
   })();
   if (removed) invalidateLibraryCache();
@@ -422,9 +425,13 @@ export function markLibraryMediaFilesUnavailable(source: string, paths: string[]
      SET available = 0, updated_at = ?
      WHERE source = ? AND path = ? AND available = 1`,
   );
-  const changed = db.transaction(() =>
-    missingPaths.filter((filePath) => update.run(now(), mediaSource, filePath).changes > 0),
-  )();
+  const changed = db.transaction(() => {
+    const marked = missingPaths.filter(
+      (filePath) => update.run(now(), mediaSource, filePath).changes > 0,
+    );
+    if (marked.length > 0) syncLibraryRollups(db);
+    return marked;
+  })();
   if (changed.length > 0) invalidateLibraryCache();
   return changed;
 }
@@ -440,13 +447,15 @@ export function removeMissingLibraryMediaFiles(source: string, paths: string[]) 
   const touchTrack = db.prepare<[number, number]>(
     "UPDATE library_tracks SET updated_at = ? WHERE id = ?",
   );
-  const removed = db.transaction(() =>
-    missingPaths.filter((filePath) => {
+  const removed = db.transaction(() => {
+    const deleted = missingPaths.filter((filePath) => {
       const rows = remove.all(mediaSource, filePath);
       for (const row of rows) touchTrack.run(now(), row.track_id);
       return rows.length > 0;
-    }),
-  )();
+    });
+    if (deleted.length > 0) syncLibraryRollups(db);
+    return deleted;
+  })();
   if (removed.length > 0) invalidateLibraryCache();
   return removed;
 }

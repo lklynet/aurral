@@ -1,6 +1,7 @@
 import { UUID_REGEX } from "../../lib/uuid.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { db } from "../config/db-sqlite.ts";
+import { syncLibraryRollups } from "../config/library-rollups.ts";
 import { syncCatalogMbidGenreIndex } from "../config/library-genre-index.ts";
 import type { LibraryCatalogGenresRow } from "../db/rows.ts";
 import {
@@ -187,6 +188,7 @@ export function recordCatalogGenresBatch(entries: readonly CatalogGenreEntry[]):
     for (const entry of entries) {
       if (writeEntryInTransaction(entry, timestamp)) updated += 1;
     }
+    if (updated > 0) syncLibraryRollups(db);
     return updated;
   })();
   if (changed > 0) {

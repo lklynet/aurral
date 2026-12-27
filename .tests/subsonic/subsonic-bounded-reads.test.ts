@@ -104,11 +104,12 @@ test("focused Subsonic requests never execute an unfiltered complete-library que
   );
   const artistIndexQuery = prepared.find(
     (sql) =>
-      sql.includes("COUNT(DISTINCT album.id) AS album_count") &&
-      sql.includes("FROM library_artists AS artist"),
+      sql.includes("FROM library_artist_stats") ||
+      (sql.includes("COUNT(DISTINCT album.id) AS album_count") &&
+        sql.includes("FROM library_artists AS artist")),
   );
   assert.ok(artistIndexQuery);
-  assert.match(artistIndexQuery, /media\.available = 1/);
+  assert.match(artistIndexQuery, /available = 1/);
 });
 
 test("Subsonic genres come from the last library scan until the library changes", async () => {
