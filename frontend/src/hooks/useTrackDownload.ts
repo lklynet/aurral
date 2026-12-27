@@ -121,7 +121,7 @@ export async function retryTrack(jobId: string) {
 
 export function useTrackDownload() {
   const { hasFeature } = useAuth();
-  const { trackDownload } = useActiveDownloads();
+  const { trackDownload, isTrackStatePending } = useActiveDownloads();
   const isSubmitting = useSubmittingTrack();
   const { showError } = useToast();
   const navigate = useNavigate();
@@ -155,15 +155,16 @@ export function useTrackDownload() {
         },
       };
     }
+    const disabled = Boolean(status) || isTrackStatePending(track);
     return {
       status,
       label: trackDownloadActionLabel(status),
-      disabled: !!status,
+      disabled,
       onSelect: () => {
         cancelScheduledPrepare();
         onAdd();
       },
-      ...(!status &&
+      ...(!disabled &&
         canPrepare && {
           onPrepare: () => scheduleTrackPrepare(track),
           onPrepareNow: () => triggerTrackPrepare(track),

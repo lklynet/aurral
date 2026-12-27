@@ -233,6 +233,24 @@ export const scenarios: Scenario[] = [
     requests: () => ["/api/library/downloads/state"],
   },
   {
+    name: "scoped track download state, 20,000 jobs",
+    activeJobs: 20_000,
+    method: "POST",
+    json: {
+      albums: Array.from(
+        { length: 20 },
+        (_, i) => `70000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+      ),
+      artists: ["80000000-0000-4000-8000-000000000000", "80000000-0000-4000-8000-000000000001"],
+      trackMbids: Array.from(
+        { length: 12 },
+        (_, i) => `60000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+      ),
+      trackNames: Array.from({ length: 12 }, (_, i) => `active song ${i}`),
+    },
+    requests: () => ["/api/library/downloads/state"],
+  },
+  {
     name: "preview ownership",
     requests: () => [
       "/api/library/downloads/track?artistName=Perf%20Artist%2000000&trackName=Perf%20Track%200000001",

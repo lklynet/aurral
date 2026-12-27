@@ -2221,6 +2221,17 @@ const forgetFinishedUpgrades: Migration = (db) =>
     DELETE FROM jobs WHERE kind = 'playback-server-cleanup' AND state = 'pending';
   `);
 
+const indexLibraryDownloadTargets: Migration = (db) =>
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_library_artist_mbid
+      ON download_jobs(lower(trim(artist_mbid)))
+      WHERE owner_type = 'library' AND artist_mbid IS NOT NULL AND status IN ('pending', 'downloading');
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_library_track_mbid
+      ON download_jobs(lower(trim(track_mbid)))
+      WHERE owner_type = 'library' AND track_mbid IS NOT NULL AND upgrade_for_job_id IS NULL
+        AND status IN ('pending', 'downloading', 'blocked', 'failed');
+  `);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -2315,6 +2326,7 @@ export const migrations: Migration[] = [
   keepAlbumOwnershipInManagement,
   keepLibraryFolderFromOldNames,
   forgetFinishedUpgrades,
+  indexLibraryDownloadTargets,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

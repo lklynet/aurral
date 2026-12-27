@@ -1670,7 +1670,7 @@ const withLibraryFolderEnv = (env: Record<string, string>, run: () => void) => {
   }
 };
 
-const BEFORE_36 = migrations.length - 3;
+const BEFORE_36 = migrations.findIndex((step) => step.name === "keepAlbumOwnershipInManagement");
 
 test("albums keep their owner and monitoring when only the management rows say so (#2104)", () => {
   const db = new Database(":memory:");

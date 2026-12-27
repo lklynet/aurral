@@ -1179,9 +1179,14 @@ function resolveAlbumDownloadVisibility(params: {
   releaseGroupMbid: string | null;
   isComplete: boolean;
   libraryResolving: boolean;
+  releaseDownloading: boolean;
+  downloadStatePending: boolean;
   previewingLibraryEdition: boolean;
 }) {
-  if (params.libraryResolving || params.previewingLibraryEdition) return false;
+  const waitingForState = !params.releaseDownloading && params.downloadStatePending;
+  if (params.libraryResolving || params.previewingLibraryEdition || waitingForState) {
+    return false;
+  }
   if (params.libraryAlbum) {
     return params.albumState.canDownloadLibraryAlbum(params.hasMissingTracks);
   }
@@ -1264,6 +1269,8 @@ function resolveAlbumAvailabilityState(params: {
     releaseGroupMbid: params.releaseGroupMbid,
     isComplete: libraryDisplay.isComplete,
     libraryResolving,
+    releaseDownloading,
+    downloadStatePending: params.actions.isAlbumStatePending(params.releaseGroupMbid),
     previewingLibraryEdition: params.previewingLibraryEdition,
   });
 

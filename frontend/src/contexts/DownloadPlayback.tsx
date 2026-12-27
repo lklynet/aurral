@@ -36,6 +36,10 @@ function downloadFailureNotice(status: string | undefined, trackName: string | n
   return null;
 }
 
+function isTrackDownloadActive(status: string | undefined, pending: boolean) {
+  return status === "pending" || status === "downloading" || (!status && pending);
+}
+
 function DownloadWhenReady({ request, enabled }: { request: Request; enabled: boolean }) {
   const { track, id, mode, jobId, requestedAt } = request;
   const player = useAudioQueue();
@@ -51,9 +55,9 @@ function DownloadWhenReady({ request, enabled }: { request: Request; enabled: bo
   });
   const readyOwned = ready.dataUpdatedAt >= requestedAt ? ready.data : undefined;
   const { removeToast, showInfo } = useToast();
-  const { trackDownload } = useActiveDownloads();
+  const { trackDownload, isTrackStatePending } = useActiveDownloads();
   const status = trackDownload(track)?.status;
-  const downloading = status === "pending" || status === "downloading";
+  const downloading = isTrackDownloadActive(status, isTrackStatePending(track));
   const cancelled = !enabled || !canFinishDownloadPlayback(request, start, player);
   const { data, isFetchedAfterMount, isFetching, isError } = useTrackOwnership(track, {
     enabled: !readyOwned && !status && !cancelled,

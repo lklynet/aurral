@@ -207,6 +207,14 @@
     "bytes": 4394387,
     "scans": []
   },
+  "scoped track download state, 20,000 jobs": {
+    "queries": {
+      "cold": 5,
+      "warm": 5
+    },
+    "bytes": 3383,
+    "scans": []
+  },
   "preview ownership": {
     "queries": {
       "cold": 9,
