@@ -55,7 +55,8 @@ contain generated tones. The other FLACs are silent. All have real lengths and t
 
 Use `pnpm eden fault metadata` for a 503 or `pnpm eden fault rate-limit` for a
 429 on uncached metadata requests. `pnpm eden fault download` interrupts the
-yt-dlp stand-in. Restore normal behavior with `pnpm eden fault off`.
+yt-dlp stand-in, and `pnpm eden fault flaky` breaks one song in ten the first time.
+Restore normal behavior with `pnpm eden fault off`.
 
 ## Prove one path
 
@@ -66,6 +67,14 @@ source, turn the others off first: set `enabled` on each integration through
 
 slskd runs one search at a time and each runs to its timeout, so Soulseek
 downloads take longer than the others. Wait on the job, not on a fixed time.
+
+## Measure downloads
+
+`pnpm bench:downloads` measures what Aurral adds to a download: overhead,
+queries, CPU and memory per job, with provider time reported apart. It needs
+`pnpm eden up`, with `--with slskd` for the Soulseek scenarios, and resets the
+lab before each scenario. `--only track,album` picks scenarios, `--runs 3`
+reports the median and `--statements` lists the slowest SQL.
 
 ## Check what Aurral did
 

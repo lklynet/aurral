@@ -302,6 +302,12 @@ export function getDownloadClient(key: string | null) {
   return downloadClientRegistry.get(key);
 }
 
+// Every built-in client with its current settings.
+export function getDownloadClients() {
+  downloadClientRegistry.updateConfig(dbOps.getSettings().integrations);
+  return builtInClients;
+}
+
 export async function testDownloadClient(key: string, config: Record<string, unknown> = {}) {
   if (!isOwnKey(factories, key)) throw new Error(`Unknown download client: ${key}`);
   const client = factories[key]();
@@ -309,9 +315,12 @@ export async function testDownloadClient(key: string, config: Record<string, unk
   return client.testConnection({ force: true });
 }
 
+export const usenetClientOf = (clients: BuiltInDownloadClients) =>
+  USENET_CLIENT_KEYS.map((key) => clients[key]).find((client) => client.isConfigured()) ??
+  clients.nzbget;
+
 // A download remembers its client, so Tidarr's own downloads find it by key.
 export function getUsenetClient(key: string | null = null) {
   if (key === "tidarr" || isUsenetClientKey(key)) return getDownloadClient(key);
-  const clients = USENET_CLIENT_KEYS.map((entry) => getDownloadClient(entry));
-  return clients.find((client) => client.isConfigured()) ?? getDownloadClient("nzbget");
+  return usenetClientOf(getDownloadClients());
 }

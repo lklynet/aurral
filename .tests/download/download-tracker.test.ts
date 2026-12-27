@@ -1275,6 +1275,16 @@ test("a worker starts no more searches than its concurrency allows", async () =>
   }
 });
 
+test("a search that ends frees its place for the next download at once", async () => {
+  const worker = localDownloadWorker(workerModule.downloadWorker);
+  const wake = vi.spyOn(worker, "wake");
+  const step = { jobId: "searched", source: "ytdlp" as const };
+  orchestratorWorker.afterPipelineJob({ ...step, phase: "download" });
+  assert.equal(wake.mock.calls.length, 0);
+  orchestratorWorker.afterPipelineJob({ ...step, phase: "search" });
+  assert.deepEqual(wake.mock.calls, [[0]]);
+});
+
 test("persists enriched album context for slskd matching", () => {
   const tracker = new DownloadTracker();
   const jobId = createTrackedJob(

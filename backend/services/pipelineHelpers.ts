@@ -288,9 +288,9 @@ export async function recordPipelineJobSuccess({
     committedFinalPath,
     albumName,
     inPlace ? committedFinalPath : null,
+    { quality: quality ?? undefined },
   );
   if (markedDone === false) return false;
-  if (quality) downloadTracker.updateQuality(job.id, quality);
 
   await runCommittedTrackPostActions(job, committedFinalPath, albumName, scanLibrary);
   if (onSuccess) await onSuccess();
