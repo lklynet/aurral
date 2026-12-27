@@ -27,6 +27,7 @@ import {
 //
 //   pnpm eden up [--with slskd]
 //   node eden/bench/downloads.ts [--only track,album] [--runs 3] [--sample 300] [--out file]
+//     [--tree <checkout whose server to measure>]
 
 const SETTLED = ["done", "failed", "blocked", "cancelled"];
 const QUIET_MS = 3000;
@@ -40,6 +41,7 @@ const { values: options } = parseArgs({
     runs: { type: "string", default: "1" },
     sample: { type: "string", default: "300" },
     out: { type: "string" },
+    tree: { type: "string", default: REPO_ROOT },
     statements: { type: "boolean", default: false },
   },
 });
@@ -191,7 +193,10 @@ async function measure(name: string, scenario: Scenario): Promise<ScenarioResult
       database.close();
     }
   };
-  return withAurral(ports, env, run, IMAGE_NODE_ARGS);
+  return withAurral(ports, env, run, {
+    cwd: path.resolve(options.tree),
+    execArgv: IMAGE_NODE_ARGS,
+  });
 }
 
 // Fails each job once at most: the first failure is retried by hand while the rest of

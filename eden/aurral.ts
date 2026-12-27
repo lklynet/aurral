@@ -63,10 +63,10 @@ export async function withAurral<Result>(
   ports: Ports,
   env: Record<string, string>,
   task: () => Promise<Result>,
-  execArgv: string[] = [],
+  { cwd = REPO_ROOT, execArgv = [] }: { cwd?: string; execArgv?: string[] } = {},
 ) {
   const backend = spawn(process.execPath, [...execArgv, "backend/server.ts"], {
-    cwd: REPO_ROOT,
+    cwd,
     env: childEnv({ ...env, PORT: String(ports.aurralApi) }),
     stdio: ["ignore", "ignore", "inherit", "ipc"],
   });
