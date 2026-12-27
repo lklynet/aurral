@@ -1024,8 +1024,8 @@ function modelImport({ occupant, queued, disk, preserve }: ImportHistory) {
     second: isFree || fails ? null : "song",
     others: [],
     downloadStays,
-    // Moving a download costs no copy, and a kept one never shares its bytes
-    // with the song, whose tags Aurral edits.
+    // A move costs no copy. A kept download gets one, because Aurral edits the
+    // song's tags.
     moved: isEarlierTry ? occupant === "link" : !preserve && !fails && !disk.startsWith("two"),
     warned: isUndeletable ? [{ isDownload: true, reason: "EACCES" }] : [],
   };
@@ -1182,7 +1182,7 @@ oracleProperty({
   owns: ["backend/services/downloadUtils.ts#commitDownloadedFile"],
   law: {
     statement:
-      "For every import, the song ends up in its folder once and no other file there changes. An import keeps the file that already has the song's name only when that file is a regular file with the same bytes, was placed no earlier than the job was queued, isn't the download reached through another path, and the job isn't an upgrade. Otherwise it adds the song beside that file as \"(2)\". The download is then removed, unless the import must keep it. If Aurral may not delete it, the import still succeeds and logs which download stayed and why. A download on the same drive is moved without a copy, and one the import must keep never shares its file with the song. An import that fails leaves the download and the folder as they were.",
+      "For every import that succeeds, the song is at the path it returns, at most one file was added to the folder, and no other file there changed. An import keeps the file that already has the song's name only when that file is a regular file with the same bytes, was placed no earlier than the job was queued, isn't the download reached through another path, and the job isn't an upgrade. Otherwise it adds the song beside that file as \"(2)\". The download is then removed, unless the import must keep it. If Aurral may not delete it, the import still succeeds and logs which download stayed and why. When it places the song, it moves a download on the same drive without a copy, and copies one the import must keep. An import that fails leaves the download and the folder as they were.",
     authority:
       "https://github.com/lklynet/aurral/pull/3260, awaiting approval by Lee (GitHub lklynet)",
     limits:
