@@ -596,6 +596,58 @@ const selectFailedTrackRequestsStmt = db.prepare<[number], DownloadJobsRow>(`
           OR other.status IN ('pending', 'downloading', 'blocked', 'cancel_requested'))
     )
 `);
+const activeMbidStmt = (col: "album_mbid" | "artist_mbid", indexName: string) =>
+  db
+    .prepare<[string], string>(
+      `SELECT DISTINCT job.${col}
+       FROM json_each(?) AS wanted
+       CROSS JOIN ${JOBS_TABLE} AS job INDEXED BY ${indexName}
+       WHERE job.owner_type = 'library'
+         AND job.status IN ('pending', 'downloading')
+         AND job.request_group_id IS NOT NULL
+         AND job.${col} IS NOT NULL
+         AND lower(trim(job.${col})) = wanted.value`,
+    )
+    .pluck();
+const selectActiveLibraryAlbumsStmt = activeMbidStmt(
+  "album_mbid",
+  "idx_download_jobs_library_album_mbid",
+);
+const selectActiveLibraryArtistsStmt = activeMbidStmt(
+  "artist_mbid",
+  "idx_download_jobs_library_artist_mbid",
+);
+type ScopedLibraryRow = LibraryRef & { id: string; status: string };
+const selectScopedLibraryByMbidStmt = db.prepare<[string], ScopedLibraryRow>(
+  `SELECT job.id, job.track_mbid, job.artist_name, job.track_name, job.album_mbid, job.album_name, job.status
+   FROM json_each(?) AS wanted
+   CROSS JOIN ${JOBS_TABLE} AS job INDEXED BY idx_download_jobs_library_track_mbid
+   WHERE job.owner_type = 'library'
+     AND job.upgrade_for_job_id IS NULL
+     AND job.track_mbid IS NOT NULL
+     AND job.status IN ('pending', 'downloading', 'blocked', 'failed')
+     AND lower(trim(job.track_mbid)) = wanted.value
+   ORDER BY job.created_at DESC, job.rowid DESC`,
+);
+const selectScopedLibraryByNameStmt = db.prepare<[string], ScopedLibraryRow>(
+  `SELECT job.id, job.track_mbid, job.artist_name, job.track_name, job.album_mbid, job.album_name, job.status
+   FROM json_each(?) AS wanted
+   CROSS JOIN ${JOBS_TABLE} AS job INDEXED BY idx_download_jobs_library_state_name
+   WHERE job.owner_type = 'library'
+     AND job.upgrade_for_job_id IS NULL
+     AND job.status IN ('pending', 'downloading', 'blocked', 'failed')
+     AND lower(trim(coalesce(job.track_name, ''))) = wanted.value
+   ORDER BY job.created_at DESC, job.rowid DESC`,
+);
+const selectScopedLibraryByUnicodeNameStmt = db.prepare<[], ScopedLibraryRow>(
+  `SELECT id, track_mbid, artist_name, track_name, album_mbid, album_name, status
+   FROM ${JOBS_TABLE} INDEXED BY idx_download_jobs_library_state_unicode_name
+   WHERE owner_type = 'library'
+     AND upgrade_for_job_id IS NULL
+     AND status IN ('pending', 'downloading', 'blocked', 'failed')
+     AND (track_name GLOB '*[^ -~]*' OR length(track_name) <> length(CAST(track_name AS BLOB)))
+   ORDER BY created_at DESC, rowid DESC`,
+);
 const selectLibraryIssuesStmt = db.prepare<
   [],
   LibraryRef & { id: string; status: "blocked" | "failed" }
@@ -635,6 +687,36 @@ const selectActiveUpgradesByAlbumMbidStmt = db.prepare<[string], Pick<DownloadJo
 const selectAllStmt = db.prepare<[], DownloadJobsRow>(
   `SELECT * FROM ${JOBS_TABLE} ORDER BY created_at ASC, rowid ASC`,
 );
+const normalizeTargetKeys = (values: readonly (string | null | undefined)[] = []) => [
+  ...new Set(values.map(trackNameKey).filter(Boolean)),
+];
+
+const queryTargetRows = <Row>(
+  stmt: { all: (arg: string) => Row[] },
+  values?: readonly string[],
+) => {
+  const keys = normalizeTargetKeys(values);
+  return keys.length ? stmt.all(JSON.stringify(keys)) : [];
+};
+
+function selectScopedLibraryRowsByTrackNames(
+  trackNames: readonly (string | null | undefined)[] = [],
+) {
+  const normalized = normalizeTargetKeys(trackNames);
+  const asciiNames = normalized.filter((name) => !/[^\x20-\x7e]/.test(name));
+  const rows = queryTargetRows(selectScopedLibraryByNameStmt, asciiNames);
+  if (asciiNames.length === normalized.length) return rows;
+  const wanted = new Set(normalized);
+  const seen = new Set(rows.map((row) => row.id));
+  for (const row of selectScopedLibraryByUnicodeNameStmt.all()) {
+    if (!seen.has(row.id) && wanted.has(trackNameKey(row.track_name))) {
+      seen.add(row.id);
+      rows.push(row);
+    }
+  }
+  return rows;
+}
+
 const trackNameKey = (value: unknown) =>
   String(value || "")
     .trim()
@@ -2987,6 +3069,35 @@ export class DownloadTracker {
 
   getActiveLibraryRefs() {
     return selectActiveLibraryRefsStmt.all();
+  }
+
+  getLibraryDownloadStateFor(
+    targets: Record<
+      "albums" | "artists" | "trackMbids" | "trackNames",
+      readonly string[] | undefined
+    >,
+  ) {
+    const seen = new Set<string>();
+    const tracks: (LibraryRef & { status: "pending" | "downloading" })[] = [];
+    const issues: (LibraryRef & { id: string; status: "blocked" | "failed" })[] = [];
+    for (const row of [
+      ...queryTargetRows(selectScopedLibraryByMbidStmt, targets.trackMbids),
+      ...selectScopedLibraryRowsByTrackNames(targets.trackNames),
+    ]) {
+      if (!row.id || seen.has(row.id)) continue;
+      seen.add(row.id);
+      if (row.status === "pending" || row.status === "downloading") {
+        tracks.push({ ...row, status: row.status });
+      } else if (row.status === "blocked" || row.status === "failed") {
+        issues.push({ ...row, id: row.id, status: row.status });
+      }
+    }
+    return {
+      albums: queryTargetRows(selectActiveLibraryAlbumsStmt, targets.albums),
+      artists: queryTargetRows(selectActiveLibraryArtistsStmt, targets.artists),
+      tracks,
+      issues,
+    };
   }
 
   getByAlbumMbids(albumMbids: Iterable<unknown>) {

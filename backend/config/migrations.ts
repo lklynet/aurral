@@ -2221,6 +2221,29 @@ const forgetFinishedUpgrades: Migration = (db) =>
     DELETE FROM jobs WHERE kind = 'playback-server-cleanup' AND state = 'pending';
   `);
 
+const indexLibraryDownloadTargets: Migration = (db) =>
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_library_album_mbid
+      ON download_jobs(lower(trim(album_mbid)))
+      WHERE owner_type = 'library' AND album_mbid IS NOT NULL AND status IN ('pending', 'downloading');
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_library_artist_mbid
+      ON download_jobs(lower(trim(artist_mbid)))
+      WHERE owner_type = 'library' AND artist_mbid IS NOT NULL AND status IN ('pending', 'downloading');
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_library_track_mbid
+      ON download_jobs(lower(trim(track_mbid)))
+      WHERE owner_type = 'library' AND track_mbid IS NOT NULL AND upgrade_for_job_id IS NULL
+        AND status IN ('pending', 'downloading', 'blocked', 'failed');
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_library_state_name
+      ON download_jobs(lower(trim(coalesce(track_name, ''))))
+      WHERE owner_type = 'library' AND upgrade_for_job_id IS NULL
+        AND status IN ('pending', 'downloading', 'blocked', 'failed');
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_library_state_unicode_name
+      ON download_jobs(id)
+      WHERE owner_type = 'library' AND upgrade_for_job_id IS NULL
+        AND status IN ('pending', 'downloading', 'blocked', 'failed')
+        AND (track_name GLOB '*[^ -~]*' OR length(track_name) <> length(CAST(track_name AS BLOB)));
+  `);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -2315,6 +2338,7 @@ export const migrations: Migration[] = [
   keepAlbumOwnershipInManagement,
   keepLibraryFolderFromOldNames,
   forgetFinishedUpgrades,
+  indexLibraryDownloadTargets,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {
