@@ -828,7 +828,9 @@ async function pollSearch(
     return { done: true, data: null } as const;
   });
   if (result.done) {
-    searchResults.set(search.query, slskdClient.flattenSearchResults(result.data));
+    // A cancelled poll comes back without files, which says nothing about the query.
+    if (!options?.shouldCancel?.())
+      searchResults.set(search.query, slskdClient.flattenSearchResults(result.data));
     return { kind: "done", deleted: monitor.deleted } as const;
   }
   // While a search is queued, monitor.startedAt is when it was created.
