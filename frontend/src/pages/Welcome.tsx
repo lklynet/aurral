@@ -31,17 +31,21 @@ import "./Settings/settings.css";
 const WelcomeHistory = lazy(() => import("./WelcomeHistory"));
 const SettingsModal = lazy(() => import("./Settings/SettingsModal"));
 
+// A page served over HTTPS already has a domain, a reverse proxy or Tailscale in front of it.
+const mayNeedConnect = onThisComputer || window.location.protocol === "http:";
+
 function AwayFromHome() {
   const { data } = useQuery(connectStatusQueryOptions);
+  if (!onThisComputer && !data?.available) return null;
   return (
     <section className="onboarding-section" aria-label="Away from home">
       <h3 className="onboarding-section__title">Away from home</h3>
       <div className="settings-card">
         <div className="onboarding-pitch">
           <p>
-            Play your music on your phone anywhere, with no router setup. Aurral Connect gives this
-            computer an address like <code>home.aurral.dev</code>. It works while Aurral is running
-            and this computer is awake.
+            Play your music on your phone anywhere, with no router setup. Aurral Connect gives this{" "}
+            {onThisComputer ? "computer" : "server"} an address like <code>home.aurral.dev</code>.
+            {onThisComputer && " It works while Aurral is running and this computer is awake."}
           </p>
           <p>14 days free, no card. Then $5/month or $50/year for up to 3 servers.</p>
         </div>
@@ -167,7 +171,7 @@ function WelcomeActions({
 }
 
 function ArtistPicker({ imported }: { imported: string | null }) {
-  const { hasPermission } = useAuth();
+  const { user } = useAuth();
   const { grid, picks, text, setText, search, toggle, save } = useArtistPicks();
   const atLimit = picks.length >= DISCOVERY_FEEDBACK_LIMIT;
 
@@ -225,7 +229,7 @@ function ArtistPicker({ imported }: { imported: string | null }) {
           Couldn’t load some related artists. You can still continue.
         </p>
       )}
-      {onThisComputer && hasPermission("accessSettings") && <AwayFromHome />}
+      {mayNeedConnect && user?.role === "admin" && <AwayFromHome />}
       <WelcomeActions imported={imported} hasPicks={picks.length > 0} save={save} />
     </>
   );
