@@ -11,7 +11,7 @@ import { useAurralAccount } from "../../../contexts/AurralAccountContext";
 import { useToast } from "../../../contexts/ToastContext";
 import { SettingsLink } from "../../../navigation/settingsRoute";
 import { queryKeys } from "../../../queryClient.ts";
-import { connectStatusQueryOptions } from "../../../queryOptions.ts";
+import { connectAccountQueryOptions, connectStatusQueryOptions } from "../../../queryOptions.ts";
 import { connectClient } from "../../../utils/api/clients/connect.ts";
 import { readApiError } from "../../../utils/api/errors.ts";
 import { onThisComputer } from "../../../utils/desktop.ts";
@@ -105,8 +105,7 @@ function SetupIntro() {
 
 function useConnectAccount(userId: number | undefined, polling = false) {
   return useQuery({
-    queryKey: queryKeys.connectAccount(userId),
-    queryFn: ({ signal }) => parseResponse(connectClient.account.$get({}, { init: { signal } })),
+    ...connectAccountQueryOptions(userId),
     enabled: userId != null,
     refetchOnWindowFocus: "always",
     refetchInterval: polling ? 3000 : false,

@@ -16,11 +16,13 @@ import { useAuth } from "../contexts/AuthContext";
 import { usePluginPlacements } from "../hooks/usePluginActions.ts";
 import { usePlaylistStatusQuery } from "../hooks/usePlaylistStatusQuery";
 import { DEFAULT_SHOWS_FILTER } from "../navigation/showsNavConfig";
+import { useConnectTrial } from "../hooks/useConnectTrial.ts";
 import { useSupporter } from "../hooks/useSupporter";
 import { useThemeDocument } from "../hooks/useThemeDocument";
 import { SidebarLogo } from "./SidebarLogo";
 import TooltipButton from "./TooltipButton";
 import SidebarPlaylists from "./SidebarPlaylists";
+import { ConnectTrialNotice } from "./ConnectTrialNotice";
 import { SupporterPrompt } from "./SidebarSupporter";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import { useMediaQuery } from "../hooks/useMediaQuery.ts";
@@ -156,8 +158,14 @@ function isSidebarItemActive(
 
 function useSidebarSupporter(isDesktop: boolean) {
   const afterPaint = useAfterPaint();
-  const { data } = useSupporter(!GUEST && isDesktop && afterPaint);
-  return { supporter: data?.supporter === true, showPrompt: isDesktop && data?.showPrompt };
+  const enabled = !GUEST && isDesktop && afterPaint;
+  const { data } = useSupporter(enabled);
+  const trial = useConnectTrial(enabled);
+  return {
+    supporter: data?.supporter === true,
+    showPrompt: isDesktop && data?.showPrompt,
+    trial: isDesktop ? trial : null,
+  };
 }
 
 function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
@@ -177,8 +185,9 @@ function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
     enabled: hasPlaylistAccess,
   });
   const isDesktop = useMediaQuery("(min-width: 768px)");
-  const { supporter, showPrompt } = useSidebarSupporter(isDesktop);
+  const { supporter, showPrompt, trial } = useSidebarSupporter(isDesktop);
   const isIcons = mode === "icons" && isDesktop;
+  const compact = isIcons || width < 172;
   const positionSidebarTooltip = useCallback((event: SyntheticEvent<HTMLElement>) => {
     const link = event.currentTarget;
     const rect = link.getBoundingClientRect();
@@ -220,7 +229,11 @@ function Sidebar({ mode, width = 208, onToggle }: SidebarProps) {
             />
           </div>
 
-          {showPrompt && <SupporterPrompt compact={isIcons || width < 172} />}
+          {trial ? (
+            <ConnectTrialNotice trial={trial} compact={compact} />
+          ) : (
+            showPrompt && <SupporterPrompt compact={compact} />
+          )}
           {hasPlaylistAccess && (
             <SidebarPlaylists
               status={playlistStatus}
