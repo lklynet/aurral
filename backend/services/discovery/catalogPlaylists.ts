@@ -43,6 +43,7 @@ import {
 } from "./editorialScoring.ts";
 import { getBlockedArtistKeys } from "./feedback.ts";
 import { getBlockedTagKeys, hasBlockedTag } from "./blockedTags.ts";
+import { interleaveLists } from "./helpers.ts";
 import { seededRandom } from "./mixes.ts";
 import { playlistTaste } from "./playlistTaste.ts";
 import {
@@ -57,6 +58,9 @@ const WEEK = 7 * 86_400_000;
 const ROTATION_WEEKS = 5;
 const MORE_LIKE_POOL = EDITION_SIZE * 2;
 const HEARD_ARTIST_PENALTY = 5;
+const MORE_LIKE_PICKS = 12;
+// A pick lists the artists that led to it, strongest first. Later ones say little about its sound.
+const LEADING_ARTISTS = 2;
 const GENRE_LIMIT = 32;
 const FOR_YOU_LIMIT = 12;
 const VARIOUS_ARTISTS_MBID = "89ad4ac3-39f7-470e-963a-56509c546377";
@@ -220,6 +224,32 @@ async function addSimilarArtists(seed: Artist, taste: Taste, candidates: MoreLik
   }
 }
 
+/** The listener's For You picks that also belong next to this artist, best match first. */
+function pickedNear(seed: Artist, taste: Taste) {
+  const similar = new Set(seed.similar.map(({ id }) => id));
+  const genres = new Set(seed.genres.map(genreKey));
+  return taste.recommendations
+    .flatMap(({ id, tags, sourceArtists }) => {
+      if (!id || !UUID_REGEX.test(id)) return [];
+      const ledHere = sourceArtists
+        ?.slice(0, LEADING_ARTISTS)
+        .some((name) => isSameArtist({ name }, seed));
+      return similar.has(id) || (ledHere && tags?.some((tag) => genres.has(genreKey(tag))))
+        ? [id]
+        : [];
+    })
+    .slice(0, MORE_LIKE_PICKS);
+}
+
+async function pickedTracks(seed: Artist, taste: Taste) {
+  const artists = await Promise.all(
+    pickedNear(seed, taste).map((id) => getArtistByMbid(id).catch(() => null)),
+  );
+  return artists.flatMap((artist) =>
+    artist ? artistCatalogTracks(artist, 2).map((track) => ({ track, genres: artist.genres })) : [],
+  );
+}
+
 // Candidates arrive closest first. Each week some get a new draw, so the playlist
 // changes gradually and leans toward artists the listener hasn't played.
 function drawMoreLike(candidates: CatalogTrack[], seed: Artist, taste: Taste, week: number) {
@@ -258,10 +288,15 @@ async function buildMoreLikeTracks(
   week: number,
 ) {
   const candidates = createMoreLikeCandidates(seed, taste);
-  await addRelatedTracks(seed, candidates);
+  const picks = createMoreLikeCandidates(seed, taste);
+  const [picked] = await Promise.all([
+    pickedTracks(seed, taste),
+    addRelatedTracks(seed, candidates),
+  ]);
+  for (const { track, genres } of picked) picks.add(track, genres);
   const related = new Set(candidates.tracks);
   if (candidates.tracks.length < MORE_LIKE_POOL) await addSimilarArtists(seed, taste, candidates);
-  const drawn = drawMoreLike(candidates.tracks, seed, taste, week);
+  const drawn = drawMoreLike(interleaveLists(picks.tracks, candidates.tracks), seed, taste, week);
   let tracks = fillMoreLike(drawn);
   const listenBrainzSeed = tracks.some((track) => related.has(track)) ? seed.name : null;
   const pool = tracks.length < EDITION_SIZE && poolKey ? await getPlaylistPool(poolKey) : null;
