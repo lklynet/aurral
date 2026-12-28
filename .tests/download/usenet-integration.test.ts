@@ -484,6 +484,17 @@ test("Usenet sends Prowlarr a music search where supported, then cleaned text", 
     assert.deepEqual(guids(umlautCandidates), ["gruesse"]);
     assert.equal(newznabQueryText("मंगल गीत"), "मंगल गीत");
     assert.equal(newznabQueryText("Björk"), "Bjork");
+    assert.equal(newznabQueryText("T\u2060ouching the Sky"), "Touching the Sky");
+    const joinedTitle = rankUsenetReleases(
+      [
+        releaseFixture({
+          title: "Rauw Alejandro - Touching the Sky FLAC",
+          downloadUrl: "https://nzb.invalid/joined-title",
+        }),
+      ],
+      { artistName: "Rauw Alejandro", trackName: "T\u2060ouching the Sky" },
+    );
+    assert.equal(joinedTitle[0]?.releaseAdmissible, true);
   } finally {
     await server.close();
   }

@@ -34,7 +34,7 @@ type MatchPolicy = {
 };
 
 export const MATCH_POLICY: MatchPolicy = Object.freeze({
-  version: "aurral-native-6",
+  version: "aurral-native-7",
   maxDurationGapMs: MAX_DURATION_GAP_MS,
   selectedDurationGapMs: 2000,
   minTitleSimilarity: 0.7,
@@ -304,8 +304,9 @@ function coreArtist(name: string | null | undefined) {
 // their artists. "AC/DC" has no spaces around its slash and stays whole.
 function creditedArtists(credit: string | null | undefined) {
   const whole = coreArtist(credit);
-  const parts = whole
-    .split(/\s*[,;]\s*|\s+(?:&|\/|x|×)\s+/iu)
+  const groups = whole.split(/\s*[,;]\s*/u);
+  const parts = groups
+    .flatMap((group) => [group, ...group.split(/\s+(?:&|\/|x|×)\s+/iu)])
     .map((part) => part.trim())
     .filter(Boolean);
   return [...new Set([whole, ...parts])];
@@ -440,7 +441,7 @@ function toPreparedTitleVariant(
     releaseYear == null ? raw : stripVersionYear(raw, releaseYear),
   );
   const core = normalizeMatchText(stripped);
-  const key = exactTitleText(stripped);
+  const key = normalizeNumberedPart(exactTitleText(stripped));
   if (!key) return null;
   const mixed = isMixedScript(stripped);
   const renditions = mixed
@@ -493,6 +494,7 @@ export function prepareRecordingRequest(request: RecordingRequest) {
       secondaryTypes: asNames(request.secondaryTypes),
       releaseTracks: request.releaseTracks,
     }),
+    titleKey: titleKey(request.title, request.releaseYear),
     performerKeys: requestedArtistKeys(requestPerformers(request)),
   };
 }
@@ -713,6 +715,18 @@ function collectTitleAndVariantContradictions(
 ) {
   if (hasPreparedNonLatinTitleContradiction(prepared, candidate.title, policy.minTitleSimilarity)) {
     contradictions.push("title");
+  }
+  const requestedPart = numberedPart(prepared.titleKey);
+  if (
+    requestedPart &&
+    [candidate.title, candidate.fileNameTitle].some((title) => {
+      const offeredPart = numberedPart(titleKey(title, prepared.releaseYear));
+      return (
+        offeredPart && offeredPart[1] === requestedPart[1] && offeredPart[2] !== requestedPart[2]
+      );
+    })
+  ) {
+    contradictions.push("numbered-part");
   }
   const offeredTitle = [candidate.versionTitle || candidate.title, candidate.fileNameTitle]
     .filter(Boolean)
@@ -1069,10 +1083,20 @@ export function verifyDownloadedRecording(
   return { decision, ...result, policyVersion: policy.version };
 }
 
+function normalizeNumberedPart(key: string) {
+  return key.replace(/ pt (\d+)$/u, " part $1");
+}
+
+function numberedPart(key: string) {
+  return /^(.+) part (\d+)$/u.exec(key);
+}
+
 // The comparable core of a title, without versions, guests, and promotion.
 export function titleKey(title: string | null | undefined, releaseYear?: unknown) {
-  return titleMatchText(
-    coreMatchTitle(releaseYear == null ? title : stripVersionYear(title, releaseYear)),
+  return normalizeNumberedPart(
+    titleMatchText(
+      coreMatchTitle(releaseYear == null ? title : stripVersionYear(title, releaseYear)),
+    ),
   );
 }
 
