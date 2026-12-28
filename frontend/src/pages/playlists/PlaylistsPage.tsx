@@ -138,7 +138,7 @@ export default function PlaylistsPage() {
         </div>
       );
     }
-    if (staticPlaylists.length === 0) {
+    if (staticPlaylists.length === 0 && folders.length === 0) {
       return (
         <div className="native-library-state">
           <strong>No playlists yet</strong>
