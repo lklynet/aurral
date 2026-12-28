@@ -891,6 +891,26 @@ test("a recording ID tag only counts as a MusicBrainz ID, including one merged i
   );
 });
 
+test("a file name that puts the artist and album before the title is read by its title", async () => {
+  const validate = (fileName: string) =>
+    validateDownloadedTrackFile({
+      request: { artistName: "Nirvana", trackName: "Drain You", durationMs: 223733 },
+      filePath: `/staging/${fileName}`,
+      source: "soulseek",
+      options: {
+        parseFile: stubParseFile(stubParsed({ title: "Drain You", artist: "Nirvana" }, 224)),
+      },
+    });
+  assert.equal(
+    (await validate("Nirvana [Nevermind] 08 - Drain You.flac")).decision,
+    POST_DOWNLOAD_DECISIONS.VERIFIED,
+  );
+  assert.equal(
+    (await validate("Nirvana [Nevermind] 05 - Lithium.flac")).decision,
+    POST_DOWNLOAD_DECISIONS.CONFLICTED,
+  );
+});
+
 test("a collaboration credit preserves the duo's name on another official album", async () => {
   const validate = (artist: string, duration: number) =>
     validateDownloadedTrackFile({
@@ -926,26 +946,6 @@ test("a collaboration credit preserves the duo's name on another official album"
   assert.notEqual(
     (await validate("Suzan & Freek, Snelle", 171)).decision,
     POST_DOWNLOAD_DECISIONS.VERIFIED,
-  );
-});
-
-test("a file name that puts the artist and album before the title is read by its title", async () => {
-  const validate = (fileName: string) =>
-    validateDownloadedTrackFile({
-      request: { artistName: "Nirvana", trackName: "Drain You", durationMs: 223733 },
-      filePath: `/staging/${fileName}`,
-      source: "soulseek",
-      options: {
-        parseFile: stubParseFile(stubParsed({ title: "Drain You", artist: "Nirvana" }, 224)),
-      },
-    });
-  assert.equal(
-    (await validate("Nirvana [Nevermind] 08 - Drain You.flac")).decision,
-    POST_DOWNLOAD_DECISIONS.VERIFIED,
-  );
-  assert.equal(
-    (await validate("Nirvana [Nevermind] 05 - Lithium.flac")).decision,
-    POST_DOWNLOAD_DECISIONS.CONFLICTED,
   );
 });
 
@@ -1918,61 +1918,6 @@ test("two tracks with the same title on one album each take the file at their ow
   }
 });
 
-test("titles made only of punctuation each take their own tagged file (#2635)", async () => {
-  const titles = ["/", "\\", "…", "Song"];
-  const filePaths = titles.map((_, index) => `/staging/0${index + 1} - _.flac`).toReversed();
-  const parseFile = async (path: string) => {
-    const track = Number(path.slice(9, 11));
-    return stubParsed(
-      { title: titles[track - 1], artist: "YAYAYI", album: "YAYAYI", track },
-      200 + track,
-    );
-  };
-  const requestFor = (index: number) => ({
-    artistName: "YAYAYI",
-    trackName: titles[index],
-    albumName: "YAYAYI",
-    durationMs: 201000 + index * 1000,
-    trackNumber: index + 1,
-    albumTrackTitles: titles,
-  });
-  for (const index of titles.keys()) {
-    const selection = await selectVerifiedDownloadedFile({
-      request: requestFor(index),
-      filePaths,
-      source: "soulseek",
-      options: { parseFile },
-    });
-    assert.equal(selection.filePath, `/staging/0${index + 1} - _.flac`, titles[index]);
-  }
-  const other = await validateDownloadedTrackFile({
-    request: { ...requestFor(0), albumName: null, trackNumber: null },
-    filePath: "/staging/02 - _.flac",
-    source: "soulseek",
-    options: { parseFile },
-  });
-  assert.equal(other.decision, POST_DOWNLOAD_DECISIONS.CONFLICTED);
-});
-
-test("a MusicBrainz release track ID is not read as a conflicting recording ID (#2635)", async () => {
-  const validated = await validateDownloadedTrackFile({
-    request: {
-      artistName: "The Band",
-      trackName: "Song",
-      durationMs: 200000,
-      recordingMbid: ISRC_FIRST,
-    },
-    filePath: "/staging/01 Song.flac",
-    source: "soulseek",
-    options: {
-      parseFile: stubParseFile(
-        stubParsed({ title: "Song", artist: "The Band", mbReleaseTrackId: ISRC_SECOND }, 200),
-      ),
-    },
-  });
-  assert.equal(validated.decision, POST_DOWNLOAD_DECISIONS.VERIFIED);
-});
-
 test("numbered song parts allow standard abbreviations and reject a different part", async () => {
   const validate = (title: string, filePath = "/staging/12.flac", duration = 74.533) =>
     validateDownloadedTrackFile({
@@ -2048,4 +1993,59 @@ test("a dated named remix can include its credited guest beside the year", async
   ]) {
     assert.equal(result.valid, false);
   }
+});
+
+test("titles made only of punctuation each take their own tagged file (#2635)", async () => {
+  const titles = ["/", "\\", "…", "Song"];
+  const filePaths = titles.map((_, index) => `/staging/0${index + 1} - _.flac`).toReversed();
+  const parseFile = async (path: string) => {
+    const track = Number(path.slice(9, 11));
+    return stubParsed(
+      { title: titles[track - 1], artist: "YAYAYI", album: "YAYAYI", track },
+      200 + track,
+    );
+  };
+  const requestFor = (index: number) => ({
+    artistName: "YAYAYI",
+    trackName: titles[index],
+    albumName: "YAYAYI",
+    durationMs: 201000 + index * 1000,
+    trackNumber: index + 1,
+    albumTrackTitles: titles,
+  });
+  for (const index of titles.keys()) {
+    const selection = await selectVerifiedDownloadedFile({
+      request: requestFor(index),
+      filePaths,
+      source: "soulseek",
+      options: { parseFile },
+    });
+    assert.equal(selection.filePath, `/staging/0${index + 1} - _.flac`, titles[index]);
+  }
+  const other = await validateDownloadedTrackFile({
+    request: { ...requestFor(0), albumName: null, trackNumber: null },
+    filePath: "/staging/02 - _.flac",
+    source: "soulseek",
+    options: { parseFile },
+  });
+  assert.equal(other.decision, POST_DOWNLOAD_DECISIONS.CONFLICTED);
+});
+
+test("a MusicBrainz release track ID is not read as a conflicting recording ID (#2635)", async () => {
+  const validated = await validateDownloadedTrackFile({
+    request: {
+      artistName: "The Band",
+      trackName: "Song",
+      durationMs: 200000,
+      recordingMbid: ISRC_FIRST,
+    },
+    filePath: "/staging/01 Song.flac",
+    source: "soulseek",
+    options: {
+      parseFile: stubParseFile(
+        stubParsed({ title: "Song", artist: "The Band", mbReleaseTrackId: ISRC_SECOND }, 200),
+      ),
+    },
+  });
+  assert.equal(validated.decision, POST_DOWNLOAD_DECISIONS.VERIFIED);
 });
