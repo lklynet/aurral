@@ -52,14 +52,6 @@
   margin-inline: 0;
 }
 
-.playlist-folders__switch {
-  margin-left: auto;
-}
-
-.playlist-folders__switch[aria-pressed="true"] {
-  background: var(--aurral-surface-hover);
-}
-
 .playlist-folders__row .native-library-item-menu__trigger {
   min-width: 2.75rem;
   min-height: 2.75rem;
