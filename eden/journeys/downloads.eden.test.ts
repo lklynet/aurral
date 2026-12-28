@@ -584,7 +584,7 @@ test("a playlist track with a source video ID downloads that exact video", async
     name: trackName,
     tracks: [
       {
-        artistName: "Wrong Artist",
+        artistName: release.artist,
         trackName,
         albumName: "Wrong Album",
         durationMs: sample.durationMs,
