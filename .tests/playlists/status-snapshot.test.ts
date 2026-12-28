@@ -105,6 +105,15 @@ test("playlists containing a track include pending download jobs", async () => {
   assert.deepEqual(getPlaylistsContainingTrack(null, { ...track, trackName: "Airbag" }), []);
 });
 
+test("a playlist imported from YouTube is found by its songs' names", () => {
+  const song = { artistName: "Kate Bush", trackName: "Cloudbusting" };
+  const playlist = flowPlaylistConfig.createStaticPlaylist({
+    name: "YouTube Mix",
+    tracks: [{ ...song, sourceVideoId: "aaaaaaaaaaa" }],
+  });
+  assert.deepEqual(getPlaylistsContainingTrack(null, song), [{ id: playlist.id, jobId: null }]);
+});
+
 test("status snapshot trackCount includes failed download jobs", async () => {
   const { downloadTracker } =
     await import("../../backend/services/downloadJobs/downloadTracker.ts");

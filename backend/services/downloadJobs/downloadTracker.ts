@@ -296,6 +296,7 @@ const SUMMARY_COLUMNS = [
   "started_by_playlist",
   "final_path",
   "upgrade_for_job_id",
+  "source_video_id",
 ] as const;
 type SummaryRow = Pick<DownloadJobsRow, (typeof SUMMARY_COLUMNS)[number]>;
 type WantedRow = SummaryRow & Pick<DownloadJobsRow, "created_at">;
@@ -691,6 +692,7 @@ function rowToSummary(row: SummaryRow) {
     playlistType: row.owner_type || row.owner_id,
     startedByPlaylist: row.started_by_playlist || null,
     upgradeForJobId: row.upgrade_for_job_id || null,
+    sourceVideoId: row.source_video_id || null,
   };
   return Object.assign(summary, storedJobState(row));
 }
@@ -785,6 +787,7 @@ const STORED_FIELDS = {
   qualityUpgradeMisses: plain("quality_upgrade_misses"),
   upgradeForJobId: text("upgrade_for_job_id"),
   manualReplacementSearch: flag("manual_replacement_search"),
+  sourceVideoId: text("source_video_id"),
 };
 type StoredFields = {
   [Key in keyof typeof STORED_FIELDS]: ReturnType<(typeof STORED_FIELDS)[Key]["read"]>;
@@ -1008,6 +1011,7 @@ const trackFieldsOf = (track: Partial<DownloadTrackInput>) => ({
   albumTrackCount: normalizePositiveInteger(track.albumTrackCount),
   albumTrackTitles: normalizeStringList(track.albumTrackTitles),
   artistAliases: normalizeStringList(track.artistAliases),
+  sourceVideoId: trimOrNull(track.sourceVideoId),
 });
 
 const placeOn = (release: ReleaseManifest, index: number) => {
@@ -1071,6 +1075,7 @@ export const pipelineTrackOf = (job: Omit<DownloadJob, "playlistId" | "playlistT
   albumTrackCount: job.albumTrackCount,
   albumTrackTitles: job.albumTrackTitles,
   artistAliases: job.artistAliases,
+  sourceVideoId: job.sourceVideoId ?? null,
 });
 
 function buildPipelinePayload(job: DownloadJob) {
@@ -1312,6 +1317,11 @@ export class DownloadTracker {
     const job = this.getJob(id);
     if (!job || job.startedByPlaylist === startedByPlaylist) return false;
     return saveFields(id, { startedByPlaylist });
+  }
+
+  fillSourceVideoId(id: string | null | undefined, sourceVideoId: string | null | undefined) {
+    const job = sourceVideoId ? this.getJob(id) : null;
+    if (job && !job.sourceVideoId) saveFields(job.id, { sourceVideoId });
   }
 
   setAlbumGrabAttempted(id: string, albumGrabAttempted: boolean) {

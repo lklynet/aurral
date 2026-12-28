@@ -132,8 +132,8 @@ test("validateYoutubePlaylistId accepts raw IDs but not URLs or malformed values
 test("client follows continuations, normalizes songs and videos, and reuses one session", async () => {
   const second = {
     contents: [
-      video({ id: "video-1", title: "Video Track", author: "Video Artist", seconds: 62 }),
-      song({ id: "duplicate-id", title: "Song One", artist: "Artist One", album: "Album One" }),
+      video({ id: "video000001", title: "Video Track", author: "Video Artist", seconds: 62 }),
+      song({ id: "song0000001", title: "Song One", artist: "Artist One", album: "Album One" }),
       { item_type: "podcast_show", id: "podcast", title: text("Podcast") },
       song({ id: "incomplete", title: "No Artist" }),
       { item_type: "non_music_track", id: "non-music", title: text("Non-music") },
@@ -151,7 +151,7 @@ test("client follows continuations, normalizes songs and videos, and reuses one 
     },
     contents: [
       song({
-        id: "song-1",
+        id: "song0000001",
         title: "Song One",
         artist: "Artist One",
         album: "Album One",
@@ -189,6 +189,8 @@ test("client follows continuations, normalizes songs and videos, and reuses one 
       { artistName: "Video Artist", trackName: "Video Track", albumName: null, durationMs: 62_000 },
     ],
   );
+  assert.equal(result.tracks[0]?.sourceVideoId, "song0000001");
+  assert.equal(result.tracks[1]?.sourceVideoId, "video000001");
   assert.deepEqual(result.stats, {
     sourceItems: 7,
     unavailable: 1,
@@ -209,6 +211,37 @@ test("client follows continuations, normalizes songs and videos, and reuses one 
 
   await client.getPlaylist("PLabcdefghij_456");
   assert.equal(getCreateCalls(), 1);
+});
+
+test("identical titles with different YouTube video IDs stay separate tracks", async () => {
+  const page = {
+    header: { title: text("Remixes") },
+    contents: [
+      song({
+        id: "aaaaaaaaaaa",
+        title: "Same Name",
+        artist: "Same Artist",
+        album: "Same Album",
+        seconds: 180,
+      }),
+      song({
+        id: "bbbbbbbbbbb",
+        title: "Same Name",
+        artist: "Same Artist",
+        album: "Same Album",
+        seconds: 180,
+      }),
+    ],
+  };
+  const { client } = makeClient([page]);
+  const result = await client.getPlaylist("PLabcdefghij_123");
+
+  assert.equal(result.tracks.length, 2);
+  assert.deepEqual(
+    result.tracks.map((track) => track.sourceVideoId),
+    ["aaaaaaaaaaa", "bbbbbbbbbbb"],
+  );
+  assert.equal(result.stats.duplicate, 0);
 });
 
 test("client reuses a recently loaded playlist instead of refetching every continuation", async () => {

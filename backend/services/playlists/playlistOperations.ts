@@ -25,6 +25,7 @@ import {
   buildImportTrackIdentity,
   buildPlaylistTrackIdentity,
   filterMissingPlaylistTracks,
+  normalizedSourceVideoId,
   normalizePlaylistTrack,
   recordingsConflict,
 } from "./playlistTracks.ts";
@@ -573,6 +574,7 @@ function mergePreservedPlaylistTrack(
       buildCoreTrackIdentity(track) === buildCoreTrackIdentity(current));
   return {
     ...track,
+    sourceVideoId: track.sourceVideoId ?? current.sourceVideoId,
     ...(sameTrack && {
       albumName: track.albumName || current.albumName,
       artistMbid: track.artistMbid || current.artistMbid,
@@ -582,6 +584,10 @@ function mergePreservedPlaylistTrack(
     }),
   };
 }
+
+// A video keeps its place in a synced playlist when its title changes.
+const sourceVideoKey = (track: PlaylistTrackInput) =>
+  normalizedSourceVideoId(track.sourceVideoId) ?? "";
 
 function matchCurrentTracks(
   current: StaticPlaylist["tracks"],
@@ -746,9 +752,18 @@ async function applyStaticPlaylistUpdateInsideLock({
     lockedPlaylist.tracks,
     normalizedTracks,
     mergeImportSource
-      ? [buildPlaylistTrackIdentity, buildImportTrackIdentity, buildCoreTrackIdentity]
+      ? [
+          sourceVideoKey,
+          buildPlaylistTrackIdentity,
+          buildImportTrackIdentity,
+          buildCoreTrackIdentity,
+        ]
       : [buildPlaylistTrackIdentity],
   );
+  // A kept download names its video first, so a same-named video gets its own.
+  for (const [index, { canonicalJobId }] of assigned) {
+    downloadTracker.fillSourceVideoId(canonicalJobId, normalizedTracks[index]?.sourceVideoId);
+  }
   const linked = await linkTracksToLibrary(
     normalizedTracks.filter((_, index) => !assigned.has(index)),
     {

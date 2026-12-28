@@ -355,6 +355,33 @@ test("album requests and upgrades of several tracks of a release try sources in 
   assert.equal(firstSource({ ...upgrade, albumGroupJobIds: [track] }), "slskd");
 });
 
+test("an imported video is tried first, then every other source in its own order", () => {
+  const sources = {
+    slskd: { enabled: true, url: "http://127.0.0.1:9", priority: 1 },
+    prowlarr: { enabled: true, url: "http://127.0.0.1:9", apiKey: "disposable" },
+    nzbget: { enabled: true, url: "http://127.0.0.1:9", priority: 2 },
+    ytdlp: { enabled: true, priority: 3 },
+  };
+  useSources(sources);
+  const configured = vi.spyOn(ytdlp, "isConfigured").mockImplementation(() => true);
+  const song = { artistName: "Video Band", trackName: "Video Song" };
+  const order = (sourceVideoId?: string) => {
+    const jobId = downloadTracker.addJob({ ...song, sourceVideoId }, sourceVideoId ?? "plain");
+    assert.ok(jobId);
+    const tried: (string | null | undefined)[] = [];
+    let payload = buildNextSourcePayload({ phase: "search", jobId });
+    while (payload?.source) {
+      tried.push(payload.source);
+      payload = buildNextSourcePayload(payload, payload.source);
+    }
+    return tried;
+  };
+  assert.deepEqual(order(), ["slskd", "usenet", "ytdlp"]);
+  assert.deepEqual(order("aaaaaaaaaaa"), ["ytdlp", "slskd", "usenet"]);
+  configured.mockImplementation(() => false);
+  assert.deepEqual(order("bbbbbbbbbbb"), ["slskd", "usenet"]);
+});
+
 // yt-dlp ranked above Soulseek, with every search logged in order and
 // whether a release attempt made it.
 function useQuickSources() {

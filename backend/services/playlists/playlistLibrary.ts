@@ -98,7 +98,7 @@ export const jobAlbumConflicts = (
 type PlaylistJobMatchFields = Pick<
   JobSummary,
   "artistName" | "trackName" | "albumName" | "albumMbid" | "trackMbid"
-> & { durationMs?: number | null };
+> & { durationMs?: number | null; sourceVideoId?: string | null };
 
 const playlistTrackMbid = (track: PlaylistTrackInput) =>
   String(track.trackMbid ?? track.recordingMbid ?? track.recordingId ?? track.mbid ?? "").trim();
@@ -317,6 +317,8 @@ function linkTrackToJobInTransaction({
   const existing = referenced ?? bestLibraryJob(index, track);
   if (existing) {
     keepFor(existing, startedByPlaylist);
+    downloadTracker.fillSourceVideoId(existing.id, track.sourceVideoId);
+    existing.sourceVideoId ||= track.sourceVideoId ?? null;
     if (download && existing !== referenced && canRequeue(existing)) queued.add(existing.id);
     return { reused: true, linkedTrack: { ...track, canonicalJobId: existing.id } };
   }

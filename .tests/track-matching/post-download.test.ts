@@ -137,6 +137,45 @@ test("an explicitly requested album version and a manual selection keep their id
   }
 });
 
+test("an exact playlist source ignores title and artist wording", async () => {
+  const parsed = stubParsed({ title: "Official Video", artist: "Official Channel" }, 248, {
+    lossless: false,
+    bitrate: 128000,
+    container: "MPEG",
+    codec: "MPEG 1 Layer 3",
+  });
+  const result = await validateDownloadedTrackFile({
+    request: GET_LUCKY,
+    filePath: "/staging/aaaaaaaaaaa.mp3",
+    source: "ytdlp",
+    options: { parseFile: stubParseFile(parsed), exactSource: true },
+  });
+  assert.equal(result.valid, true, JSON.stringify(result));
+  assert.equal(result.blocked, false);
+  assert.equal(result.decision, POST_DOWNLOAD_DECISIONS.VERIFIED);
+  assert.equal(result.reason, null);
+});
+
+test("an exact playlist source still conflicts on a length gap", async () => {
+  const parsed = stubParsed({ title: "Official Video", artist: "Official Channel" }, 60, {
+    lossless: false,
+    bitrate: 128000,
+    container: "MPEG",
+    codec: "MPEG 1 Layer 3",
+  });
+  const result = await validateDownloadedTrackFile({
+    request: GET_LUCKY,
+    filePath: "/staging/aaaaaaaaaaa.mp3",
+    source: "ytdlp",
+    options: { parseFile: stubParseFile(parsed), exactSource: true },
+  });
+  assert.equal(result.valid, false, JSON.stringify(result));
+  assert.equal(result.blocked, false);
+  assert.equal(result.decision, POST_DOWNLOAD_DECISIONS.CONFLICTED);
+  assert.ok(result.contradictions?.includes("duration"));
+  assert.match(result.reason ?? "", /shorter than the requested track/);
+});
+
 test("release verification keeps the pinned duration even when the original tags match", async () => {
   const result = await validateDownloadedTrackFile({
     request: GET_LUCKY,

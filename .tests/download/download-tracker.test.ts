@@ -217,6 +217,25 @@ test("a single track in a playlist reserves a release attempt before track-only 
   assert.equal(queued.length, 1);
 });
 
+test("an imported video ID reaches the pipeline without limiting its sources", () => {
+  const queued: import("../../backend/services/downloadPipeline.ts").PipelinePayload[] = [];
+  const tracker = new DownloadTracker({ enqueuePipeline: (payload) => queued.push(payload) });
+  const id = createTrackedJob(
+    tracker,
+    {
+      artistName: "Artist",
+      trackName: "Video Track",
+      albumName: "Album",
+      sourceVideoId: "swJOIjjW69U",
+    },
+    "static",
+  );
+  assert.equal(tracker.enqueueDownloadPipeline(id), true);
+  assert.equal(trackedJob(tracker, id).sourceVideoId, "swJOIjjW69U");
+  assert.equal(requireFixture(queued[0]).track?.sourceVideoId, "swJOIjjW69U");
+  assert.equal(requireFixture(queued[0]).allowedSources, null);
+});
+
 test("an upgrade tries its pinned release alone, no attempt for its album takes it in, and one given back waits for the download worker to search for its track", async () => {
   const settings = dbOps.getSettings();
   dbOps.updateSettings({
