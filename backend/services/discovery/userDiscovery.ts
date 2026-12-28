@@ -6,12 +6,13 @@ import {
 } from "../providers/metadataProvider.ts";
 import { similarScoreToMatch } from "../providers/metadataMappers.ts";
 import { dbOps } from "../../db/helpers/index.ts";
+import type { DiscoveryBasedOn, DiscoveryRefreshSource } from "../../db/helpers/discovery.ts";
 import { MUSIC_DATA_SOURCE } from "../musicDataSource/index.ts";
 import { DISCOVERY_REFRESH_MS, getDiscoveryMode } from "./helpers.ts";
 import { getDiscoveryFeedback, type DiscoveryFeedbackEntry } from "./feedback.ts";
 import { getBlockedTagKeys, hasBlockedTag, withoutBlockedTags } from "./blockedTags.ts";
 import { getDiscoveryCache, getDiscoveryRefreshState } from "./persistence.ts";
-import { getUserDiscoveryNamespace, requestUserDiscoveryRefresh } from "./userRefreshRequests.ts";
+import { enqueueUserRefreshJob, getUserDiscoveryNamespace } from "./userRefreshRequests.ts";
 import {
   serveRecommendations,
   hasPersonalSeeds,
@@ -78,17 +79,15 @@ const getServedRecommendations = ({
   return recommendations;
 };
 
-const ensureUserRefresh = (
-  userId: number | null,
-  userCache: ReturnType<typeof getDiscoveryCache>,
-) => {
+const ensureUserRefresh = (userId: number | null, userCache: DiscoveryRefreshSource) => {
+  if (userId == null || userId <= 0) return;
   const refreshState = getDiscoveryRefreshState(userCache.metadata);
   if (refreshState.pending || refreshState.running) return;
   const lastUpdatedMs = Date.parse(userCache.lastUpdated || "") || 0;
   const finishedAt = Number(userCache.metadata.refreshFinishedAt) || 0;
   const needsRefresh = !lastUpdatedMs || Date.now() - lastUpdatedMs > DISCOVERY_REFRESH_MS;
   if (!needsRefresh || Date.now() - finishedAt < FAILED_REFRESH_BACKOFF_MS) return;
-  requestUserDiscoveryRefresh(userId, {
+  enqueueUserRefreshJob(userId, {
     reason: lastUpdatedMs ? "stale" : "missing",
   });
 };
@@ -156,12 +155,21 @@ export function getDiscoveryStatus(userId: number | null) {
   };
 }
 
+const visibleSeeds = (seeds: DiscoveryBasedOn[] = []) =>
+  seeds.filter((seed) => seed.source !== STARTER_SEED_SOURCE);
+
+export function getUserDiscoverySeeds(userId: number) {
+  const source = dbOps.getDiscoverySeedSource(getUserDiscoveryNamespace(userId));
+  ensureUserRefresh(userId, source);
+  return visibleSeeds(source.lastUpdated ? source.basedOn : getDiscoveryCache().basedOn);
+}
+
 function buildUserDiscoveryMetadata(
   source: Partial<ReturnType<typeof getDiscoveryCache>>,
   blockedTags: Set<string>,
 ) {
   return {
-    basedOn: (source.basedOn || []).filter((seed) => seed.source !== STARTER_SEED_SOURCE),
+    basedOn: visibleSeeds(source.basedOn),
     topTags: withoutBlockedTags(source.topTags || [], blockedTags),
     topGenres: withoutBlockedTags(source.topGenres || [], blockedTags),
     lastUpdated: source.lastUpdated || null,
