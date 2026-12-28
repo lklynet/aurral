@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "aurral-hub",
-  "main": "src/index.ts",
+  "main": "src/worker.ts",
   "compatibility_date": "2026-11-01",
   "workers_dev": false,
   "routes": [
@@ -11,6 +11,7 @@
     { "pattern": "aurral.org/sign-in*", "zone_name": "aurral.org" },
     { "pattern": "aurral.org/connect/authorize*", "zone_name": "aurral.org" },
   ],
+  "triggers": { "crons": ["0 15 * * *"] },
   "vars": {
     "HUB_ORIGIN": "https://aurral.org",
     "APP_ORIGIN": "https://music.aurral.org",
@@ -39,6 +40,7 @@
     "preview": {
       "workers_dev": true,
       "routes": [],
+      "triggers": { "crons": [] },
       "vars": {
         "HUB_ORIGIN": "https://aurral-hub-preview.leefamous.workers.dev",
         "APP_ORIGIN": "https://music.aurral.org",
