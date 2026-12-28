@@ -31,7 +31,7 @@
       "entry": ["src/hosted/entry.ts", "public/*.js"]
     },
     "docs": {
-      "entry": ["functions/_middleware.js", "src/scripts/*.js"]
+      "entry": ["functions/_middleware.js"]
     },
     "hosted": {
       "entry": ["asset-worker.ts"]

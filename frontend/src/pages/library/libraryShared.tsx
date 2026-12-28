@@ -63,10 +63,6 @@ export const formatAlbumDuration = (durationMs: number) => {
   return `${minutes} min`;
 };
 
-export const hasMbid = (
-  artist: LibraryArtist | null | undefined,
-): artist is LibraryArtist & { mbid: string } => Boolean(artist?.mbid);
-
 const COVER_DEFAULTS = {
   round: false,
   compact: false,

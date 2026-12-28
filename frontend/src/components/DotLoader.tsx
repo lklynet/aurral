@@ -44,7 +44,3 @@ export function DotLoader({ size = "sm", label = "Loading", className = "" }: Do
     </span>
   );
 }
-
-export function DownloadingIcon() {
-  return <DotLoader size="sm" label={null} />;
-}

@@ -19,24 +19,20 @@ import { desktop } from "../utils/desktop.ts";
 const ACTIONS_STALE_MS = 5 * 60_000;
 
 const runAction = pluginsClient[":id"].actions[":action"].$post;
-export type PluginActionRequestBody = InferRequestType<typeof runAction>["json"];
+type PluginActionRequestBody = InferRequestType<typeof runAction>["json"];
 export type ActionTargetInput = Omit<PluginActionRequestBody, "input" | "values">;
 type ActionTarget = "playlist" | "playlists" | "album" | "artist" | "track" | "page";
 
 type ActionsQueryData = InferResponseType<typeof pluginsClient.actions.$get, 200>;
-export type PluginAction = ActionsQueryData["actions"][number];
-export type PluginPlacements = ActionsQueryData["placements"];
+type PluginAction = ActionsQueryData["actions"][number];
+type PluginPlacements = ActionsQueryData["placements"];
 export type PluginPageData = InferResponseType<(typeof pluginsClient)[":id"]["page"]["$get"], 200>;
-export type PluginSectionsData = InferResponseType<
-  (typeof pluginsClient)["sections"][":placement"]["$get"],
-  200
->;
 export type PluginSearchData = InferResponseType<typeof pluginsClient.search.$get, 200>;
 export type PluginDestinationValue = NonNullable<PluginPageData["header"]["destination"]>;
 export type PluginActionField = NonNullable<PluginAction["fields"]>[number];
-export type PluginActionConfirm = NonNullable<PluginAction["confirm"]>;
+type PluginActionConfirm = NonNullable<PluginAction["confirm"]>;
 
-export type RunnablePluginAction = {
+type RunnablePluginAction = {
   pluginId: string;
   pluginName: string;
   id: string;
@@ -69,10 +65,6 @@ const subscribePrompt = (listener: () => void) => {
   promptListeners.add(listener);
   return () => promptListeners.delete(listener);
 };
-
-export function openPluginActionPrompt(prompt: PluginActionPrompt) {
-  setPrompt(prompt);
-}
 
 export function usePluginActionPrompt() {
   return {
@@ -123,7 +115,7 @@ export async function runPluginAction(
 export type PluginLinks = Extract<InferResponseType<typeof runAction, 200>, { links: unknown }>;
 export const PluginLinksContext = createContext<((result: PluginLinks) => void) | null>(null);
 
-export type PluginActionResult = Awaited<ReturnType<typeof runPluginAction>>;
+type PluginActionResult = Awaited<ReturnType<typeof runPluginAction>>;
 
 export function pluginDestinationHref(destination: PluginDestinationValue): string | null {
   if (destination.type === "page") {
