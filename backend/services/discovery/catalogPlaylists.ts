@@ -223,21 +223,28 @@ async function addSimilarArtists(seed: Artist, taste: Taste, candidates: MoreLik
 // Candidates arrive closest first. Each week some get a new draw, so the playlist
 // changes gradually and leans toward artists the listener hasn't played.
 function drawMoreLike(candidates: CatalogTrack[], seed: Artist, taste: Taste, week: number) {
-  const drawn = candidates
+  return candidates
     .map((track, rank) => {
       const artist = { id: track.artistMbid, name: track.artistName };
       const random = weeklyRandom(`more-like-${seed.id}:${track.trackMbid || rank}`, week);
       const heard = isHeardArtist(artist, taste) ? HEARD_ARTIST_PENALTY : 1;
       return { track, score: weightedDraw(random, rank) * heard };
     })
-    .sort((a, b) => a.score - b.score);
+    .sort((a, b) => a.score - b.score)
+    .map(({ track }) => track);
+}
+
+function fillMoreLike(drawn: CatalogTrack[]) {
   const artistCounts = new Map<string, number>();
+  const seen = new Set<string>();
   const tracks: CatalogTrack[] = [];
-  for (const { track } of drawn) {
+  for (const track of drawn) {
+    if (track.trackMbid && seen.has(track.trackMbid)) continue;
     const artist = (track.artistMbid || track.artistName).toLowerCase();
     const count = artistCounts.get(artist) ?? 0;
     if (count >= 2) continue;
     artistCounts.set(artist, count + 1);
+    if (track.trackMbid) seen.add(track.trackMbid);
     tracks.push(track);
     if (tracks.length === EDITION_SIZE) break;
   }
@@ -254,16 +261,11 @@ async function buildMoreLikeTracks(
   await addRelatedTracks(seed, candidates);
   const related = new Set(candidates.tracks);
   if (candidates.tracks.length < MORE_LIKE_POOL) await addSimilarArtists(seed, taste, candidates);
-  const tracks = drawMoreLike(candidates.tracks, seed, taste, week);
+  const drawn = drawMoreLike(candidates.tracks, seed, taste, week);
+  let tracks = fillMoreLike(drawn);
   const listenBrainzSeed = tracks.some((track) => related.has(track)) ? seed.name : null;
   const pool = tracks.length < EDITION_SIZE && poolKey ? await getPlaylistPool(poolKey) : null;
-  if (pool) {
-    const drawn = new Set(tracks.map((track) => track.trackMbid));
-    const rest = drawRelated(pool, seed, taste, week).filter(
-      (track) => !drawn.has(track.trackMbid),
-    );
-    tracks.push(...rest.slice(0, EDITION_SIZE - tracks.length));
-  }
+  if (pool) tracks = fillMoreLike([...drawn, ...drawRelated(pool, seed, taste, week)]);
   return { tracks, listenBrainzSeed };
 }
 

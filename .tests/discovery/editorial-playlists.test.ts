@@ -515,9 +515,22 @@ test("More Like draws related artists from one pool for a listener who plays the
   t.onTestFinished(clearMetadataProviderCaches);
   const seed = jazzPool.artists[0]!;
   const related = jazzPool.artists[76]!;
+  const seedSong = "55555555-5555-4555-8555-000000000001";
   const requests = stubPlaylistSources(t, {
     "/v1/playlists": { body: poolIndex },
     "/v1/playlist-pools/jazz": { body: jazzPool },
+    [`/v1/recording/${seedSong}/similar`]: {
+      body: {
+        tracks: [1, 2].map((n) => ({
+          ...related.tracks[0],
+          recordingId: `66666666-6666-4666-8666-00000000000${n}`,
+          title: `Related ${n}`,
+          artistId: related.id,
+          artistName: related.name,
+          genres: ["Jazz"],
+        })),
+      },
+    },
   });
   const now = Date.now();
   await dbOps.setMetadataResponseAsync(`${getMetadataBaseUrl()}/v1/artist/${seed.id}:{}`, {
@@ -525,6 +538,7 @@ test("More Like draws related artists from one pool for a listener who plays the
       id: seed.id,
       name: seed.name,
       genres: ["Jazz"],
+      topTracks: [{ recordingId: seedSong, title: "Seed song" }],
       similar: [{ id: related.id, name: related.name, score: 1 }],
     },
     freshUntil: now + 86400000,
@@ -583,7 +597,14 @@ test("More Like draws related artists from one pool for a listener who plays the
   const playlist = await getBrowsePlaylist(OWNER, "discovery", id);
   assert.ok(playlist.tracks.slice(0, 2).some((track) => track.artistName === related.name));
   assert.ok(playlist.tracks.every((track) => track.artistName !== seed.name));
-  assert.deepEqual(requests, ["/v1/editorial", "/v1/playlists", "/v1/playlist-pools/jazz"]);
+  assert.equal(playlist.tracks.length, 30);
+  assert.equal(playlist.tracks.filter((track) => track.artistName === related.name).length, 2);
+  assert.deepEqual(requests, [
+    "/v1/editorial",
+    "/v1/playlists",
+    `/v1/recording/${seedSong}/similar`,
+    "/v1/playlist-pools/jazz",
+  ]);
   addDiscoveryFeedback(7, { action: "block_artist", artistId: seed.id });
   assert.deepEqual((await getExplorePage(7))?.songs, []);
   await assert.rejects(getBrowsePlaylist(OWNER, "discovery", id), { statusCode: 404 });
