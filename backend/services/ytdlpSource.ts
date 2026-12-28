@@ -195,10 +195,29 @@ function buildYtdlpSearchQueries(track: ResolvedTrack) {
   return { queries, fallbackQuery: artistName ? `${trackName} ${artistName}` : null };
 }
 
+async function searchSourceVideo(sourceVideoId: string, denied: ReadonlySet<string>) {
+  if (denied.has(sourceVideoId)) return null;
+  assertYoutubeReady();
+  try {
+    const found = await ytdlpClient.lookupVideo(songUrl(sourceVideoId), { timeoutMs: 30_000 });
+    if (!found || isYtdlpLiveResult(found)) return null;
+    return toResults([found]);
+  } catch (error) {
+    if (error instanceof SourceBusyError) throw error;
+    logger.info("ytdlp", "Playlist video is unavailable; searching by text", {
+      videoId: sourceVideoId,
+      error: asAppError(error)?.message || String(error),
+    });
+    return null;
+  }
+}
+
 async function searchTrack(
   track: ResolvedTrack,
   { denied, ephemeral = false }: { denied: ReadonlySet<string>; ephemeral?: boolean },
 ) {
+  const exact = track.sourceVideoId ? await searchSourceVideo(track.sourceVideoId, denied) : null;
+  if (exact) return exact;
   assertYoutubeReady();
   ytdlpClient.warmUp();
   const { queries, fallbackQuery } = buildYtdlpSearchQueries(track);

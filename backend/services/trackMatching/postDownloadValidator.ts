@@ -79,6 +79,7 @@ type ValidationOptions = {
   release?: ReleaseManifest | null;
   isrcRecordingMbid?: string | null;
   sourceMetadata?: SourceAudioMetadata | null;
+  exactSource?: boolean;
 };
 
 type ParsedFile = { filePath: string; parsed: IAudioMetadata };
@@ -651,6 +652,32 @@ function classifyIdentityDecision(params: {
   return { decision, reviewable, titleAgrees, maxDurationGapMs };
 }
 
+function exactSourceIdentity(
+  actual: ReturnType<typeof buildActualFileCandidate>,
+  trackRequest: ReturnType<typeof normalizeValidationRequest>,
+  verification: VerificationResult,
+) {
+  const gap = verification.durationGapMs;
+  const conflict = gap != null && gap > MATCH_POLICY.maxDurationGapMs;
+  if (!conflict) {
+    return {
+      decision: POST_DOWNLOAD_DECISIONS.VERIFIED,
+      reason: null,
+      contradictions: [],
+      verification,
+    };
+  }
+  const seconds = (Math.ceil(gap / 100) / 10).toFixed(1);
+  const direction =
+    (actual.durationMs ?? 0) > (trackRequest.durationMs ?? 0) ? "longer" : "shorter";
+  return {
+    decision: POST_DOWNLOAD_DECISIONS.CONFLICTED,
+    reason: `downloaded file is ${seconds}s ${direction} than the requested track`,
+    contradictions: ["duration"],
+    verification,
+  };
+}
+
 function evaluateDownloadedRecordingIdentity(params: {
   parsed: IAudioMetadata;
   actual: ReturnType<typeof buildActualFileCandidate>;
@@ -687,6 +714,7 @@ function evaluateDownloadedRecordingIdentity(params: {
     youtube,
     requestedArtists,
   });
+  if (options.exactSource) return exactSourceIdentity(actual, trackRequest, verification);
   const isEditionMismatch = isReleaseGroupEditionMismatch(
     parsed,
     options,

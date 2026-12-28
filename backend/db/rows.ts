@@ -149,6 +149,7 @@ export interface DownloadJobsRow {
   cancelled_at: number | null;
   quality_upgrade_misses: number;
   album_announced: number;
+  source_video_id: string | null;
 }
 
 export interface DownloadJobsRevisionRow {
@@ -658,6 +659,7 @@ export interface PlaylistTracksRow {
   added_by_user_id: number | null;
   smart_pending: number;
   added_at: number | null;
+  source_video_id: string | null;
 }
 
 export interface PlaylistsRow {

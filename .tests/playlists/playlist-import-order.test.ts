@@ -1460,6 +1460,156 @@ test("YouTube Music sync uses the shared import path without logging its externa
   }
 });
 
+test("YouTube Music sync gives an earlier import and its download their video ID", async () => {
+  const originalStart = downloadWorker.start;
+  downloadWorker.start = async () => {};
+  const sourceVideoId = "aaaaaaaaaaa";
+  vi.spyOn(youtubeMusicPlaylistClient, "getPlaylist").mockImplementation(async () => ({
+    id: "PLsourceVideo1",
+    artworkUrl: null,
+    name: "Source video sync",
+    tracks: [
+      playlistTrack({
+        artistName: "Artist",
+        trackName: "Song",
+        albumName: "Album",
+        durationMs: 180_000,
+        sourceVideoId,
+      }),
+    ],
+    stats: { sourceItems: 1, unavailable: 0, podcast: 0, incomplete: 0, duplicate: 0 },
+    excluded: [],
+  }));
+  try {
+    const playlistId = "source-video-backfill";
+    const legacyJobId = libraryJob(
+      { artistName: "Artist", trackName: "Song", albumName: "Album" },
+      playlistId,
+    );
+    const playlist = flowPlaylistConfig.createStaticPlaylist({
+      id: playlistId,
+      name: "Source video backfill",
+      ownerUserId: 7,
+      tracks: [
+        {
+          artistName: "Artist",
+          trackName: "Song",
+          albumName: "Album",
+          durationMs: 180_000,
+          canonicalJobId: legacyJobId,
+        },
+      ],
+      importSource: {
+        provider: "youtube-music-playlist",
+        externalId: "PLsourceVideo1",
+        syncEnabled: true,
+        syncIntervalHours: 24,
+      },
+    });
+
+    await syncStaticPlaylistImport({
+      playlistId: playlist.id,
+      user: { id: 7 },
+      force: true,
+    });
+
+    const synced = requireFixture(
+      requireFixture(flowPlaylistConfig.getStaticPlaylist(playlist.id)).tracks[0],
+    );
+    assert.equal(synced.sourceVideoId, sourceVideoId);
+    assert.equal(synced.canonicalJobId, legacyJobId);
+    assert.equal(downloadTracker.getJob(legacyJobId)?.sourceVideoId, sourceVideoId);
+  } finally {
+    downloadWorker.start = originalStart;
+    downloadWorker.stop();
+  }
+});
+
+test("YouTube Music sync keeps an earlier download for the first of two same-named videos", async () => {
+  const originalStart = downloadWorker.start;
+  downloadWorker.start = async () => {};
+  vi.spyOn(youtubeMusicPlaylistClient, "getPlaylist").mockImplementation(async () => ({
+    id: "PLsourceVideo2",
+    artworkUrl: null,
+    name: "Ambiguous source video sync",
+    tracks: [
+      playlistTrack({
+        artistName: "Artist",
+        trackName: "Remix",
+        albumName: "Album",
+        durationMs: 180_000,
+        sourceVideoId: "aaaaaaaaaaa",
+      }),
+      playlistTrack({
+        artistName: "Artist",
+        trackName: "Remix",
+        albumName: "Album",
+        durationMs: 180_000,
+        sourceVideoId: "bbbbbbbbbbb",
+      }),
+    ],
+    stats: { sourceItems: 2, unavailable: 0, podcast: 0, incomplete: 0, duplicate: 0 },
+    excluded: [],
+  }));
+  try {
+    const playlistId = "source-video-ambiguous";
+    const legacyJobId = libraryJob(
+      { artistName: "Artist", trackName: "Remix", albumName: "Album" },
+      playlistId,
+    );
+    const legacyMembershipId = "legacy-remix-membership";
+    const playlist = flowPlaylistConfig.createStaticPlaylist({
+      id: playlistId,
+      name: "Ambiguous source video backfill",
+      ownerUserId: 7,
+      tracks: [
+        {
+          artistName: "Artist",
+          trackName: "Remix",
+          albumName: "Album",
+          durationMs: 180_000,
+          canonicalJobId: legacyJobId,
+          membershipId: legacyMembershipId,
+        },
+      ],
+      importSource: {
+        provider: "youtube-music-playlist",
+        externalId: "PLsourceVideo2",
+        syncEnabled: true,
+        syncIntervalHours: 24,
+      },
+    });
+
+    await syncStaticPlaylistImport({
+      playlistId: playlist.id,
+      user: { id: 7 },
+      force: true,
+    });
+
+    const synced = requireFixture(flowPlaylistConfig.getStaticPlaylist(playlist.id)).tracks;
+    assert.deepEqual(
+      synced.map((track) => [
+        track.sourceVideoId,
+        track.canonicalJobId === legacyJobId,
+        track.membershipId === legacyMembershipId,
+      ]),
+      [
+        ["aaaaaaaaaaa", true, true],
+        ["bbbbbbbbbbb", false, false],
+      ],
+    );
+    assert.deepEqual(
+      synced.map((track) =>
+        track.canonicalJobId ? downloadTracker.getJob(track.canonicalJobId)?.sourceVideoId : null,
+      ),
+      ["aaaaaaaaaaa", "bbbbbbbbbbb"],
+    );
+  } finally {
+    downloadWorker.start = originalStart;
+    downloadWorker.stop();
+  }
+});
+
 test("Spotify sync logs replacement tracks and excluded entries separately from download jobs", async () => {
   const originalStart = downloadWorker.start;
   const originalListPlaylistTracks = spotifyClient.listPlaylistTracks;

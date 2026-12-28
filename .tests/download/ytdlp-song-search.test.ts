@@ -51,6 +51,8 @@ type SongFixture = {
   cover?: string;
   fileDuration?: number;
   fileAlbum?: string;
+  channel?: string;
+  live_status?: string;
 };
 type Fixtures = {
   songLists: Record<string, { id: string; title?: string }[]>;
@@ -97,7 +99,8 @@ await writeFile(
     `const fixtures = JSON.parse(fs.readFileSync(${JSON.stringify(fixturePath)}, 'utf8'));`,
     "const args = process.argv.slice(2);",
     "const target = args.at(-1);",
-    `fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify(target) + '\\n');`,
+    "const lookup = !target.startsWith('ytsearch') && args.includes('--dump-json');",
+    `fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify((lookup ? 'LOOKUP ' : '') + target) + '\\n');`,
     "if (target.startsWith('ytsearch')) {",
     "  if (fixtures.refused) { process.stderr.write('ERROR: Unable to download API page: [Errno 111] Connection refused'); process.exit(1); }",
     "  const videos = fixtures.videos[target.slice(target.indexOf(':') + 1)] || [];",
@@ -110,6 +113,11 @@ await writeFile(
     "}",
     "const id = new URL(target).searchParams.get('v');",
     "const song = fixtures.songs[id];",
+    "if (lookup) {",
+    "  if (!song) { process.stderr.write('ERROR: Video unavailable'); process.exit(1); }",
+    "  process.stdout.write(JSON.stringify({ id, title: song.track, webpage_url: target, channel: song.channel || song.artists[0], uploader: song.channel || song.artists[0], duration: song.fileDuration || song.duration, album: song.fileAlbum || song.album, live_status: song.live_status || 'not_live' }) + '\\n');",
+    "  process.exit(0);",
+    "}",
     "if (!song) { process.stderr.write('ERROR: Sign in to confirm your age'); process.exit(1); }",
     "const parse = args.find((arg, index) => args[index - 1] === '--parse-metadata' && arg.startsWith('title:'));",
     "const pair = parse ? new RegExp(parse.slice(6).replace(/\\(\\?P</g, '(?<')).exec(song.track) : null;",
@@ -170,10 +178,14 @@ async function calls() {
     .split("\n")
     .filter(Boolean)
     .map((line) => {
-      const target: string = JSON.parse(line);
-      return target.startsWith("ytsearch")
-        ? `video search ${target.slice(target.indexOf(":") + 1)}`
-        : `download ${new URL(target).searchParams.get("v")}`;
+      const raw: string = JSON.parse(line);
+      if (raw.startsWith("LOOKUP ")) {
+        const target = raw.slice("LOOKUP ".length);
+        return `lookup ${new URL(target).searchParams.get("v")}`;
+      }
+      return raw.startsWith("ytsearch")
+        ? `video search ${raw.slice(raw.indexOf(":") + 1)}`
+        : `download ${new URL(raw).searchParams.get("v")}`;
     });
   return [...songSearches, ...ran];
 }
@@ -802,6 +814,67 @@ const activity = (jobId: string) =>
       "SELECT status_label, subtitle FROM aurral_history WHERE id = 'aurral-track_download-' || ?",
     )
     .get(jobId);
+
+test("an exact playlist video downloads that video without a text search when its length agrees", async () => {
+  const jobId = downloadTracker.addJob(
+    {
+      artistName: "Wrong Artist",
+      trackName: "Wrong Title",
+      albumName: "Wrong Album",
+      durationMs: 258000,
+      sourceVideoId: "swJOIjjW69U",
+    },
+    "playlist-source",
+  );
+  assert.ok(jobId);
+  const searched = requireFixture(
+    await runPipeline({
+      phase: "search",
+      source: "ytdlp",
+      jobId,
+      allowedSources: ["ytdlp"],
+    }),
+  );
+  assert.equal(searched.phase, "download");
+  assert.equal(searched.candidateIndex, 0);
+  assert.deepEqual(
+    searched.candidates?.map((entry) => requireFixture(entry).raw.id),
+    ["swJOIjjW69U"],
+  );
+  assert.deepEqual(await calls(), ["lookup swJOIjjW69U"]);
+
+  let payload: Parameters<typeof step>[0] = searched;
+  for (let turns = 0; payload && turns < 5; turns += 1) payload = await step(payload);
+  assert.equal(payload, null);
+  assert.equal(downloadTracker.getJob(jobId)?.status, "done");
+  assert.deepEqual(await calls(), ["lookup swJOIjjW69U", "download swJOIjjW69U"]);
+});
+
+test("a playlist video that no longer exists falls back to a text search", async () => {
+  const jobId = downloadTracker.addJob(
+    { ...dreams, sourceVideoId: "unavailable" },
+    "playlist-source",
+  );
+  assert.ok(jobId);
+  const searched = requireFixture(
+    await runPipeline({
+      phase: "search",
+      source: "ytdlp",
+      jobId,
+      allowedSources: ["ytdlp"],
+    }),
+  );
+  assert.equal(searched.phase, "download");
+  assert.ok(searched.candidates?.length);
+  const asked = await calls();
+  assert.ok(asked.includes("lookup unavailable"));
+  assert.ok(asked.some((call) => call.startsWith("song search")));
+
+  let payload: Parameters<typeof step>[0] = searched;
+  for (let turns = 0; payload && turns < 5; turns += 1) payload = await step(payload);
+  assert.equal(payload, null);
+  assert.equal(downloadTracker.getJob(jobId)?.status, "done");
+});
 
 test("a refused video search waits before trying again instead of firing more queries", async () => {
   const at = usePastClock();

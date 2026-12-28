@@ -42,7 +42,11 @@ beforeAll(() => {
   const user = userOps.createUser("alice", "hash");
   assert.ok(user);
   userId = user.id;
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  // This clock skips ahead to each timer, and mixes change with the time of day. Noon leaves room.
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "Date"],
+    now: new Date().setHours(12, 0, 0, 0),
+  });
   vi.setTimerTickMode("nextTimerAsync");
 });
 
