@@ -166,9 +166,8 @@ type LibraryArtistProjectionRow = Pick<
   available: number;
 };
 
-function buildArtistReferenceCondition(references: string[]) {
+export function buildArtistReferenceCondition(references: string[]) {
   const list = references.map(() => "?").join(",");
-  const lowerList = references.map(() => "lower(?)").join(",");
   return {
     sql: `(
       artist.id IN (${list}) OR
@@ -176,7 +175,7 @@ function buildArtistReferenceCondition(references: string[]) {
       artist.identity_key IN (${list}) OR
       CAST(CASE WHEN json_valid(artist.metadata_json) THEN json_extract(artist.metadata_json, '$.id') END AS TEXT) IN (${list}) OR
       CAST(CASE WHEN json_valid(artist.metadata_json) THEN json_extract(artist.metadata_json, '$.foreignArtistId') END AS TEXT) IN (${list}) OR
-      lower(artist.name) IN (${lowerList})
+      artist.name COLLATE NOCASE IN (${list})
     )`,
     parameters: [
       ...references,
