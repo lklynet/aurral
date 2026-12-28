@@ -227,7 +227,8 @@ async function newToYou(
     if (!tracks.length) return [];
     const fresh = tracks.filter((track) => !prev.songs.has(songIdentity(track)));
     const pool = fresh.length ? fresh : tracks;
-    return pool.slice(Math.floor(random() * pool.length)).slice(0, 1);
+    // People go back to an artist's biggest song most, so it leads more often than not.
+    return pool.slice(Math.floor(random() ** 3 * pool.length)).slice(0, 1);
   });
   return picks.flat();
 }
