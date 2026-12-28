@@ -21,7 +21,7 @@ const [
   { getBrowseCover, getBrowsePlaylist, saveBrowsePlaylist },
   { catalogSearch, getArtistEditions, getCatalogShelf },
   { getExplorePage },
-  { fnv1a32, buildEditorialProfile, scoreEditorialEntry },
+  { fnv1a32, buildEditorialProfile, isMostlyBlocked, scoreEditorialEntry },
   {
     clearEditorialImpressionCache,
     getUserEditorialImpressions,
@@ -787,6 +787,76 @@ test("on-demand label-<uuid> and upgraded more-like-<artistMbid> build playable 
   assert.ok(moreLike.tracks.some((t) => t.trackName === "Glory Box"));
   assert.ok(moreLike.tracks.some((t) => t.trackName === "Sour Times"));
   assert.ok(moreLike.tracks.every((t) => t.artistName !== "Radiohead"));
+});
+
+test("More Like changes gradually each week and favors artists you haven't played", async () => {
+  seedPlaylistOwner(db, 7);
+  const artistId = (index: number) => `77777777-7777-4777-8777-${String(index).padStart(12, "0")}`;
+  const trackId = (index: number) => `66666666-6666-4666-8666-${String(index).padStart(12, "0")}`;
+  const seeds = [1, 2, 3].map((n) => `55555555-5555-4555-8555-${String(n).padStart(12, "0")}`);
+  const heard = new Set(Array.from({ length: 30 }, (_, index) => `Related ${index * 2}`));
+  stubMetadata({
+    [`/v1/artist/${RADIOHEAD_MBID}`]: {
+      body: {
+        id: RADIOHEAD_MBID,
+        name: "Radiohead",
+        genres: ["Alternative Rock"],
+        topTracks: seeds.map((recordingId) => ({ recordingId, title: recordingId })),
+      },
+    },
+    ...Object.fromEntries(
+      seeds.map((seed, list) => [
+        `/v1/recording/${seed}/similar`,
+        {
+          body: {
+            tracks: Array.from({ length: 20 }, (_, slot) => ({
+              recordingId: trackId(slot * 3 + list),
+              title: `Song ${slot * 3 + list}`,
+              artistId: artistId(slot * 3 + list),
+              artistName: `Related ${slot * 3 + list}`,
+              albumId: ALBUM_1_MBID,
+              albumTitle: "Album",
+              durationMs: 200_000,
+              cover: null,
+              genres: ["alternative-rock"],
+            })),
+          },
+        },
+      ]),
+    ),
+  });
+  const insertPlay = db.prepare(
+    "INSERT INTO play_events (user_id, track_id, artist, title, played_at, source, created_at) VALUES (7, ?, ?, 'Song', ?, 'test', 0)",
+  );
+  for (const name of heard) insertPlay.run(`history:${name}`, name, Date.now() - 1000);
+
+  const week = 7 * 86_400_000;
+  const start = Date.now();
+  vi.useFakeTimers({ toFake: ["Date"], now: start });
+  try {
+    const open = async (at: number) => {
+      vi.setSystemTime(at);
+      const { tracks } = await getBrowsePlaylist(OWNER, "discovery", `more-like-${RADIOHEAD_MBID}`);
+      return tracks.map((track) => track.artistName);
+    };
+    const first = await open(start);
+    assert.equal(first.length, 30);
+    assert.deepEqual(await open(start), first);
+    const unheard = first.filter((name) => !heard.has(name)).length;
+    assert.ok(unheard >= 18, `expected mostly unheard artists, got ${unheard}/30`);
+    const later = await open(start + week);
+    const kept = later.filter((name) => first.includes(name)).length;
+    assert.ok(kept < 30 && kept >= 15, `expected a gradual change, kept ${kept}/30`);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("blocking one artist keeps the playlists they share with others", () => {
+  const entry = { sigArtists: [1, 2, 3, 4, 5, 6] } as EditorialEntry;
+  assert.equal(isMostlyBlocked(entry, new Set([1])), false);
+  assert.equal(isMostlyBlocked(entry, new Set([1, 2, 3, 4])), true);
+  assert.equal(isMostlyBlocked({ ...entry, sigArtists: [1] }, new Set([1])), true);
 });
 
 test("all 6 editorial cover layouts render valid WebP buffers", async () => {
