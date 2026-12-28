@@ -15,12 +15,20 @@ import {
   selectVerifiedDownloadedFile,
   POST_DOWNLOAD_DECISIONS,
 } from "../../backend/services/trackMatching/index.ts";
-import { lookupIds } from "../../backend/services/providers/metadataProvider.ts";
+import {
+  getAlbumByMbid,
+  getRecordingReleases,
+  lookupIds,
+} from "../../backend/services/providers/metadataProvider.ts";
 
 vi.mock("../../backend/services/providers/metadataProvider.ts", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("../../backend/services/providers/metadataProvider.ts")
   >()),
+  getAlbumByMbid: vi.fn(async () => {
+    throw new Error("album not in test catalogue");
+  }),
+  getRecordingReleases: vi.fn(async () => null),
   lookupIds: vi.fn(),
 }));
 
@@ -758,6 +766,112 @@ test("a version name may repeat the requested release year", async () => {
   );
 });
 
+test("a known same-recording pressing rescues length alone during single-track verification", async () => {
+  const recording = "a1234567-0000-4000-8000-000000000000";
+  const otherRecording = "b1234567-0000-4000-8000-000000000000";
+  const request = {
+    ...GET_LUCKY,
+    trackMbid: recording,
+    albumMbid: "group",
+    releaseMbid: "edition",
+  };
+  const manifest = {
+    releaseMbid: "edition",
+    releaseGroupMbid: "group",
+    title: "Random Access Memories",
+    artistNames: ["Daft Punk"],
+    compilation: false,
+    secondaryTypes: [],
+    tracks: [
+      {
+        title: "Get Lucky",
+        artists: ["Daft Punk"],
+        artistAliases: [],
+        durationMs: 248000,
+        pressingDurationsMs: [254000],
+        trackNumber: 8,
+        discNumber: 1,
+        recordingMbid: recording,
+        recordingMbidAliases: [],
+      },
+    ],
+  };
+  const validate = (
+    tags: Tags,
+    source: string,
+    options: ValidationInput["options"],
+    duration = 254,
+  ) =>
+    validateDownloadedTrackFile({
+      request,
+      candidate: { provider: { id: "abc123DEF45" } },
+      filePath: "/staging/abc123DEF45.m4a",
+      source,
+      options: {
+        ...options,
+        parseFile: stubParseFile(
+          stubParsed(tags, duration, {
+            lossless: false,
+            bitrate: 128000,
+            container: "MPEG-4",
+            codec: "AAC",
+          }),
+        ),
+      },
+    });
+  const tags = { title: "Get Lucky", artist: "Daft Punk" };
+  const loadPressingRelease = vi.fn(async () => manifest);
+  assert.equal((await validate(tags, "ytdlp", {})).decision, POST_DOWNLOAD_DECISIONS.AMBIGUOUS);
+  assert.equal(
+    (await validate(tags, "ytdlp", { loadPressingRelease })).decision,
+    POST_DOWNLOAD_DECISIONS.VERIFIED,
+  );
+  assert.equal(
+    (await validate(tags, "usenet", { release: manifest })).decision,
+    POST_DOWNLOAD_DECISIONS.VERIFIED,
+  );
+  assert.equal((await validate(tags, "ytdlp", { loadPressingRelease }, 256.1)).valid, false);
+  assert.equal(
+    (
+      await validate({ ...tags, mbReleaseGroupId: "different-album" }, "usenet", {
+        release: manifest,
+      })
+    ).valid,
+    false,
+  );
+  assert.equal(
+    (
+      await validate(tags, "ytdlp", {
+        loadPressingRelease: async () => {
+          throw new Error("metadata unavailable");
+        },
+      })
+    ).decision,
+    POST_DOWNLOAD_DECISIONS.AMBIGUOUS,
+  );
+  assert.equal(
+    (
+      await validate(tags, "ytdlp", {
+        loadPressingRelease: async () => ({
+          ...manifest,
+          tracks: manifest.tracks.map((track) => ({ ...track, recordingMbid: otherRecording })),
+        }),
+      })
+    ).valid,
+    false,
+  );
+  loadPressingRelease.mockClear();
+  for (const different of [
+    { ...tags, title: "Get Lucky (Radio Edit)" },
+    { ...tags, title: "Get Lucky (Remix)" },
+    { ...tags, mbid: otherRecording },
+    { ...tags, artist: "Cover Band" },
+  ]) {
+    assert.equal((await validate(different, "ytdlp", { loadPressingRelease })).valid, false);
+  }
+  assert.equal(loadPressingRelease.mock.calls.length, 0);
+});
+
 test("a YouTube file's artist comes from the video title when yt-dlp tagged the uploader", async () => {
   const validate = (
     request: { artistName: string; trackName: string; durationMs: number },
@@ -856,6 +970,293 @@ test("a recording ID tag only counts as a MusicBrainz ID, including one merged i
     (await validate(merged, { recordingMbidAliases: [merged] })).decision,
     POST_DOWNLOAD_DECISIONS.VERIFIED,
   );
+});
+
+test("a YouTube Music song can use the recording's known length on its tagged album", async () => {
+  const recordingMbid = "f2fbbc03-7dbd-4bca-8019-500b8d954eb6";
+  const placement = {
+    releaseMbid: "release",
+    releaseGroupMbid: "group",
+    releaseTitle: "Bridge Over Troubled Water",
+    releaseGroupTitle: "Bridge Over Troubled Water",
+    status: "Official",
+    releaseDate: null,
+    firstReleaseDate: null,
+    secondaryTypes: [],
+    tracks: [{ id: "track", trackNumber: 3, discNumber: 1, durationMs: 175000 }],
+  };
+  vi.mocked(getRecordingReleases).mockResolvedValue({ placements: [placement], complete: false });
+  const validate = (
+    album: string,
+    duration: number,
+    raw: Record<string, unknown> | null = { song: true },
+    group?: string,
+    title = "Cecilia",
+  ) =>
+    validateDownloadedTrackFile({
+      request: {
+        artistName: "Simon & Garfunkel",
+        trackName: "Cecilia",
+        albumName: "The Best Of Simon & Garfunkel",
+        durationMs: 176933,
+        recordingMbid,
+      },
+      candidate: raw ? { raw } : null,
+      filePath: "/staging/abc123DEF45.m4a",
+      source: "ytdlp",
+      options: {
+        strict: true,
+        parseFile: stubParseFile(
+          stubParsed(
+            { title, artist: "Simon & Garfunkel", album, mbReleaseGroupId: group },
+            duration,
+            { lossless: false, bitrate: 128000, container: "MPEG-4", codec: "AAC" },
+          ),
+        ),
+      },
+    });
+  try {
+    const matched = await validate("Bridge Over Troubled Water", 174.869);
+    assert.equal(matched.decision, POST_DOWNLOAD_DECISIONS.VERIFIED);
+    assert.equal(matched.actualDurationMs, 174869);
+    assert.equal(matched.native?.durationGapMs, 131);
+    assert.equal(vi.mocked(getRecordingReleases).mock.calls[0]?.[0], recordingMbid);
+    const held = await validate("Bridge Over Troubled Water", 174.869, null);
+    assert.equal(held.decision, POST_DOWNLOAD_DECISIONS.VERIFIED);
+    assert.equal(held.native?.durationGapMs, 131);
+    for (const result of [
+      await validate("A Different Album", 174.869),
+      await validate("A Different Album", 174.869, null),
+      await validate("Bridge Over Troubled Water (Live)", 174.869),
+      await validate("Bridge Over Troubled Water", 170),
+      await validate("Bridge Over Troubled Water", 174.869, { song: false }),
+      await validate("Bridge Over Troubled Water", 174.869, { title: "Cecilia (Official Video)" }),
+      await validate("Bridge Over Troubled Water", 174.869, null, undefined, "Cecilia (Lyrics)"),
+      await validate("Bridge Over Troubled Water", 174.869, null, "different-group"),
+    ]) {
+      assert.equal(result.valid, false);
+    }
+  } finally {
+    vi.mocked(getRecordingReleases).mockReset();
+  }
+});
+
+test("tagged Usenet audio can use corroborated official durations when the requested length is an outlier", async () => {
+  const placement = (group: string, title: string) => ({
+    releaseMbid: `release-${group}`,
+    releaseGroupMbid: group,
+    releaseTitle: title,
+    releaseGroupTitle: title,
+    status: "Official",
+    releaseDate: null,
+    firstReleaseDate: null,
+    secondaryTypes: [],
+    tracks: [{ id: "track", trackNumber: 2, discNumber: 1, durationMs: 177000 }],
+  });
+  const recordings = vi.mocked(getRecordingReleases);
+  const validate = (album: string, group?: string) =>
+    validateDownloadedTrackFile({
+      request: {
+        artistName: "Pink Floyd",
+        trackName: "Double O Bo",
+        albumName: "1965: Their First Recordings",
+        durationMs: 205000,
+        recordingMbid: "5f249203-10fb-49c8-814b-d99c08614e74",
+      },
+      filePath: "/staging/02 Double O Bo.flac",
+      source: "usenet",
+      options: {
+        strict: true,
+        parseFile: stubParseFile(
+          stubParsed(
+            { title: "Double O Bo", artist: "Pink Floyd", album, mbReleaseGroupId: group },
+            176.813,
+          ),
+        ),
+      },
+    });
+
+  const box = placement("box", "The Early Years: 1965–1972");
+  const volume = placement("volume", "Cambridge St/ation");
+  try {
+    recordings.mockResolvedValue({ complete: true, placements: [box, volume] });
+    const result = await validate("The Early Years 1965-1972");
+    assert.equal(result.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, result.reason ?? "");
+    assert.equal(result.native?.durationGapMs, 187);
+    assert.equal((await validate("Unrelated pressing")).valid, false);
+    assert.equal((await validate("The Early Years 1965-1972", "another-group")).valid, false);
+
+    recordings.mockResolvedValue({
+      complete: true,
+      placements: [box, { ...box, releaseMbid: "other" }],
+    });
+    assert.equal((await validate("The Early Years 1965-1972")).valid, false);
+  } finally {
+    recordings.mockReset();
+  }
+});
+
+test("albumless YouTube audio can use corroborated official durations for the same recording", async () => {
+  const recordingMbid = "dffc0f9f-ba8a-477b-b684-c766eb3c0759";
+  const trackName = "Great Expectation";
+  const placement = (group: string, title: string) => ({
+    releaseMbid: `release-${group}`,
+    releaseGroupMbid: group,
+    releaseTitle: title,
+    releaseGroupTitle: title,
+    status: "Official",
+    releaseDate: null,
+    firstReleaseDate: null,
+    secondaryTypes: [],
+    tracks: [{ id: "track", trackNumber: 1, discNumber: 1, durationMs: 173000 }],
+  });
+  const recordings = vi.mocked(getRecordingReleases);
+  const validate = (tagTitle = trackName, tagArtist = "SIENNA SPIRO", videoTitle?: string) =>
+    validateDownloadedTrackFile({
+      request: {
+        artistName: "Various Artists",
+        artistAliases: ["Sienna Spiro"],
+        trackName,
+        albumName: "Now That's What I Call Music! 125",
+        recordingMbid,
+        durationMs: 176266,
+      },
+      filePath: "/staging/song.m4a",
+      source: "ytdlp",
+      candidate: videoTitle ? { raw: { title: videoTitle } } : null,
+      options: {
+        strict: true,
+        parseFile: stubParseFile(
+          stubParsed({ title: tagTitle, artist: tagArtist }, 174.126, {
+            lossless: false,
+            bitrate: 128000,
+            container: "MPEG-4",
+            codec: "AAC",
+          }),
+        ),
+      },
+    });
+
+  try {
+    recordings.mockResolvedValue({
+      complete: true,
+      placements: [placement("single", trackName), placement("album", "Visitor")],
+    });
+    const result = await validate();
+    assert.equal(result.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, result.reason ?? "");
+    assert.equal(result.native?.durationGapMs, 1126);
+    assert.equal((await validate(trackName, "Another Artist")).valid, false);
+    assert.equal((await validate(`${trackName} (Live)`)).valid, false);
+    assert.equal(
+      (await validate(trackName, "Sienna Spiro", `${trackName} (Official HD Video)`)).valid,
+      false,
+    );
+
+    recordings.mockResolvedValue({
+      complete: true,
+      placements: [
+        placement("single", trackName),
+        placement("live", `${trackName} (Live from the VMAs)`),
+      ],
+    });
+    assert.equal((await validate()).valid, false);
+  } finally {
+    recordings.mockReset();
+  }
+});
+
+test("missing runtimes can use two official placements of the requested recording", async () => {
+  const albumMbid = "f343df8e-a06d-4341-aa88-89a7f01e5bf8";
+  const releaseMbid = "7a663ade-ba88-4e04-8a68-ec31583f9570";
+  const recordingMbid = "f184de94-be01-46e9-bbd6-37320d676b35";
+  const trackName = "I Saw Mommy Kissing Santa Claus";
+  const track = {
+    recordingId: recordingMbid,
+    title: trackName,
+    durationMs: null,
+    trackPosition: 1,
+    mediumNumber: 1,
+    credits: [{ name: "Michael Jackson" }, { name: "The Jackson 5" }],
+  };
+  const release = { id: releaseMbid, status: "Official", tracks: [track] };
+  const placement = (group: string, durationMs: number, status = "Official") => ({
+    releaseMbid: `release-${group}`,
+    releaseGroupMbid: group,
+    releaseTitle: null,
+    releaseGroupTitle: null,
+    status,
+    releaseDate: null,
+    firstReleaseDate: null,
+    secondaryTypes: [],
+    tracks: [{ id: "track", trackNumber: 1, discNumber: 1, durationMs }],
+  });
+  const album = vi.mocked(getAlbumByMbid);
+  const recordings = vi.mocked(getRecordingReleases);
+  const setRelease = (value: typeof release) =>
+    album.mockResolvedValue({
+      releases: [value],
+    } as Awaited<ReturnType<typeof getAlbumByMbid>>);
+  const validate = (
+    tagTitle = trackName,
+    artist = "Jackson 5",
+    actual = 179.026,
+    requested?: number,
+  ) =>
+    validateDownloadedTrackFile({
+      request: {
+        artistName: "Michael Jackson",
+        trackName,
+        albumMbid,
+        releaseMbid,
+        recordingMbid,
+        durationMs: requested,
+        trackNumber: 1,
+      },
+      filePath: "/staging/song.m4a",
+      source: "ytdlp",
+      options: {
+        strict: true,
+        parseFile: stubParseFile(
+          stubParsed({ title: tagTitle, artist }, actual, {
+            lossless: false,
+            bitrate: 128000,
+            container: "MPEG-4",
+            codec: "AAC",
+          }),
+        ),
+      },
+    });
+
+  try {
+    setRelease(release);
+    recordings.mockResolvedValue({
+      complete: true,
+      placements: [placement("group-a", 179666), placement("group-b", 177400)],
+    });
+    const result = await validate(`${trackName} (Official Video)`);
+    assert.equal(result.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, result.reason ?? "");
+    assert.equal(result.native?.durationGapMs, 640);
+    assert.equal((await validate(trackName, "Another Artist")).valid, false);
+    assert.equal((await validate(`${trackName} (Live)`)).valid, false);
+    assert.equal((await validate(trackName, "Jackson 5", 188)).valid, false);
+    assert.equal((await validate(trackName, "Jackson 5", 179.026, 188000)).valid, false);
+
+    recordings.mockResolvedValue({
+      complete: true,
+      placements: [
+        placement("group-a", 179666),
+        { ...placement("group-a", 179800), releaseMbid: "another-edition" },
+        placement("group-b", 179800, "Bootleg"),
+      ],
+    });
+    assert.equal((await validate()).valid, false);
+
+    setRelease({ ...release, tracks: [{ ...track, recordingId: "another-recording" }] });
+    assert.equal((await validate()).valid, false);
+  } finally {
+    album.mockReset();
+    recordings.mockReset();
+  }
 });
 
 test("a file name that puts the artist and album before the title is read by its title", async () => {
@@ -1116,6 +1517,36 @@ for (const [source, ext] of [
     },
   );
 }
+
+test(
+  "boundary padding can explain a short overrun without discounting an interior pause",
+  { skip: !hasFfmpeg },
+  async () => {
+    const check = (name: string, signal: string, title = "Yes Sir, I Can Boogie (Lyrics)") =>
+      validateDownloadedTrackFile({
+        filePath: generateTaggedAudio(name, { title, artist: "Baccara", durationSec: 33, signal }),
+        request: { artistName: "Baccara", trackName: "Yes Sir, I Can Boogie", durationMs: 30000 },
+        source: "ytdlp",
+        options: { strict: true },
+      });
+
+    const padded = await check("edge-padding.mp3", "anoisesrc=d=30:c=pink:r=44100,apad=pad_dur=3");
+    assert.equal(padded.valid, true);
+    assert.ok(padded.native?.evidence.includes("boundary-silence"));
+    assert.ok((padded.actualDurationMs ?? 0) > 32000);
+    const interior = await check(
+      "interior-pause.mp3",
+      "anoisesrc=d=33:c=pink:r=44100,volume=volume=0:enable='between(t,10,13)'",
+    );
+    assert.equal(interior.decision, POST_DOWNLOAD_DECISIONS.AMBIGUOUS);
+    const live = await check(
+      "live-with-padding.mp3",
+      "anoisesrc=d=30:c=pink:r=44100,apad=pad_dur=3",
+      "Yes Sir, I Can Boogie (Live)",
+    );
+    assert.equal(live.decision, POST_DOWNLOAD_DECISIONS.CONFLICTED);
+  },
+);
 
 test(
   "wrong-identity files reject before audio decoding while manual and reviewable files still decode",
