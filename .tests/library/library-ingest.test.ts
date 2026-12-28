@@ -134,7 +134,7 @@ afterAll(async () => {
   await cleanupIsolatedState(isolatedState);
 });
 
-test("copy files music under Aurral's names, keeps the source, and starts unmonitored", async () => {
+test("copy files music under Aurral's names, skips recycle bins, keeps the source, and starts unmonitored", async () => {
   const source = newSource();
   const first = await makeTrack(path.join(source, "rips", "a.flac"), {
     artist: "Copy Artist",
@@ -150,6 +150,13 @@ test("copy files music under Aurral's names, keeps the source, and starts unmoni
   });
   await writeFile(path.join(source, "rips", "a.lrc"), "[00:00.00]Hello");
   await writeFile(path.join(source, "rips", "cover.jpg"), "cover");
+  for (const bin of ["#recycle", "@Recycle", "$RECYCLE.BIN"]) {
+    await makeTrack(path.join(source, bin, "rips", "deleted.flac"), {
+      artist: "Copy Artist",
+      album: "Copy Album",
+      title: `Deleted in ${bin}`,
+    });
+  }
 
   const items = await apply(await ingest(source, "copy"));
 

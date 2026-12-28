@@ -18,7 +18,7 @@ import {
   libraryPathKey,
   resolveDownloadRoot,
 } from "../downloadPaths.ts";
-import { AUDIO_EXTENSIONS, buildMetadataRecord } from "../libraryFileScanner.ts";
+import { AUDIO_EXTENSIONS, buildMetadataRecord, isRecycleBin } from "../libraryFileScanner.ts";
 import { isPathWithin, readOnlyFolderPaths } from "../libraryFolders.ts";
 import { getLibraryMediaFile, isSameLibraryName } from "../libraryMediaStore.ts";
 import { invalidateLibraryQueryCache } from "../libraryQueryService.ts";
@@ -110,8 +110,9 @@ async function* walkAudioFiles(directory: string): AsyncGenerator<string> {
   for (const entry of entries) {
     if (entry.name.startsWith(".") || entry.isSymbolicLink()) continue;
     const entryPath = path.join(directory, entry.name);
-    if (entry.isDirectory()) yield* walkAudioFiles(entryPath);
-    else if (entry.isFile() && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase()))
+    if (entry.isDirectory()) {
+      if (!isRecycleBin(entry.name)) yield* walkAudioFiles(entryPath);
+    } else if (entry.isFile() && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase()))
       yield entryPath;
   }
 }
