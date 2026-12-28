@@ -51,7 +51,7 @@
   },
   "devDependencies": {
     "@hono/node-server": "^2.1.13",
-    "@tanstack/oracles": "^0.0.7",
+    "@tanstack/oracles": "^0.0.11",
     "@types/bcrypt": "^6.0.0",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.12",
@@ -66,7 +66,7 @@
     "better-sqlite3": "^13.2.0",
     "fast-check": "^4.11.0",
     "hono": "^5.0.3",
-    "knip": "^6.56.2",
+    "knip": "^6.58.0",
     "libxml2-wasm": "^0.7.2",
     "music-metadata": "^13.6.1",
     "playwright": "1.66.1",
@@ -74,7 +74,7 @@
     "sharp": "^0.35.6",
     "typescript": "^7.1.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4000",
-    "vite-plus": "1.11.0",
+    "vite-plus": "1.12.0",
     "vitest": "^5.1.2",
     "ws": "^8.23.4"
   },
