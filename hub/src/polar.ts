@@ -29,7 +29,7 @@ export type PolarEnv = {
   POLAR_PORTAL_URL?: string;
 };
 
-export type PolarConfig = {
+type PolarConfig = {
   apiOrigin: string;
   accessToken: string | null;
   webhookSecret: string | null;

@@ -27,18 +27,19 @@ export interface ActiveDownloads {
   issues?: Issue[];
 }
 
-const EMPTY_ACTIVE_DOWNLOADS: ActiveDownloads = { albums: [], artists: [], tracks: [] };
+export const EMPTY_ACTIVE_DOWNLOADS: ActiveDownloads = { albums: [], artists: [], tracks: [] };
 
-const normalizeName = (value: string | null | undefined) =>
+export const normalizeDownloadKey = (value: string | null | undefined) =>
   String(value || "")
     .trim()
-    .toLocaleLowerCase();
+    .toLowerCase();
+
 const trackNameKey = (
   artistName: string | null | undefined,
   trackName: string | null | undefined,
 ) => {
-  const artist = normalizeName(artistName);
-  const track = normalizeName(trackName);
+  const artist = normalizeDownloadKey(artistName);
+  const track = normalizeDownloadKey(trackName);
   return artist && track ? `${artist}\u0000${track}` : "";
 };
 
@@ -53,8 +54,8 @@ export const normalizeActiveDownloads = (
 
 const MBID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const recordingId = (track: ActiveDownloadTrack) =>
-  normalizeName(
+export const trackRecordingId = (track: ActiveDownloadTrack) =>
+  normalizeDownloadKey(
     track.trackMbid ||
       track.mbid ||
       track.recordingId ||
@@ -67,9 +68,9 @@ const titleKey = (track: ActiveDownloadTrack) =>
 
 function sameAlbum(left: ActiveDownloadTrack, right: ActiveDownloadTrack) {
   if (left.albumMbid && right.albumMbid)
-    return normalizeName(left.albumMbid) === normalizeName(right.albumMbid);
-  const a = normalizeName(left.albumName ?? left.album);
-  const b = normalizeName(right.albumName ?? right.album);
+    return normalizeDownloadKey(left.albumMbid) === normalizeDownloadKey(right.albumMbid);
+  const a = normalizeDownloadKey(left.albumName ?? left.album);
+  const b = normalizeDownloadKey(right.albumName ?? right.album);
   return !a || !b || a === b;
 }
 
@@ -89,7 +90,7 @@ export const indexActiveDownloads = (
   const trackMbids = new Map<string, Job[]>();
   const trackNames = new Map<string, Job[]>();
   const add = (job: Job) => {
-    indexJob(trackMbids, recordingId(job), job);
+    indexJob(trackMbids, trackRecordingId(job), job);
     indexJob(trackNames, titleKey(job), job);
   };
   for (const track of active.tracks) add({ ...track, status: track.status ?? "pending" });
@@ -119,12 +120,12 @@ export function trackDownload(
   track: ActiveDownloadTrack | null | undefined,
 ) {
   if (!track) return;
-  const id = recordingId(track);
+  const id = trackRecordingId(track);
   const exact = id && index.trackMbids.get(id)?.find((job) => sameAlbum(track, job));
   if (exact && !("jobId" in exact)) return exact;
   const named = index.trackNames
     .get(titleKey(track))
-    ?.find((job) => (!id || !recordingId(job)) && sameAlbum(track, job));
+    ?.find((job) => (!id || !trackRecordingId(job)) && sameAlbum(track, job));
   return named && !("jobId" in named) ? named : exact || named;
 }
 
@@ -170,3 +171,127 @@ export const addActiveDownload = (
     issues: active.issues,
   };
 };
+
+export interface ScopedDownloadTargets {
+  albums: string[];
+  artists: string[];
+  trackMbids: string[];
+  trackNames: string[];
+}
+
+const MAX_RETAINED_ENTRIES = 200;
+
+export function buildScopedDownloadBatches(
+  targets: ScopedDownloadTargets,
+  maxTargets: number,
+): ScopedDownloadTargets[] {
+  const maxLength = Math.max(
+    targets.albums.length,
+    targets.artists.length,
+    targets.trackMbids.length,
+    targets.trackNames.length,
+  );
+  if (maxLength <= maxTargets) return [targets];
+  const batches: ScopedDownloadTargets[] = [];
+  for (let offset = 0; offset < maxLength; offset += maxTargets) {
+    batches.push({
+      albums: targets.albums.slice(offset, offset + maxTargets),
+      artists: targets.artists.slice(offset, offset + maxTargets),
+      trackMbids: targets.trackMbids.slice(offset, offset + maxTargets),
+      trackNames: targets.trackNames.slice(offset, offset + maxTargets),
+    });
+  }
+  return batches;
+}
+
+const dedupeKeyForTrack = (track: InFlight | Issue) =>
+  [
+    "jobId" in track ? (track.jobId ?? "") : "",
+    track.status ?? "",
+    trackRecordingId(track),
+    normalizeDownloadKey(track.artistName ?? track.artist),
+    normalizeDownloadKey(track.trackName ?? track.title),
+    normalizeDownloadKey(track.albumMbid),
+    normalizeDownloadKey(track.albumName ?? track.album),
+  ].join("\u0000");
+
+function dedupeTrackEntries<Entry extends InFlight | Issue>(entries: readonly Entry[]): Entry[] {
+  const seen = new Set<string>();
+  const result: Entry[] = [];
+  for (const entry of entries) {
+    const key = dedupeKeyForTrack(entry);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(entry);
+  }
+  return result;
+}
+
+export function combineScopedDownloads(responses: readonly ActiveDownloads[]): ActiveDownloads {
+  if (responses.length === 1 && responses[0]) return responses[0];
+  const albums = new Set<string>();
+  const artists = new Set<string>();
+  const tracks: InFlight[] = [];
+  const issues: Issue[] = [];
+  for (const response of responses) {
+    for (const album of response.albums) albums.add(album);
+    for (const artist of response.artists) artists.add(artist);
+    tracks.push(...response.tracks);
+    if (response.issues) issues.push(...response.issues);
+  }
+  return {
+    albums: [...albums],
+    artists: [...artists],
+    tracks: dedupeTrackEntries(tracks),
+    issues: dedupeTrackEntries(issues),
+  };
+}
+
+function entryMatchesQueriedTracks(
+  entry: ActiveDownloadTrack,
+  trackMbids: ReadonlySet<string>,
+  trackNames: ReadonlySet<string>,
+) {
+  const mbid = trackRecordingId(entry);
+  const name = normalizeDownloadKey(entry.trackName ?? entry.title);
+  return Boolean((mbid && trackMbids.has(mbid)) || (name && trackNames.has(name)));
+}
+
+/**
+ * Merges a scoped response into previously retained download state so
+ * navigating away and back (e.g. Album -> Artist -> Album) keeps known active
+ * indicators without a flash while the background POST revalidates.
+ */
+export function mergeScopedDownloads(
+  previous: Partial<ActiveDownloads> | null | undefined,
+  fetched: ActiveDownloads,
+  queried: ScopedDownloadTargets,
+  pruneUnwatched: boolean,
+): ActiveDownloads {
+  if (pruneUnwatched || !previous) return fetched;
+  const prev = normalizeActiveDownloads(previous);
+  const albumSet = new Set(queried.albums);
+  const artistSet = new Set(queried.artists);
+  const trackMbidSet = new Set(queried.trackMbids);
+  const trackNameSet = new Set(queried.trackNames);
+
+  const keptAlbums = prev.albums
+    .filter((id) => !albumSet.has(normalizeDownloadKey(id)))
+    .slice(0, MAX_RETAINED_ENTRIES);
+  const keptArtists = prev.artists
+    .filter((id) => !artistSet.has(normalizeDownloadKey(id)))
+    .slice(0, MAX_RETAINED_ENTRIES);
+  const keptTracks = prev.tracks
+    .filter((track) => !entryMatchesQueriedTracks(track, trackMbidSet, trackNameSet))
+    .slice(0, MAX_RETAINED_ENTRIES);
+  const keptIssues = (prev.issues ?? [])
+    .filter((issue) => !entryMatchesQueriedTracks(issue, trackMbidSet, trackNameSet))
+    .slice(0, MAX_RETAINED_ENTRIES);
+
+  return {
+    albums: [...new Set([...fetched.albums, ...keptAlbums])],
+    artists: [...new Set([...fetched.artists, ...keptArtists])],
+    tracks: dedupeTrackEntries([...fetched.tracks, ...keptTracks]),
+    issues: dedupeTrackEntries([...(fetched.issues ?? []), ...keptIssues]),
+  };
+}

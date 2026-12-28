@@ -64,7 +64,7 @@ const mediaSourceClause = (sourceFilter: string | null, alias = "page_media") =>
   };
 };
 
-export const recentMediaFilter = (
+const recentMediaFilter = (
   sourceFilter: string | null,
   availableOnly: LibraryAvailability,
   alias = "page_media",
@@ -76,11 +76,19 @@ export const recentMediaFilter = (
   return conditions.length ? ` AND ${conditions.join(" AND ")}` : "";
 };
 
-const TRACK_PLAYS = `FROM play_events AS play
-  WHERE play.user_id = ?
-    AND play.title = track.title COLLATE NOCASE
-    AND (play.artist = track.artist_name COLLATE NOCASE OR play.artist = artist.name COLLATE NOCASE)`;
-export const TRACK_PLAY_COUNT = `(SELECT COUNT(*) ${TRACK_PLAYS})`;
+export const TRACK_PLAY_COUNT = `COALESCE((SELECT SUM(pts.play_count)
+  FROM play_track_title_stats AS pts
+  WHERE pts.user_id = ?
+    AND pts.title = track.title COLLATE NOCASE
+    AND pts.artist IN (
+      SELECT track.artist_name
+      UNION ALL
+      SELECT play_artist.name
+      FROM library_album_tracks AS play_link
+      JOIN library_albums AS play_album ON play_album.id = play_link.album_id
+      JOIN library_artists AS play_artist ON play_artist.id = play_album.artist_id
+      WHERE play_link.track_id = track.id
+    )), 0)`;
 
 const friendLibraryIdOf = (sourceFilter: string | null) =>
   sourceFilter?.startsWith("friend:") ? sourceFilter.slice("friend:".length) : null;
@@ -126,6 +134,14 @@ export const recentMediaOrder = (
 ) => {
   const orderDirection = direction === "desc" ? "ASC" : "DESC";
   const titleDirection = direction === "desc" ? "DESC" : "ASC";
+  if (sourceFilter === null && (kind === "artists" || kind === "albums")) {
+    const col =
+      availableOnly === true ? "latest_available_media_created_at" : "latest_media_created_at";
+    if (kind === "artists") {
+      return `COALESCE(NULLIF((SELECT ${col} FROM library_artist_stats WHERE artist_id = artist.id), 0), ${ARTIST_ADDED_FALLBACK}) ${orderDirection}, artist.name COLLATE NOCASE ${titleDirection}`;
+    }
+    return `COALESCE((SELECT ${col} FROM library_album_stats WHERE album_id = album.id), 0) ${orderDirection}, album.title COLLATE NOCASE ${titleDirection}`;
+  }
   const mediaFilter = recentMediaFilter(sourceFilter, availableOnly);
   if (friendLibraryIdOf(sourceFilter)) {
     return friendRecentOrder(kind, mediaFilter, orderDirection, titleDirection);
@@ -264,6 +280,33 @@ function libraryViewMediaExists(kind: string, sourceFilter: string | null): Page
   };
 }
 
+function rollupPageMediaExists(kind: string, availableOnly: LibraryAvailability): PageSql | null {
+  if (kind === "artists") {
+    if (availableOnly === LIBRARY_VIEW) {
+      return {
+        sql: "EXISTS (SELECT 1 FROM library_artist_stats AS ms WHERE ms.artist_id = artist.id AND ms.library_visible = 1)",
+        parameters: [],
+      };
+    }
+    const cond = availableOnly === true ? "ms.available = 1" : "ms.track_count > 0";
+    return {
+      sql: `EXISTS (SELECT 1 FROM library_artist_stats AS ms WHERE ms.artist_id = artist.id AND ${cond})`,
+      parameters: [],
+    };
+  }
+  if (kind === "albums") {
+    const cond =
+      availableOnly === true || availableOnly === LIBRARY_VIEW
+        ? "ms.available = 1"
+        : "ms.track_count > 0";
+    return {
+      sql: `EXISTS (SELECT 1 FROM library_album_stats AS ms WHERE ms.album_id = album.id AND ${cond})`,
+      parameters: [],
+    };
+  }
+  return null;
+}
+
 export const pageMediaExists = (
   kind: string,
   sourceFilter: string | null,
@@ -271,6 +314,10 @@ export const pageMediaExists = (
 ): PageSql => {
   const friendId = friendLibraryIdOf(sourceFilter);
   if (friendId) return friendMediaExists(kind, friendId, availableOnly);
+  if (sourceFilter === null) {
+    const rollup = rollupPageMediaExists(kind, availableOnly);
+    if (rollup) return rollup;
+  }
   if (availableOnly === LIBRARY_VIEW) return libraryViewMediaExists(kind, sourceFilter);
   if (!sourceFilter && availableOnly !== true) return unfilteredMediaExists(kind);
 
@@ -322,8 +369,19 @@ const managedAlbum = (alias: string) => `EXISTS (
 )`;
 
 const missingTracksAlbum = (alias: string, sourceFilter: string | null): PageSql => {
-  const { conditions, parameters } = mediaSourceClause(sourceFilter, "status_media");
   const releaseDay = `substr(trim(coalesce(${alias}.release_date, '')), 1, 10)`;
+  if (sourceFilter === null) {
+    return {
+      sql: `(EXISTS (
+        SELECT 1 FROM library_album_stats AS ms
+        WHERE ms.album_id = ${alias}.id
+          AND ms.has_missing = 1
+          AND NOT (ms.managed = 1 AND ${releaseDay} GLOB '[0-9][0-9][0-9][0-9]*' AND ${releaseDay} > ?)
+      ))`,
+      parameters: [utcDay()],
+    };
+  }
+  const { conditions, parameters } = mediaSourceClause(sourceFilter, "status_media");
   return {
     sql: `(EXISTS (
       SELECT 1 FROM library_album_tracks AS status_track
@@ -352,6 +410,32 @@ const trackStatusPredicate = (
   return { sql: status === "monitored" ? monitored : `NOT (${monitored})`, parameters: [] };
 };
 
+function artistMissingPredicate(
+  sourceFilter: string | null,
+  availableOnly: LibraryAvailability,
+): PageSql {
+  if (sourceFilter === null && (availableOnly === LIBRARY_VIEW || availableOnly === true)) {
+    return {
+      sql: `EXISTS (
+        SELECT 1 FROM library_artist_stats AS ms
+        WHERE ms.artist_id = artist.id
+          AND (ms.has_unconditional_missing_album = 1
+            OR (ms.min_managed_missing_release_day IS NOT NULL AND ms.min_managed_missing_release_day <= ?))
+      )`,
+      parameters: [utcDay()],
+    };
+  }
+  const visible = pageMediaExists("albums", sourceFilter, availableOnly);
+  const missing = missingTracksAlbum("album", sourceFilter);
+  return {
+    sql: `EXISTS (
+      SELECT 1 FROM library_albums AS album
+      WHERE album.artist_id = artist.id AND ${visible.sql} AND ${missing.sql}
+    )`,
+    parameters: [...visible.parameters, ...missing.parameters],
+  };
+}
+
 export const statusPredicate = (
   kind: string,
   status: LibraryStatus,
@@ -368,15 +452,7 @@ export const statusPredicate = (
   if (kind !== "artists") return null;
   if (status === "monitored") return { sql: AURRAL_MONITORED_ARTIST, parameters: [] };
   if (status === "unmonitored") return { sql: `NOT ${AURRAL_MONITORED_ARTIST}`, parameters: [] };
-  const visible = pageMediaExists("albums", sourceFilter, availableOnly);
-  const missing = missingTracksAlbum("album", sourceFilter);
-  return {
-    sql: `EXISTS (
-      SELECT 1 FROM library_albums AS album
-      WHERE album.artist_id = artist.id AND ${visible.sql} AND ${missing.sql}
-    )`,
-    parameters: [...visible.parameters, ...missing.parameters],
-  };
+  return artistMissingPredicate(sourceFilter, availableOnly);
 };
 
 function genreMediaScope(

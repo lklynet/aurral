@@ -315,7 +315,7 @@ for (const [channel, genres] of Object.entries(CHANNEL_GENRES)) {
   }
 }
 
-export const MOOD_LABELS: Record<string, string> = {
+const MOOD_LABELS: Record<string, string> = {
   chill: "Chill",
   sad: "Sad & Melancholic",
   melancholic: "Melancholic",
@@ -344,7 +344,7 @@ export const MOOD_LABELS: Record<string, string> = {
   cinematic: "Cinematic",
 };
 
-export const MOMENT_LABELS: Record<string, string> = {
+const MOMENT_LABELS: Record<string, string> = {
   morning: "Morning",
   coffeehouse: "Coffeehouse",
   focus: "Deep Focus",
@@ -368,7 +368,7 @@ export function labelForMoment(key: string) {
   return MOMENT_LABELS[key] ?? key.replaceAll("-", " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-export type TasteRing = "core" | "adjacent" | "stretch";
+type TasteRing = "core" | "adjacent" | "stretch";
 
 export type EditorialProfile = {
   userId: number;
@@ -492,6 +492,12 @@ function clockAffinity(entry: EditorialEntry, profile: EditorialProfile): number
   return score;
 }
 
+// Playlists drop blocked artists' songs when they open, so one blocked artist isn't
+// a reason to hide the rest.
+export const isMostlyBlocked = (entry: EditorialEntry, blockedHashes: ReadonlySet<number>) =>
+  blockedHashes.size > 0 &&
+  entry.sigArtists.filter((hash) => blockedHashes.has(hash)).length * 2 > entry.sigArtists.length;
+
 export function isEditorialAllowed(entry: EditorialEntry, profile: EditorialProfile): boolean {
   if (profile.excludedPlaylists.has(entry.id)) return false;
   if (
@@ -505,9 +511,7 @@ export function isEditorialAllowed(entry: EditorialEntry, profile: EditorialProf
     entry.genres.some((g) => profile.blockedTags.has(genreKey(g)))
   )
     return false;
-  if (profile.blockedHashes.size > 0 && entry.sigArtists.some((h) => profile.blockedHashes.has(h)))
-    return false;
-  return true;
+  return !isMostlyBlocked(entry, profile.blockedHashes);
 }
 
 function tierBonus(tier: number) {
@@ -622,7 +626,7 @@ export function clockHeading(period: EditorialProfile["clockPeriod"]): string {
   }
 }
 
-export type ShelfTemplate = {
+type ShelfTemplate = {
   id: string;
   title: string;
   archetypes: readonly EditorialArchetype[];

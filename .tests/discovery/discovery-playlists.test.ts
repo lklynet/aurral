@@ -12,9 +12,31 @@ const ARTISTS = [
 ] as const;
 const ALBUM_MBID = (index: number) => `aaaa0000-0000-4000-8000-${String(index).padStart(12, "0")}`;
 
+type Release = {
+  index: number;
+  artist: (typeof ARTISTS)[number];
+  name: string;
+  date: string;
+};
+const fresh = vi.hoisted(() => ({ releases: null as Release[] | null, earlier: [] as Release[] }));
+
 vi.mock("../../backend/services/discovery/freshReleases.ts", () => ({
   refreshFreshReleases: async () => {},
+  fetchFreshReleases: async () =>
+    fresh.earlier.map(({ artist, name }) => ({
+      type: "Single",
+      title: name,
+      artistMbids: [artist.mbid],
+    })),
   getFreshReleasesByArtists: () =>
+    fresh.releases?.map(({ index, artist, name, date }) => ({
+      releaseGroupMbid: ALBUM_MBID(index),
+      artistMbid: artist.mbid,
+      artistName: artist.name,
+      albumName: name,
+      albumType: "Album",
+      releaseDate: date,
+    })) ??
     Array.from({ length: 12 }, (_, index) => ({
       releaseGroupMbid: ALBUM_MBID(index),
       artistMbid: ARTISTS[0].mbid,
@@ -45,6 +67,7 @@ const [
   () => import("../../backend/services/discovery/browsePlaylists.ts"),
 );
 
+const EXTRA_TRACKS = new Map<string, { title: string; popular?: boolean }[]>();
 const NOW = Date.UTC(2026, 10, 5, 12);
 
 const ok = (data: unknown) => ({ status: 200, statusText: "OK", headers: {}, data });
@@ -124,6 +147,12 @@ function stubMetadata(hosts: string[] = []) {
                 trackNumber: 2,
                 durationMs: 215_000,
               },
+              ...(EXTRA_TRACKS.get(albumMbid) ?? []).map((track, index) => ({
+                recordingId: `rec-extra-${index}-${albumMbid}`,
+                trackNumber: index + 3,
+                durationMs: 200_000,
+                ...track,
+              })),
             ],
           },
         ],
@@ -157,6 +186,8 @@ function own(artistName: string, title: string) {
 let userId = 0;
 
 beforeEach(() => {
+  fresh.releases = null;
+  fresh.earlier = [];
   resetDatabase(db);
   metadata.clearMetadataProviderCaches();
   store.upsertLibraryArtist({
@@ -223,6 +254,77 @@ test("Deep Cuts and New Releases build from data.aurral.org with MBIDs and lazy 
   assert.equal(newReleases[0]?.artistMbid, ARTISTS[0].mbid);
   assert.equal(newReleases[0]?.albumMbid, ALBUM_MBID(0));
   assert.equal(newReleases[0]?.trackMbid, `rec-lead-${ALBUM_MBID(0)}`);
+});
+
+test("New Releases starts with the artists you play and shares out the rest", async () => {
+  stubMetadata();
+  const [mogwai, slowdive, low, lush] = ARTISTS;
+  const insertPlay = db.prepare<[number, string, string, number]>(`
+    INSERT INTO play_events (user_id, track_id, title, artist, played_at, source, created_at)
+    VALUES (?, ?, ?, 'Low', ?, 'test', 0)
+  `);
+  for (let i = 0; i < 20; i += 1) insertPlay.run(userId, `history:low-${i}`, `Low ${i}`, NOW - i);
+  const { addDiscoveryFeedback } = await import("../../backend/services/discovery/feedback.ts");
+  addDiscoveryFeedback(userId, { action: "block_artist", artistId: lush.mbid });
+  const strangers = Array.from({ length: 8 }, (_, i) => ({
+    name: `Stranger ${i}`,
+    mbid: ALBUM_MBID(500 + i),
+  })) as unknown as Release["artist"][];
+  fresh.releases = [
+    ...[0, 1, 2, 3].map((index) => ({
+      index,
+      artist: mogwai,
+      name: `M${index}`,
+      date: "2026-11-05",
+    })),
+    { index: 10, artist: slowdive, name: "S", date: "2026-11-04" },
+    { index: 11, artist: low, name: "L", date: "2026-10-20" },
+    { index: 12, artist: lush, name: "Blocked", date: "2026-11-05" },
+    ...strangers.map((artist, i) => ({ index: 20 + i, artist, name: `X${i}`, date: "2026-11-05" })),
+  ];
+
+  await buildDiscoveryPlaylists(userId, NOW);
+
+  const artists = getDiscoveryPlaylist(userId, "new-releases")!.tracks.map((t) => t.artistName);
+  assert.equal(artists[0], "Low");
+  assert.equal(artists.filter((name) => name === "Mogwai").length, 4);
+  assert.deepEqual(artists.slice(-2), ["Mogwai", "Mogwai"]);
+  assert.ok(!artists.includes("Lush"));
+});
+
+test("New Releases picks the song an album is known for", async (t) => {
+  stubMetadata();
+  t.onTestFinished(() => EXTRA_TRACKS.clear());
+  const [mogwai, slowdive, low] = ARTISTS;
+  const names = new Map([
+    [30, [{ title: "Hit" }, { title: "Out Now", popular: true }]],
+    [31, [{ title: "Title Song" }, { title: "Known", popular: true }]],
+    [32, [{ title: "Other" }, { title: "Title Song" }]],
+    [33, [{ title: "Hit" }]],
+  ]);
+  for (const [index, tracks] of names) EXTRA_TRACKS.set(ALBUM_MBID(index), tracks);
+  fresh.earlier = [{ index: 34, artist: mogwai, name: "Hit", date: "2026-09-01" }];
+  fresh.releases = [
+    { index: 30, artist: mogwai, name: "Album", date: "2026-11-01" },
+    { index: 33, artist: mogwai, name: "Hit", date: "2026-10-20" },
+    { index: 31, artist: slowdive, name: "Title Song", date: "2026-11-01" },
+    { index: 32, artist: low, name: "Title Song", date: "2026-11-01" },
+    ...Array.from({ length: 10 }, (_, i) => ({
+      index: 40 + i,
+      artist: { name: `Stranger ${i}`, mbid: ALBUM_MBID(500 + i) } as unknown as Release["artist"],
+      name: `X${i}`,
+      date: "2026-11-01",
+    })),
+  ];
+
+  await buildDiscoveryPlaylists(userId, NOW);
+
+  const tracks = getDiscoveryPlaylist(userId, "new-releases")!.tracks;
+  const songsBy = (name: string) =>
+    tracks.filter((track) => track.artistName === name).map((track) => track.trackName);
+  assert.deepEqual(songsBy("Mogwai"), ["Hit"]);
+  assert.deepEqual(songsBy("Slowdive"), ["Known"]);
+  assert.deepEqual(songsBy("Low"), ["Title Song"]);
 });
 
 test("a rebuild that can't reach metadata keeps last week's playlist", async () => {

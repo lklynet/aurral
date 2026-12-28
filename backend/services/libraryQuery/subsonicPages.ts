@@ -1,7 +1,8 @@
 import { db, getLibraryRevision } from "../../config/db-sqlite.ts";
+import { ensureLibraryRollups, ROLLUPS_BUSY } from "../../config/library-rollups.ts";
 import { selectCanonicalFile } from "../canonicalFileSelector.ts";
 import { readLibraryMetadata } from "../libraryMetadata.ts";
-import { parseLibrarySearch, type LibrarySearch } from "../librarySearchIndex.ts";
+import { parseLibrarySearch, searchKindMatch, type LibrarySearch } from "../librarySearchIndex.ts";
 import { MATCH, matchQuality } from "../../../lib/searchText.ts";
 import { getManagementMap } from "../libraryManagementStore.ts";
 import type {
@@ -13,6 +14,7 @@ import type {
 import {
   albumMediaCondition,
   appendMediaScope,
+  createStatementCache,
   LIBRARY_VIEW,
   mediaSourcePredicate,
   normalizePositiveIds,
@@ -73,12 +75,136 @@ function artistAlbumFilterClause(sourceFilter: string | null, availableOnly: Lib
   };
 }
 
+type RollupArtistStatsRow = {
+  artist_id: LibraryArtistsRow["id"];
+  artist_identity_key: LibraryArtistsRow["identity_key"];
+  artist_mbid: LibraryArtistsRow["mbid"];
+  artist_name: LibraryArtistsRow["name"];
+  artist_sort_name: LibraryArtistsRow["sort_name"];
+  artist_metadata_json: LibraryArtistsRow["metadata_json"];
+  artist_catalog_genres: string | null;
+  artist_file_genres: string | null;
+  album_count: number;
+  tracked_album_count: number;
+  available_album_count: number;
+  track_count: number;
+  visible_track_count: number;
+  available_track_count: number;
+  size_on_disk: number;
+  visible_size_on_disk: number;
+  all_size_on_disk: number;
+  sources: string | null;
+  visible_sources: string | null;
+  available_sources: string | null;
+  friend_library_ids: string | null;
+  available: number;
+};
+
+const rollupArtistStatsStmt = db.prepare<[string], RollupArtistStatsRow>(
+  `SELECT
+     artist.id AS artist_id,
+     artist.identity_key AS artist_identity_key,
+     artist.mbid AS artist_mbid,
+     artist.name AS artist_name,
+     artist.sort_name AS artist_sort_name,
+     artist.metadata_json AS artist_metadata_json,
+     stats.catalog_genres AS artist_catalog_genres,
+     stats.file_genres AS artist_file_genres,
+     COALESCE(stats.album_count, 0) AS album_count,
+     COALESCE(stats.tracked_album_count, 0) AS tracked_album_count,
+     COALESCE(stats.available_album_count, 0) AS available_album_count,
+     COALESCE(stats.track_count, 0) AS track_count,
+     COALESCE(stats.visible_track_count, 0) AS visible_track_count,
+     COALESCE(stats.available_track_count, 0) AS available_track_count,
+     COALESCE(stats.size_on_disk, 0) AS size_on_disk,
+     COALESCE(stats.visible_size_on_disk, 0) AS visible_size_on_disk,
+     COALESCE(stats.all_size_on_disk, 0) AS all_size_on_disk,
+     stats.sources AS sources,
+     stats.visible_sources AS visible_sources,
+     stats.available_sources AS available_sources,
+     stats.friend_library_ids AS friend_library_ids,
+     COALESCE(stats.available, 0) AS available
+   FROM json_each(?) AS wanted
+   JOIN library_artists AS artist ON artist.id = wanted.value
+   LEFT JOIN library_artist_stats AS stats ON stats.artist_id = artist.id`,
+);
+
+const mapArtistPageRow = (
+  row: LibraryArtistPageRow,
+  albumCount: number,
+  availableOnly: LibraryAvailability,
+  artistManagement: ReturnType<typeof getManagementMap>,
+) => {
+  const metadata = readLibraryMetadata(row.artist_metadata_json);
+  return {
+    id: row.artist_id,
+    identityKey: row.artist_identity_key,
+    mbid: row.artist_mbid,
+    name: row.artist_name,
+    sortName: row.artist_sort_name,
+    metadata,
+    albumIds: [] as number[],
+    albumCount: Number(albumCount || 0),
+    managed: artistManagement.has(row.artist_id),
+    monitorMode: artistManagement.get(row.artist_id)?.monitorMode ?? null,
+    sources: [] as string[],
+    source: null as string | null,
+    monitored: metadata?.monitored === true,
+    available: availableOnly === true,
+    indexedGenres: toIndexedEntityGenres(row.artist_catalog_genres, row.artist_file_genres),
+  };
+};
+
+const mapArtistAggregateRow = (
+  row: LibraryArtistAggregateRow,
+  artistManagement: ReturnType<typeof getManagementMap>,
+) => {
+  const metadata = readLibraryMetadata(row.artist_metadata_json);
+  const sources = parseSources(row.sources);
+  const friendLibraryIds = parseSources(row.friend_library_ids ?? null);
+  return {
+    id: row.artist_id,
+    identityKey: row.artist_identity_key,
+    mbid: row.artist_mbid,
+    name: row.artist_name,
+    sortName: row.artist_sort_name,
+    metadata,
+    albumIds: [] as number[],
+    albumCount: Number(row.album_count || 0),
+    trackCount: Number(row.track_count || 0),
+    sizeOnDisk: Number(row.size_on_disk || 0),
+    managed: artistManagement.has(row.artist_id),
+    monitorMode: artistManagement.get(row.artist_id)?.monitorMode ?? null,
+    sources,
+    source: sources.length === 1 ? (sources[0] ?? null) : null,
+    ...(friendLibraryIds.length && { friendLibraryIds }),
+    monitored: metadata?.monitored === true,
+    available: Boolean(row.available),
+    indexedGenres: toIndexedEntityGenres(row.artist_catalog_genres, row.artist_file_genres),
+  };
+};
+
 function queryArtistPageWithoutStats(
   ids: number[],
   sourceFilter: string | null,
   availableOnly: LibraryAvailability,
   artistManagement: ReturnType<typeof getManagementMap>,
 ) {
+  if (sourceFilter === null) {
+    const useAvail = availableOnly === true || availableOnly === LIBRARY_VIEW;
+    const artists = rollupArtistStatsStmt
+      .all(JSON.stringify(ids))
+      .filter((row) => availableOnly !== true || Boolean(row.available))
+      .map((row) =>
+        mapArtistPageRow(
+          row,
+          useAvail ? row.available_album_count : row.album_count,
+          availableOnly,
+          artistManagement,
+        ),
+      );
+    return { artists: orderByIds(ids, artists), albums: [], tracks: [] };
+  }
   const { shownAlbums, albumJoin, albumFilter, albumSourceParams } = artistAlbumFilterClause(
     sourceFilter,
     availableOnly,
@@ -103,28 +229,48 @@ function queryArtistPageWithoutStats(
      GROUP BY artist.id`,
     )
     .all(...(shownAlbums?.parameters ?? []), ...ids, ...albumSourceParams);
-  const artists = rows.map((row) => {
-    const metadata = readLibraryMetadata(row.artist_metadata_json);
-    return {
-      id: row.artist_id,
-      identityKey: row.artist_identity_key,
-      mbid: row.artist_mbid,
-      name: row.artist_name,
-      sortName: row.artist_sort_name,
-      metadata,
-      albumIds: [] as number[],
-      albumCount: Number(row.album_count || 0),
-      managed: artistManagement.has(row.artist_id),
-      monitorMode: artistManagement.get(row.artist_id)?.monitorMode ?? null,
-      sources: [] as string[],
-      source: null as string | null,
-      monitored: metadata?.monitored === true,
-      available: availableOnly === true,
-      indexedGenres: toIndexedEntityGenres(row.artist_catalog_genres, row.artist_file_genres),
-    };
-  });
+  const artists = rows.map((row) =>
+    mapArtistPageRow(row, row.album_count, availableOnly, artistManagement),
+  );
   return { artists: orderByIds(ids, artists), albums: [], tracks: [] };
 }
+
+function toAggregateRowFromRollup(
+  row: RollupArtistStatsRow,
+  availableOnly: LibraryAvailability,
+): LibraryArtistAggregateRow {
+  if (availableOnly === LIBRARY_VIEW) {
+    return {
+      ...row,
+      album_count: row.available_album_count,
+      track_count: row.visible_track_count,
+      size_on_disk: row.visible_size_on_disk,
+      sources: row.visible_sources,
+    };
+  }
+  if (availableOnly === true) {
+    return {
+      ...row,
+      album_count: row.available_album_count,
+      track_count: row.available_track_count,
+      sources: row.available_sources,
+    };
+  }
+  return {
+    ...row,
+    album_count: row.tracked_album_count,
+    size_on_disk: row.all_size_on_disk,
+  };
+}
+
+const includeRollupArtistWithStats = (
+  row: RollupArtistStatsRow,
+  availableOnly: LibraryAvailability,
+) => {
+  if (availableOnly === true) return Boolean(row.available);
+  if (availableOnly === false) return row.track_count > 0;
+  return true;
+};
 
 function queryArtistPageWithStats(
   ids: number[],
@@ -132,6 +278,15 @@ function queryArtistPageWithStats(
   availableOnly: LibraryAvailability,
   artistManagement: ReturnType<typeof getManagementMap>,
 ) {
+  if (sourceFilter === null) {
+    const artists = rollupArtistStatsStmt
+      .all(JSON.stringify(ids))
+      .filter((row) => includeRollupArtistWithStats(row, availableOnly))
+      .map((row) =>
+        mapArtistAggregateRow(toAggregateRowFromRollup(row, availableOnly), artistManagement),
+      );
+    return { artists: orderByIds(ids, artists), albums: [], tracks: [] };
+  }
   const shownAlbums = availableOnly === LIBRARY_VIEW ? visibleAlbum(sourceFilter) : null;
   const aggregateParameters: unknown[] = [...(shownAlbums?.parameters ?? [])];
   const mediaConditions = [
@@ -182,31 +337,7 @@ function queryArtistPageWithStats(
      JOIN library_artists AS artist ON artist.id = stats.artist_id`,
     )
     .all(...aggregateParameters);
-  const artists = rows.map((row) => {
-    const metadata = readLibraryMetadata(row.artist_metadata_json);
-    const sources = parseSources(row.sources);
-    const friendLibraryIds = parseSources(row.friend_library_ids ?? null);
-    return {
-      id: row.artist_id,
-      identityKey: row.artist_identity_key,
-      mbid: row.artist_mbid,
-      name: row.artist_name,
-      sortName: row.artist_sort_name,
-      metadata,
-      albumIds: [] as number[],
-      albumCount: Number(row.album_count || 0),
-      trackCount: Number(row.track_count || 0),
-      sizeOnDisk: Number(row.size_on_disk || 0),
-      managed: artistManagement.has(row.artist_id),
-      monitorMode: artistManagement.get(row.artist_id)?.monitorMode ?? null,
-      sources,
-      source: sources.length === 1 ? (sources[0] ?? null) : null,
-      ...(friendLibraryIds.length && { friendLibraryIds }),
-      monitored: metadata?.monitored === true,
-      available: Boolean(row.available),
-      indexedGenres: toIndexedEntityGenres(row.artist_catalog_genres, row.artist_file_genres),
-    };
-  });
+  const artists = rows.map((row) => mapArtistAggregateRow(row, artistManagement));
   return { artists: orderByIds(ids, artists), albums: [], tracks: [] };
 }
 
@@ -217,17 +348,17 @@ function queryArtistPageIds(
   rawLimit: number | string | null | undefined,
   offset: number | string | undefined,
 ) {
+  const normalizedQuery = text(query).toLocaleLowerCase();
+  const boundedLimit = rawLimit == null || rawLimit === "" ? null : pageLimit(rawLimit);
+  const pageSql = boundedLimit === null ? "" : "LIMIT ? OFFSET ?";
+  const pageParams = boundedLimit === null ? [] : [boundedLimit, pageOffset(offset ?? 0)];
   const media = pageMediaExists("artists", sourceFilter, availableOnly);
   const conditions = [media.sql];
   const parameters = [...media.parameters];
-  const normalizedQuery = text(query).toLocaleLowerCase();
   if (normalizedQuery) {
     conditions.push("lower(artist.name) LIKE ? ESCAPE '\\'");
     parameters.push(`%${escapeLike(normalizedQuery)}%`);
   }
-  const boundedLimit = rawLimit == null || rawLimit === "" ? null : pageLimit(rawLimit);
-  const pageSql = boundedLimit === null ? "" : "LIMIT ? OFFSET ?";
-  const pageParams = boundedLimit === null ? [] : [boundedLimit, pageOffset(offset ?? 0)];
   return db
     .prepare<unknown[], { id: number }>(
       `SELECT artist.id
@@ -251,24 +382,30 @@ type ArtistPageOptions = LibraryScope & {
   limit?: number | string | null;
   includeStats?: boolean;
   artistIds?: unknown[] | null;
+  ensureRollups?: boolean;
 };
+
+const isUnboundedArtistPageOptions = (options: ArtistPageOptions) =>
+  !Array.isArray(options.artistIds) &&
+  !text(options.query) &&
+  !options.includeStats &&
+  (options.limit == null || options.limit === "") &&
+  !pageOffset(options.offset ?? 0);
 
 function artistPageCacheKey(
   options: ArtistPageOptions,
   sourceFilter: string | null,
   availableOnly: LibraryAvailability,
+  knownRevision: number,
 ) {
   if (
     db.inTransaction ||
-    Array.isArray(options.artistIds) ||
-    text(options.query) ||
-    options.includeStats ||
-    (options.limit != null && options.limit !== "") ||
-    pageOffset(options.offset ?? 0)
+    knownRevision === ROLLUPS_BUSY ||
+    !isUnboundedArtistPageOptions(options)
   ) {
     return null;
   }
-  const version = getLibraryRevision();
+  const version = knownRevision >= 0 ? knownRevision : getLibraryRevision();
   if (version !== artistPageVersion) {
     artistPageCache.clear();
     artistPageVersion = version;
@@ -277,9 +414,10 @@ function artistPageCacheKey(
 }
 
 export function getLibraryArtistPage(options: ArtistPageOptions = {}) {
+  const revision = options.ensureRollups === false ? -1 : ensureLibraryRollups(db);
   const sourceFilter = normalizeSource(options.source ?? null);
   const availableOnly = options.availableOnly ?? false;
-  const cacheKey = artistPageCacheKey(options, sourceFilter, availableOnly);
+  const cacheKey = artistPageCacheKey(options, sourceFilter, availableOnly, revision);
   if (cacheKey) {
     const cached = artistPageCache.get(cacheKey);
     if (cached) return cached;
@@ -318,14 +456,19 @@ function compareSqliteNoCase(left: string, right: string) {
 const ALBUM_SUMMARY_HEADER_SELECT = `
   SELECT album.id, album.identity_key, album.mbid, album.release_group_mbid, album.artist_id,
          album.title, album.album_artist, album.release_date, album.created_at, album.metadata_json,
-         ${indexedGenresSelectSql("albums", "album.id", "catalog")} AS album_catalog_genres,
-         ${indexedGenresSelectSql("albums", "album.id", "file")} AS album_file_genres,
+         stats.catalog_genres AS album_catalog_genres,
+         stats.file_genres AS album_file_genres,
+         COALESCE(stats.available, 0) AS stats_available,
+         COALESCE(stats.available_track_count, 0) AS stats_available_track_count,
+         COALESCE(stats.duration_sec, 0) AS stats_duration_sec,
          artist.identity_key AS artist_identity_key, artist.mbid AS artist_mbid,
          artist.name AS artist_name, artist.metadata_json AS artist_metadata_json,
-         ${indexedGenresSelectSql("artists", "artist.id", "catalog")} AS artist_catalog_genres,
-         ${indexedGenresSelectSql("artists", "artist.id", "file")} AS artist_file_genres
+         artist_stats.catalog_genres AS artist_catalog_genres,
+         artist_stats.file_genres AS artist_file_genres
   FROM library_albums AS album
-  JOIN library_artists AS artist ON artist.id = album.artist_id`;
+  JOIN library_artists AS artist ON artist.id = album.artist_id
+  LEFT JOIN library_album_stats AS stats ON stats.album_id = album.id
+  LEFT JOIN library_artist_stats AS artist_stats ON artist_stats.artist_id = artist.id`;
 
 type AlbumSummaryHeaderRow = Pick<
   LibraryAlbumsRow,
@@ -342,6 +485,9 @@ type AlbumSummaryHeaderRow = Pick<
 > & {
   album_catalog_genres: string | null;
   album_file_genres: string | null;
+  stats_available: number;
+  stats_available_track_count: number;
+  stats_duration_sec: number;
   artist_identity_key: LibraryArtistsRow["identity_key"];
   artist_mbid: LibraryArtistsRow["mbid"];
   artist_name: LibraryArtistsRow["name"];
@@ -366,7 +512,6 @@ type AlbumSummaryTrackMediaRow = {
   disc_number: number | null;
   track_number: number | null;
   track_title: LibraryTracksRow["title"];
-  track_metadata_json: LibraryTracksRow["metadata_json"];
   track_catalog_genres: string | null;
   track_file_genres: string | null;
   media_album_id: LibraryMediaFilesRow["album_id"];
@@ -397,7 +542,6 @@ export type LibraryAlbumSummary = {
   songCount: number;
   durationSec: number;
   genres: string[];
-  trackMetadataList: (Record<string, unknown> | null)[];
 };
 
 function sortNewestAlbumEntries(
@@ -599,6 +743,7 @@ function queryFastUnfilteredAlbumIds(
 }
 
 function getLibraryAlbumPageIds(options: LibraryAlbumPageOptions = {}) {
+  ensureLibraryRollups(db);
   const sourceFilter = normalizeSource(options.source ?? null);
   const availableOnly = options.availableOnly ?? false;
   const type = options.type ?? "alphabeticalByName";
@@ -640,7 +785,6 @@ type SummaryTrackAgg = {
   discNumber: number | null;
   trackNumber: number | null;
   title: string;
-  metadataJson: string | null;
   indexedGenres: IndexedEntityGenres;
   files: {
     albumId: number | null;
@@ -665,7 +809,6 @@ function groupSummaryMediaRows(mediaRows: AlbumSummaryTrackMediaRow[]) {
         discNumber: row.disc_number,
         trackNumber: row.track_number,
         title: row.track_title,
-        metadataJson: row.track_metadata_json,
         indexedGenres: toIndexedEntityGenres(row.track_catalog_genres, row.track_file_genres),
         files: [],
       };
@@ -686,7 +829,6 @@ function summarizeAlbumTracks(
   albumId: number,
   managed: boolean,
   albumTracks: Map<number, SummaryTrackAgg>,
-  parseCachedMetadata: (raw: string | null) => Record<string, unknown> | null,
 ) {
   const orderedTracks = [...albumTracks.values()].sort(
     (left, right) =>
@@ -695,8 +837,6 @@ function summarizeAlbumTracks(
       left.title.localeCompare(right.title),
   );
   let durationSec = 0;
-  const seenTrackMeta = new Set<string>();
-  const trackMetadataList: (Record<string, unknown> | null)[] = [];
   for (const track of orderedTracks) {
     const [singleFile] = track.files;
     let durationMs: number | null = null;
@@ -709,12 +849,101 @@ function summarizeAlbumTracks(
     if (durationMs && Number.isFinite(durationMs) && durationMs > 0) {
       durationSec += Math.round(durationMs / 1000);
     }
-    if (track.metadataJson && !seenTrackMeta.has(track.metadataJson)) {
-      seenTrackMeta.add(track.metadataJson);
-      trackMetadataList.push(parseCachedMetadata(track.metadataJson));
+  }
+  return { songCount: orderedTracks.length, durationSec };
+}
+
+const fallbackSummaryTrackGenresStmt = db.prepare<
+  [string],
+  {
+    album_id: number;
+    track_catalog_genres: string | null;
+    track_file_genres: string | null;
+  }
+>(
+  `SELECT album_track.album_id,
+          ${indexedGenresSelectSql("tracks", "track.id", "catalog")} AS track_catalog_genres,
+          ${indexedGenresSelectSql("tracks", "track.id", "file")} AS track_file_genres
+   FROM library_album_tracks AS album_track
+   JOIN library_tracks AS track ON track.id = album_track.track_id
+   WHERE album_track.album_id IN (SELECT value FROM json_each(?))
+     AND EXISTS (
+       SELECT 1 FROM library_media_files AS media
+       WHERE media.track_id = track.id
+         AND ${albumMediaCondition("media", "album_track")}
+         AND media.available = 1
+     )
+   ORDER BY album_track.album_id, album_track.disc_number, album_track.track_number, track.title COLLATE NOCASE`,
+);
+
+function createAlbumSummaryMapper() {
+  const cache = new Map<string, Record<string, unknown> | null>();
+  const parse = (raw: string | null) => {
+    if (!raw) return null;
+    const hit = cache.get(raw);
+    if (hit !== undefined) return hit;
+    const parsed = readLibraryMetadata(raw);
+    cache.set(raw, parsed);
+    return parsed;
+  };
+  return (
+    header: AlbumSummaryHeaderRow,
+    songCount: number,
+    durationSec: number,
+    trackGenres: IndexedEntityGenres[],
+  ): LibraryAlbumSummary => ({
+    id: header.id,
+    identityKey: header.identity_key,
+    mbid: header.mbid,
+    releaseGroupMbid: header.release_group_mbid,
+    artistId: header.artist_id,
+    title: header.title,
+    albumArtist: header.album_artist,
+    releaseDate: header.release_date,
+    createdAt: header.created_at,
+    metadata: parse(header.metadata_json),
+    artist: {
+      id: header.artist_id,
+      identityKey: header.artist_identity_key,
+      mbid: header.artist_mbid,
+      name: header.artist_name,
+      metadata: parse(header.artist_metadata_json),
+    },
+    genres: resolveEffectiveAlbumGenresFromIndexed(
+      toIndexedEntityGenres(header.album_catalog_genres, header.album_file_genres),
+      toIndexedEntityGenres(header.artist_catalog_genres, header.artist_file_genres),
+      trackGenres,
+    ),
+    songCount,
+    durationSec,
+  });
+}
+
+function buildRollupAlbumSummaries(headers: AlbumSummaryHeaderRow[]): LibraryAlbumSummary[] {
+  const availableHeaders = headers.filter(
+    (header) => header.stats_available === 1 && header.stats_available_track_count > 0,
+  );
+  if (!availableHeaders.length) return [];
+  const fallbackIds = availableHeaders
+    .filter((header) => !header.album_catalog_genres && !header.artist_catalog_genres)
+    .map((header) => header.id);
+  const fallbackTrackGenres = new Map<number, IndexedEntityGenres[]>();
+  if (fallbackIds.length) {
+    for (const row of fallbackSummaryTrackGenresStmt.all(JSON.stringify(fallbackIds))) {
+      const list = fallbackTrackGenres.get(row.album_id) ?? [];
+      list.push(toIndexedEntityGenres(row.track_catalog_genres, row.track_file_genres));
+      fallbackTrackGenres.set(row.album_id, list);
     }
   }
-  return { songCount: orderedTracks.length, durationSec, trackMetadataList };
+  const toSummary = createAlbumSummaryMapper();
+  return availableHeaders.map((header) =>
+    toSummary(
+      header,
+      Number(header.stats_available_track_count),
+      Number(header.stats_duration_sec || 0),
+      fallbackTrackGenres.get(header.id) ?? [],
+    ),
+  );
 }
 
 function buildAlbumSummariesFromHeaders(
@@ -724,6 +953,9 @@ function buildAlbumSummariesFromHeaders(
   preloadedAlbumManagement?: ReturnType<typeof getManagementMap>,
 ): LibraryAlbumSummary[] {
   if (!headers.length) return [];
+  if (sourceFilter === null && availableOnly === true) {
+    return buildRollupAlbumSummaries(headers);
+  }
   const albumManagement = preloadedAlbumManagement ?? getManagementMap("album");
   const idsJson = JSON.stringify(headers.map((header) => header.id));
   const where = ["album_track.album_id IN (SELECT value FROM json_each(?))"];
@@ -734,7 +966,7 @@ function buildAlbumSummariesFromHeaders(
     .prepare<unknown[], AlbumSummaryTrackMediaRow>(
       `SELECT album_track.album_id, album_track.track_id,
               album_track.disc_number, album_track.track_number,
-              track.title AS track_title, track.metadata_json AS track_metadata_json,
+              track.title AS track_title,
               ${indexedGenresSelectSql("tracks", "track.id", "catalog")} AS track_catalog_genres,
               ${indexedGenresSelectSql("tracks", "track.id", "file")} AS track_file_genres,
               media.album_id AS media_album_id, media.source AS media_source,
@@ -750,52 +982,24 @@ function buildAlbumSummariesFromHeaders(
     .all(...params);
 
   const tracksByAlbum = groupSummaryMediaRows(mediaRows);
-  const parsedMetadataCache = new Map<string, Record<string, unknown> | null>();
-  const parseCachedMetadata = (raw: string | null) => {
-    if (!raw) return null;
-    const hit = parsedMetadataCache.get(raw);
-    if (hit !== undefined) return hit;
-    const parsed = readLibraryMetadata(raw);
-    parsedMetadataCache.set(raw, parsed);
-    return parsed;
-  };
-
+  const toSummary = createAlbumSummaryMapper();
   const summaries: LibraryAlbumSummary[] = [];
   for (const header of headers) {
     const albumTracks = tracksByAlbum.get(header.id);
     if (!albumTracks || albumTracks.size === 0) continue;
-    const stats = summarizeAlbumTracks(
+    const { songCount, durationSec } = summarizeAlbumTracks(
       header.id,
       albumManagement.has(header.id),
       albumTracks,
-      parseCachedMetadata,
     );
-    const genres = resolveEffectiveAlbumGenresFromIndexed(
-      toIndexedEntityGenres(header.album_catalog_genres, header.album_file_genres),
-      toIndexedEntityGenres(header.artist_catalog_genres, header.artist_file_genres),
-      [...albumTracks.values()].map((track) => track.indexedGenres),
+    summaries.push(
+      toSummary(
+        header,
+        songCount,
+        durationSec,
+        [...albumTracks.values()].map((track) => track.indexedGenres),
+      ),
     );
-    summaries.push({
-      id: header.id,
-      identityKey: header.identity_key,
-      mbid: header.mbid,
-      releaseGroupMbid: header.release_group_mbid,
-      artistId: header.artist_id,
-      title: header.title,
-      albumArtist: header.album_artist,
-      releaseDate: header.release_date,
-      createdAt: header.created_at,
-      metadata: parseCachedMetadata(header.metadata_json),
-      artist: {
-        id: header.artist_id,
-        identityKey: header.artist_identity_key,
-        mbid: header.artist_mbid,
-        name: header.artist_name,
-        metadata: parseCachedMetadata(header.artist_metadata_json),
-      },
-      genres,
-      ...stats,
-    });
   }
   return summaries;
 }
@@ -804,9 +1008,14 @@ export function getLibraryAlbumSummariesByIds({
   source = null,
   availableOnly = false,
   ids = [],
-}: LibraryScope & { ids?: readonly number[] } = {}): LibraryAlbumSummary[] {
+  ensureRollups = true,
+}: LibraryScope & {
+  ids?: readonly number[];
+  ensureRollups?: boolean;
+} = {}): LibraryAlbumSummary[] {
   const uniqueIds = [...new Set(ids.filter((id) => Number.isSafeInteger(id) && id > 0))];
   if (!uniqueIds.length) return [];
+  if (ensureRollups) ensureLibraryRollups(db);
   const headers = albumSummaryHeaderStmt.all(JSON.stringify(uniqueIds));
   return orderByIds(
     ids,
@@ -825,6 +1034,7 @@ export function getLibraryAlbumSummariesByIdentityKeys({
 } = {}): LibraryAlbumSummary[] {
   const uniqueKeys = [...new Set(identityKeys.map((key) => key.trim()).filter(Boolean))];
   if (!uniqueKeys.length) return [];
+  ensureLibraryRollups(db);
   const headers = albumSummaryHeaderByKeysStmt.all(JSON.stringify(uniqueKeys));
   return buildAlbumSummariesFromHeaders(
     headers,
@@ -840,6 +1050,7 @@ export function getLibraryAlbumSummaryPage(options: LibraryAlbumPageOptions = {}
     source: sourceFilter,
     availableOnly: options.availableOnly ?? false,
     ids,
+    ensureRollups: false,
   });
 }
 
@@ -1207,12 +1418,13 @@ export type LibraryArtist =
   | NonNullable<ReturnType<typeof getLibraryArtistPage>["artists"][number]>
   | LibraryRowArtist
   | LibraryAlbumTrackArtist;
-export type LibraryAlbumSong = { id: number; albumId: number };
+type LibraryAlbumSong = { id: number; albumId: number };
 
 export const searchTermsSql = (search: LibrarySearch) =>
   search.terms.map(() => "instr(search_document.search_text, ?) > 0").join(" AND ");
 
 type SearchCandidate = { id: number; title: string };
+const searchCandidateStmt = createStatementCache<unknown[], SearchCandidate>();
 
 function searchLibraryIds(
   kind: keyof typeof SEARCH_ENTITIES,
@@ -1227,7 +1439,7 @@ function searchLibraryIds(
   const entity = SEARCH_ENTITIES[kind];
   const media = pageMediaExists(kind, sourceFilter, availableOnly);
   const columns = "search_document.entity_id AS id, search_document.title";
-  const titlePrefix = db.prepare<unknown[], SearchCandidate>(
+  const titlePrefix = searchCandidateStmt(
     `SELECT ${columns}
      FROM library_search_documents AS search_document
      JOIN ${entity.join}
@@ -1240,30 +1452,28 @@ function searchLibraryIds(
   const byTitle = [search.key, `the${search.key}`].flatMap((key) =>
     titlePrefix.all(entity.kind, key, `${key}\u{10FFFF}`, ...media.parameters, wanted),
   );
-  const byText = db
-    .prepare<unknown[], SearchCandidate>(
-      `SELECT ${columns}
-       FROM ${
-         search.match
-           ? `library_search_fts AS search_fts
-              CROSS JOIN library_search_documents AS search_document
-                ON search_document.id = search_fts.rowid`
-           : "library_search_documents AS search_document NOT INDEXED"
-       }
-       CROSS JOIN ${entity.join}
-       WHERE ${search.match ? "library_search_fts MATCH ? AND" : ""}
-         search_document.entity_kind = ?
-         AND ${searchTermsSql(search)}
-         AND ${media.sql}
-       LIMIT ?`,
-    )
-    .all(
-      ...(search.match ? [search.match] : []),
-      entity.kind,
-      ...search.terms,
-      ...media.parameters,
-      wanted,
-    );
+  const byText = searchCandidateStmt(
+    `SELECT ${columns}
+     FROM ${
+       search.match
+         ? `library_search_fts AS search_fts
+            CROSS JOIN library_search_documents AS search_document
+              ON search_document.id = search_fts.rowid`
+         : "library_search_documents AS search_document NOT INDEXED"
+     }
+     CROSS JOIN ${entity.join}
+     WHERE ${search.match ? "library_search_fts MATCH ? AND" : ""}
+       search_document.entity_kind = ?
+       AND ${searchTermsSql(search)}
+       AND ${media.sql}
+     LIMIT ?`,
+  ).all(
+    ...(search.match ? [searchKindMatch(search.match, entity.kind)] : []),
+    entity.kind,
+    ...search.terms,
+    ...media.parameters,
+    wanted,
+  );
   const seen = new Set<number>();
   return [...byTitle, ...byText]
     .filter(({ id }) => !seen.has(id) && seen.add(id))
@@ -1304,6 +1514,12 @@ function resolveSearchPageParams(options: LibrarySearchPageOptions) {
 
 export function getLibrarySearchPage(options: LibrarySearchPageOptions = {}) {
   const params = resolveSearchPageParams(options);
+  if (
+    normalizeSource(params.source) === null &&
+    (pageLimit(params.artistLimit, 20) > 0 || pageLimit(params.albumLimit, 20) > 0)
+  ) {
+    ensureLibraryRollups(db);
+  }
   const search = parseLibrarySearch(params.query);
   if (!search?.indexed) {
     return {
@@ -1365,6 +1581,7 @@ export function getLibrarySearchPage(options: LibrarySearchPageOptions = {}) {
             source: sourceFilter,
             availableOnly: params.availableOnly,
             artistIds,
+            ensureRollups: false,
           }).artists,
         ])
       : [],

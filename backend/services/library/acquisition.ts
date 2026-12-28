@@ -114,8 +114,8 @@ type FinishedAlbum = MappedLibraryAlbum & {
   albumStatus: AlbumSummary;
   status: "available" | "queued" | "blocked" | "inLibrary";
 };
-export type AlbumAddResult = FinishedAlbum | LibraryFailure;
-export type MonitoredAlbumAddResult = FinishedAlbum | SkippedAlbumAdd | LibraryFailure;
+type AlbumAddResult = FinishedAlbum | LibraryFailure;
+type MonitoredAlbumAddResult = FinishedAlbum | SkippedAlbumAdd | LibraryFailure;
 
 const albumAddInflight = new Map<string, Promise<AlbumAddResult>>();
 

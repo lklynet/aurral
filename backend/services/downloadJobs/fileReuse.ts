@@ -78,7 +78,7 @@ type ReuseSource = {
   albumMetadata?: DownloadTrackInput;
 };
 
-export type RemovedFolderRequeue = {
+type RemovedFolderRequeue = {
   downloadRoot?: string;
   removedFolders?: string[];
   keptFolders?: string[];
@@ -1537,7 +1537,7 @@ const isPlaylistRequest = (job: DownloadJob | null) =>
   job?.requestKind === "track" &&
   Boolean(job.startedByPlaylist || job.cause?.kind === "playlist");
 
-export type ReuseTrackResult = {
+type ReuseTrackResult = {
   reused: boolean;
   deferred?: boolean;
   sourceJobId?: string;

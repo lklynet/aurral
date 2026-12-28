@@ -3,7 +3,7 @@ import type { RejectedDownloadSourcesRow } from "../../db/rows.ts";
 
 export type RejectedSourceEntry = [source: string, key: string];
 
-export type RejectedSourceTarget = {
+type RejectedSourceTarget = {
   artistName?: string | null;
   trackName?: string | null;
   trackMbid?: string | null;

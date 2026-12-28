@@ -11,7 +11,6 @@ import { usersClient } from "./utils/api/clients/users.ts";
 import { lookupAlbumsInLibraryBatch } from "./utils/api/endpoints/library.ts";
 export {
   playlistJobsQueryOptions,
-  playlistsContainingQueryOptions,
   pluginImportListsQueryOptions,
 } from "./utils/playlistQueryOptions.ts";
 
@@ -42,10 +41,7 @@ export const listeningHistoryQueryOptions = (userId: MaybeId) =>
     staleTime: 30_000,
   });
 
-export {
-  playlistOrderQueryOptions,
-  playlistStatusQueryOptions,
-} from "./utils/playlistOrderQuery.ts";
+export { playlistStatusQueryOptions } from "./utils/playlistOrderQuery.ts";
 
 export const spotifyHistoryQueryOptions = (userId: MaybeId) =>
   queryOptions({

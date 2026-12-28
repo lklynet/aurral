@@ -66,7 +66,7 @@ export function resolveLinuxDisableFeaturesSwitch(input: {
     : `${input.disableFeatures},${WAYLAND_COLOR_MANAGER_FEATURE}`;
 }
 
-export type CommandLineLike = {
+type CommandLineLike = {
   hasSwitch: (name: string) => boolean;
   getSwitchValue: (name: string) => string;
   appendSwitch: (name: string, value?: string) => void;

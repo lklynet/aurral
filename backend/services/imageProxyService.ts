@@ -58,7 +58,9 @@ type DiskCacheEntry = {
   imageBytes: number;
   metaBytes: number;
   mtimeMs: number;
+  diskTouchedAt?: number;
 };
+const TOUCH_DISK_INTERVAL_MS = 60_000;
 
 const CACHE_LOCK_NAME = "image-proxy-cache";
 const readCacheRevStmt = db.prepare<[], { value: string }>(
@@ -200,7 +202,7 @@ const statFileSize = async (filePath: string) => {
   return stat ? Number(stat.size || 0) : 0;
 };
 
-const pickCacheExtension = async (cacheKey: string, metaPath: string, exts: readonly string[]) => {
+const pickCacheExtension = async (metaPath: string, exts: readonly string[]) => {
   const fallback = exts[0];
   if (!fallback || exts.length <= 1) return fallback ?? null;
   const text = await fs.promises.readFile(metaPath, "utf8").catch(() => null);
@@ -237,7 +239,7 @@ const indexCacheBucket = async (
     await statCacheImageExtensions(cacheKey, bucket.imageExts, null);
     return;
   }
-  const chosenExt = await pickCacheExtension(cacheKey, metaPath, bucket.imageExts);
+  const chosenExt = await pickCacheExtension(metaPath, bucket.imageExts);
   const chosenStat = chosenExt
     ? await statCacheImageExtensions(cacheKey, bucket.imageExts, chosenExt)
     : null;
@@ -332,7 +334,10 @@ const initializeCacheIndex = () => {
         const pruned = await pruneImageProxyCacheToLimit();
         if (pruned) writeCacheRev(crypto.randomUUID());
       });
-    } catch {}
+    } catch {
+    } finally {
+      indexBuildPromise = null;
+    }
   })();
 };
 
@@ -407,8 +412,13 @@ const touchCacheEntry = (cacheKey: string, imagePath: string) => {
   const nowMs = Date.now();
   const existing = diskCacheIndex.get(cacheKey);
   if (existing) {
+    const lastTouch = existing.diskTouchedAt ?? (existing.diskTouchedAt = existing.mtimeMs);
+    const shouldTouchDisk = nowMs - lastTouch >= TOUCH_DISK_INTERVAL_MS;
+    existing.mtimeMs = nowMs;
     diskCacheIndex.delete(cacheKey);
-    diskCacheIndex.set(cacheKey, { ...existing, mtimeMs: nowMs });
+    diskCacheIndex.set(cacheKey, existing);
+    if (!shouldTouchDisk) return;
+    existing.diskTouchedAt = nowMs;
   }
   const now = new Date(nowMs);
   fs.promises.utimes(imagePath, now, now).catch(() => {});
@@ -509,7 +519,7 @@ const getCacheKeyFromLocalUrl = (value: string | null | undefined) => {
   return bareMatch?.[1]?.toLowerCase() || null;
 };
 
-export const isImageProxyLocalUrl = (value: string | null | undefined) =>
+const isImageProxyLocalUrl = (value: string | null | undefined) =>
   getCacheKeyFromLocalUrl(value) != null;
 
 const _readCacheMetadata = (metaPath: string) => {
@@ -646,7 +656,7 @@ export const inspectImageBuffer = async (buffer: Uint8Array, contentType: string
   return metadata;
 };
 
-export const optimizeImageBuffer = async <B extends Uint8Array>(
+const optimizeImageBuffer = async <B extends Uint8Array>(
   buffer: B,
   contentType: string,
   imageProfile = "library",
@@ -1149,19 +1159,21 @@ export const findCachedImage = async (rawKey: string) => {
   if (!hash) return null;
 
   const cacheKey = hash.toLowerCase();
-  await awaitCacheIndexReady();
-  let cached = getCachedEntryFromKey(cacheKey);
+  if (!cacheIndexInitialized || indexBuildPromise) await awaitCacheIndexReady();
+  let cached = cacheEntriesByKey.get(cacheKey) ?? readCacheEntryFromDisk(cacheKey);
   if (!hasExistingCachedFile(cached)) {
     const { meta, sourceUrl } = readMetaSourceUrl(cacheKey);
     if (sourceUrl) {
       cached = await fetchAndCacheImage(sourceUrl, meta?.profile).catch(() => null);
     }
+    if (!hasExistingCachedFile(cached)) return null;
   }
-  if (!hasExistingCachedFile(cached)) return null;
-  try {
-    cached = await normalizeCachedEntryIfNeeded(cached);
-  } catch {
-    return null;
+  if (shouldNormalizeCachedEntry(cached)) {
+    try {
+      cached = await normalizeCachedEntryIfNeeded(cached);
+    } catch {
+      return null;
+    }
   }
   touchCacheEntry(cached.cacheKey, cached.imagePath);
   return cached;

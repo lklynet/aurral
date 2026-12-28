@@ -53,9 +53,9 @@ const siblingFailedAlbumCountStmt = db.prepare<[string, string, string], { total
       AND id != ?`,
 );
 
-export type ManualSearchMode = "missing" | "replacement" | "review";
-export type ManualSourceKind = "track" | "album";
-export type ManualSource = {
+type ManualSearchMode = "missing" | "replacement" | "review";
+type ManualSourceKind = "track" | "album";
+type ManualSource = {
   id: string;
   label: string;
   source: string;
@@ -67,7 +67,7 @@ export type ManualSource = {
 type StoreManualSourceOption = Pick<ManualSource, "id" | "label" | "source" | "input"> &
   Partial<Pick<ManualSource, "kind" | "defaultQuery" | "supportsUrl">>;
 
-export type ManualSearchJob = Pick<DownloadJob, "id"> &
+type ManualSearchJob = Pick<DownloadJob, "id"> &
   Partial<
     Pick<
       DownloadJob,
@@ -104,7 +104,7 @@ type ManualSearchSession = {
   expiresAt: number;
 };
 
-export type ManualSearchResultView = {
+type ManualSearchResultView = {
   id: string;
   title: string;
   subtitle: string;
@@ -323,11 +323,7 @@ function splitNormalizedFilePath(rawFile: unknown) {
   };
 }
 
-export function rankSlskdManualResults(
-  entries: RawSearchResult[],
-  job: ManualSearchJob,
-  query: string,
-) {
+function rankSlskdManualResults(entries: RawSearchResult[], job: ManualSearchJob, query: string) {
   const queryWords = [...new Set(normalizeWords(query))];
   const trackWords = [...new Set(normalizeWords(text(job.trackName)))];
   const targetDurationSec = job.durationMs ? job.durationMs / 1000 : null;

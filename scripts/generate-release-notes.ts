@@ -17,12 +17,12 @@ Each bullet has a short feature name ("label", plain text, no final period) and 
 
 Return JSON: { "highlights": [{ "label": string, "detail": string, "commits": number[] }] } where "commits" lists the 1-based bracketed input numbers covered by each highlight.`;
 
-export type ReleaseCommit = {
+type ReleaseCommit = {
   subject: string;
   author: string;
 };
 
-export type ReleaseHighlight = {
+type ReleaseHighlight = {
   label: string;
   detail: string;
   commits: number[];

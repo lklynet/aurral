@@ -182,7 +182,7 @@ export function computeExpectedPositionMs(
   return raw;
 }
 
-export type SyncCorrection =
+type SyncCorrection =
   | { action: "none"; playbackRate: 1; driftMs: number }
   | { action: "nudge"; playbackRate: number; driftMs: number }
   | { action: "seek"; targetMs: number; playbackRate: 1; driftMs: number };

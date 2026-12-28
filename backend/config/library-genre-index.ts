@@ -6,8 +6,13 @@ import {
   isPlaceholderArtist,
   normalizeCatalogGenres,
 } from "../services/genrePolicy.ts";
+import {
+  attachGenreRollupTriggers,
+  dropGenreRollupTriggers,
+  rebuildLibraryRollups,
+} from "./library-rollups.ts";
 
-export const GENRE_INDEX_VERSION = "6";
+const GENRE_INDEX_VERSION = "6";
 const entities = ["artists", "albums", "tracks"] as const;
 
 type GenreSource = "catalog" | "file";
@@ -396,6 +401,7 @@ function rebuildTrackGenreRows(
 export function rebuildLibraryGenreIndex(db: Database.Database) {
   const run = () => {
     const catalogCache = loadCatalogGenreCache(db);
+    dropGenreRollupTriggers(db);
     db.prepare("DELETE FROM library_entity_genres").run();
     const insert = db.prepare(
       `INSERT OR IGNORE INTO library_entity_genres
@@ -411,6 +417,8 @@ export function rebuildLibraryGenreIndex(db: Database.Database) {
     rebuildArtistGenreRows(db, catalogCache, writeList);
     rebuildAlbumGenreRows(db, catalogCache, writeList);
     rebuildTrackGenreRows(db, catalogCache, writeList);
+    attachGenreRollupTriggers(db);
+    rebuildLibraryRollups(db);
   };
   if (db.inTransaction) run();
   else db.transaction(run).immediate();
@@ -442,6 +450,7 @@ export function initializeLibraryGenreIndex(db: Database.Database) {
       CREATE INDEX IF NOT EXISTS idx_library_genres_entity_rank
         ON library_entity_genres (entity_kind, entity_id, source, rank);
     `);
+    attachGenreRollupTriggers(db);
     return;
   }
   db.transaction(() => {

@@ -1,7 +1,7 @@
 import { DESKTOP_API_FEATURE, type ServerProbe } from "../../../lib/desktop.ts";
 import type { SavedServer } from "../utils/server.ts";
 
-export type ServerProbeFn = (address: string, timeoutMs?: number) => Promise<ServerProbe | null>;
+type ServerProbeFn = (address: string, timeoutMs?: number) => Promise<ServerProbe | null>;
 
 const LAN_PICKER_TIMEOUT_MS = 1_200;
 const LAN_STARTUP_TIMEOUT_MS = 700;

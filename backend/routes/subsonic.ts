@@ -308,13 +308,13 @@ function validateRequest(
   return { format, ...authParams };
 }
 
+const IGNORED_ARTICLE_SET = new Set(IGNORED_ARTICLES.toLowerCase().split(" "));
+const ARTIST_COLLATOR = new Intl.Collator();
+
 const artistSortKey = (name: string) => {
   const value = String(name || "");
   const space = value.indexOf(" ");
-  return space > 0 &&
-    IGNORED_ARTICLES.split(" ").some(
-      (article) => article.toLowerCase() === value.slice(0, space).toLowerCase(),
-    )
+  return space > 0 && IGNORED_ARTICLE_SET.has(value.slice(0, space).toLowerCase())
     ? value.slice(space + 1)
     : value;
 };
@@ -327,21 +327,21 @@ function compareArtistGroupKeys(a: string, b: string) {
 }
 
 const groupArtists = <T extends { name: string }>(artists: T[]) => {
-  const groups = new Map<string, T[]>();
+  const groups = new Map<string, { artist: T; sortKey: string }[]>();
   for (const artist of artists) {
-    const name = artistSortKey(artist.name);
-    const first = [...name][0] || "#";
+    const sortKey = artistSortKey(artist.name);
+    const first = sortKey ? String.fromCodePoint(sortKey.codePointAt(0) ?? 35) : "#";
     const key = /^\p{L}$/u.test(first) ? first.toUpperCase() : "#";
-    const bucket = groups.get(key) ?? [];
-    if (!groups.has(key)) groups.set(key, bucket);
-    bucket.push(artist);
+    const bucket = groups.get(key);
+    if (bucket) bucket.push({ artist, sortKey });
+    else groups.set(key, [{ artist, sortKey }]);
   }
   return [...groups.entries()]
     .sort(([a], [b]) => compareArtistGroupKeys(a, b))
-    .map(([name, artist]) => ({
-      name,
-      artist: artist.sort((a, b) => artistSortKey(a.name).localeCompare(artistSortKey(b.name))),
-    }));
+    .map(([name, entries]) => {
+      entries.sort((a, b) => ARTIST_COLLATOR.compare(a.sortKey, b.sortKey));
+      return { name, artist: entries.map((entry) => entry.artist) };
+    });
 };
 
 function resolveAuthenticatedUser(auth: SubsonicAuth) {

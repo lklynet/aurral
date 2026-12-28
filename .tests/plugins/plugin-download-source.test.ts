@@ -305,6 +305,12 @@ test("exclusive albums bypass higher priorities without changing track sources",
   assert.equal(buildNextSourcePayload({ ...request, jobId: track })?.source, "slskd");
   updatePlugin("tapes", { settings: { "aurral.exclusiveAlbums": false } });
   assert.equal(buildNextSourcePayload(request, "plugin:tapes")?.source, "slskd");
+  // Each source gets its own two album downloads for a track.
+  const spent = { ...request, source: "plugin:tapes" as const, albumDownloads: 2 };
+  assert.partialDeepStrictEqual(buildNextSourcePayload(spent, "plugin:tapes"), {
+    source: "slskd",
+    albumDownloads: 0,
+  });
 });
 
 const lowlandsTracks = ["Tide", "Night Drive"];

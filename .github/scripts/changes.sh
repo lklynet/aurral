@@ -17,7 +17,9 @@ case "$2" in
     echo "workflows=$(changed .github)"
     ;;
   perf)
-    echo "changed=$(changed backend frontend lib scripts/perf{,-report}.mts .tests/perf .tests/helpers .tests/setup-env.ts .github/workflows/perf.yml "${workspace[@]}")"
+    echo "changed=$(changed backend frontend lib scripts/perf{,-report}.mts .tests/perf .tests/helpers \
+      .tests/{setup-env,offline-guard}.ts .tests/download/youtube-music-search.fixtures.json eden/standins/bin \
+      .github/workflows/perf{,-report}.yml .github/actions/install-ffmpeg Dockerfile "${workspace[@]}")"
     ;;
   nightly)
     echo "changed=$(changed "${image[@]}" desktop hosted .github/scripts/check-desktop.sh scripts/deploy-hosted.ts scripts/resolve-nightly-version.ts .github/workflows/{nightly,desktop,desktop-publish,hosted}.yml)"

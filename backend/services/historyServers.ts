@@ -14,7 +14,7 @@ import { requestUserDiscoveryRefresh } from "./discovery/index.ts";
 import { importFavorites } from "./subsonicLibraryService.ts";
 
 export const HISTORY_SERVER_PROVIDERS = ["navidrome", "plex", "jellyfin"] as const;
-export type HistoryServerProvider = (typeof HISTORY_SERVER_PROVIDERS)[number];
+type HistoryServerProvider = (typeof HISTORY_SERVER_PROVIDERS)[number];
 export const LOGIN_HISTORY_SERVERS = ["navidrome", "jellyfin"] as const;
 export type LoginHistoryServer = (typeof LOGIN_HISTORY_SERVERS)[number];
 export const FAVORITE_HISTORY_SERVERS = ["navidrome"] as const;
@@ -34,7 +34,7 @@ const serverUrlsSchema = v.nullable(
 );
 
 type Connection = { url: string; username: string; secret: string; accountId: string | null };
-export type ImportedPlay = {
+type ImportedPlay = {
   id: string;
   trackId: string;
   playedAt: number;

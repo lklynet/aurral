@@ -41,6 +41,9 @@ export function parseLibrarySearch(value: unknown) {
 
 export type LibrarySearch = NonNullable<ReturnType<typeof parseLibrarySearch>>;
 
+export const searchKindMatch = (match: string, entityKind: "artist" | "album" | "track") =>
+  `"\u0002${entityKind.slice(0, 2)}" AND ${match}`;
+
 type SearchDocumentRow = [string, number, string, string, string, string, string];
 let upsertDocument: Statement<SearchDocumentRow> | undefined;
 let selectArtistForSearchStmt:

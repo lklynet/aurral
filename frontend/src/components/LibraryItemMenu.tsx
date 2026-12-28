@@ -114,7 +114,7 @@ function getDirectMenuItems(container: HTMLElement | null, excludeSubmenuPanels:
   });
 }
 
-export function useSubmenuPanelPosition(open: boolean, contentKey: unknown = null) {
+function useSubmenuPanelPosition(open: boolean) {
   const [panelTop, setPanelTop] = useState(0);
   const panelRef = useRef<HTMLDivElement>(null);
   const correctionFrameRef = useRef<number | null>(null);
@@ -138,9 +138,9 @@ export function useSubmenuPanelPosition(open: boolean, contentKey: unknown = nul
     });
   }, []);
 
-  const [prevLayout, setPrevLayout] = useState({ open, contentKey });
-  if (prevLayout.open !== open || prevLayout.contentKey !== contentKey) {
-    setPrevLayout({ open, contentKey });
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
     if (open) setPanelTop(0);
   }
 
@@ -152,7 +152,7 @@ export function useSubmenuPanelPosition(open: boolean, contentKey: unknown = nul
     const observer = new ResizeObserver(keepPanelInViewport);
     observer.observe(panel);
     return () => observer.disconnect();
-  }, [contentKey, keepPanelInViewport, open]);
+  }, [keepPanelInViewport, open]);
 
   useEffect(
     () => () => {

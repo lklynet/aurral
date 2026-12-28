@@ -19,7 +19,7 @@ import { ExternalLink, RefreshCw } from "../icons";
 import TooltipButton from "../TooltipButton";
 import { describeConnectBilling, type BillingAction } from "./billingPresentation.ts";
 
-export interface AurralAccountViewProps {
+interface AurralAccountViewProps {
   session: ConnectSession | null;
   hubOrigin?: string | null;
   currentConnectUrl?: string | null;

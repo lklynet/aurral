@@ -1,4 +1,4 @@
-export type AlbumRef =
+type AlbumRef =
   | { kind: "library"; libraryAlbumId: string }
   | { kind: "release"; releaseGroupMbid: string };
 

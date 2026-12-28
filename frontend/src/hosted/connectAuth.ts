@@ -99,7 +99,7 @@ export interface ConnectDiscoveredServer {
   isOwner: boolean;
 }
 
-export interface ConnectDiscoveryResult {
+interface ConnectDiscoveryResult {
   account: { id: string; handle: string | null };
   hasLinkedServers: boolean | null;
   servers: ConnectDiscoveredServer[];
@@ -113,7 +113,7 @@ export interface ConnectReauthTarget {
   expectedUsername: string | null;
 }
 
-export type ConnectExchangeResult =
+type ConnectExchangeResult =
   | { ok: true; address: string; sessionToken: string; username: string; userId?: number }
   | {
       ok: false;
@@ -734,7 +734,7 @@ export async function exchangeServerSession(
   return resolveExchangeResponse(exchangeRes, server.connectUrl);
 }
 
-export type ApproveConnectLinkFailureReason = "unauthorized" | "handle_required" | "failed";
+type ApproveConnectLinkFailureReason = "unauthorized" | "handle_required" | "failed";
 
 export function approveConnectLinkErrorMessage(reason: ApproveConnectLinkFailureReason) {
   if (reason === "unauthorized") return "Your Aurral sign-in expired. Try linking again.";

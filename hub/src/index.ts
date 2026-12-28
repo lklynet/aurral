@@ -1974,5 +1974,4 @@ const pages = new Hono<Env>()
 
 const hub = new Hono<Env>().route("/v1", v1).route("/", pages);
 
-export type Hub = typeof hub;
 export default hub;

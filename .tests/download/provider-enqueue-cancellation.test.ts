@@ -23,6 +23,8 @@ const [
   { deemixClient },
   { slskdClient },
   { prowlarrClient },
+  { downloadPipelineQueue },
+  { withPlaylistMutationLock },
 ] = await setupIsolatedBackend(
   "provider-enqueue-cancellation",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -37,6 +39,8 @@ const [
   () => import("../../backend/services/deemixClient.ts"),
   () => import("../../backend/services/slskdClient.ts"),
   () => import("../../backend/services/prowlarrClient.ts"),
+  () => import("../../backend/services/jobs/queues.ts"),
+  () => import("../../backend/services/downloadJobs/downloadLocks.ts"),
 );
 
 beforeEach(() => resetDatabase(db));
@@ -288,4 +292,29 @@ test("slskd cancellation waits for an in-flight enqueue and lets go when the pro
     dbOps.updateSettings(originalSettings);
     downloadTracker.removeJob(job.id);
   }
+});
+
+test("a cancellation removes a transfer from the peer its job learned while the cancellation waited", async () => {
+  const { job, payload } = createJob("learned-peer", "Learned Peer");
+  vi.spyOn(slskdClient, "isConfigured").mockImplementation(() => true);
+  const removed = vi.spyOn(slskdClient, "deleteTransfer").mockImplementation(async () => true);
+  downloadPipelineQueue.enqueue({
+    ...payload,
+    phase: "poll",
+    source: "slskd",
+    legacyTransfer: { id: "learned-transfer" },
+  });
+
+  const gate = createGate();
+  const holding = withPlaylistMutationLock("learned-peer", () => gate.wait());
+  await gate.started;
+  const cancelling = cancellationService.cancelDownloadWorkForJobs([job]);
+  db.prepare("UPDATE download_jobs SET remote_username = 'peer' WHERE id = ?").run(job.id);
+  gate.release();
+  await Promise.all([holding, cancelling]);
+
+  assert.deepEqual(
+    removed.mock.calls.map(([username, id]) => [username, id]),
+    [["peer", "learned-transfer"]],
+  );
 });

@@ -281,6 +281,7 @@ const sourceSearchReset = () => ({
   pendingId: null,
   downloadedPath: null,
   nzbId: null,
+  albumDownloads: 0,
   workerExits: 0,
 });
 
@@ -815,11 +816,12 @@ export async function continuePipeline(payload: PipelinePayload | null | undefin
   if (!payload) return;
   if (!isPipelinePayloadActive(payload)) return;
   const parking = pollParking(payload);
+  // A delay is for this step alone. Stored with it, every later step would wait too.
+  const { parked: _parked, delaySeconds, ...step } = payload;
   if (parking) {
-    downloadPipelineQueue.enqueue({ ...payload, parked: true }, { runAt: parking.runAt });
+    downloadPipelineQueue.enqueue({ ...step, parked: true }, { runAt: parking.runAt });
     armPollSweep(parking.source, parking.sweepSeconds);
     return;
   }
-  const { parked: _parked, ...step } = payload;
-  downloadPipelineQueue.enqueue(step, { delayMs: Number(payload.delaySeconds || 0) * 1000 });
+  downloadPipelineQueue.enqueue(step, { delayMs: Number(delaySeconds || 0) * 1000 });
 }

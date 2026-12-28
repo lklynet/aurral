@@ -18,7 +18,7 @@ const MUSIC_VIDEO_WORDS = /\b(?:video|mv|clip)\b/iu;
 const NON_MUSIC_VIDEO_WORDS =
   /\b(?:lyrics?|visuali[sz]er|official\s+audio|audio\s+only|behind\s+the\s+scenes|making\s+of|teaser|trailer|interview|reaction|tutorial|lesson|playthrough|karaoke|instrumental|sped\s+up|slowed|reverb|nightcore|8d\s+audio|live\s+(?:at|from|in|on|session|performance))\b/iu;
 
-export type YoutubeVideoResult = {
+type YoutubeVideoResult = {
   id: string;
   title: string;
   channel: string;
@@ -34,7 +34,7 @@ export type YoutubeSongResult = {
   cover: string | null;
 };
 
-export type ArtistMusicVideo = {
+type ArtistMusicVideo = {
   videoId: string;
   embedUrl: string;
   trackTitle: string;

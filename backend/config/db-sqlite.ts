@@ -6,6 +6,7 @@ import { migrate } from "./migrations.ts";
 import { initializeLibrarySearchIndex } from "./library-search-index.ts";
 import { initializeLibraryGenreIndex } from "./library-genre-index.ts";
 import { initializeLibraryRevision } from "./library-revision.ts";
+import { initializeLibraryRollups } from "./library-rollups.ts";
 import { syncDownloadFolderPath } from "../services/downloadFolderConfig.ts";
 import { databaseOnlyInLegacyDataDir, ensureDataDir, resolveAurralDbPath } from "./data-dir.ts";
 import { asAppError } from "../../lib/errors.ts";
@@ -96,6 +97,7 @@ function prepareDatabase() {
   initializeLibraryGenreIndex(db);
   initializeLibrarySearchIndex(db);
   initializeLibraryRevision(db);
+  initializeLibraryRollups(db);
 }
 
 // The web process prepares the database before it starts any background worker, and a

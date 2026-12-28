@@ -79,7 +79,7 @@ export type MonitoringRequest = Parameters<typeof nextArtistMonitoring>[1];
 type MonitoringRequestError =
   | Extract<ReturnType<typeof normalizeMonitorRules>, { error: string }>["error"]
   | "monitoring.monitored must be true or false";
-export type MonitoringRequestResult =
+type MonitoringRequestResult =
   | { error: MonitoringRequestError; statusCode: number; code: "invalid_monitor_rules" }
   | { request: MonitoringRequest | null };
 

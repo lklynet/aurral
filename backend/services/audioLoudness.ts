@@ -24,6 +24,8 @@ async function measureLoudness(path: string) {
     [
       "-nostats",
       "-hide_banner",
+      "-threads",
+      "1",
       "-i",
       path,
       "-map",

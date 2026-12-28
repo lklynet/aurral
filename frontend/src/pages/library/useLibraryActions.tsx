@@ -163,7 +163,7 @@ type LibraryLookup = {
   artistsById: Map<string, LibraryArtist>;
 };
 
-export type LibraryCollection = { tracks: LibraryPageTrack[]; lookup: LibraryLookup | null };
+type LibraryCollection = { tracks: LibraryPageTrack[]; lookup: LibraryLookup | null };
 
 type LibraryPageResult = Awaited<ReturnType<typeof getLibraryPage>>;
 
@@ -647,7 +647,7 @@ export function useLibraryActions({
   const canChangeMonitoring = hasPermission("changeMonitoring");
   const canEditArtwork =
     !isPreviewLibrary && (hasPermission("editAlbumMetadata") || canChangeMonitoring);
-  const { isAlbumDownloading } = useActiveDownloads();
+  const { isAlbumDownloading, isAlbumStatePending } = useActiveDownloads();
   const getDownload = useTrackDownload();
   const addTrackToLibrary = useAddTrackToLibrary();
   const canEditArtistMbid = hasPermission("editArtistMetadata");
@@ -2143,6 +2143,7 @@ export function useLibraryActions({
     canChangeMonitoring,
     canEditArtistMbid,
     isAlbumDownloading,
+    isAlbumStatePending,
     openLibraryRemoval,
     openLibraryInfo,
     currentTrack,

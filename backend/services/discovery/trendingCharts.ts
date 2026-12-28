@@ -23,7 +23,7 @@ import {
   type ChartDay,
   type TrendingAlbum,
 } from "../../../lib/trendingCharts.ts";
-export { chartPlaylistTitle, summarizeChartHistory } from "../../../lib/trendingCharts.ts";
+
 import { db, dbHelpers } from "../../config/db-sqlite.ts";
 import { dbOps } from "../../db/helpers/index.ts";
 import { guessArtistMbid } from "../artistMatch.ts";
@@ -248,7 +248,7 @@ function readDays(chart: string, limit: number): ChartDay[] {
   }));
 }
 
-export const getTrendingRegionChoice = (): TrendingRegionChoice =>
+const getTrendingRegionChoice = (): TrendingRegionChoice =>
   dbOps.getJSONSetting(REGION_SETTING, v.picklist(TRENDING_REGION_CHOICES)) ?? "auto";
 
 function chartRegion() {

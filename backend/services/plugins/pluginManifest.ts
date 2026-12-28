@@ -13,11 +13,10 @@ import {
   pluginKey,
   pluginPageKey,
   pluginText,
-  type PluginHostFeature,
   type PluginSectionPlacement,
 } from "./pluginContract.ts";
 
-export { PLUGIN_HOST_FEATURES, PLUGIN_SECTION_PLACEMENTS };
+export { PLUGIN_HOST_FEATURES };
 
 export const PLUGIN_API_VERSION = 2;
 export const DEFAULT_PLUGIN_PRIORITY = 30;
@@ -363,7 +362,7 @@ export async function readPluginManifestAt(
   return { manifest, error: null };
 }
 
-export type { PluginHostFeature, PluginSectionPlacement };
+export type { PluginSectionPlacement };
 
 async function readPluginFolder(id: string): Promise<PluginFolder> {
   const read = await readPluginManifestAt(pluginFolder(id));

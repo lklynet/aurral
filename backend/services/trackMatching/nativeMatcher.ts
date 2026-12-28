@@ -454,8 +454,6 @@ export function prepareRecordingRequest(request: RecordingRequest) {
       secondaryTypes: asNames(request.secondaryTypes),
       releaseTracks: request.releaseTracks,
     }),
-    titleKey: titleKey(request.title),
-    titleKeys: [...new Set(titleVariants.map((entry) => entry.key))],
     performerKeys: requestedArtistKeys(requestPerformers(request)),
   };
 }

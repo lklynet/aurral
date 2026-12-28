@@ -2,14 +2,14 @@ import { isVariousArtistsCredit } from "../../../../lib/artistCredit.ts";
 import { creditNamesArtist } from "../../../../lib/artistCreditMatch.ts";
 import { resolveArtistPath } from "../../navigation/resolveLinks.ts";
 
-export type TrackArtistLinkTrack = {
+type TrackArtistLinkTrack = {
   artistName?: string | null;
   artistMbid?: string | null;
   artistMbids?: readonly string[] | null;
   libraryArtistId?: number | null;
 };
 
-export type TrackArtistLinkAlbum =
+type TrackArtistLinkAlbum =
   | {
       albumArtist?: string | null;
       creditedArtistMbids?: string[] | null;
@@ -17,7 +17,7 @@ export type TrackArtistLinkAlbum =
   | null
   | undefined;
 
-export type TrackArtistLinkAlbumArtist =
+type TrackArtistLinkAlbumArtist =
   | {
       id?: number | null;
       name?: string | null;
@@ -26,7 +26,7 @@ export type TrackArtistLinkAlbumArtist =
   | null
   | undefined;
 
-export type TrackArtistIdentity = {
+type TrackArtistIdentity = {
   libraryArtistId: number | null;
   artistMbid: string | null;
   artistName: string;

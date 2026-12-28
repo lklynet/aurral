@@ -215,6 +215,73 @@ test("commitDownloadedFile moves without overwriting existing targets", async ()
   await fs.rm(root, { recursive: true, force: true });
 });
 
+const importingJob = { createdAt: Date.now() - 1000, upgradeForJobId: null };
+
+async function importFolders(t: import("vite-plus/test").TestContext) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "aurral-import-resume-"));
+  t.onTestFinished(() => fs.rm(root, { recursive: true, force: true }));
+  const source = path.join(root, "Track.flac");
+  const target = path.join(root, "aurral", "Track.flac");
+  await fs.mkdir(path.dirname(target));
+  await fs.writeFile(source, "downloaded-audio", "utf8");
+  return { root, source, target };
+}
+
+test("commitDownloadedFile finishes an import that stopped before the download was removed", async (t: import("vite-plus/test").TestContext) => {
+  for (const place of [fs.link, fs.copyFile]) {
+    const { source, target } = await importFolders(t);
+    await place(source, target);
+
+    assert.equal(await commitDownloadedFile(source, target, { job: importingJob }), target);
+    assert.deepEqual(await fs.readdir(path.dirname(target)), ["Track.flac"]);
+    assert.equal(existsSync(source), false);
+  }
+});
+
+test("commitDownloadedFile adds its own file beside the same song from somewhere else", async (t: import("vite-plus/test").TestContext) => {
+  const later = { ...importingJob, createdAt: Date.now() + 60_000 };
+  const upgrade = { ...importingJob, upgradeForJobId: "original" };
+  for (const job of [undefined, later, upgrade]) {
+    const { source, target } = await importFolders(t);
+    await fs.copyFile(source, target);
+
+    const placed = await commitDownloadedFile(source, target, { job });
+    assert.equal(path.basename(placed), "Track (2).flac");
+    assert.equal(await fs.readFile(target, "utf8"), "downloaded-audio");
+  }
+});
+
+test("commitDownloadedFile never deletes a download that is already the file at its target", async (t: import("vite-plus/test").TestContext) => {
+  const { root, source, target } = await importFolders(t);
+  await fs.rename(source, target);
+  await fs.symlink(path.dirname(target), path.join(root, "downloads"));
+
+  const placed = await commitDownloadedFile(path.join(root, "downloads", "Track.flac"), target, {
+    job: importingJob,
+  });
+  assert.equal(await fs.readFile(placed, "utf8"), "downloaded-audio");
+});
+
+test("commitDownloadedFile never deletes a download that a link at its target leads to", async (t: import("vite-plus/test").TestContext) => {
+  const { source, target } = await importFolders(t);
+  const download = path.join(path.dirname(source), "download.flac");
+  await fs.rename(source, download);
+  await fs.symlink(download, target);
+
+  const placed = await commitDownloadedFile(download, target, { job: importingJob });
+  assert.equal(await fs.readFile(placed, "utf8"), "downloaded-audio");
+});
+
+test("commitDownloadedFile finishes an import that keeps its source without a second copy", async (t: import("vite-plus/test").TestContext) => {
+  const { source, target } = await importFolders(t);
+  await fs.copyFile(source, target);
+
+  const options = { preserveSource: true, job: importingJob };
+  assert.equal(await commitDownloadedFile(source, target, options), target);
+  assert.deepEqual(await fs.readdir(path.dirname(target)), ["Track.flac"]);
+  assert.equal(existsSync(source), true);
+});
+
 test("commitDownloadedFile keeps a copy made across filesystems when the download client's file cannot be removed", async (t: import("vite-plus/test").TestContext) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "aurral-import-cross-device-"));
   t.onTestFinished(async () => {

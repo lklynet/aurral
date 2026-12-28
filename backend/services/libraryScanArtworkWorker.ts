@@ -94,21 +94,18 @@ export async function processScanArtworkJob(
   enqueueScanArtworkAlbums(albumIds.slice(processed));
 }
 
-export const {
-  start: startLibraryScanArtworkWorker,
-  stop: stopLibraryScanArtworkWorker,
-  isRunning: isLibraryScanArtworkWorkerRunning,
-} = createJobWorker(libraryScanArtworkQueue, {
-  schema: libraryScanArtworkSchema,
-  interruptible: true,
-  async prepareJob(_payload, _job, { signal }) {
-    if (await waitForPlaybackQuiet(signal)) unpacedWorkMs = 0;
-    return null;
-  },
-  async processJob(payload, _job, { signal }) {
-    const { resolveAlbumCover } = await import("./libraryArtwork.ts");
-    await processScanArtworkJob(payload.albumIds, signal, (albumId) =>
-      resolveAlbumCover(albumId, { localOnly: true }),
-    );
-  },
-});
+export const { start: startLibraryScanArtworkWorker, stop: stopLibraryScanArtworkWorker } =
+  createJobWorker(libraryScanArtworkQueue, {
+    schema: libraryScanArtworkSchema,
+    interruptible: true,
+    async prepareJob(_payload, _job, { signal }) {
+      if (await waitForPlaybackQuiet(signal)) unpacedWorkMs = 0;
+      return null;
+    },
+    async processJob(payload, _job, { signal }) {
+      const { resolveAlbumCover } = await import("./libraryArtwork.ts");
+      await processScanArtworkJob(payload.albumIds, signal, (albumId) =>
+        resolveAlbumCover(albumId, { localOnly: true }),
+      );
+    },
+  });

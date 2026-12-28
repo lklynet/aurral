@@ -33,7 +33,7 @@ import { isDifferentSeriesInstallment, normalizeAlbumKey } from "./trackMatching
 import { compareSongs, songTitleKeys, type Song } from "./trackMatching/songIdentity.ts";
 import { hasLibrarySearchIndex } from "./librarySearchIndex.ts";
 
-export type StarredAt = Map<string, string>;
+type StarredAt = Map<string, string>;
 export type Rating = { userRating?: number; averageRating: number };
 export type TrackPlayStats = { playCount: number; playedAt: number };
 export type Viewer = {
@@ -42,7 +42,7 @@ export type Viewer = {
   ratings?: Map<string, Rating> | null;
   playStats?: Map<string, TrackPlayStats> | null;
 };
-export type LibraryInput = Viewer & {
+type LibraryInput = Viewer & {
   artists: LibraryArtist[];
   albums: LibraryAlbum[];
   tracks: LibraryTrack[];
@@ -73,7 +73,7 @@ export const findArtistForAlbum = (
   album: LibraryAlbum | null | undefined,
 ) => (album ? library.artistsById.get(album.artistId) : undefined) || null;
 
-export type LibraryArtistRef = {
+type LibraryArtistRef = {
   id: number;
   identityKey: string;
   name: string;
@@ -635,13 +635,15 @@ function appendToMapList<K, V>(map: Map<K, V[]>, key: K, value: V) {
   else map.set(key, [value]);
 }
 
-function buildTrackResolutionIndexes(tracks: LibraryTrack[]) {
+function buildTrackResolutionIndexes(tracks: LibraryTrack[], includeTitles: boolean) {
   const byTitle = new Map<string, LibraryTrack[]>();
   const byMbid = new Map<string, LibraryTrack[]>();
   const byPath = new Map<string, LibraryTrack>();
   for (const track of tracks) {
-    for (const title of lookupIndexTitleKeys(String(track.title || ""))) {
-      appendToMapList(byTitle, title, track);
+    if (includeTitles) {
+      for (const title of lookupIndexTitleKeys(String(track.title || ""))) {
+        appendToMapList(byTitle, title, track);
+      }
     }
     if (track.mbid) appendToMapList(byMbid, track.mbid.toLowerCase(), track);
     for (const file of track.files) {
@@ -809,7 +811,7 @@ const matchLibraryEntries = (
       }),
     }),
   );
-  const { byTitle, byMbid, byPath } = buildTrackResolutionIndexes(library.tracks);
+  const { byTitle, byMbid, byPath } = buildTrackResolutionIndexes(library.tracks, titleFallback);
   return entries.map(({ track, filePath }) => {
     const byFile = filePath ? byPath.get(filePath) : null;
     const direct = byFile && filePath ? resolvePlacementByPath(library, byFile, filePath) : null;

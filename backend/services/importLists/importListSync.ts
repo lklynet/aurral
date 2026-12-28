@@ -32,7 +32,7 @@ const HOUR_MS = 60 * 60 * 1000;
 const connectionUnavailable = (error: ReturnType<typeof asAppError>) =>
   error?.statusCode === 401 || error?.code === SPOTIFY_RENEW_TIMEOUT_CODE;
 
-export function isImportSourceDue(importSource: ImportSource | null | undefined, now = Date.now()) {
+function isImportSourceDue(importSource: ImportSource | null | undefined, now = Date.now()) {
   if (!importSource?.syncEnabled) return false;
   const intervalHours = Number(importSource.syncIntervalHours);
   const intervalMs =

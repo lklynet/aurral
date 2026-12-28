@@ -31,7 +31,7 @@ import type { PipelinePayload } from "./downloadPipeline.ts";
 import { pipelinePayloadSchema } from "./pipelinePayloadSchema.ts";
 
 export const pollSweepSchema = v.object({ phase: v.literal("sweep"), source: v.string() });
-export type PollSweep = v.InferOutput<typeof pollSweepSchema>;
+type PollSweep = v.InferOutput<typeof pollSweepSchema>;
 export type PipelineJob = PipelinePayload | PollSweep;
 
 const slskdClient = getDownloadClient("slskd");

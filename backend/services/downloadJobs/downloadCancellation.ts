@@ -1,23 +1,61 @@
-import { db } from "../../config/db-sqlite.ts";
 import { randomUUID } from "node:crypto";
-import { withDownloadImportLock } from "./downloadLocks.ts";
+import { db } from "../../config/db-sqlite.ts";
 import type {
   DownloadJobsRow,
   DownloadCancellationsRow,
   DownloadProviderWorkRow,
 } from "../../db/rows.ts";
+import { withDownloadImportLock } from "./downloadLocks.ts";
 
-const attemptStmt = db.prepare<[string], Pick<DownloadJobsRow, "active_attempt_id">>(
-  "SELECT active_attempt_id FROM download_jobs WHERE id = ?",
-);
 const saveAttemptStmt = db.prepare<[string | null, string]>(
   "UPDATE download_jobs SET active_attempt_id = ? WHERE id = ?",
 );
+const generationStmt = db.prepare<[string], Pick<DownloadCancellationsRow, "generation" | "state">>(
+  "SELECT generation, state FROM download_cancellations WHERE owner_id = ?",
+);
 
-export function getActiveDownloadAttemptId(jobId: string) {
-  const safeJobId = normalizeId(jobId);
-  if (!safeJobId) return null;
-  return attemptStmt.get(safeJobId)?.active_attempt_id ?? null;
+// Work of a cancelled generation stays cancelled, so an owner that runs again
+// gets the next one. A cancellation that is taken back keeps its generation.
+const saveGeneration = (onConflict: string, state: "active" | "cancelled") =>
+  db.prepare<[string, number], Pick<DownloadCancellationsRow, "generation">>(`
+    INSERT INTO download_cancellations (owner_id, generation, state, changed_at)
+    VALUES (?, 0, '${state}', ?)
+    ON CONFLICT (owner_id) DO UPDATE
+      SET ${onConflict} state = excluded.state, changed_at = excluded.changed_at
+    RETURNING generation
+  `);
+const activateStmt = saveGeneration("generation = generation + (state = 'cancelled'),", "active");
+const restoreGenerationStmt = saveGeneration("", "active");
+const cancelGenerationStmt = saveGeneration("", "cancelled");
+
+const cancelJobsStmt = db.prepare<[number, string]>(
+  `UPDATE download_jobs SET cancelled_at = ?
+   WHERE id IN (SELECT value FROM json_each(?)) AND cancelled_at IS NULL`,
+);
+const restoreJobsStmt = db.prepare<[string]>(
+  `UPDATE download_jobs SET cancelled_at = NULL
+   WHERE id IN (SELECT value FROM json_each(?)) AND cancelled_at IS NOT NULL`,
+);
+const jobStateStmt = db.prepare<
+  [string],
+  Pick<
+    DownloadJobsRow,
+    "owner_id" | "owner_type" | "playlist_generation" | "active_attempt_id" | "cancelled_at"
+  >
+>(
+  `SELECT owner_id, owner_type, playlist_generation, active_attempt_id, cancelled_at
+   FROM download_jobs WHERE id = ?`,
+);
+
+export function normalizeId(value: unknown) {
+  return String(value || "").trim();
+}
+
+export const getActiveDownloadAttemptId = (jobId: string) =>
+  jobStateStmt.get(normalizeId(jobId))?.active_attempt_id ?? null;
+
+export function setActiveDownloadAttemptId(jobId: string, id: string | null | undefined) {
+  saveAttemptStmt.run(normalizeId(id) || null, normalizeId(jobId));
 }
 
 export function beginDownloadAttempt(jobId: string) {
@@ -26,259 +64,93 @@ export function beginDownloadAttempt(jobId: string) {
   return id;
 }
 
-export function setActiveDownloadAttemptId(jobId: string, id: string | null | undefined) {
-  const safeJobId = normalizeId(jobId);
-  if (!safeJobId) return;
-  const value = typeof id === "string" && id.trim() ? id.trim() : null;
-  saveAttemptStmt.run(value, safeJobId);
-}
+export const getPlaylistDownloadGeneration = (playlistId: unknown) =>
+  generationStmt.get(normalizeId(playlistId))?.generation ?? 0;
 
-const playlistCancellationStmt = db.prepare<
-  [string],
-  Pick<DownloadCancellationsRow, "generation" | "state">
->(`SELECT generation, state FROM download_cancellations WHERE owner_id = ?`);
-const insertActivePlaylistStmt = db.prepare<[string, number]>(
-  `INSERT INTO download_cancellations (owner_id, generation, state, changed_at)
-   VALUES (?, 0, 'active', ?)`,
-);
-const activateExistingPlaylistStmt = db.prepare<[number, string]>(
-  `UPDATE download_cancellations
-   SET generation = generation + 1, state = 'active', changed_at = ?
-   WHERE owner_id = ?`,
-);
-const touchActivePlaylistStmt = db.prepare<[number, string]>(
-  `UPDATE download_cancellations
-   SET state = 'active', changed_at = ?
-   WHERE owner_id = ?`,
-);
-const cancelNewPlaylistStmt = db.prepare<[string, number]>(
-  `INSERT INTO download_cancellations (owner_id, generation, state, changed_at)
-   VALUES (?, 0, 'cancelled', ?)`,
-);
-const cancelExistingPlaylistStmt = db.prepare<[number, string]>(
-  `UPDATE download_cancellations
-   SET state = 'cancelled', changed_at = ?
-   WHERE owner_id = ?`,
-);
-const jobCancellationStmt = db.prepare<[string], Pick<DownloadJobsRow, "cancelled_at">>(
-  "SELECT cancelled_at FROM download_jobs WHERE id = ?",
-);
-const cancelJobStmt = db.prepare<[number, string]>(
-  "UPDATE download_jobs SET cancelled_at = ? WHERE id = ? AND cancelled_at IS NULL",
-);
-const restoreJobStmt = db.prepare<[string]>(
-  "UPDATE download_jobs SET cancelled_at = NULL WHERE id = ? AND cancelled_at IS NOT NULL",
-);
-const jobActiveStateStmt = db.prepare<
-  [string],
-  Pick<
-    DownloadJobsRow,
-    "owner_id" | "owner_type" | "playlist_generation" | "active_attempt_id" | "cancelled_at"
-  >
->(
-  "SELECT owner_id, owner_type, playlist_generation, active_attempt_id, cancelled_at FROM download_jobs WHERE id = ?",
+const changeGeneration = (stmt: typeof activateStmt) => (playlistId: unknown) => {
+  const id = normalizeId(playlistId);
+  return id ? (stmt.get(id, Date.now())?.generation ?? 0) : 0;
+};
+export const activatePlaylistDownloadGeneration = changeGeneration(activateStmt);
+export const cancelPlaylistDownloadGeneration = changeGeneration(cancelGenerationStmt);
+const restorePlaylistDownloadGeneration = changeGeneration(restoreGenerationStmt);
+
+export const cancelDownloadJobs = (jobIds: string[] = []) =>
+  cancelJobsStmt.run(Date.now(), JSON.stringify(jobIds.map(normalizeId))).changes;
+
+export const cancelDownloadJob = (jobId: string) => cancelDownloadJobs([jobId]) > 0;
+
+export const restoreDownloadJobCancellations = (jobIds: string[] = []) =>
+  restoreJobsStmt.run(JSON.stringify(jobIds.map(normalizeId))).changes;
+
+export const restorePlaylistDownloadWork = db.transaction(
+  (playlistId: string, jobIds: string[] = []) => {
+    restorePlaylistDownloadGeneration(playlistId);
+    restoreDownloadJobCancellations(jobIds);
+    return true;
+  },
 );
 
-const providerWorkInsertStmt = db.prepare<[string, string, string, string, string, number]>(
+const addProviderWorkStmt = db.prepare<[string, string, string, string, string, number]>(
   `INSERT OR IGNORE INTO download_provider_work
    (job_id, owner_id, provider, work_id, username, created_at)
    VALUES (?, ?, ?, ?, ?, ?)`,
 );
-const providerWorkDeleteStmt = db.prepare<[string, string]>(
-  `DELETE FROM download_provider_work
-   WHERE provider = ? AND work_id = ?`,
+const removeProviderWorkStmt = db.prepare<[string, string]>(
+  "DELETE FROM download_provider_work WHERE provider = ? AND work_id = ?",
+);
+const selectProviderWork = <Values extends string[]>(where: string) =>
+  db.prepare<Values, DownloadProviderWorkRow>(
+    `SELECT job_id, owner_id, provider, work_id, username, created_at
+     FROM download_provider_work AS work WHERE ${where} ORDER BY created_at, work_id`,
+  );
+const providerWorkStmt = selectProviderWork<[string, string, string, string]>(
+  `(owner_id = ? OR job_id IN (SELECT value FROM json_each(?))) AND (? = '' OR provider = ?)`,
+);
+const orphanedProviderWorkStmt = selectProviderWork<[string]>(
+  `provider = ? AND NOT EXISTS (SELECT 1 FROM download_jobs AS job WHERE job.id = work.job_id)`,
 );
 
-export function normalizeId(value: unknown) {
-  return String(value || "").trim();
-}
-
-function readPlaylistCancellation(playlistId: unknown) {
-  const safePlaylistId = normalizeId(playlistId);
-  if (!safePlaylistId) return null;
-  return playlistCancellationStmt.get(safePlaylistId) || null;
-}
-
-export function getPlaylistDownloadGeneration(playlistId: unknown) {
-  return Number(readPlaylistCancellation(playlistId)?.generation || 0);
-}
-
-export function activatePlaylistDownloadGeneration(playlistId: unknown) {
-  const safePlaylistId = normalizeId(playlistId);
-  if (!safePlaylistId) return 0;
-  const now = Date.now();
-  const activate = db.transaction(() => {
-    const current = readPlaylistCancellation(safePlaylistId);
-    if (!current) {
-      insertActivePlaylistStmt.run(safePlaylistId, now);
-      return 0;
-    }
-    if (current.state === "cancelled") {
-      activateExistingPlaylistStmt.run(now, safePlaylistId);
-    } else {
-      touchActivePlaylistStmt.run(now, safePlaylistId);
-    }
-    return getPlaylistDownloadGeneration(safePlaylistId);
-  });
-  return activate();
-}
-
-export function cancelPlaylistDownloadGeneration(playlistId: unknown) {
-  const safePlaylistId = normalizeId(playlistId);
-  if (!safePlaylistId) return 0;
-  const now = Date.now();
-  const cancel = db.transaction(() => {
-    const current = readPlaylistCancellation(safePlaylistId);
-    if (!current) {
-      cancelNewPlaylistStmt.run(safePlaylistId, now);
-      return 0;
-    }
-    if (current.state !== "cancelled") {
-      cancelExistingPlaylistStmt.run(now, safePlaylistId);
-    }
-    return getPlaylistDownloadGeneration(safePlaylistId);
-  });
-  return cancel();
-}
-
-export function cancelDownloadJob(jobId: unknown) {
-  const safeJobId = normalizeId(jobId);
-  if (!safeJobId) return false;
-  return cancelDownloadJobs([safeJobId]) > 0;
-}
-
-export function cancelDownloadJobs(jobIds: string[] = []) {
-  const safeJobIds = [
-    ...new Set((Array.isArray(jobIds) ? jobIds : []).map(normalizeId).filter(Boolean)),
-  ];
-  if (safeJobIds.length === 0) return 0;
-  const now = Date.now();
-  const cancel = db.transaction(() => {
-    let changes = 0;
-    for (const jobId of safeJobIds) {
-      changes += cancelJobStmt.run(now, jobId).changes;
-    }
-    return changes;
-  });
-  return cancel();
-}
-
-export function restorePlaylistDownloadWork(playlistId: unknown, jobIds: string[] = []) {
-  const safePlaylistId = normalizeId(playlistId);
-  if (!safePlaylistId) return false;
-  const safeJobIds = [...new Set(jobIds.map(normalizeId).filter(Boolean))];
-  db.transaction(() => {
-    const now = Date.now();
-    if (!readPlaylistCancellation(safePlaylistId)) {
-      insertActivePlaylistStmt.run(safePlaylistId, now);
-    } else {
-      touchActivePlaylistStmt.run(now, safePlaylistId);
-    }
-    for (const jobId of safeJobIds) restoreJobStmt.run(jobId);
-  })();
-  return true;
-}
-
-export function restoreDownloadJobCancellations(jobIds: string[] = []) {
-  const safeJobIds = [
-    ...new Set((Array.isArray(jobIds) ? jobIds : []).map(normalizeId).filter(Boolean)),
-  ];
-  if (safeJobIds.length === 0) return 0;
-  const restore = db.transaction(() => {
-    let restored = 0;
-    for (const jobId of safeJobIds) restored += restoreJobStmt.run(jobId).changes;
-    return restored;
-  });
-  return restore();
-}
-
-export function registerDownloadProviderWork({
-  jobId,
-  playlistId,
-  provider,
-  workId,
-  username = "",
-}: {
+export function registerDownloadProviderWork(work: {
   jobId?: string | null;
   playlistId?: string | null;
-  provider?: string;
+  provider: string;
   workId?: string;
   username?: string;
-} = {}) {
-  const safeJobId = normalizeId(jobId);
-  const safePlaylistId = normalizeId(playlistId);
-  const safeProvider = normalizeId(provider);
-  const safeWorkId = normalizeId(workId);
-  const safeUsername = normalizeId(username);
-  if (!safeJobId || !safeProvider || !safeWorkId) return false;
-  providerWorkInsertStmt.run(
-    safeJobId,
-    safePlaylistId,
-    safeProvider,
-    safeWorkId,
-    safeUsername,
-    Date.now(),
-  );
+}) {
+  const jobId = normalizeId(work.jobId);
+  const workId = normalizeId(work.workId);
+  if (!jobId || !workId) return false;
+  const username = normalizeId(work.username);
+  const owner = normalizeId(work.playlistId);
+  addProviderWorkStmt.run(jobId, owner, work.provider, workId, username, Date.now());
   return true;
 }
 
 export function listDownloadProviderWork({
   jobIds = [],
   playlistId = null,
-  provider = null,
-}: { jobIds?: string[]; playlistId?: string | null; provider?: string | null } = {}) {
-  const safeJobIds = [
-    ...new Set((Array.isArray(jobIds) ? jobIds : []).map(normalizeId).filter(Boolean)),
-  ];
-  const safePlaylistId = normalizeId(playlistId);
-  const safeProvider = normalizeId(provider);
-  const clauses = [];
-  const params = [];
-  if (safeProvider) {
-    clauses.push("provider = ?");
-    params.push(safeProvider);
-  }
-  const scope = [];
-  if (safePlaylistId) {
-    scope.push("owner_id = ?");
-    params.push(safePlaylistId);
-  }
-  if (safeJobIds.length > 0) {
-    scope.push(`job_id IN (${safeJobIds.map(() => "?").join(", ")})`);
-    params.push(...safeJobIds);
-  }
-  if (scope.length === 0) return [];
-  clauses.push(`(${scope.join(" OR ")})`);
-  return db
-    .prepare<string[], DownloadProviderWorkRow>(
-      `SELECT job_id, owner_id, provider, work_id, username, created_at
-     FROM download_provider_work
-     WHERE ${clauses.join(" AND ")}
-     ORDER BY created_at, work_id`,
-    )
-    .all(...params);
+  provider = "",
+}: {
+  jobIds?: string[];
+  playlistId?: string | null;
+  provider?: string;
+}) {
+  // Work without an owner is stored under '', which no owner may match.
+  const owner = normalizeId(playlistId) || "\0";
+  return providerWorkStmt.all(owner, JSON.stringify(jobIds), provider, provider);
 }
 
-const orphanedProviderWorkStmt = db.prepare<[string], DownloadProviderWorkRow>(
-  `SELECT job_id, owner_id, provider, work_id, username, created_at
-   FROM download_provider_work AS work
-   WHERE provider = ? AND NOT EXISTS (SELECT 1 FROM download_jobs AS job WHERE job.id = work.job_id)
-   ORDER BY created_at, work_id`,
-);
+export const listOrphanedDownloadProviderWork = (provider: string) =>
+  orphanedProviderWorkStmt.all(provider);
 
-export function listOrphanedDownloadProviderWork(provider: unknown) {
-  return orphanedProviderWorkStmt.all(normalizeId(provider));
-}
-
-export function clearDownloadProviderWork({
+export const clearDownloadProviderWork = ({
   provider,
   workId,
-}: { provider?: string; workId?: string } = {}) {
-  const safeProvider = normalizeId(provider);
-  const safeWorkId = normalizeId(workId);
-  if (!safeProvider || !safeWorkId) return 0;
-  return providerWorkDeleteStmt.run(safeProvider, safeWorkId).changes;
-}
+}: {
+  provider: string;
+  workId?: string;
+}) => removeProviderWorkStmt.run(provider, normalizeId(workId)).changes;
 
 // A cancellation pass records the work it must clean up for a track under this
 // key before it starts, and removes it once the cleanup is done.
@@ -287,14 +159,11 @@ export const jobCancellationWorkKey = (jobId: unknown) =>
 
 const settingExistsStmt = db.prepare<[string], 1>("SELECT 1 FROM settings WHERE key = ?");
 
-export function isJobCancellationRunning(jobId: unknown) {
-  return Boolean(normalizeId(jobId) && settingExistsStmt.get(jobCancellationWorkKey(jobId)));
-}
+export const isJobCancellationRunning = (jobId: unknown) =>
+  Boolean(settingExistsStmt.get(jobCancellationWorkKey(jobId)));
 
-export function isDownloadJobCancelled(jobId: unknown) {
-  const safeJobId = normalizeId(jobId);
-  return Boolean(safeJobId && jobCancellationStmt.get(safeJobId)?.cancelled_at != null);
-}
+export const isDownloadJobCancelled = (jobId: unknown) =>
+  jobStateStmt.get(normalizeId(jobId))?.cancelled_at != null;
 
 type PipelinePayloadFields = {
   jobId?: unknown;
@@ -303,70 +172,66 @@ type PipelinePayloadFields = {
   downloadAttemptId?: unknown;
 };
 
+function isGenerationActive(playlistId: string, playlistGeneration: unknown) {
+  if (!playlistId) return true;
+  const current = generationStmt.get(playlistId);
+  return (
+    current?.state !== "cancelled" && Number(playlistGeneration || 0) === (current?.generation ?? 0)
+  );
+}
+
 // A cancelled job or playlist has a cancellation pass that removes the work
 // its steps started.
-export function isPipelinePayloadCancelled(payload: PipelinePayloadFields = {}) {
-  const jobId = normalizeId(payload.jobId);
-  if (jobId && isDownloadJobCancelled(jobId)) return true;
-  const playlistId = normalizeId(payload.playlistId);
-  if (!playlistId) return false;
-  const current = readPlaylistCancellation(playlistId);
-  if (!current) return Number(payload.playlistGeneration || 0) !== 0;
-  if (current.state === "cancelled") return true;
-  return Number(payload.playlistGeneration || 0) !== Number(current.generation || 0);
-}
+export const isPipelinePayloadCancelled = (payload: PipelinePayloadFields) =>
+  isDownloadJobCancelled(payload.jobId) ||
+  !isGenerationActive(normalizeId(payload.playlistId), payload.playlistGeneration);
 
-function isPlaylistGenerationActive(playlistId: string, playlistGeneration: unknown) {
-  const current = readPlaylistCancellation(playlistId);
-  if (!current) return Number(playlistGeneration || 0) === 0;
-  return (
-    current.state !== "cancelled" &&
-    Number(playlistGeneration || 0) === Number(current.generation || 0)
-  );
-}
-
-function matchesJobAttemptAndOwner(
-  jobState: ReturnType<typeof jobActiveStateStmt.get>,
+function ownsJob(
+  job: NonNullable<ReturnType<typeof jobStateStmt.get>>,
   playlistId: string,
-  payload: PipelinePayloadFields,
+  { downloadAttemptId, playlistGeneration }: PipelinePayloadFields,
 ) {
-  if (
-    payload.downloadAttemptId !== undefined &&
-    (jobState?.active_attempt_id ?? null) !== (payload.downloadAttemptId || null)
-  ) {
+  if (downloadAttemptId !== undefined && job.active_attempt_id !== (downloadAttemptId || null))
     return false;
-  }
-  if (!jobState || !playlistId) return true;
   return (
-    (jobState.owner_id || jobState.owner_type) === playlistId &&
-    Number(jobState.playlist_generation || 0) === Number(payload.playlistGeneration || 0)
+    !playlistId ||
+    ((job.owner_id || job.owner_type) === playlistId &&
+      Number(job.playlist_generation || 0) === Number(playlistGeneration || 0))
   );
 }
 
-export function isPipelinePayloadActive(payload: PipelinePayloadFields = {}) {
+export function isPipelinePayloadActive(payload: PipelinePayloadFields) {
   const jobId = normalizeId(payload.jobId);
-  const jobState = jobId ? jobActiveStateStmt.get(jobId) : undefined;
-  if (jobId && (!jobState || jobState.cancelled_at != null)) return false;
   const playlistId = normalizeId(payload.playlistId);
-  if (playlistId && !isPlaylistGenerationActive(playlistId, payload.playlistGeneration)) {
-    return false;
-  }
-  return matchesJobAttemptAndOwner(jobState, playlistId, payload);
+  if (!isGenerationActive(playlistId, payload.playlistGeneration)) return false;
+  if (!jobId) return !payload.downloadAttemptId;
+  const job = jobStateStmt.get(jobId);
+  return job?.cancelled_at === null && ownsJob(job, playlistId, payload);
 }
+
+// A job as its own step, for work done on it outside the pipeline.
+export const currentStepOf = (job: {
+  id: string;
+  playlistId: string | null;
+  playlistType: string;
+  playlistGeneration: number;
+}) => ({
+  jobId: job.id,
+  playlistId: job.playlistId || job.playlistType,
+  playlistGeneration: job.playlistGeneration,
+  downloadAttemptId: getActiveDownloadAttemptId(job.id),
+});
 
 export async function withPipelineCommitLock<T>(
   payload: PipelinePayloadFields,
   operation: () => T | Promise<T>,
 ): Promise<{ cancelled: true; result: null } | { cancelled: false; result: Awaited<T> }> {
-  if (!isPipelinePayloadActive(payload)) return { cancelled: true, result: null };
+  const commit = async () =>
+    isPipelinePayloadActive(payload)
+      ? { cancelled: false as const, result: await operation() }
+      : { cancelled: true as const, result: null };
   const playlistId = normalizeId(payload.playlistId);
-  if (!playlistId) {
-    return { cancelled: false, result: await operation() };
-  }
-  return withDownloadImportLock(playlistId, async () => {
-    if (!isPipelinePayloadActive(payload)) {
-      return { cancelled: true, result: null };
-    }
-    return { cancelled: false, result: await operation() };
-  });
+  return playlistId && isPipelinePayloadActive(payload)
+    ? withDownloadImportLock(playlistId, commit)
+    : commit();
 }

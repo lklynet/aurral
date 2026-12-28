@@ -47,7 +47,7 @@ export interface TunnelTicketPayload {
   exp: number;
 }
 
-export interface AuthAssertionPayload {
+interface AuthAssertionPayload {
   typ: "aurral-connect-auth";
   iss: string;
   aud: string;

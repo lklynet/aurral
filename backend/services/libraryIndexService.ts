@@ -1,5 +1,6 @@
 import path from "node:path";
 import { db } from "../config/db-sqlite.ts";
+import { verifyAndRepairLibraryRollups } from "../config/library-rollups.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { isServiceUnavailable } from "../../lib/http.ts";
 import type { LibraryArtistsRow, DownloadJobsRow } from "../db/rows.ts";
@@ -699,11 +700,13 @@ function hasScanChanges(ctx: ResolvedScanContext, state: ScanDerivedState) {
 function finalizeLibraryDerivedIndexes(ctx: ResolvedScanContext, state: ScanDerivedState) {
   const anyChanged = hasScanChanges(ctx, state);
   const searchIndexDirty = isLibrarySearchIndexDirty();
-  if (!anyChanged && !searchIndexDirty) return;
-  if (state.scanFailed || !ctx.searchState.synced || searchIndexDirty) {
-    rebuildLibrarySearchIndex();
+  if (anyChanged || searchIndexDirty) {
+    if (state.scanFailed || !ctx.searchState.synced || searchIndexDirty) {
+      rebuildLibrarySearchIndex();
+    }
+    if (anyChanged && !ctx.targeted) rebuildLibraryGenreStats();
   }
-  if (anyChanged && !ctx.targeted) rebuildLibraryGenreStats();
+  if (!ctx.targeted) verifyAndRepairLibraryRollups(db, { full: true });
 }
 
 async function reconcileScannedLibrary(ctx: ResolvedScanContext) {

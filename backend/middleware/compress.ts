@@ -2,11 +2,7 @@ import { promisify } from "node:util";
 import { constants, deflate, gzip, zstdCompress } from "node:zlib";
 import { createMiddleware } from "hono/factory";
 import { takeBufferedResponseBody } from "./apiEtag.ts";
-
-const asBodyView = (buf: Buffer): Uint8Array<ArrayBuffer> =>
-  buf.buffer instanceof ArrayBuffer
-    ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
-    : new Uint8Array(buf);
+import { asBodyView } from "./bodyView.ts";
 
 const compressZstd = promisify(zstdCompress);
 const compressGzip = promisify(gzip);
@@ -52,8 +48,12 @@ function parseQuality(params: string[]): number {
   return 1;
 }
 
+const encodingCache = new Map<string, SupportedEncoding | null>();
+
 function negotiateEncoding(acceptEncoding: string | undefined): SupportedEncoding | null {
   if (!acceptEncoding) return null;
+  const cached = encodingCache.get(acceptEncoding);
+  if (cached !== undefined) return cached;
   const qualities = new Map<string, number>();
   for (const part of acceptEncoding.split(",")) {
     const [rawName, ...params] = part.trim().toLowerCase().split(";");
@@ -70,6 +70,7 @@ function negotiateEncoding(acceptEncoding: string | undefined): SupportedEncodin
       bestQ = q;
     }
   }
+  if (encodingCache.size < 64) encodingCache.set(acceptEncoding, best);
   return best;
 }
 
@@ -79,8 +80,8 @@ function appendVary(headers: Headers, value: string) {
     headers.set("Vary", value);
     return;
   }
-  const parts = existing.split(",").map((item) => item.trim().toLowerCase());
-  if (!parts.includes(value.toLowerCase())) {
+  const lower = value.toLowerCase();
+  if (!existing.split(",").some((item) => item.trim().toLowerCase() === lower)) {
     headers.set("Vary", `${existing}, ${value}`);
   }
 }
@@ -125,33 +126,34 @@ export const httpCompress = createMiddleware(async (c, next) => {
     return;
   }
 
-  const raw = takeBufferedResponseBody(res) ?? Buffer.from(await res.arrayBuffer());
+  const buffered = takeBufferedResponseBody(res);
+  const raw = buffered ?? Buffer.from(await res.arrayBuffer());
   if (raw.byteLength < MIN_COMPRESS_BYTES) {
-    const headers = new Headers(res.headers);
-    headers.set("Content-Length", String(raw.byteLength));
-    c.res = new Response(asBodyView(raw), {
-      status: res.status,
-      statusText: res.statusText,
-      headers,
-    });
-    appendVary(c.res.headers, "Accept-Encoding");
+    res.headers.set("Content-Length", String(raw.byteLength));
+    appendVary(res.headers, "Accept-Encoding");
+    if (!buffered) {
+      c.res = new Response(asBodyView(raw), {
+        status: res.status,
+        statusText: res.statusText,
+        headers: res.headers,
+      });
+    }
     return;
   }
 
   const compressed = await encodeBody(encoding, raw);
-  const headers = new Headers(res.headers);
-  headers.set("Content-Encoding", encoding);
-  headers.set("Content-Length", String(compressed.byteLength));
+  res.headers.set("Content-Encoding", encoding);
+  res.headers.set("Content-Length", String(compressed.byteLength));
 
-  const etag = headers.get("ETag");
+  const etag = res.headers.get("ETag");
   if (etag && !etag.startsWith("W/")) {
-    headers.set("ETag", `W/${etag}`);
+    res.headers.set("ETag", `W/${etag}`);
   }
+  appendVary(res.headers, "Accept-Encoding");
 
   c.res = new Response(asBodyView(compressed), {
     status: res.status,
     statusText: res.statusText,
-    headers,
+    headers: res.headers,
   });
-  appendVary(c.res.headers, "Accept-Encoding");
 });

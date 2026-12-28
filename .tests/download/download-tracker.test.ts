@@ -1275,6 +1275,16 @@ test("a worker starts no more searches than its concurrency allows", async () =>
   }
 });
 
+test("a search that ends frees its place for the next download at once", async () => {
+  const worker = localDownloadWorker(workerModule.downloadWorker);
+  const wake = vi.spyOn(worker, "wake");
+  const step = { jobId: "searched", source: "ytdlp" as const };
+  orchestratorWorker.afterPipelineJob({ ...step, phase: "download" });
+  assert.equal(wake.mock.calls.length, 0);
+  orchestratorWorker.afterPipelineJob({ ...step, phase: "search" });
+  assert.deepEqual(wake.mock.calls, [[0]]);
+});
+
 test("persists enriched album context for slskd matching", () => {
   const tracker = new DownloadTracker();
   const jobId = createTrackedJob(
@@ -1411,6 +1421,31 @@ test("keeps valid pending upgrade jobs on restart, drops orphaned ones, and upda
   assert.equal(afterOrphanReload.getJob(firstId)?.finalPath, "/library/Song.flac");
   assert.equal(afterOrphanReload.getJob(firstId)?.downloadSource, "ytdlp");
   assert.equal(afterOrphanReload.getJob(secondId)?.qualityTier, "flac-standard");
+});
+
+test("a job released from its pipeline forgets the batch an older version stored", () => {
+  const tracker = new DownloadTracker();
+  const id = createTrackedJob(tracker, { artistName: "Artist", trackName: "Batch" }, "library");
+  db.prepare("UPDATE download_jobs SET slskd_batch_id = 'old-batch' WHERE id = ?").run(id);
+  tracker.releaseFromPipeline(id);
+  assert.equal(trackedJob(tracker, id).slskdBatchId, null);
+});
+
+test("an upgrade an album search was holding keeps its place in the queue across restart", () => {
+  const tracker = new DownloadTracker();
+  const queueUpgrade = (trackName: string) => {
+    const id = createTrackedJob(tracker, { artistName: "Artist", trackName }, "library");
+    tracker.setDone(id, `/library/${trackName}.mp3`, "Album");
+    return requireFixture(tracker.addUpgradeJob(trackedJob(tracker, id)));
+  };
+  const [first, held] = ["First", "Held"].map(queueUpgrade);
+  assert.ok(first && held);
+  tracker.setAlbumGrabAttempted(held, true);
+  tracker.setDownloading(held);
+
+  const restarted = new DownloadTracker();
+  assert.equal(trackedJob(restarted, held).status, "pending");
+  assert.equal(restarted.getNextPending()?.id, first);
 });
 
 test("a stored job reads as failed when it is done without a file or has an unknown status", () => {

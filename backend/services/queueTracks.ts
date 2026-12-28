@@ -14,7 +14,7 @@ import { findAlbumForTrack, resolveLibraryTracks } from "./libraryTrackLookup.ts
 import type { PlaylistTrackInput } from "./playlists/playlistTracks.ts";
 import { buildPublicLibrary } from "./publicLibrary.ts";
 
-export type QueueTrackRecord = {
+type QueueTrackRecord = {
   id: number;
   title: string | null;
   artistName: string | null;
@@ -180,7 +180,7 @@ export function toQueueTracks(trackIds: number[], fileIds?: Map<number, number>)
   });
 }
 
-export type ArtistAppearsOnTrack = ReturnType<typeof buildQueueTrack> & {
+type ArtistAppearsOnTrack = ReturnType<typeof buildQueueTrack> & {
   albumArtist: string | null;
 };
 

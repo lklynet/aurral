@@ -12,7 +12,7 @@ const LASTFM_TIMEOUT_MS = 15000;
 
 type CodedError = Error & { statusCode?: number };
 
-export function normalizeLastfmUsername(value: unknown) {
+function normalizeLastfmUsername(value: unknown) {
   const username = String(value || "").trim();
   if (!username || username.length > 100 || /[/?#\u0000-\u001f\u007f]/.test(username)) {
     const error: CodedError = new Error("A valid Last.fm username is required");
@@ -22,7 +22,7 @@ export function normalizeLastfmUsername(value: unknown) {
   return username;
 }
 
-export function normalizeLastfmStation(value: unknown) {
+function normalizeLastfmStation(value: unknown) {
   const station = String(value || "").trim();
   if (!LASTFM_STATION_IDS.has(station)) {
     const error: CodedError = new Error("Unsupported Last.fm station");

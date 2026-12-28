@@ -216,7 +216,7 @@ function advertisedLossyFamily(text: string) {
   return null;
 }
 
-export type AdvertisedAudio = {
+type AdvertisedAudio = {
   bitDepth?: unknown;
   sampleRate?: unknown;
 };

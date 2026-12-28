@@ -214,7 +214,7 @@ function getPrivateIpv4Subnets() {
   return subnets;
 }
 
-export function inferTrustedLocalSubnet() {
+function inferTrustedLocalSubnet() {
   const [first, ...others] = getPrivateIpv4Subnets();
   if (!first) return null;
   const sameSubnet = others.every(
@@ -417,26 +417,23 @@ export const isAuthRequiredByConfig = () => {
   return isProxyAuthEnabled() || isOidcAuthEnabled() || userOps.countUsers() > 0;
 };
 
-export const getLocalNetworkBypassConfig = (settings = dbOps.getSettings()) =>
+const getLocalNetworkBypassConfig = (settings = dbOps.getSettings()) =>
   normalizeLocalNetworkBypassSettings(settings);
 
-export type ResolvedRequestAuth = {
+type ResolvedRequestAuth = {
   user: RequestUser;
   session?: RequestSession;
   pluginAuth?: import("../middleware/requestUser.ts").PluginRequestAuth;
   localBypass?: true;
 };
 
-export function getSoleAdminUser() {
+function getSoleAdminUser() {
   const { user } = userOps.getSingleUser();
   if (user?.role !== "admin") return null;
   return user;
 }
 
-export function isRequestFromTrustedLocalSubnet(
-  req: ClientRequest,
-  knownSubnet?: net.BlockList | null,
-) {
+function isRequestFromTrustedLocalSubnet(req: ClientRequest, knownSubnet?: net.BlockList | null) {
   if (req.viaConnect || wasForwarded(req) || isCrossSite(req)) return false;
   const peer = peerAddress(req);
   if (isLoopbackIp(peer)) return true;

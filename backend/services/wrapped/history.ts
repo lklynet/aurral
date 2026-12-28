@@ -165,7 +165,7 @@ export function listenbrainzWrappedReader(username: string, period: Period, toke
   };
 }
 
-export function koitoReader(baseUrl: string, token: string | undefined, period: Period) {
+function koitoReader(baseUrl: string, token: string | undefined, period: Period) {
   return async (page: number): Promise<Page> => {
     const { data }: { data: unknown } = await http.get(
       `${normalizeKoitoBaseUrl(baseUrl)}/apis/web/v1/listens`,
@@ -201,7 +201,7 @@ export function koitoReader(baseUrl: string, token: string | undefined, period: 
   };
 }
 
-export async function collectWrappedHistory(userId: number, period: Period) {
+async function collectWrappedHistory(userId: number, period: Period) {
   const user = userOps.getUserById(userId);
   if (!user || user.status !== "active") throw new Error("User account unavailable");
   const connections = scrobbleConnectionStore.getConnections(userId);

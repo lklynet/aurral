@@ -1,6 +1,6 @@
 import type { RepeatPlan } from "../../../../lib/smartRepeat.ts";
 
-export type Beat = {
+type Beat = {
   which: number;
   start: number;
   neighbors: Beat[];

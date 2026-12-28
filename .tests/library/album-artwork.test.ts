@@ -1,6 +1,7 @@
 import { requireFixture } from "../playlists/fixtures.ts";
 import { listeningAddress } from "../helpers/backendTestHarness.ts";
 import assert from "node:assert/strict";
+import Database from "better-sqlite3";
 import {
   describe,
   test,
@@ -952,5 +953,97 @@ describe("with sign-in required", () => {
     assert.equal(freshThumb.status, 200);
     assert.equal((await sharp(freshThumb.body).metadata()).width, 128);
     assert.equal(await isBlue(freshThumb.body), true);
+  });
+
+  test("warm cached library and custom covers still require sign-in", async () => {
+    const album = await albumFixture("warm-private-auth", [largeRed]);
+    await saveCustomArtworkUpload("album", album.id, largeRed, "image/png");
+
+    // Warm both library cover cache and sendImageFile resized cache.
+    for (let i = 0; i < 2; i += 1) {
+      assert.equal((await requestCover(album.id)).status, 200);
+      assert.equal((await requestCover(artist.id, { kind: "artists" })).status, 200);
+      const custom = await realFetch(
+        `${baseUrl}/api/library/artwork/album/${album.id}?w=128&token=${session?.token}`,
+      );
+      assert.equal(custom.status, 200);
+      await custom.arrayBuffer();
+    }
+
+    assert.equal((await requestCover(album.id, { token: null })).status, 401);
+    assert.equal((await requestCover(album.id, { token: "invalid-token" })).status, 401);
+    assert.equal((await requestCover(artist.id, { kind: "artists", token: null })).status, 401);
+    const anonCustom = await realFetch(`${baseUrl}/api/library/artwork/album/${album.id}?w=128`);
+    assert.equal(anonCustom.status, 401);
+    await anonCustom.arrayBuffer();
+  });
+
+  test("deleting a warm cover in-process, from another connection, or on disk stops serving it at once", async () => {
+    const albumDeletedInDb = await albumFixture("warm-delete-db", [image]);
+    assert.equal((await requestCover(albumDeletedInDb.id)).status, 200);
+    assert.equal((await requestCover(albumDeletedInDb.id)).status, 200);
+
+    const otherDb = new Database(isolatedState.dbPath);
+    try {
+      otherDb.prepare("DELETE FROM library_albums WHERE id = ?").run(albumDeletedInDb.id);
+    } finally {
+      otherDb.close();
+    }
+    assert.equal((await requestCover(albumDeletedInDb.id)).status, 404);
+
+    const albumDeletedOnDisk = await albumFixture("warm-delete-disk", [image]);
+    assert.equal((await requestCover(albumDeletedOnDisk.id)).status, 200);
+    const stored = requireFixture(await getLibraryArtwork("album", String(albumDeletedOnDisk.id)));
+    await fs.rm(stored.filePath, { force: true });
+    await fs.rm(path.join(albumDeletedOnDisk.folder, "000.mp3"), { force: true });
+    assert.equal((await requestCover(albumDeletedOnDisk.id)).status, 404);
+
+    const albumCustom = await albumFixture("warm-delete-custom", [largeRed]);
+    await saveCustomArtworkUpload("album", albumCustom.id, largeRed, "image/png");
+    const customUrl = `${baseUrl}/api/library/artwork/album/${albumCustom.id}?w=128&token=${session?.token}`;
+    for (let i = 0; i < 2; i += 1) {
+      const ok = await realFetch(customUrl);
+      assert.equal(ok.status, 200);
+      await ok.arrayBuffer();
+    }
+    await removeCustomArtwork("album", albumCustom.id);
+    const gone = await realFetch(customUrl);
+    assert.equal(gone.status, 404);
+    await gone.arrayBuffer();
+  });
+
+  test("replacing a warm cover from another connection or custom upload serves the new image at once", async () => {
+    const album = await albumFixture("warm-replace-cross-conn", [image]);
+    const initial = await requestCover(album.id);
+    assert.equal(initial.status, 200);
+    assert.equal(await isBlue(initial.body), false);
+    assert.equal((await requestCover(album.id)).status, 200);
+
+    const filePath = path.join(album.folder, "000.mp3");
+    await writeFile(filePath, audioWithPicture(blue));
+    const stat = await fs.stat(filePath);
+    const otherDb = new Database(isolatedState.dbPath);
+    try {
+      otherDb
+        .prepare("UPDATE library_media_files SET size = ?, mtime_ms = ? WHERE path = ?")
+        .run(stat.size, stat.mtimeMs + 1000, filePath);
+    } finally {
+      otherDb.close();
+    }
+    const replaced = await requestCover(album.id);
+    assert.equal(replaced.status, 200);
+    assert.equal(await isBlue(replaced.body), true);
+
+    const customAlbum = await albumFixture("warm-replace-custom", [largeRed]);
+    await saveCustomArtworkUpload("album", customAlbum.id, largeRed, "image/png");
+    const customUrl = `${baseUrl}/api/library/artwork/album/${customAlbum.id}?w=128&token=${session?.token}`;
+    const firstCustom = await realFetch(customUrl);
+    assert.equal(firstCustom.status, 200);
+    assert.equal(await isBlue(Buffer.from(await firstCustom.arrayBuffer())), false);
+
+    await saveCustomArtworkUpload("album", customAlbum.id, largeBlue, "image/png");
+    const secondCustom = await realFetch(customUrl);
+    assert.equal(secondCustom.status, 200);
+    assert.equal(await isBlue(Buffer.from(await secondCustom.arrayBuffer())), true);
   });
 });

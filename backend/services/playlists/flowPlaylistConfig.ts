@@ -53,7 +53,7 @@ type SharedEntity = OwnedEntity & { memberUserIds?: readonly number[] };
 
 type FlowMixInput = Partial<Record<FlowSource, unknown>>;
 
-export interface StoredFlow {
+interface StoredFlow {
   id?: string;
   name?: unknown;
   ownerUserId?: unknown;
@@ -117,7 +117,7 @@ interface StoredImportSource {
   lastSyncTrackCount?: unknown;
 }
 
-export interface StoredStaticPlaylist {
+interface StoredStaticPlaylist {
   id?: string;
   name?: unknown;
   ownerUserId?: unknown;

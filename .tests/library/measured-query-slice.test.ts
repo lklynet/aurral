@@ -254,6 +254,37 @@ test("library page search uses FTS and genre reads use the stored scan snapshot"
   );
 });
 
+test("track search sorted by plays never reruns the full-text match for each row", () => {
+  const prepared: string[] = [];
+  const prepare: typeof db.prepare = db.prepare.bind(db);
+  vi.spyOn(db, "prepare").mockImplementation((sql) => {
+    prepared.push(String(sql));
+    return prepare(sql);
+  });
+  const favorites = {
+    artist: new Map<string, number>(),
+    album: new Map<string, number>(),
+    song: new Map([[track.identity_key, 1]]),
+  };
+  for (const filter of [{}, { genre: "Rock" }, { artistId: artist.id }, { favorites }]) {
+    prepared.length = 0;
+    queryService.getLibraryPage({
+      kind: "tracks",
+      query: "Needle",
+      sort: "plays",
+      userId: 1,
+      ...filter,
+    });
+    const searches = prepared.filter((sql) => sql.includes("library_search_documents"));
+    assert.equal(searches.length, 2, "expected a count and a page query");
+    for (const sql of searches) {
+      // FTS5 plans end in "=" when the match is looked up by rowid inside a loop.
+      const plan = queryPlan(prepare, sql);
+      assert.ok(!plan.some((detail) => /search_fts VIRTUAL TABLE INDEX \d+:=/.test(detail)), sql);
+    }
+  }
+});
+
 test("search documents update transactionally and random reads use rowid sampling", () => {
   libraryStore.upsertLibraryTrack({
     identityKey: "measured:track",

@@ -2,7 +2,7 @@ import * as v from "valibot";
 import { db, dbHelpers } from "../../config/db-sqlite.ts";
 import type { LibraryFileOperationItemsRow, LibraryFileOperationsRow } from "../../db/rows.ts";
 
-export const ACTIVE_OPERATION_STATUSES = ["planning", "running"];
+const ACTIVE_OPERATION_STATUSES = ["planning", "running"];
 const FINISHED_STATUSES = new Set(["complete", "failed", "cancelled"]);
 const UNREADABLE_OPERATION =
   "Aurral can't read what this operation saved, so it stopped without changing more files. Start it again.";
@@ -130,7 +130,7 @@ export function getLibraryFileOperationStatus(id: string | number) {
   return toStatus(operationRow(id));
 }
 
-export function getActiveLibraryFileOperation() {
+function getActiveLibraryFileOperation() {
   return toStatus(activeOperationRow());
 }
 

@@ -13,14 +13,16 @@ function trustProxy(value: string | undefined) {
 
 const trust = trustProxy(process.env.TRUST_PROXY);
 
-export const clientAddress = createMiddleware<AppEnv>(async (c, next) => {
+export const clientAddress = createMiddleware<AppEnv>((c, next) => {
   const { incoming } = c.env;
-  const addresses = proxyaddr.all(incoming, trust).filter(Boolean);
-  const socketAddress = incoming.socket.remoteAddress;
+  const socketAddress = incoming.socket.remoteAddress ?? "";
+  const clientIp = incoming.headers["x-forwarded-for"]
+    ? (proxyaddr.all(incoming, trust).filter(Boolean).at(-1) ?? "")
+    : socketAddress;
   const forwardedProto =
     socketAddress && trust(socketAddress, 0) && c.req.header("x-forwarded-proto");
-  c.set("clientIp", addresses.at(-1) ?? "");
-  c.set("peerIp", socketAddress ?? "");
+  c.set("clientIp", clientIp);
+  c.set("peerIp", socketAddress);
   c.set("protocol", forwardedProto ? (forwardedProto.split(",")[0] ?? "").trim() : "http");
-  await next();
+  return next();
 });

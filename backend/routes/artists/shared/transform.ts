@@ -36,7 +36,7 @@ export function toArtistReleaseGroup(
   };
 }
 
-export type AppearsOnReleaseGroup = {
+type AppearsOnReleaseGroup = {
   id: string;
   title: string;
   "first-release-date": string | null;
@@ -84,7 +84,7 @@ export const listedReleaseGroup = ({
   albumTitle: title,
 });
 
-export function toLegacyRelations(metadataArtist: NormalizedArtist | null) {
+function toLegacyRelations(metadataArtist: NormalizedArtist | null) {
   return Array.isArray(metadataArtist?.links)
     ? metadataArtist.links
         .filter((link): link is NonNullable<typeof link> => Boolean(link.target))

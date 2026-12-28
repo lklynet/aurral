@@ -128,7 +128,7 @@ export function formatBrowseDisplayPath(pathValue: string) {
   return normalized.endsWith(path.sep) ? normalized : `${normalized}${path.sep}`;
 }
 
-export function normalizeSelectedFolderPath(pathValue: unknown) {
+function normalizeSelectedFolderPath(pathValue: unknown) {
   const resolved = resolvePathValue(pathValue);
   if (!resolved) {
     return null;

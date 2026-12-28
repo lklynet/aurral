@@ -16,7 +16,7 @@ type CardProps = {
   row: boolean;
 };
 
-export const canRemoveLibraryArtist = (artist: LibraryArtist) =>
+const canRemoveLibraryArtist = (artist: LibraryArtist) =>
   Boolean(artist.mbid) || artist.sources.includes("aurral");
 
 export function libraryArtistItems(

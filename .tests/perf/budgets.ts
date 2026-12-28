@@ -6,15 +6,21 @@ import { scenarios } from "./scenarios.ts";
 const BASELINE_PATH = new URL("./baseline.json", import.meta.url);
 const BUDGET_ARTISTS = 120;
 
+const runs = v.object({ cold: v.number(), warm: v.number() });
 const budget = v.object({
-  queries: v.object({ cold: v.number(), warm: v.number() }),
+  queries: runs,
+  rows: runs,
+  changes: v.optional(runs),
+  sorts: v.optional(runs),
+  fullScans: v.optional(runs),
+  firstBytes: v.optional(v.number()),
   bytes: v.number(),
   scans: v.array(v.string()),
-  calls: v.optional(v.record(v.string(), v.object({ cold: v.number(), warm: v.number() }))),
+  calls: v.optional(v.record(v.string(), runs)),
 });
 const baselineFile = v.record(v.string(), budget);
 
-export type Budgets = v.InferOutput<typeof baselineFile>;
+type Budgets = v.InferOutput<typeof baselineFile>;
 type Calls = NonNullable<Budgets[string]["calls"]>;
 
 export function readBaseline(): Budgets {
@@ -30,11 +36,25 @@ export async function measureBudgets(): Promise<Budgets> {
   try {
     const budgets: Budgets = {};
     for (const scenario of scenarios) {
-      const cold = await app.run(scenario);
-      const warm = await app.run(scenario);
+      if (Object.hasOwn(budgets, scenario.name))
+        throw new Error(`Duplicate perf scenario: ${scenario.name}`);
+      const {
+        first: cold,
+        warm: [warm],
+      } = await app.run(scenario, 1);
+      if (!warm) throw new Error(`Missing warm run for ${scenario.name}`);
       const hosts = [...new Set([...Object.keys(cold.calls), ...Object.keys(warm.calls)])].sort();
       budgets[scenario.name] = {
         queries: { cold: cold.queries, warm: warm.queries },
+        rows: { cold: cold.rows, warm: warm.rows },
+        ...((cold.changes || warm.changes) && {
+          changes: { cold: cold.changes, warm: warm.changes },
+        }),
+        ...((cold.sorts || warm.sorts) && { sorts: { cold: cold.sorts, warm: warm.sorts } }),
+        ...((cold.fullScans || warm.fullScans) && {
+          fullScans: { cold: cold.fullScans, warm: warm.fullScans },
+        }),
+        ...(cold.bytes !== warm.bytes && { firstBytes: cold.bytes }),
         bytes: warm.bytes,
         scans: [...new Set([...cold.scans, ...warm.scans])].sort(),
         ...(hosts.length && {
@@ -54,7 +74,7 @@ export async function measureBudgets(): Promise<Budgets> {
 }
 
 const drift = (label: string, measured: number, baseline: number, tolerance: number) => {
-  const allowed = Math.ceil(baseline * tolerance);
+  const allowed = Math.floor(baseline * tolerance);
   if (measured > baseline + allowed) return `${label} rose from ${baseline} to ${measured}`;
   if (measured < baseline - allowed) return `${label} fell from ${baseline} to ${measured}`;
   return null;
@@ -78,17 +98,32 @@ export function compareBudgets(baseline: Budgets, measured: Budgets) {
       problems.push(`${name}: ${expected ? "no longer measured" : "has no baseline"}`);
       continue;
     }
-    const tolerance = scenarios.find((scenario) => scenario.name === name)?.random ? 0.25 : 0.05;
+    const scenario = scenarios.find((item) => item.name === name);
+    const tolerance = scenario && "random" in scenario && scenario.random ? 0.25 : 0.05;
     const changes = [
-      drift("cold queries", actual.queries.cold, expected.queries.cold, tolerance),
-      drift("warm queries", actual.queries.warm, expected.queries.warm, tolerance),
-      drift("response bytes", actual.bytes, expected.bytes, tolerance),
+      ...(["queries", "rows", "changes", "sorts", "fullScans"] as const).flatMap((metric) =>
+        (["cold", "warm"] as const).map((run) =>
+          drift(
+            `${run} ${metric}`,
+            actual[metric]?.[run] ?? 0,
+            expected[metric]?.[run] ?? 0,
+            metric === "rows" ? tolerance : 0.05,
+          ),
+        ),
+      ),
+      drift(
+        "first response bytes",
+        actual.firstBytes ?? actual.bytes,
+        expected.firstBytes ?? expected.bytes,
+        tolerance,
+      ),
+      drift("warm response bytes", actual.bytes, expected.bytes, tolerance),
       ...actual.scans
         .filter((table) => !expected.scans.includes(table))
-        .map((table) => `now scans all of ${table}`),
+        .map((table) => `added a scan of ${table}`),
       ...expected.scans
         .filter((table) => !actual.scans.includes(table))
-        .map((table) => `no longer scans all of ${table}`),
+        .map((table) => `removed a scan of ${table}`),
       ...callChanges(expected.calls ?? {}, actual.calls ?? {}),
     ].filter((change) => change !== null);
     if (changes.length) problems.push(`${name}: ${changes.join(", ")}`);

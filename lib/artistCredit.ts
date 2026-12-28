@@ -1,6 +1,6 @@
 import { MBID_PATTERN } from "./mbid.ts";
 
-export type ArtistCredit = { name: string; mbid: string | null; joinPhrase: string }[];
+type ArtistCredit = { name: string; mbid: string | null; joinPhrase: string }[];
 
 export const formatArtistCredit = (credit: ArtistCredit) =>
   credit

@@ -1,4 +1,5 @@
-import { db, getLibraryExportRevision, getLibraryRevision } from "../../config/db-sqlite.ts";
+import { db, getLibraryRevision } from "../../config/db-sqlite.ts";
+import { ensureLibraryRollups, ROLLUPS_BUSY } from "../../config/library-rollups.ts";
 import { readLibraryMetadata } from "../libraryMetadata.ts";
 import { isAlbumMonitored } from "../albumOwnership.ts";
 import type { LibraryAlbumsRow, LibraryArtistsRow, LibraryMediaFilesRow } from "../../db/rows.ts";
@@ -11,6 +12,7 @@ import {
   buildLibraryFromRows,
   CANONICAL_FROM,
   CANONICAL_SELECT,
+  createStatementCache,
   getPageTotal,
   getScopedLibrary,
   libraryArtistOrder,
@@ -25,7 +27,6 @@ import {
   type LibraryCanonicalRow,
   type LibraryScope,
 } from "./core.ts";
-import { recentMediaFilter } from "./pageSql.ts";
 import {
   ALBUM_REFERENCE_COLUMNS,
   resolveLibraryReferenceIds,
@@ -111,10 +112,6 @@ export function getLibraryArtistKeyProjection() {
     .map(libraryArtistKeyProjection);
 }
 
-export function getLibraryArtistsSignature() {
-  return String(getLibraryExportRevision());
-}
-
 export function sampleLibraryArtistsForDiscovery({
   recentLimit = 12,
   randomLimit = 28,
@@ -150,6 +147,7 @@ type LibraryArtistProjectionOptions = {
   offset?: number | string | null;
   reference?: unknown;
   artistIds?: number[] | null;
+  ensureRollups?: boolean;
 };
 
 type LibraryArtistKeyRow = Pick<
@@ -225,27 +223,6 @@ function buildLibraryArtistProjectionQuery(options: LibraryArtistProjectionOptio
   return {
     parameters,
     sql: `
-    WITH artist_page AS MATERIALIZED (
-      SELECT artist.id, artist.sort_name, artist.name
-      FROM library_artists AS artist
-      ${whereSql}
-      ORDER BY artist.sort_name COLLATE NOCASE, artist.name COLLATE NOCASE, artist.id
-      ${paginated ? "LIMIT ? OFFSET ?" : ""}
-    ), stats AS MATERIALIZED (
-      SELECT
-        artist.id,
-        COUNT(DISTINCT album.id) AS album_count,
-        COUNT(DISTINCT album_track.track_id) AS track_count,
-        COALESCE(SUM(CASE WHEN media.available = 1 AND media.source != 'friend' THEN media.size ELSE 0 END), 0) AS size_on_disk,
-        GROUP_CONCAT(DISTINCT media.source) AS sources,
-        MAX(CASE WHEN media.available = 1 THEN 1 ELSE 0 END) AS available
-      FROM artist_page AS artist
-      LEFT JOIN library_albums AS album ON album.artist_id = artist.id
-      LEFT JOIN library_album_tracks AS album_track ON album_track.album_id = album.id
-      LEFT JOIN library_media_files AS media ON media.track_id = album_track.track_id
-        AND (media.album_id = album_track.album_id OR media.album_id IS NULL)
-      GROUP BY artist.id
-    )
     SELECT
       artist.id,
       artist.identity_key,
@@ -254,14 +231,16 @@ function buildLibraryArtistProjectionQuery(options: LibraryArtistProjectionOptio
       artist.sort_name,
       artist.metadata_json,
       artist.created_at,
-      stats.album_count,
-      stats.track_count,
-      stats.size_on_disk,
+      COALESCE(stats.album_count, 0) AS album_count,
+      COALESCE(stats.track_count, 0) AS track_count,
+      COALESCE(stats.size_on_disk, 0) AS size_on_disk,
       stats.sources,
-      stats.available
-    FROM stats
-    JOIN library_artists AS artist ON artist.id = stats.id
+      COALESCE(stats.available, 0) AS available
+    FROM library_artists AS artist
+    LEFT JOIN library_artist_stats AS stats ON stats.artist_id = artist.id
+    ${whereSql}
     ORDER BY artist.sort_name COLLATE NOCASE, artist.name COLLATE NOCASE, artist.id
+    ${paginated ? "LIMIT ? OFFSET ?" : ""}
   `,
   };
 }
@@ -269,14 +248,19 @@ function buildLibraryArtistProjectionQuery(options: LibraryArtistProjectionOptio
 const artistProjectionCache = registerLibraryQueryCache(
   new Map<string, ReturnType<typeof libraryArtistProjection>[]>(),
 );
+const artistProjectionStmt = createStatementCache<unknown[], LibraryArtistProjectionRow>(16);
 let artistProjectionVersion: number | undefined;
 
 export function getLibraryArtistProjection(options: LibraryArtistProjectionOptions = {}) {
+  const revision = options.ensureRollups === false ? -1 : ensureLibraryRollups(db);
   const canCache =
-    !db.inTransaction && options.reference == null && !Array.isArray(options.artistIds);
+    !db.inTransaction &&
+    revision !== ROLLUPS_BUSY &&
+    options.reference == null &&
+    !Array.isArray(options.artistIds);
   let cacheKey = "";
   if (canCache) {
-    const version = getLibraryRevision();
+    const version = revision >= 0 ? revision : getLibraryRevision();
     if (version !== artistProjectionVersion) {
       artistProjectionCache.clear();
       artistProjectionVersion = version;
@@ -287,9 +271,7 @@ export function getLibraryArtistProjection(options: LibraryArtistProjectionOptio
     if (cached) return cached;
   }
   const query = buildLibraryArtistProjectionQuery(options);
-  const rows = db
-    .prepare<unknown[], LibraryArtistProjectionRow>(query.sql)
-    .all(...query.parameters);
+  const rows = artistProjectionStmt(query.sql).all(...query.parameters);
   const artistManagement = getManagementMap("artist");
   const result = rows.map((row) => libraryArtistProjection(row, artistManagement));
   if (canCache) {
@@ -303,59 +285,26 @@ export function getRecentlyAddedLibraryArtists({
   availableOnly = false,
   limit = 20,
 }: { availableOnly?: LibraryAvailability; limit?: number } = {}) {
+  ensureLibraryRollups(db);
   const rows = db
     .prepare<[number], { id: number; added_at: number }>(
-      `WITH identified AS MATERIALIZED (
-       SELECT
-         artist.id,
-         artist.created_at,
-         artist.mbid,
-         artist.identity_key,
-         CASE
-           WHEN NULLIF(trim(artist.mbid), '') IS NOT NULL
-             THEN 'id:' || lower(trim(artist.mbid))
-           WHEN json_valid(artist.metadata_json)
-             AND NULLIF(trim(CAST(json_extract(artist.metadata_json, '$.foreignArtistId') AS TEXT)), '') IS NOT NULL
-             THEN 'id:' || lower(trim(CAST(json_extract(artist.metadata_json, '$.foreignArtistId') AS TEXT)))
-           WHEN json_valid(artist.metadata_json)
-             AND NULLIF(trim(CAST(json_extract(artist.metadata_json, '$.id') AS TEXT)), '') IS NOT NULL
-             THEN 'provider:'
-               || lower(COALESCE(NULLIF(trim(CAST(json_extract(artist.metadata_json, '$.librarySource') AS TEXT)), ''), 'unknown'))
-               || ':' || lower(trim(CAST(json_extract(artist.metadata_json, '$.id') AS TEXT)))
-           ELSE 'identity:' || lower(trim(artist.identity_key))
-         END AS canonical_key
+      `WITH first_added AS MATERIALIZED (
+       SELECT stats.canonical_key, MIN(artist.created_at) AS added_at
        FROM library_artists AS artist
-     ), first_added AS MATERIALIZED (
-       SELECT canonical_key, MIN(created_at) AS added_at
-       FROM identified
-       GROUP BY canonical_key
-     ), candidates AS MATERIALIZED (
-       SELECT
-         artist.id,
-         artist.created_at,
-         artist.mbid,
-         artist.canonical_key,
-         first_added.added_at
-       FROM identified AS artist
-       JOIN first_added ON first_added.canonical_key = artist.canonical_key
-       WHERE EXISTS (
-         SELECT 1
-         FROM library_albums AS album
-         JOIN library_album_tracks AS album_track ON album_track.album_id = album.id
-         JOIN library_media_files AS media INDEXED BY idx_library_media_files_track_album_source_available_created
-           ON media.track_id = album_track.track_id
-         WHERE album.artist_id = artist.id
-           AND ${albumMediaCondition("media", "album_track")}${recentMediaFilter(null, availableOnly, "media")}
-       )
+       JOIN library_artist_stats AS stats ON stats.artist_id = artist.id
+       GROUP BY stats.canonical_key
      ), ranked AS (
        SELECT
-         id,
-         added_at,
+         artist.id,
+         first_added.added_at,
          ROW_NUMBER() OVER (
-           PARTITION BY canonical_key
-           ORDER BY CASE WHEN mbid IS NULL THEN 1 ELSE 0 END, created_at, id
+           PARTITION BY stats.canonical_key
+           ORDER BY CASE WHEN artist.mbid IS NULL THEN 1 ELSE 0 END, artist.created_at, artist.id
          ) AS duplicate_rank
-       FROM candidates
+       FROM library_artists AS artist
+       JOIN library_artist_stats AS stats ON stats.artist_id = artist.id
+       JOIN first_added ON first_added.canonical_key = stats.canonical_key
+       WHERE ${availableOnly === true ? "stats.available = 1" : "stats.sources IS NOT NULL"}
      )
      SELECT id, added_at
      FROM ranked
@@ -368,10 +317,10 @@ export function getRecentlyAddedLibraryArtists({
     rows.map((row) => [String(row.id), new Date(row.added_at).toISOString()]),
   );
   const artistsById = new Map(
-    getLibraryArtistProjection({ artistIds: rows.map((row) => row.id) }).map((artist) => [
-      artist.id,
-      artist,
-    ]),
+    getLibraryArtistProjection({
+      artistIds: rows.map((row) => row.id),
+      ensureRollups: false,
+    }).map((artist) => [artist.id, artist]),
   );
   return rows
     .map((row) => artistsById.get(String(row.id)))
@@ -445,16 +394,6 @@ const libraryDateAlbumProjection = (row: LibraryDateAlbumRow) => {
   };
 };
 
-const MISSING_OWNED_MEDIA_CONDITION = `NOT EXISTS (
-  SELECT 1
-  FROM library_album_tracks AS owned_relation
-  JOIN library_media_files AS owned_media
-    ON owned_media.track_id = owned_relation.track_id
-    AND (owned_media.album_id = owned_relation.album_id OR owned_media.album_id IS NULL)
-  WHERE owned_relation.album_id = album.id
-    AND owned_media.available = 1
-)`;
-
 export function getLibraryAlbumsByReleaseDate(
   options: {
     from?: string | null;
@@ -479,44 +418,35 @@ export function getLibraryAlbumsByReleaseDate(
     conditions.push("album.artist_id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))");
     parameters.push(JSON.stringify(libraryArtistIds));
   }
-  if (options.missingOnly === true) conditions.push(MISSING_OWNED_MEDIA_CONDITION);
+  ensureLibraryRollups(db);
+  if (options.missingOnly === true) conditions.push("COALESCE(stats.available, 0) = 0");
   parameters.push(
     Math.min(1000, Math.max(1, Number.parseInt(String(options.limit ?? 100), 10) || 100)),
   );
   return db
     .prepare<unknown[], LibraryDateAlbumRow>(`
-    WITH date_albums AS MATERIALIZED (
-      SELECT
-        album.id,
-        album.identity_key,
-        album.mbid,
-        album.release_group_mbid,
-        album.artist_id,
-        album.title,
-        album.release_date,
-        album.metadata_json,
-        artist.mbid AS artist_mbid,
-        artist.name AS artist_name
-      FROM library_albums AS album
-      JOIN library_artists AS artist ON artist.id = album.artist_id
-      WHERE ${conditions.join(" AND ")}
-      ORDER BY album.release_date DESC, album.id DESC
-      LIMIT ?
-    )
     SELECT
-      album.*,
-      COUNT(DISTINCT album_track.track_id) AS track_count,
-      COUNT(DISTINCT CASE WHEN media.available = 1 THEN album_track.track_id END) AS available_track_count,
-      COALESCE(SUM(CASE WHEN media.available = 1 AND media.source != 'friend' THEN media.size ELSE 0 END), 0) AS size_on_disk,
-      GROUP_CONCAT(DISTINCT media.source) AS sources,
-      MAX(media.available) AS available
-    FROM date_albums AS album
-    LEFT JOIN library_album_tracks AS album_track ON album_track.album_id = album.id
-    LEFT JOIN library_media_files AS media
-      ON media.track_id = album_track.track_id
-      AND (media.album_id = album_track.album_id OR media.album_id IS NULL)
-    GROUP BY album.id
+      album.id,
+      album.identity_key,
+      album.mbid,
+      album.release_group_mbid,
+      album.artist_id,
+      album.title,
+      album.release_date,
+      album.metadata_json,
+      artist.mbid AS artist_mbid,
+      artist.name AS artist_name,
+      COALESCE(stats.track_count, 0) AS track_count,
+      COALESCE(stats.available_track_count, 0) AS available_track_count,
+      COALESCE(stats.size_on_disk, 0) AS size_on_disk,
+      stats.sources,
+      COALESCE(stats.available, 0) AS available
+    FROM library_albums AS album
+    JOIN library_artists AS artist ON artist.id = album.artist_id
+    LEFT JOIN library_album_stats AS stats ON stats.album_id = album.id
+    WHERE ${conditions.join(" AND ")}
     ORDER BY album.release_date DESC, album.id DESC
+    LIMIT ?
   `)
     .all(...parameters)
     .map(libraryDateAlbumProjection);

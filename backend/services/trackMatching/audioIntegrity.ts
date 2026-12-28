@@ -62,7 +62,7 @@ export type DecodeRun = {
   timedOut: boolean;
 };
 
-export type AudioIntegrityOptions = {
+type AudioIntegrityOptions = {
   durationMs?: number | null;
   allowSplit?: boolean;
 };

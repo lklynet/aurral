@@ -2221,6 +2221,99 @@ const forgetFinishedUpgrades: Migration = (db) =>
     DELETE FROM jobs WHERE kind = 'playback-server-cleanup' AND state = 'pending';
   `);
 
+const indexLibraryDownloadTargets: Migration = (db) =>
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_library_album_mbid
+      ON download_jobs(lower(trim(album_mbid)))
+      WHERE owner_type = 'library' AND album_mbid IS NOT NULL AND status IN ('pending', 'downloading');
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_library_artist_mbid
+      ON download_jobs(lower(trim(artist_mbid)))
+      WHERE owner_type = 'library' AND artist_mbid IS NOT NULL AND status IN ('pending', 'downloading');
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_library_track_mbid
+      ON download_jobs(lower(trim(track_mbid)))
+      WHERE owner_type = 'library' AND track_mbid IS NOT NULL AND upgrade_for_job_id IS NULL
+        AND status IN ('pending', 'downloading', 'blocked', 'failed');
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_library_state_name
+      ON download_jobs(lower(trim(coalesce(track_name, ''))))
+      WHERE owner_type = 'library' AND upgrade_for_job_id IS NULL
+        AND status IN ('pending', 'downloading', 'blocked', 'failed');
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_library_state_unicode_name
+      ON download_jobs(id)
+      WHERE owner_type = 'library' AND upgrade_for_job_id IS NULL
+        AND status IN ('pending', 'downloading', 'blocked', 'failed')
+        AND (track_name GLOB '*[^ -~]*' OR length(track_name) <> length(CAST(track_name AS BLOB)));
+  `);
+
+const storeLibraryReadRollups: Migration = (db) => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS library_album_stats (
+      album_id INTEGER PRIMARY KEY,
+      artist_id INTEGER NOT NULL,
+      release_date TEXT,
+      managed INTEGER NOT NULL DEFAULT 0,
+      track_count INTEGER NOT NULL DEFAULT 0,
+      available_track_count INTEGER NOT NULL DEFAULT 0,
+      available INTEGER NOT NULL DEFAULT 0,
+      has_missing INTEGER NOT NULL DEFAULT 0,
+      duration_sec INTEGER NOT NULL DEFAULT 0,
+      size_on_disk INTEGER NOT NULL DEFAULT 0,
+      sources TEXT,
+      latest_media_created_at INTEGER NOT NULL DEFAULT 0,
+      latest_available_media_created_at INTEGER NOT NULL DEFAULT 0,
+      catalog_genres TEXT,
+      file_genres TEXT,
+      FOREIGN KEY (album_id) REFERENCES library_albums(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_library_album_stats_artist
+      ON library_album_stats (artist_id, available);
+
+    CREATE TABLE IF NOT EXISTS library_artist_stats (
+      artist_id INTEGER PRIMARY KEY,
+      album_count INTEGER NOT NULL DEFAULT 0,
+      tracked_album_count INTEGER NOT NULL DEFAULT 0,
+      available_album_count INTEGER NOT NULL DEFAULT 0,
+      track_count INTEGER NOT NULL DEFAULT 0,
+      visible_track_count INTEGER NOT NULL DEFAULT 0,
+      available_track_count INTEGER NOT NULL DEFAULT 0,
+      size_on_disk INTEGER NOT NULL DEFAULT 0,
+      visible_size_on_disk INTEGER NOT NULL DEFAULT 0,
+      all_size_on_disk INTEGER NOT NULL DEFAULT 0,
+      sources TEXT,
+      visible_sources TEXT,
+      available_sources TEXT,
+      friend_library_ids TEXT,
+      available INTEGER NOT NULL DEFAULT 0,
+      library_visible INTEGER NOT NULL DEFAULT 0,
+      has_unconditional_missing_album INTEGER NOT NULL DEFAULT 0,
+      min_managed_missing_release_day TEXT,
+      latest_media_created_at INTEGER NOT NULL DEFAULT 0,
+      latest_available_media_created_at INTEGER NOT NULL DEFAULT 0,
+      latest_release_date TEXT,
+      catalog_genres TEXT,
+      file_genres TEXT,
+      canonical_key TEXT,
+      FOREIGN KEY (artist_id) REFERENCES library_artists(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS library_rollup_dirty (
+      kind TEXT NOT NULL,
+      entity_id INTEGER NOT NULL,
+      PRIMARY KEY (kind, entity_id)
+    ) WITHOUT ROWID;
+
+    CREATE TABLE IF NOT EXISTS play_track_title_stats (
+      user_id INTEGER NOT NULL,
+      title TEXT NOT NULL COLLATE NOCASE,
+      artist TEXT NOT NULL COLLATE NOCASE,
+      play_count INTEGER NOT NULL DEFAULT 0,
+      last_played_at INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, title, artist)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS idx_play_track_title_stats_recent
+      ON play_track_title_stats (user_id, last_played_at DESC);
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -2315,6 +2408,8 @@ export const migrations: Migration[] = [
   keepAlbumOwnershipInManagement,
   keepLibraryFolderFromOldNames,
   forgetFinishedUpgrades,
+  indexLibraryDownloadTargets,
+  storeLibraryReadRollups,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

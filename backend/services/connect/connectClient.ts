@@ -131,7 +131,7 @@ function safeCloseWs(target: WebSocket, code: number | undefined, reason?: strin
   }
 }
 
-export interface TunnelSessionOptions {
+interface TunnelSessionOptions {
   relayUrl: string;
   ticket: string;
   expiresAt: number;
@@ -141,7 +141,7 @@ export interface TunnelSessionOptions {
   onClose?: (code: number, reason: string) => void;
 }
 
-export interface TunnelSession {
+interface TunnelSession {
   ws: WebSocket;
   close: () => void;
 }

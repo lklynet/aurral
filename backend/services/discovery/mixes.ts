@@ -932,7 +932,7 @@ function getFriendBlend(userId: number, friend: FriendTracks, now: number) {
   ]);
 }
 
-export function getUserBlends(userId: number, now = Date.now()) {
+function getUserBlends(userId: number, now = Date.now()) {
   const people = visiblePeople(userId, now);
   const here = new Set(people.map(({ handle }) => handle));
   const partners: Partner[] = [

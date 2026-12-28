@@ -25,20 +25,16 @@ import { isRecord } from "../../../lib/isRecord.ts";
 import { unknownList } from "../../../lib/unknownList.ts";
 import { serverScoped } from "./server.ts";
 
-export const THEME_STORAGE_KEY = "aurralTheme:v2";
-export const THEME_PAINT_STORAGE_KEY = "aurralThemePaint:v1";
-export const THEME_OWNER_STORAGE_KEY = "aurralThemeOwner:v1";
-export const LEGACY_THEME_STORAGE_KEYS = [
-  "aurralTheme",
-  "aurralThemeAppearance:v1",
-  "aurralThemes:v1",
-];
-export const THEME_DOCUMENT_VERSION = 2;
-export const DEFAULT_THEME_ID = "aurral";
-export const THEME_APPEARANCES: readonly unknown[] = ["system", "light", "dark"];
+const THEME_STORAGE_KEY = "aurralTheme:v2";
+const THEME_PAINT_STORAGE_KEY = "aurralThemePaint:v1";
+const THEME_OWNER_STORAGE_KEY = "aurralThemeOwner:v1";
+const LEGACY_THEME_STORAGE_KEYS = ["aurralTheme", "aurralThemeAppearance:v1", "aurralThemes:v1"];
+const THEME_DOCUMENT_VERSION = 2;
+const DEFAULT_THEME_ID = "aurral";
+const THEME_APPEARANCES: readonly unknown[] = ["system", "light", "dark"];
 export const THEME_MODES = ["light", "dark"] as const;
 export const MAX_CUSTOM_THEMES = 50;
-export const THEME_SEED_ROLES = [
+const THEME_SEED_ROLES = [
   "background",
   "text",
   "accent",
@@ -48,7 +44,7 @@ export const THEME_SEED_ROLES = [
   "info",
 ] as const;
 
-export const THEME_COLOR_ROLES = [
+const THEME_COLOR_ROLES = [
   "chrome",
   "surface",
   "surfaceRaised",
@@ -165,7 +161,7 @@ function buildStatusColors(seed: ThemeSeed, surfacePopover: HexColor, dark: bool
   };
 }
 
-export function createThemePalette(seed: ThemeSeed) {
+function createThemePalette(seed: ThemeSeed) {
   const dark = isDarkColor(seed.background);
   const surface = normalizeHexColor(seed.background);
   const { base, surfaceRaised, surfacePopover, surfaceHover, chrome, selectionBase } =
@@ -249,7 +245,7 @@ export function getThemePalette(theme: Theme, mode: ThemeMode) {
   return palettes[mode];
 }
 
-export function tintSeedWithArtwork(seed: ThemeSeed, artwork: HexColor): ThemeSeed {
+function tintSeedWithArtwork(seed: ThemeSeed, artwork: HexColor): ThemeSeed {
   const art = hexToOklch(artwork);
   const background = hexToOklch(seed.background);
   const dark = isDarkColor(seed.background);
@@ -283,14 +279,14 @@ function normalizeSeed(value: unknown, mode: ThemeMode, themeName: string): Them
   return { ...seed, background: seed.background, accent: seed.accent };
 }
 
-export function normalizeThemeName(value: unknown) {
+function normalizeThemeName(value: unknown) {
   const name = typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
   if (!name) throw new Error("Give the theme a name.");
   if (name.length > 48) throw new Error("Theme names can be up to 48 characters.");
   return name;
 }
 
-export function isThemeId(value: unknown): value is string {
+function isThemeId(value: unknown): value is string {
   return typeof value === "string" && /^[a-z0-9](?:[a-z0-9-]{0,63})$/.test(value);
 }
 
@@ -311,7 +307,7 @@ export function normalizeTheme(value: unknown): Theme {
   throw new Error(`${name} needs light or dark colors.`);
 }
 
-export function createThemeId(name: unknown, takenIds: string[] = []) {
+function createThemeId(name: unknown, takenIds: string[] = []) {
   const slug =
     String(name || "")
       .toLowerCase()
@@ -324,7 +320,7 @@ export function createThemeId(name: unknown, takenIds: string[] = []) {
   return id;
 }
 
-export function createDefaultThemeDocument(): ThemeDocument {
+function createDefaultThemeDocument(): ThemeDocument {
   return {
     version: THEME_DOCUMENT_VERSION,
     themeId: DEFAULT_THEME_ID,
@@ -335,7 +331,7 @@ export function createDefaultThemeDocument(): ThemeDocument {
   };
 }
 
-export function normalizeThemeDocument(value: unknown): ThemeDocument {
+function normalizeThemeDocument(value: unknown): ThemeDocument {
   const document = createDefaultThemeDocument();
   if (!isRecord(value) || value.version !== THEME_DOCUMENT_VERSION) return document;
   if (typeof value.appearance === "string" && THEME_APPEARANCES.includes(value.appearance))
@@ -358,7 +354,7 @@ export function normalizeThemeDocument(value: unknown): ThemeDocument {
   return document;
 }
 
-export function isDefaultThemeDocument(document: ThemeDocument) {
+function isDefaultThemeDocument(document: ThemeDocument) {
   return JSON.stringify(document) === JSON.stringify(createDefaultThemeDocument());
 }
 

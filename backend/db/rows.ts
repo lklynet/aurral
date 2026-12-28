@@ -318,6 +318,24 @@ export interface LibraryAlbumCreditsRow {
   artist_mbid: string;
 }
 
+export interface LibraryAlbumStatsRow {
+  album_id: number;
+  artist_id: number;
+  release_date: string | null;
+  managed: number;
+  track_count: number;
+  available_track_count: number;
+  available: number;
+  has_missing: number;
+  duration_sec: number;
+  size_on_disk: number;
+  sources: string | null;
+  latest_media_created_at: number;
+  latest_available_media_created_at: number;
+  catalog_genres: string | null;
+  file_genres: string | null;
+}
+
 export interface LibraryAlbumTracksRow {
   album_id: number;
   track_id: number;
@@ -345,6 +363,33 @@ export interface LibraryAlbumsRow {
 export interface LibraryAlbumsChangedRow {
   version: number;
   album_id: number;
+}
+
+export interface LibraryArtistStatsRow {
+  artist_id: number;
+  album_count: number;
+  tracked_album_count: number;
+  available_album_count: number;
+  track_count: number;
+  visible_track_count: number;
+  available_track_count: number;
+  size_on_disk: number;
+  visible_size_on_disk: number;
+  all_size_on_disk: number;
+  sources: string | null;
+  visible_sources: string | null;
+  available_sources: string | null;
+  friend_library_ids: string | null;
+  available: number;
+  library_visible: number;
+  has_unconditional_missing_album: number;
+  min_managed_missing_release_day: string | null;
+  latest_media_created_at: number;
+  latest_available_media_created_at: number;
+  latest_release_date: string | null;
+  catalog_genres: string | null;
+  file_genres: string | null;
+  canonical_key: string | null;
 }
 
 export interface LibraryArtistsRow {
@@ -466,6 +511,11 @@ export interface LibraryRevisionRow {
   revision: number;
 }
 
+export interface LibraryRollupDirtyRow {
+  kind: string;
+  entity_id: number;
+}
+
 export interface LibraryScanReadsRow {
   media_file_id: number;
   scan_id: number;
@@ -493,10 +543,11 @@ export interface LibrarySearchDocumentsRow {
   album_name: string;
   title_key: string;
   search_text: string;
+  fts_text: string | null;
 }
 
 export interface LibrarySearchFtsRow {
-  search_text: string;
+  fts_text: string | null;
 }
 
 export interface LibraryTrackArtistsRow {
@@ -569,6 +620,14 @@ export interface PlayEventsRow {
   created_at: number;
   external_id: string | null;
   include_in_taste: number;
+}
+
+export interface PlayTrackTitleStatsRow {
+  user_id: number;
+  title: string;
+  artist: string;
+  play_count: number;
+  last_played_at: number;
 }
 
 export interface PlaylistMembersRow {

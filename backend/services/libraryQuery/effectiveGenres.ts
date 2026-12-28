@@ -2,7 +2,7 @@ import type Database from "better-sqlite3";
 import { genreKey } from "../../../lib/genreKey.ts";
 import type { LibraryEntityGenresRow } from "../../db/rows.ts";
 
-export type SqlPredicate = { sql: string; parameters: unknown[] };
+type SqlPredicate = { sql: string; parameters: unknown[] };
 
 const hasGenreSource = (
   kind: "artists" | "albums" | "tracks",
@@ -36,7 +36,7 @@ export function effectiveTrackTierCaseSql(
   END`;
 }
 
-export function effectiveTrackMatchesGenreKeyExpr(
+function effectiveTrackMatchesGenreKeyExpr(
   albumExpr: string,
   artistExpr: string,
   trackExpr: string,
@@ -309,7 +309,7 @@ export const indexedGenresSelectSql = (
     FROM library_entity_genres
     WHERE entity_kind = '${kind}' AND entity_id = ${idExpr} AND source = '${source}')`;
 
-export const parseIndexedGenresColumn = (value: string | null | undefined): string[] =>
+const parseIndexedGenresColumn = (value: string | null | undefined): string[] =>
   value ? value.split("\u001f").filter(Boolean) : [];
 
 export const toIndexedEntityGenres = (
@@ -365,39 +365,10 @@ export function resolveEffectiveAlbumGenresFromIndexed(
   return out;
 }
 
-export type DirectEntityGenreMap = {
+type DirectEntityGenreMap = {
   catalog: Map<number, string[]>;
   file: Map<number, string[]>;
 };
-
-const SQL_CHUNK = 500;
-
-export function loadDirectEntityGenres(
-  db: Database.Database,
-  kind: "artists" | "albums" | "tracks",
-  ids: Iterable<number>,
-): DirectEntityGenreMap {
-  const catalog = new Map<number, string[]>();
-  const file = new Map<number, string[]>();
-  const unique = [...new Set([...ids].filter((id) => Number.isSafeInteger(id) && id > 0))];
-  for (let start = 0; start < unique.length; start += SQL_CHUNK) {
-    const chunk = unique.slice(start, start + SQL_CHUNK);
-    const rows = db
-      .prepare<(string | number)[], Pick<LibraryEntityGenresRow, "entity_id" | "name" | "source">>(
-        `SELECT entity_id, name, source FROM library_entity_genres
-         WHERE entity_kind = ? AND entity_id IN (${chunk.map(() => "?").join(",")})
-         ORDER BY entity_id, source, rank, name`,
-      )
-      .all(kind, ...chunk);
-    for (const row of rows) {
-      const target = row.source === "catalog" ? catalog : file;
-      const list = target.get(row.entity_id);
-      if (list) list.push(row.name);
-      else target.set(row.entity_id, [row.name]);
-    }
-  }
-  return { catalog, file };
-}
 
 export type DirectGenresBundle = {
   artists: DirectEntityGenreMap;
@@ -426,6 +397,29 @@ const appendDirectGenreRow = (
   if (list) list.push(row.name);
   else target.set(row.entity_id, [row.name]);
 };
+
+type DirectGenreRow = Pick<
+  LibraryEntityGenresRow,
+  "entity_kind" | "entity_id" | "name" | "source" | "rank"
+>;
+const directGenreStmts = new WeakMap<
+  Database.Database,
+  Map<string, Database.Statement<string[], DirectGenreRow>>
+>();
+
+function getDirectGenreStmt(db: Database.Database, sql: string) {
+  let cache = directGenreStmts.get(db);
+  if (!cache) {
+    cache = new Map<string, Database.Statement<string[], DirectGenreRow>>();
+    directGenreStmts.set(db, cache);
+  }
+  let stmt = cache.get(sql);
+  if (!stmt) {
+    stmt = db.prepare<string[], DirectGenreRow>(sql);
+    cache.set(sql, stmt);
+  }
+  return stmt;
+}
 
 export function loadDirectGenresBatch(
   db: Database.Database,
@@ -460,15 +454,11 @@ export function loadDirectGenresBatch(
     params.push(JSON.stringify(ids));
   }
   if (!branches.length) return bundle;
-  const rows = db
-    .prepare<
-      string[],
-      Pick<LibraryEntityGenresRow, "entity_kind" | "entity_id" | "name" | "source" | "rank">
-    >(
-      `SELECT entity_kind, entity_id, name, source, rank FROM (${branches.join(" UNION ALL ")})
-       ORDER BY entity_kind, entity_id, source, rank, name`,
-    )
-    .all(...params);
+  const rows = getDirectGenreStmt(
+    db,
+    `SELECT entity_kind, entity_id, name, source, rank FROM (${branches.join(" UNION ALL ")})
+     ORDER BY entity_kind, entity_id, source, rank, name`,
+  ).all(...params);
   for (const row of rows) appendDirectGenreRow(bundle, row);
   return bundle;
 }

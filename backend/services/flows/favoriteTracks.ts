@@ -34,7 +34,7 @@ type FavoriteRow = {
   durationMs: LibraryMediaFilesRow["duration_ms"];
 };
 
-export type FavoriteCandidate = Omit<FavoriteRow, "artistName" | "releaseDate" | "source"> & {
+type FavoriteCandidate = Omit<FavoriteRow, "artistName" | "releaseDate" | "source"> & {
   artistId: number;
   artistName: string;
   songKey: string;

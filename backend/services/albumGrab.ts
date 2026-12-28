@@ -203,7 +203,7 @@ async function giveBack(
 
 // The attempt tried its release for these tracks, so each searches for
 // itself from now on.
-export async function releaseAlbumGrabJobs(
+async function releaseAlbumGrabJobs(
   payload: AlbumGrabPayload,
   reason: string | null = null,
   reasons = new Map<string, string>(),
@@ -330,7 +330,7 @@ async function commitAcceptedAlbumTrack({
   return withPipelineCommitLock(peerPayload, async () => {
     const committedFinalPath = inPlace
       ? match.filePath
-      : await commitDownloadedFile(match.filePath, finalPath, { preserveSource });
+      : await commitDownloadedFile(match.filePath, finalPath, { preserveSource, job });
     if (!inPlace) {
       await writeImportedFileMetadata(committedFinalPath, buildResolvedJobTrack(placed), {
         source,

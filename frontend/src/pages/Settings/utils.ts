@@ -8,7 +8,7 @@ import type { settingsClient } from "../../utils/api/clients/settings.ts";
 
 export const DEFAULT_METADATA_BASE_URL = "https://data.aurral.org";
 
-export type SavedSettings =
+type SavedSettings =
   | Partial<InferResponseType<typeof settingsClient.$get, 200>>
   | Partial<InferResponseType<typeof settingsClient.$post, 200>>;
 

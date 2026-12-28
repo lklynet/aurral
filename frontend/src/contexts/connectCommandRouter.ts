@@ -106,7 +106,7 @@ export function mergeReorderedUpcoming(
   });
 }
 
-export type CommandEnvelopeMeta = {
+type CommandEnvelopeMeta = {
   requestId: string;
   toClientId: string;
 };

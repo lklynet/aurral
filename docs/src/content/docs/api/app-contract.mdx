@@ -208,6 +208,14 @@ With `logTriageKeys`, admins manage 24-hour scoped triage keys with `GET /api/lo
 `Authorization: Bearer <key>` authenticates `GET /api/logs`, `GET /api/logs/problems`,
 `GET /api/logs/export`, and `POST /api/logs/fresh` without granting access to other endpoints.
 
+With `scopedDownloadState`, authenticated `POST /api/library/downloads/state` accepts optional
+string arrays `albums`, `artists`, `trackMbids`, and `trackNames` (up to 500 entries per array,
+500 characters per key) and returns the same shape as `GET /api/library/downloads/state`
+(`albums`, `artists`, `tracks`, and `issues` scoped to the signed-in listener), filtered to the
+requested items. Clients check `hasFeature("scopedDownloadState")` before posting visible targets,
+batch requests that exceed the per-array limit, and fall back to `GET /api/library/downloads/state`
+on older servers. `GET /api/library/downloads/active` keeps its existing response for other clients.
+
 The registry is `lib/apiContract.ts`. A capability change updates that
 registry and this reference. The response checks in `.tests/api/` pin the fields
 below through HTTP requests.

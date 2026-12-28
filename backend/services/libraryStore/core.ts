@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as v from "valibot";
 import { db, dbHelpers } from "../../config/db-sqlite.ts";
+import { ensureLibraryRollups, syncLibraryRollups } from "../../config/library-rollups.ts";
+import { syncLibrarySearchTrack } from "../librarySearchIndex.ts";
 import { invalidateLibraryQueryCache } from "../libraryQueryService.ts";
 import { withoutRemasterLabel } from "../trackMatching/titleText.ts";
 import { asAppError } from "../../../lib/errors.ts";
@@ -103,8 +105,14 @@ export const isSameSong = (left: string | null | undefined, right: string | null
 
 export const isNameKey = (key: string | null | undefined) => String(key || "").startsWith("name:");
 
-export const subsonicId = (kind: string, key: unknown) =>
-  `${kind}:${encodeURIComponent(String(key)).replaceAll("%3A", ":")}`;
+const SAFE_SUBSONIC_KEY = /^[A-Za-z0-9:._~-]+$/;
+
+export const subsonicId = (kind: string, key: unknown) => {
+  const value = String(key);
+  return SAFE_SUBSONIC_KEY.test(value)
+    ? `${kind}:${value}`
+    : `${kind}:${encodeURIComponent(value).replaceAll("%3A", ":")}`;
+};
 
 export const getLibraryMediaFileStmt = db.prepare<[string, string], LibraryMediaFilesRow>(
   "SELECT * FROM library_media_files WHERE source = ? AND path = ?",
@@ -135,7 +143,11 @@ export const invalidateLibraryCache = () => {
     libraryCacheInvalidationPending = true;
     return;
   }
-  invalidateLibraryQueryCache();
+  try {
+    if (!db.inTransaction) ensureLibraryRollups(db);
+  } finally {
+    invalidateLibraryQueryCache();
+  }
 };
 
 export const bumpResolvedArtistsVersion = () => {
@@ -249,7 +261,32 @@ export function markScanSearchSynced(kind: "artist" | "album", id: number) {
   }
 }
 
-export type LibraryScanCounts = {
+let activeSearchTrackBatch: Set<number> | null = null;
+
+export function queueBatchSearchTrack(trackId: number) {
+  if (!activeSearchTrackBatch) return false;
+  activeSearchTrackBatch.add(trackId);
+  return true;
+}
+
+export function withTrackSearchBatch<T>(fn: () => T): T {
+  if (!db.inTransaction) {
+    throw new Error("withTrackSearchBatch must run inside a database transaction");
+  }
+  if (activeSearchTrackBatch) return fn();
+  const pending = new Set<number>();
+  activeSearchTrackBatch = pending;
+  try {
+    const result = fn();
+    for (const id of pending) syncLibrarySearchTrack(id);
+    syncLibraryRollups(db);
+    return result;
+  } finally {
+    activeSearchTrackBatch = null;
+  }
+}
+
+type LibraryScanCounts = {
   filesSeen?: number;
   filesIndexed?: number;
   filesFailed?: number;
@@ -318,7 +355,11 @@ export async function withLibraryScan<T extends LibraryScanCounts>(
       libraryScanDepth -= 1;
       if (libraryScanDepth === 0 && libraryCacheInvalidationPending) {
         libraryCacheInvalidationPending = false;
-        invalidateLibraryQueryCache();
+        try {
+          ensureLibraryRollups(db);
+        } finally {
+          invalidateLibraryQueryCache();
+        }
       }
     }
   });

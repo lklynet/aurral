@@ -1,4 +1,6 @@
 import type { FAVORITE_FILTERS } from "../../lib/favoriteFilter.ts";
+import { db } from "../config/db-sqlite.ts";
+import { ensureLibraryRollups } from "../config/library-rollups.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
 import { savedCatalogItems, type CatalogFavorite } from "./catalogFavorites.ts";
 import { getPlayableFavorites, hydrateFavoriteItems } from "./libraryQuery/libraryPage.ts";
@@ -26,7 +28,7 @@ function favoriteRows(user: RequestUser, options: Options) {
     if (options.type !== "all" && kind !== options.type) continue;
     const entity = entities[kind];
     if (!favorites[entity].size) continue;
-    const items = getPlayableFavorites(kind, favorites);
+    const items = getPlayableFavorites(kind, favorites, { ensureRollups: false });
     if (kind === "tracks") trackTotal = items.length;
     for (const { id, time, key } of items) {
       playable.add(entity + ":" + key);
@@ -43,6 +45,7 @@ function favoriteRows(user: RequestUser, options: Options) {
 }
 
 export function favoritePage(user: RequestUser, options: Options) {
+  ensureLibraryRollups(db);
   const { keys, rows, trackTotal } = favoriteRows(user, options);
   const direction = options.direction === "desc" ? 1 : -1;
   rows.sort((a, b) => direction * (a.time - b.time));
@@ -51,7 +54,9 @@ export function favoritePage(user: RequestUser, options: Options) {
   const entries = rows.slice(offset, offset + size).map((row) => row.entry);
   const pages = kinds.flatMap((kind) => {
     const ids = entries.flatMap((entry) => (entry.kind === kind ? [entry.id] : []));
-    return ids.length ? [toPublicLibrary(hydrateFavoriteItems(kind, ids), keys)] : [];
+    return ids.length
+      ? [toPublicLibrary(hydrateFavoriteItems(kind, ids, { ensureRollups: false }), keys)]
+      : [];
   });
   return { entries, pages, total: rows.length, trackTotal };
 }

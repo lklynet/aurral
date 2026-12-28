@@ -17,7 +17,7 @@ import { readLibraryMetadata } from "./libraryMetadata.ts";
 
 export const PLAYLIST_FILES_DIR = "_playlists";
 export const AURRAL_FLOWS_DIR = "_flows";
-export const LEGACY_PLAYLIST_DIR = "aurral-weekly-flow";
+const LEGACY_PLAYLIST_DIR = "aurral-weekly-flow";
 export const FLOW_DOWNLOAD_DIRS = [AURRAL_FLOWS_DIR, LEGACY_PLAYLIST_DIR] as const;
 
 const folderKey = (name: string) =>
@@ -355,7 +355,7 @@ type DownloadAlbum = {
 };
 
 // The album is a Library album, or a download's album.
-export type LibraryFolderAlbum = FolderAlbum | DownloadAlbum | null | undefined;
+type LibraryFolderAlbum = FolderAlbum | DownloadAlbum | null | undefined;
 
 const lowerId = (value: unknown) =>
   String(value ?? "")

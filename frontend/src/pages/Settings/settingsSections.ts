@@ -30,9 +30,9 @@ const SETTINGS_SECTIONS = [
   { id: "metadata", label: "Metadata", icon: Database, group: "server", hidden: true },
 ] as const;
 
-export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 export type SettingsSectionId = SettingsSection["id"];
-export type SettingsGroupId = SettingsSection["group"];
+type SettingsGroupId = SettingsSection["group"];
 
 export const SETTINGS_GROUPS: readonly { id: SettingsGroupId; label: string }[] = [
   { id: "account", label: "Account" },

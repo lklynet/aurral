@@ -321,9 +321,7 @@ const reconcileTrackHistoryEntry = (entry: AurralHistoryEntry) => {
   recordTrackJobFailed(job, message);
 };
 
-export const syncTrackDownloadHistory = async (
-  historyEntries: AurralHistoryEntry[] | null = null,
-) => {
+const syncTrackDownloadHistory = async (historyEntries: AurralHistoryEntry[] | null = null) => {
   const trackEntries = (historyEntries || loadRecentHistory()).filter(
     (entry) =>
       entry.kind === "track_download" &&
@@ -395,7 +393,7 @@ export const syncProcessingActivityHistory = async () => {
   await syncFlowGenerationHistory(entries);
 };
 
-export interface AlbumGrab {
+interface AlbumGrab {
   id: string;
   memberJobIds: string[];
   phase: string;

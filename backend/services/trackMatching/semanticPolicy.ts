@@ -341,10 +341,7 @@ function setVariant<Key extends keyof VariantProfile>(
   profile[key] = value;
 }
 
-export function mergeVariantProfiles(
-  primary: VariantProfile,
-  secondary: Partial<VariantProfile> | null,
-) {
+function mergeVariantProfiles(primary: VariantProfile, secondary: Partial<VariantProfile> | null) {
   if (!secondary) return primary;
   const merged = { ...primary };
   for (const key of MERGEABLE_VARIANT_KEYS) {
@@ -394,7 +391,7 @@ type PreparedVariantRequest = {
 
 // A requested variant profile is built from the requested track name plus any
 // explicit variant hints carried by the request context.
-export function buildRequestVariantProfile(request: VariantRequest | null) {
+function buildRequestVariantProfile(request: VariantRequest | null) {
   const fromTitle = extractVariants(request?.trackName);
   const requested = request?.variants;
   if (!requested || typeof requested !== "object") return fromTitle;
@@ -897,7 +894,7 @@ export function stripPromoDescriptors(value: string | null | undefined) {
   return text.replace(/\s+/g, " ").trim();
 }
 
-export function getCoreTitle(value: string | null | undefined) {
+function getCoreTitle(value: string | null | undefined) {
   let text = String(value || "").trim();
   text = stripPromoDescriptors(text);
   // Leading track numbers ("07. Song", "01 - Song"). A bare space after the

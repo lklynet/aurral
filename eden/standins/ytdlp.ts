@@ -1,6 +1,6 @@
 import { previewClip } from "../outside/deezer.ts";
 import { readFault } from "../fault.ts";
-import { copyFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { WORLD_RELEASES, readWorldManifest, worldSongId } from "../library/generate.ts";
 import { searchKey } from "../metadata/search.ts";
@@ -46,6 +46,19 @@ function search(query: string, limit: number) {
   return songs.filter((song) => words.every((word) => song.key.includes(word))).slice(0, limit);
 }
 
+// Under the flaky fault one song in ten breaks the first time it is downloaded.
+function breaksOnce(id: string) {
+  if (readFault() !== "flaky" || Number(id.replace(/\D/gu, "")) % 10 !== 0) return false;
+  const seen = `${process.env.EDEN_FAULT}.seen`;
+  mkdirSync(seen, { recursive: true });
+  try {
+    writeFileSync(path.join(seen, id), "", { flag: "wx" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const watched = URL.parse(target)?.searchParams.get("v");
 const found = songs.find((song) => song.id === watched);
 const output = args[args.indexOf("-o") + 1];
@@ -69,11 +82,12 @@ if (args.includes("--flat-playlist")) {
     ),
   );
 } else if (found && args.includes("-o") && output) {
-  if (readFault() === "download") {
+  if (readFault() === "download" || breaksOnce(found.id)) {
     writeFileSync(output.replace("%(id)s", found.id).replace("%(ext)s", "flac") + ".part", "fLaC");
     console.error("ERROR: Eden interrupted the transfer");
     process.exit(1);
   }
+  if (process.env.EDEN_YTDLP_LOG) appendFileSync(process.env.EDEN_YTDLP_LOG, `${found.id}\n`);
   copyFileSync(
     path.join(ROOT, WORLD_RELEASES, found.release.name, found.file.name),
     output.replace("%(id)s", found.id).replace("%(ext)s", "flac"),
