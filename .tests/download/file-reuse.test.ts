@@ -1148,6 +1148,75 @@ test("playlists use a Library file credited to several artists when the request 
   assert.equal((await reuse()).finalPath, duetPath);
 });
 
+test("a playlist naming only the first artist uses the album's file credited to more, but prefers an exact credit", async () => {
+  const artist = libraryStore.upsertLibraryArtist({
+    identityKey: "name:artist a",
+    name: "Artist A",
+  });
+  const album = libraryStore.upsertLibraryAlbum({
+    identityKey: "name:artist a:album",
+    artistId: artist.id,
+    title: "Album",
+  });
+  const addSong = async (trackNumber: number, artistName: string) => {
+    const filePath = path.join(downloadRoot, "Shelf", String(trackNumber), "Song.mp3");
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.writeFile(filePath, "audio");
+    const track = libraryStore.upsertLibraryTrack({
+      identityKey: `name:artist a:album:1:${trackNumber}:song`,
+      title: "Song",
+      artistName,
+    });
+    libraryStore.linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber });
+    libraryStore.upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: album.id,
+      source: "aurral",
+      path: filePath,
+      durationMs: 200_000,
+    });
+    return filePath;
+  };
+  const reuse = async (request = {}) => {
+    downloadTracker.clearAll();
+    const result = await reuseTrackForPlaylist(
+      {
+        artistName: "Artist A",
+        trackName: "Song",
+        albumName: "Album",
+        durationMs: 200_000,
+        ...request,
+      },
+      "static-playlist",
+      { downloadRoot, skipHistory: true },
+    );
+    return result.reused ? result.finalPath : null;
+  };
+
+  let duetPath = "";
+  for (const credit of [
+    "Artist A, Artist B",
+    "Artist A; Artist B",
+    "Artist A & Artist B",
+    "Artist B, Artist A",
+  ]) {
+    duetPath = await addSong(1, credit);
+    assert.equal(await reuse(), duetPath, credit);
+  }
+  assert.equal(await reuse({ albumName: "Another Album" }), null);
+  assert.equal(await reuse({ albumName: null }), null);
+  assert.equal(await reuse({ trackName: "Song (Live)" }), null);
+  assert.equal(await reuse({ durationMs: 231_000 }), null);
+
+  await addSong(1, "Artist B");
+  assert.equal(await reuse(), null);
+
+  await addSong(1, "Artist A, Artist B");
+  const soloPath = await addSong(2, "Artist A");
+  assert.equal(await reuse(), soloPath);
+  assert.equal(await reuse({ artistName: "Artist A, Artist B" }), duetPath);
+});
+
 test("jobs follow the Library files a scan changed", async () => {
   const album = path.join(downloadRoot, "Deftones", "White Pony");
   const replacedPath = path.join(album, "01 - Feiticeira.mp3");
