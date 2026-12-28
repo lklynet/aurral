@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import * as v from "valibot";
 import { asAppError } from "../../../lib/errors.ts";
 import { http } from "../../../lib/http.ts";
@@ -20,12 +21,14 @@ const sourceSchema = v.pipe(
   v.object({ url: v.string(), etag: v.nullable(v.string()) }),
 );
 
+const mapUrl = () => `${getMetadataBaseUrl()}/v1/taste-map`;
 const mapFile = () => path.join(resolveAurralDataDir(), "taste-map.json");
 
 type Loaded = { url: string; map: TasteMap | null };
 
 let loaded: Loaded | null = null;
 let loading: Promise<Loaded> | null = null;
+let reading: Promise<Loaded> | null = null;
 let release: ReturnType<typeof setTimeout> | undefined;
 let retryAt = 0;
 let retryUrl = "";
@@ -88,24 +91,49 @@ async function load(url: string): Promise<Loaded> {
       });
     }
   }
+  return parseStored(url, stored);
+}
+
+async function parseStored(url: string, stored: { body: Buffer } | null): Promise<Loaded> {
   if (!stored) return { url, map: null };
   try {
-    return { url, map: parseTasteMap(JSON.parse(stored.body.toString("utf8"))) };
+    // Each step holds up the server for a moment, so let other work in between.
+    const value: unknown = JSON.parse(stored.body.toString("utf8"));
+    await yieldToEventLoop();
+    const map = parseTasteMap(value);
+    await yieldToEventLoop();
+    return { url, map };
   } catch {
     await fs.rm(mapFile(), { force: true });
     return { url, map: null };
   }
 }
 
+function keepLoaded(url: string) {
+  clearTimeout(release);
+  // About 60 MB, and rarely needed.
+  release = setTimeout(() => (loaded = null), KEEP_LOADED_MS).unref();
+  return loaded?.url === url ? loaded.map : null;
+}
+
+/** The map this server already has, for requests that can't wait for a download. */
+export async function getStoredTasteMap(): Promise<TasteMap | null> {
+  const url = mapUrl();
+  if (loaded?.url !== url || !loaded.map) {
+    reading ??= readStored(url)
+      .then((stored) => parseStored(url, stored))
+      .finally(() => (reading = null));
+    loaded = await reading;
+  }
+  return keepLoaded(url);
+}
+
 /** Null when the metadata server has no map or can't be reached and none is stored yet. */
 export async function getTasteMap(): Promise<TasteMap | null> {
-  const url = `${getMetadataBaseUrl()}/v1/taste-map`;
+  const url = mapUrl();
   if (loaded?.url !== url || !loaded.map) {
     loading ??= load(url).finally(() => (loading = null));
     loaded = await loading;
   }
-  clearTimeout(release);
-  // About 60 MB, and only needed while a refresh runs.
-  release = setTimeout(() => (loaded = null), KEEP_LOADED_MS).unref();
-  return loaded.url === url ? loaded.map : null;
+  return keepLoaded(url);
 }
