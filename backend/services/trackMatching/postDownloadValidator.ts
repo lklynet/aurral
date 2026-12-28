@@ -1,3 +1,4 @@
+import { isSymbolTitle } from "../providers/metadataRanking.ts";
 // Unified post-download validator.
 //
 // One provider-independent identity gate for every downloaded audio file.
@@ -227,7 +228,8 @@ function readActualTitleFields(
 ) {
   const taggedTitle = readTagText(common.title) || readTagText(sourceMetadata?.title);
   const filenameTitle = taggedTitle ? null : stripLeadingTrackNumber(baseName);
-  const title = taggedTitle || baseName;
+  const title =
+    taggedTitle || (filenameTitle && isSymbolTitle(filenameTitle) ? filenameTitle : baseName);
   return {
     title,
     filenameTitle,

@@ -83,6 +83,10 @@ export function symbolText(value: unknown) {
   return String(value || "").replace(/[^\p{S}\u200D\u{E0020}-\u{E007F}]+/gu, "");
 }
 
+export function isSymbolTitle(title: string | null | undefined) {
+  return Boolean(title && !/[\p{L}\p{N}]/u.test(title) && symbolText(title));
+}
+
 function symbolScore(left: unknown, right: unknown) {
   const symbols = symbolText(left);
   return symbols && symbols === symbolText(right) ? 100 : 0;

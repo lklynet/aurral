@@ -684,7 +684,7 @@ export class DownloadWorker {
       // A quick search needs no release, so a track that starts with one
       // never waits for metadata.
       if (this._shouldWaitForUnreachableMetadata(job, metadataUnreachable)) return;
-      downloadTracker.updateMetadata(job.id, resolvedTrack);
+      downloadTracker.updateMetadata(job.id, resolvedTrack, { useResolvedNames: true });
       Object.assign(job, resolvedTrack);
       // An outage can take the track's recording ID with it, and without one a
       // copy on another album may be another recording.
@@ -734,7 +734,7 @@ export class DownloadWorker {
     }
     if (context) {
       const { metadataUnreachable: _, ...resolved } = context;
-      downloadTracker.updateMetadata(job.id, resolved);
+      downloadTracker.updateMetadata(job.id, resolved, { useResolvedNames: true });
     }
     const current = downloadTracker.getJob(job.id) ?? job;
     const { manifest: release } = await readReleaseManifest(current.albumMbid, current.releaseMbid);
