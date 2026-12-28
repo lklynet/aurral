@@ -7,6 +7,8 @@ import { browseCoverKey, type BrowseCover } from "../discovery/browseCovers.ts";
 import { playlistCoverColorFor } from "../playlistCoverTemplates.ts";
 import type { RequestUser } from "../../middleware/requestUser.ts";
 
+const RECENT_ARTISTS = 10;
+
 export const getRecentListeningArtists = (userId: number) => {
   const { body } = getUserDiscovery(userId, 0, 0);
   const seen = new Set<string>();
@@ -19,7 +21,7 @@ export const getRecentListeningArtists = (userId: number) => {
     if (!source || source === "library" || !name || seen.has(name.toLowerCase())) continue;
     seen.add(name.toLowerCase());
     artists.push(name);
-    if (artists.length >= 3) break;
+    if (artists.length >= RECENT_ARTISTS) break;
   }
   return artists;
 };
