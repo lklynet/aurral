@@ -88,7 +88,7 @@ test("recommendation candidates aggregate across multiple seeds", () => {
   assert.equal(recommendation.name, "Candidate Artist");
   assert.equal(recommendation.seedCount, 2);
   assert.equal(recommendation.sourceType, "blended");
-  assert.deepEqual(recommendation.sourceArtists.sort(), ["Seed One", "Seed Two"]);
+  assert.deepEqual(recommendation.sourceArtists, ["Seed Two", "Seed One"]);
   assert.ok(recommendation.scoreTotal > 150);
   assert.ok(recommendation.tags.includes("dream-pop"));
   assert.ok(recommendation.tags.includes("shoegaze"));

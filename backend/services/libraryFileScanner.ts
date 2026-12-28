@@ -133,9 +133,13 @@ const EXCLUDED_DIRECTORIES = new Set([
   "_staging",
 ]);
 
+// Deleting over SMB or in a NAS file manager moves files here: Synology, QNAP, and Windows.
+const RECYCLE_BINS = new Set(["#recycle", "@recycle", "$recycle.bin"]);
+export const isRecycleBin = (name: string) => RECYCLE_BINS.has(name.toLowerCase());
+
 export function isLibraryScanExcludedDirectory(name: unknown) {
   const value = String(name || "");
-  return EXCLUDED_DIRECTORIES.has(value) || value.startsWith(".");
+  return EXCLUDED_DIRECTORIES.has(value) || value.startsWith(".") || isRecycleBin(value);
 }
 
 const text = (value: unknown) => String(value || "").trim();

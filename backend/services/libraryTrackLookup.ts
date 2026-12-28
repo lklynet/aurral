@@ -981,6 +981,8 @@ function matchesCopyRecording(
 ) {
   // Another artist's song with this title is common, so rule it out first.
   if (!lookupArtistsMatch(wantedForMatch.artistName, copy.artistName)) return false;
+  const wantedAlbum = normalizeAlbumKey(wantedForMatch.albumName);
+  const sameAlbum = Boolean(wantedAlbum) && wantedAlbum === normalizeAlbumKey(copy.albumName);
   const offered = {
     ...copy,
     secondaryTypes: album.metadata?.secondaryTypes ?? [],
@@ -998,7 +1000,11 @@ function matchesCopyRecording(
       { title: copy.trackName, durationMs: copy.durationMs },
     ) === "same" &&
     fitsRecording(wantedForMatch, offered) &&
-    fitsRecording(offered, wantedForMatch)
+    // Playlists often name only the first artist. On the same album, the shared artist is enough.
+    fitsRecording(
+      sameAlbum ? { ...offered, artistName: wantedForMatch.artistName } : offered,
+      wantedForMatch,
+    )
   );
 }
 
@@ -1057,6 +1063,7 @@ function evaluateLibraryCopyFile(
     sameRecording,
     albumRank: albumMatchRank(album, context.wanted),
     lengthGap,
+    sameCredit: lookupArtistsMatch(copy.artistName, context.wantedForMatch.artistName),
   };
 }
 
@@ -1096,6 +1103,7 @@ export function findLibraryCopies(track: PlaylistTrackInput & { artistAliases?: 
         Number(right.sameRecording) - Number(left.sameRecording) ||
         right.albumRank - left.albumRank ||
         Number(left.lengthGap > right.lengthGap) - Number(left.lengthGap < right.lengthGap) ||
+        Number(right.sameCredit) - Number(left.sameCredit) ||
         Number(left.file.source !== "aurral") - Number(right.file.source !== "aurral"),
     );
 }

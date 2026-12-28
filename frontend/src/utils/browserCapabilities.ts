@@ -40,6 +40,17 @@ export const canShareFiles = (files: File[]) => {
   return typeof nav?.canShare === "function" && nav.canShare({ files });
 };
 
+export const shareFiles = (data: ShareData) =>
+  navigator.share(data).catch((error) => {
+    if (!(error instanceof Error && error.name === "AbortError")) throw error;
+  });
+
+// Only iOS and iPadOS browsers set `standalone`.
+export const isIosHomeScreenApp = () => {
+  const nav = browserNavigator();
+  return nav !== undefined && "standalone" in nav && nav.standalone === true;
+};
+
 export const matchMediaQuery = (query: string): MediaQueryList | null =>
   typeof browserEnv.matchMedia === "function" ? browserEnv.matchMedia(query) : null;
 

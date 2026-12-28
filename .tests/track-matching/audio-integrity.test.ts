@@ -84,6 +84,29 @@ test("a download with a damaged frame is reported as corrupt", { skip: !hasFfmpe
   assert.ok(result.status === "corrupt" && result.reason.length > 0);
 });
 
+for (const durationSec of [5, 100]) {
+  test(
+    `a ${durationSec}-second download cut off halfway is reported as corrupt`,
+    { skip: !hasFfmpeg },
+    async () => {
+      assert.ok(fixtureDir);
+      const whole = join(fixtureDir, `whole-${durationSec}.mp3`);
+      const source = `sine=440:duration=${durationSec}`;
+      execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", source, whole], { stdio: "ignore" });
+      const bytes = readFileSync(whole);
+      const cutOff = join(fixtureDir, `cut-off-${durationSec}.mp3`);
+      writeFileSync(cutOff, bytes.subarray(0, Math.floor(bytes.length / 2)));
+
+      const options = { durationMs: durationSec * 1000 };
+      assert.equal((await checkAudioIntegrity(whole, options)).status, "clean");
+      const result = await checkAudioIntegrity(cutOff, options);
+
+      assert.equal(result.status, "corrupt");
+      assert.match(result.status === "corrupt" ? result.reason : "", /^the audio stops after/);
+    },
+  );
+}
+
 test("a decoder that never read the file is not evidence of damage", () => {
   const run = (overrides: Partial<DecodeRun> = {}): DecodeRun => ({
     code: 0,
@@ -117,6 +140,11 @@ test("a decoder that never read the file is not evidence of damage", () => {
   assert.equal(classifyDecodeRun(run({ decodedUs: 2000000 })).status, "clean");
   assert.equal(classifyDecodeRun(run({ unavailable: true })).status, "unchecked");
   assert.equal(classifyDecodeRun(run({ timedOut: true })).status, "unchecked");
+
+  // A silent decoder that failed, was killed or read no audio never vouched for the file.
+  for (const silent of [{}, { code: 1, decodedUs: 100_000 }, { code: null, decodedUs: 100_000 }]) {
+    assert.equal(classifyDecodeRun(run(silent), 200_000).status, "unchecked");
+  }
 });
 
 test("split decode accepts only clean overlapping halves that cover the full duration", () => {

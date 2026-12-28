@@ -28,8 +28,7 @@ import {
 import { sharedFriendTracks, type FriendTracks } from "../hubFriends.ts";
 import { getCachedArtistsByMbid } from "../providers/metadataProvider.ts";
 import { serverTimeZone } from "../serverTimeZone.ts";
-import { titleMatchText, withoutGuests } from "../trackMatching/nativeMatcher.ts";
-import { withoutRemasterLabel } from "../trackMatching/titleText.ts";
+import { songKey } from "../trackMatching/nativeMatcher.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MIX_SIZE = 50;
@@ -132,8 +131,6 @@ const playsStmt = db.prepare<
   WHERE user_id = ? AND played_at <= ?
   GROUP BY lower(artist), lower(title)
 `);
-
-const songKey = (title: string) => titleMatchText(withoutRemasterLabel(withoutGuests(title)));
 
 const trackPlays = (userId: number, now: number) =>
   playsStmt.all(
@@ -1161,4 +1158,4 @@ export function clearUserMixes() {
   artistSets.clear();
 }
 
-export { trackPlays, resolvePlays, songKey, ON_REPEAT_MS };
+export { trackPlays, resolvePlays, ON_REPEAT_MS };
