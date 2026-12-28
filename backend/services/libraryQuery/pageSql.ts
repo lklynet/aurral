@@ -80,7 +80,15 @@ export const TRACK_PLAY_COUNT = `COALESCE((SELECT SUM(pts.play_count)
   FROM play_track_title_stats AS pts
   WHERE pts.user_id = ?
     AND pts.title = track.title COLLATE NOCASE
-    AND (pts.artist = track.artist_name COLLATE NOCASE OR pts.artist = artist.name COLLATE NOCASE)), 0)`;
+    AND pts.artist IN (
+      SELECT track.artist_name
+      UNION ALL
+      SELECT play_artist.name
+      FROM library_album_tracks AS play_link
+      JOIN library_albums AS play_album ON play_album.id = play_link.album_id
+      JOIN library_artists AS play_artist ON play_artist.id = play_album.artist_id
+      WHERE play_link.track_id = track.id
+    )), 0)`;
 
 const friendLibraryIdOf = (sourceFilter: string | null) =>
   sourceFilter?.startsWith("friend:") ? sourceFilter.slice("friend:".length) : null;
