@@ -21,6 +21,7 @@
     "@untitledui/icons": "^0.0.23",
     "butterchurn": "3.0.0-beta.5",
     "butterchurn-presets": "3.0.0-beta.4",
+    "content-disposition": "^3.1.0",
     "hono": "^5.0.5",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
