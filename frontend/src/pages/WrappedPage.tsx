@@ -17,7 +17,7 @@ import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { useAuth } from "../contexts/AuthContext";
-import { canShareFiles } from "../utils/browserCapabilities.ts";
+import { canShareFiles, shareFiles } from "../utils/browserCapabilities.ts";
 import { useAudioQueue } from "../contexts/audioQueueContext";
 import { useToast } from "../contexts/ToastContext";
 import { wrappedClient } from "../utils/api/clients/wrapped.ts";
@@ -1863,9 +1863,7 @@ function useWrappedShare(year: number) {
     setSharing(true);
     try {
       if (canShareFiles([file])) {
-        await navigator.share({ files: [file], title: `My ${year} on Aurral` }).catch((error) => {
-          if (!(error instanceof Error && error.name === "AbortError")) throw error;
-        });
+        await shareFiles({ files: [file], title: `My ${year} on Aurral` });
       } else {
         downloadWrappedFile(file);
         toast.showSuccess("Your share card was saved.");
