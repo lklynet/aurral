@@ -92,11 +92,7 @@ function getDownloadPipelineConcurrency() {
   return configured + 1;
 }
 
-const {
-  start,
-  stop: stopDownloadPipelineWorker,
-  isRunning: isDownloadPipelineWorkerRunning,
-} = createJobWorker(downloadPipelineQueue, {
+const { start, stop: stopDownloadPipelineWorker } = createJobWorker(downloadPipelineQueue, {
   schema: v.union([pollSweepSchema, pipelinePayloadSchema]),
   concurrency: getDownloadPipelineConcurrency,
   shouldRestart: () => isAnyDownloadSourceConfigured() || hasShareDownloads(),
@@ -132,4 +128,4 @@ const {
 
 const startDownloadPipelineWorker = () => outsideDownloadLocks(start);
 
-export { startDownloadPipelineWorker, stopDownloadPipelineWorker, isDownloadPipelineWorkerRunning };
+export { startDownloadPipelineWorker, stopDownloadPipelineWorker };

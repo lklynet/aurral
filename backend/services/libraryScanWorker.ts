@@ -384,7 +384,7 @@ const itemFilesStmt = (match: string) =>
 const albumFilesStmt = itemFilesStmt("album.id = ?");
 const artistFilesStmt = itemFilesStmt("album.artist_id = ?");
 
-export type LibraryItemScope = { albumId: number } | { artistId: number };
+type LibraryItemScope = { albumId: number } | { artistId: number };
 
 // An album or artist rescans the folders that hold its files, so files added
 // beside them are found too. A file loose in a Library folder rescans alone.
@@ -862,11 +862,7 @@ function broadcastTargetedScanReady(changedFiles: ChangedFiles) {
   flushLibraryDownloadsChanged();
 }
 
-const {
-  start: startLibraryScanWorker,
-  stop: stopScanWorker,
-  isRunning: isLibraryScanWorkerRunning,
-} = createJobWorker(libraryScanQueue, {
+const { start: startLibraryScanWorker, stop: stopScanWorker } = createJobWorker(libraryScanQueue, {
   schema: libraryScanSchema,
   filterJob(job) {
     return claimScheduledLibraryScanJob(job.id, job.payload);
@@ -953,4 +949,4 @@ async function stopLibraryScanWorker() {
   await pendingArtworkRefresh;
 }
 
-export { startLibraryScanWorker, stopLibraryScanWorker, isLibraryScanWorkerRunning };
+export { startLibraryScanWorker, stopLibraryScanWorker };

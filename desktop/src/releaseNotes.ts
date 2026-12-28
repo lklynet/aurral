@@ -47,7 +47,7 @@ function stripHtmlTags(input: string) {
   return out;
 }
 
-function stripMarkup(input: string, keepBold = false) {
+function stripMarkup(input: string) {
   const withoutTags = stripHtmlTags(
     input
       .replace(/<br\s*\/?>/gi, "\n")
@@ -56,8 +56,7 @@ function stripMarkup(input: string, keepBold = false) {
       .replace(/<\/(?:p|div|li|h[1-6]|ul|ol|blockquote)>/gi, "\n")
       .replace(/<\/?(?:strong|b)\b[^>]*>/gi, "**"),
   );
-  const markdown = decodeHtmlEntities(withoutTags.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1"));
-  return keepBold ? markdown : markdown.replace(/\*\*([^*]+)\*\*/g, "$1");
+  return decodeHtmlEntities(withoutTags.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1"));
 }
 
 function truncateItem(item: string) {
@@ -72,16 +71,14 @@ function normalizeLine(line: string) {
     .trim();
 }
 
-function isIgnoredLine(line: string) {
-  const normalized = normalizeLine(line);
+function isIgnoredLine(normalized: string) {
   return (
     normalized === "" ||
     normalized === "what's changed" ||
     normalized === "whats changed" ||
     normalized === "what's new" ||
     normalized.startsWith("compare: ") ||
-    normalized.includes("/compare/") ||
-    /^full changelog: \S+\.\.\.\S+$/.test(normalized)
+    normalized.includes("/compare/")
   );
 }
 
@@ -100,7 +97,7 @@ function extractGeneratedSummary(summary: string): ExtractedReleaseNote {
   let footer: string | undefined;
   const intro: string[] = [];
   const items: string[] = [];
-  for (const rawLine of stripMarkup(summary, true).split("\n")) {
+  for (const rawLine of stripMarkup(summary).split("\n")) {
     const line = rawLine.trim().replace(/\s+/g, " ");
     const plain = line.replace(/\*\*([^*]+)\*\*/g, "$1");
     if (/^### Plus \d+ more /.test(plain)) {
@@ -144,16 +141,17 @@ function extractPlainReleaseNote(note: string): ExtractedReleaseNote {
   let totalItems = 0;
   let seenHeadingOrList = false;
 
-  for (const rawLine of stripMarkup(note, true).split("\n")) {
+  for (const rawLine of stripMarkup(note).split("\n")) {
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
     const plain = trimmed.replace(/\*\*([^*]+)\*\*/g, "$1");
-    if (isStopLine(normalizeLine(plain))) break;
+    const normalized = normalizeLine(plain);
+    if (isStopLine(normalized)) break;
     if (/^#{1,6}\s+/.test(plain)) {
       seenHeadingOrList = true;
       continue;
     }
-    if (isIgnoredLine(plain)) continue;
+    if (isIgnoredLine(normalized)) continue;
     if (!seenHeadingOrList && !/^(?:[-*+]\s+|\d+[.)]\s+)/.test(trimmed)) {
       introLines.push(plain);
       continue;

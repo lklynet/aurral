@@ -1,8 +1,4 @@
-import type {
-  ActivityCause,
-  AlbumGrab,
-  RequestItem,
-} from "../backend/services/aurralHistoryRequests.ts";
+import type { ActivityCause, RequestItem } from "../backend/services/aurralHistoryRequests.ts";
 
 export type ActivityRequest = RequestItem & {
   children?: ActivityRequest[];
@@ -16,11 +12,6 @@ export type ActivityRequest = RequestItem & {
   progressLabel?: string | null;
   sourceSummary?: string | null;
   downloadMethodLabel?: string | null;
-};
-
-export type AlbumActivityRequest = ActivityRequest & {
-  children: ActivityRequest[];
-  albumGrab: AlbumGrab;
 };
 
 export const DOWNLOAD_CLIENTS: Partial<Record<string, string>> = {
@@ -55,7 +46,7 @@ export const lookupLabel = (
 ) => (key != null && Object.hasOwn(table, key) ? table[key] : undefined);
 
 export const ACTIVITY_VIEW_IDS = ["queue", "history"] as const;
-export type ActivityView = (typeof ACTIVITY_VIEW_IDS)[number];
+type ActivityView = (typeof ACTIVITY_VIEW_IDS)[number];
 
 const ACTIVITY_STATUS_LABELS = {
   searching: "Searching",
@@ -68,7 +59,7 @@ const ACTIVITY_STATUS_LABELS = {
   cancelled: "Cancelled",
 };
 
-export type ActivityStatus = keyof typeof ACTIVITY_STATUS_LABELS;
+type ActivityStatus = keyof typeof ACTIVITY_STATUS_LABELS;
 
 const VIEW_STATUSES: Partial<Record<string, ActivityStatus[]>> = {
   queue: ["searching", "downloading", "queued", "review", "failed"],
@@ -160,7 +151,7 @@ export const isCancelableDownload = (request: ActivityRequest) =>
 export const RETRY_ALL_STATUSES = ["cancelled"] as const;
 export type RetryAllStatus = (typeof RETRY_ALL_STATUSES)[number];
 
-export const retryAllStatus = (status: ActivityStatus | null) =>
+const retryAllStatus = (status: ActivityStatus | null) =>
   RETRY_ALL_STATUSES.find((entry) => entry === status) ?? null;
 
 export const countRetryable = (requests: ActivityRequest[], status: ActivityStatus | null) => {
@@ -387,8 +378,6 @@ function summarizeActivityCauses(requests: ActivityRequest[]) {
       subject: subjects.size === 1 ? ([...subjects][0] ?? null) : null,
     }));
 }
-
-export type ActivityCauseGroup = ReturnType<typeof summarizeActivityCauses>[number];
 
 const activityTime = (request: ActivityRequest) =>
   new Date(request.completedAt || request.requestedAt || 0).getTime();

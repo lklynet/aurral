@@ -1719,4 +1719,4 @@ export async function scanMusicRoots({
   return scanAllFullMusicRoots(roots, options.source || "aurral", multiRootOptions);
 }
 
-export { applyMetadataEnrichment, buildMetadataRecord, readPathFallback, AUDIO_EXTENSIONS };
+export { applyMetadataEnrichment, buildMetadataRecord, AUDIO_EXTENSIONS };
