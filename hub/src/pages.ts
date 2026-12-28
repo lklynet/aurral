@@ -274,7 +274,7 @@ type LinkRow = { id: string; user_name: string; linked_at: number; public_count:
 
 export type AccountBillingError = "unconfigured" | "checkout" | "portal";
 
-export type AccountConnectView = {
+type AccountConnectView = {
   entitlement: ConnectBillingSummary;
   servers: OwnedConnectServer[];
   connectDomain: string;

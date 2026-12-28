@@ -139,7 +139,7 @@ const toAppleAlbum = (entry: AppleEntryPayload) => {
   };
 };
 
-export const chartPlaylistTitle = (region: string) => {
+const chartPlaylistTitle = (region: string) => {
   if (region === WORLDWIDE_REGION) return WORLDWIDE_CHART_TITLE;
   const code = region.toUpperCase();
   try {

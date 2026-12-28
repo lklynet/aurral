@@ -2,13 +2,11 @@ export { musicbrainzGetArtistNameByMbid, musicbrainzSearchArtistsByTag } from ".
 
 export {
   listenbrainzRequest,
-  listenbrainzSubmit,
   listenbrainzValidateToken,
   normalizeListenbrainzBaseUrl,
 } from "./listenbrainz.ts";
 
 export {
-  getDeezerArtistById,
   deezerGetArtistTopTracksById,
   deezerGetArtistTopTrackList,
   deezerGetRelatedArtists,
@@ -16,11 +14,10 @@ export {
   getDeezerAlbumsForArtist,
   deezerGetAlbumTracks,
   enrichTracksWithDeezerPreviews,
-  getDeezerPreviewLink,
   normalizeTitle,
 } from "./deezer.ts";
 
-export { clearItunesCaches, findItunesAlbumCover, findItunesTrackPreview } from "./itunes.ts";
+export { clearItunesCaches } from "./itunes.ts";
 
 export { resolveArtistAndAlbumMbids, resolveDeezerAlbumToMbid } from "./crossProvider.ts";
 

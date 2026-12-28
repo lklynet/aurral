@@ -8,7 +8,7 @@ const [
     createLibraryFileOperation,
     dismissLibraryFileOperation,
     getLatestLibraryFileOperation,
-    reopenToRemoveDuplicates,
+    reopenForReview,
     transitionLibraryFileOperation,
   },
 ] = await setupIsolatedBackend(
@@ -18,7 +18,7 @@ const [
 afterAll(() => cleanupIsolatedState(state));
 
 test("asking to remove duplicates of an operation that does not exist reopens nothing", () => {
-  assert.equal(reopenToRemoveDuplicates(999999, "Stopped early."), false);
+  assert.equal(reopenForReview(999999, "remove-source", "Stopped early."), false);
 });
 
 test("a finished operation can be cleared, and a running one cannot", () => {

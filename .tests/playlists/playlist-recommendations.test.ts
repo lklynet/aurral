@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { beforeEach, test, vi } from "vite-plus/test";
 import { signedInAs } from "../helpers/honoApp.ts";
 import { testUser } from "../helpers/userFixtures.ts";
 import { resetDatabase, setupIsolatedBackend } from "../helpers/backendTestHarness.ts";
+import { tasteMapFile } from "../helpers/tasteMap.ts";
 
 const THIRD_EYE_BLIND = {
   name: "Third Eye Blind",
@@ -28,7 +31,7 @@ const BLOCKED_TAG_ARTIST = {
 const ALBUM_MBID = (index: number) => `aaaa0000-0000-4000-8000-${String(index).padStart(12, "0")}`;
 
 const [
-  ,
+  isolatedState,
   { db },
   { dbOps },
   store,
@@ -195,7 +198,6 @@ function stubMetadata(calls: string[] = [], related: Record<string, unknown[]> =
     calls.push(url.pathname);
     const [, recording] = /^\/v1\/recording\/([^/]+)\/similar$/.exec(url.pathname) ?? [];
     if (recording && related[recording]) return ok({ tracks: related[recording] });
-    if (url.pathname === "/v1/audio") return ok({ audio: {} });
     if (url.hostname === "data.aurral.org" && url.pathname.startsWith("/v1/artist/")) {
       const mbid = url.pathname.slice("/v1/artist/".length);
       const payload = ARTIST_PAYLOADS[mbid];
@@ -480,13 +482,13 @@ test("merges recording ranks across distinct seeds, filters blocked tracks and s
     "Machinehead",
     "No Rain",
   ]);
-  assert.deepEqual(calls.sort(), [
-    "/v1/audio",
-    ...[1, 2].map((i) => `/v1/recording/${recording(i)}/similar`),
-  ]);
+  assert.deepEqual(
+    calls.sort(),
+    [1, 2].map((i) => `/v1/recording/${recording(i)}/similar`),
+  );
   clearPlaylistRecommendationsCache();
   await getStaticPlaylistRecommendations(1, playlist, { limit: 3 });
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 2);
 });
 
 test("fills thin recording lists from artists while sharing the two-song playlist artist cap", async () => {
@@ -542,4 +544,38 @@ test("an analyzed playlist suggests playable Library matches alongside catalog p
   assert.ok(
     !result.tracks.some((track) => ["Skip Me", "Never Let You Go"].includes(track.trackName)),
   );
+});
+
+test("a stored taste map puts artists that fit the whole playlist first, without downloading one", async (t) => {
+  const file = join(isolatedState.dataDir, "taste-map.json");
+  t.onTestFinished(() => rm(file, { force: true }));
+  const source = { url: "https://data.aurral.org/v1/taste-map", etag: null };
+  const map = tasteMapFile([
+    { ...BUSH, at: [-60, 60] },
+    { ...THIRD_EYE_BLIND, at: [100, 0] },
+    { ...BLOCKED_ARTIST, at: [98, 1] },
+    { ...BLIND_MELON, at: [90, 10] },
+  ]);
+  await writeFile(file, `${JSON.stringify(source)}\n${JSON.stringify(map)}`);
+  addDiscoveryFeedback(1, { action: "block_artist", artistName: BLOCKED_ARTIST.name });
+  const tracks = Array.from({ length: 12 }, (_, index) => ({
+    artistName: THIRD_EYE_BLIND.name,
+    artistMbid: THIRD_EYE_BLIND.mbid,
+    trackName: `Song ${index}`,
+    trackMbid: recording(20 + index),
+  }));
+  const calls: string[] = [];
+  stubMetadata(
+    calls,
+    Object.fromEntries(
+      tracks.map(({ trackMbid }) => [trackMbid, [relatedSong(5, BUSH, "Machinehead")]]),
+    ),
+  );
+  const result = await getStaticPlaylistRecommendations(1, { id: "mapped", tracks }, { limit: 2 });
+  assert.deepEqual(
+    result.tracks.map((track) => track.trackName),
+    ["No Rain", "Machinehead"],
+  );
+  assert.equal(calls.filter((path) => path.endsWith("/similar")).length, 10);
+  assert.ok(!calls.includes("/v1/taste-map"));
 });

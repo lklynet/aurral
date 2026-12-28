@@ -45,7 +45,7 @@ import {
   addLibraryFileOperationItems,
   type CleanupOperation,
   type listLibraryFileOperationItems,
-  restoreUnremovedDuplicates,
+  restoreUnfinishedReview,
   updateLibraryFileOperation,
   updateLibraryFileOperationItem,
 } from "./operationStore.ts";
@@ -834,7 +834,7 @@ function groupCleanupMoveFolders(moves: [string, string][]) {
 }
 
 export async function finishCleanup(operation: LibraryFileOperation) {
-  restoreUnremovedDuplicates(operation.id);
+  restoreUnfinishedReview(operation.id);
   const root = path.resolve(resolveDownloadRoot());
   const moves = loadCleanupMoves(operation);
   const folders = groupCleanupMoveFolders(moves);

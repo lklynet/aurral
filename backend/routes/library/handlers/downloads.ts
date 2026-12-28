@@ -21,9 +21,28 @@ import {
   getDownloadSourceNotConfiguredMessage,
   isAnyDownloadSourceConfigured,
 } from "../../../services/downloadSourceService.ts";
+import {
+  DOWNLOAD_STATE_MAX_KEY_LENGTH,
+  DOWNLOAD_STATE_MAX_TARGETS,
+} from "../../../../lib/apiContract.ts";
 import { asAppError } from "../../../../lib/errors.ts";
 import { isErrorStatus, isFailure } from "../../shared/errorStatus.ts";
 import { invalidateRequestsCache } from "../../requests.ts";
+
+type ActiveTrackRow = ReturnType<
+  typeof downloadTracker.getLibraryDownloadStateFor
+>["tracks"][number];
+
+function toTrackRef(row: ActiveTrackRow) {
+  return {
+    mbid: row.track_mbid || null,
+    artistName: row.artist_name,
+    trackName: row.track_name,
+    albumMbid: row.album_mbid,
+    albumName: row.album_name,
+    status: row.status,
+  };
+}
 
 function readActiveDownloads() {
   const albums = new Set<string>();
@@ -33,14 +52,7 @@ function readActiveDownloads() {
       if (row.album_mbid) albums.add(row.album_mbid);
       if (row.artist_mbid) artists.add(row.artist_mbid);
     }
-    return {
-      mbid: row.track_mbid || null,
-      artistName: row.artist_name,
-      trackName: row.track_name,
-      albumMbid: row.album_mbid,
-      albumName: row.album_name,
-      status: row.status,
-    };
+    return toTrackRef(row);
   });
   return { albums: [...albums], artists: [...artists], tracks };
 }
@@ -60,6 +72,18 @@ function getActiveLibraryDownloads() {
 const id = v.union([v.string(), v.number()]);
 const text = v.optional(v.nullable(v.string()));
 const count = v.optional(v.nullable(v.number()));
+
+const downloadStateKey = v.pipe(v.string(), v.maxLength(DOWNLOAD_STATE_MAX_KEY_LENGTH));
+const downloadStateTargetList = v.optional(
+  v.pipe(v.array(downloadStateKey), v.maxLength(DOWNLOAD_STATE_MAX_TARGETS)),
+  [],
+);
+const downloadStateInput = v.object({
+  albums: downloadStateTargetList,
+  artists: downloadStateTargetList,
+  trackMbids: downloadStateTargetList,
+  trackNames: downloadStateTargetList,
+});
 
 const researchInput = v.object({ albumId: v.optional(v.nullable(id)) });
 
@@ -312,6 +336,15 @@ export default new Hono<AppEnv>()
   .get("/downloads/state", requireAuth, noCache, (c) =>
     c.json({ ...getActiveLibraryDownloads(), issues: libraryDownloadIssues(c.var.user) }),
   )
+  .post("/downloads/state", requireAuth, noCache, validate("json", downloadStateInput), (c) => {
+    const state = downloadTracker.getLibraryDownloadStateFor(c.req.valid("json"));
+    return c.json({
+      albums: state.albums,
+      artists: state.artists,
+      tracks: state.tracks.map(toTrackRef),
+      issues: libraryDownloadIssues(c.var.user, state.issues),
+    });
+  })
   .get("/downloads/active", noCache, (c) => {
     try {
       const { albums, artists, tracks } = getActiveLibraryDownloads();

@@ -212,7 +212,7 @@ test("Aurral writes library album state, queues missing tracks, and refuses an a
 
     const firstJob = getJob(request.jobIds[0]);
     assert.ok(firstJob != null);
-    const aurralRoot = process.env.DOWNLOAD_FOLDER;
+    const aurralRoot = process.env.LIBRARY_FOLDER;
     assert.ok(aurralRoot != null);
     const mediaPath = path.join(aurralRoot, "Aurral Artist", "Aurral Album", "Track 1.mp3");
     await mkdir(path.dirname(mediaPath), { recursive: true });

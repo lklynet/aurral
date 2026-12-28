@@ -45,20 +45,29 @@ On a [Discover playlist](/using/discover/#discover-playlists), choose **Favorite
 
 ## Useful playlist tricks
 
-- Recommendations for a static playlist can include songs from your Library that [sound like](/using/activity/#audio-analysis) tracks already on the playlist.
+- Suggestions below a static playlist look at the whole playlist: songs people play alongside yours, and well-known songs by artists that fit all of it. They can also include songs from your Library that [sound like](/using/activity/#audio-analysis) tracks already on the playlist.
 
 - **Custom cover art:** Open a playlist's edit dialog to shuffle an **Artist** photo, pick a **Simple** color cover, or upload your own image.
 - Choose **More > Exclude from taste profile** to keep future plays from this playlist out of your recommendations. Playing the same song elsewhere still counts. The choice is yours alone, even on a shared playlist. If you turned off listening history in an earlier version, it stays off until you choose **Include in listening history** from the playlist menu.
 - **See download status inline:** Tracks that can’t play yet show their status automatically. Select **Open Activity > Missing** to retry failed downloads in bulk.
 - **Select several tracks** with **Shift** for a range or **Ctrl** (**Cmd** on Mac) for individual tracks. On touch screens, long-press a track, then tap others. Use the actions above the list or open **More** on a selected track.
 - **Smart organize** in **More** arranges tracks by sound and tempo. New tracks slip into the order as their [audio analysis](/using/activity/#audio-analysis) finishes. You can still drag tracks. Turn it off to keep the current order, or choose **Undo** just after turning it on to restore the previous order. Owners and admins can use it on playlists that aren’t syncing.
+- **Drag to add:** With a mouse, drag a track, a selection of tracks or an album card onto a playlist in the sidebar. Flows, smart playlists and synced playlists don’t accept drops.
 - **Reorder tracks** by dragging a track’s handle, or choose **Move to top** or **Move to bottom** in its menu. Clear search and return to playlist order first.
 - **Collaborate on your server:** Choose **Invite collaborators** in a playlist’s menu to let other people on your server add, remove, and reorder tracks (each track shows who added it). Choose **Stop syncing** before inviting collaborators to a synced playlist.
 - **Replace or retry a track:** Right-click any track and choose **Re-search > Automatic** or **Manual**. Your existing file stays playable until the replacement passes Aurral's checks.
 
+Playlists are private to their owner and the people they invite, and flows to their owner. Admins see everyone’s on the **Playlists** and **Flows** pages so they can manage them. Their sidebar, search and Subsonic apps list only their own and shared ones.
+
 ## Playlist files for other media servers
 
 Aurral automatically writes an M3U file for every enabled flow and static playlist (see the path in **Settings > Library > Playlist files**). [Navidrome](/integrations/navidrome/#playlists) and [Jellyfin](/integrations/jellyfin/#playlists) pick them up automatically, and Aurral pushes them to [Plex](/integrations/plex/#playlists) when connected.
+
+## Export a playlist
+
+Choose **Export as M3U** in a playlist’s menu to save its track list as a file. Other music apps and playlist transfer services can read it, and so can another Aurral server under **Import playlist > M3U file**. The file lists the songs and doesn’t contain music.
+
+To export your favorites, make a [smart playlist](#smart-playlists) with the **Favorites** filter and export that.
 
 ## Removing playlists and tracks
 

@@ -117,40 +117,219 @@
       <a class="get" href="/download">Get Aurral</a>
     </header>
     <main id="main">
+      <svg class="symbols" aria-hidden="true">
+        <symbol id="yes" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="12" fill="currentColor" />
+          <path
+            d="m6.8 12.4 3.5 3.5 7-7.4"
+            fill="none"
+            stroke="var(--tick)"
+            stroke-width="2.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </symbol>
+        <symbol id="no" viewBox="0 0 24 24">
+          <path
+            d="m7 7 10 10M17 7 7 17"
+            stroke="#8b8b8b"
+            stroke-width="2.7"
+            stroke-linecap="round"
+          />
+        </symbol>
+      </svg>
       <section class="hero">
-        <h1>
-          <span>Your <img src="/art/singer.webp" alt="" /> taste.</span> <span>Your music.</span>
-          <span>Your <img src="/art/band.webp" alt="" /> terms.</span>
-        </h1>
-        <p>Discover, download and stream music you own.</p>
+        <h1>Stop <br />renting <br />music.</h1>
+        <p>The free, open-source Spotify replacement that runs on your own computer.</p>
         <a href="/download" class="go">Get Aurral free</a>
-      </section>
-      <section class="split history">
-        <div class="collage"><img src="/art/collection.webp" alt="" /></div>
-        <div>
-          <h2>You’ve got <br />history.</h2>
-          <p>
-            Bring your plays from Spotify or YouTube Music. Get recommendations built around the
-            songs you already love.
-          </p>
-          <a class="link" href="/features#discover">Bring your own history</a>
+        <ul class="proof">
+          <li><a href="https://github.com/lklynet/aurral">2.9k stars on GitHub</a></li>
+          <li>MIT licensed</li>
+          <li>macOS, Windows, Linux and Docker</li>
+        </ul>
+        <div class="shot">
+          <img
+            src="/art/desktop.webp"
+            alt="Aurral Library showing recently played and newly added albums"
+            width="1728"
+            height="1094"
+          />
         </div>
       </section>
-      <section class="split radio">
+      <section class="verb">
         <div>
-          <h2>One more song.</h2>
+          <h2>Find it.</h2>
           <p>
-            Pick an artist and start a radio station from your own collection. Aurral keeps the
-            music going.
+            Mixes and new artists picked from what you play.
+            <a href="https://docs.aurral.org/using/discover/#give-recommendations-a-head-start"
+              >Bring your Spotify or YouTube Music history</a
+            >
+            and they’re good from day one.
           </p>
-          <a class="link" href="/features#play">Explore playback</a>
         </div>
-        <div class="screens">
+        <div class="shot"><img src="/art/find.webp" alt="" loading="lazy" /></div>
+      </section>
+      <section class="verb">
+        <div>
+          <h2>Keep it.</h2>
+          <p>
+            Add a song and Aurral downloads it, tags it and files it away. It’s on your disk, so
+            nobody can take it back.
+          </p>
+        </div>
+        <div class="shot"><img src="/art/added.webp" alt="" loading="lazy" /></div>
+      </section>
+      <section class="verb">
+        <div>
+          <h2>Play it.</h2>
+          <p>
+            On your computer, your phone or any browser. Lyrics, radio and a queue that follows you
+            between devices.
+          </p>
+        </div>
+        <div class="shot phones">
           <img src="/art/spanish-air.webp" alt="" loading="lazy" /><img
-            src="/art/odessa.webp"
+            src="/art/garden-song.webp"
             alt=""
             loading="lazy"
           />
+        </div>
+      </section>
+      <section class="versus">
+        <h2>All the good parts. <br /><em>None of the bill.</em></h2>
+        <table>
+          <thead>
+            <tr>
+              <td></td>
+              <th scope="col">Spotify Premium</th>
+              <th scope="col">Aurral</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Fresh mixes every week</th>
+              <td>
+                <svg role="img" aria-label="Yes"><use href="#yes" /></svg>
+              </td>
+              <td>
+                <svg role="img" aria-label="Yes"><use href="#yes" /></svg>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Radio and autoplay</th>
+              <td>
+                <svg role="img" aria-label="Yes"><use href="#yes" /></svg>
+              </td>
+              <td>
+                <svg role="img" aria-label="Yes"><use href="#yes" /></svg>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Synced lyrics</th>
+              <td>
+                <svg role="img" aria-label="Yes"><use href="#yes" /></svg>
+              </td>
+              <td>
+                <svg role="img" aria-label="Yes"><use href="#yes" /></svg>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Lossless audio</th>
+              <td>
+                <svg role="img" aria-label="Yes"><use href="#yes" /></svg>
+              </td>
+              <td>
+                <svg role="img" aria-label="Yes"><use href="#yes" /></svg>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Blends with friends</th>
+              <td>
+                <svg role="img" aria-label="Yes"><use href="#yes" /></svg>
+              </td>
+              <td>
+                <svg role="img" aria-label="Yes"><use href="#yes" /></svg>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">A shared queue</th>
+              <td>
+                <svg role="img" aria-label="Yes"><use href="#yes" /></svg>
+              </td>
+              <td>
+                <svg role="img" aria-label="Yes"><use href="#yes" /></svg>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Switch between devices</th>
+              <td>
+                <svg role="img" aria-label="Yes"><use href="#yes" /></svg>
+              </td>
+              <td>
+                <svg role="img" aria-label="Yes"><use href="#yes" /></svg>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Your year, Wrapped</th>
+              <td>
+                <svg role="img" aria-label="Yes"><use href="#yes" /></svg>
+              </td>
+              <td>
+                <svg role="img" aria-label="Yes"><use href="#yes" /></svg>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Files you keep</th>
+              <td>
+                <svg role="img" aria-label="No"><use href="#no" /></svg>
+              </td>
+              <td>
+                <svg role="img" aria-label="Yes"><use href="#yes" /></svg>
+              </td>
+            </tr>
+          </tbody>
+          <tfoot>
+            <tr>
+              <th scope="row">Every month</th>
+              <td>$12.99</td>
+              <td>$0</td>
+            </tr>
+          </tfoot>
+        </table>
+        <small>US price for Spotify Premium Individual, December 2026.</small>
+      </section>
+      <section class="answers">
+        <h2>Before you download.</h2>
+        <div>
+          <div>
+            <h3>Where do downloads come from?</h3>
+            <p>
+              Sources you choose. A built-in one works right away, and you can connect your own
+              Soulseek, Usenet or qBittorrent. Or turn downloads off and play the music you already
+              have.
+            </p>
+          </div>
+          <div>
+            <h3>Does my computer have to stay on?</h3>
+            <p>
+              Yes, while you listen on other devices. Use your everyday computer to start, then move
+              to a spare one or a home server if you like.
+            </p>
+          </div>
+          <div>
+            <h3>Do I need to be technical?</h3>
+            <p>
+              No. Download the app, open it and pick a folder for your music. Docker is there if you
+              already run a server.
+            </p>
+          </div>
+          <div>
+            <h3>Is it really free?</h3>
+            <p>
+              Every feature is. To listen away from home, use your own domain or Tailscale for free,
+              or let <a href="/connect">Aurral Connect</a> set it up for $5 a month.
+            </p>
+          </div>
         </div>
       </section>
       <section class="cta">
@@ -173,7 +352,8 @@
         <b>Get help</b><a href="https://docs.aurral.org/">Guides</a
         ><a href="https://docs.aurral.org/faq/">FAQ</a
         ><a href="https://discord.gg/cpPYfgVURJ">Discord</a
-        ><a href="https://github.com/lklynet/aurral/issues">Issues</a>
+        ><a href="https://github.com/lklynet/aurral/issues">Issues</a
+        ><a href="https://status.aurral.org/">Status</a>
       </div>
       <div>
         <b>Project</b><a href="https://github.com/lklynet/aurral">GitHub</a

@@ -75,12 +75,17 @@ export const API_FEATURES = [
   "manualSearchTools",
   "guestCollectionImport",
   "deezerClipFallback",
+  "playlistRadio",
+  "scopedDownloadState",
   DESKTOP_API_FEATURE,
   DESKTOP_HUB_SIGN_IN_FEATURE,
   DESKTOP_OIDC_SIGN_IN_FEATURE,
 ] as const;
 
 export type ApiFeature = (typeof API_FEATURES)[number];
+
+export const DOWNLOAD_STATE_MAX_TARGETS = 500;
+export const DOWNLOAD_STATE_MAX_KEY_LENGTH = 500;
 
 export const API_CONTRACT: { version: number; features: string[] } = {
   version: API_VERSION,

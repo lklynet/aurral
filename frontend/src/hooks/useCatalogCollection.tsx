@@ -4,7 +4,8 @@ import type { LibraryMenuItem } from "../components/LibraryItemMenu";
 import { useAudioQueueActions } from "../contexts/audioQueueContext";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
-import type { QueueSource, QueueTrackInput } from "../utils/audioQueue";
+import type { QueueSource, QueueTrackInput, RadioSeed } from "../utils/audioQueue";
+import { queueSaveTrack } from "../utils/queueSaveTrack.ts";
 import { useCollectionQueueItems } from "./useQueueTrackActions";
 
 const CollectionPlaylistPicker = lazy(() => import("../components/CollectionPlaylistPicker"));
@@ -12,6 +13,7 @@ const CollectionPlaylistPicker = lazy(() => import("../components/CollectionPlay
 export type PlayableCollection = {
   source: QueueSource;
   load: (signal?: AbortSignal) => Promise<QueueTrackInput[]>;
+  radio?: { seed: RadioSeed; label: string };
 };
 
 function collectionRadio(source: QueueSource, label: string) {
@@ -26,10 +28,9 @@ export function useCatalogCollection() {
   const { showSuccess, showError, showInfo } = useToast();
   const queueItems = useCollectionQueueItems();
 
-  return ({ source, load }: PlayableCollection): LibraryMenuItem[] => {
+  return ({ source, load, radio }: PlayableCollection): LibraryMenuItem[] => {
     const name = source.label || "Playlist";
     const album = source.type === "album";
-    const radio = collectionRadio(source, name);
     const items: LibraryMenuItem[] = queueItems(
       async (position) => {
         try {
@@ -47,7 +48,7 @@ export function useCatalogCollection() {
         }
       },
       false,
-      radio,
+      radio ?? collectionRadio(source, name),
     );
 
     if ((album || source.type === "library-artist") && hasPermission("accessPlaylists")) {
@@ -55,6 +56,13 @@ export function useCatalogCollection() {
         id: "add-to-playlist",
         label: "Add to playlist",
         icon: Plus,
+        addToPlaylist: async (target, addTracks) => {
+          try {
+            await addTracks?.((await load()).map(queueSaveTrack), target);
+          } catch {
+            showError("Couldn’t load tracks. Try again.");
+          }
+        },
         submenuContent: ({ closeMenu }) => (
           <Suspense fallback={null}>
             <CollectionPlaylistPicker name={name} load={load} closeMenu={closeMenu} />

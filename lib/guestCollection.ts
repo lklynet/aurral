@@ -7,7 +7,7 @@ const id = v.pipe(v.string(), v.regex(UUID_REGEX));
 const number = v.nullish(v.pipe(v.number(), v.safeInteger(), v.minValue(0)));
 const image = v.nullish(v.pipe(v.string(), v.maxLength(2048), v.regex(/^https:\/\//i)));
 
-export const guestTrack = v.object({
+const guestTrack = v.object({
   id,
   artistName: name,
   trackName: name,
@@ -22,7 +22,7 @@ export const guestTrack = v.object({
   addedAt: v.number(),
   artworkUrl: image,
 });
-export const guestPlaylist = v.object({
+const guestPlaylist = v.object({
   id,
   name,
   description: v.nullish(v.pipe(v.string(), v.maxLength(4000))),

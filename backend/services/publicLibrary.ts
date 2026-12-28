@@ -15,28 +15,6 @@ import type {
 
 const isFilesystemPathKey = (key: string) => key.toLowerCase().endsWith("path");
 
-type FilesystemPathless<T> = T extends readonly (infer U)[]
-  ? FilesystemPathless<U>[]
-  : T extends object
-    ? {
-        [
-          K in keyof T as K extends string ? (Lowercase<K> extends `${string}path` ? never : K) : K
-        ]: FilesystemPathless<T[K]>;
-      }
-    : T;
-
-export function stripFilesystemPaths<T>(value: T): FilesystemPathless<T>;
-export function stripFilesystemPaths(value: unknown): unknown {
-  if (Array.isArray(value))
-    return value.map((item: unknown): unknown => stripFilesystemPaths(item));
-  if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter(([key]) => !isFilesystemPathKey(key))
-      .map(([key, entry]) => [key, stripFilesystemPaths(entry)]),
-  );
-}
-
 const publicEntity = <T extends { identityKey: string }>(
   kind: string,
   entity: T,
@@ -80,30 +58,51 @@ function stripNestedPaths(value: unknown): unknown {
   return next ?? value;
 }
 
-const withoutPathKeys = (metadata: Record<string, unknown>) => {
-  const cleaned = stripNestedPaths(metadata);
-  return isRecord(cleaned) ? cleaned : metadata;
-};
+const SUMMARY_SKIP_KEYS = new Set([
+  "foreignArtistId",
+  "foreignAlbumId",
+  "foreignTrackId",
+  "monitorNewItems",
+  "path",
+  "trackList",
+  "tags",
+  "common",
+  "genres",
+  "genre",
+]);
 
-const withoutLidarrFields = (metadata: Record<string, unknown>) => {
-  const {
-    foreignArtistId: _foreignArtistId,
-    foreignAlbumId: _foreignAlbumId,
-    foreignTrackId: _foreignTrackId,
-    monitorNewItems: _monitorNewItems,
-    path: _path,
-    ...rest
-  } = metadata;
-  return withoutPathKeys(rest);
-};
+const TRACK_SKIP_KEYS = new Set([
+  "foreignArtistId",
+  "foreignAlbumId",
+  "foreignTrackId",
+  "monitorNewItems",
+  "path",
+  "tags",
+  "common",
+  "genres",
+  "genre",
+]);
 
-const publicTrackFiles = (files: LibraryCollections["tracks"][number]["files"]) =>
-  files.map(({ path: _path, ...rest }) => rest);
+function copyCleanMetadata(metadata: Record<string, unknown>, skipKeys: Set<string>) {
+  const next: Record<string, unknown> = {};
+  for (const key of Object.keys(metadata)) {
+    if (skipKeys.has(key) || isFilesystemPathKey(key)) continue;
+    const entry = metadata[key];
+    next[key] = entry && typeof entry === "object" ? stripNestedPaths(entry) : entry;
+  }
+  return next;
+}
 
 const stripRawGenreFields = (container: unknown) => {
   if (!isRecord(container)) return undefined;
-  const { genre: _genre, genres: _genres, ...rest } = container;
-  return Object.keys(rest).length ? rest : undefined;
+  let next: Record<string, unknown> | undefined;
+  for (const key of Object.keys(container)) {
+    if (key === "genre" || key === "genres" || isFilesystemPathKey(key)) continue;
+    const entry = container[key];
+    next ??= {};
+    next[key] = entry && typeof entry === "object" ? stripNestedPaths(entry) : entry;
+  }
+  return next;
 };
 
 const readReleaseTypeTag = (tags: Record<string, unknown>) => {
@@ -118,33 +117,33 @@ const readFallbackTagGenres = (tags: Record<string, unknown>, resolvedGenres: st
   return raw !== undefined ? normalizeRawGenres(raw) : [];
 };
 
+function attachSummaryTags(
+  next: Record<string, unknown>,
+  rawTags: unknown,
+  resolvedGenres: string[],
+) {
+  if (!isRecord(rawTags)) return;
+  const releaseType = readReleaseTypeTag(rawTags);
+  const cleanedTagGenres = readFallbackTagGenres(rawTags, resolvedGenres);
+  if (cleanedTagGenres.length || releaseType !== undefined) {
+    next.tags = {
+      ...(cleanedTagGenres.length && { genre: cleanedTagGenres }),
+      ...(releaseType !== undefined && { releasetype: releaseType }),
+    };
+  }
+}
+
 const summaryMetadata = <M extends Record<string, unknown>>(
   metadata: M | null,
   resolvedGenres: string[] = [],
 ) => {
   if (!metadata && !resolvedGenres.length) return null;
-  const {
-    trackList: _trackList,
-    tags,
-    common,
-    genres: _genres,
-    genre: _genre,
-    ...rest
-  } = metadata ? withoutLidarrFields(metadata) : {};
-  const cleanedCommon = stripRawGenreFields(common);
-  const next: Record<string, unknown> = {
-    ...rest,
-    ...(cleanedCommon && { common: cleanedCommon }),
-    ...(resolvedGenres.length && { genres: resolvedGenres }),
-  };
-  if (!isRecord(tags)) return next;
-  const releaseType = readReleaseTypeTag(tags);
-  const cleanedTagGenres = readFallbackTagGenres(tags, resolvedGenres);
-  const nextTags = {
-    ...(cleanedTagGenres.length && { genre: cleanedTagGenres }),
-    ...(releaseType !== undefined && { releasetype: releaseType }),
-  };
-  return Object.keys(nextTags).length ? { ...next, tags: nextTags } : next;
+  const next = metadata ? copyCleanMetadata(metadata, SUMMARY_SKIP_KEYS) : {};
+  const cleanedCommon = metadata ? stripRawGenreFields(metadata.common) : undefined;
+  if (cleanedCommon) next.common = cleanedCommon;
+  if (resolvedGenres.length) next.genres = resolvedGenres;
+  attachSummaryTags(next, metadata?.tags, resolvedGenres);
+  return next;
 };
 
 const trackMetadataWithGenres = (
@@ -152,18 +151,17 @@ const trackMetadataWithGenres = (
   resolvedGenres: string[],
 ) => {
   if (!metadata && !resolvedGenres.length) return null;
-  const cleaned = metadata ? withoutLidarrFields(metadata) : {};
-  const { genres: _genres, genre: _genre, tags, common, ...rest } = cleaned;
-  const cleanedCommon = stripRawGenreFields(common);
-  const cleanedTags = stripRawGenreFields(tags);
-  const next: Record<string, unknown> = {
-    ...rest,
-    ...(cleanedCommon && { common: cleanedCommon }),
-    ...(resolvedGenres.length && { genres: resolvedGenres }),
-    ...(cleanedTags && { tags: cleanedTags }),
-  };
+  const next = metadata ? copyCleanMetadata(metadata, TRACK_SKIP_KEYS) : {};
+  const cleanedCommon = metadata ? stripRawGenreFields(metadata.common) : undefined;
+  const cleanedTags = metadata ? stripRawGenreFields(metadata.tags) : undefined;
+  if (cleanedCommon) next.common = cleanedCommon;
+  if (resolvedGenres.length) next.genres = resolvedGenres;
+  if (cleanedTags) next.tags = cleanedTags;
   return next;
 };
+
+const publicTrackFiles = (files: LibraryCollections["tracks"][number]["files"]) =>
+  files.map(({ path: _path, ...rest }) => rest);
 
 const publicAlbum = (
   album: LibraryCollections["albums"][number],
@@ -198,9 +196,17 @@ export function buildPublicLibrary(
     library.artists.map((artist) => artist.id),
     library.albums.map((album) => album.id),
   );
-  const artistsById = new Map(library.artists.map((artist) => [artist.id, artist]));
-  const albumsById = new Map(library.albums.map((album) => [album.id, album]));
-  const tracksById = new Map(library.tracks.map((track) => [track.id, track]));
+  const artistsById =
+    library.albums.length || library.tracks.length
+      ? new Map(library.artists.map((artist) => [artist.id, artist]))
+      : null;
+  const albumsById = library.tracks.length
+    ? new Map(library.albums.map((album) => [album.id, album]))
+    : null;
+  const tracksById =
+    library.tracks.length && library.albums.some((album) => album.trackIds.length > 0)
+      ? new Map(library.tracks.map((track) => [track.id, track]))
+      : null;
   return {
     artists: library.artists.map((artist) => {
       const { indexedGenres, ...cleanArtist } = artist;
@@ -217,27 +223,26 @@ export function buildPublicLibrary(
         ),
       };
     }),
-    albums: library.albums.map((album) => {
-      const artist = artistsById.get(album.artistId);
-      const trackGenres = album.trackIds.map((id) => tracksById.get(id)?.indexedGenres);
-      const resolvedGenres = resolveEffectiveAlbumGenresFromIndexed(
-        album.indexedGenres,
-        artist?.indexedGenres,
-        trackGenres,
-      );
-      return publicAlbum(
+    albums: library.albums.map((album) =>
+      publicAlbum(
         album,
         favoriteKeys,
         albumArtwork.get(String(album.id)),
         albumVersions.get(String(album.id)),
-        resolvedGenres,
-      );
-    }),
+        resolveEffectiveAlbumGenresFromIndexed(
+          album.indexedGenres,
+          artistsById?.get(album.artistId)?.indexedGenres,
+          tracksById && album.trackIds.length
+            ? album.trackIds.map((id) => tracksById.get(id)?.indexedGenres)
+            : [],
+        ),
+      ),
+    ),
     tracks: library.tracks.map((track) => {
       const { indexedGenres, ...cleanTrack } = track;
       const albumId = track.albums[0]?.albumId ?? null;
-      const album = albumId ? albumsById.get(albumId) : undefined;
-      const artist = album ? artistsById.get(album.artistId) : undefined;
+      const album = albumId ? albumsById?.get(albumId) : undefined;
+      const artist = album ? artistsById?.get(album.artistId) : undefined;
       const resolvedGenres = resolveEffectiveTrackGenresFromIndexed(
         album?.indexedGenres,
         artist?.indexedGenres,

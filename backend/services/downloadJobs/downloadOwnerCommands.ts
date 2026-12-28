@@ -21,56 +21,37 @@ import {
   type FastYtdlpPrepareTrack,
 } from "../ytdlpPrepare.ts";
 
-type Worker = DownloadWorker;
-
-const owner = () => {
-  if (!(downloadWorker instanceof DownloadWorker)) {
-    throw new Error("Download worker process requires the download owner");
-  }
-  return downloadWorker;
-};
+if (!(downloadWorker instanceof DownloadWorker)) {
+  throw new Error("Download worker process requires the download owner");
+}
+const worker = downloadWorker;
 
 export const downloadOwnerCommands = {
-  start: () => owner().start(),
-  startIfPending: () => startWorkerIfPending(),
-  stop: () => owner().stop(),
-  stopAndDrain: () => owner().stopAndDrain(),
-  wake: (...args: Parameters<Worker["wake"]>) => owner().wake(...args),
+  start: worker.start.bind(worker),
+  startIfPending: startWorkerIfPending,
+  stop: worker.stop.bind(worker),
+  stopAndDrain: worker.stopAndDrain.bind(worker),
   async wakeOrStart(delayMs?: number) {
-    const worker = owner();
     if (worker.running) worker.wake(delayMs);
     else await worker.start();
     return true;
   },
-  researchMissingTracks: (...args: Parameters<Worker["researchMissingTracks"]>) =>
-    owner().researchMissingTracks(...args),
-  setRetryCyclePaused: (...args: Parameters<Worker["setRetryCyclePaused"]>) =>
-    owner().setRetryCyclePaused(...args),
-  updateWorkerSettings: (...args: Parameters<Worker["updateWorkerSettings"]>) =>
-    owner().updateWorkerSettings(...args),
-  checkPlaylistComplete: (...args: Parameters<Worker["checkPlaylistComplete"]>) =>
-    owner().checkPlaylistComplete(...args),
-  blockPlaylist: (...args: Parameters<Worker["blockPlaylist"]>) => owner().blockPlaylist(...args),
-  unblockPlaylist: (...args: Parameters<Worker["unblockPlaylist"]>) =>
-    owner().unblockPlaylist(...args),
-  waitForPlaylistIdle: (...args: Parameters<Worker["waitForPlaylistIdle"]>) =>
-    owner().waitForPlaylistIdle(...args),
-  waitForIdle: () => owner().waitForIdle(),
-  pruneOrphanedJobState: () => owner().pruneOrphanedJobState(),
-  scheduleReuseLinkRepair: (...args: Parameters<Worker["scheduleReuseLinkRepair"]>) =>
-    owner().scheduleReuseLinkRepair(...args),
+  researchMissingTracks: worker.researchMissingTracks.bind(worker),
+  setRetryCyclePaused: worker.setRetryCyclePaused.bind(worker),
+  updateWorkerSettings: worker.updateWorkerSettings.bind(worker),
+  checkPlaylistComplete: worker.checkPlaylistComplete.bind(worker),
+  blockPlaylist: worker.blockPlaylist.bind(worker),
+  unblockPlaylist: worker.unblockPlaylist.bind(worker),
+  waitForPlaylistIdle: worker.waitForPlaylistIdle.bind(worker),
+  waitForIdle: () => worker.waitForIdle(),
+  pruneOrphanedJobState: worker.pruneOrphanedJobState.bind(worker),
+  scheduleReuseLinkRepair: worker.scheduleReuseLinkRepair.bind(worker),
   queueQualityUpgradeForJob: (jobId: string) => queueQualityUpgrade(downloadTracker.getJob(jobId)),
-  clearPendingByPlaylist: (playlistType: string) =>
-    downloadTracker.clearPendingByPlaylistType(playlistType),
-  enqueueManualMissingSelection: (
-    ...args: Parameters<typeof downloadTracker.enqueueManualSelection>
-  ) => downloadTracker.enqueueManualSelection(...args),
-  enqueueManualReviewSelection: (
-    ...args: Parameters<typeof downloadTracker.enqueueManualReviewSelection>
-  ) => downloadTracker.enqueueManualReviewSelection(...args),
-  enqueueManualReplacementSelection: (
-    ...args: Parameters<typeof downloadTracker.enqueueManualReplacementSelection>
-  ) => downloadTracker.enqueueManualReplacementSelection(...args),
+  clearPendingByPlaylist: downloadTracker.clearPendingByPlaylistType.bind(downloadTracker),
+  enqueueManualMissingSelection: downloadTracker.enqueueManualSelection.bind(downloadTracker),
+  enqueueManualReviewSelection: downloadTracker.enqueueManualReviewSelection.bind(downloadTracker),
+  enqueueManualReplacementSelection:
+    downloadTracker.enqueueManualReplacementSelection.bind(downloadTracker),
   followChangedLibraryFiles,
   resolvePreview: resolvePreviewHere,
   resolvePreviewUrl: resolvePreviewUrlHere,

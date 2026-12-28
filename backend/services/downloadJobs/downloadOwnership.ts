@@ -1,18 +1,14 @@
 import * as v from "valibot";
 import { db, dbHelpers } from "../../config/db-sqlite.ts";
-import { downloadTracker, type DownloadJob, type JobFields } from "./downloadTracker.ts";
+import { downloadDestinationForJob, downloadTracker, pipelineTrackOf } from "./downloadTracker.ts";
 import { parseJobPayload } from "../jobs/queue.ts";
 import type { JobsRow, DownloadJobsRow, SettingsRow } from "../../db/rows.ts";
-import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import {
   beginDownloadAttempt,
   cancelDownloadJob,
   getActiveDownloadAttemptId,
-  isDownloadJobCancelled,
   setActiveDownloadAttemptId,
 } from "./downloadCancellation.ts";
-import { buildTrackDestination } from "../downloadPaths.ts";
-import { sanitizePathPart } from "../downloadUtils.ts";
 import { unknownList } from "../../../lib/unknownList.ts";
 import { normalizeLockOwners, withDownloadStepLock } from "./downloadLocks.ts";
 
@@ -24,8 +20,14 @@ const saveSettingStmt = db.prepare<[string, string]>(
 );
 const ownerStmt = db.prepare<
   [string],
-  Pick<DownloadJobsRow, "owner_id" | "owner_type" | "playlist_generation">
->("SELECT owner_id, owner_type, playlist_generation FROM download_jobs WHERE id = ?");
+  Pick<
+    DownloadJobsRow,
+    "owner_id" | "owner_type" | "playlist_generation" | "active_attempt_id" | "cancelled_at"
+  >
+>(
+  `SELECT owner_id, owner_type, playlist_generation, active_attempt_id, cancelled_at
+   FROM download_jobs WHERE id = ?`,
+);
 const pruneSettledTransfersStmt = db.prepare(`
   DELETE FROM settings WHERE key LIKE 'downloadJobTransfers:%' AND NOT EXISTS (
     SELECT 1 FROM json_each(CASE WHEN json_valid(settings.value) THEN settings.value ELSE '[]' END) AS transfer
@@ -34,13 +36,39 @@ const pruneSettledTransfersStmt = db.prepare(`
     WHERE job.status IN ('pending', 'downloading', 'blocked'))
 `);
 
-export type OwnedPayload = {
+type OwnedPayload = {
   jobId?: unknown;
   playlistId?: unknown;
   playlistGeneration?: unknown;
   downloadAttemptId?: unknown;
   albumGroupJobIds?: unknown;
 };
+
+const queuedStepsStmt = db.prepare<[string], Pick<JobsRow, "id" | "payload">>(`
+  SELECT id, payload FROM jobs
+  WHERE queue = 'download-pipeline' AND state IN ('pending', 'running')
+    AND json_extract(payload, '$.jobId') = ?
+`);
+const savePayloadStmt = db.prepare<[string, number]>("UPDATE jobs SET payload = ? WHERE id = ?");
+const SOURCE_COLUMNS = [
+  "download_source",
+  "download_client",
+  "download_client_id",
+  "release_guid",
+  "release_title",
+  "indexer_id",
+  "indexer_name",
+  "slskd_search_id",
+  "slskd_batch_id",
+  "remote_username",
+  "remote_filename",
+].join(", ");
+const copySourceStmt = db.prepare<[string, string]>(`
+  UPDATE download_jobs
+  SET (${SOURCE_COLUMNS}) = (SELECT ${SOURCE_COLUMNS} FROM download_jobs WHERE id = ?)
+  WHERE id = ?
+`);
+const deleteJobStmt = db.prepare<[string]>("DELETE FROM download_jobs WHERE id = ?");
 
 const transfersSchema = v.array(
   v.looseObject({
@@ -77,21 +105,7 @@ function currentJob(jobId: string) {
     : null;
 }
 
-export function downloadDestinationForJob(
-  job: Pick<DownloadJob, "artistName" | "albumName" | "albumMbid"> &
-    Partial<Pick<DownloadJob, "artistMbid" | "releaseYear">> &
-    JobFields<"playlistId" | "playlistType">,
-) {
-  return buildTrackDestination(
-    job.playlistId || job.playlistType,
-    sanitizePathPart(job.artistName, "Unknown Artist"),
-    sanitizePathPart(job.albumName, "Unknown Album"),
-    {
-      ephemeral: Boolean(flowPlaylistConfig.getFlow(job.playlistId || job.playlistType)),
-      album: job,
-    },
-  );
-}
+export { downloadDestinationForJob };
 
 function payloadJobId(payload: OwnedPayload) {
   const { jobId } = payload;
@@ -99,74 +113,58 @@ function payloadJobId(payload: OwnedPayload) {
   return jobId;
 }
 
-function payloadMatchesCurrentJob(
-  payload: OwnedPayload,
-  job: OwnedJob | null,
-  attempt: string | null,
-) {
-  return Boolean(
-    job &&
-    !isDownloadJobCancelled(job.id) &&
-    payload.playlistId === job.playlistId &&
-    Number(payload.playlistGeneration || 0) === job.playlistGeneration &&
-    (payload.downloadAttemptId || null) === attempt,
-  );
-}
+type PayloadOwner = Pick<OwnedPayload, "playlistId" | "playlistGeneration" | "downloadAttemptId">;
+
+const belongsTo = (
+  payload: PayloadOwner,
+  playlistId: string | null,
+  generation: number,
+  attemptId: string | null,
+) =>
+  payload.playlistId === playlistId &&
+  Number(payload.playlistGeneration || 0) === generation &&
+  (payload.downloadAttemptId || null) === attemptId;
 
 export function resolveTransferredDownloadPayload<Payload extends OwnedPayload>(original: Payload) {
   let payload = original;
   for (let index = 0; index < 64; index++) {
     const jobId = payloadJobId(payload);
-    const job = currentJob(jobId);
-    const attempt = job ? getActiveDownloadAttemptId(job.id) : null;
-    if (payloadMatchesCurrentJob(payload, job, attempt)) return payload;
-    const transfer = readTransfers(jobId).findLast(
-      (entry) =>
-        entry.fromPlaylistId === payload.playlistId &&
-        entry.fromGeneration === Number(payload.playlistGeneration || 0) &&
-        entry.fromAttemptId === (payload.downloadAttemptId || null),
-    );
-    if (!transfer) {
-      if (job || attempt) return { ...payload, downloadAttemptId: "unmatched-download-attempt" };
+    const job = ownerStmt.get(jobId);
+    if (
+      job?.cancelled_at === null &&
+      belongsTo(payload, job.owner_id, job.playlist_generation, job.active_attempt_id)
+    )
       return payload;
-    }
+    const from = payload;
+    const transfer = readTransfers(jobId).findLast((entry) =>
+      belongsTo(from, entry.fromPlaylistId, entry.fromGeneration, entry.fromAttemptId),
+    );
+    if (!transfer)
+      return job ? { ...payload, downloadAttemptId: "unmatched-download-attempt" } : payload;
     payload = applyTransfer(payload, transfer);
   }
   return { ...payload, downloadAttemptId: "invalid-transfer-chain" };
 }
 
-const jobMutationTails = new Map<string, Promise<void>>();
+const jobMutationTails = new Map<string, Promise<unknown>>();
 
-async function withInProcessJobLocks<T>(
-  jobIds: readonly string[],
-  operation: () => T | Promise<T>,
-): Promise<T> {
-  const sorted = [...new Set(jobIds)].sort();
-  const runAtIndex = async (index: number): Promise<T> => {
-    const id = sorted[index];
-    if (!id) return operation();
-    const previous = jobMutationTails.get(id) ?? Promise.resolve();
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const tail = previous.then(() => gate);
-    jobMutationTails.set(id, tail);
-    try {
-      await previous;
-      return await runAtIndex(index + 1);
-    } finally {
-      release();
-      if (jobMutationTails.get(id) === tail) jobMutationTails.delete(id);
-    }
-  };
-  return runAtIndex(0);
+async function withInProcessJobLocks<T>(ids: readonly string[], operation: () => Promise<T>) {
+  const previous = Promise.all(ids.map((id) => jobMutationTails.get(id)));
+  const gate = Promise.withResolvers<void>();
+  const tail = previous.then(() => gate.promise);
+  for (const id of ids) jobMutationTails.set(id, tail);
+  try {
+    await previous;
+    return await operation();
+  } finally {
+    gate.resolve();
+    for (const id of ids) if (jobMutationTails.get(id) === tail) jobMutationTails.delete(id);
+  }
 }
 
 function payloadJobIds(payload: OwnedPayload | null) {
-  return [payload?.jobId, ...unknownList(payload?.albumGroupJobIds)].filter(
-    (value): value is string => typeof value === "string" && value.length > 0,
-  );
+  const ids = [payload?.jobId, ...unknownList(payload?.albumGroupJobIds)];
+  return [...new Set(ids.filter((id): id is string => typeof id === "string" && id.length > 0))];
 }
 
 function payloadOwners(payload: OwnedPayload | null) {
@@ -178,29 +176,26 @@ function payloadOwners(payload: OwnedPayload | null) {
   return normalizeLockOwners(owners);
 }
 
+// The payload may move to another job or owner while its locks are awaited,
+// so it is resolved again under them and the locks are retaken when it did.
 export async function withDownloadPayloadMutation<Payload extends OwnedPayload, T>(
   payload: Payload,
   operation: (current: Payload) => T | Promise<T>,
 ) {
   for (;;) {
-    const owners = payloadOwners(resolveTransferredDownloadPayload(payload));
-    const result = await withDownloadStepLock(owners, async () => {
-      const current = resolveTransferredDownloadPayload(payload);
-      if (!payloadOwners(current).every((owner) => owners.includes(owner)))
-        return { retryLocks: true as const };
-      const jobIds = payloadJobIds(current);
-      return withInProcessJobLocks(jobIds, async () => {
-        const latest = resolveTransferredDownloadPayload(payload);
-        if (
-          !payloadOwners(latest).every((owner) => owners.includes(owner)) ||
-          !payloadJobIds(latest).every((id) => jobIds.includes(id))
-        ) {
-          return { retryLocks: true as const };
-        }
-        return { retryLocks: false as const, value: await operation(latest) };
-      });
-    });
-    if (!result.retryLocks) return result.value;
+    const expected = resolveTransferredDownloadPayload(payload);
+    const owners = payloadOwners(expected);
+    const jobIds = payloadJobIds(expected);
+    const result = await withDownloadStepLock(owners, () =>
+      withInProcessJobLocks(jobIds, async () => {
+        const current = resolveTransferredDownloadPayload(payload);
+        const locked =
+          payloadOwners(current).every((owner) => owners.includes(owner)) &&
+          payloadJobIds(current).every((id) => jobIds.includes(id));
+        return locked ? { value: await operation(current) } : null;
+      }),
+    );
+    if (result) return result.value;
   }
 }
 
@@ -240,40 +235,14 @@ function recordTransfer(
     toGeneration: to.playlistGeneration,
     toAttemptId,
     destination: downloadDestinationForJob(to),
-    track: {
-      artistName: to.artistName,
-      trackName: to.trackName,
-      albumName: to.albumName,
-      artistMbid: to.artistMbid,
-      albumMbid: to.albumMbid,
-      releaseMbid: to.releaseMbid,
-      trackMbid: to.trackMbid,
-      releaseYear: to.releaseYear,
-      durationMs: to.durationMs,
-      trackNumber: to.trackNumber,
-      discNumber: to.discNumber,
-      albumTrackCount: to.albumTrackCount,
-      albumTrackTitles: to.albumTrackTitles,
-      artistAliases: to.artistAliases,
-    },
+    track: pipelineTrackOf(to),
   };
   transfers.push(transfer);
   saveSettingStmt.run(`downloadJobTransfers:${from.id}`, JSON.stringify(transfers));
-  for (const row of db
-    .prepare<[], Pick<JobsRow, "id" | "payload">>(
-      "SELECT id, payload FROM jobs WHERE queue = 'download-pipeline' AND state IN ('pending', 'running')",
-    )
-    .all()) {
+  for (const row of queuedStepsStmt.all(from.id)) {
     const payload = parseJobPayload(row.payload);
-    if (payload?.jobId !== from.id) continue;
-    if (
-      payload.playlistId !== from.playlistId ||
-      Number(payload.playlistGeneration || 0) !== from.playlistGeneration ||
-      (payload.downloadAttemptId || null) !== fromAttemptId
-    )
-      continue;
-    const updated = applyTransfer(payload, transfer);
-    db.prepare("UPDATE jobs SET payload = ? WHERE id = ?").run(JSON.stringify(updated), row.id);
+    if (payload && belongsTo(payload, from.playlistId, from.playlistGeneration, fromAttemptId))
+      savePayloadStmt.run(JSON.stringify(applyTransfer(payload, transfer)), row.id);
   }
   db.prepare("UPDATE download_provider_work SET job_id = ?, owner_id = ? WHERE job_id = ?").run(
     to.id,
@@ -312,29 +281,10 @@ export function replaceAlbumDownloadLeaderInTransaction(
   const previousAttempt = getActiveDownloadAttemptId(jobId);
   const attempt = previousAttempt || beginDownloadAttempt(jobId);
   setActiveDownloadAttemptId(peerId, attempt);
-  const columns: (keyof DownloadJobsRow)[] = [
-    "download_source",
-    "download_client",
-    "download_client_id",
-    "release_guid",
-    "release_title",
-    "indexer_id",
-    "indexer_name",
-    "slskd_search_id",
-    "slskd_batch_id",
-    "remote_username",
-    "remote_filename",
-  ];
-  const row = db
-    .prepare<[string], DownloadJobsRow>("SELECT * FROM download_jobs WHERE id = ?")
-    .get(jobId);
-  if (!row) throw new Error("No held album peer can take over this download");
-  db.prepare(
-    `UPDATE download_jobs SET ${columns.map((column) => `${column} = ?`).join(", ")} WHERE id = ?`,
-  ).run(...columns.map((column) => row[column]), peerId);
+  copySourceStmt.run(jobId, peerId);
   recordTransfer(from, peer, previousAttempt, attempt);
   if (retainCancelled) cancelDownloadJob(jobId);
-  if (!retainCancelled) db.prepare("DELETE FROM download_jobs WHERE id = ?").run(jobId);
+  else deleteJobStmt.run(jobId);
   return {
     fromJobId: jobId,
     toJobId: peerId,

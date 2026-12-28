@@ -84,7 +84,7 @@ const keyPair = () =>
 
 const AUTHORITY = "Aurral Eden";
 
-export type Authority = { certificate: string; key: string };
+type Authority = { certificate: string; key: string };
 
 export function createAuthority(): Authority {
   const { publicKey, privateKey } = keyPair();

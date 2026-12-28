@@ -10,6 +10,8 @@
         ".tests/**/*.oracle.ts",
         "eden/catalogue/record.ts",
         "eden/core.ts",
+        "eden/bench/probe.ts",
+        "eden/crash/kill.ts",
         "eden/standins/*.ts",
         "eden/plugins/**/*.js",
         "web/*.js",
@@ -29,7 +31,7 @@
       "entry": ["src/hosted/entry.ts", "public/*.js"]
     },
     "docs": {
-      "entry": ["functions/_middleware.js", "src/scripts/*.js"]
+      "entry": ["functions/_middleware.js"]
     },
     "hosted": {
       "entry": ["asset-worker.ts"]

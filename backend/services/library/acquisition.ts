@@ -16,6 +16,7 @@ import {
   jobMatchesTrack,
   summarizeAlbum,
 } from "../albumJobs.ts";
+import { isAlbumMonitored } from "../albumOwnership.ts";
 import { hasPermission } from "../auth.ts";
 import { recordTrackJobQueued } from "../aurralHistoryService.ts";
 import { restoreDownloadJobCancellations } from "../downloadJobs/downloadCancellation.ts";
@@ -113,8 +114,8 @@ type FinishedAlbum = MappedLibraryAlbum & {
   albumStatus: AlbumSummary;
   status: "available" | "queued" | "blocked" | "inLibrary";
 };
-export type AlbumAddResult = FinishedAlbum | LibraryFailure;
-export type MonitoredAlbumAddResult = FinishedAlbum | SkippedAlbumAdd | LibraryFailure;
+type AlbumAddResult = FinishedAlbum | LibraryFailure;
+type MonitoredAlbumAddResult = FinishedAlbum | SkippedAlbumAdd | LibraryFailure;
 
 const albumAddInflight = new Map<string, Promise<AlbumAddResult>>();
 
@@ -686,12 +687,6 @@ function setAlbumMonitored(album: LibraryAlbumRecord, monitored: boolean) {
       entityId: album.id,
       monitorMode: monitored ? "monitored" : "unmonitored",
     });
-    upsertLibraryAlbum({
-      identityKey: album.identityKey,
-      artistId: album.artistId,
-      title: album.title,
-      metadata: { ...album.metadata, monitored },
-    });
     setAlbumTracksMonitoredStmt.run(monitored ? 1 : 0, album.id);
   }).immediate();
   invalidateLibraryQueryCache({ persistedGenres: false });
@@ -951,7 +946,6 @@ function persistAlbumTrack(
   prepared: ReturnType<typeof prepareTrackForSave>,
   artist: LibraryArtistProjection,
   payload: ValidatedAlbumPayload,
-  monitored: boolean,
 ) {
   const { track, identityKey, durationMs, credits } = prepared;
   const credit = resolveTrackCredits(track, artist, payload);
@@ -979,7 +973,7 @@ function persistAlbumTrack(
     trackId: trackRecord.id,
     discNumber: track.mediumNumber || 1,
     trackNumber,
-    monitored,
+    monitored: true,
   });
   return trackRecord.id;
 }
@@ -1011,14 +1005,15 @@ function resolveTrackListRule(
   return LIBRARY_TRACK_LIST_RULE;
 }
 
-const resolveAlbumMonitorMode = (
+function resolveAlbumMonitorMode(
   options: AlbumAddOptions,
   userRequest: boolean,
   existingId: string | undefined,
-) =>
-  options.monitorMode ||
-  (userRequest ? "monitored" : getLibraryManagementEntry("album", existingId)?.monitorMode) ||
-  null;
+) {
+  if (options.monitorMode) return options.monitorMode;
+  const entry = userRequest ? null : getLibraryManagementEntry("album", existingId);
+  return (isAlbumMonitored(entry) && entry?.monitorMode) || "monitored";
+}
 
 const textOrNull = (value: string | null | undefined) => value || null;
 
@@ -1049,9 +1044,7 @@ function saveValidatedAlbum(
     metadata: {
       id: normalizedAlbumMbid,
       foreignAlbumId: normalizedAlbumMbid,
-      librarySource: "aurral",
       added: existing?.addedAt || new Date().toISOString(),
-      monitored: options.monitored !== false,
       trackListComplete: true,
       edition,
       requestedRelease: releaseId,
@@ -1069,10 +1062,10 @@ function saveValidatedAlbum(
   });
 
   const trackIds = preparedTracks.map((prepared) =>
-    persistAlbumTrack(albumRecord.id, prepared, artist, payload, options.monitored !== false),
+    persistAlbumTrack(albumRecord.id, prepared, artist, payload),
   );
   if (userRequest && !wasMonitored) setAlbumTracksMonitoredStmt.run(1, albumRecord.id);
-  else if (!wasMonitored && options.monitored !== false) {
+  else if (!wasMonitored) {
     for (const trackId of trackIds) setMissingAlbumTrackMonitoredStmt.run(albumRecord.id, trackId);
   }
   setLibraryManagement({
@@ -1145,7 +1138,7 @@ function isTrackedComplete(
     setLibraryManagement({
       entityKind: "album",
       entityId: tracked.existing.id,
-      monitorMode: monitorMode || null,
+      monitorMode: monitorMode || "none",
     });
   }
   return (

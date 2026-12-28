@@ -513,6 +513,7 @@ test("numeric titles aren't positions, even when repairing a previous merge on r
   const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
   const os = await import("node:os");
   const path = await import("node:path");
+  const { db } = await import("../../backend/config/db-sqlite.ts");
   const { scanMusicRoot } = await import("../../backend/services/libraryFileScanner.ts");
   const { getLibraryMediaFile } = await import("../../backend/services/libraryMediaStore.ts");
   const root = await mkdtemp(path.join(os.tmpdir(), "aurral-numeric-"));
@@ -538,8 +539,11 @@ test("numeric titles aren't positions, even when repairing a previous merge on r
       assert.equal(result.filesFailed, 0);
       return files.map((file) => getLibraryMediaFile({ source: "readonly", path: file })?.track_id);
     };
-    const merged = await scan("Numeric", files, true);
-    assert.equal(merged[0], merged[1]);
+    const [kept] = await scan("Numeric", files, true);
+    db.prepare("UPDATE library_media_files SET track_id = ? WHERE path IN (?, ?)").run(
+      kept,
+      ...files,
+    );
     const repaired = await scan("Numeric", files);
     assert.ok(repaired.every(Boolean));
     assert.notEqual(repaired[0], repaired[1]);

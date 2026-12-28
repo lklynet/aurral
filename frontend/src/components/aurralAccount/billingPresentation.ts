@@ -6,7 +6,7 @@ export type BillingAction =
   | { kind: "setup-connect"; label: string; primary: true; external: false }
   | { kind: "hub-link"; label: string; primary: boolean; external: true };
 
-export interface ConnectBillingView {
+interface ConnectBillingView {
   label: string;
   status: { text: string; tone: "ok" | "warning" | "danger" } | null;
   help: string;

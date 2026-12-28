@@ -18,6 +18,7 @@ const [state, { db }, { dbOps }, { downloadTracker }, ownership, cancellation, l
     () => import("../../backend/services/downloadJobs/downloadCancellation.ts"),
     () => import("../../backend/services/libraryMediaStore.ts"),
   );
+const { setLibraryManagement } = await import("../../backend/services/libraryManagementStore.ts");
 beforeEach(() => {
   resetDatabase(db);
   downloadTracker.clearAll();
@@ -259,16 +260,18 @@ test("albums of one artist that share a title download into their own folders, e
     mbid: "weezer",
     name: "Weezer",
   });
-  const album = (group: string, title: string, releaseDate: string, disambiguation = "") =>
-    libraryStore.upsertLibraryAlbum({
+  const album = (group: string, title: string, releaseDate: string, disambiguation = "") => {
+    const { id } = libraryStore.upsertLibraryAlbum({
       identityKey: `release-group:${group}`,
       mbid: group,
       releaseGroupMbid: group,
       artistId: artist.id,
       title,
       releaseDate,
-      metadata: { librarySource: "aurral", disambiguation },
+      metadata: { disambiguation },
     });
+    setLibraryManagement({ entityKind: "album", entityId: id, monitorMode: "monitored" });
+  };
   album("blue", "Weezer", "1994-05-10");
   album("green", "Weezer", "2001-05-15", "Green Album");
   const destination = (albumMbid: string) =>

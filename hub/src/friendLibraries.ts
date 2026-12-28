@@ -7,13 +7,13 @@ import {
 } from "../../lib/connectTokens.ts";
 import { normalizeHandle } from "./handles.ts";
 
-export type LinkedContext = {
+type LinkedContext = {
   id: string;
   instance_id: string;
   account_id: string;
 };
 
-export type OutgoingLibraryShare = {
+type OutgoingLibraryShare = {
   id: string;
   handle: string;
   accountId: string;

@@ -1,9 +1,5 @@
 import { dbOps } from "../db/helpers/index.ts";
-import {
-  buildStableImageProxyUrl,
-  fetchRemoteImage,
-  warmPublicImageUrl,
-} from "./imageProxyService.ts";
+import { buildStableImageProxyUrl, fetchRemoteImage } from "./imageProxyService.ts";
 import { findItunesAlbumCover } from "./apiClients/itunes.ts";
 import { getAlbumByMbid, isMetadataNotFoundError } from "./providers/metadataProvider.ts";
 import { selectAlbumCover } from "./imageRanking.ts";
@@ -23,8 +19,6 @@ const releaseGroupCoverRequests = new Map<
   string,
   ReturnType<typeof fetchReleaseGroupCoverUncached>
 >();
-
-export { warmPublicImageUrl };
 
 // An artist file and a search answer take each album's cover from the same
 // build as its album file. A row they list without a cover names itself here,
@@ -63,7 +57,7 @@ const getCachedUrl = (cacheKey: string) => {
   return undefined;
 };
 
-export const savedReleaseGroupCoverUrl = (releaseGroupMbid: string) =>
+const savedReleaseGroupCoverUrl = (releaseGroupMbid: string) =>
   getCachedUrl(`${RG_CACHE_PREFIX}${releaseGroupMbid}`) || null;
 
 export const rememberReleaseGroupCoverUrl = (

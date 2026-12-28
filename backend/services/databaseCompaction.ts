@@ -16,12 +16,14 @@ const VACUUM_BUSY_TIMEOUT_MS = 60_000;
 // Run every table's statistics, not only those this connection has queried.
 const OPTIMIZE_ALL_TABLES = 0x10002;
 
+export const refreshQueryStatistics = () => db.pragma(`optimize(${OPTIMIZE_ALL_TABLES})`);
+
 const compactorPath = resolveRuntimeEntry(import.meta.url, "./databaseCompactor.ts");
 
 const busy = db.prepare(`SELECT 1 FROM jobs WHERE state='running'
   AND queue IN ('library-scan','library-files','download-pipeline','audio-analysis') LIMIT 1`);
 
-export type DatabaseCompactionResult = {
+type DatabaseCompactionResult = {
   vacuumed: boolean;
   deferred?: "playback" | "busy" | "disk-space";
   sizeBefore: number;
@@ -79,7 +81,7 @@ export async function compactDatabase({
   minFreeBytes?: number;
   roomToVacuum?: (usedBytes: number) => boolean;
 } = {}): Promise<DatabaseCompactionResult> {
-  db.pragma(`optimize(${OPTIMIZE_ALL_TABLES})`);
+  refreshQueryStatistics();
   const before = pageStats(db);
   const skip = (deferred?: DatabaseCompactionResult["deferred"]) => ({
     vacuumed: false,

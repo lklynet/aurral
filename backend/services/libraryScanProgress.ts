@@ -12,7 +12,7 @@ const storedProgressSchema = v.object({
 });
 
 type StoredProgress = v.InferOutput<typeof storedProgressSchema>;
-export type LibraryScanProgress = Omit<StoredProgress, "jobId">;
+type LibraryScanProgress = Omit<StoredProgress, "jobId">;
 
 export function readLibraryScanProgress(jobId: number): LibraryScanProgress | null {
   const stored = dbOps.getJSONSetting(LIBRARY_SCAN_PROGRESS_KEY, storedProgressSchema);

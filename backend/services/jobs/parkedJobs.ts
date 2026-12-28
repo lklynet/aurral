@@ -19,7 +19,7 @@ const settleStatement = db.prepare<{ id: number; runAt: number; patch: string }>
   WHERE id = @id AND state = 'pending' AND attempts = 0
 `);
 
-export type ParkedJob = { id: number; runAt: number; payload: JsonObject };
+type ParkedJob = { id: number; runAt: number; payload: JsonObject };
 export type Move = { id: number; runAt: number; patch: JsonObject };
 export type Wake = number | { id: number; patch?: JsonObject };
 

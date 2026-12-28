@@ -109,6 +109,22 @@ const run = (command: string, args: string[], cwd = repo, env: NodeJS.ProcessEnv
     env: { ...process.env, ...env },
   });
 
+// GitHub and Apple's timestamp service, which signing calls for every file, can
+// drop out for a minute or two. electron-builder gives up on signing sooner.
+const RETRY_DELAYS_MS = process.env.CI ? [30_000, 120_000] : [];
+
+const withRetries = async <T>(name: string, task: () => T | Promise<T>) => {
+  for (const delay of RETRY_DELAYS_MS) {
+    try {
+      return await task();
+    } catch (error) {
+      console.warn(`${name} failed, trying again in ${delay / 1000}s:`, error);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+  return task();
+};
+
 const lookup = <T>(table: Record<string, T>, name: string) => {
   const value = table[target];
   if (value === undefined) throw new Error(`No ${name} build for ${target}`);
@@ -117,13 +133,19 @@ const lookup = <T>(table: Record<string, T>, name: string) => {
 
 const sha256Of = (file: string) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
+const fetchFile = (url: string) =>
+  withRetries(url, async () => {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`Download failed (${response.status}): ${url}`);
+    return Buffer.from(await response.arrayBuffer());
+  });
+
 const download = async (url: string, sha256: string) => {
   const file = path.join(cache, `${sha256.slice(0, 16)}-${path.basename(new URL(url).pathname)}`);
   if (fs.existsSync(file) && sha256Of(file) === sha256) return file;
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Download failed (${response.status}): ${url}`);
+  const content = await fetchFile(url);
   fs.mkdirSync(cache, { recursive: true });
-  fs.writeFileSync(file, new Uint8Array(await response.arrayBuffer()));
+  fs.writeFileSync(file, content);
   const actual = sha256Of(file);
   if (actual !== sha256) {
     fs.rmSync(file);
@@ -133,9 +155,8 @@ const download = async (url: string, sha256: string) => {
 };
 
 const checksumFrom = async (sumsUrl: string, name: string) => {
-  const response = await fetch(sumsUrl);
-  if (!response.ok) throw new Error(`Download failed (${response.status}): ${sumsUrl}`);
-  const line = (await response.text())
+  const line = (await fetchFile(sumsUrl))
+    .toString()
     .split("\n")
     .map((entry) => entry.trim().split(/\s+/))
     .find(([, file]) => file === name);
@@ -361,14 +382,16 @@ const bootServer = async (node: string) => {
   if (!ready) throw new Error("The staged server did not start");
 };
 
-const electronBinary = () => {
+const electronBinary = async () => {
   const root = path.join(desktop, "node_modules", "electron");
-  run(process.execPath, [path.join(root, "install.js")]);
+  await withRetries("Electron download", () =>
+    run(process.execPath, [path.join(root, "install.js")]),
+  );
   return path.join(root, "dist", fs.readFileSync(path.join(root, "path.txt"), "utf8").trim());
 };
 
 const verifyServer = async () => {
-  const node = bundlesNode ? path.join(bin, "node") : electronBinary();
+  const node = bundlesNode ? path.join(bin, "node") : await electronBinary();
   run(
     node,
     [
@@ -394,7 +417,9 @@ const stableTags = () =>
     .map((line) => line.split("refs/tags/")[1] ?? "");
 
 const appVersion =
-  nightly && nightly.major === undefined ? nightlyAppVersion(nightly.run, stableTags()) : version;
+  nightly && nightly.major === undefined
+    ? nightlyAppVersion(nightly.run, await withRetries("Reading tags", stableTags))
+    : version;
 
 const frontendEnv = {
   VITE_APP_VERSION: version,
@@ -410,23 +435,25 @@ if (bundlesNode) await stageNode();
 await stageYtdlp();
 await stageFfmpeg();
 await verifyServer();
-run(
-  "pnpm",
-  [
-    "exec",
-    "electron-builder",
-    "--config",
-    "electron-builder.json",
-    "--publish",
-    publish,
-    `-c.extraMetadata.version=${appVersion}`,
-    `-c.extraMetadata.aurralVersion=${version}`,
-    ...(nightly ? ["-c.publish.channel=nightly"] : []),
-    ...(signAdHoc ? ["-c.mac.identity=-", "-c.extraMetadata.aurralMacSelfReplace=true"] : []),
-    ...(signingEnv.CSC_LINK ? ["-c.forceCodeSigning=true"] : []),
-    // A per-user Windows install goes in a folder named after the package, not the product.
-    ...(isWindows ? ["-c.extraMetadata.name=Aurral"] : []),
-  ],
-  desktop,
-  signingEnv,
+await withRetries("Packaging", () =>
+  run(
+    "pnpm",
+    [
+      "exec",
+      "electron-builder",
+      "--config",
+      "electron-builder.json",
+      "--publish",
+      publish,
+      `-c.extraMetadata.version=${appVersion}`,
+      `-c.extraMetadata.aurralVersion=${version}`,
+      ...(nightly ? ["-c.publish.channel=nightly"] : []),
+      ...(signAdHoc ? ["-c.mac.identity=-", "-c.extraMetadata.aurralMacSelfReplace=true"] : []),
+      ...(signingEnv.CSC_LINK ? ["-c.forceCodeSigning=true"] : []),
+      // A per-user Windows install goes in a folder named after the package, not the product.
+      ...(isWindows ? ["-c.extraMetadata.name=Aurral"] : []),
+    ],
+    desktop,
+    signingEnv,
+  ),
 );

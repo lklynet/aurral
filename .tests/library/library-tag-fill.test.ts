@@ -714,6 +714,29 @@ test("a file's track number picks the edition that fills its tags, and a positio
   assert.deepEqual(await readFile(otherEdition), otherEditionBytes);
 });
 
+test("a file at a track's place fills its tags when the title only adds a label, not when it names another version", async () => {
+  const track = (file: string, title: string, number: string) =>
+    makeTrack(path.join(root, "Fill Artist", "Fill Album", file), {
+      artist: "Fill Artist",
+      album: "Fill Album",
+      title,
+      track: number,
+    });
+  const labeled = await track(
+    "01 - Song One (Album Version).flac",
+    "Song One (Album Version)",
+    "1",
+  );
+  const live = await track("02 - Song Two (Live).flac", "Song Two (Live)", "2");
+  await scanMusicRoot({ rootPath: root, source: "aurral" });
+  const liveBytes = await readFile(live);
+
+  await checkAndRun(await operations.startCleanup());
+
+  assert.equal((await parseFile(labeled)).common.mbRecordingId, recording(1));
+  assert.deepEqual(await readFile(live), liveBytes);
+});
+
 test("a track that fits another edition's length takes that edition, and a guest keeps an unfilled artist name", async () => {
   const radioTrack = await makeTrack(
     path.join(root, "Fill Artist", "Fill Album", "02 - Song Two.flac"),

@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { db } from "../../config/db-sqlite.ts";
+import { syncLibraryRollups } from "../../config/library-rollups.ts";
 import {
   syncAlbumGenreIndex,
   syncArtistGenreIndex,
@@ -12,7 +14,8 @@ import {
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { artistMbidsFromTag, isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
-import { isSameSongAtPlace, MATCH_POLICY, readIsrc } from "../trackMatching/nativeMatcher.ts";
+import { readIsrc } from "../trackMatching/nativeMatcher.ts";
+import { isSameSongAtPlace } from "../trackMatching/songIdentity.ts";
 import { readRawLibraryMetadata } from "../libraryMetadata.ts";
 import {
   removeLibrarySearchDocument,
@@ -40,6 +43,7 @@ import {
   isSameSong,
   isScanSearchSynced,
   markScanSearchSynced,
+  queueBatchSearchTrack,
   MBID_GLOB,
   MBID_PATTERN,
   moveLibraryArtistMarks,
@@ -166,10 +170,16 @@ const albumTitles = (json: string) => {
     : [];
 };
 
-export function getUnresolvedLibraryArtists() {
+// A lookup that found nothing waits until the artist's name or albums change,
+// or a full scan asks again.
+export function getUnresolvedLibraryArtists({ retry = false }: { retry?: boolean } = {}) {
   return db
-    .prepare<[], Pick<LibraryArtistsRow, "id" | "name"> & { albums: string }>(
-      `SELECT artist.id, artist.name, json_group_array(DISTINCT album.title) AS albums
+    .prepare<
+      [],
+      Pick<LibraryArtistsRow, "id" | "name"> & { albums: string; lookedUpFor: string | null }
+    >(
+      `SELECT artist.id, artist.name, json_group_array(DISTINCT album.title) AS albums,
+       CASE WHEN json_valid(artist.metadata_json) THEN json_extract(artist.metadata_json, '$.mbidLookup') END AS lookedUpFor
      FROM library_artists AS artist
      JOIN library_albums AS album ON album.artist_id = artist.id
      JOIN library_media_files AS media ON media.album_id = album.id AND media.available = 1
@@ -180,7 +190,23 @@ export function getUnresolvedLibraryArtists() {
      ORDER BY artist.id`,
     )
     .all()
-    .map((artist) => ({ ...artist, albums: albumTitles(artist.albums) }));
+    .flatMap(({ lookedUpFor, ...artist }) => {
+      const albums = albumTitles(artist.albums).sort();
+      const basis = createHash("sha1")
+        .update(JSON.stringify([artist.name, albums]))
+        .digest("hex");
+      return retry || lookedUpFor !== basis ? [{ ...artist, albums, basis }] : [];
+    });
+}
+
+export function noteLibraryArtistLookup(artistId: number, basis: string) {
+  db.prepare<[string, number]>(
+    `UPDATE library_artists
+     SET metadata_json = json_set(
+       CASE WHEN NOT json_valid(metadata_json) THEN '{}' WHEN json_type(metadata_json) = 'object' THEN metadata_json ELSE '{}' END,
+       '$.mbidLookup', ?)
+     WHERE id = ?`,
+  ).run(basis, artistId);
 }
 
 export function assignLibraryArtistMbid(artistId: number, mbid: string) {
@@ -203,6 +229,7 @@ export function assignLibraryArtistMbid(artistId: number, mbid: string) {
       .get(key, mbid, key);
     if (resolved) {
       mergeLibraryArtistInto(fallback, resolved, { syncSearch: true });
+      syncLibraryRollups(db);
       return resolved;
     }
     moveLibraryArtistMarks(fallback.identity_key, key);
@@ -214,6 +241,7 @@ export function assignLibraryArtistMbid(artistId: number, mbid: string) {
       indexScanResolvedArtist(updated);
       syncArtistGenreIndex(db, updated);
     }
+    syncLibraryRollups(db);
     return fallback;
   })();
   if (artist) invalidateLibraryCache();
@@ -242,6 +270,7 @@ export function setLibraryArtistMbid(artistId: number, mbid: string | null) {
       ).run(stringify({ ...targetMetadata, mbidSource: "manual" }), now(), target.id);
       const updatedTarget = selectArtistByIdStmt.get(target.id);
       if (updatedTarget) syncArtistGenreIndex(db, updatedTarget);
+      syncLibraryRollups(db);
       return { artist: updatedTarget, mergedArtistId: artist.id };
     }
     moveLibraryArtistMarks(artist.identity_key, key);
@@ -253,6 +282,7 @@ export function setLibraryArtistMbid(artistId: number, mbid: string | null) {
     ).run(key, mbid || null, stringify({ ...kept, mbidSource: "manual" }), now(), artist.id);
     const updatedArtist = selectArtistByIdStmt.get(artist.id);
     if (updatedArtist) syncArtistGenreIndex(db, updatedArtist);
+    syncLibraryRollups(db);
     return { artist: updatedArtist };
   })();
   if (result.artist) {
@@ -800,7 +830,7 @@ function normalizeUpsertTrackInput(options: UpsertLibraryTrackOptions) {
     trackArtistMbidsJson: normalizedArtistMbids.length
       ? JSON.stringify(normalizedArtistMbids)
       : null,
-    metadataText: stringify(options.metadata ?? null),
+    metadataText: stringify(options.metadata),
     monitored: options.monitored !== false,
     syncSearch: options.syncSearch !== false,
   };
@@ -813,7 +843,9 @@ export function upsertLibraryTrack(options: UpsertLibraryTrackOptions) {
   const { row, changed } = runInTransaction(() => {
     const existing = selectTrackByKeyStmt.get(input.key);
     if (existing && isTrackUnchanged(existing, input)) {
-      if (input.syncSearch) syncLibrarySearchTrack(existing.id);
+      if (input.syncSearch && !queueBatchSearchTrack(existing.id)) {
+        syncLibrarySearchTrack(existing.id);
+      }
       return { row: existing, changed: false };
     }
     const upserted = upsertLibraryTrackStmt.get(
@@ -830,7 +862,9 @@ export function upsertLibraryTrack(options: UpsertLibraryTrackOptions) {
     );
     if (!upserted) throw new Error(`Failed to upsert library track: ${input.key}`);
     syncTrackGenreIndex(db, upserted, undefined, !existing);
-    if (input.syncSearch) syncLibrarySearchTrack(upserted.id);
+    if (input.syncSearch && !queueBatchSearchTrack(upserted.id)) {
+      syncLibrarySearchTrack(upserted.id);
+    }
     return { row: upserted, changed: true };
   });
   if (changed) invalidateLibraryCache();
@@ -853,6 +887,13 @@ const updateAlbumTrackPositionStmt = db.prepare<[number, number, number, number,
      WHERE media.track_id = link.track_id AND media.album_id = link.album_id
        AND media.available = 1 AND media.path != ?
    )`,
+);
+const markAlbumTrackSavedStmt = db.prepare<{
+  albumId: number;
+  trackId: number;
+}>(
+  `UPDATE library_album_tracks SET saved = 1
+   WHERE album_id = @albumId AND track_id = @trackId AND saved = 0`,
 );
 const insertAlbumTrackLinkStmt = db.prepare<[number, number, number, number, number, number]>(
   `INSERT OR IGNORE INTO library_album_tracks
@@ -881,6 +922,8 @@ type AlbumTrackLink = {
   trackNumber?: number;
   monitored?: boolean;
   position?: "append" | "keep" | { fromFile: string };
+  // A person put the song on the album, so it stays there without its file.
+  saved?: true;
   syncSearch?: boolean;
 };
 
@@ -922,8 +965,11 @@ function writeAlbumTrackLink({
 export function linkLibraryAlbumTrack(link: AlbumTrackLink) {
   const changed = runInTransaction(() => {
     const written = writeAlbumTrackLink(link);
+    if (link.saved) markAlbumTrackSavedStmt.run({ albumId: link.albumId, trackId: link.trackId });
     if (written) touchLibraryAlbum(link.albumId);
-    if (link.syncSearch !== false) syncLibrarySearchTrack(link.trackId);
+    if (link.syncSearch !== false && !queueBatchSearchTrack(link.trackId)) {
+      syncLibrarySearchTrack(link.trackId);
+    }
     return written;
   });
   if (changed) invalidateLibraryCache();
@@ -960,8 +1006,8 @@ export function rekeyLibraryTrack(trackId: number, identityKey: string | null) {
         return { id, changed: true };
       }
       db.prepare<[number, number, number]>(
-        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, monitored, created_at)
-       SELECT link.album_id, ?, link.disc_number, link.track_number, link.monitored, link.created_at
+        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, monitored, saved, created_at)
+       SELECT link.album_id, ?, link.disc_number, link.track_number, link.monitored, link.saved, link.created_at
        FROM library_album_tracks AS link
        WHERE link.track_id = ? AND NOT EXISTS (
          SELECT 1 FROM library_album_tracks AS kept
@@ -969,12 +1015,14 @@ export function rekeyLibraryTrack(trackId: number, identityKey: string | null) {
        )`,
       ).run(target.id, id, target.id);
       db.prepare<[number, number]>(
-        `UPDATE library_album_tracks
-         SET monitored = 1
-         WHERE track_id = ? AND album_id IN (
-           SELECT album_id FROM library_album_tracks WHERE track_id = ? AND monitored = 1
-         )`,
-      ).run(target.id, id);
+        `UPDATE library_album_tracks AS kept
+         SET monitored = MAX(kept.monitored, merged.monitored), saved = MAX(kept.saved, merged.saved)
+         FROM (
+           SELECT album_id, MAX(monitored) AS monitored, MAX(saved) AS saved
+           FROM library_album_tracks WHERE track_id = ? GROUP BY album_id
+         ) AS merged
+         WHERE kept.track_id = ? AND kept.album_id = merged.album_id`,
+      ).run(id, target.id);
       db.prepare<[number, number]>(
         "UPDATE library_media_files SET track_id = ? WHERE track_id = ?",
       ).run(target.id, id);
@@ -1034,8 +1082,8 @@ export function rekeyLibraryAlbum(albumId: number, identityKey: string | null) {
         return { id, changed: true };
       }
       db.prepare<[number, number, number]>(
-        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, monitored, created_at)
-       SELECT ?, link.track_id, link.disc_number, link.track_number, link.monitored, link.created_at
+        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, monitored, saved, created_at)
+       SELECT ?, link.track_id, link.disc_number, link.track_number, link.monitored, link.saved, link.created_at
        FROM library_album_tracks AS link
        WHERE link.album_id = ? AND NOT EXISTS (
          SELECT 1 FROM library_album_tracks AS kept
@@ -1044,12 +1092,14 @@ export function rekeyLibraryAlbum(albumId: number, identityKey: string | null) {
        )`,
       ).run(target.id, id, target.id);
       db.prepare<[number, number]>(
-        `UPDATE library_album_tracks
-         SET monitored = 1
-         WHERE album_id = ? AND track_id IN (
-           SELECT track_id FROM library_album_tracks WHERE album_id = ? AND monitored = 1
-         )`,
-      ).run(target.id, id);
+        `UPDATE library_album_tracks AS kept
+         SET monitored = MAX(kept.monitored, merged.monitored), saved = MAX(kept.saved, merged.saved)
+         FROM (
+           SELECT track_id, MAX(monitored) AS monitored, MAX(saved) AS saved
+           FROM library_album_tracks WHERE album_id = ? GROUP BY track_id
+         ) AS merged
+         WHERE kept.album_id = ? AND kept.track_id = merged.track_id`,
+      ).run(id, target.id);
       db.prepare<[number, number]>(
         "UPDATE library_media_files SET album_id = ? WHERE album_id = ?",
       ).run(target.id, id);
@@ -1327,20 +1377,10 @@ type AlbumTrackQuery = {
   durationMs?: number | null;
 };
 
-// Similar titles at one position are different songs when their ISRCs differ
-// or their files run to different lengths.
-function conflictsWithFile(track: MatchableTrack, query: AlbumTrackQuery) {
-  if (
-    track.file_duration_ms &&
-    query.durationMs &&
-    Math.abs(track.file_duration_ms - query.durationMs) > MATCH_POLICY.maxDurationGapMs
-  )
-    return true;
-  if (!query.isrc) return false;
+const listedIsrc = (track: MatchableTrack) => {
   const { tags } = readRawLibraryMetadata(track.metadata_json);
-  const listedIsrc = isRecord(tags) ? readIsrc(tags.isrcs) : null;
-  return Boolean(listedIsrc && listedIsrc !== query.isrc);
-}
+  return isRecord(tags) ? readIsrc(tags.isrcs) : null;
+};
 
 // A file without a recording ID is the album's song at its place, even
 // spelled another way, or with its title when either has no place; the
@@ -1363,8 +1403,14 @@ export function matchLibraryAlbumTrack<T extends MatchableTrack>(
                   titles.some(
                     (candidate) =>
                       isSameSong(entryTitle, candidate) ||
-                      (isSameSongAtPlace(entryTitle, candidate) &&
-                        !conflictsWithFile(track, query)),
+                      isSameSongAtPlace(
+                        {
+                          title: entryTitle,
+                          durationMs: track.file_duration_ms,
+                          isrc: listedIsrc(track),
+                        },
+                        { title: candidate, durationMs: query.durationMs, isrc: query.isrc },
+                      ),
                   ),
                 )
             : entryTitles.some((entryTitle) =>

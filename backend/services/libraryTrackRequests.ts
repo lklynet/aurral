@@ -18,10 +18,12 @@ import { downloadWorker } from "./downloadJobs/downloadWorker.ts";
 import { reuseTrackForPlaylist } from "./downloadJobs/fileReuse.ts";
 import { libraryManager } from "./libraryManager.ts";
 
-export function libraryDownloadIssues(user: RequestUser) {
-  const issues = downloadTracker.getLibraryIssues();
+export function libraryDownloadIssues(
+  user: RequestUser,
+  issues = downloadTracker.getLibraryIssues(),
+) {
   const history =
-    user.role === "admin"
+    user.role === "admin" || issues.length === 0
       ? null
       : dbOps.getAurralHistoryByIds(issues.map((row) => stableId("track_download", row.id)));
   return issues.map((row) => {

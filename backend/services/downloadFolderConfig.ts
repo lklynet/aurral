@@ -27,16 +27,7 @@ function resolvePathValue(raw: unknown) {
 }
 
 export function resolveEnvDownloadFolder() {
-  for (const key of [
-    "LIBRARY_FOLDER",
-    "PLAYLIST_FOLDER",
-    "WEEKLY_FLOW_FOLDER",
-    "DOWNLOAD_FOLDER",
-  ]) {
-    const resolved = resolvePathValue(process.env[key]);
-    if (resolved) return resolved;
-  }
-  return null;
+  return resolvePathValue(process.env.LIBRARY_FOLDER);
 }
 
 function isWritableDirectory(targetPath: string) {
@@ -59,10 +50,6 @@ export function resolveDefaultDownloadRoot({ dataRoot = "/data" }: { dataRoot?: 
     return path.join(dataRoot, "downloads", "aurral");
   }
   return path.join(resolveAurralDataDir(), "downloads", "aurral");
-}
-
-export function getSuggestedDownloadFolderPath() {
-  return resolveDefaultDownloadRoot();
 }
 
 export function resolveDownloadRoot(explicitRoot?: string | null) {
@@ -141,7 +128,7 @@ export function formatBrowseDisplayPath(pathValue: string) {
   return normalized.endsWith(path.sep) ? normalized : `${normalized}${path.sep}`;
 }
 
-export function normalizeSelectedFolderPath(pathValue: unknown) {
+function normalizeSelectedFolderPath(pathValue: unknown) {
   const resolved = resolvePathValue(pathValue);
   if (!resolved) {
     return null;
@@ -362,7 +349,7 @@ export function listBrowseDirectory(
     }))
     .sort((left, right) => left.name.localeCompare(right.name));
 
-  const suggestedDownloadFolder = getSuggestedDownloadFolderPath();
+  const suggestedDownloadFolder = resolveDefaultDownloadRoot();
   return {
     path: pathValue,
     displayPath: formatBrowseDisplayPath(pathValue),

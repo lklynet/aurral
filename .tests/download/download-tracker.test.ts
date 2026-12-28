@@ -170,7 +170,6 @@ test("one album pipeline reserves sibling jobs before queue handoff", async () =
     requestGroupId: "album-request",
   }));
   const jobIds = tracks.map((track) => createTrackedJob(tracker, track, "library"));
-  assert.ok(jobIds.every((value) => value != null));
   const release = await albumRelease("album-test", ["First", "Second", "Third"]);
 
   assert.equal(tracker.enqueueDownloadPipeline(requireFixture(jobIds[0]), { release }), true);
@@ -311,7 +310,6 @@ test("a queued album grab exposes durable membership without replacing track act
       "library",
     ),
   );
-  assert.ok(ids.every((value) => value != null));
   assert.equal(
     tracker.enqueueDownloadPipeline(requireFixture(ids[0]), {
       release: await albumRelease("activity-album", ["First", "Second"]),
@@ -362,7 +360,6 @@ test("failed queue handoff and attempted flags alone leave the album queued, not
       "library",
     ),
   );
-  assert.ok(ids.every((value) => value != null));
   const release = await albumRelease("failed-activity-album", ["First", "Second"]);
   assert.throws(
     () => tracker.enqueueDownloadPipeline(requireFixture(ids[0]), { release }),
@@ -625,7 +622,6 @@ test("activity write failures do not interrupt or duplicate an album handoff", a
       "library",
     ),
   );
-  assert.ok(ids.every((value) => value != null));
   const release = await albumRelease("write-failure-album", ["One", "Two"]);
   db.exec(
     "CREATE TRIGGER reject_album_activity BEFORE INSERT ON aurral_history WHEN NEW.kind = 'album_grab' BEGIN SELECT RAISE(ABORT, 'Activity unavailable'); END",
@@ -672,7 +668,6 @@ test("album grabs are skipped when only a per-track source is enabled", async ()
         "library",
       ),
     );
-    assert.ok(ids.every((value) => value != null));
 
     assert.equal(
       tracker.enqueueDownloadPipeline(requireFixture(ids[0]), {
@@ -720,7 +715,6 @@ test("album siblings return to individual searches when the leader stops mid-gra
       "library",
     ),
   );
-  assert.ok(ids.every((value) => value != null));
   assert.equal(
     tracker.enqueueDownloadPipeline(requireFixture(ids[0]), {
       release: await albumRelease("stopped-album", titles),
@@ -861,7 +855,6 @@ test("partial album fallback persists per-track mode across restart", async () =
       "library",
     ),
   );
-  assert.ok(ids.every((value) => value != null));
   const release = await albumRelease("partial-album", ["First", "Second", "Third"]);
   assert.equal(tracker.enqueueDownloadPipeline(requireFixture(ids[0]), { release }), true);
   tracker.setPending(requireFixture(ids[1]));
@@ -898,7 +891,6 @@ test("restart reuses the queued album pipeline instead of submitting another gra
       "library",
     ),
   );
-  assert.ok(ids.every((value) => value != null));
   assert.equal(
     tracker.enqueueDownloadPipeline(requireFixture(ids[0]), {
       release: await albumRelease("restart-album", ["First", "Second", "Third"]),
@@ -1283,6 +1275,16 @@ test("a worker starts no more searches than its concurrency allows", async () =>
   }
 });
 
+test("a search that ends frees its place for the next download at once", async () => {
+  const worker = localDownloadWorker(workerModule.downloadWorker);
+  const wake = vi.spyOn(worker, "wake");
+  const step = { jobId: "searched", source: "ytdlp" as const };
+  orchestratorWorker.afterPipelineJob({ ...step, phase: "download" });
+  assert.equal(wake.mock.calls.length, 0);
+  orchestratorWorker.afterPipelineJob({ ...step, phase: "search" });
+  assert.deepEqual(wake.mock.calls, [[0]]);
+});
+
 test("persists enriched album context for slskd matching", () => {
   const tracker = new DownloadTracker();
   const jobId = createTrackedJob(
@@ -1419,6 +1421,31 @@ test("keeps valid pending upgrade jobs on restart, drops orphaned ones, and upda
   assert.equal(afterOrphanReload.getJob(firstId)?.finalPath, "/library/Song.flac");
   assert.equal(afterOrphanReload.getJob(firstId)?.downloadSource, "ytdlp");
   assert.equal(afterOrphanReload.getJob(secondId)?.qualityTier, "flac-standard");
+});
+
+test("a job released from its pipeline forgets the batch an older version stored", () => {
+  const tracker = new DownloadTracker();
+  const id = createTrackedJob(tracker, { artistName: "Artist", trackName: "Batch" }, "library");
+  db.prepare("UPDATE download_jobs SET slskd_batch_id = 'old-batch' WHERE id = ?").run(id);
+  tracker.releaseFromPipeline(id);
+  assert.equal(trackedJob(tracker, id).slskdBatchId, null);
+});
+
+test("an upgrade an album search was holding keeps its place in the queue across restart", () => {
+  const tracker = new DownloadTracker();
+  const queueUpgrade = (trackName: string) => {
+    const id = createTrackedJob(tracker, { artistName: "Artist", trackName }, "library");
+    tracker.setDone(id, `/library/${trackName}.mp3`, "Album");
+    return requireFixture(tracker.addUpgradeJob(trackedJob(tracker, id)));
+  };
+  const [first, held] = ["First", "Held"].map(queueUpgrade);
+  assert.ok(first && held);
+  tracker.setAlbumGrabAttempted(held, true);
+  tracker.setDownloading(held);
+
+  const restarted = new DownloadTracker();
+  assert.equal(trackedJob(restarted, held).status, "pending");
+  assert.equal(restarted.getNextPending()?.id, first);
 });
 
 test("a stored job reads as failed when it is done without a file or has an unknown status", () => {

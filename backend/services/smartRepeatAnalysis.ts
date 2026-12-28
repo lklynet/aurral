@@ -57,10 +57,7 @@ function analyzeRepeat(samples: Float32Array): BeatPlan | null {
   const bars = grid.flatMap(({ start }, i) =>
     i % 4 === 0 ? [{ start, duration: (grid[i + 4]?.start ?? duration) - start }] : [],
   );
-  return jukeboxPlan(
-    { beats: grid, bars, segments, tatums: grid, sections: [{ start: 0, duration }] },
-    bpm,
-  );
+  return jukeboxPlan({ beats: grid, bars, segments }, bpm);
 }
 
 const windowSeconds = 480;

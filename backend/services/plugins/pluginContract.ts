@@ -14,28 +14,27 @@ export const PLUGIN_HOST_FEATURES = [
   "libraryEvents",
   "playbackEvents",
   "playerControl",
+  "libraryArtwork",
+  "downloadReview",
 ] as const;
-
-export type PluginHostFeature = (typeof PLUGIN_HOST_FEATURES)[number];
 
 export const PLUGIN_SECTION_PLACEMENTS = ["artist", "album", "playlist", "discover"] as const;
 export type PluginSectionPlacement = (typeof PLUGIN_SECTION_PLACEMENTS)[number];
 
 export const PLUGIN_SEARCH_KINDS = ["page", "track", "artist", "album", "playlist"] as const;
-export type PluginSearchKind = (typeof PLUGIN_SEARCH_KINDS)[number];
 
 export const PLUGIN_PAGE_TIMEOUT_MS = 5_000;
 export const PLUGIN_SECTION_TIMEOUT_MS = 5_000;
 export const PLUGIN_SEARCH_TIMEOUT_MS = 2_500;
-export const PLUGIN_MAX_PAGE_SECTIONS = 12;
-export const PLUGIN_MAX_CONTEXT_SECTIONS = 4;
-export const PLUGIN_MAX_SECTION_ITEMS = 50;
-export const PLUGIN_MAX_ITEM_TRACK_IDS = 200;
-export const PLUGIN_MAX_PAGE_TRACK_IDS = 1000;
-export const PLUGIN_MAX_ROW_ACTIONS = 3;
+const PLUGIN_MAX_PAGE_SECTIONS = 12;
+const PLUGIN_MAX_CONTEXT_SECTIONS = 4;
+const PLUGIN_MAX_SECTION_ITEMS = 50;
+const PLUGIN_MAX_ITEM_TRACK_IDS = 200;
+const PLUGIN_MAX_PAGE_TRACK_IDS = 1000;
+const PLUGIN_MAX_ROW_ACTIONS = 3;
 export const PLUGIN_MAX_SEARCH_RESULTS = 5;
 export const PLUGIN_MAX_FORM_FIELDS = 20;
-export const PLUGIN_MAX_PAGE_PAYLOAD_BYTES = 512 * 1024;
+const PLUGIN_MAX_PAGE_PAYLOAD_BYTES = 512 * 1024;
 
 export const pluginText = (max: number) =>
   v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(max));
@@ -54,15 +53,15 @@ export const pluginPageKey = v.pipe(
   v.check((value) => !value.includes("..") && !value.includes("//"), "invalid page key"),
 );
 
-export const pluginPositiveInt = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
+const pluginPositiveInt = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
 
-export const pluginMbid = v.pipe(
+const pluginMbid = v.pipe(
   v.string(),
   v.trim(),
   v.regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/),
 );
 
-export const pluginSafeUrl = v.pipe(
+const pluginSafeUrl = v.pipe(
   v.string(),
   v.maxLength(2048),
   v.check((value) => {
@@ -72,12 +71,12 @@ export const pluginSafeUrl = v.pipe(
   }),
 );
 
-export const pluginSafeHttpsUrl = v.pipe(
+const pluginSafeHttpsUrl = v.pipe(
   pluginSafeUrl,
   v.check((value) => new URL(value).protocol === "https:", "use an https URL"),
 );
 
-export const pluginArtworkUrl = v.nullish(
+const pluginArtworkUrl = v.nullish(
   v.pipe(
     v.string(),
     v.maxLength(2048),
@@ -89,7 +88,7 @@ export const pluginArtworkUrl = v.nullish(
   ),
 );
 
-export const pluginSettingValue = v.union([v.string(), v.number(), v.boolean()]);
+const pluginSettingValue = v.union([v.string(), v.number(), v.boolean()]);
 export const pluginSettingValues = v.record(v.string(), pluginSettingValue);
 
 const selectOptionSchema = v.object({
@@ -166,7 +165,6 @@ export const pluginFormFieldSchema = checkFieldConstraints(
   }),
 );
 
-export type PluginAdminSetting = v.InferOutput<typeof pluginAdminSettingSchema>;
 export type PluginFormField = v.InferOutput<typeof pluginFormFieldSchema>;
 
 export const pluginConfirmSchema = v.object({
@@ -176,9 +174,7 @@ export const pluginConfirmSchema = v.object({
   destructive: v.optional(v.boolean(), false),
 });
 
-export type PluginConfirm = v.InferOutput<typeof pluginConfirmSchema>;
-
-export const pluginDestinationSchema = v.variant("type", [
+const pluginDestinationSchema = v.variant("type", [
   v.object({
     type: v.literal("page"),
     page: pluginPageKey,
@@ -221,7 +217,7 @@ export const pluginDestinationSchema = v.variant("type", [
 
 export type PluginDestination = v.InferOutput<typeof pluginDestinationSchema>;
 
-export const pluginItemActionSchema = v.object({
+const pluginItemActionSchema = v.object({
   id: pluginKey,
   label: pluginText(40),
   confirm: v.optional(pluginConfirmSchema),
@@ -242,6 +238,7 @@ const pluginSectionItemSchema = v.object({
   detail: v.optional(pluginText(300)),
   meta: v.optional(pluginText(120)),
   artworkUrl: pluginArtworkUrl,
+  artworkAlbumId: v.optional(pluginPositiveInt),
   trackIds: v.optional(v.pipe(v.array(pluginPositiveInt), v.maxLength(PLUGIN_MAX_ITEM_TRACK_IDS))),
   destination: v.optional(pluginDestinationSchema),
   actions: v.optional(v.pipe(v.array(pluginItemActionSchema), v.maxLength(PLUGIN_MAX_ROW_ACTIONS))),
@@ -267,7 +264,7 @@ const uniqueFieldKey = v.check<PluginFormField[], string>(
   "each field key must be unique",
 );
 
-export const pluginSectionSchema = v.variant("type", [
+const pluginSectionSchema = v.variant("type", [
   v.object({
     ...sectionBase,
     type: v.literal("featured"),
@@ -332,6 +329,7 @@ export const pluginPageResultSchema = v.nullable(
         label: v.optional(pluginText(120)),
         detail: v.optional(pluginText(400)),
         artworkUrl: pluginArtworkUrl,
+        artworkAlbumId: v.optional(pluginPositiveInt),
         destination: v.optional(pluginDestinationSchema),
         trackIds: v.optional(
           v.pipe(v.array(pluginPositiveInt), v.maxLength(PLUGIN_MAX_ITEM_TRACK_IDS)),
@@ -354,8 +352,6 @@ export const pluginPageResultSchema = v.nullable(
   ),
 );
 
-export type PluginPageResult = v.InferOutput<typeof pluginPageResultSchema>;
-
 export const pluginSectionsResultSchema = v.nullable(
   v.pipe(
     v.object({
@@ -372,9 +368,7 @@ export const pluginSectionsResultSchema = v.nullable(
   ),
 );
 
-export type PluginSectionsResult = v.InferOutput<typeof pluginSectionsResultSchema>;
-
-export const pluginPlaybackActionSchema = v.object({
+const pluginPlaybackActionSchema = v.object({
   mode: v.picklist(["play", "queueNext", "addToQueue"]),
   trackIds: v.pipe(
     v.array(pluginPositiveInt),
@@ -384,7 +378,7 @@ export const pluginPlaybackActionSchema = v.object({
   label: v.optional(pluginText(120)),
 });
 
-export const pluginRefreshTargetSchema = v.union([
+const pluginRefreshTargetSchema = v.union([
   v.picklist(["page", "library", "playlists"]),
   v.object({ section: pluginText(120) }),
 ]);
@@ -418,9 +412,7 @@ export const pluginActionResultSchema = v.nullish(
   ),
 );
 
-export type PluginActionResultPayload = v.InferOutput<typeof pluginActionResultSchema>;
-
-export const pluginSearchItemSchema = v.variant("type", [
+const pluginSearchItemSchema = v.variant("type", [
   v.object({
     type: v.literal("page"),
     id: pluginText(120),

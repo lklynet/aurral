@@ -77,43 +77,33 @@ test("status filters split albums and artists by monitoring and by the partial c
   const imported = store.upsertLibraryArtist({ identityKey: "status:imported", name: "Imported" });
   const finished = store.upsertLibraryArtist({ identityKey: "status:finished", name: "Finished" });
 
-  const monitored = { monitored: true, librarySource: "aurral" };
   addAlbum(followed.id, "Complete", {
     tracks: 2,
     files: 2,
     managed: "monitored",
-    metadata: monitored,
   });
   addAlbum(followed.id, "Partial", {
     tracks: 3,
     files: 1,
     managed: "monitored",
-    metadata: monitored,
   });
   // A single that came out ahead of the album: the Library lists albums once they have a file.
   addAlbum(followed.id, "Upcoming", {
     tracks: 2,
     files: 1,
     managed: "monitored",
-    metadata: monitored,
     releaseDate: "2999-01-01",
   });
-  const inherited = addAlbum(followed.id, "Inherited", {
-    tracks: 1,
-    files: 1,
-    metadata: monitored,
-  });
-  setLibraryManagement({ entityKind: "album", entityId: inherited.id });
+  const scanned = addAlbum(followed.id, "Scanned", { tracks: 1, files: 1 });
+  setLibraryManagement({ entityKind: "album", entityId: scanned.id });
   addAlbum(imported.id, "Loose", { tracks: 2, files: 1 });
   addAlbum(imported.id, "Paused", {
     tracks: 1,
     files: 1,
     managed: "unmonitored",
-    metadata: { monitored: true },
   });
   addAlbum(finished.id, "Whole", { tracks: 1, files: 1 });
-  addAlbum(finished.id, "Dropped", { tracks: 1, files: 1, metadata: monitored });
-  addAlbum(finished.id, "Untagged", { tracks: 1, files: 1, managed: "monitored", metadata: {} });
+  addAlbum(finished.id, "Shared", { tracks: 1, files: 1, managed: "none" });
 
   const titles = (status?: LibraryStatus) =>
     getLibraryPage({ kind: "albums", availableOnly: LIBRARY_VIEW, pageSize: 100, status })
@@ -124,8 +114,8 @@ test("status filters split albums and artists by monitoring and by the partial c
       .items.map((artist) => artist.name)
       .sort();
 
-  assert.deepEqual(titles("monitored"), ["Complete", "Inherited", "Partial", "Upcoming"]);
-  assert.deepEqual(titles("unmonitored"), ["Dropped", "Loose", "Paused", "Untagged", "Whole"]);
+  assert.deepEqual(titles("monitored"), ["Complete", "Partial", "Upcoming"]);
+  assert.deepEqual(titles("unmonitored"), ["Loose", "Paused", "Scanned", "Shared", "Whole"]);
   assert.deepEqual(
     getLibraryPage({ kind: "albums", availableOnly: LIBRARY_VIEW, pageSize: 100 })
       .items.filter((album) => album.monitored)

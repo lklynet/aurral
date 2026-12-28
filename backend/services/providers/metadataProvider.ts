@@ -23,7 +23,6 @@ import {
   albumSearchResponseSchema,
   artistDetailSchema,
   artistSearchResponseSchema,
-  audioHintsLookupSchema,
   editorialIndexSchema,
   editorialTracksSchema,
   freshReleasesSchema,
@@ -38,7 +37,6 @@ import {
   relatedTrackSchema,
   type EditorialEntry,
   type PlaylistEdition,
-  type RecordingAudioHints,
   playlistPoolSchema,
   searchAlbumItemSchema,
   searchArtistItemSchema,
@@ -239,7 +237,6 @@ const POOL_STATS_PATH = "/v1/pool-stats";
 const POOL_STATS_CACHE_TTL_SECONDS = 7 * 24 * 60 * 60;
 const POOL_STATS_STALE_TTL_SECONDS = 30 * 24 * 60 * 60;
 const ID_LOOKUP_PATH = "/v1/ids";
-const AUDIO_HINTS_PATH = "/v1/audio";
 const GENRE_LOOKUP_PATH = "/v1/genre-lookup";
 const ID_LOOKUP_KEYS = 100;
 const METADATA_NOT_FOUND_CACHE_TTL_SECONDS = 24 * 60 * 60;
@@ -291,7 +288,7 @@ const musicbrainzTrackSearchCache = createCache<v.InferOutput<typeof recordingHi
   MUSICBRAINZ_FALLBACK_CACHE_TTL_SECONDS,
   500,
 );
-export type RecordingReleasePlacement = {
+type RecordingReleasePlacement = {
   releaseMbid: string;
   releaseGroupMbid: string;
   releaseTitle: string | null;
@@ -301,7 +298,7 @@ export type RecordingReleasePlacement = {
   firstReleaseDate: string | null;
   tracks: { id: string; trackNumber: number | null; discNumber: number }[];
 };
-export type RecordingReleaseLookup = {
+type RecordingReleaseLookup = {
   placements: RecordingReleasePlacement[];
   complete: boolean;
 };
@@ -398,7 +395,6 @@ function getUserAgent() {
 function isEntityMetadataPath(path: string) {
   return (
     path.startsWith("/v1/recording/") ||
-    path === AUDIO_HINTS_PATH ||
     path === GENRE_LOOKUP_PATH ||
     path === PLAYLIST_INDEX_PATH ||
     path.startsWith(PLAYLIST_ARTISTS_PATH) ||
@@ -1501,45 +1497,7 @@ export async function lookupIds(keys: string[], { signal }: MetadataRequestOptio
   return found;
 }
 
-export async function getRecordingAudioHints(
-  recordingMbids: readonly string[],
-  { signal }: MetadataRequestOptions = {},
-): Promise<Map<string, RecordingAudioHints>> {
-  const wanted = [
-    ...new Set(
-      recordingMbids
-        .map((id) =>
-          String(id || "")
-            .trim()
-            .toLowerCase(),
-        )
-        .filter((id) => UUID_REGEX.test(id)),
-    ),
-  ].toSorted();
-  const found = new Map<string, RecordingAudioHints>();
-  for (let start = 0; start < wanted.length; start += ID_LOOKUP_KEYS) {
-    try {
-      const { audio } = await request(
-        audioHintsLookupSchema,
-        AUDIO_HINTS_PATH,
-        { ids: wanted.slice(start, start + ID_LOOKUP_KEYS).join(",") },
-        { signal },
-      );
-      for (const [id, hints] of Object.entries(audio)) {
-        found.set(id.toLowerCase(), hints);
-      }
-    } catch (error) {
-      signal?.throwIfAborted();
-      logger.debug("metadata", "Catalog audio hints unavailable", {
-        reason: safeLogDiagnostic(error),
-      });
-      break;
-    }
-  }
-  return found;
-}
-
-export interface CatalogGenreLookupResult {
+interface CatalogGenreLookupResult {
   albums: Map<string, string[]>;
   artists: Map<string, string[]>;
   requestedAlbums: Set<string>;

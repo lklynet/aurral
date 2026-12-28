@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { createMiddleware } from "hono/factory";
+import { asBodyView } from "./bodyView.ts";
 
 function isJsonContentType(contentType: string | null): boolean {
   if (!contentType) return false;
@@ -48,11 +49,6 @@ export function takeBufferedResponseBody(res: Response): Buffer | undefined {
   return body;
 }
 
-const asBodyView = (buf: Buffer): Uint8Array<ArrayBuffer> =>
-  buf.buffer instanceof ArrayBuffer
-    ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
-    : new Uint8Array(buf);
-
 export const apiEtag = createMiddleware(async (c, next) => {
   await next();
 
@@ -63,23 +59,24 @@ export const apiEtag = createMiddleware(async (c, next) => {
   const digest = createHash("sha256").update(body).digest("base64url").slice(0, 22);
   const etag = `W/"${digest}"`;
 
-  const headers = new Headers(res.headers);
-  headers.set("ETag", etag);
-  if (!headers.has("Cache-Control")) {
-    headers.set("Cache-Control", "private, no-cache");
-  }
-
   const ifNoneMatch = c.req.header("If-None-Match");
   if (ifNoneMatch && matchesIfNoneMatch(ifNoneMatch, etag)) {
-    c.res = new Response(null, { status: 304, headers: buildNotModifiedHeaders(etag, headers) });
+    const headers = buildNotModifiedHeaders(etag, res.headers);
+    if (!headers.has("Cache-Control")) headers.set("Cache-Control", "private, no-cache");
+    c.res = new Response(null, { status: 304, headers });
     return;
+  }
+
+  res.headers.set("ETag", etag);
+  if (!res.headers.has("Cache-Control")) {
+    res.headers.set("Cache-Control", "private, no-cache");
   }
 
   const nextRes = new Response(c.req.method === "HEAD" ? null : asBodyView(body), {
     status: res.status,
     statusText: res.statusText,
-    headers,
+    headers: res.headers,
   });
-  if (c.req.method !== "HEAD") bufferedBodies.set(nextRes, body);
   c.res = nextRes;
+  if (c.req.method !== "HEAD") bufferedBodies.set(c.res, body);
 });

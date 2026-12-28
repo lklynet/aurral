@@ -2,10 +2,11 @@ import { rmSync } from "node:fs";
 import path from "node:path";
 import * as v from "valibot";
 import { readWorldManifest } from "../library/generate.ts";
-import { LOGIN, paths } from "../state.ts";
+import type { AurralApi } from "../aurral.ts";
+import { LOGIN, paths, type Ports } from "../state.ts";
 import { addPathMapping, json, jsonBody, local, until, type Service } from "./service.ts";
 
-const SLSKD_API_KEY = "ede0000000000000000000000000a002";
+export const SLSKD_API_KEY = "ede0000000000000000000000000a002";
 const PEER = "eden-peer";
 const SHARE = "shared";
 const SEARCH_MS = 5000;
@@ -22,6 +23,13 @@ const search = v.looseObject({
   isComplete: v.boolean(),
   responses: v.optional(v.array(v.looseObject({ uploadSpeed: v.number() }))),
 });
+
+export async function connectSlskd(api: AurralApi, ports: Ports) {
+  await addPathMapping(api, { source: "slskd", remote: "/downloads/complete", local: COMPLETE });
+  await api.post("/settings", {
+    integrations: { slskd: { enabled: true, url: local(ports.slskd), apiKey: SLSKD_API_KEY } },
+  });
+}
 
 export const slskd: Service = {
   containers: ["soulseek", "slskd-peer", "slskd"],
@@ -85,9 +93,6 @@ export const slskd: Service = {
       return finished.responses?.some((response) => response.uploadSpeed > 0);
     });
 
-    await addPathMapping(api, { source: "slskd", remote: "/downloads/complete", local: COMPLETE });
-    await api.post("/settings", {
-      integrations: { slskd: { enabled: true, url: local(ports.slskd), apiKey: SLSKD_API_KEY } },
-    });
+    await connectSlskd(api, ports);
   },
 };

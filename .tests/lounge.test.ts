@@ -3,6 +3,7 @@ import { afterAll, beforeEach, describe, it } from "vite-plus/test";
 import {
   computeExpectedPositionMs,
   computeSyncCorrection,
+  loungeSilenceReason,
   LOUNGE_MAX_GUEST_QUEUED_PER_USER,
   type LoungeEndReason,
   type LoungeSnapshot,
@@ -115,6 +116,36 @@ describe("lounge sync math", () => {
     assert.equal(computeExpectedPositionMs(base, 1_005_000), 15_000);
     assert.equal(computeExpectedPositionMs({ ...base, isPlaying: false }, 1_005_000), 10_000);
     assert.equal(computeExpectedPositionMs(base, 1_500_000), 180_000);
+  });
+
+  it("says why listeners hear nothing when the host plays something it can't share", () => {
+    const manager = createLoungeManager({ resolvePlaylistJobFile: () => null });
+    const hosted = manager.createLounge({
+      hostUserId: 1,
+      hostName: "Lee",
+      playback: { currentTrack: null, isPlaying: true, positionMs: 0 },
+      queue: [],
+    });
+    assert.match(String(loungeSilenceReason(hosted, "listener")), /^Lee is playing a preview/u);
+    assert.match(String(loungeSilenceReason(hosted, "host")), /can't hear previews/u);
+
+    const play = (isPlaying: boolean, playlistJobId?: string) =>
+      manager.updateHostState(hosted.id, 1, {
+        playback: {
+          currentTrack: {
+            entryId: "1",
+            title: "Fire It Up",
+            artist: "Modest Mouse",
+            album: "",
+            playlistJobId,
+          },
+          isPlaying,
+          positionMs: 0,
+        },
+        queue: [],
+      });
+    assert.match(String(loungeSilenceReason(play(true), "listener")), /"Fire It Up"/u);
+    assert.equal(loungeSilenceReason(play(false), "listener"), null);
   });
 
   it("picks none, gentle rate nudge, or seek based on drift thresholds", () => {

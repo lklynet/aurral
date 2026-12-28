@@ -284,7 +284,7 @@ export function ArtistMatchModal({
   );
 }
 
-export type AlbumMatchResult = Awaited<ReturnType<typeof updateLibraryAlbumReleaseGroup>>;
+type AlbumMatchResult = Awaited<ReturnType<typeof updateLibraryAlbumReleaseGroup>>;
 
 type AlbumMatchCandidate = Awaited<ReturnType<typeof fetchLibraryAlbumMatches>>["items"][number];
 
@@ -397,7 +397,7 @@ export function AlbumMatchModal({
   );
 }
 
-export type TrackMatchResult = Awaited<ReturnType<typeof updateLibraryTrackRecording>>;
+type TrackMatchResult = Awaited<ReturnType<typeof updateLibraryTrackRecording>>;
 
 export function TrackMatchModal({
   track,

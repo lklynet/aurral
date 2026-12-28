@@ -12,12 +12,18 @@ import { isSameArtist, matchesArtistKeys } from "../../lib/artistMatch.ts";
 import { getBlockedArtistKeys } from "./discovery/feedback.ts";
 import { getBlockedTagKeys, hasBlockedTag } from "./discovery/blockedTags.ts";
 import { discoverLinks } from "./discovery/discoverLinks.ts";
-import { pluginRadioTrackIds, radioPlugin } from "./plugins/pluginRadio.ts";
+import {
+  MAX_TRACKS,
+  pluginRadioTrackIds,
+  radioPlugin,
+  takesManySeeds,
+} from "./plugins/pluginRadio.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
 import { soundMatches } from "./soundGroups/neighbors.ts";
 import { radioAudio, type RadioAudio } from "./radioAudio.ts";
+import { songAppeal } from "./songAppeal.ts";
 
-export type RadioArtistRef = { id?: string | null; mbid?: string | null; name?: string | null };
+type RadioArtistRef = { id?: string | null; mbid?: string | null; name?: string | null };
 
 export type RadioSeed = {
   trackIds?: string[];
@@ -62,6 +68,8 @@ type Candidate = {
   trackKey: string;
   artistKey: string;
 };
+
+type CatalogCandidate = Candidate & { title: string; artistMbid: string | null };
 
 const DEFAULT_LIMIT = 25;
 const MAX_LIMIT = 100;
@@ -499,7 +507,8 @@ function withoutBlockedArtists(
 
 const CANDIDATE_COLUMNS = `track.id AS trackId, album.artist_id AS artistId,
   MIN(album.id) AS albumId,
-  track.identity_key AS trackKey, artist.identity_key AS artistKey`;
+  track.identity_key AS trackKey, track.title,
+  artist.identity_key AS artistKey, artist.mbid AS artistMbid`;
 
 const CANDIDATE_FROM = `
   FROM library_albums AS album
@@ -515,7 +524,7 @@ function candidateTracks(artistIds: number[], wholeCatalogIds: number[], genres:
   if (!artistIds.length) return [];
   if (wholeCatalogIds.length) {
     return db
-      .prepare<number[], Candidate>(
+      .prepare<number[], CatalogCandidate>(
         `SELECT ${CANDIDATE_COLUMNS} ${CANDIDATE_FROM}
            AND album.artist_id IN (${placeholders(wholeCatalogIds)})
          GROUP BY track.id`,
@@ -525,11 +534,13 @@ function candidateTracks(artistIds: number[], wholeCatalogIds: number[], genres:
   if (!genres.length) return [];
   const genrePlaceholders = placeholders(genres);
   return db
-    .prepare<unknown[], Candidate>(
-      `SELECT c.trackId, c.artistId, MIN(c.albumId) AS albumId, c.trackKey, c.artistKey
+    .prepare<unknown[], CatalogCandidate>(
+      `SELECT c.trackId, c.artistId, MIN(c.albumId) AS albumId,
+         c.trackKey, c.title, c.artistKey, c.artistMbid
        FROM (
          SELECT track.id AS trackId, album.artist_id AS artistId, album.id AS albumId,
-                track.identity_key AS trackKey, artist.identity_key AS artistKey,
+                track.identity_key AS trackKey, track.title,
+                artist.identity_key AS artistKey, artist.mbid AS artistMbid,
                 ${effectiveTrackTierCaseSql("album.id", "album.artist_id", "track.id")} AS tier
          FROM library_albums AS album
          JOIN library_artists AS artist ON artist.id = album.artist_id
@@ -592,7 +603,7 @@ function soundCandidates(ids: number[], userId: number | null, limit: number) {
 function fallbackTracks(limit: number, skipArtistIds: Set<number>) {
   const skip = [...skipArtistIds];
   return db
-    .prepare<number[], Candidate>(
+    .prepare<number[], CatalogCandidate>(
       `SELECT ${CANDIDATE_COLUMNS} ${CANDIDATE_FROM} AND album.artist_id NOT IN (${placeholders(skip)})
        GROUP BY track.id ORDER BY random() LIMIT ?`,
     )
@@ -739,7 +750,7 @@ function spreadArtists<T extends MixCandidate>(picks: T[], audio: RadioAudio | n
   return ordered;
 }
 
-export type SelectTracksOptions<T extends MixCandidate> = {
+type SelectTracksOptions<T extends MixCandidate> = {
   candidates: T[];
   weightOf: (candidate: T) => number;
   limit: number;
@@ -945,27 +956,50 @@ function selectRanked<T extends MixCandidate>(
   return spreadArtists(chosen, audio);
 }
 
-function resolveSingleTrackPluginSeed(options: RadioOptions) {
-  const { userId, user, seed } = options;
-  if (userId == null || !user || uniqueText(seed.albumIds).length || seed.artists?.length) {
-    return null;
-  }
+const albumTrackIds = (albumRefs: string[]) =>
+  albumRefs.length
+    ? db
+        .prepare<string[], { trackId: number }>(
+          `SELECT link.track_id AS trackId FROM library_albums AS album
+           JOIN library_album_tracks AS link ON link.album_id = album.id
+           WHERE album.id IN (${placeholders(albumRefs)})
+              OR album.identity_key IN (${placeholders(albumRefs)})
+           ORDER BY album.id, link.disc_number, link.track_number`,
+        )
+        .all(...albumRefs, ...albumRefs)
+        .map(({ trackId }) => String(trackId))
+    : [];
+
+function resolvePluginSeed({ userId, user, seed }: RadioOptions) {
   const plugin = radioPlugin();
-  if (!plugin) return null;
-  const resolved = resolveSeed(seed, false);
-  const [seedTrackId, ...otherSeedTracks] = resolved.trackIds;
-  if (seedTrackId === undefined || otherSeedTracks.length) return null;
-  return { userId, user, plugin, resolved, seedTrackId };
+  if (userId == null || !user || !plugin) return null;
+  const many = takesManySeeds(plugin);
+  const albumRefs = uniqueText(seed.albumIds);
+  const single = uniqueText(seed.trackIds).length === 1 && !albumRefs.length;
+  if (!many && (!single || seed.artists?.length)) return null;
+  const resolved = resolveSeed(
+    { ...seed, trackIds: [...(seed.trackIds ?? []), ...albumTrackIds(albumRefs)] },
+    false,
+  );
+  const [first, ...rest] = resolved.trackIds.slice(0, MAX_TRACKS);
+  if (first === undefined) return null;
+  return {
+    userId,
+    user,
+    plugin,
+    resolved,
+    seedTrackIds: [first, ...rest] as [number, ...number[]],
+  };
 }
 
 async function pluginRadio(options: RadioOptions) {
-  const setup = resolveSingleTrackPluginSeed(options);
+  const setup = resolvePluginSeed(options);
   if (!setup) return null;
-  const { userId, user, plugin, resolved, seedTrackId } = setup;
+  const { userId, user, plugin, resolved, seedTrackIds } = setup;
   const size = radioSize(options.limit ?? DEFAULT_LIMIT);
-  const answer = await withinBudget(pluginRadioTrackIds(plugin, user, seedTrackId, size), null);
+  const answer = await withinBudget(pluginRadioTrackIds(plugin, user, seedTrackIds, size), null);
   if (!answer) return null;
-  const excluded = new Set([...positiveIds(options.exclude ?? []), seedTrackId]);
+  const excluded = new Set([...positiveIds(options.exclude ?? []), ...resolved.trackIds]);
   const wanted = [...new Set(answer)].filter((trackId) => !excluded.has(trackId));
   const playable = db
     .prepare<number[], Candidate>(
@@ -995,7 +1029,7 @@ export async function buildRadio(options: RadioOptions) {
 }
 
 function appendFallbackRadioTracks(params: {
-  pool: Candidate[];
+  pool: CatalogCandidate[];
   scores: Map<number, number>;
   excluded: Set<number>;
   blocked: Set<number>;
@@ -1101,6 +1135,7 @@ function dailyRotationWeight(trackId: number, userId: number | null | undefined,
 function buildRadioWeightFunction(
   candidates: Candidate[],
   scores: Map<number, number>,
+  appeal: Map<number, number>,
   userId: number | null | undefined,
   now: number,
   rotationDay?: number,
@@ -1114,7 +1149,9 @@ function buildRadioWeightFunction(
     ((scores.get(candidate.artistId) ?? FALLBACK_SCORE) *
       (signals.songs.has(candidate.trackKey) ? 2 : 1) *
       (signals.artists.has(candidate.artistKey) ? 1.5 : 1) *
-      (signals.recent.has(candidate.trackId) ? RECENT_PENALTY : 1) *
+      (signals.recent.has(candidate.trackId)
+        ? RECENT_PENALTY
+        : (appeal.get(candidate.trackId) ?? 1)) *
       (rotationDay != null ? dailyRotationWeight(candidate.trackId, userId, rotationDay) : 1)) /
     Math.sqrt(tracksPerArtist.get(candidate.artistId) ?? 1);
 }
@@ -1211,9 +1248,10 @@ export async function radioPicks(options: RadioOptions) {
     random,
   });
 
-  const selection = {
+  const appeal = await songAppeal(candidates, userId);
+  const selection: SelectTracksOptions<Candidate> = {
     candidates,
-    weightOf: buildRadioWeightFunction(candidates, scores, userId, now, rotationDay),
+    weightOf: buildRadioWeightFunction(candidates, scores, appeal, userId, now, rotationDay),
     limit: size,
     random,
     seedArtistIds,

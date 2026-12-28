@@ -14,6 +14,7 @@ import {
   collectArtistSignals,
   collectGenreSignals,
   fnv1a32,
+  isMostlyBlocked,
   safeClock,
   type EditorialProfile,
 } from "../../../lib/editorialScoring.ts";
@@ -97,7 +98,6 @@ export function createEditorialFilter(userId: number, blockedTags: Set<string>) 
       return false;
     if (blockedTags.size > 0 && entry.genres.some((g) => blockedTags.has(genreKey(g))))
       return false;
-    if (blockedHashes.size > 0 && entry.sigArtists.some((h) => blockedHashes.has(h))) return false;
-    return true;
+    return !isMostlyBlocked(entry, blockedHashes);
   };
 }

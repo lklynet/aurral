@@ -9,7 +9,7 @@ import {
 } from "../../lib/catalogGenres.ts";
 export { formatCatalogGenres, formatGenreName };
 
-export const MAX_LIBRARY_GENRES = 3;
+const MAX_LIBRARY_GENRES = 3;
 export const CATALOG_GENRE_POLICY_VERSION = 1;
 
 export const PLACEHOLDER_ARTIST_MBIDS = new Set<string>([
@@ -238,7 +238,7 @@ export function extractStructuredGenres(metadata: unknown, limit = MAX_LIBRARY_G
   return normalizeCatalogGenres([metadata.genres, metadata.genre], limit);
 }
 
-export function extractRawFileGenres(metadata: unknown, limit = MAX_LIBRARY_GENRES): string[] {
+function extractRawFileGenres(metadata: unknown, limit = MAX_LIBRARY_GENRES): string[] {
   if (!isRecord(metadata)) return [];
   const tags = isRecord(metadata.tags) ? metadata.tags : null;
   const common = isRecord(metadata.common) ? metadata.common : null;

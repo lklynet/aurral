@@ -38,7 +38,11 @@ import {
 } from "../../../components/MusicItemMenu";
 import { useAlbumTrackListToolbar } from "../../../hooks/useAlbumTrackListToolbar";
 import { useTrackPlayback } from "../../../hooks/useTrackPlayback";
-import { useQueueTrackActions } from "../../../hooks/useQueueTrackActions";
+import {
+  useCollectionQueueItems,
+  useQueueTrackActions,
+  type CollectionRadio,
+} from "../../../hooks/useQueueTrackActions";
 import {
   canPlayTrack,
   flowLibraryFile,
@@ -53,7 +57,7 @@ import type { PlaybackSource } from "../../../hooks/useAlbumTrackListToolbar";
 import type { PlaylistTrackRow } from "../playlistPageUtils.ts";
 import type { StaticPlaylist } from "../../../utils/playlistStats.ts";
 
-export type PlaylistPanelTrack = Pick<
+type PlaylistPanelTrack = Pick<
   PlaylistTrackRow,
   "id" | "artistName" | "trackName" | "status" | "streamUrl"
 > &
@@ -340,9 +344,11 @@ function FlowTrackStatus({ track, searching }: { track: PlaylistPanelTrack; sear
 export function usePlaylistTrackPlayback<T extends PlaylistPanelTrack>({
   tracks,
   playbackSource,
+  radio,
 }: {
   tracks: T[];
   playbackSource: PlaylistPlaybackSource | null;
+  radio?: CollectionRadio;
 }) {
   const recordHistory = playbackSource?.recordHistory !== false;
   const counts = useMemo(() => playlistPlaybackCounts(tracks), [tracks]);
@@ -354,6 +360,7 @@ export function usePlaylistTrackPlayback<T extends PlaylistPanelTrack>({
   );
   const tasteItem = useTasteMenuItem();
   const toolbar = useAlbumTrackListToolbar({ getQueueTracks, playbackSource });
+  const collectionQueueItems = useCollectionQueueItems();
   const { playQueue, togglePlayPause, queue, currentTrack, matchesSource, isPlaying, isLoading } =
     useAudioQueue();
   const previewActive =
@@ -384,11 +391,13 @@ export function usePlaylistTrackPlayback<T extends PlaylistPanelTrack>({
     previewOnly,
     preview,
     handleShufflePlay: previewOnly ? undefined : toolbar.handleShufflePlay,
-    queueMenuItems: previewOnly ? [] : toolbar.queueMenuItems,
+    queueMenuItems: previewOnly
+      ? []
+      : collectionQueueItems(toolbar.queueCollection, toolbar.disabled, radio),
   };
 }
 
-export interface PlaylistTracksPanelProps<T extends PlaylistPanelTrack> {
+interface PlaylistTracksPanelProps<T extends PlaylistPanelTrack> {
   compactLimit?: number;
   playlistCounts?: ReturnType<typeof playlistPlaybackCounts>;
   label?: string;

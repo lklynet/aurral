@@ -122,7 +122,7 @@ function stripLeadingTrackNumber(baseName: string) {
   return raw || null;
 }
 
-export function readDurationMsFromParsed(parsed: IAudioMetadata) {
+function readDurationMsFromParsed(parsed: IAudioMetadata) {
   const seconds = Number(parsed.format.duration || 0);
   return seconds > 0 ? Math.round(seconds * 1000) : null;
 }
@@ -253,8 +253,7 @@ export function buildActualFileCandidate(
     year: roundedFiniteOrNull(common.year),
     trackNumber: roundedFiniteOrNull(common.trackNumber),
     discNumber: roundedFiniteOrNull(common.discNumber),
-    recordingMbid:
-      readRecordingMbid(common.mbRecordingId) || readRecordingMbid(common.mbReleaseTrackId) || null,
+    recordingMbid: readRecordingMbid(common.mbRecordingId) || null,
     isrc: readIsrc(common.isrcs),
     releaseMbid: readTagText(common.mbReleaseId) || null,
     filename: fileName,

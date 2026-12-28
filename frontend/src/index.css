@@ -668,52 +668,6 @@ textarea:disabled {
   filter: drop-shadow(var(--aurral-shadow-action-icon));
 }
 
-.btn-add-action--menu {
-  width: auto;
-  gap: 0.125rem;
-  padding-inline: 0.25rem;
-}
-
-.btn-add-action--menu .btn-add-action__icon {
-  width: 1rem;
-}
-
-.btn-add-action--menu.is-open,
-.btn-add-action--menu[aria-expanded="true"] {
-  border-color: var(--aurral-border-strong);
-  background-color: var(--aurral-surface-hover);
-}
-
-.btn-add-action--labeled {
-  width: auto;
-  gap: 0.375rem;
-  padding-inline: 0.5rem;
-  border-color: var(--aurral-border-strong);
-  background-color: var(--aurral-surface-raised);
-}
-
-.btn-add-action--labeled .btn-add-action__icon {
-  width: 1rem;
-}
-
-.btn-add-action__label {
-  font-size: var(--aurral-font-sm);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.btn-add-action__more {
-  width: 0.875rem;
-  height: 0.875rem;
-  flex-shrink: 0;
-  color: var(--aurral-text-muted);
-}
-
-.btn-add-action.is-disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
 @media (pointer: coarse) {
   .btn-add-action {
     min-width: 2.75rem;
@@ -1896,13 +1850,7 @@ textarea:disabled {
 }
 
 @media (max-width: 767px) {
-  :is(
-    .native-library-item-menu__panel,
-    .artist-dropdown,
-    .artist-options-menu,
-    .artist-playlist-menu,
-    .select-menu
-  ) {
+  :is(.native-library-item-menu__panel, .artist-dropdown, .artist-options-menu, .select-menu) {
     position: fixed !important;
     inset: auto 0 0 !important;
     z-index: var(--aurral-z-popover);
@@ -1925,22 +1873,11 @@ textarea:disabled {
     animation: aurral-sheet-in var(--aurral-duration-slow) var(--aurral-ease-emphasized);
   }
 
-  :is(
-    .native-library-item-menu__panel,
-    .artist-dropdown,
-    .artist-options-menu,
-    .artist-playlist-menu
-  )::after {
+  :is(.native-library-item-menu__panel, .artist-dropdown, .artist-options-menu)::after {
     content: none;
   }
 
-  :is(
-      .native-library-item-menu__panel,
-      .artist-dropdown,
-      .artist-options-menu,
-      .artist-playlist-menu
-    )
-    .artist-menu-item {
+  :is(.native-library-item-menu__panel, .artist-dropdown, .artist-options-menu) .artist-menu-item {
     min-height: 3rem;
     padding-inline: 0.75rem;
     font-size: var(--aurral-font-md);
@@ -1961,12 +1898,7 @@ textarea:disabled {
     overflow: visible;
   }
 
-  :is(
-      .native-library-item-menu__panel,
-      .artist-dropdown,
-      .artist-options-menu,
-      .artist-playlist-menu
-    )
+  :is(.native-library-item-menu__panel, .artist-dropdown, .artist-options-menu)
     .artist-menu-submenu__panel {
     position: static !important;
     width: auto !important;
@@ -1980,46 +1912,26 @@ textarea:disabled {
     visibility: visible !important;
   }
 
-  :is(
-      .native-library-item-menu__panel,
-      .artist-dropdown,
-      .artist-options-menu,
-      .artist-playlist-menu
-    )
+  :is(.native-library-item-menu__panel, .artist-dropdown, .artist-options-menu)
     .artist-menu-submenu:not(.is-open)
     .artist-menu-submenu__panel {
     display: none !important;
   }
 
-  :is(
-      .native-library-item-menu__panel,
-      .artist-dropdown,
-      .artist-options-menu,
-      .artist-playlist-menu
-    )
+  :is(.native-library-item-menu__panel, .artist-dropdown, .artist-options-menu)
     .artist-menu-submenu.is-open
     .artist-menu-submenu__panel {
     display: block !important;
   }
 
-  :is(
-      .native-library-item-menu__panel,
-      .artist-dropdown,
-      .artist-options-menu,
-      .artist-playlist-menu
-    )
+  :is(.native-library-item-menu__panel, .artist-dropdown, .artist-options-menu)
     .artist-menu-submenu__panel
     .artist-menu-item {
     justify-content: flex-start;
     gap: 0.75rem;
   }
 
-  :is(
-      .native-library-item-menu__panel,
-      .artist-dropdown,
-      .artist-options-menu,
-      .artist-playlist-menu
-    )
+  :is(.native-library-item-menu__panel, .artist-dropdown, .artist-options-menu)
     .artist-menu-submenu.is-open
     .artist-menu-submenu__trigger
     svg:last-child {
@@ -2027,13 +1939,7 @@ textarea:disabled {
   }
 
   body:has(
-      :is(
-        .native-library-item-menu__panel,
-        .artist-dropdown,
-        .artist-options-menu,
-        .artist-playlist-menu,
-        .select-menu
-      )
+      :is(.native-library-item-menu__panel, .artist-dropdown, .artist-options-menu, .select-menu)
     )
     :is(.app-mobile-nav, .global-player) {
     z-index: var(--aurral-z-base);
@@ -2078,13 +1984,7 @@ textarea:disabled {
     animation: none;
   }
 
-  :is(
-    .native-library-item-menu__panel,
-    .artist-dropdown,
-    .artist-options-menu,
-    .artist-playlist-menu,
-    .select-menu
-  ) {
+  :is(.native-library-item-menu__panel, .artist-dropdown, .artist-options-menu, .select-menu) {
     animation: none;
   }
 }
@@ -2291,7 +2191,7 @@ textarea:disabled {
 :root[data-desktop]
   :is(
     .login-card,
-    .onboarding-card-shell,
+    .onboarding-page > *,
     .popup-backdrop,
     .popup-backdrop + *,
     [role="dialog"],
@@ -2505,6 +2405,11 @@ textarea:disabled {
 
 .sidebar-playlist {
   transition-property: color, background-color, scale;
+}
+
+.sidebar-playlist.is-drop-target {
+  outline: 2px solid currentcolor;
+  outline-offset: -2px;
 }
 
 .sidebar-playlist.is-dragging {
@@ -4120,15 +4025,6 @@ textarea:disabled {
   object-fit: cover;
 }
 
-.artist-media-placeholder {
-  display: flex;
-  height: 100%;
-  width: 100%;
-  align-items: center;
-  justify-content: center;
-  color: var(--aurral-text-muted);
-}
-
 .artist-card-title {
   margin: 0;
   color: var(--aurral-text);
@@ -4383,40 +4279,6 @@ textarea:disabled {
   margin-top: 1.5rem;
 }
 
-.lidarr-conversion__folders {
-  display: grid;
-  gap: 0.625rem;
-  margin: 0 0 1.25rem;
-  padding: 0;
-  list-style: none;
-  color: var(--aurral-text-muted);
-  font-size: var(--aurral-font-sm);
-}
-
-.lidarr-conversion__folders li {
-  display: grid;
-  gap: 0.125rem;
-}
-
-.lidarr-conversion__folders code {
-  color: var(--aurral-text);
-  font-family: var(--font-mono);
-  font-size: var(--aurral-font-xs);
-  overflow-wrap: anywhere;
-}
-
-.lidarr-conversion__warning {
-  color: var(--aurral-warning);
-}
-
-.lidarr-conversion__link {
-  color: var(--aurral-text);
-  font-size: var(--aurral-font-sm);
-  text-decoration: underline;
-  text-decoration-color: var(--aurral-border-strong);
-  text-underline-offset: 0.125rem;
-}
-
 .download-folder-field {
   display: flex;
   flex-direction: column;
@@ -4614,18 +4476,6 @@ textarea:disabled {
 .artist-error-text {
   color: var(--aurral-danger);
   font-size: var(--aurral-font-base);
-}
-
-.artist-playlist-menu {
-  position: fixed;
-  z-index: var(--aurral-z-popover);
-  width: 16rem;
-  padding: 0.25rem;
-  overflow: visible;
-}
-
-.artist-playlist-menu--preview-tracks {
-  background: var(--aurral-surface-popover);
 }
 
 .artist-playlist-menu__scroll {
@@ -6435,16 +6285,6 @@ textarea:disabled {
 
 @media (hover: hover) and (pointer: fine) {
   .native-library-track:hover .native-library-item-menu__trigger {
-    opacity: 1;
-  }
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .native-library-track .btn-add-action--menu:not(.is-open, :has(.aurral-dot-loader)) {
-    opacity: 0;
-  }
-
-  .native-library-track:is(:hover, :focus-within) .btn-add-action--menu {
     opacity: 1;
   }
 }
@@ -8575,12 +8415,6 @@ button.native-library-genre-row:focus-visible {
 @media (hover: hover) and (pointer: fine) {
   .native-library-track[aria-selected="true"]:hover {
     background: var(--aurral-surface-picked);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .native-library-genre-card {
-    transition: none;
   }
 }
 
@@ -12342,7 +12176,6 @@ button.section-show-all {
 .artist-menu-submenu__panel,
 .artist-options-menu,
 .native-library-item-menu__panel,
-.artist-playlist-menu,
 .select-menu,
 .artist-nearby-zip-editor:not(.artist-nearby-zip-editor--menu),
 .flow-page__token-suggestions,
@@ -12428,7 +12261,6 @@ button.section-show-all {
     .native-library-item-menu__panel,
     .artist-dropdown,
     .artist-options-menu,
-    .artist-playlist-menu,
     .select-menu
   ) {
     transition:
@@ -12450,13 +12282,7 @@ button.section-show-all {
       scale: 0.98;
     }
 
-    :is(
-      .native-library-item-menu__panel,
-      .artist-dropdown,
-      .artist-options-menu,
-      .artist-playlist-menu,
-      .select-menu
-    ) {
+    :is(.native-library-item-menu__panel, .artist-dropdown, .artist-options-menu, .select-menu) {
       opacity: 0;
       scale: 0.97;
     }
@@ -12535,7 +12361,6 @@ button.section-show-all {
   outline-offset: 2px;
 }
 
-.global-search__suggestion-group,
 .global-search__recent-label {
   text-transform: none;
 }

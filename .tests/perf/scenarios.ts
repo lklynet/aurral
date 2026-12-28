@@ -1,31 +1,45 @@
+import { uuid, type seedPerfPlayer } from "./seed.ts";
+import { workloads, type Workload } from "./workloads.ts";
+import { isRecord } from "../../lib/isRecord.ts";
+
 export type PerfContext = {
   artistId: number;
   albumId: number;
   trackId: number;
   lastAlbumPage: number;
+  lastTrackPage: number;
+  iteration: number;
+  playerTracks: ReturnType<typeof seedPerfPlayer>;
   playlistId: string;
   missingTrackJobId: string;
   editPlaylist: { id: string; songIds: string[][] };
+  albumCoverUrls: string[];
+  customArtworkUrl: string;
+  cachedProxyImageUrl: string;
 };
 
 const library = (params: Record<string, string | number | boolean>) =>
   `/api/library?${new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)]))}`;
 
-export type Scenario = {
+export type HttpScenario = {
   name: string;
   random?: true;
   writes?: true;
   activeJobs?: number;
+  finishedUnicodeJobs?: number;
+  coldDiscovery?: true;
   listenBrainz?: true;
-  method?: "POST" | "HEAD";
-  json?: unknown;
+  method?: "POST" | "HEAD" | "PUT";
+  range?: string;
+  check?: (body: unknown, path: string) => void;
+  json?: object | ((context: PerfContext) => object);
   expectedStatus?: number;
   requests: (context: PerfContext) => string[];
 };
 
 export const DISCOVER_ARTIST = "90000000-0000-4000-8000-000000000001";
 export const PERF_LABEL = "90000000-0000-4000-8000-000000000020";
-const DISCOVER_ALBUM = "90000000-0000-4000-8000-000000000002";
+export const DISCOVER_ALBUM = "90000000-0000-4000-8000-000000000002";
 const SIMILAR_ARTIST = "90000000-0000-4000-8000-000000000003";
 
 export const hostedCatalogScenarios = [
@@ -94,9 +108,29 @@ export const guestArtworkScenarios = [
   },
 ];
 
-let playlistEdits = 0;
+// A faster empty page or a silently clamped batch is a broken benchmark.
+const populated = (path: string, length?: number) => (body: unknown) => {
+  let value = body;
+  if (path) {
+    for (const key of path.split(".")) value = isRecord(value) ? value[key] : undefined;
+  }
+  if (!Array.isArray(value) || (length === undefined ? !value.length : value.length !== length)) {
+    throw new Error(`Expected ${length ?? "one or more"} items in ${path || "response"}`);
+  }
+};
 
-export const scenarios: Scenario[] = [
+function checkLastPage(body: unknown) {
+  if (
+    !isRecord(body) ||
+    body.hasMore !== false ||
+    !Array.isArray(body.items) ||
+    !body.items.length
+  ) {
+    throw new Error("Expected a populated final Library page");
+  }
+}
+
+const pages: HttpScenario[] = [
   { name: "app shell", requests: () => ["/api/health/bootstrap", "/api/auth/me"] },
   {
     name: "library home",
@@ -105,10 +139,12 @@ export const scenarios: Scenario[] = [
   },
   {
     name: "library albums",
+    check: populated("items", 100),
     requests: () => [library({ kind: "albums", page: 1, pageSize: 100, sort: "name" })],
   },
   {
     name: "library albums, last page",
+    check: checkLastPage,
     requests: ({ lastAlbumPage }) => [
       library({ kind: "albums", page: lastAlbumPage, pageSize: 100, sort: "name" }),
     ],
@@ -136,8 +172,22 @@ export const scenarios: Scenario[] = [
   { name: "library artist list", requests: () => ["/api/library/artists"] },
   {
     name: "library tracks",
+    check: populated("items", 100),
     requests: () => [
       library({ kind: "tracks", page: 1, pageSize: 100, sort: "name", availableOnly: true }),
+    ],
+  },
+  {
+    name: "library tracks, last page",
+    check: checkLastPage,
+    requests: ({ lastTrackPage }) => [
+      library({
+        kind: "tracks",
+        page: lastTrackPage,
+        pageSize: 100,
+        sort: "name",
+        availableOnly: true,
+      }),
     ],
   },
   {
@@ -208,6 +258,7 @@ export const scenarios: Scenario[] = [
   },
   {
     name: "missing track Library file search",
+    check: populated("files"),
     requests: ({ missingTrackJobId }) => [
       `/api/playlists/jobs/${encodeURIComponent(missingTrackJobId)}/library-files?q=perf%20track%20001`,
     ],
@@ -224,6 +275,41 @@ export const scenarios: Scenario[] = [
     requests: () => ["/api/library/downloads/active"],
   },
   { name: "track download state", requests: () => ["/api/library/downloads/state"] },
+  {
+    name: "track download state, 20,000 jobs",
+    check: populated("tracks", 20000),
+    activeJobs: 20_000,
+    requests: () => ["/api/library/downloads/state"],
+  },
+  {
+    name: "scoped track download state, 20,000 jobs",
+    check: populated("tracks", 12),
+    activeJobs: 20_000,
+    method: "POST",
+    json: {
+      albums: Array.from(
+        { length: 20 },
+        (_, i) => `70000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+      ),
+      artists: ["80000000-0000-4000-8000-000000000000", "80000000-0000-4000-8000-000000000001"],
+      trackMbids: Array.from(
+        { length: 12 },
+        (_, i) => `60000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+      ),
+      trackNames: Array.from({ length: 12 }, (_, i) => `active song ${i}`),
+    },
+    requests: () => ["/api/library/downloads/state"],
+  },
+  {
+    name: "scoped track download state, 50,000 finished non-ASCII jobs",
+    check: populated("tracks", 1),
+    finishedUnicodeJobs: 50_000,
+    method: "POST",
+    json: {
+      trackNames: ["東京の歌 0"],
+    },
+    requests: () => ["/api/library/downloads/state"],
+  },
   {
     name: "preview ownership",
     requests: () => [
@@ -263,18 +349,29 @@ export const scenarios: Scenario[] = [
   { name: "discover album", requests: () => [`/api/artists/release-group/${DISCOVER_ALBUM}`] },
   {
     name: "discover album tracks",
+    check: populated("", 12),
     requests: () => [`/api/artists/release-group/${DISCOVER_ALBUM}/tracks`],
   },
   {
     name: "discover album editions",
+    check: populated("editions", 3),
     requests: () => [`/api/artists/release-group/${DISCOVER_ALBUM}/editions`],
   },
-  { name: "discover search", requests: () => ["/api/search?q=perf&scope=artist"] },
-  { name: "unified search", requests: () => ["/api/search/unified?q=perf"] },
+  {
+    name: "discover search",
+    check: populated("items"),
+    requests: () => ["/api/search?q=perf&scope=artist"],
+  },
+  {
+    name: "unified search",
+    check: populated("tracks"),
+    requests: () => ["/api/search/unified?q=perf"],
+  },
   { name: "similar artists", requests: () => [`/api/artists/${SIMILAR_ARTIST}/similar`] },
   { name: "playlists", requests: () => ["/api/playlists/status"] },
   {
     name: "playlist tracks",
+    check: populated("", 470),
     requests: ({ playlistId }) => [`/api/playlists/jobs/${playlistId.slice("shared:".length)}`],
   },
   {
@@ -309,7 +406,7 @@ export const scenarios: Scenario[] = [
   { name: "activity panel", requests: () => ["/api/requests/overview"] },
   {
     name: "activity search",
-    requests: () => ["/api/requests/groups", "/api/requests/items?view=search&q=track"],
+    requests: () => ["/api/requests/groups", "/api/requests/items?view=search&q=history"],
   },
   {
     name: "activity management",
@@ -318,6 +415,15 @@ export const scenarios: Scenario[] = [
       "/api/playlists/wanted/page?view=missing",
       "/api/playlists/wanted/page?view=upgrades",
     ],
+  },
+  // Measure the first read before /requests/page fills the shared 15-second cache.
+  {
+    name: "activity recent and completed jobs",
+    check(body, path) {
+      if (path === "/api/requests") populated("", 300)(body);
+      else populated("items")(body);
+    },
+    requests: () => ["/api/requests", "/api/requests/items?view=recent&status=completed&offset=25"],
   },
   {
     name: "activity queue",
@@ -407,8 +513,8 @@ export const scenarios: Scenario[] = [
   {
     name: "subsonic edit playlist",
     writes: true,
-    requests: ({ editPlaylist }) => {
-      const songIds = editPlaylist.songIds[playlistEdits++];
+    requests: ({ editPlaylist, iteration }) => {
+      const songIds = editPlaylist.songIds[iteration];
       if (!songIds) throw new Error("subsonic edit playlist ran out of unlinked songs");
       const songs = songIds.map((id) => `&songId=${encodeURIComponent(id)}`).join("");
       return [`/rest/createPlaylist?playlistId=${encodeURIComponent(editPlaylist.id)}${songs}`];
@@ -544,6 +650,13 @@ export const scenarios: Scenario[] = [
     json: { trackIds: ["perf:track:1"] },
   },
   {
+    name: "playlist radio",
+    method: "POST",
+    random: true,
+    requests: () => ["/api/library/radio"],
+    json: ({ playlistId }: PerfContext) => ({ playlistId: playlistId.replace("shared:", "") }),
+  },
+  {
     name: "smart playlist editor",
     requests: () => [
       "/api/playlists/smart-playlists",
@@ -559,6 +672,7 @@ export const scenarios: Scenario[] = [
   },
   {
     name: "smart playlist preview",
+    check: populated("tracks", 25),
     method: "POST",
     json: {
       match: "all",
@@ -618,4 +732,410 @@ export const scenarios: Scenario[] = [
     name: "player connect state",
     requests: () => ["/api/player/devices", "/api/player/state"],
   },
+  {
+    name: "library album cover",
+    requests: ({ albumCoverUrls }) => [albumCoverUrls[0]!],
+  },
+  {
+    name: "library album covers warm",
+    requests: ({ albumCoverUrls }) => albumCoverUrls,
+  },
+  {
+    name: "custom artwork cover",
+    requests: ({ customArtworkUrl }) => [customArtworkUrl],
+  },
+  {
+    name: "cached proxy image",
+    requests: ({ cachedProxyImageUrl }) => [cachedProxyImageUrl],
+  },
+  {
+    name: "library owned artist lookup",
+    requests: () => [`/api/library/lookup/${uuid(1, 5)}`],
+  },
+  {
+    name: "library artist lookup batch",
+    method: "POST",
+    json: { mbids: Array.from({ length: 100 }, (_, i) => uuid(1, i)) },
+    requests: () => ["/api/library/lookup/batch"],
+  },
+  {
+    name: "library album lookup batch",
+    method: "POST",
+    json: { mbids: Array.from({ length: 100 }, (_, i) => uuid(3, i)) },
+    requests: () => ["/api/library/albums/lookup/batch"],
+  },
+  {
+    name: "library artist details and monitoring",
+    requests: () => [
+      `/api/library/artists/${uuid(1, 3)}`,
+      `/api/library/artists/${uuid(1, 3)}/monitoring`,
+      "/api/library/albums?artistId=4",
+    ],
+  },
+  {
+    name: "library album details and status",
+    requests: () => [
+      "/api/library/albums/1",
+      "/api/library/albums/1/status",
+      "/api/library/tracks?albumId=1",
+      "/api/library/tracks/1/files",
+    ],
+  },
+  {
+    name: "library favorite tracks",
+    check: populated("tracks", 100),
+    requests: () => [
+      library({ kind: "tracks", favorite: true, page: 2, pageSize: 100, compact: true }),
+    ],
+  },
+  {
+    name: "library track search and sort, narrow",
+    check: populated("tracks", 100),
+    requests: () => [
+      library({
+        kind: "tracks",
+        query: "Track 0000",
+        sort: "plays",
+        page: 2,
+        pageSize: 100,
+        compact: true,
+      }),
+    ],
+  },
+  {
+    name: "library track search and sort, broad",
+    check: populated("tracks", 100),
+    requests: () => [
+      library({
+        kind: "tracks",
+        query: "Track 000",
+        sort: "plays",
+        page: 2,
+        pageSize: 100,
+        compact: true,
+      }),
+    ],
+  },
+  {
+    name: "favorites collection",
+    requests: () => ["/api/library/favorites"],
+  },
+  {
+    name: "favorite badges, 250 tracks",
+    requests: ({ playerTracks }) => [
+      `/api/library/favorites/tracks?ids=${playerTracks.map((t) => t.libraryTrackId).join(",")}`,
+    ],
+  },
+  {
+    name: "search common prefix",
+    check: populated("tracks"),
+    requests: () => ["/api/search/library?q=perf&limit=50"],
+  },
+  {
+    name: "search no matches",
+    check: populated("tracks", 0),
+    requests: () => ["/api/search/library?q=missing%20from%20library&limit=50"],
+  },
+  {
+    name: "discover album search, second page",
+    check: populated("items", 20),
+    requests: () => ["/api/search?scope=album&q=perf&limit=20&offset=20"],
+  },
+  {
+    name: "discover label",
+    requests: () => [`/api/labels/${PERF_LABEL}`],
+  },
+  {
+    name: "discover by genre",
+    coldDiscovery: true,
+    requests: () => [
+      "/api/discover/tags?q=jaz",
+      "/api/discover/by-tag?tag=Jazz&scope=all&limit=24",
+    ],
+  },
+  {
+    name: "trending charts and genre",
+    check(body, path) {
+      if (path.endsWith("/genres/21")) populated("items", 50)(body);
+      else populated("songs.items", 100)(body);
+    },
+    requests: () => ["/api/discover/trending", "/api/discover/trending/genres/21"],
+  },
+  {
+    name: "artist play all",
+    requests: () => [`/api/library/artists/${uuid(1, 4)}/queue`],
+    check: populated("tracks"),
+  },
+  {
+    name: "library playback queue",
+    check: populated("", 100),
+    requests: () => ["/api/library/playback-queue?page=2&pageSize=100"],
+  },
+  {
+    name: "play tracks, next 100",
+    method: "POST",
+    json: { kind: "tracks", limit: 100, sort: "name", offset: 500 },
+    requests: () => ["/api/library/tracks/queue"],
+    check: populated("tracks", 100),
+  },
+  {
+    name: "shuffle tracks with exclusions",
+    random: true,
+    method: "POST",
+    json: {
+      kind: "tracks",
+      limit: 100,
+      shuffle: true,
+      exclude: Array.from({ length: 500 }, (_, i) => i + 1),
+    },
+    requests: () => ["/api/library/tracks/queue"],
+    check: populated("tracks", 100),
+  },
+  {
+    name: "shuffle albums by genre",
+    random: true,
+    method: "POST",
+    json: { kind: "albums", limit: 100, shuffle: true, genre: "Rock" },
+    requests: () => ["/api/library/tracks/queue"],
+    check: populated("tracks", 100),
+  },
+  {
+    name: "load saved queue, 100 tracks",
+    requests: () => ["/api/play-queue"],
+    check: populated("queue.tracks", 100),
+  },
+  {
+    name: "stream start",
+    range: "bytes=0-65535",
+    expectedStatus: 206,
+    requests: () => ["/api/library/stream/1/1"],
+  },
+  {
+    name: "stream seek from playlist",
+    range: "bytes=262144-327679",
+    expectedStatus: 206,
+    requests: () => ["/api/playlists/stream/perf-job-1"],
+  },
+  {
+    name: "album zip download",
+    requests: () => ["/api/library/file-downloads/album/perf:album:0"],
+  },
+  {
+    name: "play history, recent and deep",
+    requests: () => ["/api/play-events?limit=100", "/api/play-events?limit=100&offset=4000"],
+    check: populated("events", 100),
+  },
+  {
+    name: "playlist membership",
+    requests: () => [
+      "/api/playlists/containing?artistName=Perf%20Artist%2000000&trackName=Perf%20Track%200000001",
+    ],
+    check: populated("playlists"),
+  },
+  {
+    name: "playlist preview and collaborators",
+    requests: ({ playlistId }) => [
+      `/api/playlists/jobs/${playlistId.slice("shared:".length)}?limit=20`,
+      `/api/playlists/static-playlists/${playlistId.slice("shared:".length)}/people`,
+    ],
+  },
+  {
+    name: "playlist recommendations",
+    random: true,
+    check: populated("tracks", 20),
+    requests: ({ playlistId }) => [
+      `/api/playlists/static-playlists/${playlistId.slice("shared:".length)}/recommendations?limit=20`,
+    ],
+  },
+  {
+    name: "flow templates",
+    check: populated("templates"),
+    requests: () => ["/api/playlists/flow-templates"],
+  },
+  {
+    name: "completed playlist jobs",
+    check: populated("", 7080),
+    requests: () => ["/api/playlists/jobs?status=done"],
+  },
+  {
+    name: "activity queue search",
+    check: populated("items"),
+    activeJobs: 600,
+    requests: () => ["/api/requests/items?view=search&q=active%20song"],
+  },
+  {
+    name: "activity queue deep page",
+    check: populated("items"),
+    activeJobs: 600,
+    requests: () => ["/api/requests/items?view=queue&offset=500"],
+  },
+  {
+    name: "album download status batch",
+    check: (body) => {
+      if (!isRecord(body) || Object.keys(body).length !== 50)
+        throw new Error("Expected 50 managed albums");
+    },
+    activeJobs: 600,
+    requests: () => [
+      `/api/library/downloads/status?albumIds=${Array.from({ length: 50 }, (_, i) => i + 1).join(",")}`,
+    ],
+  },
+  {
+    name: "settings, download clients and background tasks",
+    requests: () => [
+      "/api/settings",
+      "/api/settings/download-clients",
+      "/api/settings/storage-health",
+      "/api/settings/tasks",
+      "/api/library/refresh",
+      "/api/playlists/worker/settings",
+    ],
+  },
+  {
+    name: "account and listening preferences",
+    requests: () => [
+      "/api/users/me/discover-layout",
+      "/api/users/me/playlist-order",
+      "/api/discover/preferences",
+      "/api/discover/blocked-tags",
+      "/api/play-events/taste-exclusions",
+    ],
+  },
+  {
+    name: "subsonic stream seek",
+    range: "bytes=131072-196607",
+    expectedStatus: 206,
+    requests: () => ["/rest/stream?id=song:perf:track:0&format=raw"],
+  },
+  {
+    name: "subsonic getSong",
+    requests: () => ["/rest/getSong?id=song:perf:track:1"],
+  },
+  {
+    name: "subsonic getTopSongs",
+    requests: () => ["/rest/getTopSongs?artist=Perf%20Artist%2000001&count=50"],
+  },
+  {
+    name: "subsonic getPlayQueue, 100 tracks",
+    check: populated("subsonic-response.playQueue.entry", 100),
+    requests: () => ["/rest/getPlayQueue"],
+  },
+  {
+    name: "subsonic folder browse",
+    requests: () => [
+      "/rest/getMusicDirectory?id=root",
+      "/rest/getMusicDirectory?id=artist:perf:artist:1",
+      "/rest/getMusicDirectory?id=album:perf:album:5",
+    ],
+  },
+  {
+    name: "subsonic library sync, 500 songs",
+    check: populated("subsonic-response.searchResult3.song", 500),
+    requests: () => [
+      "/rest/search3?query=&artistCount=0&albumCount=0&songCount=500&songOffset=500",
+    ],
+  },
+  {
+    name: "subsonic genre and year filters",
+    requests: () => [
+      "/rest/getAlbumList2?type=byYear&fromYear=1990&toYear=2010&size=100",
+      "/rest/getAlbumList2?type=byGenre&genre=Rock&size=100",
+    ],
+  },
+  {
+    name: "save play queue, 250 tracks",
+    writes: true,
+    method: "PUT",
+    json: ({ playerTracks, iteration }: PerfContext) => ({
+      device: "perf",
+      current: iteration,
+      positionMs: 12000,
+      streamPaths: playerTracks.map(
+        (t) => `/library/stream/${t.libraryAlbumId}/${t.libraryTrackId}`,
+      ),
+    }),
+    requests: () => ["/api/play-queue"],
+  },
+  {
+    name: "record library play",
+    writes: true,
+    method: "POST",
+    expectedStatus: 201,
+    json: ({ playerTracks, iteration }: PerfContext) => {
+      const t = playerTracks[iteration]!;
+      return {
+        trackId: t.libraryTrackId,
+        title: t.trackName,
+        artist: t.artistName,
+        album: t.albumName,
+        albumId: t.libraryAlbumId,
+        streamPath: `/library/stream/${t.libraryAlbumId}/${t.libraryTrackId}`,
+        durationMs: 180000,
+      };
+    },
+    requests: () => ["/api/play-events"],
+  },
+  {
+    name: "subsonic scrobble",
+    writes: true,
+    requests: ({ playerTracks, iteration }) => [
+      `/rest/scrobble?id=song:perf:track:${playerTracks[iteration]!.libraryTrackId - 1}`,
+    ],
+  },
+  {
+    name: "favorite 50 tracks",
+    check: populated("changedIds", 50),
+    writes: true,
+    method: "POST",
+    json: ({ iteration }: PerfContext) => ({
+      ids: Array.from({ length: 50 }, (_, i) => `song:perf:track:${1000 + iteration * 50 + i}`),
+      starred: true,
+    }),
+    requests: () => ["/api/library/favorites"],
+  },
+  {
+    name: "enqueue static playlist, 250 tracks",
+    writes: true,
+    method: "POST",
+    json: ({ playerTracks, iteration }: PerfContext) => ({
+      name: `Perf import ${iteration}`,
+      tracks: playerTracks,
+      downloadMissing: false,
+    }),
+    requests: () => ["/api/playlists/static-playlists"],
+  },
+  {
+    name: "local sign-in",
+    writes: true,
+    method: "POST",
+    json: { username: "test", password: "password" },
+    check(body) {
+      if (!isRecord(body) || typeof body.token !== "string" || !body.token) {
+        throw new Error("Sign-in did not create a session");
+      }
+    },
+    requests: () => ["/api/auth/login"],
+  },
+  {
+    name: "request missing download",
+    writes: true,
+    method: "POST",
+    expectedStatus: 202,
+    json: ({ iteration }: PerfContext) => ({
+      artistName: "New artist",
+      trackName: `New song ${iteration}`,
+      albumName: "Missing album",
+      durationMs: 180000,
+    }),
+    requests: () => ["/api/library/downloads/track"],
+  },
+];
+
+export type Scenario = HttpScenario | Workload;
+
+// Mutations must never change the input to a read benchmark.
+export const scenarios: Scenario[] = [
+  ...pages.filter((s) => !s.writes),
+  ...pages.filter((s) => s.writes),
+  ...workloads,
 ];

@@ -21,7 +21,7 @@ declare global {
 
 export const LOG_LEVELS = ["debug", "info", "warn", "error"] as const;
 export type LogLevel = (typeof LOG_LEVELS)[number];
-export type LogContext = { req?: string; job?: string };
+type LogContext = { req?: string; job?: string };
 
 export const logEntrySchema = v.object({
   ts: v.string(),
@@ -265,7 +265,7 @@ const valueToMessageText = (value: unknown) => {
 
 const messageText = (args: unknown[]) => args.map(valueToMessageText).filter(Boolean).join(" ");
 
-export const shouldEmitDefaultConsoleMessage = (method: string, args: unknown[] = []) => {
+const shouldEmitDefaultConsoleMessage = (method: string, args: unknown[] = []) => {
   if (method === "debug") return false;
   if (method === "warn" || method === "error") return true;
   return DEFAULT_VISIBLE_MESSAGES.some((pattern) => pattern.test(messageText(args)));

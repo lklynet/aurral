@@ -116,6 +116,7 @@ export async function stageAndCommitRemoteAudio({
       const finalPath = await commitDownloadedFile(
         stagingPath,
         path.join(finalDirectory, buildTrackFileName(job, `.${format}`)),
+        { job },
       );
       beforeFinalize?.();
       return finalizePipelineJobSuccess({ downloadTracker, job, committedFinalPath: finalPath });

@@ -16,7 +16,7 @@ const [isolatedState, { db }, { dbOps }, { runStorageHealthCheck }] = await setu
 
 beforeEach(async () => {
   await resetDatabase(db);
-  const downloadFolder = process.env.DOWNLOAD_FOLDER;
+  const downloadFolder = process.env.LIBRARY_FOLDER;
   dbOps.updateSettings({
     ...dbOps.getSettings(),
     integrations: {},

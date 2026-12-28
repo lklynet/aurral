@@ -65,7 +65,7 @@ export function selectLatestRelease(refs: ReleaseRef[]) {
   return latest ? { parsed: latest, tagName: `v${latest.label}` } : null;
 }
 
-export type NightlyVersion =
+type NightlyVersion =
   | { run: number; date: string; major: number; minor: number; patch: number; sha?: undefined }
   | {
       run: number;

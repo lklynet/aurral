@@ -231,10 +231,6 @@ const CONTRADICTION_VARIANTS: readonly VariantFlag[] = [
 // title calls it, so only a request's candidates are held to these.
 export const RELEASE_MIX_VARIANTS = new Set(["alternate_mix", "mono", "stereo"]);
 
-function contradictionLabel(variantName: string) {
-  return variantName;
-}
-
 type VariantProfile = ReturnType<typeof extractVariants>;
 
 function scoreMixVariantDelta(
@@ -316,7 +312,7 @@ export function compareVariantProfiles(
     } else if (actual[name] && allowed?.has(name)) {
       continue;
     } else if (Boolean(expected[name]) !== Boolean(actual[name])) {
-      contradictions.push(contradictionLabel(name));
+      contradictions.push(name);
       score -= 80;
     }
   }
@@ -345,10 +341,7 @@ function setVariant<Key extends keyof VariantProfile>(
   profile[key] = value;
 }
 
-export function mergeVariantProfiles(
-  primary: VariantProfile,
-  secondary: Partial<VariantProfile> | null,
-) {
+function mergeVariantProfiles(primary: VariantProfile, secondary: Partial<VariantProfile> | null) {
   if (!secondary) return primary;
   const merged = { ...primary };
   for (const key of MERGEABLE_VARIANT_KEYS) {
@@ -398,7 +391,7 @@ type PreparedVariantRequest = {
 
 // A requested variant profile is built from the requested track name plus any
 // explicit variant hints carried by the request context.
-export function buildRequestVariantProfile(request: VariantRequest | null) {
+function buildRequestVariantProfile(request: VariantRequest | null) {
   const fromTitle = extractVariants(request?.trackName);
   const requested = request?.variants;
   if (!requested || typeof requested !== "object") return fromTitle;
@@ -436,6 +429,7 @@ const LABEL_VERSIONS: [string, RegExp][] = [
     "remix",
     / (?:remix(?:es|ed)?|rework(?:ed)?|bootleg|mash ?ups?|vip (?:mix|edit)|workout mix(?:es)?|mix 20\d\d) /u,
   ],
+  ["clean", /(?<! re) (?:clean|edited|censored) /u],
 ];
 
 const ANY_LABEL_VERSION = new RegExp(
@@ -617,6 +611,7 @@ function profileNames(profile: VariantProfile) {
   const names: string[] = CONTRADICTION_VARIANTS.filter((name) => profile[name]);
   if (profile.remix) names.push("remix");
   if (profile.mixVariant) names.push(profile.mixVariant);
+  if (profile.contentRating === "clean") names.push("clean");
   return names;
 }
 
@@ -709,6 +704,10 @@ function allowedVariants(expected: VariantProfile, requested: RequestedNames) {
     const variant = SECONDARY_TYPE_VARIANTS.get(type.toLowerCase());
     if (variant) allowed.add(variant);
   }
+  // "Song (Clean)" asks for a clean copy, and the band The Clean or the album
+  // "Clean" is only named so. A label may say it for any of them.
+  const names = [...requested.trackName, ...requested.albumName, ...requested.artists];
+  if (extractVariants(names.join(" ")).contentRating === "clean") allowed.add("clean");
   return allowed;
 }
 
@@ -901,7 +900,7 @@ export function stripPromoDescriptors(value: string | null | undefined) {
   return text.replace(/\s+/g, " ").trim();
 }
 
-export function getCoreTitle(value: string | null | undefined) {
+function getCoreTitle(value: string | null | undefined) {
   let text = String(value || "").trim();
   text = stripPromoDescriptors(text);
   // Leading track numbers ("07. Song", "01 - Song"). A bare space after the

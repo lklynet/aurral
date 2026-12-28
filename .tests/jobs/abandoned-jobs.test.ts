@@ -395,9 +395,7 @@ test("scan start and completion preserve requests received while a scan is activ
     assert.ok(registry != null);
     nextJobId = registry.jobId;
     assert.notEqual(nextJobId, jobId);
-    assert.ok(registry != null);
     assert.deepEqual(registry.changedPaths, [pendingPath]);
-    assert.ok(registry != null);
     assert.equal(registry.includeReadOnly, true);
   } finally {
     queue.cancel(jobId);
@@ -421,11 +419,8 @@ test("scan completion schedules a full rescan requested while the scan was activ
     assert.ok(registry != null);
     nextJobId = registry.jobId;
     assert.notEqual(nextJobId, jobId);
-    assert.ok(registry != null);
     assert.equal(registry.force, true);
-    assert.ok(registry != null);
     assert.equal(registry.includeReadOnly, true);
-    assert.ok(registry != null);
     assert.equal("changedPaths" in registry, false);
   } finally {
     queue.cancel(jobId);

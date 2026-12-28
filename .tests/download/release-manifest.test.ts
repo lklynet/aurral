@@ -1405,3 +1405,28 @@ test("pseudo-release manifests search and match official track and album titles"
   });
   assert.equal(judged.kind, "exact");
 });
+
+test("jobs named only by punctuation find their own track (#2635)", () => {
+  const manifest = {
+    tracks: ["/", "\\", "Song"].map((title, index) => ({
+      title,
+      trackNumber: index + 1,
+      discNumber: 1,
+      recordingMbid: null,
+      recordingMbidAliases: [],
+    })),
+  };
+  const { wanted, offManifest } = mapRequest(manifest, [
+    { id: "backslash", trackName: "\\", trackNumber: 2 },
+    { id: "slash", trackName: "/" },
+    { id: "elsewhere", trackName: "?", trackNumber: 3 },
+  ]);
+  assert.deepEqual(
+    [...wanted],
+    [
+      [0, "slash"],
+      [1, "backslash"],
+    ],
+  );
+  assert.deepEqual(offManifest, ["elsewhere"]);
+});

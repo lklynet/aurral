@@ -3,7 +3,7 @@ import { searchDocument, searchKey } from "../../lib/searchText.ts";
 import { genreNameSql } from "./library-genre-index.ts";
 import { effectivePlayableGenresCteSql } from "../services/libraryQuery/effectiveGenres.ts";
 
-const SEARCH_INDEX_VERSION = "5";
+const SEARCH_INDEX_VERSION = "6";
 const GENRE_STATS_SETTING_PREFIX = "libraryGenreStats:";
 
 const genreMediaFilter = (sourceFilter: string | null, availableOnly: boolean) => {
@@ -102,22 +102,22 @@ export const createLibrarySearchTriggers = (db: Database.Database) => {
     CREATE TRIGGER IF NOT EXISTS library_search_documents_ai
     AFTER INSERT ON library_search_documents
     BEGIN
-      INSERT INTO library_search_fts(rowid, search_text) VALUES (new.id, new.search_text);
+      INSERT INTO library_search_fts(rowid, fts_text) VALUES (new.id, new.fts_text);
     END;
 
     CREATE TRIGGER IF NOT EXISTS library_search_documents_au
     AFTER UPDATE ON library_search_documents
     BEGIN
-      INSERT INTO library_search_fts(library_search_fts, rowid, search_text)
-      VALUES ('delete', old.id, old.search_text);
-      INSERT INTO library_search_fts(rowid, search_text) VALUES (new.id, new.search_text);
+      INSERT INTO library_search_fts(library_search_fts, rowid, fts_text)
+      VALUES ('delete', old.id, old.fts_text);
+      INSERT INTO library_search_fts(rowid, fts_text) VALUES (new.id, new.fts_text);
     END;
 
     CREATE TRIGGER IF NOT EXISTS library_search_documents_ad
     AFTER DELETE ON library_search_documents
     BEGIN
-      INSERT INTO library_search_fts(library_search_fts, rowid, search_text)
-      VALUES ('delete', old.id, old.search_text);
+      INSERT INTO library_search_fts(library_search_fts, rowid, fts_text)
+      VALUES ('delete', old.id, old.fts_text);
     END;
   `);
 };
@@ -138,6 +138,7 @@ const createSearchSchema = (db: Database.Database) => {
       album_name TEXT NOT NULL DEFAULT '',
       title_key TEXT NOT NULL DEFAULT '',
       search_text TEXT NOT NULL DEFAULT '',
+      fts_text TEXT GENERATED ALWAYS AS (char(2) || substr(entity_kind, 1, 2) || ' ' || search_text) VIRTUAL,
       UNIQUE (entity_kind, entity_id)
     );
 
@@ -145,7 +146,7 @@ const createSearchSchema = (db: Database.Database) => {
       ON library_search_documents (entity_kind, title_key);
 
     CREATE VIRTUAL TABLE IF NOT EXISTS library_search_fts USING fts5(
-      search_text,
+      fts_text,
       content='library_search_documents',
       content_rowid='id',
       tokenize='trigram',

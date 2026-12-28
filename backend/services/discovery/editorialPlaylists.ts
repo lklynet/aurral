@@ -27,7 +27,7 @@ function formatPlaylistAttemptName(name: string, sourceName: string, attempt: nu
   return `${name} (${sourceName} ${attempt - 1})`;
 }
 
-export const pickAvailableName = (userId: number, name: string, sourceName = "Deezer") => {
+const pickAvailableName = (userId: number, name: string, sourceName = "Deezer") => {
   const taken = new Set(
     [
       ...flowPlaylistConfig.getStaticPlaylistsOwnedByUser(userId),

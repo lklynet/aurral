@@ -27,7 +27,7 @@ type IsrcManifestTrack = {
   recordingMbidAliases?: unknown;
 };
 
-export type ResolvedIsrcFile<File extends IsrcListingFile> = File & {
+type ResolvedIsrcFile<File extends IsrcListingFile> = File & {
   isrcRecordingMbid: string | null;
 };
 

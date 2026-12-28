@@ -24,6 +24,7 @@ import { isAnyDownloadSourceConfigured } from "./downloadSourceService.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
 import { recordAlbumGrabQueued, recordAlbumGrabPhase } from "./albumGrabActivity.ts";
 import { downloadTracker } from "./downloadJobs/downloadTracker.ts";
+import { downloadWorker } from "./downloadJobs/downloadWorker.ts";
 import { hasShareDownloads } from "./shareLinks/downloadStore.ts";
 import { withDownloadPayloadMutation } from "./downloadJobs/downloadOwnership.ts";
 import { outsideDownloadLocks } from "./downloadJobs/downloadLocks.ts";
@@ -82,6 +83,7 @@ export const runPipelineJob = (payload: PipelineJob) =>
 
 export function afterPipelineJob(payload: PipelineJob) {
   if (isPollSweep(payload)) rearmPollSweep(payload.source);
+  else if (payload.phase === "search") downloadWorker.wake(0);
 }
 
 function getDownloadPipelineConcurrency() {
@@ -90,11 +92,7 @@ function getDownloadPipelineConcurrency() {
   return configured + 1;
 }
 
-const {
-  start,
-  stop: stopDownloadPipelineWorker,
-  isRunning: isDownloadPipelineWorkerRunning,
-} = createJobWorker(downloadPipelineQueue, {
+const { start, stop: stopDownloadPipelineWorker } = createJobWorker(downloadPipelineQueue, {
   schema: v.union([pollSweepSchema, pipelinePayloadSchema]),
   concurrency: getDownloadPipelineConcurrency,
   shouldRestart: () => isAnyDownloadSourceConfigured() || hasShareDownloads(),
@@ -130,4 +128,4 @@ const {
 
 const startDownloadPipelineWorker = () => outsideDownloadLocks(start);
 
-export { startDownloadPipelineWorker, stopDownloadPipelineWorker, isDownloadPipelineWorkerRunning };
+export { startDownloadPipelineWorker, stopDownloadPipelineWorker };

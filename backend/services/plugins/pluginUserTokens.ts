@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 
-export const PLUGIN_USER_API_KEY_PREFIX = "aurral_listener_";
+const PLUGIN_USER_API_KEY_PREFIX = "aurral_listener_";
 
 export type PluginUserApiScope = "read" | "act";
 

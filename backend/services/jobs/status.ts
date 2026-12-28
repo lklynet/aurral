@@ -103,7 +103,7 @@ export interface TaskWorkerRow {
   lastRunAt: string | null;
 }
 
-export interface TaskSummary {
+interface TaskSummary {
   healthy: boolean;
   activeCount: number;
   staleCount: number;

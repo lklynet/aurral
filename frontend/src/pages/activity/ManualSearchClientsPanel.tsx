@@ -19,7 +19,7 @@ export type ManualClient = InferResponseType<
   typeof manualSearch.sources.$get,
   200
 >["sources"][number];
-export type ManualSearchResult = ManualSearchResponse["results"][number];
+type ManualSearchResult = ManualSearchResponse["results"][number];
 
 type SortMode = "best" | "quality" | "duration" | "seeders" | "speed" | "size";
 

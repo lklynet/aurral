@@ -68,74 +68,62 @@
     </header>
     <main id="main">
       <section class="cast">
-        <div>
-          <h1>Sounds<br /><em>like you.</em></h1>
-          <p>Start with the artists you love. See where the next song takes you.</p>
-          <a href="/download" class="go">Get Aurral free</a>
-        </div>
-        <div class="faces">
-          <div>
-            <img src="/art/fred-again.webp" alt="" /><img src="/art/frank-zappa.webp" alt="" /><img
-              src="/art/kendrick-lamar.webp"
-              alt=""
-            /><img src="/art/bad-bunny.webp" alt="" />
-          </div>
-          <div>
-            <img src="/art/sza.webp" alt="" /><img src="/art/madonna.webp" alt="" /><img
-              src="/art/daft-punk.webp"
-              alt=""
-            /><img src="/art/bjork.webp" alt="" />
-          </div>
+        <h1>Sounds<br /><em>like you.</em></h1>
+        <p>Start with the artists you love. See where the next song takes you.</p>
+        <a href="/download" class="go">Get Aurral free</a>
+        <div class="shot">
+          <img
+            src="/art/mixes.webp"
+            alt="Aurral Discover showing personal mixes, playlists and recommended artists"
+            width="1640"
+            height="922"
+          />
         </div>
       </section>
-      <section class="highlights" aria-label="Highlights">
-        <button class="tile" aria-expanded="false" aria-controls="detail-0">
-          <span>Meet your next<br />favorite artist</span><img src="/art/discover.webp" alt="" />
-        </button>
-        <p hidden id="detail-0">
-          <b>Discover</b> Pick a few favorite artists or bring your listening history. For you
-          starts with close matches and gets more adventurous as you scroll.
-        </p>
-        <button class="tile" aria-expanded="false" aria-controls="detail-1">
-          <span>Pick up where<br />you left off</span><img src="/art/odessa.webp" alt="" />
-        </button>
-        <p hidden id="detail-1">
-          <b>Your devices</b> Move your queue from your computer to your phone. Take it on the road
-          with <a href="/connect">Aurral Connect</a> or your own remote setup.
-        </p>
-        <button class="tile" aria-expanded="false" aria-controls="detail-2">
-          <span>Fresh mixes,<br />just for you</span><img src="/art/mix.webp" alt="" />
-        </button>
-        <p hidden id="detail-2">
-          <b>Personal mixes</b> On Repeat collects this month’s favorites. Rediscover brings back
-          songs you used to love, and Unplayed finds tracks you haven’t heard by artists you love.
-        </p>
-      </section>
-      <section class="split preview">
-        <div class="screens">
-          <img src="/art/spanish-air.webp" alt="" loading="lazy" /><img
-            src="/art/odessa.webp"
-            alt=""
-            loading="lazy"
-          /><img src="/art/garden-song.webp" alt="" loading="lazy" />
+      <section class="cards">
+        <h2>Play around.</h2>
+        <div class="card">
+          <h3>Smart Repeat</h3>
+          <p>Let one song run on and on. Aurral jumps between matching beats.</p>
+          <img src="/art/smart-repeat.svg" alt="" />
         </div>
+        <div class="card">
+          <h3>Blends</h3>
+          <p>One playlist from your taste and a friend’s.</p>
+          <img src="/art/blend.svg" alt="" />
+        </div>
+        <div class="card">
+          <h3>Lounge</h3>
+          <p>Friends browse your library and add songs to a shared queue.</p>
+          <ul aria-hidden="true">
+            <li>Odessa <span>You</span></li>
+            <li>Spanish Air <span>Mia</span></li>
+            <li>Garden Song <span>Theo</span></li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Wrapped</h3>
+          <p>The artists, albums and songs that shaped your year.</p>
+          <b aria-hidden="true">365</b>
+        </div>
+      </section>
+      <section class="feature keep">
         <div>
-          <h2>From preview <br />to yours.</h2>
+          <h2>Hear it first. Then keep it.</h2>
           <p>
-            Hear something you like? Add it to your library. When the download finishes, play the
-            full song and keep the file.
+            Preview a song or a whole playlist before you save anything. Add what you like and the
+            files are yours.
           </p>
         </div>
+        <div class="shot"><img src="/art/added.webp" alt="" loading="lazy" /></div>
       </section>
-      <section class="split import">
-        <img src="/art/playlists.webp" alt="" loading="lazy" />
+      <section class="feature">
         <div>
-          <h2>Bring your<br />playlists along.</h2>
-          <p>
-            Import a playlist from Spotify or YouTube Music. Aurral reuses the tracks you own and
-            looks for the rest.
-          </p>
+          <h2>Playlists that refill themselves.</h2>
+          <p>A Flow is your own Discover Weekly. Choose what goes in and which day it lands.</p>
+          <a class="link" href="https://docs.aurral.org/using/flows/">Meet Flows</a>
         </div>
+        <div class="shot"><img src="/art/flow.webp" alt="" loading="lazy" /></div>
       </section>
       <section class="directory">
         <h2>More to explore.</h2>
@@ -235,8 +223,8 @@
           <div>
             <h3>Playlists</h3>
             <p>
-              Import and sync playlists, or create your own. Aurral writes M3U files for other
-              players.
+              Import playlists from Spotify or YouTube Music and keep them in sync. Aurral writes
+              M3U files for other players.
             </p>
           </div>
           <div>
@@ -325,7 +313,8 @@
         <b>Get help</b><a href="https://docs.aurral.org/">Guides</a
         ><a href="https://docs.aurral.org/faq/">FAQ</a
         ><a href="https://discord.gg/cpPYfgVURJ">Discord</a
-        ><a href="https://github.com/lklynet/aurral/issues">Issues</a>
+        ><a href="https://github.com/lklynet/aurral/issues">Issues</a
+        ><a href="https://status.aurral.org/">Status</a>
       </div>
       <div>
         <b>Project</b><a href="https://github.com/lklynet/aurral">GitHub</a

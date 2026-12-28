@@ -30,10 +30,7 @@ import {
   type LoginHistoryServer,
 } from "../../../../utils/api/endpoints/listeningHistory.ts";
 
-export type HistoryServer = InferResponseType<
-  typeof historyServersClient.$get,
-  200
->["servers"][number];
+type HistoryServer = InferResponseType<typeof historyServersClient.$get, 200>["servers"][number];
 
 export function historyServerStatus(server: HistoryServer | undefined): ServiceStatus {
   if (!server) return { label: "Not set up", tone: "muted" };

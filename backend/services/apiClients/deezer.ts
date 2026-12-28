@@ -577,7 +577,7 @@ export async function getDeezerAlbumsForArtist(
   });
 }
 
-export function selectBestDeezerAlbumMatch(
+function selectBestDeezerAlbumMatch(
   deezerAlbums: Awaited<ReturnType<typeof getDeezerAlbumsForArtist>>,
   {
     albumTitle = "",
@@ -681,7 +681,7 @@ export async function findDeezerAlbumCover(
   );
 }
 
-export async function resolveDeezerAlbumForPreview({
+async function resolveDeezerAlbumForPreview({
   artistName = "",
   deezerArtistId = null,
   albumTitle = "",
@@ -723,7 +723,7 @@ function scoreDurationMatch(trackDuration: number | null, deezerDuration: number
   return diff <= 20000 ? 3 : 0;
 }
 
-export function scoreDeezerTrackMatch(track: TrackLike, deezerTrack: TrackLike) {
+function scoreDeezerTrackMatch(track: TrackLike, deezerTrack: TrackLike) {
   const trackPosition = getTrackPosition(track);
   const deezerPosition = getTrackPosition(deezerTrack);
   const trackMedium = getTrackMedium(track);

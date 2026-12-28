@@ -461,3 +461,43 @@ test("Cover Art Archive thumbnails that 404 fall back to the original image", as
     await fs.rm(dataDir, { recursive: true, force: true });
   }
 });
+
+test("frequent hits every 30s still refresh the cached image's on-disk timestamp about once a minute", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "aurral-image-utimes-"));
+  const previousDataDir = process.env.AURRAL_DATA_DIR;
+  const originalFetch = global.fetch;
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  );
+  process.env.AURRAL_DATA_DIR = dataDir;
+  global.fetch = async () => new Response(png, { headers: { "content-type": "image/png" } });
+  const baseNow = new Date("2026-06-01T00:00:00Z").getTime();
+  let fakeNow = baseNow;
+  const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => fakeNow);
+  const utimesSpy = vi.spyOn(fs, "utimes");
+  try {
+    vi.resetModules();
+    const { warmImageProxy, findCachedImage } =
+      await import("../backend/services/imageProxyService.ts");
+
+    const cached = await warmImageProxy("https://images.example/popular-cover.png");
+    utimesSpy.mockClear();
+
+    // Serve every 30s for 3 minutes (6 hits): disk timestamp must refresh at 60s, 120s, and 180s.
+    for (let step = 1; step <= 6; step += 1) {
+      fakeNow = baseNow + step * 30_000;
+      const hit = await findCachedImage(cached.cacheKey);
+      assert.ok(hit);
+    }
+
+    assert.equal(utimesSpy.mock.calls.length, 3);
+  } finally {
+    utimesSpy.mockRestore();
+    nowSpy.mockRestore();
+    global.fetch = originalFetch;
+    if (previousDataDir === undefined) delete process.env.AURRAL_DATA_DIR;
+    else process.env.AURRAL_DATA_DIR = previousDataDir;
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});

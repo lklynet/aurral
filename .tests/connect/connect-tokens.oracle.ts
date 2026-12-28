@@ -31,12 +31,15 @@
  *
  * For every Ed25519 keypair and valid payload (`TunnelTicket`,
  * `AuthAssertion`, `FriendLibraryToken`), `verifyConnectToken` returns the
- * payload iff the signature is intact, `kid` matches a provided public key,
+ * payload iff the signature is intact, the header has `alg: "EdDSA"`, a `JWT`
+ * type and a `kid` that matches a provided public key,
  * `exp > iat`, `exp > floor(nowMs/1000) - 30`, `iat <= floor(nowMs/1000) + 30`,
  * and non-empty `expectedIss`/`expectedAud` match; tampering with header,
  * payload, or decoded signature bytes returns `null`; invalid private keys
  * (string or object) throw in `signConnectToken` (`lib/connectTokens.ts`;
- * Decision by Lee (GitHub lklynet) via Sol review, 2026-12-04).
+ * Decision by Lee (GitHub lklynet) via Sol review, 2026-12-04). A good
+ * signature doesn't excuse a wrong or missing header field (Decision by Lee
+ * (GitHub lklynet), 2026-12-26).
  *
  * For every array of LAN hint strings, `normalizeLanHints` keeps only
  * `http:`/`https:` URLs whose parsed URL has no username, password, search,
@@ -177,13 +180,14 @@ type TokenHistory = {
   tokenKind: "tunnel" | "auth" | "friend";
   iatDelta: number;
   expDelta: number;
-  tamper: "none" | "sig" | "payload" | "wrong-kid";
-  checkIss: boolean;
-  checkAud: boolean;
+  tamper: "none" | "sig" | "payload" | "alg" | "typ" | "no-kid" | "wrong-kid";
+  expectIss: "omitted" | "matching" | "other";
+  expectAud: "omitted" | "matching" | "other";
+  clock: "fixed" | "system";
   badObjectKey: boolean;
 };
 
-const tokenHistoryArb: fc.Arbitrary<TokenHistory> = fc.record({
+const tokenHistoryFields = {
   tokenKind: fc.constantFrom("tunnel" as const, "auth" as const, "friend" as const),
   iatDelta: fc.integer({ min: -40, max: 40 }),
   expDelta: fc.integer({ min: -40, max: 80 }),
@@ -191,14 +195,53 @@ const tokenHistoryArb: fc.Arbitrary<TokenHistory> = fc.record({
     "none" as const,
     "sig" as const,
     "payload" as const,
+    "alg" as const,
+    "typ" as const,
+    "no-kid" as const,
     "wrong-kid" as const,
   ),
-  checkIss: fc.boolean(),
-  checkAud: fc.boolean(),
+  expectIss: fc.constantFrom("omitted" as const, "matching" as const, "other" as const),
+  expectAud: fc.constantFrom("omitted" as const, "matching" as const, "other" as const),
+  clock: fc.constant("fixed" as const),
   badObjectKey: fc.boolean(),
-});
+};
+
+const tokenHistoryArb: fc.Arbitrary<TokenHistory> = fc.oneof(
+  { weight: 9, arbitrary: fc.record(tokenHistoryFields) },
+  {
+    weight: 1,
+    // Real time moves during a run, so these histories stay far from every boundary.
+    arbitrary: fc.record({
+      ...tokenHistoryFields,
+      iatDelta: fc.constant(0),
+      expDelta: fc.constant(60),
+      clock: fc.constant("system" as const),
+    }),
+  },
+);
 
 const NOW_SEC = 1_700_000_000;
+
+const VALID_TOKEN: TokenHistory = {
+  tokenKind: "tunnel",
+  iatDelta: 0,
+  expDelta: 60,
+  tamper: "none",
+  expectIss: "matching",
+  expectAud: "matching",
+  clock: "fixed",
+  badObjectKey: false,
+};
+
+/** Signs outside `signConnectToken`, so a wrong header can carry a good signature. */
+async function signWithHeader(privateJwk: ConnectPrivateJwk, header: object, payload: object) {
+  const encode = (value: object) => toBase64Url(new TextEncoder().encode(JSON.stringify(value)));
+  const input = `${encode(header)}.${encode(payload)}`;
+  const { kty, crv, x, d } = privateJwk;
+  const key = await crypto.subtle.importKey("jwk", { kty, crv, x, d }, "Ed25519", false, ["sign"]);
+  const signature = await crypto.subtle.sign("Ed25519", key, new TextEncoder().encode(input));
+  return `${input}.${toBase64Url(new Uint8Array(signature))}`;
+}
 
 oracleProperty({
   id: "connect-token-sign-and-verify",
@@ -215,8 +258,9 @@ oracleProperty({
   ],
   law: {
     statement:
-      "For every Ed25519 keypair and valid token payload, verifyConnectToken returns the payload iff signature is intact, kid matches, exp > iat, exp > now - 30, iat <= now + 30, and expectedIss/expectedAud match; tampering returns null; invalid object or string private keys throw in signConnectToken.",
-    authority: "lib/connectTokens.ts; Decision by Lee (GitHub lklynet) via Sol review, 2026-12-04",
+      "For every Ed25519 keypair and valid token payload, verifyConnectToken returns the payload iff signature is intact, the header has alg EdDSA, a JWT type and a matching kid, exp > iat, exp > now - 30, iat <= now + 30, and expectedIss/expectedAud match; tampering returns null; invalid object or string private keys throw in signConnectToken.",
+    authority:
+      "lib/connectTokens.ts; Decision by Lee (GitHub lklynet) via Sol review, 2026-12-04; header rule by Lee (GitHub lklynet), 2026-12-26",
     limits: "Empty expectedIss/expectedAud treated as omitted.",
   },
   histories: {
@@ -227,6 +271,14 @@ oracleProperty({
       "exp-before-iat-rejected",
       "bad-object-key-throws",
       "tampered-sig-rejected",
+      "resigned-header-rejected",
+      "other-party-rejected",
+      "exp-equals-iat-rejected",
+      "expired-within-skew-verified",
+      "expired-at-skew-rejected",
+      "iat-at-skew-verified",
+      "iat-past-skew-rejected",
+      "system-clock-verified",
       "valid-verified",
     ],
     constructed: [
@@ -238,8 +290,9 @@ oracleProperty({
           iatDelta: 10,
           expDelta: -10,
           tamper: "none",
-          checkIss: true,
-          checkAud: true,
+          expectIss: "matching",
+          expectAud: "matching",
+          clock: "fixed",
           badObjectKey: false,
         }),
       },
@@ -251,8 +304,9 @@ oracleProperty({
           iatDelta: 0,
           expDelta: 60,
           tamper: "none",
-          checkIss: true,
-          checkAud: true,
+          expectIss: "matching",
+          expectAud: "matching",
+          clock: "fixed",
           badObjectKey: true,
         }),
       },
@@ -264,23 +318,71 @@ oracleProperty({
           iatDelta: 0,
           expDelta: 60,
           tamper: "sig",
-          checkIss: true,
-          checkAud: true,
+          expectIss: "matching",
+          expectAud: "matching",
+          clock: "fixed",
           badObjectKey: false,
         }),
       },
       {
         name: "valid-token-verified",
         enters: ["valid-verified"],
-        build: (): TokenHistory => ({
-          tokenKind: "tunnel",
-          iatDelta: 0,
-          expDelta: 60,
-          tamper: "none",
-          checkIss: true,
-          checkAud: true,
-          badObjectKey: false,
-        }),
+        build: () => VALID_TOKEN,
+      },
+      {
+        name: "resigned-wrong-alg-rejected",
+        enters: ["resigned-header-rejected"],
+        build: (): TokenHistory => ({ ...VALID_TOKEN, tamper: "alg" }),
+      },
+      {
+        name: "resigned-missing-typ-rejected",
+        enters: ["resigned-header-rejected"],
+        build: (): TokenHistory => ({ ...VALID_TOKEN, tamper: "typ" }),
+      },
+      {
+        name: "resigned-missing-kid-rejected",
+        enters: ["resigned-header-rejected"],
+        build: (): TokenHistory => ({ ...VALID_TOKEN, tamper: "no-kid" }),
+      },
+      {
+        name: "expired-within-skew-verified",
+        enters: ["expired-within-skew-verified"],
+        build: (): TokenHistory => ({ ...VALID_TOKEN, iatDelta: -40, expDelta: -29 }),
+      },
+      {
+        name: "expired-at-skew-rejected",
+        enters: ["expired-at-skew-rejected"],
+        build: (): TokenHistory => ({ ...VALID_TOKEN, iatDelta: -40, expDelta: -30 }),
+      },
+      {
+        name: "other-issuer-rejected",
+        enters: ["other-party-rejected"],
+        build: (): TokenHistory => ({ ...VALID_TOKEN, expectIss: "other" }),
+      },
+      {
+        name: "other-audience-rejected",
+        enters: ["other-party-rejected"],
+        build: (): TokenHistory => ({ ...VALID_TOKEN, expectAud: "other" }),
+      },
+      {
+        name: "exp-equal-to-iat-rejected",
+        enters: ["exp-equals-iat-rejected"],
+        build: (): TokenHistory => ({ ...VALID_TOKEN, expDelta: 0 }),
+      },
+      {
+        name: "iat-exactly-at-skew-verified",
+        enters: ["iat-at-skew-verified"],
+        build: (): TokenHistory => ({ ...VALID_TOKEN, iatDelta: 30 }),
+      },
+      {
+        name: "iat-one-second-past-skew-rejected",
+        enters: ["iat-past-skew-rejected"],
+        build: (): TokenHistory => ({ ...VALID_TOKEN, iatDelta: 31 }),
+      },
+      {
+        name: "system-clock-used-without-now",
+        enters: ["system-clock-verified"],
+        build: (): TokenHistory => ({ ...VALID_TOKEN, clock: "system" }),
       },
     ],
   },
@@ -288,7 +390,13 @@ oracleProperty({
     if (h.badObjectKey) return { signThrew: true, verified: false };
     const iat = NOW_SEC + h.iatDelta;
     const exp = NOW_SEC + h.expDelta;
-    const valid = h.tamper === "none" && exp > iat && exp > NOW_SEC - 30 && iat <= NOW_SEC + 30;
+    const valid =
+      h.tamper === "none" &&
+      h.expectIss !== "other" &&
+      h.expectAud !== "other" &&
+      exp > iat &&
+      exp > NOW_SEC - 30 &&
+      iat <= NOW_SEC + 30;
     return { signThrew: false, verified: valid };
   },
   reached: (h) => {
@@ -301,9 +409,23 @@ oracleProperty({
         states.push("exp-before-iat-rejected");
       }
       if (h.tamper === "sig") states.push("tampered-sig-rejected");
-      if (h.tamper === "none" && exp > iat && exp > NOW_SEC - 30 && iat <= NOW_SEC + 30) {
-        states.push("valid-verified");
+      if (h.tamper === "alg" || h.tamper === "typ" || h.tamper === "no-kid")
+        states.push("resigned-header-rejected");
+      const otherParty = h.expectIss === "other" || h.expectAud === "other";
+      if (h.tamper === "none" && exp > iat && exp > NOW_SEC - 30) {
+        if (iat > NOW_SEC + 30) states.push("iat-past-skew-rejected");
+        else if (otherParty) states.push("other-party-rejected");
+        else {
+          states.push("valid-verified");
+          if (exp < NOW_SEC) states.push("expired-within-skew-verified");
+          if (iat === NOW_SEC + 30) states.push("iat-at-skew-verified");
+          if (h.clock === "system") states.push("system-clock-verified");
+        }
       }
+      if (h.tamper === "none" && exp > iat && exp === NOW_SEC - 30) {
+        states.push("expired-at-skew-rejected");
+      }
+      if (h.tamper === "none" && exp === iat) states.push("exp-equals-iat-rejected");
     }
     return states;
   },
@@ -315,8 +437,9 @@ oracleProperty({
       parseConnectJwks({ keys: [publicJwk] });
       await parseEd25519PrivateJwk(JSON.stringify(privateJwk));
 
-      const iat = NOW_SEC + h.iatDelta;
-      const exp = NOW_SEC + h.expDelta;
+      const nowSec = h.clock === "system" ? Math.floor(Date.now() / 1000) : NOW_SEC;
+      const iat = nowSec + h.iatDelta;
+      const exp = nowSec + h.expDelta;
       const payload =
         h.tokenKind === "tunnel"
           ? {
@@ -339,7 +462,7 @@ oracleProperty({
                 jti: "jti-12345678",
                 iat,
                 exp,
-                auth_time: NOW_SEC - 5,
+                auth_time: nowSec - 5,
               }
             : {
                 typ: "aurral-friend-library" as const,
@@ -374,13 +497,25 @@ oracleProperty({
           new TextEncoder().encode(JSON.stringify({ ...payload, sub: "evil" })),
         );
         token = `${hdr}.${alt}.${sig}`;
+      } else if (h.tamper === "alg" || h.tamper === "typ" || h.tamper === "no-kid") {
+        const header = { alg: "EdDSA", typ: "JWT", kid: publicJwk.kid };
+        const changed = {
+          alg: { alg: "Ed25519" },
+          typ: { typ: undefined },
+          "no-kid": { kid: undefined },
+        };
+        token = await signWithHeader(privateJwk, { ...header, ...changed[h.tamper] }, payload);
       }
 
       const keys = h.tamper === "wrong-kid" ? [{ ...publicJwk, kid: "other-kid" }] : [publicJwk];
       const opts = {
-        nowMs: NOW_SEC * 1000,
-        ...(h.checkIss && { expectedIss: "https://aurral.org" }),
-        ...(h.checkAud && { expectedAud: payload.aud }),
+        ...(h.clock === "fixed" && { nowMs: NOW_SEC * 1000 }),
+        ...(h.expectIss !== "omitted" && {
+          expectedIss: h.expectIss === "matching" ? payload.iss : "https://other.example",
+        }),
+        ...(h.expectAud !== "omitted" && {
+          expectedAud: h.expectAud === "matching" ? payload.aud : "other-audience",
+        }),
       };
       const verified =
         h.tokenKind === "tunnel"

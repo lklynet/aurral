@@ -27,7 +27,7 @@ beforeEach(async () => {
   const { downloadTracker } =
     await import("../../backend/services/downloadJobs/downloadTracker.ts");
   downloadTracker.clearAll();
-  const downloadFolder = process.env.DOWNLOAD_FOLDER;
+  const downloadFolder = process.env.LIBRARY_FOLDER;
   await fs.mkdir(downloadFolder!, { recursive: true });
   process.env.FILE_BROWSE_ROOTS = downloadFolder;
   delete process.env.PATH_MAPPINGS;
@@ -121,12 +121,12 @@ test("native playback passes when any available file is readable", async () => {
     artistName: artist.name,
   });
   linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: 1 });
-  const readablePath = path.join(requireFixture(process.env.DOWNLOAD_FOLDER), "1-readable.flac");
+  const readablePath = path.join(requireFixture(process.env.LIBRARY_FOLDER), "1-readable.flac");
   await fs.writeFile(readablePath, "audio");
   upsertLibraryMediaFile({
     trackId: track.id,
     source: "readonly",
-    path: path.join(requireFixture(process.env.DOWNLOAD_FOLDER), "0-stale.flac"),
+    path: path.join(requireFixture(process.env.LIBRARY_FOLDER), "0-stale.flac"),
     available: true,
   });
   upsertLibraryMediaFile({

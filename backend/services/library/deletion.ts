@@ -262,6 +262,18 @@ export async function deleteAlbum(albumId: unknown, deleteFiles = false) {
   const resolved = resolveManagedAlbum(albumId);
   if (isLibraryFailure(resolved)) return resolved;
   const { album, artist, library, mappedAlbum } = resolved;
+  const sources = new Set(
+    library.tracks
+      .filter((track) => album.trackIds.includes(track.id))
+      .flatMap((track) => track.files.filter((file) => file.available).map((file) => file.source)),
+  );
+  if (sources.has("readonly") && !sources.has("aurral")) {
+    return {
+      error: "This album's files are in a read-only folder. Remove them from the folder yourself.",
+      statusCode: 409,
+      code: "read_only",
+    };
+  }
   const artistState = getLibraryManagementEntry("artist", Number(album.artistId));
   const result = await removeAlbumContents(album, library, deleteFiles);
   if (isLibraryFailure(result)) return result;
@@ -412,11 +424,16 @@ export async function deleteTrack(id: string): Promise<LibraryDeletion> {
     const track = library.tracks.find((entry) => String(entry.id) === String(id));
     if (!track) return { success: false, code: "not_found", error: "Track not found" };
 
+    const hasReadOnlyCopy = track.files.some(
+      (file) => file.source === "readonly" && file.available,
+    );
     const filePaths = track.files
-      .filter((file) => file.source === "aurral" && file.path)
+      .filter(
+        (file) => file.source === "aurral" && file.path && (file.available || !hasReadOnlyCopy),
+      )
       .map((file) => file.path);
     if (filePaths.length === 0) {
-      if (track.files.some((file) => file.source === "readonly" && file.available)) {
+      if (hasReadOnlyCopy) {
         return {
           success: false,
           code: "read_only",

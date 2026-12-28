@@ -147,7 +147,6 @@ test("Soulseek album selection takes one of several identical copies by upload s
     selected.candidates.map((candidate) => candidate.group.user),
     ["free", "busy"],
   );
-  assert.ok(selected.selected != null);
   assert.deepEqual(
     selected.selected.files.map((file) => file.jobId),
     ["one", "two"],

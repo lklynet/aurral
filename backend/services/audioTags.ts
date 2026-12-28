@@ -67,7 +67,7 @@ export type AudioTagField = keyof typeof FIELDS;
 
 const isAudioTagField = (field: string): field is AudioTagField => Object.hasOwn(FIELDS, field);
 
-export const AUDIO_TAG_FIELDS: AudioTagField[] = Object.keys(FIELDS).filter(isAudioTagField);
+const AUDIO_TAG_FIELDS: AudioTagField[] = Object.keys(FIELDS).filter(isAudioTagField);
 
 export class UnsupportedTagFormatError extends Error {
   declare code: string;
@@ -406,11 +406,12 @@ function cleanLegacyArrayEntry(
 
 // ID3v2.3 multi-value frames from editors like Mp3tag carry raw NUL/BOM bytes in
 // common text fields, and legacy COMM/USLT frames often carry empty or malformed
-// 3-byte language codes, both of which ID3v2.4 serialization rejects.
+// 3-byte language codes. A tempo or original year that isn't a number reads as
+// NaN. ID3v2.4 serialization rejects all of them.
 function cleanLegacyCommon(common: ICommonTagsResult): TagPatch {
   const cleaned: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(common)) {
-    if (value === undefined || typeof value === "function") continue;
+    if (value === undefined || typeof value === "function" || Number.isNaN(value)) continue;
     if (typeof value === "string") {
       const clean = value.includes("\0") ? tagValues(value)[0] : value;
       if (clean !== undefined) cleaned[key] = clean;
@@ -548,32 +549,48 @@ function isRefusedForOwner(error: unknown) {
   return refusal === "open EACCES" || refusal === "chown EPERM";
 }
 
-async function updateAudioFile(
-  ...args: Parameters<typeof import("music-metadata/node").updateFile>
+type UpdateFile = typeof import("music-metadata/node").updateFile;
+
+async function replaceWithTaggedCopy(
+  updateFile: UpdateFile,
+  ...[filePath, patch, options]: Parameters<UpdateFile>
 ) {
+  const target = await realpath(filePath);
+  const copy = path.join(path.dirname(target), `.${randomUUID()}.tmp`);
+  try {
+    const { mode, gid } = await stat(target);
+    await copyFile(target, copy);
+    await updateFile(copy, patch, options);
+    await chown(copy, -1, gid).catch((groupError) => {
+      // Readers that only have the old group would lose the file.
+      if ((mode & 0o044) === 0o040) throw groupError;
+    });
+    await chmod(copy, mode & 0o7777);
+    await rename(copy, target);
+  } finally {
+    await unlink(copy).catch(() => {});
+  }
+}
+
+async function updateAudioFile(...args: Parameters<UpdateFile>) {
   const { updateFile } = await loadMusicMetadataNode();
+  const [filePath, , options] = args;
+  if (options?.dryRun) {
+    await updateFile(...args);
+    return;
+  }
+  // The writer changes a hardlinked file in place, which would also change the copy a torrent seeds.
+  if ((await stat(filePath)).nlink > 1) {
+    await replaceWithTaggedCopy(updateFile, ...args);
+    return;
+  }
   try {
     await updateFile(...args);
   } catch (error) {
-    const [filePath, patch, options] = args;
-    if (options?.dryRun || !isRefusedForOwner(error)) throw error;
-    const target = await realpath(filePath);
-    const copy = path.join(path.dirname(target), `.${randomUUID()}.tmp`);
-    try {
-      const { mode, gid } = await stat(target);
-      await copyFile(target, copy);
-      await updateFile(copy, patch, options);
-      await chown(copy, -1, gid).catch((groupError) => {
-        // Readers that only have the old group would lose the file.
-        if ((mode & 0o044) === 0o040) throw groupError;
-      });
-      await chmod(copy, mode & 0o7777);
-      await rename(copy, target);
-    } catch {
+    if (!isRefusedForOwner(error)) throw error;
+    await replaceWithTaggedCopy(updateFile, ...args).catch(() => {
       throw error;
-    } finally {
-      await unlink(copy).catch(() => {});
-    }
+    });
   }
 }
 
@@ -874,7 +891,7 @@ function fieldsToClear(
   return [...clear, ...SOURCE_EDITION_FIELDS.filter((field) => isEmpty(values[field]))];
 }
 
-export type AudioCoverPicture = {
+type AudioCoverPicture = {
   data: Uint8Array;
   format: string;
 };

@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { db } from "../config/db-sqlite.ts";
+import { syncLibraryRollups } from "../config/library-rollups.ts";
 import type { LibraryManagementRow } from "../db/rows.ts";
 
 // Aurral manages every artist and album that has an entry.
@@ -122,6 +123,15 @@ export function getManagementMaps() {
   return getCache();
 }
 
+function writeManagementWithRollupSync<T>(run: () => T, shouldSync: (result: T) => boolean): T {
+  if (db.inTransaction) return run();
+  return db.transaction(() => {
+    const result = run();
+    if (shouldSync(result)) syncLibraryRollups(db);
+    return result;
+  })();
+}
+
 export function setLibraryManagement({
   entityKind,
   entityId,
@@ -143,14 +153,18 @@ export function setLibraryManagement({
   }
   const normalizedMonitorMode = monitorMode == null ? null : String(monitorMode).trim() || null;
   const rulesGiven = monitorRules !== undefined;
-  upsertStmt.run({
+  const params = {
     kind,
     id,
     mode: normalizedMonitorMode,
     rules: rulesGiven && monitorRules ? JSON.stringify(monitorRules) : null,
     rulesGiven: rulesGiven ? 1 : 0,
     now: Date.now(),
-  });
+  };
+  writeManagementWithRollupSync(
+    () => upsertStmt.run(params),
+    () => true,
+  );
   invalidateLibraryManagementCache();
   notifyChanged();
   return getLibraryManagementEntry(kind, id);
@@ -161,7 +175,10 @@ export function clearLibraryManagement(entityKind: string, entityId: unknown) {
   const id = Number(entityId);
   if (!isEntityKind(kind)) return false;
   if (!Number.isSafeInteger(id) || id <= 0) return false;
-  const result = clearStmt.run(kind, id);
+  const result = writeManagementWithRollupSync(
+    () => clearStmt.run(kind, id),
+    (res) => res.changes > 0,
+  );
   if (result.changes > 0) {
     invalidateLibraryManagementCache();
     notifyChanged();

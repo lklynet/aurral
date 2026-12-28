@@ -238,6 +238,7 @@ export function playlistTaste(userId: number, now = Date.now()) {
   return {
     inspiration: listening.inspiration,
     artistWeights: artistWeights(listening, personal ? profile.basedOn : [], blocked),
+    recommendations: personal ? profile.recommendations : [],
     genres,
     seeds,
     eras: listening.eras,

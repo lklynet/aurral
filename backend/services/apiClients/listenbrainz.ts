@@ -401,7 +401,7 @@ const listenbrainzLookupSchema = v.fallback(
   {},
 );
 
-export type ListenBrainzRecordingLookup = {
+type ListenBrainzRecordingLookup = {
   recordingMbid: string | null;
   releaseMbid: string | null;
   artistMbids: string[];

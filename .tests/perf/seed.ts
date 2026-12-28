@@ -1,5 +1,8 @@
 import type Database from "better-sqlite3";
 
+export const searchIndexName = "rebuild library search index";
+export const genreIndexName = "rebuild library genre index and stats";
+
 const GENRES = [
   "Rock",
   "Pop",
@@ -19,7 +22,7 @@ const pad = (value: number, width: number) => String(value).padStart(width, "0")
 export const uuid = (prefix: number, value: number) =>
   `${prefix}0000000-0000-4000-8000-${pad(value, 12)}`;
 
-export type PerfLibrary = ReturnType<typeof seedPerfLibrary>;
+type PerfLibrary = ReturnType<typeof seedPerfLibrary>;
 
 export function seedPerfLibrary(
   db: Database.Database,
@@ -71,6 +74,7 @@ export function seedPerfLibrary(
     artist: string;
     album: string;
     albumKey: string;
+    albumId: number;
     path: string | null;
   }[] = [];
   let trackIndex = 0;
@@ -172,6 +176,7 @@ export function seedPerfLibrary(
             title,
             artist: trackArtist,
             album: albumTitle,
+            albumId,
             albumKey: `perf:album:${albumIndex}`,
             path,
           });
@@ -179,9 +184,11 @@ export function seedPerfLibrary(
         }
       }
     }
-    db.exec(
-      "UPDATE audio_profiles SET bpm=80 + file_id % 72, features=zeroblob(192) WHERE file_id%4<>0",
-    );
+    // Bridge reads the first 12 entries of the randomly ordered audio_sample
+    // index. Spread the same fixture IDs over its 31-bit range on every run.
+    db.exec(`UPDATE audio_profiles
+      SET bpm=80 + file_id % 72, features=zeroblob(192), sample=(file_id * 2654435761) & 0x7fffffff
+      WHERE file_id%4<>0`);
   })();
 
   return {
@@ -312,6 +319,13 @@ export function seedPerfPlaylistJobs(
       );
     }
   })();
+  db.prepare(
+    `INSERT INTO aurral_history (id, kind, title, subtitle, status, metadata, created_at)
+     SELECT 'aurral-track_download-' || id, 'track_download', track_name, artist_name, 'completed',
+            json_object('jobId', id, 'trackName', track_name, 'artistName', artist_name),
+            ? - rowid * 60000
+     FROM download_jobs WHERE id LIKE 'perf-history-%'`,
+  ).run(Date.now());
   const unlinked = library.trackRows.filter((track) => track.path).slice(-EDIT_SONGS * EDIT_SETS);
   return {
     playlists: playlists.map((tracks) =>
@@ -329,4 +343,97 @@ export function seedPerfPlaylistJobs(
         .map((track) => ({ id: `song:${track.key}`, path: track.path! })),
     ),
   };
+}
+
+export function seedPerfPlayer(db: Database.Database, userId: number, library: PerfLibrary) {
+  const tracks = library.trackRows.filter((track) => track.path).slice(0, 250);
+  const ids = tracks.slice(0, 100).map((track) => `song:${encodeURIComponent(track.key)}`);
+  db.prepare(
+    `INSERT INTO subsonic_play_queues
+      (user_id, song_ids, current_song, position, changed_at, changed_by)
+     VALUES (?, ?, ?, 12000, ?, 'web')`,
+  ).run(userId, JSON.stringify(ids), ids[2], Date.now());
+
+  return tracks.map((track) => ({
+    artistName: track.artist,
+    albumName: track.album,
+    trackName: track.title,
+    libraryTrackId: track.id,
+    libraryAlbumId: track.albumId,
+  }));
+}
+
+export function seedPerfCharts(db: Database.Database, library: PerfLibrary) {
+  const songs = library.trackRows.slice(0, 100).map((track) => ({
+    key: track.key,
+    artistName: track.artist,
+    albumName: track.album,
+    trackName: track.title,
+    durationMs: 180000,
+    artworkUrl: null,
+    largeArtworkUrl: null,
+    deezerAlbumId: null,
+    preview_url: null,
+  }));
+  const albums = library.trackRows
+    .slice(0, 800)
+    .filter((track, i, all) => all[i - 1]?.album !== track.album)
+    .slice(0, 50)
+    .map((track) => ({
+      key: track.albumKey,
+      name: track.album,
+      artistName: track.artist,
+      genre: "Rock",
+      artworkUrl: null,
+      releaseDate: null,
+    }));
+  const insert = db.prepare(
+    "INSERT INTO trending_charts (chart, region, updated_at, data) VALUES (?, 'US', ?, ?)",
+  );
+  insert.run(
+    "songs",
+    Date.now(),
+    JSON.stringify({ playlistId: "perf", playlistName: "Chart", items: songs }),
+  );
+  insert.run("albums", Date.now(), JSON.stringify({ items: albums }));
+  insert.run("genre:21", Date.now(), JSON.stringify({ name: "Rock", items: songs.slice(0, 50) }));
+  const history = db.prepare(
+    "INSERT INTO trending_chart_days (chart, day, item_keys) VALUES ('songs:US', ?, ?)",
+  );
+  for (let i = 0; i < 14; i++) {
+    const day = new Date(Date.now() - i * 86_400_000).toISOString().slice(0, 10);
+    const keys = songs.map((_, index) => songs[(index + i) % songs.length]!.key);
+    history.run(day, JSON.stringify(keys));
+  }
+}
+
+export function catalogResults(library: PerfLibrary) {
+  const artists = Array.from({ length: 50 }, (_, i) => ({
+    id: uuid(1, i),
+    name: `Perf Artist ${pad(i, 5)}`,
+    genres: [GENRES[i % GENRES.length]],
+    listeners: 1000 - i,
+  }));
+  const tracks = artists.map((artist) => {
+    const i = library.trackRows.findIndex((track) => track.artist === artist.name);
+    const track = library.trackRows[i]!;
+    return {
+      recordingId: uuid(4, i),
+      title: track.title,
+      artistId: artist.id,
+      artistName: artist.name,
+      albumId: uuid(3, library.albumIds.indexOf(track.albumId)),
+      albumTitle: track.album,
+      durationMs: 150_000 + (i % 120) * 1_000,
+    };
+  });
+  const albums = tracks.map((track) => ({
+    artistId: track.artistId,
+    artistName: track.artistName,
+    id: track.albumId,
+    title: track.albumTitle,
+    type: "Album",
+    releaseDate: "2025-01-01",
+  }));
+  return { artists, albums, tracks };
 }

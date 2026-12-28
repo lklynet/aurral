@@ -203,7 +203,6 @@ test("a partial deemix album download can retry missing tracks from the same rel
         "library",
       ),
     );
-    assert.ok(ids.every((value) => value != null));
     downloadTracker.setDownloading(requireFixture(ids[1]));
     const downloadAttemptId = beginDownloadAttempt(requireFixture(ids[0]));
     setActiveDownloadAttemptId(requireFixture(ids[1]), downloadAttemptId);
@@ -446,4 +445,45 @@ test("deemix searches a compilation by its album title alone", async (t) => {
   assert.ok(result != null);
   assert.equal(deemixCandidates(result)[0]?.raw.id, "mix");
   assert.ok(search.mock.calls.every((call) => !/Blue Swede|Raspberries/.test(call[0])));
+});
+
+test("a deemix search refused before it starts moves on to the next source", async () => {
+  const { getDownloadClient } =
+    await import("../../backend/services/download/downloadClientSettings.ts");
+  vi.spyOn(getDownloadClient("deemix"), "getQualityTierId").mockImplementation(() => "mp3-128");
+  const currentId = createTrackedJob(
+    downloadTracker,
+    { artistName: "The Band", trackName: "First" },
+    "library",
+  );
+  downloadTracker.setDone(currentId, join(state.baseDir, "First.flac"), null, null, {
+    quality: { tier: "flac-24" },
+  });
+  const jobId = createTrackedJob(
+    downloadTracker,
+    { artistName: "The Band", trackName: "First" },
+    "library",
+  );
+  const reasons: string[] = [];
+  for (const albumGrab of [false, true]) {
+    await processSourcePipelinePayload(
+      {
+        jobId,
+        phase: "search",
+        source: "deemix",
+        albumGrab,
+        upgrade: true,
+        upgradeForJobId: currentId,
+      },
+      deemixSource,
+      {
+        failOrTryNextSource: async (_, __, reason) => {
+          reasons.push(reason);
+          return null;
+        },
+      },
+    );
+  }
+  assert.match(String(reasons[0]), /^search failed: deemix downloads mp3-128/);
+  assert.match(String(reasons[1]), /^album search failed: deemix downloads mp3-128/);
 });

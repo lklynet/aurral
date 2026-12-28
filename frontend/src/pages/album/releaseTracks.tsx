@@ -56,7 +56,7 @@ const releaseMetadataFields = (release: ReleaseGroup | null | undefined) => ({
   releaseYear: String(release?.["first-release-date"] || "").slice(0, 4),
 });
 
-export const releaseTrackPayload = (
+const releaseTrackPayload = (
   release: ReleaseGroup | null | undefined,
   track: ReleaseGroupTrack,
   artistName: string,
@@ -205,7 +205,7 @@ export function useReleaseTracks({
 }) {
   const { awaitingRelease, isOwned: isOwnedReleaseTrack } = preview;
   const { showError } = useToast();
-  const getDownload = useTrackDownload();
+  const getDownload = useTrackDownload(release.id);
   const share = useShareMenuItem();
   const tasteItem = useTasteMenuItem();
   const getQueueItems = useQueueTrackActions();

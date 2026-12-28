@@ -42,7 +42,7 @@ export interface ArtistCoverImage {
   front?: boolean;
 }
 
-export interface ReleaseLibraryInfo {
+interface ReleaseLibraryInfo {
   inLibrary?: boolean;
   managed?: boolean;
   monitored?: boolean;
@@ -273,7 +273,7 @@ export const mergeReleaseDetails = <T extends ReleaseGroup | undefined>(
   };
 };
 
-export type AlbumHeaderMetaSegment = { text: string; partial?: boolean; edition?: boolean };
+type AlbumHeaderMetaSegment = { text: string; partial?: boolean; edition?: boolean };
 
 function formatAlbumTrackCountMeta(
   trackCount: number,
@@ -452,3 +452,13 @@ export const getPopularReleaseGroups = <T extends ReleaseGroup>(
     limit,
   );
 };
+
+export function resolveAlbumTitle(params: {
+  previewRelease: string | undefined;
+  releaseTitle: string | undefined;
+  libraryTitle: string | undefined;
+  seedTitle: string | undefined;
+}) {
+  if (params.previewRelease && params.releaseTitle) return params.releaseTitle;
+  return params.libraryTitle || params.releaseTitle || params.seedTitle || "";
+}

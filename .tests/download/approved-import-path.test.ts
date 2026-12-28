@@ -139,11 +139,11 @@ afterEach(waitForApprovalFollowUps);
 beforeEach(async () => {
   await resetDatabase(db);
   downloadTracker.clearAll();
-  await fs.mkdir(process.env.DOWNLOAD_FOLDER!, { recursive: true });
+  await fs.mkdir(process.env.LIBRARY_FOLDER!, { recursive: true });
   dbOps.updateSettings({
     ...dbOps.getSettings(),
     integrations: {},
-    downloadFolderPath: process.env.DOWNLOAD_FOLDER!,
+    downloadFolderPath: process.env.LIBRARY_FOLDER!,
   });
 });
 
@@ -287,8 +287,8 @@ test("playlist job file paths are only returned to admins", async (t: import("vi
     { artistName: "Path Artist", trackName: "Path Track" },
   ]);
   assert.ok(jobId !== undefined);
-  const finalPath = path.join(process.env.DOWNLOAD_FOLDER!, "Path Artist", "Path Track.FLAC");
-  downloadTracker.setDownloading(jobId, path.join(process.env.DOWNLOAD_FOLDER!, "staging.flac"));
+  const finalPath = path.join(process.env.LIBRARY_FOLDER!, "Path Artist", "Path Track.FLAC");
+  downloadTracker.setDownloading(jobId, path.join(process.env.LIBRARY_FOLDER!, "staging.flac"));
   downloadTracker.setDone(jobId, finalPath, "Path Album");
   t.onTestFinished(() => {
     requestUser = admin;
@@ -488,7 +488,7 @@ test("approving a reviewed download commits it inside the managed playlist libra
 
   const response = await fetch(`${baseUrl}/jobs/${jobId}/approve`, { method: "POST" });
   const payload = await response.json();
-  const expectedPath = path.join(process.env.DOWNLOAD_FOLDER!, "Artist", "Album", "Track.flac");
+  const expectedPath = path.join(process.env.LIBRARY_FOLDER!, "Artist", "Album", "Track.flac");
 
   assert.equal(response.status, 200, JSON.stringify(payload));
   assert.equal(payload.path, expectedPath);
@@ -600,7 +600,7 @@ test("a track committed after an approved review joins the same pending playlist
   );
   assert.ok(reviewedJobId != null && pipelineJobId != null);
   const sourcePath = path.join(isolatedState.baseDir, "review", "Reviewed.flac");
-  const pipelinePath = path.join(process.env.DOWNLOAD_FOLDER!, "Artist", "Album", "Pipeline.flac");
+  const pipelinePath = path.join(process.env.LIBRARY_FOLDER!, "Artist", "Album", "Pipeline.flac");
   await fs.mkdir(path.dirname(sourcePath), { recursive: true });
   await fs.mkdir(path.dirname(pipelinePath), { recursive: true });
   await fs.writeFile(sourcePath, "reviewed audio");
@@ -628,7 +628,12 @@ test("a track committed after an approved review joins the same pending playlist
   const reviewedPath = trackedJob(downloadTracker, reviewedJobId).finalPath;
   assert.ok(reviewedPath != null);
   for (const file of [pipelinePath, reviewedPath]) {
-    assert.ok(published.includes(file), published);
+    assert.ok(
+      published.includes(
+        path.relative(playlistManager.libraryRoot, file).replaceAll(path.sep, "/"),
+      ),
+      published,
+    );
   }
 });
 
@@ -659,7 +664,7 @@ test("approval cannot commit an orphaned job into a recreated playlist", async (
   const response = await fetch(`${baseUrl}/jobs/${jobId}/approve`, { method: "POST" });
   const payload = await response.json();
   const expectedPath = path.join(
-    process.env.DOWNLOAD_FOLDER!,
+    process.env.LIBRARY_FOLDER!,
     "Artist",
     "Album",
     "Stale Track.flac",
@@ -685,7 +690,7 @@ test("clearing all jobs waits for an in-flight playlist import to finish", async
     playlistGeneration: trackedJob(downloadTracker, jobId).playlistGeneration,
   };
   const sourcePath = path.join(isolatedState.baseDir, "clear-all-race", "Track.flac");
-  const finalPath = path.join(process.env.DOWNLOAD_FOLDER!, "clear-all-race", "Track.flac");
+  const finalPath = path.join(process.env.LIBRARY_FOLDER!, "clear-all-race", "Track.flac");
   await fs.mkdir(path.dirname(sourcePath), { recursive: true });
   await fs.writeFile(sourcePath, "downloaded audio");
 
@@ -795,7 +800,7 @@ test("approving a reviewed upgrade replaces the source playlist file", async () 
     scheduleDays: [1],
   });
   const originalPath = path.join(
-    process.env.DOWNLOAD_FOLDER!,
+    process.env.LIBRARY_FOLDER!,
     "_flows",
     flow.id,
     "Artist",
@@ -824,7 +829,7 @@ test("approving a reviewed upgrade replaces the source playlist file", async () 
   const response = await fetch(`${baseUrl}/jobs/${upgradeJobId}/approve`, { method: "POST" });
   const payload = await response.json();
   const expectedPath = path.join(
-    process.env.DOWNLOAD_FOLDER!,
+    process.env.LIBRARY_FOLDER!,
     "_flows",
     flow.id,
     "Artist",
@@ -859,7 +864,7 @@ test("an upgrade filed under another name takes the replaced file's lyrics with 
       mix: { discover: 100 },
       scheduleDays: [1],
     });
-    const artistDir = path.join(process.env.DOWNLOAD_FOLDER!, "_flows", flow.id, "Artist");
+    const artistDir = path.join(process.env.LIBRARY_FOLDER!, "_flows", flow.id, "Artist");
     const originalPath = path.join(artistDir, "Album", "Track.mp3");
     const upgradedPath = path.join(artistDir, "Album (Deluxe)", "Track.flac");
     await fs.mkdir(path.dirname(originalPath), { recursive: true });
@@ -914,7 +919,7 @@ test("reports when an upgrade search is already queued for a track", async () =>
     },
   });
   const finalPath = path.join(
-    process.env.DOWNLOAD_FOLDER!,
+    process.env.LIBRARY_FOLDER!,
     "aurral-weekly-flow",
     playlistId,
     "Artist",
@@ -960,7 +965,7 @@ test("records queued upgrade history if the pipeline removes the live job immedi
     },
   });
   const finalPath = path.join(
-    process.env.DOWNLOAD_FOLDER!,
+    process.env.LIBRARY_FOLDER!,
     "aurral-weekly-flow",
     playlistId,
     "Artist",
@@ -1029,7 +1034,7 @@ test("search all stays within the requesting user's playlist access", async () =
   downloadTracker.setFailed(otherJobId, "No source");
 
   const ownedPath = path.join(
-    process.env.DOWNLOAD_FOLDER!,
+    process.env.LIBRARY_FOLDER!,
     "aurral-weekly-flow",
     ownedPlaylistId,
     "Artist",
@@ -1037,7 +1042,7 @@ test("search all stays within the requesting user's playlist access", async () =
     "Owned.mp3",
   );
   const otherPath = path.join(
-    process.env.DOWNLOAD_FOLDER!,
+    process.env.LIBRARY_FOLDER!,
     "aurral-weekly-flow",
     otherPlaylistId,
     "Artist",
@@ -1126,7 +1131,7 @@ test("wanted covers every library job regardless of playlist access", async () =
   assert.ok(missingJobId != null);
   downloadTracker.setFailed(missingJobId, "No source");
   const lowQualityPath = path.join(
-    process.env.DOWNLOAD_FOLDER!,
+    process.env.LIBRARY_FOLDER!,
     "Library Artist",
     "Album",
     "Library Low.mp3",

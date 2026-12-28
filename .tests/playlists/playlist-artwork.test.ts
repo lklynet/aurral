@@ -51,7 +51,7 @@ afterAll(async () => {
   await cleanupIsolatedState(isolatedState);
 });
 
-const makeManager = () => new PlaylistManager(process.env.WEEKLY_FLOW_FOLDER);
+const makeManager = () => new PlaylistManager(process.env.LIBRARY_FOLDER);
 
 test("writes WebP artwork for flows and playlists", async () => {
   const flow = flowPlaylistConfig.createFlow({

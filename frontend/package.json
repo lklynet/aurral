@@ -16,22 +16,23 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@fontsource-variable/archivo": "^5.3.1",
     "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
-    "@tanstack/react-query": "^5.108.8",
+    "@tanstack/react-query": "^5.108.9",
     "@tanstack/react-virtual": "^3.15.4",
     "@untitledui/icons": "^0.0.23",
     "butterchurn": "3.0.0-beta.5",
     "butterchurn-presets": "3.0.0-beta.4",
-    "hono": "^5.0.3",
+    "content-disposition": "^3.1.0",
+    "hono": "^5.0.5",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router": "^8.5.5",
     "workbox-window": "^7.4.1"
   },
   "devDependencies": {
-    "@vitejs/plugin-react": "^6.3.1",
+    "@vitejs/plugin-react": "^6.4.0",
     "postcss": "^8.5.35",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4000",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
     "vite-plugin-pwa": "^2.0.0",
-    "vite-plus": "1.11.0"
+    "vite-plus": "1.12.0"
   }
 }

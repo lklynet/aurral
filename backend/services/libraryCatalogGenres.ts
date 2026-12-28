@@ -1,6 +1,7 @@
 import { UUID_REGEX } from "../../lib/uuid.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { db } from "../config/db-sqlite.ts";
+import { syncLibraryRollups } from "../config/library-rollups.ts";
 import { syncCatalogMbidGenreIndex } from "../config/library-genre-index.ts";
 import type { LibraryCatalogGenresRow } from "../db/rows.ts";
 import {
@@ -20,10 +21,10 @@ import {
   lookupCatalogGenres,
 } from "./providers/metadataProvider.ts";
 
-export type CatalogGenreKind = "artist" | "album";
-export type CatalogGenreStatus = "ok" | "empty" | "not_found";
+type CatalogGenreKind = "artist" | "album";
+type CatalogGenreStatus = "ok" | "empty" | "not_found";
 
-export type CatalogGenreEntry = {
+type CatalogGenreEntry = {
   kind: CatalogGenreKind;
   mbid: string;
   genres: readonly string[];
@@ -187,6 +188,7 @@ export function recordCatalogGenresBatch(entries: readonly CatalogGenreEntry[]):
     for (const entry of entries) {
       if (writeEntryInTransaction(entry, timestamp)) updated += 1;
     }
+    if (updated > 0) syncLibraryRollups(db);
     return updated;
   })();
   if (changed > 0) {
@@ -246,7 +248,7 @@ async function hydrateFromMetadataCache(albums: string[], artists: string[]) {
   return { hydrated, remainingAlbums, remainingArtists };
 }
 
-export interface CatalogGenreSyncResult {
+interface CatalogGenreSyncResult {
   hydrated: number;
   fetched: number;
   updated: number;

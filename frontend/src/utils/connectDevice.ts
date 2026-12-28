@@ -142,7 +142,9 @@ function serializeQueueSource(source: QueueSource | null | undefined): ConnectQu
   };
 }
 
-function deserializeQueueSource(source: ConnectQueueSource | null | undefined): QueueSource | null {
+export function deserializeQueueSource(
+  source: ConnectQueueSource | null | undefined,
+): QueueSource | null {
   if (!source) return null;
   return {
     type: source.type,
@@ -177,6 +179,7 @@ function serializeTrackRefs(track: QueueEntry) {
     ...(track.queueSource !== undefined && {
       queueSource: serializeQueueSource(track.queueSource),
     }),
+    ...(track.queued && { queued: true }),
   };
 }
 
@@ -230,11 +233,13 @@ function toQueueTrackInput(track: ConnectTrack): QueueTrackInput {
 export function deserializeConnectTrack(track: ConnectTrack): QueueEntry {
   const normalized = normalizeQueueTrack(toQueueTrackInput(track));
   const entryId = track.entryId || `remote:${String(normalized.id)}`;
-  if (track.queueSource === undefined) return { ...normalized, entryId };
   return {
     ...normalized,
     entryId,
-    queueSource: deserializeQueueSource(track.queueSource),
+    ...(track.queueSource !== undefined && {
+      queueSource: deserializeQueueSource(track.queueSource),
+    }),
+    ...(track.queued && { queued: true }),
   };
 }
 

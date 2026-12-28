@@ -1,5 +1,5 @@
 import {
-  getActiveDownloadAttemptId,
+  currentStepOf,
   isDownloadJobCancelled,
   isJobCancellationRunning,
   isPipelinePayloadCancelled,
@@ -7,7 +7,6 @@ import {
   withPipelineCommitLock,
 } from "./downloadCancellation.ts";
 import { withDownloadImportLock } from "./downloadLocks.ts";
-import type { Statement } from "better-sqlite3";
 import fs from "fs/promises";
 import path from "path";
 import type { LibraryMediaFilesRow } from "../../db/rows.ts";
@@ -37,7 +36,7 @@ class LinkLibraryFileError extends Error {
   }
 }
 
-export type LibraryFileMatch = {
+type LibraryFileMatch = {
   fileId: number;
   title: string;
   artistName: string | null;
@@ -68,101 +67,73 @@ const ftsAndMatchForTerms = (terms: string[]): string | null => {
   return trigrams.size ? [...trigrams].join(" AND ") : null;
 };
 
-let ftsProbeStmt: Statement<[string, number], { id: number }> | null = null;
-function probeLinkSearchFts(match: string, limit: number) {
-  if (!hasLibrarySearchIndex()) return null;
-  ftsProbeStmt ??= db.prepare<[string, number], { id: number }>(
-    `SELECT d.entity_id AS id
-       FROM library_search_fts
-       CROSS JOIN library_search_documents d ON d.id = library_search_fts.rowid
-      WHERE library_search_fts MATCH ?
-        AND d.entity_kind = 'track'
-      LIMIT ?`,
-  );
-  return ftsProbeStmt.all(match, limit);
-}
+const FTS_PROBE_SQL = `SELECT d.entity_id AS id
+   FROM library_search_fts
+   CROSS JOIN library_search_documents d ON d.id = library_search_fts.rowid
+  WHERE library_search_fts MATCH ? AND d.entity_kind = 'track'
+  LIMIT ?`;
+const FILE_COLUMNS = `f.id AS fileId, t.title AS title,
+  COALESCE(f.artist_tag, t.artist_name) AS artistName,
+  a.title AS albumTitle, f.format AS format, f.duration_ms AS durationMs`;
+const TERM_SQL =
+  "(t.title LIKE ? ESCAPE '\\' OR COALESCE(f.artist_tag, t.artist_name, '') LIKE ? ESCAPE '\\' OR COALESCE(a.title, '') LIKE ? ESCAPE '\\')";
+const LISTED_SQL = "f.available = 1 AND f.source != 'friend'";
+const FTS_PROBE_LIMIT = 500;
 
-function searchExactLibraryFilesByTitle(
-  allTermFilter: string,
-  likeParams: string[],
-  limit: number,
-): LibraryFileMatch[] {
-  return db
+// Files matching every term, found through the text index. Null when it can't
+// fill the page, so files matching only some terms have to be ranked too.
+function searchByEveryTerm(terms: string[], likeParams: string[], limit: number) {
+  const match = ftsAndMatchForTerms(terms);
+  if (!match || !hasCompleteTrackSearchIndex()) return null;
+  const hits = db
+    .prepare<[string, number], { id: number }>(FTS_PROBE_SQL)
+    .all(match, FTS_PROBE_LIMIT + 1);
+  if (hits.length === 0) return null;
+  // A common word matches too many tracks to sort, so those are read in title order.
+  const tooMany = hits.length > FTS_PROBE_LIMIT;
+  const from = tooMany
+    ? "library_tracks t INDEXED BY idx_library_tracks_title"
+    : "json_each(?) ids CROSS JOIN library_tracks t ON t.id = ids.value";
+  const found = db
     .prepare<unknown[], LibraryFileMatch>(
-      `SELECT f.id AS fileId, t.title AS title,
-              COALESCE(f.artist_tag, t.artist_name) AS artistName,
-              a.title AS albumTitle, f.format AS format, f.duration_ms AS durationMs
-         FROM library_tracks t INDEXED BY idx_library_tracks_title
+      `SELECT ${FILE_COLUMNS}
+         FROM ${from}
          CROSS JOIN library_media_files f ON f.track_id = t.id
          LEFT JOIN library_albums a ON a.id = f.album_id
-        WHERE f.available = 1 AND f.source != 'friend'
-          AND ${allTermFilter}
+        WHERE ${LISTED_SQL} AND ${terms.map(() => TERM_SQL).join(" AND ")}
         ORDER BY t.title COLLATE NOCASE, COALESCE(f.artist_tag, t.artist_name) COLLATE NOCASE, f.id
         LIMIT ?`,
     )
-    .all(...likeParams, limit);
+    .all(...(tooMany ? [] : [JSON.stringify(hits.map(({ id }) => id))]), ...likeParams, limit);
+  return found.length >= limit ? found : null;
 }
 
 export function searchLibraryFiles(query: string, limit = SEARCH_LIMIT): LibraryFileMatch[] {
-  const terms = [
-    ...new Set(
-      String(query || "")
-        .toLowerCase()
-        .split(/[^\p{L}\p{N}']+/u)
-        .filter((term) => term.length > 1 || /\p{N}/u.test(term)),
-    ),
-  ].slice(0, MAX_TERMS);
+  const words = String(query || "")
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}']+/u)
+    .filter((term) => term.length > 1 || /\p{N}/u.test(term));
+  const terms = [...new Set(words)].slice(0, MAX_TERMS);
   if (terms.length === 0) return [];
-  const termMatchSql =
-    "(t.title LIKE ? ESCAPE '\\' OR COALESCE(f.artist_tag, t.artist_name, '') LIKE ? ESCAPE '\\' OR COALESCE(a.title, '') LIKE ? ESCAPE '\\')";
-  const likeParams = terms.flatMap((term) => {
-    const pattern = `%${escapeLike(term)}%`;
-    return [pattern, pattern, pattern];
-  });
-  const clampedLimit = Math.max(1, Math.min(limit, 100));
-  const ftsAndMatch = ftsAndMatchForTerms(terms);
-  if (ftsAndMatch && hasCompleteTrackSearchIndex()) {
-    const hits = probeLinkSearchFts(ftsAndMatch, 501);
-    const allTermFilter = terms.map(() => termMatchSql).join(" AND ");
-    if (hits && hits.length > 500) {
-      const streamed = searchExactLibraryFilesByTitle(allTermFilter, likeParams, clampedLimit);
-      if (streamed.length >= clampedLimit) return streamed;
-    } else if (hits && hits.length > 0) {
-      const exactAll = db
-        .prepare<unknown[], LibraryFileMatch>(
-          `SELECT f.id AS fileId, t.title AS title,
-                  COALESCE(f.artist_tag, t.artist_name) AS artistName,
-                  a.title AS albumTitle, f.format AS format, f.duration_ms AS durationMs
-             FROM json_each(?) ids
-             CROSS JOIN library_tracks t ON t.id = ids.value
-             CROSS JOIN library_media_files f ON f.track_id = t.id
+  const likeParams = terms.flatMap((term) => Array<string>(3).fill(`%${escapeLike(term)}%`));
+  const page = Math.max(1, Math.min(limit, 100));
+  return (
+    searchByEveryTerm(terms, likeParams, page) ??
+    db
+      .prepare<unknown[], LibraryFileMatch>(
+        `SELECT fileId, title, artistName, albumTitle, format, durationMs FROM (
+           SELECT ${FILE_COLUMNS},
+                  ${terms.map(() => `(CASE WHEN ${TERM_SQL} THEN 1 ELSE 0 END)`).join(" + ")} AS score
+             FROM library_media_files f
+             JOIN library_tracks t ON t.id = f.track_id
              LEFT JOIN library_albums a ON a.id = f.album_id
-            WHERE f.available = 1 AND f.source != 'friend'
-              AND ${allTermFilter}
-            ORDER BY t.title COLLATE NOCASE, COALESCE(f.artist_tag, t.artist_name) COLLATE NOCASE, f.id
-            LIMIT ?`,
-        )
-        .all(JSON.stringify(hits.map((hit) => hit.id)), ...likeParams, clampedLimit);
-      if (exactAll.length >= clampedLimit) return exactAll;
-    }
-  }
-  const matches = terms.map(() => `(CASE WHEN ${termMatchSql} THEN 1 ELSE 0 END)`);
-  return db
-    .prepare<unknown[], LibraryFileMatch>(
-      `SELECT fileId, title, artistName, albumTitle, format, durationMs FROM (
-         SELECT f.id AS fileId, t.title AS title,
-                COALESCE(f.artist_tag, t.artist_name) AS artistName,
-                a.title AS albumTitle, f.format AS format, f.duration_ms AS durationMs,
-                ${matches.join(" + ")} AS score
-           FROM library_media_files f
-           JOIN library_tracks t ON t.id = f.track_id
-           LEFT JOIN library_albums a ON a.id = f.album_id
-          WHERE f.available = 1 AND f.source != 'friend')
-        WHERE score > 0
-        ORDER BY score DESC, title COLLATE NOCASE, artistName COLLATE NOCASE, fileId
-        LIMIT ?`,
-    )
-    .all(...likeParams, clampedLimit);
+            WHERE ${LISTED_SQL})
+          WHERE score > 0
+          ORDER BY score DESC, title COLLATE NOCASE, artistName COLLATE NOCASE, fileId
+          LIMIT ?`,
+      )
+      .all(...likeParams, page)
+  );
 }
 
 // A disk import copies its file before it marks the track done, so it marks the
@@ -179,7 +150,7 @@ export async function whileImportingTrack<T>(jobId: string, operation: () => Pro
   }
 }
 
-export type LinkLibraryFileMode = "missing" | "review" | "replacement";
+type LinkLibraryFileMode = "missing" | "review" | "replacement";
 
 function isReplaceableLibraryLinkJob(job: DownloadJob) {
   return (
@@ -206,31 +177,21 @@ export const canLinkLibraryFile = (
   );
 };
 
-function unlinkableMessage(mode: LinkLibraryFileMode) {
-  if (mode === "review") return "That track is no longer waiting for review";
-  if (mode === "replacement") return "That track cannot be replaced right now";
-  return "Only a missing track can be linked to a file";
-}
-
-function requireLinkableJob(jobId: string, mode: LinkLibraryFileMode) {
-  const job = downloadTracker.getJob(jobId);
-  if (!job) throw new LinkLibraryFileError("Track not found", 404);
-  if (!canLinkLibraryFile(job, mode)) {
-    throw new LinkLibraryFileError(unlinkableMessage(mode), 409);
-  }
-  return job;
-}
+const UNLINKABLE: Record<LinkLibraryFileMode, string> = {
+  review: "That track is no longer waiting for review",
+  replacement: "That track cannot be replaced right now",
+  missing: "Only a missing track can be linked to a file",
+};
+const FAILURES = {
+  changed: "The track changed. Reload and try again.",
+  unchanged: "That track already uses this file.",
+  file_gone: "Aurral cannot read that file. Rescan the Library.",
+};
 
 type LibraryFileRow = Pick<
   LibraryMediaFilesRow,
   "path" | "source" | "quality_json" | "track_id" | "album_id"
 > & { albumTitle: string | null };
-
-type ReadableLibraryFile = {
-  fileId: number;
-  file: LibraryFileRow;
-  finalPath: string;
-};
 
 const selectAvailableLibraryFileStmt = db.prepare<[number], LibraryFileRow>(
   `SELECT f.path, f.source, f.quality_json, f.track_id, f.album_id, a.title AS albumTitle
@@ -255,21 +216,15 @@ const markLibraryFileUnavailableStmt = db.prepare<[string]>(
 // a concurrent library scan + link from attaching to a file mid-delete.
 const retiringLibraryPaths = new Set<string>();
 
-async function resolveReadableLibraryFile(fileId: number): Promise<ReadableLibraryFile> {
-  const file = selectAvailableLibraryFileStmt.get(fileId);
-  if (!file) throw new LinkLibraryFileError("Library file not found", 404);
-  const finalPath = path.resolve(file.path);
-  const stat = await fs.stat(finalPath).catch(() => null);
-  if (!stat?.isFile()) {
-    throw new LinkLibraryFileError("Aurral cannot read that file. Rescan the Library.", 409);
-  }
-  return { fileId, file, finalPath };
-}
+const isReadable = async (filePath: string) =>
+  (await fs.stat(filePath).catch(() => null))?.isFile() === true;
+
+const ownerOf = (job: DownloadJob) => job.playlistId || job.playlistType;
 
 function isJobLinkBlocked(current: DownloadJob, owner: string, checkImporting: boolean) {
   return (
     (checkImporting && tracksBeingImported.has(current.id)) ||
-    (current.playlistId || current.playlistType) !== owner ||
+    ownerOf(current) !== owner ||
     isPipelinePayloadCancelled({
       playlistId: owner,
       playlistGeneration: current.playlistGeneration,
@@ -279,174 +234,97 @@ function isJobLinkBlocked(current: DownloadJob, owner: string, checkImporting: b
   );
 }
 
-function canRemoveReplacedPath(
-  previousPath: string | null,
-  finalPath: string,
-  wasReused: boolean,
-): previousPath is string {
-  return Boolean(
-    previousPath &&
-    previousPath !== finalPath &&
-    !wasReused &&
-    isAurralOwnedPath(previousPath) &&
-    downloadTracker.getDoneByFinalPath(previousPath).length === 0 &&
-    !hasDirectPlaylistPinForPathStmt.get(previousPath),
-  );
-}
+type LinkResult =
+  | { status: keyof typeof FAILURES }
+  | { status: "ok"; stagingPath: string | null; removeOldPath: string | null };
 
-type LinkTransactionResult =
-  | { status: "changed" | "unchanged" | "file_gone" }
-  | {
-      status: "ok";
-      reviewStaging: string | null;
-      removeOldPath: string | null;
-      pinsUpdated: boolean;
-    };
-
-function markSupersededPathForRemoval(
-  mode: LinkLibraryFileMode,
-  previousPath: string | null,
-  finalPath: string,
-  wasReused: boolean,
-) {
-  if (mode !== "replacement" || !canRemoveReplacedPath(previousPath, finalPath, wasReused)) {
+// The replaced file, unless another job or playlist still uses it. It is marked
+// unavailable in SQLite and held in memory until it is gone, so neither a link
+// nor a scan running meanwhile can offer it.
+function retireReplacedFile(previousPath: string | null, wasReused: boolean) {
+  if (
+    !previousPath ||
+    wasReused ||
+    !isAurralOwnedPath(previousPath) ||
+    downloadTracker.getDoneByFinalPath(previousPath).length > 0 ||
+    hasDirectPlaylistPinForPathStmt.get(previousPath)
+  ) {
     return null;
   }
-  // Mark unavailable in SQLite and hold an in-memory retirement marker until
-  // unlink completes so neither a concurrent link nor a scan upsert can expose it.
   markLibraryFileUnavailableStmt.run(previousPath);
   retiringLibraryPaths.add(previousPath);
   return previousPath;
 }
 
-function commitLinkedJobRow(current: DownloadJob, file: LibraryFileRow, finalPath: string) {
-  if (current.status === "cancelled") restoreDownloadJobCancellations([current.id]);
-  const ok = downloadTracker.setDone(
-    current.id,
-    finalPath,
-    file.albumTitle || current.albumName || null,
-    file.source === "aurral" ? null : file.path,
-    {
-      reusedLibraryFile: noPlaylistDownloadedFile(finalPath, current.id),
-      quality: { ...classifyLibraryFileQuality(file), upgradeCheckedAt: null },
-    },
-  );
-  if (!ok) return null;
-  const changes = flowPlaylistConfig.replaceLibraryTrackForJob(
-    current.id,
-    file.track_id,
-    file.album_id ?? null,
-    { invalidateCache: false },
-  );
-  return { pinsUpdated: changes > 0 };
+function completeWithLibraryFile(job: DownloadJob, file: LibraryFileRow, finalPath: string) {
+  if (job.status === "cancelled") restoreDownloadJobCancellations([job.id]);
+  const albumName = file.albumTitle || job.albumName || null;
+  const externalPath = file.source === "aurral" ? null : file.path;
+  return downloadTracker.setDone(job.id, finalPath, albumName, externalPath, {
+    reusedLibraryFile: noPlaylistDownloadedFile(finalPath, job.id),
+    quality: { ...classifyLibraryFileQuality(file), upgradeCheckedAt: null },
+  });
 }
 
-function applyLibraryLinkTransaction(
-  jobId: string,
-  owner: string,
+function applyLink(
+  job: DownloadJob,
   mode: LinkLibraryFileMode,
-  { fileId, finalPath }: ReadableLibraryFile,
-): LinkTransactionResult {
-  const result = db
-    .transaction((): LinkTransactionResult => {
-      if (retiringLibraryPaths.has(finalPath)) return { status: "file_gone" };
-      const liveFile = selectAvailableLibraryFileStmt.get(fileId);
-      if (!liveFile || path.resolve(liveFile.path) !== finalPath) return { status: "file_gone" };
-      const current = downloadTracker.getJob(jobId);
-      if (
-        !canLinkLibraryFile(current, mode) ||
-        isJobLinkBlocked(current, owner, mode === "missing")
-      ) {
-        return { status: "changed" };
-      }
-      const previousPath = current.finalPath ? path.resolve(current.finalPath) : null;
-      if (mode === "replacement" && previousPath === finalPath) return { status: "unchanged" };
-      const wasReused = Boolean(current.reusedLibraryFile);
-      const reviewStaging = mode === "review" ? current.stagingPath : null;
-      const committed = commitLinkedJobRow(current, liveFile, finalPath);
-      if (!committed) return { status: "changed" };
-      const removeOldPath = markSupersededPathForRemoval(mode, previousPath, finalPath, wasReused);
-      return { status: "ok", reviewStaging, removeOldPath, pinsUpdated: committed.pinsUpdated };
-    })
-    .immediate();
-  if (result.status === "ok" && result.pinsUpdated) {
-    invalidateFlowPlaylistConfigCache();
-  }
+  fileId: number,
+  finalPath: string,
+): LinkResult {
+  let pinsUpdated = 0;
+  const link = (): LinkResult => {
+    const file = selectAvailableLibraryFileStmt.get(fileId);
+    const available = file && path.resolve(file.path) === finalPath;
+    if (!available || retiringLibraryPaths.has(finalPath)) return { status: "file_gone" };
+    const current = downloadTracker.getJob(job.id);
+    const linkable =
+      canLinkLibraryFile(current, mode) &&
+      !isJobLinkBlocked(current, ownerOf(job), mode === "missing");
+    if (!linkable) return { status: "changed" };
+    const { reusedLibraryFile, stagingPath } = current;
+    const previousPath = current.finalPath ? path.resolve(current.finalPath) : null;
+    const replaces = mode === "replacement";
+    if (replaces && previousPath === finalPath) return { status: "unchanged" };
+    if (!completeWithLibraryFile(current, file, finalPath)) return { status: "changed" };
+    pinsUpdated = flowPlaylistConfig.replaceLibraryTrackForJob(
+      current.id,
+      file.track_id,
+      file.album_id ?? null,
+      { invalidateCache: false },
+    );
+    return {
+      status: "ok",
+      stagingPath,
+      removeOldPath: replaces ? retireReplacedFile(previousPath, Boolean(reusedLibraryFile)) : null,
+    };
+  };
+  const result = db.transaction(link).immediate();
+  if (pinsUpdated > 0) invalidateFlowPlaylistConfigCache();
   return result;
 }
 
-function throwForLinkFailure(status: "changed" | "unchanged" | "file_gone"): never {
-  if (status === "unchanged") {
-    throw new LinkLibraryFileError("That track already uses this file.", 409);
+async function removeRetiredFile(filePath: string) {
+  try {
+    await fs.rm(filePath, { force: true }).catch(() => {});
+    if (!(await fs.stat(filePath).catch(() => null))) markLibraryFileUnavailableStmt.run(filePath);
+  } finally {
+    retiringLibraryPaths.delete(filePath);
   }
-  if (status === "file_gone") {
-    throw new LinkLibraryFileError("Aurral cannot read that file. Rescan the Library.", 409);
-  }
-  throw new LinkLibraryFileError("The track changed. Reload and try again.", 409);
 }
 
-async function commitReviewLibraryLink(
+// Missing tracks take no download lock: linking changes one track in one
+// transaction, so it never waits behind another track's import.
+async function linkUnderLock(
   job: DownloadJob,
-  owner: string,
-  resolved: ReadableLibraryFile,
-) {
-  const committed = await withPipelineCommitLock(
-    {
-      jobId: job.id,
-      playlistId: owner,
-      playlistGeneration: job.playlistGeneration,
-      downloadAttemptId: getActiveDownloadAttemptId(job.id),
-    },
-    async (): Promise<LinkTransactionResult> => {
-      if (!(await fs.stat(resolved.finalPath).catch(() => null))?.isFile()) {
-        return { status: "file_gone" };
-      }
-      const result = applyLibraryLinkTransaction(job.id, owner, "review", resolved);
-      if (result.status !== "ok") return result;
-      if (result.reviewStaging) {
-        await discardReviewFile({ id: job.id, stagingPath: result.reviewStaging });
-      }
-      return result;
-    },
-  );
-  if (committed.cancelled) {
-    throw new LinkLibraryFileError("The track changed. Reload and try again.", 409);
-  }
-  if (committed.result.status !== "ok") throwForLinkFailure(committed.result.status);
-  return [resolved.finalPath];
-}
-
-async function commitReplacementLibraryLink(
-  job: DownloadJob,
-  owner: string,
-  resolved: ReadableLibraryFile,
-) {
-  if (job.finalPath && path.resolve(job.finalPath) === resolved.finalPath) {
-    throw new LinkLibraryFileError("That track already uses this file.", 409);
-  }
-  const outcome = await withDownloadImportLock(owner, () =>
-    whileImportingTrack(job.id, async () => {
-      if (!(await fs.stat(resolved.finalPath).catch(() => null))?.isFile()) {
-        return { status: "file_gone" as const };
-      }
-      const result = applyLibraryLinkTransaction(job.id, owner, "replacement", resolved);
-      if (result.status !== "ok") return result;
-      if (result.removeOldPath) {
-        try {
-          await fs.rm(result.removeOldPath, { force: true }).catch(() => {});
-          if (!(await fs.stat(result.removeOldPath).catch(() => null))) {
-            markLibraryFileUnavailableStmt.run(result.removeOldPath);
-          }
-        } finally {
-          retiringLibraryPaths.delete(result.removeOldPath);
-        }
-        return { status: "ok" as const, changedPaths: [result.removeOldPath, resolved.finalPath] };
-      }
-      return { status: "ok" as const, changedPaths: [resolved.finalPath] };
-    }),
-  );
-  if (outcome.status !== "ok") throwForLinkFailure(outcome.status);
-  return outcome.changedPaths;
+  mode: LinkLibraryFileMode,
+  link: () => Promise<LinkResult>,
+): Promise<LinkResult> {
+  if (mode === "missing") return link();
+  if (mode === "replacement")
+    return withDownloadImportLock(ownerOf(job), () => whileImportingTrack(job.id, link));
+  const committed = await withPipelineCommitLock(currentStepOf(job), link);
+  return committed.cancelled ? { status: "changed" } : committed.result;
 }
 
 async function linkLibraryFileToJob(
@@ -454,37 +332,39 @@ async function linkLibraryFileToJob(
   fileId: number,
   mode: LinkLibraryFileMode = "missing",
 ) {
-  const job = requireLinkableJob(jobId, mode);
-  const resolved = await resolveReadableLibraryFile(fileId);
-  const owner = job.playlistId || job.playlistType;
-  let changedPaths: string[];
-  if (mode === "review") {
-    changedPaths = await commitReviewLibraryLink(job, owner, resolved);
-  } else if (mode === "replacement") {
-    changedPaths = await commitReplacementLibraryLink(job, owner, resolved);
-  } else {
-    // Missing tracks take no download lock: linking changes one track in one
-    // transaction, so it never waits behind another track's import.
-    const result = applyLibraryLinkTransaction(job.id, owner, "missing", resolved);
-    if (result.status !== "ok") throwForLinkFailure(result.status);
-    changedPaths = [resolved.finalPath];
-  }
+  const job = downloadTracker.getJob(jobId);
+  if (!job) throw new LinkLibraryFileError("Track not found", 404);
+  if (!canLinkLibraryFile(job, mode)) throw new LinkLibraryFileError(UNLINKABLE[mode], 409);
+  const file = selectAvailableLibraryFileStmt.get(fileId);
+  if (!file) throw new LinkLibraryFileError("Library file not found", 404);
+  const finalPath = path.resolve(file.path);
+
+  const result = await linkUnderLock(job, mode, async () => {
+    if (!(await isReadable(finalPath))) return { status: "file_gone" };
+    const linked = applyLink(job, mode, fileId, finalPath);
+    if (linked.status !== "ok") return linked;
+    if (mode === "review") await discardReviewFile({ id: job.id, stagingPath: linked.stagingPath });
+    if (linked.removeOldPath) await removeRetiredFile(linked.removeOldPath);
+    return linked;
+  });
+  if (result.status !== "ok") throw new LinkLibraryFileError(FAILURES[result.status], 409);
+
   const linkedJob = downloadTracker.getJob(job.id);
   if (linkedJob) {
     recordTrackJobCompleted(linkedJob, mode === "replacement" ? "Replaced" : "Reused");
     if (linkedJob.requestGroupId) {
-      await recordRequestGroupDownloaded(linkedJob.requestGroupId, resolved.finalPath);
+      await recordRequestGroupDownloaded(linkedJob.requestGroupId, finalPath);
     }
   }
   await refreshPlaylistAfterReuse(
     [job.playlistType, ...flowPlaylistConfig.getStaticPlaylistIdsUsingJobs([job.id])],
     job.playlistType === "library",
-    changedPaths,
+    result.removeOldPath ? [result.removeOldPath, finalPath] : [finalPath],
   );
   return linkedJob;
 }
 
-export type LinkLibraryFileResult =
+type LinkLibraryFileResult =
   | { ok: true; status: string }
   | { ok: false; status: 404 | 409; error: string };
 

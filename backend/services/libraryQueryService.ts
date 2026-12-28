@@ -2,11 +2,9 @@ export {
   albumMediaCondition,
   invalidateLibraryQueryCache,
   LIBRARY_VIEW,
-  normalizeSource,
   type LibraryAlbum,
   type LibraryGenre,
   type LibraryTrack,
-  type LibraryTrackAlbumRef,
   type LibraryTrackFile,
 } from "./libraryQuery/core.ts";
 export {
@@ -15,7 +13,6 @@ export {
   getLibraryArtistMbids,
   getLibraryArtistNames,
   getLibraryArtistProjection,
-  getLibraryArtistsSignature,
   getLibraryFavoriteTargetKeys,
   getLibraryIndexLastModified,
   getLibraryTrack,
@@ -30,7 +27,6 @@ export {
   sampleLibraryArtistsForDiscovery,
 } from "./libraryQuery/projections.ts";
 export {
-  getExternalPerformerTrackIds,
   getLibrary,
   getLibraryAlbumIdsByReference,
   getLibraryArtistIdentity,

@@ -8,6 +8,7 @@ export {
   resetLibraryScanArtistCache,
   subsonicId,
   withLibraryScan,
+  withTrackSearchBatch,
 } from "./libraryStore/core.ts";
 
 export {
@@ -19,6 +20,7 @@ export {
   getUnresolvedLibraryArtists,
   hasLibraryArtistByKey,
   linkLibraryAlbumTrack,
+  noteLibraryArtistLookup,
   rekeyLibraryAlbum,
   rekeyLibraryTrack,
   releaseLibraryFileRows,
@@ -29,7 +31,6 @@ export {
   upsertLibraryAlbum,
   upsertLibraryArtist,
   upsertLibraryTrack,
-  type LibraryAlbumTrack,
 } from "./libraryStore/entities.ts";
 
 export {
@@ -44,7 +45,6 @@ export {
   noteLibraryAlbumLookup,
   setLibraryAlbumReleaseGroup,
   storeLibraryAlbumTrackList,
-  type LibraryAlbumToList,
   type UntaggedLibraryAlbum,
 } from "./libraryStore/editions.ts";
 

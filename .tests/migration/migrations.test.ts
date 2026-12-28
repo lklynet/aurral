@@ -959,7 +959,11 @@ test("upgrading finishes album deletes that left an album behind for sharing son
         (5, NULL, 'aurral', '/loose.flac', 1, 0, 0);
   `);
   const kept = () => ({
-    links: db.prepare("SELECT * FROM library_album_tracks WHERE album_id = 1").all(),
+    links: db
+      .prepare(
+        "SELECT album_id, track_id, disc_number, track_number, monitored, created_at FROM library_album_tracks WHERE album_id = 1",
+      )
+      .all(),
     track: db.prepare("SELECT * FROM library_tracks WHERE id = 1").get(),
     file: db
       .prepare(
@@ -1652,6 +1656,117 @@ test("upgrading clears bogus edition ownership and unwatches unrequested missing
       { id: "job-user-request", status: "failed", request_group_id: null },
       { id: "job-watched-missing", status: "pending", request_group_id: "grp-owned" },
     ],
+  );
+  db.close();
+});
+
+const withLibraryFolderEnv = (env: Record<string, string>, run: () => void) => {
+  const names = ["LIBRARY_FOLDER", "PLAYLIST_FOLDER", "WEEKLY_FLOW_FOLDER", "DOWNLOAD_FOLDER"];
+  for (const name of names) vi.stubEnv(name, env[name]);
+  try {
+    run();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+};
+
+const BEFORE_36 = migrations.findIndex((step) => step.name === "keepAlbumOwnershipInManagement");
+
+test("albums keep their owner and monitoring when only the management rows say so (#2104)", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  migrate(db, migrations.slice(0, BEFORE_36));
+  db.prepare(
+    `INSERT INTO library_artists (id, identity_key, name, created_at, updated_at)
+     VALUES (1, 'artist', 'Artist', 1, 1)`,
+  ).run();
+  const cases: [metadata: object | null, mode: string | null | undefined, expected: unknown][] = [
+    [{ librarySource: "aurral", monitored: true }, "monitored", "monitored"],
+    [{ librarySource: "aurral", monitored: true }, null, "monitored"],
+    [{ librarySource: "aurral", monitored: true }, "none", "monitored"],
+    [{ librarySource: "aurral", monitored: true }, "unmonitored", "unmonitored"],
+    [{ librarySource: "aurral", monitored: false }, "monitored", "none"],
+    [{ librarySource: "aurral", monitored: false }, "unmonitored", "unmonitored"],
+    [{ librarySource: "aurral", monitored: true }, undefined, "none"],
+    [{ trackListComplete: true }, null, "none"],
+    [{ monitored: false }, null, null],
+    [{}, undefined, undefined],
+    [null, null, null],
+  ];
+  for (const [index, [metadata, mode]] of cases.entries()) {
+    db.prepare(
+      `INSERT INTO library_albums (id, identity_key, artist_id, title, metadata_json, created_at, updated_at)
+       VALUES (?, ?, 1, 'Album', ?, 1, 1)`,
+    ).run(index + 1, `album-${index}`, metadata && JSON.stringify(metadata));
+    if (mode === undefined) continue;
+    db.prepare(
+      `INSERT INTO library_management (entity_kind, entity_id, monitor_mode, created_at, updated_at)
+       VALUES ('album', ?, ?, 1, 1)`,
+    ).run(index + 1, mode);
+  }
+
+  migrate(db);
+
+  const modeOf = db
+    .prepare<[number], string | null>(
+      "SELECT monitor_mode FROM library_management WHERE entity_kind = 'album' AND entity_id = ?",
+    )
+    .pluck();
+  assert.deepEqual(
+    cases.map((_, index) => modeOf.get(index + 1)),
+    cases.map(([, , expected]) => expected),
+  );
+  db.close();
+});
+
+test("an install that names its Library folder the old way keeps it in Settings (#2104)", () => {
+  const folderAfter = (env: Record<string, string>, stored?: string) => {
+    const db = new Database(":memory:");
+    db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    migrate(db, migrations.slice(0, BEFORE_36));
+    if (stored !== undefined)
+      db.prepare("INSERT INTO settings (key, value) VALUES ('downloadFolderPath', ?)").run(stored);
+    withLibraryFolderEnv(env, () => migrate(db));
+    const folder = db
+      .prepare("SELECT value FROM settings WHERE key = 'downloadFolderPath'")
+      .pluck()
+      .get();
+    db.close();
+    return folder;
+  };
+  assert.equal(folderAfter({ DOWNLOAD_FOLDER: "/old/music" }), resolve("/old/music"));
+  assert.equal(
+    folderAfter({ DOWNLOAD_FOLDER: "/old/music", PLAYLIST_FOLDER: "/old/playlists" }),
+    resolve("/old/playlists"),
+  );
+  assert.equal(folderAfter({ DOWNLOAD_FOLDER: "/old/music" }, "/chosen"), "/chosen");
+  assert.equal(
+    folderAfter({ LIBRARY_FOLDER: "/library", DOWNLOAD_FOLDER: "/old/music" }),
+    undefined,
+  );
+  assert.equal(folderAfter({}), undefined);
+});
+
+test("what 3.0 kept from old media servers and Lidarr is forgotten (#2104)", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  migrate(db, migrations.slice(0, BEFORE_36));
+  const set = db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)");
+  const slskd = { url: "http://slskd.test" };
+  set.run(
+    "integrations",
+    JSON.stringify({ slskd, navidrome: { url: "a" }, plex: { token: "b" }, jellyfin: {} }),
+  );
+  set.run("lidarrConversion", JSON.stringify({ connection: { apiKey: "key" } }));
+  set.run("plexConnections", "{}");
+  migrate(db);
+  assert.deepEqual(
+    db
+      .prepare(
+        "SELECT key, value FROM settings WHERE key IN ('integrations', 'lidarrConversion', 'plexConnections')",
+      )
+      .all(),
+    [{ key: "integrations", value: JSON.stringify({ slskd }) }],
   );
   db.close();
 });

@@ -465,7 +465,7 @@ function deleteIndexedFile(source: string, filePath: string) {
   }
 }
 
-test("scanMusicRoot indexes tagged media, dated by the original release, and ignores Flow output", async () => {
+test("scanMusicRoot indexes tagged media, dated by the original release, and ignores Flow output and recycle bins", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "aurral-library-scan-"));
   const source = `test-aurral-${process.pid}`;
   let filePath: string | undefined;
@@ -477,6 +477,9 @@ test("scanMusicRoot indexes tagged media, dated by the original release, and ign
     await createAudioFile(root, "_fallback/ignored.flac");
     await createAudioFile(root, "_flows/flow/ignored.flac");
     await createAudioFile(root, ".hidden/ignored.flac");
+    await createAudioFile(root, "#recycle/Artist/Album/deleted.flac");
+    await createAudioFile(root, "@Recycle/Artist/Album/deleted.flac");
+    await createAudioFile(root, "$RECYCLE.BIN/deleted.flac");
 
     const result = await scanMusicRoot({
       rootPath: root,
@@ -2039,10 +2042,10 @@ test("refreshing tags on a partial unmonitored album retags owned files without 
     db
       .prepare<[number], { metadata_json: string | null; owned: number }>(
         `SELECT album.metadata_json,
-                CASE WHEN json_valid(album.metadata_json)
-                  THEN json_extract(album.metadata_json, '$.librarySource') IS NOT NULL
-                    OR COALESCE(json_extract(album.metadata_json, '$.trackListComplete'), 0) = 1
-                  ELSE 0 END AS owned
+                EXISTS (
+                  SELECT 1 FROM library_management
+                  WHERE entity_kind = 'album' AND entity_id = album.id AND monitor_mode IS NOT NULL
+                ) AS owned
          FROM library_albums AS album
          WHERE album.id = ?`,
       )
@@ -2404,12 +2407,24 @@ test("an owned album lets go of a song it does not list once the song's file is 
         title: "Bonus",
         artistName: artist,
       });
-      linkLibraryAlbumTrack({ albumId, trackId: saved.id, trackNumber: 3, position: "keep" });
+      linkLibraryAlbumTrack({
+        albumId,
+        trackId: saved.id,
+        trackNumber: 3,
+        position: "keep",
+        saved: true,
+      });
       const encore = upsertLibraryTrack({
         identityKey: `recording:${requireFixture(elsewhere.group.recordings.Encore)}`,
         title: "Encore",
       });
-      linkLibraryAlbumTrack({ albumId, trackId: encore.id, trackNumber: 4, position: "keep" });
+      linkLibraryAlbumTrack({
+        albumId,
+        trackId: encore.id,
+        trackNumber: 4,
+        position: "keep",
+        saved: true,
+      });
       await rm(other);
       await album.file(root, "Sabre Dance (extended)");
       await scanConfiguredLibrary({ musicRoot: root, includeReadOnly: false });

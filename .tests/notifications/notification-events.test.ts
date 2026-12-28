@@ -413,7 +413,6 @@ test("notifyFlowDone uses display name and track library path placeholders", asy
       name: "Late Night",
       path: flowPath,
     });
-    assert.ok(webhook != null);
     assert.doesNotMatch(webhook.body.path, /_playlists/);
   });
 });
@@ -467,6 +466,73 @@ test("an Aurral album request is available once its last track is filed", async 
     assert.equal(dbOps.getAlbumRequestByGroup(requestGroupId)?.statusLabel, "Downloaded");
     const [request] = await waitFor(1);
     assert.deepEqual(request?.body, { album: "Souvlaki", folder: "/music/Slowdive/Souvlaki" });
+  });
+});
+
+test("a whole album is announced as added once, and a single track is not", async () => {
+  const { downloadTracker } =
+    await import("../../backend/services/downloadJobs/downloadTracker.ts");
+  const { recordPipelineJobSuccess } = await import("../../backend/services/pipelineHelpers.ts");
+  downloadTracker.clearAll();
+  await withCaptureServer(async ({ baseUrl, requests, waitFor }) => {
+    dbOps.updateSettings({
+      integrations: {
+        webhooks: [
+          {
+            url: `${baseUrl}/albums`,
+            body: '{"message":"$message","folder":"$albumPath"}',
+            headers: [],
+            events: ["notifyAlbumAdded"],
+          },
+        ],
+      },
+    });
+    const finish = async (
+      albumName: string,
+      trackName: string,
+      requestKind: "album" | "track" = "album",
+    ) => {
+      const id = requireFixture(
+        downloadTracker.addJob(
+          { artistName: "Slowdive", trackName, albumName, requestGroupId: albumName },
+          "library",
+          { requestKind },
+        ),
+      );
+      return () =>
+        recordPipelineJobSuccess({
+          downloadTracker,
+          job: requireFixture(downloadTracker.getJob(id)),
+          committedFinalPath: `/music/Slowdive/${albumName}/${trackName}.flac`,
+        });
+    };
+    await (
+      await finish("Pygmalion", "Rutti", "track")
+    )();
+    const first = await finish("Souvlaki", "Alison");
+    const second = await finish("Souvlaki", "Machine Gun");
+    await first();
+    await second();
+    dbOps.pruneAurralHistory({ maxAgeMs: 0, maxEntries: 1 });
+    await second();
+    await (
+      await finish("Souvlaki", "40 Days")
+    )();
+    await (
+      await finish("Just for a Day", "Spanish Air")
+    )();
+
+    await waitFor(2);
+    assert.deepEqual(
+      requests.map(({ body }) => body),
+      [
+        { message: "Album added: Souvlaki by Slowdive", folder: "/music/Slowdive/Souvlaki" },
+        {
+          message: "Album added: Just for a Day by Slowdive",
+          folder: "/music/Slowdive/Just for a Day",
+        },
+      ],
+    );
   });
 });
 

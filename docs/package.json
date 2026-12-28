@@ -8,8 +8,8 @@
     "preview": "astro preview"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.43.3",
-    "astro": "^7.5.2"
+    "@astrojs/starlight": "^0.43.4",
+    "astro": "^7.5.3"
   },
   "engines": {
     "node": ">=22.22.0"

@@ -279,9 +279,9 @@ beforeAll(async () => {
     trackName: "Synced Favorite Song",
     durationMs: 1000,
   };
-  assert.ok(process.env.WEEKLY_FLOW_FOLDER != null);
+  assert.ok(process.env.LIBRARY_FOLDER != null);
   syncedFavoriteSourcePath = path.join(
-    process.env.WEEKLY_FLOW_FOLDER,
+    process.env.LIBRARY_FOLDER,
     syncedFavoriteTrack.artistName,
     syncedFavoriteTrack.albumName,
     `${syncedFavoriteTrack.trackName}.flac`,
@@ -357,7 +357,7 @@ beforeAll(async () => {
   });
   editableKeptPath = path.join(fixtureRoot, "Editable Artist", "Editable Album", "Kept Song.flac");
   editableRemovedPath = path.join(
-    process.env.WEEKLY_FLOW_FOLDER,
+    process.env.LIBRARY_FOLDER,
     "Editable Artist",
     "Editable Album",
     "Removed Song.flac",
@@ -394,7 +394,7 @@ beforeAll(async () => {
   doubledPaths = [];
   for (const track of doubledTracks) {
     const filePath = path.join(
-      process.env.WEEKLY_FLOW_FOLDER,
+      process.env.LIBRARY_FOLDER,
       "Doubled Artist",
       "Doubled Album",
       `${track.trackName}.flac`,
@@ -1336,7 +1336,7 @@ test("serves custom library artwork through the advertised versioned cover ID", 
     )
     .get("Canonical Album");
   const image = await sharp({
-    create: { width: 600, height: 600, channels: 3, background: { r: 10, g: 120, b: 240 } },
+    create: { width: 1200, height: 1200, channels: 3, background: { r: 10, g: 120, b: 240 } },
   })
     .png()
     .toBuffer();
@@ -1355,7 +1355,7 @@ test("serves custom library artwork through the advertised versioned cover ID", 
     assert.equal(artwork.status, 200);
     assert.equal(artwork.headers.get("content-type"), "image/webp");
     const full = await sharp(Buffer.from(await artwork.arrayBuffer())).metadata();
-    assert.equal(full.width, 512);
+    assert.equal(full.width, 1000);
     const thumbnail = await fetch(subsonicUrl("getCoverArt", { id: album.coverArt, size: "100" }));
     assert.equal(thumbnail.headers.get("content-type"), "image/webp");
     const small = await sharp(Buffer.from(await thumbnail.arrayBuffer())).metadata();
@@ -1863,9 +1863,12 @@ test("playlist detail and list report its owner's saved description", async () =
   const detail = responseJson(await request("getPlaylist", { id: created.id })).playlist;
   assert.equal(detail.owner, "playlist-owner");
   assert.equal(detail.comment, "Saved description");
-  const listed = responseJson(await request("getPlaylists")).playlists.playlist.find(
-    (playlist) => playlist.id === created.id,
-  );
+  const listedFor = async (user = {}) =>
+    responseJson(await request("getPlaylists", user)).playlists.playlist.find(
+      (playlist) => playlist.id === created.id,
+    );
+  assert.equal(await listedFor(), undefined, "an admin's list leaves out other people's playlists");
+  const listed = await listedFor(credentials);
   assert.ok(listed != null);
   assert.equal(listed.owner, "playlist-owner");
   assert.ok(listed != null);

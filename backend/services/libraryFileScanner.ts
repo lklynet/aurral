@@ -40,6 +40,7 @@ import {
   upsertLibraryMediaFile,
   upsertLibraryTrack,
   withLibraryScan,
+  withTrackSearchBatch,
   type LibraryMediaFileState,
 } from "./libraryMediaStore.ts";
 import { mapWithConcurrency } from "./discovery/helpers.ts";
@@ -132,9 +133,13 @@ const EXCLUDED_DIRECTORIES = new Set([
   "_staging",
 ]);
 
+// Deleting over SMB or in a NAS file manager moves files here: Synology, QNAP, and Windows.
+const RECYCLE_BINS = new Set(["#recycle", "@recycle", "$recycle.bin"]);
+export const isRecycleBin = (name: string) => RECYCLE_BINS.has(name.toLowerCase());
+
 export function isLibraryScanExcludedDirectory(name: unknown) {
   const value = String(name || "");
-  return EXCLUDED_DIRECTORIES.has(value) || value.startsWith(".");
+  return EXCLUDED_DIRECTORIES.has(value) || value.startsWith(".") || isRecycleBin(value);
 }
 
 const text = (value: unknown) => String(value || "").trim();
@@ -791,18 +796,9 @@ async function forgetMissingFiles(source: string, rootPath: string, paths: strin
     : removeMissingLibraryMediaFiles(source, paths);
 }
 
-function claimUnownedAlbum(
-  album: Pick<LibraryAlbumsRow, "id" | "identity_key" | "artist_id" | "title">,
-) {
+function claimUnownedAlbum(album: Pick<LibraryAlbumsRow, "id">) {
   if (getLibraryManagementEntry("album", album.id)) return;
   setLibraryManagement({ entityKind: "album", entityId: album.id });
-  upsertLibraryAlbum({
-    identityKey: album.identity_key,
-    artistId: album.artist_id,
-    title: album.title,
-    metadata: { monitored: false },
-    syncSearch: false,
-  });
 }
 
 const legacyArtistIdStmt = db.prepare<[number], Pick<LibraryAlbumsRow, "artist_id">>(
@@ -1483,22 +1479,24 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
               }
             },
           );
-          db.transaction(() => {
-            if (!effectiveSyncSearch) markLibrarySearchIndexDirty();
-            for (const item of parsedChunk) {
-              if (item.error !== null || !item.record) {
-                recordFileFailure(item.filePath, item.error);
-                continue;
+          db.transaction(() =>
+            withTrackSearchBatch(() => {
+              if (!effectiveSyncSearch) markLibrarySearchIndexDirty();
+              for (const item of parsedChunk) {
+                if (item.error !== null || !item.record) {
+                  recordFileFailure(item.filePath, item.error);
+                  continue;
+                }
+                if (!existsSync(item.filePath)) continue;
+                try {
+                  indexSingleFile(item.filePath, item.stat, item.record, item.downloadedByAurral);
+                } catch (error) {
+                  resetLibraryScanArtistCache();
+                  recordFileFailure(item.filePath, error);
+                }
               }
-              if (!existsSync(item.filePath)) continue;
-              try {
-                indexSingleFile(item.filePath, item.stat, item.record, item.downloadedByAurral);
-              } catch (error) {
-                resetLibraryScanArtistCache();
-                recordFileFailure(item.filePath, error);
-              }
-            }
-          }).immediate();
+            }),
+          ).immediate();
           options.progress?.done(chunk.length);
           if (
             unchangedReads.length >= READ_MARK_BATCH_SIZE ||
@@ -1725,4 +1723,4 @@ export async function scanMusicRoots({
   return scanAllFullMusicRoots(roots, options.source || "aurral", multiRootOptions);
 }
 
-export { applyMetadataEnrichment, buildMetadataRecord, readPathFallback, AUDIO_EXTENSIONS };
+export { applyMetadataEnrichment, buildMetadataRecord, AUDIO_EXTENSIONS };

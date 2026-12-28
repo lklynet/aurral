@@ -6,7 +6,7 @@ import { versionLabel } from "../../lib/release-version.ts";
 export const RECOVERY_ACTION_ORIGIN = "https://startup-recovery.invalid";
 const LAST_STARTED_VERSION_FILE = "desktop-last-started-version";
 
-export type RecoveryAction = "retry" | "update" | "releases" | "logs" | "quit";
+type RecoveryAction = "retry" | "update" | "releases" | "logs" | "quit";
 
 export function parseRecoveryAction(url: string): RecoveryAction | null {
   if (!URL.canParse(url)) return null;

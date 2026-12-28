@@ -1,6 +1,8 @@
+import type { Statement } from "better-sqlite3";
 import * as v from "valibot";
 import { isRecord } from "../../../lib/isRecord.ts";
 import { db, dbHelpers, getLibraryRevision } from "../../config/db-sqlite.ts";
+import { ROLLUPS_BUSY } from "../../config/library-rollups.ts";
 import { readLibraryMetadata, type LibraryMetadata } from "../libraryMetadata.ts";
 import { isAlbumMonitored } from "../albumOwnership.ts";
 import type {
@@ -41,7 +43,7 @@ export const subsonicGenreSchema = v.looseObject({
 export const genreStatsCache = new Map<string, v.InferOutput<typeof genreStatSchema>[]>();
 export const subsonicGenresCache = new Map<string, v.InferOutput<typeof subsonicGenreSchema>[]>();
 
-export interface TrackFileQuality {
+interface TrackFileQuality {
   format?: string | null;
   bitrate?: number | null;
   sampleRate?: number | null;
@@ -169,11 +171,33 @@ export const registerLibraryQueryCache = <K, V>(cache: Map<K, V>) => {
 };
 let pageCountVersion: number | undefined;
 
-export function getPageTotal(sql: string, parameters: unknown[]) {
-  if (db.inTransaction) {
-    return db.prepare<unknown[], { total: number }>(sql).get(...parameters)?.total ?? 0;
+export function createStatementCache<Params extends unknown[] = unknown[], Result = unknown>(
+  max = 64,
+) {
+  const cache = new Map<string, Statement<Params, Result>>();
+  return (sql: string): Statement<Params, Result> => {
+    const existing = cache.get(sql);
+    if (existing && !existing.busy) return existing;
+    const stmt = db.prepare<Params, Result>(sql);
+    if (cache.size >= max) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+    cache.set(sql, stmt);
+    return stmt;
+  };
+}
+
+const totalStmt = createStatementCache<unknown[], { total: number }>();
+
+const resolvePageCountVersion = (knownRevision?: number) =>
+  knownRevision !== undefined && knownRevision >= 0 ? knownRevision : getLibraryRevision();
+
+export function getPageTotal(sql: string, parameters: unknown[], knownRevision?: number) {
+  if (db.inTransaction || knownRevision === ROLLUPS_BUSY) {
+    return totalStmt(sql).get(...parameters)?.total ?? 0;
   }
-  const version = getLibraryRevision();
+  const version = resolvePageCountVersion(knownRevision);
   if (version !== pageCountVersion) {
     pageCountCache.clear();
     pageCountVersion = version;
@@ -181,7 +205,7 @@ export function getPageTotal(sql: string, parameters: unknown[]) {
   const key = JSON.stringify([sql, parameters]);
   const cached = pageCountCache.get(key);
   if (cached !== undefined) return cached;
-  const total = db.prepare<unknown[], { total: number }>(sql).get(...parameters)?.total ?? 0;
+  const total = totalStmt(sql).get(...parameters)?.total ?? 0;
   if (pageCountCache.size >= 64) {
     const oldest = pageCountCache.keys().next().value;
     if (oldest !== undefined) pageCountCache.delete(oldest);
@@ -195,7 +219,7 @@ onLibraryManagementChange(() => {
   for (const cache of queryCaches) cache.clear();
 });
 
-export const PAGE_KINDS = ["artists", "albums", "tracks", "genres"] as const;
+const PAGE_KINDS = ["artists", "albums", "tracks", "genres"] as const;
 export const isPageKind = (kind: string): kind is (typeof PAGE_KINDS)[number] =>
   PAGE_KINDS.some((pageKind) => pageKind === kind);
 export const DEFAULT_PAGE_SIZE = 100;
@@ -210,13 +234,13 @@ type EntityMetadataRow = {
   file_genres: string | null;
 };
 
-export const artistMetadataStmt = db.prepare<[string], EntityMetadataRow>(
+const artistMetadataStmt = db.prepare<[string], EntityMetadataRow>(
   `SELECT id, metadata_json,
      ${indexedGenresSelectSql("artists", "library_artists.id", "catalog")} AS catalog_genres,
      ${indexedGenresSelectSql("artists", "library_artists.id", "file")} AS file_genres
    FROM library_artists WHERE id IN (SELECT value FROM json_each(?))`,
 );
-export const albumMetadataStmt = db.prepare<[string], EntityMetadataRow>(
+const albumMetadataStmt = db.prepare<[string], EntityMetadataRow>(
   `SELECT id, metadata_json,
      ${indexedGenresSelectSql("albums", "library_albums.id", "catalog")} AS catalog_genres,
      ${indexedGenresSelectSql("albums", "library_albums.id", "file")} AS file_genres
@@ -231,7 +255,7 @@ const artistIdsByMbidsStmt = db.prepare<[string], Pick<LibraryArtistsRow, "id" |
   "SELECT id, mbid FROM library_artists WHERE mbid IN (SELECT value FROM json_each(?))",
 );
 
-export const metadataByIds = (statement: typeof artistMetadataStmt, ids: Iterable<number>) =>
+const metadataByIds = (statement: typeof artistMetadataStmt, ids: Iterable<number>) =>
   new Map(
     statement.all(JSON.stringify([...ids])).map((row) => [
       row.id,
@@ -254,7 +278,7 @@ export const creditsByAlbumIds = (ids: Iterable<number>) => {
   return credits;
 };
 
-export const metadataFields = (metadata: LibraryMetadata | null) => ({
+const metadataFields = (metadata: LibraryMetadata | null) => ({
   metadata,
   monitored: metadata?.monitored === true,
 });
@@ -395,7 +419,7 @@ export const CANONICAL_FROM = `FROM library_artists AS artist
     ON media.track_id = track.id
     AND ${albumMediaCondition("media", "album_track")}`;
 
-export interface LibraryTrackAlbumRef {
+interface LibraryTrackAlbumRef {
   albumId: number;
   discNumber: number;
   trackNumber: number;
@@ -563,6 +587,26 @@ function upsertAlbumEntity(
   return album;
 }
 
+type RowBuildSets = {
+  artistAlbums: Map<number, Set<number>>;
+  albumTracks: Map<number, Set<number>>;
+  trackFiles: Map<number, Set<number>>;
+};
+
+const pushUniqueWithSet = (
+  map: Map<number, Set<number>>,
+  ownerId: number,
+  list: number[],
+  value: number,
+) => {
+  let set = map.get(ownerId);
+  if (!set) map.set(ownerId, (set = new Set()));
+  if (!set.has(value)) {
+    set.add(value);
+    list.push(value);
+  }
+};
+
 function upsertRowEntities(
   row: LibraryCanonicalRow,
   artists: Map<number, LibraryRowArtist>,
@@ -570,6 +614,7 @@ function upsertRowEntities(
   tracks: Map<number, LibraryTrack>,
   artistManagement: ManagementMap,
   albumManagement: ManagementMap,
+  sets: RowBuildSets,
 ) {
   const artist = upsertArtistEntity(row, artists, artistManagement);
   const album = upsertAlbumEntity(row, albums, albumManagement);
@@ -605,8 +650,8 @@ function upsertRowEntities(
   track.managed = Boolean(album.managed);
   track.monitorMode = album.monitorMode ?? null;
 
-  pushUnique(artist.albumIds, album.id);
-  pushUnique(album.trackIds, track.id);
+  pushUniqueWithSet(sets.artistAlbums, artist.id, artist.albumIds, album.id);
+  pushUniqueWithSet(sets.albumTracks, album.id, album.trackIds, track.id);
   const existingRelation = track.albums.find((entry) => entry.albumId === album.id);
   if (!existingRelation) {
     track.albums.push({
@@ -626,6 +671,7 @@ function attachRowMedia(
   artist: LibraryRowArtist,
   album: LibraryAlbum,
   track: LibraryTrack,
+  trackFiles: Map<number, Set<number>>,
 ) {
   if (row.media_id == null) return;
   if (row.media_source) {
@@ -633,23 +679,27 @@ function attachRowMedia(
     pushUnique(album.sources, row.media_source);
     pushUnique(track.sources, row.media_source);
   }
-  const file: LibraryTrackFile = {
-    id: row.media_id,
-    albumId: row.media_album_id,
-    source: row.media_source,
-    path: row.media_path,
-    format: row.media_format,
-    size: row.media_size,
-    mtimeMs: row.media_mtime_ms,
-    durationMs: row.media_duration_ms,
-    quality: parseTrackFileQuality(row.media_quality_json),
-    available: Boolean(row.media_available),
-    ...(row.media_friend_library_id && { friendLibraryId: row.media_friend_library_id }),
-    ...(row.media_lufs != null && { lufs: row.media_lufs }),
-    createdAt: row.media_created_at,
-  };
-  if (!track.files.some((entry) => entry.id === file.id)) track.files.push(file);
-  if (!file.available) return;
+  let seenFiles = trackFiles.get(track.id);
+  if (!seenFiles) trackFiles.set(track.id, (seenFiles = new Set()));
+  if (!seenFiles.has(row.media_id)) {
+    seenFiles.add(row.media_id);
+    track.files.push({
+      id: row.media_id,
+      albumId: row.media_album_id,
+      source: row.media_source,
+      path: row.media_path,
+      format: row.media_format,
+      size: row.media_size,
+      mtimeMs: row.media_mtime_ms,
+      durationMs: row.media_duration_ms,
+      quality: parseTrackFileQuality(row.media_quality_json),
+      available: Boolean(row.media_available),
+      ...(row.media_friend_library_id && { friendLibraryId: row.media_friend_library_id }),
+      ...(row.media_lufs != null && { lufs: row.media_lufs }),
+      createdAt: row.media_created_at,
+    });
+  }
+  if (!row.media_available) return;
   artist.available = true;
   album.available = true;
   track.available = true;
@@ -730,7 +780,7 @@ function applyAlbumMetadata(
     const metadata = entry?.metadata ?? null;
     album.metadata = metadata;
     if (entry) album.indexedGenres = entry.indexedGenres;
-    album.monitored = isAlbumMonitored(metadata, albumManagement.get(album.id));
+    album.monitored = isAlbumMonitored(albumManagement.get(album.id));
     const credits = albumCredits.get(album.id);
     if (credits) album.creditedArtistMbids = credits;
   }
@@ -762,6 +812,11 @@ export function buildLibraryFromRows(
   const artists = new Map<number, LibraryRowArtist>();
   const albums = new Map<number, LibraryAlbum>();
   const tracks = new Map<number, LibraryTrack>();
+  const sets: RowBuildSets = {
+    artistAlbums: new Map(),
+    albumTracks: new Map(),
+    trackFiles: new Map(),
+  };
 
   for (const row of rows) {
     const { artist, album, track } = upsertRowEntities(
@@ -771,8 +826,9 @@ export function buildLibraryFromRows(
       tracks,
       artistManagement,
       albumManagement,
+      sets,
     );
-    attachRowMedia(row, artist, album, track);
+    attachRowMedia(row, artist, album, track, sets.trackFiles);
   }
   hydrateLibraryMetadataAndLinks(artists, albums, tracks, albumManagement);
 
@@ -800,6 +856,19 @@ export const libraryArtistOrder = `ORDER BY artist.sort_name COLLATE NOCASE, art
   album.title COLLATE NOCASE, album_track.disc_number, album_track.track_number,
   track.title COLLATE NOCASE, media.path COLLATE NOCASE`;
 
+// Playlist imports alternate recording and title lookups. Keep only a few SQL shapes
+// since different batch sizes produce different numbers of placeholders.
+const scopedStatements = new Map<string, Statement<unknown[], LibraryCanonicalRow>>();
+
+function scopedStatement(sql: string) {
+  const cached = scopedStatements.get(sql);
+  if (cached && !cached.busy) return cached;
+  const statement = db.prepare<unknown[], LibraryCanonicalRow>(sql);
+  if (scopedStatements.size >= 8) scopedStatements.clear();
+  scopedStatements.set(sql, statement);
+  return statement;
+}
+
 export function getScopedLibrary({
   source = null,
   availableOnly = false,
@@ -811,16 +880,18 @@ export function getScopedLibrary({
   const values = [...parameters];
   // Unary plus stops SQLite from starting at every media file in the source instead of the requested ids.
   appendMediaScope(where, values, sourceFilter, availableOnly, "media", true);
-  const rows = db
-    .prepare<unknown[], LibraryCanonicalRow>(
-      `${CANONICAL_SELECT}
+  const statement = scopedStatement(`${CANONICAL_SELECT}
      ${CANONICAL_FROM}
      WHERE ${where.join(" AND ")}
-     ${libraryArtistOrder}`,
-    )
-    .iterate(...values);
-  return buildLibraryFromRows(rows);
+     ${libraryArtistOrder}`);
+  const management = getManagementMaps();
+  return buildLibraryFromRows(statement.iterate(...values), management);
 }
+
+const hasPersistedGenreStatsStmt = db.prepare<[string, string], { found: number }>(
+  "SELECT 1 AS found FROM settings WHERE key >= ? AND key < ? LIMIT 1",
+);
+const GENRE_STATS_SETTING_UPPER = `${GENRE_STATS_SETTING_PREFIX.slice(0, -1)}${String.fromCharCode(GENRE_STATS_SETTING_PREFIX.charCodeAt(GENRE_STATS_SETTING_PREFIX.length - 1) + 1)}`;
 
 export function invalidateLibraryQueryCache({
   persistedGenres = true,
@@ -831,7 +902,10 @@ export function invalidateLibraryQueryCache({
   genreStatsCache.clear();
   subsonicGenresCache.clear();
   invalidateLibraryManagementCache();
-  if (persistedGenres) {
+  if (
+    persistedGenres &&
+    hasPersistedGenreStatsStmt.get(GENRE_STATS_SETTING_PREFIX, GENRE_STATS_SETTING_UPPER)?.found
+  ) {
     db.prepare("DELETE FROM settings WHERE key LIKE ?").run(`${GENRE_STATS_SETTING_PREFIX}%`);
   }
 }

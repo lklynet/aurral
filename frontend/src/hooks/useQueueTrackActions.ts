@@ -2,6 +2,7 @@ import { GUEST } from "../utils/server.ts";
 import { useCallback } from "react";
 import { ListEnd, ListStart, Radio } from "../components/icons";
 import { useAudioQueueActions } from "../contexts/audioQueueContext";
+import { useAuth } from "../contexts/AuthContext";
 import { useLounge } from "../contexts/LoungeContext";
 import { useToast } from "../contexts/ToastContext";
 import {
@@ -111,14 +112,19 @@ export function useQueueTrackActions() {
   );
 }
 
+export type CollectionRadio = { seed: RadioSeed; label: string };
+
 export function useCollectionQueueItems() {
+  const { hasFeature } = useAuth();
   const { lounge, role: loungeRole } = useLounge();
   const startRadio = useStartRadio();
   return (
     queue: (position: "next" | "end") => unknown,
     disabled = false,
-    radio?: { seed: RadioSeed; label: string },
+    collectionRadio?: CollectionRadio | null,
   ) => {
+    const needsPlaylists = collectionRadio?.seed.playlistId !== undefined;
+    const radio = needsPlaylists && !hasFeature("playlistRadio") ? null : collectionRadio;
     return loungeRole === "listener"
       ? [
           {

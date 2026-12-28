@@ -2,7 +2,6 @@ import type { Beat, Edge, LinkedAnalysis, Segment } from "./types.ts";
 export default function calculateNearestNeighbors(track: { analysis: LinkedAnalysis }) {
   const maxBranches = 4;
   const maxBranchThreshold = 80; // max allowed distance threshold
-  let nextEdgeId = 0;
 
   function dynamicCalculateNearestNeighbors(type: "beats") {
     let threshold = 10;
@@ -33,7 +32,6 @@ export default function calculateNearestNeighbors(track: { analysis: LinkedAnaly
     q1: Beat,
   ) {
     const edges: Edge[] = [];
-    let id = 0;
     for (const [i, q2] of track.analysis[type].entries()) {
       if (i === q1.which || q1.indexInParent !== q2.indexInParent) {
         continue;
@@ -48,19 +46,15 @@ export default function calculateNearestNeighbors(track: { analysis: LinkedAnaly
       const totalDistance = sum / q1.overlappingSegments.length;
       if (totalDistance < maxThreshold) {
         const edge = {
-          id: id,
-          src: q1,
           dest: q2,
           distance: totalDistance,
         };
         edges.push(edge);
-        id++;
       }
     }
 
     edges.sort((a, b) => a.distance - b.distance);
     q1.all_neighbors = edges.slice(0, maxNeighbors);
-    for (const edge of q1.all_neighbors) edge.id = nextEdgeId++;
   }
 
   const timbreWeight = 1;

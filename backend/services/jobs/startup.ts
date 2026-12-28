@@ -6,16 +6,6 @@ function enqueueOnce(kind: SystemTaskKind, delayMs: number, priority: number) {
 }
 
 export function enqueueStartupTasks() {
-  import("../playbackServerCleanup.ts")
-    .then(({ hasLegacyPlaybackServerData }) => {
-      if (hasLegacyPlaybackServerData()) enqueueOnce("playback-server-cleanup", 3000, 10);
-    })
-    .catch((error) =>
-      console.warn(
-        "[Playback] Could not check for old media server data:",
-        asAppError(error)?.message || error,
-      ),
-    );
   import("../libraryFiles/operations.ts")
     .then(({ resumeLibraryFileOperations }) => resumeLibraryFileOperations())
     .catch((error) =>

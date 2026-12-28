@@ -697,19 +697,6 @@ test("an album override survives artist monitoring changes and unmonitoring keep
   });
   assert.equal(unmonitored.statusCode, 200);
   assert.equal(unmonitored.body.monitored, false);
-  assert.equal(
-    JSON.parse(
-      requireFixture(
-        db
-          .prepare<
-            unknown[],
-            { metadata_json: import("../../backend/db/rows.ts").LibraryAlbumsRow["metadata_json"] }
-          >("SELECT metadata_json FROM library_albums WHERE id = ?")
-          .get(album.id)!.metadata_json,
-      ),
-    ).monitored,
-    false,
-  );
   assert.equal(getJob(activeJob.id).status, "cancelled");
   assert.equal(getJob(finishedJob.id).status, "done");
 

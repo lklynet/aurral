@@ -13,7 +13,6 @@ import {
 import {
   DiscordArtwork,
   findDiscordCover,
-  isDiscordCoverUrl,
   sameDiscordArtist,
 } from "../../desktop/src/discordArtwork.ts";
 import { createDesktopSettings } from "../../desktop/src/desktopSettings.ts";
@@ -226,8 +225,8 @@ test("finds a matching AurralBrainz cover and ignores artist prefixes", async ()
   assert.match(requested[0] ?? "", /data\.aurral\.org\/v1\/search\/track/);
   assert.equal(sameDiscordArtist("JAY-Z & Kanye West", "JAY-Z"), true);
   assert.equal(sameDiscordArtist("One Self", "Someone Else"), false);
-  assert.equal(isDiscordCoverUrl(COVER), true);
-  assert.equal(isDiscordCoverUrl(CAA_COVER), true);
+  assert.equal(isDiscordArtworkUrl(COVER), true);
+  assert.equal(isDiscordArtworkUrl(CAA_COVER), true);
 });
 
 test("finds an AurralBrainz cover for a preview track", async () => {

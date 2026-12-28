@@ -32,6 +32,7 @@ import {
   buildTrackJobHref,
   downloadClientSuffix,
   getLibraryAlbumHrefsByPath,
+  queueAlbumNotification,
   recordAlbumSearchCompleted,
   recordDiscoveryRefreshFailed,
   recordTrackJobBlocked,
@@ -104,6 +105,14 @@ export const recordRequestGroupDownloaded = async (requestGroupId: string, fileP
   try {
     if (!downloadTracker.isRequestGroupDone(requestGroupId)) return null;
     const request = dbOps.getAlbumRequestByGroup(requestGroupId);
+    const album = downloadTracker.announceAlbum(requestGroupId);
+    if (album) {
+      queueAlbumNotification("notifyAlbumAdded", {
+        ...album,
+        albumPath: path.dirname(filePath),
+        requester: requesterFromMetadata(request?.metadata),
+      });
+    }
     if (!request || request.statusLabel === "Downloaded") return null;
     return recordAlbumSearchCompleted({
       albumId: request.metadata?.albumId,
@@ -312,9 +321,7 @@ const reconcileTrackHistoryEntry = (entry: AurralHistoryEntry) => {
   recordTrackJobFailed(job, message);
 };
 
-export const syncTrackDownloadHistory = async (
-  historyEntries: AurralHistoryEntry[] | null = null,
-) => {
+const syncTrackDownloadHistory = async (historyEntries: AurralHistoryEntry[] | null = null) => {
   const trackEntries = (historyEntries || loadRecentHistory()).filter(
     (entry) =>
       entry.kind === "track_download" &&
@@ -386,7 +393,7 @@ export const syncProcessingActivityHistory = async () => {
   await syncFlowGenerationHistory(entries);
 };
 
-export interface AlbumGrab {
+interface AlbumGrab {
   id: string;
   memberJobIds: string[];
   phase: string;

@@ -12,7 +12,7 @@ export interface ArtistIdentity {
   artistName?: string | null;
 }
 
-export interface SeedArtistInput extends ArtistIdentity {
+interface SeedArtistInput extends ArtistIdentity {
   source?: string | null;
   playcount?: number | null;
   affinityWeight?: number | null;
@@ -51,14 +51,14 @@ export interface RecommendationCandidate {
   discoveryDepth?: number;
 }
 
-export type SupportingSeed = {
+type SupportingSeed = {
   artistName: string;
   source: string;
   weight: number;
   profileBucket: string | null;
 };
 
-export interface RecommendationAccumulatorEntry {
+interface RecommendationAccumulatorEntry {
   id: string | null;
   name: string;
   type: string;
@@ -775,6 +775,11 @@ const finalizeRecommendationEntry = (
     scoreNovelty -
     scorePopularityPenalty;
 
+  const supportingSeeds = [...entry.supportingSeeds.values()].sort(
+    (left, right) => right.weight - left.weight,
+  );
+  const sourceArtists = supportingSeeds.map(({ artistName }) => artistName);
+
   return {
     id: entry.id || null,
     name: entry.name,
@@ -782,9 +787,7 @@ const finalizeRecommendationEntry = (
     image: entry.image || null,
     tags: [...entry.tags],
     matchedTags,
-    supportingSeeds: [...entry.supportingSeeds.values()]
-      .sort((left, right) => right.weight - left.weight)
-      .slice(0, 4),
+    supportingSeeds: supportingSeeds.slice(0, 4),
     seedCount: supportCount,
     score: Math.round(baseTotal),
     scoreTotal: Math.round(baseTotal),
@@ -794,8 +797,8 @@ const finalizeRecommendationEntry = (
     scoreNovelty: Math.round(scoreNovelty),
     scoreDiversityPenalty,
     scorePopularityPenalty: Math.round(scorePopularityPenalty),
-    sourceArtist: summarizeSourceArtists(entry.supportingSeeds.keys()),
-    sourceArtists: [...entry.supportingSeeds.keys()],
+    sourceArtist: summarizeSourceArtists(sourceArtists),
+    sourceArtists,
     sourceType: entry.sourceTypes.size === 1 ? [...entry.sourceTypes][0] : "blended",
     sourceTypes: [...entry.sourceTypes],
     sourceMix: [...entry.sourceTypes],

@@ -18,13 +18,13 @@ Code uses names that match the current model:
 - `backend/routes/playlists` serves `/api/playlists`.
 - `frontend/src/pages/playlists` holds the flow and static playlist pages.
 
-Stored data uses the current names too. When Aurral moved to its own job queue, one startup migration renamed the tables, columns, queues, task kinds, and settings keys (`backend/config/job-queue-migration.ts`). An older build cannot read the renamed data, so the migration first writes a snapshot, `aurral.pre-job-queue.db`, to the data dir.
+Stored data uses the current names too. 3.0 renamed the tables, columns, queues, task kinds, and settings keys on its first start, and 3.5 is the last version with that code.
 
 The JSON API uses the current names too. Version 2 of the [app contract](../src/content/docs/api/app-contract.mdx#changes-from-version-1) dropped the older names that version 1 returned beside them. `library*Id` always means a Library ID.
 
-`LIBRARY_FOLDER` names the Library folder. `DOWNLOAD_FOLDER`, `WEEKLY_FLOW_FOLDER`, and `PLAYLIST_FOLDER` still work and log a warning.
+`LIBRARY_FOLDER` names the Library folder. Aurral no longer reads `DOWNLOAD_FOLDER`, `WEEKLY_FLOW_FOLDER`, or `PLAYLIST_FOLDER`. An install that still set one had its folder copied to Settings by a migration.
 
-Playlist files live in `_playlists` in the Library folder. At boot, before the server listens, Aurral moves them there from `aurral-weekly-flow/_playlists`. It must finish first: a playlist written at the new path while uploaded artwork still sits at the old one would replace that artwork. Media servers see the move as new files. Jellyfin replaces each playlist, and Navidrome keeps the old copy beside the new one until someone deletes it.
+Playlist files live in `_playlists` in the Library folder.
 
 These names stay, because something outside Aurral depends on them or renaming them would cost more than it explains:
 
@@ -44,8 +44,10 @@ Migration code keeps the old names, such as `weeklyFlows` and `playlist_download
 
 ## Upgrading from Aurral 2
 
-Aurral 3 opens a database only when Aurral 2 finished every upgrade step on it (`backend/config/upgrade-gate.ts`). Otherwise it exits before it writes anything and asks the admin to start the `2` image first. That is why 3.0 carries no code for data from before 2.x: no old path remapping, no 2.x settings readers, and no 2.x table rebuilds. Don't add any back.
+3.6 removed the code that upgrades a database to 3.0. Aurral opens a database only when `PRAGMA user_version` is at least 26, the number of migrations 3.0.0 shipped with (`backend/config/upgrade-gate.ts`). Every stable 3.x database passes. For one from Aurral 2 or an early 3.0 nightly, Aurral exits before it writes anything and asks the admin to start the `3.5` image first. Restoring a backup applies the same check. Don't add any of the removed code back.
 
-A schema or data change is a new function at the end of `migrations` in `backend/config/migrations.ts`. Aurral runs the ones a database hasn't run yet, in order, in one transaction, and counts them in `PRAGMA user_version`. Never edit, reorder, or remove a migration that shipped, and don't add a marker: the count is the marker. Migration 1 is the 3.0 schema and every 3.0 data upgrade. It tolerates columns and rows that already exist, because databases from 2.x and 3.0 nightlies start at 0.
+The gate needs no other marker. By 3.0.0, the steps that ran outside the list (the job queue move, the Lidarr conversion, and the playlist file move) ran on every start, so a database with 26 migrations has finished them.
 
-Once 3.x has settled, 3.0's own upgrade code retires. Gate on `user_version` 1, not `schemaVersion` 5, because Aurral stamps 5 before migrations run. Three steps run outside the list and still need their markers: the job queue move and the Lidarr conversion, which snapshot the database first, and the playlist file move, which touches the Library folder. Gate on `migration:job-queue-v1`, `migration:lidarr-conversion-v1`, and `migration:playlist-files-v1` too. The conversion reads columns that a later step in the list drops, so it has to run before the list. The playback server cleanup carries no marker because it is done once its old settings are gone. The `DOWNLOAD_FOLDER`, `WEEKLY_FLOW_FOLDER`, and `PLAYLIST_FOLDER` fallbacks go in the same release. So do the variables from before Settings held integrations, `TICKETMASTER_API_KEY` and `CONTACT_EMAIL`, and the warning for the `LASTFM_API_KEY` and `LASTFM_API_SECRET` that Aurral stopped reading when it dropped Last.fm. `LIDARR_API_KEY` goes with the conversion, which reads it to tell that Lidarr was connected. Until then `backend/services/deprecatedUsage.ts` logs a warning for each one that is set.
+An album's owner and monitoring live in `library_management` alone. Older versions also kept them in the album's metadata, and a migration copied what was left there. It leaves the old values in place, so 3.5 can still read the database after a rollback.
+
+A schema or data change is a new function at the end of `migrations` in `backend/config/migrations.ts`. Aurral runs the ones a database hasn't run yet, in order, in one transaction, and counts them in `PRAGMA user_version`. Never edit, reorder, or remove a migration that shipped, and don't add a marker: the count is the marker. Migration 1 is the 3.0 schema and every 3.0 data upgrade. It tolerates columns and rows that already exist, because it ran on databases from 2.x and 3.0 nightlies, which started at 0.

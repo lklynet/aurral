@@ -4,6 +4,7 @@ import * as v from "valibot";
 import { asAppError } from "../../lib/errors.ts";
 import {
   DownloadFailedError,
+  DownloadUnlistedError,
   DownloadSourceError,
   type AlbumQuery,
   type DownloadSource,
@@ -284,7 +285,8 @@ function nzbSource(id: NzbSourceId) {
       if (!item) {
         if (await client.getQueueItem(nzbId)) return { done: false };
         item = await client.getHistoryItem(nzbId);
-        if (!item) throw new DownloadSourceError(`The ${label} download left the download client`);
+        if (!item)
+          throw new DownloadUnlistedError(`The ${label} download left the download client`);
       }
       const state = historyState(item);
       if (state === "pending") return { done: false };

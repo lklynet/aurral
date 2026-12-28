@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import type { albumQuery, resolveTrack, trackQuery } from "./sourcePipeline.ts";
+import type { albumQuery, resolveTrack } from "./sourcePipeline.ts";
 import type { PLUGIN_SOURCE_PREFIX } from "../plugins/pluginStore.ts";
 import type { ReleaseManifest } from "../releaseManifest.ts";
 import type { SourceAudioMetadata } from "../trackMatching/postDownloadValidator.ts";
@@ -32,12 +32,32 @@ const albumResult = v.object({
 export const albumResults = v.pipe(v.array(albumResult), v.maxLength(MAX_RESULTS));
 const pending = v.pipe(v.string(), v.minLength(1), v.maxLength(500));
 const filePathText = v.pipe(v.string(), v.minLength(1));
+const reviewText = (max: number) => v.pipe(v.string(), v.trim(), v.nonEmpty(), v.maxLength(max));
+const reviewResult = v.optional(
+  v.pipe(
+    v.object({
+      reason: reviewText(200),
+      details: v.optional(
+        v.pipe(
+          v.array(v.object({ label: reviewText(80), value: reviewText(200) })),
+          v.maxLength(10),
+        ),
+        [],
+      ),
+    }),
+    v.transform(({ reason, details }) =>
+      [reason, details.map(({ label, value }) => `${label}: ${value}`).join(", ")]
+        .filter(Boolean)
+        .join(" · "),
+    ),
+  ),
+);
 export const trackDownloadResult = v.union([
-  v.object({ path: filePathText }),
+  v.object({ path: filePathText, review: reviewResult }),
   v.object({ pending }),
 ]);
-export type TrackDownloadOutcome =
-  | { path: string; sourceMetadata?: SourceAudioMetadata | null }
+type TrackDownloadOutcome =
+  | { path: string; sourceMetadata?: SourceAudioMetadata | null; review?: string }
   | { pending: string };
 export const albumDownloadResult = v.nullish(v.object({ pending: v.optional(pending) }), {});
 export const fileResults = v.nullable(
@@ -49,13 +69,13 @@ export const fileResults = v.nullable(
 export const statusResult = v.object({
   done: v.boolean(),
   path: v.optional(filePathText),
+  review: reviewResult,
   filed: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(MAX_FILES))),
 });
 
 export type TrackResult = v.InferOutput<typeof trackResult>;
 export type AlbumResult = v.InferOutput<typeof albumResult>;
 
-export type TrackQuery = ReturnType<typeof trackQuery>;
 export type ResolvedTrack = ReturnType<typeof resolveTrack>;
 export type AlbumQuery = Awaited<ReturnType<typeof albumQuery>>;
 export type Upgrade = { currentTier: string | null } | null;
@@ -65,6 +85,9 @@ export type Upgrade = { currentTier: string | null } | null;
 // source. Any other error fails the step, and the queue retries it.
 export class DownloadSourceError extends Error {}
 export class DownloadFailedError extends DownloadSourceError {}
+// The client doesn't list the download. It may only just have accepted it, so
+// this counts as a failure from the first regular poll on.
+export class DownloadUnlistedError extends DownloadSourceError {}
 
 // The source asks for a break until `retryAt`. Trying another result now would
 // only use up more of what it allows.
@@ -107,7 +130,8 @@ export const NATIVE_SOURCE_IDS = ["deemix", "qbittorrent", "tidarr", "usenet", "
 // listing fails. A download the source filed itself waits for the Library
 // index with its own poll and no `inFlight` call. A source without
 // `inFlight`, like every plugin, gets a `status` call per pending id every 15
-// seconds. A download stops when its `signal` aborts. `status` hands a
+// seconds. A new download also gets a `status` call after 3, 6 and 12 seconds.
+// A download stops when its `signal` aborts. `status` hands a
 // finished download over once, into a folder of its own. `staging` is a
 // folder in Aurral's staging folder, or an absolute path.
 export type DownloadSource = {
@@ -150,12 +174,13 @@ export type DownloadSource = {
     }) => Promise<v.InferOutput<typeof albumDownloadResult>>;
     files?: {
       list: (id: string) => Promise<v.InferOutput<typeof fileResults>>;
-      keep: (input: { id: string; paths: string[] }) => Promise<void>;
+      keep: (input: { id: string; paths: string[]; shared?: boolean }) => Promise<void>;
     };
   };
   status?: (input: {
     id: string;
     directory: string;
+    since?: number;
   }) => Promise<v.InferOutput<typeof statusResult>>;
   inFlight?: (ids: string[]) => Promise<ReadonlyMap<string, number | null>>;
   discard?: (id: string) => Promise<void>;

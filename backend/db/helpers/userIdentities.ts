@@ -1,7 +1,7 @@
 import { db } from "../../config/db-sqlite.ts";
 import type { UserIdentitiesRow } from "../rows.ts";
 
-export interface UserIdentity {
+interface UserIdentity {
   id: number;
   userId: number;
   providerType: string;

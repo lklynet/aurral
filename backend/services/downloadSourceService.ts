@@ -1,7 +1,7 @@
 import { isOwnKey } from "../../lib/ownKey.ts";
 import { dbOps } from "../db/helpers/index.ts";
 import { prowlarrClient } from "./prowlarrClient.ts";
-import { getDownloadClient, getUsenetClient } from "./download/downloadClientSettings.ts";
+import { getDownloadClients, usenetClientOf } from "./download/downloadClientSettings.ts";
 import { activePluginSources, pluginSourceLabel } from "./plugins/pluginStore.ts";
 import type { DownloadJob } from "./downloadJobs/downloadTracker.ts";
 
@@ -27,77 +27,37 @@ function normalizeAlbumPriority(value: unknown) {
   return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
 }
 
-function getIntegrations() {
-  return dbOps.getSettings().integrations;
-}
+const ranks = (
+  settings: { priority?: unknown; albumPriority?: unknown } | undefined,
+  fallback: number,
+) => ({
+  priority: normalizePriority(settings?.priority, fallback),
+  albumPriority: normalizeAlbumPriority(settings?.albumPriority),
+});
 
-function isSlskdEnabled() {
-  const slskd = getIntegrations().slskd || {};
-  return slskd.enabled === true;
-}
-
-function getSlskdPriority() {
-  const slskd = getIntegrations().slskd || {};
-  return normalizePriority(slskd.priority, 10);
-}
-
-function getUsenetPriority() {
-  const { key } = getUsenetClient();
-  return normalizePriority(dbOps.getSettings().integrations[key]?.priority, 20);
-}
-
-function getTidarrPriority() {
-  return normalizePriority(getIntegrations().tidarr?.priority, 20);
-}
-
-function getUsenetAlbumPriority() {
-  const { key } = getUsenetClient();
-  return normalizeAlbumPriority(dbOps.getSettings().integrations[key]?.albumPriority);
-}
-
-function getDeemixPriority() {
-  const deemix = getIntegrations().deemix || {};
-  return normalizePriority(deemix.priority, 15);
-}
-
-function getYtdlpPriority() {
-  const ytdlp = getIntegrations().ytdlp || {};
-  return normalizePriority(ytdlp.priority, 50);
-}
-
-export function getDownloadSourceStatus() {
-  const slskdClient = getDownloadClient("slskd");
-  const nzbgetClient = getDownloadClient("nzbget");
-  const sabnzbdClient = getDownloadClient("sabnzbd");
-  const tidarrClient = getDownloadClient("tidarr");
-  const ytdlpClient = getDownloadClient("ytdlp");
-  const deemixClient = getDownloadClient("deemix");
-  const qbittorrentClient = getDownloadClient("qbittorrent");
-  const slskdConfigured = isSlskdEnabled() && slskdClient.isConfigured();
+function getDownloadSourceStatus() {
+  const { integrations } = dbOps.getSettings();
+  const clients = getDownloadClients();
+  const slskdEnabled = integrations.slskd?.enabled === true;
+  const usenetSettings = integrations[usenetClientOf(clients).key];
   const prowlarrConfigured = prowlarrClient.isConfigured();
-  const nzbgetConfigured = nzbgetClient.isConfigured();
-  const sabnzbdConfigured = sabnzbdClient.isConfigured();
-  const tidarrConfigured = tidarrClient.isConfigured();
+  const nzbgetConfigured = clients.nzbget.isConfigured();
+  const sabnzbdConfigured = clients.sabnzbd.isConfigured();
   const usenetConfigured = prowlarrConfigured && (nzbgetConfigured || sabnzbdConfigured);
-  const ytdlpConfigured = ytdlpClient.isConfigured();
-  const deemixConfigured = deemixClient.isConfigured();
-  const qbittorrentConfigured = prowlarrConfigured && qbittorrentClient.isConfigured();
   return {
     slskd: {
       id: "slskd" as const,
       label: SOURCE_LABELS.slskd,
-      enabled: isSlskdEnabled(),
-      configured: slskdConfigured,
-      priority: getSlskdPriority(),
-      albumPriority: normalizeAlbumPriority(getIntegrations().slskd?.albumPriority),
+      enabled: slskdEnabled,
+      configured: slskdEnabled && clients.slskd.isConfigured(),
+      ...ranks(integrations.slskd, 10),
     },
     usenet: {
       id: "usenet" as const,
       label: SOURCE_LABELS.usenet,
       enabled: usenetConfigured,
       configured: usenetConfigured,
-      priority: getUsenetPriority(),
-      albumPriority: getUsenetAlbumPriority(),
+      ...ranks(usenetSettings, 20),
       prowlarrConfigured,
       nzbgetConfigured,
       sabnzbdConfigured,
@@ -105,33 +65,30 @@ export function getDownloadSourceStatus() {
     tidarr: {
       id: "tidarr" as const,
       label: SOURCE_LABELS.tidarr,
-      enabled: getIntegrations().tidarr?.enabled === true,
-      configured: tidarrConfigured,
-      priority: getTidarrPriority(),
-      albumPriority: normalizeAlbumPriority(getIntegrations().tidarr?.albumPriority),
+      enabled: integrations.tidarr?.enabled === true,
+      configured: clients.tidarr.isConfigured(),
+      ...ranks(integrations.tidarr, 20),
     },
     deemix: {
       id: "deemix" as const,
       label: SOURCE_LABELS.deemix,
-      enabled: deemixClient.isEnabled(),
-      configured: deemixConfigured,
-      priority: getDeemixPriority(),
-      albumPriority: normalizeAlbumPriority(getIntegrations().deemix?.albumPriority),
+      enabled: clients.deemix.isEnabled(),
+      configured: clients.deemix.isConfigured(),
+      ...ranks(integrations.deemix, 15),
     },
     ytdlp: {
       id: "ytdlp" as const,
       label: SOURCE_LABELS.ytdlp,
-      enabled: ytdlpClient.isEnabled(),
-      configured: ytdlpConfigured,
-      priority: getYtdlpPriority(),
+      enabled: clients.ytdlp.isEnabled(),
+      configured: clients.ytdlp.isConfigured(),
+      priority: normalizePriority(integrations.ytdlp?.priority, 50),
     },
     qbittorrent: {
       id: "qbittorrent" as const,
       label: SOURCE_LABELS.qbittorrent,
-      enabled: qbittorrentClient.getStatus().enabled,
-      configured: qbittorrentConfigured,
-      priority: normalizePriority(getIntegrations().qbittorrent?.priority, 30),
-      albumPriority: normalizeAlbumPriority(getIntegrations().qbittorrent?.albumPriority),
+      enabled: clients.qbittorrent.getStatus().enabled,
+      configured: prowlarrConfigured && clients.qbittorrent.isConfigured(),
+      ...ranks(integrations.qbittorrent, 30),
     },
   };
 }

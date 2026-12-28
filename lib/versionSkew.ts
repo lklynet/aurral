@@ -6,7 +6,7 @@ import {
   parseReleaseVersion,
 } from "./release-version.ts";
 
-export type VersionSkew = {
+type VersionSkew = {
   serverVersion: string;
   clientVersion: string;
 };

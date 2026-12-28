@@ -386,7 +386,6 @@ test("a Usenet NZB short of the pinned release imports nothing, blocks it for ev
   const folder = join(state.baseDir, group);
   await writeTracks(folder, titles.slice(0, 2));
   const ids = addAlbumJobs(group, titles);
-  assert.ok(ids.every((value) => value != null));
   const settings = dbOps.getSettings();
   dbOps.updateSettings({
     ...settings,
@@ -1984,6 +1983,44 @@ test("one Soulseek batch fills two sibling jobs", async (t) => {
   );
 });
 
+test("a Soulseek album requested just before a crash is not requested again", async (t) => {
+  const album = await makeAlbum(t, "soulseek-crash");
+  useSlskd();
+  const client = getDownloadClient("slskd");
+  // The folder's first file belongs to the second song.
+  const files = album.files
+    .map((file, index) => ({ file, size: 0, jobId: requireFixture(album.ids[index]) }))
+    .reverse();
+  const transfers = files.map(({ file }, index) => ({
+    id: `crash-${index}`,
+    username: "peer",
+    filename: file,
+    state: "InProgress",
+  }));
+  for (const { jobId, file } of files) {
+    downloadTracker.updateDownloadMetadata(jobId, {
+      downloadSource: "slskd",
+      remoteUsername: "peer",
+      remoteFilename: file,
+    });
+  }
+  vi.spyOn(client, "listDownloads").mockResolvedValue(transfers);
+  const enqueue = vi
+    .spyOn(client, "enqueueBatch")
+    .mockResolvedValue({ transferId: null, transfers, username: "peer" });
+
+  const queued = await processPipelinePayload({
+    ...album.payload,
+    source: "slskd" as const,
+    candidateIndex: 0,
+    candidates: [
+      { raw: { user: "peer", files }, resolvedAlbumName: "Album", releaseVerified: true },
+    ],
+  });
+  assert.equal(queued?.phase, "poll");
+  assert.equal(enqueue.mock.calls.length, 0);
+});
+
 test("a Soulseek album left untouched in the uploader's queue moves on after 10 minutes", async (t) => {
   const album = await makeAlbum(t, "soulseek-queued");
   useSlskd();
@@ -2148,7 +2185,6 @@ test("a Usenet album skips a release missing a wanted track, imports only the wa
   await writeTracks(folders.partial, ["Song 4"], [4]);
   await writeTracks(folders.complete, titles);
   const ids = addAlbumJobs(group, titles, wanted);
-  assert.ok(ids.every((value) => value != null));
   const client = getDownloadClient("nzbget");
   vi.spyOn(prowlarrClient, "downloadNzb").mockImplementation(async (url) => {
     assert.ok(url);

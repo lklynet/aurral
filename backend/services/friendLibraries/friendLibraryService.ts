@@ -27,6 +27,7 @@ import {
   upsertLibraryMediaFile,
   upsertLibraryTrack,
   withLibraryScan,
+  withTrackSearchBatch,
 } from "../libraryMediaStore.ts";
 import { rebuildLibraryGenreStats } from "../libraryQueryService.ts";
 import { rebuildLibrarySearchIndex } from "../librarySearchIndex.ts";
@@ -814,15 +815,17 @@ async function scanPeerManifest({
   const scanState = { appliedManifest: false };
   await withLibraryScan("friend", `friend://${grantId}`, async (scanId) => {
     scanState.appliedManifest = db.transaction(() =>
-      importPeerManifestInTransaction({
-        grantId,
-        initiatingLink,
-        startedSyncedAt,
-        startedRevision,
-        manifest,
-        scanId,
-        seenPaths,
-      }),
+      withTrackSearchBatch(() =>
+        importPeerManifestInTransaction({
+          grantId,
+          initiatingLink,
+          startedSyncedAt,
+          startedRevision,
+          manifest,
+          scanId,
+          seenPaths,
+        }),
+      ),
     )();
     return {
       filesSeen: manifest.tracks.length,

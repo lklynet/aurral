@@ -9,6 +9,7 @@ import {
 } from "./downloadJobs/downloadOwnerClient.ts";
 import { flushLibraryDownloadsChanged } from "./downloadJobs/libraryDownloadsChanged.ts";
 import { parseJobPayload } from "./jobs/queue.ts";
+import { refreshQueryStatistics } from "./databaseCompaction.ts";
 import { libraryScanQueue } from "./jobs/queues.ts";
 import { createJobWorker, registerShutdownHandler } from "./jobs/worker.ts";
 import { resolveLibraryScanChangedPaths, type LibraryScanRequest } from "./libraryScanRequest.ts";
@@ -162,6 +163,13 @@ const forgetScanReadsStmt = db.prepare("DELETE FROM library_scan_reads");
 const forgetLibraryScanReads = () => forgetScanReadsStmt.run();
 const latestScanRunStmt = db
   .prepare<[], number | null>("SELECT MAX(id) FROM library_scan_runs")
+  .pluck();
+
+// Each scan tidies the whole Library once, however many files changed. Songs that
+// arrive one after another share a scan, and the first is still scanned at once.
+const CHANGED_FILES_SCAN_GAP_MS = 1000;
+const lastScanCompletedStmt = db
+  .prepare<[], number | null>("SELECT completed_at FROM library_scan_runs ORDER BY id DESC LIMIT 1")
   .pluck();
 
 // When the last finished scan of every folder began. A file missing since
@@ -323,11 +331,15 @@ function enqueueFreshLibraryScan(
 ) {
   const { effectiveForce, effectivePaths, fullScan, effectiveIncludeReadOnly } =
     resolveNewScanParams(snapshot.registry, existingJobId, requestOptions);
-  const jobId = libraryScanQueue.enqueue({
-    force: effectiveForce,
-    includeReadOnly: effectiveIncludeReadOnly,
-    changedPaths: fullScan ? null : effectivePaths,
-  });
+  const sinceScan = Math.abs(Date.now() - (lastScanCompletedStmt.get() ?? 0));
+  const jobId = libraryScanQueue.enqueue(
+    {
+      force: effectiveForce,
+      includeReadOnly: effectiveIncludeReadOnly,
+      changedPaths: fullScan ? null : effectivePaths,
+    },
+    { delayMs: fullScan ? 0 : Math.max(0, CHANGED_FILES_SCAN_GAP_MS - sinceScan) },
+  );
   const nextRegistry: ScanRegistry = { jobId, includeReadOnly: effectiveIncludeReadOnly };
   if (effectiveForce) nextRegistry.force = true;
   if (!fullScan) nextRegistry.changedPaths = effectivePaths;
@@ -372,7 +384,7 @@ const itemFilesStmt = (match: string) =>
 const albumFilesStmt = itemFilesStmt("album.id = ?");
 const artistFilesStmt = itemFilesStmt("album.artist_id = ?");
 
-export type LibraryItemScope = { albumId: number } | { artistId: number };
+type LibraryItemScope = { albumId: number } | { artistId: number };
 
 // An album or artist rescans the folders that hold its files, so files added
 // beside them are found too. A file loose in a Library folder rescans alone.
@@ -850,11 +862,7 @@ function broadcastTargetedScanReady(changedFiles: ChangedFiles) {
   flushLibraryDownloadsChanged();
 }
 
-const {
-  start: startLibraryScanWorker,
-  stop: stopScanWorker,
-  isRunning: isLibraryScanWorkerRunning,
-} = createJobWorker(libraryScanQueue, {
+const { start: startLibraryScanWorker, stop: stopScanWorker } = createJobWorker(libraryScanQueue, {
   schema: libraryScanSchema,
   filterJob(job) {
     return claimScheduledLibraryScanJob(job.id, job.payload);
@@ -891,6 +899,8 @@ const {
     });
     const complete = !readOnly.error && !readOnly.rootsMissed;
     if (complete) noteLibraryScanned({ includeReadOnly, changedPaths, startedAt });
+    // A first scan fills tables SQLite knows nothing about, and finding a file by path then reads them all.
+    if (changedPaths === null) refreshQueryStatistics();
     progress.step();
     await followChangedJobFiles(changedFiles);
     progress.step();
@@ -939,4 +949,4 @@ async function stopLibraryScanWorker() {
   await pendingArtworkRefresh;
 }
 
-export { startLibraryScanWorker, stopLibraryScanWorker, isLibraryScanWorkerRunning };
+export { startLibraryScanWorker, stopLibraryScanWorker };

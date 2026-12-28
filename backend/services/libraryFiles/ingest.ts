@@ -18,7 +18,7 @@ import {
   libraryPathKey,
   resolveDownloadRoot,
 } from "../downloadPaths.ts";
-import { AUDIO_EXTENSIONS, buildMetadataRecord } from "../libraryFileScanner.ts";
+import { AUDIO_EXTENSIONS, buildMetadataRecord, isRecycleBin } from "../libraryFileScanner.ts";
 import { isPathWithin, readOnlyFolderPaths } from "../libraryFolders.ts";
 import { getLibraryMediaFile, isSameLibraryName } from "../libraryMediaStore.ts";
 import { invalidateLibraryQueryCache } from "../libraryQueryService.ts";
@@ -35,10 +35,16 @@ import {
   removeEmptyDirectories,
   transferSidecars,
 } from "./fileTransfer.ts";
+import { downloadTracker } from "../downloadJobs/downloadTracker.ts";
+import { classifyAudioQuality } from "../qualityProfileModel.ts";
 import { writeAudioTags } from "../audioTags.ts";
 import { rekeyLibraryAlbum } from "../libraryMediaStore.ts";
 import { playlistManager } from "../playlists/playlistManager.ts";
-import { commitDuplicateRemoval, commitLibraryMove } from "./fileIdentity.ts";
+import {
+  adoptLibraryFileIdentity,
+  commitDuplicateRemoval,
+  commitLibraryMove,
+} from "./fileIdentity.ts";
 import { findLibraryTrackAtPath, matchLibraryRecord } from "./libraryMatch.ts";
 import {
   SAME_LENGTH_MS,
@@ -58,7 +64,7 @@ import {
   type IngestOperation,
   listLibraryFileOperationItems,
   readItemDetails,
-  restoreUnremovedDuplicates,
+  restoreUnfinishedReview,
   updateLibraryFileOperation,
   updateLibraryFileOperationItem,
 } from "./operationStore.ts";
@@ -104,8 +110,9 @@ async function* walkAudioFiles(directory: string): AsyncGenerator<string> {
   for (const entry of entries) {
     if (entry.name.startsWith(".") || entry.isSymbolicLink()) continue;
     const entryPath = path.join(directory, entry.name);
-    if (entry.isDirectory()) yield* walkAudioFiles(entryPath);
-    else if (entry.isFile() && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase()))
+    if (entry.isDirectory()) {
+      if (!isRecycleBin(entry.name)) yield* walkAudioFiles(entryPath);
+    } else if (entry.isFile() && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase()))
       yield entryPath;
   }
 }
@@ -305,7 +312,8 @@ async function compareWithLibrary(source: Recording, candidates: string[], title
   if (!firstGood) {
     return {
       targetPath: firstSame.targetPath,
-      reason: `This copy of ${title} is better than the Library's. To replace the Library's copy, remove it and import again.`,
+      reason: `This copy of ${title} is better than the Library's.`,
+      better: true,
     };
   }
   return {
@@ -608,7 +616,16 @@ function buildIdenticalCopyResult(
     : { status: "duplicate", targetPath, reason: "The Library already has this file.", details };
 }
 
+const fileStamps = (...files: string[]) =>
+  Promise.all(
+    files.map(async (file) => {
+      const { size, mtimeMs } = await fs.stat(file);
+      return `${size}:${mtimeMs}`;
+    }),
+  );
+
 async function buildSameRecordingResult(
+  sourcePath: string,
   mode: TransferMode,
   recording: Recording,
   candidates: string[],
@@ -616,8 +633,22 @@ async function buildSameRecordingResult(
   details: Record<string, unknown>,
 ) {
   const verdict = await compareWithLibrary(recording, candidates, title);
+  if (verdict.better) {
+    const compared = await fileStamps(sourcePath, verdict.targetPath);
+    return {
+      status: "skipped",
+      targetPath: verdict.targetPath,
+      reason: verdict.reason,
+      details: { ...details, replaceable: true, compared },
+    };
+  }
   if (verdict.reason) {
-    return { status: "skipped", targetPath: verdict.targetPath, reason: verdict.reason, details };
+    return {
+      status: "skipped",
+      targetPath: verdict.targetPath,
+      reason: verdict.reason,
+      details,
+    };
   }
   return {
     status: "duplicate",
@@ -654,6 +685,7 @@ async function planTakenTarget(params: {
       });
   if (occupant) {
     return buildSameRecordingResult(
+      params.sourcePath,
       params.mode,
       params.recording,
       [params.taken],
@@ -735,6 +767,7 @@ async function planPlacedTarget(params: {
     const identical = await findIdenticalLibraryCopy(sourcePath, match.files);
     if (identical) return buildIdenticalCopyResult(operation.options.mode, identical, details);
     return buildSameRecordingResult(
+      sourcePath,
       operation.options.mode,
       recording,
       match.files,
@@ -1065,6 +1098,84 @@ async function removeKeptSource(item: FiledItem) {
   };
 }
 
+async function whyKeepLibraryCopy(item: FiledItem, target: string) {
+  const { sourcePath: source, targetPath: old } = item;
+  if (!(await fileExists(old))) {
+    return "The Library copy is missing. Import again to file this one.";
+  }
+  if (String(await fileStamps(source, old)) !== String(item.details.compared)) {
+    return "One of the files changed since the import. Import again to compare them.";
+  }
+  return target !== old && (await fileExists(target)) ? TAKEN_NAME_REASON : null;
+}
+
+// The source stays until the end, so Move links or copies it like the others.
+async function placeOverLibraryCopy(
+  source: string,
+  old: string,
+  target: string,
+  mode: TransferMode,
+) {
+  const staged = path.join(
+    path.dirname(old),
+    `.aurral-replace-${randomUUID()}${path.extname(target)}`,
+  );
+  try {
+    await placeFile(source, staged, mode === "copy" ? "copy" : "hardlink").catch((error) => {
+      if (mode !== "move") throw error;
+      return placeFile(source, staged, "copy");
+    });
+    if (target === old) await fs.rename(staged, target);
+    else await placeFile(staged, target, "move");
+  } finally {
+    await fs.rm(staged, { force: true }).catch(() => {});
+  }
+}
+
+// The import matched and compared the two files, so a file that changed since
+// then is not replaced. The new file is in place before the old one goes, so a stop at any
+// point leaves a playable file, and running it again finishes the job.
+async function replaceLibraryCopy({ options: { mode } }: LibraryFileOperation, item: FiledItem) {
+  const { sourcePath: source, targetPath: old } = item;
+  const details = { ...item.details, replaceable: false };
+  const renamed = `${old.slice(0, -path.extname(old).length)}${path.extname(source)}`;
+  const target = libraryPathKey(renamed) === libraryPathKey(old) ? old : renamed;
+  if (!(await fileExists(source))) {
+    return { status: "skipped", reason: "The source file is gone.", details };
+  }
+  if (!(await filesIdentical(source, target).catch(() => false))) {
+    const reason = await whyKeepLibraryCopy(item, target);
+    if (reason) return { status: "skipped", reason, details };
+    try {
+      await placeOverLibraryCopy(source, old, target, mode);
+    } catch (error) {
+      const failure = asAppError(error);
+      return {
+        status: "failed",
+        reason: `Aurral could not replace the Library's copy: ${failure?.code || failure?.message}`,
+        details,
+      };
+    }
+  }
+  if (target !== old) {
+    await fs.rm(old, { force: true });
+    commitLibraryMove(old, target);
+  }
+  await adoptLibraryFileIdentity(target);
+  downloadTracker.updateQualityByPath(
+    target,
+    classifyAudioQuality(await parseFile(target, { duration: true }), target),
+  );
+  if (mode === "move") await fs.unlink(source);
+  await transferSidecars(source, target, mode).catch(() => {});
+  return {
+    status: "done",
+    targetPath: target,
+    reason: "Replaced the Library's copy.",
+    details: { ...details, ...(target !== old && { relocated: true }) },
+  };
+}
+
 async function handleExistingTargetFile(
   source: string,
   target: string,
@@ -1189,11 +1300,22 @@ async function validateIngestItemSafety(item: FiledItem) {
   return null;
 }
 
-async function fileIngestItem(operation: LibraryFileOperation, item: FiledItem) {
+type IngestResult = {
+  status: string;
+  targetPath?: string;
+  reason?: string | null;
+  details?: Record<string, unknown>;
+};
+
+async function fileIngestItem(
+  operation: LibraryFileOperation,
+  item: FiledItem,
+): Promise<IngestResult> {
   const blocked = await validateIngestItemSafety(item);
   if (blocked) return blocked;
   if (item.details.action === "remove-duplicate") return removeDuplicateSource(item);
   if (item.details.action === "remove-source") return removeKeptSource(item);
+  if (item.details.action === "replace-library") return replaceLibraryCopy(operation, item);
   const tagging = item.details.actions?.includes("tags");
   if (tagging && (await isFilledCopy(item))) {
     if (operation.options.mode === "move") await fs.rm(item.sourcePath, { force: true });
@@ -1218,10 +1340,11 @@ export async function applyIngestItem(operation: LibraryFileOperation, item: Fil
   )
     return result;
   if (!getLibraryMediaFile({ source: "aurral", path: item.sourcePath })) return result;
-  if (getLibraryMediaFile({ source: "aurral", path: item.targetPath })) {
-    commitDuplicateRemoval(item.sourcePath, item.targetPath);
+  const target = result.targetPath ?? item.targetPath;
+  if (getLibraryMediaFile({ source: "aurral", path: target })) {
+    commitDuplicateRemoval(item.sourcePath, target);
   } else {
-    commitLibraryMove(item.sourcePath, item.targetPath);
+    commitLibraryMove(item.sourcePath, target);
   }
   const details = ("details" in result && result.details) || item.details;
   return { ...result, details: { ...details, relocated: true } };
@@ -1314,10 +1437,12 @@ function updatePostIngestSummary(operation: LibraryFileOperation, items: FinishI
   const filed = items.some((item) => item.status === "done");
   const monitor = filed && !operation.summary.monitor && operation.options.monitor !== "none";
   const doubles = filed && !operation.summary.doubles;
-  if (!monitor && !doubles && !operation.summary.removingSources) return;
+  if (!monitor && !doubles && !operation.summary.removingSources && !operation.summary.replacing)
+    return;
   updateLibraryFileOperation(operation.id, {
     summary: {
       removingSources: null,
+      replacing: null,
       ...(monitor && { monitor: "pending" }),
       ...(doubles && { doubles: "pending" }),
     },
@@ -1329,7 +1454,7 @@ function updatePostIngestSummary(operation: LibraryFileOperation, items: FinishI
 // because the Library already has its track keeps its folder and art.
 export async function finishIngest(operation: LibraryFileOperation) {
   const { sourcePath: sourceRoot, mode } = operation.options;
-  restoreUnremovedDuplicates(operation.id);
+  restoreUnfinishedReview(operation.id);
   const items = db
     .prepare<[number], FinishIngestRow>(
       "SELECT position, source_path, target_path, status, details_json FROM library_file_operation_items WHERE operation_id = ?",

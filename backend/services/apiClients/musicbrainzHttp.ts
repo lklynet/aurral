@@ -31,10 +31,7 @@ export const releaseGroupSchema = v.looseObject({
   "artist-credit": artistCreditSchema,
 });
 
-const userAgent = () => {
-  const contact = process.env.CONTACT_EMAIL?.trim() || "https://github.com/lklynet/aurral";
-  return `${APP_NAME}/${APP_VERSION} ( ${contact} )`;
-};
+const USER_AGENT = `${APP_NAME}/${APP_VERSION} ( https://github.com/lklynet/aurral )`;
 
 const request = (
   path: string,
@@ -48,7 +45,7 @@ const request = (
       const response = await musicbrainzPause.run(() =>
         http.get(`${MUSICBRAINZ_API}${path}`, {
           query: { fmt: "json", ...params },
-          headers: { "User-Agent": userAgent() },
+          headers: { "User-Agent": USER_AGENT },
           timeoutMs: 8000,
           signal,
         }),

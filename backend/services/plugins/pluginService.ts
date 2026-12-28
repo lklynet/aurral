@@ -71,7 +71,6 @@ const TEST_TIMEOUT_MS = 30_000;
 const SUGGEST_TIMEOUT_MS = 10_000;
 const MAX_SUGGESTIONS = 10;
 const MAX_TEXT_SETTING = 2000;
-export { DEFAULT_PLUGIN_PRIORITY };
 
 const message = v.optional(v.pipe(v.string(), v.maxLength(500)));
 export const messageResult = v.nullish(v.looseObject({ message }));
@@ -401,7 +400,7 @@ async function buildActionTargetContext(
   }
 }
 
-export type RunPluginActionResponse =
+type RunPluginActionResponse =
   | { message: string; refresh?: PluginRefreshTarget }
   | { message: string; open: string; refresh?: PluginRefreshTarget }
   | {

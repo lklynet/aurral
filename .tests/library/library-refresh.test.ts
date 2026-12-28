@@ -119,7 +119,7 @@ test("library refresh queues a quick or full scan and exposes its queue status",
   let refreshJobId: number | undefined;
 
   const queuedPayload = (jobId: number) =>
-    v.parse(libraryScanSchema, JSON.parse(requireValue(libraryScanQueue.getJob(jobId)).payload));
+    v.parse(libraryScanSchema, JSON.parse(requireFixture(libraryScanQueue.getJob(jobId)).payload));
 
   try {
     assert.equal((await refresh({ mode: "bogus" })).statusCode, 400);
@@ -246,14 +246,14 @@ test("a full refresh upgrades a pending local-only scan", () => {
   let jobId: number | undefined;
   try {
     jobId = scheduleLibraryScan({ includeReadOnly: false });
-    assert.deepEqual(JSON.parse(requireValue(queue.getJob(jobId)).payload), {
+    assert.deepEqual(JSON.parse(requireFixture(queue.getJob(jobId)).payload), {
       force: false,
       includeReadOnly: false,
       changedPaths: null,
     });
     assert.equal(scheduleLibraryScan({ includeReadOnly: true }), jobId);
     assert.equal(
-      requireValue(dbOps.getJSONSetting("pendingLibraryScanJob", scanRegistrySchema))
+      requireFixture(dbOps.getJSONSetting("pendingLibraryScanJob", scanRegistrySchema))
         .includeReadOnly,
       true,
     );
@@ -279,7 +279,8 @@ test("pending watcher scans merge changed paths into one job", () => {
       jobId,
     );
     assert.deepEqual(
-      requireValue(dbOps.getJSONSetting("pendingLibraryScanJob", scanRegistrySchema)).changedPaths,
+      requireFixture(dbOps.getJSONSetting("pendingLibraryScanJob", scanRegistrySchema))
+        .changedPaths,
       [
         path.resolve("/data/music/Artist/Album/01 Track.flac"),
         path.resolve("/data/music/Artist/Album/02 Track.flac"),
@@ -289,6 +290,28 @@ test("pending watcher scans merge changed paths into one job", () => {
     if (jobId) queue.cancel(jobId);
     clearScheduledLibraryScan();
   }
+});
+
+test("songs that arrive one after another share the scan after the first one's", () => {
+  const dueIn = (request: Parameters<typeof scheduleLibraryScan>[0]) => {
+    const now = Date.now();
+    const jobId = scheduleLibraryScan(request);
+    const due = requireFixture(libraryScanQueue.getJob(jobId)).run_at - now;
+    libraryScanQueue.cancel(jobId);
+    clearScheduledLibraryScan();
+    return due;
+  };
+  const song = { changedPaths: ["/data/music/Artist/Album/01 Track.flac"] };
+  clearScheduledLibraryScan();
+  db.prepare("DELETE FROM library_scan_runs").run();
+  assert.ok(dueIn(song) < 50, "the first song is scanned at once");
+  db.prepare(
+    "INSERT INTO library_scan_runs (source, status, started_at, completed_at) VALUES ('aurral', 'complete', ?, ?)",
+  ).run(Date.now(), Date.now());
+  const next = dueIn(song);
+  assert.ok(next > 500 && next <= 1050, `the next song waited ${next} ms`);
+  assert.ok(dueIn({}) < 50, "a scan someone asked for starts at once");
+  db.prepare("DELETE FROM library_scan_runs").run();
 });
 
 test("watcher paths do not downgrade a queued full scan", () => {
@@ -306,7 +329,7 @@ test("watcher paths do not downgrade a queued full scan", () => {
     );
     assert.equal(
       "changedPaths" in
-        requireValue(dbOps.getJSONSetting("pendingLibraryScanJob", scanRegistrySchema)),
+        requireFixture(dbOps.getJSONSetting("pendingLibraryScanJob", scanRegistrySchema)),
       false,
     );
   } finally {
@@ -341,8 +364,8 @@ test("an oversized active watcher merge requests a full rescan", () => {
     });
 
     const registry = dbOps.getJSONSetting("pendingLibraryScanJob", scanRegistrySchema);
-    assert.equal(requireValue(registry).fullRescanPending, true);
-    assert.deepEqual(requireValue(registry).changedPaths, []);
+    assert.equal(requireFixture(registry).fullRescanPending, true);
+    assert.deepEqual(requireFixture(registry).changedPaths, []);
   } finally {
     if (jobId) queue.cancel(jobId);
     clearScheduledLibraryScan();
@@ -450,7 +473,7 @@ test("paths queued during a full scan follow it as a targeted scan", () => {
   let followUp: number | null = null;
   try {
     fullJob = scheduleLibraryScan({ force: true });
-    const claimed = requireValue(queue.claim("follow-up-library-scan-test"));
+    const claimed = requireFixture(queue.claim("follow-up-library-scan-test"));
     assert.equal(claimed.id, fullJob);
     assert.equal(claimScheduledLibraryScanJob(fullJob), true);
     beginLibraryScanJob(fullJob, { force: true, includeReadOnly: true, changedPaths: null });
@@ -471,7 +494,7 @@ test("paths queued during a full scan follow it as a targeted scan", () => {
     followUp = getScheduledLibraryScanJobId();
     const payload = v.parse(
       libraryScanSchema,
-      JSON.parse(requireValue(queue.getJob(requireValue(followUp))).payload),
+      JSON.parse(requireFixture(queue.getJob(requireFixture(followUp))).payload),
     );
     assert.equal(payload.force, false);
     assert.deepEqual(payload.changedPaths, ["/data/music/Album"]);
@@ -781,18 +804,15 @@ for (const outcome of ["close", "error"]) {
 
 test("resolveLibraryWatchRoots skips an unconfigured missing default folder but keeps configured ones", (t) => {
   const prevStored = getStoredDownloadFolderPath();
-  const envKeys = ["LIBRARY_FOLDER", "PLAYLIST_FOLDER", "WEEKLY_FLOW_FOLDER", "DOWNLOAD_FOLDER"];
-  const prevEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  const previousFolder = process.env.LIBRARY_FOLDER;
   t.onTestFinished(() => {
     syncDownloadFolderPath(prevStored);
-    for (const key of envKeys) {
-      if (prevEnv[key] === undefined) delete process.env[key];
-      else process.env[key] = prevEnv[key];
-    }
+    if (previousFolder === undefined) delete process.env.LIBRARY_FOLDER;
+    else process.env.LIBRARY_FOLDER = previousFolder;
   });
 
   syncDownloadFolderPath(null);
-  for (const key of envKeys) delete process.env[key];
+  delete process.env.LIBRARY_FOLDER;
   const fallback = resolveDownloadRoot();
   fs.rmSync(fallback, { recursive: true, force: true });
   assert.equal(resolveLibraryWatchRoots().includes(fallback), false);
@@ -801,8 +821,3 @@ test("resolveLibraryWatchRoots skips an unconfigured missing default folder but 
   syncDownloadFolderPath(configuredMissing);
   assert.equal(resolveLibraryWatchRoots().includes(configuredMissing), true);
 });
-
-function requireValue<T>(value: T | null | undefined): T {
-  assert.ok(value != null);
-  return value;
-}

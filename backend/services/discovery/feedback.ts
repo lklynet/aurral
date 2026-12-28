@@ -88,7 +88,7 @@ export const filterBlockedArtistsForUser = <T extends ArtistMatchFields>(
   return list.filter((artist) => !matchesArtistKeys(artist, blockedKeys));
 };
 
-export type DiscoveryFeedbackInput = {
+type DiscoveryFeedbackInput = {
   id?: string | null;
   action: string | null;
   artistId?: string | number | null;

@@ -1,6 +1,6 @@
 import { isOwnKey } from "./ownKey.ts";
 
-export type ImageSource = {
+type ImageSource = {
   kind?: string | null;
   url?: string | null;
   CoverType?: string | null;

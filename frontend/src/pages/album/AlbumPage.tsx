@@ -5,7 +5,6 @@ import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useState } f
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { AlertCircle, DownloadCloud, EyeOff, Share } from "../../components/icons";
-import AddActionButton from "../../components/AddActionButton";
 import { DotLoader } from "../../components/DotLoader";
 import { FriendDot } from "../../components/FriendSourceDot";
 import TooltipButton from "../../components/TooltipButton";
@@ -69,6 +68,7 @@ import { parseAlbumRef } from "../../../../lib/albumPath.ts";
 import {
   buildAlbumHeaderMeta,
   mergeReleaseDetails,
+  resolveAlbumTitle,
   resolveReleaseLibraryDisplay,
   type ReleaseGroup,
 } from "../ArtistDetails/utils";
@@ -170,16 +170,6 @@ function resolveCreditedArtist(
   return (
     artistCredits.find((credit) => credit.artist.id === preferredMbid) ?? artistCredits[0] ?? null
   );
-}
-
-function resolveAlbumTitle(params: {
-  editionsVisible: boolean;
-  releaseTitle: string | undefined;
-  libraryTitle: string | undefined;
-  seedTitle: string | undefined;
-}) {
-  if (params.editionsVisible && params.releaseTitle) return params.releaseTitle;
-  return params.libraryTitle || params.releaseTitle || params.seedTitle || "";
 }
 
 function formatAlbumDocumentTitle(title: string, artistName: string) {
@@ -913,13 +903,26 @@ function AlbumDownloadTrigger({
   if (awaitingRelease) return <ReleaseWaitBadge releaseDate={awaitingReleaseDate} />;
   if (!showDownload) return null;
   return (
-    <AddActionButton
-      {...albumAddAction}
-      onAdd={() => void downloadAlbum()}
-      isLoading={downloadBusy}
-      loadingLabel="Downloading"
+    <TooltipButton
+      label={downloadBusy ? "Downloading" : albumAddAction.label}
+      className="btn btn-add-action"
       disabled={downloadBusy}
-    />
+      onClick={(event) => {
+        event.stopPropagation();
+        void downloadAlbum();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+      }}
+    >
+      <span className="btn-add-action__icon">
+        {downloadBusy ? (
+          <DotLoader size="sm" label={null} />
+        ) : (
+          <albumAddAction.icon aria-hidden="true" />
+        )}
+      </span>
+    </TooltipButton>
   );
 }
 
@@ -1126,7 +1129,7 @@ function useAlbumReleaseData(params: {
     release: editions.previewRelease,
   });
   const title = resolveAlbumTitle({
-    editionsVisible: editions.visible,
+    previewRelease: editions.previewRelease,
     releaseTitle: release.title,
     libraryTitle: params.libraryAlbum?.title,
     seedTitle: routeSeed?.title,
@@ -1188,9 +1191,14 @@ function resolveAlbumDownloadVisibility(params: {
   releaseGroupMbid: string | null;
   isComplete: boolean;
   libraryResolving: boolean;
+  releaseDownloading: boolean;
+  downloadStatePending: boolean;
   previewingLibraryEdition: boolean;
 }) {
-  if (params.libraryResolving || params.previewingLibraryEdition) return false;
+  const waitingForState = !params.releaseDownloading && params.downloadStatePending;
+  if (params.libraryResolving || params.previewingLibraryEdition || waitingForState) {
+    return false;
+  }
   if (params.libraryAlbum) {
     return params.albumState.canDownloadLibraryAlbum(params.hasMissingTracks);
   }
@@ -1273,6 +1281,8 @@ function resolveAlbumAvailabilityState(params: {
     releaseGroupMbid: params.releaseGroupMbid,
     isComplete: libraryDisplay.isComplete,
     libraryResolving,
+    releaseDownloading,
+    downloadStatePending: params.actions.isAlbumStatePending(params.releaseGroupMbid),
     previewingLibraryEdition: params.previewingLibraryEdition,
   });
 

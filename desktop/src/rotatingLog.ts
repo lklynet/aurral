@@ -4,7 +4,7 @@ import path from "node:path";
 const DEFAULT_MAX_LOG_BYTES = 10 * 1024 * 1024;
 const DEFAULT_MAX_LOG_FILES = 3;
 
-export type RotatingLogWriter = {
+type RotatingLogWriter = {
   write: (chunk: Buffer | string) => void;
   end: () => void;
 };

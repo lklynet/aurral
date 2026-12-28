@@ -175,6 +175,7 @@ function collectionFor(
           ? { type: "flow", id: item.id, label, href: flowPath(item.id) }
           : playlistPlaybackSource(item, item.catalog),
         load: () => loadPlaylist(item, hidden.get(item.id)),
+        radio: { seed: { playlistId: item.id }, label },
       };
     case "playlist":
       return {

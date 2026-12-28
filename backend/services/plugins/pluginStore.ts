@@ -168,10 +168,10 @@ const apiKeyFor = (id: string) =>
 const hasApiAccess = (plugin: InstalledPlugin) =>
   plugin.manifest.apiAccess && isCapabilityOn(plugin, "api");
 
-export const hasUserAccess = (plugin: InstalledPlugin) =>
+const hasUserAccess = (plugin: InstalledPlugin) =>
   plugin.manifest.userAccess && isCapabilityOn(plugin, "userAccess");
 
-export const pluginLoopbackApiUrl = () => `http://127.0.0.1:${process.env.PORT || 3001}/api`;
+const pluginLoopbackApiUrl = () => `http://127.0.0.1:${process.env.PORT || 3001}/api`;
 
 export function pluginInput(plugin: InstalledPlugin) {
   const { [EXCLUSIVE_ALBUMS]: _exclusiveAlbums, ...settings } = plugin.settings;

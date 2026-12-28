@@ -36,7 +36,7 @@ const PLAYLIST_ID_PATTERN = /^\d{1,20}$/;
 const DEEZER_NO_DATA_CODE = 800;
 const DEEZER_QUOTA_CODE = 4;
 
-export const EDITORIAL_GENRES = [
+const EDITORIAL_GENRES = [
   { id: 0, name: "Popular" },
   { id: 132, name: "Pop" },
   { id: 116, name: "Rap/Hip Hop" },
@@ -90,7 +90,7 @@ const SHELF_DECADES = ["60s", "70s", "80s", "90s", "2000s", "2010s"];
 
 const slug = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
-export const deezerPlaylistSchema = v.looseObject({
+const deezerPlaylistSchema = v.looseObject({
   id: v.number(),
   title: v.optional(v.string()),
   description: v.optional(v.string()),
@@ -124,7 +124,7 @@ export function validateDeezerPlaylistId(value: unknown) {
   throw providerError("Enter a valid Deezer playlist", 400, "DEEZER_PLAYLIST_INVALID");
 }
 
-export async function deezerRequest<Schema extends v.GenericSchema>(
+async function deezerRequest<Schema extends v.GenericSchema>(
   schema: LooseIntegrationSchema<Schema>,
   path: string,
   params: Record<string, string | number> = {},
@@ -165,7 +165,7 @@ export async function deezerRequest<Schema extends v.GenericSchema>(
   return readOne(schema, body, { service: "Deezer", endpoint: path });
 }
 
-export async function deezerList<Schema extends v.GenericSchema>(
+async function deezerList<Schema extends v.GenericSchema>(
   schema: LooseIntegrationSchema<Schema>,
   path: string,
   params: Record<string, string | number> = {},
@@ -520,7 +520,7 @@ export async function searchDeezerPlaylists(term: unknown): Promise<SearchedPlay
   return searched;
 }
 
-export const searchEditorialPlaylists = async (term: unknown) =>
+const searchEditorialPlaylists = async (term: unknown) =>
   (await searchDeezerPlaylists(term)).editors;
 
 export const loadEditorialSearch = (term: string) =>

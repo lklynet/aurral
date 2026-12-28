@@ -1,3 +1,4 @@
+import { isOwnOrShared } from "../../../lib/playlistOwnership.ts";
 import { organizeTracks } from "./smartOrganize.ts";
 import * as v from "valibot";
 import { smartRecipeSchema } from "../../../lib/smartPlaylist.ts";
@@ -26,6 +27,7 @@ import {
 } from "../../../lib/flows.ts";
 import {
   buildCoreTrackIdentity,
+  buildPlaylistTrackIdentity,
   dedupePlaylistTracks,
   filterMissingPlaylistTracks,
   tracksShareMembership,
@@ -51,7 +53,7 @@ type SharedEntity = OwnedEntity & { memberUserIds?: readonly number[] };
 
 type FlowMixInput = Partial<Record<FlowSource, unknown>>;
 
-export interface StoredFlow {
+interface StoredFlow {
   id?: string;
   name?: unknown;
   ownerUserId?: unknown;
@@ -115,7 +117,7 @@ interface StoredImportSource {
   lastSyncTrackCount?: unknown;
 }
 
-export interface StoredStaticPlaylist {
+interface StoredStaticPlaylist {
   id?: string;
   name?: unknown;
   ownerUserId?: unknown;
@@ -1046,11 +1048,17 @@ function mergeStaticPlaylistTracks(
   actorUserId: number | null | undefined,
 ) {
   const now = Date.now();
+  // Both exact and core matches share this prefix, even when a tag contains the separator.
+  const artistAndTitle = (track: PlaylistTrack) =>
+    buildPlaylistTrackIdentity(track).split("\u0001", 2).join("\u0001");
+  const candidates = Map.groupBy(current.tracks, artistAndTitle);
   return dedupePlaylistTracks(incomingTracks).map((track) => {
-    const previous = current.tracks.find(
-      (entry) =>
-        entry.canonicalJobId === track.canonicalJobId && tracksShareMembership(entry, track),
-    );
+    const previous = candidates
+      .get(artistAndTitle(track))
+      ?.find(
+        (entry) =>
+          entry.canonicalJobId === track.canonicalJobId && tracksShareMembership(entry, track),
+      );
     return stampAddedAt(
       previous,
       {
@@ -1210,6 +1218,10 @@ export const flowPlaylistConfig = {
 
   getFlowsForUser(user: AccessUser) {
     return this.getFlows().filter((flow) => this.canUserAccessFlow(user, flow));
+  },
+
+  getListedFlows(user: AccessUser) {
+    return this.getFlowsForUser(user).filter((flow) => isOwnOrShared(user?.id, flow.ownerUserId));
   },
 
   getFlowsOwnedByUser(userId: number | null) {
@@ -1441,6 +1453,12 @@ export const flowPlaylistConfig = {
   getStaticPlaylistsForUser(user: AccessUser) {
     return this.getStaticPlaylists().filter((playlist) =>
       this.canUserAccessStaticPlaylist(user, playlist),
+    );
+  },
+
+  getListedStaticPlaylists(user: AccessUser) {
+    return this.getStaticPlaylistsForUser(user).filter((playlist) =>
+      isOwnOrShared(user?.id, playlist.ownerUserId, playlist.memberUserIds),
     );
   },
 

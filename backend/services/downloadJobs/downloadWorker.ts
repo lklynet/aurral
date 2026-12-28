@@ -26,7 +26,6 @@ import {
   repairReusableTrackLinks,
   requeueJobsUsingRemovedFolders,
   reuseTrackForPlaylist,
-  type RemovedFolderRequeue,
 } from "./fileReuse.ts";
 import { AURRAL_FLOWS_DIR, resolveDownloadRoot } from "../downloadPaths.ts";
 import { startDownloadPipelineWorker } from "../downloadPipelineWorker.ts";
@@ -62,15 +61,12 @@ import { finalizeQualityUpgradeFailure } from "../qualityUpgradeOutcome.ts";
 import { isUnknownTitle } from "../trackMatching/titleText.ts";
 import { libraryTagsByPath } from "../libraryTrackLookup.ts";
 
-const DEFAULT_CONCURRENCY = 3;
+// A search that ends wakes the worker. This only covers one another process ended.
 const SEARCH_SLOT_RECHECK_MS = 2000;
+const DEFERRED_RECHECK_MS = 1000;
 const RESEARCH_BATCH_SIZE = 500;
-const MIN_CONCURRENCY = 1;
-const MAX_CONCURRENCY = 3;
-const JOB_COOLDOWN_MS = 750;
 const REUSE_REPAIR_INTERVAL_MS = 30 * 60 * 1000;
-const WORKER_STOPPED_CODE = "WORKER_STOPPED";
-const PLAYLIST_MUTATION_CODE = "PLAYLIST_MUTATION_IN_PROGRESS";
+const PLAYLIST_BUSY_REASON = "Playlist mutation in progress";
 const RELEASE_WAIT_REASON = "Waiting for metadata to read the album release";
 const countSearchingPipelineJobsStmt = db.prepare<[string], { count: number }>(`
   SELECT COUNT(*) AS count FROM jobs
@@ -96,17 +92,31 @@ type CurrentJob = Pick<
 };
 type ActiveJob = { playlistType: string; promise: Promise<void> };
 type ReleaseWait = { waits: number; readyAt: number };
-type JobMetrics = {
-  jobId: string;
-  finishedAt: number;
-  failed?: true;
-  error?: string;
-  elapsedMs: number;
-  cpuUserMs: number;
-  cpuSystemMs: number;
-  cpuTotalMs: number;
-  timingsMs: { completionCheck: number };
+type WorkerStatus = {
+  running: boolean;
+  activeJobIds?: string[];
+  currentJob: CurrentJob | null;
 };
+
+// Ends a job's turn without failing it: the worker stopped or its playlist changed.
+class TurnEnded extends Error {}
+
+const startClock = () => ({ cpu: process.cpuUsage(), at: performance.now() });
+type Clock = ReturnType<typeof startClock>;
+
+function measureJob(jobId: string, clock: Clock, completionCheck: number, failure?: unknown) {
+  const cpu = process.cpuUsage(clock.cpu);
+  return {
+    jobId,
+    finishedAt: Date.now(),
+    ...(failure !== undefined && { failed: true, error: asAppError(failure)?.message }),
+    elapsedMs: Math.round(performance.now() - clock.at),
+    cpuUserMs: Math.round(cpu.user / 1000),
+    cpuSystemMs: Math.round(cpu.system / 1000),
+    cpuTotalMs: Math.round((cpu.user + cpu.system) / 1000),
+    timingsMs: { completionCheck: Math.round(completionCheck) },
+  };
+}
 
 // Unlike linkLibraryFileToJob, this passes no quality, so the Library job's upgrade backoff stays.
 function linkLibraryTrack(track: DownloadTrackInput, file: LibraryFileLink, playlistType: string) {
@@ -127,204 +137,99 @@ function linkLibraryTrack(track: DownloadTrackInput, file: LibraryFileLink, play
 }
 
 export class DownloadWorker {
-  declare downloadRoot: string;
-  declare running: boolean;
-  declare activeCount: number;
-  declare lastReuseRepairAt: number;
-  declare reuseRepairCursor: number;
-  declare processLoop: (() => void) | null;
-  declare processTimer: ReturnType<typeof setTimeout> | null;
-  declare currentJob: CurrentJob | null;
-  declare ownerTurns: Map<string, number>;
-  declare turnCount: number;
-  declare reuseRepairInFlight: Promise<unknown> | null;
-  declare lastJobMetrics: JobMetrics | null;
-  declare activeJobs: Map<string, ActiveJob>;
-  declare blockedPlaylistTypes: Set<string>;
-  declare runGeneration: number;
-  declare playlistFinalizing: Set<string>;
-  declare releaseWaits: Map<string, ReleaseWait>;
-  declare downloadMetrics: {
-    completedTracks: number;
-    completedTrackAttempts: number;
-    completedTrackLatencyMs: number;
-  };
+  downloadRoot: string;
+  running = false;
+  processLoop: (() => void) | null = null;
+  processTimer: ReturnType<typeof setTimeout> | null = null;
+  currentJob: CurrentJob | null = null;
+  activeJobs = new Map<string, ActiveJob>();
+  runGeneration = 0;
+  ownerTurns = new Map<string, number>();
+  turnCount = 0;
+  blockedPlaylistTypes = new Set<string>();
+  playlistFinalizing = new Set<string>();
+  releaseWaits = new Map<string, ReleaseWait>();
+  lastReuseRepairAt = 0;
+  reuseRepairCursor = 0;
+  reuseRepairInFlight: Promise<unknown> | null = null;
+  lastJobMetrics: ReturnType<typeof measureJob> | null = null;
+  completed = { tracks: 0, latencyMs: 0 };
 
   constructor(downloadRoot = resolveDownloadRoot()) {
     this.downloadRoot = resolveDownloadRoot(downloadRoot);
-    this.running = false;
-    this.activeCount = 0;
-    this.lastReuseRepairAt = 0;
-    this.reuseRepairCursor = 0;
-    this.processLoop = null;
-    this.processTimer = null;
-    this.currentJob = null;
-    this.ownerTurns = new Map();
-    this.turnCount = 0;
-    this.reuseRepairInFlight = null;
-    this.lastJobMetrics = null;
-    this.activeJobs = new Map();
-    this.blockedPlaylistTypes = new Set();
-    this.runGeneration = 0;
-    this.playlistFinalizing = new Set();
-    this.releaseWaits = new Map();
-    this.downloadMetrics = {
-      completedTracks: 0,
-      completedTrackAttempts: 0,
-      completedTrackLatencyMs: 0,
-    };
   }
 
-  _recordCompletedTrack(elapsedMs: number, attempts: number) {
-    this.downloadMetrics.completedTracks += 1;
-    this.downloadMetrics.completedTrackLatencyMs += Math.max(0, Math.round(Number(elapsedMs) || 0));
-    this.downloadMetrics.completedTrackAttempts += Math.max(1, Math.round(Number(attempts) || 1));
-  }
-
-  _scheduleProcessIn(delayMs = JOB_COOLDOWN_MS) {
-    const parsed = Number(delayMs);
-    const waitMs = Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : JOB_COOLDOWN_MS;
+  _scheduleProcessIn(delayMs: number) {
     if (!this.running || this.processTimer) return;
-    this.processTimer = setTimeout(() => {
-      this.processTimer = null;
-      if (this.processLoop) this.processLoop();
-    }, waitMs);
+    this.processTimer = setTimeout(
+      () => {
+        this.processTimer = null;
+        this.processLoop?.();
+      },
+      Math.max(0, delayMs),
+    );
   }
 
-  wake(delayMs = JOB_COOLDOWN_MS) {
-    if (!this.running) return;
-    if (this.processTimer) {
-      clearTimeout(this.processTimer);
-      this.processTimer = null;
-    }
+  _clearTimer() {
+    if (this.processTimer) clearTimeout(this.processTimer);
+    this.processTimer = null;
+  }
+
+  wake(delayMs = 0) {
+    this._clearTimer();
     this._scheduleProcessIn(delayMs);
   }
 
-  _createControlFlowError(code: string, message: string) {
-    const error: Error & { code?: string } = new Error(message);
-    error.code = code;
-    return error;
-  }
-
-  _isControlFlowError(error: unknown) {
-    const code =
-      error && typeof error === "object" && "code" in error ? String(error.code || "") : "";
-    return code === WORKER_STOPPED_CODE || code === PLAYLIST_MUTATION_CODE;
-  }
-
-  _isPlaylistBlocked(playlistType: string) {
-    return this.blockedPlaylistTypes.has(String(playlistType || ""));
-  }
-
   _assertJobCanContinue(job: DownloadJob, runGeneration: number) {
-    if (runGeneration !== this.runGeneration) {
-      throw this._createControlFlowError(WORKER_STOPPED_CODE, "Worker stopped");
-    }
-    if (this._isPlaylistBlocked(job.playlistType)) {
-      throw this._createControlFlowError(PLAYLIST_MUTATION_CODE, "Playlist mutation in progress");
-    }
-    if (!isPlaylistOwnerActive(job.playlistId || job.playlistType)) {
-      throw this._createControlFlowError(PLAYLIST_MUTATION_CODE, "Playlist owner is inactive");
-    }
+    if (runGeneration !== this.runGeneration) throw new TurnEnded("Worker stopped");
+    if (this.blockedPlaylistTypes.has(job.playlistType)) throw new TurnEnded(PLAYLIST_BUSY_REASON);
+    if (!isPlaylistOwnerActive(job.playlistId || job.playlistType))
+      throw new TurnEnded("Playlist owner is inactive");
   }
 
   blockPlaylist(playlistType: string) {
-    const id = String(playlistType || "").trim();
-    if (!id) return false;
-    this.blockedPlaylistTypes.add(id);
-    return true;
+    const id = playlistType.trim();
+    if (id) this.blockedPlaylistTypes.add(id);
+    return Boolean(id);
   }
 
   unblockPlaylist(playlistType: string) {
-    const id = String(playlistType || "").trim();
-    if (!id) return false;
-    const removed = this.blockedPlaylistTypes.delete(id);
-    if (removed && this.running) {
-      this.wake();
-    }
+    const removed = this.blockedPlaylistTypes.delete(playlistType.trim());
+    if (removed) this.wake();
     return removed;
   }
 
-  async waitForPlaylistIdle(playlistType: string) {
-    const id = String(playlistType || "").trim();
-    if (!id) return;
+  async waitForIdle(playlistType?: string) {
     for (;;) {
-      const active = [];
-      for (const entry of this.activeJobs.values()) {
-        if (entry.playlistType === id) {
-          active.push(entry.promise);
-        }
-      }
-      if (active.length === 0) {
-        return;
-      }
-      await Promise.allSettled(active);
+      const active = [...this.activeJobs.values()].filter(
+        (entry) => playlistType === undefined || entry.playlistType === playlistType,
+      );
+      if (active.length === 0) return;
+      await Promise.allSettled(active.map((entry) => entry.promise));
     }
   }
 
-  async waitForIdle() {
-    for (;;) {
-      const active = [...this.activeJobs.values()].map((entry) => entry.promise);
-      if (active.length === 0) {
-        return;
-      }
-      await Promise.allSettled(active);
-    }
-  }
-
-  _normalizeRetryPausedPlaylistIds(value: unknown) {
-    if (!Array.isArray(value)) return [];
-    const out = new Set();
-    for (const entry of value) {
-      const id = String(entry || "").trim();
-      if (!id) continue;
-      out.add(id);
-    }
-    return [...out];
-  }
-
-  _getRetryPausedPlaylistIds() {
-    const settings = dbOps.getSettings();
-    return this._normalizeRetryPausedPlaylistIds(settings.playlistWorker.retryPausedPlaylistIds);
+  waitForPlaylistIdle(playlistType: string) {
+    return this.waitForIdle(playlistType.trim());
   }
 
   setRetryCyclePaused(playlistType: string, paused: boolean) {
-    const id = String(playlistType || "").trim();
+    const id = playlistType.trim();
     if (!id) return false;
-    const worker = dbOps.getSettings().playlistWorker;
-    const pausedIds = new Set(this._normalizeRetryPausedPlaylistIds(worker.retryPausedPlaylistIds));
-    if (paused) {
-      pausedIds.add(id);
-    } else {
-      pausedIds.delete(id);
-    }
+    const worker = this.getWorkerSettings();
+    const pausedIds = new Set(worker.retryPausedPlaylistIds);
+    if (paused) pausedIds.add(id);
+    else pausedIds.delete(id);
     dbOps.updateSettings({
-      playlistWorker: {
-        ...worker,
-        retryPausedPlaylistIds: [...pausedIds],
-      },
+      playlistWorker: { ...worker, retryPausedPlaylistIds: [...pausedIds] },
     });
-    if (!paused && this.running) {
-      this.wake();
-    }
+    if (!paused) this.wake();
     return true;
   }
 
-  getRetryCyclePausedMap(playlistIds: string[] = []) {
-    const paused = new Set(this._getRetryPausedPlaylistIds());
-    const out: Record<string, boolean> = {};
-    for (const id of Array.isArray(playlistIds) ? playlistIds : []) {
-      const key = String(id || "").trim();
-      if (!key) continue;
-      out[key] = paused.has(key);
-    }
-    return out;
-  }
-
-  _normalizeConcurrency(value: unknown) {
-    const parsed = Number(value);
-    if (!Number.isFinite(parsed)) return DEFAULT_CONCURRENCY;
-    return Math.min(MAX_CONCURRENCY, Math.max(MIN_CONCURRENCY, Math.floor(parsed)));
+  getRetryCyclePausedMap(playlistIds: string[]) {
+    const paused = new Set(this.getWorkerSettings().retryPausedPlaylistIds);
+    return Object.fromEntries(playlistIds.map((id) => [id, paused.has(id)]));
   }
 
   _getNextReadyPendingJob() {
@@ -375,27 +280,21 @@ export class DownloadWorker {
   }
 
   getWorkerSettings() {
-    const raw = dbOps.getSettings().playlistWorker;
-    return {
-      concurrency: this._normalizeConcurrency(raw.concurrency),
-      retryPausedPlaylistIds: this._normalizeRetryPausedPlaylistIds(raw.retryPausedPlaylistIds),
-      paused: raw.paused === true,
-    };
+    return dbOps.getSettings().playlistWorker;
   }
 
-  async updateWorkerSettings(nextSettings: Partial<WorkerSettings> = {}) {
+  async updateWorkerSettings({ concurrency, paused }: Partial<WorkerSettings> = {}) {
     const base = this.getWorkerSettings();
-    const normalized = {
-      concurrency:
-        nextSettings.concurrency === undefined
-          ? base.concurrency
-          : this._normalizeConcurrency(nextSettings.concurrency),
-      retryPausedPlaylistIds: this._normalizeRetryPausedPlaylistIds(base.retryPausedPlaylistIds),
-      paused: nextSettings.paused ?? base.paused,
-    };
-    dbOps.updateSettings({ playlistWorker: normalized });
-    if (base.paused && !normalized.paused) await startWorkerIfPending();
-    return normalized;
+    dbOps.updateSettings({
+      playlistWorker: {
+        ...base,
+        concurrency: concurrency ?? base.concurrency,
+        paused: paused ?? base.paused,
+      },
+    });
+    const next = this.getWorkerSettings();
+    if (base.paused && !next.paused) await startWorkerIfPending();
+    return next;
   }
 
   async prepareFlowRunPlan(
@@ -477,10 +376,7 @@ export class DownloadWorker {
   }
 
   _maybeStopWhenIdle() {
-    if (!this.running) return;
-    if (this.activeJobs.size > 0) return;
-    if (this._hasStartableWork()) return;
-    this._requestStop();
+    if (this.activeJobs.size === 0 && !this._hasStartableWork()) this._requestStop();
   }
 
   async researchMissingTracks(playlistTypes: string[]) {
@@ -537,19 +433,12 @@ export class DownloadWorker {
   }
 
   async releaseReadOnlyFolderFiles(folders: string[]) {
-    return this.requeueRemovedFolderFiles({
+    return requeueJobsUsingRemovedFolders({
+      downloadRoot: this.downloadRoot,
       removedFolders: folders,
       keptFolders: readOnlyFolderPaths(),
       reason: "Its read-only folder left the Library",
     });
-  }
-
-  async requeueRemovedFolderFiles(options: RemovedFolderRequeue) {
-    const requeued = requeueJobsUsingRemovedFolders({
-      downloadRoot: this.downloadRoot,
-      ...options,
-    });
-    return requeued;
   }
 
   async repairReusableLinks(force = false) {
@@ -585,101 +474,79 @@ export class DownloadWorker {
   }
 
   async start() {
-    if (this.running || this.getWorkerSettings().paused) {
-      return;
-    }
-
+    if (this.running || this.getWorkerSettings().paused) return;
     this.runGeneration += 1;
     this.running = true;
     void startDownloadPipelineWorker();
     console.log("[DownloadWorker] Starting worker...");
-
-    this.processLoop = () => {
-      if (!this.running) return;
-      const { concurrency, paused } = this.getWorkerSettings();
-      if (paused) {
-        this._maybeStopWhenIdle();
-        return;
-      }
-      while (this.activeCount < concurrency) {
-        if (this.activeCount + countSearchingPipelineJobs() >= concurrency) {
-          this._scheduleProcessIn(SEARCH_SLOT_RECHECK_MS);
-          break;
-        }
-        const job = this._getNextReadyPendingJob();
-        if (!job) {
-          this._scheduleReleaseWaits();
-          break;
-        }
-        this.ownerTurns.set(job.playlistType, ++this.turnCount);
-        if (this._isPlaylistBlocked(job.playlistType)) {
-          downloadTracker.deferPendingToBack(job.id, "Playlist mutation in progress", {
-            keepRetryTier: true,
-          });
-          this._scheduleProcessIn(JOB_COOLDOWN_MS);
-          break;
-        }
-
-        this.activeCount++;
-        this.currentJob = {
-          id: job.id,
-          playlistId: job.playlistId,
-          playlistType: job.playlistType,
-          artistName: job.artistName,
-          trackName: job.trackName,
-          progressPct: 0,
-          startedAt: Date.now(),
-        };
-        const jobRunGeneration = this.runGeneration;
-        const jobPromise = this.processJob(job, jobRunGeneration)
-          .catch(async (error) => {
-            if (
-              jobRunGeneration !== this.runGeneration ||
-              this._isPlaylistBlocked(job.playlistType) ||
-              this._isControlFlowError(error)
-            ) {
-              return;
-            }
-            const message = asAppError(error)?.message || String(error);
-            console.error(`[DownloadWorker] Error processing job ${job.id}:`, message);
-            if (job.upgradeForJobId) {
-              await finalizeQualityUpgradeFailure(job, message);
-              return;
-            }
-            downloadTracker.setFailed(job.id, message);
-            recordTrackJobFailed(job, message);
-            await this.checkPlaylistComplete(job.playlistType);
-          })
-          .finally(() => {
-            this.activeJobs.delete(job.id);
-            this.activeCount--;
-            if (this.activeCount <= 0) {
-              this.currentJob = null;
-            }
-            this._maybeStopWhenIdle();
-            this.wake(JOB_COOLDOWN_MS);
-          });
-        this.activeJobs.set(job.id, {
-          playlistType: job.playlistType,
-          promise: jobPromise,
-        });
-      }
-    };
-
+    this.processLoop = () => this._startReadyJobs();
     this.processLoop();
     this.scheduleReuseLinkRepair(false);
   }
 
-  _requestStop() {
-    if (!this.running) {
-      return false;
+  _startReadyJobs() {
+    const { concurrency, paused } = this.getWorkerSettings();
+    if (paused) {
+      this._maybeStopWhenIdle();
+      return;
     }
+    while (this.running && this.activeJobs.size < concurrency) {
+      if (this.activeJobs.size + countSearchingPipelineJobs() >= concurrency) {
+        this._scheduleProcessIn(SEARCH_SLOT_RECHECK_MS);
+        return;
+      }
+      const job = this._getNextReadyPendingJob();
+      if (!job) {
+        this._scheduleReleaseWaits();
+        return;
+      }
+      this.ownerTurns.set(job.playlistType, ++this.turnCount);
+      if (this.blockedPlaylistTypes.has(job.playlistType)) {
+        downloadTracker.deferPendingToBack(job.id, PLAYLIST_BUSY_REASON, { keepRetryTier: true });
+        this._scheduleProcessIn(DEFERRED_RECHECK_MS);
+        return;
+      }
+      this.currentJob = describeJob(job, Date.now());
+      this.activeJobs.set(job.id, {
+        playlistType: job.playlistType,
+        promise: this._runJob(job, this.runGeneration),
+      });
+    }
+  }
+
+  async _runJob(job: DownloadJob, runGeneration: number) {
+    try {
+      await this.processJob(job, runGeneration);
+    } catch (error) {
+      if (runGeneration !== this.runGeneration || error instanceof TurnEnded) return;
+      if (this.blockedPlaylistTypes.has(job.playlistType)) return;
+      const message = asAppError(error)?.message || String(error);
+      console.error(`[DownloadWorker] Error processing job ${job.id}:`, message);
+      if (job.upgradeForJobId) await finalizeQualityUpgradeFailure(job, message);
+      else await this._failJob(job, message);
+    } finally {
+      this.activeJobs.delete(job.id);
+      if (this.activeJobs.size === 0) this.currentJob = null;
+      this._maybeStopWhenIdle();
+      // A job whose turn changed nothing would otherwise take the next one at once.
+      const waits =
+        downloadTracker.getJob(job.id)?.status === "pending" &&
+        !downloadTracker.isSlskdDispatched(job.id);
+      this.wake(waits ? DEFERRED_RECHECK_MS : 0);
+    }
+  }
+
+  async _failJob(job: DownloadJob, message: string) {
+    downloadTracker.setFailed(job.id, message);
+    recordTrackJobFailed(job, message);
+    await this.checkPlaylistComplete(job.playlistType);
+  }
+
+  _requestStop() {
+    if (!this.running) return false;
     this.running = false;
     this.runGeneration += 1;
-    if (this.processTimer) {
-      clearTimeout(this.processTimer);
-      this.processTimer = null;
-    }
+    this._clearTimer();
     this.processLoop = null;
     this.ownerTurns.clear();
     this.currentJob = null;
@@ -689,11 +556,7 @@ export class DownloadWorker {
   }
 
   stop() {
-    const stopped = this._requestStop();
-    if (!stopped) {
-      return;
-    }
-    downloadTracker.resetDownloadingToPending();
+    if (this._requestStop()) downloadTracker.resetDownloadingToPending();
   }
 
   async stopAndDrain() {
@@ -708,27 +571,6 @@ export class DownloadWorker {
       playlistId: job.playlistId || job.playlistType,
       playlistGeneration: job.playlistGeneration,
     });
-  }
-
-  _recordJobRunMetrics(
-    jobId: string,
-    perfStartCpu: NodeJS.CpuUsage,
-    perfStartHr: bigint,
-    completionCheckMs: number,
-    failure?: unknown,
-  ) {
-    const cpuDelta = process.cpuUsage(perfStartCpu);
-    const elapsedMs = Number(process.hrtime.bigint() - perfStartHr) / 1e6;
-    this.lastJobMetrics = {
-      jobId,
-      finishedAt: Date.now(),
-      ...(failure !== undefined && { failed: true, error: asAppError(failure)?.message }),
-      elapsedMs: Math.round(elapsedMs),
-      cpuUserMs: Math.round(cpuDelta.user / 1000),
-      cpuSystemMs: Math.round(cpuDelta.system / 1000),
-      cpuTotalMs: Math.round((cpuDelta.user + cpuDelta.system) / 1000),
-      timingsMs: { completionCheck: Math.round(completionCheckMs) },
-    };
   }
 
   _prefetchForFastYtdlp(job: DownloadJob) {
@@ -767,10 +609,7 @@ export class DownloadWorker {
       return true;
     }
     if (isUnknownTitle(job.trackName)) {
-      const message = "MusicBrainz doesn't have this track's title yet";
-      downloadTracker.setFailed(job.id, message);
-      recordTrackJobFailed(job, message);
-      await this.checkPlaylistComplete(job.playlistType);
+      await this._failJob(job, "MusicBrainz doesn't have this track's title yet");
       return true;
     }
     return false;
@@ -818,10 +657,7 @@ export class DownloadWorker {
       `[DownloadWorker] Processing job ${job.id}: ${job.artistName} - ${job.trackName} (${job.playlistType})`,
     );
 
-    const perfStartCpu = process.cpuUsage();
-    const perfStartHr = process.hrtime.bigint();
-    let completionCheckMs = 0;
-
+    const clock = startClock();
     this._assertJobCanContinue(job, runGeneration);
     if (!this._isJobPipelineActive(job)) return;
 
@@ -847,22 +683,22 @@ export class DownloadWorker {
         if (job.requestGroupId && reuse.finalPath) {
           await recordRequestGroupDownloaded(job.requestGroupId, reuse.finalPath);
         }
-        this._recordCompletedTrack(Number(process.hrtime.bigint() - perfStartHr) / 1e6, 0);
-        const phaseStart = process.hrtime.bigint();
+        const reusedAt = performance.now();
+        this.completed.tracks += 1;
+        this.completed.latencyMs += reusedAt - clock.at;
         this._assertJobCanContinue(job, runGeneration);
         await this.checkPlaylistComplete(job.playlistType);
-        completionCheckMs += Number(process.hrtime.bigint() - phaseStart) / 1e6;
-        this._recordJobRunMetrics(job.id, perfStartCpu, perfStartHr, completionCheckMs);
+        this.lastJobMetrics = measureJob(job.id, clock, performance.now() - reusedAt);
         return;
       }
       if (reuse.deferred) {
         downloadTracker.deferPendingToBack(job.id, reuse.reason, { keepRetryTier: true });
-        this._scheduleProcessIn(JOB_COOLDOWN_MS);
+        this._scheduleProcessIn(DEFERRED_RECHECK_MS);
         return;
       }
       await this._dispatchPipelineAfterReuse(job, runGeneration, Boolean(metadataUnreachable));
     } catch (error) {
-      this._recordJobRunMetrics(job.id, perfStartCpu, perfStartHr, completionCheckMs, error);
+      this.lastJobMetrics = measureJob(job.id, clock, 0, error);
       throw error;
     }
   }
@@ -899,187 +735,112 @@ export class DownloadWorker {
   }
 
   async checkPlaylistComplete(playlistType: string) {
-    const playlistKey = String(playlistType || "");
-    const stats = downloadTracker.getPlaylistTypeStats(playlistType);
-    const { total, pending, downloading, done, failed } = stats;
-    const allSettled = total > 0 && pending === 0 && downloading === 0;
-    const hasDone = done > 0;
-
-    if (allSettled && hasDone) {
-      if (this.playlistFinalizing.has(playlistKey)) {
-        return;
-      }
-      this.playlistFinalizing.add(playlistKey);
-      try {
-        await withLock(
-          `playlist-finalize:${playlistKey}`,
-          async () => {
-            console.log(
-              `[DownloadWorker] All jobs complete for ${playlistType}, queueing playlist file sync`,
-            );
-            await fs
-              .rm(path.join(this.downloadRoot, "_fallback"), { recursive: true, force: true })
-              .catch(() => {});
-            try {
-              playlistManager.requestPlaylistSync([playlistType]);
-              if (flowPlaylistConfig.isEnabled(playlistType)) {
-                flowPlaylistConfig.scheduleNextRun(playlistType);
-              }
-            } catch (error) {
-              console.error(
-                `[DownloadWorker] Failed to queue playlist file sync for ${playlistType}:`,
-                asAppError(error)?.message,
-              );
-            }
-
-            const completed = done;
-            const flowName = playlistManager.getPlaylistName(playlistType) || playlistType;
-            const flowPath = flowPlaylistConfig.getFlow(playlistType)
-              ? path.join(playlistManager.downloadRoot, AURRAL_FLOWS_DIR, playlistType)
-              : playlistManager.downloadRoot;
-            const { notifyFlowDone } = await import("../notificationService.ts");
-            notifyFlowDone(playlistType, { completed, failed }, flowPath, flowName);
-            const slskdClient = getDownloadClient("slskd");
-            const globalStats = downloadTracker.getStats();
-            if (globalStats.pending === 0 && globalStats.downloading === 0) {
-              slskdClient
-                .cleanupAfterRun()
-                .catch((err) =>
-                  console.warn(
-                    "[DownloadWorker] slskd cleanup failed:",
-                    asAppError(err)?.message || err,
-                  ),
-                );
-            }
-          },
-          {
-            ttlMs: 180_000,
-            waitTimeoutMs: 15 * 60 * 1000,
-          },
-        );
-      } finally {
-        this.playlistFinalizing.delete(playlistKey);
-      }
+    const { total, pending, downloading, done, failed } =
+      downloadTracker.getPlaylistTypeStats(playlistType);
+    const settled = total > 0 && pending === 0 && downloading === 0;
+    if (!settled || done === 0 || this.playlistFinalizing.has(playlistType)) return;
+    this.playlistFinalizing.add(playlistType);
+    try {
+      await withLock(
+        `playlist-finalize:${playlistType}`,
+        () => this._finishPlaylist(playlistType, { completed: done, failed }),
+        { ttlMs: 180_000, waitTimeoutMs: 15 * 60 * 1000 },
+      );
+    } finally {
+      this.playlistFinalizing.delete(playlistType);
     }
   }
 
+  async _finishPlaylist(playlistType: string, counts: { completed: number; failed: number }) {
+    console.log(
+      `[DownloadWorker] All jobs complete for ${playlistType}, queueing playlist file sync`,
+    );
+    await fs
+      .rm(path.join(this.downloadRoot, "_fallback"), { recursive: true, force: true })
+      .catch(() => {});
+    try {
+      playlistManager.requestPlaylistSync([playlistType]);
+      if (flowPlaylistConfig.isEnabled(playlistType)) {
+        flowPlaylistConfig.scheduleNextRun(playlistType);
+      }
+    } catch (error) {
+      console.error(
+        `[DownloadWorker] Failed to queue playlist file sync for ${playlistType}:`,
+        asAppError(error)?.message,
+      );
+    }
+    const flowName = playlistManager.getPlaylistName(playlistType) || playlistType;
+    const flowPath = flowPlaylistConfig.getFlow(playlistType)
+      ? path.join(playlistManager.downloadRoot, AURRAL_FLOWS_DIR, playlistType)
+      : playlistManager.downloadRoot;
+    const { notifyFlowDone } = await import("../notificationService.ts");
+    notifyFlowDone(playlistType, counts, flowPath, flowName);
+    const { pending, downloading } = downloadTracker.getStats();
+    if (pending > 0 || downloading > 0) return;
+    getDownloadClient("slskd")
+      .cleanupAfterRun()
+      .catch((error) =>
+        console.warn("[DownloadWorker] slskd cleanup failed:", asAppError(error)?.message || error),
+      );
+  }
+
+  // A deleted playlist whose unblock never arrived must not stay blocked.
   pruneOrphanedJobState() {
-    const activePlaylistIds = new Set([
-      ...flowPlaylistConfig.getFlows().map((flow: { id: string }) => flow.id),
-      ...flowPlaylistConfig.getStaticPlaylists().map((playlist: { id: string }) => playlist.id),
-    ]);
-    for (const jobId of [...this.activeJobs.keys()]) {
-      if (downloadTracker.getJob(jobId)) continue;
-      this.activeJobs.delete(jobId);
-    }
-    for (const playlistId of [...this.blockedPlaylistTypes]) {
-      if (activePlaylistIds.has(playlistId)) continue;
-      this.blockedPlaylistTypes.delete(playlistId);
-    }
-    for (const playlistId of [...this.playlistFinalizing]) {
-      if (activePlaylistIds.has(playlistId)) continue;
-      this.playlistFinalizing.delete(playlistId);
-    }
+    const kept = [...flowPlaylistConfig.getFlows(), ...flowPlaylistConfig.getStaticPlaylists()];
+    this.blockedPlaylistTypes = this.blockedPlaylistTypes.intersection(
+      new Set(kept.map(({ id }) => id)),
+    );
   }
 
-  getStatus(precomputedStats?: ReturnType<typeof downloadTracker.getStats>) {
-    const settings = this.getWorkerSettings();
-    const completedTracks = Number(this.downloadMetrics.completedTracks || 0);
-    const activeJobIds = [...this.activeJobs.keys()];
-    return mergeActiveDownloadStatus(
+  getStatus(stats?: ReturnType<typeof downloadTracker.getStats>) {
+    const { tracks, latencyMs } = this.completed;
+    return withActiveJobs(
       {
         running: this.running,
-        processing: this.activeCount > 0,
-        activeCount: 0,
-        activeJobIds,
+        activeJobIds: [...this.activeJobs.keys()],
         currentJob: this.currentJob,
         lastJobMetrics: this.lastJobMetrics,
         downloadMetrics: {
-          completedTracks,
-          avgAttemptsPerTrack:
-            completedTracks > 0
-              ? Number((this.downloadMetrics.completedTrackAttempts / completedTracks).toFixed(2))
-              : 0,
-          avgSuccessLatencyMs:
-            completedTracks > 0
-              ? Math.round(this.downloadMetrics.completedTrackLatencyMs / completedTracks)
-              : 0,
+          completedTracks: tracks,
+          avgAttemptsPerTrack: tracks > 0 ? 1 : 0,
+          avgSuccessLatencyMs: tracks > 0 ? Math.round(latencyMs / tracks) : 0,
         },
-        settings,
+        settings: this.getWorkerSettings(),
       },
-      activeJobIds,
-      precomputedStats,
+      stats,
     );
   }
 }
 
-function collectRunningStatusCandidateIds(status: {
-  running: boolean;
-  activeJobIds?: string[];
-  currentJob: CurrentJob | null;
-}) {
-  if (!status.running) return [];
-  if (Array.isArray(status.activeJobIds) && status.activeJobIds.length > 0) {
-    return status.activeJobIds;
-  }
-  return status.currentJob ? [status.currentJob.id] : [];
-}
+const describeJob = (job: DownloadJob, startedAt: number): CurrentJob => ({
+  id: job.id,
+  playlistId: job.playlistId,
+  playlistType: job.playlistType,
+  artistName: job.artistName,
+  trackName: job.trackName,
+  progressPct: 0,
+  startedAt,
+});
 
-function buildFallbackCurrentJob(job: DownloadJob | undefined): CurrentJob | null {
-  if (!job) return null;
-  return {
-    id: job.id,
-    playlistId: job.playlistId,
-    playlistType: job.playlistType,
-    artistName: job.artistName,
-    trackName: job.trackName,
-    progressPct: 0,
-    startedAt: job.startedAt || job.createdAt || Date.now(),
-  };
-}
-
-function collectActiveIds(
-  status: { running: boolean; activeJobIds?: string[]; currentJob: CurrentJob | null },
-  localActiveIds: Iterable<string>,
-  downloadingJobs: DownloadJob[],
+// A job counts as active from the worker's turn until its last pipeline step ends.
+function withActiveJobs<Status extends WorkerStatus>(
+  status: Status,
+  stats = downloadTracker.getStats(),
 ) {
-  const activeIds = new Set<string>(localActiveIds);
-  for (const job of downloadingJobs) activeIds.add(job.id);
-  for (const id of collectRunningStatusCandidateIds(status)) {
-    if (activeIds.has(id)) continue;
-    const stored = downloadTracker.getJob(id);
-    if (!stored || stored.status === "pending") activeIds.add(id);
-  }
-  return activeIds;
-}
-
-function mergeActiveDownloadStatus<
-  T extends {
-    running: boolean;
-    processing: boolean;
-    activeCount: number;
-    activeJobIds?: string[];
-    currentJob: CurrentJob | null;
-  },
->(
-  status: T,
-  localActiveIds: Iterable<string> = [],
-  precomputedStats?: ReturnType<typeof downloadTracker.getStats>,
-) {
-  const stats = precomputedStats ?? downloadTracker.getStats();
-  const downloadingJobs =
-    Number(stats.downloading || 0) > 0 ? downloadTracker.getByStatus("downloading") : [];
-  const activeIds = collectActiveIds(status, localActiveIds, downloadingJobs);
-  const activeCount = activeIds.size;
-  const preservedCurrent =
-    status.currentJob && activeIds.has(status.currentJob.id) ? status.currentJob : null;
-  const currentJob = preservedCurrent ?? buildFallbackCurrentJob(downloadingJobs[0]);
+  const downloading = stats.downloading > 0 ? downloadTracker.getByStatus("downloading") : [];
+  const { currentJob, activeJobIds = currentJob ? [currentJob.id] : [] } = status;
+  const starting = activeJobIds.filter(
+    (id) => (downloadTracker.getJob(id)?.status ?? "pending") === "pending",
+  );
+  const activeIds = new Set([...starting, ...downloading.map(({ id }) => id)]);
+  const [first] = downloading;
+  const shown = first && describeJob(first, first.startedAt || first.createdAt || Date.now());
   return {
     ...status,
-    processing: activeCount > 0,
-    activeCount,
+    processing: activeIds.size > 0,
+    activeCount: activeIds.size,
     stats,
-    currentJob,
+    currentJob: currentJob && activeIds.has(currentJob.id) ? currentJob : (shown ?? null),
   };
 }
 
@@ -1106,24 +867,18 @@ function createRemoteDownloadWorker() {
     get running() {
       return getDownloadOwnerStatus()?.running === true;
     },
-    getStatus(precomputedStats?: ReturnType<typeof downloadTracker.getStats>) {
-      return mergeActiveDownloadStatus(
+    getStatus: (stats?: ReturnType<typeof downloadTracker.getStats>) =>
+      withActiveJobs(
         getDownloadOwnerStatus() || {
           running: false,
-          processing: false,
-          activeCount: 0,
-          activeJobIds: [] as string[],
+          activeJobIds: [],
           currentJob: null,
           settings: reader.getWorkerSettings(),
         },
-        [],
-        precomputedStats,
-      );
-    },
-    getWorkerSettings: (...args: Parameters<DownloadWorker["getWorkerSettings"]>) =>
-      reader.getWorkerSettings(...args),
-    getRetryCyclePausedMap: (...args: Parameters<DownloadWorker["getRetryCyclePausedMap"]>) =>
-      reader.getRetryCyclePausedMap(...args),
+        stats,
+      ),
+    getWorkerSettings: () => reader.getWorkerSettings(),
+    getRetryCyclePausedMap: (ids: string[]) => reader.getRetryCyclePausedMap(ids),
     start: () => call("start", []),
     stop: () => notify("stop", []),
     stopAndDrain: () => call("stopAndDrain", [], 30 * 60 * 1000),
@@ -1161,13 +916,9 @@ if (downloadWorker instanceof DownloadWorker) {
 }
 
 export async function startWorkerIfPending() {
-  const pending = downloadTracker.getNextPending();
-  if (!pending) return;
-  if (downloadWorker.running) {
-    downloadWorker.wake(0);
-    return;
-  }
-  await downloadWorker.start();
+  if (!downloadTracker.getNextPending()) return;
+  if (downloadWorker.running) downloadWorker.wake(0);
+  else await downloadWorker.start();
 }
 
 // Unit tests drive the worker by hand, so only a real download process

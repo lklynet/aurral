@@ -28,6 +28,7 @@ const [
   () => import("../../backend/services/downloadJobs/downloadWorker.ts"),
   () => import("../../backend/routes/api.ts"),
 );
+const { setLibraryManagement } = await import("../../backend/services/libraryManagementStore.ts");
 
 const server = await listen(
   signedInAs({ id: 1, username: "test", role: "admin", permissions: {} }).route("/api", api),
@@ -152,14 +153,14 @@ test("imports audio and artwork into the requested same-titled release folder", 
     ["first", "1994-05-10"],
     ["second", "2001-05-15"],
   ] as const) {
-    libraryStore.upsertLibraryAlbum({
+    const { id } = libraryStore.upsertLibraryAlbum({
       identityKey: `release-group:${group}`,
       releaseGroupMbid: group,
       artistId: artist.id,
       title: "Same Title",
       releaseDate,
-      metadata: { librarySource: "aurral" },
     });
+    setLibraryManagement({ entityKind: "album", entityId: id, monitorMode: "monitored" });
   }
   const jobId = downloadTracker.addJob(
     {
@@ -440,6 +441,9 @@ test("disk search surfaces read errors without caching them and stops on abort o
     }) as typeof fs.readdir);
 
     try {
+      const cancelled = await searchDiskFiles(root, "found", AbortSignal.abort());
+      assert.equal(cancelled.complete, false);
+      assert.equal(readdirSpy.mock.calls.length, 0);
       await assert.rejects(() => searchDiskFiles(root, "found"), /storage offline/);
       failRoot = false;
       const partial = await searchDiskFiles(root, "found");

@@ -23,6 +23,8 @@ import type {
   NormalizedRelease,
   NormalizedTrack,
 } from "../providers/metadataMappers.ts";
+import { compareSongs, isSameSongAtPlace } from "../trackMatching/songIdentity.ts";
+import { MAX_DURATION_GAP_MS } from "../../../lib/trackMatching.ts";
 import { isPlaceholderArtist, normalizeCatalogGenres } from "../genrePolicy.ts";
 import { getStoredCatalogGenres, recordCatalogGenres } from "../libraryCatalogGenres.ts";
 
@@ -44,8 +46,6 @@ interface TagFillFile {
   discNumber: number | null;
   durationMs: number | null;
 }
-
-const LENGTH_TOLERANCE_MS = 15000;
 
 const FIELD_LABELS: [string, string[]][] = [
   [
@@ -380,7 +380,7 @@ function trackSearchHitMatches(
   if (
     file.durationMs &&
     hit.durationMs &&
-    Math.abs(file.durationMs - hit.durationMs) > LENGTH_TOLERANCE_MS
+    Math.abs(file.durationMs - hit.durationMs) > MAX_DURATION_GAP_MS
   ) {
     return false;
   }
@@ -596,8 +596,13 @@ function matchByTitleAndPosition(
     let candidates = release.tracks.filter((entry: NormalizedTrack) =>
       isSameLibraryName(entry.title, file.title),
     );
-    if (file.trackNumber) candidates = candidates.filter(atFilePosition(file));
-    else if (softDiscNumber) {
+    if (file.trackNumber) {
+      const placed = release.tracks.filter(atFilePosition(file));
+      candidates = candidates.filter((entry) => placed.includes(entry));
+      if (!candidates.length) {
+        candidates = placed.filter((entry) => compareSongs(entry, file) === "same");
+      }
+    } else if (softDiscNumber) {
       candidates = candidates.filter((entry) => (entry.mediumNumber || 1) === softDiscNumber);
     }
     if (candidates.length > 1) return null;
@@ -606,7 +611,7 @@ function matchByTitleAndPosition(
     const lengthsAgree =
       !file.durationMs ||
       !track.durationMs ||
-      Math.abs(file.durationMs - track.durationMs) <= LENGTH_TOLERANCE_MS;
+      Math.abs(file.durationMs - track.durationMs) <= MAX_DURATION_GAP_MS;
     if (lengthsAgree) return { release, track };
   }
   return null;
@@ -1040,7 +1045,7 @@ async function resolveTrackMatchWithRetry(
   );
 }
 
-export type TagFillPlan = {
+type TagFillPlan = {
   tags?: Record<string, string | number | string[] | null | undefined>;
   fields?: string[];
   writable?: boolean;
@@ -1091,21 +1096,9 @@ function isValidIsrcTrackMatch(
   file: TagFillFile,
   embeddedTitle: string,
 ): boolean {
-  if (
-    file.durationMs &&
-    track.durationMs &&
-    Math.abs(file.durationMs - track.durationMs) > LENGTH_TOLERANCE_MS
-  ) {
-    return false;
-  }
-  if (
-    embeddedTitle &&
-    !GENERIC_TRACK_TITLE.test(embeddedTitle) &&
-    !isSameLibraryName(track.title, embeddedTitle)
-  ) {
-    return false;
-  }
-  return true;
+  // The ISRC already names the recording, so an unsure title does not contradict it.
+  const title = GENERIC_TRACK_TITLE.test(embeddedTitle) ? null : embeddedTitle;
+  return isSameSongAtPlace(track, { title: title || track.title, durationMs: file.durationMs });
 }
 
 function candidateMatchesAlbumTitle(candidate: NormalizedAlbum, albumTitle: string): boolean {

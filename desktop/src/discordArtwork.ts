@@ -1,8 +1,8 @@
 import { isRecord } from "../../lib/isRecord.ts";
 import { isDiscordArtworkUrl } from "./discordActivity.ts";
 
-export type DiscordCoverSearch = { title: string; artist: string; album?: string };
-export type DiscordFetch = (url: string) => Promise<Response>;
+type DiscordCoverSearch = { title: string; artist: string; album?: string };
+type DiscordFetch = (url: string) => Promise<Response>;
 
 const ARTIST_SEPARATORS = [" feat. ", " ft. ", " featuring ", ", ", " & "];
 const AURRALBRAINZ_BASE = "https://data.aurral.org";
@@ -26,8 +26,6 @@ export const sameDiscordArtist = (credit: string, artist: string | null | undefi
     (value === name || ARTIST_SEPARATORS.some((separator) => value.startsWith(name + separator)))
   );
 };
-
-export const isDiscordCoverUrl = (value: string | null | undefined) => isDiscordArtworkUrl(value);
 
 const defaultFetch: DiscordFetch = (url) =>
   fetch(url, {
@@ -65,12 +63,12 @@ const matchesTrackCover = (
   normalize(item.title) === normalize(title) &&
   sameDiscordArtist(artist, item.artist) &&
   (!wantedAlbum || discordAlbumName(item.album) === wantedAlbum) &&
-  isDiscordCoverUrl(item.cover);
+  isDiscordArtworkUrl(item.cover);
 
 const matchesAlbumCover = (item: CoverCandidate, artist: string, wantedAlbum: string) =>
   sameDiscordArtist(artist, item.artist) &&
   discordAlbumName(item.album) === wantedAlbum &&
-  isDiscordCoverUrl(item.cover);
+  isDiscordArtworkUrl(item.cover);
 
 const pickMatchingCover = (
   entries: unknown[],

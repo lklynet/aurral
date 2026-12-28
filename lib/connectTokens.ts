@@ -1,3 +1,11 @@
+import {
+  base64url,
+  CompactSign,
+  createLocalJWKSet,
+  exportJWK,
+  generateKeyPair,
+  jwtVerify,
+} from "jose";
 import { isRecord } from "./isRecord.ts";
 
 export const CONNECT_SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])?$/;
@@ -39,7 +47,7 @@ export interface TunnelTicketPayload {
   exp: number;
 }
 
-export interface AuthAssertionPayload {
+interface AuthAssertionPayload {
   typ: "aurral-connect-auth";
   iss: string;
   aud: string;
@@ -199,36 +207,15 @@ export function parseFriendLibraryToken(value: unknown): FriendLibraryTokenPaylo
   };
 }
 
-function parseJwsHeader(value: unknown): { alg: "EdDSA"; kid: string; typ: "JWT" } | null {
-  if (!isRecord(value)) return null;
-  if (value.alg !== "EdDSA" || value.typ !== "JWT" || !isNonEmptyString(value.kid, 64)) {
-    return null;
-  }
-  return { alg: "EdDSA", kid: value.kid, typ: "JWT" };
-}
-
 const encoder = new TextEncoder();
-const decoder = new TextDecoder();
 
-export function toBase64Url(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-}
+export const toBase64Url = (bytes: Uint8Array): string => base64url.encode(bytes);
 
 export function fromBase64Url(value: string): Uint8Array<ArrayBuffer> | null {
   if (value === "") return new Uint8Array(0);
   if (!BASE64URL_PATTERN.test(value)) return null;
-  const padded =
-    value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4);
   try {
-    const binary = atob(padded);
-    const buffer = new ArrayBuffer(binary.length);
-    const bytes = new Uint8Array(buffer);
-    for (let index = 0; index < binary.length; index += 1) {
-      bytes[index] = binary.charCodeAt(index);
-    }
-    return bytes;
+    return new Uint8Array(base64url.decode(value));
   } catch {
     return null;
   }
@@ -268,9 +255,8 @@ export async function generateEd25519KeyPair(): Promise<{
   privateJwk: ConnectPrivateJwk;
   publicJwk: ConnectPublicJwk;
 }> {
-  const pair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
-  const exported = await crypto.subtle.exportKey("jwk", pair.privateKey);
-  const parsed = parseConnectPrivateJwk(exported);
+  const pair = await generateKeyPair("EdDSA", { extractable: true });
+  const parsed = parseConnectPrivateJwk(await exportJWK(pair.privateKey));
   if (!parsed) throw new Error("Failed to export Ed25519 key pair");
   const kid = await computeKid(parsed.x);
   return {
@@ -279,9 +265,9 @@ export async function generateEd25519KeyPair(): Promise<{
   };
 }
 
-export async function signConnectToken<T extends object>(
+export async function signConnectToken(
   privateJwkRaw: string | ConnectPrivateJwk,
-  payload: T,
+  payload: object,
 ): Promise<string> {
   const key =
     typeof privateJwkRaw === "string"
@@ -292,79 +278,9 @@ export async function signConnectToken<T extends object>(
         })();
   if (!key) throw new Error("Invalid Connect Ed25519 signing key");
   const kid = key.privateJwk.kid ?? (await computeKid(key.privateJwk.x));
-  const cryptoKey = await crypto.subtle.importKey(
-    "jwk",
-    {
-      kty: key.privateJwk.kty,
-      crv: key.privateJwk.crv,
-      x: key.privateJwk.x,
-      d: key.privateJwk.d,
-    },
-    "Ed25519",
-    false,
-    ["sign"],
-  );
-  const headerPart = toBase64Url(encoder.encode(JSON.stringify({ alg: "EdDSA", typ: "JWT", kid })));
-  const payloadPart = toBase64Url(encoder.encode(JSON.stringify(payload)));
-  const signingInput = encoder.encode(`${headerPart}.${payloadPart}`);
-  const signature = await crypto.subtle.sign("Ed25519", cryptoKey, signingInput);
-  return `${headerPart}.${payloadPart}.${toBase64Url(new Uint8Array(signature))}`;
-}
-
-function decodeJwtSegments(token: string) {
-  const parts = token.split(".");
-  if (parts.length !== 3) return null;
-  const [headerPart, payloadPart, signaturePart] = parts;
-  if (!headerPart || !payloadPart || !signaturePart) return null;
-  const headerBytes = fromBase64Url(headerPart);
-  const payloadBytes = fromBase64Url(payloadPart);
-  const signatureBytes = fromBase64Url(signaturePart);
-  if (!headerBytes || !payloadBytes || !signatureBytes) return null;
-  try {
-    const header = parseJwsHeader(JSON.parse(decoder.decode(headerBytes)));
-    if (!header) return null;
-    const payloadJson: unknown = JSON.parse(decoder.decode(payloadBytes));
-    return { header, payloadJson, signatureBytes, signingInput: `${headerPart}.${payloadPart}` };
-  } catch {
-    return null;
-  }
-}
-
-async function verifyEd25519Signature(
-  key: ConnectPublicJwk,
-  signatureBytes: Uint8Array<ArrayBuffer>,
-  signingInput: string,
-) {
-  try {
-    const cryptoKey = await crypto.subtle.importKey(
-      "jwk",
-      { kty: key.kty, crv: key.crv, x: key.x },
-      "Ed25519",
-      false,
-      ["verify"],
-    );
-    return await crypto.subtle.verify(
-      "Ed25519",
-      cryptoKey,
-      signatureBytes,
-      encoder.encode(signingInput),
-    );
-  } catch {
-    return false;
-  }
-}
-
-function isTokenClaimsValid(
-  payload: { iss: string; aud: string; iat: number; exp: number },
-  options: { expectedIss?: string; expectedAud?: string; nowMs?: number },
-) {
-  const nowSeconds = Math.floor((options.nowMs ?? Date.now()) / 1000);
-  if (payload.exp <= payload.iat) return false;
-  if (payload.exp <= nowSeconds - CLOCK_SKEW_SECONDS) return false;
-  if (payload.iat > nowSeconds + CLOCK_SKEW_SECONDS) return false;
-  if (options.expectedIss && payload.iss !== options.expectedIss) return false;
-  if (options.expectedAud && payload.aud !== options.expectedAud) return false;
-  return true;
+  return new CompactSign(encoder.encode(JSON.stringify(payload)))
+    .setProtectedHeader({ alg: "EdDSA", typ: "JWT", kid })
+    .sign(key.privateJwk);
 }
 
 export async function verifyConnectToken<
@@ -375,15 +291,21 @@ export async function verifyConnectToken<
   parsePayload: (value: unknown) => Payload | null,
   options: { expectedIss?: string; expectedAud?: string; nowMs?: number } = {},
 ): Promise<Payload | null> {
-  const decoded = decodeJwtSegments(token);
-  if (!decoded) return null;
-  const matchedKey = keys.find((candidate) => candidate.kid === decoded.header.kid);
-  if (!matchedKey) return null;
-  if (!(await verifyEd25519Signature(matchedKey, decoded.signatureBytes, decoded.signingInput))) {
-    return null;
-  }
-  const payload = parsePayload(decoded.payloadJson);
-  if (!payload || !isTokenClaimsValid(payload, options)) return null;
+  const nowMs = options.nowMs ?? Date.now();
+  const verified = await jwtVerify(token, createLocalJWKSet({ keys: [...keys] }), {
+    algorithms: ["EdDSA"],
+    typ: "JWT",
+    issuer: options.expectedIss || undefined,
+    audience: options.expectedAud || undefined,
+    clockTolerance: CLOCK_SKEW_SECONDS,
+    currentDate: new Date(nowMs),
+  }).catch(() => null);
+  // jose picks the only key when a token names none, but every Connect token must name its key.
+  if (!verified?.protectedHeader.kid) return null;
+  const payload = parsePayload(verified.payload);
+  if (!payload || payload.exp <= payload.iat) return null;
+  // jose only rejects a future iat when a maximum token age is set.
+  if (payload.iat > Math.floor(nowMs / 1000) + CLOCK_SKEW_SECONDS) return null;
   return payload;
 }
 

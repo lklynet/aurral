@@ -1,4 +1,5 @@
 import { db } from "../../config/db-sqlite.ts";
+import { syncLibraryRollups } from "../../config/library-rollups.ts";
 import { syncArtistGenreIndex } from "../../config/library-genre-index.ts";
 import {
   clearLibraryManagement,
@@ -88,7 +89,11 @@ const repairFileAlbumsStmt = db.prepare<[]>(
 
 function repairLibraryFileAlbums() {
   if (!hasMisfiledFileStmt.get()) return 0;
-  return db.transaction(() => repairFileAlbumsStmt.run().changes)();
+  return db.transaction(() => {
+    const changes = repairFileAlbumsStmt.run().changes;
+    if (changes > 0) syncLibraryRollups(db);
+    return changes;
+  })();
 }
 
 // An album lists its release's tracks and the songs it has files for. One
@@ -100,6 +105,7 @@ const UNFILED_ALBUM_TRACKS = `FROM library_album_tracks AS link
    JOIN library_tracks AS track ON track.id = link.track_id
    WHERE (NOT ${albumIsOwned("album")} OR (json_valid(album.metadata_json)
        AND json_extract(album.metadata_json, '$.trackList.release') IS NOT NULL
+       AND link.saved = 0
        AND json_valid(track.metadata_json)
        AND json_type(track.metadata_json, '$.tags') IS NOT NULL))
      AND NOT EXISTS (
@@ -414,6 +420,7 @@ export function reconcileLibraryAlbums() {
         const tidied = db.transaction(() => {
           const write = plan(album);
           write?.();
+          if (write) syncLibraryRollups(db);
           return Boolean(write);
         })();
         if (tidied) changed += 1;
@@ -459,20 +466,22 @@ export function mergeReleaseKeyedLibraryAlbums() {
   db.transaction(() => {
     for (const pair of pairs) {
       db.prepare<[number, number, number]>(
-        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, monitored, created_at)
-         SELECT ?, link.track_id, link.disc_number, link.track_number, link.monitored, link.created_at
+        `INSERT OR IGNORE INTO library_album_tracks (album_id, track_id, disc_number, track_number, monitored, saved, created_at)
+         SELECT ?, link.track_id, link.disc_number, link.track_number, link.monitored, link.saved, link.created_at
          FROM library_album_tracks AS link
          WHERE link.album_id = ? AND NOT EXISTS (
            SELECT 1 FROM library_album_tracks AS kept WHERE kept.album_id = ? AND kept.track_id = link.track_id
          )`,
       ).run(pair.albumId, pair.duplicateId, pair.albumId);
       db.prepare<[number, number]>(
-        `UPDATE library_album_tracks
-         SET monitored = 1
-         WHERE album_id = ? AND track_id IN (
-           SELECT track_id FROM library_album_tracks WHERE album_id = ? AND monitored = 1
-         )`,
-      ).run(pair.albumId, pair.duplicateId);
+        `UPDATE library_album_tracks AS kept
+         SET monitored = MAX(kept.monitored, merged.monitored), saved = MAX(kept.saved, merged.saved)
+         FROM (
+           SELECT track_id, MAX(monitored) AS monitored, MAX(saved) AS saved
+           FROM library_album_tracks WHERE album_id = ? GROUP BY track_id
+         ) AS merged
+         WHERE kept.album_id = ? AND kept.track_id = merged.track_id`,
+      ).run(pair.duplicateId, pair.albumId);
       db.prepare<[number, number]>(
         "UPDATE library_media_files SET album_id = ? WHERE album_id = ?",
       ).run(pair.albumId, pair.duplicateId);
@@ -486,6 +495,7 @@ export function mergeReleaseKeyedLibraryAlbums() {
       removeLibrarySearchDocument("album", pair.duplicateId);
       touchLibraryAlbum(pair.albumId);
     }
+    syncLibraryRollups(db);
   })();
   for (const pair of pairs) syncLibrarySearchAlbum(pair.albumId);
   invalidateLibraryCache();
@@ -720,7 +730,7 @@ function moveLegacyAlbumPlays(
   }
 }
 
-export type LegacyKeyedMove = {
+type LegacyKeyedMove = {
   fromTrackId: number;
   toTrackId: number;
   fromAlbumId: number | null;
@@ -808,7 +818,6 @@ function splitLegacyAlbums(moves: LegacyKeyedMove[], removedAlbumIds: number[]) 
       )
       .get(album.id, album.id);
     moveLegacyAlbumPlays(album, targets, { final });
-    const monitored = readRawLibraryMetadata(album.metadata_json).monitored === true;
     for (const target of targets) {
       db.prepare<[number, number]>(
         `INSERT INTO library_management
@@ -818,15 +827,6 @@ function splitLegacyAlbums(moves: LegacyKeyedMove[], removedAlbumIds: number[]) 
          ON CONFLICT (entity_kind, entity_id) DO UPDATE SET
            monitor_mode = COALESCE(library_management.monitor_mode, excluded.monitor_mode)`,
       ).run(target.id, album.id);
-      if (monitored) {
-        db.prepare<[number]>(
-          `UPDATE library_albums
-           SET metadata_json = json_set(
-             CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END,
-             '$.monitored', json('true'))
-           WHERE id = ?`,
-        ).run(target.id);
-      }
     }
     if (!final) continue;
     flowPlaylistConfig.repointLibraryAlbum(album.id, firstTarget.id);
@@ -905,6 +905,7 @@ export function splitLegacyKeyedLibraryRows(moves: LegacyKeyedMove[]) {
     splitLegacyTracks(moves, removed.track);
     splitLegacyAlbums(moves, removed.album);
     splitLegacyArtists(moves, removed.artist);
+    syncLibraryRollups(db);
   }).immediate();
   for (const [kind, ids] of Object.entries(removed)) {
     for (const id of ids) removeLibrarySearchDocument(kind, id);

@@ -37,7 +37,7 @@ const [
 
 afterAll(() => cleanupIsolatedState(isolatedState));
 
-const downloadRoot = process.env.WEEKLY_FLOW_FOLDER ?? "";
+const downloadRoot = process.env.LIBRARY_FOLDER ?? "";
 assert.ok(downloadRoot);
 
 const planTrack = (artistName: string, trackName: string) => ({

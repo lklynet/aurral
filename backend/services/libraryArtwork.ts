@@ -170,6 +170,9 @@ const latestScanStmt = db.prepare<[], { completedAt: number | null }>(
   "SELECT MAX(completed_at) AS completedAt FROM library_scan_runs",
 );
 
+// Change this when stored album covers should be made again from their source.
+const COVER_RENDER = 2;
+
 const versionOf = (...parts: unknown[]) =>
   crypto.createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 12);
 
@@ -186,6 +189,7 @@ const albumVersions = (json: string, revision: string) =>
       .map((row) => [
         String(row.id),
         versionOf(
+          COVER_RENDER,
           revision,
           row.files,
           row.bytes,
@@ -267,22 +271,31 @@ export const buildLibraryArtworkUrl = (
 ) =>
   `/api/library/${kind}s/${encodeURIComponent(String(id))}/cover${version ? `?v=${version}` : ""}`;
 
+export function libraryAlbumCoverUrls(albumIds: number[]) {
+  const versions = getLibraryArtworkVersions("album", albumIds);
+  const customArtwork = getCustomArtworkMap("album", albumIds);
+  return new Map(
+    [...versions].map(([albumId, version]) => {
+      const custom = customArtwork.get(albumId);
+      return [
+        Number(albumId),
+        custom
+          ? buildCustomArtworkUrl("album", albumId, custom)
+          : buildLibraryArtworkUrl("album", albumId, version),
+      ];
+    }),
+  );
+}
+
 export function libraryAlbumCoverUrlsByPath(filePaths: readonly string[]) {
   const paths = [...new Set(filePaths)];
   if (!paths.length) return new Map<string, string>();
   const rows = albumsByPathStmt.all(JSON.stringify(paths));
-  const albumIds = [...new Set(rows.map((row) => row.album_id))];
-  const versions = getLibraryArtworkVersions("album", albumIds);
-  const customArtwork = getCustomArtworkMap("album", albumIds);
+  const covers = libraryAlbumCoverUrls([...new Set(rows.map((row) => row.album_id))]);
   return new Map(
-    rows.map(({ path: filePath, album_id: albumId }) => {
-      const custom = customArtwork.get(String(albumId));
-      return [
-        filePath,
-        custom
-          ? buildCustomArtworkUrl("album", albumId, custom)
-          : buildLibraryArtworkUrl("album", albumId, versions.get(String(albumId))),
-      ];
+    rows.flatMap(({ path: filePath, album_id: albumId }) => {
+      const cover = covers.get(albumId);
+      return cover ? [[filePath, cover] as const] : [];
     }),
   );
 }
@@ -290,7 +303,7 @@ export function libraryAlbumCoverUrlsByPath(filePaths: readonly string[]) {
 async function renderCover(buffer: Uint8Array | undefined, contentType: string) {
   if (!buffer?.length || buffer.length > MAX_SOURCE_IMAGE_BYTES) return null;
   try {
-    return await inspectAndOptimizeImageBuffer(buffer, contentType);
+    return await inspectAndOptimizeImageBuffer(buffer, contentType, "cover");
   } catch {
     return null;
   }
@@ -685,8 +698,11 @@ async function isAurralCover(filePath: string) {
 }
 
 async function moveWithoutReplacing(from: string, to: string) {
+  const link = await fs.readlink(from).catch(() => null);
   try {
-    await fs.copyFile(from, to, constants.COPYFILE_EXCL);
+    // Copying a link would follow it, which fails when it is broken.
+    if (link) await fs.symlink(link, to);
+    else await fs.copyFile(from, to, constants.COPYFILE_EXCL);
   } catch (error) {
     if (asAppError(error)?.code === "EEXIST") return;
     throw error;

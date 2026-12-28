@@ -44,7 +44,7 @@ import {
   safeWsCloseReason,
 } from "../../lib/connectTunnel.ts";
 
-export interface RelayOptions {
+interface RelayOptions {
   connectDomain?: string;
   appOrigin?: string;
   hubOrigin?: string;
@@ -999,8 +999,6 @@ export function createRelayServer(options: RelayOptions = {}) {
   expiryTimer.unref();
 
   return {
-    server,
-    activeTunnelCount: () => tunnelsBySlug.size,
     hasTunnel: (slug: string) => tunnelsBySlug.has(slug),
     async listen(port = 0, host = "127.0.0.1") {
       await new Promise<void>((resolve, reject) => {

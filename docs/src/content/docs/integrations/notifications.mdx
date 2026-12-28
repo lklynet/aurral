@@ -10,6 +10,7 @@ Aurral can send a notification for these events:
 - **Request made**: a user requested an album.
 - **Request available**: a requested album was downloaded, or was already on disk.
 - **Artist added**: a user added an artist to the Library.
+- **Album added**: Aurral finished downloading an album, whether someone requested it or artist monitoring picked it up. An album with a track Aurral couldn’t find is not announced until that track arrives.
 - **Track added**: Aurral filed a downloaded track in the Library. This fires once per track, including flow tracks.
 
 Aurral sends notifications through webhooks. Each webhook has its own event switches, and Aurral does not send an event that is turned off.
@@ -27,18 +28,18 @@ Give each receiver only the events it needs. For example, a Discord webhook can 
 
 The body can use these placeholders:
 
-| Placeholder                 | Value                                                                                      |
-| --------------------------- | ------------------------------------------------------------------------------------------ |
-| `$title`                    | A short heading, such as `Aurral – Request`                                                |
-| `$message`                  | A ready-made sentence describing the event                                                 |
-| `$event`                    | The event name, such as `notifyTrackAdded`                                                 |
-| `$artistName`, `$albumName` | The artist and album                                                                       |
-| `$trackName`                | The track, for **Track added**                                                             |
-| `$path`                     | The track file, for **Track added**                                                        |
-| `$albumPath`                | The folder holding the files, for **Track added** and for albums Aurral downloaded         |
-| `$username`, `$userId`      | The user who requested the album or added the artist                                       |
-| `$flowName`                 | The playlist name, for **Flow finished**                                                   |
-| `$flowPath`                 | The media path. For a flow, `_flows/<flow-id>`. For a static playlist, the Library folder. |
+| Placeholder                 | Value                                                                                             |
+| --------------------------- | ------------------------------------------------------------------------------------------------- |
+| `$title`                    | A short heading, such as `Aurral – Request`                                                       |
+| `$message`                  | A ready-made sentence describing the event                                                        |
+| `$event`                    | The event name, such as `notifyTrackAdded`                                                        |
+| `$artistName`, `$albumName` | The artist and album                                                                              |
+| `$trackName`                | The track, for **Track added**                                                                    |
+| `$path`                     | The track file, for **Track added**                                                               |
+| `$albumPath`                | The folder holding the files, for **Track added**, **Album added** and requests Aurral downloaded |
+| `$username`, `$userId`      | The user who requested the album or added the artist                                              |
+| `$flowName`                 | The playlist name, for **Flow finished**                                                          |
+| `$flowPath`                 | The media path. For a flow, `_flows/<flow-id>`. For a static playlist, the Library folder.        |
 
 A placeholder that doesn't apply to an event is empty. Paths are the paths Aurral sees. If the receiver runs in another container, mount the Library folder at the same path there, or rewrite the prefix in the receiver.
 
@@ -86,7 +87,7 @@ import:
 Then have Aurral tell beets when an album lands:
 
 1. Run a small service next to beets that turns an HTTP request into a command, such as [webhook](https://github.com/adnanh/webhook). Have it run `beet import -q` on the folder it receives.
-2. Add an Aurral webhook pointing at that service with the body `{"folder":"$albumPath"}`, and turn on **Request available**.
+2. Add an Aurral webhook pointing at that service with the body `{"folder":"$albumPath"}`, and turn on **Album added**.
 
 Aurral watches the Library folder and picks up the new tags on its own. If the folder isn't watched, have the service call `POST /api/library/refresh` with the admin API key after beets finishes. See [API overview](/api/overview/).
 

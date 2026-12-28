@@ -1,13 +1,12 @@
 import Database from "better-sqlite3";
 import path from "path";
 import fs from "fs";
-import { SCHEMA_VERSION, missingUpgradeSteps } from "./upgrade-gate.ts";
-import { migrateToJobQueue } from "./job-queue-migration.ts";
-import { convertLidarrLibrary } from "./lidarr-conversion.ts";
+import { SCHEMA_VERSION, needsOlderAurral } from "./upgrade-gate.ts";
 import { migrate } from "./migrations.ts";
 import { initializeLibrarySearchIndex } from "./library-search-index.ts";
 import { initializeLibraryGenreIndex } from "./library-genre-index.ts";
 import { initializeLibraryRevision } from "./library-revision.ts";
+import { initializeLibraryRollups } from "./library-rollups.ts";
 import { syncDownloadFolderPath } from "../services/downloadFolderConfig.ts";
 import { databaseOnlyInLegacyDataDir, ensureDataDir, resolveAurralDbPath } from "./data-dir.ts";
 import { asAppError } from "../../lib/errors.ts";
@@ -22,7 +21,7 @@ if (databaseOnlyInLegacyDataDir()) {
   process.exit(1);
 }
 
-const DATA_DIR = ensureDataDir();
+ensureDataDir();
 
 const DB_PATH = resolveAurralDbPath();
 
@@ -58,14 +57,12 @@ db.transaction = (fn) => {
 };
 
 function prepareDatabase() {
-  const missingSteps = missingUpgradeSteps(db);
-  if (missingSteps.length) {
+  if (needsOlderAurral(db)) {
     console.error(
       [
-        "Aurral 3 can't open this database yet. It was last used by an Aurral 2 that didn't finish upgrading it.",
-        "Start ghcr.io/lklynet/aurral:2 with this data folder, wait a few minutes for it to finish starting up, then start Aurral 3 again.",
-        "Aurral 3 didn't change anything.",
-        `Missing: ${missingSteps.join(", ")}`,
+        "This version of Aurral can't open this database yet. It was last used by a version from before 3.0.",
+        "Start Aurral 3.5 (ghcr.io/lklynet/aurral:3.5) with this data folder, wait a few minutes for it to finish starting up, then start this version again.",
+        "Aurral didn't change anything.",
       ].join("\n"),
     );
     process.exit(1);
@@ -83,33 +80,24 @@ function prepareDatabase() {
     }
   }
 
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS settings (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    );
-  `);
-  db.prepare(
-    "INSERT INTO settings (key, value) VALUES ('schemaVersion', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-  ).run(String(SCHEMA_VERSION));
-
-  migrateToJobQueue(db, DATA_DIR);
-  try {
-    convertLidarrLibrary(db, DATA_DIR);
-  } catch (error) {
-    console.error(
-      [
-        "Aurral 3 couldn't convert the Library that Lidarr ran, so it stopped before changing anything.",
-        `A copy of the database from before is in ${DATA_DIR}. Report this at https://github.com/lklynet/aurral/issues with the error below.`,
-      ].join("\n"),
-      error,
-    );
-    process.exit(1);
-  }
-  migrate(db);
+  // One transaction, so a first start that is cut off leaves an empty database, not one that
+  // looks older than 3.0.
+  db.transaction(() => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+    `);
+    db.prepare(
+      "INSERT INTO settings (key, value) VALUES ('schemaVersion', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    ).run(String(SCHEMA_VERSION));
+    migrate(db);
+  })();
   initializeLibraryGenreIndex(db);
   initializeLibrarySearchIndex(db);
   initializeLibraryRevision(db);
+  initializeLibraryRollups(db);
 }
 
 // The web process prepares the database before it starts any background worker, and a

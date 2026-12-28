@@ -1,11 +1,8 @@
-import { randomUUID } from "crypto";
 import pMap, { pMapSkip } from "p-map";
 import * as v from "valibot";
 import { dbOps } from "../../db/helpers/index.ts";
 import type { ArtistMatchFields } from "../../../lib/artistMatch.ts";
 
-export const DISCOVERY_QUALITY_INITIAL = "initial";
-export const DISCOVERY_QUALITY_ENRICHING = "enriching";
 export const DISCOVERY_QUALITY_ENRICHED = "enriched";
 
 const DISCOVERY_NETWORK_CONCURRENCY = 6;
@@ -17,7 +14,7 @@ export const DISCOVERY_REFRESH_MS = 7 * 24 * 60 * 60 * 1000;
 export const getDiscoveryRecommendationPoolLimit = () => DISCOVERY_RECOMMENDATIONS_MAX;
 
 export const DISCOVERY_MODES = ["safer", "balanced", "deeper"] as const;
-export type DiscoveryMode = (typeof DISCOVERY_MODES)[number];
+type DiscoveryMode = (typeof DISCOVERY_MODES)[number];
 const discoveryModeSchema = v.picklist(DISCOVERY_MODES);
 const discoveryModeKey = (userId: number) => `user:${userId}:discoveryMode`;
 
@@ -116,8 +113,6 @@ const getDiscoveryCandidateLimit = () =>
     ),
   );
 
-export const createDiscoveryRunId = () => randomUUID();
-
 export const getDiscoveryNetworkConcurrency = () => DISCOVERY_NETWORK_CONCURRENCY;
 
 export const interleaveLists = <T extends {} | null>(...lists: T[][]) => {
@@ -175,7 +170,7 @@ export const normalizeSeedTagList = (tags: unknown) =>
     )
     .filter(Boolean);
 
-export const INHERITED_TAG_MINIMUM = 3;
+const INHERITED_TAG_MINIMUM = 3;
 
 export const canInheritTagsFromSeeds = (item: {
   candidateTagsHydrated?: boolean;

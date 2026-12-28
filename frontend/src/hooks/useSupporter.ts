@@ -5,6 +5,9 @@ import { queryClient, queryKeys } from "../queryClient.ts";
 import { settingsClient } from "../utils/api/clients/settings.ts";
 
 const client = settingsClient.supporter;
+const checkout = import.meta.env.VITE_SUPPORTER_CHECKOUT_URL;
+
+export const supporterCheckoutUrl = checkout?.startsWith("https://") ? checkout : null;
 
 export function useSupporter(enabled = true) {
   const { user, hasFeature } = useAuth();

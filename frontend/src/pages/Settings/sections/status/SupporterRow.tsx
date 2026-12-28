@@ -1,7 +1,11 @@
 import { useState } from "react";
 import { LibraryItemMenu } from "../../../../components/LibraryItemMenu";
 import { MoreHorizontal } from "../../../../components/icons";
-import { useSupporter, useUpdateSupporter } from "../../../../hooks/useSupporter";
+import {
+  supporterCheckoutUrl,
+  useSupporter,
+  useUpdateSupporter,
+} from "../../../../hooks/useSupporter";
 import { getApiErrorMessage } from "../../../../utils/api/errors";
 import { SettingsNote, SettingsRow } from "../../SettingsLayout";
 
@@ -69,6 +73,16 @@ export function SupporterRow() {
   if (!editing)
     return (
       <SettingsRow label="Support Aurral">
+        {supporterCheckoutUrl && (
+          <a
+            className="btn btn-ghost btn-sm supporter-enter"
+            href={supporterCheckoutUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Get a key · $25
+          </a>
+        )}
         <button
           type="button"
           className="btn btn-ghost btn-sm supporter-enter"

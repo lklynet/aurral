@@ -47,6 +47,7 @@ function playlistItem(picker: Picker, move: boolean): LibraryMenuItem | null {
     id: move ? "move-to-playlist" : "add-to-playlist",
     label: move ? "Move to playlist" : "Add to playlist",
     icon: move ? ListMusic : Plus,
+    ...(!move && { addToPlaylist: select, excludedPlaylistIds: picker.excludedPlaylistIds }),
     submenuContent: ({ closeMenu }) => (
       <TrackPlaylistPickerContent
         {...props}
@@ -199,13 +200,16 @@ export function songLinks(track: Song) {
   return { artistLink: getTrackArtistLink(item), albumLink: getTrackAlbumLink(item) };
 }
 
-export function useSongMenu(excludedPlaylistIds?: string[]) {
+export function useSongMenu(
+  excludedPlaylistIds?: string[],
+  downloadScopeKey?: string | number | null,
+) {
   const save = useTrackSaveActions();
   const share = useShareMenuItem();
   const tasteItem = useTasteMenuItem();
   const { trackDownloadMenuItem } = useDeviceDownload();
   const queueItems = useQueueTrackActions();
-  const getDownload = useTrackDownload();
+  const getDownload = useTrackDownload(downloadScopeKey);
   const pluginItems = usePluginActions();
   return function songMenu(
     track: Song,

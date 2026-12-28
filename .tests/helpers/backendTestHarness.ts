@@ -83,8 +83,7 @@ type IsolatedStatePaths = Awaited<ReturnType<typeof createIsolatedStateDir>>;
 export function applyIsolatedBackendEnv(paths: IsolatedStatePaths) {
   process.env.AURRAL_DATA_DIR = paths.dataDir;
   process.env.AURRAL_DB_PATH = paths.dbPath;
-  process.env.WEEKLY_FLOW_FOLDER = join(paths.baseDir, "weekly-flow");
-  process.env.DOWNLOAD_FOLDER = join(paths.baseDir, "downloads");
+  process.env.LIBRARY_FOLDER = join(paths.baseDir, "weekly-flow");
   process.env.NODE_ENV = "test";
 }
 
@@ -102,7 +101,8 @@ export async function cleanupIsolatedState(paths: IsolatedStatePaths) {
     const { db } = await import("../../backend/config/db-sqlite.ts");
     if (db.open) db.close();
   } catch {}
-  await rm(paths.baseDir, { recursive: true, force: true });
+  // Windows can't delete a file while ffmpeg still measures its loudness after an import.
+  await rm(paths.baseDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
 
 export async function setupIsolatedBackend<Modules extends unknown[]>(

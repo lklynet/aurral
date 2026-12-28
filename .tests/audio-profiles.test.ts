@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync } from "node:fs";
+import { createCipheriv } from "node:crypto";
+import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, test, vi } from "vite-plus/test";
 import { cleanupIsolatedState, setupIsolatedBackend } from "./helpers/backendTestHarness.ts";
@@ -413,6 +414,73 @@ test("fast decoders handle FLAC, WAV, AIFF, MP3, Opus, Ogg and M4A fallback dete
     assert.equal(Buffer.compare(opusFirst.result.data, opusSecond.result.data), 0);
   } finally {
     await analyzer.free();
+  }
+});
+
+test("a FLAC with a damaged section still gets its tempo without FFmpeg", async () => {
+  const file = encodeBeat("damaged.flac", []);
+  const audio = readFileSync(file);
+  audio.fill(0, Math.floor(audio.length / 2), Math.floor(audio.length / 2) + 20_000);
+  writeFileSync(file, audio);
+  const analyzer = createAnalyzer();
+  try {
+    const res = await analyzer(file, new AbortController().signal, 24_000);
+    assert.ok(res?.result);
+    assert.equal(res.cpuMs, 0);
+    assert.ok(Math.abs(res.result.bpm - 120) < 2, `bad bpm ${res.result.bpm}`);
+  } finally {
+    await analyzer.free();
+  }
+});
+
+const NOISE_SECONDS = 4;
+const NOISE_SAMPLES = ANALYSIS_RATE * NOISE_SECONDS;
+
+// Loud noise is stored as is, so these samples reach the file as a false frame
+// header with a valid checksum. The noise is the same on every run.
+function encodeNoise(name: string, falseHeader: number[] = []) {
+  const zeros = Buffer.alloc(NOISE_SAMPLES * 2);
+  const pcm = createCipheriv("aes-128-ctr", Buffer.alloc(16), Buffer.alloc(16)).update(zeros);
+  for (let at = 1000; at < pcm.length; at += 20_000) pcm.set(falseHeader, at);
+  const raw = join(state.baseDir, `${name}.raw`);
+  const file = join(state.baseDir, `${name}.flac`);
+  writeFileSync(raw, pcm.swap16());
+  const input = ["-f", "s16le", "-ar", String(ANALYSIS_RATE), "-ac", "1", "-i", raw];
+  execFileSync("ffmpeg", ["-v", "error", "-y", ...input, file]);
+  return file;
+}
+
+async function countDecodedSamples(file: string) {
+  const decoder = createFastDecoder();
+  const mono = new Float32Array(NOISE_SAMPLES * 2);
+  const sink = new PcmSink(mono, new Float32Array(NOISE_SAMPLES), 0, NOISE_SAMPLES);
+  sink.reset(NOISE_SAMPLES);
+  try {
+    const session = await decoder.openFast(file, 0, NOISE_SECONDS, sink);
+    assert.ok(session);
+    await session.fillTo(NOISE_SAMPLES);
+    session.close();
+    return sink.outIdx;
+  } finally {
+    await decoder.free();
+  }
+}
+
+test("a FLAC keeps every sample when its audio contains bytes that look like a frame", async () => {
+  const falseHeader = [0xff, 0xf8, 0xc5, 0x08, 0x7b, 0x09];
+  const file = encodeNoise("false-frames", falseHeader);
+  assert.ok(readFileSync(file).includes(Buffer.from(falseHeader)));
+  assert.equal(await countDecodedSamples(file), NOISE_SAMPLES);
+});
+
+test("a FLAC with a missing piece keeps the audio after it", async () => {
+  const file = encodeNoise("missing-piece");
+  const audio = readFileSync(file);
+  // Each of these leaves a cut frame that silences the decoder until it's reset.
+  for (const at of [16_000, 34_000, 53_000]) {
+    writeFileSync(file, Buffer.concat([audio.subarray(0, at), audio.subarray(at + 100)]));
+    const decoded = await countDecodedSamples(file);
+    assert.ok(decoded > NOISE_SAMPLES * 0.5, `only ${decoded} samples after a cut at ${at}`);
   }
 });
 

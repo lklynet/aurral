@@ -10,7 +10,7 @@ import { getFileExtension, getPathParts } from "../trackMatching/candidateNormal
 import { coreAlbumTitle } from "../trackMatching/titleText.ts";
 import { isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
 
-export interface TrackSearchContext {
+interface TrackSearchContext {
   artistName?: string | null;
   albumName?: string | null;
   trackName?: string | null;
@@ -64,19 +64,12 @@ interface SearchTier {
 
 type ResolvedSearchContext = ReturnType<typeof readTrackSearchContext>;
 
-export function bypassBannedArtistTerm(name: string | null | undefined) {
-  const trimmed = String(name || "").trim();
-  if (!trimmed || trimmed.length < 2) {
-    return trimmed;
-  }
-  return trimmed
+export const bypassBannedArtistTerm = (name: string | null | undefined) =>
+  String(name || "")
+    .trim()
     .split(/\s+/)
-    .map((word) => {
-      if (!word || word.startsWith("*") || word.length < 3) return word;
-      return `*${word.slice(1)}`;
-    })
+    .map((word) => (word.startsWith("*") || word.length < 3 ? word : `*${word.slice(1)}`))
     .join(" ");
-}
 
 function stripParenthetical(value: string) {
   return String(value || "")
@@ -85,66 +78,38 @@ function stripParenthetical(value: string) {
     .trim();
 }
 
+const tidy = (value: string) => value.replace(/\s+/g, " ").trim();
+
 export function stripReleaseTypeSuffix(value: string | null | undefined) {
   const text = String(value || "").trim();
-  if (!text) return "";
   const stripped = text
     .replace(/\s+(?:-|–|—)\s+(?:single|ep|album)\s*$/i, "")
-    .replace(/\s+[[(](?:single|ep|album)[)\]]\s*$/i, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return stripped || text;
+    .replace(/\s+[[(](?:single|ep|album)[)\]]\s*$/i, "");
+  return tidy(stripped) || text;
 }
 
 export function stripVersionSuffix(value: string | null | undefined) {
   const text = String(value || "").trim();
-  if (!text) return "";
-  const stripped = text
-    .replace(
-      /\s+(?:-|–|—)\s+[^-–—]*\b(?:mix|edit|version|remaster(?:ed)?|radio|extended|instrumental|acoustic|live|demo|mono|stereo)\b[^-–—]*$/i,
-      "",
-    )
-    .replace(/\s+/g, " ")
-    .trim();
-  return stripped || text;
+  const stripped = text.replace(
+    /\s+(?:-|–|—)\s+[^-–—]*\b(?:mix|edit|version|remaster(?:ed)?|radio|extended|instrumental|acoustic|live|demo|mono|stereo)\b[^-–—]*$/i,
+    "",
+  );
+  return tidy(stripped) || text;
 }
 
 function uniqueQueries(values: Array<string | null | undefined>, limit = 12) {
-  const seen = new Set();
-  const queries = [];
+  const queries = new Map<string, string>();
   for (const value of values) {
-    const query = String(value || "")
-      .trim()
-      .replace(/\s+/g, " ");
-    if (!query) continue;
-    const key = query.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    queries.push(query);
+    const query = tidy(String(value || ""));
+    if (query && !queries.has(query.toLowerCase())) queries.set(query.toLowerCase(), query);
   }
-  return queries.slice(0, limit);
+  return [...queries.values()].slice(0, limit);
 }
 
 function buildTrackQueryVariants(trackName: string | null | undefined) {
   const raw = String(trackName || "").trim();
-  if (!raw) return [];
-  const variants = [raw];
-  const stripped = stripParenthetical(raw);
-  if (stripped && stripped.toLowerCase() !== raw.toLowerCase()) {
-    variants.push(stripped);
-  }
-  const normalized = stripVersionSuffix(raw);
-  if (normalized && normalized.toLowerCase() !== raw.toLowerCase()) {
-    variants.push(normalized);
-  }
-  if (raw.includes("/")) {
-    const slashParts = raw
-      .split("/")
-      .map((entry) => stripParenthetical(entry))
-      .filter(Boolean);
-    variants.push(...slashParts);
-  }
-  return uniqueQueries(variants);
+  const parts = raw.includes("/") ? raw.split("/").map(stripParenthetical) : [];
+  return uniqueQueries([raw, stripParenthetical(raw), stripVersionSuffix(raw), ...parts]);
 }
 
 // Soulseek splits file paths into words at every character that is not a
@@ -158,23 +123,7 @@ function soulseekQueryText(value: string | null | undefined) {
 }
 
 const VOLUME_PATTERN = /\b(vol(?:ume)?\.?)\s*(\d{1,2}|[ivx]{1,4})\b/iu;
-const ROMAN_NUMERALS = [
-  "i",
-  "ii",
-  "iii",
-  "iv",
-  "v",
-  "vi",
-  "vii",
-  "viii",
-  "ix",
-  "x",
-  "xi",
-  "xii",
-  "xiii",
-  "xiv",
-  "xv",
-];
+const ROMAN_NUMERALS = "i ii iii iv v vi vii viii ix x xi xii xiii xiv xv".split(" ");
 
 // "Vol. 2" is also written "Volume II"; folders use either.
 function volumeVariant(value: string | null | undefined) {
@@ -295,18 +244,15 @@ function alternateTrackQueries(ctx: ResolvedSearchContext) {
 // Keeps each query once, in the first tier that asks it, and numbers the
 // remaining tiers in order.
 function orderTiers(tiers: SearchTier[]) {
-  const seen = new Set();
+  const seen = new Set<string>();
+  const isNew = (query: string) => {
+    const key = query.toLowerCase();
+    if (seen.has(key) || !query.split(" ").some((word) => word.length > 1)) return false;
+    seen.add(key);
+    return true;
+  };
   return tiers
-    .map((tier) => ({
-      ...tier,
-      queries: tier.queries.filter((query) => {
-        const text = String(query || "");
-        const key = text.toLowerCase();
-        if (!key || seen.has(key) || !text.split(" ").some((word) => word.length > 1)) return false;
-        seen.add(key);
-        return true;
-      }),
-    }))
+    .map((tier) => ({ ...tier, queries: tier.queries.filter(isNew) }))
     .filter((tier) => tier.queries.length > 0)
     .map((tier, index) => ({ tier: index, ...tier }));
 }
@@ -475,53 +421,41 @@ export function compareSoulseekPeers(left: SoulseekSearchItem, right: SoulseekSe
   );
 }
 
-function matchAttemptKey<T extends { raw?: { user?: unknown; file?: unknown } | null }>(match: T) {
-  const user = String(match.raw?.user || "")
-    .trim()
-    .toLowerCase();
-  const file = String(match.raw?.file || "")
-    .trim()
-    .toLowerCase();
-  return { user, key: `${user}\0${file}` };
-}
-
-function appendDistinctUserAttempts<T extends { raw?: { user?: unknown; file?: unknown } | null }>(
+// The best attempts, spread out: at most one per group first, then the rest in
+// order. An item without a group only joins the second pass.
+export function pickDiverse<T>(
   ranked: T[],
-  max: number,
-  selected: T[],
-  seenKeys: Set<string>,
+  limit: number,
+  keyOf: (item: T) => string,
+  groupOf: (item: T) => string | null,
 ) {
-  const seenUsers = new Set<string>();
-  for (const match of ranked) {
-    if (selected.length >= max) break;
-    const { user, key } = matchAttemptKey(match);
-    if (!key || seenKeys.has(key) || !user || seenUsers.has(user)) continue;
-    seenKeys.add(key);
-    seenUsers.add(user);
-    selected.push(match);
+  const picked = new Map<string, T>();
+  const groups = new Set<string>();
+  for (const spread of [true, false]) {
+    for (const item of ranked) {
+      if (picked.size >= limit) break;
+      const key = keyOf(item);
+      const group = spread ? groupOf(item) : null;
+      if (picked.has(key) || (spread && (group === null || groups.has(group)))) continue;
+      if (group !== null) groups.add(group);
+      picked.set(key, item);
+    }
   }
+  return [...picked.values()];
 }
 
-// Keeps candidate diversity: at most one attempt per user first, then
-// additional files as needed.
 export function selectRankedMatchAttempts<
   T extends { raw?: { user?: unknown; file?: unknown } | null },
->(matches: T[] | null | undefined, limit = 5) {
-  const ranked = Array.isArray(matches) ? matches : [];
-  const max = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.floor(Number(limit)) : 5;
-  if (ranked.length <= max) return ranked.slice(0, max);
-
-  const selected: T[] = [];
-  const seenKeys = new Set<string>();
-  appendDistinctUserAttempts(ranked, max, selected, seenKeys);
-
-  for (const match of ranked) {
-    if (selected.length >= max) break;
-    const { key } = matchAttemptKey(match);
-    if (!key || seenKeys.has(key)) continue;
-    seenKeys.add(key);
-    selected.push(match);
-  }
-
-  return selected;
+>(matches: T[], limit = 5) {
+  if (matches.length <= limit) return matches;
+  const text = (value: unknown) =>
+    String(value || "")
+      .trim()
+      .toLowerCase();
+  return pickDiverse(
+    matches,
+    limit,
+    ({ raw }) => `${text(raw?.user)}\0${text(raw?.file)}`,
+    ({ raw }) => text(raw?.user) || null,
+  );
 }

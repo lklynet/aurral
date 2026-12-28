@@ -26,8 +26,8 @@ export function createRequestFailureLogger(log: Pick<typeof logger, "error"> = l
   return createMiddleware<AppEnv>(async (c, next) => {
     await next();
     const { status } = c.res;
-    const { path } = c.req;
     if (status < 500 || c.req.raw.signal.aborted) return;
+    const { path } = c.req;
     if (!path.startsWith("/api/") && path !== "/rest" && !path.startsWith("/rest/")) return;
     const reason = await responseReason(c.res);
     log.error("http", "Request failed", {

@@ -24,7 +24,7 @@ const MAX_BROKEN_IN_A_ROW = 3;
 const MAX_LOG_LINE = 2000;
 const ENV_KEYS = ["PATH", "HOME", "TZ", "LANG", "NODE_OPTIONS", "NODE_EXTRA_CA_CERTS"];
 
-export type PluginRequest = { path: string; input: unknown };
+type PluginRequest = { path: string; input: unknown };
 
 export class PluginError extends Error {}
 

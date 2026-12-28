@@ -2,62 +2,36 @@
 // Copyright 2021 UnderMybrella
 // See the LICENSE file for the full MIT license terms.
 
-import type { Analysis, Interval, LinkedAnalysis, Quantum, Segment } from "./types.ts";
-
-function link<T extends Interval>(input: T[]) {
-  const quanta = input.map((q, which): T & Quantum => ({
-    ...q,
-    which,
-    prev: null,
-    next: null,
-    overlappingSegments: [],
-  }));
-  for (const [i, q] of quanta.entries()) {
-    q.prev = quanta[i - 1] ?? null;
-    q.next = quanta[i + 1] ?? null;
-  }
-  return quanta;
-}
+import type { Analysis, Beat, Interval, LinkedSegment, Segment } from "./types.ts";
 
 export default function remixTrack(data: Analysis) {
-  const trackAnalysis: LinkedAnalysis = {
-    sections: link(data.sections),
-    bars: link(data.bars),
-    beats: link(data.beats).map((q) =>
-      Object.assign(q, { reach: 0, neighbors: [], all_neighbors: [] }),
-    ),
-    tatums: link(data.tatums),
-    segments: link(data.segments),
-  };
-  connectQuanta(trackAnalysis, "sections", "bars");
-  connectQuanta(trackAnalysis, "bars", "beats");
-  connectQuanta(trackAnalysis, "beats", "tatums");
-  connectQuanta(trackAnalysis, "tatums", "segments");
+  const beats = data.beats.map((beat, which): Beat => ({
+    ...beat,
+    which,
+    overlappingSegments: [],
+    reach: 0,
+    neighbors: [],
+    all_neighbors: [],
+  }));
+  const segments = data.segments.map((segment, which) => ({ ...segment, which }));
 
-  connectFirstOverlappingSegment(trackAnalysis, "bars");
-  connectFirstOverlappingSegment(trackAnalysis, "beats");
-  connectFirstOverlappingSegment(trackAnalysis, "tatums");
-
-  connectAllOverlappingSegments(trackAnalysis, "bars");
-  connectAllOverlappingSegments(trackAnalysis, "beats");
-  connectAllOverlappingSegments(trackAnalysis, "tatums");
-
-  filterSegments(trackAnalysis);
-  return { analysis: trackAnalysis };
+  indexBeatsInBars(data.bars, beats);
+  connectOverlappingSegments(beats, segments);
+  // Neighbors score the adjusted durations using the overlaps from the original grid.
+  adjustSegmentDurations(segments);
+  return { analysis: { beats } };
 }
 
-function filterSegments(trackAnalysis: LinkedAnalysis) {
+function adjustSegmentDurations(segments: Segment[]) {
   const threshold = 0.3;
-  const fsegs: LinkedAnalysis["segments"] = [];
-  for (const seg of trackAnalysis.segments) {
-    const last = fsegs.at(-1);
+  let last: Segment | undefined;
+  for (const seg of segments) {
     if (last && isSimilar(seg, last) && seg.confidence < threshold) {
       last.duration += seg.duration;
     } else {
-      fsegs.push(seg);
+      last = seg;
     }
   }
-  trackAnalysis.fsegments = fsegs;
 }
 
 function isSimilar(seg1: Segment, seg2: Segment) {
@@ -79,76 +53,34 @@ function euclidean_distance(v1: number[], v2: number[]) {
   return Math.sqrt(sum);
 }
 
-function connectQuanta(
-  trackAnalysis: LinkedAnalysis,
-  parent: keyof Analysis,
-  child: keyof Analysis,
-) {
+function indexBeatsInBars(bars: Interval[], beats: Beat[]) {
   let last = 0;
-  const qparents = trackAnalysis[parent];
-  const qchildren = trackAnalysis[child];
-
-  for (const qparent of qparents) {
-    qparent.children = [];
-
-    for (let j = last; j < qchildren.length; j++) {
-      const qchild = qchildren[j];
-      if (!qchild) break;
-      if (qchild.start >= qparent.start && qchild.start < qparent.start + qparent.duration) {
-        qchild.parent = qparent;
-        qchild.indexInParent = qparent.children.length;
-        qparent.children.push(qchild);
+  for (const bar of bars) {
+    let index = 0;
+    for (let j = last; j < beats.length; j++) {
+      const beat = beats[j];
+      if (!beat) break;
+      if (beat.start >= bar.start && beat.start < bar.start + bar.duration) {
+        beat.indexInParent = index++;
         last = j;
-      } else if (qchild.start > qparent.start) {
+      } else if (beat.start > bar.start) {
         break;
       }
     }
   }
 }
 
-// connects a quanta with the first overlapping segment
-function connectFirstOverlappingSegment(
-  trackAnalysis: LinkedAnalysis,
-  quanta_name: keyof Analysis,
-) {
+function connectOverlappingSegments(beats: Beat[], segments: LinkedSegment[]) {
   let last = 0;
-  const quanta = trackAnalysis[quanta_name];
-  const segs = trackAnalysis.segments;
-
-  for (const q of quanta) {
-    for (let j = last; j < segs.length; j++) {
-      const qseg = segs[j];
-      if (!qseg) break;
-      if (qseg.start >= q.start) {
-        q.oseg = qseg;
-        last = j;
-        break;
-      }
-    }
-  }
-}
-
-function connectAllOverlappingSegments(trackAnalysis: LinkedAnalysis, quanta_name: keyof Analysis) {
-  let last = 0;
-  const quanta = trackAnalysis[quanta_name];
-  const segs = trackAnalysis.segments;
-
-  for (const q of quanta) {
-    q.overlappingSegments = [];
-
-    for (let j = last; j < segs.length; j++) {
-      const qseg = segs[j];
-      if (!qseg) break;
-      // seg starts before quantum so no
-      if (qseg.start + qseg.duration < q.start) {
-        continue;
-      }
-      // seg starts after quantum so no
-      if (qseg.start > q.start + q.duration) {
-        break;
-      }
+  for (const beat of beats) {
+    for (let j = last; j < segments.length; j++) {
+      const segment = segments[j];
+      if (!segment) break;
+      // Segments that just touch a beat boundary count as overlaps.
+      if (segment.start + segment.duration < beat.start) continue;
+      if (segment.start > beat.start + beat.duration) break;
       last = j;
-      q.overlappingSegments.push(qseg);
+      beat.overlappingSegments.push(segment);
     }
   }
 }
