@@ -28,12 +28,7 @@ import { buildImageProxyUrl } from "../imageProxyService.ts";
 import { getSimilarArtists } from "../musicDataSource/index.ts";
 import { getTopPlayedArtists } from "../playEventService.ts";
 import { getLinkedDeezerArtistId } from "../providers/metadataMappers.ts";
-import {
-  getArtistByMbid,
-  getRecordingAudioHints,
-  getRelatedTracks,
-} from "../providers/metadataProvider.ts";
-import { rerankByCatalogAudioHints } from "../discovery/catalogAudioHints.ts";
+import { getArtistByMbid, getRelatedTracks } from "../providers/metadataProvider.ts";
 import { readProfiles } from "../audioProfiles/readProfiles.ts";
 import { addLibrarySample, soundMatches } from "../soundGroups/neighbors.ts";
 import { closeDistance, nearestDistance, normalize } from "../soundGroups/profile.ts";
@@ -50,7 +45,6 @@ const CLOSE_ARTISTS = 300;
 const PICKED_ARTISTS = 20;
 // Set against 1 / (5 + rank) for a song people play alongside the playlist's.
 const TOP_SONG_SCORE = 0.15;
-const MAX_SOUND_RANKED = 90;
 const PLAYLIST_ARTIST_FIT = 0.7;
 const DISTANT_ARTIST_FIT = 0.05;
 const MAX_CANDIDATE_ARTISTS = 12;
@@ -424,15 +418,10 @@ async function catalogRecommendations(
 
   // A refresh draws again, still leaning to the closest songs.
   const order = (score: number) => (refresh ? -Math.log(1 - Math.random()) / score ** 2 : -score);
-  const tracks = [...ranked.values()]
+  return [...ranked.values()]
     .map(({ track, score }) => ({ track, order: order(score) }))
     .sort((a, b) => a.order - b.order)
     .map(({ track }) => track);
-  if (refresh || tracks.length < 2 || seeds.length === 0) return tracks;
-  const leading = tracks.splice(0, MAX_SOUND_RANKED);
-  const candidateMbids = leading.flatMap((track) => (track.trackMbid ? [track.trackMbid] : []));
-  const hints = await getRecordingAudioHints([...seeds, ...candidateMbids]).catch(() => new Map());
-  return [...rerankByCatalogAudioHints(leading, seeds, hints), ...tracks];
 }
 
 function libraryRecommendations(
