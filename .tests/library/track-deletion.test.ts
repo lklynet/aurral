@@ -126,6 +126,33 @@ async function createTrackedFileFixture(options: {
   return { root, identity, mbid, filePath, filePaths, artist, album, track, cleanup };
 }
 
+test("deleting a file takes its song out of playlists that used it straight from the Library", async () => {
+  const { track, album, cleanup } = await createTrackedFileFixture({
+    prefix: "direct",
+    files: ["01 Track.flac"],
+  });
+  const kept = { artistName: "Artist", trackName: "Never indexed", albumName: "Album" };
+  const { id } = flowPlaylistConfig.createStaticPlaylist({
+    name: "Direct",
+    tracks: [
+      {
+        artistName: "Artist",
+        trackName: "Track",
+        libraryTrackId: track.id,
+        libraryAlbumId: album.id,
+      },
+      kept,
+    ],
+  });
+  assert.equal((await libraryManager.deleteTrack(String(track.id))).success, true);
+  assert.deepEqual(
+    flowPlaylistConfig.getStaticPlaylist(id)?.tracks.map((entry) => entry.trackName),
+    [kept.trackName],
+  );
+  flowPlaylistConfig.deleteStaticPlaylist(id);
+  await cleanup();
+});
+
 test("track usage shows only aggregate playlist and favorite counts to people who can delete", async () => {
   const { track, cleanup } = await createTrackedFileFixture({
     prefix: "usage",

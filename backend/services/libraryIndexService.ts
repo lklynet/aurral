@@ -11,6 +11,7 @@ import {
   createPathScopeMatcher,
   scanMusicRoot,
   scanMusicRoots,
+  looksUnmounted,
 } from "./libraryFileScanner.ts";
 import {
   assignLibraryArtistMbid,
@@ -541,7 +542,7 @@ async function scanLocalLibraryFolder(
   progress: LibraryScanProgressTracker,
 ) {
   if (targeted && localPaths.length === 0) return skippedScan();
-  return scanMusicRoot({
+  const scan = await scanMusicRoot({
     rootPath: musicRoot,
     source: "aurral",
     changedPaths: targeted ? localPaths : null,
@@ -554,6 +555,9 @@ async function scanLocalLibraryFolder(
     searchState,
     progress: progress.part("aurral"),
   });
+  const unmounted =
+    !targeted && getLibraryMediaPaths("aurral").size > 0 && (await looksUnmounted(musicRoot));
+  return { ...scan, rootsMissed: Number(unmounted) };
 }
 
 async function scanReadOnlyWithRecovery(

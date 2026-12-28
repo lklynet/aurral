@@ -172,25 +172,6 @@ const lastScanCompletedStmt = db
   .prepare<[], number | null>("SELECT completed_at FROM library_scan_runs ORDER BY id DESC LIMIT 1")
   .pluck();
 
-// When the last finished scan of every folder began. A file missing since
-// before then is in none of them.
-const LIBRARY_SCANNED_AT_KEY = "libraryScannedAt";
-
-export const libraryScannedAt = () => dbOps.getJSONSetting(LIBRARY_SCANNED_AT_KEY, v.number()) ?? 0;
-
-export function noteLibraryScanned({
-  includeReadOnly,
-  changedPaths,
-  startedAt,
-}: {
-  includeReadOnly: boolean;
-  changedPaths: string[] | null;
-  startedAt: number;
-}) {
-  if (includeReadOnly && changedPaths === null)
-    dbOps.setJSONSetting(LIBRARY_SCANNED_AT_KEY, startedAt);
-}
-
 export function getScheduledLibraryScanJobId() {
   return normalizeJobId(getScanRegistry().jobId);
 }
@@ -813,6 +794,28 @@ async function followChangedJobFiles(changedFiles: Set<string>) {
   }
 }
 
+// Only a scan that reached every folder shows a file is gone, not moved or on a
+// drive that is not connected.
+async function settleFilesNoScanFound(scan: {
+  local: { rootsMissed?: number };
+  includeReadOnly: boolean;
+  changedPaths: string[] | null;
+}) {
+  if (scan.local.rootsMissed || !scan.includeReadOnly || scan.changedPaths !== null) return;
+  try {
+    if (isDownloadOwnerProcess()) {
+      const { settleMissingFiles } = await import("./downloadJobs/missingFiles.ts");
+      await settleMissingFiles();
+    } else {
+      await requestDownloadOwner("settleMissingFiles", [], { timeoutMs: 10 * 60_000 });
+    }
+  } catch (error) {
+    logger.warn("library", "Could not mark the files a Library scan no longer found", {
+      reason: safeLogDiagnostic(error),
+    });
+  }
+}
+
 let pendingArtworkRefresh: Promise<void> = Promise.resolve();
 
 function queueAlbumCoverRefresh(changedFiles: string[]) {
@@ -876,10 +879,9 @@ const { start: startLibraryScanWorker, stop: stopScanWorker } = createJobWorker(
       payload,
     );
     const changedFiles = new ChangedFiles();
-    const startedAt = Date.now();
     const progress = createLibraryScanProgress(job.id, LIBRARY_INDEX_FINISHING_STEPS + 4);
     const announced = { sent: false, count: 0, restructured: false };
-    const { readOnly, metadataResolved } = await scanConfiguredLibrary({
+    const { local, readOnly, metadataResolved } = await scanConfiguredLibrary({
       includeReadOnly,
       changedPaths,
       force,
@@ -898,11 +900,11 @@ const { start: startLibraryScanWorker, stop: stopScanWorker } = createJobWorker(
           : undefined,
     });
     const complete = !readOnly.error && !readOnly.rootsMissed;
-    if (complete) noteLibraryScanned({ includeReadOnly, changedPaths, startedAt });
     // A first scan fills tables SQLite knows nothing about, and finding a file by path then reads them all.
     if (changedPaths === null) refreshQueryStatistics();
     progress.step();
     await followChangedJobFiles(changedFiles);
+    if (complete) await settleFilesNoScanFound({ local, includeReadOnly, changedPaths });
     progress.step();
     const { settleIngestedMusic } = await import("./libraryFiles/ingest.ts");
     await settleIngestedMusic();

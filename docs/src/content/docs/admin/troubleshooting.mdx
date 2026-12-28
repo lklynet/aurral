@@ -58,6 +58,17 @@ The Library lists albums with playable files and albums Aurral is downloading. C
 
 An album whose files all went missing from disk leaves the list. If that happened to many albums at once, check the folders in **Settings > System > Storage**, then choose **Quick scan** in the three-dot menu beside the Library title.
 
+## Get music back after losing a drive
+
+Playlists are stored in `/config`, not with your music, so they survive a lost music drive.
+
+1. Mount the new drive at the same path, or set the new one in **Settings > Library > Library folder > Path**.
+2. Remove any read-only folders that were on the lost drive.
+3. Put at least one song in the Library folder. Aurral treats an empty folder as a drive that isn't connected and leaves its music alone. If you have nothing to copy, open the menu of a song Aurral downloaded in a playlist and choose **Manage > Re-search**.
+4. Choose **Quick scan** in the three-dot menu beside the Library title.
+
+Lost songs then show as **Missing** in your playlists. To download them all, open **Activity > Missing** and choose **Search all**. If the files come back, the next scan finds them and the songs play again.
+
 ## A playlist lost tracks after a Library move
 
 Check **Settings > Library > Library folder > Path**. Changing `LIBRARY_FOLDER` after setup doesn't change your saved path. Run **Settings > System > Storage > Run checks** and make sure Aurral can see the destination.

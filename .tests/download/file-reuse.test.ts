@@ -20,7 +20,7 @@ const [
   playlistConfigModule,
   playlistManagerModule,
   libraryStore,
-  { clearScheduledLibraryScan, getScheduledLibraryScanJobId, noteLibraryScanned },
+  { clearScheduledLibraryScan, getScheduledLibraryScanJobId },
   { libraryScanQueue },
   { parseJobPayload },
 ] = await setupIsolatedBackend(
@@ -525,31 +525,9 @@ test("repairReusableTrackLinks checks every finished track in turn and starts ov
   }
 
   assert.deepEqual(cursors, [2, 1, 0]);
-
-  await fs.rm(filePath);
-  const sweepMissing = () =>
-    repairReusableTrackLinks({
-      downloadRoot,
-      batchSize: 3,
-      cursor: 1,
-      resolveSource: async () => ({ source: null, reason: "No source" }),
-    });
-  await sweepMissing();
-  noteLibraryScanned({
-    includeReadOnly: true,
-    changedPaths: null,
-    startedAt: Date.now() + 1000,
-  });
-  await sweepMissing();
-  const queued = db
-    .prepare("SELECT id FROM download_jobs WHERE status = 'pending' ORDER BY queue_rank")
-    .pluck()
-    .all()
-    .filter((jobId) => jobIds.includes(String(jobId)));
-  assert.deepEqual(queued, [second, third, first]);
 });
 
-test("repairReusableTrackLinks downloads a missing Library file again only once a scan of every folder cannot find it", async () => {
+test("repairReusableTrackLinks scans every folder for a missing Library file and follows it once found", async () => {
   const addJob = (trackName: string) => {
     const jobId = createTrackedJob(
       downloadTracker,
@@ -567,10 +545,9 @@ test("repairReusableTrackLinks downloads a missing Library file again only once 
   const movedPath = path.join(isolatedState.baseDir, "moved.flac");
   await fs.writeFile(movedPath, "audio");
   let indexed = false;
-  const sweep = (batchSize = 50) =>
+  const sweep = () =>
     repairReusableTrackLinks({
       downloadRoot,
-      batchSize,
       resolveSource: async (track) =>
         indexed && track.trackName === "Moved"
           ? {
@@ -584,7 +561,6 @@ test("repairReusableTrackLinks downloads a missing Library file again only once 
           : { source: null, reason: "No source" },
     });
 
-  const before = Date.now();
   const first = await sweep();
   assert.deepEqual([first.repaired, first.requeued], [0, 0]);
   const scanJob = libraryScanQueue.getJob(getScheduledLibraryScanJobId() ?? 0);
@@ -594,35 +570,11 @@ test("repairReusableTrackLinks downloads a missing Library file again only once 
     changedPaths: null,
   });
 
-  const later = Date.now() + 1000;
-  for (const scan of [
-    {
-      includeReadOnly: true,
-      changedPaths: null,
-      startedAt: before - 1000,
-    },
-    {
-      includeReadOnly: true,
-      changedPaths: [movedPath],
-      startedAt: later,
-    },
-    { includeReadOnly: false, changedPaths: null, startedAt: later },
-  ]) {
-    noteLibraryScanned(scan);
-    assert.equal((await sweep()).requeued, 0);
-  }
-
   indexed = true;
-  noteLibraryScanned({
-    includeReadOnly: true,
-    changedPaths: null,
-    startedAt: later,
-  });
-  const last = await sweep(1);
-  assert.deepEqual([last.repaired, last.requeued], [1, 1]);
+  const last = await sweep();
+  assert.deepEqual([last.repaired, last.requeued], [1, 0]);
   assert.equal(trackedJob(downloadTracker, moved).finalPath, movedPath);
-  assert.equal(trackedJob(downloadTracker, deleted).status, "pending");
-  assert.deepEqual(dbOps.getJSONSetting("missingDownloadsSince", v.unknown()), {});
+  assert.equal(trackedJob(downloadTracker, deleted).status, "done");
 });
 
 test("repairReusableTrackLinks scans after repairing a library track", async () => {

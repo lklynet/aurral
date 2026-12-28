@@ -29,7 +29,10 @@ import { albumTagCredits } from "../libraryTrackLookup.ts";
 import { logger } from "../logger.ts";
 import { emitPluginEvent } from "../plugins/pluginEvents.ts";
 import { addMonitoringExclusion, clearArtistMonitoringExclusions } from "../monitoringStore.ts";
-import { removePlaylistTracksWithoutDownloads } from "../playlists/trackRemoval.ts";
+import {
+  removeDeletedFilesFromPlaylists,
+  removePlaylistTracksWithoutDownloads,
+} from "../playlists/trackRemoval.ts";
 import { getArtistByMbid as getMetadataArtistByMbid } from "../providers/metadataProvider.ts";
 import {
   libraryArtistFallback,
@@ -184,6 +187,7 @@ async function deleteAurralLibraryFiles(paths: string[]) {
     .map((result) => result.value);
   if (reconciledPaths.length > 0) {
     markLibraryMediaFilesUnavailable("aurral", reconciledPaths);
+    await removeDeletedFilesFromPlaylists(reconciledPaths);
   }
   const removedPaths = new Set(
     reconciledPaths
@@ -230,6 +234,7 @@ async function removeAlbumContents(
     }
   } else {
     markLibraryMediaFilesUnavailable("aurral", paths);
+    await removeDeletedFilesFromPlaylists(paths);
   }
   removeLibraryAlbumTracksWithoutAvailableMedia(album.id);
   clearLibraryManagement("album", album.id);

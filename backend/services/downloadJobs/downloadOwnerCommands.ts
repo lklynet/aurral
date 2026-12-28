@@ -13,6 +13,7 @@ import { queueQualityUpgrade } from "../qualityProfileService.ts";
 import { approveBlockedJob, denyBlockedJob } from "./blockedJobReview.ts";
 import { downloadTracker } from "./downloadTracker.ts";
 import { followChangedLibraryFiles } from "./fileReuse.ts";
+import { settleMissingFiles } from "./missingFiles.ts";
 import { DownloadWorker, downloadWorker, startWorkerIfPending } from "./downloadWorker.ts";
 import {
   prepareFastYtdlpTrackHere,
@@ -53,6 +54,7 @@ export const downloadOwnerCommands = {
   enqueueManualReplacementSelection:
     downloadTracker.enqueueManualReplacementSelection.bind(downloadTracker),
   followChangedLibraryFiles,
+  settleMissingFiles,
   resolvePreview: resolvePreviewHere,
   resolvePreviewUrl: resolvePreviewUrlHere,
   pauseYoutube,

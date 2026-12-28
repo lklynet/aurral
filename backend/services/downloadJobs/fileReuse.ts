@@ -1,10 +1,7 @@
 import fs from "fs/promises";
 import path from "path";
-import { isDeepStrictEqual } from "node:util";
-import * as v from "valibot";
 import { asAppError } from "../../../lib/errors.ts";
 import { normalizeAlbumKey } from "../trackMatching/titleText.ts";
-import { dbOps } from "../../db/helpers/index.ts";
 import {
   type DownloadJob,
   downloadTracker,
@@ -25,11 +22,7 @@ import { parseFile } from "../musicMetadata.ts";
 import type { LibraryMediaFilesRow } from "../../db/rows.ts";
 import { classifyLibraryFileQuality, getQualityProfile } from "../qualityProfile.ts";
 import { removeSidecars, transferSidecars } from "../libraryFiles/fileTransfer.ts";
-import {
-  isLibraryScanActive,
-  libraryScannedAt,
-  scheduleLibraryScan as scheduleLibraryScanJob,
-} from "../libraryScanWorker.ts";
+import { scheduleLibraryScan as scheduleLibraryScanJob } from "../libraryScanWorker.ts";
 import {
   buildTrackFileName,
   commitDownloadedFile,
@@ -1036,7 +1029,7 @@ export async function resolveRepairTrackSource(
 }
 
 // Playlists also play tracks whose jobs belong to the Library.
-function syncPlaylistsUsing(jobs: Pick<DownloadJob, "id" | "playlistType">[]) {
+export function syncPlaylistsUsing(jobs: Pick<DownloadJob, "id" | "playlistType">[]) {
   if (jobs.length === 0) return;
   playlistManager.requestPlaylistSync([
     ...new Set([
@@ -1366,42 +1359,18 @@ export async function repairOrphanedPlaylistTrackPaths(options: RestoreOptions =
 
 const REUSE_REPAIR_BATCH_SIZE = 50;
 
-// When the sweep first found each file missing. The downloads process exits
-// between sweeps, so this is stored.
-const MISSING_SINCE_KEY = "missingDownloadsSince";
-const missingSinceSchema = v.record(v.string(), v.number());
-const readMissingSince = () => dbOps.getJSONSetting(MISSING_SINCE_KEY, missingSinceSchema) ?? {};
-
 function selectRepairTrackBatch(
   doneIds: string[],
-  missingSince: Record<string, number>,
   options: { batchSize?: number; cursor?: number },
 ) {
   const batchSize = Math.max(1, Math.floor(Number(options.batchSize) || REUSE_REPAIR_BATCH_SIZE));
   const cursor = Math.max(0, Math.floor(Number(options.cursor) || 0));
   const start = doneIds.length ? cursor % doneIds.length : 0;
   const batchIds = [...doneIds.slice(start), ...doneIds.slice(0, start)].slice(0, batchSize);
-  const jobIds = [...new Set([...Object.keys(missingSince), ...batchIds])];
-  const jobs = downloadTracker.getJobs(jobIds);
-  const batch = jobIds.flatMap((id) => jobs.get(id) ?? []);
+  const jobs = downloadTracker.getJobs(batchIds);
+  const batch = batchIds.flatMap((id) => jobs.get(id) ?? []);
   const nextCursor = doneIds.length ? (start + batchIds.length) % doneIds.length : 0;
   return { batch, nextCursor };
-}
-
-function updateMissingDownloadsTracking(
-  stillMissing: Record<string, number>,
-  missingSince: Record<string, number>,
-) {
-  if (!isDeepStrictEqual(stillMissing, missingSince)) {
-    dbOps.setJSONSetting(MISSING_SINCE_KEY, stillMissing);
-  }
-  const missingIds = Object.keys(stillMissing);
-  if (
-    missingIds.some((id) => !(id in missingSince)) ||
-    (missingIds.length > 0 && !isLibraryScanActive())
-  ) {
-    scheduleLibraryScanJob();
-  }
 }
 
 async function runSingleRepairSweepJob(params: {
@@ -1409,25 +1378,17 @@ async function runSingleRepairSweepJob(params: {
   options: RestoreOptions;
   downloadRoot: string;
   flowsRoot: string;
-  scannedAt: number;
-  missingSince: Record<string, number>;
-  stillMissing: Record<string, number>;
-}): Promise<"repaired" | "requeued" | "skipped" | "failed"> {
-  const { job, options, downloadRoot, flowsRoot, scannedAt, missingSince, stillMissing } = params;
+}): Promise<"repaired" | "requeued" | "missing" | "skipped" | "failed"> {
+  const { job, options, downloadRoot, flowsRoot } = params;
   try {
     const result = await restoreCompletedTrack(job, {
       ...options,
       downloadRoot,
-      requeueOnMissing:
-        isPathInsideRoot(path.resolve(job.finalPath ?? ""), flowsRoot) ||
-        scannedAt > (missingSince[job.id] ?? Infinity),
+      requeueOnMissing: isPathInsideRoot(path.resolve(job.finalPath ?? ""), flowsRoot),
     });
     if (result.action === "repaired") return "repaired";
     if (result.action === "requeued") return "requeued";
-    if (result.action === "missing") {
-      stillMissing[job.id] = missingSince[job.id] ?? Date.now();
-    }
-    return "skipped";
+    return result.action === "missing" ? "missing" : "skipped";
   } catch (error) {
     console.warn(
       `[FileReuse] Failed to repair ${job.id || "unknown"}: ${asAppError(error)?.message || error}`,
@@ -1437,19 +1398,17 @@ async function runSingleRepairSweepJob(params: {
 }
 
 // A file someone moved looks deleted until a scan finds it, and the folder it
-// moved to may not report changes, as on a network drive. So a missing file is
-// downloaded again only once a scan of every folder has not found it. Scans
-// do not look for flow files, so those are downloaded again right away.
+// moved to may not report changes, as on a network drive. So a missing file
+// queues a scan of every folder, and settleMissingFiles acts on what it finds.
+// Scans do not look for flow files, so those are downloaded again right away.
 export async function repairReusableTrackLinks(
   options: RestoreOptions & { batchSize?: number; cursor?: number } = {},
 ) {
   const downloadRoot = path.resolve(options.downloadRoot || resolveDownloadRoot());
   const doneIds = downloadTracker.getDoneIds();
-  const missingSince = readMissingSince();
-  const { batch, nextCursor } = selectRepairTrackBatch(doneIds, missingSince, options);
+  const { batch, nextCursor } = selectRepairTrackBatch(doneIds, options);
   const flowsRoot = path.join(downloadRoot, AURRAL_FLOWS_DIR);
-  const scannedAt = libraryScannedAt();
-  const stillMissing: Record<string, number> = {};
+  let missing = false;
 
   let repaired = 0;
   let requeued = 0;
@@ -1462,9 +1421,6 @@ export async function repairReusableTrackLinks(
       options,
       downloadRoot,
       flowsRoot,
-      scannedAt,
-      missingSince,
-      stillMissing,
     });
     if (outcome === "repaired") {
       repaired += 1;
@@ -1475,11 +1431,12 @@ export async function repairReusableTrackLinks(
     } else if (outcome === "failed") {
       failures += 1;
     } else {
+      if (outcome === "missing") missing = true;
       skipped += 1;
     }
   }
 
-  updateMissingDownloadsTracking(stillMissing, missingSince);
+  if (missing) scheduleLibraryScanJob();
 
   if (repaired > 0 || requeued > 0) {
     console.log(

@@ -527,6 +527,8 @@ const selectActiveLibraryArtistsStmt = activeMbidStmt(
   "idx_download_jobs_library_artist_mbid",
 );
 type ScopedLibraryRow = LibraryRef & { id: string; status: string };
+// A lost file is not a failed download, so it is no issue of the Library's.
+const FILE_MISSING = "The file is no longer in the Library";
 const selectScopedLibraryByMbidStmt = db.prepare<[string], ScopedLibraryRow>(
   `SELECT job.id, job.track_mbid, job.artist_name, job.track_name, job.album_mbid, job.album_name, job.status
    FROM json_each(?) AS wanted
@@ -535,6 +537,7 @@ const selectScopedLibraryByMbidStmt = db.prepare<[string], ScopedLibraryRow>(
      AND job.upgrade_for_job_id IS NULL
      AND job.track_mbid IS NOT NULL
      AND job.status IN ('pending', 'downloading', 'blocked', 'failed')
+     AND job.error IS NOT '${FILE_MISSING}'
      AND lower(trim(job.track_mbid)) = wanted.value
    ORDER BY job.created_at DESC, job.rowid DESC`,
 );
@@ -545,6 +548,7 @@ const selectScopedLibraryByNameStmt = db.prepare<[string], ScopedLibraryRow>(
    WHERE job.owner_type = 'library'
      AND job.upgrade_for_job_id IS NULL
      AND job.status IN ('pending', 'downloading', 'blocked', 'failed')
+     AND job.error IS NOT '${FILE_MISSING}'
      AND lower(trim(coalesce(job.track_name, ''))) = wanted.value
    ORDER BY job.created_at DESC, job.rowid DESC`,
 );
@@ -554,6 +558,7 @@ const selectScopedLibraryByUnicodeNameStmt = db.prepare<[], ScopedLibraryRow>(
    WHERE owner_type = 'library'
      AND upgrade_for_job_id IS NULL
      AND status IN ('pending', 'downloading', 'blocked', 'failed')
+     AND error IS NOT '${FILE_MISSING}'
      AND (track_name GLOB '*[^ -~]*' OR length(track_name) <> length(CAST(track_name AS BLOB)))
    ORDER BY created_at DESC, rowid DESC`,
 );
@@ -564,6 +569,7 @@ const selectLibraryIssuesStmt = db.prepare<
   `SELECT id, track_mbid, artist_name, track_name, album_mbid, album_name, status
    FROM ${JOBS_TABLE}
    WHERE owner_type = 'library' AND status IN ('blocked', 'failed') AND upgrade_for_job_id IS NULL
+     AND error IS NOT '${FILE_MISSING}'
    ORDER BY created_at DESC, rowid DESC`,
 );
 // Album MBIDs match trimmed and in any case. The first half finds plain ASCII
@@ -1161,11 +1167,12 @@ function discardReviewFiles(
   });
 }
 
+const isTrackRequest = (job: DownloadJob) => job.requestKind === "track" && !job.requestGroupId;
+
 export const isFailedTrackRequest = (job: DownloadJob) =>
   job.status === "failed" &&
   job.playlistType === "library" &&
-  job.requestKind === "track" &&
-  !job.requestGroupId &&
+  isTrackRequest(job) &&
   !job.upgradeForJobId &&
   !job.manualReplacementSearch &&
   (job.cause?.kind === "request" || job.cause?.kind === "missing");
@@ -2245,6 +2252,30 @@ export class DownloadTracker {
     this._end(job, { status: "failed", albumGrabFailures: 0, error: errorText(error) });
     emitPluginEvent("download.failed", { jobId: id, error: job.error, track: eventTrack(job) });
     return true;
+  }
+
+  // The Library lost this job's file, or a playlist song that never had a job.
+  // The download did not fail, so nothing is announced or logged.
+  setFileMissing(id: string, { finalPath, cause }: { finalPath: string | null; cause: JobCause }) {
+    const job = this.getJob(id);
+    if (!job || job.finalPath !== finalPath) return false;
+    if (job.status !== (finalPath ? "done" : "saved")) return false;
+    // A replacement needs the job as it is to put the new file in its place.
+    if (this.findActiveUpgradeJob(job) || this.hasActiveLocalReplacement(job)) return false;
+    return this._change(
+      job,
+      {
+        ...NO_SEARCH,
+        ...(isTrackRequest(job) && { cause }),
+        retryCycle: false,
+        status: "failed",
+        completedAt: Date.now(),
+        finalPath: null,
+        reusedLibraryFile: false,
+        error: FILE_MISSING,
+      },
+      { activity: false },
+    );
   }
 
   setBlocked(id: string, error: string | Error | null, stagingPath: string | null = null) {

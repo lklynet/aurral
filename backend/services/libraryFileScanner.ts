@@ -785,7 +785,7 @@ const existingEditionTrackStmt = db.prepare<
 // A root with nothing in it is a drive that is not connected, so its files
 // are only marked missing and come back with it. Anywhere else, a file the
 // scan cannot find is gone.
-async function looksUnmounted(rootPath: string) {
+export async function looksUnmounted(rootPath: string) {
   const entries = await fs.readdir(rootPath).catch(() => []);
   return !entries.some((name) => !isLibraryScanExcludedDirectory(name));
 }
