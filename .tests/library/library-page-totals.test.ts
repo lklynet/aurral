@@ -13,7 +13,7 @@ const [
   state,
   { db },
   store,
-  { getLibraryPage, getLibraryTrackQueueIds, LIBRARY_VIEW },
+  { getLibraryPage, getLibraryTrackPage, getLibraryTrackQueueIds, LIBRARY_VIEW },
   { setLibraryManagement },
   { pageCountCache },
 ] = await setupIsolatedBackend(
@@ -657,4 +657,66 @@ test("track search sorted by plays keeps order, totals, filters and each user's 
     }),
     onePage(f.shared, f.albumArtistOnly),
   );
+});
+
+test("plays under every linked album artist count toward one track in every plays sort", () => {
+  resetDatabase(db);
+  const [first, second] = ["First Artist", "Second Artist"].map((name) => {
+    const artist = store.upsertLibraryArtist({ identityKey: name, name });
+    const album = store.upsertLibraryAlbum({
+      identityKey: name,
+      artistId: artist.id,
+      title: `${name} Album`,
+    });
+    return { artist, album };
+  });
+  assert.ok(first && second);
+  const addTrack = (title: string, albums: (typeof first)["album"][]) => {
+    const track = store.upsertLibraryTrack({ identityKey: title, title, artistName: null });
+    for (const album of albums)
+      store.linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id });
+    store.upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: albums[0]!.id,
+      source: "aurral",
+      path: `/multi/${title}.flac`,
+    });
+    return track;
+  };
+  const single = addTrack("Pulse Single", [first.album]);
+  const shared = addTrack("Pulse Shared", [first.album, second.album]);
+
+  db.prepare("INSERT INTO users (id, username, password_hash) VALUES (101, 'alice', 'h')").run();
+  const play = db.prepare(
+    `INSERT INTO play_events (user_id, track_id, title, artist, album, source, played_at, created_at)
+     VALUES (101, 'x', ?, ?, 'x', 'web', ?, 1)`,
+  );
+  // Two plays under each artist beat three, but neither artist's plays do alone.
+  for (const [title, artist, count] of [
+    ["Pulse Shared", "First Artist", 2],
+    ["Pulse Shared", "Second Artist", 2],
+    ["Pulse Shared", "Someone Else", 5],
+    ["Pulse Single", "First Artist", 3],
+  ] as const)
+    for (let index = 0; index < count; index += 1) play.run(title, artist, 1000 + index);
+
+  const expected = [shared.id, single.id];
+  for (const filter of [{}, { query: "pulse" }, { artistId: first.artist.id }]) {
+    const page = getLibraryPage({ kind: "tracks", sort: "plays", userId: 101, ...filter });
+    assert.equal(page.total, 2);
+    assert.deepEqual(
+      page.items.map((item) => item.id),
+      expected,
+    );
+  }
+  assert.deepEqual(
+    getLibraryTrackQueueIds({ kind: "tracks", sort: "plays", userId: 101 }).trackIds,
+    expected,
+  );
+  for (const filter of [{}, { artistId: first.artist.id }]) {
+    assert.deepEqual(
+      getLibraryTrackPage({ rankByPlaysFor: 101, ...filter }).tracks.map((track) => track.id),
+      expected,
+    );
+  }
 });
