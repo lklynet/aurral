@@ -16,6 +16,7 @@ const [
   { api },
   { flowPlaylistConfig },
   { downloadTracker },
+  { getMetadataBaseUrl },
 ] = await setupIsolatedBackend(
   "library-radio",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -27,6 +28,7 @@ const [
   () => import("../../backend/routes/api.ts"),
   () => import("../../backend/services/playlists/flowPlaylistConfig.ts"),
   () => import("../../backend/services/downloadJobs/downloadTracker.ts"),
+  () => import("../../backend/services/providers/metadataProvider.ts"),
 );
 
 const seeded = (seed: number) => () => {
@@ -598,8 +600,8 @@ test("song radio can find a close sound outside a full station without bypassing
 
 test("radio favors a fitting old favorite only from the listener's taste history", async () => {
   const seed = addArtist("Seed", 1).tracks[0]!.id;
-  const [first, favorite] = addArtist("Similar", 2).tracks;
-  for (const id of [seed, first!.id, favorite!.id]) analyze(id, true);
+  const [current, favorite] = addArtist("Similar", 2).tracks;
+  for (const id of [seed, current!.id, favorite!.id]) analyze(id, true);
   const now = Date.now();
   const pick = () =>
     buildRadio({
@@ -612,13 +614,68 @@ test("radio favors a fitting old favorite only from the listener's taste history
     });
   const play = db.prepare(`INSERT INTO play_events
     (user_id,track_id,title,artist,played_at,source,created_at,include_in_taste)
-    VALUES (?,?,'Similar 1','Similar',?,'test',0,?)`);
-  for (let i = 0; i < 3; i++) play.run(userId, String(favorite!.id), now - (50 + i) * 86400000, 0);
-  assert.deepEqual(await pick(), [first!.id]);
+    VALUES (?,?,?,'Similar',?,'test',0,?)`);
+  const listen = (track: { id: number; title: string }, daysAgo: number, inTaste = 1) =>
+    play.run(userId, String(track.id), track.title, now - daysAgo * 86400000, inTaste);
+  for (let i = 0; i < 3; i++) {
+    listen(current!, 5 + i);
+    listen(favorite!, 50 + i, 0);
+  }
+  assert.deepEqual(await pick(), [current!.id]);
   db.exec("UPDATE play_events SET include_in_taste=1");
   assert.deepEqual(await pick(), [favorite!.id]);
-  play.run(userId, String(favorite!.id), now - 2 * 86400000, 1);
-  assert.deepEqual(await pick(), [first!.id]);
+  listen(current!, 2);
+  listen(favorite!, 2);
+  assert.deepEqual(await pick(), [current!.id]);
+});
+
+test("radio leans to songs the listener plays and each artist's popular ones, but still digs deeper", async () => {
+  const mbid = "056e4f3e-d505-4dad-8ec1-d04f521cbb56";
+  const seed = addArtist("Seed", 1);
+  const played = addArtist("Played", 10).tracks;
+  const known = addArtist("Known", 10, [], [], [], mbid).tracks;
+  const now = Date.now();
+  const play = db.prepare(`INSERT INTO play_events
+    (user_id, track_id, title, artist, played_at, source, created_at)
+    VALUES (?, 'elsewhere', ?, 'played', ?, 'test', 0)`);
+  for (let i = 0; i < 12; i++) play.run(userId, "PLAYED 7", now - (i + 3) * 86400000);
+  await dbOps.setMetadataResponseAsync(`${getMetadataBaseUrl()}/v1/artist/${mbid}:{}`, {
+    value: {
+      id: mbid,
+      name: "Known",
+      topTracks: [
+        "Known 4 (Remastered)",
+        "Known 8",
+        ...Array.from({ length: 14 }, (_, index) => `Not in the Library ${index}`),
+      ].map((title) => ({ recordingId: title, title })),
+    },
+    freshUntil: now + 86400000,
+    staleUntil: now + 86400000,
+  });
+  const random = seeded(11);
+  const heard = new Map<number, number>();
+  const stations = 400;
+  for (let i = 0; i < stations; i++) {
+    const station = await buildRadio({
+      userId,
+      now,
+      seed: { artists: [{ id: String(seed.artist.id) }] },
+      limit: 3,
+      random,
+      similarArtists: async () =>
+        ["Played", "Known"].map((name) => ({ name, mbid: null, match: 1 })),
+    });
+    for (const id of station) heard.set(id, (heard.get(id) ?? 0) + 1);
+  }
+  const share = (track: { id: number }) => (heard.get(track.id) ?? 0) / stations;
+  const others = (tracks: { id: number }[], leads: number[]) =>
+    tracks.filter((_, index) => !leads.includes(index)).map(share);
+  assert.ok(share(played[7]!) > 2 * Math.max(...others(played, [7])));
+  assert.ok(share(known[4]!) > Math.max(...others(known, [4])));
+  assert.ok(share(known[8]!) > Math.max(...others(known, [4, 8])));
+  assert.ok(Math.min(...others(played, [7]), ...others(known, [4, 8])) > 0);
+  const total = (tracks: { id: number }[]) => tracks.map(share).reduce((sum, value) => sum + value);
+  assert.ok(total(played) > total(known), "an artist they play comes up more");
 });
 
 test("a song bridge moves toward the destination and can replace its middle without using blocked artists", async () => {

@@ -47,7 +47,7 @@ export function rememberExcludedScrobble(
 
 type ArtistCount = { artistName: string; mbid: string | null; playcount: number };
 
-const monthlyExclusions = db.prepare<[number, number, string, string], ArtistCount>(`
+const excludedPlays = db.prepare<[number, number, string, string], ArtistCount>(`
   SELECT p.artist AS artistName, p.artist_mbid AS mbid, count(*) AS playcount
   FROM play_events p JOIN excluded_scrobbles s ON s.event_id = p.id
   WHERE p.user_id = ? AND p.played_at >= ? AND s.provider = ? AND s.account = ?
@@ -59,9 +59,9 @@ export function adjustScrobbleCounts(
   provider: ListenHistoryProvider,
   account: string,
   artists: ArtistCount[],
+  since = Date.now() - 30 * 24 * 60 * 60 * 1000,
 ) {
-  const since = Date.now() - 30 * 24 * 60 * 60 * 1000;
-  const ignored = monthlyExclusions.all(userId, since, provider, account);
+  const ignored = excludedPlays.all(userId, since, provider, account);
   if (!ignored.length) return artists;
   return artists.flatMap((artist) => {
     const count = ignored.reduce(
