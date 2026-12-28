@@ -1089,7 +1089,10 @@ async function fetchAndValidateAlbum(
   let metadata: NormalizedAlbum;
   try {
     metadata = await metadataLookups.add(() =>
-      getMetadataAlbumByMbid(normalizedAlbumMbid, { withFallbackReleases: true }),
+      getMetadataAlbumByMbid(normalizedAlbumMbid, {
+        withFallbackReleases: true,
+        artistMbid: artist.mbid,
+      }),
     );
   } catch (error) {
     logger.warn("library", "Aurral album metadata lookup failed", {

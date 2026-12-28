@@ -136,7 +136,7 @@ export async function fetchArtistAliases(artistMbid: string | null | undefined) 
 // the provider has no tracklist for, as for many singles, is the track's when
 // it has the track's title. Null means metadata could not be read.
 async function holdsTrack(albumMbid: string, track: DownloadTrackFields) {
-  const context = await fetchReleaseContext(albumMbid);
+  const context = await fetchReleaseContext(albumMbid, track.artistMbid);
   if (!context) return null;
   if (context === UNKNOWN_ALBUM) return false;
   if (!context.identityTracks.length) {
@@ -173,7 +173,7 @@ async function findReleaseGroup(track: DownloadTrackFields, albumTitle: string) 
       { accept: holds },
     );
     if (!id || !(await holds(id))) return null;
-    const album = await knownReleaseContext(id);
+    const album = await knownReleaseContext(id, artistMbid);
     return { id, title: album?.albumName ?? "", releaseYear: album?.releaseYear ?? null };
   };
   const byTitle = async () => {
@@ -374,8 +374,11 @@ function isOwnRelease(album: NormalizedAlbum, artists: NormalizedAlbum["artists"
   );
 }
 
-async function readReleaseContext(albumMbid: string) {
-  const album = await getAlbumByMbid(albumMbid, { withFallbackReleases: "required" });
+async function readReleaseContext(albumMbid: string, artistMbid: string | null | undefined) {
+  const album = await getAlbumByMbid(albumMbid, {
+    withFallbackReleases: "required",
+    artistMbid,
+  });
   const artists = album.artists.toSorted(
     (left, right) => Number(right.id === album.artistId) - Number(left.id === album.artistId),
   );
@@ -395,18 +398,26 @@ async function readReleaseContext(albumMbid: string) {
   };
 }
 
-async function fetchReleaseContext(albumMbid: string | null | undefined) {
+async function fetchReleaseContext(
+  albumMbid: string | null | undefined,
+  artistMbid: string | null | undefined = null,
+) {
   const key = String(albumMbid || "").trim();
   if (!key) return null;
-  return rememberReleaseContext(key, () =>
-    readReleaseContext(key).catch((error: unknown) =>
+  const artistKey = String(artistMbid || "").trim();
+  const cacheKey = JSON.stringify([key, artistKey]);
+  return rememberReleaseContext(cacheKey, () =>
+    readReleaseContext(key, artistKey || null).catch((error: unknown) =>
       isMetadataNotFoundError(error) ? UNKNOWN_ALBUM : null,
     ),
   );
 }
 
-async function knownReleaseContext(albumMbid: string | null | undefined) {
-  const release = await fetchReleaseContext(albumMbid);
+async function knownReleaseContext(
+  albumMbid: string | null | undefined,
+  artistMbid: string | null | undefined = null,
+) {
+  const release = await fetchReleaseContext(albumMbid, artistMbid);
   return release === UNKNOWN_ALBUM ? null : release;
 }
 
@@ -465,7 +476,7 @@ function creditedAliases(
 }
 
 export async function readCreditedAliases(track: DownloadTrackFields) {
-  return creditedAliases(track, await knownReleaseContext(track.albumMbid));
+  return creditedAliases(track, await knownReleaseContext(track.albumMbid, track.artistMbid));
 }
 
 // A complete release identity can skip release discovery. Its
@@ -572,7 +583,7 @@ function compareAlbum(base: ResolvedTrack, release: ReleaseContext) {
 async function verifyExistingAlbumMbid(base: ResolvedTrack) {
   const none = { unreachable: false, releaseContext: null, recording: null };
   if (!base.albumMbid) return none;
-  const release = await fetchReleaseContext(base.albumMbid);
+  const release = await fetchReleaseContext(base.albumMbid, base.artistMbid);
   if (!release) return { ...none, unreachable: true };
   if (release === UNKNOWN_ALBUM) {
     clearAlbumIdentity(base);
@@ -684,7 +695,8 @@ export async function resolveTrackSearchContext(
     return finalizeKnownReleaseIdentity(base, verified.releaseContext);
   }
   const unreachable = await resolveMissingAlbumGroup(base);
-  const releaseContext = verified.releaseContext ?? (await knownReleaseContext(base.albumMbid));
+  const releaseContext =
+    verified.releaseContext ?? (await knownReleaseContext(base.albumMbid, base.artistMbid));
   base.durationMs = pickResolvedDurationMs({
     playlistDurationMs: base.durationMs,
     matchedTrackDurationMs: await applyAlbum(base, releaseContext, verified.recording),

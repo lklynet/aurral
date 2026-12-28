@@ -793,3 +793,65 @@ test("a failed ID batch keeps the IDs from completed batches", async (t) => {
   assert.equal(partial.get("deezer-album:2")?.albumMbid, "linked-album");
   assert.deepEqual(asked, [100, 1]);
 });
+
+test("an album that leaves out an artist takes it when the artist's album list names the album", async () => {
+  const albumId = "11111111-2222-4222-8222-333333333333";
+  const lead = { id: "lead-artist", name: "Lead Artist" };
+  const guest = {
+    id: "guest-artist",
+    name: "Guest Artist",
+    albums: [{ id: albumId, title: "Joint Album", type: "Album" }],
+  };
+  const stranger = { id: "stranger-artist", name: "Stranger Artist", albums: [] };
+  const requested: string[] = [];
+  await withMetadataServer(
+    (request, response) => {
+      const pathname = new URL(request.url ?? "/", "http://metadata").pathname;
+      requested.push(pathname);
+      response.setHeader("content-type", "application/json");
+      if (pathname === `/v1/album/${albumId}`) {
+        response.end(
+          JSON.stringify({
+            id: albumId,
+            title: "Joint Album",
+            artistId: lead.id,
+            artists: [lead],
+            releases: [],
+          }),
+        );
+        return;
+      }
+      if (pathname === `/v1/artist/${guest.id}`) {
+        response.end(JSON.stringify(guest));
+        return;
+      }
+      if (pathname === `/v1/artist/${stranger.id}`) {
+        response.end(JSON.stringify(stranger));
+        return;
+      }
+      response.writeHead(404);
+      response.end(JSON.stringify({ error: "not found" }));
+    },
+    async () => {
+      const listed = await getAlbumByMbid(albumId, { artistMbid: guest.id });
+      assert.equal(listed.artistId, lead.id);
+      assert.deepEqual(
+        listed.artists.map((artist) => artist.id),
+        [lead.id, guest.id],
+      );
+
+      const unlisted = await getAlbumByMbid(albumId, { artistMbid: stranger.id });
+      assert.deepEqual(
+        unlisted.artists.map((artist) => artist.id),
+        [lead.id],
+      );
+
+      const alreadyCredited = await getAlbumByMbid(albumId, { artistMbid: lead.id });
+      assert.deepEqual(
+        alreadyCredited.artists.map((artist) => artist.id),
+        [lead.id],
+      );
+      assert.equal(requested.includes(`/v1/artist/${lead.id}`), false);
+    },
+  );
+});

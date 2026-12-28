@@ -1808,3 +1808,46 @@ test("a compilation track takes its own artist's names, whatever an earlier sear
   const resolved = await resolveTrackSearchContext({ ...track, albumMbid: "game-credited" });
   assert.deepEqual(resolved.artistAliases, ["Just!ce", "Justice", "JUST†CE"]);
 });
+
+test("a joint album that leaves out the job's artist keeps it when that artist's album list names it", async (t) => {
+  const lead = artistEntry("cannonball-adderley", "Cannonball Adderley");
+  const guest = artistEntry("bill-evans", "Bill Evans");
+  const joint = albumEntry("know-what-i-mean", "Know What I Mean?", lead, ["Waltz for Debby"]);
+  stubMetadata(t, (path) => {
+    if (path === `/v1/artist/${guest.id}`) {
+      return {
+        ...guest,
+        albums: [
+          {
+            id: joint.id,
+            title: joint.title,
+            type: "Album",
+            secondaryTypes: [],
+            firstReleaseDate: "1961-01-01",
+          },
+        ],
+      };
+    }
+    if (path === `/v1/album/${joint.id}`) return joint;
+    return null;
+  });
+
+  const resolved = await resolveTrackSearchContext({
+    artistName: guest.name,
+    artistMbid: guest.id,
+    trackName: "Waltz for Debby",
+    albumName: "Source Album Name",
+    albumMbid: joint.id,
+    trackMbid: `${joint.id}-1`,
+    durationMs: 200000,
+    trackNumber: 1,
+    albumTrackTitles: ["Waltz for Debby"],
+  });
+
+  assert.equal(resolved.artistMbid, guest.id);
+  assert.equal(resolved.albumMbid, joint.id);
+  assert.equal(resolved.albumName, "Know What I Mean?");
+  assert.equal(resolved.trackMbid, `${joint.id}-1`);
+  assert.equal(resolved.trackNumber, 1);
+  assert.deepEqual(resolved.albumTrackTitles, ["Waltz for Debby"]);
+});

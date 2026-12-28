@@ -104,6 +104,7 @@ type ReleaseFixture = {
   secondary?: string[] | null;
   statuses?: string[];
   artistMbid?: string;
+  albumArtists?: { id: string; name: string }[];
   deluxe?: boolean;
   remastered?: boolean;
   sharesWith?: ReleaseFixture;
@@ -178,7 +179,9 @@ function albumPayload(release: ReleaseFixture) {
     title: release.title,
     type: release.type,
     artistId: owner,
-    artists: [{ id: owner, name: owner === artistMbid ? "Monitor Artist" : "Other Artist" }],
+    artists: release.albumArtists ?? [
+      { id: owner, name: owner === artistMbid ? "Monitor Artist" : "Other Artist" },
+    ],
     releaseDate: release.date,
     releases: release.deluxe
       ? [
@@ -415,6 +418,32 @@ test("monitoring an Aurral artist with the default rules queues its studio album
   assert.equal(monitoredAgain.statusCode, 200);
   await runQueuedMonitoringTasks();
   assert.equal(downloadTracker.getAll().length, 6);
+});
+
+test("monitoring takes a joint album when its record leaves out the artist the artist's list names", async () => {
+  const jointId = "a2222222-2222-4222-8222-222222222207";
+  metadataState.extraReleases = [
+    {
+      id: jointId,
+      title: "Joint Album",
+      type: "Album",
+      date: "2020-01-01",
+      artistMbid: otherArtistMbid,
+      albumArtists: [{ id: otherArtistMbid, name: "Other Artist" }],
+    },
+  ];
+  const added = await callRoute("POST /artists", {
+    body: {
+      foreignArtistId: artistMbid,
+      artistName: "Monitor Artist",
+      monitoring: { monitored: true },
+    },
+  });
+  assert.equal(added.statusCode, 201);
+  assert.ok(added.body.artist.monitoring.releaseGroupIds.includes(jointId));
+  await runQueuedMonitoringTasks();
+  assert.ok(savedAlbumMbids().includes(jointId));
+  assert.ok(queuedAlbumMbids().includes(jointId));
 });
 
 test.each(["aurral", "readonly"])(

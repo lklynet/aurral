@@ -214,6 +214,7 @@ interface MetadataRequestOptions {
   forceRefresh?: boolean;
   withFallbackReleases?: boolean | "required";
   allowMusicBrainzFallback?: boolean;
+  artistMbid?: string | null;
 }
 
 type MetadataParams = Record<string, string | number>;
@@ -1200,23 +1201,69 @@ async function loadPrimaryOrFallbackAlbum(
   }
 }
 
-export async function getAlbumByMbid(
+function toAlbumArtistCredit(artist: NormalizedArtist): NormalizedArtist {
+  return {
+    ...artist,
+    albums: [],
+    appearsOn: [],
+    topTracks: [],
+    similar: [],
+  };
+}
+
+// A joint album's own record can leave out an artist that the artist's album
+// list names. Add that credit so callers checking the album's artists see the
+// same credit the artist page does.
+async function withArtistCredit(
+  album: NormalizedAlbum,
   albumMbid: string,
-  { signal, forceRefresh = false, withFallbackReleases = false }: MetadataRequestOptions = {},
+  artistMbid: string | null | undefined,
+  { signal }: { signal?: AbortSignal },
 ) {
-  const cacheKey = `${getMetadataBaseUrl()}/v1/album/${albumMbid}:{}`;
-  const album = await loadPrimaryOrFallbackAlbum(albumMbid, cacheKey, { signal, forceRefresh });
-  if (!withFallbackReleases || album.releases.length > 0 || !UUID_REGEX.test(albumMbid)) {
+  const wanted = String(artistMbid || "")
+    .trim()
+    .toLowerCase();
+  if (!wanted) return album;
+  const normalized = (id: string | null | undefined) =>
+    String(id || "")
+      .trim()
+      .toLowerCase();
+  if (album.artists.some((entry) => normalized(entry.id) === wanted)) return album;
+  let artist: NormalizedArtist;
+  try {
+    artist = await getArtistByMbid(artistMbid ?? "", { signal });
+  } catch {
+    signal?.throwIfAborted();
     return album;
   }
-  const releases = await getMusicbrainzAlbumReleases(albumMbid, `${cacheKey}:releases`, {
+  const albumKey = normalized(album.id || albumMbid);
+  const listed = artist.albums.some((entry) => normalized(entry.id) === albumKey);
+  if (!listed && normalized(album.artistId) !== wanted) return album;
+  return { ...album, artists: [...album.artists, toAlbumArtistCredit(artist)] };
+}
+
+export async function getAlbumByMbid(
+  albumMbid: string,
+  {
     signal,
-  }).catch((error: unknown) => {
-    signal?.throwIfAborted();
-    if (withFallbackReleases === "required") throw error;
-    return [];
-  });
-  return releases.length ? { ...album, releases } : album;
+    forceRefresh = false,
+    withFallbackReleases = false,
+    artistMbid,
+  }: MetadataRequestOptions = {},
+) {
+  const cacheKey = `${getMetadataBaseUrl()}/v1/album/${albumMbid}:{}`;
+  let album = await loadPrimaryOrFallbackAlbum(albumMbid, cacheKey, { signal, forceRefresh });
+  if (withFallbackReleases && album.releases.length === 0 && UUID_REGEX.test(albumMbid)) {
+    const releases = await getMusicbrainzAlbumReleases(albumMbid, `${cacheKey}:releases`, {
+      signal,
+    }).catch((error: unknown) => {
+      signal?.throwIfAborted();
+      if (withFallbackReleases === "required") throw error;
+      return [];
+    });
+    if (releases.length) album = { ...album, releases };
+  }
+  return withArtistCredit(album, albumMbid, artistMbid, { signal });
 }
 
 function withCachedFallbackReleases(albumMbid: string, album: NormalizedAlbum | null) {
