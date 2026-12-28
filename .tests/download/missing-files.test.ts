@@ -62,7 +62,8 @@ test("a scan of every folder lists lost music as missing, and music that comes b
   const readOnly = path.join(state.baseDir, "read-only");
   await writeSong("Kept Away", readOnly);
   saveReadOnlyFolderPaths([readOnly]);
-  for (const title of ["Downloaded", "Being Replaced", "Own Song"]) await writeSong(title);
+  for (const title of ["Downloaded", "Being Replaced", "Own Song", "Own Saved Song"])
+    await writeSong(title);
   await fullScan();
 
   const addDone = (trackName: string) => {
@@ -76,15 +77,23 @@ test("a scan of every folder lists lost music as missing, and music that comes b
   const replaced = addDone("Being Replaced");
   const replacement = downloadTracker.addReplacementSearchJob(downloadTracker.getJob(replaced));
   assert.ok(replacement);
-  const ownSong = normalizePlaylistTrack({
-    artistName: "Band",
-    trackName: "Own Song",
-    albumName: "Album",
+  const ownSongs = ["Own Song", "Own Saved Song"].map((trackName) => {
+    const track = normalizePlaylistTrack({ artistName: "Band", trackName, albumName: "Album" });
+    assert.ok(track);
+    return track;
   });
-  assert.ok(ownSong);
-  const own = await linkTracksToLibrary([ownSong], { startedByPlaylist: null, download: false });
-  assert.ok(own.tracks[0]?.libraryTrackId, "the playlist takes the song from the Library");
-  assert.equal(own.tracks[0].canonicalJobId, undefined);
+  const own = await linkTracksToLibrary(ownSongs, { startedByPlaylist: null, download: false });
+  for (const track of own.tracks) {
+    assert.ok(track.libraryTrackId, "the playlist takes the song from the Library");
+    assert.equal(track.canonicalJobId, undefined);
+  }
+  // The lost song takes over a job that was saved without a download.
+  const savedJob = downloadTracker.addJob(
+    { artistName: "Band", trackName: "Own Saved Song", albumName: "Album" },
+    "library",
+    { saved: true },
+  );
+  assert.ok(savedJob);
   const { id: playlistId } = flowPlaylistConfig.createStaticPlaylist({
     name: "Mix",
     tracks: [
@@ -105,6 +114,7 @@ test("a scan of every folder lists lost music as missing, and music that comes b
   const allPlay = [
     ["Downloaded", "done"],
     ["Own Song", "done"],
+    ["Own Saved Song", "done"],
   ];
   assert.deepEqual(songs(), allPlay);
 
@@ -127,19 +137,21 @@ test("a scan of every folder lists lost music as missing, and music that comes b
   assert.deepEqual(songs(), [
     ["Downloaded", "failed"],
     ["Own Song", "failed"],
+    ["Own Saved Song", "failed"],
   ]);
   assert.deepEqual(
     downloadTracker
       .getWantedCandidates([], { view: "missing" })
       .map((job) => job.trackName)
       .sort(),
-    ["Downloaded", "Own Song"],
+    ["Downloaded", "Own Saved Song", "Own Song"],
   );
+  assert.equal(downloadTracker.getJob(savedJob)?.status, "failed");
   const targets = {
     albums: [],
     artists: [],
     trackMbids: [],
-    trackNames: ["Downloaded", "Own Song"],
+    trackNames: ["Downloaded", "Own Song", "Own Saved Song"],
   };
   assert.deepEqual(downloadTracker.getLibraryIssues(), [], "no download failed");
   assert.deepEqual(downloadTracker.getLibraryDownloadStateFor(targets).issues, []);
@@ -150,7 +162,7 @@ test("a scan of every folder lists lost music as missing, and music that comes b
     ["Downloaded"],
   );
 
-  for (const title of ["Downloaded", "Own Song"]) await writeSong(title);
+  for (const title of ["Downloaded", "Own Song", "Own Saved Song"]) await writeSong(title);
   await fullScan();
   assert.deepEqual(songs(), allPlay);
 });

@@ -87,8 +87,9 @@ async function settlePlaylistTracks(playlistId: string, lost: Set<string>) {
         ),
       });
     });
-    for (const id of linked.createdJobIds) {
-      downloadTracker.setFileMissing(id, {
+    for (const { canonicalJobId } of linked.tracks) {
+      if (!canonicalJobId) continue;
+      downloadTracker.setFileMissing(canonicalJobId, {
         finalPath: null,
         cause: { kind: "playlist", playlistId },
       });
