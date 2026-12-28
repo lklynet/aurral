@@ -492,6 +492,7 @@ test("direct sigArtists MBIDs promote matching playlists into core ring regardle
     {
       inspiration: new Map(),
       artistWeights: new Map([[`mbid:${RADIOHEAD_MBID}`, 5]]),
+      recommendations: [],
       genres: new Map(),
       seeds: [RADIOHEAD_MBID],
       eras: [],
@@ -850,6 +851,65 @@ test("More Like changes gradually each week and favors artists you haven't playe
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("More Like adds For You picks that this artist led to", async () => {
+  seedPlaylistOwner(db, 7);
+  const artistId = (index: number) => `77777777-7777-4777-8777-${String(index).padStart(12, "0")}`;
+  const pick = (index: number, name: string, sourceArtists: string[], tags: string[]) => ({
+    id: artistId(index),
+    name,
+    sourceArtists,
+    tags,
+    scoreTotal: 100 - index,
+  });
+  dbOps.updateDiscoveryCache(
+    {
+      recommendations: [
+        pick(1, "Led Here", ["Björk", "Radiohead"], ["alternative rock"]),
+        pick(2, "Led Elsewhere", ["Björk", "Beck", "Radiohead"], ["alternative rock"]),
+        pick(3, "Other Genre", ["Radiohead"], ["country"]),
+        pick(4, "Similar Too", ["Björk"], ["trip hop"]),
+      ],
+      basedOn: [{ name: "Radiohead", source: "local" }],
+    },
+    "user:7",
+  );
+  const requests = stubMetadata({
+    [`/v1/artist/${RADIOHEAD_MBID}`]: {
+      body: {
+        id: RADIOHEAD_MBID,
+        name: "Radiohead",
+        genres: ["Alternative Rock"],
+        topTracks: [{ recordingId: REC_SEED_MBID, title: "Paranoid Android" }],
+        similar: [{ id: artistId(4), name: "Similar Too", score: 0.9 }],
+      },
+    },
+    [`/v1/recording/${REC_SEED_MBID}/similar`]: { body: { tracks: [] } },
+    ...Object.fromEntries(
+      [1, 2, 3, 4].map((index) => [
+        `/v1/artist/${artistId(index)}`,
+        {
+          body: {
+            id: artistId(index),
+            name: `Artist ${index}`,
+            topTracks: [{ recordingId: artistId(index + 100), title: `Song ${index}` }],
+          },
+        },
+      ]),
+    ),
+  });
+  const open = async () => {
+    const { tracks } = await getBrowsePlaylist(OWNER, "discovery", `more-like-${RADIOHEAD_MBID}`);
+    return tracks.map(({ trackName }) => trackName).sort();
+  };
+  assert.deepEqual(await open(), ["Song 1", "Song 4"]);
+  const first = requests.length;
+  assert.deepEqual(await open(), ["Song 1", "Song 4"]);
+  assert.deepEqual(
+    requests.slice(first).filter((path) => path.startsWith("/v1/artist/")),
+    [],
+  );
 });
 
 test("blocking one artist keeps the playlists they share with others", () => {
