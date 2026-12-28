@@ -134,7 +134,7 @@ export const upgradeSourceIds = () => [
     .map((source) => source.id),
 ];
 
-type SourceRequest = Partial<Pick<DownloadJob, "requestKind">> | null | undefined;
+type SourceRequest = Partial<Pick<DownloadJob, "requestKind" | "sourceVideoId">> | null | undefined;
 type EnabledSource = ReturnType<typeof getEnabledDownloadSources>[number];
 
 const servesTracks = (source: EnabledSource) => !("keeps" in source && source.keeps);
@@ -145,7 +145,12 @@ export function exclusiveAlbumSource(sources = getEnabledDownloadSources("album"
 
 export function sourcesFor(job: SourceRequest, order: SourceOrder = "track") {
   const sources = getEnabledDownloadSources(order);
-  if (job?.requestKind !== "album") return sources.filter(servesTracks);
+  if (job?.requestKind !== "album") {
+    const trackSources = sources.filter(servesTracks);
+    if (!job?.sourceVideoId) return trackSources;
+    // The video an import named comes before any search.
+    return trackSources.toSorted((a, b) => Number(b.id === "ytdlp") - Number(a.id === "ytdlp"));
+  }
   const exclusive = exclusiveAlbumSource(sources);
   return exclusive ? [exclusive] : sources;
 }

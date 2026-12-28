@@ -25,6 +25,7 @@ import {
   buildImportTrackIdentity,
   buildPlaylistTrackIdentity,
   filterMissingPlaylistTracks,
+  normalizedSourceVideoId,
   normalizePlaylistTrack,
   recordingsConflict,
 } from "./playlistTracks.ts";
@@ -562,40 +563,19 @@ async function appendStaticPlaylistTracks({
   };
 }
 
-function sourceIdentityChanged(current: StaticPlaylist["tracks"][number], track: PlaylistTrack) {
-  return Boolean(
-    track.sourceVideoId && current.sourceVideoId && track.sourceVideoId !== current.sourceVideoId,
-  );
-}
-
-function preservedSourceFields(current: StaticPlaylist["tracks"][number], track: PlaylistTrack) {
-  if (sourceIdentityChanged(current, track)) {
-    return { sourceVideoId: track.sourceVideoId, sourceMetadata: track.sourceMetadata };
-  }
-  return {
-    sourceVideoId: track.sourceVideoId ?? current.sourceVideoId,
-    sourceMetadata: track.sourceMetadata ?? current.sourceMetadata,
-  };
-}
-
-function preservedTrackMatches(current: StaticPlaylist["tracks"][number], track: PlaylistTrack) {
-  if (sourceIdentityChanged(current, track)) return false;
-  if (buildImportTrackIdentity(track) === buildImportTrackIdentity(current)) return true;
-  return (
-    !track.albumName &&
-    !track.albumMbid &&
-    buildCoreTrackIdentity(track) === buildCoreTrackIdentity(current)
-  );
-}
-
 function mergePreservedPlaylistTrack(
   current: StaticPlaylist["tracks"][number],
   track: PlaylistTrack,
 ) {
+  const sameTrack =
+    buildImportTrackIdentity(track) === buildImportTrackIdentity(current) ||
+    (!track.albumName &&
+      !track.albumMbid &&
+      buildCoreTrackIdentity(track) === buildCoreTrackIdentity(current));
   return {
     ...track,
-    ...preservedSourceFields(current, track),
-    ...(preservedTrackMatches(current, track) && {
+    sourceVideoId: track.sourceVideoId ?? current.sourceVideoId,
+    ...(sameTrack && {
       albumName: track.albumName || current.albumName,
       artistMbid: track.artistMbid || current.artistMbid,
       albumMbid: track.albumMbid || current.albumMbid,
@@ -605,53 +585,9 @@ function mergePreservedPlaylistTrack(
   };
 }
 
-type TrackMatchContext = {
-  incomingCounts: Map<string, number>;
-  candidates: Map<string, number[]>;
-};
-
-function legacyLibraryLinkAllowed(
-  current: StaticPlaylist["tracks"][number],
-  track: PlaylistTrack,
-  identity: string,
-  context: TrackMatchContext,
-) {
-  if (!track.sourceVideoId || current.sourceVideoId) return true;
-  // Legacy rows have no source video ID. Only carry their Library link to a
-  // synced source entry when the identity is unambiguous and the length agrees;
-  // ambiguous remixes become fresh exact-source entries.
-  if ((context.incomingCounts.get(identity) ?? 0) !== 1) return false;
-  if ((context.candidates.get(identity)?.length ?? 0) !== 1) return false;
-  const currentDuration = Number(current.durationMs);
-  const trackDuration = Number(track.durationMs);
-  if (!Number.isFinite(currentDuration) || !Number.isFinite(trackDuration)) return true;
-  if (currentDuration <= 0 || trackDuration <= 0) return true;
-  return Math.abs(currentDuration - trackDuration) <= 2000;
-}
-
-function currentTrackCanMatch(
-  current: StaticPlaylist["tracks"][number],
-  track: PlaylistTrack,
-  identity: string,
-  context: TrackMatchContext,
-) {
-  if (recordingsConflict(current, track)) return false;
-  if (
-    track.sourceVideoId &&
-    current.sourceVideoId &&
-    track.sourceVideoId !== current.sourceVideoId
-  ) {
-    return false;
-  }
-  if (!legacyLibraryLinkAllowed(current, track, identity, context)) return false;
-  const merged = mergePreservedPlaylistTrack(current, track);
-  const job = downloadTracker.getJob(current.canonicalJobId);
-  if (!job) return false;
-  if (track.sourceVideoId && job.sourceVideoId && job.sourceVideoId !== track.sourceVideoId) {
-    return false;
-  }
-  return !recordingsConflict(job, merged) && !jobAlbumConflicts(job, merged);
-}
+// A video keeps its place in a synced playlist when its title changes.
+const sourceVideoKey = (track: PlaylistTrackInput) =>
+  normalizedSourceVideoId(track.sourceVideoId) ?? "";
 
 function matchCurrentTracks(
   current: StaticPlaylist["tracks"],
@@ -674,23 +610,15 @@ function matchCurrentTracks(
       const value = key(track);
       if (value) byKey.set(value, [...(byKey.get(value) ?? []), index]);
     }
-    const incomingCounts = new Map<string, number>();
-    for (const track of incoming) {
-      const value = key(track);
-      if (value) incomingCounts.set(value, (incomingCounts.get(value) ?? 0) + 1);
-    }
     incoming.forEach((track, index) => {
       if (assigned.has(index)) return;
-      const identity = key(track);
-      const match = identity
-        ? byKey.get(identity)?.find((candidate) => {
-            const current = unused.get(candidate);
-            return (
-              current !== undefined &&
-              currentTrackCanMatch(current, track, identity, { incomingCounts, candidates: byKey })
-            );
-          })
-        : undefined;
+      const match = byKey.get(key(track))?.find((candidate) => {
+        const current = unused.get(candidate);
+        if (!current || recordingsConflict(current, track)) return false;
+        const merged = mergePreservedPlaylistTrack(current, track);
+        const job = downloadTracker.getJob(current.canonicalJobId);
+        return Boolean(job) && !recordingsConflict(job, merged) && !jobAlbumConflicts(job, merged);
+      });
       if (match === undefined) return;
       const matchedTrack = unused.get(match);
       if (!matchedTrack) return;
@@ -824,9 +752,18 @@ async function applyStaticPlaylistUpdateInsideLock({
     lockedPlaylist.tracks,
     normalizedTracks,
     mergeImportSource
-      ? [buildPlaylistTrackIdentity, buildImportTrackIdentity, buildCoreTrackIdentity]
+      ? [
+          sourceVideoKey,
+          buildPlaylistTrackIdentity,
+          buildImportTrackIdentity,
+          buildCoreTrackIdentity,
+        ]
       : [buildPlaylistTrackIdentity],
   );
+  // A kept download names its video first, so a same-named video gets its own.
+  for (const [index, { canonicalJobId }] of assigned) {
+    downloadTracker.fillSourceVideoId(canonicalJobId, normalizedTracks[index]?.sourceVideoId);
+  }
   const linked = await linkTracksToLibrary(
     normalizedTracks.filter((_, index) => !assigned.has(index)),
     {
@@ -838,20 +775,12 @@ async function applyStaticPlaylistUpdateInsideLock({
   const nextTracks = combineAssignedAndLinkedTracks(normalizedTracks, assigned, linked.tracks);
   const keptJobIds = new Set(nextTracks.map((track) => track.canonicalJobId));
   return {
-    playlist: linked.commit(() => {
-      for (const [index, current] of assigned) {
-        const sourceVideoId = normalizedTracks[index]?.sourceVideoId;
-        const jobId = current.canonicalJobId;
-        if (!sourceVideoId || !jobId) continue;
-        const job = downloadTracker.getJob(jobId);
-        if (job && job.sourceVideoId == null)
-          downloadTracker.setSourceVideoId(job.id, sourceVideoId);
-      }
-      return flowPlaylistConfig.updateStaticPlaylist(safePlaylistId, {
+    playlist: linked.commit(() =>
+      flowPlaylistConfig.updateStaticPlaylist(safePlaylistId, {
         ...metadata,
         tracks: nextTracks,
-      });
-    }),
+      }),
+    ),
     linked,
     tracksReused: assigned.size + linked.reusedCount,
     removedJobIds: unusedJobIds.filter((jobId) => !keptJobIds.has(jobId)),

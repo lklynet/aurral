@@ -190,12 +190,6 @@ test("client follows continuations, normalizes songs and videos, and reuses one 
     ],
   );
   assert.equal(result.tracks[0]?.sourceVideoId, "song0000001");
-  assert.deepEqual(result.tracks[0]?.sourceMetadata, {
-    title: "Song One",
-    channel: "Artist One",
-    albumName: "Album One",
-    durationMs: 123_000,
-  });
   assert.equal(result.tracks[1]?.sourceVideoId, "video000001");
   assert.deepEqual(result.stats, {
     sourceItems: 7,

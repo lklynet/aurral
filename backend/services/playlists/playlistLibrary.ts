@@ -261,12 +261,10 @@ async function resolveUnmatchedTracks(
   for (const [i, track] of tracks.entries()) {
     if (directLibraryByIndex.has(i) || referencedByIndex.has(i)) continue;
     if (bestLibraryJob(index, track)) continue;
-    if (!track.sourceVideoId) {
-      const match = await findLibraryTrackMatch(track, readOnlyFolders);
-      if (match) {
-        directLibraryByIndex.set(i, match);
-        continue;
-      }
+    const match = await findLibraryTrackMatch(track, readOnlyFolders);
+    if (match) {
+      directLibraryByIndex.set(i, match);
+      continue;
     }
     const hasFlowCopy = downloadTracker
       .getDoneByTrackName(track.trackName)
@@ -319,9 +317,8 @@ function linkTrackToJobInTransaction({
   const existing = referenced ?? bestLibraryJob(index, track);
   if (existing) {
     keepFor(existing, startedByPlaylist);
-    if (track.sourceVideoId && !existing.sourceVideoId) {
-      downloadTracker.setSourceVideoId(existing.id, track.sourceVideoId);
-    }
+    downloadTracker.fillSourceVideoId(existing.id, track.sourceVideoId);
+    existing.sourceVideoId ||= track.sourceVideoId ?? null;
     if (download && existing !== referenced && canRequeue(existing)) queued.add(existing.id);
     return { reused: true, linkedTrack: { ...track, canonicalJobId: existing.id } };
   }

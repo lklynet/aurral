@@ -186,30 +186,6 @@ type ParsedYoutubeTrack = {
   albumName: string | null;
   durationMs: number | null;
   sourceVideoId: string;
-  sourceMetadata: {
-    title: string;
-    channel: string;
-    albumName?: string;
-    durationMs?: number;
-    thumbnailUrl?: string;
-  };
-};
-
-const getYoutubeRowThumbnailUrl = (row: YTNodes.MusicResponsiveListItem) => {
-  const thumbnail = readField(row, "thumbnail");
-  const contents =
-    readField(thumbnail, "contents") ?? readField(readField(row, "thumbnails"), "contents");
-  const thumbnails = unknownList(contents)
-    .map((entry) => ({
-      url: readField(entry, "url"),
-      width: Number(readField(entry, "width")) || 0,
-    }))
-    .filter(
-      (entry): entry is { url: string; width: number } =>
-        typeof entry.url === "string" && /^https?:\/\//i.test(entry.url),
-    )
-    .sort((left, right) => right.width - left.width);
-  return thumbnails[0]?.url || null;
 };
 
 const youtubeRowMetadata = (row: YTNodes.MusicResponsiveListItem) => {
@@ -234,8 +210,7 @@ const parseYoutubeRow = (
   if (NON_MUSIC_ITEM_TYPES.includes(row.item_type)) {
     return excludedPlaylistEntry(position, "podcast", getText(row.title));
   }
-  const sourceVideoId = getText(readField(row, "id"));
-  if (!sourceVideoId || (row.item_type !== "song" && row.item_type !== "video")) {
+  if (!row.id || (row.item_type !== "song" && row.item_type !== "video")) {
     return excludedPlaylistEntry(position, "unavailable");
   }
   const trackName = getText(row.title);
@@ -243,23 +218,14 @@ const parseYoutubeRow = (
   if (!trackName || !artistName) {
     return excludedPlaylistEntry(position, "incomplete", trackName);
   }
-  const durationMs = normalizeDuration(row.duration);
-  const thumbnailUrl = getYoutubeRowThumbnailUrl(row);
   return {
     kind: "track",
     track: {
       artistName,
       trackName,
       albumName,
-      durationMs,
-      sourceVideoId,
-      sourceMetadata: {
-        title: trackName,
-        channel: artistName,
-        ...(albumName && { albumName }),
-        ...(durationMs && { durationMs }),
-        ...(thumbnailUrl && { thumbnailUrl }),
-      },
+      durationMs: normalizeDuration(row.duration),
+      sourceVideoId: row.id,
     },
   };
 };

@@ -1351,3 +1351,26 @@ test("guest imports require access and only queue the user's saved track metadat
   assert.equal(saved.ownerUserId, id);
   assert.equal(staticPlaylistJobs(saved)[0]?.status, "saved");
 });
+
+test("an imported YouTube song uses the copy already in the Library", async () => {
+  const file = await addLibraryFile(cloudbusting);
+  const imported = { ...cloudbusting, sourceVideoId: "aaaaaaaaaaa" };
+  const { jobFor } = await createPlaylist([imported]);
+  assert.equal(jobFor(imported).status, "done");
+  assert.equal(jobFor(imported).finalPath, file);
+});
+
+test("an imported YouTube song shares the download another playlist already asked for", async () => {
+  const plain = await createPlaylist([cloudbusting], { name: "Plain" });
+  const { playlist } = await createPlaylist(
+    ["aaaaaaaaaaa", "bbbbbbbbbbb"].map((sourceVideoId) => ({ ...cloudbusting, sourceVideoId })),
+    { name: "YouTube" },
+  );
+  const [first, second] = playlist.tracks.map((track) =>
+    downloadTracker.getJob(track.canonicalJobId),
+  );
+  assert.equal(first?.id, plain.jobFor(cloudbusting).id);
+  assert.equal(first?.sourceVideoId, "aaaaaaaaaaa");
+  assert.notEqual(second?.id, first?.id);
+  assert.equal(second?.sourceVideoId, "bbbbbbbbbbb");
+});

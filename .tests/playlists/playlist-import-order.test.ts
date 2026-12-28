@@ -1460,17 +1460,10 @@ test("YouTube Music sync uses the shared import path without logging its externa
   }
 });
 
-test("YouTube Music sync stores source metadata and backfills one unambiguous legacy job", async () => {
+test("YouTube Music sync gives an earlier import and its download their video ID", async () => {
   const originalStart = downloadWorker.start;
   downloadWorker.start = async () => {};
   const sourceVideoId = "aaaaaaaaaaa";
-  const sourceMetadata = {
-    title: "Song (Official Video)",
-    channel: "Artist - Topic",
-    albumName: "Album",
-    durationMs: 180_000,
-    thumbnailUrl: "https://images.example.test/song.jpg",
-  };
   vi.spyOn(youtubeMusicPlaylistClient, "getPlaylist").mockImplementation(async () => ({
     id: "PLsourceVideo1",
     artworkUrl: null,
@@ -1482,7 +1475,6 @@ test("YouTube Music sync stores source metadata and backfills one unambiguous le
         albumName: "Album",
         durationMs: 180_000,
         sourceVideoId,
-        sourceMetadata,
       }),
     ],
     stats: { sourceItems: 1, unavailable: 0, podcast: 0, incomplete: 0, duplicate: 0 },
@@ -1525,7 +1517,6 @@ test("YouTube Music sync stores source metadata and backfills one unambiguous le
       requireFixture(flowPlaylistConfig.getStaticPlaylist(playlist.id)).tracks[0],
     );
     assert.equal(synced.sourceVideoId, sourceVideoId);
-    assert.deepEqual(synced.sourceMetadata, sourceMetadata);
     assert.equal(synced.canonicalJobId, legacyJobId);
     assert.equal(downloadTracker.getJob(legacyJobId)?.sourceVideoId, sourceVideoId);
   } finally {
@@ -1534,7 +1525,7 @@ test("YouTube Music sync stores source metadata and backfills one unambiguous le
   }
 });
 
-test("YouTube Music sync replaces an ambiguous legacy track with separate exact-source entries", async () => {
+test("YouTube Music sync keeps an earlier download for the first of two same-named videos", async () => {
   const originalStart = downloadWorker.start;
   downloadWorker.start = async () => {};
   vi.spyOn(youtubeMusicPlaylistClient, "getPlaylist").mockImplementation(async () => ({
@@ -1597,17 +1588,16 @@ test("YouTube Music sync replaces an ambiguous legacy track with separate exact-
 
     const synced = requireFixture(flowPlaylistConfig.getStaticPlaylist(playlist.id)).tracks;
     assert.deepEqual(
-      synced.map((track) => [track.sourceVideoId, track.canonicalJobId !== legacyJobId]),
+      synced.map((track) => [
+        track.sourceVideoId,
+        track.canonicalJobId === legacyJobId,
+        track.membershipId === legacyMembershipId,
+      ]),
       [
-        ["aaaaaaaaaaa", true],
-        ["bbbbbbbbbbb", true],
+        ["aaaaaaaaaaa", true, true],
+        ["bbbbbbbbbbb", false, false],
       ],
     );
-    assert.equal(
-      synced.some((track) => track.membershipId === legacyMembershipId),
-      false,
-    );
-    assert.equal(downloadTracker.getJob(legacyJobId), null);
     assert.deepEqual(
       synced.map((track) =>
         track.canonicalJobId ? downloadTracker.getJob(track.canonicalJobId)?.sourceVideoId : null,

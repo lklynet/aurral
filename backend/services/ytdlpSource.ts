@@ -195,10 +195,8 @@ function buildYtdlpSearchQueries(track: ResolvedTrack) {
   return { queries, fallbackQuery: artistName ? `${trackName} ${artistName}` : null };
 }
 
-const YOUTUBE_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
-
 async function searchSourceVideo(sourceVideoId: string, denied: ReadonlySet<string>) {
-  if (!YOUTUBE_VIDEO_ID.test(sourceVideoId) || denied.has(sourceVideoId)) return null;
+  if (denied.has(sourceVideoId)) return null;
   assertYoutubeReady();
   try {
     const found = await ytdlpClient.lookupVideo(songUrl(sourceVideoId), { timeoutMs: 30_000 });
@@ -214,16 +212,11 @@ async function searchSourceVideo(sourceVideoId: string, denied: ReadonlySet<stri
   }
 }
 
-async function exactSourceResults(track: ResolvedTrack, denied: ReadonlySet<string>) {
-  const sourceVideoId = String(track.sourceVideoId || "").trim();
-  return sourceVideoId ? searchSourceVideo(sourceVideoId, denied) : null;
-}
-
 async function searchTrack(
   track: ResolvedTrack,
   { denied, ephemeral = false }: { denied: ReadonlySet<string>; ephemeral?: boolean },
 ) {
-  const exact = await exactSourceResults(track, denied);
+  const exact = track.sourceVideoId ? await searchSourceVideo(track.sourceVideoId, denied) : null;
   if (exact) return exact;
   assertYoutubeReady();
   ytdlpClient.warmUp();

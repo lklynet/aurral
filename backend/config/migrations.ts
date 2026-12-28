@@ -2320,7 +2320,6 @@ const storePlaylistSourceVideoIds: Migration = (db) => {
   );
   for (const [table, column] of [
     ["playlist_tracks", "source_video_id"],
-    ["playlist_tracks", "source_metadata_json"],
     ["download_jobs", "source_video_id"],
   ] as const) {
     if (!hasColumn.get(table, column)) {

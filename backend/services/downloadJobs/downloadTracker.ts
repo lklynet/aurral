@@ -1078,11 +1078,6 @@ export const pipelineTrackOf = (job: Omit<DownloadJob, "playlistId" | "playlistT
   sourceVideoId: job.sourceVideoId ?? null,
 });
 
-function pipelineAllowedSources(job: DownloadJob, automaticUpgrade: boolean) {
-  if (automaticUpgrade) return upgradeSourceIds();
-  return job.sourceVideoId ? ["ytdlp"] : null;
-}
-
 function buildPipelinePayload(job: DownloadJob) {
   const recordingMbidAliases: string[] = [];
   const automaticUpgrade = Boolean(job.upgradeForJobId) && !job.manualReplacementSearch;
@@ -1098,7 +1093,7 @@ function buildPipelinePayload(job: DownloadJob) {
     upgrade: automaticUpgrade,
     upgradeForJobId: job.upgradeForJobId || null,
     manualReplacementSearch: job.manualReplacementSearch === true,
-    allowedSources: pipelineAllowedSources(job, automaticUpgrade),
+    allowedSources: automaticUpgrade ? upgradeSourceIds() : null,
     triedSources: [...job.quickSearchedSources],
     heldForReview: job.heldForReview,
   };
@@ -1324,10 +1319,9 @@ export class DownloadTracker {
     return saveFields(id, { startedByPlaylist });
   }
 
-  setSourceVideoId(id: string, sourceVideoId: string | null) {
-    const job = this.getJob(id);
-    if (!job || job.sourceVideoId === sourceVideoId) return false;
-    return saveFields(id, { sourceVideoId });
+  fillSourceVideoId(id: string | null | undefined, sourceVideoId: string | null | undefined) {
+    const job = sourceVideoId ? this.getJob(id) : null;
+    if (job && !job.sourceVideoId) saveFields(job.id, { sourceVideoId });
   }
 
   setAlbumGrabAttempted(id: string, albumGrabAttempted: boolean) {
