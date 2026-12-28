@@ -1060,12 +1060,12 @@ function evaluateLibraryCopyFile(
   };
 }
 
-export function findLibraryCopies(track: PlaylistTrackInput & { artistAliases?: string[] | null }) {
-  const wanted = normalizePlaylistTrack(track);
-  if (!wanted) return [];
+function findLibraryCopiesForArtist(
+  wanted: NonNullable<ReturnType<typeof normalizePlaylistTrack>>,
+) {
   const wantedArtistName =
-    isVariousArtistsCredit(wanted.artistName, wanted.artistMbid) && track.artistAliases?.length
-      ? track.artistAliases.find((alias) => alias && !isVariousArtistsCredit(alias)) ||
+    isVariousArtistsCredit(wanted.artistName, wanted.artistMbid) && wanted.artistAliases.length
+      ? wanted.artistAliases.find((alias) => alias && !isVariousArtistsCredit(alias)) ||
         wanted.artistName
       : wanted.artistName;
   const wantedForMatch =
@@ -1098,4 +1098,29 @@ export function findLibraryCopies(track: PlaylistTrackInput & { artistAliases?: 
         Number(left.lengthGap > right.lengthGap) - Number(left.lengthGap < right.lengthGap) ||
         Number(left.file.source !== "aurral") - Number(right.file.source !== "aurral"),
     );
+}
+
+// Other credited artists, such as a YouTube Music collaboration, travel in
+// artistAliases; the full credit catches Library files tagged with all of them.
+function fullArtistCredit(wanted: NonNullable<ReturnType<typeof normalizePlaylistTrack>>) {
+  if (isVariousArtistsCredit(wanted.artistName, wanted.artistMbid)) return null;
+  const names: string[] = [];
+  const seen = new Set<string>();
+  for (const name of [wanted.artistName, ...wanted.artistAliases]) {
+    const key = name.toLocaleLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    names.push(name);
+  }
+  return names.length > 1 ? names.join(", ") : null;
+}
+
+export function findLibraryCopies(track: PlaylistTrackInput & { artistAliases?: string[] | null }) {
+  const wanted = normalizePlaylistTrack(track);
+  if (!wanted) return [];
+  const direct = findLibraryCopiesForArtist(wanted);
+  if (direct.length) return direct;
+  const fullCredit = fullArtistCredit(wanted);
+  if (!fullCredit) return [];
+  return findLibraryCopiesForArtist({ ...wanted, artistName: fullCredit, artistAliases: [] });
 }

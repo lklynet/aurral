@@ -1303,6 +1303,88 @@ test("linkTracksToLibrary matches Unicode library job names and deduplicates rep
   assert.equal(linked.createdJobIds.length, 1);
 });
 
+test("a YouTube Music track with several artists links a Library copy credited with all of them", async () => {
+  const [{ YoutubeMusicPlaylistClient }, { findLibraryCopies }, store] = await Promise.all([
+    import("../../backend/services/importLists/youtubeMusicPlaylists.ts"),
+    import("../../backend/services/libraryTrackLookup.ts"),
+    import("../../backend/services/libraryMediaStore.ts"),
+  ]);
+  const song = {
+    item_type: "song",
+    id: "fixtureSong",
+    title: { toString: () => "Green Window" },
+    artists: [{ name: "Nora Vale" }, { name: "Milo Shore" }],
+    album: { name: "Coastlines" },
+    duration: { seconds: 200 },
+  };
+  const page = { header: { title: { toString: () => "Local fixture" } }, contents: [song] };
+  const factory = async () => ({ music: { getPlaylist: async () => page } });
+  const client = new YoutubeMusicPlaylistClient({
+    createInnertube: factory as unknown as NonNullable<
+      ConstructorParameters<typeof YoutubeMusicPlaylistClient>[0]
+    >["createInnertube"],
+    playlistRequestIntervalMs: 0,
+  });
+  const result = await client.getPlaylist("PLabcdefghij_123");
+  assert.equal(result.tracks.length, 1);
+  const request = requireFixture(result.tracks[0]);
+  assert.equal(request.artistName, "Nora Vale");
+
+  const folder = path.join(state.baseDir, "yt-readonly");
+  await fs.mkdir(folder, { recursive: true });
+  const file = path.join(folder, "01 Green Window.flac");
+  await fs.writeFile(file, "");
+  const fullCredit = "Nora Vale, Milo Shore";
+  function seed(artistName: string, title = song.title.toString(), durationMs = 200_000) {
+    resetDatabase(db);
+    downloadTracker.clearAll();
+    dbOps.setJSONSetting("readOnlyFolders", [folder]);
+    const artist = store.upsertLibraryArtist({ identityKey: "artist:nora", name: "Nora Vale" });
+    const album = store.upsertLibraryAlbum({
+      identityKey: "album:coast",
+      artistId: artist.id,
+      title: "Coastlines",
+    });
+    const track = store.upsertLibraryTrack({ identityKey: "track:green", title, artistName });
+    store.linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: 1 });
+    store.upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: album.id,
+      source: "readonly",
+      path: file,
+      format: "flac",
+      durationMs,
+      artistTag: artistName,
+      available: true,
+    });
+    return track.id;
+  }
+  const finds = (track: typeof request) =>
+    findLibraryCopies(track).some((copy) => copy.file.path === file);
+
+  const trackId = seed(fullCredit);
+  const linked = await linkTracksToLibrary([request], {
+    startedByPlaylist: "offline",
+    download: true,
+  });
+  assert.equal(linked.reusedCount, 1);
+  assert.deepEqual(linked.queuedJobIds, []);
+  assert.equal(linked.tracks[0]?.libraryTrackId, trackId);
+  assert.equal(finds(request), true);
+
+  seed("Nora Vale");
+  assert.equal(finds(request), true);
+
+  for (const [credit, title, duration] of [
+    ["Nora Vale, Another Guest", song.title.toString(), 200_000],
+    [fullCredit, "Green Window (Live)", 200_000],
+    [fullCredit, song.title.toString(), 231_000],
+  ] as const) {
+    seed(credit, title, duration);
+    assert.equal(finds(request), false);
+  }
+});
+
 test("guest imports require access and only queue the user's saved track metadata once", async () => {
   const { playlistOperationQueue: queue } = await import("../../backend/services/jobs/queues.ts");
   const { getCatalogFavorites } = await import("../../backend/services/catalogFavorites.ts");

@@ -182,6 +182,7 @@ type ExcludedYoutubeRow = {
 
 type ParsedYoutubeTrack = {
   artistName: string;
+  artistAliases: string[];
   trackName: string;
   albumName: string | null;
   durationMs: number | null;
@@ -189,8 +190,12 @@ type ParsedYoutubeTrack = {
 
 const youtubeRowMetadata = (row: YTNodes.MusicResponsiveListItem) => {
   const isSong = row.item_type === "song";
+  const names = [
+    ...new Set(((isSong ? row.artists : row.authors) ?? []).map(getNamedValue).filter(Boolean)),
+  ];
   return {
-    artistName: getNamedValue(isSong ? row.artists?.[0] : row.authors?.[0]),
+    artistName: names[0] || "",
+    artistAliases: isSong ? names.slice(1) : [],
     albumName: isSong ? getNamedValue(row.album) || null : null,
   };
 };
@@ -213,13 +218,19 @@ const parseYoutubeRow = (
     return excludedPlaylistEntry(position, "unavailable");
   }
   const trackName = getText(row.title);
-  const { artistName, albumName } = youtubeRowMetadata(row);
+  const { artistName, artistAliases, albumName } = youtubeRowMetadata(row);
   if (!trackName || !artistName) {
     return excludedPlaylistEntry(position, "incomplete", trackName);
   }
   return {
     kind: "track",
-    track: { artistName, trackName, albumName, durationMs: normalizeDuration(row.duration) },
+    track: {
+      artistName,
+      artistAliases,
+      trackName,
+      albumName,
+      durationMs: normalizeDuration(row.duration),
+    },
   };
 };
 

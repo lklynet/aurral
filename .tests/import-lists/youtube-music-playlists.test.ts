@@ -211,6 +211,44 @@ test("client follows continuations, normalizes songs and videos, and reuses one 
   assert.equal(getCreateCalls(), 1);
 });
 
+test("client keeps the other credited song artists after the primary artist", async () => {
+  const page = {
+    header: { title: text("Collaboration") },
+    contents: [
+      {
+        item_type: "song",
+        id: "collab-song",
+        title: text("Green Window"),
+        artists: [{ name: "Nora Vale" }, { name: "Milo Shore" }],
+        album: { name: "Coastlines" },
+        duration: { seconds: 200 },
+      },
+    ],
+  };
+  const { client } = makeClient([page]);
+
+  const result = await client.getPlaylist("PLabcdefghij_123");
+  assert.equal(result.tracks.length, 1);
+  assert.deepEqual(
+    result.tracks.map(({ artistName, artistAliases, trackName, albumName, durationMs }) => ({
+      artistName,
+      artistAliases,
+      trackName,
+      albumName,
+      durationMs,
+    })),
+    [
+      {
+        artistName: "Nora Vale",
+        artistAliases: ["Milo Shore"],
+        trackName: "Green Window",
+        albumName: "Coastlines",
+        durationMs: 200_000,
+      },
+    ],
+  );
+});
+
 test("client reuses a recently loaded playlist instead of refetching every continuation", async () => {
   let playlistRequests = 0;
   let continuationRequests = 0;
