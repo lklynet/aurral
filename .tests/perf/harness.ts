@@ -421,6 +421,8 @@ export async function startPerfApp({ artists }: { artists: number }) {
     const { listQueues } = await import("../../backend/services/jobs/queue.ts");
     for (const queue of listQueues()) queue.start = () => Promise.resolve();
     const { dbOps, userOps } = await import("../../backend/db/helpers/index.ts");
+    const { getUserDiscoveryNamespace } =
+      await import("../../backend/services/discovery/userRefreshRequests.ts");
     const { hashPassword } = await import("../../backend/services/passwordHash.ts");
     const { createSession } = await import("../../backend/config/session-helpers.ts");
     const { rebuildLibrarySearchIndex } =
@@ -687,6 +689,8 @@ export async function startPerfApp({ artists }: { artists: number }) {
     function httpWork(scenario: HttpScenario) {
       if (scenario.activeJobs) seedActiveJobs(scenario.activeJobs);
       if (scenario.finishedUnicodeJobs) seedFinishedUnicodeJobs(scenario.finishedUnicodeJobs);
+      // This cache lasts 10 seconds, so the speed of earlier scenarios would decide if it is warm.
+      if (scenario.coldDiscovery) dbOps.invalidateDiscoveryCache(getUserDiscoveryNamespace(userId));
       if (scenario.listenBrainz)
         db.prepare(
           "INSERT INTO listen_history_sources (user_id, provider, account) VALUES (?, 'listenbrainz', 'perf')",

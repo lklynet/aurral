@@ -93,7 +93,7 @@ function buildArtistSource(input: PageQueryInput, isPlayedSort: boolean) {
   const where: string[] = [];
   const parameters: unknown[] = [];
   const joinParameters: unknown[] = [];
-  let from = "FROM library_artists AS artist";
+  let tables = "library_artists AS artist";
   if (input.artistId) {
     where.push("artist.id = ?");
     parameters.push(Number(input.artistId));
@@ -105,7 +105,7 @@ function buildArtistSource(input: PageQueryInput, isPlayedSort: boolean) {
     parameters.push(Number(input.albumId));
   }
   if (isPlayedSort) {
-    from += `
+    tables += `
         JOIN (
           SELECT played_album.artist_id,
             SUM(stats.play_count) AS play_count,
@@ -118,7 +118,8 @@ function buildArtistSource(input: PageQueryInput, isPlayedSort: boolean) {
     joinParameters.push(input.userId ?? -1);
   }
   return {
-    from,
+    tables,
+    selective: Boolean(input.artistId),
     searchableFields: ["artist.name"],
     groupBy: null as string | null,
     where,
@@ -131,8 +132,8 @@ function buildAlbumSource(input: PageQueryInput, isPlayedSort: boolean) {
   const where: string[] = [];
   const parameters: unknown[] = [];
   const joinParameters: unknown[] = [];
-  let from =
-    "FROM library_albums AS album JOIN library_artists AS artist ON artist.id = album.artist_id";
+  let tables =
+    "library_albums AS album JOIN library_artists AS artist ON artist.id = album.artist_id";
   if (input.artistId) {
     where.push(`album.id IN (${artistAlbumIdsSql("id", "?")})`);
     parameters.push(Number(input.artistId), Number(input.artistId));
@@ -142,13 +143,14 @@ function buildAlbumSource(input: PageQueryInput, isPlayedSort: boolean) {
     parameters.push(Number(input.albumId));
   }
   if (isPlayedSort) {
-    from += `
+    tables += `
         JOIN play_album_stats AS played
           ON played.user_id = ? AND played.album_key = album.identity_key`;
     joinParameters.push(input.userId ?? -1);
   }
   return {
-    from,
+    tables,
+    selective: Boolean(input.artistId || input.albumId),
     searchableFields: ["album.title", "album.album_artist", "artist.name"],
     groupBy: null as string | null,
     where,
@@ -172,16 +174,17 @@ function buildTrackSource(input: PageQueryInput, isPlayedSort: boolean, hasSearc
   const parameters: unknown[] = [];
   const joinParameters: unknown[] = [];
   const needsRelations = trackSourceNeedsRelations(input, hasSearchMatch);
-  let from = needsRelations
-    ? `FROM library_tracks AS track
+  let externalTrackIds: number[] = [];
+  let tables = needsRelations
+    ? `library_tracks AS track
       JOIN library_album_tracks AS album_track ON album_track.track_id = track.id
       JOIN library_albums AS album ON album.id = album_track.album_id
       JOIN library_artists AS artist ON artist.id = album.artist_id`
-    : "FROM library_tracks AS track";
+    : "library_tracks AS track";
   if (input.artistId) {
     const numericArtistId = Number(input.artistId);
     const artist = input.albumId ? null : getLibraryArtistIdentity(numericArtistId);
-    const externalTrackIds = artist
+    externalTrackIds = artist
       ? getExternalPerformerTrackIds({
           artistId: artist.id,
           mbid: artist.mbid,
@@ -202,7 +205,7 @@ function buildTrackSource(input: PageQueryInput, isPlayedSort: boolean, hasSearc
     parameters.push(Number(input.albumId));
   }
   if (isPlayedSort) {
-    from += `
+    tables += `
       JOIN play_track_title_stats AS played
         ON played.user_id = ?
         AND track.title = played.title COLLATE NOCASE
@@ -210,7 +213,8 @@ function buildTrackSource(input: PageQueryInput, isPlayedSort: boolean, hasSearc
     joinParameters.push(input.userId ?? -1);
   }
   return {
-    from,
+    tables,
+    selective: Boolean(input.albumId || (input.artistId && !externalTrackIds.length)),
     searchableFields: [
       "track.title",
       "track.artist_name",
@@ -322,18 +326,26 @@ function defaultPageMedia(input: PageQueryInput) {
   return pageMediaExists(mediaKind, input.sourceFilter, input.availableOnly);
 }
 
-function buildPageQuery(input: PageQueryInput, media = defaultPageMedia(input)) {
-  const search = parseLibrarySearch(input.query);
-  const searchMatch = search?.match ? search : null;
-  const source = buildEntitySource(input, Boolean(searchMatch));
-
-  const where = [media.sql, ...source.where];
-  const parameters: unknown[] = [...media.parameters, ...source.parameters];
-  const joinParameters = [...source.joinParameters];
+function buildPageFrom(
+  input: PageQueryInput,
+  source: ReturnType<typeof buildEntitySource>,
+  match: string | null | undefined,
+) {
   const entityKind = ENTITY_KIND_SINGULAR[input.kind];
-  const idExpression = ENTITY_ID_EXPRESSION[input.kind];
-  let from = source.from;
-
+  // CROSS JOIN pins the order. Left to choose, SQLite can rerun the whole FTS match for every row.
+  if (match && !source.selective && !input.favorites) {
+    return {
+      from: `FROM library_search_fts AS search_fts
+      CROSS JOIN library_search_documents AS search_document
+        ON search_document.id = search_fts.rowid
+        AND search_document.entity_kind = '${entityKind}'
+        AND library_search_fts MATCH ?
+      CROSS JOIN ${source.tables}`,
+      joinParameters: [searchKindMatch(match, entityKind), ...source.joinParameters],
+    };
+  }
+  let from = `FROM ${source.tables}`;
+  const joinParameters = [...source.joinParameters];
   if (input.favorites) {
     from += `
       JOIN json_each(?) AS favorite ON favorite.key = ${entityKind}.identity_key`;
@@ -343,15 +355,26 @@ function buildPageQuery(input: PageQueryInput, media = defaultPageMedia(input)) 
       ),
     );
   }
-  if (searchMatch?.match) {
+  if (match) {
     from += `
-      JOIN library_search_documents AS search_document
-        ON search_document.entity_kind = '${entityKind}'
-        AND search_document.entity_id = ${idExpression}
-      JOIN library_search_fts AS search_fts
-        ON search_fts.rowid = search_document.id
-        AND library_search_fts MATCH ?`;
-    joinParameters.push(searchKindMatch(searchMatch.match, entityKind));
+      CROSS JOIN library_search_documents AS search_document
+        ON search_document.entity_kind = '${entityKind}'`;
+  }
+  return { from, joinParameters };
+}
+
+function buildPageQuery(input: PageQueryInput, media = defaultPageMedia(input)) {
+  const search = parseLibrarySearch(input.query);
+  const searchMatch = search?.match ? search : null;
+  const source = buildEntitySource(input, Boolean(searchMatch));
+
+  const where = [media.sql, ...source.where];
+  const parameters: unknown[] = [...media.parameters, ...source.parameters];
+  const idExpression = ENTITY_ID_EXPRESSION[input.kind];
+  const { from, joinParameters } = buildPageFrom(input, source, searchMatch?.match);
+
+  if (searchMatch) {
+    where.push(`search_document.entity_id = ${idExpression}`);
     where.push(searchTermsSql(searchMatch));
     parameters.push(...searchMatch.terms);
   } else if (input.query) {
