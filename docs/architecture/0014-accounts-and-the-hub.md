@@ -25,7 +25,7 @@ aurral.org gets accounts and a hub: a TypeScript Hono app on Cloudflare Workers 
 
 ## What aurral.org stores
 
-- Accounts: for Google, GitHub, or Discord, the provider's account ID only (never tokens, name, email, or avatar); for email magic-link sign-in, the email address used to sign in; plus the handle, sessions (no IP address or user agent), and the account's links. Sign-in asks Google for `openid`, GitHub for `read:user`, and Discord for `identify` only.
+- Accounts: for Google, GitHub, or Discord, the provider's account ID only (never tokens, name, email, or avatar); for email magic-link sign-in, the email address used to sign in, which also gets the two Aurral Connect trial emails; plus the handle, sessions (no IP address or user agent), and the account's links. Sign-in asks Google for `openid`, GitHub for `read:user`, and Discord for `identify` only.
 - Anything a user publishes: public playlists, now playing, and top plays as one 30-day snapshot per link that replaces the last one daily. The snapshot holds the top artists, albums, and tracks with their MusicBrainz IDs, plus totals and plays per hour of day. It also carries up to 100 top tracks, names in rank order with no play counts, for Blends.
 - Friendships.
 
