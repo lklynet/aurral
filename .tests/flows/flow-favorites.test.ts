@@ -610,3 +610,54 @@ test("Library files survive refresh, Show in Library, a Library delete, Save as 
   await intact("delete flow");
   assert.deepEqual(await filesIn(flowDir), []);
 });
+
+test("the Library share leans to the artists someone plays and skips songs they just heard", async () => {
+  const random = vi.spyOn(Math, "random").mockImplementation(seeded(3));
+  const topTracks = vi
+    .spyOn(flowTrackSource, "_getArtistTopTrackList")
+    .mockImplementation(async () =>
+      ["Heard", "Next"].map((name) => ({
+        name,
+        albumName: `${name} LP`,
+        mbid: null,
+        durationMs: null,
+        popularity: 0,
+      })),
+    );
+  try {
+    for (let index = 0; index < 60; index += 1) {
+      const played = index < 10;
+      addSong({
+        artist: `${played ? "Played" : "Shelved"} ${index}`,
+        title: "Owned",
+        plays: played ? 20 : 0,
+        playedAt: NOW - DAY,
+      });
+      if (played) {
+        db.prepare(`INSERT INTO play_events
+          (user_id, track_id, title, artist, played_at, source, created_at)
+          VALUES (?, 'elsewhere', 'Heard', ?, ?, 'test', 0)`).run(
+          owner,
+          `Played ${index}`,
+          NOW - DAY,
+        );
+      }
+    }
+    flowTrackSource.libraryArtistKeysCache = null;
+
+    const { primaryTracks } = await flowTrackSource.buildFlowRunPlan({
+      ownerUserId: owner,
+      size: 10,
+      mix: { mix: 100 },
+    });
+
+    const played = primaryTracks.filter((track) => track.artistName.startsWith("Played"));
+    assert.equal(primaryTracks.length, 10);
+    assert.ok(played.length >= 8, String(primaryTracks.map((track) => track.artistName)));
+    assert.deepEqual(new Set(played.map((track) => track.trackName)), new Set(["Next"]));
+  } finally {
+    random.mockRestore();
+    topTracks.mockRestore();
+    flowTrackSource.libraryArtistKeysCache = null;
+  }
+});

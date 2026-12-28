@@ -492,6 +492,12 @@ function clockAffinity(entry: EditorialEntry, profile: EditorialProfile): number
   return score;
 }
 
+// Playlists drop blocked artists' songs when they open, so one blocked artist isn't
+// a reason to hide the rest.
+export const isMostlyBlocked = (entry: EditorialEntry, blockedHashes: ReadonlySet<number>) =>
+  blockedHashes.size > 0 &&
+  entry.sigArtists.filter((hash) => blockedHashes.has(hash)).length * 2 > entry.sigArtists.length;
+
 export function isEditorialAllowed(entry: EditorialEntry, profile: EditorialProfile): boolean {
   if (profile.excludedPlaylists.has(entry.id)) return false;
   if (
@@ -505,9 +511,7 @@ export function isEditorialAllowed(entry: EditorialEntry, profile: EditorialProf
     entry.genres.some((g) => profile.blockedTags.has(genreKey(g)))
   )
     return false;
-  if (profile.blockedHashes.size > 0 && entry.sigArtists.some((h) => profile.blockedHashes.has(h)))
-    return false;
-  return true;
+  return !isMostlyBlocked(entry, profile.blockedHashes);
 }
 
 function tierBonus(tier: number) {

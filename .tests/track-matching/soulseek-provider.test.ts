@@ -680,6 +680,81 @@ test("a filename naming a different artist is rejected even in an album-matching
   assert.deepEqual(usableFileNames(evaluation), []);
 });
 
+test("Soulseek filenames with the album before the track match the requested song", async () => {
+  const songs = [
+    {
+      artist: "Radiohead",
+      album: "OK Computer",
+      title: "Paranoid Android",
+      year: "1997",
+      duration: 383,
+    },
+    { artist: "Nas", album: "Illmatic", title: "N.Y. State of Mind", year: "1994", duration: 294 },
+    {
+      artist: "Solange",
+      album: "A Seat at the Table",
+      title: "Cranes in the Sky",
+      year: "2016",
+      duration: 251,
+    },
+    {
+      artist: "Wilfrido Vargas",
+      album: "El Africano",
+      title: "El Africano",
+      year: "1988",
+      duration: 240,
+    },
+  ];
+  const styles = [
+    (s: (typeof songs)[number]) => `${s.artist} - ${s.album} - 02 - ${s.title}.flac`,
+    (s: (typeof songs)[number]) => `${s.artist} - ${s.album} - 02 ${s.title}.flac`,
+    (s: (typeof songs)[number]) => `${s.artist} - ${s.album} - 02. ${s.title}.flac`,
+    (s: (typeof songs)[number]) => `${s.artist} - ${s.album} (${s.year}) - 02 - ${s.title}.flac`,
+    (s: (typeof songs)[number]) => `${s.artist} - (${s.year}) ${s.album} - 02 - ${s.title}.flac`,
+    (s: (typeof songs)[number]) => `${s.artist}_${s.album}_02_${s.title}.flac`,
+  ];
+  for (const song of songs) {
+    for (const style of styles) {
+      const filename = style(song);
+      const evaluation = await evaluate(
+        [result({ user: "peer", file: `Shared\\Folder\\${filename}`, length: song.duration })],
+        {
+          artistName: song.artist,
+          trackName: song.title,
+          albumName: song.album,
+          releaseYear: song.year,
+          trackNumber: 2,
+          durationMs: song.duration * 1000,
+        },
+      );
+      assert.equal(evaluation.evaluations[0]?.decision, "accept", filename);
+      assert.equal(evaluation.evaluations[0]?.candidate?.trackNumber, 2, filename);
+      assert.equal(evaluation.evaluations[0]?.aurralEvidence.trackNumber.mismatch, false, filename);
+    }
+  }
+
+  const request = {
+    artistName: "Radiohead",
+    trackName: "Paranoid Android",
+    albumName: "OK Computer",
+    releaseYear: "1997",
+    trackNumber: 2,
+    durationMs: 383000,
+  };
+  for (const [label, filename, length] of [
+    ["other song", "Radiohead - OK Computer - 03 - Subterranean Homesick Alien.flac", 383],
+    ["other artist", "Other Artist - OK Computer - 02 - Paranoid Android.flac", 383],
+    ["live version", "Radiohead - OK Computer - 02 - Paranoid Android (Live).flac", 383],
+    ["wrong length", "Radiohead - OK Computer - 02 - Paranoid Android.flac", 473],
+  ] satisfies [string, string, number][]) {
+    const evaluation = await evaluate(
+      [result({ user: "peer", file: `Shared\\Folder\\${filename}`, length })],
+      request,
+    );
+    assert.deepEqual(usableFileNames(evaluation), [], label);
+  }
+});
+
 test("the folder artist score survives a guest-artist filename", async () => {
   const evaluation = await evaluate(
     [

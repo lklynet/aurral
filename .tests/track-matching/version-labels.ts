@@ -38,6 +38,10 @@ export const OTHER_VERSION_LABELS: [string, string[]][] = [
   ["The Band - Album (Mix-2013)", ["remix"]],
   ["The_Band-Album-Sped-Up-WEB-2019-GRP", ["sped_up"]],
   ["The.Band-Album.Sped.Up-WEB-2019-GRP", ["sped_up"]],
+  ["The Band - Album (Clean)", ["clean"]],
+  ["The Band - Album [Edited Version]", ["clean"]],
+  ["The_Band-Album-Clean-WEB-2013-GRP", ["clean"]],
+  ["The Band - Album (Censored)", ["clean"]],
 ];
 
 export const SAME_VERSION_LABELS = [
@@ -58,4 +62,5 @@ export const SAME_VERSION_LABELS = [
   "The Band - Album [2011 Remaster]",
   "The_Band-Album-WEB-2013-GRP",
   "The.Band-Album.2013.FLAC-GRP",
+  "The Band - Album (Explicit)",
 ];

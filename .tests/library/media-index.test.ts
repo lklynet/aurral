@@ -465,7 +465,7 @@ function deleteIndexedFile(source: string, filePath: string) {
   }
 }
 
-test("scanMusicRoot indexes tagged media, dated by the original release, and ignores Flow output", async () => {
+test("scanMusicRoot indexes tagged media, dated by the original release, and ignores Flow output and recycle bins", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "aurral-library-scan-"));
   const source = `test-aurral-${process.pid}`;
   let filePath: string | undefined;
@@ -477,6 +477,9 @@ test("scanMusicRoot indexes tagged media, dated by the original release, and ign
     await createAudioFile(root, "_fallback/ignored.flac");
     await createAudioFile(root, "_flows/flow/ignored.flac");
     await createAudioFile(root, ".hidden/ignored.flac");
+    await createAudioFile(root, "#recycle/Artist/Album/deleted.flac");
+    await createAudioFile(root, "@Recycle/Artist/Album/deleted.flac");
+    await createAudioFile(root, "$RECYCLE.BIN/deleted.flac");
 
     const result = await scanMusicRoot({
       rootPath: root,
