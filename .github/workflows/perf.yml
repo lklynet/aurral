@@ -39,6 +39,9 @@ jobs:
           run-install: |
             - args: ["--frozen-lockfile"]
 
+      - if: steps.diff.outputs.changed == 'true'
+        uses: ./.github/actions/install-ffmpeg
+
       - name: Set up main
         if: steps.diff.outputs.changed == 'true'
         run: |
@@ -46,11 +49,13 @@ jobs:
           cd ../base
           vp env use "$(cat .nvmrc)"
           vp install --frozen-lockfile
+          if [[ -f .tests/perf/browser.ts ]]; then pnpm exec playwright install --only-shell chromium; fi
           vp run build
 
       - if: steps.diff.outputs.changed == 'true'
         run: |
           vp env use "$(cat .nvmrc)"
+          pnpm exec playwright install --only-shell chromium
           vp run build
 
       # Read labels now, not from the event, so adding perf-accepted and re-running the job applies it.
@@ -64,9 +69,9 @@ jobs:
           mkdir -p "$REPORT_DIR"
           echo "$PR_NUMBER" > "$REPORT_DIR/pr"
           if [[ -n "$PR_NUMBER" ]] && gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json labels --jq '.labels[].name' | grep -qx perf-accepted; then
-            node scripts/perf.mts compare ../base --json "$REPORT_DIR/comparison.json" --report-only
+            node scripts/perf.mts compare ../base --browser --json "$REPORT_DIR/comparison.json" --report-only
           else
-            node scripts/perf.mts compare ../base --json "$REPORT_DIR/comparison.json"
+            node scripts/perf.mts compare ../base --browser --json "$REPORT_DIR/comparison.json"
           fi
 
       # perf-report.yml turns this into the PR comment.
