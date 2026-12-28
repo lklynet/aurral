@@ -22,6 +22,12 @@ export const connectStatusQueryOptions = queryOptions({
   queryFn: ({ signal }) => parseResponse(connectClient.$get({}, { init: { signal } })),
 });
 
+export const connectAccountQueryOptions = (userId: MaybeId) =>
+  queryOptions({
+    queryKey: queryKeys.connectAccount(userId),
+    queryFn: ({ signal }) => parseResponse(connectClient.account.$get({}, { init: { signal } })),
+  });
+
 export const discoveryQueryOptions = (userId: MaybeId) =>
   queryOptions({
     queryKey: queryKeys.discovery(userId),

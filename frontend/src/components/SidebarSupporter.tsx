@@ -1,8 +1,10 @@
 import { useId, useRef } from "react";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
+import { useConnectTrial } from "../hooks/useConnectTrial.ts";
 import { supporterCheckoutUrl, useSupporter, useUpdateSupporter } from "../hooks/useSupporter";
 import { SettingsLink } from "../navigation/settingsRoute";
+import { ConnectTrialNotice } from "./ConnectTrialNotice";
 import TooltipButton from "./TooltipButton";
 import { Info, X } from "./icons";
 import "./SidebarSupporter.css";
@@ -10,6 +12,8 @@ import "./SidebarSupporter.css";
 export function MobileSupporter({ onClose }: { onClose: () => void }) {
   const { data } = useSupporter();
   const { user } = useAuth();
+  const trial = useConnectTrial();
+  if (trial) return <ConnectTrialNotice trial={trial} onOpen={onClose} />;
   if (data?.supporter) {
     const label = (
       <>
