@@ -833,6 +833,24 @@ test("a flow leads with an artist's best-known songs and skips the last run's", 
   assert.ok((second.get("Song 2")?.length ?? 0) >= 35);
 });
 
+test("a flow picks the song by an artist that suits someone, unless deeper cuts are on", async () => {
+  const source = new FlowTrackSource();
+  source._getArtistTopTrackList = async () =>
+    Array.from({ length: 12 }, (_, place) => ({
+      ...topTrack(`Song ${place}`, "Album"),
+      mbid: `recording-${place}`,
+    }));
+  const songFit = (id?: string | null) => (id === "recording-4" ? 5 : 0);
+  const pick = (deepDive: boolean) =>
+    source._pickTrack("Artist", source._buildFilters({}, new Set()), deepDive, null, null, {
+      heardSongKeys: new Set(),
+      songFit,
+    });
+
+  assert.equal((await pick(false))?.trackName, "Song 4");
+  assert.match((await pick(true))?.trackName ?? "", /^Song (9|10|11)$/);
+});
+
 test("a song heard lately is still picked when the Library owns the artist's other albums", async () => {
   const source = new FlowTrackSource();
   source._getArtistTopTrackList = async () => [
@@ -846,7 +864,7 @@ test("a song heard lately is still picked when the Library owns the artist's oth
     false,
     { ownedTitles: new Set(), ownedAlbums: new Set(["owned album"]) },
     null,
-    new Set([favoriteSongKey("Artist", "Heard")]),
+    { heardSongKeys: new Set([favoriteSongKey("Artist", "Heard")]), songFit: null },
   );
 
   assert.equal(pick?.trackName, "Heard");
@@ -1082,10 +1100,9 @@ test.each([
         ...topTrack(`Track ${rank}`, rank % 2 ? "Album" : ""),
         popularity: 100 - rank,
       }));
-    const random = vi.spyOn(Math, "random");
+    const random = vi.spyOn(Math, "random").mockImplementation(seededRandom("album range"));
     const names = new Set<string | undefined>();
-    for (let step = 0; step < 20; step += 1) {
-      random.mockReturnValue(step / 20);
+    for (let step = 0; step < 100; step += 1) {
       names.add(
         (await source._pickTrack("Artist", source._buildFilters({}, new Set()), deepDive))
           ?.trackName,

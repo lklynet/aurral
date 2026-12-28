@@ -24,7 +24,30 @@ const tasteMapSchema = v.object({
   pull: v.string(),
   rank: v.string(),
   vectors: v.string(),
+  // Maps published before January 2027 have no songs.
+  songs: v.optional(
+    v.object({
+      dims: v.pipe(v.number(), v.integer(), v.minValue(1)),
+      ids: v.string(),
+      artists: v.string(),
+      pull: v.string(),
+      rank: v.string(),
+      vectors: v.string(),
+    }),
+  ),
 });
+
+type TasteMapFile = v.InferOutput<typeof tasteMapSchema>;
+
+type SongMap = {
+  dims: number;
+  rows: Map<string, number>;
+  /** The row of each song's artist in the artist lists. */
+  artists: Int32Array;
+  pull: Float32Array;
+  rank: Float32Array;
+  vectors: Int8Array;
+};
 
 export type TasteMap = {
   dims: number;
@@ -36,6 +59,7 @@ export type TasteMap = {
   rank: Float32Array;
   vectors: Int8Array;
   rows: Map<string, number>;
+  songs: SongMap | null;
 };
 
 export type TasteArtist = {
@@ -55,6 +79,27 @@ function decodeIds(value: string) {
   });
 }
 
+function parseSongs(file: TasteMapFile["songs"], artistCount: number): SongMap | null {
+  if (!file) return null;
+  const songs = {
+    dims: file.dims,
+    rows: new Map(decodeIds(file.ids).map((id, row) => [id, row])),
+    artists: new Int32Array(decode(file.artists).buffer),
+    pull: new Float32Array(decode(file.pull).buffer),
+    rank: new Float32Array(decode(file.rank).buffer),
+    vectors: new Int8Array(decode(file.vectors).buffer),
+  };
+  const { size } = songs.rows;
+  if (
+    [songs.artists, songs.pull, songs.rank].some(({ length }) => length !== size) ||
+    songs.vectors.length !== size * songs.dims ||
+    songs.artists.some((row) => row >= artistCount)
+  ) {
+    throw new Error("The song map is incomplete");
+  }
+  return songs;
+}
+
 export function parseTasteMap(value: unknown): TasteMap {
   const file = v.parse(tasteMapSchema, value);
   const ids = decodeIds(file.ids);
@@ -69,6 +114,7 @@ export function parseTasteMap(value: unknown): TasteMap {
     rank: new Float32Array(decode(file.rank).buffer),
     vectors: new Int8Array(decode(file.vectors).buffer),
     rows: new Map<string, number>(),
+    songs: parseSongs(file.songs, ids.length),
   };
   const columns = [map.names, map.images, map.tags, map.pull, map.rank];
   if (
@@ -238,4 +284,42 @@ export function recommendFromTasteMap(
       genres,
     }),
   );
+}
+
+export type SongFit = (recordingId: string | null | undefined) => number | undefined;
+
+/**
+ * How well songs suit someone, from the artists they play. The scale is the same for everyone.
+ * Undefined for a song that isn't on the map, and null when the map knows too little of them.
+ */
+export function songFitFromTasteMap(map: TasteMap, artists: TasteArtist[]): SongFit | null {
+  const { songs } = map;
+  const placed = songs && placeArtists(map, artists);
+  if (!placed) return null;
+  const { dims, rows, pull, rank, vectors } = songs;
+  const weights = new Map(placed.map(([row, { weight }]) => [row, weight]));
+  const taste = new Float32Array(dims);
+  for (const [song, artist] of songs.artists.entries()) {
+    const scale = (weights.get(artist) ?? 0) * (pull[song] ?? 0);
+    if (!scale) continue;
+    for (let dim = 0, at = song * dims; dim < dims; dim += 1, at += 1) {
+      taste[dim] = (taste[dim] ?? 0) + scale * (vectors[at] ?? 0);
+    }
+  }
+  const scores = rank.map((boost, song) => {
+    let sum = 0;
+    for (let dim = 0, at = song * dims; dim < dims; dim += 1, at += 1) {
+      sum += (taste[dim] ?? 0) * (vectors[at] ?? 0);
+    }
+    return sum * boost;
+  });
+  const mean = scores.reduce((sum, score) => sum + score, 0) / scores.length;
+  const spread = Math.sqrt(
+    scores.reduce((sum, score) => sum + (score - mean) ** 2, 0) / scores.length,
+  );
+  if (!spread) return null;
+  return (recordingId) => {
+    const score = scores[rows.get(recordingId ?? "") ?? -1];
+    return score === undefined ? undefined : (score - mean) / spread;
+  };
 }
