@@ -209,6 +209,19 @@ export function isPipelinePayloadActive(payload: PipelinePayloadFields) {
   return job?.cancelled_at === null && ownsJob(job, playlistId, payload);
 }
 
+// A job as its own step, for work done on it outside the pipeline.
+export const currentStepOf = (job: {
+  id: string;
+  playlistId: string | null;
+  playlistType: string;
+  playlistGeneration: number;
+}) => ({
+  jobId: job.id,
+  playlistId: job.playlistId || job.playlistType,
+  playlistGeneration: job.playlistGeneration,
+  downloadAttemptId: getActiveDownloadAttemptId(job.id),
+});
+
 export async function withPipelineCommitLock<T>(
   payload: PipelinePayloadFields,
   operation: () => T | Promise<T>,

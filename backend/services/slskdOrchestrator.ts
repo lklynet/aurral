@@ -2376,8 +2376,9 @@ async function findImportedTrackFile(
 ) {
   if (job.upgradeForJobId) return null;
   const extension = path.extname(parseSlskdRemoteFile(remoteFile).fileName).toLowerCase();
-  const target = path.join(
-    joinUnderRoot(resolveDownloadRoot(), destination),
+  const target = joinUnderRoot(
+    resolveDownloadRoot(),
+    destination,
     buildTrackFileName(job, extension || ".mp3"),
   );
   const stat = await fs.stat(target).catch(() => null);

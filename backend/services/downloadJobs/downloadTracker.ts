@@ -22,6 +22,8 @@ import {
   parseStringListJson,
   sanitizePathPart,
   type DownloadTrackFields,
+  buildTrackFileName,
+  joinUnderRoot,
 } from "../downloadUtils.ts";
 import { buildTrackDestination, isFlowsPath } from "../downloadPaths.ts";
 import { resolveDownloadRoot } from "../downloadFolderConfig.ts";
@@ -1029,40 +1031,60 @@ const qualityFieldsOf = (quality: QualityUpdate) => ({
   }),
 });
 
+// Where the job's file goes, under the Library folder.
+export function downloadDestinationForJob(
+  job: Pick<DownloadJob, "artistName" | "albumName" | "albumMbid"> &
+    Partial<Pick<DownloadJob, "artistMbid" | "releaseYear">> &
+    JobFields<"playlistId" | "playlistType">,
+) {
+  const owner = job.playlistId || job.playlistType;
+  return buildTrackDestination(
+    owner,
+    sanitizePathPart(job.artistName, "Unknown Artist"),
+    sanitizePathPart(job.albumName, "Unknown Album"),
+    { ephemeral: Boolean(flowPlaylistConfig.getFlow(owner)), album: job },
+  );
+}
+
+export const finalPathForJob = (
+  job: Parameters<typeof downloadDestinationForJob>[0] & Parameters<typeof buildTrackFileName>[0],
+  ext: string,
+) =>
+  joinUnderRoot(
+    resolveDownloadRoot(),
+    downloadDestinationForJob(job),
+    buildTrackFileName(job, ext),
+  );
+
+export const pipelineTrackOf = (job: Omit<DownloadJob, "playlistId" | "playlistType">) => ({
+  artistName: job.artistName,
+  trackName: job.trackName,
+  albumName: job.albumName,
+  artistMbid: job.artistMbid,
+  albumMbid: job.albumMbid,
+  releaseMbid: job.releaseMbid || null,
+  trackMbid: job.trackMbid,
+  releaseYear: job.releaseYear,
+  durationMs: job.durationMs,
+  trackNumber: job.trackNumber,
+  discNumber: job.discNumber,
+  albumTrackCount: job.albumTrackCount,
+  albumTrackTitles: job.albumTrackTitles,
+  artistAliases: job.artistAliases,
+});
+
 function buildPipelinePayload(job: DownloadJob) {
   const recordingMbidAliases: string[] = [];
-  const playlistId = job.playlistId || job.playlistType;
   const automaticUpgrade = Boolean(job.upgradeForJobId) && !job.manualReplacementSearch;
   return {
     phase: "search",
     downloadAttemptId: beginDownloadAttempt(job.id),
     jobId: job.id,
-    playlistId,
+    playlistId: job.playlistId || job.playlistType,
     playlistGeneration: job.playlistGeneration,
-    track: {
-      artistName: job.artistName,
-      trackName: job.trackName,
-      albumName: job.albumName,
-      artistMbid: job.artistMbid,
-      albumMbid: job.albumMbid,
-      releaseMbid: job.releaseMbid || null,
-      trackMbid: job.trackMbid,
-      releaseYear: job.releaseYear,
-      durationMs: job.durationMs,
-      trackNumber: job.trackNumber,
-      discNumber: job.discNumber,
-      albumTrackCount: job.albumTrackCount,
-      albumTrackTitles: job.albumTrackTitles,
-      artistAliases: job.artistAliases,
-      recordingMbidAliases,
-    },
+    track: { ...pipelineTrackOf(job), recordingMbidAliases },
     attempt: 0,
-    destination: buildTrackDestination(
-      playlistId,
-      sanitizePathPart(job.artistName, "Unknown Artist"),
-      sanitizePathPart(job.albumName, "Unknown Album"),
-      { ephemeral: Boolean(flowPlaylistConfig.getFlow(playlistId.trim())), album: job },
-    ),
+    destination: downloadDestinationForJob(job),
     upgrade: automaticUpgrade,
     upgradeForJobId: job.upgradeForJobId || null,
     manualReplacementSearch: job.manualReplacementSearch === true,

@@ -188,11 +188,6 @@ export function parseStringListJson(value: string | null | undefined) {
   }
 }
 
-export function stringifyStringListJson(value: unknown) {
-  const normalized = normalizeStringList(value);
-  return normalized.length > 0 ? JSON.stringify(normalized) : null;
-}
-
 const libraryReleaseStmt = db.prepare<[string], Pick<LibraryAlbumsRow, "release_group_mbid">>(
   `SELECT release_group_mbid FROM library_albums WHERE mbid = ?
    ORDER BY release_group_mbid IS NULL LIMIT 1`,
