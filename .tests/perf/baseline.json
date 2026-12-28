@@ -12,7 +12,7 @@
       "cold": 1,
       "warm": 1
     },
-    "bytes": 2531,
+    "bytes": 2549,
     "scans": [
       "users"
     ]
@@ -2816,8 +2816,8 @@
   },
   "account and listening preferences": {
     "queries": {
-      "cold": 11,
-      "warm": 11
+      "cold": 12,
+      "warm": 12
     },
     "rows": {
       "cold": 6,

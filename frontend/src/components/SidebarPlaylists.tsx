@@ -1,18 +1,13 @@
 import { lazy, Suspense, useState, type SyntheticEvent } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { parseResponse } from "hono/client";
 import { useLocation } from "react-router";
+import { usePlaylistFolders } from "../hooks/usePlaylistFolders.tsx";
 import RouteLink from "./RouteLink";
 import { LibraryItemMenu } from "./LibraryItemMenu";
 import { ChevronRight, ListMusic, Plus, RotateCcw } from "./icons";
 import TooltipButton from "./TooltipButton";
 import type { PlaylistStatus } from "../utils/playlistStats.ts";
-import { playlistOrderQueryOptions } from "../utils/playlistOrderQuery.ts";
-import { usersClient } from "../utils/api/clients/users.ts";
 import type { SidebarMenuTarget } from "./SidebarPlaylistMenu";
 import { usePlaylistCreation } from "../hooks/usePlaylistCreation";
-import { useAuth } from "../contexts/AuthContext";
-import { useToast } from "../contexts/ToastContext";
 
 const SidebarSortablePlaylists = lazy(() => import("./SidebarSortablePlaylists"));
 const SidebarPlaylistMenu = lazy(() => import("./SidebarPlaylistMenu"));
@@ -23,38 +18,13 @@ type SidebarPlaylistsProps = {
   onTooltip?: (event: SyntheticEvent<HTMLElement>) => void;
 };
 
-function usePlaylistOrder() {
-  const { user } = useAuth();
-  const { showError } = useToast();
-  const queryClient = useQueryClient();
-  const options = playlistOrderQueryOptions(user?.id);
-  const { data, isLoading } = useQuery(options);
-  const [dropped, setDropped] = useState<string[]>();
-  const { mutate } = useMutation({
-    scope: { id: "playlist-order" },
-    mutationFn: (ids: string[]) =>
-      parseResponse(usersClient.me["playlist-order"].$put({ json: { ids } })),
-    onSuccess: (saved) => queryClient.setQueryData(options.queryKey, saved),
-    onError: () => {
-      void queryClient.invalidateQueries({ queryKey: options.queryKey });
-      showError("Couldn't save playlist order");
-    },
-    onSettled: (_saved, _error, ids) =>
-      setDropped((current) => (current === ids ? undefined : current)),
-  });
-  const saveOrder = (ids: string[]) => {
-    setDropped(ids);
-    mutate(ids);
-  };
-  return { order: dropped ?? data?.ids ?? [], isLoading, saveOrder };
-}
-
 function SidebarPlaylists({ status, iconsOnly, onTooltip }: SidebarPlaylistsProps) {
   const active = useLocation().pathname === "/library/playlists";
-  const { order, isLoading, saveOrder } = usePlaylistOrder();
+  const { order, folders, isLoading, saveOrder, moveItem, editFolder, createItems, editor } =
+    usePlaylistFolders(status);
   const creation = usePlaylistCreation();
+  const createMenu = [...creation.items, ...createItems];
   const [menu, setMenu] = useState<SidebarMenuTarget | null>(null);
-
   return (
     <nav className="sidebar-playlists" aria-label="Your playlists">
       {iconsOnly ? (
@@ -93,7 +63,7 @@ function SidebarPlaylists({ status, iconsOnly, onTooltip }: SidebarPlaylistsProp
               ]}
             />
           ) : null}
-          {creation.items.length > 1 ? (
+          {createMenu.length > 1 ? (
             <LibraryItemMenu
               label="Playlist"
               triggerLabel="New playlist"
@@ -101,7 +71,7 @@ function SidebarPlaylists({ status, iconsOnly, onTooltip }: SidebarPlaylistsProp
               triggerIcon={<Plus aria-hidden="true" />}
               contextMenu={false}
               menuLabel="Create playlist"
-              items={creation.items}
+              items={createMenu}
             />
           ) : (
             <TooltipButton
@@ -115,16 +85,19 @@ function SidebarPlaylists({ status, iconsOnly, onTooltip }: SidebarPlaylistsProp
         </div>
       )}
       {creation.dialog}
+      {editor}
       <div className="sidebar-playlists__list">
-        {status && !isLoading && status.staticPlaylists.length + status.flows.length > 0 ? (
+        {status && !isLoading ? (
           <Suspense fallback={null}>
             <SidebarSortablePlaylists
               status={status}
               order={order}
+              folders={folders}
               iconsOnly={iconsOnly}
               onTooltip={onTooltip}
               onReorder={saveOrder}
-              onMenu={setMenu}
+              onEdit={editFolder}
+              onMenu={(target) => setMenu({ ...target, move: moveItem(target.id) })}
             />
           </Suspense>
         ) : null}
