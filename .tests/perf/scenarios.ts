@@ -27,6 +27,7 @@ export type HttpScenario = {
   writes?: true;
   activeJobs?: number;
   finishedUnicodeJobs?: number;
+  coldDiscovery?: true;
   listenBrainz?: true;
   method?: "POST" | "HEAD" | "PUT";
   range?: string;
@@ -846,6 +847,7 @@ const pages: HttpScenario[] = [
   },
   {
     name: "discover by genre",
+    coldDiscovery: true,
     requests: () => [
       "/api/discover/tags?q=jaz",
       "/api/discover/by-tag?tag=Jazz&scope=all&limit=24",
