@@ -143,8 +143,7 @@ async function searchVideos(query: string, limit: number) {
   return videos.filter((video) => !isYtdlpLiveResult(video));
 }
 
-// The release audio on the artist's channel is the copy to download, so the
-// next query runs until a usable one turns up.
+// The verifier needs an exact video title, even on the artist's own channel.
 export function hasOfficialYoutubeAudio(
   aggregated: YtdlpVideo[],
   resolvedTrack: SearchTrackRequest,
@@ -159,6 +158,7 @@ export function hasOfficialYoutubeAudio(
   }).some(
     (entry) =>
       !entry.rejected &&
+      entry.titleSimilarity === 1 &&
       readYoutubeUpload(entry.candidate.title, entry.candidate.provider.uploader, artistNames)
         .officialAudio,
   );

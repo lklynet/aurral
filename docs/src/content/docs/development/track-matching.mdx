@@ -55,7 +55,7 @@ A song is judged on those names, the way a store result is:
 
 Release checks, such as track count or tracklist, do not apply to yt-dlp.
 
-When no song is accepted or verified, or the YouTube Music search fails, Aurral searches videos for `Artist Title`, then `Artist Title official audio`. It searches `Title Artist` only when those find no videos. A YouTube Music song ID is also a video ID, so a video replaces the song with its ID. A song rejected for its album can still be chosen as the artist's own upload, judged on its channel. At most three yt-dlp processes search for one track, one for each video search, and each has a 60-second timeout.
+When no song is accepted or verified, or the YouTube Music search fails, Aurral searches videos for `Artist Title`, then `Artist Title official audio` if it still lacks an exact-title audio upload from the artist. It searches `Title Artist` only when those find no videos. A YouTube Music song ID is also a video ID, so a video replaces the song with its ID. A song rejected for its album can still be chosen as the artist's own upload, judged on its channel. At most three yt-dlp processes search for one track, one for each video search, and each has a 60-second timeout.
 
 When YouTube limits this connection, every yt-dlp search and download ends with `SourceBusyError` for 15 minutes without asking YouTube again. The pipeline tries every other source first and then waits for yt-dlp. A track with no other source keeps its search slot while it waits, so a long queue pauses instead of every track in it meeting the limit.
 

@@ -485,6 +485,7 @@ export function prefilterCandidates<Raw extends RawSearchResult = RawSearchResul
       candidate,
       rejected,
       reason,
+      titleSimilarity: match?.titleSimilarity ?? 0,
       contradictions,
       reasons: contradictions,
     };
