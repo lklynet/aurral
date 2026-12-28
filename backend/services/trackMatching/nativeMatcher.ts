@@ -148,6 +148,8 @@ const LISTING_TITLE_PATTERNS = [
   /^.+?\s+-\s+(\d{1,3})\s+-\s+(.+)$/u,
   /^(\d{1,3})[. -]+(.+)$/u,
   /^(.+?)\s+\((\d{1,3})\)$/u,
+  /^[^_]+_[^_]+_(\d{2,3})_(.+)$/u,
+  /^.+?\s+-\s+.+?\s+-\s+(\d{2,3})(?:\.\s*|\s+)(?!(?:inch|-)(?:\s|$)|["”])(.+)$/iu,
 ];
 
 function matchListingTitlePattern(base: string) {

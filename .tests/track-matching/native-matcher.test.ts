@@ -157,6 +157,9 @@ test("listing titles parse common album file layouts without changing song subti
     ["Evil Genius - CD1 - 01 Off the Boat.flac", "Off the Boat"],
     ["[1.03] Moscow Olympics.flac", "Moscow Olympics"],
     ["Grateful Dead - 01 - Estimated Prophet.flac", "Estimated Prophet"],
+    ["Radiohead_Ok Computer_02_Paranoid Android.flac", "Paranoid Android"],
+    ["Radiohead - OK Computer - 02. Paranoid Android.flac", "Paranoid Android"],
+    ["Radiohead - OK Computer (1997) - 02 Paranoid Android.flac", "Paranoid Android"],
     ["Lost Horizons (01).flac", "Lost Horizons"],
     ["06.flac", null],
   ];
@@ -169,6 +172,9 @@ test("listing titles parse common album file layouts without changing song subti
     ["Track07.mp3", 7],
     ["Audio Track 12.flac", 12],
     ["Track Star.flac", null],
+    ["Radiohead_Ok Computer_02_Paranoid Android.flac", 2],
+    ["Radiohead - OK Computer - 02. Paranoid Android.flac", 2],
+    ["Radiohead - OK Computer (1997) - 02 Paranoid Android.flac", 2],
   ] satisfies [unknown, unknown][]) {
     assert.equal(parseListingTitle(path).trackNumber, trackNumber, path);
   }
