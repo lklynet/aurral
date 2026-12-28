@@ -181,14 +181,14 @@ function validRule(rule: SmartRule) {
   return validNumber(field, value, op === "between" ? (to ?? "") : value);
 }
 
-export const ruleMaximum: Partial<Record<SmartField, number>> = {
+const ruleMaximum: Partial<Record<SmartField, number>> = {
   playHour: 23,
   rating: 5,
   top: 20,
   albumRating: 10,
   artistRating: 10,
 };
-export const ruleMinimum: Partial<Record<SmartField, number>> = { loudness: -200, top: 1 };
+const ruleMinimum: Partial<Record<SmartField, number>> = { loudness: -200, top: 1 };
 function validNumber(field: SmartField, start: string, end: string) {
   return (
     v.is(numberText, start) &&
@@ -200,7 +200,7 @@ function validNumber(field: SmartField, start: string, end: string) {
 }
 
 export type SmartRule = v.InferOutput<typeof ruleSchema>;
-export const smartRuleSchema = v.pipe(ruleSchema, v.check(validRule, "Invalid playlist rule"));
+const smartRuleSchema = v.pipe(ruleSchema, v.check(validRule, "Invalid playlist rule"));
 export const smartRecipeSchema = v.pipe(
   v.object({
     match: v.picklist(["all", "any"]),

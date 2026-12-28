@@ -70,7 +70,7 @@ export async function verifyPasswordReauth(password: string) {
   storeReauthToken(res);
 }
 
-export type HubReauthResult = { ok: true } | { ok: false; cancelled?: boolean; error?: string };
+type HubReauthResult = { ok: true } | { ok: false; cancelled?: boolean; error?: string };
 
 async function startDirectHubReauth() {
   try {

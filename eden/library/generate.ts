@@ -180,7 +180,7 @@ export function generateLibrary(catalogue: Catalogue, root: string) {
   return plan;
 }
 
-export type WorldRelease = { id: string; name: string; tracks: PlannedTrack[] };
+type WorldRelease = { id: string; name: string; tracks: PlannedTrack[] };
 
 export const LOSSY_LABEL = "[MP3 320]";
 

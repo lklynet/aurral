@@ -89,7 +89,7 @@ type MonitorRulesError = {
   code: "invalid_monitor_rules";
 };
 
-export type MonitorRulesResult = { rules: MonitorRules } | MonitorRulesError;
+type MonitorRulesResult = { rules: MonitorRules } | MonitorRulesError;
 
 const invalidRules = (message: InvalidRulesMessage): MonitorRulesError => ({
   error: message,

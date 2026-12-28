@@ -9,20 +9,20 @@ export type AudioOutputDevice = {
   kind: "speaker" | "headphones";
 };
 
-export type AudioOutputList = {
+type AudioOutputList = {
   devices: AudioOutputDevice[];
   defaultLabel: string | null;
   needsPermission: boolean;
 };
 
-export type SavedAudioOutput = {
+type SavedAudioOutput = {
   id: string;
   label: string;
 };
 
-export type RawMediaDevice = Pick<MediaDeviceInfo, "kind" | "deviceId" | "label">;
+type RawMediaDevice = Pick<MediaDeviceInfo, "kind" | "deviceId" | "label">;
 
-export type SelectableMediaDevices = MediaDevices & {
+type SelectableMediaDevices = MediaDevices & {
   selectAudioOutput?: (options?: { deviceId?: string }) => Promise<MediaDeviceInfo>;
 };
 

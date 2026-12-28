@@ -43,7 +43,7 @@ export class HubLinkError extends Error {
   }
 }
 
-export const hashHubToken = (token: string) => createHash("sha256").update(token).digest("hex");
+const hashHubToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
 export const hubLinksEnabled = () => dbOps.getSettings().security.aurralAccounts !== false;
 
@@ -273,7 +273,7 @@ async function checkHub(link: HubLinksRow): Promise<CheckHubResult> {
   return "linked";
 }
 
-export type HubAccountUserLookup =
+type HubAccountUserLookup =
   | { kind: "matched"; userId: number }
   | { kind: "none" }
   | { kind: "ambiguous" };
@@ -290,7 +290,7 @@ export function findUserIdByHubAccountId(origin: string, accountId: string): Hub
   return { kind: "matched", userId: first.user_id };
 }
 
-export type DirectHubSignInVerification =
+type DirectHubSignInVerification =
   | { kind: "matched"; userId: number }
   | { kind: "none" }
   | { kind: "ambiguous" }

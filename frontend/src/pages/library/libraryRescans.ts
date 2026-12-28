@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { LibraryScanStatus } from "./libraryShared.tsx";
 
-export type LibraryRescan = { id: number; label: string; status: LibraryScanStatus | null };
+type LibraryRescan = { id: number; label: string; status: LibraryScanStatus | null };
 
 let rescans: LibraryRescan[] = [];
 let nextId = 1;

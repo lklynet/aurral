@@ -35,7 +35,7 @@ const ranks = (
   albumPriority: normalizeAlbumPriority(settings?.albumPriority),
 });
 
-export function getDownloadSourceStatus() {
+function getDownloadSourceStatus() {
   const { integrations } = dbOps.getSettings();
   const clients = getDownloadClients();
   const slskdEnabled = integrations.slskd?.enabled === true;

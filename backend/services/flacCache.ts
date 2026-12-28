@@ -13,7 +13,7 @@ const OUTPUT_ARGS = {
   // Older ffmpeg releases mux FLAC into MP4 only with -strict experimental.
   mp4: ["-c:a", "copy", "-strict", "experimental", "-f", "mp4", "-movflags", "+faststart"],
 };
-export type FlacContainer = keyof typeof OUTPUT_ARGS;
+type FlacContainer = keyof typeof OUTPUT_ARGS;
 
 async function convert(source: string, target: string, container: FlacContainer) {
   const partial = `${target}.part`;

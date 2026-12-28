@@ -242,7 +242,7 @@ const hasHistoryRecordChanged = (
   );
 };
 
-export const appendAurralHistory = (entry: HistoryEntryInput = {}) => {
+const appendAurralHistory = (entry: HistoryEntryInput = {}) => {
   const title = String(entry.title || "").trim();
   if (!title) return null;
   const kind = String(entry.kind || "activity").trim();

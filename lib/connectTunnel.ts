@@ -21,7 +21,7 @@ export const FRAME_STREAM_RESUME = 0x11;
 export const TUNNEL_CLOSE_REPLACED = 4009;
 export const TUNNEL_CLOSE_EXPIRED = 4008;
 
-export type FrameType =
+type FrameType =
   | typeof FRAME_REQ_HEAD
   | typeof FRAME_REQ_DATA
   | typeof FRAME_REQ_END
@@ -40,29 +40,29 @@ export type FrameType =
   | typeof FRAME_STREAM_PAUSE
   | typeof FRAME_STREAM_RESUME;
 
-export interface ReqHeadPayload {
+interface ReqHeadPayload {
   method: string;
   path: string;
   headers: [string, string][];
   remoteIp?: string;
 }
 
-export interface ResHeadPayload {
+interface ResHeadPayload {
   status: number;
   headers: [string, string][];
 }
 
-export interface WsOpenPayload {
+interface WsOpenPayload {
   path: string;
   headers: [string, string][];
   remoteIp?: string;
 }
 
-export interface WsAcceptedPayload {
+interface WsAcceptedPayload {
   protocol?: string;
 }
 
-export interface WsClosePayload {
+interface WsClosePayload {
   code: number;
   reason?: string;
 }

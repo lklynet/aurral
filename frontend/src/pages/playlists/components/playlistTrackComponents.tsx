@@ -57,7 +57,7 @@ import type { PlaybackSource } from "../../../hooks/useAlbumTrackListToolbar";
 import type { PlaylistTrackRow } from "../playlistPageUtils.ts";
 import type { StaticPlaylist } from "../../../utils/playlistStats.ts";
 
-export type PlaylistPanelTrack = Pick<
+type PlaylistPanelTrack = Pick<
   PlaylistTrackRow,
   "id" | "artistName" | "trackName" | "status" | "streamUrl"
 > &
@@ -397,7 +397,7 @@ export function usePlaylistTrackPlayback<T extends PlaylistPanelTrack>({
   };
 }
 
-export interface PlaylistTracksPanelProps<T extends PlaylistPanelTrack> {
+interface PlaylistTracksPanelProps<T extends PlaylistPanelTrack> {
   compactLimit?: number;
   playlistCounts?: ReturnType<typeof playlistPlaybackCounts>;
   label?: string;

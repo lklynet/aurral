@@ -122,7 +122,7 @@ function stripLeadingTrackNumber(baseName: string) {
   return raw || null;
 }
 
-export function readDurationMsFromParsed(parsed: IAudioMetadata) {
+function readDurationMsFromParsed(parsed: IAudioMetadata) {
   const seconds = Number(parsed.format.duration || 0);
   return seconds > 0 ? Math.round(seconds * 1000) : null;
 }

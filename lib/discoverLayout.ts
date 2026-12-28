@@ -14,7 +14,7 @@ const DISCOVER_FEED_STYLES = ["list", "square", "wide"] as const;
 type DiscoverSectionId = (typeof DISCOVER_SECTION_IDS)[number];
 export type DiscoverFeedStyle = (typeof DISCOVER_FEED_STYLES)[number];
 
-export interface DiscoverLayoutEntry {
+interface DiscoverLayoutEntry {
   id: DiscoverSectionId;
   enabled: boolean;
   style?: DiscoverFeedStyle;

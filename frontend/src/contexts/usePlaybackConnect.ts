@@ -35,7 +35,7 @@ import type { AudioConnectValue } from "./audioQueueContext.ts";
 
 type AudioEngine = ReturnType<typeof createAudioEngine>;
 
-export type LocalPlayerAdapter = {
+type LocalPlayerAdapter = {
   owner: string | null;
   identity: LocalDeviceIdentity;
   engine: AudioEngine;

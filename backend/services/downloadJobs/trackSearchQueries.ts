@@ -10,7 +10,7 @@ import { getFileExtension, getPathParts } from "../trackMatching/candidateNormal
 import { coreAlbumTitle } from "../trackMatching/titleText.ts";
 import { isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
 
-export interface TrackSearchContext {
+interface TrackSearchContext {
   artistName?: string | null;
   albumName?: string | null;
   trackName?: string | null;

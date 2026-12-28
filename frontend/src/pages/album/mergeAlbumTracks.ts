@@ -6,14 +6,14 @@ type AlbumTrackPosition = {
   trackNumber?: number | null;
 };
 
-export type MergeableLibraryTrack = {
+type MergeableLibraryTrack = {
   id: string | number;
   mbid?: string | null;
   title?: string | null;
   albums?: AlbumTrackPosition[] | null;
 };
 
-export type MergeableReleaseTrack = {
+type MergeableReleaseTrack = {
   id?: string | null;
   mbid?: string | null;
   title?: string | null;

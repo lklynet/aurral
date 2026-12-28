@@ -16,7 +16,7 @@ export const playlistStyleSchema = v.object({
   eras: v.pipe(v.array(v.object({ genre, decade })), v.maxLength(3)),
 });
 
-export const playlistCreditsSchema = v.pipe(
+const playlistCreditsSchema = v.pipe(
   v.array(v.pipe(v.number(), v.integer())),
   v.maxLength(MAX_SHARE_TRACKS * 2),
 );

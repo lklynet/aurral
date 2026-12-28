@@ -158,7 +158,7 @@ const queuedAlbumGrabSteps = () =>
     const step = v.safeParse(albumGrabStepSchema, payload);
     return step.success ? [step.output] : [];
   });
-export type HeldForReview = {
+type HeldForReview = {
   source: string;
   sourcePath: string;
   reason: string;
@@ -699,7 +699,7 @@ export type JobSummary = DownloadJobState &
   Pick<DownloadJob, Exclude<keyof ReturnType<typeof rowToSummary>, keyof DownloadJobState>>;
 
 // When each owner last had a job taken, as a rising counter. The worker keeps it.
-export type OwnerTurns = ReadonlyMap<string, number>;
+type OwnerTurns = ReadonlyMap<string, number>;
 
 const isNextInTurn = (
   turn: number,

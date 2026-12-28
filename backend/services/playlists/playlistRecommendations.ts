@@ -51,9 +51,9 @@ const MAX_TRACKS_PER_ARTIST = 2;
 const SIMILAR_CONCURRENCY = 3;
 const TRACKS_CONCURRENCY = 4;
 
-export type RecommendationSource = "playlist" | "discover";
+type RecommendationSource = "playlist" | "discover";
 
-export type PlaylistRecommendationInput = {
+type PlaylistRecommendationInput = {
   id: string;
   tracks: Pick<
     PlaylistTrack,

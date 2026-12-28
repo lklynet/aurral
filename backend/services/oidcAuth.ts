@@ -18,7 +18,7 @@ import { userOps, userIdentityOps } from "../db/helpers/index.ts";
 const STATE_TTL_MS = 10 * 60 * 1000;
 const EXCHANGE_TTL_MS = 60 * 1000;
 const OIDC_TRANSACTION_COOKIE = "aurral_oidc_transaction";
-export const OIDC_APP_REDIRECTS = ["aurralpocket://sso"] as const;
+const OIDC_APP_REDIRECTS = ["aurralpocket://sso"] as const;
 const DESKTOP_OIDC_CALLBACK_PATH = "/api/auth/oidc/callback";
 
 const isValidLoopbackPort = (portValue: string): boolean => {
@@ -26,7 +26,7 @@ const isValidLoopbackPort = (portValue: string): boolean => {
   return Number.isInteger(port) && port >= 1 && port <= 65535;
 };
 
-export function isLoopbackOidcRedirect(raw: string): boolean {
+function isLoopbackOidcRedirect(raw: string): boolean {
   if (!raw || raw.length > 512) return false;
   let url: URL;
   try {
@@ -75,7 +75,7 @@ const pendingExchanges = new Map<
 let discoveryConfig: DiscoveryConfig | null = null;
 let discoveryKey = "";
 
-export type OidcApp = { redirect: string; codeChallenge: string };
+type OidcApp = { redirect: string; codeChallenge: string };
 
 export type ExchangeRequest = {
   cookie: string | undefined;

@@ -68,7 +68,7 @@ const parseIdentity = (text: string) => {
   }
 };
 
-export type IdentitySource = {
+type IdentitySource = {
   native?: IAudioMetadata["native"];
   common?: Partial<ICommonTagsResult>;
 };
@@ -204,7 +204,7 @@ export function withJobRelease(fields: DownloadTrackFields): DownloadTrackFields
   };
 }
 
-export function buildAurralIdentity(metadata: DownloadTrackFields = {}) {
+function buildAurralIdentity(metadata: DownloadTrackFields = {}) {
   const identity: AurralIdentity = {};
   for (const key of ["artistMbid", "albumMbid", "trackMbid"] as const) {
     const value = String(metadata[key] || "").trim();

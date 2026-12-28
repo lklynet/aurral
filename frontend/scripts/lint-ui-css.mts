@@ -148,7 +148,7 @@ const rawEasingPattern =
 const rawDurationPattern = /(?<![\w.#-])-?\d*\.?\d+m?s(?![\w-])/gi;
 const allowedDurations = new Set(["0s", "0ms", "0.01ms"]);
 
-export function findRawMotion(property: string, value: string) {
+function findRawMotion(property: string, value: string) {
   if (!motionProperties.test(property)) return null;
   const withoutVariables = value.replace(/var\([^()]*(?:\([^()]*\)[^()]*)*\)/g, "");
   if (rawEasingPattern.test(withoutVariables)) return "easing";
@@ -215,7 +215,7 @@ const EXACT_TYPE_SHAPE_CHECKS: Partial<Record<string, (trimmed: string) => strin
     findAnimationLoopIssue("animation-iteration-count", trimmed),
 };
 
-export function findTypeOrShapeIssue(property: string, value: string) {
+function findTypeOrShapeIssue(property: string, value: string) {
   const trimmed = value
     .replace(/\s*!important\s*$/i, "")
     .trim()
@@ -235,12 +235,12 @@ export function findTypeOrShapeIssue(property: string, value: string) {
 
 const zIndexKeywords = new Set(["auto", "inherit", "initial", "unset", "revert", "revert-layer"]);
 
-export function hasRawZIndex(value: string) {
+function hasRawZIndex(value: string) {
   const trimmed = value.trim().toLowerCase();
   return !zIndexKeywords.has(trimmed) && !/var\(\s*--aurral-z-[\w-]+/.test(trimmed);
 }
 
-export function hasStaticViewportHeight(value: string) {
+function hasStaticViewportHeight(value: string) {
   return /(?<![\w.-])\d*\.?\d+vh\b/i.test(value);
 }
 
@@ -508,7 +508,7 @@ async function findCssFiles(directory: string): Promise<string[]> {
   return nested.flat();
 }
 
-export async function lintUiCss(directory = sourceDirectory) {
+async function lintUiCss(directory = sourceDirectory) {
   const tokenSource = await readAurralTokens();
   const tokenNames = new Set(tokenSource.declarations.map(({ name }) => name));
   const cssFiles = await findCssFiles(directory);

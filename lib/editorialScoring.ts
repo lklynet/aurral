@@ -315,7 +315,7 @@ for (const [channel, genres] of Object.entries(CHANNEL_GENRES)) {
   }
 }
 
-export const MOOD_LABELS: Record<string, string> = {
+const MOOD_LABELS: Record<string, string> = {
   chill: "Chill",
   sad: "Sad & Melancholic",
   melancholic: "Melancholic",
@@ -344,7 +344,7 @@ export const MOOD_LABELS: Record<string, string> = {
   cinematic: "Cinematic",
 };
 
-export const MOMENT_LABELS: Record<string, string> = {
+const MOMENT_LABELS: Record<string, string> = {
   morning: "Morning",
   coffeehouse: "Coffeehouse",
   focus: "Deep Focus",
@@ -368,7 +368,7 @@ export function labelForMoment(key: string) {
   return MOMENT_LABELS[key] ?? key.replaceAll("-", " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-export type TasteRing = "core" | "adjacent" | "stretch";
+type TasteRing = "core" | "adjacent" | "stretch";
 
 export type EditorialProfile = {
   userId: number;
@@ -622,7 +622,7 @@ export function clockHeading(period: EditorialProfile["clockPeriod"]): string {
   }
 }
 
-export type ShelfTemplate = {
+type ShelfTemplate = {
   id: string;
   title: string;
   archetypes: readonly EditorialArchetype[];

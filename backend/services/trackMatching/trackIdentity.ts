@@ -45,7 +45,7 @@ function cleanPositiveInt(value: unknown) {
   return Number.isFinite(number) && number > 0 ? Math.round(number) : null;
 }
 
-export type TrackRequest = ReturnType<typeof buildTrackRequest>;
+type TrackRequest = ReturnType<typeof buildTrackRequest>;
 
 export type SearchTrackRequest = Partial<
   Omit<TrackRequest, "releaseYear"> & { releaseYear: string | number | null }

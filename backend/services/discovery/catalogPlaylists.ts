@@ -744,7 +744,7 @@ function rankGenres(available: PlaylistGenre[], taste: Taste, week: number) {
   ];
 }
 
-export async function personalEditions(genres: PlaylistGenre[], taste: Taste) {
+async function personalEditions(genres: PlaylistGenre[], taste: Taste) {
   const seeds = taste.seeds.filter((id) => UUID_REGEX.test(id)).slice(0, 8);
   if (!seeds.length) return [];
   const cached = await getCachedArtistsByMbid(seeds);

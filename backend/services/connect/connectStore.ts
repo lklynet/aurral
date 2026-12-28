@@ -14,7 +14,7 @@ const connectConfigSchema = v.object({
   hubOrigin: v.optional(v.nullable(v.string()), null),
 });
 
-export type ConnectConfig = v.InferOutput<typeof connectConfigSchema>;
+type ConnectConfig = v.InferOutput<typeof connectConfigSchema>;
 
 const DEFAULT_CONFIG: ConnectConfig = {
   enabled: false,

@@ -10,7 +10,7 @@ import type { PlaylistUpdateCadence } from "../../../lib/browsePlaylists.ts";
 
 export { withOwnedTracks };
 
-export type AurralProvider = "discovery" | "mix";
+type AurralProvider = "discovery" | "mix";
 
 type QueueTrack = ReturnType<typeof toQueueTracks>[number];
 

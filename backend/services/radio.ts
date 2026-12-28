@@ -22,7 +22,7 @@ import type { RequestUser } from "../middleware/requestUser.ts";
 import { soundMatches } from "./soundGroups/neighbors.ts";
 import { radioAudio, type RadioAudio } from "./radioAudio.ts";
 
-export type RadioArtistRef = { id?: string | null; mbid?: string | null; name?: string | null };
+type RadioArtistRef = { id?: string | null; mbid?: string | null; name?: string | null };
 
 export type RadioSeed = {
   trackIds?: string[];
@@ -744,7 +744,7 @@ function spreadArtists<T extends MixCandidate>(picks: T[], audio: RadioAudio | n
   return ordered;
 }
 
-export type SelectTracksOptions<T extends MixCandidate> = {
+type SelectTracksOptions<T extends MixCandidate> = {
   candidates: T[];
   weightOf: (candidate: T) => number;
   limit: number;

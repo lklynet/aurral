@@ -215,7 +215,7 @@ function handleCacheOrMaintenanceWorkerMessage(message: WorkerMessage, logger: R
   return false;
 }
 
-export function startBackgroundWorkers({ logger = console }: { logger?: RuntimeLogger } = {}) {
+function startBackgroundWorkers({ logger = console }: { logger?: RuntimeLogger } = {}) {
   if (backgroundWorkersStarted || process.env.AURRAL_TEST_SERVER === "1") {
     return false;
   }

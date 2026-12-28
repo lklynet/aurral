@@ -70,7 +70,7 @@ type ReleaseSkipReason =
   | "unmonitored";
 type TrackSkipReason = "excluded" | "in_library" | "on_release" | "queued";
 
-export type PlannedRelease = {
+type PlannedRelease = {
   id: string;
   title: string;
   type: string | null;
@@ -79,14 +79,14 @@ export type PlannedRelease = {
   existing: boolean;
 };
 
-export type PlannedTopTrack = {
+type PlannedTopTrack = {
   title: string;
   albumName: string | null;
   mbid: string | null;
   durationMs: number | null;
 };
 
-export type MonitoringPlan = {
+type MonitoringPlan = {
   releases: PlannedRelease[];
   topTracks: PlannedTopTrack[];
   skipped: { releaseGroupId: string; title: string; reason: ReleaseSkipReason }[];

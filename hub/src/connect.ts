@@ -25,8 +25,8 @@ const CONNECT_CLIENT_TOKEN_MS = 30 * 24 * 60 * 60 * 1000;
 export const CONNECT_CLIENTS = ["hosted", "desktop", "mobile", "web"] as const;
 export type ConnectClientId = (typeof CONNECT_CLIENTS)[number];
 
-export type EntitlementStatus = "none" | "trial" | "active" | "past_due" | "canceled";
-export type SlugProblem = "invalid" | "reserved" | "not_allowed" | "taken";
+type EntitlementStatus = "none" | "trial" | "active" | "past_due" | "canceled";
+type SlugProblem = "invalid" | "reserved" | "not_allowed" | "taken";
 
 const OFFICIAL_SLUGS = ["aurral", "lklynet"];
 
@@ -89,7 +89,7 @@ type EntitlementRow = {
   polar_event_at?: number | null;
 };
 
-export type ConnectEntitlementSummary = {
+type ConnectEntitlementSummary = {
   status: EntitlementStatus;
   active: boolean;
   maxServers: number;

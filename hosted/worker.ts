@@ -3,7 +3,7 @@ import { channelFromCookieHeader } from "../lib/hostedChannel.ts";
 
 type Fetcher = { fetch: (request: Request) => Promise<Response> };
 
-export type HostedRouterEnv = CatalogEnv & {
+type HostedRouterEnv = CatalogEnv & {
   STABLE: Fetcher;
   NIGHTLY: Fetcher;
 };

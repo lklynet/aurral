@@ -38,7 +38,7 @@ export const ytdlpInfoSchema = v.looseObject({
   channel: v.optional(v.nullable(v.string())),
 });
 
-export type YtdlpExtractedInfo = v.InferOutput<typeof ytdlpInfoSchema>;
+type YtdlpExtractedInfo = v.InferOutput<typeof ytdlpInfoSchema>;
 
 const workerWarmReplySchema = v.variant("ok", [
   v.object({ ok: v.literal(true) }),
@@ -244,7 +244,7 @@ const PYTHON_WORKER_SCRIPT = [
   "    protocol_out.flush()",
 ].join("\n");
 
-export function isYoutubeWatchUrl(url: string) {
+function isYoutubeWatchUrl(url: string) {
   return YOUTUBE_WATCH_URL.test(url.trim());
 }
 
@@ -350,7 +350,7 @@ function killProcessGroup(child: { pid?: number; kill: (signal?: NodeJS.Signals)
 // YouTube serves format 140 as fragmented DASH MP4 (`moof` boxes), which
 // music-metadata refuses to tag and players struggle to seek. One stream-copy
 // remux un-fragments it and drops any container metadata before validation.
-export async function remuxDownloadedAudio({
+async function remuxDownloadedAudio({
   rawPath,
   outPath,
   ext,
@@ -704,7 +704,7 @@ async function borrowWorker(
 
 let lastYtdlpActivityAt = 0;
 
-export function noteYtdlpActivity() {
+function noteYtdlpActivity() {
   lastYtdlpActivityAt = Date.now();
 }
 

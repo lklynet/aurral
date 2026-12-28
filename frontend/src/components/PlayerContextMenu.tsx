@@ -19,7 +19,7 @@ import type { LibraryItemMenuHandle } from "./LibraryItemMenu";
 import { MusicItemMenu } from "./MusicItemMenu";
 import { queueEntryToSong, useSongMenu } from "./TrackActions";
 
-export type PlayerContextKind = "track" | "album" | "artist";
+type PlayerContextKind = "track" | "album" | "artist";
 
 type ContextTarget = {
   kind: PlayerContextKind;

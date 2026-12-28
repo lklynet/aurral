@@ -28,7 +28,7 @@ export function shouldOffloadMedia() {
   return workerGroup === WORKER_GROUP && Boolean(process.connected && process.send);
 }
 
-export type MediaWorkerCommand = keyof MediaWorkerCommands;
+type MediaWorkerCommand = keyof MediaWorkerCommands;
 type CommandResult<Command extends MediaWorkerCommand> = Awaited<
   ReturnType<MediaWorkerCommands[Command]>
 >;

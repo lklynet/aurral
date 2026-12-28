@@ -36,7 +36,7 @@ const pruneSettledTransfersStmt = db.prepare(`
     WHERE job.status IN ('pending', 'downloading', 'blocked'))
 `);
 
-export type OwnedPayload = {
+type OwnedPayload = {
   jobId?: unknown;
   playlistId?: unknown;
   playlistGeneration?: unknown;

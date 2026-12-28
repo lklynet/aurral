@@ -5,7 +5,7 @@ import { logger } from "./logger.ts";
 
 const KEY_TTL_MS = 24 * 60 * 60_000;
 
-export const SCOPED_KEY_CONFIG = {
+const SCOPED_KEY_CONFIG = {
   plugins: {
     prefix: "aurral_dev_",
     category: "plugins",
@@ -18,7 +18,7 @@ export const SCOPED_KEY_CONFIG = {
   },
 } as const;
 
-export type ScopedKeyScope = keyof typeof SCOPED_KEY_CONFIG;
+type ScopedKeyScope = keyof typeof SCOPED_KEY_CONFIG;
 
 const insertKey = db.prepare<[string, string, string, number, number]>(
   "INSERT INTO plugin_dev_keys (scope, key_hash, hint, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",

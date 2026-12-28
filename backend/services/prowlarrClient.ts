@@ -337,7 +337,7 @@ function buildSearchParams({
   return params.toString();
 }
 
-export class ProwlarrClient {
+class ProwlarrClient {
   isConfigured() {
     const { enabled, url, apiKey } = getSettings();
     return enabled && !!(url && apiKey);

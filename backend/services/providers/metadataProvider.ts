@@ -291,7 +291,7 @@ const musicbrainzTrackSearchCache = createCache<v.InferOutput<typeof recordingHi
   MUSICBRAINZ_FALLBACK_CACHE_TTL_SECONDS,
   500,
 );
-export type RecordingReleasePlacement = {
+type RecordingReleasePlacement = {
   releaseMbid: string;
   releaseGroupMbid: string;
   releaseTitle: string | null;
@@ -301,7 +301,7 @@ export type RecordingReleasePlacement = {
   firstReleaseDate: string | null;
   tracks: { id: string; trackNumber: number | null; discNumber: number }[];
 };
-export type RecordingReleaseLookup = {
+type RecordingReleaseLookup = {
   placements: RecordingReleasePlacement[];
   complete: boolean;
 };
@@ -1539,7 +1539,7 @@ export async function getRecordingAudioHints(
   return found;
 }
 
-export interface CatalogGenreLookupResult {
+interface CatalogGenreLookupResult {
   albums: Map<string, string[]>;
   artists: Map<string, string[]>;
   requestedAlbums: Set<string>;

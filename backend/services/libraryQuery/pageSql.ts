@@ -64,7 +64,7 @@ const mediaSourceClause = (sourceFilter: string | null, alias = "page_media") =>
   };
 };
 
-export const recentMediaFilter = (
+const recentMediaFilter = (
   sourceFilter: string | null,
   availableOnly: LibraryAvailability,
   alias = "page_media",

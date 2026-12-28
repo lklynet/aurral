@@ -39,7 +39,7 @@ const ACTIVE_ALBUM_LABELS: Partial<Record<string, string>> = {
   processing: "Queued",
 };
 
-export type SearchAlbumState =
+type SearchAlbumState =
   | { kind: "complete" }
   | { kind: "active"; label: string }
   | { kind: "waiting" }

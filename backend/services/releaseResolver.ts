@@ -144,7 +144,7 @@ export async function readReleaseManifest(
   };
 }
 
-export async function loadReleaseManifest(
+async function loadReleaseManifest(
   albumMbid: string | null | undefined,
   releaseMbid: string | null | undefined,
 ) {

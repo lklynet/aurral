@@ -1,8 +1,8 @@
 import { isRecord } from "../../lib/isRecord.ts";
 import { isDiscordArtworkUrl } from "./discordActivity.ts";
 
-export type DiscordCoverSearch = { title: string; artist: string; album?: string };
-export type DiscordFetch = (url: string) => Promise<Response>;
+type DiscordCoverSearch = { title: string; artist: string; album?: string };
+type DiscordFetch = (url: string) => Promise<Response>;
 
 const ARTIST_SEPARATORS = [" feat. ", " ft. ", " featuring ", ", ", " & "];
 const AURRALBRAINZ_BASE = "https://data.aurral.org";

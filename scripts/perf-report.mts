@@ -7,7 +7,7 @@ export type RunResult = {
   seed: { artists: number; albums: number; tracks: number };
   metrics: Record<string, Metric>;
 };
-export type Comparison = { base: RunResult[]; head: RunResult[] };
+type Comparison = { base: RunResult[]; head: RunResult[] };
 
 const NAME = /^[\w ,.-]{1,80}$/;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -47,7 +47,7 @@ export function parseRun(value: unknown): RunResult {
   };
 }
 
-export function parseComparison(value: unknown): Comparison {
+function parseComparison(value: unknown): Comparison {
   if (
     !isRecord(value) ||
     !Array.isArray(value.base) ||

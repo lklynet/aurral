@@ -13,7 +13,7 @@ export const browseCoverPath = (provider: BrowseProvider, id: string) =>
   `/api/discover/playlists/${provider}/${encodeURIComponent(id)}/cover`;
 export type ShelfScope = "featured" | "all";
 
-export const PLAYLIST_UPDATE_CADENCES = ["daily", "weekly", "monthly"] as const;
+const PLAYLIST_UPDATE_CADENCES = ["daily", "weekly", "monthly"] as const;
 export type PlaylistUpdateCadence = (typeof PLAYLIST_UPDATE_CADENCES)[number];
 
 export const BROWSE_IMPORT_PROVIDERS = {

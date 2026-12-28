@@ -1,8 +1,8 @@
 import type { WrappedRecap } from "../hooks/useWrapped.ts";
 import { buildAuthenticatedApiUrl, resolveApiPath } from "./api/core.ts";
 
-export type WrappedSong = WrappedRecap["topSongs"][number];
-export type WrappedCue = { song: WrappedSong; named: boolean };
+type WrappedSong = WrappedRecap["topSongs"][number];
+type WrappedCue = { song: WrappedSong; named: boolean };
 
 const NAMED = ["song", "artist", "album"] as const;
 const same = (left: string | null | undefined, right: string) =>

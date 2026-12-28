@@ -14,8 +14,8 @@ import type { InstalledPlugin } from "./pluginStore.ts";
 const MAX_TEXT_SETTING = 2000;
 const hiddenPlacementsSchema = v.array(v.string());
 
-export type PluginSettingValues = v.InferOutput<typeof pluginSettingValues>;
-export type PluginUserPreferences = {
+type PluginSettingValues = v.InferOutput<typeof pluginSettingValues>;
+type PluginUserPreferences = {
   pluginId: string;
   pinned: boolean;
   hiddenPlacements: string[];
@@ -221,7 +221,7 @@ export function listPluginUserPreferences(userId: number): Map<string, PluginUse
   );
 }
 
-export function readPluginUserPreference(userId: number, pluginId: string): PluginUserPreferences {
+function readPluginUserPreference(userId: number, pluginId: string): PluginUserPreferences {
   if (!Number.isSafeInteger(userId) || userId <= 0) {
     return { pluginId, pinned: false, hiddenPlacements: [] };
   }

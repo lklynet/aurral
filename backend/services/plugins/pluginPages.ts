@@ -326,7 +326,7 @@ export async function loadPluginPage(user: RequestUser, pluginId: string, rawPag
   };
 }
 
-export type PluginSectionTargetInput = {
+type PluginSectionTargetInput = {
   artistId?: string | number;
   artistMbid?: string;
   artistName?: string;

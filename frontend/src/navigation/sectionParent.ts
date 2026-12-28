@@ -1,6 +1,6 @@
 import { isPlaylistsPath } from "./playlistPaths.ts";
 
-export type SectionId = "favorites" | "discover" | "library" | "shows";
+type SectionId = "favorites" | "discover" | "library" | "shows";
 
 function isDiscoverPath(pathname: string) {
   return (
