@@ -281,6 +281,7 @@ const sourceSearchReset = () => ({
   pendingId: null,
   downloadedPath: null,
   nzbId: null,
+  albumDownloads: 0,
   workerExits: 0,
 });
 

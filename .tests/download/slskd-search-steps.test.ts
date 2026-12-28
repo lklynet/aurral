@@ -18,6 +18,7 @@ const [
   { processPipelinePayload },
   { processSystemTask },
   { downloadWorker },
+  { cancelDownloadJob },
 ] = await setupIsolatedBackend(
   "slskd-search-steps",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -27,6 +28,7 @@ const [
   () => import("../../backend/services/downloadPipeline.ts"),
   () => import("../../backend/services/systemTaskWorker.ts"),
   () => import("../../backend/services/downloadJobs/downloadWorker.ts"),
+  () => import("../../backend/services/downloadJobs/downloadCancellation.ts"),
 );
 
 afterAll(() => cleanupIsolatedState(state));
@@ -278,6 +280,39 @@ test("tracks from one album reuse the album search", async (t) => {
   assert.equal(created.mock.calls.length, 1);
   assert.ok(secondResult.next.candidates != null);
   assert.match(candidateFile(secondResult.next.candidates[0]), /Second\.flac$/);
+});
+
+test("a search cancelled while slskd answers leaves nothing for the next track to reuse", async (t) => {
+  const responses = folderResponses("Dropped Band", "Dropped Album", ["Song"]);
+  const { created } = mockSearch(t, []);
+  const track = { artistName: "Dropped Band", trackName: "Song", durationMs: 200000 };
+  const [dropped, wanted] = ["library", "library"].map((playlist) =>
+    createTrackedJob(downloadTracker, track, playlist),
+  );
+  assert.ok(dropped && wanted);
+  const polled = vi.spyOn(client, "getSearch").mockImplementationOnce(async () => {
+    cancelDownloadJob(dropped);
+    return { state: "Completed, Succeeded", fileCount: 3, responses };
+  });
+  const started = await processPipelinePayload({
+    phase: "search",
+    source: "slskd",
+    jobId: dropped,
+  });
+  assert.ok(started);
+  assert.equal(await processPipelinePayload(started), null);
+
+  polled.mockImplementation(async () => ({
+    state: "Completed, Succeeded",
+    fileCount: 3,
+    responses,
+  }));
+  const { next } = await runToDownload({ phase: "search", source: "slskd", jobId: wanted });
+  assert.equal(next?.phase, "download");
+  assert.deepEqual(
+    created.mock.calls.map(([query]) => query),
+    [created.mock.calls[0]?.[0], created.mock.calls[0]?.[0]],
+  );
 });
 
 test("a failed Soulseek poll moves on to the next query", async () => {
