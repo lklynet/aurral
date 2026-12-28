@@ -5,9 +5,11 @@ import { afterAll, beforeEach, test } from "vite-plus/test";
 import {
   parseTasteMap,
   recommendFromTasteMap,
+  songFitFromTasteMap,
   tasteWeight,
   type TasteArtist,
 } from "../../lib/tasteMap.ts";
+import { seededRandom } from "../../lib/shuffle.ts";
 import { buildArtistMatchKeySet } from "../../lib/artistMatch.ts";
 import {
   cleanupIsolatedState,
@@ -24,6 +26,9 @@ const [
   { getUserDiscovery },
   playEvents,
   { getTasteMap },
+  { rankSongs },
+  { buildDiscoveryPlaylists, getDiscoveryPlaylist },
+  { flowTrackSource },
 ] = await setupIsolatedBackend(
   "taste-map",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -32,6 +37,9 @@ const [
   () => import("../../backend/services/discovery/userDiscovery.ts"),
   () => import("../../backend/services/playEventService.ts"),
   () => import("../../backend/services/discovery/tasteMap.ts"),
+  () => import("../../backend/services/discovery/songPicks.ts"),
+  () => import("../../backend/services/discovery/discoveryPlaylists.ts"),
+  () => import("../../backend/services/flows/flowTrackSource.ts"),
 );
 
 const mbid = (index: number) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
@@ -105,8 +113,56 @@ test("a map with missing rows is rejected", () => {
   assert.throws(() => parseTasteMap({ ...FILE, version: 2 }));
 });
 
+const song = (index: number, at: number[]) => ({ id: mbid(100 + index), at });
+// The crossover artist's biggest song is for jazz listeners and their second is for metal ones.
+const CROSSOVER = [mbid(131), mbid(132), mbid(133)];
+const SONG_FILE = tasteMapFile([
+  { ...artist(1, "Metal Played", [100, 0]), songs: [song(11, [100, 0]), song(12, [90, 0])] },
+  { ...artist(2, "Jazz Played", [0, 100]), songs: [song(21, [0, 100])] },
+  { ...artist(3, "Crossover", [50, 50]), songs: [song(31, [5, 80]), song(32, [80, 5])] },
+]);
+
+test("a song's fit follows the artists someone plays, without knowing which songs they played", () => {
+  const songMap = parseTasteMap(SONG_FILE);
+  const order = (artists: TasteArtist[]) =>
+    rankSongs(
+      CROSSOVER,
+      (id) => id,
+      songFitFromTasteMap(songMap, artists),
+      () => 0.5,
+    );
+  assert.equal(order([played("Metal Played", 2)])[0], CROSSOVER[1]);
+  assert.equal(order([played("Jazz Played", 2)])[0], CROSSOVER[0]);
+  assert.equal(
+    songFitFromTasteMap(songMap, [played("Metal Played", 1)])?.(CROSSOVER[2]),
+    undefined,
+  );
+  assert.equal(songFitFromTasteMap(songMap, [played("Local Band", 1)]), null);
+  assert.equal(songFitFromTasteMap(map, [played("Metal Played", 1)]), null);
+});
+
+test("without a map an artist's biggest song leads most often and later ones get a turn", () => {
+  const songs = Array.from({ length: 12 }, (_, place) => place);
+  assert.deepEqual(
+    rankSongs(songs, String, null, () => 0.5),
+    songs,
+  );
+  const random = seededRandom("songs");
+  const leads = Array.from({ length: 400 }, () => rankSongs(songs, String, null, random)[0]);
+  const share = leads.filter((lead) => lead === 0).length / leads.length;
+  assert.ok(share > 0.6 && share < 0.9, `the biggest song led ${share}`);
+  assert.ok(new Set(leads).size > 3);
+});
+
+test("a map with broken songs is rejected", () => {
+  const { songs } = SONG_FILE;
+  assert.throws(() => parseTasteMap({ ...SONG_FILE, songs: { ...songs, rank: "" } }));
+  assert.throws(() => parseTasteMap({ ...FILE, ids: FILE.ids, songs: { ...songs, dims: 3 } }));
+});
+
 const originalFetch = globalThis.fetch;
 const requests: { etag: string | null }[] = [];
+let artistsServed = new Map<string, unknown>();
 let respond: () => Response = () => new Response("{}", { status: 404 });
 const published = () => new Response(JSON.stringify(FILE), { headers: { etag: '"one"' } });
 
@@ -114,8 +170,11 @@ beforeEach(() => {
   resetDatabase(db);
   dbOps.invalidateSettingsCache();
   requests.length = 0;
+  artistsServed = new Map();
   globalThis.fetch = async (input, init) => {
     const { pathname } = new URL(String(input));
+    const served = artistsServed.get(pathname.split("/").at(-1) ?? "");
+    if (served) return Response.json(served);
     if (!pathname.endsWith("/v1/taste-map")) return new Response("{}", { status: 404 });
     requests.push({ etag: new Headers(init?.headers).get("if-none-match") });
     return respond();
@@ -154,6 +213,71 @@ test("the map downloads once, then only checks for a newer one after a week", as
   assert.equal((await getTasteMap())?.names.length, 6);
   assert.deepEqual(requests, [{ etag: '"one"' }]);
   assert.ok((await stat(storedMap)).mtimeMs > old.getTime());
+});
+
+test("New to You and Flows pick the songs that suit what someone plays", async () => {
+  const found = Array.from({ length: 12 }, (_, index) => ({
+    ...artist(40 + index, `Crossover ${index}`, [50, 50]),
+    songs: [song(200 + index, [0, 100]), song(300 + index, [100, 0])],
+  }));
+  const songMap = tasteMapFile([
+    { ...artist(1, "Metal Played", [100, 0]), songs: [song(11, [100, 0])] },
+    { ...artist(2, "Jazz Played", [0, 100]), songs: [song(21, [0, 100])] },
+    ...found,
+  ]);
+  respond = () => new Response(JSON.stringify(songMap));
+  useMirror("songs");
+  await getTasteMap();
+  artistsServed = new Map(
+    found.map(({ mbid: id, name, songs }) => [
+      id,
+      {
+        id,
+        name,
+        genres: [],
+        links: [],
+        albums: [],
+        similar: [],
+        topTracks: songs.map((entry, place) => ({
+          recordingId: entry.id,
+          title: place ? "Metal Song" : "Jazz Song",
+        })),
+      },
+    ]),
+  );
+  const picks = async (favorite: string) => {
+    const user = userOps.createUser(`plays ${favorite}`, "hash");
+    assert.ok(user);
+    playEvents.recordPlayEvent(user.id, {
+      trackId: "track:1",
+      title: "A song that isn't on the map",
+      artist: favorite,
+      playedAt: Date.now(),
+      source: "native-player",
+    });
+    dbOps.updateDiscoveryCache(
+      {
+        basedOn: [{ name: favorite, source: "local" }],
+        recommendations: found.map(({ mbid: id, name }) => ({ id, name, sourceTypes: ["local"] })),
+      },
+      `user:${user.id}`,
+    );
+    await buildDiscoveryPlaylists(user.id);
+    const flow = await flowTrackSource.buildFlowRunPlan({
+      ownerUserId: user.id,
+      size: 10,
+      mix: { discover: 100 },
+    });
+    return {
+      newToYou: new Set(
+        getDiscoveryPlaylist(user.id, "new-to-you")?.tracks.map((track) => track.trackName),
+      ),
+      flow: new Set(flow.primaryTracks.map((track) => track.trackName)),
+    };
+  };
+  const only = (title: string) => ({ newToYou: new Set([title]), flow: new Set([title]) });
+  assert.deepEqual(await picks("Metal Played"), only("Metal Song"));
+  assert.deepEqual(await picks("Jazz Played"), only("Jazz Song"));
 });
 
 test("a damaged map is dropped", async () => {

@@ -23,6 +23,7 @@ import {
 import { interleaveLists, mapWithConcurrency } from "./helpers.ts";
 import { leadTrack } from "./leadTrack.ts";
 import { seededRandom } from "./mixes.ts";
+import { getSongFit, rankSongs } from "./songPicks.ts";
 import { isChartPick } from "./recommendationPipeline.ts";
 import { getUserDiscovery } from "./userDiscovery.ts";
 import { playlistTaste } from "./playlistTaste.ts";
@@ -36,7 +37,7 @@ const PLAYLIST_SIZE = 30;
 const NEW_TO_YOU_POOL = PLAYLIST_SIZE * 4;
 const MIN_TRACKS = 10;
 const CONCURRENCY = 3;
-const NEW_TO_YOU_PICKS = 5;
+const NEW_TO_YOU_PICKS = 10;
 const REPEAT_ARTIST_PENALTY = 4;
 const DEEP_CUT_ARTISTS = 10;
 const DEEP_CUT_SKIP = 5;
@@ -201,7 +202,8 @@ async function newToYou(
   if (!personalized) return [];
   const eligible = body.recommendations
     .filter((artist) => !isChartPick(artist))
-    .slice(0, NEW_TO_YOU_POOL);
+    .slice(0, NEW_TO_YOU_POOL)
+    .map(({ id, mbid, name }) => ({ mbid: id || mbid || null, name }));
   if (eligible.length < MIN_TRACKS) return [];
   const prev = previousKeys(previous);
   const recommendations =
@@ -219,16 +221,16 @@ async function newToYou(
           .sort((left, right) => left.score - right.score)
           .slice(0, PLAYLIST_SIZE)
           .map(({ artist }) => artist);
+  const songFit = await getSongFit(userId);
   const picks = await forEachArtist(recommendations, async (artist) => {
-    const tracks = await topTracks(
-      { name: artist.name, mbid: artist.mbid || null },
-      NEW_TO_YOU_PICKS,
-    );
-    if (!tracks.length) return [];
+    const tracks = await topTracks(artist, NEW_TO_YOU_PICKS);
     const fresh = tracks.filter((track) => !prev.songs.has(songIdentity(track)));
-    const pool = fresh.length ? fresh : tracks;
-    // People go back to an artist's biggest song most, so it leads more often than not.
-    return pool.slice(Math.floor(random() ** 3 * pool.length)).slice(0, 1);
+    return rankSongs(
+      fresh.length ? fresh : tracks,
+      (track) => track.trackMbid,
+      songFit,
+      random,
+    ).slice(0, 1);
   });
   return picks.flat();
 }
