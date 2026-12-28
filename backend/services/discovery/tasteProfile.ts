@@ -1,4 +1,9 @@
-import { matchesArtistKeys, type ArtistMatchFields } from "../../../lib/artistMatch.ts";
+import {
+  artistMatchKeys,
+  matchesArtistKeys,
+  type ArtistMatchFields,
+} from "../../../lib/artistMatch.ts";
+import type { DiscoveryBasedOn } from "../../db/helpers/discovery.ts";
 import { tasteWeight, type TasteArtist } from "../../../lib/tasteMap.ts";
 import { getLibraryArtistNames } from "../libraryQueryService.ts";
 import { getTopPlayedArtists } from "../playEventService.ts";
@@ -135,34 +140,17 @@ export type TasteListening = {
   source: string;
 };
 
-/** Everything that says what someone likes, and the artists they already know. */
-export function collectTasteArtists(
-  userId: number,
-  {
-    seeds,
-    externalHistory,
-    allTimeHistory,
-    likedArtists,
-    excludedKeys,
-  }: {
-    seeds: DiscoverySeed[];
-    externalHistory: TasteListening[];
-    allTimeHistory: TasteListening[];
-    likedArtists: { artistName: string | null; mbid: string | null }[];
-    excludedKeys: ReadonlySet<string>;
-  },
-) {
-  if (!hasPersonalSeeds(seeds)) {
-    const owned = seeds.some(({ source }) => source === "library") ? getLibraryArtistNames() : [];
-    const artists: TasteArtist[] = [
-      ...seeds,
-      ...owned.map(({ name, mbid }) => ({ artistName: name, mbid, source: "library" })),
-    ]
-      .filter((artist) => !matchesArtistKeys(artist, excludedKeys))
-      .map(({ artistName, mbid, source }) => ({ artistName, mbid, source, weight: 1 }));
-    return { artists, known: artists };
-  }
+type StoredTaste = {
+  externalHistory: TasteListening[];
+  allTimeHistory: TasteListening[];
+  likedArtists: { artistName: string | null; mbid: string | null }[];
+  excludedKeys: ReadonlySet<string>;
+};
 
+function weighArtists(
+  userId: number,
+  { externalHistory, allTimeHistory, likedArtists, excludedKeys }: StoredTaste,
+): TasteArtist[] {
   const artists = new Map<
     string,
     Omit<TasteArtist, "weight"> & { plays: number; recent: number }
@@ -205,15 +193,55 @@ export function collectTasteArtists(
     })),
     thisMonth,
   );
+  return [...artists.values()].map(({ plays, recent, ...artist }) => ({
+    ...artist,
+    weight: tasteWeight(plays, recent),
+  }));
+}
+
+/** Everything that says what someone likes, and the artists they already know. */
+export function collectTasteArtists(
+  userId: number,
+  { seeds, ...stored }: StoredTaste & { seeds: DiscoverySeed[] },
+) {
+  if (!hasPersonalSeeds(seeds)) {
+    const owned = seeds.some(({ source }) => source === "library") ? getLibraryArtistNames() : [];
+    const artists: TasteArtist[] = [
+      ...seeds,
+      ...owned.map(({ name, mbid }) => ({ artistName: name, mbid, source: "library" })),
+    ]
+      .filter((artist) => !matchesArtistKeys(artist, stored.excludedKeys))
+      .map(({ artistName, mbid, source }) => ({ artistName, mbid, source, weight: 1 }));
+    return { artists, known: artists };
+  }
   return {
-    artists: [...artists.values()].map(({ plays, recent, ...artist }) => ({
-      ...artist,
-      weight: tasteWeight(plays, recent),
-    })),
+    artists: weighArtists(userId, stored),
     known: [
       ...seeds,
-      ...externalHistory,
-      ...allTimeHistory.filter(({ playcount }) => playcount >= KNOWN_PLAYS),
+      ...stored.externalHistory,
+      ...stored.allTimeHistory.filter(({ playcount }) => playcount >= KNOWN_PLAYS),
     ],
   };
+}
+
+/** How much someone listens to each artist, by match key, from what this server has stored. */
+export function getListeningWeights(userId: number, basedOn: DiscoveryBasedOn[]) {
+  // Stands in for plays on a linked account, which a refresh reads but doesn't keep.
+  const externalHistory = basedOn.flatMap(({ name, artistName = name, id = null, source = "" }) =>
+    artistName && hasPersonalSeeds([{ source }])
+      ? [{ artistName, mbid: id, source, playcount: LIKED_PLAYS }]
+      : [],
+  );
+  const weights = new Map<string, number>();
+  for (const { artistName, mbid, weight } of weighArtists(userId, {
+    externalHistory,
+    allTimeHistory: [],
+    likedArtists: [],
+    excludedKeys: new Set(),
+  })) {
+    for (const key of artistMatchKeys({ artistName, mbid })) {
+      weights.set(key, Math.max(weight, weights.get(key) ?? 0));
+    }
+  }
+  return weights;
 }

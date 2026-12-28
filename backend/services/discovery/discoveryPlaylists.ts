@@ -21,6 +21,7 @@ import {
   refreshFreshReleases,
 } from "./freshReleases.ts";
 import { interleaveLists, mapWithConcurrency } from "./helpers.ts";
+import { leadTrack } from "./leadTrack.ts";
 import { seededRandom } from "./mixes.ts";
 import { isChartPick } from "./recommendationPipeline.ts";
 import { getUserDiscovery } from "./userDiscovery.ts";
@@ -41,7 +42,6 @@ const DEEP_CUT_ARTISTS = 10;
 const DEEP_CUT_SKIP = 5;
 const DEEP_CUTS_PER_ARTIST = 3;
 const DEEP_CUT_TOP_TRACKS = 20;
-const MIN_LEAD_TRACK_MS = 60_000;
 const RELEASES_PER_ARTIST = 2;
 const RELEASE_FADE_DAYS = 14;
 const LEAD_SINGLE_DAYS = 90;
@@ -231,22 +231,6 @@ async function newToYou(
     return pool.slice(Math.floor(random() ** 3 * pool.length)).slice(0, 1);
   });
   return picks.flat();
-}
-
-type ReleaseTrack = Awaited<ReturnType<typeof getAlbumTracksByAlbumMbid>>[number];
-
-function leadTrack(tracks: ReleaseTrack[], albumName: string, singles: ReadonlySet<string>) {
-  const songs = tracks.filter((track) => track.title.trim());
-  const full = songs.filter((track) => (track.durationMs ?? 0) >= MIN_LEAD_TRACK_MS);
-  const title = (track: ReleaseTrack) => titleMatchText(track.title);
-  const album = titleMatchText(albumName);
-  return (
-    full.find((track) => singles.has(title(track))) ??
-    full.find((track) => track.popular) ??
-    full.find((track) => title(track) === album) ??
-    full[0] ??
-    songs[0]
-  );
 }
 
 // A favorite's two-week-old album outranks today's release by someone never played.
