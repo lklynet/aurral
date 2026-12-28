@@ -9,7 +9,8 @@ import type {
 } from "../../db/rows.ts";
 import { isFlowsPath } from "../downloadPaths.ts";
 import { albumMediaCondition } from "../libraryQuery/core.ts";
-import { resolvePlays, songKey, trackPlays } from "../discovery/mixes.ts";
+import { resolvePlays, trackPlays } from "../discovery/mixes.ts";
+import { songKey } from "../trackMatching/nativeMatcher.ts";
 import { drawTracks, selectFromRanked, selectionCaps, type MixCandidate } from "../radio.ts";
 import { getYear } from "../providers/metadataRanking.ts";
 

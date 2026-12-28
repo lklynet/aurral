@@ -34,7 +34,8 @@ import type { NormalizedTrack } from "../providers/metadataMappers.ts";
 import type { getRecentMissingReleases } from "../discovery/recentReleases.ts";
 import { shuffle } from "../../../lib/shuffle.ts";
 import { getAlbumTracksByAlbumMbid, getArtistByMbid } from "../providers/metadataProvider.ts";
-import { songKey, ON_REPEAT_MS } from "../discovery/mixes.ts";
+import { ON_REPEAT_MS } from "../discovery/mixes.ts";
+import { songKey } from "../trackMatching/nativeMatcher.ts";
 import {
   favoriteSongKey,
   interleaveFavorites,
