@@ -6,7 +6,11 @@ import {
   catalogPreviewPath,
   deezerPreviewSearchPath,
 } from "../../../lib/deezerPreview.ts";
-import { buildAuthenticatedApiUrl, resolveAuthenticatedApiAssetUrl } from "./api/core.ts";
+import {
+  apiPathOf,
+  buildAuthenticatedApiUrl,
+  resolveAuthenticatedApiAssetUrl,
+} from "./api/core.ts";
 import type { QueueTrack } from "./audioQueue.ts";
 
 export function clipUrl(
@@ -34,6 +38,8 @@ const DIRECT_PREVIEW_SEGMENTS = [
 function isDirectPreviewSource(src: string | null | undefined) {
   if (!src) return false;
   if (src.startsWith("blob:")) return true;
+  // Only plugins link outside Aurral, and their recording may not be the catalog's.
+  if (URL.canParse(src) && !apiPathOf(src)) return true;
   return DIRECT_PREVIEW_SEGMENTS.some((segment) => src.includes(segment));
 }
 
