@@ -36,7 +36,7 @@ const DEEP_CUTS_PER_ARTIST = 3;
 const DEEP_CUT_TOP_TRACKS = 20;
 const MIN_LEAD_TRACK_MS = 60_000;
 
-export const catalogTrackSchema = v.object({
+const catalogTrackSchema = v.object({
   artistName: v.string(),
   trackName: v.string(),
   albumName: v.nullable(v.string()),

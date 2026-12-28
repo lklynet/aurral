@@ -30,7 +30,7 @@ import {
   type DownloadClientDefinition,
 } from "./DownloadClients";
 
-export type ManagedSlskdStatus = InferResponseType<
+type ManagedSlskdStatus = InferResponseType<
   typeof downloadClientSettingsClient.slskd.managed.$get,
   200
 >;

@@ -21,10 +21,10 @@ import {
   lookupCatalogGenres,
 } from "./providers/metadataProvider.ts";
 
-export type CatalogGenreKind = "artist" | "album";
-export type CatalogGenreStatus = "ok" | "empty" | "not_found";
+type CatalogGenreKind = "artist" | "album";
+type CatalogGenreStatus = "ok" | "empty" | "not_found";
 
-export type CatalogGenreEntry = {
+type CatalogGenreEntry = {
   kind: CatalogGenreKind;
   mbid: string;
   genres: readonly string[];
@@ -248,7 +248,7 @@ async function hydrateFromMetadataCache(albums: string[], artists: string[]) {
   return { hydrated, remainingAlbums, remainingArtists };
 }
 
-export interface CatalogGenreSyncResult {
+interface CatalogGenreSyncResult {
   hydrated: number;
   fetched: number;
   updated: number;

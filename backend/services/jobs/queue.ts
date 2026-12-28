@@ -12,7 +12,7 @@ export type JobRow = Omit<JobsRow, "state"> & { state: JobState };
 export const PROCESS_GROUP = process.env.AURRAL_BACKGROUND_WORKER_GROUP || "web";
 export const WORKER_ID = `${PROCESS_GROUP}:${randomUUID()}`;
 
-export interface QueueConfig<Payload extends object> {
+interface QueueConfig<Payload extends object> {
   name: string;
   label?: string;
   description?: string;
@@ -41,7 +41,7 @@ export interface EnqueueOptions<Payload> {
   mergeDelayMs?: number;
 }
 
-export type HeartbeatResult = "held" | "cancelled" | "lost";
+type HeartbeatResult = "held" | "cancelled" | "lost";
 
 export interface ClaimedJob<Payload = JsonObject | null> {
   readonly id: number;

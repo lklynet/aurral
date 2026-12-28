@@ -5,7 +5,7 @@ import { isRecord } from "../../lib/isRecord.ts";
 
 export const LOCAL_SERVER_RECOVERY_FILE = "local-server-owner.json";
 
-export type LocalServerRecoveryRecord = {
+type LocalServerRecoveryRecord = {
   version: 1;
   launcherPid: number;
   serverPid: number;

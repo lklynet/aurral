@@ -56,7 +56,7 @@ const releaseMetadataFields = (release: ReleaseGroup | null | undefined) => ({
   releaseYear: String(release?.["first-release-date"] || "").slice(0, 4),
 });
 
-export const releaseTrackPayload = (
+const releaseTrackPayload = (
   release: ReleaseGroup | null | undefined,
   track: ReleaseGroupTrack,
   artistName: string,

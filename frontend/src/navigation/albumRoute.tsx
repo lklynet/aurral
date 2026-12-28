@@ -6,7 +6,7 @@ import { readRouteSeed, type RouteSeed } from "./routeSeed.ts";
 import { routeStateOf, stateText } from "./routeState.ts";
 import type { ReleaseFocusState } from "../utils/searchNavigation.ts";
 
-export type AlbumRouteState = {
+type AlbumRouteState = {
   artistMbid?: string | null;
   artistName?: string;
   inLibrary?: boolean;

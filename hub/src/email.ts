@@ -25,7 +25,7 @@ export type EmailEnv = {
   EMAIL_FROM?: string;
 };
 
-export type EmailConfig = {
+type EmailConfig = {
   binding: EmailBinding | null;
   from: string | EmailAddress;
 };

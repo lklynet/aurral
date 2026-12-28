@@ -48,7 +48,7 @@ const storageHealthResultSchema = v.looseObject({
   sections: v.array(storageHealthSectionSchema),
 });
 
-export type StorageHealthStep = v.InferOutput<typeof storageHealthStepSchema>;
+type StorageHealthStep = v.InferOutput<typeof storageHealthStepSchema>;
 type StorageHealthSection = v.InferOutput<typeof storageHealthSectionSchema>;
 type StorageHealthResult = v.InferOutput<typeof storageHealthResultSchema>;
 

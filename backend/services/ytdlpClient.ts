@@ -446,7 +446,7 @@ function readCliSourceMetadata(stdout: string, isSong: boolean): SourceAudioMeta
   return parsed.success ? toYoutubeSourceMetadata(parsed.output, isSong) : undefined;
 }
 
-export type DownloadedYtdlpAudio = {
+type DownloadedYtdlpAudio = {
   path: string;
   sourceMetadata?: SourceAudioMetadata;
 };

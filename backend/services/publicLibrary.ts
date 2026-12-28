@@ -15,28 +15,6 @@ import type {
 
 const isFilesystemPathKey = (key: string) => key.toLowerCase().endsWith("path");
 
-type FilesystemPathless<T> = T extends readonly (infer U)[]
-  ? FilesystemPathless<U>[]
-  : T extends object
-    ? {
-        [
-          K in keyof T as K extends string ? (Lowercase<K> extends `${string}path` ? never : K) : K
-        ]: FilesystemPathless<T[K]>;
-      }
-    : T;
-
-export function stripFilesystemPaths<T>(value: T): FilesystemPathless<T>;
-export function stripFilesystemPaths(value: unknown): unknown {
-  if (Array.isArray(value))
-    return value.map((item: unknown): unknown => stripFilesystemPaths(item));
-  if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter(([key]) => !isFilesystemPathKey(key))
-      .map(([key, entry]) => [key, stripFilesystemPaths(entry)]),
-  );
-}
-
 const publicEntity = <T extends { identityKey: string }>(
   kind: string,
   entity: T,

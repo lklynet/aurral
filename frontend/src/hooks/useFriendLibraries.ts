@@ -8,7 +8,7 @@ import { friendLibrariesClient } from "../utils/api/clients/friendLibraries.ts";
 import { readApiError } from "../utils/api/errors.ts";
 import { firstAvailableFile, type LibraryTrack } from "../utils/libraryPageData.ts";
 
-export type ConnectedFriendLibrary = InferResponseType<
+type ConnectedFriendLibrary = InferResponseType<
   typeof friendLibrariesClient.connected.$get,
   200
 >["libraries"][number];

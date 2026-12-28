@@ -163,7 +163,7 @@ type LibraryLookup = {
   artistsById: Map<string, LibraryArtist>;
 };
 
-export type LibraryCollection = { tracks: LibraryPageTrack[]; lookup: LibraryLookup | null };
+type LibraryCollection = { tracks: LibraryPageTrack[]; lookup: LibraryLookup | null };
 
 type LibraryPageResult = Awaited<ReturnType<typeof getLibraryPage>>;
 

@@ -3,7 +3,7 @@ import type { DiscoveryCache, DiscoveryMetadata } from "../../db/helpers/discove
 import { websocketService } from "../websocketService.ts";
 import { isLockHeld } from "../jobs/queue.ts";
 
-export const EMPTY_CACHE: DiscoveryCache = {
+const EMPTY_CACHE: DiscoveryCache = {
   recommendations: [],
   globalTop: [],
   basedOn: [],

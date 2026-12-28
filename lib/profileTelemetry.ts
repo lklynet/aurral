@@ -27,7 +27,7 @@ export type GenreLift<Artist extends GenreArtist = GenreArtist> = {
   artists?: Artist[];
 };
 
-export type TasteOverlap = {
+type TasteOverlap = {
   matchPct: number;
   sharedArtists: string[];
   sharedGenres: string[];

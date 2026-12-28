@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import type { albumQuery, resolveTrack, trackQuery } from "./sourcePipeline.ts";
+import type { albumQuery, resolveTrack } from "./sourcePipeline.ts";
 import type { PLUGIN_SOURCE_PREFIX } from "../plugins/pluginStore.ts";
 import type { ReleaseManifest } from "../releaseManifest.ts";
 import type { SourceAudioMetadata } from "../trackMatching/postDownloadValidator.ts";
@@ -56,7 +56,7 @@ export const trackDownloadResult = v.union([
   v.object({ path: filePathText, review: reviewResult }),
   v.object({ pending }),
 ]);
-export type TrackDownloadOutcome =
+type TrackDownloadOutcome =
   | { path: string; sourceMetadata?: SourceAudioMetadata | null; review?: string }
   | { pending: string };
 export const albumDownloadResult = v.nullish(v.object({ pending: v.optional(pending) }), {});
@@ -76,7 +76,6 @@ export const statusResult = v.object({
 export type TrackResult = v.InferOutput<typeof trackResult>;
 export type AlbumResult = v.InferOutput<typeof albumResult>;
 
-export type TrackQuery = ReturnType<typeof trackQuery>;
 export type ResolvedTrack = ReturnType<typeof resolveTrack>;
 export type AlbumQuery = Awaited<ReturnType<typeof albumQuery>>;
 export type Upgrade = { currentTier: string | null } | null;

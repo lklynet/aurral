@@ -22,7 +22,7 @@ import { isPlacementHiddenForUser } from "./pluginUserStore.ts";
 
 const SEARCH_CONCURRENCY = 4;
 
-export type ResolvedPluginSearchResult =
+type ResolvedPluginSearchResult =
   | {
       type: "page";
       id: string;

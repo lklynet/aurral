@@ -19,7 +19,7 @@ export type LogQuery = {
   limit: number;
 };
 
-export type LogProblem = {
+type LogProblem = {
   fp: string;
   level: LogLevel;
   cat: string;

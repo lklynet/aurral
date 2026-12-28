@@ -110,7 +110,7 @@ function scannedTables(db: Database.Database, executed: Map<string, unknown[]>) 
   return [...tables].sort();
 }
 
-export type ScenarioResult = {
+type ScenarioResult = {
   queries: number;
   bytes: number;
   scans: string[];

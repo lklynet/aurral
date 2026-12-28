@@ -62,7 +62,7 @@ export class LoungeError extends Error {
   }
 }
 
-export type LoungeTrackInput = {
+type LoungeTrackInput = {
   entryId: string;
   title: string;
   artist: string;
@@ -78,13 +78,13 @@ export type LoungeTrackInput = {
   artworkUrl?: string | null;
 };
 
-export type LoungePlaybackInput = {
+type LoungePlaybackInput = {
   currentTrack: LoungeTrackInput | null;
   isPlaying: boolean;
   positionMs: number;
 };
 
-export type GuestStreamWriter = {
+type GuestStreamWriter = {
   send: (event: string, data: unknown) => void;
   comment: (text: string) => void;
   close: () => void;
@@ -460,7 +460,7 @@ type InternalLounge = {
   nextColorIndex: number;
 };
 
-export type LoungeManagerHooks = {
+type LoungeManagerHooks = {
   now?: () => number;
   buildInviteUrl?: (shareToken: string) => string;
   getTunnelState?: () => string;

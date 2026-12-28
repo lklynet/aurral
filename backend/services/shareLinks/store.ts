@@ -60,7 +60,7 @@ export function shareLinkUrl(link: ShareLink) {
     : `${SHARE_ORIGIN}/s/${link.payload}~${getShareInstance().id}.${link.token}`;
 }
 
-export function deleteExpiredShareLinks(now = Date.now()) {
+function deleteExpiredShareLinks(now = Date.now()) {
   return db
     .prepare(
       "DELETE FROM share_links WHERE expires_at IS NOT NULL AND expires_at <= ? AND (manifest IS NULL OR kind != 'playlist')",

@@ -41,7 +41,7 @@ type PeerManifestTrack = {
   mtimeMs: number | null;
 };
 
-export type PeerLibraryManifest = {
+type PeerLibraryManifest = {
   revision: number;
   artists: PeerManifestArtist[];
   albums: PeerManifestAlbum[];

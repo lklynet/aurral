@@ -286,7 +286,7 @@ export function withTrackSearchBatch<T>(fn: () => T): T {
   }
 }
 
-export type LibraryScanCounts = {
+type LibraryScanCounts = {
   filesSeen?: number;
   filesIndexed?: number;
   filesFailed?: number;

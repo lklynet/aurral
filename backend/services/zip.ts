@@ -44,7 +44,7 @@ export function zipStream({ entries }: ZipPlan) {
 
 export class ZipFormatError extends Error {}
 
-export type ZipFileEntry = Awaited<ReturnType<typeof readZipEntries>>[number];
+type ZipFileEntry = Awaited<ReturnType<typeof readZipEntries>>[number];
 
 function asZipError(error: unknown, message: string) {
   const code = error instanceof Error && "code" in error ? String(error.code) : "Z_";

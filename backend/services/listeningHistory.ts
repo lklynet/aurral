@@ -6,7 +6,7 @@ import { normalizeKoitoBaseUrl } from "./koitoClient.ts";
 
 export const LISTEN_HISTORY_PROVIDERS = ["listenbrainz", "koito"] as const;
 export type ListenHistoryProvider = (typeof LISTEN_HISTORY_PROVIDERS)[number];
-export type ListenHistory = Record<ListenHistoryProvider, string | null>;
+type ListenHistory = Record<ListenHistoryProvider, string | null>;
 
 export class ListenHistoryError extends Error {}
 

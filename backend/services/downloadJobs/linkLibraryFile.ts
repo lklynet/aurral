@@ -36,7 +36,7 @@ class LinkLibraryFileError extends Error {
   }
 }
 
-export type LibraryFileMatch = {
+type LibraryFileMatch = {
   fileId: number;
   title: string;
   artistName: string | null;
@@ -150,7 +150,7 @@ export async function whileImportingTrack<T>(jobId: string, operation: () => Pro
   }
 }
 
-export type LinkLibraryFileMode = "missing" | "review" | "replacement";
+type LinkLibraryFileMode = "missing" | "review" | "replacement";
 
 function isReplaceableLibraryLinkJob(job: DownloadJob) {
   return (
@@ -364,7 +364,7 @@ async function linkLibraryFileToJob(
   return linkedJob;
 }
 
-export type LinkLibraryFileResult =
+type LinkLibraryFileResult =
   | { ok: true; status: string }
   | { ok: false; status: 404 | 409; error: string };
 

@@ -15,8 +15,6 @@ import { createOutagePause } from "./outagePause.ts";
 import createRateLimiter from "./rateLimiter.ts";
 import createCache from "./simpleCache.ts";
 
-export { selectItunesTrackPreview };
-
 const ITUNES_ARTWORK_SIZE = /\/\d+x\d+(bb\.[a-z]+)$/i;
 const itunesPageSchema = v.looseObject({
   results: v.optional(v.array(v.unknown())),
@@ -69,7 +67,7 @@ export function clearItunesCaches() {
   albumSearchCache.flush();
 }
 
-export function scaleItunesArtwork(url: string | null | undefined, size = 600) {
+function scaleItunesArtwork(url: string | null | undefined, size = 600) {
   if (!url || !/^https:\/\//i.test(url)) return null;
   return url.replace(ITUNES_ARTWORK_SIZE, `/${size}x${size}$1`);
 }

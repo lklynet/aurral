@@ -31,9 +31,9 @@ import { logger, safeLogDiagnostic } from "../logger.ts";
 // Library like a download, tags it, and leaves the original where it is. The
 // album art beside it, such as cover.jpg, comes along the same way.
 
-export type ManualImportMode = "missing" | "replacement" | "review";
+type ManualImportMode = "missing" | "replacement" | "review";
 
-export type ImportDiskFileResult =
+type ImportDiskFileResult =
   | { ok: true; path: string }
   | { ok: false; status: 400 | 404 | 409; error: string };
 

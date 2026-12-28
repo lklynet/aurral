@@ -20,7 +20,7 @@ const releaseClassificationEntries = {
   releaseStatuses: texts,
 };
 
-export const artistAlbumSchema = v.looseObject({
+const artistAlbumSchema = v.looseObject({
   id: v.string(),
   title: text,
   ...releaseClassificationEntries,
@@ -259,7 +259,7 @@ export class PlaylistIndex {
   }
 }
 
-export const EDITORIAL_ARCHETYPES = [
+const EDITORIAL_ARCHETYPES = [
   "scene",
   "mood",
   "moment",
@@ -280,14 +280,7 @@ export const EDITORIAL_ARCHETYPES = [
 ] as const;
 export type EditorialArchetype = (typeof EDITORIAL_ARCHETYPES)[number];
 
-export const EDITORIAL_COVER_STYLES = [
-  "mood",
-  "scene",
-  "label",
-  "era",
-  "chart",
-  "essentials",
-] as const;
+const EDITORIAL_COVER_STYLES = ["mood", "scene", "label", "era", "chart", "essentials"] as const;
 export type EditorialCoverStyle = (typeof EDITORIAL_COVER_STYLES)[number];
 
 const editorialIndexDocument = v.looseObject({
@@ -324,7 +317,6 @@ const editorialIndexDocument = v.looseObject({
 });
 
 type EditorialDocument = v.InferOutput<typeof editorialIndexDocument>;
-export type EditorialChannel = EditorialDocument["channels"][number];
 export type EditorialEntry = EditorialDocument["playlists"][number];
 
 export class EditorialIndex {
@@ -335,8 +327,6 @@ export class EditorialIndex {
   readonly playlists;
   readonly #byId;
   readonly #byChannel = new Map<string, EditorialEntry[]>();
-  readonly #byMood = new Map<string, EditorialEntry[]>();
-  readonly #byMoment = new Map<string, EditorialEntry[]>();
   readonly #byGenre = new Map<string, EditorialEntry[]>();
   readonly #byArchetype = new Map<EditorialArchetype, EditorialEntry[]>();
 
@@ -354,8 +344,6 @@ export class EditorialIndex {
     for (const entry of playlists) {
       push(this.#byArchetype, entry.archetype, entry);
       for (const ch of entry.channels) push(this.#byChannel, ch, entry);
-      for (const mood of entry.moods) push(this.#byMood, mood, entry);
-      for (const moment of entry.moments) push(this.#byMoment, moment, entry);
       for (const genre of entry.genres) push(this.#byGenre, genre, entry);
     }
   }
@@ -366,14 +354,6 @@ export class EditorialIndex {
 
   forChannel(key: string): readonly EditorialEntry[] {
     return this.#byChannel.get(key) ?? [];
-  }
-
-  forMood(key: string): readonly EditorialEntry[] {
-    return this.#byMood.get(key) ?? [];
-  }
-
-  forMoment(key: string): readonly EditorialEntry[] {
-    return this.#byMoment.get(key) ?? [];
   }
 
   forGenre(key: string): readonly EditorialEntry[] {
@@ -456,8 +436,6 @@ export const editorialTracksSchema = (version: string) =>
     tracks: v.pipe(v.array(publishedTrack), v.minLength(1), v.maxLength(120)),
   });
 
-export type EditorialTracksDocument = v.InferOutput<ReturnType<typeof editorialTracksSchema>>;
-
 export type PublishedTrack = v.InferOutput<typeof publishedTrack>;
 export type PlaylistPool = v.InferOutput<typeof playlistPoolSchema>;
 
@@ -479,7 +457,7 @@ export const idLookupSchema = v.looseObject({
   ids: v.record(v.string(), v.looseObject({ recordingId: text, albumId: text, artistId: text })),
 });
 
-export const recordingAudioHintsSchema = v.looseObject({
+const recordingAudioHintsSchema = v.looseObject({
   energy: v.number(),
   valence: v.number(),
   danceable: v.number(),
@@ -605,7 +583,7 @@ export const unifiedSearchResponseSchema = v.looseObject({
   labels: v.fallback(v.nullish(v.array(v.unknown())), undefined),
 });
 
-export type MetadataImage = { kind: string; url: string };
+type MetadataImage = { kind: string; url: string };
 export type NormalizedArtistAlbum = ReturnType<typeof toNormalizedArtistAlbum>;
 export type NormalizedAppearsOnAlbum = ReturnType<typeof toNormalizedAppearsOnAlbum>;
 type NormalizedTopTrack = ReturnType<typeof toNormalizedTopTrack>;
@@ -764,7 +742,7 @@ function toNormalizedSimilarArtist(raw: v.InferOutput<typeof similarArtistSchema
   };
 }
 
-export type NormalizedArtistRelation = {
+type NormalizedArtistRelation = {
   id: string;
   name: string;
   relation: string;
@@ -774,21 +752,21 @@ export type NormalizedArtistRelation = {
   ended: boolean;
 };
 
-export type NormalizedRecordingCredit = {
+type NormalizedRecordingCredit = {
   role: string;
   artistId: string;
   artistName: string;
   attributes: string[];
 };
 
-export type NormalizedRecordingRelationTarget = {
+type NormalizedRecordingRelationTarget = {
   recordingId: string;
   title: string;
   artistId: string | null;
   artistName: string;
 };
 
-export type NormalizedRecordingRelations = {
+type NormalizedRecordingRelations = {
   samples: NormalizedRecordingRelationTarget[];
   sampledBy: NormalizedRecordingRelationTarget[];
   remixOf: NormalizedRecordingRelationTarget[];

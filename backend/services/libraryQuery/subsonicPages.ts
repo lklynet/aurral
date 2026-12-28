@@ -1418,7 +1418,7 @@ export type LibraryArtist =
   | NonNullable<ReturnType<typeof getLibraryArtistPage>["artists"][number]>
   | LibraryRowArtist
   | LibraryAlbumTrackArtist;
-export type LibraryAlbumSong = { id: number; albumId: number };
+type LibraryAlbumSong = { id: number; albumId: number };
 
 export const searchTermsSql = (search: LibrarySearch) =>
   search.terms.map(() => "instr(search_document.search_text, ?) > 0").join(" AND ");

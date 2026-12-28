@@ -1403,7 +1403,7 @@ export async function checkStaleSlskdPolls(
   return { moves, wakes };
 }
 
-export type SlskdSweepObservation =
+type SlskdSweepObservation =
   | {
       kind: "wait";
       checkEvents: boolean;

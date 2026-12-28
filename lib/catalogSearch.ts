@@ -85,7 +85,7 @@ export type TrackSearchResult = {
   recentPlays?: number;
 };
 
-export type LabelSearchResult = {
+type LabelSearchResult = {
   type: "label";
   source: "metadata";
   id: string;

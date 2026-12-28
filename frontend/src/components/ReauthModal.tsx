@@ -16,7 +16,7 @@ import { X } from "./icons";
 import { ModalBackdrop } from "./ModalBackdrop";
 import TooltipButton from "./TooltipButton";
 
-export interface ReauthModalProps {
+interface ReauthModalProps {
   methods: ReauthMethod[] | null;
   signIn: (options: {
     hubOrigin?: string | null;

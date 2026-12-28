@@ -37,7 +37,7 @@ const text = (value: unknown) => {
   return "";
 };
 
-export type PlexServer = v.InferOutput<typeof plexServerSchema>;
+type PlexServer = v.InferOutput<typeof plexServerSchema>;
 export class PlexError extends Error {}
 
 const plexHeaders = (token?: string, clientId = "aurral") => ({

@@ -220,7 +220,7 @@ export const clearAuthStorage = () => {
   getBrowserStorage("local")?.removeItem(AUTH_TOKEN_KEY);
 };
 
-export interface CoverCacheValue {
+interface CoverCacheValue {
   images?: unknown[];
   image?: unknown;
   imageUrl?: unknown;

@@ -161,8 +161,6 @@ export function getLibraryAlbumsToList() {
   return pending;
 }
 
-export type LibraryAlbumToList = ReturnType<typeof getLibraryAlbumsToList>[number];
-
 // A lookup that found nothing waits until the album's artist, title, or songs
 // change, or a full scan asks again.
 export function getUntaggedLibraryAlbums({ retry = false }: { retry?: boolean } = {}) {
@@ -310,7 +308,7 @@ export function findHandMatchedLibraryAlbum(albumId: number) {
     .get(albumId);
 }
 
-export type ReleaseTrack = Partial<
+type ReleaseTrack = Partial<
   Pick<
     NormalizedTrack,
     | "id"
@@ -524,7 +522,7 @@ export function recordingPerformanceConflicts(
   return !leftInRight && !rightInLeft;
 }
 
-export type AlbumRelease = Partial<Pick<NormalizedRelease, "id" | "title" | "tracks">>;
+type AlbumRelease = Partial<Pick<NormalizedRelease, "id" | "title" | "tracks">>;
 
 type ReleaseGroup = Partial<Pick<NormalizedAlbum, "artistId" | "artists" | "releases">>;
 

@@ -28,7 +28,7 @@ import TooltipButton from "../TooltipButton";
 
 type WizardStep = "publish" | "servers";
 
-export interface ConnectOnboardingWizardProps {
+interface ConnectOnboardingWizardProps {
   open: boolean;
   session: ConnectSession | null;
   hubOrigin?: string | null;

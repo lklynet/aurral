@@ -10,7 +10,7 @@ const WRITTEN_FILES_KEY = "playlistFileNames";
 
 const writtenFilesSchema = v.record(v.string(), v.string());
 
-export type PlaylistFileTrack = {
+type PlaylistFileTrack = {
   path: string;
   title: string;
   artist: string;

@@ -30,7 +30,7 @@ import { saveShareDownload, getShareDownload } from "./downloadStore.ts";
 import { findQueuedLibraryTrackJob } from "../libraryTrackRequests.ts";
 import { albumPath } from "../../../lib/albumPath.ts";
 
-export function toImportTrack(track: SharedTrack) {
+function toImportTrack(track: SharedTrack) {
   return { ...track, trackName: track.title, albumName: track.albumTitle };
 }
 

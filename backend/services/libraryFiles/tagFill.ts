@@ -1045,7 +1045,7 @@ async function resolveTrackMatchWithRetry(
   );
 }
 
-export type TagFillPlan = {
+type TagFillPlan = {
   tags?: Record<string, string | number | string[] | null | undefined>;
   fields?: string[];
   writable?: boolean;

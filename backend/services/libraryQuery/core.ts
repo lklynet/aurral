@@ -43,7 +43,7 @@ export const subsonicGenreSchema = v.looseObject({
 export const genreStatsCache = new Map<string, v.InferOutput<typeof genreStatSchema>[]>();
 export const subsonicGenresCache = new Map<string, v.InferOutput<typeof subsonicGenreSchema>[]>();
 
-export interface TrackFileQuality {
+interface TrackFileQuality {
   format?: string | null;
   bitrate?: number | null;
   sampleRate?: number | null;
@@ -219,7 +219,7 @@ onLibraryManagementChange(() => {
   for (const cache of queryCaches) cache.clear();
 });
 
-export const PAGE_KINDS = ["artists", "albums", "tracks", "genres"] as const;
+const PAGE_KINDS = ["artists", "albums", "tracks", "genres"] as const;
 export const isPageKind = (kind: string): kind is (typeof PAGE_KINDS)[number] =>
   PAGE_KINDS.some((pageKind) => pageKind === kind);
 export const DEFAULT_PAGE_SIZE = 100;
@@ -234,13 +234,13 @@ type EntityMetadataRow = {
   file_genres: string | null;
 };
 
-export const artistMetadataStmt = db.prepare<[string], EntityMetadataRow>(
+const artistMetadataStmt = db.prepare<[string], EntityMetadataRow>(
   `SELECT id, metadata_json,
      ${indexedGenresSelectSql("artists", "library_artists.id", "catalog")} AS catalog_genres,
      ${indexedGenresSelectSql("artists", "library_artists.id", "file")} AS file_genres
    FROM library_artists WHERE id IN (SELECT value FROM json_each(?))`,
 );
-export const albumMetadataStmt = db.prepare<[string], EntityMetadataRow>(
+const albumMetadataStmt = db.prepare<[string], EntityMetadataRow>(
   `SELECT id, metadata_json,
      ${indexedGenresSelectSql("albums", "library_albums.id", "catalog")} AS catalog_genres,
      ${indexedGenresSelectSql("albums", "library_albums.id", "file")} AS file_genres
@@ -255,7 +255,7 @@ const artistIdsByMbidsStmt = db.prepare<[string], Pick<LibraryArtistsRow, "id" |
   "SELECT id, mbid FROM library_artists WHERE mbid IN (SELECT value FROM json_each(?))",
 );
 
-export const metadataByIds = (statement: typeof artistMetadataStmt, ids: Iterable<number>) =>
+const metadataByIds = (statement: typeof artistMetadataStmt, ids: Iterable<number>) =>
   new Map(
     statement.all(JSON.stringify([...ids])).map((row) => [
       row.id,
@@ -278,7 +278,7 @@ export const creditsByAlbumIds = (ids: Iterable<number>) => {
   return credits;
 };
 
-export const metadataFields = (metadata: LibraryMetadata | null) => ({
+const metadataFields = (metadata: LibraryMetadata | null) => ({
   metadata,
   monitored: metadata?.monitored === true,
 });
@@ -419,7 +419,7 @@ export const CANONICAL_FROM = `FROM library_artists AS artist
     ON media.track_id = track.id
     AND ${albumMediaCondition("media", "album_track")}`;
 
-export interface LibraryTrackAlbumRef {
+interface LibraryTrackAlbumRef {
   albumId: number;
   discNumber: number;
   trackNumber: number;

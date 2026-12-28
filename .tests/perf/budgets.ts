@@ -14,7 +14,7 @@ const budget = v.object({
 });
 const baselineFile = v.record(v.string(), budget);
 
-export type Budgets = v.InferOutput<typeof baselineFile>;
+type Budgets = v.InferOutput<typeof baselineFile>;
 type Calls = NonNullable<Budgets[string]["calls"]>;
 
 export function readBaseline(): Budgets {

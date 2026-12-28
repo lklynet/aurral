@@ -29,7 +29,7 @@ import { normalizeStreamQueueTrack } from "../utils/audioQueue.ts";
 import { getApiErrorMessage } from "../utils/api/errors.ts";
 import "./PluginSectionList.css";
 
-export type PluginSectionData = PluginPageData["sections"][number];
+type PluginSectionData = PluginPageData["sections"][number];
 type SectionOrigin = { page: string } | { placement: NonNullable<ActionTargetInput["placement"]> };
 type SectionTarget = SectionOrigin & { sectionId?: string };
 type ItemSection = Extract<

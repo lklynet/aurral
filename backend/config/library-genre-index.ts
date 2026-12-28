@@ -12,7 +12,7 @@ import {
   rebuildLibraryRollups,
 } from "./library-rollups.ts";
 
-export const GENRE_INDEX_VERSION = "6";
+const GENRE_INDEX_VERSION = "6";
 const entities = ["artists", "albums", "tracks"] as const;
 
 type GenreSource = "catalog" | "file";

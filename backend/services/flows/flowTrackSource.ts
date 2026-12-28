@@ -1479,6 +1479,4 @@ export class FlowTrackSource {
   }
 }
 
-export type FlowRunPlan = Awaited<ReturnType<FlowTrackSource["buildFlowRunPlan"]>>;
-
 export const flowTrackSource = new FlowTrackSource();

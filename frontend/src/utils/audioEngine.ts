@@ -11,7 +11,7 @@ type AudioSnapshot = {
   duration: number;
 };
 
-export type AudioOutputEngineSnapshot = {
+type AudioOutputEngineSnapshot = {
   supportsSinkId: boolean;
   sinkId: string;
   airplayAvailable: boolean;

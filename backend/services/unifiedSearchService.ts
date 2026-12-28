@@ -7,11 +7,7 @@ import {
   type TrackSearchResult,
   type UnifiedSearchItem,
 } from "../../lib/catalogSearch.ts";
-export type {
-  TrackSearchResult,
-  LabelSearchResult,
-  UnifiedSearchItem,
-} from "../../lib/catalogSearch.ts";
+export type { TrackSearchResult, UnifiedSearchItem } from "../../lib/catalogSearch.ts";
 import { db } from "../config/db-sqlite.ts";
 import type { PlayEventsRow } from "../db/rows.ts";
 import { resolveTrackPerformer } from "../../lib/artistCredit.ts";
@@ -43,14 +39,13 @@ import {
   type PlaylistSearchResult,
   type CatalogPlaylist,
 } from "../../lib/playlistSearch.ts";
-export type { PlaylistSearchResult } from "../../lib/playlistSearch.ts";
 
 const DEFAULT_LIMIT = 5;
 const MAX_LIMIT = 30;
 const CATALOG_WINDOW = 30;
 const MIN_USER_PLAYLIST_TRACKS = 20;
 
-export type MusicbrainzSearchScope = "all" | "tracks" | "albums";
+type MusicbrainzSearchScope = "all" | "tracks" | "albums";
 
 const catalogCache = createCache<Catalog>(60, 200);
 const rawCatalogCache = createCache<CatalogSearchResult>(60, 200);

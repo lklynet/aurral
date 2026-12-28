@@ -1,9 +1,9 @@
-export interface LyricLine {
+interface LyricLine {
   start?: number;
   value: string;
 }
 
-export interface LyricGroup {
+interface LyricGroup {
   start?: number;
   value: string;
   secondary: string[];

@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import type { SearchItem } from "../utils/searchNavigation";
 
-export type LabelResultItem = Pick<
+type LabelResultItem = Pick<
   SearchItem,
   "id" | "name" | "country" | "labelType" | "disambiguation" | "releaseCount"
 >;

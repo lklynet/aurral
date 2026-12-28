@@ -1,4 +1,4 @@
-import { db, getLibraryExportRevision, getLibraryRevision } from "../../config/db-sqlite.ts";
+import { db, getLibraryRevision } from "../../config/db-sqlite.ts";
 import { ensureLibraryRollups, ROLLUPS_BUSY } from "../../config/library-rollups.ts";
 import { readLibraryMetadata } from "../libraryMetadata.ts";
 import { isAlbumMonitored } from "../albumOwnership.ts";
@@ -110,10 +110,6 @@ export function getLibraryArtistKeyProjection() {
     )
     .all()
     .map(libraryArtistKeyProjection);
-}
-
-export function getLibraryArtistsSignature() {
-  return String(getLibraryExportRevision());
 }
 
 export function sampleLibraryArtistsForDiscovery({

@@ -20,14 +20,14 @@ export function syncPathMappings(value: unknown) {
   storedPathMappings = normalizePathMappings(value);
 }
 
-export function normalizePathSeparators(value: unknown) {
+function normalizePathSeparators(value: unknown) {
   return String(value || "")
     .trim()
     .replace(/\\/g, "/")
     .replace(/\/+$/, "");
 }
 
-export function normalizePathMappingSource(value: unknown) {
+function normalizePathMappingSource(value: unknown) {
   const normalized = String(value || "")
     .trim()
     .toLowerCase();
@@ -136,7 +136,7 @@ function pathExists(targetPath: string) {
   }
 }
 
-export function pathMatchesPrefix(candidate: string, prefix: string) {
+function pathMatchesPrefix(candidate: string, prefix: string) {
   const normalizedCandidate = normalizePathSeparators(candidate);
   const normalizedPrefix = normalizePathSeparators(prefix);
   if (!normalizedCandidate || !normalizedPrefix) return false;

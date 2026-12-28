@@ -42,7 +42,7 @@ export interface ArtistCoverImage {
   front?: boolean;
 }
 
-export interface ReleaseLibraryInfo {
+interface ReleaseLibraryInfo {
   inLibrary?: boolean;
   managed?: boolean;
   monitored?: boolean;
@@ -273,7 +273,7 @@ export const mergeReleaseDetails = <T extends ReleaseGroup | undefined>(
   };
 };
 
-export type AlbumHeaderMetaSegment = { text: string; partial?: boolean; edition?: boolean };
+type AlbumHeaderMetaSegment = { text: string; partial?: boolean; edition?: boolean };
 
 function formatAlbumTrackCountMeta(
   trackCount: number,

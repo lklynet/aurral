@@ -203,7 +203,7 @@ async function giveBack(
 
 // The attempt tried its release for these tracks, so each searches for
 // itself from now on.
-export async function releaseAlbumGrabJobs(
+async function releaseAlbumGrabJobs(
   payload: AlbumGrabPayload,
   reason: string | null = null,
   reasons = new Map<string, string>(),

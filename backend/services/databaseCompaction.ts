@@ -23,7 +23,7 @@ const compactorPath = resolveRuntimeEntry(import.meta.url, "./databaseCompactor.
 const busy = db.prepare(`SELECT 1 FROM jobs WHERE state='running'
   AND queue IN ('library-scan','library-files','download-pipeline','audio-analysis') LIMIT 1`);
 
-export type DatabaseCompactionResult = {
+type DatabaseCompactionResult = {
   vacuumed: boolean;
   deferred?: "playback" | "busy" | "disk-space";
   sizeBefore: number;

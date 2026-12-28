@@ -12,7 +12,7 @@ export interface ArtistIdentity {
   artistName?: string | null;
 }
 
-export interface SeedArtistInput extends ArtistIdentity {
+interface SeedArtistInput extends ArtistIdentity {
   source?: string | null;
   playcount?: number | null;
   affinityWeight?: number | null;
@@ -51,14 +51,14 @@ export interface RecommendationCandidate {
   discoveryDepth?: number;
 }
 
-export type SupportingSeed = {
+type SupportingSeed = {
   artistName: string;
   source: string;
   weight: number;
   profileBucket: string | null;
 };
 
-export interface RecommendationAccumulatorEntry {
+interface RecommendationAccumulatorEntry {
   id: string | null;
   name: string;
   type: string;

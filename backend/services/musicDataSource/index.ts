@@ -21,7 +21,7 @@ import {
   type NormalizedArtist,
 } from "../providers/metadataMappers.ts";
 
-export type MusicArtistRef = { name?: string | null; mbid?: string | number | null };
+type MusicArtistRef = { name?: string | null; mbid?: string | number | null };
 
 export const MUSIC_DATA_SOURCE = "listenbrainz";
 

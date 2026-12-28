@@ -48,7 +48,7 @@ function collectScopedTargets(keys: readonly string[]): ScopedDownloadTargets {
   return targets;
 }
 
-export interface ScopedDownloadStoreDeps {
+interface ScopedDownloadStoreDeps {
   getCached: () => ActiveDownloads | undefined;
   setCached: (data: ActiveDownloads) => void;
   invalidate: (refetch?: boolean) => void;

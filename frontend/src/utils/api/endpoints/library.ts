@@ -73,7 +73,7 @@ type ActiveDownloadStart = Parameters<typeof addActiveDownload>[1];
 export type LibraryPageResponse = InferResponseType<typeof libraryClient.$get, 200>;
 export type LibraryHomeResponse = InferResponseType<typeof libraryClient.home.$get, 200>;
 export type LibraryFavoritesResponse = InferResponseType<typeof libraryClient.favorites.$get, 200>;
-export type ArtistsInLibrary = InferResponseType<typeof libraryMiscClient.lookup.batch.$post, 200>;
+type ArtistsInLibrary = InferResponseType<typeof libraryMiscClient.lookup.batch.$post, 200>;
 
 export type MonitoringResult = {
   monitored: boolean;
@@ -500,16 +500,6 @@ export const restoreLibraryFavorites = (
     parseResponse(libraryClient.favorites.restore.$post({ json: { favorites } })),
   );
 
-const fetchLibraryArtist = (mbid: string | null, { signal }: SignalOptions = {}) =>
-  parseResponse(
-    libraryArtistsClient.artists[":mbid"].$get(
-      { param: { mbid: encodeURIComponent(String(mbid)) } },
-      { init: { signal } },
-    ),
-  );
-
-export type LibraryArtist = Awaited<ReturnType<typeof fetchLibraryArtist>>;
-
 const fetchLibraryArtistLookup = (
   mbid: string | null | undefined,
   { signal, artistName }: SignalOptions & { artistName?: string | null } = {},
@@ -655,7 +645,7 @@ type WithAbsentAlbumKeys<T> = {
   [Key in keyof T]: Key extends "album" ? WithAbsentKeys<T[Key]> : T[Key];
 };
 
-export type AlbumRequestResult = WithAbsentKeys<
+type AlbumRequestResult = WithAbsentKeys<
   WithAbsentAlbumKeys<Awaited<ReturnType<typeof postAlbumRequest>>>
 >;
 

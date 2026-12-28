@@ -33,7 +33,7 @@ import { isDifferentSeriesInstallment, normalizeAlbumKey } from "./trackMatching
 import { compareSongs, songTitleKeys, type Song } from "./trackMatching/songIdentity.ts";
 import { hasLibrarySearchIndex } from "./librarySearchIndex.ts";
 
-export type StarredAt = Map<string, string>;
+type StarredAt = Map<string, string>;
 export type Rating = { userRating?: number; averageRating: number };
 export type TrackPlayStats = { playCount: number; playedAt: number };
 export type Viewer = {
@@ -42,7 +42,7 @@ export type Viewer = {
   ratings?: Map<string, Rating> | null;
   playStats?: Map<string, TrackPlayStats> | null;
 };
-export type LibraryInput = Viewer & {
+type LibraryInput = Viewer & {
   artists: LibraryArtist[];
   albums: LibraryAlbum[];
   tracks: LibraryTrack[];
@@ -73,7 +73,7 @@ export const findArtistForAlbum = (
   album: LibraryAlbum | null | undefined,
 ) => (album ? library.artistsById.get(album.artistId) : undefined) || null;
 
-export type LibraryArtistRef = {
+type LibraryArtistRef = {
   id: number;
   identityKey: string;
   name: string;

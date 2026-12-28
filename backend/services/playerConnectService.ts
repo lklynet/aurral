@@ -243,7 +243,7 @@ const connectMessageSchema = v.variant("type", [
   playerCommandResultSchema,
 ]);
 
-export type ConnectSender = (clientId: string, payload: PlayerConnectChannelPayload) => boolean;
+type ConnectSender = (clientId: string, payload: PlayerConnectChannelPayload) => boolean;
 
 type DeviceSession = {
   clientId: string;
@@ -276,7 +276,7 @@ const STATE_RESYNC_MAX_DELAY_MS = 5_000;
 
 export type ConnectCommand = v.InferOutput<typeof commandSchema>;
 export type ConnectQueueTrack = v.InferOutput<typeof trackSchema>;
-export type ConnectStateChangeListener = (userId: number) => void;
+type ConnectStateChangeListener = (userId: number) => void;
 
 export type PlaybackSnapshot = {
   status: "playing" | "paused" | "stopped" | "disconnected";

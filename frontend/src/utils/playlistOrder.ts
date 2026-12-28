@@ -16,7 +16,7 @@ export const PLAYLIST_SORT_OPTIONS = [
 ] as const;
 
 export type PlaylistSort = (typeof PLAYLIST_SORT_OPTIONS)[number]["value"];
-export type SortDirection = "asc" | "desc";
+type SortDirection = "asc" | "desc";
 
 const DEFAULT_PLAYLIST_SORT: PlaylistSort = "created";
 

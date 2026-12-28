@@ -202,7 +202,7 @@ const statFileSize = async (filePath: string) => {
   return stat ? Number(stat.size || 0) : 0;
 };
 
-const pickCacheExtension = async (cacheKey: string, metaPath: string, exts: readonly string[]) => {
+const pickCacheExtension = async (metaPath: string, exts: readonly string[]) => {
   const fallback = exts[0];
   if (!fallback || exts.length <= 1) return fallback ?? null;
   const text = await fs.promises.readFile(metaPath, "utf8").catch(() => null);
@@ -239,7 +239,7 @@ const indexCacheBucket = async (
     await statCacheImageExtensions(cacheKey, bucket.imageExts, null);
     return;
   }
-  const chosenExt = await pickCacheExtension(cacheKey, metaPath, bucket.imageExts);
+  const chosenExt = await pickCacheExtension(metaPath, bucket.imageExts);
   const chosenStat = chosenExt
     ? await statCacheImageExtensions(cacheKey, bucket.imageExts, chosenExt)
     : null;
@@ -519,7 +519,7 @@ const getCacheKeyFromLocalUrl = (value: string | null | undefined) => {
   return bareMatch?.[1]?.toLowerCase() || null;
 };
 
-export const isImageProxyLocalUrl = (value: string | null | undefined) =>
+const isImageProxyLocalUrl = (value: string | null | undefined) =>
   getCacheKeyFromLocalUrl(value) != null;
 
 const _readCacheMetadata = (metaPath: string) => {
@@ -656,7 +656,7 @@ export const inspectImageBuffer = async (buffer: Uint8Array, contentType: string
   return metadata;
 };
 
-export const optimizeImageBuffer = async <B extends Uint8Array>(
+const optimizeImageBuffer = async <B extends Uint8Array>(
   buffer: B,
   contentType: string,
   imageProfile = "library",

@@ -10,7 +10,7 @@ const MAX_FRAME_SIZE = 64 * 1024;
 const DEFAULT_CONNECT_TIMEOUT_MS = 2_000;
 const DEFAULT_RECONNECT_DELAY_MS = 10_000;
 
-export type DiscordPresenceOptions = {
+type DiscordPresenceOptions = {
   clientId: string;
   socketPaths?: () => string[];
   pid?: number;
@@ -42,8 +42,7 @@ export function discordSocketPaths(
   );
 }
 
-const encodeDiscordFrame = (opcode: number, payload: Buffer | string) => {
-  const data = typeof payload === "string" ? Buffer.from(payload) : payload;
+const encodeDiscordFrame = (opcode: number, data: Buffer) => {
   const frame = Buffer.alloc(8 + data.length);
   frame.writeUInt32LE(opcode, 0);
   frame.writeUInt32LE(data.length, 4);
@@ -90,14 +89,13 @@ export class DiscordPresence {
   #revision = 0;
   #connecting: Promise<void> | null = null;
 
-  constructor(options: DiscordPresenceOptions | string) {
-    const value = typeof options === "string" ? { clientId: options } : options;
-    this.#clientId = value.clientId;
-    this.#socketPaths = value.socketPaths ?? (() => discordSocketPaths());
-    this.#pid = value.pid ?? process.pid;
-    this.#connectTimeoutMs = value.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
-    this.#reconnectDelayMs = value.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS;
-    this.#now = value.now ?? Date.now;
+  constructor(options: DiscordPresenceOptions) {
+    this.#clientId = options.clientId;
+    this.#socketPaths = options.socketPaths ?? (() => discordSocketPaths());
+    this.#pid = options.pid ?? process.pid;
+    this.#connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
+    this.#reconnectDelayMs = options.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS;
+    this.#now = options.now ?? Date.now;
   }
 
   get connected() {

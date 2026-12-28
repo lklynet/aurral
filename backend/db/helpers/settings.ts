@@ -24,7 +24,7 @@ import { lenient } from "./storedSchemas.ts";
 
 export type { StoredIntegrations } from "./integrationSettings.ts";
 
-export type SettingsPlaylistWorker = ReturnType<typeof normalizePlaylistWorkerSettings>;
+type SettingsPlaylistWorker = ReturnType<typeof normalizePlaylistWorkerSettings>;
 
 const flag = lenient(v.boolean());
 
@@ -36,7 +36,7 @@ const securitySchema = v.looseObject({
 
 type StoredSecurity = v.InferOutput<typeof securitySchema>;
 
-export interface StoredPlaylistWorker {
+interface StoredPlaylistWorker {
   concurrency?: unknown;
   retryPausedPlaylistIds?: unknown;
   paused?: unknown;
@@ -55,7 +55,7 @@ export interface AppSettings {
   onboardingComplete: boolean;
 }
 
-export interface SettingsUpdate {
+interface SettingsUpdate {
   integrations?: StoredIntegrations;
   dateTimeFormat?: string | null;
   qualityProfile?: unknown;
@@ -68,7 +68,7 @@ export interface SettingsUpdate {
   onboardingComplete?: boolean;
 }
 
-export interface SettingsOps {
+interface SettingsOps {
   invalidateSettingsCache: () => void;
   getJSONSetting: <Schema extends v.GenericSchema>(
     key: string,

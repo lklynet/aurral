@@ -730,7 +730,7 @@ function moveLegacyAlbumPlays(
   }
 }
 
-export type LegacyKeyedMove = {
+type LegacyKeyedMove = {
   fromTrackId: number;
   toTrackId: number;
   fromAlbumId: number | null;
