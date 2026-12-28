@@ -1350,7 +1350,7 @@ export default new Hono<AppEnv>()
     try {
       const result = isDownloadOwnerProcess()
         ? await retryTrackDownload(job.id)
-        : await requestDownloadOwner("retryTrackDownload", [job.id]);
+        : await requestDownloadOwner("retryTrackDownload", [job.id], { timeoutMs: 2 * 60 * 1000 });
       if (result.statusCode !== undefined) {
         const { statusCode, ...body } = result;
         return c.json(body, isErrorStatus(statusCode) ? statusCode : 500);
