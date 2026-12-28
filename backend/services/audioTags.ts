@@ -549,32 +549,48 @@ function isRefusedForOwner(error: unknown) {
   return refusal === "open EACCES" || refusal === "chown EPERM";
 }
 
-async function updateAudioFile(
-  ...args: Parameters<typeof import("music-metadata/node").updateFile>
+type UpdateFile = typeof import("music-metadata/node").updateFile;
+
+async function replaceWithTaggedCopy(
+  updateFile: UpdateFile,
+  ...[filePath, patch, options]: Parameters<UpdateFile>
 ) {
+  const target = await realpath(filePath);
+  const copy = path.join(path.dirname(target), `.${randomUUID()}.tmp`);
+  try {
+    const { mode, gid } = await stat(target);
+    await copyFile(target, copy);
+    await updateFile(copy, patch, options);
+    await chown(copy, -1, gid).catch((groupError) => {
+      // Readers that only have the old group would lose the file.
+      if ((mode & 0o044) === 0o040) throw groupError;
+    });
+    await chmod(copy, mode & 0o7777);
+    await rename(copy, target);
+  } finally {
+    await unlink(copy).catch(() => {});
+  }
+}
+
+async function updateAudioFile(...args: Parameters<UpdateFile>) {
   const { updateFile } = await loadMusicMetadataNode();
+  const [filePath, , options] = args;
+  if (options?.dryRun) {
+    await updateFile(...args);
+    return;
+  }
+  // The writer changes a hardlinked file in place, which would also change the copy a torrent seeds.
+  if ((await stat(filePath)).nlink > 1) {
+    await replaceWithTaggedCopy(updateFile, ...args);
+    return;
+  }
   try {
     await updateFile(...args);
   } catch (error) {
-    const [filePath, patch, options] = args;
-    if (options?.dryRun || !isRefusedForOwner(error)) throw error;
-    const target = await realpath(filePath);
-    const copy = path.join(path.dirname(target), `.${randomUUID()}.tmp`);
-    try {
-      const { mode, gid } = await stat(target);
-      await copyFile(target, copy);
-      await updateFile(copy, patch, options);
-      await chown(copy, -1, gid).catch((groupError) => {
-        // Readers that only have the old group would lose the file.
-        if ((mode & 0o044) === 0o040) throw groupError;
-      });
-      await chmod(copy, mode & 0o7777);
-      await rename(copy, target);
-    } catch {
+    if (!isRefusedForOwner(error)) throw error;
+    await replaceWithTaggedCopy(updateFile, ...args).catch(() => {
       throw error;
-    } finally {
-      await unlink(copy).catch(() => {});
-    }
+    });
   }
 }
 
