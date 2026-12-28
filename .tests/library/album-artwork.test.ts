@@ -328,6 +328,45 @@ test("a changed album with only provider art gets a cover.jpg in its folder", as
   assert.equal(await isBlue(cover), true);
 });
 
+test("imported collaborations get artwork when Deezer lists only the lead artist", async (t) => {
+  const requests = stubImageHost(t, blue);
+  const cover = (name: string) => `https://deezer.example/${name}.png`;
+  stubDeezer([
+    { title: "First Album", artist: { name: "First Artist" }, cover_xl: cover("first") },
+    { title: "Second Album", artist: { name: "Earth, Wind & Fire" }, cover_xl: cover("second") },
+    { title: "Second Album", artist: { name: "Second Artist" }, cover_xl: cover("guest") },
+    { title: "Wrong Artist", artist: { name: "First" }, cover_xl: cover("prefix") },
+    { title: "Ambiguous", artist: { name: "First Artist" }, cover_xl: cover("version-one") },
+    { title: "Ambiguous", artist: { name: "First Artist" }, cover_xl: cover("version-two") },
+    { title: "Exact", artist: { name: "First Artist" }, cover_xl: cover("primary") },
+    { title: "Exact", artist: { name: "First Artist & Guest" }, cover_xl: cover("full-credit") },
+  ]);
+  const duo = libraryStore.upsertLibraryArtist({
+    identityKey: "duo-artwork",
+    name: "First Artist & Guest",
+  });
+  const group = libraryStore.upsertLibraryArtist({
+    identityKey: "group-artwork",
+    name: "Earth, Wind & Fire, Second Artist & Guest",
+  });
+  const cases = [
+    { title: "First Album", artistId: duo.id, expected: true },
+    { title: "Second Album", artistId: group.id, expected: true },
+    { title: "Wrong Artist", artistId: duo.id, expected: false },
+    { title: "Ambiguous", artistId: duo.id, expected: false },
+    { title: "Exact", artistId: duo.id, expected: true },
+  ];
+
+  for (const { title, artistId, expected } of cases) {
+    const album = await albumFixture(title, [null], { artistId });
+    await resolveChangedAlbumCovers([path.join(album.folder, "000.mp3")]);
+    const saved = await fs.readFile(path.join(album.folder, "cover.jpg")).catch(() => null);
+    if (expected) assert.ok(saved && (await isBlue(saved)), title);
+    else assert.equal(saved, null, title);
+  }
+  assert.deepEqual(requests, [cover("first"), cover("second"), cover("full-credit")]);
+});
+
 test("album folders with art or outside Aurral's folder get no cover.jpg", async (t) => {
   stubImageHost(t, blue);
   const metadata = (name: string) => ({
