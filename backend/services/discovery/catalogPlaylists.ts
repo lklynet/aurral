@@ -55,6 +55,8 @@ import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
 
 const WEEK = 7 * 86_400_000;
 const ROTATION_WEEKS = 5;
+const MORE_LIKE_POOL = EDITION_SIZE * 2;
+const HEARD_ARTIST_PENALTY = 5;
 const GENRE_LIMIT = 32;
 const FOR_YOU_LIMIT = 12;
 const VARIOUS_ARTISTS_MBID = "89ad4ac3-39f7-470e-963a-56509c546377";
@@ -121,6 +123,17 @@ function moreLike(artist: Artist, genres: PlaylistGenre[]) {
   };
 }
 
+function weeklyRandom(key: string, week: number) {
+  const offset = Math.floor(seededRandom(key)() * ROTATION_WEEKS);
+  return seededRandom(`${key}:${Math.floor((week + offset) / ROTATION_WEEKS)}`);
+}
+
+const weightedDraw = (random: () => number, rank: number) =>
+  -Math.log(Math.max(random(), Number.EPSILON)) * (1 + rank / 12);
+
+const isHeardArtist = (artist: Parameters<typeof artistProbeKeys>[0], taste: Taste) =>
+  artistProbeKeys(artist).some((key) => taste.artistWeights.has(key));
+
 function drawRelated(pool: PlaylistPool, seed: Artist, taste: Taste, week: number) {
   const neighbors = new Set(seed.similar.map(({ id }) => id));
   const sharedGenres = new Set(seed.genres.map(genreKey));
@@ -131,13 +144,10 @@ function drawRelated(pool: PlaylistPool, seed: Artist, taste: Taste, week: numbe
       hasBlockedTag(artist.genres, taste.tags)
     )
       return [];
-    const key = `more-like-${seed.id}:${artist.id}`;
-    const offset = Math.floor(seededRandom(key)() * ROTATION_WEEKS);
-    const random = seededRandom(`${key}:${Math.floor((week + offset) / ROTATION_WEEKS)}`);
+    const random = weeklyRandom(`more-like-${seed.id}:${artist.id}`, week);
     const overlap = artist.genres.filter((name) => sharedGenres.has(genreKey(name))).length;
-    let score =
-      (-Math.log(Math.max(random(), Number.EPSILON)) * (1 + rank / 12)) / Math.max(1, overlap ** 2);
-    if (artistProbeKeys(artist).some((k) => taste.artistWeights.has(k))) score *= 5;
+    let score = weightedDraw(random, rank) / Math.max(1, overlap ** 2);
+    if (isHeardArtist(artist, taste)) score *= HEARD_ARTIST_PENALTY;
     if (neighbors.has(artist.id)) score -= 100;
     const track = artist.tracks[Math.floor(random() * Math.min(2, artist.tracks.length))];
     return track ? [{ artist, track, score }] : [];
@@ -169,47 +179,34 @@ function isBlockedMoreLikeTrack(track: CatalogTrack, genres: string[], seed: Art
   );
 }
 
-function createMoreLikeCollector(seed: Artist, taste: Taste) {
+function createMoreLikeCandidates(seed: Artist, taste: Taste) {
   const tracks: CatalogTrack[] = [];
-  const seenRecs = new Set<string>();
-  const artistCounts = new Map<string, number>();
-
-  const tryAdd = (track: CatalogTrack, genres: string[] = []) => {
-    if (tracks.length >= EDITION_SIZE) return;
-    if (track.trackMbid && seenRecs.has(track.trackMbid)) return;
+  const seen = new Set<string>();
+  const add = (track: CatalogTrack, genres: string[] = []) => {
+    if (track.trackMbid && seen.has(track.trackMbid)) return;
     if (isBlockedMoreLikeTrack(track, genres, seed, taste)) return;
-    const aid = (track.artistMbid || track.artistName).toLowerCase();
-    if ((artistCounts.get(aid) ?? 0) >= 2) return;
-    if (track.trackMbid) seenRecs.add(track.trackMbid);
-    artistCounts.set(aid, (artistCounts.get(aid) ?? 0) + 1);
+    if (track.trackMbid) seen.add(track.trackMbid);
     tracks.push(track);
   };
-
-  return { tracks, tryAdd };
+  return { tracks, add };
 }
 
-async function fillFromRelatedTracks(
-  seed: Artist,
-  collector: ReturnType<typeof createMoreLikeCollector>,
-) {
+type MoreLikeCandidates = ReturnType<typeof createMoreLikeCandidates>;
+
+async function addRelatedTracks(seed: Artist, candidates: MoreLikeCandidates) {
   const seedRecordings = seed.topTracks.slice(0, 3).map((t) => t.recordingId);
-  if (!seedRecordings.length) return;
   const relatedLists = await Promise.all(
     seedRecordings.map((rid) => getRelatedTracks(rid).catch(() => [])),
   );
-  for (let slot = 0; slot < 20 && collector.tracks.length < EDITION_SIZE; slot += 1) {
+  for (let slot = 0; slot < 20; slot += 1) {
     for (const list of relatedLists) {
       const item = list[slot];
-      if (item) collector.tryAdd(toCatalogTrack(item), item.genres);
+      if (item) candidates.add(toCatalogTrack(item), item.genres);
     }
   }
 }
 
-async function fillFromSimilarArtists(
-  seed: Artist,
-  taste: Taste,
-  collector: ReturnType<typeof createMoreLikeCollector>,
-) {
+async function addSimilarArtists(seed: Artist, taste: Taste, candidates: MoreLikeCandidates) {
   const similarIds = seed.similar
     .filter((s) => UUID_REGEX.test(s.id) && !matchesArtistKeys(s, taste.blocked))
     .slice(0, 18)
@@ -217,13 +214,34 @@ async function fillFromSimilarArtists(
   if (!similarIds.length) return;
   const cached = await getCachedArtistsByMbid(similarIds);
   for (const id of similarIds) {
-    if (collector.tracks.length >= EDITION_SIZE) break;
     const neighbor = cached.get(id);
     if (!neighbor || hasBlockedTag(neighbor.genres, taste.tags)) continue;
-    for (const track of artistCatalogTracks(neighbor, 2)) {
-      collector.tryAdd(track, neighbor.genres);
-    }
+    for (const track of artistCatalogTracks(neighbor, 2)) candidates.add(track, neighbor.genres);
   }
+}
+
+// Candidates arrive closest first. Each week some get a new draw, so the playlist
+// changes gradually and leans toward artists the listener hasn't played.
+function drawMoreLike(candidates: CatalogTrack[], seed: Artist, taste: Taste, week: number) {
+  const drawn = candidates
+    .map((track, rank) => {
+      const artist = { id: track.artistMbid, name: track.artistName };
+      const random = weeklyRandom(`more-like-${seed.id}:${track.trackMbid || rank}`, week);
+      const heard = isHeardArtist(artist, taste) ? HEARD_ARTIST_PENALTY : 1;
+      return { track, score: weightedDraw(random, rank) * heard };
+    })
+    .sort((a, b) => a.score - b.score);
+  const artistCounts = new Map<string, number>();
+  const tracks: CatalogTrack[] = [];
+  for (const { track } of drawn) {
+    const artist = (track.artistMbid || track.artistName).toLowerCase();
+    const count = artistCounts.get(artist) ?? 0;
+    if (count >= 2) continue;
+    artistCounts.set(artist, count + 1);
+    tracks.push(track);
+    if (tracks.length === EDITION_SIZE) break;
+  }
+  return tracks;
 }
 
 async function buildMoreLikeTracks(
@@ -232,19 +250,21 @@ async function buildMoreLikeTracks(
   taste: Taste,
   week: number,
 ) {
-  const collector = createMoreLikeCollector(seed, taste);
-  await fillFromRelatedTracks(seed, collector);
-  const listenBrainzSeed = collector.tracks.length ? seed.name : null;
-  if (collector.tracks.length < EDITION_SIZE && seed.similar.length) {
-    await fillFromSimilarArtists(seed, taste, collector);
+  const candidates = createMoreLikeCandidates(seed, taste);
+  await addRelatedTracks(seed, candidates);
+  const related = new Set(candidates.tracks);
+  if (candidates.tracks.length < MORE_LIKE_POOL) await addSimilarArtists(seed, taste, candidates);
+  const tracks = drawMoreLike(candidates.tracks, seed, taste, week);
+  const listenBrainzSeed = tracks.some((track) => related.has(track)) ? seed.name : null;
+  const pool = tracks.length < EDITION_SIZE && poolKey ? await getPlaylistPool(poolKey) : null;
+  if (pool) {
+    const drawn = new Set(tracks.map((track) => track.trackMbid));
+    const rest = drawRelated(pool, seed, taste, week).filter(
+      (track) => !drawn.has(track.trackMbid),
+    );
+    tracks.push(...rest.slice(0, EDITION_SIZE - tracks.length));
   }
-  if (collector.tracks.length < EDITION_SIZE && poolKey) {
-    const pool = await getPlaylistPool(poolKey);
-    if (pool) {
-      for (const track of drawRelated(pool, seed, taste, week)) collector.tryAdd(track);
-    }
-  }
-  return { tracks: collector.tracks, listenBrainzSeed };
+  return { tracks, listenBrainzSeed };
 }
 
 async function resolveLabelSummary(mbid: string) {
