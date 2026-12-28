@@ -897,3 +897,29 @@ test("every fifth radio song is new, more fill a small Library, and nothing bloc
   assert.deepEqual((await play({ newSongs: true })).newSongs, []);
   assert.equal(related.mock.calls.length, 0);
 });
+
+test("large-library fallback samples playable tracks and skips blocked artists", async () => {
+  const seed = addArtist("Seed", 1);
+  const outside = addArtist("Outside", 600);
+  addArtist("Blocked", 20);
+  addDiscoveryFeedback(userId, { action: "block_artist", artistName: "Blocked" });
+  const unavailable = outside.tracks[0]!.id;
+  db.prepare("UPDATE library_media_files SET available = 0 WHERE track_id = ?").run(unavailable);
+  const draws = vi.spyOn(Math, "random").mockImplementation(seeded(51));
+  try {
+    const picks = await buildRadio({
+      userId,
+      seed: { trackIds: [String(seed.tracks[0]!.id)] },
+      limit: 4,
+      random: seeded(9),
+      similarArtists: async () => [],
+      fill: "fallback",
+    });
+    assert.deepEqual(countByArtist(picks), { Outside: 4 });
+    assert.equal(new Set(picks).size, 4);
+    assert.ok(!picks.includes(unavailable));
+    assert.equal(draws.mock.calls.length, 48);
+  } finally {
+    draws.mockRestore();
+  }
+});

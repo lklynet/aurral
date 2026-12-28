@@ -601,14 +601,44 @@ function soundCandidates(ids: number[], userId: number | null, limit: number) {
   }
   return picks;
 }
+const trackIdRangeStmt = db.prepare<[], { first: number | null; last: number | null }>(`
+  SELECT (SELECT MIN(id) FROM library_tracks) AS first,
+         (SELECT MAX(id) FROM library_tracks) AS last
+`);
 
 function fallbackTracks(limit: number, skipArtistIds: Set<number>) {
   const skip = [...skipArtistIds];
+  const select = `SELECT ${CANDIDATE_COLUMNS} ${CANDIDATE_FROM}
+    AND album.artist_id NOT IN (${placeholders(skip)})`;
+  const range = trackIdRangeStmt.get();
+  if (range?.first != null && range.last != null) {
+    const span = range.last - range.first + 1;
+    if (
+      Number.isSafeInteger(range.first) &&
+      Number.isSafeInteger(range.last) &&
+      Number.isSafeInteger(span) &&
+      span >= limit * 32
+    ) {
+      // Uniform ID draws are uniform among eligible tracks after rejecting
+      // missing, unavailable, excluded-artist, and duplicate IDs.
+      const sample = new Set<number>();
+      for (let i = 0; i < limit * 3; i++)
+        sample.add(range.first + Math.floor(Math.random() * span));
+      const ids = [...sample];
+      const eligible = db
+        .prepare<number[], CatalogCandidate>(
+          `${select} AND track.id IN (${placeholders(ids)}) GROUP BY track.id`,
+        )
+        .all(...skip, ...ids);
+      if (eligible.length >= limit) {
+        const byId = new Map(eligible.map((candidate) => [candidate.trackId, candidate]));
+        return ids.flatMap((id) => byId.get(id) ?? []).slice(0, limit);
+      }
+    }
+  }
+  // Sparse libraries and restrictive filters can exhaust the sample.
   return db
-    .prepare<number[], CatalogCandidate>(
-      `SELECT ${CANDIDATE_COLUMNS} ${CANDIDATE_FROM} AND album.artist_id NOT IN (${placeholders(skip)})
-       GROUP BY track.id ORDER BY random() LIMIT ?`,
-    )
+    .prepare<number[], CatalogCandidate>(`${select} GROUP BY track.id ORDER BY random() LIMIT ?`)
     .all(...skip, limit);
 }
 
