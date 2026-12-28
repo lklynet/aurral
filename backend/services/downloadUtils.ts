@@ -49,6 +49,7 @@ export type DownloadTrackFields = {
   albumTrackTitles?: string[] | null;
   artistAliases?: string[] | null;
   manualReplacementSearch?: boolean;
+  sourceVideoId?: string | null;
 };
 
 const aurralIdentitySchema = v.object({
@@ -286,8 +287,14 @@ export function buildResolvedJobTrack(
         ? job.artistAliases
         : normalizeStringList(track.artistAliases),
     manualReplacementSearch: job.manualReplacementSearch === true,
+    ...sourceVideoFields(job, track),
   };
 }
+
+const sourceVideoFields = (job: DownloadTrackFields, track: DownloadTrackFields) => {
+  const sourceVideoId = pickTextField(job.sourceVideoId, track.sourceVideoId);
+  return sourceVideoId ? { sourceVideoId } : {};
+};
 
 // A Usenet job's remote name is the whole release, so the held file is the
 // only name that identifies the track waiting for review.

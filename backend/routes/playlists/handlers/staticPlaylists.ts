@@ -82,6 +82,8 @@ const playlistTrack = v.object({
   path: text,
   libraryTrackId: text,
   libraryAlbumId: text,
+  sourceVideoId: text,
+  sourceMetadata: v.optional(v.unknown()),
 });
 const playlistTracks = v.nullish(v.array(playlistTrack));
 

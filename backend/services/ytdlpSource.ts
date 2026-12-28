@@ -195,10 +195,36 @@ function buildYtdlpSearchQueries(track: ResolvedTrack) {
   return { queries, fallbackQuery: artistName ? `${trackName} ${artistName}` : null };
 }
 
+const YOUTUBE_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+
+async function searchSourceVideo(sourceVideoId: string, denied: ReadonlySet<string>) {
+  if (!YOUTUBE_VIDEO_ID.test(sourceVideoId) || denied.has(sourceVideoId)) return null;
+  assertYoutubeReady();
+  try {
+    const found = await ytdlpClient.lookupVideo(songUrl(sourceVideoId), { timeoutMs: 30_000 });
+    if (!found || isYtdlpLiveResult(found)) return null;
+    return toResults([found]);
+  } catch (error) {
+    if (error instanceof SourceBusyError) throw error;
+    logger.info("ytdlp", "Playlist video is unavailable; searching by text", {
+      videoId: sourceVideoId,
+      error: asAppError(error)?.message || String(error),
+    });
+    return null;
+  }
+}
+
+async function exactSourceResults(track: ResolvedTrack, denied: ReadonlySet<string>) {
+  const sourceVideoId = String(track.sourceVideoId || "").trim();
+  return sourceVideoId ? searchSourceVideo(sourceVideoId, denied) : null;
+}
+
 async function searchTrack(
   track: ResolvedTrack,
   { denied, ephemeral = false }: { denied: ReadonlySet<string>; ephemeral?: boolean },
 ) {
+  const exact = await exactSourceResults(track, denied);
+  if (exact) return exact;
   assertYoutubeReady();
   ytdlpClient.warmUp();
   const { queries, fallbackQuery } = buildYtdlpSearchQueries(track);

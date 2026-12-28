@@ -30,6 +30,8 @@ import {
   buildPlaylistTrackIdentity,
   dedupePlaylistTracks,
   filterMissingPlaylistTracks,
+  normalizeSourceMetadata,
+  normalizedSourceVideoId,
   tracksShareMembership,
   type PlaylistTrack,
   type PlaylistTrackInput,
@@ -521,7 +523,8 @@ const insertTracksBatchStmt = db.prepare<[string, string]>(`
     membership_id, playlist_id, position, library_track_id, library_album_id,
     canonical_job_id, artist_name, track_name, album_name, artist_mbid, album_mbid,
     track_mbid, release_mbid, release_year, duration_ms, track_number, disc_number,
-    artist_aliases_json, reason, added_by_user_id, smart_pending, added_at
+    artist_aliases_json, reason, added_by_user_id, smart_pending, added_at,
+    source_video_id, source_metadata_json
   )
   SELECT
     json_extract(value, '$.membershipId'),
@@ -545,7 +548,9 @@ const insertTracksBatchStmt = db.prepare<[string, string]>(`
     json_extract(value, '$.reason'),
     json_extract(value, '$.addedByUserId'),
     json_extract(value, '$.smartPending'),
-    json_extract(value, '$.addedAt')
+    json_extract(value, '$.addedAt'),
+    json_extract(value, '$.sourceVideoId'),
+    json_extract(value, '$.sourceMetadataJson')
   FROM json_each(?)
 `);
 const deletePlaylistStmt = db.prepare<[string]>("DELETE FROM playlists WHERE id = ?");
@@ -679,6 +684,17 @@ function rowToFlow(row: FlowsRow): FlowConfig {
   };
 }
 
+function rowSourceFields(row: PlaylistTracksRow) {
+  const sourceVideoId = normalizedSourceVideoId(row.source_video_id);
+  const sourceMetadata = row.source_metadata_json
+    ? normalizeSourceMetadata(row.source_metadata_json)
+    : null;
+  return {
+    ...(sourceVideoId && { sourceVideoId }),
+    ...(sourceMetadata && { sourceMetadata }),
+  };
+}
+
 function rowOptionalTrackFields(row: PlaylistTracksRow) {
   return {
     ...(row.release_mbid && UUID_REGEX.test(row.release_mbid) && { releaseMbid: row.release_mbid }),
@@ -689,6 +705,7 @@ function rowOptionalTrackFields(row: PlaylistTracksRow) {
     ...(row.library_album_id != null && { libraryAlbumId: row.library_album_id }),
     ...(row.added_by_user_id != null && { addedByUserId: row.added_by_user_id }),
     ...(row.added_at != null && { addedAt: row.added_at }),
+    ...rowSourceFields(row),
   };
 }
 
@@ -854,6 +871,44 @@ function preparePlaylistOrder(playlist: StaticPlaylist, wasEnabled: boolean) {
   return { savedTracks, updatedAt, pending: organized?.pending };
 }
 
+function serializePlaylistTrack(
+  track: StaticPlaylist["tracks"][number],
+  position: number,
+  pending: Set<string> | undefined,
+) {
+  return {
+    membershipId: track.membershipId,
+    smartPending: Number(pending?.has(track.membershipId) ?? false),
+    position,
+    libraryTrackId: track.libraryTrackId ?? null,
+    libraryAlbumId: track.libraryAlbumId ?? null,
+    canonicalJobId: track.canonicalJobId ?? null,
+    artistName: track.artistName,
+    trackName: track.trackName,
+    albumName: track.albumName,
+    artistMbid: track.artistMbid,
+    albumMbid: track.albumMbid,
+    trackMbid: track.trackMbid,
+    releaseMbid: track.releaseMbid ?? null,
+    releaseYear: track.releaseYear,
+    durationMs: track.durationMs,
+    trackNumber: track.trackNumber ?? null,
+    discNumber: track.discNumber ?? null,
+    artistAliasesJson: JSON.stringify(track.artistAliases),
+    reason: track.reason,
+    addedByUserId: track.addedByUserId ?? null,
+    addedAt: track.addedAt ?? null,
+    ...playlistTrackSourceColumns(track),
+  };
+}
+
+function playlistTrackSourceColumns(track: StaticPlaylist["tracks"][number]) {
+  return {
+    sourceVideoId: track.sourceVideoId ?? null,
+    sourceMetadataJson: track.sourceMetadata ? JSON.stringify(track.sourceMetadata) : null,
+  };
+}
+
 function writeStaticPlaylistRow(playlist: StaticPlaylist, position: number, wasEnabled = false) {
   const { savedTracks, updatedAt, pending } = preparePlaylistOrder(playlist, wasEnabled);
   upsertPlaylistStmt.run(
@@ -879,31 +934,9 @@ function writeStaticPlaylistRow(playlist: StaticPlaylist, position: number, wasE
   }
   deleteTracksForPlaylistStmt.run(playlist.id);
   if (savedTracks.length) {
-    const batch = savedTracks.map((track, trackPosition) => {
-      return {
-        membershipId: track.membershipId,
-        smartPending: Number(pending?.has(track.membershipId) ?? false),
-        position: trackPosition,
-        libraryTrackId: track.libraryTrackId ?? null,
-        libraryAlbumId: track.libraryAlbumId ?? null,
-        canonicalJobId: track.canonicalJobId ?? null,
-        artistName: track.artistName,
-        trackName: track.trackName,
-        albumName: track.albumName,
-        artistMbid: track.artistMbid,
-        albumMbid: track.albumMbid,
-        trackMbid: track.trackMbid,
-        releaseMbid: track.releaseMbid ?? null,
-        releaseYear: track.releaseYear,
-        durationMs: track.durationMs,
-        trackNumber: track.trackNumber ?? null,
-        discNumber: track.discNumber ?? null,
-        artistAliasesJson: JSON.stringify(track.artistAliases),
-        reason: track.reason,
-        addedByUserId: track.addedByUserId ?? null,
-        addedAt: track.addedAt ?? null,
-      };
-    });
+    const batch = savedTracks.map((track, trackPosition) =>
+      serializePlaylistTrack(track, trackPosition, pending),
+    );
     insertTracksBatchStmt.run(playlist.id, JSON.stringify(batch));
   }
   return { ...playlist, updatedAt, tracks: savedTracks, trackCount: savedTracks.length };

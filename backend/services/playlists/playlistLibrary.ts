@@ -98,7 +98,7 @@ export const jobAlbumConflicts = (
 type PlaylistJobMatchFields = Pick<
   JobSummary,
   "artistName" | "trackName" | "albumName" | "albumMbid" | "trackMbid"
-> & { durationMs?: number | null };
+> & { durationMs?: number | null; sourceVideoId?: string | null };
 
 const playlistTrackMbid = (track: PlaylistTrackInput) =>
   String(track.trackMbid ?? track.recordingMbid ?? track.recordingId ?? track.mbid ?? "").trim();
@@ -261,10 +261,12 @@ async function resolveUnmatchedTracks(
   for (const [i, track] of tracks.entries()) {
     if (directLibraryByIndex.has(i) || referencedByIndex.has(i)) continue;
     if (bestLibraryJob(index, track)) continue;
-    const match = await findLibraryTrackMatch(track, readOnlyFolders);
-    if (match) {
-      directLibraryByIndex.set(i, match);
-      continue;
+    if (!track.sourceVideoId) {
+      const match = await findLibraryTrackMatch(track, readOnlyFolders);
+      if (match) {
+        directLibraryByIndex.set(i, match);
+        continue;
+      }
     }
     const hasFlowCopy = downloadTracker
       .getDoneByTrackName(track.trackName)
@@ -317,6 +319,9 @@ function linkTrackToJobInTransaction({
   const existing = referenced ?? bestLibraryJob(index, track);
   if (existing) {
     keepFor(existing, startedByPlaylist);
+    if (track.sourceVideoId && !existing.sourceVideoId) {
+      downloadTracker.setSourceVideoId(existing.id, track.sourceVideoId);
+    }
     if (download && existing !== referenced && canRequeue(existing)) queued.add(existing.id);
     return { reused: true, linkedTrack: { ...track, canonicalJobId: existing.id } };
   }

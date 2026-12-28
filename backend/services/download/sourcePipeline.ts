@@ -62,6 +62,7 @@ import {
   parseListingTitle,
   titleMatchText,
 } from "../trackMatching/nativeMatcher.ts";
+import { buildTrackRequest } from "../trackMatching/trackIdentity.ts";
 import { coreAlbumTitle, inOtherScript } from "../trackMatching/titleText.ts";
 import {
   DownloadFailedError,
@@ -430,6 +431,15 @@ async function handleAlbumSearch(step: Step, albums: NonNullable<DownloadSource[
     : withCandidates(payload, candidates);
 }
 
+function exactSourceSearchRequest(track: Step["track"], exact: TrackResult) {
+  return buildTrackRequest({
+    artistName: exact.artist || track.artistName,
+    trackName: exact.title || track.trackName,
+    albumName: exact.album || null,
+    durationMs: track.durationMs,
+  });
+}
+
 async function handleSearch(step: Step, tracks: NonNullable<DownloadSource["tracks"]>) {
   const { payload, source, job, track } = step;
   startSearch(step);
@@ -444,10 +454,13 @@ async function handleSearch(step: Step, tracks: NonNullable<DownloadSource["trac
     }),
   );
   if (typeof results === "string") return step.fail(`search failed: ${results}`);
+  const exactResult = track.sourceVideoId
+    ? results.find((result) => result.id === track.sourceVideoId)
+    : undefined;
   const evaluation = await buildSourceCandidates({
     source: source.id,
-    results: results.filter((result) => !denied.has(result.id)),
-    request: track,
+    results: (exactResult ? [exactResult] : results).filter((result) => !denied.has(result.id)),
+    request: exactResult ? exactSourceSearchRequest(track, exactResult) : track,
   });
   const candidates = usableEvaluationEntries(evaluation).map(toPipelineCandidate);
   if (candidates.length > 0)
@@ -1177,6 +1190,7 @@ function validateFile({ payload, source, candidate, track }: Step, filePath: str
     options: {
       strict: candidate?.evaluation?.decision !== "accept",
       manualSelection: payload.manualSelection === true,
+      exactSource: Boolean(track.sourceVideoId && candidate?.raw.id === track.sourceVideoId),
       isrcRecordingMbid: payload.isrcRecordingMbid ?? null,
       sourceMetadata: payload.sourceMetadata ?? null,
     },
