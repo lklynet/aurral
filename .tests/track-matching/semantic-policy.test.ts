@@ -120,6 +120,8 @@ test("an offered artist, album, or release folder that names an unrequested vers
       "instrumental",
     ],
     [{ album: "Random.Access.Memories.Live.2013" }, "live"],
+    [{ album: "Random Access Memories (Clean)" }, "clean"],
+    [{ path: "Daft Punk/Random Access Memories [Edited]/08 Get Lucky.flac" }, "clean"],
   ] satisfies [unknown, unknown][];
   for (const [offered, variant] of cases) {
     const check = checkVariantCompatibility(getLucky, { title: "Get Lucky", ...offered });
@@ -387,6 +389,34 @@ test("clean/explicit conflicts with a known rating, and a censored copy with an 
   const explicitCheck = checkVariantCompatibility(explicitRequest, cleanCandidate);
   assert.equal(explicitCheck.compatible, false);
   assert.ok(explicitCheck.contradictions.includes("content-rating-clean"));
+});
+
+test("a clean label is allowed when the request asks for one or its names hold the word", () => {
+  for (const [artistName, albumName, trackName, folder] of [
+    ["Band", "Album (Clean)", "Song", "Album [Edited]"],
+    ["Band", "Album", "Song (Clean Version)", "Album (Clean)"],
+    ["Band", "Album", "Song (Clean)", "Album (Clean)"],
+    ["Soccer Mommy", "Clean", "Your Dog", "2018 Clean"],
+    ["Puddle of Mudd", "Come Clean", "Blurry", "Puddle Of Mudd - Come Clean (2001)"],
+    ["Taylor Swift", "1989", "Clean", "Taylor Swift - Clean"],
+    ["The Clean", "Anthology", "Tally Ho", "Clean, The - Anthology"],
+    ["Band", "Album", "Song", "Album (Explicit)"],
+    ["Band", "Album", "Song", "Album (Uncensored)"],
+    ["Band", "Album", "Song", "Album (Re-Edited)"],
+  ] satisfies string[][]) {
+    const path = `Music/Clean/${artistName}/${folder}/01 ${trackName}.flac`;
+    const request = { artistName, albumName, trackName };
+    assert.deepEqual(checkVariantCompatibility(request, { path }).contradictions, [], path);
+  }
+  const cleanRelease = {
+    artistName: "Band",
+    albumName: "Album",
+    releaseTracks: [{ title: "Song (Clean Version)" }, { title: "Other (Clean Version)" }],
+  };
+  assert.equal(
+    checkVariantCompatibility(cleanRelease, { album: "Album (Clean)" }).compatible,
+    true,
+  );
 });
 
 test("re-recordings contradict; ordinary remasters do not", () => {

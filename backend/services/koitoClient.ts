@@ -128,12 +128,13 @@ export async function fetchKoitoTopArtists(
   baseUrl: unknown,
   limit = 50,
   connection?: KoitoConnection,
+  period: "month" | "all_time" = "month",
 ) {
   const validation = validateExternalUrl(baseUrl);
   if (!validation.valid) {
     throw new Error(validation.error || "Invalid Koito URL");
   }
-  const boundedLimit = Math.min(50, Math.max(1, Number(limit) || 50));
+  const boundedLimit = Math.min(1000, Math.max(1, Number(limit) || 50));
   const artists: NonNullable<v.InferOutput<typeof koitoTopArtistsSchema>["items"]> = [];
   let page = 1;
 
@@ -144,7 +145,7 @@ export async function fetchKoitoTopArtists(
         validation.url,
         "/apis/web/v1/top/artists",
         {
-          period: "month",
+          period,
           page,
           limit: Math.min(KOITO_DEFAULT_LIMIT, boundedLimit - artists.length),
         },

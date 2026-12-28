@@ -12,6 +12,7 @@ import {
   hasNonLatinLetter,
   isMixedScript,
   withoutFeaturedArtists,
+  withoutRemasterLabel,
 } from "./titleText.ts";
 import { isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
 import { implausibleBitrateKbps } from "./candidateNormalizer.ts";
@@ -148,6 +149,8 @@ const LISTING_TITLE_PATTERNS = [
   /^.+?\s+-\s+(\d{1,3})\s+-\s+(.+)$/u,
   /^(\d{1,3})[. -]+(.+)$/u,
   /^(.+?)\s+\((\d{1,3})\)$/u,
+  /^[^_]+_[^_]+_(\d{2,3})_(.+)$/u,
+  /^.+?\s+-\s+.+?\s+-\s+(\d{2,3})(?:\.\s*|\s+)(?!(?:inch|-)(?:\s|$)|["”])(.+)$/iu,
 ];
 
 function matchListingTitlePattern(base: string) {
@@ -1046,3 +1049,7 @@ export const withoutGuests = (title: string | null | undefined) =>
   String(title || "")
     .replace(BRACKETED_GUEST_CREDIT, " ")
     .replace(/\s(?:feat\.?|ft\.?|featuring)\s[^([\-–—]*/giu, " ");
+
+/** The same for every release of a song, so a remaster matches the original. */
+export const songKey = (title: string) =>
+  titleMatchText(withoutRemasterLabel(withoutGuests(title)));

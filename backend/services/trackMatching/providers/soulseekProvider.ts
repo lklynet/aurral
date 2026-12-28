@@ -261,6 +261,95 @@ function extractLeadingTrackPrefix(raw: string) {
   };
 }
 
+function normalizedAlbumLabel(value: string) {
+  return getNormalizedText(value.replace(/[[(](?:19|20)\d{2}[)\]]/g, " "));
+}
+
+function stripAlbumPrefix(
+  title: string,
+  prepared: PreparedSoulseekRequest,
+): { title: string; trackNumber: number | null } | null {
+  if (!prepared.normalizedAlbumName) return null;
+  const match = /^(.+?)\s+(?:-|–|—)\s+(?=\S)/.exec(title);
+  if (!match?.[1] || normalizedAlbumLabel(match[1]) !== prepared.normalizedAlbumName) return null;
+  const remainder = title.slice(match[0].length).replace(/^(\d{2,3})\s+(?=[^\s\-–—])/, "$1 - ");
+  const { leadingTrackNumber, withoutNumber } = extractLeadingTrackPrefix(remainder);
+  if (leadingTrackNumber == null || !withoutNumber) return null;
+  return { title: withoutNumber, trackNumber: leadingTrackNumber };
+}
+
+function parseUnderscoreAlbumTitle(
+  baseName: string,
+  prepared: PreparedSoulseekRequest,
+  isKnownArtist: (name: string) => boolean,
+) {
+  if (!prepared.normalizedAlbumName || !baseName.includes("_")) return null;
+  const tokens = baseName
+    .split("_")
+    .map((token) => token.trim())
+    .filter(Boolean);
+  for (let trackIndex = 2; trackIndex < tokens.length - 1; trackIndex += 1) {
+    const trackToken = tokens[trackIndex];
+    if (!trackToken || !/^\d{2,3}$/.test(trackToken)) continue;
+    const prefix = tokens.slice(0, trackIndex);
+    for (let albumStart = 1; albumStart < prefix.length; albumStart += 1) {
+      const album = normalizedAlbumLabel(prefix.slice(albumStart).join(" "));
+      if (album !== prepared.normalizedAlbumName) continue;
+      const artist = prefix.slice(0, albumStart).join(" ").trim();
+      const title = tokens
+        .slice(trackIndex + 1)
+        .join(" ")
+        .trim();
+      if (!artist || !title) continue;
+      return {
+        artist,
+        title,
+        matched: isKnownArtist(artist),
+        trackNumber: Number(trackToken),
+      };
+    }
+  }
+  return null;
+}
+
+function parseKnownFilenamePair(
+  text: string,
+  prepared: PreparedSoulseekRequest,
+  isKnownArtist: (name: string) => boolean,
+  leadingTrackNumber: number | null,
+) {
+  const parsed = splitArtistTitlePair(text);
+  if (!parsed || !isKnownArtist(parsed.artist)) return null;
+  const withoutAlbum = stripAlbumPrefix(parsed.title, prepared);
+  return {
+    ...parsed,
+    title: withoutAlbum?.title ?? parsed.title,
+    matched: true,
+    trackNumber: leadingTrackNumber ?? withoutAlbum?.trackNumber ?? null,
+  };
+}
+
+function unmatchedFilenameParse(
+  raw: string,
+  withoutNumber: string,
+  leadingTrackNumber: number | null,
+) {
+  const withoutNumberParse = withoutNumber !== raw ? splitArtistTitlePair(withoutNumber) : null;
+  if (withoutNumberParse) {
+    return { ...withoutNumberParse, matched: false, trackNumber: leadingTrackNumber };
+  }
+  const fullParse = splitArtistTitlePair(raw);
+  if (fullParse && !isNumericSegment(fullParse.artist)) {
+    return { ...fullParse, matched: false, trackNumber: null };
+  }
+  // "01 - Song" with no artist anywhere: still return the cleaned title and
+  // the parsed track number.
+  if (leadingTrackNumber != null && withoutNumber) {
+    return { artist: null, title: withoutNumber, matched: false, trackNumber: leadingTrackNumber };
+  }
+  return null;
+}
+
 // Parses "Artist - Title" file names. When a leading track number is
 // consumed, that number is returned so the candidate can carry the track
 // number. A parsed artist that does not match the request is kept as
@@ -275,26 +364,21 @@ function parseFilenameArtistTitle(baseName: string, prepared: PreparedSoulseekRe
     prepared.normalizedArtistSet.size === 0
       ? !isNumericSegment(name)
       : prepared.normalizedArtistSet.has(artistLabel(name));
-  const withoutNumberParse = withoutNumber !== raw ? splitArtistTitlePair(withoutNumber) : null;
-  if (withoutNumberParse && isKnownArtist(withoutNumberParse.artist)) {
-    return { ...withoutNumberParse, matched: true, trackNumber: leadingTrackNumber };
+  const candidates = withoutNumber === raw ? [raw] : [withoutNumber, raw];
+  for (const candidate of candidates) {
+    const parsed = parseKnownFilenamePair(
+      candidate,
+      prepared,
+      isKnownArtist,
+      candidate === raw ? null : leadingTrackNumber,
+    );
+    if (parsed) return parsed;
   }
-  const fullParse = splitArtistTitlePair(raw);
-  if (fullParse && isKnownArtist(fullParse.artist)) {
-    return { ...fullParse, matched: true, trackNumber: null };
+  const underscore = parseUnderscoreAlbumTitle(withoutNumber, prepared, isKnownArtist);
+  if (underscore) {
+    return { ...underscore, trackNumber: leadingTrackNumber ?? underscore.trackNumber };
   }
-  if (withoutNumberParse) {
-    return { ...withoutNumberParse, matched: false, trackNumber: leadingTrackNumber };
-  }
-  if (fullParse && !isNumericSegment(fullParse.artist)) {
-    return { ...fullParse, matched: false, trackNumber: null };
-  }
-  // "01 - Song" with no artist anywhere: still return the cleaned title and
-  // the parsed track number.
-  if (leadingTrackNumber != null && withoutNumber) {
-    return { artist: null, title: withoutNumber, matched: false, trackNumber: leadingTrackNumber };
-  }
-  return null;
+  return unmatchedFilenameParse(raw, withoutNumber, leadingTrackNumber);
 }
 
 function readAdvertisedDurationMs(item: SlskdFile) {

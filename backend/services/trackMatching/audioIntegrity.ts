@@ -27,6 +27,7 @@ const CACHE_LIMIT = 512;
 const MAX_REASON_LENGTH = 200;
 const SPLIT_MIN_DURATION_MS = 90_000;
 const SPLIT_OVERLAP_SEC = 2;
+const CUT_OFF_TOLERANCE_MS = 2_000;
 
 export type AudioIntegrity =
   | { status: "clean" }
@@ -164,20 +165,27 @@ export function isCleanSplitDecode(first: DecodeRun, second: DecodeRun, duration
   );
 }
 
-export function classifyDecodeRun(run: DecodeRun): AudioIntegrity {
+export function classifyDecodeRun(run: DecodeRun, durationMs?: number | null): AudioIntegrity {
   if (run.unavailable) {
     // ffmpeg is part of the image, but a missing or unrunnable one must not
     // reject every download.
     return { status: "unchecked", reason: "ffmpeg is unavailable" };
   }
   if (run.timedOut) return { status: "unchecked", reason: "decoding took too long to finish" };
-  if (run.decodedUs > 0) {
-    return run.stderr.trim()
-      ? { status: "corrupt", reason: firstErrorLine(run.stderr) }
-      : { status: "clean" };
+  if (run.stderr.trim()) {
+    return {
+      status: run.decodedUs > 0 ? "corrupt" : "unchecked",
+      reason: firstErrorLine(run.stderr),
+    };
   }
-  if (run.stderr.trim() || (run.code !== null && run.code !== 0)) {
-    return { status: "unchecked", reason: firstErrorLine(run.stderr) };
+  if (run.code !== 0 || run.decodedUs <= 0) {
+    return { status: "unchecked", reason: "the decoder stopped without reading the whole file" };
+  }
+  // A cut-off file keeps the full length in its header, and ffmpeg ends without an error.
+  const decodedMs = run.decodedUs / 1000;
+  if (durationMs && decodedMs < durationMs - CUT_OFF_TOLERANCE_MS) {
+    const [decoded, stated] = [decodedMs, durationMs].map((ms) => Math.round(ms / 1000));
+    return { status: "corrupt", reason: `the audio stops after ${decoded} of ${stated} seconds` };
   }
   return { status: "clean" };
 }
@@ -225,7 +233,7 @@ async function decodeFile(
       const splitResult = await trySplitDecode(filePath, durationMs);
       if (splitResult) return splitResult;
     }
-    return classifyDecodeRun(await decodeWithFfmpeg(filePath));
+    return classifyDecodeRun(await decodeWithFfmpeg(filePath), durationMs);
   } finally {
     activeDecodes -= 1;
   }

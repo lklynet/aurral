@@ -129,3 +129,15 @@ jobs:
           gh release view nightly --json assets --jq '.assets[].name' | while read -r name; do
             [ -e "legacy/${name}" ] || gh release delete-asset nightly "${name}" --yes
           done
+
+      # The desktop updater reads the ten newest entries of releases.atom, so keep at least that many.
+      # Tags stay for version lookups and compare links. One page per run clears any backlog in batches.
+      - name: Delete old nightly releases
+        if: inputs.prerelease
+        run: |
+          old=$(gh api "repos/${GH_REPO}/releases?per_page=100" --jq '
+            [.[] | select(.prerelease and (.draft | not) and (.tag_name | test("-nightly\\.[0-9]{8}\\.[0-9]+$")))]
+            | sort_by(.published_at) | reverse | .[10:] | .[].id')
+          for id in $old; do
+            gh api -X DELETE "repos/${GH_REPO}/releases/${id}"
+          done

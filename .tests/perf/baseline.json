@@ -683,8 +683,8 @@
       "warm": 0
     },
     "sorts": {
-      "cold": 19,
-      "warm": 18
+      "cold": 20,
+      "warm": 19
     },
     "fullScans": {
       "cold": 1,
@@ -1614,19 +1614,19 @@
   },
   "subsonic getSimilarSongs": {
     "queries": {
-      "cold": 27,
-      "warm": 25
+      "cold": 29,
+      "warm": 27
     },
     "rows": {
-      "cold": 3641,
-      "warm": 2458
+      "cold": 4134,
+      "warm": 2965
     },
     "sorts": {
-      "cold": 32,
-      "warm": 13
+      "cold": 33,
+      "warm": 14
     },
-    "firstBytes": 45724,
-    "bytes": 45525,
+    "firstBytes": 46585,
+    "bytes": 46259,
     "scans": []
   },
   "discover recently added albums": {
@@ -1653,15 +1653,15 @@
   },
   "discover mixes and artists": {
     "queries": {
-      "cold": 119,
+      "cold": 133,
       "warm": 32
     },
     "rows": {
-      "cold": 28236,
+      "cold": 31197,
       "warm": 168
     },
     "sorts": {
-      "cold": 177,
+      "cold": 184,
       "warm": 10
     },
     "fullScans": {
@@ -1939,23 +1939,23 @@
   },
   "song radio": {
     "queries": {
-      "cold": 34,
-      "warm": 29
+      "cold": 36,
+      "warm": 31
     },
     "rows": {
-      "cold": 3678,
-      "warm": 2755
+      "cold": 4118,
+      "warm": 3188
     },
     "changes": {
       "cold": 1,
       "warm": 0
     },
     "sorts": {
-      "cold": 40,
-      "warm": 21
+      "cold": 41,
+      "warm": 22
     },
-    "firstBytes": 12404,
-    "bytes": 12412,
+    "firstBytes": 12390,
+    "bytes": 12386,
     "scans": [],
     "calls": {
       "metadata": {
@@ -1966,23 +1966,23 @@
   },
   "playlist radio": {
     "queries": {
-      "cold": 40,
-      "warm": 32
+      "cold": 42,
+      "warm": 34
     },
     "rows": {
-      "cold": 9274,
-      "warm": 8118
+      "cold": 10248,
+      "warm": 9129
     },
     "changes": {
       "cold": 3,
       "warm": 0
     },
     "sorts": {
-      "cold": 42,
-      "warm": 23
+      "cold": 43,
+      "warm": 24
     },
-    "firstBytes": 12433,
-    "bytes": 12475,
+    "firstBytes": 12414,
+    "bytes": 12417,
     "scans": [],
     "calls": {
       "metadata": {
@@ -2193,8 +2193,8 @@
       "warm": 135
     },
     "sorts": {
-      "cold": 10,
-      "warm": 9
+      "cold": 11,
+      "warm": 10
     },
     "fullScans": {
       "cold": 1,
@@ -2243,8 +2243,8 @@
       "warm": 103
     },
     "sorts": {
-      "cold": 8,
-      "warm": 8
+      "cold": 10,
+      "warm": 10
     },
     "fullScans": {
       "cold": 2,

@@ -429,6 +429,7 @@ const LABEL_VERSIONS: [string, RegExp][] = [
     "remix",
     / (?:remix(?:es|ed)?|rework(?:ed)?|bootleg|mash ?ups?|vip (?:mix|edit)|workout mix(?:es)?|mix 20\d\d) /u,
   ],
+  ["clean", /(?<! re) (?:clean|edited|censored) /u],
 ];
 
 const ANY_LABEL_VERSION = new RegExp(
@@ -610,6 +611,7 @@ function profileNames(profile: VariantProfile) {
   const names: string[] = CONTRADICTION_VARIANTS.filter((name) => profile[name]);
   if (profile.remix) names.push("remix");
   if (profile.mixVariant) names.push(profile.mixVariant);
+  if (profile.contentRating === "clean") names.push("clean");
   return names;
 }
 
@@ -702,6 +704,10 @@ function allowedVariants(expected: VariantProfile, requested: RequestedNames) {
     const variant = SECONDARY_TYPE_VARIANTS.get(type.toLowerCase());
     if (variant) allowed.add(variant);
   }
+  // "Song (Clean)" asks for a clean copy, and the band The Clean or the album
+  // "Clean" is only named so. A label may say it for any of them.
+  const names = [...requested.trackName, ...requested.albumName, ...requested.artists];
+  if (extractVariants(names.join(" ")).contentRating === "clean") allowed.add("clean");
   return allowed;
 }
 
