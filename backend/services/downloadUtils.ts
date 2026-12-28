@@ -626,10 +626,16 @@ export async function writeImportedFileMetadata(
     source = "download",
     jobId = null,
     keepSourceAlbum = false,
-  }: { source?: string; jobId?: string | number | null; keepSourceAlbum?: boolean } = {},
+    cover = null,
+  }: {
+    source?: string;
+    jobId?: string | number | null;
+    keepSourceAlbum?: boolean;
+    cover?: { data: Uint8Array; format: string } | null;
+  } = {},
 ) {
   try {
-    await retryMissing(() => writeAudioMetadata(filePath, metadata, { keepSourceAlbum }));
+    await retryMissing(() => writeAudioMetadata(filePath, metadata, { keepSourceAlbum, cover }));
   } catch (error) {
     logger.warn(source, "Failed to write audio metadata after import", {
       jobId,
