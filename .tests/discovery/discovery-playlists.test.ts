@@ -361,6 +361,8 @@ test("New to You rotates artists and tracks across weekly rebuilds instead of lo
   await buildDiscoveryPlaylists(userId, NOW);
   const weekOne = getDiscoveryPlaylist(userId, "new-to-you");
   assert.equal(weekOne?.tracks.length, 30);
+  const topSongs = weekOne.tracks.filter((track) => track.trackMbid?.endsWith("-0")).length;
+  assert.ok(topSongs >= 12 && topSongs < 30, `expected mostly top songs, got ${topSongs}/30`);
   assert.equal(hasStaleDiscoveryPlaylists(userId, NOW + 6 * 24 * 60 * 60 * 1000), false);
   assert.equal(hasStaleDiscoveryPlaylists(userId, NOW + 7 * 24 * 60 * 60 * 1000), true);
 
