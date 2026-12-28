@@ -224,21 +224,26 @@ export function collectTasteArtists(
   };
 }
 
-/** How much someone listens to each artist, by match key, from what this server has stored. */
-export function getListeningWeights(userId: number, basedOn: DiscoveryBasedOn[]) {
+/** The artists someone listens to and how much, from what this server has stored. */
+export function getListeningArtists(userId: number, basedOn: DiscoveryBasedOn[]): TasteArtist[] {
   // Stands in for plays on a linked account, which a refresh reads but doesn't keep.
   const externalHistory = basedOn.flatMap(({ name, artistName = name, id = null, source = "" }) =>
     artistName && hasPersonalSeeds([{ source }])
       ? [{ artistName, mbid: id, source, playcount: LIKED_PLAYS }]
       : [],
   );
-  const weights = new Map<string, number>();
-  for (const { artistName, mbid, weight } of weighArtists(userId, {
+  return weighArtists(userId, {
     externalHistory,
     allTimeHistory: [],
     likedArtists: [],
     excludedKeys: new Set(),
-  })) {
+  });
+}
+
+/** The same, by match key. */
+export function getListeningWeights(userId: number, basedOn: DiscoveryBasedOn[]) {
+  const weights = new Map<string, number>();
+  for (const { artistName, mbid, weight } of getListeningArtists(userId, basedOn)) {
     for (const key of artistMatchKeys({ artistName, mbid })) {
       weights.set(key, Math.max(weight, weights.get(key) ?? 0));
     }
