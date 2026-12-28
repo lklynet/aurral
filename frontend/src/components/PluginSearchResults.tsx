@@ -158,9 +158,8 @@ function SearchArt({ artworkUrl, fallback }: { artworkUrl: string | null; fallba
   );
 }
 
-function pluginQueueTrack(item: Extract<PluginSearchResultItem, { type: "track" }>) {
+export function pluginQueueTrack(item: Extract<PluginSearchResultItem, { type: "track" }>) {
   if (item.owned) return normalizeStreamQueueTrack(item.owned);
-  if (!item.previewUrl) return null;
   return normalizePreviewTrack(
     {
       ...pluginSong(item),
@@ -190,15 +189,7 @@ function PluginSearchTrackRow({
 
   return (
     <li className="plugin-row">
-      {control ? (
-        <CatalogPlaybackButton
-          name={item.title}
-          playback={control}
-          className="btn btn-secondary plugin-row__play"
-        />
-      ) : (
-        <SearchArt artworkUrl={item.artworkUrl} fallback />
-      )}
+      <SearchArt artworkUrl={item.artworkUrl} fallback />
       <div className="plugin-row__copy">
         <span className="plugin-item__title">{item.title}</span>
         <span className="plugin-item__detail">
@@ -206,6 +197,12 @@ function PluginSearchTrackRow({
         </span>
       </div>
       <div className="plugin-row__tail">
+        <CatalogPlaybackButton
+          name={item.title}
+          playback={control}
+          className="btn btn-secondary btn-sm"
+          showLabel
+        />
         {!item.owned && addToLibrary ? (
           <button
             type="button"

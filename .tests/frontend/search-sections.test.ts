@@ -13,8 +13,10 @@ import { dedupeAlbums, getSearchAlbumState } from "../../frontend/src/pages/sear
 import { isSearchAlbum } from "../../frontend/src/components/SearchAlbumResults.tsx";
 import {
   filterPluginSearchResults,
+  pluginQueueTrack,
   type PluginSearchResultItem,
 } from "../../frontend/src/components/PluginSearchResults.tsx";
+import { fullPreviewUrl, previewClips } from "../../frontend/src/utils/previewPlayback.ts";
 import { hasUnifiedResults } from "../../frontend/src/pages/SearchUnifiedResults.tsx";
 
 const libraryAlbum = {
@@ -46,25 +48,40 @@ const track = (overrides: Record<string, unknown>) => ({
   ...overrides,
 });
 
+const song: Extract<PluginSearchResultItem, { type: "track" }> = {
+  type: "track",
+  id: "live",
+  pluginId: "archive",
+  pluginName: "Archive",
+  sourceLabel: "Archive",
+  title: "Creep",
+  artist: "Radiohead",
+  album: null,
+  durationMs: 245000,
+  mbid: null,
+  artistMbid: null,
+  albumMbid: null,
+  trackId: null,
+  artworkUrl: null,
+  previewUrl: null,
+  owned: null,
+};
+
+test("plugin songs preview like catalog songs unless the plugin has its own preview", () => {
+  const found = pluginQueueTrack(song);
+  assert.ok(found?.src);
+  assert.match(fullPreviewUrl(found) ?? "", /\/previews\?artistName=Radiohead&trackName=Creep/);
+  assert.match(previewClips(found, found.src, true).src, /deezer\/preview\?artist=Radiohead/);
+
+  const src = "https://archive.example/creep-live.mp3";
+  const own = pluginQueueTrack({ ...song, previewUrl: src });
+  assert.ok(own);
+  assert.equal(own.src, src);
+  assert.equal(fullPreviewUrl(own), undefined);
+  assert.deepEqual(previewClips(own, src, true), { src });
+});
+
 test("plugin songs fill gaps in native results without hiding other recordings", () => {
-  const song: Extract<PluginSearchResultItem, { type: "track" }> = {
-    type: "track",
-    id: "live",
-    pluginId: "archive",
-    pluginName: "Archive",
-    sourceLabel: "Archive",
-    title: "Creep",
-    artist: "Radiohead",
-    album: null,
-    durationMs: 245000,
-    mbid: null,
-    artistMbid: null,
-    albumMbid: null,
-    trackId: null,
-    artworkUrl: null,
-    previewUrl: null,
-    owned: null,
-  };
   const songs = [
     track({ durationMs: 238000, trackMbid: "studio" }),
     track({ title: "Airbag", source: "library", id: "42" }),
