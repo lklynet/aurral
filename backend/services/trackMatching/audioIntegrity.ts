@@ -171,13 +171,14 @@ export function classifyDecodeRun(run: DecodeRun): AudioIntegrity {
     return { status: "unchecked", reason: "ffmpeg is unavailable" };
   }
   if (run.timedOut) return { status: "unchecked", reason: "decoding took too long to finish" };
-  if (run.decodedUs > 0) {
-    return run.stderr.trim()
-      ? { status: "corrupt", reason: firstErrorLine(run.stderr) }
-      : { status: "clean" };
+  if (run.stderr.trim()) {
+    return {
+      status: run.decodedUs > 0 ? "corrupt" : "unchecked",
+      reason: firstErrorLine(run.stderr),
+    };
   }
-  if (run.stderr.trim() || (run.code !== null && run.code !== 0)) {
-    return { status: "unchecked", reason: firstErrorLine(run.stderr) };
+  if (run.code !== 0 || run.decodedUs <= 0) {
+    return { status: "unchecked", reason: "decoding did not complete with audio progress" };
   }
   return { status: "clean" };
 }
@@ -243,7 +244,8 @@ export async function checkAudioIntegrity(
   const result = await decodeFile(filePath, options);
   if (result.status === "unchecked") {
     logger.debug("matcher", "audio integrity check skipped", { filePath, reason: result.reason });
+  } else {
+    remember(key, result);
   }
-  remember(key, result);
   return result;
 }

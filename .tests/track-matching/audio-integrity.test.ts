@@ -84,6 +84,20 @@ test("a download with a damaged frame is reported as corrupt", { skip: !hasFfmpe
   assert.ok(result.status === "corrupt" && result.reason.length > 0);
 });
 
+test.each([
+  { code: 0, decodedUs: 0 },
+  { code: 1, decodedUs: 100_000 },
+  { code: null, decodedUs: 100_000 },
+])("a silent decode with code $code and progress $decodedUs can be inconclusive", (run) => {
+  const result = classifyDecodeRun({
+    ...run,
+    stderr: "",
+    timedOut: false,
+    unavailable: false,
+  });
+  assert.equal(result.status, "unchecked");
+});
+
 test("a decoder that never read the file is not evidence of damage", () => {
   const run = (overrides: Partial<DecodeRun> = {}): DecodeRun => ({
     code: 0,
