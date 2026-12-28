@@ -297,10 +297,10 @@ type RecordingReleasePlacement = {
   releaseGroupMbid: string;
   releaseTitle: string | null;
   releaseGroupTitle: string | null;
+  secondaryTypes: string[];
   status: string | null;
   releaseDate: string | null;
   firstReleaseDate: string | null;
-  secondaryTypes: string[];
   tracks: { id: string; trackNumber: number | null; discNumber: number }[];
 };
 type RecordingReleaseLookup = {
