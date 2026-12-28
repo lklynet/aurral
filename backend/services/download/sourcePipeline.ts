@@ -906,7 +906,9 @@ async function finishFiledAlbum(step: Step, importedFiles: string[]) {
 
 // A client that files its own downloads names no files, so Aurral waits until
 // its Library index holds the album. A fallback scan covers shares that send
-// no file events, and polls during a scan don't count toward giving up.
+// no file events. A scan can spend a long time on another read-only folder
+// after this album is indexed, so the index is checked during a scan too;
+// only the fallback scan and give-up poll count wait for the scan to end.
 async function waitForFiledAlbum(step: Step) {
   const { payload } = step;
   if (!step.isActive) {
@@ -915,13 +917,12 @@ async function waitForFiledAlbum(step: Step) {
   }
   const changedPaths = readOnlyFolderPaths();
   if (changedPaths.length === 0) throw new DownloadSourceError(FILED_NOT_FOUND);
+  const scanning = isLibraryScanActive();
   let filedPolls = Number(payload.filedPolls || 0);
-  if (!isLibraryScanActive()) {
-    const files = filedAlbumFiles(step.job);
-    if (files.length >= Number(payload.filedCount) || filedPolls >= FILED_GIVE_UP)
-      return finishFiledAlbum(step, files);
-    filedPolls += 1;
-  }
+  const files = filedAlbumFiles(step.job);
+  if (files.length >= Number(payload.filedCount) || (!scanning && filedPolls >= FILED_GIVE_UP))
+    return finishFiledAlbum(step, files);
+  if (!scanning) filedPolls += 1;
   if (Date.now() - Number(payload.pollingSince) >= POLL_LIMIT_MS)
     throw new DownloadSourceError(FILED_NOT_FOUND);
   const scan = !payload.fallbackScanned && filedPolls >= FILED_FALLBACK_SCAN;
